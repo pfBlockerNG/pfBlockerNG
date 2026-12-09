@@ -1113,7 +1113,7 @@ function pfb_geoip_install_render(string $dbdir, string $output_root): ?bool {
 
 /**
  * Write the continent pages and the Reputation page under $output_root from the geo-catalog file $catalog (JSON Lines,
- * docs/specs/go-updater-pipeline.md §7), as pfblockerng_get_countries() writes them from the continent files. A catalog
+ * docs/specs/go-updater-pipeline.md §7), as the former PHP generator wrote them from the continent files. A catalog
  * cut at a line boundary is not detected here: give this function only a body whose digest the caller verified
  * (pfb_outpost_fetch()). An asn row (an ASN choice: {"kind": "asn", "asn": <0 to 2^32-1>, "name": <text>}) is skipped.
  * A body over PFB_GEOIP_CATALOG_MAX, a row of another shape, a page name that is not a plain word,

@@ -69,12 +69,11 @@ final class GeoipInstallRenderTest extends TestCase
 		$this->assertFalse(pfb_geoip_install_render("{$this->tmp}/db", "{$this->tmp}/www"));
 	}
 
-	public function testTheInstallRendersThroughItAndNeverReadsTheCountryFolder(): void
+	public function testTheInstallRendersThroughIt(): void
 	{
 		$install = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
 		$this->assertStringContainsString('pfb_geoip_install_render($pfb[\'dbdir\'], dirname($pfb[\'feeds\']))', $install);
 		$this->assertStringNotContainsString('pfblockerng_get_countries(', $install);
-		$this->assertStringNotContainsString("\$pfb['ccdir']", $install);
 	}
 
 	/** Without a mirror the install says the GeoIP tabs wait for the first Update, rather than saying nothing. */

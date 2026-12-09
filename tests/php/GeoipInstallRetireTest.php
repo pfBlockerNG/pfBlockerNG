@@ -22,14 +22,13 @@ final class GeoipInstallRetireTest extends TestCase
 		}
 	}
 
-	/** No package code reads an ISO list itself: the apply's MaxMind check and the category editor ask Core. */
-	public function testNoPackageCodeReadsAnIsoList(): void
+	/** No package code reads PHP's former ISO list (CoreFolderReadsTest covers Core's). */
+	public function testNoPackageCodeReadsPhpsFormerIsoList(): void
 	{
 		$src = dirname(__DIR__, 2) . '/src/usr/local/';
 		foreach (['pkg/pfblockerng/pfblockerng.inc', 'pkg/pfblockerng/pfblockerng_apply.inc', 'www/pfblockerng/pfblockerng_category_edit.php'] as $file) {
 			$code = php_strip_whitespace($src . $file);
 			$this->assertStringNotContainsString('geoip.txt', $code, $file);
-			$this->assertStringNotContainsString('.geoip_isos', $code, $file);
 		}
 	}
 }
