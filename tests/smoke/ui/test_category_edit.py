@@ -875,7 +875,8 @@ def test_asn_search_is_read_by_core_never_by_the_page(
     finally:
         vm.ssh("rm", "-f", _ASN_CACHE, _ASN_LINK_TARGET)
         if had_file:
-            vm.ssh("/bin/mv", moved, _ASN_CACHE)
+            back = vm.ssh("/bin/mv", moved, _ASN_CACHE)
+            assert back.returncode == 0, f"the ASN table was not put back: {back.stderr!r}"
 
 
 _GEOIP_CC = "/usr/local/share/GeoIP/cc"
@@ -904,7 +905,10 @@ def test_geoip_iso_list_comes_from_core_as_a_javascript_string(
     if made:
         mk = vm.ssh("/bin/mkdir", "-p", _GEOIP_CC)
         assert mk.returncode == 0, f"mkdir failed: {mk.stderr!r}"
-    had_file = vm.ssh("/bin/cp", "-p", _GEOIP_ISOS, backup).returncode == 0
+    had_file = vm.ssh("test", "-e", _GEOIP_ISOS).returncode == 0
+    if had_file:
+        cp = vm.ssh("/bin/cp", "-p", _GEOIP_ISOS, backup)
+        assert cp.returncode == 0, f"cp failed: {cp.stderr!r}"
     try:
         _seed_file(vm, _GEOIP_ISOS, isos + "\n")
 
@@ -921,7 +925,8 @@ def test_geoip_iso_list_comes_from_core_as_a_javascript_string(
         if made:
             vm.ssh("rm", "-rf", made)
         elif had_file:
-            vm.ssh("/bin/mv", backup, _GEOIP_ISOS)
+            back = vm.ssh("/bin/mv", backup, _GEOIP_ISOS)
+            assert back.returncode == 0, f"the ISO list was not put back: {back.stderr!r}"
         else:
             vm.ssh("rm", "-f", _GEOIP_ISOS)
 

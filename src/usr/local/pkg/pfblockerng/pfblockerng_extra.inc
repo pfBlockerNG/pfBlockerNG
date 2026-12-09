@@ -6787,9 +6787,8 @@ function pfb_outpost_report($out, array $report): bool
  * dispatcher lock, then the feed-pass lock as the apply lock), and write its result line to $out. Returns the exit status: 0
  * when everything was applied; PFB_EXIT_LOCKED with no result line when a lock is held, the Core API does not serve a resource
  * or, for a scheduled request, the cron-disable sentinel stops scheduled work; 1 when a resource failed, the filter reload was
- * not launched, the DNSBL accounting failed or the line could not be written. With pendingOutsideWindow, or while a GeoIP generation swap is in progress,
- * the changes are marked pending and nothing is applied; the GeoIP case exits as version 1 does (1 for a manual Update, 0
- * otherwise). The apply trigger clears the due-ledger flag first and sets it again, with the pending mark, when the apply does
+ * not launched, the DNSBL accounting failed or the line could not be written. With pendingOutsideWindow, the changes are
+ * marked pending and nothing is applied. The apply trigger clears the due-ledger flag first and sets it again, with the pending mark, when the apply does
  * not succeed, an apply that throws included; every trigger sets the flag again on a non-zero exit. A deferral (exit 75) adds
  * no pending mark, except that pfb_apply_enter() marks pending when the DNS configuration lock is unavailable. Core retries a
  * deferred scheduled or retry Update at its next tick (a deferred Update records nothing, so its occurrences stay pending), and
