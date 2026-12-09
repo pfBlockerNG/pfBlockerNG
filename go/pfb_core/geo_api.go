@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/text/cases"
 )
 
 // maxASNMatches is how many table lines SearchASN answers: the category editor's autocomplete shows 20. maxASNLine is
@@ -36,11 +38,12 @@ func (l *logFiles) wrapGeo(methods map[string]method) {
 			return map[string]any{"asns": asns}, err
 		}
 		defer f.Close()
-		term := strings.ToLower(p.Term)
+		fold := cases.Fold() // as PHP's mb_stripos, which the page searched with, folds: a final sigma matches a capital one
+		term := fold.String(p.Term)
 		lines := bufio.NewScanner(f)
 		lines.Buffer(nil, maxASNLine)
 		for len(asns) < maxASNMatches && lines.Scan() && ctx.Err() == nil {
-			if line := lines.Text(); strings.Contains(strings.ToLower(line), term) {
+			if line := lines.Text(); strings.Contains(fold.String(line), term) {
 				asns = append(asns, line)
 			}
 		}

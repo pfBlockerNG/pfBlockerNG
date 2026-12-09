@@ -15,7 +15,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class CoreFolderReadsTest extends TestCase
 {
-	private const NAMES = '/\$pfb\[\'(?:ccdir|geoipshare|dnslog|dnsreplylog|pyerrlog|extraslog|dnsbl_parse_err|ip_parse_err)\'\]'
+	private const NAMES = '/\$pfb\[\s*[\'"](?:ccdir|geoipshare|dnslog|dnsreplylog|pyerrlog|extraslog|dnsbl_parse_err|ip_parse_err)[\'"]\s*\]'
 		. '|pfblockerng_asn\.txt|usr\/local\/share\/GeoIP|\.geoip_isos\b|\b(?:dnsbl|dns_reply|py_error|extras|dnsbl_parsed_error|ip_parsed_error)\.log\b'
 		. '|\bmaxmind_ver\b/';
 
@@ -138,7 +138,9 @@ final class CoreFolderReadsTest extends TestCase
 			$lines = str_ends_with($file, '.sh') ? self::shellLines($source) : self::phpLines($source);
 			foreach ($lines as $n => [$where, $code]) {
 				if (preg_match_all(self::NAMES, $code, $m) > 0) {
-					foreach (array_unique($m[0]) as $name) {
+					// one spelling per key, whatever its quotes and spaces
+					$names = preg_replace('/^\$pfb\[\s*[\'"](\w+)[\'"]\s*\]$/', '$pfb[\'$1\']', $m[0]);
+					foreach (array_unique($names) as $name) {
 						$places["{$file} :: {$where} :: {$name}"][] = $n;
 					}
 				}
