@@ -1,0 +1,116 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// geoRig is a logRig whose ASN table sits beside its folders.
+func newGeoRig(t *testing.T) *logRig {
+	t.Helper()
+	r := newLogRig(t)
+	r.methods = map[string]method{}
+	(&logFiles{logDir: r.logDir, dbDir: r.dbDir, ccDir: r.ccDir, asnTable: filepath.Join(r.dbDir, "asn.txt")}).wrap(r.methods)
+	return r
+}
+
+func searchASN(t *testing.T, r *logRig, term string) []string {
+	t.Helper()
+	got, err := r.call(t, "SearchASN", fmt.Sprintf(`{"term": %q}`, term))
+	if err != nil {
+		t.Fatalf("SearchASN %q: %v", term, err)
+	}
+	var reply struct{ ASNs []string }
+	asJSON(t, got, &reply)
+	return reply.ASNs
+}
+
+func TestSearchASNAnswersTheTableLinesThatHoldTheTermWhateverItsCase(t *testing.T) {
+	r := newGeoRig(t)
+	r.write(t, filepath.Join(r.dbDir, "asn.txt"), "AS13335 [ CLOUDFLARENET ]\nAS15169 [ Google LLC ]\nAS396982 [ GOOGLE-CLOUD-PLATFORM ]\n")
+
+	if got, want := searchASN(t, r, "goo"), []string{"AS15169 [ Google LLC ]", "AS396982 [ GOOGLE-CLOUD-PLATFORM ]"}; !slices.Equal(got, want) {
+		t.Errorf("goo: got %q, want %q", got, want)
+	}
+	if got := searchASN(t, r, "AS1333"); !slices.Equal(got, []string{"AS13335 [ CLOUDFLARENET ]"}) {
+		t.Errorf("AS1333: got %q", got)
+	}
+	if got := searchASN(t, r, "nothing"); got == nil || len(got) != 0 {
+		t.Errorf("no match: got %#v, want an empty list", got)
+	}
+}
+
+func TestSearchASNAnswersAtMostTwentyLines(t *testing.T) {
+	r := newGeoRig(t)
+	var b strings.Builder
+	for i := 1; i <= 30; i++ {
+		fmt.Fprintf(&b, "AS%d [ Example ]\n", i)
+	}
+	r.write(t, filepath.Join(r.dbDir, "asn.txt"), b.String())
+
+	got := searchASN(t, r, "example")
+	if len(got) != 20 || got[0] != "AS1 [ Example ]" || got[19] != "AS20 [ Example ]" {
+		t.Errorf("got %d lines %q, want the first 20", len(got), got)
+	}
+}
+
+func TestSearchASNWithoutATableAnswersNothing(t *testing.T) {
+	r := newGeoRig(t)
+	if got := searchASN(t, r, "google"); got == nil || len(got) != 0 {
+		t.Errorf("got %#v, want an empty list", got)
+	}
+}
+
+func TestSearchASNRefusesAMissingTermAndALinkedTable(t *testing.T) {
+	r := newGeoRig(t)
+	if _, err := r.call(t, "SearchASN", `{}`); apiCode(err) != codeInvalidArgument {
+		t.Errorf("no term: got %v, want invalid_argument", err)
+	}
+	secret := r.write(t, filepath.Join(r.logDir, "secret"), "AS1 [ secret ]\n")
+	if err := os.Symlink(secret, filepath.Join(r.dbDir, "asn.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.call(t, "SearchASN", `{"term": "secret"}`); err == nil {
+		t.Errorf("a linked table answered %v", got)
+	}
+}
+
+func TestGetGeoISOsAnswersTheCountryFoldersISOList(t *testing.T) {
+	r := newGeoRig(t)
+	isos := func() string {
+		t.Helper()
+		got, err := r.call(t, "GetGeoISOs", `{}`)
+		if err != nil {
+			t.Fatalf("GetGeoISOs: %v", err)
+		}
+		var reply struct{ ISOs *string }
+		asJSON(t, got, &reply)
+		if reply.ISOs == nil {
+			t.Fatalf("GetGeoISOs answered %v, with no isos", got)
+		}
+		return *reply.ISOs
+	}
+
+	if got := isos(); got != "" {
+		t.Errorf("no list yet: got %q, want none", got)
+	}
+	r.write(t, filepath.Join(r.ccDir, ".geoip_isos"), "DE [ Germany ],DE_rep [ Germany ],Africa [Continent]\n")
+	if got := isos(); got != "DE [ Germany ],DE_rep [ Germany ],Africa [Continent]" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestGetGeoISOsRefusesALinkedList(t *testing.T) {
+	r := newGeoRig(t)
+	secret := r.write(t, filepath.Join(r.logDir, "secret"), "secret")
+	if err := os.Symlink(secret, filepath.Join(r.ccDir, ".geoip_isos")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.call(t, "GetGeoISOs", `{}`); err == nil {
+		t.Errorf("a linked list answered %v", got)
+	}
+}
