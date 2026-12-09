@@ -125,3 +125,22 @@ func TestNextPrepublicationViewKeepsThePreviousTerminalReceipt(t *testing.T) {
 	releaseOnce()
 	settle(t, g)
 }
+
+// A worker that released the lifetime lock before its completion was recorded leaves a receipt that only recovery settles:
+// View reports it as ErrRecoveryRequired, so GetUpdate records it and reads the view again instead of failing (issue #4517).
+func TestViewOfAnUnrecordedReleasedReceiptRequiresRecovery(t *testing.T) {
+	log := independentLog(t)
+	finished, exitCode := int64(200), 0
+	if err := writeWorkerState(log.Name()+".status", workerState{
+		Version: workerVersion, Nonce: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Path: "/bin/true", Request: Request{Trigger: "manual"}, StartedAt: 100,
+		FinishedAt: &finished, ExitCode: &exitCode,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g := New(log.Name(), nil, nil)
+	g.Admit = (&Command{Path: "/bin/true"}).Admit
+	if _, err := g.View(0, 0); !errors.Is(err, ErrRecoveryRequired) {
+		t.Errorf("View of a released, unrecorded receipt = %v, want ErrRecoveryRequired", err)
+	}
+}
