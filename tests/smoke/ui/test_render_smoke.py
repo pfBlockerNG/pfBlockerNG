@@ -39,7 +39,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from tests._workflow_steps import extract_between
-from tests.test_feeds_catalog import MIRAGE_ALT_URL, MIRAGE_URL, QFEEDS_ENTRIES
+from tests.test_feeds_catalog import MIRAGE_URL, QFEEDS_ENTRIES
 
 from .. import helpers, pkg_identity
 from .render_oracle import PhpErrorLogGuard, evaluate_render
@@ -2127,7 +2127,7 @@ def test_feeds_tab_lists_qfeeds_under_its_group(
 
 
 def test_feeds_ipv4_tab_lists_offseq_mirage_in_pri3(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
-    """The IPv4 Feeds tab offers OffSeq Mirage in PRI3, the top-10k list as its alternate (issue #3923)."""
+    """The IPv4 Feeds tab offers OffSeq Mirage in PRI3 (issue #3923)."""
     path = "/pfblockerng/pfblockerng_feeds.php?type=ipv4"
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
@@ -2138,8 +2138,6 @@ def test_feeds_ipv4_tab_lists_offseq_mirage_in_pri3(webui: WebUI, php_error_log_
         f"OffSeq_Mirage row lacks the provider link: {row}"
     )
     assert re.search(r">\s*OffSeq_Mirage\s*</a>", row), f"OffSeq_Mirage row lacks its feed link: {row}"
-    alt = row_containing(resp.text, f'href="{MIRAGE_ALT_URL}"')
-    assert 'value="alt_OffSeq_Mirage_Top10k"' in alt, f"OffSeq_Mirage_Top10k row lacks its alternate radio: {alt}"
 
 
 def test_feeds_dnsbl_tab_drops_the_decommissioned_antisocial_feed(
