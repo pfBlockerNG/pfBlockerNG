@@ -172,7 +172,7 @@ func (c *runningCore) waitLog(after string, text string) updateView {
 }
 
 // waitFinished waits until the last Update is one of trigger that has ended. A terminal publication can precede worker unlock;
-// that observation is temporarily unavailable and the next poll reconciles it.
+// until the unlock the Update shows running, and the next poll reconciles it.
 func (c *runningCore) waitFinished(trigger string) updateView {
 	c.t.Helper()
 	var v updateView

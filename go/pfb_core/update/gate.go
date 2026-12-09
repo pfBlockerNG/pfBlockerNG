@@ -274,12 +274,13 @@ func (g *Gate) View(after int64, max int) (View, error) {
 	}
 	state := observed.state
 	// A finished receipt while this Gate's own Update runs is the previous Update's, read before the new worker publishes, or
-	// this one's, settled by recovery before the done callback releases the local admission (issue #4517).
+	// this one's, published before the worker exits or settled by recovery before the done callback releases the local
+	// admission (issue #4517).
 	if g.status != nil && g.status.FinishedAt == nil && state.FinishedAt != nil {
 		return g.viewLocked(g.status, true, after, max), nil
 	}
 	status := &Status{Trigger: state.Request.Trigger, Scope: state.Request.Scope, Force: state.Request.Force, StartedAt: state.StartedAt}
-	if state.FinishedAt != nil {
+	if state.FinishedAt != nil && !observed.running { // an exiting worker's completion is shown once it releases the lock
 		status.FinishedAt = state.FinishedAt
 		_, runErr := state.outcome()
 		switch {

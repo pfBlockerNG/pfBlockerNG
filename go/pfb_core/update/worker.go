@@ -158,8 +158,9 @@ func observeWorker(logPath string) (workerObservation, error) {
 		if readErr != nil {
 			return workerObservation{}, fmt.Errorf("the running Update has no usable worker status: %w", readErr)
 		}
-		// a finished receipt under the lock is an Update still exiting, or the previous one while the next is admitted
-		return workerObservation{state: &state, running: true}, nil
+		// an unrecorded finished receipt is a worker still exiting; a recorded one is the previous Update while another
+		// holder (an admission before its worker publishes, a recovery, a temporary unlock) has the lock
+		return workerObservation{state: &state, running: state.FinishedAt == nil || !state.Settled}, nil
 	}
 	if err != nil {
 		return workerObservation{}, err

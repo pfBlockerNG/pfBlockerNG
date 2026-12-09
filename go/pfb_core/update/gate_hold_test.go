@@ -194,4 +194,33 @@ func TestRecoverWhileTheNextUpdateIsAdmittedLeavesTheRecordedReceipt(t *testing.
 	if err != nil {
 		t.Errorf("Recover while the next Update is admitted = %v, want nil: the receipt on disk is already recorded", err)
 	}
+	if kept, err := readWorkerState(log.Name() + ".status"); err != nil || !kept.Settled || kept.StartedAt != 100 {
+		t.Errorf("Recover while the next Update is admitted changed the recorded receipt: %+v, %v", kept, err)
+	}
+}
+
+// A finished receipt not yet recorded under a held lock is a worker still exiting: Recover leaves it and reports it waiting.
+func TestRecoverWhileAFinishedWorkerHoldsTheLockReportsItWaiting(t *testing.T) {
+	log := independentLog(t)
+	finished, exitCode := int64(200), 0
+	if err := writeWorkerState(log.Name()+".status", workerState{
+		Version: workerVersion, Nonce: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Path: "/bin/true", Request: Request{Trigger: "manual"}, StartedAt: 100,
+		FinishedAt: &finished, ExitCode: &exitCode,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := operationLock(log.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+
+	err = Recover(log.Name(), func(int64, map[string]int64, Result, error) error {
+		t.Error("Recover recorded a receipt whose worker still holds the lock")
+		return nil
+	})
+	if !errors.Is(err, ErrRecoveryRequired) {
+		t.Errorf("Recover while a finished worker holds the lock = %v, want ErrRecoveryRequired", err)
+	}
 }
