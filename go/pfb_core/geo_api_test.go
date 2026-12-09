@@ -44,6 +44,16 @@ func TestSearchASNAnswersTheTableLinesThatHoldTheTermWhateverItsCase(t *testing.
 	}
 }
 
+// PHP's mb_stripos, which the page searched with before, folds case: a final sigma matches a capital one.
+func TestSearchASNFoldsCaseAsThePageDid(t *testing.T) {
+	r := newGeoRig(t)
+	r.write(t, filepath.Join(r.dbDir, "asn.txt"), "AS64500 [ τέλος ]\n")
+
+	if got := searchASN(t, r, "ΤΈΛΟΣ"); !slices.Equal(got, []string{"AS64500 [ τέλος ]"}) {
+		t.Errorf("ΤΈΛΟΣ: got %q, want the τέλος line", got)
+	}
+}
+
 func TestSearchASNAnswersAtMostTwentyLines(t *testing.T) {
 	r := newGeoRig(t)
 	var b strings.Builder

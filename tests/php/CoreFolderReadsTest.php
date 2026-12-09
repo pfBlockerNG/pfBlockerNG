@@ -119,6 +119,14 @@ final class CoreFolderReadsTest extends TestCase
 		$this->assertSame([], array_diff_key(self::LINES, $listed), 'LINES names a place that is not listed');
 	}
 
+	/** A `$pfb` key spelled with double quotes or spaces names the same folder. */
+	public function testAKeySpelledAnotherWayIsStillFound(): void
+	{
+		foreach (['$pfb["ccdir"]', "\$pfb[ 'ccdir' ]", '$pfb[ "geoipshare" ]'] as $code) {
+			$this->assertSame(1, preg_match(self::NAMES, $code), "{$code} is not found");
+		}
+	}
+
 	/** @return array<string, list<int>> each place, with the lines that name the path */
 	private static function places(): array
 	{
