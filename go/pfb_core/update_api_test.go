@@ -253,7 +253,7 @@ func TestAManualUpdateRunsTheProgramAndGetUpdateShowsIt(t *testing.T) {
 	}
 }
 
-// Another holder of the lifetime lock (an admission before its worker publishes, a recovery, a temporary unlock) leaves the
+// Another holder of the lifetime lock (an admission before its worker publishes, a recovery) leaves the
 // receipt on disk the previous Update's, already recorded: GetUpdate shows it ended rather than stopping the page (issue #4517).
 func TestGetUpdateWhileTheLockIsHeldOverARecordedReceiptShowsItEnded(t *testing.T) {
 	c, _ := startUpdateCore(t)

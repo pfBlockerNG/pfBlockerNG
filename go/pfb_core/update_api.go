@@ -268,7 +268,8 @@ func updateMethods(stateDir string, sched *scheduler.Scheduler, gate *update.Gat
 			// recorded here, so no release between the two leaves the view unavailable
 			view, err := gate.View(after, 0)
 			if errors.Is(err, update.ErrRecoveryRequired) {
-				if err = sched.Recover(); err == nil {
+				// a concurrent recovery holding the lock leaves the receipt to it: the view then shows that Update running
+				if err = sched.Recover(); err == nil || errors.Is(err, update.ErrRecoveryRequired) {
 					view, err = gate.View(after, 0)
 				}
 			}
