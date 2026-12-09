@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -311,21 +310,17 @@ func TestConcurrentGetUpdatesOfAReleasedReceiptAllShowTheView(t *testing.T) {
 		t.Run(strconv.Itoa(round), func(t *testing.T) {
 			c, _ := startUpdateCore(t)
 			writeUnsettledReceipt(t, filepath.Join(c.state, "update.log"))
-			var wg sync.WaitGroup
-			failed := make(chan string, 16)
+			var polls []<-chan reply
 			for i := 0; i < 16; i++ {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					if got := c.post("GetUpdate", `{}`); got.status != http.StatusOK {
-						failed <- fmt.Sprintf("%d %s", got.status, got.body)
-					}
-				}()
+				polls = append(polls, c.postAsync("GetUpdate", `{}`))
 			}
-			wg.Wait()
-			close(failed)
-			for f := range failed {
-				t.Fatalf("a concurrent GetUpdate of a released receipt = %s, want the view", f)
+			for _, poll := range polls {
+				got := <-poll
+				var view updateView
+				if got.status != http.StatusOK || json.Unmarshal(got.body, &view) != nil || view.Update == nil ||
+					(!view.Running && (view.Update.FinishedAt == nil || view.Update.Result != "success")) {
+					t.Fatalf("a concurrent GetUpdate of a released receipt = %d %s, want the view", got.status, got.body)
+				}
 			}
 		})
 	}
