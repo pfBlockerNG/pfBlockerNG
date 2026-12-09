@@ -168,3 +168,30 @@ func TestAHoldRunsWhileAFinishedUpdateAwaitsRecovery(t *testing.T) {
 		t.Errorf("Hold while a finished Update awaits recovery = %v, ran %v; want its work run", err, ran)
 	}
 }
+
+// Between an admission taking the lifetime lock and its worker publishing a receipt, the receipt on disk is the previous
+// Update's, already recorded: Recover leaves it, and does not report a result waiting to be recorded (issue #4517).
+func TestRecoverWhileTheNextUpdateIsAdmittedLeavesTheRecordedReceipt(t *testing.T) {
+	log := independentLog(t)
+	finished, exitCode := int64(200), 0
+	if err := writeWorkerState(log.Name()+".status", workerState{
+		Version: workerVersion, Nonce: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Path: "/bin/true", Request: Request{Trigger: "manual"}, StartedAt: 100,
+		FinishedAt: &finished, ExitCode: &exitCode, Settled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := operationLock(log.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+
+	err = Recover(log.Name(), func(int64, map[string]int64, Result, error) error {
+		t.Error("Recover recorded the receipt again")
+		return nil
+	})
+	if err != nil {
+		t.Errorf("Recover while the next Update is admitted = %v, want nil: the receipt on disk is already recorded", err)
+	}
+}
