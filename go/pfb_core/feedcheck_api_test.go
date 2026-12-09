@@ -110,5 +110,5 @@ func TestCheckFeedURLLetsAnInternalHostThroughWhenTheFeedHostFilterIsOff(t *test
 func TestCheckFeedURLRefusesParamsWithoutAURL(t *testing.T) {
 	h, _ := startFeedCheck(t, feedCheckIngest)
 	wantError(t, h.post("/v1/CheckFeedURL", `{}`), http.StatusBadRequest, codeInvalidArgument, "url")
-	wantError(t, h.post("/v1/CheckFeedURL", `{"url":"https://8.8.8.8/x","other":1}`), http.StatusBadRequest, codeInvalidArgument)
+	wantError(t, h.post("/v1/CheckFeedURL", `{"url":"https://8.8.8.8/x","other":1}`), http.StatusBadRequest, codeInvalidArgument, "other")
 }
