@@ -30,6 +30,8 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 		return nil, nil
 	}
 	logPath := filepath.Join(stateDir, "update.log")
+	// The steps an Update ends with run when its result is recorded: by this Core's done hook for its own Update, or by the
+	// recovery that records a worker that outlived its Core.
 	ended := func() {
 		for _, fn := range onDone {
 			if fn != nil {
@@ -37,23 +39,11 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 			}
 		}
 	}
-	// A recovery runs the steps an Update ends with when it records the success of an Update this Core did not run (a worker
-	// that outlived its Core); the done hook runs them for this Core's own Update.
-	var local atomic.Bool
 	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
 		LogPath: logPath, Loc: time.Local, Zone: hostZone(zoneinfo, logf), Logf: logf, Maintenance: gateMaintenance(maintenance(maintenancePath, stateDir), lanes, logf),
-		ManifestMissing: manifestMissing(loop, st), Recorded: func() {
-			if !local.Load() {
-				ended()
-			}
-		}})
+		ManifestMissing: manifestMissing(loop, st), Recorded: ended})
 	command := &update.Command{Path: path, Loop: loop}
-	doneHook := func(req update.Request, res update.Result, runErr error) {
-		sched.Done(req, res, runErr)
-		local.Store(false)
-		ended()
-	}
-	gate := update.New(logPath, nil, doneHook)
+	gate := update.New(logPath, nil, sched.Done)
 	gate.Admit = command.Admit
 	sched.Bind(func(req update.Request, commit func() (map[string]int64, error)) error {
 		return gate.Start(req, commit)
@@ -63,7 +53,6 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	}
 	var broken atomic.Bool
 	gate.Launch = func(ctx context.Context, lease *update.Admission, req update.Request, log *os.File) (update.Result, error) {
-		local.Store(true) // until the done hook: a poll that records this Update's result leaves the steps to it
 		if _, err := st.Reload(ctx); err != nil && ctx.Err() == nil && broken.CompareAndSwap(false, true) {
 			logf("the settings could not be read again before the Update, the values read last are used: %v", err)
 		} else if err == nil {
