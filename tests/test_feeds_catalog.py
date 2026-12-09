@@ -62,8 +62,8 @@ QFEEDS_ENTRIES = (
 )
 
 # OffSeq Mirage (issue #3923): keyless daily lists, the 7-day list with the top-10k list as its alternate.
-MIRAGE_URL = "https://feeds.offseq.com/mirage-feed/latest/ipv4-7d.txt"
-MIRAGE_ALT_URL = "https://feeds.offseq.com/mirage-feed/latest/ipv4-top10k.txt"
+MIRAGE_URL = "https://feeds.offseq.com/mirage-feed/latest/ipv4-7d-cidr32.txt"
+MIRAGE_ALT_URL = "https://feeds.offseq.com/mirage-feed/latest/ipv4-top10k-cidr32.txt"
 
 
 @pytest.fixture(scope="module")
