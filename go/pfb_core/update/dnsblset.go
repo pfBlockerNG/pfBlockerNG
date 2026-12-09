@@ -28,7 +28,7 @@ type DNSBLSet struct {
 	Store         *resources.Store
 	FeedDir       string // the DNSBL feed folder: the per-feed stage's Paths.FeedDir for dnsbl feeds ($pfb['dnsdir'])
 	ListDir       string // where DNSBLIP_v4.txt and DNSBLIP_v6.txt are written ($pfb['dbdir'])
-	Top1m         string // the TOP1M whitelist the Extras stage writes (pfbalexawhitelist.txt)
+	Top1m         string // the TOP1M whitelist the Update writes before the build (pfbalexawhitelist.txt)
 	PSL           string // the PSL authority the package ships
 	SafeSearchDir string // the folder of the package's SafeSearch lists, pfb_dnsbl.<name>.conf
 	// Snapshot is the file the build writes pfB-DNS's decider snapshot to, built from the set it published (issue #4303); ""
