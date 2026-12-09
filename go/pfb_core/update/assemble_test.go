@@ -751,6 +751,26 @@ func TestAChangedTop1MRebuildsTheDNSBLDataInTheSameUpdate(t *testing.T) {
 	top1m("new.org")
 }
 
+// WHEN the TOP1M whitelist cannot be rebuilt THEN DNSBL keeps the previous one and the error log says why (#4522).
+func TestATop1MWhitelistThatCannotBeRebuiltKeepsThePreviousOneAndIsAnError(t *testing.T) {
+	fx := newLoopFixture(t)
+	policy := fx.settings["policy/dnsbl"]
+	policy["top1m"], policy["top1mCount"] = true, int64(2)
+	policy["top1mInclusions"] = []any{map[string]any{"tld": "com"}}
+	fx.reply(t)
+	touch(t, filepath.Join(fx.db, "pfbalexawhitelist.txt"), "kept.com\n")
+	if _, err := fx.run(t, manual()); err != nil {
+		t.Fatal(err)
+	}
+	if got := storeMembers(t, fx.storeOf(), dnsbl.Top1mID); !slices.Equal(got, []string{"kept.com"}) {
+		t.Errorf("dnsbl/top1m = %q, want the previous whitelist", got)
+	}
+	b, _ := os.ReadFile(filepath.Join(fx.logs, "error.log"))
+	if !strings.Contains(string(b), "TOP1M whitelist not rebuilt: top-1m.csv not found") {
+		t.Errorf("error.log = %q, want the reason the TOP1M whitelist was not rebuilt", b)
+	}
+}
+
 // outsideWindow is an apply window that does not hold now, three hours wide around it.
 func outsideWindow(t *testing.T) string {
 	now := time.Now()
