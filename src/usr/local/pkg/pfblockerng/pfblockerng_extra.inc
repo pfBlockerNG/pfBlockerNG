@@ -3655,12 +3655,6 @@ function pfb_category_update_identity_errors(array $post_data, array $post_ids, 
 	return $errors;
 }
 
-/** Consumers must not read a GeoIP generation interrupted during publication. */
-function pfb_geoip_generation_ready(): bool {
-	global $pfb;
-	return empty($pfb['ccdir']) || !is_file($pfb['ccdir'] . '/.pfb_generation_swapping');
-}
-
 /** True when a dynamic group has at least one source row the runtime can process. */
 function pfb_schedule_group_active_rows(mixed $rows): bool
 {
@@ -6851,16 +6845,6 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 			pfb_due_ledger_set_pending('cron', $pfb['dbdir']);
 			pfb_logger("\n Outpost apply: outside the apply window, the changes are marked pending.\n", 1);
 			return $status = pfb_outpost_report($out, []) ? 0 : 1;
-		}
-		if (!pfb_geoip_generation_ready()) {
-			if ($repaired !== []) {
-				pfb_outpost_issues($request['issues']);
-			}
-			pfb_mark_pending_changes();
-			pfb_due_ledger_set_pending('cron', $pfb['dbdir']);
-			pfb_logger("\n Outpost apply deferred: GeoIP generation swap in progress; pending changes retained.\n", 1);
-			// as version 1: a manual Update's pass fails, the apply and the scheduled Updates defer with success
-			return $status = pfb_outpost_report($out, []) && $request['trigger'] !== 'manual' ? 0 : 1;
 		}
 		if ($request['trigger'] === 'apply') {
 			$was = pfb_due_ledger_is_pending('cron', $pfb['dbdir']);

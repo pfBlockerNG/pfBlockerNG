@@ -918,30 +918,6 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame(['feed/ipv4:Foo_v4'], array_keys($ledger['ip'] ?? []), 'the ip entries: ' . json_encode($ledger));
 	}
 
-	/** @return array<string, array{0: string, 1: int}> a trigger, and the exit status of its apply while GeoIP is not ready */
-	public static function triggersWhileGeoipIsNotReady(): array
-	{
-		return ['scheduled' => ['scheduled', 0], 'retry' => ['retry', 0], 'apply' => ['apply', 0], 'manual' => ['manual', 1]];
-	}
-
-	/** WHILE a GeoIP generation swap is in progress the apply applies nothing and keeps the changes pending, exiting as version 1 does. */
-	#[DataProvider('triggersWhileGeoipIsNotReady')]
-	public function testWhileGeoipIsNotReadyNothingIsAppliedAndTheChangesStayPending(string $trigger, int $exit): void
-	{
-		$apply = self::at([self::ABUSE => ['1', self::OLD]]);
-		$apply['files']['{ccdir}/.pfb_generation_swapping'] = [];
-		$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => $trigger])];
-		$r = $this->applyOnce($apply);
-
-		$this->assertSame($exit, $r['exit'], $r['log']);
-		$this->assertSame(0, $r['fetches']['calls'], 'nothing was fetched');
-		$this->assertSame([['version' => 2]], $r['resultLines']);
-		$this->assertSame([], self::pushes($r));
-		$this->assertSame([self::ABUSE => '1'], self::generations($r));
-		$this->assertTrue($r['pending']);
-		$this->assertTrue($r['ledgerPending']);
-	}
-
 	/** @return array<string, array{array<string, mixed>}> a lock another process holds */
 	public static function locksHeldElsewhere(): array
 	{

@@ -9328,7 +9328,7 @@ function pfb_geoip_generation_read_lock() {
 		$GLOBALS['pfb_geoip_generation_read_depth']++;
 		return $GLOBALS['pfb_geoip_generation_read_lock'];
 	}
-	if (empty($pfb['ccdir']) || !pfb_geoip_generation_ready()) {
+	if (empty($pfb['ccdir'])) {
 		return FALSE;
 	}
 	$lock = @fopen(pfb_geoip_generation_lock_path($pfb['ccdir']), 'c');
@@ -9336,11 +9336,6 @@ function pfb_geoip_generation_read_lock() {
 		if (is_resource($lock)) {
 			@fclose($lock);
 		}
-		return FALSE;
-	}
-	if (!pfb_geoip_generation_ready()) {
-		@flock($lock, LOCK_UN);
-		@fclose($lock);
 		return FALSE;
 	}
 	$GLOBALS['pfb_geoip_generation_read_lock'] = $lock;
