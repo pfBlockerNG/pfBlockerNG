@@ -358,6 +358,20 @@ func (u *updater) extrasStage() error {
 	return u.outcome(line)
 }
 
+// top1mWhitelist builds pfbalexawhitelist.txt from top-1m.csv before each DNSBL build that reads it (TOP1M on), as the
+// former PHP pass did (#4522); a build that fails keeps the previous whitelist.
+func (u *updater) top1mWhitelist() {
+	if !u.extras.Settings.Top1M {
+		return
+	}
+	p := u.snap["policy/dnsbl"]
+	res := feedfetch.Top1MWhitelist(feedfetch.Top1MWhitelistConfig{DBDir: u.loop.DBDir, Provider: u.extras.Settings.Top1MProvider,
+		Inclusions: settingItems(p["top1mInclusions"], "tld"), Count: num(p, "top1mCount")})
+	if !res.Published {
+		u.sinks.Line(true, "Core Updater: TOP1M whitelist not rebuilt: %s\n", res.Reason)
+	}
+}
+
 // changeDetection is stages 6 and 7: the work list and its change detection, and the apply-window decision.
 func (u *updater) changeDetection() error {
 	zone := time.Local
@@ -590,6 +604,7 @@ func (u *updater) publishDNSBLStage() error {
 	if err := u.foldDNSBL(); err != nil {
 		return err
 	}
+	u.top1mWhitelist()
 	out, err := DNSBLSet{Store: u.store, FeedDir: u.db("dnsbl"), ListDir: u.loop.DBDir, Top1m: u.db("pfbalexawhitelist.txt"),
 		PSL: filepath.Join(u.loop.PkgDir, "dnsbl_psl"), SafeSearchDir: u.loop.PkgDir, Snapshot: filepath.Join(u.stateDir, "dnsbl.snapshot")}.Build(context.Background(),
 		DNSBLInput{Settings: u.snap, Changed: u.changed})
