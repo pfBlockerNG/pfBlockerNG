@@ -253,6 +253,34 @@ func TestAManualUpdateRunsTheProgramAndGetUpdateShowsIt(t *testing.T) {
 	}
 }
 
+// The first poll after Start: the next Update holds the lifetime lock before its worker publishes a receipt, so the receipt
+// on disk is the previous Update's, already recorded. GetUpdate shows the view rather than stopping the page (issue #4517).
+func TestGetUpdateWhileTheNextUpdateIsAdmittedShowsTheView(t *testing.T) {
+	c, _ := startUpdateCore(t)
+	logPath := filepath.Join(c.state, "update.log")
+	receipt := `{"version":1,"nonce":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","path":"/bin/true",` +
+		`"request":{"trigger":"manual","scope":"both","force":"none"},"startedAt":100,"finishedAt":200,"exitCode":0,"settled":true,` +
+		`"result":{"outcomes":null,"attempted":null,"geoipReady":null}}`
+	if err := os.WriteFile(logPath+".status", []byte(receipt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(logPath+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+
+	got := c.post("GetUpdate", `{}`)
+	var view updateView
+	if got.status != http.StatusOK || json.Unmarshal(got.body, &view) != nil || !view.Running || view.Update == nil ||
+		view.Update.StartedAt != 100 {
+		t.Errorf("GetUpdate while the next Update is admitted = %d %s, want the running view", got.status, got.body)
+	}
+}
+
 func TestAManualUpdateDefaultsToBothScopesAndNoForce(t *testing.T) {
 	c, f := startUpdateCore(t)
 	f.release()
