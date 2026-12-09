@@ -2620,7 +2620,7 @@ function pfb_dns_listen_vips(): array {
 	}
 	$result = [];
 	$vips = config_get_path('virtualip/vip', []);
-	$receiver = pfb_sync_receive_state_read($GLOBALS['pfb']['dbdir'])['accepted_digest'] !== NULL;
+	$receiver = pfb_sync_receive_state_read($GLOBALS['pfb']['outpostdir'])['accepted_digest'] !== NULL;
 	foreach ([4, 6] as $family) {
 		$id = (string) PfbConfig::read("gen/pfb_dns_listen_vip{$family}");
 		// The address in use: a sender's own, a receiver's synced one.
@@ -3714,33 +3714,56 @@ function pfb_outpost_adopt(string $from, string $to, int $owner = 0): array {
 		if ($st === FALSE || ($st['mode'] & 0170000) !== 0100000 || $st['nlink'] !== 1 || $st['uid'] !== $owner) {
 			continue;
 		}
-		clearstatcache(TRUE, $target);
 		$have = @lstat($target);
 		if ($have !== FALSE && $have['mtime'] >= $st['mtime']) {
 			continue;
 		}
 		$in = @fopen($source, 'rb');
-		$opened = $in === FALSE ? FALSE : fstat($in);
-		if ($opened === FALSE || $opened['dev'] !== $st['dev'] || $opened['ino'] !== $st['ino']) {
-			if ($in !== FALSE) {
-				fclose($in);
-			}
+		if ($in === FALSE) {
 			continue;
 		}
-		$content = stream_get_contents($in);
+		$opened = fstat($in);
+		$content = $opened !== FALSE && $opened['dev'] === $st['dev'] && $opened['ino'] === $st['ino'] ? stream_get_contents($in) : FALSE;
 		fclose($in);
-		$tmp = @tempnam($to, ".{$name}.");
-		if ($content === FALSE || $tmp === FALSE) {
+		$tmp = $content === FALSE ? FALSE : @tempnam($to, ".{$name}.");	// made 0600
+		if ($tmp === FALSE) {
 			continue;
 		}
-		if (!@chmod($tmp, 0600) || @file_put_contents($tmp, $content) !== strlen($content) || !@touch($tmp, $st['mtime'])
-		    || !@rename($tmp, $target)) {
+		if (@file_put_contents($tmp, $content) !== strlen($content) || !@touch($tmp, $st['mtime']) || !@rename($tmp, $target)) {
 			@unlink($tmp);
 			continue;
 		}
 		$adopted[] = $name;
 	}
 	sort($adopted);
+	return $adopted;
+}
+
+/** Left in the driver's folder by the first install (issue #4450): a later one copies no 4.0 file the driver has deleted since. */
+const PFB_OUTPOST_ADOPTED_MARK = '.pfb_adopted';
+
+/**
+ * pfb_outpost_adopt() on the first install only. A feed pass 4.0 started holds 4.0's lock in $from, which this package's
+ * hold does not see, so while that lock is there the copy first waits up to $wait_s for a running pass ($running, the
+ * process list by default) to end: the ledgers it writes are then complete.
+ *
+ * @return list<string> the names copied, sorted
+ */
+function pfb_outpost_adopt_once(string $from, string $to, float $wait_s = PFB_INSTALL_FEED_PASS_WAIT, ?callable $running = NULL,
+    int $owner = 0): array {
+	$mark = "{$to}/" . PFB_OUTPOST_ADOPTED_MARK;
+	if (file_exists($mark)) {
+		return [];
+	}
+	if (is_file("{$from}/pfb_feed_pass.lock")) {
+		$running ??= 'pfb_update_pass_running';
+		$deadline = microtime(TRUE) + $wait_s;
+		while ($running() && microtime(TRUE) < $deadline) {
+			usleep(500000);
+		}
+	}
+	$adopted = pfb_outpost_adopt($from, $to, $owner);
+	@touch($mark);
 	return $adopted;
 }
 
@@ -10883,7 +10906,7 @@ function pfb_software_provenance_ok(): bool {
 	return pfb_software_is_our_build(pfb_pkg_installed_repo(pfb_pkg_installed_name()));
 }
 
-// issue #1204: hidden dbdir sentinel suppressing the scheduled cron-tick verb without
+// issue #1204: hidden sentinel in the driver's folder suppressing the scheduled cron-tick verb without
 // touching config.xml (house pattern: PFB_SOFTWARE_PANEL_OVERRIDE above). Presence-only
 // -- the file's content is never read. $path/$dbdir are injectable for off-box tests.
 function pfb_cron_disable_path(?string $dbdir = NULL): string {
@@ -19117,7 +19140,7 @@ function pfb_daemon_filterlog() {
 							return pfb_filter($resolved_host, PFB_FILTER_HOSTNAME, 'pfb_daemon_filterlog', 'Unknown');
 						},
 					];
-					$lists = pfb_ip_lists_digest($ip_lists_seen, $ip_lists_digest, "{$pfb['outpostdir']}/ip_lists.xxhash128");
+					$lists = pfb_ip_lists_digest($ip_lists_seen, $ip_lists_digest, "{$pfb['dbdir']}/ip_lists.xxhash128");
 					$geoip_gen = pfb_ip_cache_geoip_generation("{$pfb['geoipshare']}/GeoLite2-Country.mmdb");
 					if ($crowdsec) {
 						// A CrowdSec row stays out of the IP cache, which answers pfB rows: it reads a pfB row's GeoIP and rDNS,
@@ -19677,7 +19700,7 @@ function pfb_feed_pass_busy(): bool {
 	$lockpath = "{$pfb['outpostdir']}/pfb_feed_pass.lock";
 	$probe = @fopen($lockpath, 'c');
 	if ($probe === FALSE) {
-		return FALSE;	// fail open: an unwritable dbdir never reports busy
+		return FALSE;	// fail open: an unwritable driver's folder never reports busy
 	}
 	if (!@flock($probe, LOCK_EX | LOCK_NB)) {
 		@fclose($probe);
@@ -20556,8 +20579,9 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	// Maintain pfBlockerNG settings and database files if $pfb['keep'] is ON.
 	if ($pfb['keep'] !== PfbToggle::On) {
 		update_status(" Removing all customizations/data...");
-		// Remove pfBlockerNG log and DB folder
+		// Remove pfBlockerNG log, DB and driver folders
 		rmdir_recursive("{$pfb['dbdir']}");
+		rmdir_recursive("{$pfb['outpostdir']}");
 		rmdir_recursive("{$pfb['logdir']}");
 
 		// ADR-38: remove the dedicated syslog-export log + its newsyslog rotations.

@@ -220,12 +220,8 @@ aliastables() {
 			chgrp -f unbound /var/unbound
 		fi
 		# issue #4450: an archive an older package wrote holds the due ledger in Core's database folder; root writes no
-		# member there (Core's folders, overridable for tests)
-		set --
-		for _core in ${pfbcoretree:-/var/db/pfblockerng/}; do
-			set -- "$@" --exclude "${_core}*"
-		done
-		pfb_archive_extract "${aliasarchive}" "$@"
+		# member there (Core's folder, overridable for tests)
+		pfb_archive_extract "${aliasarchive}" --exclude "${pfbcoretree:-/var/db/pfblockerng/}*"
 	fi
 }
 

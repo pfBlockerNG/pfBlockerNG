@@ -2229,7 +2229,7 @@ boundary the PHP file cannot safely share), merged read-only by the widget.
 
 ### Ledger shape and the two-file boundary
 
-The PHP-owned ledger is `{$pfb['dbdir']}/pfb_sync_status.json`, a nested
+The PHP-owned ledger is `{$pfb['outpostdir']}/pfb_sync_status.json`, a nested
 `{facility: {item: {stage: {message, first_seen, last_seen}}}}` object (`facility` ∈
 `ip`/`dnsbl`; `stage` ∈ `download`/`apply`/`dedup`/`parse`). Pure, clock-injectable, atomic
 (temp-write → `rename`, no `fsync` — same as `pfb_due_ledger_*`) read/write/open/close/
