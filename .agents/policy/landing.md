@@ -63,9 +63,9 @@ the PR opens; the PR's first audit comment carries its findings ledger.
 Once the PR is open:
 
 1. **The CI wait — arm it NOW.** CI run on pushed head regardless of review state: start check-poll (`scripts/agent/wait-checks.sh --repo OWNER/REPO --pr N`, self-exiting, result file's LAST line is verdict) so clean PR's checks already green when review gate close. Fix push re-trigger CI — stop stale wait, re-arm after LAST fix push. Early verdict valid only for head SHA it watched. Flow abort anywhere → stop this wait as part of trigger sweep.
-2. **Bots and contributors.** Codex, CodeRabbit, any other bot, and contributors may
-   comment. CodeRabbit and Codex are **not** armed here; they are asked once at the end
-   (next sections).
+2. **Bots and contributors.** Check for [automatic Leveret reviews](review-bots.md#leveret)
+   where enabled. Ask CodeRabbit and Codex once at the end. Triage bot and contributor
+   comments as they arrive.
 
 Whichever reviews arrive, **every comment of every review received is handled**; triage below never change with source.
 
