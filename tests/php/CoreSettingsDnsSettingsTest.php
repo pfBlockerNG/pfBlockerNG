@@ -253,7 +253,7 @@ final class CoreSettingsDnsSettingsTest extends TestCase
 	{
 		// Given a tick sandbox in which no scheduled job is due (as TickApplyReconciliationTest has it)
 		$GLOBALS['pfb_test_process_running'] = ['unbound' => TRUE];
-		foreach (['dbdir', 'schedule_state_dir', 'aliasdir', 'dnsbldir'] as $key) {
+		foreach (['dbdir', 'outpostdir', 'schedule_state_dir', 'aliasdir', 'dnsbldir'] as $key) {
 			$GLOBALS['pfb'][$key] = $this->dir;
 		}
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dir}/pfb_pending_changes";

@@ -25,7 +25,7 @@ final class Top1mTeardownDirectoryTest extends TestCase
 			'unbound_py_sources' => "{$this->tmp}/pfb_py_sources.json",
 			'unbound_py_rawdir'  => "{$this->tmp}/pfb_py_raw",
 			'unbound_py_top1m'   => "{$this->tmp}/unbound/pfb_py_top1m.txt",
-			'dbdir'              => "{$this->tmp}/db",
+			'dbdir'              => "{$this->tmp}/db", 'outpostdir' => "{$this->tmp}/db",
 		]);
 	}
 

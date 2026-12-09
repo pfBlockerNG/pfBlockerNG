@@ -1249,7 +1249,7 @@ def test_ip_relock_acquisition_error_names_failure_and_keeps_live_and_store_stat
     vm = smoke_vm
     target = "198.18.7.9"
     sibling = "198.19.52.7"
-    lock_path = "/var/db/pfblockerng/pfb_feed_pass.lock"
+    lock_path = "/var/db/pfb_outpost/pfb_feed_pass.lock"
     feed_url = helpers.write_local_feed(vm, "ui_ip_relock_error.txt", f"{target}\n{sibling}\n")
     spec = helpers.IpCase(aliasname="uiiprelockerr", feed_url=feed_url, header="uiiprelockerr")
     table = spec.alias

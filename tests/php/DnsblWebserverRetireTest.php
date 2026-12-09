@@ -28,10 +28,11 @@ final class DnsblWebserverRetireTest extends TestCase
 		$GLOBALS['pfb_test_service_running'] = ['pfb_dnsbl' => FALSE];
 		$this->dir = sys_get_temp_dir() . '/pfb_retire_' . getmypid() . '_' . bin2hex(random_bytes(4));
 		$this->assertTrue(mkdir($this->dir, 0700, TRUE));
-		foreach (['dbdir', 'dnsbl_conf', 'dnsbl_cert', 'unbound_py_vip', 'log', 'filter_configure'] as $k) {
+		foreach (['dbdir', 'outpostdir', 'dnsbl_conf', 'dnsbl_cert', 'unbound_py_vip', 'log', 'filter_configure'] as $k) {
 			$this->saved[$k] = $GLOBALS['pfb'][$k] ?? NULL;
 		}
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dir;
 		$GLOBALS['pfb']['dnsbl_conf'] = "{$this->dir}/pfb_dnsbl_lighty.conf";
 		$GLOBALS['pfb']['dnsbl_cert'] = "{$this->dir}/dnsbl_cert.pem";
 		$GLOBALS['pfb']['unbound_py_vip'] = "{$this->dir}/pfb_py_vip";

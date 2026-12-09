@@ -30,10 +30,10 @@ from .test_smoke_tick import (
     _seed_ss_refresh_positive_control,
 )
 
-SENTINEL = "/var/db/pfblockerng/.pfb_cron_disable"
+SENTINEL = "/var/db/pfb_outpost/.pfb_cron_disable"
 PHP = "/usr/local/bin/php"
 CLI = "/usr/local/www/pfblockerng/pfblockerng.php"
-DUTY_LOCKS = (f"{h.PFB_DBDIR}/pfb_ss_refresh.lock", f"{h.PFB_DBDIR}/pfb_apply_reconcile.lock")
+DUTY_LOCKS = (f"{h.PFB_OUTPOSTDIR}/pfb_ss_refresh.lock", f"{h.PFB_OUTPOSTDIR}/pfb_apply_reconcile.lock")
 CORE_LOG = "/var/log/pfblockerng/core.log"
 FLIP_RUNS = "maintenance runs again:"
 FLIP_SKIPS = "maintenance skips its runs:"

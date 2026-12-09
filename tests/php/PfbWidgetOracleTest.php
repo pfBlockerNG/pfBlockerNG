@@ -144,7 +144,7 @@ final class PfbWidgetOracleTest extends TestCase
 			'pfb_dns'        => PfbToggle::On,
 			'dnsbl'          => PfbToggle::On,
 			'unbound_state'  => PfbToggle::On,
-			'dbdir'          => $this->dir,	// PHP-owned ledger (pfb_sync_status.json)
+			'dbdir'          => $this->dir, 'outpostdir' => $this->dir,	// PHP-owned ledger (pfb_sync_status.json)
 			'config'         => [],
 		];
 	}

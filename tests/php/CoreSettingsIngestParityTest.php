@@ -59,6 +59,7 @@ final class CoreSettingsIngestParityTest extends TestCase
 		}
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dir}/pending";
 		$GLOBALS['pfb']['dbdir'] = "{$this->dir}/db";
+		$GLOBALS['pfb']['outpostdir'] = "{$this->dir}/db";
 		$this->assertTrue(mkdir("{$this->dir}/db", 0700));
 		$GLOBALS['pfb']['metrics_lock'] = "{$this->dir}/metrics.lock";
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";

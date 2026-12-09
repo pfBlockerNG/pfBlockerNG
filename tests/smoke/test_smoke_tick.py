@@ -87,7 +87,7 @@ def _reset_ledger(deployed_vm: SmokeVM) -> None:
 # Constants
 # ---------------------------------------------------------------------------
 
-LEDGER_PATH = "/var/db/pfblockerng/pfb_due_ledger.json"
+LEDGER_PATH = "/var/db/pfb_outpost/pfb_due_ledger.json"
 _LEDGER_DIR = "/var/db/pfblockerng"
 _PHP = "/usr/local/bin/php"
 _PFB_PHP = "/usr/local/www/pfblockerng/pfblockerng.php"
@@ -245,7 +245,7 @@ def _reset_ss_extdns(vm: SmokeVM) -> None:
 
 
 _ENABLE_CB_CFG = "installedpackages/pfblockerng/config/0/enable_cb"
-_DUTY_LOCKS = (f"{h.PFB_DBDIR}/pfb_ss_refresh.lock", f"{h.PFB_DBDIR}/pfb_apply_reconcile.lock")
+_DUTY_LOCKS = (f"{h.PFB_OUTPOSTDIR}/pfb_ss_refresh.lock", f"{h.PFB_OUTPOSTDIR}/pfb_apply_reconcile.lock")
 # The tick keeps no due-ledger row of its own any more (issue #3996): Core decides when it runs.
 _RETIRED_TICK_ROWS = ("ss_refresh", "apply_reconcile", "_meta")
 

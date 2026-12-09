@@ -19,6 +19,7 @@ final class PackageResyncUpdateStartTest extends TestCase
 	private string $marker;
 	private string $dbdir;
 	private mixed $originalDbdir;
+	private mixed $savedOutpostdir = NULL;
 
 	protected function setUp(): void
 	{
@@ -27,9 +28,11 @@ final class PackageResyncUpdateStartTest extends TestCase
 		$GLOBALS['pfb']['pending_marker'] = $this->marker;
 		// the resync's lifecycle record goes under the database folder: a private one, never the host's
 		$this->originalDbdir = $GLOBALS['pfb']['dbdir'] ?? NULL;
+		$this->savedOutpostdir = $GLOBALS['pfb']['outpostdir'] ?? NULL;
 		$this->dbdir = sys_get_temp_dir() . '/pfb_resync_' . bin2hex(random_bytes(6));
 		mkdir($this->dbdir);
 		$GLOBALS['pfb']['dbdir'] = $this->dbdir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dbdir;
 	}
 
 	protected function tearDown(): void
@@ -37,6 +40,7 @@ final class PackageResyncUpdateStartTest extends TestCase
 		unset($GLOBALS['pfb']['pending_marker']);
 		@unlink($this->marker);
 		$GLOBALS['pfb']['dbdir'] = $this->originalDbdir;
+		$GLOBALS['pfb']['outpostdir'] = $this->savedOutpostdir;
 		rmdir_recursive($this->dbdir);
 	}
 

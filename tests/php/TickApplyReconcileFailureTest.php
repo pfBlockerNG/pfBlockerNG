@@ -22,7 +22,7 @@ final class TickApplyReconcileFailureTest extends TestCase
 		$this->hadG = array_key_exists('g', $GLOBALS);
 		$this->originalG = $GLOBALS['g'] ?? [];
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'] ?? [], [
-			'dbdir' => $this->dir,
+			'dbdir' => $this->dir, 'outpostdir' => $this->dir,
 			'pending_marker' => "{$this->dir}/pfb_pending_changes",
 			'schedule_state_dir' => $this->dir,
 			'log' => "{$this->dir}/pfblockerng.log",

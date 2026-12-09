@@ -29,6 +29,7 @@ final class GeoipGoLayoutTest extends TestCase
 		$this->assertTrue(symlink('.cc.123.0123abcd', "{$this->dir}/share/cc"));
 		$GLOBALS['pfb']['ccdir'] = "{$this->dir}/share/cc";
 		$GLOBALS['pfb']['dbdir'] = "{$this->dir}/db";
+		$GLOBALS['pfb']['outpostdir'] = "{$this->dir}/db";
 	}
 
 	protected function tearDown(): void

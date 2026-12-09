@@ -17,7 +17,7 @@ final class DnsOwnedCollectorTest extends TestCase
 		$this->root = sys_get_temp_dir() . '/pfb_owned_collect_' . bin2hex(random_bytes(8));
 		mkdir($this->root);
 		// DNSBL runs only while the package, pfB-DNS and DNSBL are all on (issue #3770)
-		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'], ['enable'=>PfbToggle::On,'pfb_dns'=>PfbToggle::On,'dnsbl'=>PfbToggle::On,'dnsbldir'=>$this->root,'dbdir'=>$this->root,'schedule_state_dir'=>$this->root]);
+		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'], ['enable'=>PfbToggle::On,'pfb_dns'=>PfbToggle::On,'dnsbl'=>PfbToggle::On,'dnsbldir'=>$this->root,'dbdir'=>$this->root, 'outpostdir' =>$this->root,'schedule_state_dir'=>$this->root]);
 		$db = new SQLite3("$this->root/info");
 		$db->exec('CREATE TABLE dnsbl(groupname TEXT,timestamp TEXT,entries INTEGER,counter INTEGER)');
 		$db->exec("INSERT INTO dnsbl VALUES ('DNSBL_Regex','',2,15)");

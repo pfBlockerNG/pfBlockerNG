@@ -32,6 +32,7 @@ final class CoreSettingsPendingTokenTest extends TestCase
 		$this->marker = "{$this->dir}/pending";
 		$GLOBALS['pfb']['pending_marker'] = $this->marker;
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dir;
 		$GLOBALS['pfb']['core_revision_key'] = "{$this->dir}/core_revision.key";
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";

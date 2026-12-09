@@ -66,7 +66,7 @@ trait DnsProxyMovedResolverFixtureTrait
 		$GLOBALS['g']['varrun_path'] = $this->tmp;
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'] ?? [], [
 			'logdir' => $this->tmp, 'log' => "{$this->tmp}/pfb.log", 'errlog' => "{$this->tmp}/pfb.err",
-			'dnsbldir' => $this->tmp, 'dbdir' => $this->tmp, 'dnsdir' => "{$this->tmp}/dnsdir",
+			'dnsbldir' => $this->tmp, 'dbdir' => $this->tmp, 'outpostdir' => $this->tmp, 'dnsdir' => "{$this->tmp}/dnsdir",
 			'dnsbl_file' => "{$this->tmp}/pfb_dnsbl", 'dnsbl_cache' => "{$this->tmp}/pfb_py_cache.sqlite",
 			'dnsbl_unlock' => "{$this->tmp}/dnsbl_unlock",
 			'unbound_py_sources' => "{$this->tmp}/pfb_sources.json",

@@ -3744,7 +3744,7 @@ function pfb_outpost_adopt(string $from, string $to, int $owner = 0): array {
 	return $adopted;
 }
 
-/** The Outpost apply's cursor file in the database folder (issue #4037), and the largest one that is read. */
+/** The Outpost apply's cursor file in the driver's folder (issue #4037), and the largest one that is read. */
 const PFB_OUTPOST_CURSOR_FILE = 'pfb_apply_cursors.json';
 const PFB_OUTPOST_CURSOR_MAX = 1048576;
 
@@ -4309,7 +4309,7 @@ function pfb_outpost_fetch(string $id, ?array $cursor, string $mirror, string $w
 	}
 }
 
-/** The cursor file: $path, or with NULL pfb_apply_cursors.json in the database folder. */
+/** The cursor file: $path, or with NULL pfb_apply_cursors.json in the driver's folder. */
 function pfb_outpost_cursor_path(?string $path): string {
 	global $pfb;
 	return $path ?? "{$pfb['outpostdir']}/" . PFB_OUTPOST_CURSOR_FILE;

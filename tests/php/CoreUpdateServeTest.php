@@ -26,6 +26,7 @@ final class CoreUpdateServeTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_core_update_' . getmypid() . '_' . bin2hex(random_bytes(6));
 		mkdir($this->dir, 0755, TRUE);
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dir;
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dir}/pfb_pending_changes";
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfb.log";
 		$GLOBALS['pfb']['run_stdout_override'] = FALSE;

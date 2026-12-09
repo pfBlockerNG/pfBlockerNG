@@ -32,7 +32,7 @@ PHP = "/usr/local/bin/php"
 PFB_PHP = "/usr/local/www/pfblockerng/pfblockerng.php"
 # The PHP scheduler's state file and its lock (schedule_state_dir defaults to /usr/local/etc): retired at the install.
 RETIRED_STATE = ("/usr/local/etc/pfb_schedule_state.json", "/usr/local/etc/pfb_schedule_state.json.lock")
-LEDGER = "/var/db/pfblockerng/pfb_due_ledger.json"
+LEDGER = "/var/db/pfb_outpost/pfb_due_ledger.json"
 # Outer bound on an Update Core runs: salvage only, never an assertion about duration.
 UPDATE_WATCHDOG = 600.0
 

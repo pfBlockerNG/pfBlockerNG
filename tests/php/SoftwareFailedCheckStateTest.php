@@ -62,6 +62,7 @@ final class SoftwareFailedCheckStateTest extends TestCase
 
 	private bool $hadDbdir = FALSE;
 	private mixed $savedDbdir = NULL;
+	private mixed $savedOutpostdir = NULL;
 	private bool $hadConfig = FALSE;
 	private mixed $savedConfig = NULL;
 
@@ -71,7 +72,9 @@ final class SoftwareFailedCheckStateTest extends TestCase
 		mkdir($this->dbdir, 0755, TRUE);
 		$this->hadDbdir   = isset($GLOBALS['pfb']) && array_key_exists('dbdir', $GLOBALS['pfb']);
 		$this->savedDbdir = $GLOBALS['pfb']['dbdir'] ?? NULL;
+		$this->savedOutpostdir = $GLOBALS['pfb']['outpostdir'] ?? NULL;
 		$GLOBALS['pfb']['dbdir'] = $this->dbdir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dbdir;
 
 		$GLOBALS['pfb_test_file_notices']   = [];
 		$GLOBALS['pfb_test_pkg_locked']     = FALSE;
@@ -100,6 +103,7 @@ final class SoftwareFailedCheckStateTest extends TestCase
 		);
 		if ($this->hadDbdir) {
 			$GLOBALS['pfb']['dbdir'] = $this->savedDbdir;
+			$GLOBALS['pfb']['outpostdir'] = $this->savedOutpostdir;
 		} else {
 			unset($GLOBALS['pfb']['dbdir']);
 		}

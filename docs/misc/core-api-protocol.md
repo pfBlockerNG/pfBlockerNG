@@ -442,7 +442,7 @@ whose value changed. Groups and feeds are matched by key: a rename is a delete a
 the old one go); the ones Core keeps take their slots in Core's order, one that does not project keeps its slot; a
 deleted name or header goes with every stored duplicate of it. A feed added to a group whose first row has no source
 is refused (pfBlockerNG ignores every row of such a group). The revision is keyed (HMAC with a per-box key, root's
-alone, in `/var/db/pfblockerng/core_revision.key`), so it confirms no guess of a credential. `bindAddress` is the
+alone, in `/var/db/pfb_outpost/core_revision.key`), so it confirms no guess of a credential. `bindAddress` is the
 interface's IPv4 address, so a changed interface address moves the revision.
 
 A group whose stored Source Interface is missing or has no IPv4 address does not project, including IPv6 groups. Hiding a
@@ -1749,7 +1749,7 @@ system without that user starts Core with no client.*
   boot with the package's services. A removal stops it and deletes the script. Regenerating the script deletes
   the #3842/#3913 leftovers: `settings.json`, `settings.json.tmp` and `settings.lock` in the state directory, and
   `core_pushed` / `core_push_failed` in `/var/db/pfblockerng`, and (#3941) the PHP scheduler's `pfb_schedule_state.json` in
-  `/usr/local/etc` and the schedule entries of `/var/db/pfblockerng/pfb_due_ledger.json` (`extra:dcc`, `extra:bl`, the cache
+  `/usr/local/etc` and the schedule entries of `/var/db/pfb_outpost/pfb_due_ledger.json` (`extra:dcc`, `extra:bl`, the cache
   stamp and the times of `cron`; its `pending_apply` flag, `ss_refresh` and `apply_reconcile` stay). With Keep Settings off, a removal also deletes the state
   directory once `pfb_core` is stopped (`pfb_core_state_teardown()`).
 - **Paths.** Core reads every path from a flag (`--resource-dir`, `--feed-local-dir`, `--script-dir` and `--rsync-bin` must be absolute: a relative one is a usage error; the rc script passes `--resource-dir`, which the Core Updater publishes into). It names no pfSense path and imports nothing but the standard library, its
@@ -1791,7 +1791,7 @@ baseline and requests the TOP1M rebuild only after `write_config()` succeeded. A
 a written save they call `pfb_core_settings_changed(NULL, TRUE)` (`SettingsChanged`); the tick calls it unforced (compare,
 then notify). The Groups pages and the DNSBL Category (Blacklist) page notify the same way after their written saves, pinned
 by `CoreSettingsFeedPageSavesTest`. A save works while Core is down. A failed notice is logged once per outage and kept in
-`/var/db/pfblockerng/core_settings_failed` until one succeeds; DNS General shows it as a notice. Pinned by
+`/var/db/pfb_outpost/core_settings_failed` until one succeeds; DNS General shows it as a notice. Pinned by
 `CoreSettingsBackendTest`, `CoreSettingsChangedTest`, `CoreSettingsPageSavesTest` and `CoreSettingsValidateTimeoutTest`.
 
 A package without `pfb-core` is not supported. `stage_pfb_dns()` in `scripts/build-pkg-portable.py` stages `pfb-core` in the

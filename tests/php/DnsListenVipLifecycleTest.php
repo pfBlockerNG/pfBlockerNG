@@ -21,6 +21,7 @@ final class DnsListenVipLifecycleTest extends TestCase
 		mkdir($this->dir, 0700);
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dir;
 		$GLOBALS['pfb']['log'] = $this->dir . '/pfblockerng.log';
 		$GLOBALS['pfb_test_vip_list'] = [];
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1', 'lo0' => '127.0.0.1'];

@@ -26,7 +26,7 @@ require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
 global $g, $pfb;
 pfb_global();
 
-// issue #4450: the driver files a 4.0 install kept in Core's database folder move to the driver's, first, before anything
+// issue #4450: the driver files a 4.0 install kept in Core's database folder are copied to the driver's, first, before anything
 // reads them (the settings-family restore below, the ledgers)
 $pfb_adopted = pfb_outpost_adopt($pfb['dbdir'], $pfb['outpostdir']);
 if ($pfb_adopted !== []) {

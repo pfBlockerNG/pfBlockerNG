@@ -15,6 +15,7 @@ trait DnsblNatWriterSeedTrait
 
 		$GLOBALS['config'] = [];
 		$pfb['dbdir']      = $dir;
+		$pfb['outpostdir']      = $dir;
 		$pfb['dnsbl_conf'] = "{$dir}/lighty.conf";
 		$pfb['dnsbl_cert'] = "{$dir}/cert.pem";
 		$pfb['unbound_py_vip'] = "{$dir}/pfb_py_vip";

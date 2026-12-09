@@ -59,7 +59,7 @@ def deployed_vm(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[SmokeVM
 # Constants
 # ---------------------------------------------------------------------------
 
-LEDGER_PATH = "/var/db/pfblockerng/pfb_due_ledger.json"
+LEDGER_PATH = "/var/db/pfb_outpost/pfb_due_ledger.json"
 _SS_LOCK = "/var/db/pfblockerng/pfb_ss_refresh.lock"
 _PHP = "/usr/local/bin/php"
 _PFB_PHP = "/usr/local/www/pfblockerng/pfblockerng.php"

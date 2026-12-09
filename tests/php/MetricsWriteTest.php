@@ -42,6 +42,7 @@ final class MetricsWriteTest extends TestCase
 			mkdir("{$this->root}/{$sub}", 0777, TRUE);
 		}
 		$pfb['dbdir']              = "{$this->root}/db";
+		$pfb['outpostdir']              = "{$this->root}/db";
 		$pfb['dnsbldir']           = "{$this->root}/db";
 		$pfb['schedule_state_dir'] = "{$this->root}/db";
 		$pfb['aliasdir']           = "{$this->root}/alias";
@@ -1245,6 +1246,7 @@ final class MetricsWriteTest extends TestCase
 		MetricsLedgerStream::$opens = 0;
 		$this->assertTrue(stream_wrapper_register('pfbledger', MetricsLedgerStream::class));
 		$GLOBALS['pfb']['dbdir'] = 'pfbledger://db';
+		$GLOBALS['pfb']['outpostdir'] = 'pfbledger://db';
 
 		try {
 			$s = pfb_metrics_collect();
