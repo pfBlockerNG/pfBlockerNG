@@ -54,16 +54,15 @@ func TestSearchASNFoldsCaseAsThePageDid(t *testing.T) {
 	}
 }
 
-// mb_stripos folds simply, one rune for one: ß is not SS, as it is under full folding.
-func TestSearchASNFoldsRuneForRuneAsThePageDid(t *testing.T) {
+// A search folds case fully, as a reader types: someone looking for Straße may type STRASSE.
+func TestSearchASNFindsSharpSWhenTypedAsSS(t *testing.T) {
 	r := newGeoRig(t)
 	r.write(t, filepath.Join(r.dbDir, "asn.txt"), "AS64501 [ Straße ]\n")
 
-	if got := searchASN(t, r, "STRASSE"); got == nil || len(got) != 0 {
-		t.Errorf("STRASSE: got %q, want no match, as mb_stripos finds none", got)
-	}
-	if got := searchASN(t, r, "STRAßE"); !slices.Equal(got, []string{"AS64501 [ Straße ]"}) {
-		t.Errorf("STRAßE: got %q, want the Straße line", got)
+	for _, term := range []string{"STRASSE", "strasse", "STRAßE"} {
+		if got := searchASN(t, r, term); !slices.Equal(got, []string{"AS64501 [ Straße ]"}) {
+			t.Errorf("%s: got %q, want the Straße line", term, got)
+		}
 	}
 }
 
