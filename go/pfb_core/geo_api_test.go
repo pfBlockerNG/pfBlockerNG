@@ -114,3 +114,43 @@ func TestGetGeoISOsRefusesALinkedList(t *testing.T) {
 		t.Errorf("a linked list answered %v", got)
 	}
 }
+
+func TestSearchASNReadsPastALineLongerThanAScannersDefault(t *testing.T) {
+	r := newGeoRig(t)
+	r.write(t, filepath.Join(r.dbDir, "asn.txt"), "AS1 [ "+strings.Repeat("x", 100<<10)+" ]\nAS2 [ Wanted ]\n")
+	if got := searchASN(t, r, "wanted"); !slices.Equal(got, []string{"AS2 [ Wanted ]"}) {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestALinkedTableOrListIsCoresFaultNotTheCallers(t *testing.T) {
+	r := newGeoRig(t)
+	secret := r.write(t, filepath.Join(r.logDir, "secret"), "AS1 [ secret ]\n")
+	for _, link := range []string{filepath.Join(r.dbDir, "asn.txt"), filepath.Join(r.ccDir, ".geoip_isos")} {
+		if err := os.Symlink(secret, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for method, params := range map[string]string{"SearchASN": `{"term": "secret"}`, "GetGeoISOs": `{}`} {
+		if _, err := r.call(t, method, params); apiCode(err) != codeInternal {
+			t.Errorf("%s: got %v, want internal (the caller names no file)", method, err)
+		}
+	}
+}
+
+func TestGetGeoISOsWithoutACountryFolderReadsNothing(t *testing.T) {
+	r := newLogRig(t)
+	r.methods = map[string]method{}
+	(&logFiles{logDir: r.logDir, dbDir: r.dbDir}).wrap(r.methods)
+	t.Chdir(r.logDir)
+	r.write(t, filepath.Join(r.logDir, ".geoip_isos"), "DE [ Germany ]")
+	got, err := r.call(t, "GetGeoISOs", `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply struct{ ISOs string }
+	asJSON(t, got, &reply)
+	if reply.ISOs != "" {
+		t.Errorf("got %q from the working directory, want none", reply.ISOs)
+	}
+}
