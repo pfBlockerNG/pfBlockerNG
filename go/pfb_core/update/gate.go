@@ -273,7 +273,8 @@ func (g *Gate) View(after int64, max int) (View, error) {
 		return View{}, nil
 	}
 	state := observed.state
-	// Recovery may settle the receipt before this Gate's done callback releases its local admission.
+	// A finished receipt while this Gate's own Update runs is the previous Update's, read before the new worker publishes, or
+	// this one's, settled by recovery before the done callback releases the local admission (issue #4517).
 	if g.status != nil && g.status.FinishedAt == nil && state.FinishedAt != nil {
 		return g.viewLocked(g.status, true, after, max), nil
 	}

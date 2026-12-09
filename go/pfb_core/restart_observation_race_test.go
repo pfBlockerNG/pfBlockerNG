@@ -51,7 +51,9 @@ func TestGetUpdateReconcilesWorkerThatCompletesAfterStartup(t *testing.T) {
 	}
 }
 
-func TestTerminalPublicationBeforeUnlockIsUnavailableThenReconciled(t *testing.T) {
+// A worker that published completion and still holds the lifetime lock is an Update still exiting: GetUpdate shows it
+// running, so the page keeps polling (issue #4517), and records it only once the lock is released.
+func TestTerminalPublicationBeforeUnlockIsShownRunningThenReconciled(t *testing.T) {
 	holdQuarters(t)
 	dir := scratchDir(t)
 	stateDir := filepath.Join(dir, "state")
@@ -75,7 +77,10 @@ func TestTerminalPublicationBeforeUnlockIsUnavailableThenReconciled(t *testing.T
 	f := newFakeUpdate(t)
 	core := startCore(t, dir, "--update-cmd", f.path)
 
-	wantError(t, core.post("GetUpdate", `{}`), http.StatusServiceUnavailable, codeUnavailable)
+	if got := core.post("GetUpdate", `{}`); got.status != http.StatusOK || !strings.Contains(string(got.body), `"running":true`) ||
+		!strings.Contains(string(got.body), `"finishedAt":50`) {
+		t.Fatalf("GetUpdate while the worker still holds the lock = %d %s, want it running", got.status, got.body)
+	}
 	if retainedStatus(t, logPath+".status").Settled {
 		t.Fatal("a terminal receipt was settled while its worker lock was still held")
 	}

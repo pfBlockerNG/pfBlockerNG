@@ -253,30 +253,6 @@ func TestAManualUpdateRunsTheProgramAndGetUpdateShowsIt(t *testing.T) {
 	}
 }
 
-// GetUpdate shows the view while a finished receipt waits for its worker to release the lifetime lock: the receipt is recorded
-// at a later call, and the page that polls must not stop on it (issue #4517).
-func TestGetUpdateShowsTheViewWhileAFinishedReceiptWaitsToBeRecorded(t *testing.T) {
-	c, _ := startUpdateCore(t)
-	logPath := filepath.Join(c.state, "update.log")
-	receipt := `{"version":1,"nonce":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","path":"/bin/true",` +
-		`"request":{"trigger":"manual","scope":"both","force":"none"},"startedAt":100,"finishedAt":200,"exitCode":0,"result":{"outcomes":null,"attempted":null,"geoipReady":null}}`
-	if err := os.WriteFile(logPath+".status", []byte(receipt), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	lock, err := os.OpenFile(logPath+".lock", os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		t.Fatal(err)
-	}
-
-	if got := c.post("GetUpdate", `{}`); got.status != http.StatusOK {
-		t.Errorf("GetUpdate while a finished receipt waits = %d %s, want the view", got.status, got.body)
-	}
-}
-
 func TestAManualUpdateDefaultsToBothScopesAndNoForce(t *testing.T) {
 	c, f := startUpdateCore(t)
 	f.release()
