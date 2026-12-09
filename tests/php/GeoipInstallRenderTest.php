@@ -76,12 +76,12 @@ final class GeoipInstallRenderTest extends TestCase
 		$this->assertStringNotContainsString('pfblockerng_get_countries(', $install);
 	}
 
-	/** Without a mirror the install says the GeoIP tabs wait for the first Update, rather than saying nothing. */
-	public function testTheInstallSaysWhenTheTabsWaitForTheFirstUpdate(): void
+	/** Without a mirror the install says the GeoIP tabs wait for the next Update, rather than saying nothing. */
+	public function testTheInstallSaysWhenTheTabsWaitForTheNextUpdate(): void
 	{
 		$install = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
 		$this->assertMatchesRegularExpression(
-			'/if \(\$rendered === NULL\) \{ update_status\("\\\\nGeoIP tabs are rebuilt by the next Update\.\\\\n"\);/',
+			'/if \(\$rendered === NULL\) \{ update_status\("\\\\nGeoIP tabs are rebuilt by the next Update\."\);/',
 			$install
 		);
 	}

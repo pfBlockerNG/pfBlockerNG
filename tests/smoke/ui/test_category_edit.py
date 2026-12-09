@@ -890,27 +890,38 @@ def test_geoip_iso_list_comes_from_core_as_a_javascript_string(
     as a JSON string literal: a quote or ``</script>`` in it stays data and never ends the string or the script.
     """
     vm = smoke_vm
-    isos = 'ZZ [ Pfb "UI" </script> ],ZZ_rep [ Pfb "UI" </script> ]'
-    made_cc = vm.ssh("test", "-e", _GEOIP_CC).returncode != 0
-    if made_cc:
+    isos = 'ZZ [ Pfb "UI" </script> <!--<script> ],ZZ_rep [ Pfb "UI" & </script> ]'
+    backup = "/tmp/pfb-ui-geoip-isos.bak"
+    # the first folder this test creates, removed after it; None when the country folder (or a link to it) exists
+    made = next(
+        (
+            d
+            for d in (_GEOIP_CC.rsplit("/", 1)[0], _GEOIP_CC)
+            if vm.ssh("sh", "-c", f"test -e {d} || test -L {d}").returncode
+        ),
+        None,
+    )
+    if made:
         mk = vm.ssh("/bin/mkdir", "-p", _GEOIP_CC)
         assert mk.returncode == 0, f"mkdir failed: {mk.stderr!r}"
-    had_file = vm.ssh("test", "-f", _GEOIP_ISOS).returncode == 0
-    original = helpers.read_log_file(vm, _GEOIP_ISOS) if had_file else ""
+    had_file = vm.ssh("/bin/cp", "-p", _GEOIP_ISOS, backup).returncode == 0
     try:
         _seed_file(vm, _GEOIP_ISOS, isos + "\n")
 
         page = webui.get(CATEGORY_PAGE, params={"type": "ipv4"})
         assert not looks_like_login_page(page.text), "GET returned the login form (session lost)"
-        literal = json.dumps(isos).replace("/", "\\/")  # PHP's json_encode() escapes the slash
+        # PHP's json_encode() with JSON_HEX_TAG | JSON_HEX_AMP: the slash escaped, < > & as \u escapes
+        literal = (
+            json.dumps(isos).replace("/", "\\/").replace("<", "\\u003C").replace(">", "\\u003E").replace("&", "\\u0026")
+        )
         assert f"var geoip = {literal};" in page.text, (
             f"the ISO list is not the page's JavaScript string: {page.text[page.text.find('var geoip') :][:200]!r}"
         )
     finally:
-        if made_cc:
-            vm.ssh("rm", "-rf", _GEOIP_CC)
+        if made:
+            vm.ssh("rm", "-rf", made)
         elif had_file:
-            _seed_file(vm, _GEOIP_ISOS, original)
+            vm.ssh("/bin/mv", backup, _GEOIP_ISOS)
         else:
             vm.ssh("rm", "-f", _GEOIP_ISOS)
 

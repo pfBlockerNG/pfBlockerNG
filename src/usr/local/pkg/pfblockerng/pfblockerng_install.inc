@@ -89,7 +89,7 @@ else {
 	// Update any PHP changes to GeoIP Tabs, from the geo-catalog the last apply mirrored (issue #4453)
 	$rendered = pfb_geoip_install_render($pfb['dbdir'], dirname($pfb['feeds']));
 	if ($rendered === NULL) {
-		update_status("\nGeoIP tabs are rebuilt by the next Update.\n");
+		update_status("\nGeoIP tabs are rebuilt by the next Update.");
 	} else {
 		update_status("\nRebuilding GeoIP tabs..." . ($rendered ? ' done.' : ' failed.'));
 	}

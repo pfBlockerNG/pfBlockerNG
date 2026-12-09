@@ -10,8 +10,12 @@ import (
 	"strings"
 )
 
-// maxASNMatches is how many table lines SearchASN answers: the category editor's autocomplete shows 20.
-const maxASNMatches = 20
+// maxASNMatches is how many table lines SearchASN answers: the category editor's autocomplete shows 20. maxASNLine is
+// the longest line it reads: far past any AS name, where the scanner's default 64 KiB is not, and still small to answer.
+const (
+	maxASNMatches = 20
+	maxASNLine    = 256 << 10
+)
 
 // wrapGeo adds SearchASN and GetGeoISOs (#4453): the category editor's ASN search and its GeoIP source list, read from
 // the ASN table and the country folder Core writes, so root never opens them.
@@ -34,7 +38,7 @@ func (l *logFiles) wrapGeo(methods map[string]method) {
 		defer f.Close()
 		term := strings.ToLower(p.Term)
 		lines := bufio.NewScanner(f)
-		lines.Buffer(nil, maxLogPreview) // a line as long as a Logs preview; the default 64 KiB stops at a long AS name
+		lines.Buffer(nil, maxASNLine)
 		for len(asns) < maxASNMatches && lines.Scan() && ctx.Err() == nil {
 			if line := lines.Text(); strings.Contains(strings.ToLower(line), term) {
 				asns = append(asns, line)
@@ -74,7 +78,7 @@ func openOwn(path, what string) (*os.File, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, newError(codeInternal, what+" cannot be read: it is no regular file")
+		return nil, newError(codeInternal, what+" cannot be opened: it is a link, no regular file, or unreadable")
 	}
 	return f, nil
 }
