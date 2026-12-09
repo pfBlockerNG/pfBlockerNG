@@ -5,27 +5,30 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #4261 -- the package install retires PHP's ISO list once the Core Updater publishes the country folder:
- * pfblockerng_install.inc runs as a script, so its call is pinned by source; pfb_geoip_retire_php_isos() itself is covered
- * by GeoipGoLayoutTest.
+ * issues #4261, #4453 -- the package install removes PHP's ISO list and the staged copies an interrupted publication left:
+ * Core keeps its own inside the country folder's generation, and the category editor asks Core for it (GetGeoISOs).
+ * pfblockerng_install.inc runs as a script, so its removal is pinned by source.
  */
 final class GeoipInstallRetireTest extends TestCase
 {
-	public function testTheInstallRetiresPhpsIsoList(): void
+	public function testTheInstallRemovesPhpsIsoListWhetherOrNotMaxMindIsConfigured(): void
 	{
 		$install = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
-		$retire = strpos($install, "pfb_geoip_retire_php_isos(\$pfb['ccdir'], \$pfb['dbdir']);");
-		$this->assertIsInt($retire, "the install retires PHP's ISO list");
-		$this->assertLessThan(strpos($install, 'if (empty($pfb[\'maxmind_key\']))'), $retire, 'whether or not MaxMind is configured');
+		$maxmind = strpos($install, 'if (empty($pfb[\'maxmind_key\']))');
+		foreach (['unlink_if_exists("{$pfb[\'dbdir\']}/geoip.txt");', 'unlink_if_exists("{$pfb[\'dbdir\']}/geoip.txt.new.*");'] as $call) {
+			$at = strpos($install, $call);
+			$this->assertIsInt($at, "the install runs {$call}");
+			$this->assertLessThan($maxmind, $at, "{$call} runs whether or not MaxMind is configured");
+		}
 	}
 
-	/** The ISO list's path is the layout's from the include on, and the apply's MaxMind check reads it. */
-	public function testTheIsoListPathFollowsTheLayoutWhereverItIsRead(): void
+	/** No package code reads PHP's former ISO list (CoreFolderReadsTest covers Core's). */
+	public function testNoPackageCodeReadsPhpsFormerIsoList(): void
 	{
-		$src = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/';
-		$this->assertStringContainsString("\$pfb['geoip_isos']\t= pfb_geoip_isos_path(\$pfb['ccdir'], \$pfb['dbdir']);",
-			(string) file_get_contents("{$src}pfblockerng.inc"));
-		$apply = (string) file_get_contents("{$src}pfblockerng_apply.inc");
-		$this->assertStringNotContainsString("{\$pfb['dbdir']}/geoip.txt", $apply);
+		$src = dirname(__DIR__, 2) . '/src/usr/local/';
+		foreach (['pkg/pfblockerng/pfblockerng.inc', 'pkg/pfblockerng/pfblockerng_apply.inc', 'www/pfblockerng/pfblockerng_category_edit.php'] as $file) {
+			$code = php_strip_whitespace($src . $file);
+			$this->assertStringNotContainsString('geoip.txt', $code, $file);
+		}
 	}
 }

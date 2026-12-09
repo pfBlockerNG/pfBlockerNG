@@ -791,7 +791,6 @@ $pfb['master']		= "{$pfb['dbdir']}/masterfile";
 $pfb['supptxt']		= "{$pfb['dbdir']}/pfbsuppression.txt";
 $pfb['supptxt_v6']	= "{$pfb['dbdir']}/pfbsuppression_v6.txt";	// ADR-53: IPv6 suppression customlist
 $pfb['dnsbl_supptxt']	= "{$pfb['dbdir']}/pfbdnsblsuppression.txt";
-$pfb['geoip_isos']	= pfb_geoip_isos_path($pfb['ccdir'], $pfb['dbdir']);	// issue #4261: the Core Updater's, inside its generation, once it publishes
 // Legacy reports-cache path retained for exact upgrade cleanup only.
 $pfb['dnsbl_cache']	= '/var/unbound/pfb_py_cache.sqlite';
 $pfb['asn_cache']	= "{$pfb['dbdir']}/asn_cache.sqlite";
@@ -3832,6 +3831,20 @@ function pfb_maxmind_version(): string {
 	$reply = pfb_core_call('ReadLog', ['type' => 'corelogs', 'name' => 'maxmind_ver', 'tail' => 100], NULL, PFB_CORE_PAGE_TIMEOUT);
 	$data = $reply['status'] === 200 ? base64_decode((string) ($reply['body']['data'] ?? ''), TRUE) : FALSE;
 	return is_string($data) && preg_match_all('/Last-.*/', $data, $m) > 0 ? end($m[0]) : '';
+}
+
+/** The first ASN table lines holding $term, ignoring case (issue #4453: searched by Core), or none when Core does not answer. */
+function pfb_asn_search(string $term): array {
+	$reply = pfb_core_call('SearchASN', ['term' => $term], NULL, PFB_CORE_PAGE_TIMEOUT);
+	$asns = $reply['status'] === 200 ? $reply['body']['asns'] ?? NULL : NULL;
+	return is_array($asns) ? array_values(array_filter($asns, 'is_string')) : [];
+}
+
+/** The GeoIP country folder's ISO list (issue #4453: read through Core), or '' when Core has none or does not answer. */
+function pfb_geoip_isos(): string {
+	$reply = pfb_core_call('GetGeoISOs', [], NULL, PFB_CORE_PAGE_TIMEOUT);
+	$isos = $reply['status'] === 200 ? $reply['body']['isos'] ?? NULL : NULL;
+	return is_string($isos) ? $isos : '';
 }
 
 /** The code of a Core API error envelope when it has the protocol's shape (lower-case letters and underscores, at most 64 bytes). */
@@ -9284,25 +9297,9 @@ function pfb_update_unbound_feed_count(string $dir, ?callable $counter = NULL): 
 	return $counter($dir);
 }
 
-/**
- * issue #4261: the ISO list of the country folder as it is published: the Core Updater's, `.geoip_isos` inside the
- * generation its link names, or PHP's `<db>/geoip.txt` beside a real folder.
- */
-function pfb_geoip_isos_path(string $ccdir, string $dbdir): string {
-	return is_link($ccdir) ? "{$ccdir}/.geoip_isos" : "{$dbdir}/geoip.txt";
-}
-
 /** The lock a reader of the country folder shares with its publisher: the Core Updater's `.<name>.lock` beside its link, else PHP's in the folder. */
 function pfb_geoip_generation_lock_path(string $ccdir): string {
 	return is_link($ccdir) ? dirname($ccdir) . '/.' . basename($ccdir) . '.lock' : "{$ccdir}/.pfb_generation.lock";
-}
-
-/** Once the Core Updater publishes the country folder, PHP's ISO list and the staged copies an interrupted publication left go. */
-function pfb_geoip_retire_php_isos(string $ccdir, string $dbdir): void {
-	if (is_link($ccdir)) {
-		unlink_if_exists("{$dbdir}/geoip.txt");
-		unlink_if_exists("{$dbdir}/geoip.txt.new.*");	// a glob, as pfSense's unlink_if_exists() takes it
-	}
 }
 
 /** Hold a shared generation lock until the caller finishes reading and publishing its result. */
@@ -9314,7 +9311,7 @@ function pfb_geoip_generation_read_lock() {
 		$GLOBALS['pfb_geoip_generation_read_depth']++;
 		return $GLOBALS['pfb_geoip_generation_read_lock'];
 	}
-	if (empty($pfb['ccdir']) || !pfb_geoip_generation_ready()) {
+	if (empty($pfb['ccdir'])) {
 		return FALSE;
 	}
 	$lock = @fopen(pfb_geoip_generation_lock_path($pfb['ccdir']), 'c');
@@ -9322,11 +9319,6 @@ function pfb_geoip_generation_read_lock() {
 		if (is_resource($lock)) {
 			@fclose($lock);
 		}
-		return FALSE;
-	}
-	if (!pfb_geoip_generation_ready()) {
-		@flock($lock, LOCK_UN);
-		@fclose($lock);
 		return FALSE;
 	}
 	$GLOBALS['pfb_geoip_generation_read_lock'] = $lock;

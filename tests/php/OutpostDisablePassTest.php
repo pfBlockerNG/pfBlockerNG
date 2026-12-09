@@ -34,7 +34,6 @@ final class OutpostDisablePassTest extends TestCase
 				mkdir($pfb[$key], 0755, TRUE);
 			}
 		}
-		$pfb['geoip_isos'] = "{$this->dir}/geoip/cc/isos";
 		$pfb['pending_marker'] = "{$this->dir}/pfb_pending_changes";
 		foreach (['runlog' => 'run.log', 'extraslog' => 'extras.log', 'log' => 'pfb.log', 'errlog' => 'error.log'] as $key => $file) {
 			$pfb[$key] = "{$this->dir}/{$file}";

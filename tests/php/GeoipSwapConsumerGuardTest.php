@@ -14,7 +14,6 @@ final class GeoipSwapConsumerGuardTest extends TestCase
 		$this->savedPfb = $GLOBALS['pfb'];
 		$this->dir = sys_get_temp_dir() . '/pfb_geoip_swap_' . bin2hex(random_bytes(8));
 		$this->assertTrue(mkdir($this->dir, 0700, TRUE));
-		file_put_contents($this->dir . '/.pfb_generation_swapping', 'pending');
 		$GLOBALS['pfb']['ccdir'] = $this->dir;
 	}
 
@@ -26,12 +25,16 @@ final class GeoipSwapConsumerGuardTest extends TestCase
 
 	public function testBatchedGeoipDeferralIsNotCacheableAsUnknown(): void
 	{
+		$lock = fopen($this->dir . '/.pfb_generation.lock', 'c');
+		$this->assertIsResource($lock);
+		$this->assertTrue(flock($lock, LOCK_EX));
 		$failed = [];
 		$this->assertSame(
 			['192.0.2.1' => ['Unknown', 'Unknown']],
 			pfb_find_reported_headers(['192.0.2.1'], $this->dir . '/*.txt', TRUE, $failed)
 		);
 		$this->assertSame(['192.0.2.1' => TRUE], $failed);
+		fclose($lock);
 	}
 
 	public function testProductionAlertsAndDaemonCarryTheSwapGuard(): void
@@ -48,7 +51,6 @@ final class GeoipSwapConsumerGuardTest extends TestCase
 
 	public function testDirectReaderBlocksAnExclusiveSwapForTheWholeLookup(): void
 	{
-		unlink($this->dir . '/.pfb_generation_swapping');
 		$probe = $this->dir . '/exclusive-probe';
 		$feed = $this->dir . '/Europe_v4.txt';
 		file_put_contents($feed, "192.0.2.1\n");
@@ -60,7 +62,6 @@ final class GeoipSwapConsumerGuardTest extends TestCase
 
 	public function testPrefetchDoesNotMemoizeWhilePublisherOwnsLock(): void
 	{
-		unlink($this->dir . '/.pfb_generation_swapping');
 		$invoked = $this->dir . '/prefetch-invoked';
 		$GLOBALS['pfb']['grep'] = $this->markerGrep($invoked);
 		$GLOBALS['pfb']['aliasdir'] = $this->dir;

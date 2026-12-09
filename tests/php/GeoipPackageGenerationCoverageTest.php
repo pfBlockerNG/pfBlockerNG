@@ -70,109 +70,6 @@ final class GeoipPackageGenerationCoverageTest extends TestCase
 		}
 	}
 
-	public function testPackageGeoipInterfaceGeneratesCountryAndReputationArtifacts(): void
-	{
-		$this->assertTrue(function_exists('pfblockerng_get_countries'));
-		$this->assertTrue(function_exists('pfb_build_reputation_tab'));
-		foreach ([
-			'Africa' => 'Africa', 'Antarctica' => 'Antarctica', 'Asia' => 'Asia', 'Europe' => 'Europe',
-			'North America' => 'North_America', 'Oceania' => 'Oceania', 'South America' => 'South_America',
-			'Proxy and Satellite' => 'Proxy_and_Satellite', 'Top Spammers' => 'Top_Spammers',
-		] as $continent => $slug) {
-			$this->writeContinent($continent, $slug, '4', []);
-			$this->writeContinent($continent, $slug, '6', []);
-		}
-		$this->writeContinent('Africa', 'Africa', '4', [['Alpha', 'AA', ['1.1.1.1']]]);
-		$this->generateWithoutWarnings();
-		$this->assertFileExists("{$this->output}/pfblockerng_Africa.php");
-		$this->assertFileExists("{$this->output}/pfblockerng_reputation.php");
-		$africa = $this->page('Africa');
-		$this->assertStringContainsString('"AA" => "Alpha AA (1)"', $africa);
-		$this->assertStringContainsString('"AA" => "Alpha AA (1)"', (string) file_get_contents("{$this->output}/pfblockerng_reputation.php"));
-	}
-
-	public function testStateMatrixAndSpecialCountryOptionsThroughPackageInterface(): void
-	{
-		foreach ([
-			'Africa' => 'Africa',
-			'Antarctica' => 'Antarctica',
-			'Asia' => 'Asia',
-			'Europe' => 'Europe',
-			'North America' => 'North_America',
-			'Oceania' => 'Oceania',
-			'South America' => 'South_America',
-			'Proxy and Satellite' => 'Proxy_and_Satellite',
-			'Top Spammers' => 'Top_Spammers',
-		] as $continent => $slug) {
-			$this->writeContinent($continent, $slug, '4', []);
-			$this->writeContinent($continent, $slug, '6', []);
-		}
-
-		$this->generateWithoutWarnings();
-		$emptyAfrica = $this->page('Africa');
-		$this->assertCountVars($emptyAfrica, 0, 0);
-		$this->assertStringNotContainsString('Alpha AA', $emptyAfrica);
-
-		// Africa v4-only; Asia v6-only; Antarctica both; Europe neither.
-		$this->writeContinent('Africa', 'Africa', '4', [
-			['Zulu', 'ZZ', ['1.1.1.1']],
-			['Alpha', 'AA', ['1.1.1.2']],
-		]);
-		$this->writeContinent('Asia', 'Asia', '6', [
-			['Asia', 'AS', ['2001:db8::1']],
-		]);
-		$this->writeContinent('Antarctica', 'Antarctica', '4', [
-			['Antarctica', 'AQ', ['2.2.2.2']],
-		]);
-		$this->writeContinent('Antarctica', 'Antarctica', '6', [
-			['Antarctica', 'AQ', ['2001:db8::2']],
-		]);
-		$this->writeContinent('South America', 'South_America', '4', [
-			['Represented', 'US_rep', ['3.3.3.3']],
-		]);
-		$this->writeContinent('Proxy and Satellite', 'Proxy_and_Satellite', '4', [
-			['Proxy', 'A1', ['4.4.4.4']],
-			['Satellite', 'A2', ['5.5.5.5']],
-		]);
-		$this->writeContinent('Top Spammers', 'Top_Spammers', '4', [
-			['Top', 'Top', []],
-		]);
-
-		$this->generateWithoutWarnings();
-
-		$this->assertCountVars($this->page('Africa'), 2, 0);
-		$this->assertStringContainsString('"AA" => "Alpha AA (1)"', $this->page('Africa'));
-		$this->assertStringContainsString('"ZZ" => "Zulu ZZ (1)"', $this->page('Africa'));
-
-		$this->assertCountVars($this->page('Asia'), 0, 1);
-		$this->assertStringContainsString('"AS" => "Asia AS (1)"', $this->page('Asia'));
-
-		$this->assertCountVars($this->page('Antarctica'), 1, 1);
-		$this->assertStringContainsString('"AQ" => "Antarctica AQ (1)"', $this->page('Antarctica'));
-
-		$this->assertCountVars($this->page('Europe'), 0, 0);
-
-		$this->assertCountVars($this->page('South_America'), 1, 0);
-		$this->assertStringContainsString('"US_rep" => "Represented US_rep (1)"', $this->page('South_America'));
-
-		$proxy = $this->page('Proxy_and_Satellite');
-		$this->assertCountVars($proxy, 2, 0);
-		$this->assertStringContainsString('"A1" => "Proxy A1 (1)"', $proxy);
-		$this->assertStringContainsString('"A2" => "Satellite A2 (1)"', $proxy);
-
-		$top = $this->page('Top_Spammers');
-		$this->assertCountVars($top, 1, 0);
-		$this->assertStringContainsString('"Top" => "Top Top (0)"', $top);
-
-		$reputation = (string) file_get_contents("{$this->output}/pfblockerng_reputation.php");
-		$alpha = strpos($reputation, '"AA" => "Alpha AA (1)"');
-		$zulu = strpos($reputation, '"ZZ" => "Zulu ZZ (1)"');
-		$this->assertIsInt($alpha);
-		$this->assertIsInt($zulu);
-		$this->assertLessThan($zulu, $alpha);
-		$this->assertStringNotContainsString('"US_rep" =>', $reputation);
-	}
-
 	/**
 	 * install.inc performs destructive migrations/config writes and cannot be
 	 * included off-appliance; pin its two executable generator dispatches without
@@ -181,7 +78,7 @@ final class GeoipPackageGenerationCoverageTest extends TestCase
 	 */
 	public function testInstallerDispatchesCountryAndReputationGenerators(): void
 	{
-		$countries = strpos(self::$installSource, 'if (pfblockerng_get_countries())');
+		$countries = strpos(self::$installSource, 'pfb_geoip_install_render(');
 		$reputation = strpos(self::$installSource, 'if (pfb_build_reputation_tab())');
 		$this->assertNotFalse($countries, 'install.inc must dispatch country-page generation');
 		$this->assertNotFalse($reputation, 'install.inc must dispatch reputation-page generation');
@@ -207,11 +104,7 @@ final class GeoipPackageGenerationCoverageTest extends TestCase
 
 	public function testInstallerReportsBothGeneratorFailures(): void
 	{
-		$this->assertMatchesRegularExpression(
-			'/if\s*\(pfblockerng_get_countries\(\)\)\s*\{\s*update_status\(" done\."\);\s*'
-			. '\}\s*else\s*\{\s*update_status\(" failed\."\);\s*\}/',
-			self::$installSource
-		);
+		$this->assertStringContainsString("(\$rendered ? ' done.' : ' failed.')", self::$installSource);
 		$this->assertMatchesRegularExpression(
 			'/if\s*\(pfb_build_reputation_tab\(\)\)\s*\{\s*update_status\(" done\."\);\s*'
 			. '\}\s*else\s*\{\s*update_status\(" failed\."\);\s*\}/',
@@ -239,12 +132,6 @@ final class GeoipPackageGenerationCoverageTest extends TestCase
 		$page = "{$this->output}/pfblockerng_{$slug}.php";
 		$this->assertFileExists($page);
 		return (string) file_get_contents($page);
-	}
-
-	private function assertCountVars(string $page, int $v4, int $v6): void
-	{
-		$this->assertMatchesRegularExpression('/\\$options_countries4_cnt\\s*=\\s*"' . $v4 . '";/', $page);
-		$this->assertMatchesRegularExpression('/\\$options_countries6_cnt\\s*=\\s*"' . $v6 . '";/', $page);
 	}
 
 	/**

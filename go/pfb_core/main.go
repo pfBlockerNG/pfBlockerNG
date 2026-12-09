@@ -386,7 +386,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		if logsCC == "" && geoipDir != "" {
 			logsCC = filepath.Join(geoipDir, "cc")
 		}
-		(&logFiles{logDir: logDir, dbDir: dbDir, ccDir: logsCC}).wrap(methods)
+		(&logFiles{logDir: logDir, dbDir: dbDir, ccDir: logsCC, asnTable: asnTable}).wrap(methods)
 	}
 	bouncerHost.wrap(methods)
 	if outpost != nil {

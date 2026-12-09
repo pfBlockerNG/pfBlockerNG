@@ -451,6 +451,8 @@ $GLOBALS['pfb_shipped_mime_types'] = $GLOBALS['pfb']['mime_types'] ?? [];
 //    file_exists() check that is not satisfied off-appliance, so we load it explicitly
 //    here by its repo-relative path.
 require_once dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc';
+// issue #4453: the former package GeoIP page generator, the oracle the geo-catalog renderer is compared against
+require_once __DIR__ . '/support/GeoipCountriesOracle.php';
 if (!function_exists('step3_submitphpaction')) {
 	$pfb_wizard_src = file_get_contents(
 		dirname(__DIR__, 2) . '/src/usr/local/www/wizards/pfblockerng_wizard.inc'
