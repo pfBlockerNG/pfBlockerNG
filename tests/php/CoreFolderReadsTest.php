@@ -19,7 +19,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class CoreFolderReadsTest extends TestCase
 {
-	private const NAMES = '/\$pfb\s*\[\s*[\'"](?:ccdir|geoipshare|dnslog|dnsreplylog|pyerrlog|extraslog|dnsbl_parse_err|ip_parse_err|dbdir)[\'"]\s*\]'
+	private const NAMES = '/(?:\$pfb|\$GLOBALS\s*\[\s*[\'"]pfb[\'"]\s*\])\s*\[\s*[\'"](?:ccdir|geoipshare|dnslog|dnsreplylog|pyerrlog|extraslog|dnsbl_parse_err|ip_parse_err|dbdir)[\'"]\s*\]'
 		. '|pfblockerng_asn\.txt|usr\/local\/share\/GeoIP|\.geoip_isos\b|\b(?:dnsbl|dns_reply|py_error|extras|dnsbl_parsed_error|ip_parsed_error)\.log\b'
 		. '|\bmaxmind_ver\b|\/var\/db\/pfblockerng\b/';
 
@@ -72,6 +72,7 @@ final class CoreFolderReadsTest extends TestCase
 	/** Reads that #4337 (firewall events and Reports through Core) removes with the code they sit in. */
 	private const REPORTS = [
 		self::PKG . 'pfblockerng.inc :: pfb_asn_lookup :: $pfb[\'geoipshare\']',
+		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'dbdir\']',	// the published lists' digest Core writes there
 		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'geoipshare\']',
 		self::PKG . 'pfblockerng.inc :: pfb_filter_service :: dnsbl.log',
 		self::PKG . 'pfblockerng.inc :: pfb_filter_service :: dns_reply.log',
@@ -109,6 +110,7 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'ccdir\']' => 2,
 		self::PKG . 'pfblockerng.inc :: pfb_geoip_generation_read_lock :: $pfb[\'ccdir\']' => 2,
 		self::PKG . 'pfblockerng.inc :: pfb_logger :: $pfb[\'extraslog\']' => 3,
+		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'dbdir\']' => 1,
 		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'geoipshare\']' => 2,
 		self::PKG . 'pfblockerng.sh :: (shell) :: usr/local/share/GeoIP' => 2,
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dnsbl.log' => 2,
@@ -173,7 +175,7 @@ final class CoreFolderReadsTest extends TestCase
 			foreach ($lines as $n => [$where, $code]) {
 				if (preg_match_all(self::NAMES, $code, $m) > 0) {
 					// one spelling per key, whatever its quotes and spaces
-					$names = preg_replace('/^\$pfb\s*\[\s*[\'"](\w+)[\'"]\s*\]$/', '$pfb[\'$1\']', $m[0]);
+					$names = preg_replace('/^(?:\$pfb|\$GLOBALS\s*\[\s*[\'"]pfb[\'"]\s*\])\s*\[\s*[\'"](\w+)[\'"]\s*\]$/', '$pfb[\'$1\']', $m[0]);
 					foreach (array_unique($names) as $name) {
 						$places["{$file} :: {$where} :: {$name}"][] = $n;
 					}

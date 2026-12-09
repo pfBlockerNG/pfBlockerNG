@@ -88,7 +88,7 @@ def _reset_ledger(deployed_vm: SmokeVM) -> None:
 # ---------------------------------------------------------------------------
 
 LEDGER_PATH = "/var/db/pfb_outpost/pfb_due_ledger.json"
-_LEDGER_DIR = "/var/db/pfblockerng"
+_LEDGER_DIR = "/var/db/pfb_outpost"
 _PHP = "/usr/local/bin/php"
 _PFB_PHP = "/usr/local/www/pfblockerng/pfblockerng.php"
 _PFB_EXTRA = "/usr/local/pkg/pfblockerng/pfblockerng_extra.inc"

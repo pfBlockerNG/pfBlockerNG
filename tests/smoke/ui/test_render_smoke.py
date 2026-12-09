@@ -1230,9 +1230,6 @@ def test_update_page_schedule_and_help_polish(webui: WebUI, php_error_log_guard:
     )
 
 
-_LEDGER_DIR = "/var/db/pfblockerng"
-
-
 def test_update_page_schedule_section_is_cores_schedule(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
     """The Schedule section's three rows come from Core's GetSchedule (issue #3941).
 

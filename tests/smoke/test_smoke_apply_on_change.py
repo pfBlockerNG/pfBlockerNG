@@ -60,11 +60,11 @@ def deployed_vm(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[SmokeVM
 # ---------------------------------------------------------------------------
 
 LEDGER_PATH = "/var/db/pfb_outpost/pfb_due_ledger.json"
-_SS_LOCK = "/var/db/pfblockerng/pfb_ss_refresh.lock"
+_SS_LOCK = "/var/db/pfb_outpost/pfb_ss_refresh.lock"
 _PHP = "/usr/local/bin/php"
 _PFB_PHP = "/usr/local/www/pfblockerng/pfblockerng.php"
-# The ledger lives at $pfb['dbdir']/pfb_due_ledger.json (dbdir = /var/db/pfblockerng).
-_LEDGER_DIR = "/var/db/pfblockerng"
+# The ledger lives at $pfb['outpostdir']/pfb_due_ledger.json (outpostdir = /var/db/pfb_outpost).
+_LEDGER_DIR = "/var/db/pfb_outpost"
 _PFB_EXTRA = "/usr/local/pkg/pfblockerng/pfblockerng_extra.inc"
 # Logged by sync_package_pfblockerng (pfblockerng_apply.inc) when the package master switch is on and the pass is not
 # save-only. The apply Update Core runs is the only pass this module starts, so a rise of the marker is that apply.
