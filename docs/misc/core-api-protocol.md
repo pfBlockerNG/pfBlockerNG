@@ -542,7 +542,7 @@ once and reads again, and the Update's start reads the backend again ([Update an
 | `dnsblParseMode` | enum `strict`, `ports`, `lenient`; `ports` | DNSBL `pfb_dnsbl_parse_mode` through `PfbDnsblParseMode` (#4272): the retired checkbox token `on` reads `lenient`; `off`, `''` and an absent key read `ports` |
 | `feedHostFilter` | bool, `true` | `pfb_feed_filter_enabled()` |
 | `feedHostAllowlist` | list keyed by `cidr`, `[]`; item `{cidr: string}` | `pfb_feed_internal_allowlist()`: IP addresses and CIDRs, each once |
-| `selfAddresses` | list keyed by `address`, `[]`; item `{address: string}` | the addresses `pfb_ip_is_self()` accepts beyond `127.0.0.1` and `::1` |
+| `selfAddresses` | list keyed by `address`, `[]`; item `{address: string}` | the addresses pfSense calls the box's own (`is_ipaddr_configured()`) beyond `127.0.0.1` and `::1` |
 | `proxyUrl` | string `scheme://host:port` (`http`, `https`, `socks5`, `socks5h`) or `""`; `""` | System `proxyurl` and `proxyport`; a host without a scheme means HTTP |
 | `proxyUser` | string, `""` | System `proxyuser`, or decoded proxy URL userinfo |
 | `proxyPassword` | secret string, `""` | System `proxypass`, or decoded proxy URL userinfo |

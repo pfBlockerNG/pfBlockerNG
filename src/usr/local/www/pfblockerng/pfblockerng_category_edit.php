@@ -642,11 +642,11 @@ if ($_POST && isset($_POST['save'])) {
 							. "Source field contains a disallowed character (control character or < > \")!";
 			}
 
-			// Validate URL
+			// issue #4510: the source is one Core's download accepts, by Core's own check
 			if ($value != 'Disabled' && in_array($_POST["format-{$key_1}"], array( 'auto', 'regex', 'rsync' ))) {
-				if (!pfb_filter($_POST["url-{$key_1}"], PFB_FILTER_URL, 'Category_edit')) {
-					$input_errors[] = "{$type} Source Definitions, Line {$line}: "
-							. "Invalid URL or Hostname not resolvable!";
+				$pfb_refusal = pfb_feed_url_core_refusal($_POST["url-{$key_1}"], $_POST["format-{$key_1}"]);
+				if ($pfb_refusal !== NULL) {
+					$input_errors[] = "{$type} Source Definitions, Line {$line}: {$pfb_refusal}";
 				}
 			}
 

@@ -110,7 +110,7 @@ func mapHost(host string) (string, bool) {
 	return feedparse.IDNToASCII(host)
 }
 
-// literalReason refuses a host that a client would not dial as written (pfb_feed_host_literal_reason: same checks, same
+// literalReason refuses a host that a client would not dial as written (the former PHP pfb_feed_host_literal_reason: same checks, same
 // order, same reasons) and returns the host to resolve, vet and dial: the mapped host, a plain DNS name and no IP literal.
 func literalReason(host string) (mapped, reason string) {
 	if strings.HasPrefix(host, "[") {
@@ -134,7 +134,7 @@ func literalReason(host string) (mapped, reason string) {
 	return mapped, ""
 }
 
-// ipv4Numeric decodes a numeric-shaped host as the WHATWG URL parser and libcurl do (pfb_ipv4_numeric_host): shaped
+// ipv4Numeric decodes a numeric-shaped host as the WHATWG URL parser and libcurl do (the former PHP pfb_ipv4_numeric_host): shaped
 // is false when the last label is neither decimal nor 0x-hex; ip is the dotted quad, or "" when shaped but invalid.
 func ipv4Numeric(host string) (shaped bool, ip string) {
 	if strings.Contains(host, ":") {
@@ -222,7 +222,7 @@ func prefixes(ss ...string) []netip.Prefix {
 	return out
 }
 
-// internal reports a non-public address (pfb_ip_is_internal); an IPv4-mapped address is checked as IPv4.
+// internal reports a non-public address (the former PHP pfb_ip_is_internal); an IPv4-mapped address is checked as IPv4.
 func internal(a netip.Addr) bool {
 	ranges := internalV6
 	if a = a.Unmap(); a.Is4() {
@@ -270,7 +270,7 @@ func (p *Policy) candidates(ctx context.Context, host string) []netip.Addr {
 	return addrs
 }
 
-// vet is the feed-host guard (pfb_feed_host_allowed): it refuses a host with any non-public address that is neither
+// vet is the feed-host guard (the former PHP pfb_feed_host_allowed): it refuses a host with any non-public address that is neither
 // the host's own nor exempted, and returns the first address for the connection to be pinned to and the mapped host
 // that address was resolved for ("" on a refusal).
 func (p *Policy) vet(ctx context.Context, host string) (pin netip.Addr, mapped, reason string) {
@@ -303,7 +303,7 @@ func (p Policy) Check(ctx context.Context, url string, rsync bool) string {
 	return reason
 }
 
-// entry is the feed-URL gate (PFB_FILTER_URL) plus the source classification the former PHP pfb_download() made after it.
+// entry is the feed-URL gate (the former PHP PFB_FILTER_URL) plus the source classification the former PHP pfb_download() made after it.
 func (f *Fetcher) entry(ctx context.Context, req Request) (*source, string) {
 	raw := strings.TrimSpace(req.URL)
 	if strings.HasPrefix(raw, "file://") {
