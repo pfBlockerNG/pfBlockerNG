@@ -12,12 +12,16 @@ use PHPUnit\Framework\TestCase;
  *
  * A place is a file, the function the name appears in ("(top level)" outside any function; "(shell)" in a sh script)
  * and the path named: a `$pfb` key of one of those paths, the GeoIP share, the ASN table, or a log Core writes.
+ *
+ * issue #4450: Core's database folder ($pfb['dbdir'], /var/db/pfblockerng) is in the inventory too. The driver's own files
+ * live in $pfb['outpostdir'], so a place that still names Core's database folder either reads it, hands it to Core, or is
+ * a write #4450 removes (WRITES).
  */
 final class CoreFolderReadsTest extends TestCase
 {
-	private const NAMES = '/\$pfb\s*\[\s*[\'"](?:ccdir|geoipshare|dnslog|dnsreplylog|pyerrlog|extraslog|dnsbl_parse_err|ip_parse_err)[\'"]\s*\]'
+	private const NAMES = '/\$pfb\s*\[\s*[\'"](?:ccdir|geoipshare|dnslog|dnsreplylog|pyerrlog|extraslog|dnsbl_parse_err|ip_parse_err|dbdir)[\'"]\s*\]'
 		. '|pfblockerng_asn\.txt|usr\/local\/share\/GeoIP|\.geoip_isos\b|\b(?:dnsbl|dns_reply|py_error|extras|dnsbl_parsed_error|ip_parsed_error)\.log\b'
-		. '|\bmaxmind_ver\b/';
+		. '|\bmaxmind_ver\b|\/var\/db\/pfblockerng\b/';
 
 	private const PKG = 'src/usr/local/pkg/pfblockerng/';
 	private const WWW = 'src/usr/local/www/pfblockerng/';
@@ -54,6 +58,15 @@ final class CoreFolderReadsTest extends TestCase
 		self::WWW . 'pfblockerng_log.php :: (top level) :: maxmind_ver' => "the Logs page's Core logs, read through Core",
 		self::WWW . 'pfblockerng_category_edit.php :: (top level) :: usr/local/share/GeoIP' => 'help text: a local feed path, which Core reads',
 		self::PKG . 'pfblockerng.sh :: (shell) :: usr/local/share/GeoIP' => "unmounts the Unbound chroot's mounts of it",
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dbdir\']' => "defines Core's database folder and its lists",
+		self::PKG . 'pfblockerng.inc :: (top level) :: /var/db/pfblockerng' => 'the folders a file:// feed may sit in, which Core reads',
+		self::PKG . 'pfblockerng.inc :: pfb_feed_local_dirs :: $pfb[\'dbdir\']' => 'the folders a file:// feed may sit in, which Core reads',
+		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'dbdir\']' => "passes the folder on Core's command line; rc start creates it",
+		self::PKG . 'pfblockerng_extra.inc :: pfb_outpost_expected_aliases :: $pfb[\'dbdir\']' => "names Core's DNSBLIP list as a feed source for Core",
+		self::PKG . 'pfblockerng_geoip.inc :: pfb_geoip_reputation_page :: /var/db/pfblockerng' => 'help text',
+		self::WWW . 'pfblockerng_category_edit.php :: (top level) :: /var/db/pfblockerng' => 'help text: a local feed path, which Core reads',
+		self::WWW . 'pfblockerng_log.php :: getlogs :: $pfb[\'dbdir\']' => "the Logs page's Core types, read through Core (ListLogs, ReadLog)",
+		self::WWW . 'pfblockerng_log.php :: (top level) :: /var/db/pfblockerng' => "the Logs page's Core types, read through Core (ListLogs, ReadLog)",
 	];
 
 	/** Reads that #4337 (firewall events and Reports through Core) removes with the code they sit in. */
@@ -70,7 +83,7 @@ final class CoreFolderReadsTest extends TestCase
 		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'dnsreplylog\']',
 	];
 
-	/** Writes, and the Unbound Python module's log setup, that #4450 (the write check) moves. */
+	/** Writes, and the Unbound Python module's log setup, that #4450 (the write check) moves or removes. */
 	private const WRITES = [
 		self::PKG . 'pfblockerng.inc :: pfb_logger :: $pfb[\'extraslog\']',
 		self::PKG . 'pfblockerng.inc :: pfb_unbound_python :: dnsbl.log',
@@ -79,6 +92,15 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dnsbl.log',
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dns_reply.log',
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: usr/local/share/GeoIP',
+		self::PKG . 'pfblockerng.inc :: pfb_clear_contents :: $pfb[\'dbdir\']',
+		self::PKG . 'pfblockerng.inc :: pfb_core_settings_backend :: $pfb[\'dbdir\']',
+		self::PKG . 'pfblockerng.inc :: pfb_teardown_aggregate_aliases :: $pfb[\'dbdir\']',
+		self::PKG . 'pfblockerng.inc :: pfb_unbound_py_teardown_raw_set :: $pfb[\'dbdir\']',
+		self::PKG . 'pfblockerng.inc :: pfblockerng_php_pre_deinstall_command :: $pfb[\'dbdir\']',
+		self::PKG . 'pfblockerng.sh :: (shell) :: /var/db/pfblockerng',
+		self::PKG . 'pfblockerng_apply.inc :: pfb_outpost_disable_pass_run :: $pfb[\'dbdir\']',
+		self::PKG . 'pfblockerng_install.inc :: (top level) :: $pfb[\'dbdir\']',
+		self::WWW . 'pfblockerng_dnsbl.php :: (top level) :: $pfb[\'dbdir\']',
 	];
 
 	/** The listed places that name the path on more than one line, and on how many. */
@@ -100,6 +122,18 @@ final class CoreFolderReadsTest extends TestCase
 		self::WWW . 'pfblockerng_log.php :: (top level) :: dnsbl_parsed_error.log' => 2,
 		self::WWW . 'pfblockerng_log.php :: (top level) :: ip_parsed_error.log' => 2,
 		self::WWW . 'pfblockerng_log.php :: (top level) :: maxmind_ver' => 2,
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dbdir\']' => 15,
+		self::PKG . 'pfblockerng.inc :: (top level) :: /var/db/pfblockerng' => 3,
+		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'dbdir\']' => 3,
+		self::PKG . 'pfblockerng.inc :: pfb_clear_contents :: $pfb[\'dbdir\']' => 3,
+		self::PKG . 'pfblockerng.inc :: pfb_unbound_py_teardown_raw_set :: $pfb[\'dbdir\']' => 2,
+		self::PKG . 'pfblockerng.sh :: (shell) :: /var/db/pfblockerng' => 8,
+		self::PKG . 'pfblockerng_apply.inc :: pfb_outpost_disable_pass_run :: $pfb[\'dbdir\']' => 2,
+		self::PKG . 'pfblockerng_geoip.inc :: pfb_geoip_reputation_page :: /var/db/pfblockerng' => 3,
+		self::PKG . 'pfblockerng_install.inc :: (top level) :: $pfb[\'dbdir\']' => 4,
+		self::WWW . 'pfblockerng_category_edit.php :: (top level) :: /var/db/pfblockerng' => 2,
+		self::WWW . 'pfblockerng_dnsbl.php :: (top level) :: $pfb[\'dbdir\']' => 2,
+		self::WWW . 'pfblockerng_log.php :: getlogs :: $pfb[\'dbdir\']' => 3,
 	];
 
 	public function testOnlyTheListedPlacesNameCoresFolders(): void
