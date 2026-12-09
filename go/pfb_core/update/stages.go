@@ -259,7 +259,7 @@ func (l *Loop) FeedPolicy(ingest, schedule map[string]any) feedfetch.Policy {
 }
 
 // fetcher is the transfer configuration of the snapshot: the feed-host policy, the proxy and ET IQRisk (carried from
-// fetcherFor on the #3977 branch). A selected Blacklist provider's folder is a local folder its categories are read from.
+// fetcherFor on the #3977 branch).
 func (u *updater) fetcher() (*feedfetch.Fetcher, error) {
 	ingest, policy := u.snap["ingest"], u.snap["policy/ip"]
 	f := &feedfetch.Fetcher{Policy: u.loop.FeedPolicy(ingest, u.snap["schedule"]),

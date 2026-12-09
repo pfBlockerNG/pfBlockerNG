@@ -4606,7 +4606,7 @@ function pfb_core_ingest_entry_valid(string $entry): bool {
  * as today's PHP reads them (tests/core/fixtures/settings_ingest_parity.json). `suppressionCidrV4` and `V6` are the IP page's global limits
  * (0: Disabled), a value the page never offers reading as 0 as a group's own `suppressionCidr` does. The allowlist is what
  * pfb_feed_internal_allowlist() returns less what Core's list cannot hold (a zone, a prefix length with a leading zero), each once. `selfAddresses`
- * are the addresses pfSense calls the box's own (is_ipaddr_configured()) beyond the loopbacks, each once and without the ones Core refuses to list (unspecified,
+ * are the box's own addresses pfSense lists (get_configured_ip_addresses(), get_configured_ipv6_addresses()) beyond the loopbacks, each once and without the ones Core refuses to list (unspecified,
  * link-local, IPv4-mapped): the interfaces' addresses, the virtual IPs and the PPPoE server's, IPv4 then IPv6, as pfSense lists them.
  *
  * `scheduledWorkDisabled` is pfb_cron_disabled(). `applyWindow` is the apply window `gen/pfb_quiet_hours` as pfb_quiet_hours_bounds() reads it,
@@ -5759,7 +5759,7 @@ function pfb_feed_url_core_refusal(string $source, string $format): ?string {
 	    NULL, PFB_CORE_PAGE_TIMEOUT);
 	$allowed = $reply['status'] === 200 ? $reply['body']['allowed'] ?? NULL : NULL;
 	if (!is_bool($allowed)) {
-		return 'pfBlockerNG Core could not check the source; save it again once Core runs';
+		return 'pfBlockerNG Core could not check the source (Core is not running, or the check timed out); save again to retry';
 	}
 	return $allowed ? NULL : 'pfBlockerNG Core refused the source: ' . (string) ($reply['body']['reason'] ?? '');
 }

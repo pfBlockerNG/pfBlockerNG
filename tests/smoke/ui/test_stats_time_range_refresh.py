@@ -1,7 +1,7 @@
 """#3773: the 60 s auto-refresh keeps the chosen Stats range, and a malformed ``range`` falls back without an error.
 
-HTTP only. The refresh ``<meta>`` is emitted only for a Host header the package accepts, so each page is requested with
-the default Host first and then with the appliance's own hostname; the test fails (never skips) if neither shows it.
+HTTP only. The refresh ``<meta>`` points at the page by a path on the host the browser already uses (#4510), whatever
+the Host header.
 """
 
 from __future__ import annotations
@@ -42,22 +42,13 @@ def _auto_refresh_on(vm: helpers.SmokeVM) -> Iterator[None]:
         helpers.config_restore_state(vm, ALERT_REFRESH, prior)
 
 
-def _hosts(vm: helpers.SmokeVM) -> list[str | None]:
-    name = f"{helpers.config_get(vm, 'system/hostname')}.{helpers.config_get(vm, 'system/domain')}"
-    return [None, f"{name}:{vm.web_port}"]
-
-
-def _refresh_query(webui: WebUI, vm: helpers.SmokeVM, path: str) -> dict[str, list[str]]:
-    """Query of the auto-refresh URL of ``path``; the page is fetched with every Host the package may accept."""
-    tried = []
-    for host in _hosts(vm):
-        response = webui.get(path, headers={"Host": host} if host else {})
-        assert response.status_code == 200, f"{path} via Host {host!r}: HTTP {response.status_code}"
-        match = META.search(response.text)
-        if match:
-            return parse_qs(urlsplit(html.unescape(match.group(1))).query)
-        tried.append(host)
-    pytest.fail(f"{path}: no AlertRefresh meta for Host {tried!r} -- auto-refresh is on, so the page lost it")
+def _refresh_query(webui: WebUI, path: str) -> dict[str, list[str]]:
+    """Query of the auto-refresh URL of ``path``."""
+    response = webui.get(path)
+    assert response.status_code == 200, f"{path}: HTTP {response.status_code}"
+    match = META.search(response.text)
+    assert match, f"{path}: no AlertRefresh meta -- auto-refresh is on, so the page lost it"
+    return parse_qs(urlsplit(html.unescape(match.group(1))).query)
 
 
 def _selected_range(page_html: str) -> str:
@@ -72,10 +63,10 @@ def _selected_range(page_html: str) -> str:
 def test_auto_refresh_keeps_the_chosen_range(webui: WebUI, smoke_vm: helpers.SmokeVM, view: str) -> None:
     with _auto_refresh_on(smoke_vm), _saved_default(smoke_vm, "24"):
         for chosen in ("48", "max"):
-            query = _refresh_query(webui, smoke_vm, f"{ALERTS}?view={view}&range={chosen}")
+            query = _refresh_query(webui, f"{ALERTS}?view={view}&range={chosen}")
             assert query == {"view": [view], "range": [chosen]}, f"{chosen}: {query}"
         # No range in the URL: the refresh must keep the saved default, not drop to nothing or to a stale pick.
-        assert _refresh_query(webui, smoke_vm, f"{ALERTS}?view={view}") == {"view": [view], "range": ["24"]}
+        assert _refresh_query(webui, f"{ALERTS}?view={view}") == {"view": [view], "range": ["24"]}
 
 
 @pytest.mark.parametrize("view", VIEWS)

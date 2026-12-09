@@ -4949,15 +4949,8 @@ if ($alertrefresh === PfbToggle::On) {
 	}
 
 	// Refresh page with 'Filter options', if defined; issue #4510: a path on the host the browser already uses, never a URL built from the Host header
-	if ($pfb['filterlogentries']) {
-		$refreshentries = urlencode(json_encode($filterfieldsarray));
-		print ("<meta id=\"AlertRefresh\" http-equiv=\"refresh\" content=\"60;url=/pfblockerng/pfblockerng_alerts.php?refresh={$refreshentries}{$pageview}\" />\n");
-	}
-
-	// Refresh page
-	else {
-		print ("<meta id=\"AlertRefresh\" http-equiv=\"refresh\" content=\"60;url=/pfblockerng/pfblockerng_alerts.php{$pageview}\" />\n");
-	}
+	$refresh = $pfb['filterlogentries'] ? '?refresh=' . urlencode(json_encode($filterfieldsarray)) : '';
+	print ("<meta id=\"AlertRefresh\" http-equiv=\"refresh\" content=\"60;url=/pfblockerng/pfblockerng_alerts.php{$refresh}{$pageview}\" />\n");
 }
 
 ?>
