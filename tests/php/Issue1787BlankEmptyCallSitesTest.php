@@ -31,7 +31,6 @@ final class Issue1787BlankEmptyCallSitesTest extends TestCase
 	protected function setUp(): void
 	{
 		$GLOBALS['config'] = [];
-		$GLOBALS['pfb_test_resolve_map'] = [];
 	}
 
 	protected function tearDown(): void
@@ -40,7 +39,7 @@ final class Issue1787BlankEmptyCallSitesTest extends TestCase
 			@unlink($path);
 		}
 		$this->fixtures = [];
-		unset($GLOBALS['config'], $GLOBALS['pfb_test_resolve_map']);
+		unset($GLOBALS['config']);
 		parent::tearDown();
 	}
 

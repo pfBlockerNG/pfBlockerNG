@@ -383,12 +383,56 @@ def test_dnsbl_disabled_row_reserved_header_rejected_leaves_config_unchanged(
         _del_rowid(vm, CFG_DNSBL, rowid)
 
 
+def test_dnsbl_source_core_refuses_shows_its_reason_and_saves_nothing(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """An enabled source whose host Core refuses aborts the save with Core's reason (issue #4510).
+
+    Tier B only: this is save-time POST behaviour, invisible to a GET-only
+    Tier-A ``ui_render`` check.
+
+    Given:
+        A known-good DNSBL alias with one Disabled placeholder row is saved at
+        a free rowid, and the feed-host filter is on (its default) with no
+        allowlist entry covering 10.255.0.0/16.
+    When:
+        The SAME rowid is re-posted with an enabled auto row whose host is the
+        internal literal 10.255.0.1, then with the public literal 1.1.1.1.
+    Then:
+        The first save is refused with the reason Core's CheckFeedURL gives,
+        and ``row/0/url`` stays empty; the second saves its URL.
+    """
+    vm = smoke_vm
+    rowid = _free_rowid(vm, CFG_DNSBL)
+    base = f"{CFG_DNSBL}/{rowid}"
+    good = "smokecorefeedok"
+    enabled = {"state-0": "Enabled", "header-0": "smokecorefeed", "format-0": "auto"}
+    try:
+        _post_form(webui, _dnsbl_payload(rowid, good))
+        assert helpers.config_get(vm, f"{base}/aliasname") == good, "precondition: valid alias did not persist"
+
+        _post_form(
+            webui,
+            _dnsbl_payload(rowid, good, **enabled, **{"url-0": "http://10.255.0.1/list.txt"}),
+            expect_rejection="pfBlockerNG Core refused the source: feed host resolves to a non-permitted address",
+        )
+        url = helpers.config_get(vm, f"{base}/row/0/url")
+        assert url == "", f"a source Core refuses must abort the save, but row/0/url is {url!r}"
+
+        _post_form(webui, _dnsbl_payload(rowid, good, **enabled, **{"url-0": "https://1.1.1.1/list.txt"}))
+        url = helpers.config_get(vm, f"{base}/row/0/url")
+        assert url == "https://1.1.1.1/list.txt", f"a source Core allows must save, but row/0/url is {url!r}"
+    finally:
+        _del_rowid(vm, CFG_DNSBL, rowid)
+
+
 # --------------------------------------------------------------------------- #
 # issue #1104: the save-time url-N character guard, end-to-end through a real
 # CSRF POST + config.xml round-trip. format=geoip is deliberate -- its OWN
 # validation reads only the space-delimited PREFIX (PFB_FILTER_ALNUM), leaving
 # a crafted SUFFIX gated solely by the new guard (auto/regex/rsync additionally
-# route the whole value through pfb_filter(..., PFB_FILTER_URL), which could
+# send the whole value to Core's CheckFeedURL, which could
 # reject a hostile RFC 5737 literal for an unrelated reason and manufacture a
 # false-red test). Every geoip-format row ALSO trips an unrelated MaxMind
 # credential-notice check (pfblockerng.inc:pfb_maxmind_credential_notice,

@@ -605,6 +605,9 @@ if ($_POST && isset($_POST['save'])) {
 		if (strpos($key, 'state-') !== FALSE) {
 			$k_field	= explode('-', $key);
 			$key_1		= htmlspecialchars($k_field[1]);
+			if ($value != 'Disabled') {
+				$_POST["url-{$key_1}"] ??= '';	// issue #4510: an enabled row posted without its source has an empty one, which aborts the save
+			}
 
 			if ($value != 'Disabled' && empty($_POST["url-{$key_1}"])) {
 				$input_errors[] = "{$type} Source Definitions, Line {$line}: Source field must be defined.";
@@ -642,11 +645,11 @@ if ($_POST && isset($_POST['save'])) {
 							. "Source field contains a disallowed character (control character or < > \")!";
 			}
 
-			// Validate URL
-			if ($value != 'Disabled' && in_array($_POST["format-{$key_1}"], array( 'auto', 'regex', 'rsync' ))) {
-				if (!pfb_filter($_POST["url-{$key_1}"], PFB_FILTER_URL, 'Category_edit')) {
-					$input_errors[] = "{$type} Source Definitions, Line {$line}: "
-							. "Invalid URL or Hostname not resolvable!";
+			// issue #4510: the source is one Core's download accepts, by Core's own check
+			if ($value != 'Disabled' && !empty($_POST["url-{$key_1}"]) && in_array($_POST["format-{$key_1}"], array( 'auto', 'regex', 'rsync' ))) {
+				$pfb_refusal = pfb_feed_url_core_refusal($_POST["url-{$key_1}"], $_POST["format-{$key_1}"]);
+				if ($pfb_refusal !== NULL) {
+					$input_errors[] = "{$type} Source Definitions, Line {$line}: {$pfb_refusal}";
 				}
 			}
 

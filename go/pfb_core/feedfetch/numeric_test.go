@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// The non-canonical IPv4 refusal decodes a host the way libcurl does; the decoder must agree with pfb_ipv4_numeric_host()
+// The non-canonical IPv4 refusal decodes a host the way libcurl does; the decoder must agree with the decider's dnsblIsNumericHost()
 // on the shared table (tests/fixtures/ipv4_numeric_host.json: null = not numeric-shaped, false = numeric-shaped but
 // invalid, a quad = what it decodes to).
 func TestIPv4NumericHostMatchesTheSharedTable(t *testing.T) {

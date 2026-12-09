@@ -421,7 +421,7 @@ PHP
 
 	public function testTheAutoRefreshUrlKeepsTheRangeOnStatsViewsOnly(): void
 	{
-		$code = pfb_test_page_region(self::PAGE, "\$pageview = '?';", '// Validate pfSense URL');
+		$code = pfb_test_page_region(self::PAGE, "\$pageview = '?';", "// Refresh page with 'Filter options'");
 		$refresh = static fn (string $view, bool $summary, string $range, bool $filtered): string => pfb_test_page_eval($code, [
 			'pfb' => ['filterlogentries' => $filtered],
 			'alert_view' => $view,

@@ -187,13 +187,6 @@ final class PfbFilterTest extends TestCase
 		$this->assertSame($default, pfb_filter($input, $type, 'test', $default));
 	}
 
-	public function testNestedArrayInputHitsUrlFalseSentinelNotDefault(): void
-	{
-		// PFB_FILTER_URL overrides $return_type to FALSE regardless of the
-		// caller's $default -- a nested array must hit that same override.
-		$this->assertSame(FALSE, pfb_filter([['x']], PFB_FILTER_URL, 'test'));
-	}
-
 	public static function tokenProvider(): array
 	{
 		return [
@@ -210,7 +203,7 @@ final class PfbFilterTest extends TestCase
 			// #892 review: PCRE's '$' matches before a trailing '\n' by default, so a
 			// token smuggling a trailing newline would otherwise pass the character-class
 			// check unmodified -- the 'D' flag (or '\z') pins '$' to the true end of the
-			// string, matching the same discipline PFB_FILTER_URL etc. don't need here
+			// string, a discipline the other filter modes don't need here
 			// (a token is the one filter mode taking a raw untrusted secret).
 			'trailing newline rejected' => ["a1234567\n", ''],
 		];

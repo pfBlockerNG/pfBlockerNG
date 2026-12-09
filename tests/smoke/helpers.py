@@ -2150,7 +2150,7 @@ def set_feed_internal_allowlist(vm: SmokeVM, value: str, *, timeout: float = 60.
     The feed-host filter (``pfb_feed_internal_filter``, default-ON SSRF guard) rejects a feed
     whose host resolves to an internal/private address — but EXEMPTS any IP covered by this
     allowlist (IPs/CIDRs, whitespace/comma-separated, stored base64-encoded; ``pfb_feed_internal_allowlist()``
-    parses it, ``pfb_ip_in_allowlist()`` matches by CIDR). The smoke mock feed server is the WAN
+    parses it, Core's feed-host vetting matches by CIDR). The smoke mock feed server is the WAN
     SLIRP host alias ``192.168.89.2`` (RFC1918, and NOT the box's own IP, so the self-exemption does
     not apply), so the HTTP-feed smoke allowlists the WAN SLIRP test network ``192.168.89.0/16`` —
     keeping the filter ON while letting the mock fetch through.

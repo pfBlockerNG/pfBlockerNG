@@ -368,6 +368,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	onUpdateDone = append(onUpdateDone, bouncerHost.tell)
 	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, onUpdateDone...) // nil without --update-cmd
 	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, spoaEng)
+	if loop != nil {
+		maps.Copy(methods, feedCheckMethods(store, loop))
+	}
 	if host != nil {
 		host.wrap(methods)
 	}

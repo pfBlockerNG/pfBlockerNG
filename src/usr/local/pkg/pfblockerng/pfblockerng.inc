@@ -912,7 +912,7 @@ $pfb['curl_defaults'] = array(  CURLOPT_USERAGENT	=> 'pfSense/pfBlockerNG cURL d
 				// ADR-42 raw-byte digest and MIME dispatch (architecture-notes, "Transfer
 				// encoding").
 				// Constrain libcurl to the schemes pfBlockerNG fetches feeds over (http/https/ftp;
-				// rsync uses exec separately) — an independent backstop to the PFB_FILTER_URL scheme
+				// rsync uses exec separately) — an independent backstop to Core's feed-URL scheme
 				// allowlist, since PHP parse_url and libcurl can disagree on crafted input.
 				CURLOPT_PROTOCOLS	=> CURLPROTO_HTTP | CURLPROTO_HTTPS | CURLPROTO_FTP,
 				// issue #2658: refuse an over-large body at the transport instead of writing
@@ -1016,7 +1016,6 @@ $pfb['mime_types'] = array_flip(array(	'inode/x-empty',
 
 // pfb_filter constants
 define('PFB_FILTER_HTML', 1);
-define('PFB_FILTER_URL', 2);
 define('PFB_FILTER_WORD', 3);
 define('PFB_FILTER_WORD_DOT', 4);
 define('PFB_FILTER_TLD', 5);
@@ -1833,7 +1832,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	$header = "\n PFB_FILTER - {$type} | {$reference}";
 
 	$return_type = $default;
-	if (in_array($type, array(PFB_FILTER_URL, PFB_FILTER_FILE_MIME_COMPARE, PFB_FILTER_FILE_MIME, PFB_FILTER_FILE_MIME_COMPRESSED))) {
+	if (in_array($type, array(PFB_FILTER_FILE_MIME_COMPARE, PFB_FILTER_FILE_MIME, PFB_FILTER_FILE_MIME_COMPRESSED))) {
 		$return_type = FALSE;
 	}
 
@@ -1903,213 +1902,6 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	switch ($type) {
 		case PFB_FILTER_HTML:
 			$result = htmlspecialchars(trim($input));
-			break;
-		case PFB_FILTER_URL:
-			// PFB_FILTER_URL is the single validation gate for feed URLs and local
-			// feed paths. Composition order: the control-char filter above, then the
-			// scheme allow-list (http/https/rsync/ftp), then a self/local branch, then
-			// — for a non-self remote host — the shared feed-host check.
-			//
-			// pfb_feed_host_literal_reason() runs first, before the self-hosted
-			// classification below: a bracketed/percent-encoded/non-canonical/
-			// unmappable-IDN host is refused outright, in both $escape modes and
-			// regardless of the feed-host filter's on/off state.
-			//
-			// A host counts as self-hosted only when EVERY resolved address is the
-			// firewall itself (own configured address / loopback). A host that also
-			// resolves to a non-self address is not self-hosted and defers to the
-			// shared host check, so the gate's verdict matches the fetch's.
-			//
-			// The $escape flag selects the context:
-			//   $escape = TRUE  -> pfSense-local / Alerts-tab refresh: a URL is accepted
-			//                      only when its host is self-hosted AND it points at the
-			//                      web root — a file directly under '/' (pathinfo() dirname
-			//                      '/'), not a nested path. Everything else is rejected.
-			//   $escape = FALSE -> feed-remote: a self-hosted host stays exempt at the web
-			//                      root; any other host — including one resolving to both
-			//                      self and a non-self address — is routed through
-			//                      pfb_feed_host_allowed() (the shared host check) when
-			//                      the feed-host filter is enabled (pfb_feed_filter_enabled()),
-			//                      so a non-self, non-allowlisted internal address is
-			//                      rejected. With the filter off the host check is skipped.
-			//
-			// A non-URL input is treated as a local file path: it is canonicalised with
-			// realpath() and accepted only when it sits directly under one of the allowed
-			// directories (see the else branch below).
-			//
-			// Core's feed download (go/pfb_core/feedfetch, vet.go) vets the host again
-			// before dialling, by the rule of pfb_feed_host_allowed(), so the host this
-			// gate accepts is the host the fetch will permit.
-			$is_RSYNC = FALSE;
-			if (strpos($input, '::') !== FALSE && !$escape) {
-				$rsync = explode('::', $input);
-				if (count($rsync) == 2 && !empty($rsync[0]) && filter_var($rsync[0], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
-					$is_RSYNC = TRUE;
-				}
-			}
-
-			if ($is_RSYNC || filter_var($input, FILTER_VALIDATE_URL)) {
-				if ($is_RSYNC) {
-					$data = array('host' => $rsync[0], 'path' => $rsync[1]);
-				} else {
-					$data = parse_url($input);
-					if (!in_array($data['scheme'], array('http', 'https', 'rsync', 'ftp'))) {
-						pfb_logger("{$header} Invalid URL Scheme [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-						return FALSE;
-					}
-				}
-
-				$validate_list = '';
-				if (!$data || !is_array($data)) {
-					pfb_logger("{$header} Invalid URL (missing data) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					return FALSE;
-				} elseif (!isset($data['host']) || empty($data['host'])) {
-					pfb_logger("{$header} Invalid URL (missing hostname) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					return FALSE;
-				} elseif (($literal_reason = pfb_feed_host_literal_reason($data['host'])) !== '') {
-					pfb_logger("{$header} Invalid URL ({$literal_reason}) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					return FALSE;
-				} elseif (is_ipaddr($data['host'])) {
-					$validate_list = array(array('type' => 'IP', 'data' => $data['host']));
-				} else {
-					$validate_list = resolve_host_addresses("{$data['host']}.");
-				}
-
-				// Classify every resolved address. $pfsense_configured records that
-				// at least one address is the firewall itself; $self_only stays TRUE
-				// only while EVERY resolved address is the firewall itself. A host
-				// that also resolves to a non-self address (foreign-internal or
-				// public) is not a self-hosted URL: it must defer to the shared
-				// pfb_feed_host_allowed() check so the validation-time verdict matches
-				// the fetch-time verdict (parity). Hence no early break — every
-				// candidate is examined.
-				$pfsense_configured = FALSE;
-				$self_only          = TRUE;
-				if (!empty($validate_list) && is_array($validate_list)) {
-					foreach ($validate_list as $validate) {
-						if ($validate['type'] == 'CNAME' && !empty($validate['data'])) {
-
-							if (is_ipaddr($validate['data'])) {
-								$cname_list = resolve_host_addresses($validate['data']);
-							} else {
-								$cname_list = resolve_host_addresses("{$validate['data']}.");
-							}
-
-							if (!empty($cname_list) && is_array($cname_list)) {
-								foreach ($cname_list as $cname) {
-									if (!empty($cname['data']) && is_ipaddr($cname['data'])) {
-										if (pfb_ip_is_self($cname['data'])) {
-											$pfsense_configured = TRUE;
-										} else {
-											$self_only = FALSE;
-										}
-									}
-								}
-							}
-						}
-						if (!empty($validate['data']) && is_ipaddr($validate['data'])) {
-							if (pfb_ip_is_self($validate['data'])) {
-								$pfsense_configured = TRUE;
-							} else {
-								$self_only = FALSE;
-							}
-						}
-					}
-				}
-				else {
-					// Cannot resolve host
-					pfb_logger("{$header} Invalid URL (cannot resolve) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					return FALSE;
-				}
-
-				$path = pathinfo($data['path'], PATHINFO_DIRNAME);
-
-				// Validate only pfSense URLS (localfile check and Alerts Tab refresh)
-				if ($escape) {
-					// Self-hosted only: every resolved address must be the firewall
-					// itself. A host that also resolves to a non-self address is not
-					// accepted on this pfSense-local path.
-					if (($pfsense_configured && $self_only) ||
-					    ($data['host'] == '127.0.0.1') ||
-					    ($data['host'] == '::1')) {
-
-						// Allowed only when the URL points at the web root — a file
-						// directly under '/' (pathinfo() dirname '/'), not a nested path.
-						if ($path == '/') {
-							return TRUE;
-						}
-					}
-
-					if ($reference == 'alerts refresh') {
-						pfb_logger("{$header} Invalid URL (alerts tab) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					}
-					return FALSE;
-				}
-
-				// Self-hosted feed URL: every resolved address is the firewall
-				// itself. Allowed only at the web root (pathinfo() dirname '/'). A
-				// host that also resolves to any non-self address is NOT handled
-				// here — it falls through to the shared feed-host check below so the
-				// validation-time and fetch-time verdicts stay in parity.
-				if (($pfsense_configured && $self_only) ||
-				    ($data['host'] == '127.0.0.1') ||
-				    ($data['host'] == '::1')) {
-
-					if ($path == '/') {
-						return TRUE;
-					}
-					pfb_logger("{$header} Invalid URL (not allowed) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					return FALSE;
-				}
-
-				// All other remote feed URLs: route through the shared feed-host
-				// check so a non-self, non-allowlisted internal address is rejected
-				// when the feed-host filter is enabled. Self and allowlisted hosts
-				// are exempted inside the helper, so this preserves the prior allow
-				// for self/public; it only adds the reject the helper defines.
-				$reason	= '';
-				$pinned	= '';
-				if (pfb_feed_filter_enabled() &&
-				    !pfb_feed_host_allowed($data['host'], $reason, $pinned)) {
-					pfb_logger("{$header} Invalid URL ({$reason}) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					return FALSE;
-				}
-				return TRUE;
-			}
-
-			// Local file path validation
-			else {
-				$allowed_path = pfb_feed_local_dirs();
-
-				// Canonicalize before any membership test so a relative
-				// ('..') or redundant-separator path cannot escape an allowed
-				// directory. realpath() returns FALSE for a path that does not
-				// exist (or cannot be resolved) — reject it.
-				$real = realpath($input);
-				if ($real === FALSE) {
-					pfb_logger("\n[PFB_FILTER - {$type}] Invalid URL (cannot resolve path) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					return FALSE;
-				}
-
-				// The basename must be a plain filename — no directory
-				// separators or '..' surviving canonicalization.
-				$base = basename($real);
-				if ($base === '' || $base === '.' || $base === '..' ||
-				    strpbrk($base, '/\\') !== FALSE) {
-					pfb_logger("\n[PFB_FILTER - {$type}] Invalid URL (not allowed2) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					return FALSE;
-				}
-
-				// Strict containment: the canonical file must sit DIRECTLY in
-				// one of the allowed directories (no subfolder support), and be
-				// a regular file.
-				$real_dir = rtrim(dirname($real), '/') . '/';
-				if (in_array($real_dir, $allowed_path, TRUE) && is_file($real)) {
-					return TRUE;
-				}
-			}
-			pfb_logger("\n[PFB_FILTER - {$type}] Invalid URL (not allowed2) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-			return FALSE;
 			break;
 		case PFB_FILTER_WORD:
 			// Validate for 'Any word character (letter, number, underscore)'
@@ -2399,7 +2191,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 
 	// Log validation errors
 	if (!empty($input) && empty($result) &&
-	    !in_array($type, array(PFB_FILTER_URL, PFB_FILTER_FILE_MIME_COMPARE, PFB_FILTER_FILE_MIME, PFB_FILTER_FILE_MIME_COMPRESSED, PFB_FILTER_ON_OFF, PFB_FILTER_NUM))) {
+	    !in_array($type, array(PFB_FILTER_FILE_MIME_COMPARE, PFB_FILTER_FILE_MIME, PFB_FILTER_FILE_MIME_COMPRESSED, PFB_FILTER_ON_OFF, PFB_FILTER_NUM))) {
 
 		// Exceptions: parsed feed-line volume, plus write-only credentials whose rejected
 		// values must never be logged: top1m_token (ADR-59), maxmind_key (#924),
@@ -4814,7 +4606,7 @@ function pfb_core_ingest_entry_valid(string $entry): bool {
  * as today's PHP reads them (tests/core/fixtures/settings_ingest_parity.json). `suppressionCidrV4` and `V6` are the IP page's global limits
  * (0: Disabled), a value the page never offers reading as 0 as a group's own `suppressionCidr` does. The allowlist is what
  * pfb_feed_internal_allowlist() returns less what Core's list cannot hold (a zone, a prefix length with a leading zero), each once. `selfAddresses`
- * are the addresses pfb_ip_is_self() calls the box's own beyond the loopbacks, each once and without the ones Core refuses to list (unspecified,
+ * are the box's own addresses pfSense lists (get_configured_ip_addresses(), get_configured_ipv6_addresses()) beyond the loopbacks, each once and without the ones Core refuses to list (unspecified,
  * link-local, IPv4-mapped): the interfaces' addresses, the virtual IPs and the PPPoE server's, IPv4 then IPv6, as pfSense lists them.
  *
  * `scheduledWorkDisabled` is pfb_cron_disabled(). `applyWindow` is the apply window `gen/pfb_quiet_hours` as pfb_quiet_hours_bounds() reads it,
@@ -5955,6 +5747,21 @@ function pfb_core_feed_url_read(string $stored, string $format): array {
 		return [$m[1] . substr($url, strlen($m[0])), $m[2]];
 	}
 	return [$url, ''];
+}
+
+/**
+ * Why Core's feed download would refuse a stored feed source, or NULL when it accepts it (issue #4510): Core's CheckFeedURL runs
+ * the download's own gate over the settings' feed-host policy, so no PHP resolves a feed host. The source goes as Core reads it
+ * (pfb_core_feed_url_read(), credentials left out). A Core that gives no verdict refuses: its download would not run either.
+ */
+function pfb_feed_url_core_refusal(string $source, string $format): ?string {
+	$reply = pfb_core_call('CheckFeedURL', ['url' => pfb_core_feed_url_read($source, $format)[0], 'rsync' => $format === 'rsync'],
+	    NULL, PFB_CORE_PAGE_TIMEOUT);
+	$allowed = $reply['status'] === 200 ? $reply['body']['allowed'] ?? NULL : NULL;
+	if (!is_bool($allowed)) {
+		return 'pfBlockerNG Core could not check the source (Core is not running, or the check timed out); save again to retry';
+	}
+	return $allowed ? NULL : 'pfBlockerNG Core refused the source: ' . (string) ($reply['body']['reason'] ?? '');
 }
 
 /** Core's url and credentials as the Groups editor stores the source: what pfb_core_feed_url_read() reads back (issue #3937). */
@@ -13857,82 +13664,6 @@ function pfb_unbound_dnsbl($mode) {
 
 
 
-// Decode a host the way the WHATWG URL parser (browsers) and libcurl do, so hex/octal/DWORD and
-// short spellings ('0xC0A80164', '0300.0250.01.0144', '192.168.356') map to the address a client
-// actually dials. Returns NULL when $host is not numeric-shaped (last label neither all digits nor
-// 0x-hex, or any ':' -- IPv6 is not an IPv4 spelling), array('ip' => 'a.b.c.d') when valid, and
-// array('ip' => NULL) when numeric-shaped but invalid (bad digit, overflow, over four parts, '5.8.67.' prefix).
-// Canonical dotted quads return themselves. Twin: the gateway's dnsblIsNumericHost();
-// shared table tests/fixtures/ipv4_numeric_host.json.
-function pfb_ipv4_numeric_host(string $host): ?array {
-	if (str_contains($host, ':')) {
-		return NULL;
-	}
-	$parts = explode('.', $host);
-	$trailing_dot = count($parts) > 1 && end($parts) === '';
-	if ($trailing_dot) {
-		array_pop($parts);
-	}
-	$last = end($parts);
-	if (!ctype_digit($last) &&
-	    !(strncasecmp($last, '0x', 2) === 0 && (strlen($last) === 2 || ctype_xdigit(substr($last, 2))))) {
-		return NULL;
-	}
-
-	// WHATWG "IPv4 number parser": 0x = hex, leading 0 = octal, else decimal; NULL = failure.
-	// More significant digits than 2^32 needs -> PHP_INT_MAX (range-rejected below); intval()
-	// itself returns 0 past the float range (309+ decimal digits), so it never sees those.
-	$number = static function (string $part): ?int {
-		$radix = 10;
-		if (strncasecmp($part, '0x', 2) === 0) {
-			$part  = substr($part, 2);
-			$radix = 16;
-		} elseif (strlen($part) > 1 && $part[0] === '0') {
-			$part  = substr($part, 1);
-			$radix = 8;
-		} elseif ($part === '') {
-			return NULL;
-		}
-		if ($part === '') {
-			return 0;
-		}
-		[$valid, $max_digits] = match ($radix) {
-			16	=> array(ctype_xdigit($part), 8),
-			8	=> array(strspn($part, '01234567') === strlen($part), 11),
-			default	=> array(ctype_digit($part), 10),
-		};
-		if (!$valid) {
-			return NULL;
-		}
-		return strlen(ltrim($part, '0')) > $max_digits ? PHP_INT_MAX : intval($part, $radix);
-	};
-
-	$invalid = array('ip' => NULL);
-	if (count($parts) > 4 || ($trailing_dot && count($parts) < 4)) {
-		return $invalid;
-	}
-	$numbers = array();
-	foreach ($parts as $part) {
-		$value = $number($part);
-		if ($value === NULL) {
-			return $invalid;
-		}
-		$numbers[] = $value;
-	}
-	$ip = array_pop($numbers);
-	if ($ip >= 256 ** (4 - count($numbers))) {
-		return $invalid;
-	}
-	foreach ($numbers as $i => $value) {
-		if ($value > 255) {
-			return $invalid;
-		}
-		$ip += $value * 256 ** (3 - $i);
-	}
-	return array('ip' => long2ip($ip));
-}
-
-
 // The IPv4 address inside an IPv4-mapped IPv6 literal (::ffff:0:0/96), else NULL. A client
 // connecting to one sends an IPv4 packet, which no v6 table entry matches.
 function pfb_ipv4_from_mapped(string $ip): ?string {
@@ -16675,9 +16406,7 @@ function pfb_ip_prefetch(array $rows): void {
 // and the network of the CIDR are compared in their packed (inet_pton) binary form,
 // byte-for-byte over the whole bytes of the prefix plus a masked compare of the
 // remainder bit. Returns TRUE when $ip lies inside $cidr, FALSE otherwise (including
-// a parse failure or a family mismatch between $ip and $cidr). Single source of the
-// binary-containment math, shared by pfb_ip_is_internal() and the feed-host
-// allowlist check.
+// a parse failure or a family mismatch between $ip and $cidr).
 function pfb_ip_in_cidr($ip, $cidr) {
 
 	if (!is_string($ip) || $ip === '' || !is_string($cidr) || strpos($cidr, '/') === FALSE) {
@@ -16714,65 +16443,6 @@ function pfb_ip_in_cidr($ip, $cidr) {
 }
 
 
-// Test whether a single IP literal falls inside one of the non-public/reserved
-// ranges feeds may not be fetched from. Returns the matched CIDR (string) when
-// the address is non-permitted, or FALSE when it is a routable public address.
-// IPv4-mapped IPv6 (::ffff:0:0/96) is unwrapped and re-checked as IPv4 so a
-// mapped form can't slip a private v4 address past the v6 ranges.
-function pfb_ip_is_internal($ip) {
-
-	// Non-permitted v4 / v6 ranges (CIDR). The exact set is explicit (rather than
-	// the pfSense range helpers) so it is identical across releases.
-	static $ranges_v4 = array(
-		'0.0.0.0/8',		// 'this' network (RFC 1122)
-		'10.0.0.0/8',		// private (RFC 1918)
-		'100.64.0.0/10',	// CGNAT shared address space (RFC 6598)
-		'127.0.0.0/8',		// loopback
-		'169.254.0.0/16',	// link-local (RFC 3927)
-		'172.16.0.0/12',	// private (RFC 1918)
-		'192.168.0.0/16',	// private (RFC 1918)
-	);
-	static $ranges_v6 = array(
-		'::/128',		// unspecified: a connection to it reaches the host itself (#3911)
-		'::1/128',		// loopback
-		'fc00::/7',		// unique-local (RFC 4193)
-		'fe80::/10',		// link-local (RFC 4291)
-	);
-
-	if (!is_string($ip) || $ip === '') {
-		return FALSE;
-	}
-
-	$bin = @inet_pton($ip);
-	if ($bin === FALSE) {
-		return FALSE;
-	}
-
-	// Unwrap an IPv4-mapped IPv6 address (::ffff:0:0/96) to its IPv4 form so it is
-	// vetted against the IPv4 ranges, not skipped by the v6 set.
-	if (($v4 = pfb_ipv4_from_mapped($ip)) !== NULL) {
-		$ip = $v4;
-		$bin = substr($bin, 12);
-	}
-
-	if (strlen($bin) === 4) {
-		$ranges = $ranges_v4;
-	} elseif (strlen($bin) === 16) {
-		$ranges = $ranges_v6;
-	} else {
-		return FALSE;
-	}
-
-	foreach ($ranges as $cidr) {
-		if (pfb_ip_in_cidr($ip, $cidr)) {
-			return $cidr;
-		}
-	}
-
-	return FALSE;
-}
-
-
 // Parse the General-settings 'internal-address exemption' allowlist into a list of
 // valid IP/CIDR entries. The stored value is one entry per line (also accepting
 // comma/space separators); blank and invalid entries are silently dropped (only a
@@ -16805,32 +16475,6 @@ function pfb_feed_internal_allowlist($ignored = NULL) {
 	}
 
 	return $entries;
-}
-
-
-// Test whether a single IP literal is exempted by the allowlist: covered when it
-// equals an allowlisted IP literal (by value) or is contained within an allowlisted
-// CIDR. Returns TRUE when exempt, FALSE otherwise.
-function pfb_ip_in_allowlist($ip, array $allowlist) {
-
-	if (!is_string($ip) || $ip === '') {
-		return FALSE;
-	}
-
-	$bin = @inet_pton($ip);
-
-	foreach ($allowlist as $entry) {
-		if (strpos($entry, '/') !== FALSE) {
-			if (pfb_ip_in_cidr($ip, $entry)) {
-				return TRUE;
-			}
-		} elseif ($bin !== FALSE && @inet_pton($entry) === $bin) {
-			// IP-literal equality by packed value (so '::1' == '::0:1' etc.).
-			return TRUE;
-		}
-	}
-
-	return FALSE;
 }
 
 
@@ -17458,153 +17102,6 @@ function pfb_registry_pass(array $sections, ?array $registry = NULL, ?array $mod
 function pfb_feed_filter_enabled(): bool {
 
 	return PfbConfig::read('gen/pfb_feed_internal_filter') === PfbToggle::On;
-}
-
-
-// Whether a resolved candidate IP is the firewall itself — its own configured address,
-// or the IPv4/IPv6 loopback. A self-hosted feed (served by the box) is a long-supported
-// pfBlockerNG case (see PFB_FILTER_URL), so a self IP is treated as allowed even though
-// it is non-public; it is never the internal-pivot case the filter guards against.
-function pfb_ip_is_self($ip) {
-
-	if (!is_string($ip) || $ip === '') {
-		return FALSE;
-	}
-
-	return ($ip === '127.0.0.1' || $ip === '::1' || is_ipaddr_configured($ip));
-}
-
-
-// Verify a feed host does not resolve to a non-public/reserved address before any connection
-// is made. Fail-closed: an unresolvable host, or any resolved address that is non-public AND
-// not covered by the operator's internal-address allowlist, is rejected. On success $pinned
-// receives the vetted IP the caller pins the connection to (so the fetch cannot rebind to
-// another address); $reason carries a neutral skip reason on rejection. A resolved address is
-// permitted when public, self-hosted (firewall's own address/loopback), or allowlisted (exact
-// IP or CIDR containment, General settings 'internal-address exemptions'); an empty allowlist
-// (default) blocks every other internal/private-resolving feed.
-// libcurl and PHP's URL wrappers parse a non-canonical IPv4 spelling ('2130706433', '0x7f000001',
-// '127.1') as an IPv4 literal and connect to the decoded address, so it is never vetted as a name; a
-// numeric-shaped host that is not a valid address is refused too. Canonical rule: a host is a
-// canonical IPv4 literal only when pfb_ipv4_numeric_host()'s decoded quad equals the host string
-// itself -- anything numeric-shaped that decodes to a DIFFERENT string (or fails to decode at all)
-// is refused as a non-canonical IP literal. A non-ASCII host is UTS46-mapped first, with the
-// CONTEXTJ check libcurl's IDN conversion applies ('10.0.0.１' -> '10.0.0.1'); a host the mapping
-// rejects is refused rather than passed on as a name. A host whose mapped form contains '%' is
-// refused outright: libcurl percent-decodes it and dials the decoded address, but parse_url() keeps
-// the '%' bytes, so this helper would otherwise vet (and the guard resolve/pin) a different string
-// than the one curl connects to. parse_url() keeps an IPv6 host bracketed ('[2001:db8::1]'), which is_ipaddr() does not
-// accept; it is refused, not looked up.
-// Returns the reason, or '' when the host may be vetted as a name or a canonical address. On '' the
-// mapped (ASCII) host -- the key libcurl looks addresses up under -- is stored in $mapped_host; on any
-// refusal $mapped_host is ''.
-function pfb_feed_host_literal_reason(string $host, string &$mapped_host = ''): string {
-
-	$mapped_host = '';
-	if (str_starts_with($host, '[')) {
-		return 'feed host is a bracketed IPv6 literal';
-	}
-	$ascii_host = $host;
-	if (preg_match('/[^\x00-\x7F]/', $host) === 1) {
-		$ascii_host = idn_to_ascii($host, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46);
-		if ($ascii_host === FALSE) {
-			return 'feed host is not a valid IDN name';
-		}
-	}
-	if (str_contains($ascii_host, '%')) {
-		return 'feed host is percent-encoded';
-	}
-	// The mapping can yield URL delimiters ('@', '/'); accept only a plain DNS host name.
-	if ($ascii_host !== $host && filter_var($ascii_host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) === FALSE) {
-		return 'feed host is not a valid IDN name';
-	}
-	if (($num = pfb_ipv4_numeric_host($ascii_host)) !== NULL && $num['ip'] !== $host) {
-		return 'feed host is a non-canonical IP literal';
-	}
-	$mapped_host = $ascii_host;
-	return '';
-}
-
-
-function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '') {
-
-	$reason = '';
-	$pinned = '';
-	$ascii_host = '';
-
-	if (!is_string($host) || $host === '') {
-		$reason = 'feed host is empty';
-		return FALSE;
-	}
-
-	$reason = pfb_feed_host_literal_reason($host, $ascii_host);
-	if ($reason !== '') {
-		return FALSE;
-	}
-
-	// Build the candidate IP list. A host that is already an IP literal is checked
-	// directly; otherwise it is resolved (A/AAAA, following CNAMEs as the URL
-	// validator does) into its address set.
-	$candidates = array();
-	if (is_ipaddr($host)) {
-		$candidates[] = $host;
-	} else {
-		// Resolve the mapped ASCII form: the resolver has no IDN handling, and it is
-		// the name the caller pins and dials.
-		$records = resolve_host_addresses(rtrim($ascii_host, ".") . ".");
-		if (empty($records) || !is_array($records)) {
-			$reason = 'feed host did not resolve';
-			return FALSE;
-		}
-		foreach ($records as $record) {
-			if (empty($record['data'])) {
-				continue;
-			}
-			if ($record['type'] == 'CNAME') {
-				$cname = is_ipaddr($record['data'])
-				    ? array(array('type' => 'A', 'data' => $record['data']))
-				    : resolve_host_addresses("{$record['data']}.");
-				if (!empty($cname) && is_array($cname)) {
-					foreach ($cname as $centry) {
-						if (!empty($centry['data']) && is_ipaddr($centry['data'])) {
-							$candidates[] = $centry['data'];
-						}
-					}
-				}
-				continue;
-			}
-			if (is_ipaddr($record['data'])) {
-				$candidates[] = $record['data'];
-			}
-		}
-	}
-
-	if (empty($candidates)) {
-		$reason = 'feed host did not resolve to a valid address';
-		return FALSE;
-	}
-
-	$allowlist = pfb_feed_internal_allowlist();
-
-	// Reject if ANY resolved address is internal and neither the firewall itself nor
-	// allowlisted (fail-closed). The self-exemption is per-candidate: a host resolving
-	// to [box-self, foreign-internal] still rejects on the foreign-internal address.
-	// Pin the first vetted address for the connection — by the time the loop completes
-	// every candidate is public, self, or allowlisted, so pinning the first is safe
-	// (and lets a self / allowlisted internal mirror's IP become the pinned target).
-	foreach ($candidates as $candidate) {
-		if (pfb_ip_is_internal($candidate) !== FALSE &&
-		    !pfb_ip_is_self($candidate) &&
-		    !pfb_ip_in_allowlist($candidate, $allowlist)) {
-			$reason = 'feed host resolves to a non-permitted address';
-			return FALSE;
-		}
-		if ($pinned === '') {
-			$pinned = $candidate;
-		}
-	}
-
-	return TRUE;
 }
 
 

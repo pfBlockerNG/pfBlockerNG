@@ -243,8 +243,8 @@ final class CoreSettingsFeedsParityTest extends TestCase
 
 	/**
 	 * The Groups editor's own validation of the projection's fields, run as shipped: the statements from the name check to the
-	 * end of the source-row checks, over the posted fields. A local source path is a file under an allowed directory on the
-	 * box: the sandbox's $pfb['dbdir'] stands in for /var/db/pfblockerng (PFB_FILTER_URL resolves it with realpath()).
+	 * end of the source-row checks, over the posted fields. Core accepts every source it is asked to check (CheckFeedURL, issue
+	 * #4510): its own gate is go/pfb_core's, tested there.
 	 *
 	 * @param array<string, string> $posted
 	 */
@@ -256,20 +256,18 @@ final class CoreSettingsFeedsParityTest extends TestCase
 		$this->assertNotFalse($from, 'the Groups editor still checks aliasname');
 		$this->assertNotFalse($to, 'the Groups editor still has its advanced-settings anchor');
 		$this->assertGreaterThan($from, $to);
-		$GLOBALS['pfb']['dbdir'] = $this->dir;
-		foreach ($posted as $key => $value) {
-			if (str_starts_with($key, 'url-') && str_starts_with($value, '/var/db/pfblockerng/')) {
-				$posted[$key] = "{$this->dir}/" . basename($value);
-				$this->assertNotFalse(file_put_contents($posted[$key], "192.0.2.1\n"));
-			}
-		}
 		$_POST = $posted;
 		$pfb = $GLOBALS['pfb'];
 		$pfb['maxmind_key'] = 'key';	// MaxMind configured: a GeoIP row is judged on its source alone
 		$pfb['maxmind_account'] = '1';
 		$line = 1;
 		$input_errors = [];
-		eval(substr($source, $from, $to - $from));
+		$GLOBALS['pfb_test_core_call'] = static fn(string $method): array => ['status' => 200, 'body' => ['allowed' => $method === 'CheckFeedURL'], 'error' => NULL];
+		try {
+			eval(substr($source, $from, $to - $from));
+		} finally {
+			unset($GLOBALS['pfb_test_core_call']);
+		}
 		return $input_errors === [];
 	}
 }

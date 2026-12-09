@@ -576,8 +576,8 @@ final class CategoryEditPostGuardTest extends TestCase
 
 	public function testUrlSaveGuardAutoFormatRejectsScriptInQuery(): void
 	{
-		// RFC 5737 literal host -- is_ipaddr() short-circuits pfb_filter()'s
-		// PFB_FILTER_URL host check before any DNS resolution is attempted.
+		// RFC 5737 literal host: the character guard refuses it before Core's
+		// source check matters.
 		$this->assertGuardRejects([
 			'aliasname' => 'validname',
 			'state-0'   => 'Enabled',
@@ -836,8 +836,8 @@ final class CategoryEditPostGuardTest extends TestCase
 		// invalid UTF-8 deterministically at ingestion (no ISO-8859-1
 		// guessing), before the state loop's /u guard ever runs -- the raw
 		// bytes never reach the guard as invalid UTF-8. Downstream format
-		// validators (PFB_FILTER_URL, here) still run on the scrubbed bytes --
-		// an unrelated "Invalid URL" error from that check is not this guard's
+		// validators (Core's source check, here) still run on the scrubbed bytes --
+		// an unrelated source error from that check is not this guard's
 		// concern (assertGuardAccepts filters for the character guard's own
 		// message only).
 		$value = "\xFF\xFE";
@@ -887,7 +887,7 @@ final class CategoryEditPostGuardTest extends TestCase
 	public function testUrlSaveGuardAcceptsIdnPunycodeHost(): void
 	{
 		// whois format (PFB_FILTER_DOMAIN, pure regex, no DNS) exercises the
-		// guard on a punycode domain string without touching resolve_host_addresses.
+		// guard on a punycode domain string without asking Core.
 		$value = 'xn--e1aybc.tld';
 		$post = [
 			'aliasname' => 'validname',
@@ -1062,5 +1062,82 @@ final class CategoryEditPostGuardTest extends TestCase
 			config_get_path('installedpackages/pfblockerngdnsbl/config/0/row/0/header'),
 			'the stored header must equal the sanitized+PFB_FILTER_HTML value regardless of which loop sanitized it'
 		);
+	}
+
+	/**
+	 * Issue #4510: an enabled auto/regex/rsync source is checked by Core (CheckFeedURL), which runs the download's own gate;
+	 * the page shows Core's reason and keeps the row from saving. Core is answered in-process through pfb_core_call()'s seam.
+	 *
+	 * @return list<array{0: string, 1: array<string, mixed>}> the calls Core received
+	 */
+	private function stateLoopWithCore(array $post, array $reply, ?array &$errors): array
+	{
+		$calls = [];
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use ($reply, &$calls): array {
+			$calls[] = [$method, $params];
+			return ['status' => 200, 'body' => $reply, 'error' => NULL];
+		};
+		try {
+			$_POST = $post;
+			pfb_category_oracle_aliasname_region('dnsbl');
+			$errors = pfb_category_oracle_state_loop('DNSBL');
+		} finally {
+			unset($GLOBALS['pfb_test_core_call']);
+		}
+		return $calls;
+	}
+
+	public function testAnEnabledSourceCoreRefusesShowsCoresReason(): void
+	{
+		$calls = $this->stateLoopWithCore([
+			'aliasname' => 'validname',
+			'state-0'   => 'Enabled',
+			'header-0'  => 'validheader',
+			'url-0'     => 'http://intranet.example.com/list.txt',
+			'format-0'  => 'auto',
+		], ['allowed' => FALSE, 'reason' => 'feed host resolves to a non-permitted address'], $errors);
+		$this->assertSame([['CheckFeedURL', ['url' => 'http://intranet.example.com/list.txt', 'rsync' => FALSE]]], $calls);
+		$this->assertContains('DNSBL Source Definitions, Line 1: pfBlockerNG Core refused the source: feed host resolves to a non-permitted address', $errors);
+	}
+
+	public function testAnEnabledSourceCoreAllowsRaisesNoSourceError(): void
+	{
+		$calls = $this->stateLoopWithCore([
+			'aliasname' => 'validname',
+			'state-0'   => 'Enabled',
+			'header-0'  => 'validheader',
+			'url-0'     => 'rsync.example.com::module/list.txt',
+			'format-0'  => 'rsync',
+		], ['allowed' => TRUE], $errors);
+		$this->assertSame([['CheckFeedURL', ['url' => 'rsync.example.com::module/list.txt', 'rsync' => TRUE]]], $calls);
+		$this->assertSame([], array_values(array_filter($errors, static fn (string $e): bool => str_contains($e, 'Line 1'))));
+	}
+
+	public function testADisabledOrNonUrlSourceIsNotSentToCore(): void
+	{
+		foreach ([['Disabled', 'auto', 'http://intranet.example.com/list.txt'], ['Enabled', 'whois', 'example.com']] as [$state, $format, $url]) {
+			$calls = $this->stateLoopWithCore([
+				'aliasname' => 'validname',
+				'state-0'   => $state,
+				'header-0'  => 'validheader',
+				'url-0'     => $url,
+				'format-0'  => $format,
+			], ['allowed' => FALSE, 'reason' => 'x'], $errors);
+			$this->assertSame([], $calls, "{$state} {$format}: Core checks only an enabled auto, regex or rsync source");
+		}
+	}
+
+	public function testAnEnabledSourceWithNoUrlIsNotSentToCore(): void
+	{
+		foreach ([['url-0' => ''], []] as $url) {
+			$calls = $this->stateLoopWithCore([
+				'aliasname' => 'validname',
+				'state-0'   => 'Enabled',
+				'header-0'  => 'validheader',
+				'format-0'  => 'auto',
+			] + $url, ['allowed' => FALSE, 'reason' => 'x'], $errors);
+			$this->assertSame([], $calls, 'an empty or missing source has its own error; Core is not asked about it');
+			$this->assertSame([], array_values(array_filter($errors, static fn (string $e): bool => str_contains($e, 'pfBlockerNG Core'))));
+		}
 	}
 }

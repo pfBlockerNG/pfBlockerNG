@@ -5,8 +5,8 @@ short a.b.c form, an octal quad, or a leading-zero quad) or a bracketed IPv6
 literal is refused before the download ever starts, and Core's Update files the
 guard's exact reason as the issue of the feed's set; a canonical feed URL is
 unaffected. Since the cutover (#3977) the Core Updater's feed-host vetting
-(``go/pfb_core/feedfetch`` ``literalReason``, the same checks and reasons as
-``pfb_feed_host_literal_reason``) runs it; this module drives it on a real
+(``go/pfb_core/feedfetch`` ``literalReason``, the check the retired PHP feed-host
+guard made) runs it; this module drives it on a real
 pfSense box, in ``test_smoke_feeds.py``'s
 ``test_feed_internal_filter_blocks_then_allowlist_exempts`` shape (IpCase +
 inject + reload + ``h.assert_ip_feed_refused``).
@@ -53,7 +53,7 @@ def deployed_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
         h.collect_host_diagnostics(smoke_vm)
 
 
-# Exact production reason strings (feedfetch literalReason(), as pfb_feed_host_literal_reason()).
+# Exact production reason strings (feedfetch literalReason()).
 _NON_CANONICAL = "feed host is a non-canonical IP literal"
 _BRACKETED_V6 = "feed host is a bracketed IPv6 literal"
 

@@ -10,8 +10,7 @@ import (
 	"time"
 )
 
-// The shared range table (tests/feedfetch/fixtures/internal_ranges.json) is also run against PHP's
-// pfb_ip_is_internal() by tests/php/FeedFetchInternalRangesTest.php: both sides must agree on every boundary.
+// The range table (tests/feedfetch/fixtures/internal_ranges.json) pins every boundary of the internal ranges.
 func TestInternalMatchesTheSharedRangeTable(t *testing.T) {
 	raw, err := os.ReadFile("../../../tests/feedfetch/fixtures/internal_ranges.json")
 	if err != nil {
