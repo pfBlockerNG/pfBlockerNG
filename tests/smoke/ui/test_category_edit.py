@@ -878,6 +878,43 @@ def test_asn_search_is_read_by_core_never_by_the_page(
             vm.ssh("/bin/mv", moved, _ASN_CACHE)
 
 
+_GEOIP_CC = "/usr/local/share/GeoIP/cc"
+_GEOIP_ISOS = f"{_GEOIP_CC}/.geoip_isos"
+
+
+def test_geoip_iso_list_comes_from_core_as_a_javascript_string(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """The Source field's GeoIP autocomplete list is Core's ISO list (GetGeoISOs, issue #4453), written into the page
+    as a JSON string literal: a quote or ``</script>`` in it stays data and never ends the string or the script.
+    """
+    vm = smoke_vm
+    isos = 'ZZ [ Pfb "UI" </script> ],ZZ_rep [ Pfb "UI" </script> ]'
+    made_cc = vm.ssh("test", "-e", _GEOIP_CC).returncode != 0
+    if made_cc:
+        mk = vm.ssh("/bin/mkdir", "-p", _GEOIP_CC)
+        assert mk.returncode == 0, f"mkdir failed: {mk.stderr!r}"
+    had_file = vm.ssh("test", "-f", _GEOIP_ISOS).returncode == 0
+    original = helpers.read_log_file(vm, _GEOIP_ISOS) if had_file else ""
+    try:
+        _seed_file(vm, _GEOIP_ISOS, isos + "\n")
+
+        page = webui.get(CATEGORY_PAGE, params={"type": "ipv4"})
+        assert not looks_like_login_page(page.text), "GET returned the login form (session lost)"
+        literal = json.dumps(isos).replace("/", "\\/")  # PHP's json_encode() escapes the slash
+        assert f"var geoip = {literal};" in page.text, (
+            f"the ISO list is not the page's JavaScript string: {page.text[page.text.find('var geoip') :][:200]!r}"
+        )
+    finally:
+        if made_cc:
+            vm.ssh("rm", "-rf", _GEOIP_CC)
+        elif had_file:
+            _seed_file(vm, _GEOIP_ISOS, original)
+        else:
+            vm.ssh("rm", "-f", _GEOIP_ISOS)
+
+
 # --------------------------------------------------------------------------- #
 # Helpers: create / delete a firewall alias via the pfSense config API.
 # --------------------------------------------------------------------------- #
