@@ -702,37 +702,53 @@ func TestANarrowerScopeLeavesOtherWorkPending(t *testing.T) {
 	}
 }
 
-// Ordering case: a changed TOP1M rebuilds DNSBL in the same Update.
+// Ordering case: the Update builds the TOP1M whitelist from top-1m.csv before the DNSBL build reads it (#4522): a box
+// that never had one gets it, a new list the Extras stage downloads rebuilds DNSBL in the same Update, and so does a change
+// of the TLD inclusions an apply brings.
 func TestAChangedTop1MRebuildsTheDNSBLDataInTheSameUpdate(t *testing.T) {
 	fx := newLoopFixture(t)
-	fx.settings["policy/dnsbl"]["top1m"] = true
+	policy := fx.settings["policy/dnsbl"]
+	policy["top1m"], policy["top1mCount"] = true, int64(2)
+	policy["top1mInclusions"] = []any{map[string]any{"tld": "com"}}
 	fx.reply(t)
-	whitelist := filepath.Join(fx.db, "pfbalexawhitelist.txt")
-	touch(t, whitelist, "old.example\n")
+	csv := filepath.Join(fx.db, "top-1m.csv")
+	touch(t, csv, "1,old.com\n2,old.org\n")
 	prev := extrasRun
 	t.Cleanup(func() { extrasRun = prev })
 	code := 0
 	extrasRun = func(_ *feedfetch.Fetcher, _ context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 		if v.Name == "dcc" && code == 2 {
-			touch(t, whitelist, "new.example\n")
+			touch(t, csv, "1,www.new.com\n2,new.org\n3,next.com\n4,last.com\n")
 			return 2, feedfetch.ExtrasResult{OK: true, Top1MChanged: true}
 		}
 		return 0, feedfetch.ExtrasResult{OK: true}
 	}
+	top1m := func(want ...string) {
+		t.Helper()
+		if got := storeMembers(t, fx.storeOf(), dnsbl.Top1mID); !slices.Equal(got, want) {
+			t.Errorf("dnsbl/top1m = %q, want %q", got, want)
+		}
+	}
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
 	}
+	top1m("old.com")
 	code = 2
 	res, err := fx.run(t, Request{Trigger: "scheduled", Extras: []string{"extra:dcc"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(storeMembers(t, fx.storeOf(), dnsbl.Top1mID), " "); !strings.Contains(got, "new.example") {
-		t.Errorf("dnsbl/top1m = %q, want the TOP1M list the Extra changed", got)
-	}
+	top1m("new.com", "next.com")
 	if res.Outcomes["extra:dcc"] != "success" {
 		t.Errorf("outcomes = %v, want extra:dcc success", res.Outcomes)
 	}
+	code = 0
+	policy["top1mInclusions"] = []any{map[string]any{"tld": "org"}}
+	fx.reply(t)
+	if _, err := fx.run(t, Request{Trigger: "apply", Scope: "both", Force: "none"}); err != nil {
+		t.Fatal(err)
+	}
+	top1m("new.org")
 }
 
 // outsideWindow is an apply window that does not hold now, three hours wide around it.
