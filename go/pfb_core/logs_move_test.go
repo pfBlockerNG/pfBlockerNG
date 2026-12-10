@@ -88,3 +88,25 @@ func TestCoreStartsWithTheLogsOfTheOldFolder(t *testing.T) {
 		t.Errorf("Core's dnsbl.log = %q, %v", b, err)
 	}
 }
+
+// A moved log keeps its mode: a reader the old log admitted reads the moved one too.
+func TestAMovedLogKeepsItsMode(t *testing.T) {
+	from, dir := t.TempDir(), t.TempDir()
+	src := filepath.Join(from, "dnsbl.log")
+	if err := os.WriteFile(src, []byte("row\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	moveCoreLogs(from, dir, t.Logf)
+
+	info, err := os.Stat(filepath.Join(dir, "dnsbl.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o644 {
+		t.Errorf("the moved log's mode = %v, want 0644", info.Mode().Perm())
+	}
+}

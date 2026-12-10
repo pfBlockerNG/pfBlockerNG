@@ -176,3 +176,34 @@ func TestCoresUnstampedLogsKeepTheirLinesUnderAnAgeCap(t *testing.T) {
 		}
 	}
 }
+
+// The trim reads its caps from the maintenance settings and dates each log by its own column: dnsbl.log by its second field,
+// the parse-error logs by their first.
+func TestTheTrimmerDatesEachLogByItsOwnColumn(t *testing.T) {
+	dir := t.TempDir()
+	old, fresh := time.Now().AddDate(0, 0, -10).Format(time.DateTime), time.Now().Format(time.DateTime)
+	logs := map[string][2]string{
+		"dnsbl.log":           {"DNSBL," + old + ",a\nDNSBL," + fresh + ",b\n", "DNSBL," + fresh + ",b\n"},
+		"ip_parsed_error.log": {old + ",a\n" + fresh + ",b\n", fresh + ",b\n"},
+	}
+	for name, l := range logs {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(l[0]), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	trim := logTrimmer(dir, laneSettingsOver(t, map[string]any{"logMaxDaysDnslog": 3, "logMaxDaysIpParseErr": 3}, t.Logf))
+
+	if err := trim(); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, l := range logs {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != l[1] {
+			t.Errorf("%s = %q, want %q", name, b, l[1])
+		}
+	}
+}

@@ -46,7 +46,7 @@ func TestTheLineCapKeepsTheNewestLinesInPlace(t *testing.T) {
 	path := write(t, "a\n", "b\n", "c\n", "d\n")
 	before := inode(t, path)
 
-	trimmed, err := Trim(path, Cap{Lines: 2}, Prefix, now)
+	trimmed, err := Trim(path, Cap{Lines: 2}, Unstamped, now)
 
 	if err != nil || !trimmed {
 		t.Fatalf("Trim = %v, %v; want a trim", trimmed, err)
@@ -68,7 +68,7 @@ func TestALogUnderItsCapsIsLeftAlone(t *testing.T) {
 				path = write(t, "a\n", "b\n", "c\n")
 			}
 
-			trimmed, err := Trim(path, c, Prefix, now)
+			trimmed, err := Trim(path, c, Unstamped, now)
 
 			if err != nil || trimmed {
 				t.Errorf("Trim = %v, %v; want nothing done", trimmed, err)
@@ -85,9 +85,8 @@ func TestTheAgeCapDropsTheExpiredLeadingLines(t *testing.T) {
 		lines []string
 		want  string
 	}{
-		"prefix": {Prefix, []string{stamp(5) + " old\n", "garbled\n", stamp(1) + " new\n", "no stamp after a fresh line\n"},
-			stamp(1) + " new\nno stamp after a fresh line\n"},
-		"field0": {Field0, []string{stamp(5) + ",old\n", stamp(1) + ",new\n"}, stamp(1) + ",new\n"},
+		"field0": {Field0, []string{stamp(5) + ",old\n", "garbled\n", stamp(1) + ",new\n", "no stamp after a fresh line\n"},
+			stamp(1) + ",new\nno stamp after a fresh line\n"},
 		"field1": {Field1, []string{"DNSBL," + stamp(5) + ",old\n", "DNSBL," + stamp(1) + ",new\n"}, "DNSBL," + stamp(1) + ",new\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -107,22 +106,22 @@ func TestTheAgeCapDropsTheExpiredLeadingLines(t *testing.T) {
 
 // A timestamp that only parses by overflowing into another date is no timestamp.
 func TestAnInvalidDateIsNoTimestamp(t *testing.T) {
-	path := write(t, "2026-13-45 99:99:99 overflowed\n", stamp(1)+" new\n")
+	path := write(t, "2026-13-45 99:99:99,overflowed\n", stamp(1)+",new\n")
 
-	if _, err := Trim(path, Cap{Days: 3}, Prefix, now); err != nil {
+	if _, err := Trim(path, Cap{Days: 3}, Field0, now); err != nil {
 		t.Fatal(err)
 	}
 
-	if got := read(t, path); got != stamp(1)+" new\n" {
+	if got := read(t, path); got != stamp(1)+",new\n" {
 		t.Errorf("log = %q, want the overflowed line dropped", got)
 	}
 }
 
 // The age pass runs only once the oldest line is past the cap widened by the margin (#1109).
 func TestTheAgeMarginDefersTheTrim(t *testing.T) {
-	path := write(t, stamp(4)+" a\n", stamp(1)+" b\n")
+	path := write(t, stamp(4)+",a\n", stamp(1)+",b\n")
 
-	trimmed, err := Trim(path, Cap{Days: 3, MarginPct: 50}, Prefix, now)
+	trimmed, err := Trim(path, Cap{Days: 3, MarginPct: 50}, Field0, now)
 
 	if err != nil || trimmed {
 		t.Errorf("Trim = %v, %v; want nothing done within 3 days plus 50%%", trimmed, err)
@@ -131,13 +130,13 @@ func TestTheAgeMarginDefersTheTrim(t *testing.T) {
 
 // Both caps: the line cap picks the candidate, the age cap trims it.
 func TestBothCapsApply(t *testing.T) {
-	path := write(t, stamp(9)+" a\n", stamp(8)+" b\n", stamp(1)+" c\n", stamp(0)+" d\n")
+	path := write(t, stamp(9)+",a\n", stamp(8)+",b\n", stamp(1)+",c\n", stamp(0)+",d\n")
 
-	if _, err := Trim(path, Cap{Lines: 3, Days: 3}, Prefix, now); err != nil {
+	if _, err := Trim(path, Cap{Lines: 3, Days: 3}, Field0, now); err != nil {
 		t.Fatal(err)
 	}
 
-	if got := read(t, path); got != stamp(1)+" c\n"+stamp(0)+" d\n" {
+	if got := read(t, path); got != stamp(1)+",c\n"+stamp(0)+",d\n" {
 		t.Errorf("log = %q", got)
 	}
 }
@@ -145,7 +144,7 @@ func TestBothCapsApply(t *testing.T) {
 // A missing log is nothing to trim; a link is never followed, and its target is left as it was.
 func TestAMissingLogOrALinkIsLeftAlone(t *testing.T) {
 	dir := t.TempDir()
-	if trimmed, err := Trim(filepath.Join(dir, "absent.log"), Cap{Lines: 1}, Prefix, now); err != nil || trimmed {
+	if trimmed, err := Trim(filepath.Join(dir, "absent.log"), Cap{Lines: 1}, Unstamped, now); err != nil || trimmed {
 		t.Errorf("missing log: Trim = %v, %v", trimmed, err)
 	}
 	target := filepath.Join(dir, "target")
@@ -157,7 +156,7 @@ func TestAMissingLogOrALinkIsLeftAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := Trim(link, Cap{Lines: 1}, Prefix, now); err == nil {
+	if _, err := Trim(link, Cap{Lines: 1}, Unstamped, now); err == nil {
 		t.Error("a link was trimmed")
 	}
 
@@ -170,7 +169,7 @@ func TestAMissingLogOrALinkIsLeftAlone(t *testing.T) {
 func TestAnUnterminatedLastLineIsALine(t *testing.T) {
 	path := write(t, "a\n", "b\n", "c")
 
-	if _, err := Trim(path, Cap{Lines: 2}, Prefix, now); err != nil {
+	if _, err := Trim(path, Cap{Lines: 2}, Unstamped, now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -183,7 +182,7 @@ func TestAnUnterminatedLastLineIsALine(t *testing.T) {
 func TestTheTrimLeavesNoScratchFile(t *testing.T) {
 	path := write(t, "a\n", "b\n", "c\n")
 
-	if _, err := Trim(path, Cap{Lines: 1}, Prefix, now); err != nil {
+	if _, err := Trim(path, Cap{Lines: 1}, Unstamped, now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -215,5 +214,38 @@ func TestAnAgeCapPastADurationKeepsAFreshLog(t *testing.T) {
 				t.Errorf("log = %q, want it as it was", got)
 			}
 		})
+	}
+}
+
+// A log whose lines carry no timestamp cannot be dated: an age cap leaves it as it is, and only its line cap applies.
+func TestAnUnstampedLogTakesOnlyTheLineCap(t *testing.T) {
+	path := write(t, "a\n", "b\n", "c\n")
+
+	if trimmed, err := Trim(path, Cap{Days: 3}, Unstamped, now); err != nil || trimmed {
+		t.Errorf("age cap alone: Trim = %v, %v; want nothing done", trimmed, err)
+	}
+	if _, err := Trim(path, Cap{Lines: 1, Days: 3}, Unstamped, now); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := read(t, path); got != "c\n" {
+		t.Errorf("log = %q, want the last line", got)
+	}
+}
+
+// A log with a second hard link is refused: the trim would rewrite the other name's file too.
+func TestAHardLinkedLogIsLeftAlone(t *testing.T) {
+	path := write(t, "a\n", "b\n", "c\n")
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.Link(path, other); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Trim(path, Cap{Lines: 1}, Unstamped, now); err == nil {
+		t.Error("a hard-linked log was trimmed")
+	}
+
+	if got := read(t, other); got != "a\nb\nc\n" {
+		t.Errorf("the other name's file = %q, want it unchanged", got)
 	}
 }
