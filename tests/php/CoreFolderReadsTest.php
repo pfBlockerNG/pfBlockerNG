@@ -48,6 +48,8 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: pfblockerng_asn.txt' => "passes the table, and the package's copy Core starts it from, on Core's command line",
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: usr/local/share/pfb_core' => "passes the table on Core's command line (issue #4450)",
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: usr/local/share/GeoIP' => "passes the old share Core moves its GeoIP from (issue #4450)",
+		self::PKG . 'pfblockerng_extra.inc :: pfb_geoip_share_feed_migrate :: usr/local/share/GeoIP' => "rewrites a stored local feed path that names Core's old GeoIP (issue #4450)",
+		self::PKG . 'pfblockerng_extra.inc :: pfb_geoip_share_feed_migrate :: usr/local/share/pfb_core' => "rewrites a stored local feed path to Core's new GeoIP (issue #4450)",
 		self::PKG . 'pfblockerng.inc :: pfb_maxmind_version :: maxmind_ver' => 'asks Core (ReadLog)',
 		self::WWW . 'pfblockerng_log.php :: (top level) :: $pfb[\'ccdir\']' => "the Logs page's GeoIP type, read through Core (ListLogs, ReadLog)",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: dnsbl.log' => "the Logs page's Core logs, read through Core",
