@@ -4,6 +4,7 @@
 //	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-maxmind-db PATH]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap]
+//	pfb-core --check-settings
 //	pfb-core --mmdb-lookup country|asn DB IP
 //
 //	--socket PATH       the API's Unix socket: its directory is made 0700 and the socket 0600, the server's user's alone
@@ -67,6 +68,12 @@
 //	--check-regex       check the DNSBL regex list on stdin as the decider serves it (#4322) and exit: one
 //	                    `line <n>: <excerpt>: <reason>` on stderr for each pattern RE2 does not compile; no socket, no lock
 //	--regex-cap         with --check-regex: the opt-in 200-character cap is on
+//	--check-settings    check the candidate settings document on stdin, {projection: {field: value}} as a settings backend
+//	                    holds it (#4548), as Core checks the settings it reads, and exit: nothing is read from or written to
+//	                    a backend, no socket, no lock, nothing published or applied. Prints one JSON object on stdout,
+//	                    {"fieldErrors": [{"field": "dns.decisionCacheMax", "message": ...}...], "faults": [...]}: every
+//	                    setting at fault ("<projection>.<field>", or a projection id Core does not know), then the values
+//	                    a load would leave out
 //	--mmdb-lookup country|asn
 //	                    print what the MaxMind database DB holds for the address IP and exit (#4322), for the filterlog daemon:
 //	                    country, the ISO code; asn, the ASN blob (geoip.ASN). An empty line when DB holds nothing for IP
@@ -102,6 +109,8 @@
 //
 // Exit status: 0 after a clean stop, 1 when it cannot serve (including settings it cannot read at start), 2 for a usage error.
 // With --check-regex: 0 when every pattern is served, 1 when one is not, 2 for a usage error or a list it cannot read.
+// With --check-settings: 0 when Core would load the document, 1 when not, 2 for a usage error, input that is not a
+// settings document (nothing on stdout) or a report it cannot write.
 // With --mmdb-lookup: 0 once it printed the answer, 1 when DB cannot be read or looked up in, 2 for a usage error.
 // With --run-hooks: 0 once the hooks ran, whatever they did, or when the settings are not initialized; 1 when the hooks
 // did not all run: the settings cannot be read (nothing runs), TERM, INT or HUP came while the context was read (nothing
@@ -114,6 +123,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -211,8 +221,19 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	checkRegex := fl.Bool("check-regex", false, "check the DNSBL regex list on stdin and exit")
 	regexCap := fl.Bool("regex-cap", false, "with --check-regex: the 200-character cap is on")
 	mmdbKind := fl.String("mmdb-lookup", "", "print the country or asn record of DB for IP and exit")
+	checkSettings := fl.Bool("check-settings", false, "check the candidate settings document on stdin and exit")
 	if err := fl.Parse(args); err != nil {
 		return 2
+	}
+	if *checkSettings {
+		if fl.NArg() != 0 || fl.NFlag() != 1 {
+			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --check-settings")
+			return 2
+		}
+		if ownSignals { // a stdout with no reader fails the report's write (exit 2) instead of ending the run
+			signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+		}
+		return checkSettingsDocument(os.Stdin, os.Stdout, stderr)
 	}
 	others := false // a flag of another mode, given with --check-regex or --regex-cap
 	fl.Visit(func(f *flag.Flag) { others = others || f.Name != "check-regex" && f.Name != "regex-cap" })
@@ -580,6 +601,45 @@ func checkRegexList(list io.Reader, capped bool, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "pfb-core: the regex list cannot be read: %v\n", err)
 		return 2
 	case !ok:
+		return 1
+	}
+	return 0
+}
+
+// checkSettingsDocument is --check-settings (#4548): a dry run of Core's read of doc, a candidate settings document, that
+// changes nothing. It prints the JSON report (fieldErrors, faults) and answers 0 when Core would load doc, 1 when not, and 2
+// when doc is no settings document or the report cannot be written.
+func checkSettingsDocument(doc io.Reader, stdout, stderr io.Writer) int {
+	var projections map[string]map[string]json.RawMessage
+	dec := json.NewDecoder(doc)
+	err := dec.Decode(&projections)
+	if err == nil && projections == nil {
+		err = errors.New("null is not an object")
+	}
+	if err == nil {
+		if _, end := dec.Token(); end == nil {
+			err = errors.New("data after the document")
+		} else if !errors.Is(end, io.EOF) {
+			err = end
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "pfb-core: the settings document cannot be read: %v\n", err)
+		return 2
+	}
+	errs, faults := settings.Check(settings.Production(), projections)
+	report := struct {
+		FieldErrors []fieldError `json:"fieldErrors"`
+		Faults      []string     `json:"faults"`
+	}{[]fieldError{}, append([]string{}, faults...)}
+	for _, f := range errs {
+		report.FieldErrors = append(report.FieldErrors, fieldError{Field: f.Field, Message: f.Message})
+	}
+	if err := json.NewEncoder(stdout).Encode(report); err != nil {
+		fmt.Fprintf(stderr, "pfb-core: cannot write the report: %v\n", err)
+		return 2
+	}
+	if errs != nil {
 		return 1
 	}
 	return 0
