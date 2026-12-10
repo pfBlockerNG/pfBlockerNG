@@ -153,3 +153,18 @@ func TestCoreKeepsTheTop1mBaselineWithItsList(t *testing.T) {
 		t.Errorf("ut1's archive = %q, want it moved", got)
 	}
 }
+
+// Core's folder is a path, never a pattern: a list Core holds under a folder whose name has a pattern's characters keeps 4.0's
+// baseline away from it.
+func TestCoreReadsItsFolderNameLiterally(t *testing.T) {
+	from := filepath.Join(t.TempDir(), "db[1]")
+	dir := filepath.Join(from, "core")
+	writeFile(t, filepath.Join(dir, "top-1m.csv"), "now")
+	writeFile(t, filepath.Join(from, "top-1m.csv.zip.orig"), "then")
+
+	moveCoreDB(from, dir, func(format string, args ...any) { t.Errorf("logged: "+format, args...) })
+
+	if _, err := os.Lstat(filepath.Join(dir, "top-1m.csv.zip.orig")); !os.IsNotExist(err) {
+		t.Errorf("4.0's baseline was moved beside the list Core holds under %s", dir)
+	}
+}
