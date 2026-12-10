@@ -3993,43 +3993,15 @@ function pfb_feed_url_escape_repair_migrate(array $sections, ?callable $log = NU
  */
 function pfb_geoip_share_feed_migrate(array $sections, ?callable $log = NULL): ?array
 {
-	$log ??= 'update_status';
-	$lists = [
-		'installedpackages/pfblockernglistsv4/config' => 'IPv4',
-		'installedpackages/pfblockernglistsv6/config' => 'IPv6',
-		'installedpackages/pfblockerngdnsbl/config'   => 'DNSBL',
-	];
-	$old = '~^((?:file://(?:localhost)?)?)/usr/local/share/GeoIP/((?:cc|GeoLite2-Country[^/]*|asn\.[^/]*)(?:/.*)?)$~';
-	$new = '/usr/local/share/pfb_core/geoip';
-	$changed = [];
-	foreach ($lists as $path => $list) {
-		$groups = $sections[$path] ?? NULL;
-		if (!is_array($groups)) {
-			continue;
-		}
-		foreach ($groups as $g => $group) {
-			if (!is_array($group) || !is_array($group['row'] ?? NULL)) {
-				continue;
-			}
-			foreach ($group['row'] as $r => $row) {
-				if (!is_array($row) || !is_string($row['url'] ?? NULL) || preg_match($old, $row['url'], $m) !== 1) {
-					continue;
-				}
-				$groups[$g]['row'][$r]['url'] = "{$m[1]}{$new}/{$m[2]}";
-				$changed[$path] = $groups;
-				$name = is_scalar($group['aliasname'] ?? NULL) ? (string) $group['aliasname'] : '';
-				$header = is_scalar($row['header'] ?? NULL) ? (string) $row['header'] : '';
-				$log("\npfBlockerNG: [ {$list} | {$name} | {$header} ] now reads its GeoIP file from {$new} (issue #4450)");
-			}
-		}
-	}
-	return $changed === [] ? NULL : $changed;
+	return pfb_local_feed_path_migrate($sections, '~^((?:file://(?:localhost)?)?)/usr/local/share/GeoIP/((?:cc|GeoLite2-Country[^/]*|asn\.[^/]*)(?:/.*)?)$~',
+		'/usr/local/share/pfb_core/geoip', 'its GeoIP file from', $log);
 }
 
 /**
  * issue #4450 (owner, issuecomment-7585929159): Core's data moved from /var/db/pfblockerng into its subfolder core/, which Core
- * moves it into at start. A local feed stored by the path of a file Core moved (a list folder, a category provider's folder, a
- * DNSBL IP list) follows it there. A file at the top that is not Core's, an admin's own, stays root's and keeps its path.
+ * moves it into at start. A local feed stored by the path of a file Core moved (any folder at the top, and Core's own files there,
+ * the names pfb-core's moveCoreDB() moves) follows it there. A file at the top that is not Core's, an admin's own, stays root's
+ * and keeps its path.
  *
  * @param array<string, mixed> $sections the IPv4, IPv6 and DNSBL list sections
  * @param ?callable(string): void $log where each move is reported (default: the installer's update_status())
@@ -4037,14 +4009,27 @@ function pfb_geoip_share_feed_migrate(array $sections, ?callable $log = NULL): ?
  */
 function pfb_core_db_feed_migrate(array $sections, ?callable $log = NULL): ?array
 {
+	return pfb_local_feed_path_migrate($sections, '~^((?:file://(?:localhost)?)?)/var/db/pfblockerng/((?!core/|\.)[^/]+/.+|' .
+		'DNSBLIP_v[46]\.txt|pfbalexawhitelist\.txt|top-1m\.csv|masterfile|mastercat|(?:ut1|shallalist)\.tar(?:\.gz)?)$~',
+		'/var/db/pfblockerng/core', "its file from Core's folder", $log);
+}
+
+/**
+ * Points each IPv4, IPv6 and DNSBL feed whose path, or file:// URL, matches $old at the same file under $new, reporting each.
+ *
+ * @param array<string, mixed> $sections the IPv4, IPv6 and DNSBL group lists
+ * @param string $old the old path: group 1 the URL scheme, if any; group 2 the path under the old folder
+ * @param ?callable(string): void $log where each move is reported (default: the installer's update_status())
+ * @return array<string, array<mixed>>|null the lists that changed
+ */
+function pfb_local_feed_path_migrate(array $sections, string $old, string $new, string $what, ?callable $log): ?array
+{
 	$log ??= 'update_status';
 	$lists = [
 		'installedpackages/pfblockernglistsv4/config' => 'IPv4',
 		'installedpackages/pfblockernglistsv6/config' => 'IPv6',
 		'installedpackages/pfblockerngdnsbl/config'   => 'DNSBL',
 	];
-	$old = '~^((?:file://(?:localhost)?)?)/var/db/pfblockerng/((?:(?:deny|permit|match|native|original|dnsbl|dnsblorig|ET|ut1|shallalist)/.*)|DNSBLIP_v[46]\.txt)$~';
-	$new = '/var/db/pfblockerng/core';
 	$changed = [];
 	foreach ($lists as $path => $list) {
 		$groups = $sections[$path] ?? NULL;
@@ -4063,7 +4048,7 @@ function pfb_core_db_feed_migrate(array $sections, ?callable $log = NULL): ?arra
 				$changed[$path] = $groups;
 				$name = is_scalar($group['aliasname'] ?? NULL) ? (string) $group['aliasname'] : '';
 				$header = is_scalar($row['header'] ?? NULL) ? (string) $row['header'] : '';
-				$log("\npfBlockerNG: [ {$list} | {$name} | {$header} ] now reads its file from Core's folder {$new} (issue #4450)");
+				$log("\npfBlockerNG: [ {$list} | {$name} | {$header} ] now reads {$what} {$new} (issue #4450)");
 			}
 		}
 	}

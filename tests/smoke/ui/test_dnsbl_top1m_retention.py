@@ -31,7 +31,8 @@ ACTIVE_TOP1M_FILES = TOP1M_FILES[:2]
 
 
 def _write_guest_file(vm: helpers.SmokeVM, path: str, content: str) -> None:
-    helpers.write_local_feed(vm, path.removeprefix(f"{helpers.PFB_DBDIR}/"), content)
+    folder, _, name = path.rpartition("/")
+    helpers.write_local_feed(vm, name, content, folder=folder)
 
 
 def _snapshot_guest_files(vm: helpers.SmokeVM) -> dict[str, str | None]:

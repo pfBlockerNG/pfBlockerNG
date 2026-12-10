@@ -1037,8 +1037,8 @@ define('PFB_FILTER_TOKEN', 22);
 // wins) and the rsync a rsync feed is transferred with: pfb_filter(), Core's list-script lookup and pfb_rsync_transfer_cmd() read them,
 // and the pfb-core rc script (pfb_core_service()) tells Core the same values by flag.
 const PFB_FEED_LOCAL_DIRS = [
-	'/var/db/pfblockerng/', '/var/db/pfblockerng/core/deny/', '/var/db/pfblockerng/core/permit/', '/var/db/pfblockerng/core/match/',
-	'/var/db/pfblockerng/core/native/', '/var/db/pfblockerng/core/original/', '/var/db/pfblockerng/core/dnsbl/',
+	'/var/db/pfblockerng/', '/var/db/pfblockerng/core/', '/var/db/pfblockerng/core/deny/', '/var/db/pfblockerng/core/permit/',
+	'/var/db/pfblockerng/core/match/', '/var/db/pfblockerng/core/match/generated/', '/var/db/pfblockerng/core/native/', '/var/db/pfblockerng/core/original/', '/var/db/pfblockerng/core/dnsbl/',
 	'/var/db/pfblockerng/core/dnsblorig/', '/var/db/pfblockerng/core/ET/', '/var/db/pfblockerng/core/ut1/', '/var/db/pfblockerng/core/shallalist/',
 	'/usr/local/www/', '/usr/local/share/pfb_core/geoip/', '/usr/local/share/pfb_core/geoip/cc/',
 ];
@@ -3691,12 +3691,12 @@ function pfb_core_call(string $method, array $params = [], ?string $socket = NUL
 	return ['status' => $status, 'body' => $body, 'error' => NULL];
 }
 
-/** The driver files a 4.0 install keeps in Core's database folder, which an upgrade copies into the driver's (issue #4450). */
+/** The driver files a 4.0 install keeps at the top of its database folder, root's now, which an upgrade copies into the driver's (issue #4450). */
 const PFB_OUTPOST_ADOPTED = ['pfb_due_ledger.json', 'pfb_sync_status.json', 'pfb_sync_findings.json', 'pfb_sync_send.json',
 	'pfb_sync_receive.json', 'pfb_sync_copied.json', '.pfb_cron_disable', '.pfb_software_panel', 'software_update.json'];
 
 /**
- * Copies into $to each driver file an older package left in $from, Core's database folder (issue #4450), with
+ * Copies into $to each driver file an older package left in $from, root's database folder (issue #4450), with
  * settings-<family>.xml for every settings family: only a regular file of $owner with one link, and only the file examined
  * (opened without waiting, so a pipe swapped in is refused, not read), and only over a missing or older copy, as a run of
  * 4.0 after a downgrade leaves the newer one in $from. The copy is 0600 and keeps the source's time. Nothing in $from is
@@ -20257,8 +20257,8 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	// Maintain pfBlockerNG settings and database files if $pfb['keep'] is ON.
 	if ($pfb['keep'] !== PfbToggle::On) {
 		update_status(" Removing all customizations/data...");
-		// Remove pfBlockerNG log, DB and driver folders
-		rmdir_recursive("{$pfb['dbdir']}");
+		// Remove pfBlockerNG log, DB and driver folders: root's database folder, Core's subfolder with it, as 4.0 removed it
+		rmdir_recursive("{$pfb['pkgdbdir']}");
 		rmdir_recursive("{$pfb['outpostdir']}");
 		rmdir_recursive("{$pfb['logdir']}");
 
