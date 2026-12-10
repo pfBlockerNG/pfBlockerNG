@@ -112,23 +112,4 @@ final class DriverFilesInOutpostFolderTest extends TestCase
 		$this->assertFileExists("{$this->driver}/pfb_feed_pass.lock");
 		$this->assertSame([], array_values(array_diff(scandir($this->core), ['.', '..'])), "the lock left a file in Core's folder");
 	}
-
-	public function testASettingsFamilySnapshotIsWrittenInTheDriversFolderAndNothingInCores(): void
-	{
-		$had = array_key_exists('config', $GLOBALS);
-		$saved = $GLOBALS['config'] ?? NULL;
-		$GLOBALS['config'] = ['installedpackages' => ['pfblockerng' => ['config' => ['0' => ['pfb_keep' => 'on']]]]];
-		try {
-			$this->assertTrue(pfb_settings_family_save('4.1'));
-		} finally {
-			if ($had) {
-				$GLOBALS['config'] = $saved;
-			} else {
-				unset($GLOBALS['config']);
-			}
-		}
-
-		$this->assertFileExists("{$this->driver}/settings-4.1.xml");
-		$this->assertSame([], array_values(array_diff(scandir($this->core), ['.', '..'])), "the snapshot left a file in Core's folder");
-	}
 }

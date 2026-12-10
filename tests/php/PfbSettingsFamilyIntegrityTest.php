@@ -8,15 +8,15 @@ final class PfbSettingsFamilyIntegrityTest extends TestCase
 {
 	private string $root;
 
-	private mixed $savedOutpostdir = NULL;
+	private mixed $savedPkgdbdir = NULL;
 
 	protected function setUp(): void
 	{
 		$this->root = sys_get_temp_dir() . '/pfb_family_integrity_' . bin2hex(random_bytes(5));
 		mkdir($this->root, 0700, TRUE);
 		$GLOBALS['pfb']['dbdir'] = $this->root;
-		$this->savedOutpostdir = $GLOBALS['pfb']['outpostdir'] ?? NULL;
-		$GLOBALS['pfb']['outpostdir'] = $this->root;
+		$this->savedPkgdbdir = $GLOBALS['pfb']['pkgdbdir'] ?? NULL;
+		$GLOBALS['pfb']['pkgdbdir'] = $this->root;
 		$GLOBALS['config'] = [
 			'installedpackages' => [
 				'pfblockerng' => ['config' => ['0' => ['credential' => 'snapshot']]],
@@ -28,7 +28,7 @@ final class PfbSettingsFamilyIntegrityTest extends TestCase
 
 	protected function tearDown(): void
 	{
-		$GLOBALS['pfb']['outpostdir'] = $this->savedOutpostdir;
+		$GLOBALS['pfb']['pkgdbdir'] = $this->savedPkgdbdir;
 		$this->removeTree($this->root);
 	}
 
