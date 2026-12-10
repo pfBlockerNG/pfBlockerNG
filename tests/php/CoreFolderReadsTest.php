@@ -65,6 +65,7 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng_extra.inc :: pfb_outpost_expected_aliases :: $pfb[\'dbdir\']' => "names Core's DNSBLIP list as a feed source for Core",
 		self::PKG . 'pfblockerng_geoip.inc :: pfb_geoip_reputation_page :: /var/db/pfblockerng' => 'help text',
 		self::WWW . 'pfblockerng_category_edit.php :: (top level) :: /var/db/pfblockerng' => 'help text: a local feed path, which Core reads',
+		self::PKG . 'pfblockerng_install.inc :: (top level) :: $pfb[\'dbdir\']' => "copies 4.0's driver files out of it once, reading only (pfb_outpost_adopt_once())",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: $pfb[\'dbdir\']' => "the Logs page's Core types, read through Core (ListLogs, ReadLog)",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: /var/db/pfblockerng' => "the Logs page's Core types, read through Core (ListLogs, ReadLog)",
 	];
@@ -94,14 +95,8 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dns_reply.log',
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: usr/local/share/GeoIP',
 		self::PKG . 'pfblockerng.inc :: pfb_clear_contents :: $pfb[\'dbdir\']',
-		self::PKG . 'pfblockerng.inc :: pfb_core_settings_backend :: $pfb[\'dbdir\']',
-		self::PKG . 'pfblockerng.inc :: pfb_teardown_aggregate_aliases :: $pfb[\'dbdir\']',
-		self::PKG . 'pfblockerng.inc :: pfb_unbound_py_teardown_raw_set :: $pfb[\'dbdir\']',
 		self::PKG . 'pfblockerng.inc :: pfblockerng_php_pre_deinstall_command :: $pfb[\'dbdir\']',
 		self::PKG . 'pfblockerng.sh :: (shell) :: /var/db/pfblockerng',
-		self::PKG . 'pfblockerng_apply.inc :: pfb_outpost_disable_pass_run :: $pfb[\'dbdir\']',
-		self::PKG . 'pfblockerng_install.inc :: (top level) :: $pfb[\'dbdir\']',
-		self::WWW . 'pfblockerng_dnsbl.php :: (top level) :: $pfb[\'dbdir\']',
 	];
 
 	/** The listed places that name the path on more than one line, and on how many. */
@@ -124,17 +119,13 @@ final class CoreFolderReadsTest extends TestCase
 		self::WWW . 'pfblockerng_log.php :: (top level) :: dnsbl_parsed_error.log' => 2,
 		self::WWW . 'pfblockerng_log.php :: (top level) :: ip_parsed_error.log' => 2,
 		self::WWW . 'pfblockerng_log.php :: (top level) :: maxmind_ver' => 2,
-		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dbdir\']' => 15,
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dbdir\']' => 12,
 		self::PKG . 'pfblockerng.inc :: (top level) :: /var/db/pfblockerng' => 3,
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'dbdir\']' => 3,
-		self::PKG . 'pfblockerng.inc :: pfb_clear_contents :: $pfb[\'dbdir\']' => 3,
-		self::PKG . 'pfblockerng.inc :: pfb_unbound_py_teardown_raw_set :: $pfb[\'dbdir\']' => 2,
+		self::PKG . 'pfblockerng.inc :: pfb_clear_contents :: $pfb[\'dbdir\']' => 2,
 		self::PKG . 'pfblockerng.sh :: (shell) :: /var/db/pfblockerng' => 8,
-		self::PKG . 'pfblockerng_apply.inc :: pfb_outpost_disable_pass_run :: $pfb[\'dbdir\']' => 2,
 		self::PKG . 'pfblockerng_geoip.inc :: pfb_geoip_reputation_page :: /var/db/pfblockerng' => 3,
-		self::PKG . 'pfblockerng_install.inc :: (top level) :: $pfb[\'dbdir\']' => 4,
 		self::WWW . 'pfblockerng_category_edit.php :: (top level) :: /var/db/pfblockerng' => 2,
-		self::WWW . 'pfblockerng_dnsbl.php :: (top level) :: $pfb[\'dbdir\']' => 2,
 		self::WWW . 'pfblockerng_log.php :: (top level) :: $pfb[\'dbdir\']' => 3,
 	];
 

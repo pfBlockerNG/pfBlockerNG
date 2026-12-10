@@ -209,13 +209,15 @@ final class GroupsPageConfigLockTest extends TestCase
 		$this->assertFalse($result['rebuildMarker'], 'a custom list that was never stored must not be rebuilt on the next pass');
 	}
 
-	public function testAWrittenCustomListSaveRequestsItsRebuildBeforeTheLockIsReleased(): void
+	/** issue #4450: Core rebuilds the stored custom list on the next Update; the page writes no flag in Core's list folder */
+	public function testAWrittenCustomListSaveFlagsNothingInCoresListFolder(): void
 	{
 		$result = $this->worker('edit', 'plain', self::CUSTOM_EDIT);
 
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertSame(base64_encode('example.com'), $result['disk']['installedpackages']['pfblockerngdnsbl']['config'][1]['custom'], 'the custom list is stored');
-		$this->assertSame([TRUE], $result['rebuildMarkerAtUnlock'], 'and its rebuild is requested under the config lock');
+		$this->assertSame([FALSE], $result['rebuildMarkerAtUnlock'], 'no flag under the config lock');
+		$this->assertFalse($result['rebuildMarker'], 'nor after it');
 	}
 
 	public function testAGroupSaveWhoseWriteThrowsStillReleasesTheConfigLock(): void

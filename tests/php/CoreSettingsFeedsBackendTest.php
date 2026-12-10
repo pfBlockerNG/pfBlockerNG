@@ -815,115 +815,37 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		}
 	}
 
-	/** @return array<string, array{0: string, 1: string, 2: array<string, mixed>, 3: string}> a projection, its section, a stored group and the marker a changed list flags */
-	public static function customListFlags(): array
+	/** @return array<string, array{0: string, 1: string, 2: array<string, mixed>}> a projection, its section and a stored group */
+	public static function customLists(): array
 	{
 		return [
-			'an IPv4 Deny group'                         => ['feeds/ipv4', self::V4, self::v4Group(), 'deny/Spam_custom_v4.update'],
-			'an IPv4 Permit group'                       => ['feeds/ipv4', self::V4, array_replace(self::v4Group(), ['action' => 'Permit_Outbound']), 'permit/Spam_custom_v4.update'],
-			'an IPv4 group that inverts its destination' => ['feeds/ipv4', self::V4, array_replace(self::v4Group(), ['autoaddrnot_out' => 'on']), 'native/Spam_custom_v4.update'],
-			'an IPv6 Deny group'                         => ['feeds/ipv6', self::V6, array_replace(self::v6Group(), ['action' => 'Deny_Both']), 'deny/Six_custom_v6.update'],
-			'a DNSBL group'                              => ['feeds/dnsbl', self::DNSBL, self::dnsblGroup(), 'dnsbl/Ads_custom.update'],
+			'an IPv4 Deny group'                         => ['feeds/ipv4', self::V4, self::v4Group()],
+			'an IPv4 Permit group'                       => ['feeds/ipv4', self::V4, array_replace(self::v4Group(), ['action' => 'Permit_Outbound'])],
+			'an IPv4 group that inverts its destination' => ['feeds/ipv4', self::V4, array_replace(self::v4Group(), ['autoaddrnot_out' => 'on'])],
+			'an IPv6 Deny group'                         => ['feeds/ipv6', self::V6, array_replace(self::v6Group(), ['action' => 'Deny_Both'])],
+			'a DNSBL group'                              => ['feeds/dnsbl', self::DNSBL, self::dnsblGroup()],
 		];
 	}
 
-	/** @param array<string, mixed> $group */
-	#[DataProvider('customListFlags')]
-	public function testAChangedCustomListIsFlaggedForARebuildLikeTheGroupsEditorFlagsIt(string $projection, string $path, array $group, string $marker): void
+	/**
+	 * issue #4450: root writes nothing in Core's list folders. Core rebuilds every group's custom list from the settings
+	 * projection on each Update, so no `<name>_custom*.update` flag is needed, and nothing reads one.
+	 *
+	 * @param array<string, mixed> $group
+	 */
+	#[DataProvider('customLists')]
+	public function testAChangedCustomListFlagsNothingInCoresListFolders(string $projection, string $path, array $group): void
 	{
 		$this->arrange([$path => [$group]]);
 		$read = $this->read();
 		$settings = $read['settings'];
 		$settings[$projection]['groups'][0]['customList'] = "192.0.2.0/24\n";
-		$this->assertSame([], $this->markers(), 'before-state: nothing is flagged');
-
-		$reply = $this->write($settings, $read['revision']);
-
-		$this->assertWritten($reply);
-		$this->assertSame([$marker], $this->markers());
-		$this->assertSame([], $this->warnings, 'flagging the list raised no PHP warning');
-	}
-
-	public function testAWriteThatLeavesEveryCustomListAloneFlagsNothing(): void
-	{
-		$spam = array_replace(self::v4Group(), ['custom' => base64_encode("a\n")]);
-		$this->arrange([self::V4 => [$spam]]);
-		$read = $this->read();
-		$settings = $read['settings'];
-		$settings['feeds/ipv4']['groups'][0]['updateFrequency'] = 'Weekly';
 
 		$reply = $this->write($settings, $read['revision']);
 
 		$this->assertWritten($reply);
 		$this->assertSame([], $this->markers());
 		$this->assertSame([], $this->warnings);
-	}
-
-	public function testOnlyAGroupWhoseCustomListChangedIsFlagged(): void
-	{
-		$spam = array_replace(self::v4Group(), ['custom' => base64_encode("a\n")]);
-		$other = ['aliasname' => 'Other', 'action' => 'Deny_Both', 'cron' => 'Never', 'custom' => base64_encode("b\n")];
-		$this->arrange([self::V4 => [$spam, $other]]);
-		$read = $this->read();
-		$settings = $read['settings'];
-		$settings['feeds/ipv4']['groups'][0]['updateFrequency'] = 'Weekly';
-		$settings['feeds/ipv4']['groups'][1]['customList'] = "c\n";
-
-		$reply = $this->write($settings, $read['revision']);
-
-		$this->assertWritten($reply);
-		$this->assertSame(['deny/Other_custom_v4.update'], $this->markers());
-		$this->assertSame([], $this->warnings);
-	}
-
-	public function testANewGroupWithACustomListIsFlaggedAndOneWithoutIsNot(): void
-	{
-		$this->arrange([self::V4 => [self::v4Group()]]);
-		$read = $this->read();
-		$settings = $read['settings'];
-		$new = ['action' => 'Deny_Both', 'updateFrequency' => 'Never', 'bindAddress' => '', 'preScript' => '', 'postScript' => '', 'suppressionCidr' => 0,
-			'whoisConvert' => FALSE, 'listClass' => 'deny', 'feeds' => []];
-		$settings['feeds/ipv4']['groups'][] = ['name' => 'Listed', 'customList' => "x\n"] + $new;
-		$settings['feeds/ipv4']['groups'][] = ['name' => 'Empty', 'customList' => ''] + $new;
-
-		$reply = $this->write($settings, $read['revision']);
-
-		$this->assertWritten($reply);
-		$this->assertSame(['deny/Listed_custom_v4.update'], $this->markers());
-		$this->assertSame([], $this->warnings, 'a group Core created lacks the keys the editor stores, and flagging it raised no PHP warning');
-	}
-
-	/** @return array<string, array{0: string, 1: string, 2: list<string>}> the stored action, the action Core writes with a changed list, and the markers */
-	public static function actionsWithAChangedList(): array
-	{
-		return [
-			'a group that stays Disabled'                => ['Disabled', 'Disabled', []],
-			'a Disabled group that becomes a Deny group' => ['Disabled', 'Deny_Both', ['deny/Spam_custom_v4.update']],
-			'a Deny group that becomes Disabled'         => ['Deny_Inbound', 'Disabled', []],
-		];
-	}
-
-	/** @param list<string> $markers */
-	#[DataProvider('actionsWithAChangedList')]
-	public function testTheFlagFollowsTheActionTheGroupIsStoredWithAfterTheWriteAndAGroupWithNoListFolderIsNotFlagged(string $was, string $now, array $markers): void
-	{
-		$this->arrange([self::V4 => [array_replace(self::v4Group(), ['action' => $was])]]);
-		$read = $this->read();
-		$settings = $read['settings'];
-		$settings['feeds/ipv4']['groups'][0]['action'] = $now;
-		$settings['feeds/ipv4']['groups'][0]['customList'] = "x\n";
-		$this->assertFileDoesNotExist('/Spam_custom_v4.update', 'before-state: nothing at the root of the filesystem');
-
-		try {
-			$reply = $this->write($settings, $read['revision']);
-
-			$this->assertWritten($reply);
-			$this->assertSame($markers, $this->markers());
-			$this->assertSame([], $this->warnings, 'a group with no list folder raised no touch() warning (an unprivileged user cannot create a file at the root)');
-			$this->assertFileDoesNotExist('/Spam_custom_v4.update', 'a group with no list folder is not flagged at the root of the filesystem');
-		} finally {
-			@unlink('/Spam_custom_v4.update');
-		}
 	}
 
 	public function testAConflictFlagsNothing(): void

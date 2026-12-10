@@ -183,14 +183,15 @@ def test_readonly_dns_forms_refuse_save_and_redisplay_submitted_values(
             _delete_scoped_user(vm, username, original_nextuid)
 
 
-def test_readonly_group_save_of_a_custom_list_requests_no_rebuild(
+def test_readonly_group_save_of_a_custom_list_writes_no_marker(
     smoke_vm: SmokeVM, deployed_vm: SmokeVM, webgui_protocol: str, webui: WebUI
 ) -> None:
-    """Issue #3999: the custom list's rebuild marker follows a written save only.
+    """Issue #3999: a refused save stores nothing. Issue #4450: no save writes a rebuild marker in Core's list folder.
 
     Given: a stored DNSBL group with no custom list, and an operator whose saves pfSense's write_config() refuses
     When:  the operator saves the group with a custom list, then an administrator saves the same
-    Then:  the refused save leaves no rebuild marker and stores nothing; the written save stores the list and leaves it
+    Then:  the refused save stores nothing; the written save stores the list; neither leaves a rebuild marker
+           (Core rebuilds the custom list from the settings on the next Update)
     """
     vm = smoke_vm
     username = f"pfbro{uuid.uuid4().hex[:10]}"
@@ -219,7 +220,7 @@ def test_readonly_group_save_of_a_custom_list_requests_no_rebuild(
 
         _post_form(webui, _dnsbl_payload(rowid, name, custom="example.com"))
         assert helpers.config_get(vm, f"{CFG_DNSBL}/{rowid}/custom") != "", "the administrator's save stores the list"
-        assert helpers.hook_marker_exists(vm, marker), "and requests its rebuild"
+        assert not helpers.hook_marker_exists(vm, marker), "and writes no marker in Core's list folder"
     finally:
         vm.ssh("/bin/rm", "-f", marker)
         _del_rowid(vm, CFG_DNSBL, rowid)

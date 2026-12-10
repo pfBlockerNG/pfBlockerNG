@@ -5,23 +5,12 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 
 /**
- * issues #4261, #4453 -- the package install removes PHP's ISO list and the staged copies an interrupted publication left:
- * Core keeps its own inside the country folder's generation, and the category editor asks Core for it (GetGeoISOs).
- * pfblockerng_install.inc runs as a script, so its removal is pinned by source.
+ * issues #4261, #4453 -- Core keeps its ISO list inside the country folder's generation, and the category editor asks Core
+ * for it (GetGeoISOs). issue #4450: the install no longer removes the list 4.0 left in Core's folder (root writes nothing
+ * there; nothing reads it), CoreFolderDeadWritersTest.
  */
 final class GeoipInstallRetireTest extends TestCase
 {
-	public function testTheInstallRemovesPhpsIsoListWhetherOrNotMaxMindIsConfigured(): void
-	{
-		$install = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
-		$maxmind = strpos($install, 'if (empty($pfb[\'maxmind_key\']))');
-		foreach (['unlink_if_exists("{$pfb[\'dbdir\']}/geoip.txt");', 'unlink_if_exists("{$pfb[\'dbdir\']}/geoip.txt.new.*");'] as $call) {
-			$at = strpos($install, $call);
-			$this->assertIsInt($at, "the install runs {$call}");
-			$this->assertLessThan($maxmind, $at, "{$call} runs whether or not MaxMind is configured");
-		}
-	}
-
 	/** No package code reads PHP's former ISO list (CoreFolderReadsTest covers Core's). */
 	public function testNoPackageCodeReadsPhpsFormerIsoList(): void
 	{

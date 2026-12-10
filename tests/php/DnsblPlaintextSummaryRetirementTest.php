@@ -45,9 +45,7 @@ final class DnsblPlaintextSummaryRetirementTest extends TestCase
 			$this->assertStringNotContainsString($legacyToken, $allProduction, "retired token survived: {$legacyToken}");
 		}
 
-		$cleanup = 'rmdir_recursive("{$pfb[\'dbdir\']}/dnsblalias");';
-		$this->assertSame(1, substr_count($this->source, $cleanup), 'full clear must remove the exact legacy directory once');
-		$this->assertSame(1, substr_count($this->installSource, $cleanup), 'install/upgrade must remove the exact legacy directory once');
-		$this->assertStringNotContainsString('dnsblalias', str_replace($cleanup, '', $allProduction));
+		// issue #4450: 4.0 already removed the legacy folder; root no longer removes anything in Core's folder
+		$this->assertStringNotContainsString('dnsblalias', $allProduction);
 	}
 }

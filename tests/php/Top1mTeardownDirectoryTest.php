@@ -39,64 +39,46 @@ final class Top1mTeardownDirectoryTest extends TestCase
 		rmdir_recursive($this->tmp);
 	}
 
-	public function testTeardownRemovesTop1mDirectoriesFilesAndLinksWithoutTouchingLiveData(): void
+	/**
+	 * The teardown removes the Resolver's TOP1M files. issue #4450: it leaves Core's folder alone, where the TOP1M download's
+	 * validators and staging files are Core's (Core drops them itself when the provider changes).
+	 */
+	public function testTeardownRemovesTheResolversTop1mFilesAndLeavesCoresFolderAlone(): void
 	{
 		$base = "{$GLOBALS['pfb']['dbdir']}/top-1m.csv.zip";
 		$fixed = $GLOBALS['pfb']['unbound_py_top1m'];
-		$exactArtifacts = [
-			$fixed,
-			"{$base}.orig",
-			"{$base}.xxhash128",
-			"{$base}.md5",
-			"{$base}.source",
-			"{$base}.orig.etag",
-			"{$base}.orig.lastmod",
-			"{$GLOBALS['pfb']['dbdir']}/.pfbtop1m_active_file",
-			dirname($fixed) . '/.pfbtop1m_prev_file',
-		];
+		$exactArtifacts = [$fixed, dirname($fixed) . '/.pfbtop1m_prev_file'];
 		foreach ($exactArtifacts as $artifact) {
 			$this->assertNotFalse(file_put_contents($artifact, 'owned'), "seed {$artifact}");
 		}
-
-		$dbStage = "{$GLOBALS['pfb']['dbdir']}/.pfbtop1m_base_nonempty";
 		$fixedStage = dirname($fixed) . '/.pfbtop1m_stage_nonempty';
-		$this->assertTrue(mkdir("{$dbStage}/nested", 0777, TRUE));
-		$this->assertNotFalse(file_put_contents("{$dbStage}/nested/raw", 'owned'));
 		$this->assertTrue(mkdir($fixedStage, 0777, TRUE));
 		$this->assertNotFalse(file_put_contents("{$fixedStage}/candidate", 'owned'));
 
-		$linkTarget = "{$this->tmp}/link-target";
-		$this->assertTrue(mkdir($linkTarget));
-		$this->assertNotFalse(file_put_contents("{$linkTarget}/keep", 'keep'));
-		$link = "{$GLOBALS['pfb']['dbdir']}/.pfbtop1m_link";
-		$this->assertTrue(symlink($linkTarget, $link));
-
-		$preserved = [
+		$cores = [
+			"{$base}.orig", "{$base}.xxhash128", "{$base}.md5", "{$base}.source", "{$base}.orig.etag", "{$base}.orig.lastmod",
+			"{$GLOBALS['pfb']['dbdir']}/.pfbtop1m_active_file",
 			"{$GLOBALS['pfb']['dbdir']}/top-1m.csv",
 			"{$GLOBALS['pfb']['dbdir']}/pfbalexawhitelist.txt",
-			"{$GLOBALS['pfb']['dbdir']}/top-1m.csv.zip.orig.neighbor",
-			"{$GLOBALS['pfb']['dbdir']}/pfbtop1m_decoy",
 			"{$this->tmp}/.pfbtop1m_outside",
 		];
-		foreach ($preserved as $path) {
+		foreach ($cores as $path) {
 			$this->assertNotFalse(file_put_contents($path, 'keep'), "seed {$path}");
 		}
+		$dbStage = "{$GLOBALS['pfb']['dbdir']}/.pfbtop1m_base_nonempty";
+		$this->assertTrue(mkdir("{$dbStage}/nested", 0777, TRUE));
+		$this->assertNotFalse(file_put_contents("{$dbStage}/nested/raw", 'keep'));
 
-		$this->assertDirectoryExists($dbStage, 'before-state: db staging directory');
-		$this->assertDirectoryExists($fixedStage, 'before-state: fixed-file staging directory');
-		$this->assertTrue(is_link($link), 'before-state: narrow symlink');
-		$this->assertTrue(pfb_unbound_py_teardown_raw_set(), 'teardown must remove every narrow TOP1M artifact');
+		$this->assertTrue(pfb_unbound_py_teardown_raw_set(), "teardown must remove every one of the Resolver's TOP1M files");
 
 		foreach ($exactArtifacts as $artifact) {
 			$this->assertFalse(file_exists($artifact) || is_link($artifact), "removed {$artifact}");
 		}
-		$this->assertDirectoryDoesNotExist($dbStage);
 		$this->assertDirectoryDoesNotExist($fixedStage);
-		$this->assertFalse(file_exists($link) || is_link($link), 'symlink removed without following it');
-		$this->assertSame('keep', file_get_contents("{$linkTarget}/keep"), 'symlink target preserved');
-		foreach ($preserved as $path) {
-			$this->assertSame('keep', file_get_contents($path), "preserved {$path}");
+		foreach ($cores as $path) {
+			$this->assertSame('keep', file_get_contents($path), "Core's {$path} is left alone");
 		}
+		$this->assertSame('keep', file_get_contents("{$dbStage}/nested/raw"), "Core's staging folder is left alone");
 		$this->assertTrue(pfb_unbound_py_teardown_raw_set(), 'second teardown is idempotent');
 	}
 }
