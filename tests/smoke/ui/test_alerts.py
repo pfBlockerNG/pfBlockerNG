@@ -2222,7 +2222,8 @@ def test_upstream_block_renders_cloud_icon_and_correct_group(
     # creates Core's dnsbl.log with its first row (issue #4450), so on a fresh deployment
     # it may not exist yet: then it holds nothing to keep. Otherwise fail fast if stat
     # fails: falling back to "0" would make the cleanup truncate wipe the whole log.
-    if vm.ssh("test", "-e", dnsbl_log, timeout=15).returncode != 0:
+    # test(1) exits 1 only for a missing file; ssh's own failure is 255 and falls to the stat below.
+    if vm.ssh("test", "-e", dnsbl_log, timeout=15).returncode == 1:
         original_size = "0"
     else:
         size_result = vm.ssh("stat", "-f", "%z", dnsbl_log, timeout=15)
