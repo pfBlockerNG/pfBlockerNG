@@ -37,7 +37,7 @@ final class PfbCoreServiceTest extends TestCase
 	/** Issue #3975: the folders a file:// feed may sit directly in (pfb_filter()'s local-path rule), as Core's --feed-local-dir flags, without the trailing slash. */
 	private const LOCAL_DIRS = ['/var/db/pfblockerng', '/var/db/pfblockerng/deny', '/var/db/pfblockerng/permit', '/var/db/pfblockerng/match',
 		'/var/db/pfblockerng/native', '/var/db/pfblockerng/original', '/var/db/pfblockerng/dnsbl', '/var/db/pfblockerng/dnsblorig', '/var/db/pfblockerng/ET',
-		'/var/db/pfblockerng/ut1', '/var/db/pfblockerng/shallalist', '/usr/local/www', '/usr/local/share/GeoIP', '/usr/local/share/GeoIP/cc'];
+		'/var/db/pfblockerng/ut1', '/var/db/pfblockerng/shallalist', '/usr/local/www', '/usr/local/share/pfb_core/geoip', '/usr/local/share/pfb_core/geoip/cc'];
 	/** The list scripts' folders in search order, Core's --script-dir flags: a built-in wins over a same-named admin script. */
 	private const SCRIPT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts/builtin', '/usr/local/pkg/pfblockerng/list_scripts', '/usr/local/pkg/pfblockerng'];
 	private const RSYNC = '/usr/local/bin/rsync';
@@ -138,6 +138,8 @@ final class PfbCoreServiceTest extends TestCase
 			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS,
 			// issue #4303: pfB-DNS's files, which Core is told; and the stop's Standalone check, which reads config.xml through pfSense's tool
 			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, $GLOBALS['pfb']['dns_proxy_cert'],
+			// issue #4450: the shared folder Core moves its GeoIP from, and Core's ASN table, which Core is told
+			'/usr/local/share/GeoIP', '/usr/local/share/pfb_core/pfblockerng_asn.txt',
 			'/usr/local/sbin/read_xml_tag.sh', "{$GLOBALS['pfb']['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound"];
 		$this->sandboxArrange($text, $named, $scenario + ['TERM_AFTER' => '2'], $running, $child);
 	}
@@ -270,10 +272,14 @@ final class PfbCoreServiceTest extends TestCase
 	{
 		$pfb = $GLOBALS['pfb'];
 		return ['--resource-dir', "{$pfb['dbdir']}/store", '--hook-dir', '/usr/local/pkg/pfblockerng/hooks',
-			'--db-dir', $pfb['dbdir'], '--geoip-dir', '/usr/local/share/GeoIP', '--cc-dir', '/usr/local/share/GeoIP/cc',
+			// issue #4450: Core's GeoIP in its own share, and moves there what an earlier install kept in the shared one
+			'--db-dir', $pfb['dbdir'], '--geoip-dir', '/usr/local/share/pfb_core/geoip', '--cc-dir', '/usr/local/share/pfb_core/geoip/cc',
+			'--geoip-from', '/usr/local/share/GeoIP',
 			// issue #4450: Core logs in its own folder, its main log included, and takes over the logs an earlier install kept in the package's
 			'--log-dir', "{$pfb['logdir']}/core", '--log-from', $pfb['logdir'],
-			'--pkg-dir', '/usr/local/pkg/pfblockerng', '--asn-table', '/usr/local/www/pfblockerng/pfblockerng_asn.txt',
+			// issue #4450: Core's ASN table is its own, started from the one the package ships
+			'--pkg-dir', '/usr/local/pkg/pfblockerng', '--asn-table', '/usr/local/share/pfb_core/pfblockerng_asn.txt',
+			'--asn-table-seed', '/usr/local/www/pfblockerng/pfblockerng_asn.txt',
 			'--update-loop', '--main-log', "{$pfb['logdir']}/core/pfblockerng.log"];
 	}
 
@@ -284,7 +290,7 @@ final class PfbCoreServiceTest extends TestCase
 	 */
 	private function dnsFlags(): array
 	{
-		return ['--dns-host', '--dns-stats-from', '/var/unbound', '--dns-maxmind-db', PFB_DNS_PROXY_MAXMIND_DB];
+		return ['--dns-host', '--dns-stats-from', '/var/unbound', '--dns-maxmind-db', '/usr/local/share/pfb_core/geoip/GeoLite2-Country.mmdb'];
 	}
 
 	private function feedFlags(array $dirs = self::LOCAL_DIRS, string $userAgent = self::USER_AGENT): array
@@ -473,7 +479,8 @@ final class PfbCoreServiceTest extends TestCase
 		$named = ['/usr/local/pkg/pfblockerng/pfb_core_settings.sh', '/usr/local/pkg/pfblockerng/pfb_core_update.sh', '/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh',
 			'/usr/local/pkg/pfblockerng/pfb_core_metrics.sh', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh', '--zoneinfo /etc/localtime', self::RSYNC,
 			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS, '/usr/local/sbin/read_xml_tag.sh', '/usr/local/pkg/pfblockerng/pfblockerng.inc',
-			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, '/etc/rc.packages'];
+			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, '/etc/rc.packages',
+			'/usr/local/share/GeoIP', '/usr/local/share/pfb_core/pfblockerng_asn.txt'];
 		$this->sandboxArrange($text, $named, ['TERM_AFTER' => '2'], TRUE);
 	}
 

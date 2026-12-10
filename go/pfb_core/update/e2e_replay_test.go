@@ -175,7 +175,7 @@ func e2eLoop(t *testing.T, root, self string) *Loop {
 			t.Fatal(err)
 		}
 	}
-	for _, d := range []string{"usr/local/share/GeoIP", "var/log/pfblockerng", "core/resources"} {
+	for _, d := range []string{"usr/local/share/pfb_core/geoip", "var/log/pfblockerng", "core/resources"} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -185,8 +185,8 @@ func e2eLoop(t *testing.T, root, self string) *Loop {
 		"resourceDir":   filepath.Join(root, "core/resources"),
 		"mainLog":       filepath.Join(root, "var/log/pfblockerng/pfblockerng.log"),
 		"dbDir":         db,
-		"geoipShareDir": filepath.Join(root, "usr/local/share/GeoIP"),
-		"ccDir":         filepath.Join(root, "usr/local/share/GeoIP/cc"),
+		"geoipShareDir": filepath.Join(root, "usr/local/share/pfb_core/geoip"),
+		"ccDir":         filepath.Join(root, "usr/local/share/pfb_core/geoip/cc"),
 		"pkgDir":        pkg,
 	})
 	var loop Loop

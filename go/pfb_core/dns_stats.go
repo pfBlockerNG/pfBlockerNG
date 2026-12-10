@@ -50,12 +50,12 @@ func moveDNSStats(from, dir string, logf func(string, ...any)) {
 			continue
 		}
 		os.Remove(dst + "-wal") // a log the folder holds without its database would be replayed into the one copied in
-		err := copyStatsFile(src+"-wal", dst+"-wal")
+		err := copyRegularFile(src+"-wal", dst+"-wal")
 		if errors.Is(err, os.ErrNotExist) {
 			err = nil // a database with no log
 		}
 		if err == nil {
-			err = copyStatsFile(src, dst)
+			err = copyRegularFile(src, dst)
 		}
 		if err != nil {
 			os.Remove(dst + "-wal") // a log without its database would be replayed into the one the decider makes
@@ -68,9 +68,9 @@ func moveDNSStats(from, dir string, logf func(string, ...any)) {
 	}
 }
 
-// copyStatsFile copies the regular file src, opened without following a link or waiting on a FIFO, to dst through a synced
+// copyRegularFile copies the regular file src, opened without following a link or waiting on a FIFO, to dst through a synced
 // temporary file renamed over it.
-func copyStatsFile(src, dst string) error {
+func copyRegularFile(src, dst string) error {
 	in, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err

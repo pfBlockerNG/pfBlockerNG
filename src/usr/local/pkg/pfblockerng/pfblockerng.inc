@@ -745,8 +745,8 @@ $pfb['origdir']		= "{$pfb['dbdir']}/original";
 $pfb['snapdir']		= "{$pfb['dbdir']}/snapshot";	// issue #1084: pristine post-preprocessing feed snapshots (recompute memberlist inputs)
 $pfb['dnsdir']		= "{$pfb['dbdir']}/dnsbl";
 $pfb['dnsorigdir']	= "{$pfb['dbdir']}/dnsblorig";
-$pfb['geoipshare']	= '/usr/local/share/GeoIP';
-$pfb['ccdir']		= '/usr/local/share/GeoIP/cc';
+$pfb['geoipshare']	= '/usr/local/share/pfb_core/geoip';
+$pfb['ccdir']		= '/usr/local/share/pfb_core/geoip/cc';
 $pfb['ccdir_tmp']	= '/tmp/geoip_cc';
 $pfb['dnsbl_tmp']	= '/tmp/dnsbl_tmp';
 $pfb['dnsbl_tmpdir']	= '/tmp/DNSBL_TMP';
@@ -1040,7 +1040,7 @@ const PFB_FEED_LOCAL_DIRS = [
 	'/var/db/pfblockerng/', '/var/db/pfblockerng/deny/', '/var/db/pfblockerng/permit/', '/var/db/pfblockerng/match/',
 	'/var/db/pfblockerng/native/', '/var/db/pfblockerng/original/', '/var/db/pfblockerng/dnsbl/', '/var/db/pfblockerng/dnsblorig/',
 	'/var/db/pfblockerng/ET/', '/var/db/pfblockerng/ut1/', '/var/db/pfblockerng/shallalist/',
-	'/usr/local/www/', '/usr/local/share/GeoIP/', '/usr/local/share/GeoIP/cc/',
+	'/usr/local/www/', '/usr/local/share/pfb_core/geoip/', '/usr/local/share/pfb_core/geoip/cc/',
 ];
 // The package's own list scripts ship in list_scripts/builtin/, searched first so a built-in wins over a same-named admin script.
 const PFB_LIST_SCRIPT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts/builtin', '/usr/local/pkg/pfblockerng/list_scripts',
@@ -3097,7 +3097,7 @@ const PFB_DNS_MOVE_NOTICE = 'pfBlockerNG DNS Resolver move';
 const PFB_DNS_PROXY_PIDFILE = '/var/run/pfb_core.pid';
 const PFB_DNS_PROXY_LOG = '/var/log/pfblockerng/core.log';
 // The GeoIP country database DNS Reply Logging reads (the gateway's --maxmind-db)
-const PFB_DNS_PROXY_MAXMIND_DB = '/usr/local/share/GeoIP/GeoLite2-Country.mmdb';
+const PFB_DNS_PROXY_MAXMIND_DB = '/usr/local/share/pfb_core/geoip/GeoLite2-Country.mmdb';
 // issue #3848: the parts the gateway's applied status reports `degraded` (the closed set of its ctl_status.go, in its order), each with
 // what is lost; the status panel, the widget and the startup notice say it as "<label>: <reason>"
 const PFB_DNS_PROXY_DEGRADED = [
@@ -3459,9 +3459,13 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$loopFlags = '';
 	foreach (['resource-dir' => "{$pfb['dbdir']}/store", 'hook-dir' => PFB_HOOK_SCRIPT_DIR,
 	    'db-dir' => $pfb['dbdir'], 'geoip-dir' => $pfb['geoipshare'], 'cc-dir' => $pfb['ccdir'],
+	    // issue #4450: Core's GeoIP is in its own share, and Core moves there what an earlier install kept in the shared one
+	    'geoip-from' => '/usr/local/share/GeoIP',
 	    // issue #4450: Core logs in its own folder, and moves there the logs an earlier install kept in the package's
 	    'log-dir' => $pfb['corelogdir'], 'log-from' => $pfb['logdir'],
-	    'pkg-dir' => '/usr/local/pkg/pfblockerng', 'asn-table' => '/usr/local/www/pfblockerng/pfblockerng_asn.txt'] as $flag => $path) {
+	    // issue #4450: Core's ASN table is its own, started from the one the package ships
+	    'pkg-dir' => '/usr/local/pkg/pfblockerng', 'asn-table' => '/usr/local/share/pfb_core/pfblockerng_asn.txt',
+	    'asn-table-seed' => '/usr/local/www/pfblockerng/pfblockerng_asn.txt'] as $flag => $path) {
 		$loopFlags .= " --{$flag} " . escapeshellarg($path);
 	}
 	$loopFlags .= ' --update-loop --main-log ' . escapeshellarg("{$pfb['corelogdir']}/pfblockerng.log");

@@ -769,7 +769,7 @@ def test_ipv4_alias_permit_any_guard_rejects_and_valid_persists(
 # --------------------------------------------------------------------------- #
 
 
-_ASN_CACHE = "/usr/local/www/pfblockerng/pfblockerng_asn.txt"
+_ASN_CACHE = "/usr/local/share/pfb_core/pfblockerng_asn.txt"
 
 
 def _seed_file(vm: helpers.SmokeVM, path: str, content: str, *, timeout: float = 30.0) -> None:
@@ -879,7 +879,7 @@ def test_asn_search_is_read_by_core_never_by_the_page(
             assert back.returncode == 0, f"the ASN table was not put back: {back.stderr!r}"
 
 
-_GEOIP_CC = "/usr/local/share/GeoIP/cc"
+_GEOIP_CC = "/usr/local/share/pfb_core/geoip/cc"
 _GEOIP_ISOS = f"{_GEOIP_CC}/.geoip_isos"
 
 

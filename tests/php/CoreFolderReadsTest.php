@@ -20,7 +20,7 @@ use PHPUnit\Framework\TestCase;
 final class CoreFolderReadsTest extends TestCase
 {
 	private const NAMES = '/(?:\$pfb|\$GLOBALS\s*\[\s*[\'"]pfb[\'"]\s*\])\s*\[\s*[\'"](?:ccdir|geoipshare|corelogdir|dnslog|dnsreplylog|pyerrlog|dnsbl_parse_err|ip_parse_err|dbdir)[\'"]\s*\]'
-		. '|pfblockerng_asn\.txt|usr\/local\/share\/GeoIP|\.geoip_isos\b|\b(?:dnsbl|dns_reply|py_error|dnsbl_parsed_error|ip_parsed_error)\.log\b'
+		. '|pfblockerng_asn\.txt|usr\/local\/share\/(?:GeoIP|pfb_core)|\.geoip_isos\b|\b(?:dnsbl|dns_reply|py_error|dnsbl_parsed_error|ip_parsed_error)\.log\b'
 		. '|\bmaxmind_ver\b|\/var\/db\/pfblockerng\b/';
 
 	private const PKG = 'src/usr/local/pkg/pfblockerng/';
@@ -30,7 +30,7 @@ final class CoreFolderReadsTest extends TestCase
 	private const NAMED = [
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'ccdir\']' => 'defines the folders',
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'geoipshare\']' => 'defines the folders',
-		self::PKG . 'pfblockerng.inc :: (top level) :: usr/local/share/GeoIP' => "defines the folders, the local feed folders and the DNS proxy's MaxMind database",
+		self::PKG . 'pfblockerng.inc :: (top level) :: usr/local/share/pfb_core' => "defines the folders, the local feed folders and the DNS proxy's MaxMind database",
 		self::PKG . 'pfblockerng.inc :: pfblockerng_php_pre_deinstall_command :: usr/local/share/GeoIP' => "removes the Unbound chroot's mount point",
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dnslog\']' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dnsreplylog\']' => 'defines the logs',
@@ -45,7 +45,11 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng.inc :: (top level) :: ip_parsed_error.log' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'geoipshare\']' => "passes the folder on Core's command line",
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'ccdir\']' => "passes the folder on Core's command line",
-		self::PKG . 'pfblockerng.inc :: pfb_core_service :: pfblockerng_asn.txt' => "passes the table on Core's command line",
+		self::PKG . 'pfblockerng.inc :: pfb_core_service :: pfblockerng_asn.txt' => "passes the table, and the package's copy Core starts it from, on Core's command line",
+		self::PKG . 'pfblockerng.inc :: pfb_core_service :: usr/local/share/pfb_core' => "passes the table on Core's command line (issue #4450)",
+		self::PKG . 'pfblockerng.inc :: pfb_core_service :: usr/local/share/GeoIP' => "passes the old share Core moves its GeoIP from (issue #4450)",
+		self::PKG . 'pfblockerng_extra.inc :: pfb_geoip_share_feed_migrate :: usr/local/share/GeoIP' => "rewrites a stored local feed path that names Core's old GeoIP (issue #4450)",
+		self::PKG . 'pfblockerng_extra.inc :: pfb_geoip_share_feed_migrate :: usr/local/share/pfb_core' => "rewrites a stored local feed path to Core's new GeoIP (issue #4450)",
 		self::PKG . 'pfblockerng.inc :: pfb_maxmind_version :: maxmind_ver' => 'asks Core (ReadLog)',
 		self::WWW . 'pfblockerng_log.php :: (top level) :: $pfb[\'ccdir\']' => "the Logs page's GeoIP type, read through Core (ListLogs, ReadLog)",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: dnsbl.log' => "the Logs page's Core logs, read through Core",
@@ -56,7 +60,7 @@ final class CoreFolderReadsTest extends TestCase
 		self::WWW . 'pfblockerng_log.php :: (top level) :: dnsbl_parsed_error.log' => "the Logs page's Core logs, read through Core",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: ip_parsed_error.log' => "the Logs page's Core logs, read through Core",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: maxmind_ver' => "the Logs page's Core logs, read through Core",
-		self::WWW . 'pfblockerng_category_edit.php :: (top level) :: usr/local/share/GeoIP' => 'help text: a local feed path, which Core reads',
+		self::WWW . 'pfblockerng_category_edit.php :: (top level) :: usr/local/share/pfb_core' => 'help text: a local feed path, which Core reads',
 		self::PKG . 'pfblockerng.sh :: (shell) :: usr/local/share/GeoIP' => "unmounts the Unbound chroot's mounts of it",
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dbdir\']' => "defines Core's database folder and its lists",
 		self::PKG . 'pfblockerng.inc :: (top level) :: /var/db/pfblockerng' => 'the folders a file:// feed may sit in, which Core reads',
@@ -97,7 +101,8 @@ final class CoreFolderReadsTest extends TestCase
 
 	/** The listed places that name the path on more than one line, and on how many. */
 	private const LINES = [
-		self::PKG . 'pfblockerng.inc :: (top level) :: usr/local/share/GeoIP' => 4,
+		self::PKG . 'pfblockerng.inc :: (top level) :: usr/local/share/pfb_core' => 4,
+		self::PKG . 'pfblockerng.inc :: pfb_core_service :: pfblockerng_asn.txt' => 2,
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'ccdir\']' => 2,
 		self::PKG . 'pfblockerng.inc :: pfb_geoip_generation_read_lock :: $pfb[\'ccdir\']' => 2,
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'corelogdir\']' => 7,

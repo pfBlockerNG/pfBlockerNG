@@ -54,8 +54,8 @@ a pfSense box under a sandbox root, created as an installed package has them:
 | Key | Today's path |
 |---|---|
 | `dbDir` | `$pfb['dbdir']`, `/var/db/pfblockerng`, with `deny`, `permit`, `match/generated`, `native`, `original`, `snapshot`, `dnsbl`, `dnsblorig` and `ET` |
-| `geoipShareDir` | `$pfb['geoipshare']`, `/usr/local/share/GeoIP` |
-| `ccDir` | `$pfb['ccdir']`, `/usr/local/share/GeoIP/cc` (not created) |
+| `geoipShareDir` | `$pfb['geoipshare']`, `/usr/local/share/pfb_core/geoip` |
+| `ccDir` | `$pfb['ccdir']`, `/usr/local/share/pfb_core/geoip/cc` (not created) |
 | `pkgDir` | `/usr/local/pkg/pfblockerng`: the SafeSearch lists `pfb_dnsbl.*.conf` and `dnsbl_psl` (the repository's `src` copy) |
 
 The apply program is the test binary standing in for it: it records each version 2 request and answers one result line

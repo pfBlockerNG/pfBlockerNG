@@ -2034,7 +2034,7 @@ def test_alerts_rows_render_whitelist_icons_oracle(
     deny_feed = "/var/db/pfblockerng/deny/pfB_798BlockFeed_v4.txt"
     # GeoIP rows re-validate against $pfb['ccdir'] (alerts.php: $folder for
     # $pfb_geoip), filtered by the row's feed column + '.txt'.
-    geo_feed = "/usr/local/share/GeoIP/cc/798GeoFeed.txt"
+    geo_feed = "/usr/local/share/pfb_core/geoip/cc/798GeoFeed.txt"
     supp_master_path = "installedpackages/pfblockerngipsettings/config/0/suppression"
 
     original_master = helpers.config_get(vm, supp_master_path)
@@ -2085,7 +2085,7 @@ def test_alerts_rows_render_whitelist_icons_oracle(
         # re-validates every row against the on-disk feeds and strips the icon
         # from a "Not listed!" row; the GeoIP row validates against ccdir).
         seed_result = vm.ssh(
-            f"mkdir -p /var/db/pfblockerng/deny /usr/local/share/GeoIP/cc && "
+            f"mkdir -p /var/db/pfblockerng/deny /usr/local/share/pfb_core/geoip/cc && "
             f"printf '{trash_host}/32\\n' > {deny_feed} && "
             f"printf '203.0.113.0/23\\n' > {geo_feed}",
             timeout=15,
