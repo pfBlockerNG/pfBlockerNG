@@ -9378,8 +9378,7 @@ function pfb_geoip_generation_read_lock() {
 	}
 	// issue #4450: the publisher's file in Core's share, opened read-only; a lock that is not a regular file is not opened
 	$path = pfb_geoip_generation_lock_path($pfb['ccdir']);
-	$stat = @lstat($path);
-	if ($stat === FALSE || ($stat['mode'] & 0170000) !== 0100000) {
+	if (@filetype($path) !== 'file') {
 		return FALSE;
 	}
 	$lock = @fopen($path, 'r');

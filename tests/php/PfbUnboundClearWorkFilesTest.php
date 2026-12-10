@@ -7,11 +7,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * pfb_unbound_clear_work_files() -- issue #1083 review: the writer/unlink sites for
- * the legacy DNSBL_TLD.txt diagnostic were retired, but a pre-#1083 box's stray file
- * would otherwise sit forever. This sweep runs on every DNSBL update pass
- * (pfb_update_unbound()), so adding it here is the natural opportunistic cleanup site. Issue #4450 retired it: the file
- * sits in Core's DNSBL folder, which root does not write, and 4.0, the one upgrade source, already swept it.
+ * pfb_unbound_clear_work_files() runs on every DNSBL update pass (pfb_update_unbound()). It deletes the driver's work
+ * files and nothing in Core's DNSBL folder, which root does not write (issue #4450).
  */
 #[CoversFunction('pfb_unbound_clear_work_files')]
 final class PfbUnboundClearWorkFilesTest extends TestCase

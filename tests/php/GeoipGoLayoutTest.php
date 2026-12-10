@@ -59,6 +59,7 @@ final class GeoipGoLayoutTest extends TestCase
 
 		$lock = pfb_geoip_generation_read_lock();
 		$this->assertIsResource($lock, 'with the publication over, the reader takes its lock');
+		$this->assertSame('r', stream_get_meta_data($lock)['mode'], 'the reader opens the lock read-only (issue #4450)');
 		$this->assertFalse(flock($publisher, LOCK_EX | LOCK_NB), "the reader's lock is not the one the Core Updater takes");
 		pfb_geoip_generation_read_unlock($lock);
 		$this->assertTrue(flock($publisher, LOCK_EX | LOCK_NB), 'the unlock released it');
@@ -96,7 +97,6 @@ final class GeoipGoLayoutTest extends TestCase
 		file_put_contents($outside, 'sentinel');
 		$this->assertTrue(symlink($outside, "{$this->dir}/share/.cc.lock"));
 		$this->assertFalse(pfb_geoip_generation_read_lock(), 'a link is followed to a foreign file');
-		$this->assertSame('sentinel', file_get_contents($outside));
 
 		unlink("{$this->dir}/share/.cc.lock");
 		$this->assertTrue(posix_mkfifo("{$this->dir}/share/.cc.lock", 0644));

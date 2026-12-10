@@ -14,13 +14,6 @@ final class DriverFoldersTest extends TestCase
 	public function testTheDriverMakesNoFolderOfCores(): void
 	{
 		$pfb = $GLOBALS['pfb'];
-		$core = [$pfb['dbdir'], $pfb['corelogdir'], $pfb['geoipshare'], $pfb['ccdir'], dirname($pfb['geoipshare'])];
-		foreach ($pfb['folder_array'] as $folder) {
-			foreach ($core as $root) {
-				$this->assertFalse($folder === $root || str_starts_with($folder, rtrim($root, '/') . '/'),
-					"pfb_global() makes {$folder}, in Core's {$root}");
-			}
-		}
-		$this->assertContains($pfb['outpostdir'], $pfb['folder_array'], "the driver's own folder is still made");
+		$this->assertEqualsCanonicalizing([$pfb['logdir'], $pfb['aliasdir'], $pfb['outpostdir']], $pfb['folder_array']);
 	}
 }
