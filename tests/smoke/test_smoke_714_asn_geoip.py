@@ -223,15 +223,15 @@ def test_714_b2_parse_fail_counts_every_bad_line(deployed_vm: SmokeVM) -> None:
 
     try:
         # BEFORE: this exact marker has never appeared (a fresh aliasname/header pair).
-        before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
+        before = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
 
         h.inject(deployed_vm, spec)
         h.reload(deployed_vm, "update")
 
         # THEN: the counter reached 3 (every bad line), not 1 (pre-fix last-line-only).
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
+        after = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
         assert after > before, (
-            f"expected a new {marker!r} line in {h.PFB_LOG} after parsing 3 bad lines "
+            f"expected a new {marker!r} line in {h.CORE_MAIN_LOG} after parsing 3 bad lines "
             f"(before={before}, after={after}) — the counter must count every failed "
             f"line, not just the last one read"
         )
@@ -285,7 +285,7 @@ def test_714_b3_v6_regex_parser_success_not_double_counted(deployed_vm: SmokeVM)
     marker = f"[!] Parse Errors [ {spec.header}_{spec.family} ]"
 
     try:
-        before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
+        before = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
 
         h.inject(deployed_vm, spec)
         h.reload(deployed_vm, "update")
@@ -301,9 +301,9 @@ def test_714_b3_v6_regex_parser_success_not_double_counted(deployed_vm: SmokeVM)
             assert h.ip_in(ip, members), f"expected valid IPv6 {ip} in pf table {spec.alias}: {members}"
 
         # AND: no parse-error line was emitted for this feed.
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
+        after = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
         assert after == before, (
-            f"expected NO new {marker!r} line in {h.PFB_LOG} (before={before}, "
+            f"expected NO new {marker!r} line in {h.CORE_MAIN_LOG} (before={before}, "
             f"after={after}) — both lines were valid IPv6 addresses that got "
             f"collected; the regex-parser success path must not also count them "
             f"as parse failures"

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "projection": "maintenance",
-  "defaults": {"enabled":false,"scheduledWorkDisabled":false,"metricsExport":false,"clearIpCounters":"never","clearDnsblCounters":"never"},
+  "defaults": {"enabled":false,"scheduledWorkDisabled":false,"metricsExport":false,"clearIpCounters":"never","clearDnsblCounters":"never","logMaxLinesLog":20000,"logMaxDaysLog":0,"logMaxLinesErrlog":20000,"logMaxDaysErrlog":0,"logMaxLinesExtraslog":20000,"logMaxDaysExtraslog":0,"logMaxLinesDnslog":20000,"logMaxDaysDnslog":0,"logMaxLinesDnsreplylog":20000,"logMaxDaysDnsreplylog":0,"logMaxLinesDnsblParseErr":20000,"logMaxDaysDnsblParseErr":0,"logMaxLinesIpParseErr":20000,"logMaxDaysIpParseErr":0,"logTrimMarginPct":0},
   "cases": [
     {"id":"defaults","description":"Nothing stored and no sentinel file: the package is off, no metrics export, no counter is cleared.","config":{},"maintenance":{},"php":{}},
     {"id":"enable-on","description":"The master switch enable_cb stored 'on'.","config":{"gen":{"enable_cb":"on"}},"maintenance":{"enabled":true},"php":{}},
@@ -38,7 +38,17 @@
     {"id":"metrics-yes","description":"pfb_metrics_export stored yes: off.","config":{"gen":{"pfb_metrics_export":"yes"}},"maintenance":{},"php":{}},
     {"id":"sentinel-with-enabled","description":"The off switch present while the package is enabled: both true.","config":{"gen":{"enable_cb":"on"}},"cronDisable":true,"maintenance":{"enabled":true,"scheduledWorkDisabled":true},"php":{}},
     {"id":"disabled-with-cadences-set-differently","description":"The package off with the two cadences set differently: the cadences still read.","config":{"pfblockerngglobal":{"widget-clearip":"weekly","widget-cleardnsbl":"daily"}},"maintenance":{"clearIpCounters":"weekly","clearDnsblCounters":"daily"},"php":{}},
-    {"id":"all-five-non-default","description":"Every field away from its default, the cadences different from each other.","config":{"gen":{"enable_cb":"on","pfb_metrics_export":"on"},"pfblockerngglobal":{"widget-clearip":"weekly","widget-cleardnsbl":"daily"}},"cronDisable":true,"maintenance":{"enabled":true,"metricsExport":true,"scheduledWorkDisabled":true,"clearIpCounters":"weekly","clearDnsblCounters":"daily"},"php":{}}
+    {"id":"all-five-non-default","description":"Every field away from its default, the cadences different from each other.","config":{"gen":{"enable_cb":"on","pfb_metrics_export":"on"},"pfblockerngglobal":{"widget-clearip":"weekly","widget-cleardnsbl":"daily"}},"cronDisable":true,"maintenance":{"enabled":true,"metricsExport":true,"scheduledWorkDisabled":true,"clearIpCounters":"weekly","clearDnsblCounters":"daily"},"php":{}},
+    {"id":"log-lines-stored","description":"Issue #4450: the line cap of a log Core trims, stored as a number (dnsbl.log).","config":{"gen":{"log_max_dnslog":"5000"}},"maintenance":{"logMaxLinesDnslog":5000},"php":{}},
+    {"id":"log-lines-nolimit","description":"The line cap stored nolimit: no line cap (0).","config":{"gen":{"log_max_dnsreplylog":"nolimit"}},"maintenance":{"logMaxLinesDnsreplylog":0},"php":{}},
+    {"id":"log-lines-zero","description":"The line cap stored 0, which the General page never saves (it saves 20000): the default.","config":{"gen":{"log_max_errlog":"0"}},"maintenance":{},"php":{}},
+    {"id":"log-lines-garbage","description":"The line cap stored as text: the default.","config":{"gen":{"log_max_log":"lots"}},"maintenance":{},"php":{}},
+    {"id":"log-lines-each","description":"Every line cap Core reads, each from its own key.","config":{"gen":{"log_max_log":"11","log_max_errlog":"12","log_max_extraslog":"13","log_max_dnslog":"14","log_max_dnsreplylog":"15","log_max_dnsbl_parse_err":"16","log_max_ip_parse_err":"17","log_max_unilog":"18","log_max_ip_blocklog":"19"}},"maintenance":{"logMaxLinesLog":11,"logMaxLinesErrlog":12,"logMaxLinesExtraslog":13,"logMaxLinesDnslog":14,"logMaxLinesDnsreplylog":15,"logMaxLinesDnsblParseErr":16,"logMaxLinesIpParseErr":17},"php":{}},
+    {"id":"log-days-each","description":"Every age cap Core reads, each from its own key.","config":{"gen":{"log_max_days_log":"1","log_max_days_errlog":"2","log_max_days_extraslog":"3","log_max_days_dnslog":"4","log_max_days_dnsreplylog":"5","log_max_days_dnsbl_parse_err":"6","log_max_days_ip_parse_err":"7","log_max_days_unilog":"8"}},"maintenance":{"logMaxDaysLog":1,"logMaxDaysErrlog":2,"logMaxDaysExtraslog":3,"logMaxDaysDnslog":4,"logMaxDaysDnsreplylog":5,"logMaxDaysDnsblParseErr":6,"logMaxDaysIpParseErr":7},"php":{}},
+    {"id":"log-days-clamped","description":"An age cap past 3650000 days is 3650000, as pfb_log_max_days() clamps it.","config":{"gen":{"log_max_days_dnslog":"99999999"}},"maintenance":{"logMaxDaysDnslog":3650000},"php":{}},
+    {"id":"log-days-garbage","description":"An age cap stored as text: off (0).","config":{"gen":{"log_max_days_dnslog":"week"}},"maintenance":{},"php":{}},
+    {"id":"log-margin","description":"The trim margin stored as a number.","config":{"gen":{"pfb_log_trim_margin_pct":"25"}},"maintenance":{"logTrimMarginPct":25},"php":{}},
+    {"id":"log-margin-clamped","description":"A trim margin past 1000 percent is 1000, as pfb_log_trim_margin_pct() clamps it.","config":{"gen":{"pfb_log_trim_margin_pct":"5000"}},"maintenance":{"logTrimMarginPct":1000},"php":{}}
   ],
   "refused": [
     {"id":"unknown-enum","description":"An enum value the schema does not hold (the adapter reads garbage as never, so a backend never sends it).","maintenance":{"clearIpCounters":"monthly"},"field":"clearIpCounters"},
@@ -46,6 +56,10 @@
     {"id":"non-string-enum","description":"An enum that is a number.","maintenance":{"clearIpCounters":1},"field":"clearIpCounters"},
     {"id":"enabled-as-string","description":"A bool sent as the string on.","maintenance":{"enabled":"on"},"field":"enabled"},
     {"id":"metrics-as-number","description":"A bool sent as a number.","maintenance":{"metricsExport":1},"field":"metricsExport"},
-    {"id":"extra-field","description":"A field the projection does not have.","maintenance":{"bogus":true},"field":"bogus"}
+    {"id":"extra-field","description":"A field the projection does not have.","maintenance":{"bogus":true},"field":"bogus"},
+    {"id":"log-lines-negative","description":"A negative line cap.","maintenance":{"logMaxLinesDnslog":-1},"field":"logMaxLinesDnslog"},
+    {"id":"log-lines-string","description":"A line cap sent as the string nolimit.","maintenance":{"logMaxLinesLog":"nolimit"},"field":"logMaxLinesLog"},
+    {"id":"log-days-too-many","description":"An age cap past the clamp.","maintenance":{"logMaxDaysErrlog":3650001},"field":"logMaxDaysErrlog"},
+    {"id":"log-margin-too-large","description":"A margin past the clamp.","maintenance":{"logTrimMarginPct":1001},"field":"logTrimMarginPct"}
   ]
 }

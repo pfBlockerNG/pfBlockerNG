@@ -186,23 +186,20 @@ final class DnsProxyModuleGatingTest extends TestCase
 	// G2 -- proxy on: module out of Unbound; config.xml keeps the Resolver as the admin set it (issue #4303)
 	// -----------------------------------------------------------------------
 
-	public function testProxyOnCreatesEveryLogTheGatewayAppendsTo(): void
+	public function testProxyOnLeavesTheGatewaysLogsToCore(): void
 	{
-		// Given the proxy on and a log directory holding none of the gateway's logs: the directory is root's, and pfB-DNS runs as unbound,
-		// so it can append only to a log that already exists as unbound's (issue #3895: with no py_error.log the decider's errors went unlogged)
+		// Given the proxy on and a log directory holding none of the gateway's logs: the decider runs inside Core and creates them in
+		// Core's own log folder (O_CREATE), so root no longer pre-creates them in the driver's folder (issue #4450; #3895 was the old fix)
 		$this->setProxy(TRUE);
 		$GLOBALS['config']['unbound'] = self::originalResolver();
 		$logs = ['dnsbl.log', 'dns_reply.log', 'py_error.log'];
-		foreach ($logs as $log) {
-			$this->assertFileDoesNotExist("{$this->tmp}/{$log}", "before: no {$log}");
-		}
 
 		// When DNSBL is applied.
 		pfb_unbound_python('enabled');
 
-		// Then every log the gateway writes is there for it (as unbound's on the appliance).
+		// Then the driver created none of them.
 		foreach ($logs as $log) {
-			$this->assertFileExists("{$this->tmp}/{$log}", "pfB-DNS cannot create {$log} in the log directory itself");
+			$this->assertFileDoesNotExist("{$this->tmp}/{$log}", "root created {$log} in the driver's log folder");
 		}
 	}
 

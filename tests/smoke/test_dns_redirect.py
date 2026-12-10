@@ -1318,7 +1318,7 @@ def test_dns_redirect_answers_foreign_ipv6_resolver_query(deployed_vm: SmokeVM, 
     dig = f"dig +tries=1 +time=5 A {domain} @{_FOREIGN_RESOLVER6}"
 
     def blocked_rows() -> list[list[str]]:
-        rows = (row.split(",") for row in h.read_log_file(vm, f"{h.PFB_LOGDIR}/dnsbl.log").splitlines())
+        rows = (row.split(",") for row in h.read_log_file(vm, f"{h.CORE_LOGDIR}/dnsbl.log").splitlines())
         return [row for row in rows if row[2:3] == [domain]]
 
     src6 = h.pin_client_route6(client_vm, _FOREIGN_RESOLVER6, lan6)

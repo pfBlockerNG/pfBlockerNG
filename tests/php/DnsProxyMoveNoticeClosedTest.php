@@ -161,4 +161,17 @@ final class DnsProxyMoveNoticeClosedTest extends TestCase
 		$this->assertTrue(pfb_dns_proxy_unbound_serves(), 'premise: pfB-DNS wants Unbound mode');
 		$this->assertSame([PFB_DNS_MOVE_NOTICE], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
 	}
+
+	/** Issue #4450: pfB-DNS's logs are Core's, which creates them in its own folder; the apply creates none of them. */
+	public function testTheApplyCreatesNoneOfPfbDnsLogs(): void
+	{
+		$GLOBALS['config']['unbound'] = self::originalResolver();
+		$this->setProxy(TRUE);
+
+		pfb_unbound_python('enabled');
+
+		foreach (['dnsbl.log', 'dns_reply.log', 'py_error.log'] as $log) {
+			$this->assertFileDoesNotExist("{$this->tmp}/{$log}");
+		}
+	}
 }

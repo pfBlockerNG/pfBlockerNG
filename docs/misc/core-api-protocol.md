@@ -846,6 +846,18 @@ What Core's timed lanes decide from (issue #3996), published as `settings/mainte
 | `metricsExport` | bool, `false` | General `pfb_metrics_export` is `on` |
 | `clearIpCounters` | enum `never`, `daily`, `weekly`; `never` | `pfblockerngglobal` `widget-clearip` |
 | `clearDnsblCounters` | enum `never`, `daily`, `weekly`; `never` | `pfblockerngglobal` `widget-cleardnsbl` |
+| `logMaxLines<Log>` | int ≥ 0, `20000` | General `log_max_<log>`: `nolimit` is `0` (no line cap); anything but a positive number is `20000` |
+| `logMaxDays<Log>` | int 0–3650000, `0` | General `log_max_days_<log>`: a number, clamped; anything else is `0` (no age cap) |
+| `logTrimMarginPct` | int 0–1000, `0` | General `pfb_log_trim_margin_pct`: a number, clamped; anything else is `0` |
+
+`<Log>` is each log Core trims in its log folder (issue #4450), with the General key it reads: `Log` (`log`, Core's `pfblockerng.log`),
+`Errlog` (`errlog`, `error.log`), `Extraslog` (`extraslog`, `extras.log`), `Dnslog` (`dnslog`, `dnsbl.log`), `Dnsreplylog`
+(`dnsreplylog`, `dns_reply.log`), `DnsblParseErr` (`dnsbl_parse_err`, `dnsbl_parsed_error.log`) and `IpParseErr` (`ip_parse_err`,
+`ip_parsed_error.log`). After each maintenance tick Core trims them as the driver's `pfb_log_mgmt()` trims its own logs, under the
+admission an Update takes, so no Update appends to a log while it is rewritten (issue #4519); an Update asked to start meanwhile is
+refused as running and starts on a later request. Core writes `pfblockerng.log`, `error.log` and `extras.log` without timestamps,
+so they take the line cap alone. pfB-DNS appends to `dnsbl.log` and `dns_reply.log` outside that admission: a row it appends while
+either is rewritten can be lost, as with the driver's trim before.
 
 - **Garbage reads as never.** A counter cadence that is none of the three exact values (`Daily`, `1`, empty, an array, absent) is `never`.
   Core refuses what a backend answers outside the schema, as for `ingest`: an unknown enum value, a non-string enum, a bool that is not a JSON bool and
@@ -1187,7 +1199,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
 
 - **Paths.** Core copies its path flags into the worker's request as a `loop` object: `settingsCmd`
   (`--settings-backend-cmd`; absent means `settings.json` in `--state-dir`), `resourceDir`, `feedLocalDirs`, `scriptDirs`,
-  `rsyncBin`, `hookDir`, `mainLog` (`--main-log PATH`, the package's main log, which needs
+  `rsyncBin`, `hookDir`, `mainLog` (`--main-log PATH`, Core's main log, which needs
   `--update-loop`), `dbDir` (`--db-dir`, the package's database folder), `geoipShareDir` (`--geoip-dir`, the GeoIP
   share), `ccDir` (`--cc-dir`, its country folder; absent: `cc` in the share), `logDir` (`--log-dir`; absent: the error,
   Extras and parse-error logs are not written), `pkgDir` (`--pkg-dir`, the folder of the PSL and the SafeSearch lists), `asnTable`
@@ -1595,13 +1607,13 @@ is answered `not_found`, as for any method Core does not have.
 
 ## Logs
 
-Core serves the Logs page's files in the folders it writes (issue #4453), so root never opens a path there. Core holds the
+Core serves the Logs page's files in the folders it writes (issue #4453), so the page opens no path there. Core holds the
 type table (`go/pfb_core/logs_api.go`); the driver names a type and a file, never a path. The methods exist when Core was
 started with `--log-dir` and `--db-dir`.
 
 | Type | Folder | Files | Clear |
 |---|---|---|---|
-| `corelogs` | `--log-dir` | `dnsbl.log`, `dns_reply.log`, `py_error.log`, `extras.log`, `dnsbl_parsed_error.log`, `ip_parsed_error.log`, `maxmind_ver` | emptied in place |
+| `corelogs` | `--log-dir` | `pfblockerng.log`, `error.log`, `dnsbl.log`, `dns_reply.log`, `py_error.log`, `extras.log`, `dnsbl_parsed_error.log`, `ip_parsed_error.log`, `maxmind_ver` | emptied in place |
 | `masterfiles` | `--db-dir` | `masterfile`, `mastercat` | no |
 | `top1m` | `--db-dir` | `pfbalexawhitelist.txt` | removed |
 | `originallogs` | `original/` | `*orig`, `*raw` | removed |
@@ -1721,7 +1733,7 @@ system without that user starts Core with no client.*
 | Binary | `/usr/local/pkg/pfblockerng/core/bin/pfb-core`, one per package, built for the package's architecture (issue #4322; static, `CGO_ENABLED=0`; built by `scripts/build-pfb-dns.py`) |
 | Outpost | `/usr/local/pkg/pfblockerng/core/bin/pfb-outpost` (issue #4303), built beside pfb-core. It owns the API socket and runs pfb-core as its child, `pfb-core --link-fd 3 --jobs-fd 4 <every Core flag>`, fd 4 being the link Core asks for the Outpost's jobs on ("Outpost jobs"). Each request goes to Core over a fresh socketpair, handed over the link (`go/internal/link`, a `SOCK_SEQPACKET` socketpair) with the caller's `getpeereid()` uid, which Core admits as it did the socket's. Core that exits is started again 5 s later; Core dies with the Outpost (the link's EOF). A call while Core is down gets no answer: the Outpost closes the connection, which `pfb_core_call()` reports as status 0, as it did a missing socket |
 | rc script | `/usr/local/etc/rc.d/pfb_core.sh`, written by `pfb_core_service()`; pfSense service `pfb_core`; it starts pfb-core with `--settings-backend-cmd`, `--update-cmd`, `--maintenance-cmd`, `--metrics-cmd`, `--counters-cmd`, `--zoneinfo /etc/localtime` (the host's zone, which the scheduler reads local time in), the Core Updater loop's folders below and the feed phase's flags below; pfB-DNS (issue #4303, #4448: `--dns-host`, and its files `--dns-stats-from /var/unbound` (the folder 4.0 kept the DNS statistics in, #4449) and `--dns-maxmind-db`; the Outpost gets `--unbound-conf /var/unbound/unbound.conf`, whose ACL it walks for the platform document), with which Core serves DNS from `/usr/local/etc/pfb_core/dnsbl.snapshot` on the sockets the Outpost binds ("Listeners"); and with pfBlockerNG's SPOA on, `--spoa-lists` and `--spoa-aliases` |
-| Loop folders | Issue #4038: `--resource-dir /var/db/pfblockerng/store`, `--hook-dir /usr/local/pkg/pfblockerng/hooks`, `--db-dir /var/db/pfblockerng`, `--geoip-dir /usr/local/share/GeoIP`, `--cc-dir /usr/local/share/GeoIP/cc`, `--log-dir /var/log/pfblockerng`, `--pkg-dir /usr/local/pkg/pfblockerng` and `--asn-table /usr/local/www/pfblockerng/pfblockerng_asn.txt`, each `escapeshellarg()`-quoted, then `--update-loop` and `--main-log /var/log/pfblockerng/pfblockerng.log` (#3977): an Update is the Core Updater's loop, which runs `--update-cmd` once, as the Outpost apply, and appends its lines to the package log too |
+| Loop folders | Issue #4038: `--resource-dir /var/db/pfblockerng/store`, `--hook-dir /usr/local/pkg/pfblockerng/hooks`, `--db-dir /var/db/pfblockerng`, `--geoip-dir /usr/local/share/GeoIP`, `--cc-dir /usr/local/share/GeoIP/cc`, `--log-dir /var/log/pfblockerng/core` and `--log-from /var/log/pfblockerng` (#4450: Core's logs are in its own folder, and at start it moves there the ones an earlier install kept in the package's), `--pkg-dir /usr/local/pkg/pfblockerng` and `--asn-table /usr/local/www/pfblockerng/pfblockerng_asn.txt`, each `escapeshellarg()`-quoted, then `--update-loop` and `--main-log /var/log/pfblockerng/core/pfblockerng.log` (#3977, #4450): an Update is the Core Updater's loop, which runs `--update-cmd` once, as the Outpost apply, and appends its lines to Core's main log too |
 | Feed phase flags | `--feed-local-dir` once per folder a `file://` feed may sit directly in: the 14 of `pfb_filter()`'s local-path rule (`/var/db/pfblockerng` and its `deny`, `permit`, `match`, `native`, `original`, `dnsbl`, `dnsblorig`, `ET`, `ut1` and `shallalist` folders, `/usr/local/www`, `/usr/local/share/GeoIP`, `…/GeoIP/cc`) and the real path of the database folder (resolved when the script is generated, when it exists); `--script-dir` three times, in search order (`/usr/local/pkg/pfblockerng/list_scripts/builtin`, where the package's own scripts ship, then `/usr/local/pkg/pfblockerng/list_scripts`, then `/usr/local/pkg/pfblockerng`); `--rsync-bin /usr/local/bin/rsync`; `--user-agent` the cURL user agent of the package, `pfSense/pfBlockerNG cURL download agent-<unique id>`, as one quoted argument without the line break an id may end with. Each value is `escapeshellarg()`-quoted; Core refuses a relative path and a user agent with a control character as a usage error (exit status 2) |
 | Supervisor | `daemon(8) -r -R 5 -t pfb_core` running `pfb-outpost --socket … --core … --core-pidfile /var/run/pfb_core.pid --tls-pem /var/etc/pfb_dns/tls.pem -- <Core flags>` (the Outpost reads pfB-DNS's certificate and hands it to Core with the listeners), pidfiles `/var/run/pfb_core_daemon.pid` (supervisor), `/var/run/pfb_outpost.pid` (the Outpost) and `/var/run/pfb_core.pid` (pfb-core, written by the Outpost) |
 | Log | `/var/log/pfblockerng/core.log` (the Outpost's and pfb-core's stderr, through `daemon -o`) |

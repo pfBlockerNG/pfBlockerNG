@@ -100,8 +100,8 @@ PFB_LOGDIR = "/var/log/pfblockerng"
 IP_BLOCK_LOG = helpers.IP_BLOCK_LOG
 IP_PERMIT_LOG = f"{PFB_LOGDIR}/ip_permit.log"
 IP_MATCH_LOG = f"{PFB_LOGDIR}/ip_match.log"
-DNSBL_LOG = f"{PFB_LOGDIR}/dnsbl.log"
-DNS_REPLY_LOG = f"{PFB_LOGDIR}/dns_reply.log"
+DNSBL_LOG = f"{PFB_LOGDIR}/core/dnsbl.log"
+DNS_REPLY_LOG = f"{PFB_LOGDIR}/core/dns_reply.log"
 UNIFIED_LOG = f"{PFB_LOGDIR}/unified.log"
 
 PY_DATA_FILE = "/var/unbound/pfb_py_data.txt"

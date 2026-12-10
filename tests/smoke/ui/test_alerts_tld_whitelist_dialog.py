@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from .webui import WebUI
 
 ALERTS_PAGE = "/pfblockerng/pfblockerng_alerts.php"
-DNSBL_LOG = "/var/log/pfblockerng/dnsbl.log"
+DNSBL_LOG = "/var/log/pfblockerng/core/dnsbl.log"
 CFG_DNSBL_ENABLE = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl"
 
 # Fixed, clearly synthetic timestamp (never the wall clock) so the row cannot collide with a real entry.

@@ -729,6 +729,8 @@ function pfb_geoip_doc_link(): string {
 $pfb['dbdir']		= "{$g['vardb_path']}/pfblockerng";
 $pfb['aliasdir']	= "{$g['vardb_path']}/aliastables";
 $pfb['logdir']		= "{$g['varlog_path']}/pfblockerng";
+// issue #4450: Core's logs, in a folder of its own: root writes none of them, and Core none of the driver's
+$pfb['corelogdir']	= "{$pfb['logdir']}/core";
 // issue #4450: the driver's own files (ledgers, cursors, locks, markers, caches), never in a folder of Core's
 $pfb['outpostdir']	= "{$g['vardb_path']}/pfb_outpost";
 $pfb['etdir']		= "{$pfb['dbdir']}/ET";
@@ -761,7 +763,7 @@ $pfb['pfctl']	= '/sbin/pfctl';
 $pfb['wc']	= '/usr/bin/wc';
 
 // Folder Array
-$pfb['folder_array'] = array(	"{$pfb['dbdir']}", "{$pfb['logdir']}", "{$pfb['ccdir']}", "{$pfb['origdir']}", "{$pfb['nativedir']}",
+$pfb['folder_array'] = array(	"{$pfb['dbdir']}", "{$pfb['logdir']}", "{$pfb['corelogdir']}", "{$pfb['ccdir']}", "{$pfb['origdir']}", "{$pfb['nativedir']}",
 				"{$pfb['denydir']}", "{$pfb['matchdir']}","{$pfb['permitdir']}", "{$pfb['aliasdir']}",
 				"{$pfb['dnsdir']}", "{$pfb['dnsorigdir']}", "{$pfb['snapdir']}",
 				"{$pfb['matchgendir']}", "{$pfb['outpostdir']}");
@@ -772,17 +774,17 @@ $pfb['log']		= "{$pfb['logdir']}/pfblockerng.log";
 // run only; truncated at each run start and NOT registered with pfb_log_mgmt(), so byte offsets
 // stay stable for the tail even when pfb_log_mgmt() trims the cumulative log mid-schedule.
 $pfb['runlog']		= "{$pfb['logdir']}/pfblockerng_run.log";
-$pfb['dnslog']		= "{$pfb['logdir']}/dnsbl.log";
-$pfb['dnsreplylog']	= "{$pfb['logdir']}/dns_reply.log";
+$pfb['dnslog']		= "{$pfb['corelogdir']}/dnsbl.log";
+$pfb['dnsreplylog']	= "{$pfb['corelogdir']}/dns_reply.log";
 $pfb['ip_blocklog']	= "{$pfb['logdir']}/ip_block.log";
 $pfb['ip_permitlog']	= "{$pfb['logdir']}/ip_permit.log";
 $pfb['ip_matchlog']	= "{$pfb['logdir']}/ip_match.log";
 $pfb['unilog']		= "{$pfb['logdir']}/unified.log";
 $pfb['errlog']		= "{$pfb['logdir']}/error.log";
-$pfb['pyerrlog']	= "{$pfb['logdir']}/py_error.log";
+$pfb['pyerrlog']	= "{$pfb['corelogdir']}/py_error.log";
 $pfb['extraslog']	= "{$pfb['logdir']}/extras.log";
-$pfb['dnsbl_parse_err']	= "{$pfb['logdir']}/dnsbl_parsed_error.log";
-$pfb['ip_parse_err']	= "{$pfb['logdir']}/ip_parsed_error.log";
+$pfb['dnsbl_parse_err']	= "{$pfb['corelogdir']}/dnsbl_parsed_error.log";
+$pfb['ip_parse_err']	= "{$pfb['corelogdir']}/ip_parsed_error.log";
 
 $pfb['master']		= "{$pfb['dbdir']}/masterfile";
 // Legacy reports-cache path retained for exact upgrade cleanup only.
@@ -3456,11 +3458,13 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	// the Outpost apply, and its lines also go to the package log (--main-log)
 	$loopFlags = '';
 	foreach (['resource-dir' => "{$pfb['dbdir']}/store", 'hook-dir' => PFB_HOOK_SCRIPT_DIR,
-	    'db-dir' => $pfb['dbdir'], 'geoip-dir' => $pfb['geoipshare'], 'cc-dir' => $pfb['ccdir'], 'log-dir' => $pfb['logdir'],
+	    'db-dir' => $pfb['dbdir'], 'geoip-dir' => $pfb['geoipshare'], 'cc-dir' => $pfb['ccdir'],
+	    // issue #4450: Core logs in its own folder, and moves there the logs an earlier install kept in the package's
+	    'log-dir' => $pfb['corelogdir'], 'log-from' => $pfb['logdir'],
 	    'pkg-dir' => '/usr/local/pkg/pfblockerng', 'asn-table' => '/usr/local/www/pfblockerng/pfblockerng_asn.txt'] as $flag => $path) {
 		$loopFlags .= " --{$flag} " . escapeshellarg($path);
 	}
-	$loopFlags .= ' --update-loop --main-log ' . escapeshellarg($pfb['log']);
+	$loopFlags .= ' --update-loop --main-log ' . escapeshellarg("{$pfb['corelogdir']}/pfblockerng.log");
 	// issue #4309, #4303: what Core's one HAProxy SPOP (SPOA) listener answers from pfBlockerNG's IP lists; the Outpost binds the
 	// listener itself (the settings adapter's listeners op, pfb_spoa_listen_address())
 	$spoaFlags = '';
@@ -3492,6 +3496,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$cert = escapeshellarg($pfb['dns_proxy_cert']);
 	$crash = escapeshellarg($pfb['core_crash_file']);
 	$dbdir = escapeshellarg($pfb['dbdir']);
+	$corelogdir = escapeshellarg($pfb['corelogdir']);
 	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} --unbound-conf {$unboundConf} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
 	$quiet = PFB_CORE_RC_QUIET;
 	$launch = "\t{$daemon}{$quiet}\n";
@@ -3552,8 +3557,8 @@ EOF;
 	done
 
 {$certWrite}
-	# Core keeps its DNS statistics in its database folder, which a RAM-disk /var does not have at boot
-	/bin/mkdir -p {$dbdir}
+	# Core keeps its DNS statistics in its database folder and its logs in its log folder, which a RAM-disk /var does not have at boot
+	/bin/mkdir -p {$dbdir} {$corelogdir}
 	rc_stop internal || exit 1
 	# Anything the daemon runs that starts this service again must take the lock
 	unset PFB_CORE_START_LOCKED
@@ -5319,20 +5324,31 @@ function pfb_core_geoip_merge(array $wanted, array $current, array &$sections): 
  * Core's read-only `maintenance` (issue #3996, docs/misc/core-api-protocol.md): what Core needs to decide its three timed lanes. The
  * Outpost only reports: `enabled` is General `enable_cb`, `scheduledWorkDisabled` the cron-disable sentinel's presence, `metricsExport` the
  * General option, and the two cadences the dashboard widget's stored `widget-clearip` / `widget-cleardnsbl` (unregistered keys, read through
- * the section), anything but `daily` and `weekly` reading `never` (tests/core/fixtures/settings_maintenance_parity.json).
+ * the section), anything but `daily` and `weekly` reading `never` (tests/core/fixtures/settings_maintenance_parity.json). Issue #4450: the
+ * caps of the logs Core trims follow, each log's line count and age, then the trim margin.
  *
- * @return array<string, mixed> the 5 fields, in the protocol's order
+ * @return array<string, mixed> the fields, in the protocol's order
  */
 function pfb_core_maintenance_settings(): array {
 	$stored = PfbConfig::readSection('installedpackages/pfblockerngglobal');
 	$cadence = static fn(string $key): string => in_array($stored[$key] ?? NULL, ['daily', 'weekly'], TRUE) ? $stored[$key] : 'never';
-	return [
+	$settings = [
 		'enabled'               => PfbConfig::read('gen/enable_cb') === PfbToggle::On,
 		'scheduledWorkDisabled' => pfb_cron_disabled(),
 		'metricsExport'         => PfbConfig::read('gen/pfb_metrics_export') === PfbToggle::On,
 		'clearIpCounters'       => $cadence('widget-clearip'),
 		'clearDnsblCounters'    => $cadence('widget-cleardnsbl'),
 	];
+	// issue #4450: the caps of the logs Core trims, from the General page's setting for each; a line count of 0 is no limit, and
+	// a stored 0, which the page never saves, is its default
+	foreach (['Log' => 'log', 'Errlog' => 'errlog', 'Extraslog' => 'extraslog', 'Dnslog' => 'dnslog', 'Dnsreplylog' => 'dnsreplylog',
+	    'DnsblParseErr' => 'dnsbl_parse_err', 'IpParseErr' => 'ip_parse_err'] as $field => $log) {
+		$lines = pfb_log_max_lines(PfbConfig::read("gen/log_max_{$log}"));
+		$settings["logMaxLines{$field}"] = $lines === 'nolimit' ? 0 : ($lines ?: 20000);
+		$settings["logMaxDays{$field}"] = pfb_log_max_days(PfbConfig::read("gen/log_max_days_{$log}"));
+	}
+	$settings['logTrimMarginPct'] = pfb_log_trim_margin_pct(PfbConfig::read('gen/pfb_log_trim_margin_pct'));
+	return $settings;
 }
 
 /**
@@ -7024,7 +7040,7 @@ function pfb_filter_service() {
 			# ADR-38 Amendment 1: one daemon also tails the DNSBL feature logs so it
 			# can write unified.log + emit DNSBL syslog host-side. -q suppresses tail's
 			# per-file "==> name <==" headers; -F retries files that don't exist yet.
-			{ /usr/bin/tail_pfb -q -n0 -F /var/log/filter.log /var/log/pfblockerng/dnsbl.log /var/log/pfblockerng/dns_reply.log | /usr/local/bin/php_pfb -f /usr/local/pkg/pfblockerng/pfblockerng.inc filterlog ; } >/dev/null 2>&1 </dev/null &
+			{ /usr/bin/tail_pfb -q -n0 -F /var/log/filter.log {$pfb['dnslog']} {$pfb['dnsreplylog']} | /usr/local/bin/php_pfb -f /usr/local/pkg/pfblockerng/pfblockerng.inc filterlog ; } >/dev/null 2>&1 </dev/null &
 		fi
 	fi
 
@@ -9442,8 +9458,8 @@ function pfb_log_mgmt() {
 	// the parse is what let an unclamped margin reach the window arithmetic.
 	$margin_raw = PfbConfig::read('gen/pfb_log_trim_margin_pct');
 
-	foreach (array(	'log', 'errlog', 'extraslog', 'ip_blocklog', 'ip_permitlog', 'ip_matchlog',
-			'ip_parse_err', 'dnslog', 'dnsbl_parse_err', 'dnsreplylog', 'unilog') as $logtype) {
+	// issue #4450: the driver's own logs; Core trims its own (dnsbl.log, dns_reply.log, the parse-error logs) after its tick
+	foreach (array('log', 'errlog', 'extraslog', 'ip_blocklog', 'ip_permitlog', 'ip_matchlog', 'unilog') as $logtype) {
 
 		// Max lines in Log file
 		$logmax = pfb_log_max_lines($pfb['config']['log_max_' . $logtype] ?? '');
@@ -14595,18 +14611,6 @@ function pfb_unbound_python($mode) {
 	config_read_file(FALSE, TRUE);
 
 	$pfb['python_removal_failed'] = FALSE;
-
-	// The logs pfB-DNS appends to as unbound, in a log directory that is root's: create them as unbound's (issue #3895; unified.log
-	// excluded: the host daemon is its sole writer, as root — ADR-38 Amendment 1).
-	foreach (array('dnsbl.log', 'dns_reply.log', 'py_error.log') as $logfile) {
-
-		if (!file_exists("{$pfb['logdir']}/{$logfile}")) {
-			touch("{$pfb['logdir']}/{$logfile}");
-		}
-
-		@chown("{$pfb['logdir']}/{$logfile}", 'unbound');
-		@chgrp("{$pfb['logdir']}/{$logfile}", 'unbound');
-	}
 
 	// Remove python settings from DNS Resolver configuration (only ours: the observer or the module an earlier version stored)
 	if (config_path_enabled('unbound', 'python') &&

@@ -1161,7 +1161,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
                 )
             expected_writer = {"policy": 1, "trigger": 0, "aggregate": 4, "detail": 4, "legacy": 4}
             assert writer_state() == expected_writer
-            error_path = f"{h.PFB_LOGDIR}/py_error.log"
+            error_path = f"{h.CORE_LOGDIR}/py_error.log"
             before_error = h.read_log_file(vm, error_path)
             # Fail a real client-bearing batch; OFF can still coalesce to blank client_ip.
             _php_ok(

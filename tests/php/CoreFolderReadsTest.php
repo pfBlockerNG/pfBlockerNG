@@ -19,8 +19,8 @@ use PHPUnit\Framework\TestCase;
  */
 final class CoreFolderReadsTest extends TestCase
 {
-	private const NAMES = '/(?:\$pfb|\$GLOBALS\s*\[\s*[\'"]pfb[\'"]\s*\])\s*\[\s*[\'"](?:ccdir|geoipshare|dnslog|dnsreplylog|pyerrlog|extraslog|dnsbl_parse_err|ip_parse_err|dbdir)[\'"]\s*\]'
-		. '|pfblockerng_asn\.txt|usr\/local\/share\/GeoIP|\.geoip_isos\b|\b(?:dnsbl|dns_reply|py_error|extras|dnsbl_parsed_error|ip_parsed_error)\.log\b'
+	private const NAMES = '/(?:\$pfb|\$GLOBALS\s*\[\s*[\'"]pfb[\'"]\s*\])\s*\[\s*[\'"](?:ccdir|geoipshare|corelogdir|dnslog|dnsreplylog|pyerrlog|dnsbl_parse_err|ip_parse_err|dbdir)[\'"]\s*\]'
+		. '|pfblockerng_asn\.txt|usr\/local\/share\/GeoIP|\.geoip_isos\b|\b(?:dnsbl|dns_reply|py_error|dnsbl_parsed_error|ip_parsed_error)\.log\b'
 		. '|\bmaxmind_ver\b|\/var\/db\/pfblockerng\b/';
 
 	private const PKG = 'src/usr/local/pkg/pfblockerng/';
@@ -35,13 +35,12 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dnslog\']' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dnsreplylog\']' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'pyerrlog\']' => 'defines the logs',
-		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'extraslog\']' => 'defines the logs',
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'corelogdir\']' => 'defines the logs, and the folders install and rc start create',
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dnsbl_parse_err\']' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'ip_parse_err\']' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: dnsbl.log' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: dns_reply.log' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: py_error.log' => 'defines the logs',
-		self::PKG . 'pfblockerng.inc :: (top level) :: extras.log' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: dnsbl_parsed_error.log' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: ip_parsed_error.log' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'geoipshare\']' => "passes the folder on Core's command line",
@@ -52,7 +51,8 @@ final class CoreFolderReadsTest extends TestCase
 		self::WWW . 'pfblockerng_log.php :: (top level) :: dnsbl.log' => "the Logs page's Core logs, read through Core",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: dns_reply.log' => "the Logs page's Core logs, read through Core",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: py_error.log' => "the Logs page's Core logs, read through Core",
-		self::WWW . 'pfblockerng_log.php :: (top level) :: extras.log' => "the Logs page's Core logs, read through Core",
+		self::WWW . 'pfblockerng_log.php :: (top level) :: $pfb[\'corelogdir\']' => "the Logs page's Core logs, read through Core",
+		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'corelogdir\']' => "passes Core its log folder and main log (issue #4450); rc start creates it",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: dnsbl_parsed_error.log' => "the Logs page's Core logs, read through Core",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: ip_parsed_error.log' => "the Logs page's Core logs, read through Core",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: maxmind_ver' => "the Logs page's Core logs, read through Core",
@@ -75,8 +75,8 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng.inc :: pfb_asn_lookup :: $pfb[\'geoipshare\']',
 		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'dbdir\']',	// the published lists' digest Core writes there
 		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'geoipshare\']',
-		self::PKG . 'pfblockerng.inc :: pfb_filter_service :: dnsbl.log',
-		self::PKG . 'pfblockerng.inc :: pfb_filter_service :: dns_reply.log',
+		self::PKG . 'pfblockerng.inc :: pfb_filter_service :: $pfb[\'dnslog\']',
+		self::PKG . 'pfblockerng.inc :: pfb_filter_service :: $pfb[\'dnsreplylog\']',
 		self::PKG . 'pfblockerng.inc :: pfb_geoip_generation_read_lock :: $pfb[\'ccdir\']',
 		self::PKG . 'pfblockerng.inc :: find_reported_header :: $pfb[\'ccdir\']',
 		self::PKG . 'pfblockerng.inc :: pfb_find_reported_headers :: $pfb[\'ccdir\']',
@@ -87,10 +87,6 @@ final class CoreFolderReadsTest extends TestCase
 
 	/** Writes, and the Unbound Python module's log setup, that #4450 (the write check) moves or removes. */
 	private const WRITES = [
-		self::PKG . 'pfblockerng.inc :: pfb_logger :: $pfb[\'extraslog\']',
-		self::PKG . 'pfblockerng.inc :: pfb_unbound_python :: dnsbl.log',
-		self::PKG . 'pfblockerng.inc :: pfb_unbound_python :: dns_reply.log',
-		self::PKG . 'pfblockerng.inc :: pfb_unbound_python :: py_error.log',
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dnsbl.log',
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dns_reply.log',
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: usr/local/share/GeoIP',
@@ -104,7 +100,8 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng.inc :: (top level) :: usr/local/share/GeoIP' => 4,
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'ccdir\']' => 2,
 		self::PKG . 'pfblockerng.inc :: pfb_geoip_generation_read_lock :: $pfb[\'ccdir\']' => 2,
-		self::PKG . 'pfblockerng.inc :: pfb_logger :: $pfb[\'extraslog\']' => 3,
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'corelogdir\']' => 7,
+		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'corelogdir\']' => 3,
 		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'dbdir\']' => 1,
 		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'geoipshare\']' => 2,
 		self::PKG . 'pfblockerng.sh :: (shell) :: usr/local/share/GeoIP' => 2,
@@ -112,13 +109,6 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dns_reply.log' => 2,
 		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'dnslog\']' => 3,
 		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'dnsreplylog\']' => 3,
-		self::WWW . 'pfblockerng_log.php :: (top level) :: dnsbl.log' => 2,
-		self::WWW . 'pfblockerng_log.php :: (top level) :: dns_reply.log' => 2,
-		self::WWW . 'pfblockerng_log.php :: (top level) :: py_error.log' => 2,
-		self::WWW . 'pfblockerng_log.php :: (top level) :: extras.log' => 2,
-		self::WWW . 'pfblockerng_log.php :: (top level) :: dnsbl_parsed_error.log' => 2,
-		self::WWW . 'pfblockerng_log.php :: (top level) :: ip_parsed_error.log' => 2,
-		self::WWW . 'pfblockerng_log.php :: (top level) :: maxmind_ver' => 2,
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dbdir\']' => 12,
 		self::PKG . 'pfblockerng.inc :: (top level) :: /var/db/pfblockerng' => 3,
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'dbdir\']' => 3,

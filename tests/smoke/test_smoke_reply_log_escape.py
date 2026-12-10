@@ -33,8 +33,8 @@ from .conftest import PFSENSE_LAN_IP, SmokeVM, _StubDnsServer
 
 pytestmark = [pytest.mark.smoke]
 
-_DNS_REPLY_LOG = "/var/log/pfblockerng/dns_reply.log"
-_DNSBL_LOG = "/var/log/pfblockerng/dnsbl.log"
+_DNS_REPLY_LOG = "/var/log/pfblockerng/core/dns_reply.log"
+_DNSBL_LOG = "/var/log/pfblockerng/core/dnsbl.log"
 
 PAYLOAD = b"\"><script src='//x.example/a.js'></script>&"
 PAYLOAD_ESCAPED = "\\034\\062\\060script src=\\039//x.example/a.js\\039\\062\\060/script\\062\\038"

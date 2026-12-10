@@ -41,9 +41,10 @@ func (l *logFiles) types() map[string]logType {
 		return logType{dir: dir, suffixes: suffixes, clear: true}
 	}
 	types := map[string]logType{
-		// the logs Core writes (the Logs page keeps a copy of these names: pfblockerng_log.php, core_logs); the driver's own (pfblockerng.log, error.log, wizard.log, ip_*.log, unified.log) stay its own
-		"corelogs": {dir: l.logDir, names: []string{"dnsbl.log", "dns_reply.log", "py_error.log", "extras.log",
-			"dnsbl_parsed_error.log", "ip_parsed_error.log", "maxmind_ver"}, clear: true, truncate: true},
+		// the logs Core writes, in its own log folder (issue #4450; the Logs page keeps a copy of these names: pfblockerng_log.php,
+		// corelogs); the driver's own stay in the package's
+		"corelogs": {dir: l.logDir, names: []string{"pfblockerng.log", "error.log", "dnsbl.log", "dns_reply.log", "py_error.log",
+			"extras.log", "dnsbl_parsed_error.log", "ip_parsed_error.log", "maxmind_ver"}, clear: true, truncate: true},
 		"masterfiles":  {dir: l.dbDir, names: []string{"masterfile", "mastercat"}},
 		"top1m":        {dir: l.dbDir, names: []string{"pfbalexawhitelist.txt"}, clear: true},
 		"originallogs": list(db("original"), "orig", "raw"),

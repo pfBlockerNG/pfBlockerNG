@@ -553,7 +553,7 @@ def test_hooks_timeout_killed_update_continues(deployed_vm: SmokeVM) -> None:
     # re-parses it — a separate ("sh","-c",cmd) argv would land the pipeline as $0/$1;
     # see dump_diagnostics).
     log_grep = deployed_vm.ssh(
-        "/usr/bin/grep -i 'TIMED OUT' /var/log/pfblockerng/pfblockerng.log 2>/dev/null | tail -3 || true"
+        "/usr/bin/grep -i 'TIMED OUT' /var/log/pfblockerng/core/pfblockerng.log 2>/dev/null | tail -3 || true"
     )
     if "TIMED OUT" not in log_grep.stdout:
         print(f"[smoke] note: no 'TIMED OUT' line found in the pfBlockerNG log (non-fatal): {log_grep.stdout!r}")
@@ -664,7 +664,7 @@ def test_hooks_spawned_daemon_does_not_stall_pass(deployed_vm: SmokeVM) -> None:
             "the pass blocked until the hook's backgrounded child finished (CHILD_FINISHED present)"
         )
         # The hook was logged completed, NOT TIMED OUT (catches the timeout/killpg variant).
-        log_grep = deployed_vm.ssh(f"/usr/bin/grep '{token}' {h.PFB_LOG} 2>/dev/null | tail -5 || true")
+        log_grep = deployed_vm.ssh(f"/usr/bin/grep '{token}' {h.CORE_MAIN_LOG} 2>/dev/null | tail -5 || true")
         assert "TIMED OUT" not in log_grep.stdout, (
             f"the bg-daemon hook FALSELY timed out though its own work finished instantly: {log_grep.stdout!r}"
         )
@@ -694,8 +694,10 @@ def test_post_hook_output_reaches_the_main_log_once(deployed_vm: SmokeVM) -> Non
     the Core Updater then writes it to the Update's transcript as it runs.
 
     Given an enabled post hook that emits a marker, waits on an explicit release marker, then emits a closing marker,
-    When a detached verb, its stdout appended to the main log, runs a pass and the hook is released,
-    Then each marker is in the main log exactly once.
+    When a detached verb, its stdout appended to the driver's log as the GUI's mwexec_bg does, runs a pass and the hook
+      is released,
+    Then each marker is in Core's main log exactly once, and the driver's log holds no copy (issue #4450: the two
+      logs are separate files, so an echoed transcript would land in the driver's).
     """
     token = "stream"
     stream_marker = f"STREAM_{token}_MARK"
@@ -719,11 +721,13 @@ def test_post_hook_output_reaches_the_main_log_once(deployed_vm: SmokeVM) -> Non
     h.wait_no_active_pfb_task(deployed_vm)  # clean baseline — no prior pass in flight
     assert not h.hook_marker_exists(deployed_vm, release_marker), "release marker present before launch (stale state?)"
     assert not h.hook_marker_exists(deployed_vm, emitted_marker), "emitted marker present before launch (stale state?)"
-    persisted_before = h.count_log_marker(deployed_vm, h.PFB_LOG, stream_marker)
-    persisted_before_done = h.count_log_marker(deployed_vm, h.PFB_LOG, done_marker)
+    persisted_before = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, stream_marker)
+    persisted_before_done = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, done_marker)
+    echoed_before = h.count_log_marker(deployed_vm, h.PFB_LOG, stream_marker)
 
     persisted_delta = -1
     persisted_delta_done = -1
+    echoed_delta = -1
     try:
         # Detached, its stdout appended to the main log as the GUI's mwexec_bg does.
         deployed_vm.ssh(
@@ -736,19 +740,24 @@ def test_post_hook_output_reaches_the_main_log_once(deployed_vm: SmokeVM) -> Non
         deployed_vm.ssh("/usr/bin/touch", release_marker)
         try:
             h.wait_no_active_pfb_task(deployed_vm, timeout=40.0)
-            persisted_delta = h.count_log_marker(deployed_vm, h.PFB_LOG, stream_marker) - persisted_before
-            persisted_delta_done = h.count_log_marker(deployed_vm, h.PFB_LOG, done_marker) - persisted_before_done
+            persisted_delta = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, stream_marker) - persisted_before
+            persisted_delta_done = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, done_marker) - persisted_before_done
+            echoed_delta = h.count_log_marker(deployed_vm, h.PFB_LOG, stream_marker) - echoed_before
         finally:
             h.clear_update_hooks(deployed_vm)
             deployed_vm.ssh("/bin/rm", "-f", emitted_marker, release_marker)
-    log = deployed_vm.ssh("cat", h.PFB_LOG).stdout[-4000:]
+    log = deployed_vm.ssh("cat", h.CORE_MAIN_LOG).stdout[-4000:]
     assert persisted_delta == 1, (
-        f"hook marker {stream_marker!r} was persisted into {h.PFB_LOG} {persisted_delta} time(s) "
+        f"hook marker {stream_marker!r} was persisted into {h.CORE_MAIN_LOG} {persisted_delta} time(s) "
         f"for one hook run (expected exactly 1):\n{log}"
     )
     assert persisted_delta_done == 1, (
-        f"hook marker {done_marker!r} was persisted into {h.PFB_LOG} {persisted_delta_done} time(s) "
+        f"hook marker {done_marker!r} was persisted into {h.CORE_MAIN_LOG} {persisted_delta_done} time(s) "
         f"for one hook run (expected exactly 1):\n{log}"
+    )
+    assert echoed_delta == 0, (
+        f"hook marker {stream_marker!r} reached {h.PFB_LOG} {echoed_delta} time(s) through the verb's stdout "
+        f"(expected none: the CLI echoes the Update's log only to a terminal)"
     )
 
 

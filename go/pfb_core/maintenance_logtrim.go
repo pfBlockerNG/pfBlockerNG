@@ -1,0 +1,76 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/logtrim"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
+)
+
+// coreLogs are the logs Core trims in its log folder (issue #4450): each takes its caps from the setting the PHP log of the
+// same kind used (settings/maintenance logMaxLines<setting>, logMaxDays<setting>). Core writes its own pfblockerng.log,
+// error.log and extras.log with no timestamps, so they take the line cap alone; the others hold their timestamp where the
+// PHP log did. py_error.log and maxmind_ver have no caps, as before.
+var coreLogs = []struct {
+	name, setting string
+	mode          logtrim.Mode
+}{
+	{"pfblockerng.log", "Log", logtrim.Unstamped},
+	{"error.log", "Errlog", logtrim.Unstamped},
+	{"extras.log", "Extraslog", logtrim.Unstamped},
+	{"dnsbl.log", "Dnslog", logtrim.Field1},
+	{"dns_reply.log", "Dnsreplylog", logtrim.Field1},
+	{"dnsbl_parsed_error.log", "DnsblParseErr", logtrim.Field0},
+	{"ip_parsed_error.log", "IpParseErr", logtrim.Field0},
+}
+
+// trimCoreLogs trims each of Core's logs in dir with the caps settings/maintenance holds for it. A log that cannot be trimmed
+// does not stop the others; their errors are returned together.
+func trimCoreLogs(dir string, values map[string]any, now time.Time) error {
+	number := func(name string) int64 { n, _ := values[name].(int64); return n }
+	var errs []error
+	for _, l := range coreLogs {
+		c := logtrim.Cap{Lines: number("logMaxLines" + l.setting), Days: number("logMaxDays" + l.setting), MarginPct: number("logTrimMarginPct")}
+		if _, err := logtrim.Trim(filepath.Join(dir, l.name), c, l.mode, now); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", l.name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// withLogTrim runs the maintenance tick, then trims Core's logs under hold, the admission an Update takes (issue #4519 M2):
+// while an Update runs the trim waits for the next tick, and no Update starts, so none appends, while a log is rewritten. Once
+// Core is stopping (ctx ended) no trim starts. A failed trim is logged; the tick's own result is returned.
+func withLogTrim(run func(context.Context) error, hold func(func() error) error, trim func() error, logf func(string, ...any)) func(context.Context) error {
+	if run == nil || trim == nil {
+		return run
+	}
+	return func(ctx context.Context) error {
+		err := run(ctx)
+		if ctx.Err() != nil {
+			return err
+		}
+		if terr := hold(trim); terr != nil && !errors.Is(terr, update.ErrRunning) && !errors.Is(terr, update.ErrStopped) {
+			logf("Core's logs could not be trimmed: %v", terr)
+		}
+		return err
+	}
+}
+
+// logTrimmer is the trim of Core's logs in dir with the maintenance settings read last; nil without a log folder.
+func logTrimmer(dir string, lanes *laneSettings) func() error {
+	if dir == "" || lanes == nil || lanes.st == nil {
+		return nil
+	}
+	return func() error {
+		values, err := lanes.st.GetClear("maintenance")
+		if err != nil {
+			return err
+		}
+		return trimCoreLogs(dir, values, time.Now())
+	}
+}

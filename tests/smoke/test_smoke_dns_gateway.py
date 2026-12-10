@@ -215,7 +215,7 @@ def _drain_logs(gw: Gateway, *, port: int = 53) -> None:
 
 def _assert_unified_row(vm: SmokeVM, row: list[str], name: str, name_col: int) -> None:
     feature = "dnsbl.log" if name_col == 2 else "dns_reply.log"
-    lines = h.read_log_file(vm, f"{h.PFB_LOGDIR}/{feature}").splitlines()
+    lines = h.read_log_file(vm, f"{h.CORE_LOGDIR}/{feature}").splitlines()
     originals = [line for line in lines if next(csv.reader([line])) == row]
     assert originals, f"{feature} lacks {name} row: {row}"
     original = originals[0]

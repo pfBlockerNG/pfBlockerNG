@@ -55,6 +55,7 @@ final class PfbCoreServiceTest extends TestCase
 				'core_state'          => 'db/pfb_core',
 				'dbdir'               => 'dbdir',
 				'logdir'              => 'log',
+				'corelogdir'          => 'log/core',
 				'schedule_state_dir'  => 'etc',
 				'core_log'            => 'log/core.log',
 				'core_pidfile'        => 'run/pfb_core.pid',
@@ -269,9 +270,11 @@ final class PfbCoreServiceTest extends TestCase
 	{
 		$pfb = $GLOBALS['pfb'];
 		return ['--resource-dir', "{$pfb['dbdir']}/store", '--hook-dir', '/usr/local/pkg/pfblockerng/hooks',
-			'--db-dir', $pfb['dbdir'], '--geoip-dir', '/usr/local/share/GeoIP', '--cc-dir', '/usr/local/share/GeoIP/cc', '--log-dir', $pfb['logdir'],
+			'--db-dir', $pfb['dbdir'], '--geoip-dir', '/usr/local/share/GeoIP', '--cc-dir', '/usr/local/share/GeoIP/cc',
+			// issue #4450: Core logs in its own folder, its main log included, and takes over the logs an earlier install kept in the package's
+			'--log-dir', "{$pfb['logdir']}/core", '--log-from', $pfb['logdir'],
 			'--pkg-dir', '/usr/local/pkg/pfblockerng', '--asn-table', '/usr/local/www/pfblockerng/pfblockerng_asn.txt',
-			'--update-loop', '--main-log', $pfb['log']];
+			'--update-loop', '--main-log', "{$pfb['logdir']}/core/pfblockerng.log"];
 	}
 
 	/** @param list<string> $dirs @return list<string> the flags of the feed phase (issue #3975) Core is started with */
@@ -313,6 +316,21 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertIsInt($first, 'the daemon was given no --feed-local-dir: ' . implode(' ', $argv));
 		$this->assertSame([...$this->feedFlags([...self::LOCAL_DIRS, (string) realpath("{$this->dir}/real_db")]), ...$this->dnsFlags()], array_slice($argv, $first),
 			'the feed flags: every value its own argument');
+	}
+
+	/** Issue #4450: a RAM-disk /var has no log folder at boot, and Core logs (pfB-DNS's rows among them) only into a folder that exists. */
+	public function testStartMakesCoresLogFolderBeforeCoreStarts(): void
+	{
+		// Given no Core log folder, as on a RAM-disk /var at boot
+		$this->assertDirectoryDoesNotExist($GLOBALS['pfb']['corelogdir']);
+		$this->arrangeInstalled();
+
+		// When the service starts
+		[$status, $out] = $this->rc('start');
+
+		// Then Core's log folder is there
+		$this->assertSame(0, $status, $out);
+		$this->assertDirectoryExists($GLOBALS['pfb']['corelogdir'], "the rc script did not make Core's log folder");
 	}
 
 	public function testTheUserAgentCoreIsToldHasNoLineBreak(): void

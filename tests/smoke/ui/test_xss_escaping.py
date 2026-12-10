@@ -42,7 +42,7 @@ pytestmark = pytest.mark.ui_render
 # inline <script> JSON both echo the raw domain (issue #1069 defects #2 + #3).
 # --------------------------------------------------------------------------- #
 
-DNSBL_LOG = "/var/log/pfblockerng/dnsbl.log"
+DNSBL_LOG = "/var/log/pfblockerng/core/dnsbl.log"
 ALERTS_DNSBL_STAT_PAGE = "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat"
 
 # Hostile-input fixture: <, >, ", ', and a literal </script>. No comma (the
