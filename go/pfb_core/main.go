@@ -329,7 +329,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	defer lock.Close()
 	if dbFrom != "" && dbDir != "" {
-		moveCoreDB(dbFrom, dbDir, logger.Printf) // before the settings, the resource store, the SPOA lists or an Update read it
+		moveCoreDB(dbFrom, dbDir, logger.Printf) // before the resource store, the SPOA lists or an Update read it
 	}
 	drivers, kind := platformDrivers(*stateDir, *backendCmd, logger)
 	store, err := settings.LoadOn(drivers, settings.Production())
