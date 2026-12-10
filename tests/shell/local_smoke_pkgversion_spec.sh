@@ -55,7 +55,9 @@ FAKEEOF
   call_count() { find "$CALLS_DIR" -type f 2>/dev/null | wc -l | tr -d ' '; }
 
   run_and_diag() {
-    _out="$(sh "$SCRIPT" "$@" 2>&1)"
+    # --shards 1: these rows pin the bootstrap, not sharding; a full run now defaults to
+    # four shards (issue #4558) and this pool holds one box.
+    _out="$(sh "$SCRIPT" --shards 1 "$@" 2>&1)"
     _rc=$?
     printf 'exit=%s\n' "$_rc"
     printf 'calls=%s\n' "$(call_count)"
