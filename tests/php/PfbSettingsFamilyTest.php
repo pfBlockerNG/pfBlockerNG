@@ -25,6 +25,8 @@ final class PfbSettingsFamilyTest extends TestCase
 
 	private mixed $savedOutpostdir = NULL;
 
+	private mixed $savedPkgdbdir = NULL;
+
 	protected function setUp(): void
 	{
 		$this->root = sys_get_temp_dir() . '/pfb_family_' . bin2hex(random_bytes(5));
@@ -32,6 +34,9 @@ final class PfbSettingsFamilyTest extends TestCase
 		$GLOBALS['pfb']['dbdir'] = $this->root;
 		$this->savedOutpostdir = $GLOBALS['pfb']['outpostdir'] ?? NULL;
 		$GLOBALS['pfb']['outpostdir'] = $this->root;
+		// issue #4450: the snapshots are in root's folder
+		$this->savedPkgdbdir = $GLOBALS['pfb']['pkgdbdir'] ?? NULL;
+		$GLOBALS['pfb']['pkgdbdir'] = $this->root;
 		$GLOBALS['pfb']['downgrade_context_path'] = $this->root . '/context.json';
 		$GLOBALS['config'] = [
 			'system' => ['hostname' => 'unchanged'],
@@ -50,6 +55,7 @@ final class PfbSettingsFamilyTest extends TestCase
 	protected function tearDown(): void
 	{
 		$GLOBALS['pfb']['outpostdir'] = $this->savedOutpostdir;
+		$GLOBALS['pfb']['pkgdbdir'] = $this->savedPkgdbdir;
 		unset($GLOBALS['pfb']['downgrade_context_path']);
 		$this->removeTree($this->root);
 	}
