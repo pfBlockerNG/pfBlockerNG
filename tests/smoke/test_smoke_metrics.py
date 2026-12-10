@@ -72,6 +72,7 @@ _PROM = f"{_TEXTFILE_DIR}/pfblockerng.prom"
 _CORE_LOG = "/var/log/pfblockerng/core.log"
 _LANE_SKIPS = "the metrics lane skips its runs:"
 _LANE_RUNS = "the metrics lane runs again:"
+_CORE_STARTED = " serving API "  # Core logs it at start, before its clock decides the first minute
 _MINUTE_CAP = 150.0  # a hung-run cap for one guest minute boundary plus Core's run; never an expected wait
 _SENTINEL = "/usr/local/etc/pfb_metrics_enabled"
 _ERROR_LOG = f"{h.PFB_LOGDIR}/error.log"
@@ -168,8 +169,14 @@ def _prom_stamp(vm: SmokeVM) -> str:
 
 
 def _metrics_lane_flips(vm: SmokeVM) -> tuple[int, int]:
-    """How often Core's log says the metrics lane flipped to skipping and back to running."""
-    return h.count_log_marker(vm, _CORE_LOG, _LANE_SKIPS), h.count_log_marker(vm, _CORE_LOG, _LANE_RUNS)
+    """How often the running Core's log lines say its metrics lane flipped to skipping and back to running.
+
+    The log also holds the lines of a Core stopped since, whose skip says nothing about the running Core's lane.
+    """
+    lines = h.read_log_file(vm, _CORE_LOG).splitlines()
+    starts = [i for i, line in enumerate(lines) if _CORE_STARTED in line]
+    current = lines[starts[-1] :] if starts else lines
+    return sum(_LANE_SKIPS in line for line in current), sum(_LANE_RUNS in line for line in current)
 
 
 def _await_lane_running(vm: SmokeVM) -> int:
