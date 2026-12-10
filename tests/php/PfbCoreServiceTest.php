@@ -35,9 +35,11 @@ final class PfbCoreServiceTest extends TestCase
 	use CoreRcSandboxTrait;
 
 	/** Issue #3975: the folders a file:// feed may sit directly in (pfb_filter()'s local-path rule), as Core's --feed-local-dir flags, without the trailing slash. */
-	private const LOCAL_DIRS = ['/var/db/pfblockerng', '/var/db/pfblockerng/deny', '/var/db/pfblockerng/permit', '/var/db/pfblockerng/match',
-		'/var/db/pfblockerng/native', '/var/db/pfblockerng/original', '/var/db/pfblockerng/dnsbl', '/var/db/pfblockerng/dnsblorig', '/var/db/pfblockerng/ET',
-		'/var/db/pfblockerng/ut1', '/var/db/pfblockerng/shallalist', '/usr/local/www', '/usr/local/share/pfb_core/geoip', '/usr/local/share/pfb_core/geoip/cc'];
+	// issue #4450: an admin's file at the top of root's folder, and Core's lists in its subfolder
+	private const LOCAL_DIRS = ['/var/db/pfblockerng', '/var/db/pfblockerng/core/deny', '/var/db/pfblockerng/core/permit',
+		'/var/db/pfblockerng/core/match', '/var/db/pfblockerng/core/native', '/var/db/pfblockerng/core/original', '/var/db/pfblockerng/core/dnsbl',
+		'/var/db/pfblockerng/core/dnsblorig', '/var/db/pfblockerng/core/ET', '/var/db/pfblockerng/core/ut1', '/var/db/pfblockerng/core/shallalist',
+		'/usr/local/www', '/usr/local/share/pfb_core/geoip', '/usr/local/share/pfb_core/geoip/cc'];
 	/** The list scripts' folders in search order, Core's --script-dir flags: a built-in wins over a same-named admin script. */
 	private const SCRIPT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts/builtin', '/usr/local/pkg/pfblockerng/list_scripts', '/usr/local/pkg/pfblockerng'];
 	private const RSYNC = '/usr/local/bin/rsync';
@@ -54,6 +56,7 @@ final class PfbCoreServiceTest extends TestCase
 				'core_socket'         => 'run/pfb_core/api.sock',
 				'core_state'          => 'db/pfb_core',
 				'dbdir'               => 'dbdir',
+				'pkgdbdir'            => 'pkgdbdir',
 				'logdir'              => 'log',
 				'corelogdir'          => 'log/core',
 				'schedule_state_dir'  => 'etc',
@@ -273,7 +276,8 @@ final class PfbCoreServiceTest extends TestCase
 		$pfb = $GLOBALS['pfb'];
 		return ['--resource-dir', "{$pfb['dbdir']}/store", '--hook-dir', '/usr/local/pkg/pfblockerng/hooks',
 			// issue #4450: Core's GeoIP in its own share, and moves there what an earlier install kept in the shared one
-			'--db-dir', $pfb['dbdir'], '--geoip-dir', '/usr/local/share/pfb_core/geoip', '--cc-dir', '/usr/local/share/pfb_core/geoip/cc',
+			// issue #4450: Core's database folder is its subfolder of root's, and Core moves there what 4.0 kept at the top
+			'--db-dir', $pfb['dbdir'], '--db-from', $pfb['pkgdbdir'], '--geoip-dir', '/usr/local/share/pfb_core/geoip', '--cc-dir', '/usr/local/share/pfb_core/geoip/cc',
 			'--geoip-from', '/usr/local/share/GeoIP',
 			// issue #4450: Core logs in its own folder, its main log included, and takes over the logs an earlier install kept in the package's
 			'--log-dir', "{$pfb['logdir']}/core", '--log-from', $pfb['logdir'],
