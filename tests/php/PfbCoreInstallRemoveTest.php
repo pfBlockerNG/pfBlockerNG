@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -13,6 +14,8 @@ use PHPUnit\Framework\TestCase;
  * it for the reinstall, and a Core that outlived the stop keeps its install too, since it could write there again.
  */
 #[CoversFunction('pfb_core_install_remove')]
+#[CoversFunction('pfb_remove_all_but')]
+#[CoversFunction('pfb_remove_nofollow')]
 final class PfbCoreInstallRemoveTest extends TestCase
 {
 	private array $savedPfb;
@@ -77,6 +80,43 @@ final class PfbCoreInstallRemoveTest extends TestCase
 		$this->assertStringContainsString('Core is still running', implode("\n", $GLOBALS['pfb_test_update_status']));
 	}
 
+	/** A supervisor or Outpost that outlived the stop starts Core again, which writes its folders again: the install stays. */
+	#[DataProvider('supervisors')]
+	public function testALiveSupervisorKeepsCoresInstall(string $pidfile): void
+	{
+		$GLOBALS['pfb_test_valid_pids'][$GLOBALS['pfb'][$pidfile]] = TRUE;
+
+		pfb_core_install_remove(PfbToggle::Off);
+
+		foreach ($this->core as $path) {
+			$this->assertFileExists("{$path}/sub/file");
+		}
+		$this->assertStringContainsString('Core is still running', implode("\n", $GLOBALS['pfb_test_update_status']));
+	}
+
+	/** @return array<string, array{string}> */
+	public static function supervisors(): array
+	{
+		return ['daemon(8)' => ['core_daemon_pidfile'], 'the Outpost' => ['core_outpost_pidfile']];
+	}
+
+	/** A removal where root's folder is already gone (a RAM-disk /var, a removal run again) removes nothing and warns of nothing. */
+	public function testAMissingRootFolderIsNoWarning(): void
+	{
+		$warnings = [];
+		set_error_handler(static function (int $no, string $message) use (&$warnings): bool {
+			$warnings[] = $message;
+			return TRUE;
+		});
+		try {
+			pfb_remove_all_but("{$this->dir}/missing", "{$this->dir}/missing/core");
+		} finally {
+			restore_error_handler();
+		}
+
+		$this->assertSame([], $warnings);
+	}
+
 	/**
 	 * Each folder, and an entry inside one, is a link to a sentinel of root's, a file and a folder: the link goes, and what it
 	 * points at stays.
@@ -122,9 +162,14 @@ final class PfbCoreInstallRemoveTest extends TestCase
 		$this->assertNotFalse($stop, 'the removal stops pfb_core');
 		$this->assertNotFalse($remove, 'the removal calls pfb_core_install_remove with Keep Settings');
 		$this->assertGreaterThan($stop, $remove, 'a running Core could write its folders again after the delete');
-		foreach (['dbdir', 'pkgdbdir', 'logdir'] as $key) {
-			$this->assertDoesNotMatchRegularExpression("~rmdir_recursive\\(\"?\\{?\\\$pfb\\['{$key}'\\]\\}?\"?\\)~", $body,
-				"removing {$key} whole removes Core's folder in it while Core runs");
+		// before the stop, root's database and log folders, and Core's in them, are named only to leave Core's subfolders
+		preg_match_all("~\\\$pfb\\['(?:dbdir|pkgdbdir|logdir|corelogdir)'\\]~", substr($body, 0, $stop), $named, PREG_OFFSET_CAPTURE);
+		foreach ($named[0] as [$name, $at]) {
+			$line = substr($body, $at - 200, 400);
+			$line = substr($line, strrpos(substr($line, 0, 200), "\n") + 1);
+			$line = trim(substr($line, 0, strpos($line, "\n")));
+			$this->assertContains($line, ["pfb_remove_all_but(\$pfb['pkgdbdir'], \$pfb['dbdir']);", "pfb_remove_all_but(\$pfb['logdir'], \$pfb['corelogdir']);"],
+				"{$name} before the stop: removing it whole removes Core's folder in it while Core runs");
 		}
 	}
 

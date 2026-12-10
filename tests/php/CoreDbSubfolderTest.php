@@ -141,7 +141,16 @@ final class CoreDbSubfolderTest extends TestCase
 	 */
 	public function testTheKeepOffUninstallRemovesRootsFolder(): void
 	{
-		$this->assertMatchesRegularExpression('~Removing all customizations/data.*?pfb_remove_all_but\(\$pfb\[\'pkgdbdir\'\], \$pfb\[\'dbdir\'\]\);~s',
-			self::source('pfblockerng.inc'));
+		$source = self::source('pfblockerng.inc');
+		$guard = "if (\$pfb['keep'] !== PfbToggle::On) {\n\t\tupdate_status(\" Removing all customizations/data...\");";
+		$start = strpos($source, $guard);
+		$this->assertNotFalse($start, 'the keep-off branch of the removal');
+		$end = strpos($source, "\n\t}\n\telse {\n\t\tupdate_status(\" All customizations/data will be retained...\");", $start);
+		$this->assertNotFalse($end, 'the keep-on branch after it');
+		$keepOff = substr($source, $start, $end - $start);
+		foreach (["pfb_remove_all_but(\$pfb['pkgdbdir'], \$pfb['dbdir']);", "pfb_remove_all_but(\$pfb['logdir'], \$pfb['corelogdir']);"] as $call) {
+			$this->assertSame(1, substr_count($keepOff, $call), "{$call} in the keep-off branch");
+			$this->assertSame(1, substr_count($source, $call), "{$call} nowhere else");
+		}
 	}
 }
