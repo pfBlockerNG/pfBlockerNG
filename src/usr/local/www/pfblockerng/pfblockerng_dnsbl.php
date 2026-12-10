@@ -833,7 +833,6 @@ if ($_POST) {
 			$pfb['dconfig']['whitelist']		= base64_encode($_POST['whitelist'] ?? '');
 			$pfb['dconfig']['tld_wildcard_exclusion']		= base64_encode($_POST['tld_wildcard_exclusion'] ?? '');
 
-			// Core drops its TOP1M download baseline itself when the provider or the token changes (issue #4450)
 			$pfb['dconfig']['top1m_source'] = $_POST['top1m_source'] ?: 'tranco';
 
 			// top1m_token: masked/write-only -- blank means "keep the existing stored

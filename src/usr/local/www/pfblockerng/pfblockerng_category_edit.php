@@ -871,7 +871,6 @@ if ($_POST && isset($_POST['save'])) {
 				config_set_path("installedpackages/{$conf_type}/config/{$rowid}/filter_top1m", pfb_filter($_POST['filter_top1m'], PFB_FILTER_ON_OFF, 'Category_edit'));
 			}
 
-			// Core rebuilds a changed custom list from the settings on its next Update (issue #4450)
 			config_set_path("installedpackages/{$conf_type}/config/{$rowid}/custom", base64_encode($_POST['custom'] ?? ''));
 
 			$rowhelper_exist = array();

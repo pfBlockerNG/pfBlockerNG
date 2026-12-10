@@ -6683,8 +6683,7 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
  * issue #3941) and each table-driven projection merged into its keys (pfb_core_table_merge(), issue #4031); `ingest` is never written (a write that changes it is `invalid_argument`, after the revision check: a stale Core gets `conflict`), nor is a Blacklist provider's title or feed (issue #3978, the same way). It refuses with `conflict` when config.xml is no longer
  * at the revision Core read, and with `unavailable` when it could not change config.xml (a lock that stays taken, a refused
  * write_config(), a client-IP metrics privacy step that failed). A malformed request is `invalid_argument` and touches nothing.
- * Core rebuilds a changed custom list from the projection on its next Update, so nothing is flagged (issue #4450). The
- * interface lookup runs at most once per request. Calls Core, which waits on this, only for its DNS statistics methods: the client-IP
+ * The interface lookup runs at most once per request. Calls Core, which waits on this, only for its DNS statistics methods: the client-IP
  * privacy step (pfb_metrics_client_save(), issue #4449).
  *
  * @param array<mixed> $request
