@@ -45,9 +45,11 @@ func clearFeedData(t *testing.T, db string, gate *update.Gate) error {
 func TestClearFeedDataRemovesTheListsAndKeepsTheRest(t *testing.T) {
 	db := t.TempDir()
 	plantFeedData(t, db)
-	kept := filepath.Join(db, "dnsbl_stats.sqlite")
-	if err := os.WriteFile(kept, []byte("stats"), 0o644); err != nil {
-		t.Fatal(err)
+	stats := []string{"pfb_py_dnsbl.sqlite", "pfb_py_resolver.sqlite"}
+	for _, name := range stats {
+		if err := os.WriteFile(filepath.Join(db, name), []byte("stats"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	if err := clearFeedData(t, db, update.New(filepath.Join(t.TempDir(), "update.log"), nil, nil)); err != nil {
@@ -59,8 +61,10 @@ func TestClearFeedDataRemovesTheListsAndKeepsTheRest(t *testing.T) {
 			t.Errorf("%s after ClearFeedData: %v, want it gone", name, err)
 		}
 	}
-	if _, err := os.Stat(kept); err != nil {
-		t.Errorf("the statistics database after ClearFeedData: %v, want it kept", err)
+	for _, name := range stats {
+		if b, err := os.ReadFile(filepath.Join(db, name)); err != nil || string(b) != "stats" {
+			t.Errorf("the statistics database %s after ClearFeedData = %q, %v, want it kept", name, b, err)
+		}
 	}
 	// nothing left to clear is no failure
 	if err := clearFeedData(t, db, nil); err != nil {
@@ -81,6 +85,13 @@ func TestClearFeedDataNeverFollowsALink(t *testing.T) {
 	if err := os.Symlink(sentinel, filepath.Join(db, "masterfile")); err != nil {
 		t.Fatal(err)
 	}
+	// a link inside a list folder is removed with the folder, never followed
+	if err := os.MkdirAll(filepath.Join(db, "permit"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(db, "permit", "inner")); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := clearFeedData(t, db, nil); err != nil {
 		t.Fatalf("ClearFeedData = %v, want success", err)
@@ -89,7 +100,7 @@ func TestClearFeedDataNeverFollowsALink(t *testing.T) {
 	if b, err := os.ReadFile(sentinel); err != nil || string(b) != "sentinel" {
 		t.Errorf("the link's target after ClearFeedData = %q, %v, want it untouched", b, err)
 	}
-	for _, name := range []string{"deny", "masterfile"} {
+	for _, name := range []string{"deny", "masterfile", "permit"} {
 		if _, err := os.Lstat(filepath.Join(db, name)); !os.IsNotExist(err) {
 			t.Errorf("the link %s after ClearFeedData: %v, want it gone", name, err)
 		}
@@ -106,8 +117,9 @@ func TestClearFeedDataConflictsWhileAnUpdateRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if apiCode(during) != codeConflict {
-		t.Errorf("ClearFeedData during an Update = %v, want conflict", during)
+	// the admission is also held by Core's maintenance (its log trim), so the answer names both, and what to do
+	if msg := fmt.Sprint(during); apiCode(during) != codeConflict || !strings.Contains(msg, "maintenance") || !strings.Contains(msg, "ask again") {
+		t.Errorf("ClearFeedData during an Update = %v, want conflict, naming the maintenance too and saying to ask again", during)
 	}
 	wantFeedData(t, db)
 }
@@ -115,10 +127,27 @@ func TestClearFeedDataConflictsWhileAnUpdateRuns(t *testing.T) {
 func wantFeedData(t *testing.T, db string) {
 	t.Helper()
 	for _, name := range feedData {
-		if _, err := os.Lstat(filepath.Join(db, name)); err != nil {
-			t.Errorf("%s after a refused ClearFeedData: %v, want it kept", name, err)
+		p := filepath.Join(db, name)
+		if name != "masterfile" && name != "mastercat" {
+			p = filepath.Join(p, "list.txt")
+		}
+		if b, err := os.ReadFile(p); err != nil || string(b) != "192.0.2.1\n" {
+			t.Errorf("%s after a refused ClearFeedData = %q, %v, want it kept", name, b, err)
 		}
 	}
+}
+
+// A request Core does not understand removes nothing: its parameters are refused before the lists are touched.
+func TestClearFeedDataRefusesAnUnknownParameter(t *testing.T) {
+	db := t.TempDir()
+	plantFeedData(t, db)
+
+	_, err := dataMethods(db, nil)["ClearFeedData"].call(context.Background(), []byte(`{"requestId":"clear-1","keep":["deny"]}`))
+
+	if apiCode(err) != codeInvalidArgument {
+		t.Errorf("ClearFeedData with an unknown parameter = %v, want invalid argument", err)
+	}
+	wantFeedData(t, db)
 }
 
 // A stopping Core admits nothing: the clear does not run, and the answer says nothing was removed.
@@ -172,7 +201,8 @@ func TestClearFeedDataReportsAListItCouldNotRemove(t *testing.T) {
 		t.Errorf("ClearFeedData with a stuck list = %v, want unavailable naming the failure", err)
 	}
 	for _, name := range feedData {
-		if _, err := os.Lstat(filepath.Join(db, name)); (name == "permit") == os.IsNotExist(err) {
+		_, err := os.Lstat(filepath.Join(db, name))
+		if name == "permit" && err != nil || name != "permit" && !os.IsNotExist(err) {
 			t.Errorf("%s after ClearFeedData with permit stuck: %v", name, err)
 		}
 	}

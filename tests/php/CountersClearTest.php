@@ -123,16 +123,36 @@ final class CountersClearTest extends TestCase
 		$this->assertFileExists("{$this->dir}/db/mastercat");
 	}
 
-	/** A Core that does not clear (an Update runs, Core is down) is logged; the reset goes on. */
+	/** A Core that does not clear (an Update runs, Core is down) is logged; the reset goes on, and root still removes nothing of Core's. */
 	public function testACoreThatDoesNotClearTheListsIsLogged(): void
 	{
-		$this->core(['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL]);
-		foreach (['dbdir', 'dnsbl_cache', 'asn_cache', 'ip_cache'] as $key) {
-			$GLOBALS['pfb'][$key] = "{$this->dir}/{$key}";
+		$answers = [
+			'conflict: an Update is running' => ['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL],
+			'Core is not running' => ['status' => 0, 'body' => NULL, 'error' => 'Core is not running'],
+		];
+		foreach ($answers as $logged => $answer) {
+			$this->calls = [];
+			@unlink("{$this->dir}/pfblockerng.log");
+			$this->core($answer);
+			foreach (['dnsbl_cache', 'asn_cache', 'ip_cache'] as $key) {
+				$GLOBALS['pfb'][$key] = "{$this->dir}/{$key}";
+				file_put_contents($GLOBALS['pfb'][$key], 'cache');
+			}
+			$GLOBALS['pfb']['dbdir'] = "{$this->dir}/db";
+			$GLOBALS['pfb']['denydir'] = "{$this->dir}/db/deny";
+			@mkdir($GLOBALS['pfb']['denydir'], 0755, TRUE);
+			file_put_contents("{$GLOBALS['pfb']['denydir']}/list.txt", "192.0.2.1\n");
+
+			pfb_clear_contents();
+
+			$this->assertStringContainsString("Core did not clear the lists: {$logged}", $this->log());
+			foreach (['dnsbl_cache', 'asn_cache', 'ip_cache'] as $key) {
+				$this->assertFileDoesNotExist($GLOBALS['pfb'][$key], "the reset stopped before the driver's {$key}");
+			}
+			$this->assertSame([['ClearDNSCounters', ['ip' => FALSE, 'dnsbl' => TRUE]]],
+			    array_values(array_filter($this->calls, fn(array $call): bool => $call[0] === 'ClearDNSCounters')),
+			    'the reset stopped before the DNS statistics');
+			$this->assertSame("192.0.2.1\n", file_get_contents("{$GLOBALS['pfb']['denydir']}/list.txt"), "root removed Core's list");
 		}
-
-		pfb_clear_contents();
-
-		$this->assertStringContainsString('Core did not clear the lists: conflict: an Update is running', $this->log());
 	}
 }
