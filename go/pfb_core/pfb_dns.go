@@ -79,6 +79,7 @@ type pfbDNS struct {
 	unread   string                         // the sections pfB-DNS waits for, as logged last
 	failed   string                         // the failed sections, as logged last
 	retry    *time.Timer                    // asks for the platform document again after a failed read; the worker's alone
+	expiry   *time.Timer                    // configures again once the next lease served expires; the worker's alone
 	asked    uint64                         // counts SettingsChanged: the reconfigure generation each answers (#4303)
 	instance string                         // this Core's run, as GetDNSStatus names it: a restart is another (#4459)
 }
@@ -221,9 +222,31 @@ func (h *pfbDNS) configure(generation uint64) {
 	}
 	// the ACL and the local records go first (#4416, #4448): a gateway this starts answers by them from its first query
 	h.gateway.SetACL(h.doc.ACLs)
-	leases := slices.Concat(h.doc.DHCP.Leases.V4.Leases, h.doc.DHCP.Leases.V6.Leases)
-	h.gateway.SetLocal(local.New(facts.localRecords(h.plain, leases)))
+	h.gateway.SetLocal(local.New(facts.localRecords(h.plain, h.liveLeases())))
 	h.gateway.ApplyGeneration(cfg, generation)
+}
+
+// liveLeases are the document's leases that have not expired, a failed family's kept ones too (#4538); the worker configures
+// again once the first of them expires.
+func (h *pfbDNS) liveLeases() []platform.Lease {
+	now := time.Now().Unix()
+	var live []platform.Lease
+	var next int64
+	for _, l := range slices.Concat(h.doc.DHCP.Leases.V4.Leases, h.doc.DHCP.Leases.V6.Leases) {
+		if l.Expires > now {
+			live = append(live, l)
+			if next == 0 || l.Expires < next {
+				next = l.Expires
+			}
+		}
+	}
+	if h.expiry != nil {
+		h.expiry.Stop()
+	}
+	if next != 0 {
+		h.expiry = time.AfterFunc(time.Until(time.Unix(next, 0)), func() { h.tell(func(w *wants) { w.config = true }) })
+	}
+	return live
 }
 
 // merged is next with each failed section keeping the good data the last document gave it (#4448); the first document is taken
@@ -609,6 +632,9 @@ func (h *pfbDNS) stop() {
 	<-h.done
 	if h.retry != nil {
 		h.retry.Stop()
+	}
+	if h.expiry != nil {
+		h.expiry.Stop()
 	}
 	h.gateway.Stop()
 	h.notices.Wait()

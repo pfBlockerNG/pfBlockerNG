@@ -25,6 +25,7 @@ import (
 type Lease struct {
 	Hostname string // as Kea holds it: a bare name, or one with its domain
 	Addr     netip.Addr
+	Expires  int64 // Unix seconds
 }
 
 // Family is where one address family's leases are read (#4298, #4448): Kea's control socket (lease4-get-all or lease6-get-all,
@@ -51,7 +52,7 @@ func (f Family) Section(ctx context.Context) platform.Leases {
 	slices.SortFunc(leases, func(a, b Lease) int { return cmp.Or(a.Addr.Compare(b.Addr), cmp.Compare(a.Hostname, b.Hostname)) })
 	out := platform.Leases{Section: platform.Section{State: platform.Loaded}, Leases: []platform.Lease{}}
 	for _, l := range leases {
-		out.Leases = append(out.Leases, platform.Lease{Hostname: l.Hostname, Address: l.Addr.String()})
+		out.Leases = append(out.Leases, platform.Lease{Hostname: l.Hostname, Address: l.Addr.String(), Expires: l.Expires})
 	}
 	return out
 }
@@ -117,6 +118,8 @@ func keaCommand(ctx context.Context, socket, command string) ([]Lease, error) {
 				IP       string `json:"ip-address"`
 				Hostname string `json:"hostname"`
 				State    int    `json:"state"`
+				CLTT     int64  `json:"cltt"`
+				ValidLft int64  `json:"valid-lft"`
 			} `json:"leases"`
 		} `json:"arguments"`
 	}
@@ -129,25 +132,65 @@ func keaCommand(ctx context.Context, socket, command string) ([]Lease, error) {
 	var out []Lease
 	for _, l := range reply.Arguments.Leases {
 		if a, err := netip.ParseAddr(l.IP); err == nil && l.State == 0 && l.Hostname != "" {
-			out = append(out, Lease{Hostname: l.Hostname, Addr: a})
+			out = append(out, Lease{Hostname: l.Hostname, Addr: a, Expires: l.CLTT + l.ValidLft})
 		}
 	}
 	return out, nil
 }
 
-// file reads a Kea memfile (CSV, appended to: a later row of an address replaces an earlier one): the rows whose state is default
-// (0) and whose expiry has not passed.
+// file reads a Kea memfile (CSV, appended to: a later row of an address replaces an earlier one) as Kea itself loads it, so that
+// its lease file cleanup drops no valid lease (#4538): the cleanup's finished output (.completed), else the snapshot (.2) and the
+// file being cleaned (.1), then the live file. It keeps the rows whose state is default (0) and whose expiry has not passed.
+// A file that does not exist holds no rows; os.ErrNotExist when none does.
 func (f Family) file(path string) ([]Lease, error) {
+	files := []string{path + ".completed", path}
+	if _, err := os.Stat(files[0]); errors.Is(err, os.ErrNotExist) {
+		files = []string{path + ".2", path + ".1", path}
+	}
+	now := time.Now
+	if f.Now != nil {
+		now = f.Now
+	}
+	byAddr := map[netip.Addr]Lease{}
+	var order []netip.Addr
+	read := false
+	for _, name := range files {
+		switch err := rows(name, func(l Lease) {
+			if _, seen := byAddr[l.Addr]; !seen {
+				order = append(order, l.Addr)
+			}
+			byAddr[l.Addr] = l
+		}); {
+		case err == nil:
+			read = true
+		case !errors.Is(err, os.ErrNotExist):
+			return nil, err
+		}
+	}
+	if !read {
+		return nil, os.ErrNotExist
+	}
+	var out []Lease
+	for _, a := range order {
+		if l := byAddr[a]; l.Hostname != "" && l.Expires > now().Unix() {
+			out = append(out, l)
+		}
+	}
+	return out, nil
+}
+
+// rows hands each row of the memfile at path to add, in order: an inactive one (state not default) with no host name.
+func rows(path string, add func(Lease)) error {
 	fd, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer fd.Close()
 	r := csv.NewReader(io.LimitReader(fd, keaMaxReply))
 	r.FieldsPerRecord = -1
 	head, err := r.Read()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	col := map[string]int{}
 	for i, name := range head {
@@ -155,19 +198,13 @@ func (f Family) file(path string) ([]Lease, error) {
 	}
 	for _, want := range []string{"address", "expire", "hostname", "state"} {
 		if _, ok := col[want]; !ok {
-			return nil, errors.New("no " + want + " column")
+			return errors.New("no " + want + " column")
 		}
 	}
-	now := time.Now
-	if f.Now != nil {
-		now = f.Now
-	}
-	byAddr := map[netip.Addr]string{}
-	var order []netip.Addr
 	for {
 		row, err := r.Read()
 		if err == io.EOF {
-			break
+			return nil
 		}
 		if err != nil || len(row) < len(head) {
 			continue
@@ -177,20 +214,10 @@ func (f Family) file(path string) ([]Lease, error) {
 			continue
 		}
 		expire, _ := strconv.ParseInt(row[col["expire"]], 10, 64)
-		if _, seen := byAddr[a]; !seen {
-			order = append(order, a)
-		}
 		host := strings.TrimSpace(row[col["hostname"]])
-		if row[col["state"]] != "0" || expire <= now().Unix() || host == "" {
+		if row[col["state"]] != "0" {
 			host = ""
 		}
-		byAddr[a] = host
+		add(Lease{Hostname: host, Addr: a, Expires: expire})
 	}
-	var out []Lease
-	for _, a := range order {
-		if host := byAddr[a]; host != "" {
-			out = append(out, Lease{Hostname: host, Addr: a})
-		}
-	}
-	return out, nil
 }
