@@ -269,9 +269,11 @@ final class PfbCoreServiceTest extends TestCase
 	{
 		$pfb = $GLOBALS['pfb'];
 		return ['--resource-dir', "{$pfb['dbdir']}/store", '--hook-dir', '/usr/local/pkg/pfblockerng/hooks',
-			'--db-dir', $pfb['dbdir'], '--geoip-dir', '/usr/local/share/GeoIP', '--cc-dir', '/usr/local/share/GeoIP/cc', '--log-dir', $pfb['logdir'],
+			'--db-dir', $pfb['dbdir'], '--geoip-dir', '/usr/local/share/GeoIP', '--cc-dir', '/usr/local/share/GeoIP/cc',
+			// issue #4450: Core logs in its own folder, its main log included, and takes over the logs an earlier install kept in the package's
+			'--log-dir', "{$pfb['logdir']}/core", '--log-from', $pfb['logdir'],
 			'--pkg-dir', '/usr/local/pkg/pfblockerng', '--asn-table', '/usr/local/www/pfblockerng/pfblockerng_asn.txt',
-			'--update-loop', '--main-log', $pfb['log']];
+			'--update-loop', '--main-log', "{$pfb['logdir']}/core/pfblockerng.log"];
 	}
 
 	/** @param list<string> $dirs @return list<string> the flags of the feed phase (issue #3975) Core is started with */

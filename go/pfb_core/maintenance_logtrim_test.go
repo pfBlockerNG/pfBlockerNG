@@ -1,0 +1,149 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
+)
+
+// Issue #4519 M2: Core trims its logs only while no Update can be admitted. While an Update holds the admission the trim does
+// not run, and the maintenance run still succeeds; while the trim runs, an Update that asks to start is refused as running, so
+// no Update appends to a log while it is rewritten.
+func TestTheLogTrimRunsOnlyWhileNoUpdateCanBeAdmitted(t *testing.T) {
+	gate := update.New(filepath.Join(t.TempDir(), "update.log"), nil, nil)
+	ran, trims := 0, 0
+	run := func(context.Context) error { ran++; return nil }
+	var startDuringTrim error
+	trim := func() error {
+		trims++
+		startDuringTrim = gate.Start(update.Request{}, nil)
+		return nil
+	}
+	lane := withLogTrim(run, gate.Hold, trim, t.Logf)
+
+	// Given an Update that holds the admission
+	held := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error)
+	go func() {
+		done <- gate.Hold(func() error { close(held); <-release; return nil })
+	}()
+	<-held
+
+	// When the maintenance lane runs, then the tick runs and the trim does not
+	if err := lane(context.Background()); err != nil {
+		t.Fatalf("a maintenance run beside an Update failed: %v", err)
+	}
+	if ran != 1 || trims != 0 {
+		t.Fatalf("beside an Update: the tick ran %d times and the trim %d times, want 1 and 0", ran, trims)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	// When it runs with no Update, then the trim runs, and an Update cannot start until it ends
+	if err := lane(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if trims != 1 {
+		t.Fatalf("the trim ran %d times, want once", trims)
+	}
+	if !errors.Is(startDuringTrim, update.ErrRunning) {
+		t.Errorf("an Update asked to start during the trim got %v, want ErrRunning", startDuringTrim)
+	}
+}
+
+// A trim that fails is logged; it does not fail the maintenance run, whose tick already ran.
+func TestAFailedLogTrimIsLoggedNotReturned(t *testing.T) {
+	gate := update.New(filepath.Join(t.TempDir(), "update.log"), nil, nil)
+	var logged []string
+	logf := func(format string, args ...any) { logged = append(logged, format) }
+	lane := withLogTrim(func(context.Context) error { return nil }, gate.Hold, func() error { return errors.New("disk full") }, logf)
+
+	if err := lane(context.Background()); err != nil {
+		t.Fatalf("a failed trim failed the run: %v", err)
+	}
+	if len(logged) != 1 {
+		t.Errorf("logged %q, want one line", logged)
+	}
+}
+
+// A failed tick is returned as before, and the trim still runs: Core's logs are Core's whatever the tick did.
+func TestAFailedTickIsReturnedAndTheTrimStillRuns(t *testing.T) {
+	gate := update.New(filepath.Join(t.TempDir(), "update.log"), nil, nil)
+	trims := 0
+	tickErr := errors.New("exit status 42")
+	lane := withLogTrim(func(context.Context) error { return tickErr }, gate.Hold, func() error { trims++; return nil }, t.Logf)
+
+	if err := lane(context.Background()); !errors.Is(err, tickErr) {
+		t.Errorf("run = %v, want the tick's error", err)
+	}
+	if trims != 1 {
+		t.Errorf("the trim ran %d times, want once", trims)
+	}
+}
+
+// Core trims each of its logs in its log folder with the caps of its setting (the one the PHP log of the same kind used), and
+// leaves a log without caps, and any other file, alone.
+func TestCoreTrimsEachOfItsLogsWithItsCaps(t *testing.T) {
+	dir := t.TempDir()
+	logs := []string{"pfblockerng.log", "error.log", "extras.log", "dnsbl.log", "dns_reply.log", "dnsbl_parsed_error.log",
+		"ip_parsed_error.log", "py_error.log", "unified.log"}
+	for _, name := range logs {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("a\nb\nc\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	values := map[string]any{"logMaxLinesLog": int64(1), "logMaxLinesErrlog": int64(1), "logMaxLinesExtraslog": int64(1),
+		"logMaxLinesDnslog": int64(1), "logMaxLinesDnsreplylog": int64(1), "logMaxLinesDnsblParseErr": int64(1),
+		"logMaxLinesIpParseErr": int64(2)}
+
+	if err := trimCoreLogs(dir, values, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string]string{"pfblockerng.log": "c\n", "error.log": "c\n", "extras.log": "c\n", "dnsbl.log": "c\n",
+		"dns_reply.log": "c\n", "dnsbl_parsed_error.log": "c\n", "ip_parsed_error.log": "b\nc\n", "py_error.log": "a\nb\nc\n",
+		"unified.log": "a\nb\nc\n"}
+	for name, content := range want {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != content {
+			t.Errorf("%s = %q, want %q", name, b, content)
+		}
+	}
+}
+
+// A log whose caps are not set (0: no limit, no age) is not trimmed, and a log that cannot be trimmed does not stop the others.
+func TestALogThatCannotBeTrimmedDoesNotStopTheOthers(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink(filepath.Join(dir, "elsewhere"), filepath.Join(dir, "dnsbl.log")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "error.log"), []byte("a\nb\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "extras.log"), []byte("a\nb\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	err := trimCoreLogs(dir, map[string]any{"logMaxLinesDnslog": int64(1), "logMaxLinesErrlog": int64(1)}, time.Now())
+
+	if err == nil {
+		t.Error("the link was not reported")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "error.log")); string(b) != "b\n" {
+		t.Errorf("error.log = %q, want it trimmed after the link failed", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "extras.log")); string(b) != "a\nb\n" {
+		t.Errorf("extras.log = %q, want it left alone without caps", b)
+	}
+}
