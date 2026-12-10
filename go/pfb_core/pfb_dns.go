@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -222,31 +223,31 @@ func (h *pfbDNS) configure(generation uint64) {
 	}
 	// the ACL and the local records go first (#4416, #4448): a gateway this starts answers by them from its first query
 	h.gateway.SetACL(h.doc.ACLs)
-	h.gateway.SetLocal(local.New(facts.localRecords(h.plain, h.liveLeases())))
+	h.gateway.SetLocal(local.New(facts.localRecords(h.plain, h.servedLeases())))
 	h.gateway.ApplyGeneration(cfg, generation)
 }
 
-// liveLeases are the document's leases that have not expired, a failed family's kept ones too (#4538); the worker configures
-// again once the first of them expires.
-func (h *pfbDNS) liveLeases() []platform.Lease {
-	now := time.Now().Unix()
-	var live []platform.Lease
-	var next int64
-	for _, l := range slices.Concat(h.doc.DHCP.Leases.V4.Leases, h.doc.DHCP.Leases.V6.Leases) {
-		if l.Expires > now {
-			live = append(live, l)
-			if next == 0 || l.Expires < next {
-				next = l.Expires
-			}
-		}
-	}
+// servedLeases are the document's leases that have not expired, a failed family's kept ones too (#4538). It arms h.expiry: the
+// worker configures again once the first of them expires.
+func (h *pfbDNS) servedLeases() []platform.Lease {
+	live, wait := liveLeases(slices.Concat(h.doc.DHCP.Leases.V4.Leases, h.doc.DHCP.Leases.V6.Leases), time.Now())
 	if h.expiry != nil {
 		h.expiry.Stop()
 	}
-	if next != 0 {
-		h.expiry = time.AfterFunc(time.Until(time.Unix(next, 0)), func() { h.tell(func(w *wants) { w.config = true }) })
+	if wait > 0 {
+		h.expiry = time.AfterFunc(wait, func() { h.tell(func(w *wants) { w.config = true }) })
 	}
 	return live
+}
+
+// liveLeases are the leases that have not expired at now, and how long until the first of them does; 0 when none is live.
+func liveLeases(leases []platform.Lease, now time.Time) ([]platform.Lease, time.Duration) {
+	live := slices.DeleteFunc(slices.Clone(leases), func(l platform.Lease) bool { return l.Expires <= now.Unix() })
+	if len(live) == 0 {
+		return live, 0
+	}
+	next := slices.MinFunc(live, func(a, b platform.Lease) int { return cmp.Compare(a.Expires, b.Expires) }).Expires
+	return live, time.Unix(next, 0).Sub(now)
 }
 
 // merged is next with each failed section keeping the good data the last document gave it (#4448); the first document is taken

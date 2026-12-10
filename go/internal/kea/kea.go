@@ -39,6 +39,9 @@ type Family struct {
 
 const keaMaxReply = 64 << 20
 
+// afterRead, when set, is called with each lease file's name once the file reader has tried it: tests change the files there.
+var afterRead func(name string)
+
 // Section reads the family's active leases that name a host, as a platform document section: absent without a socket or a file,
 // failed when neither can be read (a lease file that does not exist holds no leases), else loaded, ordered by address.
 func (f Family) Section(ctx context.Context) platform.Leases {
@@ -165,6 +168,9 @@ func (f Family) file(path string) ([]Lease, error) {
 			read = true
 		case !errors.Is(err, os.ErrNotExist):
 			return nil, err
+		}
+		if afterRead != nil {
+			afterRead(name)
 		}
 	}
 	if !read {
