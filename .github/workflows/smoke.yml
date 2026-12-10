@@ -95,7 +95,7 @@ on:
       shards:
         description: "Number of parallel module shards per leg — CE and Plus alike (issues #797/#856) — for full-marker, un-filtered runs. Collapses to 1 when pytest_filter is set or pytest_marker != smoke. Clamped to the leg's test-module count."
         required: false
-        default: "3"
+        default: "4"
       pkg_artifact_prefix:
         description: "Name prefix of prebuilt package artifacts (e.g. from release.yml); each leg downloads '<prefix>-<Variant>-<pfsense_version>'. Empty = build internally (the build-pkg job runs as before)."
         required: false
@@ -139,7 +139,7 @@ on:
         description: "Number of parallel module shards per leg — CE and Plus alike (issues #797/#856) — for full-marker, un-filtered runs. Collapses to 1 when pytest_filter is set or pytest_marker != smoke. Clamped to the leg's test-module count."
         required: false
         type: string
-        default: "3"
+        default: "4"
       pkg_artifact_prefix:
         description: "Name prefix of prebuilt package artifacts (e.g. from release.yml); each leg downloads '<prefix>-<Variant>-<pfsense_version>'. Empty = build internally."
         required: false
@@ -221,8 +221,10 @@ jobs:
           # default it explicitly or the nightly full run silently gets 1 shard
           # (resolve-legs.sh's own conservative default), missing the policy.
           # 3 since #855: the hybrid splitter breaks the test_smoke_feeds ceiling,
-          # so a third CE shard now buys real wall-clock (~11 min legs).
-          SHARDS_INPUT: ${{ inputs.shards || '3' }}
+          # so a third CE shard now buys real wall-clock (~11 min legs). 4 since
+          # #4560, a stopgap: legs of 3 shards reached the 45-minute job timeout;
+          # #4561 cuts the suite's runtime.
+          SHARDS_INPUT: ${{ inputs.shards || '4' }}
           EVENT_NAME: ${{ github.event_name }}
           # issue #1855: release-scoped veto rule. resolve-legs.sh stamps every leg
           # with release_blocking and warns loudly for each demoted row; blank/false

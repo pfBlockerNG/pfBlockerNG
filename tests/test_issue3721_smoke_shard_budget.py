@@ -9,6 +9,7 @@ remains: the longest planned shard plus the fixed per-job overhead must still fi
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -20,7 +21,9 @@ SMOKE_DIR = "tests/smoke"
 DURATIONS = ROOT / SMOKE_DIR / "module-durations.txt"
 WORKFLOW = ROOT / ".github" / "workflows" / "smoke-single.yml"
 
-SHARD_TOTAL = 3  # the smoke.yml fan-out's per-leg shard count
+FAN_OUT = ROOT / ".github" / "workflows" / "smoke.yml"
+# the smoke.yml fan-out's per-leg shard count: the nightly run's default
+SHARD_TOTAL = int(re.search(r"inputs\.shards \|\| '(\d+)'", FAN_OUT.read_text()).group(1))
 FIXED_OVERHEAD_S = 120  # VM boot, .pkg install and the two .pkg builds around pytest
 
 
