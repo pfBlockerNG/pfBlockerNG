@@ -76,9 +76,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 			}
 		}
 		$this->savedGlobals = [];
-		if (in_array(WizardSweepProbeStream::SCHEME, stream_get_wrappers(), TRUE)) {
-			stream_wrapper_unregister(WizardSweepProbeStream::SCHEME);
-		}
+		unset($GLOBALS['pfb_test_core_call']);
 		rmdir_recursive($this->dir);
 	}
 
@@ -189,7 +187,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE, 'the refused reset still holds the DNS config lock');
 	}
 
-	/** A Resolver in this request's copy and in config.xml, a masterfile, and the two default feed groups. */
+	/** A Resolver in this request's copy and in config.xml and the two default feed groups. */
 	private function seedResolverOnDisk(): void
 	{
 		$GLOBALS['config']['unbound'] = ['active_interface' => 'lan'];
@@ -197,7 +195,6 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 			$GLOBALS['pfb'][$file] = "{$this->dir}/{$file}";
 		}
 		mkdir($GLOBALS['pfb']['dbdir']);
-		file_put_contents("{$GLOBALS['pfb']['dbdir']}/masterfile", 'x');
 		file_put_contents("{$this->dir}/feeds.json", (string) json_encode([
 			'ipv4'  => ['PRI1' => ['description' => 'Primary', 'feeds' => []]],
 			'dnsbl' => ['ADs_Basic' => ['description' => 'Ads', 'feeds' => []]],
@@ -205,62 +202,38 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		$this->configXmlOnDisk();
 	}
 
-	public function testTheResetDeletesThePackageFilesOnlyAfterItsWriteLetGoOfTheLock(): void
+	public function testTheResetClearsTheListsOnlyAfterItsWriteLetGoOfTheLock(): void
 	{
-		// Given a Resolver, and the package's database directory behind a probe that records, for each file
-		// the reset deletes there, whether the DNS config lock was held, and stops the reset at its first deletion
+		// Given a Resolver, and a Core that records, when the reset asks it to clear the lists (issue #4450: they are Core's),
+		// whether the DNS config lock was held, and stops the reset there
 		$this->seedResolverOnDisk();
-		stream_wrapper_register(WizardSweepProbeStream::SCHEME, WizardSweepProbeStream::class);
-		WizardSweepProbeStream::$unlinks = [];
-		$GLOBALS['pfb']['dbdir'] = WizardSweepProbeStream::SCHEME . '://db';
+		$clears = [];
+		$GLOBALS['pfb_test_core_call'] = static function (string $method) use (&$clears): array {
+			if ($method === 'ClearFeedData') {
+				$clears[] = !empty($GLOBALS['pfb_test_lock_held']);
+				throw new \RuntimeException('the reset reached its clear');
+			}
+			return ['status' => 200, 'body' => [], 'error' => NULL];
+		};
 		$atWrite = NULL;
 		$disk = $GLOBALS['pfb_test_write_config_hook'];
-		$GLOBALS['pfb_test_write_config_hook'] = static function (string $description) use ($disk, &$atWrite): void {
+		$GLOBALS['pfb_test_write_config_hook'] = static function (string $description) use ($disk, &$atWrite, &$clears): void {
 			if ($description === self::RESET_WRITE) {
-				$atWrite = ['lock held' => !empty($GLOBALS['pfb_test_lock_held']), 'files deleted' => count(WizardSweepProbeStream::$unlinks)];
+				$atWrite = ['lock held' => !empty($GLOBALS['pfb_test_lock_held']), 'lists cleared' => count($clears)];
 			}
 			$disk($description);
 		};
 
-		// When the wizard resets, through its write and up to the first file it deletes
+		// When the wizard resets, through its write and up to its clear
 		try {
 			step4_submitphpaction();
-			$this->fail('the reset must reach its file sweep');
+			$this->fail('the reset must reach its clear');
 		} catch (\RuntimeException $stop) {
-			$this->assertSame(WizardSweepProbeStream::STOP, $stop->getMessage());
+			$this->assertSame('the reset reached its clear', $stop->getMessage());
 		}
 
-		// Then the write ran under the lock before any file was deleted, and the first deletion came once the lock was free
-		$this->assertSame(['lock held' => TRUE, 'files deleted' => 0], $atWrite);
-		$this->assertSame([[WizardSweepProbeStream::SCHEME . '://db/masterfile', FALSE]], WizardSweepProbeStream::$unlinks,
-			'the first file deleted, and whether the DNS config lock was held then');
-	}
-}
-
-/**
- * A directory whose files the reset deletes: every unlink() is recorded with whether the DNS config lock was held at that instant,
- * and the first one stops the reset (what follows the sweep restarts services and exits the process). Nothing exists in it.
- */
-final class WizardSweepProbeStream
-{
-	public const SCHEME = 'pfbwizsweep';
-	public const STOP = 'the reset reached its file sweep';
-
-	/** @var resource|null set by PHP for every stream wrapper */
-	public $context;
-
-	/** @var list<array{string,bool}> each path unlinked, with whether the DNS config lock was held */
-	public static array $unlinks = [];
-
-	public function unlink(string $path): bool
-	{
-		self::$unlinks[] = [$path, !empty($GLOBALS['pfb_test_lock_held'])];
-		throw new \RuntimeException(self::STOP);
-	}
-
-	/** @return array<int|string,int>|false */
-	public function url_stat(string $path, int $flags): array|false
-	{
-		return FALSE;
+		// Then the write ran under the lock before the lists were cleared, and the clear came once the lock was free
+		$this->assertSame(['lock held' => TRUE, 'lists cleared' => 0], $atWrite);
+		$this->assertSame([FALSE], $clears, 'the clear, and whether the DNS config lock was held then');
 	}
 }

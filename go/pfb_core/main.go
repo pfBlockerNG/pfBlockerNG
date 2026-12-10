@@ -404,6 +404,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if dbDir != "" {
 		stats := newDNSStats(dbDir, zone)
 		stats.wrap(methods)
+		maps.Copy(methods, dataMethods(dbDir, gate))
 		clearStats = stats.counters(logger.Printf)
 	}
 	if logDir != "" && dbDir != "" {

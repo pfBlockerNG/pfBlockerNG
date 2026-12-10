@@ -105,6 +105,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `GetResolverStats` | `detail` (optional boolean) | `{"resolver", "detail", "lastClear": {"ip", "dnsbl"}, "clientEpoch"}`: the Resolver's query counts and the last clears; `detail` only with `detail` |
 | `ValidateClientEpochs` | `epochs`: `{"dnsbl" \| "resolver": epoch}` | `{"valid": bool}`: whether every named database still grants client addresses under that epoch |
 | `ClearDNSCounters` | `requestId`, `ip`, `dnsbl` (booleans, at least one `true`) | `{}`: the DNS statistics are cleared and the clear is stamped |
+| `ClearFeedData` | `requestId` | `{}`: the lists in the database folder are removed (`original`, `dnsbl`, `dnsblorig`, `deny`, `permit`, `match`, `native`, `ET`, `snapshot`, `masterfile`, `mastercat`), a link as a link; `conflict` while an Update or Core's maintenance holds Core's admission, and `unavailable` when Core is stopping or cannot take the admission, both with nothing removed; `unavailable` also when a list could not be removed (the others still are). The wizard reset uses it (issue #4450) |
 | `SaveDNSBLStats` | `requestId`, `groups`: `[{"name", "timestamp", "entries"}]`, `active`, `configured` (a list, or `null`) | `{}`: the DNSBL groups' rows and owners are saved ([DNS statistics](#dns-statistics)) |
 | `MetricsClientReconcile` | `requestId`, `on` (boolean), `waitMs` (optional) | `{}`: every statistics database grants client addresses (`on`), or forgets and revokes them |
 | `DNSBLDisable` | `requestId`, `seconds` (optional, 1 to 3600) | `{"applied": true, "message"}` once the live decider stopped blocking ([DNSBL Control](#dnsbl-control)) |
@@ -140,7 +141,7 @@ that hosts pfB-DNS: one started with pfB-DNS's files and an Outpost to bind its 
 answers them `not_found`.
 
 The DNS statistics methods (`GetDNSBLStats`, `GetResolverStats`, `ValidateClientEpochs`, `ClearDNSCounters`, `SaveDNSBLStats`
-and `MetricsClientReconcile`) exist only in a Core started with `--db-dir`, whose folder holds the two databases
+and `MetricsClientReconcile`) and `ClearFeedData` exist only in a Core started with `--db-dir`, whose folder holds the two databases
 (`pfb_py_dnsbl.sqlite` and `pfb_py_resolver.sqlite`) as Core-private files. With `--dns-stats-from`, Core first moves a 4.0
 install's databases, with their counters, from that folder into its own (#4449).
 
@@ -1656,10 +1657,10 @@ validated.
 | `unauthenticated` | 401 | The caller is not the admitted local process (see [Local authentication](#local-authentication)) |
 | `not_found` | 404 | No such method, or no such API version; a `GetResourceBody` part the store does not hold |
 | `method_not_allowed` | 405 | Not `POST` |
-| `conflict` | 409 | A `requestId` reused with a different body; a settings call the store's state refuses ([Settings](#settings)); `StartUpdate` while an Update runs ([Update and schedule](#update-and-schedule)); a DNSBL Control command refused ([DNSBL Control](#dnsbl-control)) |
+| `conflict` | 409 | A `requestId` reused with a different body; a settings call the store's state refuses ([Settings](#settings)); `StartUpdate` while an Update runs ([Update and schedule](#update-and-schedule)); `ClearFeedData` while an Update holds the admission; a DNSBL Control command refused ([DNSBL Control](#dnsbl-control)) |
 | `payload_too_large` | 413 | Body over the limit |
 | `internal` | 500 | The method failed unexpectedly or ran past its deadline (logged); also any code a method returns that is not in this table |
-| `unavailable` | 503 | A repeat of a `requestId` whose first request still ran when the repeat's own deadline passed; the settings backend failed; Core runs no scheduler (no `--update-cmd`) or no resource store (no `--resource-dir`), or is stopping; the schedule cannot be computed ([Update and schedule](#update-and-schedule)); a DNSBL Control command while pfB-DNS serves no DNSBL; a DNS statistics database that cannot be read or cleared; `GetDNSStatus` while no Core runs (the Outpost's answer) |
+| `unavailable` | 503 | A repeat of a `requestId` whose first request still ran when the repeat's own deadline passed; the settings backend failed; Core runs no scheduler (no `--update-cmd`) or no resource store (no `--resource-dir`), or is stopping; the schedule cannot be computed ([Update and schedule](#update-and-schedule)); a DNSBL Control command while pfB-DNS serves no DNSBL; a DNS statistics database that cannot be read or cleared; a list `ClearFeedData` could not remove; `GetDNSStatus` while no Core runs (the Outpost's answer) |
 
 ## requestId and replay
 

@@ -437,9 +437,9 @@ function pfb_outpost_boot(): bool {
 
 /**
  * The uninstall disable pass (#3977): Outpost apply code with no Update, under the apply lock. It turns pfBlockerNG off
- * through the apply steps alone: the settings, the removal of the lists unless they are kept, the DNS teardown, the alias,
- * aggregate and rule teardown, and the pre and post hooks, which an uninstall sends to pfb-core (pfb_pass_hooks()). It
- * fetches and parses nothing. FALSE when a lock is unavailable.
+ * through the apply steps alone: the settings, the DNS teardown, the alias, aggregate and rule teardown, and the pre and post
+ * hooks, which an uninstall sends to pfb-core (pfb_pass_hooks()). It fetches and parses nothing. FALSE when a lock is
+ * unavailable.
  */
 function pfb_outpost_disable_pass(): bool {
 	global $pfb;
@@ -482,10 +482,6 @@ function pfb_outpost_disable_pass_run(): bool {
 		['new_aliases' => $new_aliases, 'new_aliases_list' => $new_aliases_list, 'pfb_alias_lists_all' => $alias_lists_all]
 			= pfb_apply_settings();
 
-		if ($pfb['keep'] !== PfbToggle::On) {
-			pfb_logger("\n  Removing DB Files/Folders \n", 1);
-			pfb_clear_contents();
-		}
 		if (file_exists("{$pfb['dnsbl_file']}.conf")) {
 			$pfb['domain_clear'] = TRUE;
 			@unlink("{$pfb['dnsbl_file']}.conf");

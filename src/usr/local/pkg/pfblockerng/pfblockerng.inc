@@ -19675,22 +19675,16 @@ function pfb_unlock($mode, $type, $filename_unlock, $remove='', $r_type='') {
 function pfb_clear_contents() {
 	global $pfb;
 
-	unlink_if_exists("{$pfb['dbdir']}/masterfile");
-	unlink_if_exists("{$pfb['dbdir']}/mastercat");
+	// issue #4450: the lists are Core's, in its database folder, which root does not write
+	$failure = pfb_update_core_failure(pfb_core_call('ClearFeedData', ['requestId' => bin2hex(random_bytes(16))]));
+	if ($failure !== NULL) {
+		pfb_logger("\n Reset: Core did not clear the lists: {$failure}\n", 1);
+	}
 	foreach (array($pfb['dnsbl_cache'], "{$pfb['dnsbl_cache']}-wal", "{$pfb['dnsbl_cache']}-shm") as $legacy_cache) {
 		unlink_if_exists($legacy_cache);
 	}
 	unlink_if_exists("{$pfb['asn_cache']}");
 	unlink_if_exists("{$pfb['ip_cache']}");
-	rmdir_recursive("{$pfb['origdir']}");
-	rmdir_recursive("{$pfb['snapdir']}");
-	rmdir_recursive("{$pfb['matchdir']}");
-	rmdir_recursive("{$pfb['permitdir']}");
-	rmdir_recursive("{$pfb['denydir']}");
-	rmdir_recursive("{$pfb['nativedir']}");
-	rmdir_recursive("{$pfb['etdir']}");
-	rmdir_recursive("{$pfb['dnsdir']}");
-	rmdir_recursive("{$pfb['dnsorigdir']}");
 	pfb_counters_clear(FALSE, TRUE);	// issue #4449: the DNS statistics are Core's
 }
 

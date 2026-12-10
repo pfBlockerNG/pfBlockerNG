@@ -95,7 +95,6 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dnsbl.log',
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dns_reply.log',
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: usr/local/share/GeoIP',
-		self::PKG . 'pfblockerng.inc :: pfb_clear_contents :: $pfb[\'dbdir\']',
 		self::PKG . 'pfblockerng.inc :: pfblockerng_php_pre_deinstall_command :: $pfb[\'dbdir\']',
 	];
 
@@ -116,7 +115,6 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dbdir\']' => 11,
 		self::PKG . 'pfblockerng.inc :: (top level) :: /var/db/pfblockerng' => 3,
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'dbdir\']' => 3,
-		self::PKG . 'pfblockerng.inc :: pfb_clear_contents :: $pfb[\'dbdir\']' => 2,
 		self::PKG . 'pfblockerng_geoip.inc :: pfb_geoip_reputation_page :: /var/db/pfblockerng' => 3,
 		self::WWW . 'pfblockerng_category_edit.php :: (top level) :: /var/db/pfblockerng' => 2,
 		self::WWW . 'pfblockerng_log.php :: (top level) :: $pfb[\'dbdir\']' => 3,
