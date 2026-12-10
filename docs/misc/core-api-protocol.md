@@ -347,7 +347,7 @@ not loaded yet. A pass says the values are valid, not that a later `SaveSettings
 #### Checking a whole settings document offline
 
 `ValidateSettings` needs a running Core and checks changes over what it holds. A platform that renders a whole candidate
-configuration and checks it before placing it, as Andaru's apply does with each service's own validator (issue #4548), uses
+configuration and checks it before placing it, as Andaru's apply is to do with each service's own validator (issue #4548), uses
 `pfb-core --check-settings` instead: no socket, no state directory, no lock, no backend read or write, nothing published
 or applied.
 
@@ -355,12 +355,13 @@ or applied.
 pfb-core --check-settings < document
 ```
 
-- **Input.** The candidate document on stdin, as a [settings backend](#settings-backends) holds it: one JSON object,
+- **Input.** The candidate document on stdin, read to its end, as a [settings backend](#settings-backends) holds it: one JSON object,
   projection id → field → value (the shape of `InitializeSettings`' `settings` and of the adapter's `settings` reply), read-only
   projections included. A projection or field it leaves out, or gives as `null`, is its default, as at a load.
 - **Check.** The one Core runs when it reads its backend (`settings.Check`, which the store's load shares): every value
   validated as stored, a retired field dropped, a legacy token read as its current value. As at a load, an entry is not held
-  to the rule for an entry a write adds to `noAaaaList`.
+  to the rule for an entry a write adds to `noAaaaList`. It checks the settings, not the transport: the adapter's 32 MiB cap
+  on a whole reply is not applied.
 - **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "..."}], "faults": [...]}`,
   both lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it; the
   projections in schema order, each one's fields by name, then each projection Core does not know,

@@ -606,9 +606,9 @@ func checkRegexList(list io.Reader, capped bool, stderr io.Writer) int {
 	return 0
 }
 
-// checkSettingsDocument is --check-settings (#4548): a dry run of Core's read of doc, a candidate settings document
-// ({projection: {field: value}}, as a backend holds it), that publishes and changes nothing. It prints one JSON object,
-// {"fieldErrors": [{"field", "message"}...], "faults": [...]}, and answers 0 when Core would load doc, 1 when not.
+// checkSettingsDocument is --check-settings (#4548): a dry run of Core's read of doc, a candidate settings document, that
+// changes nothing. It prints the JSON report (fieldErrors, faults) and answers 0 when Core would load doc, 1 when not, and 2
+// when doc is no settings document or the report cannot be written.
 func checkSettingsDocument(doc io.Reader, stdout, stderr io.Writer) int {
 	var projections map[string]map[string]json.RawMessage
 	dec := json.NewDecoder(doc)
@@ -617,8 +617,10 @@ func checkSettingsDocument(doc io.Reader, stdout, stderr io.Writer) int {
 		err = errors.New("null is not an object")
 	}
 	if err == nil {
-		if _, end := dec.Token(); !errors.Is(end, io.EOF) {
+		if _, end := dec.Token(); end == nil {
 			err = errors.New("data after the document")
+		} else if !errors.Is(end, io.EOF) {
+			err = end
 		}
 	}
 	if err != nil {
