@@ -153,6 +153,18 @@ final class SettingsSnapshotsTopLevelTest extends TestCase
 		$this->assertSame('good 4.0', file_get_contents("{$this->outpost}/settings-4.0.xml"));
 	}
 
+	/** A box whose top folder was never made (Core, which made it, never started) still gets its snapshot back. */
+	public function testAMissingTopFolderIsMadeForTheSnapshot(): void
+	{
+		rmdir($this->top);
+		self::slot("{$this->outpost}/settings-4.1.xml", 'nightly 4.1', 3000);
+
+		pfb_settings_slots_return($this->outpost, $this->top, posix_geteuid());
+
+		$this->assertSame('nightly 4.1', @file_get_contents("{$this->top}/settings-4.1.xml"));
+		$this->assertFileDoesNotExist("{$this->outpost}/settings-4.1.xml");
+	}
+
 	public function testTheInstallMovesThemBack(): void
 	{
 		$install = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
