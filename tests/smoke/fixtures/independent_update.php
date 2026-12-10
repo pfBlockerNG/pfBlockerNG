@@ -79,6 +79,9 @@ if ($mode === 'update') {
 		$binary = '/usr/local/sbin/kea-dhcp' . $family;
 		putenv('KEA_PIDFILE_DIR=' . $dir);
 		putenv('KEA_LOCKFILE_DIR=' . $dir);
+		// Kea 3 (CE 2.9, Plus) refuses a control socket or log file outside its own folders unless these name the folder.
+		putenv('KEA_CONTROL_SOCKET_DIR=' . $dir);
+		putenv('KEA_LOG_FILE_DIR=' . $dir);
 		mwexec_bg(escapeshellarg($binary) . ' -c ' . escapeshellarg("$dir/kea.json"));
 		until(static function () use ($dir): bool {
 			try {
