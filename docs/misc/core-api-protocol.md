@@ -105,6 +105,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `GetResolverStats` | `detail` (optional boolean) | `{"resolver", "detail", "lastClear": {"ip", "dnsbl"}, "clientEpoch"}`: the Resolver's query counts and the last clears; `detail` only with `detail` |
 | `ValidateClientEpochs` | `epochs`: `{"dnsbl" \| "resolver": epoch}` | `{"valid": bool}`: whether every named database still grants client addresses under that epoch |
 | `ClearDNSCounters` | `requestId`, `ip`, `dnsbl` (booleans, at least one `true`) | `{}`: the DNS statistics are cleared and the clear is stamped |
+| `ClearFeedData` | `requestId` | `{}`: the lists in the database folder are removed (`original`, `dnsbl`, `dnsblorig`, `deny`, `permit`, `match`, `native`, `ET`, `snapshot`, `masterfile`, `mastercat`), a link as a link; `conflict` while an Update runs, with nothing removed. The wizard reset's (issue #4450) |
 | `SaveDNSBLStats` | `requestId`, `groups`: `[{"name", "timestamp", "entries"}]`, `active`, `configured` (a list, or `null`) | `{}`: the DNSBL groups' rows and owners are saved ([DNS statistics](#dns-statistics)) |
 | `MetricsClientReconcile` | `requestId`, `on` (boolean), `waitMs` (optional) | `{}`: every statistics database grants client addresses (`on`), or forgets and revokes them |
 | `DNSBLDisable` | `requestId`, `seconds` (optional, 1 to 3600) | `{"applied": true, "message"}` once the live decider stopped blocking ([DNSBL Control](#dnsbl-control)) |
@@ -140,7 +141,7 @@ that hosts pfB-DNS: one started with pfB-DNS's files and an Outpost to bind its 
 answers them `not_found`.
 
 The DNS statistics methods (`GetDNSBLStats`, `GetResolverStats`, `ValidateClientEpochs`, `ClearDNSCounters`, `SaveDNSBLStats`
-and `MetricsClientReconcile`) exist only in a Core started with `--db-dir`, whose folder holds the two databases
+and `MetricsClientReconcile`) and `ClearFeedData` exist only in a Core started with `--db-dir`, whose folder holds the two databases
 (`pfb_py_dnsbl.sqlite` and `pfb_py_resolver.sqlite`) as Core-private files. With `--dns-stats-from`, Core first moves a 4.0
 install's databases, with their counters, from that folder into its own (#4449).
 
