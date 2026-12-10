@@ -762,11 +762,8 @@ $pfb['php']	= '/usr/local/bin/php';
 $pfb['pfctl']	= '/sbin/pfctl';
 $pfb['wc']	= '/usr/bin/wc';
 
-// Folder Array
-$pfb['folder_array'] = array(	"{$pfb['dbdir']}", "{$pfb['logdir']}", "{$pfb['corelogdir']}", "{$pfb['ccdir']}", "{$pfb['origdir']}", "{$pfb['nativedir']}",
-				"{$pfb['denydir']}", "{$pfb['matchdir']}","{$pfb['permitdir']}", "{$pfb['aliasdir']}",
-				"{$pfb['dnsdir']}", "{$pfb['dnsorigdir']}", "{$pfb['snapdir']}",
-				"{$pfb['matchgendir']}", "{$pfb['outpostdir']}");
+// The driver's folders, which pfb_global() makes (issue #4450: Core makes its own, and rc start the two it starts in)
+$pfb['folder_array'] = array("{$pfb['logdir']}", "{$pfb['aliasdir']}", "{$pfb['outpostdir']}");
 
 // Files
 $pfb['log']		= "{$pfb['logdir']}/pfblockerng.log";
@@ -9379,7 +9376,13 @@ function pfb_geoip_generation_read_lock() {
 	if (empty($pfb['ccdir'])) {
 		return FALSE;
 	}
-	$lock = @fopen(pfb_geoip_generation_lock_path($pfb['ccdir']), 'c');
+	// issue #4450: the publisher's file in Core's share, opened read-only; a lock that is not a regular file is not opened
+	$path = pfb_geoip_generation_lock_path($pfb['ccdir']);
+	$stat = @lstat($path);
+	if ($stat === FALSE || ($stat['mode'] & 0170000) !== 0100000) {
+		return FALSE;
+	}
+	$lock = @fopen($path, 'r');
 	if ($lock === FALSE || !@flock($lock, LOCK_SH | LOCK_NB)) {
 		if (is_resource($lock)) {
 			@fclose($lock);
@@ -15291,10 +15294,7 @@ function pfb_unbound_clear_work_files() {
 			"{$pfb['dnsbl_file']}.sync",
 			"/tmp/dnsbl_remove*",
 			"/tmp/dnsbl_add*",
-			"/tmp/dnsbl_tld*",
-			// issue #1083: opportunistic sweep of the retired DNSBL_TLD.txt diagnostic
-			// -- else a pre-upgrade box's stray copy sits forever (writer/unlink sites retired).
-			"{$pfb['dnsdir']}/DNSBL_TLD.txt") as $remove) {
+			"/tmp/dnsbl_tld*") as $remove) {
 		unlink_if_exists($remove);
 	}
 }
