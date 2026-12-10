@@ -107,6 +107,9 @@ func TestCheckSettingsNamesEverySettingAtFault(t *testing.T) {
 	if want := []string{"dns.decisionCacheMax", "dns.nosuch", "ingest.skipFeedLimit", "nosuch"}; !slices.Equal(fields, want) {
 		t.Errorf("field errors %q, want %q", fields, want)
 	}
+	if last := r.FieldErrors[len(r.FieldErrors)-1]; last.Message != "no such projection" {
+		t.Errorf("the unknown projection's message is %q, want %q", last.Message, "no such projection")
+	}
 }
 
 // #4548: the check is the one Core runs when it reads its settings, not a second validator: for a document Core refuses to
