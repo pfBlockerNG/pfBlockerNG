@@ -8,19 +8,19 @@ use PHPUnit\Framework\TestCase;
  * issue #4453: no PHP or sh code opens a file in Core's log, GeoIP or ASN folders; it asks Core's API. Every place the
  * package names one of those paths is listed below with why it may: it opens nothing, it asks Core, or the issue that
  * removes it. A new place, a listed one that no longer names the path, or a listed one that names it on more or fewer
- * lines than listed (LINES; one unless it says otherwise) fails. #4450 extends this to writes.
+ * lines than listed (LINES; one unless it says otherwise) fails. #4450 extends this to writes: no line that names one of Core's
+ * folders by its full path writes there (WRITE), but the places MAY_WRITE lists.
  *
  * A place is a file, the function the name appears in ("(top level)" outside any function; "(shell)" in a sh script)
  * and the path named: a `$pfb` key of one of those paths, the GeoIP share, the ASN table, or a log Core writes.
  *
  * issue #4450: Core's database folder ($pfb['dbdir'], /var/db/pfblockerng/core) is in the inventory too; the folder above it,
  * $pfb['pkgdbdir'], is root's (the settings snapshots the released packages restore). The driver's own files
- * live in $pfb['outpostdir'], so a place that still names Core's database folder either reads it, hands it to Core, or is
- * a write #4450 removes (WRITES).
+ * live in $pfb['outpostdir'], so a place that names Core's database folder either reads it or hands it to Core.
  */
 final class CoreFolderReadsTest extends TestCase
 {
-	private const NAMES = '/(?:\$pfb|\$GLOBALS\s*\[\s*[\'"]pfb[\'"]\s*\])\s*\[\s*[\'"](?:ccdir|geoipshare|corelogdir|dnslog|dnsreplylog|pyerrlog|dnsbl_parse_err|ip_parse_err|dbdir)[\'"]\s*\]'
+	private const NAMES = '/(?:\$pfb|\$GLOBALS\s*\[\s*[\'"]pfb[\'"]\s*\])\s*\[\s*[\'"](?:ccdir|geoipshare|corelogdir|dnslog|dnsreplylog|pyerrlog|dnsbl_parse_err|ip_parse_err|dbdir|core_state|coreshare)[\'"]\s*\]'
 		. '|pfblockerng_asn\.txt|usr\/local\/share\/(?:GeoIP|pfb_core)|\.geoip_isos\b|\b(?:dnsbl|dns_reply|py_error|dnsbl_parsed_error|ip_parsed_error)\.log\b'
 		. '|\bmaxmind_ver\b|\/var\/db\/pfblockerng\/core\b'
 		// issue #4450: Core's folders spelled under root's, or at the top where 4.0 kept them
@@ -34,6 +34,20 @@ final class CoreFolderReadsTest extends TestCase
 	private const NAMED = [
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'ccdir\']' => 'defines the folders',
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'geoipshare\']' => 'defines the folders',
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'coreshare\']' => 'defines the folders',
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'core_state\']' => 'defines the folders',
+		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'core_state\']' => "passes Core its state folder",
+		self::PKG . 'pfblockerng.inc :: pfb_core_install_remove :: $pfb[\'dbdir\']' => "the removal of Core's install, once Core has stopped",
+		self::PKG . 'pfblockerng.inc :: pfb_core_install_remove :: $pfb[\'corelogdir\']' => "the removal of Core's install, once Core has stopped",
+		self::PKG . 'pfblockerng.inc :: pfb_core_install_remove :: $pfb[\'core_state\']' => "the removal of Core's install, once Core has stopped",
+		self::PKG . 'pfblockerng.inc :: pfb_core_install_remove :: $pfb[\'coreshare\']' => "the removal of Core's install, once Core has stopped",
+		self::PKG . 'pfblockerng.inc :: pfblockerng_php_pre_deinstall_command :: $pfb[\'dbdir\']' => "the removal names Core's subfolder to leave it while Core runs",
+		self::PKG . 'pfblockerng.inc :: pfblockerng_php_pre_deinstall_command :: $pfb[\'corelogdir\']' => "the removal names Core's subfolder to leave it while Core runs",
+		// the retired python module's mount hook, shipped while a box's unbound.conf still names the module (pfblockerng.sh
+		// dnsbl_cache_keeps()): its own logs in root's /var/log/pfblockerng, not Core's core/, and the old shared GeoIP folder
+		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dnsbl.log' => "the retired python module's log in root's log folder",
+		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dns_reply.log' => "the retired python module's log in root's log folder",
+		self::PKG . 'pfb_unbound_include.inc :: (top level) :: usr/local/share/GeoIP' => "the retired python module's read-only mount of the old shared folder",
 		self::PKG . 'pfblockerng.inc :: (top level) :: usr/local/share/pfb_core' => "defines the folders, the local feed folders and the DNS proxy's MaxMind database",
 		self::PKG . 'pfblockerng.inc :: pfblockerng_php_pre_deinstall_command :: usr/local/share/GeoIP' => "removes the Unbound chroot's mount point",
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dnslog\']' => 'defines the logs',
@@ -92,11 +106,25 @@ final class CoreFolderReadsTest extends TestCase
 		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'dnsreplylog\']',
 	];
 
-	/** Writes, and the Unbound Python module's log setup, that #4450 (the write check) moves or removes. */
-	private const WRITES = [
-		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dnsbl.log',
-		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dns_reply.log',
-		self::PKG . 'pfb_unbound_include.inc :: (top level) :: usr/local/share/GeoIP',
+	/**
+	 * A name in NAMES that is a full path of one of Core's folders (issue #4450): a `$pfb` key of one, or a literal path in one.
+	 * A bare file name (a log's, the ASN table's) is no path, and the old shared GeoIP folder is no longer Core's.
+	 */
+	private const FULL_PATH = '/^(?:\$pfb\[\'(?:ccdir|geoipshare|corelogdir|dnslog|dnsreplylog|pyerrlog|dnsbl_parse_err|ip_parse_err|dbdir|core_state|coreshare)\'\]'
+		. '|\/var\/db\/pfblockerng\/.*|usr\/local\/share\/pfb_core|pkgdbdir.*)$/';
+
+	/** A write: a PHP call that writes or removes, or a sh command or redirection that does (a read through a command is none). */
+	private const WRITE = '/\b(?:file_put_contents|fopen|fwrite|touch|mkdir|rename|unlink|unlink_if_exists|rmdir|rmdir_recursive|pfb_remove_nofollow'
+		. '|pfb_remove_all_but|chmod|chown|chgrp|copy|tempnam|symlink|link)\s*\('
+		. '|(?:^|[;&|(]\s*|\/bin\/)(?:rm|mkdir|mv|cp|tee|touch|chown|chmod|ln)\s|(?:^|\s|\d)>>?\s*(?!&|\/dev\/null)["\'$\/{]/';
+
+	/**
+	 * The lines that write and name one of Core's folders by its full path, each allowed by its exact code: the removal names
+	 * Core's subfolders to leave them while Core runs. Its step after Core stops writes through a variable, pfb_remove_nofollow().
+	 */
+	private const MAY_WRITE = [
+		self::PKG . 'pfblockerng.inc :: pfblockerng_php_pre_deinstall_command :: $pfb[\'dbdir\']' => "pfb_remove_all_but(\$pfb['pkgdbdir'], \$pfb['dbdir']);",
+		self::PKG . 'pfblockerng.inc :: pfblockerng_php_pre_deinstall_command :: $pfb[\'corelogdir\']' => "pfb_remove_all_but(\$pfb['logdir'], \$pfb['corelogdir']);",
 	];
 
 	/** The listed places that name the path on more than one line, and on how many. */
@@ -105,6 +133,7 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: pfblockerng_asn.txt' => 2,
 		self::PKG . 'pfblockerng.inc :: pfb_geoip_generation_read_lock :: $pfb[\'ccdir\']' => 2,
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'corelogdir\']' => 6,
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'coreshare\']' => 2,
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'corelogdir\']' => 3,
 		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'dbdir\']' => 1,
 		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'geoipshare\']' => 2,
@@ -123,7 +152,7 @@ final class CoreFolderReadsTest extends TestCase
 	public function testOnlyTheListedPlacesNameCoresFolders(): void
 	{
 		$listed = [];
-		foreach ([...array_keys(self::NAMED), ...self::REPORTS, ...self::WRITES] as $place) {
+		foreach ([...array_keys(self::NAMED), ...self::REPORTS] as $place) {
 			$listed[$place] = self::LINES[$place] ?? 1;
 		}
 		$found = array_map('count', self::places());
@@ -146,6 +175,38 @@ final class CoreFolderReadsTest extends TestCase
 		$this->assertSame(0, preg_match(self::NAMES, "\"{\$pfb['pkgdbdir']}/settings-4.1.xml\""), "root's own file is root's");
 	}
 
+	/** No line that names one of Core's folders by its full path writes there, but the places MAY_WRITE lists (issue #4450). */
+	public function testNothingWritesInCoresFoldersButTheListedPlaces(): void
+	{
+		$writes = [];
+		foreach (self::places(TRUE) as $place => $codes) {
+			$name = substr($place, strrpos($place, ' :: ') + 4);
+			if (preg_match(self::FULL_PATH, $name) !== 1) {
+				continue;
+			}
+			foreach ($codes as $n => $code) {
+				if (preg_match(self::WRITE, $code) === 1 && trim($code) !== (self::MAY_WRITE[$place] ?? NULL)) {
+					$writes[] = "{$place} (line {$n}): " . trim($code);
+				}
+			}
+		}
+		$this->assertSame([], $writes, "these lines write in Core's folders: Core writes there, or asks the driver's removal step");
+		$this->assertSame([], array_values(array_diff(array_keys(self::MAY_WRITE), array_keys(self::places()))),
+			'MAY_WRITE lists a place that no longer names the path');
+	}
+
+	/** The write check finds the writes it is for. */
+	public function testAWriteIsFound(): void
+	{
+		foreach (['rmdir_recursive("{$pfb[\'dbdir\']}");', "file_put_contents(\$pfb['corelogdir'] . '/x', 'y');",
+			'/bin/mkdir -p {$dbdir}', "rm -rf /var/db/pfblockerng/core/deny", "echo x > /usr/local/share/pfb_core/x"] as $code) {
+			$this->assertSame(1, preg_match(self::WRITE, $code), "{$code} is not found");
+		}
+		foreach (["'db-dir' => \$pfb['dbdir'],", '$x->dbdir', 'tail -F {$pfb[\'dnslog\']} >/dev/null 2>&1', '<code>/var/db/pfblockerng/core</code>'] as $code) {
+			$this->assertSame(0, preg_match(self::WRITE, $code), "{$code} is found");
+		}
+	}
+
 	/** A `$pfb` key spelled with double quotes or spaces names the same folder. */
 	public function testAKeySpelledAnotherWayIsStillFound(): void
 	{
@@ -154,8 +215,8 @@ final class CoreFolderReadsTest extends TestCase
 		}
 	}
 
-	/** @return array<string, list<int>> each place, with the lines that name the path */
-	private static function places(): array
+	/** @return array<string, list<int>|array<int, string>> each place, with the lines that name the path (and their code, with $withCode) */
+	private static function places(bool $withCode = FALSE): array
 	{
 		$root = dirname(__DIR__, 2);
 		$places = [];
@@ -168,7 +229,11 @@ final class CoreFolderReadsTest extends TestCase
 					// one spelling per key, whatever its quotes and spaces
 					$names = preg_replace('/^(?:\$pfb|\$GLOBALS\s*\[\s*[\'"]pfb[\'"]\s*\])\s*\[\s*[\'"](\w+)[\'"]\s*\]$/', '$pfb[\'$1\']', $m[0]);
 					foreach (array_unique($names) as $name) {
-						$places["{$file} :: {$where} :: {$name}"][] = $n;
+						if ($withCode) {
+							$places["{$file} :: {$where} :: {$name}"][$n] = $code;
+						} else {
+							$places["{$file} :: {$where} :: {$name}"][] = $n;
+						}
 					}
 				}
 			}
