@@ -136,7 +136,7 @@ pytestmark = pytest.mark.smoke
 
 V4 = f"{LISTS_V4}/config"
 GATE = f"{SYNC}/syncscope"
-COPIED_FILE = f"{h.PFB_DBDIR}/pfb_sync_copied.json"
+COPIED_FILE = f"{h.PFB_OUTPOSTDIR}/pfb_sync_copied.json"
 SYSTEM_LOG = "/var/log/system.log"
 RELOAD_SCRIPT = "/etc/rc.filter_configure_sync"
 # What the sender logs once it is past every early return (pfb_logger() writes it to pfblockerng.log).

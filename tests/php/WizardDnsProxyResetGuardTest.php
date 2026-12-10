@@ -21,7 +21,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 	private const TOGGLE = 'installedpackages/pfblockerngdns/config/0/pfb_dns';
 	/** The directories and files a reset unlinks; each is pointed at the temp dir, never at the host's root. */
 	private const SWEPT = [
-		'asn_cache', 'dbdir', 'denydir', 'dnsbl_cache', 'dnsbl_supptxt', 'dnsdir',
+		'asn_cache', 'dbdir', 'outpostdir', 'denydir', 'dnsbl_cache', 'dnsbl_supptxt', 'dnsdir',
 		'dnsorigdir', 'etdir', 'ip_cache', 'matchdir', 'nativedir', 'origdir', 'permitdir', 'snapdir', 'supptxt', 'supptxt_v6',
 	];
 	private const GLOBALS = ['pfb', 'config', 'input_errors', 'stepid', 'pfb_test_file_notices', 'pfb_test_write_config_hook', 'pfb_test_write_config_calls',
@@ -50,7 +50,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 			// pfB-DNS runs in Core (#4303): its paths are the sandbox's, never /var/run
 			'core_socket' => "{$this->dir}/api.sock", 'core_state' => "{$this->dir}/core", 'core_log' => "{$this->dir}/core.log",
 			'core_pidfile' => "{$this->dir}/core.pid", 'core_outpost_pidfile' => "{$this->dir}/outpost.pid", 'core_daemon_pidfile' => "{$this->dir}/core_daemon.pid",
-			'core_lockfile' => "{$this->dir}/core.lock", 'dbdir' => $this->dir, 'geoipshare' => $this->dir, 'ccdir' => $this->dir,
+			'core_lockfile' => "{$this->dir}/core.lock", 'dbdir' => $this->dir, 'outpostdir' => $this->dir, 'geoipshare' => $this->dir, 'ccdir' => $this->dir,
 			'curl_defaults' => [CURLOPT_USERAGENT => 'phpunit'], 'dns_proxy_pidfile' => "{$this->dir}/core.pid",
 		];
 		foreach (self::SWEPT as $key) {

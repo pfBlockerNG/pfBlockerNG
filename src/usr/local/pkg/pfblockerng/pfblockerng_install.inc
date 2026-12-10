@@ -32,6 +32,13 @@ pfb_global();
 update_status("\nSerialising against any in-flight pfBlockerNG feed pass...");
 update_status(pfb_install_feed_pass_hold() ? " done.\n" : " lock not taken; continuing anyway.\n");
 
+// issue #4450: the driver files a 4.0 install kept in Core's database folder are copied to the driver's before anything reads
+// them (the settings-family restore below, the ledgers)
+$pfb_adopted = pfb_outpost_adopt_once($pfb['dbdir'], $pfb['outpostdir']);
+if ($pfb_adopted !== []) {
+	update_status("\nKept the driver files of the previous install: " . implode(', ', $pfb_adopted) . "\n");
+}
+
 // issue #2371: capture DNSBL freshness before settings-family restore or migrations mutate it.
 $pfb_psl_feed_policy_fresh_install = pfb_psl_feed_policy_is_fresh_install(
 	PfbConfig::readSection(PFB_SECTIONS['dnsbl'])
@@ -87,7 +94,7 @@ if (empty($pfb['maxmind_key'])) {
 }
 else {
 	// Update any PHP changes to GeoIP Tabs, from the geo-catalog the last apply mirrored (issue #4453)
-	$rendered = pfb_geoip_install_render($pfb['dbdir'], dirname($pfb['feeds']));
+	$rendered = pfb_geoip_install_render($pfb['outpostdir'], dirname($pfb['feeds']));
 	if ($rendered === NULL) {
 		update_status("\nGeoIP tabs are rebuilt by the next Update.");
 	} else {

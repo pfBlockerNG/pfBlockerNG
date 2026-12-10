@@ -63,7 +63,7 @@ register_shutdown_function(static function () use ($resultFile, &$disk, &$before
 		'ledgerBefore'  => $ledgerBefore,
 		'rebuildMarker' => is_file(($pfb['dnsdir'] ?? '') . '/Bravo_custom.update'),
 		'rebuildMarkerAtUnlock' => $GLOBALS['groups_worker_marker_at_unlock'] ?? [],
-		'ledger'        => array_map(static fn (array $entry): string => "{$entry['item']}/{$entry['stage']}", pfb_sync_status_list_open($pfb['dbdir'] ?? '')),
+		'ledger'        => array_map(static fn (array $entry): string => "{$entry['item']}/{$entry['stage']}", pfb_sync_status_list_open($pfb['outpostdir'] ?? '')),
 		'settingsFailed' => ($failed = @file_get_contents($pfb['core_settings_failed'] ?? '')) === FALSE ? NULL : $failed,
 	], JSON_THROW_ON_ERROR));
 });
@@ -158,6 +158,7 @@ if ($page === 'blacklist') {
 $tmp = $GLOBALS['pfb_test_tmp'];
 $pfb['pending_marker'] = "{$tmp}/pending";
 $pfb['dbdir'] = $tmp;
+$pfb['outpostdir'] = $tmp;
 $pfb['schedule_state_dir'] = $tmp;
 $pfb['core_socket'] = $case['core']['socket'] ?? "{$tmp}/core.sock";
 $pfb['core_settings_failed'] = "{$tmp}/core_settings_failed";

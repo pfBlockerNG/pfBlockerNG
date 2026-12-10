@@ -47,6 +47,7 @@ final class CoreSettingsMaintenanceParityTest extends TestCase
 		config_set_path('installedpackages/pfblockerng/config/0/skipfeed', '');
 		$GLOBALS['g']['unbound_chroot_path'] = $this->dir;
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dir;
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dir}/pending";
 		$GLOBALS['pfb']['metrics_lock'] = "{$this->dir}/metrics.lock";
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";

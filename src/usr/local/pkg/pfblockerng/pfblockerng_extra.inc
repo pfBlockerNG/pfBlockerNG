@@ -3238,9 +3238,9 @@ function pfb_settings_family_save(string $family): bool
 	}
 
 	global $pfb;
-	$root = (string) ($pfb['dbdir'] ?? '/var/db/pfblockerng');
+	$root = (string) ($pfb['outpostdir'] ?? '/var/db/pfb_outpost');
 	$effective_owner = function_exists('posix_geteuid') ? posix_geteuid() : 0;
-	$expected_owner = ($root === '/var/db/pfblockerng') ? 0 : $effective_owner;
+	$expected_owner = ($root === '/var/db/pfb_outpost') ? 0 : $effective_owner;
 	$root_stat = @lstat($root);
 	if ($root_stat !== FALSE && (($root_stat['mode'] & 0170000) !== 0040000 || is_link($root)
 		|| (($root_stat['mode'] & 0022) !== 0) || $root_stat['uid'] !== $expected_owner)) {
@@ -3307,9 +3307,9 @@ function pfb_settings_family_replace(string $family): bool
 		return FALSE;
 	}
 	global $pfb;
-	$root = (string) ($pfb['dbdir'] ?? '/var/db/pfblockerng');
+	$root = (string) ($pfb['outpostdir'] ?? '/var/db/pfb_outpost');
 	$effective_owner = function_exists('posix_geteuid') ? posix_geteuid() : 0;
-	$expected_owner = ($root === '/var/db/pfblockerng') ? 0 : $effective_owner;
+	$expected_owner = ($root === '/var/db/pfb_outpost') ? 0 : $effective_owner;
 	$slot = $root . '/settings-' . $family . '.xml';
 	$slot_stat = @lstat($slot);
 	if ($slot_stat === FALSE) {
@@ -5393,7 +5393,7 @@ function pfb_flock_bounded($fp, int $operation, float $timeout_s, ?bool &$timed_
 }
 
 // ---------------------------------------------------------------------------
-// ADR-43 — Due-ledger library: the per-job ledger (pfb_due_ledger.json under $pfb['dbdir']).
+// ADR-43 — Due-ledger library: the per-job ledger (pfb_due_ledger.json under $pfb['outpostdir']).
 // Since Core owns the schedule (issue #3941) it keeps the Outpost's pending-apply flag and the
 // tick's own entries. Atomic writes (.tmp + LOCK_EX + rename).
 // Tests: tests/php/DueLedgerTest.php
@@ -6155,7 +6155,7 @@ function pfblockerng_tick(
 	}
 
 	$now   = time();
-	$dbdir = $pfb['dbdir'];
+	$dbdir = $pfb['outpostdir'];
 	// Set only when this tick started an Update: it appends to the logs log maintenance would rewrite.
 	$dispatched = FALSE;
 
@@ -6301,7 +6301,7 @@ function pfblockerng_tick(
 function pfb_core_update_pending_apply(): bool
 {
 	global $pfb;
-	return pfb_pending_changes() || pfb_due_ledger_is_pending('cron', (string) $pfb['dbdir']);
+	return pfb_pending_changes() || pfb_due_ledger_is_pending('cron', (string) $pfb['outpostdir']);
 }
 
 /**
@@ -6742,8 +6742,8 @@ function pfb_core_update_v2_result(array $report): string
 
 // issue #4037 (slice 8e): the Outpost apply of a version 2 request. Contract: docs/misc/core-api-protocol.md, "Update command,
 // version 2"; behaviour: OutpostApplyTest.
-const PFB_OUTPOST_CATALOG_FILE = 'pfb_geo_catalog.jsonl';	// the geo-catalog's mirror, in the database folder
-const PFB_OUTPOST_WORK_DIR = 'outpost_apply';	// the version 2 apply's delta parts and batch files, in the database folder
+const PFB_OUTPOST_CATALOG_FILE = 'pfb_geo_catalog.jsonl';	// the geo-catalog's mirror, in the driver's folder
+const PFB_OUTPOST_WORK_DIR = 'outpost_apply';	// the version 2 apply's delta parts and batch files, in the driver's folder
 const PFB_OUTPOST_ISSUES_FILE = 'pfb_outpost_issues.json';	// the ledger entries the apply opened for Core's issues
 
 /** Serve a version 2 request: validated whole (exit 2, nothing runs and no result is written when it is refused), then applied. */
@@ -6841,12 +6841,12 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 				pfb_outpost_issues($request['issues']);
 			}
 			pfb_mark_pending_changes();
-			pfb_due_ledger_set_pending('cron', $pfb['dbdir']);
+			pfb_due_ledger_set_pending('cron', $pfb['outpostdir']);
 			pfb_logger("\n Outpost apply: outside the apply window, the changes are marked pending.\n", 1);
 			return $status = pfb_outpost_report($out, []) ? 0 : 1;
 		}
 		if ($request['trigger'] === 'apply') {
-			$was = pfb_due_ledger_is_pending('cron', $pfb['dbdir']);
+			$was = pfb_due_ledger_is_pending('cron', $pfb['outpostdir']);
 			if (!pfb_core_update_clear_pending_apply()) {
 				pfb_logger("\n Pending apply ledger update failed; the apply was not run.\n", 2);
 				return $status = 1;
@@ -6870,12 +6870,12 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 			pfb_mark_pending_changes();
 		}
 		if ($status !== 0 && ($status !== PFB_EXIT_LOCKED || $request['trigger'] === 'manual' || $cleared)) {
-			pfb_due_ledger_set_pending('cron', $pfb['dbdir']);
+			pfb_due_ledger_set_pending('cron', $pfb['outpostdir']);
 		}
 		if ($held) {
 			// the delta parts and batch files go once the tables have read them: the folder is renamed aside, then removed, so
 			// no apply works in a folder part removed (a folder a stopped apply left aside goes first)
-			$work = "{$pfb['dbdir']}/" . PFB_OUTPOST_WORK_DIR;
+			$work = "{$pfb['outpostdir']}/" . PFB_OUTPOST_WORK_DIR;
 			if (is_dir("{$work}.old")) {
 				rmdir_recursive("{$work}.old");
 			}
@@ -6919,7 +6919,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 	$limit = (int) $pfb['table_limit'];
 	$expected = pfb_outpost_expected_aliases();
 	$cursors = pfb_outpost_cursors_read()['cursors'];
-	$work = "{$pfb['dbdir']}/" . PFB_OUTPOST_WORK_DIR;
+	$work = "{$pfb['outpostdir']}/" . PFB_OUTPOST_WORK_DIR;
 	$applied = $fetched = $removals = $removed = [];
 	$catalog = NULL;
 	try {
@@ -6928,7 +6928,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 				$id = $resource['id'];
 				$alias = $resource['alias'] ?? NULL;
 				if ($alias === NULL) {
-					$mirror = "{$pfb['dbdir']}/" . PFB_OUTPOST_CATALOG_FILE;
+					$mirror = "{$pfb['outpostdir']}/" . PFB_OUTPOST_CATALOG_FILE;
 				} else {
 					$want = $expected[$alias] ?? NULL;
 					$direction = $resource['direction'] ?? NULL;
@@ -7119,7 +7119,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 	// A table is at its mirror once its push or its replace (the path with a rule change) succeeded and no ip/<alias>/apply entry
 	// is open: pfctl opens one for every operation that failed, a ledger it cannot write records none, and a push refused before
 	// anything was sent opens none
-	$open = pfb_sync_status_read_all($pfb['dbdir'])['ip'] ?? [];
+	$open = pfb_sync_status_read_all($pfb['outpostdir'])['ip'] ?? [];
 	$table_failed = static fn (string $alias): bool => isset($refused[$alias]) || in_array($alias, $replace_failed, TRUE) || isset($open[$alias]['apply']);
 	foreach ($fetched as $alias => $f) {
 		if ($table_failed($alias)) {
@@ -7297,7 +7297,7 @@ function pfb_outpost_repair_pending_marker(): array
 function pfb_outpost_issues(array $issues): void
 {
 	global $pfb;
-	$path = "{$pfb['dbdir']}/" . PFB_OUTPOST_ISSUES_FILE;
+	$path = "{$pfb['outpostdir']}/" . PFB_OUTPOST_ISSUES_FILE;
 	$before = is_file($path) && !is_link($path) ? json_decode((string) @file_get_contents($path, FALSE, NULL, 0, 4194304), TRUE) : NULL;
 	$before = is_array($before) ? $before : [];
 	$now = [];
@@ -7308,7 +7308,7 @@ function pfb_outpost_issues(array $issues): void
 		// the tick's reconciler re-applies every open ip and dnsbl apply entry as a table or the Resolver: Core's is neither
 		$stage = $issue['stage'] === 'apply' ? 'core' : $issue['stage'];
 		$key = "{$facility}|{$stage}|{$issue['resource']}";
-		pfb_sync_status_open($facility, $issue['resource'], $stage, "{$issue['code']}: {$issue['message']}", $pfb['dbdir']);
+		pfb_sync_status_open($facility, $issue['resource'], $stage, "{$issue['code']}: {$issue['message']}", $pfb['outpostdir']);
 		if (!isset($before[$key]) && !isset($now[$key])) {
 			file_notice('pfBlockerNG', "pfBlockerNG Update [ {$issue['resource']} ] {$issue['stage']} {$issue['code']}: {$issue['message']}",
 				'pfBlockerNG', '/pfblockerng/pfblockerng_log.php', 2);
@@ -7318,7 +7318,7 @@ function pfb_outpost_issues(array $issues): void
 	foreach ($before as $key => $entry) {
 		if (!isset($now[$key]) && is_array($entry) && count($entry) === 3 && array_is_list($entry)
 			&& in_array($entry[0], ['ip', 'dnsbl'], TRUE) && is_string($entry[1]) && is_string($entry[2])) {
-			pfb_sync_status_close($entry[0], $entry[1], $entry[2], $pfb['dbdir']);
+			pfb_sync_status_close($entry[0], $entry[1], $entry[2], $pfb['outpostdir']);
 		}
 	}
 	$json = json_encode($now, JSON_UNESCAPED_SLASHES);
@@ -7477,7 +7477,7 @@ function pfb_core_update_clear_pending_apply(float $timeout_s = 5.0): bool
 {
 	global $pfb;
 	$unavailable = FALSE;
-	$entry = pfb_due_ledger_read_entry('cron', $pfb['dbdir'], $timeout_s, $unavailable);
+	$entry = pfb_due_ledger_read_entry('cron', $pfb['outpostdir'], $timeout_s, $unavailable);
 	if ($unavailable) {
 		return FALSE;
 	}
@@ -7488,7 +7488,7 @@ function pfb_core_update_clear_pending_apply(float $timeout_s = 5.0): bool
 			unset($entry['pending_apply']);
 			return $entry;
 		},
-		$pfb['dbdir']
+		$pfb['outpostdir']
 	);
 }
 
@@ -8314,7 +8314,7 @@ function pfb_ip_suppressed_match(string $ip, array $entries): ?string
  * @param  string $pfctl    Absolute path to the pfctl binary ($pfb['pfctl']).
  * @param  string $aliasdir Unused since #1467 -- the mirror is never read;
  *                           kept for call-site signature compatibility.
- * @param  string $dbdir    Scratch-file directory for the pfctl-show capture ($pfb['dbdir']).
+ * @param  string $dbdir    Scratch-file directory for the pfctl-show capture ($pfb['outpostdir']).
  * @param  string $table    The pf table name (caller-validated, e.g. via PFB_FILTER_WORD).
  * @return \Generator<string> Raw membership lines (bare host or CIDR tokens; blank/'#'-comment lines tolerated).
  * @throws \RuntimeException On a scratch-file, pfctl-exit, or reopen failure.
@@ -8610,7 +8610,7 @@ function pfb_pfctl_checked_op(string $pfctl, string $table, string $op, string $
  *
  * @param  string $pfctl    Absolute path to the pfctl binary ($pfb['pfctl']).
  * @param  string $aliasdir Passed through to pfb_live_table_snapshot() (unused there).
- * @param  string $dbdir    Scratch-file directory ($pfb['dbdir']).
+ * @param  string $dbdir    Scratch-file directory ($pfb['outpostdir']).
  * @param  string $table    The pf table name (caller-validated).
  * @param  string $ip       The host to carve out (v4 or v6).
  * @return array{status: string, fail: ?string, del_cnt: int, add_cnt: int}
@@ -8693,7 +8693,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 	if ($action === 'addsuppress') {
 		$is_v6  = strpos($ip, ':') !== FALSE;
 		$family = $is_v6 ? 6 : 4;
-		$apply  = pfb_live_punch_run($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $table, $ip);
+		$apply  = pfb_live_punch_run($pfb['pfctl'], $pfb['aliasdir'], $pfb['outpostdir'], $table, $ip);
 
 		switch ($apply['status']) {
 			case 'applied':
@@ -8757,7 +8757,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 	}
 
 	if ($action === 'unlock') {
-		$apply = pfb_live_punch_run($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $table, $ip);
+		$apply = pfb_live_punch_run($pfb['pfctl'], $pfb['aliasdir'], $pfb['outpostdir'], $table, $ip);
 		switch ($apply['status']) {
 			case 'applied':
 				pfb_unlock('unlock', 'ip', $ip_unlock, $ip, $table);

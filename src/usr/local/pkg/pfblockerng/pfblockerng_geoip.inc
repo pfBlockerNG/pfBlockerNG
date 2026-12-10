@@ -1103,7 +1103,7 @@ EOF;
 
 /**
  * issue #4453: the GeoIP tabs rendered again under $output_root with this version's templates, from the geo-catalog the
- * last apply mirrored into the database folder $dbdir, never from the country folder Core writes. NULL when there is no
+ * last apply mirrored into the driver's folder $dbdir, never from the country folder Core writes. NULL when there is no
  * mirror yet: the first apply renders them.
  */
 function pfb_geoip_install_render(string $dbdir, string $output_root): ?bool {

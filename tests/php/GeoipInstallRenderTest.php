@@ -25,7 +25,7 @@ final class GeoipInstallRenderTest extends TestCase
 		}
 		// a country folder whose continent file names another country: a page built from it would offer OO
 		file_put_contents("{$this->tmp}/cc/Africa_v4.txt", "# Generated from MaxMind Inc. on: 2026-12-09\n# Continent IPv4: Africa\n# Country: Other\n# ISO Code: OO\n# Total Networks: 1\n1.1.1.9/32\n");
-		$GLOBALS['pfb'] = array_merge(is_array($this->savedPfb) ? $this->savedPfb : [], ['dbdir' => "{$this->tmp}/db", 'ccdir' => "{$this->tmp}/cc"]);
+		$GLOBALS['pfb'] = array_merge(is_array($this->savedPfb) ? $this->savedPfb : [], ['dbdir' => "{$this->tmp}/db", 'outpostdir' => "{$this->tmp}/db", 'ccdir' => "{$this->tmp}/cc"]);
 	}
 
 	protected function tearDown(): void
@@ -72,7 +72,7 @@ final class GeoipInstallRenderTest extends TestCase
 	public function testTheInstallRendersThroughIt(): void
 	{
 		$install = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
-		$this->assertStringContainsString('pfb_geoip_install_render($pfb[\'dbdir\'], dirname($pfb[\'feeds\']))', $install);
+		$this->assertStringContainsString('pfb_geoip_install_render($pfb[\'outpostdir\'], dirname($pfb[\'feeds\']))', $install);
 		$this->assertStringNotContainsString('pfblockerng_get_countries(', $install);
 	}
 

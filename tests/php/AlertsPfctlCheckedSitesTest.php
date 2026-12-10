@@ -156,7 +156,7 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 		// issue #1666: save every $pfb key this test overrides below, before
 		// overriding them, so tearDown() can restore them once $this->tmp (which
 		// most of them point inside) is deleted.
-		foreach (['pfctl', 'aliasdir', 'dbdir', 'permitdir', 'ip_unlock', 'dnsbl_unlock', 'supptxt',
+		foreach (['pfctl', 'aliasdir', 'dbdir', 'outpostdir', 'permitdir', 'ip_unlock', 'dnsbl_unlock', 'supptxt',
 			  'supptxt_v6', 'ipconfig', 'logdir', 'log', 'errlog'] as $k) {
 			$this->hadPfb[$k]   = array_key_exists($k, $GLOBALS['pfb'] ?? []);
 			$this->savedPfb[$k] = $GLOBALS['pfb'][$k] ?? NULL;
@@ -167,6 +167,7 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 		$pfb['pfctl']     = $this->shim;
 		$pfb['aliasdir']  = "{$this->tmp}/alias";
 		$pfb['dbdir']     = "{$this->tmp}/db";
+		$pfb['outpostdir']     = "{$this->tmp}/db";
 		$pfb['permitdir'] = "{$this->tmp}/permit";
 		$pfb['ip_unlock'] = "{$this->tmp}/ip_unlock.txt";
 		$pfb['dnsbl_unlock'] = "{$this->tmp}/dnsbl_unlock.txt";
@@ -302,9 +303,11 @@ SH
 		$dbdir = $GLOBALS['pfb']['dbdir'];
 		try {
 			$GLOBALS['pfb']['dbdir'] = 'pfbalertslockerr://state';
+			$GLOBALS['pfb']['outpostdir'] = 'pfbalertslockerr://state';
 			return $action();
 		} finally {
 			$GLOBALS['pfb']['dbdir'] = $dbdir;
+			$GLOBALS['pfb']['outpostdir'] = $dbdir;
 			stream_wrapper_unregister('pfbalertslockerr');
 		}
 	}

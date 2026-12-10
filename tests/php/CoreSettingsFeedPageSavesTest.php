@@ -41,6 +41,7 @@ final class CoreSettingsFeedPageSavesTest extends TestCase
 		$GLOBALS['pfb']['core_settings_failed'] = "{$this->dir}/core_settings_failed";
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dir}/pending";
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dir;
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['runlog'] = '';

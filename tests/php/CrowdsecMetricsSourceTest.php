@@ -40,6 +40,7 @@ final class CrowdsecMetricsSourceTest extends TestCase
 		mkdir("{$this->root}/db", 0777, TRUE);
 
 		$pfb['dbdir'] = $pfb['dnsbldir'] = "{$this->root}/db";
+		$pfb['outpostdir'] = $pfb['dnsbldir'] = "{$this->root}/db";
 		$pfb['aliasdir'] = $this->root;
 		$pfb['pass_status'] = "{$this->root}/pfb_pass_status.json";
 		$pfb['dnsbl'] = PfbToggle::Off;

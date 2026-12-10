@@ -47,13 +47,13 @@ LISTS_V6 = f"{PKGS}/pfblockernglistsv6"
 BLACKLIST = f"{PKGS}/pfblockerngblacklist"
 GLOBAL = f"{PKGS}/pfblockerngglobal"
 
-RECEIVE_FILE = f"{h.PFB_DBDIR}/pfb_sync_receive.json"
-SEND_FILE = f"{h.PFB_DBDIR}/pfb_sync_send.json"
+RECEIVE_FILE = f"{h.PFB_OUTPOSTDIR}/pfb_sync_receive.json"
+SEND_FILE = f"{h.PFB_OUTPOSTDIR}/pfb_sync_send.json"
 STATE_FILES = (
     RECEIVE_FILE,
     SEND_FILE,
-    f"{h.PFB_DBDIR}/pfb_sync_findings.json",
-    f"{h.PFB_DBDIR}/pfb_sync_copied.json",
+    f"{h.PFB_OUTPOSTDIR}/pfb_sync_findings.json",
+    f"{h.PFB_OUTPOSTDIR}/pfb_sync_copied.json",
 )
 # Written once per apply pass by pfb_apply_objects() (the Core Updater's apply; a settings save and an apply deferred
 # outside the apply window write none). Core's own Update lines count Updates, not apply passes: a scheduled Update
@@ -996,7 +996,7 @@ def token() -> str:
 # Rows by identity, payloads, enforcement
 # --------------------------------------------------------------------------- #
 
-FINDINGS_FILE = f"{h.PFB_DBDIR}/pfb_sync_findings.json"
+FINDINGS_FILE = f"{h.PFB_OUTPOSTDIR}/pfb_sync_findings.json"
 
 
 def _rows(section: Mapping[str, Any] | None) -> list[Mapping[str, Any]]:

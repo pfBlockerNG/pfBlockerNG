@@ -18,7 +18,7 @@ use PHPUnit\Framework\TestCase;
 final class DnsblLoadedCountTest extends TestCase
 {
 	private const PFB_KEYS = [
-		'dnsbldir', 'dbdir', 'dnsbl_file', 'dnsdir', 'dnsbl_cache',
+		'dnsbldir', 'dbdir', 'outpostdir', 'dnsbl_file', 'dnsdir', 'dnsbl_cache',
 		'unbound_py_sources', 'unbound_py_rawdir', 'chroot_cmd',
 		'dnsbl_python_unmount',
 		'enable', 'dnsbl', 'save', 'reuse_dnsbl',
@@ -60,7 +60,7 @@ final class DnsblLoadedCountTest extends TestCase
 		mkdir($dnsdir);
 		$GLOBALS['pfb'] = array_replace($GLOBALS['pfb'], [
 			'dnsbldir' => $this->dir,
-			'dbdir' => $this->dir,
+			'dbdir' => $this->dir, 'outpostdir' => $this->dir,
 			'dnsbl_file' => "{$this->dir}/pfb_dnsbl",
 			'dnsdir' => $dnsdir,
 			'dnsbl_cache' => "{$this->dir}/pfb_py_cache.sqlite",

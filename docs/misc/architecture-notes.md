@@ -2049,7 +2049,7 @@ installs **no crontab entry at all**. PHP is the Outpost bridge to pfSense and d
 side, `pfb-core`: the API process and the Updater) reads the read-only `maintenance` projection the settings adapter answers
 (`pfb_core_maintenance_settings()`: master enable, the sentinel's presence, the metrics option, the two counter cadences) and calls
 three programs. It runs the tick (`--maintenance-cmd`, `pfb_core_maintenance.sh`, the `core_maintenance` verb) every quarter hour while
-the package is enabled and `/var/db/pfblockerng/.pfb_cron_disable` (issue #1204 — the smoke suite's scheduler off switch, installed before
+the package is enabled and `/var/db/pfb_outpost/.pfb_cron_disable` (issue #1204 — the smoke suite's scheduler off switch, installed before
 the package and never removed; the Update page reports the suppression) is absent; the verb itself has no gate. The by-hand
 `pfblockerng.php cron-tick` verb keeps its own sentinel check, and the direct `tick` verb is never gated. The tick carries **no**
 scheduling logic and keeps no due-ledger entry of its own: every tick does the Outpost's work (the pfB-DNS and certificate upkeep, the
@@ -2229,7 +2229,7 @@ boundary the PHP file cannot safely share), merged read-only by the widget.
 
 ### Ledger shape and the two-file boundary
 
-The PHP-owned ledger is `{$pfb['dbdir']}/pfb_sync_status.json`, a nested
+The PHP-owned ledger is `{$pfb['outpostdir']}/pfb_sync_status.json`, a nested
 `{facility: {item: {stage: {message, first_seen, last_seen}}}}` object (`facility` ∈
 `ip`/`dnsbl`; `stage` ∈ `download`/`apply`/`dedup`/`parse`). Pure, clock-injectable, atomic
 (temp-write → `rename`, no `fsync` — same as `pfb_due_ledger_*`) read/write/open/close/

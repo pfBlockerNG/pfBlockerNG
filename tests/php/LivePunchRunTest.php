@@ -59,7 +59,7 @@ final class LivePunchRunTest extends TestCase
 		$this->shim = $this->writeShim();
 
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'] ?? [], [
-			'dbdir'  => $this->dbdir,
+			'dbdir'  => $this->dbdir, 'outpostdir' => $this->dbdir,
 			'log'    => "{$this->tmp}/pfblockerng.log",
 			'errlog' => "{$this->tmp}/error.log",
 		]);
@@ -278,6 +278,7 @@ SH
 		$dbdir = $GLOBALS['pfb']['dbdir'];
 		try {
 			$GLOBALS['pfb']['dbdir'] = 'pfblivepunchlockerror://state';
+			$GLOBALS['pfb']['outpostdir'] = 'pfblivepunchlockerror://state';
 			$result = pfb_live_punch_run($this->shim, $this->aliasdir, $this->dbdir, $this->table, '203.0.113.5');
 
 			$this->assertSame('lock_error', $result['status'],
@@ -287,6 +288,7 @@ SH
 				'a lock error must short-circuit before any pfctl exec, exactly as contention does');
 		} finally {
 			$GLOBALS['pfb']['dbdir'] = $dbdir;
+			$GLOBALS['pfb']['outpostdir'] = $dbdir;
 			stream_wrapper_unregister('pfblivepunchlockerror');
 		}
 	}

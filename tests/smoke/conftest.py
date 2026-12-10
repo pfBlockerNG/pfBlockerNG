@@ -302,7 +302,7 @@ class SmokeVM:
         """Run a command on the guest over SSH and capture its output."""
         sh_command = remote[0] if len(remote) == 1 else shlex.join(remote)
         # NEVER REMOVE THIS GUARD: ordinary SSH cannot remove the scheduled-duty sentinel.
-        if "/var/db/pfblockerng/.pfb_cron_disable" in sh_command and re.search(r"\b(?:rm|unlink)\b", sh_command):
+        if "/var/db/pfb_outpost/.pfb_cron_disable" in sh_command and re.search(r"\b(?:rm|unlink)\b", sh_command):
             raise RuntimeError("scheduled ticks must stay disabled throughout every smoke run")
         # issue #605: time each guest command, but emit only the heavy ones (>=1s) so the
         # tight poll loops (wait_*, snap_state) don't flood the log with sub-second lines.
@@ -327,7 +327,7 @@ class SmokeVM:
         if self.host != "127.0.0.1" or not self.vm_pid or not self.log_path:
             raise RuntimeError("scheduled maintenance requires an owned disposable loopback VM")
 
-        sentinel = "/var/db/pfblockerng/.pfb_cron_disable"
+        sentinel = "/var/db/pfb_outpost/.pfb_cron_disable"
         status_command = "service cron onestatus"
         config_command = "/usr/local/bin/php -r " + shlex.quote(
             "require_once('/etc/inc/config.inc');"

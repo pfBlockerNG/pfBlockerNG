@@ -145,7 +145,7 @@ if ($_POST) {
 		exec("{$pfb['sed']} -i '' 's/FAIL/Fail/g' /var/log/pfblockerng/error.log");
 		// issue #999: ADR-61 moved the reporting list to the sync-status ledger --
 		// close the entries it actually reads, not just the retired error.log.
-		pfBlockerNG_clearfailed($pfb['dbdir']);
+		pfBlockerNG_clearfailed($pfb['outpostdir']);
 		// issue #4257: and the Core Updater's retry counts, so the next Update fetches a cleared feed instead of skipping it
 		$failure = pfb_reset_feed_failures('pfb_core_call');
 		if ($failure !== NULL) {
@@ -356,7 +356,7 @@ function pfBlockerNG_get_failed() {
 
 	// ADR-61: ledger-driven -- merge PHP (both facilities) + Python-owned entries,
 	// most-recently-touched first (the old grep's array_reverse equivalent).
-	$entries = array_merge(pfb_sync_status_list_open($pfb['dbdir']), pfb_py_sync_status_list_open(pfb_dns_core_status()['dnsbl']['ledger'] ?? NULL));
+	$entries = array_merge(pfb_sync_status_list_open($pfb['outpostdir']), pfb_py_sync_status_list_open(pfb_dns_core_status()['dnsbl']['ledger'] ?? NULL));
 	usort($entries, fn ($a, $b) => $b['last_seen'] <=> $a['last_seen']);
 
 	if (!empty($entries)) {
@@ -556,7 +556,7 @@ function pfBlockerNG_get_header($mode='') {
 
 		// ADR-61: yellow on ANY open facility='ip' sync-status entry (dedup is
 		// just one stage among several now, not a separately-coded branch).
-		$pfb_ip_open = pfb_sync_status_list_open($pfb['dbdir'], 'ip');
+		$pfb_ip_open = pfb_sync_status_list_open($pfb['outpostdir'], 'ip');
 		if (!empty($pfb_ip_open)) {
 			$pfb_status	= 'fa-solid fa-exclamation-circle text-warning';
 			// Match on stage, not item: an admin-named alias literally called "dedup"
@@ -577,7 +577,7 @@ function pfBlockerNG_get_header($mode='') {
 	if ($pfb['enable'] === PfbToggle::On && $pfb['pfb_dns'] === PfbToggle::On && $pfb['dnsbl'] === PfbToggle::On && $pfb['unbound_state'] === PfbToggle::On && $unbound_validate) {
 
 		// ADR-61: yellow on ANY open facility='dnsbl' entry, merged PHP + Python ledgers.
-		$pfb_dnsbl_open = array_merge(pfb_sync_status_list_open($pfb['dbdir'], 'dnsbl'), pfb_py_sync_status_list_open(pfb_dns_core_status()['dnsbl']['ledger'] ?? NULL));
+		$pfb_dnsbl_open = array_merge(pfb_sync_status_list_open($pfb['outpostdir'], 'dnsbl'), pfb_py_sync_status_list_open(pfb_dns_core_status()['dnsbl']['ledger'] ?? NULL));
 		if (!empty($pfb_dnsbl_open)) {
 			$dnsbl_status	= 'fa-solid fa-exclamation-circle text-warning';
 			$dnsbl_msg	= sprintf('DNSBL has %d open issue(s). See the Failed Downloads list below.', count($pfb_dnsbl_open));
@@ -589,7 +589,7 @@ function pfBlockerNG_get_header($mode='') {
 		$dnsbl_status		= 'fa-solid fa-times-circle text-danger';
 
 		// ADR-61: disabled-with-errors wording, from the ledger (never py_error.log).
-		$pfb_dnsbl_open = array_merge(pfb_sync_status_list_open($pfb['dbdir'], 'dnsbl'), pfb_py_sync_status_list_open(pfb_dns_core_status()['dnsbl']['ledger'] ?? NULL));
+		$pfb_dnsbl_open = array_merge(pfb_sync_status_list_open($pfb['outpostdir'], 'dnsbl'), pfb_py_sync_status_list_open(pfb_dns_core_status()['dnsbl']['ledger'] ?? NULL));
 		$dnsbl_msg = empty($pfb_dnsbl_open)
 			? 'DNSBL is Disabled.'
 			: 'DNSBL is Disabled with errors! See the Failed Downloads list below.';

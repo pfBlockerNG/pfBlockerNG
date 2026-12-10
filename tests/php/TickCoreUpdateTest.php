@@ -39,6 +39,7 @@ final class TickCoreUpdateTest extends TestCase
 		}
 		$pfb = &$GLOBALS['pfb'];
 		$pfb['dbdir'] = $this->dir;
+		$pfb['outpostdir'] = $this->dir;
 		$pfb['pending_marker'] = "{$this->dir}/pfb_pending_changes";
 		$pfb['schedule_state_dir'] = "{$this->dir}/state";
 		$pfb['runlog'] = "{$this->dir}/run.log";

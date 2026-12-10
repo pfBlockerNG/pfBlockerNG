@@ -6,7 +6,7 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #3452 (PR #3480 review) -- the receive state file, {dbdir}/pfb_sync_receive.json, is shared by
+ * Issue #3452 (PR #3480 review) -- the receive state file, {outpostdir}/pfb_sync_receive.json, is shared by
  * the receive request, the settling tick and the Sync page save:
  *
  *   - every writer re-reads the state while it holds the publisher's lock, so a concurrent writer's
@@ -40,6 +40,7 @@ final class SyncPolicyReceiveStateTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_sync_state_' . bin2hex(random_bytes(6));
 		mkdir($this->dir, 0700);
 		$GLOBALS['pfb']['dbdir']          = $this->dir;
+		$GLOBALS['pfb']['outpostdir']          = $this->dir;
 		$GLOBALS['pfb']['log']            = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dir}/pfb_pending_changes";
 		$GLOBALS['pfb_test_mwexec_bg']    = [];

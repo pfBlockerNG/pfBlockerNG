@@ -15,6 +15,7 @@ final class PassStatusTest extends TestCase
 {
 	private string $dir;
 	private mixed $priorDbdir;
+	private mixed $savedOutpostdir = NULL;
 	private mixed $priorPassStatus;
 
 	protected function setUp(): void
@@ -22,11 +23,13 @@ final class PassStatusTest extends TestCase
 		global $pfb;
 
 		$this->priorDbdir = $pfb['dbdir'] ?? NULL;
+		$this->savedOutpostdir = $pfb['outpostdir'] ?? NULL;
 		$this->priorPassStatus = $pfb['pass_status'] ?? NULL;
 		$this->dir = sys_get_temp_dir() . '/pfb_pass_status_' . bin2hex(random_bytes(8));
 		mkdir("{$this->dir}/db", 0777, TRUE);
 		mkdir("{$this->dir}/etc", 0777, TRUE);
 		$pfb['dbdir'] = "{$this->dir}/db";
+		$pfb['outpostdir'] = "{$this->dir}/db";
 		$pfb['pass_status'] = "{$this->dir}/etc/pfb_pass_status.json";
 	}
 
@@ -35,6 +38,7 @@ final class PassStatusTest extends TestCase
 		global $pfb;
 
 		$pfb['dbdir'] = $this->priorDbdir;
+		$pfb['outpostdir'] = $this->savedOutpostdir;
 		$pfb['pass_status'] = $this->priorPassStatus;
 		rmdir_recursive($this->dir);
 	}

@@ -28,6 +28,7 @@ final class OutpostApplySettleTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_settle_' . bin2hex(random_bytes(6));
 		mkdir($this->dir, 0700, TRUE);
 		$pfb['dbdir'] = $this->dir;
+		$pfb['outpostdir'] = $this->dir;
 		$pfb['save'] = FALSE;
 		$pfb['filter_configure'] = FALSE;
 	}

@@ -29,6 +29,7 @@ final class SyncScopeUnconfiguredLogTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_scope_unconf_' . bin2hex(random_bytes(6));
 		mkdir($this->dir, 0700);
 		$GLOBALS['pfb']['dbdir']          = $this->dir;
+		$GLOBALS['pfb']['outpostdir']          = $this->dir;
 		$GLOBALS['pfb']['log']            = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb_test_logger_calls'] = [];
 		unset($GLOBALS['pfb_test_xmlrpc_connection'], $GLOBALS['pfb_test_xmlrpc_connections'], $GLOBALS['pfb_test_xmlrpc_calls']);

@@ -178,8 +178,6 @@ error_reporting($pfb_prev_er & ~E_DEPRECATED & ~E_WARNING);
 require_once dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc';
 error_reporting($pfb_prev_er);
 // 4g. Runtime paths live in $pfb, so a unit test reads its own files, never /var/run or /var/unbound.
-// Issue #3937: the settings revision key, made on first use in the sandbox, never in a host path.
-$GLOBALS['pfb']['core_revision_key'] = "{$pfb_test_tmp}/core_revision.key";
 $GLOBALS['pfb']['dns_proxy_pidfile'] = "{$pfb_test_tmp}/pfb_dns_proxy.pid";
 $GLOBALS['pfb']['dns_proxy_rc_kept'] = "{$pfb_test_tmp}/pfb_dns_proxy_rc.kept";
 // The gateway's log, where the startup check reads which listeners it bound (issue #3538): a sandbox file, never /var/log.

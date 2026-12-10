@@ -1230,9 +1230,6 @@ def test_update_page_schedule_and_help_polish(webui: WebUI, php_error_log_guard:
     )
 
 
-_LEDGER_DIR = "/var/db/pfblockerng"
-
-
 def test_update_page_schedule_section_is_cores_schedule(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
     """The Schedule section's three rows come from Core's GetSchedule (issue #3941).
 
@@ -4176,7 +4173,7 @@ def test_software_actions_link_to_package_manager(
           ``pfb_output`` textarea;
       And the clean render oracle (200, no Fatal/Warning/Notice, marker present) holds.
     """
-    software_cache = "/var/db/pfblockerng/software_update.json"
+    software_cache = "/var/db/pfb_outpost/software_update.json"
     pkgname = pkg_identity.branch_pkg_name(os.environ.get("SMOKE_PKG"))
     repo_probe = smoke_vm.ssh("/usr/local/sbin/pkg", "query", "%R", pkgname)
     # Recorded for failure messages only: the origin no longer changes any expectation
@@ -4292,7 +4289,7 @@ def test_software_page_shows_a_failed_catalogue_check(
     Fail-before/pass-after: without the fix the marker is absent in both states, because
     nothing records or renders the failure.
     """
-    software_cache = "/var/db/pfblockerng/software_update.json"
+    software_cache = "/var/db/pfb_outpost/software_update.json"
     pkgname = pkg_identity.branch_pkg_name(os.environ.get("SMOKE_PKG"))
     repo_probe = smoke_vm.ssh("/usr/local/sbin/pkg", "query", "%R", pkgname)
     installed_repo = repo_probe.stdout.strip() if repo_probe.returncode == 0 else ""

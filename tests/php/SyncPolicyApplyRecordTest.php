@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Issue #3452 -- the apply record: state key `apply` = NULL | {time, outcome: waiting|failed|applied,
- * reason?} in {dbdir}/pfb_sync_receive.json (docs/specs/xmlrpc-per-field-sync.md, "Reporting",
+ * reason?} in {outpostdir}/pfb_sync_receive.json (docs/specs/xmlrpc-per-field-sync.md, "Reporting",
  * acceptance 10). A changed receive opens it as `waiting`; the tick and the apply end only move an
  * OPEN record, so a purely local apply never creates or changes one. The receive record (`last`)
  * keeps its own vocabulary whatever the apply does.
@@ -41,6 +41,7 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		$this->stateDir = $this->dir . '/state';
 		mkdir($this->stateDir, 0755, TRUE);
 		$GLOBALS['pfb']['dbdir']              = $this->dir;
+		$GLOBALS['pfb']['outpostdir']              = $this->dir;
 		$GLOBALS['pfb']['pending_marker']     = $this->dir . '/pfb_pending_changes';
 		$GLOBALS['pfb']['schedule_state_dir'] = $this->stateDir;
 		$GLOBALS['pfb']['runlog']             = $this->dir . '/run.log';

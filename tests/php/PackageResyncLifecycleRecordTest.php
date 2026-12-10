@@ -30,6 +30,7 @@ final class PackageResyncLifecycleRecordTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_resync_record_' . bin2hex(random_bytes(6));
 		mkdir($this->dir);
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dir;
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dir}/pfb_pending_changes";
 	}
 
@@ -153,6 +154,7 @@ final class PackageResyncLifecycleRecordTest extends TestCase
 		file_put_contents($this->record(), $newer);
 		stream_wrapper_register('pfbnolink', LifecycleRecordNoLinkWrapper::class);
 		$GLOBALS['pfb']['dbdir'] = "pfbnolink://{$this->dir}";
+		$GLOBALS['pfb']['outpostdir'] = "pfbnolink://{$this->dir}";
 		try {
 			pfb_resync_lifecycle_drop('{"lifecycle":"install","pkgOp":"install"}');
 		} finally {

@@ -16,7 +16,7 @@ final class WizardEnablesPfbDnsWithDnsblTest extends TestCase
 	private const GLOBALS = ['pfb', 'config', 'input_errors', 'stepid', 'pfb_test_file_notices', 'pfb_test_write_config_hook', 'pfb_test_write_config_calls',
 		'pfb_test_config_read_hook', 'pfb_test_config_read_calls', 'pfb_test_config_read_lock_held', 'pfb_test_lock_held', 'pfb_test_try_lock_fail', 'pfb_test_lock_events'];
 	private const SWEPT = [
-		'asn_cache', 'dbdir', 'denydir', 'dnsbl_cache', 'dnsbl_supptxt', 'dnsdir',
+		'asn_cache', 'dbdir', 'outpostdir', 'denydir', 'dnsbl_cache', 'dnsbl_supptxt', 'dnsdir',
 		'dnsorigdir', 'etdir', 'ip_cache', 'matchdir', 'nativedir', 'origdir', 'permitdir', 'snapdir', 'supptxt', 'supptxt_v6',
 	];
 	private const RESET_WRITE = 'pfBlockerNG: Default Wizard configuration saved';

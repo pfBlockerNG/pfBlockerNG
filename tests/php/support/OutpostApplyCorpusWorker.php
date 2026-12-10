@@ -198,6 +198,7 @@ $pfb['php']                   = "{$work}/php-recorder";
 $pfb['install']               = FALSE;
 $pfb['domain_clear']          = FALSE;
 @mkdir($pfb['dbdir'], 0755, TRUE);
+@mkdir($pfb['outpostdir'], 0755, TRUE);
 $GLOBALS['g']['pfblockerng_install'] = FALSE;
 $GLOBALS['g']['unbound_chroot_path'] = "{$host}/var/unbound";
 $GLOBALS['config'] = [];
@@ -275,8 +276,8 @@ function corpus_write_sorted(string $file, array $lines): void
 function corpus_path(string $path, string $work): string
 {
 	global $pfb;
-	return str_replace(['{aliasdir}', '{dbdir}', '{denydir}', '{permitdir}', '{matchdir}', '{nativedir}', '{ccdir}'],
-		[$pfb['aliasdir'], $pfb['dbdir'], $pfb['denydir'], $pfb['permitdir'], $pfb['matchdir'], $pfb['nativedir'], $pfb['ccdir']],
+	return str_replace(['{aliasdir}', '{dbdir}', '{outpostdir}', '{denydir}', '{permitdir}', '{matchdir}', '{nativedir}', '{ccdir}'],
+		[$pfb['aliasdir'], $pfb['dbdir'], $pfb['outpostdir'], $pfb['denydir'], $pfb['permitdir'], $pfb['matchdir'], $pfb['nativedir'], $pfb['ccdir']],
 		str_starts_with($path, '{') ? $path : "{$work}/{$path}");
 }
 
@@ -413,7 +414,7 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 		throw new RuntimeException('the step sets both dispatchHeld and apply.dispatchLockHeld: the fixtures conflict');
 	}
 	$held = [];
-	foreach (['lockHeld' => "{$pfb['dbdir']}/pfb_feed_pass.lock", 'dispatchLockHeld' => "{$pfb['schedule_state_dir']}/pfb_schedule_dispatch.lock"]
+	foreach (['lockHeld' => "{$pfb['outpostdir']}/pfb_feed_pass.lock", 'dispatchLockHeld' => "{$pfb['schedule_state_dir']}/pfb_schedule_dispatch.lock"]
 		as $key => $lock) {
 		if (!empty($apply[$key])) {	// another open file description: flock() refuses this process too
 			$held[] = $fh = fopen($lock, 'c');
@@ -494,7 +495,7 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 	$seams['fetch'] = static function (mixed ...$args) use ($want, &$fetches): array {
 		global $pfb;
 		if (++$fetches['calls'] === 1) {
-			$fetches['ledgerPending'] = pfb_due_ledger_is_pending('cron', $pfb['dbdir']);
+			$fetches['ledgerPending'] = pfb_due_ledger_is_pending('cron', $pfb['outpostdir']);
 		}
 		if ($fetches['calls'] === ($want['fetchThrowAt'] ?? 0)) {
 			throw new RuntimeException('the fetch throws, as the scenario asks');
@@ -510,15 +511,15 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 	if ($standin !== NULL) {
 		$served = pfb_test_finish_process($standin, 30.0)['exit'];
 	}
-	$cursors = "{$pfb['dbdir']}/pfb_apply_cursors.json";
+	$cursors = "{$pfb['outpostdir']}/pfb_apply_cursors.json";
 	unset($GLOBALS['pfb_test_core_call']);
 	$pages = array_map('basename', glob(dirname($pfb['feeds']) . '/pfblockerng_*.php') ?: []);
 	sort($pages, SORT_STRING);
-	$parts = [];	// what the apply left in its work folder, relative to the database folder
-	foreach (glob("{$pfb['dbdir']}/outpost_apply*") ?: [] as $top) {
+	$parts = [];	// what the apply left in its work folder, relative to the driver's folder
+	foreach (glob("{$pfb['outpostdir']}/outpost_apply*") ?: [] as $top) {
 		$found = is_dir($top) ? new RecursiveIteratorIterator(new RecursiveDirectoryIterator($top, FilesystemIterator::SKIP_DOTS)) : [new SplFileInfo($top)];
 		foreach ($found as $file) {
-			$parts[] = substr($file->getPathname(), strlen($pfb['dbdir']) + 1);
+			$parts[] = substr($file->getPathname(), strlen($pfb['outpostdir']) + 1);
 		}
 	}
 	sort($parts, SORT_STRING);
@@ -587,7 +588,7 @@ foreach ($sc['steps'] as $step) {
 	}
 	if (!empty($step['pending'])) {
 		pfb_mark_pending_changes();
-		pfb_due_ledger_set_pending('cron', $pfb['dbdir']);
+		pfb_due_ledger_set_pending('cron', $pfb['outpostdir']);
 	}
 	$GLOBALS['pfb_test_try_lock_fail'] = !empty($step['dnsConfigLockHeld']);	// the DNS configuration lock is held elsewhere
 	$failing = $step['writeConfigFail'] ?? [];
@@ -600,11 +601,11 @@ foreach ($sc['steps'] as $step) {
 	};
 	if (!empty($step['openRecord'])) {
 		$time = time() - 100;
-		file_put_contents("{$pfb['dbdir']}/pfb_sync_receive.json", json_encode(['accepted_digest' => NULL,
+		file_put_contents("{$pfb['outpostdir']}/pfb_sync_receive.json", json_encode(['accepted_digest' => NULL,
 			'last' => ['time' => $time, 'outcome' => 'changed'], 'apply' => ['time' => $time, 'outcome' => 'waiting']]));
 	}
 	if (!empty($step['received'])) {
-		$file = "{$pfb['dbdir']}/pfb_sync_receive.json";	// merged, so an `openRecord` step keeps its apply record beside the policy
+		$file = "{$pfb['outpostdir']}/pfb_sync_receive.json";	// merged, so an `openRecord` step keeps its apply record beside the policy
 		$open = is_file($file) ? json_decode((string) file_get_contents($file), TRUE, 8, JSON_THROW_ON_ERROR) : [];
 		file_put_contents($file, json_encode(['accepted_digest' => 'received',
 			'legacy_digests' => pfb_sync_legacy_digests(['all', 'lists'])] + $open));
@@ -656,12 +657,12 @@ foreach ($sc['steps'] as $step) {
 		}
 	}
 	$ledger = [];
-	foreach (array_filter(glob("{$pfb['dbdir']}/pfb_sync_status*") ?: [], 'is_file') as $file) {
+	foreach (array_filter(glob("{$pfb['outpostdir']}/pfb_sync_status*") ?: [], 'is_file') as $file) {
 		$ledger[basename($file)] = (string) preg_replace('/"(first_seen|last_seen)": \d+/', '"$1": "<t>"',
 			corpus_normal((string) file_get_contents($file), $work));
 	}
-	$receive = is_file("{$pfb['dbdir']}/pfb_sync_receive.json")
-		? json_decode((string) file_get_contents("{$pfb['dbdir']}/pfb_sync_receive.json"), TRUE) : NULL;
+	$receive = is_file("{$pfb['outpostdir']}/pfb_sync_receive.json")
+		? json_decode((string) file_get_contents("{$pfb['outpostdir']}/pfb_sync_receive.json"), TRUE) : NULL;
 	$full = [
 		'returned'     => $returned,
 		'pfctl'        => corpus_pfctl_calls($work),
@@ -677,7 +678,7 @@ foreach ($sc['steps'] as $step) {
 		'services'     => $GLOBALS['pfb_test_service_calls'],
 		'hook'         => $ctx,
 		'pending'      => pfb_pending_changes(),
-		'ledgerPending' => pfb_due_ledger_is_pending('cron', $pfb['dbdir']),
+		'ledgerPending' => pfb_due_ledger_is_pending('cron', $pfb['outpostdir']),
 		'applyRecord'  => isset($receive['apply']) ? array_diff_key($receive['apply'], ['time' => 1, 'opened' => 1]) : NULL,
 		'syncStatus'   => $ledger,
 		'ipUnlock'     => is_file($pfb['ip_unlock']),

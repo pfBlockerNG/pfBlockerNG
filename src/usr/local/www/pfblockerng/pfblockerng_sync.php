@@ -162,7 +162,7 @@ if ($_POST) {
 			PfbConfig::writeSection('installedpackages/pfblockerngsync/config/0', $pfb['sconfig']);
 			write_config('[pfBlockerNG] save XMLRPC sync settings');
 			// Saving the Sync page is the deliberate role flip: this node may send its policy again (#3452).
-			pfb_sync_receive_accepted_clear($pfb['dbdir']);
+			pfb_sync_receive_accepted_clear($pfb['outpostdir']);
 			header('Location: /pfblockerng/pfblockerng_sync.php');
 			exit;
 		}
@@ -371,8 +371,8 @@ $section->add($group);
 
 $form->add($section);
 print ($form);
-print pfb_sync_receiver_panel(pfb_sync_receive_state_read($pfb['dbdir']), pfb_sync_receive_drift($pfb['dbdir']), pfb_sync_findings_read($pfb['dbdir']), pfb_sync_copied_read($pfb['dbdir']));
-print pfb_sync_sender_panel(pfb_sync_send_state_read($pfb['dbdir']));
+print pfb_sync_receiver_panel(pfb_sync_receive_state_read($pfb['outpostdir']), pfb_sync_receive_drift($pfb['outpostdir']), pfb_sync_findings_read($pfb['outpostdir']), pfb_sync_copied_read($pfb['outpostdir']));
+print pfb_sync_sender_panel(pfb_sync_send_state_read($pfb['outpostdir']));
 print_callout('<p><strong>Sync to configured system backup server</strong> sends with configuration changes. <strong>Sync to host(s) defined below</strong> sends after each update.</p>');
 
 include('foot.inc');

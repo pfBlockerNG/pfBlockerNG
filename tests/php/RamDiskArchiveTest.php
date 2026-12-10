@@ -97,7 +97,7 @@ final class RamDiskArchiveTest extends TestCase
 		$GLOBALS['pfb'] = array_merge($this->savedGlobals['pfb'][1] ?? [], [
 			'aliasdir'           => "{$this->dir}/aliastables",
 			'dnsbl_file'         => "{$this->dir}/unbound/pfb_dnsbl",
-			'dbdir'              => "{$this->dir}/db",
+			'dbdir'              => "{$this->dir}/db", 'outpostdir' => "{$this->dir}/db",
 			'aliasarchive'       => $this->aliasBase,
 			'dnsblarchive'       => $this->dnsblBase,
 			'unbound_py_sources' => str_replace('/var/unbound/', "{$this->dir}/unbound/", (string) ($this->savedGlobals['pfb'][1]['unbound_py_sources'] ?? '')),

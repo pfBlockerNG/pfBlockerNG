@@ -422,6 +422,7 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 	public function testAWriteThatChangesATop1mInputFlagsTheWhitelistForTheNextUpdateAsTheDnsblPageDoes(array $change, bool $flagged): void
 	{
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dir;
 		$marker = "{$this->dir}/top-1m.update";
 		$this->assertFileDoesNotExist($marker, 'before-state: no marker');
 
@@ -434,6 +435,7 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 	public function testARefusedWriteOfATop1mInputFlagsNothing(): void
 	{
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dir;
 		$this->configXmlOnDisk(FALSE);
 
 		$reply = $this->writePolicy(static fn(array $policy): array => ['top1mCount' => 5000] + $policy);

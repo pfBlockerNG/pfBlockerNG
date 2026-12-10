@@ -36,10 +36,11 @@ final class PfbSyncStatusIpWritersTest extends TestCase
 		// pfb_pfctl_table_op() reads $pfb['dbdir']/['log']/['errlog'] via `global $pfb;`
 		// -- not injectable params -- so they must point at THIS test's private sandbox,
 		// never the shared cross-test bootstrap tmp dir (order-independence).
-		foreach (['dbdir', 'log', 'errlog'] as $k) {
+		foreach (['dbdir', 'outpostdir', 'log', 'errlog'] as $k) {
 			$this->saved[$k] = array_key_exists($k, $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb'][$k] : false;
 		}
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dir;
 	}
 
 	protected function tearDown(): void

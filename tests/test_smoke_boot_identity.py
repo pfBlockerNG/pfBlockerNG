@@ -438,7 +438,7 @@ def test_smoke_vm_refuses_cron_disable_sentinel_removal(monkeypatch: pytest.Monk
     vm = smoke_conftest.SmokeVM("smoke-key", "127.0.0.1", 2222, 8080, 5353)
 
     with pytest.raises(RuntimeError, match="scheduled ticks must stay disabled"):
-        vm.ssh("rm", "-f", "/var/db/pfblockerng/.pfb_cron_disable")
+        vm.ssh("rm", "-f", "/var/db/pfb_outpost/.pfb_cron_disable")
 
     assert not called, "the forbidden removal must be rejected before SSH runs"
 
@@ -460,4 +460,4 @@ def test_cron_disable_guard_persists_across_guest_reboots(monkeypatch: pytest.Mo
 
     assert len(snippets) == 1
     assert "system/earlyshellcmd" in snippets[0]
-    assert "/var/db/pfblockerng/.pfb_cron_disable" in snippets[0]
+    assert "/var/db/pfb_outpost/.pfb_cron_disable" in snippets[0]

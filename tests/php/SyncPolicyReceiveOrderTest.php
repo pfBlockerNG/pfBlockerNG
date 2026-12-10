@@ -27,6 +27,7 @@ final class SyncPolicyReceiveOrderTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_sync_order_' . bin2hex(random_bytes(6));
 		mkdir($this->dir, 0700);
 		$GLOBALS['pfb']['dbdir']          = $this->dir;
+		$GLOBALS['pfb']['outpostdir']          = $this->dir;
 		$GLOBALS['pfb']['log']            = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dir}/pfb_pending_changes";
 		$GLOBALS['pfb_test_mwexec_bg']    = [];

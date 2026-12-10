@@ -27,7 +27,7 @@ final class OutpostDisablePassTest extends TestCase
 		$this->originalG      = $GLOBALS['g'] ?? NULL;
 		$this->dir = sys_get_temp_dir() . '/pfb_disable_pass_' . getmypid() . '_' . bin2hex(random_bytes(4));
 		$pfb = &$GLOBALS['pfb'];
-		foreach (['dbdir' => '', 'schedule_state_dir' => '/state', 'denydir' => '/deny', 'matchdir' => '/match', 'permitdir' => '/permit',
+		foreach (['dbdir' => '', 'outpostdir' => '/outpost', 'schedule_state_dir' => '/state', 'denydir' => '/deny', 'matchdir' => '/match', 'permitdir' => '/permit',
 			'nativedir' => '/native', 'dnsdir' => '/dnsbl', 'geoipshare' => '/geoip', 'ccdir' => '/geoip/cc', 'aliasdir' => '/aliases'] as $key => $sub) {
 			$pfb[$key] = $this->dir . $sub;
 			if (!is_dir($pfb[$key])) {

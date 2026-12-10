@@ -40,7 +40,7 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 
 		$GLOBALS['pfb'] = array_replace($GLOBALS['pfb'] ?? [], [
 			'dnsbldir' => $this->dir,
-			'dbdir' => $this->dir,
+			'dbdir' => $this->dir, 'outpostdir' => $this->dir,
 			'dnsbl_file' => "{$this->dir}/pfb_dnsbl",
 			'dnsdir' => "{$this->dir}/dnsdir",
 			'dnsbl_cache' => "{$this->dir}/pfb_py_cache.sqlite",

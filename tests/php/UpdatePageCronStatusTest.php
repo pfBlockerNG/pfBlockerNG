@@ -25,6 +25,7 @@ final class UpdatePageCronStatusTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb-runnow-schedule-' . bin2hex(random_bytes(6));
 		mkdir($this->dir, 0755, TRUE);
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dir;
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";
 	}
 

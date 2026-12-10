@@ -448,7 +448,7 @@ def _write_cron_disable_flag(vm: SmokeVM, *, timeout: float = 60.0) -> None:
     mkdir -p first: dbdir does not exist before the package's first install.
     """
     _touch_cron_disable_flag(vm, timeout=timeout)
-    boot_cmd = f"/bin/mkdir -p {PFB_DBDIR} && /usr/bin/touch {PFB_CRON_DISABLE_PATH}"
+    boot_cmd = f"/bin/mkdir -p {PFB_OUTPOSTDIR} && /usr/bin/touch {PFB_CRON_DISABLE_PATH}"
     registered = php_eval(
         vm,
         "$cmds = config_get_path('system/earlyshellcmd', array());"
@@ -472,7 +472,7 @@ def _write_cron_disable_flag(vm: SmokeVM, *, timeout: float = 60.0) -> None:
 def _touch_cron_disable_flag(vm: SmokeVM, *, timeout: float = 60.0) -> None:
     """Reassert the scheduled-tick off-switch without changing config.xml."""
     # NEVER REMOVE: every smoke test must keep scheduled ticks disabled for its entire lifetime.
-    result = vm.ssh(f"/bin/mkdir -p {PFB_DBDIR} && /usr/bin/touch {PFB_CRON_DISABLE_PATH}", timeout=timeout)
+    result = vm.ssh(f"/bin/mkdir -p {PFB_OUTPOSTDIR} && /usr/bin/touch {PFB_CRON_DISABLE_PATH}", timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(
             f"deploy: failed to write {PFB_CRON_DISABLE_PATH}: rc={result.returncode} "
@@ -735,10 +735,12 @@ def deinstall_debug(vm: SmokeVM, *, timeout: float = 30.0) -> str:
 
 
 PFB_DBDIR = "/var/db/pfblockerng"
+# issue #4450: the driver's own files (ledgers, locks, markers, caches) live in their own folder, never in Core's
+PFB_OUTPOSTDIR = "/var/db/pfb_outpost"
 # issue #1204: presence-only sentinel pfb_cron_disabled() checks — mirrors
 # pfb_cron_disable_path()'s default (pfblockerng.inc). Written at boot before deploy so the
 # guest's own wall-clock cron-tick never races the suite; never gates the tick verb.
-PFB_CRON_DISABLE_PATH = f"{PFB_DBDIR}/.pfb_cron_disable"
+PFB_CRON_DISABLE_PATH = f"{PFB_OUTPOSTDIR}/.pfb_cron_disable"
 
 
 def write_local_feed(vm: SmokeVM, name: str, contents: str, *, timeout: float = 30.0) -> str:
@@ -5273,7 +5275,7 @@ def member_present(members: list[str], ip: str) -> bool:
 
 # The ADR-61 ledger the version 2 apply files Core's Update issues in (pfb_outpost_issues()), and the module-default
 # IP placeholder the apply pads an empty IP set's table with (#4196).
-SYNC_STATUS_FILE = f"{PFB_DBDIR}/pfb_sync_status.json"
+SYNC_STATUS_FILE = f"{PFB_OUTPOSTDIR}/pfb_sync_status.json"
 IP_PLACEHOLDER = "127.1.7.7"
 
 
@@ -5884,7 +5886,7 @@ def dump_diagnostics(vm: SmokeVM) -> None:
             # The listing above shows only presence/size; the tick (ADR-43) failures need
             # the actual per-job next_due values as they were at failure time.
             "due-ledger content (pfb_due_ledger.json)",
-            "cat /var/db/pfblockerng/pfb_due_ledger.json 2>/dev/null || echo '(absent)'",
+            "cat /var/db/pfb_outpost/pfb_due_ledger.json 2>/dev/null || echo '(absent)'",
         ),
         (
             # Target unbound.conf only — a recursive grep over /var/unbound is slow

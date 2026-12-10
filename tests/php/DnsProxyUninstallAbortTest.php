@@ -57,7 +57,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 
 	/**
 	 * @param array<string,mixed> $scenario extra worker scenario keys: stored, unmigratedPolicy, state (a directory a second run continues from), observer (Unbound runs the proxy's observer), refuseWrite (a write_config() that pfSense refuses: match and answer), startThrows, proxyWontStart, clientIp (client-IP metrics on)
-	 * @return array{returned:bool,interface:?string,pythonScript:?string,unboundConf:string,sections:list<string>,services:list<string>,menus:list<string>,foreign:bool,pending:bool,dbCanary:bool,logCanary:bool,rawFeed:bool,rcScript:bool,rcSameAsBaseline:bool,running:list<string>,events:list<string>,lockHeld:bool,notices:list<string>,writes:list<string>,exit:int,state:string}
+	 * @return array{returned:bool,interface:?string,pythonScript:?string,unboundConf:string,sections:list<string>,services:list<string>,menus:list<string>,foreign:bool,pending:bool,dbCanary:bool,outpostCanary:bool,logCanary:bool,rawFeed:bool,rcScript:bool,rcSameAsBaseline:bool,running:list<string>,events:list<string>,lockHeld:bool,notices:list<string>,writes:list<string>,exit:int,state:string}
 	 */
 	private function removal(string $failure, string $keep, array $scenario = []): array
 	{
@@ -262,6 +262,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertTrue($removal['pending'], 'the pending-changes marker, the first thing the teardown clears, is still there');
 		$this->assertTrue($removal['dbCanary'], 'the data directory, which a Keep Settings off removal wipes after the teardown, is kept');
 		$this->assertTrue($removal['logCanary'], 'and so is the log directory');
+		$this->assertTrue($removal['outpostCanary'], "and so is the driver's folder");
 		$this->assertTrue($removal['rcScript'], 'Core\'s rc script is kept');
 		$this->assertContains('pfblockerngdns', $removal['sections'], 'the package config sections are not wiped');
 		$this->assertContains('pfblockerngipsettings', $removal['sections']);
@@ -360,6 +361,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertFalse($removal['rawFeed'], 'and the raw feed it was read from');
 		$this->assertSame($keep === 'on', $removal['dbCanary'], 'the data directory goes only with Keep Settings off');
 		$this->assertSame($keep === 'on', $removal['logCanary'], 'so does the log directory');
+		$this->assertSame($keep === 'on', $removal['outpostCanary'], "and the driver's folder (#4450)");
 		$this->assertSame($keep === 'on', in_array('pfblockerngipsettings', $removal['sections'], TRUE), 'and the package config sections');
 		$this->assertSame(self::THEIRS, $removal['services'], 'pfSense\'s deletion of the package\'s registrations stands: only other packages\' remain');
 		$this->assertSame([], array_filter($removal['menus'], static fn (string $menu): bool => str_contains($menu, 'pfBlockerNG')), 'and its menu entry');

@@ -137,7 +137,7 @@ final class TickCronInstallTest extends TestCase
 
 	public function testDisablePathDefaultsToGlobalPfbDbdir(): void
 	{
-		$this->assertSame("{$GLOBALS['pfb']['dbdir']}/.pfb_cron_disable", pfb_cron_disable_path());
+		$this->assertSame("{$GLOBALS['pfb']['outpostdir']}/.pfb_cron_disable", pfb_cron_disable_path());
 	}
 
 	public function testCronNotDisabledWhenFlagAbsent(): void

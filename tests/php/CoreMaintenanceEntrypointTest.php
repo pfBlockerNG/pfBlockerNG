@@ -15,7 +15,7 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 	protected function setUp(): void
 	{
 		$this->dir = sys_get_temp_dir() . '/pfb maintenance \' ' . bin2hex(random_bytes(6));
-		foreach (['db/pfblockerng', 'log/pfblockerng', 'tmp'] as $sub) {
+		foreach (['db/pfblockerng', 'db/pfb_outpost', 'log/pfblockerng', 'tmp'] as $sub) {
 			$this->assertTrue(mkdir("{$this->dir}/{$sub}", 0755, TRUE));
 		}
 		file_put_contents("{$this->dir}/pending", 'pending apply');
@@ -87,7 +87,7 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 	#[DataProvider('sentinelContents')]
 	public function testTheVerbRunsTheTickWithTheSentinelPresent(string $content): void
 	{
-		file_put_contents("{$this->dir}/db/pfblockerng/.pfb_cron_disable", $content);
+		file_put_contents("{$this->dir}/db/pfb_outpost/.pfb_cron_disable", $content);
 		$this->assertRealTickDuties($this->runVerb('core_maintenance'));
 	}
 
@@ -105,7 +105,7 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 	public function testTheVerbRunsTheTickAndExitsZeroWhateverTheGatesSay(bool $enabled, bool $sentinel): void
 	{
 		if ($sentinel) {
-			touch("{$this->dir}/db/pfblockerng/.pfb_cron_disable");
+			touch("{$this->dir}/db/pfb_outpost/.pfb_cron_disable");
 		}
 		$this->assertRealTickDuties($this->runVerb('core_maintenance', $enabled));
 	}
@@ -133,7 +133,7 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 	private function assertDutyLocksTaken(): void
 	{
 		foreach (['pfb_ss_refresh.lock', 'pfb_apply_reconcile.lock'] as $lock) {
-			$this->assertFileExists("{$this->dir}/db/pfblockerng/{$lock}", "real tick reached {$lock}");
+			$this->assertFileExists("{$this->dir}/db/pfb_outpost/{$lock}", "real tick reached {$lock}");
 		}
 	}
 
@@ -144,7 +144,7 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 		$this->assertFileExists("{$this->dir}/initialized");
 		$this->assertFileExists("{$this->dir}/settings-failed", 'the real tick attempted its Core settings notice');
 		$this->assertDutyLocksTaken();
-		$this->assertFileDoesNotExist("{$this->dir}/db/pfblockerng/pfb_due_ledger.json", 'the tick keeps no SafeSearch or reconciliation ledger entry');
+		$this->assertFileDoesNotExist("{$this->dir}/db/pfb_outpost/pfb_due_ledger.json", 'the tick keeps no SafeSearch or reconciliation ledger entry');
 		$notices = (string) file_get_contents("{$this->dir}/notices.json");
 		$this->assertStringContainsString('did not start the apply Update', $notices, 'tick-shaped fixture has a real pending apply');
 		$this->assertSame('pending apply', file_get_contents("{$this->dir}/pending"), 'failed admission retains pending work');
@@ -157,13 +157,13 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 
 	public function testDirectoryIsNotASentinel(): void
 	{
-		mkdir("{$this->dir}/db/pfblockerng/.pfb_cron_disable");
+		mkdir("{$this->dir}/db/pfb_outpost/.pfb_cron_disable");
 		$this->assertRealTickDuties($this->runVerb('core_maintenance'));
 	}
 
 	public function testDirectTickRemainsLiveWithTheSentinelPresent(): void
 	{
-		touch("{$this->dir}/db/pfblockerng/.pfb_cron_disable");
+		touch("{$this->dir}/db/pfb_outpost/.pfb_cron_disable");
 		$this->assertRealTickDuties($this->runVerb('direct-tick'));
 	}
 
@@ -172,7 +172,7 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 		$run = $this->runVerb('core_maintenance_wrong');
 		$this->assertSame(0, $run['exit'], $run['stdout'] . $run['stderr']);
 		$this->assertFileDoesNotExist("{$this->dir}/settings-failed");
-		$this->assertFileDoesNotExist("{$this->dir}/db/pfblockerng/pfb_due_ledger.json");
+		$this->assertFileDoesNotExist("{$this->dir}/db/pfb_outpost/pfb_due_ledger.json");
 	}
 
 	public function testWrapperExecsOnlyTheProductionMaintenanceVerb(): void

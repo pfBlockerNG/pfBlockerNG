@@ -4,7 +4,7 @@ The dashboard widget (``pfblockerng.widget.php``) no longer reads ``error.log``/
 ``py_error.log``: both status icons (IP row ``PFBSTATUS``, DNSBL row
 ``DNSBLSTATUS``) and the reporting list (``pfBlockerNG_get_failed()``) are pure
 readers of the sync-status ledger (``pfb_sync_status.json`` under
-``$pfb['dbdir']``, merged with the decider's own ledger, which Core reports as
+``$pfb['outpostdir']``, merged with the decider's own ledger, which Core reports as
 ``dnsbl.ledger`` of ``GetDNSStatus``, issue #4459). A plain authenticated GET of the widget page renders
 BOTH the icon row (``pfBlockerNG_get_header()``) and the reporting list
 (``pfBlockerNG_get_failed()``) inline (widget.php:1009/1027) -- no AJAX query
@@ -52,9 +52,9 @@ if TYPE_CHECKING:
 
 WIDGET_PAGE = "/widgets/widgets/pfblockerng.widget.php"
 
-# $pfb['dbdir'] (the PHP-owned ledger, helpers.PFB_DBDIR). The decider's own ledger is
+# $pfb['outpostdir'] (the PHP-owned ledger, helpers.PFB_OUTPOSTDIR). The decider's own ledger is
 # held by Core and read through GetDNSStatus (issue #4459): no file to seed.
-_LEDGER_DIR = helpers.PFB_DBDIR
+_LEDGER_DIR = helpers.PFB_OUTPOSTDIR
 _LEDGER_PATH = f"{_LEDGER_DIR}/pfb_sync_status.json"
 
 ICON_GREEN = "fa-solid fa-check-circle text-success"

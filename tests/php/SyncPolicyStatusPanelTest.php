@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
  * The receiver panel shows only what this node recorded when a peer sent it a policy: the receive
  * record, the apply record (a row of its own, never folded into the receipt), drift, effective-policy
  * findings and copied-object findings. The sender panel shows only what this node did on its last sync
- * pass ({dbdir}/pfb_sync_send.json, one entry per target) and never claims what a peer did with it:
+ * pass ({outpostdir}/pfb_sync_send.json, one entry per target) and never claims what a peer did with it:
  * it must not say supported, accepted, applied, drifting or "in sync". Every stored value, including a
  * peer-controlled client error, is escaped on output and a client error never carries the password.
  */
@@ -57,6 +57,7 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_sync_panel_' . bin2hex(random_bytes(6));
 		mkdir($this->dir, 0700);
 		$GLOBALS['pfb']['dbdir']          = $this->dir;
+		$GLOBALS['pfb']['outpostdir']          = $this->dir;
 		$GLOBALS['pfb']['log']            = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dir}/pfb_pending_changes";
 		$GLOBALS['pfb_test_logger_calls'] = [];
@@ -1070,8 +1071,8 @@ final class SyncPolicyStatusPanelTest extends TestCase
 		$page = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_sync.php');
 
 		$form     = strpos($page, 'print ($form);');
-		$receiver = strpos($page, "print pfb_sync_receiver_panel(pfb_sync_receive_state_read(\$pfb['dbdir']), pfb_sync_receive_drift(\$pfb['dbdir']), pfb_sync_findings_read(\$pfb['dbdir']), pfb_sync_copied_read(\$pfb['dbdir']));");
-		$sender   = strpos($page, "print pfb_sync_sender_panel(pfb_sync_send_state_read(\$pfb['dbdir']));");
+		$receiver = strpos($page, "print pfb_sync_receiver_panel(pfb_sync_receive_state_read(\$pfb['outpostdir']), pfb_sync_receive_drift(\$pfb['outpostdir']), pfb_sync_findings_read(\$pfb['outpostdir']), pfb_sync_copied_read(\$pfb['outpostdir']));");
+		$sender   = strpos($page, "print pfb_sync_sender_panel(pfb_sync_send_state_read(\$pfb['outpostdir']));");
 
 		$this->assertNotFalse($form);
 		$this->assertNotFalse($receiver, 'the receiver panel is built from this node\'s own records');

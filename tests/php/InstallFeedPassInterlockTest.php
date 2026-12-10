@@ -23,7 +23,7 @@ final class InstallFeedPassInterlockTest extends TestCase
 		$this->dbdir = sys_get_temp_dir() . '/pfb_install_interlock_' . uniqid('', TRUE);
 		mkdir($this->dbdir, 0755, TRUE);
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'] ?? [], [
-			'dbdir'  => $this->dbdir,
+			'dbdir'  => $this->dbdir, 'outpostdir' => $this->dbdir,
 			'log'    => "{$this->dbdir}/pfblockerng.log",
 			'errlog' => "{$this->dbdir}/error.log",
 		]);

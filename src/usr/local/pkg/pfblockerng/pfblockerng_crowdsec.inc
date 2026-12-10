@@ -25,7 +25,7 @@
 const PFB_CROWDSEC_PAGE = '/pfblockerng/pfblockerng_crowdsec.php';
 const PFB_CROWDSEC_STATUS_PAGE = '/pfblockerng/pfblockerng_crowdsec_status.php';
 // Present while the bouncer's rules are in the filter (pfb_crowdsec_apply()): a change of whether it should run reloads the filter
-const PFB_CROWDSEC_RULES_MARK = '/var/db/pfblockerng/crowdsec_rules.on';
+const PFB_CROWDSEC_RULES_MARK = '/var/db/pfb_outpost/crowdsec_rules.on';
 // The status's address families (go/pfb_core/crowdsec ipTypes) and their tables (D3)
 const PFB_CROWDSEC_TABLES = ['ipv4' => 'crowdsec_v4', 'ipv6' => 'crowdsec_v6'];
 // Each family's inbound and outbound rule's tracker (ridentifier, #4159), which filterlog logs; fixed across reloads and upgrades.
