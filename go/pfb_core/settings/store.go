@@ -92,32 +92,18 @@ func (s *Store) load(ctx context.Context, writeBack bool) error {
 	if err != nil {
 		return err
 	}
-	var values map[string]map[string]any
-	var faults []string
-	renamed := Renamed{}
+	var r read
 	if stored.Initialized {
-		// A projection or field the backend does not hold yet (the schema grew) is its default; a retired field is dropped and
-		// a legacy token read as its current value; any other field or value this schema does not know refuses the read,
-		// since dropping a stored setting needs a migration.
-		values = make(map[string]map[string]any, len(s.schema.Projections))
-		for _, p := range s.schema.Projections {
-			z := newSanitizer(p, stored.Projections[p.ID])
-			v, errs := applyAs(p, defaults(p), upgraded(p, stored.Projections[p.ID], z), p.ID, false) // a load adds no item: it reads what is held
-			if errs != nil {
-				return fmt.Errorf("the stored settings are not valid: %s: %s", errs[0].Field, errs[0].Message)
-			}
-			values[p.ID] = v
-			if len(z.renamed) > 0 {
-				renamed[p.ID] = z.renamed
-			}
-			faults = append(faults, z.faults...)
+		var errs []FieldError
+		var unknown []string
+		if r, errs, unknown = readDocument(s.schema, stored.Projections); errs != nil {
+			return fmt.Errorf("the stored settings are not valid: %s: %s", errs[0].Field, errs[0].Message)
 		}
-		for _, id := range slices.Sorted(maps.Keys(stored.Projections)) {
-			if _, ok := values[id]; !ok {
-				return fmt.Errorf("the stored settings hold projection %s, which this Core does not know", id)
-			}
+		if unknown != nil {
+			return fmt.Errorf("the stored settings hold projection %s, which this Core does not know", unknown[0])
 		}
 	}
+	values, renamed, faults := r.values, r.renamed, r.faults
 	if writeBack && renamesAny(renamed) {
 		if _, err := s.backend.Write(ctx, stored.Revision, values, renamed); err == nil {
 			return s.load(ctx, false)
@@ -132,6 +118,53 @@ func (s *Store) load(ctx context.Context, writeBack bool) error {
 	s.mu.Unlock()
 	s.notify(ctx, faults)
 	return nil
+}
+
+// read is what a load makes of a whole stored document: its values, what it sanitised, and the faults it notifies.
+type read struct {
+	values  map[string]map[string]any
+	renamed Renamed
+	faults  []string
+}
+
+// readDocument reads projections, a backend's whole document, under schema: a projection or field the document does not hold
+// (the schema grew) is its default; a retired field is dropped and a legacy token read as its current value; any other field or
+// value schema does not know is a field error, and a projection it does not know is named in unknown (sorted), since dropping
+// a stored setting needs a migration. A load adds no item: it reads what is held, so no list item is held to its Admit.
+func readDocument(schema Schema, projections map[string]map[string]json.RawMessage) (read, []FieldError, []string) {
+	r := read{values: make(map[string]map[string]any, len(schema.Projections)), renamed: Renamed{}}
+	var errs []FieldError
+	for _, p := range schema.Projections {
+		z := newSanitizer(p, projections[p.ID])
+		v, perr := applyAs(p, defaults(p), upgraded(p, projections[p.ID], z), p.ID, false)
+		errs = append(errs, perr...)
+		r.values[p.ID] = v
+		if len(z.renamed) > 0 {
+			r.renamed[p.ID] = z.renamed
+		}
+		r.faults = append(r.faults, z.faults...)
+	}
+	var unknown []string
+	for _, id := range slices.Sorted(maps.Keys(projections)) {
+		if _, ok := r.values[id]; !ok {
+			unknown = append(unknown, id)
+		}
+	}
+	return r, errs, unknown
+}
+
+// Check is a load's verdict on projections, a candidate for a backend's whole document, with no backend or Store (#4548):
+// a *ValidationError naming every field at fault and then each projection schema does not know, or nil for a document a load
+// accepts. The faults are those that load would notify: the values it leaves out.
+func Check(schema Schema, projections map[string]map[string]json.RawMessage) ([]string, error) {
+	r, errs, unknown := readDocument(schema, projections)
+	for _, id := range unknown {
+		errs = append(errs, FieldError{Field: id, Message: "no such projection"})
+	}
+	if errs != nil {
+		return r.faults, &ValidationError{Fields: errs}
+	}
+	return r.faults, nil
 }
 
 // renamesAny reports whether r renames a stored value to a clean one: a value left out ("") is no reason to write.

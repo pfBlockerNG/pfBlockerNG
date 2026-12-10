@@ -344,6 +344,30 @@ generation change. A fault is the same `invalid_argument` with the same field er
 `SaveSettings` applies: a page's dry run sends the projection as `config.xml` holds it, which may carry an entry Core has
 not loaded yet. A pass says the values are valid, not that a later `SaveSettings` finds the revision unchanged.
 
+#### Checking a whole settings document offline
+
+`ValidateSettings` needs a running Core and checks changes over what it holds. A platform that renders a whole candidate
+configuration and checks it before placing it, as Andaru's apply does with each service's own validator (issue #4548), uses
+`pfb-core --check-settings` instead: no socket, no state directory, no lock, no backend read or write, nothing published
+or applied.
+
+```text
+pfb-core --check-settings < document
+```
+
+- **Input.** The candidate document on stdin, as a [settings backend](#settings-backends) holds it: one JSON object,
+  projection id → field → value (the shape of `InitializeSettings`' `settings` and of the adapter's `settings` reply), read-only
+  projections included. A projection or field it leaves out is its default.
+- **Check.** The one Core runs when it reads its backend (`settings.Check`, which the store's load shares): every value
+  validated as stored, a retired field dropped, a legacy token read as its current value. As at a load, an entry is not held
+  to the rule for an entry a write adds to `noAaaaList`.
+- **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "..."}], "faults": [...]}`,
+  both lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it, in schema
+  order, then each projection Core does not know, `"message": "no such projection"`), and the values Core would leave out of a
+  document it still loads (the faults a load notifies).
+- **Exit status.** 0 when Core would load the document, 1 when not, 2 for a usage error (any other flag or an argument) or
+  input that is not such an object (nothing on stdout, the reason on stderr).
+
 ### Projection `dns`
 
 The DNSBL resolver settings pfB-DNS serves. Issue #4303: pfB-DNS runs in Core's process, so it reads this projection and
