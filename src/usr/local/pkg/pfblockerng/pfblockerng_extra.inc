@@ -6407,7 +6407,8 @@ function pfb_core_update_pending_apply(): bool
 
 /**
  * Whether the Outpost's own files ask for a feed pass that no schedule asked for: a `*.fail` marker of an enabled feed
- * (scheduled updates on, the feed's group enabled). A runtime model that cannot be built asks for nothing.
+ * (scheduled updates on, the feed's group enabled), in the folders Core's feed stages keep them in: `original` for IP
+ * feeds and `dnsbl` for DNSBL feeds. A runtime model that cannot be built asks for nothing.
  */
 function pfb_core_update_retry_due(): bool
 {
@@ -6422,7 +6423,7 @@ function pfb_core_update_retry_due(): bool
 			$enabled[substr($id, strpos($id, ':') + 1)] = TRUE;
 		}
 	}
-	foreach (['denydir', 'permitdir', 'matchdir', 'nativedir', 'dnsdir'] as $folder_key) {
+	foreach (['origdir', 'dnsdir'] as $folder_key) {
 		foreach (empty($pfb[$folder_key]) ? [] : (glob($pfb[$folder_key] . '/*.fail') ?: []) as $fail_file) {
 			if (isset($enabled[basename($fail_file, '.fail')])) {
 				return TRUE;
