@@ -161,6 +161,13 @@ func (u *updater) workList() error {
 	if u.program == "" {
 		return errors.New("the loop needs the apply program (--update-cmd)")
 	}
+	// issue #4450: the list folders and the GeoIP share are Core's to make; the package makes the database folder only
+	for _, d := range []string{u.db("original"), u.db("dnsbl"), u.db("deny"), u.db("permit"), u.db("match", "generated"),
+		u.db("native"), u.db("ET"), u.loop.GeoIPDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return fmt.Errorf("the folder %s was not made: %w", d, err)
+		}
+	}
 	u.snap = map[string]map[string]any{}
 	for _, id := range loopProjections {
 		v, err := u.settings.GetClear(id)

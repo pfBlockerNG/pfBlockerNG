@@ -62,6 +62,7 @@ final class CoreFolderReadsTest extends TestCase
 		self::WWW . 'pfblockerng_log.php :: (top level) :: maxmind_ver' => "the Logs page's Core logs, read through Core",
 		self::WWW . 'pfblockerng_category_edit.php :: (top level) :: usr/local/share/pfb_core' => 'help text: a local feed path, which Core reads',
 		self::PKG . 'pfblockerng.sh :: (shell) :: usr/local/share/GeoIP' => "unmounts the Unbound chroot's mounts of it",
+		self::PKG . 'pfblockerng.sh :: (shell) :: /var/db/pfblockerng' => "keeps Core's tree out of the RAM-disk archive's restore (issue #4450)",
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dbdir\']' => "defines Core's database folder and its lists",
 		self::PKG . 'pfblockerng.inc :: (top level) :: /var/db/pfblockerng' => 'the folders a file:// feed may sit in, which Core reads',
 		self::PKG . 'pfblockerng.inc :: pfb_feed_local_dirs :: $pfb[\'dbdir\']' => 'the folders a file:// feed may sit in, which Core reads',
@@ -96,16 +97,14 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: usr/local/share/GeoIP',
 		self::PKG . 'pfblockerng.inc :: pfb_clear_contents :: $pfb[\'dbdir\']',
 		self::PKG . 'pfblockerng.inc :: pfblockerng_php_pre_deinstall_command :: $pfb[\'dbdir\']',
-		self::PKG . 'pfblockerng.sh :: (shell) :: /var/db/pfblockerng',
 	];
 
 	/** The listed places that name the path on more than one line, and on how many. */
 	private const LINES = [
 		self::PKG . 'pfblockerng.inc :: (top level) :: usr/local/share/pfb_core' => 4,
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: pfblockerng_asn.txt' => 2,
-		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'ccdir\']' => 2,
 		self::PKG . 'pfblockerng.inc :: pfb_geoip_generation_read_lock :: $pfb[\'ccdir\']' => 2,
-		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'corelogdir\']' => 7,
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'corelogdir\']' => 6,
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'corelogdir\']' => 3,
 		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'dbdir\']' => 1,
 		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'geoipshare\']' => 2,
@@ -114,11 +113,10 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dns_reply.log' => 2,
 		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'dnslog\']' => 3,
 		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'dnsreplylog\']' => 3,
-		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dbdir\']' => 12,
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dbdir\']' => 11,
 		self::PKG . 'pfblockerng.inc :: (top level) :: /var/db/pfblockerng' => 3,
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'dbdir\']' => 3,
 		self::PKG . 'pfblockerng.inc :: pfb_clear_contents :: $pfb[\'dbdir\']' => 2,
-		self::PKG . 'pfblockerng.sh :: (shell) :: /var/db/pfblockerng' => 8,
 		self::PKG . 'pfblockerng_geoip.inc :: pfb_geoip_reputation_page :: /var/db/pfblockerng' => 3,
 		self::WWW . 'pfblockerng_category_edit.php :: (top level) :: /var/db/pfblockerng' => 2,
 		self::WWW . 'pfblockerng_log.php :: (top level) :: $pfb[\'dbdir\']' => 3,

@@ -17,6 +17,8 @@ final class GeoipPublicationLockTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_geoip_lock_' . bin2hex(random_bytes(8));
 		$this->assertTrue(mkdir($this->dir, 0700, TRUE));
 		$GLOBALS['pfb']['ccdir'] = $this->dir;
+		// issue #4450: Core's publisher makes the lock file; a reader never does
+		$this->assertTrue(touch($this->dir . '/.pfb_generation.lock'));
 		$GLOBALS['continents'] = ['pfB_Europe' => 0];
 	}
 

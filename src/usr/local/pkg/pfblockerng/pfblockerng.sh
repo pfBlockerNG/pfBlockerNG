@@ -89,19 +89,9 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	# DNSBL python-integration cache (#468). SEPARATE base from the IP aliastables
 	# archive above -- different lifecycle (DNSBL changes, not IP-rule changes).
 	dnsblarchive="/usr/local/etc/pfb_dnsbl_cache.tar"
-	masterfile=/var/db/pfblockerng/masterfile
-	mastercat=/var/db/pfblockerng/mastercat
-	# issue #1084: pristine post-preprocessing feed snapshots (recompute memberlist inputs).
-	pfbsnap=/var/db/pfblockerng/snapshot/
 	errorlog=/var/log/pfblockerng/error.log
 
 	# Folder Locations
-	etdir=/var/db/pfblockerng/ET
-	pfbdb=/var/db/pfblockerng/
-	pfbmatch=/var/db/pfblockerng/match/
-	# issue #1250: machine-generated match artifacts, kept out of pfbmatch so a
-	# user-chosen Match-list header can never collide with them.
-	pfbmatchgen=/var/db/pfblockerng/match/generated/
 	pfsensealias=/var/db/aliastables/
 	# issue #4450: the driver's own files, never in a folder of Core's
 	pfboutpost=/var/db/pfb_outpost/
@@ -110,16 +100,8 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	# along with dnsbl_scrub + domaintldpy (the dropped build-time DNSBL passes).
 
 
-	if [ ! -d "${pfbdb}" ]; then mkdir "${pfbdb}"; fi
 	if [ ! -d "${pfsensealias}" ]; then mkdir "${pfsensealias}"; fi
 	if [ ! -d "${pfboutpost}" ]; then mkdir "${pfboutpost}"; fi
-	if [ ! -d "${pfbmatch}" ]; then mkdir "${pfbmatch}"; fi
-	if [ ! -d "${pfbmatchgen}" ]; then mkdir "${pfbmatchgen}"; fi
-	if [ ! -d "${pfbsnap}" ]; then mkdir "${pfbsnap}"; fi
-	if [ ! -d "${etdir}" ]; then mkdir "${etdir}"; fi
-
-	if [ ! -f "${masterfile}" ]; then touch "${masterfile}"; fi
-	if [ ! -f "${mastercat}" ]; then touch "${mastercat}"; fi
 fi
 
 

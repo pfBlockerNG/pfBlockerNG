@@ -11,8 +11,8 @@ import (
 // so an upgraded box keeps its downloads and country lists: each regular file Core downloads (MaxMind's GeoLite2-Country
 // edition, ipinfo's asn.*) and the country folder cc, by rename. A link never moves (a nightly box's downloader made some:
 // nightly-to-nightly needs no migration), nor does what is not Core's: another GeoLite2 edition, an archive's notices. An
-// entry dir already holds is kept, except a country folder holding nothing but the driver's GeoIP read lock file (the package
-// makes it empty, and the read lock can leave its lock file in it), which the moved one replaces.
+// entry dir already holds is kept, except a country folder holding nothing but the driver's GeoIP read lock file (a nightly's
+// package made it empty, and its read lock could leave its lock file in it), which the moved one replaces.
 func moveGeoIP(from, dir string, logf func(string, ...any)) {
 	entries, err := os.ReadDir(from)
 	if err != nil {
