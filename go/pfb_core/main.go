@@ -82,8 +82,8 @@
 //	                    file moves: a link, or a move that fails (logged), stays where it is, and that database starts over
 //	--db-from PATH
 //	                    the folder 4.0 kept Core's database in (#4450): at start, its folders and Core's own files there move into
-//	                    --db-dir, a subfolder of it, unless --db-dir has them already. A link, the settings snapshots and what
-//	                    is not Core's stay: the folder is root's
+//	                    --db-dir, a subfolder of it, unless --db-dir has them already; the top-1m list moves with its whole
+//	                    baseline or not at all. A link, the settings snapshots and what is not Core's stay: the folder is root's
 //	--log-from PATH
 //	                    the folder an earlier install kept Core's logs in (#4450): at start, each of them --log-dir does not have
 //	                    yet moves from there into --log-dir. Only a regular file moves; the package's main, error and extras logs

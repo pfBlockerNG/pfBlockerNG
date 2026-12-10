@@ -128,6 +128,7 @@ func TestCoreKeepsTheTop1mBaselineWithItsList(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(from, "mylist.tar.gz"), "admin's")
 	writeFile(t, filepath.Join(from, "ut1.tar.gz"), "ut1")
+	writeFile(t, filepath.Join(from, "top-1m.update"), "") // the allowlist's rebuild marker is no part of the baseline
 
 	moveCoreDB(from, dir, func(format string, args ...any) { t.Errorf("logged: "+format, args...) })
 
@@ -138,6 +139,12 @@ func TestCoreKeepsTheTop1mBaselineWithItsList(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
 			t.Errorf("4.0's %s was moved beside the list Core holds", name)
 		}
+		if got := readFile(t, filepath.Join(from, name)); got != "then" {
+			t.Errorf("4.0's %s = %q, want it left at the top", name, got)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "top-1m.update")); err != nil {
+		t.Errorf("the top-1m marker did not move: %v", err)
 	}
 	if got := readFile(t, filepath.Join(from, "mylist.tar.gz")); got != "admin's" {
 		t.Errorf("the admin's archive = %q, want it kept at the top", got)
