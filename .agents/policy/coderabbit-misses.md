@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `93790f241`  pkg: keep the driver's own files in /var/db/pfb_outpost  (#4530) — skipped at 128 files (over the 100 cap); Codex clean
 - `0c4f2bc3d`  core: publish an AS with no prefix of the family as an empty list  (#4481) — one review on an earlier head; two quota notices on the fix heads
 - `1a356a59b`  feeds: decode the &amp; layers 3.1.0_14 left in feed URLs  (#4482) — never asked
 - `9aae02f83`  widget: name the feed or set of each Core issue in the failed list  (#4479) — never asked
