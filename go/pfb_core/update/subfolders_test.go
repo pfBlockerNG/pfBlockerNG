@@ -35,3 +35,20 @@ func TestAnUpdateMakesTheListFoldersItWritesIn(t *testing.T) {
 		}
 	}
 }
+
+// Issue #4450: a fresh install has no GeoIP share to move, and the package no longer makes it, so an Update makes the share
+// before Extras downloads into it (the conversion publishes the country folder in it).
+func TestAnUpdateMakesTheGeoIPShareItWritesIn(t *testing.T) {
+	fx := newLoopFixture(t)
+	if err := os.RemoveAll(fx.geoip); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := fx.run(t, manual()); err != nil {
+		t.Fatalf("run = %v, want success", err)
+	}
+
+	if info, err := os.Lstat(fx.geoip); err != nil || !info.IsDir() {
+		t.Errorf("%s after the Update: %v, want a folder", fx.geoip, err)
+	}
+}
