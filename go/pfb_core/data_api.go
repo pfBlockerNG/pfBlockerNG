@@ -9,9 +9,10 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
 
-// feedDataNames are the lists an Update writes in Core's database folder, and the files of 3.x's that may still sit beside them.
-var feedDataNames = []string{"original", "dnsbl", "dnsblorig", "deny", "permit", "match", "native", "ET", "snapshot", "masterfile",
-	"mastercat"}
+// feedDataNames are the lists in Core's database folder, and the masterfile and mastercat beside them.
+var feedDataNames = []string{
+	"original", "dnsbl", "dnsblorig", "deny", "permit", "match", "native", "ET", "snapshot", "masterfile", "mastercat",
+}
 
 // dataMethods is ClearFeedData (issue #4450): the wizard reset has Core empty its lists, since root writes nothing in Core's
 // database folder db. The lists are an Update's: while one runs, nothing is removed and the answer is conflict (gate nil: no
@@ -25,7 +26,9 @@ func dataMethods(db string, gate *update.Gate) map[string]method {
 			if err := decodeParams(params, &p); err != nil {
 				return nil, err
 			}
+			ran := false
 			remove := func() error {
+				ran = true
 				var errs []error
 				for _, name := range feedDataNames {
 					errs = append(errs, os.RemoveAll(filepath.Join(db, name)))
@@ -41,6 +44,8 @@ func dataMethods(db string, gate *update.Gate) map[string]method {
 			switch {
 			case errors.Is(err, update.ErrRunning):
 				return nil, newError(codeConflict, "an Update is running and writes the lists; ask again after it")
+			case err != nil && !ran:
+				return nil, newError(codeUnavailable, "nothing was removed: "+err.Error())
 			case err != nil:
 				return nil, newError(codeUnavailable, "the lists were not all removed: "+err.Error())
 			}
