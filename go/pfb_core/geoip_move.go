@@ -11,8 +11,8 @@ import (
 // so an upgraded box keeps its downloads and country lists: each regular file Core downloads (MaxMind's GeoLite2-Country
 // edition, ipinfo's asn.*) and the country folder cc, by rename. A link never moves (a nightly box's downloader made some:
 // nightly-to-nightly needs no migration), nor does what is not Core's: another GeoLite2 edition, an archive's notices. An
-// entry dir already holds is kept, except an empty folder (the package makes an empty country folder), which the moved one
-// replaces.
+// entry dir already holds is kept, except a folder holding no list (the package makes an empty country folder, and the
+// driver's GeoIP read lock can leave its lock file in it), which the moved one replaces.
 func moveGeoIP(from, dir string, logf func(string, ...any)) {
 	entries, err := os.ReadDir(from)
 	if err != nil {
@@ -32,8 +32,8 @@ func moveGeoIP(from, dir string, logf func(string, ...any)) {
 			continue
 		}
 		src, dst := filepath.Join(from, name), filepath.Join(dir, name)
-		if info, err := os.Lstat(dst); err == nil && info.IsDir() {
-			os.Remove(dst) // only an empty folder goes
+		if info, err := os.Lstat(dst); err == nil && info.IsDir() && onlyDotFiles(dst) {
+			os.RemoveAll(dst) // the package's empty folder, or one the driver's read lock left its lock file in
 		}
 		if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
 			continue
@@ -42,6 +42,17 @@ func moveGeoIP(from, dir string, logf func(string, ...any)) {
 			logf("GeoIP: %s was not moved into %s: %v", src, dir, err)
 		}
 	}
+}
+
+// onlyDotFiles reports whether dir holds nothing but dot files, which no country list is.
+func onlyDotFiles(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), ".") || e.IsDir() {
+			return false
+		}
+	}
+	return err == nil
 }
 
 // seedASNTable starts Core's ASN table from the one the package ships (issue #4450) when Core has none, or an older one: a
