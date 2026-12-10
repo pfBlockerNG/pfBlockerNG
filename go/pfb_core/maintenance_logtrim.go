@@ -43,14 +43,17 @@ func trimCoreLogs(dir string, values map[string]any, now time.Time) error {
 }
 
 // withLogTrim runs the maintenance tick, then trims Core's logs under hold, the admission an Update takes (issue #4519 M2):
-// while an Update runs the trim waits for the next tick, and no Update starts, so none appends, while a log is rewritten. A
-// failed trim is logged; the tick's own result is returned.
+// while an Update runs the trim waits for the next tick, and no Update starts, so none appends, while a log is rewritten. Once
+// Core is stopping (ctx ended) no trim starts. A failed trim is logged; the tick's own result is returned.
 func withLogTrim(run func(context.Context) error, hold func(func() error) error, trim func() error, logf func(string, ...any)) func(context.Context) error {
 	if run == nil || trim == nil {
 		return run
 	}
 	return func(ctx context.Context) error {
 		err := run(ctx)
+		if ctx.Err() != nil {
+			return err
+		}
 		if terr := hold(trim); terr != nil && !errors.Is(terr, update.ErrRunning) && !errors.Is(terr, update.ErrStopped) {
 			logf("Core's logs could not be trimmed: %v", terr)
 		}

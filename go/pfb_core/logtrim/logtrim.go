@@ -31,6 +31,9 @@ type Cap struct {
 
 const stampLayout = "2006-01-02 15:04:05"
 
+// chunk is how much of a row is read at once.
+const chunk = 64 << 10
+
 // Trim applies c to the log at path, read at now. It reports whether the log was rewritten. A missing log is nothing to
 // trim; a link, a file with a second hard link or anything but a regular file is an error and is left as it is.
 func Trim(path string, c Cap, mode Mode, now time.Time) (bool, error) {
@@ -98,7 +101,8 @@ func needed(f *os.File, n int64, c Cap, mode Mode, now time.Time) (bool, error) 
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return false, err
 	}
-	first, err := bufio.NewReader(f).ReadBytes('\n')
+	// a row's timestamp is in its first chunk: a long row is never read whole
+	first, err := bufio.NewReaderSize(f, chunk).ReadSlice('\n')
 	if len(first) == 0 {
 		if err == io.EOF {
 			return false, nil // an empty log
@@ -111,7 +115,8 @@ func needed(f *os.File, n int64, c Cap, mode Mode, now time.Time) (bool, error) 
 }
 
 // candidate writes to out what the log of n lines keeps: its last c.Lines lines (all of them without a line cap), then, with
-// an age cap, from the first of those with a timestamp within it on.
+// an age cap, from the first of those with a timestamp within it on. It streams each row in chunks and dates a row by its
+// first, so a row with no line break for many MiB is never held whole.
 func candidate(f *os.File, n int64, out io.Writer, c Cap, mode Mode, now time.Time) error {
 	skip := int64(0)
 	if c.Lines > 0 {
@@ -122,26 +127,34 @@ func candidate(f *os.File, n int64, out io.Writer, c Cap, mode Mode, now time.Ti
 	}
 	cutoff := now.Unix() - c.Days*86400
 	kept := c.Days == 0
-	r := bufio.NewReader(f)
+	r := bufio.NewReaderSize(f, chunk)
 	w := bufio.NewWriter(out)
+	start, keep := true, false // at a row's first chunk; whether the current row is written
 	for {
-		line, err := r.ReadBytes('\n')
-		if len(line) > 0 {
-			if skip > 0 {
-				skip--
-			} else {
-				if !kept {
-					ts, ok := lineStamp(bytes.TrimRight(line, "\r\n"), mode)
-					kept = ok && ts.Unix() >= cutoff
-				}
-				if kept {
-					if _, werr := w.Write(line); werr != nil {
-						return werr
+		part, err := r.ReadSlice('\n')
+		if len(part) > 0 {
+			if start {
+				if skip > 0 {
+					skip--
+					keep = false
+				} else {
+					if !kept {
+						ts, ok := lineStamp(bytes.TrimRight(part, "\r\n"), mode)
+						kept = ok && ts.Unix() >= cutoff
 					}
+					keep = kept
 				}
 			}
+			if keep {
+				if _, werr := w.Write(part); werr != nil {
+					return werr
+				}
+			}
+			start = part[len(part)-1] == '\n'
 		}
-		if err == io.EOF {
+		if err == bufio.ErrBufferFull {
+			continue
+		} else if err == io.EOF {
 			return w.Flush()
 		} else if err != nil {
 			return err

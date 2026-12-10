@@ -3496,6 +3496,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$cert = escapeshellarg($pfb['dns_proxy_cert']);
 	$crash = escapeshellarg($pfb['core_crash_file']);
 	$dbdir = escapeshellarg($pfb['dbdir']);
+	$corelogdir = escapeshellarg($pfb['corelogdir']);
 	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} --unbound-conf {$unboundConf} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
 	$quiet = PFB_CORE_RC_QUIET;
 	$launch = "\t{$daemon}{$quiet}\n";
@@ -3556,8 +3557,8 @@ EOF;
 	done
 
 {$certWrite}
-	# Core keeps its DNS statistics in its database folder, which a RAM-disk /var does not have at boot
-	/bin/mkdir -p {$dbdir}
+	# Core keeps its DNS statistics in its database folder and its logs in its log folder, which a RAM-disk /var does not have at boot
+	/bin/mkdir -p {$dbdir} {$corelogdir}
 	rc_stop internal || exit 1
 	# Anything the daemon runs that starts this service again must take the lock
 	unset PFB_CORE_START_LOCKED
