@@ -89,9 +89,6 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	# DNSBL python-integration cache (#468). SEPARATE base from the IP aliastables
 	# archive above -- different lifecycle (DNSBL changes, not IP-rule changes).
 	dnsblarchive="/usr/local/etc/pfb_dnsbl_cache.tar"
-	# ADR-06: pfbdnsblsuppression / pfbalexa (legacy TOP1M whitelist) removed
-	# (only used by the dropped dnsbl_scrub build-time whitelist/TOP1M removal;
-	# now applied at query time).
 	masterfile=/var/db/pfblockerng/masterfile
 	mastercat=/var/db/pfblockerng/mastercat
 	# issue #1084: pristine post-preprocessing feed snapshots (recompute memberlist inputs).

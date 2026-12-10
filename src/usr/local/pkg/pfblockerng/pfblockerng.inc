@@ -155,11 +155,6 @@ function pfb_install_suppression_cidr_seed(
 	$flush('pfBlockerNG: seeded the global Suppression CIDR Limit defaults for fresh install (issue #3413)');
 }
 
-function pfb_install_probe_cleanup(?callable $purge = NULL): void {
-	$purge ??= 'pfb_purge_probe_bodies';
-	$purge();
-}
-
 function pfb_lint_response(array $server, array $post, callable $allowed, callable $diagnostics): array {
 	$reply = static function (int $status, array $payload): array {
 		return [
@@ -790,9 +785,6 @@ $pfb['dnsbl_parse_err']	= "{$pfb['logdir']}/dnsbl_parsed_error.log";
 $pfb['ip_parse_err']	= "{$pfb['logdir']}/ip_parsed_error.log";
 
 $pfb['master']		= "{$pfb['dbdir']}/masterfile";
-$pfb['supptxt']		= "{$pfb['dbdir']}/pfbsuppression.txt";
-$pfb['supptxt_v6']	= "{$pfb['dbdir']}/pfbsuppression_v6.txt";	// ADR-53: IPv6 suppression customlist
-$pfb['dnsbl_supptxt']	= "{$pfb['dbdir']}/pfbdnsblsuppression.txt";
 // Legacy reports-cache path retained for exact upgrade cleanup only.
 $pfb['dnsbl_cache']	= '/var/unbound/pfb_py_cache.sqlite';
 $pfb['asn_cache']	= "{$pfb['outpostdir']}/asn_cache.sqlite";
@@ -6222,27 +6214,6 @@ function pfb_core_feed_group_patch(array $stored, array $current, array $wanted,
 }
 
 /**
- * Flags the custom lists of $projection's groups that differ from $was (name => the list before the write) for a rebuild on the next
- * update pass, as the Groups editor does when it changes one (issue #3946): `<list folder of the group's action>/<name>_custom<_v4|_v6|>.update`.
- * A group whose action has no list folder (Disabled) is not flagged. Call once the write is stored.
- *
- * @param array<string, string> $was
- * @param callable(): array<string, string> $interfaces
- */
-function pfb_core_custom_list_flag(string $projection, array $was, callable $interfaces): void {
-	$section = PFB_CORE_FEED_SECTIONS[$projection];
-	$suffix = ['feeds/ipv4' => '_v4', 'feeds/ipv6' => '_v6'][$projection] ?? '';
-	foreach (pfb_core_feed_groups($projection, $interfaces) as $n => $group) {
-		if ($group['customList'] !== ($was[$group['name']] ?? '')) {
-			$folder = pfb_determine_list_detail($group['action'], '', $section, $n)['folder'] ?? '';
-			if ($folder !== '') {
-				touch("{$folder}/{$group['name']}_custom{$suffix}.update");
-			}
-		}
-	}
-}
-
-/**
  * $stored (a section's groups or a group's rows) with Core's $wanted list merged in by key (issue #3937): the entries Core keeps take
  * the slots of the projected ones it keeps ($current, by stored index) in Core's order, each built by $patch(its stored index, the wanted entry);
  * new ones are appended (index NULL); every stored entry under a key Core dropped goes, the duplicates the read left out included; an
@@ -6712,7 +6683,7 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
  * issue #3941) and each table-driven projection merged into its keys (pfb_core_table_merge(), issue #4031); `ingest` is never written (a write that changes it is `invalid_argument`, after the revision check: a stale Core gets `conflict`), nor is a Blacklist provider's title or feed (issue #3978, the same way). It refuses with `conflict` when config.xml is no longer
  * at the revision Core read, and with `unavailable` when it could not change config.xml (a lock that stays taken, a refused
  * write_config(), a client-IP metrics privacy step that failed). A malformed request is `invalid_argument` and touches nothing.
- * Once the write is stored, each custom list it changed is flagged for a rebuild (pfb_core_custom_list_flag(), issue #3946). The
+ * Core rebuilds a changed custom list from the projection on its next Update, so nothing is flagged (issue #4450). The
  * interface lookup runs at most once per request. Calls Core, which waits on this, only for its DNS statistics methods: the client-IP
  * privacy step (pfb_metrics_client_save(), issue #4449).
  *
@@ -6826,12 +6797,11 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 				['field' => "dns.noAaaaList[{$i}].domain", 'message' => 'must be a domain the DNSBL page accepts'], array_keys($added)));
 		}
 		$changed = array_keys(array_filter(array_intersect_key($wanted, $fields), static fn(mixed $value, string $field): bool => $value !== $current[$field], ARRAY_FILTER_USE_BOTH));
-		$sections = $lists = [];
+		$sections = [];
 		foreach (PFB_CORE_FEED_SECTIONS as $projection => $section) {
 			$merged = pfb_core_feed_merge($projection, $request['settings'][$projection]['groups'], $interfaces, $request['renamed'][$projection] ?? []);
 			if ($merged !== NULL) {
 				$sections["installedpackages/{$section}/config"] = $merged;
-				$lists[$projection] = array_column(pfb_core_feed_groups($projection, $interfaces), 'customList', 'name');
 			}
 		}
 		$keys = pfb_core_schedule_merge($request['settings']['schedule'], $now['schedule'], $sections);
@@ -6877,14 +6847,6 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		}
 		if (pfb_dns_config_write_failed($written)) {
 			return pfb_core_settings_refusal('unavailable', 'pfSense refused the configuration write');
-		}
-		foreach ($lists as $projection => $was) {
-			pfb_core_custom_list_flag($projection, $was, $interfaces);
-		}
-		// As the DNSBL page's save: a changed TOP1M switch, count or inclusion list rebuilds the whitelist on the next Update
-		$top1m = array_flip(['top1m', 'top1mCount', 'top1mInclusions']);
-		if (array_intersect_key($request['settings']['policy/dnsbl'], $top1m) != array_intersect_key($now['policy/dnsbl'], $top1m)) {
-			touch("{$pfb['dbdir']}/top-1m.update");
 		}
 		pfb_mark_pending_changes();	// applies on the next Update, as the DNSBL and DNS General saves
 		return ['version' => 1, 'revision' => pfb_core_settings_revision(pfb_core_settings($interfaces))];
@@ -12267,211 +12229,6 @@ function pfb_metrics_configure_export(bool $enabled, string $dir = '/var/tmp/nod
 }
 
 
-/**
- * issue #1250: upgrade migration -- decide the fate of every top-level *.txt in the OLD
- * matchdir before machine-owned artifacts move into matchgendir under pfB_Match_* names. A
- * user's own Match-list file always carries a family suffix ('<header>_v4'/'_v6',
- * pfblockerng.inc's Download/Collect header build), so the un-suffixed 'ETMatch.txt' is
- * unambiguous; 'matchdedup_v4'/'match<header>_<fam>' can collide with a same-named user list
- * and are cross-referenced against the configured Deny/Match headers -- same shape as
- * pfb_matchgen_reap()'s keep-list, extended with the Match side for the collision check.
- * Pure: no filesystem writes, so the whole decision table is unit-testable.
- *
- * @param string[] $matchdir_files    Top-level basenames (with '.txt') found in matchdir.
- * @param string[] $existing_deny     $pfb['existing']['deny'] -- '<header>_v4'/'<header>_v6'.
- * @param string[] $existing_match    $pfb['existing']['match'] -- same shape, Match lists.
- * @param bool     $ccwhite_match     TRUE iff $pfb['ccwhite'] == 'match'.
- * @param string[] $matchgendir_files Basenames (with '.txt') already in matchgendir (no-clobber).
- * @return array{move: array<string,string>, leave: string[],
- *               undecidable: array<int,array{file:string,candidates:string[]}>}
- */
-function pfb_matchdir_migrate_plan(array $matchdir_files, array $existing_deny, array $existing_match, bool $ccwhite_match, array $matchgendir_files): array {
-	$plan = array('move' => array(), 'leave' => array(), 'undecidable' => array());
-
-	// No-clobber: record the move unless the destination already exists in matchgendir --
-	// covers both a genuine name clash and a re-run against an already-migrated file.
-	$plan_move = function (string $src, string $dest) use (&$plan, $matchgendir_files): void {
-		if (in_array($dest, $matchgendir_files, TRUE)) {
-			$plan['leave'][] = $src;
-		} else {
-			$plan['move'][$src] = $dest;
-		}
-	};
-
-	foreach ($matchdir_files as $pfb_file) {
-		if (substr($pfb_file, -4) !== '.txt') {
-			$plan['leave'][] = $pfb_file;
-			continue;
-		}
-		$pfb_stem = substr($pfb_file, 0, -4);
-
-		if ($pfb_stem === 'ETMatch') {
-			// No family suffix: unreachable by any user list -- always the ET artifact.
-			$plan_move($pfb_file, 'pfB_Match_ET_v4.txt');
-			continue;
-		}
-
-		// Anchored at the end, so an embedded underscore in the header (e.g.
-		// 'match_Spam_Feed_v4') never gets mis-split at the FIRST underscore; the ccwhite
-		// Exempt write is just a third candidate source cross-referenced like Deny/Match.
-		if (preg_match('/^match(.*)_(v4|v6)$/', $pfb_stem, $pfb_m)) {
-			$pfb_header     = $pfb_m[1];
-			$pfb_fam        = $pfb_m[2];
-			$pfb_deny_hit   = in_array("{$pfb_header}_{$pfb_fam}", $existing_deny, TRUE);
-			$pfb_match_hit  = in_array("match{$pfb_header}_{$pfb_fam}", $existing_match, TRUE);
-			// The consolidated write only ever produced the _v4 stem -- _v6 never collides.
-			$pfb_exempt_hit = ($pfb_header === 'dedup' && $pfb_fam === 'v4' && $ccwhite_match);
-
-			$pfb_candidates = array();
-			if ($pfb_deny_hit) {
-				$pfb_candidates[] = "Deny list \"{$pfb_header}\"";
-			}
-			if ($pfb_match_hit) {
-				$pfb_candidates[] = "Match list \"match{$pfb_header}\"";
-			}
-			if ($pfb_exempt_hit) {
-				$pfb_candidates[] = 'the consolidated ccwhite Exempt write';
-			}
-
-			if (count($pfb_candidates) >= 2) {
-				$plan['undecidable'][] = array('file' => $pfb_file, 'candidates' => $pfb_candidates);
-			} elseif ($pfb_deny_hit) {
-				$plan_move($pfb_file, "pfB_Match_Rep_{$pfb_header}_{$pfb_fam}.txt");
-			} elseif ($pfb_exempt_hit) {
-				$plan_move($pfb_file, 'pfB_Match_Exempt_v4.txt');
-			} else {
-				// Match-only (the user's file) or neither (an orphan -- the matchgendir
-				// reaper's problem, never re-homed into the namespace it'd be reaped from).
-				$plan['leave'][] = $pfb_file;
-			}
-			continue;
-		}
-
-		$plan['leave'][] = $pfb_file;
-	}
-
-	return $plan;
-}
-
-/**
- * issue #1250: upgrade migration -- build the Deny/Match header-name sets and the flattened
- * real-row list pfb_matchdir_migrate_plan() and pfb_matchdir_stale_localfile_refs() need,
- * mirroring the Outpost apply's header build ("{header}{vtype}", \W-stripped;
- * the '<alias>_custom' / DNSBLIP / GeoIP-continent synthetic rows) so the migration is fed the
- * SAME names the disk actually contains -- install.inc runs standalone, before any sync pass
- * populates $pfb['existing']. Match-set membership ignores list/row Disabled state: a stale
- * user file's own list may since have been disabled or retyped, so its history is unknowable
- * and every configured name must count (issue #1250). Pure: no filesystem/config writes.
- *
- * @param array<string,array<int,array<string,mixed>>> $lists_by_vtype ['_v4' => v4 list
- *        config rows, '_v6' => v6 list config rows] -- installedpackages/pfblockernglistsv{4,6}/config.
- * @param array<string,mixed>              $dnsbl_config      installedpackages/pfblockerngdnsblsettings/config/0.
- * @param array<string,array<string,mixed>> $continent_configs Continent alias => its config/0 (or []).
- * @return array{deny: string[], match: string[], rows: array<int,array{list:string,header:string,url:string}>}
- */
-function pfb_matchdir_config_headers(array $lists_by_vtype, array $dnsbl_config, array $continent_configs): array {
-	$deny  = array();
-	$match = array();
-	$rows  = array();
-
-	foreach ($lists_by_vtype as $pfb_vtype => $pfb_lists) {
-		foreach ($pfb_lists as $pfb_list) {
-			$pfb_action = $pfb_list['action'] ?? NULL;
-			$pfb_is_deny = pfb_group_action_valid($pfb_action, 'ipv4') && strpos($pfb_action, 'Deny') !== FALSE;
-
-			if (!empty($pfb_list['custom'])) {
-				$pfb_alias_norm = preg_replace('/\W/', '', (string) ($pfb_list['aliasname'] ?? ''));
-				if ($pfb_alias_norm !== '') {
-					$match[] = "{$pfb_alias_norm}_custom{$pfb_vtype}";
-					if ($pfb_is_deny) {
-						$deny[] = "{$pfb_alias_norm}_custom{$pfb_vtype}";
-					}
-				}
-			}
-
-			foreach ($pfb_list['row'] ?? [] as $pfb_row) {
-				$pfb_header_norm = preg_replace('/\W/', '', (string) ($pfb_row['header'] ?? ''));
-				if ($pfb_header_norm !== '') {
-					$match[] = "{$pfb_header_norm}{$pfb_vtype}";
-					if ($pfb_is_deny) {
-						$deny[] = "{$pfb_header_norm}{$pfb_vtype}";
-					}
-				}
-				if (!empty($pfb_row['url'])) {
-					$rows[] = array('list' => $pfb_list['aliasname'] ?? '', 'header' => $pfb_row['header'] ?? '', 'url' => $pfb_row['url']);
-				}
-			}
-		}
-	}
-
-	$pfb_dnsbl_action = pfb_dnsblip_action_value($dnsbl_config['action'] ?? NULL);
-	if (strpos($pfb_dnsbl_action, 'Deny') !== FALSE) {
-		$deny[] = 'DNSBLIP_v4';
-		$deny[] = 'DNSBLIP_v6';
-	}
-
-	foreach ($continent_configs as $pfb_alias => $pfb_cont_config) {
-		$pfb_cont_action = $pfb_cont_config['action'] ?? NULL;
-		if (pfb_group_action_valid($pfb_cont_action, 'geoip') && strpos($pfb_cont_action, 'Deny') !== FALSE) {
-			$deny[] = "{$pfb_alias}_v4";
-			$deny[] = "{$pfb_alias}_v6";
-		}
-	}
-
-	return array('deny' => $deny, 'match' => $match, 'rows' => $rows);
-}
-
-/**
- * issue #1250: upgrade migration -- find every configured IP-list row whose Localfile/`url`
- * still points at a matchdir artifact THIS RUN ACTUALLY MOVED. The GUI once instructed admins
- * to point a Match alias's Localfile at e.g. '/var/db/pfblockerng/match/ETMatch.txt'; any such
- * row breaks the moment that artifact moves, and we do not rewrite the admin's config for
- * them. Keyed on the plan's actual move list, not a filename shape -- a same-shaped user
- * file that was never moved must never trigger a repoint warning for a path that still exists.
- * Pure.
- *
- * @param array<int,array{list:string,header:string,url:string}> $rows Flattened
- *        pfblockernglistsv4/v6 rows (any action, any state -- any alias can consume a local file).
- * @param string   $matchdir        The OLD matchdir path (no trailing slash).
- * @param string[] $moved_basenames Basenames (with '.txt') pfb_matchdir_apply_moves() actually moved this run.
- * @return array<int,array{list:string,header:string,url:string}> The rows that reference one of them.
- */
-function pfb_matchdir_stale_localfile_refs(array $rows, string $matchdir, array $moved_basenames): array {
-	$hits = array();
-	foreach ($rows as $pfb_row) {
-		if (empty($pfb_row['url']) || dirname($pfb_row['url']) !== $matchdir) {
-			continue;
-		}
-		if (in_array(basename($pfb_row['url']), $moved_basenames, TRUE)) {
-			$hits[] = $pfb_row;
-		}
-	}
-	return $hits;
-}
-
-/**
- * issue #1250: upgrade migration -- apply the plan's renames with a live no-clobber
- * re-check (the plan's check ran against a snapshot; this is the guard at the actual
- * rename()). Returns the OLD basenames actually renamed: the stale-Localfile warning and
- * the 'Moved:' banner must be keyed on real outcomes, never the planned set -- a skipped
- * rename leaves the old file live and valid, so warning on it would be a false alarm.
- *
- * @param array<string,string> $moves       Old basename => new basename (the plan's 'move').
- * @param string               $matchdir    Source dir (no trailing slash).
- * @param string               $matchgendir Destination dir (no trailing slash).
- * @return string[] The old basenames whose rename actually succeeded.
- */
-function pfb_matchdir_apply_moves(array $moves, string $matchdir, string $matchgendir): array {
-	$applied = array();
-	foreach ($moves as $pfb_old => $pfb_new) {
-		$pfb_dest = "{$matchgendir}/{$pfb_new}";
-		if (!file_exists($pfb_dest) && @rename("{$matchdir}/{$pfb_old}", $pfb_dest)) {
-			$applied[] = $pfb_old;
-		}
-	}
-	return $applied;
-}
-
 // issue #1084: batch IP dedup/reputation recompute -- caller-side helpers. pfb_recompute()
 // (pfblockerng.sh) replaces duplicate()/dmax/pmax's incremental masterfile surgery with one
 // deterministic pass per family over pristine per-feed snapshots; these functions decide WHEN
@@ -12738,7 +12495,6 @@ function pfb_teardown_aggregate_aliases(): void {
 		foreach (array('v4', 'v6') as $family) {
 			$aliasname	= "pfB_{$type}_Aggregated_{$family}";
 			$aggout		= "{$pfb['aliasdir']}/{$aliasname}.txt";
-			unlink_if_exists("{$pfb['dbdir']}/{$aliasname}.lst");	// the retired never-empty consumer an earlier version wrote
 
 			if (file_exists($aggout)) {
 				unlink_if_exists($aggout);
@@ -13242,32 +12998,6 @@ function pfb_build_if_list($show_wan=FALSE, $show_groups=FALSE) {
 	}
 
 	return $pfb_interfaces;
-}
-
-
-// Create suppression file(s) from the v4/v6 suppression lists
-function pfb_create_suppression_file() {
-	global $pfb;
-
-	// ADR-53 review finding B: '?? ""' -- both keys are absent from config.xml
-	// on every install until its first IP-settings save post-upgrade (the
-	// install migration only seeds v4suppression when a legacy
-	// pfBlockerNGSuppress alias existed; v6suppression is never migrated), so
-	// a direct array read here throws a PHP8 "undefined array key" warning.
-	$v4suppression = pfb_text_area_decode($pfb['ipconfig']['v4suppression'] ?? '', FALSE, TRUE);
-	if (!empty($v4suppression)) {
-		@file_put_contents("{$pfb['supptxt']}", $v4suppression, LOCK_EX);
-	} else {
-		unlink_if_exists("{$pfb['supptxt']}");
-	}
-
-	// ADR-53: v6 sibling -- same decode/write/unlink-when-empty shape as v4 above.
-	$v6suppression = pfb_text_area_decode($pfb['ipconfig']['v6suppression'] ?? '', FALSE, TRUE);
-	if (!empty($v6suppression)) {
-		@file_put_contents("{$pfb['supptxt_v6']}", $v6suppression, LOCK_EX);
-	} else {
-		unlink_if_exists("{$pfb['supptxt_v6']}");
-	}
 }
 
 
@@ -13852,27 +13582,13 @@ function pfb_unbound_py_teardown_raw_set(): bool {
 	foreach (pfb_unbound_py_raw_artifacts($pfb) as $artifact) {
 		$ok = pfb_unbound_py_remove_raw_artifact($artifact) && $ok;
 	}
-	$top1m_base = "{$pfb['dbdir']}/top-1m.csv.zip";
-	foreach (array(
-		$pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt',
-		"{$top1m_base}.orig",
-		"{$top1m_base}.xxhash128",
-		"{$top1m_base}.md5",
-		"{$top1m_base}.source",
-		"{$top1m_base}.orig.etag",
-		"{$top1m_base}.orig.lastmod",
-	) as $artifact) {
-		if (file_exists($artifact) || is_link($artifact)) {
-			$ok = unlink_if_exists($artifact) && $ok;
-		}
+	// The Resolver's TOP1M files; the TOP1M download's validators and staging files in Core's folder are Core's (#4450)
+	$top1m = $pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt';
+	if (file_exists($top1m) || is_link($top1m)) {
+		$ok = unlink_if_exists($top1m) && $ok;
 	}
-	foreach (array(
-		"{$pfb['dbdir']}/.pfbtop1m_*",
-		dirname($pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt') . '/.pfbtop1m_*',
-	) as $pattern) {
-		foreach (glob($pattern) ?: array() as $artifact) {
-			$ok = pfb_unbound_py_remove_raw_artifact($artifact) && $ok;
-		}
+	foreach (glob(dirname($top1m) . '/.pfbtop1m_*') ?: array() as $artifact) {
+		$ok = pfb_unbound_py_remove_raw_artifact($artifact) && $ok;
 	}
 	return $ok;
 }
@@ -17946,9 +17662,8 @@ function pfb_remove_states() {
 	// '/24' materialisation -- which could only express a bare host or an exact '/24';
 	// any other containing mask (v4 '/8'-'/23', any v6 mask) silently stayed
 	// unsuppressed (ADR-53 §1.2/§2.2 -- a correctness strengthening).
-	// ADR-53 review finding B: '?? ""' -- same absent-key guard as
-	// pfb_create_suppression_file() (both keys are absent from config.xml
-	// until their first save on an upgraded or fresh install).
+	// ADR-53 review finding B: '?? ""' -- both keys are absent from config.xml
+	// until their first save on an upgraded or fresh install.
 	$v4suppression = pfb_text_area_decode($pfb['ipconfig']['v4suppression'] ?? '', TRUE, FALSE);
 	$v6suppression = pfb_text_area_decode($pfb['ipconfig']['v6suppression'] ?? '', TRUE, FALSE);
 
@@ -18581,47 +18296,6 @@ function pfb_content_hash($path_or_data, $is_file = TRUE) {
 		return @hash_file('xxh128', $path_or_data);
 	}
 	return hash('xxh128', (string) $path_or_data);
-}
-
-// issue #1098: a pre-#1072 corrupted probe body (.md5.raw) would be reused verbatim by
-// the next sync ingest — purge at install/upgrade.
-function pfb_purge_probe_bodies() {
-	global $pfb;
-	foreach (array($pfb['origdir'] ?? '', $pfb['dnsorigdir'] ?? '') as $dir) {
-		if ($dir === '' || !is_dir($dir)) {	// never glob an empty dir value (would sweep '/')
-			continue;
-		}
-		// Direct @unlink, NOT unlink_if_exists(): the latter re-globs its argument, so a
-		// metachar-named leftover could survive; glob() already resolved a literal path.
-		foreach (glob("{$dir}/*.md5.raw") ?: array() as $probe_body) {
-			@unlink($probe_body);
-		}
-	}
-}
-
-function pfb_top1m_invalidate_baseline($base) {
-	$validator_base = "{$base}.orig";
-	foreach (array(
-		"{$base}.orig",
-		"{$base}.xxhash128",
-		"{$base}.md5",
-		"{$base}.source",
-		"{$validator_base}.etag",
-		"{$validator_base}.lastmod",
-	) as $path) {
-		unlink_if_exists($path);
-	}
-}
-
-// Settings that affect TOP1M filtering reuse the cached source and trigger
-// a local rebuild; provider identity changes take the download detector path.
-function pfb_top1m_settings_reprocess(array $before, array $after) {
-	foreach (array('enable', 'count', 'tld') as $key) {
-		if (($before[$key] ?? '') !== ($after[$key] ?? '')) {
-			return TRUE;
-		}
-	}
-	return FALSE;
 }
 
 // ADR-38 Amendment 1: keep the long-running filterlog daemon's view of the
@@ -19997,9 +19671,6 @@ function pfb_clear_contents() {
 
 	unlink_if_exists("{$pfb['dbdir']}/masterfile");
 	unlink_if_exists("{$pfb['dbdir']}/mastercat");
-	unlink_if_exists("{$pfb['supptxt']}");
-	unlink_if_exists("{$pfb['supptxt_v6']}");
-	unlink_if_exists("{$pfb['dnsbl_supptxt']}");
 	foreach (array($pfb['dnsbl_cache'], "{$pfb['dnsbl_cache']}-wal", "{$pfb['dnsbl_cache']}-shm") as $legacy_cache) {
 		unlink_if_exists($legacy_cache);
 	}
@@ -20014,7 +19685,6 @@ function pfb_clear_contents() {
 	rmdir_recursive("{$pfb['etdir']}");
 	rmdir_recursive("{$pfb['dnsdir']}");
 	rmdir_recursive("{$pfb['dnsorigdir']}");
-	rmdir_recursive("{$pfb['dbdir']}/dnsblalias");
 	pfb_counters_clear(FALSE, TRUE);	// issue #4449: the DNS statistics are Core's
 }
 

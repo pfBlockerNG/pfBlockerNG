@@ -8717,17 +8717,14 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		}
 
 		$supp_key       = $is_v6 ? 'ipsuppression_v6' : 'ipsuppression';
-		$cfg_key        = $is_v6 ? 'v6suppression' : 'v4suppression';	// bare -- blob index
 		$cfg_key_path   = $is_v6 ? 'ip/v6suppression' : 'ip/v4suppression';	// issue #1931: gateway key
 		$host_line      = $is_v6 ? "{$ip}/128" : "{$ip}/32";
 		$supp_data      = isset($clists[$supp_key]['data']) && is_array($clists[$supp_key]['data'])
 			? $clists[$supp_key]['data'] : [];
-		$refresh_suppfile = FALSE;
 		if (isset($supp_data[$host_line])) {
 			$result['savemsg'] = gettext("Host IP address {$ip} already exists in the IPv{$family} Suppression customlist.");
 		} elseif (pfb_ip_suppressed($ip, array_keys($supp_data))) {
 			$result['savemsg'] = gettext("Host IP address {$ip} is already covered by an existing IPv{$family} Suppression entry.");
-			$refresh_suppfile = TRUE;
 		} else {
 			$supp_dat = $host_line;
 			if (!empty($descr)) {
@@ -8744,12 +8741,6 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 			$clists[$supp_key]['base64'] = pfb_text_area_encode($data);
 			PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
 			write_config("pfBlockerNG: Added {$ip} to the IPv{$family} Suppression customlist", FALSE);
-			$refresh_suppfile = TRUE;
-		}
-
-		if ($refresh_suppfile) {
-			$pfb['ipconfig'][$cfg_key] = $clists[$supp_key]['base64'] ?? '';
-			pfb_create_suppression_file();
 		}
 		// issue #2670: durable suppress replaces the temporary unlock row
 		pfb_unlock('lock', 'ip', $ip_unlock, $ip, $table);
@@ -8856,8 +8847,6 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 			// foreign structure: pfblockernglistsv4/v6/config/{row}/custom is a dynamic per-row key, not a registered config field
 			config_set_path("installedpackages/pfblockernglistsv{$vtype}/config/{$base64_idx}/custom", $clists[$list_key][$table]['base64']);
 			write_config("pfBlockerNG: Added [ {$ip} ] to [ {$table} ] Whitelist", FALSE);
-			$aname = substr(substr($table, 4), 0, -3);
-			touch("{$pfb['permitdir']}/{$aname}_custom_v{$vtype}.update");
 			$result['savemsg'] = "The IP [ {$ip} ] has been added to the [ {$table} ] Permit Alias customlist.";
 			if (!$mirrored) {
 				$result['savemsg'] .= " Its alias file [ {$table}.txt ] could not be updated: run an Update (Run Scope: IP) before a filter reload drops the IP.";
