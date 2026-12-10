@@ -55,10 +55,13 @@ type Config struct {
 	// ManifestMissing reports that DNSBL is on and the resource store holds no dnsbl/manifest (nil: never). It is called
 	// without the scheduler's lock, as Model is.
 	ManifestMissing func() bool
+	// Recorded (may be nil) runs once a recovery has recorded an Update's result, outside the scheduler's locks.
+	Recorded func()
 }
 
 type Scheduler struct {
-	cfg Config
+	cfg        Config
+	recovering sync.Mutex // one Recover at a time
 
 	mu         sync.Mutex // everything below; held while start runs, so a result waits for its own reservation
 	st         schedule.State
@@ -261,12 +264,26 @@ func (s *Scheduler) admit(fn func() error) error {
 	return fn()
 }
 
-// Recover reconciles one retained worker completion outside the scheduler mutex.
+// Recover reconciles one retained worker completion outside the scheduler mutex. Recoveries take turns: one that overlaps
+// another would find the receipt's lifetime lock held and report it still waiting to be recorded.
 func (s *Scheduler) Recover() error {
 	if s.cfg.LogPath == "" {
 		return nil
 	}
-	return update.Recover(s.cfg.LogPath, s.reconcile)
+	s.recovering.Lock()
+	recorded := false
+	err := update.Recover(s.cfg.LogPath, func(at int64, reserved map[string]int64, res update.Result, runErr error) error {
+		if err := s.reconcile(at, reserved, res, runErr); err != nil {
+			return err
+		}
+		recorded = true
+		return nil
+	})
+	s.recovering.Unlock()
+	if recorded && s.cfg.Recorded != nil {
+		s.cfg.Recorded()
+	}
+	return err
 }
 
 func (s *Scheduler) reconcile(at int64, reserved map[string]int64, res update.Result, runErr error) error {

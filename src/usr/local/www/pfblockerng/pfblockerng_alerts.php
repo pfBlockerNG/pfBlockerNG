@@ -1320,7 +1320,6 @@ if (isset($_POST) && !empty($_POST)) {
 				$type	= "IPv{$family} Suppression";
 
 				$supp_key	= $is_v6 ? 'ipsuppression_v6' : 'ipsuppression';
-				$cfg_key	= $is_v6 ? 'v6suppression' : 'v4suppression';	// bare -- blob index
 				$cfg_key_path	= $is_v6 ? 'ip/v6suppression' : 'ip/v4suppression';	// issue #1931: gateway key
 
 				// Longest-prefix pick: when both a '/32' and a broader entry cover
@@ -1351,11 +1350,6 @@ if (isset($_POST) && !empty($_POST)) {
 							}
 							$clists[$supp_key]['base64'] = pfb_text_area_encode($data);
 							PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
-
-							// Keep pfbsuppression(_v6).txt in step with the config edit --
-							// same in-memory refresh the addsuppress handler applies.
-							$pfb['ipconfig'][$cfg_key] = $clists[$supp_key]['base64'];
-							pfb_create_suppression_file();
 							write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
 							$config_flushed = TRUE;
 
@@ -1411,8 +1405,6 @@ if (isset($_POST) && !empty($_POST)) {
 							$clists['ipwhitelist' . $vtype][$table_2]['base64'] = pfb_text_area_encode($data);
 							// foreign structure: pfblockernglistsv4/v6/config/{row}/custom is a dynamic per-row key, not in registry
 							config_set_path("installedpackages/pfblockernglistsv{$vtype}/config/{$clists['ipwhitelist' . $vtype][$table_2]['base64_idx']}/custom", $clists['ipwhitelist' . $vtype][$table_2]['base64']);
-							$aname = substr(substr($table_2, 4),0, -3);					// Remove 'pfB_' and '_v4'
-							touch("{$pfb['permitdir']}/{$aname}_custom_v{$vtype}.update");			// Set Flag for Cron/Update process
 							write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
 							$config_flushed = TRUE;
 							$savemsg = "The IP [ {$entry} ] has been deleted from the [ {$table} ] Permit Alias customlist.";
@@ -4948,40 +4940,9 @@ if ($alertrefresh === PfbToggle::On) {
 		$pageview = '';
 	}
 
-        // Validate pfSense URL
-	$pfSense_url = '';
-	if ($_SERVER['REQUEST_SCHEME'] == 'http' || $_SERVER['REQUEST_SCHEME'] == 'https') {
-		$HTTP_HOST = '';
-		if (strpos($_SERVER['HTTP_HOST'], ':') !== FALSE) {
-			$parts = explode(':', $_SERVER['HTTP_HOST']);
-			if (count($parts) == 2 && !empty(pfb_filter($parts[0], PFB_FILTER_DOMAIN, 'alerts refresh')) && is_port($parts[1])) {
-				$HTTP_HOST = pfb_filter($_SERVER['HTTP_HOST'], PFB_FILTER_HTML, 'alerts refresh'); 
-			}
-		}
-		else {
-			$HTTP_HOST = pfb_filter($_SERVER['HTTP_HOST'], PFB_FILTER_DOMAIN, 'alerts refresh');
-		}
-		if (!empty($HTTP_HOST)) {
-			$pfSense_url = "{$_SERVER['REQUEST_SCHEME']}://{$HTTP_HOST}";
-
-			if (!pfb_filter("{$pfSense_url}/", PFB_FILTER_URL, 'alerts refresh', '', TRUE)) {
-				$pfSense_url = '';
-			}
-		}
-	}
-
-	// Refresh page with 'Filter options', if defined
-	if (!empty($pfSense_url)) {
-		if ($pfb['filterlogentries']) {
-			$refreshentries = urlencode(json_encode($filterfieldsarray));
-			print ("<meta id=\"AlertRefresh\" http-equiv=\"refresh\" content=\"60;url={$pfSense_url}/pfblockerng/pfblockerng_alerts.php?refresh={$refreshentries}{$pageview}\" />\n");
-		}
-
-		// Refresh page
-		else {
-			print ("<meta id=\"AlertRefresh\" http-equiv=\"refresh\" content=\"60;url={$pfSense_url}/pfblockerng/pfblockerng_alerts.php{$pageview}\" />\n");
-		}
-	}
+	// Refresh page with 'Filter options', if defined; issue #4510: a path on the host the browser already uses, never a URL built from the Host header
+	$refresh = $pfb['filterlogentries'] ? '?refresh=' . urlencode(json_encode($filterfieldsarray)) : '';
+	print ("<meta id=\"AlertRefresh\" http-equiv=\"refresh\" content=\"60;url=/pfblockerng/pfblockerng_alerts.php{$refresh}{$pageview}\" />\n");
 }
 
 ?>

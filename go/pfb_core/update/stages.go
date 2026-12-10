@@ -126,7 +126,9 @@ func (u *updater) db(names ...string) string {
 	return filepath.Join(append([]string{u.loop.DBDir}, names...)...)
 }
 
-func (u *updater) ccDir() string { return cmp.Or(u.loop.CCDir, filepath.Join(u.loop.GeoIPDir, "cc")) }
+func (u *updater) ccDir() string { return u.loop.ccDir() }
+
+func (l *Loop) ccDir() string { return cmp.Or(l.CCDir, filepath.Join(l.GeoIPDir, "cc")) }
 
 // openLog opens a log of the log folder for appending, as the main log is opened, and closes it when the loop ends;
 // without a log folder it is nil, which discards.
@@ -230,32 +232,39 @@ func (u *updater) lineWriter() io.Writer {
 	return io.MultiWriter(ws...)
 }
 
-// fetcher is the transfer configuration of the snapshot: the feed-host policy, the proxy and ET IQRisk (carried from
-// fetcherFor on the #3977 branch). A selected Blacklist provider's folder is a local folder its categories are read from.
-func (u *updater) fetcher() (*feedfetch.Fetcher, error) {
-	ingest, policy := u.snap["ingest"], u.snap["policy/ip"]
-	// the country folder holds the lists geoip-format feeds read as local files
-	f := &feedfetch.Fetcher{Policy: feedfetch.Policy{NoFilter: !flag(ingest, "feedHostFilter"),
-		LocalDirs: append(slices.Clone(u.loop.FeedLocalDirs), u.ccDir())},
-		UserAgent: u.loop.UserAgent, RsyncBin: u.loop.RsyncBin, ProxyUnusable: flag(ingest, "proxyUnusable"), Sanity: flag(ingest, "feedSanity"),
-		ASNCSV: filepath.Join(u.loop.GeoIPDir, "asn.csv"), ETDir: u.db("ET"), ETMatchFile: u.db("match", "generated", "pfB_Match_ET_v4.txt")}
-	for _, p := range rows(u.snap["schedule"]["categoryProviders"]) {
-		if id := str(p, "id"); id != "" && !strings.ContainsAny(id, "/.") {
-			f.LocalDirs = append(f.LocalDirs, u.db(id))
+// FeedPolicy is the feed-host policy of the ingest and schedule projections: what a download vets a feed source against,
+// and the feed edit page's check with it (issue #4510). The country folder holds the lists geoip-format feeds read as local
+// files; a Blacklist provider's folder is a local folder its categories are read from.
+func (l *Loop) FeedPolicy(ingest, schedule map[string]any) feedfetch.Policy {
+	p := feedfetch.Policy{NoFilter: !flag(ingest, "feedHostFilter"),
+		LocalDirs: append(slices.Clone(l.FeedLocalDirs), l.ccDir())}
+	for _, r := range rows(schedule["categoryProviders"]) {
+		if id := str(r, "id"); id != "" && !strings.ContainsAny(id, "/.") {
+			p.LocalDirs = append(p.LocalDirs, filepath.Join(l.DBDir, id))
 		}
 	}
 	for _, r := range rows(ingest["feedHostAllowlist"]) {
 		if prefix, err := netip.ParsePrefix(str(r, "cidr")); err == nil {
-			f.Allow = append(f.Allow, prefix)
+			p.Allow = append(p.Allow, prefix)
 		} else if addr, err := netip.ParseAddr(str(r, "cidr")); err == nil {
-			f.Allow = append(f.Allow, netip.PrefixFrom(addr, addr.BitLen()))
+			p.Allow = append(p.Allow, netip.PrefixFrom(addr, addr.BitLen()))
 		}
 	}
 	for _, r := range rows(ingest["selfAddresses"]) {
 		if addr, err := netip.ParseAddr(str(r, "address")); err == nil {
-			f.Self = append(f.Self, addr)
+			p.Self = append(p.Self, addr)
 		}
 	}
+	return p
+}
+
+// fetcher is the transfer configuration of the snapshot: the feed-host policy, the proxy and ET IQRisk (carried from
+// fetcherFor on the #3977 branch).
+func (u *updater) fetcher() (*feedfetch.Fetcher, error) {
+	ingest, policy := u.snap["ingest"], u.snap["policy/ip"]
+	f := &feedfetch.Fetcher{Policy: u.loop.FeedPolicy(ingest, u.snap["schedule"]),
+		UserAgent: u.loop.UserAgent, RsyncBin: u.loop.RsyncBin, ProxyUnusable: flag(ingest, "proxyUnusable"), Sanity: flag(ingest, "feedSanity"),
+		ASNCSV: filepath.Join(u.loop.GeoIPDir, "asn.csv"), ETDir: u.db("ET"), ETMatchFile: u.db("match", "generated", "pfB_Match_ET_v4.txt")}
 	if proxy := str(ingest, "proxyUrl"); proxy != "" {
 		p, err := url.Parse(proxy)
 		if err != nil {
@@ -347,6 +356,20 @@ func (u *updater) extrasStage() error {
 		line.Attempted = []string{}
 	}
 	return u.outcome(line)
+}
+
+// top1mWhitelist builds pfbalexawhitelist.txt from top-1m.csv before each DNSBL build that reads it (TOP1M on), as the
+// former PHP pass did (#4522); a build that fails keeps the previous whitelist.
+func (u *updater) top1mWhitelist() {
+	if !u.extras.Settings.Top1M {
+		return
+	}
+	p := u.snap["policy/dnsbl"]
+	res := feedfetch.Top1MWhitelist(feedfetch.Top1MWhitelistConfig{DBDir: u.loop.DBDir, Provider: u.extras.Settings.Top1MProvider,
+		Inclusions: settingItems(p["top1mInclusions"], "tld"), Count: num(p, "top1mCount")})
+	if !res.Published {
+		u.sinks.Line(true, "Core Updater: TOP1M whitelist not rebuilt: %s\n", res.Reason)
+	}
 }
 
 // changeDetection is stages 6 and 7: the work list and its change detection, and the apply-window decision.
@@ -581,6 +604,7 @@ func (u *updater) publishDNSBLStage() error {
 	if err := u.foldDNSBL(); err != nil {
 		return err
 	}
+	u.top1mWhitelist()
 	out, err := DNSBLSet{Store: u.store, FeedDir: u.db("dnsbl"), ListDir: u.loop.DBDir, Top1m: u.db("pfbalexawhitelist.txt"),
 		PSL: filepath.Join(u.loop.PkgDir, "dnsbl_psl"), SafeSearchDir: u.loop.PkgDir, Snapshot: filepath.Join(u.stateDir, "dnsbl.snapshot")}.Build(context.Background(),
 		DNSBLInput{Settings: u.snap, Changed: u.changed})

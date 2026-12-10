@@ -994,7 +994,7 @@ def _dnsbl_log_hits(vm: SmokeVM, needle: str, *, timeout: float = 30.0) -> int:
         "-hcF",
         "--",
         needle,
-        "/var/log/pfblockerng/dnsbl.log",
+        "/var/log/pfblockerng/core/dnsbl.log",
         "/var/unbound/var/log/pfblockerng/dnsbl.log",
         timeout=timeout,
     )
@@ -1038,7 +1038,7 @@ def test_dnsbl_block_writes_persistent_log_line(
         if hits < 1:
             observed = deployed_vm.ssh(
                 "cat",
-                "/var/log/pfblockerng/dnsbl.log",
+                "/var/log/pfblockerng/core/dnsbl.log",
                 "/var/unbound/var/log/pfblockerng/dnsbl.log",
                 timeout=15.0,
             )

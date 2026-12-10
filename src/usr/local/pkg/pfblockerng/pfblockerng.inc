@@ -155,11 +155,6 @@ function pfb_install_suppression_cidr_seed(
 	$flush('pfBlockerNG: seeded the global Suppression CIDR Limit defaults for fresh install (issue #3413)');
 }
 
-function pfb_install_probe_cleanup(?callable $purge = NULL): void {
-	$purge ??= 'pfb_purge_probe_bodies';
-	$purge();
-}
-
 function pfb_lint_response(array $server, array $post, callable $allowed, callable $diagnostics): array {
 	$reply = static function (int $status, array $payload): array {
 		return [
@@ -475,7 +470,7 @@ function pfb_resync_update_start(callable $call, callable $sleep, ?string $lifec
 /** #3977: the install lifecycle a package resync could not hand Core, for the tick's next apply. */
 function pfb_resync_lifecycle_file(): string {
 	global $pfb;
-	return "{$pfb['dbdir']}/pfb_resync_lifecycle.json";
+	return "{$pfb['outpostdir']}/pfb_resync_lifecycle.json";
 }
 
 /**
@@ -734,6 +729,10 @@ function pfb_geoip_doc_link(): string {
 $pfb['dbdir']		= "{$g['vardb_path']}/pfblockerng";
 $pfb['aliasdir']	= "{$g['vardb_path']}/aliastables";
 $pfb['logdir']		= "{$g['varlog_path']}/pfblockerng";
+// issue #4450: Core's logs, in a folder of its own: root writes none of them, and Core none of the driver's
+$pfb['corelogdir']	= "{$pfb['logdir']}/core";
+// issue #4450: the driver's own files (ledgers, cursors, locks, markers, caches), never in a folder of Core's
+$pfb['outpostdir']	= "{$g['vardb_path']}/pfb_outpost";
 $pfb['etdir']		= "{$pfb['dbdir']}/ET";
 $pfb['nativedir']	= "{$pfb['dbdir']}/native";
 $pfb['denydir']		= "{$pfb['dbdir']}/deny";
@@ -764,10 +763,10 @@ $pfb['pfctl']	= '/sbin/pfctl';
 $pfb['wc']	= '/usr/bin/wc';
 
 // Folder Array
-$pfb['folder_array'] = array(	"{$pfb['dbdir']}", "{$pfb['logdir']}", "{$pfb['ccdir']}", "{$pfb['origdir']}", "{$pfb['nativedir']}",
+$pfb['folder_array'] = array(	"{$pfb['dbdir']}", "{$pfb['logdir']}", "{$pfb['corelogdir']}", "{$pfb['ccdir']}", "{$pfb['origdir']}", "{$pfb['nativedir']}",
 				"{$pfb['denydir']}", "{$pfb['matchdir']}","{$pfb['permitdir']}", "{$pfb['aliasdir']}",
 				"{$pfb['dnsdir']}", "{$pfb['dnsorigdir']}", "{$pfb['snapdir']}",
-				"{$pfb['matchgendir']}");
+				"{$pfb['matchgendir']}", "{$pfb['outpostdir']}");
 
 // Files
 $pfb['log']		= "{$pfb['logdir']}/pfblockerng.log";
@@ -775,27 +774,23 @@ $pfb['log']		= "{$pfb['logdir']}/pfblockerng.log";
 // run only; truncated at each run start and NOT registered with pfb_log_mgmt(), so byte offsets
 // stay stable for the tail even when pfb_log_mgmt() trims the cumulative log mid-schedule.
 $pfb['runlog']		= "{$pfb['logdir']}/pfblockerng_run.log";
-$pfb['dnslog']		= "{$pfb['logdir']}/dnsbl.log";
-$pfb['dnsreplylog']	= "{$pfb['logdir']}/dns_reply.log";
+$pfb['dnslog']		= "{$pfb['corelogdir']}/dnsbl.log";
+$pfb['dnsreplylog']	= "{$pfb['corelogdir']}/dns_reply.log";
 $pfb['ip_blocklog']	= "{$pfb['logdir']}/ip_block.log";
 $pfb['ip_permitlog']	= "{$pfb['logdir']}/ip_permit.log";
 $pfb['ip_matchlog']	= "{$pfb['logdir']}/ip_match.log";
 $pfb['unilog']		= "{$pfb['logdir']}/unified.log";
 $pfb['errlog']		= "{$pfb['logdir']}/error.log";
-$pfb['pyerrlog']	= "{$pfb['logdir']}/py_error.log";
+$pfb['pyerrlog']	= "{$pfb['corelogdir']}/py_error.log";
 $pfb['extraslog']	= "{$pfb['logdir']}/extras.log";
-$pfb['dnsbl_parse_err']	= "{$pfb['logdir']}/dnsbl_parsed_error.log";
-$pfb['ip_parse_err']	= "{$pfb['logdir']}/ip_parsed_error.log";
+$pfb['dnsbl_parse_err']	= "{$pfb['corelogdir']}/dnsbl_parsed_error.log";
+$pfb['ip_parse_err']	= "{$pfb['corelogdir']}/ip_parsed_error.log";
 
 $pfb['master']		= "{$pfb['dbdir']}/masterfile";
-$pfb['supptxt']		= "{$pfb['dbdir']}/pfbsuppression.txt";
-$pfb['supptxt_v6']	= "{$pfb['dbdir']}/pfbsuppression_v6.txt";	// ADR-53: IPv6 suppression customlist
-$pfb['dnsbl_supptxt']	= "{$pfb['dbdir']}/pfbdnsblsuppression.txt";
-$pfb['geoip_isos']	= pfb_geoip_isos_path($pfb['ccdir'], $pfb['dbdir']);	// issue #4261: the Core Updater's, inside its generation, once it publishes
 // Legacy reports-cache path retained for exact upgrade cleanup only.
 $pfb['dnsbl_cache']	= '/var/unbound/pfb_py_cache.sqlite';
-$pfb['asn_cache']	= "{$pfb['dbdir']}/asn_cache.sqlite";
-$pfb['ip_cache']	= "{$pfb['dbdir']}/ip_cache.sqlite";
+$pfb['asn_cache']	= "{$pfb['outpostdir']}/asn_cache.sqlite";
+$pfb['ip_cache']	= "{$pfb['outpostdir']}/ip_cache.sqlite";
 
 $pfb['script']		= '/usr/local/pkg/pfblockerng/pfblockerng.sh';
 $pfb['feeds']		= '/usr/local/www/pfblockerng/pfblockerng_feeds.json';
@@ -912,7 +907,7 @@ $pfb['curl_defaults'] = array(  CURLOPT_USERAGENT	=> 'pfSense/pfBlockerNG cURL d
 				// ADR-42 raw-byte digest and MIME dispatch (architecture-notes, "Transfer
 				// encoding").
 				// Constrain libcurl to the schemes pfBlockerNG fetches feeds over (http/https/ftp;
-				// rsync uses exec separately) — an independent backstop to the PFB_FILTER_URL scheme
+				// rsync uses exec separately) — an independent backstop to Core's feed-URL scheme
 				// allowlist, since PHP parse_url and libcurl can disagree on crafted input.
 				CURLOPT_PROTOCOLS	=> CURLPROTO_HTTP | CURLPROTO_HTTPS | CURLPROTO_FTP,
 				// issue #2658: refuse an over-large body at the transport instead of writing
@@ -1016,7 +1011,6 @@ $pfb['mime_types'] = array_flip(array(	'inode/x-empty',
 
 // pfb_filter constants
 define('PFB_FILTER_HTML', 1);
-define('PFB_FILTER_URL', 2);
 define('PFB_FILTER_WORD', 3);
 define('PFB_FILTER_WORD_DOT', 4);
 define('PFB_FILTER_TLD', 5);
@@ -1833,7 +1827,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	$header = "\n PFB_FILTER - {$type} | {$reference}";
 
 	$return_type = $default;
-	if (in_array($type, array(PFB_FILTER_URL, PFB_FILTER_FILE_MIME_COMPARE, PFB_FILTER_FILE_MIME, PFB_FILTER_FILE_MIME_COMPRESSED))) {
+	if (in_array($type, array(PFB_FILTER_FILE_MIME_COMPARE, PFB_FILTER_FILE_MIME, PFB_FILTER_FILE_MIME_COMPRESSED))) {
 		$return_type = FALSE;
 	}
 
@@ -1903,213 +1897,6 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	switch ($type) {
 		case PFB_FILTER_HTML:
 			$result = htmlspecialchars(trim($input));
-			break;
-		case PFB_FILTER_URL:
-			// PFB_FILTER_URL is the single validation gate for feed URLs and local
-			// feed paths. Composition order: the control-char filter above, then the
-			// scheme allow-list (http/https/rsync/ftp), then a self/local branch, then
-			// — for a non-self remote host — the shared feed-host check.
-			//
-			// pfb_feed_host_literal_reason() runs first, before the self-hosted
-			// classification below: a bracketed/percent-encoded/non-canonical/
-			// unmappable-IDN host is refused outright, in both $escape modes and
-			// regardless of the feed-host filter's on/off state.
-			//
-			// A host counts as self-hosted only when EVERY resolved address is the
-			// firewall itself (own configured address / loopback). A host that also
-			// resolves to a non-self address is not self-hosted and defers to the
-			// shared host check, so the gate's verdict matches the fetch's.
-			//
-			// The $escape flag selects the context:
-			//   $escape = TRUE  -> pfSense-local / Alerts-tab refresh: a URL is accepted
-			//                      only when its host is self-hosted AND it points at the
-			//                      web root — a file directly under '/' (pathinfo() dirname
-			//                      '/'), not a nested path. Everything else is rejected.
-			//   $escape = FALSE -> feed-remote: a self-hosted host stays exempt at the web
-			//                      root; any other host — including one resolving to both
-			//                      self and a non-self address — is routed through
-			//                      pfb_feed_host_allowed() (the shared host check) when
-			//                      the feed-host filter is enabled (pfb_feed_filter_enabled()),
-			//                      so a non-self, non-allowlisted internal address is
-			//                      rejected. With the filter off the host check is skipped.
-			//
-			// A non-URL input is treated as a local file path: it is canonicalised with
-			// realpath() and accepted only when it sits directly under one of the allowed
-			// directories (see the else branch below).
-			//
-			// Core's feed download (go/pfb_core/feedfetch, vet.go) vets the host again
-			// before dialling, by the rule of pfb_feed_host_allowed(), so the host this
-			// gate accepts is the host the fetch will permit.
-			$is_RSYNC = FALSE;
-			if (strpos($input, '::') !== FALSE && !$escape) {
-				$rsync = explode('::', $input);
-				if (count($rsync) == 2 && !empty($rsync[0]) && filter_var($rsync[0], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
-					$is_RSYNC = TRUE;
-				}
-			}
-
-			if ($is_RSYNC || filter_var($input, FILTER_VALIDATE_URL)) {
-				if ($is_RSYNC) {
-					$data = array('host' => $rsync[0], 'path' => $rsync[1]);
-				} else {
-					$data = parse_url($input);
-					if (!in_array($data['scheme'], array('http', 'https', 'rsync', 'ftp'))) {
-						pfb_logger("{$header} Invalid URL Scheme [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-						return FALSE;
-					}
-				}
-
-				$validate_list = '';
-				if (!$data || !is_array($data)) {
-					pfb_logger("{$header} Invalid URL (missing data) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					return FALSE;
-				} elseif (!isset($data['host']) || empty($data['host'])) {
-					pfb_logger("{$header} Invalid URL (missing hostname) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					return FALSE;
-				} elseif (($literal_reason = pfb_feed_host_literal_reason($data['host'])) !== '') {
-					pfb_logger("{$header} Invalid URL ({$literal_reason}) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					return FALSE;
-				} elseif (is_ipaddr($data['host'])) {
-					$validate_list = array(array('type' => 'IP', 'data' => $data['host']));
-				} else {
-					$validate_list = resolve_host_addresses("{$data['host']}.");
-				}
-
-				// Classify every resolved address. $pfsense_configured records that
-				// at least one address is the firewall itself; $self_only stays TRUE
-				// only while EVERY resolved address is the firewall itself. A host
-				// that also resolves to a non-self address (foreign-internal or
-				// public) is not a self-hosted URL: it must defer to the shared
-				// pfb_feed_host_allowed() check so the validation-time verdict matches
-				// the fetch-time verdict (parity). Hence no early break — every
-				// candidate is examined.
-				$pfsense_configured = FALSE;
-				$self_only          = TRUE;
-				if (!empty($validate_list) && is_array($validate_list)) {
-					foreach ($validate_list as $validate) {
-						if ($validate['type'] == 'CNAME' && !empty($validate['data'])) {
-
-							if (is_ipaddr($validate['data'])) {
-								$cname_list = resolve_host_addresses($validate['data']);
-							} else {
-								$cname_list = resolve_host_addresses("{$validate['data']}.");
-							}
-
-							if (!empty($cname_list) && is_array($cname_list)) {
-								foreach ($cname_list as $cname) {
-									if (!empty($cname['data']) && is_ipaddr($cname['data'])) {
-										if (pfb_ip_is_self($cname['data'])) {
-											$pfsense_configured = TRUE;
-										} else {
-											$self_only = FALSE;
-										}
-									}
-								}
-							}
-						}
-						if (!empty($validate['data']) && is_ipaddr($validate['data'])) {
-							if (pfb_ip_is_self($validate['data'])) {
-								$pfsense_configured = TRUE;
-							} else {
-								$self_only = FALSE;
-							}
-						}
-					}
-				}
-				else {
-					// Cannot resolve host
-					pfb_logger("{$header} Invalid URL (cannot resolve) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					return FALSE;
-				}
-
-				$path = pathinfo($data['path'], PATHINFO_DIRNAME);
-
-				// Validate only pfSense URLS (localfile check and Alerts Tab refresh)
-				if ($escape) {
-					// Self-hosted only: every resolved address must be the firewall
-					// itself. A host that also resolves to a non-self address is not
-					// accepted on this pfSense-local path.
-					if (($pfsense_configured && $self_only) ||
-					    ($data['host'] == '127.0.0.1') ||
-					    ($data['host'] == '::1')) {
-
-						// Allowed only when the URL points at the web root — a file
-						// directly under '/' (pathinfo() dirname '/'), not a nested path.
-						if ($path == '/') {
-							return TRUE;
-						}
-					}
-
-					if ($reference == 'alerts refresh') {
-						pfb_logger("{$header} Invalid URL (alerts tab) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					}
-					return FALSE;
-				}
-
-				// Self-hosted feed URL: every resolved address is the firewall
-				// itself. Allowed only at the web root (pathinfo() dirname '/'). A
-				// host that also resolves to any non-self address is NOT handled
-				// here — it falls through to the shared feed-host check below so the
-				// validation-time and fetch-time verdicts stay in parity.
-				if (($pfsense_configured && $self_only) ||
-				    ($data['host'] == '127.0.0.1') ||
-				    ($data['host'] == '::1')) {
-
-					if ($path == '/') {
-						return TRUE;
-					}
-					pfb_logger("{$header} Invalid URL (not allowed) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					return FALSE;
-				}
-
-				// All other remote feed URLs: route through the shared feed-host
-				// check so a non-self, non-allowlisted internal address is rejected
-				// when the feed-host filter is enabled. Self and allowlisted hosts
-				// are exempted inside the helper, so this preserves the prior allow
-				// for self/public; it only adds the reject the helper defines.
-				$reason	= '';
-				$pinned	= '';
-				if (pfb_feed_filter_enabled() &&
-				    !pfb_feed_host_allowed($data['host'], $reason, $pinned)) {
-					pfb_logger("{$header} Invalid URL ({$reason}) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					return FALSE;
-				}
-				return TRUE;
-			}
-
-			// Local file path validation
-			else {
-				$allowed_path = pfb_feed_local_dirs();
-
-				// Canonicalize before any membership test so a relative
-				// ('..') or redundant-separator path cannot escape an allowed
-				// directory. realpath() returns FALSE for a path that does not
-				// exist (or cannot be resolved) — reject it.
-				$real = realpath($input);
-				if ($real === FALSE) {
-					pfb_logger("\n[PFB_FILTER - {$type}] Invalid URL (cannot resolve path) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					return FALSE;
-				}
-
-				// The basename must be a plain filename — no directory
-				// separators or '..' surviving canonicalization.
-				$base = basename($real);
-				if ($base === '' || $base === '.' || $base === '..' ||
-				    strpbrk($base, '/\\') !== FALSE) {
-					pfb_logger("\n[PFB_FILTER - {$type}] Invalid URL (not allowed2) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-					return FALSE;
-				}
-
-				// Strict containment: the canonical file must sit DIRECTLY in
-				// one of the allowed directories (no subfolder support), and be
-				// a regular file.
-				$real_dir = rtrim(dirname($real), '/') . '/';
-				if (in_array($real_dir, $allowed_path, TRUE) && is_file($real)) {
-					return TRUE;
-				}
-			}
-			pfb_logger("\n[PFB_FILTER - {$type}] Invalid URL (not allowed2) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
-			return FALSE;
 			break;
 		case PFB_FILTER_WORD:
 			// Validate for 'Any word character (letter, number, underscore)'
@@ -2399,7 +2186,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 
 	// Log validation errors
 	if (!empty($input) && empty($result) &&
-	    !in_array($type, array(PFB_FILTER_URL, PFB_FILTER_FILE_MIME_COMPARE, PFB_FILTER_FILE_MIME, PFB_FILTER_FILE_MIME_COMPRESSED, PFB_FILTER_ON_OFF, PFB_FILTER_NUM))) {
+	    !in_array($type, array(PFB_FILTER_FILE_MIME_COMPARE, PFB_FILTER_FILE_MIME, PFB_FILTER_FILE_MIME_COMPRESSED, PFB_FILTER_ON_OFF, PFB_FILTER_NUM))) {
 
 		// Exceptions: parsed feed-line volume, plus write-only credentials whose rejected
 		// values must never be logged: top1m_token (ADR-59), maxmind_key (#924),
@@ -2577,7 +2364,7 @@ function pfb_manage_dns_listen_vip(string $mode): bool {
 	}
 
 	// issue #3540: a node that accepted a policy payload follows its sender's synced address.
-	$receiver = pfb_sync_receive_state_read($pfb['dbdir'])['accepted_digest'] !== NULL;
+	$receiver = pfb_sync_receive_state_read($pfb['outpostdir'])['accepted_digest'] !== NULL;
 
 	$dnsblcfg_path = PFB_SECTIONS['gen'];
 
@@ -2827,7 +2614,7 @@ function pfb_dns_listen_vips(): array {
 	}
 	$result = [];
 	$vips = config_get_path('virtualip/vip', []);
-	$receiver = pfb_sync_receive_state_read($GLOBALS['pfb']['dbdir'])['accepted_digest'] !== NULL;
+	$receiver = pfb_sync_receive_state_read($GLOBALS['pfb']['outpostdir'])['accepted_digest'] !== NULL;
 	foreach ([4, 6] as $family) {
 		$id = (string) PfbConfig::read("gen/pfb_dns_listen_vip{$family}");
 		// The address in use: a sender's own, a receiver's synced one.
@@ -3402,9 +3189,9 @@ $pfb['core_crash_file'] = '/var/run/pfb_core.crashes';
 // issue #3908: serializes the rc script's starts (the lockf file, kept between starts)
 $pfb['core_lockfile'] = '/var/run/pfb_core.lock';
 // issue #3924: why Core was last not told that the DNS settings changed (kept until a notice succeeds); DNS General shows it
-$pfb['core_settings_failed'] = "{$pfb['dbdir']}/core_settings_failed";
+$pfb['core_settings_failed'] = "{$pfb['outpostdir']}/core_settings_failed";
 // issue #3937: the key of the settings revision (root's alone, 0600), made on first use; a new key moves the revision once
-$pfb['core_revision_key'] = "{$pfb['dbdir']}/core_revision.key";
+$pfb['core_revision_key'] = "{$pfb['outpostdir']}/core_revision.key";
 
 // [ $pfb ] pfBlockerNG global array. This needs to be called to get the updated settings.
 function pfb_global() {
@@ -3551,7 +3338,7 @@ function pfb_global() {
 // writes it. It lets CI render BOTH the enabled and disabled states deterministically (the
 // Tier-A UI deploy is a sideloaded `pkg add`, whose %R is empty, so auto-detect alone could
 // only ever show the hidden state), and gives support a force-on/off escape-hatch on a real box.
-define('PFB_SOFTWARE_PANEL_OVERRIDE', '/var/db/pfblockerng/.pfb_software_panel');
+define('PFB_SOFTWARE_PANEL_OVERRIDE', '/var/db/pfb_outpost/.pfb_software_panel');
 
 /** Churn-ratio threshold above which 'auto' mode falls back to -T replace (5%). */
 const PFB_DELTA_CHURN_THRESHOLD = 0.05;
@@ -3671,11 +3458,13 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	// the Outpost apply, and its lines also go to the package log (--main-log)
 	$loopFlags = '';
 	foreach (['resource-dir' => "{$pfb['dbdir']}/store", 'hook-dir' => PFB_HOOK_SCRIPT_DIR,
-	    'db-dir' => $pfb['dbdir'], 'geoip-dir' => $pfb['geoipshare'], 'cc-dir' => $pfb['ccdir'], 'log-dir' => $pfb['logdir'],
+	    'db-dir' => $pfb['dbdir'], 'geoip-dir' => $pfb['geoipshare'], 'cc-dir' => $pfb['ccdir'],
+	    // issue #4450: Core logs in its own folder, and moves there the logs an earlier install kept in the package's
+	    'log-dir' => $pfb['corelogdir'], 'log-from' => $pfb['logdir'],
 	    'pkg-dir' => '/usr/local/pkg/pfblockerng', 'asn-table' => '/usr/local/www/pfblockerng/pfblockerng_asn.txt'] as $flag => $path) {
 		$loopFlags .= " --{$flag} " . escapeshellarg($path);
 	}
-	$loopFlags .= ' --update-loop --main-log ' . escapeshellarg($pfb['log']);
+	$loopFlags .= ' --update-loop --main-log ' . escapeshellarg("{$pfb['corelogdir']}/pfblockerng.log");
 	// issue #4309, #4303: what Core's one HAProxy SPOP (SPOA) listener answers from pfBlockerNG's IP lists; the Outpost binds the
 	// listener itself (the settings adapter's listeners op, pfb_spoa_listen_address())
 	$spoaFlags = '';
@@ -3707,6 +3496,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$cert = escapeshellarg($pfb['dns_proxy_cert']);
 	$crash = escapeshellarg($pfb['core_crash_file']);
 	$dbdir = escapeshellarg($pfb['dbdir']);
+	$corelogdir = escapeshellarg($pfb['corelogdir']);
 	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} --unbound-conf {$unboundConf} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
 	$quiet = PFB_CORE_RC_QUIET;
 	$launch = "\t{$daemon}{$quiet}\n";
@@ -3767,8 +3557,8 @@ EOF;
 	done
 
 {$certWrite}
-	# Core keeps its DNS statistics in its database folder, which a RAM-disk /var does not have at boot
-	/bin/mkdir -p {$dbdir}
+	# Core keeps its DNS statistics in its database folder and its logs in its log folder, which a RAM-disk /var does not have at boot
+	/bin/mkdir -p {$dbdir} {$corelogdir}
 	rc_stop internal || exit 1
 	# Anything the daemon runs that starts this service again must take the lock
 	unset PFB_CORE_START_LOCKED
@@ -3896,7 +3686,89 @@ function pfb_core_call(string $method, array $params = [], ?string $socket = NUL
 	return ['status' => $status, 'body' => $body, 'error' => NULL];
 }
 
-/** The Outpost apply's cursor file in the database folder (issue #4037), and the largest one that is read. */
+/** The driver files a 4.0 install keeps in Core's database folder, which an upgrade copies into the driver's (issue #4450). */
+const PFB_OUTPOST_ADOPTED = ['pfb_due_ledger.json', 'pfb_sync_status.json', 'pfb_sync_findings.json', 'pfb_sync_send.json',
+	'pfb_sync_receive.json', 'pfb_sync_copied.json', '.pfb_cron_disable', '.pfb_software_panel', 'software_update.json'];
+
+/**
+ * Copies into $to each driver file an older package left in $from, Core's database folder (issue #4450), with
+ * settings-<family>.xml for every settings family: only a regular file of $owner with one link, and only the file examined
+ * (opened without waiting, so a pipe swapped in is refused, not read), and only over a missing or older copy, as a run of
+ * 4.0 after a downgrade leaves the newer one in $from. The copy is 0600 and keeps the source's time. Nothing in $from is
+ * changed.
+ *
+ * @return list<string> the names copied, sorted
+ */
+function pfb_outpost_adopt(string $from, string $to, int $owner = 0): array {
+	$names = PFB_OUTPOST_ADOPTED;
+	foreach (array_keys(PFB_SETTINGS_FAMILY_RANK) as $family) {
+		$names[] = "settings-{$family}.xml";
+	}
+	$adopted = [];
+	foreach ($names as $name) {
+		$source = "{$from}/{$name}";
+		$target = "{$to}/{$name}";
+		$st = @lstat($source);
+		if ($st === FALSE || ($st['mode'] & 0170000) !== 0100000 || $st['nlink'] !== 1 || $st['uid'] !== $owner) {
+			continue;
+		}
+		$have = @lstat($target);
+		if ($have !== FALSE && $have['mtime'] >= $st['mtime']) {
+			continue;
+		}
+		$in = @fopen($source, 'rbn');
+		if ($in === FALSE) {
+			continue;
+		}
+		$opened = fstat($in);
+		$content = $opened !== FALSE && $opened['dev'] === $st['dev'] && $opened['ino'] === $st['ino'] ? stream_get_contents($in) : FALSE;
+		fclose($in);
+		$tmp = $content === FALSE ? FALSE : @tempnam($to, ".{$name}.");	// made 0600
+		if ($tmp === FALSE) {
+			continue;
+		}
+		if (@file_put_contents($tmp, $content) !== strlen($content) || !@touch($tmp, $st['mtime']) || !@rename($tmp, $target)) {
+			@unlink($tmp);
+			continue;
+		}
+		$adopted[] = $name;
+	}
+	sort($adopted);
+	return $adopted;
+}
+
+/** Left in the driver's folder by the first install (issue #4450): a later one copies no 4.0 file the driver has deleted since. */
+const PFB_OUTPOST_ADOPTED_MARK = '.pfb_adopted';
+
+/**
+ * pfb_outpost_adopt() on the first install only. A feed pass 4.0 started holds 4.0's lock in $from, which this package's
+ * hold does not see, so while that lock is there the copy first waits up to $wait_s for a running pass ($running, the
+ * process list by default) to end: the ledgers it writes are then complete.
+ *
+ * @return list<string> the names copied, sorted
+ */
+function pfb_outpost_adopt_once(string $from, string $to, float $wait_s = PFB_INSTALL_FEED_PASS_WAIT, ?callable $running = NULL,
+    int $owner = 0): array {
+	$mark = "{$to}/" . PFB_OUTPOST_ADOPTED_MARK;
+	if (file_exists($mark)) {
+		return [];
+	}
+	if (is_file("{$from}/pfb_feed_pass.lock")) {
+		$running ??= 'pfb_update_pass_running';
+		$deadline = microtime(TRUE) + $wait_s;
+		if ($running()) {
+			pfb_logger("\nPackage install: waiting up to {$wait_s}s for the feed pass of the previous install to finish.\n", 1);
+			do {
+				usleep(500000);
+			} while ($running() && microtime(TRUE) < $deadline);
+		}
+	}
+	$adopted = pfb_outpost_adopt($from, $to, $owner);
+	@touch($mark);
+	return $adopted;
+}
+
+/** The Outpost apply's cursor file in the driver's folder (issue #4037), and the largest one that is read. */
 const PFB_OUTPOST_CURSOR_FILE = 'pfb_apply_cursors.json';
 const PFB_OUTPOST_CURSOR_MAX = 1048576;
 
@@ -4040,6 +3912,20 @@ function pfb_maxmind_version(): string {
 	$reply = pfb_core_call('ReadLog', ['type' => 'corelogs', 'name' => 'maxmind_ver', 'tail' => 100], NULL, PFB_CORE_PAGE_TIMEOUT);
 	$data = $reply['status'] === 200 ? base64_decode((string) ($reply['body']['data'] ?? ''), TRUE) : FALSE;
 	return is_string($data) && preg_match_all('/Last-.*/', $data, $m) > 0 ? end($m[0]) : '';
+}
+
+/** The first ASN table lines holding $term, ignoring case (issue #4453: searched by Core), or none when Core does not answer. */
+function pfb_asn_search(string $term): array {
+	$reply = pfb_core_call('SearchASN', ['term' => $term], NULL, PFB_CORE_PAGE_TIMEOUT);
+	$asns = $reply['status'] === 200 ? $reply['body']['asns'] ?? NULL : NULL;
+	return is_array($asns) ? array_values(array_filter($asns, 'is_string')) : [];
+}
+
+/** The GeoIP country folder's ISO list (issue #4453: read through Core), or '' when Core has none or does not answer. */
+function pfb_geoip_isos(): string {
+	$reply = pfb_core_call('GetGeoISOs', [], NULL, PFB_CORE_PAGE_TIMEOUT);
+	$isos = $reply['status'] === 200 ? $reply['body']['isos'] ?? NULL : NULL;
+	return is_string($isos) ? $isos : '';
 }
 
 /** The code of a Core API error envelope when it has the protocol's shape (lower-case letters and underscores, at most 64 bytes). */
@@ -4447,10 +4333,10 @@ function pfb_outpost_fetch(string $id, ?array $cursor, string $mirror, string $w
 	}
 }
 
-/** The cursor file: $path, or with NULL pfb_apply_cursors.json in the database folder. */
+/** The cursor file: $path, or with NULL pfb_apply_cursors.json in the driver's folder. */
 function pfb_outpost_cursor_path(?string $path): string {
 	global $pfb;
-	return $path ?? "{$pfb['dbdir']}/" . PFB_OUTPOST_CURSOR_FILE;
+	return $path ?? "{$pfb['outpostdir']}/" . PFB_OUTPOST_CURSOR_FILE;
 }
 
 /**
@@ -4458,7 +4344,7 @@ function pfb_outpost_cursor_path(?string $path): string {
  * not a regular file (a symbolic link is not followed), larger than PFB_OUTPOST_CURSOR_MAX, not JSON or not of schema 1, or
  * that holds one invalid entry, is "no cursors" and the error says why: every resource is then answered full.
  *
- * @param ?string $path NULL for {$pfb['dbdir']}/pfb_apply_cursors.json
+ * @param ?string $path NULL for {$pfb['outpostdir']}/pfb_apply_cursors.json
  * @return array{cursors: array<string, array{generation: string, digest: string, entries: int}>, error: ?string}
  */
 function pfb_outpost_cursors_read(?string $path = NULL): array {
@@ -4814,7 +4700,7 @@ function pfb_core_ingest_entry_valid(string $entry): bool {
  * as today's PHP reads them (tests/core/fixtures/settings_ingest_parity.json). `suppressionCidrV4` and `V6` are the IP page's global limits
  * (0: Disabled), a value the page never offers reading as 0 as a group's own `suppressionCidr` does. The allowlist is what
  * pfb_feed_internal_allowlist() returns less what Core's list cannot hold (a zone, a prefix length with a leading zero), each once. `selfAddresses`
- * are the addresses pfb_ip_is_self() calls the box's own beyond the loopbacks, each once and without the ones Core refuses to list (unspecified,
+ * are the box's own addresses pfSense lists (get_configured_ip_addresses(), get_configured_ipv6_addresses()) beyond the loopbacks, each once and without the ones Core refuses to list (unspecified,
  * link-local, IPv4-mapped): the interfaces' addresses, the virtual IPs and the PPPoE server's, IPv4 then IPv6, as pfSense lists them.
  *
  * `scheduledWorkDisabled` is pfb_cron_disabled(). `applyWindow` is the apply window `gen/pfb_quiet_hours` as pfb_quiet_hours_bounds() reads it,
@@ -5438,20 +5324,31 @@ function pfb_core_geoip_merge(array $wanted, array $current, array &$sections): 
  * Core's read-only `maintenance` (issue #3996, docs/misc/core-api-protocol.md): what Core needs to decide its three timed lanes. The
  * Outpost only reports: `enabled` is General `enable_cb`, `scheduledWorkDisabled` the cron-disable sentinel's presence, `metricsExport` the
  * General option, and the two cadences the dashboard widget's stored `widget-clearip` / `widget-cleardnsbl` (unregistered keys, read through
- * the section), anything but `daily` and `weekly` reading `never` (tests/core/fixtures/settings_maintenance_parity.json).
+ * the section), anything but `daily` and `weekly` reading `never` (tests/core/fixtures/settings_maintenance_parity.json). Issue #4450: the
+ * caps of the logs Core trims follow, each log's line count and age, then the trim margin.
  *
- * @return array<string, mixed> the 5 fields, in the protocol's order
+ * @return array<string, mixed> the fields, in the protocol's order
  */
 function pfb_core_maintenance_settings(): array {
 	$stored = PfbConfig::readSection('installedpackages/pfblockerngglobal');
 	$cadence = static fn(string $key): string => in_array($stored[$key] ?? NULL, ['daily', 'weekly'], TRUE) ? $stored[$key] : 'never';
-	return [
+	$settings = [
 		'enabled'               => PfbConfig::read('gen/enable_cb') === PfbToggle::On,
 		'scheduledWorkDisabled' => pfb_cron_disabled(),
 		'metricsExport'         => PfbConfig::read('gen/pfb_metrics_export') === PfbToggle::On,
 		'clearIpCounters'       => $cadence('widget-clearip'),
 		'clearDnsblCounters'    => $cadence('widget-cleardnsbl'),
 	];
+	// issue #4450: the caps of the logs Core trims, from the General page's setting for each; a line count of 0 is no limit, and
+	// a stored 0, which the page never saves, is its default
+	foreach (['Log' => 'log', 'Errlog' => 'errlog', 'Extraslog' => 'extraslog', 'Dnslog' => 'dnslog', 'Dnsreplylog' => 'dnsreplylog',
+	    'DnsblParseErr' => 'dnsbl_parse_err', 'IpParseErr' => 'ip_parse_err'] as $field => $log) {
+		$lines = pfb_log_max_lines(PfbConfig::read("gen/log_max_{$log}"));
+		$settings["logMaxLines{$field}"] = $lines === 'nolimit' ? 0 : ($lines ?: 20000);
+		$settings["logMaxDays{$field}"] = pfb_log_max_days(PfbConfig::read("gen/log_max_days_{$log}"));
+	}
+	$settings['logTrimMarginPct'] = pfb_log_trim_margin_pct(PfbConfig::read('gen/pfb_log_trim_margin_pct'));
+	return $settings;
 }
 
 /**
@@ -5957,6 +5854,21 @@ function pfb_core_feed_url_read(string $stored, string $format): array {
 	return [$url, ''];
 }
 
+/**
+ * Why Core's feed download would refuse a stored feed source, or NULL when it accepts it (issue #4510): Core's CheckFeedURL runs
+ * the download's own gate over the settings' feed-host policy, so no PHP resolves a feed host. The source goes as Core reads it
+ * (pfb_core_feed_url_read(), credentials left out). A Core that gives no verdict refuses: its download would not run either.
+ */
+function pfb_feed_url_core_refusal(string $source, string $format): ?string {
+	$reply = pfb_core_call('CheckFeedURL', ['url' => pfb_core_feed_url_read($source, $format)[0], 'rsync' => $format === 'rsync'],
+	    NULL, PFB_CORE_PAGE_TIMEOUT);
+	$allowed = $reply['status'] === 200 ? $reply['body']['allowed'] ?? NULL : NULL;
+	if (!is_bool($allowed)) {
+		return 'pfBlockerNG Core could not check the source (Core is not running, or the check timed out); save again to retry';
+	}
+	return $allowed ? NULL : 'pfBlockerNG Core refused the source: ' . (string) ($reply['body']['reason'] ?? '');
+}
+
 /** Core's url and credentials as the Groups editor stores the source: what pfb_core_feed_url_read() reads back (issue #3937). */
 function pfb_core_feed_url_stored(string $url, string $credentials, string $format): string {
 	$scheme = strpos($url, '://');
@@ -6315,27 +6227,6 @@ function pfb_core_feed_group_patch(array $stored, array $current, array $wanted,
 		$stored['row'] = $merged;
 	}
 	return $stored;
-}
-
-/**
- * Flags the custom lists of $projection's groups that differ from $was (name => the list before the write) for a rebuild on the next
- * update pass, as the Groups editor does when it changes one (issue #3946): `<list folder of the group's action>/<name>_custom<_v4|_v6|>.update`.
- * A group whose action has no list folder (Disabled) is not flagged. Call once the write is stored.
- *
- * @param array<string, string> $was
- * @param callable(): array<string, string> $interfaces
- */
-function pfb_core_custom_list_flag(string $projection, array $was, callable $interfaces): void {
-	$section = PFB_CORE_FEED_SECTIONS[$projection];
-	$suffix = ['feeds/ipv4' => '_v4', 'feeds/ipv6' => '_v6'][$projection] ?? '';
-	foreach (pfb_core_feed_groups($projection, $interfaces) as $n => $group) {
-		if ($group['customList'] !== ($was[$group['name']] ?? '')) {
-			$folder = pfb_determine_list_detail($group['action'], '', $section, $n)['folder'] ?? '';
-			if ($folder !== '') {
-				touch("{$folder}/{$group['name']}_custom{$suffix}.update");
-			}
-		}
-	}
 }
 
 /**
@@ -6808,8 +6699,7 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
  * issue #3941) and each table-driven projection merged into its keys (pfb_core_table_merge(), issue #4031); `ingest` is never written (a write that changes it is `invalid_argument`, after the revision check: a stale Core gets `conflict`), nor is a Blacklist provider's title or feed (issue #3978, the same way). It refuses with `conflict` when config.xml is no longer
  * at the revision Core read, and with `unavailable` when it could not change config.xml (a lock that stays taken, a refused
  * write_config(), a client-IP metrics privacy step that failed). A malformed request is `invalid_argument` and touches nothing.
- * Once the write is stored, each custom list it changed is flagged for a rebuild (pfb_core_custom_list_flag(), issue #3946). The
- * interface lookup runs at most once per request. Calls Core, which waits on this, only for its DNS statistics methods: the client-IP
+ * The interface lookup runs at most once per request. Calls Core, which waits on this, only for its DNS statistics methods: the client-IP
  * privacy step (pfb_metrics_client_save(), issue #4449).
  *
  * @param array<mixed> $request
@@ -6866,7 +6756,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		// pfb_core_update_pending_apply() on the token just taken, reading no file that is absent: a read must not warn
 		$applied = pfb_pending_changes_marker() . '.applied';
 		$pending = ($marked !== NULL && $marked !== (is_file($applied) ? @file_get_contents($applied) : FALSE))
-			|| pfb_due_ledger_is_pending('cron', (string) $pfb['dbdir']);
+			|| pfb_due_ledger_is_pending('cron', (string) $pfb['outpostdir']);
 		return ['version' => 1, 'revision' => pfb_core_settings_revision($settings), 'settings' => $settings,
 			'platform' => ['pendingToken' => $token, 'pendingApply' => $pending]];
 	}
@@ -6922,12 +6812,11 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 				['field' => "dns.noAaaaList[{$i}].domain", 'message' => 'must be a domain the DNSBL page accepts'], array_keys($added)));
 		}
 		$changed = array_keys(array_filter(array_intersect_key($wanted, $fields), static fn(mixed $value, string $field): bool => $value !== $current[$field], ARRAY_FILTER_USE_BOTH));
-		$sections = $lists = [];
+		$sections = [];
 		foreach (PFB_CORE_FEED_SECTIONS as $projection => $section) {
 			$merged = pfb_core_feed_merge($projection, $request['settings'][$projection]['groups'], $interfaces, $request['renamed'][$projection] ?? []);
 			if ($merged !== NULL) {
 				$sections["installedpackages/{$section}/config"] = $merged;
-				$lists[$projection] = array_column(pfb_core_feed_groups($projection, $interfaces), 'customList', 'name');
 			}
 		}
 		$keys = pfb_core_schedule_merge($request['settings']['schedule'], $now['schedule'], $sections);
@@ -6973,14 +6862,6 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		}
 		if (pfb_dns_config_write_failed($written)) {
 			return pfb_core_settings_refusal('unavailable', 'pfSense refused the configuration write');
-		}
-		foreach ($lists as $projection => $was) {
-			pfb_core_custom_list_flag($projection, $was, $interfaces);
-		}
-		// As the DNSBL page's save: a changed TOP1M switch, count or inclusion list rebuilds the whitelist on the next Update
-		$top1m = array_flip(['top1m', 'top1mCount', 'top1mInclusions']);
-		if (array_intersect_key($request['settings']['policy/dnsbl'], $top1m) != array_intersect_key($now['policy/dnsbl'], $top1m)) {
-			touch("{$pfb['dbdir']}/top-1m.update");
 		}
 		pfb_mark_pending_changes();	// applies on the next Update, as the DNSBL and DNS General saves
 		return ['version' => 1, 'revision' => pfb_core_settings_revision(pfb_core_settings($interfaces))];
@@ -7159,7 +7040,7 @@ function pfb_filter_service() {
 			# ADR-38 Amendment 1: one daemon also tails the DNSBL feature logs so it
 			# can write unified.log + emit DNSBL syslog host-side. -q suppresses tail's
 			# per-file "==> name <==" headers; -F retries files that don't exist yet.
-			{ /usr/bin/tail_pfb -q -n0 -F /var/log/filter.log /var/log/pfblockerng/dnsbl.log /var/log/pfblockerng/dns_reply.log | /usr/local/bin/php_pfb -f /usr/local/pkg/pfblockerng/pfblockerng.inc filterlog ; } >/dev/null 2>&1 </dev/null &
+			{ /usr/bin/tail_pfb -q -n0 -F /var/log/filter.log {$pfb['dnslog']} {$pfb['dnsreplylog']} | /usr/local/bin/php_pfb -f /usr/local/pkg/pfblockerng/pfblockerng.inc filterlog ; } >/dev/null 2>&1 </dev/null &
 		fi
 	fi
 
@@ -9477,25 +9358,9 @@ function pfb_update_unbound_feed_count(string $dir, ?callable $counter = NULL): 
 	return $counter($dir);
 }
 
-/**
- * issue #4261: the ISO list of the country folder as it is published: the Core Updater's, `.geoip_isos` inside the
- * generation its link names, or PHP's `<db>/geoip.txt` beside a real folder.
- */
-function pfb_geoip_isos_path(string $ccdir, string $dbdir): string {
-	return is_link($ccdir) ? "{$ccdir}/.geoip_isos" : "{$dbdir}/geoip.txt";
-}
-
 /** The lock a reader of the country folder shares with its publisher: the Core Updater's `.<name>.lock` beside its link, else PHP's in the folder. */
 function pfb_geoip_generation_lock_path(string $ccdir): string {
 	return is_link($ccdir) ? dirname($ccdir) . '/.' . basename($ccdir) . '.lock' : "{$ccdir}/.pfb_generation.lock";
-}
-
-/** Once the Core Updater publishes the country folder, PHP's ISO list and the staged copies an interrupted publication left go. */
-function pfb_geoip_retire_php_isos(string $ccdir, string $dbdir): void {
-	if (is_link($ccdir)) {
-		unlink_if_exists("{$dbdir}/geoip.txt");
-		unlink_if_exists("{$dbdir}/geoip.txt.new.*");	// a glob, as pfSense's unlink_if_exists() takes it
-	}
 }
 
 /** Hold a shared generation lock until the caller finishes reading and publishing its result. */
@@ -9507,7 +9372,7 @@ function pfb_geoip_generation_read_lock() {
 		$GLOBALS['pfb_geoip_generation_read_depth']++;
 		return $GLOBALS['pfb_geoip_generation_read_lock'];
 	}
-	if (empty($pfb['ccdir']) || !pfb_geoip_generation_ready()) {
+	if (empty($pfb['ccdir'])) {
 		return FALSE;
 	}
 	$lock = @fopen(pfb_geoip_generation_lock_path($pfb['ccdir']), 'c');
@@ -9515,11 +9380,6 @@ function pfb_geoip_generation_read_lock() {
 		if (is_resource($lock)) {
 			@fclose($lock);
 		}
-		return FALSE;
-	}
-	if (!pfb_geoip_generation_ready()) {
-		@flock($lock, LOCK_UN);
-		@fclose($lock);
 		return FALSE;
 	}
 	$GLOBALS['pfb_geoip_generation_read_lock'] = $lock;
@@ -9598,8 +9458,8 @@ function pfb_log_mgmt() {
 	// the parse is what let an unclamped margin reach the window arithmetic.
 	$margin_raw = PfbConfig::read('gen/pfb_log_trim_margin_pct');
 
-	foreach (array(	'log', 'errlog', 'extraslog', 'ip_blocklog', 'ip_permitlog', 'ip_matchlog',
-			'ip_parse_err', 'dnslog', 'dnsbl_parse_err', 'dnsreplylog', 'unilog') as $logtype) {
+	// issue #4450: the driver's own logs; Core trims its own (dnsbl.log, dns_reply.log, the parse-error logs) after its tick
+	foreach (array('log', 'errlog', 'extraslog', 'ip_blocklog', 'ip_permitlog', 'ip_matchlog', 'unilog') as $logtype) {
 
 		// Max lines in Log file
 		$logmax = pfb_log_max_lines($pfb['config']['log_max_' . $logtype] ?? '');
@@ -10609,8 +10469,7 @@ function pfb_pkg_latest(string $pkgname, string $reponame, ?bool &$read_ok = nul
  */
 function pfb_software_cache_file(): string {
 	global $pfb;
-	$dbdir = $pfb['dbdir'] ?? '/var/db/pfblockerng';
-	return "{$dbdir}/software_update.json";
+	return ($pfb['outpostdir'] ?? '/var/db/pfb_outpost') . '/software_update.json';
 }
 
 /*
@@ -11028,12 +10887,12 @@ function pfb_software_provenance_ok(): bool {
 	return pfb_software_is_our_build(pfb_pkg_installed_repo(pfb_pkg_installed_name()));
 }
 
-// issue #1204: hidden dbdir sentinel suppressing the scheduled cron-tick verb without
+// issue #1204: hidden sentinel in the driver's folder suppressing the scheduled cron-tick verb without
 // touching config.xml (house pattern: PFB_SOFTWARE_PANEL_OVERRIDE above). Presence-only
 // -- the file's content is never read. $path/$dbdir are injectable for off-box tests.
 function pfb_cron_disable_path(?string $dbdir = NULL): string {
 	global $pfb;
-	return ($dbdir ?? $pfb['dbdir']) . '/.pfb_cron_disable';
+	return ($dbdir ?? $pfb['outpostdir']) . '/.pfb_cron_disable';
 }
 
 function pfb_cron_disabled(?string $path = NULL): bool {
@@ -12085,7 +11944,7 @@ function pfb_metrics_collect(?callable $core_call = NULL): array {
 	$sync_rows = $guard('sync_status', function () use (&$up, $pfb): array {
 		$unavailable = FALSE;
 		$corrupt = FALSE;
-		$data = pfb_sync_status_read_all($pfb['dbdir'], 5.0, $unavailable, $corrupt);
+		$data = pfb_sync_status_read_all($pfb['outpostdir'], 5.0, $unavailable, $corrupt);
 		$up['sync_status'] = !$unavailable && !$corrupt;
 		return $up['sync_status'] ? pfb_sync_status_flatten($data) : array();
 	});
@@ -12385,211 +12244,6 @@ function pfb_metrics_configure_export(bool $enabled, string $dir = '/var/tmp/nod
 }
 
 
-/**
- * issue #1250: upgrade migration -- decide the fate of every top-level *.txt in the OLD
- * matchdir before machine-owned artifacts move into matchgendir under pfB_Match_* names. A
- * user's own Match-list file always carries a family suffix ('<header>_v4'/'_v6',
- * pfblockerng.inc's Download/Collect header build), so the un-suffixed 'ETMatch.txt' is
- * unambiguous; 'matchdedup_v4'/'match<header>_<fam>' can collide with a same-named user list
- * and are cross-referenced against the configured Deny/Match headers -- same shape as
- * pfb_matchgen_reap()'s keep-list, extended with the Match side for the collision check.
- * Pure: no filesystem writes, so the whole decision table is unit-testable.
- *
- * @param string[] $matchdir_files    Top-level basenames (with '.txt') found in matchdir.
- * @param string[] $existing_deny     $pfb['existing']['deny'] -- '<header>_v4'/'<header>_v6'.
- * @param string[] $existing_match    $pfb['existing']['match'] -- same shape, Match lists.
- * @param bool     $ccwhite_match     TRUE iff $pfb['ccwhite'] == 'match'.
- * @param string[] $matchgendir_files Basenames (with '.txt') already in matchgendir (no-clobber).
- * @return array{move: array<string,string>, leave: string[],
- *               undecidable: array<int,array{file:string,candidates:string[]}>}
- */
-function pfb_matchdir_migrate_plan(array $matchdir_files, array $existing_deny, array $existing_match, bool $ccwhite_match, array $matchgendir_files): array {
-	$plan = array('move' => array(), 'leave' => array(), 'undecidable' => array());
-
-	// No-clobber: record the move unless the destination already exists in matchgendir --
-	// covers both a genuine name clash and a re-run against an already-migrated file.
-	$plan_move = function (string $src, string $dest) use (&$plan, $matchgendir_files): void {
-		if (in_array($dest, $matchgendir_files, TRUE)) {
-			$plan['leave'][] = $src;
-		} else {
-			$plan['move'][$src] = $dest;
-		}
-	};
-
-	foreach ($matchdir_files as $pfb_file) {
-		if (substr($pfb_file, -4) !== '.txt') {
-			$plan['leave'][] = $pfb_file;
-			continue;
-		}
-		$pfb_stem = substr($pfb_file, 0, -4);
-
-		if ($pfb_stem === 'ETMatch') {
-			// No family suffix: unreachable by any user list -- always the ET artifact.
-			$plan_move($pfb_file, 'pfB_Match_ET_v4.txt');
-			continue;
-		}
-
-		// Anchored at the end, so an embedded underscore in the header (e.g.
-		// 'match_Spam_Feed_v4') never gets mis-split at the FIRST underscore; the ccwhite
-		// Exempt write is just a third candidate source cross-referenced like Deny/Match.
-		if (preg_match('/^match(.*)_(v4|v6)$/', $pfb_stem, $pfb_m)) {
-			$pfb_header     = $pfb_m[1];
-			$pfb_fam        = $pfb_m[2];
-			$pfb_deny_hit   = in_array("{$pfb_header}_{$pfb_fam}", $existing_deny, TRUE);
-			$pfb_match_hit  = in_array("match{$pfb_header}_{$pfb_fam}", $existing_match, TRUE);
-			// The consolidated write only ever produced the _v4 stem -- _v6 never collides.
-			$pfb_exempt_hit = ($pfb_header === 'dedup' && $pfb_fam === 'v4' && $ccwhite_match);
-
-			$pfb_candidates = array();
-			if ($pfb_deny_hit) {
-				$pfb_candidates[] = "Deny list \"{$pfb_header}\"";
-			}
-			if ($pfb_match_hit) {
-				$pfb_candidates[] = "Match list \"match{$pfb_header}\"";
-			}
-			if ($pfb_exempt_hit) {
-				$pfb_candidates[] = 'the consolidated ccwhite Exempt write';
-			}
-
-			if (count($pfb_candidates) >= 2) {
-				$plan['undecidable'][] = array('file' => $pfb_file, 'candidates' => $pfb_candidates);
-			} elseif ($pfb_deny_hit) {
-				$plan_move($pfb_file, "pfB_Match_Rep_{$pfb_header}_{$pfb_fam}.txt");
-			} elseif ($pfb_exempt_hit) {
-				$plan_move($pfb_file, 'pfB_Match_Exempt_v4.txt');
-			} else {
-				// Match-only (the user's file) or neither (an orphan -- the matchgendir
-				// reaper's problem, never re-homed into the namespace it'd be reaped from).
-				$plan['leave'][] = $pfb_file;
-			}
-			continue;
-		}
-
-		$plan['leave'][] = $pfb_file;
-	}
-
-	return $plan;
-}
-
-/**
- * issue #1250: upgrade migration -- build the Deny/Match header-name sets and the flattened
- * real-row list pfb_matchdir_migrate_plan() and pfb_matchdir_stale_localfile_refs() need,
- * mirroring the Outpost apply's header build ("{header}{vtype}", \W-stripped;
- * the '<alias>_custom' / DNSBLIP / GeoIP-continent synthetic rows) so the migration is fed the
- * SAME names the disk actually contains -- install.inc runs standalone, before any sync pass
- * populates $pfb['existing']. Match-set membership ignores list/row Disabled state: a stale
- * user file's own list may since have been disabled or retyped, so its history is unknowable
- * and every configured name must count (issue #1250). Pure: no filesystem/config writes.
- *
- * @param array<string,array<int,array<string,mixed>>> $lists_by_vtype ['_v4' => v4 list
- *        config rows, '_v6' => v6 list config rows] -- installedpackages/pfblockernglistsv{4,6}/config.
- * @param array<string,mixed>              $dnsbl_config      installedpackages/pfblockerngdnsblsettings/config/0.
- * @param array<string,array<string,mixed>> $continent_configs Continent alias => its config/0 (or []).
- * @return array{deny: string[], match: string[], rows: array<int,array{list:string,header:string,url:string}>}
- */
-function pfb_matchdir_config_headers(array $lists_by_vtype, array $dnsbl_config, array $continent_configs): array {
-	$deny  = array();
-	$match = array();
-	$rows  = array();
-
-	foreach ($lists_by_vtype as $pfb_vtype => $pfb_lists) {
-		foreach ($pfb_lists as $pfb_list) {
-			$pfb_action = $pfb_list['action'] ?? NULL;
-			$pfb_is_deny = pfb_group_action_valid($pfb_action, 'ipv4') && strpos($pfb_action, 'Deny') !== FALSE;
-
-			if (!empty($pfb_list['custom'])) {
-				$pfb_alias_norm = preg_replace('/\W/', '', (string) ($pfb_list['aliasname'] ?? ''));
-				if ($pfb_alias_norm !== '') {
-					$match[] = "{$pfb_alias_norm}_custom{$pfb_vtype}";
-					if ($pfb_is_deny) {
-						$deny[] = "{$pfb_alias_norm}_custom{$pfb_vtype}";
-					}
-				}
-			}
-
-			foreach ($pfb_list['row'] ?? [] as $pfb_row) {
-				$pfb_header_norm = preg_replace('/\W/', '', (string) ($pfb_row['header'] ?? ''));
-				if ($pfb_header_norm !== '') {
-					$match[] = "{$pfb_header_norm}{$pfb_vtype}";
-					if ($pfb_is_deny) {
-						$deny[] = "{$pfb_header_norm}{$pfb_vtype}";
-					}
-				}
-				if (!empty($pfb_row['url'])) {
-					$rows[] = array('list' => $pfb_list['aliasname'] ?? '', 'header' => $pfb_row['header'] ?? '', 'url' => $pfb_row['url']);
-				}
-			}
-		}
-	}
-
-	$pfb_dnsbl_action = pfb_dnsblip_action_value($dnsbl_config['action'] ?? NULL);
-	if (strpos($pfb_dnsbl_action, 'Deny') !== FALSE) {
-		$deny[] = 'DNSBLIP_v4';
-		$deny[] = 'DNSBLIP_v6';
-	}
-
-	foreach ($continent_configs as $pfb_alias => $pfb_cont_config) {
-		$pfb_cont_action = $pfb_cont_config['action'] ?? NULL;
-		if (pfb_group_action_valid($pfb_cont_action, 'geoip') && strpos($pfb_cont_action, 'Deny') !== FALSE) {
-			$deny[] = "{$pfb_alias}_v4";
-			$deny[] = "{$pfb_alias}_v6";
-		}
-	}
-
-	return array('deny' => $deny, 'match' => $match, 'rows' => $rows);
-}
-
-/**
- * issue #1250: upgrade migration -- find every configured IP-list row whose Localfile/`url`
- * still points at a matchdir artifact THIS RUN ACTUALLY MOVED. The GUI once instructed admins
- * to point a Match alias's Localfile at e.g. '/var/db/pfblockerng/match/ETMatch.txt'; any such
- * row breaks the moment that artifact moves, and we do not rewrite the admin's config for
- * them. Keyed on the plan's actual move list, not a filename shape -- a same-shaped user
- * file that was never moved must never trigger a repoint warning for a path that still exists.
- * Pure.
- *
- * @param array<int,array{list:string,header:string,url:string}> $rows Flattened
- *        pfblockernglistsv4/v6 rows (any action, any state -- any alias can consume a local file).
- * @param string   $matchdir        The OLD matchdir path (no trailing slash).
- * @param string[] $moved_basenames Basenames (with '.txt') pfb_matchdir_apply_moves() actually moved this run.
- * @return array<int,array{list:string,header:string,url:string}> The rows that reference one of them.
- */
-function pfb_matchdir_stale_localfile_refs(array $rows, string $matchdir, array $moved_basenames): array {
-	$hits = array();
-	foreach ($rows as $pfb_row) {
-		if (empty($pfb_row['url']) || dirname($pfb_row['url']) !== $matchdir) {
-			continue;
-		}
-		if (in_array(basename($pfb_row['url']), $moved_basenames, TRUE)) {
-			$hits[] = $pfb_row;
-		}
-	}
-	return $hits;
-}
-
-/**
- * issue #1250: upgrade migration -- apply the plan's renames with a live no-clobber
- * re-check (the plan's check ran against a snapshot; this is the guard at the actual
- * rename()). Returns the OLD basenames actually renamed: the stale-Localfile warning and
- * the 'Moved:' banner must be keyed on real outcomes, never the planned set -- a skipped
- * rename leaves the old file live and valid, so warning on it would be a false alarm.
- *
- * @param array<string,string> $moves       Old basename => new basename (the plan's 'move').
- * @param string               $matchdir    Source dir (no trailing slash).
- * @param string               $matchgendir Destination dir (no trailing slash).
- * @return string[] The old basenames whose rename actually succeeded.
- */
-function pfb_matchdir_apply_moves(array $moves, string $matchdir, string $matchgendir): array {
-	$applied = array();
-	foreach ($moves as $pfb_old => $pfb_new) {
-		$pfb_dest = "{$matchgendir}/{$pfb_new}";
-		if (!file_exists($pfb_dest) && @rename("{$matchdir}/{$pfb_old}", $pfb_dest)) {
-			$applied[] = $pfb_old;
-		}
-	}
-	return $applied;
-}
-
 // issue #1084: batch IP dedup/reputation recompute -- caller-side helpers. pfb_recompute()
 // (pfblockerng.sh) replaces duplicate()/dmax/pmax's incremental masterfile surgery with one
 // deterministic pass per family over pristine per-feed snapshots; these functions decide WHEN
@@ -12652,9 +12306,9 @@ function pfb_pfctl_table_op(string $table, string $op, string $args = '', string
 	if ($failed) {
 		pfb_logger(pfb_pfctl_error_message($table, $op, $rc, $stderr) . "\n", 2);
 		// ADR-61: sync-status ledger -- every $table here is a pfB_* IP alias table.
-		pfb_sync_status_open('ip', $table, 'apply', pfb_pfctl_error_message($table, $op, $rc, $stderr), $pfb['dbdir']);
+		pfb_sync_status_open('ip', $table, 'apply', pfb_pfctl_error_message($table, $op, $rc, $stderr), $pfb['outpostdir']);
 	} elseif ($close_on_success) {
-		pfb_sync_status_close('ip', $table, 'apply', $pfb['dbdir']);
+		pfb_sync_status_close('ip', $table, 'apply', $pfb['outpostdir']);
 	}
 	return ['out' => $out, 'rc' => $rc, 'failed' => $failed];
 }
@@ -12856,7 +12510,6 @@ function pfb_teardown_aggregate_aliases(): void {
 		foreach (array('v4', 'v6') as $family) {
 			$aliasname	= "pfB_{$type}_Aggregated_{$family}";
 			$aggout		= "{$pfb['aliasdir']}/{$aliasname}.txt";
-			unlink_if_exists("{$pfb['dbdir']}/{$aliasname}.lst");	// the retired never-empty consumer an earlier version wrote
 
 			if (file_exists($aggout)) {
 				unlink_if_exists($aggout);
@@ -13145,7 +12798,7 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 
 	// a delta is computed against the mirror: once an earlier run left the table behind it, only a replace brings the table to it
 	$forced = FALSE;
-	if (!$replace && isset(pfb_sync_status_read_all($pfb['dbdir'])['ip'][$table]['apply'])) {
+	if (!$replace && isset(pfb_sync_status_read_all($pfb['outpostdir'])['ip'][$table]['apply'])) {
 		pfb_logger(" Updating [ {$table} ]: the ip/{$table}/apply ledger entry is open, so the table is replaced from its mirror\n", 1);
 		$replace = TRUE;
 		// a replace auto mode makes on its own churn is not the entry's: when it fails, nothing follows it
@@ -13231,7 +12884,7 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 		// the table is now behind its mirror, as after a failed call: open the entry pfb_pfctl_table_op() opens, for the tick's retry;
 		// a pfctl failure the entry already names (this run's or the forced replace's) is what the retry needs, not the later reason
 		if (!$failed) {
-			pfb_sync_status_open('ip', $table, 'apply', trim($message) . ': the batch file failed', $pfb['dbdir']);
+			pfb_sync_status_open('ip', $table, 'apply', trim($message) . ': the batch file failed', $pfb['outpostdir']);
 		}
 		$failed = TRUE;
 	};
@@ -13273,7 +12926,7 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 		if ($pushed && !$failed) {
 			try {
 				pfb_sync_status_open('ip', $table, 'apply', "Updating [ {$table} ]: stopped by " . $e::class . ' after a batch went out',
-				    $pfb['dbdir']);
+				    $pfb['outpostdir']);
 			} catch (Throwable) {
 				// the ledger write failing too must not hide the exception that stopped the run
 			}
@@ -13283,7 +12936,7 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 	// a pfctl failure the entry already names is what the tick's retry and the Sync Status page need, not the later reason
 	if ($pushed && !$failed && $reason !== '') {
 		// batches went out against a source that turned out wrong: the table is not the wanted set
-		pfb_sync_status_open('ip', $table, 'apply', $reason, $pfb['dbdir']);
+		pfb_sync_status_open('ip', $table, 'apply', $reason, $pfb['outpostdir']);
 	}
 	return ['delta' => TRUE, 'ok' => !$failed && $reason === ''];
 }
@@ -13360,32 +13013,6 @@ function pfb_build_if_list($show_wan=FALSE, $show_groups=FALSE) {
 	}
 
 	return $pfb_interfaces;
-}
-
-
-// Create suppression file(s) from the v4/v6 suppression lists
-function pfb_create_suppression_file() {
-	global $pfb;
-
-	// ADR-53 review finding B: '?? ""' -- both keys are absent from config.xml
-	// on every install until its first IP-settings save post-upgrade (the
-	// install migration only seeds v4suppression when a legacy
-	// pfBlockerNGSuppress alias existed; v6suppression is never migrated), so
-	// a direct array read here throws a PHP8 "undefined array key" warning.
-	$v4suppression = pfb_text_area_decode($pfb['ipconfig']['v4suppression'] ?? '', FALSE, TRUE);
-	if (!empty($v4suppression)) {
-		@file_put_contents("{$pfb['supptxt']}", $v4suppression, LOCK_EX);
-	} else {
-		unlink_if_exists("{$pfb['supptxt']}");
-	}
-
-	// ADR-53: v6 sibling -- same decode/write/unlink-when-empty shape as v4 above.
-	$v6suppression = pfb_text_area_decode($pfb['ipconfig']['v6suppression'] ?? '', FALSE, TRUE);
-	if (!empty($v6suppression)) {
-		@file_put_contents("{$pfb['supptxt_v6']}", $v6suppression, LOCK_EX);
-	} else {
-		unlink_if_exists("{$pfb['supptxt_v6']}");
-	}
 }
 
 
@@ -13481,7 +13108,7 @@ function pfb_dnsbl_webserver_retire(): void {
 	}
 	$changed = pfb_dnsbl_vip_retire();
 	$dnsbl_ex_nat = pfb_managed_obj_rows('nat/rule', PFB_MANAGED_NAT_DESCR);
-	pfb_sync_copied_check('dnsbl_nat', $dnsbl_ex_nat, [], $pfb['dbdir']);
+	pfb_sync_copied_check('dnsbl_nat', $dnsbl_ex_nat, [], $pfb['outpostdir']);
 	$firewall = pfb_remove_managed_obj('nat/rule', PFB_MANAGED_NAT_DESCR);
 	foreach (['pfB_DNSBL_Ping', 'pfB_DNSBL_Permit'] as $marker) {
 		$firewall = pfb_remove_managed_obj('filter/rule', $marker) || $firewall;
@@ -13857,82 +13484,6 @@ function pfb_unbound_dnsbl($mode) {
 
 
 
-// Decode a host the way the WHATWG URL parser (browsers) and libcurl do, so hex/octal/DWORD and
-// short spellings ('0xC0A80164', '0300.0250.01.0144', '192.168.356') map to the address a client
-// actually dials. Returns NULL when $host is not numeric-shaped (last label neither all digits nor
-// 0x-hex, or any ':' -- IPv6 is not an IPv4 spelling), array('ip' => 'a.b.c.d') when valid, and
-// array('ip' => NULL) when numeric-shaped but invalid (bad digit, overflow, over four parts, '5.8.67.' prefix).
-// Canonical dotted quads return themselves. Twin: the gateway's dnsblIsNumericHost();
-// shared table tests/fixtures/ipv4_numeric_host.json.
-function pfb_ipv4_numeric_host(string $host): ?array {
-	if (str_contains($host, ':')) {
-		return NULL;
-	}
-	$parts = explode('.', $host);
-	$trailing_dot = count($parts) > 1 && end($parts) === '';
-	if ($trailing_dot) {
-		array_pop($parts);
-	}
-	$last = end($parts);
-	if (!ctype_digit($last) &&
-	    !(strncasecmp($last, '0x', 2) === 0 && (strlen($last) === 2 || ctype_xdigit(substr($last, 2))))) {
-		return NULL;
-	}
-
-	// WHATWG "IPv4 number parser": 0x = hex, leading 0 = octal, else decimal; NULL = failure.
-	// More significant digits than 2^32 needs -> PHP_INT_MAX (range-rejected below); intval()
-	// itself returns 0 past the float range (309+ decimal digits), so it never sees those.
-	$number = static function (string $part): ?int {
-		$radix = 10;
-		if (strncasecmp($part, '0x', 2) === 0) {
-			$part  = substr($part, 2);
-			$radix = 16;
-		} elseif (strlen($part) > 1 && $part[0] === '0') {
-			$part  = substr($part, 1);
-			$radix = 8;
-		} elseif ($part === '') {
-			return NULL;
-		}
-		if ($part === '') {
-			return 0;
-		}
-		[$valid, $max_digits] = match ($radix) {
-			16	=> array(ctype_xdigit($part), 8),
-			8	=> array(strspn($part, '01234567') === strlen($part), 11),
-			default	=> array(ctype_digit($part), 10),
-		};
-		if (!$valid) {
-			return NULL;
-		}
-		return strlen(ltrim($part, '0')) > $max_digits ? PHP_INT_MAX : intval($part, $radix);
-	};
-
-	$invalid = array('ip' => NULL);
-	if (count($parts) > 4 || ($trailing_dot && count($parts) < 4)) {
-		return $invalid;
-	}
-	$numbers = array();
-	foreach ($parts as $part) {
-		$value = $number($part);
-		if ($value === NULL) {
-			return $invalid;
-		}
-		$numbers[] = $value;
-	}
-	$ip = array_pop($numbers);
-	if ($ip >= 256 ** (4 - count($numbers))) {
-		return $invalid;
-	}
-	foreach ($numbers as $i => $value) {
-		if ($value > 255) {
-			return $invalid;
-		}
-		$ip += $value * 256 ** (3 - $i);
-	}
-	return array('ip' => long2ip($ip));
-}
-
-
 // The IPv4 address inside an IPv4-mapped IPv6 literal (::ffff:0:0/96), else NULL. A client
 // connecting to one sends an IPv4 packet, which no v6 table entry matches.
 function pfb_ipv4_from_mapped(string $ip): ?string {
@@ -14046,27 +13597,13 @@ function pfb_unbound_py_teardown_raw_set(): bool {
 	foreach (pfb_unbound_py_raw_artifacts($pfb) as $artifact) {
 		$ok = pfb_unbound_py_remove_raw_artifact($artifact) && $ok;
 	}
-	$top1m_base = "{$pfb['dbdir']}/top-1m.csv.zip";
-	foreach (array(
-		$pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt',
-		"{$top1m_base}.orig",
-		"{$top1m_base}.xxhash128",
-		"{$top1m_base}.md5",
-		"{$top1m_base}.source",
-		"{$top1m_base}.orig.etag",
-		"{$top1m_base}.orig.lastmod",
-	) as $artifact) {
-		if (file_exists($artifact) || is_link($artifact)) {
-			$ok = unlink_if_exists($artifact) && $ok;
-		}
+	// The Resolver's TOP1M files; the TOP1M download's validators and staging files in Core's folder are Core's (#4450)
+	$top1m = $pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt';
+	if (file_exists($top1m) || is_link($top1m)) {
+		$ok = unlink_if_exists($top1m) && $ok;
 	}
-	foreach (array(
-		"{$pfb['dbdir']}/.pfbtop1m_*",
-		dirname($pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt') . '/.pfbtop1m_*',
-	) as $pattern) {
-		foreach (glob($pattern) ?: array() as $artifact) {
-			$ok = pfb_unbound_py_remove_raw_artifact($artifact) && $ok;
-		}
+	foreach (glob(dirname($top1m) . '/.pfbtop1m_*') ?: array() as $artifact) {
+		$ok = pfb_unbound_py_remove_raw_artifact($artifact) && $ok;
 	}
 	return $ok;
 }
@@ -15075,18 +14612,6 @@ function pfb_unbound_python($mode) {
 
 	$pfb['python_removal_failed'] = FALSE;
 
-	// The logs pfB-DNS appends to as unbound, in a log directory that is root's: create them as unbound's (issue #3895; unified.log
-	// excluded: the host daemon is its sole writer, as root — ADR-38 Amendment 1).
-	foreach (array('dnsbl.log', 'dns_reply.log', 'py_error.log') as $logfile) {
-
-		if (!file_exists("{$pfb['logdir']}/{$logfile}")) {
-			touch("{$pfb['logdir']}/{$logfile}");
-		}
-
-		@chown("{$pfb['logdir']}/{$logfile}", 'unbound');
-		@chgrp("{$pfb['logdir']}/{$logfile}", 'unbound');
-	}
-
 	// Remove python settings from DNS Resolver configuration (only ours: the observer or the module an earlier version stored)
 	if (config_path_enabled('unbound', 'python') &&
 	    in_array(config_get_path('unbound/python_script'), ['pfb_unbound', PFB_DNS_PROXY_OBSERVER], TRUE)) {
@@ -15184,7 +14709,7 @@ function pfb_dnsbl_accounting_failure(?bool $retry_recorded = NULL): void {
 		file_notice('pfBlockerNG DNSBL', $notice, 'pfBlockerNG', '/pfblockerng/pfblockerng_dnsbl.php', 2);
 	}
 	pfb_mark_pending_changes();
-	pfb_due_ledger_set_pending('cron', $pfb['dbdir']);
+	pfb_due_ledger_set_pending('cron', $pfb['outpostdir']);
 }
 
 
@@ -15595,14 +15120,14 @@ function pfb_dnsbl_apply_ledger_update(): bool {
 
 	$converged = pfb_dnsbl_converged();
 	if ($converged) {
-		pfb_sync_status_close('dnsbl', 'dnsbl', 'apply', $pfb['dbdir']);
+		pfb_sync_status_close('dnsbl', 'dnsbl', 'apply', $pfb['outpostdir']);
 	} else {
 		// issue #3770: DNSBL runs only through pfB-DNS, so while pfB-DNS is requested but not active nothing blocks
 		pfb_sync_status_open('dnsbl', 'dnsbl', 'apply',
 			pfb_dns_proxy_hosts_module()
 			    ? 'DNSBL apply not converged -- the DNS proxy is not fully live; see error.log'
 			    : 'DNSBL is not blocking: pfB-DNS is not active yet (see the pfB-DNS status and the notices)',
-			$pfb['dbdir']);
+			$pfb['outpostdir']);
 	}
 	return $converged;
 }
@@ -15741,7 +15266,7 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	if ($mode == 'enabled') {
 		$apply_ledger();
 	} else {
-		pfb_sync_status_close('dnsbl', 'dnsbl', 'apply', $pfb['dbdir']);
+		pfb_sync_status_close('dnsbl', 'dnsbl', 'apply', $pfb['outpostdir']);
 	}
 
 	return FALSE;
@@ -16675,9 +16200,7 @@ function pfb_ip_prefetch(array $rows): void {
 // and the network of the CIDR are compared in their packed (inet_pton) binary form,
 // byte-for-byte over the whole bytes of the prefix plus a masked compare of the
 // remainder bit. Returns TRUE when $ip lies inside $cidr, FALSE otherwise (including
-// a parse failure or a family mismatch between $ip and $cidr). Single source of the
-// binary-containment math, shared by pfb_ip_is_internal() and the feed-host
-// allowlist check.
+// a parse failure or a family mismatch between $ip and $cidr).
 function pfb_ip_in_cidr($ip, $cidr) {
 
 	if (!is_string($ip) || $ip === '' || !is_string($cidr) || strpos($cidr, '/') === FALSE) {
@@ -16714,65 +16237,6 @@ function pfb_ip_in_cidr($ip, $cidr) {
 }
 
 
-// Test whether a single IP literal falls inside one of the non-public/reserved
-// ranges feeds may not be fetched from. Returns the matched CIDR (string) when
-// the address is non-permitted, or FALSE when it is a routable public address.
-// IPv4-mapped IPv6 (::ffff:0:0/96) is unwrapped and re-checked as IPv4 so a
-// mapped form can't slip a private v4 address past the v6 ranges.
-function pfb_ip_is_internal($ip) {
-
-	// Non-permitted v4 / v6 ranges (CIDR). The exact set is explicit (rather than
-	// the pfSense range helpers) so it is identical across releases.
-	static $ranges_v4 = array(
-		'0.0.0.0/8',		// 'this' network (RFC 1122)
-		'10.0.0.0/8',		// private (RFC 1918)
-		'100.64.0.0/10',	// CGNAT shared address space (RFC 6598)
-		'127.0.0.0/8',		// loopback
-		'169.254.0.0/16',	// link-local (RFC 3927)
-		'172.16.0.0/12',	// private (RFC 1918)
-		'192.168.0.0/16',	// private (RFC 1918)
-	);
-	static $ranges_v6 = array(
-		'::/128',		// unspecified: a connection to it reaches the host itself (#3911)
-		'::1/128',		// loopback
-		'fc00::/7',		// unique-local (RFC 4193)
-		'fe80::/10',		// link-local (RFC 4291)
-	);
-
-	if (!is_string($ip) || $ip === '') {
-		return FALSE;
-	}
-
-	$bin = @inet_pton($ip);
-	if ($bin === FALSE) {
-		return FALSE;
-	}
-
-	// Unwrap an IPv4-mapped IPv6 address (::ffff:0:0/96) to its IPv4 form so it is
-	// vetted against the IPv4 ranges, not skipped by the v6 set.
-	if (($v4 = pfb_ipv4_from_mapped($ip)) !== NULL) {
-		$ip = $v4;
-		$bin = substr($bin, 12);
-	}
-
-	if (strlen($bin) === 4) {
-		$ranges = $ranges_v4;
-	} elseif (strlen($bin) === 16) {
-		$ranges = $ranges_v6;
-	} else {
-		return FALSE;
-	}
-
-	foreach ($ranges as $cidr) {
-		if (pfb_ip_in_cidr($ip, $cidr)) {
-			return $cidr;
-		}
-	}
-
-	return FALSE;
-}
-
-
 // Parse the General-settings 'internal-address exemption' allowlist into a list of
 // valid IP/CIDR entries. The stored value is one entry per line (also accepting
 // comma/space separators); blank and invalid entries are silently dropped (only a
@@ -16805,32 +16269,6 @@ function pfb_feed_internal_allowlist($ignored = NULL) {
 	}
 
 	return $entries;
-}
-
-
-// Test whether a single IP literal is exempted by the allowlist: covered when it
-// equals an allowlisted IP literal (by value) or is contained within an allowlisted
-// CIDR. Returns TRUE when exempt, FALSE otherwise.
-function pfb_ip_in_allowlist($ip, array $allowlist) {
-
-	if (!is_string($ip) || $ip === '') {
-		return FALSE;
-	}
-
-	$bin = @inet_pton($ip);
-
-	foreach ($allowlist as $entry) {
-		if (strpos($entry, '/') !== FALSE) {
-			if (pfb_ip_in_cidr($ip, $entry)) {
-				return TRUE;
-			}
-		} elseif ($bin !== FALSE && @inet_pton($entry) === $bin) {
-			// IP-literal equality by packed value (so '::1' == '::0:1' etc.).
-			return TRUE;
-		}
-	}
-
-	return FALSE;
 }
 
 
@@ -17461,153 +16899,6 @@ function pfb_feed_filter_enabled(): bool {
 }
 
 
-// Whether a resolved candidate IP is the firewall itself — its own configured address,
-// or the IPv4/IPv6 loopback. A self-hosted feed (served by the box) is a long-supported
-// pfBlockerNG case (see PFB_FILTER_URL), so a self IP is treated as allowed even though
-// it is non-public; it is never the internal-pivot case the filter guards against.
-function pfb_ip_is_self($ip) {
-
-	if (!is_string($ip) || $ip === '') {
-		return FALSE;
-	}
-
-	return ($ip === '127.0.0.1' || $ip === '::1' || is_ipaddr_configured($ip));
-}
-
-
-// Verify a feed host does not resolve to a non-public/reserved address before any connection
-// is made. Fail-closed: an unresolvable host, or any resolved address that is non-public AND
-// not covered by the operator's internal-address allowlist, is rejected. On success $pinned
-// receives the vetted IP the caller pins the connection to (so the fetch cannot rebind to
-// another address); $reason carries a neutral skip reason on rejection. A resolved address is
-// permitted when public, self-hosted (firewall's own address/loopback), or allowlisted (exact
-// IP or CIDR containment, General settings 'internal-address exemptions'); an empty allowlist
-// (default) blocks every other internal/private-resolving feed.
-// libcurl and PHP's URL wrappers parse a non-canonical IPv4 spelling ('2130706433', '0x7f000001',
-// '127.1') as an IPv4 literal and connect to the decoded address, so it is never vetted as a name; a
-// numeric-shaped host that is not a valid address is refused too. Canonical rule: a host is a
-// canonical IPv4 literal only when pfb_ipv4_numeric_host()'s decoded quad equals the host string
-// itself -- anything numeric-shaped that decodes to a DIFFERENT string (or fails to decode at all)
-// is refused as a non-canonical IP literal. A non-ASCII host is UTS46-mapped first, with the
-// CONTEXTJ check libcurl's IDN conversion applies ('10.0.0.１' -> '10.0.0.1'); a host the mapping
-// rejects is refused rather than passed on as a name. A host whose mapped form contains '%' is
-// refused outright: libcurl percent-decodes it and dials the decoded address, but parse_url() keeps
-// the '%' bytes, so this helper would otherwise vet (and the guard resolve/pin) a different string
-// than the one curl connects to. parse_url() keeps an IPv6 host bracketed ('[2001:db8::1]'), which is_ipaddr() does not
-// accept; it is refused, not looked up.
-// Returns the reason, or '' when the host may be vetted as a name or a canonical address. On '' the
-// mapped (ASCII) host -- the key libcurl looks addresses up under -- is stored in $mapped_host; on any
-// refusal $mapped_host is ''.
-function pfb_feed_host_literal_reason(string $host, string &$mapped_host = ''): string {
-
-	$mapped_host = '';
-	if (str_starts_with($host, '[')) {
-		return 'feed host is a bracketed IPv6 literal';
-	}
-	$ascii_host = $host;
-	if (preg_match('/[^\x00-\x7F]/', $host) === 1) {
-		$ascii_host = idn_to_ascii($host, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46);
-		if ($ascii_host === FALSE) {
-			return 'feed host is not a valid IDN name';
-		}
-	}
-	if (str_contains($ascii_host, '%')) {
-		return 'feed host is percent-encoded';
-	}
-	// The mapping can yield URL delimiters ('@', '/'); accept only a plain DNS host name.
-	if ($ascii_host !== $host && filter_var($ascii_host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) === FALSE) {
-		return 'feed host is not a valid IDN name';
-	}
-	if (($num = pfb_ipv4_numeric_host($ascii_host)) !== NULL && $num['ip'] !== $host) {
-		return 'feed host is a non-canonical IP literal';
-	}
-	$mapped_host = $ascii_host;
-	return '';
-}
-
-
-function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '') {
-
-	$reason = '';
-	$pinned = '';
-	$ascii_host = '';
-
-	if (!is_string($host) || $host === '') {
-		$reason = 'feed host is empty';
-		return FALSE;
-	}
-
-	$reason = pfb_feed_host_literal_reason($host, $ascii_host);
-	if ($reason !== '') {
-		return FALSE;
-	}
-
-	// Build the candidate IP list. A host that is already an IP literal is checked
-	// directly; otherwise it is resolved (A/AAAA, following CNAMEs as the URL
-	// validator does) into its address set.
-	$candidates = array();
-	if (is_ipaddr($host)) {
-		$candidates[] = $host;
-	} else {
-		// Resolve the mapped ASCII form: the resolver has no IDN handling, and it is
-		// the name the caller pins and dials.
-		$records = resolve_host_addresses(rtrim($ascii_host, ".") . ".");
-		if (empty($records) || !is_array($records)) {
-			$reason = 'feed host did not resolve';
-			return FALSE;
-		}
-		foreach ($records as $record) {
-			if (empty($record['data'])) {
-				continue;
-			}
-			if ($record['type'] == 'CNAME') {
-				$cname = is_ipaddr($record['data'])
-				    ? array(array('type' => 'A', 'data' => $record['data']))
-				    : resolve_host_addresses("{$record['data']}.");
-				if (!empty($cname) && is_array($cname)) {
-					foreach ($cname as $centry) {
-						if (!empty($centry['data']) && is_ipaddr($centry['data'])) {
-							$candidates[] = $centry['data'];
-						}
-					}
-				}
-				continue;
-			}
-			if (is_ipaddr($record['data'])) {
-				$candidates[] = $record['data'];
-			}
-		}
-	}
-
-	if (empty($candidates)) {
-		$reason = 'feed host did not resolve to a valid address';
-		return FALSE;
-	}
-
-	$allowlist = pfb_feed_internal_allowlist();
-
-	// Reject if ANY resolved address is internal and neither the firewall itself nor
-	// allowlisted (fail-closed). The self-exemption is per-candidate: a host resolving
-	// to [box-self, foreign-internal] still rejects on the foreign-internal address.
-	// Pin the first vetted address for the connection — by the time the loop completes
-	// every candidate is public, self, or allowlisted, so pinning the first is safe
-	// (and lets a self / allowlisted internal mirror's IP become the pinned target).
-	foreach ($candidates as $candidate) {
-		if (pfb_ip_is_internal($candidate) !== FALSE &&
-		    !pfb_ip_is_self($candidate) &&
-		    !pfb_ip_in_allowlist($candidate, $allowlist)) {
-			$reason = 'feed host resolves to a non-permitted address';
-			return FALSE;
-		}
-		if ($pinned === '') {
-			$pinned = $candidate;
-		}
-	}
-
-	return TRUE;
-}
-
-
 // Issue #890: redact the query string and userinfo ('user:pass@') from a feed/download URL
 // before it is written to any log — either can carry a credential, and log files ship inside
 // pfSense support bundles. scheme/host/port/path are kept for diagnosability. A well-formed
@@ -18081,7 +17372,7 @@ function pfb_aliastables($mode) {
 			// the /var/unbound/pfb_unbound* + pfb_py_* files onto this IP archive.
 			$files = glob("{{$pfb['aliasdir']}/pfB_*.txt,{$pfb['dnsbl_file']}.conf}", GLOB_BRACE) ?: [];
 			// ADR-43: include the due-ledger so cron schedules survive a RAM-disk reboot.
-			$pfb_ledger = "{$pfb['dbdir']}/pfb_due_ledger.json";
+			$pfb_ledger = "{$pfb['outpostdir']}/pfb_due_ledger.json";
 			if (is_file($pfb_ledger)) {
 				$files[] = $pfb_ledger;
 			}
@@ -18374,9 +17665,8 @@ function pfb_remove_states() {
 	// '/24' materialisation -- which could only express a bare host or an exact '/24';
 	// any other containing mask (v4 '/8'-'/23', any v6 mask) silently stayed
 	// unsuppressed (ADR-53 §1.2/§2.2 -- a correctness strengthening).
-	// ADR-53 review finding B: '?? ""' -- same absent-key guard as
-	// pfb_create_suppression_file() (both keys are absent from config.xml
-	// until their first save on an upgraded or fresh install).
+	// ADR-53 review finding B: '?? ""' -- both keys are absent from config.xml
+	// until their first save on an upgraded or fresh install.
 	$v4suppression = pfb_text_area_decode($pfb['ipconfig']['v4suppression'] ?? '', TRUE, FALSE);
 	$v6suppression = pfb_text_area_decode($pfb['ipconfig']['v6suppression'] ?? '', TRUE, FALSE);
 
@@ -19009,47 +18299,6 @@ function pfb_content_hash($path_or_data, $is_file = TRUE) {
 		return @hash_file('xxh128', $path_or_data);
 	}
 	return hash('xxh128', (string) $path_or_data);
-}
-
-// issue #1098: a pre-#1072 corrupted probe body (.md5.raw) would be reused verbatim by
-// the next sync ingest — purge at install/upgrade.
-function pfb_purge_probe_bodies() {
-	global $pfb;
-	foreach (array($pfb['origdir'] ?? '', $pfb['dnsorigdir'] ?? '') as $dir) {
-		if ($dir === '' || !is_dir($dir)) {	// never glob an empty dir value (would sweep '/')
-			continue;
-		}
-		// Direct @unlink, NOT unlink_if_exists(): the latter re-globs its argument, so a
-		// metachar-named leftover could survive; glob() already resolved a literal path.
-		foreach (glob("{$dir}/*.md5.raw") ?: array() as $probe_body) {
-			@unlink($probe_body);
-		}
-	}
-}
-
-function pfb_top1m_invalidate_baseline($base) {
-	$validator_base = "{$base}.orig";
-	foreach (array(
-		"{$base}.orig",
-		"{$base}.xxhash128",
-		"{$base}.md5",
-		"{$base}.source",
-		"{$validator_base}.etag",
-		"{$validator_base}.lastmod",
-	) as $path) {
-		unlink_if_exists($path);
-	}
-}
-
-// Settings that affect TOP1M filtering reuse the cached source and trigger
-// a local rebuild; provider identity changes take the download detector path.
-function pfb_top1m_settings_reprocess(array $before, array $after) {
-	foreach (array('enable', 'count', 'tld') as $key) {
-		if (($before[$key] ?? '') !== ($after[$key] ?? '')) {
-			return TRUE;
-		}
-	}
-	return FALSE;
 }
 
 // ADR-38 Amendment 1: keep the long-running filterlog daemon's view of the
@@ -20079,7 +19328,7 @@ function pfb_feed_pass_acquire(?bool &$contended = NULL, float $timeout_s = 0.0)
 		return TRUE;
 	}
 
-	$lockpath = "{$pfb['dbdir']}/pfb_feed_pass.lock";
+	$lockpath = "{$pfb['outpostdir']}/pfb_feed_pass.lock";
 	$lock = @fopen($lockpath, 'c');	// 'c': create if absent, no truncate
 	if ($lock === FALSE) {
 		// issue #3000: fail CLOSED like the un-contended flock failure below --
@@ -20129,10 +19378,10 @@ function pfb_feed_pass_busy(): bool {
 		return FALSE;
 	}
 
-	$lockpath = "{$pfb['dbdir']}/pfb_feed_pass.lock";
+	$lockpath = "{$pfb['outpostdir']}/pfb_feed_pass.lock";
 	$probe = @fopen($lockpath, 'c');
 	if ($probe === FALSE) {
-		return FALSE;	// fail open: an unwritable dbdir never reports busy
+		return FALSE;	// fail open: an unwritable driver's folder never reports busy
 	}
 	if (!@flock($probe, LOCK_EX | LOCK_NB)) {
 		@fclose($probe);
@@ -20425,9 +19674,6 @@ function pfb_clear_contents() {
 
 	unlink_if_exists("{$pfb['dbdir']}/masterfile");
 	unlink_if_exists("{$pfb['dbdir']}/mastercat");
-	unlink_if_exists("{$pfb['supptxt']}");
-	unlink_if_exists("{$pfb['supptxt_v6']}");
-	unlink_if_exists("{$pfb['dnsbl_supptxt']}");
 	foreach (array($pfb['dnsbl_cache'], "{$pfb['dnsbl_cache']}-wal", "{$pfb['dnsbl_cache']}-shm") as $legacy_cache) {
 		unlink_if_exists($legacy_cache);
 	}
@@ -20442,7 +19688,6 @@ function pfb_clear_contents() {
 	rmdir_recursive("{$pfb['etdir']}");
 	rmdir_recursive("{$pfb['dnsdir']}");
 	rmdir_recursive("{$pfb['dnsorigdir']}");
-	rmdir_recursive("{$pfb['dbdir']}/dnsblalias");
 	pfb_counters_clear(FALSE, TRUE);	// issue #4449: the DNS statistics are Core's
 }
 
@@ -20842,7 +20087,7 @@ function pfb_deinstall_sweep_managed_objects(): void {
 		write_config('pfBlockerNG: sweep orphan firewall objects on deinstall');
 	}
 	// The recorded objects are gone: a keep-settings reinstall must not report its own rewrite as missing copies.
-	unlink_if_exists("{$pfb['dbdir']}/pfb_sync_copied.json");
+	unlink_if_exists("{$pfb['outpostdir']}/pfb_sync_copied.json");
 }
 
 /**
@@ -21011,8 +20256,9 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	// Maintain pfBlockerNG settings and database files if $pfb['keep'] is ON.
 	if ($pfb['keep'] !== PfbToggle::On) {
 		update_status(" Removing all customizations/data...");
-		// Remove pfBlockerNG log and DB folder
+		// Remove pfBlockerNG log, DB and driver folders
 		rmdir_recursive("{$pfb['dbdir']}");
+		rmdir_recursive("{$pfb['outpostdir']}");
 		rmdir_recursive("{$pfb['logdir']}");
 
 		// ADR-38: remove the dedicated syslog-export log + its newsyslog rotations.
@@ -21203,7 +20449,7 @@ function pfblockerng_sync_on_changes() {
 				}
 			}
 			if ($attempts !== array()) {
-				pfb_sync_send_record($attempts, $pfb['dbdir']);
+				pfb_sync_send_record($attempts, $pfb['outpostdir']);
 			}
 		}
 	}
@@ -21870,7 +21116,7 @@ function pfblockerng_plugin_xmlrpc_send() {
 	$scope = pfb_sync_stored_scope();
 	if ($scope === 'policy') {
 		$paths = [PFB_SECTIONS['sync'] . '/syncscope', ...array_keys(pfb_sync_policy_projection(pfb_sync_stored_sections()))];
-		pfb_sync_send_record(array(array('target' => 'pfSense HA sync', 'time' => time(), 'outcome' => 'handed', 'digest' => pfb_sync_policy_current_digest())), $pfb['dbdir']);
+		pfb_sync_send_record(array(array('target' => 'pfSense HA sync', 'time' => time(), 'outcome' => 'handed', 'digest' => pfb_sync_policy_current_digest())), $pfb['outpostdir']);
 		return $paths;
 	}
 	if ($scope === NULL) {
@@ -21901,7 +21147,7 @@ function pfblockerng_plugin_xmlrpc_send() {
 	}
 
 	if ($section_paths !== array()) {
-		pfb_sync_send_record(array(array('target' => 'pfSense HA sync', 'time' => time(), 'outcome' => 'handed')), $pfb['dbdir']);
+		pfb_sync_send_record(array(array('target' => 'pfSense HA sync', 'time' => time(), 'outcome' => 'handed')), $pfb['outpostdir']);
 	}
 	return $section_paths;
 }
@@ -22017,7 +21263,7 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 					&& (string) PfbConfig::read('dnsbl/top1m_token') === '',
 		'reserved_headers'    => $reserved,
 		'blacklist_missing'   => $blacklist_missing,
-		'drift'               => pfb_sync_receive_drift($pfb['dbdir']) === TRUE,
+		'drift'               => pfb_sync_receive_drift($pfb['outpostdir']) === TRUE,
 	);
 }
 
@@ -22713,7 +21959,7 @@ function pfb_sync_policy_current_digest(): string {
 function pfb_sync_receive_suppressed(): bool {
 	global $pfb;
 
-	$state = pfb_sync_receive_state_read($pfb['dbdir']);
+	$state = pfb_sync_receive_state_read($pfb['outpostdir']);
 	if ($state['accepted_digest'] === NULL) {
 		return FALSE;
 	}
@@ -22738,7 +21984,7 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 	global $pfb;
 
 	if ($gate !== 'policy') {
-		pfb_sync_receive_record('refused', NULL, 'syncscope is not policy', $pfb['dbdir']);
+		pfb_sync_receive_record('refused', NULL, 'syncscope is not policy', $pfb['outpostdir']);
 		return array();
 	}
 
@@ -22746,7 +21992,7 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 	try {
 		$merged = pfb_sync_policy_merge($new_sections['installedpackages'], $current, $ignored);
 	} catch (\InvalidArgumentException $e) {
-		pfb_sync_receive_record('refused', NULL, $e->getMessage(), $pfb['dbdir']);
+		pfb_sync_receive_record('refused', NULL, $e->getMessage(), $pfb['outpostdir']);
 		return array();
 	}
 
@@ -22785,7 +22031,7 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 		$changed === array() ? 'unchanged' : 'changed',
 		$accepted,
 		'',
-		$pfb['dbdir'],
+		$pfb['outpostdir'],
 		array(),
 		array(
 			'incoming_digest' => pfb_sync_policy_digest($flat),
@@ -22810,7 +22056,7 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 	};
 	foreach (array('pfblockernglistsv4' => 'ipv4', 'pfblockernglistsv6' => 'ipv6', 'pfblockerngdnsbl' => 'dnsbl') as $section => $gtype) {
 		foreach (array_diff($aliases($current[$section] ?? NULL), $aliases($merged[$section] ?? NULL)) as $name) {
-			pfb_sync_status_close_removed_alias($gtype, $name, $pfb['dbdir']);
+			pfb_sync_status_close_removed_alias($gtype, $name, $pfb['outpostdir']);
 		}
 	}
 
@@ -22837,7 +22083,7 @@ function pfblockerng_plugin_xmlrpc_recv_done($unused) {
 	}
 	pfb_sync_receive_changed(FALSE);
 	// Record before mark: a pass that cleared an earlier mark then still settles this record, and one that missed it leaves both.
-	pfb_sync_apply_record('waiting', '', $pfb['dbdir'], TRUE);
+	pfb_sync_apply_record('waiting', '', $pfb['outpostdir'], TRUE);
 	pfb_mark_pending_changes();
 	mwexec_bg("/usr/local/bin/php /usr/local/www/pfblockerng/pfblockerng.php tick >> {$pfb['log']} 2>&1");
 }

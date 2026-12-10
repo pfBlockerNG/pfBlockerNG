@@ -32,7 +32,7 @@ pytestmark = pytest.mark.ui_e2e
 
 ALERTS_PAGE = "/pfblockerng/pfblockerng_alerts.php"
 
-_DNSBL_LOG_PATHS = ("/var/log/pfblockerng/dnsbl.log", "/var/unbound/var/log/pfblockerng/dnsbl.log")
+_DNSBL_LOG_PATHS = ("/var/log/pfblockerng/core/dnsbl.log", "/var/unbound/var/log/pfblockerng/dnsbl.log")
 
 
 def _dnsbl_log_hits(vm: helpers.SmokeVM, needle: str, *, timeout: float = 30.0) -> int:

@@ -67,7 +67,7 @@ final class PfbWidgetDnsblHostTest extends TestCase
 	/** @return array<string,mixed> */
 	private function pfb(): array
 	{
-		return ['enable' => PfbToggle::On, 'pfb_dns' => PfbToggle::On, 'dnsbl' => PfbToggle::On, 'unbound_state' => PfbToggle::On, 'dbdir' => $this->dir, 'dnsbldir' => $this->dir,
+		return ['enable' => PfbToggle::On, 'pfb_dns' => PfbToggle::On, 'dnsbl' => PfbToggle::On, 'unbound_state' => PfbToggle::On, 'dbdir' => $this->dir, 'outpostdir' => $this->dir, 'dnsbldir' => $this->dir,
 			'dnsbl_vip_demand' => FALSE, 'config' => []];
 	}
 

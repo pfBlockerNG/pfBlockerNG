@@ -40,6 +40,7 @@ final class CoreSettingsPfbDnsParityTest extends TestCase
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dir}/pending";
 		$GLOBALS['pfb']['dbdir'] = "{$this->dir}/db";
+		$GLOBALS['pfb']['outpostdir'] = "{$this->dir}/db";
 		$GLOBALS['pfb']['core_revision_key'] = "{$this->dir}/db/core_revision.key";
 		@pfb_core_revision_key();	// made here: its first creation warns, which the no-warning read below must not see
 		$GLOBALS['pfb']['metrics_lock'] = "{$this->dir}/metrics.lock";

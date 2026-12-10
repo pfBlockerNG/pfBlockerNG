@@ -48,6 +48,7 @@ final class TickEntrypointTest extends TestCase
 	/** Whether $GLOBALS['pfb']['dbdir'] was set before this test, and its value. */
 	private bool $hadDbdir = FALSE;
 	private mixed $originalDbdir = NULL;
+	private mixed $savedOutpostdir = NULL;
 	private bool $hadStateDir = FALSE;
 	private mixed $originalStateDir = NULL;
 	private bool $hadPendingMarker = FALSE;
@@ -113,6 +114,7 @@ final class TickEntrypointTest extends TestCase
 	{
 		$this->hadDbdir      = array_key_exists('dbdir', $GLOBALS['pfb'] ?? []);
 		$this->originalDbdir = $GLOBALS['pfb']['dbdir'] ?? NULL;
+		$this->savedOutpostdir = $GLOBALS['pfb']['outpostdir'] ?? NULL;
 		$this->hadStateDir      = array_key_exists('schedule_state_dir', $GLOBALS['pfb'] ?? []);
 		$this->originalStateDir = $GLOBALS['pfb']['schedule_state_dir'] ?? NULL;
 		$this->hadPendingMarker      = array_key_exists('pending_marker', $GLOBALS['pfb'] ?? []);
@@ -146,6 +148,7 @@ final class TickEntrypointTest extends TestCase
 		mkdir($this->dbdir, 0755, TRUE);
 		mkdir("{$this->dbdir}/state", 0755, TRUE);
 		$GLOBALS['pfb']['dbdir']     = $this->dbdir;
+		$GLOBALS['pfb']['outpostdir']     = $this->dbdir;
 		$GLOBALS['pfb']['schedule_state_dir'] = "{$this->dbdir}/state";
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dbdir}/pfb_pending_changes";
 		$GLOBALS['pfb']['runlog']    = "{$this->dbdir}/pfblockerng_run.log";
@@ -171,6 +174,7 @@ final class TickEntrypointTest extends TestCase
 	{
 		if ($this->hadDbdir) {
 			$GLOBALS['pfb']['dbdir'] = $this->originalDbdir;
+			$GLOBALS['pfb']['outpostdir'] = $this->savedOutpostdir;
 		} else {
 			unset($GLOBALS['pfb']['dbdir']);
 		}

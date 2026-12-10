@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
  * Issue #3453 -- effective-policy findings (docs/specs/xmlrpc-per-field-sync.md, "Reporting" item 4
  * and acceptance 12): once an apply completes, received policy that cannot take effect on this node
  * (a credential the local node never receives, a skipped reserved header)
- * is listed in {dbdir}/pfb_sync_findings.json and raised as ONE notice, never again for an unchanged
+ * is listed in {outpostdir}/pfb_sync_findings.json and raised as ONE notice, never again for an unchanged
  * list. Findings are fixed value-free strings: no credential ever reaches the file, the notice or the log.
  * Issue #4053 removed the DNSBL VIP and with it the VIP force-disable and auto-VIP conflict findings.
  */
@@ -441,6 +441,7 @@ final class SyncPolicyStatusFindingsTest extends TestCase
 	private function acceptDigest(?string $digest): void
 	{
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dir;
 		if ($digest !== NULL) {
 			file_put_contents($this->dir . '/pfb_sync_receive.json', json_encode(['accepted_digest' => $digest]));
 		}

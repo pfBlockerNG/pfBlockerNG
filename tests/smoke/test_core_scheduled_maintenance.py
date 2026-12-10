@@ -30,10 +30,10 @@ from .test_smoke_tick import (
     _seed_ss_refresh_positive_control,
 )
 
-SENTINEL = "/var/db/pfblockerng/.pfb_cron_disable"
+SENTINEL = "/var/db/pfb_outpost/.pfb_cron_disable"
 PHP = "/usr/local/bin/php"
 CLI = "/usr/local/www/pfblockerng/pfblockerng.php"
-DUTY_LOCKS = (f"{h.PFB_DBDIR}/pfb_ss_refresh.lock", f"{h.PFB_DBDIR}/pfb_apply_reconcile.lock")
+DUTY_LOCKS = (f"{h.PFB_OUTPOSTDIR}/pfb_ss_refresh.lock", f"{h.PFB_OUTPOSTDIR}/pfb_apply_reconcile.lock")
 CORE_LOG = "/var/log/pfblockerng/core.log"
 FLIP_RUNS = "maintenance runs again:"
 FLIP_SKIPS = "maintenance skips its runs:"
@@ -43,7 +43,7 @@ SCHEDULE_HOUR = f"{h.CFG_GLOBAL}/pfb_schedule_hour"
 SCHEDULE_MINUTE = f"{h.CFG_GLOBAL}/pfb_schedule_minute"
 DCC_ID = "extra:dcc"
 WINDOW_BOUND_SECONDS = 3360  # the 3300 s body cap of the three-boundary case, plus a minute
-EXTRAS_LOG = f"{h.PFB_LOGDIR}/extras.log"
+EXTRAS_LOG = f"{h.CORE_LOGDIR}/extras.log"
 DIAGNOSTIC_CHUNK = 16_384
 DIAGNOSTIC_SMALL_EXTRAS = 64 * 1024
 DIAGNOSTIC_TAIL = 16 * 1024

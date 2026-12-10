@@ -405,35 +405,37 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 		$this->assertSame('on', config_get_path('installedpackages/pfblockerngipsettings/config/0/enable_dup'));
 	}
 
-	/** @return array<string, array{0: array<string, mixed>, 1: bool}> a change of the projection, and whether the DNSBL page's save would flag TOP1M for it */
+	/** @return array<string, array{0: array<string, mixed>}> a change of a TOP1M input */
 	public static function top1mInputs(): array
 	{
 		return [
-			'the count'         => [['top1mCount' => 5000], TRUE],
-			'the switch'        => [['top1m' => TRUE], TRUE],
-			'the inclusions'    => [['top1mInclusions' => [['tld' => 'com'], ['tld' => 'org']]], TRUE],	// stored: com,net
-			'the regex switch'  => [['regex' => TRUE], FALSE],
-			'the SafeSearch'    => [['safeSearch' => TRUE], FALSE],
+			'the count'         => [['top1mCount' => 5000]],
+			'the switch'        => [['top1m' => TRUE]],
+			'the inclusions'    => [['top1mInclusions' => [['tld' => 'com'], ['tld' => 'org']]]],	// stored: com,net
 		];
 	}
 
-	/** @param array<string, mixed> $change */
+	/**
+	 * issue #4450: Core rebuilds the TOP1M whitelist before each DNSBL build, so a write flags nothing in Core's folder.
+	 *
+	 * @param array<string, mixed> $change
+	 */
 	#[DataProvider('top1mInputs')]
-	public function testAWriteThatChangesATop1mInputFlagsTheWhitelistForTheNextUpdateAsTheDnsblPageDoes(array $change, bool $flagged): void
+	public function testAWriteThatChangesATop1mInputFlagsNothingInCoresFolder(array $change): void
 	{
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
-		$marker = "{$this->dir}/top-1m.update";
-		$this->assertFileDoesNotExist($marker, 'before-state: no marker');
+		$GLOBALS['pfb']['outpostdir'] = $this->dir;
 
 		$reply = $this->writePolicy(static fn(array $policy): array => $change + $policy);
 
 		$this->assertArrayNotHasKey('error', $reply, json_encode($reply));
-		$this->assertSame($flagged, file_exists($marker), $flagged ? 'the next Update rebuilds the TOP1M whitelist' : 'TOP1M is not flagged for a setting it does not read');
+		$this->assertFileDoesNotExist("{$this->dir}/top-1m.update");
 	}
 
 	public function testARefusedWriteOfATop1mInputFlagsNothing(): void
 	{
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dir;
 		$this->configXmlOnDisk(FALSE);
 
 		$reply = $this->writePolicy(static fn(array $policy): array => ['top1mCount' => 5000] + $policy);

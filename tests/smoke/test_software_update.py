@@ -125,7 +125,7 @@ NOTICE_URL = "/pfblockerng/pfblockerng_software.php"
 
 # The Phase-3 orchestrator's cache file (ADR §2 "Background check"). The page reads it;
 # the cron (pfb_software_update_check) writes it. Cleared between cases for clean befores.
-SOFTWARE_CACHE_FILE = "/var/db/pfblockerng/software_update.json"
+SOFTWARE_CACHE_FILE = "/var/db/pfb_outpost/software_update.json"
 
 # The installed pfBlockerNG include + the Phase-4 page, at their on-box install paths.
 # The page is shipped under www/ (NOT chroot-copied); the inc holds the orchestrator +

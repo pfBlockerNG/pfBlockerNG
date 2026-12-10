@@ -96,20 +96,6 @@ final class GeoipPreMoveGoldenOracleTest extends TestCase
 		$this->assertStringContainsString($hostile, $page);
 	}
 
-	public function testUnreadableContinentInputUsesSafeContinuation(): void
-	{
-		$this->seed();
-		$bad = "{$this->ccdir}/Africa_v4.txt";
-		unlink($bad);
-		mkdir($bad, 0777, TRUE);
-
-		$this->generateExpectingDirectoryReadFailure();
-		$this->assertFileExists("{$this->output}/pfblockerng_Antarctica.php");
-		$this->assertFileExists("{$this->output}/pfblockerng_Africa.php");
-		$africa = (string) file_get_contents("{$this->output}/pfblockerng_Africa.php");
-		$this->assertMatchesRegularExpression('/\\$options_countries4_cnt\\s*=\\s*"0";/', $africa);
-	}
-
 	private function generateWithoutWarnings(): void
 	{
 		$warnings = [];
@@ -123,22 +109,6 @@ final class GeoipPreMoveGoldenOracleTest extends TestCase
 			restore_error_handler();
 		}
 		$this->assertSame([], $warnings, implode('; ', $warnings));
-	}
-
-	private function generateExpectingDirectoryReadFailure(): void
-	{
-		$warnings = [];
-		set_error_handler(static function (int $severity, string $message) use (&$warnings): bool {
-			$warnings[] = "{$severity}: {$message}";
-			return TRUE;
-		});
-		try {
-			pfblockerng_get_countries($this->output);
-		} finally {
-			restore_error_handler();
-		}
-		$this->assertNotEmpty($warnings);
-		$this->assertStringContainsString('Is a directory', implode('; ', $warnings));
 	}
 
 	private function seed(): void

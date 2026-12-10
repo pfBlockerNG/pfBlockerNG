@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
-/** Group-action validation is shared by GUI, migration, and runtime consumers. */
+/** Group-action validation is shared by GUI and runtime consumers. */
 final class GroupActionWiringTest extends TestCase
 {
 	public function testValidatorAcceptsOnlyActionsForTheirGroup(): void
@@ -25,39 +25,6 @@ final class GroupActionWiringTest extends TestCase
 		$this->assertSame('Deny_Both', pfb_dnsblip_action_value('Deny_Both'));
 		$this->assertSame('Disabled', pfb_dnsblip_action_value('unbound'));
 		$this->assertSame('Disabled', pfb_dnsblip_action_value(NULL));
-	}
-
-	public function testMatchdirHeaderPlanDoesNotClassifyInvalidActionsAsDeny(): void
-	{
-		$plan = pfb_matchdir_config_headers(
-			['_v4' => [
-				['action' => 'Deny_Inbound', 'aliasname' => 'Good', 'custom' => '1', 'row' => []],
-				['action' => 'not-an-action', 'aliasname' => 'Bad', 'custom' => '1', 'row' => []],
-			]],
-			['action' => 'Deny_Both'],
-			['Europe' => ['action' => 'Deny_Outbound']]
-		);
-		$this->assertSame(['Good_custom_v4', 'Bad_custom_v4'], $plan['match']);
-		$this->assertContains('Good_custom_v4', $plan['deny']);
-		$this->assertContains('DNSBLIP_v4', $plan['deny']);
-		$this->assertContains('DNSBLIP_v6', $plan['deny']);
-		$this->assertContains('Europe_v4', $plan['deny']);
-		$this->assertContains('Europe_v6', $plan['deny']);
-		$this->assertNotContains('Bad_custom_v4', $plan['deny']);
-	}
-
-	public function testMatchdirHeaderPlanRetainsRowsIndependentlyOfAction(): void
-	{
-		$plan = pfb_matchdir_config_headers(
-			['_v6' => [['action' => 'Disabled', 'aliasname' => 'Feed', 'row' => [
-				['header' => 'Sample', 'url' => '/var/db/pfblockerng/sample.txt'],
-			]]]],
-			[],
-			[]
-		);
-		$this->assertSame(['Sample_v6'], $plan['match']);
-		$this->assertSame([], $plan['deny']);
-		$this->assertSame([['list' => 'Feed', 'header' => 'Sample', 'url' => '/var/db/pfblockerng/sample.txt']], $plan['rows']);
 	}
 
 	public function testReachablePagesUseTheSharedValidator(): void

@@ -252,7 +252,8 @@ func (w *confWalker) allowImplicit() {
 // spell out, as glob(3) does) and without its silence about I/O: a directory it cannot list, whether the pattern spells
 // it out or a wildcard names it, fails the walk (issue #3654), where filepath.Glob skips it and the include reads as
 // empty. A directory that is not there, is not one, or is a symlink loop matches nothing, as in glob(3): a stray link
-// in a directory a `*` names must not fail the include, which would keep rules the config no longer has.
+// in a directory a `*` names must not fail the include, which would keep rules the config no longer has. Matches come
+// back sorted by full path, as glob(3) sorts them: under a wildcard directory, a-b/z.conf comes before a/z.conf.
 func globFiles(pattern string) ([]string, error) {
 	if _, err := filepath.Match(pattern, ""); err != nil {
 		return nil, err
@@ -297,6 +298,7 @@ func globFiles(pattern string) ([]string, error) {
 			}
 		}
 	}
+	slices.Sort(matches)
 	return matches, nil
 }
 

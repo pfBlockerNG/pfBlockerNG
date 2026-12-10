@@ -172,7 +172,7 @@ func (c *runningCore) waitLog(after string, text string) updateView {
 }
 
 // waitFinished waits until the last Update is one of trigger that has ended. A terminal publication can precede worker unlock;
-// that observation is temporarily unavailable and the next poll reconciles it.
+// until the unlock the Update shows running, and the next poll reconciles it.
 func (c *runningCore) waitFinished(trigger string) updateView {
 	c.t.Helper()
 	var v updateView
@@ -250,6 +250,79 @@ func TestAManualUpdateRunsTheProgramAndGetUpdateShowsIt(t *testing.T) {
 	}
 	if got := c.getUpdate(""); got.Update == nil || got.Update.Trigger != "manual" {
 		t.Errorf("the finished Update is not readable until the next one: %+v", got)
+	}
+}
+
+// Another holder of the lifetime lock (an admission before its worker publishes, a recovery) leaves the
+// receipt on disk the previous Update's, already recorded: GetUpdate shows it ended rather than stopping the page (issue #4517).
+func TestGetUpdateWhileTheLockIsHeldOverARecordedReceiptShowsItEnded(t *testing.T) {
+	c, _ := startUpdateCore(t)
+	logPath := filepath.Join(c.state, "update.log")
+	receipt := `{"version":1,"nonce":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","path":"/bin/true",` +
+		`"request":{"trigger":"manual","scope":"both","force":"none"},"startedAt":100,"finishedAt":200,"exitCode":0,"settled":true,` +
+		`"result":{"outcomes":null,"attempted":null,"geoipReady":null}}`
+	if err := os.WriteFile(logPath+".status", []byte(receipt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(logPath+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+
+	got := c.post("GetUpdate", `{}`)
+	var view updateView
+	if got.status != http.StatusOK || json.Unmarshal(got.body, &view) != nil || view.Running || view.Update == nil ||
+		view.Update.StartedAt != 100 || view.Update.FinishedAt == nil || *view.Update.FinishedAt != 200 || view.Update.Result != "success" {
+		t.Errorf("GetUpdate while the lock is held over a recorded receipt = %d %s, want it ended in success", got.status, got.body)
+	}
+}
+
+// A worker that died before publishing completion, after Core started, is salvaged by GetUpdate: the poll shows it ended in
+// failure instead of answering unavailable until the next Update (issue #4517).
+func TestGetUpdateSalvagesAWorkerThatDiedBeforeCompletion(t *testing.T) {
+	c, _ := startUpdateCore(t)
+	logPath := filepath.Join(c.state, "update.log")
+	receipt := `{"version":1,"nonce":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","path":"/bin/true",` +
+		`"request":{"trigger":"manual","scope":"both","force":"none"},"startedAt":100}`
+	if err := os.WriteFile(logPath+".status", []byte(receipt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logPath+".result", []byte(`{"version":1,"outcomes":{"ipv4:Feed1_v4":"success"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := c.post("GetUpdate", `{}`)
+	var view updateView
+	if got.status != http.StatusOK || json.Unmarshal(got.body, &view) != nil || view.Running || view.Update == nil ||
+		view.Update.StartedAt != 100 || view.Update.FinishedAt == nil || view.Update.Result != "failed" {
+		t.Errorf("GetUpdate after a worker died before completion = %d %s, want it ended in failure", got.status, got.body)
+	}
+}
+
+// Polls from several pages at once, each reading the view while another records the released receipt, all see the view: one
+// poll's recovery never finds the lock taken by another poll's read (issue #4517).
+func TestConcurrentGetUpdatesOfAReleasedReceiptAllShowTheView(t *testing.T) {
+	for round := 0; round < 50; round++ {
+		t.Run(strconv.Itoa(round), func(t *testing.T) {
+			c, _ := startUpdateCore(t)
+			writeUnsettledReceipt(t, filepath.Join(c.state, "update.log"))
+			var polls []<-chan reply
+			for i := 0; i < 16; i++ {
+				polls = append(polls, c.postAsync("GetUpdate", `{}`))
+			}
+			for _, poll := range polls {
+				got := <-poll
+				var view updateView
+				if got.status != http.StatusOK || json.Unmarshal(got.body, &view) != nil || view.Update == nil ||
+					(!view.Running && (view.Update.FinishedAt == nil || view.Update.Result != "success")) {
+					t.Fatalf("a concurrent GetUpdate of a released receipt = %d %s, want the view", got.status, got.body)
+				}
+			}
+		})
 	}
 }
 

@@ -45,6 +45,7 @@ final class SoftwareUpdateCheckTest extends TestCase
 	 *  unset here leaked into later suites under --order-by=random). */
 	private bool $hadDbdir    = false;
 	private mixed $savedDbdir = null;
+	private mixed $savedOutpostdir = NULL;
 	private bool $hadConfig    = false;
 	private mixed $savedConfig = null;
 
@@ -56,7 +57,9 @@ final class SoftwareUpdateCheckTest extends TestCase
 		mkdir($this->dbdir, 0755, true);
 		$this->hadDbdir   = isset($GLOBALS['pfb']) && array_key_exists('dbdir', $GLOBALS['pfb']);
 		$this->savedDbdir = $GLOBALS['pfb']['dbdir'] ?? null;
+		$this->savedOutpostdir = $GLOBALS['pfb']['outpostdir'] ?? NULL;
 		$GLOBALS['pfb']['dbdir'] = $this->dbdir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dbdir;
 
 		// Reset the test-driveable doubles to their permissive defaults.
 		$GLOBALS['pfb_test_file_notices'] = [];
@@ -86,6 +89,7 @@ final class SoftwareUpdateCheckTest extends TestCase
 		);
 		if ($this->hadDbdir) {
 			$GLOBALS['pfb']['dbdir'] = $this->savedDbdir;
+			$GLOBALS['pfb']['outpostdir'] = $this->savedOutpostdir;
 		} else {
 			unset($GLOBALS['pfb']['dbdir']);
 		}

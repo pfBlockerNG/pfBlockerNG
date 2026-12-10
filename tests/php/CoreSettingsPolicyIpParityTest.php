@@ -15,7 +15,7 @@ use PHPUnit\Framework\TestCase;
  * Reputation page's limits and country/ET actions, the two suppression lists) as the parity fixture
  * tests/core/fixtures/settings_policy_ip_parity.json; go/pfb_core/settings passes the same file.
  *   - A case is a config.xml: `php` is what today's readers make of it (the statements and the Reputation block of
- *     sync_package_pfblockerng() in pfblockerng_apply.inc, run as shipped; pfb_create_suppression_file()), `policyIp` (over the
+ *     sync_package_pfblockerng() in pfblockerng_apply.inc, run as shipped; the suppression files until #4450 removed them), `policyIp` (over the
  *     fixture's defaults) is what the settings adapter's read answers. Where Core and today's PHP differ (a value no page offers) the
  *     case says why.
  *   - A refused row is a value Core refuses to read; the adapter's write refuses it too, naming the field.
@@ -32,6 +32,8 @@ final class CoreSettingsPolicyIpParityTest extends TestCase
 	private const APPLY = 'src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc';
 	private const REPUTATION_FROM = "\t// Reputation config variables";
 	private const UNOBSERVED = ['suppression-v4-array', 'suppression-v6-array'];
+	/** Observations of PHP code issue #4450 removed (the suppression files nothing read); the fixture keeps what they showed. */
+	private const RETIRED = ['suppression' => TRUE, 'suppressionValid' => TRUE];
 	private const REPUTATION_TO = "\n\t// Starting variable to skip Reputation functions";
 
 	private array $priorConfig;
@@ -52,8 +54,6 @@ final class CoreSettingsPolicyIpParityTest extends TestCase
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['runlog'] = '';
-		$GLOBALS['pfb']['supptxt'] = "{$this->dir}/pfbsuppression.txt";
-		$GLOBALS['pfb']['supptxt_v6'] = "{$this->dir}/pfbsuppression_v6.txt";
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 		$GLOBALS['pfb_test_lock_events'] = [];
 	}
@@ -148,14 +148,6 @@ final class CoreSettingsPolicyIpParityTest extends TestCase
 		return $pfb;
 	}
 
-	/** @return array{0: string, 1: string} what pfb_create_suppression_file() writes: the IPv4 and the IPv6 file ('' when there is none) */
-	private function suppressionFiles(): array
-	{
-		$GLOBALS['pfb']['ipconfig'] = config_get_path(PFB_SECTIONS['ip'], []);
-		pfb_create_suppression_file();
-		return array_map(static fn(string $file): string => is_file($file) ? (string) file_get_contents($file) : '', [$GLOBALS['pfb']['supptxt'], $GLOBALS['pfb']['supptxt_v6']]);
-	}
-
 	public function testTheFixtureHoldsTheCoverageMatrixAndHostileRows(): void
 	{
 		$doc = self::fixture();
@@ -225,12 +217,9 @@ final class CoreSettingsPolicyIpParityTest extends TestCase
 			'ccexclude'   => static fn(): string => $pfb['ccexclude'],
 			'etblock'     => static fn(): string => $pfb['etblock'],
 			'etmatch'     => static fn(): string => $pfb['etmatch'],
-			'suppression' => fn(): array => $this->suppressionFiles(),
-			'suppressionValid' => fn(): array => array_map(static fn(string $text): array => array_values(array_filter(explode("\n", $text),
-				static fn(string $line): bool => $line !== '' && pfb_validate_suppression_line($line, str_contains($line, ':') ? 'ipv6' : 'ipv4') === NULL)), $this->suppressionFiles()),
 		];
 		$this->assertSame(in_array($case['id'], self::UNOBSERVED, TRUE), $case['php'] === [], "{$case['id']}: the case observes today's PHP, or says why it cannot");
-		foreach ($case['php'] as $key => $expected) {
+		foreach (array_diff_key($case['php'], self::RETIRED) as $key => $expected) {
 			$this->assertSame($expected, $seen[$key](), "{$case['id']}: today's PHP reading of {$key}");
 		}
 	}

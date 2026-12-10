@@ -1950,8 +1950,8 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
 
 1. validates the request whole (exit 2, no result); a `scheduled` request while the cron-disable sentinel exists exits 75;
    takes the scheduler dispatcher lock and the feed-pass lock as the apply lock (held: exit 75);
-   with `pendingOutsideWindow`, or while a GeoIP generation swap is in progress, it marks the changes pending, sets the
-   due-ledger flag, writes `{"version":2}` and exits 0 (the GeoIP case exits 1 for a `manual` request); the `apply` trigger clears the due-ledger flag and restores it, with the pending mark, when the apply does
+   with `pendingOutsideWindow`, it marks the changes pending, sets the
+   due-ledger flag, writes `{"version":2}` and exits 0; the `apply` trigger clears the due-ledger flag and restores it, with the pending mark, when the apply does
    not succeed, an apply that throws included, and after a deferral only when it cleared the flag;
 2. runs `pfb_apply_enter()` (DNS configuration lock unavailable: exit 75, every lock it took released), then
    `pfb_apply_settings()`;
@@ -2049,7 +2049,7 @@ installs **no crontab entry at all**. PHP is the Outpost bridge to pfSense and d
 side, `pfb-core`: the API process and the Updater) reads the read-only `maintenance` projection the settings adapter answers
 (`pfb_core_maintenance_settings()`: master enable, the sentinel's presence, the metrics option, the two counter cadences) and calls
 three programs. It runs the tick (`--maintenance-cmd`, `pfb_core_maintenance.sh`, the `core_maintenance` verb) every quarter hour while
-the package is enabled and `/var/db/pfblockerng/.pfb_cron_disable` (issue #1204 — the smoke suite's scheduler off switch, installed before
+the package is enabled and `/var/db/pfb_outpost/.pfb_cron_disable` (issue #1204 — the smoke suite's scheduler off switch, installed before
 the package and never removed; the Update page reports the suppression) is absent; the verb itself has no gate. The by-hand
 `pfblockerng.php cron-tick` verb keeps its own sentinel check, and the direct `tick` verb is never gated. The tick carries **no**
 scheduling logic and keeps no due-ledger entry of its own: every tick does the Outpost's work (the pfB-DNS and certificate upkeep, the
@@ -2229,7 +2229,7 @@ boundary the PHP file cannot safely share), merged read-only by the widget.
 
 ### Ledger shape and the two-file boundary
 
-The PHP-owned ledger is `{$pfb['dbdir']}/pfb_sync_status.json`, a nested
+The PHP-owned ledger is `{$pfb['outpostdir']}/pfb_sync_status.json`, a nested
 `{facility: {item: {stage: {message, first_seen, last_seen}}}}` object (`facility` ∈
 `ip`/`dnsbl`; `stage` ∈ `download`/`apply`/`dedup`/`parse`). Pure, clock-injectable, atomic
 (temp-write → `rename`, no `fsync` — same as `pfb_due_ledger_*`) read/write/open/close/
@@ -2384,7 +2384,7 @@ unlock-icon eligibility is deliberately unchanged.
 **Tests.** Off-appliance: Core's ipset corpus (the suppression rows), `tests/php/V6CidrSubtractTest.php` (the live
 punch's v6 subtraction, incl. the `/64 − /128 = 64` vector),
 `tests/php/SuppressionValidatorTest.php` (mask floors: v4 `/8`–`/32`, v6 `/32`–`/128`),
-`tests/php/CreateSuppressionFileTest.php`, `tests/php/KillstatesSuppressionTest.php`,
+`tests/php/KillstatesSuppressionTest.php`,
 `tests/php/LivePunchPlanTest.php`, `tests/php/LiveTableSnapshotTest.php`,
 `tests/php/AlertsLivePunchApplyTest.php`, `tests/php/LivePunchRunTest.php`. Live-VM (ADR-04, dispatch-only):
 `tests/smoke/test_smoke_suppression.py` (this section's headline acceptance proof — both families,

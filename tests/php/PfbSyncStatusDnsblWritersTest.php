@@ -46,7 +46,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_sync_status_dnsbl_writers_' . getmypid() . '_' . uniqid();
 		mkdir($this->dir, 0777, TRUE);
 
-		foreach (['dnsbldir', 'dbdir', 'dnsbl_file', 'unbound_py_count', 'chroot_cmd', 'enable', 'pfb_dns', 'dnsbl',
+		foreach (['dnsbldir', 'dbdir', 'outpostdir', 'dnsbl_file', 'unbound_py_count', 'chroot_cmd', 'enable', 'pfb_dns', 'dnsbl',
 			  'dnsbl_python_unmount', 'log', 'errlog', 'php'] as $k) {
 			$this->savedPfb[$k] = array_key_exists($k, $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb'][$k] : false;
 		}
@@ -59,6 +59,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 
 		$GLOBALS['pfb']['dnsbldir'] = $this->dir;
 		$GLOBALS['pfb']['dbdir']    = $this->dir;
+		$GLOBALS['pfb']['outpostdir']    = $this->dir;
 		$GLOBALS['pfb']['log']      = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb']['errlog']   = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['php']      = PHP_BINARY;

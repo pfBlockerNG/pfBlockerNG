@@ -205,7 +205,7 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 						$pfb_groups_changed = TRUE;
 						pfb_mark_pending_changes();	// applies on the next Update, not on save
 						// issue #1014/#1019/#2060: close the removed alias's alias-pass ledger entries, once the removal is written.
-						pfb_sync_status_close_removed_alias($gtype, $name, $pfb['dbdir']);
+						pfb_sync_status_close_removed_alias($gtype, $name, $pfb['outpostdir']);
 						$savemsg = "Removed [ Type: {$type}, Name: {$name} ]";
 					}
 				}

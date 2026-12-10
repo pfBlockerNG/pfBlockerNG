@@ -93,7 +93,7 @@ final class OutpostApplyTest extends TestCase
 			$kernel[$alias] = 'mirror';
 			$entries[$id] = ['generation' => $generation, 'digest' => self::digest($lines), 'entries' => count($lines)];
 		}
-		$files['{dbdir}/pfb_apply_cursors.json'] = [json_encode(['schema' => 1, 'resources' => $entries], JSON_UNESCAPED_SLASHES)];
+		$files['{outpostdir}/pfb_apply_cursors.json'] = [json_encode(['schema' => 1, 'resources' => $entries], JSON_UNESCAPED_SLASHES)];
 		return ['files' => $files, 'kernel' => $kernel];
 	}
 
@@ -142,7 +142,7 @@ final class OutpostApplyTest extends TestCase
 		$this->dirs[] = $work;
 		if (!empty($steps[0]['prime'])) {
 			unset($steps[0]['prime']);
-			$steps[1]['files']['{dbdir}/pfb_apply_cursors.json'] ??= NULL;
+			$steps[1]['files']['{outpostdir}/pfb_apply_cursors.json'] ??= NULL;
 		}
 		file_put_contents("{$work}/scenario.json", json_encode(['description' => 'OutpostApplyTest', 'steps' => $steps], JSON_THROW_ON_ERROR));
 		$process = pfb_test_run_process([PHP_BINARY, __DIR__ . '/support/OutpostApplyCorpusWorker.php', "{$work}/scenario.json", $work,
@@ -595,7 +595,7 @@ final class OutpostApplyTest extends TestCase
 	 */
 	public function testAnApplyLeavesTheIpCacheToItsRows(): void
 	{
-		$cache = ['{dbdir}/ip_cache.sqlite' => ['cache'], '{denydir}/FeedB_v4.txt' => ['192.0.2.9']];
+		$cache = ['{outpostdir}/ip_cache.sqlite' => ['cache'], '{denydir}/FeedB_v4.txt' => ['192.0.2.9']];
 		$idle = self::at([self::ABUSE => ['2', self::OLD]]);
 		$idle['files'] += $cache;
 		$idle['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => [self::unchanged(self::ABUSE, '2')]];
@@ -831,7 +831,7 @@ final class OutpostApplyTest extends TestCase
 	public function testATableWhosePushFailsKeepsItsCursorWithoutALedgerEntry(): void
 	{
 		$apply = self::at([self::ABUSE => ['1', self::OLD], self::BETA => ['1', self::OLD]]);
-		$apply['files']['{dbdir}/pfb_sync_status.json/unwritable'] = [];	// a folder at the ledger's path: no entry is written
+		$apply['files']['{outpostdir}/pfb_sync_status.json/unwritable'] = [];	// a folder at the ledger's path: no entry is written
 		$apply += ['pfctlFail' => ['pfB_Beta_v4.add'], 'apply' => [
 			'request' => self::request([self::resource(self::ABUSE, '2', 3), self::resource(self::BETA, '2', 3)]),
 			'core'    => [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], ['192.0.2.2'], self::NEW), self::text(['203.0.113.9']),
@@ -918,30 +918,6 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame(['feed/ipv4:Foo_v4'], array_keys($ledger['ip'] ?? []), 'the ip entries: ' . json_encode($ledger));
 	}
 
-	/** @return array<string, array{0: string, 1: int}> a trigger, and the exit status of its apply while GeoIP is not ready */
-	public static function triggersWhileGeoipIsNotReady(): array
-	{
-		return ['scheduled' => ['scheduled', 0], 'retry' => ['retry', 0], 'apply' => ['apply', 0], 'manual' => ['manual', 1]];
-	}
-
-	/** WHILE a GeoIP generation swap is in progress the apply applies nothing and keeps the changes pending, exiting as version 1 does. */
-	#[DataProvider('triggersWhileGeoipIsNotReady')]
-	public function testWhileGeoipIsNotReadyNothingIsAppliedAndTheChangesStayPending(string $trigger, int $exit): void
-	{
-		$apply = self::at([self::ABUSE => ['1', self::OLD]]);
-		$apply['files']['{ccdir}/.pfb_generation_swapping'] = [];
-		$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => $trigger])];
-		$r = $this->applyOnce($apply);
-
-		$this->assertSame($exit, $r['exit'], $r['log']);
-		$this->assertSame(0, $r['fetches']['calls'], 'nothing was fetched');
-		$this->assertSame([['version' => 2]], $r['resultLines']);
-		$this->assertSame([], self::pushes($r));
-		$this->assertSame([self::ABUSE => '1'], self::generations($r));
-		$this->assertTrue($r['pending']);
-		$this->assertTrue($r['ledgerPending']);
-	}
-
 	/** @return array<string, array{array<string, mixed>}> a lock another process holds */
 	public static function locksHeldElsewhere(): array
 	{
@@ -970,7 +946,7 @@ final class OutpostApplyTest extends TestCase
 	public function testTheCronDisableSentinelStopsOnlyAScheduledApply(): void
 	{
 		$sentinel = self::at([self::ABUSE => ['2', self::OLD]]);
-		$sentinel['files']['{dbdir}/.pfb_cron_disable'] = [];
+		$sentinel['files']['{outpostdir}/.pfb_cron_disable'] = [];
 		$manual = $sentinel + ['apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => [self::unchanged(self::ABUSE, '2')]]];
 		$scheduled = $sentinel + ['apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => 'scheduled'])]];
 		[, $m, $s] = $this->runSteps([self::prime([self::group('Abuse')]), $manual, $scheduled]);
@@ -1564,9 +1540,9 @@ final class OutpostApplyTest extends TestCase
 		$removal = ['config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse')]],
 			'apply' => ['request' => self::request([], ['removed' => [self::BETA]])]];
 		$blocked = self::at([self::BETA => ['3', self::OLD]]);
-		$blocked['files']['{dbdir}/pfb_apply_cursors.json.tmp/blocked'] = [];	// a folder where the cursor file's temporary goes
+		$blocked['files']['{outpostdir}/pfb_apply_cursors.json.tmp/blocked'] = [];	// a folder where the cursor file's temporary goes
 		[, $first, $retry] = $this->runSteps([self::prime([self::group('Abuse'), self::group('Beta')]), $blocked + $removal,
-			['files' => ['{dbdir}/pfb_apply_cursors.json.tmp' => NULL]] + $removal]);
+			['files' => ['{outpostdir}/pfb_apply_cursors.json.tmp' => NULL]] + $removal]);
 
 		$this->assertArrayNotHasKey('pfB_Beta_v4', $first['kernel'], 'before: the table was killed');
 		$this->assertSame(1, $first['exit'], $first['log']);
@@ -1582,7 +1558,7 @@ final class OutpostApplyTest extends TestCase
 	public function testARuleChangeReplaceThatFailsKeepsTheCursor(): void
 	{
 		$apply = self::at([self::ABUSE => ['1', self::OLD]]);
-		$apply['files']['{dbdir}/pfb_sync_status.json/unwritable'] = [];	// a folder at the ledger's path: no entry is written
+		$apply['files']['{outpostdir}/pfb_sync_status.json/unwritable'] = [];	// a folder at the ledger's path: no entry is written
 		$apply += ['pfctlFail' => ['pfB_Abuse_v4.replace'],
 			'config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse'), self::group('Beta')]],
 			'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3), self::resource(self::BETA, '1', 3)]),
@@ -1614,8 +1590,8 @@ final class OutpostApplyTest extends TestCase
 	public function testASettlementThatCannotClearTheDueFlagFailsTheApply(): void
 	{
 		$apply = self::at([self::ABUSE => ['2', self::OLD]]);
-		$apply['files']['{dbdir}/pfb_due_ledger.json'] = [json_encode(['cron' => ['last_run' => 0, 'next_due' => 0, 'jitter' => 0, 'pending_apply' => TRUE]])];
-		$apply['files']['{dbdir}/pfb_due_ledger.json.lock/blocked'] = [];	// a folder at the ledger's lock: no ledger write succeeds
+		$apply['files']['{outpostdir}/pfb_due_ledger.json'] = [json_encode(['cron' => ['last_run' => 0, 'next_due' => 0, 'jitter' => 0, 'pending_apply' => TRUE]])];
+		$apply['files']['{outpostdir}/pfb_due_ledger.json.lock/blocked'] = [];	// a folder at the ledger's lock: no ledger write succeeds
 		$apply += ['openRecord' => TRUE, 'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)]),
 			'core' => [self::unchanged(self::ABUSE, '2')]]];
 		$r = $this->applyOnce($apply);

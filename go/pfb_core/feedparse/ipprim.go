@@ -706,7 +706,7 @@ func sanitizeIPv6(addr string, custom bool, floor string, supp bool) (string, bo
 	return phpInetNtop(bin), true, messages
 }
 
-// pfb_ipv4_numeric_host(): the way a WHATWG URL parser reads an IPv4 host. numeric=false is PHP's NULL (not numeric-
+// The former PHP pfb_ipv4_numeric_host(): the way a WHATWG URL parser reads an IPv4 host. numeric=false is PHP's NULL (not numeric-
 // shaped); valid=false is ['ip' => NULL].
 func ipv4NumericHost(host string) (ip string, numeric bool, valid bool) {
 	if strings.IndexByte(host, ':') >= 0 {

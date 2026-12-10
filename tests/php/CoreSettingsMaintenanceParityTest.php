@@ -47,6 +47,7 @@ final class CoreSettingsMaintenanceParityTest extends TestCase
 		config_set_path('installedpackages/pfblockerng/config/0/skipfeed', '');
 		$GLOBALS['g']['unbound_chroot_path'] = $this->dir;
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dir;
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dir}/pending";
 		$GLOBALS['pfb']['metrics_lock'] = "{$this->dir}/metrics.lock";
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";
@@ -138,15 +139,21 @@ final class CoreSettingsMaintenanceParityTest extends TestCase
 		return $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings]);
 	}
 
-	public function testTheFixtureHoldsTheFiveFieldsInTheProtocolOrderAndEveryInputClass(): void
+	public function testTheFixtureHoldsTheFieldsInTheProtocolOrderAndEveryInputClass(): void
 	{
 		$doc = self::fixture();
 		$this->assertSame(1, $doc['schema']);
 		$this->assertSame('maintenance', $doc['projection']);
-		$this->assertSame(['enabled', 'scheduledWorkDisabled', 'metricsExport', 'clearIpCounters', 'clearDnsblCounters'], array_keys($doc['defaults']));
+		$logs = [];
+		// issue #4450: the caps of the logs Core trims, each after the field before it
+		foreach (['Log', 'Errlog', 'Extraslog', 'Dnslog', 'Dnsreplylog', 'DnsblParseErr', 'IpParseErr'] as $log) {
+			array_push($logs, "logMaxLines{$log}", "logMaxDays{$log}");
+		}
+		$this->assertSame(['enabled', 'scheduledWorkDisabled', 'metricsExport', 'clearIpCounters', 'clearDnsblCounters', ...$logs, 'logTrimMarginPct'],
+		    array_keys($doc['defaults']));
 		$ids = array_column($doc['cases'], 'id');
 		$this->assertSame(array_values(array_unique($ids)), $ids, 'a case id appears once');
-		foreach (['defaults', 'enable-on', 'metrics-on', 'clear-ip-weekly', 'clear-dnsbl-daily', 'clear-ip-garbage-array', 'sentinel-present', 'sentinel-absent', 'combined'] as $id) {
+		foreach (['defaults', 'enable-on', 'metrics-on', 'clear-ip-weekly', 'clear-dnsbl-daily', 'clear-ip-garbage-array', 'sentinel-present', 'sentinel-absent', 'combined', 'log-lines-nolimit', 'log-days-clamped', 'log-margin-clamped'] as $id) {
 			$this->assertContains($id, $ids, "the coverage row {$id}");
 		}
 	}

@@ -19,27 +19,12 @@ final class GeoipContinentCatStderrGuardTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	public function testInterruptedSwapSentinelBlocksConsumersUntilDccRecovery(): void
+	public function testAPublicationInProgressBlocksGeoipLookupReaders(): void
 	{
 		$oldPfb = $GLOBALS['pfb'];
 		$GLOBALS['pfb']['ccdir'] = $this->dir . '/live';
 		mkdir($GLOBALS['pfb']['ccdir'], 0700);
-		file_put_contents($GLOBALS['pfb']['ccdir'] . '/.pfb_generation_swapping', 'pending');
-		try {
-			$this->assertFalse(pfb_geoip_generation_ready());
-			unlink($GLOBALS['pfb']['ccdir'] . '/.pfb_generation_swapping');
-			$this->assertTrue(pfb_geoip_generation_ready());
-		} finally {
-			$GLOBALS['pfb'] = $oldPfb;
-		}
-	}
-
-	public function testInterruptedSwapBlocksGeoipLookupReaders(): void
-	{
-		$oldPfb = $GLOBALS['pfb'];
-		$GLOBALS['pfb']['ccdir'] = $this->dir . '/live';
-		mkdir($GLOBALS['pfb']['ccdir'], 0700);
-		file_put_contents($GLOBALS['pfb']['ccdir'] . '/.pfb_generation_swapping', 'pending');
+		$publisher = $this->publish($GLOBALS['pfb']['ccdir']);
 		$invoked = $this->dir . '/geoip-reader-invoked';
 		$grep = $this->dir . '/geoip-reader-grep';
 		file_put_contents($grep, "#!/bin/sh\ntouch " . escapeshellarg($invoked) . "\nexit 1\n");
@@ -55,18 +40,11 @@ final class GeoipContinentCatStderrGuardTest extends TestCase
 			$this->assertFileDoesNotExist($invoked, 'GeoIP readers must not execute during publication.');
 		} finally {
 			$GLOBALS['pfb'] = $oldPfb;
+			fclose($publisher);
 		}
-		$category = file_get_contents(
-			dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_category_edit.php'
-		);
-		$this->assertIsString($category);
-		$this->assertStringContainsString(
-			'if (pfb_geoip_generation_ready() && file_exists("{$pfb[\'geoip_isos\']}"))',
-			$category
-		);
 	}
 
-	public function testInterruptedSwapBlocksAlertsAttributionAndPrefetch(): void
+	public function testAPublicationInProgressBlocksAlertsAttributionAndPrefetch(): void
 	{
 		$oldPfb = $GLOBALS['pfb'];
 		$oldContinents = $GLOBALS['continents'] ?? NULL;
@@ -74,7 +52,7 @@ final class GeoipContinentCatStderrGuardTest extends TestCase
 		$alias = $this->dir . '/alias';
 		mkdir($live, 0700);
 		mkdir($alias, 0700);
-		file_put_contents($live . '/.pfb_generation_swapping', 'pending');
+		$publisher = $this->publish($live);
 		$invoked = $this->dir . '/alerts-reader-invoked';
 		$grep = $this->dir . '/alerts-reader-grep';
 		file_put_contents($grep, "#!/bin/sh\ntouch " . escapeshellarg($invoked) . "\nexit 1\n");
@@ -113,11 +91,21 @@ final class GeoipContinentCatStderrGuardTest extends TestCase
 		} finally {
 			pfb_ip_render_memos_reset();
 			$GLOBALS['pfb'] = $oldPfb;
+			fclose($publisher);
 			if ($oldContinents === NULL) {
 				unset($GLOBALS['continents']);
 			} else {
 				$GLOBALS['continents'] = $oldContinents;
 			}
 		}
+	}
+
+	/** The generation lock of the country folder $ccdir held exclusively, as its publisher holds it. */
+	private function publish(string $ccdir)
+	{
+		$lock = fopen(pfb_geoip_generation_lock_path($ccdir), 'c');
+		$this->assertIsResource($lock);
+		$this->assertTrue(flock($lock, LOCK_EX));
+		return $lock;
 	}
 }

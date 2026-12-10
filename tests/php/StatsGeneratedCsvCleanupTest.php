@@ -26,7 +26,7 @@ final class StatsGeneratedCsvCleanupTest extends TestCase
 			. ' function rmdir_recursive($path) {}'
 			. ' $pfb = ' . var_export([
 				'asn_cache' => $dir . '/asn', 'ip_cache' => $dir . '/ip',
-				'dnsbl_cache' => $dir . '/dnsbl', 'dbdir' => $dir,
+				'dnsbl_cache' => $dir . '/dnsbl', 'dbdir' => $dir, 'outpostdir' => $dir,
 			], TRUE) . '; ' . $cleanup;
 		try {
 			$process = proc_open([PHP_BINARY], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);

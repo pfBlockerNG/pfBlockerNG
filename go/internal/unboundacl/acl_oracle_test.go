@@ -119,7 +119,8 @@ func runDocker(t *testing.T, stdin string, timeout time.Duration, args ...string
 type oracleTree struct {
 	before  []aclRow
 	access  []aclRow            // access_lists.conf
-	globbed map[string][]aclRow // acl.d/<name>, all read by one `include: acl.d/*.conf`
+	globbed map[string][]aclRow // acl.d/<name>, all read by one `include: acl.d/<glob>`
+	glob    string              // the include's pattern below acl.d; "" is *.conf
 	after   []aclRow
 
 	// implicit: access-control-view ("view") and access-control-tag ("tag") rows. Unbound allows each netblock that
@@ -130,7 +131,7 @@ type oracleTree struct {
 	raw string
 }
 
-// ordered is the rows in the order Unbound reads them; glob matches by name.
+// ordered is the rows in the order Unbound reads them; glob matches by path, as glob(3) sorts them.
 func (o oracleTree) ordered() []aclRow {
 	rows := append(append([]aclRow(nil), o.before...), o.access...)
 	names := make([]string, 0, len(o.globbed))
@@ -187,12 +188,12 @@ func tryOracleUnbound(t *testing.T, tree oracleTree, port int) (o *oracleUnbound
     logfile: ""
     define-tag: "t1"
 %s    include: "%s/access_lists.conf"
-    include: "%s/acl.d/*.conf"
+    include: "%s/acl.d/%s"
 %s    local-zone: "oracle.test." static
     local-data: "%s 300 IN A 192.0.2.1"
 view:
     name: "v1"
-`, port, port, renderRows(tree.before, "    "), dir, dir, renderRows(tree.after, "    "), oracleName)
+`, port, port, renderRows(tree.before, "    "), dir, dir, cmp.Or(tree.glob, "*.conf"), renderRows(tree.after, "    "), oracleName)
 	// glibc's glob(3) fails Unbound's config when the glob's directory is missing, so the oracle always has one.
 	if err := os.MkdirAll(filepath.Join(dir, "acl.d"), 0o755); err != nil {
 		t.Fatal(err)
@@ -627,6 +628,16 @@ func TestACLOracleGlobOverlapReadInNameOrder(t *testing.T) {
 	tree := oracleTree{globbed: map[string][]aclRow{
 		"10-a.conf": {{"10.50.0.0/16", "deny"}, {"10.60.0.0/16", "allow"}},
 		"20-b.conf": {{"10.50.0.0/16", "allow"}, {"10.60.0.0/16", "refuse"}},
+	}}
+	runOracleGrid(t, tree, []string{"8.8.8.8", "10.70.0.1"}, true)
+}
+
+// A wildcard directory component: glob(3) sorts the full paths, so "a-b/z.conf" ('-' before '/') is read before
+// "a/z.conf", whose rows win, though listing a/ before a-b/ reads them the other way round (issue #4475).
+func TestACLOracleGlobWildcardDirectoryReadInPathOrder(t *testing.T) {
+	tree := oracleTree{glob: "*/*.conf", globbed: map[string][]aclRow{
+		"a/z.conf":   {{"10.50.0.0/16", "allow"}, {"10.60.0.0/16", "deny"}},
+		"a-b/z.conf": {{"10.50.0.0/16", "deny"}, {"10.60.0.0/16", "allow"}},
 	}}
 	runOracleGrid(t, tree, []string{"8.8.8.8", "10.70.0.1"}, true)
 }

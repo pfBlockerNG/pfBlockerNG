@@ -34,6 +34,7 @@ final class SyncPfbDnsHostilePolicyPayloadTest extends TestCase
 		mkdir($this->dir, 0700);
 
 		$GLOBALS['pfb']['dbdir']          = $this->dir;
+		$GLOBALS['pfb']['outpostdir']          = $this->dir;
 		$GLOBALS['pfb']['log']            = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dir}/pfb_pending_changes";
 		$GLOBALS['pfb_test_mwexec_bg']    = [];

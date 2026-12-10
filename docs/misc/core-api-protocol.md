@@ -128,6 +128,9 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `ListLogs` | `type`, `folder` (type `category` only) | `{"files": [...]}`: the files of a Logs page type in Core's folders, sorted ([Logs](#logs)); read-only |
 | `ReadLog` | `type`, `folder`, `name`, `tail` (0 to 100000) | `{"data", "lines"}`: the last `tail` whole lines that fit in 8 MiB (base64) and the file's line count; with `tail` 0 the whole file as `text/plain`, up to its length when opened; read-only |
 | `ClearLog` | `requestId`, `type`, `folder`, `name` | `{"cleared": true}`: the file emptied (a log Core keeps open) or removed; `invalid_argument` for a type that is never cleared |
+| `SearchASN` | `term` | `{"asns": [...]}`: the first 20 lines of the ASN table (`--asn-table`) that hold `term`, ignoring case; `[]` without a table. Read-only (issue #4453) |
+| `GetGeoISOs` | none | `{"isos"}`: the GeoIP country folder's ISO list (`.geoip_isos`), as one comma-separated string; `""` before a conversion published one. Read-only (issue #4453) |
+| `CheckFeedURL` | `url`, `rsync` (optional boolean: the feed's format is rsync) | `{"allowed": bool, "reason"}`: whether a feed download would accept `url`, by the download's own gate (`feedfetch.Policy.Check`) over the `ingest` and `schedule` projections' feed-host policy; `reason`, only on a refusal, says why. Literal hosts are vetted as written, names are resolved by Core. Read-only; only in a Core started with `--update-loop` (issue #4510) |
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests.
 
@@ -439,7 +442,7 @@ whose value changed. Groups and feeds are matched by key: a rename is a delete a
 the old one go); the ones Core keeps take their slots in Core's order, one that does not project keeps its slot; a
 deleted name or header goes with every stored duplicate of it. A feed added to a group whose first row has no source
 is refused (pfBlockerNG ignores every row of such a group). The revision is keyed (HMAC with a per-box key, root's
-alone, in `/var/db/pfblockerng/core_revision.key`), so it confirms no guess of a credential. `bindAddress` is the
+alone, in `/var/db/pfb_outpost/core_revision.key`), so it confirms no guess of a credential. `bindAddress` is the
 interface's IPv4 address, so a changed interface address moves the revision.
 
 A group whose stored Source Interface is missing or has no IPv4 address does not project, including IPv6 groups. Hiding a
@@ -448,10 +451,8 @@ earlier group holds (a row of a hidden group included). A new group cannot take 
 project; a new feed cannot take the header of any stored row of its type that does not project. Edit these entries on
 the Groups page first. A write leaves a hidden group's own fields and rows untouched; the one exception is the type-wide
 rule above: a header Core drops from the type is removed from every group of the type, hidden ones included.
-After a successful write, each changed custom list (new non-empty lists included) is flagged for the next Update
-with `<folder>/<name>_custom<suffix>.update`, as on the Groups page: the stored action determines the folder,
-including Advanced Invert routing; the suffix is `_v4`, `_v6` or empty for DNSBL. An action with no list folder
-(Disabled), an unchanged list, or a refused or failed write flags nothing.
+A write flags no custom list for a rebuild: Core rebuilds every group's custom list from the projection on each Update
+(issue #4450).
 
 `listClass` (issue #4031) is where the Update pass keeps the group's list, derived by the adapter and never stored: `none` for a
 `Disabled` group; `native` when either Advanced Inbound or Outbound invert (`autoaddrnot_in`, `autoaddrnot_out`) is stored `on`
@@ -541,7 +542,7 @@ once and reads again, and the Update's start reads the backend again ([Update an
 | `dnsblParseMode` | enum `strict`, `ports`, `lenient`; `ports` | DNSBL `pfb_dnsbl_parse_mode` through `PfbDnsblParseMode` (#4272): the retired checkbox token `on` reads `lenient`; `off`, `''` and an absent key read `ports` |
 | `feedHostFilter` | bool, `true` | `pfb_feed_filter_enabled()` |
 | `feedHostAllowlist` | list keyed by `cidr`, `[]`; item `{cidr: string}` | `pfb_feed_internal_allowlist()`: IP addresses and CIDRs, each once |
-| `selfAddresses` | list keyed by `address`, `[]`; item `{address: string}` | the addresses `pfb_ip_is_self()` accepts beyond `127.0.0.1` and `::1` |
+| `selfAddresses` | list keyed by `address`, `[]`; item `{address: string}` | the addresses pfSense calls the box's own (`is_ipaddr_configured()`) beyond `127.0.0.1` and `::1` |
 | `proxyUrl` | string `scheme://host:port` (`http`, `https`, `socks5`, `socks5h`) or `""`; `""` | System `proxyurl` and `proxyport`; a host without a scheme means HTTP |
 | `proxyUser` | string, `""` | System `proxyuser`, or decoded proxy URL userinfo |
 | `proxyPassword` | secret string, `""` | System `proxypass`, or decoded proxy URL userinfo |
@@ -641,8 +642,8 @@ the write validation and the merge, and Core's schema (`go/pfb_core/settings/pol
   (a limit of `abc` reads 0) stays until Core changes that field. All values participate in the revision.
 
 Parity fixture: `tests/core/fixtures/settings_policy_ip_parity.json`. `CoreSettingsPolicyIpParityTest` froze it against
-the PHP Core replaced (the Reputation block and the toggles of the retired `sync_package_pfblockerng()`, and
-`pfb_create_suppression_file()`) and the adapter read; `CoreSettingsPolicyIpBackendTest` covers the write.
+the PHP Core replaced (the Reputation block and the toggles of the retired `sync_package_pfblockerng()`, and the
+suppression files, removed by #4450) and the adapter read; `CoreSettingsPolicyIpBackendTest` covers the write.
 `go/pfb_core/settings/policy_ip_parity_test.go` runs Core against it, hostile rows included.
 
 ### Projection `feeds/geoip`
@@ -719,9 +720,8 @@ the only projection of the IDN mode.
   trimmed), the gtld bucket's empty token after `arpa` (no local TLD) is dropped, and an array where a scalar is stored reads as no
   entry. A write of a text area follows the rule of `policy/ip`: lines whose entry stays are kept, lines that hold no entry are
   kept, and the other entries are appended; a CSV is stored in the given order. A text entry its own reader would cut or skip (one
-  holding `#`: the text area ends a line there) is refused, since it would not be read back. A write that changes `top1m`,
-  `top1mCount` or `top1mInclusions` flags the TOP1M whitelist for a rebuild on the next Update (`top-1m.update`), as the DNSBL
-  page's save does. A stored regex list pfB-DNS cannot decode (text
+  holding `#`: the text area ends a line there) is refused, since it would not be read back. Core rebuilds the TOP1M whitelist
+  before each DNSBL build, so a write that changes `top1m`, `top1mCount` or `top1mInclusions` flags nothing. A stored regex list pfB-DNS cannot decode (text
   that is not strict base64, as a hand edit can leave it) reads as no entries, and a write of the list replaces that text.
 - **TOP1M count.** Plain digits whose value is 1 to 1000000 are the count; anything else (`-1`, `abc`, `1e1`, `5abc`, `+5`,
   `1000001`, an array, `0`, empty) is 1000. Today's PHP keeps `-1`, `abc`, `1e1`, `1000001` as typed, and an array.
@@ -829,7 +829,8 @@ layer relays these calls from its authenticated pages; Core is never exposed to 
 - **Restarts.** `schedule_state.json` retains settled outcomes and pending occurrences. Each admitted Update has an independent worker
   holding the private `update.log.lock` flock and `update.log.request`, `.result` and `.status` receipts. Stopping or losing Core
   stops scheduling and API observation, not that worker; its log continues and its result file remains until the next admission
-  replaces it. Startup and each `GetUpdate` reconcile a terminal receipt before returning status. A busy lock and valid status
+  replaces it. Startup and `GetUpdate` reconcile a terminal receipt once its worker has released the lock; until then
+  `GetUpdate` shows that Update running, without `finishedAt` and `result` (issue #4517). A busy lock and valid status
   identify the original live worker and prevent a duplicate. A malformed receipt makes the API unavailable, not idle. If a worker
   dies before publishing completion, Core salvages complete result lines, records failure and does not rerun the transaction.
 
@@ -845,6 +846,18 @@ What Core's timed lanes decide from (issue #3996), published as `settings/mainte
 | `metricsExport` | bool, `false` | General `pfb_metrics_export` is `on` |
 | `clearIpCounters` | enum `never`, `daily`, `weekly`; `never` | `pfblockerngglobal` `widget-clearip` |
 | `clearDnsblCounters` | enum `never`, `daily`, `weekly`; `never` | `pfblockerngglobal` `widget-cleardnsbl` |
+| `logMaxLines<Log>` | int ≥ 0, `20000` | General `log_max_<log>`: `nolimit` is `0` (no line cap); anything but a positive number is `20000` |
+| `logMaxDays<Log>` | int 0–3650000, `0` | General `log_max_days_<log>`: a number, clamped; anything else is `0` (no age cap) |
+| `logTrimMarginPct` | int 0–1000, `0` | General `pfb_log_trim_margin_pct`: a number, clamped; anything else is `0` |
+
+`<Log>` is each log Core trims in its log folder (issue #4450), with the General key it reads: `Log` (`log`, Core's `pfblockerng.log`),
+`Errlog` (`errlog`, `error.log`), `Extraslog` (`extraslog`, `extras.log`), `Dnslog` (`dnslog`, `dnsbl.log`), `Dnsreplylog`
+(`dnsreplylog`, `dns_reply.log`), `DnsblParseErr` (`dnsbl_parse_err`, `dnsbl_parsed_error.log`) and `IpParseErr` (`ip_parse_err`,
+`ip_parsed_error.log`). After each maintenance tick Core trims them as the driver's `pfb_log_mgmt()` trims its own logs, under the
+admission an Update takes, so no Update appends to a log while it is rewritten (issue #4519); an Update asked to start meanwhile is
+refused as running and starts on a later request. Core writes `pfblockerng.log`, `error.log` and `extras.log` without timestamps,
+so they take the line cap alone. pfB-DNS appends to `dnsbl.log` and `dns_reply.log` outside that admission: a row it appends while
+either is rewritten can be lost, as with the driver's trim before.
 
 - **Garbage reads as never.** A counter cadence that is none of the three exact values (`Daily`, `1`, empty, an array, absent) is `never`.
   Core refuses what a backend answers outside the schema, as for `ingest`: an unknown enum value, a non-string enum, a bool that is not a JSON bool and
@@ -1186,7 +1199,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
 
 - **Paths.** Core copies its path flags into the worker's request as a `loop` object: `settingsCmd`
   (`--settings-backend-cmd`; absent means `settings.json` in `--state-dir`), `resourceDir`, `feedLocalDirs`, `scriptDirs`,
-  `rsyncBin`, `hookDir`, `mainLog` (`--main-log PATH`, the package's main log, which needs
+  `rsyncBin`, `hookDir`, `mainLog` (`--main-log PATH`, Core's main log, which needs
   `--update-loop`), `dbDir` (`--db-dir`, the package's database folder), `geoipShareDir` (`--geoip-dir`, the GeoIP
   share), `ccDir` (`--cc-dir`, its country folder; absent: `cc` in the share), `logDir` (`--log-dir`; absent: the error,
   Extras and parse-error logs are not written), `pkgDir` (`--pkg-dir`, the folder of the PSL and the SafeSearch lists), `asnTable`
@@ -1594,13 +1607,13 @@ is answered `not_found`, as for any method Core does not have.
 
 ## Logs
 
-Core serves the Logs page's files in the folders it writes (issue #4453), so root never opens a path there. Core holds the
+Core serves the Logs page's files in the folders it writes (issue #4453), so the page opens no path there. Core holds the
 type table (`go/pfb_core/logs_api.go`); the driver names a type and a file, never a path. The methods exist when Core was
 started with `--log-dir` and `--db-dir`.
 
 | Type | Folder | Files | Clear |
 |---|---|---|---|
-| `corelogs` | `--log-dir` | `dnsbl.log`, `dns_reply.log`, `py_error.log`, `extras.log`, `dnsbl_parsed_error.log`, `ip_parsed_error.log`, `maxmind_ver` | emptied in place |
+| `corelogs` | `--log-dir` | `pfblockerng.log`, `error.log`, `dnsbl.log`, `dns_reply.log`, `py_error.log`, `extras.log`, `dnsbl_parsed_error.log`, `ip_parsed_error.log`, `maxmind_ver` | emptied in place |
 | `masterfiles` | `--db-dir` | `masterfile`, `mastercat` | no |
 | `top1m` | `--db-dir` | `pfbalexawhitelist.txt` | removed |
 | `originallogs` | `original/` | `*orig`, `*raw` | removed |
@@ -1720,7 +1733,7 @@ system without that user starts Core with no client.*
 | Binary | `/usr/local/pkg/pfblockerng/core/bin/pfb-core`, one per package, built for the package's architecture (issue #4322; static, `CGO_ENABLED=0`; built by `scripts/build-pfb-dns.py`) |
 | Outpost | `/usr/local/pkg/pfblockerng/core/bin/pfb-outpost` (issue #4303), built beside pfb-core. It owns the API socket and runs pfb-core as its child, `pfb-core --link-fd 3 --jobs-fd 4 <every Core flag>`, fd 4 being the link Core asks for the Outpost's jobs on ("Outpost jobs"). Each request goes to Core over a fresh socketpair, handed over the link (`go/internal/link`, a `SOCK_SEQPACKET` socketpair) with the caller's `getpeereid()` uid, which Core admits as it did the socket's. Core that exits is started again 5 s later; Core dies with the Outpost (the link's EOF). A call while Core is down gets no answer: the Outpost closes the connection, which `pfb_core_call()` reports as status 0, as it did a missing socket |
 | rc script | `/usr/local/etc/rc.d/pfb_core.sh`, written by `pfb_core_service()`; pfSense service `pfb_core`; it starts pfb-core with `--settings-backend-cmd`, `--update-cmd`, `--maintenance-cmd`, `--metrics-cmd`, `--counters-cmd`, `--zoneinfo /etc/localtime` (the host's zone, which the scheduler reads local time in), the Core Updater loop's folders below and the feed phase's flags below; pfB-DNS (issue #4303, #4448: `--dns-host`, and its files `--dns-stats-from /var/unbound` (the folder 4.0 kept the DNS statistics in, #4449) and `--dns-maxmind-db`; the Outpost gets `--unbound-conf /var/unbound/unbound.conf`, whose ACL it walks for the platform document), with which Core serves DNS from `/usr/local/etc/pfb_core/dnsbl.snapshot` on the sockets the Outpost binds ("Listeners"); and with pfBlockerNG's SPOA on, `--spoa-lists` and `--spoa-aliases` |
-| Loop folders | Issue #4038: `--resource-dir /var/db/pfblockerng/store`, `--hook-dir /usr/local/pkg/pfblockerng/hooks`, `--db-dir /var/db/pfblockerng`, `--geoip-dir /usr/local/share/GeoIP`, `--cc-dir /usr/local/share/GeoIP/cc`, `--log-dir /var/log/pfblockerng`, `--pkg-dir /usr/local/pkg/pfblockerng` and `--asn-table /usr/local/www/pfblockerng/pfblockerng_asn.txt`, each `escapeshellarg()`-quoted, then `--update-loop` and `--main-log /var/log/pfblockerng/pfblockerng.log` (#3977): an Update is the Core Updater's loop, which runs `--update-cmd` once, as the Outpost apply, and appends its lines to the package log too |
+| Loop folders | Issue #4038: `--resource-dir /var/db/pfblockerng/store`, `--hook-dir /usr/local/pkg/pfblockerng/hooks`, `--db-dir /var/db/pfblockerng`, `--geoip-dir /usr/local/share/GeoIP`, `--cc-dir /usr/local/share/GeoIP/cc`, `--log-dir /var/log/pfblockerng/core` and `--log-from /var/log/pfblockerng` (#4450: Core's logs are in its own folder, and at start it moves there the ones an earlier install kept in the package's), `--pkg-dir /usr/local/pkg/pfblockerng` and `--asn-table /usr/local/www/pfblockerng/pfblockerng_asn.txt`, each `escapeshellarg()`-quoted, then `--update-loop` and `--main-log /var/log/pfblockerng/core/pfblockerng.log` (#3977, #4450): an Update is the Core Updater's loop, which runs `--update-cmd` once, as the Outpost apply, and appends its lines to Core's main log too |
 | Feed phase flags | `--feed-local-dir` once per folder a `file://` feed may sit directly in: the 14 of `pfb_filter()`'s local-path rule (`/var/db/pfblockerng` and its `deny`, `permit`, `match`, `native`, `original`, `dnsbl`, `dnsblorig`, `ET`, `ut1` and `shallalist` folders, `/usr/local/www`, `/usr/local/share/GeoIP`, `…/GeoIP/cc`) and the real path of the database folder (resolved when the script is generated, when it exists); `--script-dir` three times, in search order (`/usr/local/pkg/pfblockerng/list_scripts/builtin`, where the package's own scripts ship, then `/usr/local/pkg/pfblockerng/list_scripts`, then `/usr/local/pkg/pfblockerng`); `--rsync-bin /usr/local/bin/rsync`; `--user-agent` the cURL user agent of the package, `pfSense/pfBlockerNG cURL download agent-<unique id>`, as one quoted argument without the line break an id may end with. Each value is `escapeshellarg()`-quoted; Core refuses a relative path and a user agent with a control character as a usage error (exit status 2) |
 | Supervisor | `daemon(8) -r -R 5 -t pfb_core` running `pfb-outpost --socket … --core … --core-pidfile /var/run/pfb_core.pid --tls-pem /var/etc/pfb_dns/tls.pem -- <Core flags>` (the Outpost reads pfB-DNS's certificate and hands it to Core with the listeners), pidfiles `/var/run/pfb_core_daemon.pid` (supervisor), `/var/run/pfb_outpost.pid` (the Outpost) and `/var/run/pfb_core.pid` (pfb-core, written by the Outpost) |
 | Log | `/var/log/pfblockerng/core.log` (the Outpost's and pfb-core's stderr, through `daemon -o`) |
@@ -1745,7 +1758,7 @@ system without that user starts Core with no client.*
   boot with the package's services. A removal stops it and deletes the script. Regenerating the script deletes
   the #3842/#3913 leftovers: `settings.json`, `settings.json.tmp` and `settings.lock` in the state directory, and
   `core_pushed` / `core_push_failed` in `/var/db/pfblockerng`, and (#3941) the PHP scheduler's `pfb_schedule_state.json` in
-  `/usr/local/etc` and the schedule entries of `/var/db/pfblockerng/pfb_due_ledger.json` (`extra:dcc`, `extra:bl`, the cache
+  `/usr/local/etc` and the schedule entries of `/var/db/pfb_outpost/pfb_due_ledger.json` (`extra:dcc`, `extra:bl`, the cache
   stamp and the times of `cron`; its `pending_apply` flag, `ss_refresh` and `apply_reconcile` stay). With Keep Settings off, a removal also deletes the state
   directory once `pfb_core` is stopped (`pfb_core_state_teardown()`).
 - **Paths.** Core reads every path from a flag (`--resource-dir`, `--feed-local-dir`, `--script-dir` and `--rsync-bin` must be absolute: a relative one is a usage error; the rc script passes `--resource-dir`, which the Core Updater publishes into). It names no pfSense path and imports nothing but the standard library, its
@@ -1787,7 +1800,7 @@ baseline and requests the TOP1M rebuild only after `write_config()` succeeded. A
 a written save they call `pfb_core_settings_changed(NULL, TRUE)` (`SettingsChanged`); the tick calls it unforced (compare,
 then notify). The Groups pages and the DNSBL Category (Blacklist) page notify the same way after their written saves, pinned
 by `CoreSettingsFeedPageSavesTest`. A save works while Core is down. A failed notice is logged once per outage and kept in
-`/var/db/pfblockerng/core_settings_failed` until one succeeds; DNS General shows it as a notice. Pinned by
+`/var/db/pfb_outpost/core_settings_failed` until one succeeds; DNS General shows it as a notice. Pinned by
 `CoreSettingsBackendTest`, `CoreSettingsChangedTest`, `CoreSettingsPageSavesTest` and `CoreSettingsValidateTimeoutTest`.
 
 A package without `pfb-core` is not supported. `stage_pfb_dns()` in `scripts/build-pkg-portable.py` stages `pfb-core` in the

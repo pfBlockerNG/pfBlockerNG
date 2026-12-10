@@ -34,10 +34,6 @@ final class FixtureSetupLifecycleTest extends TestCase
 				'DownloadStagePublishTest', 'testSuccessfulExtractionPublishesTheStagedContent',
 				['dir'], FALSE,
 			],
-			'GeoipPackageGenerationTest' => [
-				'GeoipPackageGenerationTest', 'testPackageUmbrellaGeneratesContinentAndReputationPagesAcrossStateTransitions',
-				['tmp'], FALSE,
-			],
 			'PrivPageMatchesTest' => [
 				'PrivPageMatchesTest', 'testNoDuplicateMatchEntries',
 				['wwwRoot'], FALSE,

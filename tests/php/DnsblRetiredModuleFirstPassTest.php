@@ -21,7 +21,7 @@ final class DnsblRetiredModuleFirstPassTest extends TestCase
 	private const RETIRED = ['pfb_unbound.py', 'pfb_dnsbl_regex_rules.py', 'pfb_unbound_include.inc'];
 	private const LEGACY_CONF = "server:\n\tinterface: 127.0.0.1\n\tmodule-config: \"python validator iterator\"\n\npython:\npython-script: pfb_unbound.py\n";
 	private const PFB_KEYS = [
-		'dnsbldir', 'dbdir', 'dnsbl_file', 'dnsdir', 'dnsbl_cache', 'unbound_py_sources',
+		'dnsbldir', 'dbdir', 'outpostdir', 'dnsbl_file', 'dnsdir', 'dnsbl_cache', 'unbound_py_sources',
 		'unbound_py_rawdir', 'chroot_cmd', 'dnsbl_python_unmount',
 		'enable', 'dnsbl', 'pfb_dns', 'save', 'reuse_dnsbl', 'dnsbl_unlock', 'keep',
 		'install', 'errlog', 'log', 'python_removal_failed',
@@ -50,7 +50,7 @@ final class DnsblRetiredModuleFirstPassTest extends TestCase
 
 		$this->pass = [
 			'dnsbldir' => $this->chroot,
-			'dbdir' => "{$this->dir}/db",
+			'dbdir' => "{$this->dir}/db", 'outpostdir' => "{$this->dir}/db",
 			'dnsbl_file' => "{$this->dir}/db/pfb_dnsbl",
 			'dnsdir' => "{$this->dir}/dnsdir",
 			'dnsbl_cache' => "{$this->dir}/db/pfb_py_cache.sqlite",

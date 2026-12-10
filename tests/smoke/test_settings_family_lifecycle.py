@@ -123,7 +123,7 @@ def _slots(vm: SmokeVM) -> list[str]:
     """The settings snapshot files in the package's db dir, sorted."""
     out = _sh(
         vm,
-        f'for f in {h.PFB_DBDIR}/settings-*.xml; do [ -e "$f" ] && echo "$f"; done; true',
+        f'for f in {h.PFB_OUTPOSTDIR}/settings-*.xml; do [ -e "$f" ] && echo "$f"; done; true',
         what="list settings snapshots",
     )
     return sorted(out.split())
@@ -182,7 +182,7 @@ class Slot:
     """
 
     def __init__(self, vm: SmokeVM, family: str) -> None:
-        path = f"{h.PFB_DBDIR}/settings-{family}.xml"
+        path = f"{h.PFB_OUTPOSTDIR}/settings-{family}.xml"
         self.path = path
         # %HT is the file type, and stat does not follow a symlink, so a link reads "Symbolic Link".
         self.attributes = _sh(vm, f"stat -f '%Lp %u %HT' {path}", what=f"stat {path}").strip()
@@ -258,7 +258,7 @@ def _stage_unmarked_legacy_settings(vm: SmokeVM) -> str:
     _pkg_delete(vm, _branch_pkg().name.removesuffix(".pkg"))
     _expect("owned pfblockerng* sections after pkg delete (Keep Settings on)", owned_before, _owned_sections(vm))
     h.config_restore_state(vm, MARKER_PATH, (False, ""))
-    _sh(vm, f"rm -f {h.PFB_DBDIR}/settings-*.xml", what="remove the settings snapshots")
+    _sh(vm, f"rm -f {h.PFB_OUTPOSTDIR}/settings-*.xml", what="remove the settings snapshots")
     h.config_set(vm, SENTINEL_PATH, sentinel)
 
     _expect("package installed before the install under test", "", _installed(vm))
@@ -300,7 +300,7 @@ def _put_back(vm: SmokeVM, slots_before: list[str]) -> None:
     def restore_snapshots() -> None:
         _sh(
             vm,
-            f"rm -f {h.PFB_DBDIR}/settings-*.xml; {_copy_snapshots(SLOT_STASH, h.PFB_DBDIR)}",
+            f"rm -f {h.PFB_OUTPOSTDIR}/settings-*.xml; {_copy_snapshots(SLOT_STASH, h.PFB_OUTPOSTDIR)}",
             what="restore the settings snapshots",
         )
 
@@ -327,7 +327,7 @@ def lifecycle_vm(legacy_pkg: Path, smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
     _sh(smoke_vm, f"cp -p /conf/config.xml {BASELINE_COPY}", what="save the baseline config")
     _sh(
         smoke_vm,
-        f"rm -rf {SLOT_STASH} && mkdir -p {SLOT_STASH} && {_copy_snapshots(h.PFB_DBDIR, SLOT_STASH)}",
+        f"rm -rf {SLOT_STASH} && mkdir -p {SLOT_STASH} && {_copy_snapshots(h.PFB_OUTPOSTDIR, SLOT_STASH)}",
         what="stash the settings snapshots",
     )
     slots_before = _slots(smoke_vm)

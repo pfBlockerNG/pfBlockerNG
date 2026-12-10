@@ -62,10 +62,8 @@ def _detector_fixture(provider: str) -> dict[str, str]:
     }
 
 
-def test_dnsbl_top1m_provider_save_retains_active_files_and_invalidates_baseline(
-    webui: WebUI, smoke_vm: helpers.SmokeVM
-) -> None:
-    """Changing Tranco to Cisco keeps the active TOP1M bytes until replacement."""
+def test_dnsbl_top1m_provider_save_leaves_cores_top1m_files_alone(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Changing Tranco to Cisco leaves every TOP1M file in Core's folder as it was (issue #4450)."""
     vm = smoke_vm
     original = _snapshot_guest_files(vm)
     if helpers.config_get(vm, TOP1M_PROVIDER_CFG) != "tranco":
@@ -94,10 +92,10 @@ def test_dnsbl_top1m_provider_save_retains_active_files_and_invalidates_baseline
             assert helpers.read_log_file(vm, path) == content, (
                 f"TOP1M bytes changed after provider save at {path}; active data must remain until replacement"
             )
+        # issue #4450: the validators are Core's; Core drops them itself when the stored source identity
+        # no longer matches
         for path in TOP1M_FILES[2:]:
-            assert vm.ssh("test", "-e", path).returncode != 0, (
-                f"TOP1M detector sidecar {path} survived provider identity change"
-            )
+            assert helpers.read_log_file(vm, path) == seeded[path], f"the page changed Core's TOP1M file {path}"
     finally:
         _restore_guest_files(vm, original)
 
@@ -131,34 +129,3 @@ def test_legacy_provider_canonicalization_keeps_equivalent_detector_baseline(
             )
     finally:
         _restore_guest_files(vm, original)
-
-
-@pytest.mark.parametrize(
-    ("before", "after"),
-    [
-        ({"top1m_count": "1000"}, {"top1m_count": "2000"}),
-        ({"top1m_enable": ""}, {"top1m_enable": "on"}),
-        ({"top1m_inclusion[]": "com"}, {"top1m_inclusion[]": "net"}),
-    ],
-)
-def test_real_top1m_filter_setting_change_marks_reprocess(
-    webui: WebUI, smoke_vm: helpers.SmokeVM, before: dict[str, str], after: dict[str, str]
-) -> None:
-    marker = f"{helpers.PFB_DBDIR}/top-1m.update"
-    existed = smoke_vm.ssh("test", "-f", marker).returncode == 0
-    prior = helpers.read_log_file(smoke_vm, marker) if existed else None
-
-    try:
-        response = webui.post(DNSBL_PAGE, before, timeout=300.0)
-        assert not looks_like_login_page(response.text), "TOP1M setup POST returned the login form"
-        smoke_vm.ssh("rm", "-f", marker)
-
-        response = webui.post(DNSBL_PAGE, after, timeout=300.0)
-        assert not looks_like_login_page(response.text), "TOP1M change POST returned the login form"
-        assert smoke_vm.ssh("test", "-f", marker).returncode == 0, (
-            f"TOP1M change {after} did not mark the cached source for local reprocessing"
-        )
-    finally:
-        smoke_vm.ssh("rm", "-f", marker)
-        if prior is not None:
-            _write_guest_file(smoke_vm, marker, prior)

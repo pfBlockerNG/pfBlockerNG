@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -29,19 +30,28 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 		return nil, nil
 	}
 	logPath := filepath.Join(stateDir, "update.log")
-	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
-		LogPath: logPath, Loc: time.Local, Zone: hostZone(zoneinfo, logf), Logf: logf, Maintenance: gateMaintenance(maintenance(maintenancePath, stateDir), lanes, logf),
-		ManifestMissing: manifestMissing(loop, st)})
-	command := &update.Command{Path: path, Loop: loop}
-	doneHook := func(req update.Request, res update.Result, runErr error) {
-		sched.Done(req, res, runErr)
+	// The steps an Update ends with run when its result is recorded: by this Core's done hook for its own Update, or by the
+	// recovery that records a worker that outlived its Core.
+	ended := func() {
 		for _, fn := range onDone {
 			if fn != nil {
 				fn()
 			}
 		}
 	}
-	gate := update.New(logPath, nil, doneHook)
+	// issue #4450, #4519 M2: after each maintenance tick Core trims its logs, under the admission an Update takes
+	var gate *update.Gate
+	hold := func(fn func() error) error { return gate.Hold(fn) }
+	logDir := ""
+	if loop != nil {
+		logDir = loop.LogDir
+	}
+	tick := withLogTrim(maintenance(maintenancePath, stateDir), hold, logTrimmer(logDir, lanes), logf)
+	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
+		LogPath: logPath, Loc: time.Local, Zone: hostZone(zoneinfo, logf), Logf: logf, Maintenance: gateMaintenance(tick, lanes, logf),
+		ManifestMissing: manifestMissing(loop, st), Recorded: ended})
+	command := &update.Command{Path: path, Loop: loop}
+	gate = update.New(logPath, nil, sched.Done)
 	gate.Admit = command.Admit
 	sched.Bind(func(req update.Request, commit func() (map[string]int64, error)) error {
 		return gate.Start(req, commit)
@@ -184,6 +194,7 @@ func scheduleModel(st *settings.Store) func() (schedule.Model, error) {
 // updateMethods are the Update and schedule methods over sched and gate (docs/misc/core-api-protocol.md, "Update and
 // schedule"). Without a scheduler (no --update-cmd) each answers unavailable.
 func updateMethods(stateDir string, sched *scheduler.Scheduler, gate *update.Gate) map[string]method {
+	var polling sync.Mutex // one GetUpdate reads or records a receipt at a time
 	methods := map[string]method{
 		// issue #4257: the widget's "Clear Failed Downloads"
 		"ResetFeedFailures": {mutating: true, call: func(_ context.Context, params []byte) (any, error) {
@@ -264,10 +275,17 @@ func updateMethods(stateDir string, sched *scheduler.Scheduler, gate *update.Gat
 						fieldError{Field: "after", Message: "must be a string of decimal digits that fits 63 bits"})
 				}
 			}
-			if err := sched.Recover(); err != nil {
-				return nil, newError(codeUnavailable, err.Error())
-			}
+			polling.Lock() // another poll's read would hold the lock this poll's recovery needs
+			defer polling.Unlock()
+			// read before recording: a worker still holding the lifetime lock shows running, and one that released it is
+			// recorded here, so no release between the two leaves the view unavailable
 			view, err := gate.View(after, 0)
+			if errors.Is(err, update.ErrRecoveryRequired) {
+				// a concurrent recovery holding the lock leaves the receipt to it: the view then shows that Update running
+				if err = sched.Recover(); err == nil || errors.Is(err, update.ErrRecoveryRequired) {
+					view, err = gate.View(after, 0)
+				}
+			}
 			if err != nil {
 				return nil, newError(codeUnavailable, err.Error())
 			}

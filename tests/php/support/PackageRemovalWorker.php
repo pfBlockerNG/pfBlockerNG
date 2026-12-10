@@ -322,6 +322,7 @@ register_shutdown_function(static function () use ($resultFile, &$paths, &$retur
 		'foreign'   => in_array(WORKER_FOREIGN_SERVICE, $services, TRUE) && in_array(WORKER_FOREIGN_MENU, $menus, TRUE),
 		'pending'   => $canary('pending'),
 		'dbCanary'  => $canary('db'),
+		'outpostCanary' => $canary('outpost'),
 		'logCanary' => $canary('log'),
 		'rawFeed'   => $canary('raw'),
 		'rcScript'  => $rc !== '',
@@ -477,11 +478,11 @@ if (!empty($scenario['observer'])) {
 		touch("{$pfb['dnsbldir']}/pfb_upstream_observer.py");
 	}
 }
-$paths = ['pending' => "{$tmp}/pending", 'db' => "{$pfb['dbdir']}/canary.txt", 'log' => "{$pfb['logdir']}/canary.txt",
+$paths = ['pending' => "{$tmp}/pending", 'db' => "{$pfb['dbdir']}/canary.txt", 'outpost' => "{$pfb['outpostdir']}/canary.txt", 'log' => "{$pfb['logdir']}/canary.txt",
 	'raw' => "{$pfb['unbound_py_rawdir']}/canary.txt"];
 $pfb['pending_marker'] = $paths['pending'];
 pfb_mark_pending_changes();
-foreach (['db', 'log', 'raw'] as $dir) {
+foreach (['db', 'outpost', 'log', 'raw'] as $dir) {
 	@mkdir(dirname($paths[$dir]), 0777, TRUE);
 	file_put_contents($paths[$dir], 'user data');
 }

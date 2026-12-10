@@ -823,6 +823,7 @@ final class SyncCopiedObjectsTest extends TestCase
 
 		$GLOBALS['config'] = [];
 		$pfb['dbdir']      = $this->dir;
+		$pfb['outpostdir']      = $this->dir;
 		PfbConfig::write($spec['toggle'], $scenario === 'disabled' ? '' : 'on');
 		PfbConfig::write($spec['ifaces'], $scenario === 'stale interface' ? 'lan' : '');
 		config_set_path($spec['section'], [['descr' => 'user rule', 'interface' => 'wan'], $external]);
@@ -849,6 +850,7 @@ final class SyncCopiedObjectsTest extends TestCase
 		$spec = self::writerSpec('redirect');
 		$GLOBALS['config'] = [];
 		$pfb['dbdir']      = $this->dir;
+		$pfb['outpostdir']      = $this->dir;
 		PfbConfig::write($spec['toggle'], 'on');
 		PfbConfig::write($spec['ifaces'], 'lan');
 
@@ -874,6 +876,7 @@ final class SyncCopiedObjectsTest extends TestCase
 		$spec = self::writerSpec('redirect');
 		$GLOBALS['config'] = [];
 		$pfb['dbdir']      = $this->dir;
+		$pfb['outpostdir']      = $this->dir;
 		PfbConfig::write($spec['toggle'], 'on');
 		PfbConfig::write($spec['ifaces'], 'lan');
 		// pfB-DNS serves in Unbound mode (issue #4303): pfBlockerNG, pfB-DNS and the Resolver on; the Resolver listened on lan
@@ -898,6 +901,7 @@ final class SyncCopiedObjectsTest extends TestCase
 		$spec = self::writerSpec('redirect');
 		$GLOBALS['config'] = [];
 		$pfb['dbdir']      = $this->dir;
+		$pfb['outpostdir']      = $this->dir;
 		$GLOBALS['pfb_test_interfaces'] = ['wan' => 'WAN', 'lan' => 'LAN', 'opt1' => 'OPT1'];
 		PfbConfig::write($spec['toggle'], 'on');
 		PfbConfig::write('dns/pfb_dns_interface', 'lan,opt1');
@@ -936,6 +940,7 @@ final class SyncCopiedObjectsTest extends TestCase
 		$spec = self::writerSpec('redirect');
 		$GLOBALS['config'] = [];
 		$pfb['dbdir']      = $this->dir;
+		$pfb['outpostdir']      = $this->dir;
 		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8:1::1'];
 		PfbConfig::write($spec['toggle'], 'on');
 		PfbConfig::write($spec['ifaces'], 'lan,enc0');
@@ -989,6 +994,7 @@ final class SyncCopiedObjectsTest extends TestCase
 		$spec = self::writerSpec('redirect');
 		$GLOBALS['config'] = [];
 		$pfb['dbdir']      = $this->dir;
+		$pfb['outpostdir']      = $this->dir;
 		PfbConfig::write($spec['toggle'], 'on');
 		PfbConfig::write($spec['ifaces'], 'lan,enc0');
 		PfbConfig::write('gen/pfb_dns_listen_vip', $option);
@@ -1028,6 +1034,7 @@ final class SyncCopiedObjectsTest extends TestCase
 
 		$GLOBALS['config'] = [];
 		$pfb['dbdir']      = $this->dir;
+		$pfb['outpostdir']      = $this->dir;
 		foreach (['redirect', 'dot'] as $writer) {
 			$spec = self::writerSpec($writer);
 			PfbConfig::write($spec['toggle'], 'on');
@@ -1064,7 +1071,7 @@ final class SyncCopiedObjectsTest extends TestCase
 		$rule  = ['descr' => 'pfB_Beta auto rule', 'type' => 'block', 'ipprotocol' => 'inet', 'source' => ['address' => 'pfB_Beta_v4'], 'destination' => ['any' => '']];
 		$user  = ['descr' => 'user rule', 'type' => 'pass', 'interface' => 'wan', 'tracker' => 1700000001];
 		$pfb   = [
-			'dbdir' => $this->dir, 'autorules' => TRUE, 'enable' => PfbToggle::On, 'remove' => FALSE, 'dnsbl' => PfbToggle::Off,
+			'dbdir' => $this->dir, 'outpostdir' => $this->dir, 'autorules' => TRUE, 'enable' => PfbToggle::On, 'remove' => FALSE, 'dnsbl' => PfbToggle::Off,
 			'order' => 'order_0', 'float' => PfbToggle::Off, 'inbound_interfaces' => ['lan'], 'outbound_interfaces' => [],
 			'trackerids' => [], 'foreign_trackerids' => [], 'deny_inbound' => [$rule],
 		];
@@ -1128,6 +1135,7 @@ final class SyncCopiedObjectsTest extends TestCase
 		global $pfb;
 
 		$pfb['dbdir']      = $this->dir;
+		$pfb['outpostdir']      = $this->dir;
 		$GLOBALS['config'] = [];
 		$owned             = ['descr' => 'pfB_Beta auto rule', 'type' => 'block'];
 		config_set_path('filter/rule', [$owned, ['descr' => 'user rule', 'type' => 'pass']]);

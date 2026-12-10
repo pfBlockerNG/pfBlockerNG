@@ -17,6 +17,7 @@ import (
 // names a type and a file; Core decides what that type offers, so root never opens a file in Core's folders.
 type logFiles struct {
 	logDir, dbDir, ccDir string
+	asnTable             string // the ASN table the Update loop writes (--asn-table), which SearchASN reads
 }
 
 // logType is one type of the Logs page: its folder and the files it offers, exact names or name suffixes.
@@ -40,9 +41,10 @@ func (l *logFiles) types() map[string]logType {
 		return logType{dir: dir, suffixes: suffixes, clear: true}
 	}
 	types := map[string]logType{
-		// the logs Core writes (the Logs page keeps a copy of these names: pfblockerng_log.php, core_logs); the driver's own (pfblockerng.log, error.log, wizard.log, ip_*.log, unified.log) stay its own
-		"corelogs": {dir: l.logDir, names: []string{"dnsbl.log", "dns_reply.log", "py_error.log", "extras.log",
-			"dnsbl_parsed_error.log", "ip_parsed_error.log", "maxmind_ver"}, clear: true, truncate: true},
+		// the logs Core writes, in its own log folder (issue #4450; the Logs page keeps a copy of these names: pfblockerng_log.php,
+		// corelogs); the driver's own stay in the package's
+		"corelogs": {dir: l.logDir, names: []string{"pfblockerng.log", "error.log", "dnsbl.log", "dns_reply.log", "py_error.log",
+			"extras.log", "dnsbl_parsed_error.log", "ip_parsed_error.log", "maxmind_ver"}, clear: true, truncate: true},
 		"masterfiles":  {dir: l.dbDir, names: []string{"masterfile", "mastercat"}},
 		"top1m":        {dir: l.dbDir, names: []string{"pfbalexawhitelist.txt"}, clear: true},
 		"originallogs": list(db("original"), "orig", "raw"),
@@ -191,8 +193,9 @@ func tailLines(ctx context.Context, f interface {
 	return data, lines, nil
 }
 
-// wrap adds ListLogs, ReadLog and ClearLog.
+// wrap adds ListLogs, ReadLog and ClearLog, and the GeoIP readers (wrapGeo).
 func (l *logFiles) wrap(methods map[string]method) {
+	l.wrapGeo(methods)
 	methods["ListLogs"] = method{call: func(_ context.Context, params []byte) (any, error) {
 		var p logParams
 		if err := decodeParams(params, &p); err != nil {

@@ -17,7 +17,7 @@ final class LogOriginalDnsblFilesTest extends TestCase
 		$src = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_log.php');
 		self::assertSame(1, preg_match('~\$pfb_logtypes = array\(.*?\n\t\t\);~s', $src, $m), 'the logtypes table');
 		$pfb = [];
-		foreach (['logdir', 'dbdir', 'origdir', 'dnsorigdir', 'denydir', 'dnsdir', 'permitdir', 'matchdir', 'matchgendir', 'nativedir',
+		foreach (['logdir', 'corelogdir', 'dbdir', 'outpostdir', 'origdir', 'dnsorigdir', 'denydir', 'dnsdir', 'permitdir', 'matchdir', 'matchgendir', 'nativedir',
 			'aliasdir', 'etdir', 'ccdir', 'dnsbldir'] as $key) {
 			$pfb[$key] = "/test/{$key}";
 		}

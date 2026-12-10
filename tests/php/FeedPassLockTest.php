@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
  * Functions under test: pfb_feed_pass_acquire(), pfb_feed_pass_release(),
  * pfb_feed_pass_busy() in pfblockerng.inc -- siblings of pfb_update_pass_running()
  * (a ps-scan guard), but flock-based and exclusive
- * rather than advisory-by-process-list. Lock file: "{dbdir}/pfb_feed_pass.lock".
+ * rather than advisory-by-process-list. Lock file: "{outpostdir}/pfb_feed_pass.lock".
  *
  * flock(2) semantics this suite relies on: a lock belongs to the OPEN FILE
  * DESCRIPTION, not the process, so two separate fopen() handles on the SAME
@@ -44,7 +44,7 @@ final class FeedPassLockTest extends TestCase
 		mkdir($this->dbdir, 0755, TRUE);
 
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'] ?? [], [
-			'dbdir'  => $this->dbdir,
+			'dbdir'  => $this->dbdir, 'outpostdir' => $this->dbdir,
 			'log'    => "{$this->dbdir}/pfblockerng.log",
 			'errlog' => "{$this->dbdir}/error.log",
 		]);
@@ -220,6 +220,7 @@ final class FeedPassLockTest extends TestCase
 		$this->assertTrue(stream_wrapper_register('pfbfeedlockerror', PfbFailingFlockStream::class));
 		try {
 			$GLOBALS['pfb']['dbdir'] = 'pfbfeedlockerror://state';
+			$GLOBALS['pfb']['outpostdir'] = 'pfbfeedlockerror://state';
 			$contended = TRUE;
 
 			$this->assertFalse(pfb_feed_pass_begin('sync', $contended));
@@ -238,6 +239,7 @@ final class FeedPassLockTest extends TestCase
 		// is an existence error rather than a permission one -- so unlike the
 		// chmod fixture below, this row needs no root skip guard.
 		$GLOBALS['pfb']['dbdir'] = "{$this->dbdir}/missing/child";
+		$GLOBALS['pfb']['outpostdir'] = "{$this->dbdir}/missing/child";
 		$contended = TRUE;
 
 		$this->assertFalse(pfb_feed_pass_acquire($contended),
@@ -419,6 +421,7 @@ final class FeedPassLockTest extends TestCase
 		$denydir = "{$this->dbdir}/deny_begin";
 		mkdir($denydir, 0755, TRUE);
 		$GLOBALS['pfb']['dbdir'] = $denydir;
+		$GLOBALS['pfb']['outpostdir'] = $denydir;
 		chmod($denydir, 0555);
 
 		try {

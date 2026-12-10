@@ -10,7 +10,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 /**
  * Issue #3593: navigation-only upgrade of GeoIP pages generated before the DNS cutover.
  *
- * Pages come from the production generator. The pre-cutover pair is literal input data and every
+ * Pages come from the former package generator (tests/php/support/GeoipCountriesOracle.php). The pre-cutover pair is literal input data and every
  * expectation is a literal byte string or the generator's own current output, never source text.
  */
 final class GeoipNavigationUpgradeTest extends TestCase
@@ -94,7 +94,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 
 		$fresh = "{$this->tmp}/fresh";
 		$this->assertTrue(mkdir($fresh, 0777, TRUE));
-		$this->assertTrue(pfblockerng_get_countries($fresh), 'the production generator must rebuild the same fixture');
+		$this->assertTrue(pfblockerng_get_countries($fresh), 'the generator must rebuild the same fixture');
 		foreach ($this->pages() as $page) {
 			$this->assertSame($this->read("{$fresh}/" . basename($page)), $this->read($page),
 				basename($page) . ': a migrated page must equal the current generator output');
@@ -158,27 +158,6 @@ final class GeoipNavigationUpgradeTest extends TestCase
 			$this->assertSame(0640, fileperms($page) & 0777, basename($page) . ': mode must be preserved');
 		}
 		$this->assertStringContainsString(self::CONTINENT_NEW, $this->read("{$this->output}/pfblockerng_Africa.php"));
-	}
-
-	public function testTheDeferredSwapSentinelAndCountryDatasetAreNeverTouched(): void
-	{
-		$this->generateCurrentPages();
-		$this->downgradeToPreCutoverNavigation();
-		$sentinel = "{$this->ccdir}/.pfb_generation_swapping";
-		$this->assertNotFalse(file_put_contents($sentinel, "deferred generation\n"));
-		$ccdir = array_map(fn (string $name): string => "{$this->ccdir}/{$name}", $this->listing($this->ccdir));
-		$this->assertContains($sentinel, $ccdir, 'the deferred sentinel must be present for this case');
-		foreach ($ccdir as $path) {
-			$this->pin($path);
-		}
-		$before = $this->snapshots($ccdir);
-
-		$this->assertTrue($this->refresh($this->output));
-
-		$this->assertSame($before, $this->snapshots($ccdir),
-			'the deferred sentinel and country dataset must keep their bytes, inode and mtime');
-		$this->assertStringContainsString(self::CONTINENT_NEW, $this->read("{$this->output}/pfblockerng_Africa.php"),
-			'navigation is still refreshed while the sentinel is present');
 	}
 
 	public function testCurrentNavigationNavlessAndMissingPagesAreNeverRewritten(): void
@@ -452,7 +431,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 	private function installerDispatchCode(): string
 	{
 		$this->requireHelper();
-		$code = pfb_test_page_region(self::INSTALL, 'if (pfb_geoip_refresh_navigation())', '// MaxMind Database');
+		$code = pfb_test_page_region(self::INSTALL, 'if (pfb_geoip_refresh_navigation())', "if (empty(\$pfb['maxmind_key'])) {");
 		return str_replace(
 			['pfb_geoip_refresh_navigation()', 'update_status('],
 			['pfb_geoip_refresh_navigation($pfb_nav_root)', '$pfb_nav_status('],
@@ -478,7 +457,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 				touch("{$this->ccdir}/{$iso}_v{$type}.txt");
 			}
 		}
-		$this->assertTrue(pfblockerng_get_countries($this->output), 'the production generator must build the fixture pages');
+		$this->assertTrue(pfblockerng_get_countries($this->output), 'the generator must build the fixture pages');
 	}
 
 	/** @param list<array{0: string, 1: string, 2: list<string>}> $countries */

@@ -289,8 +289,10 @@ func TestClearLogNeverRemovesAFolder(t *testing.T) {
 // Every log Core writes is listed, and nothing else in the log folder.
 func TestListLogsListsEveryLogCoreWrites(t *testing.T) {
 	r := newLogRig(t)
-	want := []string{"dns_reply.log", "dnsbl.log", "dnsbl_parsed_error.log", "extras.log", "ip_parsed_error.log", "maxmind_ver", "py_error.log"}
-	for _, name := range append([]string{"pfblockerng.log", "error.log", "unified.log"}, want...) {
+	// issue #4450: Core's log folder is its own, its main log and its error log included
+	want := []string{"dns_reply.log", "dnsbl.log", "dnsbl_parsed_error.log", "error.log", "extras.log", "ip_parsed_error.log", "maxmind_ver",
+		"pfblockerng.log", "py_error.log"}
+	for _, name := range append([]string{"unified.log", "wizard.log"}, want...) {
 		r.write(t, filepath.Join(r.logDir, name), "")
 	}
 	got, err := r.call(t, "ListLogs", `{"type":"corelogs"}`)

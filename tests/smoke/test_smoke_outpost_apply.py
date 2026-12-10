@@ -31,9 +31,9 @@ CORE_BIN = "/usr/local/pkg/pfblockerng/core/bin/pfb-core"
 WORK = "/var/tmp/pfb_smoke_outpost_apply"
 ALIAS = "pfB_smokev2_v4"
 RID = "ip-set/smokev2/ipv4"
-CURSORS = "/var/db/pfblockerng/pfb_apply_cursors.json"
+CURSORS = "/var/db/pfb_outpost/pfb_apply_cursors.json"
 MIRROR = f"/var/db/aliastables/{ALIAS}.txt"
-FEED_LOCK = "/var/db/pfblockerng/pfb_feed_pass.lock"
+FEED_LOCK = "/var/db/pfb_outpost/pfb_feed_pass.lock"
 # Outer bound on the second Core answering: salvage only, never an assertion about duration.
 READY_WATCHDOG = 60.0
 GEN1 = ["192.0.2.10", "192.0.2.11", "198.51.100.0/24"]

@@ -100,11 +100,10 @@ test policy — never reasoned through.
 Every code change set gets one independent adversarial review, covering all four
 [`landing.md`](landing.md) lenses, in fresh read-only context using client's native
 reviewer surface, once before its PR opens — not per change or commit — plus mechanical
-gates and CI. Reviewer never edits. On the PR, Codex, CodeRabbit, any other bot, and
-contributors' comments are triaged the same way. Loop limits below. Landing mechanics — review
-sources, reviewer contract, CI waits, and signed linear landing — specified in [`landing.md`](landing.md).
-  CodeRabbit is not automatic — it is asked for once, when the PR is ready to land
-  ([`review-bots.md`](review-bots.md)).
+gates and CI. Reviewer never edits. Triage findings from Codex, CodeRabbit, Leveret, and
+other reviewers the same way. Loop limits are below. See [`landing.md`](landing.md) for
+review sources, CI waits, and signed linear landing. [`review-bots.md`](review-bots.md)
+covers the late requests for Codex, CodeRabbit, and Leveret.
 
 ### Continuation
 

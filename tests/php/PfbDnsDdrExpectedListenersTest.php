@@ -23,7 +23,7 @@ final class PfbDnsDdrExpectedListenersTest extends TestCase
 		}
 		$this->dir = sys_get_temp_dir() . '/ddr_expected_' . bin2hex(random_bytes(6));
 		mkdir($this->dir, 0700);
-		$GLOBALS['pfb'] = ['dbdir' => $this->dir, 'dns_proxy_pidfile' => "{$this->dir}/pid"];
+		$GLOBALS['pfb'] = ['dbdir' => $this->dir, 'outpostdir' => $this->dir, 'dns_proxy_pidfile' => "{$this->dir}/pid"];
 		$GLOBALS['config'] = [];
 		file_put_contents($GLOBALS['pfb']['dns_proxy_pidfile'], "4242\n");
 		pfb_test_dns_set(['state' => 'serving']);

@@ -130,7 +130,7 @@ PROXY_RC = "/usr/local/etc/rc.d/pfb_core.sh"
 SERVICE = "pfb_core"
 CONFIG_XML = "/cf/conf/config.xml"
 RESOLVER_LOG = "/var/log/resolver.log"
-DNSBL_LOG = f"{h.PFB_LOGDIR}/dnsbl.log"
+DNSBL_LOG = f"{h.CORE_LOGDIR}/dnsbl.log"
 # on the guest: survives a dead test process and the reboot test (pfSense CE 2.9 empties /tmp at boot, CE 2.8 does not)
 SNAPSHOT_FILE = "/var/tmp/pfb3515_cfg_snapshot.json"
 CERT_GUEST = "/tmp/pfb3515_cert.pem"
@@ -1130,7 +1130,7 @@ def test_pfb_dns_without_dnsbl_forwards_everything_and_blocks_nothing(rig: Rig, 
 CFG_REPLY_LOG = (
     f"{h.CFG_DNSBL_SETTINGS}/pfb_py_reply"  # the DNS General DNS Reply Logging: 'on', or the empty Off token
 )
-REPLY_LOG = f"{h.PFB_LOGDIR}/dns_reply.log"
+REPLY_LOG = f"{h.CORE_LOGDIR}/dns_reply.log"
 UNIFIED_LOG = (
     f"{h.PFB_LOGDIR}/unified.log"  # the filterlog daemon's copy of dns_reply.log rows: Reports and Stats read it
 )

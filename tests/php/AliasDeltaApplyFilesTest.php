@@ -30,14 +30,18 @@ final class AliasDeltaApplyFilesTest extends TestCase
 	/** @var mixed the ledger directory ($pfb['dbdir']) the test found, put back by tearDown() */
 	private mixed $dbdir = NULL;
 
+	private mixed $outpostdir = NULL;
+
 	protected function setUp(): void
 	{
 		global $pfb;
 		$this->dbdir = $pfb['dbdir'] ?? NULL;
+		$this->outpostdir = $pfb['outpostdir'] ?? NULL;
 		@mkdir($pfb['logdir'], 0777, TRUE);
 		$this->dir = sys_get_temp_dir() . '/pfbdeltafiles' . bin2hex(random_bytes(4));
 		$this->assertTrue(mkdir($this->dir, 0700));
 		$pfb['dbdir'] = $this->dir;
+		$pfb['outpostdir'] = $this->dir;
 		$this->batchdir = "{$this->dir}/batch";
 		$this->assertTrue(mkdir($this->batchdir, 0700));
 		// A pfctl double: records each call's arguments (one per line), the file it got with -f and that file's mode, and fails the calls
@@ -78,6 +82,7 @@ SH
 	{
 		global $pfb;
 		$pfb['dbdir'] = $this->dbdir;
+		$pfb['outpostdir'] = $this->outpostdir;
 		rmdir_recursive($this->dir);
 	}
 
@@ -457,13 +462,13 @@ SH
 	public function testABatchFileIsRemovedWhenThePfctlStepThrows(): void
 	{
 		global $pfb;
-		$dbdir = $pfb['dbdir'];
+		$outpostdir = $pfb['outpostdir'];
 		// the ledger write a failed pfctl call makes takes a string: the member source sets a NULL once the run has read the
 		// ledger, so the pfctl step throws once pfctl has run
 		file_put_contents("{$this->dir}/fail", "1\n");
 		$source = static function (): array {
 			global $pfb;
-			$pfb['dbdir'] = NULL;
+			$pfb['outpostdir'] = NULL;
 			return [['10.1.0.1'], []];
 		};
 		try {
@@ -472,7 +477,7 @@ SH
 			$this->fail('the pfctl step did not throw, so this test proves nothing');
 		} catch (TypeError) {
 		} finally {
-			$pfb['dbdir'] = $dbdir;
+			$pfb['outpostdir'] = $outpostdir;
 		}
 
 		$this->assertSame([['add', 1]], $this->shape(), 'pfctl ran before the step threw');
@@ -1649,11 +1654,11 @@ SH
 	public function testAThrowAfterABatchEscapesWithItsOwnTypeWhenTheLedgerCannotBeWritten(): void
 	{
 		global $pfb;
-		$dbdir = $pfb['dbdir'];
+		$outpostdir = $pfb['outpostdir'];
 		$source = static function (): Generator {
 			global $pfb;
 			yield from self::addresses(64, 1);
-			$pfb['dbdir'] = NULL;
+			$pfb['outpostdir'] = NULL;
 			throw new UnexpectedValueException('the source failed after a batch');
 		};
 
@@ -1664,7 +1669,7 @@ SH
 		} catch (UnexpectedValueException $e) {
 			$this->assertSame('the source failed after a batch', $e->getMessage());
 		} finally {
-			$pfb['dbdir'] = $dbdir;
+			$pfb['outpostdir'] = $outpostdir;
 		}
 		$this->assertSame([['add', 64]], $this->shape());
 	}

@@ -39,7 +39,7 @@ final class CoreStatisticsWritesTest extends TestCase
 		$this->root = sys_get_temp_dir() . '/pfb_core_stats_writes_' . bin2hex(random_bytes(8));
 		$this->assertTrue(mkdir("{$this->root}/node", 0700, TRUE));
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'], [
-			'dbdir' => $this->root,
+			'dbdir' => $this->root, 'outpostdir' => $this->root,
 			'dnsbl_file' => "{$this->root}/dnsbl",
 			'pending_marker' => "{$this->root}/pending",
 			'log' => "{$this->root}/pfblockerng.log",

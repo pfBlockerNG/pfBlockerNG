@@ -14,7 +14,7 @@ use PHPUnit\Framework\TestCase;
  * settings and the platform) as the parity fixture tests/core/fixtures/settings_ingest_parity.json; go/pfb_core/settings passes the
  * same file.
  *   - A case is a config.xml (and the addresses the box lists): `php` is what today's readers say of it (pfb_global(),
- *     pfb_list_cidr_floors(), pfb_feed_filter_enabled(), pfb_feed_internal_allowlist(), pfb_ip_is_self(), the cURL proxy options),
+ *     pfb_list_cidr_floors(), pfb_feed_filter_enabled(), pfb_feed_internal_allowlist(), the cURL proxy options),
  *     `ingest` (over the fixture's defaults) is what the settings adapter's read answers. Where PHP and Core differ (a value the
  *     page never offers, an entry Core's lists cannot hold) the case says why.
  *   - Issue #4038: the inputs of the Core Updater loop no projection carried. `skipfeedCap` is today's retry cap at each of the
@@ -35,7 +35,7 @@ final class CoreSettingsIngestParityTest extends TestCase
 	use PfbNoPhpWarningTrait;
 
 	private const FIXTURE = __DIR__ . '/../core/fixtures/settings_ingest_parity.json';
-	private const GLOBALS_SEEDED = ['pfb_test_configured_ip_addresses', 'pfb_test_configured_ipv6', 'pfb_test_configured_ips'];
+	private const GLOBALS_SEEDED = ['pfb_test_configured_ip_addresses', 'pfb_test_configured_ipv6'];
 
 	private array $priorConfig;
 	private array $priorG;
@@ -59,6 +59,7 @@ final class CoreSettingsIngestParityTest extends TestCase
 		}
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dir}/pending";
 		$GLOBALS['pfb']['dbdir'] = "{$this->dir}/db";
+		$GLOBALS['pfb']['outpostdir'] = "{$this->dir}/db";
 		$this->assertTrue(mkdir("{$this->dir}/db", 0700));
 		$GLOBALS['pfb']['metrics_lock'] = "{$this->dir}/metrics.lock";
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";
@@ -148,7 +149,6 @@ final class CoreSettingsIngestParityTest extends TestCase
 		$platform = $case['platform'] ?? ['ipv4' => [], 'ipv6' => []];
 		$GLOBALS['pfb_test_configured_ip_addresses'] = $platform['ipv4'];
 		$GLOBALS['pfb_test_configured_ipv6'] = $platform['ipv6'];
-		$GLOBALS['pfb_test_configured_ips'] = array_values(array_filter(array_merge(array_values($platform['ipv4']), array_values($platform['ipv6'])), static fn(mixed $a): bool => is_string($a) && $a !== ''));
 	}
 
 	/** @return array<string, mixed> the adapter's read */
@@ -239,12 +239,10 @@ final class CoreSettingsIngestParityTest extends TestCase
 			if ($key === 'floors') {	// issue #3977: pfb_list_cidr_floors() left with the PHP Update pass; Go reads the limits
 				continue;
 			}
-			if ($key === 'self') {
-				$probes = array_keys($expected);
-				$actual = array_combine($probes, array_map('pfb_ip_is_self', $probes));
-			} else {
-				$actual = $seen[$key]();
+			if ($key === 'self') {	// issue #4510: pfb_ip_is_self() left with the PHP feed-host check; Core reads selfAddresses
+				continue;
 			}
+			$actual = $seen[$key]();
 			$this->assertSame($expected, $actual, "{$case['id']}: today's PHP reading of {$key}");
 		}
 

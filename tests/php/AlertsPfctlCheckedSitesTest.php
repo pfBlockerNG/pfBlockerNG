@@ -156,7 +156,7 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 		// issue #1666: save every $pfb key this test overrides below, before
 		// overriding them, so tearDown() can restore them once $this->tmp (which
 		// most of them point inside) is deleted.
-		foreach (['pfctl', 'aliasdir', 'dbdir', 'permitdir', 'ip_unlock', 'dnsbl_unlock', 'supptxt',
+		foreach (['pfctl', 'aliasdir', 'dbdir', 'outpostdir', 'permitdir', 'ip_unlock', 'dnsbl_unlock', 'supptxt',
 			  'supptxt_v6', 'ipconfig', 'logdir', 'log', 'errlog'] as $k) {
 			$this->hadPfb[$k]   = array_key_exists($k, $GLOBALS['pfb'] ?? []);
 			$this->savedPfb[$k] = $GLOBALS['pfb'][$k] ?? NULL;
@@ -167,6 +167,7 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 		$pfb['pfctl']     = $this->shim;
 		$pfb['aliasdir']  = "{$this->tmp}/alias";
 		$pfb['dbdir']     = "{$this->tmp}/db";
+		$pfb['outpostdir']     = "{$this->tmp}/db";
 		$pfb['permitdir'] = "{$this->tmp}/permit";
 		$pfb['ip_unlock'] = "{$this->tmp}/ip_unlock.txt";
 		$pfb['dnsbl_unlock'] = "{$this->tmp}/dnsbl_unlock.txt";
@@ -302,9 +303,11 @@ SH
 		$dbdir = $GLOBALS['pfb']['dbdir'];
 		try {
 			$GLOBALS['pfb']['dbdir'] = 'pfbalertslockerr://state';
+			$GLOBALS['pfb']['outpostdir'] = 'pfbalertslockerr://state';
 			return $action();
 		} finally {
 			$GLOBALS['pfb']['dbdir'] = $dbdir;
+			$GLOBALS['pfb']['outpostdir'] = $dbdir;
 			stream_wrapper_unregister('pfbalertslockerr');
 		}
 	}
@@ -901,7 +904,7 @@ SH
 		// config_set_path() persistence is observable through the global config on success.
 		$this->assertArrayHasKey('installedpackages', $GLOBALS['config'] ?? [], 'the success path must persist via config_set_path()');
 		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls'] ?? []);
-		$this->assertFileExists("{$GLOBALS['pfb']['permitdir']}/Whitelist_custom_v4.update");
+		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['permitdir']}/Whitelist_custom_v4.update", 'issue #4450: Core rebuilds the custom list from the settings; no flag in its folder');
 	}
 
 	/** Issue #4200: an IP the mirror already holds is not written twice. */
@@ -964,7 +967,7 @@ SH
 			base64_encode("2001:db8::31\n"),
 			$GLOBALS['config']['installedpackages']['pfblockernglistsv6']['config'][0]['custom']
 		);
-		$this->assertFileExists("{$GLOBALS['pfb']['permitdir']}/Whitelist_custom_v6.update");
+		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['permitdir']}/Whitelist_custom_v6.update", 'issue #4450: Core rebuilds the custom list from the settings; no flag in its folder');
 	}
 
 	public function testIpWhiteDescriptionRejectsMissingNestedDataShape(): void
@@ -1049,22 +1052,7 @@ SH
 		$this->assertTrue($result['redirect']);
 		// issue #1723: pfb_text_area_encode() normalizes the trailing CRLF to LF.
 		$this->assertSame("198.51.100.40/32 # note\n", base64_decode(PfbConfig::read('ip/v4suppression')));
-		$this->assertFileExists($GLOBALS['pfb']['supptxt']);
-	}
-
-	public function testAddSuppressSuppressionFilePersistenceFailureKeepsConfigAndSuccessMessage(): void
-	{
-		$suppression_file = $GLOBALS['pfb']['supptxt'];
-		$this->assertTrue(mkdir($suppression_file), 'setup: suppression-file failure target must be a directory');
-
-		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.45', 'pfB_Deny_v4', '', ['ipsuppression' => ['data' => []]], []);
-
-		$this->assertStringContainsString('Not currently blocked', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		// issue #1723: pfb_text_area_encode() normalizes the trailing CRLF to LF.
-		$this->assertSame("198.51.100.45/32\n", base64_decode(PfbConfig::read('ip/v4suppression')));
-		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls'] ?? []);
-		$this->assertDirectoryExists($suppression_file, 'suppression-file persistence failure must leave the target directory untouched');
+		$this->assertFileDoesNotExist("{$this->tmp}/pfbsuppression.txt", 'issue #4450: Core takes the suppression list from the settings; no file is written');
 	}
 
 	public function testAddSuppressNotBlockedPersistsExactV6Host(): void
@@ -1077,7 +1065,7 @@ SH
 		$this->assertTrue($result['redirect']);
 		// issue #1723: pfb_text_area_encode() normalizes the trailing CRLF to LF.
 		$this->assertSame("2001:db8::40/128\n", base64_decode(PfbConfig::read('ip/v6suppression')));
-		$this->assertFileExists($GLOBALS['pfb']['supptxt_v6']);
+		$this->assertFileDoesNotExist("{$this->tmp}/pfbsuppression_v6.txt", 'issue #4450: Core takes the suppression list from the settings; no file is written');
 	}
 
 	public function testAddSuppressAppliedPersistsAfterLivePunch(): void
@@ -1129,7 +1117,7 @@ SH
 		$this->assertSame("198.51.100.44/32\n", base64_decode(PfbConfig::read('ip/v4suppression')),
 			'the durable suppression-list add must succeed even though the live punch was refused');
 		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls'] ?? []);
-		$this->assertFileExists($GLOBALS['pfb']['supptxt']);
+		$this->assertFileDoesNotExist("{$this->tmp}/pfbsuppression.txt", 'issue #4450: Core takes the suppression list from the settings; no file is written');
 		$this->assertFileDoesNotExist($this->logPath, 'an acquisition error must not call pfctl');
 	}
 
@@ -1176,7 +1164,7 @@ SH
 		$this->assertFileDoesNotExist($GLOBALS['pfb']['supptxt_v6']);
 	}
 
-	public function testAddSuppressBroaderEntryRefreshesSuppressionFileWithoutAppend(): void
+	public function testAddSuppressBroaderEntryWritesNothing(): void
 	{
 		$line = "198.51.100.0/24\r\n";
 		$clists = ['ipsuppression' => ['data' => ['198.51.100.0/24' => $line], 'base64' => base64_encode($line)]];
@@ -1184,8 +1172,8 @@ SH
 		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.41', 'pfB_Deny_v4', '', $clists, []);
 
 		$this->assertStringContainsString('already covered', $result['savemsg']);
-		$this->assertSame("198.51.100.0/24\n", file_get_contents($GLOBALS['pfb']['supptxt']));
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
+		$this->assertSame([], glob("{$this->tmp}/pfbsuppression*.txt"), 'no suppression file is written (issue #4450)');
 	}
 
 	// =====================================================================

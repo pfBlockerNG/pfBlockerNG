@@ -64,10 +64,10 @@ SYSTEM_LOG = "/var/log/system.log"
 
 # pfBlockerNG CSV security logs (unchanged by syslog export).
 PFB_LOGDIR = "/var/log/pfblockerng"
-DNSBL_LOG = f"{PFB_LOGDIR}/dnsbl.log"
+DNSBL_LOG = f"{PFB_LOGDIR}/core/dnsbl.log"
 IP_BLOCK_LOG = f"{PFB_LOGDIR}/ip_block.log"
 UNIFIED_LOG = f"{PFB_LOGDIR}/unified.log"
-IP_CACHE = "/var/db/pfblockerng/ip_cache.sqlite"
+IP_CACHE = "/var/db/pfb_outpost/ip_cache.sqlite"
 
 # Config path for the syslog export toggle (under the General settings section).
 CFG_GENERAL = "installedpackages/pfblockerng/config/0"

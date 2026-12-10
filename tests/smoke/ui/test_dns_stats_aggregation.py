@@ -136,7 +136,7 @@ def test_dns_stats_csv_labels_and_exact_hour_counts(
     rows: list[list[str]],
 ) -> None:
     vm = smoke_vm
-    path = f"/var/log/pfblockerng/{log}"
+    path = helpers.pfb_log_path(log)
     cfg = f"installedpackages/pfblockerngglobal/{preference}"
     original = helpers.config_get_state(vm, cfg)
     backups = _backup_seeded_files(vm, (path,))

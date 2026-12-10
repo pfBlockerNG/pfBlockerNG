@@ -18,7 +18,7 @@ final class TickSafeSearchFailureTest extends TestCase
 		$this->originalPfb = $GLOBALS['pfb'] ?? [];
 		$this->originalConfig = $GLOBALS['config'] ?? [];
 		$GLOBALS['pfb'] = [
-			'dbdir'     => $this->dir,
+			'dbdir'     => $this->dir, 'outpostdir' => $this->dir,
 			'pending_marker' => "{$this->dir}/pfb_pending_changes",
 			'schedule_state_dir' => $this->dir,
 			'log'       => "{$this->dir}/pfblockerng.log",

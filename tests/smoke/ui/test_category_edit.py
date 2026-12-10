@@ -383,12 +383,56 @@ def test_dnsbl_disabled_row_reserved_header_rejected_leaves_config_unchanged(
         _del_rowid(vm, CFG_DNSBL, rowid)
 
 
+def test_dnsbl_source_core_refuses_shows_its_reason_and_saves_nothing(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """An enabled source whose host Core refuses aborts the save with Core's reason (issue #4510).
+
+    Tier B only: this is save-time POST behaviour, invisible to a GET-only
+    Tier-A ``ui_render`` check.
+
+    Given:
+        A known-good DNSBL alias with one Disabled placeholder row is saved at
+        a free rowid, and the feed-host filter is on (its default) with no
+        allowlist entry covering 10.255.0.0/16.
+    When:
+        The SAME rowid is re-posted with an enabled auto row whose host is the
+        internal literal 10.255.0.1, then with the public literal 1.1.1.1.
+    Then:
+        The first save is refused with the reason Core's CheckFeedURL gives,
+        and ``row/0/url`` stays empty; the second saves its URL.
+    """
+    vm = smoke_vm
+    rowid = _free_rowid(vm, CFG_DNSBL)
+    base = f"{CFG_DNSBL}/{rowid}"
+    good = "smokecorefeedok"
+    enabled = {"state-0": "Enabled", "header-0": "smokecorefeed", "format-0": "auto"}
+    try:
+        _post_form(webui, _dnsbl_payload(rowid, good))
+        assert helpers.config_get(vm, f"{base}/aliasname") == good, "precondition: valid alias did not persist"
+
+        _post_form(
+            webui,
+            _dnsbl_payload(rowid, good, **enabled, **{"url-0": "http://10.255.0.1/list.txt"}),
+            expect_rejection="pfBlockerNG Core refused the source: feed host resolves to a non-permitted address",
+        )
+        url = helpers.config_get(vm, f"{base}/row/0/url")
+        assert url == "", f"a source Core refuses must abort the save, but row/0/url is {url!r}"
+
+        _post_form(webui, _dnsbl_payload(rowid, good, **enabled, **{"url-0": "https://1.1.1.1/list.txt"}))
+        url = helpers.config_get(vm, f"{base}/row/0/url")
+        assert url == "https://1.1.1.1/list.txt", f"a source Core allows must save, but row/0/url is {url!r}"
+    finally:
+        _del_rowid(vm, CFG_DNSBL, rowid)
+
+
 # --------------------------------------------------------------------------- #
 # issue #1104: the save-time url-N character guard, end-to-end through a real
 # CSRF POST + config.xml round-trip. format=geoip is deliberate -- its OWN
 # validation reads only the space-delimited PREFIX (PFB_FILTER_ALNUM), leaving
 # a crafted SUFFIX gated solely by the new guard (auto/regex/rsync additionally
-# route the whole value through pfb_filter(..., PFB_FILTER_URL), which could
+# send the whole value to Core's CheckFeedURL, which could
 # reject a hostile RFC 5737 literal for an unrelated reason and manufacture a
 # false-red test). Every geoip-format row ALSO trips an unrelated MaxMind
 # credential-notice check (pfblockerng.inc:pfb_maxmind_credential_notice,
@@ -745,32 +789,22 @@ def test_asn_autocomplete_term_returns_json_list(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """The ASN autocomplete (``isAjax`` + ``?term=...``) returns the cached rows that match.
+    """The ASN autocomplete (``isAjax`` + ``?term=...``) returns the ASN table rows that match.
 
-    The page's top branch (lines 34-66) serves an AJAX JSON list when
-    ``isAjax()`` AND ``$_GET['term']`` has length > 2: it filters the cached ASN
-    list (``pfblockerng_asn.txt``) by the term and ``echo json_encode($result)``.
-    Without seeding the cache file, "returns a JSON list" is vacuously true on the
+    The page's top branch serves an AJAX JSON list when ``isAjax()`` AND
+    ``$_GET['term']`` has length > 2: Core searches the ASN table
+    (``pfblockerng_asn.txt``, issue #4453) and the page echoes the list.
+    Without seeding the table, "returns a JSON list" is vacuously true on the
     empty ``[]`` fallback -- this seeds the file with real rows and asserts a
     matching ``?term=`` returns the seeded entry, and separately proves the
     length gate: a 1-char term must NOT hit the AJAX branch at all (falls through
-    to the normal HTML page render, line 34's ``mb_strlen(...) > 2`` guard).
-
-    GOTCHA: the ASN list is cached in ``$_SESSION['pfb_asn_list_data']`` and
-    cleared on any PLAIN (non-AJAX) page GET (lines 67-71) -- so the seeded file
-    is only actually re-read once that cache has been invalidated. Seed, do ONE
-    plain GET, THEN issue the ``?term=`` request.
+    to the normal HTML page render, the ``mb_strlen(...) > 2`` guard).
     """
     vm = smoke_vm
     had_file = vm.ssh("test", "-f", _ASN_CACHE).returncode == 0
     original = helpers.read_log_file(vm, _ASN_CACHE) if had_file else ""
     try:
         _seed_file(vm, _ASN_CACHE, "AS3320  Deutsche Telekom AG\nAS16509 Amazon.com, Inc.\n")
-
-        # Invalidate the per-session cache (a plain, non-AJAX GET) so the NEXT
-        # ?term= request re-reads our seeded file instead of a stale session cache.
-        plain = webui.get(CATEGORY_PAGE, params={"type": "ipv4"})
-        assert not looks_like_login_page(plain.text), "plain GET returned the login form (session lost)"
 
         resp = webui.get(
             CATEGORY_PAGE,
@@ -807,6 +841,97 @@ def test_asn_autocomplete_term_returns_json_list(
             _seed_file(vm, _ASN_CACHE, original)
         else:
             vm.ssh("rm", "-f", _ASN_CACHE)
+
+
+_ASN_LINK_TARGET = "/var/db/pfblockerng/pfb_ui_asn_link_target.txt"
+
+
+def test_asn_search_is_read_by_core_never_by_the_page(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """A link in place of the ASN table is not followed: Core opens no link, where the page's own file() would have."""
+    vm = smoke_vm
+    moved = f"{_ASN_CACHE}.pfb-ui-moved"
+    had_file = vm.ssh("test", "-e", _ASN_CACHE).returncode == 0
+    if had_file:
+        mv = vm.ssh("/bin/mv", _ASN_CACHE, moved)
+        assert mv.returncode == 0, f"mv failed: {mv.stderr!r}"
+    try:
+        _seed_file(vm, _ASN_LINK_TARGET, "AS64512 pfb-ui-asn-link-target\n")
+        ln = vm.ssh("/bin/ln", "-s", _ASN_LINK_TARGET, _ASN_CACHE)
+        assert ln.returncode == 0, f"ln failed: {ln.stderr!r}"
+        # a plain GET first: a page that keeps the table in the session drops its copy there, and reads the file again
+        plain = webui.get(CATEGORY_PAGE, params={"type": "ipv4"})
+        assert not looks_like_login_page(plain.text), "plain GET returned the login form (session lost)"
+
+        resp = webui.get(
+            CATEGORY_PAGE,
+            params={"term": "pfb-ui-asn-link"},
+            headers={"X-Requested-With": "XMLHttpRequest"},
+        )
+        assert resp.status_code == 200, f"ASN autocomplete -> HTTP {resp.status_code} (expected 200)"
+        assert json.loads(resp.text) == [], f"the link's target was searched: {resp.text!r}"
+    finally:
+        vm.ssh("rm", "-f", _ASN_CACHE, _ASN_LINK_TARGET)
+        if had_file:
+            back = vm.ssh("/bin/mv", moved, _ASN_CACHE)
+            assert back.returncode == 0, f"the ASN table was not put back: {back.stderr!r}"
+
+
+_GEOIP_CC = "/usr/local/share/GeoIP/cc"
+_GEOIP_ISOS = f"{_GEOIP_CC}/.geoip_isos"
+
+
+def test_geoip_iso_list_comes_from_core_as_a_javascript_string(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """The Source field's GeoIP autocomplete list is Core's ISO list (GetGeoISOs, issue #4453), written into the page
+    as a JSON string literal: a quote or ``</script>`` in it stays data and never ends the string or the script.
+    """
+    vm = smoke_vm
+    isos = 'ZZ [ Pfb "UI" </script> <!--<script> ],ZZ_rep [ Pfb "UI" & </script> ]'
+    backup = "/tmp/pfb-ui-geoip-isos.bak"
+    # the first folder this test creates, removed after it; None when the country folder (or a link to it) exists
+    made = None
+    for d in (_GEOIP_CC.rsplit("/", 1)[0], _GEOIP_CC):
+        found = vm.ssh("sh", "-c", f"test -e {d} || test -L {d}")
+        assert found.returncode in (0, 1), f"cannot tell whether {d} exists: {found.stderr!r}"
+        if found.returncode == 1:
+            made = d
+            break
+    if made:
+        mk = vm.ssh("/bin/mkdir", "-p", _GEOIP_CC)
+        if mk.returncode != 0:
+            vm.ssh("rm", "-rf", made)
+        assert mk.returncode == 0, f"mkdir failed: {mk.stderr!r}"
+    probe = vm.ssh("test", "-e", _GEOIP_ISOS)
+    assert probe.returncode in (0, 1), f"cannot tell whether the ISO list exists: {probe.stderr!r}"
+    had_file = probe.returncode == 0
+    if had_file:
+        cp = vm.ssh("/bin/cp", "-p", _GEOIP_ISOS, backup)
+        assert cp.returncode == 0, f"cp failed: {cp.stderr!r}"
+    try:
+        _seed_file(vm, _GEOIP_ISOS, isos + "\n")
+
+        page = webui.get(CATEGORY_PAGE, params={"type": "ipv4"})
+        assert not looks_like_login_page(page.text), "GET returned the login form (session lost)"
+        # PHP's json_encode() with JSON_HEX_TAG | JSON_HEX_AMP: the slash escaped, < > & as \u escapes
+        literal = (
+            json.dumps(isos).replace("/", "\\/").replace("<", "\\u003C").replace(">", "\\u003E").replace("&", "\\u0026")
+        )
+        assert f"var geoip = {literal};" in page.text, (
+            f"the ISO list is not the page's JavaScript string: {page.text[page.text.find('var geoip') :][:200]!r}"
+        )
+    finally:
+        if made:
+            vm.ssh("rm", "-rf", made)
+        elif had_file:
+            back = vm.ssh("/bin/mv", backup, _GEOIP_ISOS)
+            assert back.returncode == 0, f"the ISO list was not put back: {back.stderr!r}"
+        else:
+            vm.ssh("rm", "-f", _GEOIP_ISOS)
 
 
 # --------------------------------------------------------------------------- #

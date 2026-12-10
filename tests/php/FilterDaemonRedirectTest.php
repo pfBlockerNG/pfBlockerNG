@@ -56,4 +56,16 @@ final class FilterDaemonRedirectTest extends TestCase
 		);
 	}
 
+	/** Issue #4450: the daemon follows pfB-DNS's logs where Core writes them, in its own log folder. */
+	public function testTheFilterDaemonTailsPfbDnsLogsInCoresFolder(): void
+	{
+		$start = $this->startBody('pfb_filter.sh', 'pfb_filter_service');
+		$core = "{$GLOBALS['pfb']['logdir']}/core";
+
+		$this->assertStringContainsString(
+			"{$core}/dnsbl.log {$core}/dns_reply.log |",
+			$start,
+			"the filter-log daemon must tail dnsbl.log and dns_reply.log in Core's log folder"
+		);
+	}
 }

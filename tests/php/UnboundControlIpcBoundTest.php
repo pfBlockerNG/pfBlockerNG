@@ -240,7 +240,7 @@ final class UnboundControlIpcBoundTest extends TestCase
 	{
 		return [
 			'chroot_cmd'           => $this->installDouble($scenario),
-			'dbdir'                => $this->dir,
+			'dbdir'                => $this->dir, 'outpostdir' => $this->dir,
 			'dnsbldir'             => $this->dir,
 			'dnsbl_file'           => "{$this->dir}/pfb_dnsbl",
 			'unbound_py_count'     => "{$this->dir}/pfb_py_count",

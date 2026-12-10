@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.ui_render
 
-DNSBL_LOG = "/var/log/pfblockerng/dnsbl.log"
+DNSBL_LOG = "/var/log/pfblockerng/core/dnsbl.log"
 ALERTS_PAGE = "/pfblockerng/pfblockerng_alerts.php"
 CFG_TLD_WILDCARD_EXCLUSION = "installedpackages/pfblockerngdnsblsettings/config/0/tld_wildcard_exclusion"
 CFG_DNSBL_ENABLE = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl"

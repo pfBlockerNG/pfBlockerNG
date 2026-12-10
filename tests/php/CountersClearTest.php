@@ -81,7 +81,7 @@ final class CountersClearTest extends TestCase
 	public function testAResetOfTheContentsClearsTheDnsStatistics(): void
 	{
 		$this->core(['status' => 200, 'body' => [], 'error' => NULL]);
-		$keys = ['dbdir', 'supptxt', 'supptxt_v6', 'dnsbl_supptxt', 'dnsbl_cache', 'asn_cache', 'ip_cache', 'origdir', 'snapdir',
+		$keys = ['dbdir', 'outpostdir', 'supptxt', 'supptxt_v6', 'dnsbl_supptxt', 'dnsbl_cache', 'asn_cache', 'ip_cache', 'origdir', 'snapdir',
 		    'matchdir', 'permitdir', 'denydir', 'nativedir', 'etdir', 'dnsdir', 'dnsorigdir'];
 		foreach ($keys as $key) {
 			$GLOBALS['pfb'][$key] = "{$this->dir}/{$key}";

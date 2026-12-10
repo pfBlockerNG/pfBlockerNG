@@ -317,33 +317,6 @@ if (!function_exists('lookup_ca')) {
 	}
 }
 
-if (!function_exists('resolve_host_addresses')) {
-	// pfSense util.inc returns a list of ['type'=>'A'|'AAAA'|'CNAME','data'=>...]
-	// records (or [] when a host does not resolve). FeedHostAllowedTest drives the
-	// guard by seeding $GLOBALS['pfb_test_resolve_map'] (host => records | false).
-	// A host absent from the map keeps the original fail-fast, so an unrelated path
-	// reaching this double still surfaces as a missing double, not a silent [].
-	function resolve_host_addresses($host, $records = [], $dnscache = false) {
-		$map = $GLOBALS['pfb_test_resolve_map'] ?? null;
-		if (is_array($map) && array_key_exists($host, $map)) {
-			$result = $map[$host];
-			return $result === false ? [] : $result;
-		}
-		throw new LogicException(__FUNCTION__ . '() double not implemented — add a real one before testing this path (host: ' . (string) $host . ')');
-	}
-}
-
-if (!function_exists('is_ipaddr_configured')) {
-	// pfSense interfaces.inc: TRUE when $ipaddr is an address configured on the box.
-	// The feed-host self-exemption (pfb_ip_is_self) drives this — a test declares the
-	// firewall's own addresses by seeding $GLOBALS['pfb_test_configured_ips'] (a list
-	// of IP literals it returns TRUE for; absent/empty => no configured IPs).
-	function is_ipaddr_configured($ipaddr, $ignore_if = '', $check_localip = false, $check_subnets = false, $cidrprefix = '') {
-		$configured = $GLOBALS['pfb_test_configured_ips'] ?? [];
-		return is_array($configured) && in_array($ipaddr, $configured, true);
-	}
-}
-
 // --- config.lib.inc doubles (faithful path walkers over $GLOBALS['config']) ---
 //
 // pfb_manage_dnsbl_vip() (ADR-13 / PFBL-01) reads and writes config via the pfSense
@@ -1838,7 +1811,7 @@ if (!class_exists('Net_IPv6')) {
 	// issue #809 Phase 3b, pfb_match_reported_cidr()'s) IPv6 CIDR-containment check —
 	// this double stands in for that ONE call. FAITHFUL, not a shortcut: it delegates to
 	// pfb_ip_in_cidr() (pfblockerng.inc), the package's own byte/bitmask packed-address
-	// containment test, already covered by its own suite (FeedHostAllowedTest) -- so this
+	// containment test, already covered by its own suite (IpInCidrTest) -- so this
 	// double carries no independent containment logic to get wrong. Guarded by
 	// class_exists() so a real PEAR install (never present off-appliance) is never
 	// shadowed.

@@ -1011,10 +1011,9 @@ def test_delete_ipwhitelist_noop_paths_skip_config_write(
     (the non-kill-op failure class ``pfb_pfctl_op_failed()`` documents).
     When: ``entry_delete=delete_ipwhitelist`` is posted for that host.
     Then: (1) the failure savemsg is surfaced, (2) the alias's customlist
-    STILL holds the host -- the config write never ran, (3) no
-    ``Wl1505_custom_v4.update`` cron flag was touched -- the write-gate never
-    fired, and (4) deleting a different host absent from the customlist leaves
-    the raw config.xml unchanged.
+    STILL holds the host -- the config write never ran, and (3) deleting a
+    different host absent from the customlist leaves the raw config.xml
+    unchanged.
     """
     vm = smoke_vm
     host = "192.0.2.150"  # RFC 5737 TEST-NET-1 -- unused elsewhere in this module
@@ -1029,7 +1028,6 @@ def test_delete_ipwhitelist_noop_paths_skip_config_write(
         "action": "Permit_Inbound",
         "custom": helpers._b64_textarea([host]),
     }
-    update_flag = f"{helpers.PFB_DBDIR}/permit/{aliasname}_custom_v4.update"
 
     try:
         setup_result = helpers.php_eval(
@@ -1067,18 +1065,7 @@ def test_delete_ipwhitelist_noop_paths_skip_config_write(
             f"{host} was dropped from the {table} customlist despite the pfctl delete failing; entries={entries_after}"
         )
 
-        # THEN (3): no cron '.update' flag was touched -- the write-gate never fired.
-        flag_present = (
-            helpers._php_read_scalar(
-                vm,
-                f"$e = file_exists({helpers._php_str(update_flag)}) ? 'YES' : 'NO';",
-                "$e",
-            )
-            == "YES"
-        )
-        assert not flag_present, f"{update_flag} unexpectedly exists after a failed delete_ipwhitelist POST"
-
-        # THEN (4): a missing entry is also a no-op -- no write_config revision.
+        # THEN (3): a missing entry is also a no-op -- no write_config revision.
         missing_host = "192.0.2.151"
         config_before = _config_sha256(vm)
         resp = _post_action(webui, {"entry_delete": "delete_ipwhitelist", "domain": missing_host, "table": table})
@@ -1088,7 +1075,6 @@ def test_delete_ipwhitelist_noop_paths_skip_config_write(
         assert config_after == config_before, "missing Permit entry unexpectedly created a config.xml revision"
     finally:
         _del_list_row(vm, CFG_IPV4_LISTS, rowid)
-        helpers.php_eval(vm, f"@unlink({helpers._php_str(update_flag)}); echo 'OK';")
 
 
 # --------------------------------------------------------------------------- #
@@ -1249,7 +1235,7 @@ def test_ip_relock_acquisition_error_names_failure_and_keeps_live_and_store_stat
     vm = smoke_vm
     target = "198.18.7.9"
     sibling = "198.19.52.7"
-    lock_path = "/var/db/pfblockerng/pfb_feed_pass.lock"
+    lock_path = "/var/db/pfb_outpost/pfb_feed_pass.lock"
     feed_url = helpers.write_local_feed(vm, "ui_ip_relock_error.txt", f"{target}\n{sibling}\n")
     spec = helpers.IpCase(aliasname="uiiprelockerr", feed_url=feed_url, header="uiiprelockerr")
     table = spec.alias
@@ -2205,7 +2191,7 @@ def test_upstream_block_renders_cloud_icon_and_correct_group(
     Given: DNSBL is enabled (required for the DNSBL tab to appear); the
         Alerts page GET BEFORE the seed shows neither the fresh domain nor the
         cloud icon (before-state -- no false pass); a synthetic ``Upstream_Block``
-        line for a unique domain is appended to ``/var/log/pfblockerng/dnsbl.log``.
+        line for a unique domain is appended to ``/var/log/pfblockerng/core/dnsbl.log``.
 
     When: the Reports/Alerts page is GET-ted again (default ``alert`` view, which
         renders the ``DNSBL`` tab from ``dnsbl.log``).
@@ -2230,16 +2216,21 @@ def test_upstream_block_renders_cloud_icon_and_correct_group(
     ts = time.strftime("%b %d %H:%M:%S")  # e.g. "Jun 18 12:00:00"
     csv_line = f"DNSBL-python,{ts},{domain},127.0.0.1,Python,Upstream_Block,Upstream,NXRA,Quad9,+,A\n"
 
-    dnsbl_log = "/var/log/pfblockerng/dnsbl.log"
+    dnsbl_log = "/var/log/pfblockerng/core/dnsbl.log"
 
-    # Capture the original byte size so we can truncate back to it on cleanup. Fail
-    # fast if stat fails: falling back to "0" would make the cleanup truncate wipe
-    # the whole log.
-    size_result = vm.ssh("stat", "-f", "%z", dnsbl_log, timeout=15)
-    assert size_result.returncode == 0, (
-        f"Failed to stat {dnsbl_log!r} before mutation: rc={size_result.returncode}, stderr={size_result.stderr!r}"
-    )
-    original_size = size_result.stdout.strip()
+    # Capture the original byte size so we can truncate back to it on cleanup. pfB-DNS
+    # creates Core's dnsbl.log with its first row (issue #4450), so on a fresh deployment
+    # it may not exist yet: then it holds nothing to keep. Otherwise fail fast if stat
+    # fails: falling back to "0" would make the cleanup truncate wipe the whole log.
+    # test(1) exits 1 only for a missing file; ssh's own failure is 255 and falls to the stat below.
+    if vm.ssh("test", "-e", dnsbl_log, timeout=15).returncode == 1:
+        original_size = "0"
+    else:
+        size_result = vm.ssh("stat", "-f", "%z", dnsbl_log, timeout=15)
+        assert size_result.returncode == 0, (
+            f"Failed to stat {dnsbl_log!r} before mutation: rc={size_result.returncode}, stderr={size_result.stderr!r}"
+        )
+        original_size = size_result.stdout.strip()
 
     helpers.set_dnsbl_enabled(vm, True)
 

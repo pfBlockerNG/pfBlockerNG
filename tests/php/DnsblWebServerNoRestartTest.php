@@ -44,7 +44,7 @@ final class DnsblWebServerNoRestartTest extends TestCase
 		// GIVEN an enabled DNSBL whose reload carries a config change (the restart path), with a resolver that restarts cleanly
 		$dir = $this->dir;
 		$GLOBALS['pfb'] = array_replace($GLOBALS['pfb'] ?? [], [
-			'dnsbldir' => $dir, 'dbdir' => $dir, 'dnsbl_file' => "{$dir}/pfb_dnsbl", 'dnsdir' => "{$dir}/dnsdir",
+			'dnsbldir' => $dir, 'dbdir' => $dir, 'outpostdir' => $dir, 'dnsbl_file' => "{$dir}/pfb_dnsbl", 'dnsdir' => "{$dir}/dnsdir",
 			'dnsbl_cache' => "{$dir}/pfb_py_cache.sqlite", 'unbound_py_count' => "{$dir}/pfb_py_count",
 			'unbound_py_sources' => "{$dir}/pfb_py_sources.json", 'unbound_py_rawdir' => "{$dir}/pfb_py_raw",
 			'unbound_py_reject_stats' => "{$dir}/pfb_py_reject_stats.json", 'chroot_cmd' => '/bin/echo',

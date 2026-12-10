@@ -26,49 +26,13 @@ require_once('globals.inc');
 require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
 
 /**
- * Used by pfb_autocomplete_function() in pfBlockerNG.js.
- * Caches the ASN list between PHP session requests while on the same
- * page and returns the ASNs which contain the given string of a minimum
- * length of 2.
+ * Used by pfb_autocomplete_function() in pfBlockerNG.js: the ASNs which contain the given string of more than 2
+ * characters, at most 20, searched by Core (issue #4453).
  */
 if (isAjax() && !empty($_GET['term']) && is_string($_GET['term']) && (mb_strlen($_GET['term']) > 2)) {
-	phpsession_begin();
-	$session_open = TRUE;
-	if (empty($_SESSION['pfb_asn_list_data']) && file_exists('/usr/local/www/pfblockerng/pfblockerng_asn.txt')) {
-		$_SESSION['pfb_asn_list_data'] = file(
-			'/usr/local/www/pfblockerng/pfblockerng_asn.txt',
-			FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES
-		);
-		phpsession_end(TRUE);
-		$session_open = FALSE;
-	}
-	if (!is_array($_SESSION['pfb_asn_list_data'])) {
-		$_SESSION['pfb_asn_list_data'] = [];
-	}
-
-	$count = 0;
-	$result = [];
-	foreach ($_SESSION['pfb_asn_list_data'] as $asn) {
-		if ($count >= 20) {
-			break;
-		}
-		if (mb_stripos($asn, $_GET['term']) !== FALSE) {
-			$count++;
-			$result[] = $asn;
-		}
-	}
-	echo json_encode($result);
-
-	if ($session_open) {
-		phpsession_end();
-	}
+	echo json_encode(pfb_asn_search($_GET['term']));
 	exit;
 }
-phpsession_begin();
-if (isset($_SESSION['pfb_asn_list_data'])) {
-	unset($_SESSION['pfb_asn_list_data']);
-}
-phpsession_end(TRUE);
 
 global $group, $pfb;
 pfb_global();
@@ -605,6 +569,9 @@ if ($_POST && isset($_POST['save'])) {
 		if (strpos($key, 'state-') !== FALSE) {
 			$k_field	= explode('-', $key);
 			$key_1		= htmlspecialchars($k_field[1]);
+			if ($value != 'Disabled') {
+				$_POST["url-{$key_1}"] ??= '';	// issue #4510: an enabled row posted without its source has an empty one, which aborts the save
+			}
 
 			if ($value != 'Disabled' && empty($_POST["url-{$key_1}"])) {
 				$input_errors[] = "{$type} Source Definitions, Line {$line}: Source field must be defined.";
@@ -642,11 +609,11 @@ if ($_POST && isset($_POST['save'])) {
 							. "Source field contains a disallowed character (control character or < > \")!";
 			}
 
-			// Validate URL
-			if ($value != 'Disabled' && in_array($_POST["format-{$key_1}"], array( 'auto', 'regex', 'rsync' ))) {
-				if (!pfb_filter($_POST["url-{$key_1}"], PFB_FILTER_URL, 'Category_edit')) {
-					$input_errors[] = "{$type} Source Definitions, Line {$line}: "
-							. "Invalid URL or Hostname not resolvable!";
+			// issue #4510: the source is one Core's download accepts, by Core's own check
+			if ($value != 'Disabled' && !empty($_POST["url-{$key_1}"]) && in_array($_POST["format-{$key_1}"], array( 'auto', 'regex', 'rsync' ))) {
+				$pfb_refusal = pfb_feed_url_core_refusal($_POST["url-{$key_1}"], $_POST["format-{$key_1}"]);
+				if ($pfb_refusal !== NULL) {
+					$input_errors[] = "{$type} Source Definitions, Line {$line}: {$pfb_refusal}";
 				}
 			}
 
@@ -904,22 +871,6 @@ if ($_POST && isset($_POST['save'])) {
 				config_set_path("installedpackages/{$conf_type}/config/{$rowid}/filter_top1m", pfb_filter($_POST['filter_top1m'], PFB_FILTER_ON_OFF, 'Category_edit'));
 			}
 
-			// Set flag to update CustomList on the next update pass (issue #3999: once the save is written, below)
-			$pfb_custom_marker = '';
-			// foreign key: installedpackages/{conf_type} list structure not in registry
-			// issue #1768: no default -> config_get_path() returns NULL on a fresh row -> base64_decode(NULL) deprecation.
-			if (base64_decode(config_get_path("installedpackages/{$conf_type}/config/{$rowid}/custom", '')) != $_POST['custom']) {
-				$action = $_POST['action'];
-				$aname  = $_POST['aliasname'];
-
-				pfb_determine_list_detail($action, '', $conf_type, $rowid);
-				// issue #1080: an action with no list folder (Disabled) leaves the
-				// detail array empty; an unguarded touch() landed the flag at "/".
-				if (!empty($pfbarr['folder'])) {
-					$pfb_custom_marker = "{$pfbarr['folder']}/{$aname}_custom{$suffix}.update";
-				}
-			}
-
 			config_set_path("installedpackages/{$conf_type}/config/{$rowid}/custom", base64_encode($_POST['custom'] ?? ''));
 
 			$rowhelper_exist = array();
@@ -959,9 +910,6 @@ if ($_POST && isset($_POST['save'])) {
 			$savemsg = "Saved [ Type:{$type}, Name:{$name} ] configuration";
 			$pfb_written = write_config("pfBlockerNG: {$savemsg}");
 			$pfb_write_failed = pfb_dns_config_write_failed($pfb_written);
-			if (!$pfb_write_failed && $pfb_custom_marker !== '') {
-				touch($pfb_custom_marker);
-			}
 		} finally {
 			unlock($pfb_config_lock);
 		}
@@ -973,7 +921,7 @@ if ($_POST && isset($_POST['save'])) {
 			// issue #1014/#1019/#2060: a rename closes the OLD alias's alias-pass-managed ledger entries (download, script)
 			// so it does not orphan them; issue #3945: only once the write is made, never for a save that was refused.
 			if ($pfb_old_aliasname !== '' && $pfb_old_aliasname !== ($_POST['aliasname'] ?: '')) {
-				pfb_sync_status_close_removed_alias($gtype, $pfb_old_aliasname, $pfb['dbdir']);
+				pfb_sync_status_close_removed_alias($gtype, $pfb_old_aliasname, $pfb['outpostdir']);
 			}
 			header("Location: /pfblockerng/pfblockerng_category_edit.php?type={$gtype}&rowid={$rowid}&savemsg=" . urlencode($savemsg));
 			exit;
@@ -1788,10 +1736,7 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 	));
 
 	// Collect list of GeoIP ISOs for Source field lookup
-	$geoip_isos = '';
-	if (pfb_geoip_generation_ready() && file_exists("{$pfb['geoip_isos']}")) {
-		$geoip_isos = trim(@file_get_contents("{$pfb['geoip_isos']}"));
-	}
+	$geoip_isos = pfb_geoip_isos();
 }
 
 // issue #1873: the "#Custom" anchor that used to live here was its own Form_StaticText,
@@ -1851,7 +1796,7 @@ if (gtype == 'ipv4' || gtype == 'ipv6') {
 	var networksarray = nlist.split(',');
 
 	// GeoIP ISOs Auto-Complete for Source (URL) field lookup
-	var geoip = "<?=$geoip_isos?>";
+	var geoip = <?=json_encode($geoip_isos, JSON_HEX_TAG | JSON_HEX_AMP)?>;
 	var geoiparray = geoip.split(',');
 }
 else if (gtype == 'dnsbl') {

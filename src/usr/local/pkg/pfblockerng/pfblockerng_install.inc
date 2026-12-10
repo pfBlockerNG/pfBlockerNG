@@ -32,6 +32,13 @@ pfb_global();
 update_status("\nSerialising against any in-flight pfBlockerNG feed pass...");
 update_status(pfb_install_feed_pass_hold() ? " done.\n" : " lock not taken; continuing anyway.\n");
 
+// issue #4450: the driver files a 4.0 install kept in Core's database folder are copied to the driver's before anything reads
+// them (the settings-family restore below, the ledgers)
+$pfb_adopted = pfb_outpost_adopt_once($pfb['dbdir'], $pfb['outpostdir']);
+if ($pfb_adopted !== []) {
+	update_status("\nKept the driver files of the previous install: " . implode(', ', $pfb_adopted) . "\n");
+}
+
 // issue #2371: capture DNSBL freshness before settings-family restore or migrations mutate it.
 $pfb_psl_feed_policy_fresh_install = pfb_psl_feed_policy_is_fresh_install(
 	PfbConfig::readSection(PFB_SECTIONS['dnsbl'])
@@ -79,23 +86,17 @@ if (pfb_geoip_refresh_navigation()) {
 	update_status(" failed.");
 }
 
-// MaxMind Database is no longer pre-installed during package installation; and once the Core Updater publishes the country
-// folder, its ISO list is inside the generation, so PHP's goes (issue #4261)
-pfb_geoip_retire_php_isos($pfb['ccdir'], $pfb['dbdir']);
 if (empty($pfb['maxmind_key'])) {
 	update_status("\nMaxMind GeoIP databases are not pre-installed during installation.\nTo utilize the MaxMind GeoIP functionalities, you will be required to register for a free MaxMind user account and access key. Review the IP tab: MaxMind Settings for more details.\n\n");
 }
-elseif (pfb_geoip_generation_ready()) {
-	// Update any PHP changes to GeoIP Tabs
-	update_status("\nRebuilding GeoIP tabs...");
-	if (pfblockerng_get_countries()) {
-		update_status(" done.");
-	} else {
-		update_status(" failed.");
-	}
-}
 else {
-	update_status("\nGeoIP tab rebuild deferred until the interrupted GeoIP refresh is retried.\n");
+	// Update any PHP changes to GeoIP Tabs, from the geo-catalog the last apply mirrored (issue #4453)
+	$rendered = pfb_geoip_install_render($pfb['outpostdir'], dirname($pfb['feeds']));
+	if ($rendered === NULL) {
+		update_status("\nGeoIP tabs are rebuilt by the next Update.");
+	} else {
+		update_status("\nRebuilding GeoIP tabs..." . ($rendered ? ' done.' : ' failed.'));
+	}
 }
 
 // Create Reputation tab
@@ -139,7 +140,6 @@ unlink_if_exists("{$pfb['ip_cache']}");
 foreach (array($pfb['dnsbl_cache'], "{$pfb['dnsbl_cache']}-wal", "{$pfb['dnsbl_cache']}-shm") as $legacy_cache) {
 	unlink_if_exists($legacy_cache);
 }
-rmdir_recursive("{$pfb['dbdir']}/dnsblalias");
 unlink_if_exists('/usr/local/www/pfblockerng/chart_stats.csv');
 
 // issue #1541: the pre-PSL chroot oracle copy is unowned after upgrade and its
@@ -178,96 +178,6 @@ foreach (glob("{$pfb_pkgdir}/{ip,dnsbl}_{pre,post}_*.{sh,py}", GLOB_BRACE) ?: []
 	}
 }
 update_status(($pfb_moved > 0 ? " moved {$pfb_moved} ... done.\n" : " none ... done.\n"));
-
-// issue #1250: BREAKING CHANGE -- relocate machine-owned match artifacts (ETMatch.txt,
-// matchdedup_v4.txt, match<Header>_<fam>.txt) into matchgendir under their new pfB_Match_*
-// names; a same-named user Match-list file is left in place. See pfb_matchdir_migrate_plan().
-update_status(" Relocating machine-generated match artifacts...");
-$pfb_matchgen_warn = array();
-if (is_dir($pfb['matchdir'])) {
-	// pfb_global() (above) already safe_mkdir()'d matchgendir at 0755 via folder_array, so
-	// the perm-sync below runs unconditionally rather than gated on "did I just create it" --
-	// it still ends up matching matchdir's LIVE mode/owner/group either way.
-	if (!is_dir($pfb['matchgendir'])) {
-		@mkdir($pfb['matchgendir'], 0755, TRUE);
-	}
-	$pfb_mg_mode = @fileperms($pfb['matchdir']);
-	if ($pfb_mg_mode !== FALSE) {
-		@chmod($pfb['matchgendir'], $pfb_mg_mode & 0777);
-	}
-	$pfb_mg_uid = @fileowner($pfb['matchdir']);
-	if ($pfb_mg_uid !== FALSE) {
-		@chown($pfb['matchgendir'], $pfb_mg_uid);
-	}
-	$pfb_mg_gid = @filegroup($pfb['matchdir']);
-	if ($pfb_mg_gid !== FALSE) {
-		@chgrp($pfb['matchgendir'], $pfb_mg_gid);
-	}
-
-	// Same config sections + header-build rule the Outpost apply uses (header =
-	// "{$row['header']}{$vtype}", \W-stripped, plus the custom/DNSBLIP/continent synthetic
-	// names) -- install.inc runs standalone, before any apply populates $pfb['existing'].
-	$pfb_continent_configs = array();
-	foreach ($pfb['continents'] as $pfb_cont_name => $pfb_cont_alias) {
-		$pfb_cont_key = 'pfblockerng' . strtolower(str_replace(' ', '', $pfb_cont_name));
-		$pfb_continent_configs[$pfb_cont_alias] = config_get_path("installedpackages/{$pfb_cont_key}/config/0", []); // foreign key — out of ADR-29 gateway scope
-	}
-	$pfb_headers = pfb_matchdir_config_headers(
-		array(
-			'_v4' => config_get_path('installedpackages/pfblockernglistsv4/config', []), // foreign key — out of ADR-29 gateway scope
-			'_v6' => config_get_path('installedpackages/pfblockernglistsv6/config', []), // foreign key — out of ADR-29 gateway scope
-		),
-		config_get_path('installedpackages/pfblockerngdnsblsettings/config/0', []), // foreign key — out of ADR-29 gateway scope
-		$pfb_continent_configs
-	);
-	$pfb_deny_headers  = $pfb_headers['deny'];
-	$pfb_match_headers = $pfb_headers['match'];
-	$pfb_list_rows     = $pfb_headers['rows'];
-	$pfb_rep_config = config_get_path('installedpackages/pfblockerngreputation/config/0', []); // section-level read (ccwhite is unregistered); issue #1896 registered the section's three Reputation toggles per-key, this whole-section read stays direct
-
-	$pfb_matchdir_listing = array();
-	foreach (glob("{$pfb['matchdir']}/*.txt") ?: [] as $pfb_f) {
-		$pfb_matchdir_listing[] = basename($pfb_f);
-	}
-	$pfb_matchgendir_listing = array();
-	foreach (glob("{$pfb['matchgendir']}/*.txt") ?: [] as $pfb_f) {
-		$pfb_matchgendir_listing[] = basename($pfb_f);
-	}
-
-	$pfb_plan = pfb_matchdir_migrate_plan($pfb_matchdir_listing, $pfb_deny_headers, $pfb_match_headers,
-		($pfb_rep_config['ccwhite'] ?? '') === 'match', $pfb_matchgendir_listing);
-
-	// Warnings below are keyed on the renames that actually happened, never the plan --
-	// a rename skipped by the live no-clobber guard leaves the old file valid (issue #1250).
-	$pfb_moved_files = pfb_matchdir_apply_moves($pfb_plan['move'], $pfb['matchdir'], $pfb['matchgendir']);
-	$pfb_moved_match = count($pfb_moved_files);
-
-	$pfb_stale_refs = pfb_matchdir_stale_localfile_refs($pfb_list_rows, $pfb['matchdir'], $pfb_moved_files);
-
-	if ($pfb_moved_match > 0 || !empty($pfb_plan['undecidable']) || !empty($pfb_stale_refs)) {
-		$pfb_matchgen_warn[] = 'BREAKING CHANGE: machine-generated match artifacts moved from';
-		$pfb_matchgen_warn[] = "  {$pfb['matchdir']}  to  {$pfb['matchgendir']}  (renamed to pfB_Match_*).";
-		if (!empty($pfb_moved_files)) {
-			$pfb_matchgen_warn[] = 'Moved: ' . implode(', ', $pfb_moved_files);
-		}
-		foreach ($pfb_plan['undecidable'] as $pfb_u) {
-			$pfb_matchgen_warn[] = "AMBIGUOUS, left in place: {$pfb_u['file']} could belong to " . implode(' OR ', $pfb_u['candidates']) . ' -- rename one to disambiguate.';
-		}
-		foreach ($pfb_stale_refs as $pfb_r) {
-			$pfb_matchgen_warn[] = "List \"{$pfb_r['list']}\" (header \"{$pfb_r['header']}\") Localfile still points at the OLD path {$pfb_r['url']} -- you must repoint it yourself.";
-		}
-	}
-}
-update_status(($pfb_moved_match ?? 0) > 0 ? " moved {$pfb_moved_match} ... done.\n" : " none ... done.\n");
-
-if (!empty($pfb_matchgen_warn)) {
-	$pfb_warn_text = implode("\n", $pfb_matchgen_warn);
-	update_status("\n****************************************************************\n");
-	update_status("*  BREAKING CHANGE -- pfBlockerNG match artifacts relocated!      *\n");
-	update_status("****************************************************************\n");
-	update_status("{$pfb_warn_text}\n\n");
-	file_notice('pfBlockerNG Match', $pfb_warn_text, 'pfBlockerNG', '/pfblockerng/pfblockerng_ip.php', 2);
-}
 
 // ADR-12 update hooks live in their own dir (PFB_HOOK_SCRIPT_DIR = hooks/), separate
 // from list_scripts/. No files ship there (hooks are admin-authored), so create the
@@ -616,10 +526,6 @@ if ($ufound) {
 } else {
 	update_status(" no changes required ... done.\n");
 }
-
-// issue #1098: purge any leftover change-detect probe body ({header}.md5.raw) so a
-// pre-#1072 corrupted one is never reused verbatim by the next sync ingest.
-pfb_install_probe_cleanup();
 
 /* #468: 'pfblockerng.sh dnsbl_cache stage' mkdirs the chroot + nullfs mount-point dirs
  * (a fresh RAM-disk /var after an upgrade has none) and drops the retired chroot files. */

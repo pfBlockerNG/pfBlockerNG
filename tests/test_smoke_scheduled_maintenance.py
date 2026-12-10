@@ -11,7 +11,7 @@ import pytest
 
 from tests.smoke import conftest as smoke_conftest
 
-SENTINEL = "/var/db/pfblockerng/.pfb_cron_disable"
+SENTINEL = "/var/db/pfb_outpost/.pfb_cron_disable"
 STATUS = "service cron onestatus"
 REMOVE = f"/bin/rm -f {SENTINEL}"
 RESTORE = f"/usr/bin/touch {SENTINEL}"

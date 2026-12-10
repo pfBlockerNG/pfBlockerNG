@@ -862,7 +862,7 @@ func TestDnsblIsIpv4(t *testing.T) {
 }
 
 func TestDnsblIsNumericHost(t *testing.T) {
-	// tests/test_ipv4_numeric_host.py: the table shared with the PHP pfb_ipv4_numeric_host()
+	// tests/fixtures/ipv4_numeric_host.json: the table shared with feedfetch's IPv4 host decoder
 	data, err := os.ReadFile(filepath.Join(paritycorpus.Fixtures(), "..", "..", "..", "fixtures", "ipv4_numeric_host.json"))
 	if err != nil {
 		t.Fatal(err)

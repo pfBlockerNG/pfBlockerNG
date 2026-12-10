@@ -22,6 +22,7 @@ final class SoftwareCacheReadNormalisationTest extends TestCase
 	private string $dbdir = '';
 	private bool $hadDbdir = FALSE;
 	private mixed $savedDbdir = NULL;
+	private mixed $savedOutpostdir = NULL;
 
 	protected function setUp(): void
 	{
@@ -29,13 +30,16 @@ final class SoftwareCacheReadNormalisationTest extends TestCase
 		mkdir($this->dbdir, 0o755, TRUE);
 		$this->hadDbdir   = isset($GLOBALS['pfb']) && array_key_exists('dbdir', $GLOBALS['pfb']);
 		$this->savedDbdir = $GLOBALS['pfb']['dbdir'] ?? NULL;
+		$this->savedOutpostdir = $GLOBALS['pfb']['outpostdir'] ?? NULL;
 		$GLOBALS['pfb']['dbdir'] = $this->dbdir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dbdir;
 	}
 
 	protected function tearDown(): void
 	{
 		if ($this->hadDbdir) {
 			$GLOBALS['pfb']['dbdir'] = $this->savedDbdir;
+			$GLOBALS['pfb']['outpostdir'] = $this->savedOutpostdir;
 		} else {
 			unset($GLOBALS['pfb']['dbdir']);
 		}

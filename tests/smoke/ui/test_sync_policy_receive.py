@@ -149,7 +149,7 @@ def _guest_json(vm: helpers.SmokeVM, php: str, *, secret: str = "", timeout: flo
 
 _STATE_PHP = _emit(
     "array("
-    "'receive' => pfb_sync_receive_state_read($pfb['dbdir']), "
+    "'receive' => pfb_sync_receive_state_read($pfb['outpostdir']), "
     "'installedpackages_sha256' => hash('sha256', serialize(config_get_path('installedpackages'))), "
     "'v4_aliasnames' => array_column(config_get_path('" + V4_LISTS + "', array()), 'aliasname')"
     ")"
@@ -388,10 +388,10 @@ def test_refused_payload_stores_nothing_and_applies_nothing(box: _Box) -> None:
 
 
 # The panels' oracle is the state the package itself wrote, read with its own readers; times are formatted guest-side.
-_PANEL_STATE_PHP = "$r = pfb_sync_receive_state_read($pfb['dbdir']);\n" + _emit(
+_PANEL_STATE_PHP = "$r = pfb_sync_receive_state_read($pfb['outpostdir']);\n" + _emit(
     "array('receive' => $r, "
-    "'drift' => pfb_sync_receive_drift($pfb['dbdir']), "
-    "'findings' => pfb_sync_findings_read($pfb['dbdir'])['findings'], "
+    "'drift' => pfb_sync_receive_drift($pfb['outpostdir']), "
+    "'findings' => pfb_sync_findings_read($pfb['outpostdir'])['findings'], "
     "'receive_at' => date('Y-m-d H:i:s', (int) ($r['last']['time'] ?? 0)), "
     "'apply_at' => date('Y-m-d H:i:s', (int) ($r['apply']['time'] ?? 0)))"
 )

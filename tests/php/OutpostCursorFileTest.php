@@ -7,7 +7,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #4037 (slice 8c): the Outpost's cursor file, /var/db/pfblockerng/pfb_apply_cursors.json, holds per resource the
+ * issue #4037 (slice 8c): the Outpost's cursor file, /var/db/pfb_outpost/pfb_apply_cursors.json, holds per resource the
  * generation, digest and entries the Outpost applied. A file that is missing, a symbolic link, oversized, truncated or of an
  * unknown format means "no cursors": it is reported and never trusted, so every table is answered full. It is written whole,
  * by a temporary file and a rename, only while this process holds the apply lock (the feed-pass lock).
@@ -24,6 +24,7 @@ final class OutpostCursorFileTest extends TestCase
 	private string $file = '';
 
 	private string $savedDbdir = '';
+	private mixed $savedOutpostdir = NULL;
 
 	protected function setUp(): void
 	{
@@ -31,7 +32,9 @@ final class OutpostCursorFileTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfbcursor' . bin2hex(random_bytes(4));
 		$this->assertTrue(mkdir($this->dir, 0700));
 		$this->savedDbdir = (string) ($pfb['dbdir'] ?? '');
+		$this->savedOutpostdir = $pfb['outpostdir'] ?? NULL;
 		$pfb['dbdir'] = $this->dir;
+		$pfb['outpostdir'] = $this->dir;
 		$this->file = "{$this->dir}/pfb_apply_cursors.json";
 	}
 
@@ -40,6 +43,7 @@ final class OutpostCursorFileTest extends TestCase
 		global $pfb;
 		pfb_feed_pass_release();
 		$pfb['dbdir'] = $this->savedDbdir;
+		$pfb['outpostdir'] = $this->savedOutpostdir;
 		rmdir_recursive($this->dir);
 	}
 

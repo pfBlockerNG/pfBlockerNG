@@ -56,7 +56,7 @@ ALERTS_DNSBL_STAT = "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat&range=m
 
 # ── log paths (on the VM) ─────────────────────────────────────────────────────
 IP_BLOCK_LOG = "/var/log/pfblockerng/ip_block.log"
-DNSBL_LOG = "/var/log/pfblockerng/dnsbl.log"
+DNSBL_LOG = "/var/log/pfblockerng/core/dnsbl.log"
 
 # ── stat_type ids used in the pie container selector ─────────────────────────
 # ip_block_stat: first stat with a pie that will carry our seeded data.

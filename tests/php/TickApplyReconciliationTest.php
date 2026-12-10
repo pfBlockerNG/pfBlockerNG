@@ -43,12 +43,13 @@ final class TickApplyReconciliationTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_tick_apply_reconciliation_' . getmypid() . '_' . uniqid();
 		mkdir($this->dir, 0755, TRUE);
 
-		foreach (['dbdir', 'schedule_state_dir', 'aliasdir', 'dnsbldir', 'pfctl', 'php', 'log', 'errlog', 'runlog', 'extraslog',
+		foreach (['dbdir', 'outpostdir', 'schedule_state_dir', 'aliasdir', 'dnsbldir', 'pfctl', 'php', 'log', 'errlog', 'runlog', 'extraslog',
 			  'dnsbl_file', 'dnsbl_python_unmount', 'pending_marker', 'enable', 'pfb_dns', 'dnsbl', 'unbound_py_sources'] as $k) {
 			$this->saved[$k] = array_key_exists($k, $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb'][$k] : FALSE;
 		}
 
 		$GLOBALS['pfb']['dbdir']      = $this->dir;
+		$GLOBALS['pfb']['outpostdir']      = $this->dir;
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dir}/pfb_pending_changes";
 		$GLOBALS['pfb']['schedule_state_dir'] = $this->dir;
 		$GLOBALS['pfb']['aliasdir']   = $this->dir;

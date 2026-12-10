@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
 final class LogCoreRoutingTest extends TestCase
 {
 	private const PFB = [
-		'logdir' => '/var/log/pfblockerng', 'dbdir' => '/var/db/pfblockerng', 'origdir' => '/var/db/pfblockerng/original',
+		'logdir' => '/var/log/pfblockerng', 'corelogdir' => '/var/log/pfblockerng/core', 'dbdir' => '/var/db/pfblockerng', 'origdir' => '/var/db/pfblockerng/original',
 		'dnsdir' => '/var/db/pfblockerng/dnsbl', 'denydir' => '/var/db/pfblockerng/deny', 'permitdir' => '/var/db/pfblockerng/permit',
 		'matchdir' => '/var/db/pfblockerng/match', 'matchgendir' => '/var/db/pfblockerng/match/generated',
 		'nativedir' => '/var/db/pfblockerng/native', 'aliasdir' => '/var/db/aliastables', 'etdir' => '/var/db/pfblockerng/ET',
@@ -65,9 +65,13 @@ final class LogCoreRoutingTest extends TestCase
 	public static function coreFiles(): array
 	{
 		return [
-			'a log Core writes'          => ['/var/log/pfblockerng/dnsbl.log', 'load', ['type' => 'corelogs', 'name' => 'dnsbl.log']],
-			'the MaxMind version'        => ['/var/log/pfblockerng/maxmind_ver', 'download', ['type' => 'corelogs', 'name' => 'maxmind_ver']],
-			'a cleared Core log'         => ['/var/log/pfblockerng/py_error.log', 'clear', ['type' => 'corelogs', 'name' => 'py_error.log']],
+			// issue #4450: Core's logs are in its own folder, its main log, error log and extras log included
+			'a log Core writes'          => ['/var/log/pfblockerng/core/dnsbl.log', 'load', ['type' => 'corelogs', 'name' => 'dnsbl.log']],
+			'the MaxMind version'        => ['/var/log/pfblockerng/core/maxmind_ver', 'download', ['type' => 'corelogs', 'name' => 'maxmind_ver']],
+			'a cleared Core log'         => ['/var/log/pfblockerng/core/py_error.log', 'clear', ['type' => 'corelogs', 'name' => 'py_error.log']],
+			"Core's main log"            => ['/var/log/pfblockerng/core/pfblockerng.log', 'load', ['type' => 'corelogs', 'name' => 'pfblockerng.log']],
+			"Core's error log"           => ['/var/log/pfblockerng/core/error.log', 'clear', ['type' => 'corelogs', 'name' => 'error.log']],
+			"Core's extras log"          => ['/var/log/pfblockerng/core/extras.log', 'download', ['type' => 'corelogs', 'name' => 'extras.log']],
 			'a masterfile'               => ['/var/db/pfblockerng/mastercat', 'load', ['type' => 'masterfiles', 'name' => 'mastercat']],
 			'the TOP1M list beside it'   => ['/var/db/pfblockerng/pfbalexawhitelist.txt', 'clear', ['type' => 'top1m', 'name' => 'pfbalexawhitelist.txt']],
 			'an original DNSBL download' => ['/var/db/pfblockerng/dnsbl/Ads.orig', 'load', ['type' => 'origdnslogs', 'name' => 'Ads.orig']],
@@ -99,6 +103,8 @@ final class LogCoreRoutingTest extends TestCase
 		return [
 			'a log the driver writes' => ['/var/log/pfblockerng/pfblockerng.log', 'clear'],
 			'the unified log'         => ['/var/log/pfblockerng/unified.log', 'load'],
+			"the driver's error log"  => ['/var/log/pfblockerng/error.log', 'load'],
+			"the driver's extras log" => ['/var/log/pfblockerng/extras.log', 'clear'],
 			'an alias file'           => ['/var/db/aliastables/pfB_Abuse_v4.txt', 'download'],
 			'the PSL'                 => ['/usr/local/pkg/pfblockerng/dnsbl_psl', 'load'],
 		];
@@ -110,6 +116,15 @@ final class LogCoreRoutingTest extends TestCase
 		$types = pfb_log_test_types(self::PFB);
 		$this->assertTrue(pfb_validate_filepath($path, $types, $action), 'the page offers the file for this action');
 		$this->assertNull(pfb_log_core_target($path, $types, $action));
+	}
+
+	/** issue #4450: a log Core wrote in the package's folder before it had its own is no longer offered there. */
+	public function testCoresLogsAreNoLongerOfferedInThePackagesFolder(): void
+	{
+		$types = pfb_log_test_types(self::PFB);
+		foreach (['dnsbl.log', 'dns_reply.log', 'py_error.log', 'dnsbl_parsed_error.log', 'ip_parsed_error.log', 'maxmind_ver'] as $name) {
+			$this->assertFalse(pfb_validate_filepath("/var/log/pfblockerng/{$name}", $types, 'load'), "{$name} in the package's folder");
+		}
 	}
 
 	public function testATypesFilesAreListedByCore(): void

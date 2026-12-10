@@ -1046,12 +1046,13 @@ def test_log_page_textarea_is_readonly(webui: WebUI) -> None:
 
 
 def test_log_page_lists_ip_parsed_error_log(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:  # noqa: ARG001
-    """issue #1004 Step 1: the Logs page's default (\"Log Files\") file-selection list
-    gains the new dedicated ``ip_parsed_error.log`` detail sink, alongside its DNSBL
-    sibling ``dnsbl_parsed_error.log`` (loop wiring that actually populates it is Step 2).
+    """issue #1004 Step 1: the Logs page's file-selection list gains the new dedicated
+    ``ip_parsed_error.log`` detail sink, alongside its DNSBL sibling ``dnsbl_parsed_error.log``
+    (loop wiring that actually populates it is Step 2). Issue #4450: Core writes both, so they
+    are listed under its own 'Core Log Files' logtype (``corelogs``).
 
-    Given the Log/File Browser page (default 'Log Files' logtype selected),
-    When GET,
+    Given the Log/File Browser page with the 'Core Log Files' logtype selected,
+    When POST,
     Then the ``logFile`` select's option list includes ``ip_parsed_error.log``.
 
     Fail-before / pass-after: the filename is absent from the pre-#1004 options list, so
@@ -1060,11 +1061,11 @@ def test_log_page_lists_ip_parsed_error_log(webui: WebUI, php_error_log_guard: P
     AUTHORED, NOT EXECUTED this session (no live VM) -- run via
     ``pytest tests/smoke/ui -m ui_render --override-ini="addopts="`` on the fan-out VM.
     """
-    resp = webui.get(_LOG_PAGE)
+    resp = webui.post(_LOG_PAGE, {"logtype": "corelogs"}, timeout=60.0)
     body = resp.text
     result = evaluate_render(_LOG_PAGE, resp.status_code, body, ("Log/File Browser selections",))
     assert result.ok, f"Log page render oracle failed: {result.detail}"
-    assert "ip_parsed_error.log" in body, "Log page's default file list is missing ip_parsed_error.log"
+    assert "ip_parsed_error.log" in body, "Log page's Core file list is missing ip_parsed_error.log"
 
 
 def test_update_ajax_update_returns_wellformed_json(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
@@ -1228,9 +1229,6 @@ def test_update_page_schedule_and_help_polish(webui: WebUI, php_error_log_guard:
     assert "margin-right" in run_btn, (
         f"Run button has no inline right margin — it will sit flush against View on desktop: {run_btn!r}"
     )
-
-
-_LEDGER_DIR = "/var/db/pfblockerng"
 
 
 def test_update_page_schedule_section_is_cores_schedule(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
@@ -4190,7 +4188,7 @@ def test_software_actions_link_to_package_manager(
           ``pfb_output`` textarea;
       And the clean render oracle (200, no Fatal/Warning/Notice, marker present) holds.
     """
-    software_cache = "/var/db/pfblockerng/software_update.json"
+    software_cache = "/var/db/pfb_outpost/software_update.json"
     pkgname = pkg_identity.branch_pkg_name(os.environ.get("SMOKE_PKG"))
     repo_probe = smoke_vm.ssh("/usr/local/sbin/pkg", "query", "%R", pkgname)
     # Recorded for failure messages only: the origin no longer changes any expectation
@@ -4306,7 +4304,7 @@ def test_software_page_shows_a_failed_catalogue_check(
     Fail-before/pass-after: without the fix the marker is absent in both states, because
     nothing records or renders the failure.
     """
-    software_cache = "/var/db/pfblockerng/software_update.json"
+    software_cache = "/var/db/pfb_outpost/software_update.json"
     pkgname = pkg_identity.branch_pkg_name(os.environ.get("SMOKE_PKG"))
     repo_probe = smoke_vm.ssh("/usr/local/sbin/pkg", "query", "%R", pkgname)
     installed_repo = repo_probe.stdout.strip() if repo_probe.returncode == 0 else ""

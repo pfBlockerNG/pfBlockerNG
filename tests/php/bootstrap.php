@@ -178,8 +178,6 @@ error_reporting($pfb_prev_er & ~E_DEPRECATED & ~E_WARNING);
 require_once dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc';
 error_reporting($pfb_prev_er);
 // 4g. Runtime paths live in $pfb, so a unit test reads its own files, never /var/run or /var/unbound.
-// Issue #3937: the settings revision key, made on first use in the sandbox, never in a host path.
-$GLOBALS['pfb']['core_revision_key'] = "{$pfb_test_tmp}/core_revision.key";
 $GLOBALS['pfb']['dns_proxy_pidfile'] = "{$pfb_test_tmp}/pfb_dns_proxy.pid";
 $GLOBALS['pfb']['dns_proxy_rc_kept'] = "{$pfb_test_tmp}/pfb_dns_proxy_rc.kept";
 // The gateway's log, where the startup check reads which listeners it bound (issue #3538): a sandbox file, never /var/log.
@@ -451,6 +449,8 @@ $GLOBALS['pfb_shipped_mime_types'] = $GLOBALS['pfb']['mime_types'] ?? [];
 //    file_exists() check that is not satisfied off-appliance, so we load it explicitly
 //    here by its repo-relative path.
 require_once dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc';
+// issue #4453: the former package GeoIP page generator, the oracle the geo-catalog renderer is compared against
+require_once __DIR__ . '/support/GeoipCountriesOracle.php';
 if (!function_exists('step3_submitphpaction')) {
 	$pfb_wizard_src = file_get_contents(
 		dirname(__DIR__, 2) . '/src/usr/local/www/wizards/pfblockerng_wizard.inc'

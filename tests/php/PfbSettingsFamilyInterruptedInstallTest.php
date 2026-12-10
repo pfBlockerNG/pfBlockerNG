@@ -8,11 +8,15 @@ final class PfbSettingsFamilyInterruptedInstallTest extends TestCase
 {
 	private string $root;
 
+	private mixed $savedOutpostdir = NULL;
+
 	protected function setUp(): void
 	{
 		$this->root = sys_get_temp_dir() . '/pfb_int_' . bin2hex(random_bytes(5));
 		mkdir($this->root, 0700, TRUE);
 		$GLOBALS['pfb']['dbdir'] = $this->root;
+		$this->savedOutpostdir = $GLOBALS['pfb']['outpostdir'] ?? NULL;
+		$GLOBALS['pfb']['outpostdir'] = $this->root;
 		$GLOBALS['config'] = [
 			'installedpackages' => [
 				'pfblockerng' => ['config' => ['0' => ['pfb_keep' => 'on', 'canary' => 'pristine']]],
@@ -24,6 +28,7 @@ final class PfbSettingsFamilyInterruptedInstallTest extends TestCase
 
 	protected function tearDown(): void
 	{
+		$GLOBALS['pfb']['outpostdir'] = $this->savedOutpostdir;
 		unset($GLOBALS['config'], $GLOBALS['pfb']['dbdir'], $GLOBALS['pfb']['downgrade_context_path']);
 		if (!is_dir($this->root)) {
 			return;

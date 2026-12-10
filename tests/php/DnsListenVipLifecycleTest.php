@@ -20,7 +20,10 @@ final class DnsListenVipLifecycleTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_listen_vip_' . bin2hex(random_bytes(5));
 		mkdir($this->dir, 0700);
 		$GLOBALS['config'] = [];
-		$GLOBALS['pfb']['dbdir'] = $this->dir;
+		mkdir("{$this->dir}/core", 0700);
+		mkdir("{$this->dir}/driver", 0700);
+		$GLOBALS['pfb']['dbdir'] = "{$this->dir}/core";	// issue #4450: the receive state is the driver's, never in Core's folder
+		$GLOBALS['pfb']['outpostdir'] = "{$this->dir}/driver";
 		$GLOBALS['pfb']['log'] = $this->dir . '/pfblockerng.log';
 		$GLOBALS['pfb_test_vip_list'] = [];
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1', 'lo0' => '127.0.0.1'];
@@ -53,7 +56,7 @@ final class DnsListenVipLifecycleTest extends TestCase
 		$this->assertSame('_vipprimary', $policy[PFB_SECTIONS['gen'] . '/pfb_dns_listen_vip6']);
 		config_set_path('virtualip/vip', []);
 		config_set_path('dhcpdv6/lan', ['dnsserver' => ['2001:db8::1']]);
-		file_put_contents($this->dir . '/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
+		file_put_contents($this->dir . '/driver/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
 		pfb_dns_listen_vips_apply();
 		$this->assertSame('fd12:3456::53', config_get_path('virtualip/vip/0/subnet'));
 		$this->assertSame('pfB_DNS_LISTEN_VIP_v6', config_get_path('virtualip/vip/0/descr'));
@@ -139,7 +142,7 @@ final class DnsListenVipLifecycleTest extends TestCase
 
 	public function testReceiverDeletesOnlyItsOwnedVipAfterPolicyRemovesTheSyncedAddress(): void
 	{
-		file_put_contents($this->dir . '/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
+		file_put_contents($this->dir . '/driver/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
 		PfbConfig::write('gen/pfb_dns_listen_vip6', 'auto');
 		PfbConfig::write('gen/pfb_dns_listen_auto6', 'fd00:53:53:53:53:53:53:54');
 		pfb_dns_listen_vips_apply();
@@ -153,7 +156,7 @@ final class DnsListenVipLifecycleTest extends TestCase
 
 	public function testReceiverReconcilesOneMarkedVipToADifferentSyncedAddress(): void
 	{
-		file_put_contents($this->dir . '/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
+		file_put_contents($this->dir . '/driver/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
 		PfbConfig::write('gen/pfb_dns_listen_vip6', 'auto');
 		PfbConfig::write('gen/pfb_dns_listen_auto6', 'fd00:53:53:53:53:53:53:54');
 		pfb_dns_listen_vips_apply();
@@ -203,7 +206,7 @@ final class DnsListenVipLifecycleTest extends TestCase
 			'mode' => 'ipalias', 'interface' => 'lan', 'type' => 'single', 'subnet' => 'fd34::53',
 			'subnet_bits' => '128', 'descr' => 'operator', 'uniqid' => 'sender',
 		]]);
-		file_put_contents($this->dir . '/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
+		file_put_contents($this->dir . '/driver/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
 		PfbConfig::write('gen/pfb_dns_listen_vip6', '_vipsender');
 		PfbConfig::write('gen/pfb_dns_listen_auto6', 'fd12::53');
 		pfb_dns_listen_vips_apply();
@@ -247,7 +250,7 @@ final class DnsListenVipLifecycleTest extends TestCase
 		$vip = static fn (string $id, string $address): array => ['mode' => 'ipalias', 'interface' => 'lan', 'type' => 'single', 'subnet' => $address, 'subnet_bits' => '128', 'descr' => 'operator', 'uniqid' => $id];
 		config_set_path('virtualip/vip', [$vip('sender', 'fd34::53'), $vip('local', 'fd12::53')]);
 		config_set_path('dhcpdv6/lan', ['dnsserver' => ['2001:db8::1']]);
-		file_put_contents($this->dir . '/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
+		file_put_contents($this->dir . '/driver/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
 		PfbConfig::write('gen/pfb_dns_listen_vip6', '_vipsender');
 		PfbConfig::write('gen/pfb_dns_listen_auto6', 'fd12::53');
 		pfb_dns_listen_vips_apply();
@@ -258,7 +261,7 @@ final class DnsListenVipLifecycleTest extends TestCase
 	#[\PHPUnit\Framework\Attributes\DataProvider('preservedAddresses')]
 	public function testFreshAutoReceiverCreatesThePreservedSyncedAddress(int $family, string $address): void
 	{
-		file_put_contents($this->dir . '/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
+		file_put_contents($this->dir . '/driver/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
 		PfbConfig::write("gen/pfb_dns_listen_vip{$family}", 'auto');
 		PfbConfig::write("gen/pfb_dns_listen_auto{$family}", $address);
 		pfb_dns_listen_vips_apply();
@@ -281,7 +284,7 @@ final class DnsListenVipLifecycleTest extends TestCase
 		PfbConfig::write('gen/pfb_dns_listen_vip6', 'auto');
 		pfb_dns_listen_vips_apply();
 		$this->assertSame('fd00:53:53:53:53:53:53:53', config_get_path('virtualip/vip/0/subnet'));
-		file_put_contents($this->dir . '/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
+		file_put_contents($this->dir . '/driver/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
 		PfbConfig::write('gen/pfb_dns_listen_auto6', 'fd12:3456::99');
 		pfb_dns_listen_vips_apply();
 		$this->assertSame(['fd12:3456::99'], array_column(config_get_path('virtualip/vip'), 'subnet'));
@@ -297,7 +300,7 @@ final class DnsListenVipLifecycleTest extends TestCase
 			'subnet' => 'fd00:53:53:53:53:53:53:55', 'subnet_bits' => '128', 'descr' => 'operator', 'uniqid' => 'taken'];
 		config_set_path('virtualip/vip', [$owned, $taken]);
 		$GLOBALS['pfb_test_vip_list'] = [$owned['subnet'], $taken['subnet']];
-		file_put_contents($this->dir . '/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
+		file_put_contents($this->dir . '/driver/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
 		PfbConfig::write('gen/pfb_dns_listen_auto6', $taken['subnet']);
 		pfb_dns_listen_vips_apply();
 		$this->assertSame([$owned, $taken], config_get_path('virtualip/vip'));
@@ -312,7 +315,7 @@ final class DnsListenVipLifecycleTest extends TestCase
 		PfbConfig::write('gen/pfb_dns_listen_interface', 'lan');
 		PfbConfig::write('gen/pfb_dns_listen_vip6', 'auto');
 		PfbConfig::write('gen/pfb_dns_listen_added', json_encode(['vip6' => ['fd00::53']]));
-		file_put_contents($this->dir . '/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
+		file_put_contents($this->dir . '/driver/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
 		PfbConfig::write('gen/pfb_dns_listen_auto6', 'FD00::53');
 		pfb_dns_listen_vips_apply();
 		$this->assertSame([$owned], config_get_path('virtualip/vip'));
@@ -338,7 +341,7 @@ final class DnsListenVipLifecycleTest extends TestCase
 			pfb_dns_listen_vips_apply();
 		}
 		$before = config_get_path('virtualip/vip', []);
-		file_put_contents($this->dir . '/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
+		file_put_contents($this->dir . '/driver/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
 		PfbConfig::write('gen/pfb_dns_listen_auto6', $address);
 		pfb_dns_listen_vips_apply();
 		$this->assertSame($before, config_get_path('virtualip/vip', []));
@@ -351,7 +354,7 @@ final class DnsListenVipLifecycleTest extends TestCase
 		pfb_dns_listen_vips_apply();
 		$before = config_get_path('virtualip/vip', []);
 		$this->assertNotSame([], $before, 'the owned IPv4 listener VIP exists before the bad sync');
-		file_put_contents($this->dir . '/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
+		file_put_contents($this->dir . '/driver/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
 		PfbConfig::write('gen/pfb_dns_listen_auto4', '0.0.0.0');
 		pfb_dns_listen_vips_apply();
 		$this->assertSame($before, config_get_path('virtualip/vip', []));
@@ -360,7 +363,7 @@ final class DnsListenVipLifecycleTest extends TestCase
 
 	public function testAutoReceiverDoesNotCreateAnUnspecifiedIpv4Address(): void
 	{
-		file_put_contents($this->dir . '/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
+		file_put_contents($this->dir . '/driver/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
 		PfbConfig::write('gen/pfb_dns_listen_vip4', 'auto');
 		PfbConfig::write('gen/pfb_dns_listen_auto4', '0.0.0.0');
 		pfb_dns_listen_vips_apply();
@@ -497,7 +500,7 @@ final class DnsListenVipLifecycleTest extends TestCase
 			'mode' => 'ipalias', 'interface' => 'lan', 'type' => 'single', 'subnet' => 'fd34::53',
 			'subnet_bits' => '128', 'descr' => 'operator', 'uniqid' => 'collide',
 		]]);
-		file_put_contents($this->dir . '/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
+		file_put_contents($this->dir . '/driver/pfb_sync_receive.json', json_encode(['accepted_digest' => 'received']));
 		PfbConfig::write('gen/pfb_dns_listen_vip6', '_vipcollide');
 		PfbConfig::write('gen/pfb_dns_listen_auto6', $published);
 		$this->assertSame([], pfb_dns_listen_vips());

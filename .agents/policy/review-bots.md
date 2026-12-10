@@ -1,4 +1,4 @@
-# PR review bots (CodeRabbit, Codex) — the contract
+# PR review bots (CodeRabbit, Codex, Leveret)
 
 Scope: every GitHub PR that carries a product, CI, test, or script change.
 Load when: a PR is ready to be judged, or a Fair Usage / "Review limit
@@ -128,6 +128,16 @@ second on-request review bot. It reads the shared rules through the `AGENTS.md`
   or TIMEOUT → unavailable; the adversarial review carries it.
 - Triage its findings per [`landing.md`](landing.md). Never ask Codex to fix them:
   fixes go through the normal APPLY path.
+
+## Leveret
+
+Verify Leveret is available on the PR base repository. Request it once at the same
+point as Codex, in a separate top-level comment containing only the mention and `review`.
+Use `@leveret-ai review` for the shared app that serves this repository.
+No quota check is needed. Check the reviewed commit against the current head during the
+normal PR watch and triage findings per [`landing.md`](landing.md). Leveret is advisory,
+like Codex. Record a missing current-head review in the audit trail and apply the existing
+landing rules.
 
 ## Owner override and substitute reviewer
 

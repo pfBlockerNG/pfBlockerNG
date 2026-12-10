@@ -74,12 +74,16 @@ function getlogs($logdir, $log_extentions = array('log')) {
 $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'logdir'	=> "{$pfb['logdir']}/",
 						'logs'		=> array('pfblockerng.log', 'error.log', 'ip_block.log', 'ip_permit.log', 'ip_match.log',
-									'dnsbl.log', 'unified.log', 'extras.log', 'dnsbl_parsed_error.log', 'ip_parsed_error.log', 'dns_reply.log',
-									'py_error.log', 'maxmind_ver', 'wizard.log'),
-						// #4453: the logs Core writes (its 'corelogs' type, go/pfb_core/logs_api.go) are read through Core, the rest in place
+									'unified.log', 'extras.log', 'wizard.log'),
+						'download'	=> TRUE,
+						'clear'		=> TRUE
+						),
+			// issue #4450: the logs Core writes, in its own folder (its 'corelogs' type, go/pfb_core/logs_api.go), read through Core
+			'corelogs'	=> array('name'		=> 'Core Log Files',
 						'core'		=> 'corelogs',
-						'core_logs'	=> array('dnsbl.log', 'dns_reply.log', 'py_error.log', 'extras.log', 'dnsbl_parsed_error.log',
-									'ip_parsed_error.log', 'maxmind_ver'),
+						'logdir'	=> "{$pfb['corelogdir']}/",
+						'logs'		=> array('pfblockerng.log', 'error.log', 'extras.log', 'dnsbl.log', 'dns_reply.log', 'py_error.log',
+									'dnsbl_parsed_error.log', 'ip_parsed_error.log', 'maxmind_ver'),
 						'download'	=> TRUE,
 						'clear'		=> TRUE
 						),
@@ -268,8 +272,7 @@ function pfb_validate_filepath($validate, $pfb_logtypes, $action) {
 function pfb_log_core_target($validate, $pfb_logtypes, $action) {
 	$file = basename($validate);
 	foreach ($pfb_logtypes as $type) {
-		if (isset($type['core']) && pfb_validate_filepath($validate, array($type), $action) &&
-		    (!isset($type['core_logs']) || in_array($file, $type['core_logs'], TRUE))) {
+		if (isset($type['core']) && pfb_validate_filepath($validate, array($type), $action)) {
 			return array('type' => $type['core'], 'name' => $file) + (isset($type['folder']) ? array('folder' => $type['folder']) : array());
 		}
 	}

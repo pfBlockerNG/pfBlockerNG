@@ -316,11 +316,11 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertStringContainsString('did not answer', $result['settingsFailed']);
 	}
 
-	// ----- W2: the DNSBL save's file side effects (issue #3922) -----
+	// ----- W2: the DNSBL save leaves Core's TOP1M files alone (issues #3922, #4450) -----
 
-	/** The TOP1M download's baseline files the save invalidates when the provider changes: all of them, as the worker seeds them. */
+	/** The TOP1M download's baseline files in Core's folder, as the worker seeds them. */
 	private const BASELINE = ['.orig', '.xxhash128', '.md5', '.source', '.orig.etag', '.orig.lastmod'];
-	/** The posts that give every side effect its trigger: a new TOP1M provider (baseline), a new count (rebuild marker). */
+	/** The posts that once invalidated the baseline (a new TOP1M provider) and wrote a rebuild marker (a new count). */
 	private const TRIGGERS = ['top1m_source' => 'majestic', 'top1m_count' => '2000'];
 
 	/** @return array<string, array{string, bool, bool}> the worker scenario, whether Core refuses the dry run, and whether the page reports an input error */
@@ -343,7 +343,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 
 		$result = $this->save('DnsblSaveWorker', $scenario, ['core' => ['socket' => $socket], 'post' => self::TRIGGERS + ['pfb_idn_block_malicious' => 'on']]);
 
-		// Then the save failed, and before it both effects were waiting to happen: the baseline in place, no marker
+		// Then the save failed, and the baseline was in place with no marker before it
 		$this->assertSame($inputError, $result['inputErrors'] !== [], 'the save was not written, and the page says so unless it threw');
 		['before' => $before, 'after' => $after] = $result['effects'];
 		$this->assertSame(['baseline' => self::BASELINE, 'updateMarker' => FALSE], $before, 'before the save');
@@ -351,61 +351,24 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertSame([$before], $result['effects']['atUnlock'], 'the lock was released once, with nothing done yet');
 	}
 
-	public function testAnAcceptedDnsblSaveInvalidatesTheTop1mBaselineAndRequestsTheRebuild(): void
-	{
-		$socket = $this->core(self::accepting());
-
-		$result = $this->save('DnsblSaveWorker', 'plain', ['core' => ['socket' => $socket], 'post' => self::TRIGGERS]);
-
-		$this->assertSame([], $result['inputErrors']);
-		$this->assertSame([self::DNSBL_SAVE], $result['writes']);
-		['before' => $before, 'after' => $after] = $result['effects'];
-		$this->assertSame(['baseline' => self::BASELINE, 'updateMarker' => FALSE], $before, 'before the save');
-		$this->assertSame(['baseline' => [], 'updateMarker' => TRUE], $after, 'after the save');
-	}
-
-	public function testAnAcceptedDnsblSaveRunsItsFileSideEffectsBeforeItReleasesTheConfigLock(): void
-	{
-		// Given an accepted save that gives every effect its trigger
-		$socket = $this->core(self::accepting());
-
-		$result = $this->save('DnsblSaveWorker', 'plain', ['core' => ['socket' => $socket], 'post' => self::TRIGGERS]);
-
-		// Then the lock was released once, and by then the baseline and the marker were both done: another save
-		// cannot take the lock between the write and the effects and leave the TOP1M baseline out of step with config.xml
-		$effects = $result['effects'];
-		$this->assertSame([self::DNSBL_SAVE], $result['writes']);
-		$this->assertSame(['baseline' => self::BASELINE, 'updateMarker' => FALSE], $effects['before'], 'before the save');
-		$this->assertSame([$effects['after']], $effects['atUnlock'], 'the effects belong under the config lock');
-		$this->assertSame(['baseline' => [], 'updateMarker' => TRUE], $effects['after'], 'after the save');
-	}
-
 	private const MIGRATION_SAVE = 'pfBlockerNG: migrated DNSBL global logging policy to Default/Override (issue #3288)';
 
-	/** @return array<string, array{array<string, string>, list<string>, bool}> each trigger on its own: posts, baseline left, marker */
-	public static function sideEffectTriggers(): array
-	{
-		return [
-			'a new TOP1M provider invalidates only the baseline' => [['top1m_source' => 'majestic'], [], FALSE],
-			'a new TOP1M count requests only the rebuild'        => [['top1m_count' => '2000'], self::BASELINE, TRUE],
-			'an unchanged save touches none of them'             => [[], self::BASELINE, FALSE],
-		];
-	}
-
 	/**
-	 * @param array<string, string> $post
-	 * @param list<string> $baseline
+	 * issue #4450: an accepted save leaves Core's folder alone. Core drops its TOP1M baseline itself when the provider changes
+	 * (the stored source identity no longer matches), and rebuilds the whitelist before each DNSBL build, so the page neither
+	 * removes the baseline nor flags a rebuild.
 	 */
-	#[DataProvider('sideEffectTriggers')]
-	public function testAnAcceptedDnsblSavePerformsEachFileSideEffectOnlyForItsOwnTrigger(array $post, array $baseline, bool $marker): void
+	public function testAnAcceptedDnsblSaveLeavesTheTop1mBaselineAndWritesNoRebuildMarker(): void
 	{
 		$socket = $this->core(self::accepting());
 
-		$result = $this->save('DnsblSaveWorker', 'plain', ['core' => ['socket' => $socket], 'post' => $post]);
+		$result = $this->save('DnsblSaveWorker', 'plain', ['core' => ['socket' => $socket], 'post' => self::TRIGGERS]);
 
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertSame([self::DNSBL_SAVE], $result['writes'], 'the save was written');
-		$this->assertSame(['baseline' => $baseline, 'updateMarker' => $marker], $result['effects']['after']);
+		['before' => $before, 'after' => $after] = $result['effects'];
+		$this->assertSame(['baseline' => self::BASELINE, 'updateMarker' => FALSE], $before, 'before the save');
+		$this->assertSame($before, $after, 'after the save');
 	}
 
 	// ----- W3: General -----

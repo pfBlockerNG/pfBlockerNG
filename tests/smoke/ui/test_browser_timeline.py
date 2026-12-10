@@ -119,7 +119,7 @@ def test_timeline_labels_fit_on_range_redraw_and_resize(
 ) -> None:
     """Every shared timeline keeps full tooltip dates and all nonzero bars."""
     vm, page = smoke_vm, browser_page
-    path = f"/var/log/pfblockerng/{log}"
+    path = helpers.pfb_log_path(log)
     backups = _backup_seeded_files(vm, (path,))
     prefix = "installedpackages/pfblockerngglobal"
     keys = {f"{prefix}/{selection}": "", f"{prefix}/pfbchartcnt": "8064"}
