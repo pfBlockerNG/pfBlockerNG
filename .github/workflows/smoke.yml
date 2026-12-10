@@ -26,7 +26,7 @@ run-name: "Smoke fan-out (all CI legs, live pfSense VM)${{ inputs.pytest_filter 
 #
 # SHARD dimension (issue #797): resolve-legs.sh's `legs` subcommand further
 # expands the matrix to legs x shards — a CE leg with a full-marker,
-# un-filtered run splits into `shards` parallel slices (default 3), each
+# un-filtered run splits into `shards` parallel slices (default 4), each
 # booting its own VM; a slice is module-level or, for an oversized module,
 # test-level (issue #855's hybrid split via scripts/shard-modules.sh). A
 # -k-narrowed run or a non-'smoke' marker collapses back to 1 shard. Plus

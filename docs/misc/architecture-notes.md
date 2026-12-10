@@ -1095,7 +1095,7 @@ through (`scripts/local-smoke.sh` forwards them — `--filter` becomes pytest `-
 
 **Module sharding (#797).** Orthogonal to selective dispatch (which narrows *which* tests run),
 sharding splits an already-selected, full-marker run across N parallel workers. CI's `smoke.yml`
-takes a `shards` input (default 3): a CE leg with the default `smoke` marker and no `-k` filter
+takes a `shards` input (default 4): a CE leg with the default `smoke` marker and no `-k` filter
 expands into `shards` matrix entries (`resolve-legs.sh legs`), each running one shard's slice —
 module-level, or test-level for an oversized module (issue #855's hybrid split, below); Plus legs
 shard exactly like CE — same `shards` count and defaults (issue #856 validated same-identity
