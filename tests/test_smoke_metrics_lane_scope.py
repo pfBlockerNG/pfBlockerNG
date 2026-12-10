@@ -2,10 +2,15 @@
 
 Core's log keeps the lines of a Core that was stopped and started again. Only the running Core's lines say whether its
 metrics lane runs: a skip logged by a stopped Core must not make the switch-off tests wait for a runs-again line that
-the running Core, whose lane never flipped, has no reason to log.
+the running Core, whose lane never flipped, has no reason to log. The guest commands run here for real, against a copy
+of the log.
 """
 
 from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -28,41 +33,70 @@ _SKIP = "pfb_core: 2026/12/10 22:28:00 the metrics lane skips its runs: the pack
 _RUNS = "pfb_core: 2026/12/10 22:29:00 the metrics lane runs again: the package is enabled and the export is on\n"
 
 
-def _core_log(monkeypatch: pytest.MonkeyPatch, text: str) -> metrics.SmokeVM:
-    def count_log_marker(_vm: object, path: str, marker: str, *, timeout: float = 30.0) -> int:
-        assert path == metrics._CORE_LOG
-        return text.count(marker)
+def _core_log(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str) -> tuple[Path, metrics.SmokeVM]:
+    log = tmp_path / "core.log"
+    log.write_text(text)
 
-    def read_log_file(_vm: object, path: str, *, timeout: float = 30.0) -> str:
-        assert path == metrics._CORE_LOG
-        return text
+    class VM(metrics.SmokeVM):
+        def ssh(self, *args: str, timeout: float = 60.0) -> Any:
+            command = " ".join(args).replace(metrics._CORE_LOG, str(log))
+            return subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True, timeout=timeout)
 
     monkeypatch.setattr(metrics, "_MINUTE_CAP", 0.3)
-    monkeypatch.setattr(metrics.h, "count_log_marker", count_log_marker)
-    monkeypatch.setattr(metrics.h, "read_log_file", read_log_file)
-    return metrics.SmokeVM("")
+    return log, VM("")
 
 
-def test_a_skip_a_stopped_core_logged_does_not_hold_the_running_cores_lane(monkeypatch: pytest.MonkeyPatch) -> None:
-    vm = _core_log(monkeypatch, _STOPPED_CORE + _RUNNING_CORE)
+def test_a_skip_a_stopped_core_logged_does_not_hold_the_running_cores_lane(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _log, vm = _core_log(monkeypatch, tmp_path, _STOPPED_CORE + _RUNNING_CORE)
 
-    assert metrics._await_lane_running(vm) == 0
+    metrics._await_lane_running(vm)
 
 
-def test_the_running_cores_own_skip_still_holds_the_wait(monkeypatch: pytest.MonkeyPatch) -> None:
-    vm = _core_log(monkeypatch, _STOPPED_CORE + _RUNNING_CORE + _SKIP)
+def test_the_running_cores_own_skip_still_holds_the_wait(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _log, vm = _core_log(monkeypatch, tmp_path, _STOPPED_CORE + _RUNNING_CORE + _SKIP)
 
     with pytest.raises(RuntimeError, match="metrics lane running"):
         metrics._await_lane_running(vm)
 
 
-def test_the_running_cores_skip_then_runs_again_lets_the_wait_through(monkeypatch: pytest.MonkeyPatch) -> None:
-    vm = _core_log(monkeypatch, _STOPPED_CORE + _RUNNING_CORE + _SKIP + _RUNS)
+def test_a_skip_after_the_running_wait_ends_the_skip_wait(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    log, vm = _core_log(monkeypatch, tmp_path, _STOPPED_CORE + _RUNNING_CORE + _SKIP + _RUNS)
+    baseline = metrics._await_lane_running(vm)
+    log.write_text(log.read_text() + _SKIP)
 
-    assert metrics._await_lane_running(vm) == 1
+    metrics._await_lane_skip(vm, baseline)
 
 
-def test_a_skip_after_the_baseline_ends_the_skip_wait(monkeypatch: pytest.MonkeyPatch) -> None:
-    vm = _core_log(monkeypatch, _STOPPED_CORE + _RUNNING_CORE + _SKIP)
+def test_no_new_skip_holds_the_skip_wait(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _log, vm = _core_log(monkeypatch, tmp_path, _STOPPED_CORE + _RUNNING_CORE + _SKIP + _RUNS)
+    baseline = metrics._await_lane_running(vm)
 
-    metrics._await_lane_skip(vm, 0)
+    with pytest.raises(RuntimeError, match="metrics lane skips"):
+        metrics._await_lane_skip(vm, baseline)
+
+
+def test_a_core_restarted_after_the_running_wait_ends_the_skip_wait_with_its_first_skip(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    log, vm = _core_log(monkeypatch, tmp_path, _STOPPED_CORE + _RUNNING_CORE + _SKIP + _RUNS)
+    baseline = metrics._await_lane_running(vm)
+    log.write_text(log.read_text() + _RUNNING_CORE + _SKIP)
+
+    metrics._await_lane_skip(vm, baseline)
+
+
+def test_a_log_with_no_core_start_line_fails_loudly(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _log, vm = _core_log(monkeypatch, tmp_path, _SKIP + _RUNS)
+
+    with pytest.raises(RuntimeError, match="no line of Core starting"):
+        metrics._await_lane_running(vm)
+
+
+def test_an_unreadable_log_fails_loudly(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    log, vm = _core_log(monkeypatch, tmp_path, _STOPPED_CORE + _RUNNING_CORE)
+    log.unlink()
+
+    with pytest.raises(RuntimeError, match="cannot read"):
+        metrics._await_lane_running(vm)
