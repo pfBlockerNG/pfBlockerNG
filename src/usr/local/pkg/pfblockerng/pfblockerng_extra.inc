@@ -6417,15 +6417,18 @@ function pfb_core_update_retry_due(): bool
 	if ($model === NULL || !$model['scheduled']) {
 		return FALSE;
 	}
+	// each folder's markers name only its own families' feeds: an IP feed and a DNSBL feed may share a name
+	$folders = ['ipv4' => 'origdir', 'ipv6' => 'origdir', 'dnsbl' => 'dnsdir'];
 	$enabled = [];
 	foreach ($model['entries'] as $id => $entry) {
-		if ($entry['enabled'] && !str_starts_with($id, 'extra:')) {
-			$enabled[substr($id, strpos($id, ':') + 1)] = TRUE;
+		[$family, $name] = explode(':', $id, 2);
+		if ($entry['enabled'] && isset($folders[$family])) {
+			$enabled[$folders[$family]][$name] = TRUE;
 		}
 	}
-	foreach (['origdir', 'dnsdir'] as $folder_key) {
+	foreach ($enabled as $folder_key => $names) {
 		foreach (empty($pfb[$folder_key]) ? [] : (glob($pfb[$folder_key] . '/*.fail') ?: []) as $fail_file) {
-			if (isset($enabled[basename($fail_file, '.fail')])) {
+			if (isset($names[basename($fail_file, '.fail')])) {
 				return TRUE;
 			}
 		}
