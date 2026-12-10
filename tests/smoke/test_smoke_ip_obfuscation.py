@@ -133,7 +133,7 @@ def test_ip_obfuscation_spellings_collect_into_dnsblip_tables(deployed_vm: Smoke
         bad = [m for m in v6 if "c633:6405" in m.lower() or "198.51.100.5" in m]
         assert not bad, f"mapped line must not stay in pfB_DNSBLIP_v6: {bad}; members {v6}"
 
-        staged_path = f"{h.PFB_DBDIR}/dnsbl/{HEADER}.txt"
+        staged_path = f"{h.PFB_COREDBDIR}/dnsbl/{HEADER}.txt"
         staged = vm.ssh("cat", staged_path)
         assert staged.returncode == 0 and control in staged.stdout, (
             f"{staged_path} is not this pass's staging file (expected a {control} row): "

@@ -2209,7 +2209,7 @@ def test_update_page_cron_status_reports_permanent_suppression_with_no_cron_entr
 
 WIZARD_FINISH_PATH = "/wizard.php?xml=pfblockerng_wizard.xml&stepid=4"
 PFB_FEEDS_JSON = "/usr/local/www/pfblockerng/pfblockerng_feeds.json"
-PFB_MASTERFILE = "/var/db/pfblockerng/masterfile"
+PFB_MASTERFILE = "/var/db/pfblockerng/core/masterfile"
 WIZARD_CONFIG_BACKUP = "/root/pfb_wizard_finish_config.xml"
 WIZARD_MASTERFILE_BACKUP = "/root/pfb_wizard_finish_masterfile.bak"
 WIZARD_FEEDS_BACKUP = "/root/pfb_wizard_finish_feeds.json.bak"

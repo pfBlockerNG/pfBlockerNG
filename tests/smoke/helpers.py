@@ -735,6 +735,8 @@ def deinstall_debug(vm: SmokeVM, *, timeout: float = 30.0) -> str:
 
 
 PFB_DBDIR = "/var/db/pfblockerng"
+# issue #4450: Core's data (list folders, masterfile, markers, DNS statistics) lives in its own subfolder
+PFB_COREDBDIR = "/var/db/pfblockerng/core"
 # issue #4450: the driver's own files (ledgers, locks, markers, caches) live in their own folder, never in Core's
 PFB_OUTPOSTDIR = "/var/db/pfb_outpost"
 # issue #1204: presence-only sentinel pfb_cron_disabled() checks — mirrors
@@ -743,8 +745,8 @@ PFB_OUTPOSTDIR = "/var/db/pfb_outpost"
 PFB_CRON_DISABLE_PATH = f"{PFB_OUTPOSTDIR}/.pfb_cron_disable"
 
 
-def write_local_feed(vm: SmokeVM, name: str, contents: str, *, timeout: float = 30.0) -> str:
-    """Write ``contents`` to /var/db/pfblockerng/<name> on the guest; return the path.
+def write_local_feed(vm: SmokeVM, name: str, contents: str, *, timeout: float = 30.0, folder: str = PFB_DBDIR) -> str:
+    """Write ``contents`` to /var/db/pfblockerng/<name> on the guest (or to ``folder``/<name>); return the path.
 
     The file goes DIRECTLY under /var/db/pfblockerng (NOT the deny/permit/native
     subdirs — those are pfBlockerNG's own reload output). The path is then used
@@ -755,19 +757,19 @@ def write_local_feed(vm: SmokeVM, name: str, contents: str, *, timeout: float = 
     reload — e.g. the whole ABP matrix's first test — would otherwise hit
     ``tee: …: No such file or directory``.
     """
-    path = f"{PFB_DBDIR}/{name}"
+    path = f"{folder}/{name}"
     # Ensure the data dir exists FIRST, as its own simple round-trip, so the tee
     # below keeps stdin free for the file contents (no `mkdir … && tee …` pipeline
     # competing for stdin). `SmokeVM.ssh` already routes the argv through `/bin/sh`.
     mk = subprocess.run(
-        vm.ssh_argv("/bin/mkdir", "-p", PFB_DBDIR),
+        vm.ssh_argv("/bin/mkdir", "-p", folder),
         capture_output=True,
         text=True,
         timeout=timeout,
         check=False,
     )
     if mk.returncode != 0:
-        raise RuntimeError(f"write_local_feed({path}): mkdir {PFB_DBDIR} failed: rc={mk.returncode} {mk.stderr!r}")
+        raise RuntimeError(f"write_local_feed({path}): mkdir {folder} failed: rc={mk.returncode} {mk.stderr!r}")
     result = subprocess.run(
         vm.ssh_argv("tee", path),
         input=contents,
@@ -835,7 +837,7 @@ def convert_geoip_through_core(vm: SmokeVM, *, timeout: float = 120.0) -> None:
         "$s = is_file($f) ? json_decode((string) file_get_contents($f), TRUE) : NULL;\n"
         "if (is_array($s) && isset($s['items']['extra:dcc'])) { unset($s['items']['extra:dcc']);"
         " if (file_put_contents($f, json_encode($s)) === FALSE) { exit(1); } }\n"
-        f"if (!touch({_php_str(PFB_DBDIR + '/geoip.update')})) {{ exit(1); }}\n"
+        f"if (!touch({_php_str(PFB_COREDBDIR + '/geoip.update')})) {{ exit(1); }}\n"
         "echo 'OK';",
         timeout=timeout,
     )
@@ -861,7 +863,7 @@ def convert_geoip_through_core(vm: SmokeVM, *, timeout: float = 120.0) -> None:
     if reply["status"] != 200:
         raise RuntimeError(f"convert_geoip_through_core: StartUpdate did not answer 200: {reply}")
     view = await_core_update_end(vm, before=before)
-    if vm.ssh("test", "-e", f"{PFB_DBDIR}/geoip.update", timeout=timeout).returncode == 0:
+    if vm.ssh("test", "-e", f"{PFB_COREDBDIR}/geoip.update", timeout=timeout).returncode == 0:
         raise RuntimeError(
             f"convert_geoip_through_core: the Update ended without consuming geoip.update: {view}\n"
             f"{core_update_log(vm)[-3000:]}"
@@ -4677,7 +4679,7 @@ def force_dnsbl_refetch(vm: SmokeVM, header: str, *, timeout: float = 30.0) -> N
     ``{header}.fail`` feed as changed (worklist ``pass``), downloads it again and retires the marker on success. A test
     that rewrites a local feed fixture in place therefore touches the marker, as a failed download would leave it.
     """
-    marker = f"{PFB_DBDIR}/dnsbl/{header}.fail"
+    marker = f"{PFB_COREDBDIR}/dnsbl/{header}.fail"
     result = vm.ssh("/usr/bin/touch", marker, timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(f"force_dnsbl_refetch({header}) failed: rc={result.returncode} {result.stderr!r}")
@@ -4689,7 +4691,7 @@ def force_ip_refetch(vm: SmokeVM, header: str, *, timeout: float = 30.0) -> None
     Pass the FULL on-disk header INCLUDING the family suffix (e.g. ``f"{spec.header}_v4"``), not the bare
     ``IpCase.header``: IP feed files are named ``{row.header}_v4`` / ``_v6``.
     """
-    marker = f"{PFB_DBDIR}/original/{header}.fail"
+    marker = f"{PFB_COREDBDIR}/original/{header}.fail"
     result = vm.ssh("/usr/bin/touch", marker, timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(f"force_ip_refetch({header}) failed: rc={result.returncode} {result.stderr!r}")
@@ -5984,11 +5986,11 @@ def dump_diagnostics(vm: SmokeVM) -> None:
         ),
         (
             "DNSBL db files (orig + parsed)",
-            "ls -lR /var/db/pfblockerng/dnsbl /var/db/pfblockerng/dnsblorig 2>/dev/null | head -60 || true",
+            "ls -lR /var/db/pfblockerng/core/dnsbl /var/db/pfblockerng/core/dnsblorig 2>/dev/null | head -60 || true",
         ),
         (
             "DNSBL parsed/orig sample",
-            "for f in /var/db/pfblockerng/dnsbl/*.txt /var/db/pfblockerng/dnsblorig/*; do "
+            "for f in /var/db/pfblockerng/core/dnsbl/*.txt /var/db/pfblockerng/core/dnsblorig/*; do "
             'echo "== $f =="; head -3 "$f" 2>/dev/null; done 2>/dev/null | head -40 || true',
         ),
         (

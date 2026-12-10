@@ -3993,14 +3993,43 @@ function pfb_feed_url_escape_repair_migrate(array $sections, ?callable $log = NU
  */
 function pfb_geoip_share_feed_migrate(array $sections, ?callable $log = NULL): ?array
 {
+	return pfb_local_feed_path_migrate($sections, '~^((?:file://(?:localhost)?)?)/usr/local/share/GeoIP/((?:cc|GeoLite2-Country[^/]*|asn\.[^/]*)(?:/.*)?)$~',
+		'/usr/local/share/pfb_core/geoip', 'its GeoIP file from', $log);
+}
+
+/**
+ * issue #4450 (owner, issuecomment-7585929159): Core's data moved from /var/db/pfblockerng into its subfolder core/, which Core
+ * moves it into at start. A local feed stored by the path of a file Core moved follows it there: a file in any folder at the top,
+ * or one of the feed-like files moveCoreDB() moves (its baselines and markers are no feeds). A file at the top that is not Core's,
+ * an admin's own, stays root's and keeps its path.
+ *
+ * @param array<string, mixed> $sections the IPv4, IPv6 and DNSBL list sections
+ * @param ?callable(string): void $log where each move is reported (default: the installer's update_status())
+ * @return array<string, array<mixed>>|null the lists that changed
+ */
+function pfb_core_db_feed_migrate(array $sections, ?callable $log = NULL): ?array
+{
+	return pfb_local_feed_path_migrate($sections, '~^((?:file://(?:localhost)?)?)/var/db/pfblockerng/((?!core/|\.)[^/]+/.+|' .
+		'DNSBLIP_v[46]\.txt|pfbalexawhitelist\.txt|top-1m\.csv|masterfile|mastercat|(?:ut1|shallalist)\.tar(?:\.gz)?)$~',
+		'/var/db/pfblockerng/core', "its file from Core's folder", $log);
+}
+
+/**
+ * Points each IPv4, IPv6 and DNSBL feed whose path, or file:// URL, matches $old at the same file under $new, reporting each.
+ *
+ * @param array<string, mixed> $sections the IPv4, IPv6 and DNSBL group lists
+ * @param string $old the old path: group 1 the URL scheme, if any; group 2 the path under the old folder
+ * @param ?callable(string): void $log where each move is reported (default: the installer's update_status())
+ * @return array<string, array<mixed>>|null the lists that changed
+ */
+function pfb_local_feed_path_migrate(array $sections, string $old, string $new, string $what, ?callable $log): ?array
+{
 	$log ??= 'update_status';
 	$lists = [
 		'installedpackages/pfblockernglistsv4/config' => 'IPv4',
 		'installedpackages/pfblockernglistsv6/config' => 'IPv6',
 		'installedpackages/pfblockerngdnsbl/config'   => 'DNSBL',
 	];
-	$old = '~^((?:file://(?:localhost)?)?)/usr/local/share/GeoIP/((?:cc|GeoLite2-Country[^/]*|asn\.[^/]*)(?:/.*)?)$~';
-	$new = '/usr/local/share/pfb_core/geoip';
 	$changed = [];
 	foreach ($lists as $path => $list) {
 		$groups = $sections[$path] ?? NULL;
@@ -4019,7 +4048,7 @@ function pfb_geoip_share_feed_migrate(array $sections, ?callable $log = NULL): ?
 				$changed[$path] = $groups;
 				$name = is_scalar($group['aliasname'] ?? NULL) ? (string) $group['aliasname'] : '';
 				$header = is_scalar($row['header'] ?? NULL) ? (string) $row['header'] : '';
-				$log("\npfBlockerNG: [ {$list} | {$name} | {$header} ] now reads its GeoIP file from {$new} (issue #4450)");
+				$log("\npfBlockerNG: [ {$list} | {$name} | {$header} ] now reads {$what} {$new} (issue #4450)");
 			}
 		}
 	}
@@ -4183,6 +4212,18 @@ function pfb_migration_registry(): array
 			],
 			'apply'    => 'pfb_geoip_share_feed_migrate',
 			'message'  => "pfBlockerNG: pointed local feeds of Core's GeoIP at its new folder (issue #4450)",
+			'since'    => '4.1.0',
+		],
+		// issue #4450: a local feed of a file Core moved into its subfolder of the database folder follows it there.
+		[
+			'id'       => 'issue4450-core-db-feeds',
+			'sections' => [
+				'installedpackages/pfblockernglistsv4/config',
+				'installedpackages/pfblockernglistsv6/config',
+				'installedpackages/pfblockerngdnsbl/config',
+			],
+			'apply'    => 'pfb_core_db_feed_migrate',
+			'message'  => "pfBlockerNG: pointed local feeds of Core's lists at its subfolder (issue #4450)",
 			'since'    => '4.1.0',
 		],
 	];

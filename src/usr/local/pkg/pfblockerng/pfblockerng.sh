@@ -198,8 +198,8 @@ aliastables() {
 			chown -f unbound:unbound /var/unbound
 			chgrp -f unbound /var/unbound
 		fi
-		# issue #4450: an archive an older package wrote holds the due ledger in Core's database folder; root writes no
-		# member there (Core's folder, overridable for tests)
+		# issue #4450: an archive an older package wrote holds the due ledger in 4.0's database folder, root's now with Core's
+		# subfolder in it; root writes no member under either (overridable for tests)
 		pfb_archive_extract "${aliasarchive}" --exclude "${pfbcoretree:-/var/db/pfblockerng/}*"
 	fi
 }

@@ -28,7 +28,7 @@ _CORE_LOG = "/var/log/pfblockerng/core.log"
 _DAY_CHANGE = "the day changed:"
 _CAP = 180.0  # hung-run cap for one minute boundary plus Core's run; never an expected wait
 _SQLITE = (
-    "$db = new SQLite3('/var/db/pfblockerng/pfb_py_resolver.sqlite'); $db->enableExceptions(TRUE);"
+    "$db = new SQLite3('/var/db/pfblockerng/core/pfb_py_resolver.sqlite'); $db->enableExceptions(TRUE);"
     "$db->exec('CREATE TABLE IF NOT EXISTS lastclear ( row INTEGER, lastipclear TEXT, lastdnsblclear TEXT )');"
 )
 

@@ -121,8 +121,8 @@ def _seeded_ip_block_log(smoke_vm: SmokeVM) -> Iterator[None]:
     )
 
     log_dir = IP_BLOCK_LOG.rsplit("/", 1)[0]
-    deny_feed_new = "/var/db/pfblockerng/deny/pfB_AsnFeedNew.txt"
-    deny_feed_legacy = "/var/db/pfblockerng/deny/pfB_AsnFeedLegacy.txt"
+    deny_feed_new = "/var/db/pfblockerng/core/deny/pfB_AsnFeedNew.txt"
+    deny_feed_legacy = "/var/db/pfblockerng/core/deny/pfB_AsnFeedLegacy.txt"
 
     # Every mutation registers its undo BEFORE the next fallible step runs, so
     # a failure anywhere mid-setup still tears down what already landed
