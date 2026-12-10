@@ -180,7 +180,9 @@ def _tick_and_await_apply(vm: SmokeVM) -> dict:
 
 
 def _assert_apply_ran(vm: SmokeVM, view: dict) -> None:
-    """The ended `apply` Update ran its Update program (issue #2506): its log holds the Core Updater's first line."""
+    """The ended `apply` Update ran its Update program (issue #2506) to success: its log holds the Core Updater's first
+    line, and Core recorded it succeeded."""
+    assert view["update"]["result"] == "success", f"the apply Update did not succeed: {view['update']}"
     log = h.core_update_log(vm)
     assert _UPDATER_LINE in log, (
         f"the apply Update {view['update']} ended without running the Update program: no {_UPDATER_LINE!r} line in "

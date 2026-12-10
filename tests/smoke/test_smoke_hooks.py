@@ -307,7 +307,7 @@ def test_post_hook_output_is_in_the_log_of_the_ended_update(deployed_vm: SmokeVM
 
     Given an enabled post hook,
     When an update runs and Core reports it ended,
-    Then that Update's log holds the post hook's runner line.
+    Then that Update's log says the post hook completed, and the hook's script ran.
     """
     token = "endorder"
     h.set_update_hooks(deployed_vm, [h.env_dump_hook(token, "post")])
@@ -319,8 +319,10 @@ def test_post_hook_output_is_in_the_log_of_the_ended_update(deployed_vm: SmokeVM
 
     view = h.await_core_update_end(deployed_vm, before=before)
     log = h.core_update_log(deployed_vm)
-    hook_line = "[ pfB Hook ] post"
-    assert hook_line in log, f"the ended Update {view['update']} has no {hook_line!r} line in its log:\n{log[-2000:]}"
+    lines = log.splitlines()
+    completed = [line for line in lines if line.startswith("[ pfB Hook ] post ") and line.endswith(" completed")]
+    assert completed, f"the ended Update {view['update']} logs no completed post hook:\n{log[-2000:]}"
+    assert h.hook_marker_exists(deployed_vm, h.hook_marker_path(token, "post")), "the post hook did not run its script"
 
     h.clear_update_hooks(deployed_vm)
 
