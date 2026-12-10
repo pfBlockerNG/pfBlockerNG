@@ -37,7 +37,7 @@ final class PfbCoreServiceTest extends TestCase
 	/** Issue #3975: the folders a file:// feed may sit directly in (pfb_filter()'s local-path rule), as Core's --feed-local-dir flags, without the trailing slash. */
 	private const LOCAL_DIRS = ['/var/db/pfblockerng', '/var/db/pfblockerng/deny', '/var/db/pfblockerng/permit', '/var/db/pfblockerng/match',
 		'/var/db/pfblockerng/native', '/var/db/pfblockerng/original', '/var/db/pfblockerng/dnsbl', '/var/db/pfblockerng/dnsblorig', '/var/db/pfblockerng/ET',
-		'/var/db/pfblockerng/ut1', '/var/db/pfblockerng/shallalist', '/usr/local/www', '/usr/local/share/GeoIP', '/usr/local/share/GeoIP/cc'];
+		'/var/db/pfblockerng/ut1', '/var/db/pfblockerng/shallalist', '/usr/local/www', '/usr/local/share/pfb_core/geoip', '/usr/local/share/pfb_core/geoip/cc'];
 	/** The list scripts' folders in search order, Core's --script-dir flags: a built-in wins over a same-named admin script. */
 	private const SCRIPT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts/builtin', '/usr/local/pkg/pfblockerng/list_scripts', '/usr/local/pkg/pfblockerng'];
 	private const RSYNC = '/usr/local/bin/rsync';
@@ -270,10 +270,14 @@ final class PfbCoreServiceTest extends TestCase
 	{
 		$pfb = $GLOBALS['pfb'];
 		return ['--resource-dir', "{$pfb['dbdir']}/store", '--hook-dir', '/usr/local/pkg/pfblockerng/hooks',
-			'--db-dir', $pfb['dbdir'], '--geoip-dir', '/usr/local/share/GeoIP', '--cc-dir', '/usr/local/share/GeoIP/cc',
+			// issue #4450: Core's GeoIP in its own share, and moves there what an earlier install kept in the shared one
+			'--db-dir', $pfb['dbdir'], '--geoip-dir', '/usr/local/share/pfb_core/geoip', '--cc-dir', '/usr/local/share/pfb_core/geoip/cc',
+			'--geoip-from', '/usr/local/share/GeoIP',
 			// issue #4450: Core logs in its own folder, its main log included, and takes over the logs an earlier install kept in the package's
 			'--log-dir', "{$pfb['logdir']}/core", '--log-from', $pfb['logdir'],
-			'--pkg-dir', '/usr/local/pkg/pfblockerng', '--asn-table', '/usr/local/www/pfblockerng/pfblockerng_asn.txt',
+			// issue #4450: Core's ASN table is its own, started from the one the package ships
+			'--pkg-dir', '/usr/local/pkg/pfblockerng', '--asn-table', '/usr/local/share/pfb_core/pfblockerng_asn.txt',
+			'--asn-table-seed', '/usr/local/www/pfblockerng/pfblockerng_asn.txt',
 			'--update-loop', '--main-log', "{$pfb['logdir']}/core/pfblockerng.log"];
 	}
 
@@ -284,7 +288,7 @@ final class PfbCoreServiceTest extends TestCase
 	 */
 	private function dnsFlags(): array
 	{
-		return ['--dns-host', '--dns-stats-from', '/var/unbound', '--dns-maxmind-db', PFB_DNS_PROXY_MAXMIND_DB];
+		return ['--dns-host', '--dns-stats-from', '/var/unbound', '--dns-maxmind-db', '/usr/local/share/pfb_core/geoip/GeoLite2-Country.mmdb'];
 	}
 
 	private function feedFlags(array $dirs = self::LOCAL_DIRS, string $userAgent = self::USER_AGENT): array
