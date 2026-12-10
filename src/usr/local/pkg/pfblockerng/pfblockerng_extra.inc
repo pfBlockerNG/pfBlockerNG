@@ -3984,7 +3984,7 @@ function pfb_feed_url_escape_repair_migrate(array $sections, ?callable $log = NU
  * issue #4450: Core's GeoIP moved from the shared /usr/local/share/GeoIP to its own share, and Core moves its files there on start
  * (pfb-core --geoip-from). 4.0's feed page told admins to add a country list as a local feed by its path in the old share
  * (/usr/local/share/GeoIP/cc/US_v4.txt), so each IPv4, IPv6 and DNSBL feed that names Core's file there, as a path or a file://
- * URL, is pointed at the same file in Core's share. A file that is not Core's (other than cc/, GeoLite2-Country* and asn.*, the names pfb-core's moveGeoIP() moves) stays
+ * URL (file:// or file://localhost/), is pointed at the same file in Core's share. A file that is not Core's (other than cc/, GeoLite2-Country* and asn.*, the names pfb-core's moveGeoIP() moves) stays
  * in the old share, and its feed keeps its path. NULL when nothing changed, which a second run finds.
  *
  * @param array<string, mixed> $sections the IPv4, IPv6 and DNSBL group lists
@@ -3999,7 +3999,7 @@ function pfb_geoip_share_feed_migrate(array $sections, ?callable $log = NULL): ?
 		'installedpackages/pfblockernglistsv6/config' => 'IPv6',
 		'installedpackages/pfblockerngdnsbl/config'   => 'DNSBL',
 	];
-	$old = '~^((?:file://)?)/usr/local/share/GeoIP/((?:cc|GeoLite2-Country[^/]*|asn\.[^/]*)(?:/.*)?)$~';
+	$old = '~^((?:file://(?:localhost)?)?)/usr/local/share/GeoIP/((?:cc|GeoLite2-Country[^/]*|asn\.[^/]*)(?:/.*)?)$~';
 	$new = '/usr/local/share/pfb_core/geoip';
 	$changed = [];
 	foreach ($lists as $path => $list) {
