@@ -272,8 +272,7 @@ function pfb_validate_filepath($validate, $pfb_logtypes, $action) {
 function pfb_log_core_target($validate, $pfb_logtypes, $action) {
 	$file = basename($validate);
 	foreach ($pfb_logtypes as $type) {
-		if (isset($type['core']) && pfb_validate_filepath($validate, array($type), $action) &&
-		    (!isset($type['core_logs']) || in_array($file, $type['core_logs'], TRUE))) {
+		if (isset($type['core']) && pfb_validate_filepath($validate, array($type), $action)) {
 			return array('type' => $type['core'], 'name' => $file) + (isset($type['folder']) ? array('folder' => $type['folder']) : array());
 		}
 	}

@@ -854,7 +854,10 @@ What Core's timed lanes decide from (issue #3996), published as `settings/mainte
 `Errlog` (`errlog`, `error.log`), `Extraslog` (`extraslog`, `extras.log`), `Dnslog` (`dnslog`, `dnsbl.log`), `Dnsreplylog`
 (`dnsreplylog`, `dns_reply.log`), `DnsblParseErr` (`dnsbl_parse_err`, `dnsbl_parsed_error.log`) and `IpParseErr` (`ip_parse_err`,
 `ip_parsed_error.log`). After each maintenance tick Core trims them as the driver's `pfb_log_mgmt()` trims its own logs, under the
-admission an Update takes, so no Update appends to a log while it is rewritten (issue #4519).
+admission an Update takes, so no Update appends to a log while it is rewritten (issue #4519); an Update asked to start meanwhile is
+refused as running and starts on a later request. Core writes `pfblockerng.log`, `error.log` and `extras.log` without timestamps,
+so they take the line cap alone. pfB-DNS appends to `dnsbl.log` and `dns_reply.log` outside that admission: a row it appends while
+either is rewritten can be lost, as with the driver's trim before.
 
 - **Garbage reads as never.** A counter cadence that is none of the three exact values (`Daily`, `1`, empty, an array, absent) is `never`.
   Core refuses what a backend answers outside the schema, as for `ingest`: an unknown enum value, a non-string enum, a bool that is not a JSON bool and
@@ -1196,7 +1199,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
 
 - **Paths.** Core copies its path flags into the worker's request as a `loop` object: `settingsCmd`
   (`--settings-backend-cmd`; absent means `settings.json` in `--state-dir`), `resourceDir`, `feedLocalDirs`, `scriptDirs`,
-  `rsyncBin`, `hookDir`, `mainLog` (`--main-log PATH`, the package's main log, which needs
+  `rsyncBin`, `hookDir`, `mainLog` (`--main-log PATH`, Core's main log, which needs
   `--update-loop`), `dbDir` (`--db-dir`, the package's database folder), `geoipShareDir` (`--geoip-dir`, the GeoIP
   share), `ccDir` (`--cc-dir`, its country folder; absent: `cc` in the share), `logDir` (`--log-dir`; absent: the error,
   Extras and parse-error logs are not written), `pkgDir` (`--pkg-dir`, the folder of the PSL and the SafeSearch lists), `asnTable`
@@ -1604,7 +1607,7 @@ is answered `not_found`, as for any method Core does not have.
 
 ## Logs
 
-Core serves the Logs page's files in the folders it writes (issue #4453), so root never opens a path there. Core holds the
+Core serves the Logs page's files in the folders it writes (issue #4453), so the page opens no path there. Core holds the
 type table (`go/pfb_core/logs_api.go`); the driver names a type and a file, never a path. The methods exist when Core was
 started with `--log-dir` and `--db-dir`.
 

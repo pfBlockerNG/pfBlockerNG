@@ -27,7 +27,7 @@
 //	                    --geoip-dir, --cc-dir, --log-dir, --pkg-dir, --asn-table, --zoneinfo) and --user-agent in its request
 //	                    (update.log.request). Needs --update-cmd; an Update fails without --resource-dir, --db-dir,
 //	                    --geoip-dir and --pkg-dir
-//	--main-log PATH     the absolute path of the package's main log, which the loop appends its lines to beside update.log.
+//	--main-log PATH     the absolute path of Core's main log, which the loop appends its lines to beside update.log.
 //	                    Needs --update-loop. With the switch on, every path the loop is given (--settings-backend-cmd too)
 //	                    must be absolute, clean, valid UTF-8 and hold no control character
 //	--db-dir, --geoip-dir, --cc-dir, --log-dir, --pkg-dir, --asn-table PATH
@@ -169,11 +169,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	var resourceDir, hookDir, mainLog, runHooksWhen, dbDir, geoipDir, ccDir, logDir, pkgDir, asnTable string
 	fl.Func("resource-dir", "the resource store's directory (an absolute path)", absolutePath(&resourceDir))
 	fl.Func("hook-dir", "the folder of the update hooks (an absolute path)", absolutePath(&hookDir))
-	fl.Func("main-log", "the package's main log the Update loop appends to (an absolute path)", absolutePath(&mainLog))
+	fl.Func("main-log", "Core's main log the Update loop appends to (an absolute path)", absolutePath(&mainLog))
 	fl.Func("db-dir", "the package's database folder the Update loop builds in (an absolute path)", absolutePath(&dbDir))
 	fl.Func("geoip-dir", "the GeoIP share the Update loop converts into (an absolute path)", absolutePath(&geoipDir))
 	fl.Func("cc-dir", "the GeoIP country folder (an absolute path; default: cc in --geoip-dir)", absolutePath(&ccDir))
-	fl.Func("log-dir", "the package's log folder the Update loop logs to (an absolute path)", absolutePath(&logDir))
+	fl.Func("log-dir", "Core's log folder the Update loop logs to (an absolute path)", absolutePath(&logDir))
 	fl.Func("pkg-dir", "the package's folder of the PSL and the SafeSearch lists (an absolute path)", absolutePath(&pkgDir))
 	fl.Func("asn-table", "the ASN choices file the Update loop writes (an absolute path)", absolutePath(&asnTable))
 	fl.Func("run-hooks", "run the pre or post hooks once and exit", func(v string) error {

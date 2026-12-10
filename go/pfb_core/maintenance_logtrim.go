@@ -12,15 +12,16 @@ import (
 )
 
 // coreLogs are the logs Core trims in its log folder (issue #4450): each takes its caps from the setting the PHP log of the
-// same kind used (settings/maintenance logMaxLines<setting>, logMaxDays<setting>), and holds its timestamp where that log did.
-// py_error.log and maxmind_ver have no caps, as before.
+// same kind used (settings/maintenance logMaxLines<setting>, logMaxDays<setting>). Core writes its own pfblockerng.log,
+// error.log and extras.log with no timestamps, so they take the line cap alone; the others hold their timestamp where the
+// PHP log did. py_error.log and maxmind_ver have no caps, as before.
 var coreLogs = []struct {
 	name, setting string
 	mode          logtrim.Mode
 }{
-	{"pfblockerng.log", "Log", logtrim.Prefix},
-	{"error.log", "Errlog", logtrim.Prefix},
-	{"extras.log", "Extraslog", logtrim.Prefix},
+	{"pfblockerng.log", "Log", logtrim.Unstamped},
+	{"error.log", "Errlog", logtrim.Unstamped},
+	{"extras.log", "Extraslog", logtrim.Unstamped},
 	{"dnsbl.log", "Dnslog", logtrim.Field1},
 	{"dns_reply.log", "Dnsreplylog", logtrim.Field1},
 	{"dnsbl_parsed_error.log", "DnsblParseErr", logtrim.Field0},
