@@ -135,10 +135,13 @@ final class CoreDbSubfolderTest extends TestCase
 		$this->assertSame($after, $result[self::V4][0]['row'][0]['url'] ?? $before);
 	}
 
-	/** A keep-off uninstall removes root's folder, Core's subfolder with it, as 4.0's did: no settings snapshot outlives it. */
+	/**
+	 * A keep-off uninstall removes root's folder, as 4.0's did: no settings snapshot outlives it. Core's subfolder goes once Core
+	 * has stopped (slice 5, PfbCoreInstallRemoveTest).
+	 */
 	public function testTheKeepOffUninstallRemovesRootsFolder(): void
 	{
-		$this->assertMatchesRegularExpression('~Removing all customizations/data.*?\n(?:\s*//[^\n]*\n)*\s*rmdir_recursive\("\{\$pfb\[\'pkgdbdir\'\]\}"\);~s',
+		$this->assertMatchesRegularExpression('~Removing all customizations/data.*?pfb_remove_all_but\(\$pfb\[\'pkgdbdir\'\], \$pfb\[\'dbdir\'\]\);~s',
 			self::source('pfblockerng.inc'));
 	}
 }
