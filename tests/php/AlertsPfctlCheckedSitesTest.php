@@ -1164,7 +1164,7 @@ SH
 		$this->assertFileDoesNotExist($GLOBALS['pfb']['supptxt_v6']);
 	}
 
-	public function testAddSuppressBroaderEntryRefreshesSuppressionFileWithoutAppend(): void
+	public function testAddSuppressBroaderEntryWritesNothing(): void
 	{
 		$line = "198.51.100.0/24\r\n";
 		$clists = ['ipsuppression' => ['data' => ['198.51.100.0/24' => $line], 'base64' => base64_encode($line)]];
@@ -1172,8 +1172,8 @@ SH
 		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.41', 'pfB_Deny_v4', '', $clists, []);
 
 		$this->assertStringContainsString('already covered', $result['savemsg']);
-		$this->assertSame("198.51.100.0/24\n", file_get_contents($GLOBALS['pfb']['supptxt']));
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
+		$this->assertSame([], glob("{$this->tmp}/pfbsuppression*.txt"), 'no suppression file is written (issue #4450)');
 	}
 
 	// =====================================================================

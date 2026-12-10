@@ -16,7 +16,6 @@ from .. import helpers
 from .render_oracle import PhpErrorLogGuard, evaluate_render, input_errors_block
 from .test_category_edit import CFG_DNSBL, _del_rowid, _dnsbl_payload, _free_rowid, _post_form
 from .test_general_scoped_operator import _create_scoped_user, _delete_scoped_user
-from .test_sanitize_persist import _dnsbl_folder
 from .webui import WebUI, looks_like_login_page, scrape_form_fields
 
 if TYPE_CHECKING:
@@ -26,6 +25,18 @@ pytestmark = pytest.mark.ui_e2e
 
 _REPLY = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_py_reply"
 _CACHE = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_py_cache_max"
+_PFB_INC_PATH = "/usr/local/pkg/pfblockerng/pfblockerng.inc"
+
+
+def _dnsbl_folder(vm: SmokeVM) -> str:
+    """The DNSBL feed folder (``$pfb['dnsdir']``) the box resolves at runtime.
+
+    Mirrors ``pfb_determine_list_detail('unbound', ...)``'s folder mapping
+    (pfblockerng.inc ~5257) -- read live rather than hardcoded so this test
+    stays correct across ``$g['vardb_path']`` layouts.
+    """
+    pre = f"require_once({helpers._php_str(_PFB_INC_PATH)});\nglobal $pfb; pfb_global();\n$e = $pfb['dnsdir'];"
+    return helpers._php_read_scalar(vm, pre, "$e", timeout=120.0)
 
 
 def _write_state(vm: SmokeVM) -> dict[str, str | None]:

@@ -102,7 +102,8 @@ final class OutpostDisablePassTest extends TestCase
 
 	/**
 	 * ADR-11: the disable pass tears down every aggregate ("Uber") alias a box built, even a selected one, and builds none: its
-	 * file, the scratch beside it and the retired .lst go, and its pf table is killed. A type never built is left alone.
+	 * file and the scratch beside it go, and its pf table is killed. A type never built is left alone, and 4.0's retired .lst in Core's
+	 * folder is left for Core (issue #4450).
 	 */
 	public function testTheDisablePassTearsDownTheAggregateAliasesAndBuildsNone(): void
 	{
@@ -120,7 +121,7 @@ final class OutpostDisablePassTest extends TestCase
 
 		$this->assertTrue(pfb_outpost_disable_pass());
 
-		$this->assertFileDoesNotExist($lst);
+		$this->assertFileExists($lst, "root leaves 4.0's retired .lst in Core's folder (issue #4450)");
 		$this->assertSame([], glob("{$GLOBALS['pfb']['aliasdir']}/pfB_*_Aggregated_*"), 'the built aggregate and its scratch go, and none is built');
 		$calls = (string) @file_get_contents("{$this->dir}/pfctl-calls");
 		$this->assertSame(1, substr_count($calls, '-T kill'), "only the built aggregate's table is killed:\n{$calls}");

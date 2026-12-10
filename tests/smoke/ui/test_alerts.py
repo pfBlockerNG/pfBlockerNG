@@ -1011,10 +1011,9 @@ def test_delete_ipwhitelist_noop_paths_skip_config_write(
     (the non-kill-op failure class ``pfb_pfctl_op_failed()`` documents).
     When: ``entry_delete=delete_ipwhitelist`` is posted for that host.
     Then: (1) the failure savemsg is surfaced, (2) the alias's customlist
-    STILL holds the host -- the config write never ran, (3) no
-    ``Wl1505_custom_v4.update`` cron flag was touched -- the write-gate never
-    fired, and (4) deleting a different host absent from the customlist leaves
-    the raw config.xml unchanged.
+    STILL holds the host -- the config write never ran, and (3) deleting a
+    different host absent from the customlist leaves the raw config.xml
+    unchanged.
     """
     vm = smoke_vm
     host = "192.0.2.150"  # RFC 5737 TEST-NET-1 -- unused elsewhere in this module
@@ -1029,7 +1028,6 @@ def test_delete_ipwhitelist_noop_paths_skip_config_write(
         "action": "Permit_Inbound",
         "custom": helpers._b64_textarea([host]),
     }
-    update_flag = f"{helpers.PFB_DBDIR}/permit/{aliasname}_custom_v4.update"
 
     try:
         setup_result = helpers.php_eval(
@@ -1067,18 +1065,7 @@ def test_delete_ipwhitelist_noop_paths_skip_config_write(
             f"{host} was dropped from the {table} customlist despite the pfctl delete failing; entries={entries_after}"
         )
 
-        # THEN (3): no cron '.update' flag was touched -- the write-gate never fired.
-        flag_present = (
-            helpers._php_read_scalar(
-                vm,
-                f"$e = file_exists({helpers._php_str(update_flag)}) ? 'YES' : 'NO';",
-                "$e",
-            )
-            == "YES"
-        )
-        assert not flag_present, f"{update_flag} unexpectedly exists after a failed delete_ipwhitelist POST"
-
-        # THEN (4): a missing entry is also a no-op -- no write_config revision.
+        # THEN (3): a missing entry is also a no-op -- no write_config revision.
         missing_host = "192.0.2.151"
         config_before = _config_sha256(vm)
         resp = _post_action(webui, {"entry_delete": "delete_ipwhitelist", "domain": missing_host, "table": table})
@@ -1088,7 +1075,6 @@ def test_delete_ipwhitelist_noop_paths_skip_config_write(
         assert config_after == config_before, "missing Permit entry unexpectedly created a config.xml revision"
     finally:
         _del_list_row(vm, CFG_IPV4_LISTS, rowid)
-        helpers.php_eval(vm, f"@unlink({helpers._php_str(update_flag)}); echo 'OK';")
 
 
 # --------------------------------------------------------------------------- #

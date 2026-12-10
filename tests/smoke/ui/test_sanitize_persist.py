@@ -43,7 +43,6 @@ DNSBL_PAGE = "/pfblockerng/pfblockerng_dnsbl.php"
 IP_PAGE = "/pfblockerng/pfblockerng_ip.php"
 GENERAL_PAGE = "/pfblockerng/pfblockerng_general.php"
 EDIT_HOOKS_PAGE = "/pfblockerng/pfblockerng_edit_hooks.php"
-PFB_INC_PATH = "/usr/local/pkg/pfblockerng/pfblockerng.inc"
 
 # Generous POST timeouts: DNSBL/IP saves only write_config() (fast); General's
 # save additionally runs sync_package_pfblockerng() (a full config-rebuild
@@ -55,17 +54,6 @@ GENERAL_SAVE_TIMEOUT = 300.0
 def _decoded(b64_value: str) -> str:
     """UTF-8-decode a base64 config blob (empty string decodes to '')."""
     return base64.b64decode(b64_value).decode("utf-8") if b64_value else ""
-
-
-def _dnsbl_folder(vm: helpers.SmokeVM) -> str:
-    """The DNSBL feed folder (``$pfb['dnsdir']``) the box resolves at runtime.
-
-    Mirrors ``pfb_determine_list_detail('unbound', ...)``'s folder mapping
-    (pfblockerng.inc ~5257) -- read live rather than hardcoded so this test
-    stays correct across ``$g['vardb_path']`` layouts.
-    """
-    pre = f"require_once({helpers._php_str(PFB_INC_PATH)});\nglobal $pfb; pfb_global();\n$e = $pfb['dnsdir'];"
-    return helpers._php_read_scalar(vm, pre, "$e", timeout=120.0)
 
 
 def _hook_script_bytes(vm: helpers.SmokeVM, path: str) -> str:
@@ -345,6 +333,39 @@ def test_category_edit_custom_list_accepts_idn_row(
         assert _decoded(helpers.config_get(vm, f"{base}/custom")) == custom_row, (
             f"IDN custom-list row: 'custom' field does not match the typed row, "
             f"got {_decoded(helpers.config_get(vm, f'{base}/custom'))!r}"
+        )
+    finally:
+        tce._del_rowid(vm, tce.CFG_DNSBL, rowid)
+
+
+def test_category_edit_crlf_resave_keeps_the_custom_list(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """An identical (CRLF) custom-list resave keeps the persisted list (#1729 review).
+
+    A browser submits a textarea CRLF-joined, and ``pfb_text_area_encode()``
+    persists it LF-only. Given a DNSBL alias saved once with a CRLF-joined
+    custom list, when the identical form is re-POSTed, then the persisted
+    ``custom`` value is unchanged.
+    """
+    vm = smoke_vm
+    rowid = tce._free_rowid(vm, tce.CFG_DNSBL)
+    base = f"{tce.CFG_DNSBL}/{rowid}"
+    aliasname = "smokenoopresave"
+    raw_custom = "\r\n".join([helpers.unique_domain("pfbnoopa"), helpers.unique_domain("pfbnoopb")])
+    try:
+        assert helpers.config_get(vm, f"{base}/aliasname") == "", f"rowid {rowid} not free (aliasname already set)"
+
+        tce._post_form(webui, tce._dnsbl_payload(rowid, aliasname, custom=raw_custom))
+        assert helpers.config_get(vm, f"{base}/aliasname") == aliasname, "first save did not persist the alias"
+        first_custom = helpers.config_get(vm, f"{base}/custom")
+        assert first_custom, "first save did not persist a custom list"
+
+        tce._post_form(webui, tce._dnsbl_payload(rowid, aliasname, custom=raw_custom))
+
+        assert helpers.config_get(vm, f"{base}/custom") == first_custom, (
+            "an identical (CRLF) resave must not change the persisted custom list"
         )
     finally:
         tce._del_rowid(vm, tce.CFG_DNSBL, rowid)

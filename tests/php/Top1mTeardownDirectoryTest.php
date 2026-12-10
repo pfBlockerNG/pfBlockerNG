@@ -54,6 +54,11 @@ final class Top1mTeardownDirectoryTest extends TestCase
 		$fixedStage = dirname($fixed) . '/.pfbtop1m_stage_nonempty';
 		$this->assertTrue(mkdir($fixedStage, 0777, TRUE));
 		$this->assertNotFalse(file_put_contents("{$fixedStage}/candidate", 'owned'));
+		$linkTarget = "{$this->tmp}/link-target";
+		$this->assertTrue(mkdir($linkTarget));
+		$this->assertNotFalse(file_put_contents("{$linkTarget}/keep", 'keep'));
+		$link = dirname($fixed) . '/.pfbtop1m_link';
+		$this->assertTrue(symlink($linkTarget, $link));
 
 		$cores = [
 			"{$base}.orig", "{$base}.xxhash128", "{$base}.md5", "{$base}.source", "{$base}.orig.etag", "{$base}.orig.lastmod",
@@ -61,6 +66,7 @@ final class Top1mTeardownDirectoryTest extends TestCase
 			"{$GLOBALS['pfb']['dbdir']}/top-1m.csv",
 			"{$GLOBALS['pfb']['dbdir']}/pfbalexawhitelist.txt",
 			"{$this->tmp}/.pfbtop1m_outside",
+			dirname($fixed) . '/pfbtop1m_decoy',
 		];
 		foreach ($cores as $path) {
 			$this->assertNotFalse(file_put_contents($path, 'keep'), "seed {$path}");
@@ -75,8 +81,10 @@ final class Top1mTeardownDirectoryTest extends TestCase
 			$this->assertFalse(file_exists($artifact) || is_link($artifact), "removed {$artifact}");
 		}
 		$this->assertDirectoryDoesNotExist($fixedStage);
+		$this->assertFalse(file_exists($link) || is_link($link), 'symlink removed without following it');
+		$this->assertSame('keep', file_get_contents("{$linkTarget}/keep"), 'symlink target preserved');
 		foreach ($cores as $path) {
-			$this->assertSame('keep', file_get_contents($path), "Core's {$path} is left alone");
+			$this->assertSame('keep', file_get_contents($path), "{$path} is left alone");
 		}
 		$this->assertSame('keep', file_get_contents("{$dbStage}/nested/raw"), "Core's staging folder is left alone");
 		$this->assertTrue(pfb_unbound_py_teardown_raw_set(), 'second teardown is idempotent');

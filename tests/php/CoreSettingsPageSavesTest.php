@@ -316,11 +316,11 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertStringContainsString('did not answer', $result['settingsFailed']);
 	}
 
-	// ----- W2: the DNSBL save's file side effects (issue #3922) -----
+	// ----- W2: the DNSBL save leaves Core's TOP1M files alone (issues #3922, #4450) -----
 
-	/** The TOP1M download's baseline files the save invalidates when the provider changes: all of them, as the worker seeds them. */
+	/** The TOP1M download's baseline files in Core's folder, as the worker seeds them. */
 	private const BASELINE = ['.orig', '.xxhash128', '.md5', '.source', '.orig.etag', '.orig.lastmod'];
-	/** The posts that give every side effect its trigger: a new TOP1M provider (baseline), a new count (rebuild marker). */
+	/** The posts that once invalidated the baseline (a new TOP1M provider) and wrote a rebuild marker (a new count). */
 	private const TRIGGERS = ['top1m_source' => 'majestic', 'top1m_count' => '2000'];
 
 	/** @return array<string, array{string, bool, bool}> the worker scenario, whether Core refuses the dry run, and whether the page reports an input error */
@@ -343,7 +343,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 
 		$result = $this->save('DnsblSaveWorker', $scenario, ['core' => ['socket' => $socket], 'post' => self::TRIGGERS + ['pfb_idn_block_malicious' => 'on']]);
 
-		// Then the save failed, and before it both effects were waiting to happen: the baseline in place, no marker
+		// Then the save failed, and the baseline was in place with no marker before it
 		$this->assertSame($inputError, $result['inputErrors'] !== [], 'the save was not written, and the page says so unless it threw');
 		['before' => $before, 'after' => $after] = $result['effects'];
 		$this->assertSame(['baseline' => self::BASELINE, 'updateMarker' => FALSE], $before, 'before the save');
