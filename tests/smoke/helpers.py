@@ -745,8 +745,8 @@ PFB_OUTPOSTDIR = "/var/db/pfb_outpost"
 PFB_CRON_DISABLE_PATH = f"{PFB_OUTPOSTDIR}/.pfb_cron_disable"
 
 
-def write_local_feed(vm: SmokeVM, name: str, contents: str, *, timeout: float = 30.0) -> str:
-    """Write ``contents`` to /var/db/pfblockerng/<name> on the guest; return the path.
+def write_local_feed(vm: SmokeVM, name: str, contents: str, *, timeout: float = 30.0, folder: str = PFB_DBDIR) -> str:
+    """Write ``contents`` to /var/db/pfblockerng/<name> on the guest (or to ``folder``/<name>); return the path.
 
     The file goes DIRECTLY under /var/db/pfblockerng (NOT the deny/permit/native
     subdirs — those are pfBlockerNG's own reload output). The path is then used
@@ -757,19 +757,19 @@ def write_local_feed(vm: SmokeVM, name: str, contents: str, *, timeout: float = 
     reload — e.g. the whole ABP matrix's first test — would otherwise hit
     ``tee: …: No such file or directory``.
     """
-    path = f"{PFB_DBDIR}/{name}"
+    path = f"{folder}/{name}"
     # Ensure the data dir exists FIRST, as its own simple round-trip, so the tee
     # below keeps stdin free for the file contents (no `mkdir … && tee …` pipeline
     # competing for stdin). `SmokeVM.ssh` already routes the argv through `/bin/sh`.
     mk = subprocess.run(
-        vm.ssh_argv("/bin/mkdir", "-p", PFB_DBDIR),
+        vm.ssh_argv("/bin/mkdir", "-p", folder),
         capture_output=True,
         text=True,
         timeout=timeout,
         check=False,
     )
     if mk.returncode != 0:
-        raise RuntimeError(f"write_local_feed({path}): mkdir {PFB_DBDIR} failed: rc={mk.returncode} {mk.stderr!r}")
+        raise RuntimeError(f"write_local_feed({path}): mkdir {folder} failed: rc={mk.returncode} {mk.stderr!r}")
     result = subprocess.run(
         vm.ssh_argv("tee", path),
         input=contents,

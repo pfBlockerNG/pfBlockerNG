@@ -3965,7 +3965,7 @@ _SOFTWARE_PANEL_MARKER = "pfb-software-panel"
 _SOFTWARE_TAB_HREF = "/pfblockerng/pfblockerng_software.php"
 # Mirrors PFB_SOFTWARE_PANEL_OVERRIDE in pfblockerng.inc (the hidden test/support sentinel).
 _SOFTWARE_OVERRIDE_NAME = ".pfb_software_panel"
-_SOFTWARE_OVERRIDE_FILE = f"{helpers.PFB_DBDIR}/{_SOFTWARE_OVERRIDE_NAME}"
+_SOFTWARE_OVERRIDE_FILE = f"{helpers.PFB_OUTPOSTDIR}/{_SOFTWARE_OVERRIDE_NAME}"
 
 
 @contextmanager
@@ -3981,7 +3981,7 @@ def software_panel_forced(vm: SmokeVM, state: str) -> Iterator[None]:
     failed write, so a silent failure can't let the forced-off case pass on the default-hidden
     path; the cleanup ``rm`` is checked too so a failure can't leak override state into a later
     test."""
-    helpers.write_local_feed(vm, _SOFTWARE_OVERRIDE_NAME, state)
+    helpers.write_local_feed(vm, _SOFTWARE_OVERRIDE_NAME, state, folder=helpers.PFB_OUTPOSTDIR)
     try:
         yield
     finally:
