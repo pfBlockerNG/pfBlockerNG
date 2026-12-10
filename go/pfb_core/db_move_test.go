@@ -113,3 +113,36 @@ func TestCoreStartsWithTheDataOfTheOldFolder(t *testing.T) {
 		t.Errorf("root's snapshot = %q, want it kept at the top", got)
 	}
 }
+
+// The top-1m list and its baseline move as one: change detection trusts the baseline's digest and validators for the list
+// beside them, so a list the subfolder already holds keeps only its own baseline, never 4.0's. A category provider's
+// archive is Core's by its name (ut1, shallalist); an admin's own archive at the top is root's and stays.
+func TestCoreKeepsTheTop1mBaselineWithItsList(t *testing.T) {
+	from := t.TempDir()
+	dir := filepath.Join(from, "core")
+	writeFile(t, filepath.Join(dir, "top-1m.csv"), "now")
+	baseline := []string{"top-1m.csv", "top-1m.csv.zip", "top-1m.csv.zip.orig", "top-1m.csv.zip.xxhash128",
+		"top-1m.csv.zip.md5", "top-1m.csv.zip.source", "top-1m.csv.zip.orig.etag", "top-1m.csv.zip.orig.lastmod"}
+	for _, name := range baseline {
+		writeFile(t, filepath.Join(from, name), "then")
+	}
+	writeFile(t, filepath.Join(from, "mylist.tar.gz"), "admin's")
+	writeFile(t, filepath.Join(from, "ut1.tar.gz"), "ut1")
+
+	moveCoreDB(from, dir, func(format string, args ...any) { t.Errorf("logged: "+format, args...) })
+
+	if got := readFile(t, filepath.Join(dir, "top-1m.csv")); got != "now" {
+		t.Errorf("Core's top-1m list = %q, want the one it holds", got)
+	}
+	for _, name := range baseline[1:] {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("4.0's %s was moved beside the list Core holds", name)
+		}
+	}
+	if got := readFile(t, filepath.Join(from, "mylist.tar.gz")); got != "admin's" {
+		t.Errorf("the admin's archive = %q, want it kept at the top", got)
+	}
+	if got := readFile(t, filepath.Join(dir, "ut1.tar.gz")); got != "ut1" {
+		t.Errorf("ut1's archive = %q, want it moved", got)
+	}
+}
