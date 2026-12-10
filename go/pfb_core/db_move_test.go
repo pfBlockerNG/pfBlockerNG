@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -21,7 +22,7 @@ func TestCoreMovesItsDataIntoItsSubfolder(t *testing.T) {
 		"deny/pfB_PRI1_v4.txt": "1.2.3.4\n", "original/PRI1.orig": "orig", "dnsbl/Ads.txt": "ads", "match/generated/x.txt": "m",
 		"store/res/blob": "blob", "ut1/adult/domains": "d", "masterfile": "mf", "DNSBLIP_v6.txt": "ip6", "top-1m.csv": "top",
 		"pfbalexawhitelist.txt": "allow", "geoip.update": "", "asn.update": "", "top-1m.update": "", "ut1.tar.gz": "archive",
-		"shallalist.tar": "archive",
+		"shallalist.tar": "archive", "ut1.tar": "archive", "shallalist.tar.gz": "archive",
 		// the top-1m baseline with its digests, identity and validators, which Core's change detection reads together
 		"top-1m.csv.zip": "raw", "top-1m.csv.zip.orig": "zip", "top-1m.csv.zip.xxhash128": "x", "top-1m.csv.zip.md5": "m5",
 		"top-1m.csv.zip.source": "tranco", "top-1m.csv.zip.orig.etag": "e", "top-1m.csv.zip.orig.lastmod": "l",
@@ -30,7 +31,7 @@ func TestCoreMovesItsDataIntoItsSubfolder(t *testing.T) {
 		"settings-4.0.xml": "4.0", "settings-3.3.xml": "3.3", ".settings-a1b2": "temp", "pfb_due_ledger.json": "{}",
 		"pfb_feed_pass.lock": "", "notes.txt": "someone's", "maintenance.update": "someone's", "ip_lists.xxhash128": "hash",
 		"pfb_py_dnsbl.sqlite": "db then", "pfb_py_dnsbl.sqlite-wal": "wal", "pfb_py_resolver.sqlite": "res",
-		"DNSBLIP_v4.txt": "ip4 then",
+		"DNSBLIP_v4.txt": "ip4 then", "masterfile.backup": "admin's", "backup-geoip.update": "admin's", "ut1.tar.gz.part": "partial",
 	}
 	for name, content := range cores {
 		writeFile(t, filepath.Join(from, name), content)
@@ -135,8 +136,8 @@ func TestCoreKeepsTheTop1mBaselineWithItsList(t *testing.T) {
 	if got := readFile(t, filepath.Join(dir, "top-1m.csv")); got != "now" {
 		t.Errorf("Core's top-1m list = %q, want the one it holds", got)
 	}
-	for _, name := range baseline[1:] {
-		if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+	for _, name := range baseline {
+		if _, err := os.Lstat(filepath.Join(dir, name)); name != "top-1m.csv" && !os.IsNotExist(err) {
 			t.Errorf("4.0's %s was moved beside the list Core holds", name)
 		}
 		if got := readFile(t, filepath.Join(from, name)); got != "then" {
@@ -166,5 +167,37 @@ func TestCoreReadsItsFolderNameLiterally(t *testing.T) {
 
 	if _, err := os.Lstat(filepath.Join(dir, "top-1m.csv.zip.orig")); !os.IsNotExist(err) {
 		t.Errorf("4.0's baseline was moved beside the list Core holds under %s", dir)
+	}
+}
+
+// Any part of the top-1m baseline Core holds holds back 4.0's whole list: a list beside another baseline is never trusted.
+func TestCoreKeepsTheTop1mListAwayFromABaselineItHolds(t *testing.T) {
+	from := t.TempDir()
+	dir := filepath.Join(from, "core")
+	writeFile(t, filepath.Join(dir, "top-1m.csv.zip.md5"), "now")
+	writeFile(t, filepath.Join(from, "top-1m.csv"), "then")
+
+	moveCoreDB(from, dir, func(format string, args ...any) { t.Errorf("logged: "+format, args...) })
+
+	if got := readFile(t, filepath.Join(from, "top-1m.csv")); got != "then" {
+		t.Errorf("4.0's top-1m list = %q, want it left at the top", got)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "top-1m.csv")); !os.IsNotExist(err) {
+		t.Errorf("4.0's top-1m list was moved beside the baseline Core holds")
+	}
+}
+
+// Core makes its folder readable by all and writable by root only, whatever the umask lets through.
+func TestCoreMakesItsFolderWritableByItsOwnerOnly(t *testing.T) {
+	from := t.TempDir()
+	dir := filepath.Join(from, "core")
+	writeFile(t, filepath.Join(from, "masterfile"), "mf")
+	defer syscall.Umask(syscall.Umask(0))
+
+	moveCoreDB(from, dir, func(format string, args ...any) { t.Errorf("logged: "+format, args...) })
+
+	info, err := os.Stat(dir)
+	if err != nil || info.Mode().Perm() != 0o755 {
+		t.Errorf("Core's folder = %v, %v; want mode 0755", info, err)
 	}
 }
