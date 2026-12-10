@@ -173,3 +173,31 @@ func TestCoreMovesItsCountryFolderOverOneHoldingOnlyItsLock(t *testing.T) {
 		t.Errorf("Core's country list = %q, want 4.0's", got)
 	}
 }
+
+// Review of #4450: a package's files carry its source commit's time (SOURCE_DATE_EPOCH), not the time it is installed. A later
+// package's table is newer than the one Core started from even when Core copied that one after the later commit, so it
+// replaces Core's copy; a table Core's Update wrote since is still kept.
+func TestCoreTakesALaterPackagesASNTable(t *testing.T) {
+	seed, table := filepath.Join(t.TempDir(), "pfblockerng_asn.txt"), filepath.Join(t.TempDir(), "pfblockerng_asn.txt")
+	stamp := func(path string, at time.Time) {
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, seed, "AS1 4.1.0\n")
+	stamp(seed, time.Now().Add(-72*time.Hour)) // 4.1.0's commit
+	seedASNTable(seed, table, t.Logf)          // installed now
+
+	writeFile(t, seed, "AS1 4.1.1\n")
+	stamp(seed, time.Now().Add(-48*time.Hour)) // 4.1.1's commit: after 4.1.0's, before 4.1.0 was installed
+	seedASNTable(seed, table, t.Logf)
+	if got := readFile(t, table); got != "AS1 4.1.1\n" {
+		t.Errorf("Core's table = %q, want the later package's", got)
+	}
+
+	writeFile(t, table, "AS1 downloaded\n") // Core's Update rewrote it
+	seedASNTable(seed, table, t.Logf)
+	if got := readFile(t, table); got != "AS1 downloaded\n" {
+		t.Errorf("Core's own table = %q, want it kept", got)
+	}
+}
