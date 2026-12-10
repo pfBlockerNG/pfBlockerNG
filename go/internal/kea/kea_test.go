@@ -108,12 +108,16 @@ func TestAKeaErrorFailsItsFamilyWithoutKeasText(t *testing.T) {
 
 // Scenario (#4538): without a control socket, Kea's leases are read from every lease file Kea itself loads, so its lease file
 // cleanup drops no lease that is still valid. The cleanup renames the live file to .1 and starts a new one holding only its
-// header; it merges .2 and .1 into .completed, which then becomes .2. A later row of an address replaces an earlier one: a
-// release (an expired row) in the live file ends a lease the snapshot still holds. A .completed file stands in for .2 and .1.
+// header; it merges .2 and .1 into .completed, which then becomes .2. A later row of an address replaces an earlier one (.1's
+// over .2's): a renewal extends a lease, and a release (a row with no valid lifetime) ends one the snapshot still holds. A
+// .completed file stands in for .2 and .1.
 func TestKeasLeaseFileCleanupDropsNoValidLease(t *testing.T) {
 	const head = "address,hwaddr,client_id,valid_lifetime,expire,subnet_id,fqdn_fwd,fqdn_rev,hostname,state\n"
 	row := func(addr, host string, expire int) string {
 		return addr + ",00:11:22:33:44:55,,3600," + strconv.Itoa(expire) + ",1,0,0," + host + ",0\n"
+	}
+	deleted := func(addr, host string, cltt int) string { // Kea appends a deleted or released lease with a valid lifetime of 0
+		return addr + ",00:11:22:33:44:55,,0," + strconv.Itoa(cltt) + ",1,0,0," + host + ",0\n"
 	}
 	lease := func(host, addr string, expires int64) platform.Lease {
 		return platform.Lease{Hostname: host, Address: addr, Expires: expires}
@@ -125,14 +129,17 @@ func TestKeasLeaseFileCleanupDropsNoValidLease(t *testing.T) {
 		want  []platform.Lease
 	}{
 		{"while the cleanup runs, the live file holds only its header", map[string]string{
-			".2": head + row("192.168.1.50", "laptop", 2000003600),
-			".1": head + row("192.168.1.51", "tablet", 2000003000),
-			"":   head,
-		}, []platform.Lease{lease("laptop", "192.168.1.50", 2000003600), lease("tablet", "192.168.1.51", 2000003000)}},
+			".2": head + row("192.168.1.50", "laptop", 2000003600) + row("192.168.1.52", "phone", 2000000500) +
+				row("192.168.1.53", "tv", 2000003600),
+			".1": head + row("192.168.1.51", "tablet", 2000003000) + row("192.168.1.52", "phone", 2000007200) +
+				deleted("192.168.1.53", "tv", 1999999000),
+			"": head,
+		}, []platform.Lease{lease("laptop", "192.168.1.50", 2000003600), lease("tablet", "192.168.1.51", 2000003000),
+			lease("phone", "192.168.1.52", 2000007200)}},
 		{"after the cleanup, the live file holds only the renewals and a release", map[string]string{
 			".2": head + row("192.168.1.50", "laptop", 2000003600) + row("192.168.1.51", "tablet", 2000003000) +
 				row("192.168.1.52", "phone", 2000003000),
-			"": head + row("192.168.1.51", "tablet", 2000007000) + row("192.168.1.52", "phone", 1999999000),
+			"": head + row("192.168.1.51", "tablet", 2000007000) + deleted("192.168.1.52", "phone", 1999999000),
 		}, []platform.Lease{lease("laptop", "192.168.1.50", 2000003600), lease("tablet", "192.168.1.51", 2000007000)}},
 		{"a finished cleanup's output stands in for the files it merged", map[string]string{
 			".completed": head + row("192.168.1.50", "laptop", 2000003600),
@@ -155,5 +162,41 @@ func TestKeasLeaseFileCleanupDropsNoValidLease(t *testing.T) {
 				t.Errorf("leases = %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+// Scenario (#4538): a read that a lease file cleanup overtakes, Kea renaming the live file to .1 after the reader looked for
+// .1, is read again rather than taken short: no lease the renamed file holds goes missing.
+func TestAReadThatKeasLeaseFileCleanupOvertakesDropsNoValidLease(t *testing.T) {
+	const head = "address,hwaddr,client_id,valid_lifetime,expire,subnet_id,fqdn_fwd,fqdn_rev,hostname,state\n"
+	file := filepath.Join(t.TempDir(), "dhcp4.leases")
+	for name, content := range map[string]string{
+		file + ".2": head + "192.168.1.50,00:11:22:33:44:55,,3600,2000003600,1,0,0,laptop,0\n",
+		file:        head + "192.168.1.51,00:11:22:33:44:56,,3600,2000003000,1,0,0,tablet,0\n",
+	} {
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rotated := false
+	afterRead = func(name string) {
+		if name != file+".1" || rotated {
+			return
+		}
+		rotated = true // the cleanup starts: the live file becomes .1, and a new one holds only its header
+		if err := os.Rename(file, file+".1"); err != nil {
+			t.Error(err)
+		}
+		if err := os.WriteFile(file, []byte(head), 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { afterRead = nil })
+	got := Family{File: file, Now: func() time.Time { return time.Unix(2_000_000_000, 0) }}.Section(context.Background())
+	want := platform.Leases{Section: platform.Section{State: platform.Loaded}, Leases: []platform.Lease{
+		{Hostname: "laptop", Address: "192.168.1.50", Expires: 2000003600},
+		{Hostname: "tablet", Address: "192.168.1.51", Expires: 2000003000}}}
+	if !rotated || !reflect.DeepEqual(got, want) {
+		t.Errorf("rotated during the read: %v; leases = %+v, want %+v", rotated, got, want)
 	}
 }
