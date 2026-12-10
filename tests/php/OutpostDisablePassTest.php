@@ -101,6 +101,32 @@ final class OutpostDisablePassTest extends TestCase
 	}
 
 	/**
+	 * issue #4450: root writes nothing in Core's database folder, so the disable pass leaves Core's lists, even with keep off: a
+	 * keep-off uninstall removes Core's folders whole, and a pfBlockerNG turned off has Core prune them.
+	 */
+	public function testTheDisablePassLeavesCoresLists(): void
+	{
+		$pfb = $GLOBALS['pfb'];
+		file_put_contents("{$pfb['denydir']}/list.txt", "192.0.2.1\n");
+		file_put_contents("{$pfb['dnsdir']}/list.txt", "example.com\n");
+		$calls = [];
+		$GLOBALS['pfb_test_core_call'] = function (string $method) use (&$calls): array {
+			$calls[] = $method;
+			return ['status' => 200, 'body' => [], 'error' => NULL];
+		};
+
+		try {
+			$this->assertTrue(pfb_outpost_disable_pass());
+		} finally {
+			unset($GLOBALS['pfb_test_core_call']);
+		}
+
+		$this->assertFileExists("{$pfb['denydir']}/list.txt");
+		$this->assertFileExists("{$pfb['dnsdir']}/list.txt");
+		$this->assertNotContains('ClearFeedData', $calls);
+	}
+
+	/**
 	 * ADR-11: the disable pass tears down every aggregate ("Uber") alias a box built, even a selected one, and builds none: its
 	 * file and the scratch beside it go, and its pf table is killed. A type never built is left alone, and 4.0's retired .lst in Core's
 	 * folder is left for Core (issue #4450).

@@ -90,6 +90,46 @@ final class CountersClearTest extends TestCase
 		pfb_clear_contents();
 
 		$this->assertSame([['ClearDNSCounters', ['ip' => FALSE, 'dnsbl' => TRUE]]],
-		    array_map(fn(array $call): array => [$call[0], array_diff_key($call[1], ['requestId' => 0])], $this->calls));
+		    array_map(fn(array $call): array => [$call[0], array_diff_key($call[1], ['requestId' => 0])],
+		    array_values(array_filter($this->calls, fn(array $call): bool => $call[0] === 'ClearDNSCounters'))));
+	}
+
+	/** issue #4450: the lists are Core's to clear (ClearFeedData); root removes nothing in Core's database folder. */
+	public function testAResetOfTheContentsAsksCoreToClearTheLists(): void
+	{
+		$this->core(['status' => 200, 'body' => [], 'error' => NULL]);
+		$GLOBALS['pfb']['dbdir'] = "{$this->dir}/db";
+		foreach (['origdir' => 'original', 'snapdir' => 'snapshot', 'matchdir' => 'match', 'permitdir' => 'permit', 'denydir' => 'deny',
+		    'nativedir' => 'native', 'etdir' => 'ET', 'dnsdir' => 'dnsbl', 'dnsorigdir' => 'dnsblorig'] as $key => $sub) {
+			$GLOBALS['pfb'][$key] = "{$this->dir}/db/{$sub}";
+			$this->assertTrue(mkdir($GLOBALS['pfb'][$key], 0755, TRUE));
+			file_put_contents("{$GLOBALS['pfb'][$key]}/list.txt", "192.0.2.1\n");
+		}
+		foreach (['masterfile', 'mastercat'] as $file) {
+			file_put_contents("{$this->dir}/db/{$file}", "x\n");
+		}
+
+		pfb_clear_contents();
+
+		$this->assertSame('ClearFeedData', $this->calls[0][0] ?? NULL, 'Core is asked first');
+		$this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $this->calls[0][1]['requestId']);
+		foreach (['original', 'snapshot', 'match', 'permit', 'deny', 'native', 'ET', 'dnsbl', 'dnsblorig'] as $sub) {
+			$this->assertFileExists("{$this->dir}/db/{$sub}/list.txt", "root removed Core's {$sub}");
+		}
+		$this->assertFileExists("{$this->dir}/db/masterfile");
+		$this->assertFileExists("{$this->dir}/db/mastercat");
+	}
+
+	/** A Core that does not clear (an Update runs, Core is down) is logged; the reset goes on. */
+	public function testACoreThatDoesNotClearTheListsIsLogged(): void
+	{
+		$this->core(['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL]);
+		foreach (['dbdir', 'dnsbl_cache', 'asn_cache', 'ip_cache'] as $key) {
+			$GLOBALS['pfb'][$key] = "{$this->dir}/{$key}";
+		}
+
+		pfb_clear_contents();
+
+		$this->assertStringContainsString('Core did not clear the lists: conflict: an Update is running', $this->log());
 	}
 }
