@@ -357,16 +357,17 @@ pfb-core --check-settings < document
 
 - **Input.** The candidate document on stdin, as a [settings backend](#settings-backends) holds it: one JSON object,
   projection id → field → value (the shape of `InitializeSettings`' `settings` and of the adapter's `settings` reply), read-only
-  projections included. A projection or field it leaves out is its default.
+  projections included. A projection or field it leaves out, or gives as `null`, is its default, as at a load.
 - **Check.** The one Core runs when it reads its backend (`settings.Check`, which the store's load shares): every value
   validated as stored, a retired field dropped, a legacy token read as its current value. As at a load, an entry is not held
   to the rule for an entry a write adds to `noAaaaList`.
 - **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "..."}], "faults": [...]}`,
-  both lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it, in schema
-  order, then each projection Core does not know, `"message": "no such projection"`), and the values Core would leave out of a
-  document it still loads (the faults a load notifies).
-- **Exit status.** 0 when Core would load the document, 1 when not, 2 for a usage error (any other flag or an argument) or
-  input that is not such an object (nothing on stdout, the reason on stderr).
+  both lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it; the
+  projections in schema order, each one's fields by name, then each projection Core does not know,
+  `"message": "no such projection"`), and the values a load would leave out (the faults it notifies), whatever the verdict.
+- **Exit status.** 0 when Core would load the document, 1 when not, 2 for a usage error (any other flag or an argument),
+  input that is not such an object (nothing on stdout, the reason on stderr; nothing is read past the refused value) or a
+  report it cannot write.
 
 ### Projection `dns`
 

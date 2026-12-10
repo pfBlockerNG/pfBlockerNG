@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -43,9 +45,9 @@ func runCheckSettings(t *testing.T, args []string, doc string) (int, string, str
 	defer out.Close()
 	savedIn, savedOut := os.Stdin, os.Stdout
 	os.Stdin, os.Stdout = in, out
+	defer func() { os.Stdin, os.Stdout = savedIn, savedOut }()
 	var stderr bytes.Buffer
 	code := run(t.Context(), args, &stderr)
-	os.Stdin, os.Stdout = savedIn, savedOut
 	stdout, err := os.ReadFile(out.Name())
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +55,7 @@ func runCheckSettings(t *testing.T, args []string, doc string) (int, string, str
 	return code, string(stdout), stderr.String()
 }
 
-// report reads --check-settings' stdout, which must be one JSON object whose two lists are never null.
+// report reads --check-settings' stdout, which must be exactly one JSON object whose two lists are never null.
 func report(t *testing.T, stdout string) checkSettingsReport {
 	t.Helper()
 	var r checkSettingsReport
@@ -61,6 +63,9 @@ func report(t *testing.T, stdout string) checkSettingsReport {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&r); err != nil || r.FieldErrors == nil || r.Faults == nil {
 		t.Fatalf("stdout is not the report (%v): %q", err, stdout)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		t.Fatalf("stdout holds more than the report: %q", stdout)
 	}
 	return r
 }
@@ -83,8 +88,8 @@ func TestCheckSettingsAcceptsADocumentCoreWouldLoad(t *testing.T) {
 	}
 }
 
-// #4548: a document Core would refuse exits 1, and the report names every setting at fault, not just the first: each
-// projection's fields in schema order, then each projection Core does not know.
+// #4548: a document Core would refuse exits 1, and the report names every setting at fault, not just the first: the
+// projections in schema order, each one's fields by name, then each projection Core does not know.
 func TestCheckSettingsNamesEverySettingAtFault(t *testing.T) {
 	doc := `{"nosuch":{},"ingest":{"skipFeedLimit":7},"dns":{"decisionCacheMax":5000001,"nosuch":1}}`
 	code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, doc)
@@ -119,7 +124,12 @@ func TestCheckSettingsRefusesWhatCoreRefusesToLoad(t *testing.T) {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q; want 1", projections, code, stdout, stderr)
 			continue
 		}
-		first := report(t, stdout).FieldErrors[0]
+		errs := report(t, stdout).FieldErrors
+		if len(errs) == 0 {
+			t.Errorf("%s: exit 1 with no field error", projections)
+			continue
+		}
+		first := errs[0]
 
 		dir := t.TempDir()
 		var values map[string]json.RawMessage
@@ -188,10 +198,32 @@ func TestCheckSettingsChangesNothing(t *testing.T) {
 // #4548: input that is not a settings document (an object of projections, each an object of fields) is no verdict on a
 // configuration: exit 2, nothing on stdout.
 func TestCheckSettingsRefusesInputThatIsNoSettingsDocument(t *testing.T) {
-	for _, doc := range []string{``, `not json`, `[]`, `{"dns":[]}`, `{"dns":{}} {}`} {
+	for _, doc := range []string{``, `not json`, `null`, `[]`, `{"dns":[]}`, `{"dns":{}} {}`} {
 		code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, doc)
 		if code != 2 || stdout != "" || !strings.Contains(stderr, "settings document") {
 			t.Errorf("%q: exit %d, stdout %q, stderr %q; want 2 and the reason", doc, code, stdout, stderr)
 		}
+	}
+}
+
+// stopAfter yields doc, then fails the test on any further read: a caller may hold its end of the pipe open until the verdict.
+type stopAfter struct {
+	t   *testing.T
+	doc *strings.Reader
+}
+
+func (r stopAfter) Read(p []byte) (int, error) {
+	if r.doc.Len() == 0 {
+		r.t.Errorf("read on after the document %q was refused", "[]")
+		return 0, io.EOF
+	}
+	return r.doc.Read(p)
+}
+
+// #4548: input that is not a settings document is refused once read, without waiting for more input.
+func TestCheckSettingsRefusesWithoutReadingPastTheRefusedDocument(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := checkSettingsDocument(stopAfter{t, strings.NewReader(`[]`)}, &stdout, &stderr); code != 2 || stdout.Len() != 0 {
+		t.Errorf("exit %d, stdout %q, stderr %q; want 2 and nothing on stdout", code, stdout.String(), stderr.String())
 	}
 }

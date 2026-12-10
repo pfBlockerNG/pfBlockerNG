@@ -73,7 +73,7 @@
 //	                    a backend, no socket, no lock, nothing published or applied. Prints one JSON object on stdout,
 //	                    {"fieldErrors": [{"field": "dns.decisionCacheMax", "message": ...}...], "faults": [...]}: every
 //	                    setting at fault ("<projection>.<field>", or a projection id Core does not know), then the values
-//	                    Core would leave out of a document it still loads
+//	                    a load would leave out
 //	--mmdb-lookup country|asn
 //	                    print what the MaxMind database DB holds for the address IP and exit (#4322), for the filterlog daemon:
 //	                    country, the ISO code; asn, the ASN blob (geoip.ASN). An empty line when DB holds nothing for IP
@@ -109,8 +109,8 @@
 //
 // Exit status: 0 after a clean stop, 1 when it cannot serve (including settings it cannot read at start), 2 for a usage error.
 // With --check-regex: 0 when every pattern is served, 1 when one is not, 2 for a usage error or a list it cannot read.
-// With --check-settings: 0 when Core would load the document, 1 when not, 2 for a usage error or input that is not a
-// settings document (nothing on stdout).
+// With --check-settings: 0 when Core would load the document, 1 when not, 2 for a usage error, input that is not a
+// settings document (nothing on stdout) or a report it cannot write.
 // With --mmdb-lookup: 0 once it printed the answer, 1 when DB cannot be read or looked up in, 2 for a usage error.
 // With --run-hooks: 0 once the hooks ran, whatever they did, or when the settings are not initialized; 1 when the hooks
 // did not all run: the settings cannot be read (nothing runs), TERM, INT or HUP came while the context was read (nothing
@@ -612,29 +612,29 @@ func checkSettingsDocument(doc io.Reader, stdout, stderr io.Writer) int {
 	err := dec.Decode(&projections)
 	if err == nil && projections == nil {
 		err = errors.New("null is not an object")
-	} else if _, end := dec.Token(); err == nil && !errors.Is(end, io.EOF) {
-		err = errors.New("data after the document")
+	}
+	if err == nil {
+		if _, end := dec.Token(); !errors.Is(end, io.EOF) {
+			err = errors.New("data after the document")
+		}
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "pfb-core: the settings document cannot be read: %v\n", err)
 		return 2
 	}
-	faults, err := settings.Check(settings.Production(), projections)
+	errs, faults := settings.Check(settings.Production(), projections)
 	report := struct {
 		FieldErrors []fieldError `json:"fieldErrors"`
 		Faults      []string     `json:"faults"`
 	}{[]fieldError{}, append([]string{}, faults...)}
-	var invalid *settings.ValidationError
-	if errors.As(err, &invalid) {
-		for _, f := range invalid.Fields {
-			report.FieldErrors = append(report.FieldErrors, fieldError{Field: f.Field, Message: f.Message})
-		}
+	for _, f := range errs {
+		report.FieldErrors = append(report.FieldErrors, fieldError{Field: f.Field, Message: f.Message})
 	}
 	if err := json.NewEncoder(stdout).Encode(report); err != nil {
 		fmt.Fprintf(stderr, "pfb-core: cannot write the report: %v\n", err)
 		return 2
 	}
-	if invalid != nil {
+	if errs != nil {
 		return 1
 	}
 	return 0

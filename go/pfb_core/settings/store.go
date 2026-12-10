@@ -94,77 +94,71 @@ func (s *Store) load(ctx context.Context, writeBack bool) error {
 	}
 	var r read
 	if stored.Initialized {
-		var errs []FieldError
-		var unknown []string
-		if r, errs, unknown = readDocument(s.schema, stored.Projections); errs != nil {
-			return fmt.Errorf("the stored settings are not valid: %s: %s", errs[0].Field, errs[0].Message)
+		if r = readDocument(s.schema, stored.Projections); r.errs != nil {
+			return fmt.Errorf("the stored settings are not valid: %s: %s", r.errs[0].Field, r.errs[0].Message)
 		}
-		if unknown != nil {
-			return fmt.Errorf("the stored settings hold projection %s, which this Core does not know", unknown[0])
+		if r.unknown != nil {
+			return fmt.Errorf("the stored settings hold projection %s, which this Core does not know", r.unknown[0])
 		}
 	}
-	values, renamed, faults := r.values, r.renamed, r.faults
-	if writeBack && renamesAny(renamed) {
-		if _, err := s.backend.Write(ctx, stored.Revision, values, renamed); err == nil {
+	if writeBack && renamesAny(r.renamed) {
+		if _, err := s.backend.Write(ctx, stored.Revision, r.values, r.renamed); err == nil {
 			return s.load(ctx, false)
 		}
 	}
-	s.set(stored.Initialized, stored.Revision, values)
+	s.set(stored.Initialized, stored.Revision, r.values)
 	s.mu.Lock()
 	s.pendingToken, s.pendingApply, s.renamed = stored.PendingToken, stored.PendingApply, nil
-	if len(renamed) > 0 {
-		s.renamed = renamed
+	if len(r.renamed) > 0 {
+		s.renamed = r.renamed
 	}
 	s.mu.Unlock()
-	s.notify(ctx, faults)
+	s.notify(ctx, r.faults)
 	return nil
 }
 
-// read is what a load makes of a whole stored document: its values, what it sanitised, and the faults it notifies.
+// read is what a load makes of a whole stored document: its values, what it sanitised, the faults it notifies, its field
+// errors, and the projections (sorted) the schema does not know.
 type read struct {
 	values  map[string]map[string]any
 	renamed Renamed
 	faults  []string
+	errs    []FieldError
+	unknown []string
 }
 
-// readDocument reads projections, a backend's whole document, under schema: a projection or field the document does not hold
-// (the schema grew) is its default; a retired field is dropped and a legacy token read as its current value; any other field or
-// value schema does not know is a field error, and a projection it does not know is named in unknown (sorted), since dropping
-// a stored setting needs a migration. A load adds no item: it reads what is held, so no list item is held to its Admit.
-func readDocument(schema Schema, projections map[string]map[string]json.RawMessage) (read, []FieldError, []string) {
+// readDocument reads projections, a backend's whole document, under schema: a projection or field it does not hold is its
+// default, a retired field is dropped, a legacy token read as its current value, and anything else schema does not know is an
+// error, as dropping a stored setting needs a migration. A load adds no item, so no list item is held to its Admit.
+func readDocument(schema Schema, projections map[string]map[string]json.RawMessage) read {
 	r := read{values: make(map[string]map[string]any, len(schema.Projections)), renamed: Renamed{}}
-	var errs []FieldError
 	for _, p := range schema.Projections {
 		z := newSanitizer(p, projections[p.ID])
-		v, perr := applyAs(p, defaults(p), upgraded(p, projections[p.ID], z), p.ID, false)
-		errs = append(errs, perr...)
+		v, errs := applyAs(p, defaults(p), upgraded(p, projections[p.ID], z), p.ID, false)
+		r.errs = append(r.errs, errs...)
 		r.values[p.ID] = v
 		if len(z.renamed) > 0 {
 			r.renamed[p.ID] = z.renamed
 		}
 		r.faults = append(r.faults, z.faults...)
 	}
-	var unknown []string
 	for _, id := range slices.Sorted(maps.Keys(projections)) {
 		if _, ok := r.values[id]; !ok {
-			unknown = append(unknown, id)
+			r.unknown = append(r.unknown, id)
 		}
 	}
-	return r, errs, unknown
+	return r
 }
 
 // Check is a load's verdict on projections, a candidate for a backend's whole document, with no backend or Store (#4548):
-// a *ValidationError naming every field at fault and then each projection schema does not know, or nil for a document a load
-// accepts. The faults are those that load would notify: the values it leaves out.
-func Check(schema Schema, projections map[string]map[string]json.RawMessage) ([]string, error) {
-	r, errs, unknown := readDocument(schema, projections)
-	for _, id := range unknown {
-		errs = append(errs, FieldError{Field: id, Message: "no such projection"})
+// every field at fault, then each projection schema does not know (none: a load accepts it), and the faults that load would
+// notify, the values it leaves out.
+func Check(schema Schema, projections map[string]map[string]json.RawMessage) ([]FieldError, []string) {
+	r := readDocument(schema, projections)
+	for _, id := range r.unknown {
+		r.errs = append(r.errs, FieldError{Field: id, Message: "no such projection"})
 	}
-	if errs != nil {
-		return r.faults, &ValidationError{Fields: errs}
-	}
-	return r.faults, nil
+	return r.errs, r.faults
 }
 
 // renamesAny reports whether r renames a stored value to a clean one: a value left out ("") is no reason to write.
