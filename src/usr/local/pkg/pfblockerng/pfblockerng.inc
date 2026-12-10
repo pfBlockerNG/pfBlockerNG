@@ -726,7 +726,10 @@ function pfb_geoip_doc_link(): string {
 }
 
 // Folders
-$pfb['dbdir']		= "{$g['vardb_path']}/pfblockerng";
+// issue #4450 (owner, issuecomment-7585929159): root's folder, which the released packages restore their settings snapshots from,
+// and Core's database folder, its subfolder (--db-dir; Core moves there at start what 4.0 kept at the top, --db-from)
+$pfb['pkgdbdir']	= "{$g['vardb_path']}/pfblockerng";
+$pfb['dbdir']		= "{$pfb['pkgdbdir']}/core";
 $pfb['aliasdir']	= "{$g['vardb_path']}/aliastables";
 $pfb['logdir']		= "{$g['varlog_path']}/pfblockerng";
 // issue #4450: Core's logs, in a folder of its own: root writes none of them, and Core none of the driver's
@@ -1034,9 +1037,9 @@ define('PFB_FILTER_TOKEN', 22);
 // wins) and the rsync a rsync feed is transferred with: pfb_filter(), Core's list-script lookup and pfb_rsync_transfer_cmd() read them,
 // and the pfb-core rc script (pfb_core_service()) tells Core the same values by flag.
 const PFB_FEED_LOCAL_DIRS = [
-	'/var/db/pfblockerng/', '/var/db/pfblockerng/deny/', '/var/db/pfblockerng/permit/', '/var/db/pfblockerng/match/',
-	'/var/db/pfblockerng/native/', '/var/db/pfblockerng/original/', '/var/db/pfblockerng/dnsbl/', '/var/db/pfblockerng/dnsblorig/',
-	'/var/db/pfblockerng/ET/', '/var/db/pfblockerng/ut1/', '/var/db/pfblockerng/shallalist/',
+	'/var/db/pfblockerng/', '/var/db/pfblockerng/core/deny/', '/var/db/pfblockerng/core/permit/', '/var/db/pfblockerng/core/match/',
+	'/var/db/pfblockerng/core/native/', '/var/db/pfblockerng/core/original/', '/var/db/pfblockerng/core/dnsbl/',
+	'/var/db/pfblockerng/core/dnsblorig/', '/var/db/pfblockerng/core/ET/', '/var/db/pfblockerng/core/ut1/', '/var/db/pfblockerng/core/shallalist/',
 	'/usr/local/www/', '/usr/local/share/pfb_core/geoip/', '/usr/local/share/pfb_core/geoip/cc/',
 ];
 // The package's own list scripts ship in list_scripts/builtin/, searched first so a built-in wins over a same-named admin script.
@@ -3455,7 +3458,8 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	// the Outpost apply, and its lines also go to the package log (--main-log)
 	$loopFlags = '';
 	foreach (['resource-dir' => "{$pfb['dbdir']}/store", 'hook-dir' => PFB_HOOK_SCRIPT_DIR,
-	    'db-dir' => $pfb['dbdir'], 'geoip-dir' => $pfb['geoipshare'], 'cc-dir' => $pfb['ccdir'],
+	    // issue #4450: Core's database folder is its subfolder of root's, and Core moves there what 4.0 kept at the top
+	    'db-dir' => $pfb['dbdir'], 'db-from' => $pfb['pkgdbdir'], 'geoip-dir' => $pfb['geoipshare'], 'cc-dir' => $pfb['ccdir'],
 	    // issue #4450: Core's GeoIP is in its own share, and Core moves there what an earlier install kept in the shared one
 	    'geoip-from' => '/usr/local/share/GeoIP',
 	    // issue #4450: Core logs in its own folder, and moves there the logs an earlier install kept in the package's

@@ -32,9 +32,9 @@ pfb_global();
 update_status("\nSerialising against any in-flight pfBlockerNG feed pass...");
 update_status(pfb_install_feed_pass_hold() ? " done.\n" : " lock not taken; continuing anyway.\n");
 
-// issue #4450: the driver files a 4.0 install kept in Core's database folder are copied to the driver's before anything reads
-// them (the settings-family restore below, the ledgers)
-$pfb_adopted = pfb_outpost_adopt_once($pfb['dbdir'], $pfb['outpostdir']);
+// issue #4450: the driver files a 4.0 install kept in its database folder, now root's, are copied to the driver's before anything
+// reads them (the settings-family restore below, the ledgers)
+$pfb_adopted = pfb_outpost_adopt_once($pfb['pkgdbdir'], $pfb['outpostdir']);
 if ($pfb_adopted !== []) {
 	update_status("\nKept the driver files of the previous install: " . implode(', ', $pfb_adopted) . "\n");
 }

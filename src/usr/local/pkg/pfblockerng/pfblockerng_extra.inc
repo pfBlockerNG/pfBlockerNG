@@ -4027,6 +4027,50 @@ function pfb_geoip_share_feed_migrate(array $sections, ?callable $log = NULL): ?
 }
 
 /**
+ * issue #4450 (owner, issuecomment-7585929159): Core's data moved from /var/db/pfblockerng into its subfolder core/, which Core
+ * moves it into at start. A local feed stored by the path of a file Core moved (a list folder, a category provider's folder, a
+ * DNSBL IP list) follows it there. A file at the top that is not Core's, an admin's own, stays root's and keeps its path.
+ *
+ * @param array<string, mixed> $sections the IPv4, IPv6 and DNSBL list sections
+ * @param ?callable(string): void $log where each move is reported (default: the installer's update_status())
+ * @return array<string, array<mixed>>|null the lists that changed
+ */
+function pfb_core_db_feed_migrate(array $sections, ?callable $log = NULL): ?array
+{
+	$log ??= 'update_status';
+	$lists = [
+		'installedpackages/pfblockernglistsv4/config' => 'IPv4',
+		'installedpackages/pfblockernglistsv6/config' => 'IPv6',
+		'installedpackages/pfblockerngdnsbl/config'   => 'DNSBL',
+	];
+	$old = '~^((?:file://(?:localhost)?)?)/var/db/pfblockerng/((?:(?:deny|permit|match|native|original|dnsbl|dnsblorig|ET|ut1|shallalist)/.*)|DNSBLIP_v[46]\.txt)$~';
+	$new = '/var/db/pfblockerng/core';
+	$changed = [];
+	foreach ($lists as $path => $list) {
+		$groups = $sections[$path] ?? NULL;
+		if (!is_array($groups)) {
+			continue;
+		}
+		foreach ($groups as $g => $group) {
+			if (!is_array($group) || !is_array($group['row'] ?? NULL)) {
+				continue;
+			}
+			foreach ($group['row'] as $r => $row) {
+				if (!is_array($row) || !is_string($row['url'] ?? NULL) || preg_match($old, $row['url'], $m) !== 1) {
+					continue;
+				}
+				$groups[$g]['row'][$r]['url'] = "{$m[1]}{$new}/{$m[2]}";
+				$changed[$path] = $groups;
+				$name = is_scalar($group['aliasname'] ?? NULL) ? (string) $group['aliasname'] : '';
+				$header = is_scalar($row['header'] ?? NULL) ? (string) $row['header'] : '';
+				$log("\npfBlockerNG: [ {$list} | {$name} | {$header} ] now reads its file from Core's folder {$new} (issue #4450)");
+			}
+		}
+	}
+	return $changed === [] ? NULL : $changed;
+}
+
+/**
  * pfb_migration_registry — the ordered list of upgrade migrations.
  *
  * Returns an array of migration descriptor maps, in the order they must run.
@@ -4183,6 +4227,18 @@ function pfb_migration_registry(): array
 			],
 			'apply'    => 'pfb_geoip_share_feed_migrate',
 			'message'  => "pfBlockerNG: pointed local feeds of Core's GeoIP at its new folder (issue #4450)",
+			'since'    => '4.1.0',
+		],
+		// issue #4450: a local feed of a file Core moved into its subfolder of the database folder follows it there.
+		[
+			'id'       => 'issue4450-core-db-feeds',
+			'sections' => [
+				'installedpackages/pfblockernglistsv4/config',
+				'installedpackages/pfblockernglistsv6/config',
+				'installedpackages/pfblockerngdnsbl/config',
+			],
+			'apply'    => 'pfb_core_db_feed_migrate',
+			'message'  => "pfBlockerNG: pointed local feeds of Core's lists at its subfolder (issue #4450)",
 			'since'    => '4.1.0',
 		],
 	];
