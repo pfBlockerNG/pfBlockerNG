@@ -51,12 +51,16 @@ final class PfbUnboundClearWorkFilesTest extends TestCase
 	/** issue #4450: Core's DNSBL folder is Core's; 4.0 already swept the 3.x DNSBL_TLD.txt, so the driver deletes nothing there. */
 	public function testNothingInCoresDnsblFolderIsDeleted(): void
 	{
-		$core = "{$this->workdir}/dnsdir/DNSBL_TLD.txt";
-		file_put_contents($core, "Core's\n");
+		$core = ['DNSBL_TLD.txt', 'DNSBL_Ads.txt', 'DNSBL_Ads.parsed.ndjson', 'manifest'];
+		foreach ($core as $name) {
+			file_put_contents("{$this->workdir}/dnsdir/{$name}", "Core's\n");
+		}
 
 		pfb_unbound_clear_work_files();
 
-		$this->assertFileExists($core, "the driver deleted a file in Core's DNSBL folder");
+		$left = array_values(array_diff(scandir("{$this->workdir}/dnsdir"), ['.', '..']));
+		sort($core);
+		$this->assertSame($core, $left, "the driver deleted a file in Core's DNSBL folder");
 	}
 
 	/** @return iterable<string,array{0:list<string>}> */
