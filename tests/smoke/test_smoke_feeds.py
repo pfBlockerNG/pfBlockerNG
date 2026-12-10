@@ -365,7 +365,7 @@ def test_ip_generic_parse_failure_logs_line_and_number(deployed_vm: SmokeVM, moc
     header_marker = f",{logged_header},"
     header_before = h.count_log_marker(deployed_vm, h.IP_PARSE_ERR_LOG, header_marker)
     summary_marker = f"[!] Parse Errors [ {logged_header} ]: 1"
-    summary_before = h.count_log_marker(deployed_vm, h.PFB_LOG, summary_marker)
+    summary_before = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, summary_marker)
 
     with h.CaseContext(deployed_vm, spec):
         members = h.pfctl_table_members(deployed_vm, spec.alias)
@@ -384,7 +384,7 @@ def test_ip_generic_parse_failure_logs_line_and_number(deployed_vm: SmokeVM, moc
             f"ip_parsed_error.log row, got:\n{parse_err[-2000:]}"
         )
 
-        summary_after = h.count_log_marker(deployed_vm, h.PFB_LOG, summary_marker)
+        summary_after = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, summary_marker)
         assert summary_after == summary_before + 1, (
             f"expected exactly ONE new '{summary_marker}' summary line (before={summary_before}, "
             f"after={summary_after}) -- the once-per-feed summary must not spam per-line"
@@ -854,7 +854,7 @@ def test_strict_skips_invalid_scheme_and_path_and_logs(deployed_vm: SmokeVM, cli
         h.inject(deployed_vm, spec)
         h.set_dnsbl_parse_mode(deployed_vm, "strict")
         warn_marker = f"{header}: 2 line(s) skipped"
-        warn_before = h.count_log_marker(deployed_vm, h.PFB_LOG, warn_marker)
+        warn_before = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, warn_marker)
         h.reload(deployed_vm, "update")
 
         # THEN (DNS shapes): the two valid-scheme hosts BLOCK; the two skipped lines
@@ -888,9 +888,9 @@ def test_strict_skips_invalid_scheme_and_path_and_logs(deployed_vm: SmokeVM, cli
         assert bad_dom in parse_err, f"{bad_dom} (123:// skip) not in DNSBL parse-error log:\n{parse_err[-2000:]}"
         assert path_dom in parse_err, f"{path_dom} (path skip) not in DNSBL parse-error log:\n{parse_err[-2000:]}"
         # ...and exactly the per-feed summary WARNING (2 lines skipped) appears in the main log.
-        warn_after = h.count_log_marker(deployed_vm, h.PFB_LOG, warn_marker)
+        warn_after = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, warn_marker)
         assert warn_after > warn_before, (
-            f"per-feed strict-skip WARNING ('{warn_marker}') not appended to {h.PFB_LOG} "
+            f"per-feed strict-skip WARNING ('{warn_marker}') not appended to {h.CORE_MAIN_LOG} "
             f"(before={warn_before}, after={warn_after})"
         )
     finally:
@@ -943,11 +943,11 @@ def test_lenient_blocks_invalid_scheme_and_path(deployed_vm: SmokeVM, client_vm:
         h.set_dnsbl_parse_mode(deployed_vm, "lenient")
         # Any per-feed strict-skip WARNING for THIS feed (1 or 2 lines) must NOT appear.
         warn_marker_any = f"{header}: "
-        warn_before = h.count_log_marker(deployed_vm, h.PFB_LOG, "line(s) skipped - strict parsing")
+        warn_before = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, "line(s) skipped - strict parsing")
         # Baseline the feed-specific count too: the log persists across cases, so assert it is
         # UNCHANGED by this reload rather than absolutely zero (transition, not absolute state).
-        feed_warn_before = h.count_log_marker(deployed_vm, h.PFB_LOG, warn_marker_any + "1 line(s) skipped")
-        feed_warn_before += h.count_log_marker(deployed_vm, h.PFB_LOG, warn_marker_any + "2 line(s) skipped")
+        feed_warn_before = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, warn_marker_any + "1 line(s) skipped")
+        feed_warn_before += h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, warn_marker_any + "2 line(s) skipped")
         h.reload(deployed_vm, "update")
 
         # THEN (DNS shapes): both malformed lines are now BLOCKED (today's behaviour).
@@ -964,13 +964,13 @@ def test_lenient_blocks_invalid_scheme_and_path(deployed_vm: SmokeVM, client_vm:
 
         # THEN (logging): lenient is SILENT -> no new strict-skip WARNING line at all, and
         # none naming this feed.
-        warn_after = h.count_log_marker(deployed_vm, h.PFB_LOG, "line(s) skipped - strict parsing")
+        warn_after = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, "line(s) skipped - strict parsing")
         assert warn_after == warn_before, (
             f"lenient mode must emit NO strict-skip WARNING, but the count rose "
             f"(before={warn_before}, after={warn_after})"
         )
-        feed_warn_after = h.count_log_marker(deployed_vm, h.PFB_LOG, warn_marker_any + "1 line(s) skipped")
-        feed_warn_after += h.count_log_marker(deployed_vm, h.PFB_LOG, warn_marker_any + "2 line(s) skipped")
+        feed_warn_after = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, warn_marker_any + "1 line(s) skipped")
+        feed_warn_after += h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, warn_marker_any + "2 line(s) skipped")
         assert feed_warn_after == feed_warn_before, (
             f"lenient mode wrongly emitted a per-feed strict-skip WARNING for {header} "
             f"(before={feed_warn_before}, after={feed_warn_after})"
@@ -2009,7 +2009,7 @@ def test_corrupt_zip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer)
     )
 
     marker = h.validate_reject_marker(spec, "mime", "mime_not_allowed", "application/octet-stream rc=0")
-    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
+    logged = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- no archive probe recognised the corrupt ZIP, and Core filed the refusal
         h.assert_ip_feed_refused(deployed_vm, spec, "mime_not_allowed")
@@ -2047,7 +2047,7 @@ def test_corrupt_gzip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer
     )
 
     marker = h.validate_reject_marker(spec, "structural", "probe_failed", f"application/gzip {spec.header}_v4.raw")
-    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
+    logged = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- the structural probe refused the truncated gzip, and Core filed the refusal
         h.assert_ip_feed_refused(deployed_vm, spec, "probe_failed")
@@ -2083,7 +2083,7 @@ def test_corrupt_bzip2_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServe
     )
 
     marker = h.validate_reject_marker(spec, "structural", "probe_failed", f"application/x-bzip2 {spec.header}_v4.raw")
-    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
+    logged = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- the structural probe refused the truncated bzip2, and Core filed the refusal
         h.assert_ip_feed_refused(deployed_vm, spec, "probe_failed")
@@ -2206,7 +2206,7 @@ def test_junk_octet_stream_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedS
     )
 
     marker = h.validate_reject_marker(spec, "mime", "mime_not_allowed", "application/octet-stream rc=0")
-    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
+    logged = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- no structural probe recognised the octet stream, and Core filed the refusal
         h.assert_ip_feed_refused(deployed_vm, spec, "mime_not_allowed")
@@ -2357,7 +2357,7 @@ def test_validate_log_inner_reject_line(deployed_vm: SmokeVM, mock_feeds: _MockF
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the inner-reject gzip feed"
 
     marker = h.validate_reject_marker(spec, "inner", "compressed_mime_not_allowed", "application/pdf rc=0")
-    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
+    logged = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- the compressed peek refused the gzip's PDF, and Core filed the refusal
         h.assert_ip_feed_refused(deployed_vm, spec, "compressed_mime_not_allowed")
@@ -2423,7 +2423,7 @@ def test_validate_log_zip_inner_reject_line(deployed_vm: SmokeVM, mock_feeds: _M
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the inner-reject zip feed"
 
     marker = h.validate_reject_marker(spec, "inner", "inner_mime_not_allowed", "application/pdf rc=0")
-    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
+    logged = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- the post-extraction re-check refused the PDF, and Core filed the refusal
         h.assert_ip_feed_refused(deployed_vm, spec, "inner_mime_not_allowed")
@@ -2503,7 +2503,7 @@ def test_zip_extraction_failure_rejected_not_empty(deployed_vm: SmokeVM, mock_fe
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the corrupt-payload zip feed"
 
     marker = h.validate_reject_marker(spec, "structural", "probe_failed", f"application/zip {spec.header}_v4.raw")
-    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
+    logged = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- the structural probe refused the corrupt payload, and Core filed the refusal
         h.assert_ip_feed_refused(deployed_vm, spec, "probe_failed")
@@ -2540,7 +2540,7 @@ def test_validate_log_healthy_feed_no_spurious_reject(deployed_vm: SmokeVM, mock
     # Given -- alias absent, and the count of this feed's reject lines already in the log.
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the healthy feed was loaded"
     rejects = f"pfb_validate: REJECT feed={header}_v4 "
-    rejects_before = h.count_log_marker(deployed_vm, h.PFB_LOG, rejects)
+    rejects_before = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, rejects)
 
     with h.CaseContext(deployed_vm, spec):
         # When -- Force Update loads the healthy feed successfully.
@@ -2552,9 +2552,9 @@ def test_validate_log_healthy_feed_no_spurious_reject(deployed_vm: SmokeVM, mock
         issue = h.core_issue(deployed_vm, f"ip-set/{header}/ipv4")
         assert issue == "", f"a healthy feed must never be refused; Core's issue on its set: {issue!r}"
         # And no reject line was written for it (the Update, and with it the log, finished with the case's Update).
-        rejects_after = h.count_log_marker(deployed_vm, h.PFB_LOG, rejects)
+        rejects_after = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, rejects)
         assert rejects_after == rejects_before, (
-            f"a healthy feed logged {rejects_after - rejects_before} new {rejects!r} line(s) in {h.PFB_LOG}"
+            f"a healthy feed logged {rejects_after - rejects_before} new {rejects!r} line(s) in {h.CORE_MAIN_LOG}"
         )
 
 
@@ -2750,7 +2750,7 @@ def test_feed_sanity_flag_gates_html_error_page_reject(deployed_vm: SmokeVM, moc
         h.set_feed_sanity(deployed_vm, True)
         spec_on = h.IpCase(aliasname=header_on, feed_url=feed_url, header=header_on, family="v4")
         marker = h.validate_reject_marker(spec_on, "plaintext", "html_error_page", f"{header_on}_v4.raw")
-        logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
+        logged = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
         with h.CaseContext(deployed_vm, spec_on):
             # Then -- the plaintext scan refused the error page: the flag (the off leg is the before-state) CAUSED it
             h.assert_ip_feed_refused(deployed_vm, spec_on, "html_error_page")
@@ -2920,7 +2920,7 @@ def test_unsupported_mime_feed_rejected(deployed_vm: SmokeVM, mock_feeds: _MockF
     )
 
     marker = h.validate_reject_marker(spec, "mime", "mime_not_allowed", "application/octet-stream rc=0")
-    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
+    logged = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- the MIME gate refused the .xz body, and Core filed the refusal
         h.assert_ip_feed_refused(deployed_vm, spec, "mime_not_allowed")

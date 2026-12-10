@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.ui_render
 
-DNSBL_LOG = "/var/log/pfblockerng/dnsbl.log"
+DNSBL_LOG = "/var/log/pfblockerng/core/dnsbl.log"
 STATS_PAGE = "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat"
 CFG_DNSBL_ENABLE = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl"
 

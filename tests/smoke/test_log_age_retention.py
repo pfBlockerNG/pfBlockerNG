@@ -4,8 +4,8 @@ Proves the §2.2/§2.3 contract on a real pfSense CE VM:
 
   1. Host-side CSV log (``ip_blocklog``): lines older than the configured
      ``log_max_days_<type>`` cutoff are dropped, newer ones kept, inode preserved.
-  2. pfB-DNS's CSV log (``dnslog``) on the host, beside the empty chroot log dir: same
-     age-cutoff trim, PLUS inode and ``unbound`` ownership preserved.
+  2. Core's CSV log (``dnslog``, in Core's log folder): the driver's tick leaves it as it is,
+     past its cap too — Core trims its own logs (issue #4450).
   3. Control: ``log_max_days_<type>='0'`` (the default) is a total no-op for the age
      logic — the log stays byte-identical, proving line-count-only behaviour is
      unchanged for every operator who never opts in (§2.3 item 2).
@@ -52,7 +52,7 @@ PFB_DBDIR = "/var/db/pfblockerng"
 LOG_IP_BLOCKLOG = f"{PFB_LOGDIR}/ip_block.log"
 
 # pfB-DNS's CSV log, written on the host; timestamp at CSV field 1.
-LOG_DNSLOG_HOST = f"{PFB_LOGDIR}/dnsbl.log"
+LOG_DNSLOG_HOST = f"{PFB_LOGDIR}/core/dnsbl.log"
 
 CFG_GENERAL = "installedpackages/pfblockerng/config/0"
 
@@ -247,17 +247,6 @@ def _tick(vm: SmokeVM) -> None:
     h.reload(vm, "tick")
 
 
-def _resolve_dnslog_path(vm: SmokeVM) -> str:
-    """Return the host dnslog path, with the empty chroot log dir ``dnsbl_cache stage`` leaves (issue #3850)."""
-    mk = vm.ssh("/bin/mkdir", "-p", "/var/unbound/var/log/pfblockerng", timeout=30)
-    assert mk.returncode == 0, f"could not create the chroot log dir: {mk.stderr!r}"
-    mounted = vm.ssh("/sbin/mount", timeout=30).stdout
-    assert " on /var/unbound/var/log/pfblockerng (" not in mounted, (
-        f"precondition: the chroot log dir is mounted:\n{mounted}"
-    )
-    return LOG_DNSLOG_HOST
-
-
 def _ts(days_ago: float) -> str:
     """A Y-m-d H:i:s timestamp ``days_ago`` days before now (guest clock assumed synced
     with the test runner — same assumption the retired ADR-30 test made for its daily-key
@@ -363,76 +352,34 @@ def test_age_cutoff_trims_expired_lines_host_path_ip_blocklog(deployed_vm: Smoke
 
 
 # --------------------------------------------------------------------------- #
-# Case 2: chrooted python-side CSV log (dnslog) — age cutoff + unbound ownership
+# Case 2: Core's CSV log (dnslog) — the driver's tick leaves it to Core (issue #4450)
 # --------------------------------------------------------------------------- #
 
 
-def test_age_cutoff_trims_the_host_dnslog_beside_an_unmounted_chroot_log_dir(
-    deployed_vm: SmokeVM,
-) -> None:
-    """Scenario 2 — dnslog age cutoff: same trim, PLUS inode + unbound ownership held.
+def test_the_drivers_tick_leaves_cores_dnslog_to_core(deployed_vm: SmokeVM) -> None:
+    """Scenario 2 — issue #4450: dnsbl.log is Core's, in Core's log folder, and Core trims it.
 
-    pfB-DNS writes dnsbl.log on the host. Nothing mounts the host log dir into Unbound's
-    chroot any more (issue #3850), yet ``dnsbl_cache stage`` still leaves an empty
-    /var/unbound/var/log/pfblockerng: pfb_log_mgmt() must trim the host file regardless.
-
-    Given:
-      - that empty chroot log dir, and dnslog seeded on the host with 2 expired + 2 current lines.
-      - File owned by unbound (an older package's ownership).
-      - ``log_max_days_dnslog`` = 7.
-      - Inode + owner captured before the cron runs.
-
-    When: the (idle) tick runs.
-
-    Then:
-      - The 2 expired lines are GONE; the 2 current lines remain, in order.
-      - Inode is UNCHANGED.
-      - File is still owned by ``unbound``.
+    Given ``log_max_days_dnslog`` = 7 and Core's dnsbl.log holding 2 expired and 2 current lines,
+    when the driver's (idle) tick runs its log maintenance, then dnsbl.log is byte-identical:
+    pfb_log_mgmt() trims only the driver's logs (Core's own trim runs after Core's maintenance tick).
     """
     vm = deployed_vm
-    dnslog_path = _resolve_dnslog_path(vm)
-
-    q_old1, q_old2 = h.unique_domain("pfb60-expired"), h.unique_domain("pfb60-expired")
-    q_new1, q_new2 = h.unique_domain("pfb60-kept"), h.unique_domain("pfb60-kept")
-    ts_old1, ts_old2 = _ts(10), _ts(8)
-    ts_new1, ts_new2 = _ts(3), _ts(1)
-
-    expired = _dnslog_line(ts_old1, q_old1, "192.0.2.10") + _dnslog_line(ts_old2, q_old2, "192.0.2.11")
-    kept = _dnslog_line(ts_new1, q_new1, "192.0.2.12") + _dnslog_line(ts_new2, q_new2, "192.0.2.13")
-    seed = expired + kept
-
+    seed = (
+        _dnslog_line(_ts(30), "old1.example", "192.0.2.10")
+        + _dnslog_line(_ts(20), "old2.example", "192.0.2.11")
+        + _dnslog_line(_ts(1), "new1.example", "192.0.2.12")
+        + _dnslog_line(_ts(0.5), "new2.example", "192.0.2.13")
+    )
     try:
-        # --- Given ---
         _set_log_max_days(vm, {"dnslog": str(_CUTOFF_DAYS)})
-        _seed_log(vm, dnslog_path, seed)
-        vm.ssh("/usr/sbin/chown", "unbound:unbound", dnslog_path, timeout=30)
+        _seed_log(vm, LOG_DNSLOG_HOST, seed)
+        assert _read_file(vm, LOG_DNSLOG_HOST) == seed, "BEFORE: dnsbl.log holds the seed"
 
-        # --- Before ---
-        content_before = _read_file(vm, dnslog_path)
-        assert content_before == seed, f"BEFORE: seed did not land verbatim, got {content_before!r}"
-        inode_before = _get_inode(vm, dnslog_path)
-        assert inode_before, f"BEFORE: could not read dnslog inode at {dnslog_path}"
-        owner_before = _get_file_owner(vm, dnslog_path)
-        assert owner_before == "unbound", f"BEFORE: dnslog owner should be 'unbound', got {owner_before!r}"
-
-        # --- When ---
         _tick(vm)
 
-        # --- Then ---
-        content_after = _read_file(vm, dnslog_path)
-        assert content_after == kept, (
-            f"AFTER: dnslog should hold exactly the 2 non-expired lines.\n"
-            f"  expected: {kept!r}\n  got: {content_after!r}"
-        )
-        inode_after = _get_inode(vm, dnslog_path)
-        assert inode_after == inode_before, (
-            f"AFTER: dnslog inode changed — file was recreated instead of truncated in place "
-            f"(before={inode_before!r}, after={inode_after!r})"
-        )
-        owner_after = _get_file_owner(vm, dnslog_path)
-        assert owner_after == "unbound", f"AFTER: dnslog owner should still be 'unbound', got {owner_after!r}"
+        assert _read_file(vm, LOG_DNSLOG_HOST) == seed, "AFTER: the driver's tick changed Core's dnsbl.log"
     finally:
-        _rm_log(vm, dnslog_path)
+        _rm_log(vm, LOG_DNSLOG_HOST)
 
 
 # --------------------------------------------------------------------------- #

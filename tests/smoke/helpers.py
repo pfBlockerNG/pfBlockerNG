@@ -943,7 +943,7 @@ def seed_geoip_dataset(vm: SmokeVM, *, timeout: float = 120.0) -> None:
         raise RuntimeError(
             f"seed_geoip_dataset: the conversion Update ended but page(s) missing: {missing}\n"
             f"{_GEOIP_CCDIR}:\n{listing[-2000:]}\nextras log:\n"
-            f"{vm.ssh('/usr/bin/tail', '-n', '40', f'{PFB_LOGDIR}/extras.log', timeout=timeout).stdout}"
+            f"{vm.ssh('/usr/bin/tail', '-n', '40', f'{CORE_LOGDIR}/extras.log', timeout=timeout).stdout}"
         )
 
     lookup = vm.ssh(
@@ -3713,10 +3713,10 @@ def _pfb_dns_hold_report(vm: SmokeVM) -> str:
     except Exception as exc:  # noqa: BLE001
         update = f"<GetUpdate failed: {exc}>"
     try:
-        tail = vm.ssh(f"tail -n 30 {PFB_LOG} 2>&1").stdout
+        tail = vm.ssh(f"tail -n 30 {PFB_LOG} {CORE_MAIN_LOG} 2>&1").stdout
     except Exception as exc:  # noqa: BLE001
         tail = f"<unreadable: {exc}>"
-    return f"{held}; last Update {update}; pfblockerng.log tail:\n{tail}"
+    return f"{held}; last Update {update}; pfblockerng.log tails (driver, Core):\n{tail}"
 
 
 def reset_pfb_baseline(vm: SmokeVM, *, timeout: float = 300.0) -> None:
@@ -4140,6 +4140,20 @@ def snapshot_unbound_conf(vm: SmokeVM, *, timeout: float = 30.0) -> None:
 
 
 PFB_LOGDIR = "/var/log/pfblockerng"
+# issue #4450: Core's logs, in its own folder: its main/error/extras logs, pfB-DNS's logs, the parse-error logs
+CORE_LOGDIR = f"{PFB_LOGDIR}/core"
+CORE_MAIN_LOG = f"{CORE_LOGDIR}/pfblockerng.log"  # the Update loop, feed stages, hooks runner (--main-log)
+# The logs only Core writes; pfblockerng.log, error.log and extras.log exist in both folders, each its writer's
+CORE_ONLY_LOGS = frozenset(
+    {"dnsbl.log", "dns_reply.log", "py_error.log", "dnsbl_parsed_error.log", "ip_parsed_error.log", "maxmind_ver"}
+)
+
+
+def pfb_log_path(name: str) -> str:
+    """The path of the pfBlockerNG log ``name``: Core's folder for the logs only Core writes, else the package's."""
+    return f"{CORE_LOGDIR if name in CORE_ONLY_LOGS else PFB_LOGDIR}/{name}"
+
+
 PFB_DNS_PROXY_LOG = f"{PFB_LOGDIR}/core.log"  # Core hosts pfB-DNS (#4303): the gateway logs there
 
 
@@ -4525,7 +4539,7 @@ def wait_no_active_pfb_task(vm: SmokeVM, *, timeout: float = 90.0, delay: float 
 UNBOUND_PID_FILE = "/var/run/unbound.pid"
 # The pfB-DNS gateway's pidfile (PFB_DNS_PROXY_PIDFILE): the pid of the one process that decides.
 PFB_DNS_PROXY_PIDFILE = "/var/run/pfb_core.pid"
-# The pfBlockerNG main log.
+# The driver's main log (pfb_logger: the tick, the Outpost apply, install, page actions); Core's is CORE_MAIN_LOG.
 PFB_LOG = f"{PFB_LOGDIR}/pfblockerng.log"
 # The per-run log (issue #680): truncated at the start of every sync run and fed BOTH the
 # pfb_logger() mirror AND the raw stdout of the dispatched process and the hook scripts
@@ -4535,17 +4549,17 @@ PFB_RUNLOG = f"{PFB_LOGDIR}/pfblockerng_run.log"
 # The DNSBL module's stderr is appended here by the gateway's decider (pfb_unbound_stderr.go, as
 # pfb_unbound.py's log_stderr did); a FAILED build (bad/partial manifest) writes "Failed to load DNSBL
 # manifest" / "DNSBL rebuild failed, keeping current snapshot" here — the fail-closed signal.
-PY_ERROR_LOG = f"{PFB_LOGDIR}/py_error.log"
+PY_ERROR_LOG = f"{CORE_LOGDIR}/py_error.log"
 # The DNSBL per-line parse-error log: pfb_parse_fail_log() appends one CSV record
 # ({date},{header},{line},{oline},{lineno}) here for every rejected line — including
 # an ADR-22 strict-mode scheme/path skip. Mirrors $pfb['dnsbl_parse_err'] (inc:91,
-# "{$pfb['logdir']}/dnsbl_parsed_error.log"), the established per-line failure sink.
-DNSBL_PARSE_ERR_LOG = f"{PFB_LOGDIR}/dnsbl_parsed_error.log"
+# "{$pfb['corelogdir']}/dnsbl_parsed_error.log"), the established per-line failure sink.
+DNSBL_PARSE_ERR_LOG = f"{CORE_LOGDIR}/dnsbl_parsed_error.log"
 # issue #1004: the generic IP-list sibling sink. pfb_parse_fail_log() (strict mode)
 # appends one CSV record ({date},{header},{line-or-'null'},{oline},{lineno}) here for
 # every line the Site-B "other family" heuristic rejects. Mirrors $pfb['ip_parse_err']
-# (inc:92, "{$pfb['logdir']}/ip_parsed_error.log").
-IP_PARSE_ERR_LOG = f"{PFB_LOGDIR}/ip_parsed_error.log"
+# (inc:92, "{$pfb['corelogdir']}/ip_parsed_error.log").
+IP_PARSE_ERR_LOG = f"{CORE_LOGDIR}/ip_parsed_error.log"
 
 
 def unbound_pid(vm: SmokeVM, *, timeout: float = 30.0) -> int:
@@ -5329,13 +5343,13 @@ def validate_reject_marker(spec: IpCase, stage: str, reason: str, detected: str 
 def assert_validate_reject_logged(vm: SmokeVM, marker: str, before: int) -> None:
     """The main log gained ``marker`` (:func:`validate_reject_marker`) since ``before``, its count captured before the
     case's Update: the line is this Update's, not one an earlier run left."""
-    after = count_log_marker(vm, PFB_LOG, marker)
+    after = count_log_marker(vm, CORE_MAIN_LOG, marker)
     if after > before:
         return
-    lines = [ln for ln in read_log_file(vm, PFB_LOG).splitlines() if "pfb_validate:" in ln]
+    lines = [ln for ln in read_log_file(vm, CORE_MAIN_LOG).splitlines() if "pfb_validate:" in ln]
     recent = "\n".join(lines[-5:]) if lines else "(no 'pfb_validate:' line in the log)"
     raise AssertionError(
-        f"expected a new {marker!r} in {PFB_LOG} (count before={before}, after={after}); "
+        f"expected a new {marker!r} in {CORE_MAIN_LOG} (count before={before}, after={after}); "
         f"the latest pfb_validate lines:\n{recent}"
     )
 
@@ -5939,7 +5953,7 @@ def dump_diagnostics(vm: SmokeVM) -> None:
             "head -c 1200 /var/unbound/pfb_dns/pfb_py_sources.json 2>/dev/null; echo; "
             "echo '--- GetDNSStatus ---'; /usr/local/bin/curl -s --max-time 5 --unix-socket /var/run/pfb_core/api.sock "
             "-X POST http://localhost/v1/GetDNSStatus 2>/dev/null | head -c 4000; echo; "
-            "echo '--- py_error.log ---'; tail -n 40 /var/log/pfblockerng/py_error.log 2>/dev/null || true",
+            "echo '--- py_error.log ---'; tail -n 40 /var/log/pfblockerng/core/py_error.log 2>/dev/null || true",
         ),
         (
             # mode=='enabled' needs unbound_state == config_path_enabled('unbound').
@@ -5980,7 +5994,7 @@ def dump_diagnostics(vm: SmokeVM) -> None:
         (
             "DNSBL log summary (counts/skips)",
             "grep -iE 'DNSBL|domain|unique|final|skip|TLD|invalid' "
-            "/var/log/pfblockerng/pfblockerng.log 2>/dev/null | tail -50 || true",
+            "/var/log/pfblockerng/core/pfblockerng.log 2>/dev/null | tail -50 || true",
         ),
         (
             "config.xml virtualip section",
@@ -5993,6 +6007,9 @@ def dump_diagnostics(vm: SmokeVM) -> None:
         ),
         ("pfBlockerNG log tail", "tail -n 120 /var/log/pfblockerng/pfblockerng.log 2>/dev/null || true"),
         ("pfBlockerNG error log tail", "tail -n 40 /var/log/pfblockerng/error.log 2>/dev/null || true"),
+        # issue #4450: Core's own main and error logs (the Update loop, feed stages, hooks), in its folder
+        ("Core log tail", "tail -n 120 /var/log/pfblockerng/core/pfblockerng.log 2>/dev/null || true"),
+        ("Core error log tail", "tail -n 40 /var/log/pfblockerng/core/error.log 2>/dev/null || true"),
         # issue #4303: Core's and the Outpost's lines (the Outpost logs to Core's service log), Unbound's own log, and
         # the takeover as the Resolver hook sees it: the record, the moved unbound.conf's clause and its grants
         ("Core + Outpost log tail (core.log)", "tail -n 150 /var/log/pfblockerng/core.log 2>/dev/null || true"),

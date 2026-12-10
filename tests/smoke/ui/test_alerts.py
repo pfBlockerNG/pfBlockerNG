@@ -2191,7 +2191,7 @@ def test_upstream_block_renders_cloud_icon_and_correct_group(
     Given: DNSBL is enabled (required for the DNSBL tab to appear); the
         Alerts page GET BEFORE the seed shows neither the fresh domain nor the
         cloud icon (before-state -- no false pass); a synthetic ``Upstream_Block``
-        line for a unique domain is appended to ``/var/log/pfblockerng/dnsbl.log``.
+        line for a unique domain is appended to ``/var/log/pfblockerng/core/dnsbl.log``.
 
     When: the Reports/Alerts page is GET-ted again (default ``alert`` view, which
         renders the ``DNSBL`` tab from ``dnsbl.log``).
@@ -2216,7 +2216,7 @@ def test_upstream_block_renders_cloud_icon_and_correct_group(
     ts = time.strftime("%b %d %H:%M:%S")  # e.g. "Jun 18 12:00:00"
     csv_line = f"DNSBL-python,{ts},{domain},127.0.0.1,Python,Upstream_Block,Upstream,NXRA,Quad9,+,A\n"
 
-    dnsbl_log = "/var/log/pfblockerng/dnsbl.log"
+    dnsbl_log = "/var/log/pfblockerng/core/dnsbl.log"
 
     # Capture the original byte size so we can truncate back to it on cleanup. Fail
     # fast if stat fails: falling back to "0" would make the cleanup truncate wipe

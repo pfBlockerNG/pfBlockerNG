@@ -334,7 +334,7 @@ _MECHANISM_LABELS = {
 _OPTION_RE = re.compile(r"<option\b([^>]*)>(.*?)</option>", re.IGNORECASE | re.DOTALL)
 _WIZARD_DNSBL_STEP = "/wizard.php?xml=pfblockerng_wizard.xml&stepid=3"
 ALERTS_DNSBL_STAT_PAGE = "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat"
-DNSBL_LOG = "/var/log/pfblockerng/dnsbl.log"
+DNSBL_LOG = "/var/log/pfblockerng/core/dnsbl.log"
 
 
 def _option_labels(select_block: str) -> dict[str, str]:

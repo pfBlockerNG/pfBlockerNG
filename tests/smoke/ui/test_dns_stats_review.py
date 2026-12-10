@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 @contextmanager
 def _stats_log(vm: helpers.SmokeVM, log: str, preference: str, contents: str) -> Iterator[None]:
-    path = f"/var/log/pfblockerng/{log}"
+    path = helpers.pfb_log_path(log)
     key = f"installedpackages/pfblockerngglobal/{preference}"
     prior = helpers.config_get_state(vm, key)
     dnsbl_key = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl"

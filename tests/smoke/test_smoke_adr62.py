@@ -48,7 +48,7 @@ def _feed_log_count(vm: SmokeVM, header: str, phrase: str, *, timeout: float = 3
     here rather than imported across test modules).
     """
     cmd = (
-        f"/usr/bin/grep -F {shlex.quote(f'[ {header} ]')} {shlex.quote(h.PFB_LOG)} 2>/dev/null "
+        f"/usr/bin/grep -F {shlex.quote(f'[ {header} ]')} {shlex.quote(h.CORE_MAIN_LOG)} 2>/dev/null "
         f"| /usr/bin/grep -Fc {shlex.quote(phrase)}"
     )
     res = vm.ssh(cmd, timeout=timeout)
