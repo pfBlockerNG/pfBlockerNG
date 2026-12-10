@@ -168,40 +168,51 @@ def _prom_stamp(vm: SmokeVM) -> str:
     return result.stdout.strip() if result.returncode == 0 else "absent"
 
 
-def _metrics_lane_flips(vm: SmokeVM) -> tuple[int, int]:
-    """How often the running Core's log lines say its metrics lane flipped to skipping and back to running.
+def _metrics_lane_flips(vm: SmokeVM) -> tuple[int, int, int]:
+    """How often Core started, and how often the running Core logged its metrics lane flipping to skipping and back.
 
     The log also holds the lines of a Core stopped since, whose skip says nothing about the running Core's lane.
     """
-    lines = h.read_log_file(vm, _CORE_LOG).splitlines()
-    starts = [i for i, line in enumerate(lines) if _CORE_STARTED in line]
-    current = lines[starts[-1] :] if starts else lines
-    return sum(_LANE_SKIPS in line for line in current), sum(_LANE_RUNS in line for line in current)
+    count = (
+        f"/usr/bin/awk '/{_CORE_STARTED}/{{n++; s=0; r=0}} /{_LANE_SKIPS}/{{s++}} /{_LANE_RUNS}/{{r++}}"
+        f" END{{print n+0, s+0, r+0}}' {_CORE_LOG}"
+    )
+    result = vm.ssh(count)
+    if result.returncode != 0:
+        raise RuntimeError(f"cannot read {_CORE_LOG}: rc={result.returncode} {result.stderr!r}")
+    starts, skips, runs = (int(n) for n in result.stdout.split())
+    if starts == 0:
+        raise RuntimeError(f"no line of Core starting ({_CORE_STARTED!r}) in {_CORE_LOG}")
+    return starts, skips, runs
 
 
-def _await_lane_running(vm: SmokeVM) -> int:
-    """Poll until Core's metrics lane runs, and return how often it has logged a skip so far.
+def _await_lane_running(vm: SmokeVM) -> tuple[int, int]:
+    """Poll until Core's metrics lane runs, and return how often Core has started and its lane logged a skip so far.
 
     Core logs a line only when the lane flips, so the lane must be running before a switch-off for its skip to be
     logged: no flip since Core started means it runs, and a skip is followed by a runs-again line.
     """
 
     def running() -> bool:
-        skips, runs = _metrics_lane_flips(vm)
+        _starts, skips, runs = _metrics_lane_flips(vm)
         return skips <= runs
 
     h.wait_until(running, timeout=_MINUTE_CAP, interval=1.0, what="Core's metrics lane running before the switch-off")
-    return _metrics_lane_flips(vm)[0]
+    starts, skips, _runs = _metrics_lane_flips(vm)
+    return starts, skips
 
 
-def _await_lane_skip(vm: SmokeVM, skips_before: int) -> None:
-    """Poll until Core logs that its metrics lane skips: the minute boundary has decided against a run."""
-    h.wait_until(
-        lambda: _metrics_lane_flips(vm)[0] > skips_before,
-        timeout=_MINUTE_CAP,
-        interval=1.0,
-        what="Core logging that its metrics lane skips its runs",
-    )
+def _await_lane_skip(vm: SmokeVM, before: tuple[int, int]) -> None:
+    """Poll until Core logs that its metrics lane skips: the minute boundary has decided against a run.
+
+    A Core started since ``before`` counts its skips from none.
+    """
+
+    def skipped() -> bool:
+        starts, skips, _runs = _metrics_lane_flips(vm)
+        return skips > (before[1] if starts == before[0] else 0)
+
+    h.wait_until(skipped, timeout=_MINUTE_CAP, interval=1.0, what="Core logging that its metrics lane skips its runs")
 
 
 def _exists(vm: SmokeVM, path: str) -> bool:
@@ -342,12 +353,12 @@ def test_metrics_master_disable_removes_file(deployed_vm: SmokeVM) -> None:
     _run_verb(vm)
     assert _exists(vm, _PROM), "precondition: the file must be published"
     try:
-        skips = _await_lane_running(vm)
+        lane = _await_lane_running(vm)
         h.set_package_enabled(vm, False)
         h.tell_core_the_settings_changed(vm)  # what a settings save does: Core, not the sync, stops the lane
         _sync(vm)
         assert not _exists(vm, _PROM), "pfblockerng.prom must be removed while pfBlockerNG is disabled"
-        _await_lane_skip(vm, skips)
+        _await_lane_skip(vm, lane)
         assert not _exists(vm, _PROM), "Core republished pfblockerng.prom while pfBlockerNG is disabled"
         h.assert_no_pfb_cron_entry(vm, "master switch off")
     finally:
@@ -370,11 +381,11 @@ def test_metrics_toggle_off_removes_file(deployed_vm: SmokeVM) -> None:
     _run_verb(vm)
     assert _exists(vm, _PROM), "precondition: the file must be published"
 
-    skips = _await_lane_running(vm)
+    lane = _await_lane_running(vm)
     _set_export(vm, False)
     _sync(vm)
     assert not _exists(vm, _PROM), "pfblockerng.prom must be removed when the option is off"
-    _await_lane_skip(vm, skips)
+    _await_lane_skip(vm, lane)
     assert not _exists(vm, _PROM), "Core republished pfblockerng.prom while the option is off"
     h.assert_no_pfb_cron_entry(vm, "option off")
 
