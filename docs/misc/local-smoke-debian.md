@@ -108,7 +108,7 @@ reads like harness broken.
 ```sh
 export PFB_BOXES="root@<box-1> root@<box-2>"   # this box's own pool, never a tracked address
 
-# Full smoke (marker=smoke, current HEAD):
+# Full smoke (marker=smoke, current HEAD), four shards on four boxes by default:
 scripts/local-smoke.sh
 
 # Specific --filter (pytest -k expression rides as one quoted arg, no word-split):
@@ -181,7 +181,12 @@ bootstrap command string.
 scripts/local-smoke.sh --shards 3
 ```
 
-`--shards N` (default 1) leases N boxes at once, one `select-box.sh` invocation per shard,
+A full run (no `--filter`, marker `smoke`) defaults to `--shards 4`, because one box runs
+past a 2-hour task limit (issue #4558); it refuses to start when `PFB_BOXES` lists fewer
+than four boxes. A scoped run defaults to one shard. An explicit `--shards N` always wins,
+so `--shards 1` runs a full suite on one box.
+
+`--shards N` leases N boxes at once, one `select-box.sh` invocation per shard,
 each forwarding `--shard I --shard-total N` down to `run-smoke.sh` (module round-robin via
 `scripts/shard-modules.sh` — same splitter CI's `smoke.yml` uses, so local and CI sharding
 same mechanism). Logs land one-per-shard under kept `mktemp` dir (path printed at
@@ -190,7 +195,7 @@ failed shard's last 25 log lines.
 
 Constraints: `--shards N>1` refuses `--filter` and any `--marker` other than default
 `smoke` — narrowed run can collect zero tests for given shard, and pytest's exit 5 (no
-tests collected) would fail that shard spuriously. `N` should stay at or under free
+tests collected) would fail that shard spuriously. An explicit `N` should stay at or under free
 `PFB_BOXES` pool; oversized `N` just makes excess shards fail loudly on
 `select-box.sh`'s own pool-exhaustion path rather than pre-counting pool.
 

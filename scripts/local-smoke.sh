@@ -49,13 +49,16 @@
 #   --no-two-vm skip civm image pull and LAN-client tests
 #   --shards N  lease N boxes CONCURRENTLY, each running one module-level shard
 #               (issue #797; see scripts/run-smoke.sh --shard/--shard-total).
-#               Default 1 (today's single-box flow, unchanged). N>1 REFUSES
-#               --filter and any --marker other than smoke (a narrowed run can
-#               collect zero tests per shard -- pytest exit 5 would fail the
-#               shard spuriously). N should be <= the free PFB_BOXES pool; an
-#               oversized N just makes the excess shards fail loudly on
-#               select-box.sh's own pool-exhaustion path -- this script does
-#               NOT pre-count the pool. Logs land in a kept mktemp dir printed
+#               Default: 4 for a full run (no --filter, --marker smoke), so it
+#               stays inside a 2-hour task limit (issue #4558); 1 for a scoped
+#               run. An explicit --shards N always wins; --shards 1 runs a full
+#               suite unsharded. The default refuses to start when PFB_BOXES
+#               lists fewer than 4 boxes. N>1 REFUSES --filter and any --marker
+#               other than smoke (a narrowed run can collect zero tests per
+#               shard -- pytest exit 5 would fail the shard spuriously). An
+#               explicit N should be <= the free PFB_BOXES pool; an oversized N
+#               makes the excess shards fail loudly on select-box.sh's own
+#               pool-exhaustion path. Logs land in a kept mktemp dir printed
 #               at start/end; exits non-zero iff any shard failed.
 #   --git-remote URL|NAME  which git remote the BOX fetches the ref and ci-metadata
 #               from (default: origin; env PFB_GIT_REMOTE, flag wins). Per-run by
@@ -129,6 +132,7 @@ _FILTER=""
 _SCHEDULED_EXCEPTION=""
 _NO_TWO_VM=0
 _SHARDS=1
+_SHARDS_SET=0
 # issue #2497: which git remote the BOX fetches the ref (and ci-metadata) from.
 # Per-run, never box state: repointing each box's origin is persistent and invisible
 # in the artifacts, so a forgotten switch-back silently changes every later run.
@@ -151,7 +155,7 @@ while [ "$#" -gt 0 ]; do
             fi
             _SCHEDULED_EXCEPTION=allow; shift 2 ;;
         --no-two-vm) _NO_TWO_VM=1;        shift ;;
-        --shards)   shift; _SHARDS="$1"; shift ;;
+        --shards)   shift; _SHARDS="$1"; _SHARDS_SET=1; shift ;;
         --git-remote) shift; _GIT_REMOTE="$1"; shift ;;
         --pkgversion) shift; _PKGVERSION="$1"; shift ;;
         --) shift; break ;;
@@ -159,6 +163,10 @@ while [ "$#" -gt 0 ]; do
         *)  break ;;
     esac
 done
+# issue #4558: an unsharded full run outlives a 2-hour task limit.
+if [ "$_SHARDS_SET" -eq 0 ] && [ -z "$_FILTER" ] && [ "$_MARKER" = smoke ]; then
+    _SHARDS=4
+fi
 if [ "$_SCHEDULED_EXCEPTION" = allow ] && {
     [ "$_MARKER" != smoke ] || [ "$_SHARDS" != 1 ] ||
     [ "$_FILTER" != test_core_scheduled_maintenance_preserves_tick_duties ]
@@ -268,6 +276,16 @@ if [ "$_skip_ls" -eq 0 ]; then
     if [ "$_ls_rc" -ne 0 ]; then
         printf 'local-smoke: ref %s is not on %s; not leasing a box\n' \
             "$_REF" "$_GIT_REMOTE" >&2
+        exit 2
+    fi
+fi
+
+if [ "$_SHARDS_SET" -eq 0 ] && [ "$_SHARDS" -gt 1 ]; then
+    # shellcheck disable=SC2086 # PFB_BOXES is a space-separated target list
+    set -- $PFB_BOXES
+    if [ "$#" -lt "$_SHARDS" ]; then
+        printf 'local-smoke: a full run defaults to --shards %s, but PFB_BOXES lists %s box(es); add boxes, or pass --shards 1 to run unsharded\n' \
+            "$_SHARDS" "$#" >&2
         exit 2
     fi
 fi
