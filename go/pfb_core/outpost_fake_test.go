@@ -140,6 +140,8 @@ func fakeKeaRead(ctx context.Context, socket, command string) platform.Leases {
 				IP       string `json:"ip-address"`
 				Hostname string `json:"hostname"`
 				State    int    `json:"state"`
+				CLTT     int64  `json:"cltt"`
+				ValidLft int64  `json:"valid-lft"`
 			} `json:"leases"`
 		} `json:"arguments"`
 	}
@@ -162,7 +164,7 @@ func fakeKeaRead(ctx context.Context, socket, command string) platform.Leases {
 	out := platform.Leases{Section: platform.Section{State: platform.Loaded}}
 	for _, l := range reply.Arguments.Leases {
 		if l.State == 0 && l.Hostname != "" {
-			out.Leases = append(out.Leases, platform.Lease{Hostname: l.Hostname, Address: l.IP})
+			out.Leases = append(out.Leases, platform.Lease{Hostname: l.Hostname, Address: l.IP, Expires: l.CLTT + l.ValidLft})
 		}
 	}
 	return out
