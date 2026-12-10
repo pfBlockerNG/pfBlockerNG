@@ -115,6 +115,7 @@ type dnsHost struct {
 	addr     string
 	snapshot string
 	adapter  *fakeAdapter
+	outpost  *fakeOutpost
 	dir      string
 	seq      atomic.Int64 // numbers the requestIds of control calls
 }
@@ -216,6 +217,7 @@ func startDNSCoreOff(t *testing.T, dir string, dns, pfbdns map[string]any, extra
 	h := &dnsHost{adapter: dnsAdapter(t, dnsReadReply(t, 1, dns, pfbdns)), dir: dir}
 	writeFacts(t, h.adapter, freeDNSPort(t), fakeResolver(t), nil)
 	o := &fakeOutpost{t: t, adapter: h.adapter} // binds pfB-DNS's sockets, as the Outpost does
+	h.outpost = o
 	args := append(dnsPaths(t, dir), append([]string{"--settings-backend-cmd", h.adapter.path, "--jobs-fd", o.jobs()}, extra...)...)
 	h.runningCore = startCore(t, dir, args...)
 	h.snapshot = filepath.Join(h.state, "dnsbl.snapshot")

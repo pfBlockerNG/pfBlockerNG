@@ -122,10 +122,12 @@ type Leases struct {
 	Leases []Lease `json:"leases,omitempty"`
 }
 
-// Lease is one active lease: the host name as the DHCP server holds it (bare, or with its domain) and its address.
+// Lease is one active lease: the host name as the DHCP server holds it (bare, or with its domain), its address, and when it
+// expires (Unix seconds): it names no host from then on (#4538); 0 states no expiry.
 type Lease struct {
 	Hostname string `json:"hostname"`
 	Address  string `json:"address"`
+	Expires  int64  `json:"expires"`
 }
 
 // SetFacts sets the sections the platform's facts make, all loaded; err fails every one of them instead.
