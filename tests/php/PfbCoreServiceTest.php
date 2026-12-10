@@ -138,6 +138,8 @@ final class PfbCoreServiceTest extends TestCase
 			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS,
 			// issue #4303: pfB-DNS's files, which Core is told; and the stop's Standalone check, which reads config.xml through pfSense's tool
 			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, $GLOBALS['pfb']['dns_proxy_cert'],
+			// issue #4450: the shared folder Core moves its GeoIP from, and Core's ASN table, which Core is told
+			'/usr/local/share/GeoIP', '/usr/local/share/pfb_core/pfblockerng_asn.txt',
 			'/usr/local/sbin/read_xml_tag.sh', "{$GLOBALS['pfb']['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound"];
 		$this->sandboxArrange($text, $named, $scenario + ['TERM_AFTER' => '2'], $running, $child);
 	}
@@ -477,7 +479,8 @@ final class PfbCoreServiceTest extends TestCase
 		$named = ['/usr/local/pkg/pfblockerng/pfb_core_settings.sh', '/usr/local/pkg/pfblockerng/pfb_core_update.sh', '/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh',
 			'/usr/local/pkg/pfblockerng/pfb_core_metrics.sh', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh', '--zoneinfo /etc/localtime', self::RSYNC,
 			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS, '/usr/local/sbin/read_xml_tag.sh', '/usr/local/pkg/pfblockerng/pfblockerng.inc',
-			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, '/etc/rc.packages'];
+			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, '/etc/rc.packages',
+			'/usr/local/share/GeoIP', '/usr/local/share/pfb_core/pfblockerng_asn.txt'];
 		$this->sandboxArrange($text, $named, ['TERM_AFTER' => '2'], TRUE);
 	}
 
