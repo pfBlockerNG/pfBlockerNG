@@ -3238,9 +3238,10 @@ function pfb_settings_family_save(string $family): bool
 	}
 
 	global $pfb;
-	$root = (string) ($pfb['outpostdir'] ?? '/var/db/pfb_outpost');
+	// issue #4450 (owner, issuecomment-7585929159): the top of root's folder, where the released packages restore from
+	$root = (string) ($pfb['pkgdbdir'] ?? '/var/db/pfblockerng');
 	$effective_owner = function_exists('posix_geteuid') ? posix_geteuid() : 0;
-	$expected_owner = ($root === '/var/db/pfb_outpost') ? 0 : $effective_owner;
+	$expected_owner = ($root === '/var/db/pfblockerng') ? 0 : $effective_owner;
 	$root_stat = @lstat($root);
 	if ($root_stat !== FALSE && (($root_stat['mode'] & 0170000) !== 0040000 || is_link($root)
 		|| (($root_stat['mode'] & 0022) !== 0) || $root_stat['uid'] !== $expected_owner)) {
@@ -3307,9 +3308,10 @@ function pfb_settings_family_replace(string $family): bool
 		return FALSE;
 	}
 	global $pfb;
-	$root = (string) ($pfb['outpostdir'] ?? '/var/db/pfb_outpost');
+	// issue #4450 (owner, issuecomment-7585929159): the top of root's folder, where the released packages restore from
+	$root = (string) ($pfb['pkgdbdir'] ?? '/var/db/pfblockerng');
 	$effective_owner = function_exists('posix_geteuid') ? posix_geteuid() : 0;
-	$expected_owner = ($root === '/var/db/pfb_outpost') ? 0 : $effective_owner;
+	$expected_owner = ($root === '/var/db/pfblockerng') ? 0 : $effective_owner;
 	$slot = $root . '/settings-' . $family . '.xml';
 	$slot_stat = @lstat($slot);
 	if ($slot_stat === FALSE) {

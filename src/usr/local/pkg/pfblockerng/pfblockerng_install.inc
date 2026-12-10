@@ -33,8 +33,10 @@ update_status("\nSerialising against any in-flight pfBlockerNG feed pass...");
 update_status(pfb_install_feed_pass_hold() ? " done.\n" : " lock not taken; continuing anyway.\n");
 
 // issue #4450: the driver files a 4.0 install kept in its database folder, now root's, are copied to the driver's before anything
-// reads them (the settings-family restore below, the ledgers)
+// reads them (the ledgers); the settings snapshots a build after #4530 kept in the driver's folder go back to the top of root's,
+// where the settings-family restore below and the released packages read them
 $pfb_adopted = pfb_outpost_adopt_once($pfb['pkgdbdir'], $pfb['outpostdir']);
+pfb_settings_slots_return($pfb['outpostdir'], $pfb['pkgdbdir']);
 if ($pfb_adopted !== []) {
 	update_status("\nKept the driver files of the previous install: " . implode(', ', $pfb_adopted) . "\n");
 }

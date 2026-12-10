@@ -3696,8 +3696,8 @@ const PFB_OUTPOST_ADOPTED = ['pfb_due_ledger.json', 'pfb_sync_status.json', 'pfb
 	'pfb_sync_receive.json', 'pfb_sync_copied.json', '.pfb_cron_disable', '.pfb_software_panel', 'software_update.json'];
 
 /**
- * Copies into $to each driver file an older package left in $from, root's database folder (issue #4450), with
- * settings-<family>.xml for every settings family: only a regular file of $owner with one link, and only the file examined
+ * Copies into $to each driver file an older package left in $from, root's database folder (issue #4450): only a regular
+ * file of $owner with one link, and only the file examined
  * (opened without waiting, so a pipe swapped in is refused, not read), and only over a missing or older copy, as a run of
  * 4.0 after a downgrade leaves the newer one in $from. The copy is 0600 and keeps the source's time. Nothing in $from is
  * changed.
@@ -3705,12 +3705,8 @@ const PFB_OUTPOST_ADOPTED = ['pfb_due_ledger.json', 'pfb_sync_status.json', 'pfb
  * @return list<string> the names copied, sorted
  */
 function pfb_outpost_adopt(string $from, string $to, int $owner = 0): array {
-	$names = PFB_OUTPOST_ADOPTED;
-	foreach (array_keys(PFB_SETTINGS_FAMILY_RANK) as $family) {
-		$names[] = "settings-{$family}.xml";
-	}
 	$adopted = [];
-	foreach ($names as $name) {
+	foreach (PFB_OUTPOST_ADOPTED as $name) {
 		$source = "{$from}/{$name}";
 		$target = "{$to}/{$name}";
 		$st = @lstat($source);
@@ -3740,6 +3736,28 @@ function pfb_outpost_adopt(string $from, string $to, int $owner = 0): array {
 	}
 	sort($adopted);
 	return $adopted;
+}
+
+/**
+ * Moves back to $to, the top of root's folder, each settings-<family>.xml snapshot that a build after #4530 left in $from, the
+ * driver's folder (issue #4450, owner, issuecomment-7585929159): only a regular file of $owner with one link, and only over a
+ * missing or older one. One the top holds newer is kept, and the copy in $from is removed. Both are on /var/db, so the move is a
+ * rename.
+ */
+function pfb_settings_slots_return(string $from, string $to, int $owner = 0): void {
+	foreach (array_keys(PFB_SETTINGS_FAMILY_RANK) as $family) {
+		$source = "{$from}/settings-{$family}.xml";
+		$st = @lstat($source);
+		if ($st === FALSE || ($st['mode'] & 0170000) !== 0100000 || $st['nlink'] !== 1 || $st['uid'] !== $owner) {
+			continue;
+		}
+		$have = @lstat("{$to}/settings-{$family}.xml");
+		if ($have !== FALSE && $have['mtime'] >= $st['mtime']) {
+			@unlink($source);
+		} elseif (!@rename($source, "{$to}/settings-{$family}.xml")) {
+			pfb_logger("\nPackage install: the settings snapshot {$source} was not moved to {$to}.\n", 1);
+		}
+	}
 }
 
 /** Left in the driver's folder by the first install (issue #4450): a later one copies no 4.0 file the driver has deleted since. */
