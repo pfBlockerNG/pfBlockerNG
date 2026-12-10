@@ -48,8 +48,8 @@ def test_dnsbl_top1m_token_save_retains_active_files_and_invalidates_baseline(
         assert helpers.config_get(vm, TOP1M_TOKEN_CFG) == old_token
 
         seeded = {
-            f"{helpers.PFB_DBDIR}/top-1m.csv": "1,active.example\n",
-            f"{helpers.PFB_DBDIR}/pfbalexawhitelist.txt": "active.example\n",
+            f"{helpers.PFB_COREDBDIR}/top-1m.csv": "1,active.example\n",
+            f"{helpers.PFB_COREDBDIR}/pfbalexawhitelist.txt": "active.example\n",
             f"{TOP1M_BASE}.orig": "1,active.example\n",
             f"{TOP1M_BASE}.xxhash128": "0123456789abcdef0123456789abcdef\n",
             f"{TOP1M_BASE}.md5": "fedcba9876543210fedcba9876543210\n",

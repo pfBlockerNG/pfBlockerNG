@@ -530,7 +530,7 @@ def test_clear_rejects_path_outside_allowed_dirs(webui: WebUI, smoke_vm: helpers
 # A type Core serves (issue #4453): listed, loaded, downloaded and cleared through Core's API
 # --------------------------------------------------------------------------- #
 
-CORE_DENY_FILE = "/var/db/pfblockerng/deny/pfb_ui_core_scratch.txt"
+CORE_DENY_FILE = "/var/db/pfblockerng/core/deny/pfb_ui_core_scratch.txt"
 
 
 def test_a_core_file_is_listed_loaded_downloaded_and_cleared(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
@@ -574,7 +574,7 @@ def test_a_core_file_is_listed_loaded_downloaded_and_cleared(webui: WebUI, smoke
         _rm(vm, CORE_DENY_FILE)
 
 
-CORE_LINK = "/var/db/pfblockerng/deny/pfb_ui_core_link.txt"
+CORE_LINK = "/var/db/pfblockerng/core/deny/pfb_ui_core_link.txt"
 CORE_LINK_TARGET = "/var/db/pfblockerng/pfb_ui_core_link_target"
 
 
@@ -608,7 +608,7 @@ def test_a_core_file_is_opened_by_core_never_by_the_page(webui: WebUI, smoke_vm:
 CORE_FAILED = "pfBlockerNG Core could not"
 CLEAR_FAILED = f"{CORE_FAILED} clear the file, or did not confirm it:"
 DOWNLOAD_FAILED = f"{CORE_FAILED} send the file:"
-CORE_STOPPED_FILE = "/var/db/pfblockerng/deny/pfb_ui_core_stopped.txt"
+CORE_STOPPED_FILE = "/var/db/pfblockerng/core/deny/pfb_ui_core_stopped.txt"
 CORE_STOPPED_LINE = "192.0.2.9\n"
 
 

@@ -1,7 +1,7 @@
 """issue #1175 — feed-pass serialization smoke tests (live pfSense CE VM).
 
 Feed passes are serialized by a cross-process flock (``pfb_feed_pass.lock``
-under ``/var/db/pfblockerng``): every dispatch path funnels through
+under ``/var/db/pfb_outpost``): every dispatch path funnels through
 ``pfblockerng_sync_cron()`` / ``sync_package_pfblockerng()``, whose entry guard
 (``pfb_feed_pass_begin()``) skips the pass with a logged message when another
 pass already holds the lock — instead of running two overlapping passes that

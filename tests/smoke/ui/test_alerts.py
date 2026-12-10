@@ -1809,8 +1809,8 @@ def test_alerts_rows_render_suppress_icons_for_v6_and_broad_v4(
     # The deny-folder feed files that make the three rows "listed" (see the
     # docstring NB): file name = the CSV feed column + .txt, line-start match
     # on the evaluated IP.
-    deny_feed_v4 = "/var/db/pfblockerng/deny/pfB_TestFeed_v4.txt"
-    deny_feed_v6 = "/var/db/pfblockerng/deny/pfB_TestFeed_v6.txt"
+    deny_feed_v4 = "/var/db/pfblockerng/core/deny/pfB_TestFeed_v4.txt"
+    deny_feed_v6 = "/var/db/pfblockerng/core/deny/pfB_TestFeed_v6.txt"
 
     # ip_block.log is created lazily -- guarantee it (and its dir) exist idempotently
     # before appending (mirrors the issue #361 test's precondition handling).
@@ -2031,7 +2031,7 @@ def test_alerts_rows_render_whitelist_icons_oracle(
     )
 
     ip_block_log = helpers.IP_BLOCK_LOG
-    deny_feed = "/var/db/pfblockerng/deny/pfB_798BlockFeed_v4.txt"
+    deny_feed = "/var/db/pfblockerng/core/deny/pfB_798BlockFeed_v4.txt"
     # GeoIP rows re-validate against $pfb['ccdir'] (alerts.php: $folder for
     # $pfb_geoip), filtered by the row's feed column + '.txt'.
     geo_feed = "/usr/local/share/pfb_core/geoip/cc/798GeoFeed.txt"
@@ -2085,7 +2085,7 @@ def test_alerts_rows_render_whitelist_icons_oracle(
         # re-validates every row against the on-disk feeds and strips the icon
         # from a "Not listed!" row; the GeoIP row validates against ccdir).
         seed_result = vm.ssh(
-            f"mkdir -p /var/db/pfblockerng/deny /usr/local/share/pfb_core/geoip/cc && "
+            f"mkdir -p /var/db/pfblockerng/core/deny /usr/local/share/pfb_core/geoip/cc && "
             f"printf '{trash_host}/32\\n' > {deny_feed} && "
             f"printf '203.0.113.0/23\\n' > {geo_feed}",
             timeout=15,

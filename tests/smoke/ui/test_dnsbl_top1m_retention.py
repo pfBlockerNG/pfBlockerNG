@@ -16,10 +16,10 @@ pytestmark = pytest.mark.ui_e2e
 
 DNSBL_PAGE = "/pfblockerng/pfblockerng_dnsbl.php"
 TOP1M_PROVIDER_CFG = "installedpackages/pfblockerngdnsblsettings/config/0/top1m_source"
-TOP1M_BASE = f"{helpers.PFB_DBDIR}/top-1m.csv.zip"
+TOP1M_BASE = f"{helpers.PFB_COREDBDIR}/top-1m.csv.zip"
 TOP1M_FILES = (
-    f"{helpers.PFB_DBDIR}/top-1m.csv",
-    f"{helpers.PFB_DBDIR}/pfbalexawhitelist.txt",
+    f"{helpers.PFB_COREDBDIR}/top-1m.csv",
+    f"{helpers.PFB_COREDBDIR}/pfbalexawhitelist.txt",
     f"{TOP1M_BASE}.orig",
     f"{TOP1M_BASE}.xxhash128",
     f"{TOP1M_BASE}.md5",
@@ -51,8 +51,8 @@ def _restore_guest_files(vm: helpers.SmokeVM, snapshot: dict[str, str | None]) -
 
 def _detector_fixture(provider: str) -> dict[str, str]:
     return {
-        f"{helpers.PFB_DBDIR}/top-1m.csv": "1,active.example\n",
-        f"{helpers.PFB_DBDIR}/pfbalexawhitelist.txt": "active.example\n",
+        f"{helpers.PFB_COREDBDIR}/top-1m.csv": "1,active.example\n",
+        f"{helpers.PFB_COREDBDIR}/pfbalexawhitelist.txt": "active.example\n",
         f"{TOP1M_BASE}.orig": "1,active.example\n",
         f"{TOP1M_BASE}.xxhash128": "0123456789abcdef0123456789abcdef\n",
         f"{TOP1M_BASE}.md5": "fedcba9876543210fedcba9876543210\n",

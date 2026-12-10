@@ -57,7 +57,7 @@ pytestmark = pytest.mark.ui_e2e
 # A `Deny_*` action resolves $folder to $pfb['denydir'] = "{$pfb['dbdir']}/deny", and the IP
 # loop names each on-disk feed file `{row.header}{vtype}`, so an IPv4 feed's marker carries
 # `_v4` (helpers.force_ip_refetch documents the identical naming for `.update`).
-_DENY_DIR = f"{helpers.PFB_DBDIR}/deny"
+_DENY_DIR = f"{helpers.PFB_COREDBDIR}/deny"
 
 # The Header/Label field the page paints. One configured row -> $r_id 0.
 _HEADER_FIELD = "header-0"

@@ -1268,7 +1268,7 @@ def test_update_page_schedule_section_is_cores_schedule(webui: WebUI, php_error_
 
 _CFG_PFB_ENABLE = "installedpackages/pfblockerng/config/0/enable_cb"
 _CFG_TICK_INTERVAL = "installedpackages/pfblockerng/config/0/pfb_tick_interval"
-_DNSBL_STAT_DB = "/var/db/pfblockerng/pfb_py_dnsbl.sqlite"
+_DNSBL_STAT_DB = "/var/db/pfblockerng/core/pfb_py_dnsbl.sqlite"
 _WIDGET_PAGE = "/widgets/widgets/pfblockerng.widget.php"
 
 
@@ -3446,7 +3446,7 @@ def test_corrupt_group_actions_render_repairably(
 
     unified_log = "/var/log/pfblockerng/unified.log"
     ip_feed_name = "pfB_RepairActionFeed1346_v4"
-    ip_feed = f"/var/db/pfblockerng/deny/{ip_feed_name}.txt"
+    ip_feed = f"/var/db/pfblockerng/core/deny/{ip_feed_name}.txt"
     unified_size = file_size(unified_log)
     feed_size = file_size(ip_feed)
 
@@ -4698,14 +4698,14 @@ def test_reputation_page_help_text_names_relocated_matchgen_paths(
     body = resp.text
 
     for needle in (
-        "/var/db/pfblockerng/match/generated/pfB_Match_Exempt_v4.txt",
-        "/var/db/pfblockerng/match/generated/pfB_Match_ET_v4.txt",
+        "/var/db/pfblockerng/core/match/generated/pfB_Match_Exempt_v4.txt",
+        "/var/db/pfblockerng/core/match/generated/pfB_Match_ET_v4.txt",
     ):
         assert needle in body, f"relocated matchgen path {needle!r} missing from Reputation help text"
 
     for needle in (
-        "/var/db/pfblockerng/match/matchdedup.txt",
-        "/var/db/pfblockerng/match/ETMatch.txt",
+        "/var/db/pfblockerng/core/match/matchdedup.txt",
+        "/var/db/pfblockerng/core/match/ETMatch.txt",
     ):
         assert needle not in body, f"stale pre-#1250 matchdir path {needle!r} still present in help text"
 

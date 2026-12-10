@@ -975,8 +975,8 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
             f"ownership move changed pf enforcement: before={sorted(membership_before)!r} "
             f"after={sorted(membership_after)!r} rc={table.returncode}"
         )
-        feed_a_output = h.read_log_file(vm, f"{h.PFB_DBDIR}/deny/{feed_a_header}.txt")
-        feed_b_output = h.read_log_file(vm, f"{h.PFB_DBDIR}/deny/{feed_b_header}.txt")
+        feed_a_output = h.read_log_file(vm, f"{h.PFB_COREDBDIR}/deny/{feed_a_header}.txt")
+        feed_b_output = h.read_log_file(vm, f"{h.PFB_COREDBDIR}/deny/{feed_b_header}.txt")
         assert TEST_IP_BLOCK_DST not in feed_a_output and TEST_IP_BLOCK_DST in feed_b_output, (
             "refetched attribution sources did not move the host from FeedA to FeedB: "
             f"FeedA={feed_a_output!r} FeedB={feed_b_output!r}"
@@ -1038,9 +1038,9 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
             "-f",
             IP_CACHE,
             feed_b_path,
-            f"{h.PFB_DBDIR}/deny/{feed_b_header}.txt",
-            f"{h.PFB_DBDIR}/deny/{feed_b_header}.update",
-            f"{h.PFB_DBDIR}/deny/{feed_b_header}.fail",
+            f"{h.PFB_COREDBDIR}/deny/{feed_b_header}.txt",
+            f"{h.PFB_COREDBDIR}/deny/{feed_b_header}.update",
+            f"{h.PFB_COREDBDIR}/deny/{feed_b_header}.fail",
             timeout=30,
         )
 

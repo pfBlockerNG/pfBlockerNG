@@ -39,7 +39,7 @@ def _plant_40_databases(vm: SmokeVM) -> None:
     result = h.php_eval(
         vm,
         "foreach (['pfb_py_dnsbl', 'pfb_py_resolver'] as $n) {"
-        "  foreach (['', '-wal', '-shm'] as $s) { @unlink(\"/var/db/pfblockerng/{$n}.sqlite{$s}\"); }"
+        "  foreach (['', '-wal', '-shm'] as $s) { @unlink(\"/var/db/pfblockerng/core/{$n}.sqlite{$s}\"); }"
         "}"
         "$db = new SQLite3('/var/unbound/pfb_py_resolver.sqlite'); $db->enableExceptions(TRUE);"
         "$db->exec('CREATE TABLE resolver (row integer, totalqueries integer, queries integer)');"
@@ -73,8 +73,9 @@ def test_core_moves_the_40_statistics_into_its_folder_with_their_counters(upgrad
     assert start.returncode == 0, f"Core start failed: {start}"
     await_core_up(vm)
 
-    folders = vm.ssh("/bin/ls", "-la", "/var/db/pfblockerng", "/var/unbound").stdout
+    folders = vm.ssh("/bin/ls", "-la", "/var/db/pfblockerng/core", "/var/unbound").stdout
     assert _counters(vm) == f"{_COUNT}|{_COUNT}", f"Core does not serve the counters of the 4.0 databases:\n{folders}"
     for name in ("pfb_py_dnsbl.sqlite", "pfb_py_resolver.sqlite"):
-        assert vm.ssh("test", "-f", f"/var/db/pfblockerng/{name}").returncode == 0, f"{name} is not in Core's folder"
+        in_core = vm.ssh("test", "-f", f"/var/db/pfblockerng/core/{name}").returncode == 0
+        assert in_core, f"{name} is not in Core's folder"
         assert vm.ssh("test", "-e", f"/var/unbound/{name}").returncode != 0, f"/var/unbound keeps a copy of {name}"

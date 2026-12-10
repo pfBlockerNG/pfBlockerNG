@@ -103,7 +103,7 @@ _VAR_WIPE_SENTINEL = "/var/PFB_SMOKE_TICK_WIPE_SENTINEL"
 _REBOOT_LEDGER_PROBE = "reboot_persistence_probe"
 
 # What a failed check of the module's IpCase feed leaves: its header + family suffix, in its action's (Deny) folder.
-_FAIL_MARKER = "/var/db/pfblockerng/deny/smoketick_v4.fail"
+_FAIL_MARKER = "/var/db/pfblockerng/core/deny/smoketick_v4.fail"
 # A per-feed header line only the feed pass (pfblockerng_sync_cron) logs.
 _FEED_PASS_MARKER = "CRON  PROCESS  START"
 # Outer bound on an Update Core runs: salvage only, never an assertion about duration.

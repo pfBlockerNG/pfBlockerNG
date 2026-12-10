@@ -106,7 +106,7 @@ PFSENSE_REPO_CONF = "/usr/local/etc/pkg/repos/pfSense.conf"
 # A throwaway caller-side last-notified state file under the package's own state dir — the
 # de-dupe pattern the Phase-3 cron will use (ADR §2 "De-duped by persisting the last-notified
 # version"). Phase 1 only PROVES the pattern works; the real path/field land in Phase 3.
-LAST_NOTIFIED_FILE = "/var/db/pfblockerng/pfb_software_last_notified"
+LAST_NOTIFIED_FILE = "/var/db/pfb_outpost/pfb_software_last_notified"
 
 # The notice identity the cron will raise (ADR §2 "Notice" row). Phase 1 uses the same id +
 # category so the get_notices row shape is what Phase 3 will produce.
