@@ -1789,8 +1789,10 @@ system without that user starts Core with no client.*
   the #3842/#3913 leftovers: `settings.json`, `settings.json.tmp` and `settings.lock` in the state directory, and
   `core_pushed` / `core_push_failed` in `/var/db/pfblockerng`, and (#3941) the PHP scheduler's `pfb_schedule_state.json` in
   `/usr/local/etc` and the schedule entries of `/var/db/pfb_outpost/pfb_due_ledger.json` (`extra:dcc`, `extra:bl`, the cache
-  stamp and the times of `cron`; its `pending_apply` flag, `ss_refresh` and `apply_reconcile` stay). With Keep Settings off, a removal also deletes the state
-  directory once `pfb_core` is stopped (`pfb_core_state_teardown()`).
+  stamp and the times of `cron`; its `pending_apply` flag, `ss_refresh` and `apply_reconcile` stay). With Keep Settings off, a removal also deletes Core's install
+  once `pfb_core` is stopped (`pfb_core_install_remove()`, #4450): its database, log and state folders and its share, a link as
+  a link, then root's emptied database and log folders. If Core's, the daemon's or the Outpost's pidfile still names a live
+  process, the install is kept and the removal says so.
 - **Paths.** Core reads every path from a flag (`--resource-dir`, `--feed-local-dir`, `--script-dir` and `--rsync-bin` must be absolute: a relative one is a usage error; the rc script passes `--resource-dir`, which the Core Updater publishes into). It names no pfSense path and imports nothing but the standard library, its
   own packages, `golang.org/x/net` and `golang.org/x/text` (the feed parser's UTS #46 conversion), `golang.org/x/sys` (CPU
   feature detection for xxh128) and `github.com/zeebo/xxh3` (the feed content digest, xxh128 as PHP writes it; upstream
