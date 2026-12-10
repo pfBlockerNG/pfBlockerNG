@@ -39,6 +39,13 @@ def _dnsbl_folder(vm: SmokeVM) -> str:
     return helpers._php_read_scalar(vm, pre, "$e", timeout=120.0)
 
 
+def _marker_absent(vm: SmokeVM, path: str) -> bool:
+    """True iff ``path`` is absent on the guest; an SSH failure fails the test instead of reading as absent."""
+    rc = vm.ssh("test", "-e", path, timeout=30.0).returncode
+    assert rc in (0, 1), f"marker probe for {path} failed (rc={rc})"
+    return rc == 1
+
+
 def _write_state(vm: SmokeVM) -> dict[str, str | None]:
     """Disk config and pending/apply marker bytes: no save may change any of them."""
     result = helpers.php_eval(
@@ -215,7 +222,7 @@ def test_readonly_group_save_of_a_custom_list_writes_no_marker(
     try:
         _post_form(webui, _dnsbl_payload(rowid, name))
         assert helpers.config_get(vm, f"{CFG_DNSBL}/{rowid}/aliasname") == name, "before-state: the group is stored"
-        assert not helpers.hook_marker_exists(vm, marker), "before-state: no rebuild is requested"
+        assert _marker_absent(vm, marker), "before-state: no rebuild is requested"
         _create_scoped_user(vm, username, password)
         created = True
         _grant_readonly(vm, username)
@@ -227,11 +234,11 @@ def test_readonly_group_save_of_a_custom_list_writes_no_marker(
             expect_rejection="the configuration could not be written",
         )
         assert helpers.config_get(vm, f"{CFG_DNSBL}/{rowid}/custom") == "", "the refused save stores no custom list"
-        assert not helpers.hook_marker_exists(vm, marker), "a custom list that was never stored must not be rebuilt"
+        assert _marker_absent(vm, marker), "a custom list that was never stored must not be rebuilt"
 
         _post_form(webui, _dnsbl_payload(rowid, name, custom="example.com"))
         assert helpers.config_get(vm, f"{CFG_DNSBL}/{rowid}/custom") != "", "the administrator's save stores the list"
-        assert not helpers.hook_marker_exists(vm, marker), "and writes no marker in Core's list folder"
+        assert _marker_absent(vm, marker), "and writes no marker in Core's list folder"
     finally:
         vm.ssh("/bin/rm", "-f", marker)
         _del_rowid(vm, CFG_DNSBL, rowid)
