@@ -64,6 +64,11 @@ QFEEDS_ENTRIES = (
 # OffSeq Mirage (issue #3923): keyless daily lists, the 7-day list with the top-10k list as its alternate.
 MIRAGE_URL = "https://feeds.offseq.com/mirage-feed/latest/ipv4-7d-cidr32.txt"
 MIRAGE_ALT_URL = "https://feeds.offseq.com/mirage-feed/latest/ipv4-top10k-cidr32.txt"
+MIRAGE_INFO = (
+    "IPv4 addresses seen attacking the OffSeq Mirage honeypots in the last 7 days. "
+    "The alternate is the 10,000 highest-confidence addresses. "
+    "Rebuilt once a day; the hourly PRI3 check downloads it again only when it has changed. CC BY 4.0"
+)
 
 
 @pytest.fixture(scope="module")
@@ -249,12 +254,11 @@ def test_offseq_mirage_is_offered_once_in_pri3(catalog: dict) -> None:  # type: 
         "website": "https://feeds.offseq.com/",
         "contact": "https://offseq.com/en/contact/",
         "url": MIRAGE_URL,
-        "info": feed.get("info"),
+        "info": MIRAGE_INFO,
         "delist": "https://feeds.offseq.com/removal",
         "header": "OffSeq_Mirage",
         "alternate": [{"url": MIRAGE_ALT_URL, "header": "OffSeq_Mirage_Top10k"}],
     }, f"OffSeq_Mirage entry differs from the issue #3923 row — got {feed}"
-    assert "Once a day" in feed["info"], f"OffSeq_Mirage info must name the daily rebuild — got {feed['info']!r}"
     headers = [h.lower() for h in _all_headers(catalog)]
     for header in ("offseq_mirage", "offseq_mirage_top10k"):
         assert headers.count(header) == 1, f"{header} must appear once in the catalog — got {headers.count(header)}"
