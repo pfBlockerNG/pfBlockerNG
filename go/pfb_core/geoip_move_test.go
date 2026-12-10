@@ -120,3 +120,44 @@ func TestCoreSeedsItsASNTableFromThePackages(t *testing.T) {
 		t.Error("Core read its table through a link")
 	}
 }
+
+// Review of #4450: the old share holds the downloader's archive layout (extras_geoip.go mergeIntoDir): a hidden link per
+// archive to its generation, and one link per member through it, a member that is not named as Core's included. Those all
+// move and resolve in Core's share. Other software's GeoIP (another GeoLite2 edition) and an admin's link to the country
+// folder are not Core's, and stay.
+func TestCoreMovesItsArchiveLayoutAndLeavesOtherGeoIP(t *testing.T) {
+	from, dir := t.TempDir(), filepath.Join(t.TempDir(), "geoip")
+	archive, gen := ".GeoLite2-Country.tar.gz", "..GeoLite2-Country.tar.gz.123.0a1b2c3d"
+	writeFile(t, filepath.Join(from, gen, "GeoLite2-Country.mmdb"), "mmdb")
+	writeFile(t, filepath.Join(from, gen, "LICENSE.txt"), "license")
+	writeFile(t, filepath.Join(from, "."+archive+".lock"), "")
+	writeFile(t, filepath.Join(from, ".cc.123.0a1b2c3d", "US_v4.txt"), "1.2.3.0/24\n")
+	writeFile(t, filepath.Join(from, "GeoLite2-City.mmdb"), "geoipupdate's")
+	writeFile(t, filepath.Join(from, ".other", "README.txt"), "another archive")
+	for link, to := range map[string]string{archive: gen, "GeoLite2-Country.mmdb": archive + "/GeoLite2-Country.mmdb",
+		"LICENSE.txt": archive + "/LICENSE.txt", "cc": ".cc.123.0a1b2c3d", "local-country-lists": "cc",
+		"README.txt": ".other/README.txt"} {
+		if err := os.Symlink(to, filepath.Join(from, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	moveGeoIP(from, dir, t.Logf)
+
+	for name, want := range map[string]string{"GeoLite2-Country.mmdb": "mmdb", "LICENSE.txt": "license", "cc/US_v4.txt": "1.2.3.0/24\n"} {
+		if got := readFile(t, filepath.Join(dir, name)); got != want {
+			t.Errorf("Core's %s = %q, want %q", name, got, want)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "."+archive+".lock")); err != nil {
+		t.Errorf("the archive's lock did not move: %v", err)
+	}
+	for _, name := range []string{"GeoLite2-City.mmdb", "local-country-lists", "README.txt", ".other"} {
+		if _, err := os.Lstat(filepath.Join(from, name)); err != nil {
+			t.Errorf("%s is not Core's, and left the old share: %v", name, err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("%s is not Core's, and was moved into Core's share", name)
+		}
+	}
+}
