@@ -3,6 +3,7 @@ package logtrim
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -247,5 +248,41 @@ func TestAHardLinkedLogIsLeftAlone(t *testing.T) {
 
 	if got := read(t, other); got != "a\nb\nc\n" {
 		t.Errorf("the other name's file = %q, want it unchanged", got)
+	}
+}
+
+// A row with no line break for many MiB (a hook's output in Core's main log) is streamed, never held whole: the trim's memory
+// stays bounded whether the row is dropped or kept, and a kept row is kept whole.
+func TestALongRowIsStreamedNotHeldWhole(t *testing.T) {
+	long := strings.Repeat("x", 16<<20)
+	for name, tc := range map[string]struct {
+		lines []string
+		c     Cap
+		mode  Mode
+		want  string
+	}{
+		"dropped by the line cap":    {[]string{long + "\n", "b\n"}, Cap{Lines: 1}, Unstamped, "b\n"},
+		"kept by the line cap":       {[]string{"a\n", long}, Cap{Lines: 1}, Unstamped, long},
+		"dropped as having no stamp": {[]string{long + "\n", stamp(1) + ",b\n"}, Cap{Days: 3}, Field0, stamp(1) + ",b\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := write(t, tc.lines...)
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+
+			trimmed, err := Trim(path, tc.c, tc.mode, now)
+
+			runtime.ReadMemStats(&after)
+			if err != nil || !trimmed {
+				t.Fatalf("Trim = %v, %v; want a trim", trimmed, err)
+			}
+			if got := read(t, path); got != tc.want {
+				t.Errorf("log = %d bytes, want %d", len(got), len(tc.want))
+			}
+			if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 8<<20 {
+				t.Errorf("the trim allocated %d bytes for a %d-byte row, want it streamed", alloc, len(long))
+			}
+		})
 	}
 }

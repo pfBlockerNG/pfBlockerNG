@@ -207,3 +207,21 @@ func TestTheTrimmerDatesEachLogByItsOwnColumn(t *testing.T) {
 		}
 	}
 }
+
+// A maintenance run that ends because Core is stopping (its context ended) starts no trim: Core's shutdown does not wait for a
+// scan of its logs.
+func TestNoTrimStartsOnceCoreIsStopping(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	trims := 0
+	lane := withLogTrim(func(context.Context) error { return context.Canceled },
+		func(fn func() error) error { return fn() }, func() error { trims++; return nil }, t.Logf)
+
+	if err := lane(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("the run returned %v, want the tick's own result", err)
+	}
+
+	if trims != 0 {
+		t.Errorf("the trim ran %d times after Core began stopping, want none", trims)
+	}
+}

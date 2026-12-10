@@ -318,6 +318,21 @@ final class PfbCoreServiceTest extends TestCase
 			'the feed flags: every value its own argument');
 	}
 
+	/** Issue #4450: a RAM-disk /var has no log folder at boot, and Core logs (pfB-DNS's rows among them) only into a folder that exists. */
+	public function testStartMakesCoresLogFolderBeforeCoreStarts(): void
+	{
+		// Given no Core log folder, as on a RAM-disk /var at boot
+		$this->assertDirectoryDoesNotExist($GLOBALS['pfb']['corelogdir']);
+		$this->arrangeInstalled();
+
+		// When the service starts
+		[$status, $out] = $this->rc('start');
+
+		// Then Core's log folder is there
+		$this->assertSame(0, $status, $out);
+		$this->assertDirectoryExists($GLOBALS['pfb']['corelogdir'], "the rc script did not make Core's log folder");
+	}
+
 	public function testTheUserAgentCoreIsToldHasNoLineBreak(): void
 	{
 		// Given a unique id the platform wrote with a trailing newline (Core refuses a user agent with a line break, so Core would not start)
