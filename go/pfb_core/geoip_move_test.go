@@ -158,3 +158,18 @@ func TestCoreStartsWithTheGeoIPOfTheOldShare(t *testing.T) {
 		t.Errorf("Core's ASN table = %q", got)
 	}
 }
+
+// Review of #4450: before Core starts, the driver's GeoIP read lock (pfb_geoip_generation_read_lock()) can create its lock file
+// in the empty country folder the package made in Core's share. A country folder that holds no list is still the package's
+// empty one: 4.0's moves over it.
+func TestCoreMovesItsCountryFolderOverOneHoldingOnlyItsLock(t *testing.T) {
+	from, dir := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(from, "cc", "US_v4.txt"), "1.2.3.0/24\n")
+	writeFile(t, filepath.Join(dir, "cc", ".pfb_generation.lock"), "")
+
+	moveGeoIP(from, dir, t.Logf)
+
+	if got := readFile(t, filepath.Join(dir, "cc", "US_v4.txt")); got != "1.2.3.0/24\n" {
+		t.Errorf("Core's country list = %q, want 4.0's", got)
+	}
+}
