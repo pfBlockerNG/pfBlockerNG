@@ -89,4 +89,56 @@ final class CoreDbSubfolderTest extends TestCase
 		$ids = array_column(pfb_migration_registry(), 'apply', 'id');
 		$this->assertSame('pfb_core_db_feed_migrate', $ids['issue4450-core-db-feeds'] ?? NULL);
 	}
+
+	/**
+	 * A feed file directly in Core's folder (a DNSBL IP list, the top-1m allowlist), or in the match folder's generated/ that the
+	 * reputation help names, is admissible however early the rc script is written: before Core's first start makes the folder,
+	 * the real path of the database folder does not resolve yet.
+	 */
+	public function testCoresFolderTakesLocalFeedsBeforeItExists(): void
+	{
+		$dbdir = $GLOBALS['pfb']['dbdir'] ?? NULL;
+		$GLOBALS['pfb']['dbdir'] = sys_get_temp_dir() . '/pfb-no-such-core-' . getmypid();
+		try {
+			$dirs = pfb_feed_local_dirs();
+		} finally {
+			$GLOBALS['pfb']['dbdir'] = $dbdir;
+		}
+		$this->assertContains('/var/db/pfblockerng/core/', $dirs);
+		$this->assertContains('/var/db/pfblockerng/core/match/generated/', $dirs);
+		$this->assertContains('/var/db/pfblockerng/', $dirs, "an admin's own file at the top stays admissible");
+	}
+
+	/** @return array<string, array{string, string}> a 4.0 local feed path, and where it is after the upgrade */
+	public static function feedPaths(): array
+	{
+		$rows = [];
+		foreach (['deny', 'permit', 'match', 'native', 'original', 'dnsbl', 'dnsblorig', 'ET', 'ut1', 'shallalist', 'other'] as $folder) {
+			$rows["{$folder}/"] = ["/var/db/pfblockerng/{$folder}/list.txt", "/var/db/pfblockerng/core/{$folder}/list.txt"];
+		}
+		foreach (['DNSBLIP_v6.txt', 'pfbalexawhitelist.txt', 'top-1m.csv', 'masterfile', 'mastercat', 'ut1.tar.gz', 'shallalist.tar'] as $file) {
+			$rows[$file] = ["file:///var/db/pfblockerng/{$file}", "file:///var/db/pfblockerng/core/{$file}"];
+		}
+		foreach (['mine.txt', 'blocklist.tar.gz', 'settings-4.0.xml', 'core/deny/list.txt', '../etc/hosts'] as $stays) {
+			$rows["stays {$stays}"] = ["/var/db/pfblockerng/{$stays}", "/var/db/pfblockerng/{$stays}"];
+		}
+		return $rows;
+	}
+
+	/** Core moves every folder at the top and its own files there (pfb-core moveCoreDB()); a feed of any of them follows it. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('feedPaths')]
+	public function testEveryFeedOfWhatCoreMovesFollowsIt(string $before, string $after): void
+	{
+		$log = static function (string $line): void {
+		};
+		$result = pfb_core_db_feed_migrate([self::V4 => [['row' => [['url' => $before]]]]], $log);
+		$this->assertSame($after, $result[self::V4][0]['row'][0]['url'] ?? $before);
+	}
+
+	/** A keep-off uninstall removes root's folder, Core's subfolder with it, as 4.0's did: no settings snapshot outlives it. */
+	public function testTheKeepOffUninstallRemovesRootsFolder(): void
+	{
+		$this->assertMatchesRegularExpression('~Removing all customizations/data.*?\n(?:\s*//[^\n]*\n)*\s*rmdir_recursive\("\{\$pfb\[\'pkgdbdir\'\]\}"\);~s',
+			self::source('pfblockerng.inc'));
+	}
 }

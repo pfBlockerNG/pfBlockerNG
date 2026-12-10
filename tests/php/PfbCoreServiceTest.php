@@ -36,8 +36,8 @@ final class PfbCoreServiceTest extends TestCase
 
 	/** Issue #3975: the folders a file:// feed may sit directly in (pfb_filter()'s local-path rule), as Core's --feed-local-dir flags, without the trailing slash. */
 	// issue #4450: an admin's file at the top of root's folder, and Core's lists in its subfolder
-	private const LOCAL_DIRS = ['/var/db/pfblockerng', '/var/db/pfblockerng/core/deny', '/var/db/pfblockerng/core/permit',
-		'/var/db/pfblockerng/core/match', '/var/db/pfblockerng/core/native', '/var/db/pfblockerng/core/original', '/var/db/pfblockerng/core/dnsbl',
+	private const LOCAL_DIRS = ['/var/db/pfblockerng', '/var/db/pfblockerng/core', '/var/db/pfblockerng/core/deny', '/var/db/pfblockerng/core/permit',
+		'/var/db/pfblockerng/core/match', '/var/db/pfblockerng/core/match/generated', '/var/db/pfblockerng/core/native', '/var/db/pfblockerng/core/original', '/var/db/pfblockerng/core/dnsbl',
 		'/var/db/pfblockerng/core/dnsblorig', '/var/db/pfblockerng/core/ET', '/var/db/pfblockerng/core/ut1', '/var/db/pfblockerng/core/shallalist',
 		'/usr/local/www', '/usr/local/share/pfb_core/geoip', '/usr/local/share/pfb_core/geoip/cc'];
 	/** The list scripts' folders in search order, Core's --script-dir flags: a built-in wins over a same-named admin script. */
