@@ -14,6 +14,9 @@ var feedDataNames = []string{
 	"original", "dnsbl", "dnsblorig", "deny", "permit", "match", "native", "ET", "snapshot", "masterfile", "mastercat",
 }
 
+// removeAll is os.RemoveAll, which a test replaces to fail one list.
+var removeAll = os.RemoveAll
+
 // dataMethods is ClearFeedData (issue #4450): the wizard reset has Core empty its lists, since root writes nothing in Core's
 // database folder db. The lists are an Update's: while one runs, nothing is removed and the answer is conflict (gate nil: no
 // Updates). A link is removed as a link. Root only: the wizard runs as root.
@@ -31,7 +34,7 @@ func dataMethods(db string, gate *update.Gate) map[string]method {
 				ran = true
 				var errs []error
 				for _, name := range feedDataNames {
-					errs = append(errs, os.RemoveAll(filepath.Join(db, name)))
+					errs = append(errs, removeAll(filepath.Join(db, name)))
 				}
 				return errors.Join(errs...)
 			}
@@ -43,7 +46,7 @@ func dataMethods(db string, gate *update.Gate) map[string]method {
 			}
 			switch {
 			case errors.Is(err, update.ErrRunning):
-				return nil, newError(codeConflict, "an Update is running and writes the lists; ask again after it")
+				return nil, newError(codeConflict, "an Update holds Core's admission and may write the lists; ask again after it")
 			case err != nil && !ran:
 				return nil, newError(codeUnavailable, "nothing was removed: "+err.Error())
 			case err != nil:

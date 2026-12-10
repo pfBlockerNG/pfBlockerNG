@@ -8,8 +8,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * A counters clear by hand (the widget, `pfblockerng.php clearip|cleardnsbl`, issue #4449) clears the platform's half, then asks Core
  * to clear its statistics. A Core that does not clear them is the caller's failure, which the CLI's exit status reports, and it is
- * logged; pf's counters are cleared either way. A reset of pfBlockerNG's contents (the wizard, an apply with Keep Settings off) clears
- * the DNS statistics the same way.
+ * logged; pf's counters are cleared either way. The wizard's reset of pfBlockerNG's contents clears the DNS statistics the same way,
+ * and asks Core to clear the lists (issue #4450).
  */
 #[CoversFunction('pfb_counters_clear')]
 #[CoversFunction('pfb_clear_contents')]

@@ -101,8 +101,8 @@ final class OutpostDisablePassTest extends TestCase
 	}
 
 	/**
-	 * issue #4450: root writes nothing in Core's database folder, so the disable pass leaves Core's lists, even with keep off: a
-	 * keep-off uninstall removes Core's folders whole, and a pfBlockerNG turned off has Core prune them.
+	 * issue #4450: root writes nothing in Core's database folder, so the disable pass leaves Core's lists, even with keep off: the
+	 * keep-off uninstall that runs it removes the database folder whole afterwards.
 	 */
 	public function testTheDisablePassLeavesCoresLists(): void
 	{

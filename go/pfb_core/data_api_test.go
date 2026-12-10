@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -146,5 +148,32 @@ func TestCoreWithADatabaseFolderServesClearFeedData(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(db, "deny")); !os.IsNotExist(err) {
 		t.Errorf("deny after ClearFeedData: %v, want it gone", err)
+	}
+}
+
+// A list that cannot be removed is reported, and the others are still removed.
+func TestClearFeedDataReportsAListItCouldNotRemove(t *testing.T) {
+	db := t.TempDir()
+	plantFeedData(t, db)
+	stuck := filepath.Join(db, "permit")
+	real := removeAll
+	removeAll = func(p string) error {
+		if p == stuck {
+			return errors.New("operation not permitted")
+		}
+		return real(p)
+	}
+	t.Cleanup(func() { removeAll = real })
+
+	err := clearFeedData(t, db, nil)
+
+	if msg := fmt.Sprint(err); apiCode(err) != codeUnavailable || !strings.Contains(msg, "not all removed") ||
+		!strings.Contains(msg, "operation not permitted") {
+		t.Errorf("ClearFeedData with a stuck list = %v, want unavailable naming the failure", err)
+	}
+	for _, name := range feedData {
+		if _, err := os.Lstat(filepath.Join(db, name)); (name == "permit") == os.IsNotExist(err) {
+			t.Errorf("%s after ClearFeedData with permit stuck: %v", name, err)
+		}
 	}
 }
