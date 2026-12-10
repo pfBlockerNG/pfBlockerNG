@@ -147,3 +147,32 @@ func TestALogThatCannotBeTrimmedDoesNotStopTheOthers(t *testing.T) {
 		t.Errorf("extras.log = %q, want it left alone without caps", b)
 	}
 }
+
+// Core's own pfblockerng.log, error.log and extras.log hold lines with no timestamp ("Core Updater: ..."), so an age cap
+// cannot date them: only their line cap applies, and an age cap leaves them as they are rather than emptying them.
+func TestCoresUnstampedLogsKeepTheirLinesUnderAnAgeCap(t *testing.T) {
+	dir := t.TempDir()
+	content := "Core Updater: one\nCore Updater: two\nCore Updater: three\n"
+	for _, name := range []string{"pfblockerng.log", "error.log", "extras.log"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	values := map[string]any{"logMaxDaysLog": int64(30), "logMaxDaysErrlog": int64(30), "logMaxDaysExtraslog": int64(30),
+		"logMaxLinesExtraslog": int64(1)}
+
+	if err := trimCoreLogs(dir, values, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string]string{"pfblockerng.log": content, "error.log": content, "extras.log": "Core Updater: three\n"}
+	for name, w := range want {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != w {
+			t.Errorf("%s = %q, want %q", name, b, w)
+		}
+	}
+}

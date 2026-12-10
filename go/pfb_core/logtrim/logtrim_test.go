@@ -195,3 +195,25 @@ func TestTheTrimLeavesNoScratchFile(t *testing.T) {
 		t.Errorf("the folder holds %v, want the log alone", entries)
 	}
 }
+
+// An age cap past what a time.Duration holds (the settings allow 3,650,000 days, and a margin widens it) keeps a fresh log as
+// it is: it never wraps into a cutoff in the future that drops every line.
+func TestAnAgeCapPastADurationKeepsAFreshLog(t *testing.T) {
+	for name, c := range map[string]Cap{
+		"the largest age cap":          {Days: 3650000},
+		"an age cap widened by margin": {Days: 36500, MarginPct: 200},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := write(t, stamp(1)+",fresh\n")
+
+			trimmed, err := Trim(path, c, Field0, now)
+
+			if err != nil || trimmed {
+				t.Errorf("Trim = %v, %v; want a fresh log left alone", trimmed, err)
+			}
+			if got := read(t, path); got != stamp(1)+",fresh\n" {
+				t.Errorf("log = %q, want it as it was", got)
+			}
+		})
+	}
+}
