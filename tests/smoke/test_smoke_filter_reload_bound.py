@@ -295,6 +295,7 @@ def test_filter_reload_launch_gate_marks_pending_and_names_itself(deployed_vm: S
         deployed_vm.ssh("/bin/rm", "-f", _PENDING_MARKER)
 
         lines_before = int(deployed_vm.ssh("/usr/bin/wc", "-l", h.PFB_LOG).stdout.split()[0])
+        update_before = h.core_update_view(deployed_vm)["update"]
 
         started = time.monotonic()
         result = deployed_vm.ssh(
@@ -313,6 +314,7 @@ def test_filter_reload_launch_gate_marks_pending_and_names_itself(deployed_vm: S
             f"{result.stdout!r} {result.stderr!r}"
         )
         update = h.core_update_view(deployed_vm)["update"]
+        assert update != update_before, f"the trigger started no Update: Core's last is still {update_before}"
         assert update["result"] == "failed", f"Core must record the Update whose reload never launched failed: {update}"
         assert elapsed < _STALLED_SALVAGE_CEILING, (
             f"stuck/environment: the launch-gate pass took {elapsed:.1f}s — nothing should block on a gate refusal"
