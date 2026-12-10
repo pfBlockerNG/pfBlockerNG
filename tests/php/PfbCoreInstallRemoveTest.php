@@ -59,6 +59,20 @@ final class PfbCoreInstallRemoveTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->dir}/log", "root's log folder, empty once Core's is gone");
 	}
 
+	/** An entry of root's left above Core's folders keeps them: only an empty folder of root's goes. */
+	public function testAnEntryOfRootsKeepsItsFolder(): void
+	{
+		file_put_contents("{$this->dir}/db/settings-4.1.xml", 'snapshot');
+		file_put_contents("{$this->dir}/log/pfblockerng.log", 'log');
+
+		pfb_core_install_remove(PfbToggle::Off);
+
+		$this->assertFileDoesNotExist($this->core['dbdir']);
+		$this->assertFileDoesNotExist($this->core['corelogdir']);
+		$this->assertSame('snapshot', file_get_contents("{$this->dir}/db/settings-4.1.xml"));
+		$this->assertSame('log', file_get_contents("{$this->dir}/log/pfblockerng.log"));
+	}
+
 	public function testAKeepOnRemovalKeepsCoresInstall(): void
 	{
 		pfb_core_install_remove(PfbToggle::On);
@@ -186,5 +200,6 @@ final class PfbCoreInstallRemoveTest extends TestCase
 		$this->assertSame(['core'], array_values(array_diff(scandir("{$this->dir}/db"), ['.', '..'])));
 		$this->assertSame(['core'], array_values(array_diff(scandir("{$this->dir}/log"), ['.', '..'])));
 		$this->assertFileExists("{$this->core['dbdir']}/sub/file");
+		$this->assertFileExists("{$this->core['corelogdir']}/sub/file", 'Core may still be writing its logs');
 	}
 }
