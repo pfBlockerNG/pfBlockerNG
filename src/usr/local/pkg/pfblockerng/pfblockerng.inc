@@ -3406,7 +3406,8 @@ function pfb_core_install_remove(PfbToggle $keep): void {
 	if ($keep === PfbToggle::On) {
 		return;
 	}
-	if (isvalidpid($pfb['core_pidfile'])) {
+	// a supervisor that outlived the stop starts Core again
+	if (isvalidpid($pfb['core_pidfile']) || isvalidpid($pfb['core_daemon_pidfile']) || isvalidpid($pfb['core_outpost_pidfile'])) {
 		update_status(" Core is still running, so its folders are kept...");
 		return;
 	}
@@ -3417,25 +3418,19 @@ function pfb_core_install_remove(PfbToggle $keep): void {
 	@rmdir($pfb['logdir']);
 }
 
-/** Remove $path and everything in it, a link as a link (pfSense's rmdir_recursive() follows a link named as its argument). */
+/**
+ * Remove $path and everything in it, a link as a link: rm(1) walks the tree without following a link, also one swapped in while
+ * it walks (pfSense's rmdir_recursive() follows a link named as its argument, and globs it).
+ */
 function pfb_remove_nofollow(string $path): void {
-	if (is_link($path) || (file_exists($path) && !is_dir($path))) {
-		@unlink($path);
-		return;
-	}
-	if (!is_dir($path)) {
-		return;
-	}
-	foreach (scandir($path) ?: array() as $entry) {
-		if ($entry !== '.' && $entry !== '..') {
-			pfb_remove_nofollow("{$path}/{$entry}");
-		}
-	}
-	@rmdir($path);
+	exec('/bin/rm -rf ' . escapeshellarg($path) . ' 2>/dev/null');
 }
 
 /** Remove each entry of root's folder $dir but $keep, Core's subfolder in it, which goes once Core has stopped (issue #4450). */
 function pfb_remove_all_but(string $dir, string $keep): void {
+	if (!is_dir($dir)) {
+		return;
+	}
 	foreach (array_diff(scandir($dir) ?: array(), array('.', '..', basename($keep))) as $entry) {
 		pfb_remove_nofollow("{$dir}/{$entry}");
 	}
