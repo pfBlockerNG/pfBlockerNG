@@ -277,7 +277,10 @@ def test_filter_reload_stall_does_not_block_the_pass(deployed_vm: SmokeVM) -> No
 def test_filter_reload_launch_gate_marks_pending_and_names_itself(deployed_vm: SmokeVM) -> None:
     """A non-executable reload script is the one owned failure: the pass still
     completes (nothing blocks), marks itself pending so the next tick re-applies,
-    and names the gate in the error log."""
+    and names the gate in the error log.
+
+    Since #4327 Core runs the pass: the apply that could not launch the reload exits 1, so Core records the Update
+    `failed` and the CLI returns 1 (the PHP pass it replaced returned 0 and left the failure to the log)."""
     inert_ip = "203.0.113.70"  # RFC 5737 TEST-NET-3, distinct from the other rows
     backed_up = False
     try:
@@ -305,9 +308,12 @@ def test_filter_reload_launch_gate_marks_pending_and_names_itself(deployed_vm: S
         )
         elapsed = time.monotonic() - started
 
-        assert result.returncode in (0, 75), (
-            f"pfb_trigger update returned an unexpected rc={result.returncode}: {result.stdout!r} {result.stderr!r}"
+        assert result.returncode == 1, (
+            f"pfb_trigger update must report the failed apply (rc=1), got rc={result.returncode}: "
+            f"{result.stdout!r} {result.stderr!r}"
         )
+        update = h.core_update_view(deployed_vm)["update"]
+        assert update["result"] == "failed", f"Core must record the Update whose reload never launched failed: {update}"
         assert elapsed < _STALLED_SALVAGE_CEILING, (
             f"stuck/environment: the launch-gate pass took {elapsed:.1f}s — nothing should block on a gate refusal"
         )
