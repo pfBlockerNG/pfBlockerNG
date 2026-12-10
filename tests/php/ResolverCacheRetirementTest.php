@@ -29,7 +29,7 @@ final class ResolverCacheRetirementTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb-cache-retirement-' . bin2hex(random_bytes(8));
 		mkdir($this->dir, 0700);
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
-		$GLOBALS['pfb']['outpostdir'] = $this->dir;
+		$GLOBALS['pfb']['outpostdir'] = $this->dir . '-outpost';	// issue #4450: never where the snapshots are
 		$GLOBALS['pfb']['pkgdbdir'] = $this->dir;
 	}
 

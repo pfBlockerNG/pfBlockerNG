@@ -33,7 +33,7 @@ final class PfbSettingsFamilyTest extends TestCase
 		mkdir($this->root, 0700, TRUE);
 		$GLOBALS['pfb']['dbdir'] = $this->root;
 		$this->savedOutpostdir = $GLOBALS['pfb']['outpostdir'] ?? NULL;
-		$GLOBALS['pfb']['outpostdir'] = $this->root;
+		$GLOBALS['pfb']['outpostdir'] = $this->root . '/outpost';	// issue #4450: never where the snapshots are
 		// issue #4450: the snapshots are in root's folder
 		$this->savedPkgdbdir = $GLOBALS['pfb']['pkgdbdir'] ?? NULL;
 		$GLOBALS['pfb']['pkgdbdir'] = $this->root;
