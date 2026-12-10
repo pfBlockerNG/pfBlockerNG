@@ -1342,7 +1342,7 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 				<dt>Local file:</dt>
 					<dd><code>http(s)://127.0.0.1/filename</code> or <code>/var/db/pfblockerng/filename</code></dd>
 				<dt>GeoIP ISO:</dt>
-					<dd>Set <strong>Format</strong> to <strong>GeoIP</strong> and choose a country from autocomplete. For a local file, set <strong>Format</strong> to <strong>Auto</strong> and enter its path, such as <code>/usr/local/share/GeoIP/cc/US_v4.txt</code>.</dd>
+					<dd>Set <strong>Format</strong> to <strong>GeoIP</strong> and choose a country from autocomplete. For a local file, set <strong>Format</strong> to <strong>Auto</strong> and enter its path, such as <code>/usr/local/share/pfb_core/geoip/cc/US_v4.txt</code>.</dd>
 				<dt>Whois:</dt><dd>Domain name to IP address (for example <code>facebook.com</code>)<br />
 					Note: This will only return a partial list of resolved IPs for each Domain!</dd>
 				<dt>ASN:</dt><dd>ASN to IP address (for example <code>AS32934</code>)

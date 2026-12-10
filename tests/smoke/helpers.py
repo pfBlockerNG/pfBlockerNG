@@ -97,7 +97,7 @@ PFCTL = "/sbin/pfctl"
 
 # issue #1219: where Core's GeoIP conversion (extra:dcc) reads its MaxMind-schema CSVs from —
 # a purely local conversion, no credential gate.
-GEOIP_SHARE_DIR = "/usr/local/share/GeoIP"
+GEOIP_SHARE_DIR = "/usr/local/share/pfb_core/geoip"
 
 # pfSense config API roots (see pfblockerng.inc).
 CFG_GLOBAL = "installedpackages/pfblockerng/config/0"
@@ -810,7 +810,7 @@ _GEOIP_MMDB_PROBE_CC = "BT"
 _PFB_CORE_BIN = "/usr/local/pkg/pfblockerng/core/bin/pfb-core"
 # $pfb['ccdir'] (pfblockerng.inc) -- per-continent/per-ISO-code txt files Core's extra:dcc conversion derives from the
 # CSVs (#3977); teardown_geoip_dataset's cleanup.
-_GEOIP_CCDIR = "/usr/local/share/GeoIP/cc"
+_GEOIP_CCDIR = "/usr/local/share/pfb_core/geoip/cc"
 
 
 def convert_geoip_through_core(vm: SmokeVM, *, timeout: float = 120.0) -> None:

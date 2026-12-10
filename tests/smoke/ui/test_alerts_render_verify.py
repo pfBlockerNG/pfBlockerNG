@@ -111,7 +111,7 @@ DENY_DIR = "/var/db/pfblockerng/deny"
 PERMIT_DIR = "/var/db/pfblockerng/permit"
 MATCH_DIR = "/var/db/pfblockerng/match"
 ET_DIR = "/var/db/pfblockerng/ET"
-GEOIP_CC_DIR = "/usr/local/share/GeoIP/cc"
+GEOIP_CC_DIR = "/usr/local/share/pfb_core/geoip/cc"
 ALIASTABLES_DIR = "/var/db/aliastables"
 
 FEED_A = f"{DENY_DIR}/RVFeedA.txt"

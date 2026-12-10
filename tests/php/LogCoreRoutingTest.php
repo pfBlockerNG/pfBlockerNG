@@ -20,7 +20,7 @@ final class LogCoreRoutingTest extends TestCase
 		'dnsdir' => '/var/db/pfblockerng/dnsbl', 'denydir' => '/var/db/pfblockerng/deny', 'permitdir' => '/var/db/pfblockerng/permit',
 		'matchdir' => '/var/db/pfblockerng/match', 'matchgendir' => '/var/db/pfblockerng/match/generated',
 		'nativedir' => '/var/db/pfblockerng/native', 'aliasdir' => '/var/db/aliastables', 'etdir' => '/var/db/pfblockerng/ET',
-		'ccdir' => '/usr/local/share/GeoIP/cc', 'dnsbldir' => '/var/unbound',
+		'ccdir' => '/usr/local/share/pfb_core/geoip/cc', 'dnsbldir' => '/var/unbound',
 		'blconfig' => ['blacklist_selected' => 'Shallalist', 'item' => [['title' => 'Shallalist']]],
 	];
 
@@ -85,7 +85,7 @@ final class LogCoreRoutingTest extends TestCase
 			'an ET IPRep file'           => ['/var/db/pfblockerng/ET/et.cat', 'download', ['type' => 'etiprep', 'name' => 'et.cat']],
 			// Core offers every file in ET/, as it lists them: a name without a dot too
 			'a dotless ET IPRep file'    => ['/var/db/pfblockerng/ET/iprepdata', 'load', ['type' => 'etiprep', 'name' => 'iprepdata']],
-			'a GeoIP file'               => ['/usr/local/share/GeoIP/cc/Europe_v4.txt', 'load', ['type' => 'GeoIP', 'name' => 'Europe_v4.txt']],
+			'a GeoIP file'               => ['/usr/local/share/pfb_core/geoip/cc/Europe_v4.txt', 'load', ['type' => 'GeoIP', 'name' => 'Europe_v4.txt']],
 			'a DNSBL category file'      => ['/var/db/pfblockerng/shallalist/ads.txt', 'load', ['type' => 'category', 'name' => 'ads.txt', 'folder' => 'shallalist']],
 		];
 	}
