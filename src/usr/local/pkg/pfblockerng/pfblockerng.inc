@@ -748,7 +748,8 @@ $pfb['origdir']		= "{$pfb['dbdir']}/original";
 $pfb['snapdir']		= "{$pfb['dbdir']}/snapshot";	// issue #1084: pristine post-preprocessing feed snapshots (recompute memberlist inputs)
 $pfb['dnsdir']		= "{$pfb['dbdir']}/dnsbl";
 $pfb['dnsorigdir']	= "{$pfb['dbdir']}/dnsblorig";
-$pfb['geoipshare']	= '/usr/local/share/pfb_core/geoip';
+$pfb['coreshare']	= '/usr/local/share/pfb_core';	// issue #4450: Core's share (its GeoIP and ASN table)
+$pfb['geoipshare']	= "{$pfb['coreshare']}/geoip";
 $pfb['ccdir']		= '/usr/local/share/pfb_core/geoip/cc';
 $pfb['ccdir_tmp']	= '/tmp/geoip_cc';
 $pfb['dnsbl_tmp']	= '/tmp/dnsbl_tmp';
@@ -3394,13 +3395,44 @@ function pfb_pkg_ver() {
 
 
 /**
- * Package removal, once pfb_core is stopped: Keep Settings off deletes Core's state directory (its data and lock: it holds no
- * settings, which live in config.xml); on, it stays for the reinstall (issue #3842).
+ * issue #4450: a keep-off package removal removes Core's install, after Core has stopped: its database folder (the subfolder of
+ * root's), its log and state folders (issue #3842: Core's data and lock; its settings live in config.xml) and its share. Core's
+ * user may have made any of them, or anything in them, a link to a file of root's, so a link is removed as a link and never
+ * followed. Root's database and log folders above Core's go once empty. A Core still running keeps its install (it could write
+ * there again), and the removal says so; keep on leaves it for the reinstall.
  */
-function pfb_core_state_teardown(PfbToggle $keep): void {
+function pfb_core_install_remove(PfbToggle $keep): void {
 	global $pfb;
-	if ($keep !== PfbToggle::On) {
-		rmdir_recursive($pfb['core_state']);
+	if ($keep === PfbToggle::On) {
+		return;
+	}
+	// a supervisor that outlived the stop starts Core again
+	if (isvalidpid($pfb['core_pidfile']) || isvalidpid($pfb['core_daemon_pidfile']) || isvalidpid($pfb['core_outpost_pidfile'])) {
+		update_status(" Core is still running, so its folders are kept...");
+		return;
+	}
+	foreach (array($pfb['dbdir'], $pfb['corelogdir'], $pfb['core_state'], $pfb['coreshare']) as $path) {
+		pfb_remove_nofollow($path);
+	}
+	@rmdir($pfb['pkgdbdir']);
+	@rmdir($pfb['logdir']);
+}
+
+/**
+ * Remove $path and everything in it, a link as a link: rm(1) walks the tree without following a link, also one swapped in while
+ * it walks (pfSense's rmdir_recursive() follows a link named as its argument, and globs it).
+ */
+function pfb_remove_nofollow(string $path): void {
+	exec('/bin/rm -rf ' . escapeshellarg($path) . ' 2>/dev/null');
+}
+
+/** Remove each entry of root's folder $dir but $keep, Core's subfolder in it, which goes once Core has stopped (issue #4450). */
+function pfb_remove_all_but(string $dir, string $keep): void {
+	if (!is_dir($dir)) {
+		return;
+	}
+	foreach (array_diff(scandir($dir) ?: array(), array('.', '..', basename($keep))) as $entry) {
+		pfb_remove_nofollow("{$dir}/{$entry}");
 	}
 }
 
@@ -20283,10 +20315,11 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	// Maintain pfBlockerNG settings and database files if $pfb['keep'] is ON.
 	if ($pfb['keep'] !== PfbToggle::On) {
 		update_status(" Removing all customizations/data...");
-		// Remove pfBlockerNG log, DB and driver folders: root's database folder, Core's subfolder with it, as 4.0 removed it
-		rmdir_recursive("{$pfb['pkgdbdir']}");
+		// Remove the driver's folder and root's database and log folders, as 4.0 removed them; Core's subfolders in them go once
+		// it has stopped (pfb_core_install_remove())
 		rmdir_recursive("{$pfb['outpostdir']}");
-		rmdir_recursive("{$pfb['logdir']}");
+		pfb_remove_all_but($pfb['pkgdbdir'], $pfb['dbdir']);
+		pfb_remove_all_but($pfb['logdir'], $pfb['corelogdir']);
 
 		// ADR-38: remove the dedicated syslog-export log + its newsyslog rotations.
 		// It lives at /var/log/pfblockerng_syslog.log (outside logdir), so it is not
@@ -20308,7 +20341,7 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	unlink_if_exists('/usr/local/sbin/clog_pfb');
 	unlink_if_exists('/usr/bin/tail_pfb');
 	stop_service('pfb_core');
-	pfb_core_state_teardown($pfb['keep']);
+	pfb_core_install_remove($pfb['keep']);
 	pfb_crowdsec_teardown();
 	unlink_if_exists(PFB_CORE_RCFILE);
 	unlink_if_exists('/usr/local/etc/rc.d/pfb_filter.sh');
