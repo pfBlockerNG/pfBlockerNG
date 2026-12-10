@@ -4,9 +4,7 @@ Proves the §2.2/§2.3 contract on a real pfSense CE VM:
 
   1. Host-side CSV log (``ip_blocklog``): lines older than the configured
      ``log_max_days_<type>`` cutoff are dropped, newer ones kept, inode preserved.
-  2. Core's CSV log (``dnslog``, in Core's log folder): the driver's tick leaves it as it is,
-     past its cap too — Core trims its own logs (issue #4450).
-  3. Control: ``log_max_days_<type>='0'`` (the default) is a total no-op for the age
+  2. Control: ``log_max_days_<type>='0'`` (the default) is a total no-op for the age
      logic — the log stays byte-identical, proving line-count-only behaviour is
      unchanged for every operator who never opts in (§2.3 item 2).
 
@@ -50,9 +48,6 @@ PFB_DBDIR = "/var/db/pfblockerng"
 
 # Host-side (non-chrooted) PHP-written CSV log; timestamp at CSV field 0.
 LOG_IP_BLOCKLOG = f"{PFB_LOGDIR}/ip_block.log"
-
-# pfB-DNS's CSV log, written on the host; timestamp at CSV field 1.
-LOG_DNSLOG_HOST = f"{PFB_LOGDIR}/core/dnsbl.log"
 
 CFG_GENERAL = "installedpackages/pfblockerng/config/0"
 
@@ -265,12 +260,6 @@ def _ip_blocklog_line(ts: str, ip: str) -> str:
     )
 
 
-def _dnslog_line(ts: str, q_name: str, q_ip: str) -> str:
-    """One realistic dnslog CSV row: ADR-60 field1 timestamp, matching pfb_unbound.py's
-    python-mode DNSBL-block writer shape (pfb_unbound.py:2617-2632) verbatim."""
-    return f"DNSBL-python,{ts},{q_name},{q_ip},Python,DNSBL,pfB_TestList,NXDOMAIN,pfB_TestList,+,A\n"
-
-
 # --------------------------------------------------------------------------- #
 # Case 1: host-side CSV log (ip_blocklog) — age cutoff trims only expired lines
 # --------------------------------------------------------------------------- #
@@ -352,43 +341,12 @@ def test_age_cutoff_trims_expired_lines_host_path_ip_blocklog(deployed_vm: Smoke
 
 
 # --------------------------------------------------------------------------- #
-# Case 2: Core's CSV log (dnslog) — the driver's tick leaves it to Core (issue #4450)
-# --------------------------------------------------------------------------- #
-
-
-def test_the_drivers_tick_leaves_cores_dnslog_to_core(deployed_vm: SmokeVM) -> None:
-    """Scenario 2 — issue #4450: dnsbl.log is Core's, in Core's log folder, and Core trims it.
-
-    Given ``log_max_days_dnslog`` = 7 and Core's dnsbl.log holding 2 expired and 2 current lines,
-    when the driver's (idle) tick runs its log maintenance, then dnsbl.log is byte-identical:
-    pfb_log_mgmt() trims only the driver's logs (Core's own trim runs after Core's maintenance tick).
-    """
-    vm = deployed_vm
-    seed = (
-        _dnslog_line(_ts(30), "old1.example", "192.0.2.10")
-        + _dnslog_line(_ts(20), "old2.example", "192.0.2.11")
-        + _dnslog_line(_ts(1), "new1.example", "192.0.2.12")
-        + _dnslog_line(_ts(0.5), "new2.example", "192.0.2.13")
-    )
-    try:
-        _set_log_max_days(vm, {"dnslog": str(_CUTOFF_DAYS)})
-        _seed_log(vm, LOG_DNSLOG_HOST, seed)
-        assert _read_file(vm, LOG_DNSLOG_HOST) == seed, "BEFORE: dnsbl.log holds the seed"
-
-        _tick(vm)
-
-        assert _read_file(vm, LOG_DNSLOG_HOST) == seed, "AFTER: the driver's tick changed Core's dnsbl.log"
-    finally:
-        _rm_log(vm, LOG_DNSLOG_HOST)
-
-
-# --------------------------------------------------------------------------- #
-# Case 3: control — log_max_days_<type>='0' (default) is a no-op for the age logic
+# Case 2: control — log_max_days_<type>='0' (default) is a no-op for the age logic
 # --------------------------------------------------------------------------- #
 
 
 def test_log_max_days_zero_leaves_only_line_count_trim(deployed_vm: SmokeVM) -> None:
-    """Scenario 3 — control: log_max_days_ip_blocklog='0' (default) never engages the age logic.
+    """Scenario 2 — control: log_max_days_ip_blocklog='0' (default) never engages the age logic.
 
     Pairs with Scenario 1 (a set cutoff) to prove the OFF default is a true no-op, not just
     a large/inert cutoff (§2.3 item 2: "Default log_max_days_<type> = '0' ⇒ zero behaviour

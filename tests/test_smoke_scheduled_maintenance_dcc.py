@@ -25,7 +25,7 @@ BLACKLIST_ENABLE = "installedpackages/pfblockerngblacklist/blacklist_enable"
 UPDATE_REQUEST = f"{h.CORE_STATE_DIR}/update.log.request"
 UPDATE_RESULT = f"{h.CORE_STATE_DIR}/update.log.result"
 UPDATE_STATUS = f"{h.CORE_STATE_DIR}/update.log.status"
-EXTRAS_LOG = f"{h.PFB_LOGDIR}/extras.log"
+EXTRAS_LOG = f"{h.CORE_LOGDIR}/extras.log"
 DIAGNOSTIC_CHUNK = 16_384
 
 
