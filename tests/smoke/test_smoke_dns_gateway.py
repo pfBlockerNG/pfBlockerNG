@@ -2452,7 +2452,8 @@ def test_an_apply_whose_generation_fails_returns_with_the_failure_reported(
     vm = gw.vm
     _seed_listener_settings(gui)
     prior = {key: h.config_get(vm, h.dns_config_path(key)) for key in LAN_ONLY_LISTS}
-    plain_prior = h.config_get(vm, "unbound/port")
+    # absent and empty are two states: restoring an absent port as "" leaves the Resolver unlike it was
+    plain_prior = h.config_get_state(vm, "unbound/port")
     try:
         _set_lists(vm, LAN_ONLY_LISTS)
         _apply(vm)
@@ -2485,11 +2486,7 @@ def test_an_apply_whose_generation_fails_returns_with_the_failure_reported(
     finally:
         vm.ssh("pkill -x nc", timeout=30)
         # the port first: a box left on 1053 breaks every later smoke
-        _php_ok(
-            vm,
-            f"config_set_path('unbound/port', {h._php_str(plain_prior)}); write_config('smoke: restore plain port');",
-            "restore plain port",
-        )
+        h.config_restore_state(vm, "unbound/port", plain_prior)
         _set_lists(vm, prior)
         _apply(vm)
         with contextlib.suppress(RuntimeError):
@@ -2809,7 +2806,8 @@ def test_managed_vips_exclude_all_custom_ports_and_ddr_uses_bound_standard_ports
     }
     _seed_listener_settings(gui)
     prior = {key: h.config_get(vm, h.dns_config_path(key)) for key in settings}
-    plain_prior = h.config_get(vm, "unbound/port")
+    # absent and empty are two states: restoring an absent port as "" leaves the Resolver unlike it was
+    plain_prior = h.config_get_state(vm, "unbound/port")
     try:
         _set_lists(vm, settings)
         _php_ok(vm, "config_set_path('unbound/port', '1053'); write_config('smoke: custom plain port');", "plain port")
@@ -2977,11 +2975,7 @@ def test_managed_vips_exclude_all_custom_ports_and_ddr_uses_bound_standard_ports
             },
         )
         _set_lists(vm, prior)
-        _php_ok(
-            vm,
-            f"config_set_path('unbound/port', {h._php_str(plain_prior)}); write_config('smoke: restore plain port');",
-            "restore plain port",
-        )
+        h.config_restore_state(vm, "unbound/port", plain_prior)
         _apply(vm)
         cleanup = (
             h.config_get(vm, f"{h.CFG_GLOBAL}/pfb_dns_listen_vip_only"),
