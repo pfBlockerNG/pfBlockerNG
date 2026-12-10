@@ -694,8 +694,10 @@ def test_post_hook_output_reaches_the_main_log_once(deployed_vm: SmokeVM) -> Non
     the Core Updater then writes it to the Update's transcript as it runs.
 
     Given an enabled post hook that emits a marker, waits on an explicit release marker, then emits a closing marker,
-    When a detached verb, its stdout appended to the main log, runs a pass and the hook is released,
-    Then each marker is in the main log exactly once.
+    When a detached verb, its stdout appended to the driver's log as the GUI's mwexec_bg does, runs a pass and the hook
+      is released,
+    Then each marker is in Core's main log exactly once, and the driver's log holds no copy (issue #4450: the two
+      logs are separate files, so an echoed transcript would land in the driver's).
     """
     token = "stream"
     stream_marker = f"STREAM_{token}_MARK"
@@ -721,9 +723,11 @@ def test_post_hook_output_reaches_the_main_log_once(deployed_vm: SmokeVM) -> Non
     assert not h.hook_marker_exists(deployed_vm, emitted_marker), "emitted marker present before launch (stale state?)"
     persisted_before = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, stream_marker)
     persisted_before_done = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, done_marker)
+    echoed_before = h.count_log_marker(deployed_vm, h.PFB_LOG, stream_marker)
 
     persisted_delta = -1
     persisted_delta_done = -1
+    echoed_delta = -1
     try:
         # Detached, its stdout appended to the main log as the GUI's mwexec_bg does.
         deployed_vm.ssh(
@@ -738,6 +742,7 @@ def test_post_hook_output_reaches_the_main_log_once(deployed_vm: SmokeVM) -> Non
             h.wait_no_active_pfb_task(deployed_vm, timeout=40.0)
             persisted_delta = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, stream_marker) - persisted_before
             persisted_delta_done = h.count_log_marker(deployed_vm, h.CORE_MAIN_LOG, done_marker) - persisted_before_done
+            echoed_delta = h.count_log_marker(deployed_vm, h.PFB_LOG, stream_marker) - echoed_before
         finally:
             h.clear_update_hooks(deployed_vm)
             deployed_vm.ssh("/bin/rm", "-f", emitted_marker, release_marker)
@@ -749,6 +754,10 @@ def test_post_hook_output_reaches_the_main_log_once(deployed_vm: SmokeVM) -> Non
     assert persisted_delta_done == 1, (
         f"hook marker {done_marker!r} was persisted into {h.CORE_MAIN_LOG} {persisted_delta_done} time(s) "
         f"for one hook run (expected exactly 1):\n{log}"
+    )
+    assert echoed_delta == 0, (
+        f"hook marker {stream_marker!r} reached {h.PFB_LOG} {echoed_delta} time(s) through the verb's stdout "
+        f"(expected none: the CLI echoes the Update's log only to a terminal)"
     )
 
 

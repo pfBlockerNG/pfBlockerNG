@@ -15,7 +15,8 @@ process's own captured stdout/stderr) cover:
   GUI would render.
 
 Both tests also assert (issue #988) that a hook's stdout during a lifecycle callback lands
-in the PERSISTED Core ``pfblockerng.log`` (``h.CORE_MAIN_LOG``, Core runs the hooks), not only the GUI's live stream.
+in the PERSISTED ``pfblockerng.log``, not only the GUI's live stream: Core's (``h.CORE_MAIN_LOG``) for the update hooks
+a reinstall's Update runs, the driver's (``h.PFB_LOG``) for the uninstall hooks, whose one-shot runner writes there.
 
 Both tests drive ``/usr/local/sbin/pfSense-upgrade`` directly (the same binary
 ``pkg_mgr_install.php`` shells out to for "Update now" / "Remove"), reproducing what the
@@ -306,8 +307,8 @@ def test_uninstall_runs_hook_tears_down_and_is_gui_visible(repo_vm: SmokeVM) -> 
         assert not h.hook_marker_exists(vm, post_marker), "post marker present before uninstall (stale state?)"
 
         # ---- WHEN: GUI delete path (op 'delete' -> pre-deinstall disable pass) ---- #
-        log_pre_before = h.count_log_marker(vm, h.CORE_MAIN_LOG, pre_line)
-        log_post_before = h.count_log_marker(vm, h.CORE_MAIN_LOG, post_line)
+        log_pre_before = h.count_log_marker(vm, h.PFB_LOG, pre_line)
+        log_post_before = h.count_log_marker(vm, h.PFB_LOG, post_line)
         gui_proc = vm.ssh(PFSENSE_UPGRADE, "-y", "-l", GUI_LOG_DELETE, "-r", PKG_NAME, timeout=600)
         gui_log = _gui_log_tail(vm, GUI_LOG_DELETE)
         diag = f"pfSense-upgrade -r rc={gui_proc.returncode}\nGUI log tail:\n{gui_log}\n{h.deinstall_debug(vm)}"
@@ -347,12 +348,11 @@ def test_uninstall_runs_hook_tears_down_and_is_gui_visible(repo_vm: SmokeVM) -> 
         )
         # issue #988: same lifecycle-branch call site as the reinstall test (only the
         # PFB_PRE_UNINSTALL context value differs) — same persist call fires here too.
-        assert h.count_log_marker(vm, h.CORE_MAIN_LOG, pre_line) > log_pre_before, (
-            f"pre hook stdout marker {pre_line!r} did not reach the persisted {h.CORE_MAIN_LOG} after the GUI uninstall"
+        assert h.count_log_marker(vm, h.PFB_LOG, pre_line) > log_pre_before, (
+            f"pre hook stdout marker {pre_line!r} did not reach the persisted {h.PFB_LOG} after the GUI uninstall"
         )
-        assert h.count_log_marker(vm, h.CORE_MAIN_LOG, post_line) > log_post_before, (
-            f"post hook stdout marker {post_line!r} did not reach the persisted "
-            f"{h.CORE_MAIN_LOG} after the GUI uninstall"
+        assert h.count_log_marker(vm, h.PFB_LOG, post_line) > log_post_before, (
+            f"post hook stdout marker {post_line!r} did not reach the persisted {h.PFB_LOG} after the GUI uninstall"
         )
     finally:
         h.clear_update_hooks(vm)
