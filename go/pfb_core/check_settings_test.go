@@ -118,6 +118,8 @@ func TestCheckSettingsRefusesWhatCoreRefusesToLoad(t *testing.T) {
 		`{"ingest":{"proxyUrl":"ftp://x"}}`,
 		`{"feeds/ipv4":{"groups":[{"name":"a","action":"nosuch"}]}}`,
 		`{"feeds/ipv4":{"groups":[{"name":"a"},{"name":"a"}]}}`,
+		`{"ingest":{"proxyUrl":"ftp://x"},"dns":{"idnMode":"all","decisionCacheMax":-1}}`, // the first of several
+		`{"nosuch":{},"dns":{"decisionCacheMax":-1}}`,                                     // a field before an unknown projection
 	} {
 		code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, projections)
 		if code != 1 {
