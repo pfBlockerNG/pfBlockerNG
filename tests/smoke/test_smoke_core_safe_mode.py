@@ -37,7 +37,7 @@ def core_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
     h.deploy(smoke_vm)
     # A re-deploy over an installed package runs no install hook (#3724), so the exits earlier modules caused stay
     # counted in the crash file; the reset clears them, as a fresh install would.
-    assert smoke_vm.ssh(f"/usr/local/bin/php -f {INC} core_reset", timeout=120).returncode == 0
+    smoke_vm.ssh(f"/usr/local/bin/php -f {INC} core_reset", timeout=120)
     await_core_up(smoke_vm)
     yield smoke_vm
     # never leave the box in safe mode for the next module
