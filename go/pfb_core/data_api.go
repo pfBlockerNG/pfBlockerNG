@@ -46,7 +46,7 @@ func dataMethods(db string, gate *update.Gate) map[string]method {
 			}
 			switch {
 			case errors.Is(err, update.ErrRunning):
-				return nil, newError(codeConflict, "an Update holds Core's admission and may write the lists; ask again after it")
+				return nil, newError(codeConflict, "an Update, or Core's maintenance, holds Core's admission, and an Update may write the lists; ask again after it")
 			case err != nil && !ran:
 				return nil, newError(codeUnavailable, "nothing was removed: "+err.Error())
 			case err != nil:
