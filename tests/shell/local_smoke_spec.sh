@@ -16,8 +16,8 @@
 # instead of the expected exit code). The N=1-default and the flag-validation
 # guards (--filter, non-smoke --marker, non-integer/zero --shards) also fail
 # pre-change for the same reason (any --shards flag at all is "unknown").
-# After implementation those flip to green; the N=1-compat examples
-# independently confirm --shards changes nothing when N=1 or absent.
+# After implementation those flip to green. Since issue #4558 a full run with no
+# --shards defaults to four shards; rows that pin the bootstrap pass --shards 1.
 
 Describe 'local-smoke.sh --shards'
   SCRIPT="${PFB_ROOT}/scripts/local-smoke.sh"
@@ -102,20 +102,52 @@ FAKEEOF
     End
   End
 
-  # ── N=1 compat pin: no --shards flag ─ byte-identical to pre-#797 ────────── #
-  Describe 'no --shards flag (default N=1)'
-    It 'makes a single select-box invocation with no --shard tagging at all'
+  # ── issue #4558: a full run shards by default ─────────────────────────────── #
+  # An unsharded full run outlived the 2-hour background-task limit (#4450). A run
+  # with no --filter, no non-default --marker and no --shards now leases four boxes;
+  # an explicit --shards, and any scoped run, keeps its single box.
+  four_boxes() { PFB_BOXES='b1@x b2@x b3@x b4@x'; export PFB_BOXES; }
+
+  Describe 'full run, no --shards flag (default 4, issue #4558)'
+    It 'launches four shard-tagged select-box invocations'
+      BeforeCall 'four_boxes'
       When call run_and_diag --ref dummy
+      The line 1 of output should equal 'exit=0'
+      The line 2 of output should equal 'calls=4'
+      The output should include "--shard '3'"
+      The output should include "--shard-total '4'"
+    End
+
+    It 'refuses before leasing when PFB_BOXES lists fewer than four boxes, naming --shards 1'
+      When call run_and_diag --ref dummy
+      The line 1 of output should equal 'exit=2'
+      The line 2 of output should equal 'calls=0'
+      The output should include '--shards 1'
+    End
+  End
+
+  Describe '--shards 1 (explicit)'
+    It 'wins over the full-run default: one untagged invocation from a four-box pool'
+      BeforeCall 'four_boxes'
+      When call run_and_diag --ref dummy --shards 1
       The line 1 of output should equal 'exit=0'
       The line 2 of output should equal 'calls=1'
       The output should not include "--shard "
     End
   End
 
-  # ── N=1 compat pin: explicit --shards 1 ─ same as no flag ────────────────── #
-  Describe '--shards 1 (explicit)'
-    It 'behaves exactly like no flag: a single untagged select-box invocation'
-      When call run_and_diag --ref dummy --shards 1
+  Describe 'scoped runs stay on one box'
+    It 'runs a --filter selection as one untagged invocation from a four-box pool'
+      BeforeCall 'four_boxes'
+      When call run_and_diag --ref dummy --filter x
+      The line 1 of output should equal 'exit=0'
+      The line 2 of output should equal 'calls=1'
+      The output should not include "--shard "
+    End
+
+    It 'runs a non-default --marker as one untagged invocation from a four-box pool'
+      BeforeCall 'four_boxes'
+      When call run_and_diag --ref dummy --marker ui_render
       The line 1 of output should equal 'exit=0'
       The line 2 of output should equal 'calls=1'
       The output should not include "--shard "
@@ -194,7 +226,7 @@ FAKEEOF
       # smoke-on-box.sh refuses to run while the floor is above 53 (the non-root mock DNS
       # binds :53), and it is the caller that holds the privilege to lower it -- so the
       # bootstrap must do it, and must do it BEFORE the handoff.
-      When call run_and_diag --ref dummy
+      When call run_and_diag --ref dummy --shards 1
       The line 1 of output should equal 'exit=0'
       The line 2 of output should equal 'calls=1'
       The output should include 'sysctl -w net.ipv4.ip_unprivileged_port_start=53'
@@ -207,7 +239,7 @@ FAKEEOF
       # stubs/python supports root conftest; tests/smoke/ is the suite; go/ is the DNS
       # gateway's source, which test_smoke_dns_gateway.py builds on the box (issue #3513);
       # packaging/ defines the nightly package the box builds (issue #4322).
-      When call run_and_diag --ref dummy
+      When call run_and_diag --ref dummy --shards 1
       The line 1 of output should equal 'exit=0'
       The output should include 'git sparse-checkout set src scripts stubs/python tests/smoke go packaging'
       The output should not include 'pkg-site'
@@ -247,7 +279,7 @@ FAKEEOF
         export SMOKE_PFSENSE_REF CIVM_REF SMOKE_PHP_VERSION SMOKE_PY_FLAVOR
       }
       BeforeCall 'smoke_values'
-      When call run_and_diag --ref dummy
+      When call run_and_diag --ref dummy --shards 1
       The line 1 of output should equal 'exit=0'
       The output should include 'exec env'
       The output should include "SMOKE_PFSENSE_REF='ghcr.io/example/pfsense-plus:26.03'"
@@ -267,7 +299,7 @@ FAKEEOF
   # ── --git-remote (issue #2497): per-run git source, default origin ────────── #
   Describe '--git-remote'
     It 'substitutes the given remote into BOTH bootstrap fetches (ref + ci-metadata)'
-      When call run_and_diag --ref dummy --git-remote 'git://10.20.41.1/pfBlockerNG.git'
+      When call run_and_diag --ref dummy --shards 1 --git-remote 'git://10.20.41.1/pfBlockerNG.git'
       The line 1 of output should equal 'exit=0'
       The line 2 of output should equal 'calls=1'
       The output should include "git fetch --quiet 'git://10.20.41.1/pfBlockerNG.git' 'dummy'"
@@ -277,7 +309,7 @@ FAKEEOF
     End
 
     It 'defaults to origin when neither flag nor env is given'
-      When call run_and_diag --ref dummy
+      When call run_and_diag --ref dummy --shards 1
       The line 1 of output should equal 'exit=0'
       The line 2 of output should equal 'calls=1'
       The output should include "git fetch --quiet 'origin' 'dummy'"
@@ -287,7 +319,7 @@ FAKEEOF
     It 'honours PFB_GIT_REMOTE from the environment, with the flag taking precedence'
       preserve_env() { PFB_GIT_REMOTE='env-remote'; export PFB_GIT_REMOTE; }
       BeforeCall 'preserve_env'
-      When call run_and_diag --ref dummy --git-remote flag-remote
+      When call run_and_diag --ref dummy --shards 1 --git-remote flag-remote
       The line 1 of output should equal 'exit=0'
       The output should include "git fetch --quiet 'flag-remote' 'dummy'"
       The output should not include "env-remote"
@@ -303,14 +335,14 @@ FAKEEOF
     It 'honours PFB_GIT_REMOTE alone (no flag) — review B2: env support must be failable'
       env_only() { PFB_GIT_REMOTE='env-remote'; export PFB_GIT_REMOTE; }
       BeforeCall 'env_only'
-      When call run_and_diag --ref dummy
+      When call run_and_diag --ref dummy --shards 1
       The line 1 of output should equal 'exit=0'
       The line 2 of output should equal 'calls=1'
       The output should include "git fetch --quiet 'env-remote' 'dummy'"
     End
 
     It 'seeds a NEUTRAL ci-metadata ref for a non-origin remote and exports MATRIX_REF (review B3)'
-      When call run_and_diag --ref dummy --git-remote mirror-remote
+      When call run_and_diag --ref dummy --shards 1 --git-remote mirror-remote
       The line 1 of output should equal 'exit=0'
       # the box-side read-version-matrix.sh must be pointed at the seeded ref, so its
       # own tolerated `git fetch origin ci-metadata` cannot clobber the seed
@@ -320,13 +352,13 @@ FAKEEOF
     End
 
     It 'hands the on-box run the remote it fetched the ref from (issue #3455: P is fetched from it)'
-      When call run_and_diag --ref dummy --git-remote mirror-remote
+      When call run_and_diag --ref dummy --shards 1 --git-remote mirror-remote
       The line 1 of output should equal 'exit=0'
       The output should include "PFB_GIT_REMOTE='mirror-remote'"
     End
 
     It 'hands the on-box run origin when no remote is named'
-      When call run_and_diag --ref dummy
+      When call run_and_diag --ref dummy --shards 1
       The line 1 of output should equal 'exit=0'
       The output should include "PFB_GIT_REMOTE='origin'"
     End
@@ -340,7 +372,7 @@ FAKEEOF
     End
 
     It 'keeps the default origin path on the classic refspec with MATRIX_REF empty'
-      When call run_and_diag --ref dummy
+      When call run_and_diag --ref dummy --shards 1
       The line 1 of output should equal 'exit=0'
       The output should include "'ci-metadata:refs/remotes/origin/ci-metadata'"
       The output should include "MATRIX_REF=''"
@@ -365,7 +397,7 @@ FAKEEOF
     It 'does not forward an inherited opt-in without the flag'
       inherited_exception() { SMOKE_SCHEDULED_EXCEPTION=allow; export SMOKE_SCHEDULED_EXCEPTION; }
       BeforeCall 'inherited_exception'
-      When call run_and_diag --ref dummy
+      When call run_and_diag --ref dummy --shards 1
       The line 1 of output should equal 'exit=0'
       The line 2 of output should equal 'calls=1'
       The output should not include '--scheduled-exception'
@@ -500,7 +532,7 @@ FAKEEOF
     run_short_head() {
       _full="$(git_fixture -C "${PFB_ROOT}" rev-parse HEAD)"
       _short="$(printf '%.7s' "$_full")"
-      run_and_diag --ref "$_short"
+      run_and_diag --ref "$_short" --shards 1
       _boot="$(cat "$CALLS_DIR"/* 2>/dev/null)"
       case "$_boot" in
         *"git fetch --quiet 'origin' '${_full}'"*) printf 'EXPANDED=1\n' ;;
@@ -534,7 +566,7 @@ FAKEEOF
   Describe 'branch present on the box remote'
     present_branch() {
       true > "${WORK}/ls-remote-ok"
-      run_and_diag --ref dummy
+      run_and_diag --ref dummy --shards 1
     }
     It 'leases once after a successful ls-remote'
       When call present_branch
@@ -613,7 +645,7 @@ SELECT
   AfterEach 'teardown_pid_fd'
 
   run_pid_fd_diag() {
-    _out="$(sh "$SCRIPT" --ref dummy 2>&1)"
+    _out="$(sh "$SCRIPT" --ref dummy --shards 1 2>&1)"
     _rc=$?
     _git_calls=0
     _mutations=0

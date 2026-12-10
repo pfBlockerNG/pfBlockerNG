@@ -51,7 +51,9 @@ FAKEEOF
   call_count() { find "$CALLS_DIR" -type f 2>/dev/null | wc -l | tr -d ' '; }
 
   run_and_diag() {
-    _out="$(sh "$SCRIPT" "$@" 2>&1)"
+    # --shards 1: these rows pin the bootstrap, not sharding; a full run now defaults to
+    # four shards (issue #4558) and this pool holds one box.
+    _out="$(sh "$SCRIPT" --shards 1 "$@" 2>&1)"
     _rc=$?
     printf 'exit=%s\n' "$_rc"
     printf 'calls=%s\n' "$(call_count)"
@@ -95,7 +97,7 @@ FAKEEOF
   # `eval` runs in WORK, so a quote break-out shows up as a file there.
   run_hostile() {
     _flag="$1"; _value="$2"
-    sh "$SCRIPT" --ref dummy "$_flag" "$_value" >/dev/null 2>&1
+    sh "$SCRIPT" --ref dummy --shards 1 "$_flag" "$_value" >/dev/null 2>&1
     _fragment="$(sed -n 's/.*sh scripts\/smoke-on-box\.sh //p' "$CALLS_DIR"/*)"
     _literal=no
     cd "$WORK" || return 1
