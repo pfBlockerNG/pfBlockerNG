@@ -379,7 +379,10 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 		`]},"feeds/ipv4":{"groups":[]},"feeds/ipv6":{"groups":[]},` +
 		`"hooks":{"rows":[]},"ingest":{"applyWindow":"","dnsblIp":false,"dnsblParseMode":"ports","feedHostAllowlist":[],"feedHostFilter":true,"feedSanity":false,"proxyPassword":"","proxyUnusable":false,"proxyUrl":"",` +
 		`"proxyUser":"","scheduledWorkDisabled":false,"selfAddresses":[],"skipFeedLimit":0,"suppression":true,"suppressionCidrV4":0,"suppressionCidrV6":0},` +
-		`"maintenance":{"clearDnsblCounters":"never","clearIpCounters":"never","enabled":false,"metricsExport":false,"scheduledWorkDisabled":false},` +
+		`"maintenance":{"clearDnsblCounters":"never","clearIpCounters":"never","enabled":false,` +
+		`"logMaxDaysDnsblParseErr":0,"logMaxDaysDnslog":0,"logMaxDaysDnsreplylog":0,"logMaxDaysErrlog":0,"logMaxDaysExtraslog":0,"logMaxDaysIpParseErr":0,"logMaxDaysLog":0,` +
+		`"logMaxLinesDnsblParseErr":20000,"logMaxLinesDnslog":20000,"logMaxLinesDnsreplylog":20000,"logMaxLinesErrlog":20000,"logMaxLinesExtraslog":20000,` +
+		`"logMaxLinesIpParseErr":20000,"logMaxLinesLog":20000,"logTrimMarginPct":0,"metricsExport":false,"scheduledWorkDisabled":false},` +
 		`"pfbdns":{"cacheMaxTime":3600,"cacheSize":10000,"customServers":"","ddr":false,"ddrDoH443Interfaces":"","dnsName":"","doh":false,"dohInterfaces":"all",` +
 		`"dohPort":"4443","dohPort6":"","dohTrusted":"","doq":false,"doqInterfaces":"all","doqPort":"853","doqPort6":"","dot":false,"dotInterfaces":"all","dotPort":"853","dotPort6":"",` +
 		`"interfaces":"all","mode":"unbound","servers":"system","transport":"normal","vipOnly":false},` +

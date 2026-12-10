@@ -60,9 +60,10 @@ final class FilterDaemonRedirectTest extends TestCase
 	public function testTheFilterDaemonTailsPfbDnsLogsInCoresFolder(): void
 	{
 		$start = $this->startBody('pfb_filter.sh', 'pfb_filter_service');
+		$core = "{$GLOBALS['pfb']['logdir']}/core";
 
 		$this->assertStringContainsString(
-			'/var/log/pfblockerng/core/dnsbl.log /var/log/pfblockerng/core/dns_reply.log |',
+			"{$core}/dnsbl.log {$core}/dns_reply.log |",
 			$start,
 			"the filter-log daemon must tail dnsbl.log and dns_reply.log in Core's log folder"
 		);

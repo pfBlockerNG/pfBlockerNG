@@ -55,6 +55,7 @@ final class PfbCoreServiceTest extends TestCase
 				'core_state'          => 'db/pfb_core',
 				'dbdir'               => 'dbdir',
 				'logdir'              => 'log',
+				'corelogdir'          => 'log/core',
 				'schedule_state_dir'  => 'etc',
 				'core_log'            => 'log/core.log',
 				'core_pidfile'        => 'run/pfb_core.pid',
