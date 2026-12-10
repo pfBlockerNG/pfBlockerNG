@@ -1,9 +1,9 @@
 #!/bin/sh
 # local-smoke.sh — run the ADR-04 live-VM smoke suite locally via a leased LXC box.
 #
-# Leases one box from the PFB_BOXES pool (scripts/select-box.sh), bootstraps it
-# to the requested git ref, and runs the ENTIRE smoke suite ON the box with the box's
-# own tools — images, build, pytest all run there. The orchestrator only provides the
+# Leases boxes from the PFB_BOXES pool (scripts/select-box.sh), one per shard (four
+# for a full run, see --shards), bootstraps each to the requested git ref, and runs
+# the smoke suite ON the boxes with each box's own tools — images, build, pytest all run there. The orchestrator only provides the
 # bootstrap command. The box needs qemu, oras and uv; SMOKE_GHCR_TOKEN,
 # SMOKE_ADMIN_USER, SMOKE_ADMIN_PASSWORD, SMOKE_LANE, PFB_DIAG_DIR and
 # PFB_LAN_REGISTRY are inherited from the box's own environment.
@@ -20,7 +20,7 @@
 #               test_core_scheduled_maintenance_preserves_tick_duties.
 #
 # Required (env):
-#   PFB_BOXES   space-separated ssh targets, e.g. "root@10.0.0.23 root@10.0.0.24"
+#   PFB_BOXES   space-separated ssh targets, e.g. "root@10.0.0.23 root@10.0.0.24 root@10.0.0.25 root@10.0.0.26"
 #
 # Optional (env or flags):
 #   PFB_REF     git ref (commit/branch) to test (default: current HEAD)
@@ -284,7 +284,7 @@ if [ "$_SHARDS_SET" -eq 0 ] && [ "$_SHARDS" -gt 1 ]; then
     # shellcheck disable=SC2086 # PFB_BOXES is a space-separated target list
     set -- $PFB_BOXES
     if [ "$#" -lt "$_SHARDS" ]; then
-        printf 'local-smoke: a full run defaults to --shards %s, but PFB_BOXES lists %s box(es); add boxes, or pass --shards 1 to run unsharded\n' \
+        printf 'local-smoke: a full run defaults to --shards %s, but PFB_BOXES lists %s box(es); add boxes, pass --shards N for a smaller pool, or --shards 1 to run unsharded\n' \
             "$_SHARDS" "$#" >&2
         exit 2
     fi

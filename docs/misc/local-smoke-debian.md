@@ -106,7 +106,7 @@ for lease-token assertions, and a run pointed at those fails with `No route to h
 reads like harness broken.
 
 ```sh
-export PFB_BOXES="root@<box-1> root@<box-2>"   # this box's own pool, never a tracked address
+export PFB_BOXES="root@<box-1> root@<box-2> root@<box-3> root@<box-4>"   # this box's own pool, never a tracked address
 
 # Full smoke (marker=smoke, current HEAD), four shards on four boxes by default:
 scripts/local-smoke.sh
