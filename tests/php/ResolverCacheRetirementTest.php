@@ -65,6 +65,7 @@ final class ResolverCacheRetirementTest extends TestCase
 		$current = $legacy + ['pfb_cache_flush' => $flush, 'pfb_dnsbl' => 'on', 'unrelated' => 'preserve-me'];
 		config_set_path(self::DNSBL, ['pfb_cache' => 'on', 'pfb_cache_flush' => 'on']);
 		$this->assertTrue(pfb_settings_family_save('3.3'));
+		$this->assertFileExists($this->dir . '/settings-3.3.xml', 'the snapshot is saved in root\'s folder');
 		$snapshot = file_get_contents($this->dir . '/settings-3.3.xml');
 		config_set_path(self::DNSBL, $current);
 		pfb_run_migrations();

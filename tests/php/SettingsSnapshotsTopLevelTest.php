@@ -98,14 +98,13 @@ final class SettingsSnapshotsTopLevelTest extends TestCase
 		$elsewhere = "{$this->base}/elsewhere.xml";
 		file_put_contents($elsewhere, 'not a snapshot');
 		symlink($elsewhere, "{$this->outpost}/settings-4.1.xml");
-		file_put_contents("{$this->outpost}/settings-4.0.xml", 'linked twice');
+		self::slot("{$this->outpost}/settings-4.0.xml", 'linked twice', 1000);
 		link("{$this->outpost}/settings-4.0.xml", "{$this->base}/second-name.xml");
 
 		self::slot("{$this->outpost}/settings-3.3.xml", 'not 0600', 1000);
 		chmod("{$this->outpost}/settings-3.3.xml", 0644);
 
 		pfb_settings_slots_return($this->outpost, $this->top, $me);
-		pfb_settings_slots_return($this->outpost, $this->top, $me + 1);
 
 		$this->assertFileDoesNotExist("{$this->top}/settings-4.1.xml");
 		$this->assertFileDoesNotExist("{$this->top}/settings-4.0.xml");
@@ -137,6 +136,20 @@ final class SettingsSnapshotsTopLevelTest extends TestCase
 		pfb_settings_slots_return($this->outpost, $this->top, $me);
 
 		$this->assertSame('good 4.1', file_get_contents("{$this->outpost}/settings-4.1.xml"));
+		$this->assertSame('good 4.0', file_get_contents("{$this->outpost}/settings-4.0.xml"));
+	}
+
+	/** A FIFO is no snapshot: one in the driver's folder stays, and one at the top never costs the good copy. */
+	public function testAFifoIsNoSnapshot(): void
+	{
+		$this->assertTrue(posix_mkfifo("{$this->outpost}/settings-4.1.xml", 0600));
+		self::slot("{$this->outpost}/settings-4.0.xml", 'good 4.0', 1000);
+		$this->assertTrue(posix_mkfifo("{$this->top}/settings-4.0.xml", 0600));
+		touch("{$this->top}/settings-4.0.xml", 2000);
+
+		pfb_settings_slots_return($this->outpost, $this->top, posix_geteuid());
+
+		$this->assertFalse(file_exists("{$this->top}/settings-4.1.xml"), 'a FIFO moved to the top');
 		$this->assertSame('good 4.0', file_get_contents("{$this->outpost}/settings-4.0.xml"));
 	}
 
