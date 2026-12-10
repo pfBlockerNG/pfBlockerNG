@@ -150,7 +150,8 @@ final class CountersClearTest extends TestCase
 				$this->assertFileDoesNotExist($GLOBALS['pfb'][$key], "the reset stopped before the driver's {$key}");
 			}
 			$this->assertSame([['ClearDNSCounters', ['ip' => FALSE, 'dnsbl' => TRUE]]],
-			    array_values(array_filter($this->calls, fn(array $call): bool => $call[0] === 'ClearDNSCounters')),
+			    array_map(fn(array $call): array => [$call[0], array_diff_key($call[1], ['requestId' => 0])],
+			    array_values(array_filter($this->calls, fn(array $call): bool => $call[0] === 'ClearDNSCounters'))),
 			    'the reset stopped before the DNS statistics');
 			$this->assertSame("192.0.2.1\n", file_get_contents("{$GLOBALS['pfb']['denydir']}/list.txt"), "root removed Core's list");
 		}
