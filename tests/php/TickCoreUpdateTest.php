@@ -192,6 +192,21 @@ final class TickCoreUpdateTest extends TestCase
 		$this->assertSame(['retry'], $this->started());
 	}
 
+	public function testAFailMarkerOfAnEnabledDnsblFeedAsksCoreForARetry(): void
+	{
+		config_set_path('installedpackages/pfblockerngdnsbl/config', [[
+			'aliasname' => 'TestDnsbl', 'action' => 'unbound', 'cron' => 'EveryDay', 'schedule_override' => '',
+			'row' => [['header' => 'dfeed', 'url' => 'https://example.test/dfeed', 'state' => 'Enabled']],
+		]]);
+		$this->tick();
+		$this->assertSame([], $this->started(), 'before-state: nothing failed, nothing pending, no call');
+
+		$this->assertTrue(touch("{$this->dir}/dnsbl/dfeed.fail"));
+		$this->tick();
+
+		$this->assertSame(['retry'], $this->started());
+	}
+
 	public function testAFailMarkerTheFeedStageDoesNotKeepAsksNothing(): void
 	{
 		// The PHP pass kept an IP feed's marker in its action's folder; Core's feed stage never reads or removes one there, so
