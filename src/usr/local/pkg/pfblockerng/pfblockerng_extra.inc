@@ -3981,6 +3981,51 @@ function pfb_feed_url_escape_repair_migrate(array $sections, ?callable $log = NU
 }
 
 /**
+ * issue #4450: Core's GeoIP moved from the shared /usr/local/share/GeoIP to its own share, and Core moves its files there on start
+ * (pfb-core --geoip-from). 4.0's feed page told admins to add a country list as a local feed by its path in the old share
+ * (/usr/local/share/GeoIP/cc/US_v4.txt), so each IPv4, IPv6 and DNSBL feed that names Core's file there, as a path or a file://
+ * URL, is pointed at the same file in Core's share. A file that is not Core's (the names pfb-core's coreGeoIPName() moves) stays
+ * in the old share, and its feed keeps its path. NULL when nothing changed, which a second run finds.
+ *
+ * @param array<string, mixed> $sections the IPv4, IPv6 and DNSBL group lists
+ * @param ?callable(string): void $log where each move is reported (default: the installer's update_status())
+ * @return array<string, array<mixed>>|null the lists that changed
+ */
+function pfb_geoip_share_feed_migrate(array $sections, ?callable $log = NULL): ?array
+{
+	$log ??= 'update_status';
+	$lists = [
+		'installedpackages/pfblockernglistsv4/config' => 'IPv4',
+		'installedpackages/pfblockernglistsv6/config' => 'IPv6',
+		'installedpackages/pfblockerngdnsbl/config'   => 'DNSBL',
+	];
+	$old = '~^((?:file://)?)/usr/local/share/GeoIP/((?:cc|GeoLite2-Country[^/]*|asn\.[^/]*)(?:/.*)?)$~';
+	$changed = [];
+	foreach ($lists as $path => $list) {
+		$groups = $sections[$path] ?? NULL;
+		if (!is_array($groups)) {
+			continue;
+		}
+		foreach ($groups as $g => $group) {
+			if (!is_array($group) || !is_array($group['row'] ?? NULL)) {
+				continue;
+			}
+			foreach ($group['row'] as $r => $row) {
+				if (!is_array($row) || !is_string($row['url'] ?? NULL) || preg_match($old, $row['url'], $m) !== 1) {
+					continue;
+				}
+				$groups[$g]['row'][$r]['url'] = "{$m[1]}/usr/local/share/pfb_core/geoip/{$m[2]}";
+				$changed[$path] = $groups;
+				$name = is_scalar($group['aliasname'] ?? NULL) ? (string) $group['aliasname'] : '';
+				$header = is_scalar($row['header'] ?? NULL) ? (string) $row['header'] : '';
+				$log("\npfBlockerNG: [ {$list} | {$name} | {$header} ] now reads its GeoIP file from /usr/local/share/pfb_core/geoip (issue #4450)");
+			}
+		}
+	}
+	return $changed === [] ? NULL : $changed;
+}
+
+/**
  * pfb_migration_registry — the ordered list of upgrade migrations.
  *
  * Returns an array of migration descriptor maps, in the order they must run.
@@ -4125,6 +4170,18 @@ function pfb_migration_registry(): array
 			],
 			'apply'    => 'pfb_feed_url_escape_repair_migrate',
 			'message'  => 'pfBlockerNG: repaired feed URLs an earlier release had HTML-escaped (issue #4472)',
+			'since'    => '4.1.0',
+		],
+		// issue #4450: a local feed of Core's GeoIP in the old shared folder follows it into Core's share.
+		[
+			'id'       => 'issue4450-geoip-share-feeds',
+			'sections' => [
+				'installedpackages/pfblockernglistsv4/config',
+				'installedpackages/pfblockernglistsv6/config',
+				'installedpackages/pfblockerngdnsbl/config',
+			],
+			'apply'    => 'pfb_geoip_share_feed_migrate',
+			'message'  => "pfBlockerNG: pointed local feeds of Core's GeoIP at its new folder (issue #4450)",
 			'since'    => '4.1.0',
 		],
 	];
