@@ -118,13 +118,13 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 	public function testMaintenanceStillAttemptsAFailedFeedRetry(): void
 	{
 		unlink("{$this->dir}/pending");
-		mkdir("{$this->dir}/db/pfblockerng/core/deny", 0755, TRUE);
-		touch("{$this->dir}/db/pfblockerng/core/deny/maintenance_v4.fail");
+		mkdir("{$this->dir}/db/pfblockerng/core/original", 0755, TRUE);
+		touch("{$this->dir}/db/pfblockerng/core/original/maintenance_v4.fail");
 		$run = $this->runVerb('core_maintenance');
 		$this->assertSame(0, $run['exit'], $run['stdout'] . $run['stderr']);
 		$this->assertStringContainsString('did not start the retry Update',
 			(string) file_get_contents("{$this->dir}/notices.json"), 'failed-feed fixture really reaches retry admission');
-		$this->assertFileExists("{$this->dir}/db/pfblockerng/core/deny/maintenance_v4.fail", 'failed retry admission retains work');
+		$this->assertFileExists("{$this->dir}/db/pfblockerng/core/original/maintenance_v4.fail", 'failed retry admission retains work');
 		$this->assertFileExists("{$this->dir}/settings-failed");
 		$this->assertDutyLocksTaken();
 	}
