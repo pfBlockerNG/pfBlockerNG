@@ -10,7 +10,8 @@ use PHPUnit\Framework\TestCase;
  * pfb_unbound_clear_work_files() -- issue #1083 review: the writer/unlink sites for
  * the legacy DNSBL_TLD.txt diagnostic were retired, but a pre-#1083 box's stray file
  * would otherwise sit forever. This sweep runs on every DNSBL update pass
- * (pfb_update_unbound()), so adding it here is the natural opportunistic cleanup site.
+ * (pfb_update_unbound()), so adding it here is the natural opportunistic cleanup site. Issue #4450 retired it: the file
+ * sits in Core's DNSBL folder, which root does not write, and 4.0, the one upgrade source, already swept it.
  */
 #[CoversFunction('pfb_unbound_clear_work_files')]
 final class PfbUnboundClearWorkFilesTest extends TestCase
@@ -50,25 +51,15 @@ final class PfbUnboundClearWorkFilesTest extends TestCase
 		rmdir_recursive($this->workdir);
 	}
 
-	public function testLegacyDnsblTldTxtIsSweptAlongsideTheOtherWorkFiles(): void
+	/** issue #4450: Core's DNSBL folder is Core's; 4.0 already swept the 3.x DNSBL_TLD.txt, so the driver deletes nothing there. */
+	public function testNothingInCoresDnsblFolderIsDeleted(): void
 	{
-		$legacy = "{$this->workdir}/dnsdir/DNSBL_TLD.txt";
-		file_put_contents($legacy, "stale pre-#1083 diagnostic content\n");
-		$this->assertFileExists($legacy, 'precondition: the stray legacy file exists');
+		$core = "{$this->workdir}/dnsdir/DNSBL_TLD.txt";
+		file_put_contents($core, "Core's\n");
 
 		pfb_unbound_clear_work_files();
 
-		$this->assertFileDoesNotExist($legacy, 'a stray pre-upgrade DNSBL_TLD.txt must be swept opportunistically');
-	}
-
-	public function testAbsentLegacyDnsblTldTxtIsANoOp(): void
-	{
-		$legacy = "{$this->workdir}/dnsdir/DNSBL_TLD.txt";
-		$this->assertFileDoesNotExist($legacy);
-
-		pfb_unbound_clear_work_files();
-
-		$this->assertFileDoesNotExist($legacy);
+		$this->assertFileExists($core, "the driver deleted a file in Core's DNSBL folder");
 	}
 
 	/** @return iterable<string,array{0:list<string>}> */

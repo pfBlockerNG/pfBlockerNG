@@ -76,4 +76,30 @@ final class GeoipGoLayoutTest extends TestCase
 		$this->assertFalse(pfb_geoip_generation_read_lock());
 		fclose($publisher);
 	}
+
+	/** issue #4450: the lock is the publisher's file in Core's share; a reader opens it read-only and never creates it. */
+	public function testAReaderCreatesNoLockFile(): void
+	{
+		$this->assertFalse(pfb_geoip_generation_read_lock(), 'no publisher has made its lock yet');
+		$this->assertFileDoesNotExist("{$this->dir}/share/.cc.lock");
+
+		unlink("{$this->dir}/share/cc");
+		$this->assertTrue(mkdir("{$this->dir}/share/cc"));
+		$this->assertFalse(pfb_geoip_generation_read_lock());
+		$this->assertFileDoesNotExist("{$this->dir}/share/cc/.pfb_generation.lock");
+	}
+
+	/** issue #4450: a lock that is no regular file (a link, a FIFO another user planted) is refused, without opening it. */
+	public function testAReaderRefusesALockThatIsNoRegularFile(): void
+	{
+		$outside = "{$this->dir}/outside";
+		file_put_contents($outside, 'sentinel');
+		$this->assertTrue(symlink($outside, "{$this->dir}/share/.cc.lock"));
+		$this->assertFalse(pfb_geoip_generation_read_lock(), 'a link is followed to a foreign file');
+		$this->assertSame('sentinel', file_get_contents($outside));
+
+		unlink("{$this->dir}/share/.cc.lock");
+		$this->assertTrue(posix_mkfifo("{$this->dir}/share/.cc.lock", 0644));
+		$this->assertFalse(pfb_geoip_generation_read_lock(), 'a FIFO is opened');
+	}
 }
