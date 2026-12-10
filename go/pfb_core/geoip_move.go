@@ -56,9 +56,10 @@ func onlyDotFiles(dir string) bool {
 }
 
 // seedASNTable starts Core's ASN table from the one the package ships (issue #4450) when Core has none, or an older one: a
-// later package's table replaces it, as it replaced the web folder's copy before. The copy keeps the seed's time, the package's
-// source commit time, so the next package compares with it; a table Core's Update wrote since is newer and kept. The seed is a
-// regular file, never read through a link, copied whole, and stays as shipped.
+// later package's table replaces it, as a package upgrade replaced the web folder's copy, Core's download included, before.
+// The copy keeps the seed's time, the package's source commit time, so the next package compares with it; a table Core's Update
+// wrote after that commit is newer and kept, and the next changed ipinfo download rewrites a replaced one. The seed is a regular
+// file, never read through a link, copied whole, and stays as shipped.
 func seedASNTable(seed, table string, logf func(string, ...any)) {
 	shipped, err := os.Lstat(seed)
 	if err != nil {
