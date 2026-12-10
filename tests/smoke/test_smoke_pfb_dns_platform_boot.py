@@ -46,7 +46,10 @@ def test_first_boot_serves_the_resolvers_acl_in_the_mode_set(gw: Gateway, mode: 
 
         _wait(serves, "pfB-DNS serves after the boot", vm, timeout=300.0)
         listeners = _listeners(vm)
-        on53 = {s.command for s in listeners if s.local == f"{PFSENSE_LAN_IP}:53"}
+        # the Outpost (sockstat: pfb-outpos) binds the sockets and keeps a copy of each (#4303); pfb-core serves them
+        on53 = {
+            s.command for s in listeners if s.local == f"{PFSENSE_LAN_IP}:53" and not s.command.startswith("pfb-outpos")
+        }
         _say(f"after the boot, {PFSENSE_LAN_IP}:53 is held by {sorted(on53)}")
         assert on53 == {"pfb-core"}, f"pfB-DNS alone should hold {PFSENSE_LAN_IP}:53: {listeners}"
         if mode == "standalone":

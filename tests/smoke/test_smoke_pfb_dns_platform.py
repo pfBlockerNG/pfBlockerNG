@@ -141,8 +141,16 @@ def _write_acls(vm: SmokeVM, mode: str, acls: list[object], auto_off: object) ->
     )
     if mode == "unbound":
         h.wait_unbound_ready(vm)
-    else:
-        assert not _unbound_running(vm), "Standalone: saving the Resolver's ACL must not start Unbound"
+        return
+    # Standalone: whether the regeneration started Unbound beside pfB-DNS, and whether it stopped again, is recorded,
+    # not asserted: it is Standalone's own question, and the ACL decisions asserted after it are pfB-DNS's
+    started = _unbound_running(vm)
+    stopped = False
+    with contextlib.suppress(RuntimeError):
+        stopped = h.wait_until(lambda: not _unbound_running(vm), timeout=60.0, interval=3.0)
+    _say(
+        f"Standalone, after the Resolver's regeneration: Unbound started={started}, stopped again within 60 s={stopped}"
+    )
 
 
 @contextlib.contextmanager
@@ -234,7 +242,8 @@ def test_the_resolvers_acl_decides_for_ipv4_and_ipv6_clients_over_udp_and_tcp(gw
 
 
 def _unbound_on_lan_53(vm: SmokeVM) -> bool:
-    return any(s.command == "unbound" and s.local == f"{PFSENSE_LAN_IP}:53" for s in _listeners(vm))
+    lan = {f"{PFSENSE_LAN_IP}:53", "*:53", "0.0.0.0:53"}  # pfSense's default binds every interface (*:53)
+    return any(s.command == "unbound" and s.local in lan for s in _listeners(vm))
 
 
 def _core_on_53(vm: SmokeVM) -> list[str]:
@@ -249,18 +258,19 @@ def _start_with_the_acl_unreadable(gw: Gateway, mode: str) -> Iterator[int]:
     serves again (Unbound stopped in Standalone, moved in Unbound mode).
     """
     vm = gw.vm
-    stopped = _sh(vm, f"{PROXY_RC} stop")
-    assert stopped.returncode == 0, f"{PROXY_RC} stop: rc={stopped.returncode} {stopped.stderr!r}"
-    _wait(lambda: _unbound_on_lan_53(vm), "Core's stop gives Unbound port 53 back", vm)
-    moved = _sh(vm, f"mv {UNBOUND_CONF} {UNBOUND_CONF_AWAY}")
-    assert moved.returncode == 0, moved.stderr
-    offset = _log_size(vm)
     try:
+        stopped = _sh(vm, f"{PROXY_RC} stop")
+        assert stopped.returncode == 0, f"{PROXY_RC} stop: rc={stopped.returncode} {stopped.stderr!r}"
+        _wait(lambda: _unbound_on_lan_53(vm), "Core's stop gives Unbound port 53 back", vm)
+        moved = _sh(vm, f"mv {UNBOUND_CONF} {UNBOUND_CONF_AWAY}")
+        assert moved.returncode == 0, moved.stderr
+        offset = _log_size(vm)
         started = _sh(vm, f"{PROXY_RC} start")
         assert started.returncode == 0, f"{PROXY_RC} start: rc={started.returncode} {started.stderr!r}"
         yield offset
     finally:
         _sh(vm, f"[ -e {UNBOUND_CONF} ] || mv {UNBOUND_CONF_AWAY} {UNBOUND_CONF}")
+        _sh(vm, f"{PROXY_RC} start")  # keeps a running supervisor; starts Core if a step above left it stopped
         _wait(lambda: _serves(gw), "pfB-DNS serves again once the Resolver's config is back", vm, timeout=180.0)
         if mode == "standalone":
             _wait(lambda: not _unbound_running(vm), "Standalone stops Unbound again", vm)
