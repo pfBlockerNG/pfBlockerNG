@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -230,5 +231,37 @@ func TestCheckSettingsRefusesWithoutReadingPastTheRefusedDocument(t *testing.T) 
 	var stdout, stderr bytes.Buffer
 	if code := checkSettingsDocument(stopAfter{t, strings.NewReader(`[]`)}, &stdout, &stderr); code != 2 || stdout.Len() != 0 {
 		t.Errorf("exit %d, stdout %q, stderr %q; want 2 and nothing on stdout", code, stdout.String(), stderr.String())
+	}
+}
+
+// TestCheckSettingsChild is pfb-core --check-settings as the real binary runs it (main owns the signals) when the parent test
+// re-executes the test binary with PFB_CHECK_SETTINGS_CHILD set; otherwise it does nothing.
+func TestCheckSettingsChild(t *testing.T) {
+	if os.Getenv("PFB_CHECK_SETTINGS_CHILD") == "" {
+		return
+	}
+	ownSignals = true
+	os.Exit(run(t.Context(), []string{"--check-settings"}, os.Stderr))
+}
+
+// #4548: a report nobody reads (stdout a pipe whose reader is gone) is the documented exit 2 with its reason, not a death by
+// SIGPIPE.
+func TestCheckSettingsAnswersTwoWhenItsReportCannotBeWritten(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	defer w.Close()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCheckSettingsChild$")
+	cmd.Env = append(os.Environ(), "PFB_CHECK_SETTINGS_CHILD=1")
+	cmd.Stdin = strings.NewReader(`{}`)
+	cmd.Stdout = w
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 2 || !strings.Contains(stderr.String(), "cannot write the report") {
+		t.Errorf("the check ended with %v (%v), stderr %q; want exit 2 and the reason", err, cmd.ProcessState, stderr.String())
 	}
 }

@@ -230,6 +230,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --check-settings")
 			return 2
 		}
+		if ownSignals { // a stdout with no reader fails the report's write (exit 2) instead of ending the run
+			signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+		}
 		return checkSettingsDocument(os.Stdin, os.Stdout, stderr)
 	}
 	others := false // a flag of another mode, given with --check-regex or --regex-cap
