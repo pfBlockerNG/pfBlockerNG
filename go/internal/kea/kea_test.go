@@ -148,6 +148,14 @@ func TestKeasLeaseFileCleanupDropsNoValidLease(t *testing.T) {
 			"":           head + row("192.168.1.51", "tablet", 2000003000),
 		}, []platform.Lease{lease("laptop", "192.168.1.50", 2000003600), lease("tablet", "192.168.1.51", 2000003000)}},
 	}
+	cases = append(cases, struct {
+		name  string
+		files map[string]string
+		want  []platform.Lease
+	}{"a cleanup stopped before the new live file got its header (an empty file)", map[string]string{
+		".1": head + row("192.168.1.51", "tablet", 2000003000),
+		"":   "",
+	}, []platform.Lease{lease("tablet", "192.168.1.51", 2000003000)}})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "dhcp4.leases")
