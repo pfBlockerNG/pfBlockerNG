@@ -2529,7 +2529,7 @@ def use_stub_for_safesearch(vm: SmokeVM, forwarding_on: bool, *, timeout: float 
 def restart_pfb_dns_if_hosting_dnsbl(vm: SmokeVM, *, timeout: float = 60.0) -> bool:
     """Restart the pfB-DNS service when it hosts the DNSBL module and return True; False when Unbound hosts it.
 
-    pfB-DNS is one process (the ``pfb-dns`` gateway decides in-process), so its restart is the product's own module
+    pfB-DNS is one process (the ``pfb-core`` gateway decides in-process), so its restart is the product's own module
     reload: the new process re-reads the lists and the ini as an Unbound restart does for the module in Unbound. The
     restart is the product's own ``pfb_dns_proxy_restart()`` (rc script, restart, wait for the gateway to serve again).
     On False the caller reloads Unbound.

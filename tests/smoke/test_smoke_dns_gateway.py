@@ -1,13 +1,13 @@
 """Issue #3513, step 5: the Go DNS gateway in front of Unbound on a live pfSense, asked from a LAN client over every
 transport.
 
-The package ships the gateway as ``pfb-dns``, one raw FreeBSD binary per architecture under ``dns_proxy/bin/``, and
-``pfb_dns.sh``, which runs the one for the machine; with the DNS Proxy toggle on, pfBlockerNG's rc script runs that
-wrapper under daemon(8). The gateway decides in-process and has no child. This module installs nothing of its own for
-the gateway, so a broken package cannot hide behind an uploaded binary: it asserts the INSTALLED package's payload,
-turns DoH and DoQ on next to the toggle, and watches the box and the LAN client VM. Only the client's DoQ probe,
-``pfb_doq_probe``, is built here, from ``go/``, with the Go that built the package (smoke-on-box.sh's, CI's, or, when
-there is none, the pinned one scripts/go_toolchain.py installs in this module's scratch directory and deletes).
+Core hosts the gateway (#4303): with the DNS Proxy toggle on, pfBlockerNG's rc script runs the package's ``pfb-outpost``
+under daemon(8), and the Outpost starts ``pfb-core`` (#4400), which decides in-process and has no child. This module
+installs nothing of its own for the gateway, so a broken package cannot hide behind an uploaded binary: it asserts the
+INSTALLED package's processes, turns DoH and DoQ on next to the toggle, and watches the box and the LAN client VM. Only
+the client's DoQ probe, ``pfb_doq_probe``, is built here, from ``go/``, with the Go that built the package
+(smoke-on-box.sh's, CI's, or, when there is none, the pinned one scripts/go_toolchain.py installs in this module's
+scratch directory and deletes).
 
 Module setup, put back in ``finally`` (``test_smoke_dns_proxy.py`` drives the same gateway through the toggle's
 lifecycle: modes, restarts, boot, removal)::
@@ -17,14 +17,11 @@ lifecycle: modes, restarts, boot, removal)::
 
 What it proves, in file order:
 
-* package: both ``pfb-dns`` binaries are 0555 and byte-equal to the built ``.pkg``'s members, ``pfb_dns.sh`` is 0644
-  (run as ``/bin/sh``), and the installed package's ABI is a wildcard (``NO_ARCH``);
-* service: the daemon supervises ``pfb-dns``, the binary ``pfb_dns.sh`` chose for ``uname -p`` (the wrapper exec'd, so
-  the pidfile's pid is the gateway's), whose pid Core's ``GetDNSStatus`` reports serving; it runs as
-  ``unbound`` with ``--module-dir /var/unbound`` and no `` -- `` decider command, has no child, and no process runs
-  ``pfb_dns_proxy.py``; ``dns_proxy.log`` has the ``listening`` lines and
-  ``ready upstream 127.0.0.1:5353 pid N``, N the gateway's; the gateway owns every client-facing socket (DoH and DoQ on
-  loopback too, for a local HAProxy) and Unbound listens on loopback 5353 and 5354 only;
+* service: the daemon supervises the package's ``pfb-outpost``, whose child is ``pfb-core`` (the pidfile's pid), the pid
+  Core's ``GetDNSStatus`` reports serving; it runs as ``root`` with ``--dns-stats-from /var/unbound`` and no `` -- ``
+  decider command, has no child, and no process runs ``pfb_dns_proxy.py``; ``dns_proxy.log`` has the ``listening`` lines
+  and ``ready upstream 127.0.0.1:5353 pid N``, N the gateway's; the gateway owns every client-facing socket (DoH and DoQ
+  on loopback too, for a local HAProxy) and Unbound listens on loopback 5353 and 5354 only;
 * DNS General's status panel is one table per transport with a Localhost row (loopbacks plus the served lo0 VIP
   for plain DNS and DoT) and a LAN row (the LAN address), each reading ``Listening`` for a screen reader (issue #3555);
 * when Unbound stops under the live gateway (issues #3560, #3848), the status panel names the lost backend and every
