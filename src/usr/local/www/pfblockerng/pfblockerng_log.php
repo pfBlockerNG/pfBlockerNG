@@ -74,12 +74,16 @@ function getlogs($logdir, $log_extentions = array('log')) {
 $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'logdir'	=> "{$pfb['logdir']}/",
 						'logs'		=> array('pfblockerng.log', 'error.log', 'ip_block.log', 'ip_permit.log', 'ip_match.log',
-									'dnsbl.log', 'unified.log', 'extras.log', 'dnsbl_parsed_error.log', 'ip_parsed_error.log', 'dns_reply.log',
-									'py_error.log', 'maxmind_ver', 'wizard.log'),
-						// #4453: the logs Core writes (its 'corelogs' type, go/pfb_core/logs_api.go) are read through Core, the rest in place
+									'unified.log', 'extras.log', 'wizard.log'),
+						'download'	=> TRUE,
+						'clear'		=> TRUE
+						),
+			// issue #4450: the logs Core writes, in its own folder (its 'corelogs' type, go/pfb_core/logs_api.go), read through Core
+			'corelogs'	=> array('name'		=> 'Core Log Files',
 						'core'		=> 'corelogs',
-						'core_logs'	=> array('dnsbl.log', 'dns_reply.log', 'py_error.log', 'extras.log', 'dnsbl_parsed_error.log',
-									'ip_parsed_error.log', 'maxmind_ver'),
+						'logdir'	=> "{$pfb['corelogdir']}/",
+						'logs'		=> array('pfblockerng.log', 'error.log', 'extras.log', 'dnsbl.log', 'dns_reply.log', 'py_error.log',
+									'dnsbl_parsed_error.log', 'ip_parsed_error.log', 'maxmind_ver'),
 						'download'	=> TRUE,
 						'clear'		=> TRUE
 						),

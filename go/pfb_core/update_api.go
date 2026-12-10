@@ -39,11 +39,19 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 			}
 		}
 	}
+	// issue #4450, #4519 M2: after each maintenance tick Core trims its logs, under the admission an Update takes
+	var gate *update.Gate
+	hold := func(fn func() error) error { return gate.Hold(fn) }
+	logDir := ""
+	if loop != nil {
+		logDir = loop.LogDir
+	}
+	tick := withLogTrim(maintenance(maintenancePath, stateDir), hold, logTrimmer(logDir, lanes), logf)
 	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
-		LogPath: logPath, Loc: time.Local, Zone: hostZone(zoneinfo, logf), Logf: logf, Maintenance: gateMaintenance(maintenance(maintenancePath, stateDir), lanes, logf),
+		LogPath: logPath, Loc: time.Local, Zone: hostZone(zoneinfo, logf), Logf: logf, Maintenance: gateMaintenance(tick, lanes, logf),
 		ManifestMissing: manifestMissing(loop, st), Recorded: ended})
 	command := &update.Command{Path: path, Loop: loop}
-	gate := update.New(logPath, nil, sched.Done)
+	gate = update.New(logPath, nil, sched.Done)
 	gate.Admit = command.Admit
 	sched.Bind(func(req update.Request, commit func() (map[string]int64, error)) error {
 		return gate.Start(req, commit)
