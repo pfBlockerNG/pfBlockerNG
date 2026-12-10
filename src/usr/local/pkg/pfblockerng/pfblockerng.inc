@@ -3697,10 +3697,9 @@ const PFB_OUTPOST_ADOPTED = ['pfb_due_ledger.json', 'pfb_sync_status.json', 'pfb
 
 /**
  * Copies into $to each driver file an older package left in $from, root's database folder (issue #4450): only a regular
- * file of $owner with one link, and only the file examined
- * (opened without waiting, so a pipe swapped in is refused, not read), and only over a missing or older copy, as a run of
- * 4.0 after a downgrade leaves the newer one in $from. The copy is 0600 and keeps the source's time. Nothing in $from is
- * changed.
+ * file of $owner with one link, and only the file examined (opened without waiting, so a pipe swapped in is refused, not
+ * read), and only over a missing or older copy, as a run of 4.0 after a downgrade leaves the newer one in $from. The copy is
+ * 0600 and keeps the source's time. Nothing in $from is changed.
  *
  * @return list<string> the names copied, sorted
  */
@@ -3740,21 +3739,27 @@ function pfb_outpost_adopt(string $from, string $to, int $owner = 0): array {
 
 /**
  * Moves back to $to, the top of root's folder, each settings-<family>.xml snapshot that a build after #4530 left in $from, the
- * driver's folder (issue #4450, owner, issuecomment-7585929159): only a regular file of $owner with one link, and only over a
- * missing or older one. One the top holds newer is kept, and the copy in $from is removed. Both are on /var/db, so the move is a
+ * driver's folder (issue #4450, owner, issuecomment-7585929159): only a snapshot the restore accepts (a regular 0600 file of
+ * $owner with one link), and only over a missing or older one. One the top holds as new is kept, and the copy in $from is
+ * removed; an entry at the top that the restore would refuse never costs that copy. Both are on /var/db, so the move is a
  * rename.
  */
 function pfb_settings_slots_return(string $from, string $to, int $owner = 0): void {
+	$restorable = static fn (array|false $st): bool => $st !== FALSE && ($st['mode'] & 0170000) === 0100000
+		&& ($st['mode'] & 07777) === 0600 && $st['nlink'] === 1 && $st['uid'] === $owner;
 	foreach (array_keys(PFB_SETTINGS_FAMILY_RANK) as $family) {
 		$source = "{$from}/settings-{$family}.xml";
+		$target = "{$to}/settings-{$family}.xml";
 		$st = @lstat($source);
-		if ($st === FALSE || ($st['mode'] & 0170000) !== 0100000 || $st['nlink'] !== 1 || $st['uid'] !== $owner) {
+		if (!$restorable($st)) {
 			continue;
 		}
-		$have = @lstat("{$to}/settings-{$family}.xml");
+		$have = @lstat($target);
 		if ($have !== FALSE && $have['mtime'] >= $st['mtime']) {
-			@unlink($source);
-		} elseif (!@rename($source, "{$to}/settings-{$family}.xml")) {
+			if ($restorable($have)) {
+				@unlink($source);
+			}
+		} elseif (!@rename($source, $target)) {
 			pfb_logger("\nPackage install: the settings snapshot {$source} was not moved to {$to}.\n", 1);
 		}
 	}

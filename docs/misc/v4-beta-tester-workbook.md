@@ -218,8 +218,7 @@ To try that round trip:
 - [ ] Confirm it matches snapshot B (not the 3.3 visit)
 
 Leave **Keep Settings** on. Do not send us the files under
-`/var/db/pfb_outpost/settings-*.xml` (`/var/db/pfblockerng/settings-*.xml` on 4.0) — they can contain passwords and API
-keys.
+`/var/db/pfblockerng/settings-*.xml` — they can contain passwords and API keys.
 
 **Going back to the Netgate 3.2.x package**
 
