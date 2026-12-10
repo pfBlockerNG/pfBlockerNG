@@ -3741,8 +3741,8 @@ function pfb_outpost_adopt(string $from, string $to, int $owner = 0): array {
  * Moves back to $to, the top of root's folder, each settings-<family>.xml snapshot that a build after #4530 left in $from, the
  * driver's folder (issue #4450, owner, issuecomment-7585929159): only a snapshot the restore accepts (a regular 0600 file of
  * $owner with one link), and only over a missing or older one. One the top holds as new is kept, and the copy in $from is
- * removed; an entry at the top that the restore would refuse never costs that copy. Both are on /var/db, so the move is a
- * rename.
+ * removed; an entry at the top that the restore would refuse never costs that copy. A missing top folder is made, 0755,
+ * as the snapshot save makes it. Both are on /var/db, so the move is a rename.
  */
 function pfb_settings_slots_return(string $from, string $to, int $owner = 0): void {
 	$restorable = static fn (array|false $st): bool => $st !== FALSE && ($st['mode'] & 0170000) === 0100000
@@ -3753,6 +3753,9 @@ function pfb_settings_slots_return(string $from, string $to, int $owner = 0): vo
 		$st = @lstat($source);
 		if (!$restorable($st)) {
 			continue;
+		}
+		if (!is_dir($to)) {
+			@mkdir($to, 0755, TRUE);	// as the snapshot save makes it: a box where Core never started has no top folder
 		}
 		$have = @lstat($target);
 		if ($have !== FALSE && $have['mtime'] >= $st['mtime']) {
