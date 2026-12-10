@@ -43,6 +43,7 @@ DNSBL_PAGE = "/pfblockerng/pfblockerng_dnsbl.php"
 IP_PAGE = "/pfblockerng/pfblockerng_ip.php"
 GENERAL_PAGE = "/pfblockerng/pfblockerng_general.php"
 EDIT_HOOKS_PAGE = "/pfblockerng/pfblockerng_edit_hooks.php"
+PFB_INC_PATH = "/usr/local/pkg/pfblockerng/pfblockerng.inc"
 
 # Generous POST timeouts: DNSBL/IP saves only write_config() (fast); General's
 # save additionally runs sync_package_pfblockerng() (a full config-rebuild
@@ -54,6 +55,17 @@ GENERAL_SAVE_TIMEOUT = 300.0
 def _decoded(b64_value: str) -> str:
     """UTF-8-decode a base64 config blob (empty string decodes to '')."""
     return base64.b64decode(b64_value).decode("utf-8") if b64_value else ""
+
+
+def _dnsbl_folder(vm: helpers.SmokeVM) -> str:
+    """The DNSBL feed folder (``$pfb['dnsdir']``) the box resolves at runtime.
+
+    Mirrors ``pfb_determine_list_detail('unbound', ...)``'s folder mapping
+    (pfblockerng.inc ~5257) -- read live rather than hardcoded so this test
+    stays correct across ``$g['vardb_path']`` layouts.
+    """
+    pre = f"require_once({helpers._php_str(PFB_INC_PATH)});\nglobal $pfb; pfb_global();\n$e = $pfb['dnsdir'];"
+    return helpers._php_read_scalar(vm, pre, "$e", timeout=120.0)
 
 
 def _hook_script_bytes(vm: helpers.SmokeVM, path: str) -> str:
