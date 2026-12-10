@@ -1451,7 +1451,7 @@ def _pfb_dns_on_with_resolver_vip6(vm: SmokeVM, domain: str, lan6: str, *, lan_l
         serving = {
             ipaddress.ip_address(s.host)
             for s in _listeners(vm)
-            if s.command == "pfb-dns" and s.port == 53 and s.host != "*"
+            if s.command == "pfb-core" and s.port == 53 and s.host != "*"
         }
         assert vip in serving, f"pfB-DNS does not listen on the IPv6 Resolver VIP {vip}:53: {sorted(map(str, serving))}"
         if lan_listens:

@@ -1,13 +1,13 @@
 """Issue #3513, step 5: the Go DNS gateway in front of Unbound on a live pfSense, asked from a LAN client over every
 transport.
 
-The package ships the gateway as ``pfb-dns``, one raw FreeBSD binary per architecture under ``dns_proxy/bin/``, and
-``pfb_dns.sh``, which runs the one for the machine; with the DNS Proxy toggle on, pfBlockerNG's rc script runs that
-wrapper under daemon(8). The gateway decides in-process and has no child. This module installs nothing of its own for
-the gateway, so a broken package cannot hide behind an uploaded binary: it asserts the INSTALLED package's payload,
-turns DoH and DoQ on next to the toggle, and watches the box and the LAN client VM. Only the client's DoQ probe,
-``pfb_doq_probe``, is built here, from ``go/``, with the Go that built the package (smoke-on-box.sh's, CI's, or, when
-there is none, the pinned one scripts/go_toolchain.py installs in this module's scratch directory and deletes).
+Core hosts the gateway (#4303): with the DNS Proxy toggle on, pfBlockerNG's rc script runs the package's ``pfb-outpost``
+under daemon(8), and the Outpost starts ``pfb-core`` (#4400), which decides in-process and has no child. This module
+installs nothing of its own for the gateway, so a broken package cannot hide behind an uploaded binary: it asserts the
+INSTALLED package's processes, turns DoH and DoQ on next to the toggle, and watches the box and the LAN client VM. Only
+the client's DoQ probe, ``pfb_doq_probe``, is built here, from ``go/``, with the Go that built the package
+(smoke-on-box.sh's, CI's, or, when there is none, the pinned one scripts/go_toolchain.py installs in this module's
+scratch directory and deletes).
 
 Module setup, put back in ``finally`` (``test_smoke_dns_proxy.py`` drives the same gateway through the toggle's
 lifecycle: modes, restarts, boot, removal)::
@@ -17,14 +17,11 @@ lifecycle: modes, restarts, boot, removal)::
 
 What it proves, in file order:
 
-* package: both ``pfb-dns`` binaries are 0555 and byte-equal to the built ``.pkg``'s members, ``pfb_dns.sh`` is 0644
-  (run as ``/bin/sh``), and the installed package's ABI is a wildcard (``NO_ARCH``);
-* service: the daemon supervises ``pfb-dns``, the binary ``pfb_dns.sh`` chose for ``uname -p`` (the wrapper exec'd, so
-  the pidfile's pid is the gateway's), whose pid Core's ``GetDNSStatus`` reports serving; it runs as
-  ``unbound`` with ``--module-dir /var/unbound`` and no `` -- `` decider command, has no child, and no process runs
-  ``pfb_dns_proxy.py``; ``dns_proxy.log`` has the ``listening`` lines and
-  ``ready upstream 127.0.0.1:5353 pid N``, N the gateway's; the gateway owns every client-facing socket (DoH and DoQ on
-  loopback too, for a local HAProxy) and Unbound listens on loopback 5353 and 5354 only;
+* service: the daemon supervises the package's ``pfb-outpost``, whose child is ``pfb-core`` (the pidfile's pid), the pid
+  Core's ``GetDNSStatus`` reports serving; it runs as ``root`` with ``--dns-stats-from /var/unbound`` and no `` -- ``
+  decider command, has no child, and no process runs ``pfb_dns_proxy.py``; ``dns_proxy.log`` has the ``listening`` lines
+  and ``ready upstream 127.0.0.1:5353 pid N``, N the gateway's; the gateway owns every client-facing socket (DoH and DoQ
+  on loopback too, for a local HAProxy) and Unbound listens on loopback 5353 and 5354 only;
 * DNS General's status panel is one table per transport with a Localhost row (loopbacks plus the served lo0 VIP
   for plain DNS and DoT) and a LAN row (the LAN address), each reading ``Listening`` for a screen reader (issue #3555);
 * when Unbound stops under the live gateway (issues #3560, #3848), the status panel names the lost backend and every
@@ -144,6 +141,8 @@ GOARCH_OF_UNAME = {"amd64": "amd64", "x86_64": "amd64", "arm64": "arm64", "aarch
 PACKAGE_DIR = "/usr/local/pkg/pfblockerng/core"  # Core hosts the gateway (#4303)
 # the one pfb-core a per-architecture package installs (#4322)
 CORE_BINARY = f"{PACKAGE_DIR}/bin/pfb-core"
+# daemon(8) supervises the Outpost, which runs Core (#4400)
+OUTPOST_BINARY = f"{PACKAGE_DIR}/bin/pfb-outpost"
 PROBE_BIN = "/tmp/pfb_doq_probe"  # on the client VM
 DOT_PORT, DOH_PORT, DOQ_PORT = 853, 4443, 853
 FEED_HEADER = "smoke3513"
@@ -877,13 +876,12 @@ def _processes(vm: SmokeVM) -> list[Process]:
 def test_the_daemon_supervises_the_gateway_and_the_gateway_is_the_one_process_that_decides(
     gw: Gateway, gateway_on: State
 ) -> None:
-    """The service is the one Go gateway: a supervisor and a gateway with no child, and no Python decider anywhere.
+    """The service is the one Go gateway: a supervisor, the Outpost and a gateway with no child, and no Python decider.
 
-    Then Status > Services says `pfb_core` runs; the supervisor's ps title is `daemon: pfb_core[<child pid>]`;
-      the child (the pidfile's pid) is the pfb-dns `pfb_dns.sh` chose for this machine, as `unbound`, started with
-      `--module-dir /var/unbound` and no ` -- ` decider command; it has no child process; no process runs
-      `pfb_dns_proxy.py`; dns_proxy.log has a `listening` line per transport and
-      `ready upstream 127.0.0.1:5353 pid <gateway>` after them.
+    Then Status > Services says `pfb_core` runs; the supervisor's ps title is `daemon: pfb_core[<child pid>]`, its child
+      is the package's pfb-outpost (#4400), and the Outpost's child (the pidfile's pid) is the package's pfb-core,
+      started with no ` -- ` decider command; it has no child process; no process runs `pfb_dns_proxy.py`;
+      dns_proxy.log has a `listening` line per transport and `ready upstream 127.0.0.1:5353 pid <gateway>` after them.
     """
     state = gateway_on
     assert state.service == "running", f"service pfb_core: {state.service}"
@@ -891,12 +889,17 @@ def test_the_daemon_supervises_the_gateway_and_the_gateway_is_the_one_process_th
     procs = _processes(gw.vm)
     by_pid = {p.pid: p for p in procs}
     supervisor, gateway = by_pid.get(state.daemon_pid), by_pid.get(state.proxy_pid)
-    assert supervisor and re.search(rf"\bdaemon: pfb_core\[{state.proxy_pid}\]", supervisor.args), (
-        f"supervisor {supervisor}; ps: {procs}"
-    )
     assert gateway and gateway.args.split()[0] == CORE_BINARY, (
         f"the pidfile's process is not the package's pfb-core ({CORE_BINARY}): {gateway}"
     )
+    outpost = by_pid.get(gateway.ppid)
+    assert outpost and outpost.args.split()[0] == OUTPOST_BINARY, (
+        f"the gateway's parent is not the package's pfb-outpost ({OUTPOST_BINARY}): {outpost}"
+    )
+    assert supervisor and re.search(rf"\bdaemon: pfb_core\[{outpost.pid}\]", supervisor.args), (
+        f"supervisor {supervisor}; ps: {procs}"
+    )
+    assert outpost.ppid == supervisor.pid, f"the Outpost is not the supervisor's child: {outpost}"
     assert gateway.user == "root", f"Core runs as root until P3 (#4303): {gateway}"
     # Core moves 4.0's statistics out of /var/unbound, and runs no decider command (#4303, #4449)
     assert "--dns-stats-from /var/unbound" in gateway.args, gateway.args
