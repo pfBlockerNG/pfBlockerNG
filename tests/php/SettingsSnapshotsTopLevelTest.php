@@ -21,18 +21,31 @@ final class SettingsSnapshotsTopLevelTest extends TestCase
 	/** @var array<string, mixed> */
 	private array $saved = [];
 
+	private bool $hadConfig = FALSE;
+
+	private mixed $savedConfig = NULL;
+
+	/** A snapshot as the driver writes it: root's (here the test's user), 0600. */
+	private static function slot(string $path, string $content, int $mtime): void
+	{
+		file_put_contents($path, $content);
+		chmod($path, 0600);
+		touch($path, $mtime);
+	}
+
 	protected function setUp(): void
 	{
 		$this->base = sys_get_temp_dir() . '/pfbslots' . bin2hex(random_bytes(4));
 		$this->top = "{$this->base}/pfblockerng";
 		$this->outpost = "{$this->base}/pfb_outpost";
 		$this->assertTrue(mkdir($this->top, 0755, TRUE) && mkdir($this->outpost, 0755, TRUE));
-		foreach (['pkgdbdir', 'outpostdir', 'downgrade_context_path'] as $key) {
+		foreach (['pkgdbdir', 'outpostdir'] as $key) {
 			$this->saved[$key] = $GLOBALS['pfb'][$key] ?? NULL;
 		}
 		$GLOBALS['pfb']['pkgdbdir'] = $this->top;
 		$GLOBALS['pfb']['outpostdir'] = $this->outpost;
-		$GLOBALS['pfb']['downgrade_context_path'] = "{$this->base}/context.json";
+		$this->hadConfig = array_key_exists('config', $GLOBALS);
+		$this->savedConfig = $GLOBALS['config'] ?? NULL;
 		$GLOBALS['config'] = ['installedpackages' => ['pfblockerng' => ['config' => ['0' => ['pfb_keep' => 'on']]]]];
 	}
 
@@ -40,6 +53,11 @@ final class SettingsSnapshotsTopLevelTest extends TestCase
 	{
 		foreach ($this->saved as $key => $value) {
 			$GLOBALS['pfb'][$key] = $value;
+		}
+		if ($this->hadConfig) {
+			$GLOBALS['config'] = $this->savedConfig;
+		} else {
+			unset($GLOBALS['config']);
 		}
 		rmdir_recursive($this->base);
 	}
@@ -58,21 +76,17 @@ final class SettingsSnapshotsTopLevelTest extends TestCase
 	public function testASnapshotInTheDriversFolderMovesBackUnlessTheTopHoldsANewerOne(): void
 	{
 		$me = posix_geteuid();
-		file_put_contents("{$this->outpost}/settings-4.1.xml", 'nightly 4.1');	// only in the driver's folder
-		file_put_contents("{$this->outpost}/settings-4.0.xml", 'newer 4.0');	// newer than the top's
-		touch("{$this->outpost}/settings-4.0.xml", 2000);
-		file_put_contents("{$this->top}/settings-4.0.xml", 'older 4.0');
-		touch("{$this->top}/settings-4.0.xml", 1000);
-		file_put_contents("{$this->outpost}/settings-3.3.xml", 'older 3.3');	// older than the top's, as an adopted copy
-		touch("{$this->outpost}/settings-3.3.xml", 1000);
-		file_put_contents("{$this->top}/settings-3.3.xml", 'newer 3.3');
-		touch("{$this->top}/settings-3.3.xml", 2000);
+		self::slot("{$this->outpost}/settings-4.1.xml", 'nightly 4.1', 3000);	// only in the driver's folder
+		self::slot("{$this->outpost}/settings-4.0.xml", 'newer 4.0', 2000);	// newer than the top's
+		self::slot("{$this->top}/settings-4.0.xml", 'older 4.0', 1000);
+		self::slot("{$this->outpost}/settings-3.3.xml", 'adopted 3.3', 1000);	// an adopted copy keeps its source's time
+		self::slot("{$this->top}/settings-3.3.xml", '3.3', 1000);
 
 		pfb_settings_slots_return($this->outpost, $this->top, $me);
 
 		$this->assertSame('nightly 4.1', file_get_contents("{$this->top}/settings-4.1.xml"));
 		$this->assertSame('newer 4.0', file_get_contents("{$this->top}/settings-4.0.xml"));
-		$this->assertSame('newer 3.3', file_get_contents("{$this->top}/settings-3.3.xml"), 'a newer snapshot at the top is kept');
+		$this->assertSame('3.3', file_get_contents("{$this->top}/settings-3.3.xml"), 'the top keeps a snapshot as new as the copy');
 		foreach (['3.3', '4.0', '4.1'] as $family) {
 			$this->assertFileDoesNotExist("{$this->outpost}/settings-{$family}.xml", "the driver's folder keeps no snapshot");
 		}
@@ -87,16 +101,51 @@ final class SettingsSnapshotsTopLevelTest extends TestCase
 		file_put_contents("{$this->outpost}/settings-4.0.xml", 'linked twice');
 		link("{$this->outpost}/settings-4.0.xml", "{$this->base}/second-name.xml");
 
+		self::slot("{$this->outpost}/settings-3.3.xml", 'not 0600', 1000);
+		chmod("{$this->outpost}/settings-3.3.xml", 0644);
+
 		pfb_settings_slots_return($this->outpost, $this->top, $me);
+		pfb_settings_slots_return($this->outpost, $this->top, $me + 1);
 
 		$this->assertFileDoesNotExist("{$this->top}/settings-4.1.xml");
 		$this->assertFileDoesNotExist("{$this->top}/settings-4.0.xml");
+		$this->assertFileDoesNotExist("{$this->top}/settings-3.3.xml", 'a snapshot no restore accepts stays where it is');
 		$this->assertSame('not a snapshot', file_get_contents($elsewhere));
+	}
+
+	public function testAFileOfAnotherOwnerStaysWhereItIs(): void
+	{
+		self::slot("{$this->outpost}/settings-4.1.xml", 'nightly 4.1', 1000);
+
+		pfb_settings_slots_return($this->outpost, $this->top, posix_geteuid() + 1);
+
+		$this->assertFileDoesNotExist("{$this->top}/settings-4.1.xml");
+		$this->assertFileExists("{$this->outpost}/settings-4.1.xml");
+	}
+
+	/** A newer entry at the top that no restore accepts never costs the good copy in the driver's folder. */
+	public function testTheCopyStaysWhenTheTopHoldsNoRestorableSnapshot(): void
+	{
+		$me = posix_geteuid();
+		self::slot("{$this->outpost}/settings-4.1.xml", 'good 4.1', 1000);
+		mkdir("{$this->top}/settings-4.1.xml");
+		touch("{$this->top}/settings-4.1.xml", 2000);
+		self::slot("{$this->outpost}/settings-4.0.xml", 'good 4.0', 1000);
+		self::slot("{$this->top}/settings-4.0.xml", 'world-readable 4.0', 2000);
+		chmod("{$this->top}/settings-4.0.xml", 0644);
+
+		pfb_settings_slots_return($this->outpost, $this->top, $me);
+
+		$this->assertSame('good 4.1', file_get_contents("{$this->outpost}/settings-4.1.xml"));
+		$this->assertSame('good 4.0', file_get_contents("{$this->outpost}/settings-4.0.xml"));
 	}
 
 	public function testTheInstallMovesThemBack(): void
 	{
 		$install = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
-		$this->assertStringContainsString("pfb_settings_slots_return(\$pfb['outpostdir'], \$pfb['pkgdbdir']);", $install);
+		$call = strpos($install, "pfb_settings_slots_return(\$pfb['outpostdir'], \$pfb['pkgdbdir']);");
+		$this->assertNotFalse($call);
+		$this->assertLessThan((int) strpos($install, 'pfb_install_settings_family_capture_restore();'), $call,
+			'the snapshots are at the top before the settings-family restore reads them');
 	}
 }
