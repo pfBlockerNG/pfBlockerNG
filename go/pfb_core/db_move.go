@@ -31,11 +31,16 @@ func moveCoreDB(from, dir string, logf func(string, ...any)) {
 		logf("database: %s was not made: %v", dir, err)
 		return
 	}
-	top1mHeld, _ := filepath.Glob(filepath.Join(dir, "top-1m.csv*"))
+	top1mHeld := false
+	if held, err := os.ReadDir(dir); err == nil {
+		for _, e := range held {
+			top1mHeld = top1mHeld || strings.HasPrefix(e.Name(), "top-1m.csv")
+		}
+	}
 	for _, e := range entries {
 		src, dst := filepath.Join(from, e.Name()), filepath.Join(dir, e.Name())
 		move := e.IsDir() || e.Type().IsRegular() && coreDBFile.MatchString(e.Name()) &&
-			!(len(top1mHeld) > 0 && strings.HasPrefix(e.Name(), "top-1m.csv"))
+			!(top1mHeld && strings.HasPrefix(e.Name(), "top-1m.csv"))
 		if !move || src == dir {
 			continue
 		}
