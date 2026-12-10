@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
@@ -106,7 +107,44 @@ func TestClearFeedDataConflictsWhileAnUpdateRuns(t *testing.T) {
 	if apiCode(during) != codeConflict {
 		t.Errorf("ClearFeedData during an Update = %v, want conflict", during)
 	}
-	if _, err := os.Stat(filepath.Join(db, "deny", "list.txt")); err != nil {
-		t.Errorf("the lists after a refused ClearFeedData: %v, want them kept", err)
+	wantFeedData(t, db)
+}
+
+func wantFeedData(t *testing.T, db string) {
+	t.Helper()
+	for _, name := range feedData {
+		if _, err := os.Lstat(filepath.Join(db, name)); err != nil {
+			t.Errorf("%s after a refused ClearFeedData: %v, want it kept", name, err)
+		}
+	}
+}
+
+// A stopping Core admits nothing: the clear does not run, and the answer says nothing was removed.
+func TestClearFeedDataOfAStoppingCoreRemovesNothing(t *testing.T) {
+	db := t.TempDir()
+	plantFeedData(t, db)
+	gate := update.New(filepath.Join(t.TempDir(), "update.log"), nil, nil)
+	gate.Stop()
+
+	err := clearFeedData(t, db, gate)
+
+	if apiCode(err) != codeUnavailable || !strings.Contains(err.Error(), "nothing was removed") {
+		t.Errorf("ClearFeedData of a stopping Core = %v, want unavailable, saying nothing was removed", err)
+	}
+	wantFeedData(t, db)
+}
+
+// Core serves ClearFeedData when started with its database folder, the wizard reset's way to it.
+func TestCoreWithADatabaseFolderServesClearFeedData(t *testing.T) {
+	dir := scratchDir(t)
+	db := filepath.Join(dir, "db")
+	plantFeedData(t, db)
+	c := startCore(t, dir, "--db-dir", db)
+
+	if r := c.post("ClearFeedData", `{"requestId":"clear-1"}`); r.status != 200 {
+		t.Fatalf("ClearFeedData = %d %s, want 200", r.status, r.body)
+	}
+	if _, err := os.Lstat(filepath.Join(db, "deny")); !os.IsNotExist(err) {
+		t.Errorf("deny after ClearFeedData: %v, want it gone", err)
 	}
 }

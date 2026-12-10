@@ -98,6 +98,9 @@ final class CountersClearTest extends TestCase
 	public function testAResetOfTheContentsAsksCoreToClearTheLists(): void
 	{
 		$this->core(['status' => 200, 'body' => [], 'error' => NULL]);
+		foreach (['dnsbl_cache', 'asn_cache', 'ip_cache'] as $key) {
+			$GLOBALS['pfb'][$key] = "{$this->dir}/{$key}";
+		}
 		$GLOBALS['pfb']['dbdir'] = "{$this->dir}/db";
 		foreach (['origdir' => 'original', 'snapdir' => 'snapshot', 'matchdir' => 'match', 'permitdir' => 'permit', 'denydir' => 'deny',
 		    'nativedir' => 'native', 'etdir' => 'ET', 'dnsdir' => 'dnsbl', 'dnsorigdir' => 'dnsblorig'] as $key => $sub) {
