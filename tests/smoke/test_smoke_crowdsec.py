@@ -1021,7 +1021,12 @@ def test_while_the_lapi_is_unreachable_the_tables_hold_and_pulls_resume_after(
 
     with engine.outage():
         bans(fresh)
-        failed = _await(lambda: _status(vm), lambda s: s["lapi_errors"] > before["lapi_errors"], "a failed pull")
+        # A pull that raced the listener's close fails with a reset; every pull after it is refused.
+        failed = _await(
+            lambda: _status(vm),
+            lambda s: s["lapi_errors"] > before["lapi_errors"] and "connection refused" in s["last_error"],
+            "a refused pull",
+        )
         assert _tables(vm) == want, "the tables keep their contents while the LAPI is unreachable"
         log = [line for line in _bouncer_log(vm, mark) if "LAPI pull failed" in line]
         assert log and all(f":{engine.port}" in line for line in log), f"each failed pull is logged: {log}"
