@@ -79,7 +79,7 @@ type pfbDNS struct {
 	unread   string                         // the sections pfB-DNS waits for, as logged last
 	failed   string                         // the failed sections, as logged last
 	retry    *time.Timer                    // asks for the platform document again after a failed read; the worker's alone
-	expiry   *time.Timer                    // configures again once the next lease served expires; the worker's alone
+	expiry   *time.Timer                    // serves the leases again at the next expiry, at most a minute away; the worker's alone
 	asked    uint64                         // counts SettingsChanged: the reconfigure generation each answers (#4303)
 	instance string                         // this Core's run, as GetDNSStatus names it: a restart is another (#4459)
 }
