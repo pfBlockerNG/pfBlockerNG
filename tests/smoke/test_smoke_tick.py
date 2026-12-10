@@ -351,8 +351,9 @@ def test_tick_asks_core_to_retry_a_failed_feed(deployed_vm: SmokeVM) -> None:
 
     The `.fail` marker is something only the Outpost sees, so the tick (not Core's quarter-hour plan) asks. Two
     observables: Core's last Update is a `retry` newer than the one before the tick, and the feed's `.fail` marker is
-    gone: the Updater's walk re-attempts a feed with a fail marker, and only the feed stage's successful run removes it
-    (a retry that walked nothing leaves it in place). Issue #4327 removed the PHP pass's ' CRON  PROCESS  START' line
+    gone: the Updater's walk re-attempts a feed with a fail marker, and the feed stage removes it once the download
+    succeeds (a retry that walked nothing leaves it in place; a held feed or one past the retry cap would consume it
+    without a run, and this module's feed is neither). Issue #4327 removed the PHP pass's ' CRON  PROCESS  START' line
     this test used to read.
 
     Scenario:

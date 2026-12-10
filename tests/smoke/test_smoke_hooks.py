@@ -298,12 +298,12 @@ def test_starlark_post_hook_gets_typed_context(deployed_vm: SmokeVM, mock_feeds:
 
 
 def test_post_hook_output_is_in_the_log_of_the_ended_update(deployed_vm: SmokeVM) -> None:
-    """A post hook's output is in the Update's log by the time Core reports the Update ended.
+    """A post hook runs as part of the Update and its output lands in that Update's log (issue #4367).
 
-    The ADR-12 post-update hooks log their output (``[ pfB Hook ] post <name> ...``) as they run, and a HAProxy
-    reload hook can run up to its timeout, so an Update must not be reported over before its post hooks have run.
-    The PHP pass marked its end with an "UPDATE PROCESS ENDED" line written after the hooks; issue #4327 removed that
-    pass, and GetUpdate's ``running`` is now what ends an Update for the Update page's live tail.
+    The ADR-12 post-update hooks log their output (``[ pfB Hook ] post <name> ...``) to the Update's transcript. The
+    PHP pass marked its end with an "UPDATE PROCESS ENDED" line written after the hooks; issue #4327 removed that
+    pass, so this test checks the hook's line is in the log of the Update Core reports ended. It does not prove the
+    ordering: a fast hook's line would be there even if Core reported the end first.
 
     Given an enabled post hook,
     When an update runs and Core reports it ended,
