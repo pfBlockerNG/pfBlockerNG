@@ -201,3 +201,17 @@ func TestCoreTakesALaterPackagesASNTable(t *testing.T) {
 		t.Errorf("Core's own table = %q, want it kept", got)
 	}
 }
+
+// Review of #4450 (CodeRabbit): only the country folder is replaced, and only while it holds nothing or the driver's lock file
+// alone; a folder holding any other file, a hidden one included, is kept.
+func TestCoreKeepsACountryFolderHoldingAnythingButTheLock(t *testing.T) {
+	from, dir := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(from, "cc", "US_v4.txt"), "1.2.3.0/24\n")
+	writeFile(t, filepath.Join(dir, "cc", ".metadata"), "kept")
+
+	moveGeoIP(from, dir, t.Logf)
+
+	if got := readFile(t, filepath.Join(dir, "cc", ".metadata")); got != "kept" {
+		t.Errorf("a file in Core's country folder = %q, want it kept", got)
+	}
+}

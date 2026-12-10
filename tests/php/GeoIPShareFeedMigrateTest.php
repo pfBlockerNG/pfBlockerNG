@@ -24,9 +24,13 @@ final class GeoIPShareFeedMigrateTest extends TestCase
 				['format' => 'auto', 'url' => 'file:///usr/local/share/GeoIP/cc/Europe_v4.txt', 'header' => 'EU'],
 				['format' => 'auto', 'url' => '/usr/local/share/GeoIP/custom.txt', 'header' => 'Mine'],
 				['format' => 'auto', 'url' => 'https://h.example/usr/local/share/GeoIP/cc/US_v4.txt', 'header' => 'Remote'],
+				['format' => 'auto', 'url' => 'file://localhost/usr/local/share/GeoIP/cc/Asia_v4.txt', 'header' => 'Asia'],
 			]]],
 			self::V6 => [['aliasname' => 'Countries6', 'row' => [
 				['format' => 'auto', 'url' => '/usr/local/share/GeoIP/cc/US_v6.txt', 'header' => 'US6'],
+			]]],
+			self::DNSBL => [['aliasname' => 'Lists', 'row' => [
+				['format' => 'auto', 'url' => 'https://h.example/list.txt', 'header' => 'Remote'],
 			]]],
 		];
 		$lines = [];
@@ -41,9 +45,10 @@ final class GeoIPShareFeedMigrateTest extends TestCase
 		$this->assertSame('file:///usr/local/share/pfb_core/geoip/cc/Europe_v4.txt', $v4[1]['url']);
 		$this->assertSame('/usr/local/share/GeoIP/custom.txt', $v4[2]['url'], "a file that is not Core's stays in the old share");
 		$this->assertSame('https://h.example/usr/local/share/GeoIP/cc/US_v4.txt', $v4[3]['url'], 'a remote URL is no local path');
+		$this->assertSame('file://localhost/usr/local/share/pfb_core/geoip/cc/Asia_v4.txt', $v4[4]['url'], 'Core reads a localhost file URL too');
 		$this->assertSame('/usr/local/share/pfb_core/geoip/cc/US_v6.txt', $result[self::V6][0]['row'][0]['url']);
 		$this->assertArrayNotHasKey(self::DNSBL, $result, 'an unchanged list is not written');
-		$this->assertCount(3, $lines, 'each moved feed is reported');
+		$this->assertCount(4, $lines, 'each moved feed is reported');
 		$this->assertStringContainsString('Countries', $lines[0]);
 	}
 
