@@ -4706,6 +4706,8 @@ def test_reputation_page_help_text_names_relocated_matchgen_paths(
     for needle in (
         "/var/db/pfblockerng/core/match/matchdedup.txt",
         "/var/db/pfblockerng/core/match/ETMatch.txt",
+        "/var/db/pfblockerng/match/matchdedup.txt",
+        "/var/db/pfblockerng/match/ETMatch.txt",
     ):
         assert needle not in body, f"stale pre-#1250 matchdir path {needle!r} still present in help text"
 
