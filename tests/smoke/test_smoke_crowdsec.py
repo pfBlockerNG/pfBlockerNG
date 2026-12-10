@@ -90,7 +90,7 @@ CORE_LOG = f"{h.PFB_LOGDIR}/core.log"
 # "stopped; it starts again", "could not be emptied")
 CORE_TROUBLE = "CrowdSec: the bouncer"
 # The metrics sources that Core answers: down with it, whatever the bouncer does
-CORE_SOURCES = ("crowdsec", "schedule_state", "spoa")
+CORE_SOURCES = ("crowdsec", "py_sync_status", "schedule_state", "spoa")  # py_sync_status: GetDNSStatus (#4459)
 TABLES = {4: "crowdsec_v4", 6: "crowdsec_v6"}
 SYSLOG = "/var/log/system.log"
 FILTER_LOG = "/var/log/filter.log"
