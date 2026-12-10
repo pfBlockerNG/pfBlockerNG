@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -66,7 +65,7 @@ type pfbDNS struct {
 
 	kick chan struct{} // the worker (serve) has something to do
 	mu   sync.Mutex
-	want struct{ config, settings, unlocks, reload bool } // what the worker is to do
+	want struct{ config, leases, settings, unlocks, reload bool } // what the worker is to do
 	// what the serving decider was given: set only once a boot serves (booted), and by each change told to it since
 	served struct {
 		dns, policy map[string]any
@@ -141,7 +140,7 @@ func (h *pfbDNS) booted(opts decider.Options) {
 	h.tell(func(w *wants) { w.settings, w.unlocks, w.reload = true, true, true })
 }
 
-type wants = struct{ config, settings, unlocks, reload bool }
+type wants = struct{ config, leases, settings, unlocks, reload bool }
 
 // tell has the worker do what set asks; it never waits.
 func (h *pfbDNS) tell(set func(*wants)) {
@@ -173,6 +172,8 @@ func (h *pfbDNS) serve() {
 		h.mu.Unlock()
 		if want.config {
 			h.configure(asked)
+		} else if want.leases {
+			h.serveLeases()
 		}
 		h.apply(want.settings || want.reload, want.unlocks || want.reload, want.reload)
 	}
@@ -223,31 +224,41 @@ func (h *pfbDNS) configure(generation uint64) {
 	}
 	// the ACL and the local records go first (#4416, #4448): a gateway this starts answers by them from its first query
 	h.gateway.SetACL(h.doc.ACLs)
-	h.gateway.SetLocal(local.New(facts.localRecords(h.plain, h.servedLeases())))
+	h.serveLeases()
 	h.gateway.ApplyGeneration(cfg, generation)
 }
 
-// servedLeases are the document's leases that have not expired, a failed family's kept ones too (#4538). It arms h.expiry: the
-// worker configures again once the first of them expires.
-func (h *pfbDNS) servedLeases() []platform.Lease {
+// serveLeases has the gateway serve the local records with the document's leases that have not expired, a failed family's kept
+// ones too (#4538), when pfB-DNS serves. It arms h.expiry to serve them again by the next expiry, with no new read of the platform.
+func (h *pfbDNS) serveLeases() {
+	if h.doc == nil || h.unread != "" {
+		return
+	}
 	live, wait := liveLeases(slices.Concat(h.doc.DHCP.Leases.V4.Leases, h.doc.DHCP.Leases.V6.Leases), time.Now())
 	if h.expiry != nil {
 		h.expiry.Stop()
 	}
 	if wait > 0 {
-		h.expiry = time.AfterFunc(wait, func() { h.tell(func(w *wants) { w.config = true }) })
+		h.expiry = time.AfterFunc(wait, func() { h.tell(func(w *wants) { w.leases = true }) })
 	}
-	return live
+	h.gateway.SetLocal(local.New((&dnsFacts{h.doc.Facts()}).localRecords(h.plain, live)))
 }
 
-// liveLeases are the leases that have not expired at now, and how long until the first of them does; 0 when none is live.
+// liveLeases are the leases that have not expired at now (one stating no expiry never does), and how long until they are looked
+// at again: the first expiry, at most a minute away, so that a wall clock stepped forward ends a lease within a minute; 0 when
+// none expires.
 func liveLeases(leases []platform.Lease, now time.Time) ([]platform.Lease, time.Duration) {
-	live := slices.DeleteFunc(slices.Clone(leases), func(l platform.Lease) bool { return l.Expires <= now.Unix() })
-	if len(live) == 0 {
-		return live, 0
+	live := slices.DeleteFunc(slices.Clone(leases), func(l platform.Lease) bool { return l.Expires != 0 && l.Expires <= now.Unix() })
+	var wait time.Duration
+	for _, l := range live {
+		if l.Expires != 0 {
+			d := min(time.Unix(l.Expires, 0).Sub(now), time.Minute)
+			if wait == 0 || d < wait {
+				wait = d
+			}
+		}
 	}
-	next := slices.MinFunc(live, func(a, b platform.Lease) int { return cmp.Compare(a.Expires, b.Expires) }).Expires
-	return live, time.Unix(next, 0).Sub(now)
+	return live, wait
 }
 
 // merged is next with each failed section keeping the good data the last document gave it (#4448); the first document is taken

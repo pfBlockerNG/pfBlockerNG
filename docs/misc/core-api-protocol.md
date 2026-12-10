@@ -1004,7 +1004,10 @@ wanted. For this call and for `SettingsChanged`, the Outpost reads the platform'
 4 s), so that Core reads a document that holds what PHP just changed.
 
 The document's schema is in issue #4448 (`go/internal/platform`). Each section is `loaded`, `absent` or `failed`. A failed section
-keeps its last good data, and a document that cannot be read keeps the last one and is asked for again 30 s later. pfB-DNS serves
+keeps its last good data, and a document that cannot be read keeps the last one and is asked for again 30 s later. Each lease
+carries its own `expires` (Unix seconds; 0 states none), and pfB-DNS serves a lease, a failed family's kept ones too, only until
+it expires (#4538), looking at the expiries again at least once a minute with no new read of the document. Since a renewal
+changes a lease's expiry, it changes the document too: Core is told at most once per lease read. pfB-DNS serves
 nothing, and Unbound keeps its port, until every section but the DHCP lease families has had good data, the `acls` section
 included. The Outpost reads the facts (the settings job's `dns` op) every 5 minutes and Kea's leases, each address family on
 its own, every minute, and at once when the facts name other Kea paths. It walks the Resolver's ACL every second, reading again

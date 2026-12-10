@@ -123,7 +123,7 @@ type Leases struct {
 }
 
 // Lease is one active lease: the host name as the DHCP server holds it (bare, or with its domain), its address, and when it
-// expires (Unix seconds): it names no host from then on (#4538).
+// expires (Unix seconds): it names no host from then on (#4538); 0 states no expiry.
 type Lease struct {
 	Hostname string `json:"hostname"`
 	Address  string `json:"address"`

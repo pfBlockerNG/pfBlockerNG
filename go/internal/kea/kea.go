@@ -143,27 +143,54 @@ func keaCommand(ctx context.Context, socket, command string) ([]Lease, error) {
 
 // file reads a Kea memfile (CSV, appended to: a later row of an address replaces an earlier one) as Kea itself loads it, so that
 // its lease file cleanup drops no valid lease (#4538): the cleanup's finished output (.completed), else the snapshot (.2) and the
-// file being cleaned (.1), then the live file. It keeps the rows whose state is default (0) and whose expiry has not passed.
+// file being cleaned (.1), then the live file. A read that the cleanup overtakes (a file renamed meanwhile) is read again. It
+// keeps the rows whose state is default (0) and whose expiry has not passed; Core still drops each lease once it expires.
 // A file that does not exist holds no rows; os.ErrNotExist when none does.
 func (f Family) file(path string) ([]Lease, error) {
-	files := []string{path + ".completed", path}
-	if _, err := os.Stat(files[0]); errors.Is(err, os.ErrNotExist) {
-		files = []string{path + ".2", path + ".1", path}
+	for range 3 {
+		before := identities(path)
+		leases, err := f.read(path, before[0] != nil)
+		if err != nil || sameFiles(before, identities(path)) {
+			return leases, err
+		}
 	}
-	now := time.Now
-	if f.Now != nil {
-		now = f.Now
+	return nil, errors.New("the lease files kept changing while read")
+}
+
+// leaseFiles are a memfile's files in the order Kea loads them: .completed stands in for .2 and .1.
+func leaseFiles(path string) [4]string {
+	return [4]string{path + ".completed", path + ".2", path + ".1", path}
+}
+
+// identities are leaseFiles' files as they are now, nil for one that does not exist.
+func identities(path string) (ids [4]os.FileInfo) {
+	for i, name := range leaseFiles(path) {
+		ids[i], _ = os.Stat(name)
+	}
+	return ids
+}
+
+// sameFiles reports whether a and b name the same files.
+func sameFiles(a, b [4]os.FileInfo) bool {
+	for i := range a {
+		if (a[i] == nil) != (b[i] == nil) || a[i] != nil && !os.SameFile(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// read reads the memfile's files once: .completed and the live file when completed, else .2, .1 and the live file.
+func (f Family) read(path string, completed bool) ([]Lease, error) {
+	files := leaseFiles(path)
+	names := []string{files[1], files[2], files[3]}
+	if completed {
+		names = []string{files[0], files[3]}
 	}
 	byAddr := map[netip.Addr]Lease{}
-	var order []netip.Addr
 	read := false
-	for _, name := range files {
-		switch err := rows(name, func(l Lease) {
-			if _, seen := byAddr[l.Addr]; !seen {
-				order = append(order, l.Addr)
-			}
-			byAddr[l.Addr] = l
-		}); {
+	for _, name := range names {
+		switch err := rows(name, func(l Lease) { byAddr[l.Addr] = l }); {
 		case err == nil:
 			read = true
 		case !errors.Is(err, os.ErrNotExist):
@@ -176,16 +203,22 @@ func (f Family) file(path string) ([]Lease, error) {
 	if !read {
 		return nil, os.ErrNotExist
 	}
+	now := time.Now
+	if f.Now != nil {
+		now = f.Now
+	}
+	cut := now().Unix()
 	var out []Lease
-	for _, a := range order {
-		if l := byAddr[a]; l.Hostname != "" && l.Expires > now().Unix() {
+	for _, l := range byAddr {
+		if l.Hostname != "" && l.Expires > cut {
 			out = append(out, l)
 		}
 	}
 	return out, nil
 }
 
-// rows hands each row of the memfile at path to add, in order: an inactive one (state not default) with no host name.
+// rows hands each row of the memfile at path to add, in file order; an inactive row (state not 0) comes with no host name, so it
+// ends its address's lease.
 func rows(path string, add func(Lease)) error {
 	fd, err := os.Open(path)
 	if err != nil {
@@ -195,6 +228,9 @@ func rows(path string, add func(Lease)) error {
 	r := csv.NewReader(io.LimitReader(fd, keaMaxReply))
 	r.FieldsPerRecord = -1
 	head, err := r.Read()
+	if err == io.EOF { // an empty file: the cleanup stopped before Kea wrote the new live file's header
+		return nil
+	}
 	if err != nil {
 		return err
 	}
