@@ -22,7 +22,10 @@ final class CoreFolderReadsTest extends TestCase
 {
 	private const NAMES = '/(?:\$pfb|\$GLOBALS\s*\[\s*[\'"]pfb[\'"]\s*\])\s*\[\s*[\'"](?:ccdir|geoipshare|corelogdir|dnslog|dnsreplylog|pyerrlog|dnsbl_parse_err|ip_parse_err|dbdir)[\'"]\s*\]'
 		. '|pfblockerng_asn\.txt|usr\/local\/share\/(?:GeoIP|pfb_core)|\.geoip_isos\b|\b(?:dnsbl|dns_reply|py_error|dnsbl_parsed_error|ip_parsed_error)\.log\b'
-		. '|\bmaxmind_ver\b|\/var\/db\/pfblockerng\/core\b/';
+		. '|\bmaxmind_ver\b|\/var\/db\/pfblockerng\/core\b'
+		// issue #4450: Core's folders spelled under root's, or at the top where 4.0 kept them
+		. '|pkgdbdir[\'"]\s*\]\s*(?:\}|\.\s*[\'"])?\/(?:core|deny|permit|match|native|original|dnsbl|dnsblorig|ET|ut1|shallalist)\b'
+		. '|\/var\/db\/pfblockerng\/(?:deny|permit|match|native|original|dnsbl|dnsblorig|ET|ut1|shallalist)\b/';
 
 	private const PKG = 'src/usr/local/pkg/pfblockerng/';
 	private const WWW = 'src/usr/local/www/pfblockerng/';
@@ -65,6 +68,7 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng.sh :: (shell) :: usr/local/share/GeoIP' => "unmounts the Unbound chroot's mounts of it",
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dbdir\']' => "defines Core's database folder and its lists",
 		self::PKG . 'pfblockerng.inc :: (top level) :: /var/db/pfblockerng/core' => 'the folders a file:// feed may sit in, which Core reads',
+		self::PKG . 'pfblockerng.inc :: (top level) :: pkgdbdir\']}/core' => "Core's database folder, defined under root's",
 		self::PKG . 'pfblockerng_extra.inc :: pfb_core_db_feed_migrate :: /var/db/pfblockerng/core' => "rewrites a stored local feed path to Core's subfolder (issue #4450)",
 		self::PKG . 'pfblockerng.inc :: pfb_feed_local_dirs :: $pfb[\'dbdir\']' => 'the folders a file:// feed may sit in, which Core reads',
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'dbdir\']' => "passes the folder on Core's command line; rc start creates it",
@@ -93,7 +97,6 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dnsbl.log',
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dns_reply.log',
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: usr/local/share/GeoIP',
-		self::PKG . 'pfblockerng.inc :: pfblockerng_php_pre_deinstall_command :: $pfb[\'dbdir\']',
 	];
 
 	/** The listed places that name the path on more than one line, and on how many. */
@@ -132,6 +135,15 @@ final class CoreFolderReadsTest extends TestCase
 		$this->assertSame([], array_diff_assoc(array_intersect_key($found, $listed), $listed),
 			'these places name the path on another number of lines than listed (LINES): a new line asks Core instead');
 		$this->assertSame([], array_diff_key(self::LINES, $listed), 'LINES names a place that is not listed');
+	}
+
+	/** Core's folders spelled under root's, or at the top where 4.0 kept them, name Core's data too (issue #4450). */
+	public function testCoresFoldersSpelledUnderRootsAreFound(): void
+	{
+		foreach (["\"{\$pfb['pkgdbdir']}/core\"", "\$pfb['pkgdbdir'] . '/deny'", "'/var/db/pfblockerng/permit/x.txt'"] as $code) {
+			$this->assertSame(1, preg_match(self::NAMES, $code), "{$code} is not found");
+		}
+		$this->assertSame(0, preg_match(self::NAMES, "\"{\$pfb['pkgdbdir']}/settings-4.1.xml\""), "root's own file is root's");
 	}
 
 	/** A `$pfb` key spelled with double quotes or spaces names the same folder. */
