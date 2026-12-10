@@ -39,7 +39,7 @@
     "pfblockerng_Proxy_and_Satellite.php": "a601b213194d5d4bb5c0281c327b7d946b4c28e890781fc380a1e736a71088ab",
     "pfblockerng_Top_Spammers.php": "0759703b7976a86d4449094ad151caad074b2999ec23b17d99f18d0511875712"
   },
-  "reputation_empty": "113a27c7a69a1331154ac5596266c337d14ee278b6464271ef0b5dae3f5f2bf6",
+  "reputation_empty": "ac8c9815fbd92fdcb74cb845c89bb725badc573b5eb00e63476628373783823c",
   "reputation_populated": "f40fbca7877840777e0595852096e4066bc4e210333b227c79b8093b3ecbf089",
   "continent_pages_amended": "issue #1845: the generated pages now carry the pfBlockerNG.js cache-buster; the pre-move template is otherwise unchanged",
   "reputation_hashes_amended": "issue #1896: the Reputation section's config_get_path/config_set_path calls now route through PfbConfig::readSection()/writeSection(); the pre-move template is otherwise unchanged",
