@@ -67,7 +67,7 @@ MIRAGE_ALT_URL = "https://feeds.offseq.com/mirage-feed/latest/ipv4-top10k-cidr32
 MIRAGE_INFO = (
     "IPv4 addresses seen attacking the OffSeq Mirage honeypots in the last 7 days. "
     "The alternate is the 10,000 highest-confidence addresses. "
-    "Rebuilt once a day; the hourly PRI3 check downloads it again only when it has changed. CC BY 4.0"
+    "Rebuilt once a day; the feed answers conditional requests, so hourly checks between rebuilds are cheap. CC BY 4.0"
 )
 
 
