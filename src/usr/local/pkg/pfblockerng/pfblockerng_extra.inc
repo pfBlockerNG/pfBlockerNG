@@ -3999,9 +3999,9 @@ function pfb_geoip_share_feed_migrate(array $sections, ?callable $log = NULL): ?
 
 /**
  * issue #4450 (owner, issuecomment-7585929159): Core's data moved from /var/db/pfblockerng into its subfolder core/, which Core
- * moves it into at start. A local feed stored by the path of a file Core moved (any folder at the top, and Core's own files there,
- * the names pfb-core's moveCoreDB() moves) follows it there. A file at the top that is not Core's, an admin's own, stays root's
- * and keeps its path.
+ * moves it into at start. A local feed stored by the path of a file Core moved follows it there: a file in any folder at the top,
+ * or one of the feed-like files moveCoreDB() moves (its baselines and markers are no feeds). A file at the top that is not Core's,
+ * an admin's own, stays root's and keeps its path.
  *
  * @param array<string, mixed> $sections the IPv4, IPv6 and DNSBL list sections
  * @param ?callable(string): void $log where each move is reported (default: the installer's update_status())
