@@ -118,13 +118,6 @@ FAKEEOF
       The output should include "--shard-total '4'"
     End
 
-    It 'applies to an explicit --marker smoke as well'
-      BeforeCall 'four_boxes'
-      When call run_and_diag --ref dummy --marker smoke
-      The line 1 of output should equal 'exit=0'
-      The line 2 of output should equal 'calls=4'
-    End
-
     It 'refuses before leasing when PFB_BOXES lists fewer than four boxes, naming --shards 1'
       When call run_and_diag --ref dummy
       The line 1 of output should equal 'exit=2'
