@@ -85,12 +85,12 @@
 //	                    yet moves from there into --log-dir. Only a regular file moves; the package's main, error and extras logs
 //	                    stay the driver's
 //	--geoip-from PATH
-//	                    the shared folder an earlier install kept Core's GeoIP in (#4450): at start, Core's downloads, its
-//	                    country folder and their generations move from there into --geoip-dir, unless --geoip-dir has them
-//	                    already. What is not Core's, and a link that does not point at Core's entry beside it, stays
+//	                    the shared folder 4.0 kept Core's GeoIP in (#4450): at start, Core's downloads (regular files) and its
+//	                    country folder move from there into --geoip-dir, unless --geoip-dir has them already. A link, and
+//	                    what is not Core's, stays
 //	--asn-table-seed PATH
-//	                    the ASN table the package ships (#4450): at start, Core without its --asn-table starts it from a copy
-//	                    of this one
+//	                    the ASN table the package ships (#4450): at start, Core without its --asn-table, or with an older
+//	                    one, starts it from a copy of this one
 //
 // Every path Core uses arrives as a flag: Core names no pfSense path (boundary_test.go). Log lines go to stderr; the rc
 // script points it at the package log. TERM or INT stops scheduling and observation without signaling admitted workers;

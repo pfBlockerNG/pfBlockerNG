@@ -4000,6 +4000,7 @@ function pfb_geoip_share_feed_migrate(array $sections, ?callable $log = NULL): ?
 		'installedpackages/pfblockerngdnsbl/config'   => 'DNSBL',
 	];
 	$old = '~^((?:file://)?)/usr/local/share/GeoIP/((?:cc|GeoLite2-Country[^/]*|asn\.[^/]*)(?:/.*)?)$~';
+	$new = '/usr/local/share/pfb_core/geoip';
 	$changed = [];
 	foreach ($lists as $path => $list) {
 		$groups = $sections[$path] ?? NULL;
@@ -4014,11 +4015,11 @@ function pfb_geoip_share_feed_migrate(array $sections, ?callable $log = NULL): ?
 				if (!is_array($row) || !is_string($row['url'] ?? NULL) || preg_match($old, $row['url'], $m) !== 1) {
 					continue;
 				}
-				$groups[$g]['row'][$r]['url'] = "{$m[1]}/usr/local/share/pfb_core/geoip/{$m[2]}";
+				$groups[$g]['row'][$r]['url'] = "{$m[1]}{$new}/{$m[2]}";
 				$changed[$path] = $groups;
 				$name = is_scalar($group['aliasname'] ?? NULL) ? (string) $group['aliasname'] : '';
 				$header = is_scalar($row['header'] ?? NULL) ? (string) $row['header'] : '';
-				$log("\npfBlockerNG: [ {$list} | {$name} | {$header} ] now reads its GeoIP file from /usr/local/share/pfb_core/geoip (issue #4450)");
+				$log("\npfBlockerNG: [ {$list} | {$name} | {$header} ] now reads its GeoIP file from {$new} (issue #4450)");
 			}
 		}
 	}
