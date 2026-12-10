@@ -56,21 +56,25 @@ func onlyDotFiles(dir string) bool {
 }
 
 // seedASNTable starts Core's ASN table from the one the package ships (issue #4450) when Core has none, or an older one: a
-// package upgrade's table replaces it, as it replaced the web folder's copy before. The seed is a regular file, never read
-// through a link, copied whole, and stays as shipped; a table of Core's newer than it is kept.
+// later package's table replaces it, as it replaced the web folder's copy before. The copy keeps the seed's time, the package's
+// source commit time, so the next package compares with it; a table Core's Update wrote since is newer and kept. The seed is a
+// regular file, never read through a link, copied whole, and stays as shipped.
 func seedASNTable(seed, table string, logf func(string, ...any)) {
-	if info, err := os.Lstat(table); err == nil {
-		if shipped, err := os.Lstat(seed); err != nil || !shipped.ModTime().After(info.ModTime()) {
-			return
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	shipped, err := os.Lstat(seed)
+	if err != nil {
 		return
 	}
-	err := os.MkdirAll(filepath.Dir(table), 0o755)
+	if info, err := os.Lstat(table); err == nil && !shipped.ModTime().After(info.ModTime()) || err != nil && !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	err = os.MkdirAll(filepath.Dir(table), 0o755)
 	if err == nil {
 		err = copyRegularFile(seed, table)
 	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err == nil {
+		err = os.Chtimes(table, shipped.ModTime(), shipped.ModTime())
+	}
+	if err != nil {
 		logf("ASN table: %s was not started from %s: %v", table, seed, err)
 	}
 }
