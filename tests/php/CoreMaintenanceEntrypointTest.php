@@ -124,7 +124,7 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 		$this->assertSame(0, $run['exit'], $run['stdout'] . $run['stderr']);
 		$this->assertStringContainsString('did not start the retry Update',
 			(string) file_get_contents("{$this->dir}/notices.json"), 'failed-feed fixture really reaches retry admission');
-		$this->assertFileExists("{$this->dir}/db/pfblockerng/deny/maintenance_v4.fail", 'failed retry admission retains work');
+		$this->assertFileExists("{$this->dir}/db/pfblockerng/core/deny/maintenance_v4.fail", 'failed retry admission retains work');
 		$this->assertFileExists("{$this->dir}/settings-failed");
 		$this->assertDutyLocksTaken();
 	}
