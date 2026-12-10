@@ -30,6 +30,7 @@ final class ResolverCacheRetirementTest extends TestCase
 		mkdir($this->dir, 0700);
 		$GLOBALS['pfb']['dbdir'] = $this->dir;
 		$GLOBALS['pfb']['outpostdir'] = $this->dir;
+		$GLOBALS['pfb']['pkgdbdir'] = $this->dir;
 	}
 
 	protected function tearDown(): void
