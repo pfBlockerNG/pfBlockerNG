@@ -451,10 +451,8 @@ earlier group holds (a row of a hidden group included). A new group cannot take 
 project; a new feed cannot take the header of any stored row of its type that does not project. Edit these entries on
 the Groups page first. A write leaves a hidden group's own fields and rows untouched; the one exception is the type-wide
 rule above: a header Core drops from the type is removed from every group of the type, hidden ones included.
-After a successful write, each changed custom list (new non-empty lists included) is flagged for the next Update
-with `<folder>/<name>_custom<suffix>.update`, as on the Groups page: the stored action determines the folder,
-including Advanced Invert routing; the suffix is `_v4`, `_v6` or empty for DNSBL. An action with no list folder
-(Disabled), an unchanged list, or a refused or failed write flags nothing.
+A write flags no custom list for a rebuild: Core rebuilds every group's custom list from the projection on each Update
+(issue #4450).
 
 `listClass` (issue #4031) is where the Update pass keeps the group's list, derived by the adapter and never stored: `none` for a
 `Disabled` group; `native` when either Advanced Inbound or Outbound invert (`autoaddrnot_in`, `autoaddrnot_out`) is stored `on`
@@ -644,8 +642,8 @@ the write validation and the merge, and Core's schema (`go/pfb_core/settings/pol
   (a limit of `abc` reads 0) stays until Core changes that field. All values participate in the revision.
 
 Parity fixture: `tests/core/fixtures/settings_policy_ip_parity.json`. `CoreSettingsPolicyIpParityTest` froze it against
-the PHP Core replaced (the Reputation block and the toggles of the retired `sync_package_pfblockerng()`, and
-`pfb_create_suppression_file()`) and the adapter read; `CoreSettingsPolicyIpBackendTest` covers the write.
+the PHP Core replaced (the Reputation block and the toggles of the retired `sync_package_pfblockerng()`, and the
+suppression files, removed by #4450) and the adapter read; `CoreSettingsPolicyIpBackendTest` covers the write.
 `go/pfb_core/settings/policy_ip_parity_test.go` runs Core against it, hostile rows included.
 
 ### Projection `feeds/geoip`
@@ -722,9 +720,8 @@ the only projection of the IDN mode.
   trimmed), the gtld bucket's empty token after `arpa` (no local TLD) is dropped, and an array where a scalar is stored reads as no
   entry. A write of a text area follows the rule of `policy/ip`: lines whose entry stays are kept, lines that hold no entry are
   kept, and the other entries are appended; a CSV is stored in the given order. A text entry its own reader would cut or skip (one
-  holding `#`: the text area ends a line there) is refused, since it would not be read back. A write that changes `top1m`,
-  `top1mCount` or `top1mInclusions` flags the TOP1M whitelist for a rebuild on the next Update (`top-1m.update`), as the DNSBL
-  page's save does. A stored regex list pfB-DNS cannot decode (text
+  holding `#`: the text area ends a line there) is refused, since it would not be read back. Core rebuilds the TOP1M whitelist
+  before each DNSBL build, so a write that changes `top1m`, `top1mCount` or `top1mInclusions` flags nothing. A stored regex list pfB-DNS cannot decode (text
   that is not strict base64, as a hand edit can leave it) reads as no entries, and a write of the list replaces that text.
 - **TOP1M count.** Plain digits whose value is 1 to 1000000 are the count; anything else (`-1`, `abc`, `1e1`, `5abc`, `+5`,
   `1000001`, an array, `0`, empty) is 1000. Today's PHP keeps `-1`, `abc`, `1e1`, `1000001` as typed, and an array.

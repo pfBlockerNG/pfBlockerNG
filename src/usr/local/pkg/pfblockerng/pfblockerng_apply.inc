@@ -486,12 +486,6 @@ function pfb_outpost_disable_pass_run(): bool {
 			pfb_logger("\n  Removing DB Files/Folders \n", 1);
 			pfb_clear_contents();
 		}
-		foreach (['_v4', '_v6'] as $vtype) {
-			unlink_if_exists("{$pfb['dbdir']}/DNSBLIP{$vtype}.txt");
-			unlink_if_exists("{$pfb['dbdir']}/DNSBLIP{$vtype}.txt.fp");
-			unlink_if_exists("{$pfb['denydir']}/DNSBLIP{$vtype}.*");
-			unlink_if_exists("{$pfb['nativedir']}/DNSBLIP{$vtype}.*");
-		}
 		if (file_exists("{$pfb['dnsbl_file']}.conf")) {
 			$pfb['domain_clear'] = TRUE;
 			@unlink("{$pfb['dnsbl_file']}.conf");

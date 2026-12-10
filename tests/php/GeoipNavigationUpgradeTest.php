@@ -431,7 +431,7 @@ final class GeoipNavigationUpgradeTest extends TestCase
 	private function installerDispatchCode(): string
 	{
 		$this->requireHelper();
-		$code = pfb_test_page_region(self::INSTALL, 'if (pfb_geoip_refresh_navigation())', "// PHP's ISO list goes");
+		$code = pfb_test_page_region(self::INSTALL, 'if (pfb_geoip_refresh_navigation())', "if (empty(\$pfb['maxmind_key'])) {");
 		return str_replace(
 			['pfb_geoip_refresh_navigation()', 'update_status('],
 			['pfb_geoip_refresh_navigation($pfb_nav_root)', '$pfb_nav_status('],

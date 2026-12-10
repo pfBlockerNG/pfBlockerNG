@@ -2384,7 +2384,7 @@ unlock-icon eligibility is deliberately unchanged.
 **Tests.** Off-appliance: Core's ipset corpus (the suppression rows), `tests/php/V6CidrSubtractTest.php` (the live
 punch's v6 subtraction, incl. the `/64 − /128 = 64` vector),
 `tests/php/SuppressionValidatorTest.php` (mask floors: v4 `/8`–`/32`, v6 `/32`–`/128`),
-`tests/php/CreateSuppressionFileTest.php`, `tests/php/KillstatesSuppressionTest.php`,
+`tests/php/KillstatesSuppressionTest.php`,
 `tests/php/LivePunchPlanTest.php`, `tests/php/LiveTableSnapshotTest.php`,
 `tests/php/AlertsLivePunchApplyTest.php`, `tests/php/LivePunchRunTest.php`. Live-VM (ADR-04, dispatch-only):
 `tests/smoke/test_smoke_suppression.py` (this section's headline acceptance proof — both families,

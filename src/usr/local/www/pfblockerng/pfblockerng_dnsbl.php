@@ -776,13 +776,6 @@ if ($_POST) {
 				$pfb['dconfig'] = PfbConfig::readSection('installedpackages/pfblockerngdnsblsettings/config/0');
 			}
 
-			$pfb_top1m_settings_before = array(
-				'enable'   => PfbConfig::read('dnsbl/top1m_enable')->toStored(),
-				'count'    => PfbConfig::read('dnsbl/top1m_count'),
-				'tld'      => PfbConfig::read('dnsbl/top1m_inclusion'),
-				'provider' => PfbConfig::read('dnsbl/top1m_source')->toStored(),
-			);
-
 			$pfb['dconfig']['pfb_dnsbl']		= pfb_filter($_POST['pfb_dnsbl'], PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
 			$pfb['dconfig'] = array_replace($pfb['dconfig'], $pfb_posted_policy);
 			$psl_include_private = pfb_filter($_POST['pfb_psl_include_private'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
@@ -840,15 +833,7 @@ if ($_POST) {
 			$pfb['dconfig']['whitelist']		= base64_encode($_POST['whitelist'] ?? '');
 			$pfb['dconfig']['tld_wildcard_exclusion']		= base64_encode($_POST['tld_wildcard_exclusion'] ?? '');
 
-			// A provider/auth identity change invalidates only the download detector
-			// baseline. Keep the active source and derived whitelist available until
-			// the replacement download has been validated and published.
-			$pfb_top1m_provider = $_POST['top1m_source'] ?: 'tranco';
-			$pfb_top1m_identity_changed =
-				(PfbConfig::read('dnsbl/top1m_source')->toStored() !== $pfb_top1m_provider) ||
-				($pfb_top1m_token_post !== '' &&
-					PfbConfig::read('dnsbl/top1m_token') !== $pfb_top1m_token_post);
-			$pfb['dconfig']['top1m_source'] = $pfb_top1m_provider;
+			$pfb['dconfig']['top1m_source'] = $_POST['top1m_source'] ?: 'tranco';
 
 			// top1m_token: masked/write-only -- blank means "keep the existing stored
 			// token" (never clear it via a blank submit, e.g. an unrelated settings
@@ -862,14 +847,6 @@ if ($_POST) {
 
 			$pfb['dconfig']['top1m_count']		= $_POST['top1m_count']							?: '1000';
 			$pfb['dconfig']['top1m_inclusion']	= implode(',', (array) $_POST['top1m_inclusion']);
-			$pfb_top1m_settings_after = array(
-				'enable'   => $pfb['dconfig']['top1m_enable'],
-				'count'    => $pfb['dconfig']['top1m_count'],
-				'tld'      => $pfb['dconfig']['top1m_inclusion'],
-				'provider' => $pfb['dconfig']['top1m_source'],
-			);
-			// issue #3922: the TOP1M baseline and the rebuild marker change only once write_config() succeeded (below)
-			$pfb_top1m_reprocess = pfb_top1m_settings_reprocess($pfb_top1m_settings_before, $pfb_top1m_settings_after);
 			// 0 (unlimited) is meaningful; ctype_digit keeps "0", else fall back to the default.
 			$pfb['dconfig']['pfb_py_cache_max']	= ctype_digit((string) $_POST['pfb_py_cache_max']) ? (string) ((int) $_POST['pfb_py_cache_max']) : '10000';
 
@@ -909,15 +886,6 @@ if ($_POST) {
 			try {
 				if (!$input_errors) {
 					$pfb_written = write_config('[pfBlockerNG] save DNSBL settings');
-				}
-				// Under the lock, so two saves cannot leave the TOP1M baseline out of step with config.xml
-				if ($pfb_written !== FALSE && $pfb_written !== -1) {
-					if ($pfb_top1m_identity_changed) {
-						pfb_top1m_invalidate_baseline("{$pfb['dbdir']}/top-1m.csv.zip");
-					}
-					if ($pfb_top1m_reprocess) {
-						touch("{$pfb['dbdir']}/top-1m.update");
-					}
 				}
 			} finally {
 				unlock($pfb_config_lock);
