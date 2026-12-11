@@ -2,7 +2,7 @@
 
 Language-neutral record of how the scheduler decides what runs (issue #3938, map #3813). Two runners replayed every case
 and had to agree with it; since the cutover (#3941) Core owns the scheduler, its state and its Extras plan, and since the
-tick's retirement (#4614) its runtime model too. One PHP function remains:
+PHP runtime model was removed (#4614, after the tick retired in #4599) Go holds the only model. One PHP function remains:
 
 - Go: `go/pfb_core/schedule/corpus_test.go` (the Core package). The authority for every section, and the only runner of
   `next_occurrence`, `plan`, `extra_plan`, `next_due`, `state_valid`, `set_pending`, `record_outcome`, `model` and
@@ -62,6 +62,9 @@ The expectations were produced by the old path (PHP 8.4 reading the host's syste
 
 - Core takes the sections and rows of `model` and the Blacklist `item` as JSON lists. PHP also accepts an object there
   (a PHP array); config.xml never holds one, and the corpus has none.
+- The `blacklist` section replays `BlacklistExtra`, which only tests call: Core's scheduler builds its model with
+  `ModelFromSettings`, from the `categoryUpdates` and providers the PHP schedule projection reads. That projection splits
+  `blacklist_selected` and keeps its valid ids, where the old path rejected the whole list (`selected-invalid`).
 - `extras` was built by `pfb_schedule_runtime_config()` itself, never read from config; Core types it, so the old path's
   check of a missing `dcc` has no case.
 - `pfb_schedule_plan()`'s `$since` and `$next_occurrence` arguments are always the defaults in production; Core has

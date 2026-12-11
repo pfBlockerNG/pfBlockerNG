@@ -14,7 +14,7 @@ use PHPUnit\Framework\TestCase;
  * Issue #3941: Core owns the scheduler now, so the PHP functions behind the `next_occurrence`, `plan`, `extra_plan`, `next_due`,
  * `state_valid`, `set_pending` and `record_outcome` sections are gone (RETIRED): the corpus keeps them, Go replays them alone.
  * Issue #4614: the `model` and `blacklist` sections retired with pfb_schedule_runtime_model() and pfb_schedule_runtime_config(),
- * whose last caller was the retired tick (#4599). The PHP section left is the one a function of the Outpost still answers:
+ * whose last production caller was the tick (retired in #4599). The PHP section left is the one a function of the Outpost still answers:
  * `quiet_hours`.
  */
 #[CoversFunction('pfb_quiet_hours_in_window')]
