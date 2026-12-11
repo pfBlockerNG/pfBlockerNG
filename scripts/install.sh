@@ -664,8 +664,7 @@ pfb_channel_install() {
         ln -P "${CONF_PATH}" "${_conf_previous}" ||
             die 1 "could not preserve the current repository conf ${CONF_PATH}"
     fi
-    rm -f "${_hook_tmp}"
-    _hook_tmp=""
+    # _hook_tmp stays until the end: the restore copy is written from it.
 
     # Preserve the candidate's identity and contents across the rename for rollback.
     _conf_owned="${_candidate}.active"
@@ -877,14 +876,14 @@ pfb_channel_install() {
 
     # The hook keeps an unowned copy of itself that restores our build after a pfSense
     # upgrade replaced it (#4586). Write it once the install succeeded, so it exists
-    # before the next boot; best effort, as every hook run and the package's install step
-    # refresh it too.
+    # before the next boot, and from this script's own hook: the package just installed
+    # may ship an older one. Best effort, as every hook run refreshes the copy too.
     _restore_copy="$(dirname "${ON_BOX_HOOK}")/pfblockerng_repo_restore.sh"
     _restore_tmp="$(dirname "${ON_BOX_HOOK}")/.pfblockerng_repo_restore.sh.$$"
-    if [ ! -x "${_restore_copy}" ] || ! cmp -s "${ON_BOX_HOOK}" "${_restore_copy}"; then
-        { cp "${ON_BOX_HOOK}" "${_restore_tmp}" && chmod 755 "${_restore_tmp}" &&
-            mv -f "${_restore_tmp}" "${_restore_copy}"; } 2>/dev/null || rm -f "${_restore_tmp}"
-    fi
+    { cp "${_hook_tmp}" "${_restore_tmp}" && chmod 755 "${_restore_tmp}" &&
+        mv -f "${_restore_tmp}" "${_restore_copy}"; } 2>/dev/null || rm -f "${_restore_tmp}"
+    rm -f "${_hook_tmp}"
+    _hook_tmp=""
 
     # 11. Done.
     printf '==> Done — %s-%s installed from %s (%s channel).\n' "${CANONICAL_PKG}" "${OFFERED}" "${REPO_NAME}" "${PFB_CHANNEL}"
