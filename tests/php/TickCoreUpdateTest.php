@@ -34,7 +34,7 @@ final class TickCoreUpdateTest extends TestCase
 		$this->originalPfb = $GLOBALS['pfb'];
 		$this->originalConfig = $GLOBALS['config'] ?? NULL;
 		$this->dir = sys_get_temp_dir() . '/pfb_tick_core_' . getmypid() . '_' . bin2hex(random_bytes(6));
-		foreach (['state', 'deny', 'match', 'permit', 'native', 'dnsbl'] as $sub) {
+		foreach (['state', 'deny', 'match', 'permit', 'native', 'original', 'dnsbl'] as $sub) {
 			mkdir("{$this->dir}/{$sub}", 0755, TRUE);
 		}
 		$pfb = &$GLOBALS['pfb'];
@@ -51,6 +51,7 @@ final class TickCoreUpdateTest extends TestCase
 		$pfb['matchdir'] = "{$this->dir}/match";
 		$pfb['permitdir'] = "{$this->dir}/permit";
 		$pfb['nativedir'] = "{$this->dir}/native";
+		$pfb['origdir'] = "{$this->dir}/original";
 		$pfb['dnsdir'] = "{$this->dir}/dnsbl";
 		$pfb['enable'] = PfbToggle::On;
 		$pfb['unbound_py_sources'] = '';
@@ -185,16 +186,55 @@ final class TickCoreUpdateTest extends TestCase
 		$this->tick();
 		$this->assertSame([], $this->started(), 'before-state: nothing failed, nothing pending, no call');
 
-		$this->assertTrue(touch("{$this->dir}/deny/feed_v4.fail"));
+		$this->assertTrue(touch("{$this->dir}/original/feed_v4.fail"));
 		$this->tick();
 
 		$this->assertSame(['retry'], $this->started());
 	}
 
+	public function testAFailMarkerOfAnEnabledDnsblFeedAsksCoreForARetry(): void
+	{
+		config_set_path('installedpackages/pfblockerngdnsbl/config', [[
+			'aliasname' => 'TestDnsbl', 'action' => 'unbound', 'cron' => 'EveryDay', 'schedule_override' => '',
+			'row' => [['header' => 'dfeed', 'url' => 'https://example.test/dfeed', 'state' => 'Enabled']],
+		]]);
+		$this->tick();
+		$this->assertSame([], $this->started(), 'before-state: nothing failed, nothing pending, no call');
+
+		$this->assertTrue(touch("{$this->dir}/dnsbl/dfeed.fail"));
+		$this->tick();
+
+		$this->assertSame(['retry'], $this->started());
+	}
+
+	public function testAnIpMarkerNamedLikeAnEnabledDnsblFeedAsksNothing(): void
+	{
+		config_set_path('installedpackages/pfblockernglistsv4/config/0/action', 'Disabled');
+		config_set_path('installedpackages/pfblockerngdnsbl/config', [[
+			'aliasname' => 'TestDnsbl', 'action' => 'unbound', 'cron' => 'EveryDay', 'schedule_override' => '',
+			'row' => [['header' => 'feed_v4', 'url' => 'https://example.test/dfeed', 'state' => 'Enabled']],
+		]]);
+		$this->assertTrue(touch("{$this->dir}/original/feed_v4.fail"));
+		$this->tick();
+
+		$this->assertSame([], $this->started(), "the IP feed's marker is not the DNSBL feed feed_v4's");
+	}
+
+	public function testAFailMarkerTheFeedStageDoesNotKeepAsksNothing(): void
+	{
+		// The PHP pass kept an IP feed's marker in its action's folder; Core's feed stage never reads or removes one there, so
+		// a retry for it would be asked on every tick and run nothing.
+		$this->assertTrue(touch("{$this->dir}/deny/feed_v4.fail"));
+
+		$this->tick();
+
+		$this->assertSame([], $this->started());
+	}
+
 	public function testAFailMarkerOfADisabledFeedStaysDormant(): void
 	{
 		config_set_path('installedpackages/pfblockernglistsv4/config/0/action', 'Disabled');
-		$this->assertTrue(touch("{$this->dir}/deny/feed_v4.fail"));
+		$this->assertTrue(touch("{$this->dir}/original/feed_v4.fail"));
 
 		$this->tick();
 
@@ -204,7 +244,7 @@ final class TickCoreUpdateTest extends TestCase
 	public function testAPendingChangeInsideTheWindowIsOneApplyEvenWithAFailMarker(): void
 	{
 		pfb_mark_pending_changes();
-		$this->assertTrue(touch("{$this->dir}/deny/feed_v4.fail"));
+		$this->assertTrue(touch("{$this->dir}/original/feed_v4.fail"));
 
 		$this->tick();
 
@@ -215,7 +255,7 @@ final class TickCoreUpdateTest extends TestCase
 	{
 		$this->windowShut();
 		pfb_mark_pending_changes();
-		$this->assertTrue(touch("{$this->dir}/deny/feed_v4.fail"));
+		$this->assertTrue(touch("{$this->dir}/original/feed_v4.fail"));
 
 		$this->tick();
 
@@ -378,7 +418,7 @@ final class TickCoreUpdateTest extends TestCase
 		$record = "{$this->dir}/pfb_resync_lifecycle.json";
 		file_put_contents($record, '{"lifecycle":"install","pkgOp":"install"}');
 		$this->windowShut();
-		$this->assertTrue(touch("{$this->dir}/deny/feed_v4.fail"));
+		$this->assertTrue(touch("{$this->dir}/original/feed_v4.fail"));
 
 		$this->tick();
 
@@ -454,7 +494,7 @@ final class TickCoreUpdateTest extends TestCase
 
 		// When the tick runs with a marker, a failure and every Outpost job due
 		pfb_mark_pending_changes();
-		$this->assertTrue(touch("{$this->dir}/deny/feed_v4.fail"));
+		$this->assertTrue(touch("{$this->dir}/original/feed_v4.fail"));
 		$this->tick();
 
 		// Then it wrote no schedule state, no cache entry for the schedule, and ran apply reconciliation

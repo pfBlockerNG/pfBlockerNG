@@ -102,8 +102,9 @@ _PFB_INC = "/usr/local/pkg/pfblockerng/pfblockerng.inc"
 _VAR_WIPE_SENTINEL = "/var/PFB_SMOKE_TICK_WIPE_SENTINEL"
 _REBOOT_LEDGER_PROBE = "reboot_persistence_probe"
 
-# What a failed check of the module's IpCase feed leaves: its header + family suffix, in its action's (Deny) folder.
-_FAIL_MARKER = "/var/db/pfblockerng/core/deny/smoketick_v4.fail"
+# What a failed check of the module's IpCase feed leaves: its header + family suffix, in the folder Core's IP feed stage
+# downloads to (db/original); the PHP pass kept it in the action's (Deny) folder.
+_FAIL_MARKER = "/var/db/pfblockerng/core/original/smoketick_v4.fail"
 # Outer bound on an Update Core runs: salvage only, never an assertion about duration.
 _UPDATE_WATCHDOG = 300.0
 
