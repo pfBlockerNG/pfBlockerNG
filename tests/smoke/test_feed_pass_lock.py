@@ -81,6 +81,7 @@ def deployed_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
     if not os.environ.get("SMOKE_PKG"):
         pytest.skip("SMOKE_PKG not set — no built .pkg to deploy")
     h.deploy(smoke_vm)
+    h.set_package_enabled(smoke_vm, True)  # issue #4563: Core skips every Update but the apply while the package is off
     try:
         yield smoke_vm
     finally:

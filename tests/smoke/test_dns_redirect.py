@@ -1083,7 +1083,7 @@ def test_dns_redirect_master_disable_removes_rules_despite_toggle_on(deployed_vm
         And 2 pfB_DNS_Redirect_<iface>_* nat/rule entries are present (before-state),
         And pfctl -sn shows rdr rules on the primary interface (before-state),
 
-      When the master switch is turned OFF (enable_cb='') and a full reload runs,
+      When the master switch is turned OFF (enable_cb='') and the save's apply runs,
 
       Then nat/rule has 0 pfB_DNS_Redirect_* entries (rules force-removed by $mode coupling).
         And pfctl -sn shows no rdr rules on the primary interface for port 53.
@@ -1112,9 +1112,10 @@ def test_dns_redirect_master_disable_removes_rules_despite_toggle_on(deployed_vm
             + _redir_match_report(vm, iface, expected_present=True)
         )
 
-        # WHEN — turn master OFF; reload (dnsbl_redir toggle remains ON).
+        # WHEN — turn master OFF; the save's apply runs (dnsbl_redir toggle remains ON). Issue #4563: Core skips any
+        # other Update while the package is off.
         h.set_package_enabled(vm, False)
-        h.reload(vm, "update", wait_unbound=False)
+        h.apply_update(vm)
         h.apply_filter_sync(vm)
 
         # THEN — all redirect nat rules must be gone (force-removed by $mode coupling).

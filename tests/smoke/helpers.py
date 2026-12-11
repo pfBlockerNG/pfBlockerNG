@@ -3526,8 +3526,8 @@ def reload(
     _require_pfb_dns_serving(vm)
 
 
-def reload_skipped(vm: SmokeVM, scope: str = "update", *, reason: str = "pfBlockerNG is disabled") -> None:
-    """Run the ``scope`` reload (:func:`reload`'s verbs) and require Core to skip its Update for ``reason``.
+def reload_skipped(vm: SmokeVM, scope: str = "update") -> None:
+    """Run the ``scope`` reload (:func:`reload`'s verbs) and require Core to skip its Update: pfBlockerNG is disabled.
 
     The verb exits 75 for a skipped Update; Core's record of the Update reads ``skipped`` and its log names the reason.
     """
@@ -3542,8 +3542,8 @@ def reload_skipped(vm: SmokeVM, scope: str = "update", *, reason: str = "pfBlock
     update = core_update_view(vm)["update"] or {}
     assert update.get("result") == "skipped", f"Core's last Update must read skipped, got {update}"
     log = core_update_log(vm)
-    assert f"the Update is skipped: {reason}" in log, (
-        f"the Update's log must name the skip's reason {reason!r}; got {log[-2000:]!r}"
+    assert "the Update is skipped: pfBlockerNG is disabled" in log, (
+        f"the Update's log must say it was skipped because pfBlockerNG is disabled; got {log[-2000:]!r}"
     )
 
 
