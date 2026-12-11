@@ -395,10 +395,11 @@ _regen_one() {
     _ro_url="${_ro_base}/${_ro_channel}/${_ro_catalog}"
     # Each writer stages in a file of its own: rc.start_packages can start an older
     # package's hook beside the restore script, and both rewrite this conf (#4586).
-    # mktemp's name never ends in .conf, so pkg never reads a staged file.
+    # mktemp's name never ends in .conf, so pkg never reads a staged file. mktemp creates
+    # it 0600; chmod =rw, with no who, gives it the mode the umask gives a new file.
     _ro_tmp="$(mktemp "${_ro_conf}.XXXXXX" 2>/dev/null)" || _ro_tmp=''
     if [ -n "${_ro_tmp}" ] && _emit_conf "${_ro_channel}" "${_ro_repo}" "${_ro_url}" > "${_ro_tmp}" 2>/dev/null \
-        && chmod 644 "${_ro_tmp}" 2>/dev/null && mv "${_ro_tmp}" "${_ro_conf}" 2>/dev/null; then
+        && chmod '=rw' "${_ro_tmp}" 2>/dev/null && mv "${_ro_tmp}" "${_ro_conf}" 2>/dev/null; then
         printf '[%s] INFO: regenerated %s -> %s\n' "${name}" "${_ro_conf}" "${_ro_url}" >&2
         _REGEN_CATALOG="${_ro_catalog}"
     else
