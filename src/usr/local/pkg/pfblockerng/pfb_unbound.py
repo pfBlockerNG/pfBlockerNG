@@ -735,15 +735,16 @@ def get_details_dnsbl(m_type, qinfo, qstate, rep, kwargs):
             write_sqlite(2, isDNSBL['group'], True)
 
         dupEntry = '+'
+        # Last logged event under the key None, which no domain name can match
         event = (isDNSBL, q_type)
-        lastEvent = dnsblDB.get('last-event')
+        lastEvent = dnsblDB.get(None)
         if lastEvent is not None:
             if str(lastEvent) == str(event):
                 dupEntry = '-'
             else:
-                dnsblDB['last-event'] = event
+                dnsblDB[None] = event
         else:
-            dnsblDB['last-event'] = event
+            dnsblDB[None] = event
 
         # Skip logging
         if isDNSBL['log'] == '2':
