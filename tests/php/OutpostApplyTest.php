@@ -385,6 +385,25 @@ final class OutpostApplyTest extends TestCase
 			'the status page shows the repair');
 	}
 
+	/**
+	 * issue #4599: GIVEN the resync recorded an install lifecycle, WHEN an Update carrying it applies THEN the record is
+	 * dropped, and WHEN the Update defers outside the window THEN the record stays for the apply that follows.
+	 */
+	public function testAnAppliedUpdateDropsTheLifecycleItCarried(): void
+	{
+		$lifecycle = ['lifecycle' => 'install', 'pkgOp' => 'upgrade'];
+		foreach (['applied' => [[], FALSE], 'outside the window' => [['pendingOutsideWindow' => TRUE], TRUE]] as $case => [$more, $kept]) {
+			$apply = self::at([self::ABUSE => ['2', self::OLD]]);
+			$apply['files']['{outpostdir}/pfb_resync_lifecycle.json'] = [json_encode($lifecycle)];
+			$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)], ['lifecycle' => $lifecycle] + $more),
+				'core' => [self::unchanged(self::ABUSE, '2')]];
+			$r = $this->applyOnce($apply);
+
+			$this->assertSame(0, $r['exit'], "{$case}: {$r['log']}");
+			$this->assertSame($kept, $r['lifecycleRecorded'], $case);
+		}
+	}
+
 	/** With pendingOutsideWindow the apply marks the changes pending, applies nothing and writes one line without applied. */
 	public function testOutsideTheWindowTheChangesAreMarkedPendingAndNothingIsApplied(): void
 	{

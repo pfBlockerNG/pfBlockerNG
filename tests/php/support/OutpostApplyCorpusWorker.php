@@ -679,6 +679,8 @@ foreach ($sc['steps'] as $step) {
 		'hook'         => $ctx,
 		'pending'      => pfb_pending_changes(),
 		'ledgerPending' => pfb_due_ledger_is_pending('cron', $pfb['outpostdir']),
+		// issue #4599: whether the install lifecycle the resync recorded (#3977) is still waiting for an apply
+		'lifecycleRecorded' => is_file(pfb_resync_lifecycle_file()),
 		'applyRecord'  => isset($receive['apply']) ? array_diff_key($receive['apply'], ['time' => 1, 'opened' => 1]) : NULL,
 		'syncStatus'   => $ledger,
 		'ipUnlock'     => is_file($pfb['ip_unlock']),
