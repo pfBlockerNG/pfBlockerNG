@@ -183,10 +183,9 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 	// issue #2607: a missing manifest leaves pfB-DNS matching nothing, so a quarter hour asks for a retry Update even when
 	// nothing is due, as the PHP tick did (scheduled updates on, whatever the apply window).
 	manifest := trigger == "scheduled" && m.Scheduled && cfg.ManifestMissing != nil && cfg.ManifestMissing()
+	// issue #4599: a failed feed is retried at a quarter hour with nothing else due, as the PHP tick asked (whatever the window)
+	failed := trigger == "scheduled" && m.Scheduled && !manifest && cfg.FeedFailed != nil && cfg.FeedFailed(m)
 	owed := trigger == "scheduled" && cfg.ApplyOwed != nil && cfg.ApplyOwed()
-	// issue #4599: a failed feed is retried at a quarter hour with nothing else due, as the PHP tick asked (whatever the window);
-	// an apply that waits comes first, as the tick's did: a retry neither applies a pending change nor clears it
-	failed := trigger == "scheduled" && m.Scheduled && !manifest && !owed && cfg.FeedFailed != nil && cfg.FeedFailed(m)
 	loc := s.zone()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -218,16 +217,18 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 		}
 	}
 	if len(req.Feeds) == 0 && len(req.Extras) == 0 && !force {
+		// issue #4599: an apply that waits comes first, as the tick's did; it builds the DNSBL data too (#4598), while a retry
+		// would settle a pending change it did not build
 		switch {
+		case owed: // issue #4598: an apply Update builds what the apply needs, the DNSBL data included
+			trigger, req.Trigger = "apply", "apply"
+			cfg.Logf("scheduler: an apply is owed or a change waits for one: asking for an apply Update")
 		case manifest:
 			trigger, req.Trigger = "retry", "retry"
 			cfg.Logf("scheduler: the DNSBL manifest is missing: asking for a retry Update that rebuilds it")
 		case failed:
 			trigger, req.Trigger = "retry", "retry"
 			cfg.Logf("scheduler: a feed failed: asking for a retry Update that fetches it again")
-		case owed: // issue #4598: an apply Update builds what the apply needs, the DNSBL data included
-			trigger, req.Trigger = "apply", "apply"
-			cfg.Logf("scheduler: an apply is owed or a change waits for one: asking for an apply Update")
 		default:
 			return nil
 		}
