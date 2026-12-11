@@ -117,6 +117,40 @@ trait CoreRcSandboxTrait
 			[ -n "$UNBOUND_UID" ] || exit 1
 			case "$1" in -u) echo "$UNBOUND_UID" ;; -g) echo "$UNBOUND_GID" ;; *) ev bad-id; exit 2 ;; esac
 			;;
+		pw)
+			# pw(8) for Core's account (issue #4229): pw.groups and pw.users hold master.passwd-style lines, seeded from PW_GROUPS and
+			# PW_USERS; an add appends its line unless PW_ADD_EXIT says it failed
+			[ -e "$S/pw.groups" ] || printf '%s' "$PW_GROUPS" > "$S/pw.groups"
+			[ -e "$S/pw.users" ] || printf '%s' "$PW_USERS" > "$S/pw.users"
+			cmd="$1"; shift
+			case "$cmd" in
+			groupshow|usershow)
+				[ "$#" -eq 2 ] || { ev bad-pw; exit 2; }
+				file="$S/pw.groups"; [ "$cmd" = groupshow ] || file="$S/pw.users"
+				case "$cmd $1" in "groupshow -n"|"usershow -n") field=1 ;; "groupshow -g"|"usershow -u") field=3 ;; *) ev bad-pw; exit 2 ;; esac
+				line="$(awk -F: -v f="$field" -v k="$2" '$f == k { print; exit }' "$file")"
+				[ -n "$line" ] || exit 67
+				printf '%s\n' "$line"
+				;;
+			groupadd|useradd)
+				ev "pw $cmd $*"
+				[ "$PW_ADD_EXIT" = 0 ] || exit "$PW_ADD_EXIT"
+				name=; id=; gid=; gecos=
+				while [ "$#" -gt 0 ]; do
+					case "$1" in
+					-n) name="$2" ;; -u) id="$2" ;; -g) if [ "$cmd" = groupadd ]; then id="$2"; else gid="$2"; fi ;; -c) gecos="$2" ;;
+					esac
+					shift 2
+				done
+				if [ "$cmd" = groupadd ]; then
+					printf '%s:*:%s:\n' "$name" "$id" >> "$S/pw.groups"
+				else
+					printf '%s:*:%s:%s::0:0:%s:/nonexistent:/usr/sbin/nologin\n' "$name" "$id" "$gid" "$gecos" >> "$S/pw.users"
+				fi
+				;;
+			*) ev "bad-pw $cmd"; exit 2 ;;
+			esac
+			;;
 		sha256)
 			[ "$#" -eq 2 ] && [ "$1" = -r ] || { ev bad-sha256; exit 2; }
 			printf '%s %s\n' "$BINARY_SHA" "$2"
@@ -277,13 +311,16 @@ trait CoreRcSandboxTrait
 		$state = "{$this->dir}/state";
 		$vars += ['TERM_AFTER' => '1', 'SUPERVISOR_AT' => '0', 'DAEMON_EXIT' => '0', 'LOCKF_EXIT' => '', 'KILL_IGNORED' => '',
 			'LOCK_VAR' => static::rcService()['lock_var'], 'DAEMON_PIDFILE' => $this->rcPath('daemon_pidfile'), 'SUPERVISOR_PID' => '3001',
-			'UNBOUND_UID' => '59', 'UNBOUND_GID' => '60'];
+			'UNBOUND_UID' => '59', 'UNBOUND_GID' => '60', 'PW_GROUPS' => '', 'PW_USERS' => '', 'PW_ADD_EXIT' => '0'];
 		file_put_contents("{$state}/scenario", implode('', array_map(
 			static fn (string $k, string $v): string => "{$k}=" . escapeshellarg($v) . "\n",
 			array_keys($vars),
 			array_values($vars)
 		)));
 		file_put_contents("{$state}/ticks", "0\n");
+		foreach (['pw.groups', 'pw.users'] as $file) {
+			@unlink("{$state}/{$file}");
+		}
 		foreach (['events', 'procs', 'logger', 'daemon.argv', 'daemon.env', 'fds', 'lockf.calls', 'lockf.pidfile', 'signal.ticks', 'pending', 'ancestry', 'ancestry.self'] as $file) {
 			file_put_contents("{$state}/{$file}", '');
 		}
