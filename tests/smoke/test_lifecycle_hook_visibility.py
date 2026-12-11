@@ -150,6 +150,8 @@ def test_update_hooks_fire_and_are_gui_visible_on_reinstall(repo_vm: SmokeVM) ->
         assert pkg_installed_version(vm) is None, f"{PKG_NAME} unexpectedly present before the install"
         pkg_install_from_repo(vm)
         assert pkg_installed_version(vm) is not None, "the from-repo install did not register the package"
+        # the hooks fire in an Update that builds; the apply of a switched-off package builds nothing (#4587)
+        h.set_package_enabled(vm, True)
 
         h.set_update_hooks(vm, _visibility_hooks(token))
         h.clear_hook_markers(vm, token)
