@@ -13,7 +13,7 @@
     "allow": "evaluate_domain fast path: whitelist_check_domain over the user whitelist (important_rules False)",
     "allow_band": "_resolve_numeric_allow: the six-band block/allow precedence (important_rules True)",
     "response": "evaluate_domain log_type shapes the operate block answer: VIP, null, NXDOMAIN, NODATA",
-    "qtype": "operate: the q_type in rr_types gate; a blocked non-address type answers NODATA",
+    "qtype": "operate: every q_type of a blocked name is decided; a blocked non-address type answers NODATA",
     "in_addr_arpa": "operate: names under in-addr.arpa are left out of the DNSBL validation list",
     "group_policy": "_load_gp_bypass_list and _gp_bypassed: a bypassed client is never DNSBL-checked",
     "cname": "operate: python_cname CNAME-chain validation in the MODDONE pass",

@@ -1158,7 +1158,6 @@ func TestOperateDnsblAllowsWhatIsNotBlocked(t *testing.T) {
 	}{
 		{"an unlisted name", opEvil, nil, nil, "good.com.", RR_TYPE_A},
 		{"a whitelisted listed name", func(s *snapshot) { opEvil(s); s.whiteDB["evil.com"] = whiteEntry{legacy: true} }, nil, nil, "evil.com.", RR_TYPE_A},
-		{"a q_type outside rr_types", opEvil, nil, nil, "evil.com.", 6},
 		// Only the gate keeps the memoized block from being served.
 		{"the master gate off", nil, func(s *pfbSettings) { s.pythonBlacklist = false }, opBlockVerdict(nil), "evil.com.", RR_TYPE_A},
 		{"an in-addr.arpa name", func(s *snapshot) { opBlockData(s, "1.0.0.10.in-addr.arpa", "1", 0) }, nil, nil, "1.0.0.10.in-addr.arpa.", RR_TYPE_PTR},
@@ -1462,7 +1461,7 @@ func TestOperateReadsSafeSearchFromTheQuerysOwnSnapshot(t *testing.T) {
 
 func TestOperateReadsGroupPolicyFromTheQuerysOwnSnapshot(t *testing.T) {
 	m := modMust(t, t.TempDir())
-	settings := func(s *pfbSettings) { opEnable(s); s.gpListDB = true; s.rrTypes = []uint16{RR_TYPE_A} }
+	settings := func(s *pfbSettings) { opEnable(s); s.gpListDB = true }
 	opInstall(t, m, settings, func(s *snapshot) { opBlockData(s, "b.example", "1", 0); opFeed(s, 0, "F", "G") })
 	q := opQstate("b.example.", RR_TYPE_A, "192.0.2.77")
 	opWantState(t, "NEW on A, client not bypassed: blocked", opOperate(m, MODULE_EVENT_NEW, q), MODULE_FINISHED)
@@ -1507,7 +1506,6 @@ func raceSettings(t *testing.T, side raceSide) pfbSettings {
 	var s pfbSettings
 	opEnable(&s)
 	s.pythonCname = true
-	s.rrTypes = []uint16{RR_TYPE_A, RR_TYPE_AAAA}
 	return s
 }
 

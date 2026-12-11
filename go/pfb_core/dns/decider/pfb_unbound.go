@@ -89,8 +89,6 @@ type pfbSettings struct {
 
 	pfbPyDnsbl    string
 	pfbPyResolver string
-
-	rrTypes []uint16
 }
 
 type pfbUnbound struct {
@@ -402,22 +400,6 @@ func newModuleSettings(statsDir string) pfbSettings {
 
 	p.pfbPyDnsbl = filepath.Join(statsDir, DNSBLStatsFile)
 	p.pfbPyResolver = filepath.Join(statsDir, ResolverStatsFile)
-
-	p.rrTypes = []uint16{
-		RR_TYPE_A,
-		RR_TYPE_AAAA,
-		RR_TYPE_ANY,
-		RR_TYPE_CNAME,
-		RR_TYPE_DNAME,
-		RR_TYPE_SIG,
-		RR_TYPE_MX,
-		RR_TYPE_NS,
-		RR_TYPE_PTR,
-		RR_TYPE_SRV,
-		RR_TYPE_TXT,
-		64,
-		65,
-	}
 	return p
 }
 
@@ -1182,8 +1164,8 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 		}
 	}
 
-	// DNSBL Validation for specific RR_TYPES only
-	if qstateValid && settings.pythonBlacklist && slices.Contains(settings.rrTypes, qType) {
+	// DNSBL Validation, for every query type: a listed name of a type outside the address ones still gets NODATA.
+	if qstateValid && settings.pythonBlacklist {
 		// Group Policy - Bypass DNSBL Validation
 		bypassDnsbl := gpBypassed(snap, qstate)
 

@@ -66,8 +66,6 @@ func modDefaults(dir string) pfbSettings {
 
 		pfbPyDnsbl:    in("pfb_py_dnsbl.sqlite"),
 		pfbPyResolver: in("pfb_py_resolver.sqlite"),
-
-		rrTypes: []uint16{1, 28, 255, 5, 39, 24, 15, 2, 12, 33, 16, 64, 65},
 	}
 }
 
@@ -338,9 +336,8 @@ func TestTwoBootedModulesShareNoState(t *testing.T) {
 		t.Errorf("both modules resolve their files to %q, want one per module directory", a.pfb.pfbPyDnsbl)
 	}
 	a.rcodeDB[3] = "changed"
-	a.pfb.rrTypes[0] = 9
-	if b.rcodeDB[3] != "NXDOMAIN" || b.pfb.rrTypes[0] != 1 {
-		t.Errorf("after changing a: b has (rcodeDB[3], rrTypes[0]) = (%q, %d), want (NXDOMAIN, 1)", b.rcodeDB[3], b.pfb.rrTypes[0])
+	if b.rcodeDB[3] != "NXDOMAIN" {
+		t.Errorf("after changing a: b has rcodeDB[3] = %q, want NXDOMAIN", b.rcodeDB[3])
 	}
 }
 
