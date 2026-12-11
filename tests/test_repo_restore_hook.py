@@ -565,6 +565,8 @@ def test_an_older_package_hook_and_the_restore_script_never_tear_the_conf(box: B
         proc = box.run(script, "start")
         assert proc.returncode == 0, proc.stderr
         whole.add(box.conf("stable").read_text())
+    # The restore script's staged file is private (mktemp); the conf it publishes stays world-readable.
+    assert stat.S_IMODE(box.conf("stable").stat().st_mode) == 0o644
     marker = Path(box.env["PFB_REPAIR_MARKER"])
 
     for boot in range(_BOOTS):
@@ -577,6 +579,8 @@ def test_an_older_package_hook_and_the_restore_script_never_tear_the_conf(box: B
         ]
         errors = [proc.communicate(timeout=_WATCHDOG)[1] for proc in procs]
 
+        assert [proc.returncode for proc in procs] == [0, 0], errors
         conf = box.conf("stable").read_text()
         assert conf in whole, f"boot {boot}: the conf was torn:\n{conf}"
         assert "could not rewrite" not in errors[1], f"boot {boot}: the restore script lost its rewrite:\n{errors[1]}"
+        assert f"INFO: regenerated {box.conf('stable')}" in errors[1], f"boot {boot}: the restore script never rewrote the conf"
