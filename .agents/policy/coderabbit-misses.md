@@ -13,6 +13,9 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `217a31aa0`  pkg: restore our build after pfSense 26.10's pkgbase migration  (#4595) — two quota notices; Codex clean; Leveret triaged
+- `d509edc77`  pkg (4.0): restore our build after pfSense 26.10's pkgbase migration  (#4594) — two quota notices; Codex clean; Leveret failed
+- `689b8eb21`  pkg (3.3): restore our build after pfSense 26.10's pkgbase migration  (#4592) — finished review at `148b34ee4`; test-only head after
 - `3a3a03004`  pkg: look for failed feeds where Core's feed stages keep their fail markers  (#4574) — quota notice; Codex clean; Leveret failed
 - `67929d2ef`  tests: count only the running Core's metrics lane flips  (#4576) — quota notice; Codex clean; Leveret triaged
 - `e4722b899`  tests: read Core's Update record where smoke read the removed PHP pass lines  (#4573) — quota notice; Codex clean
