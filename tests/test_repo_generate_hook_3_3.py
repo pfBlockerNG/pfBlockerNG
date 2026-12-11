@@ -84,6 +84,7 @@ def test_the_hook_regenerates_every_channel_conf(
         "PFB_PRODUCT_LABEL": str(box / "product_label"),
         "PFB_VERSION_FILE": str(box / "version"),
         "PFB_FINGERPRINT_DIR": str(box / "fingerprints" / "pfblockerng"),
+        "PFB_RESTORE_HOOK": str(box / "pfblockerng_repo_restore.sh"),
     }
     proc = subprocess.run(["sh", str(_HOOK), "onestart"], env=env, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
@@ -113,6 +114,7 @@ def test_custom_pfsense_catalog_is_untouched(tmp_path: Path, catalog: str) -> No
         PFB_PRODUCT_LABEL=str(tmp_path / "label"),
         PFB_VERSION_FILE=str(tmp_path / "version"),
         PFB_FINGERPRINT_DIR=str(tmp_path / "fingerprints"),
+        PFB_RESTORE_HOOK=str(tmp_path / "pfblockerng_repo_restore.sh"),
     )
     subprocess.run(["sh", str(_HOOK), "onestart"], env=env, capture_output=True, check=True)
     assert config.read_text() == original
