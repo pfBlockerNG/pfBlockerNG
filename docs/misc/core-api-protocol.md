@@ -341,7 +341,8 @@ A dry run of `SaveSettings`: `changes` is validated over the current settings (t
 and the reply is `{}`. It takes no `requestId` and no `expectedRevision`, and it changes nothing: no write, no revision or
 generation change. A fault is the same `invalid_argument` with the same field errors `SaveSettings` gives for these
 `changes` (`changes.dns.decisionCacheMax`), except the rules for an entry a write adds to `noAaaaList` and for an IP
-group a write adds, which only `SaveSettings` applies: a page's dry run sends the projection as `config.xml` holds it,
+group a write adds, which only a write (`SaveSettings`, `InitializeSettings`) applies. An item those rules refuse also hides
+its list's list-wide errors, such as a repeated feed header, which the dry run still reports. A page's dry run sends the projection as `config.xml` holds it,
 which may carry an entry Core has not loaded yet. A pass says the values are valid, not that a later `SaveSettings` finds the revision unchanged.
 
 #### Checking a whole settings document offline
