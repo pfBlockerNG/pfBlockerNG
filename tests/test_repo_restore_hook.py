@@ -607,8 +607,6 @@ def test_an_older_package_hook_and_the_restore_script_never_tear_the_conf(box: B
         proc = box.run(script, "start")
         assert proc.returncode == 0, proc.stderr
         whole.add(box.conf("stable").read_text())
-    # The restore script's staged file is private (mktemp); the conf it publishes stays world-readable.
-    assert stat.S_IMODE(box.conf("stable").stat().st_mode) == 0o644
     marker = Path(box.env["PFB_REPAIR_MARKER"])
 
     for boot in range(_BOOTS):
@@ -629,3 +627,52 @@ def test_an_older_package_hook_and_the_restore_script_never_tear_the_conf(box: B
         assert f"INFO: regenerated {box.conf('stable')}" in errors[1], (
             f"boot {boot}: the restore script never rewrote the conf"
         )
+
+
+@pytest.mark.parametrize(("umask", "mode"), [(0o022, 0o644), (0o077, 0o600)])
+def test_the_regenerated_conf_takes_the_mode_the_umask_gives_a_new_file(
+    box: Box, restore: Path, umask: int, mode: int
+) -> None:
+    """The hook always published a freshly created file, so the conf's mode followed the umask;
+    staging in a private mktemp file (#4586) must neither widen nor narrow that."""
+    box.subscribe("stable", "plus-26.07")
+
+    proc = subprocess.run(
+        ["sh", "-c", f'umask {umask:03o}; exec sh "$0" onestart', str(restore)],
+        env=box.env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=_WATCHDOG,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    assert _url(box, "stable") == f"{_BASE}/stable/pfsense-26.10"
+    assert stat.S_IMODE(box.conf("stable").stat().st_mode) == mode
+
+
+@pytest.mark.parametrize("tool", ["mktemp", "chmod", "mv"])
+def test_a_rewrite_that_cannot_be_staged_leaves_the_conf_and_restores_nothing(
+    box: Box, restore: Path, tool: str
+) -> None:
+    """Whichever step of the staged rewrite fails, the live conf keeps its bytes, no staged file
+    is left beside it, and the restore never reinstalls from a catalogue it did not publish."""
+    box.subscribe("stable", "plus-26.07")
+    before = box.conf("stable").read_text()
+    box.install("pfSense")
+    box.offer("3.3.12")
+    shims = box.root / "shims"
+    shims.mkdir()
+    # The shim fails only on the channel conf and its stage, so the trust store still installs.
+    real = shutil.which(tool)
+    assert real is not None, f"{tool}(1) is required to run the restore hook"
+    (shims / tool).write_text(f'#!/bin/sh\ncase "$*" in *.conf|*.conf.*) exit 1 ;; esac\nexec {real} "$@"\n')
+    (shims / tool).chmod(0o755)
+
+    proc = box.run(restore, "start", PATH=f"{shims}{os.pathsep}{box.env['PATH']}")
+
+    assert proc.returncode == 0, proc.stderr
+    assert f"could not rewrite {box.conf('stable')}" in proc.stderr
+    assert box.conf("stable").read_text() == before
+    assert sorted(path.name for path in (box.root / "repos").iterdir()) == ["pfblockerng-stable.conf"]
+    assert box.mutations() == []
