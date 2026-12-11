@@ -609,6 +609,24 @@ def test_the_regenerated_conf_takes_the_mode_the_umask_gives_a_new_file(
     assert stat.S_IMODE(box.conf("stable").stat().st_mode) == mode
 
 
+def test_noclobber_never_stops_the_staged_rewrite(box: Box, restore: Path) -> None:
+    """mktemp creates the stage before the hook writes into it, so that write must override
+    set -C, which a local rc.conf.d fragment for the service can turn on."""
+    box.subscribe("stable", "plus-26.07")
+
+    proc = subprocess.run(
+        ["sh", "-C", str(restore), "onestart"],
+        env=box.env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=_WATCHDOG,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    assert _url(box, "stable") == f"{_BASE}/stable/pfsense-26.10", proc.stderr
+
+
 @pytest.mark.parametrize("tool", ["mktemp", "chmod", "mv"])
 def test_a_rewrite_that_cannot_be_staged_leaves_the_conf_and_restores_nothing(
     box: Box, restore: Path, tool: str
