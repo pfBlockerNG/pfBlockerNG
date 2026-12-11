@@ -201,7 +201,8 @@ func packageOff(st *settings.Store) func() (off, pendingApply bool) {
 		if err != nil || !snap.Initialized {
 			return false, false
 		}
-		return snap.Projections[0].Value["packageDisabled"] == true, st.PendingApply()
+		v := snap.Projections[0].Value // the apply is scheduled work: the cron-disable sentinel stops it too
+		return v["packageDisabled"] == true, st.PendingApply() && v["scheduledWorkDisabled"] != true
 	}
 }
 

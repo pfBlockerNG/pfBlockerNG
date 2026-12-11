@@ -429,18 +429,21 @@ const PFB_RESYNC_START_TRIES = 50;
 const PFB_RESYNC_START_TICK_US = 100000;
 
 /**
- * The package resync (#3977, spec section 5): start one `manual` Update through Core, which the resync does not wait for. After an
- * install or upgrade $lifecycle is `install` and $pkgOp the package operation (pfb_pkg_operation(); '' for none), so the hooks
- * fire once in that Update with PFB_POST_INSTALL=1. A Core that is not answering yet, answers `unavailable` (starting) or
- * `conflict` (its own due Update runs) is asked again, $sleep apart, up to PFB_RESYNC_START_TRIES times: never minutes, `pkg`
- * waits on it. The change is marked pending first, so an admitted Update that dies before its apply leaves it for the next one.
- * NULL once Core started the Update; otherwise why not, as one line, and the lifecycle, when there is one, is recorded for the
- * tick's next apply (pfb_resync_lifecycle_record()). No PHP pass applies the change.
+ * The package resync (#3977, spec section 5): start one `manual` Update through Core (an `apply` while the package is off, issue
+ * #4563), which the resync does not wait for. After an install or upgrade $lifecycle is `install` and $pkgOp the package operation
+ * (pfb_pkg_operation(); '' for none), so the hooks fire once in that Update with PFB_POST_INSTALL=1. A Core that is not answering
+ * yet, answers `unavailable` (starting) or `conflict` (its own due Update runs) is asked again, $sleep apart, up to
+ * PFB_RESYNC_START_TRIES times: never minutes, `pkg` waits on it. The change is marked pending first, so an admitted Update that
+ * dies before its apply leaves it for the next one. NULL once Core started the Update; otherwise why not, as one line, and the
+ * lifecycle, when there is one, is recorded for the tick's next apply (pfb_resync_lifecycle_record()). No PHP pass applies the
+ * change.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  */
 function pfb_resync_update_start(callable $call, callable $sleep, ?string $lifecycle, string $pkgOp): ?string {
-	$params = ['trigger' => 'manual', 'scope' => 'both', 'force' => 'none'];
+	// issue #4563: Core runs only an `apply` for a switched-off package; that apply settles the change marked pending here
+	$on = PfbConfig::read('gen/enable_cb') === PfbToggle::On;
+	$params = $on ? ['trigger' => 'manual', 'scope' => 'both', 'force' => 'none'] : ['trigger' => 'apply'];
 	if ($lifecycle !== NULL) {
 		$params['lifecycle'] = $lifecycle;
 	}

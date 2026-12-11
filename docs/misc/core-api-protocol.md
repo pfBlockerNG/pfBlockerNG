@@ -850,7 +850,8 @@ layer relays these calls from its authenticated pages; Core is never exposed to 
   `settings/schedule` and the `settings/feeds/*` projections as they are then (a save or `SettingsChanged` refreshes them),
   reserves the occurrences and starts a `scheduled` Update with the feeds and Extras (`extra:dcc`, `extra:bl`) that are due.
   Nothing due starts nothing. While `ingest.packageDisabled` is true (issue #4563) it plans and reserves nothing: it starts
-  only the `apply` of a change that waits for one (see [the Core Updater loop](#the-core-updater-loop)).
+  only the `apply` of a change that waits for one, and not even that while `ingest.scheduledWorkDisabled` is true (see
+  [the Core Updater loop](#the-core-updater-loop)).
 - **Fresh facts at the start.** Before each Update's program runs, Core reads its settings backend again, as `SettingsChanged`
   does (issue #3975): the interface addresses and the proxy of [`settings/ingest`](#projection-ingest) change outside Core, and
   the Outpost's tick that tells Core is up to 15 minutes away. A failed read keeps the values in memory, is logged once per
@@ -1251,7 +1252,9 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   `ip-aggregate` or `geo-catalog` resource and no removal: the Outpost takes the package down and leaves the tables as they
   are. The feeds pending stay pending until the package is on again. While the switch is off, Core's quarter hour reads
   the settings backend again and starts nothing but an `apply` Update, and that only while `platform.pendingApply` is
-  true: the save that turned the package off could not start its own (`conflict`).
+  true and `ingest.scheduledWorkDisabled` is false: the save that turned the package off could not start its own
+  (`conflict`). A package resync of a switched-off package (an install or upgrade) asks for an `apply` too, with its
+  lifecycle, so the change it marks pending is settled at once.
 - **Output.** The loop writes its lines to `update.log` and, with `--main-log`, appends them to the main log too. A stage
   that fails writes one line, sanitized as program output is (control characters, TAB and LF escaped) and cut to 300
   bytes of reason; the same text is the receipt's failure. A missing main log is created as the PHP logger creates it:
