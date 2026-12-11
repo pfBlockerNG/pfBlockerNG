@@ -553,6 +553,9 @@ pfb_channel_install() {
     printf '==> Running the generator hook to resolve the conf now\n'
     _no_conf="${REPOS_DIR}/.pfb-no-such-conf"
     _own_conf_var="PFB_$(printf '%s' "${PFB_CHANNEL}" | tr '[:lower:]' '[:upper:]')_CONF"
+    # The hook refreshes its restore copy (#4586) on every run. Named as its own copy,
+    # the executable candidate skips that, so nothing lands in rc.d before publication.
+    chmod 700 "${_hook_tmp}" || die 1 "could not make the staged boot hook executable"
     env PFB_STABLE_CONF="${_no_conf}" \
         PFB_TESTING_CONF="${_no_conf}" \
         PFB_EDGE_CONF="${_no_conf}" \
@@ -562,6 +565,7 @@ pfb_channel_install() {
         PFB_FINGERPRINT_DIR="${FINGERPRINT_DIR}" \
         PFB_PRODUCT_LABEL="${ROOT}/etc/product_label" \
         PFB_VERSION_FILE="${ROOT}/etc/version" \
+        PFB_RESTORE_HOOK="${_hook_tmp}" \
         sh "${_hook_tmp}" onestart </dev/null || true
 
     if ! grep -q "${CONF_MARKER}" "${_candidate}" 2>/dev/null; then
@@ -861,6 +865,17 @@ pfb_channel_install() {
     if [ "${CONFIG_SECTION_BEFORE}" -eq 1 ]; then
         grep -q '<pfblockerng>' "${CONFIG_XML}" 2>/dev/null ||
             die 6 "the installedpackages/pfblockerng section is gone from ${CONFIG_XML} — restore your configuration backup"
+    fi
+
+    # The hook keeps an unowned copy of itself that restores our build after a pfSense
+    # upgrade replaced it (#4586). Write it once the install succeeded, so it exists
+    # before the next boot; best effort, as every hook run and the package's install step
+    # refresh it too.
+    _restore_copy="$(dirname "${ON_BOX_HOOK}")/pfblockerng_repo_restore.sh"
+    _restore_tmp="$(dirname "${ON_BOX_HOOK}")/.pfblockerng_repo_restore.sh.$$"
+    if [ ! -x "${_restore_copy}" ] || ! cmp -s "${ON_BOX_HOOK}" "${_restore_copy}"; then
+        { cp "${ON_BOX_HOOK}" "${_restore_tmp}" && chmod 755 "${_restore_tmp}" &&
+            mv -f "${_restore_tmp}" "${_restore_copy}"; } 2>/dev/null || rm -f "${_restore_tmp}"
     fi
 
     # 11. Done.
