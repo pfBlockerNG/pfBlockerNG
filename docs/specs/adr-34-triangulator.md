@@ -74,8 +74,8 @@ to the existing whitelist/config pages; in-place whitelisting is deferred.
 
 - Lives in `pfblockerng_diagnostics.inc` — the shared Diagnostics engine established by
   the ADR-52 spec (`docs/specs/adr-52-sanitized-config-export.md`).
-  - `pfb_diag_resolve($domain)` — A/AAAA + full CNAME chain via the existing
-    `pfb_ss_resolve_target()`/`drill`/`extdns` pattern; input validated first; depth
+  - `pfb_diag_resolve($domain)` — A/AAAA + full CNAME chain via the
+    `drill`/`extdns` pattern; input validated first; depth
     limit + timeout.
   - `pfb_diag_dnsbl($domain, $cname_chain)` — the `explain` op over the domain and every
     CNAME in the chain; classifies exact / parent-wildcard / TLD / CNAME / allowed.

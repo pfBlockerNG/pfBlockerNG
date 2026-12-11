@@ -13,7 +13,7 @@ import (
 // left in the feed's folder ("<db>/original" for IP feeds, "<db>/dnsbl" for DNSBL feeds) for a feed that scheduled updates run
 // makes a quarter hour with nothing else due a `retry` Update, as a missing DNSBL manifest does; a marker that names no
 // scheduled feed starts nothing. The retry is scheduled work: the off switch holds it back, as it held back the cron tick.
-// A change that waits for an apply comes first, as the tick's apply did: a retry neither applies it nor clears it.
+// A change that waits for an apply comes first, as the tick's apply did: a retry's apply would settle it without building it.
 func TestAQuarterHourStartsARetryUpdateForAFailedFeed(t *testing.T) {
 	for _, tc := range []struct {
 		name, folder, marker string
