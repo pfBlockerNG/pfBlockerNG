@@ -14,6 +14,7 @@ import (
 type offBackend struct {
 	mu           sync.Mutex
 	off, pending bool
+	scheduledOff bool // ingest.scheduledWorkDisabled
 	reads        int
 }
 
@@ -22,8 +23,9 @@ func (b *offBackend) Read(context.Context) (settings.Stored, error) {
 	defer b.mu.Unlock()
 	b.reads++
 	raw, _ := json.Marshal(b.off)
+	sched, _ := json.Marshal(b.scheduledOff)
 	return settings.Stored{Initialized: true, Revision: uint64(b.reads), PendingApply: b.pending,
-		Projections: map[string]map[string]json.RawMessage{"ingest": {"packageDisabled": raw}}}, nil
+		Projections: map[string]map[string]json.RawMessage{"ingest": {"packageDisabled": raw, "scheduledWorkDisabled": sched}}}, nil
 }
 
 func (b *offBackend) Write(context.Context, uint64, map[string]map[string]any, settings.Renamed) (uint64, error) {
@@ -54,5 +56,22 @@ func TestPackageOffReadsTheSwitchAndThePendingApplyAgain(t *testing.T) {
 		if off, pending := read(); off != tc.off || pending != tc.pending {
 			t.Errorf("the backend holds off=%t pending=%t; packageOff = off=%t pending=%t", tc.off, tc.pending, off, pending)
 		}
+	}
+}
+
+// Issue #4563: the apply a switched-off package's quarter hour starts is scheduled work, so the cron-disable sentinel stops it
+// as it stops every scheduled Update.
+//
+// GIVEN the package is off with a change pending
+// WHEN scheduled work is disabled
+// THEN packageOff reports the package off with no apply to start.
+func TestPackageOffStartsNoApplyWhileScheduledWorkIsDisabled(t *testing.T) {
+	b := &offBackend{off: true, pending: true, scheduledOff: true}
+	st, err := settings.Load(b, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off, pending := packageOff(st)(); !off || pending {
+		t.Errorf("scheduled work is disabled; packageOff = off=%t pending=%t, want off=true pending=false", off, pending)
 	}
 }
