@@ -383,5 +383,5 @@ The hook keeps regenerating confs without `pkg` or network. It now also writes a
 byte-identical copy of itself, `pfblockerng_repo_restore.sh`, which survives the package's
 replacement. At boot that copy regenerates the conf and then, at most once per boot and in the
 background, reinstalls our build from `pfblockerng-<channel>` when the installed package came
-from another repository or its build record's route names another catalogue. The
+from another repository or, outside Nightly, its build record's route names another catalogue. The
 `BEFORE: NETWORKING` line is removed. `docs/misc/architecture-notes.md` describes the mechanism.

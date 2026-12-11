@@ -1463,12 +1463,15 @@ step below, run by the unowned copy at boot, calls `pkg`. Key properties:
   package owns, so it survives our package being replaced or removed while each package
   version still updates its logic. The package's install step runs the hook, and `install.sh`
   writes the copy from its own hook once an install succeeds (the build it installed may ship
-  an older hook), so the copy exists right after install. At boot the copy regenerates the conf for the
+  an older hook), so the copy exists right after install. The copy must exist before the
+  pfSense upgrade: a box still running a build from before #4586 has none, and after the
+  migration it gets our build back by running `install.sh` again. At boot the copy regenerates the conf for the
   box's current edition, version and architecture. Then, when exactly one channel conf exists
   and it was just regenerated, it checks `pfSense-pkg-pfBlockerNG`: when the package came from
   another repository than `pfblockerng-<channel>`, or its `pfb_build_record` route names
   another catalogue (only the catalogue half is compared, since a slower channel may serve a
-  faster channel's build), it runs `pkg update -r pfblockerng-<channel>` and a forced,
+  faster channel's build; Nightly skips the route, because one Nightly build serves every
+  catalogue sharing its runtime tuple, #2926), it runs `pkg update -r pfblockerng-<channel>` and a forced,
   version-qualified install of that repository's newest build. A build added from a file
   (`pkg add`, which pkg reports as `unknown-repository`) is left alone. The install takes no
   `-r`, which would confine the dependencies to our repository (#3484); the exact version
