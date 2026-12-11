@@ -339,7 +339,9 @@ def test_filter_reload_launch_gate_marks_pending_and_names_itself(deployed_vm: S
 _OWED_LAUNCHED = "/tmp/pfbsmoke_frb_owed_launched"
 
 
-def _trigger_update(vm: SmokeVM) -> None:
+def _trigger_update(vm: SmokeVM) -> str:
+    """Run one update pass to completion (a lock deferral, rc 75, is no pass) and return what it logged."""
+    lines_before = int(vm.ssh("/usr/bin/wc", "-l", h.PFB_LOG).stdout.split()[0])
     result = vm.ssh(
         h.PHP_BIN,
         h.PFB_CLI,
@@ -349,9 +351,10 @@ def _trigger_update(vm: SmokeVM) -> None:
         "trigger=cron",
         timeout=_STALLED_SALVAGE_CEILING + 30.0,
     )
-    assert result.returncode in (0, 75), (
-        f"pfb_trigger update returned an unexpected rc={result.returncode}: {result.stdout!r} {result.stderr!r}"
+    assert result.returncode == 0, (
+        f"pfb_trigger update did not complete: rc={result.returncode} {result.stdout!r} {result.stderr!r}"
     )
+    return vm.ssh("/usr/bin/tail", "-n", f"+{lines_before + 1}", h.PFB_LOG).stdout
 
 
 @pytest.mark.timeout(420)
@@ -370,17 +373,17 @@ def test_filter_reload_a_failed_launch_is_launched_by_the_next_pass(deployed_vm:
         feed = h.write_local_feed(deployed_vm, "smoke_frb_smokefrbowed_ip.txt", f"{inert_ip}\n")
         h.inject(deployed_vm, h.IpCase(aliasname="smokefrbowed", feed_url=feed, header="smokefrbowed"))
         deployed_vm.ssh("/bin/rm", "-f", _OWED_LAUNCHED)
-        _trigger_update(deployed_vm)
+        first = _trigger_update(deployed_vm)
+        assert "Firewall rule changes found" in first and "missing or not executable" in first, (
+            f"given: the first pass changes the rules and cannot launch the reload: {first!r}"
+        )
 
         _restore_reload_script(deployed_vm)
         backed_up = False
         _swap_reload_script(deployed_vm, f"#!/bin/sh\n/usr/bin/touch {_OWED_LAUNCHED}\n")
         backed_up = True
-        lines_before = int(deployed_vm.ssh("/usr/bin/wc", "-l", h.PFB_LOG).stdout.split()[0])
-        _trigger_update(deployed_vm)
-
-        log_tail = deployed_vm.ssh("/usr/bin/tail", "-n", f"+{lines_before + 1}", h.PFB_LOG).stdout
-        assert "Firewall rule changes found" in log_tail, (
+        log_tail = _trigger_update(deployed_vm)
+        assert "applying Filter Reload" in log_tail, (
             f"the pass after the failed launch must take the reload path: {log_tail!r}"
         )
         assert h.wait_until(
