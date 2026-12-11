@@ -845,7 +845,8 @@ whoisconvert() {
 			else
 				asn="$(echo ${host} | tr -d 'AaSs')"
 				printf "  Collecting ASN: AS${asn}"
-				grep ",AS${asn}," "${pathasncsv}" | cut -d ',' -f1-2 | tr ',' '-' > "${pfborig}${alias}.wk"
+				# Match the asn column only; start_ip and end_ip never contain a comma.
+				grep "^[^,]*,[^,]*,AS${asn}," "${pathasncsv}" | cut -d ',' -f1-2 | tr ',' '-' > "${pfborig}${alias}.wk"
 
 				# Collect only IPv4 or IPv6
 				if [ "${vtype}" == '_v4' ]; then
