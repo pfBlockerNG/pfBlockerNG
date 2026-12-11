@@ -126,10 +126,15 @@ func (s *Scheduler) Tick() error {
 			if !pending {
 				return nil
 			}
-			if err := s.Start("apply", "", ""); !errors.Is(err, update.ErrRunning) {
-				return err
+			err := s.Start("apply", "", "")
+			if errors.Is(err, update.ErrRunning) {
+				s.cfg.Logf("scheduler: the apply Update was skipped: %v", err)
+				return nil
 			}
-			return nil
+			if err != nil {
+				s.cfg.Logf("scheduler: the apply Update was not started: %v", err)
+			}
+			return err
 		}
 	}
 	scheduled := update.Request{Trigger: "scheduled"}
