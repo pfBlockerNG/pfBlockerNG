@@ -47,7 +47,7 @@ the same versions. What the image pins today:
 | shellspec | 0.28.1 | the shell suite (run under `dash`) |
 | actionlint | 1.7.12 | workflow lint |
 | Node | 24.19.0 | markdownlint, the widget and webassets JS tests |
-| Go | 1.27.0 | the pfB-DNS gateway build and the Go gate |
+| Go | 1.27.5 | the pfB-DNS gateway build and the Go gate |
 
 macOS (Homebrew):
 

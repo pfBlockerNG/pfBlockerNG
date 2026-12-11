@@ -479,9 +479,9 @@ jobs:
             )
             canary="$(mktemp -d)"
             mkdir "$canary/unformatted" "$canary/failing"
-            printf 'module canary\n\ngo 1.27.0\n' > "$canary/unformatted/go.mod"
+            printf 'module canary\n\ngo 1.27.5\n' > "$canary/unformatted/go.mod"
             printf 'package main\n\nfunc  main() {}\n' > "$canary/unformatted/main.go"
-            printf 'module canary\n\ngo 1.27.0\n' > "$canary/failing/go.mod"
+            printf 'module canary\n\ngo 1.27.5\n' > "$canary/failing/go.mod"
             printf 'package main\n\nfunc main() {}\n' > "$canary/failing/main.go"
             printf 'package main\n\nimport "testing"\n\nfunc TestCanary(t *testing.T) { t.Fatal("intentional red canary") }\n' > "$canary/failing/canary_test.go"
             go_gate "$canary/unformatted" && unformatted_status=0 || unformatted_status=$?
