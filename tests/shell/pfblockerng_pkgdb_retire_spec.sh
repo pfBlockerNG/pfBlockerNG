@@ -166,6 +166,24 @@ real/ALL_4.txt
 real/core'
   End
 
+  # core/ is never a stale twin of itself, even when Core keeps a folder of that name inside it.
+  retire_core_in_core() {
+    mkdir -p "${pfbpkgdb}/core/core"
+    echo 'Core list' > "${pfbpkgdb}/core/masterfile"
+    pkgdb_retire
+    tree
+  }
+
+  It 'keeps core/ when core/ holds a folder named core'
+    When call retire_core_in_core
+    The output should equal 'outside
+outside/keep.txt
+pfblockerng
+pfblockerng/core
+pfblockerng/core/core
+pfblockerng/core/masterfile'
+  End
+
   It 'does nothing on a box with no database folder'
     rm -rf "${pfbpkgdb}"
     When call pkgdb_retire

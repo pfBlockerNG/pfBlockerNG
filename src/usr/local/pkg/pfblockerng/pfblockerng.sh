@@ -362,8 +362,8 @@ pkgdb_retire() {
 		pfb_sync_findings.json pfb_sync_findings.json.lock pfb_sync_send.json pfb_sync_send.json.lock
 		pfb_sync_receive.json pfb_sync_receive.json.lock pfb_sync_copied.json pfb_sync_copied.json.lock'
 
-	# find(1) never follows a link it is named: a link is no folder and no file here
-	[ -n "$(find "${pfbpkgdb}" -maxdepth 0 -type d -user "${pfbowner}" 2>/dev/null)" ] || return 0
+	# find(1) never follows a link it is named: a link is no folder and no file below
+	[ -d "${pfbpkgdb}" ] && [ ! -L "${pfbpkgdb}" ] || return 0
 	for _f in ${PFB_PKGDB_RETIRED}; do
 		find "${pfbpkgdb}/${_f}" -maxdepth 0 -type f -user "${pfbowner}" -delete 2>/dev/null
 	done
