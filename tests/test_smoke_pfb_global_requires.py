@@ -28,6 +28,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.smoke import helpers as h
+
 _SMOKE_DIR = Path(__file__).resolve().parents[1] / "tests" / "smoke"
 _GUARD = "function_exists('pfb_global')"
 
@@ -37,7 +39,8 @@ _CALL = re.compile(r"pfb_global\s*\(\s*\)\s*;")
 # A require/include whose target is the MAIN inc. Deliberately does NOT match
 # pfblockerng_extra.inc (the dot must follow "pfblockerng"), and does not match prose
 # mentions in comments/docstrings ("do not require pfblockerng.inc" has no require-paren).
-_REQUIRE_MAIN = re.compile(r"require(?:_once)?\s*\([^)\n]{0,200}pfblockerng\.inc")
+# helpers.PFB_INC is the main inc's path, so an f-string require of {h.PFB_INC} counts.
+_REQUIRE_MAIN = re.compile(r"require(?:_once)?\s*\([^)\n]{0,200}(?:pfblockerng\.inc|\{h\.PFB_INC\})")
 
 # A Python constant holding the main-inc path (e.g. _PFB_INC = ".../pfblockerng.inc").
 # Checked file-wide: a file that defines such a constant is requiring the file through
@@ -94,3 +97,10 @@ def test_no_new_bare_pfb_global_call_site(source: Path) -> None:
             f"{_WINDOW} chars. pfblockerng_extra.inc defines neither the symbol nor any "
             f"require, so this is fatal under pfSsh.php (issue #2492)."
         )
+
+
+def test_a_require_of_the_helpers_main_inc_constant_counts() -> None:
+    """helpers.PFB_INC names the main inc, so its f-string require licenses a call; the extra inc never does."""
+    assert h.PFB_INC.endswith("/pfblockerng.inc")
+    assert _REQUIRE_MAIN.search("require_once('{h.PFB_INC}');pfb_global();")
+    assert not _REQUIRE_MAIN.search("require_once('/usr/local/pkg/pfblockerng/pfblockerng_extra.inc');")
