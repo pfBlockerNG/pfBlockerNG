@@ -588,6 +588,10 @@ if ($_POST && isset($_POST['save'])) {
 		if ($len_post > 24) {
 			$input_errors[] = "Info: Name field cannot exceed 24 characters. [ {$len_post} characters submitted. ]";
 		}
+		$pfb_name_reserved = pfb_ip_group_name_reserved_error($_POST['aliasname']);
+		if ($pfb_name_reserved !== '') {
+			$input_errors[] = "Info: {$pfb_name_reserved}";
+		}
 	}
 
 	// Validate CIDR Limit
