@@ -124,7 +124,7 @@ func (s *Scheduler) Tick() error {
 	if s.cfg.Off != nil {
 		if off, pending := s.cfg.Off(); off {
 			if !pending {
-				return nil
+				return s.Recover() // a retained completion is recorded on every quarter hour, as admit does when it starts one
 			}
 			err := s.Start("apply", "", "")
 			if errors.Is(err, update.ErrRunning) {
