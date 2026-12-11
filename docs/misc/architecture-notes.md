@@ -1470,7 +1470,7 @@ step below, run by the unowned copy at boot, calls `pkg`. Key properties:
   faster channel's build), it runs `pkg update -r pfblockerng-<channel>` and a forced,
   version-qualified install of that repository's newest build. The repair runs in the
   background, at most once per boot (`/var/run/pfblockerng_repo_restore.boot`), logs to
-  `/var/log/pfblockerng/repo_restore.log`, and never blocks or fails the boot.
+  `/var/log/pfblockerng_repo_restore.log`, and never blocks or fails the boot.
 - **Opting out of the restore:** the copy is inert without a channel conf, so removing our
   repository conf is enough. To drop the copy itself, delete
   `/usr/local/etc/rc.d/pfblockerng_repo_restore.sh`; the next run of an installed package's
