@@ -19,8 +19,7 @@ func TestRecomputeKeepsARowItsEarlierHalvesOnlyCoverTogether(t *testing.T) {
 
 // A Reputation limit of 0 is no limit set (#4596): the legacy PHP read "" and "0" as unset and the shell's `count > "x"` found
 // no offender, so no Reputation pass may widen a listed host to its /24.
-func TestRecomputeReputationLimitZeroWidensNoHost(t *testing.T) {
-	zz := func(string) string { return "ZZ" }
+func TestAReputationLimitOfZeroWidensNoHost(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		s    Settings
@@ -28,8 +27,8 @@ func TestRecomputeReputationLimitZeroWidensNoHost(t *testing.T) {
 		{"pMax", Settings{PRep: true, PMax: 0}},
 		{"pMax with dedup", Settings{Dup: true, PRep: true, PMax: 0}},
 		{"dMax with the legacy pMax pass", Settings{DRep: true, PRep: true, PMax: 0, DMax: 0}},
-		{"dMax, outside-country block", Settings{DRep: true, DMax: 0, CCBlack: "block", Geo: zz}},
-		{"per-feed Max, outside-country block", Settings{Rep: true, Max: 0, CCBlack: "block", Geo: zz}},
+		{"dMax, outside-country block", Settings{DRep: true, DMax: 0, CCBlack: "block", Geo: usGeo}},
+		{"per-feed Max, outside-country block", Settings{Rep: true, Max: 0, CCBlack: "block", Geo: usGeo}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := NewPipeline(PipelineConfig{Settings: tc.s, Feeds: []PipelineFeed{
@@ -43,5 +42,14 @@ func TestRecomputeReputationLimitZeroWidensNoHost(t *testing.T) {
 				t.Errorf("limit 0: expected deny rows %q, actual %q", want, rows)
 			}
 		})
+	}
+}
+
+// The legacy pMax pass with a limit of 0 finds no offender, so it applies nothing and leaves the masterfile as it is (#4596).
+func TestPMaxWithALimitOfZeroAppliesNothing(t *testing.T) {
+	master := []string{"198.51.100.7", "198.51.100.9"}
+	out := PMax([]Feed{{"Abuse_v4", "198.51.100.7\n198.51.100.9\n"}}, master, 0, "")
+	if out.Applied || !slices.Equal(master, out.Master) {
+		t.Errorf("limit 0: expected nothing applied and master %q, actual applied %t and master %q", master, out.Applied, out.Master)
 	}
 }

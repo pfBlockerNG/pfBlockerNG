@@ -45,7 +45,7 @@ func ClosingPass(dupOn, ranV4 bool) (invoke, dedup bool) {
 }
 
 // Settings are the switches of one update run. Dup, Agg, Rep, DRep, PRep and Supp are the toggles of the same names, Max the
-// per-feed reputation's threshold ($pfb['max']), DMax and PMax the recompute's, CC, CCWhite, CCBlack and Geo the dMax country
+// per-feed reputation's threshold ($pfb['max']), DMax and PMax the recompute's (each unset below 1), CC, CCWhite, CCBlack and Geo the dMax country
 // setting, Placeholder the v4 spelling.
 type Settings struct {
 	Dup, Agg, Rep, DRep, PRep, Supp bool
