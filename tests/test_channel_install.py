@@ -2535,7 +2535,7 @@ def test_interrupt_during_publication(signum: signal.Signals, existing: bool, ph
         mv.write_text(
             "#!/bin/sh\n"
             'if [ "$PFB_TEST_PHASE" = generator ]; then\n'
-            '    case "$1" in */.pfb-conf.*/*.conf.tmp) kill -"$PFB_TEST_SIGNAL" "-$PFB_TEST_INSTALL_PID" ;; esac\n'
+            '    case "$1" in */.pfb-conf.*/*.conf.*) kill -"$PFB_TEST_SIGNAL" "-$PFB_TEST_INSTALL_PID" ;; esac\n'
             "fi\n"
             "for target do :; done\n"
             'case "$target" in */) target="$target${1##*/}" ;; esac\n'
