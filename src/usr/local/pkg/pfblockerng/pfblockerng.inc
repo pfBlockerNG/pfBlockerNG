@@ -8373,7 +8373,7 @@ function pfb_dns_proxy_backend_port(): string {
 /**
  * Why a READY gateway's Unbound backend does not serve it, as the Service line and the startup notice both say it (issue #3848): the Resolver is
  * disabled (nothing starts it), the gateway forwards to a pair the clause in the moved Resolver no longer names (its loopback address changed;
- * Core follows it once it reads the platform data again, at the next tick), or Unbound is not running (pfb_dns_proxy_upstream_ready()):
+ * Core follows it once the Outpost reads the platform again, within five minutes), or Unbound is not running (pfb_dns_proxy_upstream_ready()):
  * pfB-DNS then forwards to the fallback servers itself until Unbound is back (issue #4298). Standalone mode has no Unbound backend.
  *
  * @param array<string,mixed>|null $applied the gateway's validated applied status (pfb_dns_proxy_applied_status())
@@ -8389,7 +8389,7 @@ function pfb_dns_proxy_backend_problem(?array $applied): ?string {
 	}
 	if (pfb_dns_proxy_upstream_stale($applied)) {
 		return "the gateway forwards to {$applied['upstream']}, but the clause in the Resolver names Unbound's backend on " .
-		    pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()) . '; pfB-DNS follows it at the next tick';
+		    pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()) . '; pfB-DNS follows it within five minutes';
 	}
 	return $running ? NULL : 'Unbound is not running, so pfB-DNS forwards to the fallback DNS servers';
 }

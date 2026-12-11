@@ -32,6 +32,6 @@ final class DnsProxyBackendSyncedClauseTest extends TestCase
 
 		// Then the reason names the two endpoints, never an Unbound that is not running
 		$this->assertSame("the gateway forwards to [::1]:5353, but the clause in the Resolver names Unbound's backend on 127.0.0.1:5353; " .
-			'pfB-DNS follows it at the next tick', pfb_dns_proxy_backend_problem(['upstream' => '[::1]:5353']));
+			'pfB-DNS follows it within five minutes', pfb_dns_proxy_backend_problem(['upstream' => '[::1]:5353']));
 	}
 }

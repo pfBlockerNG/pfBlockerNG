@@ -10,9 +10,10 @@ import (
 )
 
 // Issue #4599 (owner, 2026-12-11): the PHP tick's PlatformChanged is Core's own wake of pfB-DNS on its quarter-hour
-// maintenance lane. After the maintenance job ran (it rewrites a renewed Resolver certificate, #3515), pfB-DNS reads the
-// platform document again with no notice from the Outpost: a new Listen Port the maintenance job published is served (a wake
-// before the job ran would read the facts it had not written yet).
+// maintenance lane. After the maintenance job ran (it rewrites a renewed Resolver certificate, #3515), pfB-DNS reconfigures
+// with no notice from the Outpost. On pfSense the Outpost serves the platform document from its own reads (every five minutes,
+// with its own PlatformChanged), so the wake's work there is the certificate; here the test adapter serves the facts the job
+// wrote, which shows the wake comes after the run: a new Listen Port the job published is served.
 func TestTheQuarterHourMaintenanceHasPfbDNSReadThePlatformAgain(t *testing.T) {
 	q := holdQuarters(t)
 	dir := scratchDir(t)

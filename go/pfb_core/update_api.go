@@ -182,7 +182,7 @@ func applyDue(stateDir string, st *settings.Store, zone func() *time.Location, s
 }
 
 // refreshingRun is run with the settings read again from their backend before each Update, as SettingsChanged reads them
-// (issue #3975): the interface addresses and the proxy change outside Core, and the Outpost's tick that tells Core is up to 15
+// (issue #3975): the interface addresses and the proxy change outside Core, and the maintenance run that tells Core is up to 15
 // minutes away. A failed read keeps the values in memory, is logged once per outage, and the Update runs on them.
 func refreshingRun(st *settings.Store, run update.RunFunc, logf func(string, ...any)) update.RunFunc {
 	var broken atomic.Bool
