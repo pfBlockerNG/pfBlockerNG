@@ -17,6 +17,7 @@ final class CoreMaintenanceTest extends TestCase
 	private string $dir = '';
 	private mixed $originalPfb = NULL;
 	private mixed $originalConfig = NULL;
+	private mixed $originalG = NULL;
 	/** @var list<string> the methods the maintenance called on Core, in order */
 	private array $calls = [];
 
@@ -24,6 +25,7 @@ final class CoreMaintenanceTest extends TestCase
 	{
 		$this->originalPfb = $GLOBALS['pfb'];
 		$this->originalConfig = $GLOBALS['config'] ?? NULL;
+		$this->originalG = $GLOBALS['g'] ?? NULL;
 		$this->dir = sys_get_temp_dir() . '/pfb_maintenance_' . getmypid() . '_' . bin2hex(random_bytes(6));
 		foreach (['state', 'deny', 'match', 'permit', 'native', 'original', 'dnsbl'] as $sub) {
 			mkdir("{$this->dir}/{$sub}", 0755, TRUE);
@@ -69,6 +71,7 @@ final class CoreMaintenanceTest extends TestCase
 	{
 		$GLOBALS['pfb'] = $this->originalPfb;
 		$GLOBALS['config'] = $this->originalConfig;
+		$GLOBALS['g'] = $this->originalG;
 		unset($GLOBALS['pfb_test_logger_calls']);
 		rmdir_recursive($this->dir);
 	}
