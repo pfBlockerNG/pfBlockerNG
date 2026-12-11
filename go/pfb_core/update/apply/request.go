@@ -94,7 +94,8 @@ type wireRequest struct {
 	Issues               []Issue         `json:"issues,omitempty"`
 }
 
-// pkgOps are the package operations a lifecycle names (hooks.PkgOps, the apply's pfb_resync_lifecycle_read()).
+// pkgOps are the package operations a lifecycle names (hooks.PkgOps, the apply's pfb_resync_lifecycle_read()): a copy,
+// since importing hooks here would cycle through starscript and ipset, whose tests import this package.
 var pkgOps = []string{"install", "upgrade", "reinstall", "delete"}
 
 type wireLifecycle struct {
