@@ -75,7 +75,7 @@ case "$1" in
     install)
         [ "${STUB_INSTALL_RC:-0}" -eq 0 ] || exit "${STUB_INSTALL_RC}"
         printf '%s\n' "${STUB_INSTALLS_FROM}" > "${STUB_DIR}/installed_repo"
-        : > "${STUB_DIR}/annotations"
+        true > "${STUB_DIR}/annotations"
         [ -z "${STUB_DONE:-}" ] || echo done > "${STUB_DONE}"
         ;;
 esac
