@@ -101,7 +101,7 @@ _make_box() {
 _unset_box() {
     unset PFB_RELEASE_CONF PFB_STABLE_CONF PFB_TESTING_CONF PFB_EDGE_CONF \
           PFB_NIGHTLY_CONF PFB_PRODUCT_LABEL PFB_VERSION_FILE PFB_FINGERPRINT_DIR \
-          PKG_STUB_LOG
+          PFB_RESTORE_HOOK PKG_STUB_LOG
 }
 
 # How many conf files the box currently carries — the single-subscription oracle.
