@@ -136,6 +136,29 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     cleanup_sandbox
   End
 
+  # The Unbound Python module's other files (#4619), seen on the owner's firewall after the 26.07 -> 26.10 upgrade, beside
+  # what is live in the chroot: Unbound's conf, the Outpost's Resolver hook, and the DNS statistics Core moves into its
+  # own folder at start (--dns-stats-from).
+  module_leftovers() {
+    mkdir -p "${pfbchroot}"
+    for _n in pfb_py_reload pfb_py_reload.applied pfb_unbound.ini pfb_py_whitelist.txt pfb_py_sources.lock \
+      pfb_py_cache.sqlite.invalid unbound.conf pfb_core_include.inc pfb_py_dnsbl.sqlite pfb_py_resolver.sqlite; do
+      echo 'OLD' > "${pfbchroot}/${_n}"
+    done
+    dc stage
+    ls -A "${pfbchroot}" | grep -v '^\(lib\|dev\|var\|usr\)$' | LC_ALL=C sort
+  }
+
+  It "stage removes the Unbound Python module's leftovers and keeps the live files (#4619)"
+    setup_sandbox
+    When call module_leftovers
+    The output should equal 'pfb_core_include.inc
+pfb_py_dnsbl.sqlite
+pfb_py_resolver.sqlite
+unbound.conf'
+    cleanup_sandbox
+  End
+
   It 'teardown removes what an older package left in the chroot (#3791)'
     setup_sandbox
     dc stage

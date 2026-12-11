@@ -236,8 +236,10 @@ dnsbl_cache() {
 	# (the save-time probe and every other consumer run the /usr/local copies), the HSTS list (#4053), and the upstream
 	# observer with its boot hook (#4303: Unbound loads no pfBlockerNG python script), and the decider's files Core builds
 	# its snapshot without (#4449: the PSL, SafeSearch and TOP1M copies and the old zone and data files). pfb_core_include.inc
-	# is the Outpost's own: it stages that Resolver hook itself.
-	PFB_PY_RETIRED='pfb_unbound.py pfb_unbound_include.inc pfb_py_module.applied pfb_dnsbl_regex_rules.py pfb_python.sh pfb_py_hsts.txt pfb_upstream_observer.py pfb_upstream_observer_include.inc dnsbl_psl pfb_py_ss.txt pfb_py_top1m.txt pfb_py_data.txt pfb_py_zone.txt pfb_py_data.txt.raw pfb_py_zone.txt.raw'
+	# is the Outpost's own: it stages that Resolver hook itself. The module's other files go too (#4619): its reload
+	# trigger and fingerprint, its ini, its allowlist, its sources lock and the corrupt-cache copy of its cache database.
+	# The DNS statistics (pfb_py_dnsbl.sqlite, pfb_py_resolver.sqlite) stay: Core moves them into its folder at start.
+	PFB_PY_RETIRED='pfb_unbound.py pfb_unbound_include.inc pfb_py_module.applied pfb_dnsbl_regex_rules.py pfb_python.sh pfb_py_hsts.txt pfb_upstream_observer.py pfb_upstream_observer_include.inc dnsbl_psl pfb_py_ss.txt pfb_py_top1m.txt pfb_py_data.txt pfb_py_zone.txt pfb_py_data.txt.raw pfb_py_zone.txt.raw pfb_py_reload pfb_py_reload.applied pfb_unbound.ini pfb_py_whitelist.txt pfb_py_sources.lock pfb_py_cache.sqlite.invalid'
 
 	# Whether a retired file stays: the module, its mount hook and the rules it imports while the chroot's unbound.conf
 	# still names pfb_unbound.py, and the observer and its hook while it names pfb_upstream_observer.py (an upgrade whose
@@ -331,6 +333,59 @@ dnsbl_cache() {
 # Function to compare previous and current DNSBL Unbound conf file, and create Add/Remove files for unbound-control cmds
 
 
+# issue #4619: the package install removes what earlier layouts left at the top of root's database folder, and nothing that
+# current code reads or writes there: the settings snapshots (settings-*.xml) the released packages restore, the files and
+# folders Core moves into its subfolder core/ at start (moveCoreDB, #4450), and an admin's own files stay.
+#   PFB_PKGDB_RETIRED = files nothing writes there any more: the driver's, kept in /var/db/pfb_outpost since #4450 and #4530
+#                       (pfb_outpost_adopt() copied 4.0's there on the first install), what the removed PHP update pass and
+#                       the Unbound Python module wrote (#4327, #4303, #4449), and the 3.x files;
+#   same name in core/ = a file or folder core/ holds as the same type: Core never moves it (a downgrade made it again) and
+#                       reads only its own copy.
+# Only a regular file or a real folder of $pfbowner (root) goes; rm -rf removes a link inside a folder as a link. A link is
+# never followed, nor is the database folder or core/ when one is a link, and core/ is never entered.
+pkgdb_retire() {
+	# Overridable for unit tests; default to the live locations.
+	pfbpkgdb="${pfbpkgdb:-/var/db/pfblockerng}"
+	pfbowner="${pfbowner:-0}"
+
+	PFB_PKGDB_RETIRED='ALL_4.txt ALL_6.txt top-1m.csv.zip.raw geoip.txt DNSBLIP_v4.txt.fp DNSBLIP_v6.txt.fp pfbdnsblsuppression.txt
+		ip_lists.xxhash128 asn_cache.sqlite ip_cache.sqlite
+		pfb_py_dnsbl.sqlite pfb_py_dnsbl.sqlite-wal pfb_py_dnsbl.sqlite-shm
+		pfb_py_resolver.sqlite pfb_py_resolver.sqlite-wal pfb_py_resolver.sqlite-shm
+		pfB_Deny_Aggregated_v4.lst pfB_Deny_Aggregated_v6.lst pfB_Permit_Aggregated_v4.lst pfB_Permit_Aggregated_v6.lst
+		pfB_Match_Aggregated_v4.lst pfB_Match_Aggregated_v6.lst pfB_Native_Aggregated_v4.lst pfB_Native_Aggregated_v6.lst
+		pfb_recompute_v4.members pfb_recompute_v4.counts pfb_recompute_v6.members pfb_recompute_v6.counts
+		pfb_apply_cursors.json pfb_apply_reconcile.lock pfb_feed_pass.lock pfb_geo_catalog.jsonl pfb_outpost_issues.json
+		pfb_ss_refresh.lock pfb_resync_lifecycle.json core_settings_failed core_revision.key core_revision.key.lock
+		crowdsec_rules.on software_update.json .pfb_cron_disable .pfb_software_panel
+		pfb_due_ledger.json pfb_due_ledger.json.lock pfb_sync_status.json pfb_sync_status.json.lock
+		pfb_sync_findings.json pfb_sync_findings.json.lock pfb_sync_send.json pfb_sync_send.json.lock
+		pfb_sync_receive.json pfb_sync_receive.json.lock pfb_sync_copied.json pfb_sync_copied.json.lock'
+
+	# find(1) never follows a link it is named: a link is no folder and no file here
+	[ -n "$(find "${pfbpkgdb}" -maxdepth 0 -type d -user "${pfbowner}" 2>/dev/null)" ] || return 0
+	for _f in ${PFB_PKGDB_RETIRED}; do
+		find "${pfbpkgdb}/${_f}" -maxdepth 0 -type f -user "${pfbowner}" -delete 2>/dev/null
+	done
+
+	_core="${pfbpkgdb}/core"
+	if [ -d "${_core}" ] && [ ! -L "${_core}" ]; then
+		for _e in "${pfbpkgdb}"/* "${pfbpkgdb}"/.[!.]* "${pfbpkgdb}"/..?*; do
+			_n="${_e##*/}"
+			[ "${_n}" = 'core' ] && continue
+			if [ -d "${_core}/${_n}" ] && [ ! -L "${_core}/${_n}" ] &&
+				[ -n "$(find "${_e}" -maxdepth 0 -type d -user "${pfbowner}" 2>/dev/null)" ]; then
+				rm -rf "${_e}"
+			elif [ -f "${_core}/${_n}" ] && [ ! -L "${_core}/${_n}" ] &&
+				[ -n "$(find "${_e}" -maxdepth 0 -type f -user "${pfbowner}" 2>/dev/null)" ]; then
+				rm -f "${_e}"
+			fi
+		done
+	fi
+	return 0
+}
+
+
 # issue #2016: the ONE seam every blocking nested pfblockerng.php re-entry goes through.
 pfb_reentry() {
 	# issue #2488: start AT the default and take the configured value only once it is
@@ -368,6 +423,10 @@ case "${1}" in
 		# #468: DNSBL python-integration cache. $2 = stage | teardown | retire | save | restore.
 		# issue #4259: the save's status is the script's, which the pfB-DNS stop reports
 		dnsbl_cache "${2}" || exit 1
+		;;
+	pkgdb_retire)
+		# issue #4619: the package install removes what earlier layouts left in /var/db/pfblockerng
+		pkgdb_retire
 		;;
 	pfb_compress)
 		# #468: single-sourced archive compression for callers (e.g. PHP
