@@ -1,8 +1,9 @@
-"""#3996 real quarter-hour acceptance; no scheduler clock/state injection.
+"""#3996 and #4599 real quarter-hour acceptance; no scheduler clock/state injection.
 
 Only the exact explicitly opted-in case may enter scheduled_maintenance.
-SafeSearch CSV effects, the Outpost's duty lock files and Core's maintenance receipts are the live
-oracles (the tick keeps no duty ledger). Other duty branches remain covered by the real PHP suite.
+Core's maintenance receipts and its Updates are the live oracles: with the PHP tick retired (#4599), Core's own
+quarter hour starts the `apply` Update for a pending change and the `retry` Update for a failed feed, and runs the
+Outpost's maintenance. The maintenance's duties remain covered by the real PHP suite.
 """
 
 from __future__ import annotations
@@ -23,26 +24,18 @@ import pytest
 from . import helpers as h
 from .conftest import SmokeVM, _StubDnsServer
 from .test_smoke_core_api import CORE_RC, await_core_up
-from .test_smoke_tick import (
-    _drain_pending_apply,
-    _remove_ss_row,
-    _reset_ss_extdns,
-    _seed_ss_refresh_positive_control,
-)
 
 SENTINEL = "/var/db/pfb_outpost/.pfb_cron_disable"
-PHP = "/usr/local/bin/php"
-CLI = "/usr/local/www/pfblockerng/pfblockerng.php"
-DUTY_LOCKS = (f"{h.PFB_OUTPOSTDIR}/pfb_ss_refresh.lock",)
 CORE_LOG = "/var/log/pfblockerng/core.log"
 FLIP_RUNS = "maintenance runs again:"
 FLIP_SKIPS = "maintenance skips its runs:"
 MAINTENANCE_RECEIPT = f"{h.CORE_STATE_DIR}/maintenance.log.result"
-MARKER = "SafeSearch CNAME fallback IPs refreshed"
+FAIL_MARKER = f"{h.PFB_COREDBDIR}/dnsbl/smokemaint.fail"
 SCHEDULE_HOUR = f"{h.CFG_GLOBAL}/pfb_schedule_hour"
 SCHEDULE_MINUTE = f"{h.CFG_GLOBAL}/pfb_schedule_minute"
 DCC_ID = "extra:dcc"
-WINDOW_BOUND_SECONDS = 3360  # the 3300 s body cap of the three-boundary case, plus a minute
+WINDOW_BOUND_SECONDS = 4560  # the 4500 s body cap of the four-boundary case, plus a minute
+UPDATE_WATCHDOG = 600.0  # salvage only: an Update Core started at a boundary ends
 EXTRAS_LOG = f"{h.CORE_LOGDIR}/extras.log"
 DIAGNOSTIC_CHUNK = 16_384
 DIAGNOSTIC_SMALL_EXTRAS = 64 * 1024
@@ -379,9 +372,16 @@ def _receipt_signature(vm: SmokeVM) -> str:
     return result.stdout.strip() if result.returncode == 0 else "absent"
 
 
-def _duty_locks(vm: SmokeVM) -> list[str]:
-    """Duty lock files that exist; the tick opens them with ``c`` on every run."""
-    return [path for path in DUTY_LOCKS if vm.ssh("test", "-f", path).returncode == 0]
+def _pending(vm: SmokeVM) -> bool:
+    """``pfb_core_update_pending_apply()``: a change waits for an apply."""
+    pre = "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\npfb_global();"
+    return h._php_read_scalar(vm, pre, "var_export(pfb_core_update_pending_apply(), TRUE)") == "true"
+
+
+def _mark_pending(vm: SmokeVM) -> None:
+    pre = "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\npfb_global();\npfb_mark_pending_changes();"
+    assert h._php_read_scalar(vm, pre, "'OK'") == "OK", "could not mark a pending change"
+    assert _pending(vm), "premise: the marked change is not pending"
 
 
 def _schedule_hour_far_from_window(vm: SmokeVM) -> str:
@@ -483,7 +483,6 @@ def maintenance_vm(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) 
     vm = smoke_vm
     h.deploy(vm)
     _assert_no_dispatch(vm, "branch-install")
-    h.use_stub_for_safesearch(vm, False)
     blocked = h.unique_domain("maintenanceblocked")
     feed = h.write_local_feed(vm, "smoke_maintenance.txt", blocked + "\n")
     h.inject(vm, h.DnsblCase(aliasname="smokemaint", header="smokemaint", feed_url=feed))
@@ -554,54 +553,28 @@ def maintenance_vm(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) 
         raise setup_error
 
 
-def _row(vm: SmokeVM, source: str) -> str:
-    result = vm.ssh("cat", h.UNBOUND_PY_SS_FILE)
-    assert result.returncode == 0, result.stderr
-    rows = [row for row in result.stdout.splitlines() if row.startswith(source + ",")]
-    assert len(rows) == 1, f"expected exact seeded CSV source {source}: {rows}"
-    return rows[0]
-
-
 @pytest.mark.smoke
 @pytest.mark.tick
-@pytest.mark.timeout(3300)
-def test_core_scheduled_maintenance_preserves_tick_duties(maintenance_vm: SmokeVM, stub_dns: _StubDnsServer) -> None:
-    """Core, with no crontab entry anywhere, runs the quarter-hour maintenance (#3996).
+@pytest.mark.timeout(4500)
+def test_core_scheduled_maintenance_applies_and_retries(maintenance_vm: SmokeVM) -> None:
+    """Core, with no crontab entry and no PHP tick, runs the quarter hour (#3996, #4599).
 
-    Three observed quarter-hour boundaries of the guest clock: sentinel present (Core starts nothing),
-    sentinel absent (Core runs the tick: duty locks, a new maintenance receipt, the SafeSearch effect),
-    package disabled with the sentinel absent (Core starts nothing).
+    Four observed quarter-hour boundaries of the guest clock: sentinel present with a change pending (Core starts
+    nothing); sentinel absent (Core runs the maintenance and starts the `apply` Update the pending change waits for);
+    sentinel absent with a feed's ``.fail`` marker (Core starts the `retry` Update that fetches it again); package
+    disabled with the sentinel absent (Core starts nothing).
     """
     vm = maintenance_vm
     h.block_egress()
-    target = h.unique_domain("maintenancetarget")
-    stub_dns.set_records(target, a=(h.SS_TARGET_A,))
-    answer = h.dns_probe(vm, target, "A", attempts=1)
-    assert h.resolves_to(answer, h.SS_TARGET_A), f"first target DNS answer failed: {answer}"
-    _drain_pending_apply(vm)
-    source = _seed_ss_refresh_positive_control(vm, target, h.SS_BAKED_A)
     enabled_original = h.config_get(vm, "installedpackages/pfblockerng/config/0/enable_cb")
     try:
-        # Direct tick is a manual control ONLY, never scheduled proof.
-        direct = vm.ssh(PHP, CLI, "tick", timeout=180)
-        assert direct.returncode == 0, direct.stdout + direct.stderr
-        assert h.SS_TARGET_A in _row(vm, source), "manual tick was incorrectly sentinel-gated"
-        assert _duty_locks(vm) == list(DUTY_LOCKS), "the tick left no duty lock evidence"
-        _remove_ss_row(vm, source)
-        source = _seed_ss_refresh_positive_control(vm, target, h.SS_BAKED_A)
-        cleared = vm.ssh("rm", "-f", *DUTY_LOCKS)
-        assert cleared.returncode == 0, cleared.stderr
+        _mark_pending(vm)
         receipt_before = _receipt_signature(vm)
-        assert h.SS_BAKED_A in _row(vm, source)
-        marker_before = h.count_log_marker(vm, h.PFB_LOG, MARKER)
         last_update = h.core_update_view(vm)["update"]
 
         def assert_core_started_nothing(phase: str) -> None:
-            assert _duty_locks(vm) == [], f"{phase}: a maintenance worker ran (duty locks exist)"
             assert _receipt_signature(vm) == receipt_before, f"{phase}: Core started a maintenance worker"
-            assert h.SS_BAKED_A in _row(vm, source), f"{phase}: SafeSearch duty ran"
-            assert h.count_log_marker(vm, h.PFB_LOG, MARKER) == marker_before, f"{phase}: SafeSearch marker grew"
-            assert h.core_update_view(vm)["update"] == last_update, f"{phase}: maintenance minted an Update"
+            assert h.core_update_view(vm)["update"] == last_update, f"{phase}: Core started an Update"
             h.assert_no_pfb_cron_entry(vm, phase)
 
         # Observe an actual production quarter-hour boundary with the sentinel STILL PRESENT. Core logs only a flip
@@ -623,37 +596,53 @@ def test_core_scheduled_maintenance_preserves_tick_duties(maintenance_vm: SmokeV
         guarded_end = _epoch(vm, "sentinel-present-end")
         assert guarded_end // 900 > guarded_start // 900, "Core's skip came before an actual production boundary"
         assert_core_started_nothing("sentinel-present")
+        assert _pending(vm), "sentinel-present: the pending change was consumed"
         _assert_no_dispatch(vm, "sentinel-present")
         assert h.count_log_marker(vm, CORE_LOG, FLIP_RUNS) == runs_logged, "Core logged a flip to running"
         with vm.scheduled_maintenance():
-            started = _epoch(vm, "scheduled-window-start")
+            # The pending change: Core's quarter hour starts its `apply` Update and runs the maintenance.
+            started = _epoch(vm, "apply-window-start")
             h.wait_until(
-                lambda: _receipt_signature(vm) != receipt_before and _duty_locks(vm) == list(DUTY_LOCKS),
+                lambda: _receipt_signature(vm) != receipt_before,
                 timeout=990,
                 interval=5,
-                what="Core's quarter-hour running the maintenance (a new receipt and both duty locks)",
+                what="Core's quarter-hour running the maintenance (a new receipt)",
             )
-            ended = _epoch(vm, "scheduled-window-end")
-            assert ended // 900 > started // 900, "effect appeared before an actual production boundary"
-            assert h.SS_TARGET_A in _row(vm, source), "maintenance ran without the real SafeSearch CSV effect"
-            assert h.count_log_marker(vm, h.PFB_LOG, MARKER) > marker_before
-            assert h.core_update_view(vm)["update"] == last_update, "maintenance minted a public Update"
+            view = h.await_core_update_end(vm, before=last_update, watchdog=UPDATE_WATCHDOG)
+            ended = _epoch(vm, "apply-window-end")
+            assert ended // 900 > started // 900, "the apply came before an actual production boundary"
+            assert view["update"]["trigger"] == "apply", f"Core's quarter hour must start the apply: {view['update']}"
+            assert view["update"]["result"] == "success", f"the apply Update failed: {view['update']}"
+            assert not _pending(vm), "the apply Update left the change pending"
             assert h.count_log_marker(vm, CORE_LOG, FLIP_RUNS) > runs_logged, "Core logged no flip to running"
-            h.assert_no_pfb_cron_entry(vm, "scheduled-window")
+            h.assert_no_pfb_cron_entry(vm, "apply-window")
             # Enabled package, sentinel absent, no crontab entry: the page shows the next check, not a missing task.
             page = _update_page_status(vm)
             assert "Next schedule check" in page, "the Update page lost its Next schedule check status"
             assert "Missing cron task" not in page, "the Update page reports a cron task Core replaced as missing"
             assert "[ Disabled" not in page, "the Update page reports the enabled package as disabled"
+            # A failed feed: Core's quarter hour starts the `retry` Update, which fetches it again (the marker goes).
+            last_update = view["update"]
+            with h.scheduled_updates_on(vm):
+                try:
+                    assert vm.ssh("touch", FAIL_MARKER).returncode == 0, f"could not create {FAIL_MARKER}"
+                    started = _epoch(vm, "retry-window-start")
+                    view = h.await_core_update_end(vm, before=last_update, watchdog=990 + UPDATE_WATCHDOG)
+                    ended = _epoch(vm, "retry-window-end")
+                    assert ended // 900 > started // 900, "the retry came before an actual production boundary"
+                    assert view["update"]["trigger"] == "retry", f"Core must retry the failed feed: {view['update']}"
+                    assert vm.ssh("test", "-e", FAIL_MARKER).returncode != 0, (
+                        f"the retry Update left {FAIL_MARKER}: the feed did not run again;\n"
+                        f"{h.core_update_log(vm)[-1500:]}"
+                    )
+                finally:
+                    vm.ssh("rm", "-f", FAIL_MARKER)
             # A disabled package: Core re-reads the settings at the boundary and starts nothing; its flip line is
             # the event that its decision was taken.
             skips_logged = h.count_log_marker(vm, CORE_LOG, FLIP_SKIPS)
             h.set_package_enabled(vm, False)
-            vm.ssh("rm", "-f", *DUTY_LOCKS)
-            _remove_ss_row(vm, source)
-            source = _seed_ss_refresh_positive_control(vm, target, h.SS_BAKED_A)
             receipt_before = _receipt_signature(vm)
-            marker_before = h.count_log_marker(vm, h.PFB_LOG, MARKER)
+            last_update = h.core_update_view(vm)["update"]
             _epoch(vm, "package-disabled-start")
             h.wait_until(
                 lambda: h.count_log_marker(vm, CORE_LOG, FLIP_SKIPS) > skips_logged,
@@ -668,6 +657,3 @@ def test_core_scheduled_maintenance_preserves_tick_duties(maintenance_vm: SmokeV
         # Context finally MUST have restored+verified sentinel before any config cleanup.
         assert vm.ssh("test", "-f", SENTINEL).returncode == 0, "refusing unsafe configuration cleanup"
         h.config_set(vm, "installedpackages/pfblockerng/config/0/enable_cb", enabled_original)
-        _remove_ss_row(vm, source)
-        _reset_ss_extdns(vm)
-        stub_dns.clear_cname()

@@ -54,9 +54,9 @@ def test_clean_exit_is_accepted_without_pass_marker_log_scraping() -> None:
             (helpers.PHP_BIN, helpers.PFB_CLI, "pfb_trigger", "scope=both", "force=false", "trigger=cron"),
         ),
         (
-            "tick",
+            "updateip",
             "pfBlockerNG feed pass deferred: feed-pass lock is held\n",
-            (helpers.PHP_BIN, helpers.PFB_CLI, "tick"),
+            (helpers.PHP_BIN, helpers.PFB_CLI, "pfb_trigger", "scope=ip", "force=true", "trigger=force"),
         ),
     ],
 )

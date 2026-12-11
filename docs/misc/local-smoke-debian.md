@@ -206,7 +206,7 @@ Only the owner-approved production-cadence case accepts a bounded exception:
 
 ```sh
 scripts/local-smoke.sh --scheduled-exception allow --marker smoke --shards 1 \
-  --filter test_core_scheduled_maintenance_preserves_tick_duties
+  --filter test_core_scheduled_maintenance_applies_and_retries
 ```
 
 Use the configured disposable `PFB_BOXES` pool. Native runs follow the independent

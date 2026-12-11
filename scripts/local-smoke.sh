@@ -17,7 +17,7 @@
 #                          [--pkgversion V] [--ports-repo R] [--ports-ref REF]
 #
 #   --scheduled-exception allow  only for marker smoke, one shard, and filter
-#               test_core_scheduled_maintenance_preserves_tick_duties.
+#               test_core_scheduled_maintenance_applies_and_retries.
 #
 # Required (env):
 #   PFB_BOXES   space-separated ssh targets, e.g. "root@10.0.0.23 root@10.0.0.24 root@10.0.0.25 root@10.0.0.26"
@@ -45,7 +45,7 @@
 #   --marker M  pytest -m marker (default: smoke); see also --filter
 #   --filter EXPR  pytest -k filter expression (optional)
 #   --scheduled-exception allow  only for marker smoke, one shard, and filter
-#               test_core_scheduled_maintenance_preserves_tick_duties.
+#               test_core_scheduled_maintenance_applies_and_retries.
 #   --no-two-vm skip civm image pull and LAN-client tests
 #   --shards N  lease N boxes CONCURRENTLY, each running one module-level shard
 #               (issue #797; see scripts/run-smoke.sh --shard/--shard-total).
@@ -169,7 +169,7 @@ if [ "$_SHARDS_SET" -eq 0 ] && [ -z "$_FILTER" ] && [ "$_MARKER" = smoke ]; then
 fi
 if [ "$_SCHEDULED_EXCEPTION" = allow ] && {
     [ "$_MARKER" != smoke ] || [ "$_SHARDS" != 1 ] ||
-    [ "$_FILTER" != test_core_scheduled_maintenance_preserves_tick_duties ]
+    [ "$_FILTER" != test_core_scheduled_maintenance_applies_and_retries ]
 }; then
     printf 'local-smoke: --scheduled-exception requires marker smoke, one shard, and the exact maintenance test filter\n' >&2
     exit 2

@@ -5,11 +5,11 @@
 * a second ``StartUpdate`` while one runs is ``conflict`` (409), and the one running is the first;
 * a manual Update (what Run Now starts) leaves the schedule's ``lastRun`` alone: only a scheduled or retry Update
   records an outcome (what the #2308 ledger tests held for the PHP tick);
-* the tick no longer writes the PHP scheduler's state file: Core owns the schedule, and ``GetSchedule`` shows the feed
-  group the box has.
+* the maintenance does not write the PHP scheduler's state file: Core owns the schedule, and ``GetSchedule`` shows
+  the feed group the box has.
 
 The module deploys the branch package once; the Core socket is awaited (bounded) before anything is asked of it.
-tests/smoke/test_smoke_tick.py and test_smoke_apply_on_change.py hold the Updates the tick asks Core for.
+test_core_scheduled_maintenance.py holds the apply and retry Updates Core's scheduler starts (issue #4599).
 """
 
 from __future__ import annotations
@@ -28,8 +28,6 @@ from .test_smoke_core_api import await_core_up
 
 pytestmark = pytest.mark.smoke
 
-PHP = "/usr/local/bin/php"
-PFB_PHP = "/usr/local/www/pfblockerng/pfblockerng.php"
 # The PHP scheduler's state file and its lock (schedule_state_dir defaults to /usr/local/etc): retired at the install.
 RETIRED_STATE = ("/usr/local/etc/pfb_schedule_state.json", "/usr/local/etc/pfb_schedule_state.json.lock")
 LEDGER = "/var/db/pfb_outpost/pfb_due_ledger.json"
@@ -169,14 +167,14 @@ def test_a_manual_update_leaves_the_schedules_last_run_alone(core_vm: SmokeVM) -
             )
 
 
-def test_the_tick_does_not_write_the_php_schedule_state(core_vm: SmokeVM) -> None:
-    """Given a scheduled feed group that Core's schedule shows, When a tick runs, Then no PHP schedule state is written.
+def test_the_maintenance_does_not_write_the_php_schedule_state(core_vm: SmokeVM) -> None:
+    """Given a feed group in Core's schedule, When the maintenance runs, Then no PHP schedule state is written.
 
     The PHP scheduler kept `pfb_schedule_state.json` (and a lock) beside its derived cache in the due ledger; Core
-    keeps the schedule state now. The files are removed first, so a tick that wrote them again is the only way
-    they can be there.
+    keeps the schedule state now. The files are removed first, so a maintenance run that wrote them again is the only
+    way they can be there.
 
-    Red when: the tick writes the state file, its lock, or the ledger's schedule rows (`_meta`, `extra:*`) again.
+    Red when: the maintenance writes the state file, its lock, or the ledger's schedule rows (`_meta`, `extra:*`) again.
     """
     vm = core_vm
     await_idle(vm)
@@ -184,19 +182,17 @@ def test_the_tick_does_not_write_the_php_schedule_state(core_vm: SmokeVM) -> Non
         assert schedule_feeds(vm) is not None, "precondition: Core's schedule must hold the feed group"
         for path in RETIRED_STATE:
             assert vm.ssh("rm", "-f", path).returncode == 0, f"could not remove {path}"
-        h.wait_no_active_pfb_task(vm)
 
-        tick = vm.ssh(PHP, PFB_PHP, "tick", timeout=180)
-        assert tick.returncode == 0, f"the tick failed: rc={tick.returncode} {tick.stdout}{tick.stderr}"
-        # An Update the tick asked for ends before the files are read: it is the one that ran the passes it names.
+        result = h.run_maintenance(vm)
+        assert result.returncode == 0, f"the maintenance failed: rc={result.returncode} {result.stdout}{result.stderr}"
         await_idle(vm)
 
     for path in RETIRED_STATE:
-        assert vm.ssh("test", "-e", path).returncode != 0, f"the tick wrote the retired PHP schedule state {path}"
+        assert vm.ssh("test", "-e", path).returncode != 0, f"the maintenance wrote the retired schedule state {path}"
     ledger = vm.ssh("cat", LEDGER, timeout=30)
     retired = sorted(
         key
         for key in (json.loads(ledger.stdout) if ledger.returncode == 0 and ledger.stdout.strip() else {})
         if key == "_meta" or key.startswith("extra:")
     )
-    assert retired == [], f"the tick wrote the PHP scheduler's derived cache into the ledger again: {retired}"
+    assert retired == [], f"the maintenance wrote the PHP scheduler's derived cache into the ledger again: {retired}"

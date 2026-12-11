@@ -38,7 +38,6 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from tests._workflow_steps import extract_between
 from tests.test_feeds_catalog import QFEEDS_ENTRIES
 
 from .. import helpers, pkg_identity
@@ -798,7 +797,7 @@ def test_update_page_cron_status_reports_harness_disable_flag(
         f"Update page cron-status line is missing the harness disable banner for {flag}"
     )
     # Issue #3996: no crontab entry exists. The sentinel outranks the missing-cron branch, so the page's status
-    # without it is asserted inside test_core_scheduled_maintenance_preserves_tick_duties's scheduled window.
+    # without it is asserted inside test_core_scheduled_maintenance_applies_and_retries's scheduled window.
     helpers.assert_no_pfb_cron_entry(smoke_vm, "update page render")
 
 
@@ -4647,16 +4646,6 @@ def test_page_table_covers_every_pfblockerng_page() -> None:
     excluded_names = {e.name for e in EXCLUDED_FROM_TIER_A}
     assert "geoip_continent_views" not in excluded_names
     assert "dnsbl_vip_sinkhole_pages" not in excluded_names
-
-
-def test_pfblockerng_tick_delegates_safesearch_to_due_ledger() -> None:
-    """Pin the CLI-only tick dispatch that Tier-A HTTP rendering cannot execute."""
-    source_path = helpers.SMOKE_DIR.parent.parent / "src/usr/local/www/pfblockerng/pfblockerng.php"
-    source = source_path.read_text(encoding="utf-8")
-
-    tick_branch = extract_between(source, "elseif ($argv[1] == 'tick') {", "elseif ($argv[1] == 'cron-tick') {")
-    assert tick_branch.count("pfblockerng_tick();") == 1
-    assert "pfblockerng_ss_refresh" not in tick_branch
 
 
 def test_pfblockerng_dispatcher_answers_a_verb_query_over_http_with_nothing(

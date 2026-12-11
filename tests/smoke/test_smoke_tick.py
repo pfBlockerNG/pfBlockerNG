@@ -1,32 +1,24 @@
-"""ADR-43 Phase 4 — Due-ledger trigger-tick smoke tests.
+"""The retired PHP tick and the quarter-hour maintenance that replaced it (issue #4599), on a LIVE pfSense VM.
 
-These tests exercise the tick verb and the due-ledger on a LIVE pfSense CE VM
-(ADR-04 harness). They are authored in Phase 4 but DISPATCHED in Phase 7 as
-part of the full smoke fan-out.
-
-Dispatch (when ready):
+Dispatch:
     gh workflow run smoke.yml -f pytest_marker="tick"
 
 Tests:
-    test_tick_cron_entry_installed         — the installed cron entry is the cron-tick verb (#1204)
-    test_cron_tick_respects_disable_flag   — cron-tick honours .pfb_cron_disable (#1204)
-    test_tick_verb_ignores_disable_flag    — the direct tick verb is never gated (#1204)
-    test_tick_asks_core_to_retry_a_failed_feed — a failed feed: the tick asks Core for a retry Update (#3941)
-    test_tick_starts_no_update_when_nothing_asks — nothing pending or failed: no Update started (#3941)
-    test_tick_wiped_ledger_rebuilds_only_its_own_rows — a wiped ledger regrows the tick's own rows only (#3941)
+    test_tick_cron_entry_retired           — saves leave no pfBlockerNG crontab entry; Core owns every schedule (#3996)
+    test_tick_verbs_are_retired            — tick, cron-tick and ss_refresh say they are retired and run nothing (#4599)
+    test_maintenance_asks_core_for_no_update — a pending change and a failed feed are Core's: the maintenance verb asks
+                                              Core for no Update and leaves both (#4599)
+    test_maintenance_wiped_ledger_regrows_no_duty_rows — a wiped ledger regrows no retired row (#3996)
     test_tick_reboot_persists_ledger       — clean reboot with MFS /var keeps the ledger
                                               (ledger restored via the #468 earlyshellcmd)
 
-The tick no longer plans or runs scheduled feeds: Core does (issue #3941, tests/smoke/test_core_update.py). What stays
-the tick's is what only the Outpost can tell: a pending apply and a failed feed ask Core for an `apply` or `retry`
-Update, and SafeSearch, apply reconciliation and log maintenance run in the tick itself.
+Core's scheduler starts the apply of a pending change and the retry of a failed feed at a real quarter hour, which
+only the opt-in tests/smoke/test_core_scheduled_maintenance.py observes (the suite keeps scheduled work off).
 """
 
 import json
 import os
-import subprocess
 from collections.abc import Iterator
-from typing import Literal
 
 import pytest
 
@@ -53,7 +45,7 @@ def deployed_vm(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[SmokeVM
         pytest.skip("SMOKE_PKG not set — no built .pkg to deploy")
     h.deploy(smoke_vm)
     h.use_system_dns_upstream(smoke_vm)
-    # One real feed group: a failed feed of it is what the retry test arranges. Core answers the tick's calls.
+    # One real feed group: a failed feed of it is what the maintenance test arranges.
     feed_url = h.write_local_feed(smoke_vm, "smoke_tick_ip.txt", "192.0.2.10/32\n192.0.2.11/32\n")
     h.inject(smoke_vm, h.IpCase(aliasname="smoketick", feed_url=feed_url, header="smoketick", family="v4"))
     await_core_up(smoke_vm)
@@ -105,8 +97,6 @@ _REBOOT_LEDGER_PROBE = "reboot_persistence_probe"
 # What a failed check of the module's IpCase feed leaves: its header + family suffix, in the folder Core's IP feed stage
 # downloads to (db/original); the PHP pass kept it in the action's (Deny) folder.
 _FAIL_MARKER = "/var/db/pfblockerng/core/original/smoketick_v4.fail"
-# Outer bound on an Update Core runs: salvage only, never an assertion about duration.
-_UPDATE_WATCHDOG = 300.0
 
 
 # ---------------------------------------------------------------------------
@@ -115,22 +105,9 @@ _UPDATE_WATCHDOG = 300.0
 
 
 def _pending_apply(vm: SmokeVM) -> bool:
-    """Whether the Outpost holds a change that waits for an apply (what makes a tick ask Core for an `apply` Update)."""
+    """Whether the Outpost holds a change that waits for an apply (what Core's scheduler applies)."""
     pre = "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\npfb_global();"
     return h._php_read_scalar(vm, pre, "pfb_core_update_pending_apply() ? '1' : '0'") == "1"
-
-
-def _drain_pending_apply(vm: SmokeVM) -> None:
-    """Leave no apply pending, so the tick's next ask (an `apply` wins over a `retry`) is the one a test arranges."""
-    for _ in range(3):
-        if not _pending_apply(vm):
-            return
-        before = h.core_update_view(vm)["update"]
-        _run_tick(vm)
-        h.await_core_update_end(vm, before=before, watchdog=_UPDATE_WATCHDOG)
-    assert not _pending_apply(vm), (
-        "precondition: an apply stays pending after three ticks, so every tick asks Core for it"
-    )
 
 
 def _read_ledger(vm: SmokeVM) -> dict:
@@ -161,102 +138,10 @@ def _write_ledger_entry(vm: SmokeVM, job_key: str, last_run: int, next_due: int,
         raise RuntimeError(f"_write_ledger_entry failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
 
 
-def _run_tick(
-    vm: SmokeVM, verb: Literal["tick", "cron-tick"] = "tick", *, timeout: float = 180.0
-) -> subprocess.CompletedProcess[str]:
-    """Drain active pfBlockerNG tasks, then fire one tick verb.
-
-    issue #2506: post-ADR-43 the tick can dispatch a scheduled feed pass or a manual apply
-    INLINE (synchronously) rather than merely backgrounding it, so a tick that enters the
-    dispatch lock can run well past SmokeVM.ssh's 60s default -- widen the budget here.
-    """
-    h.wait_no_active_pfb_task(vm)
-    return vm.ssh(_PHP, _PFB_PHP, verb, timeout=timeout)
-
-
-_SS_EXTDNS_STUB = "192.168.89.2"  # WAN SLIRP host alias -> the stub_dns fixture
-_SS_EXTDNS_DEFAULT = "8.8.8.8"  # pfb_global()'s documented absent-default
-
-
-def _seed_ss_refresh_positive_control(vm: SmokeVM, target: str, stale_v4: str) -> str:
-    """Point ss_refresh's resolver at the stub DNS and seed a CNAME row baked STALE.
-
-    pfblockerng_ss_refresh() re-resolves each SafeSearch CNAME row's target and rewrites
-    the CSV IFF the freshly resolved address differs from the row's baked one
-    (pfb_ss_refresh_lines). Pointing 'pfbextdns' — pfb_ss_resolve_target's resolver,
-    default 8.8.8.8 — at the hermetic stub instead, and baking the row with an address the
-    stub will not repeat, makes THIS tick's ss_refresh deterministically detect a change.
-
-    Returns the seeded row's source domain so the caller can remove the row again
-    (`_remove_ss_row`) — a leftover row would make every later tick in this module
-    re-resolve a dead uuid target against the restored default resolver.
-    """
-    domain = h.unique_domain("tickssrefreshsrc")
-    row = f"{domain},cname,{target},{stale_v4},\n"
-    snippet = (
-        "$g = config_get_path('installedpackages/pfblockerngglobal', array());"
-        f"$g['pfbextdns'] = {h._php_str(_SS_EXTDNS_STUB)};"
-        "config_set_path('installedpackages/pfblockerngglobal', $g);"
-        "write_config('pfBlockerNG smoke: point ss_refresh at the stub DNS');"
-        f"file_put_contents({h._php_str(h.UNBOUND_PY_SS_FILE)}, {h._php_str(row)}, FILE_APPEND | LOCK_EX);"
-        "echo 'OK';"
-    )
-    result = h.php_eval(vm, snippet)
-    if result.returncode != 0 or "OK" not in result.stdout:
-        raise RuntimeError(
-            f"_seed_ss_refresh_positive_control failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}"
-        )
-    return domain
-
-
-def _remove_ss_row(vm: SmokeVM, domain: str) -> None:
-    """Strip the seeded SafeSearch CSV row again (issue #582 cleanup).
-
-    Matched by the row's unique source domain — ss_refresh may have rewritten the
-    baked IP by the time this runs, but the domain field is stable.
-    """
-    snippet = (
-        f"$f = {h._php_str(h.UNBOUND_PY_SS_FILE)};"
-        "if (file_exists($f)) {"
-        "  $lines = file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);"
-        f"  $keep = array_filter($lines, fn($l) => strpos($l, {h._php_str(domain)}) === FALSE);"
-        '  file_put_contents($f, implode("\\n", $keep) . (empty($keep) ? \'\' : "\\n"), LOCK_EX);'
-        "}"
-        "echo 'OK';"
-    )
-    result = h.php_eval(vm, snippet)
-    if result.returncode != 0 or "OK" not in result.stdout:
-        raise RuntimeError(f"_remove_ss_row failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
-
-
-def _reset_ss_extdns(vm: SmokeVM) -> None:
-    """Restore the 'pfbextdns' general setting to its documented default (issue #582 cleanup)."""
-    snippet = (
-        "$g = config_get_path('installedpackages/pfblockerngglobal', array());"
-        f"$g['pfbextdns'] = {h._php_str(_SS_EXTDNS_DEFAULT)};"
-        "config_set_path('installedpackages/pfblockerngglobal', $g);"
-        "write_config('pfBlockerNG smoke: restore pfbextdns default');"
-        "echo 'OK';"
-    )
-    result = h.php_eval(vm, snippet)
-    if result.returncode != 0 or "OK" not in result.stdout:
-        raise RuntimeError(f"_reset_ss_extdns failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
-
-
 _ENABLE_CB_CFG = "installedpackages/pfblockerng/config/0/enable_cb"
-_DUTY_LOCKS = (f"{h.PFB_OUTPOSTDIR}/pfb_ss_refresh.lock",)
-# The tick keeps no due-ledger row of its own any more (issue #3996): Core decides when it runs.
+# Neither the maintenance nor the tick before it keeps a due-ledger row (issue #3996): Core decides when it runs.
 _RETIRED_TICK_ROWS = ("ss_refresh", "apply_reconcile", "_meta")
-
-
-def _duty_locks_present(vm: SmokeVM) -> list[str]:
-    """The duty lock files the tick opens on every run (evidence that it ran)."""
-    return [path for path in _DUTY_LOCKS if vm.ssh("test", "-f", path).returncode == 0]
-
-
-def _clear_duty_locks(vm: SmokeVM) -> None:
-    result = vm.ssh("rm", "-f", *_DUTY_LOCKS)
-    assert result.returncode == 0 and _duty_locks_present(vm) == [], f"duty lock removal failed: {result}"
+_RETIRED_VERBS = ("tick", "cron-tick", "ss_refresh")
 
 
 def _tick_rows(ledger: dict) -> list[str]:
@@ -297,175 +182,74 @@ def test_tick_cron_entry_retired(deployed_vm: SmokeVM) -> None:
 @pytest.mark.smoke
 @pytest.mark.tick
 @pytest.mark.timeout(120)
-def test_cron_tick_respects_disable_flag(deployed_vm: SmokeVM) -> None:
-    """The cron-tick verb honours the harness's .pfb_cron_disable sentinel.
-
-    Scenario:
-        Background: the tick's duty lock files are absent: a tick that ran would open (create) them.
-            Given the harness flag PRESENT (deploy()'s default state),
-            When 'pfblockerng.php cron-tick' runs,
-            Then it prints the disabled banner and creates no duty lock file (no dispatch).
-        Direct tick execution is proved separately without ever disarming the suite.
-    """
+def test_tick_verbs_are_retired(deployed_vm: SmokeVM) -> None:
+    """The tick's verbs and the SafeSearch refresh are retired (#4599): each says so, exits 1 and starts nothing."""
     vm = deployed_vm
-    flag = h.PFB_CRON_DISABLE_PATH
-    assert vm.ssh("test", "-f", flag).returncode == 0, f"precondition: deploy() must have written {flag}"
-
-    _clear_duty_locks(vm)
-    result = _run_tick(vm, "cron-tick")
-    assert result.returncode == 0, f"cron-tick rc={result.returncode} stderr={result.stderr!r}"
-    assert f"[ Disabled by {flag} ]" in result.stdout, f"cron-tick must print disabled banner; got {result.stdout!r}"
-    assert _duty_locks_present(vm) == [], "cron-tick must not dispatch: a duty lock file was created"
+    h.wait_no_active_pfb_task(vm)
+    before = h.core_update_view(vm)["update"]
+    for verb in _RETIRED_VERBS:
+        result = vm.ssh(_PHP, _PFB_PHP, verb, timeout=60)
+        assert result.returncode == 1, f"{verb}: rc={result.returncode} {result.stdout!r} {result.stderr!r}"
+        assert f"pfblockerng.php {verb}: retired: Core schedules every Update" in result.stderr, (
+            f"{verb} must say it is retired; stderr={result.stderr!r}"
+        )
+    assert h.core_update_view(vm)["update"] == before, "a retired verb started an Update"
 
 
 @pytest.mark.smoke
 @pytest.mark.tick
-@pytest.mark.timeout(90)
-def test_tick_verb_ignores_disable_flag(deployed_vm: SmokeVM) -> None:
-    """The direct 'tick' verb is NEVER gated by .pfb_cron_disable -- only 'cron-tick' is.
+@pytest.mark.timeout(900)  # salvage cap: the maintenance (180s ssh budget) + the apply that settles the change again
+def test_maintenance_asks_core_for_no_update(deployed_vm: SmokeVM) -> None:
+    """A pending change and a failed feed are Core's to act on: the maintenance asks Core for no Update (#4599).
 
     Scenario:
-        Background: the harness flag is PRESENT (its normal, always-on state during
-            the suite) and the tick's duty lock files are absent.
-            When 'pfblockerng.php tick' runs directly,
-            Then it runs its duties (both lock files are created) and
-                prints no '[ Disabled by ... ]' banner.
+        Background: scheduled feed updates are ON and the module's smoketick feed group is enabled (the tick asked for a
+            retry here).
+            Given a change waits for an apply inside the apply window and the feed's `.fail` marker exists.
+            When the quarter-hour maintenance verb runs.
+            Then it exits 0, Core's last Update is the one before it, and the pending change and the marker stay.
     """
     vm = deployed_vm
-    flag = h.PFB_CRON_DISABLE_PATH
-    assert vm.ssh("test", "-f", flag).returncode == 0, f"precondition: {flag} must be present for this test"
-
-    _clear_duty_locks(vm)
-    result = _run_tick(vm)
-    assert result.returncode == 0, f"tick rc={result.returncode} stderr={result.stderr!r}"
-    assert "[ Disabled by" not in result.stdout, (
-        f"the direct 'tick' verb must never print the cron-tick disabled banner; got {result.stdout!r}"
-    )
-    assert _duty_locks_present(vm) == list(_DUTY_LOCKS), (
-        "the direct 'tick' verb must run its duties regardless of the flag; duty locks missing"
-    )
-
-
-@pytest.mark.smoke
-@pytest.mark.tick
-@pytest.mark.timeout(900)  # salvage cap: drain + tick (180s ssh budget) + the retry Update Core runs
-def test_tick_asks_core_to_retry_a_failed_feed(deployed_vm: SmokeVM) -> None:
-    """A failed feed makes the tick ask Core for a `retry` Update, which runs the feed again (issue #3941).
-
-    The `.fail` marker is something only the Outpost sees, so the tick (not Core's quarter-hour plan) asks. Two
-    observables: Core's last Update is a `retry` newer than the one before the tick, and the feed's `.fail` marker is
-    gone: the Updater's walk re-attempts a feed with a fail marker, and the feed stage removes it once the download
-    succeeds (a retry that walked nothing leaves it in place; a held feed or one past the retry cap would consume it
-    without a run, and this module's feed is neither). Issue #4327 removed the PHP pass's ' CRON  PROCESS  START' line
-    this test used to read.
-
-    Scenario:
-        Background: scheduled feed updates are ON and the module's smoketick feed group is enabled.
-            Given no apply is pending (an `apply` ask comes first) and the feed's `.fail` marker exists.
-            When pfblockerng.php tick runs.
-            Then Core's last Update is a `retry` that ended,
-            And  the feed's `.fail` marker is gone (the feed ran again and succeeded).
-    """
-    vm = deployed_vm
-    _drain_pending_apply(vm)
     with h.scheduled_updates_on(vm):
         try:
             assert vm.ssh("mkdir", "-p", _FAIL_MARKER.rsplit("/", 1)[0]).returncode == 0
             assert vm.ssh("touch", _FAIL_MARKER).returncode == 0
-            before = h.core_update_view(vm)["update"]
+            marked = h.php_eval(vm, f"require_once('{_PFB_INC}');pfb_global();pfb_mark_pending_changes();echo 'OK';")
+            assert marked.returncode == 0 and "OK" in marked.stdout, f"marking a pending change failed: {marked}"
+            assert _pending_apply(vm), "precondition: a change waits for an apply"
             h.wait_no_active_pfb_task(vm)
+            before = h.core_update_view(vm)["update"]
 
-            _run_tick(vm)
+            result = h.run_maintenance(vm)
 
-            view = h.await_core_update_end(vm, before=before, watchdog=_UPDATE_WATCHDOG)
-            assert view["update"]["trigger"] == "retry", (
-                f"the tick must ask Core for a retry; Core ran {view['update']}"
-            )
-            assert vm.ssh("test", "-e", _FAIL_MARKER).returncode != 0, (
-                f"the retry Update left {_FAIL_MARKER}: the feed did not run again;\n{h.core_update_log(vm)[-1500:]}"
-            )
+            assert result.returncode == 0, f"maintenance rc={result.returncode} {result.stdout!r} {result.stderr!r}"
+            assert h.core_update_view(vm)["update"] == before, "the maintenance asked Core for an Update"
+            assert _pending_apply(vm), "the maintenance settled the pending change itself"
+            assert vm.ssh("test", "-e", _FAIL_MARKER).returncode == 0, "the maintenance consumed the .fail marker"
         finally:
             vm.ssh("rm", "-f", _FAIL_MARKER)
+            h.apply_update(vm)  # settle the change this test marked
 
 
 @pytest.mark.smoke
 @pytest.mark.tick
-@pytest.mark.timeout(900)  # salvage cap: drain + tick (180s ssh budget) + control seeding
-def test_tick_starts_no_update_when_nothing_asks(deployed_vm: SmokeVM, stub_dns: _StubDnsServer) -> None:
-    """With no apply pending and no failed feed a tick asks Core for nothing, yet genuinely ran (issue #582 control).
+@pytest.mark.timeout(240)
+def test_maintenance_wiped_ledger_regrows_no_duty_rows(deployed_vm: SmokeVM) -> None:
+    """After a ledger wipe the maintenance keeps no ledger row of its own (issue #3996).
 
-    "No Update started" cannot tell a tick that skipped correctly from a tick that never ran. The positive
-    control: every tick refreshes SafeSearch (Core decides when it runs), so a SafeSearch CNAME row seeded with a
-    STALE baked IP and a resolver (the 'pfbextdns' setting) pointed at the hermetic stub DNS makes THIS tick's
-    ss_refresh deterministically detect a change and log its own marker.
-
-    Scenario:
-        Background: scheduled feed updates are ON (so a retry WOULD be asked for a failed feed).
-            Given no apply is pending, no `.fail` marker exists, and a stale SafeSearch row is seeded.
-            When pfblockerng.php tick runs.
-            Then the ss_refresh marker DOES appear (the tick ran),
-            And  Core's last Update is the one it was before the tick, or a quarter-hour `scheduled` one:
-                 never an `apply` or a `retry`.
-    """
-    vm = deployed_vm
-    ss_marker = "SafeSearch CNAME fallback IPs refreshed"
-    _drain_pending_apply(vm)
-    vm.ssh("rm", "-f", _FAIL_MARKER)
-    h.wait_no_active_pfb_task(vm)
-
-    # Positive control: a resolvable CNAME target the stub answers, baked stale in the CSV.
-    target = h.unique_domain("tickssrefresh")
-    stub_dns.set_records(target, a=(h.SS_TARGET_A,))
-    src_domain = _seed_ss_refresh_positive_control(vm, target, h.SS_BAKED_A)
-    ss_before = h.count_log_marker(vm, h.PFB_LOG, ss_marker)
-
-    try:
-        with h.scheduled_updates_on(vm):
-            before = h.core_update_view(vm)["update"]
-
-            _run_tick(vm)
-
-            ss_after = h.count_log_marker(vm, h.PFB_LOG, ss_marker)
-            assert ss_after > ss_before, (
-                f"tick did not run ss_refresh (before={ss_before}, after={ss_after}) — cannot tell "
-                "'nothing asked' from 'the tick itself never ran'"
-            )
-            after = h.core_update_view(vm)["update"]
-            assert after == before or after["trigger"] == "scheduled", (
-                f"the tick asked Core for an Update with nothing pending or failed: before={before} after={after}"
-            )
-    finally:
-        _remove_ss_row(vm, src_domain)
-        _reset_ss_extdns(vm)
-
-
-@pytest.mark.smoke
-@pytest.mark.tick
-def test_tick_wiped_ledger_regrows_no_duty_rows(deployed_vm: SmokeVM) -> None:
-    """After a ledger wipe the tick keeps no ledger row of its own: its duty locks are the evidence (issue #3996).
-
-    Core owns every schedule, so a tick does its SafeSearch refresh and apply reconciliation each time it is run
-    and records nothing in the due ledger. The PHP scheduler's derived cache ('_meta', one 'extra:*' row per Extra)
-    and the retired 'ss_refresh' / 'apply_reconcile' rows must not come back.
-
-    Scenario:
-        Given the ledger file and the duty lock files are deleted (RAM-disk reboot simulation).
-        When pfblockerng.php tick runs.
-        Then both duty lock files exist (the duties ran),
-        And  the ledger holds no 'ss_refresh', 'apply_reconcile', '_meta' or 'extra:*' row.
+    Core owns every schedule, so the maintenance records nothing in the due ledger. The PHP scheduler's derived cache
+    ('_meta', one 'extra:*' row per Extra) and the retired 'ss_refresh' / 'apply_reconcile' rows must not come back.
     """
     vm = deployed_vm
     wipe = vm.ssh("rm", "-f", LEDGER_PATH)
     assert wipe.returncode == 0, f"precondition: ledger wipe failed rc={wipe.returncode} {wipe.stderr!r}"
-    assert _read_ledger(vm) == {}, f"precondition: ledger must be empty before the tick; ledger={_read_ledger(vm)}"
-    _clear_duty_locks(vm)
+    assert _read_ledger(vm) == {}, f"precondition: the ledger must be empty; ledger={_read_ledger(vm)}"
 
-    result = _run_tick(vm)
-    assert result.returncode == 0, f"tick rc={result.returncode} stderr={result.stderr!r}"
+    result = h.run_maintenance(vm)
+    assert result.returncode == 0, f"maintenance rc={result.returncode} stderr={result.stderr!r}"
 
-    assert _duty_locks_present(vm) == list(_DUTY_LOCKS), "the tick left no duty lock evidence"
     ledger = _read_ledger(vm)
-    assert _tick_rows(ledger) == [], f"the tick wrote retired ledger rows again: {_tick_rows(ledger)}; ledger={ledger}"
+    assert _tick_rows(ledger) == [], f"the maintenance wrote retired ledger rows: {_tick_rows(ledger)}; ledger={ledger}"
 
 
 @pytest.fixture
@@ -543,7 +327,7 @@ def mfs_var(deployed_vm: SmokeVM, request: pytest.FixtureRequest) -> Iterator[Sm
 # same as boot_reload's fixture reboots — so the body still contains exactly ONE reboot.
 @pytest.mark.timeout(300)
 def test_tick_reboot_persists_ledger(mfs_var: SmokeVM) -> None:
-    """MFS /var restores the ledger file, and a later tick keeps its unrelated rows and writes none of the retired ones.
+    """MFS /var restores the ledger file; a later maintenance run keeps its unrelated rows and writes no retired one.
 
     Scenario:
         Background: pfBlockerNG installed with MFS /var engaged (the ``mfs_var`` fixture).
@@ -552,7 +336,7 @@ def test_tick_reboot_persists_ledger(mfs_var: SmokeVM) -> None:
         When the VM reboots cleanly.
         Then the /var sentinel is gone (MFS actually engaged this reboot),
         And  the persistence probe is restored from the archive.
-        When a real post-reboot tick runs.
+        When a real post-reboot maintenance run happens.
         Then the persistence probe remains byte-identical and the tick wrote no retired row
         ('ss_refresh', 'apply_reconcile', '_meta', 'extra:*') beside it.
     """
@@ -606,9 +390,9 @@ def test_tick_reboot_persists_ledger(mfs_var: SmokeVM) -> None:
         f"ledger persistence probe missing after reboot; expected={persistence_probe} ledger={restored}"
     )
 
-    tick_result = _run_tick(vm)
+    tick_result = h.run_maintenance(vm)
     assert tick_result.returncode == 0, (
-        f"post-reboot tick failed: rc={tick_result.returncode} stderr={tick_result.stderr!r}"
+        f"post-reboot maintenance failed: rc={tick_result.returncode} stderr={tick_result.stderr!r}"
     )
 
     after = _read_ledger(vm)

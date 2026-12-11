@@ -386,11 +386,11 @@ FAKEEOF
 
     It 'forwards literal allow only for the exact maintenance case'
       When call run_and_diag --ref dummy --scheduled-exception allow --marker smoke --shards 1 \
-          --filter test_core_scheduled_maintenance_preserves_tick_duties
+          --filter test_core_scheduled_maintenance_applies_and_retries
       The line 1 of output should equal 'exit=0'
       The line 2 of output should equal 'calls=1'
       The output should include "--scheduled-exception 'allow'"
-      The output should include "--filter 'test_core_scheduled_maintenance_preserves_tick_duties'"
+      The output should include "--filter 'test_core_scheduled_maintenance_applies_and_retries'"
       The output should not include "--shard "
     End
 
@@ -415,7 +415,7 @@ FAKEEOF
     End
     It 'rejects nonliteral authorization before leasing'
       When call run_and_diag --ref dummy --scheduled-exception "$1" \
-          --filter test_core_scheduled_maintenance_preserves_tick_duties
+          --filter test_core_scheduled_maintenance_applies_and_retries
       The line 1 of output should equal 'exit=2'
       The line 2 of output should equal 'calls=0'
       The output should include 'scheduled-exception'
@@ -431,13 +431,13 @@ FAKEEOF
 
     Context 'broader and unrelated selection rows'
     Parameters
-      --marker repo --filter test_core_scheduled_maintenance_preserves_tick_duties
-      --marker 'smoke or repo' --filter test_core_scheduled_maintenance_preserves_tick_duties
-      --shards 2 --filter test_core_scheduled_maintenance_preserves_tick_duties
+      --marker repo --filter test_core_scheduled_maintenance_applies_and_retries
+      --marker 'smoke or repo' --filter test_core_scheduled_maintenance_applies_and_retries
+      --shards 2 --filter test_core_scheduled_maintenance_applies_and_retries
       --marker smoke
       --filter ''
       --filter test_core_scheduled_maintenance
-      --filter 'test_core_scheduled_maintenance_preserves_tick_duties or test_other'
+      --filter 'test_core_scheduled_maintenance_applies_and_retries or test_other'
       --filter test_scheduled_update_runs_core_feedphase_for_every_feed_kind
     End
     It 'rejects every broader or unrelated selection before leasing'

@@ -18,10 +18,10 @@ without them all cases skip cleanly. No live DNS or feed server is required: thi
 feature is purely log-file + config I/O, not DNSBL — mirrors the retired ADR-30
 ``test_log_rotate.py``'s own rationale for skipping DNSBL setup.
 
-Driven via the ``tick`` verb (``pfblockerng_tick()`` -> ``pfb_log_mgmt()``, the only
-path that runs log maintenance, and only on an IDLE tick — see
-``pfb_update_pass_running()`` in ``pfblockerng.inc``). The tick starts nothing of its own accord
-(Core plans the scheduled Updates, issue #3941), so no priming of a schedule is needed.
+Driven via the quarter-hour maintenance Core runs (``core_maintenance`` -> ``pfblockerng_maintenance()`` ->
+``pfb_log_mgmt()``, the only path that runs log maintenance, and only when idle — see
+``pfb_update_pass_running()`` in ``pfblockerng.inc``). The maintenance starts no Update (Core plans every
+Update, issues #3941 and #4599), so no priming of a schedule is needed.
 """
 
 from __future__ import annotations
@@ -61,15 +61,12 @@ _CUTOFF_DAYS = 7
 
 @pytest.fixture(scope="module")
 def deployed_vm(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[SmokeVM]:  # noqa: ARG001
-    """Deploy the branch .pkg once for this module and set up idle-tick state.
+    """Deploy the branch .pkg once for this module and set up idle maintenance state.
 
     Mirrors the retired ADR-30 ``test_log_rotate.py``'s own ``deployed_vm``: age-based
-    log retention runs from ``pfblockerng_tick()`` and needs neither DNSBL nor feed
-    infrastructure, only ``enable_cb=on`` (so the tick body executes) and every tick in
-    this module being idle-only, so ``pfb_log_mgmt()`` runs on every ``tick`` call below.
-
-    A tick only asks Core for an Update when an apply is pending or a feed asks for a retry;
-    this module arranges neither, so its ticks are maintenance-only.
+    log retention runs from ``pfblockerng_maintenance()`` and needs neither DNSBL nor feed
+    infrastructure, only ``enable_cb=on`` and every maintenance run in this module being
+    idle, so ``pfb_log_mgmt()`` runs on every :func:`_maintain` call below.
     """
     if not os.environ.get("SMOKE_PKG"):
         pytest.skip("SMOKE_PKG not set — no built .pkg to deploy")
@@ -118,7 +115,7 @@ def _set_log_max_days(vm: SmokeVM, values: dict[str, str], *, timeout: float = 6
     ``values`` maps log type (e.g. ``'ip_blocklog'``) to the day-count string. Mirrors the
     retired ADR-30 ``_set_log_rotate_schedule()``'s config-set shape, adapted for ADR-60's
     numeric key — written directly into the General settings config section so
-    PfbConfig::read picks it up on the next cron tick.
+    PfbConfig::read picks it up on the next maintenance run.
     """
     sets = ""
     for log_type, value in values.items():
@@ -186,7 +183,7 @@ def _update_pass_running(vm: SmokeVM, *, timeout: float = 30.0) -> bool:
 
     Driven via ``pfSsh.php`` (h.php_eval — the established helper for running pkg PHP
     on-box; CLAUDE.md forbids a bare ``php -r``), not an injected ``ps`` snapshot: this
-    probes the SAME live process table ``pfblockerng_tick()``'s log-maintenance gate
+    probes the SAME live process table ``pfblockerng_maintenance()``'s log-maintenance gate
     scans (issue #1769).
     """
     snippet = (
@@ -205,10 +202,10 @@ def _update_pass_running(vm: SmokeVM, *, timeout: float = 30.0) -> bool:
 def _wait_update_pass_idle(vm: SmokeVM, *, timeout: float = 60.0, poll_interval: float = 2.0) -> None:
     """Poll until ``pfb_update_pass_running()`` reports FALSE on-box, or fail loudly.
 
-    issue #1769: ``pfblockerng_tick()``'s log-maintenance gate silently skips
+    issue #1769: ``pfblockerng_maintenance()``'s log-maintenance gate silently skips
     ``pfb_log_mgmt()`` whenever ANY process matches ``pfb_update_pass_running()``'s
     ps-scan (confirmed live: a stray matching process left a seeded log untrimmed with
-    zero trace). A maintenance-sensitive tick that races that gate unsynchronized reads
+    zero trace). A maintenance run that races that gate unsynchronized reads
     as a false trim failure. This cap is SALVAGE only (testing.md: a timeout never does
     assertion work) — it bounds how long we wait for the real "idle" event and fails with
     a distinguishable message when the box never reaches it; it never substitutes for
@@ -224,22 +221,21 @@ def _wait_update_pass_idle(vm: SmokeVM, *, timeout: float = 60.0, poll_interval:
     raise RuntimeError(
         "salvage cap expired / stuck or environment: _wait_update_pass_idle awaited "
         f"pfb_update_pass_running() == False within {timeout}s; observed running=True "
-        "(an update pass or stray matching process held the tick log-maintenance gate "
+        "(an update pass or stray matching process held the log-maintenance gate "
         "closed; issue #1769)"
     )
 
 
-def _tick(vm: SmokeVM) -> None:
-    """Run the maintenance-sensitive ``tick`` verb, synchronized on the real idle state.
+def _maintain(vm: SmokeVM) -> None:
+    """Run the quarter-hour maintenance Core runs, synchronized on the real idle state.
 
-    issue #1769: EVERY call to ``h.reload(vm, "tick")`` in this module is
-    maintenance-sensitive (the assertions that follow depend on ``pfb_log_mgmt()``
-    actually running), so every one of them needs the same ``_wait_update_pass_idle()``
-    synchronization -- not just the first. Centralised here so a future case can't
-    reintroduce the same race by calling ``h.reload(vm, "tick")`` directly.
+    issue #1769: EVERY maintenance run in this module is maintenance-sensitive (the assertions that follow depend on
+    ``pfb_log_mgmt()`` actually running), so every one of them needs the same ``_wait_update_pass_idle()``
+    synchronization -- not just the first. Centralised here so a future case can't reintroduce the race.
     """
     _wait_update_pass_idle(vm)
-    h.reload(vm, "tick")
+    result = h.run_maintenance(vm)
+    assert result.returncode == 0, f"maintenance rc={result.returncode} {result.stdout!r} {result.stderr!r}"
 
 
 def _ts(days_ago: float) -> str:
@@ -264,7 +260,7 @@ def _ip_blocklog_line(ts: str, ip: str) -> str:
 # Case 1: host-side CSV log (ip_blocklog) — age cutoff trims only expired lines
 # --------------------------------------------------------------------------- #
 
-# issue #1769: the deferred-maintenance marker pfblockerng_tick() emits via
+# issue #1769: the deferred-maintenance marker pfblockerng_maintenance() emits via
 # pfb_syslog_emit() (B3/B4: the openlog('pfblockerng') path is the only one that
 # reaches this file) when the pfb_update_pass_running() half of its gate closes
 # -- deliberately NOT $pfb['log'], which would grow the very file whose trim is
@@ -281,7 +277,7 @@ def test_age_cutoff_trims_expired_lines_host_path_ip_blocklog(deployed_vm: Smoke
       - ``log_max_days_ip_blocklog`` = 7.
       - Inode captured before the cron runs.
 
-    When: the (idle) tick runs (``pfblockerng.php tick`` -> ``pfblockerng_tick()`` ->
+    When: the (idle) maintenance runs (``core_maintenance`` -> ``pfblockerng_maintenance()`` ->
           ``pfb_log_mgmt()``'s age-cutoff pass).
 
     Then:
@@ -306,12 +302,12 @@ def test_age_cutoff_trims_expired_lines_host_path_ip_blocklog(deployed_vm: Smoke
 
         # --- When ---
         # issue #1769: capture the deferred-maintenance marker count BEFORE this
-        # maintenance-sensitive tick (_tick() synchronizes on the real idle state
-        # first) so a failure can tell a NEW deferral (this tick's own gate closed)
-        # apart from a stale line an earlier tick left behind -- a raw substring/tail
+        # maintenance run (_maintain() synchronizes on the real idle state
+        # first) so a failure can tell a NEW deferral (this run's own gate closed)
+        # apart from a stale line an earlier run left behind -- a raw substring/tail
         # read can't make that distinction (see the failure branch below).
         deferred_before = h.count_log_marker(vm, _DEFERRED_LOG, _DEFERRED_MARKER)
-        _tick(vm)
+        _maintain(vm)
 
         # --- Then ---
         content_after = _read_file(vm, LOG_IP_BLOCKLOG)
@@ -320,7 +316,7 @@ def test_age_cutoff_trims_expired_lines_host_path_ip_blocklog(deployed_vm: Smoke
             # closed by a running update pass, the product now says so; a NEW-since-
             # baseline count (not a raw substring on a truncated tail, which
             # false-positives on a stale line and false-negatives once enough log has
-            # accumulated since) tells whether THIS tick's own gate closed.
+            # accumulated since) tells whether THIS run's own gate closed.
             deferred_after = h.count_log_marker(vm, _DEFERRED_LOG, _DEFERRED_MARKER)
             deferred_seen = deferred_after > deferred_before
         else:
@@ -328,7 +324,7 @@ def test_age_cutoff_trims_expired_lines_host_path_ip_blocklog(deployed_vm: Smoke
         assert content_after == kept, (
             f"AFTER: ip_blocklog should hold exactly the 2 non-expired lines.\n"
             f"  expected: {kept!r}\n  got: {content_after!r}\n"
-            f"  NEW '{_DEFERRED_MARKER}' line in {_DEFERRED_LOG} since this tick: {deferred_seen} "
+            f"  NEW '{_DEFERRED_MARKER}' line in {_DEFERRED_LOG} since this run: {deferred_seen} "
             "(TRUE would mean an update pass held the gate closed despite the idle wait -- issue #1769)"
         )
         inode_after = _get_inode(vm, LOG_IP_BLOCKLOG)
@@ -356,7 +352,7 @@ def test_log_max_days_zero_leaves_only_line_count_trim(deployed_vm: SmokeVM) -> 
       - ``ip_blocklog`` seeded with lines far older than any plausible cutoff (400/200 days).
       - ``log_max_days_ip_blocklog`` left at '0' (the autouse fixture's reset value).
 
-    When: the (idle) tick runs.
+    When: the (idle) maintenance runs.
 
     Then:
       - The file is BYTE-IDENTICAL before and after (well under the default 20000-line cap,
@@ -378,7 +374,7 @@ def test_log_max_days_zero_leaves_only_line_count_trim(deployed_vm: SmokeVM) -> 
         assert inode_before, "BEFORE: could not read ip_blocklog inode — file may not exist"
 
         # --- When ---
-        _tick(vm)
+        _maintain(vm)
 
         # --- Then ---
         content_after = _read_file(vm, LOG_IP_BLOCKLOG)

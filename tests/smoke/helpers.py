@@ -92,6 +92,7 @@ PHP_BIN = "/usr/local/bin/php"
 # loaded + locked), so config_set_path/write_config persist a valid config.xml.
 PFSSH_BIN = "/usr/local/sbin/pfSsh.php"
 PFB_CLI = "/usr/local/www/pfblockerng/pfblockerng.php"
+PFB_INC = "/usr/local/pkg/pfblockerng/pfblockerng.inc"
 PFB_WWW_DIR = "/usr/local/www/pfblockerng"
 PFCTL = "/sbin/pfctl"
 
@@ -371,9 +372,8 @@ def deploy(vm: SmokeVM, pkg_path: str | None = None, *, timeout: float = 300.0) 
     install-pkg.sh polls ``unbound-control status`` after POST-INSTALL, so on
     return Unbound is ready.
 
-    Also reasserts the :data:`PFB_CRON_DISABLE_PATH` sentinel: the box's own wall-clock
-    cron-tick must never dispatch an update pass mid-suite (issue #1179's flake). The
-    suite asserts cron-tick suppression and drives work explicitly via ``tick`` (#1204).
+    Also reasserts the :data:`PFB_CRON_DISABLE_PATH` sentinel: Core's scheduled work must never
+    start an Update mid-suite (issue #1179's flake). The suite drives work explicitly (#1204).
     """
     pkg = pkg_path or os.environ.get("SMOKE_PKG")
     if not pkg or not Path(pkg).is_file():
@@ -391,7 +391,7 @@ def deploy(vm: SmokeVM, pkg_path: str | None = None, *, timeout: float = 300.0) 
         vm.ssh_key_path,
     ]
     # BEFORE the installer: POST-INSTALL arms the cron entry, so a sentinel written only
-    # afterwards leaves a window in which the box's own cron-tick can dispatch a pass.
+    # afterwards leaves a window in which Core's scheduled work can start an Update.
     _write_cron_disable_flag(vm, timeout=timeout)
 
     result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
@@ -470,8 +470,8 @@ def _write_cron_disable_flag(vm: SmokeVM, *, timeout: float = 60.0) -> None:
 
 
 def _touch_cron_disable_flag(vm: SmokeVM, *, timeout: float = 60.0) -> None:
-    """Reassert the scheduled-tick off-switch without changing config.xml."""
-    # NEVER REMOVE: every smoke test must keep scheduled ticks disabled for its entire lifetime.
+    """Reassert the scheduled-work off-switch without changing config.xml."""
+    # NEVER REMOVE: every smoke test must keep scheduled work disabled for its entire lifetime.
     result = vm.ssh(f"/bin/mkdir -p {PFB_OUTPOSTDIR} && /usr/bin/touch {PFB_CRON_DISABLE_PATH}", timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(
@@ -741,7 +741,7 @@ PFB_COREDBDIR = "/var/db/pfblockerng/core"
 PFB_OUTPOSTDIR = "/var/db/pfb_outpost"
 # issue #1204: presence-only sentinel pfb_cron_disabled() checks — mirrors
 # pfb_cron_disable_path()'s default (pfblockerng.inc). Written at boot before deploy so the
-# guest's own wall-clock cron-tick never races the suite; never gates the tick verb.
+# guest's own scheduled work never races the suite; never gates a receive's pending-change notice (#4599).
 PFB_CRON_DISABLE_PATH = f"{PFB_OUTPOSTDIR}/.pfb_cron_disable"
 
 
@@ -3451,10 +3451,8 @@ def reload(
     ``scope`` maps to an explicit trigger request (ADR-43 Phase 3, via ``pfb_trigger``):
     ``update`` (scope=both force=false trigger=cron — full update, respects change detector),
     ``updateip`` (scope=ip force=true trigger=force — IP-side force reload),
-    ``updatednsbl`` (scope=dnsbl force=true trigger=force — DNSBL-side force reload),
-    or ``tick`` (the scheduled tick via ``pfblockerng_tick()`` — the only path that runs ``pfb_log_mgmt()``,
-    and only on an IDLE tick: skipped when this tick dispatches an update pass or one from an earlier tick is
-    still running, see ``pfb_update_pass_running()`` in ``pfblockerng.inc``).
+    or ``updatednsbl`` (scope=dnsbl force=true trigger=force — DNSBL-side force reload). The quarter-hour
+    maintenance (``pfb_log_mgmt()`` among it) is :func:`run_maintenance`.
 
     READINESS depends on whether a restart is expected:
 
@@ -3483,16 +3481,12 @@ def reload(
     (naming the attempts and the time spent): for a caller whose first pass can land inside core's own package
     restart (``rc.start_packages``). A retry that happened is printed with its attempt count and elapsed seconds.
     """
-    if scope not in _SCOPE_TO_PFBTRIGGER and scope != "tick":
-        raise ValueError(f"reload scope must be update/updateip/updatednsbl/tick, got {scope!r}")
+    if scope not in _SCOPE_TO_PFBTRIGGER:
+        raise ValueError(f"reload scope must be update/updateip/updatednsbl, got {scope!r}")
     swap_before = pfb_dns_applied(vm) if data_path else ""
     deadline = time.monotonic() + timeout
-    argv: tuple[str, ...]
-    if scope == "tick":
-        argv = (PHP_BIN, PFB_CLI, scope)
-    else:
-        s, f, t = _SCOPE_TO_PFBTRIGGER[scope]
-        argv = (PHP_BIN, PFB_CLI, "pfb_trigger", f"scope={s}", f"force={f}", f"trigger={t}")
+    s, f, t = _SCOPE_TO_PFBTRIGGER[scope]
+    argv = (PHP_BIN, PFB_CLI, "pfb_trigger", f"scope={s}", f"force={f}", f"trigger={t}")
     # One extra attempt per interval of the budget at most, so a stuck clock or sleep cannot keep this loop alive.
     attempts = 1 + math.ceil(retry_deferred / RELOAD_RETRY_INTERVAL)
     started = time.monotonic()
@@ -4519,16 +4513,23 @@ def wait_boot_complete(
     )
 
 
-# Mirrors pfb_update_pass_running() (pfblockerng.inc): a CLI pass, a tick, or the Update Core runs (issue #3941).
-_PFB_TASK_RE = re.compile(
-    r"pfblockerng[.](?:php\s+(?:cron-tick|cron|update|pfb_trigger|tick|forcecheck)|inc\s+core_update)"
-)
+# A CLI pass or the Update Core runs (issue #3941), as pfb_update_pass_running() (pfblockerng.inc) reads them.
+_PFB_TASK_RE = re.compile(r"pfblockerng[.](?:php\s+(?:cron|update|pfb_trigger|forcecheck)|inc\s+core_update)")
+
+
+def run_maintenance(vm: SmokeVM, *, timeout: float = 180.0) -> subprocess.CompletedProcess[str]:
+    """Drain active pfBlockerNG tasks, then run the quarter-hour maintenance Core runs (``core_maintenance``, #4599).
+
+    Core's own quarter hour is off in smoke (``.pfb_cron_disable``), so a test that needs the maintenance runs it here.
+    """
+    wait_no_active_pfb_task(vm)
+    return vm.ssh(PHP_BIN, "-f", PFB_INC, "core_maintenance", timeout=timeout)
 
 
 def wait_no_active_pfb_task(vm: SmokeVM, *, timeout: float = 90.0, delay: float = 1.0) -> None:
     """Block until no pfBlockerNG feed task is running on the box.
 
-    The Update page's Run Now guard skips when a cron/update/pfb_trigger/tick/forcecheck
+    The Update page's Run Now guard skips when a cron/update/pfb_trigger/forcecheck
     process is already running -- so a test that POSTs Run Now while a PRIOR test's
     backgrounded run is still alive gets skipped (no reload, no sidecar clear) and fails
     spuriously. ``pfb_runnow*`` blocks on the log marker, but ``pfblockerng_sync_cron``
@@ -4549,7 +4550,7 @@ def wait_no_active_pfb_task(vm: SmokeVM, *, timeout: float = 90.0, delay: float 
         time.sleep(delay)
     raise AssertionError(
         f"pfBlockerNG task still running after {timeout:.0f}s -- Run Now would be skipped.\n"
-        f"  expected: no cron/update/pfb_trigger/tick/forcecheck process\n"
+        f"  expected: no cron/update/pfb_trigger/forcecheck process\n"
         f"  actual:   {last!r}"
     )
 
@@ -4565,7 +4566,7 @@ def wait_no_active_pfb_task(vm: SmokeVM, *, timeout: float = 90.0, delay: float 
 UNBOUND_PID_FILE = "/var/run/unbound.pid"
 # The pfB-DNS gateway's pidfile (PFB_DNS_PROXY_PIDFILE): the pid of the one process that decides.
 PFB_DNS_PROXY_PIDFILE = "/var/run/pfb_core.pid"
-# The driver's main log (pfb_logger: the tick, the Outpost apply, install, page actions); Core's is CORE_MAIN_LOG.
+# The driver's main log (pfb_logger: maintenance, the Outpost apply, install, page actions); Core's is CORE_MAIN_LOG.
 PFB_LOG = f"{PFB_LOGDIR}/pfblockerng.log"
 # The per-run log (issue #680): truncated at the start of every sync run and fed BOTH the
 # pfb_logger() mirror AND the raw stdout of the dispatched process and the hook scripts
@@ -5923,7 +5924,7 @@ def dump_diagnostics(vm: SmokeVM) -> None:
         ("pf rules (pfB_/DNSBL refs)", "/sbin/pfctl -sr 2>/dev/null | grep -iE 'pfB_|DNSBL' || true"),
         ("/var/db/pfblockerng listing", "ls -lR /var/db/pfblockerng 2>/dev/null | head -80 || true"),
         (
-            # The listing above shows only presence/size; the tick (ADR-43) failures need
+            # The listing above shows only presence/size; the scheduling (ADR-43) failures need
             # the actual per-job next_due values as they were at failure time.
             "due-ledger content (pfb_due_ledger.json)",
             "cat /var/db/pfb_outpost/pfb_due_ledger.json 2>/dev/null || echo '(absent)'",
