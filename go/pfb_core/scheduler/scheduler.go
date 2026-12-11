@@ -150,6 +150,24 @@ func (s *Scheduler) Tick() error {
 	return nil
 }
 
+// ApplyDue starts the apply Update now when an apply is due (ApplyOwed: owed or pending, inside the apply window, scheduled
+// work on): the platform just reported a change that waits for one (issue #4599), and the quarter hour need not be waited
+// for. An Update that runs is no error: the quarter hour after it asks again.
+func (s *Scheduler) ApplyDue() error {
+	if s.cfg.ApplyOwed == nil || !s.cfg.ApplyOwed() {
+		return nil
+	}
+	err := s.Start("apply", "", "")
+	if errors.Is(err, update.ErrRunning) {
+		s.cfg.Logf("scheduler: the apply Update was skipped: %v", err)
+		return nil
+	}
+	if err != nil {
+		s.cfg.Logf("scheduler: the apply Update was not started: %v", err)
+	}
+	return err
+}
+
 // evaluate plans what is due and asks for an Update of asked's trigger and package operation with it (always: force),
 // reserving the occurrences only if the gate admits the request. It returns the gate's error unchanged.
 func (s *Scheduler) evaluate(asked update.Request, force bool) error {

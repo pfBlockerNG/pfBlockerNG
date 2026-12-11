@@ -524,6 +524,7 @@ func coreMethods(stateDir string, store *settings.Store, resourceStore *resource
 	maps.Copy(methods, settingsMethods(store))
 	maps.Copy(methods, resourceMethods(resourceStore))
 	maps.Copy(methods, updateMethods(stateDir, sched, gate))
+	methods["SettingsChanged"] = pendingNotice(methods["SettingsChanged"], sched)
 	maps.Copy(methods, unlockMethods(resourceStore, gate))
 	maps.Copy(methods, spoaMethods(eng))
 	return methods
