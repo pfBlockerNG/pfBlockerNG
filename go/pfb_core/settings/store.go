@@ -308,6 +308,11 @@ func upgradedValue(f Field, raw json.RawMessage, z *sanitizer) json.RawMessage {
 		}
 		return raw
 	}
+	var n int64
+	if f.OutOfRangeDefault && json.Unmarshal(raw, &n) == nil && (n < *f.Min || n > *f.Max) {
+		b, _ := json.Marshal(f.Default)
+		return b
+	}
 	var token string
 	if len(f.Legacy) > 0 && json.Unmarshal(raw, &token) == nil {
 		if current, ok := f.Legacy[token]; ok {

@@ -48,10 +48,13 @@ type Field struct {
 	Legacy map[string]string `json:"-"`
 	// Sanitize is what a load makes of a stored string before it validates it (stripWord: as the PHP update pass stripped an
 	// alias name and a feed header in config.xml); the load writes a value it changed back.
-	Sanitize  func(string) string                    `json:"-"`
-	Check     func(item map[string]any) []FieldError `json:"-"`
-	CheckList func(list []any) []FieldError          `json:"-"` // field names relative to the list: "[i].…"
-	Admit     func(item map[string]any) []FieldError `json:"-"`
+	Sanitize func(string) string `json:"-"`
+	// OutOfRangeDefault has a load read a stored integer outside Min..Max as Default, for a range the schema narrowed
+	// (decisionCacheMax, issue #4607): the next save stores the default, and the API refuses the stored value.
+	OutOfRangeDefault bool                                   `json:"-"`
+	Check             func(item map[string]any) []FieldError `json:"-"`
+	CheckList         func(list []any) []FieldError          `json:"-"` // field names relative to the list: "[i].…"
+	Admit             func(item map[string]any) []FieldError `json:"-"`
 }
 
 // Projection is a group of fields read and versioned together, published as the resource settings/<ID>. A ReadOnly projection
@@ -97,7 +100,7 @@ func dnsProjection() Projection {
 		{Name: "idnMode", Type: TypeEnum, Default: "off", Enum: []string{"off", "confusable", "on"}},
 		{Name: "idnBlockMalicious", Type: TypeBool, Default: true},
 		{Name: "idnEscalateSuspicious", Type: TypeBool, Default: false},
-		{Name: "decisionCacheMax", Type: TypeInt, Default: int64(10000), Min: new(int64(0)), Max: new(int64(5000000))}, // 0: unlimited
+		{Name: "decisionCacheMax", Type: TypeInt, Default: int64(10000), Min: new(int64(1000)), Max: new(int64(5000000)), OutOfRangeDefault: true},
 		{Name: "cnameValidation", Type: TypeBool, Default: false},
 		{Name: "control", Type: TypeBool, Default: false},
 		{Name: "controlLegacy", Type: TypeBool, Default: false, Requires: "control"},

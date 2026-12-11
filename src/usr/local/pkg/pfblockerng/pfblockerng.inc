@@ -4586,6 +4586,7 @@ function pfb_core_dns_settings(): array {
 	$lists = pfb_core_dns_list_fields();
 	$on = static fn(string $key): bool => pfb_cfg_toggle_read(PfbConfig::read($key)) === PfbToggle::On;
 	$cap = (string) PfbConfig::read('dnsbl/pfb_py_cache_max');
+	$cap = ctype_digit($cap) && (int) $cap >= 1000 && (int) $cap <= 5000000 ? (int) $cap : 10000;	// issue #4607: out of range is the default
 	$control = $on('dnsbl/pfb_control');
 	return [
 		'replyLogging'          => $on('dnsbl/pfb_py_reply'),
@@ -4597,7 +4598,7 @@ function pfb_core_dns_settings(): array {
 		'idnMode'               => PfbConfig::read('dnsbl/pfb_idn')->value,
 		'idnBlockMalicious'     => $on('dnsbl/pfb_idn_block_malicious'),
 		'idnEscalateSuspicious' => $on('dnsbl/pfb_idn_escalate_suspicious'),
-		'decisionCacheMax'      => ctype_digit($cap) ? min(5000000, (int) $cap) : 10000,
+		'decisionCacheMax'      => $cap,
 		'cnameValidation'       => $on('dnsbl/pfb_cname'),
 		'control'               => $control,
 		'controlLegacy'         => $control && $on('dnsbl/pfb_control_legacy'),
@@ -6666,7 +6667,7 @@ function pfb_core_schedule_merge(array $wanted, array $current, array &$sections
 
 /**
  * Core's `settings/dns` fields in the protocol's order, each with the config.xml key it is stored in and what it may hold: 'bool',
- * 'int' (0 to 5000000) or the list of an enum's tokens.
+ * 'int' (1000 to 5000000) or the list of an enum's tokens.
  *
  * @return array<string, array{0: string, 1: string|list<string>}>
  */
@@ -6792,7 +6793,7 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		$value = $dns[$name];
 		$valid = match (TRUE) {
 			$type === 'bool' => is_bool($value),
-			$type === 'int'  => is_int($value) && $value >= 0 && $value <= 5000000,
+			$type === 'int'  => is_int($value) && $value >= 1000 && $value <= 5000000,
 			default          => is_string($value) && in_array($value, $type, TRUE),
 		};
 		if (!$valid) {

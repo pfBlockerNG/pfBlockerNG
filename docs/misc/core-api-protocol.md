@@ -395,7 +395,7 @@ keep what DNSBL control commands changed at runtime); nothing writes `pfb_unboun
 | `controlLegacy` | bool, `false`; `requires` `control` |
 | `pslFeedPrivatePolicy`, `pslFeedIcannPolicy` | enum `ignore` / `apex` / `honor`, `honor` |
 | `idnMode` | enum `off` / `confusable` / `on`, `off` |
-| `decisionCacheMax` | int 0 to 5000000 (0: unlimited), `10000` |
+| `decisionCacheMax` | int 1000 to 5000000, `10000`; a stored value outside the range loads as `10000` |
 | `noAaaa`, `groupPolicy` | bool, `false` |
 | `noAaaaList` | list keyed by `domain`, `[]`: a domain, with a leading `.` for a wildcard entry |
 | `groupPolicyBypassList` | list keyed by `cidr`, `[]`: an IP address or a CIDR |
