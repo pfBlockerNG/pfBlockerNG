@@ -63,6 +63,9 @@ type Config struct {
 	// ApplyOwed (may be nil: never) reports that an apply failed and none has succeeded since, or that a change waits for an
 	// apply (issue #4599), inside the apply window and with scheduled work on (issue #4598: Core owns apply retries). It is called without the scheduler's lock, as Model is.
 	ApplyOwed func() bool
+	// NoticeApply (may be nil: never) is ApplyOwed for a notice that a change waits for an apply (ApplyDue), whatever the
+	// scheduled-work off switch says (issue #4599).
+	NoticeApply func() bool
 	// Off (may be nil: never) reads the settings again and reports whether pfBlockerNG's master switch is off, and whether a
 	// change waits for an apply (issue #4563). It is called without the scheduler's lock, as Model is.
 	Off func() (off, pendingApply bool)
@@ -150,11 +153,11 @@ func (s *Scheduler) Tick() error {
 	return nil
 }
 
-// ApplyDue starts the apply Update now when an apply is due (ApplyOwed: owed or pending, inside the apply window, scheduled
-// work on): the platform just reported a change that waits for one (issue #4599), and the quarter hour need not be waited
-// for. An Update that runs is no error: the quarter hour after it asks again.
+// ApplyDue starts the apply Update now when an apply is due (NoticeApply: owed or pending, inside the apply window): the
+// platform just reported a change that waits for one (issue #4599), and the quarter hour need not be waited for. An Update
+// that runs is no error: the quarter hour after it asks again.
 func (s *Scheduler) ApplyDue() error {
-	if s.cfg.ApplyOwed == nil || !s.cfg.ApplyOwed() {
+	if s.cfg.NoticeApply == nil || !s.cfg.NoticeApply() {
 		return nil
 	}
 	err := s.Start("apply", "", "")

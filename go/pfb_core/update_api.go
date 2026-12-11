@@ -59,7 +59,8 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	zone := hostZone(zoneinfo, logf)
 	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
 		LogPath: logPath, Loc: time.Local, Zone: zone, Logf: logf, Maintenance: gateMaintenance(tick, lanes, logf),
-		ManifestMissing: manifestMissing(loop, st), FeedFailed: feedFailed(loop), Recorded: ended, Off: packageOff(st), ApplyOwed: applyOwed(stateDir, st, zone)})
+		ManifestMissing: manifestMissing(loop, st), FeedFailed: feedFailed(loop), Recorded: ended, Off: packageOff(st), ApplyOwed: applyOwed(stateDir, st, zone),
+		NoticeApply: applyDue(stateDir, st, zone, false)})
 	command := &update.Command{Path: path, Loop: loop}
 	gate = update.New(logPath, nil, sched.Done)
 	gate.Admit = command.Admit
@@ -148,12 +149,18 @@ func feedFailed(loop *update.Loop) func(schedule.Model) bool {
 // platform holds a change that waits for one (issue #4599), scheduled work is on, and the package is off or now is inside the
 // apply window, read in zone (nil: time.Local) as the Updater reads it.
 func applyOwed(stateDir string, st *settings.Store, zone func() *time.Location) func() bool {
+	return applyDue(stateDir, st, zone, true)
+}
+
+// applyDue is applyOwed, and with scheduled false the test of an HA receive's notice of a pending change (issue #4599): an
+// event, as a page save's apply is, so the scheduled-work off switch does not hold it back.
+func applyDue(stateDir string, st *settings.Store, zone func() *time.Location, scheduled bool) func() bool {
 	return func() bool {
 		if !update.ApplyOwed(stateDir) && !st.PendingApply() {
 			return false
 		}
 		snap, err := st.Get([]string{"ingest"})
-		if err != nil || !snap.Initialized || snap.Projections[0].Value["scheduledWorkDisabled"] == true {
+		if err != nil || !snap.Initialized || scheduled && snap.Projections[0].Value["scheduledWorkDisabled"] == true {
 			return false
 		}
 		if snap.Projections[0].Value["packageDisabled"] == true {
