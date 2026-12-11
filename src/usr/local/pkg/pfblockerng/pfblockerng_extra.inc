@@ -4511,7 +4511,7 @@ function pfb_header_reserved_error(string $header): string
  * pfB_<name>_v4/_v6 is one pfBlockerNG builds itself (issue #4593): DNSBL-IP
  * (pfB_DNSBLIP_v4) or a GeoIP continent (pfB_Africa_v4). Such a group would share
  * that alias and its alias file. A DNSBL group's alias is DNSBL_<name>, so this
- * applies to IP groups only.
+ * applies to IP groups only. The match is case-sensitive, as pf alias names are.
  *
  * @param  string $name  Candidate IP group name.
  * @return string        Human-readable error, or '' when not reserved.
@@ -4519,8 +4519,7 @@ function pfb_header_reserved_error(string $header): string
 function pfb_ip_group_name_reserved_error(string $name): string
 {
 	global $pfb;
-	$reserved = array_merge(['DNSBLIP'], array_map(static fn(string $alias): string => substr($alias, strlen('pfB_')), array_values($pfb['continents'])));
-	if (in_array($name, $reserved, TRUE)) {
+	if ($name === 'DNSBLIP' || in_array("pfB_{$name}", $pfb['continents'], TRUE)) {
 		return "Name '{$name}' is reserved by pfBlockerNG (DNSBL-IP or a GeoIP continent alias) and cannot be used for an IP group.";
 	}
 	return '';

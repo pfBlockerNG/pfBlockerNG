@@ -121,12 +121,6 @@ if ($_POST) {
 								. " Field cannot exceed 24 characters. [ {$len_post} characters submitted. ]";
 					}
 				}
-				if ($gtype != 'dnsbl') {
-					$pfb_name_reserved = pfb_ip_group_name_reserved_error($fconfig['feed_' . $l_aliasname]);
-					if ($pfb_name_reserved !== '') {
-						$input_errors[] = "Alternate Aliasname : [ {$o_aliasname} -> {$aliasname} ] {$pfb_name_reserved}";
-					}
-				}
 			}
 		}
 
