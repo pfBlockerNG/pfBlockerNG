@@ -219,8 +219,8 @@ func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 		return nil, false
 	}
 	defer in.Close()
-	field := []byte(",AS" + number) // a bare asn field, followed by a comma or the line's end
-	quoted := []byte(`,"AS` + number + `"`)
+	asn := "AS" + number
+	needle := []byte(asn) // in every line whose asn field, quoted or bare, is the AS
 	// The real file has hundreds of thousands of rows: scan them as bytes and build a string only for a match.
 	// shortcut: a row past 16 MiB ends the scan with no ranges, where grep reads any length; nothing asn.csv holds is near.
 	sc := bufio.NewScanner(in)
@@ -230,13 +230,13 @@ func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 		line := sc.Bytes()
 		record := !open // the line starts a record, which alone has an asn column
 		open = quoteOpen(line, open)
-		if !record || !bytes.Contains(line, field) && !bytes.Contains(line, quoted) {
+		if !record || !bytes.Contains(line, needle) {
 			continue
 		}
 		first := bytes.IndexByte(line, ',')
 		next := bytes.IndexByte(line[first+1:], ',')
 		second := first + 1 + next
-		if next < 0 || !asnFieldIs(line[second+1:], "AS"+number) {
+		if next < 0 || !asnFieldIs(line[second+1:], asn) {
 			continue
 		}
 		known = true
