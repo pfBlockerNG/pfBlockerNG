@@ -39,7 +39,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from tests._workflow_steps import extract_between
-from tests.test_feeds_catalog import QFEEDS_ENTRIES
+from tests.test_feeds_catalog import MIRAGE_URL, QFEEDS_ENTRIES
 
 from .. import helpers, pkg_identity
 from .render_oracle import PhpErrorLogGuard, evaluate_render
@@ -2130,6 +2130,20 @@ def test_feeds_tab_lists_qfeeds_under_its_group(
     assert 'href="https://qfeeds.com/">Q-Feeds</a>' in row, f"{header} row lacks the provider link: {row}"
     assert 'href="https://tip.qfeeds.com/"' in row, f"{header} row lacks the registration link: {row}"
     assert re.search(rf">\s*{re.escape(header)}\s*</a>", row), f"{header} row lacks its feed link: {row}"
+
+
+def test_feeds_ipv4_tab_lists_offseq_mirage_in_pri3(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
+    """The IPv4 Feeds tab offers OffSeq Mirage in PRI3 (issue #3923)."""
+    path = "/pfblockerng/pfblockerng_feeds.php?type=ipv4"
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
+    assert result.ok, f"Feeds render oracle failed: {result.detail}"
+    row = row_containing(resp.text, f'href="{MIRAGE_URL}"')
+    assert re.search(r">\s*PRI3\s*<", row), f"OffSeq_Mirage row is not under PRI3: {row}"
+    assert 'href="https://feeds.offseq.com/">OffSeq Mirage</a>' in row, (
+        f"OffSeq_Mirage row lacks the provider link: {row}"
+    )
+    assert re.search(r">\s*OffSeq_Mirage\s*</a>", row), f"OffSeq_Mirage row lacks its feed link: {row}"
 
 
 def test_feeds_dnsbl_tab_drops_the_decommissioned_antisocial_feed(

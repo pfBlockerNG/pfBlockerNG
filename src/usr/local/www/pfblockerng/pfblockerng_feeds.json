@@ -290,6 +290,21 @@
 						]
 				},
 				{
+					"feed":		"OffSeq Mirage",
+					"website":	"https://feeds.offseq.com/",
+					"contact":	"https://offseq.com/en/contact/",
+					"url":		"https://feeds.offseq.com/mirage-feed/latest/ipv4-7d-cidr32.txt",
+					"info":		"IPv4 addresses seen attacking the OffSeq Mirage honeypots in the last 7 days. The alternate is the 10,000 highest-confidence addresses. Rebuilt once a day; the feed answers conditional requests, so hourly checks between rebuilds are cheap. CC BY 4.0",
+					"delist":	"https://feeds.offseq.com/removal",
+					"header":	"OffSeq_Mirage",
+					"alternate": [
+							{
+							"url":		"https://feeds.offseq.com/mirage-feed/latest/ipv4-top10k-cidr32.txt",
+							"header":	"OffSeq_Mirage_Top10k"
+							}
+						]
+				},
+				{
 					"feed":		"Stop Forum Spam",
 					"website":	"https://www.stopforumspam.com/",
 					"contact":	"https://www.stopforumspam.com/contact",
