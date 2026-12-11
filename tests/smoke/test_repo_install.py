@@ -878,7 +878,7 @@ def repo_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
     finally:
         pkg_delete(smoke_vm)
         smoke_vm.ssh("/bin/rm", "-rf", GUEST_SPIKE_DIR, timeout=60.0)
-        smoke_vm.ssh("/bin/rm", "-f", REPO_CONF, timeout=60.0)
+        smoke_vm.ssh("/bin/rm", "-f", REPO_CONF, GUEST_RESTORE_PATH, timeout=60.0)
         h.collect_host_diagnostics(smoke_vm)
 
 
