@@ -2338,6 +2338,28 @@ class TestOperateDnsbl:
         assert fields[5] == "Homoglyph_Alert", f"expected IDN alert type, got {fields!r}"
         assert fields[6] == pfb_unbound.IDN_GROUP_SUSPECT, f"expected suspect group, got {fields!r}"
 
+    @pytest.mark.parametrize("qtype", [10, 43, 48])
+    def test_idn_alert_is_not_logged_for_the_resolvers_own_validation_lookup(
+        self, monkeypatch: Any, qtype: int
+    ) -> None:
+        # Issue #4606: the validator's own DS/DNSKEY/NULL lookup now reaches the DNSBL
+        # evaluation; a confusable zone name must not log an alert row that blames the
+        # firewall (127.0.0.1) for it.
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["idn_mode"] = pfb_unbound.IDN_MODE_CONFUSABLE
+        pfb_unbound.pfb["python_idn_block_malicious"] = False
+        pfb_unbound.pfb["python_idn_escalate_suspicious"] = False
+        logs: list[tuple[str, str]] = []
+        monkeypatch.setattr(pfb_unbound, "pfb_log", lambda path, line: logs.append((path, line)))
+
+        qstate = make_qstate("xn--bnk-1ce.com.", qtype=qtype, is_valrec=1)
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+
+        assert qstate.ext_state[0] == MODULE_WAIT_MODULE, (
+            f"expected {MODULE_WAIT_MODULE!r}, got {qstate.ext_state[0]!r}"
+        )
+        assert logs == [], f"expected no dnsbl.log row, got {logs!r}"
+
     def test_idn_alert_overlapping_whitelisted_regex_emits_alert_log(self, monkeypatch: Any) -> None:
         self._enable(monkeypatch)
         pfb_unbound.pfb["idn_mode"] = pfb_unbound.IDN_MODE_CONFUSABLE
