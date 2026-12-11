@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Issue #4621 (owner, 2026-12-11: design A): only an `apply` Update carries and settles an HA receive's pending change. A
+// Issue #4621 (owner, 2026-12-11: design A): only a walk of every feed carries and settles an HA receive's pending change. A
 // receive that lands after the quarter hour chose a `retry` Update, and before that Update read the settings, must not lend
 // the retry its pending token: the retry's walk takes the failed feed alone and never builds the group the receive added,
 // so its apply must not settle the change. The change stays pending, and the next quarter hour starts the `apply` Update
