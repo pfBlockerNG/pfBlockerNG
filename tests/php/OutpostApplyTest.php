@@ -751,6 +751,56 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame([self::ABUSE => '2'], $r['resultLines'][0]['applied'] ?? NULL);
 	}
 
+	/**
+	 * #4598: GIVEN an IP unlock whose re-block of an unchanged table failed (the unlock marker is spent), WHEN Core's retry applies
+	 * the same generations, THEN the table is replaced from its mirror, its ledger entry closes and its resource is applied.
+	 */
+	public function testCoresRetryReplacesATableWhoseUnlockReblockFailed(): void
+	{
+		$resources = [self::resource(self::ABUSE, '2', 3), self::resource(self::BETA, '1', 3)];
+		$unchanged = [self::unchanged(self::ABUSE, '2'), self::unchanged(self::BETA, '1')];
+		$apply = self::at([self::ABUSE => ['2', self::OLD], self::BETA => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Beta_v4.replace']];
+		$apply['files']['ip_unlock'] = [''];	// the Alerts page's IP unlock: every table is re-blocked
+		$apply['kernel']['pfB_Beta_v4'] = array_slice(self::OLD, 1);	// the unlocked member is out of the table
+		$apply['apply'] = ['request' => self::request($resources), 'core' => $unchanged];
+		$retry = ['apply' => ['request' => self::request($resources), 'core' => $unchanged]];
+		[, $failed, $retried] = $this->runSteps([self::prime([self::group('Abuse'), self::group('Beta')]), $apply, $retry]);
+
+		$this->assertSame([[self::BETA, 'apply']], self::failedPairs($failed), 'before: the re-block failed');
+		$this->assertSame(array_slice(self::OLD, 1), $failed['kernel']['pfB_Beta_v4'], 'before: the unlocked member is still out');
+		$this->assertStringContainsString('pfB_Beta_v4', implode('', $failed['syncStatus']), 'before: its ledger entry is open');
+		$this->assertSame(0, $retried['exit'], $retried['log']);
+		$this->assertSame(['pfB_Beta_v4 replace'], self::verbs($retried), 'the retry replaces the table from its mirror');
+		$this->assertSame(self::OLD, $retried['kernel']['pfB_Beta_v4']);
+		$this->assertStringNotContainsString('pfB_Beta_v4', implode('', $retried['syncStatus']), 'its ledger entry is closed');
+		$this->assertSame([self::ABUSE => '2', self::BETA => '1'], $retried['resultLines'][0]['applied'] ?? NULL);
+	}
+
+	/**
+	 * #4598: GIVEN a rule change whose kill of a table no rule uses failed, WHEN Core's retry applies the same generations, THEN the
+	 * table is brought to its mirror, as the retired tick did, its ledger entry closes and its resource is applied.
+	 */
+	public function testCoresRetryRepairsATableWhoseKillFailed(): void
+	{
+		$alias = ['id' => self::BETA, 'generation' => '1', 'action' => 'alias_only', 'entries' => 3];
+		$resources = [self::resource(self::ABUSE, '1', 1), $alias];
+		$unchanged = [self::unchanged(self::ABUSE, '1'), self::unchanged(self::BETA, '1')];
+		$apply = self::at([self::ABUSE => ['1', ['192.0.2.1']], self::BETA => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Beta_v4.kill'],
+			'config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse', 'Deny_Both'), self::group('Beta', 'Alias_Deny')]],
+			'apply' => ['request' => self::request($resources), 'core' => $unchanged]];
+		$apply['kernel']['pfB_Beta_v4'] = array_slice(self::OLD, 1);	// the table no longer holds its mirror
+		$retry = ['apply' => ['request' => self::request($resources), 'core' => $unchanged]];
+		[, $failed, $retried] = $this->runSteps([self::prime([self::group('Abuse', 'Deny_Inbound')]), $apply, $retry]);
+
+		$this->assertSame([[self::BETA, 'apply']], self::failedPairs($failed), 'before: the kill failed');
+		$this->assertStringContainsString('pfB_Beta_v4', implode('', $failed['syncStatus']), 'before: its ledger entry is open');
+		$this->assertSame(0, $retried['exit'], $retried['log']);
+		$this->assertSame(['pfB_Beta_v4 replace'], self::verbs($retried), 'the retry replaces the table from its mirror');
+		$this->assertSame(self::OLD, $retried['kernel']['pfB_Beta_v4']);
+		$this->assertStringNotContainsString('pfB_Beta_v4', implode('', $retried['syncStatus']), 'its ledger entry is closed');
+		$this->assertSame([self::ABUSE => '1', self::BETA => '1'], $retried['resultLines'][0]['applied'] ?? NULL);
+	}
+
 	/** changedAliases names only aliases of the request: an IP unlock re-blocks every table, and only the request's are reported. */
 	public function testChangedAliasesNamesOnlyTheRequestsAliases(): void
 	{
@@ -1378,7 +1428,7 @@ final class OutpostApplyTest extends TestCase
 	 * clears it before it runs, leaves it clear: Core owes the failed apply (issue #4598).
 	 */
 	#[DataProvider('triggersOfAnApply')]
-		public function testAFailedApplyClearsNoDueFlagItDidNotTake(string $trigger): void
+	public function testAFailedApplyClearsNoDueFlagItDidNotTake(string $trigger): void
 	{
 		$apply = self::at([self::ABUSE => ['1', self::OLD]]) + ['pending' => TRUE, 'pfctlFail' => ['pfB_Abuse_v4.add'], 'apply' => [
 			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => $trigger]),

@@ -9,12 +9,14 @@ import (
 )
 
 // Issue #4598 (owner, 2026-12-11): the Outpost only reports the apply's result; Core keeps every retry, under its Update lock.
+// The scheduler retries an owed apply with an apply Update (scheduler.TestAnOwedApplyMakesAQuietQuarterHourAnApply), which
+// builds what the apply needs, the DNSBL data included.
 
-// failApply makes the stand-in apply's next runs write line as their result and exit with status 1.
-func failApply(t *testing.T, fx *loopFixture, line string) {
+// failApply makes the stand-in apply's next runs write line as their result and exit with status exit.
+func failApply(t *testing.T, fx *loopFixture, line, exit string) {
 	t.Helper()
 	touch(t, filepath.Join(fx.applyDir, "line"), line)
-	touch(t, filepath.Join(fx.applyDir, "exit"), "1")
+	touch(t, filepath.Join(fx.applyDir, "exit"), exit)
 }
 
 // succeedApply makes the stand-in apply's next runs write their own result line and exit with status 0.
@@ -43,85 +45,20 @@ func locks(t *testing.T, fx *loopFixture) []string {
 	return strings.Fields(string(b))
 }
 
-// GIVEN an apply that loaded ip-set/Abuse/ipv4 at its generation, and a later apply of the same generation that reports
-// the resource failed (a table operation the Outpost reports, such as a kill or a replace that failed)
-// WHEN a scheduled Update with nothing due runs
-// THEN Core starts the apply again, holding its Update lock, and gives it the failed resource.
-func TestAResourceTheApplyReportsFailedIsAppliedAgainUnderTheUpdateLock(t *testing.T) {
-	fx := newLoopFixture(t)
-	if _, err := fx.run(t, manual()); err != nil {
-		t.Fatal(err)
-	}
-	failApply(t, fx, `{"version":2,"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply","message":"the table pfB_Abuse_v4 could not be removed"}]}`)
-	if _, err := fx.run(t, Request{Trigger: "apply"}); err == nil {
-		t.Fatal("run = nil, want the apply's failure")
-	}
-	succeedApply(t, fx)
-	touch(t, filepath.Join(fx.applyDir, "lockpath"), fx.log.Name()+".lock")
-	runs := fx.applyRuns(t)
-	if _, err := fx.run(t, Request{Trigger: "scheduled"}); err != nil {
-		t.Fatal(err)
-	}
-	if fx.applyRuns(t) != runs+1 {
-		t.Fatalf("apply runs %d, want %d: the failed resource is applied again", fx.applyRuns(t), runs+1)
-	}
-	if got := requestIDs(fx.request(t)); !strings.Contains(strings.Join(got, " "), "ip-set/Abuse/ipv4") {
-		t.Errorf("request ids = %q, want ip-set/Abuse/ipv4", got)
-	}
-	if got := locks(t, fx); len(got) != 1 || got[0] != "held" {
-		t.Errorf("Update lock at the apply's runs = %q, want [held]", got)
-	}
-}
-
-// GIVEN an apply that needed a firewall reload and could not launch it (reloadLaunched false)
-// WHEN a scheduled Update with nothing due runs
-// THEN Core starts the apply again under its Update lock and asks it for the reload ("reload": true); once an apply
-// succeeded with the reload launched, the next scheduled Update has nothing to apply.
-func TestAReloadTheApplyCouldNotLaunchIsRequestedAgainUntilOneIsLaunched(t *testing.T) {
-	fx := newLoopFixture(t)
-	if _, err := fx.run(t, manual()); err != nil {
-		t.Fatal(err)
-	}
-	failApply(t, fx, `{"version":2,"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply","message":"the firewall reload could not be launched"}],"ipChanged":true,"reloadLaunched":false}`)
-	if _, err := fx.run(t, Request{Trigger: "apply"}); err == nil {
-		t.Fatal("run = nil, want the apply's failure")
-	}
-	if reload, ok := fx.request(t)["reload"]; ok {
-		t.Fatalf("before: the failed apply's own request holds reload %v, want none", reload)
-	}
-	succeedApply(t, fx) // the stand-in launches the reload a request asks for
-	touch(t, filepath.Join(fx.applyDir, "lockpath"), fx.log.Name()+".lock")
-	runs := fx.applyRuns(t)
-	if _, err := fx.run(t, Request{Trigger: "scheduled"}); err != nil {
-		t.Fatal(err)
-	}
-	if fx.applyRuns(t) != runs+1 {
-		t.Fatalf("apply runs %d, want %d: the reload is owed", fx.applyRuns(t), runs+1)
-	}
-	if reload := fx.request(t)["reload"]; reload != true {
-		t.Errorf("request reload = %v, want true", reload)
-	}
-	if got := locks(t, fx); len(got) != 1 || got[0] != "held" {
-		t.Errorf("Update lock at the apply's runs = %q, want [held]", got)
-	}
-	if _, err := fx.run(t, Request{Trigger: "scheduled"}); err != nil {
-		t.Fatal(err)
-	}
-	if fx.applyRuns(t) != runs+1 {
-		t.Errorf("apply runs %d, want %d: the launched reload settled the debt", fx.applyRuns(t), runs+1)
-	}
-}
-
-// GIVEN an apply that failed with no resource to name: the DNSBL accounting failed (a line without failures), the result
-// line was not written, or the apply threw (no line)
-// WHEN a scheduled Update with nothing due runs
-// THEN Core starts the apply again under its Update lock; once one succeeded, nothing is owed and none runs.
-func TestAFailedApplyIsOwedUntilOneSucceeds(t *testing.T) {
-	for name, line := range map[string]string{
-		"the DNSBL accounting failed": `{"version":2,"dnsblChanged":true}`,
-		"no result line":              "",
+// GIVEN an apply that failed: a resource failed, the DNSBL accounting failed (a line without failures), the result line was
+// not written, the apply crashed, or it exited 0 with a result Core cannot read
+// WHEN a scheduled Update with nothing due runs, then the apply Update the scheduler asks for while an apply is owed
+// THEN the scheduled Update applies nothing and the apply stays owed; the apply Update applies again under the Update lock,
+// with the DNSBL data, and pays the debt: a scheduled Update with nothing due applies nothing after it.
+func TestAFailedApplyIsOwedUntilAnApplySucceeds(t *testing.T) {
+	for _, tc := range []struct{ name, line, exit string }{
+		{"a resource failed", `{"version":2,"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply","message":"the table pfB_Abuse_v4 could not be replaced"}]}`, "1"},
+		{"the DNSBL accounting failed", `{"version":2,"dnsblChanged":true}`, "1"},
+		{"no result line", "", "1"},
+		{"the apply crashed", "", "255"},
+		{"an unreadable result", "{bad}", "0"},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			fx := newLoopFixture(t)
 			if _, err := fx.run(t, manual()); err != nil {
 				t.Fatal(err)
@@ -129,21 +66,31 @@ func TestAFailedApplyIsOwedUntilOneSucceeds(t *testing.T) {
 			if owed(t, fx) {
 				t.Fatal("before: an apply is owed after one that succeeded")
 			}
-			failApply(t, fx, line)
+			failApply(t, fx, tc.line, tc.exit)
 			if _, err := fx.run(t, Request{Trigger: "apply"}); err == nil {
 				t.Fatal("run = nil, want the apply's failure")
 			}
 			if !owed(t, fx) {
-				t.Error("after the failed apply no apply is owed")
+				t.Fatal("after the failed apply no apply is owed")
 			}
 			succeedApply(t, fx)
-			touch(t, filepath.Join(fx.applyDir, "lockpath"), fx.log.Name()+".lock")
 			runs := fx.applyRuns(t)
 			if _, err := fx.run(t, Request{Trigger: "scheduled"}); err != nil {
 				t.Fatal(err)
 			}
+			if fx.applyRuns(t) != runs || !owed(t, fx) {
+				t.Fatalf("a scheduled Update with nothing due: apply runs %d (want %d), owed %v (want true): it builds no DNSBL data",
+					fx.applyRuns(t), runs, owed(t, fx))
+			}
+			touch(t, filepath.Join(fx.applyDir, "lockpath"), fx.log.Name()+".lock")
+			if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
+				t.Fatal(err)
+			}
 			if fx.applyRuns(t) != runs+1 {
-				t.Fatalf("apply runs %d, want %d: the failed apply is owed", fx.applyRuns(t), runs+1)
+				t.Fatalf("apply runs %d, want %d", fx.applyRuns(t), runs+1)
+			}
+			if d, _ := fx.request(t)["dnsbl"].(map[string]any); d == nil {
+				t.Errorf("the retry's request holds no DNSBL data: %v", fx.request(t)["dnsbl"])
 			}
 			if got := locks(t, fx); len(got) != 1 || got[0] != "held" {
 				t.Errorf("Update lock at the apply's runs = %q, want [held]", got)
@@ -158,5 +105,37 @@ func TestAFailedApplyIsOwedUntilOneSucceeds(t *testing.T) {
 				t.Errorf("apply runs %d, want %d: nothing is owed", fx.applyRuns(t), runs+1)
 			}
 		})
+	}
+}
+
+// GIVEN an apply that needed a firewall reload and could not launch it (reloadLaunched false)
+// WHEN the next apply runs, and it launches the reload but fails a resource of its own
+// THEN that apply asks for the reload ("reload": true), and the one after it does not: a launched reload pays its debt,
+// whatever else the apply failed.
+func TestAnOwedReloadIsAskedForUntilOneIsLaunched(t *testing.T) {
+	fx := newLoopFixture(t)
+	if _, err := fx.run(t, manual()); err != nil {
+		t.Fatal(err)
+	}
+	failApply(t, fx, `{"version":2,"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply","message":"the firewall reload could not be launched"}],"ipChanged":true,"reloadLaunched":false}`, "1")
+	if _, err := fx.run(t, Request{Trigger: "apply"}); err == nil {
+		t.Fatal("run = nil, want the apply's failure")
+	}
+	if reload, ok := fx.request(t)["reload"]; ok {
+		t.Fatalf("before: the failed apply's own request holds reload %v, want none", reload)
+	}
+	failApply(t, fx, `{"version":2,"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply","message":"the table pfB_Abuse_v4 could not be replaced"}],"ipChanged":true,"reloadLaunched":true}`, "1")
+	if _, err := fx.run(t, Request{Trigger: "apply"}); err == nil {
+		t.Fatal("run = nil, want the apply's failure")
+	}
+	if reload := fx.request(t)["reload"]; reload != true {
+		t.Fatalf("the retry's request reload = %v, want true", reload)
+	}
+	succeedApply(t, fx)
+	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
+		t.Fatal(err)
+	}
+	if reload, ok := fx.request(t)["reload"]; ok {
+		t.Errorf("request reload = %v after a launched reload, want none", reload)
 	}
 }

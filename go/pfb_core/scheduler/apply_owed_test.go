@@ -2,19 +2,20 @@ package scheduler
 
 import "testing"
 
-// issue #4598 (owner, 2026-12-11): Core owns apply retries. A quarter hour with nothing due asks for a retry Update while an
+// issue #4598 (owner, 2026-12-11): Core owns apply retries. A quarter hour with nothing due asks for an apply Update while an
 // apply that failed is owed (ApplyOwed reads the apply window and the scheduled-work switch), whatever the scheduled updates
-// setting; work due makes it a scheduled Update, whose apply stage applies what is owed too.
-func TestAnOwedApplyMakesAQuietQuarterHourARetry(t *testing.T) {
+// setting: the apply Update builds the DNSBL data, which an Update with nothing due leaves out. Work due makes it a scheduled
+// Update, which builds and applies everything.
+func TestAnOwedApplyMakesAQuietQuarterHourAnApply(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
 		scheduled, owed bool
 		state           string
 		want            string // the trigger asked for, "" for none
 	}{
-		{name: "owed, nothing due", scheduled: true, owed: true, state: quiet, want: "retry"},
+		{name: "owed, nothing due", scheduled: true, owed: true, state: quiet, want: "apply"},
 		{name: "not owed, nothing due", scheduled: true, state: quiet},
-		{name: "owed, scheduled updates off", owed: true, state: quiet, want: "retry"},
+		{name: "owed, scheduled updates off", owed: true, state: quiet, want: "apply"},
 		{name: "owed, a feed due", scheduled: true, owed: true, want: "scheduled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
