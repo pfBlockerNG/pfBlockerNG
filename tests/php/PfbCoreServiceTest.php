@@ -188,22 +188,38 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertSame(['0 1 2 '], $this->lines('fds'), 'the daemon inherited a descriptor of the caller (stdio must be /dev/null)');
 	}
 
-	private const ACCOUNT_GROUP = "_pfblockerng:*:1500:\n";
-	private const ACCOUNT_USER = "_pfblockerng:*:1500:1500::0:0:pfBlockerNG Core:/nonexistent:/usr/sbin/nologin\n";
+	private const ACCOUNT_GROUP = "_pfblockerng:*:753:\n";
+	private const ACCOUNT_USER = "_pfblockerng:*:753:753::0:0:pfBlockerNG Core:/nonexistent:/usr/sbin/nologin\n";
+	private const MAKE_USER = '-c pfBlockerNG Core -d /nonexistent -s /usr/sbin/nologin -h -';
+
+	/** @return iterable<string, array{0: array<string, string>, 1: list<string>}> the pw(8) scenario, and the adds the start makes */
+	public static function missingAccounts(): iterable
+	{
+		yield 'uid and gid 753 are free: 753' => [['PW_GROUPS' => '', 'PW_USERS' => ''],
+			['pw groupadd -n _pfblockerng -g 753', 'pw useradd -n _pfblockerng -u 753 -g _pfblockerng ' . self::MAKE_USER]];
+		yield 'uid 753 is another user\'s: ids pw picks' => [['PW_GROUPS' => '', 'PW_USERS' => "someone:*:753:753::0:0::/home/someone:/bin/sh\n"],
+			['pw groupadd -n _pfblockerng', 'pw useradd -n _pfblockerng -g _pfblockerng ' . self::MAKE_USER]];
+		yield 'gid 753 is another group\'s: ids pw picks' => [['PW_GROUPS' => "staff2:*:753:\n", 'PW_USERS' => ''],
+			['pw groupadd -n _pfblockerng', 'pw useradd -n _pfblockerng -g _pfblockerng ' . self::MAKE_USER]];
+		yield 'its group is there, gid 753: the user gets 753' => [['PW_GROUPS' => self::ACCOUNT_GROUP, 'PW_USERS' => ''],
+			['pw useradd -n _pfblockerng -u 753 -g _pfblockerng ' . self::MAKE_USER]];
+		yield 'its group is there with another gid: a uid pw picks' => [['PW_GROUPS' => "_pfblockerng:*:1600:\n", 'PW_USERS' => ''],
+			['pw useradd -n _pfblockerng -g _pfblockerng ' . self::MAKE_USER]];
+	}
 
 	/**
-	 * Issue #4229: Core runs as its own account, _pfblockerng, uid and gid 1500. Every start makes it when it is missing (a base upgrade
-	 * may drop it), before Core is launched: the group, then the user, which logs in nowhere.
+	 * Issue #4229 (owner, 2026-12-11): Core runs as its own account, _pfblockerng. Every start makes it when it is missing (a base
+	 * upgrade may drop it), before Core is launched: uid and gid 753 when both are free, else ids pw picks; the user logs in nowhere.
 	 */
-	public function testStartMakesCoresAccountWhenItIsMissingBeforeLaunchingCore(): void
+	#[DataProvider('missingAccounts')]
+	public function testStartMakesCoresAccountWhenItIsMissingBeforeLaunchingCore(array $scenario, array $adds): void
 	{
-		$this->arrangeInstalled(scenario: ['PW_GROUPS' => '', 'PW_USERS' => '']);
+		$this->arrangeInstalled(scenario: $scenario);
 
 		[$status, $out] = $this->rc('start');
 
 		$this->assertSame(0, $status, $out);
-		$this->assertSame(['pw groupadd -n _pfblockerng -g 1500',
-			'pw useradd -n _pfblockerng -u 1500 -g 1500 -c pfBlockerNG Core -d /nonexistent -s /usr/sbin/nologin -h -', 'launch'], $this->lines('events'));
+		$this->assertSame([...$adds, 'launch'], $this->lines('events'));
 	}
 
 	/**
@@ -223,9 +239,19 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertDirectoryExists($folder, "the rc script did not make the folder Core's log is in");
 	}
 
-	public function testStartKeepsCoresAccountWhenItIsThere(): void
+	/** @return iterable<string, array{0: array<string, string>}> */
+	public static function accountsOfOurs(): iterable
 	{
-		$this->arrangeInstalled(scenario: ['PW_GROUPS' => self::ACCOUNT_GROUP, 'PW_USERS' => self::ACCOUNT_USER]);
+		yield 'uid and gid 753' => [['PW_GROUPS' => self::ACCOUNT_GROUP, 'PW_USERS' => self::ACCOUNT_USER]];
+		yield 'ids pw picked' => [['PW_GROUPS' => "_pfblockerng:*:1500:\n",
+			'PW_USERS' => "_pfblockerng:*:1500:1500::0:0:pfBlockerNG Core:/nonexistent:/usr/sbin/nologin\n"]];
+	}
+
+	/** Issue #4229: the account is Core's by its name and its shape, whatever its ids. */
+	#[DataProvider('accountsOfOurs')]
+	public function testStartKeepsCoresAccountWhenItIsThere(array $scenario): void
+	{
+		$this->arrangeInstalled(scenario: $scenario);
 
 		[$status, $out] = $this->rc('start');
 
@@ -236,18 +262,18 @@ final class PfbCoreServiceTest extends TestCase
 	/** @return iterable<string, array{0: array<string, string>, 1: string}> the pw(8) scenario, and what the refusal names */
 	public static function accountsCoreCannotUse(): iterable
 	{
-		$someone = "someone:*:1500:1500::0:0:Someone:/home/someone:/bin/sh\n";
-		yield 'uid 1500 is another user\'s' => [['PW_GROUPS' => self::ACCOUNT_GROUP, 'PW_USERS' => $someone], 'someone'];
-		yield 'the name has another uid' => [['PW_GROUPS' => self::ACCOUNT_GROUP,
-			'PW_USERS' => "_pfblockerng:*:1600:1500::0:0::/nonexistent:/usr/sbin/nologin\n"], ':1600:'];
-		yield 'the user is in another group' => [['PW_GROUPS' => self::ACCOUNT_GROUP,
-			'PW_USERS' => "_pfblockerng:*:1500:0::0:0::/nonexistent:/usr/sbin/nologin\n"], ':1500:0:'];
-		yield 'gid 1500 is another group\'s' => [['PW_GROUPS' => "staff2:*:1500:\n", 'PW_USERS' => self::ACCOUNT_USER], 'staff2'];
-		yield 'the group name has another gid' => [['PW_GROUPS' => "_pfblockerng:*:1600:\n"], ':1600:'];
-		yield 'pw cannot add the account' => [['PW_GROUPS' => '', 'PW_USERS' => '', 'PW_ADD_EXIT' => '1'], 'could not be made'];
+		yield 'a login shell' => [['PW_GROUPS' => self::ACCOUNT_GROUP,
+			'PW_USERS' => "_pfblockerng:*:753:753::0:0:pfBlockerNG Core:/nonexistent:/bin/sh\n"], ':/bin/sh'];
+		yield 'a home' => [['PW_GROUPS' => self::ACCOUNT_GROUP,
+			'PW_USERS' => "_pfblockerng:*:753:753::0:0:pfBlockerNG Core:/home/x:/usr/sbin/nologin\n"], ':/home/x:'];
+		yield 'another comment' => [['PW_GROUPS' => self::ACCOUNT_GROUP,
+			'PW_USERS' => "_pfblockerng:*:753:753::0:0:Someone:/nonexistent:/usr/sbin/nologin\n"], ':Someone:'];
+		yield 'no group of its name' => [['PW_GROUPS' => '', 'PW_USERS' => self::ACCOUNT_USER], ':pfBlockerNG Core:'];
+		yield 'another primary group' => [['PW_GROUPS' => self::ACCOUNT_GROUP,
+			'PW_USERS' => "_pfblockerng:*:753:0::0:0:pfBlockerNG Core:/nonexistent:/usr/sbin/nologin\n"], ':753:0:'];
 	}
 
-	/** Issue #4229: an id or a name another account holds is never taken over, and Core is not started as anyone else. */
+	/** Issue #4229: an account named _pfblockerng that is not Core's shape is never taken over, and Core is not started as it. */
 	#[DataProvider('accountsCoreCannotUse')]
 	public function testStartRefusesAnAccountCoreCannotUseAndLaunchesNothing(array $scenario, string $named): void
 	{
@@ -256,26 +282,34 @@ final class PfbCoreServiceTest extends TestCase
 		[$status, $out] = $this->rc('start');
 
 		$this->assertSame(1, $status, $out);
-		$this->assertNotContains('launch', $this->lines('events'));
-		$adds = array_values(preg_grep('~^pw (group|user)add~', $this->lines('events')));
-		$this->assertSame(isset($scenario['PW_ADD_EXIT']) ? ['pw groupadd -n _pfblockerng -g 1500'] : [], $adds, 'an account was added over one another holds');
+		$this->assertSame([], $this->lines('events'), 'an account was added, or Core launched');
 		$log = implode("\n", $this->lines('logger'));
-		$this->assertStringContainsString("Core's account _pfblockerng (uid and gid 1500)", $log);
+		$this->assertStringContainsString("Core's account _pfblockerng is not pfBlockerNG's", $log);
 		$this->assertStringContainsString($named, $log);
 	}
 
-	/** Issue #4229: the refusal names the account that holds the id, never its password hash (pw usershow prints it to root). */
+	public function testStartReportsAnAccountItCouldNotMakeAndLaunchesNothing(): void
+	{
+		$this->arrangeInstalled(scenario: ['PW_GROUPS' => '', 'PW_USERS' => '', 'PW_ADD_EXIT' => '1']);
+
+		[$status, $out] = $this->rc('start');
+
+		$this->assertSame(1, $status, $out);
+		$this->assertSame(['pw groupadd -n _pfblockerng -g 753'], $this->lines('events'));
+		$this->assertStringContainsString("Core's account _pfblockerng could not be made", implode("\n", $this->lines('logger')));
+	}
+
+	/** Issue #4229: the refusal names the record, never its password hash (pw usershow prints it to root). */
 	public function testStartRefusalLogsNoPasswordHash(): void
 	{
-		$this->arrangeInstalled(scenario: ['PW_GROUPS' => "staff2:\$6\$grouphash:1500:\n",
-			'PW_USERS' => "someone:\$6\$userhash:1500:1500::0:0::/home/someone:/bin/sh\n"]);
+		$this->arrangeInstalled(scenario: ['PW_GROUPS' => "_pfblockerng:\$6\$grouphash:753:\n",
+			'PW_USERS' => "_pfblockerng:\$6\$userhash:753:753::0:0:Someone:/home/someone:/bin/sh\n"]);
 
 		[$status, $out] = $this->rc('start');
 
 		$this->assertSame(1, $status, $out);
 		$log = implode("\n", $this->lines('logger'));
-		$this->assertStringContainsString('someone', $log);
-		$this->assertStringContainsString('staff2', $log);
+		$this->assertStringContainsString('/home/someone', $log);
 		$this->assertStringNotContainsString('hash', $log);
 	}
 

@@ -1,16 +1,18 @@
-"""Issue #4229: Core and its Update worker run as their own account, ``_pfblockerng`` (uid and gid 1500), never as root.
+"""Issue #4229: Core and its Update worker run as their own account, ``_pfblockerng``, never as root.
 
-The rc start makes the account when it is missing and refuses an id or a name another account holds. Before each Core
+The rc start makes the account when it is missing, with uid and gid 753 when both are free and else with ids pw
+picks, and refuses an account of that name that is not pfBlockerNG's shape. Before each Core
 start the Outpost hands Core's folders to the account: ``/usr/local/etc/pfb_core`` (state),
 ``/var/db/pfblockerng/core``, ``/var/log/pfblockerng/core`` and ``/usr/local/share/pfb_core``.
 ``/var/db/pfblockerng`` itself stays root's, with the settings snapshots the released packages restore. The first start
 after the upgrade from 4.0 (Core's state folder still root's) moves 4.0's data into Core's folders as root first, then
-hands every tree over.
+hands every tree over; so does a start whose account was lost and made again with other ids (Core's folders a uid no
+account has).
 
 All slow VM I/O runs once, in the module fixture (the smoke workflow caps a test body at 30 s, not fixtures); the bodies
 only assert on what it observed. Order: the deployed package, an Update, then the box put back
-as 4.0 left it (Core's data at the top, every tree root's, the feed's source gone) and started, then an account another
-user's uid squats, then the account removed and the service started again.
+as 4.0 left it (Core's data at the top, every tree root's, the feed's source gone) and started, then the account lost
+with gid 753 taken, then an account of that name not pfBlockerNG's, then the account removed with 753 free again.
 """
 
 from __future__ import annotations
@@ -31,6 +33,9 @@ TOP = "/var/db/pfblockerng"
 CORE_FOLDERS = ("/usr/local/etc/pfb_core", f"{TOP}/core", "/var/log/pfblockerng/core", "/usr/local/share/pfb_core")
 TREES = " ".join(CORE_FOLDERS)
 OTHER_TREES = " ".join(f for f in CORE_FOLDERS if f != f"{TOP}/core")  # 4.0 had no subfolder: its data sat at the top
+ID = "753"
+SQUAT = "squat4229"  # a group that takes gid 753
+DROP = f"{{ /usr/sbin/pw userdel {ACCOUNT}; /usr/sbin/pw groupdel {ACCOUNT}; }} 2>/dev/null"  # Core's account, if any
 MARKER = "/tmp/pfb_smoke_4229.marker"
 SNAPSHOT = f"{TOP}/settings-4.0.xml"
 
@@ -52,11 +57,15 @@ class CoreUserObservation:
     sinkholes_after_upgrade: bool
     resource_after_upgrade: str  # GetResources on the DNSBL manifest: "<status> <kind>"
     upgrade_update_result: str  # the first Update after the upgrade, the feed's source gone
-    squatted_status: int
-    squatted_core: str  # a pfb-core still running after the refused start
-    squatted_log: str
+    fallback_account: str  # pw usershow of the account made again while gid 753 was taken
+    fallback_creds: str
+    fallback_strays: str  # in Core's trees, still the lost account's (a uid with no account)
+    refused_status: int
+    refused_core: str  # a pfb-core still running after the refused start
+    refused_log: str
     recreated_account: str
     recreated_creds: str
+    recreated_strays: str
 
 
 def _creds(vm: SmokeVM) -> str:
@@ -103,7 +112,12 @@ def core_user_vm(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[SmokeV
         yield smoke_vm
     finally:
         h.collect_host_diagnostics(smoke_vm)
-        smoke_vm.ssh(f"/usr/sbin/pw userdel squatter4229 2>/dev/null; {RC} start; /bin/rm -f {MARKER}", timeout=60)
+        smoke_vm.ssh(
+            f"/usr/sbin/pw groupdel {SQUAT} 2>/dev/null; "
+            f"/usr/sbin/pw usershow -n {ACCOUNT} | /usr/bin/grep -q ':pfBlockerNG Core:' || {DROP}; "
+            f"{RC} start; /bin/rm -f {MARKER}",
+            timeout=60,
+        )
 
 
 @pytest.fixture(scope="module")
@@ -153,23 +167,34 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
     snapshot = vm.ssh(f"/usr/bin/stat -f '%Su %Lp' {SNAPSHOT}").stdout.strip()
     vm.ssh(f"/bin/rm -f {SNAPSHOT}")  # the placeholder is no snapshot for later cases to restore
 
-    # Given uid 1500 held by another user (in nogroup: only its uid is taken), when the service starts, Core is not
-    # started as anyone
-    squat = vm.ssh(
-        f"{RC} stop; /usr/sbin/pw userdel {ACCOUNT} 2>/dev/null; "
-        "/usr/sbin/pw useradd squatter4229 -u 1500 -g 65533 -d /nonexistent -s /usr/sbin/nologin -h -",
+    # Given the account lost and gid 753 another group's, when the service starts, the account is made with ids pw
+    # picks, and Core's folders, the lost account's, are handed to it
+    vm.ssh(
+        f"{RC} stop; {DROP}; /usr/sbin/pw groupadd {SQUAT} -g {ID}",
         timeout=60,
     )
-    assert squat.returncode == 0, f"the squatter could not be made: {squat.stdout}{squat.stderr}"
-    squatted_status = vm.ssh(f"{RC} start", timeout=60).returncode
-    squatted_core = vm.ssh("/bin/pgrep -lf 'pfb-core --link-fd'").stdout.strip()
-    squatted_log = vm.ssh("/usr/bin/grep -h 'pfb_core' /var/log/system.log | /usr/bin/tail -n 5").stdout
+    _restart(vm)
+    fallback_account = vm.ssh(f"/usr/sbin/pw usershow -n {ACCOUNT}").stdout.strip()
+    fallback_creds = _creds(vm)
+    fallback_strays = _strays(vm, newer=False)
 
-    # Given the account gone (as a base upgrade may leave it), when the service starts, the account is made again
-    vm.ssh("/usr/sbin/pw userdel squatter4229", timeout=30)
+    # Given an account of that name that is not pfBlockerNG's (a login shell, no comment), when the service starts,
+    # Core is not started as anyone
+    vm.ssh(
+        f"{RC} stop; {DROP}; /usr/sbin/pw groupadd {ACCOUNT} && "
+        f"/usr/sbin/pw useradd {ACCOUNT} -g {ACCOUNT} -d /nonexistent -s /bin/sh -h -",
+        timeout=60,
+    )
+    refused_status = vm.ssh(f"{RC} start", timeout=60).returncode
+    refused_core = vm.ssh("/bin/pgrep -lf 'pfb-core --link-fd'").stdout.strip()
+    refused_log = vm.ssh("/usr/bin/grep -h 'pfb_core' /var/log/system.log | /usr/bin/tail -n 5").stdout
+
+    # Given no account and 753 free again, when the service starts, the account is made with 753 and gets Core's folders
+    vm.ssh(f"{DROP}; /usr/sbin/pw groupdel {SQUAT}", timeout=30)
     _restart(vm)
     recreated_account = vm.ssh(f"/usr/sbin/pw usershow -n {ACCOUNT}").stdout.strip()
     recreated_creds = _creds(vm)
+    recreated_strays = _strays(vm, newer=False)
 
     return CoreUserObservation(
         domain=domain,
@@ -185,18 +210,34 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
         sinkholes_after_upgrade=sinkholes,
         resource_after_upgrade=resource,
         upgrade_update_result=upgrade_update_result,
-        squatted_status=squatted_status,
-        squatted_core=squatted_core,
-        squatted_log=squatted_log,
+        fallback_account=fallback_account,
+        fallback_creds=fallback_creds,
+        fallback_strays=fallback_strays,
+        refused_status=refused_status,
+        refused_core=refused_core,
+        refused_log=refused_log,
         recreated_account=recreated_account,
         recreated_creds=recreated_creds,
+        recreated_strays=recreated_strays,
     )
 
 
-def _runs_as_the_account(creds: str) -> bool:
+def _runs_as_the_account(creds: str, uid: str = ID, gid: str = ID) -> bool:
     """procstat -s: PID COMM EUID RUID SVUID EGID RGID SVGID UMASK FLAGS GROUPS, the ids numeric."""
     fields = creds.split()
-    return len(fields) >= 11 and fields[2:8] == ["1500"] * 6 and fields[-1] == "1500"
+    return len(fields) >= 11 and fields[2:5] == [uid] * 3 and fields[5:8] == [gid] * 3 and fields[-1] == gid
+
+
+def _ours(account: str) -> list[str]:
+    """The uid and gid of a pw usershow record of pfBlockerNG's shape, else []."""
+    fields = account.split(":")
+    if (
+        len(fields) != 10
+        or fields[0] != ACCOUNT
+        or fields[-3:] != ["pfBlockerNG Core", "/nonexistent", "/usr/sbin/nologin"]
+    ):
+        return []
+    return fields[2:4]
 
 
 def test_core_runs_as_its_account_with_its_group_alone(observation: CoreUserObservation) -> None:
@@ -237,18 +278,31 @@ def test_the_upgrade_from_40_hands_cores_data_over_and_keeps_serving_it(observat
     assert obs.upgrade_update_result == "success", f"the first Update after the upgrade: {obs.upgrade_update_result}"
 
 
-def test_an_id_another_account_holds_starts_no_core(observation: CoreUserObservation) -> None:
+def test_a_lost_account_is_made_with_ids_pw_picks_while_753_is_taken_and_gets_cores_folders(
+    observation: CoreUserObservation,
+) -> None:
     obs = observation
-    assert obs.squatted_status != 0
-    assert obs.squatted_core == "", f"a Core runs: {obs.squatted_core!r}"
-    assert f"Core's account {ACCOUNT} (uid and gid 1500)" in obs.squatted_log and "squatter4229" in obs.squatted_log, (
-        obs.squatted_log
+    ids = _ours(obs.fallback_account)
+    assert ids and ids != [ID, ID] and ID not in ids[1:], (
+        f"the account made with gid {ID} taken: {obs.fallback_account!r}"
+    )
+    assert _runs_as_the_account(obs.fallback_creds, *ids), f"Core's credentials: {obs.fallback_creds!r} ({ids})"
+    assert obs.fallback_strays == "", (
+        f"not {ACCOUNT}'s after the lost account's folders were handed over:\n{obs.fallback_strays}"
     )
 
 
-def test_a_missing_account_is_made_again_at_start(observation: CoreUserObservation) -> None:
-    fields = observation.recreated_account.split(":")
-    assert fields[:4] == [ACCOUNT, "*", "1500", "1500"] and fields[-2:] == ["/nonexistent", "/usr/sbin/nologin"], (
-        observation.recreated_account
+def test_an_account_of_that_name_not_pfblockerngs_starts_no_core(observation: CoreUserObservation) -> None:
+    obs = observation
+    assert obs.refused_status != 0
+    assert obs.refused_core == "", f"a Core runs: {obs.refused_core!r}"
+    assert f"Core's account {ACCOUNT} is not pfBlockerNG's" in obs.refused_log and "/bin/sh" in obs.refused_log, (
+        obs.refused_log
     )
-    assert _runs_as_the_account(observation.recreated_creds), observation.recreated_creds
+
+
+def test_a_missing_account_is_made_again_at_start_with_753(observation: CoreUserObservation) -> None:
+    obs = observation
+    assert _ours(obs.recreated_account) == [ID, ID], obs.recreated_account
+    assert _runs_as_the_account(obs.recreated_creds), obs.recreated_creds
+    assert obs.recreated_strays == "", f"not {ACCOUNT}'s after the account was made again:\n{obs.recreated_strays}"

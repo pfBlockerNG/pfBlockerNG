@@ -142,6 +142,10 @@ trait CoreRcSandboxTrait
 					esac
 					shift 2
 				done
+				file="$S/pw.groups"; [ "$cmd" = groupadd ] || file="$S/pw.users"
+				# with no -u (useradd) or -g (groupadd), pw picks the first id from 1000 the file does not hold; -g names a group
+				[ -n "$id" ] || id="$(awk -F: 'BEGIN { n = 1000 } $3 >= n { n = $3 + 1 } END { print n }' "$file")"
+				case "$gid" in '' | *[!0-9]*) [ -z "$gid" ] || gid="$(awk -F: -v g="$gid" '$1 == g { print $3 }' "$S/pw.groups")" ;; esac
 				if [ "$cmd" = groupadd ]; then
 					printf '%s:*:%s:\n' "$name" "$id" >> "$S/pw.groups"
 				else
@@ -313,7 +317,7 @@ trait CoreRcSandboxTrait
 		$vars += ['TERM_AFTER' => '1', 'SUPERVISOR_AT' => '0', 'DAEMON_EXIT' => '0', 'LOCKF_EXIT' => '', 'KILL_IGNORED' => '',
 			'LOCK_VAR' => static::rcService()['lock_var'], 'DAEMON_PIDFILE' => $this->rcPath('daemon_pidfile'), 'SUPERVISOR_PID' => '3001',
 			'UNBOUND_UID' => '59', 'UNBOUND_GID' => '60', // Core's account exists, as on any box the service started on once (issue #4229)
-			'PW_GROUPS' => "_pfblockerng:*:1500:\n", 'PW_USERS' => "_pfblockerng:*:1500:1500::0:0:pfBlockerNG Core:/nonexistent:/usr/sbin/nologin\n",
+			'PW_GROUPS' => "_pfblockerng:*:753:\n", 'PW_USERS' => "_pfblockerng:*:753:753::0:0:pfBlockerNG Core:/nonexistent:/usr/sbin/nologin\n",
 			'PW_ADD_EXIT' => '0'];
 		file_put_contents("{$state}/scenario", implode('', array_map(
 			static fn (string $k, string $v): string => "{$k}=" . escapeshellarg($v) . "\n",

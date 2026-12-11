@@ -3183,9 +3183,10 @@ const PFB_CORE_FEED_STATES = ['enabled' => 'Enabled', 'disabled' => 'Disabled', 
 $pfb['core_socket'] = '/var/run/pfb_core/api.sock';
 // issue #3842: Core's own storage and lock, its account's alone (0700, issue #4229). Not under /var: it survives a RAM-disk reboot.
 $pfb['core_state'] = '/usr/local/etc/pfb_core';
-// issue #4229: the account Core and its Update worker run as, never root; its uid and gid are one fixed id
+// issue #4229: the account Core and its Update worker run as, never root, found by its name; it is made with uid and gid PFB_CORE_ID
+// when both are free (free in freebsd-ports' UIDs and GIDs, and below pw's and pfSense's own ranges), else with ids pw picks
 const PFB_CORE_USER = '_pfblockerng';
-const PFB_CORE_UID = 1500;
+const PFB_CORE_ID = 753;
 $pfb['core_log'] = '/var/log/pfblockerng/core.log';
 // issue #4303: Core's pid, which the Outpost writes; daemon(8)'s child is the Outpost, whose pid is in core_outpost_pidfile
 $pfb['core_pidfile'] = '/var/run/pfb_core.pid';
@@ -3545,7 +3546,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 		$coreUser .= ' --core-folder ' . escapeshellarg($folder);
 	}
 	$account = PFB_CORE_USER;
-	$id = PFB_CORE_UID;
+	$id = PFB_CORE_ID;
 	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} --unbound-conf {$unboundConf}{$coreUser} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
 	$quiet = PFB_CORE_RC_QUIET;
 	$launch = "\t{$daemon}{$quiet}\n";
@@ -3605,39 +3606,39 @@ EOF;
 		fi
 	done
 
-	# issue #4229: Core runs as its own account, made here when it is missing (a base upgrade may drop it). An id or a name another
-	# account holds is never taken over: Core is not started. pw shows root each record's password hash, dropped from every record
-	# kept, as the refusal logs them
-	group="\$(/usr/sbin/pw groupshow -g {$id} 2>/dev/null)"
-	group="\${group:+\${group%%:*}:\${group#*:*:}}"
-	named="\$(/usr/sbin/pw groupshow -n {$account} 2>/dev/null)"
-	named="\${named:+\${named%%:*}:\${named#*:*:}}"
-	taken=
-	case "\${group}|\${named}" in
-	'|') ;;
-	"{$account}:"*) [ "\${group}" = "\${named}" ] || taken="\${group} \${named}" ;;
-	*) taken="\${group} \${named}" ;;
-	esac
-	user="\$(/usr/sbin/pw usershow -u {$id} 2>/dev/null)"
+	# issue #4229: Core runs as its own account, which is Core's by its name and its shape (the comment, home and shell below), whatever
+	# its ids. A missing account is made, with uid and gid {$id} when both are free, else with ids pw picks; an account of that name with
+	# another shape is never taken over: Core is not started. pw shows root a record's password hash, dropped from the records logged
+	user="\$(/usr/sbin/pw usershow -n {$account} 2>/dev/null)"
 	user="\${user:+\${user%%:*}:\${user#*:*:}}"
-	named="\$(/usr/sbin/pw usershow -n {$account} 2>/dev/null)"
-	named="\${named:+\${named%%:*}:\${named#*:*:}}"
-	usergroup="\${user#*:*:}"
-	case "\${user}|\${named}" in
-	'|') ;;
-	"{$account}:"*) [ "\${user}" = "\${named}" ] && [ "\${usergroup%%:*}" = {$id} ] || taken="\${taken} \${user} \${named}" ;;
-	*) taken="\${taken} \${user} \${named}" ;;
-	esac
-	if [ -n "\${taken}" ]; then
-		/usr/bin/logger -p daemon.err -t pfb_core "ERROR [{$prefix}] Core's account {$account} (uid and gid {$id}) cannot be made: another account holds its id or name (\${taken# }) - not started"
-		exit 1
-	fi
-	if { [ -n "\${group}" ] || /usr/sbin/pw groupadd -n {$account} -g {$id}; } &&
-		{ [ -n "\${user}" ] || /usr/sbin/pw useradd -n {$account} -u {$id} -g {$id} -c 'pfBlockerNG Core' -d /nonexistent -s /usr/sbin/nologin -h -; }; then
-		:
+	group="\$(/usr/sbin/pw groupshow -n {$account} 2>/dev/null)"
+	group="\${group:+\${group%%:*}:\${group#*:*:}}"
+	gid="\${group#*:}"
+	gid="\${gid%%:*}"
+	if [ -n "\${user}" ]; then
+		usergid="\${user#*:*:}"
+		ours=
+		case "\${user}" in
+		*":pfBlockerNG Core:/nonexistent:/usr/sbin/nologin") [ -z "\${group}" ] || [ "\${usergid%%:*}" != "\${gid}" ] || ours=1 ;;
+		esac
+		if [ -z "\${ours}" ]; then
+			/usr/bin/logger -p daemon.err -t pfb_core "ERROR [{$prefix}] Core's account {$account} is not pfBlockerNG's (\${user} \${group}) - not started"
+			exit 1
+		fi
 	else
-		/usr/bin/logger -p daemon.err -t pfb_core "ERROR [{$prefix}] Core's account {$account} (uid and gid {$id}) could not be made - not started"
-		exit 1
+		ids={$id}
+		if /usr/sbin/pw usershow -u {$id} >/dev/null 2>&1; then
+			ids=
+		fi
+		case "\$(/usr/sbin/pw groupshow -g {$id} 2>/dev/null)" in '' | "{$account}:"*) ;; *) ids= ;; esac
+		[ -z "\${group}" ] || [ "\${gid}" = {$id} ] || ids=
+		if { [ -n "\${group}" ] || /usr/sbin/pw groupadd -n {$account} \${ids:+-g "\${ids}"}; } &&
+			/usr/sbin/pw useradd -n {$account} \${ids:+-u "\${ids}"} -g {$account} -c 'pfBlockerNG Core' -d /nonexistent -s /usr/sbin/nologin -h -; then
+			:
+		else
+			/usr/bin/logger -p daemon.err -t pfb_core "ERROR [{$prefix}] Core's account {$account} could not be made - not started"
+			exit 1
+		fi
 	fi
 
 {$certWrite}
