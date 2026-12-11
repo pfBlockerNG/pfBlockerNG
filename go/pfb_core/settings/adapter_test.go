@@ -299,7 +299,7 @@ func TestAFailingAdapterFailsTheCallAndKeepsTheLastValues(t *testing.T) {
 		{name: "revision a string", reply: `{"version":1,"revision":"3","settings":{}}`, want: "revision"},
 		{name: "settings missing", reply: `{"version":1,"revision":8}`, want: "settings"},
 		{name: "an unknown key", reply: `{"version":1,"revision":8,"settings":{},"extra":1}`, want: "not one JSON object"},
-		{name: "an invalid value", reply: `{"version":1,"revision":8,"settings":{"dns":{"decisionCacheMax":-1}}}`, want: "dns.decisionCacheMax"},
+		{name: "an invalid value", reply: `{"version":1,"revision":8,"settings":{"dns":{"decisionCacheMax":1.5}}}`, want: "dns.decisionCacheMax"},
 		{name: "an unknown projection", reply: `{"version":1,"revision":8,"settings":{"nosuch":{}}}`, want: "nosuch"},
 		{name: "an unknown field", reply: `{"version":1,"revision":8,"settings":{"dns":{"nosuch":1}}}`, want: "dns.nosuch"},
 		{name: "a projection that is not an object", reply: `{"version":1,"revision":8,"settings":{"dns":[]}}`, want: "not one JSON object"},
@@ -341,7 +341,7 @@ func TestAFailingAdapterFailsTheCallAndKeepsTheLastValues(t *testing.T) {
 }
 
 func TestLoadFailsWhenTheAdapterDoes(t *testing.T) {
-	f := newFakeAdapter(t, `{"version":1,"revision":8,"settings":{"dns":{"decisionCacheMax":-1}}}`)
+	f := newFakeAdapter(t, `{"version":1,"revision":8,"settings":{"dns":{"decisionCacheMax":1.5}}}`)
 	if st, err := Load(&AdapterBackend{Path: f.path}, Production()); err == nil || st != nil ||
 		!strings.Contains(err.Error(), "dns.decisionCacheMax") {
 		t.Errorf("Load over a reply with an invalid value = %v, %v, want no store and an error naming dns.decisionCacheMax", st, err)

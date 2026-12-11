@@ -94,7 +94,7 @@ func TestTheSchemaNamesEveryDnsFieldWithItsTypeAndDefault(t *testing.T) {
 		"pslIncludePrivate": "bool true", "pslAllowPrivate": "bool false",
 		"pslFeedPrivatePolicy": `enum "honor" [ignore apex honor]`, "pslFeedIcannPolicy": `enum "honor" [ignore apex honor]`,
 		"idnMode": `enum "off" [off confusable on]`, "idnBlockMalicious": "bool true", "idnEscalateSuspicious": "bool false",
-		"decisionCacheMax": "int 10000 0..5000000", "cnameValidation": "bool false",
+		"decisionCacheMax": "int 10000 1000..5000000", "cnameValidation": "bool false",
 		"control": "bool false", "controlLegacy": "bool false requires control", "regexCap": "bool false",
 		"metricsClientIp": "bool false",
 		"noAaaa":          "bool false", "noAaaaList": "list []", "groupPolicy": "bool false", "groupPolicyBypassList": "list []", // #4036

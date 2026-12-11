@@ -103,7 +103,7 @@ func TestCheckSettingsNamesEverySettingAtFault(t *testing.T) {
 		doc  string
 		want []string
 	}{
-		{`{"nosuch":{},"ingest":{"skipFeedLimit":7},"dns":{"decisionCacheMax":5000001,"nosuch":1}}`,
+		{`{"nosuch":{},"ingest":{"skipFeedLimit":7},"dns":{"decisionCacheMax":1.5,"nosuch":1}}`,
 			[]string{"dns.decisionCacheMax", "dns.nosuch", "ingest.skipFeedLimit", "nosuch"}},
 		// policy/ip comes before feeds/geoip in the schema, after it by name
 		{`{"feeds/geoip":{"nosuch":1},"policy/ip":{"nosuch":1}}`, []string{"policy/ip.nosuch", "feeds/geoip.nosuch"}},
@@ -133,13 +133,13 @@ func TestCheckSettingsNamesEverySettingAtFault(t *testing.T) {
 // load, its first field error is the one the load reports.
 func TestCheckSettingsRefusesWhatCoreRefusesToLoad(t *testing.T) {
 	for _, projections := range []string{
-		`{"dns":{"decisionCacheMax":-1}}`,
+		`{"dns":{"decisionCacheMax":1.5}}`,
 		`{"dns":{"idnMode":"all"}}`,
 		`{"ingest":{"proxyUrl":"ftp://x"}}`,
 		`{"feeds/ipv4":{"groups":[{"name":"a","action":"nosuch"}]}}`,
 		`{"feeds/ipv4":{"groups":[{"name":"a"},{"name":"a"}]}}`,
-		`{"ingest":{"proxyUrl":"ftp://x"},"dns":{"idnMode":"all","decisionCacheMax":-1}}`, // the first of several
-		`{"nosuch":{},"dns":{"decisionCacheMax":-1}}`,                                     // a field before an unknown projection
+		`{"ingest":{"proxyUrl":"ftp://x"},"dns":{"idnMode":"all","decisionCacheMax":1.5}}`, // the first of several
+		`{"nosuch":{},"dns":{"decisionCacheMax":1.5}}`,                                     // a field before an unknown projection
 	} {
 		code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, projections)
 		if code != 1 {
@@ -183,7 +183,7 @@ func TestCheckSettingsReportsWhatTheLoadLeavesOut(t *testing.T) {
 		errors int
 	}{
 		{`{"feeds/ipv4":{"groups":[{"name":"!!!"}]}}`, 0, 0},
-		{`{"feeds/ipv4":{"groups":[{"name":"!!!"}]},"dns":{"decisionCacheMax":-1}}`, 1, 1},
+		{`{"feeds/ipv4":{"groups":[{"name":"!!!"}]},"dns":{"decisionCacheMax":1.5}}`, 1, 1},
 	} {
 		code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, tc.doc)
 		if code != tc.code {
@@ -222,7 +222,7 @@ func TestCheckSettingsChangesNothing(t *testing.T) {
 
 	cwd := t.TempDir()
 	t.Chdir(cwd)
-	for _, doc := range []string{`{"dns":{"decisionCacheMax":7000}}`, `{"dns":{"decisionCacheMax":-1}}`} {
+	for _, doc := range []string{`{"dns":{"decisionCacheMax":7000}}`, `{"dns":{"decisionCacheMax":1.5}}`} {
 		if code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, doc); code != 0 && code != 1 {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q; want 0 or 1", doc, code, stdout, stderr)
 		}
