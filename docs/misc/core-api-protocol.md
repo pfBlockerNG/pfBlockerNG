@@ -331,7 +331,9 @@ as its quarter hour would, though the scheduled-work off switch is present: the 
 again); outside the window it waits for the window. A save page never sends it: a deferred page's change waits for the
 next Update. Any other parameter is `invalid_argument`.
 
-A failed notice never blocks or undoes the Outpost's change: it is reported, and the next maintenance run sends it again.
+A failed notice never blocks or undoes the Outpost's change: it is reported. The next maintenance run sends
+`SettingsChanged`, without `pendingApply`, only when the revisions differ; a change that waits for an apply is found by
+Core's next quarter hour, which reads the pending marker again.
 
 When Core hosts pfB-DNS, the answer also carries `dnsGeneration` (#4303), the pfB-DNS reconfigure generation this notice started,
 and `dnsInstance` (#4459), the Core instance it belongs to ([GetDNSStatus](#getdnsstatus)'s `instance`). Core answers before

@@ -484,7 +484,7 @@ test_smoke_suppression.py::test_suppression_v4_bare_host_removed 6.73
 test_smoke_suppression.py::test_suppression_v4_carves_containing_range_spares_sibling 13.34
 test_smoke_suppression.py::test_suppression_v4_subnet_mask_carves_at_granularity 6.55
 test_smoke_suppression.py::test_suppression_v6_carves_containing_range_spares_sibling 6.69
-test_smoke_tick.py 60.57
+test_smoke_tick.py 19.58
 test_smoke_tick.py::test_maintenance_asks_core_for_no_update 10.00
 test_smoke_tick.py::test_maintenance_wiped_ledger_regrows_no_duty_rows 8.46
 test_smoke_tick.py::test_tick_verbs_are_retired 1.12

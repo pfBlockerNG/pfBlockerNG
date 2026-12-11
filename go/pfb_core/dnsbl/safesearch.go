@@ -21,7 +21,7 @@ type ssHost struct {
 	nxdomain      bool
 }
 
-// SafeSearchTable is today's SafeSearch stage (pfblockerng_apply.inc, "Loading DNSBL SafeSearch", then pfb_ss_csv()): the
+// SafeSearchTable is the SafeSearch stage the PHP apply ran ("Loading DNSBL SafeSearch", then pfb_ss_csv()): the
 // rows of the package's lists pfb_dnsbl.<name>.conf in dir that the policy turns on, a host and its www. variant (an
 // nxdomain host once). A CNAME row carries its target and no fallback address: the PHP stage resolved the target's
 // addresses (pfb_ss_resolve_target(), removed in #4599); Core leaves that to pfB-DNS (owner, 2026-11-23). nil when no host is listed: no body

@@ -201,7 +201,7 @@ tests collected) would fail that shard spuriously. An explicit `N` should stay a
 
 ### Isolated scheduled-maintenance acceptance
 
-Ordinary smoke retains `.pfb_cron_disable` and drives explicit `tick` controls.
+Ordinary smoke retains `.pfb_cron_disable` and starts Core's Updates and maintenance explicitly.
 Only the owner-approved production-cadence case accepts a bounded exception:
 
 ```sh
