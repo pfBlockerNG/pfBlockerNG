@@ -1483,16 +1483,18 @@ step below, run by the unowned copy at boot, calls `pkg`. Key properties:
   trust store included, so removing our repository conf is enough. To drop the copy itself, delete
   `/usr/local/etc/rc.d/pfblockerng_repo_restore.sh`; the next run of an installed package's
   hook writes it again.
-- **Folded detection (KISS):** edition = "`/etc/product_label` contains `Plus`" → `plus`, else
-  `ce`; version = major.minor of `/etc/version`, with any dash suffix (e.g. `-BETA`/`-RC`)
-  stripped FIRST. This **mirrors** `catalog_name_from_version()` in
+- **Folded detection (KISS):** version = major.minor of `/etc/version`, with any dash suffix
+  (e.g. `-BETA`/`-RC`) stripped FIRST; edition = `pfsense` from 26.10 on (one unified catalogue,
+  whatever the product label still says during the first boot after the upgrade), otherwise
+  "`/etc/product_label` contains `Plus`" → `plus`, else `ce`. This **mirrors** `catalog_name_from_version()` in
   `scripts/build-repo-portable.py` exactly, including that strip — a live box's `/etc/version`
   can carry a pre-release suffix the matrix's version never does (issue #1786), and the
   producers strip it identically so a pre-release box and the publisher agree on one catalog
   dir (issue #1965); there is **no** separate `/lib` detection helper (it is
-  folded into the one self-contained hook file). **issue #1806:** the catalog is arch-less, so
-  the hook no longer calls `pkg config abi` at all (it used to read the arch leaf; there is no
-  arch leaf to read any more) — one fewer moving part, and it no longer needs `pkg` on the PATH.
+  folded into the one self-contained hook file). **issue #1806:** release catalogues are arch-less, so
+  the hook never calls `pkg config abi` and needs no `pkg` on the PATH. Nightly publishes one
+  catalogue per architecture (#4322): its conf ends in `/<arch>`, named as `uname -p` names it
+  (`amd64` or `aarch64`).
 - **Byte-identical output:** the conf body the hook writes is byte-for-byte identical to
   `build-repo.sh --print-conf` and `build-repo-portable.py --print-conf` (drift-pinned by
   `tests/test_repo_conf_generators.py` across the three producers).
