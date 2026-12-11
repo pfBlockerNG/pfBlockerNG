@@ -816,6 +816,22 @@ final class OutpostApplyTest extends TestCase
 		$this->assertTrue($r['resultLines'][0]['ipChanged']);
 	}
 
+	/**
+	 * #4598: WHEN an IP unlock re-blocks a table outside the request and its replace fails THEN the apply fails (exit 1), though
+	 * no requested resource did: the unlock marker is spent, so Core must owe the apply for its retry to repair the table.
+	 */
+	public function testAFailedReblockOfATableOutsideTheRequestFailsTheApply(): void
+	{
+		$apply = self::at([self::ABUSE => ['2', self::OLD], self::BETA => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Beta_v4.replace']];
+		$apply['files']['ip_unlock'] = [''];	// the Alerts page's IP unlock: every table is re-blocked
+		$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => [self::unchanged(self::ABUSE, '2')]];
+		$r = $this->applyOnce($apply, ['Abuse', 'Beta']);
+
+		$this->assertContains('pfB_Beta_v4 replace', self::verbs($r), 'before: the unlock re-blocked the table outside the request');
+		$this->assertSame([], self::failedPairs($r), 'before: no requested resource failed');
+		$this->assertSame(1, $r['exit'], $r['log']);
+	}
+
 	/** An empty kernel table is replaced from the mirror, though the cursor would allow a delta. */
 	public function testAnEmptyKernelTableIsReplacedWhateverTheMode(): void
 	{
