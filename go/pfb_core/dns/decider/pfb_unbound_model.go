@@ -405,10 +405,9 @@ type lruItem[V any] struct {
 	value V
 }
 
-// lruCache is the bounded, LRU-evicting store for decisionDB. Recency is bumped on both get and set; once its bound
-// is exceeded the least-recently-used entry is evicted (maxsize <= 0: decisionDBMaxDefault, never unbounded, issue #4607).
-// Python takes the lock only when the module runs threaded; an uncontended sync.Mutex costs nothing, so every operation
-// takes it.
+// lruCache is the bounded, LRU-evicting store for decisionDB: get and set bump recency, and past bound() the
+// least-recently-used entry is evicted. Python locks only when threaded; an uncontended sync.Mutex costs nothing, so
+// every operation takes it.
 type lruCache[V any] struct {
 	mu      sync.Mutex
 	maxsize int
