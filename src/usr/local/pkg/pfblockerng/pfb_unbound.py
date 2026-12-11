@@ -8236,9 +8236,9 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 # Memoize the DNSBL verdict on the name's Decision (block OR allow), so
                 # this name is decided once; the other axes share the same entry. The
                 # memo is stamped with THIS query's snapshot generation (issue #1074).
-                # The validator's own lookup is not memoized, so the first client query
-                # still evaluates the name and logs its IDN alert (issue #4606).
-                if not chain_of_trust:
+                # An IDN alert the validator's own lookup leaves unlogged is not memoized,
+                # so the first client query still evaluates the name and logs it (issue #4606).
+                if not (chain_of_trust and dnsbl.idn_alert is not None):
                     _decision_for(q_name, snap.gen).dnsbl = dnsbl
 
                 # ADR-08: a Confusable-mode ALERT (suspicious/flagged, or malicious with
