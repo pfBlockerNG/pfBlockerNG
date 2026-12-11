@@ -11,8 +11,9 @@ import (
 
 // The schedule projection's parity fixture (issue #3941), tests/core/fixtures/settings_schedule_parity.json, frozen against
 // today's PHP by tests/php/CoreSettingsScheduleParityTest.php. A case holds the config.xml sections, the projection values
-// the adapter reads from them, and the model PHP's pfb_schedule_runtime_config() computes from them (null: PHP rejects the
-// config). Core builds its model from the projections: it must be PHP's, config_hash included.
+// the adapter reads from them, and the model PHP's pfb_schedule_runtime_config() computed from them (null: PHP rejected the
+// config), frozen when that function went with the tick (#4614). Core builds its model from the projections: it must be
+// that model, config_hash included.
 type settingsFixtureCase struct {
 	ID          string `json:"id"`
 	Description string `json:"description"`
@@ -54,7 +55,7 @@ func loadSettingsFixture(t *testing.T) []settingsFixtureCase {
 }
 
 // runtimeModelOfConfig is RuntimeModel and BlacklistExtra over the case's config.xml sections, with the registry's defaults
-// (on, Sunday 00:00) for the General keys it leaves out, as pfb_schedule_runtime_config() reads them.
+// (on, Sunday 00:00) for the General keys it leaves out, as pfb_schedule_runtime_config() read them.
 func (c settingsFixtureCase) runtimeModelOfConfig(t *testing.T) (Model, error) {
 	t.Helper()
 	general := map[string]any{"pfb_scheduled_feed_updates": "on", "pfb_schedule_weekday": "7", "pfb_schedule_hour": "0", "pfb_schedule_minute": "0"}

@@ -80,12 +80,6 @@ final class ScheduleProducerCanonicalizationTest extends TestCase
 			'schedule_hour' => '2', 'schedule_minute' => '30',
 		], $this->schedule($group));
 		$this->assertArrayNotHasKey('dow', $group);
-
-		$model = pfb_schedule_runtime_model(self::GENERAL, ['ipv4' => [], 'ipv6' => [], 'dnsbl' => [$group]]);
-		$this->assertSame(
-			['weekday' => 3, 'hour' => 2, 'minute' => 30],
-			$model['entries']['dnsbl:easy']['override'] ?? NULL
-		);
 	}
 
 	public function testEasyListNonWeeklyOrInvalidWeekdayInheritsDefault(): void
@@ -103,10 +97,6 @@ final class ScheduleProducerCanonicalizationTest extends TestCase
 		], $this->schedule($invalid));
 		$this->assertArrayNotHasKey('dow', $daily);
 		$this->assertArrayNotHasKey('dow', $invalid);
-
-		$model = pfb_schedule_runtime_model(self::GENERAL, ['ipv4' => [], 'ipv6' => [], 'dnsbl' => [$daily]]);
-		$this->assertArrayHasKey('dnsbl:easy', $model['entries']);
-		$this->assertNull($model['entries']['dnsbl:easy']['override']);
 	}
 
 	public function testWizardGroupsInheritDefaultWithCompleteCanonicalRecords(): void
@@ -122,12 +112,6 @@ final class ScheduleProducerCanonicalizationTest extends TestCase
 		$this->assertSame($expected, $this->schedule($dnsbl));
 		$this->assertArrayNotHasKey('dow', $ipv4);
 		$this->assertArrayNotHasKey('dow', $dnsbl);
-
-		$model = pfb_schedule_runtime_model(self::GENERAL, ['ipv4' => [$ipv4], 'ipv6' => [], 'dnsbl' => [$dnsbl]]);
-		$this->assertArrayHasKey('ipv4:wizard_v4', $model['entries']);
-		$this->assertArrayHasKey('dnsbl:wizard', $model['entries']);
-		$this->assertNull($model['entries']['ipv4:wizard_v4']['override']);
-		$this->assertNull($model['entries']['dnsbl:wizard']['override']);
 	}
 
 	public function testProducerFallbacksCanonicalizeInvalidGeneralTokens(): void

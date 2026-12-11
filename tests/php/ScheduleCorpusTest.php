@@ -13,11 +13,11 @@ use PHPUnit\Framework\TestCase;
  *
  * Issue #3941: Core owns the scheduler now, so the PHP functions behind the `next_occurrence`, `plan`, `extra_plan`, `next_due`,
  * `state_valid`, `set_pending` and `record_outcome` sections are gone (RETIRED): the corpus keeps them, Go replays them alone.
- * The PHP sections left are the ones a function of the Outpost still answers: `quiet_hours`, `model` and `blacklist`.
+ * Issue #4614: the `model` and `blacklist` sections retired with pfb_schedule_runtime_model() and pfb_schedule_runtime_config(),
+ * whose last caller was the retired tick (#4599). The PHP section left is the one a function of the Outpost still answers:
+ * `quiet_hours`.
  */
 #[CoversFunction('pfb_quiet_hours_in_window')]
-#[CoversFunction('pfb_schedule_runtime_model')]
-#[CoversFunction('pfb_schedule_runtime_config')]
 final class ScheduleCorpusTest extends TestCase
 {
 	public const CORPUS = __DIR__ . '/../../go/pfb_core/schedule/testdata/schedule.json';
@@ -34,25 +34,19 @@ final class ScheduleCorpusTest extends TestCase
 		'model'           => ['general', 'sections', 'extras'],
 		'blacklist'       => ['blacklist'],
 	];
-	/** Sections whose PHP function the cutover removed; the corpus still holds them for Core's runner. */
-	private const RETIRED = ['next_occurrence', 'plan', 'extra_plan', 'next_due', 'state_valid', 'set_pending', 'record_outcome'];
+	/** Sections whose PHP function is gone (the cutover, #3941; the tick's retirement, #4614); the corpus still holds them for Core's runner. */
+	private const RETIRED = ['next_occurrence', 'plan', 'extra_plan', 'next_due', 'state_valid', 'set_pending', 'record_outcome', 'model', 'blacklist'];
 	private const JSON_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR;
 
-	private mixed $originalPfb = NULL;
-	private mixed $originalConfig = NULL;
 	private string $originalZone = '';
 
 	protected function setUp(): void
 	{
-		$this->originalPfb = $GLOBALS['pfb'];
-		$this->originalConfig = $GLOBALS['config'] ?? NULL;
 		$this->originalZone = date_default_timezone_get();
 	}
 
 	protected function tearDown(): void
 	{
-		$GLOBALS['pfb'] = $this->originalPfb;
-		$GLOBALS['config'] = $this->originalConfig;
 		date_default_timezone_set($this->originalZone);
 	}
 
@@ -110,46 +104,12 @@ final class ScheduleCorpusTest extends TestCase
 	 */
 	public static function evaluate(string $section, array $case): mixed
 	{
-		$zone = isset($case['timezone']) ? new DateTimeZone($case['timezone']) : NULL;
 		switch ($section) {
 			case 'quiet_hours':
 				date_default_timezone_set($case['timezone']);
 				return pfb_quiet_hours_in_window($case['now'], $case['window']);
-			case 'model':
-				$reason = NULL;
-				$model = pfb_schedule_runtime_model($case['general'], $case['sections'], $case['extras'] ?? [], $reason);
-				return $model === NULL ? ['reject' => $reason] : self::modelShape($model);
-			case 'blacklist':
-				$GLOBALS['config'] = [];
-				config_set_path('installedpackages/pfblockerng/config/0', [
-					'pfb_scheduled_feed_updates' => 'on', 'pfb_schedule_weekday' => '3', 'pfb_schedule_hour' => '2', 'pfb_schedule_minute' => '15',
-				]);
-				foreach (['pfblockernglistsv4', 'pfblockernglistsv6', 'pfblockerngdnsbl'] as $list) {
-					config_set_path("installedpackages/{$list}/config", []);
-				}
-				config_set_path('installedpackages/pfblockerngblacklist', $case['blacklist']);
-				$GLOBALS['pfb_test_logger_calls'] = [];
-				$model = pfb_schedule_runtime_config();
-				if ($model === NULL) {
-					$message = (string) (end($GLOBALS['pfb_test_logger_calls'])['message'] ?? '');
-					return ['reject' => preg_replace('/^Schedule: runtime model rejected - /', '', $message)];
-				}
-				return ['enabled' => $model['entries']['extra:bl']['enabled'], 'cadence' => $model['entries']['extra:bl']['cadence']];
 		}
 		throw new RuntimeException("unknown section {$section}");
-	}
-
-	/** @param array<string, mixed> $model */
-	private static function modelShape(array $model): array
-	{
-		$entries = [];
-		foreach ($model['entries'] as $id => $entry) {
-			if ($entry['has_active_rows'] !== TRUE) {
-				throw new RuntimeException("model entry {$id} lacks has_active_rows");
-			}
-			$entries[] = ['id' => $id, 'cadence' => $entry['cadence'], 'enabled' => $entry['enabled'], 'override' => $entry['override']];
-		}
-		return ['scheduled' => $model['scheduled'], 'default' => $model['default'], 'entries' => $entries, 'config_hash' => $model['config_hash']];
 	}
 
 	/** Key order of JSON objects is not part of an answer; list order is. */
