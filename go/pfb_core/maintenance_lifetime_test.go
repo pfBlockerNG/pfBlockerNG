@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -42,6 +43,9 @@ func newMaintenanceLifetimeFixture(t *testing.T) *maintenanceLifetimeFixture {
 	if err := os.Mkdir(state, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// Runs after the peers are released and before TempDir's RemoveAll: a worker Core stopped observing still
+	// publishes its status and removes its stdin file in the state folder after the test body returns (#4617).
+	t.Cleanup(func() { maintenanceLifetimeAwaitWorkers(t, state) })
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, "payload.sock"), Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
@@ -81,6 +85,37 @@ func newMaintenanceLifetimeFixture(t *testing.T) *maintenanceLifetimeFixture {
 		}
 	}()
 	return f
+}
+
+func maintenanceLifetimeAwaitWorkers(t *testing.T, state string) {
+	t.Helper()
+	deadline := time.Now().Add(maintenanceLifetimeTimeout)
+	for !maintenanceLifetimeQuiet(state) {
+		if time.Now().After(deadline) {
+			t.Error("STUCK: a worker still owns the state folder")
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// maintenanceLifetimeQuiet reports whether no worker holds an operation lock or still has its stdin file to remove,
+// the one write a worker makes after it releases its lock.
+func maintenanceLifetimeQuiet(state string) bool {
+	locks, _ := filepath.Glob(filepath.Join(state, "*.lock"))
+	for _, path := range locks {
+		lock, err := os.Open(path)
+		if err != nil {
+			return false
+		}
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		lock.Close()
+		if err != nil {
+			return false
+		}
+	}
+	stdin, _ := filepath.Glob(filepath.Join(state, ".stdin-*"))
+	return len(stdin) == 0
 }
 
 func maintenanceLifetimeQuote(s string) string {
