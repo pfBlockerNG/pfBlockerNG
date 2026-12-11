@@ -226,6 +226,10 @@ Authorization = property of **write**, not call site (generalises
   - **`pfb_cache` retired (issue #3701):** the Resolver cache backup/restore option,
     runtime mirror and reload argument are removed. The migration deletes only the current
     DNSBL preference; saved settings-family snapshots, including 3.3, remain unchanged.
+  - **`dnsbl/pfb_py_cache_max` range (issue #4607):** the decision-cache maximum accepts a whole number
+    from 1000 to 5000000, or blank for the 10000 default; there is no "unlimited" 0. The
+    `issue4607-decision-cache-max-range` migration resets a stored value outside that range to `10000`, and the
+    page shows such a value (a restored pre-fix backup skips the migration) as `10000`.
   - **`dns/pfb_dns` → `PfbToggle`** (issue #3515, pfB-DNS, mirror `$pfb['pfb_dns']`; section `dns` =
     `installedpackages/pfblockerngdns/config/0`, the pfB-DNS settings' own, on **DNS > General**): default Off, sync `policy` (the only `dns` key that syncs, #3770); opt-in,
     pfBlockerNG DNS proxy in front of the DNS Resolver. DNSBL runs only through it, so DNSBL

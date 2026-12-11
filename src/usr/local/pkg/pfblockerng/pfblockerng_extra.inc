@@ -4058,6 +4058,16 @@ function pfb_local_feed_path_migrate(array $sections, string $old, string $new, 
 }
 
 /**
+ * Issue #4607: whether the stored decision-cache maximum is a whole number from 1000 to 5000000.
+ * @param  array<string,mixed> $cfg the stored DNSBL settings section
+ */
+function pfb_decision_cache_max_in_range(array $cfg): bool
+{
+	$max = $cfg['pfb_py_cache_max'] ?? '';
+	return is_string($max) && ctype_digit($max) && (int) $max >= 1000 && (int) $max <= 5000000;
+}
+
+/**
  * Issue #4607: the decision cache has no "unlimited". A saved maximum outside 1000 to 5000000 (0 included) becomes the
  * 10000 default; blank and an absent key already mean that default.
  *
@@ -4066,8 +4076,7 @@ function pfb_local_feed_path_migrate(array $sections, string $old, string $new, 
  */
 function pfb_decision_cache_max_migrate(array $cfg): ?array
 {
-	$max = $cfg['pfb_py_cache_max'] ?? '';
-	if ($max === '' || (is_string($max) && ctype_digit($max) && (int) $max >= 1000 && (int) $max <= 5000000)) {
+	if (($cfg['pfb_py_cache_max'] ?? '') === '' || pfb_decision_cache_max_in_range($cfg)) {
 		return NULL;
 	}
 	$cfg['pfb_py_cache_max'] = '10000';
