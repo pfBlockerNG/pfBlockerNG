@@ -393,12 +393,18 @@ _regen_one() {
     # No %/ here: a base derived from the conf is already bare, except for the
     # degenerate "file://" (a catalogue rooted at /), whose slash is load-bearing.
     _ro_url="${_ro_base}/${_ro_channel}/${_ro_catalog}"
-    if _emit_conf "${_ro_channel}" "${_ro_repo}" "${_ro_url}" > "${_ro_conf}.tmp" 2>/dev/null \
-        && mv "${_ro_conf}.tmp" "${_ro_conf}" 2>/dev/null; then
+    # Each writer stages in a file of its own: rc.start_packages can start an older
+    # package's hook beside the restore script, and both rewrite this conf (#4586).
+    # mktemp's name never ends in .conf, so pkg never reads a staged file. mktemp creates
+    # it 0600; chmod =rw, with no who, gives it the mode the umask gives a new file.
+    # It already exists, so >| writes into it even with set -C on.
+    _ro_tmp="$(mktemp "${_ro_conf}.XXXXXX" 2>/dev/null)" || _ro_tmp=''
+    if [ -n "${_ro_tmp}" ] && _emit_conf "${_ro_channel}" "${_ro_repo}" "${_ro_url}" >| "${_ro_tmp}" 2>/dev/null \
+        && chmod '=rw' "${_ro_tmp}" 2>/dev/null && mv "${_ro_tmp}" "${_ro_conf}" 2>/dev/null; then
         printf '[%s] INFO: regenerated %s -> %s\n' "${name}" "${_ro_conf}" "${_ro_url}" >&2
         _REGEN_CATALOG="${_ro_catalog}"
     else
-        rm -f "${_ro_conf}.tmp" 2>/dev/null
+        [ -z "${_ro_tmp}" ] || rm -f "${_ro_tmp}" 2>/dev/null
         printf '[%s] WARNING: could not rewrite %s\n' "${name}" "${_ro_conf}" >&2
     fi
 }

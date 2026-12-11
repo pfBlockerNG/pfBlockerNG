@@ -483,7 +483,8 @@ pfb_channel_install() {
     _candidate_cleanup() {
         rm -f "${_candidate:-}" "${_hook_tmp:-}" "${_hook_candidate:-}" "${_conf_previous:-}" "${_conf_owned:-}" || :
         if [ -n "${_conf_stage}" ]; then
-            rm -f "${_conf_stage}/${CONF_NAME}.tmp" || :
+            # The generator stages its rewrite in a mktemp sibling of the conf (#4586).
+            rm -f "${_conf_stage}/${CONF_NAME}".* || :
             rmdir "${_conf_stage}/previous" "${_conf_stage}" 2>/dev/null || :
         fi
         [ -z "${_hook_stage}" ] || rmdir "${_hook_stage}" 2>/dev/null || :

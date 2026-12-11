@@ -2664,7 +2664,7 @@ def test_generator_interrupt_cleans_private_candidate_stage() -> None:
         mv = Path(root, "bin", "mv")
         mv.write_text(
             "#!/bin/sh\n"
-            'case "$1" in */.pfb-conf.*/*.conf.tmp) kill -TERM "-$PFB_TEST_INSTALL_PID" ;; esac\n'
+            'case "$1" in */.pfb-conf.*/*.conf.*) kill -TERM "-$PFB_TEST_INSTALL_PID" ;; esac\n'
             'exec /bin/mv "$@"\n'
         )
         mv.chmod(0o755)
@@ -2686,7 +2686,7 @@ def test_failed_artifact_cleanup_still_releases_installer_lock(cleanup: str) -> 
         rm.write_text(
             "#!/bin/sh\n"
             'case "$PFB_TEST_CLEANUP:$#:${2:-}" in\n'
-            "    bulk:6:*|generator:2:*/.pfb-conf.*/*.conf.tmp) "
+            "    bulk:6:*|generator:2:*/.pfb-conf.*/*.conf.*) "
             'printf "fixture denied staging cleanup\\n" >&2; exit 1 ;;\n'
             "esac\n"
             'exec /bin/rm "$@"\n'
