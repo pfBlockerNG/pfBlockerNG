@@ -41,6 +41,7 @@ _PKG_DOUBLE = r"""#!/bin/sh
 printf '%s\n' "$*" >> "${STUB_LOG}"
 case "$1" in
     query)
+        [ "$3" = "pfSense-pkg-pfBlockerNG" ] || exit 1
         case "$2" in
             %R)
                 [ -s "${STUB_DIR}/installed_repo" ] || exit 1
@@ -372,6 +373,56 @@ def test_no_installed_package_means_nothing_to_restore(box: Box, restore: Path) 
     assert box.mutations() == []
 
 
+def test_a_build_installed_with_pkg_add_is_left_alone(box: Box, restore: Path) -> None:
+    """pkg reports `unknown-repository` for a package added from a file, such as a branch
+    build under test. That is not another repository's build, so it stays."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("unknown-repository")
+    box.offer("3.3.12")
+
+    proc = box.run(restore, "start")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.mutations() == []
+    assert box.installed_repo() == "unknown-repository"
+
+
+def test_the_reinstall_runs_without_a_timeout(box: Box, restore: Path, tmp_path: Path) -> None:
+    """The install's post-install step starts pfBlockerNG's daemons. FreeBSD's timeout(1)
+    reaps and finally kills every descendant, so the install runs bare, like install.sh's;
+    only the catalogue update is bounded."""
+    record = tmp_path / "timeout.log"
+    wrapper = tmp_path / "timeout"
+    wrapper.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> "{record}"\nexec "{_TIMEOUT}" "$@"\n')
+    wrapper.chmod(0o755)
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(restore, "start", PFB_TIMEOUT_BIN=str(wrapper), STUB_INSTALLS_FROM="pfblockerng-stable")
+
+    assert proc.returncode == 0, proc.stderr
+    assert f"install -y -f {_PKG}-3.3.12" in box.mutations()
+    timed = record.read_text().splitlines()
+    assert any(" update -r pfblockerng-stable" in line for line in timed), timed
+    assert not any(" install " in line for line in timed), timed
+
+
+def test_at_boot_the_owned_hook_runs_a_restore_script_that_cannot_run_itself(box: Box, restore: Path) -> None:
+    """rc.start_packages executes each script directly, so a copy that lost its executable
+    bit fails at boot; the owned hook runs it instead of leaving the box unrestored."""
+    restore.chmod(0o644)
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(_HOOK, "start", STUB_INSTALLS_FROM="pfblockerng-stable")
+
+    assert proc.returncode == 0, proc.stderr
+    assert _url(box, "stable") == f"{_BASE}/stable/pfsense-26.10"
+    assert box.installed_repo() == "pfblockerng-stable"
+
+
 def test_the_newest_build_the_catalogue_offers_is_installed(box: Box, restore: Path) -> None:
     """Catalogue order is not version order (issue #2393)."""
     box.subscribe("stable", "plus-26.07")
@@ -398,7 +449,14 @@ def test_the_check_runs_once_per_boot(box: Box, restore: Path) -> None:
     assert again.returncode == 0, again.stderr
     assert len(box.mutations()) == 2, "a second run in the same boot must not check again"
 
-    next_boot = box.run(restore, "start", STUB_INSTALLS_FROM="pfSense", PFB_BOOT_ID="boot-2")
+    # ntpd stepping the clock moves kern.boottime, but it is still the same boot.
+    stepped = box.run(restore, "start", STUB_INSTALLS_FROM="pfSense", PFB_BOOT_ID="boot-1-stepped")
+    assert stepped.returncode == 0, stepped.stderr
+    assert len(box.mutations()) == 2, "a clock step must not start a second repair"
+
+    # pfSense empties /var/run at every boot, which takes the marker with it.
+    (box.root / "run" / "pfblockerng_repo_restore.boot").unlink()
+    next_boot = box.run(restore, "start", STUB_INSTALLS_FROM="pfSense")
     assert next_boot.returncode == 0, next_boot.stderr
     assert len(box.mutations()) == 4, "the next boot checks again"
 
@@ -441,12 +499,17 @@ def test_install_time_runs_never_touch_pkg(box: Box, restore: Path) -> None:
 
 
 def test_without_a_channel_conf_the_restore_script_is_inert(box: Box, restore: Path) -> None:
+    """With our repository gone, the copy is all that is left of the package: it must
+    regenerate nothing, restore nothing and write nothing, the trust store included."""
     box.install("pfSense")
+    shutil.rmtree(box.root / "fingerprints")
 
     proc = box.run(restore, "start")
 
     assert proc.returncode == 0, proc.stderr
     assert box.pkg_calls() == []
+    assert not (box.root / "fingerprints").exists(), "the copy outlives the package: it must write no trust store"
+    assert not box.log.exists()
 
 
 def test_two_channel_confs_are_ambiguous_and_nothing_is_reinstalled(box: Box, restore: Path) -> None:

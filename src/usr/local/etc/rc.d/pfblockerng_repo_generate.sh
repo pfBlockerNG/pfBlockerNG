@@ -396,19 +396,19 @@ _regen_one() {
     if _emit_conf "${_ro_channel}" "${_ro_repo}" "${_ro_url}" > "${_ro_conf}.tmp" 2>/dev/null \
         && mv "${_ro_conf}.tmp" "${_ro_conf}" 2>/dev/null; then
         printf '[%s] INFO: regenerated %s -> %s\n' "${name}" "${_ro_conf}" "${_ro_url}" >&2
-        _REGENERATED="${_REGENERATED} ${_ro_channel}"
+        _REGEN_CATALOG="${_ro_catalog}"
     else
         rm -f "${_ro_conf}.tmp" 2>/dev/null
         printf '[%s] WARNING: could not rewrite %s\n' "${name}" "${_ro_conf}" >&2
     fi
 }
 
-# The channels whose conf this run regenerated for this box's catalogue.
-_REGENERATED=''
+# The catalogue this run regenerated a conf for (empty: none was regenerated).
+_REGEN_CATALOG=''
 
 # Write this script's exact bytes to the restore copy, atomically: the copy may be
 # running at that moment (rc.start_packages starts both), and a rename leaves the
-# running shell on the file it opened. 1 when the copy could not be written.
+# running shell on the file it opened.
 _refresh_restore() {
     if cmp -s "${_pfb_self}" "${PFB_RESTORE_HOOK}" 2>/dev/null && [ -x "${PFB_RESTORE_HOOK}" ]; then
         return 0
@@ -423,7 +423,6 @@ _refresh_restore() {
     fi
     rm -f "${_rr_tmp}" 2>/dev/null
     printf '[%s] WARNING: could not write the restore script %s\n' "${name}" "${PFB_RESTORE_HOOK}" >&2
-    return 1
 }
 
 _restore_log() {
@@ -440,6 +439,11 @@ _restore_package() {
     _rp_from="$("${PFB_PKG_BIN}" query '%R' "${RESTORE_PKG}" 2>/dev/null)"
     if [ -z "${_rp_from}" ]; then
         _restore_log "${RESTORE_PKG} is not installed — nothing to restore"
+        return 0
+    fi
+    # pkg's name for a package added from a file, such as a branch build under test.
+    if [ "${_rp_from}" = 'unknown-repository' ]; then
+        _restore_log "${RESTORE_PKG} was added from a file, not a repository — leaving it"
         return 0
     fi
     _rp_built="$("${PFB_PKG_BIN}" query '%At %Av' "${RESTORE_PKG}" 2>/dev/null |
@@ -473,8 +477,10 @@ _restore_package() {
     fi
     # The exact version our catalogue offers, and no -r: -r would confine the
     # dependencies to our repository too, where they are not (issue #3484). The
-    # re-read below proves which repository the build came from.
-    if ! "${PFB_TIMEOUT_BIN}" -k 10 900 "${PFB_PKG_BIN}" install -y -f "${RESTORE_PKG}-${_rp_offered}"; then
+    # re-read below proves which repository the build came from. No timeout(1)
+    # either: the post-install step starts pfBlockerNG's daemons, and FreeBSD's
+    # timeout reaps and finally kills every descendant.
+    if ! "${PFB_PKG_BIN}" install -y -f "${RESTORE_PKG}-${_rp_offered}"; then
         _restore_log "pkg install -f ${RESTORE_PKG}-${_rp_offered} failed — not restored"
         return 0
     fi
@@ -498,36 +504,28 @@ _restore_spawn() {
     [ ! -f "${PFB_TESTING_CONF}" ] || { _rs_count=$((_rs_count + 1)); _rs_channel='testing'; }
     [ ! -f "${PFB_EDGE_CONF}" ] || { _rs_count=$((_rs_count + 1)); _rs_channel='edge'; }
     [ ! -f "${PFB_NIGHTLY_CONF}" ] || { _rs_count=$((_rs_count + 1)); _rs_channel='nightly'; }
-    [ "${_rs_count}" -gt 0 ] || return 0
     mkdir -p "${PFB_REPAIR_LOG%/*}" 2>/dev/null
     if [ "${_rs_count}" -ne 1 ]; then
         _restore_log "${_rs_count} pfBlockerNG channel confs exist and a box subscribes to one — not restoring"
         return 0
     fi
-    case " ${_REGENERATED} " in
-        *" ${_rs_channel} "*) ;;
-        *)
-            _restore_log "the ${_rs_channel} conf was not regenerated for this box — not restoring from it"
-            return 0
-            ;;
-    esac
-    _rs_boot="${PFB_BOOT_ID:-$(/sbin/sysctl -n kern.boottime 2>/dev/null)}"
-    [ -n "${_rs_boot}" ] || {
-        _restore_log "this boot cannot be identified — not restoring"
+    if [ -z "${_REGEN_CATALOG}" ]; then
+        _restore_log "the ${_rs_channel} conf was not regenerated for this box — not restoring from it"
         return 0
-    }
-    [ "$(cat "${PFB_REPAIR_MARKER}" 2>/dev/null)" != "${_rs_boot}" ] || return 0
-    printf '%s\n' "${_rs_boot}" >"${PFB_REPAIR_MARKER}" 2>/dev/null || {
-        _restore_log "could not record this boot in ${PFB_REPAIR_MARKER} — not restoring"
+    fi
+    # pfSense empties /var/run at every boot, so the marker's existence is the boot's
+    # record; set -C creates it atomically, so of two runs only one goes on.
+    if ! (set -C; : >"${PFB_REPAIR_MARKER}") 2>/dev/null; then
+        [ -e "${PFB_REPAIR_MARKER}" ] ||
+            _restore_log "could not record this boot in ${PFB_REPAIR_MARKER} — not restoring"
         return 0
-    }
-    _rs_catalog="$(_detect_catalog "${_rs_channel}")" || return 0
+    fi
     # exec, not a redirection on the call: the shell would keep saved copies of the
     # caller's descriptors open for the repair's whole run, and a caller reading this
     # script's output would wait for the repair after all.
     (
         exec </dev/null >>"${PFB_REPAIR_LOG}" 2>&1
-        _restore_package "${_rs_channel}" "${_rs_catalog%%/*}"
+        _restore_package "${_rs_channel}" "${_REGEN_CATALOG%%/*}"
     ) &
     # Tests only: wait for the repair to finish.
     [ "${PFB_REPAIR_WAIT:-0}" != 1 ] || wait
@@ -546,12 +544,17 @@ pfblockerng_repo_generate_start() {
     # before the copy existed.
     if [ "${name}" = 'pfblockerng_repo_generate' ]; then
         _rs_listed=0
-        [ ! -f "${PFB_RESTORE_HOOK}" ] || _rs_listed=1
-        _refresh_restore || :
+        [ ! -x "${PFB_RESTORE_HOOK}" ] || _rs_listed=1
+        _refresh_restore
         if [ "${_pfb_verb}" = 'start' ] && [ -f "${PFB_RESTORE_HOOK}" ]; then
             [ "${_rs_listed}" -eq 1 ] || sh "${PFB_RESTORE_HOOK}" start
             return 0
         fi
+    fi
+    # The restore copy outlives the package: with no channel conf it touches nothing.
+    if [ "${name}" = 'pfblockerng_repo_restore' ] && [ ! -f "${PFB_STABLE_CONF}" ] &&
+        [ ! -f "${PFB_TESTING_CONF}" ] && [ ! -f "${PFB_EDGE_CONF}" ] && [ ! -f "${PFB_NIGHTLY_CONF}" ]; then
+        return 0
     fi
     # FIRST, and a hard gate: a conf that requires a signature is useless without the
     # key that validates it, and a box that got one could no longer reach the repository
