@@ -108,7 +108,7 @@ func configHash(scheduled bool, def Schedule, entries []Entry) string {
 
 // RuntimeModel builds the scheduler's model from the General settings and the ipv4, ipv6 and dnsbl group lists as
 // config.xml holds them (values as encoding/json decodes into any; only a []any is a list), plus the Extras, in the order
-// the PHP checks run. A rejection's error text is the reason PHP logs.
+// the PHP checks ran. A rejection's error text is the reason PHP logged.
 func RuntimeModel(general, sections map[string]any, extras *Extras) (Model, error) {
 	reject := func(format string, args ...any) (Model, error) { return Model{}, fmt.Errorf(format, args...) }
 	for _, f := range families {
@@ -257,7 +257,7 @@ func identityValid(s string) bool { return s != "0" && identityRe.MatchString(s)
 
 // BlacklistExtra derives the extra:bl job from the Blacklist section (a decoded config array): enabled when the blacklist is
 // on and an item is selected, with a cadence of Weekly only when its frequency is Weekly. The frequency being neither
-// EveryDay nor Weekly disables it. A rejection's error text is the reason PHP logs.
+// EveryDay nor Weekly disables it. A rejection's error text is the reason PHP logged.
 func BlacklistExtra(section map[string]any) (BL, error) {
 	freq, _ := section["blacklist_freq"].(string) // absent or not a string is never EveryDay or Weekly, like PHP's 'Never'
 	v := section["blacklist_selected"]

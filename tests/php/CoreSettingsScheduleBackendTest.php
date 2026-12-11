@@ -615,7 +615,7 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 
 	// ----- what the read normalizes -----
 
-	/** @return array<string, array{0: ?string, 1: bool}> blacklist_enable as stored => what Core's schedule model makes of it (schedule.BlacklistExtra) */
+	/** @return array<string, array{0: ?string, 1: bool}> blacklist_enable as stored => whether categoryUpdates reads as on */
 	public static function enableTokens(): array
 	{
 		return ['Enable' => ['Enable', TRUE], 'a token other than Disable' => ['on', TRUE], 'a case variant of Disable' => ['disable', TRUE],
@@ -629,7 +629,7 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 	}
 
 	#[DataProvider('enableTokens')]
-	public function testCategoryUpdatesReadAsCoresScheduleModelTakesBlacklistEnable(?string $token, bool $on): void
+	public function testCategoryUpdatesReadsOnForABlacklistEnableThatIsNotEmptyOrDisable(?string $token, bool $on): void
 	{
 		$this->arrange([self::BLACKLIST => self::blacklist($token)]);
 

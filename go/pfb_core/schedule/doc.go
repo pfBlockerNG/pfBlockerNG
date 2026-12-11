@@ -1,9 +1,9 @@
 // Package schedule is the Go port of the scheduler's evaluation logic (issue #3938, map #3813). Core's scheduler package
 // calls it, and main.go runs that package when Core starts with --update-cmd (#3941). The frozen corpus in testdata/ is
-// replayed here for every section, and by PHP for the sections whose function remains there.
+// replayed here for every section, and by PHP for the one section whose function remains there (quiet_hours).
 //
-// Each function ports one of pfblockerng_extra.inc's (all but pfb_quiet_hours_in_window were removed, by the cutover, #3941,
-// and by the tick's retirement, #4614: Go is their only copy):
+// Each function ports one of pfblockerng_extra.inc's. All but pfb_quiet_hours_in_window and the shared validator
+// pfb_group_action_valid were removed, by the cutover (#3941) and by the tick's retirement (#4614): Go is their only copy.
 //
 //	NextOccurrence  pfb_schedule_next_occurrence
 //	Plan            pfb_schedule_plan (its $since and $next_occurrence arguments are always the defaults, so dropped)
