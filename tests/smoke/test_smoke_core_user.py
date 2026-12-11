@@ -151,10 +151,11 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
     upgraded_lists = vm.ssh(f"/bin/ls {TOP}/core/dnsbl {TOP}/dnsbl 2>&1").stdout.strip()
     snapshot = vm.ssh(f"/usr/bin/stat -f '%Su %Lp' {SNAPSHOT}").stdout.strip()
 
-    # Given uid 1500 held by another user, when the service starts, Core is not started as anyone
+    # Given uid 1500 held by another user (in nogroup: only its uid is taken), when the service starts, Core is not
+    # started as anyone
     squat = vm.ssh(
-        f"{RC} stop; /usr/sbin/pw userdel {ACCOUNT} && "
-        "/usr/sbin/pw useradd squatter4229 -u 1500 -g 1500 -d /nonexistent -s nologin -h -",
+        f"{RC} stop; /usr/sbin/pw userdel {ACCOUNT} 2>/dev/null; "
+        "/usr/sbin/pw useradd squatter4229 -u 1500 -g 65533 -d /nonexistent -s nologin -h -",
         timeout=60,
     )
     assert squat.returncode == 0, f"the squatter could not be made: {squat.stdout}{squat.stderr}"
