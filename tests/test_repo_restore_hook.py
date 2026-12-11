@@ -55,6 +55,8 @@ case "$1" in
         esac
         ;;
     update)
+        # What the conf says while pkg refreshes the catalogue.
+        grep -h 'url:' "${STUB_REPOS}"/*.conf >> "${STUB_DIR}/update_urls" 2>/dev/null
         if [ -n "${STUB_GATE:-}" ]; then
             echo entered > "${STUB_GATE}.in"
             read -r _ < "${STUB_GATE}"
@@ -162,6 +164,7 @@ def box(tmp_path: Path) -> Box:
         PFB_REPAIR_WAIT="1",
         STUB_LOG=str(root / "pkg" / "calls.log"),
         STUB_DIR=str(root / "pkg"),
+        STUB_REPOS=str(root / "repos"),
     )
     return Box(root, env)
 
@@ -276,6 +279,8 @@ def test_a_package_netgate_replaced_is_reinstalled_from_the_box_catalogue(
     assert proc.returncode == 0, proc.stderr
     assert _url(box, channel) == f"{_BASE}/{channel}/pfsense-26.10"
     assert box.mutations() == [f"update -r pfblockerng-{channel}", f"install -y -f {_PKG}-3.3.12"]
+    update_urls = (box.root / "pkg" / "update_urls").read_text()
+    assert f"{_BASE}/{channel}/pfsense-26.10" in update_urls and "plus-26.07" not in update_urls, update_urls
     assert f"rquery -r pfblockerng-{channel} %v {_PKG}" in box.pkg_calls()
     assert box.installed_repo() == f"pfblockerng-{channel}"
     log = box.log.read_text()
@@ -504,6 +509,7 @@ def test_without_a_channel_conf_the_restore_script_is_inert(box: Box, restore: P
     assert box.pkg_calls() == []
     assert not (box.root / "fingerprints").exists(), "the copy outlives the package: it must write no trust store"
     assert not box.log.exists()
+    assert not (box.root / "run" / "pfblockerng_repo_restore.boot").exists()
 
 
 def test_two_channel_confs_are_ambiguous_and_nothing_is_reinstalled(box: Box, restore: Path) -> None:
