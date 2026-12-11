@@ -32,7 +32,7 @@ const (
 	RepPMax RepMode = "pmax"
 )
 
-// Reputation is the dMax and pMax setting. Max is the member count per /24 that a /24 must exceed to be an offender. The rest
+// Reputation is the dMax and pMax setting. Max is the member count per /24 that a /24 must exceed to be an offender; below 1 it is unset and no /24 is one. The rest
 // is dMax only: CC is a comma separated country list (no spaces) matched entry by entry, CCWhite and CCBlack are "match",
 // "block" or any other value, and Geo classifies each offender /24.
 type Reputation struct {

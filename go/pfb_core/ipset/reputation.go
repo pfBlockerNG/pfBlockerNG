@@ -52,8 +52,12 @@ func isOctetPrefix(s string) bool {
 }
 
 // over is the /24 keys held by more than max rows that are octet prefixes, in byte order. any is whether a key of any shape is
-// over max, which is what makes the shell act at all.
+// over max, which is what makes the shell act at all. A max below 1 is an unset limit, and nothing is over it: for an empty or
+// "0" limit the legacy PHP passed the string "x", which no count exceeds (#4596).
 func over(count map[string]int, max int) (keys []string, any bool) {
+	if max < 1 {
+		return nil, false
+	}
 	for k, n := range count {
 		if n > max && k != "" {
 			if any = true; isOctetPrefix(k) {
@@ -639,7 +643,7 @@ type PMaxOut struct {
 
 // PMax is the pmax verb: every /24 holding more than max rows across the deny feeds (none named "pfB..." or ending "_v6")
 // becomes one "x.y.z.0/24" row in the first feed, in byte order of name, that held it. A feed left empty gets the placeholder,
-// unless placeholder is "" (none: Core's, #4038).
+// unless placeholder is "" (none: Core's, #4038). A max below 1 is unset: nothing changes and Applied is false.
 // The masterfile loses the rows of those /24s and gains the new ones; when it held none of them it is emptied first.
 func PMax(deny []Feed, master []string, max int, placeholder string) PMaxOut {
 	out := PMaxOut{Lists: make([]List, len(deny)), Master: slices.Clone(master)}
