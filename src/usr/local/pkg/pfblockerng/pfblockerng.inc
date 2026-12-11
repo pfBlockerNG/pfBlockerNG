@@ -527,6 +527,19 @@ function pfb_resync_lifecycle_drop(string $bytes): void {
 	}
 }
 
+/**
+ * The Update that carries $lifecycle to its hooks has begun its apply (issue #4599): the record holding that lifecycle is
+ * removed (pfb_resync_lifecycle_drop()), and a record holding another, written by a later resync, is kept for the next apply.
+ *
+ * @param array{lifecycle: string, pkgOp?: string} $lifecycle
+ */
+function pfb_resync_lifecycle_carried(array $lifecycle): void {
+	$recorded = @file_get_contents(pfb_resync_lifecycle_file());
+	if ($recorded !== FALSE && pfb_resync_lifecycle_read($recorded) === $lifecycle) {
+		pfb_resync_lifecycle_drop($recorded);
+	}
+}
+
 // issue #4260: how long a CLI update verb follows its Update, in polls of GetUpdate one second apart (each call bounded by
 // PFB_CORE_PAGE_TIMEOUT); the Update itself goes on when the wait ends, and the Update page still shows it
 const PFB_CLI_UPDATE_POLLS = 14400;
@@ -6874,8 +6887,17 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		$applied = pfb_pending_changes_marker() . '.applied';
 		$pending = ($marked !== NULL && $marked !== (is_file($applied) ? @file_get_contents($applied) : FALSE))
 			|| pfb_due_ledger_is_pending('cron', (string) $pfb['outpostdir']);
-		return ['version' => 1, 'revision' => pfb_core_settings_revision($settings), 'settings' => $settings,
-			'platform' => ['pendingToken' => $token, 'pendingApply' => $pending]];
+		$platform = ['pendingToken' => $token, 'pendingApply' => $pending];
+		// issue #4599: an install lifecycle the resync could not hand Core waits for the apply that carries it (#3977)
+		$recorded = is_file(pfb_resync_lifecycle_file()) ? @file_get_contents(pfb_resync_lifecycle_file()) : FALSE;
+		$lifecycle = $recorded === FALSE ? NULL : pfb_resync_lifecycle_read($recorded);
+		if ($lifecycle !== NULL) {
+			$platform = ['pendingToken' => $token, 'pendingApply' => TRUE, 'lifecycle' => $lifecycle];
+		} elseif ($recorded !== FALSE) {
+			pfb_resync_lifecycle_drop($recorded);
+			pfb_logger("\nPackage resync: the recorded install lifecycle was unreadable and was discarded\n", 1);
+		}
+		return ['version' => 1, 'revision' => pfb_core_settings_revision($settings), 'settings' => $settings, 'platform' => $platform];
 	}
 	$fields = pfb_core_dns_fields();
 	$dnsLists = pfb_core_dns_list_fields();

@@ -68,7 +68,7 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 		} else if err == nil {
 			broken.Store(false)
 		}
-		return lease.Launch(ctx, command, req, log)
+		return lease.Launch(ctx, command, recordedLifecycle(st, req), log)
 	}
 	return sched, gate
 }
@@ -100,6 +100,19 @@ func manifestMissing(loop *update.Loop, st *settings.Store) func() bool {
 		_, err = store.Get(dnsbl.ManifestID, nil)
 		return errors.Is(err, resources.ErrNotFound)
 	}
+}
+
+// recordedLifecycle is req, an apply asked for without a lifecycle carrying the install lifecycle the platform recorded for
+// it (issue #4599, #3977: a package resync that could not start its Update), when the settings read last holds one that
+// StartUpdate would take; any other request as it is.
+func recordedLifecycle(st *settings.Store, req update.Request) update.Request {
+	if req.Trigger != "apply" || req.Lifecycle != "" {
+		return req
+	}
+	if lifecycle, pkgOp := st.RecordedLifecycle(); lifecycle == "install" && (pkgOp == "" || slices.Contains(hooks.PkgOps, pkgOp)) {
+		req.Lifecycle, req.PkgOp = lifecycle, pkgOp
+	}
+	return req
 }
 
 // feedFailed is the scheduler's test of issue #4599 for a loop with a database folder (nil otherwise): an enabled feed of the

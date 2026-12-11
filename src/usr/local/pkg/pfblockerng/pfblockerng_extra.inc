@@ -6591,6 +6591,7 @@ function pfb_core_update_v2_list(string $field, mixed $value, int $max = PFB_COR
  * each issue's message as bounded text (pfb_core_update_v2_message()); generations stay the strings Core sent.
  *
  * @return array{trigger: string, scope: string, pendingToken: ?string, pendingOutsideWindow: bool, reload: bool,
+ *   lifecycle: ?array{lifecycle: string, pkgOp?: string},
  *   resources: list<array{id: string, alias?: string, generation: string, action?: string, direction?: list<string>, entries?: int}>,
  *   removed: list<array{id: string, alias?: string}>,
  *   dnsbl: ?array{generation: string, groups: list<array{name: string, entries: int, changed: bool}>},
@@ -6604,7 +6605,7 @@ function pfb_core_update_v2_request(string $stdin): array
 		throw new InvalidArgumentException('the request is not of version 2');
 	}
 	pfb_core_update_v2_known('the request', $request,
-		['version', 'trigger', 'scope', 'pendingToken', 'pendingOutsideWindow', 'reload', 'resources', 'removed', 'dnsbl', 'issues']);
+		['version', 'trigger', 'scope', 'pendingToken', 'pendingOutsideWindow', 'reload', 'lifecycle', 'resources', 'removed', 'dnsbl', 'issues']);
 	$trigger = pfb_core_update_choose($request, 'trigger', ['scheduled', 'manual', 'apply', 'retry'], NULL);
 	$scope = pfb_core_update_choose($request, 'scope', ['ip', 'dnsbl', 'both'], 'both');
 	// issue #4263 (owner, 2026-11-23): any other token is read as none; the apply replaces the marker's token
@@ -6616,6 +6617,12 @@ function pfb_core_update_v2_request(string $stdin): array
 	$reload = $request['reload'] ?? FALSE;	// issue #4598: Core asks for the firewall reload an earlier apply could not launch
 	if (!is_bool($reload)) {
 		throw new InvalidArgumentException('reload is not a boolean');
+	}
+	// issue #4599: the install lifecycle the resync recorded (#3977), which this Update carried to its hooks
+	$lifecycle = $request['lifecycle'] ?? NULL;
+	if ($lifecycle !== NULL && (!$lifecycle instanceof stdClass
+		|| ($lifecycle = pfb_resync_lifecycle_read((string) json_encode($lifecycle))) === NULL || count((array) $request['lifecycle']) !== count($lifecycle))) {
+		throw new InvalidArgumentException('lifecycle is not an install lifecycle');
 	}
 	$count = static fn (mixed $value): bool => is_int($value) && $value >= 0;
 
@@ -6737,7 +6744,7 @@ function pfb_core_update_v2_request(string $stdin): array
 		$issues[] = $issue;
 	}
 
-	return ['trigger' => $trigger, 'scope' => $scope, 'pendingToken' => $token, 'pendingOutsideWindow' => $outside, 'reload' => $reload,
+	return ['trigger' => $trigger, 'scope' => $scope, 'pendingToken' => $token, 'pendingOutsideWindow' => $outside, 'reload' => $reload, 'lifecycle' => $lifecycle,
 		'resources' => $resources, 'removed' => $removed, 'dnsbl' => $dnsbl, 'issues' => $issues];
 }
 
@@ -6932,6 +6939,9 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 			pfb_due_ledger_set_pending('cron', $pfb['outpostdir']);
 			pfb_logger("\n Outpost apply: outside the apply window, the changes are marked pending.\n", 1);
 			return $status = pfb_outpost_report($out, []) ? 0 : 1;
+		}
+		if ($request['lifecycle'] !== NULL) {
+			pfb_resync_lifecycle_carried($request['lifecycle']);
 		}
 		if ($request['trigger'] === 'apply') {
 			$was = pfb_due_ledger_is_pending('cron', $pfb['outpostdir']);

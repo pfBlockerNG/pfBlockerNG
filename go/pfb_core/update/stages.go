@@ -748,6 +748,7 @@ func (u *updater) request() (apply.Request, error) {
 		return r, nil
 	}
 	r.Reload = u.state.ReloadOwed && r.Scope != "dnsbl"
+	r.Lifecycle, r.PkgOp = u.req.Lifecycle, u.req.PkgOp // issue #4599: the apply drops the record this Update carried
 	if r.Scope != "dnsbl" && !u.off {
 		for _, prefix := range []string{"geo-catalog", "ip-aggregate/", "ip-set/"} {
 			ids, err := u.store.IDs(prefix)

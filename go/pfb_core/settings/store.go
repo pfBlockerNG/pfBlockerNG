@@ -70,6 +70,7 @@ type Store struct {
 	values       map[string]map[string]any // projection → field → value; replaced whole, never changed in place
 	pendingToken json.RawMessage           // Stored.PendingToken of the last read
 	pendingApply bool                      // Stored.PendingApply of the last read
+	lifecycle    [2]string                 // Stored.Lifecycle and Stored.PkgOp of the last read
 	renamed      Renamed                   // what the last read sanitised (nil: nothing); every write names it until a read finds none
 	notifier     Notifier                  // nil: no one is told
 	notified     *[]string                 // the faults the notifier last took (at start: none)
@@ -109,6 +110,7 @@ func (s *Store) load(ctx context.Context, writeBack bool) error {
 	s.set(stored.Initialized, stored.Revision, r.values)
 	s.mu.Lock()
 	s.pendingToken, s.pendingApply, s.renamed = stored.PendingToken, stored.PendingApply, nil
+	s.lifecycle = [2]string{stored.Lifecycle, stored.PkgOp}
 	if len(r.renamed) > 0 {
 		s.renamed = r.renamed
 	}
@@ -329,6 +331,14 @@ func (s *Store) PendingApply() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.pendingApply
+}
+
+// RecordedLifecycle is the install lifecycle and package operation the platform recorded for the next apply at the last backend
+// read (issue #4599), empty for none. Core checks them before it uses them.
+func (s *Store) RecordedLifecycle() (lifecycle, pkgOp string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lifecycle[0], s.lifecycle[1]
 }
 
 func (s *Store) set(initialized bool, revision uint64, values map[string]map[string]any) {

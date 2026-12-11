@@ -64,6 +64,10 @@ type reply struct {
 	Platform *struct {
 		PendingToken json.RawMessage `json:"pendingToken"`
 		PendingApply json.RawMessage `json:"pendingApply"` // absent is false; present, a JSON bool (null is no bool)
+		Lifecycle    *struct {
+			Lifecycle string `json:"lifecycle"`
+			PkgOp     string `json:"pkgOp"`
+		} `json:"lifecycle"` // absent: no install lifecycle waits for an apply (issue #4599)
 	} `json:"platform"`
 	Error *replyError `json:"error"`
 }
@@ -88,6 +92,9 @@ func (a *AdapterBackend) Read(ctx context.Context) (Stored, error) {
 			stored.PendingApply = true
 		default:
 			return Stored{}, backendErr("platform.pendingApply is not a JSON bool")
+		}
+		if l := r.Platform.Lifecycle; l != nil {
+			stored.Lifecycle, stored.PkgOp = l.Lifecycle, l.PkgOp
 		}
 	}
 	return stored, nil

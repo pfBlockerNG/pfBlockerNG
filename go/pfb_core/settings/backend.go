@@ -14,6 +14,9 @@ type Stored struct {
 	PendingToken json.RawMessage
 	// PendingApply: the platform holds a change that waits for an apply (issue #4038), as this read answered it.
 	PendingApply bool
+	// Lifecycle and PkgOp: the install lifecycle a package resync could not hand Core (#3977), which waits for the apply that
+	// carries it (issue #4599); empty for none.
+	Lifecycle, PkgOp string
 }
 
 // Backend is where a Store's settings live. A Store calls it one call at a time. A call that ctx ends before it finishes
