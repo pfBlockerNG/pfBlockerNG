@@ -47,7 +47,8 @@ func locks(t *testing.T, fx *loopFixture) []string {
 
 // GIVEN an apply that failed: a resource failed, the DNSBL accounting failed (a line without failures), the result line was
 // not written, the apply crashed, or it exited 0 with a result Core cannot read
-// WHEN a scheduled Update with nothing due runs, then the apply Update the scheduler asks for while an apply is owed
+// WHEN a scheduled Update with nothing due runs outside the apply window, then the apply Update the scheduler asks for while
+// an apply is owed
 // THEN the scheduled Update applies nothing and the apply stays owed; the apply Update applies again under the Update lock,
 // with the DNSBL data, and pays the debt: a scheduled Update with nothing due applies nothing after it.
 func TestAFailedApplyIsOwedUntilAnApplySucceeds(t *testing.T) {
@@ -75,13 +76,17 @@ func TestAFailedApplyIsOwedUntilAnApplySucceeds(t *testing.T) {
 			}
 			succeedApply(t, fx)
 			runs := fx.applyRuns(t)
+			fx.settings["ingest"]["applyWindow"] = outsideWindow(t)
+			fx.reply(t)
 			if _, err := fx.run(t, Request{Trigger: "scheduled"}); err != nil {
 				t.Fatal(err)
 			}
 			if fx.applyRuns(t) != runs || !owed(t, fx) {
-				t.Fatalf("a scheduled Update with nothing due: apply runs %d (want %d), owed %v (want true): it builds no DNSBL data",
+				t.Fatalf("a scheduled Update outside the window: apply runs %d (want %d), owed %v (want true)",
 					fx.applyRuns(t), runs, owed(t, fx))
 			}
+			delete(fx.settings["ingest"], "applyWindow")
+			fx.reply(t)
 			touch(t, filepath.Join(fx.applyDir, "lockpath"), fx.log.Name()+".lock")
 			if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
 				t.Fatal(err)
@@ -162,5 +167,67 @@ func TestAnApplyOfTheIPScopeLeavesTheApplyOwed(t *testing.T) {
 	}
 	if !owed(t, fx) {
 		t.Error("an apply of the ip scope paid the owed apply")
+	}
+}
+
+// GIVEN an apply owed
+// WHEN a scheduled Update with nothing changed runs inside the apply window (a daily Extra due at the one quarter-hour of a
+// window, unchanged: the scheduler asks for no apply Update while an Extra is due)
+// THEN its pass applies, with the DNSBL data, and pays the debt.
+func TestAnOwedApplyIsPaidByAScheduledUpdateInTheWindow(t *testing.T) {
+	fx := newLoopFixture(t)
+	if _, err := fx.run(t, manual()); err != nil {
+		t.Fatal(err)
+	}
+	failApply(t, fx, `{"version":2,"dnsblChanged":true}`, "1")
+	if _, err := fx.run(t, Request{Trigger: "apply"}); err == nil {
+		t.Fatal("run = nil, want the apply's failure")
+	}
+	succeedApply(t, fx)
+	runs := fx.applyRuns(t)
+	if _, err := fx.run(t, Request{Trigger: "scheduled"}); err != nil {
+		t.Fatal(err)
+	}
+	if fx.applyRuns(t) != runs+1 {
+		t.Fatalf("apply runs %d, want %d: the owed apply is not applied", fx.applyRuns(t), runs+1)
+	}
+	if d, _ := fx.request(t)["dnsbl"].(map[string]any); d == nil {
+		t.Errorf("the request holds no DNSBL data: %v", fx.request(t)["dnsbl"])
+	}
+	if owed(t, fx) {
+		t.Error("an apply is still owed after one succeeded")
+	}
+}
+
+// GIVEN an apply that failed and left no result line: it crashed, or could not write one
+// WHEN the next apply runs
+// THEN it asks for the firewall reload, which the failed apply may have needed and not launched (ErrCut's lower bounds); a
+// failed apply whose result line says no reload was needed owes none.
+func TestAFailedApplyWithoutAResultOwesTheReload(t *testing.T) {
+	for _, tc := range []struct {
+		name, line, exit string
+		reload           bool
+	}{
+		{"no result line", "", "1", true},
+		{"the apply crashed", "", "255", true},
+		{"a resource failed", `{"version":2,"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply","message":"the table pfB_Abuse_v4 could not be replaced"}]}`, "1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newLoopFixture(t)
+			if _, err := fx.run(t, manual()); err != nil {
+				t.Fatal(err)
+			}
+			failApply(t, fx, tc.line, tc.exit)
+			if _, err := fx.run(t, Request{Trigger: "apply"}); err == nil {
+				t.Fatal("run = nil, want the apply's failure")
+			}
+			succeedApply(t, fx)
+			if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
+				t.Fatal(err)
+			}
+			if got := fx.request(t)["reload"] == true; got != tc.reload {
+				t.Errorf("the retry's request reload = %v, want %v", got, tc.reload)
+			}
+		})
 	}
 }

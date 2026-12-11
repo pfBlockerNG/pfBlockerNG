@@ -1674,6 +1674,30 @@ final class OutpostApplyTest extends TestCase
 		$this->assertArrayNotHasKey('changedAliases', $r['resultLines'][0]);
 	}
 
+	/**
+	 * #4598: GIVEN an unchanged empty aggregate whose table a failed operation left with an entry, its ledger entry open, WHEN
+	 * Core's retry applies it THEN the table is replaced from its empty mirror and its ledger entry closes.
+	 */
+	public function testCoresRetryReplacesAnEmptyAggregateWhoseOperationFailed(): void
+	{
+		$agg = 'ip-aggregate/deny/ipv4';
+		$apply = self::at([$agg => ['1', []]]);
+		$apply['files']['{aliasdir}/pfB_Deny_Aggregated_v4.txt'] = [];
+		$apply['files']['{outpostdir}/pfb_sync_status.json'] = [json_encode(['ip' => ['pfB_Deny_Aggregated_v4' => ['apply' =>
+			['stage' => 'apply', 'message' => 'pfctl did not bring pfB_Deny_Aggregated_v4 to its mirror']]]])];
+		$apply['kernel']['pfB_Deny_Aggregated_v4'] = ['192.0.2.9'];
+		$apply['config'] = ['installedpackages/pfblockerng/config/0/pfb_agg_types' => 'Deny'];
+		$apply['apply'] = ['request' => self::request([['id' => $agg, 'generation' => '1', 'action' => 'alias_only', 'entries' => 0]]),
+			'core' => [self::unchanged($agg, '1')]];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertSame(['pfB_Deny_Aggregated_v4 replace'], self::verbs($r), 'the table is replaced from its mirror');
+		$this->assertSame([], $r['kernel']['pfB_Deny_Aggregated_v4'] ?? NULL);
+		$this->assertStringNotContainsString('pfB_Deny_Aggregated_v4', implode('', $r['syncStatus']), 'its ledger entry is closed');
+		$this->assertSame([$agg => '1'], $r['resultLines'][0]['applied']);
+	}
+
 	/** @return array<string, array{0: array<string, mixed>, 1: int}> an apply that fetched a delta's parts, and its exit status */
 	public static function appliesThatFetchedParts(): array
 	{
