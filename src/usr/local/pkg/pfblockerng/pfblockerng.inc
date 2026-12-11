@@ -343,11 +343,14 @@ function pfb_core_binary(string $coreDir): ?string {
  * file, pfb-core is not installed, or the database holds nothing for $ip.
  */
 function pfb_mmdb_lookup(string $kind, string $db, string $ip, string $coreDir = PFB_CORE_DIR): string {
+	global $pfb;
 	$binary = pfb_core_binary($coreDir);
 	if ($binary === NULL || !is_file($db)) {
 		return '';
 	}
-	$command = ['/usr/bin/timeout', '-s', 'TERM', '-k', '1', '5', $binary, '--mmdb-lookup', $kind, $db, $ip];
+	// issue #4229: the database is Core's file, which Core's account may write, so it is parsed as that account alone, never as root
+	$command = ['/usr/bin/timeout', '-s', 'TERM', '-k', '1', '5', $pfb['chroot'] ?? '/usr/sbin/chroot', '-u', PFB_CORE_USER, '-g', PFB_CORE_USER,
+		'-G', PFB_CORE_USER, '/', $binary, '--mmdb-lookup', $kind, $db, $ip];
 	return (string) exec(implode(' ', array_map('escapeshellarg', $command)) . ' 2>/dev/null');
 }
 
@@ -766,7 +769,7 @@ $pfb['php']	= '/usr/local/bin/php';
 $pfb['pfctl']	= '/sbin/pfctl';
 $pfb['wc']	= '/usr/bin/wc';
 
-// The driver's folders, which pfb_global() makes (issue #4450: Core makes its own, and rc start the two it starts in)
+// The driver's folders, which pfb_global() makes (issue #4450, #4229: the Outpost makes Core's own before each Core start)
 $pfb['folder_array'] = array("{$pfb['logdir']}", "{$pfb['aliasdir']}", "{$pfb['outpostdir']}");
 
 // Files
@@ -3178,8 +3181,12 @@ const PFB_CORE_FEED_STATES = ['enabled' => 'Enabled', 'disabled' => 'Disabled', 
 // Kept in $pfb like the other runtime paths, so a unit test points them at its own files. The socket's directory and the socket are
 // open to unbound's group (0750, 0660; issue #4250), which pfB-DNS runs in; without that user they are root's alone (0700, 0600).
 $pfb['core_socket'] = '/var/run/pfb_core/api.sock';
-// issue #3842: Core's own storage and lock, root's alone (0700). Not under /var: it survives a RAM-disk reboot.
+// issue #3842: Core's own storage and lock, its account's alone (0700, issue #4229). Not under /var: it survives a RAM-disk reboot.
 $pfb['core_state'] = '/usr/local/etc/pfb_core';
+// issue #4229: the account Core and its Update worker run as, never root, found by its name; it is made with uid and gid PFB_CORE_ID
+// when both are free (free in freebsd-ports' UIDs and GIDs, and below pw's and pfSense's own ranges), else with ids pw picks
+const PFB_CORE_USER = '_pfblockerng';
+const PFB_CORE_ID = 753;
 $pfb['core_log'] = '/var/log/pfblockerng/core.log';
 // issue #4303: Core's pid, which the Outpost writes; daemon(8)'s child is the Outpost, whose pid is in core_outpost_pidfile
 $pfb['core_pidfile'] = '/var/run/pfb_core.pid';
@@ -3467,6 +3474,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$childpid = escapeshellarg($pfb['core_outpost_pidfile']);
 	$corepid = escapeshellarg($pfb['core_pidfile']);
 	$log = escapeshellarg($pfb['core_log']);
+	$logFolder = escapeshellarg(dirname($pfb['core_log']));
 	$socket = escapeshellarg($pfb['core_socket']);
 	$state = escapeshellarg($pfb['core_state']);
 	// issue #4303: Core names each program as the Outpost's job; the Outpost runs the program compiled into it (go/pfb_outpost/jobs.go)
@@ -3532,9 +3540,14 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$unboundConf = escapeshellarg('/var/unbound/unbound.conf');
 	$cert = escapeshellarg($pfb['dns_proxy_cert']);
 	$crash = escapeshellarg($pfb['core_crash_file']);
-	$dbdir = escapeshellarg($pfb['dbdir']);
-	$corelogdir = escapeshellarg($pfb['corelogdir']);
-	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} --unbound-conf {$unboundConf} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
+	// issue #4229: Core runs as its own account, which the Outpost hands Core's folders to before each start
+	$coreUser = ' --core-user ' . PFB_CORE_USER . " --core-state {$state}";
+	foreach (array($pfb['dbdir'], $pfb['corelogdir'], $pfb['coreshare']) as $folder) {
+		$coreUser .= ' --core-folder ' . escapeshellarg($folder);
+	}
+	$account = PFB_CORE_USER;
+	$id = PFB_CORE_ID;
+	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} --unbound-conf {$unboundConf}{$coreUser} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
 	$quiet = PFB_CORE_RC_QUIET;
 	$launch = "\t{$daemon}{$quiet}\n";
 	$tls = pfb_dns_proxy_tls_wanted();
@@ -3593,9 +3606,44 @@ EOF;
 		fi
 	done
 
+	# issue #4229: Core runs as its own account, which is Core's by its name and its shape (the comment, home and shell below), whatever
+	# its ids. A missing account is made, with uid and gid {$id} when both are free, else with ids pw picks; an account of that name with
+	# another shape is never taken over: Core is not started. pw shows root a record's password hash, dropped from the records logged
+	user="\$(/usr/sbin/pw usershow -n {$account} 2>/dev/null)"
+	user="\${user:+\${user%%:*}:\${user#*:*:}}"
+	group="\$(/usr/sbin/pw groupshow -n {$account} 2>/dev/null)"
+	group="\${group:+\${group%%:*}:\${group#*:*:}}"
+	gid="\${group#*:}"
+	gid="\${gid%%:*}"
+	if [ -n "\${user}" ]; then
+		usergid="\${user#*:*:}"
+		ours=
+		case "\${user}" in
+		*":pfBlockerNG Core:/nonexistent:/usr/sbin/nologin") [ -z "\${group}" ] || [ "\${usergid%%:*}" != "\${gid}" ] || ours=1 ;;
+		esac
+		if [ -z "\${ours}" ]; then
+			/usr/bin/logger -p daemon.err -t pfb_core "ERROR [{$prefix}] Core's account {$account} is not pfBlockerNG's (\${user} \${group}) - not started"
+			exit 1
+		fi
+	else
+		ids={$id}
+		if /usr/sbin/pw usershow -u {$id} >/dev/null 2>&1; then
+			ids=
+		fi
+		case "\$(/usr/sbin/pw groupshow -g {$id} 2>/dev/null)" in '' | "{$account}:"*) ;; *) ids= ;; esac
+		[ -z "\${group}" ] || [ "\${gid}" = {$id} ] || ids=
+		if { [ -n "\${group}" ] || /usr/sbin/pw groupadd -n {$account} \${ids:+-g "\${ids}"}; } &&
+			/usr/sbin/pw useradd -n {$account} \${ids:+-u "\${ids}"} -g {$account} -c 'pfBlockerNG Core' -d /nonexistent -s /usr/sbin/nologin -h -; then
+			:
+		else
+			/usr/bin/logger -p daemon.err -t pfb_core "ERROR [{$prefix}] Core's account {$account} could not be made - not started"
+			exit 1
+		fi
+	fi
+
 {$certWrite}
-	# Core keeps its DNS statistics in its database folder and its logs in its log folder, which a RAM-disk /var does not have at boot
-	/bin/mkdir -p {$dbdir} {$corelogdir}
+	# daemon(8) opens Core's log before the Outpost makes Core's folders: its folder is root's, and a RAM-disk /var lacks it at boot
+	/bin/mkdir -p {$logFolder}
 	rc_stop internal || exit 1
 	# Anything the daemon runs that starts this service again must take the lock
 	unset PFB_CORE_START_LOCKED

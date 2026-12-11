@@ -11,7 +11,7 @@ import (
 var movedLogs = []string{"dnsbl.log", "dns_reply.log", "py_error.log", "dnsbl_parsed_error.log", "ip_parsed_error.log", "maxmind_ver"}
 
 // moveCoreLogs moves each of Core's logs an earlier install kept in from into dir, once: a log dir already holds is kept,
-// and only a regular file is moved, never a link. dir is in from, so the move is a rename: the log keeps its mode and needs
+// and only a regular file is moved, never a link; dir is made for the first. dir is in from, so the move is a rename: the log keeps its mode and needs
 // no space.
 func moveCoreLogs(from, dir string, logf func(string, ...any)) {
 	for _, name := range movedLogs {
@@ -24,6 +24,9 @@ func moveCoreLogs(from, dir string, logf func(string, ...any)) {
 			continue
 		} else if err == nil && !info.Mode().IsRegular() {
 			err = errors.New("not a regular file")
+		}
+		if err == nil {
+			err = os.MkdirAll(dir, 0o755)
 		}
 		if err == nil {
 			err = os.Rename(src, dst)

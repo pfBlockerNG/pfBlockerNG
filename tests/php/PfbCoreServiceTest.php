@@ -51,7 +51,7 @@ final class PfbCoreServiceTest extends TestCase
 
 	protected function setUp(): void
 	{
-		$this->sandboxUp(['daemon', 'logger', 'lockf', 'pgrep', 'pkill', 'sleep', 'id', 'ps', 'timeout', 'sockstat', 'php'],
+		$this->sandboxUp(['daemon', 'logger', 'lockf', 'pgrep', 'pkill', 'sleep', 'id', 'ps', 'timeout', 'sockstat', 'php', 'pw'],
 			['log', 'core/bin'], [
 				'core_socket'         => 'run/pfb_core/api.sock',
 				'core_state'          => 'db/pfb_core',
@@ -59,6 +59,7 @@ final class PfbCoreServiceTest extends TestCase
 				'pkgdbdir'            => 'pkgdbdir',
 				'logdir'              => 'log',
 				'corelogdir'          => 'log/core',
+				'coreshare'           => 'share/pfb_core',
 				'schedule_state_dir'  => 'etc',
 				'core_log'            => 'log/core.log',
 				'core_pidfile'        => 'run/pfb_core.pid',
@@ -168,7 +169,10 @@ final class PfbCoreServiceTest extends TestCase
 			// issue #4451: Core's exits are counted in the Outpost's crash file, which an Outpost restart keeps
 			'--crash-file', $GLOBALS['pfb']['core_crash_file'],
 			// issue #4448: the Outpost walks the Resolver's ACL and sends it to Core in the platform document; Core reads no unbound.conf
-			'--unbound-conf', '/var/unbound/unbound.conf', '--',
+			'--unbound-conf', '/var/unbound/unbound.conf',
+			// issue #4229: Core runs as its own account, which the Outpost hands Core's folders to: its state, database, log and share folders
+			'--core-user', '_pfblockerng', '--core-state', $GLOBALS['pfb']['core_state'], '--core-folder', $GLOBALS['pfb']['dbdir'],
+			'--core-folder', $GLOBALS['pfb']['corelogdir'], '--core-folder', $GLOBALS['pfb']['coreshare'], '--',
 			'--state-dir', $GLOBALS['pfb']['core_state'],
 			// issue #4303: each program is the Outpost's job of that name, never a path Core is given
 			'--settings-backend-cmd', 'outpost:settings',
@@ -184,20 +188,129 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertSame(['0 1 2 '], $this->lines('fds'), 'the daemon inherited a descriptor of the caller (stdio must be /dev/null)');
 	}
 
-	/**
-	 * Issue #4449: Core keeps its DNS statistics in its database folder, which a RAM-disk /var does not have at boot: the start makes it
-	 * before Core runs, so that pfB-DNS can count from its first query.
-	 */
-	public function testStartMakesTheDatabaseFolderCoreKeepsItsStatisticsIn(): void
+	private const ACCOUNT_GROUP = "_pfblockerng:*:753:\n";
+	private const ACCOUNT_USER = "_pfblockerng:*:753:753::0:0:pfBlockerNG Core:/nonexistent:/usr/sbin/nologin\n";
+	private const MAKE_USER = '-c pfBlockerNG Core -d /nonexistent -s /usr/sbin/nologin -h -';
+
+	/** @return iterable<string, array{0: array<string, string>, 1: list<string>}> the pw(8) scenario, and the adds the start makes */
+	public static function missingAccounts(): iterable
 	{
-		$this->install();
-		$this->arrange();
-		$this->assertDirectoryDoesNotExist($GLOBALS['pfb']['dbdir'], 'the scenario starts without the database folder');
+		yield 'uid and gid 753 are free: 753' => [['PW_GROUPS' => '', 'PW_USERS' => ''],
+			['pw groupadd -n _pfblockerng -g 753', 'pw useradd -n _pfblockerng -u 753 -g _pfblockerng ' . self::MAKE_USER]];
+		yield 'uid 753 is another user\'s: ids pw picks' => [['PW_GROUPS' => '', 'PW_USERS' => "someone:*:753:753::0:0::/home/someone:/bin/sh\n"],
+			['pw groupadd -n _pfblockerng', 'pw useradd -n _pfblockerng -g _pfblockerng ' . self::MAKE_USER]];
+		yield 'gid 753 is another group\'s: ids pw picks' => [['PW_GROUPS' => "staff2:*:753:\n", 'PW_USERS' => ''],
+			['pw groupadd -n _pfblockerng', 'pw useradd -n _pfblockerng -g _pfblockerng ' . self::MAKE_USER]];
+		yield 'its group is there, gid 753: the user gets 753' => [['PW_GROUPS' => self::ACCOUNT_GROUP, 'PW_USERS' => ''],
+			['pw useradd -n _pfblockerng -u 753 -g _pfblockerng ' . self::MAKE_USER]];
+		yield 'its group is there with another gid: a uid pw picks' => [['PW_GROUPS' => "_pfblockerng:*:1600:\n", 'PW_USERS' => ''],
+			['pw useradd -n _pfblockerng -g _pfblockerng ' . self::MAKE_USER]];
+	}
+
+	/**
+	 * Issue #4229 (owner, 2026-12-11): Core runs as its own account, _pfblockerng. Every start makes it when it is missing (a base
+	 * upgrade may drop it), before Core is launched: uid and gid 753 when both are free, else ids pw picks; the user logs in nowhere.
+	 */
+	#[DataProvider('missingAccounts')]
+	public function testStartMakesCoresAccountWhenItIsMissingBeforeLaunchingCore(array $scenario, array $adds): void
+	{
+		$this->arrangeInstalled(scenario: $scenario);
 
 		[$status, $out] = $this->rc('start');
 
 		$this->assertSame(0, $status, $out);
-		$this->assertDirectoryExists($GLOBALS['pfb']['dbdir'], 'the start did not make the database folder');
+		$this->assertSame([...$adds, 'launch'], $this->lines('events'));
+	}
+
+	/**
+	 * daemon(8) opens Core's log before the Outpost runs, and the Outpost makes only Core's own folders (issue #4229): the folder the
+	 * log is in is the start's to make, as on a RAM-disk /var at boot.
+	 */
+	public function testStartMakesTheFolderDaemonWritesCoresLogInBeforeLaunchingCore(): void
+	{
+		$this->arrangeInstalled();
+		$folder = dirname($GLOBALS['pfb']['core_log']);
+		exec('/bin/rm -rf ' . escapeshellarg($folder));
+		$this->assertDirectoryDoesNotExist($folder);
+
+		[$status, $out] = $this->rc('start');
+
+		$this->assertSame(0, $status, $out);
+		$this->assertDirectoryExists($folder, "the rc script did not make the folder Core's log is in");
+	}
+
+	/** @return iterable<string, array{0: array<string, string>}> */
+	public static function accountsOfOurs(): iterable
+	{
+		yield 'uid and gid 753' => [['PW_GROUPS' => self::ACCOUNT_GROUP, 'PW_USERS' => self::ACCOUNT_USER]];
+		yield 'ids pw picked' => [['PW_GROUPS' => "_pfblockerng:*:1500:\n",
+			'PW_USERS' => "_pfblockerng:*:1500:1500::0:0:pfBlockerNG Core:/nonexistent:/usr/sbin/nologin\n"]];
+	}
+
+	/** Issue #4229: the account is Core's by its name and its shape, whatever its ids. */
+	#[DataProvider('accountsOfOurs')]
+	public function testStartKeepsCoresAccountWhenItIsThere(array $scenario): void
+	{
+		$this->arrangeInstalled(scenario: $scenario);
+
+		[$status, $out] = $this->rc('start');
+
+		$this->assertSame(0, $status, $out);
+		$this->assertSame(['launch'], $this->lines('events'));
+	}
+
+	/** @return iterable<string, array{0: array<string, string>, 1: string}> the pw(8) scenario, and what the refusal names */
+	public static function accountsCoreCannotUse(): iterable
+	{
+		yield 'a login shell' => [['PW_GROUPS' => self::ACCOUNT_GROUP,
+			'PW_USERS' => "_pfblockerng:*:753:753::0:0:pfBlockerNG Core:/nonexistent:/bin/sh\n"], ':/bin/sh'];
+		yield 'a home' => [['PW_GROUPS' => self::ACCOUNT_GROUP,
+			'PW_USERS' => "_pfblockerng:*:753:753::0:0:pfBlockerNG Core:/home/x:/usr/sbin/nologin\n"], ':/home/x:'];
+		yield 'another comment' => [['PW_GROUPS' => self::ACCOUNT_GROUP,
+			'PW_USERS' => "_pfblockerng:*:753:753::0:0:Someone:/nonexistent:/usr/sbin/nologin\n"], ':Someone:'];
+		yield 'no group of its name' => [['PW_GROUPS' => '', 'PW_USERS' => self::ACCOUNT_USER], ':pfBlockerNG Core:'];
+		yield 'another primary group' => [['PW_GROUPS' => self::ACCOUNT_GROUP,
+			'PW_USERS' => "_pfblockerng:*:753:0::0:0:pfBlockerNG Core:/nonexistent:/usr/sbin/nologin\n"], ':753:0:'];
+	}
+
+	/** Issue #4229: an account named _pfblockerng that is not Core's shape is never taken over, and Core is not started as it. */
+	#[DataProvider('accountsCoreCannotUse')]
+	public function testStartRefusesAnAccountCoreCannotUseAndLaunchesNothing(array $scenario, string $named): void
+	{
+		$this->arrangeInstalled(scenario: $scenario);
+
+		[$status, $out] = $this->rc('start');
+
+		$this->assertSame(1, $status, $out);
+		$this->assertSame([], $this->lines('events'), 'an account was added, or Core launched');
+		$log = implode("\n", $this->lines('logger'));
+		$this->assertStringContainsString("Core's account _pfblockerng is not pfBlockerNG's", $log);
+		$this->assertStringContainsString($named, $log);
+	}
+
+	public function testStartReportsAnAccountItCouldNotMakeAndLaunchesNothing(): void
+	{
+		$this->arrangeInstalled(scenario: ['PW_GROUPS' => '', 'PW_USERS' => '', 'PW_ADD_EXIT' => '1']);
+
+		[$status, $out] = $this->rc('start');
+
+		$this->assertSame(1, $status, $out);
+		$this->assertSame(['pw groupadd -n _pfblockerng -g 753'], $this->lines('events'));
+		$this->assertStringContainsString("Core's account _pfblockerng could not be made", implode("\n", $this->lines('logger')));
+	}
+
+	/** Issue #4229: the refusal names the record, never its password hash (pw usershow prints it to root). */
+	public function testStartRefusalLogsNoPasswordHash(): void
+	{
+		$this->arrangeInstalled(scenario: ['PW_GROUPS' => "_pfblockerng:\$6\$grouphash:753:\n",
+			'PW_USERS' => "_pfblockerng:\$6\$userhash:753:753::0:0:Someone:/home/someone:/bin/sh\n"]);
+
+		[$status, $out] = $this->rc('start');
+
+		$this->assertSame(1, $status, $out);
+		$log = implode("\n", $this->lines('logger'));
+		$this->assertStringContainsString('/home/someone', $log);
+		$this->assertStringNotContainsString('hash', $log);
 	}
 
 	/** @return iterable<string, array{0: string, 1: string, 2: string, 3: list<string>}> */
@@ -326,21 +439,6 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertIsInt($first, 'the daemon was given no --feed-local-dir: ' . implode(' ', $argv));
 		$this->assertSame([...$this->feedFlags([...self::LOCAL_DIRS, (string) realpath("{$this->dir}/real_db")]), ...$this->dnsFlags()], array_slice($argv, $first),
 			'the feed flags: every value its own argument');
-	}
-
-	/** Issue #4450: a RAM-disk /var has no log folder at boot, and Core logs (pfB-DNS's rows among them) only into a folder that exists. */
-	public function testStartMakesCoresLogFolderBeforeCoreStarts(): void
-	{
-		// Given no Core log folder, as on a RAM-disk /var at boot
-		$this->assertDirectoryDoesNotExist($GLOBALS['pfb']['corelogdir']);
-		$this->arrangeInstalled();
-
-		// When the service starts
-		[$status, $out] = $this->rc('start');
-
-		// Then Core's log folder is there
-		$this->assertSame(0, $status, $out);
-		$this->assertDirectoryExists($GLOBALS['pfb']['corelogdir'], "the rc script did not make Core's log folder");
 	}
 
 	public function testTheUserAgentCoreIsToldHasNoLineBreak(): void

@@ -6,6 +6,7 @@
 //	pfb-core --check-regex [--regex-cap]
 //	pfb-core --check-settings
 //	pfb-core --mmdb-lookup country|asn DB IP
+//	pfb-core --move-earlier --state-dir DIR [CORE-FLAGS...]
 //
 //	--socket PATH       the API's Unix socket: its directory is made 0700 and the socket 0600, the server's user's alone
 //	--state-dir DIR     Core's own storage: core.lock, dnsbl.snapshot (what pfB-DNS serves) and, without
@@ -77,6 +78,10 @@
 //	--mmdb-lookup country|asn
 //	                    print what the MaxMind database DB holds for the address IP and exit (#4322), for the filterlog daemon:
 //	                    country, the ISO code; asn, the ASN blob (geoip.ASN). An empty line when DB holds nothing for IP
+//	--move-earlier      make the moves of --db-from, --dns-stats-from, --log-from and --geoip-from once and exit (#4229): the
+//	                    Outpost runs it as root before Core first runs as its own user, which cannot rename out of root's
+//	                    folders. Every other flag is ignored; no socket, nothing served. It holds the state directory's lock,
+//	                    so it moves nothing while a Core runs
 //	--allow-uid UID     the privileged caller's uid, read from the kernel's credential of each connection (default 0, root)
 //	--dns-host          Core hosts pfB-DNS (#4448), serving what its settings and the platform document say (the Outpost's, or
 //	                    dns_platform.json in the state directory), ACL included, from <state-dir>/dnsbl.snapshot, on the sockets
@@ -111,6 +116,8 @@
 // With --check-regex: 0 when every pattern is served, 1 when one is not, 2 for a usage error or a list it cannot read.
 // With --check-settings: 0 when Core would load the document, 1 when not, 2 for a usage error, input that is not a
 // settings document (nothing on stdout) or a report it cannot write.
+// With --move-earlier: 0 once the moves ran (one that fails is logged and stays), 1 when a Core holds the state directory, 2
+// for a usage error.
 // With --mmdb-lookup: 0 once it printed the answer, 1 when DB cannot be read or looked up in, 2 for a usage error.
 // With --run-hooks: 0 once the hooks ran, whatever they did, or when the settings are not initialized; 1 when the hooks
 // did not all run: the settings cannot be read (nothing runs), TERM, INT or HUP came while the context was read (nothing
@@ -222,8 +229,16 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	regexCap := fl.Bool("regex-cap", false, "with --check-regex: the 200-character cap is on")
 	mmdbKind := fl.String("mmdb-lookup", "", "print the country or asn record of DB for IP and exit")
 	checkSettings := fl.Bool("check-settings", false, "check the candidate settings document on stdin and exit")
+	moveEarlier := fl.Bool("move-earlier", false, "move what an earlier install kept (the --*-from flags) and exit")
 	if err := fl.Parse(args); err != nil {
 		return 2
+	}
+	if *moveEarlier {
+		if *stateDir == "" || fl.NArg() != 0 {
+			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --move-earlier --state-dir DIR [CORE-FLAGS...]")
+			return 2
+		}
+		return moveEarlierData(*stateDir, dbFrom, dbDir, statsFrom, logFrom, logDir, geoipFrom, geoipDir, stderr)
 	}
 	if *checkSettings {
 		if fl.NArg() != 0 || fl.NFlag() != 1 {
@@ -571,6 +586,28 @@ func lockStateDir(dir string) (*os.File, error) {
 		return nil, fmt.Errorf("the state directory %s is in use by another Core: %w", dir, err)
 	}
 	return lock, nil
+}
+
+// moveEarlierData is --move-earlier (#4229): the moves Core's start makes, each for the flags that name both its folders, made
+// once by root before Core first runs as its own user, which cannot rename out of the folders root keeps. The state
+// directory's lock keeps it from moving data a running Core uses.
+func moveEarlierData(stateDir, dbFrom, dbDir, statsFrom, logFrom, logDir, geoipFrom, geoipDir string, stderr io.Writer) int {
+	logger := log.New(stderr, "pfb_core: ", log.LstdFlags)
+	lock, err := lockStateDir(stateDir)
+	if err != nil {
+		logger.Printf("%v", err)
+		return 1
+	}
+	defer lock.Close()
+	for _, m := range []struct {
+		from, dir string
+		move      func(string, string, func(string, ...any))
+	}{{dbFrom, dbDir, moveCoreDB}, {statsFrom, dbDir, moveDNSStats}, {logFrom, logDir, moveCoreLogs}, {geoipFrom, geoipDir, moveGeoIP}} {
+		if m.from != "" && m.dir != "" {
+			m.move(m.from, m.dir, logger.Printf)
+		}
+	}
+	return 0
 }
 
 func main() {

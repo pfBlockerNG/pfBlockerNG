@@ -53,7 +53,7 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dnslog\']' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dnsreplylog\']' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'pyerrlog\']' => 'defines the logs',
-		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'corelogdir\']' => 'defines the logs, and the folders install and rc start create',
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'corelogdir\']' => 'defines the logs, and the folder the Outpost makes for Core (issue #4229)',
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dnsbl_parse_err\']' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'ip_parse_err\']' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: dnsbl.log' => 'defines the logs',
@@ -64,6 +64,7 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'geoipshare\']' => "passes the folder on Core's command line",
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'ccdir\']' => "passes the folder on Core's command line",
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: pfblockerng_asn.txt' => "passes the table, and the package's copy Core starts it from, on Core's command line",
+		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'coreshare\']' => "passes the Outpost the folder to make and hand to Core's account (issue #4229)",
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: usr/local/share/pfb_core' => "passes the table on Core's command line (issue #4450)",
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: usr/local/share/GeoIP' => "passes the old share Core moves its GeoIP from (issue #4450)",
 		self::PKG . 'pfblockerng_extra.inc :: pfb_geoip_share_feed_migrate :: usr/local/share/GeoIP' => "rewrites a stored local feed path that names Core's old GeoIP (issue #4450)",
@@ -74,7 +75,7 @@ final class CoreFolderReadsTest extends TestCase
 		self::WWW . 'pfblockerng_log.php :: (top level) :: dns_reply.log' => "the Logs page's Core logs, read through Core",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: py_error.log' => "the Logs page's Core logs, read through Core",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: $pfb[\'corelogdir\']' => "the Logs page's Core logs, read through Core",
-		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'corelogdir\']' => "passes Core its log folder and main log (issue #4450); rc start creates it",
+		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'corelogdir\']' => "passes Core its log folder and main log (issue #4450), and the Outpost the folder to make and hand to Core's account (issue #4229)",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: dnsbl_parsed_error.log' => "the Logs page's Core logs, read through Core",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: ip_parsed_error.log' => "the Logs page's Core logs, read through Core",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: maxmind_ver' => "the Logs page's Core logs, read through Core",
@@ -85,7 +86,7 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng.inc :: (top level) :: pkgdbdir\']}/core' => "Core's database folder, defined under root's",
 		self::PKG . 'pfblockerng_extra.inc :: pfb_core_db_feed_migrate :: /var/db/pfblockerng/core' => "rewrites a stored local feed path to Core's subfolder (issue #4450)",
 		self::PKG . 'pfblockerng.inc :: pfb_feed_local_dirs :: $pfb[\'dbdir\']' => 'the folders a file:// feed may sit in, which Core reads',
-		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'dbdir\']' => "passes the folder on Core's command line; rc start creates it",
+		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'dbdir\']' => "passes the folder on Core's command line, and the Outpost the folder to make and hand to Core's account (issue #4229)",
 		self::PKG . 'pfblockerng_extra.inc :: pfb_outpost_expected_aliases :: $pfb[\'dbdir\']' => "names Core's DNSBLIP list as a feed source for Core",
 		self::PKG . 'pfblockerng_geoip.inc :: pfb_geoip_reputation_page :: /var/db/pfblockerng/core' => 'help text',
 		self::WWW . 'pfblockerng_log.php :: (top level) :: $pfb[\'dbdir\']' => "the Logs page's Core types, read through Core (ListLogs, ReadLog)",
@@ -130,9 +131,8 @@ final class CoreFolderReadsTest extends TestCase
 
 	/**
 	 * The lines that write and name one of Core's folders, each allowed by its exact code in its file and function: the removal
-	 * names Core's subfolders to leave them while Core runs. Two writes go through a variable the check cannot see: the removal's
-	 * step after Core stops (pfb_core_install_remove()), and rc start's mkdir of the two folders Core starts in (pfb_core_service(),
-	 * in root's folders, which Core's user cannot make a link).
+	 * names Core's subfolders to leave them while Core runs. One write goes through a variable the check cannot see: the removal's
+	 * step after Core stops (pfb_core_install_remove()). The Outpost, not rc start, makes the folders Core starts in (issue #4229).
 	 */
 	private const MAY_WRITE = [
 		self::PKG . 'pfblockerng.inc :: pfblockerng_php_pre_deinstall_command' => ["pfb_remove_all_but(\$pfb['pkgdbdir'], \$pfb['dbdir']);",

@@ -57,6 +57,9 @@ func TestMain(m *testing.M) {
 var accepted atomic.Int64 // in the fake Core: no use in the test process
 
 func fakeCore(args []string) int {
+	if len(args) > 0 && args[0] == "--move-earlier" {
+		return fakeMoveEarlier(args[1:])
+	}
 	if len(args) < 4 || args[0] != "--link-fd" || args[2] != "--jobs-fd" {
 		fmt.Fprintf(os.Stderr, "fake core: args %q\n", args)
 		return 2
@@ -95,6 +98,9 @@ func fakeCore(args []string) int {
 				return
 			}
 			go func() { _ = cmd.Wait() }()
+		case "/v1/Creds": // whom Core runs as (#4229)
+			groups, _ := os.Getgroups()
+			fmt.Fprintf(w, "uid=%d euid=%d gid=%d egid=%d groups=%v\n", os.Getuid(), os.Geteuid(), os.Getgid(), os.Getegid(), groups)
 		case "/v1/Args":
 			fmt.Fprintf(w, "%q\n", args[4:])
 		case "/v1/Empty": // an empty message on the job link, which reads as the last holder hanging up

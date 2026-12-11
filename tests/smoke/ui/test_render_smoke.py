@@ -536,6 +536,14 @@ _PFB_JS_PAGES: tuple[str, ...] = (
 )
 
 
+def test_edit_list_scripts_says_a_script_runs_as_cores_account(webui: WebUI) -> None:
+    """Issue #4229: the Update worker runs a list script with Core's credentials, so the page's warning names Core's
+    account, not root."""
+    body = webui.get("/pfblockerng/pfblockerng_edit_list_scripts.php").text
+    assert "runs as the <code>_pfblockerng</code> account" in body, "the warning does not name Core's account"
+    assert "<strong>as root</strong>" not in body, "the warning still says a list script runs as root"
+
+
 @pytest.mark.parametrize("path", _PFB_JS_PAGES, ids=lambda v: v)
 def test_pfblockerng_js_include_carries_a_nonzero_cache_buster(path: str, webui: WebUI) -> None:
     """The shipped pfBlockerNG.js include renders with a non-zero mtime cache-buster (#1845).

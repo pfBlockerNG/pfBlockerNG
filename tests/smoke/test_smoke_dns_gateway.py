@@ -905,7 +905,8 @@ def test_the_daemon_supervises_the_gateway_and_the_gateway_is_the_one_process_th
         f"supervisor {supervisor}; ps: {procs}"
     )
     assert outpost.ppid == supervisor.pid, f"the Outpost is not the supervisor's child: {outpost}"
-    assert gateway.user == "root", f"Core runs as root until P3 (#4303): {gateway}"
+    assert gateway.user == "_pfblockerng", f"Core runs as its own account (#4229): {gateway}"
+    assert outpost.user == "root", f"the Outpost runs as root: {outpost}"
     # Core moves 4.0's statistics out of /var/unbound, and runs no decider command (#4303, #4449)
     assert "--dns-stats-from /var/unbound" in gateway.args, gateway.args
     assert " -- " not in gateway.args, f"Core's command line still carries a decider command: {gateway.args}"
