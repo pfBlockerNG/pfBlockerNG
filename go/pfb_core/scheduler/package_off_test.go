@@ -76,10 +76,12 @@ func TestTickPlansAsBeforeWhileThePackageIsOn(t *testing.T) {
 // THEN the log says the apply was not started and why, as for every Update the quarter hour cannot start.
 func TestTickLogsAnApplyItCannotStartWhileThePackageIsOff(t *testing.T) {
 	f := offFixture(t, true, true)
-	f.setStartErr(errors.New("refused for the test"))
+	refused := errors.New("refused for the test")
+	f.setStartErr(refused)
 
-	f.tick()
-
+	if err := f.s.Tick(); !errors.Is(err, refused) {
+		t.Errorf("Tick = %v, want the refusal, as for every Update the quarter hour cannot start", err)
+	}
 	if log := f.logText(); !strings.Contains(log, "scheduler: the apply Update was not started: refused for the test") {
 		t.Errorf("log = %q, want the refused apply named with its reason", log)
 	}
