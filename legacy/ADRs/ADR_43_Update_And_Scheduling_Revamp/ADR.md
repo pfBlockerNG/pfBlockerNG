@@ -400,8 +400,9 @@ crontab entry runs it; it ran in pfb-core's quarter-hour maintenance lane. Issue
 owner's principle that the Outpost only reports the result of an apply and Core decides what to apply and when:
 
 - Core's scheduler starts the `apply` Update for a change that waits for one inside the apply window, and the `retry`
-  Update for a `*.fail` marker of an enabled feed. Outside the window the change still waits, and the apply record
-  still says `waiting`.
+  Update for a `*.fail` marker of an enabled feed. A waiting apply comes before any retry, a missing manifest's included.
+  The scheduled-work switch holds back the failed feed's retry, as it held back the cron tick. Outside the window the
+  change still waits, and the apply record still says `waiting`.
 - An apply Update carries the install lifecycle that a package resync recorded. Core reads that record through its
   settings adapter.
 - The maintenance lane runs `pfblockerng_maintenance()`, which keeps only the Outpost's own duties: the gateway

@@ -2186,7 +2186,8 @@ cadence, their pending occurrences and outcomes live in Core (`schedule_state.js
 `pfb_due_ledger.json` keeps only the Outpost's own: the `cron` entry's `pending_apply` flag (`ss_refresh` and `apply_reconcile`
 entries an earlier version wrote stay and are ignored since issue #3996). Core's scheduler starts an `apply` (pending change inside
 the apply window, which it reads as the adapter's `platform.pendingApply`) or a `retry` (a `*.fail` marker of an enabled feed, or a
-missing DNSBL manifest) at a quarter hour with nothing else due (issue #4599; the PHP tick asked for these before).
+missing DNSBL manifest) at a quarter hour with nothing else due (issue #4599; the PHP tick asked for these before). A waiting
+apply comes first, since it builds the DNSBL data too; the scheduled-work switch holds back a failed feed's retry.
 Every install and upgrade drops the PHP state file and the retired ledger entries once (`pfb_core_service()`).
 
 The ledger rides issue #468's persist/restore set (added to `pfb_aliastables('update')`'s backup),

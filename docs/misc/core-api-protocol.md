@@ -1905,7 +1905,8 @@ certificate file, the unforced settings notice, the apply record `waiting` for a
 the DNSBL apply entry's reading, and log maintenance unless Core reports an Update running or a pass runs. Core's scheduler
 starts what the tick asked for: at a quarter hour with nothing else due, an `apply` for a change that waits (the adapter's
 `platform.pendingApply`) inside the apply window, and a `retry` for a `*.fail` marker of an enabled feed, in the folder Core's
-feed stages keep it in (`original` for IP feeds, `dnsbl` for DNSBL feeds), whatever the window. Pinned by `CoreMaintenanceTest`,
+feed stages keep it in (`original` for IP feeds, `dnsbl` for DNSBL feeds), whatever the window. The apply comes before any
+retry, and the scheduled-work switch holds back the failed feed's retry. Pinned by `CoreMaintenanceTest`,
 `MaintenanceLogTest` and the Go scheduler tests.
 
 **Page saves and the package resync** (#3977). The General, CrowdSec and Alerts saves (the Alerts page's whitelist and
