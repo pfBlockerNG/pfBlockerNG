@@ -49,7 +49,7 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	tick := withLogTrim(maintenance(maintenancePath, stateDir), hold, logTrimmer(logDir, lanes), logf)
 	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
 		LogPath: logPath, Loc: time.Local, Zone: hostZone(zoneinfo, logf), Logf: logf, Maintenance: gateMaintenance(tick, lanes, logf),
-		ManifestMissing: manifestMissing(loop, st), Recorded: ended})
+		ManifestMissing: manifestMissing(loop, st), Recorded: ended, Off: packageOff(st)})
 	command := &update.Command{Path: path, Loop: loop}
 	gate = update.New(logPath, nil, sched.Done)
 	gate.Admit = command.Admit
@@ -188,6 +188,20 @@ func scheduleModel(st *settings.Store) func() (schedule.Model, error) {
 			}
 		}
 		return schedule.ModelFromSettings(sched, feeds)
+	}
+}
+
+// packageOff reads the backend again (a failed read keeps the values read last) and reports whether pfBlockerNG's master
+// switch is off and whether a change waits for an apply: the save that turns the package off marks its change pending after
+// it told Core the settings changed (issue #4563).
+func packageOff(st *settings.Store) func() (off, pendingApply bool) {
+	return func() (bool, bool) {
+		_, _ = st.Reload(context.Background()) // a failed read keeps the values read last; the maintenance lane logs the outage
+		snap, err := st.Get([]string{"ingest"})
+		if err != nil || !snap.Initialized {
+			return false, false
+		}
+		return snap.Projections[0].Value["packageDisabled"] == true, st.PendingApply()
 	}
 }
 

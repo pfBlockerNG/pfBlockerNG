@@ -57,6 +57,9 @@ type Config struct {
 	ManifestMissing func() bool
 	// Recorded (may be nil) runs once a recovery has recorded an Update's result, outside the scheduler's locks.
 	Recorded func()
+	// Off (may be nil: never) reads the settings again and reports whether pfBlockerNG's master switch is off, and whether a
+	// change waits for an apply (issue #4563). It is called without the scheduler's lock, as Model is.
+	Off func() (off, pendingApply bool)
 }
 
 type Scheduler struct {
@@ -115,8 +118,20 @@ func (s *Scheduler) zone() *time.Location {
 }
 
 // Tick is one quarter-hour evaluation. It starts nothing and writes nothing when nothing is due, and an Update already
-// running skips it without an error.
+// running skips it without an error. While the package is off it starts nothing but the apply of a change that waits for
+// one: the save that turned the package off could not start it (issue #4563).
 func (s *Scheduler) Tick() error {
+	if s.cfg.Off != nil {
+		if off, pending := s.cfg.Off(); off {
+			if !pending {
+				return nil
+			}
+			if err := s.Start("apply", "", ""); !errors.Is(err, update.ErrRunning) {
+				return err
+			}
+			return nil
+		}
+	}
 	scheduled := update.Request{Trigger: "scheduled"}
 	if err := s.admit(func() error { return s.evaluate(scheduled, false) }); !errors.Is(err, update.ErrRunning) {
 		return err
