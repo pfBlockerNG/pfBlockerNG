@@ -5135,10 +5135,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// Captured here (before the if/else) so it is always defined at the post-hook emit.
 	$pfb_ip_unlock_forced = FALSE;
 	// issue #4597: a pass that wrote new rules to config.xml but could not launch the reload leaves it owed. The rules
-	// then compare equal, so the marker alone takes this path, until a pass launches the reload.
+	// then compare equal, so the marker alone requests the reload (below), until a pass launches it. It never takes the
+	// rule-change path, whose table cleanup needs the active aliases only a rule change collects.
 	$pfb_reload_owed_marker = "{$pfb['dbdir']}/pfb_filter_reload_owed";
 	$pfb_reload_owed = file_exists($pfb_reload_owed_marker);
-	if ($pfb['autorules'] && ($orig_rules_nocreated ?? []) != ($new_rules_nocreated ?? []) || $pfb_reload_owed || $pfb['enable'] !== PfbToggle::On || $pfb['remove']) {
+	if ($pfb['autorules'] && ($orig_rules_nocreated ?? []) != ($new_rules_nocreated ?? []) || $pfb['enable'] !== PfbToggle::On || $pfb['remove']) {
 
 		if (!$pfb['save']) {
 			$log = "\n===[  Aliastables / Rules  ]================================\n\n";
@@ -5147,9 +5148,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			$log = localize_text("Firewall rule changes found, applying Filter Reload");
 			logger(LOG_NOTICE, $log, LOG_PREFIX_PKG_PFBLOCKERNG);
 			pfb_logger("{$log}\n", 1);
-			if ($pfb_reload_owed) {
-				pfb_logger(" " . localize_text("An earlier pass could not launch the Filter Reload") . "\n", 1);
-			}
 
 			$rule_diff = pfb_diff_managed_rules($orig_rules_nocreated ?? [], $new_rules_nocreated ?? []);
 			if ($rule_diff['reordered']) {
@@ -5213,7 +5211,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			$log = "\n\n===[  Aliastables / Rules  ]==========================================\n\n";
 			pfb_logger("{$log}", 1);
 
-			$log = localize_text("No changes to Firewall rules, skipping Filter Reload");
+			$log = localize_text($pfb_reload_owed ? "No changes to Firewall rules, applying Filter Reload an earlier pass could not launch"
+				: "No changes to Firewall rules, skipping Filter Reload");
 			logger(LOG_NOTICE, $log, LOG_PREFIX_PKG_PFBLOCKERNG);
 			pfb_logger("{$log}\n", 1);
 
@@ -5353,6 +5352,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	$log = '';
 	$pfb_filter_reload_unknown = FALSE;
+	if ($pfb_reload_owed) {
+		$pfb['filter_configure'] = TRUE;
+	}
 	if ($pfb['filter_configure'] || !empty($pfb_feed_changed)) {
 		// Remove IP Cache file
 		unlink_if_exists($pfb['ip_cache']);
