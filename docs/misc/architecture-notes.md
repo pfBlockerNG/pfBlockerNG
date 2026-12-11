@@ -1461,18 +1461,26 @@ step below, run by the unowned copy at boot, calls `pkg`. Key properties:
 - **Restore after a pfSense upgrade (issue #4586):** every run of the owned hook writes or
   refreshes `/usr/local/etc/rc.d/pfblockerng_repo_restore.sh`, a byte-identical copy that no
   package owns, so it survives our package being replaced or removed while each package
-  version still updates its logic. `install.sh` and the package's install step both run the
-  hook, so the copy exists right after install. At boot the copy regenerates the conf for the
+  version still updates its logic. The package's install step runs the hook, and `install.sh`
+  writes the copy from its own hook once an install succeeds (the build it installed may ship
+  an older hook), so the copy exists right after install. At boot the copy regenerates the conf for the
   box's current edition, version and architecture. Then, when exactly one channel conf exists
   and it was just regenerated, it checks `pfSense-pkg-pfBlockerNG`: when the package came from
   another repository than `pfblockerng-<channel>`, or its `pfb_build_record` route names
   another catalogue (only the catalogue half is compared, since a slower channel may serve a
   faster channel's build), it runs `pkg update -r pfblockerng-<channel>` and a forced,
-  version-qualified install of that repository's newest build. The repair runs in the
-  background, at most once per boot (`/var/run/pfblockerng_repo_restore.boot`), logs to
-  `/var/log/pfblockerng_repo_restore.log`, and never blocks or fails the boot.
-- **Opting out of the restore:** the copy is inert without a channel conf, so removing our
-  repository conf is enough. To drop the copy itself, delete
+  version-qualified install of that repository's newest build. A build added from a file
+  (`pkg add`, which pkg reports as `unknown-repository`) is left alone. The install takes no
+  `-r`, which would confine the dependencies to our repository (#3484); the exact version
+  and our repository's priority 100 select our build. It runs without `timeout(1)`, because
+  its post-install step starts pfBlockerNG's daemons and FreeBSD's `timeout` reaps every
+  descendant; only the catalogue update is bounded. The repair runs in the background, at
+  most once per boot (the marker `/var/run/pfblockerng_repo_restore.boot`, created
+  atomically; pfSense empties `/var/run` at every boot), logs to
+  `/var/log/pfblockerng_repo_restore.log` (outside `/var/log/pfblockerng`, which the
+  replaced package's uninstall step deletes), and never blocks or fails the boot.
+- **Opting out of the restore:** without a channel conf the copy writes nothing at all, the
+  trust store included, so removing our repository conf is enough. To drop the copy itself, delete
   `/usr/local/etc/rc.d/pfblockerng_repo_restore.sh`; the next run of an installed package's
   hook writes it again.
 - **Folded detection (KISS):** edition = "`/etc/product_label` contains `Plus`" → `plus`, else
