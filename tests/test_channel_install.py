@@ -712,6 +712,21 @@ def test_fresh_box_bootstraps_hook_conf_and_installs(channel: str) -> None:
         assert _mutating_lines(log) == installs, "a fresh box must delete nothing"
 
 
+def test_fresh_box_gets_the_restore_copy_under_the_install_root() -> None:
+    """Scenario (#4586): given a box with nothing configured, when install.sh runs, then
+    the hook writes its unowned restore copy under PFBLOCKERNG_ROOT, byte-identical to
+    the hook and executable, so the copy exists right after install and survives the
+    package's replacement."""
+    with tempfile.TemporaryDirectory() as root:
+        copy = Path(root) / "usr" / "local" / "etc" / "rc.d" / "pfblockerng_repo_restore.sh"
+
+        proc = _run_install(root, "stable")
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert copy.read_bytes() == _HOOK.read_bytes()
+        assert copy.stat().st_mode & 0o777 == 0o755
+
+
 def test_conf_resolved_url_line_prints_to_stdout() -> None:
     """N1: the '==> Conf resolved:' header and the url: line it introduces belong
     on the SAME stream — splitting one logical message across stdout and stderr
