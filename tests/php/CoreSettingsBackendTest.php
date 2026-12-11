@@ -49,7 +49,7 @@ final class CoreSettingsBackendTest extends TestCase
 		'idnMode'               => ['dnsbl/pfb_idn', 'off', '', 'confusable', 'confusable'],
 		'idnBlockMalicious'     => ['dnsbl/pfb_idn_block_malicious', TRUE, 'on', FALSE, ''],
 		'idnEscalateSuspicious' => ['dnsbl/pfb_idn_escalate_suspicious', FALSE, '', TRUE, 'on'],
-		'decisionCacheMax'      => ['dnsbl/pfb_py_cache_max', 10000, '10000', 777, '777'],
+		'decisionCacheMax'      => ['dnsbl/pfb_py_cache_max', 10000, '10000', 7777, '7777'],
 		'cnameValidation'       => ['dnsbl/pfb_cname', FALSE, '', TRUE, 'on'],
 		'control'               => ['dnsbl/pfb_control', FALSE, '', TRUE, 'on'],
 		'controlLegacy'         => ['dnsbl/pfb_control_legacy', FALSE, '', TRUE, 'on'],
@@ -316,7 +316,7 @@ final class CoreSettingsBackendTest extends TestCase
 	{
 		$this->arrange([]);
 		$current = pfb_core_dns_settings();
-		$wanted = array_merge($current, ['idnBlockMalicious' => FALSE, 'idnMode' => 'on', 'decisionCacheMax' => 0, 'pslFeedIcannPolicy' => 'apex']);
+		$wanted = array_merge($current, ['idnBlockMalicious' => FALSE, 'idnMode' => 'on', 'decisionCacheMax' => 20000, 'pslFeedIcannPolicy' => 'apex']);
 
 		$reply = $this->backend(self::writeRequest($current, $wanted));
 
@@ -679,6 +679,8 @@ final class CoreSettingsBackendTest extends TestCase
 			'an int as a float'             => [$set(['settings', 'dns', 'decisionCacheMax'], 5.0), 'dns.decisionCacheMax'],
 			'decisionCacheMax over the cap' => [$set(['settings', 'dns', 'decisionCacheMax'], 5000001), 'dns.decisionCacheMax'],
 			'decisionCacheMax negative'     => [$set(['settings', 'dns', 'decisionCacheMax'], -1), 'dns.decisionCacheMax'],
+			'decisionCacheMax 0, formerly unlimited' => [$set(['settings', 'dns', 'decisionCacheMax'], 0), 'dns.decisionCacheMax'],
+			'decisionCacheMax below the minimum' => [$set(['settings', 'dns', 'decisionCacheMax'], 999), 'dns.decisionCacheMax'],
 			'idnMode not a token'           => [$set(['settings', 'dns', 'idnMode'], 'ON'), 'dns.idnMode'],
 			'idnMode not a string'          => [$set(['settings', 'dns', 'idnMode'], 5), 'dns.idnMode'],
 			'a policy not a token'          => [$set(['settings', 'dns', 'pslFeedIcannPolicy'], 'x'), 'dns.pslFeedIcannPolicy'],

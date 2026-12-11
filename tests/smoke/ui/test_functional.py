@@ -1702,32 +1702,32 @@ def test_safesearch_doh_enable_requires_list_guard(
 # --------------------------------------------------------------------------- #
 
 
-def test_dnsbl_py_cache_max_unlimited_and_reject_unchanged(
+def test_dnsbl_py_cache_max_range_and_reject_unchanged(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
+    dnsbl_vip_ready: None,
 ) -> None:
-    """``pfb_py_cache_max`` accepts 0 (unlimited); a >5M value aborts the whole save.
+    """``pfb_py_cache_max`` accepts 1000..5_000_000; 0, 999 and >5M abort the whole save (issue #4607).
 
-    Validation: non-empty AND (NOT ctype_digit OR int > 5_000_000) -> input_error
-    -> the WHOLE save aborts -> node UNCHANGED. So a bogus 9999999 (>5M, or a
-    non-digit) leaves the prior value (NOT coerced to 10000 here -- the 10000
-    fallback fires ONLY for an EMPTY post value, a separate coerce path). Valid '0'
-    is meaningful (unlimited) and KEPT (``ctype_digit('0')`` true -> stored '0').
-    The current default is 10000, so 0 is a real transition. Restore to 10000.
+    Validation: non-empty AND (NOT ctype_digit OR int < 1000 OR int > 5_000_000) ->
+    input_error -> the WHOLE save aborts -> node UNCHANGED. So 0 (formerly
+    "unlimited"), 999 and 9999999 leave the prior value. A valid 2000 is stored
+    verbatim. Restore to the prior value.
     """
     vm = smoke_vm
     cfg = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_py_cache_max"
     original = helpers.config_get(vm, cfg)
     restore = original or "10000"
     try:
-        assert original != "0", f"pfb_py_cache_max already '0' before the valid POST (original={original!r})"
-        # VALID '0' (unlimited) -> stored verbatim.
-        assert _post_and_get(webui, vm, DNSBL_PAGE, {"pfb_py_cache_max": "0"}, cfg) == "0"
+        assert original != "2000", f"pfb_py_cache_max already '2000' before the valid POST (original={original!r})"
+        # VALID in-range value -> stored verbatim.
+        assert _post_and_get(webui, vm, DNSBL_PAGE, {"pfb_py_cache_max": "2000"}, cfg) == "2000"
         # Restore the prior value (the 10000 default baseline).
         assert _post_and_get(webui, vm, DNSBL_PAGE, {"pfb_py_cache_max": restore}, cfg) == restore
-        # REJECT: >5M aborts the whole save -> config UNCHANGED.
-        got = _post_and_get(webui, vm, DNSBL_PAGE, {"pfb_py_cache_max": "9999999"}, cfg)
-        assert got == restore, f"bogus pfb_py_cache_max must leave config unchanged at {restore!r}, got {got!r}"
+        # REJECT: 0, below the minimum and above the maximum abort the whole save -> config UNCHANGED.
+        for bogus in ("0", "999", "9999999"):
+            got = _post_and_get(webui, vm, DNSBL_PAGE, {"pfb_py_cache_max": bogus}, cfg)
+            assert got == restore, f"bogus pfb_py_cache_max {bogus!r} must leave config at {restore!r}, got {got!r}"
     finally:
         webui.post(DNSBL_PAGE, {"pfb_py_cache_max": restore}, timeout=SAVE_TIMEOUT)
 

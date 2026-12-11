@@ -84,7 +84,7 @@ func TestCheckSettingsAcceptsADocumentCoreWouldLoad(t *testing.T) {
 		"{} \n",
 		`{"dns":null}`,
 		`{"dns":{"decisionCacheMax":null}}`,
-		`{"dns":{"decisionCacheMax":700},"ingest":{"skipFeedLimit":3},"policy/dnsbl":{"logging":"enabled"}}`,
+		`{"dns":{"decisionCacheMax":7000},"ingest":{"skipFeedLimit":3},"policy/dnsbl":{"logging":"enabled"}}`,
 		`{"ingest":{"sinkholeV4":"10.10.10.1"}}`,
 		`{"feeds/ipv4":{"groups":[{"name":"a-b"}]}}`,
 		`{"dns":{"noAaaaList":[{"domain":"*.example.com"}]}}`,
@@ -222,7 +222,7 @@ func TestCheckSettingsChangesNothing(t *testing.T) {
 
 	cwd := t.TempDir()
 	t.Chdir(cwd)
-	for _, doc := range []string{`{"dns":{"decisionCacheMax":700}}`, `{"dns":{"decisionCacheMax":-1}}`} {
+	for _, doc := range []string{`{"dns":{"decisionCacheMax":7000}}`, `{"dns":{"decisionCacheMax":-1}}`} {
 		if code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, doc); code != 0 && code != 1 {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q; want 0 or 1", doc, code, stdout, stderr)
 		}

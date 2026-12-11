@@ -173,12 +173,14 @@ final class CoreSettingsDnsSettingsTest extends TestCase
 	/** @return array<string, array{0: string, 1: int}> */
 	public static function cacheCaps(): array
 	{
-		return ['above the cap is clamped' => ['9999999', 5000000], 'empty is the default' => ['', 10000], 'junk is the default' => ['abc', 10000],
-			'negative is the default' => ['-1', 10000], 'zero is unlimited' => ['0', 0], 'a number is itself' => ['42', 42]];
+		return ['above the maximum is the default' => ['9999999', 10000], 'empty is the default' => ['', 10000], 'junk is the default' => ['abc', 10000],
+			'negative is the default' => ['-1', 10000], 'zero, formerly unlimited, is the default' => ['0', 10000],
+			'below the minimum is the default' => ['999', 10000], 'the minimum is itself' => ['1000', 1000],
+			'a number in range is itself' => ['4242', 4242], 'the maximum is itself' => ['5000000', 5000000]];
 	}
 
 	#[DataProvider('cacheCaps')]
-	public function testTheDecisionCacheCapIsClampedAsTheIniClampsIt(string $stored, int $expected): void
+	public function testAStoredDecisionCacheCapOutside1000To5000000IsTheDefault(string $stored, int $expected): void
 	{
 		$this->store(['dnsbl/pfb_py_cache_max' => $stored]);
 
