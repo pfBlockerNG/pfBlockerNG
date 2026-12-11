@@ -83,13 +83,6 @@ if TYPE_CHECKING:
         RR_TYPE_A,
         RR_TYPE_AAAA,
         RR_TYPE_ANY,
-        RR_TYPE_CNAME,
-        RR_TYPE_DNAME,
-        RR_TYPE_MX,
-        RR_TYPE_NS,
-        RR_TYPE_PTR,
-        RR_TYPE_SIG,
-        RR_TYPE_SRV,
         RR_TYPE_TXT,
         DNSMessage,
         invalidateQueryInCache,
@@ -1801,23 +1794,6 @@ def init_standard(id: int, env: module_env) -> bool:
         except OSError:
             pass
 
-    # DNSBL validation on these RR_TYPES only
-    pfb["rr_types"] = (
-        RR_TYPE_A,
-        RR_TYPE_AAAA,
-        RR_TYPE_ANY,
-        RR_TYPE_CNAME,
-        RR_TYPE_DNAME,
-        RR_TYPE_SIG,
-        RR_TYPE_MX,
-        RR_TYPE_NS,
-        RR_TYPE_PTR,
-        RR_TYPE_SRV,
-        RR_TYPE_TXT,
-        64,
-        65,
-    )
-
     # List of HSTS preload TLDs
     pfb["hsts_tlds"] = (
         "android",
@@ -3471,8 +3447,8 @@ def get_details_dnsbl(
     q_name_key = q_name.lower()  # feeds the dedup signature below, not a lookup
     if dnsbl is not UNSET and dnsbl.is_found and not dnsbl.in_whitelist:
         # If logging is disabled, do not log blocked DNSBL events (Utilize DNSBL Webserver)
-        # except for Python nullblock events
-        if pfb["python_nolog"] and not dnsbl.null_blocking:
+        # except for Python nullblock events and non-address blocks, which never reach the webserver
+        if pfb["python_nolog"] and not dnsbl.null_blocking and q_type in ("A", "AAAA", "ANY"):
             return True
 
         # Increment dnsblgroup counter
@@ -8175,8 +8151,8 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 qstate.ext_state[id] = MODULE_FINISHED
                 return True
 
-    # DNSBL Validation for specific RR_TYPES only
-    if qstate_valid and pfb["python_blacklist"] and q_type in pfb["rr_types"]:
+    # DNSBL validation for every record type: the client picks the type.
+    if qstate_valid and pfb["python_blacklist"]:
         # Group Policy - Bypass DNSBL Validation
         bypass_dnsbl = _gp_bypassed(qstate)
 
@@ -8217,6 +8193,10 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                             domain = convert_other(rr.entry.data.rr_data[j])
                             if domain != "Unknown":
                                 validate.append(domain.lower())
+
+        # The validator's own lookup (is_valrec, no client on the mesh state): DS (43),
+        # DNSKEY (48), or NULL (10, its RFC 8145 key-tag signal; any clientless validator NULL).
+        chain_of_trust = q_type in (10, 43, 48) and q_ip == "Unknown" and qstate.is_valrec
 
         isCNAME = False
         for val_counter, q_name in enumerate(validate, start=1):
@@ -8291,6 +8271,13 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
             # Block iff found and not whitelisted; an allow decision falls through to
             # the resolver (the WAIT_MODULE below).
             if dnsbl.is_found and not dnsbl.in_whitelist:
+                # Let the validator resolve a listed zone's DS/DNSKEY so names below it still
+                # validate; this state's answer is not cached. The iterator's own DNSKEY
+                # prefetch never reaches this module, so it is not covered.
+                if chain_of_trust:
+                    qstate.no_cache_store = 1
+                    break
+
                 # issue #31: NXDOMAIN block shape ("3" logged / "4" silent). Return a
                 # bare NXDOMAIN rcode with NO answer records -- no DNSMessage, no
                 # sinkhole IP, no DNSBL webserver redirect. Still attributed and logged
@@ -8310,7 +8297,7 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                     qstate.ext_state[id] = MODULE_FINISHED
                     return True
 
-                # Create FQDN Reply Message
+                # Create FQDN Reply Message (IN class even for a CH/ANY-class query: nothing is forwarded)
                 msg = DNSMessage(qstate.qinfo.qname_str, q_type, RR_CLASS_IN, PKT_QR | PKT_RA)
 
                 if dnsbl.log_type not in ("5", "6"):

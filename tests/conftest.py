@@ -96,7 +96,6 @@ def reset_pfb_globals() -> None:
         "safeSearchDB": False,
         "sqlite3_dnsbl_con": False,
         "sqlite3_resolver_con": False,
-        "rr_types": (1, 28, 255, 5, 39, 24, 15, 2, 12, 33, 16, 64, 65),
         "hsts_tlds": (
             "android",
             "app",
