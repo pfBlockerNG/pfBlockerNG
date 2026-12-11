@@ -1837,8 +1837,8 @@ whoisconvert() {
 			else
 				asn="$(echo "${host}" | tr -d 'AaSs')"
 				printf '  Collecting ASN: AS%s' "${asn}"
-				# An AS number is digits only; reject anything else so the value
-				# spliced into the pattern below stays a literal, not a live one.
+				# An AS number is digits only; drop anything else so the value
+				# spliced into the grep below is a literal, not a live pattern.
 				case "${asn}" in
 					''|*[!0-9]*)
 						printf "... Invalid ASN [ %s ]" "${host}"
