@@ -151,6 +151,7 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
     upgraded_strays = _strays(vm, newer=False)
     upgraded_lists = vm.ssh(f"/bin/ls {TOP}/core/dnsbl {TOP}/dnsbl 2>&1").stdout.strip()
     snapshot = vm.ssh(f"/usr/bin/stat -f '%Su %Lp' {SNAPSHOT}").stdout.strip()
+    vm.ssh(f"/bin/rm -f {SNAPSHOT}")  # the placeholder is no snapshot for later cases to restore
 
     # Given uid 1500 held by another user (in nogroup: only its uid is taken), when the service starts, Core is not
     # started as anyone

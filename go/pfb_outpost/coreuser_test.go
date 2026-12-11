@@ -312,7 +312,9 @@ func TestCoreIsNotStartedOverAFolderItCannotOwn(t *testing.T) {
 
 func TestTheCoreUserNeedsTheStateFolder(t *testing.T) {
 	var stderr bytes.Buffer
-	args := []string{"--socket", "/x/s", "--core", "/x/c", "--core-pidfile", "/x/p", "--core-user", "_pfblockerng", "--"}
+	dir := t.TempDir() // a regression that reaches the socket stays in the test's folder
+	args := []string{"--socket", filepath.Join(dir, "s"), "--core", filepath.Join(dir, "c"), "--core-pidfile", filepath.Join(dir, "p"),
+		"--core-user", "_pfblockerng", "--"}
 	if code := run(context.Background(), args, &stderr); code != 2 || !strings.Contains(stderr.String(), "usage") {
 		t.Errorf("run(%q) = %d %q, want 2 and the usage", args, code, stderr.String())
 	}
