@@ -319,6 +319,19 @@ def test_a_first_platform_read_that_fails_takes_nothing_over_until_it_recovers(g
         assert _core_on_53(vm), f"pfB-DNS (Core) holds port 53: {_listeners(vm)}"
 
 
+def _ddr(gw: Gateway, mode: str, *, on: bool) -> None:
+    """DDR stored and applied as asked. Unbound mode is the gateway module's; Standalone applies without waiting for an
+    Unbound that does not run there."""
+    if mode == "unbound":
+        _ensure_ddr(gw, on=on)
+        return
+    if _gateway_ddr_on(gw.vm) is on:
+        return
+    _set_ddr(gw.vm, on, False)
+    h.reload(gw.vm, "updatednsbl", wait_unbound=False)
+    _wait(lambda: _gateway_ddr_on(gw.vm) is on, f"the gateway runs DDR = {on}", gw.vm, timeout=90.0)
+
+
 def test_a_settings_change_while_core_waits_for_its_first_read_is_served_by_the_takeover(
     gw: Gateway, mode: str
 ) -> None:
@@ -332,7 +345,7 @@ def test_a_settings_change_while_core_waits_for_its_first_read_is_served_by_the_
       client gets the DoH designation.
     """
     vm = gw.vm
-    _ensure_ddr(gw, on=False)
+    _ddr(gw, mode, on=False)
     try:
         with _start_with_the_acl_unreadable(gw, mode) as offset:
             _assert_waiting(gw, offset)
@@ -351,7 +364,7 @@ def test_a_settings_change_while_core_waits_for_its_first_read_is_served_by_the_
             shown = _ddr_doh_port_shown(gw.client)
             assert shown is not None, f"DDR's SVCB answer should carry exactly one DoH record\n{_core_log(vm, 30)}"
     finally:
-        _ensure_ddr(gw, on=False)
+        _ddr(gw, mode, on=False)
 
 
 # --------------------------------------------------------------------------- #
@@ -457,11 +470,15 @@ def _add_v4_lease(vm: SmokeVM, host: str, address: str) -> str:
             "valid-lft": 3600,
         },
     }
+    # an earlier case's lease at the address (Kea keeps it) goes first: lease4-add refuses an address that has one
+    gone = {"command": "lease4-del", "service": ["dhcp4"], "arguments": {"ip-address": address}}
     out = _php_ok(
         vm,
-        f"$s = @stream_socket_client('unix://' . {h._php_str(socket)}, $no, $err, 5);\n"
         "$r = NULL;\n"
-        f"if ($s) {{ fwrite($s, {h._php_str(json.dumps(command))}); $r = stream_get_contents($s); fclose($s); }}\n"
+        f"foreach (array({h._php_str(json.dumps(gone))}, {h._php_str(json.dumps(command))}) as $c) {{\n"
+        f"  $s = @stream_socket_client('unix://' . {h._php_str(socket)}, $no, $err, 5);\n"
+        "  if ($s) { fwrite($s, $c); $r = stream_get_contents($s); fclose($s); }\n"
+        "}\n"
         "echo '<<<R>>>' . json_encode($r) . '<<<END>>>';",
         "lease4-add",
     )
