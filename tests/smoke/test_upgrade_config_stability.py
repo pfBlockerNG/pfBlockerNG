@@ -754,3 +754,68 @@ def test_pkg_install_retires_legacy_config_key_names(repo_vm: SmokeVM) -> None:
             _cleanup_retired_key_config(repo_vm)
         except Exception as exc:  # noqa: BLE001 -- cleanup must not mask the real test outcome
             print(f"[smoke] _cleanup_retired_key_config failed (non-fatal): {exc}")
+
+
+# --------------------------------------------------------------------------- #
+# issue #4607 — an out-of-range decision-cache maximum becomes the default     #
+# --------------------------------------------------------------------------- #
+
+
+def _set_decision_cache_max(vm: SmokeVM, value: str | None) -> None:
+    """Store (or, with None, remove) ``pfb_py_cache_max`` with a raw config write: the package may be absent."""
+    change = "unset($d['pfb_py_cache_max']);" if value is None else f"$d['pfb_py_cache_max'] = {h._php_str(value)};"
+    snippet = (
+        f"$d = config_get_path({h._php_str(_CFG_DNSBL)}, array());\n"
+        f"{change}\n"
+        f"config_set_path({h._php_str(_CFG_DNSBL)}, $d);\n"
+        "write_config('pfBlockerNG issue-4607 smoke: decision cache maximum');\n"
+        "echo 'OK';"
+    )
+    result = h.php_eval(vm, snippet, timeout=60.0)
+    if result.returncode != 0 or "OK" not in result.stdout:
+        raise RuntimeError(
+            f"_set_decision_cache_max failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}"
+        )
+
+
+@pytest.mark.timeout(600)  # one pkg install cycle > the 30s default cap.
+def test_pkg_install_resets_a_saved_unlimited_decision_cache_to_the_default(repo_vm: SmokeVM) -> None:
+    """Issue #4607: a decision-cache maximum of 0 saved by an older release ("unlimited") is not kept.
+
+    Given the package absent and ``pfb_py_cache_max`` stored as '0',
+    When the branch ``.pkg`` is installed,
+    Then the install-time migration has stored the 10000 default instead.
+    """
+    pkg = os.environ.get("SMOKE_PKG")
+    assert pkg and Path(pkg).is_file(), "SMOKE_PKG not set / not a file — repo_vm already gated this"
+    cfg = f"{_CFG_DNSBL}/pfb_py_cache_max"
+    pfsense_prio = repo_priority(repo_vm, NETGATE_REPO_NAME)
+
+    try:
+        pkg_delete(repo_vm)
+        assert pkg_installed_version(repo_vm) is None, "package unexpectedly present before the issue-4607 install"
+        _set_decision_cache_max(repo_vm, "0")
+        before = h.config_get(repo_vm, cfg)
+        assert before == "0", f"BEFORE: pfb_py_cache_max = {before!r}, expected '0' (seed did not take)"
+
+        build_guest_repo(repo_vm, UPGRADE_REPO_DIR, [Path(pkg)])
+        write_repo_conf(repo_vm, UPGRADE_REPO_DIR, ours_priority=pfsense_prio + 100)
+        pkg_update(repo_vm)
+        pkg_install_from_repo(repo_vm)
+        installed = pkg_installed_version(repo_vm)
+        expected_version = read_compact_version(Path(pkg))
+        assert installed == expected_version, (
+            f"expected the branch build {expected_version!r} installed, got {installed!r}"
+        )
+
+        after = h.config_get(repo_vm, cfg)
+        assert after == "10000", (
+            f"AFTER: pfb_py_cache_max = {after!r}, expected '10000': a saved 0 must not stay unlimited"
+        )
+    finally:
+        pkg_delete(repo_vm)
+        repo_vm.ssh("/bin/rm", "-rf", UPGRADE_REPO_DIR, timeout=60.0)
+        try:
+            _set_decision_cache_max(repo_vm, None)
+        except Exception as exc:  # noqa: BLE001 -- cleanup must not mask the real test outcome
+            print(f"[smoke] _set_decision_cache_max cleanup failed (non-fatal): {exc}")

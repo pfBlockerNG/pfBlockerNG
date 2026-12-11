@@ -1692,8 +1692,8 @@ def init_standard(id: int, env: module_env) -> bool:
     # tld_allow ("TLD Allow") above. Gates the public-suffix oracle exactly like
     # python_hsts/pfb_py_hsts below (shipped file + ini enable flag).
     pfb["python_tld_wildcard"] = False
-    # Max entries in the per-domain decision cache (LRU); 0 = unbounded. WebUI-configurable.
-    pfb["decisiondb_max"] = 10000
+    # Max entries in the per-domain decision cache (LRU). WebUI-configurable.
+    pfb["decisiondb_max"] = _DECISIONDB_MAX_DEFAULT
     pfb["python_hsts"] = False
     pfb["python_reply"] = False
     pfb["python_cname"] = False
@@ -7107,11 +7107,15 @@ def _decision_for(name: str, snap_gen: int) -> Decision:
     return dec
 
 
+# Decision-cache size when none is configured; also the bound for a maximum of 0 or below (issue #4607).
+_DECISIONDB_MAX_DEFAULT = 10000
+
+
 class _LruCache:
     # Bounded, LRU-evicting, dict-compatible store for decisionDB. Recency is bumped on
     # both get and set, so frequently-queried names stay resident while the
     # least-recently-used entry is evicted once maxsize is exceeded (maxsize <= 0 ->
-    # unbounded, the pre-LRU behaviour). Mutating and recency operations are serialized
+    # _DECISIONDB_MAX_DEFAULT; never unbounded). Mutating and recency operations are serialized
     # by a per-instance lock: operate() runs on several Unbound worker threads and a
     # get()+move_to_end() is compound (a lock-free version races -> KeyError / over-evict).
     # The lock is uncontended (the GIL already serializes Python), so the cost is a few
@@ -7137,7 +7141,7 @@ class _LruCache:
         with self._lock:
             self._d[key] = value
             self._d.move_to_end(key)
-            if 0 < self.maxsize < len(self._d):
+            if len(self._d) > (self.maxsize if self.maxsize > 0 else _DECISIONDB_MAX_DEFAULT):
                 self._d.popitem(last=False)
 
     def __contains__(self, key: str) -> bool:
