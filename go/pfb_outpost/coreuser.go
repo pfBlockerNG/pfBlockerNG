@@ -80,7 +80,7 @@ func (u *coreUser) prepare(moveEarlier func() error) (*syscall.Credential, error
 				return err
 			}
 			if !d.IsDir() {
-				st, err := statOf(d)
+				st, err := statOf(p, d)
 				if err != nil {
 					return err
 				}
@@ -107,7 +107,7 @@ func walkFiles(trees []string, fn func(string, *syscall.Stat_t) error) error {
 			if err != nil || d.IsDir() {
 				return err
 			}
-			st, err := statOf(d)
+			st, err := statOf(p, d)
 			if err != nil {
 				return err
 			}
@@ -120,15 +120,15 @@ func walkFiles(trees []string, fn func(string, *syscall.Stat_t) error) error {
 	return nil
 }
 
-// statOf is the entry's own stat (WalkDir's Info does not follow a link).
-func statOf(d fs.DirEntry) (*syscall.Stat_t, error) {
+// statOf is the stat of the entry at p itself (WalkDir's Info does not follow a link).
+func statOf(p string, d fs.DirEntry) (*syscall.Stat_t, error) {
 	info, err := d.Info()
 	if err != nil {
 		return nil, err
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return nil, fmt.Errorf("%s has no owner to read", d.Name())
+		return nil, fmt.Errorf("%s has no owner to read", p)
 	}
 	return st, nil
 }

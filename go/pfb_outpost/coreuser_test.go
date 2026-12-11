@@ -407,3 +407,28 @@ func TestTheFirstHandOverGivesCoreAFileWhoseEveryNameIsInItsFolders(t *testing.T
 		t.Fatalf("a list whose every name is in Core's folders is uid %d's, not Core user's %d", got, uid)
 	}
 }
+
+func TestTheFirstHandOverLeavesAFileWithTwoNamesInsideAndOneOutsideToItsOwner(t *testing.T) {
+	name, _, _ := coreAccount(t)
+	b := newCoreBox(t)
+	// Given a file of root's outside Core's folders with two more names in them: all its names are not Core's
+	outside := filepath.Join(b.root, "master.passwd")
+	put(t, outside, "root", 0o600)
+	if err := os.MkdirAll(b.folders[1], 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []string{filepath.Join(b.folders[1], "one"), filepath.Join(b.folders[1], "two")} {
+		if err := os.Link(outside, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// When Core's folders are handed over the first time
+	u := &coreUser{name: name, state: b.state, folders: b.folders}
+	if _, err := u.prepare(func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	// Then it stays root's: a name of it is outside Core's folders
+	if got := owner(t, outside); got != 0 {
+		t.Fatalf("a file of root's with a name outside Core's folders is uid %d's", got)
+	}
+}

@@ -130,8 +130,8 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
     # Given the box as 4.0 left it: Core stopped, its data at the top of root's folder, every tree root's, the feed's
     # source gone (downloads unavailable)
     reshape = (
-        f'{RC} stop && cd {TOP}/core && for e in * .[!.]*; do [ -e "$e" ] || continue; '
-        f'/usr/sbin/chown -R -h root:wheel "$e" && /bin/mv "$e" {TOP}/; done; '
+        f'{RC} stop && cd {TOP}/core && for e in * .[!.]*; do {{ [ -e "$e" ] || [ -L "$e" ]; }} || continue; '
+        f'/usr/sbin/chown -R -h root:wheel "$e" && /bin/mv "$e" {TOP}/ || exit 1; done; '
         f"cd / && /bin/rmdir {TOP}/core && /usr/sbin/chown -R -h root:wheel {OTHER_TREES} && "
         f"echo '<pfblockerng/>' > {SNAPSHOT} && /bin/chmod 600 {SNAPSHOT} && /bin/rm -f {source}"
     )
