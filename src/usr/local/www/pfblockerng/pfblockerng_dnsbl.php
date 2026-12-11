@@ -139,7 +139,8 @@ $pconfig['top1m_enable']	= PfbConfig::read('dnsbl/top1m_enable');
 // Form_Select selected-value must be the scalar, not the enum instance).
 $pconfig['top1m_source']		= PfbConfig::read('dnsbl/top1m_source')->toStored();
 $pconfig['top1m_count']		= PfbConfig::read('dnsbl/top1m_count');
-$pconfig['pfb_py_cache_max']	= (isset($pfb['dconfig']['pfb_py_cache_max']) && $pfb['dconfig']['pfb_py_cache_max'] !== '') ? $pfb['dconfig']['pfb_py_cache_max'] : '10000';
+// Issue #4607: a stored value outside 1000 to 5000000 (a restored pre-fix backup skips the upgrade) shows as the default.
+$pconfig['pfb_py_cache_max']	= pfb_decision_cache_max_in_range($pfb['dconfig']) ? $pfb['dconfig']['pfb_py_cache_max'] : '10000';
 $pconfig['top1m_inclusion']	= pfb_csv_list(PfbConfig::read('dnsbl/top1m_inclusion'), array('com','net','org','ca','co','io'));
 
 $pconfig['tld_wildcard_exclusion']	= pfb_b64_text(PfbConfig::read('dnsbl/tld_wildcard_exclusion'));
