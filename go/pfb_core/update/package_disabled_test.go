@@ -101,12 +101,13 @@ func TestTheApplyOfASwitchedOffPackageListsNoIPSetAndBuildsNothing(t *testing.T)
 	}
 }
 
-// Scenario: the switched-off apply keeps the apply window.
+// Scenario: turning the package off takes effect at once (owner, 2026-12-11: the apply window paces Updates, it does not
+// delay switching the package off).
 //
 // GIVEN the master switch is off and an apply window that does not hold now
 // WHEN an apply Update runs
-// THEN the apply only marks the change pending, as any apply outside the window.
-func TestTheApplyOfASwitchedOffPackageKeepsTheApplyWindow(t *testing.T) {
+// THEN the apply runs with no IP resource, not with the pending mark alone.
+func TestTheApplyOfASwitchedOffPackageRunsOutsideTheApplyWindow(t *testing.T) {
 	fx := newLoopFixture(t)
 	now := time.Date(2026, 12, 11, 10, 30, 0, 0, time.Local)
 	prev := loopNow
@@ -118,7 +119,7 @@ func TestTheApplyOfASwitchedOffPackageKeepsTheApplyWindow(t *testing.T) {
 		t.Fatalf("apply Update = %v, want success", err)
 	}
 	req := fx.request(t)
-	if req["pendingOutsideWindow"] != true || len(requestIDs(req)) != 0 {
-		t.Errorf("request = %v, want the pending mark alone outside the window", req)
+	if req["pendingOutsideWindow"] == true || len(requestIDs(req)) != 0 {
+		t.Errorf("request = %v, want the apply itself, with no IP resource, outside the window", req)
 	}
 }
