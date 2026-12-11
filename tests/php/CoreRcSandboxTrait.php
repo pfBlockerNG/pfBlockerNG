@@ -311,7 +311,9 @@ trait CoreRcSandboxTrait
 		$state = "{$this->dir}/state";
 		$vars += ['TERM_AFTER' => '1', 'SUPERVISOR_AT' => '0', 'DAEMON_EXIT' => '0', 'LOCKF_EXIT' => '', 'KILL_IGNORED' => '',
 			'LOCK_VAR' => static::rcService()['lock_var'], 'DAEMON_PIDFILE' => $this->rcPath('daemon_pidfile'), 'SUPERVISOR_PID' => '3001',
-			'UNBOUND_UID' => '59', 'UNBOUND_GID' => '60', 'PW_GROUPS' => '', 'PW_USERS' => '', 'PW_ADD_EXIT' => '0'];
+			'UNBOUND_UID' => '59', 'UNBOUND_GID' => '60', // Core's account exists, as on any box the service started on once (issue #4229)
+			'PW_GROUPS' => "_pfblockerng:*:1500:\n", 'PW_USERS' => "_pfblockerng:*:1500:1500::0:0:pfBlockerNG Core:/nonexistent:/usr/sbin/nologin\n",
+			'PW_ADD_EXIT' => '0'];
 		file_put_contents("{$state}/scenario", implode('', array_map(
 			static fn (string $k, string $v): string => "{$k}=" . escapeshellarg($v) . "\n",
 			array_keys($vars),

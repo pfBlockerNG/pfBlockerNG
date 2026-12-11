@@ -197,7 +197,7 @@ final class PfbCoreServiceTest extends TestCase
 	 */
 	public function testStartMakesCoresAccountWhenItIsMissingBeforeLaunchingCore(): void
 	{
-		$this->arrangeInstalled();
+		$this->arrangeInstalled(scenario: ['PW_GROUPS' => '', 'PW_USERS' => '']);
 
 		[$status, $out] = $this->rc('start');
 
@@ -227,7 +227,7 @@ final class PfbCoreServiceTest extends TestCase
 			'PW_USERS' => "_pfblockerng:*:1500:0::0:0::/nonexistent:/usr/sbin/nologin\n"], ':1500:0:'];
 		yield 'gid 1500 is another group\'s' => [['PW_GROUPS' => "staff2:*:1500:\n", 'PW_USERS' => self::ACCOUNT_USER], 'staff2'];
 		yield 'the group name has another gid' => [['PW_GROUPS' => "_pfblockerng:*:1600:\n"], ':1600:'];
-		yield 'pw cannot add the account' => [['PW_ADD_EXIT' => '1'], 'could not be made'];
+		yield 'pw cannot add the account' => [['PW_GROUPS' => '', 'PW_USERS' => '', 'PW_ADD_EXIT' => '1'], 'could not be made'];
 	}
 
 	/** Issue #4229: an id or a name another account holds is never taken over, and Core is not started as anyone else. */
