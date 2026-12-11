@@ -168,6 +168,15 @@ final class FilterReloadRetryTest extends TestCase
 		$this->assertFalse(pfb_pending_changes(), 'once the reload is launched, the change is settled');
 	}
 
+	public function testTheOwedReloadIsLaunchedOnceAndThenNoLongerOwed(): void
+	{
+		$this->pass('Deny_Inbound', TRUE);
+		$this->assertSame(0, $this->pass('Deny_Both', FALSE), 'given: the reload could not be launched');
+		$this->assertSame(1, $this->pass('Deny_Both', TRUE), 'given: the next pass launched the owed reload');
+
+		$this->assertSame(0, $this->pass('Deny_Both', TRUE), 'a launched reload is no longer owed, so an unchanged pass launches none');
+	}
+
 	public function testAPassWithNoRuleChangeAndNothingOwedLaunchesNoReload(): void
 	{
 		$this->assertSame(1, $this->pass('Deny_Inbound', TRUE), 'given: the first pass applies the rules with a reload');
