@@ -881,7 +881,7 @@ def real_gateway_fixture(root: Path, modules_txt: str) -> Fixture:
     # a module pinned to a pseudo-version (bigfft, netipx, starlark; xxh3 while it was) is named by its revision
     gh = gh_tuples_for(
         *(
-            (path, version.rsplit("-", 1)[1] if version.count("-") >= 2 else version)
+            (path, version.rsplit("-", 1)[1] if bpp._PSEUDO_VERSION.search(version) else version)
             for path, version in modules
             if not _gitlab_hosted(path)
         )
