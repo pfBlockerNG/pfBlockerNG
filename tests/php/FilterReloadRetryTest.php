@@ -63,6 +63,10 @@ final class FilterReloadRetryTest extends TestCase
 		$pfb['errlog']             = "{$this->dir}/error.log";
 		$pfb['ip_cache']           = "{$this->dir}/ip_cache";
 		$pfb['ip_unlock']          = "{$this->dir}/ip_unlock";
+		$pfb['pass_status']        = "{$this->dir}/pfb_pass_status.json";
+		foreach (['metrics_enabled', 'metrics_lock', 'metrics_dir_missing', 'metrics_sentinel_missing'] as $key) {
+			$pfb[$key] = "{$this->dir}/{$key}";
+		}
 		$pfb['pfctl']              = "{$this->dir}/pfctl.sh";
 		$pfb['enable']             = PfbToggle::On;
 		$pfb['blconfig']           = [];

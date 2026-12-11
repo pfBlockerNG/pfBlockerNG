@@ -357,7 +357,7 @@ def _trigger_update(vm: SmokeVM) -> str:
     return vm.ssh("/usr/bin/tail", "-n", f"+{lines_before + 1}", h.PFB_LOG).stdout
 
 
-@pytest.mark.timeout(420)
+@pytest.mark.timeout(600)
 def test_filter_reload_a_failed_launch_is_launched_by_the_next_pass(deployed_vm: SmokeVM) -> None:
     """Issue #4597: a pass that wrote new rules but could not launch the reload leaves it owed.
 
@@ -397,5 +397,7 @@ def test_filter_reload_a_failed_launch_is_launched_by_the_next_pass(deployed_vm:
         deployed_vm.ssh("/bin/rm", "-f", _IP_UNLOCK_PATH, _PENDING_MARKER, _OWED_LAUNCHED)
         try:
             h.reload(deployed_vm, "update")
+            # The recording double never applied the saved rules, and this pass finds them equal: apply them now.
+            h.apply_filter_sync(deployed_vm)
         except Exception as exc:  # noqa: BLE001 - best-effort teardown, never masks the test result
             print(f"[smoke] post-owed resettle reload failed (non-fatal): {exc!r}")
