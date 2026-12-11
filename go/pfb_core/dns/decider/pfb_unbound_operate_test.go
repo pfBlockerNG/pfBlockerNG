@@ -657,7 +657,11 @@ func TestInitStandardInstallsOneSnapshotOnEveryPath(t *testing.T) {
 func TestADecisionCacheMaximumOfZeroStillBoundsTheCacheAtTheDefault(t *testing.T) {
 	const names = 20000
 	for _, path := range []string{"start", "settings swap"} {
-		for _, max := range []int64{10000, 0, -1} {
+		for _, c := range []struct {
+			max  int64
+			want int
+		}{{1000, 1000}, {0, 10000}, {-1, 10000}} { // 1000: a configured maximum must still reach the cache
+			max := c.max
 			m := opDnsblModule(t, opEvil, func(s *pfbSettings) { s.decisiondbMax = max })
 			if path == "start" {
 				m.decisionDB = newLruCache[*decision](intOf(max)) // as pfb_unbound.go builds it at start
@@ -667,8 +671,8 @@ func TestADecisionCacheMaximumOfZeroStillBoundsTheCacheAtTheDefault(t *testing.T
 			for i := range names {
 				opOperate(m, MODULE_EVENT_NEW, opQstate(fmt.Sprintf("n%d.example.org.", i), RR_TYPE_A, "192.0.2.1"))
 			}
-			if n := m.decisionDB.len(); n != 10000 {
-				t.Errorf("%s, decisiondb_max = %d: the cache holds %d entries after %d distinct names, want 10000", path, max, n, names)
+			if n := m.decisionDB.len(); n != c.want {
+				t.Errorf("%s, decisiondb_max = %d: the cache holds %d entries after %d distinct names, want %d", path, max, n, names, c.want)
 			}
 		}
 	}

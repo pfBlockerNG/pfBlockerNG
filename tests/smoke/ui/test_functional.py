@@ -1705,31 +1705,27 @@ def test_safesearch_doh_enable_requires_list_guard(
 def test_dnsbl_py_cache_max_range_and_reject_unchanged(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
-    dnsbl_vip_ready: None,
 ) -> None:
     """``pfb_py_cache_max`` accepts 1000..5_000_000; 0, 999 and >5M abort the whole save (issue #4607).
 
     Validation: non-empty AND (NOT ctype_digit OR int < 1000 OR int > 5_000_000) ->
-    input_error -> the WHOLE save aborts -> node UNCHANGED. So 0 (formerly
-    "unlimited"), 999 and 9999999 leave the prior value. A valid 2000 is stored
-    verbatim. Restore to the prior value.
+    input_error -> the WHOLE save aborts -> node UNCHANGED. So a valid in-range
+    value is stored verbatim, and 0 (formerly "unlimited"), 999 and 9999999 then
+    leave it in place. The original stored state (absent included) is restored.
     """
     vm = smoke_vm
     cfg = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_py_cache_max"
-    original = helpers.config_get(vm, cfg)
-    restore = original or "10000"
+    original = helpers.config_get_state(vm, cfg)
+    valid = "2001" if original == (True, "2000") else "2000"
     try:
-        assert original != "2000", f"pfb_py_cache_max already '2000' before the valid POST (original={original!r})"
-        # VALID in-range value -> stored verbatim.
-        assert _post_and_get(webui, vm, DNSBL_PAGE, {"pfb_py_cache_max": "2000"}, cfg) == "2000"
-        # Restore the prior value (the 10000 default baseline).
-        assert _post_and_get(webui, vm, DNSBL_PAGE, {"pfb_py_cache_max": restore}, cfg) == restore
+        # VALID in-range value, different from the stored one -> stored verbatim.
+        assert _post_and_get(webui, vm, DNSBL_PAGE, {"pfb_py_cache_max": valid}, cfg) == valid
         # REJECT: 0, below the minimum and above the maximum abort the whole save -> config UNCHANGED.
         for bogus in ("0", "999", "9999999"):
             got = _post_and_get(webui, vm, DNSBL_PAGE, {"pfb_py_cache_max": bogus}, cfg)
-            assert got == restore, f"bogus pfb_py_cache_max {bogus!r} must leave config at {restore!r}, got {got!r}"
+            assert got == valid, f"bogus pfb_py_cache_max {bogus!r} must leave config at {valid!r}, got {got!r}"
     finally:
-        webui.post(DNSBL_PAGE, {"pfb_py_cache_max": restore}, timeout=SAVE_TIMEOUT)
+        helpers.config_restore_state(vm, cfg, original)
 
 
 DNS_PAGE = "/pfblockerng/pfblockerng_dns_general.php"  # holds the pfB-DNS settings since issue #3771
