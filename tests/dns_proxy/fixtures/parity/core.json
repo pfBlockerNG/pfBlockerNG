@@ -248,7 +248,7 @@
     {
       "id": "blocked-name-asked-for-a-non-address-type-gets-nodata",
       "family": "qtype",
-      "description": "DNSBL decides every query type: a listed name asked for SOA gets NODATA with the SOA in the authority section and is never sent to Unbound (pfb_unbound.py relayed types outside its 13; Go result signed off by the owner, 2026-10-22)",
+      "description": "DNSBL decides every query type: a listed name asked for SOA gets NODATA with the SOA in the authority section and is never sent to Unbound (pfb_unbound.py relayed types outside its 13; Go result signed off by the owner on #4606, 2026-12-11)",
       "query": {"name": "blocked.example.", "type": "SOA"},
       "expect": {
         "decision": "answer",
@@ -261,7 +261,7 @@
     {
       "id": "blocked-name-asked-for-an-unnumbered-type-gets-nodata",
       "family": "qtype",
-      "description": "a type without a mnemonic is decided too: a listed name asked for TYPE35 gets NODATA and is never sent to Unbound (pfb_unbound.py relayed it; Go result signed off by the owner, 2026-10-22)",
+      "description": "a type without a mnemonic is decided too: a listed name asked for TYPE35 gets NODATA and is never sent to Unbound (pfb_unbound.py relayed it; Go result signed off by the owner on #4606, 2026-12-11)",
       "query": {"name": "blocked.example.", "type": "TYPE35"},
       "expect": {
         "decision": "answer",
