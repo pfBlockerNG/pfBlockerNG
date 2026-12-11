@@ -16,3 +16,32 @@ func TestRecomputeKeepsARowItsEarlierHalvesOnlyCoverTogether(t *testing.T) {
 		t.Errorf("Y_v4: expected %q, actual %q", want, got)
 	}
 }
+
+// A Reputation limit of 0 is no limit set (#4596): the legacy PHP read "" and "0" as unset and the shell's `count > "x"` found
+// no offender, so no Reputation pass may widen a listed host to its /24.
+func TestRecomputeReputationLimitZeroWidensNoHost(t *testing.T) {
+	zz := func(string) string { return "ZZ" }
+	for _, tc := range []struct {
+		name string
+		s    Settings
+	}{
+		{"pMax", Settings{PRep: true, PMax: 0}},
+		{"pMax with dedup", Settings{Dup: true, PRep: true, PMax: 0}},
+		{"dMax with the legacy pMax pass", Settings{DRep: true, PRep: true, PMax: 0, DMax: 0}},
+		{"dMax, outside-country block", Settings{DRep: true, DMax: 0, CCBlack: "block", Geo: zz}},
+		{"per-feed Max, outside-country block", Settings{Rep: true, Max: 0, CCBlack: "block", Geo: zz}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := NewPipeline(PipelineConfig{Settings: tc.s, Feeds: []PipelineFeed{
+				{Name: "Abuse_v4", Alias: "Abuse", Text: "198.51.100.7\n203.0.113.9\n"},
+			}})
+			var rows []string
+			for _, l := range p.Pass([]string{"Abuse_v4"}, nil).Deny {
+				rows = append(rows, l.Lines...)
+			}
+			if want := []string{"198.51.100.7", "203.0.113.9"}; !slices.Equal(want, rows) {
+				t.Errorf("limit 0: expected deny rows %q, actual %q", want, rows)
+			}
+		})
+	}
+}
