@@ -380,7 +380,10 @@ The receiver's own `syncscope` is not consulted.
 - Register `plugin_xmlrpc_recv_done` (`pfblockerng.xml:73-80`). It acts only when this request's
   policy receive changed configuration (a request-local flag set by the receive hook; the hook
   argument is ignored). It marks pending changes with `pfb_mark_pending_changes()`, the page-save
-  path, and starts the direct `pfblockerng.php tick` verb in the background.
+  path, and starts the direct `pfblockerng.php tick` verb in the background. (Issue #4599, 2026-12-11: the receive now tells
+  Core of the pending change, `SettingsChanged` with `pendingApply`; Core applies it at once inside the apply window, else
+  when the window opens. Outside the window, the receive's apply record says `waiting: outside the apply window` at
+  once. The tick is retired.)
 - The tick applies pending changes through its manual-apply branch inside the apply window
   (`pfblockerng_extra.inc:6449`, `:6595-6611`). Without a `pfb_quiet_hours` window, the change
   takes effect right after the receive instead of at the next `*/15` cron tick
