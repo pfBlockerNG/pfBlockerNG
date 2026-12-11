@@ -13,6 +13,14 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `3a3a03004`  pkg: look for failed feeds where Core's feed stages keep their fail markers  (#4574) — quota notice; Codex clean; Leveret failed
+- `67929d2ef`  tests: count only the running Core's metrics lane flips  (#4576) — quota notice; Codex clean; Leveret triaged
+- `e4722b899`  tests: read Core's Update record where smoke read the removed PHP pass lines  (#4573) — quota notice; Codex clean
+- `49e2c7b62`  tests: let Kea 3 use the independent-update fixture's private folder  (#4569) — quota notice; Codex clean
+- `5aa17ce8f`  tests: reset Core's crash count before the safe-mode test counts exits  (#4572) — quota notice; Codex clean
+- `a452e6244`  tests: wait for a refused LAPI pull before checking the refusal is reported  (#4571) — quota notice; Codex clean
+- `fdb7af978`  tests: count the decider ledger among the metrics sources Core answers  (#4570) — quota notice; Codex clean
+- `aabfaa0b2`  tests: put back an absent Resolver port as absent after the gateway tests  (#4567) — quota notice; Codex clean
 - `93790f241`  pkg: keep the driver's own files in /var/db/pfb_outpost  (#4530) — skipped at 128 files (over the 100 cap); Codex clean
 - `0c4f2bc3d`  core: publish an AS with no prefix of the family as an empty list  (#4481) — one review on an earlier head; two quota notices on the fix heads
 - `1a356a59b`  feeds: decode the &amp; layers 3.1.0_14 left in feed URLs  (#4482) — never asked
