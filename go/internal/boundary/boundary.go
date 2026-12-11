@@ -19,7 +19,7 @@ const OwnModule = "github.com/pfBlockerNG/pfBlockerNG/go"
 // thoroughly reviewed pfBlockerNG fork, is pinned, and joins this list only with the owner's approval of that library.
 // golang.org/x/net and x/text: the feed parser's UTS #46 conversion (#3906); x/sys: xxh3's CPU detection; all three
 // at the versions go/go.mod pins for pfB-DNS too. github.com/zeebo/xxh3: the xxh128 feed digest the PHP side
-// writes (#3925), upstream at a pinned commit since it took the fork's CPU-detection change (owner, 2026-11-24, #4036),
+// writes (#3925), upstream since it took the fork's CPU-detection change (owner, 2026-11-24, #4036; tagged from v1.2.0),
 // the version pfB-DNS checks Core's resource digests with. go4.org/netipx: IP set union and subtraction (#4033), at a pinned
 // pseudo-version. github.com/oschwald/maxminddb-golang/v2: dMax's country lookup (#4038, owner
 // decision of 2026-11-23), the same reader pfB-DNS uses. pfB-DNS's modules, approved as a set when its packages became
