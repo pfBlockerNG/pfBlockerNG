@@ -27,7 +27,9 @@ TYPE_TEXT = {
     35: "NAPTR",
     43: "DS",
     46: "RRSIG",
+    47: "NSEC",
     48: "DNSKEY",
+    50: "NSEC3",
     255: "ANY",
     257: "CAA",
     65399: "TYPE65399",
@@ -217,7 +219,7 @@ def test_resolver_own_validation_answer_is_kept_at_moddone(dnsbl: list[list[str]
     assert dnsbl == [], f"expected no dnsbl.log row, got {dnsbl!r}"
 
 
-@pytest.mark.parametrize("qtype", [6, 46, 257])
+@pytest.mark.parametrize("qtype", [6, 46, 47, 50, 257])
 def test_resolver_own_lookup_of_other_types_is_blocked(dnsbl: list[list[str]], qtype: int) -> None:
     qstate = _qstate("c2.com.", qtype, client=None, is_valrec=1)
     pfb_unbound.operate(0, builtins.MODULE_EVENT_NEW, qstate, None)
@@ -236,7 +238,7 @@ def test_client_dnssec_query_for_a_listed_zone_is_blocked(
     _assert_blocked_nodata(qstate, f"{TYPE_TEXT[qtype]} from {client} valrec={is_valrec}")
 
 
-@pytest.mark.parametrize("qtype", [43, 48])
+@pytest.mark.parametrize("qtype", [10, 43, 48])
 def test_clientless_dnssec_lookup_not_raised_by_the_validator_is_blocked(dnsbl: list[list[str]], qtype: int) -> None:
     # e.g. a prefetch of a cached DS: no client and no validator flag, so it fails closed.
     qstate = _qstate("c2.com.", qtype, client=None, is_valrec=0)
@@ -291,3 +293,20 @@ def test_reverse_names_stay_unevaluated(dnsbl: list[list[str]], qtype: int) -> N
     pfb_unbound.operate(0, builtins.MODULE_EVENT_NEW, qstate, None)
     assert qstate.ext_state.get(0) == MODULE_WAIT_MODULE, f"expected WAIT_MODULE, got {qstate.ext_state.get(0)!r}"
     assert (_Msg.instances, dnsbl) == ([], []), f"expected no reply and no row, got {(_Msg.instances, dnsbl)!r}"
+
+
+def test_python_nolog_still_logs_null_blocks(dnsbl: list[list[str]]) -> None:
+    # A null block (0.0.0.0) never reaches the webserver either, so Python logs it.
+    pfb_unbound.dataDB["null.com"] = {"log": "0", "index": 0}
+    pfb_unbound.pfb["python_nolog"] = True
+    pfb_unbound.operate(0, builtins.MODULE_EVENT_NEW, _qstate("null.com.", 1), None)
+    assert _Msg.instances[-1].answer == ["null.com. 3600 IN A 0.0.0.0"], f"got {_Msg.instances[-1].answer!r}"
+    assert [r[10] for r in dnsbl] == ["A"], f"expected one A row, got {dnsbl!r}"
+
+
+def test_a_name_matching_the_duplicate_marker_key_is_evaluated_normally(dnsbl: list[list[str]]) -> None:
+    # The duplicate marker must not be mistaken for a blocked name called "last-event".
+    pfb_unbound.operate(0, builtins.MODULE_EVENT_NEW, _qstate("evil.com.", 1), None)
+    qstate = _qstate("last-event.", 1)
+    pfb_unbound.operate(0, builtins.MODULE_EVENT_NEW, qstate, None)
+    assert qstate.ext_state.get(0) == MODULE_WAIT_MODULE, f"expected WAIT_MODULE, got {qstate.ext_state.get(0)!r}"
