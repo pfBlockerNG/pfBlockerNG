@@ -7224,6 +7224,12 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		$applied = [];
 	}
 	$aliases = array_filter([...array_column($request['resources'], 'alias'), ...array_column($request['removed'], 'alias')]);
+	// issue #4598: a table outside the request (an IP unlock re-blocks every table) that pfctl failed to replace has no resource to
+	// fail; the apply fails, so Core owes it, and its retry replaces the table from its mirror
+	$untracked = array_diff([...array_keys($refused), ...$replace_failed], $aliases);
+	foreach ($untracked as $alias) {
+		pfb_logger("\n Outpost apply: {$alias}, outside the request, was not brought to its mirror\n", 2);
+	}
 	$report += [
 		'applied'        => $applied,
 		'removed'        => $removed,
@@ -7240,9 +7246,10 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		!$written      => 'the result line could not be written; pending changes kept',
 		$reload_unknown => 'firewall reload not confirmed; pending changes kept',
 		$failed !== [] => 'a resource was not applied; pending changes kept',
+		$untracked !== [] => 'a table outside the request was not applied; pending changes kept',
 		default        => NULL,
 	});
-	return !$settled || !$written || $failed !== [] || $reload_unknown || !$accounting ? 1 : 0;
+	return !$settled || !$written || $failed !== [] || $untracked !== [] || $reload_unknown || !$accounting ? 1 : 0;
 }
 
 /**
