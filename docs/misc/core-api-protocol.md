@@ -1254,7 +1254,8 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   the settings backend again and starts nothing but an `apply` Update, and that only while `platform.pendingApply` is
   true and `ingest.scheduledWorkDisabled` is false: the save that turned the package off could not start its own
   (`conflict`). A package resync of a switched-off package (an install or upgrade) asks for an `apply` too, with its
-  lifecycle, so the change it marks pending is settled at once.
+  lifecycle: its apply, not a skipped `manual` Update, settles the change the resync marks pending (an apply that fails or
+  is deferred leaves it pending).
 - **Output.** The loop writes its lines to `update.log` and, with `--main-log`, appends them to the main log too. A stage
   that fails writes one line, sanitized as program output is (control characters, TAB and LF escaped) and cut to 300
   bytes of reason; the same text is the receipt's failure. A missing main log is created as the PHP logger creates it:
