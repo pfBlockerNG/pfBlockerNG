@@ -223,6 +223,23 @@ def test_query_info_exposes_what_the_module_reads() -> None:
     assert shim.query_info("x.", 65280).qtype_str == "TYPE65280"
 
 
+def test_query_info_type_text_the_dnsbl_log_records_per_type() -> None:
+    # Issue #4606: the module logs qtype_str as the row's type. The proxy names the types
+    # in its own table and writes any other type in the RFC 3597 TYPE<n> form, never as A.
+    rendered = {qtype: shim.query_info("x.", qtype).qtype_str for qtype in (6, 10, 13, 43, 48, 64, 65, 257, 65399)}
+    assert rendered == {
+        6: "SOA",
+        10: "TYPE10",
+        13: "TYPE13",
+        43: "DS",
+        48: "DNSKEY",
+        64: "SVCB",
+        65: "HTTPS",
+        257: "TYPE257",
+        65399: "TYPE65399",
+    }, f"unexpected type text: {rendered!r}"
+
+
 def test_qstate_exposes_client_address_through_the_mesh_reply_list() -> None:
     qstate = _qstate(ip="2001:db8::7")
     reply_list = qstate.mesh_info.reply_list
