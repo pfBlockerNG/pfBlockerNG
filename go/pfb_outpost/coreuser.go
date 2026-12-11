@@ -20,8 +20,9 @@ type coreUser struct {
 	folders []string // Core's other folders (0755)
 }
 
-// prepare runs before each Core start, with no Core running, and returns the credential to start Core with. It makes Core's
-// folders (their parents root's, 0755) and hands them to Core's user. While the state folder is still root's, only root has
+// prepare runs before each Core start, with no Core running, and returns the credential to start Core with, the account's ids
+// looked up by name. It makes Core's folders (their parents root's, 0755) and hands them to Core's user. A folder of a uid no
+// account has is taken as root's: an account lost and made again with other ids left it. While the state folder is still root's, only root has
 // written Core's trees: moveEarlier then moves an earlier install's data, as root, and every tree is handed over whole,
 // without following a link or giving away a file with a name outside them (a hard link), the state folder itself last (an interrupted
 // hand-over is redone in full). After that only the top folders are: a recursive chown over trees Core's user has written
@@ -131,7 +132,7 @@ func statOf(p string, d fs.DirEntry) (*syscall.Stat_t, error) {
 }
 
 // ensureFolder makes dir with mode, its parents root's (0755), unless it exists, and returns its owner. A link, anything but a
-// folder, and a folder another user owns are refused: none is Core's to be given.
+// folder, and a folder another account owns are refused: none is Core's to be given.
 func ensureFolder(dir string, mode fs.FileMode, uid uint32) (uint32, error) {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return 0, err
@@ -148,8 +149,15 @@ func ensureFolder(dir string, mode fs.FileMode, uid uint32) (uint32, error) {
 		return 0, err
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.IsDir() || (st.Uid != 0 && st.Uid != uid) {
+	if !ok || !info.IsDir() || (st.Uid != 0 && st.Uid != uid && !lost(st.Uid)) {
 		return 0, fmt.Errorf("%s is not a folder of root's or of Core's user (%v)", dir, info.Mode())
 	}
 	return st.Uid, nil
+}
+
+// lost is whether no account has uid.
+func lost(uid uint32) bool {
+	_, err := user.LookupId(strconv.FormatUint(uint64(uid), 10))
+	var unknown user.UnknownUserIdError
+	return errors.As(err, &unknown)
 }

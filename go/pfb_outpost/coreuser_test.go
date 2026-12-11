@@ -288,11 +288,12 @@ func TestCoreIsNotStartedOverAFolderItCannotOwn(t *testing.T) {
 			}
 			return os.Symlink(filepath.Join(b.root, "elsewhere"), b.folders[1])
 		},
-		"another user's": func(b *coreBox) error {
+		"another account's": func(b *coreBox) error {
 			if err := os.MkdirAll(b.folders[1], 0o755); err != nil {
 				return err
 			}
-			return os.Lchown(b.folders[1], 12345, 12345)
+			other := otherAccount(t)
+			return os.Lchown(b.folders[1], int(other), int(other))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -307,6 +308,58 @@ func TestCoreIsNotStartedOverAFolderItCannotOwn(t *testing.T) {
 				t.Errorf("the state folder was handed over (owner %d) though Core did not start", got)
 			}
 		})
+	}
+}
+
+// otherAccount is the uid of an account that exists and is neither root nor the core user's.
+func otherAccount(t *testing.T) uint32 {
+	t.Helper()
+	u, err := user.Lookup("daemon")
+	if err != nil {
+		t.Skipf("no account daemon: %v", err)
+	}
+	id, _ := strconv.ParseUint(u.Uid, 10, 32)
+	return uint32(id)
+}
+
+// Scenario: Core's account was lost and made again with other ids. Given Core's trees owned by a uid no account has, when the
+// Outpost starts Core, every tree is handed to the account it is now
+func TestTheTreesOfALostAccountAreHandedToTheAccountMadeAgain(t *testing.T) {
+	account, uid, gid := coreAccount(t)
+	const lost = 4229753
+	if _, err := user.LookupId(strconv.Itoa(lost)); err == nil {
+		t.Skipf("uid %d has an account here", lost)
+	}
+	b := newCoreBox(t)
+	put(t, filepath.Join(b.state, "core.lock"), "", 0o600)
+	put(t, filepath.Join(b.folders[0], "deny", "pfB_PRI1_v4.txt"), "1.2.3.4\n", 0o600)
+	put(t, filepath.Join(b.folders[1], "geoip", "cc", "US_v4.txt"), "1.0.0.0/8\n", 0o644)
+	trees := append([]string{b.state}, b.folders...)
+	for _, tree := range trees {
+		if err := filepath.WalkDir(tree, func(p string, _ fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			return os.Lchown(p, lost, lost)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o := b.startAs(t, account)
+	o.waitCore(t)
+	for _, tree := range trees {
+		if err := filepath.WalkDir(tree, func(p string, _ fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			info, _ := os.Lstat(p)
+			if st := info.Sys().(*syscall.Stat_t); st.Uid != uid || st.Gid != gid {
+				t.Errorf("%s is %d:%d, want %d:%d", p, st.Uid, st.Gid, uid, gid)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
