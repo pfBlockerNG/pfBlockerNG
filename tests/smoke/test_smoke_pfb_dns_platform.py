@@ -181,6 +181,7 @@ def test_the_resolvers_acl_decides_for_ipv4_and_ipv6_clients_over_udp_and_tcp(gw
     with _client_alias(gw.client, BYPASSED_ALIAS_IP), _client_v6(gw.client):
         everyone = {**_clients("v4", _answered), **_clients("v6", _answered), **_clients("v4 other", _answered)}
         _expect(_decisions(gw), everyone)
+        _assert_pfb_dns_decides(gw)
         for action, decided in (("refuse", _refused), ("deny", _no_answer)):
             rows = [_acl(f"{ACL_NAME} {action} v4", action, *v4), _acl(f"{ACL_NAME} {action} v6", action, *v6)]
             with _resolver_acls(vm, rows, wait_unbound=mode == "unbound"):
@@ -194,6 +195,7 @@ def test_the_resolvers_acl_decides_for_ipv4_and_ipv6_clients_over_udp_and_tcp(gw
                 _assert_pfb_dns_decides(gw)
         _wait(lambda: _answered(_ask(gw.client, "udp", h.unique_domain("aclback"))[0]), "the rows are gone", vm)
         _expect(_decisions(gw), everyone)
+        _assert_pfb_dns_decides(gw)
 
 
 # --------------------------------------------------------------------------- #
@@ -203,7 +205,9 @@ def test_the_resolvers_acl_decides_for_ipv4_and_ipv6_clients_over_udp_and_tcp(gw
 
 def _put_the_acl_config_back(vm: SmokeVM) -> None:
     """The Resolver's config back where the Outpost reads it; a copy pfSense regenerated meanwhile is kept."""
-    put = _sh(vm, f"[ -e {h.UNBOUND_CONF} ] || mv {UNBOUND_CONF_AWAY} {h.UNBOUND_CONF}; rm -f {UNBOUND_CONF_AWAY}")
+    put = _sh(
+        vm, f"{{ [ -e {h.UNBOUND_CONF} ] || mv {UNBOUND_CONF_AWAY} {h.UNBOUND_CONF}; }} && rm -f {UNBOUND_CONF_AWAY}"
+    )
     assert put.returncode == 0, put.stderr
 
 
@@ -384,7 +388,7 @@ def kea(gw: Gateway) -> Iterator[str]:
         assert domain, "premise: the system has a domain for the leases' names"
         yield domain
     finally:
-        with contextlib.suppress(AssertionError, RuntimeError, ValueError):
+        with contextlib.suppress(Exception):  # a lease left behind must not keep the DHCP settings from coming back
             _kea_command(vm, "lease4-del", {"ip-address": LEASE_V4})
         _php_ok(
             vm,
@@ -412,6 +416,7 @@ def _assert_lease_answered(gw: Gateway, mode: str, name: str, address: str) -> N
     assert h.resolves_to(answer, address), f"{name} should resolve to {address}: {answer}"
     if mode == "unbound":
         own = gw.vm.ssh(f"drill -p {UNBOUND_PLAIN_PORT} {name} A @127.0.0.1 2>&1").stdout
+        assert "->>HEADER<<-" in own, f"Unbound gave no DNS answer at its own port, so it proves nothing:\n{own}"
         assert address not in own, f"Unbound answers {name} itself, so pfB-DNS's lease record is not proven:\n{own}"
 
 
@@ -452,9 +457,14 @@ def test_one_kea_family_that_cannot_be_read_keeps_the_others_leases_answered(gw:
         _say(f"Core: {failed}")
         assert failed and all("dhcp.leases.v4" not in line for line in failed), f"only v6 fails: {failed}"
         _assert_lease_answered(gw, mode, name, LEASE_V4)
+        before = h.pfb_core_pid(vm)
+        assert before, "premise: one Core runs before the restart"
         restarted = _sh(vm, f"{PROXY_RC} restart")
         assert restarted.returncode == 0, f"{PROXY_RC} restart: rc={restarted.returncode} {restarted.stderr!r}"
+        _wait(lambda: h.pfb_core_pid(vm) not in ("", before), "a new Core runs", vm, timeout=60.0)
         _wait(lambda: _serves(gw), "pfB-DNS takes over with the v6 family failing", vm, timeout=180.0)
         assert not _kea_running(vm, "6"), "premise: kea-dhcp6 is still stopped"
+        if mode == "standalone":
+            _wait(lambda: not _unbound_running(vm), "the new Core keeps Standalone: Unbound stopped", vm, timeout=60.0)
         _wait(lambda: h.resolves_to(_answer(gw, name), LEASE_V4), "the v4 lease after the restart", vm)
         _assert_lease_answered(gw, mode, name, LEASE_V4)
