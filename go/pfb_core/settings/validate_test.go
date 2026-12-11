@@ -46,8 +46,8 @@ func TestValidateAcceptsAValidChangeAndWritesNothing(t *testing.T) {
 		t.Errorf("Get after Validate:\n have %s\n want %s", jsonOf(t, after), jsonOf(t, before))
 	}
 	dns := projection(t, after, "dns")
-	if after.Revision != 1 || dns.Value["control"] != false || dns.Value["decisionCacheMax"] != int64(500) {
-		t.Errorf("after Validate: revision %d, dns %+v, want revision 1, control off, cap 500", after.Revision, dns)
+	if after.Revision != 1 || dns.Value["control"] != false || dns.Value["decisionCacheMax"] != int64(5000) {
+		t.Errorf("after Validate: revision %d, dns %+v, want revision 1, control off, cap 5000", after.Revision, dns)
 	}
 	if !bytes.Equal(storeBytes(t, dir), file) {
 		t.Error("Validate changed settings.json")
