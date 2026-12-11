@@ -240,6 +240,21 @@ def test_at_boot_the_owned_hook_runs_a_restore_script_it_just_created(box: Box) 
     assert box.installed_repo() == "pfblockerng-stable"
 
 
+def test_at_boot_the_owned_hook_regenerates_the_conf_when_no_restore_script_can_run(box: Box) -> None:
+    """Without a restore copy nothing else would move the conf this boot, so the owned hook
+    falls back to regenerating it itself, as it did before the copy existed."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    unwritable = box.root / "no-such-dir" / "pfblockerng_repo_restore.sh"
+
+    proc = box.run(_HOOK, "start", PFB_RESTORE_HOOK=str(unwritable))
+
+    assert proc.returncode == 0, proc.stderr
+    assert not unwritable.exists()
+    assert _url(box, "stable") == f"{_BASE}/stable/pfsense-26.10"
+    assert box.pkg_calls() == [], "the owned hook never repairs: only the restore copy does"
+
+
 # ── The restore script at boot ────────────────────────────────────────────────
 
 
@@ -292,6 +307,19 @@ def test_a_build_from_the_box_catalogue_is_left_alone(box: Box, restore: Path, r
     assert proc.returncode == 0, proc.stderr
     assert box.mutations() == []
     assert "nothing to restore" in box.log.read_text()
+
+
+@pytest.mark.parametrize("channel", ["testing", "edge"])
+def test_a_slower_channel_build_this_catalogue_serves_is_left_alone(box: Box, restore: Path, channel: str) -> None:
+    """A Stable release is copied unchanged into the Testing and Edge catalogues (issue #2251),
+    so its record names the stable route; only the catalogue segment must match the box."""
+    box.subscribe(channel, "plus-26.07")
+    box.install(f"pfblockerng-{channel}", route="stable/pfsense-26.10")
+
+    proc = box.run(restore, "start")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.mutations() == [], "a build of this box's own catalogue must never be reinstalled"
 
 
 def test_no_installed_package_means_nothing_to_restore(box: Box, restore: Path) -> None:
