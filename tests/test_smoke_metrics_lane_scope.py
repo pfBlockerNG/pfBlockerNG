@@ -8,6 +8,7 @@ of the log.
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -39,7 +40,7 @@ def _core_log(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str) -> tup
 
     class VM(metrics.SmokeVM):
         def ssh(self, *args: str, timeout: float = 60.0) -> Any:
-            command = " ".join(args).replace(metrics._CORE_LOG, str(log))
+            command = " ".join(args).replace(metrics._CORE_LOG, shlex.quote(str(log)))
             return subprocess.run(["/bin/sh", "-c", command], capture_output=True, text=True, timeout=timeout)
 
     monkeypatch.setattr(metrics, "_MINUTE_CAP", 0.3)
@@ -97,6 +98,31 @@ def test_a_log_with_no_core_start_line_fails_loudly(monkeypatch: pytest.MonkeyPa
 def test_an_unreadable_log_fails_loudly(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     log, vm = _core_log(monkeypatch, tmp_path, _STOPPED_CORE + _RUNNING_CORE)
     log.unlink()
+
+    with pytest.raises(RuntimeError, match="cannot read"):
+        metrics._await_lane_running(vm)
+
+
+def _replies(monkeypatch: pytest.MonkeyPatch, *replies: tuple[int, str]) -> metrics.SmokeVM:
+    pending = list(replies)
+
+    class VM(metrics.SmokeVM):
+        def ssh(self, *args: str, timeout: float = 60.0) -> Any:
+            returncode, stdout = pending.pop(0) if len(pending) > 1 else pending[0]
+            return subprocess.CompletedProcess(args, returncode, stdout, "")
+
+    monkeypatch.setattr(metrics, "_MINUTE_CAP", 0.3)
+    return VM("")
+
+
+def test_the_running_baseline_is_the_sample_that_showed_the_lane_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    vm = _replies(monkeypatch, (0, "2 0 0\n"), (0, "2 1 0\n"))
+
+    assert metrics._await_lane_running(vm) == (2, 0)
+
+
+def test_a_failed_read_that_printed_counts_fails_loudly(monkeypatch: pytest.MonkeyPatch) -> None:
+    vm = _replies(monkeypatch, (255, "1 0 0\n"))
 
     with pytest.raises(RuntimeError, match="cannot read"):
         metrics._await_lane_running(vm)
