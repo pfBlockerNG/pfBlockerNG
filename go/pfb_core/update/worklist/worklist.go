@@ -337,7 +337,7 @@ func (b *builder) consumeFail(c candidate, item Item) Item {
 }
 
 // scheduled is pfb_core_update_scheduled(): a walk when a feed is named, a fail marker or the missing DNSBL manifest asks
-// for one, else the pass of a changed Extra.
+// for one, else the pass of a changed Extra, or of an apply owed inside the window (issue #4598).
 func (b *builder) scheduled(cands []candidate) Plan {
 	due := len(b.in.Feeds) > 0 || b.in.ManifestMissing || b.buildable(cands) || slices.ContainsFunc(cands, func(c candidate) bool {
 		return c.walked && c.stop == "" && present(c.path(".fail")) || c.downloaded()
