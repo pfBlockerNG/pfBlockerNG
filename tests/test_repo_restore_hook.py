@@ -541,3 +541,42 @@ def test_the_restore_runs_in_the_background_and_never_holds_up_boot(box: Box, re
     _fifo(lambda: str(gate.write_text("go\n")))
     assert _fifo(done.read_text) == "done\n"
     assert box.mutations() == ["update -r pfblockerng-stable", f"install -y -f {_PKG}-3.3.12"]
+
+
+# ── A released package hook beside the restore script ─────────────────────────
+
+# The boot hook the Stable 3.3.17 and Edge 4.0.0.b8 packages ship, from before the
+# restore existed. install.sh leaves the restore script beside it on those boxes.
+_RELEASED_HOOK = _ROOT / "tests" / "fixtures" / "pfblockerng_repo_generate_v3.3.17.sh"
+_BOOTS = 200
+
+
+def test_an_older_package_hook_and_the_restore_script_never_tear_the_conf(box: Box, restore: Path) -> None:
+    """Scenario: a box whose package ships the pre-restore hook got the restore script from install.sh.
+    Given both scripts rewrite the channel conf at boot, and rc.start_packages starts them together,
+    When they run concurrently, boot after boot,
+    Then the conf is always one writer's whole conf, and the restore script's own rewrite never fails."""
+    older = box.root / "rc.d" / "pfblockerng_repo_generate.sh"
+    shutil.copy(_RELEASED_HOOK, older)
+    box.install("pfblockerng-stable")
+    whole: set[str] = set()
+    for script in (older, restore):
+        box.subscribe("stable", "plus-26.07")
+        proc = box.run(script, "start")
+        assert proc.returncode == 0, proc.stderr
+        whole.add(box.conf("stable").read_text())
+    marker = Path(box.env["PFB_REPAIR_MARKER"])
+
+    for boot in range(_BOOTS):
+        box.subscribe("stable", "plus-26.07")
+        marker.unlink(missing_ok=True)
+        procs = [
+            subprocess.Popen(["sh", str(script), "start"], env=box.env, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.PIPE, text=True)
+            for script in (older, restore)
+        ]
+        errors = [proc.communicate(timeout=_WATCHDOG)[1] for proc in procs]
+
+        conf = box.conf("stable").read_text()
+        assert conf in whole, f"boot {boot}: the conf was torn:\n{conf}"
+        assert "could not rewrite" not in errors[1], f"boot {boot}: the restore script lost its rewrite:\n{errors[1]}"
