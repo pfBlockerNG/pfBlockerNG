@@ -6786,6 +6786,7 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 	// the metrics export's update-pass timing, for an Update with feed work (the update pass skipped a settings save's), with
 	// its end on every exit
 	$timed = FALSE;
+	$carried = FALSE;	// the apply went past the window check: the lifecycle it carries is dropped unless it defers
 	try {
 		pfb_global();
 		$timed = $request['trigger'] !== 'apply' && pfb_pass_status_record('last_start', $started);
@@ -6802,9 +6803,7 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 			pfb_logger("\n Outpost apply: outside the apply window, the changes are marked pending.\n", 1);
 			return $status = pfb_outpost_report($out, []) ? 0 : 1;
 		}
-		if ($request['lifecycle'] !== NULL) {
-			pfb_resync_lifecycle_carried($request['lifecycle']);
-		}
+		$carried = $request['lifecycle'] !== NULL;
 		if ($request['trigger'] === 'apply') {
 			$was = pfb_due_ledger_is_pending('cron', $pfb['outpostdir']);
 			if (!pfb_core_update_clear_pending_apply()) {
@@ -6822,6 +6821,10 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 	} finally {
 		if ($timed) {
 			pfb_pass_status_record('last_end', time());
+		}
+		// issue #4599: a deferred Update runs no post hook, so the next apply carries the recorded install lifecycle again
+		if ($carried && $status !== PFB_EXIT_LOCKED) {
+			pfb_resync_lifecycle_carried($request['lifecycle']);
 		}
 		// a failure is Core's to retry (issue #4598). Core retries a deferred scheduled or retry Update on its next tick (it records
 		// nothing, so its occurrences stay pending), and not a manual one or the apply trigger: those get the due flag, so Core's

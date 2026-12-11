@@ -404,6 +404,22 @@ final class OutpostApplyTest extends TestCase
 		}
 	}
 
+	/**
+	 * issue #4599: GIVEN the resync recorded an install lifecycle, WHEN the Update carrying it defers inside the window (Core
+	 * serves no resource body) THEN the record stays: a deferred Update runs no post hook, and the next apply carries it again.
+	 */
+	public function testADeferredUpdateKeepsTheLifecycleItCarried(): void
+	{
+		$lifecycle = ['lifecycle' => 'install', 'pkgOp' => 'upgrade'];
+		$apply = self::at([self::ABUSE => ['1', self::OLD]]);
+		$apply['files']['{outpostdir}/pfb_resync_lifecycle.json'] = [json_encode($lifecycle)];
+		$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)], ['lifecycle' => $lifecycle])];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(PFB_EXIT_LOCKED, $r['exit'], $r['log']);
+		$this->assertTrue($r['lifecycleRecorded'], 'the deferred Update dropped the install lifecycle it carried');
+	}
+
 	/** With pendingOutsideWindow the apply marks the changes pending, applies nothing and writes one line without applied. */
 	public function testOutsideTheWindowTheChangesAreMarkedPendingAndNothingIsApplied(): void
 	{
