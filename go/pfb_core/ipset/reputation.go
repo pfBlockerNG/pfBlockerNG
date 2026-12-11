@@ -52,8 +52,12 @@ func isOctetPrefix(s string) bool {
 }
 
 // over is the /24 keys held by more than max rows that are octet prefixes, in byte order. any is whether a key of any shape is
-// over max, which is what makes the shell act at all.
+// over max, which is what makes the shell act at all. A max below 1 is a Reputation limit left unset, which the shell compared
+// as the string "x" that no count exceeds (#4596): nothing is over it.
 func over(count map[string]int, max int) (keys []string, any bool) {
+	if max < 1 {
+		return nil, false
+	}
 	for k, n := range count {
 		if n > max && k != "" {
 			if any = true; isOctetPrefix(k) {
