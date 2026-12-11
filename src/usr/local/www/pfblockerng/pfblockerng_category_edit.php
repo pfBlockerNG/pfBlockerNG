@@ -554,6 +554,12 @@ if ($_POST && isset($_POST['save'])) {
 		if ($len_post > 24) {
 			$input_errors[] = "Info: Name field cannot exceed 24 characters. [ {$len_post} characters submitted. ]";
 		}
+		// issue #4593: refuse a reserved name for a new group or a rename; a group stored under one before the rule keeps saving.
+		$pfb_name_stored = PfbConfig::readSection("installedpackages/{$conf_type}/config/{$rowid}")['aliasname'] ?? '';
+		$pfb_name_reserved = $_POST['aliasname'] === $pfb_name_stored ? '' : pfb_ip_group_name_reserved_error($_POST['aliasname']);
+		if ($pfb_name_reserved !== '') {
+			$input_errors[] = "Info: {$pfb_name_reserved}";
+		}
 	}
 
 	// Validate CIDR Limit

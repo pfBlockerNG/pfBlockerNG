@@ -262,6 +262,8 @@ final class CoreSettingsFeedsParityTest extends TestCase
 		$pfb['maxmind_account'] = '1';
 		$line = 1;
 		$input_errors = [];
+		$conf_type = ['ipv4' => 'pfblockernglistsv4', 'ipv6' => 'pfblockernglistsv6'][$gtype] ?? 'pfblockerngdnsbl';
+		$rowid = 0;
 		$GLOBALS['pfb_test_core_call'] = static fn(string $method): array => ['status' => 200, 'body' => ['allowed' => $method === 'CheckFeedURL'], 'error' => NULL];
 		try {
 			eval(substr($source, $from, $to - $from));
