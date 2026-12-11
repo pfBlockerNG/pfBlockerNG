@@ -166,25 +166,32 @@ var wantBoundaries = []string{"snapshot", "work-list", "extras", "change-detecti
 	"dnsblip", "publish-dnsbl", "geoip-sets", "ip", "recompute", "suppression", "uber", "publish-ip", "apply", "post-hook",
 	"settle", "end"}
 
-// WHEN the loop takes its snapshot THEN it reads the adapter once, holds that revision's settings and keeps the pending
-// token as the adapter wrote it, in memory.
+// WHEN the loop takes its snapshot THEN it reads the adapter once, holds that revision's settings and, for an apply
+// Update alone, keeps the pending token as the adapter wrote it, in memory: only an apply walk builds what a pending
+// change added, so no other Update may settle it (issue #4621).
 func TestTheSnapshotReadsTheAdapterOnceAndKeepsTheTokenInMemory(t *testing.T) {
-	fx := loopAnswering(t, plainReply)
-	u := fx.updater(t, Request{Trigger: "manual", Scope: "both", Force: "none"})
-	if err := u.run(); err != nil {
-		t.Fatalf("run = %v, want nil", err)
-	}
-	if n := adapterRuns(t, fx.adapterDir); n != 1 {
-		t.Errorf("the adapter ran %d times, want once", n)
-	}
-	if u.settings == nil {
-		t.Fatal("the loop holds no snapshot")
-	}
-	if snap, _ := u.settings.Get(nil); !snap.Initialized || snap.Revision != 7 {
-		t.Errorf("snapshot = initialized %t revision %d, want initialized at revision 7", snap.Initialized, snap.Revision)
-	}
-	if string(u.token) != `"tok-of-the-snapshot"` {
-		t.Errorf("token = %s, want the adapter's JSON value \"tok-of-the-snapshot\"", u.token)
+	for _, tc := range []struct {
+		trigger, want string // want: the token kept, as JSON ("" for none)
+	}{{"apply", `"tok-of-the-snapshot"`}, {"manual", ""}, {"retry", ""}, {"scheduled", ""}} {
+		t.Run(tc.trigger, func(t *testing.T) {
+			fx := loopAnswering(t, plainReply)
+			u := fx.updater(t, Request{Trigger: tc.trigger, Scope: "both", Force: "none"})
+			if err := u.run(); err != nil {
+				t.Fatalf("run = %v, want nil", err)
+			}
+			if n := adapterRuns(t, fx.adapterDir); n != 1 {
+				t.Errorf("the adapter ran %d times, want once", n)
+			}
+			if u.settings == nil {
+				t.Fatal("the loop holds no snapshot")
+			}
+			if snap, _ := u.settings.Get(nil); !snap.Initialized || snap.Revision != 7 {
+				t.Errorf("snapshot = initialized %t revision %d, want initialized at revision 7", snap.Initialized, snap.Revision)
+			}
+			if string(u.token) != tc.want {
+				t.Errorf("a %s Update's token = %q, want %q", tc.trigger, u.token, tc.want)
+			}
+		})
 	}
 }
 

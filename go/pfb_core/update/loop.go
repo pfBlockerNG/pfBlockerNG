@@ -201,7 +201,12 @@ func (u *updater) snapshot() error {
 	if !snap.Initialized {
 		return errors.New("the settings are not initialized")
 	}
-	u.settings, u.token = st, st.PendingToken()
+	u.settings = st
+	// Only an apply walk builds what a pending change added, so only its apply may settle the change (issue #4621): any
+	// other Update leaves it pending, for the apply Update the change asks for.
+	if u.req.Trigger == "apply" {
+		u.token = st.PendingToken()
+	}
 	u.sinks.Line(false, "Core Updater: settings revision %d\n", snap.Revision)
 	if u.req.Trigger == "scheduled" && snap.Projections[0].Value["scheduledWorkDisabled"] == true {
 		u.sinks.Line(false, "Core Updater: the scheduled Update is skipped: scheduled work is disabled\n")

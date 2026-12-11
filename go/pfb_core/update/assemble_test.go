@@ -503,8 +503,9 @@ func TestAManualUpdateBuildsPublishesAppliesAndSettles(t *testing.T) {
 		t.Fatalf("the apply ran %d times, want once", fx.applyRuns(t))
 	}
 	req := fx.request(t)
-	if req["trigger"] != "manual" || req["scope"] != "both" || req["pendingToken"] != "tok-A" || req["pendingOutsideWindow"] == true {
-		t.Errorf("request head = %v %v %v %v, want manual both tok-A in the window", req["trigger"], req["scope"], req["pendingToken"], req["pendingOutsideWindow"])
+	// issue #4621: a manual Update's apply settles no pending change: only an apply Update carries the token
+	if req["trigger"] != "manual" || req["scope"] != "both" || req["pendingToken"] != nil || req["pendingOutsideWindow"] == true {
+		t.Errorf("request head = %v %v %v %v, want manual both, no token, in the window", req["trigger"], req["scope"], req["pendingToken"], req["pendingOutsideWindow"])
 	}
 	ids := requestIDs(req)
 	for _, id := range []string{"geo-catalog", "ip-set/Abuse/ipv4", "ip-set/DNSBLIP/ipv4"} {
@@ -680,8 +681,8 @@ func TestAFailedFeedIsAddedThoughNotNamed(t *testing.T) {
 	}
 }
 
-// Ordering case: a change marked pending while the loop runs is not the Update's: the apply gets the token of the
-// Updater's own snapshot, never a later one (and never the Core API's, which reaches the Updater not at all).
+// Ordering case: a change marked pending while the loop runs is not the Update's: an apply Update's apply gets the token
+// of the Updater's own snapshot, never a later one (and never the Core API's, which reaches the Updater not at all).
 func TestTheApplyGetsTheTokenOfTheUpdatersSnapshot(t *testing.T) {
 	fx := newLoopFixture(t)
 	prev := boundary
@@ -692,7 +693,7 @@ func TestTheApplyGetsTheTokenOfTheUpdatersSnapshot(t *testing.T) {
 			fx.reply(t)
 		}
 	}
-	if _, err := fx.run(t, manual()); err != nil {
+	if _, err := fx.run(t, Request{Trigger: "apply", Scope: "both", Force: "none"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := fx.request(t)["pendingToken"]; got != "tok-A" {
