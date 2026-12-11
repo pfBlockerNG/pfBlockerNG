@@ -34,6 +34,8 @@ OTHER_TREES = " ".join(f for f in CORE_FOLDERS if f != f"{TOP}/core")  # 4.0 had
 MARKER = "/tmp/pfb_smoke_4229.marker"
 SNAPSHOT = f"{TOP}/settings-4.0.xml"
 
+pytestmark = pytest.mark.smoke
+
 
 @dataclass
 class CoreUserObservation:
