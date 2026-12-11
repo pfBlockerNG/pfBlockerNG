@@ -216,6 +216,33 @@ def test_feed_rename_invalid_alias_is_rejected_config_unchanged(webui: WebUI, sm
         _config_del(vm, RENAME_CFG)
 
 
+def test_feed_rename_to_a_reserved_ip_alias_is_rejected_config_unchanged(
+    webui: WebUI, smoke_vm: helpers.SmokeVM
+) -> None:
+    """An IPv4 feed group cannot be renamed DNSBLIP (issue #4593).
+
+    The alternate name becomes the group's name, and pfB_DNSBLIP_v4 is the alias pfBlockerNG
+    builds from the DNSBL feeds' IP addresses. Transition: a valid override is seeded and
+    asserted, the DNSBLIP POST is refused, and the override stays the seeded value.
+    """
+    vm = smoke_vm
+    seeded = "PRI1seed"
+    resp = webui.post(FEEDS_PAGE_IPV4, {RENAME_FIELD: seeded}, timeout=120.0)
+    assert not looks_like_login_page(resp.text), "Feeds seed POST returned the login form (session lost)"
+    try:
+        assert helpers.config_get(vm, RENAME_CFG) == seeded, f"{RENAME_CFG} was not seeded to {seeded!r}"
+        resp = webui.post(FEEDS_PAGE_IPV4, {RENAME_FIELD: "DNSBLIP"}, timeout=120.0)
+        assert not looks_like_login_page(resp.text), "Feeds DNSBLIP POST returned the login form"
+        assert "is reserved by pfBlockerNG" in resp.text, (
+            "the DNSBLIP rename must be refused with the reserved-name error"
+        )
+        assert helpers.config_get(vm, RENAME_CFG) == seeded, (
+            f"{RENAME_CFG} changed after the refused DNSBLIP rename (it must stay {seeded!r})"
+        )
+    finally:
+        _config_del(vm, RENAME_CFG)
+
+
 def test_feed_rename_ipv6_save_changes_effective_config(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """An IPv6 group rename in the current Feeds form persists feed_<alias>, both ways.
 
