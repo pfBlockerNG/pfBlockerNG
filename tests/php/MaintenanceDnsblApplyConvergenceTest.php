@@ -6,12 +6,12 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * ADR-61: the tick re-runs the DNSBL apply convergence decision (pfb_dnsbl_apply_ledger_update(): pfB-DNS running, #3977) for an
+ * ADR-61: the quarter-hour maintenance (the tick before issue #4599) re-runs the DNSBL apply convergence decision (pfb_dnsbl_apply_ledger_update(): pfB-DNS running, #3977) for an
  * open (dnsbl,dnsbl,apply) entry, so the entry closes once pfB-DNS runs. It is a status reading, not an apply: issue #4598 moved
  * every apply retry to Core and kept this one here. Kept from the retired TickApplyReconciliationTest, with its tripwire.
  */
-#[CoversFunction('pfblockerng_tick')]
-final class TickDnsblApplyConvergenceTest extends TestCase
+#[CoversFunction('pfblockerng_maintenance')]
+final class MaintenanceDnsblApplyConvergenceTest extends TestCase
 {
 	private string $dir;
 
@@ -85,8 +85,7 @@ final class TickDnsblApplyConvergenceTest extends TestCase
 	}
 
 	/**
-	 * Minimum config keys pfb_global() reads (avoids undefined-array-key warnings --
-	 * pfblockerng_ss_refresh() calls pfb_global() internally when its job is due), plus
+	 * Minimum config keys pfb_global() reads (avoids undefined-array-key warnings), plus
 	 * legacy interval fields retained only for this historical fixture. setUp()
 	 * future-dates fixed-job entries and neuters $pfb['php'] so tick calls stay
 	 * isolated to the DNSBL convergence check.
@@ -159,7 +158,7 @@ final class TickDnsblApplyConvergenceTest extends TestCase
 	}
 
 	/**
-	 * Mirrors TickEntrypointTest::seedFutureLedgerEntry() -- keeps cron/dcc/bl
+	 * Mirrors MaintenanceLogTest::seedFutureLedgerEntry() -- keeps cron/dcc/bl
 	 * not-due so tick() calls in this suite dispatch nothing (issue #1666).
 	 */
 	private function seedFutureLedgerEntry(string $jobKey, int $now): void
@@ -194,13 +193,13 @@ final class TickDnsblApplyConvergenceTest extends TestCase
 	private function tick(): void
 	{
 		pfb_global();
-		pfblockerng_tick();
+		pfblockerng_maintenance();
 	}
 
 	/**
 	 * Scenario:
 	 *   Given an open (dnsbl,dnsbl,apply) entry with pfB-DNS owning the Resolver and its proxy down.
-	 *   When  pfblockerng_tick() runs once with the proxy still down.
+	 *   When  pfblockerng_maintenance() runs once with the proxy still down.
 	 *   Then  the entry is STILL open (no backoff, no counter).
 	 */
 	public function testTickLeavesOpenDnsblApplyEntryOpenWhileThePfbDnsProxyIsDown(): void
@@ -223,7 +222,7 @@ final class TickDnsblApplyConvergenceTest extends TestCase
 	 * Scenario:
 	 *   Given the SAME seeded open (dnsbl,dnsbl,apply) entry as above.
 	 *   And   the pfB-DNS proxy comes up before the tick runs.
-	 *   When  pfblockerng_tick() runs once.
+	 *   When  pfblockerng_maintenance() runs once.
 	 *   Then  the entry clears at the next tick, no restart / Force Reload.
 	 */
 	public function testTickClearsDnsblApplyEntryOnceThePfbDnsProxyRuns(): void
@@ -252,7 +251,7 @@ final class TickDnsblApplyConvergenceTest extends TestCase
 	 * Scenario:
 	 *   Given setUp()'s future-dated fixed-job ledger entries and the
 	 *   recording-stub $pfb['php'] (issue #1666).
-	 *   When  pfblockerng_tick() runs once.
+	 *   When  pfblockerng_maintenance() runs once.
 	 *   Then  fixed-job entries stay unchanged and the php-recorder stays absent.
 	 *
 	 * Red->green (manual scratch probe, issue #1666): temporarily removing the

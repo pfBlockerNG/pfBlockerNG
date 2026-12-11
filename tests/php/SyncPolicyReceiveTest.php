@@ -643,24 +643,34 @@ final class SyncPolicyReceiveTest extends TestCase
 
 	// ---- plugin_xmlrpc_recv_done: exactly one apply ------------------------------------
 
+	/**
+	 * Issue #4599: the receive tells Core of the pending change (SettingsChanged with pendingApply), and Core starts the apply
+	 * itself, inside the apply window or once it opens; no tick runs.
+	 */
 	#[DataProvider('recvDoneArguments')]
-	public function testChangedReceiveMarksPendingAndStartsExactlyOneTick(mixed $argument): void
+	public function testChangedReceiveMarksPendingAndTellsCoreOnce(mixed $argument): void
 	{
 		$this->receive(self::senderSections());
 		$this->assertFileDoesNotExist($GLOBALS['pfb']['pending_marker'], 'before-state: the receive itself marks nothing');
-		$this->assertSame([], $GLOBALS['pfb_test_mwexec_bg']);
+		$calls = [];
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use (&$calls): array {
+			if ($params === ['pendingApply' => TRUE]) {	// a received CrowdSec setting's own notice says nothing pending
+				$calls[] = [$method, $params];
+			}
+			return ['status' => 200, 'body' => [], 'error' => NULL];
+		};
+		try {
+			pfblockerng_plugin_xmlrpc_recv_done($argument);
+			$this->assertFileExists($GLOBALS['pfb']['pending_marker']);
+			$this->assertSame([['SettingsChanged', ['pendingApply' => TRUE]]], $calls);
 
-		pfblockerng_plugin_xmlrpc_recv_done($argument);
+			pfblockerng_plugin_xmlrpc_recv_done($argument);
+		} finally {
+			unset($GLOBALS['pfb_test_core_call']);
+		}
 
-		$this->assertFileExists($GLOBALS['pfb']['pending_marker']);
-		$this->assertSame(
-			["/usr/local/bin/php /usr/local/www/pfblockerng/pfblockerng.php tick >> {$this->dir}/pfblockerng.log 2>&1"],
-			$GLOBALS['pfb_test_mwexec_bg']
-		);
-
-		pfblockerng_plugin_xmlrpc_recv_done($argument);
-
-		$this->assertCount(1, $GLOBALS['pfb_test_mwexec_bg'], 'a second call in the same request starts no second tick');
+		$this->assertCount(1, $calls, 'a second call in the same request tells Core nothing more');
+		$this->assertSame([], $GLOBALS['pfb_test_mwexec_bg'], 'no tick is started');
 	}
 
 	public function testNoApplyAfterAnUnchangedReceive(): void

@@ -68,7 +68,7 @@ pfb_global();
 
 // Clear IP/DNSBL counters by hand (Core runs the day-change lane through the core_counters verb)
 if (isset($argv[1])) {
-	// #3977: the Extra and GeoIP verbs are retired; a caller hears it instead of a silent exit 0
+	// #3977: the Extra and GeoIP verbs are retired (issue #4599: the tick verbs too); a caller hears it instead of a silent exit 0
 	if (($pfb_retired = pfb_cli_retired_verb($argv[1])) !== '') {
 		fwrite(STDERR, $pfb_retired);
 		exit(1);
@@ -86,31 +86,6 @@ if (isset($argv[1])) {
 			$ctx += array('ipChanged' => FALSE, 'dnsblChanged' => FALSE, 'changedIpAliases' => '', 'changedDnsblGroups' => '');
 		}
 		exit(pfb_core_run_hooks($when, $ctx));
-	}
-	// issue #149: SafeSearch CNAME fallback freshness. Legacy direct verb:
-	// re-resolves the SafeSearch CNAME targets (duckduckgo/pixabay) and
-	// refreshes their baked #2-fallback IPs in the SafeSearch CSV, triggering a
-	// python reload only on change. Starts no Update.
-	elseif ($argv[1] == 'ss_refresh') {
-		pfblockerng_ss_refresh();
-		exit;
-	}
-	// ADR-43: due-ledger trigger-tick. Reads the ledger, dispatches due Extras and feeds,
-	// then runs due SafeSearch refresh work (cheap).
-	elseif ($argv[1] == 'tick') {
-		pfblockerng_tick();
-		exit;
-	}
-	// issue #1204: scheduled-dispatch verb (no crontab entry runs it now). A present
-	// .pfb_cron_disable sentinel suppresses just this scheduled dispatch -- the
-	// direct 'tick' verb above stays fully live regardless.
-	elseif ($argv[1] == 'cron-tick') {
-		if (pfb_cron_disabled()) {
-			print '[ Disabled by ' . pfb_cron_disable_path() . " ]\n";
-			exit;
-		}
-		pfblockerng_tick();
-		exit;
 	}
 	// PFBL-03: root-only DNSBL-control entrypoint (issue #4459): Core's DNSBL Control methods,
 	// which answer once the live decider applied the change.
@@ -144,7 +119,7 @@ if (isset($argv[1])) {
 }
 
 // Call include file and collect updated Global settings
-if (isset($argv[1]) && in_array($argv[1], array('update', 'updateip', 'updatednsbl', 'cron', 'pfb_trigger', 'tick', 'forcecheck'))) {
+if (isset($argv[1]) && in_array($argv[1], array('update', 'updateip', 'updatednsbl', 'cron', 'pfb_trigger', 'forcecheck'))) {
 	pfb_global();
 
 	// issue #4260: the update verbs start an Update through Core and follow it to its end; Core runs it, so no pass

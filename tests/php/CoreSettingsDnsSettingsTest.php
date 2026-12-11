@@ -13,11 +13,11 @@ use PHPUnit\Framework\TestCase;
  *     adapter (CoreSettingsBackendTest) answers exactly this projection;
  *   - pfb_core_settings_validate(): the dry run through Core before a save; only a Core `invalid_argument` refuses, anything
  *     else (Core down, no such method, an error) leaves the page's own checks to decide;
- *   - pfblockerng_tick() tells Core about config.xml changes once per tick (pfb_core_settings_changed()), a running update pass or not.
+ *   - pfblockerng_maintenance() tells Core about config.xml changes once per run (pfb_core_settings_changed()), a running update pass or not.
  */
 #[CoversFunction('pfb_core_dns_settings')]
 #[CoversFunction('pfb_core_settings_validate')]
-#[CoversFunction('pfblockerng_tick')]
+#[CoversFunction('pfblockerng_maintenance')]
 final class CoreSettingsDnsSettingsTest extends TestCase
 {
 	private const FIXTURE = __DIR__ . '/../core/fixtures/settings_dns_parity.json';
@@ -284,7 +284,7 @@ final class CoreSettingsDnsSettingsTest extends TestCase
 
 		// When the tick runs
 		pfb_global();
-		pfblockerng_tick(ps_lines: $psLines, core_settings: function () use (&$notices): ?string {
+		pfblockerng_maintenance(ps_lines: $psLines, core_settings: function () use (&$notices): ?string {
 			$notices++;
 			return NULL;
 		});

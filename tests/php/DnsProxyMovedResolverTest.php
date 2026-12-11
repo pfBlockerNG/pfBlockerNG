@@ -17,7 +17,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_dns_proxy_confirm_ready')]
 #[CoversFunction('pfb_dns_proxy_ensure_running')]
 #[CoversFunction('pfb_dns_proxy_restart')]
-#[CoversFunction('pfblockerng_tick')]
+#[CoversFunction('pfblockerng_maintenance')]
 final class DnsProxyMovedResolverTest extends TestCase
 {
 	use DnsProxyMovedResolverFixtureTrait;
@@ -243,7 +243,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertSame('on', $this->toggleStored());
 	}
 
-	public function testTheTickLeavesAGatewayThatIsNotReadyToCoreAndTellsCoreTheInterfacesMayHaveChanged(): void
+	public function testTheMaintenanceLeavesAGatewayThatIsNotReadyToCore(): void
 	{
 		// Given pfB-DNS on in Unbound mode, and a gateway process alive that never becomes ready
 		$this->activate(TRUE);
@@ -252,32 +252,19 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertFalse(pfb_dns_proxy_running(), 'before: Core serves no gateway');
 		$resolver = config_get_path('unbound');
 
-		// When the cron tick runs
+		// When the quarter-hour maintenance runs
 		$this->tick();
 
-		// Then (#4303: Core retries a start that failed itself) the tick starts, stops and files nothing, and only tells Core that the
-		// platform's DNS data may have changed; config.xml's Resolver is untouched
+		// Then (#4303: Core retries a start that failed itself) the maintenance starts, stops and files nothing; Core wakes pfB-DNS to
+		// read the platform again after it (issue #4599), unasked; config.xml's Resolver is untouched
 		$this->assertSame([], $this->proxyCalls);
-		$this->assertContains('PlatformChanged', $this->tickCoreCalls);
+		$this->assertNotContains('PlatformChanged', $this->tickCoreCalls);
 		$this->assertSame([], $this->notices());
 		$this->assertSame('on', $this->toggleStored());
 		$this->assertSame($resolver, config_get_path('unbound'));
 	}
 
-	public function testTheTickDoesNotTellCoreThePlatformChangedWhilePfbDnsIsNotWanted(): void
-	{
-		// Given pfB-DNS turned off
-		$this->activate(TRUE);
-		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::Off;
-
-		// When the cron tick runs
-		$this->tick();
-
-		// Then Core is not told the platform may have changed
-		$this->assertNotContains('PlatformChanged', $this->tickCoreCalls);
-	}
-
-	public function testTheTickWaitsForNothingAndChangesNothingWhenNoGatewayProcessLives(): void
+	public function testTheMaintenanceWaitsForNothingAndChangesNothingWhenNoGatewayProcessLives(): void
 	{
 		// Given pfB-DNS on in Unbound mode, and no gateway process alive; the readiness predicate counts its probes
 		$this->activate(TRUE);
@@ -287,7 +274,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 			return FALSE;
 		};
 
-		// When the cron tick runs
+		// When the quarter-hour maintenance runs
 		$this->tick();
 
 		// Then the tick neither waits for the proxy nor files or changes anything: a start-budget wait would poll readiness
@@ -298,7 +285,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
 	}
 
-	public function testTheTickLeavesAReadyProxyAlone(): void
+	public function testTheMaintenanceLeavesAReadyProxyAlone(): void
 	{
 		// Given pfB-DNS on in Unbound mode, and a proxy that serves
 		$this->activate(TRUE);
@@ -306,7 +293,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->seedRunningGateway();
 		$this->assertSame('on', $this->toggleStored(), 'before: pfB-DNS is requested');
 
-		// When the cron tick runs
+		// When the quarter-hour maintenance runs
 		$this->tick();
 
 		// Then nothing is restored and no Resolver notice is filed
@@ -315,7 +302,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertSame([], $this->proxyCalls, 'the proxy is neither stopped nor started');
 	}
 
-	public function testTheTickKeepsAReadyGatewayAndResolverWhenUnboundIsMissingAndTheServiceLineNamesTheBackend(): void
+	public function testTheMaintenanceKeepsAReadyGatewayAndResolverWhenUnboundIsMissingAndTheServiceLineNamesTheBackend(): void
 	{
 		// Given a ready gateway left by an earlier pass, with its Resolver backend now missing
 		$this->activate(TRUE);
@@ -337,8 +324,9 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers', pfb_dns_status()['service']);
 		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($this->notices(), 'id'));
 
-		// ... and the tick leaves the fallback to Core, which notices it itself (issue #4298), and tells Core to read the platform again
-		$this->assertContains('PlatformChanged', $this->tickCoreCalls);
+		// ... and the maintenance leaves the fallback to Core, which notices it itself (issue #4298) and has pfB-DNS read the
+		// platform again after the maintenance run (issue #4599)
+		$this->assertNotContains('PlatformChanged', $this->tickCoreCalls);
 	}
 
 	/** @return array<string,array{string,string,int,string}> the gateway lines an older start logged, the lines this start logged after the size was taken, the quote its notice carries */

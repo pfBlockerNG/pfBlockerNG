@@ -124,17 +124,17 @@ final class ListScriptStarMigrateTest extends TestCase
 		$this->assertLessThan((int) strpos($m[1], 'if (platform_booting())'), $retire, 'before the boot and the Update branch');
 	}
 
-	// An HA receive starts its Update through the tick, not the package resync, so it rewrites the received lists itself
-	// first: a secondary upgraded before its primary gets lists naming the shell scripts. A legacy receive marks no change
-	// and starts no tick, and its lists are rewritten too.
-	public function testAnHaReceiveRewritesTheListsBeforeItStartsTheTick(): void
+	// An HA receive has Core start its Update, not the package resync, so it rewrites the received lists itself first: a
+	// secondary upgraded before its primary gets lists naming the shell scripts. A legacy receive marks no change and tells
+	// Core nothing, and its lists are rewritten too.
+	public function testAnHaReceiveRewritesTheListsBeforeItTellsCore(): void
 	{
 		$fn = new ReflectionFunction('pfblockerng_plugin_xmlrpc_recv_done');
 		$lines = file((string) $fn->getFileName());
 		$body = implode('', array_slice($lines, $fn->getStartLine() - 1, $fn->getEndLine() - $fn->getStartLine() + 1));
 		$retire = strpos($body, 'pfb_list_scripts_star_retire();');
 		$this->assertNotFalse($retire, 'the receive rewrites the lists');
-		$this->assertLessThan((int) strpos($body, 'pfblockerng.php tick'), $retire, 'before the tick starts the Update');
+		$this->assertLessThan((int) strpos($body, 'pfb_core_settings_changed('), $retire, 'before Core is told and starts the Update');
 		$this->assertLessThan((int) strpos($body, 'if (!pfb_sync_receive_changed())'), $retire, 'whether or not the receive marked a change');
 	}
 }

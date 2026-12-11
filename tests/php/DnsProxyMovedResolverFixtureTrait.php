@@ -358,7 +358,7 @@ trait DnsProxyMovedResolverFixtureTrait
 		})(substr($install, $from, $to - $from));
 	}
 
-	/** The cron tick with every scheduled job behind a seam, so only its pfB-DNS check acts; its ledger and state stay in the sandbox. */
+	/** The quarter-hour maintenance (issue #4599) with Core behind a seam; its ledger and state stay in the sandbox. */
 	private function tick(): void
 	{
 		$GLOBALS['pfb']['schedule_state_dir'] = $this->tmp;
@@ -366,9 +366,8 @@ trait DnsProxyMovedResolverFixtureTrait
 		$GLOBALS['pfb']['extraslog'] = "{$this->tmp}/extras.log";
 		$GLOBALS['pfb']['pending_marker'] = "{$this->tmp}/pfb_pending_changes";
 		$this->tickCoreCalls = [];
-		pfblockerng_tick(
-			[], static function (): void {}, NULL, 5.0,
-			static fn (): ?string => NULL,
+		pfblockerng_maintenance(
+			[], static fn (): ?string => NULL,
 			function (string $method): array {
 				$this->tickCoreCalls[] = $method;
 				return ['status' => 0, 'body' => NULL, 'error' => 'no Core in this test'];

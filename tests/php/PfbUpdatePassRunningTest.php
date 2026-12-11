@@ -6,12 +6,12 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * pfb_update_pass_running — the tick's "is an update pass dispatching/running right now"
+ * pfb_update_pass_running — the log-maintenance gate's "is an update pass running right now"
  * guard (issue #573 review finding, PR #790). Deliberately not every pfBlockerNG verb:
- * it EXCLUDES 'tick' (the only caller IS the tick, which would
+ * it EXCLUDES 'tick' (the gate's caller before issue #4599, which would
  * always see itself in `ps` and permanently close its own gate) and INCLUDES 'dcc'/'bl'
  * (both append to $pfb['extraslog'] for potentially minutes, so a dispatched/running dcc
- * or bl pass must also hold pfblockerng_tick()'s log-maintenance gate closed).
+ * or bl pass must also hold pfblockerng_maintenance()'s log-maintenance gate closed).
  *
  * $ps_lines is injected (bypassing exec()) so every branch is asserted deterministically,
  * off-appliance, with no live `ps` dependency.
@@ -80,7 +80,7 @@ final class PfbUpdatePassRunningTest extends TestCase
 	}
 
 	/**
-	 * 'tick' is deliberately EXCLUDED: the only caller is pfblockerng_tick() itself, so
+	 * 'tick' is deliberately EXCLUDED: the only caller was the tick itself (retired by issue #4599), so
 	 * a ps snapshot always contains the running tick's own line -- including 'tick' here
 	 * would make the log-maintenance gate permanently closed.
 	 */

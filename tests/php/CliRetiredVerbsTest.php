@@ -30,9 +30,18 @@ final class CliRetiredVerbsTest extends TestCase
 		$this->assertSame("pfblockerng.php {$verb}: retired: Core runs Extras and GeoIP conversion\n", pfb_cli_retired_verb($verb));
 	}
 
+	/** Issue #4599: Core schedules every Update and runs the quarter-hour maintenance; the tick's verbs and the SafeSearch refresh are gone. */
+	public function testTheTickVerbsAreRetired(): void
+	{
+		foreach (['tick', 'cron-tick', 'ss_refresh'] as $verb) {
+			$this->assertSame("pfblockerng.php {$verb}: retired: Core schedules every Update and runs the quarter-hour maintenance\n",
+				pfb_cli_retired_verb($verb), $verb);
+		}
+	}
+
 	public function testAVerbThatIsServedIsNotRetired(): void
 	{
-		foreach (['update', 'cron', 'tick', 'runhooks', 'metrics', ''] as $verb) {
+		foreach (['update', 'cron', 'runhooks', 'metrics', ''] as $verb) {
 			$this->assertSame('', pfb_cli_retired_verb($verb), $verb);
 		}
 	}

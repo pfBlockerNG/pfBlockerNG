@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-// Only pfSense boundaries are doubled; the maintenance dispatch and tick are shipped code.
+// Only pfSense boundaries are doubled; the maintenance dispatch and its duties are shipped code.
 $root = $argv[2];
 $verb = $argv[1];
 function safe_mkdir($path, $mode = 0755) {
@@ -46,8 +46,7 @@ register_shutdown_function(static function () use ($root, &$warnings): void {
 		exit(1);
 	}
 });
-// A direct call is the manual tick contract; all other verbs enter the real CLI dispatcher.
-$GLOBALS['argv'] = ['pfblockerng.inc', $verb === 'direct-tick' ? '' : $verb];
+$GLOBALS['argv'] = ['pfblockerng.inc', $verb];
 error_reporting(E_ALL & ~E_DEPRECATED);
 set_error_handler(static function (int $severity, string $message, string $file, int $line) use (&$warnings): bool {
 	if (($severity & E_WARNING) !== 0 && (error_reporting() & $severity) !== 0) {
@@ -64,7 +63,3 @@ if (is_file("$root/warning-canary")) {
 	}
 }
 require dirname(__DIR__, 3) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc';
-if ($verb === 'direct-tick') {
-	pfb_global();
-	pfblockerng_tick(ps_lines: []);
-}
