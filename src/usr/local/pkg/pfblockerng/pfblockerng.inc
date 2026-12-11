@@ -22080,7 +22080,8 @@ function pfblockerng_plugin_xmlrpc_recv_done($unused) {
 	}
 	pfb_sync_receive_changed(FALSE);
 	// Record before mark: a pass that cleared an earlier mark then still settles this record, and one that missed it leaves both.
-	pfb_sync_apply_record('waiting', '', $pfb['outpostdir'], TRUE);
+	$reason = pfb_quiet_hours_in_window(time(), (string) PfbConfig::read('gen/pfb_quiet_hours')) ? '' : 'outside the apply window';
+	pfb_sync_apply_record('waiting', $reason, $pfb['outpostdir'], TRUE);
 	pfb_mark_pending_changes();
 	// issue #4599: Core reads the received settings and starts the apply inside the apply window, else once it opens. A Core that
 	// is not told now still finds the pending change at its next quarter hour.

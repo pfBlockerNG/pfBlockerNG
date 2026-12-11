@@ -673,6 +673,26 @@ final class SyncPolicyReceiveTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_mwexec_bg'], 'no tick is started');
 	}
 
+	/**
+	 * Issue #4599: a receive outside the apply window says so in its apply record at once; no tick comes by to write it.
+	 */
+	public function testChangedReceiveOutsideTheApplyWindowRecordsWhyItWaits(): void
+	{
+		$this->receive(self::senderSections());
+		$start = ((int) date('G') + 12) % 24;
+		PfbConfig::writeSystem('gen/pfb_quiet_hours', sprintf('%02d:00-%02d:01', $start, $start));
+		$this->assertFalse(pfb_quiet_hours_in_window(time(), (string) PfbConfig::read('gen/pfb_quiet_hours')), 'fixture: now is outside the window');
+		$GLOBALS['pfb_test_core_call'] = static fn (string $method, array $params): array => ['status' => 200, 'body' => [], 'error' => NULL];
+		try {
+			pfblockerng_plugin_xmlrpc_recv_done(NULL);
+		} finally {
+			unset($GLOBALS['pfb_test_core_call']);
+		}
+
+		$apply = $this->state()['apply'];
+		$this->assertSame(['waiting', 'outside the apply window'], [$apply['outcome'] ?? NULL, $apply['reason'] ?? NULL]);
+	}
+
 	public function testNoApplyAfterAnUnchangedReceive(): void
 	{
 		$this->receive(self::senderSections());
