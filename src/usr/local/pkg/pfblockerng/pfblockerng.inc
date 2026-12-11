@@ -769,7 +769,7 @@ $pfb['php']	= '/usr/local/bin/php';
 $pfb['pfctl']	= '/sbin/pfctl';
 $pfb['wc']	= '/usr/bin/wc';
 
-// The driver's folders, which pfb_global() makes (issue #4450: Core makes its own, and rc start the two it starts in)
+// The driver's folders, which pfb_global() makes (issue #4450, #4229: the Outpost makes Core's own before each Core start)
 $pfb['folder_array'] = array("{$pfb['logdir']}", "{$pfb['aliasdir']}", "{$pfb['outpostdir']}");
 
 // Files
@@ -3181,7 +3181,7 @@ const PFB_CORE_FEED_STATES = ['enabled' => 'Enabled', 'disabled' => 'Disabled', 
 // Kept in $pfb like the other runtime paths, so a unit test points them at its own files. The socket's directory and the socket are
 // open to unbound's group (0750, 0660; issue #4250), which pfB-DNS runs in; without that user they are root's alone (0700, 0600).
 $pfb['core_socket'] = '/var/run/pfb_core/api.sock';
-// issue #3842: Core's own storage and lock, root's alone (0700). Not under /var: it survives a RAM-disk reboot.
+// issue #3842: Core's own storage and lock, its account's alone (0700, issue #4229). Not under /var: it survives a RAM-disk reboot.
 $pfb['core_state'] = '/usr/local/etc/pfb_core';
 // issue #4229: the account Core and its Update worker run as, never root; its uid and gid are one fixed id
 const PFB_CORE_USER = '_pfblockerng';
@@ -3473,6 +3473,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$childpid = escapeshellarg($pfb['core_outpost_pidfile']);
 	$corepid = escapeshellarg($pfb['core_pidfile']);
 	$log = escapeshellarg($pfb['core_log']);
+	$logFolder = escapeshellarg(dirname($pfb['core_log']));
 	$socket = escapeshellarg($pfb['core_socket']);
 	$state = escapeshellarg($pfb['core_state']);
 	// issue #4303: Core names each program as the Outpost's job; the Outpost runs the program compiled into it (go/pfb_outpost/jobs.go)
@@ -3635,6 +3636,8 @@ EOF;
 	fi
 
 {$certWrite}
+	# daemon(8) opens Core's log before the Outpost makes Core's folders: its folder is root's, and a RAM-disk /var lacks it at boot
+	/bin/mkdir -p {$logFolder}
 	rc_stop internal || exit 1
 	# Anything the daemon runs that starts this service again must take the lock
 	unset PFB_CORE_START_LOCKED

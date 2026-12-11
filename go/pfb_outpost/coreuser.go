@@ -22,8 +22,9 @@ type coreUser struct {
 // prepare runs before each Core start, with no Core running, and returns the credential to start Core with. It makes Core's
 // folders (their parents root's, 0755) and hands them to Core's user. While the state folder is still root's, only root has
 // written Core's trees: moveEarlier then moves an earlier install's data, as root, and every tree is handed over whole,
-// without following a link, the state folder last (an interrupted hand-over is redone in full). After that only the top
-// folders are: a recursive chown over trees Core's user has written could follow a hard link it planted to a file of root's.
+// without following a link or changing a file with another name (a hard link), the state folder itself last (an interrupted
+// hand-over is redone in full). After that only the top folders are: a recursive chown over trees Core's user has written
+// could follow a hard link it planted to a file of root's.
 func (u *coreUser) prepare(moveEarlier func() error) (*syscall.Credential, error) {
 	acct, err := user.Lookup(u.name)
 	if err != nil {
@@ -62,15 +63,27 @@ func (u *coreUser) prepare(moveEarlier func() error) (*syscall.Credential, error
 		return nil, fmt.Errorf("an earlier install's data was not moved: %w", err)
 	}
 	for _, dir := range all {
-		err := filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
-			if err != nil {
+		err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || p == u.state { // the state folder itself goes last, once all it holds is Core user's
 				return err
+			}
+			if d.Type().IsRegular() {
+				info, err := d.Info()
+				if err != nil {
+					return err
+				}
+				if st, ok := info.Sys().(*syscall.Stat_t); !ok || st.Nlink > 1 {
+					return nil // a hard link: its other name may be a file of root's anywhere, so it stays its owner's
+				}
 			}
 			return os.Lchown(p, int(uid), int(gid))
 		})
 		if err != nil {
 			return nil, err
 		}
+	}
+	if err := os.Lchown(u.state, int(uid), int(gid)); err != nil {
+		return nil, err
 	}
 	return cred, nil
 }
@@ -93,7 +106,7 @@ func ensureFolder(dir string, mode fs.FileMode, uid uint32) (uint32, error) {
 		return 0, err
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.IsDir() || st.Uid != 0 && st.Uid != uid {
+	if !ok || !info.IsDir() || (st.Uid != 0 && st.Uid != uid) {
 		return 0, fmt.Errorf("%s is not a folder of root's or of Core's user (%v)", dir, info.Mode())
 	}
 	return st.Uid, nil

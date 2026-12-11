@@ -206,6 +206,23 @@ final class PfbCoreServiceTest extends TestCase
 			'pw useradd -n _pfblockerng -u 1500 -g 1500 -c pfBlockerNG Core -d /nonexistent -s /usr/sbin/nologin -h -', 'launch'], $this->lines('events'));
 	}
 
+	/**
+	 * daemon(8) opens Core's log before the Outpost runs, and the Outpost makes only Core's own folders (issue #4229): the folder the
+	 * log is in is the start's to make, as on a RAM-disk /var at boot.
+	 */
+	public function testStartMakesTheFolderDaemonWritesCoresLogInBeforeLaunchingCore(): void
+	{
+		$this->arrangeInstalled();
+		$folder = dirname($GLOBALS['pfb']['core_log']);
+		exec('/bin/rm -rf ' . escapeshellarg($folder));
+		$this->assertDirectoryDoesNotExist($folder);
+
+		[$status, $out] = $this->rc('start');
+
+		$this->assertSame(0, $status, $out);
+		$this->assertDirectoryExists($folder, "the rc script did not make the folder Core's log is in");
+	}
+
 	public function testStartKeepsCoresAccountWhenItIsThere(): void
 	{
 		$this->arrangeInstalled(scenario: ['PW_GROUPS' => self::ACCOUNT_GROUP, 'PW_USERS' => self::ACCOUNT_USER]);

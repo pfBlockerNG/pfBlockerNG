@@ -317,3 +317,69 @@ func TestTheCoreUserNeedsTheStateFolder(t *testing.T) {
 		t.Errorf("run(%q) = %d %q, want 2 and the usage", args, code, stderr.String())
 	}
 }
+
+// tooDeep is the first folder of a chain inside dir whose path is longer than the system takes (PATH_MAX, 4096 on Linux and
+// 1024 on FreeBSD): chowning past it fails, as a hand-over the Outpost is killed in, or whose chown fails, stops there. The
+// name sorts before core.lock, so a walk reaches it first.
+func tooDeep(t *testing.T, dir string) string {
+	t.Helper()
+	t.Chdir(dir)
+	name := strings.Repeat("a", 200)
+	for range 25 {
+		if err := os.Mkdir(name, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chdir(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return filepath.Join(dir, name)
+}
+
+func TestAnInterruptedFirstHandOverIsRedoneInFullAtTheNextStart(t *testing.T) {
+	name, uid, _ := coreAccount(t)
+	b := newCoreBox(t)
+	lock := filepath.Join(b.state, "core.lock")
+	put(t, lock, "", 0o600)
+	// Given the box as 4.0 left it, and a hand-over that stops part way through Core's state folder
+	deep := tooDeep(t, b.state)
+	u := &coreUser{name: name, state: b.state, folders: b.folders}
+	if _, err := u.prepare(func() error { return nil }); err == nil {
+		t.Fatal("the hand-over went past a path the system refuses")
+	}
+	// When what stopped it is gone and Core is started again
+	if err := os.RemoveAll(deep); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.prepare(func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	// Then Core's lock is its user's: the state folder was not marked handed over before its contents were
+	if got := owner(t, lock); got != uid {
+		t.Fatalf("Core's lock is uid %d's after the redone hand-over, not Core user's %d", got, uid)
+	}
+}
+
+func TestTheFirstHandOverLeavesAFileLinkedFromElsewhereToItsOwner(t *testing.T) {
+	name, uid, _ := coreAccount(t)
+	b := newCoreBox(t)
+	// Given a file of root's outside Core's folders, and a hard link to it in one of them
+	outside := filepath.Join(b.root, "master.passwd")
+	put(t, outside, "root", 0o600)
+	put(t, filepath.Join(b.folders[0], "list.txt"), "x", 0o644)
+	if err := os.Link(outside, filepath.Join(b.folders[0], "linked")); err != nil {
+		t.Fatal(err)
+	}
+	// When Core's folders are handed over the first time
+	u := &coreUser{name: name, state: b.state, folders: b.folders}
+	if _, err := u.prepare(func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	// Then the file outside stays root's, and the rest is Core user's
+	if got := owner(t, outside); got != 0 {
+		t.Fatalf("a file of root's outside Core's folders is uid %d's through a hard link", got)
+	}
+	if got := owner(t, filepath.Join(b.folders[0], "list.txt")); got != uid {
+		t.Fatalf("a list in Core's folder is uid %d's, not Core user's %d", got, uid)
+	}
+}
