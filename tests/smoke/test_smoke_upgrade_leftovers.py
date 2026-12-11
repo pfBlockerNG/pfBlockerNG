@@ -200,6 +200,7 @@ def test_a_link_and_another_accounts_file_at_leftover_names_stay(observation: Up
 def test_the_live_files_at_the_top_stay(observation: UpgradeObservation) -> None:
     snapshots_before = sorted(n for n in observation.before if n.startswith("settings-") and n.endswith(".xml"))
     snapshots_after = sorted(n for n in observation.after if n.startswith("settings-") and n.endswith(".xml"))
+    assert snapshots_before, f"no settings snapshot at the top before the upgrade to check: {observation.before}"
     assert snapshots_after == snapshots_before, f"settings snapshots before {snapshots_before}, after {snapshots_after}"
     assert observation.feed in observation.after, f"the admin's local feed {observation.feed} went: {observation.after}"
 

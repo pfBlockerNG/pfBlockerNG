@@ -142,7 +142,8 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
   module_leftovers() {
     mkdir -p "${pfbchroot}"
     for _n in pfb_py_reload pfb_py_reload.applied pfb_unbound.ini pfb_py_whitelist.txt pfb_py_sources.lock \
-      pfb_py_cache.sqlite.invalid unbound.conf pfb_core_include.inc pfb_py_dnsbl.sqlite pfb_py_resolver.sqlite; do
+      pfb_py_cache.sqlite.invalid pfb_py_sources.json pfb_dns_decider.applied pfb_py_ss.raw \
+      unbound.conf pfb_core_include.inc pfb_py_dnsbl.sqlite pfb_py_resolver.sqlite; do
       echo 'OLD' > "${pfbchroot}/${_n}"
     done
     dc stage
