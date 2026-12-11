@@ -44,7 +44,7 @@ func newMaintenanceLifetimeFixture(t *testing.T) *maintenanceLifetimeFixture {
 		t.Fatal(err)
 	}
 	// Runs after the peers are released and before TempDir's RemoveAll: a worker Core stopped observing still
-	// publishes its status and removes its stdin file in the state folder after the test body returns (#4617).
+	// publishes its status in the state folder after the test body returns (#4617).
 	t.Cleanup(func() { maintenanceLifetimeAwaitWorkers(t, state) })
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, "payload.sock"), Net: "unix"})
 	if err != nil {
@@ -90,32 +90,31 @@ func newMaintenanceLifetimeFixture(t *testing.T) *maintenanceLifetimeFixture {
 func maintenanceLifetimeAwaitWorkers(t *testing.T, state string) {
 	t.Helper()
 	deadline := time.Now().Add(maintenanceLifetimeTimeout)
-	for !maintenanceLifetimeQuiet(state) {
+	for busy := maintenanceLifetimeBusy(state); busy != ""; busy = maintenanceLifetimeBusy(state) {
 		if time.Now().After(deadline) {
-			t.Error("STUCK: a worker still owns the state folder")
+			t.Errorf("STUCK: a worker still owns %s", busy)
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 }
 
-// maintenanceLifetimeQuiet reports whether no worker holds an operation lock or still has its stdin file to remove,
-// the one write a worker makes after it releases its lock.
-func maintenanceLifetimeQuiet(state string) bool {
+// maintenanceLifetimeBusy names an operation lock a worker still holds, empty once none does: a worker creates
+// every file it writes, its .status included, while it holds its lock, and only deletes its stdin file after.
+func maintenanceLifetimeBusy(state string) string {
 	locks, _ := filepath.Glob(filepath.Join(state, "*.lock"))
 	for _, path := range locks {
 		lock, err := os.Open(path)
 		if err != nil {
-			return false
+			return path
 		}
 		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		lock.Close()
 		if err != nil {
-			return false
+			return path
 		}
 	}
-	stdin, _ := filepath.Glob(filepath.Join(state, ".stdin-*"))
-	return len(stdin) == 0
+	return ""
 }
 
 func maintenanceLifetimeQuote(s string) string {
