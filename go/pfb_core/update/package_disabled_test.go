@@ -6,6 +6,7 @@ package update
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -121,5 +122,48 @@ func TestTheApplyOfASwitchedOffPackageRunsOutsideTheApplyWindow(t *testing.T) {
 	req := fx.request(t)
 	if req["pendingOutsideWindow"] == true || len(requestIDs(req)) != 0 {
 		t.Errorf("request = %v, want the apply itself, with no IP resource, outside the window", req)
+	}
+}
+
+// Scenario: a removal no apply took yet, while the package is off.
+//
+// GIVEN the IP group Abuse was published, then left the settings, and the apply that should have removed its set deferred
+// WHEN the master switch is off and an apply Update runs
+// THEN its request lists no removal
+// AND WHEN the switch is on again and a scheduled Update runs
+// THEN the apply is requested to remove ip-set/Abuse/ipv4.
+func TestTheApplyOfASwitchedOffPackageLeavesAPendingRemovalForLater(t *testing.T) {
+	fx := newLoopFixture(t)
+	if _, err := fx.run(t, manual()); err != nil {
+		t.Fatal(err)
+	}
+	fx.settings["feeds/ipv4"]["groups"] = []any{}
+	fx.reply(t)
+	touch(t, filepath.Join(fx.applyDir, "exit"), "75")
+	if _, err := fx.run(t, Request{Trigger: "apply"}); !errors.Is(err, ErrDeferred) {
+		t.Fatalf("run = %v, want ErrDeferred", err)
+	}
+	if err := os.Remove(filepath.Join(fx.applyDir, "exit")); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := fx.storeOf().RemovedIDs("ip-set/"); err != nil || !slices.Contains(removed, "ip-set/Abuse/ipv4") {
+		t.Fatalf("precondition: the store's removals = %q (%v), want ip-set/Abuse/ipv4", removed, err)
+	}
+
+	switchedOff(t, fx)
+	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
+		t.Fatalf("apply Update = %v, want success", err)
+	}
+	if removed, _ := fx.request(t)["removed"].([]any); len(removed) != 0 {
+		t.Errorf("request removals = %v, want none while the package is off", removed)
+	}
+
+	fx.settings["ingest"]["packageDisabled"] = false
+	fx.reply(t)
+	if _, err := fx.run(t, Request{Trigger: "scheduled"}); err != nil {
+		t.Fatalf("scheduled Update after the switch is on = %v, want success", err)
+	}
+	if removed, _ := fx.request(t)["removed"].([]any); !slices.Contains(removed, any("ip-set/Abuse/ipv4")) {
+		t.Errorf("request removals after the switch is on = %v, want ip-set/Abuse/ipv4", removed)
 	}
 }
