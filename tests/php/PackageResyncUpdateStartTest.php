@@ -20,9 +20,13 @@ final class PackageResyncUpdateStartTest extends TestCase
 	private string $dbdir;
 	private mixed $originalDbdir;
 	private mixed $savedOutpostdir = NULL;
+	private array $priorConfig = [];
 
 	protected function setUp(): void
 	{
+		$this->priorConfig = $GLOBALS['config'] ?? [];
+		$GLOBALS['config'] = [];
+		config_set_path('installedpackages/pfblockerng/config/0/enable_cb', 'on');	// the package on, as the rows before issue #4563 had it
 		$this->marker = (string) tempnam(sys_get_temp_dir(), 'pfb_pending_');
 		@unlink($this->marker);
 		$GLOBALS['pfb']['pending_marker'] = $this->marker;
@@ -37,6 +41,7 @@ final class PackageResyncUpdateStartTest extends TestCase
 
 	protected function tearDown(): void
 	{
+		$GLOBALS['config'] = $this->priorConfig;
 		unset($GLOBALS['pfb']['pending_marker']);
 		@unlink($this->marker);
 		$GLOBALS['pfb']['dbdir'] = $this->originalDbdir;
@@ -70,6 +75,23 @@ final class PackageResyncUpdateStartTest extends TestCase
 		unset($params['requestId']);
 		$this->assertSame(['trigger' => 'manual', 'scope' => 'both', 'force' => 'none', 'lifecycle' => 'install', 'pkgOp' => 'upgrade'], $params);
 		$this->assertFileExists($this->marker, 'marked before Core is asked: the admitted Update\'s apply settles it');
+	}
+
+	/**
+	 * Issue #4563: Core runs no Update but an `apply` while the master switch is off. An install or upgrade of a switched-off
+	 * package therefore asks for that `apply`, with its lifecycle: it settles the change the resync marks pending at once,
+	 * where a `manual` Update would be skipped and leave it pending.
+	 */
+	public function testAnInstallOfASwitchedOffPackageStartsAnApplyWithItsLifecycle(): void
+	{
+		config_set_path('installedpackages/pfblockerng/config/0/enable_cb', '');
+		[$call, $calls] = self::core([self::OK]);
+		$this->assertNull(pfb_resync_update_start($call, static function (): void {}, 'install', 'upgrade'));
+		$this->assertCount(1, $calls);
+		$params = $calls[0][1];
+		unset($params['requestId']);
+		$this->assertSame(['trigger' => 'apply', 'lifecycle' => 'install', 'pkgOp' => 'upgrade'], $params);
+		$this->assertFileExists($this->marker, 'marked before Core is asked: the admitted apply settles it');
 	}
 
 	public function testAResyncOutsideAnInstallCarriesNoLifecycle(): void

@@ -347,8 +347,9 @@ def test_metrics_master_disable_removes_file(deployed_vm: SmokeVM) -> None:
 
     Scenario:
         Given the option is on and the file is published,
-        When the master switch is turned off and a sync pass runs,
-        Then no pfblockerng.prom remains, also after Core logs that its metrics lane skips.
+        When the master switch is turned off and the save's apply runs,
+        Then no pfblockerng.prom remains, also after Core logs that its metrics lane skips,
+        And an Update asked for while the switch is off is skipped (issue #4563).
     """
     vm = deployed_vm
     _set_export(vm, True)
@@ -359,8 +360,9 @@ def test_metrics_master_disable_removes_file(deployed_vm: SmokeVM) -> None:
         lane = _await_lane_running(vm)
         h.set_package_enabled(vm, False)
         h.tell_core_the_settings_changed(vm)  # what a settings save does: Core, not the sync, stops the lane
-        _sync(vm)
+        h.apply_update(vm)  # the save's apply, which Core runs while the switch is off
         assert not _exists(vm, _PROM), "pfblockerng.prom must be removed while pfBlockerNG is disabled"
+        h.reload_skipped(vm, "update")
         _await_lane_skip(vm, lane)
         assert not _exists(vm, _PROM), "Core republished pfblockerng.prom while pfBlockerNG is disabled"
         h.assert_no_pfb_cron_entry(vm, "master switch off")

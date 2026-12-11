@@ -101,6 +101,7 @@ def deployed_vm(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[SmokeVM
     if not os.environ.get("SMOKE_PKG"):
         pytest.skip("SMOKE_PKG not set — no built .pkg to deploy")
     h.deploy(smoke_vm)
+    h.set_package_enabled(smoke_vm, True)  # a deployed package is off, and Core runs no Update for it (issue #4563)
     h.snapshot_unbound_conf(smoke_vm)
     h.use_system_dns_upstream(smoke_vm)
     # Defensive: start from a known-clean hook list so nothing left over from an

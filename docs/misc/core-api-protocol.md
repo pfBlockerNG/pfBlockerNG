@@ -575,6 +575,7 @@ once and reads again, and the Update's start reads the backend again ([Update an
 | `proxyPassword` | secret string, `""` | System `proxypass`, or decoded proxy URL userinfo |
 | `proxyUnusable` | bool, `false` | A configured proxy that Core cannot represent; remote transfers refuse instead of bypassing it |
 | `scheduledWorkDisabled` | bool, `false` | The `.pfb_cron_disable` marker is a file (`pfb_cron_disabled()`); its content is ignored (issue #4031) |
+| `packageDisabled` | bool, `false` | General `enable_cb` is not `on`: pfBlockerNG's master switch is off (issue #4563) |
 | `applyWindow` | string `HH:MM-HH:MM` (zero-padded, local time) or `""`; `""` | General `pfb_quiet_hours` as `pfb_quiet_hours_in_window()` reads it (`pfb_quiet_hours_bounds()`); `""` is no window (issue #4038) |
 | `skipFeedLimit` | int 0 to 6 (0: no limit), `0` | General `skipfeed`, the retry cap Core compares a feed's failed downloads today with (issue #4038) |
 | `feedSanity` | bool, `false` | General `pfb_feed_sanity` is `on`, the ADR-49 feed sanity scan (issue #4038) |
@@ -848,7 +849,9 @@ layer relays these calls from its authenticated pages; Core is never exposed to 
   file is missing or damaged, it is the process's local zone (logged once per outage). Core plans what is due from
   `settings/schedule` and the `settings/feeds/*` projections as they are then (a save or `SettingsChanged` refreshes them),
   reserves the occurrences and starts a `scheduled` Update with the feeds and Extras (`extra:dcc`, `extra:bl`) that are due.
-  Nothing due starts nothing.
+  Nothing due starts nothing. While `ingest.packageDisabled` is true (issue #4563) it plans and reserves nothing: it starts
+  only the `apply` of a change that waits for one, and not even that while `ingest.scheduledWorkDisabled` is true (see
+  [the Core Updater loop](#the-core-updater-loop)).
 - **Fresh facts at the start.** Before each Update's program runs, Core reads its settings backend again, as `SettingsChanged`
   does (issue #3975): the interface addresses and the proxy of [`settings/ingest`](#projection-ingest) change outside Core, and
   the Outpost's tick that tells Core is up to 15 minutes away. A failed read keeps the values in memory, is logged once per
@@ -1243,13 +1246,23 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   settings backend once itself (the Core API's own read before the launch stays) and keeps the settings and
   `platform.pendingToken` in memory only. A backend that fails, does not answer within its read timeout, answers revision
   0, or holds no initialized settings fails the Update before any later stage. A `scheduled` Update ends `skipped` when
-  `ingest.scheduledWorkDisabled` is true, as for exit status 75; other triggers run.
+  `ingest.scheduledWorkDisabled` is true, as for exit status 75; other triggers run. While `ingest.packageDisabled` is
+  true (issue #4563), every Update but an `apply` ends `skipped` the same way. An `apply`, which a save that turns the
+  package off starts, builds nothing and runs the apply at once, whatever the apply window, with no `ip-set`,
+  `ip-aggregate` or `geo-catalog` resource and no removal: the Outpost takes the package down (its rules, and the pfB
+  tables its teardown removes), and the store keeps its resources. The feeds pending stay pending until the package is on again. While the switch is off, Core's quarter hour reads
+  the settings backend again and starts nothing but an `apply` Update, and that only while `platform.pendingApply` is
+  true and `ingest.scheduledWorkDisabled` is false: the save that turned the package off could not start its own
+  (`conflict`). A package resync of a switched-off package (an install or upgrade) asks for an `apply` too, with its
+  lifecycle: its apply, not a skipped `manual` Update, settles the change the resync marks pending (an apply that fails or
+  is deferred leaves it pending).
 - **Output.** The loop writes its lines to `update.log` and, with `--main-log`, appends them to the main log too. A stage
   that fails writes one line, sanitized as program output is (control characters, TAB and LF escaped) and cut to 300
   bytes of reason; the same text is the receipt's failure. A missing main log is created as the PHP logger creates it:
   mode 0666 less the umask. A main log that is a symbolic link, not a regular file (a FIFO is refused without waiting
   for a reader) or a file with more than one hard link fails the Update before the snapshot.
-- **Stages.** The stages of the spec's section 3 run in order (issue #4038). An Update whose loop lacks `resourceDir`,
+- **Stages.** The stages of the spec's section 3 run in order (issue #4038), but for the Update of a switched-off package
+  (see the snapshot above). An Update whose loop lacks `resourceDir`,
   `dbDir`, `geoipShareDir` or `pkgDir` fails at the work list, before any stage publishes. Feed outcomes are written
   to `update.log.result` in the version 1 shape as each feed finishes; the Extras line also carries `attempted` and
   `"geoipReady": true`. The `--update-cmd` program is the Outpost apply: it runs once, with a version 2 request on stdin
@@ -1875,7 +1888,7 @@ and skips log maintenance while Core reports an Update running. Pinned by `TickC
 
 **Page saves and the package resync** (#3977). The General, CrowdSec and Alerts saves (the Alerts page's whitelist and
 custom-list edits) send `StartUpdate` of `apply` (`pfb_apply_update_start()`); the package resync sends one `manual`
-`StartUpdate`, with `lifecycle: install` and its `pkgOp` after an install or upgrade (`pfb_resync_update_start()`, which asks a
+`StartUpdate` (an `apply` while the master switch is off, issue #4563), with `lifecycle: install` and its `pkgOp` after an install or upgrade (`pfb_resync_update_start()`, which asks a
 Core that is not answering yet, still starting or answering `conflict` again for about 5 s). Neither waits for the Update. Each
 marks the change pending before it asks, so an admitted Update that ends before its apply leaves it for the next one; when Core
 does not start it, the reason is shown or logged, and `conflict` is reported as an Update that is running. A resync that ends

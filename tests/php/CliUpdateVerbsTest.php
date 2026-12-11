@@ -167,12 +167,15 @@ final class CliUpdateVerbsTest extends TestCase
 		$this->assertSame($code, $this->follow(self::MANUAL, $this->core(self::ok([]), self::update(FALSE, '', '0', $result))));
 	}
 
-	/** A deferred pass, which once said so on the CLI's stderr, still does: Core reports it as the Update's result `skipped`. */
+	/**
+	 * A deferred pass, which once said so on the CLI's stderr, still does: Core reports it as the Update's result `skipped`. Issue #4563:
+	 * Core also skips an Update while pfBlockerNG is disabled, so the line names no one reason and points at Core's log.
+	 */
 	public function testASkippedUpdateSaysThePassWasDeferred(): void
 	{
 		$this->follow(self::MANUAL, $this->core(self::ok([]), self::update(FALSE, '', '0', 'skipped')));
 
-		$this->assertSame("pfBlockerNG feed pass deferred: the Update was skipped while another pass holds its lock\n", $this->err);
+		$this->assertSame("pfBlockerNG feed pass deferred: Core skipped the Update; Core's Update log says why\n", $this->err);
 	}
 
 	public function testAnUpdateThatRunsAlreadyIsAConflictReportedAndNothingQueued(): void

@@ -53,6 +53,7 @@ final class CoreSettingsIngestParityTest extends TestCase
 		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0', ['pfb_dnsport' => '8081', 'pfb_dnsport_ssl' => '8443']);
 		config_set_path('installedpackages/pfblockerngglobal/pfbextdns', '192.0.2.53');
 		config_set_path('installedpackages/pfblockerng/config/0/skipfeed', '');
+		config_set_path('installedpackages/pfblockerng/config/0/enable_cb', 'on');	// the package on: the rows of the master switch store their own
 		$GLOBALS['g']['unbound_chroot_path'] = $this->dir;
 		foreach ([CURLOPT_PROXY, CURLOPT_PROXYPORT, CURLOPT_PROXYAUTH, CURLOPT_PROXYUSERPWD] as $option) {
 			unset($GLOBALS['pfb']['curl_defaults'][$option]);
@@ -192,7 +193,7 @@ final class CoreSettingsIngestParityTest extends TestCase
 			'proxy-explicit-credentials-override-userinfo', 'proxy-uppercase-scheme', 'proxy-host-whitespace', 'proxy-nonscalar-url',
 			'proxy-trailing-slash', 'proxy-path-is-ignored', 'proxy-query-is-ignored', 'proxy-fragment-is-ignored',
 			'self-interface-and-vip', 'self-link-local-excluded', 'self-hostile-addresses',
-			'scheduled-work-no-marker', 'scheduled-work-empty-marker', 'scheduled-work-marker-with-content', 'scheduled-work-marker-is-a-directory',
+			'package-on', 'package-off', 'scheduled-work-no-marker', 'scheduled-work-empty-marker', 'scheduled-work-marker-with-content', 'scheduled-work-marker-is-a-directory',
 			'scheduled-work-marker-is-a-symlink', 'skipfeed-blank', 'skipfeed-no-limit', 'skipfeed-lowest', 'skipfeed-fresh-default', 'skipfeed-highest',
 			'skipfeed-words', 'skipfeed-array', 'skipfeed-beyond-page', 'skipfeed-leading-zero', 'skipfeed-fraction', 'skipfeed-negative',
 			'feed-sanity-on', 'feed-sanity-off', 'feed-sanity-upper-case', 'feed-sanity-yes', 'pending-none', 'pending-marker', 'pending-marker-applied',
@@ -202,11 +203,11 @@ final class CoreSettingsIngestParityTest extends TestCase
 		$refused = array_column($doc['refused'], 'id');
 		$this->assertSame(array_values(array_unique($refused)), $refused, 'a refused row id appears once');
 		foreach (['proxy-url-with-userinfo', 'proxy-url-with-crlf', 'allowlist-with-spaces', 'allowlist-ipv6-zone', 'self-unspecified-v4', 'self-unspecified-v6', 'self-mapped-ipv4',
-			'scheduled-work-disabled-string', 'dnsbl-parse-mode-unknown', 'dnsbl-parse-mode-bool', 'skipfeed-limit-beyond-page', 'skipfeed-limit-negative', 'skipfeed-limit-string', 'feed-sanity-string'] as $id) {
+			'package-disabled-string', 'scheduled-work-disabled-string', 'dnsbl-parse-mode-unknown', 'dnsbl-parse-mode-bool', 'skipfeed-limit-beyond-page', 'skipfeed-limit-negative', 'skipfeed-limit-string', 'feed-sanity-string'] as $id) {
 			$this->assertContains($id, $refused, "the hostile row {$id}");
 		}
 		$this->assertSame(['suppression', 'suppressionCidrV4', 'suppressionCidrV6', 'dnsblIp', 'dnsblParseMode', 'feedHostFilter', 'feedHostAllowlist', 'selfAddresses',
-			'proxyUrl', 'proxyUser', 'proxyPassword', 'proxyUnusable', 'scheduledWorkDisabled', 'applyWindow', 'skipFeedLimit', 'feedSanity'], array_keys($doc['defaults']), 'the defaults name every field in the protocol order');
+			'proxyUrl', 'proxyUser', 'proxyPassword', 'proxyUnusable', 'scheduledWorkDisabled', 'packageDisabled', 'applyWindow', 'skipFeedLimit', 'feedSanity'], array_keys($doc['defaults']), 'the defaults name every field in the protocol order');
 	}
 
 	/** @param array<string, mixed> $case */

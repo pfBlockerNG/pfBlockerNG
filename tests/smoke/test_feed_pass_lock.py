@@ -54,7 +54,7 @@ _START_LINE = "===[  Aliastables / Rules  ]"
 # pass and 1 for a failed one. The exact code is asserted, not "non-zero", so the three stay apart. Since #4260 the
 # verb starts the Update through Core, whose Update program defers, and says so for the Update Core reports skipped.
 _EX_TEMPFAIL = 75
-_DEFERRAL_MESSAGE = "pfBlockerNG feed pass deferred: the Update was skipped while another pass holds its lock"
+_DEFERRAL_MESSAGE = "pfBlockerNG feed pass deferred: Core skipped the Update; Core's Update log says why"
 
 # Real on-box lock holder: acquires the SAME flock the funnels use, signals
 # readiness, then waits for the stop file. Self-terminating (120 s deadline)
@@ -81,6 +81,7 @@ def deployed_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
     if not os.environ.get("SMOKE_PKG"):
         pytest.skip("SMOKE_PKG not set — no built .pkg to deploy")
     h.deploy(smoke_vm)
+    h.set_package_enabled(smoke_vm, True)  # issue #4563: Core skips every Update but the apply while the package is off
     try:
         yield smoke_vm
     finally:

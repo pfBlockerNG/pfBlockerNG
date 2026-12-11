@@ -429,18 +429,22 @@ const PFB_RESYNC_START_TRIES = 50;
 const PFB_RESYNC_START_TICK_US = 100000;
 
 /**
- * The package resync (#3977, spec section 5): start one `manual` Update through Core, which the resync does not wait for. After an
- * install or upgrade $lifecycle is `install` and $pkgOp the package operation (pfb_pkg_operation(); '' for none), so the hooks
- * fire once in that Update with PFB_POST_INSTALL=1. A Core that is not answering yet, answers `unavailable` (starting) or
- * `conflict` (its own due Update runs) is asked again, $sleep apart, up to PFB_RESYNC_START_TRIES times: never minutes, `pkg`
- * waits on it. The change is marked pending first, so an admitted Update that dies before its apply leaves it for the next one.
- * NULL once Core started the Update; otherwise why not, as one line, and the lifecycle, when there is one, is recorded for the
- * tick's next apply (pfb_resync_lifecycle_record()). No PHP pass applies the change.
+ * The package resync (#3977, spec section 5): start one `manual` Update through Core (an `apply` while the package is off, issue
+ * #4563), which the resync does not wait for. After an install or upgrade $lifecycle is `install` and $pkgOp the package operation
+ * (pfb_pkg_operation(); '' for none), so the hooks fire once in that Update with PFB_POST_INSTALL=1 (the apply of a switched-off
+ * package builds nothing and fires none, #4587). A Core that is not answering
+ * yet, answers `unavailable` (starting) or `conflict` (its own due Update runs) is asked again, $sleep apart, up to
+ * PFB_RESYNC_START_TRIES times: never minutes, `pkg` waits on it. The change is marked pending first, so an admitted Update that
+ * dies before its apply leaves it for the next one. NULL once Core started the Update; otherwise why not, as one line, and the
+ * lifecycle, when there is one, is recorded for the tick's next apply (pfb_resync_lifecycle_record()). No PHP pass applies the
+ * change.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  */
 function pfb_resync_update_start(callable $call, callable $sleep, ?string $lifecycle, string $pkgOp): ?string {
-	$params = ['trigger' => 'manual', 'scope' => 'both', 'force' => 'none'];
+	// issue #4563: Core runs only an `apply` for a switched-off package; that apply settles the change marked pending here
+	$on = PfbConfig::read('gen/enable_cb') === PfbToggle::On;
+	$params = $on ? ['trigger' => 'manual', 'scope' => 'both', 'force' => 'none'] : ['trigger' => 'apply'];
 	if ($lifecycle !== NULL) {
 		$params['lifecycle'] = $lifecycle;
 	}
@@ -598,12 +602,12 @@ function pfb_cli_deprecate(string $verb, callable $err): void {
  * A CLI update verb (issue #4260): start $request through StartUpdate and follow the Update to its end, its log going to $out as
  * Core holds it ($out NULL: nowhere, as the pass in-process mirrored itself only to a terminal; the Update program writes the main
  * log itself). The exit status is the Update's result: 0 for success, PFB_EXIT_LOCKED for an Update skipped (the pass was
- * deferred) or refused because one runs (`conflict`: reported, nothing queued), 1 otherwise. A Core that is down or refuses the
- * caller (not root) is a message on $err and 1, never a pass run in-process. Each call is bounded by PFB_CORE_PAGE_TIMEOUT, and
- * $sleep (one second) parts the polls, at most $polls of them. Ours is the Update of the trigger, scope and force asked for that
- * started no earlier than the request ($now, Unix seconds, read before StartUpdate on the host Core runs on): GetUpdate can still
- * report the one before right after StartUpdate, and the verb waits for its own. `unavailable` is a result not recorded yet,
- * asked again up to PFB_CLI_UNAVAILABLE_POLLS times in a row.
+ * deferred, or pfBlockerNG is disabled: issue #4563) or refused because one runs (`conflict`: reported, nothing queued), 1
+ * otherwise. A Core that is down or refuses the caller (not root) is a message on $err and 1, never a pass run in-process. Each
+ * call is bounded by PFB_CORE_PAGE_TIMEOUT, and $sleep (one second) parts the polls, at most $polls of them. Ours is the Update of
+ * the trigger, scope and force asked for that started no earlier than the request ($now, Unix seconds, read before StartUpdate on
+ * the host Core runs on): GetUpdate can still report the one before right after StartUpdate, and the verb waits for its own.
+ * `unavailable` is a result not recorded yet, asked again up to PFB_CLI_UNAVAILABLE_POLLS times in a row.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  * @param ?callable(string): void $out
@@ -674,7 +678,7 @@ function pfb_cli_update_run(array $request, callable $call, ?callable $out, call
 		if (empty($body['running'])) {
 			$result = $update['result'] ?? '';
 			if ($result === 'skipped') {
-				$err("pfBlockerNG feed pass deferred: the Update was skipped while another pass holds its lock\n");
+				$err("pfBlockerNG feed pass deferred: Core skipped the Update; Core's Update log says why\n");
 				return PFB_EXIT_LOCKED;
 			}
 			return $result === 'success' ? 0 : 1;
@@ -4814,12 +4818,13 @@ function pfb_core_ingest_entry_valid(string $entry): bool {
  * are the box's own addresses pfSense lists (get_configured_ip_addresses(), get_configured_ipv6_addresses()) beyond the loopbacks, each once and without the ones Core refuses to list (unspecified,
  * link-local, IPv4-mapped): the interfaces' addresses, the virtual IPs and the PPPoE server's, IPv4 then IPv6, as pfSense lists them.
  *
- * `scheduledWorkDisabled` is pfb_cron_disabled(). `applyWindow` is the apply window `gen/pfb_quiet_hours` as pfb_quiet_hours_bounds() reads it,
- * zero-padded, or '' for every value today's reader takes as no window (tests/core/fixtures/settings_apply_window_parity.json).
- * `skipFeedLimit` is the retry cap `gen/skipfeed` (0: none) when it is one the General page offers, else 0. `feedSanity` is the ADR-49
- * switch `gen/pfb_feed_sanity`.
+ * `scheduledWorkDisabled` is pfb_cron_disabled(), `packageDisabled` the master switch General `enable_cb` off (issue #4563).
+ * `applyWindow` is the apply window `gen/pfb_quiet_hours` as pfb_quiet_hours_bounds() reads it, zero-padded, or '' for every value
+ * today's reader takes as no window (tests/core/fixtures/settings_apply_window_parity.json). `skipFeedLimit` is the retry cap
+ * `gen/skipfeed` (0: none) when it is one the General page offers, else 0. `feedSanity` is the ADR-49 switch
+ * `gen/pfb_feed_sanity`.
  *
- * @return array<string, mixed> the 16 fields, in the protocol's order
+ * @return array<string, mixed> the 17 fields, in the protocol's order
  */
 function pfb_core_ingest_settings(): array {
 	$on = static fn(string $key): bool => PfbConfig::read($key) === PfbToggle::On;
@@ -4841,6 +4846,7 @@ function pfb_core_ingest_settings(): array {
 		'selfAddresses'     => array_map(static fn(string $address): array => ['address' => $address], $self),
 	] + pfb_core_proxy_settings() + [
 		'scheduledWorkDisabled' => pfb_cron_disabled(),
+		'packageDisabled'       => !$on('gen/enable_cb'),
 		'applyWindow'           => $window === NULL ? '' : sprintf('%02d:%02d-%02d:%02d', intdiv($window[0], 60), $window[0] % 60, intdiv($window[1], 60), $window[1] % 60),
 		'skipFeedLimit'         => (int) (pfb_schedule_numeric_token(pfb_core_table_text('gen/skipfeed'), 0, 6) ?? 0),
 		'feedSanity'            => $on('gen/pfb_feed_sanity'),
