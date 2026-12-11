@@ -723,9 +723,11 @@ def get_details_dnsbl(m_type, qinfo, qstate, rep, kwargs):
     # Determine if event is a 'reply' or DNSBL block
     isDNSBL = dnsblDB.get(q_name)
     if isDNSBL is not None:
+        q_type = get_q_type(qstate, qinfo)
 
-        # If logging is disabled, do not log blocked DNSBL events (Utilize DNSBL Webserver) except for Python nullblock events
-        if pfb['python_nolog'] and not isDNSBL['null']:
+        # If logging is disabled, do not log blocked DNSBL events (Utilize DNSBL Webserver) except for Python nullblock
+        # events and non-address blocks, which never reach the webserver
+        if pfb['python_nolog'] and not isDNSBL['null'] and q_type in ('A', 'AAAA', 'ANY'):
             return True
 
         # Increment dnsblgroup counter
@@ -733,14 +735,15 @@ def get_details_dnsbl(m_type, qinfo, qstate, rep, kwargs):
             write_sqlite(2, isDNSBL['group'], True)
 
         dupEntry = '+'
+        event = (isDNSBL, q_type)
         lastEvent = dnsblDB.get('last-event')
         if lastEvent is not None:
-            if str(lastEvent) == str(isDNSBL):
+            if str(lastEvent) == str(event):
                 dupEntry = '-'
             else:
-                dnsblDB['last-event'] = isDNSBL
+                dnsblDB['last-event'] = event
         else:
-            dnsblDB['last-event'] = isDNSBL
+            dnsblDB['last-event'] = event
 
         # Skip logging
         if isDNSBL['log'] == '2':
@@ -760,7 +763,7 @@ def get_details_dnsbl(m_type, qinfo, qstate, rep, kwargs):
                 continue
             break
 
-        csv_line = ','.join('{}'.format(v) for v in ('DNSBL-python', timestamp, q_name, q_ip, isDNSBL['p_type'], isDNSBL['b_type'], isDNSBL['group'], isDNSBL['b_eval'], isDNSBL['feed'], dupEntry, get_q_type(qstate, qinfo)))
+        csv_line = ','.join('{}'.format(v) for v in ('DNSBL-python', timestamp, q_name, q_ip, isDNSBL['p_type'], isDNSBL['b_type'], isDNSBL['group'], isDNSBL['b_eval'], isDNSBL['feed'], dupEntry, q_type))
         log_entry(csv_line, '/var/log/pfblockerng/dnsbl.log')
         log_entry(csv_line, '/var/log/pfblockerng/unified.log')
 
