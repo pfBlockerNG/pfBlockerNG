@@ -208,20 +208,18 @@ func (b *whoisBatch) asn(entry string) {
 	}
 }
 
-// asnRanges is grep -F ",AS<n>," | cut -f1-2 | tr ',' '-', then the family filter: a line holding the pattern anywhere
-// gives its first two fields as "start-end"; IPv4 keeps those without a colon, IPv6 those without a dot. A line without
-// that pattern counts only when its asn column (start_ip,end_ip,asn,name,domain) is "AS<n>", quoted or bare at the line's
-// end (a row of three fields, which the ASN table takes too). known is whether any record names the AS in its asn column,
-// whatever its family: the AS inside a quoted name is no such record, nor is a line inside a quoted name that runs past a
-// line end. A file that cannot be read whole knows nothing.
+// asnRanges gives, as "start-end", the first two fields of each record whose asn column (start_ip,end_ip,asn,name,domain)
+// is "AS<n>", quoted or bare, ending the line or not (a row of three fields, which the ASN table takes too); IPv4 keeps
+// those without a colon, IPv6 those without a dot. The AS in any other column, a name included, selects nothing (issue
+// #4605), nor does a line inside a quoted name that runs past a line end. known is whether any record names the AS in its
+// asn column, whatever its family. A file that cannot be read whole knows nothing.
 func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 	in, err := os.Open(path)
 	if err != nil {
 		return nil, false
 	}
 	defer in.Close()
-	needle := []byte(",AS" + number + ",")
-	field := needle[:len(needle)-1] // the needle, or a bare asn field that ends the line
+	field := []byte(",AS" + number) // a bare asn field, followed by a comma or the line's end
 	quoted := []byte(`,"AS` + number + `"`)
 	// The real file has hundreds of thousands of rows: scan them as bytes and build a string only for a match.
 	// shortcut: a row past 16 MiB ends the scan with no ranges, where grep reads any length; nothing asn.csv holds is near.
@@ -232,18 +230,16 @@ func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 		line := sc.Bytes()
 		record := !open // the line starts a record, which alone has an asn column
 		open = quoteOpen(line, open)
-		bare := bytes.Contains(line, needle)
-		if !bare && (!record || !bytes.Contains(line, field) && !bytes.Contains(line, quoted)) {
+		if !record || !bytes.Contains(line, field) && !bytes.Contains(line, quoted) {
 			continue
 		}
 		first := bytes.IndexByte(line, ',')
 		next := bytes.IndexByte(line[first+1:], ',')
 		second := first + 1 + next
-		named := record && next >= 0 && asnFieldIs(line[second+1:], "AS"+number)
-		if !bare && !named {
+		if next < 0 || !asnFieldIs(line[second+1:], "AS"+number) {
 			continue
 		}
-		known = known || named
+		known = true
 		span := strings.ReplaceAll(string(line[:second]), ",", "-")
 		if (ipv6 && !strings.Contains(span, ".")) || (!ipv6 && !strings.Contains(span, ":")) {
 			ranges = append(ranges, span)
