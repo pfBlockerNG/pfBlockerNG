@@ -314,7 +314,11 @@ def test_dismiss_resets_the_core_updaters_retry_counts(
     the next Update fetches a cleared feed instead of skipping it. The rest of Core's state stays."""
     vm = smoke_vm
     state = '{"pendingFeeds":["P"],"failuresDay":"2026-11-26","failures":{"Smoke_Feed":3}}'
-    wrote = vm.ssh(f"printf %s '{state}' > {core_updater_state} && chmod 600 {core_updater_state}", timeout=30)
+    wrote = vm.ssh(
+        f"printf %s '{state}' > {core_updater_state} && chmod 600 {core_updater_state} && "
+        f"chown _pfblockerng:_pfblockerng {core_updater_state}",  # Core's, as Core leaves it (issue #4229)
+        timeout=30,
+    )
     assert wrote.returncode == 0, f"could not plant {core_updater_state}: {wrote.stderr}"
 
     _dismiss(webui)
