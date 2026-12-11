@@ -1729,6 +1729,7 @@ class TestOperateDnsbl:
         )
         assert qstate.return_rcode == RCODE_NOERROR, f"{what}: expected {RCODE_NOERROR!r}, got {qstate.return_rcode!r}"
         msg = DNSMessage.instances[-1]
+        assert msg.qtype == qstate.qinfo.qtype, f"{what}: expected reply type {qstate.qinfo.qtype!r}, got {msg.qtype!r}"
         assert msg.answer == [], f"{what}: expected an empty answer, got {msg.answer!r}"
         expected = ["{}. 3600 IN SOA {}".format(owner, pfb_unbound.DNSBL_NODATA_SOA_RDATA)]
         assert msg.authority == expected, f"{what}: expected {expected!r}, got {msg.authority!r}"
