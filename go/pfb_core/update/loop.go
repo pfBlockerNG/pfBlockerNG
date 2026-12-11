@@ -139,6 +139,7 @@ type updater struct {
 	written  map[string]int            // the counts saveState last wrote
 	pending  []string                  // the Updater state's pending feeds
 	inWindow bool                      // now is inside the apply window, at the change detection
+	off      bool                      // pfBlockerNG's master switch is off (ingest.packageDisabled)
 	zone     *time.Location
 	// requested is the request of an apply that ran to its end, recorded in state once the settle succeeds
 	requested                                    *apply.Request
@@ -204,6 +205,12 @@ func (u *updater) snapshot() error {
 	u.sinks.Line(false, "Core Updater: settings revision %d\n", snap.Revision)
 	if u.req.Trigger == "scheduled" && snap.Projections[0].Value["scheduledWorkDisabled"] == true {
 		u.sinks.Line(false, "Core Updater: the scheduled Update is skipped: scheduled work is disabled\n")
+		return ErrDeferred
+	}
+	// Issue #4563: while the package is off only the apply runs, the one a save starts: it takes the package down.
+	u.off = snap.Projections[0].Value["packageDisabled"] == true
+	if u.off && u.req.Trigger != "apply" {
+		u.sinks.Line(false, "Core Updater: the Update is skipped: pfBlockerNG is disabled\n")
 		return ErrDeferred
 	}
 	// A store that cannot be written fails the Update here, before any stage publishes (issue #4038).

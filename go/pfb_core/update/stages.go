@@ -399,6 +399,15 @@ func (u *updater) changeDetection() error {
 	if day := loopNow().In(zone).Format(time.DateOnly); u.state.FailuresDay != day {
 		u.state.FailuresDay, u.state.Failures = day, nil
 	}
+	if u.off {
+		// A switched-off package builds nothing: its apply runs, inside the window, with no IP resource, and the pending
+		// feeds wait for the package to be on again.
+		u.plan = worklist.Plan{Decision: worklist.Nothing, PendingFeeds: u.pending}
+		if !u.inWindow {
+			u.plan.Decision = worklist.Pending
+		}
+		return nil
+	}
 	plan, err := worklist.Build(context.Background(), worklist.Input{Trigger: u.req.Trigger, Scope: u.scope(),
 		Force: cmp.Or(u.req.Force, "none"),
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
@@ -720,7 +729,8 @@ func (u *updater) closing(s *ipset.Sanity) {
 }
 
 // request is the apply's version 2 request: every ip-set, ip-aggregate and the geo-catalog the store holds, and every
-// removal, within the scope; or, outside the window, the pending mark alone. Taken from the store, it also hands the apply
+// removal, within the scope (none while the package is off: the apply takes its aliases down); or, outside the window, the
+// pending mark alone. Taken from the store, it also hands the apply
 // what an earlier Update published and no apply took. The token is the Updater's own snapshot's.
 func (u *updater) request() (apply.Request, error) {
 	outside := u.plan.Decision == worklist.Pending
@@ -729,7 +739,7 @@ func (u *updater) request() (apply.Request, error) {
 	if outside {
 		return r, nil
 	}
-	if r.Scope != "dnsbl" {
+	if r.Scope != "dnsbl" && !u.off {
 		for _, prefix := range []string{"geo-catalog", "ip-aggregate/", "ip-set/"} {
 			ids, err := u.store.IDs(prefix)
 			if err != nil {
@@ -770,7 +780,10 @@ func (u *updater) request() (apply.Request, error) {
 // apply runs (process.RunIndependent: never signalled). Its stdin is the request, its fd 3 a result file of its own,
 // update.log.apply, read with the version 2 rules. Its state is saved first: the plan's pending feeds.
 func (u *updater) applyStage() error {
-	if u.plan.Decision == worklist.Nothing {
+	switch {
+	case u.off && u.plan.Decision == worklist.Nothing:
+		u.sinks.Line(false, "Core Updater: pfBlockerNG is disabled: the apply runs with no IP resource\n")
+	case u.plan.Decision == worklist.Nothing:
 		// Nothing is due, but inside the window the store may hold what an earlier Update published and no apply that
 		// ran to its end was requested to load: it is applied now.
 		waiting, err := u.unrequested()

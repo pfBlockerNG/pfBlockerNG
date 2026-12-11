@@ -598,7 +598,7 @@ function pfb_cli_deprecate(string $verb, callable $err): void {
  * A CLI update verb (issue #4260): start $request through StartUpdate and follow the Update to its end, its log going to $out as
  * Core holds it ($out NULL: nowhere, as the pass in-process mirrored itself only to a terminal; the Update program writes the main
  * log itself). The exit status is the Update's result: 0 for success, PFB_EXIT_LOCKED for an Update skipped (the pass was
- * deferred) or refused because one runs (`conflict`: reported, nothing queued), 1 otherwise. A Core that is down or refuses the
+ * deferred, or pfBlockerNG is disabled: issue #4563) or refused because one runs (`conflict`: reported, nothing queued), 1 otherwise. A Core that is down or refuses the
  * caller (not root) is a message on $err and 1, never a pass run in-process. Each call is bounded by PFB_CORE_PAGE_TIMEOUT, and
  * $sleep (one second) parts the polls, at most $polls of them. Ours is the Update of the trigger, scope and force asked for that
  * started no earlier than the request ($now, Unix seconds, read before StartUpdate on the host Core runs on): GetUpdate can still
@@ -674,7 +674,7 @@ function pfb_cli_update_run(array $request, callable $call, ?callable $out, call
 		if (empty($body['running'])) {
 			$result = $update['result'] ?? '';
 			if ($result === 'skipped') {
-				$err("pfBlockerNG feed pass deferred: the Update was skipped while another pass holds its lock\n");
+				$err("pfBlockerNG feed pass deferred: Core skipped the Update: another pass holds its lock, or pfBlockerNG is disabled\n");
 				return PFB_EXIT_LOCKED;
 			}
 			return $result === 'success' ? 0 : 1;
@@ -4814,12 +4814,12 @@ function pfb_core_ingest_entry_valid(string $entry): bool {
  * are the box's own addresses pfSense lists (get_configured_ip_addresses(), get_configured_ipv6_addresses()) beyond the loopbacks, each once and without the ones Core refuses to list (unspecified,
  * link-local, IPv4-mapped): the interfaces' addresses, the virtual IPs and the PPPoE server's, IPv4 then IPv6, as pfSense lists them.
  *
- * `scheduledWorkDisabled` is pfb_cron_disabled(). `applyWindow` is the apply window `gen/pfb_quiet_hours` as pfb_quiet_hours_bounds() reads it,
+ * `scheduledWorkDisabled` is pfb_cron_disabled(), `packageDisabled` the master switch General `enable_cb` off (issue #4563). `applyWindow` is the apply window `gen/pfb_quiet_hours` as pfb_quiet_hours_bounds() reads it,
  * zero-padded, or '' for every value today's reader takes as no window (tests/core/fixtures/settings_apply_window_parity.json).
  * `skipFeedLimit` is the retry cap `gen/skipfeed` (0: none) when it is one the General page offers, else 0. `feedSanity` is the ADR-49
  * switch `gen/pfb_feed_sanity`.
  *
- * @return array<string, mixed> the 16 fields, in the protocol's order
+ * @return array<string, mixed> the 17 fields, in the protocol's order
  */
 function pfb_core_ingest_settings(): array {
 	$on = static fn(string $key): bool => PfbConfig::read($key) === PfbToggle::On;
@@ -4841,6 +4841,7 @@ function pfb_core_ingest_settings(): array {
 		'selfAddresses'     => array_map(static fn(string $address): array => ['address' => $address], $self),
 	] + pfb_core_proxy_settings() + [
 		'scheduledWorkDisabled' => pfb_cron_disabled(),
+		'packageDisabled'       => PfbConfig::read('gen/enable_cb') !== PfbToggle::On,
 		'applyWindow'           => $window === NULL ? '' : sprintf('%02d:%02d-%02d:%02d', intdiv($window[0], 60), $window[0] % 60, intdiv($window[1], 60), $window[1] % 60),
 		'skipFeedLimit'         => (int) (pfb_schedule_numeric_token(pfb_core_table_text('gen/skipfeed'), 0, 6) ?? 0),
 		'feedSanity'            => $on('gen/pfb_feed_sanity'),

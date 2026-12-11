@@ -575,6 +575,7 @@ once and reads again, and the Update's start reads the backend again ([Update an
 | `proxyPassword` | secret string, `""` | System `proxypass`, or decoded proxy URL userinfo |
 | `proxyUnusable` | bool, `false` | A configured proxy that Core cannot represent; remote transfers refuse instead of bypassing it |
 | `scheduledWorkDisabled` | bool, `false` | The `.pfb_cron_disable` marker is a file (`pfb_cron_disabled()`); its content is ignored (issue #4031) |
+| `packageDisabled` | bool, `false` | General `enable_cb` is not `on`: pfBlockerNG's master switch is off (issue #4563) |
 | `applyWindow` | string `HH:MM-HH:MM` (zero-padded, local time) or `""`; `""` | General `pfb_quiet_hours` as `pfb_quiet_hours_in_window()` reads it (`pfb_quiet_hours_bounds()`); `""` is no window (issue #4038) |
 | `skipFeedLimit` | int 0 to 6 (0: no limit), `0` | General `skipfeed`, the retry cap Core compares a feed's failed downloads today with (issue #4038) |
 | `feedSanity` | bool, `false` | General `pfb_feed_sanity` is `on`, the ADR-49 feed sanity scan (issue #4038) |
@@ -1243,7 +1244,11 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   settings backend once itself (the Core API's own read before the launch stays) and keeps the settings and
   `platform.pendingToken` in memory only. A backend that fails, does not answer within its read timeout, answers revision
   0, or holds no initialized settings fails the Update before any later stage. A `scheduled` Update ends `skipped` when
-  `ingest.scheduledWorkDisabled` is true, as for exit status 75; other triggers run.
+  `ingest.scheduledWorkDisabled` is true, as for exit status 75; other triggers run. While `ingest.packageDisabled` is
+  true (issue #4563), every Update but an `apply` ends `skipped` the same way. An `apply`, which a save that turns the
+  package off starts, builds nothing: inside the apply window it runs the apply with no `ip-set`, `ip-aggregate` or
+  `geo-catalog` resource and no removal, so the Outpost takes the package down and leaves the tables as they are; outside
+  it the apply only marks the change pending. The feeds pending stay pending until the package is on again.
 - **Output.** The loop writes its lines to `update.log` and, with `--main-log`, appends them to the main log too. A stage
   that fails writes one line, sanitized as program output is (control characters, TAB and LF escaped) and cut to 300
   bytes of reason; the same text is the receipt's failure. A missing main log is created as the PHP logger creates it:
