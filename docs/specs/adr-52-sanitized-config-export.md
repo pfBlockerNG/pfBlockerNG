@@ -6,21 +6,37 @@ wayfinder map [#1383](https://github.com/pfBlockerNG/pfBlockerNG/issues/1383), s
 migrate; the ADR's phase plan and phase-prompt files are obsolete under the fresh-session
 workflow and do not. All of the ADR's open forks were resolved with the owner in #1441.
 
+**Rescope (owner, 2026-12-11, [#1485](https://github.com/pfBlockerNG/pfBlockerNG/issues/1485#issuecomment-7624543136)).**
+The spec predates Core. The export now has two parts: every pfBlockerNG-related setting in
+the pfSense `config.xml`, and every Core setting. Secrets and sensitive information are
+redacted from both. Diagnosing the Outpost and the platform drivers needs the settings as
+pfSense stores them beside the settings Core holds. The sections below carry this change.
+
 ## Goal
 
 Give users a one-click, read-only **"Export sanitized configuration"** action on a new
-top-level **Diagnostics** page. The export emits only the pfBlockerNG-owned configuration
-(`installedpackages/pfblockerng*`) with secrets and private data removed, as a downloadable
-`.xml` file safe to attach to a bug report. Today the bug-report template asks users to
-redact `config.xml` by hand — error-prone, and the direct cause of thin bug reports.
+top-level **Diagnostics** page. The export emits, with secrets and private data removed, as
+one downloadable file safe to attach to a bug report:
+
+- **pfSense part:** every pfBlockerNG-related setting in `config.xml`: the
+  `installedpackages/pfblockerng*` sections and the objects pfBlockerNG manages elsewhere in
+  `config.xml` (its aliases, rules, NAT rules and VIPs).
+- **Core part:** every Core setting, as Core's `GetSettings` answers it.
+
+Today the bug-report template asks users to redact `config.xml` by hand — error-prone, and the direct cause of thin bug reports.
 
 ## Fixed constraints
 
 - PHP 8.3 (pfSense CE 2.8). No Python, no shell on the appliance.
-- **Read-only**: the export reads `/conf/config.xml`, mutates nothing, writes nothing,
-  triggers no reload.
-- **Scope**: only `pfblockerng*` sections under `installedpackages` are ever emitted —
-  nothing else from `config.xml` (interfaces, VPN, certs, users, other packages).
+- **Read-only**: the export reads `/conf/config.xml` and Core's settings, mutates nothing,
+  writes nothing, triggers no reload.
+- **Scope**: only pfBlockerNG-related settings from `config.xml` and Core's settings are ever
+  emitted — nothing else from `config.xml` (interfaces, VPN, certs, users, other packages).
+  A pfBlockerNG-managed object outside `installedpackages` is selected by the same ownership
+  test the package uses to manage it (for example `pfb_managed_obj_match()` for marked
+  rows), never by a looser match.
+- **Core unreachable**: the export still emits the pfSense part and states in the file that
+  the Core part is missing and why.
 - **Under-redaction is the reject criterion**: if a known secret class cannot be reliably
   removed (neither pattern-redacted nor safely dropped wholesale) without gutting the
   export's usefulness, the button does not ship — a leaky "sanitized" export is worse than
@@ -46,13 +62,18 @@ redact `config.xml` by hand — error-prone, and the direct cause of thin bug re
   `src/usr/local/pkg/pfblockerng/`): keeps the logic out of the 14k-line core and is the
   shared home the ADR-34 triangulator later joins.
   - `pfb_diag_extract_pfb_xml(string $config_xml): string` — DOM/XPath selection of
-    `//installedpackages/*` nodes whose name starts with `pfblockerng`, operating on the
+    `//installedpackages/*` nodes whose name starts with `pfblockerng`, plus the
+    pfBlockerNG-managed objects elsewhere (see Scope), operating on the
     **stored XML text** (preserves the on-disk form; no config-array round-trip); applies
     the wholesale drops; returns the nodes wrapped in a single
     `<pfblockerng_sanitized_export>` root (valid standalone XML).
   - `pfb_diag_redact(string $xml): string` — the redaction passes below.
   - `pfb_diag_export_sanitized_config(string $path = '/conf/config.xml'): string` —
-    extract, then redact.
+    extract, then redact, then append the Core part.
+- **Core part**: read through `pfb_core_call('GetSettings')`. Core already reads a field its
+  schema marks `Secret` back only as set or unset; the export keeps that and runs the same
+  tag-name word pass over the Core part's field names, so a secret field missing its
+  `Secret` mark is still redacted.
 
 ### Redaction model (hybrid)
 
@@ -122,8 +143,11 @@ cost, one line per new field, named by the failing test.
    `_SENSITIVE_TAG_WORDS` (Python test parsing the `.inc`), so the product never redacts
    less than the smoke diagnostics already do.
 5. **Inventory test**: the fail-closed `pfb_cfg_registry()`-walk test is green, and
-   demonstrably red when a field is neither allowlisted nor redacted.
-6. The export reads `/conf/config.xml` only and emits only `pfblockerng*` sections.
+   demonstrably red when a field is neither allowlisted nor redacted. The same rule covers
+   Core's schema (`GetSettingsSchema`): every field is `Secret`, allowlisted, or redacted.
+6. The export reads `/conf/config.xml` and Core's settings only, and emits only
+   pfBlockerNG-related `config.xml` settings and Core's settings. The Core part carries
+   every Core setting, no secret value, and a clear marker when Core cannot be reached.
 7. Access is governed by the existing `page-firewall-pfblockerng` priv.
 8. Green CE+Plus Tier A fan-out; Tier B POSTs the export and asserts the attachment header,
    a seeded non-secret present, and a seeded secret absent from the downloaded body.
