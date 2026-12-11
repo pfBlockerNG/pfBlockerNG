@@ -22,7 +22,7 @@ type coreUser struct {
 // prepare runs before each Core start, with no Core running, and returns the credential to start Core with. It makes Core's
 // folders (their parents root's, 0755) and hands them to Core's user. While the state folder is still root's, only root has
 // written Core's trees: moveEarlier then moves an earlier install's data, as root, and every tree is handed over whole,
-// without following a link or changing a file with another name (a hard link), the state folder itself last (an interrupted
+// without following a link or giving away a file with a name outside them (a hard link), the state folder itself last (an interrupted
 // hand-over is redone in full). After that only the top folders are: a recursive chown over trees Core's user has written
 // could follow a hard link it planted to a file of root's.
 func (u *coreUser) prepare(moveEarlier func() error) (*syscall.Credential, error) {
@@ -62,18 +62,30 @@ func (u *coreUser) prepare(moveEarlier func() error) (*syscall.Credential, error
 	if err := moveEarlier(); err != nil {
 		return nil, fmt.Errorf("an earlier install's data was not moved: %w", err)
 	}
+	// A file with more names (hard links) is handed over only when every name is in Core's trees: another may be a file of
+	// root's anywhere. Count each one's names in the trees first.
+	names := map[[2]uint64]uint64{}
+	err = walkFiles(all, func(_ string, st *syscall.Stat_t) error {
+		if st.Nlink > 1 {
+			names[[2]uint64{uint64(st.Dev), uint64(st.Ino)}]++
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
 	for _, dir := range all {
 		err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || p == u.state { // the state folder itself goes last, once all it holds is Core user's
 				return err
 			}
-			if d.Type().IsRegular() {
-				info, err := d.Info()
+			if !d.IsDir() {
+				st, err := statOf(d)
 				if err != nil {
 					return err
 				}
-				if st, ok := info.Sys().(*syscall.Stat_t); !ok || st.Nlink > 1 {
-					return nil // a hard link: its other name may be a file of root's anywhere, so it stays its owner's
+				if st.Nlink > 1 && names[[2]uint64{uint64(st.Dev), uint64(st.Ino)}] != uint64(st.Nlink) {
+					return nil // a name of it is outside Core's trees: it stays its owner's
 				}
 			}
 			return os.Lchown(p, int(uid), int(gid))
@@ -86,6 +98,39 @@ func (u *coreUser) prepare(moveEarlier func() error) (*syscall.Credential, error
 		return nil, err
 	}
 	return cred, nil
+}
+
+// walkFiles calls fn for every entry but a folder in the trees, without following a link.
+func walkFiles(trees []string, fn func(string, *syscall.Stat_t) error) error {
+	for _, dir := range trees {
+		err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			st, err := statOf(d)
+			if err != nil {
+				return err
+			}
+			return fn(p, st)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// statOf is the entry's own stat (WalkDir's Info does not follow a link).
+func statOf(d fs.DirEntry) (*syscall.Stat_t, error) {
+	info, err := d.Info()
+	if err != nil {
+		return nil, err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil, fmt.Errorf("%s has no owner to read", d.Name())
+	}
+	return st, nil
 }
 
 // ensureFolder makes dir with mode, its parents root's (0755), unless it exists, and returns its owner. A link, anything but a

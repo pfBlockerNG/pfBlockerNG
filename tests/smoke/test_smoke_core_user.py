@@ -130,8 +130,9 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
     # Given the box as 4.0 left it: Core stopped, its data at the top of root's folder, every tree root's, the feed's
     # source gone (downloads unavailable)
     reshape = (
-        f'{RC} stop && cd {TOP}/core && for e in * .[!.]*; do [ -e "$e" ] && /bin/mv "$e" {TOP}/; done; '
-        f"cd / && /bin/rmdir {TOP}/core && /usr/sbin/chown -R -h root:wheel {TOP} {OTHER_TREES} && "
+        f'{RC} stop && cd {TOP}/core && for e in * .[!.]*; do [ -e "$e" ] || continue; '
+        f'/usr/sbin/chown -R -h root:wheel "$e" && /bin/mv "$e" {TOP}/; done; '
+        f"cd / && /bin/rmdir {TOP}/core && /usr/sbin/chown -R -h root:wheel {OTHER_TREES} && "
         f"echo '<pfblockerng/>' > {SNAPSHOT} && /bin/chmod 600 {SNAPSHOT} && /bin/rm -f {source}"
     )
     shaped = vm.ssh(reshape, timeout=60)
@@ -143,9 +144,13 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
         sinkholes = h.wait_until(lambda: _sinkholes(vm, domain), timeout=120.0, interval=5.0, what="pfB-DNS blocks")
     except RuntimeError:
         sinkholes = False  # the test reports it
-    manifest = h.core_call(vm, "GetResources", {"resources": {"dnsbl/manifest": {}}})
-    item = ((manifest.get("body") or {}).get("resources") or {}).get("dnsbl/manifest") or {}
-    resource = f"{manifest['status']} {item.get('kind')}"
+    # the cursor is {} (none), which core_call's json_decode(..., TRUE) would send as []
+    resource = h._php_read_scalar(
+        vm,
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');"
+        "$r = pfb_core_call('GetResources', ['resources' => ['dnsbl/manifest' => new stdClass()]]);",
+        "$r['status'] . ' ' . ($r['body']['resources']['dnsbl/manifest']['kind'] ?? '-')",
+    )
     upgrade_update_result = _update(vm)
     upgraded_strays = _strays(vm, newer=False)
     upgraded_lists = vm.ssh(f"/bin/ls {TOP}/core/dnsbl {TOP}/dnsbl 2>&1").stdout.strip()

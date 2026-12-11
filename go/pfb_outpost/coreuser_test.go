@@ -383,3 +383,27 @@ func TestTheFirstHandOverLeavesAFileLinkedFromElsewhereToItsOwner(t *testing.T) 
 		t.Fatalf("a list in Core's folder is uid %d's, not Core user's %d", got, uid)
 	}
 }
+
+func TestTheFirstHandOverGivesCoreAFileWhoseEveryNameIsInItsFolders(t *testing.T) {
+	name, uid, _ := coreAccount(t)
+	b := newCoreBox(t)
+	// Given a list 4.0's Core linked under two names in Core's folders (as its blacklist extraction does), one in each tree
+	list := filepath.Join(b.folders[0], "ut1", "ads", "domains")
+	put(t, list, "ads.example", 0o644)
+	other := filepath.Join(b.folders[1], "domains")
+	if err := os.MkdirAll(b.folders[1], 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(list, other); err != nil {
+		t.Fatal(err)
+	}
+	// When Core's folders are handed over the first time
+	u := &coreUser{name: name, state: b.state, folders: b.folders}
+	if _, err := u.prepare(func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	// Then it is Core user's: no name of it is outside Core's folders
+	if got := owner(t, list); got != uid {
+		t.Fatalf("a list whose every name is in Core's folders is uid %d's, not Core user's %d", got, uid)
+	}
+}
