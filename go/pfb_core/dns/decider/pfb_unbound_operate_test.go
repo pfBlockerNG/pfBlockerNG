@@ -664,7 +664,7 @@ func TestADecisionCacheMaximumOfZeroStillBoundsTheCacheAtTheDefault(t *testing.T
 			max := c.max
 			m := opDnsblModule(t, opEvil, func(s *pfbSettings) { s.decisiondbMax = max })
 			if path == "start" {
-				m.decisionDB = newLruCache[*decision](intOf(max)) // as pfb_unbound.go builds it at start
+				m.decisionDB = modMain(t, fmt.Sprintf("decisiondb_max = %d", max)).decisionDB // the cache a real ini start builds
 			} else {
 				m.applyLiveSettings(m.snapshot.Load().settings)
 			}
