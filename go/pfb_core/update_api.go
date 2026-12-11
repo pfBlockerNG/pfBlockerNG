@@ -72,12 +72,15 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	}
 	var broken atomic.Bool
 	gate.Launch = func(ctx context.Context, lease *update.Admission, req update.Request, log *os.File) (update.Result, error) {
-		if _, err := st.Reload(ctx); err != nil && ctx.Err() == nil && broken.CompareAndSwap(false, true) {
+		_, err := st.Reload(ctx)
+		if err != nil && ctx.Err() == nil && broken.CompareAndSwap(false, true) {
 			logf("the settings could not be read again before the Update, the values read last are used: %v", err)
 		} else if err == nil {
 			broken.Store(false)
+			// issue #4599: only a fresh read: the record read before it may be one an apply already took
+			req = recordedLifecycle(st, req)
 		}
-		return lease.Launch(ctx, command, recordedLifecycle(st, req), log)
+		return lease.Launch(ctx, command, req, log)
 	}
 	return sched, gate
 }
@@ -112,7 +115,7 @@ func manifestMissing(loop *update.Loop, st *settings.Store) func() bool {
 }
 
 // recordedLifecycle is req, an apply asked for without a lifecycle carrying the install lifecycle the platform recorded for
-// it (issue #4599, #3977: a package resync that could not start its Update), when the settings read last holds one that
+// it (issue #4599, #3977: a package resync that could not start its Update), when the settings just read again hold one that
 // StartUpdate would take; any other request as it is.
 func recordedLifecycle(st *settings.Store, req update.Request) update.Request {
 	if req.Trigger != "apply" || req.Lifecycle != "" {

@@ -32,3 +32,18 @@ func TestAnApplyUpdateCarriesTheRecordedInstallLifecycle(t *testing.T) {
 		})
 	}
 }
+
+// Issue #4599: the record is read again before each Update; when that read fails, the lifecycle the read before it held may be
+// one an apply already took, so the apply carries none.
+func TestAnApplyWhoseSettingsReadFailsCarriesNoRecordedLifecycle(t *testing.T) {
+	holdQuarters(t)
+	f := newFakeUpdate(t)
+	adapter := newFakeAdapter(t, `{"version":1,"revision":5,"settings":{},"platform":{"pendingToken":null,"pendingApply":true,`+
+		`"lifecycle":{"lifecycle":"install","pkgOp":"upgrade"}}}`)
+	c := startCore(t, scratchDir(t), "--update-cmd", f.path, "--settings-backend-cmd", adapter.path)
+	adapter.failing()
+	f.release()
+	wantJSON(t, c.post("StartUpdate", `{"requestId":"a","trigger":"apply"}`), http.StatusOK, `{}`)
+	c.waitFinished("apply")
+	sameJSON(t, f.request(), `{"version":1,"trigger":"apply","scope":"both","force":"none"}`)
+}
