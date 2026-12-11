@@ -3618,11 +3618,34 @@ class TestLruCache:
             f"expected a==1 present and len==1, got c={dict(c._d)!r}"
         )
 
-    def test_unbounded_when_maxsize_zero(self) -> None:
-        c = pfb_unbound._LruCache(0)
-        for i in range(1000):
+    @pytest.mark.parametrize("maxsize", [0, -1])
+    def test_max_of_zero_or_less_still_bounds_the_cache_at_the_default(self, maxsize: int) -> None:
+        # issue #4607: there is no "unlimited"; a maximum of 0 or below evicts at the 10,000 default.
+        c = pfb_unbound._LruCache(maxsize)
+        for i in range(20000):
             c[str(i)] = i
-        assert len(c) == 1000, f"expected 1000, got {len(c)!r}"  # 0 = no eviction (pre-LRU behaviour)
+        assert len(c) == 10000, f"maxsize {maxsize}: 20000 distinct names, expected 10000 kept, got {len(c)}"
+        assert "19999" in c and "9999" not in c, (
+            f"maxsize {maxsize}: expected the newest name kept and the oldest evicted, got {list(c._d)[:3]!r}"
+        )
+
+    def test_ini_decisiondb_max_zero_still_bounds_the_cache(self, tmp_path: Any, monkeypatch: Any) -> None:
+        # issue #4607: an ini written from a saved 0 must not leave the module's cache unbounded.
+        (tmp_path / "pfb_unbound.ini").write_text("[MAIN]\npython_enable = false\ndecisiondb_max = 0\n")
+        monkeypatch.chdir(tmp_path)
+        # init_standard() replaces sys.stderr; register monkeypatch's auto-restore.
+        monkeypatch.setattr(sys, "stderr", sys.stderr)
+        pfb_unbound.pfb["mod_maxminddb_e"] = "stub"
+        try:
+            assert pfb_unbound.init_standard(0, unboundmodule.module_env()) is True
+            cache = pfb_unbound.decisionDB
+            for i in range(20000):
+                cache[f"n{i}.example.org"] = i
+            assert len(cache) == 10000, (
+                f"ini decisiondb_max = 0: 20000 distinct names, expected 10000 kept, got {len(cache)}"
+            )
+        finally:
+            pfb_unbound.deinit(0)
 
     def test_evicts_lru_at_cap(self) -> None:
         c = pfb_unbound._LruCache(2)
