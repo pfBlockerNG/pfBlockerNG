@@ -760,6 +760,24 @@ def test_an_older_package_never_leaves_a_restore_copy_without_the_restore() -> N
         assert copy.read_bytes() == _HOOK.read_bytes()
 
 
+def test_a_stale_restore_copy_is_replaced_when_the_package_ships_an_older_hook() -> None:
+    """Scenario (#4586): a box already has an executable restore copy, and the channel's build
+    ships a hook from before the restore. The copy matches no hook on the box, so install.sh
+    replaces it with its own hook rather than keeping whatever was there."""
+    with tempfile.TemporaryDirectory() as root:
+        older = Path(root) / "older-hook.sh"
+        older.write_text("#!/bin/sh\n# a boot hook from before #4586\nexit 0\n")
+        copy = Path(root) / "usr" / "local" / "etc" / "rc.d" / "pfblockerng_repo_restore.sh"
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_text("#!/bin/sh\n# a stale restore copy\nexit 0\n")
+        copy.chmod(0o755)
+
+        proc = _run_install(root, "stable", extra_env={"PFB_STUB_EXTRACT_HOOK": str(older)})
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert copy.read_bytes() == _HOOK.read_bytes()
+
+
 def test_a_newer_package_keeps_the_restore_copy_its_install_step_wrote() -> None:
     """Scenario (#4586): the channel's build ships a newer boot hook than this install.sh,
     and its install step already wrote the restore copy from it. install.sh must not
