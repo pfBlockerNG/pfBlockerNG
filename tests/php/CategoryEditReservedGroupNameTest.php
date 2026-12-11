@@ -17,7 +17,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class CategoryEditReservedGroupNameTest extends TestCase
 {
-	private const CONF = 'pfblockernglistsv4';
+	private const CONF = ['ipv4' => 'pfblockernglistsv4', 'ipv6' => 'pfblockernglistsv6', 'dnsbl' => 'pfblockerngdnsbl'];
 
 	private array $savedPost = [];
 	private mixed $savedConfig = null;
@@ -72,12 +72,13 @@ final class CategoryEditReservedGroupNameTest extends TestCase
 		return array_values(array_filter($errors, static fn(string $e): bool => str_contains($e, 'is reserved by pfBlockerNG')));
 	}
 
-	/** The save's errors for $name at row 0, which stores $stored ('' for a new group). */
-	private function editorErrors(string $gtype, string $name, string $stored = ''): array
+	/** The save's errors for $name at $rowid, the group stored as $stored ($stored[$rowid] absent for a new group). */
+	private function editorErrors(string $gtype, string $name, array $stored = [], int $rowid = 0): array
 	{
-		$GLOBALS['config'] = ['installedpackages' => [self::CONF => ['config' => $stored === '' ? [] : [['aliasname' => $stored]]]]];
+		$conf = self::CONF[$gtype];
+		$GLOBALS['config'] = ['installedpackages' => [$conf => ['config' => array_map(static fn(string $n): array => ['aliasname' => $n], $stored)]]];
 		$_POST = ['aliasname' => $name, 'suppression_cidr' => 'Disabled'];
-		return pfb_category_oracle_group_name_region($gtype, self::CONF, 0);
+		return pfb_category_oracle_group_name_region($gtype, $conf, $rowid);
 	}
 
 	#[DataProvider('reservedNames')]
@@ -89,12 +90,17 @@ final class CategoryEditReservedGroupNameTest extends TestCase
 
 	public function testTheEditorRefusesRenamingAGroupToAReservedName(): void
 	{
-		$this->assertCount(1, self::reservedErrors($this->editorErrors('ipv4', 'DNSBLIP', 'Abuse')));
+		$this->assertCount(1, self::reservedErrors($this->editorErrors('ipv4', 'DNSBLIP', ['Abuse'])));
 	}
 
 	public function testTheEditorStillSavesAGroupStoredUnderAReservedName(): void
 	{
-		$this->assertSame([], $this->editorErrors('ipv4', 'Asia', 'Asia'), 'a group saved before the rule keeps being editable');
+		$this->assertSame([], $this->editorErrors('ipv4', 'Asia', ['Asia']), 'a group saved before the rule keeps being editable');
+	}
+
+	public function testTheEditorRefusesASecondGroupUnderAStoredReservedName(): void
+	{
+		$this->assertCount(1, self::reservedErrors($this->editorErrors('ipv4', 'Asia', ['Asia'], 1)), 'only the row that holds the name is exempt');
 	}
 
 	public function testTheEditorAcceptsAnOrdinaryIpGroupName(): void
