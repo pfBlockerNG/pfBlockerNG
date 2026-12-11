@@ -459,7 +459,8 @@ _restore_package() {
     # dependencies to our repository too, where they are not (issue #3484). The
     # re-read below proves which repository the build came from. No timeout(1)
     # either: the post-install step starts pfBlockerNG's daemons, and FreeBSD's
-    # timeout reaps and finally kills every descendant.
+    # timeout reaps and finally kills every descendant. pkg's own fetch timeout
+    # still bounds a stalled download.
     if ! "${PFB_PKG_BIN}" install -y -f "${RESTORE_PKG}-${_rp_offered}"; then
         _restore_log "pkg install -f ${RESTORE_PKG}-${_rp_offered} failed — not restored"
         return 0
