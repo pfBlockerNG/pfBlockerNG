@@ -85,8 +85,6 @@ def dnsbl(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         "sqlite3_dnsbl_con": False,
         "dnsbl_ipv4": VIP4,
         "dnsbl_ipv6": VIP6,
-        # init_standard()'s type list before #4606 (read by the unfixed gate only)
-        "rr_types": (1, 28, 255, 5, 39, 24, 15, 2, 12, 33, 16, 64, 65),
     }.items():
         monkeypatch.setitem(pfb_unbound.pfb, key, value)
     for name, value in {
