@@ -139,3 +139,28 @@ func TestAnOwedReloadIsAskedForUntilOneIsLaunched(t *testing.T) {
 		t.Errorf("request reload = %v after a launched reload, want none", reload)
 	}
 }
+
+// GIVEN an apply owed after the DNSBL accounting failed
+// WHEN a manual Update of the ip scope applies, and succeeds
+// THEN the apply stays owed: that apply held no DNSBL data, so it could not make the accounting good.
+func TestAnApplyOfTheIPScopeLeavesTheApplyOwed(t *testing.T) {
+	fx := newLoopFixture(t)
+	if _, err := fx.run(t, manual()); err != nil {
+		t.Fatal(err)
+	}
+	failApply(t, fx, `{"version":2,"dnsblChanged":true}`, "1")
+	if _, err := fx.run(t, Request{Trigger: "apply"}); err == nil {
+		t.Fatal("run = nil, want the apply's failure")
+	}
+	succeedApply(t, fx)
+	runs := fx.applyRuns(t)
+	if _, err := fx.run(t, Request{Trigger: "manual", Scope: "ip", Force: "parse"}); err != nil {
+		t.Fatal(err)
+	}
+	if fx.applyRuns(t) != runs+1 || fx.request(t)["scope"] != "ip" {
+		t.Fatalf("before: apply runs %d (want %d), scope %v (want ip)", fx.applyRuns(t), runs+1, fx.request(t)["scope"])
+	}
+	if !owed(t, fx) {
+		t.Error("an apply of the ip scope paid the owed apply")
+	}
+}

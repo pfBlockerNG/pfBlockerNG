@@ -39,3 +39,21 @@ func TestAnOwedApplyMakesAQuietQuarterHourAnApply(t *testing.T) {
 		})
 	}
 }
+
+// GIVEN the master switch is off, no change waits for an apply, and an apply that failed is owed (a takedown that failed)
+// WHEN the quarter hour ticks
+// THEN one apply Update is requested: the package is taken down again.
+func TestAnOwedApplyIsRetriedWhileThePackageIsOff(t *testing.T) {
+	f := offFixture(t, true, false)
+	cfg := f.s.cfg
+	cfg.ApplyOwed = func() bool { return true }
+	f.s = New(cfg)
+	f.s.Bind(f.start)
+
+	f.tick()
+
+	if reqs := f.requests(); len(reqs) != 1 {
+		t.Fatalf("%d Updates requested, want the one apply: %+v", len(reqs), reqs)
+	}
+	wantRequest(t, f.last(), "apply", nil, nil)
+}
