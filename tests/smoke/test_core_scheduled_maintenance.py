@@ -520,7 +520,8 @@ def maintenance_vm(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) 
         process = vm.ssh("ps ax -o command")
         assert process.returncode == 0, process.stderr
         assert any(
-            "pfb_core" in line and "--maintenance-cmd /usr/local/pkg/pfblockerng/pfb_core_maintenance.sh" in line
+            # the Outpost runs Core's maintenance job, pfb_core_maintenance.sh (go/pfb_outpost/jobs.go)
+            "pfb-core" in line and "--maintenance-cmd outpost:maintenance" in line
             for line in process.stdout.splitlines()
         ), f"installed Core is not wired to real maintenance: {process.stdout}"
         # Register before seeding: teardown is idempotent if the helper fails mid-copy.
