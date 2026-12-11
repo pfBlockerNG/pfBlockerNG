@@ -218,7 +218,7 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 	}
 	if len(req.Feeds) == 0 && len(req.Extras) == 0 && !force {
 		// issue #4599: an apply that waits comes first, as the tick's did; it builds the DNSBL data too (#4598), while a retry
-		// would settle a pending change it did not build
+		// builds none of a pending change and leaves it pending (#4621)
 		switch {
 		case owed: // issue #4598: an apply Update builds what the apply needs, the DNSBL data included
 			trigger, req.Trigger = "apply", "apply"

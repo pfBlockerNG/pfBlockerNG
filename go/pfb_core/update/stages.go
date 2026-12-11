@@ -739,7 +739,7 @@ func (u *updater) closing(s *ipset.Sanity) {
 // request is the apply's version 2 request: every ip-set, ip-aggregate and the geo-catalog the store holds, and every
 // removal, within the scope; or, outside the window, the pending mark alone. Taken from the store, it also hands the apply
 // what an earlier Update published and no apply took. While the package is off it lists none of them: the apply takes the
-// package's aliases down. The token is the Updater's own snapshot's, and only an apply Update has one (issue #4621).
+// package's aliases down. The token is the Updater's own snapshot's, and only an apply or a manual Update has one (issue #4621).
 func (u *updater) request() (apply.Request, error) {
 	outside := u.plan.Decision == worklist.Pending
 	r := apply.Request{Trigger: u.req.Trigger, Scope: u.scope(), PendingOutsideWindow: outside, Issues: u.issues,

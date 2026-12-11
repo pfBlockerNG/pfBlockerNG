@@ -6919,7 +6919,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		$untracked !== [] => 'a table outside the request was not applied; pending changes kept',
 		$listen_failed => 'the DNS listener advertisements could not be written; pending changes kept',
 		default        => NULL,
-	});
+	}, in_array($request['trigger'], ['apply', 'manual'], TRUE));
 	return !$settled || !$written || $failed !== [] || $untracked !== [] || $listen_failed || $reload_unknown || !$accounting ? 1 : 0;
 }
 

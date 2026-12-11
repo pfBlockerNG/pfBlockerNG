@@ -333,6 +333,39 @@ final class OutpostApplyTest extends TestCase
 		$this->assertTrue($r['pending'], 'the later mark is still pending');
 	}
 
+	/** @return array<string, array{0: string, 1: array<string, mixed>, 2: ?string, 3: string, 4: bool}> trigger, the step's pending state, the request's token, the apply record after, still pending */
+	public static function triggersThatSettle(): array
+	{
+		return [
+			'a retry walks its failed feeds alone'   => ['retry', ['pending' => TRUE], NULL, 'waiting', TRUE],
+			'a scheduled walk takes its due feeds'   => ['scheduled', ['pending' => TRUE], NULL, 'waiting', TRUE],
+			'a manual Update walks every feed'       => ['manual', ['pendingToken' => 'tok-7'], 'tok-7', 'applied', FALSE],
+			'an apply Update builds what is pending' => ['apply', ['pendingToken' => 'tok-7'], 'tok-7', 'applied', FALSE],
+		];
+	}
+
+	/**
+	 * issue #4621 (owner, 2026-12-11): only a walk of every feed of its snapshot, an apply or a manual Update, settles a pending
+	 * change. WHEN an HA receive waits for its apply and a retry or scheduled Update's apply completes THEN the receive's apply
+	 * record stays waiting and the change stays pending, the due flag included: that walk never built what the receive added.
+	 */
+	#[DataProvider('triggersThatSettle')]
+	public function testOnlyAWalkOfEveryFeedSettlesAReceivesPendingChange(string $trigger, array $pending, ?string $token, string $record, bool $still): void
+	{
+		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['openRecord' => TRUE] + $pending + ['apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => $trigger, 'pendingToken' => $token]),
+			'core'    => [self::unchanged(self::ABUSE, '2')],
+		]];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertSame($record, $r['applyRecord']['outcome'] ?? NULL, "a {$trigger} Update's apply record");
+		$this->assertSame($still, $r['pending'], "after a {$trigger} Update, the change is pending");
+		if ($still) {
+			$this->assertTrue($r['ledgerPending'], "a {$trigger} Update keeps the due flag");
+		}
+	}
+
 	/**
 	 * issue #4263 (owner, 2026-11-23): WHEN the pending marker holds a token that is not 1 to 64 printable ASCII characters, and
 	 * Core hands it back THEN the apply replaces the token by a fresh mark, files an issue the status page shows, and applies the
