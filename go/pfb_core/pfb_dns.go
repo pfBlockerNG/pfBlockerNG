@@ -434,13 +434,13 @@ func (r serverCheckRow) server() (forward.Server, error) {
 	return forwardServer(sv), nil
 }
 
-// wrap has SettingsChanged and SetTemporaryUnlocks tell pfB-DNS what they changed, once they succeeded, and adds pfB-DNS's own
 // platformChanged has pfB-DNS read the platform document again (PlatformChanged), which also hands a renewed certificate
 // to the running gateway (#3515): the Outpost tells it, and Core's quarter-hour maintenance does after each run (issue #4599).
 func (h *pfbDNS) platformChanged() {
 	h.tell(func(w *wants) { w.config = true })
 }
 
+// wrap has SettingsChanged and SetTemporaryUnlocks tell pfB-DNS what they changed, once they succeeded, and adds pfB-DNS's own
 // methods: PlatformChanged (the platform document changed: read it again, #4448), ClearDNSCache, GetUpstreamState and
 // CheckUpstreamServers. SettingsChanged still answers at once, adding the reconfigure generation it started (dnsGeneration): the
 // gateway's status reports it applied once the gateway serves what it made, which an apply waits for before it judges the gateway

@@ -6750,7 +6750,7 @@ function pfb_outpost_report($out, array $report): bool
  * deferral (exit 75) adds no pending mark, except that pfb_apply_enter() marks pending when the DNS configuration lock is
  * unavailable. Core retries a deferred scheduled or retry Update at its next tick (a deferred Update records nothing, so its
  * occurrences stay pending), and does not retry a manual one or the apply trigger: a deferral sets the due flag for a manual
- * Update, and for the apply trigger only when it cleared the flag, so the tick's apply runs.
+ * Update, and for the apply trigger only when it cleared the flag, so Core's quarter hour starts the apply (issue #4599).
  *
  * @param resource $out
  * @param array<string, callable> $seams test seams, each replacing a step that reaches the host: `dns` (pfb_apply_dns()),
@@ -6824,8 +6824,8 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 			pfb_pass_status_record('last_end', time());
 		}
 		// a failure is Core's to retry (issue #4598). Core retries a deferred scheduled or retry Update on its next tick (it records
-		// nothing, so its occurrences stay pending), and not a manual one or the apply trigger: those get the due flag, so the
-		// tick's apply runs. The apply trigger puts the flag back only when it cleared one
+		// nothing, so its occurrences stay pending), and not a manual one or the apply trigger: those get the due flag, so Core's
+		// quarter hour starts the apply. The apply trigger puts the flag back only when it cleared one
 		if ($status === PFB_EXIT_LOCKED && ($request['trigger'] === 'manual' || $cleared)) {
 			pfb_due_ledger_set_pending('cron', $pfb['outpostdir']);
 		}
@@ -7292,7 +7292,7 @@ function pfb_outpost_issues(array $issues): void
 		// a Blacklist category's feed (feed/blacklist:<provider>:<category>) is a DNSBL feed
 		$facility = str_starts_with($issue['resource'], 'dnsbl/') || str_starts_with($issue['resource'], 'feed/dnsbl:')
 			|| str_starts_with($issue['resource'], 'feed/blacklist:') ? 'dnsbl' : 'ip';
-		// the tick's reconciler re-applies every open ip and dnsbl apply entry as a table or the Resolver: Core's is neither
+		// an open ip or dnsbl apply entry is a table's or the Resolver's, which an apply closes: Core's is neither
 		$stage = $issue['stage'] === 'apply' ? 'core' : $issue['stage'];
 		$key = "{$facility}|{$stage}|{$issue['resource']}";
 		pfb_sync_status_open($facility, $issue['resource'], $stage, "{$issue['code']}: {$issue['message']}", $pfb['outpostdir']);
@@ -7588,7 +7588,7 @@ function pfb_sync_status_write_all(array $data, string $ledger_dir): void
  * pfb_sync_status_locked — run $fn with an exclusive cross-process lock held for the
  * WHOLE read-modify-write span, not just the final write. Closes the TOCTOU window
  * between pfb_sync_status_read_all() and pfb_sync_status_write_all() that would
- * otherwise let two concurrent writers (e.g. the tick's DNSBL convergence check
+ * otherwise let two concurrent writers (e.g. the maintenance's DNSBL convergence check
  * racing a still-running backgrounded sync pass) silently discard one another's update.
  *
  * @param string   $ledger_dir Directory that contains pfb_sync_status.json.

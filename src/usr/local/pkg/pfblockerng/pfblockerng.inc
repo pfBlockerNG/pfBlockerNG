@@ -187,7 +187,7 @@ function pfb_lint_response(array $server, array $post, callable $allowed, callab
 
 /**
  * Why a call to Core gave no usable answer, as one line: the transport's error, else Core's own `code: message`; NULL when it
- * answered 200 with a reply object. For the Update page (issue #3941), which relays Core's answers to a person, and the tick.
+ * answered 200 with a reply object. For the Update page (issue #3941), which relays Core's answers to a person, and the maintenance.
  * Whether Core was reached at all is `status === 0` (no HTTP reply came): a Core that answered with an error is up.
  *
  * @param array{status: int, body: ?array, error: ?string} $answer pfb_core_call()'s answer
@@ -436,7 +436,7 @@ const PFB_RESYNC_START_TICK_US = 100000;
  * yet, answers `unavailable` (starting) or `conflict` (its own due Update runs) is asked again, $sleep apart, up to
  * PFB_RESYNC_START_TRIES times: never minutes, `pkg` waits on it. The change is marked pending first, so an admitted Update that
  * dies before its apply leaves it for the next one. NULL once Core started the Update; otherwise why not, as one line, and the
- * lifecycle, when there is one, is recorded for the tick's next apply (pfb_resync_lifecycle_record()). No PHP pass applies the
+ * lifecycle, when there is one, is recorded for Core's next apply (pfb_resync_lifecycle_record()). No PHP pass applies the
  * change.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
@@ -474,7 +474,7 @@ function pfb_resync_update_start(callable $call, callable $sleep, ?string $lifec
 	}
 }
 
-/** #3977: the install lifecycle a package resync could not hand Core, for the tick's next apply. */
+/** #3977: the install lifecycle a package resync could not hand Core, for Core's next apply (issue #4599). */
 function pfb_resync_lifecycle_file(): string {
 	global $pfb;
 	return "{$pfb['outpostdir']}/pfb_resync_lifecycle.json";
@@ -482,8 +482,8 @@ function pfb_resync_lifecycle_file(): string {
 
 /**
  * Record $lifecycle (`lifecycle`, optional `pkgOp`) through a temporary file and a rename: a reader sees all of it or none. The
- * record waits for an Update that carries it: the tick starts an `apply` while it exists, and only that Update's admission, or
- * that of a later resync, removes it.
+ * record waits for an Update that carries it: Core reads it through the settings adapter and starts an `apply` while it exists
+ * (issue #4599), and only the apply that carried it (pfb_resync_lifecycle_carried()), or a later resync's admission, removes it.
  */
 function pfb_resync_lifecycle_record(array $lifecycle): void {
 	$file = pfb_resync_lifecycle_file();
@@ -6897,7 +6897,8 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		$recorded = is_file(pfb_resync_lifecycle_file()) ? @file_get_contents(pfb_resync_lifecycle_file()) : FALSE;
 		$lifecycle = $recorded === FALSE ? NULL : pfb_resync_lifecycle_read($recorded);
 		if ($lifecycle !== NULL) {
-			$platform = ['pendingToken' => $token, 'pendingApply' => TRUE, 'lifecycle' => $lifecycle];
+			$platform['pendingApply'] = TRUE;
+			$platform['lifecycle'] = $lifecycle;
 		} elseif ($recorded !== FALSE) {
 			pfb_resync_lifecycle_drop($recorded);
 			pfb_logger("\nPackage resync: the recorded install lifecycle was unreadable and was discarded\n", 1);
@@ -8009,9 +8010,9 @@ function pfb_dns_proxy_certificate_export(?string $path = NULL): ?string {
  * Keep the gateway's certificate file as the one selected on the DNS General page (dns/pfb_dns_sslcertref): the root-only file written
  * (pfb_dns_proxy_certificate_export()) while an encrypted transport is wanted; the file and any copy an earlier build left in the Unbound
  * chroot are removed otherwise, so that no key stays on disk for a service that does not use it. The Outpost hands the file's content to
- * the running gateway at the reconcile that follows (the apply's settings change, the cron tick's interface check). A certificate that
+ * the running gateway at the reconcile that follows (the apply's settings change, Core's wake after its maintenance). A certificate that
  * cannot be written is a notice, one per distinct reason (pfb_dns_proxy_notify()); the file keeps the one it has, and the next apply or
- * tick tries again.
+ * maintenance tries again.
  *
  * @return bool FALSE iff a certificate is wanted and could not be written
  */
@@ -8031,7 +8032,7 @@ function pfb_dns_proxy_certificate_refresh(bool $wanted): bool {
 	return $why === NULL;
 }
 
-/** The cron tick's share of the certificate: the file follows the certificate selected on the DNS General page (dns/pfb_dns_sslcertref) between applies, and the tick's reconcile hands a renewal to the running gateway without an apply or a restart. */
+/** The maintenance's share of the certificate: the file follows the certificate selected on the DNS General page (dns/pfb_dns_sslcertref) between applies, and Core's wake after the maintenance hands a renewal to the running gateway without an apply or a restart (issue #4599). */
 function pfb_dns_proxy_certificate_sync(): void {
 	pfb_dns_proxy_certificate_refresh(pfb_dns_proxy_unbound_serves() && pfb_dns_proxy_tls_wanted());
 }
@@ -11039,7 +11040,7 @@ function pfb_software_provenance_ok(): bool {
 	return pfb_software_is_our_build(pfb_pkg_installed_repo(pfb_pkg_installed_name()));
 }
 
-// issue #1204: hidden sentinel in the driver's folder suppressing the scheduled cron-tick verb without
+// issue #1204: hidden sentinel in the driver's folder suppressing Core's scheduled work (issue #4599) without
 // touching config.xml (house pattern: PFB_SOFTWARE_PANEL_OVERRIDE above). Presence-only
 // -- the file's content is never read. $path/$dbdir are injectable for off-box tests.
 function pfb_cron_disable_path(?string $dbdir = NULL): string {
@@ -15113,7 +15114,7 @@ function pfb_unbound_control_exec(string $cmd, string $label, ?array &$lines = N
 
 
 // ADR-61: is DNSBL caught up with what it was told to become? #3977: pfB-DNS takes the DNSBL data from Core on its own, so DNSBL
-// is converged while pfB-DNS hosts the module and runs. Reused by pfb_reload_unbound()'s apply-stage writer/clearer and by the tick.
+// is converged while pfB-DNS hosts the module and runs. Reused by pfb_reload_unbound()'s apply-stage writer/clearer and by the maintenance.
 function pfb_dnsbl_converged(): bool {
 	return pfb_unbound_py_host_running();
 }
@@ -21602,7 +21603,7 @@ function pfb_sync_receive_record(string $outcome, ?string $accepted_digest, stri
  * (waiting|failed), so a purely local apply never creates or changes it. The record keeps the time it
  * was opened ('opened'; a record without one falls back to its last move). With $moved_by set, a record
  * opened after that time stays as it is (a pass settles only what it could have applied); a later
- * move of an older record, such as the tick's waiting re-stamp, does not hide it from the pass.
+ * move of an older record, such as the maintenance's waiting re-stamp, does not hide it from the pass.
  */
 function pfb_sync_apply_record(string $outcome, string $reason, string $dbdir, bool $open = FALSE, ?int $moved_by = NULL, array $io = []): void {
 	pfb_sync_receive_state_update($dbdir, static function (array $state) use ($outcome, $reason, $open, $moved_by): ?array {
