@@ -22,8 +22,6 @@ const MODULE_ID = 0
 
 const (
 	RR_TYPE_A     uint16 = 1
-	RR_TYPE_NS    uint16 = 2
-	RR_TYPE_CNAME uint16 = 5
 	RR_TYPE_PTR   uint16 = 12
 	RR_TYPE_MX    uint16 = 15
 	RR_TYPE_TXT   uint16 = 16

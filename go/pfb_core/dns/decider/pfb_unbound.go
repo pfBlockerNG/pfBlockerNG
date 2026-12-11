@@ -1164,13 +1164,13 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 		}
 	}
 
-	// DNSBL Validation, for every query type: a listed name of a type outside the address ones still gets NODATA.
+	// DNSBL Validation, for every query type: a blocked name asked for a non-address type gets NODATA, or NXDOMAIN in
+	// the NXDOMAIN modes.
 	if qstateValid && settings.pythonBlacklist {
 		// Group Policy - Bypass DNSBL Validation
 		bypassDnsbl := gpBypassed(snap, qstate)
 
-		// Cache hits are served before operate() runs: a bypassed answer must never reach other clients through the
-		// shared cache (issue #3508).
+		// A bypassed answer stays out of the shared cache, so it never reaches another client (issue #3508).
 		if bypassDnsbl {
 			qstate.noCacheStore = 1
 		}
