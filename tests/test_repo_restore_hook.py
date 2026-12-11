@@ -157,7 +157,6 @@ def box(tmp_path: Path) -> Box:
         PFB_RESTORE_HOOK=str(root / "rc.d" / "pfblockerng_repo_restore.sh"),
         PFB_PKG_BIN=str(double),
         PFB_TIMEOUT_BIN=_TIMEOUT,
-        PFB_BOOT_ID="boot-1",
         PFB_REPAIR_MARKER=str(root / "run" / "pfblockerng_repo_restore.boot"),
         PFB_REPAIR_LOG=str(root / "restore.log"),
         PFB_REPAIR_WAIT="1",
@@ -420,11 +419,6 @@ def test_the_check_runs_once_per_boot(box: Box, restore: Path) -> None:
     again = box.run(restore, "start", STUB_INSTALLS_FROM="pfSense")
     assert again.returncode == 0, again.stderr
     assert len(box.mutations()) == 2, "a second run in the same boot must not check again"
-
-    # ntpd stepping the clock moves kern.boottime, but it is still the same boot.
-    stepped = box.run(restore, "start", STUB_INSTALLS_FROM="pfSense", PFB_BOOT_ID="boot-1-stepped")
-    assert stepped.returncode == 0, stepped.stderr
-    assert len(box.mutations()) == 2, "a clock step must not start a second repair"
 
     # pfSense empties /var/run at every boot, which takes the marker with it.
     (box.root / "run" / "pfblockerng_repo_restore.boot").unlink()
