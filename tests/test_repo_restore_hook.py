@@ -1,0 +1,441 @@
+"""The restore script that brings a box back onto its own pfBlockerNG catalogue (issue #4586).
+
+pfSense 26.10's pkgbase migration force-reinstalls every package from Netgate's repository,
+which replaces our ``pfSense-pkg-pfBlockerNG`` with Netgate's build of the same name and
+deletes every file our package owned, the boot hook included. The package-owned hook
+``pfblockerng_repo_generate.sh`` therefore writes a second rc.d script that no package
+owns, ``pfblockerng_repo_restore.sh``: a copy of itself that, run by ``rc.start_packages``
+at boot, regenerates the channel conf for the box's current catalogue and then, in the
+background and at most once per boot, reinstalls our build from that catalogue when the
+installed package came from another repository or was built for another catalogue.
+
+Every scenario stages a box in a temporary directory and drives the real hook with
+``sh``; a recording ``pkg`` double stands in for pkg(8) and keeps the installed package's
+repository in a state file, so a reinstall is visible to the hook's own re-read.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import subprocess
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+
+_ROOT = Path(__file__).resolve().parent.parent
+_HOOK = _ROOT / "src" / "usr" / "local" / "etc" / "rc.d" / "pfblockerng_repo_generate.sh"
+_PKG = "pfSense-pkg-pfBlockerNG"
+_BASE = "http://pkg.pfblockerng.com"
+_TIMEOUT = shutil.which("timeout")
+# A watchdog that only salvages a stuck run; no scenario relies on it elapsing.
+_WATCHDOG = 120
+
+# The pkg double. It logs every call, answers the queries the restore makes, and keeps the
+# installed package's repository in a state file so a reinstall changes what %R reports.
+_PKG_DOUBLE = r"""#!/bin/sh
+printf '%s\n' "$*" >> "${STUB_LOG}"
+case "$1" in
+    query)
+        case "$2" in
+            %R)
+                [ -s "${STUB_DIR}/installed_repo" ] || exit 1
+                cat "${STUB_DIR}/installed_repo"
+                ;;
+            '%At %Av')
+                [ -s "${STUB_DIR}/installed_repo" ] || exit 1
+                [ ! -f "${STUB_DIR}/annotations" ] || cat "${STUB_DIR}/annotations"
+                ;;
+            *) exit 1 ;;
+        esac
+        ;;
+    update)
+        if [ -n "${STUB_GATE:-}" ]; then
+            echo entered > "${STUB_GATE}.in"
+            read -r _ < "${STUB_GATE}"
+        fi
+        exit "${STUB_UPDATE_RC:-0}"
+        ;;
+    rquery)
+        [ ! -f "${STUB_DIR}/offered" ] || cat "${STUB_DIR}/offered"
+        ;;
+    version)
+        if [ "$3" = "$4" ]; then
+            echo '='
+        elif [ "$(printf '%s\n%s\n' "$3" "$4" | sort -V | head -n 1)" = "$3" ]; then
+            echo '<'
+        else
+            echo '>'
+        fi
+        ;;
+    install)
+        [ "${STUB_INSTALL_RC:-0}" -eq 0 ] || exit "${STUB_INSTALL_RC}"
+        printf '%s\n' "${STUB_INSTALLS_FROM}" > "${STUB_DIR}/installed_repo"
+        : > "${STUB_DIR}/annotations"
+        [ -z "${STUB_DONE:-}" ] || echo done > "${STUB_DONE}"
+        ;;
+esac
+exit 0
+"""
+
+
+@dataclass
+class Box:
+    """A staged pfSense box: its version files, repo confs, rc.d directory and pkg double."""
+
+    root: Path
+    env: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def restore(self) -> Path:
+        return self.root / "rc.d" / "pfblockerng_repo_restore.sh"
+
+    @property
+    def log(self) -> Path:
+        return self.root / "restore.log"
+
+    def conf(self, channel: str) -> Path:
+        return self.root / "repos" / f"pfblockerng-{channel}.conf"
+
+    def subscribe(self, channel: str, catalog: str) -> None:
+        self.conf(channel).write_text(f'pfblockerng-{channel}: {{\n  url: "{_BASE}/{channel}/{catalog}",\n}}\n')
+
+    def install(self, repo: str, route: str | None = None) -> None:
+        (self.root / "pkg" / "installed_repo").write_text(repo + "\n")
+        if route is not None:
+            record = '{"channel":"x","route":"' + route + '","schema":1}'
+            (self.root / "pkg" / "annotations").write_text(f"FreeBSD_version 1600000\npfb_build_record {record}\n")
+
+    def offer(self, *versions: str) -> None:
+        (self.root / "pkg" / "offered").write_text("".join(f"{v}\n" for v in versions))
+
+    def installed_repo(self) -> str:
+        path = self.root / "pkg" / "installed_repo"
+        return path.read_text().strip() if path.exists() else ""
+
+    def pkg_calls(self) -> list[str]:
+        path = self.root / "pkg" / "calls.log"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def mutations(self) -> list[str]:
+        return [call for call in self.pkg_calls() if call.split(" ", 1)[0] in {"update", "install"}]
+
+    def run(self, script: Path, verb: str, **extra: str) -> subprocess.CompletedProcess[str]:
+        env = {**self.env, **extra}
+        return subprocess.run(
+            ["sh", str(script), verb], env=env, capture_output=True, text=True, check=False, timeout=_WATCHDOG
+        )
+
+
+@pytest.fixture
+def box(tmp_path: Path) -> Box:
+    """A Plus box freshly upgraded to 26.10, with no conf, no restore script and nothing installed."""
+    assert _TIMEOUT is not None, "timeout(1) is required to run the restore hook"
+    root = tmp_path / "box"
+    for sub in ("repos", "rc.d", "pkg", "run"):
+        (root / sub).mkdir(parents=True)
+    (root / "product_label").write_text("Netgate pfSense Plus\n")
+    (root / "version").write_text("26.10-RELEASE\n")
+    double = root / "pkg" / "pkg"
+    double.write_text(_PKG_DOUBLE)
+    double.chmod(0o755)
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("PFB_", "STUB_"))}
+    env.update(
+        PFB_STABLE_CONF=str(root / "repos" / "pfblockerng-stable.conf"),
+        PFB_TESTING_CONF=str(root / "repos" / "pfblockerng-testing.conf"),
+        PFB_EDGE_CONF=str(root / "repos" / "pfblockerng-edge.conf"),
+        PFB_NIGHTLY_CONF=str(root / "repos" / "pfblockerng-nightly.conf"),
+        PFB_PRODUCT_LABEL=str(root / "product_label"),
+        PFB_VERSION_FILE=str(root / "version"),
+        PFB_FINGERPRINT_DIR=str(root / "fingerprints" / "pfblockerng"),
+        PFB_MACHINE="amd64",
+        PFB_RESTORE_HOOK=str(root / "rc.d" / "pfblockerng_repo_restore.sh"),
+        PFB_PKG_BIN=str(double),
+        PFB_TIMEOUT_BIN=_TIMEOUT,
+        PFB_BOOT_ID="boot-1",
+        PFB_REPAIR_MARKER=str(root / "run" / "pfblockerng_repo_restore.boot"),
+        PFB_REPAIR_LOG=str(root / "restore.log"),
+        PFB_REPAIR_WAIT="1",
+        STUB_LOG=str(root / "pkg" / "calls.log"),
+        STUB_DIR=str(root / "pkg"),
+    )
+    return Box(root, env)
+
+
+@pytest.fixture
+def restore(box: Box) -> Path:
+    """The restore script as the package's install step leaves it: written by the owned hook."""
+    proc = box.run(_HOOK, "onestart")
+    assert proc.returncode == 0, proc.stderr
+    assert box.restore.is_file(), f"the owned hook wrote no restore script:\n{proc.stderr}"
+    return box.restore
+
+
+def _url(box: Box, channel: str) -> str:
+    for line in box.conf(channel).read_text().splitlines():
+        if line.strip().startswith("url:"):
+            return line.split('"')[1]
+    raise AssertionError(f"no url in {box.conf(channel)}:\n{box.conf(channel).read_text()}")
+
+
+# ── The owned hook keeps the restore script current ───────────────────────────
+
+
+def test_the_install_step_leaves_a_restore_script_no_package_owns(box: Box) -> None:
+    """Running the owned hook, as the package's install step and install.sh do, writes the
+    restore script beside it: an executable copy of the hook that survives the package."""
+    box.subscribe("stable", "plus-26.07")
+    assert not box.restore.exists()
+
+    proc = box.run(_HOOK, "onestart")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.restore.read_bytes() == _HOOK.read_bytes(), "the restore script must be the hook's own copy"
+    assert box.restore.stat().st_mode & stat.S_IXUSR, "rc.start_packages runs only an executable script"
+    assert _url(box, "stable") == f"{_BASE}/stable/pfsense-26.10", "the install step still regenerates the conf"
+    assert box.pkg_calls() == [], "the install step must never call pkg: it runs inside a pkg transaction"
+
+
+def test_each_run_of_the_owned_hook_refreshes_the_restore_script(box: Box) -> None:
+    """A later package version can change the restore logic: the owned hook rewrites it."""
+    box.restore.write_text("#!/bin/sh\n# restore logic of an older package\nexit 0\n")
+    assert box.restore.read_bytes() != _HOOK.read_bytes()
+
+    proc = box.run(_HOOK, "onestart")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.restore.read_bytes() == _HOOK.read_bytes()
+
+
+def test_at_boot_the_owned_hook_leaves_the_conf_to_the_restore_script(box: Box, restore: Path) -> None:
+    """rc.start_packages starts both scripts at once; only the restore script may rewrite the
+    conf, so two writers never race on it."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+
+    proc = box.run(_HOOK, "start")
+
+    assert proc.returncode == 0, proc.stderr
+    assert _url(box, "stable") == f"{_BASE}/stable/plus-26.07"
+    assert box.pkg_calls() == []
+
+
+def test_at_boot_the_owned_hook_runs_a_restore_script_it_just_created(box: Box) -> None:
+    """rc.start_packages lists the scripts before it starts them, so a restore script the owned
+    hook creates at boot would miss that boot; the owned hook runs it instead."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+    assert not box.restore.exists()
+
+    proc = box.run(_HOOK, "start", STUB_INSTALLS_FROM="pfblockerng-stable")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.restore.read_bytes() == _HOOK.read_bytes()
+    assert _url(box, "stable") == f"{_BASE}/stable/pfsense-26.10"
+    assert box.installed_repo() == "pfblockerng-stable"
+
+
+# ── The restore script at boot ────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("channel", ["stable", "testing", "edge"])
+def test_a_package_netgate_replaced_is_reinstalled_from_the_box_catalogue(
+    box: Box, restore: Path, channel: str
+) -> None:
+    """Scenario: the pkgbase migration replaced our package with Netgate's.
+    Given a 26.10 box whose conf still names plus-26.07 and whose package came from pfSense,
+    When the restore script runs at boot,
+    Then the conf names pfsense-26.10 first, and our build is reinstalled from that catalogue."""
+    box.subscribe(channel, "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+    assert box.installed_repo() == "pfSense"
+
+    proc = box.run(restore, "start", STUB_INSTALLS_FROM=f"pfblockerng-{channel}")
+
+    assert proc.returncode == 0, proc.stderr
+    assert _url(box, channel) == f"{_BASE}/{channel}/pfsense-26.10"
+    assert box.mutations() == [f"update -r pfblockerng-{channel}", f"install -y -f {_PKG}-3.3.12"]
+    assert f"rquery -r pfblockerng-{channel} %v {_PKG}" in box.pkg_calls()
+    assert box.installed_repo() == f"pfblockerng-{channel}"
+    log = box.log.read_text()
+    assert "installed from pfSense" in log, log
+    assert f"restored {_PKG}-3.3.12 from pfblockerng-{channel}" in log, log
+
+
+def test_a_build_for_another_catalogue_is_reinstalled(box: Box, restore: Path) -> None:
+    """Our own repository, but a build the 26.07 catalogue served: its record's route is not
+    this box's catalogue, so it is replaced with the 26.10 catalogue's build."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfblockerng-stable", route="stable/plus-26.07")
+    box.offer("3.3.12")
+
+    proc = box.run(restore, "start", STUB_INSTALLS_FROM="pfblockerng-stable")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.mutations() == ["update -r pfblockerng-stable", f"install -y -f {_PKG}-3.3.12"]
+    assert "route stable/plus-26.07" in box.log.read_text()
+
+
+@pytest.mark.parametrize("route", ["stable/pfsense-26.10", None], ids=["matching-route", "no-build-record"])
+def test_a_build_from_the_box_catalogue_is_left_alone(box: Box, restore: Path, route: str | None) -> None:
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfblockerng-stable", route=route)
+
+    proc = box.run(restore, "start")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.mutations() == []
+    assert "nothing to restore" in box.log.read_text()
+
+
+def test_no_installed_package_means_nothing_to_restore(box: Box, restore: Path) -> None:
+    """Removing pfBlockerNG leaves the restore script and the conf behind; it must not bring
+    the package back."""
+    box.subscribe("stable", "plus-26.07")
+
+    proc = box.run(restore, "start")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.mutations() == []
+
+
+def test_the_newest_build_the_catalogue_offers_is_installed(box: Box, restore: Path) -> None:
+    """Catalogue order is not version order (issue #2393)."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.9", "3.3.12", "3.3.10")
+
+    proc = box.run(restore, "start", STUB_INSTALLS_FROM="pfblockerng-stable")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.mutations()[-1] == f"install -y -f {_PKG}-3.3.12"
+
+
+def test_the_check_runs_once_per_boot(box: Box, restore: Path) -> None:
+    """rc.start_packages also runs on later package restarts; only the first run of a boot
+    checks, so a later run never reinstalls."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+    first = box.run(restore, "start", STUB_INSTALLS_FROM="pfSense")
+    assert first.returncode == 0, first.stderr
+    assert len(box.mutations()) == 2
+
+    again = box.run(restore, "start", STUB_INSTALLS_FROM="pfSense")
+    assert again.returncode == 0, again.stderr
+    assert len(box.mutations()) == 2, "a second run in the same boot must not check again"
+
+    next_boot = box.run(restore, "start", STUB_INSTALLS_FROM="pfSense", PFB_BOOT_ID="boot-2")
+    assert next_boot.returncode == 0, next_boot.stderr
+    assert len(box.mutations()) == 4, "the next boot checks again"
+
+
+def test_a_failed_update_is_logged_and_installs_nothing(box: Box, restore: Path) -> None:
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(restore, "start", STUB_UPDATE_RC="3")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.mutations() == ["update -r pfblockerng-stable"]
+    assert box.installed_repo() == "pfSense"
+    assert "update -r pfblockerng-stable failed" in box.log.read_text()
+
+
+def test_an_install_that_leaves_another_repository_is_reported(box: Box, restore: Path) -> None:
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(restore, "start", STUB_INSTALLS_FROM="pfSense")
+
+    assert proc.returncode == 0, proc.stderr
+    assert "still reports repository pfSense" in box.log.read_text()
+
+
+def test_install_time_runs_never_touch_pkg(box: Box, restore: Path) -> None:
+    """onestart is how the install step and install.sh run the scripts, inside or ahead of a
+    pkg transaction: it regenerates the conf and nothing else."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+
+    proc = box.run(restore, "onestart")
+
+    assert proc.returncode == 0, proc.stderr
+    assert _url(box, "stable") == f"{_BASE}/stable/pfsense-26.10"
+    assert box.pkg_calls() == []
+
+
+def test_without_a_channel_conf_the_restore_script_is_inert(box: Box, restore: Path) -> None:
+    box.install("pfSense")
+
+    proc = box.run(restore, "start")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.pkg_calls() == []
+
+
+def test_two_channel_confs_are_ambiguous_and_nothing_is_reinstalled(box: Box, restore: Path) -> None:
+    box.subscribe("stable", "plus-26.07")
+    box.subscribe("testing", "plus-26.07")
+    box.install("pfSense")
+
+    proc = box.run(restore, "start")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.pkg_calls() == []
+
+
+def test_a_conf_the_hook_did_not_write_is_never_restored_from(box: Box, restore: Path) -> None:
+    """The restore installs only from a catalogue it just resolved for this box."""
+    box.conf("stable").write_text('pfblockerng-stable: {\n  url: "https://mirror.example/pkgs",\n}\n')
+    box.install("pfSense")
+
+    proc = box.run(restore, "start")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.pkg_calls() == []
+
+
+def _fifo(action: Callable[[], str]) -> str:
+    """Run one blocking FIFO operation under the salvage watchdog."""
+    result: list[str] = []
+    worker = threading.Thread(target=lambda: result.append(action()), daemon=True)
+    worker.start()
+    worker.join(_WATCHDOG)
+    assert result, "STUCK/ENVIRONMENT: the FIFO peer never arrived"
+    return result[0]
+
+
+def test_the_restore_runs_in_the_background_and_never_holds_up_boot(box: Box, restore: Path) -> None:
+    """Scenario: pkg is slow to reach the catalogue.
+    Given a restore that is due and a pkg update that blocks until released,
+    When the restore script runs at boot without waiting for its repair,
+    Then it exits 0 while the update is still blocked, and the repair finishes afterwards."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+    gate = box.root / "pkg" / "gate"
+    done = box.root / "pkg" / "done"
+    for fifo in (gate, Path(f"{gate}.in"), done):
+        os.mkfifo(fifo)
+    env = {k: v for k, v in box.env.items() if k != "PFB_REPAIR_WAIT"}
+    env.update(STUB_GATE=str(gate), STUB_DONE=str(done), STUB_INSTALLS_FROM="pfblockerng-stable")
+
+    proc = subprocess.run(
+        ["sh", str(restore), "start"], env=env, capture_output=True, text=True, check=False, timeout=_WATCHDOG
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    assert _fifo(Path(f"{gate}.in").read_text) == "entered\n"
+    assert box.mutations() == ["update -r pfblockerng-stable"], "the update must still be blocked"
+    _fifo(lambda: str(gate.write_text("go\n")))
+    assert _fifo(done.read_text) == "done\n"
+    assert box.mutations() == ["update -r pfblockerng-stable", f"install -y -f {_PKG}-3.3.12"]
