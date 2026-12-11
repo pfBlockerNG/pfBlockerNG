@@ -193,13 +193,16 @@ def _await_lane_running(vm: SmokeVM) -> tuple[int, int]:
     logged: no flip since Core started means it runs, and a skip is followed by a runs-again line.
     """
 
+    seen = (0, 0)
+
     def running() -> bool:
-        _starts, skips, runs = _metrics_lane_flips(vm)
+        nonlocal seen
+        starts, skips, runs = _metrics_lane_flips(vm)
+        seen = (starts, skips)
         return skips <= runs
 
     h.wait_until(running, timeout=_MINUTE_CAP, interval=1.0, what="Core's metrics lane running before the switch-off")
-    starts, skips, _runs = _metrics_lane_flips(vm)
-    return starts, skips
+    return seen  # the sample that showed the lane running: a later read could hold a skip it never accepted
 
 
 def _await_lane_skip(vm: SmokeVM, before: tuple[int, int]) -> None:
