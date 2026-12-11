@@ -1660,7 +1660,7 @@ def test_live_nightly_downgrade_requires_selected_semantic_repo(repo_vm: SmokeVM
         assert installed_pfblockerng_names(repo_vm) == [CANONICAL_PKG_NAME]
     finally:
         reset_channel_subscription(repo_vm)
-        repo_vm.ssh("/bin/rm", "-f", GUEST_HOOK_PATH, timeout=60.0)
+        repo_vm.ssh("/bin/rm", "-f", GUEST_HOOK_PATH, GUEST_RESTORE_PATH, timeout=60.0)
         repo_vm.ssh("/bin/sh", "-c", f"rm -f {GUEST_SPIKE_DIR}/install*.sh", timeout=60.0)
         restore_pages_hosts(repo_vm, prior_hosts)
 
@@ -2271,6 +2271,8 @@ def test_eol_route_only_install_from_frozen_catalog(repo_vm: SmokeVM, tmp_path: 
 GENERATE_DIR = "/tmp/pfb_generate_test"
 # On-box path where install.sh installs the hook (production).
 GUEST_HOOK_PATH = "/usr/local/etc/rc.d/pfblockerng_repo_generate.sh"
+# The unowned restore copy every hook run writes beside it (#4586).
+GUEST_RESTORE_PATH = "/usr/local/etc/rc.d/pfblockerng_repo_restore.sh"
 
 # Source path for the hook (runner side).
 GENERATE_HOOK_SRC = Path(__file__).resolve().parents[2] / "src/usr/local/etc/rc.d/pfblockerng_repo_generate.sh"
@@ -2394,7 +2396,7 @@ def test_generate_hook_safety_absent_conf_exits_0(repo_vm: SmokeVM) -> None:
     finally:
         # _stage_generate_hook copies to the PRODUCTION rc.d path — remove it so a
         # staged hook never survives into a later module sharing this guest.
-        repo_vm.ssh("/bin/rm", "-f", GUEST_HOOK_PATH, timeout=60.0)
+        repo_vm.ssh("/bin/rm", "-f", GUEST_HOOK_PATH, GUEST_RESTORE_PATH, timeout=60.0)
         repo_vm.ssh("/bin/rm", "-rf", GENERATE_DIR, timeout=60.0)
 
 
@@ -2530,7 +2532,7 @@ def test_generate_hook_rewrites_stale_varver_and_resolves(repo_vm: SmokeVM, tmp_
         repo_vm.ssh("/bin/rm", "-rf", GENERATE_DIR, timeout=60.0)
         # _stage_generate_hook copied this to the PRODUCTION rc.d path — remove it so a
         # staged hook never survives into a later module sharing this guest.
-        repo_vm.ssh("/bin/rm", "-f", GUEST_HOOK_PATH, timeout=60.0)
+        repo_vm.ssh("/bin/rm", "-f", GUEST_HOOK_PATH, GUEST_RESTORE_PATH, timeout=60.0)
         # REPO_CONF is cleaned by the repo_vm module fixture teardown.
 
 
@@ -2971,7 +2973,7 @@ def channel_catalogs(repo_vm: SmokeVM, tmp_path_factory: pytest.TempPathFactory)
         repo_vm.ssh("/bin/rm", "-rf", CHANNEL_REPO_ROOT, timeout=60.0)
         # install.sh installs the generator hook at the PRODUCTION rc.d path;
         # drop it so a staged hook never survives into a later module sharing this guest.
-        repo_vm.ssh("/bin/rm", "-f", GUEST_HOOK_PATH, timeout=60.0)
+        repo_vm.ssh("/bin/rm", "-f", GUEST_HOOK_PATH, GUEST_RESTORE_PATH, timeout=60.0)
         # issue #2416 follow-up — the per-channel cases below stage install.sh
         # beside the other spike scripts; sweep every published one so none survives
         # into a later module sharing this guest.
