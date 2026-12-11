@@ -11,8 +11,8 @@ use PHPUnit\Framework\TestCase;
  * (blank keeps the 10000 default), and an upgrade turns a saved 0 or any other out-of-range value into
  * that default.
  *
- * The page has top-level execution and cannot be require()d off-appliance, so its validation block is
- * extracted from the real source and evaluated.
+ * The page has top-level execution and cannot be require()d off-appliance, so its validation block and
+ * its prefill of the field are extracted from the real source and evaluated.
  */
 #[CoversFunction('pfb_run_migrations')]
 final class DnsblDecisionCacheMaxTest extends TestCase
@@ -20,6 +20,7 @@ final class DnsblDecisionCacheMaxTest extends TestCase
 	private const DNSBL = 'installedpackages/pfblockerngdnsblsettings/config/0';
 
 	private static string $validation;
+	private static string $prefill;
 	private array $savedGlobals = [];
 
 	public static function setUpBeforeClass(): void
@@ -29,6 +30,10 @@ final class DnsblDecisionCacheMaxTest extends TestCase
 			throw new RuntimeException('test bootstrap: the decision-cache validation block was not found');
 		}
 		self::$validation = $m[1];
+		if (!preg_match('/^\$pconfig\[\'pfb_py_cache_max\'\].*;$/m', $source, $m)) {
+			throw new RuntimeException('test bootstrap: the decision-cache prefill was not found');
+		}
+		self::$prefill = $m[0];
 	}
 
 	protected function setUp(): void
@@ -138,5 +143,34 @@ final class DnsblDecisionCacheMaxTest extends TestCase
 
 		pfb_run_migrations();
 		$this->assertSame($first, config_get_path(self::DNSBL), 'a repeated upgrade must change nothing more');
+	}
+
+	/** @return array<string, array{?string, string}> stored value (NULL: absent) => value the page shows */
+	public static function shownMaxima(): array
+	{
+		return [
+			'0, from a restored backup, shows the default' => ['0', '10000'],
+			'999 shows the default' => ['999', '10000'],
+			'above the maximum shows the default' => ['5000001', '10000'],
+			'text shows the default' => ['abc', '10000'],
+			'blank shows the default' => ['', '10000'],
+			'absent shows the default' => [NULL, '10000'],
+			'the minimum shows as stored' => ['1000', '1000'],
+			'an in-range value shows as stored' => ['2000', '2000'],
+			'the maximum shows as stored' => ['5000000', '5000000'],
+		];
+	}
+
+	/**
+	 * A restored pre-fix backup skips the upgrade; the page must not offer its out-of-range value, which it
+	 * would then refuse on every save.
+	 */
+	#[DataProvider('shownMaxima')]
+	public function testPageShowsAStoredMaximumOutside1000To5000000AsTheDefault(?string $stored, string $shown): void
+	{
+		$pfb = ['dconfig' => $stored === NULL ? [] : ['pfb_py_cache_max' => $stored]];
+		$pconfig = [];
+		eval(self::$prefill);
+		$this->assertSame($shown, $pconfig['pfb_py_cache_max'], 'stored ' . var_export($stored, TRUE));
 	}
 }

@@ -3629,9 +3629,13 @@ class TestLruCache:
             f"maxsize {maxsize}: expected the newest name kept and the oldest evicted, got {list(c._d)[:3]!r}"
         )
 
-    def test_ini_decisiondb_max_zero_still_bounds_the_cache(self, tmp_path: Any, monkeypatch: Any) -> None:
-        # issue #4607: an ini written from a saved 0 must not leave the module's cache unbounded.
-        (tmp_path / "pfb_unbound.ini").write_text("[MAIN]\npython_enable = false\ndecisiondb_max = 0\n")
+    @pytest.mark.parametrize(("ini_max", "kept"), [("0", 10000), ("1000", 1000)])
+    def test_ini_decisiondb_max_bounds_the_cache(
+        self, tmp_path: Any, monkeypatch: Any, ini_max: str, kept: int
+    ) -> None:
+        # issue #4607: an ini written from a saved 0 must not leave the module's cache unbounded,
+        # and a configured maximum must still reach it.
+        (tmp_path / "pfb_unbound.ini").write_text(f"[MAIN]\npython_enable = false\ndecisiondb_max = {ini_max}\n")
         monkeypatch.chdir(tmp_path)
         # init_standard() replaces sys.stderr; register monkeypatch's auto-restore.
         monkeypatch.setattr(sys, "stderr", sys.stderr)
@@ -3641,8 +3645,8 @@ class TestLruCache:
             cache = pfb_unbound.decisionDB
             for i in range(20000):
                 cache[f"n{i}.example.org"] = i
-            assert len(cache) == 10000, (
-                f"ini decisiondb_max = 0: 20000 distinct names, expected 10000 kept, got {len(cache)}"
+            assert len(cache) == kept, (
+                f"ini decisiondb_max = {ini_max}: 20000 distinct names, expected {kept} kept, got {len(cache)}"
             )
         finally:
             pfb_unbound.deinit(0)
