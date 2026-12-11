@@ -104,8 +104,6 @@ _REBOOT_LEDGER_PROBE = "reboot_persistence_probe"
 
 # What a failed check of the module's IpCase feed leaves: its header + family suffix, in its action's (Deny) folder.
 _FAIL_MARKER = "/var/db/pfblockerng/core/deny/smoketick_v4.fail"
-# A per-feed header line only the feed pass (pfblockerng_sync_cron) logs.
-_FEED_PASS_MARKER = "CRON  PROCESS  START"
 # Outer bound on an Update Core runs: salvage only, never an assertion about duration.
 _UPDATE_WATCHDOG = 300.0
 
@@ -349,18 +347,21 @@ def test_tick_verb_ignores_disable_flag(deployed_vm: SmokeVM) -> None:
 @pytest.mark.tick
 @pytest.mark.timeout(900)  # salvage cap: drain + tick (180s ssh budget) + the retry Update Core runs
 def test_tick_asks_core_to_retry_a_failed_feed(deployed_vm: SmokeVM) -> None:
-    """A failed feed makes the tick ask Core for a `retry` Update, which runs the feed pass (issue #3941).
+    """A failed feed makes the tick ask Core for a `retry` Update, which runs the feed again (issue #3941).
 
     The `.fail` marker is something only the Outpost sees, so the tick (not Core's quarter-hour plan) asks. Two
-    observables: Core's last Update is a `retry` newer than the one before the tick, and its log holds the
-    ' CRON  PROCESS  START' line that only pfblockerng_sync_cron writes (a bare apply logs none).
+    observables: Core's last Update is a `retry` newer than the one before the tick, and the feed's `.fail` marker is
+    gone: the Updater's walk re-attempts a feed with a fail marker, and the feed stage removes it once the download
+    succeeds (a retry that walked nothing leaves it in place; a held feed or one past the retry cap would consume it
+    without a run, and this module's feed is neither). Issue #4327 removed the PHP pass's ' CRON  PROCESS  START' line
+    this test used to read.
 
     Scenario:
         Background: scheduled feed updates are ON and the module's smoketick feed group is enabled.
             Given no apply is pending (an `apply` ask comes first) and the feed's `.fail` marker exists.
             When pfblockerng.php tick runs.
             Then Core's last Update is a `retry` that ended,
-            And  its log holds the feed pass's start line.
+            And  the feed's `.fail` marker is gone (the feed ran again and succeeded).
     """
     vm = deployed_vm
     _drain_pending_apply(vm)
@@ -369,9 +370,7 @@ def test_tick_asks_core_to_retry_a_failed_feed(deployed_vm: SmokeVM) -> None:
             assert vm.ssh("mkdir", "-p", _FAIL_MARKER.rsplit("/", 1)[0]).returncode == 0
             assert vm.ssh("touch", _FAIL_MARKER).returncode == 0
             before = h.core_update_view(vm)["update"]
-            # The baseline is taken once the box is quiet: a task still ending would add the marker after it.
             h.wait_no_active_pfb_task(vm)
-            marker_before = h.count_log_marker(vm, h.PFB_LOG, _FEED_PASS_MARKER)
 
             _run_tick(vm)
 
@@ -379,12 +378,8 @@ def test_tick_asks_core_to_retry_a_failed_feed(deployed_vm: SmokeVM) -> None:
             assert view["update"]["trigger"] == "retry", (
                 f"the tick must ask Core for a retry; Core ran {view['update']}"
             )
-            assert _FEED_PASS_MARKER in h.core_update_log(vm), (
-                f"the retry Update's log has no ' {_FEED_PASS_MARKER}' line: the feed pass did not run;\n"
-                f"{h.core_update_log(vm)[-1500:]}"
-            )
-            assert h.count_log_marker(vm, h.PFB_LOG, _FEED_PASS_MARKER) > marker_before, (
-                f"' {_FEED_PASS_MARKER}' did not reach {h.PFB_LOG} (before={marker_before})"
+            assert vm.ssh("test", "-e", _FAIL_MARKER).returncode != 0, (
+                f"the retry Update left {_FAIL_MARKER}: the feed did not run again;\n{h.core_update_log(vm)[-1500:]}"
             )
         finally:
             vm.ssh("rm", "-f", _FAIL_MARKER)
@@ -406,7 +401,6 @@ def test_tick_starts_no_update_when_nothing_asks(deployed_vm: SmokeVM, stub_dns:
             Given no apply is pending, no `.fail` marker exists, and a stale SafeSearch row is seeded.
             When pfblockerng.php tick runs.
             Then the ss_refresh marker DOES appear (the tick ran),
-            And  no ' CRON  PROCESS  START' line is added (no feed pass),
             And  Core's last Update is the one it was before the tick, or a quarter-hour `scheduled` one:
                  never an `apply` or a `retry`.
     """
@@ -421,7 +415,6 @@ def test_tick_starts_no_update_when_nothing_asks(deployed_vm: SmokeVM, stub_dns:
     stub_dns.set_records(target, a=(h.SS_TARGET_A,))
     src_domain = _seed_ss_refresh_positive_control(vm, target, h.SS_BAKED_A)
     ss_before = h.count_log_marker(vm, h.PFB_LOG, ss_marker)
-    feed_pass_before = h.count_log_marker(vm, h.PFB_LOG, _FEED_PASS_MARKER)
 
     try:
         with h.scheduled_updates_on(vm):
@@ -433,11 +426,6 @@ def test_tick_starts_no_update_when_nothing_asks(deployed_vm: SmokeVM, stub_dns:
             assert ss_after > ss_before, (
                 f"tick did not run ss_refresh (before={ss_before}, after={ss_after}) — cannot tell "
                 "'nothing asked' from 'the tick itself never ran'"
-            )
-            feed_pass_after = h.count_log_marker(vm, h.PFB_LOG, _FEED_PASS_MARKER)
-            assert feed_pass_after == feed_pass_before, (
-                f"a feed pass ran although nothing asked for one: ' {_FEED_PASS_MARKER}' "
-                f"before={feed_pass_before}, after={feed_pass_after}"
             )
             after = h.core_update_view(vm)["update"]
             assert after == before or after["trigger"] == "scheduled", (

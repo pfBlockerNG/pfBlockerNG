@@ -1,8 +1,8 @@
 """Off-appliance regression tests for the oracles of the tick smoke tests (issue #3941).
 
-The retry test's feed-pass marker baseline must be taken after the box is drained, and it must demand a `retry`
-Update that logged the pass; the reboot test must see the ledger's probe survive, the tick's own row regrow and no
-retired schedule row come back.
+The retry test must demand a `retry` Update after which the feed's `.fail` marker is gone (issue #4560: the PHP pass
+line it once counted went with #4327); the reboot test must see the ledger's probe survive, the tick's own row regrow
+and no retired schedule row come back.
 """
 
 from __future__ import annotations
@@ -21,32 +21,22 @@ _BEFORE = {"trigger": "apply", "startedAt": 90, "finishedAt": 91, "result": "suc
 
 
 def _retry_fixture(
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    emit_marker: bool = True,
-    trigger: str = "retry",
-    log: str = f" {tick._FEED_PASS_MARKER} [ 1 ]\n",
+    monkeypatch: pytest.MonkeyPatch, *, marker_left: bool = False, trigger: str = "retry"
 ) -> tuple[dict[str, Any], tick.SmokeVM]:
-    state: dict[str, Any] = {"drains": 0, "marker": 0, "ssh": [], "ticks": 0}
+    state: dict[str, Any] = {"ssh": [], "ticks": 0}
 
     class VM(tick.SmokeVM):
         def ssh(self, *args: str, timeout: float = 60.0) -> Any:
             state["ssh"].append(args)
-            return SimpleNamespace(returncode=0, stdout="", stderr="")
+            rc = 0 if args != ("test", "-e", tick._FAIL_MARKER) or marker_left else 1
+            return SimpleNamespace(returncode=rc, stdout="", stderr="")
 
     @contextlib.contextmanager
     def scheduled_on(_vm: Any) -> Iterator[None]:
         yield
 
-    def drain(_vm: Any) -> None:
-        state["drains"] += 1
-        if state["drains"] == 1:
-            state["marker"] += 1  # a task that was still ending writes its line before the box is quiet
-
     def run_tick(_vm: Any) -> SimpleNamespace:
         state["ticks"] += 1
-        if emit_marker:
-            state["marker"] += 1
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(tick, "_drain_pending_apply", lambda _vm: None)
@@ -58,25 +48,20 @@ def _retry_fixture(
         "await_core_update_end",
         lambda _vm, *, before, watchdog: {"running": False, "update": {**_BEFORE, "trigger": trigger, "startedAt": 99}},
     )
-    monkeypatch.setattr(tick.h, "core_update_log", lambda _vm: log)
-    monkeypatch.setattr(tick.h, "wait_no_active_pfb_task", drain)
-    monkeypatch.setattr(tick.h, "count_log_marker", lambda *_args: state["marker"])
+    monkeypatch.setattr(tick.h, "core_update_log", lambda _vm: "")
+    monkeypatch.setattr(tick.h, "wait_no_active_pfb_task", lambda _vm: None)
     return state, VM("")
 
 
-def test_feed_pass_marker_baseline_drains_before_capture(monkeypatch: pytest.MonkeyPatch) -> None:
-    _state, vm = _retry_fixture(monkeypatch, emit_marker=False)
-
-    with pytest.raises(AssertionError, match="did not reach"):
-        tick.test_tick_asks_core_to_retry_a_failed_feed(vm)
-
-
-def test_retry_with_the_feed_pass_is_accepted_and_the_fail_marker_is_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_retry_that_removed_the_fail_marker_is_accepted_and_the_marker_cleanup_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     state, vm = _retry_fixture(monkeypatch)
 
     tick.test_tick_asks_core_to_retry_a_failed_feed(vm)
 
-    assert state["ticks"] == 1 and state["drains"] == 1
+    assert state["ticks"] == 1
+    assert ("touch", tick._FAIL_MARKER) in state["ssh"], "the .fail marker must be planted before the tick"
     assert state["ssh"][-1] == ("rm", "-f", tick._FAIL_MARKER), "the planted .fail marker must be removed again"
 
 
@@ -87,11 +72,12 @@ def test_an_update_that_is_not_a_retry_is_rejected(monkeypatch: pytest.MonkeyPat
         tick.test_tick_asks_core_to_retry_a_failed_feed(vm)
 
 
-def test_a_retry_whose_log_has_no_feed_pass_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
-    _state, vm = _retry_fixture(monkeypatch, log="Dispatching pending apply.\n")
+def test_a_retry_that_left_the_fail_marker_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    state, vm = _retry_fixture(monkeypatch, marker_left=True)
 
-    with pytest.raises(AssertionError, match="feed pass did not run"):
+    with pytest.raises(AssertionError, match="the feed did not run again"):
         tick.test_tick_asks_core_to_retry_a_failed_feed(vm)
+    assert state["ssh"][-1] == ("rm", "-f", tick._FAIL_MARKER), "the cleanup must run on a failure too"
 
 
 def _reboot_ledger_fixture(

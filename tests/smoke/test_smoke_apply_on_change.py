@@ -66,9 +66,9 @@ _PFB_PHP = "/usr/local/www/pfblockerng/pfblockerng.php"
 # The ledger lives at $pfb['outpostdir']/pfb_due_ledger.json (outpostdir = /var/db/pfb_outpost).
 _LEDGER_DIR = "/var/db/pfb_outpost"
 _PFB_EXTRA = "/usr/local/pkg/pfblockerng/pfblockerng_extra.inc"
-# Logged by sync_package_pfblockerng (pfblockerng_apply.inc) when the package master switch is on and the pass is not
-# save-only. The apply Update Core runs is the only pass this module starts, so a rise of the marker is that apply.
-_UPDATE_MARKER = "UPDATE PROCESS START"
+# The first line the Core Updater writes to an Update's log (issue #4327 removed the PHP pass's UPDATE PROCESS lines):
+# an ended `apply` Update whose log holds it ran its Update program, not merely cleared the flag.
+_UPDATER_LINE = "Core Updater: settings revision"
 # Outer bound on an Update Core runs: salvage only, never an assertion about duration.
 _UPDATE_WATCHDOG = 300.0
 
@@ -179,6 +179,17 @@ def _tick_and_await_apply(vm: SmokeVM) -> dict:
     return view
 
 
+def _assert_apply_ran(vm: SmokeVM, view: dict) -> None:
+    """The ended `apply` Update ran its Update program (issue #2506) to success: its log holds the Core Updater's first
+    line, and Core recorded it succeeded."""
+    assert view["update"]["result"] == "success", f"the apply Update did not succeed: {view['update']}"
+    log = h.core_update_log(vm)
+    assert _UPDATER_LINE in log, (
+        f"the apply Update {view['update']} ended without running the Update program: no {_UPDATER_LINE!r} line in "
+        f"its log:\n{log[-1500:]}"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -195,30 +206,20 @@ def test_apply_no_window_dispatches_immediately(deployed_vm: SmokeVM) -> None:
         And a manual apply is pending.
       When tick fires.
       Then pending_apply is cleared for dispatch.
-      And  the UPDATE PROCESS marker count rises (issue #2506: proof the pending apply
-          actually dispatched, not merely that the flag vanished).
+      And  Core ran an `apply` Update whose log holds the Core Updater's first line (issue #2506:
+          proof the pending apply actually dispatched, not merely that the flag vanished).
     """
     vm = deployed_vm
 
     _clear_quiet_hours(vm)
     _seed_pending_apply(vm)
     assert _is_pending(vm), "before tick: pending_apply must be set"
-    before_updates = h.count_log_marker(vm, h.PFB_LOG, _UPDATE_MARKER)
-
-    _tick_and_await_apply(vm)
+    view = _tick_and_await_apply(vm)
 
     assert not _is_pending(vm), (
         f"after the apply Update (no window): pending_apply must NOT be set; ledger={_read_ledger(vm)}"
     )
-    assert h.wait_until(
-        lambda: h.count_log_marker(vm, h.PFB_LOG, _UPDATE_MARKER) > before_updates,
-        timeout=60,
-        interval=2,
-    ), (
-        f"after the apply Update (no window): the pending apply must have actually run — "
-        f"' {_UPDATE_MARKER}' marker count did not rise "
-        f"(before={before_updates}, after={h.count_log_marker(vm, h.PFB_LOG, _UPDATE_MARKER)})"
-    )
+    _assert_apply_ran(vm, view)
 
 
 @pytest.mark.smoke
@@ -232,30 +233,20 @@ def test_apply_inside_window_dispatches(deployed_vm: SmokeVM) -> None:
         And a manual apply is pending.
       When tick fires.
       Then pending_apply is cleared for dispatch.
-      And  the UPDATE PROCESS marker count rises (issue #2506: proof the pending apply
-          actually dispatched, not merely that the flag vanished).
+      And  Core ran an `apply` Update whose log holds the Core Updater's first line (issue #2506:
+          proof the pending apply actually dispatched, not merely that the flag vanished).
     """
     vm = deployed_vm
 
     _set_quiet_hours(vm, "00:00-23:59")  # always-open window covers any real clock
     _seed_pending_apply(vm)
     assert _is_pending(vm), "before tick: pending_apply must be set"
-    before_updates = h.count_log_marker(vm, h.PFB_LOG, _UPDATE_MARKER)
-
-    _tick_and_await_apply(vm)
+    view = _tick_and_await_apply(vm)
 
     assert not _is_pending(vm), (
         f"after the apply Update (inside window): pending_apply must NOT be set; ledger={_read_ledger(vm)}"
     )
-    assert h.wait_until(
-        lambda: h.count_log_marker(vm, h.PFB_LOG, _UPDATE_MARKER) > before_updates,
-        timeout=60,
-        interval=2,
-    ), (
-        f"after the apply Update (inside window): the pending apply must have actually run — "
-        f"' {_UPDATE_MARKER}' marker count did not rise "
-        f"(before={before_updates}, after={h.count_log_marker(vm, h.PFB_LOG, _UPDATE_MARKER)})"
-    )
+    _assert_apply_ran(vm, view)
 
     _clear_quiet_hours(vm)
 
@@ -274,15 +265,13 @@ def test_apply_outside_window_defers(deployed_vm: SmokeVM) -> None:
       Then pending_apply IS set (deferred).
       And the previously-absent 'pfb_ss_refresh.lock' file APPEARS (positive control: the tick
           genuinely ran its duties; it keeps no ledger row any more),
-      And Core's last Update is unchanged (no `apply` was asked for) and the UPDATE PROCESS marker
-          count is UNCHANGED (the apply did not run).
+      And Core's last Update is unchanged (no `apply` was asked for).
 
     Note: This test must be run outside 00:00-00:01 local time. It asserts the
     clock is not in the window before proceeding; if the VM clock is in that
     1-minute window the test is skipped (not failed) to avoid false positives.
 
-    The UPDATE PROCESS marker count only rises when sync_package_pfblockerng actually runs; Core's
-    last Update is the direct record of whether the tick asked for one.
+    Core's last Update is the direct record of whether the tick asked for one: Core runs every Update (#4327).
     """
     vm = deployed_vm
 
@@ -303,7 +292,6 @@ def test_apply_outside_window_defers(deployed_vm: SmokeVM) -> None:
     assert vm.ssh("test", "-f", _SS_LOCK).returncode != 0, (
         f"precondition: {_SS_LOCK} must be absent so its appearance can prove the tick ran"
     )
-    before_updates = h.count_log_marker(vm, h.PFB_LOG, _UPDATE_MARKER)
     update_before = h.core_update_view(vm)["update"]
 
     _run_tick(vm)
@@ -330,11 +318,6 @@ def test_apply_outside_window_defers(deployed_vm: SmokeVM) -> None:
     assert update_after == update_before or update_after["trigger"] == "scheduled", (
         f"after tick (outside window): the tick asked Core for an Update: before={update_before} after={update_after}"
     )
-    after_updates = h.count_log_marker(vm, h.PFB_LOG, _UPDATE_MARKER)
-    assert after_updates == before_updates, (
-        f"after tick (outside window): the deferred apply must NOT have dispatched — "
-        f"' {_UPDATE_MARKER}' marker count changed: before={before_updates}, after={after_updates}"
-    )
 
     _clear_quiet_hours(vm)
 
@@ -351,8 +334,8 @@ def test_apply_pending_cleared_by_window_open(deployed_vm: SmokeVM) -> None:
         And the cron job is still due (next_due = 0).
       When tick fires.
       Then pending_apply is NOT set (cleared by the dispatch in the tick).
-      And  the UPDATE PROCESS marker count rises (issue #2506: proof the pending apply
-          actually dispatched, not merely that the flag vanished).
+      And  Core ran an `apply` Update whose log holds the Core Updater's first line (issue #2506:
+          proof the pending apply actually dispatched, not merely that the flag vanished).
 
     Red→green: before Phase 5, is_pending/set_pending didn't exist — a
     "pending" entry written manually would be silently ignored.
@@ -366,22 +349,12 @@ def test_apply_pending_cleared_by_window_open(deployed_vm: SmokeVM) -> None:
     assert _is_pending(vm), f"precondition: pending_apply must be TRUE before tick; ledger={_read_ledger(vm)}"
 
     _set_quiet_hours(vm, "00:00-23:59")
-    before_updates = h.count_log_marker(vm, h.PFB_LOG, _UPDATE_MARKER)
-
-    _tick_and_await_apply(vm)
+    view = _tick_and_await_apply(vm)
 
     assert not _is_pending(vm), (
         f"after the apply Update (pending + window open): pending_apply must be FALSE (cleared by the apply); "
         f"ledger={_read_ledger(vm)}"
     )
-    assert h.wait_until(
-        lambda: h.count_log_marker(vm, h.PFB_LOG, _UPDATE_MARKER) > before_updates,
-        timeout=60,
-        interval=2,
-    ), (
-        f"after the apply Update (pending + window open): the pending apply must have actually run — "
-        f"' {_UPDATE_MARKER}' marker count did not rise "
-        f"(before={before_updates}, after={h.count_log_marker(vm, h.PFB_LOG, _UPDATE_MARKER)})"
-    )
+    _assert_apply_ran(vm, view)
 
     _clear_quiet_hours(vm)
