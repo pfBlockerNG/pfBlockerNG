@@ -429,13 +429,12 @@ _restore_log() {
 }
 
 # Bring the installed package back onto this box's catalogue. $1 = channel,
-# $2 = the box's route ("<channel>/<varver>", what pfb_build_record.route holds for
-# a build of that catalogue). Runs in the background, so nothing here can hold up
-# boot; every outcome is logged and every path returns 0.
+# $2 = the box's catalogue (<varver>). Runs in the background, so nothing here can
+# hold up boot; every outcome is logged and every path returns 0.
 RESTORE_PKG='pfSense-pkg-pfBlockerNG'
 _restore_package() {
     _rp_repo="pfblockerng-$1"
-    _rp_route="$2"
+    _rp_catalog="$2"
     _rp_from="$("${PFB_PKG_BIN}" query '%R' "${RESTORE_PKG}" 2>/dev/null)"
     if [ -z "${_rp_from}" ]; then
         _restore_log "${RESTORE_PKG} is not installed — nothing to restore"
@@ -443,13 +442,16 @@ _restore_package() {
     fi
     _rp_built="$("${PFB_PKG_BIN}" query '%At %Av' "${RESTORE_PKG}" 2>/dev/null |
         sed -n 's/^pfb_build_record .*"route"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
-    # A build with no record (an older or hand-built one) from our repository is
-    # left alone: the repository is the only signal it carries.
-    if [ "${_rp_from}" = "${_rp_repo}" ] && { [ -z "${_rp_built}" ] || [ "${_rp_built}" = "${_rp_route}" ]; }; then
-        _restore_log "${RESTORE_PKG} is installed from ${_rp_repo} for ${_rp_route} — nothing to restore"
+    # The route is "<channel>/<varver>"; only the catalogue half has to match. A
+    # Stable release is copied unchanged into the Testing and Edge catalogues
+    # (issue #2251), so its channel half names the slower channel. A build with no
+    # record (an older or hand-built one) from our repository is left alone: the
+    # repository is the only signal it carries.
+    if [ "${_rp_from}" = "${_rp_repo}" ] && { [ -z "${_rp_built}" ] || [ "${_rp_built#*/}" = "${_rp_catalog}" ]; }; then
+        _restore_log "${RESTORE_PKG} is installed from ${_rp_repo} for ${_rp_catalog} — nothing to restore"
         return 0
     fi
-    _restore_log "${RESTORE_PKG} is installed from ${_rp_from} (route ${_rp_built:-none}); this box's catalogue is ${_rp_route} in ${_rp_repo} — restoring"
+    _restore_log "${RESTORE_PKG} is installed from ${_rp_from} (route ${_rp_built:-none}); this box's catalogue is ${_rp_catalog} in ${_rp_repo} — restoring"
     if ! "${PFB_TIMEOUT_BIN}" -k 10 300 "${PFB_PKG_BIN}" update -r "${_rp_repo}"; then
         _restore_log "pkg update -r ${_rp_repo} failed — not restoring"
         return 0
@@ -523,7 +525,7 @@ _restore_spawn() {
     # script's output would wait for the repair after all.
     (
         exec </dev/null >>"${PFB_REPAIR_LOG}" 2>&1
-        _restore_package "${_rs_channel}" "${_rs_channel}/${_rs_catalog%%/*}"
+        _restore_package "${_rs_channel}" "${_rs_catalog%%/*}"
     ) &
     # Tests only: wait for the repair to finish.
     [ "${PFB_REPAIR_WAIT:-0}" != 1 ] || wait
@@ -538,12 +540,14 @@ pfblockerng_repo_generate_start() {
     # The owned hook keeps the restore copy current. At boot the copy, started by
     # rc.start_packages beside this one, owns the conf and the repair; a copy
     # created only now missed rc.start_packages' list, so it is run here instead.
+    # With no copy at all, this script regenerates the conf itself, as it did
+    # before the copy existed.
     if [ "${name}" = 'pfblockerng_repo_generate' ]; then
-        _rs_created=0
-        [ -f "${PFB_RESTORE_HOOK}" ] || _rs_created=1
-        _refresh_restore || _rs_created=0
-        if [ "${_pfb_verb}" = 'start' ]; then
-            [ "${_rs_created}" -eq 0 ] || sh "${PFB_RESTORE_HOOK}" start
+        _rs_listed=0
+        [ ! -f "${PFB_RESTORE_HOOK}" ] || _rs_listed=1
+        _refresh_restore || :
+        if [ "${_pfb_verb}" = 'start' ] && [ -f "${PFB_RESTORE_HOOK}" ]; then
+            [ "${_rs_listed}" -eq 1 ] || sh "${PFB_RESTORE_HOOK}" start
             return 0
         fi
     fi
