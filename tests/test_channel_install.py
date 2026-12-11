@@ -266,6 +266,12 @@ install)
     if [ -n "${PFB_STUB_EXTRACT_HOOK:-}" ]; then
         cp "${PFB_STUB_EXTRACT_HOOK}" "${ROOT}/usr/local/etc/rc.d/pfblockerng_repo_generate.sh"
     fi
+    # The package's install step runs its hook, which writes the restore copy.
+    if [ -n "${PFB_STUB_EXTRACT_COPY:-}" ]; then
+        cp "${ROOT}/usr/local/etc/rc.d/pfblockerng_repo_generate.sh" \
+            "${ROOT}/usr/local/etc/rc.d/pfblockerng_repo_restore.sh"
+        chmod 755 "${ROOT}/usr/local/etc/rc.d/pfblockerng_repo_restore.sh"
+    fi
     if [ -n "${PFB_STUB_POSTINSTALL_FAIL:-}" ]; then
         if [ -n "${PFB_STUB_SCRIPT_FAILED_GLUED:-}" ]; then
             printf '  thrown</pre>'
@@ -752,6 +758,26 @@ def test_an_older_package_never_leaves_a_restore_copy_without_the_restore() -> N
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert _hook_path(root).read_bytes() == older.read_bytes()
         assert copy.read_bytes() == _HOOK.read_bytes()
+
+
+def test_a_newer_package_keeps_the_restore_copy_its_install_step_wrote() -> None:
+    """Scenario (#4586): the channel's build ships a newer boot hook than this install.sh,
+    and its install step already wrote the restore copy from it. install.sh must not
+    replace that copy with its own older hook, which would run at the next boot."""
+    with tempfile.TemporaryDirectory() as root:
+        newer = Path(root) / "newer-hook.sh"
+        newer.write_bytes(_HOOK.read_bytes() + b"# a newer boot hook\n")
+        copy = Path(root) / "usr" / "local" / "etc" / "rc.d" / "pfblockerng_repo_restore.sh"
+
+        proc = _run_install(
+            root,
+            "stable",
+            extra_env={"PFB_STUB_EXTRACT_HOOK": str(newer), "PFB_STUB_EXTRACT_COPY": "1"},
+        )
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert _hook_path(root).read_bytes() == newer.read_bytes()
+        assert copy.read_bytes() == newer.read_bytes()
 
 
 def test_conf_resolved_url_line_prints_to_stdout() -> None:
