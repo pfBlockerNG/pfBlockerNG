@@ -155,7 +155,8 @@ LOOPBACK = {"127.0.0.1", "::1"}  # DoH and DoQ always listen here too, whatever 
 LAN_CONFIG_DESCRIPTION = "PFB3757LAN"
 LAN_DESCRIPTION = "PFB3757LAN"  # pfSense's interface API canonicalizes descriptions to uppercase
 SYSLOG_OWNER_DESCRIPTION = 'LAN, "旧" & OWNER'
-SNAPSHOT_FILE = "/tmp/pfb3513_cfg_snapshot.json"  # on the guest: survives a dead test process
+# on the guest: survives a dead test process and the reboot test (pfSense CE 2.9 empties /tmp at boot, CE 2.8 does not)
+SNAPSHOT_FILE = "/var/tmp/pfb3513_cfg_snapshot.json"
 
 LISTENER_SETTINGS = {
     "pfb_dns_doh": "on",
@@ -635,11 +636,14 @@ def _acl(name: str, action: str, network: str, mask: str) -> dict[str, object]:
 
 
 @contextlib.contextmanager
-def _resolver_acls(vm: SmokeVM, added: list[dict[str, object]], *, auto_rows: bool = True) -> Iterator[None]:
+def _resolver_acls(
+    vm: SmokeVM, added: list[dict[str, object]], *, auto_rows: bool = True, wait_unbound: bool = True
+) -> Iterator[None]:
     """`added` after the Resolver's access lists as they are; unless `auto_rows`, pfSense's own LAN rows are off too.
 
     Unbound rewrote access_lists.conf from them. The lists as they were and the setting of the automatic rows are put
-    back (and Unbound restarted on them) on the way out.
+    back (and Unbound restarted on them) on the way out. Without `wait_unbound` (pfB-DNS Standalone, which runs no
+    Unbound) nothing waits for Unbound after a write.
     """
     read = _php_ok(
         vm,
@@ -664,7 +668,8 @@ def _resolver_acls(vm: SmokeVM, added: list[dict[str, object]], *, auto_rows: bo
             "services_unbound_configure(FALSE);",
             "Resolver ACLs",
         )
-        h.wait_unbound_ready(vm)
+        if wait_unbound:
+            h.wait_unbound_ready(vm)
 
     write([*prior_acls, *added], prior["auto"] if auto_rows else "yes")
     try:
