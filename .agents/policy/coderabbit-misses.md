@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `82e7ec153`  core: wait for the maintenance workers before the lifetime tests' folder cleanup  (#4633) — two quota notices; Codex clean; Leveret failed
 - `e9dcf5066`  rc.d: give each conf rewrite its own staging file  (#4612) — two quota notices; Codex clean; Leveret triaged
 - `cf2629d9c`  rc.d (4.0): give each conf rewrite its own staging file  (#4611) — two quota notices; Codex clean; Leveret triaged
 - `217a31aa0`  pkg: restore our build after pfSense 26.10's pkgbase migration  (#4595) — two quota notices; Codex clean; Leveret triaged
