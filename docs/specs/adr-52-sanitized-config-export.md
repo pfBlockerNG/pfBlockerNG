@@ -7,8 +7,8 @@ migrate; the ADR's phase plan and phase-prompt files are obsolete under the fres
 workflow and do not. All of the ADR's open forks were resolved with the owner in #1441.
 
 **Rescope (owner, 2026-12-11, [#1485](https://github.com/pfBlockerNG/pfBlockerNG/issues/1485#issuecomment-7624543136)).**
-The spec predates Core. The export now has two parts: every pfBlockerNG-related setting in
-the pfSense `config.xml`, and every Core setting. Secrets and sensitive information are
+The spec predates Core. The export now has two parts: pfBlockerNG's own settings in the
+pfSense `config.xml`, and every Core setting. Secrets and sensitive information are
 redacted from both. Diagnosing the Outpost and the platform drivers needs the settings as
 pfSense stores them beside the settings Core holds. The sections below carry this change.
 
@@ -18,9 +18,8 @@ Give users a one-click, read-only **"Export sanitized configuration"** action on
 top-level **Diagnostics** page. The export emits, with secrets and private data removed, as
 one downloadable file safe to attach to a bug report:
 
-- **pfSense part:** every pfBlockerNG-related setting in `config.xml`: the
-  `installedpackages/pfblockerng*` sections and the objects pfBlockerNG manages elsewhere in
-  `config.xml` (its aliases, rules, NAT rules and VIPs).
+- **pfSense part:** pfBlockerNG's own settings in `config.xml`: the
+  `installedpackages/pfblockerng*` sections.
 - **Core part:** every Core setting, as Core's `GetSettings` answers it.
 
 Today the bug-report template asks users to redact `config.xml` by hand — error-prone, and the direct cause of thin bug reports.
@@ -30,11 +29,9 @@ Today the bug-report template asks users to redact `config.xml` by hand — erro
 - PHP 8.3 (pfSense CE 2.8). No Python, no shell on the appliance.
 - **Read-only**: the export reads `/conf/config.xml` and Core's settings, mutates nothing,
   writes nothing, triggers no reload.
-- **Scope**: only pfBlockerNG-related settings from `config.xml` and Core's settings are ever
-  emitted — nothing else from `config.xml` (interfaces, VPN, certs, users, other packages).
-  A pfBlockerNG-managed object outside `installedpackages` is selected by the same ownership
-  test the package uses to manage it (for example `pfb_managed_obj_match()` for marked
-  rows), never by a looser match.
+- **Scope**: only the `installedpackages/pfblockerng*` sections of `config.xml` and Core's
+  settings are ever emitted — nothing else from `config.xml` (interfaces, VPN, certs, users,
+  other packages, and the aliases, rules, NAT rules and VIPs pfBlockerNG manages).
 - **Core unreachable**: the export still emits the pfSense part and states in the file that
   the Core part is missing and why.
 - **Under-redaction is the reject criterion**: if a known secret class cannot be reliably
@@ -62,8 +59,7 @@ Today the bug-report template asks users to redact `config.xml` by hand — erro
   `src/usr/local/pkg/pfblockerng/`): keeps the logic out of the 14k-line core and is the
   shared home the ADR-34 triangulator later joins.
   - `pfb_diag_extract_pfb_xml(string $config_xml): string` — DOM/XPath selection of
-    `//installedpackages/*` nodes whose name starts with `pfblockerng`, plus the
-    pfBlockerNG-managed objects elsewhere (see Scope), operating on the
+    `//installedpackages/*` nodes whose name starts with `pfblockerng`, operating on the
     **stored XML text** (preserves the on-disk form; no config-array round-trip); applies
     the wholesale drops; returns the nodes wrapped in a single
     `<pfblockerng_sanitized_export>` root (valid standalone XML).
@@ -146,7 +142,7 @@ cost, one line per new field, named by the failing test.
    demonstrably red when a field is neither allowlisted nor redacted. The same rule covers
    Core's schema (`GetSettingsSchema`): every field is `Secret`, allowlisted, or redacted.
 6. The export reads `/conf/config.xml` and Core's settings only, and emits only
-   pfBlockerNG-related `config.xml` settings and Core's settings. The Core part carries
+   the `installedpackages/pfblockerng*` sections and Core's settings. The Core part carries
    every Core setting, no secret value, and a clear marker when Core cannot be reached.
 7. Access is governed by the existing `page-firewall-pfblockerng` priv.
 8. Green CE+Plus Tier A fan-out; Tier B POSTs the export and asserts the attachment header,
