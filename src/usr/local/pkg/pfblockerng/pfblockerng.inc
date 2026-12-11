@@ -3606,9 +3606,12 @@ EOF;
 	done
 
 	# issue #4229: Core runs as its own account, made here when it is missing (a base upgrade may drop it). An id or a name another
-	# account holds is never taken over: Core is not started
+	# account holds is never taken over: Core is not started. pw shows root each record's password hash, dropped from every record
+	# kept, as the refusal logs them
 	group="\$(/usr/sbin/pw groupshow -g {$id} 2>/dev/null)"
+	group="\${group:+\${group%%:*}:\${group#*:*:}}"
 	named="\$(/usr/sbin/pw groupshow -n {$account} 2>/dev/null)"
+	named="\${named:+\${named%%:*}:\${named#*:*:}}"
 	taken=
 	case "\${group}|\${named}" in
 	'|') ;;
@@ -3616,8 +3619,10 @@ EOF;
 	*) taken="\${group} \${named}" ;;
 	esac
 	user="\$(/usr/sbin/pw usershow -u {$id} 2>/dev/null)"
+	user="\${user:+\${user%%:*}:\${user#*:*:}}"
 	named="\$(/usr/sbin/pw usershow -n {$account} 2>/dev/null)"
-	usergroup="\${user#*:*:*:}"
+	named="\${named:+\${named%%:*}:\${named#*:*:}}"
+	usergroup="\${user#*:*:}"
 	case "\${user}|\${named}" in
 	'|') ;;
 	"{$account}:"*) [ "\${user}" = "\${named}" ] && [ "\${usergroup%%:*}" = {$id} ] || taken="\${taken} \${user} \${named}" ;;

@@ -264,6 +264,21 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertStringContainsString($named, $log);
 	}
 
+	/** Issue #4229: the refusal names the account that holds the id, never its password hash (pw usershow prints it to root). */
+	public function testStartRefusalLogsNoPasswordHash(): void
+	{
+		$this->arrangeInstalled(scenario: ['PW_GROUPS' => "staff2:\$6\$grouphash:1500:\n",
+			'PW_USERS' => "someone:\$6\$userhash:1500:1500::0:0::/home/someone:/bin/sh\n"]);
+
+		[$status, $out] = $this->rc('start');
+
+		$this->assertSame(1, $status, $out);
+		$log = implode("\n", $this->lines('logger'));
+		$this->assertStringContainsString('someone', $log);
+		$this->assertStringContainsString('staff2', $log);
+		$this->assertStringNotContainsString('hash', $log);
+	}
+
 	/** @return iterable<string, array{0: string, 1: string, 2: string, 3: list<string>}> */
 	public static function spoaListenerSettings(): iterable
 	{
