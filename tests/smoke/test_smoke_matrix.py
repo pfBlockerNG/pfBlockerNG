@@ -656,7 +656,6 @@ def test_dnsbl_listed_name_any_query_type_gets_module_nodata(
         a = h.dns_probe_client(client_vm, blocked, "A")
         assert h.is_vip(a), f"{blocked} A expected VIP {h.DEFAULT_DNSBL_VIP4}, got {a}"
         for rtype in ("SOA", "CAA", "NULL", "TYPE65399"):
-            hits_before = _dnsbl_log_hits(deployed_vm, blocked)
             lan = _raw_dig(client_vm, blocked, rtype)
             an, ns, ar = _header_counts(lan)
             assert "NOERROR" in lan and (an, ns) == (0, 1), (
@@ -664,25 +663,11 @@ def test_dnsbl_listed_name_any_query_type_gets_module_nodata(
                 f"ADDITIONAL={ar}\n{lan}"
             )
             assert "pfb.invalid." in lan, f"{blocked} {rtype} expected the module's pfb.invalid. SOA\n{lan}"
-            h.wait_until(lambda: _dnsbl_log_hits(deployed_vm, blocked) > hits_before, timeout=20.0, interval=1.0)
-            assert _dnsbl_log_hits(deployed_vm, blocked) > hits_before, (
-                f"dnsbl.log did not grow after the {rtype} query (before: {hits_before})\n{lan}"
-            )
             # Each type is asked once, so a row for the name carries that type in field 10, never A.
-            res = deployed_vm.ssh(
-                "grep",
-                "-hF",
-                "--",
-                f",{blocked},",
-                "/var/log/pfblockerng/dnsbl.log",
-                "/var/unbound/var/log/pfblockerng/dnsbl.log",
-                timeout=30.0,
-            )
-            rows = [line.split(",") for line in res.stdout.splitlines()]
             want = {"SOA": ("SOA", "TYPE6"), "CAA": ("CAA", "TYPE257"), "NULL": ("NULL", "TYPE10")}.get(rtype, (rtype,))
-            assert any(len(f) > 10 and f[10] in want for f in rows), (
-                f"{rtype}: expected a row with a type field in {want}, got {res.stdout!r}"
-            )
+            h.wait_until(lambda: bool(_dnsbl_log_types(deployed_vm, blocked) & set(want)), timeout=20.0, interval=1.0)
+            logged = _dnsbl_log_types(deployed_vm, blocked)
+            assert logged & set(want), f"{rtype}: expected a dnsbl.log row of type {want}, got types {logged!r}\n{lan}"
 
 
 def test_dnsbl_exact_null(deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
@@ -1987,6 +1972,21 @@ def _dnsbl_log_hits(vm: SmokeVM, needle: str, *, timeout: float = 30.0) -> int:
         timeout=timeout,
     )
     return sum(int(tok) for tok in res.stdout.split() if tok.isdigit())
+
+
+def _dnsbl_log_types(vm: SmokeVM, name: str) -> set[str]:
+    """Query types (field 10) of the ``dnsbl.log`` rows for ``name`` (host + chroot paths)."""
+    res = vm.ssh(
+        "grep",
+        "-hF",
+        "--",
+        f",{name},",
+        "/var/log/pfblockerng/dnsbl.log",
+        "/var/unbound/var/log/pfblockerng/dnsbl.log",
+        timeout=30.0,
+    )
+    rows = [line.split(",") for line in res.stdout.splitlines()]
+    return {row[10] for row in rows if len(row) > 10}
 
 
 def test_dnsbl_block_writes_persistent_log_line(

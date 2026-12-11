@@ -2380,6 +2380,22 @@ class TestOperateDnsbl:
             f"expected one alert row for the client, got {logs!r}"
         )
 
+    def test_resolvers_own_lookup_of_a_name_without_an_alert_is_decided_once(self, monkeypatch: Any) -> None:
+        # Issue #4606: only an unreported IDN alert keeps the validator's verdict out of the
+        # memo; any other name is stored at NEW and not evaluated again at MODDONE.
+        self._enable(monkeypatch)
+        evaluated: list[str] = []
+        real = pfb_unbound.evaluate_domain
+
+        def _counting(q_name: str, *args: Any) -> Any:
+            evaluated.append(q_name)
+            return real(q_name, *args)
+
+        monkeypatch.setattr(pfb_unbound, "evaluate_domain", _counting)
+        for event in (MODULE_EVENT_NEW, MODULE_EVENT_MODDONE):
+            pfb_unbound.operate(0, event, make_qstate("good.com.", qtype=43, is_valrec=1), None)
+        assert evaluated == ["good.com"], f"expected one evaluation, got {evaluated!r}"
+
     def test_idn_alert_overlapping_whitelisted_regex_emits_alert_log(self, monkeypatch: Any) -> None:
         self._enable(monkeypatch)
         pfb_unbound.pfb["idn_mode"] = pfb_unbound.IDN_MODE_CONFUSABLE
