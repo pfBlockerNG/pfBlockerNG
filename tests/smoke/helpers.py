@@ -3936,6 +3936,7 @@ def reboot_vm(
     *,
     timeout: float = DEFAULT_BOOT_TIMEOUT,
     require_pkg_metadata: bool = False,
+    wait_unbound: bool = True,
 ) -> None:
     """Reboot, observe the guest go offline, then a new ``kern.boottime``, then await full readiness.
 
@@ -4049,8 +4050,10 @@ def reboot_vm(
     if flag.returncode != 0:
         raise RuntimeError(f"reboot_vm: earlyshellcmd did not restore {PFB_CRON_DISABLE_PATH} before tests resumed")
     _write_cron_disable_flag(vm)
-    # Extra over a bare boot: the reboot tests probe DNS, so wait for Unbound to answer.
-    wait_unbound_ready(vm)
+    # Extra over a bare boot: the reboot tests probe DNS, so wait for Unbound to answer. pfB-DNS in Standalone mode
+    # stops Unbound at boot, so its callers pass wait_unbound=False and wait for pfB-DNS instead.
+    if wait_unbound:
+        wait_unbound_ready(vm)
 
 
 # pfBlockerNG archives its IP aliastables + DNSBL DB here for RAMDISK installs; the

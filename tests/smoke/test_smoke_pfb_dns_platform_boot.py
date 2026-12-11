@@ -40,7 +40,7 @@ def test_first_boot_serves_the_resolvers_acl_in_the_mode_set(gw: Gateway, mode: 
     vm = gw.vm
     refuse = [_acl(f"{ACL_NAME} boot", "refuse", CLIENT_LAN_IP, "32")]
     with _client_alias(gw.client, BYPASSED_ALIAS_IP), _resolver_acls(vm, refuse, wait_unbound=mode == "unbound"):
-        h.reboot_vm(vm)
+        h.reboot_vm(vm, wait_unbound=mode == "unbound")
         _wait(lambda: _vip_for_the_alias(gw), "pfB-DNS serves after the boot", vm, timeout=300.0)
         listeners = _listeners(vm)
         # the Outpost (sockstat: pfb-outpos) binds the sockets and keeps a copy of each (#4303); pfb-core serves them
