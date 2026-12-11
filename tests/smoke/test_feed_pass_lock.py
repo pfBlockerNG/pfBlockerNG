@@ -54,9 +54,7 @@ _START_LINE = "===[  Aliastables / Rules  ]"
 # pass and 1 for a failed one. The exact code is asserted, not "non-zero", so the three stay apart. Since #4260 the
 # verb starts the Update through Core, whose Update program defers, and says so for the Update Core reports skipped.
 _EX_TEMPFAIL = 75
-_DEFERRAL_MESSAGE = (
-    "pfBlockerNG feed pass deferred: Core skipped the Update: another pass holds its lock, or pfBlockerNG is disabled"
-)
+_DEFERRAL_MESSAGE = "pfBlockerNG feed pass deferred: Core skipped the Update; Core's Update log says why"
 
 # Real on-box lock holder: acquires the SAME flock the funnels use, signals
 # readiness, then waits for the stop file. Self-terminating (120 s deadline)
