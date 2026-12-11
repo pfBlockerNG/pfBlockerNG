@@ -2361,6 +2361,25 @@ class TestOperateDnsbl:
         )
         assert logs == [], f"expected no dnsbl.log row, got {logs!r}"
 
+    def test_idn_alert_still_logged_for_the_client_after_the_resolvers_own_lookup(self, monkeypatch: Any) -> None:
+        # Issue #4606: the validator's lookup must not use up the alert; the first client
+        # query for the name still logs it, against that client.
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["idn_mode"] = pfb_unbound.IDN_MODE_CONFUSABLE
+        pfb_unbound.pfb["python_idn_block_malicious"] = False
+        pfb_unbound.pfb["python_idn_escalate_suspicious"] = False
+        logs: list[tuple[str, str]] = []
+        monkeypatch.setattr(pfb_unbound, "pfb_log", lambda path, line: logs.append((path, line)))
+
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, make_qstate("xn--bnk-1ce.com.", qtype=43, is_valrec=1), None)
+        qstate = make_qstate("xn--bnk-1ce.com.", qtype=RR_A, q_ip="192.168.1.66")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+
+        rows = [line.split(",") for _, line in logs]
+        assert [(row[3], row[5]) for row in rows] == [("192.168.1.66", "Homoglyph_Alert")], (
+            f"expected one alert row for the client, got {logs!r}"
+        )
+
     def test_idn_alert_overlapping_whitelisted_regex_emits_alert_log(self, monkeypatch: Any) -> None:
         self._enable(monkeypatch)
         pfb_unbound.pfb["idn_mode"] = pfb_unbound.IDN_MODE_CONFUSABLE

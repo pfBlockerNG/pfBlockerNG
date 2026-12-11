@@ -668,7 +668,7 @@ def test_dnsbl_listed_name_any_query_type_gets_module_nodata(
             assert _dnsbl_log_hits(deployed_vm, blocked) > hits_before, (
                 f"dnsbl.log did not grow after the {rtype} query (before: {hits_before})\n{lan}"
             )
-            # The newest row for the name carries the query's own type in field 10, never A.
+            # Each type is asked once, so a row for the name carries that type in field 10, never A.
             res = deployed_vm.ssh(
                 "grep",
                 "-hF",
@@ -678,10 +678,11 @@ def test_dnsbl_listed_name_any_query_type_gets_module_nodata(
                 "/var/unbound/var/log/pfblockerng/dnsbl.log",
                 timeout=30.0,
             )
-            row = (res.stdout.strip().splitlines() or [""])[-1]
+            rows = [line.split(",") for line in res.stdout.splitlines()]
             want = {"SOA": ("SOA", "TYPE6"), "CAA": ("CAA", "TYPE257"), "NULL": ("NULL", "TYPE10")}.get(rtype, (rtype,))
-            fields = row.split(",")
-            assert len(fields) > 10 and fields[10] in want, f"{rtype}: expected type field in {want}, got row {row!r}"
+            assert any(len(f) > 10 and f[10] in want for f in rows), (
+                f"{rtype}: expected a row with a type field in {want}, got {res.stdout!r}"
+            )
 
 
 def test_dnsbl_exact_null(deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
