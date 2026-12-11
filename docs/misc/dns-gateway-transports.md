@@ -263,7 +263,7 @@ argument can match locally although Unbound refuses to load that configuration.
 A `--doh-trusted` value is a prefix (host bits masked) or a bare address (/32, /128). One that is neither is logged and
 ignored; it never stops the gateway.
 
-PROXY header library behaviour (go-proxyproto v0.15.0), pinned by tests: version 1 and version 2 headers from a trusted
+PROXY header library behaviour (go-proxyproto v0.16.0), pinned by tests: version 1 and version 2 headers from a trusted
 peer are accepted; a LOCAL command and an AF_UNIX source leave the client as the TCP peer; a malformed header, or a
 PROXY command with an unspecified address family, ends the connection. The header sent on to Unbound names the
 resolved client; a cross-family destination is normalized for PROXYv2 independently of the actual receiving IP
