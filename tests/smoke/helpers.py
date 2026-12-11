@@ -3526,6 +3526,27 @@ def reload(
     _require_pfb_dns_serving(vm)
 
 
+def reload_skipped(vm: SmokeVM, scope: str = "update", *, reason: str = "pfBlockerNG is disabled") -> None:
+    """Run the ``scope`` reload (:func:`reload`'s verbs) and require Core to skip its Update for ``reason``.
+
+    The verb exits 75 for a skipped Update; Core's record of the Update reads ``skipped`` and its log names the reason.
+    """
+    if scope not in _SCOPE_TO_PFBTRIGGER:
+        raise ValueError(f"reload_skipped scope must be update/updateip/updatednsbl, got {scope!r}")
+    s, f, t = _SCOPE_TO_PFBTRIGGER[scope]
+    result = vm.ssh(PHP_BIN, PFB_CLI, "pfb_trigger", f"scope={s}", f"force={f}", f"trigger={t}", timeout=600)
+    assert result.returncode == 75, (
+        f"reload({scope}) must be skipped (rc=75), got rc={result.returncode}: "
+        f"stdout={result.stdout[-2000:]!r} stderr={result.stderr!r}"
+    )
+    update = core_update_view(vm)["update"] or {}
+    assert update.get("result") == "skipped", f"Core's last Update must read skipped, got {update}"
+    log = core_update_log(vm)
+    assert f"the Update is skipped: {reason}" in log, (
+        f"the Update's log must name the skip's reason {reason!r}; got {log[-2000:]!r}"
+    )
+
+
 def reload_deprecated_verb(vm: SmokeVM, verb: str, *, timeout: float = 600.0) -> None:
     """Invoke a deprecated pfblockerng CLI verb (ADR-43 Phase 3 adapter coverage only).
 

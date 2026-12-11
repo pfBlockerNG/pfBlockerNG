@@ -278,8 +278,10 @@ def test_tick_cron_entry_retired(deployed_vm: SmokeVM) -> None:
     # was left in, never to a hardcoded state (the later tests here need it enabled).
     original_enabled = h.config_get(vm, _ENABLE_CB_CFG)
     try:
+        # issue #4563: while the master switch is off, Core skips an Update; the save's apply still runs
         h.set_package_enabled(vm, False)
-        h.reload(vm, "update")
+        h.reload_skipped(vm, "update")
+        h.apply_update(vm)
         h.assert_no_pfb_cron_entry(vm, "disabled apply")
 
         h.set_package_enabled(vm, True)
