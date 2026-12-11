@@ -262,6 +262,10 @@ install)
     if [ -n "${PFB_STUB_DELETE_CONFIG_XML:-}" ]; then
         rm -f "${PFB_STUB_DELETE_CONFIG_XML}"
     fi
+    # The package's payload replaces the boot hook with the one it ships.
+    if [ -n "${PFB_STUB_EXTRACT_HOOK:-}" ]; then
+        cp "${PFB_STUB_EXTRACT_HOOK}" "${ROOT}/usr/local/etc/rc.d/pfblockerng_repo_generate.sh"
+    fi
     if [ -n "${PFB_STUB_POSTINSTALL_FAIL:-}" ]; then
         if [ -n "${PFB_STUB_SCRIPT_FAILED_GLUED:-}" ]; then
             printf '  thrown</pre>'
@@ -722,11 +726,34 @@ def test_fresh_box_gets_the_restore_copy_under_the_install_root() -> None:
     with tempfile.TemporaryDirectory() as root:
         copy = Path(root) / "usr" / "local" / "etc" / "rc.d" / "pfblockerng_repo_restore.sh"
 
-        proc = _run_install(root, "stable")
+        # Where the hook writes its copy by default: install.sh's own run of the hook,
+        # before anything is published, must write nothing there or anywhere else.
+        sentinel = Path(root) / "host-rc.d" / "pfblockerng_repo_restore.sh"
+        sentinel.parent.mkdir()
+
+        proc = _run_install(root, "stable", extra_env={"PFB_RESTORE_HOOK": str(sentinel)})
 
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert copy.read_bytes() == _HOOK.read_bytes()
         assert copy.stat().st_mode & 0o777 == 0o755
+        assert not sentinel.exists()
+        assert "wrote the restore script" not in proc.stderr, proc.stderr
+
+
+def test_an_older_package_never_leaves_a_restore_copy_without_the_restore() -> None:
+    """Scenario (#4586): the channel's build ships a boot hook from before the restore
+    existed, and installing it replaces the hook install.sh published. The restore copy is
+    still install.sh's own hook, so the box keeps a working restore."""
+    with tempfile.TemporaryDirectory() as root:
+        older = Path(root) / "older-hook.sh"
+        older.write_text("#!/bin/sh\n# a boot hook from before #4586\nexit 0\n")
+        copy = Path(root) / "usr" / "local" / "etc" / "rc.d" / "pfblockerng_repo_restore.sh"
+
+        proc = _run_install(root, "stable", extra_env={"PFB_STUB_EXTRACT_HOOK": str(older)})
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert _hook_path(root).read_bytes() == older.read_bytes()
+        assert copy.read_bytes() == _HOOK.read_bytes()
 
 
 def test_conf_resolved_url_line_prints_to_stdout() -> None:
