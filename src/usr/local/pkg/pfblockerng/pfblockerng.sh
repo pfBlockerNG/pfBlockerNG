@@ -341,7 +341,7 @@ dnsbl_cache() {
 #                       and the driver before #4530 wrote (#4327, #4303, #4449, #4534), the 3.x files, and the DNS statistics
 #                       of the nightlies that kept Core's database there (#4498 to #4545; owner: not carried over);
 #   PFB_PKGDB_ADOPTED = the driver files 4.0 kept there (PFB_OUTPOST_ADOPTED), each only once /var/db/pfb_outpost holds a
-#                       copy of it: one the install could not copy stays;
+#                       copy of it (a regular file, not a link): one the install could not copy stays;
 #   a twin in core/    = a folder core/ holds too, or one of Core's own files (moveCoreDB's names) that core/ holds: Core
 #                       never moves it (a downgrade made it again) and reads only its own copy. A folder holding anything
 #                       not $pfbowner's stays whole.
@@ -375,7 +375,7 @@ pkgdb_retire() {
 		find "${pfbpkgdb}/${_f}" -maxdepth 0 -type f -user "${pfbowner}" -delete 2>/dev/null
 	done
 	for _f in ${PFB_PKGDB_ADOPTED}; do
-		[ -f "${pfboutpostdir}/${_f}" ] || continue
+		[ -f "${pfboutpostdir}/${_f}" ] && [ ! -L "${pfboutpostdir}/${_f}" ] || continue
 		find "${pfbpkgdb}/${_f}" -maxdepth 0 -type f -user "${pfbowner}" -delete 2>/dev/null
 	done
 

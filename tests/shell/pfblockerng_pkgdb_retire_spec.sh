@@ -161,6 +161,25 @@ pfblockerng/.pfb_cron_disable
 pfblockerng/core'
   End
 
+  # A link in the driver's folder is no copy the install made: the top file it may name stays.
+  retire_outpost_link() {
+    echo 'ledger' > "${pfbpkgdb}/pfb_due_ledger.json"
+    ln -s "${pfbpkgdb}/pfb_due_ledger.json" "${pfboutpostdir}/pfb_due_ledger.json"
+    pkgdb_retire
+    tree
+  }
+
+  It 'keeps a moved driver file when the driver holds only a link at its name'
+    When call retire_outpost_link
+    The output should equal 'outside
+outside/keep.txt
+pfb_outpost
+pfb_outpost/pfb_due_ledger.json
+pfblockerng
+pfblockerng/core
+pfblockerng/pfb_due_ledger.json'
+  End
+
   # Another account's files stay: the run is asked to remove the files of a uid that owns none of them.
   retire_as_other() {
     seed_leftovers

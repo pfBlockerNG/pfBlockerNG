@@ -48,19 +48,20 @@ TOP_LEFTOVERS = (
     "ip_lists.xxhash128",
     "pfb_apply_cursors.json",
     "pfb_apply_reconcile.lock",
-    "pfb_due_ledger.json",
     "pfb_due_ledger.json.lock",
     "pfb_feed_pass.lock",
     "pfb_geo_catalog.jsonl",
     "pfb_outpost_issues.json",
-    "pfb_sync_copied.json",
     "pfb_sync_copied.json.lock",
     "pfb_sync_receive.json.lock",
-    "pfb_sync_status.json",
     "pfb_sync_status.json.lock",
     "pfbdnsblsuppression.txt",
-    "software_update.json",
 )
+# The driver files 4.0 kept at the top (PFB_OUTPOST_ADOPTED): each goes only once /var/db/pfb_outpost holds a copy.
+# .pfb_cron_disable is the one the driver's folder never holds on the smoke box (cron stays on), so it must stay.
+OUTPOST = "/var/db/pfb_outpost"
+ADOPTED = ("pfb_due_ledger.json", "pfb_sync_copied.json", "pfb_sync_status.json", "software_update.json")
+UNCOPIED = ".pfb_cron_disable"
 CHROOT_LEFTOVERS = (
     "pfb_py_reload",
     "pfb_py_reload.applied",
@@ -77,6 +78,7 @@ pytestmark = pytest.mark.smoke
 class UpgradeObservation:
     feed: str  # the DNSBL feed's source, at the top
     before: dict[str, str]  # the top of /var/db/pfblockerng before the upgrade: name -> "<type>|<owner>"
+    copied: set[str]  # which of ADOPTED and UNCOPIED the driver's folder held as a file before the upgrade
     after: dict[str, str]  # and after it
     chroot_after: str  # which of the module's leftovers, and unbound.conf, are in /var/unbound after it
     outside_after: str  # what the links named, after it
@@ -110,7 +112,7 @@ def _sinkholes(vm: SmokeVM, domain: str) -> bool:
 
 
 def _plant(vm: SmokeVM) -> None:
-    top = " ".join(TOP_LEFTOVERS)
+    top = " ".join((*TOP_LEFTOVERS, *ADOPTED, UNCOPIED))
     chroot = " ".join(CHROOT_LEFTOVERS)
     script = (
         "set -e; "
@@ -146,6 +148,9 @@ def observation(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) -> 
         hv.install_build(vm, prev_pkg, "previous", node="A", phase="the downgrade (#4586)")
         _plant(vm)
         before = _top(vm)
+        names = " ".join((*ADOPTED, UNCOPIED))
+        held = vm.ssh(f'cd {OUTPOST} && for n in {names}; do [ -f "$n" ] && [ ! -L "$n" ] && echo "$n"; done; true')
+        copied = set(held.stdout.split())
         # When the upgrade runs
         hv.install_build(vm, Path(os.environ["SMOKE_PKG"]), "branch", node="A", phase="the upgrade")
         await_core_up(vm)
@@ -157,6 +162,7 @@ def observation(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) -> 
         yield UpgradeObservation(
             feed=os.path.basename(feed),
             before=before,
+            copied=copied,
             after=after,
             chroot_after=chroot_after,
             outside_after=outside_after,
@@ -165,7 +171,8 @@ def observation(smoke_vm: SmokeVM, stub_dns: _StubDnsServer, prev_pkg: Path) -> 
         )
     finally:
         h.collect_host_diagnostics(vm)
-        vm.ssh(f"/bin/rm -rf {OUTSIDE} {TOP}/{TWIN} {TOP}/core/{TWIN} {TOP}/{LINKED} {TOP}/{FOREIGN}", timeout=60)
+        planted = f"{TOP}/{TWIN} {TOP}/core/{TWIN} {TOP}/{LINKED} {TOP}/{FOREIGN} {TOP}/{UNCOPIED}"
+        vm.ssh(f"/bin/rm -rf {OUTSIDE} {planted}", timeout=60)
         if hv.build_of(vm) != "branch":  # a failure between the two installs leaves the older build
             hv.install_build(vm, Path(os.environ["SMOKE_PKG"]), "branch", node="A", phase="restore the branch build")
 
@@ -175,6 +182,19 @@ def test_the_upgrade_removes_every_leftover_the_issue_lists(observation: Upgrade
     assert planted == list(TOP_LEFTOVERS), f"not every leftover was planted before the upgrade: {observation.before}"
     left = sorted(n for n in TOP_LEFTOVERS if n in observation.after)
     assert left == [], f"the upgrade left these at the top of {TOP}: {left}\nafter: {observation.after}"
+
+
+def test_the_upgrade_removes_a_moved_driver_file_only_once_the_driver_holds_a_copy(
+    observation: UpgradeObservation,
+) -> None:
+    names = (*ADOPTED, UNCOPIED)
+    assert all(n in observation.before for n in names), f"not every driver file was planted: {observation.before}"
+    assert UNCOPIED not in observation.copied, f"the driver's folder holds {UNCOPIED}: {observation.copied}"
+    assert observation.copied, f"the driver's folder held none of {ADOPTED} to check the removal against"
+    left = sorted(n for n in names if n in observation.after)
+    assert left == sorted(set(names) - observation.copied), (
+        f"the driver held copies of {sorted(observation.copied)}; at the top after the upgrade: {left}"
+    )
 
 
 def test_the_upgrade_removes_the_unbound_python_leftovers_and_keeps_unbound_conf(
