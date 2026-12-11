@@ -53,8 +53,8 @@
 # /etc/version can carry a pre-release suffix the matrix's version never does
 # (issue #1786), and the producers strip it identically so a pre-release box and
 # the publisher agree on one catalog dir (issue #1965). Arch-less since issue #1806 (NO_ARCH) — the catalog
-# no longer has a per-arch leaf, so this hook no longer calls `pkg` at all (it
-# used to read `pkg config abi` only to derive that leaf).
+# no longer has a per-arch leaf, so detection no longer calls `pkg` (it used to
+# read `pkg config abi` only to derive that leaf); only the restore step does.
 #
 # The emitted conf body is BYTE-IDENTICAL to `build-repo.sh --print-conf` and
 # `build-repo-portable.py --print-conf` (pinned by tests/test_repo_conf_generators.py).
