@@ -167,7 +167,7 @@ func TestBlacklistExtraHonorsEveryCommaJoinedSelection(t *testing.T) {
 	if err != nil || !bl.Enabled {
 		t.Errorf("BlacklistExtra = %+v, %v: the second selected token (ut1) enables the job", bl, err)
 	}
-	// The selection is valid in each, so the item's own checks are what refuse it.
+	// Each has a valid selection except "a selection not a string", so the item's own checks are what refuse the others.
 	notString := section("ut1", item("ut1", "UT1"))
 	notString["blacklist_selected"] = []any{"ut1"}
 	feedList := item("ut1", "UT1")

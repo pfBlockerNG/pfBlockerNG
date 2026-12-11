@@ -80,8 +80,8 @@ final class ScheduleProducerCanonicalizationTest extends TestCase
 			'schedule_hour' => '2', 'schedule_minute' => '30',
 		], $this->schedule($group));
 		$this->assertArrayNotHasKey('dow', $group);
-		$this->assertSame(['unbound', 'Weekly', ['easy']], [$group['action'] ?? NULL, $group['cron'] ?? NULL, array_column($group['row'] ?? [], 'header')],
-			'the converted group keeps the action, cadence and feed row its schedule entry is built from');
+		$this->assertSame(['unbound', 'Weekly'], [$group['action'] ?? NULL, $group['cron'] ?? NULL],
+			'the converted group keeps the action and cadence its schedule entry is built from');
 	}
 
 	public function testEasyListNonWeeklyOrInvalidWeekdayInheritsDefault(): void

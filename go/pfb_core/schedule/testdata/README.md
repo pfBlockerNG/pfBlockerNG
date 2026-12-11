@@ -64,7 +64,8 @@ The expectations were produced by the old path (PHP 8.4 reading the host's syste
   (a PHP array); config.xml never holds one, and the corpus has none.
 - The `blacklist` section replays `BlacklistExtra`, which only tests call: Core's scheduler builds its model with
   `ModelFromSettings`, from the `categoryUpdates` and providers the PHP schedule projection reads. That projection splits
-  `blacklist_selected` and keeps its valid ids, where the old path rejected the whole list (`selected-invalid`).
+  `blacklist_selected` and keeps its valid ids, and leaves out an invalid item (a bad xml, title, feed or categories,
+  Shallalist, a repeated id), where the old path rejected the whole section (`selected-invalid`, `item-xml-comma`).
 - `extras` was built by `pfb_schedule_runtime_config()` itself, never read from config; Core types it, so the old path's
   check of a missing `dcc` has no case.
 - `pfb_schedule_plan()`'s `$since` and `$next_occurrence` arguments are always the defaults in production; Core has
