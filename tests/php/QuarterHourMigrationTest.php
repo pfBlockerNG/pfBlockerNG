@@ -33,7 +33,7 @@ final class QuarterHourMigrationTest extends TestCase
 		));
 	}
 
-	public function testScheduleRuntimeWorksWhenExtraModuleIsLoadedStandalone(): void
+	public function testScheduleMigrationWorksWhenExtraModuleIsLoadedStandalone(): void
 	{
 		$extra = var_export(__DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc', TRUE);
 		$script = <<<PHP
@@ -45,12 +45,6 @@ final class QuarterHourMigrationTest extends TestCase
 	'installedpackages/pfblockernglistsv4/config' => [],
 	'installedpackages/pfblockernglistsv6/config' => [],
 	'installedpackages/pfblockerngdnsbl/config' => [],
-	'installedpackages/pfblockerngblacklist' => [
-		'blacklist_enable' => 'Enable',
-		'blacklist_selected' => 'ut1',
-		'blacklist_freq' => 'EveryDay',
-		'item' => [['xml' => 'ut1', 'selected' => 'ads', 'title' => 'UT1', 'feed' => 'https://example.test/ut1']],
-	],
 ];
 function config_get_path(string \$path, mixed \$default = NULL): mixed
 {
@@ -79,11 +73,7 @@ require {$extra};
 	\$v6 => [],
 	\$dns => [],
 ], static fn (): int => 0);
-\$runtime = pfb_schedule_runtime_config();
-echo json_encode([
-	'group' => \$migrated[\$v4][0],
-	'blacklist_enabled' => \$runtime['entries']['extra:bl']['enabled'] ?? NULL,
-], JSON_THROW_ON_ERROR);
+echo json_encode(['group' => \$migrated[\$v4][0]], JSON_THROW_ON_ERROR);
 PHP;
 		$descriptors = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
 		$process = proc_open([PHP_BINARY, '-r', $script], $descriptors, $pipes);
@@ -134,7 +124,6 @@ PHP;
 		$this->assertSame('6', $group['schedule_hour']);
 		$this->assertSame('45', $group['schedule_minute']);
 		$this->assertArrayNotHasKey('dow', $group);
-		$this->assertTrue($output['blacklist_enabled']);
 	}
 
 	public function testRegistryAddsCanonicalScheduleFieldsAndFreshSkipfeedDefault(): void

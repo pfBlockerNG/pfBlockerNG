@@ -522,7 +522,7 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 		$this->assertNothingWritten($before, 'a stale revision');
 	}
 
-	// ----- an override keeps a whole slot (the runtime model rejects an override on with a partial one) -----
+	// ----- an override keeps a whole slot (Core's schedule model rejects an override on with a partial one) -----
 
 	/** @return array<string, array{0: int, 1: int, 2: int}> */
 	public static function slots(): array
@@ -530,17 +530,14 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 		return ['3/0/0' => [3, 0, 0], '7/0/0, the default' => [7, 0, 0], '1/23/45' => [1, 23, 45]];
 	}
 
-	/** The runtime model pfb_schedule_runtime_config() builds from config.xml now, which must hold. @return array<string, mixed> */
-	private function runtimeModel(): array
+	/** The override slot of group $index as the next read answers it: what Core builds its schedule model from. @return array<string, mixed> */
+	private function readSlot(int $index): array
 	{
-		$GLOBALS['pfb_test_logger_calls'] = [];
-		$model = pfb_schedule_runtime_config();
-		$this->assertNotNull($model, 'the runtime model rejects config.xml: ' . json_encode($GLOBALS['pfb_test_logger_calls']));
-		return $model;
+		return array_intersect_key($this->read()['settings']['schedule']['groups'][$index], array_flip(['id', 'override', 'weekday', 'hour', 'minute']));
 	}
 
 	#[DataProvider('slots')]
-	public function testAnOverrideTurnedOnOnAGroupWithNoStoredSlotLeavesAValidRuntimeModelWithThatSlot(int $weekday, int $hour, int $minute): void
+	public function testAnOverrideTurnedOnOnAGroupWithNoStoredSlotReadsBackWithThatSlot(int $weekday, int $hour, int $minute): void
 	{
 		$before = $GLOBALS['config'];
 
@@ -555,8 +552,8 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 			self::V4 . '/1/schedule_hour' => [NULL, (string) $hour],
 			self::V4 . '/1/schedule_minute' => [NULL, (string) $minute],
 		], $before, $reply);
-		$this->assertSame(['weekday' => $weekday, 'hour' => $hour, 'minute' => $minute], $this->runtimeModel()['entries']['ipv4:B_f_v4']['override'],
-			'the model of config.xml carries the override with the slot Core wrote');
+		$this->assertSame(['id' => 'ipv4/B', 'override' => TRUE, 'weekday' => $weekday, 'hour' => $hour, 'minute' => $minute], $this->readSlot(1),
+			'the next read answers the override with the slot Core wrote');
 	}
 
 	public function testChangingOneFieldOfAnOverrideWritesTheWholeSlotAndRepairsAPartialOne(): void
@@ -572,7 +569,7 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 		});
 
 		$this->assertWrittenOnly([self::V4 . '/0/schedule_hour' => [NULL, '6'], self::V4 . '/0/schedule_minute' => [NULL, '0']], $before, $reply);
-		$this->assertSame(['weekday' => 5, 'hour' => 6, 'minute' => 0], $this->runtimeModel()['entries']['ipv4:A_f_v4']['override']);
+		$this->assertSame(['id' => 'ipv4/A', 'override' => TRUE, 'weekday' => 5, 'hour' => 6, 'minute' => 0], $this->readSlot(0));
 	}
 
 	public function testAnOverrideThatDoesNotChangeIsLeftWithItsStoredSlotWhateverItIs(): void
@@ -618,7 +615,7 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 
 	// ----- what the read normalizes -----
 
-	/** @return array<string, array{0: ?string, 1: bool}> blacklist_enable as stored => what the runtime model makes of it */
+	/** @return array<string, array{0: ?string, 1: bool}> blacklist_enable as stored => what Core's schedule model makes of it (schedule.BlacklistExtra) */
 	public static function enableTokens(): array
 	{
 		return ['Enable' => ['Enable', TRUE], 'a token other than Disable' => ['on', TRUE], 'a case variant of Disable' => ['disable', TRUE],
@@ -632,12 +629,11 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 	}
 
 	#[DataProvider('enableTokens')]
-	public function testCategoryUpdatesReadAsTheRuntimeModelTakesBlacklistEnable(?string $token, bool $on): void
+	public function testCategoryUpdatesReadAsCoresScheduleModelTakesBlacklistEnable(?string $token, bool $on): void
 	{
 		$this->arrange([self::BLACKLIST => self::blacklist($token)]);
 
 		$this->assertSame($on, $this->read()['settings']['schedule']['categoryUpdates']);
-		$this->assertSame($on, $this->runtimeModel()['entries']['extra:bl']['enabled'], 'the runtime model enables the Blacklist job exactly then');
 	}
 
 	public function testCategoryUpdatesTurnedOnAreStoredAsEnableAndOffAsDisable(): void

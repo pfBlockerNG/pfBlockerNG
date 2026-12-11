@@ -1,13 +1,14 @@
 # Schedule evaluation parity corpus
 
 Language-neutral record of how the scheduler decides what runs (issue #3938, map #3813). Two runners replayed every case
-and had to agree with it; since the cutover (#3941) Core owns the scheduler, its state and its Extras plan, and only some of
-the PHP functions remain:
+and had to agree with it; since the cutover (#3941) Core owns the scheduler, its state and its Extras plan, and since the
+tick's retirement (#4614) its runtime model too. One PHP function remains:
 
 - Go: `go/pfb_core/schedule/corpus_test.go` (the Core package). The authority for every section, and the only runner of
-  `next_occurrence`, `plan`, `extra_plan`, `next_due`, `state_valid`, `set_pending` and `record_outcome`.
-- PHP: `tests/php/ScheduleCorpusTest.php`, through the production functions themselves, for the sections whose function is
-  still there: `quiet_hours`, `model` and `blacklist`. It skips the seven retired sections (`RETIRED` in that test).
+  `next_occurrence`, `plan`, `extra_plan`, `next_due`, `state_valid`, `set_pending`, `record_outcome`, `model` and
+  `blacklist`.
+- PHP: `tests/php/ScheduleCorpusTest.php`, through the production function itself, for the section whose function is
+  still there: `quiet_hours`. It skips the nine retired sections (`RETIRED` in that test).
 
 A retired section stays in the file: its cases are the frozen record of what the PHP function answered, and Go replays them
 alone. A change to one of them is a change to Core's behavior, decided in the Go runner.
@@ -44,8 +45,8 @@ The expectations were produced by the old path (PHP 8.4 reading the host's syste
 | `state_valid` | `pfb_schedule_state_read()` (removed, #3941) | `input`, the file's text | whether the file is a valid state |
 | `set_pending` | `pfb_schedule_state_set_pending()` (removed, #3941) | `state`, `occurrences` (id to occurrence) | the state written, or `"rejected"` |
 | `record_outcome` | `pfb_schedule_state_record_outcome()` (removed, #3941) | `state`, `item` (an id), `outcome` (`success`, `retry-cap-reached`), `now`, `expected_occurrence` (null or an occurrence) | the state written, or `"rejected"` |
-| `model` | `pfb_schedule_runtime_model()` | `general` (the General settings), `sections` (`ipv4`, `ipv6`, `dnsbl` group lists as config.xml holds them), `extras` (null, or `{dcc, bl: {enabled, cadence}}`) | `{scheduled, default, entries, config_hash}` with entries in config order, or `{reject}` with the logged reason |
-| `blacklist` | `pfb_schedule_runtime_config()`, the `extra:bl` it derives | `blacklist`, the Blacklist section | `{enabled, cadence}`, or `{reject}` with the logged reason |
+| `model` | `pfb_schedule_runtime_model()` (removed, #4614) | `general` (the General settings), `sections` (`ipv4`, `ipv6`, `dnsbl` group lists as config.xml holds them), `extras` (null, or `{dcc, bl: {enabled, cadence}}`) | `{scheduled, default, entries, config_hash}` with entries in config order, or `{reject}` with the logged reason |
+| `blacklist` | `pfb_schedule_runtime_config()` (removed, #4614), the `extra:bl` it derived | `blacklist`, the Blacklist section | `{enabled, cadence}`, or `{reject}` with the logged reason |
 
 ## What the corpus pins
 
@@ -61,7 +62,7 @@ The expectations were produced by the old path (PHP 8.4 reading the host's syste
 
 - Core takes the sections and rows of `model` and the Blacklist `item` as JSON lists. PHP also accepts an object there
   (a PHP array); config.xml never holds one, and the corpus has none.
-- `extras` is built by `pfb_schedule_runtime_config()` itself, never read from config; Core types it, so the old path's
+- `extras` was built by `pfb_schedule_runtime_config()` itself, never read from config; Core types it, so the old path's
   check of a missing `dcc` has no case.
 - `pfb_schedule_plan()`'s `$since` and `$next_occurrence` arguments are always the defaults in production; Core has
   neither. A model entry always has `has_active_rows` true (the runtime model only lists rows that have a URL and are not

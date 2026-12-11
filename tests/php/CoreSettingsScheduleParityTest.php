@@ -9,14 +9,14 @@ use PHPUnit\Framework\TestCase;
 /**
  * Issue #3941: freezes today's PHP behaviour for Core's `schedule` projection as the parity fixture
  * tests/core/fixtures/settings_schedule_parity.json; go/pfb_core/settings and go/pfb_core/schedule pass the same file.
- *   - A case is a config.xml: the settings adapter's read answers the case's `schedule` and the feed projections it holds, and
- *     pfb_schedule_runtime_config(), run as shipped on it, computes the case's `model` (null: it rejects the config). The adapter's
- *     own write validation accepts what its read answered.
+ *   - A case is a config.xml: the settings adapter's read answers the case's `schedule` and the feed projections it holds. The
+ *     adapter's own write validation accepts what its read answered. The case's `model` is the frozen record of what
+ *     pfb_schedule_runtime_config() computed from it (null: it rejected the config); that function went with the tick (#4614), and
+ *     go/pfb_core/schedule replays the model alone, from the config and from the projections.
  *   - A refused row is hostile input: the adapter's write validation refuses it, naming `field`.
  */
 #[CoversFunction('pfb_core_settings_backend')]
 #[CoversFunction('pfb_core_settings_request_refusal')]
-#[CoversFunction('pfb_schedule_runtime_config')]
 final class CoreSettingsScheduleParityTest extends TestCase
 {
 	private const FIXTURE = __DIR__ . '/../core/fixtures/settings_schedule_parity.json';
@@ -102,7 +102,7 @@ final class CoreSettingsScheduleParityTest extends TestCase
 
 	/** @param array<string, mixed> $case */
 	#[DataProvider('cases')]
-	public function testTodaysPhpGivesTheFixturesProjectionsAndModel(array $case): void
+	public function testTodaysPhpGivesTheFixturesProjections(array $case): void
 	{
 		self::arrange($case['config']);
 
@@ -114,23 +114,6 @@ final class CoreSettingsScheduleParityTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_lock_events'], 'a read takes no lock');
 		$this->assertNull(pfb_core_settings_request_refusal(['version' => 1, 'op' => 'write', 'expectedRevision' => $reply['revision'], 'settings' => $reply['settings']],
 			static fn(): array => []), "{$case['id']}: the adapter's write validation accepts what its read answered");
-
-		$model = pfb_schedule_runtime_config();
-
-		$this->assertSame($case['model'], self::shape($model), "{$case['id']}: pfb_schedule_runtime_config()");
-	}
-
-	/** @param ?array<string, mixed> $model @return ?array<string, mixed> the model as the fixture holds it */
-	private static function shape(?array $model): ?array
-	{
-		if ($model === NULL) {
-			return NULL;
-		}
-		$entries = [];
-		foreach ($model['entries'] as $id => $entry) {
-			$entries[] = ['id' => $id, 'cadence' => $entry['cadence'], 'enabled' => $entry['enabled'], 'override' => $entry['override']];
-		}
-		return ['scheduled' => $model['scheduled'], 'default' => $model['default'], 'entries' => $entries, 'config_hash' => $model['config_hash']];
 	}
 
 	/**

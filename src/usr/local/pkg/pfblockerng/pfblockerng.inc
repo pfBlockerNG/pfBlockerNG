@@ -6499,7 +6499,7 @@ function pfb_core_schedule_providers(array $blacklist): array {
 
 /**
  * Core's native `schedule` (issue #3941, docs/misc/core-api-protocol.md), from config.xml: the scheduler's inputs, each as
- * pfb_schedule_runtime_config() reads it (categoryUpdates: a blacklist_enable that is not empty and not Disable), a slot that is not
+ * Core's schedule.RuntimeModel and BlacklistExtra read it (categoryUpdates: a blacklist_enable that is not empty and not Disable), a slot that is not
  * valid as its default (Sunday 00:00). `groups` are the ones the feed projections project, in their order, so the groups of $feeds
  * (the feed projections: read here when not given) and nothing else.
  *
@@ -20763,7 +20763,7 @@ function pfb_sync_policy_digest(array $projection): string {
  * or duplicate row identity throws \InvalidArgumentException naming the section path (integer
  * segments only; every key shows as '*'); the message never carries a value. An aliasname is the
  * category editor's: not '0', word characters only, at most 24 for IPv4/IPv6 groups. A Blacklist
- * xml is the schedule runtime's identity (pfb_blacklist_identity_valid()) without the comma.
+ * xml is the schedule projection's identity (pfb_blacklist_identity_valid()) without the comma.
  *
  * @param array<string,mixed> $incoming  The sender's policy snapshot.
  * @param array<string,mixed> $current   The receiver's stored sections.
