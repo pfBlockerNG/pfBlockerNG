@@ -166,16 +166,17 @@ var wantBoundaries = []string{"snapshot", "work-list", "extras", "change-detecti
 	"dnsblip", "publish-dnsbl", "geoip-sets", "ip", "recompute", "suppression", "uber", "publish-ip", "apply", "post-hook",
 	"settle", "end"}
 
-// WHEN the loop takes its snapshot THEN it reads the adapter once, holds that revision's settings and, for an apply or a
-// manual Update alone, keeps the pending token as the adapter wrote it, in memory: a retry or scheduled walk never builds
-// what a pending change added, so it may not settle it (issue #4621).
+// WHEN the loop takes its snapshot THEN it reads the adapter once, holds that revision's settings and, for a walk of every
+// feed alone (an apply Update, or a manual Update of both scopes), keeps the pending token as the adapter wrote it, in
+// memory: a retry, scheduled or one-scope walk never builds all a pending change added, so it may not settle it (issue #4621).
 func TestTheSnapshotReadsTheAdapterOnceAndKeepsTheTokenInMemory(t *testing.T) {
 	for _, tc := range []struct {
-		trigger, want string // want: the token kept, as JSON ("" for none)
-	}{{"apply", `"tok-of-the-snapshot"`}, {"manual", `"tok-of-the-snapshot"`}, {"retry", ""}, {"scheduled", ""}} {
-		t.Run(tc.trigger, func(t *testing.T) {
+		trigger, scope, want string // want: the token kept, as JSON ("" for none)
+	}{{"apply", "both", `"tok-of-the-snapshot"`}, {"manual", "both", `"tok-of-the-snapshot"`}, {"manual", "ip", ""},
+		{"manual", "dnsbl", ""}, {"retry", "both", ""}, {"scheduled", "both", ""}} {
+		t.Run(tc.trigger+"/"+tc.scope, func(t *testing.T) {
 			fx := loopAnswering(t, plainReply)
-			u := fx.updater(t, Request{Trigger: tc.trigger, Scope: "both", Force: "none"})
+			u := fx.updater(t, Request{Trigger: tc.trigger, Scope: tc.scope, Force: "none"})
 			if err := u.run(); err != nil {
 				t.Fatalf("run = %v, want nil", err)
 			}
@@ -189,7 +190,7 @@ func TestTheSnapshotReadsTheAdapterOnceAndKeepsTheTokenInMemory(t *testing.T) {
 				t.Errorf("snapshot = initialized %t revision %d, want initialized at revision 7", snap.Initialized, snap.Revision)
 			}
 			if string(u.token) != tc.want {
-				t.Errorf("a %s Update's token = %q, want %q", tc.trigger, u.token, tc.want)
+				t.Errorf("a %s Update of scope %s: token = %q, want %q", tc.trigger, tc.scope, u.token, tc.want)
 			}
 		})
 	}

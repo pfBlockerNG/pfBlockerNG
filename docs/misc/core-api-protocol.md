@@ -1287,9 +1287,10 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   an `ip` Update builds and publishes nothing of DNSBL, a `dnsbl` Update nothing of the IP sets. The `pre` hook fires
   only when a pass runs. Exit status 75 of the apply makes the Update `skipped`, 2 fails it; what an apply that failed
   otherwise reported is settled before the Update fails. The pending token handed to the apply is the Core Updater's own
-  snapshot's, as the settings read gave it, and only an `apply` or a `manual` Update hands one: only a walk of every feed
-  of that snapshot builds what a pending change added. A `retry` or `scheduled` Update hands none, and its apply settles
-  nothing and moves no HA apply record; the change stays pending for the `apply` Update it asks for (issue #4621). The apply replaces a pending-changes marker that holds no valid token with a
+  snapshot's, as the settings read gave it, and only an `apply` Update or a `manual` Update of scope `both` hands one:
+  only a walk of every feed of that snapshot builds all a pending change added. A `retry`, `scheduled` or one-scope
+  `manual` Update hands none, and its apply settles nothing and moves no HA apply record; the change stays pending for the
+  `apply` Update it asks for (issue #4621). The apply replaces a pending-changes marker that holds no valid token with a
   fresh mark and files `pending_token_invalid` (#4263), so such a marker cannot fail every Update. The Core Updater's own state is
   `updater.json` in the state directory: the last request as above (`requested`, each id and the generation the apply was
   asked to load; `requestedRemoved`, each removal), and the feeds left pending (`pendingFeeds`), which keep, until an Update's settle succeeds, the earlier
@@ -1353,7 +1354,7 @@ writes no result and exits 2. A field that is `null` is absent; an unknown field
 checks the request's shape, and the apply honours `scope` when it acts. Each of `resources` and `removed` is still
 refused over 4,096 entries with `<list> holds more than 4096 entries`, a check that runs before the combined bound.
 
-For an `apply` or a `manual` Update, Core writes `pendingToken` as the settings read gave it (`platform.pendingToken`) and does not validate it. The apply reads
+For an `apply` Update or a `manual` Update of scope `both`, Core writes `pendingToken` as the settings read gave it (`platform.pendingToken`) and does not validate it. The apply reads
 a value outside the rule above as no token, so the request is not refused for it (issue #4263, owner 2026-11-23). When the pending-changes
 marker still holds such a token, the apply replaces it by a fresh mark (what was pending stays pending, for the next apply
 to settle) and files the issue `pending-marker` `apply`

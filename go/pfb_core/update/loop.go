@@ -202,9 +202,10 @@ func (u *updater) snapshot() error {
 		return errors.New("the settings are not initialized")
 	}
 	u.settings = st
-	// Only a walk of every feed of this snapshot, an apply or a manual Update, builds what a pending change added, so only its
-	// apply may settle the change (issue #4621): a retry or scheduled Update leaves it pending, for the apply Update it asks for.
-	if u.req.Trigger == "apply" || u.req.Trigger == "manual" {
+	// Only a walk of every feed of this snapshot, an apply Update or a manual Update of both scopes, builds all a pending
+	// change added, so only its apply may settle the change (issue #4621): a retry, scheduled or one-scope Update leaves it
+	// pending, for the apply Update it asks for.
+	if u.req.Trigger == "apply" || u.req.Trigger == "manual" && u.scope() == "both" {
 		u.token = st.PendingToken()
 	}
 	u.sinks.Line(false, "Core Updater: settings revision %d\n", snap.Revision)

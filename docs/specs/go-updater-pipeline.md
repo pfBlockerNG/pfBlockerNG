@@ -516,7 +516,7 @@ in the apply request:
 ```
 
 The apply settles exactly that token (`apply.inc:5617`), so a change marked while the Update ran stays pending. Only an
-`apply` or a `manual` Update hands it back: a `retry` or `scheduled` walk takes its own feeds alone and never builds what a
+`apply` Update or a `manual` Update of scope `both` hands it back: a `retry`, `scheduled` or one-scope walk never builds all a
 pending change added, so it hands no token and settles nothing (issue #4621).
 
 ### 9. DNSBL data

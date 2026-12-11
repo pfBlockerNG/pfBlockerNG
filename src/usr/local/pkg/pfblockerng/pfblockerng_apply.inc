@@ -1255,28 +1255,39 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 		'tableFailed' => $pfb_table_failed];
 }
 
+/** After a completed apply, a node holding an accepted policy records what of it cannot take effect. */
+function pfb_apply_findings_refresh(): void {
+	global $pfb;
+
+	if (pfb_sync_receive_state_read($pfb['outpostdir'])['accepted_digest'] !== NULL) {
+		pfb_sync_findings_record(pfb_sync_effective_findings(pfb_sync_effective_facts()), $pfb['outpostdir']);
+	}
+}
+
 /**
  * Settles what a real Update pass applied; $pfb_pending_seen is the pending mark it saw at its start. $pfb_failure, when given,
  * is why the apply did not complete (the version 2 apply's failures), recorded as the apply record's reason; it keeps the
  * due-ledger flag. Returns TRUE when the apply is settled as applied (or for a settings save), FALSE when it is recorded failed.
- * $pfb_settles is FALSE for a retry or scheduled Update (issue #4621): its walk took only its own feeds and built nothing a
- * pending change added, so it settles nothing and moves no apply record; it returns whether its apply completed.
+ * $pfb_settles is FALSE for a retry, scheduled or one-scope manual Update (issue #4621): its walk did not build all a pending
+ * change added, so it settles nothing and moves no apply record; it returns whether its apply completed.
  */
 function pfb_apply_settle(bool $pfb_accounting_pending, bool $pfb_filter_reload_unknown, ?string $pfb_pending_seen,
     int $pfb_pass_started, ?string $pfb_failure = NULL, bool $pfb_settles = TRUE): bool {
 	global $pfb;
 
 	if (!$pfb['save'] && !$pfb_settles) {
-		return !$pfb_accounting_pending && !$pfb_filter_reload_unknown && $pfb_failure === NULL;
+		$completed = !$pfb_accounting_pending && !$pfb_filter_reload_unknown && $pfb_failure === NULL;
+		if ($completed) {
+			pfb_apply_findings_refresh();
+		}
+		return $completed;
 	}
 	if (!$pfb['save']) {
 		$pending_cleared = !$pfb_accounting_pending && $pfb_failure === NULL && pfb_core_update_clear_pending_apply();
 		if ($pending_cleared && !$pfb_filter_reload_unknown) {
 			pfb_settle_pending_changes($pfb_pending_seen);
 			pfb_sync_apply_record('applied', $pfb['filter_configure'] ? 'update pass completed; firewall reload started' : 'update pass completed', $pfb['outpostdir'], FALSE, $pfb_pass_started);
-			if (pfb_sync_receive_state_read($pfb['outpostdir'])['accepted_digest'] !== NULL) {	// only a node holding an accepted policy reports what of it cannot take effect
-				pfb_sync_findings_record(pfb_sync_effective_findings(pfb_sync_effective_facts()), $pfb['outpostdir']);
-			}
+			pfb_apply_findings_refresh();
 			return TRUE;
 		}
 		$reason = $pfb_accounting_pending ? 'DNSBL accounting or reload not confirmed; pending changes kept'

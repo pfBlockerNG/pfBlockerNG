@@ -184,7 +184,7 @@ final class OutpostApplyTest extends TestCase
 	public function testADeltaIsAppliedFromItsPartsAndAdvancesTheCursor(): void
 	{
 		$apply = self::at([self::ABUSE => ['1', self::OLD]]) + ['pendingToken' => 'tok-1', 'apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['pendingToken' => 'tok-1']),
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['scope' => 'both', 'pendingToken' => 'tok-1']),
 			'core'    => [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], ['192.0.2.2'], self::NEW), self::text(['203.0.113.9']),
 				self::text(['192.0.2.2'])],
 		]];
@@ -203,8 +203,8 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame(self::NEW, $r['kernel']['pfB_Abuse_v4'], 'pfctl -T show equals the canonical set');
 		$this->assertSame(['schema' => 1, 'resources' => [self::ABUSE => ['generation' => '2', 'digest' => self::digest(self::NEW), 'entries' => 3]]],
 			$r['cursors']);
-		$this->assertSame([['version' => 2, 'applied' => [self::ABUSE => '2'], 'changedAliases' => ['pfB_Abuse_v4'], 'ipChanged' => FALSE]],
-			$r['resultLines']);
+		$this->assertSame([['version' => 2, 'applied' => [self::ABUSE => '2'], 'changedAliases' => ['pfB_Abuse_v4'], 'ipChanged' => FALSE,
+			'dnsblChanged' => FALSE]], $r['resultLines']);
 		$this->assertFalse($r['pending'], "the request's pending token is settled");
 	}
 
@@ -333,27 +333,30 @@ final class OutpostApplyTest extends TestCase
 		$this->assertTrue($r['pending'], 'the later mark is still pending');
 	}
 
-	/** @return array<string, array{0: string, 1: array<string, mixed>, 2: ?string, 3: string, 4: bool}> trigger, the step's pending state, the request's token, the apply record after, still pending */
+	/** @return array<string, array{0: string, 1: array<string, mixed>, 2: ?string, 3: string, 4: bool, 5?: string}> trigger, the step's pending state, the request's token, the apply record after, still pending, the scope */
 	public static function triggersThatSettle(): array
 	{
 		return [
 			'a retry walks its failed feeds alone'   => ['retry', ['pending' => TRUE], NULL, 'waiting', TRUE],
 			'a scheduled walk takes its due feeds'   => ['scheduled', ['pending' => TRUE], NULL, 'waiting', TRUE],
-			'a manual Update walks every feed'       => ['manual', ['pendingToken' => 'tok-7'], 'tok-7', 'applied', FALSE],
-			'an apply Update builds what is pending' => ['apply', ['pendingToken' => 'tok-7'], 'tok-7', 'applied', FALSE],
+			'a manual Update walks every feed'       => ['manual', ['pendingToken' => 'tok-7'], 'tok-7', 'applied', FALSE, 'both'],
+			'a manual Update of one scope'           => ['manual', ['pending' => TRUE], NULL, 'waiting', TRUE, 'ip'],
+			'an apply Update builds what is pending' => ['apply', ['pendingToken' => 'tok-7'], 'tok-7', 'applied', FALSE, 'both'],
 		];
 	}
 
 	/**
-	 * issue #4621 (owner, 2026-12-11): only a walk of every feed of its snapshot, an apply or a manual Update, settles a pending
-	 * change. WHEN an HA receive waits for its apply and a retry or scheduled Update's apply completes THEN the receive's apply
-	 * record stays waiting and the change stays pending, the due flag included: that walk never built what the receive added.
+	 * issue #4621 (owner, 2026-12-11): only a walk of every feed of its snapshot, an apply or a manual Update of both scopes,
+	 * settles a pending change. WHEN an HA receive waits for its apply and a retry, scheduled or one-scope manual Update's apply
+	 * completes THEN the receive's apply record stays waiting and the change stays pending, the due flag included: that walk
+	 * never built all the receive added.
 	 */
 	#[DataProvider('triggersThatSettle')]
-	public function testOnlyAWalkOfEveryFeedSettlesAReceivesPendingChange(string $trigger, array $pending, ?string $token, string $record, bool $still): void
+	public function testOnlyAWalkOfEveryFeedSettlesAReceivesPendingChange(string $trigger, array $pending, ?string $token, string $record, bool $still,
+	    string $scope = 'ip'): void
 	{
 		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['openRecord' => TRUE] + $pending + ['apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => $trigger, 'pendingToken' => $token]),
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => $trigger, 'scope' => $scope, 'pendingToken' => $token]),
 			'core'    => [self::unchanged(self::ABUSE, '2')],
 		]];
 		$r = $this->applyOnce($apply);
@@ -1189,7 +1192,7 @@ final class OutpostApplyTest extends TestCase
 	public function testAFailedResourceIsRecordedAsSuch(): void
 	{
 		$apply = self::at([self::ABUSE => ['1', self::OLD]]) + ['openRecord' => TRUE, 'pfctlFail' => ['pfB_Abuse_v4.add'], 'apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)]),
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['scope' => 'both']),
 			'core'    => [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], ['192.0.2.2'], self::NEW), self::text(['203.0.113.9']), self::text(['192.0.2.2'])]]];
 		$r = $this->applyOnce($apply);
 
@@ -1209,7 +1212,7 @@ final class OutpostApplyTest extends TestCase
 			'installedpackages/pfblockerng/config/0/pfb_dns_listen_vip4'      => 'none',
 			'installedpackages/pfblockerng/config/0/pfb_dns_listen_auto4'     => '192.0.2.53',
 		], 'writeConfigFail' => ['pfBlockerNG: saving DNSBL auto-VIP changes'], 'apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => [self::unchanged(self::ABUSE, '2')]]];
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['scope' => 'both']), 'core' => [self::unchanged(self::ABUSE, '2')]]];
 		$r = $this->applyOnce($apply);
 
 		$this->assertContains('pfBlockerNG: saving DNSBL auto-VIP changes', $r['writeConfig'], 'before: the advertisement write was refused');
@@ -1344,7 +1347,7 @@ final class OutpostApplyTest extends TestCase
 	#[DataProvider('failedAccountings')]
 	public function testAFailedAccountingIsNotSettledAsApplied(string $effect): void
 	{
-		$apply = ['pendingToken' => 'tok-5', 'openRecord' => TRUE, 'apply' => ['request' => self::request([], ['scope' => 'dnsbl', 'pendingToken' => 'tok-5'] + self::dnsblGroups()),
+		$apply = ['pendingToken' => 'tok-5', 'openRecord' => TRUE, 'apply' => ['request' => self::request([], ['scope' => 'both', 'pendingToken' => 'tok-5'] + self::dnsblGroups()),
 			'seams' => ['dns' => ['mode' => 'enabled', 'update' => TRUE], 'unbound' => ['effect' => $effect]]]];
 		$r = $this->applyOnce($apply);
 
@@ -1534,7 +1537,7 @@ final class OutpostApplyTest extends TestCase
 	public function testAnUnwrittenResultLineIsNotRecordedAsApplied(): void
 	{
 		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['pendingToken' => 'tok-6', 'openRecord' => TRUE, 'apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['pendingToken' => 'tok-6']),
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['scope' => 'both', 'pendingToken' => 'tok-6']),
 			'core' => [self::unchanged(self::ABUSE, '2')], 'seams' => ['reportFails' => TRUE]]];
 		$r = $this->applyOnce($apply);
 
@@ -1882,7 +1885,7 @@ final class OutpostApplyTest extends TestCase
 		$apply = self::at([self::ABUSE => ['2', self::OLD]]);
 		$apply['files']['{outpostdir}/pfb_due_ledger.json'] = [json_encode(['cron' => ['last_run' => 0, 'next_due' => 0, 'jitter' => 0, 'pending_apply' => TRUE]])];
 		$apply['files']['{outpostdir}/pfb_due_ledger.json.lock/blocked'] = [];	// a folder at the ledger's lock: no ledger write succeeds
-		$apply += ['openRecord' => TRUE, 'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)]),
+		$apply += ['openRecord' => TRUE, 'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)], ['scope' => 'both']),
 			'core' => [self::unchanged(self::ABUSE, '2')]]];
 		$r = $this->applyOnce($apply);
 

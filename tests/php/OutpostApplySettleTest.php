@@ -108,6 +108,25 @@ final class OutpostApplySettleTest extends TestCase
 		$this->assertSame('applied', $this->record()[0]);
 	}
 
+	/**
+	 * issue #4621: WHEN a retry or scheduled Update's apply completes on a node holding an accepted policy THEN it settles nothing
+	 * and leaves the receive's apply record waiting, yet it still refreshes what of that policy cannot take effect.
+	 */
+	public function testAnApplyThatSettlesNothingStillRefreshesTheHaFindings(): void
+	{
+		$time = time() - 100;
+		file_put_contents("{$this->dir}/pfb_sync_receive.json", json_encode(['accepted_digest' => 'received',
+			'last' => ['time' => $time, 'outcome' => 'changed'], 'apply' => ['time' => $time, 'outcome' => 'waiting']]));
+		file_put_contents("{$this->dir}/pfb_sync_findings.json", json_encode(['time' => $time, 'findings' => ['a stale finding']]));
+		$this->assertTrue(pfb_due_ledger_set_pending('cron', $this->dir));
+
+		$this->assertTrue(pfb_apply_settle(FALSE, FALSE, NULL, time() - 10, NULL, FALSE));
+		$this->assertSame('waiting', $this->record()[0], 'the receive still waits for its apply');
+		$this->assertTrue(pfb_due_ledger_is_pending('cron', $this->dir), 'the due flag is kept');
+		$this->assertSame(pfb_sync_effective_findings(pfb_sync_effective_facts()), pfb_sync_findings_read($this->dir)['findings'],
+			'the findings are refreshed');
+	}
+
 	/** WHEN the due ledger cannot be read (another process holds it) THEN clearing the flag fails: an unreadable flag is not a clear one. */
 	public function testClearingAnUnreadableDueFlagFails(): void
 	{
