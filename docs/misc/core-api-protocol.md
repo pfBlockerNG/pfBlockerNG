@@ -1424,10 +1424,11 @@ With `pendingOutsideWindow` true the apply marks the changes pending and applies
 
 Core owns every retry of the apply (issue #4598, owner 2026-12-11). The apply reports each resource's outcome, including a
 table it could not remove or re-block, and keeps no retry state: a failed apply marks nothing pending and sets no due flag.
-Core drops each failed id from what it records as requested, records an apply owed after any apply that failed (a non-zero
-exit other than 2 and 75, a signal or an unreadable result), and while one is owed its scheduler asks for a `retry` Update
-on a quarter hour with nothing due, inside the apply window with scheduled work on; that Update's apply stage applies the
-store again under the Update lock. The debt is paid by an apply of both scopes that succeeded inside the window.
+Core records an apply owed after any apply that failed (a non-zero exit other than 2 and 75, a signal or an unreadable
+result), and while one is owed its scheduler asks for an `apply` Update on a quarter hour with nothing due, inside the apply
+window with scheduled work on; that Update builds the DNSBL data and applies the store again under the Update lock. In it an
+unchanged table whose `ip/<alias>/apply` ledger entry is open is replaced from its mirror. The debt is paid by an apply of
+both scopes that succeeded inside the window; an owed reload, by any apply that launched one.
 
 ### Hooks outside an Update
 

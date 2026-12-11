@@ -536,13 +536,13 @@ constant key cannot be reached through an alias-removal path.
 The owner's decision on issue #4598: "outpost now just reports to core the result of the apply, and Core keeps control over
 the entire process/what/when to apply". From this amendment on:
 
-- The tick's apply-stage reconciliation is retired: `pfb_ip_apply_retry()`, `pfb_apply_reconcile.lock` and the tick's
-  ledger-driven call of `pfb_dnsbl_apply_ledger_update()` are gone. Where the sections above say the tick retries or
-  reconciles open `stage=apply` entries, that no longer holds.
+- The tick's apply-stage reconciliation is retired: `pfb_ip_apply_retry()` and `pfb_apply_reconcile.lock` are gone. Where
+  the sections above say the tick retries or reconciles open `ip` `stage=apply` entries, that no longer holds. The tick
+  still re-reads the DNSBL apply entry's convergence (`pfb_dnsbl_apply_ledger_update()`), a status reading.
 - The Outpost apply reports every table operation that failed (replaces, delta batches, kills of removed or inactive tables)
   and a filter reload it could not launch as a failure of its resource on the apply's result. It keeps no retry state: a
   failed apply marks nothing pending and sets no due flag.
-- Core's Updater applies again, under its Update lock, what an apply reported failed, owes an apply after any apply that
-  failed, and asks for a reload an apply could not launch (`reload: true`) until one is launched. Its scheduler starts the
-  retry Update inside the apply window.
-- The ledger stays as the record the widget and the Sync Status page read; nothing retries from it.
+- Core's Updater owes an apply after any apply that failed, and asks for a reload an apply could not launch
+  (`reload: true`) until one is launched. Its scheduler starts an apply Update inside the apply window while one is owed.
+- The ledger stays as the record the widget and the Sync Status page read. The apply Core asks for replaces from its mirror
+  an unchanged table whose `ip` `stage=apply` entry is open.

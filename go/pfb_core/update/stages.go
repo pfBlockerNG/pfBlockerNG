@@ -67,11 +67,10 @@ func readUpdaterState(dir string) updaterState {
 	return st
 }
 
-// ApplyOwed reports whether the Updater's state in dir records an apply that failed, or a firewall reload that was not
-// launched, that no apply has made good since: Core's scheduler asks for an Update that applies it again.
+// ApplyOwed reports whether the Updater's state in dir records an apply that failed (a firewall reload it did not launch
+// included) and that no apply has made good since: Core's scheduler asks for an apply Update that applies it again.
 func ApplyOwed(dir string) bool {
-	st := readUpdaterState(dir)
-	return st.ApplyOwed || st.ReloadOwed
+	return readUpdaterState(dir).ApplyOwed
 }
 
 // lockState takes the lock of the Updater's state in dir, which a reset and the Updater's own saves take around their read
@@ -838,12 +837,6 @@ func (u *updater) applyStage() error {
 		status = *st.ExitCode
 	}
 	exit := apply.ExitOf(status)
-	if exit == apply.Failed { // recorded at once: whatever follows, the apply is owed until one succeeds
-		u.state.ApplyOwed = true
-		if err := u.saveState(); err != nil {
-			return errors.Join(u.applyErr, fmt.Errorf("the apply failed, and the Updater's state cannot record it: %w", err))
-		}
-	}
 	switch exit {
 	case apply.Deferred:
 		u.sinks.Line(false, "Core Updater: the apply deferred the Update (exit status 75)\n")
@@ -858,9 +851,17 @@ func (u *updater) applyStage() error {
 	if exit == apply.Succeeded && !req.PendingOutsideWindow && req.Scope != "dnsbl" {
 		u.requested = &req // recorded once the settle reconciled the result
 	}
-	u.applyDone = exit == apply.Succeeded && !req.PendingOutsideWindow && req.Scope == "both"
 	res, err := apply.ReadResult(result, req)
-	if err != nil && !errors.Is(err, apply.ErrCut) {
+	unreadable := err != nil && !errors.Is(err, apply.ErrCut)
+	// issue #4598: an apply that failed, or whose result cannot be read, is owed until one succeeds, with the firewall reload
+	// it reported not launched; recorded at once, in one write, whatever follows
+	if exit == apply.Failed || unreadable || res.ReloadOwed {
+		u.state.ApplyOwed, u.state.ReloadOwed = true, u.state.ReloadOwed || res.ReloadOwed
+		if serr := u.saveState(); serr != nil {
+			return errors.Join(u.applyErr, fmt.Errorf("the Updater's state cannot record the apply owed: %w", serr))
+		}
+	}
+	if unreadable {
 		return errors.Join(u.applyErr, fmt.Errorf("the apply's result cannot be read: %w", err))
 	}
 	if err != nil {
@@ -871,47 +872,27 @@ func (u *updater) applyStage() error {
 	return nil
 }
 
-// owe records in the Updater's state what the apply's result leaves to a later apply (issue #4598): each id it reported
-// failed is no longer requested, so unrequested() starts the apply for it again, a firewall reload it reported not
-// launched is owed until an apply that succeeded launched one, and an owed apply is paid by one of both scopes that
-// succeeded inside the window. It reports whether the state changed.
+// owe pays the debts applyStage recorded (issue #4598): an owed apply is paid by one of both scopes that succeeded inside the
+// window, an owed firewall reload by any apply that launched one. It reports whether the state changed.
 func (u *updater) owe(res apply.Result) bool {
-	changed := u.applyDone && u.applyErr == nil && u.state.ApplyOwed
-	if changed {
+	paid := u.state.ApplyOwed && u.requested != nil && u.requested.Scope == "both"
+	reloaded := u.state.ReloadOwed && res.ReloadLaunched
+	if paid {
 		u.state.ApplyOwed = false
 	}
-	for _, f := range res.Failed {
-		if _, ok := u.state.Requested[f.ID]; ok {
-			delete(u.state.Requested, f.ID)
-			changed = true
-		}
-		if i := slices.Index(u.state.RequestedRemoved, f.ID); i >= 0 {
-			u.state.RequestedRemoved = slices.Delete(u.state.RequestedRemoved, i, i+1)
-			changed = true
-		}
+	if reloaded {
+		u.state.ReloadOwed = false
 	}
-	owed := u.state.ReloadOwed
-	switch {
-	case res.ReloadOwed:
-		owed = true
-	case res.ReloadLaunched && u.applyErr == nil:
-		owed = false
-	}
-	changed = changed || owed != u.state.ReloadOwed
-	u.state.ReloadOwed = owed
-	return changed
+	return paid || reloaded
 }
 
-// unrequested reports whether, inside the apply window and outside a dnsbl scope, a firewall reload is owed, or the store
-// holds an ip-set, ip-aggregate or geo-catalog generation, or a removal, that no apply that ran to its end was requested to
-// load, or that a later apply reported failed. An apply that failed is owed too.
+// unrequested reports whether, inside the apply window and outside a dnsbl scope, the store holds an ip-set, ip-aggregate
+// or geo-catalog generation, or a removal, that no apply that ran to its end was requested to load. An owed apply is not its
+// to start (issue #4598): the scheduler retries it with an apply Update, which builds the DNSBL data this one leaves out.
 func (u *updater) unrequested() (bool, error) {
 	// the window is read again now: the change detection's reading may have gone stale
 	if !schedule.InApplyWindow(loopNow().Unix(), settingText(u.snap["ingest"], "applyWindow"), u.zone) || u.scope() == "dnsbl" {
 		return false, nil
-	}
-	if u.state.ApplyOwed || u.state.ReloadOwed {
-		return true, nil
 	}
 	for _, prefix := range []string{"geo-catalog", "ip-aggregate/", "ip-set/"} {
 		ids, err := u.store.IDs(prefix)

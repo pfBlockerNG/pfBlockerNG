@@ -194,11 +194,12 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 		if !manifest && !owed {
 			return nil
 		}
-		trigger, req.Trigger = "retry", "retry"
 		if manifest {
+			trigger, req.Trigger = "retry", "retry"
 			cfg.Logf("scheduler: the DNSBL manifest is missing: asking for a retry Update that rebuilds it")
-		} else {
-			cfg.Logf("scheduler: an apply failed: asking for a retry Update that applies it again")
+		} else { // issue #4598: an apply Update builds what the apply needs, the DNSBL data included
+			trigger, req.Trigger = "apply", "apply"
+			cfg.Logf("scheduler: an apply failed: asking for an apply Update that applies it again")
 		}
 	}
 	snap := map[string]int64{}

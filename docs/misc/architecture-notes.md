@@ -2297,12 +2297,13 @@ next success. Open is idempotent-by-key: opening an already-open key refreshes
 
 ### Apply retries belong to Core
 
-Issue #4598 (owner, 2026-12-11) retired the tick's apply reconciliation (`pfb_ip_apply_retry()`, its
-`pfb_apply_reconcile.lock` and the tick's ledger-driven `pfb_dnsbl_apply_ledger_update()` call). Nothing in PHP retries a
-table or a reload: the Outpost apply reports each resource's outcome, and Core's Updater applies again, under its Update
-lock, what an apply reported failed (`docs/misc/core-api-protocol.md`, "Update command, version 2"). The ledger stays the
-record the widget and the Sync Status page show; `pfb_dnsbl_apply_ledger_update()` remains the writer `pfb_reload_unbound()`
-calls.
+Issue #4598 (owner, 2026-12-11) retired the tick's apply reconciliation (`pfb_ip_apply_retry()` and its
+`pfb_apply_reconcile.lock`). Nothing in PHP retries a table or a reload on its own: the Outpost apply reports each resource's
+outcome, and Core's scheduler starts an apply Update while an apply is owed (`docs/misc/core-api-protocol.md`, "Update
+command, version 2"). In that apply an unchanged table whose `ip/<alias>/apply` entry is open is replaced from its mirror,
+as the retired tick did. The ledger stays the record the widget and the Sync Status page show. The tick still calls
+`pfb_dnsbl_apply_ledger_update()` while the DNSBL apply entry is open, a status reading that closes it once pfB-DNS runs;
+`pfb_reload_unbound()` calls it too.
 
 ### The widget — a pure reader
 

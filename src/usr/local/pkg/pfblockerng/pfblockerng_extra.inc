@@ -6202,7 +6202,7 @@ function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir, float $t
  * pfblockerng_tick — ADR-43: the Outpost's fixed 15-minute tick.
  *
  * Core decides and starts every Update (issue #3941); the tick keeps what only the Outpost can do or tell: the DNS proxy
- * duties, the notice to Core that the settings moved, SafeSearch, log maintenance, and two requests to Core for an Update that only the Outpost can tell is due:
+ * duties, the notice to Core that the settings moved, SafeSearch, the DNSBL apply entry's convergence, log maintenance, and two requests to Core for an Update that only the Outpost can tell is due:
  *   - a pending change (the marker, or the ledger's pending_apply) inside the apply window (pfb_quiet_hours) is a `StartUpdate`
  *     of trigger `apply`; outside it the tick says it is deferred and the apply record says waiting;
  *   - a `*.fail` marker of an enabled feed is a `StartUpdate` of trigger `retry` (pfb_core_update_retry_due()). A missing
@@ -6324,6 +6324,14 @@ function pfblockerng_tick(
 					@fclose($ss_lock);
 				}
 			}
+		}
+	}
+
+	// ADR-61: an open DNSBL apply entry closes once pfB-DNS runs. A status reading, not an apply: Core owns those (issue #4598).
+	foreach (pfb_sync_status_list_open($dbdir, 'dnsbl') as $entry) {
+		if ($entry['stage'] === 'apply') {
+			pfb_dnsbl_apply_ledger_update();
+			break;
 		}
 	}
 
@@ -6977,6 +6985,8 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 	$limit = (int) $pfb['table_limit'];
 	$expected = pfb_outpost_expected_aliases();
 	$cursors = pfb_outpost_cursors_read()['cursors'];
+	// issue #4598: a table whose last pfctl operation failed (its ip/<alias>/apply entry is open) is brought to its mirror
+	$stuck = pfb_sync_status_read_all($pfb['outpostdir'])['ip'] ?? [];
 	$work = "{$pfb['outpostdir']}/" . PFB_OUTPOST_WORK_DIR;
 	$applied = $fetched = $removals = $removed = [];
 	$catalog = NULL;
@@ -7036,9 +7046,11 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 				// applied echoes the request's generation string; the cursor keeps Core's
 				$asked = ['id' => $id, 'current' => $current, 'asked' => $resource['generation']];
 				if ($got['kind'] === 'unchanged') {
-					// unchanged answers the cursor sent, so the mirror is its body: a table pf lost is replaced from it (an empty
-					// IP set's, from its placeholder; an empty aggregate is never padded, so its empty table is its set)
-					if ($alias !== NULL && ($cursors[$id]['entries'] > 0 || str_starts_with($id, 'ip-set/')) && pfb_pfctl_table_empty($alias)) {
+					// unchanged answers the cursor sent, so the mirror is its body: a table pf lost, or one a failed operation left
+					// behind, is replaced from it (an empty IP set's, from its placeholder; an empty aggregate is never padded, so its
+					// empty table is its set)
+					if ($alias !== NULL && ($cursors[$id]['entries'] > 0 || str_starts_with($id, 'ip-set/'))
+						&& (isset($stuck[$alias]['apply']) || pfb_pfctl_table_empty($alias))) {
 						$fetched[$alias] = $asked + ['kind' => 'unchanged', 'mirror' => $mirror, 'staged' => NULL] + $cursors[$id];
 					} elseif ($current) {
 						$applied[$id] = $resource['generation'];
@@ -7676,7 +7688,7 @@ function pfb_sync_status_write_all(array $data, string $ledger_dir): void
  * pfb_sync_status_locked — run $fn with an exclusive cross-process lock held for the
  * WHOLE read-modify-write span, not just the final write. Closes the TOCTOU window
  * between pfb_sync_status_read_all() and pfb_sync_status_write_all() that would
- * otherwise let two concurrent writers (e.g. the tick's synchronous apply-retry step
+ * otherwise let two concurrent writers (e.g. the tick's DNSBL convergence check
  * racing a still-running backgrounded sync pass) silently discard one another's update.
  *
  * @param string   $ledger_dir Directory that contains pfb_sync_status.json.
