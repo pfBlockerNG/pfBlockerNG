@@ -556,7 +556,7 @@ a group deleted by a feed projection in the same save is not patched. All these 
 After a `SaveSettings`, Core reads its backend again, so derived schedule membership is current at once.
 
 Parity fixture: `tests/core/fixtures/settings_schedule_parity.json`. `CoreSettingsScheduleParityTest` freezes the adapter
-read. Each case's `model` is the frozen record of the old PHP runtime model, removed with the tick (#4614);
+read. Each case's `model` is the frozen record of the old PHP runtime model, removed in #4614 after the tick retired (#4599);
 `go/pfb_core/settings/schedule_parity_test.go` checks validation and read-back, and `go/pfb_core/schedule/settings_test.go`
 compares Core's models with that record, including `config_hash`. Rejected PHP models are recorded as `null`, separately
 from the valid defaulted projection.

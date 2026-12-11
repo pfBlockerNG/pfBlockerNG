@@ -12,7 +12,7 @@ import (
 // The schedule projection's parity fixture (issue #3941), tests/core/fixtures/settings_schedule_parity.json, frozen against
 // today's PHP by tests/php/CoreSettingsScheduleParityTest.php. A case holds the config.xml sections, the projection values
 // the adapter reads from them, and the model PHP's pfb_schedule_runtime_config() computed from them (null: PHP rejected the
-// config), frozen when that function went with the tick (#4614). Core builds its model from the projections: it must be
+// config), frozen when that function was removed (#4614, after the tick retired in #4599). Core builds its model from the projections: it must be
 // that model, config_hash included.
 type settingsFixtureCase struct {
 	ID          string `json:"id"`
@@ -76,7 +76,7 @@ func (c settingsFixtureCase) runtimeModelOfConfig(t *testing.T) (Model, error) {
 	return RuntimeModel(general, sections, &Extras{DCC: true, BL: bl})
 }
 
-func TestModelFromSettingsIsTodaysModelOnEveryFixtureCase(t *testing.T) {
+func TestModelFromSettingsIsTheFrozenModelOnEveryFixtureCase(t *testing.T) {
 	for _, c := range loadSettingsFixture(t) {
 		t.Run(c.ID, func(t *testing.T) {
 			viaConfig, configErr := c.runtimeModelOfConfig(t)
@@ -85,9 +85,9 @@ func TestModelFromSettingsIsTodaysModelOnEveryFixtureCase(t *testing.T) {
 				t.Fatalf("%s\nModelFromSettings: %v", c.Description, err)
 			}
 			if c.Model == nil {
-				// PHP rejects the whole config; the projections carry what the adapter reads, so Core has a model of them
+				// PHP rejected the whole config; the projections carry what the adapter reads, so Core has a model of them
 				if configErr == nil {
-					t.Fatalf("%s\nRuntimeModel accepts a config PHP rejects", c.Description)
+					t.Fatalf("%s\nRuntimeModel accepts a config PHP rejected", c.Description)
 				}
 				slot := Schedule{Weekday: int(c.Schedule["weekday"].(float64)), Hour: int(c.Schedule["hour"].(float64)), Minute: int(c.Schedule["minute"].(float64))}
 				if got.Default != slot {
@@ -100,10 +100,10 @@ func TestModelFromSettingsIsTodaysModelOnEveryFixtureCase(t *testing.T) {
 			}
 			want := Model{ConfigHash: c.Model.ConfigHash, Scheduled: c.Model.Scheduled, Default: c.Model.Default, Entries: c.Model.Entries}
 			if !reflect.DeepEqual(viaConfig, want) {
-				t.Errorf("%s\nRuntimeModel of the config\n %+v\nPHP\n %+v", c.Description, viaConfig, want)
+				t.Errorf("%s\nRuntimeModel of the config\n %+v\nfrozen PHP model\n %+v", c.Description, viaConfig, want)
 			}
 			if !reflect.DeepEqual(got, want) {
-				t.Errorf("%s\nModelFromSettings\n %+v\nPHP\n %+v", c.Description, got, want)
+				t.Errorf("%s\nModelFromSettings\n %+v\nfrozen PHP model\n %+v", c.Description, got, want)
 			}
 		})
 	}

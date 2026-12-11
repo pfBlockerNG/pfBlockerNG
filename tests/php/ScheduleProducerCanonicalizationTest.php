@@ -80,6 +80,8 @@ final class ScheduleProducerCanonicalizationTest extends TestCase
 			'schedule_hour' => '2', 'schedule_minute' => '30',
 		], $this->schedule($group));
 		$this->assertArrayNotHasKey('dow', $group);
+		$this->assertSame(['unbound', 'Weekly', ['easy']], [$group['action'] ?? NULL, $group['cron'] ?? NULL, array_column($group['row'] ?? [], 'header')],
+			'the converted group keeps the action, cadence and feed row its schedule entry is built from');
 	}
 
 	public function testEasyListNonWeeklyOrInvalidWeekdayInheritsDefault(): void
@@ -112,6 +114,9 @@ final class ScheduleProducerCanonicalizationTest extends TestCase
 		$this->assertSame($expected, $this->schedule($dnsbl));
 		$this->assertArrayNotHasKey('dow', $ipv4);
 		$this->assertArrayNotHasKey('dow', $dnsbl);
+		$this->assertSame(['Deny_Outbound', '01hour'], [$ipv4['action'] ?? NULL, $ipv4['cron'] ?? NULL], 'the wizard IPv4 group schedules hourly');
+		$this->assertNotEmpty($ipv4['row'] ?? [], 'the wizard IPv4 group keeps its feed row');
+		$this->assertNotEmpty($dnsbl['row'] ?? [], 'the wizard DNSBL group keeps its feed row');
 	}
 
 	public function testProducerFallbacksCanonicalizeInvalidGeneralTokens(): void

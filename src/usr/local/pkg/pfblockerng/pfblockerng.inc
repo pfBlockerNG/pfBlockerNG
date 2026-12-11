@@ -6498,9 +6498,9 @@ function pfb_core_schedule_providers(array $blacklist): array {
 }
 
 /**
- * Core's native `schedule` (issue #3941, docs/misc/core-api-protocol.md), from config.xml: the scheduler's inputs, each as
- * the retired PHP runtime model read it (categoryUpdates: a blacklist_enable that is not empty and not Disable), a slot that is not
- * valid as its default (Sunday 00:00). `groups` are the ones the feed projections project, in their order, so the groups of $feeds
+ * Core's native `schedule` (issue #3941, docs/misc/core-api-protocol.md), from config.xml: the scheduler's inputs
+ * (categoryUpdates: a blacklist_enable that is not empty and not Disable), each slot field that is not valid read as its default
+ * (Sunday 00:00). `groups` are the ones the feed projections project, in their order, so the groups of $feeds
  * (the feed projections: read here when not given) and nothing else.
  *
  * @param ?array<string, array<string, mixed>> $feeds
@@ -6589,8 +6589,8 @@ function pfb_core_schedule_faults(mixed $value, array $current): array {
  * Core's `schedule` merged into config.xml (issue #3941), what differs from $current (the schedule config.xml projects now) only: the
  * General keys as registry key => stored value, which the caller writes; every other changed value goes into $sections as config
  * path => value, over what the feed merge put there (a group it deleted is not patched). A group or provider Core leaves out of its
- * list stays as it is. A group whose override is on gets all three slot keys when any of its fields changes: a stored override
- * with a partial slot is invalid config (schedule.RuntimeModel rejects one).
+ * list stays as it is. A group whose override is on gets all three slot keys when any of its fields changes, so the stored
+ * override becomes whole (the read fills a missing field with its default until then).
  *
  * @param array<string, mixed> $wanted a value pfb_core_schedule_faults() accepts
  * @param array<string, mixed> $current
