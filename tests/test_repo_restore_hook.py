@@ -322,6 +322,34 @@ def test_a_slower_channel_build_this_catalogue_serves_is_left_alone(box: Box, re
     assert box.mutations() == [], "a build of this box's own catalogue must never be reinstalled"
 
 
+def test_a_nightly_package_netgate_replaced_is_reinstalled_from_the_per_arch_catalogue(box: Box, restore: Path) -> None:
+    """Scenario (the issue's box): a Nightly subscriber on nightly/plus-26.07/amd64 upgraded to
+    26.10 with Netgate's package. The conf moves to the 26.10 catalogue for its architecture,
+    and our build is reinstalled from it."""
+    box.subscribe("nightly", "plus-26.07/amd64")
+    box.install("pfSense")
+    box.offer("26.12.11.1")
+
+    proc = box.run(restore, "start", STUB_INSTALLS_FROM="pfblockerng-nightly")
+
+    assert proc.returncode == 0, proc.stderr
+    assert _url(box, "nightly") == f"{_BASE}/nightly/pfsense-26.10/amd64"
+    assert box.mutations() == ["update -r pfblockerng-nightly", f"install -y -f {_PKG}-26.12.11.1"]
+    assert box.installed_repo() == "pfblockerng-nightly"
+
+
+def test_a_nightly_build_from_the_box_catalogue_is_left_alone(box: Box, restore: Path) -> None:
+    """A Nightly build's route names no architecture (nightly/pfsense-26.10) while the
+    catalogue does (pfsense-26.10/amd64): it is this box's build and stays."""
+    box.subscribe("nightly", "pfsense-26.10/amd64")
+    box.install("pfblockerng-nightly", route="nightly/pfsense-26.10")
+
+    proc = box.run(restore, "start")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.mutations() == []
+
+
 def test_no_installed_package_means_nothing_to_restore(box: Box, restore: Path) -> None:
     """Removing pfBlockerNG leaves the restore script and the conf behind; it must not bring
     the package back."""

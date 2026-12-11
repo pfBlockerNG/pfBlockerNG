@@ -369,3 +369,20 @@ to resolve the box's catalog variant; #2140 changes neither its files nor its ru
 
 Issues #2144–#2148 own the catalog and client migration. EOL `route-only` resolution, matrix
 collision checks, and the no-Worker architecture remain unchanged.
+
+## Amendment — 2026-12-11: boot ordering and the restore after a pkgbase migration (issue #4586)
+
+§2's generator-hook row and §3's "No boot-time pkg/network at all" state that the hook is ordered
+`BEFORE: NETWORKING` so it runs before any networked `pkg` fetch. That never held on pfSense:
+`/etc/rc.start_packages` runs `/usr/local/etc/rc.d/*.sh` with `start`, in the background and
+outside rcorder, after `pfSense-upgrade -b 3` has already called `pkg`. A 26.07 → 26.10 upgrade
+shows the cost: its pkgbase migration (`pkg upgrade -f -r pfSense`) replaces our package with
+Netgate's build before the hook regenerates the conf, and nothing put our build back.
+
+The hook keeps regenerating confs without `pkg` or network. It now also writes an unowned,
+byte-identical copy of itself, `pfblockerng_repo_restore.sh`, which survives the package's
+replacement. At boot that copy regenerates the conf and then, at most once per boot and in the
+background, reinstalls our build from `pfblockerng-<channel>` when the installed package came
+from another repository or its build record's route names another catalogue. The
+`BEFORE: NETWORKING` line is removed. `docs/misc/architecture-notes.md` describes the mechanism.
+

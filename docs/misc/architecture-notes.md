@@ -1431,9 +1431,10 @@ into the shipped tree so the package can install/refresh it).** Installed on-box
 exists, it detects the box's `<varver>` (arch-less, issue #1806) and overwrites the conf with
 the canonical body (channel-correct URL + a marker comment). The
 legacy shared release conf (`pfblockerng.conf`, pre-#2148) is retired by install.sh and
-NEVER regenerated — a leftover survives byte-unchanged. **No `pkg` call, no network, no
-snapshot, no reconcile** — re-deriving the conf from scratch is
-strictly simpler than diffing and patching one in place, and never wrong. Key properties:
+NEVER regenerated — a leftover survives byte-unchanged. Regeneration makes **no `pkg` call,
+no network, no snapshot, no reconcile** — re-deriving the conf from scratch is
+strictly simpler than diffing and patching one in place, and never wrong. Only the restore
+step below, run by the unowned copy at boot, calls `pkg`. Key properties:
 
 - **The catalog BASE is not re-derived (issue #2459):** an explicit `PFB_BASE_URL` wins
   (`install.sh` drives the hook with one precisely to MOVE a box onto another base);
@@ -1450,10 +1451,30 @@ strictly simpler than diffing and patching one in place, and never wrong. Key pr
   four channel confs is present the hook is a complete no-op (an orphaned hook left after
   the user removes our repo is inert, and a channel the user never bootstrapped is never
   created).
-- **Ordering:** `REQUIRE: FILESYSTEMS` (so `/usr/local` is mounted) and `BEFORE: NETWORKING` — it
-  runs *before* anything that could invoke `pkg` over the network, so the conf is already correct
-  by the time the box first reaches for a catalog. Running this early is safe precisely because it
-  is local-file-only (no network, no daemon).
+- **Ordering (corrected by issue #4586):** pfSense does not run `/usr/local/etc/rc.d/*.sh`
+  through rcorder at boot, so the `BEFORE: NETWORKING` line the hook used to carry never
+  applied. `/etc/rc.start_packages` runs each script with `start`, in the background, after
+  `pfSense-upgrade -b 3` has already called `pkg`. The conf is therefore NOT correct before the
+  first `pkg` call of a boot. In particular, the pkgbase migration of a 26.07 → 26.10 upgrade
+  (`pkg upgrade -f -r pfSense`) replaces our package with Netgate's build long before the hook
+  runs. The restore step below repairs that afterwards.
+- **Restore after a pfSense upgrade (issue #4586):** every run of the owned hook writes or
+  refreshes `/usr/local/etc/rc.d/pfblockerng_repo_restore.sh`, a byte-identical copy that no
+  package owns, so it survives our package being replaced or removed while each package
+  version still updates its logic. `install.sh` and the package's install step both run the
+  hook, so the copy exists right after install. At boot the copy regenerates the conf for the
+  box's current edition, version and architecture. Then, when exactly one channel conf exists
+  and it was just regenerated, it checks `pfSense-pkg-pfBlockerNG`: when the package came from
+  another repository than `pfblockerng-<channel>`, or its `pfb_build_record` route names
+  another catalogue (only the catalogue half is compared, since a slower channel may serve a
+  faster channel's build), it runs `pkg update -r pfblockerng-<channel>` and a forced,
+  version-qualified install of that repository's newest build. The repair runs in the
+  background, at most once per boot (`/var/run/pfblockerng_repo_restore.boot`), logs to
+  `/var/log/pfblockerng/repo_restore.log`, and never blocks or fails the boot.
+- **Opting out of the restore:** the copy is inert without a channel conf, so removing our
+  repository conf is enough. To drop the copy itself, delete
+  `/usr/local/etc/rc.d/pfblockerng_repo_restore.sh`; the next run of an installed package's
+  hook writes it again.
 - **Folded detection (KISS):** edition = "`/etc/product_label` contains `Plus`" → `plus`, else
   `ce`; version = major.minor of `/etc/version`, with any dash suffix (e.g. `-BETA`/`-RC`)
   stripped FIRST. This **mirrors** `catalog_name_from_version()` in
