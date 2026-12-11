@@ -19,6 +19,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
 // newUpdates builds Core's scheduler and Update gate for --update-cmd. An empty path means no scheduler, and both are nil.
@@ -50,7 +51,7 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	zone := hostZone(zoneinfo, logf)
 	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
 		LogPath: logPath, Loc: time.Local, Zone: zone, Logf: logf, Maintenance: gateMaintenance(tick, lanes, logf),
-		ManifestMissing: manifestMissing(loop, st), Recorded: ended, Off: packageOff(st), ApplyOwed: applyOwed(stateDir, st, zone)})
+		ManifestMissing: manifestMissing(loop, st), FeedFailed: feedFailed(loop), Recorded: ended, Off: packageOff(st), ApplyOwed: applyOwed(stateDir, st, zone)})
 	command := &update.Command{Path: path, Loop: loop}
 	gate = update.New(logPath, nil, sched.Done)
 	gate.Admit = command.Admit
@@ -101,11 +102,33 @@ func manifestMissing(loop *update.Loop, st *settings.Store) func() bool {
 	}
 }
 
-// applyOwed is the scheduler's test of issue #4598: an apply failed and none succeeded since (update.ApplyOwed), scheduled
-// work is on, and the package is off or now is inside the apply window, read in zone (nil: time.Local) as the Updater reads it.
+// feedFailed is the scheduler's test of issue #4599 for a loop with a database folder (nil otherwise): an enabled feed of the
+// model has the fail marker its feed stage leaves after a failed download, <name>.fail, in its kind's folder: "original" for
+// IPv4 and IPv6 feeds, "dnsbl" for DNSBL feeds.
+func feedFailed(loop *update.Loop) func(schedule.Model) bool {
+	if loop == nil || loop.DBDir == "" {
+		return nil
+	}
+	folders := map[string]string{"ipv4": "original", "ipv6": "original", "dnsbl": "dnsbl"}
+	return func(m schedule.Model) bool {
+		for _, e := range m.Entries {
+			kind, name, _ := strings.Cut(e.ID, ":")
+			if folder, ok := folders[kind]; ok && e.Enabled && feedstage.ValidName(name) {
+				if _, err := os.Lstat(filepath.Join(loop.DBDir, folder, name+".fail")); err == nil {
+					return true
+				}
+			}
+		}
+		return false
+	}
+}
+
+// applyOwed is the scheduler's test of issue #4598: an apply failed and none succeeded since (update.ApplyOwed), or the
+// platform holds a change that waits for one (issue #4599), scheduled work is on, and the package is off or now is inside the
+// apply window, read in zone (nil: time.Local) as the Updater reads it.
 func applyOwed(stateDir string, st *settings.Store, zone func() *time.Location) func() bool {
 	return func() bool {
-		if !update.ApplyOwed(stateDir) {
+		if !update.ApplyOwed(stateDir) && !st.PendingApply() {
 			return false
 		}
 		snap, err := st.Get([]string{"ingest"})

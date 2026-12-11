@@ -1,0 +1,79 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// Issue #4599: Core starts the retry of a failed feed itself (the PHP tick asked for it before). A fail marker its feed stage
+// left in the feed's folder ("<db>/original" for IP feeds, "<db>/dnsbl" for DNSBL feeds) for a feed that scheduled updates run
+// makes a quarter hour with nothing else due a `retry` Update, as a missing DNSBL manifest does; a marker that names no
+// scheduled feed starts nothing.
+func TestAQuarterHourStartsARetryUpdateForAFailedFeed(t *testing.T) {
+	for _, tc := range []struct {
+		name, folder, marker string
+		want                 string // the trigger of the Update the quarter hour started, "" for none
+	}{
+		{name: "an enabled IPv4 feed failed", folder: "original", marker: "Feed1_v4.fail", want: "retry"},
+		{name: "a marker that names no scheduled feed", folder: "original", marker: "Other_v4.fail"},
+		{name: "an IPv4 feed's marker in the DNSBL folder", folder: "dnsbl", marker: "Feed1_v4.fail"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := holdQuarters(t)
+			f := newFakeUpdate(t)
+			f.release()
+			reply, err := json.Marshal(map[string]any{"version": 1, "revision": 5, "settings": map[string]any{
+				"schedule": map[string]any{"scheduledUpdates": true},
+				"feeds/ipv4": map[string]any{"groups": []any{map[string]any{"name": "Alpha", "action": "Deny_Inbound",
+					"updateFrequency": "01hour", "feeds": []any{map[string]any{"header": "Feed1", "state": "enabled",
+						"url": "https://example.org/f.txt"}}}}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			adapter := newFakeAdapter(t, string(reply))
+			flags, paths := loopFlags(t)
+			folder := filepath.Join(paths["dbDir"].(string), tc.folder)
+			if err := os.MkdirAll(folder, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(folder, tc.marker), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			dir := scratchDir(t)
+			state := filepath.Join(dir, "state")
+			if err := os.Mkdir(state, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			// nothing is due: the feed and the Extras finished an occurrence later than any of today's
+			done := `{"last_completed_occurrence":4102444800,"completion_outcome":"success"}`
+			if err := os.WriteFile(filepath.Join(state, "schedule_state.json"), []byte(`{"schema":1,"items":{"ipv4:Feed1_v4":`+done+
+				`,"extra:dcc":`+done+`,"extra:bl":`+done+`}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			c := startCore(t, dir, append([]string{"--update-cmd", f.path, "--update-loop", "--settings-backend-cmd", adapter.path}, flags...)...)
+			waitFor(t, func() bool { return q.armed.Load() == 1 })
+			wantJSON(t, c.post("GetUpdate", `{}`), http.StatusOK, `{"running":false,"update":null,"log":"","next":"0"}`) // before: none
+			select {
+			case q.fire <- time.Now():
+			case <-time.After(watchdog):
+				t.Fatalf("STUCK: the scheduler loop did not take the quarter hour within the %v watchdog", watchdog)
+			}
+			waitFor(t, func() bool { return q.armed.Load() == 2 }) // the evaluation is over: what it started is admitted
+			v := c.getUpdate("")
+			got := ""
+			if v.Update != nil {
+				got = v.Update.Trigger
+			}
+			if got != tc.want {
+				t.Fatalf("with %s in %s, the quarter hour started an Update of trigger %q, want %q", tc.marker, tc.folder, got, tc.want)
+			}
+			if got != "" {
+				c.waitFinished(got)
+			}
+		})
+	}
+}
