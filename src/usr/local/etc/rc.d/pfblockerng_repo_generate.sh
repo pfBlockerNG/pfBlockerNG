@@ -496,7 +496,7 @@ _restore_spawn() {
     fi
     # pfSense empties /var/run at every boot, so the marker's existence is the boot's
     # record; set -C creates it atomically, so of two runs only one goes on.
-    if ! (set -C; : >"${PFB_REPAIR_MARKER}") 2>/dev/null; then
+    if ! (set -C; true >"${PFB_REPAIR_MARKER}") 2>/dev/null; then
         [ -e "${PFB_REPAIR_MARKER}" ] ||
             _restore_log "could not record this boot in ${PFB_REPAIR_MARKER} — not restoring"
         return 0
