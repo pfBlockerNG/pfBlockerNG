@@ -1,6 +1,8 @@
 package scheduler
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/schedule"
@@ -65,4 +67,20 @@ func TestTickPlansAsBeforeWhileThePackageIsOn(t *testing.T) {
 
 	wantRequest(t, f.last(), "scheduled", []string{feedA}, nil)
 	wantItem(t, f.items(), feedA, schedule.Item{PendingOccurrence: new(occ10)})
+}
+
+// Scenario: Core refuses the apply of a switched-off package (recovery, a status it cannot read).
+//
+// GIVEN the master switch is off, a change waits for an apply and Core refuses to start an Update
+// WHEN the quarter hour ticks
+// THEN the log says the apply was not started and why, as for every Update the quarter hour cannot start.
+func TestTickLogsAnApplyItCannotStartWhileThePackageIsOff(t *testing.T) {
+	f := offFixture(t, true, true)
+	f.setStartErr(errors.New("refused for the test"))
+
+	f.tick()
+
+	if log := f.logText(); !strings.Contains(log, "scheduler: the apply Update was not started: refused for the test") {
+		t.Errorf("log = %q, want the refused apply named with its reason", log)
+	}
 }
