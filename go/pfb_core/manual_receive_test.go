@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// Issue #4621 (owner, 2026-12-11): a manual Update walks every feed of the snapshot that holds the pending token, so it builds
-// what an HA receive added and its apply carries, and settles, the receive's token, as Run Now has always done.
+// Issue #4621 (owner, 2026-12-11): a manual Update of both scopes walks every feed of the snapshot that holds the pending
+// token, so it builds what an HA receive added and its apply carries, and settles, the receive's token, as Run Now has always done.
 func TestAManualUpdateAfterAReceiveCarriesItsTokenAndBuildsItsGroup(t *testing.T) {
 	holdQuarters(t) // no quarter hour fires: only the manual Update runs
 	f := newFakeUpdate(t)

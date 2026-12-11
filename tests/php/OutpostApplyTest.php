@@ -337,8 +337,8 @@ final class OutpostApplyTest extends TestCase
 	public static function triggersThatSettle(): array
 	{
 		return [
-			'a retry walks its failed feeds alone'   => ['retry', ['pending' => TRUE], NULL, 'waiting', TRUE],
-			'a scheduled walk takes its due feeds'   => ['scheduled', ['pending' => TRUE], NULL, 'waiting', TRUE],
+			'a retry walks its failed feeds alone'   => ['retry', ['pending' => TRUE], NULL, 'waiting', TRUE, 'both'],
+			'a scheduled walk takes its due feeds'   => ['scheduled', ['pending' => TRUE], NULL, 'waiting', TRUE, 'both'],
 			'a manual Update walks every feed'       => ['manual', ['pendingToken' => 'tok-7'], 'tok-7', 'applied', FALSE, 'both'],
 			'a manual Update of one scope'           => ['manual', ['pending' => TRUE], NULL, 'waiting', TRUE, 'ip'],
 			'an apply Update builds what is pending' => ['apply', ['pendingToken' => 'tok-7'], 'tok-7', 'applied', FALSE, 'both'],
