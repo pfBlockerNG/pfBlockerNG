@@ -262,6 +262,16 @@ install)
     if [ -n "${PFB_STUB_DELETE_CONFIG_XML:-}" ]; then
         rm -f "${PFB_STUB_DELETE_CONFIG_XML}"
     fi
+    # The package's payload replaces the boot hook with the one it ships.
+    if [ -n "${PFB_STUB_EXTRACT_HOOK:-}" ]; then
+        cp "${PFB_STUB_EXTRACT_HOOK}" "${ROOT}/usr/local/etc/rc.d/pfblockerng_repo_generate.sh"
+    fi
+    # The package's install step runs its hook, which writes the restore copy.
+    if [ -n "${PFB_STUB_EXTRACT_COPY:-}" ]; then
+        cp "${ROOT}/usr/local/etc/rc.d/pfblockerng_repo_generate.sh" \
+            "${ROOT}/usr/local/etc/rc.d/pfblockerng_repo_restore.sh"
+        chmod 755 "${ROOT}/usr/local/etc/rc.d/pfblockerng_repo_restore.sh"
+    fi
     if [ -n "${PFB_STUB_POSTINSTALL_FAIL:-}" ]; then
         if [ -n "${PFB_STUB_SCRIPT_FAILED_GLUED:-}" ]; then
             printf '  thrown</pre>'
@@ -712,6 +722,82 @@ def test_fresh_box_bootstraps_hook_conf_and_installs(channel: str) -> None:
         installs = [ln for ln in log.splitlines() if ln.startswith("install")]
         assert installs == [f"install -y {_CANONICAL}"], installs
         assert _mutating_lines(log) == installs, "a fresh box must delete nothing"
+
+
+def test_fresh_box_gets_the_restore_copy_under_the_install_root() -> None:
+    """Scenario (#4586): given a box with nothing configured, when install.sh runs, then
+    the hook writes its unowned restore copy under PFBLOCKERNG_ROOT, byte-identical to
+    the hook and executable, so the copy exists right after install and survives the
+    package's replacement."""
+    with tempfile.TemporaryDirectory() as root:
+        copy = Path(root) / "usr" / "local" / "etc" / "rc.d" / "pfblockerng_repo_restore.sh"
+
+        # Where the hook writes its copy by default: install.sh's own run of the hook,
+        # before anything is published, must write nothing there or anywhere else.
+        sentinel = Path(root) / "host-rc.d" / "pfblockerng_repo_restore.sh"
+        sentinel.parent.mkdir()
+
+        proc = _run_install(root, "stable", extra_env={"PFB_RESTORE_HOOK": str(sentinel)})
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert copy.read_bytes() == _HOOK.read_bytes()
+        assert copy.stat().st_mode & 0o777 == 0o755
+        assert not sentinel.exists()
+        assert "wrote the restore script" not in proc.stderr, proc.stderr
+
+
+def test_an_older_package_never_leaves_a_restore_copy_without_the_restore() -> None:
+    """Scenario (#4586): the channel's build ships a boot hook from before the restore
+    existed, and installing it replaces the hook install.sh published. The restore copy is
+    still install.sh's own hook, so the box keeps a working restore."""
+    with tempfile.TemporaryDirectory() as root:
+        older = Path(root) / "older-hook.sh"
+        older.write_text("#!/bin/sh\n# a boot hook from before #4586\nexit 0\n")
+        copy = Path(root) / "usr" / "local" / "etc" / "rc.d" / "pfblockerng_repo_restore.sh"
+
+        proc = _run_install(root, "stable", extra_env={"PFB_STUB_EXTRACT_HOOK": str(older)})
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert _hook_path(root).read_bytes() == older.read_bytes()
+        assert copy.read_bytes() == _HOOK.read_bytes()
+
+
+def test_a_stale_restore_copy_is_replaced_when_the_package_ships_an_older_hook() -> None:
+    """Scenario (#4586): a box already has an executable restore copy, and the channel's build
+    ships a hook from before the restore. The copy matches no hook on the box, so install.sh
+    replaces it with its own hook rather than keeping whatever was there."""
+    with tempfile.TemporaryDirectory() as root:
+        older = Path(root) / "older-hook.sh"
+        older.write_text("#!/bin/sh\n# a boot hook from before #4586\nexit 0\n")
+        copy = Path(root) / "usr" / "local" / "etc" / "rc.d" / "pfblockerng_repo_restore.sh"
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_text("#!/bin/sh\n# a stale restore copy\nexit 0\n")
+        copy.chmod(0o755)
+
+        proc = _run_install(root, "stable", extra_env={"PFB_STUB_EXTRACT_HOOK": str(older)})
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert copy.read_bytes() == _HOOK.read_bytes()
+
+
+def test_a_newer_package_keeps_the_restore_copy_its_install_step_wrote() -> None:
+    """Scenario (#4586): the channel's build ships a newer boot hook than this install.sh,
+    and its install step already wrote the restore copy from it. install.sh must not
+    replace that copy with its own older hook, which would run at the next boot."""
+    with tempfile.TemporaryDirectory() as root:
+        newer = Path(root) / "newer-hook.sh"
+        newer.write_bytes(_HOOK.read_bytes() + b"# a newer boot hook\n")
+        copy = Path(root) / "usr" / "local" / "etc" / "rc.d" / "pfblockerng_repo_restore.sh"
+
+        proc = _run_install(
+            root,
+            "stable",
+            extra_env={"PFB_STUB_EXTRACT_HOOK": str(newer), "PFB_STUB_EXTRACT_COPY": "1"},
+        )
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert _hook_path(root).read_bytes() == newer.read_bytes()
+        assert copy.read_bytes() == newer.read_bytes()
 
 
 def test_conf_resolved_url_line_prints_to_stdout() -> None:

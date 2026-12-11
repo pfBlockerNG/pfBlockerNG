@@ -1431,9 +1431,10 @@ into the shipped tree so the package can install/refresh it).** Installed on-box
 exists, it detects the box's `<varver>` (arch-less, issue #1806) and overwrites the conf with
 the canonical body (channel-correct URL + a marker comment). The
 legacy shared release conf (`pfblockerng.conf`, pre-#2148) is retired by install.sh and
-NEVER regenerated — a leftover survives byte-unchanged. **No `pkg` call, no network, no
-snapshot, no reconcile** — re-deriving the conf from scratch is
-strictly simpler than diffing and patching one in place, and never wrong. Key properties:
+NEVER regenerated — a leftover survives byte-unchanged. Regeneration makes **no `pkg` call,
+no network, no snapshot, no reconcile** — re-deriving the conf from scratch is
+strictly simpler than diffing and patching one in place, and never wrong. Only the restore
+step below, run by the unowned copy at boot, calls `pkg`. Key properties:
 
 - **The catalog BASE is not re-derived (issue #2459):** an explicit `PFB_BASE_URL` wins
   (`install.sh` drives the hook with one precisely to MOVE a box onto another base);
@@ -1450,20 +1451,53 @@ strictly simpler than diffing and patching one in place, and never wrong. Key pr
   four channel confs is present the hook is a complete no-op (an orphaned hook left after
   the user removes our repo is inert, and a channel the user never bootstrapped is never
   created).
-- **Ordering:** `REQUIRE: FILESYSTEMS` (so `/usr/local` is mounted) and `BEFORE: NETWORKING` — it
-  runs *before* anything that could invoke `pkg` over the network, so the conf is already correct
-  by the time the box first reaches for a catalog. Running this early is safe precisely because it
-  is local-file-only (no network, no daemon).
-- **Folded detection (KISS):** edition = "`/etc/product_label` contains `Plus`" → `plus`, else
-  `ce`; version = major.minor of `/etc/version`, with any dash suffix (e.g. `-BETA`/`-RC`)
-  stripped FIRST. This **mirrors** `catalog_name_from_version()` in
+- **Ordering (corrected by issue #4586):** pfSense does not run `/usr/local/etc/rc.d/*.sh`
+  through rcorder at boot, so the `BEFORE: NETWORKING` line the hook used to carry never
+  applied. `/etc/rc.start_packages` runs each script with `start`, in the background, after
+  `pfSense-upgrade -b 3` has already called `pkg`. The conf is therefore NOT correct before the
+  first `pkg` call of a boot. In particular, the pkgbase migration of a 26.07 → 26.10 upgrade
+  (`pkg upgrade -f -r pfSense`) replaces our package with Netgate's build long before the hook
+  runs. The restore step below repairs that afterwards.
+- **Restore after a pfSense upgrade (issue #4586):** every run of the owned hook writes or
+  refreshes `/usr/local/etc/rc.d/pfblockerng_repo_restore.sh`, a byte-identical copy that no
+  package owns, so it survives our package being replaced or removed while each package
+  version still updates its logic. The package's install step runs the hook, and `install.sh`
+  writes the copy from its own hook once an install succeeds (the build it installed may ship
+  an older hook), so the copy exists right after install. The copy must exist before the
+  pfSense upgrade: a box still running a build from before #4586 has none, and after the
+  migration it gets our build back by running `install.sh` again. At boot the copy regenerates the conf for the
+  box's current edition, version and architecture. Then, when exactly one channel conf exists
+  and it was just regenerated, it checks `pfSense-pkg-pfBlockerNG`: when the package came from
+  another repository than `pfblockerng-<channel>`, or its `pfb_build_record` route names
+  another catalogue (only the catalogue half is compared, since a slower channel may serve a
+  faster channel's build; Nightly skips the route, because one Nightly build serves every
+  catalogue sharing its runtime tuple, #2926), it runs `pkg update -r pfblockerng-<channel>` and a forced,
+  version-qualified install of that repository's newest build. A build added from a file
+  (`pkg add`, which pkg reports as `unknown-repository`) is left alone. The install takes no
+  `-r`, which would confine the dependencies to our repository (#3484); the exact version
+  and our repository's priority 100 select our build. It runs without `timeout(1)`, because
+  its post-install step starts pfBlockerNG's daemons and FreeBSD's `timeout` reaps every
+  descendant; only the catalogue update is bounded. The repair runs in the background, at
+  most once per boot (the marker `/var/run/pfblockerng_repo_restore.boot`, created
+  atomically; pfSense empties `/var/run` at every boot), logs to
+  `/var/log/pfblockerng_repo_restore.log` (outside `/var/log/pfblockerng`, which the
+  replaced package's uninstall step deletes), and never blocks or fails the boot.
+- **Opting out of the restore:** without a channel conf the copy writes nothing at all, the
+  trust store included, so removing our repository conf is enough. To drop the copy itself, delete
+  `/usr/local/etc/rc.d/pfblockerng_repo_restore.sh`; the next run of an installed package's
+  hook writes it again.
+- **Folded detection (KISS):** version = major.minor of `/etc/version`, with any dash suffix
+  (e.g. `-BETA`/`-RC`) stripped FIRST; edition = `pfsense` from 26.10 on (one unified catalogue,
+  whatever the product label still says during the first boot after the upgrade), otherwise
+  "`/etc/product_label` contains `Plus`" → `plus`, else `ce`. This **mirrors** `catalog_name_from_version()` in
   `scripts/build-repo-portable.py` exactly, including that strip — a live box's `/etc/version`
   can carry a pre-release suffix the matrix's version never does (issue #1786), and the
   producers strip it identically so a pre-release box and the publisher agree on one catalog
   dir (issue #1965); there is **no** separate `/lib` detection helper (it is
-  folded into the one self-contained hook file). **issue #1806:** the catalog is arch-less, so
-  the hook no longer calls `pkg config abi` at all (it used to read the arch leaf; there is no
-  arch leaf to read any more) — one fewer moving part, and it no longer needs `pkg` on the PATH.
+  folded into the one self-contained hook file). **issue #1806:** release catalogues are arch-less, so
+  the hook never calls `pkg config abi` and needs no `pkg` on the PATH. Nightly publishes one
+  catalogue per architecture (#4322): its conf ends in `/<arch>`, named as `uname -p` names it
+  (`amd64` or `aarch64`).
 - **Byte-identical output:** the conf body the hook writes is byte-for-byte identical to
   `build-repo.sh --print-conf` and `build-repo-portable.py --print-conf` (drift-pinned by
   `tests/test_repo_conf_generators.py` across the three producers).
