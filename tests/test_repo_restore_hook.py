@@ -366,6 +366,20 @@ def test_a_nightly_build_from_the_box_catalogue_is_left_alone(box: Box, restore:
     assert box.mutations() == []
 
 
+def test_a_nightly_build_shared_with_another_catalogue_is_left_alone(box: Box, restore: Path) -> None:
+    """Nightly builds once per runtime tuple and serves that build to every catalogue sharing
+    it, so its build record can name another catalogue (nightly/ce-2.9 on a 26.10 box).
+    Reinstalling would bring back the same record: only the repository decides on Nightly."""
+    box.subscribe("nightly", "pfsense-26.10/amd64")
+    box.install("pfblockerng-nightly", route="nightly/ce-2.9")
+    box.offer("26.12.11.1")
+
+    proc = box.run(restore, "start", STUB_INSTALLS_FROM="pfblockerng-nightly")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.mutations() == []
+
+
 def test_no_installed_package_means_nothing_to_restore(box: Box, restore: Path) -> None:
     """Removing pfBlockerNG leaves the restore script and the conf behind; it must not bring
     the package back."""

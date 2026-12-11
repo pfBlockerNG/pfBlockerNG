@@ -448,6 +448,10 @@ _restore_package() {
     fi
     _rp_built="$("${PFB_PKG_BIN}" query '%At %Av' "${RESTORE_PKG}" 2>/dev/null |
         sed -n 's/^pfb_build_record .*"route"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+    # Nightly builds once per runtime tuple and serves that build to every catalogue
+    # sharing it (issue #2926), so its route may name another catalogue: there the
+    # repository alone decides.
+    [ "$1" != 'nightly' ] || _rp_built=''
     # The route is "<channel>/<varver>"; only the catalogue half has to match. A
     # Stable release is copied unchanged into the Testing and Edge catalogues
     # (issue #2251), so its channel half names the slower channel. A build with no
