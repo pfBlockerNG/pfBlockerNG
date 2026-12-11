@@ -102,7 +102,9 @@ _pfb_verb="${1:-onestart}"
 : "${PFB_PKG_BIN:=/usr/local/sbin/pkg}"
 : "${PFB_TIMEOUT_BIN:=/usr/bin/timeout}"
 : "${PFB_REPAIR_MARKER:=/var/run/pfblockerng_repo_restore.boot}"
-: "${PFB_REPAIR_LOG:=/var/log/pfblockerng/repo_restore.log}"
+# Outside /var/log/pfblockerng: the reinstall uninstalls the package it replaces, whose
+# uninstall step deletes that folder unless the user keeps pfBlockerNG's settings.
+: "${PFB_REPAIR_LOG:=/var/log/pfblockerng_repo_restore.log}"
 
 # The catalog base. NOT defaulted into PFB_BASE_URL: an explicitly exported
 # PFB_BASE_URL (install.sh, the smoke guests, a fork bootstrap) must stay

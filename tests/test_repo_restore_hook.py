@@ -283,6 +283,17 @@ def test_a_package_netgate_replaced_is_reinstalled_from_the_box_catalogue(
     assert f"restored {_PKG}-3.3.12 from pfblockerng-{channel}" in log, log
 
 
+def test_the_restore_log_survives_the_reinstall_it_triggers() -> None:
+    """The reinstall uninstalls the package it replaces, and pfBlockerNG's uninstall step
+    deletes /var/log/pfblockerng unless its settings are kept: on a 26.07 -> 26.10 upgrade
+    that took every line the restore had logged before the install with it. The restore
+    therefore logs outside the package's log folder."""
+    line = next(ln for ln in _HOOK.read_text().splitlines() if ln.startswith(': "${PFB_REPAIR_LOG:='))
+    log = Path(line.split(":=", 1)[1].rstrip('}"'))
+
+    assert log.parent == Path("/var/log"), log
+
+
 def test_a_build_for_another_catalogue_is_reinstalled(box: Box, restore: Path) -> None:
     """Our own repository, but a build the 26.07 catalogue served: its record's route is not
     this box's catalogue, so it is replaced with the 26.10 catalogue's build."""
