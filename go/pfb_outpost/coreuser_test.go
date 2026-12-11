@@ -347,6 +347,13 @@ func TestAnInterruptedFirstHandOverIsRedoneInFullAtTheNextStart(t *testing.T) {
 	if _, err := u.prepare(func() error { return nil }); err == nil {
 		t.Fatal("the hand-over went past a path the system refuses")
 	}
+	// it stopped part way: Core's other folders, walked before the state folder, are its user's, the state folder not yet
+	if got := owner(t, b.folders[0]); got != uid {
+		t.Fatalf("the hand-over stopped before it began: Core's folder is uid %d's", got)
+	}
+	if got := owner(t, b.state); got != 0 {
+		t.Fatalf("an unfinished hand-over marked the state folder handed over (uid %d's)", got)
+	}
 	// When what stopped it is gone and Core is started again
 	if err := os.RemoveAll(deep); err != nil {
 		t.Fatal(err)

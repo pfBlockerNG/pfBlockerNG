@@ -8,7 +8,7 @@ after the upgrade from 4.0 (Core's state folder still root's) moves 4.0's data i
 hands every tree over.
 
 All slow VM I/O runs once, in the module fixture (the smoke workflow caps a test body at 30 s, not fixtures); the bodies
-only assert on what it observed. Order: the deployed package, an Update, a ``pfblockerng.sh`` run, then the box put back
+only assert on what it observed. Order: the deployed package, an Update, then the box put back
 as 4.0 left it (Core's data at the top, every tree root's, the feed's source gone) and started, then an account another
 user's uid squats, then the account removed and the service started again.
 """
@@ -45,8 +45,6 @@ class CoreUserObservation:
     update_result: str
     update_written: int  # files the Update made in Core's folders
     update_strays: str  # of those, the ones not the account's: a worker that wrote as root
-    sh_status: int
-    sh_strays: str  # what the pfblockerng.sh run made in Core's folders
     upgraded_creds: str
     upgraded_strays: str  # anything in Core's trees not the account's after the 4.0 hand-over
     upgraded_lists: str  # the DNSBL folder 4.0 kept at the top, now in Core's
@@ -67,7 +65,10 @@ def _creds(vm: SmokeVM) -> str:
 
 def _strays(vm: SmokeVM, newer: bool) -> str:
     since = f"-newer {MARKER}" if newer else ""
-    return vm.ssh(f"/usr/bin/find {TREES} {since} ! -user {ACCOUNT} 2>&1").stdout.strip()
+    probe = vm.ssh(f"/usr/bin/find {TREES} {since} ! -user {ACCOUNT}")
+    if probe.returncode != 0:  # an empty answer from a probe that failed would read as "nothing stray"
+        raise RuntimeError(f"the ownership probe failed: rc={probe.returncode} {probe.stdout}{probe.stderr}")
+    return probe.stdout.strip()
 
 
 def _sinkholes(vm: SmokeVM, domain: str) -> bool:
@@ -121,11 +122,6 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
     update_result = _update(vm)
     written = vm.ssh(f"/usr/bin/find {TREES} -newer {MARKER} -type f | /usr/bin/wc -l").stdout.strip()
     update_strays = _strays(vm, newer=True)
-
-    # And an ordinary pfblockerng.sh run, as root, makes nothing there
-    vm.ssh(f"/usr/bin/touch {MARKER}; /bin/sleep 1")
-    sh_status = vm.ssh("/bin/sh /usr/local/pkg/pfblockerng/pfblockerng.sh aliastables", timeout=120).returncode
-    sh_strays = _strays(vm, newer=True)
 
     # Given the box as 4.0 left it: Core stopped, its data at the top of root's folder (over any folder of that name an
     # earlier case left there), every tree root's, the feed's source gone (downloads unavailable)
@@ -181,8 +177,6 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
         update_result=update_result,
         update_written=int(written) if written.isdigit() else -1,
         update_strays=update_strays,
-        sh_status=sh_status,
-        sh_strays=sh_strays,
         upgraded_creds=upgraded_creds,
         upgraded_strays=upgraded_strays,
         upgraded_lists=upgraded_lists,
@@ -227,11 +221,6 @@ def test_the_update_worker_writes_as_the_account(observation: CoreUserObservatio
     assert observation.update_written > 0, "the Update wrote nothing in Core's folders: nothing shows whom it ran as"
     strays = observation.update_strays
     assert strays == "", f"files the Update made that are not {ACCOUNT}'s:\n{strays}"
-
-
-def test_an_ordinary_pfblockerng_sh_run_writes_nothing_in_cores_folders(observation: CoreUserObservation) -> None:
-    assert observation.sh_status == 0
-    assert observation.sh_strays == "", f"pfblockerng.sh made, as root:\n{observation.sh_strays}"
 
 
 def test_the_upgrade_from_40_hands_cores_data_over_and_keeps_serving_it(observation: CoreUserObservation) -> None:

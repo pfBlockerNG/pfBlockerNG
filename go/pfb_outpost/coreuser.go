@@ -65,17 +65,13 @@ func (u *coreUser) prepare(moveEarlier func() error) (*syscall.Credential, error
 		return nil, fmt.Errorf("an earlier install's data was not moved: %w", err)
 	}
 	// A file with more names (hard links) is handed over only when every name is in Core's trees: another may be a file of
-	// root's anywhere. Count each one's names in the trees first.
-	names := map[[2]uint64]uint64{}
-	err = walkFiles(all, func(_ string, st *syscall.Stat_t) error {
-		if st.Nlink > 1 {
-			names[[2]uint64{uint64(st.Dev), uint64(st.Ino)}]++
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
+	// root's anywhere. The walk counts each one's names and hands it over at the end.
+	type linked struct {
+		path  string
+		nlink uint64
 	}
+	names := map[[2]uint64]uint64{}
+	var links []linked
 	for _, dir := range all {
 		err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || p == u.state { // the state folder itself goes last, once all it holds is Core user's
@@ -86,8 +82,11 @@ func (u *coreUser) prepare(moveEarlier func() error) (*syscall.Credential, error
 				if err != nil {
 					return err
 				}
-				if st.Nlink > 1 && names[[2]uint64{uint64(st.Dev), uint64(st.Ino)}] != uint64(st.Nlink) {
-					return nil // a name of it is outside Core's trees: it stays its owner's
+				if st.Nlink > 1 {
+					key := [2]uint64{uint64(st.Dev), uint64(st.Ino)}
+					names[key]++
+					links = append(links, linked{p, uint64(st.Nlink)})
+					return nil
 				}
 			}
 			return os.Lchown(p, uidInt, gidInt)
@@ -96,30 +95,26 @@ func (u *coreUser) prepare(moveEarlier func() error) (*syscall.Credential, error
 			return nil, err
 		}
 	}
+	for _, l := range links {
+		info, err := os.Lstat(l.path)
+		if err != nil {
+			return nil, err
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return nil, fmt.Errorf("%s has no owner to read", l.path)
+		}
+		if names[[2]uint64{uint64(st.Dev), uint64(st.Ino)}] != l.nlink {
+			continue // a name of it is outside Core's trees: it stays its owner's
+		}
+		if err := os.Lchown(l.path, uidInt, gidInt); err != nil {
+			return nil, err
+		}
+	}
 	if err := os.Lchown(u.state, uidInt, gidInt); err != nil {
 		return nil, err
 	}
 	return cred, nil
-}
-
-// walkFiles calls fn for every entry but a folder in the trees, without following a link.
-func walkFiles(trees []string, fn func(string, *syscall.Stat_t) error) error {
-	for _, dir := range trees {
-		err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			st, err := statOf(p, d)
-			if err != nil {
-				return err
-			}
-			return fn(p, st)
-		})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // statOf is the stat of the entry at p itself (WalkDir's Info does not follow a link).
