@@ -1249,8 +1249,8 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   `ingest.scheduledWorkDisabled` is true, as for exit status 75; other triggers run. While `ingest.packageDisabled` is
   true (issue #4563), every Update but an `apply` ends `skipped` the same way. An `apply`, which a save that turns the
   package off starts, builds nothing and runs the apply at once, whatever the apply window, with no `ip-set`,
-  `ip-aggregate` or `geo-catalog` resource and no removal: the Outpost takes the package down and leaves the tables as they
-  are. The feeds pending stay pending until the package is on again. While the switch is off, Core's quarter hour reads
+  `ip-aggregate` or `geo-catalog` resource and no removal: the Outpost takes the package down (its rules, and the pfB
+  tables its teardown removes), and the store keeps its resources. The feeds pending stay pending until the package is on again. While the switch is off, Core's quarter hour reads
   the settings backend again and starts nothing but an `apply` Update, and that only while `platform.pendingApply` is
   true and `ingest.scheduledWorkDisabled` is false: the save that turned the package off could not start its own
   (`conflict`). A package resync of a switched-off package (an install or upgrade) asks for an `apply` too, with its
@@ -1261,7 +1261,8 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   bytes of reason; the same text is the receipt's failure. A missing main log is created as the PHP logger creates it:
   mode 0666 less the umask. A main log that is a symbolic link, not a regular file (a FIFO is refused without waiting
   for a reader) or a file with more than one hard link fails the Update before the snapshot.
-- **Stages.** The stages of the spec's section 3 run in order (issue #4038). An Update whose loop lacks `resourceDir`,
+- **Stages.** The stages of the spec's section 3 run in order (issue #4038), but for the Update of a switched-off package
+  (see the snapshot above). An Update whose loop lacks `resourceDir`,
   `dbDir`, `geoipShareDir` or `pkgDir` fails at the work list, before any stage publishes. Feed outcomes are written
   to `update.log.result` in the version 1 shape as each feed finishes; the Extras line also carries `attempted` and
   `"geoipReady": true`. The `--update-cmd` program is the Outpost apply: it runs once, with a version 2 request on stdin
@@ -1887,7 +1888,7 @@ and skips log maintenance while Core reports an Update running. Pinned by `TickC
 
 **Page saves and the package resync** (#3977). The General, CrowdSec and Alerts saves (the Alerts page's whitelist and
 custom-list edits) send `StartUpdate` of `apply` (`pfb_apply_update_start()`); the package resync sends one `manual`
-`StartUpdate`, with `lifecycle: install` and its `pkgOp` after an install or upgrade (`pfb_resync_update_start()`, which asks a
+`StartUpdate` (an `apply` while the master switch is off, issue #4563), with `lifecycle: install` and its `pkgOp` after an install or upgrade (`pfb_resync_update_start()`, which asks a
 Core that is not answering yet, still starting or answering `conflict` again for about 5 s). Neither waits for the Update. Each
 marks the change pending before it asks, so an admitted Update that ends before its apply leaves it for the next one; when Core
 does not start it, the reason is shown or logged, and `conflict` is reported as an Update that is running. A resync that ends
