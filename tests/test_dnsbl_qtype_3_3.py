@@ -261,3 +261,33 @@ def test_dnsbl_disabled_passes_any_type(dnsbl: list[list[str]]) -> None:
     pfb_unbound.operate(0, builtins.MODULE_EVENT_NEW, qstate, None)
     assert qstate.ext_state.get(0) == MODULE_WAIT_MODULE, f"expected WAIT_MODULE, got {qstate.ext_state.get(0)!r}"
     assert _Msg.instances == [], f"expected no synthetic reply, got {_Msg.instances!r}"
+
+
+def test_back_to_back_blocks_of_different_types_are_not_duplicates(dnsbl: list[list[str]]) -> None:
+    # The Alerts page hides rows marked '-' (duplicate); a CAA block after an A block of
+    # the same name is a new event, a repeated CAA block is not.
+    for qtype in (1, 257, 257):
+        pfb_unbound.operate(0, builtins.MODULE_EVENT_NEW, _qstate("evil.com.", qtype), None)
+    got = [(r[9], r[10]) for r in dnsbl]
+    expected = [("+", "A"), ("+", "CAA"), ("-", "CAA")]
+    assert got == expected, f"expected {expected!r}, got {got!r}"
+
+
+@pytest.mark.parametrize(("qtype", "rows"), [(1, 0), (28, 0), (255, 0), (257, 1), (10, 1)])
+def test_python_nolog_still_logs_blocks_the_webserver_never_sees(
+    dnsbl: list[list[str]], qtype: int, rows: int
+) -> None:
+    # With logging left to the DNSBL webserver, an address block is logged when the client
+    # connects to the VIP; a non-address block points the client nowhere, so Python logs it.
+    pfb_unbound.pfb["python_nolog"] = True
+    pfb_unbound.operate(0, builtins.MODULE_EVENT_NEW, _qstate("evil.com.", qtype), None)
+    assert [r[10] for r in dnsbl] == [TYPE_TEXT[qtype]] * rows, f"expected {rows} row(s), got {dnsbl!r}"
+
+
+@pytest.mark.parametrize("qtype", [6, 12])
+def test_reverse_names_stay_unevaluated(dnsbl: list[list[str]], qtype: int) -> None:
+    pfb_unbound.zoneDB["1.168.192.in-addr.arpa"] = {"log": "1", "index": 0}
+    qstate = _qstate("5.1.168.192.in-addr.arpa.", qtype)
+    pfb_unbound.operate(0, builtins.MODULE_EVENT_NEW, qstate, None)
+    assert qstate.ext_state.get(0) == MODULE_WAIT_MODULE, f"expected WAIT_MODULE, got {qstate.ext_state.get(0)!r}"
+    assert (_Msg.instances, dnsbl) == ([], []), f"expected no reply and no row, got {(_Msg.instances, dnsbl)!r}"
