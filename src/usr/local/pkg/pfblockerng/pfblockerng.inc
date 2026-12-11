@@ -11814,3 +11814,24 @@ function pfblockerng_plugin_xmlrpc_recv($new_sections) {
 
 	return $ret;
 }
+
+/*
+ * Run the package's boot hook once now (issue #4586). Its first act is to write its
+ * restore copy, /usr/local/etc/rc.d/pfblockerng_repo_restore.sh, which no package owns:
+ * the copy has to exist before an OS upgrade can replace this package with Netgate's
+ * build, which deletes the hook itself, so it cannot wait for the next boot. `onestart`
+ * also regenerates this box's pkg repo conf, and never calls pkg.
+ * An absent or non-executable hook is FALSE, not a failure to install.
+ */
+function pfb_repo_conf_regenerate(
+	string $hook = '/usr/local/etc/rc.d/pfblockerng_repo_generate.sh',
+	string $timeout = '/usr/bin/timeout -s TERM -k 5 60'
+): bool {
+	if (!is_executable($hook)) {
+		return FALSE;
+	}
+	$out = [];
+	$ret = -1;
+	exec($timeout . ' ' . escapeshellarg($hook) . ' onestart 2>/dev/null', $out, $ret);
+	return $ret === 0;
+}

@@ -676,6 +676,12 @@ if ($ufound) {
 }
 
 pfb_install_settings_family_finalize();
+
+// issue #4586: run the boot hook now, so its restore copy exists before any OS upgrade
+// can replace this package with Netgate's build of the same name.
+update_status("Refreshing the pkg repository configuration...");
+pfb_repo_conf_regenerate();
+update_status(" done.\n");
 unset($g['pfblockerng_install']);	// Remove 'Install flag'
 update_status("Upgrading... done\n\nCustom commands completed ... ");
 
