@@ -75,7 +75,7 @@ final class CategoryEditPostGuardTest extends TestCase
 			}
 			eval(
 				'function pfb_category_oracle_aliasname_region(string $gtype): array {'
-				. ' $input_errors = array(); $conf_type = "pfblockernglistsv4"; $rowid = 0;'
+				. ' $input_errors = array();'
 				. $guard[1]
 				. $m[1]
 				. ' return $input_errors; }'

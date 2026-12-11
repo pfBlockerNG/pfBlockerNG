@@ -72,12 +72,15 @@ final class CategoryEditReservedGroupNameTest extends TestCase
 		return array_values(array_filter($errors, static fn(string $e): bool => str_contains($e, 'is reserved by pfBlockerNG')));
 	}
 
-	/** The save's errors for $name at $rowid, the group stored as $stored ($stored[$rowid] absent for a new group). */
-	private function editorErrors(string $gtype, string $name, array $stored = [], int $rowid = 0): array
+	/**
+	 * The save's errors for $name at $rowid, the group stored as $stored ($stored[$rowid] absent for a new group). The form
+	 * posts the name it loaded, $loaded, which is the stored name unless another save changed the row meanwhile.
+	 */
+	private function editorErrors(string $gtype, string $name, array $stored = [], int $rowid = 0, ?string $loaded = NULL): array
 	{
 		$conf = self::CONF[$gtype];
 		$GLOBALS['config'] = ['installedpackages' => [$conf => ['config' => array_map(static fn(string $n): array => ['aliasname' => $n], $stored)]]];
-		$_POST = ['aliasname' => $name, 'suppression_cidr' => 'Disabled'];
+		$_POST = ['aliasname' => $name, 'aliasname_loaded' => $loaded ?? $stored[$rowid] ?? '', 'suppression_cidr' => 'Disabled'];
 		return pfb_category_oracle_group_name_region($gtype, $conf, $rowid);
 	}
 
@@ -101,6 +104,12 @@ final class CategoryEditReservedGroupNameTest extends TestCase
 	public function testTheEditorRefusesASecondGroupUnderAStoredReservedName(): void
 	{
 		$this->assertCount(1, self::reservedErrors($this->editorErrors('ipv4', 'Asia', ['Asia'], 1)), 'only the row that holds the name is exempt');
+	}
+
+	/** Another session moved a stored Asia group to this row after this form loaded Abuse there: renaming Abuse to Asia is refused. */
+	public function testTheEditorRefusesARenameToTheReservedNameAnotherSaveMovedIntoTheRow(): void
+	{
+		$this->assertCount(1, self::reservedErrors($this->editorErrors('ipv4', 'Asia', ['Asia'], 0, 'Abuse')), 'the exemption is the loaded group\'s, not the row\'s');
 	}
 
 	public function testTheEditorAcceptsAnOrdinaryIpGroupName(): void

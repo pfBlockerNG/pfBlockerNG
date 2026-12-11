@@ -24,7 +24,7 @@ final class CategoryScheduleUiTest extends TestCase
 			. "'autoaddrnot_in' => '', 'autoaddrnot_out' => '', 'custom' => '', 'whois_convert' => '',"
 			. "'suppression_cidr' => 'Disabled',"
 			. "'format-0' => 'auto', 'state-0' => 'Disabled', 'url-0' => '', 'header-0' => ''], \$post);"
-			. ' $gtype = "ipv4"; $conf_type = "pfblockernglistsv4"; $rowid = 0; $type = "IP"; $input_errors = []; $write_count = 0;'
+			. ' $gtype = "ipv4"; $type = "IP"; $input_errors = []; $write_count = 0;'
 			. ' $options_action = []; $options_suppression_cidr = []; $line = 1; $pfb_logging_default = "default";'
 			. ' $pfb_schedule_stored = []; $pfb_schedule_general_input = ['
 			. "'pfb_schedule_weekday' => '4', 'pfb_schedule_hour' => '6', 'pfb_schedule_minute' => '30'];"
