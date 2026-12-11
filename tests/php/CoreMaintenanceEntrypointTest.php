@@ -129,10 +129,10 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 		$this->assertDutyLocksTaken();
 	}
 
-	/** The tick opened the bounded lock of each of its two duties: SafeSearch refresh and apply reconciliation both ran. */
+	/** The tick opened the bounded lock of its duty: the SafeSearch refresh ran (issue #4598 retired the apply reconciliation). */
 	private function assertDutyLocksTaken(): void
 	{
-		foreach (['pfb_ss_refresh.lock', 'pfb_apply_reconcile.lock'] as $lock) {
+		foreach (['pfb_ss_refresh.lock'] as $lock) {
 			$this->assertFileExists("{$this->dir}/db/pfb_outpost/{$lock}", "real tick reached {$lock}");
 		}
 	}

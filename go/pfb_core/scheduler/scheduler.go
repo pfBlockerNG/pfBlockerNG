@@ -57,6 +57,9 @@ type Config struct {
 	ManifestMissing func() bool
 	// Recorded (may be nil) runs once a recovery has recorded an Update's result, outside the scheduler's locks.
 	Recorded func()
+	// ApplyOwed (may be nil: never) reports that an apply failed and none has succeeded since, inside the apply window and with
+	// scheduled work on (issue #4598: Core owns apply retries). It is called without the scheduler's lock, as Model is.
+	ApplyOwed func() bool
 	// Off (may be nil: never) reads the settings again and reports whether pfBlockerNG's master switch is off, and whether a
 	// change waits for an apply (issue #4563). It is called without the scheduler's lock, as Model is.
 	Off func() (off, pendingApply bool)
@@ -123,7 +126,7 @@ func (s *Scheduler) zone() *time.Location {
 func (s *Scheduler) Tick() error {
 	if s.cfg.Off != nil {
 		if off, pending := s.cfg.Off(); off {
-			if !pending {
+			if !pending && (s.cfg.ApplyOwed == nil || !s.cfg.ApplyOwed()) {
 				return s.Recover() // a retained completion is recorded on every quarter hour, as admit does when it starts one
 			}
 			err := s.Start("apply", "", "")
@@ -156,6 +159,7 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 	// issue #2607: a missing manifest leaves pfB-DNS matching nothing, so a quarter hour asks for a retry Update even when
 	// nothing is due, as the PHP tick did (scheduled updates on, whatever the apply window).
 	manifest := trigger == "scheduled" && m.Scheduled && cfg.ManifestMissing != nil && cfg.ManifestMissing()
+	owed := trigger == "scheduled" && cfg.ApplyOwed != nil && cfg.ApplyOwed()
 	loc := s.zone()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -187,11 +191,15 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 		}
 	}
 	if len(req.Feeds) == 0 && len(req.Extras) == 0 && !force {
-		if !manifest {
+		if !manifest && !owed {
 			return nil
 		}
 		trigger, req.Trigger = "retry", "retry"
-		cfg.Logf("scheduler: the DNSBL manifest is missing: asking for a retry Update that rebuilds it")
+		if manifest {
+			cfg.Logf("scheduler: the DNSBL manifest is missing: asking for a retry Update that rebuilds it")
+		} else {
+			cfg.Logf("scheduler: an apply failed: asking for a retry Update that applies it again")
+		}
 	}
 	snap := map[string]int64{}
 	for _, id := range append(append([]string{}, req.Feeds...), req.Extras...) {

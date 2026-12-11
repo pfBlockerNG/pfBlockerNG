@@ -286,21 +286,24 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame(self::OLD, $r['mirrors']['pfB_Abuse_v4.txt']);
 	}
 
-	/** @return array<string, array{0: array<string, mixed>, 1: int}> a step of the apply trigger that does not complete, and its exit status */
+	/** @return array<string, array{0: array<string, mixed>, 1: int, 2: bool}> a step of the apply trigger that does not complete, its exit status, and whether it puts the flag back */
 	public static function applyTriggersThatDoNotComplete(): array
 	{
 		$request = self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => 'apply']);
 		return [
-			'deferred: Core does not answer' => [['apply' => ['request' => $request]], PFB_EXIT_LOCKED],
+			'deferred: Core does not answer' => [['apply' => ['request' => $request]], PFB_EXIT_LOCKED, TRUE],
 			'failed: pfctl fails for the table' => [['pfctlFail' => ['pfB_Abuse_v4.add'], 'apply' => ['request' => $request,
 				'core' => [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], ['192.0.2.2'], self::NEW), self::text(['203.0.113.9']),
-					self::text(['192.0.2.2'])]]], 1],
+					self::text(['192.0.2.2'])]]], 1, FALSE],
 		];
 	}
 
-	/** The apply trigger clears the due-ledger flag first and puts it back when the apply does not complete. */
+	/**
+	 * The apply trigger clears the due-ledger flag first and puts it back when the apply defers; a failed apply leaves it clear,
+	 * as Core owes it (issue #4598).
+	 */
 	#[DataProvider('applyTriggersThatDoNotComplete')]
-	public function testTheApplyTriggerClearsTheDueFlagAndRestoresItWhenTheApplyDoesNotComplete(array $step, int $exit): void
+	public function testTheApplyTriggerClearsTheDueFlagAndRestoresItWhenTheApplyDoesNotComplete(array $step, int $exit, bool $restored): void
 	{
 		$incomplete = self::at([self::ABUSE => ['1', self::OLD]]) + ['pending' => TRUE] + $step;
 		$applied = ['pending' => TRUE, 'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => 'apply']),
@@ -309,7 +312,7 @@ final class OutpostApplyTest extends TestCase
 
 		$this->assertSame($exit, $i['exit'], $i['log']);
 		$this->assertFalse($i['fetches']['ledgerPending'], 'the flag is clear before the apply fetches anything');
-		$this->assertTrue($i['ledgerPending'], 'an apply that does not complete keeps the pending apply flag');
+		$this->assertSame($restored, $i['ledgerPending'], 'a deferred apply keeps the pending apply flag; a failed one is Core\'s to retry');
 		$this->assertSame(0, $a['exit'], $a['log']);
 		$this->assertFalse($a['fetches']['ledgerPending'], 'the flag is clear before the apply fetches anything');
 		$this->assertFalse($a['ledgerPending'], 'a completed apply clears it');
@@ -1017,7 +1020,7 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame([], $s['resultLines'] ?? []);
 	}
 
-	/** A removal whose kill fails keeps the resource's cursor and its ledger entry, with no mirror: the tick's retry kills the table. */
+	/** A removal whose kill fails keeps the resource's cursor and its ledger entry, with no mirror: Core's retry kills the table. */
 	public function testARemovalWhoseKillFailsIsRetriedAsAKill(): void
 	{
 		$apply = self::at([self::BETA => ['3', self::OLD]]) + ['pfctlFail' => ['pfB_Beta_v4.kill'],
@@ -1029,7 +1032,7 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame([[self::BETA, 'apply']], self::failedPairs($r));
 		$this->assertSame([self::BETA => '3'], self::generations($r));
 		$this->assertArrayHasKey('pfB_Beta_v4', $r['kernel'], 'the table is still loaded');
-		$this->assertArrayNotHasKey('pfB_Beta_v4.txt', $r['mirrors'], 'no mirror: pfb_ip_apply_retry() kills a table that has none');
+		$this->assertArrayNotHasKey('pfB_Beta_v4.txt', $r['mirrors'], 'no mirror: the retry kills a table that has none');
 		$this->assertArrayHasKey('apply', json_decode($r['syncStatus']['pfb_sync_status.json'], TRUE)['ip']['pfB_Beta_v4'] ?? []);
 	}
 
@@ -1092,8 +1095,8 @@ final class OutpostApplyTest extends TestCase
 		$this->assertContains('pfB_Beta_v4', array_column($r['aliases'], 'name'));
 	}
 
-	/** WHEN the apply throws THEN the apply trigger still puts the due-ledger flag back. */
-	public function testTheApplyTriggerRestoresTheDueFlagWhenTheApplyThrows(): void
+	/** WHEN the apply throws THEN the apply trigger leaves the due-ledger flag clear and the lock released: Core owes the apply (issue #4598). */
+	public function testTheApplyTriggerLeavesTheRetryOfAThrownApplyToCore(): void
 	{
 		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['pending' => TRUE, 'config' => ['system/maximumtableentries' => ''],
 			'writeConfigThrow' => ['pfBlockerNG: save max Firewall table entries limit'],
@@ -1102,8 +1105,8 @@ final class OutpostApplyTest extends TestCase
 
 		$this->assertSame(1, $r['exit'], $r['log']);
 		$this->assertStringContainsString('throws, as the scenario asks', $r['log'], 'before: the apply threw');
-		$this->assertTrue($r['ledgerPending']);
-		$this->assertTrue($r['pending']);
+		$this->assertFalse($r['ledgerPending']);
+		$this->assertTrue($r['pending'], 'the change marked pending before the apply stays pending');
 		$this->assertFalse($r['locks']['feedPass']);
 	}
 
@@ -1370,9 +1373,12 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame('failed', $r['applyRecord']['outcome'] ?? NULL);
 	}
 
-	/** WHEN the apply does not complete THEN the due flag is set again, whatever the trigger. */
+	/**
+	 * WHEN an apply fails THEN the due flag a GUI change set is not cleared by the settlement; only the apply trigger, which
+	 * clears it before it runs, leaves it clear: Core owes the failed apply (issue #4598).
+	 */
 	#[DataProvider('triggersOfAnApply')]
-	public function testAnApplyThatFailsKeepsTheDueFlagForEveryTrigger(string $trigger): void
+		public function testAFailedApplyClearsNoDueFlagItDidNotTake(string $trigger): void
 	{
 		$apply = self::at([self::ABUSE => ['1', self::OLD]]) + ['pending' => TRUE, 'pfctlFail' => ['pfB_Abuse_v4.add'], 'apply' => [
 			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => $trigger]),
@@ -1381,7 +1387,7 @@ final class OutpostApplyTest extends TestCase
 		$r = $this->applyOnce($apply);
 
 		$this->assertSame(1, $r['exit'], $r['log']);
-		$this->assertTrue($r['ledgerPending'], "a failed {$trigger} apply keeps the pending apply flag");
+		$this->assertSame($trigger !== 'apply', $r['ledgerPending'], "the due flag after a failed {$trigger} apply");
 	}
 
 	/** @return array<string, array{0: string}> */

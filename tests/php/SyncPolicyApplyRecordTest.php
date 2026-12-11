@@ -183,7 +183,6 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		pfblockerng_tick(
 			ps_lines: [],
 			ss_refresh: static fn (): bool => TRUE,
-			apply_reconcile: static fn (): bool => TRUE,
 			core_settings: static fn (): ?string => NULL,
 			core_call: static function (string $method, array $params = []) use ($start): array {
 				if ($method === 'StartUpdate') {
@@ -204,7 +203,7 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		if ($ledgerPending) {
 			$this->assertTrue(pfb_due_ledger_set_pending('cron', $this->dir));
 		}
-		foreach (['ss_refresh', 'apply_reconcile'] as $job) {
+		foreach (['ss_refresh'] as $job) {
 			$entry = ['last_run' => time() + 86399, 'next_due' => time() + 86400, 'jitter' => 0];
 			$this->assertTrue(pfb_due_ledger_update_entry($job, static fn (): array => $entry, $this->dir));
 		}

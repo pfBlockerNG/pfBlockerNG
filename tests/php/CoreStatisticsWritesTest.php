@@ -227,8 +227,8 @@ final class CoreStatisticsWritesTest extends TestCase
 
 	/**
 	 * Scenario: an accounting failure before a Resolver reload.
-	 * When Core refuses the DNSBL statistics, the apply's accounting fails: the retry is recorded and the changes stay pending,
-	 * which keeps the Resolver from reloading for the retry (pfb_outpost_apply()).
+	 * When Core refuses the DNSBL statistics, the apply's accounting fails: the retry is recorded, and no change is marked pending:
+	 * the apply fails, and Core owes it (issue #4598).
 	 */
 	public function testCoreRefusingTheStatisticsIsAnAccountingFailure(): void
 	{
@@ -240,7 +240,7 @@ final class CoreStatisticsWritesTest extends TestCase
 		$this->assertContains('SaveDNSBLStats', array_column($this->calls, 0));
 		$this->assertTrue($GLOBALS['pfb']['dnsbl_accounting_failed']);
 		$this->assertSame('accounting', @file_get_contents("{$this->root}/dnsbl.reload"));
-		$this->assertTrue(pfb_pending_changes());
+		$this->assertFalse(pfb_pending_changes(), 'Core owes the failed apply: nothing is marked pending');
 		$this->assertStringContainsString('Saving DNSBL statistics failed: unavailable: the DNSBL statistics cannot be saved',
 			(string) @file_get_contents($GLOBALS['pfb']['errlog']));
 	}

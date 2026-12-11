@@ -158,6 +158,7 @@ type updater struct {
 	catalog                                      *apply.Resource
 	applied                                      *apply.Result // what the apply reported, when its lines count
 	applyErr                                     error         // the apply's failure, returned once its lines are settled
+	applyDone                                    bool          // the apply of both scopes succeeded inside the window
 	errors, extrasLog, ipParseLog, dnsblParseLog io.Writer
 	closers                                      []io.Closer
 }

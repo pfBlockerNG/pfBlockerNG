@@ -808,16 +808,18 @@ function pfb_apply_dns_proxy(): void {
 
 /**
  * The pass's pfSense objects. Returns what the `post` hook and the settle read: the aliases whose table changed,
- * whether an IP unlock forced a re-block, whether the reload launch failed, and the loaded tables whose replace failed on
- * the path with a rule change. $pfb_push, when given, pushes each changed table that has a mirror on the path without a
- * rule change, in place of a full replace: it is called with the alias, the delta mode, the batch size
- * and whether an IP unlock forced the re-block (the version 2 apply, which holds the delta in files).
+ * whether an IP unlock forced a re-block, whether the reload launch failed, and the loaded tables whose replace or kill
+ * failed on the path with a rule change. $pfb_push, when given, pushes each changed table that has a mirror on the path
+ * without a rule change, in place of a full replace: it is called with the alias, the delta mode, the batch size
+ * and whether an IP unlock forced the re-block (the version 2 apply, which holds the delta in files). $pfb_reload takes the
+ * path with a rule change and its filter reload though the rules compare equal: Core asks for it after an apply that could
+ * not launch the reload (issue #4598).
  *
  * @param ?callable(string, string, int, bool): mixed $pfb_push
  * @return array{changedAliases:array,ipUnlockForced:bool,reloadUnknown:bool,tableFailed:list<string>}
  */
 function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $pfb_alias_lists, array $pfb_alias_lists_all,
-    bool $pfb_sync_absorb, ?callable $pfb_push = NULL): array {
+    bool $pfb_sync_absorb, ?callable $pfb_push = NULL, bool $pfb_reload = FALSE): array {
 	global $g, $pfb;
 
 	#########################################
@@ -993,7 +995,7 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 	// Captured here (before the if/else) so it is always defined at the post-hook emit.
 	$pfb_ip_unlock_forced = FALSE;
 	$pfb_table_failed = [];
-	if ($pfb['autorules'] && ($orig_rules_nocreated ?? []) != ($new_rules_nocreated ?? []) || $pfb['enable'] !== PfbToggle::On || $pfb['remove']) {
+	if ($pfb_reload || $pfb['autorules'] && ($orig_rules_nocreated ?? []) != ($new_rules_nocreated ?? []) || $pfb['enable'] !== PfbToggle::On || $pfb['remove']) {
 
 		if (!$pfb['save']) {
 			$log = "\n===[  Aliastables / Rules  ]================================\n\n";
@@ -1051,7 +1053,9 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 					continue;
 				} else {
 					// Remove inactive pfB aliastables
-					pfb_pfctl_table_op($pfb_table, 'kill');
+					if (pfb_pfctl_table_op($pfb_table, 'kill')['failed']) {
+						$pfb_table_failed[] = $pfb_table;
+					}
 				}
 			}
 		}
@@ -1175,13 +1179,10 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 		// Remove any IPs in Alerts unlock feature
 		unlink_if_exists("{$pfb['ip_unlock']}");
 
-		// Only a LAUNCH failure leaves the firewall state unknown (pending + flagged so
-		// the closing clear cannot wipe it): a detached reload's outcome is pfSense's
-		// own -- it loads the ruleset under pfSense's filter lock and logs its
-		// own results.
+		// Only a LAUNCH failure leaves the firewall state unknown: a detached reload's outcome is pfSense's own -- it loads the
+		// ruleset under pfSense's filter lock and logs its own results. Issue #4598: the failure is reported, and Core retries it.
 		$reload_status = pfb_filter_reload_exec();
 		if ($reload_status !== 0) {
-			pfb_mark_pending_changes();
 			$pfb_filter_reload_unknown = TRUE;
 		}
 

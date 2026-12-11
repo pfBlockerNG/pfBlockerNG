@@ -25,7 +25,6 @@ final class TickCoreUpdateTest extends TestCase
 	private array $calls = [];
 	/** @var array{status: int, body: ?array, error: ?string} what StartUpdate answers */
 	private array $answer = ['status' => 200, 'body' => [], 'error' => NULL];
-	private int $reconciles = 0;
 	/** @var ?Closure(): void what happens on the box while Core is asked for an Update */
 	private ?Closure $whileAsked = NULL;
 
@@ -73,7 +72,6 @@ final class TickCoreUpdateTest extends TestCase
 		$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
 		$this->calls = [];
 		$this->answer = ['status' => 200, 'body' => [], 'error' => NULL];
-		$this->reconciles = 0;
 		$this->whileAsked = NULL;
 	}
 
@@ -91,9 +89,6 @@ final class TickCoreUpdateTest extends TestCase
 		pfblockerng_tick(
 			ps_lines: [],
 			ss_refresh: static fn (): bool => TRUE,
-			apply_reconcile: function (): void {
-				$this->reconciles++;
-			},
 			core_settings: static fn (): ?string => NULL,
 			core_call: function (string $method, array $params = []): array {
 				$this->calls[] = [$method, $params];
@@ -497,11 +492,10 @@ final class TickCoreUpdateTest extends TestCase
 		$this->assertTrue(touch("{$this->dir}/original/feed_v4.fail"));
 		$this->tick();
 
-		// Then it wrote no schedule state, no cache entry for the schedule, and ran apply reconciliation
+		// Then it wrote no schedule state and no cache entry for the schedule
 		$this->assertSame([], glob("{$this->dir}/state/pfb_schedule_state.json*") ?: [], 'no schedule state');
 		$ledger = is_file("{$this->dir}/pfb_due_ledger.json") ? json_decode((string) file_get_contents("{$this->dir}/pfb_due_ledger.json"), TRUE) : [];
 		$this->assertSame([], array_values(array_filter(array_keys($ledger), static fn (string $k): bool => $k === 'cron' || str_starts_with($k, 'extra:') || $k === '_meta')), 'no schedule entry in the ledger');
-		$this->assertSame(1, $this->reconciles, 'apply reconciliation is the Outpost\'s and still runs');
 		$this->assertFileDoesNotExist("{$this->dir}/state/pfb_schedule_dispatch.lock", 'the tick takes no dispatcher lock: it runs no pass');
 	}
 }

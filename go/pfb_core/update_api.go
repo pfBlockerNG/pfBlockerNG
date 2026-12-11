@@ -47,9 +47,10 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 		logDir = loop.LogDir
 	}
 	tick := withLogTrim(maintenance(maintenancePath, stateDir), hold, logTrimmer(logDir, lanes), logf)
+	zone := hostZone(zoneinfo, logf)
 	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
-		LogPath: logPath, Loc: time.Local, Zone: hostZone(zoneinfo, logf), Logf: logf, Maintenance: gateMaintenance(tick, lanes, logf),
-		ManifestMissing: manifestMissing(loop, st), Recorded: ended, Off: packageOff(st)})
+		LogPath: logPath, Loc: time.Local, Zone: zone, Logf: logf, Maintenance: gateMaintenance(tick, lanes, logf),
+		ManifestMissing: manifestMissing(loop, st), Recorded: ended, Off: packageOff(st), ApplyOwed: applyOwed(stateDir, st, zone)})
 	command := &update.Command{Path: path, Loop: loop}
 	gate = update.New(logPath, nil, sched.Done)
 	gate.Admit = command.Admit
@@ -97,6 +98,28 @@ func manifestMissing(loop *update.Loop, st *settings.Store) func() bool {
 		}
 		_, err = store.Get(dnsbl.ManifestID, nil)
 		return errors.Is(err, resources.ErrNotFound)
+	}
+}
+
+// applyOwed is the scheduler's test of issue #4598: an apply failed and none succeeded since (update.ApplyOwed), scheduled
+// work is on, and now is inside the apply window, read in zone (nil: time.Local) as the Updater reads it.
+func applyOwed(stateDir string, st *settings.Store, zone func() *time.Location) func() bool {
+	return func() bool {
+		if !update.ApplyOwed(stateDir) {
+			return false
+		}
+		snap, err := st.Get([]string{"ingest"})
+		if err != nil || !snap.Initialized || snap.Projections[0].Value["scheduledWorkDisabled"] == true {
+			return false
+		}
+		loc := time.Local
+		if zone != nil {
+			if z := zone(); z != nil {
+				loc = z
+			}
+		}
+		window, _ := snap.Projections[0].Value["applyWindow"].(string)
+		return schedule.InApplyWindow(time.Now().Unix(), window, loc)
 	}
 }
 

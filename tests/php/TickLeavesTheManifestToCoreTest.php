@@ -147,7 +147,6 @@ final class TickLeavesTheManifestToCoreTest extends TestCase
 	{
 		pfblockerng_tick(
 			ps_lines: [],
-			apply_reconcile: static fn (): bool => TRUE,
 			core_settings: static fn (): ?string => NULL,
 			core_call: function (string $method, array $params = []): array {
 				if ($method === 'StartUpdate') {

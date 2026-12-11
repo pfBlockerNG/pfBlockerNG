@@ -26,6 +26,7 @@ type Result struct {
 	IPChanged      bool
 	DNSBLChanged   bool
 	ReloadLaunched bool
+	ReloadOwed     bool      // a line said a needed firewall reload was not launched (reloadLaunched false): Core asks for it again
 	Failed         []Failure // each resource not applied
 }
 
@@ -81,6 +82,18 @@ func (f *flag) UnmarshalJSON(b []byte) error {
 	return fmt.Errorf("%s is not a boolean", b)
 }
 
+// said is a flag that also tells whether the line held it.
+type said struct{ held, value bool }
+
+func (s *said) UnmarshalJSON(b []byte) error {
+	var f flag
+	if err := f.UnmarshalJSON(b); err != nil {
+		return err
+	}
+	*s = said{true, bool(f)}
+	return nil
+}
+
 type line struct {
 	Version        int               `json:"version"`
 	Applied        map[string]string `json:"applied"`
@@ -88,7 +101,7 @@ type line struct {
 	ChangedAliases []string          `json:"changedAliases"`
 	IPChanged      flag              `json:"ipChanged"`
 	DNSBLChanged   flag              `json:"dnsblChanged"`
-	ReloadLaunched flag              `json:"reloadLaunched"`
+	ReloadLaunched said              `json:"reloadLaunched"`
 	Failed         []struct {
 		ID      string  `json:"id"`
 		Stage   string  `json:"stage"`
@@ -276,6 +289,7 @@ func (r *reader) add(raw []byte) error {
 	}
 	r.res.IPChanged = r.res.IPChanged || bool(l.IPChanged)
 	r.res.DNSBLChanged = r.res.DNSBLChanged || bool(l.DNSBLChanged)
-	r.res.ReloadLaunched = r.res.ReloadLaunched || bool(l.ReloadLaunched)
+	r.res.ReloadLaunched = r.res.ReloadLaunched || l.ReloadLaunched.value
+	r.res.ReloadOwed = r.res.ReloadOwed || l.ReloadLaunched.held && !l.ReloadLaunched.value
 	return nil
 }

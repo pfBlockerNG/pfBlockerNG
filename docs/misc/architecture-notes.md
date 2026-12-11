@@ -2015,21 +2015,23 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    converged (`pfb_dnsbl_converged()`: pfB-DNS runs); a failed accounting or a marker that remains keeps the changes
    pending. A request with no `dnsbl` body cannot reconcile the marker, so the apply neither fails on it nor clears it;
 5. removes what left the configuration (the mirror, then `pfctl -T kill`, then the cursor: a kill that fails keeps its
-   ledger entry, and the tick's retry kills a table that has no mirror; a cursor that cannot be dropped fails the id,
+   ledger entry and fails the removal, and Core's retry kills a table that has no mirror; a cursor that cannot be dropped fails the id,
    and its retry, which finds the table gone, drops it); a `geo-catalog` body renders the GeoIP pages;
    registers every expected alias with a mirror and runs `pfb_apply_objects()` with a push that sends each changed
    table through `pfb_apply_alias_delta_files()`: a replace from the mirror for a `full` or `unchanged` reply, no
    cursor, an empty kernel table or an IP unlock (with a delta too: the unlocked member is in no delta), else the mode
-   and churn decision of ADR-40. A table whose push failed, whose replace on the path with a rule change failed (the
-   result `pfb_apply_objects()` returns, not the ledger), or whose `ip/<alias>/apply` ledger entry is open afterwards,
-   failed; the others advance their cursor. The work folder of delta parts and batch files is renamed aside and removed
+   and churn decision of ADR-40. A table whose push failed, whose replace or kill on the path with a rule change failed
+   (the result `pfb_apply_objects()` returns, not the ledger), or whose `ip/<alias>/apply` ledger entry is open afterwards,
+   failed; the others advance their cursor. An unchanged resource whose table an IP unlock could not re-block, or that the
+   path with a rule change could not kill, fails too (issue #4598). A request with `reload: true` takes the path with a rule
+   change though the rules compare equal. The work folder of delta parts and batch files is renamed aside and removed
    when the apply ends, whatever ends it;
 6. writes one result line: `applied` (the resources at the requested generation, the request's generation string,
-   `unchanged` ones included, and none when a needed filter reload was not launched), `removed`, `changedAliases` (the
+   `unchanged` ones included; when a needed filter reload was not launched, each of them is in `failed` instead), `removed`, `changedAliases` (the
    tables pushed successfully, of the request's aliases), `ipChanged`, `dnsblChanged` (DNS steps run, or the Resolver
    reloaded), `reloadLaunched` (a reload was needed) and `failed`; settles the request's `pendingToken` unless something
-   failed (a failed resource, a reload not launched or a result line that was not written is the apply record's reason,
-   and keeps the due flag); exits 0, or 1 when a resource failed, the reload was not launched, the DNSBL statistics could
+   failed (a reload not launched, a failed resource or a result line that was not written is the apply record's reason;
+   issue #4598: a failure marks nothing pending and sets no due flag, Core owes the apply); exits 0, or 1 when a resource failed, the reload was not launched, the DNSBL statistics could
    not be written, the line was not written or the settlement could not clear the due flag (a due ledger that cannot be
    read is not clear). A deferral (exit 75: a lock is held or Core does not serve) adds no pending mark,
    except that `pfb_apply_enter()` marks pending when the DNS configuration lock is unavailable. Core retries a deferred
@@ -2293,32 +2295,14 @@ next success. Open is idempotent-by-key: opening an already-open key refreshes
 | `dnsbl` | `apply` | `pfb_dnsbl_apply_ledger_update()` and `pfb_reload_unbound()` (`pfblockerng.inc`) | convergence paths update the key; disabled-mode teardown clears it |
 | `dnsbl` | `parse` | decider-owned `pfbPyStatusOpen()` / `pfbPyStatusClose()` sites (`decider/pfb_unbound_status.go`) | loader/build failures with stable item identities use the gateway ledger; capability and background-thread errors remain free text |
 
-### Tick-driven reconciliation — apply stage only
+### Apply retries belong to Core
 
-`pfblockerng_tick()` runs one apply reconciliation on every tick (issue #3996: Core decides how often the tick runs, and the tick keeps no
-ledger entry of its own), placed after SafeSearch handling and before the
-log-maintenance tail. It takes `pfb_apply_reconcile.lock` under a bounded exclusive wait and runs one reconciliation scan.
-It never sets `$dispatched`, so it does not interact with the log-trim race
-guard. A lock/open failure or thrown scan is retried by the next tick. The scan handles every
-open `stage=apply` entry:
-
-- **IP:** re-applies the already-persisted mirror directly — `pfb_pfctl_table_op($item,
-  'replace', '-f '.escapeshellarg("{$pfb['aliasdir']}/{$item}.txt"))` when the mirror exists
-  (or `kill` when it doesn't) — no re-download, no re-parse, no re-dedup. Reuses
-  `pfb_pfctl_table_op()`'s own ledger wiring; the tick step makes zero direct ledger calls on
-  the IP side.
-- **DNSBL:** re-runs `pfb_dnsbl_apply_ledger_update()`, which closes the entry once DNSBL converged (pfB-DNS runs;
-  issue #3977) and leaves it open otherwise.
-
-**Deliberate narrowing (permanent, not a stopgap):** the DNSBL retry never restarts anything. Restarting from each
-reconciliation attempt would restart a live DNS resolver indefinitely for a condition that stays genuinely stuck.
-Consequence: a DNSBL apply entry stays open/yellow until pfB-DNS runs again or an operator's own Update restarts it. A stuck IP `pfctl` condition, by contrast, self-heals within one tick —
-the two facilities are not symmetric on this specific point, by design.
-
-Retry is unbounded and uncounted — no attempt-count field, no backoff timer, per direct
-instruction (a genuinely un-fixable condition retries forever, once per tick; cheap
-per-attempt, accepted as fine). Download/parse-stage entries are never touched by this step —
-those failures stay ledger-visible but retry only at their normal fetch/parse cadence.
+Issue #4598 (owner, 2026-12-11) retired the tick's apply reconciliation (`pfb_ip_apply_retry()`, its
+`pfb_apply_reconcile.lock` and the tick's ledger-driven `pfb_dnsbl_apply_ledger_update()` call). Nothing in PHP retries a
+table or a reload: the Outpost apply reports each resource's outcome, and Core's Updater applies again, under its Update
+lock, what an apply reported failed (`docs/misc/core-api-protocol.md`, "Update command, version 2"). The ledger stays the
+record the widget and the Sync Status page show; `pfb_dnsbl_apply_ledger_update()` remains the writer `pfb_reload_unbound()`
+calls.
 
 ### The widget — a pure reader
 

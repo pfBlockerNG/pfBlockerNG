@@ -12436,23 +12436,6 @@ function pfb_pfctl_table_op(string $table, string $op, string $args = '', string
 }
 
 
-// ADR-61: tick-driven reconciliation for one stuck (ip,$item,apply) ledger entry --
-// re-apply against the aliasdir mirror already persisted by the last normal pass
-// (no re-download/parse/dedup). Mirrors pfb_apply_alias_delta()'s force_replace
-// branch; a missing mirror means the desired content IS empty, so kill instead of
-// erroring on a nonexistent -f path. pfb_pfctl_table_op() re-opens/closes the SAME
-// key on its own (above) -- this never touches the ledger directly.
-function pfb_ip_apply_retry(string $item): void {
-	global $pfb;
-	$mirror = "{$pfb['aliasdir']}/{$item}.txt";
-	if (is_file($mirror)) {
-		pfb_pfctl_table_op($item, 'replace', '-f ' . escapeshellarg($mirror));
-	} else {
-		pfb_pfctl_table_op($item, 'kill');
-	}
-}
-
-
 // Whether pf table $table holds no entry (a table that does not exist holds none), as pfb_pfctl_table_count() reads it but from
 // the first line of `pfctl -T show` only: the listing of a large table never reaches PHP.
 function pfb_pfctl_table_empty(string $table): bool {
@@ -13003,7 +12986,7 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 		}
 		$message = " pfb_apply_alias_delta: temporary file failed — dropped {$op} chunk ({$table})";
 		pfb_logger("{$message}\n", 1);
-		// the table is now behind its mirror, as after a failed call: open the entry pfb_pfctl_table_op() opens, for the tick's retry;
+		// the table is now behind its mirror, as after a failed call: open the entry pfb_pfctl_table_op() opens, so the next run replaces it;
 		// a pfctl failure the entry already names (this run's or the forced replace's) is what the retry needs, not the later reason
 		if (!$failed) {
 			pfb_sync_status_open('ip', $table, 'apply', trim($message) . ': the batch file failed', $pfb['outpostdir']);
@@ -13055,7 +13038,7 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 		}
 		throw $e;
 	}
-	// a pfctl failure the entry already names is what the tick's retry and the Sync Status page need, not the later reason
+	// a pfctl failure the entry already names is what the next run and the Sync Status page need, not the later reason
 	if ($pushed && !$failed && $reason !== '') {
 		// batches went out against a source that turned out wrong: the table is not the wanted set
 		pfb_sync_status_open('ip', $table, 'apply', $reason, $pfb['outpostdir']);
@@ -14830,8 +14813,7 @@ function pfb_dnsbl_accounting_failure(?bool $retry_recorded = NULL): void {
 		pfb_logger("\n{$notice}", 2);
 		file_notice('pfBlockerNG DNSBL', $notice, 'pfBlockerNG', '/pfblockerng/pfblockerng_dnsbl.php', 2);
 	}
-	pfb_mark_pending_changes();
-	pfb_due_ledger_set_pending('cron', $pfb['outpostdir']);
+	// issue #4598: no pending mark: the apply fails, and Core owes it
 }
 
 

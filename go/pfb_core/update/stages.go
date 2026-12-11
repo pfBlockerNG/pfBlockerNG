@@ -40,7 +40,9 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 	"policy/dnsbl", "extras", "hooks"}
 
 // updaterStateName is the Core Updater's own state in Core's state folder: the feeds earlier Updates left to the apply
-// (worklist.Plan.PendingFeeds), what the last apply that ran to its end was requested to load and remove, and each feed's
+// (worklist.Plan.PendingFeeds), what the last apply that ran to its end was requested to load and remove, less what a later
+// apply reported failed, whether an apply is owed since one failed and a firewall reload since one could not be launched
+// (issue #4598: Core owns apply retries), and each feed's
 // failed downloads on the day FailuresDay (local date), which the retry cap ingest.skipFeedLimit is compared with. It holds
 // no setting.
 const updaterStateName = "updater.json"
@@ -49,6 +51,8 @@ type updaterState struct {
 	PendingFeeds     []string          `json:"pendingFeeds"`
 	Requested        map[string]uint64 `json:"requested,omitempty"`
 	RequestedRemoved []string          `json:"requestedRemoved,omitempty"`
+	ApplyOwed        bool              `json:"applyOwed,omitempty"`
+	ReloadOwed       bool              `json:"reloadOwed,omitempty"`
 	FailuresDay      string            `json:"failuresDay,omitempty"`
 	Failures         map[string]int    `json:"failures,omitempty"` // feed name -> failed downloads on FailuresDay
 }
@@ -61,6 +65,13 @@ func readUpdaterState(dir string) updaterState {
 		return updaterState{}
 	}
 	return st
+}
+
+// ApplyOwed reports whether the Updater's state in dir records an apply that failed, or a firewall reload that was not
+// launched, that no apply has made good since: Core's scheduler asks for an Update that applies it again.
+func ApplyOwed(dir string) bool {
+	st := readUpdaterState(dir)
+	return st.ApplyOwed || st.ReloadOwed
 }
 
 // lockState takes the lock of the Updater's state in dir, which a reset and the Updater's own saves take around their read
@@ -738,6 +749,7 @@ func (u *updater) request() (apply.Request, error) {
 	if outside {
 		return r, nil
 	}
+	r.Reload = u.state.ReloadOwed && r.Scope != "dnsbl"
 	if r.Scope != "dnsbl" && !u.off {
 		for _, prefix := range []string{"geo-catalog", "ip-aggregate/", "ip-set/"} {
 			ids, err := u.store.IDs(prefix)
@@ -826,6 +838,12 @@ func (u *updater) applyStage() error {
 		status = *st.ExitCode
 	}
 	exit := apply.ExitOf(status)
+	if exit == apply.Failed { // recorded at once: whatever follows, the apply is owed until one succeeds
+		u.state.ApplyOwed = true
+		if err := u.saveState(); err != nil {
+			return errors.Join(u.applyErr, fmt.Errorf("the apply failed, and the Updater's state cannot record it: %w", err))
+		}
+	}
 	switch exit {
 	case apply.Deferred:
 		u.sinks.Line(false, "Core Updater: the apply deferred the Update (exit status 75)\n")
@@ -840,6 +858,7 @@ func (u *updater) applyStage() error {
 	if exit == apply.Succeeded && !req.PendingOutsideWindow && req.Scope != "dnsbl" {
 		u.requested = &req // recorded once the settle reconciled the result
 	}
+	u.applyDone = exit == apply.Succeeded && !req.PendingOutsideWindow && req.Scope == "both"
 	res, err := apply.ReadResult(result, req)
 	if err != nil && !errors.Is(err, apply.ErrCut) {
 		return errors.Join(u.applyErr, fmt.Errorf("the apply's result cannot be read: %w", err))
@@ -852,12 +871,47 @@ func (u *updater) applyStage() error {
 	return nil
 }
 
-// unrequested reports whether, inside the apply window and outside a dnsbl scope, the store holds an ip-set, ip-aggregate
-// or geo-catalog generation, or a removal, that no apply that ran to its end was requested to load.
+// owe records in the Updater's state what the apply's result leaves to a later apply (issue #4598): each id it reported
+// failed is no longer requested, so unrequested() starts the apply for it again, a firewall reload it reported not
+// launched is owed until an apply that succeeded launched one, and an owed apply is paid by one of both scopes that
+// succeeded inside the window. It reports whether the state changed.
+func (u *updater) owe(res apply.Result) bool {
+	changed := u.applyDone && u.applyErr == nil && u.state.ApplyOwed
+	if changed {
+		u.state.ApplyOwed = false
+	}
+	for _, f := range res.Failed {
+		if _, ok := u.state.Requested[f.ID]; ok {
+			delete(u.state.Requested, f.ID)
+			changed = true
+		}
+		if i := slices.Index(u.state.RequestedRemoved, f.ID); i >= 0 {
+			u.state.RequestedRemoved = slices.Delete(u.state.RequestedRemoved, i, i+1)
+			changed = true
+		}
+	}
+	owed := u.state.ReloadOwed
+	switch {
+	case res.ReloadOwed:
+		owed = true
+	case res.ReloadLaunched && u.applyErr == nil:
+		owed = false
+	}
+	changed = changed || owed != u.state.ReloadOwed
+	u.state.ReloadOwed = owed
+	return changed
+}
+
+// unrequested reports whether, inside the apply window and outside a dnsbl scope, a firewall reload is owed, or the store
+// holds an ip-set, ip-aggregate or geo-catalog generation, or a removal, that no apply that ran to its end was requested to
+// load, or that a later apply reported failed. An apply that failed is owed too.
 func (u *updater) unrequested() (bool, error) {
 	// the window is read again now: the change detection's reading may have gone stale
 	if !schedule.InApplyWindow(loopNow().Unix(), settingText(u.snap["ingest"], "applyWindow"), u.zone) || u.scope() == "dnsbl" {
 		return false, nil
+	}
+	if u.state.ApplyOwed || u.state.ReloadOwed {
+		return true, nil
 	}
 	for _, prefix := range []string{"geo-catalog", "ip-aggregate/", "ip-set/"} {
 		ids, err := u.store.IDs(prefix)
@@ -923,6 +977,9 @@ func (u *updater) settle() error {
 	}
 	if u.store != nil {
 		errs = append(errs, u.foldDNSBL(), u.store.Sweep())
+	}
+	if u.applied != nil && u.owe(*u.applied) {
+		errs = append(errs, u.saveState())
 	}
 	if err := errors.Join(append(errs, u.applyErr)...); err != nil {
 		return err
