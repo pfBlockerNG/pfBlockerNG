@@ -868,12 +868,15 @@ pfb_channel_install() {
 
     # The hook keeps an unowned copy of itself that restores our build after a pfSense
     # upgrade replaced it (#4586). Write it once the install succeeded, so it exists
-    # before the next boot, and from this script's own hook: the package just installed
-    # may ship an older one. Best effort, as every hook run refreshes the copy too.
+    # before the next boot, and from this script's own hook when the package just
+    # installed ships an older one. Best effort, as every hook run refreshes the copy too.
     _restore_copy="$(dirname "${ON_BOX_HOOK}")/pfblockerng_repo_restore.sh"
     _restore_tmp="$(dirname "${ON_BOX_HOOK}")/.pfblockerng_repo_restore.sh.$$"
-    { cp "${_hook_tmp}" "${_restore_tmp}" && chmod 755 "${_restore_tmp}" &&
-        mv -f "${_restore_tmp}" "${_restore_copy}"; } 2>/dev/null || rm -f "${_restore_tmp}"
+    # A package whose hook writes the copy has already written it: keep that one.
+    if [ ! -x "${_restore_copy}" ] || ! cmp -s "${ON_BOX_HOOK}" "${_restore_copy}"; then
+        { cp "${_hook_tmp}" "${_restore_tmp}" && chmod 755 "${_restore_tmp}" &&
+            mv -f "${_restore_tmp}" "${_restore_copy}"; } 2>/dev/null || rm -f "${_restore_tmp}"
+    fi
     rm -f "${_hook_tmp}"
     _hook_tmp=""
 
