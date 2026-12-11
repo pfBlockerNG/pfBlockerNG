@@ -40,15 +40,18 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 	"policy/dnsbl", "extras", "hooks"}
 
 // updaterStateName is the Core Updater's own state in Core's state folder: the feeds earlier Updates left to the apply
-// (worklist.Plan.PendingFeeds), what the last apply that ran to its end was requested to load and remove, and each feed's
-// failed downloads on the day FailuresDay (local date), which the retry cap ingest.skipFeedLimit is compared with. It holds
-// no setting.
+// (worklist.Plan.PendingFeeds), what the last apply that ran to its end was requested to load and remove, whether an
+// apply is owed since one failed and a firewall reload since one could not be launched (issue #4598: Core owns apply
+// retries), and each feed's failed downloads on the day FailuresDay (local date), which the retry cap
+// ingest.skipFeedLimit is compared with. It holds no setting.
 const updaterStateName = "updater.json"
 
 type updaterState struct {
 	PendingFeeds     []string          `json:"pendingFeeds"`
 	Requested        map[string]uint64 `json:"requested,omitempty"`
 	RequestedRemoved []string          `json:"requestedRemoved,omitempty"`
+	ApplyOwed        bool              `json:"applyOwed,omitempty"`
+	ReloadOwed       bool              `json:"reloadOwed,omitempty"`
 	FailuresDay      string            `json:"failuresDay,omitempty"`
 	Failures         map[string]int    `json:"failures,omitempty"` // feed name -> failed downloads on FailuresDay
 }
@@ -61,6 +64,12 @@ func readUpdaterState(dir string) updaterState {
 		return updaterState{}
 	}
 	return st
+}
+
+// ApplyOwed reports whether the Updater's state in dir records an apply that failed (a firewall reload it did not launch
+// included) and that no apply has made good since: Core's scheduler asks for an apply Update that applies it again.
+func ApplyOwed(dir string) bool {
+	return readUpdaterState(dir).ApplyOwed
 }
 
 // lockState takes the lock of the Updater's state in dir, which a reset and the Updater's own saves take around their read
@@ -409,7 +418,7 @@ func (u *updater) changeDetection() error {
 		Force: cmp.Or(u.req.Force, "none"),
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
 		InWindow:      u.inWindow,
-		ExtrasChanged: u.extrasOut.Changed, PendingApply: u.settings.PendingApply(),
+		ExtrasChanged: u.extrasOut.Changed, PendingApply: u.settings.PendingApply(), ApplyOwed: u.state.ApplyOwed,
 		SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
 		GeoIPChanged: u.geoMarker || u.extrasOut.GeoIPChanged, BlacklistDir: u.loop.DBDir,
 		ManifestMissing: u.dnsblActive() && errors.Is(manifestErr, resources.ErrNotFound)})
@@ -738,6 +747,7 @@ func (u *updater) request() (apply.Request, error) {
 	if outside {
 		return r, nil
 	}
+	r.Reload = u.state.ReloadOwed && r.Scope != "dnsbl"
 	if r.Scope != "dnsbl" && !u.off {
 		for _, prefix := range []string{"geo-catalog", "ip-aggregate/", "ip-set/"} {
 			ids, err := u.store.IDs(prefix)
@@ -841,7 +851,18 @@ func (u *updater) applyStage() error {
 		u.requested = &req // recorded once the settle reconciled the result
 	}
 	res, err := apply.ReadResult(result, req)
-	if err != nil && !errors.Is(err, apply.ErrCut) {
+	unreadable := err != nil && !errors.Is(err, apply.ErrCut)
+	// a failed apply whose result is not whole may have needed a firewall reload it did not launch (ErrCut's lower bounds)
+	blind := exit == apply.Failed && (err != nil || emptyFile(result))
+	// issue #4598: an apply that failed, or whose result cannot be read, is owed until one succeeds, with the firewall reload
+	// it reported, or may have left, not launched; recorded at once, in one write, whatever follows
+	if exit == apply.Failed || unreadable || res.ReloadOwed {
+		u.state.ApplyOwed, u.state.ReloadOwed = true, u.state.ReloadOwed || res.ReloadOwed || blind
+		if serr := u.saveState(); serr != nil {
+			return errors.Join(u.applyErr, fmt.Errorf("the Updater's state cannot record the apply owed: %w", serr))
+		}
+	}
+	if unreadable {
 		return errors.Join(u.applyErr, fmt.Errorf("the apply's result cannot be read: %w", err))
 	}
 	if err != nil {
@@ -852,8 +873,29 @@ func (u *updater) applyStage() error {
 	return nil
 }
 
+// emptyFile is whether f holds nothing, or cannot be told to hold something.
+func emptyFile(f *os.File) bool {
+	fi, err := f.Stat()
+	return err != nil || fi.Size() == 0
+}
+
+// owe pays the debts applyStage recorded (issue #4598): an owed apply is paid by one of both scopes that succeeded inside the
+// window, an owed firewall reload by any apply that launched one. It reports whether the state changed.
+func (u *updater) owe(res apply.Result) bool {
+	paid := u.state.ApplyOwed && u.requested != nil && u.requested.Scope == "both"
+	reloaded := u.state.ReloadOwed && res.ReloadLaunched
+	if paid {
+		u.state.ApplyOwed = false
+	}
+	if reloaded {
+		u.state.ReloadOwed = false
+	}
+	return paid || reloaded
+}
+
 // unrequested reports whether, inside the apply window and outside a dnsbl scope, the store holds an ip-set, ip-aggregate
-// or geo-catalog generation, or a removal, that no apply that ran to its end was requested to load.
+// or geo-catalog generation, or a removal, that no apply that ran to its end was requested to load. An owed apply is not its
+// to start (issue #4598): the scheduler retries it with an apply Update, which builds the DNSBL data this one leaves out.
 func (u *updater) unrequested() (bool, error) {
 	// the window is read again now: the change detection's reading may have gone stale
 	if !schedule.InApplyWindow(loopNow().Unix(), settingText(u.snap["ingest"], "applyWindow"), u.zone) || u.scope() == "dnsbl" {
@@ -923,6 +965,9 @@ func (u *updater) settle() error {
 	}
 	if u.store != nil {
 		errs = append(errs, u.foldDNSBL(), u.store.Sweep())
+	}
+	if u.applied != nil && u.owe(*u.applied) {
+		errs = append(errs, u.saveState())
 	}
 	if err := errors.Join(append(errs, u.applyErr)...); err != nil {
 		return err

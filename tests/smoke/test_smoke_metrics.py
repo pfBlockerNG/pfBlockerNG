@@ -718,7 +718,8 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
             )
             assert failed.returncode == 1, f"accounting failure must fail the apply: {failed.stdout}\n{failed.stderr}"
             failed_apply = _accounting_apply_state(vm)
-            assert failed_apply["retry"] == "accounting" and failed_apply["pending"], failed_apply
+            # issue #4598: the failed apply marks nothing pending: Core owes the apply and retries it
+            assert failed_apply["retry"] == "accounting" and not failed_apply["pending"], failed_apply
             assert failed_apply["applied"] == prior_apply["applied"], (prior_apply, failed_apply)
             assert _epochs(vm) == epochs, "failed reconciliation changed authority"
             answer, raw = _ask(gw.client, "udp", held)

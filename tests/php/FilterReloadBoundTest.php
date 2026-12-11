@@ -345,8 +345,8 @@ final class FilterReloadBoundTest extends TestCase
 		$scope = $this->scope($this->syncScope($stripped), 'pfb_filter_reload_exec(',
 			'Stopping firewall filter daemon');
 
-		$this->assertStringContainsString('pfb_mark_pending_changes();', $scope,
-			'the recovery branch must mark the pass pending so the next tick re-applies');
+		$this->assertStringNotContainsString('pfb_mark_pending_changes();', $scope,
+			'issue #4598: a launch failure marks nothing pending; it is reported, and Core retries it');
 		$this->assertStringContainsString('$pfb_filter_reload_unknown = TRUE;', $scope,
 			'only a launch failure may leave the firewall state unknown');
 		$this->assertStringNotContainsString('124', $scope,

@@ -6202,8 +6202,7 @@ function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir, float $t
  * pfblockerng_tick — ADR-43: the Outpost's fixed 15-minute tick.
  *
  * Core decides and starts every Update (issue #3941); the tick keeps what only the Outpost can do or tell: the DNS proxy
- * duties, the notice to Core that the settings moved, SafeSearch and apply reconciliation (each on its own due-ledger entry),
- * log maintenance, and two requests to Core for an Update that only the Outpost can tell is due:
+ * duties, the notice to Core that the settings moved, SafeSearch, the DNSBL apply entry's convergence, log maintenance, and two requests to Core for an Update that only the Outpost can tell is due:
  *   - a pending change (the marker, or the ledger's pending_apply) inside the apply window (pfb_quiet_hours) is a `StartUpdate`
  *     of trigger `apply`; outside it the tick says it is deferred and the apply record says waiting;
  *   - a `*.fail` marker of an enabled feed is a `StartUpdate` of trigger `retry` (pfb_core_update_retry_due()). A missing
@@ -6220,8 +6219,7 @@ function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir, float $t
  *
  * $ps_lines is injectable for hermetic off-appliance tests; NULL preserves the appliance's host process-table scan. $ss_refresh
  * is an optional test seam; NULL calls the production SafeSearch refresher. $ss_lock_opener and $ss_lock_timeout are test seams
- * for the bounded refresh lock; defaults use fopen() and a 5-second budget. The apply reconciliation callable, lock opener, and
- * timeout are equivalent test seams. $core_settings is the test seam of the notice to Core (NULL: pfb_core_settings_changed()),
+ * for the bounded refresh lock; defaults use fopen() and a 5-second budget. $core_settings is the test seam of the notice to Core (NULL: pfb_core_settings_changed()),
  * $core_call that of the calls to Core (NULL: pfb_core_call()).
  */
 function pfblockerng_tick(
@@ -6229,9 +6227,6 @@ function pfblockerng_tick(
 	?callable $ss_refresh = NULL,
 	?callable $ss_lock_opener = NULL,
 	float $ss_lock_timeout = 5.0,
-	?callable $apply_reconcile = NULL,
-	?callable $apply_lock_opener = NULL,
-	float $apply_lock_timeout = 5.0,
 	?callable $core_settings = NULL,
 	?callable $core_call = NULL
 ): void
@@ -6332,46 +6327,11 @@ function pfblockerng_tick(
 		}
 	}
 
-	// ADR-61: apply-stage reconciliation runs every tick under its own bounded lock. Only apply entries are touched.
-	{
-		$apply_lock_path = "{$dbdir}/pfb_apply_reconcile.lock";
-		$apply_default_opener = ($apply_lock_opener === NULL);
-		$apply_lock = $apply_default_opener ? @fopen($apply_lock_path, 'c') : $apply_lock_opener($apply_lock_path);
-		if ($apply_lock === FALSE || !is_resource($apply_lock)) {
-			pfb_logger("\nTick: apply reconciliation lock open failed [ {$apply_lock_path} ]", 2);
-		} else {
-			$apply_lock_timed_out = FALSE;
-			if (!pfb_flock_bounded($apply_lock, LOCK_EX, $apply_lock_timeout, $apply_lock_timed_out)) {
-				$reason = $apply_lock_timed_out ? 'timed out' : 'acquire failed';
-				pfb_logger("\nTick: apply reconciliation lock {$reason} [ {$apply_lock_path} ]", 2);
-				if ($apply_default_opener) {
-					@fclose($apply_lock);
-				}
-			} else {
-				try {
-					if ($apply_reconcile !== NULL) {
-						$apply_reconcile();
-					} else {
-						foreach (pfb_sync_status_list_open($dbdir) as $entry) {
-							if ($entry['stage'] !== 'apply') {
-								continue;
-							}
-							if ($entry['facility'] === 'ip') {
-								pfb_ip_apply_retry($entry['item']);
-							} elseif ($entry['facility'] === 'dnsbl') {
-								pfb_dnsbl_apply_ledger_update();
-							}
-						}
-					}
-				} catch (Throwable $e) {
-					pfb_logger("\nTick: apply reconciliation failed: {$e->getMessage()}", 2);
-				} finally {
-					@flock($apply_lock, LOCK_UN);
-					if ($apply_default_opener) {
-						@fclose($apply_lock);
-					}
-				}
-			}
+	// ADR-61: an open DNSBL apply entry closes once pfB-DNS runs. A status reading, not an apply: Core owns those (issue #4598).
+	foreach (pfb_sync_status_list_open($dbdir, 'dnsbl') as $entry) {
+		if ($entry['stage'] === 'apply') {
+			pfb_dnsbl_apply_ledger_update();
+			break;
 		}
 	}
 
@@ -6611,7 +6571,7 @@ function pfb_core_update_v2_list(string $field, mixed $value, int $max = PFB_COR
  * what the lists hold: the apply honours it when it acts. The normal form gives each ip-set and ip-aggregate its alias, and
  * each issue's message as bounded text (pfb_core_update_v2_message()); generations stay the strings Core sent.
  *
- * @return array{trigger: string, scope: string, pendingToken: ?string, pendingOutsideWindow: bool,
+ * @return array{trigger: string, scope: string, pendingToken: ?string, pendingOutsideWindow: bool, reload: bool,
  *   resources: list<array{id: string, alias?: string, generation: string, action?: string, direction?: list<string>, entries?: int}>,
  *   removed: list<array{id: string, alias?: string}>,
  *   dnsbl: ?array{generation: string, groups: list<array{name: string, entries: int, changed: bool}>},
@@ -6625,7 +6585,7 @@ function pfb_core_update_v2_request(string $stdin): array
 		throw new InvalidArgumentException('the request is not of version 2');
 	}
 	pfb_core_update_v2_known('the request', $request,
-		['version', 'trigger', 'scope', 'pendingToken', 'pendingOutsideWindow', 'resources', 'removed', 'dnsbl', 'issues']);
+		['version', 'trigger', 'scope', 'pendingToken', 'pendingOutsideWindow', 'reload', 'resources', 'removed', 'dnsbl', 'issues']);
 	$trigger = pfb_core_update_choose($request, 'trigger', ['scheduled', 'manual', 'apply', 'retry'], NULL);
 	$scope = pfb_core_update_choose($request, 'scope', ['ip', 'dnsbl', 'both'], 'both');
 	// issue #4263 (owner, 2026-11-23): any other token is read as none; the apply replaces the marker's token
@@ -6633,6 +6593,10 @@ function pfb_core_update_v2_request(string $stdin): array
 	$outside = $request['pendingOutsideWindow'] ?? FALSE;
 	if (!is_bool($outside)) {
 		throw new InvalidArgumentException('pendingOutsideWindow is not a boolean');
+	}
+	$reload = $request['reload'] ?? FALSE;	// issue #4598: Core asks for the firewall reload an earlier apply could not launch
+	if (!is_bool($reload)) {
+		throw new InvalidArgumentException('reload is not a boolean');
 	}
 	$count = static fn (mixed $value): bool => is_int($value) && $value >= 0;
 
@@ -6754,7 +6718,7 @@ function pfb_core_update_v2_request(string $stdin): array
 		$issues[] = $issue;
 	}
 
-	return ['trigger' => $trigger, 'scope' => $scope, 'pendingToken' => $token, 'pendingOutsideWindow' => $outside,
+	return ['trigger' => $trigger, 'scope' => $scope, 'pendingToken' => $token, 'pendingOutsideWindow' => $outside, 'reload' => $reload,
 		'resources' => $resources, 'removed' => $removed, 'dnsbl' => $dnsbl, 'issues' => $issues];
 }
 
@@ -6893,12 +6857,12 @@ function pfb_outpost_report($out, array $report): bool
  * when everything was applied; PFB_EXIT_LOCKED with no result line when a lock is held, the Core API does not serve a resource
  * or, for a scheduled request, the cron-disable sentinel stops scheduled work; 1 when a resource failed, the filter reload was
  * not launched, the DNSBL accounting failed or the line could not be written. With pendingOutsideWindow, the changes are
- * marked pending and nothing is applied. The apply trigger clears the due-ledger flag first and sets it again, with the pending mark, when the apply does
- * not succeed, an apply that throws included; every trigger sets the flag again on a non-zero exit. A deferral (exit 75) adds
- * no pending mark, except that pfb_apply_enter() marks pending when the DNS configuration lock is unavailable. Core retries a
- * deferred scheduled or retry Update at its next tick (a deferred Update records nothing, so its occurrences stay pending), and
- * does not retry a manual one or the apply trigger: a deferral sets the due flag for a manual Update, and for the apply trigger
- * only when it cleared the flag, so the tick's apply runs.
+ * marked pending and nothing is applied. The apply trigger clears the due-ledger flag first. A failed apply (exit 1, an apply
+ * that throws included) marks nothing pending and sets no due flag: Core saw the failure and owes the apply (issue #4598). A
+ * deferral (exit 75) adds no pending mark, except that pfb_apply_enter() marks pending when the DNS configuration lock is
+ * unavailable. Core retries a deferred scheduled or retry Update at its next tick (a deferred Update records nothing, so its
+ * occurrences stay pending), and does not retry a manual one or the apply trigger: a deferral sets the due flag for a manual
+ * Update, and for the apply trigger only when it cleared the flag, so the tick's apply runs.
  *
  * @param resource $out
  * @param array<string, callable> $seams test seams, each replacing a step that reaches the host: `dns` (pfb_apply_dns()),
@@ -6968,13 +6932,10 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 		if ($timed) {
 			pfb_pass_status_record('last_end', time());
 		}
-		// a deferral (exit 75) adds no pending mark. Core retries a deferred scheduled or retry Update on its next tick (it records
+		// a failure is Core's to retry (issue #4598). Core retries a deferred scheduled or retry Update on its next tick (it records
 		// nothing, so its occurrences stay pending), and not a manual one or the apply trigger: those get the due flag, so the
 		// tick's apply runs. The apply trigger puts the flag back only when it cleared one
-		if ($status !== 0 && $status !== PFB_EXIT_LOCKED) {
-			pfb_mark_pending_changes();
-		}
-		if ($status !== 0 && ($status !== PFB_EXIT_LOCKED || $request['trigger'] === 'manual' || $cleared)) {
+		if ($status === PFB_EXIT_LOCKED && ($request['trigger'] === 'manual' || $cleared)) {
 			pfb_due_ledger_set_pending('cron', $pfb['outpostdir']);
 		}
 		if ($held) {
@@ -7024,6 +6985,8 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 	$limit = (int) $pfb['table_limit'];
 	$expected = pfb_outpost_expected_aliases();
 	$cursors = pfb_outpost_cursors_read()['cursors'];
+	// issue #4598: a table whose last pfctl operation failed (its ip/<alias>/apply entry is open) is brought to its mirror
+	$stuck = pfb_sync_status_read_all($pfb['outpostdir'])['ip'] ?? [];
 	$work = "{$pfb['outpostdir']}/" . PFB_OUTPOST_WORK_DIR;
 	$applied = $fetched = $removals = $removed = [];
 	$catalog = NULL;
@@ -7083,9 +7046,11 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 				// applied echoes the request's generation string; the cursor keeps Core's
 				$asked = ['id' => $id, 'current' => $current, 'asked' => $resource['generation']];
 				if ($got['kind'] === 'unchanged') {
-					// unchanged answers the cursor sent, so the mirror is its body: a table pf lost is replaced from it (an empty
-					// IP set's, from its placeholder; an empty aggregate is never padded, so its empty table is its set)
-					if ($alias !== NULL && ($cursors[$id]['entries'] > 0 || str_starts_with($id, 'ip-set/')) && pfb_pfctl_table_empty($alias)) {
+					// unchanged answers the cursor sent, so the mirror is its body: a table a failed operation left behind, or one
+					// pf lost, is replaced from it (an empty IP set's, from its placeholder; an empty aggregate is never padded, so
+					// its empty table is its set)
+					if ($alias !== NULL && (isset($stuck[$alias]['apply'])
+						|| ($cursors[$id]['entries'] > 0 || str_starts_with($id, 'ip-set/')) && pfb_pfctl_table_empty($alias))) {
 						$fetched[$alias] = $asked + ['kind' => 'unchanged', 'mirror' => $mirror, 'staged' => NULL] + $cursors[$id];
 					} elseif ($current) {
 						$applied[$id] = $resource['generation'];
@@ -7163,7 +7128,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 
 	foreach ($removals as $id => $alias) {
 		if ($alias !== NULL) {
-			// the mirror goes first: a kill that fails leaves its ip/<alias>/apply entry open, and the tick's retry kills a table with no mirror
+			// the mirror goes first: a kill that fails fails the removal, and Core's retry kills a table with no mirror (issue #4598)
 			unlink_if_exists("{$pfb['aliasdir']}/{$alias}.txt");
 			if (pfb_pfctl_table_op($alias, 'kill')['failed']) {
 				$fail($id, 'apply', "the table {$alias} could not be removed");
@@ -7219,13 +7184,23 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		}
 	};
 	['changedAliases' => $pushed, 'ipUnlockForced' => $unlock, 'reloadUnknown' => $reload_unknown, 'tableFailed' => $replace_failed]
-		= pfb_apply_objects($new_aliases, $new_aliases_list, $changed, $new_aliases_list, $absorb, $push);
+		= pfb_apply_objects($new_aliases, $new_aliases_list, $changed, $new_aliases_list, $absorb, $push, $request['reload']);
 
 	// A table is at its mirror once its push or its replace (the path with a rule change) succeeded and no ip/<alias>/apply entry
 	// is open: pfctl opens one for every operation that failed, a ledger it cannot write records none, and a push refused before
 	// anything was sent opens none
 	$open = pfb_sync_status_read_all($pfb['outpostdir'])['ip'] ?? [];
 	$table_failed = static fn (string $alias): bool => isset($refused[$alias]) || in_array($alias, $replace_failed, TRUE) || isset($open[$alias]['apply']);
+	// issue #4598: a table this apply failed to re-block (an IP unlock) or to remove (no rule uses it) fails its resource, though
+	// the resource was unchanged; Core applies it again
+	$aliasOf = array_column($request['resources'], 'alias', 'id');
+	foreach ($applied as $id => $generation) {
+		$alias = $aliasOf[$id] ?? NULL;
+		if ($alias !== NULL && (isset($refused[$alias]) || in_array($alias, $replace_failed, TRUE))) {
+			unset($applied[$id]);
+			$fail($id, 'apply', (string) ($open[$alias]['apply']['message'] ?? "pfctl did not bring {$alias} to its mirror"));
+		}
+	}
 	foreach ($fetched as $alias => $f) {
 		if ($table_failed($alias)) {
 			$fail($f['id'], 'apply', (string) ($open[$alias]['apply']['message'] ?? "pfctl did not bring {$alias} to its mirror"));
@@ -7239,11 +7214,24 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		}
 	}
 
-	// "applied" means the pfctl operations succeeded and the reload, when one was needed, was launched (#3813)
+	// "applied" means the pfctl operations succeeded and the reload, when one was needed, was launched (#3813); issue #4598: when
+	// it was not, each resource fails, and Core asks for the reload again
 	$reloaded = !empty($pfb['filter_configure']);
+	if ($reloaded && $reload_unknown) {
+		foreach ($applied as $id => $generation) {
+			$fail($id, 'apply', 'the firewall reload could not be launched');
+		}
+		$applied = [];
+	}
 	$aliases = array_filter([...array_column($request['resources'], 'alias'), ...array_column($request['removed'], 'alias')]);
+	// issue #4598: a table outside the request (an IP unlock re-blocks every table) that pfctl failed to replace has no resource to
+	// fail; the apply fails, so Core owes it, and its retry replaces the table from its mirror
+	$untracked = array_diff([...array_keys($refused), ...$replace_failed], $aliases);
+	foreach ($untracked as $alias) {
+		pfb_logger("\n Outpost apply: {$alias}, outside the request, was not brought to its mirror\n", 2);
+	}
 	$report += [
-		'applied'        => $reloaded && $reload_unknown ? [] : $applied,
+		'applied'        => $applied,
 		'removed'        => $removed,
 		'changedAliases' => array_values(array_intersect(array_filter(array_unique($pushed), static fn (string $alias): bool => !$table_failed($alias)), $aliases)),
 		'ipChanged'      => $reloaded || $unlock,
@@ -7256,11 +7244,12 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 	// every failure is the settlement's reason, so none clears the due flag; a settlement that cannot clear it fails the apply
 	$settled = pfb_apply_settle(!$accounting, $reload_unknown, $request['pendingToken'], $started, match (TRUE) {
 		!$written      => 'the result line could not be written; pending changes kept',
-		$failed !== [] => 'a resource was not applied; pending changes kept',
 		$reload_unknown => 'firewall reload not confirmed; pending changes kept',
+		$failed !== [] => 'a resource was not applied; pending changes kept',
+		$untracked !== [] => 'a table outside the request was not applied; pending changes kept',
 		default        => NULL,
 	});
-	return !$settled || !$written || $failed !== [] || $reload_unknown || !$accounting ? 1 : 0;
+	return !$settled || !$written || $failed !== [] || $untracked !== [] || $reload_unknown || !$accounting ? 1 : 0;
 }
 
 /**
@@ -7602,8 +7591,8 @@ function pfb_core_update_clear_pending_apply(float $timeout_s = 5.0): bool
 // {facility, item, stage} -> {message, first_seen, last_seen} in
 // pfb_sync_status.json under a ledger dir, mirroring pfb_due_ledger_*'s pure,
 // clock-injectable, atomic-write idiom above. Writers/clearers live in
-// pfblockerng.inc; pfblockerng_tick() (above) retries open stage=apply entries
-// when apply_reconcile is due. Tests: tests/php/PfbSyncStatusLedgerTest.php
+// pfblockerng.inc; nothing retries from it (issue #4598: Core's Updater owns
+// apply retries). Tests: tests/php/PfbSyncStatusLedgerTest.php
 // ---------------------------------------------------------------------------
 
 /**
@@ -7706,7 +7695,7 @@ function pfb_sync_status_write_all(array $data, string $ledger_dir): void
  * pfb_sync_status_locked — run $fn with an exclusive cross-process lock held for the
  * WHOLE read-modify-write span, not just the final write. Closes the TOCTOU window
  * between pfb_sync_status_read_all() and pfb_sync_status_write_all() that would
- * otherwise let two concurrent writers (e.g. the tick's synchronous apply-retry step
+ * otherwise let two concurrent writers (e.g. the tick's DNSBL convergence check
  * racing a still-running backgrounded sync pass) silently discard one another's update.
  *
  * @param string   $ledger_dir Directory that contains pfb_sync_status.json.
@@ -8613,9 +8602,9 @@ function pfb_live_punch_plan(string $ip, iterable $table_entries): array
  * the fail-closed outcome).
  *
  * NEVER routes through pfb_pfctl_table_op(): that opens an ADR-61
- * sync-status 'apply' ledger entry on failure, and the tick's retry sweep
- * (pfb_ip_apply_retry() -> `-T replace` from the aliasdir mirror) would
- * revert OTHER valid live punches whose stores still claim carved.
+ * sync-status 'apply' ledger entry on failure, and the next apply's forced
+ * `-T replace` from the aliasdir mirror would revert OTHER valid live
+ * punches whose stores still claim carved.
  *
  * Rollback neutrality: the best-effort rollback above may delete a remainder
  * that happens to coincide with an independent, pre-existing table member --

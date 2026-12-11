@@ -367,7 +367,7 @@ trait DnsProxyMovedResolverFixtureTrait
 		$GLOBALS['pfb']['pending_marker'] = "{$this->tmp}/pfb_pending_changes";
 		$this->tickCoreCalls = [];
 		pfblockerng_tick(
-			[], static function (): void {}, NULL, 5.0, static function (): void {}, NULL, 5.0,
+			[], static function (): void {}, NULL, 5.0,
 			static fn (): ?string => NULL,
 			function (string $method): array {
 				$this->tickCoreCalls[] = $method;

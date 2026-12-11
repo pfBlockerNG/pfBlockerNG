@@ -233,7 +233,7 @@ skip is logged, starts no maintenance worker), sentinel absent (Core runs the ti
 disabled (Core starts nothing). Each phase ends on an event (Core's flip line, the receipt and duty
 locks), never on a margin after the boundary. Manual tick is only a compatibility control, never scheduled
 proof. The evidence is the SafeSearch CSV effect, the Outpost's duty lock files
-(`pfb_ss_refresh.lock`, `pfb_apply_reconcile.lock`, removed before each window) and a new
+(`pfb_ss_refresh.lock`, removed before each window) and a new
 `maintenance.log.result` receipt in Core's state dir; the tick keeps no duty ledger (see
 issue #3996). Unexercised native duty effects must be reported separately, not inferred from timer
 activity alone.

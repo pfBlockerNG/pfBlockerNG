@@ -39,6 +39,7 @@ type Request struct {
 	Scope                string          // "ip", "dnsbl" or "both": a dnsbl scope lists no resource or removal, an ip scope no DNSBL
 	PendingToken         json.RawMessage // the settings store's token, written verbatim and never looked inside; nil or empty for none
 	PendingOutsideWindow bool
+	Reload               bool // the firewall reload an earlier apply reported not launched (issue #4598): the apply launches it
 	Resources            []Resource
 	Removed              []string // the ids whose resources left the configuration
 	DNSBL                *DNSBL
@@ -82,6 +83,7 @@ type wireRequest struct {
 	Scope                string          `json:"scope"`
 	PendingToken         json.RawMessage `json:"pendingToken,omitempty"`
 	PendingOutsideWindow bool            `json:"pendingOutsideWindow,omitempty"`
+	Reload               bool            `json:"reload,omitempty"`
 	Resources            []wireResource  `json:"resources,omitempty"`
 	Removed              []string        `json:"removed,omitempty"`
 	DNSBL                *wireDNSBL      `json:"dnsbl,omitempty"`
@@ -155,7 +157,7 @@ func Encode(r Request) ([]byte, error) {
 		return nil, err
 	}
 	w := wireRequest{Version: Version, Trigger: r.Trigger, Scope: r.Scope, PendingToken: r.PendingToken,
-		PendingOutsideWindow: r.PendingOutsideWindow, Removed: r.Removed}
+		PendingOutsideWindow: r.PendingOutsideWindow, Reload: r.Reload, Removed: r.Removed}
 	for _, res := range r.Resources {
 		wr := wireResource{ID: res.ID, Generation: strconv.FormatUint(res.Generation, 10), Action: res.Action, Direction: res.Direction}
 		if res.ID != "geo-catalog" {

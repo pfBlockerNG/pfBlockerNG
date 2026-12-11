@@ -121,6 +121,7 @@ type rowRequest struct {
 	Scope                *string         `json:"scope"`
 	PendingToken         json.RawMessage `json:"pendingToken"`
 	PendingOutsideWindow *bool           `json:"pendingOutsideWindow"`
+	Reload               *bool           `json:"reload"`
 	Resources            []struct {
 		ID         *string  `json:"id"`
 		Generation *string  `json:"generation"`
@@ -180,6 +181,9 @@ func asRequest(stdin []byte) (apply.Request, string) {
 	if in.PendingOutsideWindow != nil {
 		r.PendingOutsideWindow = *in.PendingOutsideWindow
 	}
+	if in.Reload != nil {
+		r.Reload = *in.Reload
+	}
 	for _, res := range in.Resources {
 		g, ok := gen(res.Generation)
 		if !ok {
@@ -233,7 +237,7 @@ func normalForm(t *testing.T, written []byte) any {
 		t.Fatalf("Core wrote what is not one JSON object: %v", err)
 	}
 	delete(m, "version")
-	defaults := map[string]any{"scope": "both", "pendingToken": nil, "pendingOutsideWindow": false, "resources": []any{},
+	defaults := map[string]any{"scope": "both", "pendingToken": nil, "pendingOutsideWindow": false, "reload": false, "resources": []any{},
 		"removed": []any{}, "dnsbl": nil, "issues": []any{}}
 	for k, v := range defaults {
 		if _, ok := m[k]; !ok {
@@ -641,14 +645,15 @@ func TestEveryResultLineTheApplyWritesIsRead(t *testing.T) {
 				ChangedAliases []string          `json:"changedAliases"`
 				IPChanged      bool              `json:"ipChanged"`
 				DNSBLChanged   bool              `json:"dnsblChanged"`
-				ReloadLaunched bool              `json:"reloadLaunched"`
+				ReloadLaunched *bool             `json:"reloadLaunched"`
 				Failed         []apply.Failure   `json:"failed"`
 			}
 			if err := json.Unmarshal(line, &said); err != nil {
 				t.Fatal(err)
 			}
 			want := apply.Result{Removed: said.Removed, ChangedAliases: said.ChangedAliases, IPChanged: said.IPChanged,
-				DNSBLChanged: said.DNSBLChanged, ReloadLaunched: said.ReloadLaunched, Failed: said.Failed}
+				DNSBLChanged: said.DNSBLChanged, ReloadLaunched: said.ReloadLaunched != nil && *said.ReloadLaunched,
+				ReloadOwed: said.ReloadLaunched != nil && !*said.ReloadLaunched, Failed: said.Failed}
 			for id, g := range said.Applied {
 				n, err := strconv.ParseUint(g, 10, 64)
 				if err != nil {
