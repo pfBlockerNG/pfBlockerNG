@@ -554,6 +554,12 @@ if ($_POST && isset($_POST['save'])) {
 		if ($len_post > 24) {
 			$input_errors[] = "Info: Name field cannot exceed 24 characters. [ {$len_post} characters submitted. ]";
 		}
+		// issue #4593: refuse a reserved name for a new group or a rename; a group stored under one before the rule keeps saving.
+		// The exemption is the loaded group's: the locked #3955 check below confirms the row still holds it.
+		$pfb_name_reserved = $_POST['aliasname'] === ($_POST['aliasname_loaded'] ?? NULL) ? '' : pfb_ip_group_name_reserved_error($_POST['aliasname']);
+		if ($pfb_name_reserved !== '') {
+			$input_errors[] = "Info: {$pfb_name_reserved}";
+		}
 	}
 
 	// Validate CIDR Limit
