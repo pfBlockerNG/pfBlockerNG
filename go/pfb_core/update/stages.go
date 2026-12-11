@@ -418,7 +418,7 @@ func (u *updater) changeDetection() error {
 		Force: cmp.Or(u.req.Force, "none"),
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
 		InWindow:      u.inWindow,
-		ExtrasChanged: u.extrasOut.Changed, PendingApply: u.settings.PendingApply(),
+		ExtrasChanged: u.extrasOut.Changed, PendingApply: u.settings.PendingApply(), ApplyOwed: u.state.ApplyOwed,
 		SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
 		GeoIPChanged: u.geoMarker || u.extrasOut.GeoIPChanged, BlacklistDir: u.loop.DBDir,
 		ManifestMissing: u.dnsblActive() && errors.Is(manifestErr, resources.ErrNotFound)})
@@ -852,10 +852,12 @@ func (u *updater) applyStage() error {
 	}
 	res, err := apply.ReadResult(result, req)
 	unreadable := err != nil && !errors.Is(err, apply.ErrCut)
+	// a failed apply whose result is not whole may have needed a firewall reload it did not launch (ErrCut's lower bounds)
+	blind := exit == apply.Failed && (err != nil || emptyFile(result))
 	// issue #4598: an apply that failed, or whose result cannot be read, is owed until one succeeds, with the firewall reload
-	// it reported not launched; recorded at once, in one write, whatever follows
+	// it reported, or may have left, not launched; recorded at once, in one write, whatever follows
 	if exit == apply.Failed || unreadable || res.ReloadOwed {
-		u.state.ApplyOwed, u.state.ReloadOwed = true, u.state.ReloadOwed || res.ReloadOwed
+		u.state.ApplyOwed, u.state.ReloadOwed = true, u.state.ReloadOwed || res.ReloadOwed || blind
 		if serr := u.saveState(); serr != nil {
 			return errors.Join(u.applyErr, fmt.Errorf("the Updater's state cannot record the apply owed: %w", serr))
 		}
@@ -869,6 +871,12 @@ func (u *updater) applyStage() error {
 	}
 	u.applied = &res
 	return nil
+}
+
+// emptyFile is whether f holds nothing, or cannot be told to hold something.
+func emptyFile(f *os.File) bool {
+	fi, err := f.Stat()
+	return err != nil || fi.Size() == 0
 }
 
 // owe pays the debts applyStage recorded (issue #4598): an owed apply is paid by one of both scopes that succeeded inside the

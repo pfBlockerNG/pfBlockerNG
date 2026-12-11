@@ -1426,9 +1426,11 @@ Core owns every retry of the apply (issue #4598, owner 2026-12-11). The apply re
 table it could not remove or re-block, and keeps no retry state: a failed apply marks nothing pending and sets no due flag.
 Core records an apply owed after any apply that failed (a non-zero exit other than 2 and 75, a signal or an unreadable
 result), and while one is owed its scheduler asks for an `apply` Update on a quarter hour with nothing due, inside the apply
-window with scheduled work on; that Update builds the DNSBL data and applies the store again under the Update lock. In it an
-unchanged table whose `ip/<alias>/apply` ledger entry is open is replaced from its mirror. The debt is paid by an apply of
-both scopes that succeeded inside the window; an owed reload, by any apply that launched one.
+window with scheduled work on; that Update builds the DNSBL data and applies the store again under the Update lock. A
+scheduled Update inside the window with feeds or Extras due but nothing changed runs its pass for the same reason. In an
+apply an unchanged table whose `ip/<alias>/apply` ledger entry is open is replaced from its mirror. The debt is paid by an
+apply of both scopes that succeeded inside the window; an owed reload, by any apply that launched one. A failed apply that
+wrote no result line, or one Core cannot read whole, owes the firewall reload too: it may have needed one it did not launch.
 
 ### Hooks outside an Update
 

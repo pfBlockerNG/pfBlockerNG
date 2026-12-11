@@ -7046,11 +7046,11 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 				// applied echoes the request's generation string; the cursor keeps Core's
 				$asked = ['id' => $id, 'current' => $current, 'asked' => $resource['generation']];
 				if ($got['kind'] === 'unchanged') {
-					// unchanged answers the cursor sent, so the mirror is its body: a table pf lost, or one a failed operation left
-					// behind, is replaced from it (an empty IP set's, from its placeholder; an empty aggregate is never padded, so its
-					// empty table is its set)
-					if ($alias !== NULL && ($cursors[$id]['entries'] > 0 || str_starts_with($id, 'ip-set/'))
-						&& (isset($stuck[$alias]['apply']) || pfb_pfctl_table_empty($alias))) {
+					// unchanged answers the cursor sent, so the mirror is its body: a table a failed operation left behind, or one
+					// pf lost, is replaced from it (an empty IP set's, from its placeholder; an empty aggregate is never padded, so
+					// its empty table is its set)
+					if ($alias !== NULL && (isset($stuck[$alias]['apply'])
+						|| ($cursors[$id]['entries'] > 0 || str_starts_with($id, 'ip-set/')) && pfb_pfctl_table_empty($alias))) {
 						$fetched[$alias] = $asked + ['kind' => 'unchanged', 'mirror' => $mirror, 'staged' => NULL] + $cursors[$id];
 					} elseif ($current) {
 						$applied[$id] = $resource['generation'];

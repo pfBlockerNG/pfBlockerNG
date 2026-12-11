@@ -67,6 +67,9 @@ type Input struct {
 	// ExtrasChanged: an Extra of this Update changed its data (today's $dcc_changed). PendingApply: the Outpost holds a
 	// change that waits for an apply (pfb_core_update_pending_apply()).
 	ExtrasChanged, PendingApply bool
+	// ApplyOwed: an earlier apply failed and is owed until one of both scopes succeeds (issue #4598); inside the window a
+	// scheduled Update with nothing changed runs the pass, which applies it.
+	ApplyOwed bool
 	// GeoIPChanged: this Update's GeoIP conversion changed the country lists (the Extras stage, sub-slice 9f; today's
 	// geoip.update).
 	GeoIPChanged bool
@@ -346,7 +349,7 @@ func (b *builder) scheduled(cands []candidate) Plan {
 			pending[id] = true
 		}
 		return b.walk(cands, false, pending)
-	case !b.in.ExtrasChanged:
+	case !b.in.ExtrasChanged && !(b.in.ApplyOwed && b.in.InWindow):
 		return Plan{Decision: Nothing}
 	case !b.in.InWindow:
 		return b.deferred(Plan{}, cands, nil, nil)

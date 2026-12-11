@@ -106,8 +106,10 @@ func standInApply(dir string) int {
 		b = bytes.TrimSpace(l)
 	}
 	result := os.NewFile(3, "result")
-	if _, err := result.Write(append(b, '\n')); err != nil {
-		return 1
+	if len(b) > 0 { // an empty line the scenario gives is none written
+		if _, err := result.Write(append(b, '\n')); err != nil {
+			return 1
+		}
 	}
 	// An exit status in the file "exit" ends the apply after its line: the loop must not settle what a deferring or a
 	// failing apply reported.
