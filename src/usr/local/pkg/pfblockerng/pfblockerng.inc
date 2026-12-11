@@ -16246,8 +16246,8 @@ function pfb_dnsbl_ini_inputs(): void {
 	global $pfb;
 
 	$dnsblconfig = $pfb['dnsblconfig'] ?? [];
-	// DNSBL Python decision-cache cap (LRU); 0 = unlimited. 0 is meaningful so avoid the ?: idiom (0 is falsy), and reject
-	// non-numeric input -- else the intval() at the ini emit would coerce a malformed value to 0 = silently unlimited.
+	// DNSBL Python decision-cache cap (LRU). Reject non-numeric input -- else the intval() at the ini emit would coerce a
+	// malformed value to 0; the module bounds a 0 at its 10000 default anyway (issue #4607).
 	$pfb_dcm_raw = (string) ($dnsblconfig['pfb_py_cache_max'] ?? '');
 	$pfb['dnsbl_decisiondb_max'] = ctype_digit($pfb_dcm_raw) ? (string) min(5000000, (int) $pfb_dcm_raw) : '10000';
 	$pfb['dnsbl_tld_wildcard'] = $dnsblconfig['tld_wildcard'] ?? '';

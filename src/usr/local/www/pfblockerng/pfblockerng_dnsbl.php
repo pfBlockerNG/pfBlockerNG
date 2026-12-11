@@ -139,7 +139,6 @@ $pconfig['top1m_enable']	= PfbConfig::read('dnsbl/top1m_enable');
 // Form_Select selected-value must be the scalar, not the enum instance).
 $pconfig['top1m_source']		= PfbConfig::read('dnsbl/top1m_source')->toStored();
 $pconfig['top1m_count']		= PfbConfig::read('dnsbl/top1m_count');
-// 0 (unlimited) is meaningful, so don't use the ?: idiom (0 is falsy -> would reset to default).
 $pconfig['pfb_py_cache_max']	= (isset($pfb['dconfig']['pfb_py_cache_max']) && $pfb['dconfig']['pfb_py_cache_max'] !== '') ? $pfb['dconfig']['pfb_py_cache_max'] : '10000';
 $pconfig['top1m_inclusion']	= pfb_csv_list(PfbConfig::read('dnsbl/top1m_inclusion'), array('com','net','org','ca','co','io'));
 
@@ -648,8 +647,8 @@ if ($_POST) {
 		}
 
 		if (isset($_POST['pfb_py_cache_max']) && $_POST['pfb_py_cache_max'] !== '' &&
-			(!ctype_digit((string) $_POST['pfb_py_cache_max']) || (int) $_POST['pfb_py_cache_max'] > 5000000)) {
-			$input_errors[] = 'DNSBL Decision cache max entries must be a whole number between 0 and 5000000.';
+			(!ctype_digit((string) $_POST['pfb_py_cache_max']) || (int) $_POST['pfb_py_cache_max'] < 1000 || (int) $_POST['pfb_py_cache_max'] > 5000000)) {
+			$input_errors[] = 'DNSBL Decision cache max entries must be a whole number between 1000 and 5000000.';
 		}
 
 		// Non-ascii characters are not allowed for DNSBL Regex
@@ -981,7 +980,7 @@ if ($_POST) {
 			if (pfb_top1m_settings_reprocess($pfb_top1m_settings_before, $pfb_top1m_settings_after)) {
 				touch("{$pfb['dbdir']}/top-1m.update");
 			}
-			// 0 (unlimited) is meaningful; ctype_digit keeps "0", else fall back to the default.
+			// Validated above: blank or 1000 to 5000000; blank stores the default.
 			$pfb['dconfig']['pfb_py_cache_max']	= ctype_digit((string) $_POST['pfb_py_cache_max']) ? (string) ((int) $_POST['pfb_py_cache_max']) : '10000';
 
 
@@ -3425,10 +3424,10 @@ $section->addInput(new Form_Input(
 	gettext('Decision cache max entries'),
 	'number',
 	$pconfig['pfb_py_cache_max'],
-	['min' => 0, 'max' => 5000000, 'placeholder' => '10000']
+	['min' => 1000, 'max' => 5000000, 'placeholder' => '10000']
 ))->setHelp('Default: <strong>10000</strong><br />Maximum number of domains kept in the DNSBL per-domain decision cache.'
 	. '<div class="infoblock">It is an <strong>LRU</strong> cache: frequently-queried domains stay resident and the least-recently-used entries are evicted at the cap. '
-	. 'Roughly under 1 KB of RAM per entry. Set to <strong>0</strong> for unlimited (no eviction). '
+	. 'Roughly under 1 KB of RAM per entry. Allowed: a whole number between 1000 and 5000000. '
 	. '</div>');
 
 // issue #1881: the "#Whitelist" page anchor that used to live here was its own empty

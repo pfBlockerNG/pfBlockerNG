@@ -1837,7 +1837,7 @@ function pfb_cfg_registry(): array
 			'sync'          => 'local',
 		],
 
-		// Python cache max (numeric string). Default '' (unlimited).
+		// Python cache max (numeric string, 1000 to 5000000). Default '' (10000 entries).
 		'dnsbl/pfb_py_cache_max' => [
 			'default'       => '',
 			'read_adapter'  => NULL,
@@ -3805,6 +3805,23 @@ function pfb_resolver_cache_migrate(array $cfg): ?array
 }
 
 /**
+ * Issue #4607: the decision cache has no "unlimited". A saved maximum outside 1000 to 5000000 (0 included) becomes the
+ * 10000 default; blank and an absent key already mean that default.
+ *
+ * @param  array<string,mixed> $cfg the stored DNSBL settings section
+ * @return array<string,mixed>|null the migrated section, NULL when there is nothing to do
+ */
+function pfb_decision_cache_max_migrate(array $cfg): ?array
+{
+	$max = $cfg['pfb_py_cache_max'] ?? '';
+	if ($max === '' || (is_string($max) && ctype_digit($max) && (int) $max >= 1000 && (int) $max <= 5000000)) {
+		return NULL;
+	}
+	$cfg['pfb_py_cache_max'] = '10000';
+	return $cfg;
+}
+
+/**
  * pfb_migration_registry — the ordered list of upgrade migrations.
  *
  * Returns an array of migration descriptor maps, in the order they must run.
@@ -3905,6 +3922,13 @@ function pfb_migration_registry(): array
 			'section' => $dnsbl,
 			'apply'   => 'pfb_resolver_cache_migrate',
 			'message' => 'pfBlockerNG: removed obsolete Resolver cache preference (issue #3701)',
+			'since'   => '4.0.0',
+		],
+		[
+			'id'      => 'issue4607-decision-cache-max-range',
+			'section' => $dnsbl,
+			'apply'   => 'pfb_decision_cache_max_migrate',
+			'message' => 'pfBlockerNG: reset an out-of-range DNSBL decision cache maximum to the default (issue #4607)',
 			'since'   => '4.0.0',
 		],
 	];
