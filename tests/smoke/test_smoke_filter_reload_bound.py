@@ -334,3 +334,70 @@ def test_filter_reload_launch_gate_marks_pending_and_names_itself(deployed_vm: S
             h.reload(deployed_vm, "update")
         except Exception as exc:  # noqa: BLE001 - best-effort teardown, never masks the test result
             print(f"[smoke] post-gate resettle reload failed (non-fatal): {exc!r}")
+
+
+_OWED_LAUNCHED = "/tmp/pfbsmoke_frb_owed_launched"
+
+
+def _trigger_update(vm: SmokeVM) -> str:
+    """Run one update pass to completion (a lock deferral, rc 75, is no pass) and return what it logged."""
+    lines_before = int(vm.ssh("/usr/bin/wc", "-l", h.PFB_LOG).stdout.split()[0])
+    result = vm.ssh(
+        h.PHP_BIN,
+        h.PFB_CLI,
+        "pfb_trigger",
+        "scope=both",
+        "force=false",
+        "trigger=cron",
+        timeout=_STALLED_SALVAGE_CEILING + 30.0,
+    )
+    assert result.returncode == 0, (
+        f"pfb_trigger update did not complete: rc={result.returncode} {result.stdout!r} {result.stderr!r}"
+    )
+    return vm.ssh("/usr/bin/tail", "-n", f"+{lines_before + 1}", h.PFB_LOG).stdout
+
+
+@pytest.mark.timeout(600)
+def test_filter_reload_a_failed_launch_is_launched_by_the_next_pass(deployed_vm: SmokeVM) -> None:
+    """Issue #4597: a pass that wrote new rules but could not launch the reload leaves it owed.
+
+    The first pass adds an alias's rules to config.xml while the reload script is not executable. The
+    next pass finds config.xml's rules equal to the ones it builds, yet must still launch the reload.
+    A recording double stands in for the script on that pass.
+    """
+    inert_ip = "203.0.113.71"  # RFC 5737 TEST-NET-3, distinct from the other rows
+    backed_up = False
+    try:
+        _swap_reload_script(deployed_vm, "#!/bin/sh\nexit 0\n", mode="644")
+        backed_up = True
+        feed = h.write_local_feed(deployed_vm, "smoke_frb_smokefrbowed_ip.txt", f"{inert_ip}\n")
+        h.inject(deployed_vm, h.IpCase(aliasname="smokefrbowed", feed_url=feed, header="smokefrbowed"))
+        deployed_vm.ssh("/bin/rm", "-f", _OWED_LAUNCHED)
+        first = _trigger_update(deployed_vm)
+        assert "Firewall rule changes found" in first and "missing or not executable" in first, (
+            f"given: the first pass changes the rules and cannot launch the reload: {first!r}"
+        )
+
+        _restore_reload_script(deployed_vm)
+        backed_up = False
+        _swap_reload_script(deployed_vm, f"#!/bin/sh\n/usr/bin/touch {_OWED_LAUNCHED}\n")
+        backed_up = True
+        log_tail = _trigger_update(deployed_vm)
+        assert "applying Filter Reload" in log_tail, (
+            f"the pass after the failed launch must take the reload path: {log_tail!r}"
+        )
+        assert h.wait_until(
+            lambda: deployed_vm.ssh("/bin/test", "-f", _OWED_LAUNCHED).returncode == 0,
+            timeout=60.0,
+            interval=1.0,
+        ), f"the pass after the failed launch must launch the reload ({_OWED_LAUNCHED} never appeared): {log_tail!r}"
+    finally:
+        if backed_up:
+            _restore_reload_script(deployed_vm)
+        deployed_vm.ssh("/bin/rm", "-f", _IP_UNLOCK_PATH, _PENDING_MARKER, _OWED_LAUNCHED)
+        try:
+            h.reload(deployed_vm, "update")
+            # The recording double never applied the saved rules, and this pass finds them equal: apply them now.
+            h.apply_filter_sync(deployed_vm)
+        except Exception as exc:  # noqa: BLE001 - best-effort teardown, never masks the test result
+            print(f"[smoke] post-owed resettle reload failed (non-fatal): {exc!r}")

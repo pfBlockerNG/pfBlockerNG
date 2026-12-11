@@ -1940,6 +1940,25 @@ function array_get_path(array &$arr, string $path, $default = null) {
 }
 }
 
+// array_init_path(): pfSense util.inc -- makes every element of $path an array, creating the missing ones.
+if (!function_exists('array_init_path')) {
+function array_init_path(mixed &$arr, ?string $path): void {
+	if (!is_array($arr)) {
+		$arr = [];
+	}
+	if ($path === null) {
+		return;
+	}
+	$tmp = &$arr;
+	foreach (explode('/', $path) as $key) {
+		if (!isset($tmp[$key]) || !is_array($tmp[$key])) {
+			$tmp[$key] = [];
+		}
+		$tmp = &$tmp[$key];
+	}
+}
+}
+
 if (!function_exists('array_set_path')) {
 function array_set_path(array &$arr, string $path, $value, $default = null) {
 	$vpath = explode('/', $path);
