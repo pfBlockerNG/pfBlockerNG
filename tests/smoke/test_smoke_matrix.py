@@ -639,6 +639,37 @@ def test_dnsbl_https_svcb_vip_nodata_soa(deployed_vm: SmokeVM, client_vm: SmokeV
         )
 
 
+def test_dnsbl_listed_name_any_query_type_gets_module_nodata(
+    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
+) -> None:
+    """Private #27: a listed name is answered by the module for every query type, and logged.
+
+    Given a listed name whose A query is the VIP sinkhole (DNSBL armed),
+    When a LAN client asks for it with SOA, CAA, NULL and a private type (outside the old 13-type list),
+    Then each reply is NOERROR, ANSWER 0, and the module's own ``pfb.invalid.`` SOA in
+      AUTHORITY (not an upstream answer), and dnsbl.log gains a row for each.
+    """
+    blocked = h.unique_domain("qtype27")
+    feed_url = h.write_local_feed(deployed_vm, "smoke_dnsbl_qtype27.txt", f"{blocked}\n")
+    spec = h.DnsblCase(aliasname="smokeqtype27", feed_url=feed_url, header="smokeqtype27", mode=h.DnsblMode.VIP)
+    with h.CaseContext(deployed_vm, spec):
+        a = h.dns_probe_client(client_vm, blocked, "A")
+        assert h.is_vip(a), f"{blocked} A expected VIP {h.DEFAULT_DNSBL_VIP4}, got {a}"
+        for rtype in ("SOA", "CAA", "NULL", "TYPE65399"):
+            hits_before = _dnsbl_log_hits(deployed_vm, blocked)
+            lan = _raw_dig(client_vm, blocked, rtype)
+            an, ns, ar = _header_counts(lan)
+            assert "NOERROR" in lan and (an, ns) == (0, 1), (
+                f"{blocked} {rtype} expected NOERROR ANSWER=0 AUTHORITY=1, got ANSWER={an} AUTHORITY={ns} "
+                f"ADDITIONAL={ar}\n{lan}"
+            )
+            assert "pfb.invalid." in lan, f"{blocked} {rtype} expected the module's pfb.invalid. SOA\n{lan}"
+            h.wait_until(lambda: _dnsbl_log_hits(deployed_vm, blocked) > hits_before, timeout=20.0, interval=1.0)
+            assert _dnsbl_log_hits(deployed_vm, blocked) > hits_before, (
+                f"dnsbl.log did not grow after the {rtype} query (before: {hits_before})\n{lan}"
+            )
+
+
 def test_dnsbl_exact_null(deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
     """Python-mode null sinkhole: NOERROR + 0.0.0.0/::0 for a logging='disabled' feed.
 

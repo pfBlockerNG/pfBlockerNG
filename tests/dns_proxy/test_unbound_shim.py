@@ -348,7 +348,7 @@ def test_install_injects_names_before_import_and_uninstall_restores(
     monkeypatch.chdir(tmp_path)
     previous = object()
     monkeypatch.setattr(builtins, "log_info", previous, raising=False)  # e.g. the pytest stub's value
-    monkeypatch.delattr(builtins, "RR_TYPE_DNAME", raising=False)  # a name nobody had set
+    monkeypatch.delattr(builtins, "RR_TYPE_TXT", raising=False)  # a name nobody had set
     monkeypatch.setattr(sys, "path", list(sys.path))
 
     module = shim.install(str(tmp_path))
@@ -357,12 +357,12 @@ def test_install_injects_names_before_import_and_uninstall_restores(
         assert module.CWD == str(tmp_path)
         assert sys.modules["pfb_unbound"] is module
         assert getattr(builtins, "log_info") is shim.log_info  # builtins' injected names are not in its typeshed stub
-        assert getattr(builtins, "RR_TYPE_DNAME") == 39
+        assert getattr(builtins, "RR_TYPE_TXT") == 16
     finally:
         shim.uninstall()
 
     assert getattr(builtins, "log_info") is previous
-    assert not hasattr(builtins, "RR_TYPE_DNAME")
+    assert not hasattr(builtins, "RR_TYPE_TXT")
     assert sys.modules.get("pfb_unbound") is not module
 
 
