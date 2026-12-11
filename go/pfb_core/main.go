@@ -436,7 +436,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	// an Update has the bouncer read its settings again
 	onUpdateDone = append(onUpdateDone, bouncerHost.tell)
-	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, onUpdateDone...) // nil without --update-cmd
+	var wake func()
+	if host != nil {
+		wake = host.platformChanged
+	}
+	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, wake, onUpdateDone...) // nil without --update-cmd
 	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, spoaEng)
 	if loop != nil {
 		maps.Copy(methods, feedCheckMethods(store, loop))

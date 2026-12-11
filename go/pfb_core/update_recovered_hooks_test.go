@@ -23,7 +23,7 @@ func TestRecordingARetainedSuccessfulUpdateRunsThePostUpdateSteps(t *testing.T) 
 	f := newFakeUpdate(t)
 	f.release()
 	steps := 0
-	sched, gate := newUpdates(f.path, "", "", stateDir, nil, st, newLaneSettings(st, t.Logf), t.Logf, func() { steps++ })
+	sched, gate := newUpdates(f.path, "", "", stateDir, nil, st, newLaneSettings(st, t.Logf), t.Logf, nil, func() { steps++ })
 	t.Cleanup(gate.Stop)
 
 	writeUnsettledReceipt(t, filepath.Join(stateDir, "update.log")) // the retained worker's success, released after startup

@@ -26,7 +26,8 @@ import (
 // The optional maintenance command owns a distinct worker lane and fixed maintenance.log receipts in stateDir; the Update log,
 // scheduler state and Update receipts remain independent. The schedule is read in the --zoneinfo zone (empty: the local zone).
 // A loop (--update-loop) makes each Update run the Core Updater loop with its paths instead of the program.
-func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.Loop, st *settings.Store, lanes *laneSettings, logf func(string, ...any), onDone ...func()) (*scheduler.Scheduler, *update.Gate) {
+// wake (may be nil) runs after each maintenance run: pfB-DNS reads the platform again (issue #4599).
+func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.Loop, st *settings.Store, lanes *laneSettings, logf func(string, ...any), wake func(), onDone ...func()) (*scheduler.Scheduler, *update.Gate) {
 	if path == "" {
 		return nil, nil
 	}
@@ -48,6 +49,13 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 		logDir = loop.LogDir
 	}
 	tick := withLogTrim(maintenance(maintenancePath, stateDir), hold, logTrimmer(logDir, lanes), logf)
+	if run := tick; run != nil && wake != nil {
+		tick = func(ctx context.Context) error {
+			err := run(ctx)
+			wake() // after the job: it rewrites a renewed Resolver certificate the wake hands to the gateway (#3515)
+			return err
+		}
+	}
 	zone := hostZone(zoneinfo, logf)
 	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
 		LogPath: logPath, Loc: time.Local, Zone: zone, Logf: logf, Maintenance: gateMaintenance(tick, lanes, logf),
