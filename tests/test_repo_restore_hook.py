@@ -573,8 +573,9 @@ def test_an_older_package_hook_and_the_restore_script_never_tear_the_conf(box: B
         box.subscribe("stable", "plus-26.07")
         marker.unlink(missing_ok=True)
         procs = [
-            subprocess.Popen(["sh", str(script), "start"], env=box.env, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.PIPE, text=True)
+            subprocess.Popen(
+                ["sh", str(script), "start"], env=box.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
+            )
             for script in (older, restore)
         ]
         errors = [proc.communicate(timeout=_WATCHDOG)[1] for proc in procs]
@@ -583,4 +584,6 @@ def test_an_older_package_hook_and_the_restore_script_never_tear_the_conf(box: B
         conf = box.conf("stable").read_text()
         assert conf in whole, f"boot {boot}: the conf was torn:\n{conf}"
         assert "could not rewrite" not in errors[1], f"boot {boot}: the restore script lost its rewrite:\n{errors[1]}"
-        assert f"INFO: regenerated {box.conf('stable')}" in errors[1], f"boot {boot}: the restore script never rewrote the conf"
+        assert f"INFO: regenerated {box.conf('stable')}" in errors[1], (
+            f"boot {boot}: the restore script never rewrote the conf"
+        )
