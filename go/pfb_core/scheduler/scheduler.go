@@ -183,9 +183,10 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 	// issue #2607: a missing manifest leaves pfB-DNS matching nothing, so a quarter hour asks for a retry Update even when
 	// nothing is due, as the PHP tick did (scheduled updates on, whatever the apply window).
 	manifest := trigger == "scheduled" && m.Scheduled && cfg.ManifestMissing != nil && cfg.ManifestMissing()
-	// issue #4599: a failed feed is retried at a quarter hour with nothing else due, as the PHP tick asked (whatever the window)
-	failed := trigger == "scheduled" && m.Scheduled && !manifest && cfg.FeedFailed != nil && cfg.FeedFailed(m)
 	owed := trigger == "scheduled" && cfg.ApplyOwed != nil && cfg.ApplyOwed()
+	// issue #4599: a failed feed is retried at a quarter hour with nothing else due, as the PHP tick asked (whatever the window);
+	// an apply that waits comes first, as the tick's did: a retry neither applies a pending change nor clears it
+	failed := trigger == "scheduled" && m.Scheduled && !manifest && !owed && cfg.FeedFailed != nil && cfg.FeedFailed(m)
 	loc := s.zone()
 	s.mu.Lock()
 	defer s.mu.Unlock()

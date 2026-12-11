@@ -12,25 +12,34 @@ import (
 // Issue #4599: Core starts the retry of a failed feed itself (the PHP tick asked for it before). A fail marker its feed stage
 // left in the feed's folder ("<db>/original" for IP feeds, "<db>/dnsbl" for DNSBL feeds) for a feed that scheduled updates run
 // makes a quarter hour with nothing else due a `retry` Update, as a missing DNSBL manifest does; a marker that names no
-// scheduled feed starts nothing.
+// scheduled feed starts nothing. The retry is scheduled work: the off switch holds it back, as it held back the cron tick.
+// A change that waits for an apply comes first, as the tick's apply did: a retry neither applies it nor clears it.
 func TestAQuarterHourStartsARetryUpdateForAFailedFeed(t *testing.T) {
 	for _, tc := range []struct {
 		name, folder, marker string
+		off, pending         bool   // the scheduled-work off switch is present; the platform reports a pending change
 		want                 string // the trigger of the Update the quarter hour started, "" for none
 	}{
 		{name: "an enabled IPv4 feed failed", folder: "original", marker: "Feed1_v4.fail", want: "retry"},
 		{name: "a marker that names no scheduled feed", folder: "original", marker: "Other_v4.fail"},
 		{name: "an IPv4 feed's marker in the DNSBL folder", folder: "dnsbl", marker: "Feed1_v4.fail"},
+		{name: "a failed feed with scheduled work off", folder: "original", marker: "Feed1_v4.fail", off: true},
+		{name: "a failed feed and a pending change", folder: "original", marker: "Feed1_v4.fail", pending: true, want: "apply"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			q := holdQuarters(t)
 			f := newFakeUpdate(t)
 			f.release()
-			reply, err := json.Marshal(map[string]any{"version": 1, "revision": 5, "settings": map[string]any{
+			doc := map[string]any{"version": 1, "revision": 5, "settings": map[string]any{
+				"ingest":   map[string]any{"scheduledWorkDisabled": tc.off},
 				"schedule": map[string]any{"scheduledUpdates": true},
 				"feeds/ipv4": map[string]any{"groups": []any{map[string]any{"name": "Alpha", "action": "Deny_Inbound",
 					"updateFrequency": "01hour", "feeds": []any{map[string]any{"header": "Feed1", "state": "enabled",
-						"url": "https://example.org/f.txt"}}}}}}})
+						"url": "https://example.org/f.txt"}}}}}}}
+			if tc.pending {
+				doc["platform"] = map[string]any{"pendingToken": "tok", "pendingApply": true}
+			}
+			reply, err := json.Marshal(doc)
 			if err != nil {
 				t.Fatal(err)
 			}
