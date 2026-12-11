@@ -140,11 +140,4 @@ final class CoreMaintenanceTest extends TestCase
 
 		$this->assertSame('failed', pfb_sync_receive_state_read($this->dir)['apply']['outcome']);
 	}
-
-	public function testTheMaintenanceKeepsNoSafeSearchLock(): void
-	{
-		$this->maintain();
-
-		$this->assertFileDoesNotExist("{$this->dir}/pfb_ss_refresh.lock", 'the SafeSearch refresh is retired');
-	}
 }

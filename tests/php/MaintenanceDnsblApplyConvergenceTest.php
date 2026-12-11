@@ -48,15 +48,6 @@ final class MaintenanceDnsblApplyConvergenceTest extends TestCase
 		$GLOBALS['config'] = [];
 
 		$this->seedTickPrereqs();
-
-		// Keep the legacy compatibility entries and enabled DCC Extras entry
-		// future-dated, and neuter $pfb['php'], so this suite remains isolated
-		// to the DNSBL convergence check.
-		$this->installPhpArgvRecorder();
-		$now = time();
-		foreach (['cron', 'dcc', 'bl', 'extra:dcc'] as $jobKey) {
-			$this->seedFutureLedgerEntry($jobKey, $now);
-		}
 	}
 
 	protected function tearDown(): void
@@ -86,9 +77,7 @@ final class MaintenanceDnsblApplyConvergenceTest extends TestCase
 
 	/**
 	 * Minimum config keys pfb_global() reads (avoids undefined-array-key warnings), plus
-	 * legacy interval fields retained only for this historical fixture. setUp()
-	 * future-dates fixed-job entries and neuters $pfb['php'] so tick calls stay
-	 * isolated to the DNSBL convergence check.
+	 * legacy interval fields retained only for this historical fixture.
 	 */
 	private function seedTickPrereqs(): void
 	{
@@ -132,42 +121,6 @@ final class MaintenanceDnsblApplyConvergenceTest extends TestCase
 		if (!isset($GLOBALS['g']['unbound_chroot_path'])) {
 			$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
 		}
-	}
-
-	/** Ledger dir path a php-argv recorder logs to; see installPhpArgvRecorder(). */
-	private function phpCallsLog(): string
-	{
-		return "{$this->dir}/pfb_php_calls.log";
-	}
-
-	/**
-	 * issue #1666: point $pfb['php'] at a harmless recording stub instead of the
-	 * real interpreter -- a backstop so that even if the due-ledger seeding below
-	 * ever regresses, a dispatch branch that fires anyway writes a line to
-	 * phpCallsLog() instead of forking a REAL "pfblockerng.php <verb>" background
-	 * shell that a sibling suite's pfb_update_pass_running() `ps` scan could see.
-	 * Saved via the generic $saved loop in setUp(); restored in tearDown().
-	 */
-	private function installPhpArgvRecorder(): void
-	{
-		$path = "{$this->dir}/pfb_php_recorder";
-		$log  = escapeshellarg($this->phpCallsLog());
-		file_put_contents($path, "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> {$log}\n");
-		chmod($path, 0755);
-		$GLOBALS['pfb']['php'] = $path;
-	}
-
-	/**
-	 * Mirrors MaintenanceLogTest::seedFutureLedgerEntry() -- keeps cron/dcc/bl
-	 * not-due so tick() calls in this suite dispatch nothing (issue #1666).
-	 */
-	private function seedFutureLedgerEntry(string $jobKey, int $now): void
-	{
-		pfb_due_ledger_update_entry($jobKey, static fn (): array => [
-			'last_run' => $now - 3600,
-			'next_due' => $now + 3600,
-			'jitter'   => 0,
-		], $this->dir);
 	}
 
 	/**
@@ -236,55 +189,6 @@ final class MaintenanceDnsblApplyConvergenceTest extends TestCase
 		$this->tick();
 
 		$this->assertSame([], pfb_sync_status_list_open($this->dir, 'dnsbl'),
-			'a running pfB-DNS proxy must clear the entry at the next tick');
-	}
-
-	// -----------------------------------------------------------------------
-	// issue #1666 -- hermeticity tripwire: this suite must never dispatch a
-	// real cron/dcc/bl background process (setUp() future-dates every
-	// due-ledger entry and neuters $pfb['php']); this pins that guarantee
-	// directly instead of relying on every other test here happening not to
-	// notice a leak.
-	// -----------------------------------------------------------------------
-
-	/**
-	 * Scenario:
-	 *   Given setUp()'s future-dated fixed-job ledger entries and the
-	 *   recording-stub $pfb['php'] (issue #1666).
-	 *   When  pfblockerng_maintenance() runs once.
-	 *   Then  fixed-job entries stay unchanged and the php-recorder stays absent.
-	 *
-	 * Red->green (manual scratch probe, issue #1666): temporarily removing the
-	 * setUp() ledger seeding makes this FAIL -- the absent 'dcc' entry reads
-	 * as due (an absent entry read as due now) and the
-	 * tick dispatches it through the recorder, populating the calls log.
-	 *
-	 * The calls log alone is race-blind: a fired dispatch backgrounds the
-	 * recorder exec (`&`), so its write can land after this assertion. Fixed-job
-	 * ledger entries are synchronous; the runtime cache is the cron oracle.
-	 */
-	public function testTickDispatchesNothingWhenNoJobIsDue(): void
-	{
-		$before = [];
-		foreach (['dcc', 'bl'] as $jobKey) {
-			$before[$jobKey] = pfb_due_ledger_read_entry($jobKey, $this->dir);
-		}
-
-		$this->tick();
-
-		foreach (['dcc', 'bl'] as $jobKey) {
-			$this->assertSame($before[$jobKey], pfb_due_ledger_read_entry($jobKey, $this->dir),
-				"expected the '{$jobKey}' due-ledger entry to stay unchanged across a tick with every "
-				. 'fixed-job ledger entry future-dated (issue #1666)');
-		}
-		// Best-effort secondary check: the recorder's write is backgrounded, so
-		// an absent calls log does NOT by itself prove nothing dispatched (the
-		// write can land after this assertion runs) -- the ledger asserts above
-		// are the deterministic proof. This only catches the case where a
-		// dispatch fired AND its write already landed.
-		$this->assertFileDoesNotExist($this->phpCallsLog(),
-			'expected no fixed-job dispatch branch to fire on a tick with every '
-			. 'ledger entry future-dated -- a populated calls log means this suite '
-			. 'leaked a real pfblockerng.php dispatch (issue #1666)');
+			'a running pfB-DNS proxy must clear the entry at the next maintenance');
 	}
 }

@@ -9,7 +9,7 @@
  * RequirePfbFilterSniffTest::testFlagsNamespaceQualifiedExecSink.
  */
 
-function pfb_ss_resolve_target($target)
+function pfb_dnsbl_control($target)
 {
 	\exec('echo ' . $target);
 }

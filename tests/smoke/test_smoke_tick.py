@@ -81,10 +81,7 @@ def _reset_ledger(deployed_vm: SmokeVM) -> None:
 
 LEDGER_PATH = "/var/db/pfb_outpost/pfb_due_ledger.json"
 _LEDGER_DIR = "/var/db/pfb_outpost"
-_PHP = "/usr/local/bin/php"
-_PFB_PHP = "/usr/local/www/pfblockerng/pfblockerng.php"
 _PFB_EXTRA = "/usr/local/pkg/pfblockerng/pfblockerng_extra.inc"
-_PFB_INC = "/usr/local/pkg/pfblockerng/pfblockerng.inc"
 
 # A throwaway marker dropped in /var right before the reboot in test_tick_reboot_persists_ledger.
 # Distinct from test_smoke_boot_reload.VAR_WIPE_SENTINEL — a different fixture, a different reboot.
@@ -188,7 +185,7 @@ def test_tick_verbs_are_retired(deployed_vm: SmokeVM) -> None:
     h.wait_no_active_pfb_task(vm)
     before = h.core_update_view(vm)["update"]
     for verb in _RETIRED_VERBS:
-        result = vm.ssh(_PHP, _PFB_PHP, verb, timeout=60)
+        result = vm.ssh(h.PHP_BIN, h.PFB_CLI, verb, timeout=60)
         assert result.returncode == 1, f"{verb}: rc={result.returncode} {result.stdout!r} {result.stderr!r}"
         assert f"pfblockerng.php {verb}: retired: Core schedules every Update" in result.stderr, (
             f"{verb} must say it is retired; stderr={result.stderr!r}"
@@ -214,7 +211,7 @@ def test_maintenance_asks_core_for_no_update(deployed_vm: SmokeVM) -> None:
         try:
             assert vm.ssh("mkdir", "-p", _FAIL_MARKER.rsplit("/", 1)[0]).returncode == 0
             assert vm.ssh("touch", _FAIL_MARKER).returncode == 0
-            marked = h.php_eval(vm, f"require_once('{_PFB_INC}');pfb_global();pfb_mark_pending_changes();echo 'OK';")
+            marked = h.php_eval(vm, f"require_once('{h.PFB_INC}');pfb_global();pfb_mark_pending_changes();echo 'OK';")
             assert marked.returncode == 0 and "OK" in marked.stdout, f"marking a pending change failed: {marked}"
             assert _pending_apply(vm), "precondition: a change waits for an apply"
             h.wait_no_active_pfb_task(vm)
@@ -354,7 +351,7 @@ def test_tick_reboot_persists_ledger(mfs_var: SmokeVM) -> None:
         f"precondition: stale {h.ALIASARCHIVE}.{{zst,bz2}} survived the wipe"
     )
 
-    snippet = f"require_once('{_PFB_INC}');pfb_global();pfb_aliastables('update');echo 'OK';"
+    snippet = f"require_once('{h.PFB_INC}');pfb_global();pfb_aliastables('update');echo 'OK';"
     result = h.php_eval(vm, snippet)
     if result.returncode != 0 or "OK" not in result.stdout:
         raise RuntimeError(

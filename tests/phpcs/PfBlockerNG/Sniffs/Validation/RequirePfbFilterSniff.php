@@ -9,7 +9,7 @@
  * sanitize_ipaddr()) in the same function scope.
  * This is the "ADR-06/07/10/13 surfaces" gate from PFBL-01 Requirement 4: it does
  * not replace escapeshellarg() -- it enforces that the SEMANTIC layer is also
- * present, the dual-layer rule pfb_ss_resolve_target() already follows.
+ * present (the dual-layer rule).
  *
  * Scope is an explicit, auditable allow-list of function names (the Phase 1 audit
  * table), settable from the ruleset so the in-scope set stays visible and grows
@@ -34,7 +34,6 @@ class RequirePfbFilterSniff implements Sniff
 	 */
 	public $scopeFunctions = [
 		'pfb_manage_dnsbl_vip',
-		'pfb_ss_resolve_target',
 		'pfb_dnsbl_unlock_lines',
 		'pfb_dnsbl_control',
 	];

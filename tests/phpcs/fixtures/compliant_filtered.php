@@ -9,9 +9,9 @@
  * RequirePfbFilterSniffTest::testValidatorBeforeSinkPasses.
  */
 
-function pfb_ss_resolve_target($target)
+function pfb_dnsbl_control($target)
 {
-	$filtered = pfb_filter($target, PFB_FILTER_DOMAIN, 'pfb_ss_resolve_target');
+	$filtered = pfb_filter($target, PFB_FILTER_DOMAIN, 'pfb_dnsbl_control');
 	if (empty($filtered)) {
 		return array('', '');
 	}

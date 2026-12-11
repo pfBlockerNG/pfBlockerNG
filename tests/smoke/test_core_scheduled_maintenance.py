@@ -622,9 +622,12 @@ def test_core_scheduled_maintenance_applies_and_retries(maintenance_vm: SmokeVM)
             assert "Missing cron task" not in page, "the Update page reports a cron task Core replaced as missing"
             assert "[ Disabled" not in page, "the Update page reports the enabled package as disabled"
             # A failed feed: Core's quarter hour starts the `retry` Update, which fetches it again (the marker goes).
-            last_update = view["update"]
             with h.scheduled_updates_on(vm):
                 try:
+                    # The feed group has no completed occurrence yet, so the next quarter hour would run it as scheduled
+                    # work; a retry run by hand takes what is due first, and the quarter hour after it has nothing due.
+                    h.core_update(vm, "retry", watchdog=UPDATE_WATCHDOG)
+                    last_update = h.core_update_view(vm)["update"]
                     assert vm.ssh("touch", FAIL_MARKER).returncode == 0, f"could not create {FAIL_MARKER}"
                     started = _epoch(vm, "retry-window-start")
                     view = h.await_core_update_end(vm, before=last_update, watchdog=990 + UPDATE_WATCHDOG)

@@ -121,7 +121,6 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 		$this->assertStringNotContainsString('retry Update', (string) file_get_contents("{$this->dir}/notices.json"), 'no retry was asked for');
 		$this->assertFileExists("{$this->dir}/db/pfblockerng/core/original/maintenance_v4.fail");
 		$this->assertFileExists("{$this->dir}/settings-failed");
-		$this->assertFileDoesNotExist("{$this->dir}/db/pfb_outpost/pfb_ss_refresh.lock", 'the SafeSearch refresh is retired');
 	}
 
 	private function assertMaintenanceDuties(array $run): void
@@ -130,7 +129,6 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 		$this->assertSame(0, $run['exit'], $run['stdout'] . $run['stderr']);
 		$this->assertFileExists("{$this->dir}/initialized");
 		$this->assertFileExists("{$this->dir}/settings-failed", 'the real maintenance attempted its Core settings notice');
-		$this->assertFileDoesNotExist("{$this->dir}/db/pfb_outpost/pfb_ss_refresh.lock", 'the SafeSearch refresh is retired');
 		$this->assertFileDoesNotExist("{$this->dir}/db/pfb_outpost/pfb_due_ledger.json", 'the maintenance keeps no ledger entry');
 		// issue #4599: Core's scheduler starts the apply of the pending change; the maintenance asks for no Update
 		$this->assertStringNotContainsString('apply Update', (string) file_get_contents("{$this->dir}/notices.json"), 'no apply was asked for');
