@@ -25,7 +25,8 @@ final class PackageResyncUpdateStartTest extends TestCase
 	protected function setUp(): void
 	{
 		$this->priorConfig = $GLOBALS['config'] ?? [];
-		config_set_path('installedpackages/pfblockerng/config/0/enable_cb', 'on');
+		$GLOBALS['config'] = [];
+		config_set_path('installedpackages/pfblockerng/config/0/enable_cb', 'on');	// the package on, as the rows before issue #4563 had it
 		$this->marker = (string) tempnam(sys_get_temp_dir(), 'pfb_pending_');
 		@unlink($this->marker);
 		$GLOBALS['pfb']['pending_marker'] = $this->marker;
