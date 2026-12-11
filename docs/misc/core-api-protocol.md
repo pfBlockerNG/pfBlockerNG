@@ -96,7 +96,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `GetSettings` | `projectionIds` (optional; none: all) | `{"initialized", "revision", "projections": [{"resourceId", "generation", "value"}]}` |
 | `InitializeSettings` | `requestId`, `settings` | `{"revision": 1, "projections": [...]}`: every projection |
 | `SaveSettings` | `requestId`, `expectedRevision`, `changes` | `{"revision", "projections": [...]}`: the projections whose value changed, and the revision, as Core read the backend again after the write (a failed read keeps what was written) |
-| `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rule for an added `noAaaaList` entry); changes nothing |
+| `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rules for an added `noAaaaList` entry or IP group); changes nothing |
 | `SettingsChanged` | none | what `GetSettings` answers: Core read its backend again, and pfB-DNS and the CrowdSec bouncer are configured again |
 | `PlatformChanged` | none | `{}`: Core reads the platform document again and configures pfB-DNS with it |
 | `ClearDNSCache` | `requestId` | `{"cleared": bool}`: pfB-DNS's reply cache is emptied; `false` while pfB-DNS serves nothing |
@@ -340,9 +340,9 @@ Validation: before the Outpost persists a change, it calls [`ValidateSettings`](
 A dry run of `SaveSettings`: `changes` is validated over the current settings (the defaults while Core is uninitialized)
 and the reply is `{}`. It takes no `requestId` and no `expectedRevision`, and it changes nothing: no write, no revision or
 generation change. A fault is the same `invalid_argument` with the same field errors `SaveSettings` gives for these
-`changes` (`changes.dns.decisionCacheMax`), except the rule for an entry a write adds to `noAaaaList`, which only
-`SaveSettings` applies: a page's dry run sends the projection as `config.xml` holds it, which may carry an entry Core has
-not loaded yet. A pass says the values are valid, not that a later `SaveSettings` finds the revision unchanged.
+`changes` (`changes.dns.decisionCacheMax`), except the rules for an entry a write adds to `noAaaaList` and for an IP
+group a write adds, which only `SaveSettings` applies: a page's dry run sends the projection as `config.xml` holds it,
+which may carry an entry Core has not loaded yet. A pass says the values are valid, not that a later `SaveSettings` finds the revision unchanged.
 
 #### Checking a whole settings document offline
 
@@ -360,7 +360,7 @@ pfb-core --check-settings < document
   projections included. A projection or field it leaves out, or gives as `null`, is its default, as at a load.
 - **Check.** The one Core runs when it reads its backend (`settings.Check`, which the store's load shares): every value
   validated as stored, a retired field dropped, a legacy token read as its current value. As at a load, an entry is not held
-  to the rule for an entry a write adds to `noAaaaList`. It checks the settings, not the transport: the adapter's 32 MiB cap
+  to the rules for an entry a write adds to `noAaaaList` or for an IP group a write adds. It checks the settings, not the transport: the adapter's 32 MiB cap
   on a whole reply is not applied.
 - **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "..."}], "faults": [...]}`,
   both lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it; the
@@ -441,7 +441,7 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 
 | Group field | Type, default |
 |---|---|
-| `name` (key) | string `[A-Za-z0-9_]+`, IP at most 24 characters |
+| `name` (key) | string `[A-Za-z0-9_]+`, IP at most 24 characters; an IP group a write adds may not be `DNSBLIP` or a GeoIP continent (`Top` `Africa` `Antarctica` `Asia` `Europe` `NAmerica` `Oceania` `SAmerica` `PS`), whose aliases pfBlockerNG builds itself (#4593); one stored under such a name still loads and saves |
 | `action` | enum: IP `Disabled` `Deny_*` `Permit_*` `Match_*` (`Inbound`/`Outbound`/`Both`) `Alias_Deny` `Alias_Permit` `Alias_Match` `Alias_Native`; DNSBL `Disabled` `unbound`; `Disabled` |
 | `updateFrequency` | enum `Never` `01hour` `02hours` `03hours` `04hours` `06hours` `08hours` `12hours` `EveryDay` `Weekly`, `Never` |
 | `bindAddress` | string, an interface's IPv4 address, `127.0.0.1` for `lo0`, or `""` for the default route; `""` |

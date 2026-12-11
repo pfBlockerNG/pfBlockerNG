@@ -265,7 +265,7 @@ func uniqueHeaders(groups []any) []FieldError {
 // admitIPGroup refuses an IP group a write adds under a name whose alias pfB_<name>_v4/_v6 pfBlockerNG builds itself, DNSBL-IP's
 // or a GeoIP continent's (#4593). A load does not run it, so a group stored under such a name before still loads.
 func admitIPGroup(item map[string]any) []FieldError {
-	if name := item["name"].(string); name == "DNSBLIP" || slices.Contains(reservedHeaders, "pfB_"+name) {
+	if name := item["name"].(string); name == "DNSBLIP" || slices.Contains(geoipContinents, "pfB_"+name) {
 		return []FieldError{{Field: "name", Message: fmt.Sprintf("%q is reserved: pfBlockerNG builds the alias pfB_%s_v4/_v6 itself", name, name)}}
 	}
 	return nil

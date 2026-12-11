@@ -111,6 +111,7 @@ final class CategoryEditReservedGroupNameTest extends TestCase
 	public function testTheEditorMatchesTheReservedNamesExactly(): void
 	{
 		$this->assertSame([], $this->editorErrors('ipv4', 'dnsblip'), 'alias names are case-sensitive: pfB_dnsblip_v4 is not pfB_DNSBLIP_v4');
+		$this->assertSame([], $this->editorErrors('ipv4', 'asia'), 'pfB_asia_v4 is not the continent alias pfB_Asia_v4');
 	}
 
 	public function testTheEditorAcceptsDnsblipAsADnsblGroupName(): void
