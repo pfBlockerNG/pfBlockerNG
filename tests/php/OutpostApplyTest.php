@@ -674,8 +674,11 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame([self::ABUSE => '1'], self::generations($r));
 	}
 
-	/** #3813: with a reload needed that could not be launched, nothing is reported applied and reloadLaunched is FALSE. */
-	public function testNothingIsAppliedWhenTheNeededReloadIsNotLaunched(): void
+	/**
+	 * #3813, #4598: with a reload needed that could not be launched, every resource is reported failed, reloadLaunched is FALSE,
+	 * and the apply marks nothing pending: Core owns the retry.
+	 */
+	public function testEveryResourceFailsWhenTheNeededReloadIsNotLaunched(): void
 	{
 		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['reload' => 'missing',
 			'config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse'), self::group('Beta')]],
@@ -685,9 +688,64 @@ final class OutpostApplyTest extends TestCase
 
 		$this->assertSame(1, $r['exit'], $r['log']);
 		$this->assertContains('pfB_Beta_v4', array_column($r['aliases'], 'name'), 'before: the new alias and its rule need a reload');
-		$this->assertSame(['version' => 2, 'changedAliases' => ['pfB_Beta_v4'], 'ipChanged' => TRUE, 'reloadLaunched' => FALSE],
-			$r['resultLines'][0], 'no applied: both resources stay pending');
-		$this->assertTrue($r['pending']);
+		$this->assertFalse($r['resultLines'][0]['reloadLaunched'] ?? NULL, 'the needed reload was not launched');
+		$this->assertArrayNotHasKey('applied', $r['resultLines'][0], 'nothing is applied');
+		$this->assertEqualsCanonicalizing([[self::ABUSE, 'apply'], [self::BETA, 'apply']], self::failedPairs($r), 'each resource is reported failed');
+		$this->assertFalse($r['pending'], 'no pending mark is the retry signal: Core retries the failed resources');
+	}
+
+	/**
+	 * #4597, #4598: GIVEN a rule change whose firewall reload cannot be launched, WHEN Core's retry asks for the reload, THEN that
+	 * apply launches it, though config.xml already holds the new rules.
+	 */
+	public function testAReloadThatFailedToLaunchIsLaunchedByTheRetryCoreAsksFor(): void
+	{
+		$abuse = [self::resource(self::ABUSE, '1', 1)];
+		$change = ['config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse', 'Deny_Both')]], 'reload' => 'missing',
+			'apply' => ['request' => self::request($abuse), 'core' => [self::full(self::ABUSE, '1', ['192.0.2.1']), self::text(['192.0.2.1'])]]];
+		// Core's retry of the failed resource, asking for the reload the failed apply reported not launched
+		$retry = ['reload' => 'ok', 'apply' => ['request' => self::request($abuse, ['reload' => TRUE]), 'core' => [self::unchanged(self::ABUSE, '1')]]];
+		[, $failed, $retried] = $this->runSteps([self::prime([self::group('Abuse', 'Deny_Inbound')]), $change, $retry]);
+
+		$this->assertSame(1, $failed['exit'], $failed['log']);
+		$this->assertFalse($failed['resultLines'][0]['reloadLaunched'] ?? NULL, 'before: the reload was needed and not launched');
+		$this->assertSame([[self::ABUSE, 'apply']], self::failedPairs($failed), 'the resource the reload was for failed');
+		$this->assertFalse($failed['pending'], 'the failed launch marks nothing pending');
+		$this->assertSame(0, $retried['exit'], $retried['log']);
+		$this->assertTrue($retried['resultLines'][0]['reloadLaunched'] ?? NULL, 'the retry launches the firewall reload the failed apply owed');
+		$this->assertSame([self::ABUSE => '1'], $retried['resultLines'][0]['applied'] ?? NULL);
+	}
+
+	/** #4598: WHEN the rule change kills a loaded table no rule uses and the kill fails THEN the resource of that table fails. */
+	public function testAnInactiveTableWhoseKillFailsFailsItsResource(): void
+	{
+		$alias = ['id' => self::BETA, 'generation' => '1', 'action' => 'alias_only', 'entries' => 3];
+		$apply = self::at([self::ABUSE => ['1', ['192.0.2.1']], self::BETA => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Beta_v4.kill'],
+			'config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse', 'Deny_Both'), self::group('Beta', 'Alias_Deny')]],
+			'apply' => ['request' => self::request([self::resource(self::ABUSE, '1', 1), $alias]),
+				'core' => [self::unchanged(self::ABUSE, '1'), self::unchanged(self::BETA, '1')]]];
+		$r = $this->runSteps([self::prime([self::group('Abuse', 'Deny_Inbound')]), $apply])[1];
+
+		$this->assertContains('pfB_Beta_v4 kill', self::verbs($r), 'before: the rule change killed the table no rule uses');
+		$this->assertArrayHasKey('pfB_Beta_v4', $r['kernel'], 'before: the kill failed');
+		$this->assertSame(1, $r['exit'], $r['log']);
+		$this->assertSame([[self::BETA, 'apply']], self::failedPairs($r));
+		$this->assertSame([self::ABUSE => '1'], $r['resultLines'][0]['applied'] ?? NULL);
+	}
+
+	/** #4598: WHEN an IP unlock re-blocks an unchanged table and its replace fails THEN its resource fails, not applied. */
+	public function testATableAnIpUnlockReblocksThatFailsItsReplaceFailsItsResource(): void
+	{
+		$apply = self::at([self::ABUSE => ['2', self::OLD], self::BETA => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Beta_v4.replace']];
+		$apply['files']['ip_unlock'] = [''];	// the Alerts page's IP unlock: every table is re-blocked
+		$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3), self::resource(self::BETA, '1', 3)]),
+			'core' => [self::unchanged(self::ABUSE, '2'), self::unchanged(self::BETA, '1')]];
+		$r = $this->applyOnce($apply, ['Abuse', 'Beta']);
+
+		$this->assertContains('pfB_Beta_v4 replace', self::verbs($r), 'before: the unlock replaced the table');
+		$this->assertSame(1, $r['exit'], $r['log']);
+		$this->assertSame([[self::BETA, 'apply']], self::failedPairs($r));
+		$this->assertSame([self::ABUSE => '2'], $r['resultLines'][0]['applied'] ?? NULL);
 	}
 
 	/** changedAliases names only aliases of the request: an IP unlock re-blocks every table, and only the request's are reported. */
