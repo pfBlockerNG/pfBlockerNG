@@ -541,3 +541,114 @@ def test_the_restore_runs_in_the_background_and_never_holds_up_boot(box: Box, re
     _fifo(lambda: str(gate.write_text("go\n")))
     assert _fifo(done.read_text) == "done\n"
     assert box.mutations() == ["update -r pfblockerng-stable", f"install -y -f {_PKG}-3.3.12"]
+
+
+# ── A released package hook beside the restore script ─────────────────────────
+
+# The boot hook the Stable 3.3.17 and Edge 4.0.0.b8 packages ship, from before the
+# restore existed. install.sh leaves the restore script beside it on those boxes.
+_RELEASED_HOOK = _ROOT / "tests" / "fixtures" / "pfblockerng_repo_generate_v3.3.17.sh"
+_BOOTS = 200
+
+
+def test_an_older_package_hook_and_the_restore_script_never_tear_the_conf(box: Box, restore: Path) -> None:
+    """Scenario: a box whose package ships the pre-restore hook got the restore script from install.sh.
+    Given both scripts rewrite the channel conf at boot, and rc.start_packages starts them together,
+    When they run concurrently, boot after boot,
+    Then the conf is always one writer's whole conf, and the restore script's own rewrite never fails."""
+    older = box.root / "rc.d" / "pfblockerng_repo_generate.sh"
+    shutil.copy(_RELEASED_HOOK, older)
+    box.install("pfblockerng-stable")
+    whole: set[str] = set()
+    for script in (older, restore):
+        box.subscribe("stable", "plus-26.07")
+        proc = box.run(script, "start")
+        assert proc.returncode == 0, proc.stderr
+        whole.add(box.conf("stable").read_text())
+    marker = Path(box.env["PFB_REPAIR_MARKER"])
+
+    for boot in range(_BOOTS):
+        box.subscribe("stable", "plus-26.07")
+        marker.unlink(missing_ok=True)
+        procs = [
+            subprocess.Popen(
+                ["sh", str(script), "start"], env=box.env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
+            )
+            for script in (older, restore)
+        ]
+        errors = [proc.communicate(timeout=_WATCHDOG)[1] for proc in procs]
+
+        assert [proc.returncode for proc in procs] == [0, 0], errors
+        conf = box.conf("stable").read_text()
+        assert conf in whole, f"boot {boot}: the conf was torn:\n{conf}"
+        assert "could not rewrite" not in errors[1], f"boot {boot}: the restore script lost its rewrite:\n{errors[1]}"
+        assert f"INFO: regenerated {box.conf('stable')}" in errors[1], (
+            f"boot {boot}: the restore script never rewrote the conf"
+        )
+
+
+@pytest.mark.parametrize(("umask", "mode"), [(0o022, 0o644), (0o077, 0o600)])
+def test_the_regenerated_conf_takes_the_mode_the_umask_gives_a_new_file(
+    box: Box, restore: Path, umask: int, mode: int
+) -> None:
+    """The hook always published a freshly created file, so the conf's mode followed the umask;
+    staging in a private mktemp file (#4586) must neither widen nor narrow that."""
+    box.subscribe("stable", "plus-26.07")
+
+    proc = subprocess.run(
+        ["sh", "-c", f'umask {umask:03o}; exec sh "$0" onestart', str(restore)],
+        env=box.env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=_WATCHDOG,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    assert _url(box, "stable") == f"{_BASE}/stable/pfsense-26.10"
+    assert stat.S_IMODE(box.conf("stable").stat().st_mode) == mode
+
+
+def test_noclobber_never_stops_the_staged_rewrite(box: Box, restore: Path) -> None:
+    """mktemp creates the stage before the hook writes into it, so that write must override
+    set -C, which a local rc.conf.d fragment for the service can turn on."""
+    box.subscribe("stable", "plus-26.07")
+
+    proc = subprocess.run(
+        ["sh", "-C", str(restore), "onestart"],
+        env=box.env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=_WATCHDOG,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    assert _url(box, "stable") == f"{_BASE}/stable/pfsense-26.10", proc.stderr
+
+
+@pytest.mark.parametrize("tool", ["mktemp", "chmod", "mv"])
+def test_a_rewrite_that_cannot_be_staged_leaves_the_conf_and_restores_nothing(
+    box: Box, restore: Path, tool: str
+) -> None:
+    """Whichever step of the staged rewrite fails, the live conf keeps its bytes, no staged file
+    is left beside it, and the restore never reinstalls from a catalogue it did not publish."""
+    box.subscribe("stable", "plus-26.07")
+    before = box.conf("stable").read_text()
+    box.install("pfSense")
+    box.offer("3.3.12")
+    shims = box.root / "shims"
+    shims.mkdir()
+    # The shim fails only on the channel conf and its stage, so the trust store still installs.
+    real = shutil.which(tool)
+    assert real is not None, f"{tool}(1) is required to run the restore hook"
+    (shims / tool).write_text(f'#!/bin/sh\ncase "$*" in *.conf|*.conf.*) exit 1 ;; esac\nexec {real} "$@"\n')
+    (shims / tool).chmod(0o755)
+
+    proc = box.run(restore, "start", PATH=f"{shims}{os.pathsep}{box.env['PATH']}")
+
+    assert proc.returncode == 0, proc.stderr
+    assert f"could not rewrite {box.conf('stable')}" in proc.stderr
+    assert box.conf("stable").read_text() == before
+    assert sorted(path.name for path in (box.root / "repos").iterdir()) == ["pfblockerng-stable.conf"]
+    assert box.mutations() == []
