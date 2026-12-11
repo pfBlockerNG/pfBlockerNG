@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -32,10 +33,11 @@ func (u *coreUser) prepare(moveEarlier func() error) (*syscall.Credential, error
 	}
 	uid, err1 := strconv.ParseUint(acct.Uid, 10, 32)
 	gid, err2 := strconv.ParseUint(acct.Gid, 10, 32)
-	if err := errors.Join(err1, err2); err != nil || uid == 0 || gid == 0 {
+	if err := errors.Join(err1, err2); err != nil || uid == 0 || gid == 0 || uid > math.MaxInt32 || gid > math.MaxInt32 {
 		return nil, fmt.Errorf("the account %s (uid %s, gid %s) is not an unprivileged one", u.name, acct.Uid, acct.Gid)
 	}
 	cred := &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{uint32(gid)}}
+	uidInt, gidInt := int(uid), int(gid) // bounded above, for Lchown
 	all := append(append([]string{}, u.folders...), u.state)
 	handed := false
 	for _, dir := range all {
@@ -53,7 +55,7 @@ func (u *coreUser) prepare(moveEarlier func() error) (*syscall.Credential, error
 	}
 	if handed {
 		for _, dir := range all {
-			if err := os.Lchown(dir, int(uid), int(gid)); err != nil {
+			if err := os.Lchown(dir, uidInt, gidInt); err != nil {
 				return nil, err
 			}
 		}
@@ -88,13 +90,13 @@ func (u *coreUser) prepare(moveEarlier func() error) (*syscall.Credential, error
 					return nil // a name of it is outside Core's trees: it stays its owner's
 				}
 			}
-			return os.Lchown(p, int(uid), int(gid))
+			return os.Lchown(p, uidInt, gidInt)
 		})
 		if err != nil {
 			return nil, err
 		}
 	}
-	if err := os.Lchown(u.state, int(uid), int(gid)); err != nil {
+	if err := os.Lchown(u.state, uidInt, gidInt); err != nil {
 		return nil, err
 	}
 	return cred, nil
