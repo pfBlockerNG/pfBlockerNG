@@ -8244,7 +8244,12 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 # a block (dual-form b_eval so it is actionable). A repeat query reuses the
                 # cached decision and is not re-logged (the name resolves normally).
                 # issue #1349: preserve block/alert exclusivity after cache retirement.
-                if dnsbl.idn_alert is not None and not (dnsbl.is_found and not dnsbl.in_whitelist):
+                # The validator's own lookup has no client to blame (issue #4606).
+                if (
+                    dnsbl.idn_alert is not None
+                    and not chain_of_trust
+                    and not (dnsbl.is_found and not dnsbl.in_whitelist)
+                ):
                     listener_ip, listener_interface = get_q_listener(qstate, None)
                     _log_idn_alert(
                         q_name,
