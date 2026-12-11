@@ -642,7 +642,7 @@ def test_dnsbl_https_svcb_vip_nodata_soa(deployed_vm: SmokeVM, client_vm: SmokeV
 def test_dnsbl_listed_name_any_query_type_gets_module_nodata(
     deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
 ) -> None:
-    """Private #27: a listed name is answered by the module for every query type, and logged.
+    """Issue #4606: a listed name is answered by the module for every query type, and logged.
 
     Given a listed name whose A query is the VIP sinkhole (DNSBL armed),
     When a LAN client asks for it with SOA, CAA, NULL and a private type (outside the old 13-type list),
@@ -668,6 +668,20 @@ def test_dnsbl_listed_name_any_query_type_gets_module_nodata(
             assert _dnsbl_log_hits(deployed_vm, blocked) > hits_before, (
                 f"dnsbl.log did not grow after the {rtype} query (before: {hits_before})\n{lan}"
             )
+            # The newest row for the name carries the query's own type in field 10, never A.
+            res = deployed_vm.ssh(
+                "grep",
+                "-hF",
+                "--",
+                f",{blocked},",
+                "/var/log/pfblockerng/dnsbl.log",
+                "/var/unbound/var/log/pfblockerng/dnsbl.log",
+                timeout=30.0,
+            )
+            row = (res.stdout.strip().splitlines() or [""])[-1]
+            want = {"SOA": ("SOA", "TYPE6"), "CAA": ("CAA", "TYPE257"), "NULL": ("NULL", "TYPE10")}.get(rtype, (rtype,))
+            fields = row.split(",")
+            assert len(fields) > 10 and fields[10] in want, f"{rtype}: expected type field in {want}, got row {row!r}"
 
 
 def test_dnsbl_exact_null(deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:

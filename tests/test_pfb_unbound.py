@@ -1963,15 +1963,17 @@ class TestOperateDnsbl:
         assert entry is not None, f"expected not None, got {entry!r}"
         assert entry.dnsbl.group == "DNSBL_Regex", f"expected 'DNSBL_Regex', got {entry.dnsbl.group!r}"
 
-    def test_cname_target_block_applies_to_any_type(self, monkeypatch: Any) -> None:
-        # A name whose CNAME target is listed is blocked for a non-address type too.
+    @pytest.mark.parametrize("event", [MODULE_EVENT_NEW, MODULE_EVENT_MODDONE])
+    def test_cname_target_block_applies_to_any_type(self, monkeypatch: Any, event: int) -> None:
+        # A name whose CNAME target is listed is blocked for a non-address type too, both
+        # when the reply is present at NEW and when the iterator hands it back at MODDONE.
         self._enable(monkeypatch)
         pfb_unbound.pfb["python_cname"] = True
         monkeypatch.setattr(pfb_unbound, "convert_other", lambda b: "evil.com")
         add_data("evil.com", log="1", index=0)
         set_feed_group(0, "F", "G")
         qstate = make_qstate("orig.com.", qtype=257, return_msg=self._cname_reply("orig.com."))
-        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        pfb_unbound.operate(0, event, qstate, None)
         assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
         assert _is_block(pfb_unbound.decisionDB.get("orig.com")), (
             f"expected a block, got {pfb_unbound.decisionDB.get('orig.com')!r}"
