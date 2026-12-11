@@ -5805,8 +5805,8 @@ function pfb_due_ledger_update_entry(
 
 /**
  * pfb_blacklist_identity_valid -- the repo's blacklist identity rule: a non-empty token of
- * [A-Za-z0-9,_-] that is not '0'. Used for the comma-joined blacklist_selected list and, with
- * the comma additionally excluded, for each item `xml` (the schedule projection, sync receive merge).
+ * [A-Za-z0-9,_-] that is not '0'. Its callers (the schedule projection, sync receive merge)
+ * additionally exclude the comma for an item `xml`.
  */
 function pfb_blacklist_identity_valid(mixed $value): bool
 {

@@ -6436,7 +6436,7 @@ function pfb_core_feed_merge(string $projection, array $wanted, callable $interf
 	return $merged === array_values($section) ? NULL : $merged;
 }
 
-/** A stored schedule token as the runtime model reads it (a canonical decimal in range, a multiple of $step): else $default. */
+/** A stored schedule token as the schedule projection reads it (a canonical decimal in range, a multiple of $step): else $default. */
 function pfb_core_schedule_token(mixed $value, int $min, int $max, int $default, int $step = 1): int {
 	$n = is_string($value) && preg_match('/^(?:0|[1-9][0-9]*)$/D', $value) === 1 ? (int) $value : -1;
 	return $n >= $min && $n <= $max && $n % $step === 0 ? $n : $default;
@@ -6500,7 +6500,7 @@ function pfb_core_schedule_providers(array $blacklist): array {
 
 /**
  * Core's native `schedule` (issue #3941, docs/misc/core-api-protocol.md), from config.xml: the scheduler's inputs, each as
- * Core's schedule.RuntimeModel and BlacklistExtra read it (categoryUpdates: a blacklist_enable that is not empty and not Disable), a slot that is not
+ * the retired PHP runtime model read it (categoryUpdates: a blacklist_enable that is not empty and not Disable), a slot that is not
  * valid as its default (Sunday 00:00). `groups` are the ones the feed projections project, in their order, so the groups of $feeds
  * (the feed projections: read here when not given) and nothing else.
  *
@@ -6590,8 +6590,8 @@ function pfb_core_schedule_faults(mixed $value, array $current): array {
  * Core's `schedule` merged into config.xml (issue #3941), what differs from $current (the schedule config.xml projects now) only: the
  * General keys as registry key => stored value, which the caller writes; every other changed value goes into $sections as config
  * path => value, over what the feed merge put there (a group it deleted is not patched). A group or provider Core leaves out of its
- * list stays as it is. A group whose override is on gets all three slot keys when any of its fields changes: the runtime model
- * rejects a partial slot.
+ * list stays as it is. A group whose override is on gets all three slot keys when any of its fields changes: a stored override
+ * with a partial slot is invalid config (schedule.RuntimeModel rejects one).
  *
  * @param array<string, mixed> $wanted a value pfb_core_schedule_faults() accepts
  * @param array<string, mixed> $current

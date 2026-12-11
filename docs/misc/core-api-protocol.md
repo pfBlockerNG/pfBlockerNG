@@ -515,7 +515,7 @@ projections, keyed by `feeds/ipv4`, `feeds/ipv6` and `feeds/dnsbl`.
 | `hour` | int 0 to 23, `0` | `gen/pfb_schedule_hour` |
 | `minute` | int 0 to 45, a multiple of 15, `0` | `gen/pfb_schedule_minute` |
 | `groups` | list keyed by `id`, `[]` | the same groups as `feeds/*`, families in IPv4, IPv6, DNSBL order, config order within each |
-| `categoryUpdates` | bool, `false` | Blacklist `blacklist_enable` is not empty and not `Disable`, as the runtime model reads it; Core writes `Enable` or `Disable` |
+| `categoryUpdates` | bool, `false` | Blacklist `blacklist_enable` is not empty and not `Disable`, as the retired PHP runtime model read it; Core writes `Enable` or `Disable` |
 | `categoryFrequency` | enum `Never` `EveryDay` `Weekly`, `Never` | Blacklist `blacklist_freq` |
 | `categoryProviders` | list keyed by `id`, `[]` | Blacklist `item`, in config order |
 

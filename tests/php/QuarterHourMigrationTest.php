@@ -37,19 +37,6 @@ final class QuarterHourMigrationTest extends TestCase
 	{
 		$extra = var_export(__DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc', TRUE);
 		$script = <<<PHP
-\$standalone_config = [
-	'installedpackages/pfblockerng/config/0/pfb_scheduled_feed_updates' => 'on',
-	'installedpackages/pfblockerng/config/0/pfb_schedule_weekday' => '7',
-	'installedpackages/pfblockerng/config/0/pfb_schedule_hour' => '6',
-	'installedpackages/pfblockerng/config/0/pfb_schedule_minute' => '45',
-	'installedpackages/pfblockernglistsv4/config' => [],
-	'installedpackages/pfblockernglistsv6/config' => [],
-	'installedpackages/pfblockerngdnsbl/config' => [],
-];
-function config_get_path(string \$path, mixed \$default = NULL): mixed
-{
-	return \$GLOBALS['standalone_config'][\$path] ?? \$default;
-}
 require {$extra};
 \$gen = 'installedpackages/pfblockerng/config/0';
 \$v4 = 'installedpackages/pfblockernglistsv4/config';

@@ -104,12 +104,11 @@ final class ScheduleCorpusTest extends TestCase
 	 */
 	public static function evaluate(string $section, array $case): mixed
 	{
-		switch ($section) {
-			case 'quiet_hours':
-				date_default_timezone_set($case['timezone']);
-				return pfb_quiet_hours_in_window($case['now'], $case['window']);
+		if ($section !== 'quiet_hours') {
+			throw new RuntimeException("unknown section {$section}");
 		}
-		throw new RuntimeException("unknown section {$section}");
+		date_default_timezone_set($case['timezone']);
+		return pfb_quiet_hours_in_window($case['now'], $case['window']);
 	}
 
 	/** Key order of JSON objects is not part of an answer; list order is. */
