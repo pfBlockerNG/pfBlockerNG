@@ -6882,7 +6882,7 @@ function pfb_outpost_report($out, array $report): bool
  * dispatcher lock, then the feed-pass lock as the apply lock), and write its result line to $out. Returns the exit status: 0
  * when everything was applied; PFB_EXIT_LOCKED with no result line when a lock is held, the Core API does not serve a resource
  * or, for a scheduled request, the cron-disable sentinel stops scheduled work; 1 when a resource failed, the filter reload was
- * not launched, the DNSBL accounting failed or the line could not be written. With pendingOutsideWindow, the changes are
+ * not launched, the DNS listener advertisements or the DNSBL accounting failed or the line could not be written. With pendingOutsideWindow, the changes are
  * marked pending and nothing is applied. The apply trigger clears the due-ledger flag first. A failed apply (exit 1, an apply
  * that throws included) marks nothing pending and sets no due flag: Core saw the failure and owes the apply (issue #4598). A
  * deferral (exit 75) adds no pending mark, except that pfb_apply_enter() marks pending when the DNS configuration lock is
@@ -6951,12 +6951,12 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 			}
 			$cleared = $was;
 		}
-		$absorb = FALSE;
-		if (!pfb_apply_enter($owner, $dispatch_owner, $absorb)) {
+		$absorb = $listen_failed = FALSE;
+		if (!pfb_apply_enter($owner, $dispatch_owner, $absorb, $listen_failed)) {
 			$held = FALSE;	// pfb_apply_enter() released the locks it owned
 			return $status = PFB_EXIT_LOCKED;
 		}
-		return $status = pfb_outpost_apply_run($request, $out, $socket, $absorb, $started, $seams);
+		return $status = pfb_outpost_apply_run($request, $out, $socket, $absorb, $started, $seams, $listen_failed);
 	} finally {
 		if ($timed) {
 			pfb_pass_status_record('last_end', time());
@@ -6995,8 +6995,9 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
  * ones, and the steps run in the update pass's order.
  *
  * @param array<string, callable> $seams see pfb_outpost_apply()
+ * @param bool $listen_failed pfb_apply_enter() could not write the DNS listener advertisements: the apply fails
  */
-function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $absorb, int $started, array $seams = []): int
+function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $absorb, int $started, array $seams = [], bool $listen_failed = FALSE): int
 {
 	global $pfb;
 	$pfb['filter_configure'] = FALSE;
@@ -7276,9 +7277,10 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		$reload_unknown => 'firewall reload not confirmed; pending changes kept',
 		$failed !== [] => 'a resource was not applied; pending changes kept',
 		$untracked !== [] => 'a table outside the request was not applied; pending changes kept',
+		$listen_failed => 'the DNS listener advertisements could not be written; pending changes kept',
 		default        => NULL,
 	});
-	return !$settled || !$written || $failed !== [] || $untracked !== [] || $reload_unknown || !$accounting ? 1 : 0;
+	return !$settled || !$written || $failed !== [] || $untracked !== [] || $listen_failed || $reload_unknown || !$accounting ? 1 : 0;
 }
 
 /**
