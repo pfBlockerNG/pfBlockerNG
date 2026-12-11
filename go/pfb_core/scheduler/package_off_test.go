@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -84,5 +85,26 @@ func TestTickLogsAnApplyItCannotStartWhileThePackageIsOff(t *testing.T) {
 	}
 	if log := f.logText(); !strings.Contains(log, "scheduler: the apply Update was not started: refused for the test") {
 		t.Errorf("log = %q, want the refused apply named with its reason", log)
+	}
+}
+
+// Scenario: an Update finished while the package is off and no change waits, and its completion is still to be recorded.
+//
+// GIVEN the master switch is off, nothing waits for an apply and a worker's completion receipt is retained
+// WHEN the quarter hour ticks
+// THEN the receipt is recorded, as every quarter hour records one, and no Update is requested.
+func TestTickRecordsARetainedCompletionWhileThePackageIsOff(t *testing.T) {
+	f := newFixture(t, allEntries(), stateText(map[string]string{feedA: pending(occ10)}))
+	logPath := filepath.Join(t.TempDir(), "update.log")
+	f.s.cfg.LogPath = logPath
+	f.s.cfg.Off = func() (bool, bool) { return true, false }
+	writeReceipt(t, logPath, receipt(occ10))
+
+	f.tick()
+
+	finished, completed := int64(50), occ10
+	wantItem(t, f.items(), feedA, schedule.Item{LastSuccessfulCheck: &finished, LastCompletedOccurrence: &completed, CompletionOutcome: schedule.Success})
+	if reqs := f.requests(); len(reqs) != 0 {
+		t.Errorf("the package is off with nothing pending, yet %+v was requested", reqs)
 	}
 }
