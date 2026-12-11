@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
@@ -95,4 +96,25 @@ func settingsError(err error, prefix string) error {
 		return newError(codeUnavailable, "the settings backend failed: "+b.Error())
 	}
 	return err
+}
+
+// pendingNotice is SettingsChanged with its one parameter, pendingApply (issue #4599): the notice of an HA receive, which
+// reports a change that waits for an apply. Core reads its settings again, then starts the apply Update at once when one is
+// due (sched.ApplyDue), instead of at the next quarter hour. Without sched (no --update-cmd) the quarter hour has none either.
+func pendingNotice(changed method, sched *scheduler.Scheduler) method {
+	reload := changed.call
+	changed.call = func(ctx context.Context, params []byte) (any, error) {
+		var p struct {
+			PendingApply bool `json:"pendingApply"`
+		}
+		if err := decodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		res, err := reload(ctx, []byte(`{}`))
+		if err == nil && p.PendingApply && sched != nil {
+			_ = sched.ApplyDue() // logged by the scheduler; a change not started waits for the quarter hour
+		}
+		return res, err
+	}
+	return changed
 }

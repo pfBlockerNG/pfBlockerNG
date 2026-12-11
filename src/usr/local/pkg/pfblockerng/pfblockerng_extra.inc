@@ -6139,7 +6139,7 @@ function pfb_quiet_hours_bounds(string $window): ?array
  * pfb_quiet_hours_in_window — is $now inside the configured apply-on-change window?
  *
  * When set, detected changes are only applied INSIDE the window; outside they are
- * deferred (pending) until the next tick inside the window. Format: "HH:MM-HH:MM"
+ * deferred (pending) until Core's first quarter hour inside the window. Format: "HH:MM-HH:MM"
  * in local time (e.g. "02:00-06:00"). Wrapping midnight is supported ("23:00-03:00").
  *
  * Empty string ⇒ TRUE (apply immediately, no deferral — the default).
@@ -6218,132 +6218,37 @@ function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir, float $t
 }
 
 /**
- * pfblockerng_tick — ADR-43: the Outpost's fixed 15-minute tick.
+ * pfblockerng_maintenance — the Outpost's duties in Core's quarter-hour maintenance lane (issue #4599, which retired the tick).
  *
- * Core decides and starts every Update (issue #3941); the tick keeps what only the Outpost can do or tell: the DNS proxy
- * duties, the notice to Core that the settings moved, SafeSearch, the DNSBL apply entry's convergence, log maintenance, and two requests to Core for an Update that only the Outpost can tell is due:
- *   - a pending change (the marker, or the ledger's pending_apply) inside the apply window (pfb_quiet_hours) is a `StartUpdate`
- *     of trigger `apply`; outside it the tick says it is deferred and the apply record says waiting;
- *   - a `*.fail` marker of an enabled feed is a `StartUpdate` of trigger `retry` (pfb_core_update_retry_due()). A missing
- *     DNSBL manifest is Core's to see: its scheduler starts a retry Update when its store holds none (issue #2607).
- * `conflict` (an Update runs) is a logged skip, an unreachable Core a logged notice: nothing is run here instead. The tick reads
- * no schedule state and no schedule cache, reserves nothing and runs no Extra or feed pass.
+ * Core decides and starts every Update: its scheduler starts the apply of a pending change inside the apply window and the
+ * retry of a failed feed, and wakes pfB-DNS to read the platform again. The maintenance keeps what only the Outpost does: the
+ * gateway's certificate file, the notice to Core that the settings moved, the apply record of a change that waits for the
+ * window, the DNSBL apply entry's reading and log maintenance. It asks Core for no Update.
  *
- * Lives here (not in the www/ dispatcher script) so the PHPUnit bootstrap can load and call the real entrypoint off-appliance
- * (review finding ADR43-5). Both www dispatch verbs -- the direct `pfblockerng.php tick` and the by-hand `cron-tick` (gated by
- * .pfb_cron_disable) -- just call this function.
+ * Log maintenance (pfb_log_mgmt) is skipped while an Update runs (one Core reports in GetUpdate, or a pass in the process
+ * table): pfb_log_mgmt() rewrites the same logs those append to.
  *
- * Scheduled log maintenance (pfb_log_mgmt) is skipped while an Update runs (the one this tick asked for, one Core reports in
- * GetUpdate, or a pass in the process table): pfb_log_mgmt() rewrites the same logs those append to.
- *
- * $ps_lines is injectable for hermetic off-appliance tests; NULL preserves the appliance's host process-table scan. $ss_refresh
- * is an optional test seam; NULL calls the production SafeSearch refresher. $ss_lock_opener and $ss_lock_timeout are test seams
- * for the bounded refresh lock; defaults use fopen() and a 5-second budget. $core_settings is the test seam of the notice to Core (NULL: pfb_core_settings_changed()),
- * $core_call that of the calls to Core (NULL: pfb_core_call()).
+ * $ps_lines is injectable for hermetic off-appliance tests; NULL preserves the appliance's host process-table scan.
+ * $core_settings is the test seam of the notice to Core (NULL: pfb_core_settings_changed()), $core_call that of the calls to
+ * Core (NULL: pfb_core_call()).
  */
-function pfblockerng_tick(
-	?array $ps_lines = NULL,
-	?callable $ss_refresh = NULL,
-	?callable $ss_lock_opener = NULL,
-	float $ss_lock_timeout = 5.0,
-	?callable $core_settings = NULL,
-	?callable $core_call = NULL
-): void
+function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settings = NULL, ?callable $core_call = NULL): void
 {
 	global $pfb;
 
-	$pass_running = pfb_update_pass_running($ps_lines);
-
-	// issue #3515: a renewed Resolver certificate reaches the running gateway between applies: the file is rewritten here, and the
-	// Outpost hands it over at the PlatformChanged reconcile below
+	// issue #3515: a renewed Resolver certificate reaches the running gateway between applies: the file is rewritten here, and
+	// pfB-DNS hands it over when Core wakes it after this run
 	pfb_dns_proxy_certificate_sync();
 
 	// issue #3924: tell Core when config.xml's settings (#3937: the feed groups too) moved past what it holds (a failed notice, a restore, an HA receive), also while a pass runs
 	($core_settings ?? 'pfb_core_settings_changed')();
 	$core_call ??= 'pfb_core_call';
 
-	// issue #4303: Core configures pfB-DNS itself and retries a start that failed; the tick tells it the platform's DNS data (an interface
-	// address, a learned DNS server, Unbound's loopback backend) may have changed. Issue #4448: the Outpost reads the platform again on
-	// the way, and tells Core again once its platform document changed
-	if (!$pass_running && pfb_dns_wanted()) {
-		$core_call('PlatformChanged', [], NULL, 5);
-	}
-
-	$now   = time();
 	$dbdir = $pfb['outpostdir'];
-	// Set only when this tick started an Update: it appends to the logs log maintenance would rewrite.
-	$dispatched = FALSE;
-
-	// --- Ask Core for what only the Outpost can tell is due ---
-	// Empty apply window = apply immediately (default). Non-empty = defer outside window.
-	$in_win = pfb_quiet_hours_in_window($now, (string) PfbConfig::read('gen/pfb_quiet_hours'));
-	$start = static function (string $trigger) use ($core_call): bool {
-		// #3977: the apply carries the install lifecycle a package resync could not hand Core
-		$recorded = $trigger === 'apply' ? @file_get_contents(pfb_resync_lifecycle_file()) : FALSE;
-		$lifecycle = $recorded === FALSE ? [] : pfb_resync_lifecycle_read($recorded);
-		if ($lifecycle === NULL) {
-			pfb_resync_lifecycle_drop($recorded);
-			logger(LOG_NOTICE, localize_text('Tick: the recorded install lifecycle was unreadable and was discarded.'), LOG_PREFIX_PKG_PFBLOCKERNG);
-			$recorded = FALSE;
-		}
-		$answer = $core_call('StartUpdate', ['requestId' => bin2hex(random_bytes(8)), 'trigger' => $trigger] + (array) $lifecycle);
-		$reason = pfb_update_core_failure($answer);
-		if ($reason === NULL) {
-			if ($recorded !== FALSE) {
-				pfb_resync_lifecycle_drop($recorded);
-			}
-			logger(LOG_NOTICE, localize_text("Tick: asked Core to start the {$trigger} Update."), LOG_PREFIX_PKG_PFBLOCKERNG);
-			return TRUE;
-		}
-		if (($answer['body']['error']['code'] ?? NULL) === 'conflict') {
-			logger(LOG_INFO, localize_text("Tick: the {$trigger} Update was skipped: {$reason}."), LOG_PREFIX_PKG_PFBLOCKERNG);
-		} else {
-			logger(LOG_NOTICE, localize_text("Tick: pfBlockerNG Core did not start the {$trigger} Update: {$reason}; nothing was run."), LOG_PREFIX_PKG_PFBLOCKERNG);
-		}
-		return FALSE;
-	};
-	// #3977: a recorded install lifecycle waits for an apply that carries it, also with nothing pending
-	$pending = pfb_core_update_pending_apply() || file_exists(pfb_resync_lifecycle_file());
-	if ($pending && $in_win) {
-		$dispatched = $start('apply');
-	} else {
-		if ($pending) {
-			logger(LOG_INFO, localize_text('Tick: feed cron deferred (outside apply window).'), LOG_PREFIX_PKG_PFBLOCKERNG);
-			pfb_sync_apply_record('waiting', 'outside the apply window', $dbdir);
-		}
-		if (pfb_core_update_retry_due()) {
-			$dispatched = $start('retry');
-		}
-	}
-
-	// SafeSearch CNAME freshness: every tick (Core decides how often it runs), under a bounded lock.
-	{
-		$ss_lock_path = "{$dbdir}/pfb_ss_refresh.lock";
-		$ss_default_opener = ($ss_lock_opener === NULL);
-		$ss_lock = $ss_default_opener ? @fopen($ss_lock_path, 'c') : $ss_lock_opener($ss_lock_path);
-		if ($ss_lock === FALSE) {
-			pfb_logger("\nTick: SafeSearch lock open failed [ {$ss_lock_path} ]", 2);
-		} else {
-			$ss_lock_timed_out = FALSE;
-			if (!pfb_flock_bounded($ss_lock, LOCK_EX, $ss_lock_timeout, $ss_lock_timed_out)) {
-				$reason = $ss_lock_timed_out ? 'timed out' : 'acquire failed';
-				pfb_logger("\nTick: SafeSearch lock {$reason} [ {$ss_lock_path} ]", 2);
-				if ($ss_default_opener) {
-					@fclose($ss_lock);
-				}
-			} else {
-				try {
-					if ($ss_refresh !== NULL) {
-						$ss_refresh();
-					} else {
-						pfblockerng_ss_refresh();
-					}
-				} finally {
-					@flock($ss_lock, LOCK_UN);
-					@fclose($ss_lock);
-				}
-			}
-		}
+	// #3977: a recorded install lifecycle waits for an apply as a pending change does
+	if ((pfb_core_update_pending_apply() || file_exists(pfb_resync_lifecycle_file()))
+	    && !pfb_quiet_hours_in_window(time(), (string) PfbConfig::read('gen/pfb_quiet_hours'))) {
+		pfb_sync_apply_record('waiting', 'outside the apply window', $dbdir);
 	}
 
 	// ADR-61: an open DNSBL apply entry closes once pfB-DNS runs. A status reading, not an apply: Core owns those (issue #4598).
@@ -6354,26 +6259,14 @@ function pfblockerng_tick(
 		}
 	}
 
-	// Scheduled log maintenance (issue #573) runs after the jobs above.
-	// pfb_log_mgmt() self-gates by its configured per-log line/age caps, so most calls
-	// are a no-op. It is skipped when THIS tick started an Update ($dispatched), when Core
-	// reports one running, or when a pass is still running in the process table
-	// (pfb_update_pass_running()) -- all append to the same log files pfb_log_mgmt()'s
-	// tail-to-temp-then-cat-over trim reads/truncates/rewrites, and racing that window
-	// against a live writer loses whatever it appends meanwhile.
-	$running = !$dispatched && (($core_call('GetUpdate', [])['body']['running'] ?? FALSE) === TRUE);
-	if (!$dispatched && !$running && !pfb_update_pass_running($ps_lines)) {
+	// Scheduled log maintenance (issue #573). pfb_log_mgmt() self-gates by its configured per-log line/age caps, so most calls
+	// are a no-op. It is skipped when Core reports an Update running or a pass runs in the process table
+	// (pfb_update_pass_running()): both append to the log files pfb_log_mgmt()'s tail-to-temp-then-cat-over trim rewrites.
+	if (($core_call('GetUpdate', [])['body']['running'] ?? FALSE) !== TRUE && !pfb_update_pass_running($ps_lines)) {
 		pfb_log_mgmt();
-	} elseif ($dispatched) {
-		// Skip is observable on the pfblockerng_syslog.log surface (issue #1769
-		// B3/B4: pfb_syslog_emit is the only mechanism that reaches it) -- never
-		// $pfb['log'], whose byte-identity on a dispatching tick is pinned and
-		// which pfb_log_mgmt() itself trims.
-		pfb_syslog_emit(localize_text('Tick: log maintenance skipped (this tick dispatched an update pass).'));
 	} else {
-		// Same surface as the $dispatched arm (issue #1769 B4): writing this to
-		// $pfb['log'] would grow the very file whose trim is being deferred.
-		pfb_syslog_emit(localize_text('Tick: log maintenance deferred (an update pass is running).'));
+		// issue #1769 B4: on the syslog surface; writing this to $pfb['log'] would grow the very file whose trim is deferred
+		pfb_syslog_emit(localize_text('Maintenance: log maintenance deferred (an update pass is running).'));
 	}
 }
 
@@ -6382,37 +6275,6 @@ function pfb_core_update_pending_apply(): bool
 {
 	global $pfb;
 	return pfb_pending_changes() || pfb_due_ledger_is_pending('cron', (string) $pfb['outpostdir']);
-}
-
-/**
- * Whether the Outpost's own files ask for a feed pass that no schedule asked for: a `*.fail` marker of an enabled feed
- * (scheduled updates on, the feed's group enabled), in the folders Core's feed stages keep them in: `original` for IP
- * feeds and `dnsbl` for DNSBL feeds. A runtime model that cannot be built asks for nothing.
- */
-function pfb_core_update_retry_due(): bool
-{
-	global $pfb;
-	$model = pfb_schedule_runtime_config();
-	if ($model === NULL || !$model['scheduled']) {
-		return FALSE;
-	}
-	// each folder's markers name only its own families' feeds: an IP feed and a DNSBL feed may share a name
-	$folders = ['ipv4' => 'origdir', 'ipv6' => 'origdir', 'dnsbl' => 'dnsdir'];
-	$enabled = [];
-	foreach ($model['entries'] as $id => $entry) {
-		[$family, $name] = explode(':', $id, 2);
-		if ($entry['enabled'] && isset($folders[$family])) {
-			$enabled[$folders[$family]][$name] = TRUE;
-		}
-	}
-	foreach ($enabled as $folder_key => $names) {
-		foreach (empty($pfb[$folder_key]) ? [] : (glob($pfb[$folder_key] . '/*.fail') ?: []) as $fail_file) {
-			if (isset($names[basename($fail_file, '.fail')])) {
-				return TRUE;
-			}
-		}
-	}
-	return FALSE;
 }
 
 // issue #3941: the program Core runs once per Update (--update-cmd, pfb_core_update.sh, the `core_update` verb of pfblockerng.inc).
@@ -6591,6 +6453,7 @@ function pfb_core_update_v2_list(string $field, mixed $value, int $max = PFB_COR
  * each issue's message as bounded text (pfb_core_update_v2_message()); generations stay the strings Core sent.
  *
  * @return array{trigger: string, scope: string, pendingToken: ?string, pendingOutsideWindow: bool, reload: bool,
+ *   lifecycle: ?array{lifecycle: string, pkgOp?: string},
  *   resources: list<array{id: string, alias?: string, generation: string, action?: string, direction?: list<string>, entries?: int}>,
  *   removed: list<array{id: string, alias?: string}>,
  *   dnsbl: ?array{generation: string, groups: list<array{name: string, entries: int, changed: bool}>},
@@ -6604,7 +6467,7 @@ function pfb_core_update_v2_request(string $stdin): array
 		throw new InvalidArgumentException('the request is not of version 2');
 	}
 	pfb_core_update_v2_known('the request', $request,
-		['version', 'trigger', 'scope', 'pendingToken', 'pendingOutsideWindow', 'reload', 'resources', 'removed', 'dnsbl', 'issues']);
+		['version', 'trigger', 'scope', 'pendingToken', 'pendingOutsideWindow', 'reload', 'lifecycle', 'resources', 'removed', 'dnsbl', 'issues']);
 	$trigger = pfb_core_update_choose($request, 'trigger', ['scheduled', 'manual', 'apply', 'retry'], NULL);
 	$scope = pfb_core_update_choose($request, 'scope', ['ip', 'dnsbl', 'both'], 'both');
 	// issue #4263 (owner, 2026-11-23): any other token is read as none; the apply replaces the marker's token
@@ -6616,6 +6479,12 @@ function pfb_core_update_v2_request(string $stdin): array
 	$reload = $request['reload'] ?? FALSE;	// issue #4598: Core asks for the firewall reload an earlier apply could not launch
 	if (!is_bool($reload)) {
 		throw new InvalidArgumentException('reload is not a boolean');
+	}
+	// issue #4599: the install lifecycle the resync recorded (#3977), which this Update carried to its hooks
+	$lifecycle = $request['lifecycle'] ?? NULL;
+	if ($lifecycle !== NULL && (!$lifecycle instanceof stdClass
+		|| ($lifecycle = pfb_resync_lifecycle_read((string) json_encode($lifecycle))) === NULL || count((array) $request['lifecycle']) !== count($lifecycle))) {
+		throw new InvalidArgumentException('lifecycle is not an install lifecycle');
 	}
 	$count = static fn (mixed $value): bool => is_int($value) && $value >= 0;
 
@@ -6737,7 +6606,7 @@ function pfb_core_update_v2_request(string $stdin): array
 		$issues[] = $issue;
 	}
 
-	return ['trigger' => $trigger, 'scope' => $scope, 'pendingToken' => $token, 'pendingOutsideWindow' => $outside, 'reload' => $reload,
+	return ['trigger' => $trigger, 'scope' => $scope, 'pendingToken' => $token, 'pendingOutsideWindow' => $outside, 'reload' => $reload, 'lifecycle' => $lifecycle,
 		'resources' => $resources, 'removed' => $removed, 'dnsbl' => $dnsbl, 'issues' => $issues];
 }
 
@@ -6875,13 +6744,14 @@ function pfb_outpost_report($out, array $report): bool
  * dispatcher lock, then the feed-pass lock as the apply lock), and write its result line to $out. Returns the exit status: 0
  * when everything was applied; PFB_EXIT_LOCKED with no result line when a lock is held, the Core API does not serve a resource
  * or, for a scheduled request, the cron-disable sentinel stops scheduled work; 1 when a resource failed, the filter reload was
- * not launched, the DNSBL accounting failed or the line could not be written. With pendingOutsideWindow, the changes are
+ * not launched, the DNS listener advertisements or the DNSBL accounting failed or the line could not be written. With pendingOutsideWindow, the changes are
  * marked pending and nothing is applied. The apply trigger clears the due-ledger flag first. A failed apply (exit 1, an apply
  * that throws included) marks nothing pending and sets no due flag: Core saw the failure and owes the apply (issue #4598). A
  * deferral (exit 75) adds no pending mark, except that pfb_apply_enter() marks pending when the DNS configuration lock is
- * unavailable. Core retries a deferred scheduled or retry Update at its next tick (a deferred Update records nothing, so its
- * occurrences stay pending), and does not retry a manual one or the apply trigger: a deferral sets the due flag for a manual
- * Update, and for the apply trigger only when it cleared the flag, so the tick's apply runs.
+ * unavailable. Core retries a deferred scheduled or retry Update at its next quarter hour (a deferred Update records nothing, so
+ * its occurrences stay pending), and does not retry a manual one or the apply trigger: a deferral sets the due flag for a manual
+ * Update, and for the apply trigger only when it cleared the flag, so Core's quarter hour starts the apply (issue #4599). The
+ * install lifecycle record the request carries is dropped only once the apply succeeded (pfb_resync_lifecycle_carried()).
  *
  * @param resource $out
  * @param array<string, callable> $seams test seams, each replacing a step that reaches the host: `dns` (pfb_apply_dns()),
@@ -6917,6 +6787,7 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 	// the metrics export's update-pass timing, for an Update with feed work (the update pass skipped a settings save's), with
 	// its end on every exit
 	$timed = FALSE;
+	$carried = FALSE;	// the apply went past the window check: the lifecycle it carries is dropped once it applied
 	try {
 		pfb_global();
 		$timed = $request['trigger'] !== 'apply' && pfb_pass_status_record('last_start', $started);
@@ -6933,6 +6804,7 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 			pfb_logger("\n Outpost apply: outside the apply window, the changes are marked pending.\n", 1);
 			return $status = pfb_outpost_report($out, []) ? 0 : 1;
 		}
+		$carried = $request['lifecycle'] !== NULL;
 		if ($request['trigger'] === 'apply') {
 			$was = pfb_due_ledger_is_pending('cron', $pfb['outpostdir']);
 			if (!pfb_core_update_clear_pending_apply()) {
@@ -6941,19 +6813,23 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 			}
 			$cleared = $was;
 		}
-		$absorb = FALSE;
-		if (!pfb_apply_enter($owner, $dispatch_owner, $absorb)) {
+		$absorb = $listen_failed = FALSE;
+		if (!pfb_apply_enter($owner, $dispatch_owner, $absorb, $listen_failed)) {
 			$held = FALSE;	// pfb_apply_enter() released the locks it owned
 			return $status = PFB_EXIT_LOCKED;
 		}
-		return $status = pfb_outpost_apply_run($request, $out, $socket, $absorb, $started, $seams);
+		return $status = pfb_outpost_apply_run($request, $out, $socket, $absorb, $started, $seams, $listen_failed);
 	} finally {
 		if ($timed) {
 			pfb_pass_status_record('last_end', time());
 		}
-		// a failure is Core's to retry (issue #4598). Core retries a deferred scheduled or retry Update on its next tick (it records
-		// nothing, so its occurrences stay pending), and not a manual one or the apply trigger: those get the due flag, so the
-		// tick's apply runs. The apply trigger puts the flag back only when it cleared one
+		// issue #4599: a deferred or failed apply runs no post hook, so the next apply carries the recorded install lifecycle again
+		if ($carried && $status === 0) {
+			pfb_resync_lifecycle_carried($request['lifecycle']);
+		}
+		// a failure is Core's to retry (issue #4598). Core retries a deferred scheduled or retry Update at its next quarter hour (it records
+		// nothing, so its occurrences stay pending), and not a manual one or the apply trigger: those get the due flag, so Core's
+		// quarter hour starts the apply. The apply trigger puts the flag back only when it cleared one
 		if ($status === PFB_EXIT_LOCKED && ($request['trigger'] === 'manual' || $cleared)) {
 			pfb_due_ledger_set_pending('cron', $pfb['outpostdir']);
 		}
@@ -6985,8 +6861,9 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
  * ones, and the steps run in the update pass's order.
  *
  * @param array<string, callable> $seams see pfb_outpost_apply()
+ * @param bool $listen_failed pfb_apply_enter() could not write the DNS listener advertisements: the apply fails
  */
-function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $absorb, int $started, array $seams = []): int
+function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $absorb, int $started, array $seams = [], bool $listen_failed = FALSE): int
 {
 	global $pfb;
 	$pfb['filter_configure'] = FALSE;
@@ -7266,9 +7143,10 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		$reload_unknown => 'firewall reload not confirmed; pending changes kept',
 		$failed !== [] => 'a resource was not applied; pending changes kept',
 		$untracked !== [] => 'a table outside the request was not applied; pending changes kept',
+		$listen_failed => 'the DNS listener advertisements could not be written; pending changes kept',
 		default        => NULL,
 	});
-	return !$settled || !$written || $failed !== [] || $untracked !== [] || $reload_unknown || !$accounting ? 1 : 0;
+	return !$settled || !$written || $failed !== [] || $untracked !== [] || $listen_failed || $reload_unknown || !$accounting ? 1 : 0;
 }
 
 /**
@@ -7418,7 +7296,7 @@ function pfb_outpost_issues(array $issues): void
 		// a Blacklist category's feed (feed/blacklist:<provider>:<category>) is a DNSBL feed
 		$facility = str_starts_with($issue['resource'], 'dnsbl/') || str_starts_with($issue['resource'], 'feed/dnsbl:')
 			|| str_starts_with($issue['resource'], 'feed/blacklist:') ? 'dnsbl' : 'ip';
-		// the tick's reconciler re-applies every open ip and dnsbl apply entry as a table or the Resolver: Core's is neither
+		// an open ip or dnsbl apply entry is a table's or the Resolver's, which an apply closes: Core's is neither
 		$stage = $issue['stage'] === 'apply' ? 'core' : $issue['stage'];
 		$key = "{$facility}|{$stage}|{$issue['resource']}";
 		pfb_sync_status_open($facility, $issue['resource'], $stage, "{$issue['code']}: {$issue['message']}", $pfb['outpostdir']);
@@ -7714,7 +7592,7 @@ function pfb_sync_status_write_all(array $data, string $ledger_dir): void
  * pfb_sync_status_locked — run $fn with an exclusive cross-process lock held for the
  * WHOLE read-modify-write span, not just the final write. Closes the TOCTOU window
  * between pfb_sync_status_read_all() and pfb_sync_status_write_all() that would
- * otherwise let two concurrent writers (e.g. the tick's DNSBL convergence check
+ * otherwise let two concurrent writers (e.g. the maintenance's DNSBL convergence check
  * racing a still-running backgrounded sync pass) silently discard one another's update.
  *
  * @param string   $ledger_dir Directory that contains pfb_sync_status.json.

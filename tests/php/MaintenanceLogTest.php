@@ -9,21 +9,11 @@ use PHPUnit\Framework\TestCase;
 /**
  * issue #573 — scheduled log maintenance must survive pfb_interval='Disabled'.
  *
- * pfblockerng_tick() is the ONLY scheduled path to pfb_log_mgmt() (ADR30-1). Before
- * this change that call lived at the tail of pfblockerng_sync_cron(), reachable only
- * through the tick's feed-cron dispatch, itself gated on `!$cron_disabled`
- * (pfb_interval !== 'Disabled'). A user who set Update Frequency to 'Disabled'
- * therefore silently stopped ALL scheduled log trim, with no warning.
- *
- * This suite drives the REAL pfblockerng_tick() entrypoint -- relocated here
- * (from the www/ dispatcher script, which is never require()'d off-appliance)
- * so it is loadable by the PHPUnit bootstrap, per ADR43-5 -- and pins that log
- * maintenance is no longer gated behind the legacy feed-cron cadence (Cases A/B).
- *
- * Red→green: before this change pfblockerng_tick() existed only in
- * src/usr/local/www/pfblockerng/pfblockerng.php, a script the PHPUnit bootstrap
- * never loads -- every test below failed against the pre-change worktree with
- * "Call to undefined function pfblockerng_tick()".
+ * pfblockerng_maintenance() (issue #4599: the tick before it) is the ONLY scheduled path to pfb_log_mgmt() (ADR30-1).
+ * Before issue #573 that call lived at the tail of pfblockerng_sync_cron(), reachable only through the tick's feed-cron
+ * dispatch, itself gated on `!$cron_disabled` (pfb_interval !== 'Disabled'). A user who set Update Frequency to 'Disabled'
+ * therefore silently stopped ALL scheduled log trim, with no warning. This suite drives the REAL entrypoint and pins that log
+ * maintenance is not gated behind the legacy feed-cron cadence (Cases A/B).
  *
  * Branch coverage:
  *   Case A — pfb_interval='Disabled' (the bug): log maintenance still runs.
@@ -31,16 +21,15 @@ use PHPUnit\Framework\TestCase;
  *            log maintenance still runs -- proving it is unconditional on the
  *            feed-cron cadence, not merely re-homed behind the same due-job gate.
  *   Case E — issue #1769: the pfb_update_pass_running() half of the gate's skip
- *            must be observable, not silent (testTickLogsDeferredMaintenanceWhenAPassIsRunning).
- *   Case G — issue #1769 root cause: a PENDING 'cron' entry (pfb_due_ledger_set_pending)
- *            bypasses $cron_disabled even with pfb_interval='Disabled', dispatches, and
- *            skips log maintenance via $dispatched, NOT pfb_update_pass_running() --
- *            (testPendingCronApplyBypassesDisabledIntervalAndSkipsLogMaintenance) with its
+ *            must be observable, not silent (testTheMaintenanceLogsDeferredMaintenanceWhenAPassIsRunning).
+ *   Case G — issue #1769 root cause, since issue #4599 a PENDING 'cron' entry that asks
+ *            Core for nothing and leaves log maintenance running
+ *            (testAPendingCronApplyAsksNothingAndLogMaintenanceRuns) with its
  *            converse, a plain future-seeded 'cron' entry staying genuinely idle
  *            (testDisabledIntervalWithFutureSeededCronStaysIdleAndRunsLogMaintenance) --
  *            the ADR-60 smoke fixture's oracle (tests/smoke/test_log_age_retention.py).
  */
-final class TickEntrypointTest extends TestCase
+final class MaintenanceLogTest extends TestCase
 {
 	/** Per-test private sandbox for $pfb['dbdir'] -- see setUp(). */
 	private string $dbdir = '';
@@ -93,7 +82,7 @@ final class TickEntrypointTest extends TestCase
 	private mixed $originalUnboundChroot = NULL;
 
 	/**
-	 * Self-encapsulated (CLAUDE.md mandate): pfblockerng_tick() reads/writes the
+	 * Self-encapsulated (CLAUDE.md mandate): pfblockerng_maintenance() reads/writes the
 	 * due-ledger + log-rotate marker at $pfb['dbdir'] (not injectable), a path a
 	 * sibling suite (SoftwareUpdateCheckTest) also repoints at its own sandbox
 	 * WITHOUT restoring the original on teardown -- so $pfb['dbdir'] cannot be
@@ -405,7 +394,7 @@ final class TickEntrypointTest extends TestCase
 		}
 
 		// Tick cadence knobs under test (issue #573: 'Disabled' must not gate
-		// log maintenance -- see pfblockerng_tick()).
+		// log maintenance -- see pfblockerng_maintenance()).
 		config_set_path("{$gen}/pfb_interval",    $rawInterval);
 		config_set_path("{$gen}/pfb_quiet_hours", ''); // apply immediately, no deferral
 
@@ -415,7 +404,7 @@ final class TickEntrypointTest extends TestCase
 	}
 
 	/**
-	 * Seed a future (not-yet-due), non-pending ledger entry so pfblockerng_tick()
+	 * Seed a future (not-yet-due), non-pending ledger entry so pfblockerng_maintenance()
 	 * does not dispatch a real exec() for $jobKey.
 	 */
 	private function seedFutureLedgerEntry(string $jobKey, int $now): void
@@ -425,21 +414,6 @@ final class TickEntrypointTest extends TestCase
 			'next_due' => $now + 3600,
 			'jitter'   => 0,
 		], $GLOBALS['pfb']['dbdir']);
-	}
-
-	/** Seed an idle tick: only the SafeSearch refresh under test runs. */
-	private function prepareSafeSearchTick(): int
-	{
-		$this->seedTickPrereqs('Disabled');
-		pfb_global();
-		$this->ensureLogDir();
-
-		$now = time();
-		$this->seedFutureLedgerEntry('cron', $now);
-		$this->seedFutureLedgerEntry('dcc',  $now);
-		$this->seedFutureLedgerEntry('bl',   $now);
-
-		return $now;
 	}
 
 	// -----------------------------------------------------------------------
@@ -452,7 +426,7 @@ final class TickEntrypointTest extends TestCase
 	 *   Given pfb_interval='Disabled' (the feed cron is entirely gated off).
 	 *   And   a 5-line 'log' file with log_max_log=3 (pfb_log_mgmt should trim it).
 	 *   Before: 'log' has 5 lines.
-	 *   When  pfblockerng_tick() is called.
+	 *   When  pfblockerng_maintenance() is called.
 	 *   Then  'log' is trimmed to its last 3 lines (pfb_log_mgmt ran) -- log
 	 *         maintenance survives a Disabled Update Frequency (issue #573).
 	 */
@@ -488,7 +462,7 @@ final class TickEntrypointTest extends TestCase
 			'a pfblockerng.php worker owned by this PHPUnit run leaked from an earlier test');
 
 		// Act (Core agrees with the settings: an outage notice would land in 'log' too).
-		pfblockerng_tick($psLines, core_settings: static fn (): ?string => NULL);
+		pfblockerng_maintenance($psLines, core_settings: static fn (): ?string => NULL);
 
 		// After: pfb_log_mgmt() trimmed 'log' to its last 3 lines.
 		clearstatcache(TRUE, $logPath);
@@ -507,11 +481,11 @@ final class TickEntrypointTest extends TestCase
 	 * Scenario:
 	 *   Given pfB-DNS serving in Unbound mode a Resolver that had DoT on, and the Resolver's certificate in config.xml.
 	 *   And   the gateway's certificate file holds an older certificate.
-	 *   When  pfblockerng_tick() is called, with no apply anywhere.
+	 *   When  pfblockerng_maintenance() is called, with no apply anywhere.
 	 *   Then  the file holds the Resolver's current certificate: the gateway reads it again within a second and a
 	 *         renewal needs no restart.
 	 */
-	public function testTheTickRenewsTheGatewaysCertificateFileWithNoApply(): void
+	public function testTheMaintenanceRenewsTheGatewaysCertificateFileWithNoApply(): void
 	{
 		$this->seedTickPrereqs('Disabled');
 		pfb_global();
@@ -536,7 +510,7 @@ final class TickEntrypointTest extends TestCase
 			file_put_contents($pem, "an older certificate\n");
 			$psLines = $this->settledSuiteWorkerPsLines();
 
-			pfblockerng_tick($psLines);
+			pfblockerng_maintenance($psLines);
 
 			$this->assertStringContainsString(
 				trim(DnsProxyCertificateFixtures::shared()['cert']),
@@ -560,7 +534,7 @@ final class TickEntrypointTest extends TestCase
 	 *   And   the 'cron' ledger entry is NOT due (next_due 1h in the future).
 	 *   And   the same 'log' seeding as Case A.
 	 *   Before: 'log' has 5 lines; no pending manual apply exists.
-	 *   When  pfblockerng_tick() is called.
+	 *   When  pfblockerng_maintenance() is called.
 	 *   Then  'log' is trimmed, proving no manual pass dispatched and log
 	 *         maintenance runs regardless of
 	 *         whether the feed cron itself was due this tick.
@@ -595,7 +569,7 @@ final class TickEntrypointTest extends TestCase
 
 		// Act.
 		$starts = 0;
-		pfblockerng_tick(
+		pfblockerng_maintenance(
 			ps_lines: $psLines,
 			core_call: static function (string $method) use (&$starts): array {
 				$starts += $method === 'StartUpdate' ? 1 : 0;
@@ -631,7 +605,7 @@ final class TickEntrypointTest extends TestCase
 		[$proc, $pid, $stdin] = $this->spawnStrayUpdatePassProcess();
 		try {
 			$this->assertTrue(pfb_update_pass_running(), 'fixture worker must be visible in the host process table');
-			pfblockerng_tick([]);
+			pfblockerng_maintenance([]);
 
 			$linesAfter = array_values(array_filter(
 				explode("\n", (string) file_get_contents($logPath)),
@@ -667,7 +641,7 @@ final class TickEntrypointTest extends TestCase
 			$psLines = $this->suiteWorkerPsLines();
 			$this->assertFalse(pfb_update_pass_running($psLines),
 				'this PHPUnit run snapshot must exclude the foreign fixture worker');
-			pfblockerng_tick($psLines);
+			pfblockerng_maintenance($psLines);
 
 			$linesAfter = array_values(array_filter(
 				explode("\n", (string) file_get_contents($logPath)),
@@ -706,43 +680,6 @@ final class TickEntrypointTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// issue #3996 — Core decides when the tick runs; every tick refreshes SafeSearch, with no ledger of its own.
-	// -----------------------------------------------------------------------
-
-	/** Two ticks less than 900 s apart both refresh SafeSearch, and the tick neither reads nor writes a ledger entry for it. */
-	public function testSafeSearchRunsOnEveryTickAndKeepsNoLedgerEntry(): void
-	{
-		$this->prepareSafeSearchTick();
-		$calls = 0;
-		$refresh = static function () use (&$calls): void {
-			$calls++;
-		};
-
-		pfblockerng_tick($this->suiteWorkerPsLines(), $refresh);
-		pfblockerng_tick($this->suiteWorkerPsLines(), $refresh);
-
-		$this->assertSame(2, $calls, 'each tick refreshes SafeSearch');
-		$this->assertNull(pfb_due_ledger_read_entry('ss_refresh', $GLOBALS['pfb']['dbdir']), 'the tick writes no ss_refresh entry');
-	}
-
-	/** An entry an earlier version left in the ledger neither suppresses the refresh nor is rewritten. */
-	public function testALeftoverSafeSearchLedgerEntryIsIgnored(): void
-	{
-		$now = $this->prepareSafeSearchTick();
-		$this->seedFutureLedgerEntry('ss_refresh', $now);
-		$before = pfb_due_ledger_read_entry('ss_refresh', $GLOBALS['pfb']['dbdir']);
-		$calls = 0;
-		$refresh = static function () use (&$calls): void {
-			$calls++;
-		};
-
-		pfblockerng_tick($this->suiteWorkerPsLines(), $refresh);
-
-		$this->assertSame(1, $calls, 'a future entry does not suppress the refresh');
-		$this->assertSame($before, pfb_due_ledger_read_entry('ss_refresh', $GLOBALS['pfb']['dbdir']), 'the leftover entry is not rewritten');
-	}
-
-		// -----------------------------------------------------------------------
 	// issue #1769 — the pfb_update_pass_running() half of the log-maintenance
 	// gate was SILENT on skip: a stray process matching the ps-scan regex closed the
 	// gate with zero trace, which cost a live-tier diagnosis (the smoke suite's
@@ -766,9 +703,9 @@ final class TickEntrypointTest extends TestCase
 	 *   dcc` sleeper -- proven live via the ps scan itself, not an injected array).
 	 *   And   the same 5-line 'log' / log_max_log=3 seeding as Case A.
 	 *   And   the runtime schedule cache is future-dated (no real dispatch of
-	 *         pfblockerng_tick()'s own jobs this tick -- isolates to the stray
+	 *         pfblockerng_maintenance()'s own jobs this tick -- isolates to the stray
 	 *         process's effect on the gate).
-	 *   When  pfblockerng_tick() is called.
+	 *   When  pfblockerng_maintenance() is called.
 	 *   Then  (a) 'log' is NOT trimmed -- the ORIGINAL 5 lines are still present,
 	 *         untouched by pfb_log_mgmt().
 	 *   And   (b) a "log maintenance deferred" line IS appended -- the skip is
@@ -780,7 +717,7 @@ final class TickEntrypointTest extends TestCase
 	 * update pass would make this line accumulate in the very file it's deferring
 	 * maintenance on, bounded by how long that pass survives (transient in practice).
 	 */
-	public function testTickLogsDeferredMaintenanceWhenAPassIsRunning(): void
+	public function testTheMaintenanceLogsDeferredMaintenanceWhenAPassIsRunning(): void
 	{
 		$this->seedTickPrereqs('24');
 		// Mirrors src/usr/local/www/pfblockerng/pfblockerng.php:63 -- see Case A.
@@ -808,7 +745,7 @@ final class TickEntrypointTest extends TestCase
 			$this->assertSame(5, $linesBefore, "Before: expected 'log' to have 5 lines, got {$linesBefore}");
 
 			// Act.
-			pfblockerng_tick($psLines);
+			pfblockerng_maintenance($psLines);
 
 			// (a) 'log' was NOT trimmed -- the original 5 lines are all still present
 			// (pfb_log_mgmt()'s tail-to-3 trim never ran).
@@ -842,7 +779,7 @@ final class TickEntrypointTest extends TestCase
 	 * Issue #3941: an Update Core runs is no `pfblockerng.php` process the ps scan can see; Core says so in GetUpdate, and the tick
 	 * defers log maintenance exactly as it does for a pass in the process table.
 	 */
-	public function testTickDefersLogMaintenanceWhileCoreReportsAnUpdateRunning(): void
+	public function testTheMaintenanceDefersLogMaintenanceWhileCoreReportsAnUpdateRunning(): void
 	{
 		$this->seedTickPrereqs('24');
 		pfb_global();
@@ -858,13 +795,13 @@ final class TickEntrypointTest extends TestCase
 			return ['status' => 200, 'body' => $method === 'GetUpdate' ? ['running' => $running] : [], 'error' => NULL];
 		};
 
-		pfblockerng_tick(ps_lines: [], core_call: $core);
+		pfblockerng_maintenance(ps_lines: [], core_call: $core);
 		$this->assertSame(['l3', 'l4', 'l5'], array_values(array_filter(explode("\n", (string) file_get_contents($logPath)), 'strlen')),
 			'before-state: with no Update running, the tick trims the log');
 
 		file_put_contents($logPath, implode("\n", ['l1', 'l2', 'l3', 'l4', 'l5']) . "\n");
 		$running = TRUE;
-		pfblockerng_tick(ps_lines: [], core_call: $core);
+		pfblockerng_maintenance(ps_lines: [], core_call: $core);
 
 		clearstatcache(TRUE, $logPath);
 		$this->assertSame(['l1', 'l2', 'l3', 'l4', 'l5'], array_values(array_filter(explode("\n", (string) file_get_contents($logPath)), 'strlen')),
@@ -970,42 +907,15 @@ final class TickEntrypointTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// issue #1769 root cause (Cases G/H) -- the ADR-60 smoke suite's
-	// log-age-retention module starved pfb_log_mgmt() on its FIRST tick after a
-	// fresh deploy through the $dispatched half of this SAME gate, not the
-	// pfb_update_pass_running() half Cases A-F cover: h.deploy()'s package
-	// reinstall loses the pfb_feed_pass_begin() race, pfblockerng_cron.inc calls
-	// pfb_due_ledger_set_pending('cron'), and the smoke fixture (before this fix)
-	// never cleared it for 'cron' (only 'dcc'/'bl') -- so even with
-	// pfb_interval='Disabled' (the module's whole "every tick is idle" premise),
-	// the dispatch condition `(!$cron_disabled && $due['cron']) || $cron_pending`
-	// (pfblockerng_extra.inc) still fires via $cron_pending, bypassing
-	// $cron_disabled entirely.
+	// issue #1769 root cause (Cases G/H): the ADR-60 smoke suite's log-age-retention module starved pfb_log_mgmt() when a
+	// PENDING 'cron' entry had the tick dispatch an Update and skip log maintenance. Issue #4599: the maintenance asks Core
+	// for no Update, so a pending apply no longer holds log maintenance back.
 	// -----------------------------------------------------------------------
 
-	/**
-	 * Documents the real cause in-suite (live smoke cannot run in this
-	 * environment): pins that a PENDING 'cron' entry dispatches even with
-	 * pfb_interval='Disabled', and that pfb_update_pass_running() is FALSE at
-	 * that moment -- ruling out the OTHER half of the gate as the cause of the
-	 * skip.
-	 *
-	 * Scenario:
-	 *   Given pfb_interval='Disabled' and a PENDING 'cron' ledger entry
-	 *   (pfb_due_ledger_set_pending -- e.g. left behind by an install-time feed
-	 *   pass that lost the pfb_feed_pass_begin() race); dcc/bl future-seeded; no
-	 *   worker owned by this PHPUnit run.
-	 *   When  pfblockerng_tick() is called.
-	 *   Then  the pending 'cron' entry IS dispatched despite $cron_disabled (its
-	 *         pending_apply flag is cleared by the dispatch branch).
-	 *   And   'log' is NOT trimmed -- log maintenance was skipped this tick, caused
-	 *         by $dispatched (pfb_update_pass_running() was FALSE going in, per the
-	 *         precondition below).
-	 */
-	public function testPendingCronApplyBypassesDisabledIntervalAndSkipsLogMaintenance(): void
+	/** A PENDING 'cron' entry asks Core for nothing and leaves log maintenance running; the flag waits for Core's apply. */
+	public function testAPendingCronApplyAsksNothingAndLogMaintenanceRuns(): void
 	{
 		$this->seedTickPrereqs('Disabled');
-		// Mirrors src/usr/local/www/pfblockerng/pfblockerng.php:63 -- see Case A.
 		pfb_global();
 		$this->ensureLogDir();
 
@@ -1015,40 +925,24 @@ final class TickEntrypointTest extends TestCase
 		$this->seedFutureLedgerEntry('bl',  $now);
 
 		$psLines = $this->settledSuiteWorkerPsLines();
-		$this->assertFalse(pfb_update_pass_running($psLines),
-			'precondition: no stray/leaked process may satisfy pfb_update_pass_running() -- '
-			. 'this test isolates to the $dispatched half of the gate (issue #1769)');
+		$this->assertFalse(pfb_update_pass_running($psLines), 'precondition: no worker owned by this PHPUnit run');
 
 		$logPath = $this->logPath('log');
 		file_put_contents($logPath, implode("\n", ['l1', 'l2', 'l3', 'l4', 'l5']) . "\n");
 
-		// Before.
-		$linesBefore = count(array_filter(explode("\n", (string) file_get_contents($logPath)), 'strlen'));
-		$this->assertSame(5, $linesBefore, "Before: expected 'log' to have 5 lines, got {$linesBefore}");
-
-		// Act.
-		$starts = [];
-		pfblockerng_tick(
+		$methods = [];
+		pfblockerng_maintenance(
 			ps_lines: $psLines,
-			core_call: static function (string $method, array $params = []) use (&$starts): array {
-				if ($method === 'StartUpdate') {
-					$starts[] = $params['trigger'];
-				}
+			core_call: static function (string $method) use (&$methods): array {
+				$methods[] = $method;
 				return ['status' => 200, 'body' => ['running' => FALSE], 'error' => NULL];
 			}
 		);
-		$this->assertSame(['apply'], $starts, 'the pending apply is asked of Core exactly once (issue #3941)');
-		$this->assertTrue(pfb_due_ledger_is_pending('cron', $GLOBALS['pfb']['dbdir']),
-			'the tick clears nothing: the Update that runs the apply clears the flag');
+		$this->assertSame(['GetUpdate'], $methods, 'Core starts the apply itself');
+		$this->assertTrue(pfb_due_ledger_is_pending('cron', $GLOBALS['pfb']['dbdir']), 'the Update that runs the apply clears the flag');
 
-		// The precondition above proves this test entered through the $dispatched half.
-		// After: log maintenance was skipped -- 'log' still has its original 5 lines.
 		clearstatcache(TRUE, $logPath);
-		$linesAfter = count(array_filter(explode("\n", (string) file_get_contents($logPath)), 'strlen'));
-		$this->assertSame(5, $linesAfter,
-			"After a Disabled-interval tick with a PENDING 'cron' entry: expected 'log' UNTRIMMED "
-			. "at 5 lines (log maintenance skipped via \$dispatched, not pfb_update_pass_running()), "
-			. "got {$linesAfter} -- issue #1769 root cause");
+		$this->assertSame(['l3', 'l4', 'l5'], array_values(array_filter(explode("\n", (string) file_get_contents($logPath)), 'strlen')));
 	}
 
 	/**
@@ -1062,7 +956,7 @@ final class TickEntrypointTest extends TestCase
 	 * Scenario:
 	 *   Given pfb_interval='Disabled' and a FUTURE-seeded (non-pending) 'cron'
 	 *   ledger entry; dcc/bl future-seeded too; no stray process.
-	 *   When  pfblockerng_tick() is called.
+	 *   When  pfblockerng_maintenance() is called.
 	 *   Then  'log' IS trimmed, proving the tick remained idle.
 	 */
 	public function testDisabledIntervalWithFutureSeededCronStaysIdleAndRunsLogMaintenance(): void
@@ -1085,7 +979,7 @@ final class TickEntrypointTest extends TestCase
 			'a pfblockerng.php worker owned by this PHPUnit run leaked from an earlier test');
 
 		// Act.
-		pfblockerng_tick($psLines);
+		pfblockerng_maintenance($psLines);
 
 		clearstatcache(TRUE, $logPath);
 		$linesAfter = array_values(array_filter(explode("\n", (string) file_get_contents($logPath)), 'strlen'));

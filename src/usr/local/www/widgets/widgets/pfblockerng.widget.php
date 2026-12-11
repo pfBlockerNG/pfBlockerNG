@@ -341,10 +341,13 @@ function pfBlockerNG_update_table() {
 
 // Close every open PHP-owned sync-status ledger entry (both facilities) -- the
 // "Clear Failed Downloads" icon's manual dismiss. issue #999: never touches the
-// python-owned ledger (the gateway's exclusive writer).
+// python-owned ledger (the gateway's exclusive writer). Issue #4599: an ip apply entry
+// stays, as the next apply replaces that table from its mirror while it is open.
 function pfBlockerNG_clearfailed($ledger_dir) {
 	foreach (pfb_sync_status_list_open($ledger_dir) as $entry) {
-		pfb_sync_status_close($entry['facility'], $entry['item'], $entry['stage'], $ledger_dir);
+		if ($entry['facility'] !== 'ip' || $entry['stage'] !== 'apply') {
+			pfb_sync_status_close($entry['facility'], $entry['item'], $entry['stage'], $ledger_dir);
+		}
 	}
 }
 

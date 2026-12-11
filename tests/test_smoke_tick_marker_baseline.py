@@ -1,8 +1,7 @@
-"""Off-appliance regression tests for the oracles of the tick smoke tests (issue #3941).
+"""Off-appliance regression tests for the oracles of the tick smoke tests (issues #3941, #4599).
 
-The retry test must demand a `retry` Update after which the feed's `.fail` marker is gone (issue #4560: the PHP pass
-line it once counted went with #4327); the reboot test must see the ledger's probe survive, the tick's own row regrow
-and no retired schedule row come back.
+The maintenance test must reject a maintenance run that asks Core for an Update or settles the pending change or the
+failed feed itself; the reboot test must see the ledger's probe survive and no retired schedule row come back.
 """
 
 from __future__ import annotations
@@ -20,64 +19,76 @@ from tests.smoke import test_smoke_tick as tick
 _BEFORE = {"trigger": "apply", "startedAt": 90, "finishedAt": 91, "result": "success"}
 
 
-def _retry_fixture(
-    monkeypatch: pytest.MonkeyPatch, *, marker_left: bool = False, trigger: str = "retry"
+def _maintenance_fixture(
+    monkeypatch: pytest.MonkeyPatch, *, asks: bool = False, settles: bool = False, consumes: bool = False
 ) -> tuple[dict[str, Any], tick.SmokeVM]:
-    state: dict[str, Any] = {"ssh": [], "ticks": 0}
+    state: dict[str, Any] = {"ssh": [], "runs": 0, "update": _BEFORE, "pending": True, "marker": False}
 
     class VM(tick.SmokeVM):
         def ssh(self, *args: str, timeout: float = 60.0) -> Any:
             state["ssh"].append(args)
-            rc = 0 if args != ("test", "-e", tick._FAIL_MARKER) or marker_left else 1
-            return SimpleNamespace(returncode=rc, stdout="", stderr="")
+            if args == ("touch", tick._FAIL_MARKER):
+                state["marker"] = True
+            if args == ("test", "-e", tick._FAIL_MARKER):
+                return SimpleNamespace(returncode=0 if state["marker"] else 1, stdout="", stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     @contextlib.contextmanager
     def scheduled_on(_vm: Any) -> Iterator[None]:
         yield
 
-    def run_tick(_vm: Any) -> SimpleNamespace:
-        state["ticks"] += 1
+    def run_maintenance(_vm: Any) -> SimpleNamespace:
+        state["runs"] += 1
+        if asks:
+            state["update"] = {**_BEFORE, "trigger": "apply", "startedAt": 99}
+        if settles:
+            state["pending"] = False
+        if consumes:
+            state["marker"] = False
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(tick, "_drain_pending_apply", lambda _vm: None)
-    monkeypatch.setattr(tick, "_run_tick", run_tick)
+    monkeypatch.setattr(tick.h, "run_maintenance", run_maintenance)
+    monkeypatch.setattr(tick, "_pending_apply", lambda _vm: state["pending"])
     monkeypatch.setattr(tick.h, "scheduled_updates_on", scheduled_on)
-    monkeypatch.setattr(tick.h, "core_update_view", lambda _vm: {"update": _BEFORE})
-    monkeypatch.setattr(
-        tick.h,
-        "await_core_update_end",
-        lambda _vm, *, before, watchdog: {"running": False, "update": {**_BEFORE, "trigger": trigger, "startedAt": 99}},
-    )
-    monkeypatch.setattr(tick.h, "core_update_log", lambda _vm: "")
+    monkeypatch.setattr(tick.h, "php_eval", lambda _vm, _snippet: SimpleNamespace(returncode=0, stdout="OK", stderr=""))
+    monkeypatch.setattr(tick.h, "core_update_view", lambda _vm: {"update": state["update"]})
+    monkeypatch.setattr(tick.h, "apply_update", lambda _vm: state.setdefault("settled", True))
     monkeypatch.setattr(tick.h, "wait_no_active_pfb_task", lambda _vm: None)
     return state, VM("")
 
 
-def test_a_retry_that_removed_the_fail_marker_is_accepted_and_the_marker_cleanup_runs(
+def test_a_maintenance_that_asks_nothing_and_leaves_both_is_accepted_and_cleans_up(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    state, vm = _retry_fixture(monkeypatch)
+    state, vm = _maintenance_fixture(monkeypatch)
 
-    tick.test_tick_asks_core_to_retry_a_failed_feed(vm)
+    tick.test_maintenance_asks_core_for_no_update(vm)
 
-    assert state["ticks"] == 1
-    assert ("touch", tick._FAIL_MARKER) in state["ssh"], "the .fail marker must be planted before the tick"
-    assert state["ssh"][-1] == ("rm", "-f", tick._FAIL_MARKER), "the planted .fail marker must be removed again"
-
-
-def test_an_update_that_is_not_a_retry_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
-    _state, vm = _retry_fixture(monkeypatch, trigger="apply")
-
-    with pytest.raises(AssertionError, match="must ask Core for a retry"):
-        tick.test_tick_asks_core_to_retry_a_failed_feed(vm)
+    assert state["runs"] == 1
+    assert ("rm", "-f", tick._FAIL_MARKER) in state["ssh"], "the planted .fail marker must be removed again"
+    assert state.get("settled"), "the change the test marked must be settled again"
 
 
-def test_a_retry_that_left_the_fail_marker_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
-    state, vm = _retry_fixture(monkeypatch, marker_left=True)
+def test_a_maintenance_that_asks_core_for_an_update_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    _state, vm = _maintenance_fixture(monkeypatch, asks=True)
 
-    with pytest.raises(AssertionError, match="the feed did not run again"):
-        tick.test_tick_asks_core_to_retry_a_failed_feed(vm)
-    assert state["ssh"][-1] == ("rm", "-f", tick._FAIL_MARKER), "the cleanup must run on a failure too"
+    with pytest.raises(AssertionError, match="asked Core for an Update"):
+        tick.test_maintenance_asks_core_for_no_update(vm)
+
+
+def test_a_maintenance_that_settles_the_change_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    _state, vm = _maintenance_fixture(monkeypatch, settles=True)
+
+    with pytest.raises(AssertionError, match="settled the pending change"):
+        tick.test_maintenance_asks_core_for_no_update(vm)
+
+
+def test_a_maintenance_that_consumes_the_fail_marker_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    state, vm = _maintenance_fixture(monkeypatch, consumes=True)
+
+    with pytest.raises(AssertionError, match="consumed the .fail marker"):
+        tick.test_maintenance_asks_core_for_no_update(vm)
+    assert ("rm", "-f", tick._FAIL_MARKER) in state["ssh"], "the cleanup must run on a failure too"
 
 
 def _reboot_ledger_fixture(
@@ -103,7 +114,7 @@ def _reboot_ledger_fixture(
                 return SimpleNamespace(returncode=0 if state["sentinel"] else 1, stdout="", stderr="")
             if args == ("/sbin/mount",):
                 return SimpleNamespace(returncode=0, stdout="tmpfs on /var (rw)\n", stderr="")
-            if args == (tick._PHP, tick._PFB_PHP, "tick"):
+            if args == (tick.h.PHP_BIN, "-f", tick.h.PFB_INC, "core_maintenance"):
                 state["tick_calls"] += 1
                 if own_row:
                     state["ledger"]["ss_refresh"] = {"last_run": 100, "next_due": 1000, "jitter": 0}

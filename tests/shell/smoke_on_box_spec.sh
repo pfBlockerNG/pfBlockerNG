@@ -1209,12 +1209,12 @@ STUBEOF
     It 'mints allow at pytest only for the exact single-shard maintenance case'
       When run sh "$SCRIPT" --ref HEAD --no-two-vm --scheduled-exception allow \
           --marker smoke --shard 0 --shard-total 1 \
-          --filter test_core_scheduled_maintenance_preserves_tick_duties
+          --filter test_core_scheduled_maintenance_applies_and_retries
       The status should equal 0
       The stderr should include 'running smoke'
       The line 1 of contents of file "$SCHEDULED_RUN_LOG" should equal 'exception=allow'
       The contents of file "$SCHEDULED_RUN_LOG" should include "$(printf 'arg=--marker\narg=smoke\n')"
-      The contents of file "$SCHEDULED_RUN_LOG" should include "$(printf 'arg=--filter\narg=test_core_scheduled_maintenance_preserves_tick_duties\n')"
+      The contents of file "$SCHEDULED_RUN_LOG" should include "$(printf 'arg=--filter\narg=test_core_scheduled_maintenance_applies_and_retries\n')"
       The contents of file "$SCHEDULED_RUN_LOG" should not include 'arg=--scheduled-exception'
     End
 
@@ -1244,7 +1244,7 @@ STUBEOF
     End
     It 'rejects nonliteral allow before ports, image transport, build or pytest'
       When run sh "$SCRIPT" --ref HEAD --no-two-vm --scheduled-exception "$1" \
-          --filter test_core_scheduled_maintenance_preserves_tick_duties
+          --filter test_core_scheduled_maintenance_applies_and_retries
       The status should not equal 0
       The stderr should include 'scheduled-exception'
       The file "$SPARSE_CHANNEL_FILE" should not be exist
@@ -1265,14 +1265,14 @@ STUBEOF
 
     Context 'broader and unrelated selection rows'
     Parameters
-      --marker repo --filter test_core_scheduled_maintenance_preserves_tick_duties
-      --marker 'smoke or repo' --filter test_core_scheduled_maintenance_preserves_tick_duties
-      --shard-total 2 --filter test_core_scheduled_maintenance_preserves_tick_duties
-      --shard 1 --filter test_core_scheduled_maintenance_preserves_tick_duties
+      --marker repo --filter test_core_scheduled_maintenance_applies_and_retries
+      --marker 'smoke or repo' --filter test_core_scheduled_maintenance_applies_and_retries
+      --shard-total 2 --filter test_core_scheduled_maintenance_applies_and_retries
+      --shard 1 --filter test_core_scheduled_maintenance_applies_and_retries
       --marker smoke
       --filter ''
       --filter test_core_scheduled_maintenance
-      --filter 'test_core_scheduled_maintenance_preserves_tick_duties or test_other'
+      --filter 'test_core_scheduled_maintenance_applies_and_retries or test_other'
       --filter test_scheduled_update_runs_core_feedphase_for_every_feed_kind
     End
     It 'rejects broader and unrelated selections before any expensive work'

@@ -60,7 +60,9 @@ final class CrowdsecTriggersTest extends TestCase
 			'core_settings_failed' => "{$this->dir}/core_settings_failed",
 		];
 		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
-			$this->core[] = $method;
+			if ($params !== ['pendingApply' => TRUE]) {	// issue #4599: a changed receive tells Core of its pending change, bouncer or not
+				$this->core[] = $method;
+			}
 			return ['status' => 200, 'body' => ['initialized' => TRUE, 'revision' => 1, 'projections' => []], 'error' => NULL];
 		};
 		$GLOBALS['pfb_test_filter_configure_calls'] = 0;

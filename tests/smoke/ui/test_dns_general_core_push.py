@@ -3,7 +3,7 @@
 config.xml is the only store of the settings Core models; the page that saves one tells Core once the write succeeded,
 and Core reads config.xml again through its settings adapter. With Core serving, a save of DNS Reply Logging leaves
 Core holding the saved value at the revision config.xml projects. With Core stopped, the save is written anyway and
-DNS General shows that Core has not read the settings yet; once Core is started it reads them, and the next tick
+DNS General shows that Core has not read the settings yet; once Core is started it reads them, and the next maintenance
 (which finds Core at config.xml's revision) clears the notice. The oracle is Core's own answer and config.xml read back
 over SSH, never the HTTP body.
 """
@@ -22,7 +22,7 @@ from ..test_smoke_core_api import (
     config_dns_settings,
     config_revision,
     core_dns,
-    run_tick,
+    run_maintenance,
     tell_core,
 )
 from .render_oracle import NO_INPUT_ERRORS
@@ -99,7 +99,7 @@ def test_a_dns_general_save_with_core_stopped_is_written_and_says_core_does_not_
 
     Given: DNS Reply Logging On in config.xml and in Core, then Core stopped
     When:  DNS General is saved with DNS Reply Logging unticked
-    Then:  config.xml holds Off and DNS General shows the notice; a started Core reads Off, a tick clears the notice
+    Then:  config.xml holds Off and DNS General shows the notice; a started Core reads Off, maintenance clears it
     """
     vm = smoke_vm
     with _core_in_step(vm), _both_parts_seeded(vm):
@@ -118,6 +118,6 @@ def test_a_dns_general_save_with_core_stopped_is_written_and_says_core_does_not_
         start = vm.ssh(f"{CORE_RC} start", timeout=60)
         assert start.returncode == 0, f"{CORE_RC} start failed: {start.stdout}{start.stderr}"
         await_core_dns(vm, config_dns_settings(vm))
-        run_tick(vm)
+        run_maintenance(vm)
 
         assert NOTICE not in _render(vm, webui), "Core holds the settings: the notice must be gone"

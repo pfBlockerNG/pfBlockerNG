@@ -3,8 +3,9 @@
 Node A (``pair.primary``) sends, node B (``pair.secondary``) receives. The previous build is the package ``prev_pkg``
 returns: the last devel commit before the per-field sync series, where the sender still keys off ``syncinterfaces``.
 The branch build is ``SMOKE_PKG``. ``ha_versions.install_build`` swaps a node between them and every phase prints a
-``PFB_HA_BUILD`` line (marker verdict, package name-version, code hash) for each node it touches. Scheduled ticks stay
-off (``.pfb_cron_disable``); both nodes are back on the branch build at baseline config before and after every test.
+``PFB_HA_BUILD`` line (marker verdict, package name-version, code hash) for each node it touches. Core's scheduled
+work stays off (``.pfb_cron_disable``); both nodes are back on the branch build at baseline config before and after
+every test.
 
   Scenario: both nodes upgrade from the previous build, the legacy checkbox checked or unchecked (row 6)
     Given both nodes run the previous build and A holds the legacy Sync page's stored values

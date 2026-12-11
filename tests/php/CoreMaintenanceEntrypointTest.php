@@ -19,6 +19,7 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 			$this->assertTrue(mkdir("{$this->dir}/{$sub}", 0755, TRUE));
 		}
 		file_put_contents("{$this->dir}/pending", 'pending apply');
+		file_put_contents("{$this->dir}/tls.pem", 'a certificate no transport wants');
 		file_put_contents("{$this->dir}/log/pfblockerng/pfblockerng.log", "maintenance log must remain unchanged\n");
 	}
 
@@ -47,11 +48,11 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 
 	public static function warningCanaryVerbs(): array
 	{
-		return ['maintenance CLI' => ['core_maintenance'], 'manual tick' => ['direct-tick']];
+		return ['maintenance CLI' => ['core_maintenance']];
 	}
 
 	#[DataProvider('warningCanaryVerbs')]
-	public function testUnsuppressedBuiltinWarningIsRejectedByRealTickAssertions(string $verb): void
+	public function testUnsuppressedBuiltinWarningIsRejectedByTheRealMaintenanceAssertions(string $verb): void
 	{
 		file_put_contents("{$this->dir}/warning-canary", 'unsuppressed');
 		$run = $this->runVerb($verb);
@@ -59,22 +60,22 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->dir}/warning-canary-missing");
 		$rejected = FALSE;
 		try {
-			$this->assertRealTickDuties($run);
+			$this->assertMaintenanceDuties($run);
 		} catch (AssertionFailedError $error) {
 			$rejected = TRUE;
 		}
-		$this->assertTrue($rejected, 'the real child/parent tick path must reject an unsuppressed builtin E_WARNING, including warning plus exit 0');
+		$this->assertTrue($rejected, 'the real child/parent maintenance path must reject an unsuppressed builtin E_WARNING, including warning plus exit 0');
 		$this->assertStringContainsString('warning-canary-missing', $run['stdout'] . $run['stderr'], 'rejection must expose the actual builtin warning, not an unrelated child failure');
 	}
 
 	#[DataProvider('warningCanaryVerbs')]
-	public function testSuppressedBuiltinWarningRemainsSilentAndRunsRealTick(string $verb): void
+	public function testSuppressedBuiltinWarningRemainsSilentAndRunsTheRealMaintenance(string $verb): void
 	{
 		file_put_contents("{$this->dir}/warning-canary", 'suppressed');
 		$run = $this->runVerb($verb);
 		$this->assertSame("before fopen\n", file_get_contents("{$this->dir}/warning-canary-reached"));
 		$this->assertFileDoesNotExist("{$this->dir}/warning-canary-missing");
-		$this->assertRealTickDuties($run);
+		$this->assertMaintenanceDuties($run);
 		$this->assertStringNotContainsString('warning-canary-missing', $run['stdout'] . $run['stderr'], '@-suppressed builtin warning stays silent');
 	}
 
@@ -85,10 +86,10 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 
 	/** Core decides from `maintenance.scheduledWorkDisabled`; a verb Core did run does its work, whatever the sentinel holds. */
 	#[DataProvider('sentinelContents')]
-	public function testTheVerbRunsTheTickWithTheSentinelPresent(string $content): void
+	public function testTheVerbRunsTheMaintenanceWithTheSentinelPresent(string $content): void
 	{
 		file_put_contents("{$this->dir}/db/pfb_outpost/.pfb_cron_disable", $content);
-		$this->assertRealTickDuties($this->runVerb('core_maintenance'));
+		$this->assertMaintenanceDuties($this->runVerb('core_maintenance'));
 	}
 
 	public static function disabledStates(): array
@@ -100,71 +101,51 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 		];
 	}
 
-	/** Core does not call the verb while the package is off or the sentinel is present; if something does, it runs the tick and exits 0. */
+	/** Core does not call the verb while the package is off or the sentinel is present; if something does, it runs the maintenance and exits 0. */
 	#[DataProvider('disabledStates')]
-	public function testTheVerbRunsTheTickAndExitsZeroWhateverTheGatesSay(bool $enabled, bool $sentinel): void
+	public function testTheVerbRunsTheMaintenanceAndExitsZeroWhateverTheGatesSay(bool $enabled, bool $sentinel): void
 	{
 		if ($sentinel) {
 			touch("{$this->dir}/db/pfb_outpost/.pfb_cron_disable");
 		}
-		$this->assertRealTickDuties($this->runVerb('core_maintenance', $enabled));
+		$this->assertMaintenanceDuties($this->runVerb('core_maintenance', $enabled));
 	}
 
-	public function testDirectTickRemainsLiveWhenPackageIsDisabled(): void
-	{
-		$this->assertRealTickDuties($this->runVerb('direct-tick', FALSE));
-	}
-
-	public function testMaintenanceStillAttemptsAFailedFeedRetry(): void
+	/** Issue #4599: Core's scheduler retries a failed feed; the maintenance asks for no retry Update. */
+	public function testMaintenanceLeavesAFailedFeedToCore(): void
 	{
 		unlink("{$this->dir}/pending");
 		mkdir("{$this->dir}/db/pfblockerng/core/original", 0755, TRUE);
 		touch("{$this->dir}/db/pfblockerng/core/original/maintenance_v4.fail");
 		$run = $this->runVerb('core_maintenance');
 		$this->assertSame(0, $run['exit'], $run['stdout'] . $run['stderr']);
-		$this->assertStringContainsString('did not start the retry Update',
-			(string) file_get_contents("{$this->dir}/notices.json"), 'failed-feed fixture really reaches retry admission');
-		$this->assertFileExists("{$this->dir}/db/pfblockerng/core/original/maintenance_v4.fail", 'failed retry admission retains work');
+		$this->assertStringNotContainsString('retry Update', (string) file_get_contents("{$this->dir}/notices.json"), 'no retry was asked for');
+		$this->assertFileExists("{$this->dir}/db/pfblockerng/core/original/maintenance_v4.fail");
 		$this->assertFileExists("{$this->dir}/settings-failed");
-		$this->assertDutyLocksTaken();
 	}
 
-	/** The tick opened the bounded lock of its duty: the SafeSearch refresh ran (issue #4598 retired the apply reconciliation). */
-	private function assertDutyLocksTaken(): void
+	private function assertMaintenanceDuties(array $run): void
 	{
-		foreach (['pfb_ss_refresh.lock'] as $lock) {
-			$this->assertFileExists("{$this->dir}/db/pfb_outpost/{$lock}", "real tick reached {$lock}");
-		}
-	}
-
-	private function assertRealTickDuties(array $run): void
-	{
-		$this->assertSame([], $run['warnings'], 'real tick must emit no unsuppressed warnings, regardless of child exit status: ' . json_encode($run['warnings']));
+		$this->assertSame([], $run['warnings'], 'the real maintenance must emit no unsuppressed warnings, regardless of child exit status: ' . json_encode($run['warnings']));
 		$this->assertSame(0, $run['exit'], $run['stdout'] . $run['stderr']);
 		$this->assertFileExists("{$this->dir}/initialized");
-		$this->assertFileExists("{$this->dir}/settings-failed", 'the real tick attempted its Core settings notice');
-		$this->assertDutyLocksTaken();
-		$this->assertFileDoesNotExist("{$this->dir}/db/pfb_outpost/pfb_due_ledger.json", 'the tick keeps no SafeSearch or reconciliation ledger entry');
-		$notices = (string) file_get_contents("{$this->dir}/notices.json");
-		$this->assertStringContainsString('did not start the apply Update', $notices, 'tick-shaped fixture has a real pending apply');
-		$this->assertSame('pending apply', file_get_contents("{$this->dir}/pending"), 'failed admission retains pending work');
+		$this->assertFileExists("{$this->dir}/settings-failed", 'the real maintenance attempted its Core settings notice');
+		$this->assertFileDoesNotExist("{$this->dir}/db/pfb_outpost/pfb_due_ledger.json", 'the maintenance keeps no ledger entry');
+		// issue #4599: Core's scheduler starts the apply of the pending change; the maintenance asks for no Update
+		$this->assertStringNotContainsString('apply Update', (string) file_get_contents("{$this->dir}/notices.json"), 'no apply was asked for');
+		$this->assertSame('pending apply', file_get_contents("{$this->dir}/pending"), 'the pending change waits for Core\'s apply');
+		$this->assertFileDoesNotExist("{$this->dir}/tls.pem", 'the certificate refresh works on the test\'s file, never the host\'s');
 	}
 
-	public function testAbsentSentinelRunsTheExistingTickWithNoStdinRequest(): void
+	public function testAbsentSentinelRunsTheMaintenanceWithNoStdinRequest(): void
 	{
-		$this->assertRealTickDuties($this->runVerb('core_maintenance'));
+		$this->assertMaintenanceDuties($this->runVerb('core_maintenance'));
 	}
 
 	public function testDirectoryIsNotASentinel(): void
 	{
 		mkdir("{$this->dir}/db/pfb_outpost/.pfb_cron_disable");
-		$this->assertRealTickDuties($this->runVerb('core_maintenance'));
-	}
-
-	public function testDirectTickRemainsLiveWithTheSentinelPresent(): void
-	{
-		touch("{$this->dir}/db/pfb_outpost/.pfb_cron_disable");
-		$this->assertRealTickDuties($this->runVerb('direct-tick'));
+		$this->assertMaintenanceDuties($this->runVerb('core_maintenance'));
 	}
 
 	public function testWrongVerbDoesNotRunMaintenance(): void

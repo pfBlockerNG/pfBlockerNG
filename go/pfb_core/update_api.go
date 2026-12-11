@@ -19,13 +19,15 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
 // newUpdates builds Core's scheduler and Update gate for --update-cmd. An empty path means no scheduler, and both are nil.
 // The optional maintenance command owns a distinct worker lane and fixed maintenance.log receipts in stateDir; the Update log,
 // scheduler state and Update receipts remain independent. The schedule is read in the --zoneinfo zone (empty: the local zone).
 // A loop (--update-loop) makes each Update run the Core Updater loop with its paths instead of the program.
-func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.Loop, st *settings.Store, lanes *laneSettings, logf func(string, ...any), onDone ...func()) (*scheduler.Scheduler, *update.Gate) {
+// wake (may be nil) runs after each maintenance run: pfB-DNS reads the platform again (issue #4599).
+func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.Loop, st *settings.Store, lanes *laneSettings, logf func(string, ...any), wake func(), onDone ...func()) (*scheduler.Scheduler, *update.Gate) {
 	if path == "" {
 		return nil, nil
 	}
@@ -47,10 +49,18 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 		logDir = loop.LogDir
 	}
 	tick := withLogTrim(maintenance(maintenancePath, stateDir), hold, logTrimmer(logDir, lanes), logf)
+	if run := tick; run != nil && wake != nil {
+		tick = func(ctx context.Context) error {
+			err := run(ctx)
+			wake() // after the job: it rewrites a renewed Resolver certificate the wake hands to the gateway (#3515)
+			return err
+		}
+	}
 	zone := hostZone(zoneinfo, logf)
 	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
 		LogPath: logPath, Loc: time.Local, Zone: zone, Logf: logf, Maintenance: gateMaintenance(tick, lanes, logf),
-		ManifestMissing: manifestMissing(loop, st), Recorded: ended, Off: packageOff(st), ApplyOwed: applyOwed(stateDir, st, zone)})
+		ManifestMissing: manifestMissing(loop, st), FeedFailed: feedFailed(loop, st), Recorded: ended, Off: packageOff(st), ApplyOwed: applyOwed(stateDir, st, zone),
+		NoticeApply: applyDue(stateDir, st, zone, false)})
 	command := &update.Command{Path: path, Loop: loop}
 	gate = update.New(logPath, nil, sched.Done)
 	gate.Admit = command.Admit
@@ -62,10 +72,13 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	}
 	var broken atomic.Bool
 	gate.Launch = func(ctx context.Context, lease *update.Admission, req update.Request, log *os.File) (update.Result, error) {
-		if _, err := st.Reload(ctx); err != nil && ctx.Err() == nil && broken.CompareAndSwap(false, true) {
+		_, err := st.Reload(ctx)
+		if err != nil && ctx.Err() == nil && broken.CompareAndSwap(false, true) {
 			logf("the settings could not be read again before the Update, the values read last are used: %v", err)
 		} else if err == nil {
 			broken.Store(false)
+			// issue #4599: only a fresh read: the record read before it may be one an apply already took
+			req = recordedLifecycle(st, req)
 		}
 		return lease.Launch(ctx, command, req, log)
 	}
@@ -101,15 +114,60 @@ func manifestMissing(loop *update.Loop, st *settings.Store) func() bool {
 	}
 }
 
-// applyOwed is the scheduler's test of issue #4598: an apply failed and none succeeded since (update.ApplyOwed), scheduled
-// work is on, and the package is off or now is inside the apply window, read in zone (nil: time.Local) as the Updater reads it.
+// recordedLifecycle is req, an apply asked for without a lifecycle or package operation carrying the install lifecycle the
+// platform recorded for it (issue #4599, #3977: a package resync that could not start its Update), when the settings just
+// read again hold one that StartUpdate would take; any other request as it is.
+func recordedLifecycle(st *settings.Store, req update.Request) update.Request {
+	if req.Trigger != "apply" || req.Lifecycle != "" || req.PkgOp != "" {
+		return req
+	}
+	if lifecycle, pkgOp := st.RecordedLifecycle(); lifecycle == "install" && (pkgOp == "" || slices.Contains(hooks.PkgOps, pkgOp)) {
+		req.Lifecycle, req.PkgOp = lifecycle, pkgOp
+	}
+	return req
+}
+
+// feedFailed is the scheduler's test of issue #4599 for a loop with a database folder (nil otherwise): an enabled feed of the
+// model has the fail marker its feed stage leaves after a failed download, <name>.fail, in its kind's folder: "original" for
+// IPv4 and IPv6 feeds, "dnsbl" for DNSBL feeds. The retry is scheduled work: the off switch holds it back.
+func feedFailed(loop *update.Loop, st *settings.Store) func(schedule.Model) bool {
+	if loop == nil || loop.DBDir == "" {
+		return nil
+	}
+	folders := map[string]string{"ipv4": "original", "ipv6": "original", "dnsbl": "dnsbl"}
+	return func(m schedule.Model) bool {
+		snap, err := st.Get([]string{"ingest"})
+		if err != nil || !snap.Initialized || snap.Projections[0].Value["scheduledWorkDisabled"] == true {
+			return false
+		}
+		for _, e := range m.Entries {
+			kind, name, _ := strings.Cut(e.ID, ":")
+			if folder, ok := folders[kind]; ok && e.Enabled && feedstage.ValidName(name) {
+				if _, err := os.Lstat(filepath.Join(loop.DBDir, folder, name+".fail")); err == nil {
+					return true
+				}
+			}
+		}
+		return false
+	}
+}
+
+// applyOwed is the scheduler's test of issue #4598: an apply failed and none succeeded since (update.ApplyOwed), or the
+// platform holds a change that waits for one (issue #4599), scheduled work is on, and the package is off or now is inside the
+// apply window, read in zone (nil: time.Local) as the Updater reads it.
 func applyOwed(stateDir string, st *settings.Store, zone func() *time.Location) func() bool {
+	return applyDue(stateDir, st, zone, true)
+}
+
+// applyDue is applyOwed, and with scheduled false the test of an HA receive's notice of a pending change (issue #4599): an
+// event, as a page save's apply is, so the scheduled-work off switch does not hold it back.
+func applyDue(stateDir string, st *settings.Store, zone func() *time.Location, scheduled bool) func() bool {
 	return func() bool {
-		if !update.ApplyOwed(stateDir) {
+		if !update.ApplyOwed(stateDir) && !st.PendingApply() {
 			return false
 		}
 		snap, err := st.Get([]string{"ingest"})
-		if err != nil || !snap.Initialized || snap.Projections[0].Value["scheduledWorkDisabled"] == true {
+		if err != nil || !snap.Initialized || scheduled && snap.Projections[0].Value["scheduledWorkDisabled"] == true {
 			return false
 		}
 		if snap.Projections[0].Value["packageDisabled"] == true {
@@ -127,7 +185,7 @@ func applyOwed(stateDir string, st *settings.Store, zone func() *time.Location) 
 }
 
 // refreshingRun is run with the settings read again from their backend before each Update, as SettingsChanged reads them
-// (issue #3975): the interface addresses and the proxy change outside Core, and the Outpost's tick that tells Core is up to 15
+// (issue #3975): the interface addresses and the proxy change outside Core, and the maintenance run that tells Core is up to 15
 // minutes away. A failed read keeps the values in memory, is logged once per outage, and the Update runs on them.
 func refreshingRun(st *settings.Store, run update.RunFunc, logf func(string, ...any)) update.RunFunc {
 	var broken atomic.Bool

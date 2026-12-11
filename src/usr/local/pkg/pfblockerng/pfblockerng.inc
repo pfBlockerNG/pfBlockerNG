@@ -187,7 +187,7 @@ function pfb_lint_response(array $server, array $post, callable $allowed, callab
 
 /**
  * Why a call to Core gave no usable answer, as one line: the transport's error, else Core's own `code: message`; NULL when it
- * answered 200 with a reply object. For the Update page (issue #3941), which relays Core's answers to a person, and the tick.
+ * answered 200 with a reply object. For the Update page (issue #3941), which relays Core's answers to a person, and the maintenance.
  * Whether Core was reached at all is `status === 0` (no HTTP reply came): a Core that answered with an error is up.
  *
  * @param array{status: int, body: ?array, error: ?string} $answer pfb_core_call()'s answer
@@ -436,7 +436,7 @@ const PFB_RESYNC_START_TICK_US = 100000;
  * yet, answers `unavailable` (starting) or `conflict` (its own due Update runs) is asked again, $sleep apart, up to
  * PFB_RESYNC_START_TRIES times: never minutes, `pkg` waits on it. The change is marked pending first, so an admitted Update that
  * dies before its apply leaves it for the next one. NULL once Core started the Update; otherwise why not, as one line, and the
- * lifecycle, when there is one, is recorded for the tick's next apply (pfb_resync_lifecycle_record()). No PHP pass applies the
+ * lifecycle, when there is one, is recorded for Core's next apply (pfb_resync_lifecycle_record()). No PHP pass applies the
  * change.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
@@ -474,7 +474,7 @@ function pfb_resync_update_start(callable $call, callable $sleep, ?string $lifec
 	}
 }
 
-/** #3977: the install lifecycle a package resync could not hand Core, for the tick's next apply. */
+/** #3977: the install lifecycle a package resync could not hand Core, for Core's next apply (issue #4599). */
 function pfb_resync_lifecycle_file(): string {
 	global $pfb;
 	return "{$pfb['outpostdir']}/pfb_resync_lifecycle.json";
@@ -482,8 +482,8 @@ function pfb_resync_lifecycle_file(): string {
 
 /**
  * Record $lifecycle (`lifecycle`, optional `pkgOp`) through a temporary file and a rename: a reader sees all of it or none. The
- * record waits for an Update that carries it: the tick starts an `apply` while it exists, and only that Update's admission, or
- * that of a later resync, removes it.
+ * record waits for an Update that carries it: Core reads it through the settings adapter and starts an `apply` while it exists
+ * (issue #4599), and only the apply that carried it (pfb_resync_lifecycle_carried()), or a later resync's admission, removes it.
  */
 function pfb_resync_lifecycle_record(array $lifecycle): void {
 	$file = pfb_resync_lifecycle_file();
@@ -524,6 +524,19 @@ function pfb_resync_lifecycle_drop(string $bytes): void {
 		@unlink($claim);
 	} elseif (!@rename($claim, $file)) {
 		pfb_logger("\nPackage resync: the install lifecycle could not be put back [ {$claim} ]: the hooks will not see it\n", 1);
+	}
+}
+
+/**
+ * The Update that carries $lifecycle to its hooks has applied (issue #4599): the record holding that lifecycle is
+ * removed (pfb_resync_lifecycle_drop()), and a record holding another, written by a later resync, is kept for the next apply.
+ *
+ * @param array{lifecycle: string, pkgOp?: string} $lifecycle
+ */
+function pfb_resync_lifecycle_carried(array $lifecycle): void {
+	$recorded = @file_get_contents(pfb_resync_lifecycle_file());
+	if ($recorded !== FALSE && pfb_resync_lifecycle_read($recorded) === $lifecycle) {
+		pfb_resync_lifecycle_drop($recorded);
 	}
 }
 
@@ -577,11 +590,17 @@ function pfb_cli_deprecation_warning(string $verb): string {
 
 /**
  * The stderr line of a pfblockerng.php verb the cutover retired (#3977): the Extra and GeoIP verbs, whose work Core runs as
- * stage 5 of the Update that needs it; '' for any other verb. The page exits 1 after it.
+ * stage 5 of the Update that needs it, and (issue #4599) the tick's verbs and the SafeSearch refresh; '' for any other verb.
+ * The page exits 1 after it.
  */
 function pfb_cli_retired_verb(string $verb): string {
-	return in_array($verb, ['dc', 'dcc', 'bu', 'uc', 'gc', 'ugc', 'al', 'asn', 'asn_shell', 'bl', 'bls'], TRUE)
-	    ? "pfblockerng.php {$verb}: retired: Core runs Extras and GeoIP conversion\n" : '';
+	return match (TRUE) {
+		in_array($verb, ['dc', 'dcc', 'bu', 'uc', 'gc', 'ugc', 'al', 'asn', 'asn_shell', 'bl', 'bls'], TRUE)
+			=> "pfblockerng.php {$verb}: retired: Core runs Extras and GeoIP conversion\n",
+		in_array($verb, ['tick', 'cron-tick', 'ss_refresh'], TRUE)
+			=> "pfblockerng.php {$verb}: retired: Core schedules every Update and runs the quarter-hour maintenance\n",
+		default => '',
+	};
 }
 
 /**
@@ -824,7 +843,6 @@ $pfb['pass_status']		= '/usr/local/etc/pfb_pass_status.json';
 
 $pfb['dnsbl_conf']	= '/var/unbound/pfb_dnsbl_lighty.conf';	// issue #4053: retired, removed by pfb_dnsbl_webserver_retire()
 $pfb['dnsbl_cert']	= '/var/unbound/dnsbl_cert.pem';		// issue #4053: retired, removed by pfb_dnsbl_webserver_retire()
-$pfb['unbound_py_ss']	= '/var/unbound/pfb_py_ss.txt';
 $pfb['unbound_py_hsts']	= '/var/unbound/pfb_py_hsts.txt';	// issue #4053: retired HSTS preload list, removed by pfb_dnsbl_webserver_retire()
 $pfb['dnsbl_snapshot']	= '/usr/local/etc/pfb_core/dnsbl.snapshot';	// the DNSBL snapshot the Update worker writes and Core's pfB-DNS serves (issue #4303)
 $pfb['unbound_py_vip']	= '/var/unbound/pfb_py_vip';		// issue #4053: retired VIP-generation marker, removed by pfb_dnsbl_webserver_retire()
@@ -3004,7 +3022,7 @@ if (!defined('PFB_LIST_SCRIPT_TIMEOUT')) {
 // Ceiling (seconds) for a nested `pfblockerng.php` re-entry launched from inside an
 // update pass (issue #2016). Generous on purpose: it must exceed a full MaxMind +
 // blacklist download pass on a slow link, and its only job is to stop a stalled child
-// from holding the pass -- and pfblockerng_tick()'s log-maintenance gate -- open forever.
+// from holding the pass -- and pfblockerng_maintenance()'s log-maintenance gate -- open forever.
 // Since issue #2851 it is also the ABSENT/INVALID value of the configurable budget
 // (General -> Advanced, 'Database download timeout'), so a degraded setting lands here.
 if (!defined('PFB_REENTRY_TIMEOUT')) {
@@ -6874,8 +6892,18 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		$applied = pfb_pending_changes_marker() . '.applied';
 		$pending = ($marked !== NULL && $marked !== (is_file($applied) ? @file_get_contents($applied) : FALSE))
 			|| pfb_due_ledger_is_pending('cron', (string) $pfb['outpostdir']);
-		return ['version' => 1, 'revision' => pfb_core_settings_revision($settings), 'settings' => $settings,
-			'platform' => ['pendingToken' => $token, 'pendingApply' => $pending]];
+		$platform = ['pendingToken' => $token, 'pendingApply' => $pending];
+		// issue #4599: an install lifecycle the resync could not hand Core waits for the apply that carries it (#3977)
+		$recorded = is_file(pfb_resync_lifecycle_file()) ? @file_get_contents(pfb_resync_lifecycle_file()) : FALSE;
+		$lifecycle = $recorded === FALSE ? NULL : pfb_resync_lifecycle_read($recorded);
+		if ($lifecycle !== NULL) {
+			$platform['pendingApply'] = TRUE;
+			$platform['lifecycle'] = $lifecycle;
+		} elseif ($recorded !== FALSE) {
+			pfb_resync_lifecycle_drop($recorded);
+			pfb_logger("\nPackage resync: the recorded install lifecycle was unreadable and was discarded\n", 1);
+		}
+		return ['version' => 1, 'revision' => pfb_core_settings_revision($settings), 'settings' => $settings, 'platform' => $platform];
 	}
 	$fields = pfb_core_dns_fields();
 	$dnsLists = pfb_core_dns_list_fields();
@@ -7026,16 +7054,19 @@ function pfb_core_settings_serve(string $stdin): string {
 /**
  * Tell Core that config.xml's settings (`settings/dns`, the feed projections) may have changed (issue #3924): Core reads them again
  * through its settings adapter.
- * Forced (a page save, after its write_config()) always tells; unforced (the tick) asks Core's revision first and tells only when it
- * is not the one config.xml projects, so a restore, a revert or an HA receive reaches Core by the next tick. NULL when Core was told
- * (or agrees), else the reason: logged once per outage and kept in $pfb['core_settings_failed'] until a notice succeeds, which the next
- * tick retries by finding Core's revision still different. A failure never undoes the change.
+ * Forced (a page save, after its write_config()) always tells; unforced (the quarter-hour maintenance) asks Core's revision first and
+ * tells only when it is not the one config.xml projects, so a restore or a revert reaches Core by the next maintenance run. NULL when
+ * Core was told (or agrees), else the reason: logged once per outage and kept in $pfb['core_settings_failed'] until a notice succeeds,
+ * which the next maintenance run retries by finding Core's revision still different. A failure never undoes the change.
+ * With $pending_apply (an HA receive, issue #4599) a forced notice also says a change waits for an apply: Core starts it at once
+ * inside the apply window, else when the window opens, as for any pending change.
  *
  * @param ?callable $call pfb_core_call() by default (a test seam)
  * @param ?int $generation set to the pfB-DNS reconfigure generation Core's answer names (issue #4303), else NULL
  * @param ?string $instance set to the Core instance that generation belongs to (dnsInstance, issue #4459); both are set, or neither
  */
-function pfb_core_settings_changed(?callable $call = NULL, bool $force = FALSE, ?int &$generation = NULL, ?string &$instance = NULL): ?string {
+function pfb_core_settings_changed(?callable $call = NULL, bool $force = FALSE, ?int &$generation = NULL, ?string &$instance = NULL,
+    bool $pending_apply = FALSE): ?string {
 	global $pfb;
 	$call ??= 'pfb_core_call';
 	$answered = static fn(array $r): bool => $r['status'] === 200 && $r['body'] !== NULL;
@@ -7053,7 +7084,7 @@ function pfb_core_settings_changed(?callable $call = NULL, bool $force = FALSE, 
 	}
 	$generation = $instance = NULL;
 	if ($tell) {
-		$r = $call('SettingsChanged', []);
+		$r = $call('SettingsChanged', $pending_apply ? ['pendingApply' => TRUE] : []);
 		$reason = $answered($r) ? NULL : $failure($r);
 		if ($reason === NULL && is_int($r['body']['dnsGeneration'] ?? NULL) && is_string($r['body']['dnsInstance'] ?? NULL)) {
 			[$generation, $instance] = [$r['body']['dnsGeneration'], $r['body']['dnsInstance']];
@@ -7979,9 +8010,9 @@ function pfb_dns_proxy_certificate_export(?string $path = NULL): ?string {
  * Keep the gateway's certificate file as the one selected on the DNS General page (dns/pfb_dns_sslcertref): the root-only file written
  * (pfb_dns_proxy_certificate_export()) while an encrypted transport is wanted; the file and any copy an earlier build left in the Unbound
  * chroot are removed otherwise, so that no key stays on disk for a service that does not use it. The Outpost hands the file's content to
- * the running gateway at the reconcile that follows (the apply's settings change, the cron tick's interface check). A certificate that
+ * the running gateway at the reconcile that follows (the apply's settings change, Core's wake after its maintenance). A certificate that
  * cannot be written is a notice, one per distinct reason (pfb_dns_proxy_notify()); the file keeps the one it has, and the next apply or
- * tick tries again.
+ * maintenance tries again.
  *
  * @return bool FALSE iff a certificate is wanted and could not be written
  */
@@ -8001,7 +8032,7 @@ function pfb_dns_proxy_certificate_refresh(bool $wanted): bool {
 	return $why === NULL;
 }
 
-/** The cron tick's share of the certificate: the file follows the certificate selected on the DNS General page (dns/pfb_dns_sslcertref) between applies, and the tick's reconcile hands a renewal to the running gateway without an apply or a restart. */
+/** The maintenance's share of the certificate: the file follows the certificate selected on the DNS General page (dns/pfb_dns_sslcertref) between applies, and Core's wake after the maintenance hands a renewal to the running gateway without an apply or a restart (issue #4599). */
 function pfb_dns_proxy_certificate_sync(): void {
 	pfb_dns_proxy_certificate_refresh(pfb_dns_proxy_unbound_serves() && pfb_dns_proxy_tls_wanted());
 }
@@ -8342,7 +8373,7 @@ function pfb_dns_proxy_backend_port(): string {
 /**
  * Why a READY gateway's Unbound backend does not serve it, as the Service line and the startup notice both say it (issue #3848): the Resolver is
  * disabled (nothing starts it), the gateway forwards to a pair the clause in the moved Resolver no longer names (its loopback address changed;
- * Core follows it once it reads the platform data again, at the next tick), or Unbound is not running (pfb_dns_proxy_upstream_ready()):
+ * Core follows it once the Outpost reads the platform again, within five minutes), or Unbound is not running (pfb_dns_proxy_upstream_ready()):
  * pfB-DNS then forwards to the fallback servers itself until Unbound is back (issue #4298). Standalone mode has no Unbound backend.
  *
  * @param array<string,mixed>|null $applied the gateway's validated applied status (pfb_dns_proxy_applied_status())
@@ -8358,7 +8389,7 @@ function pfb_dns_proxy_backend_problem(?array $applied): ?string {
 	}
 	if (pfb_dns_proxy_upstream_stale($applied)) {
 		return "the gateway forwards to {$applied['upstream']}, but the clause in the Resolver names Unbound's backend on " .
-		    pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()) . '; pfB-DNS follows it at the next tick';
+		    pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()) . '; pfB-DNS follows it within five minutes';
 	}
 	return $running ? NULL : 'Unbound is not running, so pfB-DNS forwards to the fallback DNS servers';
 }
@@ -11009,7 +11040,7 @@ function pfb_software_provenance_ok(): bool {
 	return pfb_software_is_our_build(pfb_pkg_installed_repo(pfb_pkg_installed_name()));
 }
 
-// issue #1204: hidden sentinel in the driver's folder suppressing the scheduled cron-tick verb without
+// issue #1204: hidden sentinel in the driver's folder suppressing Core's scheduled work (issue #4599) without
 // touching config.xml (house pattern: PFB_SOFTWARE_PANEL_OVERRIDE above). Presence-only
 // -- the file's content is never read. $path/$dbdir are injectable for off-box tests.
 function pfb_cron_disable_path(?string $dbdir = NULL): string {
@@ -13248,100 +13279,6 @@ function pfb_dnsbl_webserver_retire(): void {
 }
 
 
-// Resolve a SafeSearch CNAME target (e.g. safe.duckduckgo.com) to its current A/AAAA via the
-// configured external DNS server — the baked-fallback IPs in the SafeSearch CSV (issue #149);
-// the pfB-DNS gateway uses them only when the live CNAME chase fails. Returns array($v4, $v6), each
-// '' when unresolved. PFBL-01: $target is built into an exec() command line (escapeshellarg()
-// handles quoting) and must ALSO validate as a domain via pfb_filter(PFB_FILTER_DOMAIN) first —
-// semantic validation and shell quoting are distinct layers. A rejected value returns array('',
-// '') with no command run (same shape as a failed resolution); pinned by
-// tests/php/PfbFilterContractTest.php.
-function pfb_ss_resolve_target($target) {
-	global $pfb;
-
-	if (empty($target)) {
-		return array('', '');
-	}
-
-	// PFBL-01: validate the target as a domain before any command is composed.
-	$filtered = pfb_filter($target, PFB_FILTER_DOMAIN, 'pfb_ss_resolve_target');
-	if (empty($filtered)) {
-		pfb_logger("\npfb_ss_resolve_target: SafeSearch target failed validation [ " .
-			substr(htmlspecialchars((string) $target), 0, 100) . " ] *skipping*", 2);
-		return array('', '');
-	}
-
-	$target_esc = escapeshellarg($filtered);
-	$extdns_esc = escapeshellarg("@{$pfb['extdns']}");
-	// Injectable resolver binary (#723): tests stub it so a unit run never emits real
-	// DNS traffic (a box with a loopback resolver made the real exec succeed and the
-	// off-appliance test fail). Production default unchanged.
-	$drill_esc = escapeshellarg($pfb['drill'] ?? '/usr/bin/drill');
-	// Bound the transient drill | awk pipeline as a whole. FreeBSD timeout's default
-	// reaper mode kills every descendant on expiry; --foreground would orphan awk/drill.
-	$timeout_esc = escapeshellarg($pfb['timeout'] ?? '/usr/bin/timeout');
-
-	$out4 = array();
-	$ret4 = 0;
-	$pipeline4 = "{$drill_esc} A {$target_esc} {$extdns_esc} | /usr/bin/awk '/[ \\t]IN[ \\t]+A[ \\t]/ {print \$5; exit}'";
-	exec("{$timeout_esc} -s TERM -k 5 30 /bin/sh -c " . escapeshellarg($pipeline4), $out4, $ret4);
-	if ($ret4 === 124) {
-		pfb_logger("\npfb_ss_resolve_target: A lookup TIMED OUT (killed); treating as unresolved\n", 2);
-		$v4 = '';
-	} else {
-		$v4 = filter_var(trim($out4[0] ?? ''), FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) ?: '';
-	}
-
-	$out6 = array();
-	$ret6 = 0;
-	$pipeline6 = "{$drill_esc} AAAA {$target_esc} {$extdns_esc} | /usr/bin/awk '/[ \\t]IN[ \\t]+AAAA[ \\t]/ {print \$5; exit}'";
-	exec("{$timeout_esc} -s TERM -k 5 30 /bin/sh -c " . escapeshellarg($pipeline6), $out6, $ret6);
-	if ($ret6 === 124) {
-		pfb_logger("\npfb_ss_resolve_target: AAAA lookup TIMED OUT (killed); treating as unresolved\n", 2);
-		$v6 = '';
-	} else {
-		$v6 = filter_var(trim($out6[0] ?? ''), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) ?: '';
-	}
-
-	return array($v4, $v6);
-}
-
-// Pure transform behind pfblockerng_ss_refresh(): given the SafeSearch CSV lines
-// and a $resolver($target) => array($v4, $v6) callable, refresh the baked #2-fallback
-// IPs on each CNAME row (domain,cname,target,v4,v6) in place; every other row is kept
-// verbatim. Re-resolution failure (empty result) KEEPS the prior baked IP (never
-// blanks a good value). Each distinct target is resolved once. Returns
-// array($out_lines, $changed). Side-effect-free so it is unit-testable off-appliance.
-function pfb_ss_refresh_lines(array $lines, callable $resolver) {
-	$resolved = array();	// target => array(v4, v6), resolved once per target
-	$changed = FALSE;
-	$out = array();
-	foreach ($lines as $line) {
-		$cols = explode(',', $line);
-
-		// CNAME row: domain,cname,target,baked_v4,baked_v6
-		if (count($cols) === 5 && $cols[1] === 'cname') {
-			$target = $cols[2];
-			if (!isset($resolved[$target])) {
-				$resolved[$target] = $resolver($target);
-			}
-			list($v4, $v6) = $resolved[$target];
-
-			// Keep the prior baked IP when re-resolution fails (don't blank it).
-			$v4 = $v4 ?: $cols[3];
-			$v6 = $v6 ?: $cols[4];
-			if ($v4 !== $cols[3] || $v6 !== $cols[4]) {
-				$changed = TRUE;
-			}
-			$out[] = "{$cols[0]},cname,{$target},{$v4},{$v6}";
-		} else {
-			$out[] = $line;
-		}
-	}
-
-	return array($out, $changed);
-}
-
 // #740 install/upgrade migration: the shipped DoH-block conf's dead 'yandex.dns' local-zone
 // token (never a real hostname) is now 'dns.yandex'; an install with 'yandex.dns' still
 // selected in its 'safesearch_doh_list' CSV would silently lose that selection. Migrates the
@@ -13370,39 +13307,6 @@ function pfb_ss_doh_list_yandex_migrate($stored) {
 	}
 
 	return implode(',', $migrated);
-}
-
-// SafeSearch CNAME fallback freshness (issue #149). Light cron task: re-resolve each
-// CNAME target in the SafeSearch CSV and refresh its baked #2-fallback IPs in place.
-// On change, rewrite the CSV and touch the reload sentinel so the pfB-DNS gateway picks up
-// the new IPs without a full DNSBL rebuild. No-op when the CSV or its CNAME rows are
-// absent (or nothing changed). Pure row transform lives in pfb_ss_refresh_lines().
-function pfblockerng_ss_refresh() {
-	global $pfb;
-	pfb_global();
-
-	$ss_file = $pfb['unbound_py_ss'];
-	if (!file_exists($ss_file)) {
-		return;
-	}
-
-	$lines = file($ss_file, FILE_IGNORE_NEW_LINES);
-	if (empty($lines)) {
-		return;
-	}
-
-	list($out, $changed) = pfb_ss_refresh_lines($lines, 'pfb_ss_resolve_target');
-
-	if ($changed && pfb_ss_publish(implode("\n", $out) . "\n")) {
-		touch("{$pfb['dnsbl_file']}.reload");
-		pfb_logger("\n SafeSearch CNAME fallback IPs refreshed", 1);
-	}
-}
-
-/** Publish the decider's SafeSearch CSV whole when $rows differ from it (issue #4201). TRUE when it was replaced: the gateway reloads it. */
-function pfb_ss_publish(string $rows): bool {
-	global $pfb;
-	return @file_get_contents($pfb['unbound_py_ss']) !== $rows && pfb_unbound_py_atomic_write($pfb['unbound_py_ss'], $rows);
 }
 
 /**
@@ -15210,7 +15114,7 @@ function pfb_unbound_control_exec(string $cmd, string $label, ?array &$lines = N
 
 
 // ADR-61: is DNSBL caught up with what it was told to become? #3977: pfB-DNS takes the DNSBL data from Core on its own, so DNSBL
-// is converged while pfB-DNS hosts the module and runs. Reused by pfb_reload_unbound()'s apply-stage writer/clearer and by the tick.
+// is converged while pfB-DNS hosts the module and runs. Reused by pfb_reload_unbound()'s apply-stage writer/clearer and by the maintenance.
 function pfb_dnsbl_converged(): bool {
 	return pfb_unbound_py_host_running();
 }
@@ -19385,11 +19289,9 @@ function pfb_close_sqlite($db_handle) {
 
 // TRUE when a pfBlockerNG UPDATE pass (cron/update/pfb_trigger/forcecheck/dcc/bl, or the Update Core runs) is
 // currently running -- deliberately not the whole process list of pfBlockerNG verbs:
-//   - EXCLUDES 'tick' AND 'cron-tick' (the scheduled tick's own verb): the only caller is
-//     pfblockerng_tick() itself (the scheduled log maintenance gate at its tail), and a tick
-//     always sees its OWN process in `ps` -- including it here would make the gate permanently
-//     closed. Hence (?![-\w]) rather than \b: a hyphen SATISFIES \b, so a bare 'cron' arm would
-//     match the 'cron-tick' process (issue #1204).
+//   - EXCLUDES the `core_maintenance` verb of pfblockerng.inc: its caller is pfblockerng_maintenance() itself (the
+//     log maintenance gate), which always sees its OWN process in `ps`. (?![-\w]) rather than \b: a hyphen
+//     SATISFIES \b, so a bare 'cron' arm would match a 'cron-…' verb (issue #1204).
 //   - INCLUDES the `core_update` verb of pfblockerng.inc, the Update Core runs (issue #3941), whose PHP process is no `pfblockerng.php` line.
 //   - INCLUDES 'dcc'/'bl': both append to $pfb['extraslog'] for potentially minutes,
 //     the same log pfb_log_mgmt()'s tail-to-temp-then-cat-over trim can race and lose
@@ -20136,7 +20038,7 @@ if (isset($argv[1]) && $argv[1] == 'core_update') {
 // Core calls the quarter-hour maintenance only while the package is on and the cron-disable sentinel is absent (`maintenance` projection): it has no gate and no request or fd 3 result.
 if (isset($argv[1]) && $argv[1] == 'core_maintenance') {
 	pfb_global();
-	pfblockerng_tick();
+	pfblockerng_maintenance();
 	exit(0);
 }
 // Core's counter lane at a local day change: argv is the counters due, `clearip` and/or `cleardnsbl`.
@@ -21701,7 +21603,7 @@ function pfb_sync_receive_record(string $outcome, ?string $accepted_digest, stri
  * (waiting|failed), so a purely local apply never creates or changes it. The record keeps the time it
  * was opened ('opened'; a record without one falls back to its last move). With $moved_by set, a record
  * opened after that time stays as it is (a pass settles only what it could have applied); a later
- * move of an older record, such as the tick's waiting re-stamp, does not hide it from the pass.
+ * move of an older record, such as the maintenance's waiting re-stamp, does not hide it from the pass.
  */
 function pfb_sync_apply_record(string $outcome, string $reason, string $dbdir, bool $open = FALSE, ?int $moved_by = NULL, array $io = []): void {
 	pfb_sync_receive_state_update($dbdir, static function (array $state) use ($outcome, $reason, $open, $moved_by): ?array {
@@ -22179,9 +22081,12 @@ function pfblockerng_plugin_xmlrpc_recv_done($unused) {
 	}
 	pfb_sync_receive_changed(FALSE);
 	// Record before mark: a pass that cleared an earlier mark then still settles this record, and one that missed it leaves both.
-	pfb_sync_apply_record('waiting', '', $pfb['outpostdir'], TRUE);
+	$reason = pfb_quiet_hours_in_window(time(), (string) PfbConfig::read('gen/pfb_quiet_hours')) ? '' : 'outside the apply window';
+	pfb_sync_apply_record('waiting', $reason, $pfb['outpostdir'], TRUE);
 	pfb_mark_pending_changes();
-	mwexec_bg("/usr/local/bin/php /usr/local/www/pfblockerng/pfblockerng.php tick >> {$pfb['log']} 2>&1");
+	// issue #4599: Core reads the received settings and starts the apply inside the apply window, else once it opens. A Core that
+	// is not told now still finds the pending change at its next quarter hour.
+	pfb_core_settings_changed(force: TRUE, pending_apply: TRUE);
 }
 
 function pfblockerng_plugin_xmlrpc_recv($new_sections) {

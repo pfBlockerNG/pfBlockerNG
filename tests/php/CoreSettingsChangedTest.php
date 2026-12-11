@@ -132,7 +132,7 @@ final class CoreSettingsChangedTest extends TestCase
 		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/pfb_psl_allow_private', 'on');
 		$core = $this->core(['GetSettings' => self::held($held), 'SettingsChanged' => self::held(self::projected())]);
 
-		// Then the next tick tells Core
+		// Then the next maintenance run tells Core
 		$this->assertNull(pfb_core_settings_changed($core));
 		$this->assertSame(['GetSettings', 'SettingsChanged'], $this->methods());
 		$this->assertNotSame($held, self::projected(), 'the change moved the projection');
@@ -155,7 +155,7 @@ final class CoreSettingsChangedTest extends TestCase
 		$this->assertSame($dns, pfb_core_dns_settings());
 		$core = $this->core(['GetSettings' => self::held($held), 'SettingsChanged' => self::held(self::projected())]);
 
-		// Then the next tick tells Core: the revision it compares is the one of every projection the adapter answers
+		// Then the next maintenance run tells Core: the revision it compares is the one of every projection the adapter answers
 		$this->assertNull(pfb_core_settings_changed($core));
 		$this->assertSame(['GetSettings', 'SettingsChanged'], $this->methods());
 	}

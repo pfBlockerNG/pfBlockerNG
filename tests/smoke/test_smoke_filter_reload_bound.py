@@ -45,6 +45,7 @@ the smoke deps; without them it skips cleanly.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import time
@@ -276,8 +277,8 @@ def test_filter_reload_stall_does_not_block_the_pass(deployed_vm: SmokeVM) -> No
 @pytest.mark.timeout(240)
 def test_filter_reload_launch_gate_marks_pending_and_names_itself(deployed_vm: SmokeVM) -> None:
     """A non-executable reload script is the one owned failure: the pass still
-    completes (nothing blocks), marks itself pending so the next tick re-applies,
-    and names the gate in the error log.
+    completes (nothing blocks), Core owes the apply and retries it, and the gate
+    names itself in the error log.
 
     Since #4327 Core runs the pass: the apply that could not launch the reload exits 1, so Core records the Update
     `failed` and the CLI returns 1 (the PHP pass it replaced returned 0 and left the failure to the log)."""
@@ -329,10 +330,11 @@ def test_filter_reload_launch_gate_marks_pending_and_names_itself(deployed_vm: S
             f"the launch gate must name itself in the error log: {errlog_tail!r}"
         )
 
+        # #4598: a failed apply marks nothing pending; Core records the apply it owes and retries it (#4599: no tick)
         pending = deployed_vm.ssh("/bin/test", "-f", _PENDING_MARKER)
-        assert pending.returncode == 0, (
-            f"a failed reload launch must mark the pass pending ({_PENDING_MARKER} missing) so the next tick re-applies"
-        )
+        assert pending.returncode != 0, f"a failed apply must leave no pending mark ({_PENDING_MARKER} exists)"
+        state = json.loads(deployed_vm.ssh("/bin/cat", f"{h.CORE_STATE_DIR}/updater.json").stdout or "{}")
+        assert state.get("applyOwed") is True, f"Core must owe the apply whose reload never launched: {state}"
 
     finally:
         if backed_up:

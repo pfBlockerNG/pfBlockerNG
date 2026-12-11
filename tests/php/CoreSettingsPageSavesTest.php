@@ -570,7 +570,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 
 		$this->assertSame([[
 			'pfBlockerNG Core has not read the saved settings yet: the Core API did not answer: &lt;b&gt;&quot;refused&quot;&lt;/b&gt; &amp; more. '
-			. 'They are saved in the pfSense configuration; the next tick tells Core again.',
+			. 'They are saved in the pfSense configuration; the next scheduled maintenance run tells Core again.',
 			'warning',
 		]], $boxes);
 	}

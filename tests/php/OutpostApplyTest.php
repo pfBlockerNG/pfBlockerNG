@@ -385,6 +385,56 @@ final class OutpostApplyTest extends TestCase
 			'the status page shows the repair');
 	}
 
+	/**
+	 * issue #4599: GIVEN the resync recorded an install lifecycle, WHEN an Update carrying it applies THEN the record is
+	 * dropped, and WHEN the Update defers outside the window THEN the record stays for the apply that follows.
+	 */
+	public function testAnAppliedUpdateDropsTheLifecycleItCarried(): void
+	{
+		$lifecycle = ['lifecycle' => 'install', 'pkgOp' => 'upgrade'];
+		foreach (['applied' => [[], FALSE], 'outside the window' => [['pendingOutsideWindow' => TRUE], TRUE]] as $case => [$more, $kept]) {
+			$apply = self::at([self::ABUSE => ['2', self::OLD]]);
+			$apply['files']['{outpostdir}/pfb_resync_lifecycle.json'] = [json_encode($lifecycle)];
+			$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)], ['lifecycle' => $lifecycle] + $more),
+				'core' => [self::unchanged(self::ABUSE, '2')]];
+			$r = $this->applyOnce($apply);
+
+			$this->assertSame(0, $r['exit'], "{$case}: {$r['log']}");
+			$this->assertSame($kept, $r['lifecycleRecorded'], $case);
+		}
+	}
+
+	/**
+	 * issue #4599: GIVEN the resync recorded an install lifecycle, WHEN the Update carrying it defers inside the window (Core
+	 * serves no resource body) THEN the record stays: a deferred Update runs no post hook, and the next apply carries it again.
+	 */
+	public function testADeferredUpdateKeepsTheLifecycleItCarried(): void
+	{
+		$lifecycle = ['lifecycle' => 'install', 'pkgOp' => 'upgrade'];
+		$apply = self::at([self::ABUSE => ['1', self::OLD]]);
+		$apply['files']['{outpostdir}/pfb_resync_lifecycle.json'] = [json_encode($lifecycle)];
+		$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)], ['lifecycle' => $lifecycle])];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(PFB_EXIT_LOCKED, $r['exit'], $r['log']);
+		$this->assertTrue($r['lifecycleRecorded'], 'the deferred Update dropped the install lifecycle it carried');
+	}
+
+	/**
+	 * issue #4599: GIVEN the resync recorded an install lifecycle, WHEN the apply carrying it fails THEN the record stays: a
+	 * failed apply runs no post hook either, and the apply Core owes (#4598) carries it again.
+	 */
+	public function testAFailedApplyKeepsTheLifecycleItCarried(): void
+	{
+		$lifecycle = ['lifecycle' => 'install', 'pkgOp' => 'upgrade'];
+		$apply = ['files' => ['{outpostdir}/pfb_resync_lifecycle.json' => [json_encode($lifecycle)]],
+			'apply' => ['request' => self::request([self::resource('ip-set/Ghost/ipv4', '1', 3)], ['lifecycle' => $lifecycle])]];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(1, $r['exit'], $r['log']);
+		$this->assertTrue($r['lifecycleRecorded'], 'the failed apply dropped the install lifecycle it carried');
+	}
+
 	/** With pendingOutsideWindow the apply marks the changes pending, applies nothing and writes one line without applied. */
 	public function testOutsideTheWindowTheChangesAreMarkedPendingAndNothingIsApplied(): void
 	{
@@ -1112,6 +1162,27 @@ final class OutpostApplyTest extends TestCase
 
 		$this->assertSame(1, $r['exit'], $r['log']);
 		$this->assertSame(['outcome' => 'failed', 'reason' => 'a resource was not applied; pending changes kept'], $r['applyRecord']);
+	}
+
+	/**
+	 * #4599: WHEN the DNS listener advertisements cannot be written THEN the apply fails (exit 1) and marks nothing pending:
+	 * Core owes the failed apply and retries it, with no tick left to run a pending mark.
+	 */
+	public function testAFailedListenerAdvertisementFailsTheApply(): void
+	{
+		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['openRecord' => TRUE, 'config' => [
+			'installedpackages/pfblockerng/config/0/pfb_dns_listen_vip'       => 'on',
+			'installedpackages/pfblockerng/config/0/pfb_dns_listen_interface' => 'lan',
+			'installedpackages/pfblockerng/config/0/pfb_dns_listen_vip4'      => 'none',
+			'installedpackages/pfblockerng/config/0/pfb_dns_listen_auto4'     => '192.0.2.53',
+		], 'writeConfigFail' => ['pfBlockerNG: saving DNSBL auto-VIP changes'], 'apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => [self::unchanged(self::ABUSE, '2')]]];
+		$r = $this->applyOnce($apply);
+
+		$this->assertContains('pfBlockerNG: saving DNSBL auto-VIP changes', $r['writeConfig'], 'before: the advertisement write was refused');
+		$this->assertSame(1, $r['exit'], $r['log']);
+		$this->assertFalse($r['pending'], 'nothing is marked pending');
+		$this->assertSame(['outcome' => 'failed', 'reason' => 'the DNS listener advertisements could not be written; pending changes kept'], $r['applyRecord']);
 	}
 
 	/** A body over the table entries limit fails its resource and never reaches the mirror, which keeps the generation it holds. */

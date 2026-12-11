@@ -24,7 +24,7 @@ func TestAnUpdateThisCoreRunsRunsThePostUpdateStepsOnce(t *testing.T) {
 	f.release()
 	var steps atomic.Int32
 	ran := make(chan struct{}, 4)
-	sched, gate := newUpdates(f.path, "", "", stateDir, nil, st, newLaneSettings(st, t.Logf), t.Logf, func() {
+	sched, gate := newUpdates(f.path, "", "", stateDir, nil, st, newLaneSettings(st, t.Logf), t.Logf, nil, func() {
 		steps.Add(1)
 		ran <- struct{}{}
 	})

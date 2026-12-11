@@ -97,7 +97,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `InitializeSettings` | `requestId`, `settings` | `{"revision": 1, "projections": [...]}`: every projection |
 | `SaveSettings` | `requestId`, `expectedRevision`, `changes` | `{"revision", "projections": [...]}`: the projections whose value changed, and the revision, as Core read the backend again after the write (a failed read keeps what was written) |
 | `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rules for an added `noAaaaList` entry or IP group); changes nothing |
-| `SettingsChanged` | none | what `GetSettings` answers: Core read its backend again, and pfB-DNS and the CrowdSec bouncer are configured again |
+| `SettingsChanged` | optional `pendingApply` (issue #4599) | what `GetSettings` answers: Core read its backend again, and pfB-DNS and the CrowdSec bouncer are configured again |
 | `PlatformChanged` | none | `{}`: Core reads the platform document again and configures pfB-DNS with it |
 | `ClearDNSCache` | `requestId` | `{"cleared": bool}`: pfB-DNS's reply cache is emptied; `false` while pfB-DNS serves nothing |
 | `GetDNSStatus` | none | `{"instance", "generation", "outcome": {"state", "generation", "error"}, "status", "dnsbl"}`: pfB-DNS's state, its applied status and what the decider loaded ([GetDNSStatus](#getdnsstatus)) |
@@ -228,7 +228,7 @@ take 10 s, a write 20 s, and neither outlasts the 25 s of the method that asked:
 group is killed, and the group is killed when any call ends, so nothing the command started outlives the call. Calls run
 one at a time. The method's 25 s starts with the method, so the wait for a turn counts against it: a call whose deadline
 has passed when its turn comes never starts the command. The wait itself is not cut short by the deadline. A write that
-timed out may still have been applied: the Outpost's next tick finds the revision moved and Core reads it. A reply over
+timed out may still have been applied: the Outpost's next quarter-hour maintenance finds the revision moved and Core reads it. A reply over
 32 MiB (the feed projections carry custom lists), a non-zero exit, a reply that is not exactly one JSON object of
 version 1, a revision of 0, or read values the schema refuses fail the call. The configuration always exists, so
 `InitializeSettings` is refused, and Core never writes `settings.json`.
@@ -294,7 +294,9 @@ or a token over 64 characters, is answered as `null`, never substituted or cut, 
 marker as pending; the apply replaces the marker's token (issue #4263). A write's reply holds no `platform`.
 
 A read also answers `platform.pendingApply` (issue #4038): a JSON bool, whether the Outpost holds a change that waits for an
-apply (`pfb_core_update_pending_apply()`: the pending marker not yet applied, or the due ledger's `pending_apply`). Like the
+apply (`pfb_core_update_pending_apply()`: the pending marker not yet applied, or the due ledger's `pending_apply`), or
+(issue #4599) a recorded install lifecycle, which the read then also answers as `platform.lifecycle` (`{"lifecycle":
+"install", "pkgOp": ...}`; a record that cannot be read is discarded and logged). Like the
 token, it is not a setting and not part of the revision. Core keeps it from its last read (`Store.PendingApply`, `false` when the
 member is absent), and the Core Updater reads it at the start of an Update instead of interpreting the token. A value that is
 not a JSON bool fails the read.
@@ -314,16 +316,24 @@ adapter.
 ### SettingsChanged
 
 The Outpost's notice that its configuration may have changed. Core reads the backend again and answers what
-`GetSettings` answers for every projection. It takes no parameters and no `requestId`. A failed read is `unavailable`
-(`internal`, logged, when the method's 25 s deadline cut it off), and Core keeps the values it last read. The Outpost
-calls it:
+`GetSettings` answers for every projection. It takes no `requestId`. A failed read is `unavailable` (`internal`, logged,
+when the method's 25 s deadline cut it off), and Core keeps the values it last read. The Outpost calls it:
 
 - after every `write_config()` of a save page that writes a Core-modelled setting;
-- on its periodic tick, when the revision its configuration projects differs from the one `GetSettings` reports. So a
-  failed notice, or a change made outside the save pages (a restore, a config history revert, an HA receive, a
-  migration), reaches Core by the next tick.
+- after an HA policy receive that changed the configuration, with `pendingApply: true` (issue #4599);
+- in the quarter-hour maintenance, when the revision its configuration projects differs from the one `GetSettings`
+  reports. So a failed notice, or a change made outside the save pages (a restore, a config history revert, a
+  migration), reaches Core by the next maintenance run.
 
-A failed notice never blocks or undoes the Outpost's change: it is reported, and the next tick sends it again.
+The one optional parameter, `pendingApply` (bool, default false), says that a change waits for an apply. Once the read
+succeeds, Core starts the `apply` Update at once when an apply is owed or a change waits for one inside the apply window,
+as its quarter hour would, though the scheduled-work off switch is present: the receive is an event, as a page save is (an Update that already runs is no error: the next quarter hour asks
+again); outside the window it waits for the window. A save page never sends it: a deferred page's change waits for the
+next Update. Any other parameter is `invalid_argument`.
+
+A failed notice never blocks or undoes the Outpost's change: it is reported. The next maintenance run sends
+`SettingsChanged`, without `pendingApply`, only when the revisions differ; a change that waits for an apply is found by
+Core's next quarter hour, which reads the pending marker again.
 
 When Core hosts pfB-DNS, the answer also carries `dnsGeneration` (#4303), the pfB-DNS reconfigure generation this notice started,
 and `dnsInstance` (#4459), the Core instance it belongs to ([GetDNSStatus](#getdnsstatus)'s `instance`). Core answers before
@@ -855,7 +865,7 @@ layer relays these calls from its authenticated pages; Core is never exposed to 
   [the Core Updater loop](#the-core-updater-loop)).
 - **Fresh facts at the start.** Before each Update's program runs, Core reads its settings backend again, as `SettingsChanged`
   does (issue #3975): the interface addresses and the proxy of [`settings/ingest`](#projection-ingest) change outside Core, and
-  the Outpost's tick that tells Core is up to 15 minutes away. A failed read keeps the values in memory, is logged once per
+  the Outpost's maintenance run that tells Core is up to 15 minutes away. A failed read keeps the values in memory, is logged once per
   outage, and the Update runs on them.
 - **Restarts.** `schedule_state.json` retains settled outcomes and pending occurrences. Each admitted Update has an independent worker
   holding the private `update.log.lock` flock and `update.log.request`, `.result` and `.status` receipts. Stopping or losing Core
@@ -1030,8 +1040,8 @@ writes the store, and it is written at once.
 
 Privileged; not mutating. Issue #4448: the platform document changed. Core asks its driver for it again (the `platform` request on the
 Outpost's job link) and applies the configuration it derives to pfB-DNS, latest first; an unchanged one is a no-op. The reply does
-not wait for the apply. The Outpost sends it once a changed document is in place. The cron tick sends it too, while pfB-DNS is
-wanted. For this call and for `SettingsChanged`, the Outpost reads the platform's facts again before it forwards the call (at most
+not wait for the apply. The Outpost sends it once a changed document is in place. After each quarter-hour maintenance run Core
+wakes pfB-DNS to read the platform again itself (issue #4599), while it hosts pfB-DNS. For this call and for `SettingsChanged`, the Outpost reads the platform's facts again before it forwards the call (at most
 4 s), so that Core reads a document that holds what PHP just changed.
 
 The document's schema is in issue #4448 (`go/internal/platform`). Each section is `loaded`, `absent` or `failed`. A failed section
@@ -1328,6 +1338,7 @@ writes no result and exits 2. A field that is `null` is absent; an unknown field
 | `scope` | `ip`, `dnsbl` or `both`; `both` when absent |
 | `pendingToken` | 1 to 64 printable ASCII characters other than the space; compared and stored, never parsed |
 | `pendingOutsideWindow` | a boolean; `false` when absent |
+| `lifecycle` | `{"lifecycle": "install", "pkgOp": ...}` with `pkgOp` absent or one of `install`, `upgrade`, `reinstall`, `delete`; absent by default. The install lifecycle a package resync recorded, which an `apply` Update carries (issue #4599): the apply removes the record it equals |
 | `reload` | a boolean; `false` when absent. `true` asks for the firewall reload an earlier apply reported not launched: the apply takes the path with a rule change and launches the reload, though config.xml's rules compare equal (issue #4598) |
 | `resources` | a list of resources (below) |
 | `removed` | a list of the ids whose resources left the configuration |
@@ -1855,8 +1866,8 @@ run runs under the DNS config lock, which other saves wait for at most `PFB_DNS_
 `PFB_CORE_VALIDATE_TIMEOUT` (3 s) instead of the default 30 s: a Core that has not answered by then could not judge, and the
 page's own checks decide. A save's other side effects wait for the written config too: DNS > DNSBL invalidates the TOP1M
 baseline and requests the TOP1M rebuild only after `write_config()` succeeded. After
-a written save they call `pfb_core_settings_changed(NULL, TRUE)` (`SettingsChanged`); the tick calls it unforced (compare,
-then notify). The Groups pages and the DNSBL Category (Blacklist) page notify the same way after their written saves, pinned
+a written save they call `pfb_core_settings_changed(NULL, TRUE)` (`SettingsChanged`); the quarter-hour maintenance calls it
+unforced (compare, then notify), and an HA receive forced with `pending_apply` (`pendingApply: true`). The Groups pages and the DNSBL Category (Blacklist) page notify the same way after their written saves, pinned
 by `CoreSettingsFeedPageSavesTest`. A save works while Core is down. A failed notice is logged once per outage and kept in
 `/var/db/pfb_outpost/core_settings_failed` until one succeeds; DNS General shows it as a notice. Pinned by
 `CoreSettingsBackendTest`, `CoreSettingsChangedTest`, `CoreSettingsPageSavesTest` and `CoreSettingsValidateTimeoutTest`.
@@ -1890,13 +1901,15 @@ answered with an error. Every call of the page is bounded by `PFB_CORE_PAGE_TIME
 Core does not hold a php-fpm worker. Pinned by `UpdateViewResponseTest`, `UpdateScheduleRowTest`, `UpdateCoreCallBoundsTest` and
 `UpdatePageCoreTest`.
 
-The tick (`pfblockerng_tick()`) keeps the Outpost's duties and asks Core for the two Updates only the Outpost can tell are due:
-`StartUpdate` of `apply` for a pending change inside the apply window (outside it, the tick logs that it is deferred and the apply
-record says waiting), and of `retry` for a `*.fail` marker of an enabled feed (an absent DNSBL manifest is Core's to see: its
-scheduler starts a `retry` Update at a quarter hour with nothing else due while DNSBL is on and its store holds no
-`dnsbl/manifest`, and the Updater's work list walks for it). `conflict` is a logged
-skip and an unreachable Core a logged notice: nothing runs in the tick instead. It reads and writes no schedule state or cache,
-and skips log maintenance while Core reports an Update running. Pinned by `TickCoreUpdateTest` and `TickLeavesTheManifestToCoreTest`.
+The quarter-hour maintenance (`pfblockerng_maintenance()`, the `core_maintenance` verb; issue #4599 retired the tick and its
+`tick`, `cron-tick` and `ss_refresh` verbs) keeps the Outpost's own duties and asks Core for no Update: the gateway's
+certificate file, the unforced settings notice, the apply record `waiting` for a change that waits outside the apply window,
+the DNSBL apply entry's reading, and log maintenance unless Core reports an Update running or a pass runs. Core's scheduler
+starts what the tick asked for: at a quarter hour with nothing else due, an `apply` for a change that waits (the adapter's
+`platform.pendingApply`) inside the apply window, and a `retry` for a `*.fail` marker of an enabled feed, in the folder Core's
+feed stages keep it in (`original` for IP feeds, `dnsbl` for DNSBL feeds), whatever the window. The apply comes before any
+retry, and the scheduled-work switch holds back the failed feed's retry. Pinned by `CoreMaintenanceTest`,
+`MaintenanceLogTest` and the Go scheduler tests.
 
 **Page saves and the package resync** (#3977). The General, CrowdSec and Alerts saves (the Alerts page's whitelist and
 custom-list edits) send `StartUpdate` of `apply` (`pfb_apply_update_start()`); the package resync sends one `manual`
@@ -1905,6 +1918,8 @@ Core that is not answering yet, still starting or answering `conflict` again for
 marks the change pending before it asks, so an admitted Update that ends before its apply leaves it for the next one; when Core
 does not start it, the reason is shown or logged, and `conflict` is reported as an Update that is running. A resync that ends
 without admission records its `lifecycle` and `pkgOp` in `pfb_resync_lifecycle.json` in the database folder (a temporary file
-renamed over it). While the record exists the tick starts an `apply` `StartUpdate` carrying them, even with nothing pending, and
-the record is removed only once Core admits an Update that carries it: another Update settling the change leaves it. No PHP pass runs in their place. The Alerts page reads and changes the temporary unlocks through `GetTemporaryUnlocks` and
+renamed over it). The adapter's read reports it as `platform.lifecycle` (`{lifecycle, pkgOp}`) with `pendingApply` true, so
+Core's scheduler starts an `apply` Update even with nothing else pending, and an `apply` Update that carries no lifecycle of its
+own carries the recorded one in its [version 2](#update-command-version-2) request (`lifecycle`). The apply removes the record
+once it holds one equal to what it carried: another Update settling the change leaves it. No PHP pass runs in their place. The Alerts page reads and changes the temporary unlocks through `GetTemporaryUnlocks` and
 `SetTemporaryUnlocks`.

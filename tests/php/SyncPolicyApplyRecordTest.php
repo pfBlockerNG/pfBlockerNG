@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * Issue #3452 -- the apply record: state key `apply` = NULL | {time, outcome: waiting|failed|applied,
  * reason?} in {outpostdir}/pfb_sync_receive.json (docs/specs/xmlrpc-per-field-sync.md, "Reporting",
- * acceptance 10). A changed receive opens it as `waiting`; the tick and the apply end only move an
+ * acceptance 10). A changed receive opens it as `waiting`; the maintenance and the apply end only move an
  * OPEN record, so a purely local apply never creates or changes one. The receive record (`last`)
  * keeps its own vocabulary whatever the apply does.
  *
@@ -19,7 +19,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_sync_receive_record')]
 #[CoversFunction('pfb_sync_receive_accepted_clear')]
 #[CoversFunction('pfblockerng_plugin_xmlrpc_recv_done')]
-#[CoversFunction('pfblockerng_tick')]
+#[CoversFunction('pfblockerng_maintenance')]
 final class SyncPolicyApplyRecordTest extends TestCase
 {
 	private const REASON_WINDOW = 'outside the apply window';
@@ -177,12 +177,11 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		];
 	}
 
-	/** One tick against a Core that admits every Update; $start is called with the trigger of each `StartUpdate` (the work Core would run). */
+	/** One quarter-hour maintenance run (issue #4599) against a Core that admits every Update; $start is called with the trigger of each `StartUpdate`, which the maintenance never asks for. */
 	private function tick(callable $start): void
 	{
-		pfblockerng_tick(
+		pfblockerng_maintenance(
 			ps_lines: [],
-			ss_refresh: static fn (): bool => TRUE,
 			core_settings: static fn (): ?string => NULL,
 			core_call: static function (string $method, array $params = []) use ($start): array {
 				if ($method === 'StartUpdate') {
@@ -203,10 +202,6 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		if ($ledgerPending) {
 			$this->assertTrue(pfb_due_ledger_set_pending('cron', $this->dir));
 		}
-		foreach (['ss_refresh'] as $job) {
-			$entry = ['last_run' => time() + 86399, 'next_due' => time() + 86400, 'jitter' => 0];
-			$this->assertTrue(pfb_due_ledger_update_entry($job, static fn (): array => $entry, $this->dir));
-		}
 	}
 
 	// ---- (a) the receive opens the record -----------------------------------------------
@@ -226,7 +221,7 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		$this->assertGreaterThanOrEqual($before, $apply['time']);
 		$this->assertLessThanOrEqual(time(), $apply['time']);
 		$this->assertLastStillChanged();
-		$this->assertCount(1, $GLOBALS['pfb_test_mwexec_bg'], 'the tick is still started once');
+		$this->assertSame([], $GLOBALS['pfb_test_mwexec_bg'], 'no tick is started: Core is told (issue #4599)');
 	}
 
 	public function testUnchangedReceiveOpensNoApplyRecord(): void
@@ -263,9 +258,9 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		$this->assertSame('refused', $this->state()['last']['outcome']);
 	}
 
-	// ---- (b) tick outside the window ----------------------------------------------------
+	// ---- (b) maintenance outside the window ----------------------------------------------------
 
-	public function testTickOutsideTheWindowSettlesAnOpenRecordAsWaitingWithReason(): void
+	public function testMaintenanceOutsideTheWindowSettlesAnOpenRecordAsWaitingWithReason(): void
 	{
 		$this->seedRecord('failed', self::REASON_FAILED);
 		$this->seedPendingCron(TRUE);
@@ -303,26 +298,6 @@ final class SyncPolicyApplyRecordTest extends TestCase
 	private function settled(): array
 	{
 		return array_intersect_key($this->apply() ?? [], ['outcome' => 1, 'reason' => 1]);
-	}
-
-	// ---- (e) a mark taken during a pass belongs to the next pass -------------------------
-
-	public function testTickAppliesAPendingMarkTheLedgerDoesNotCarry(): void
-	{
-		$this->seedRecord('waiting');
-		$this->seedPendingCron(FALSE, FALSE);
-		$manualRuns = 0;
-		$manual     = static function () use (&$manualRuns): void {
-			$manualRuns++;
-		};
-
-		$this->tick($manual);
-		$this->assertSame(0, $manualRuns, 'before-state check: neither the ledger nor a marker is pending, so nothing is applied');
-
-		pfb_mark_pending_changes();
-		$this->tick($manual);
-
-		$this->assertSame(1, $manualRuns, 'the marker alone makes the tick apply');
 	}
 
 	/**

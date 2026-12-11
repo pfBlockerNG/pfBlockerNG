@@ -18,14 +18,12 @@ final class UnboundInputsPublishedWholeTest extends TestCase
 		return (string) php_strip_whitespace(dirname(__DIR__, 2) . "/src/usr/local/pkg/pfblockerng/{$relative}");
 	}
 
-	private const IN_PLACE_WRITE = '/file_put_contents\s*\([^;]*?(?:unbound_py_ss\b|unbound\.tmp|\$ss_file\b)[^;]*;/';
+	private const IN_PLACE_WRITE = '/file_put_contents\s*\([^;]*?unbound\.tmp[^;]*;/';
 
 	/** The detector below finds each in-place write it exists to forbid. */
 	public function testTheInPlaceWriteDetectorFindsEachForbiddenWrite(): void
 	{
 		foreach ([
-			"file_put_contents(\$pfb['unbound_py_ss'], \$rows);",
-			"@file_put_contents(\$ss_file, \$csv, FILE_APPEND);",
 			"@file_put_contents(\"{\$pfb['dnsbldir']}/unbound.tmp\", \$conf, LOCK_EX);",
 		] as $write) {
 			$this->assertSame(1, preg_match(self::IN_PLACE_WRITE, $write), $write);

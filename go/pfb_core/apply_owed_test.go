@@ -17,6 +17,7 @@ import (
 type owedBackend struct {
 	off, scheduledOff bool
 	window            string
+	pending           bool // the platform holds a change that waits for an apply (Stored.PendingApply)
 }
 
 func (b owedBackend) Read(context.Context) (settings.Stored, error) {
@@ -25,7 +26,8 @@ func (b owedBackend) Read(context.Context) (settings.Stored, error) {
 	for k, x := range v {
 		ingest[k], _ = json.Marshal(x)
 	}
-	return settings.Stored{Initialized: true, Revision: 1, Projections: map[string]map[string]json.RawMessage{"ingest": ingest}}, nil
+	return settings.Stored{Initialized: true, Revision: 1, PendingApply: b.pending,
+		Projections: map[string]map[string]json.RawMessage{"ingest": ingest}}, nil
 }
 
 func (owedBackend) Write(context.Context, uint64, map[string]map[string]any, settings.Renamed) (uint64, error) {

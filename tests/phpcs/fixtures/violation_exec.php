@@ -6,7 +6,7 @@
  * flag it. Pinned by RequirePfbFilterSniffTest::testFlagsExecSinkWithoutValidator.
  */
 
-function pfb_ss_resolve_target($target)
+function pfb_dnsbl_control($target)
 {
 	$out = array();
 	exec('/usr/bin/drill ' . escapeshellarg($target), $out);

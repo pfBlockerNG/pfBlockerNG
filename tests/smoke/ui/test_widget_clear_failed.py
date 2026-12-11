@@ -151,9 +151,9 @@ def test_dismiss_closes_single_open_ip_entry(
     """One open facility='ip' entry: dismiss closes it, both via the AJAX reporting
     list AND a direct ledger read -- proving the close loop, not just a stale render."""
     vm = smoke_vm
-    item = f"pfB_SmokeDismiss_{uuid.uuid4().hex[:8]}_v4"
-    message = f"smoke: synthetic apply failure {uuid.uuid4().hex[:8]}"
-    _ledger_open(vm, "ip", item, "apply", message)
+    item = f"SmokeDismiss_{uuid.uuid4().hex[:8]}_v4"
+    message = f"smoke: synthetic download failure {uuid.uuid4().hex[:8]}"
+    _ledger_open(vm, "ip", item, "download", message)
 
     # BEFORE: the open entry's message is in the reporting-list fragment.
     before = _get_failed_body(webui)
@@ -170,7 +170,7 @@ def test_dismiss_closes_single_open_ip_entry(
     assert item not in raw, f"dismiss POST left {item!r} in the raw ledger file"
 
     # Idempotent cleanup: closing an already-closed key is a documented no-op.
-    _ledger_close(vm, "ip", item, "apply")
+    _ledger_close(vm, "ip", item, "download")
 
 
 def test_dismiss_closes_multiple_entries_across_facilities_in_one_post(
@@ -182,10 +182,10 @@ def test_dismiss_closes_multiple_entries_across_facilities_in_one_post(
     """Two open entries (one ip, one dnsbl) dismissed in ONE POST: BOTH close --
     proves pfBlockerNG_clearfailed() loops every open entry, not just the first."""
     vm = smoke_vm
-    ip_item = f"pfB_SmokeMulti_{uuid.uuid4().hex[:8]}_v4"
-    ip_message = f"smoke: synthetic ip apply failure {uuid.uuid4().hex[:8]}"
+    ip_item = f"SmokeMulti_{uuid.uuid4().hex[:8]}_v4"
+    ip_message = f"smoke: synthetic ip download failure {uuid.uuid4().hex[:8]}"
     dnsbl_message = f"smoke: synthetic dnsbl apply failure {uuid.uuid4().hex[:8]}"
-    _ledger_open(vm, "ip", ip_item, "apply", ip_message)
+    _ledger_open(vm, "ip", ip_item, "download", ip_message)
     _ledger_open(vm, "dnsbl", "dnsbl", "apply", dnsbl_message)
 
     before = _get_failed_body(webui)
@@ -202,8 +202,38 @@ def test_dismiss_closes_multiple_entries_across_facilities_in_one_post(
     assert ip_item not in raw, f"dismiss POST left {ip_item!r} in the raw ledger file"
     assert "dnsbl" not in raw or dnsbl_message not in raw, "dismiss POST left the dnsbl message in the raw ledger file"
 
-    _ledger_close(vm, "ip", ip_item, "apply")
+    _ledger_close(vm, "ip", ip_item, "download")
     _ledger_close(vm, "dnsbl", "dnsbl", "apply")
+
+
+def test_dismiss_leaves_a_tables_apply_entry_open(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+    clean_ledger: None,
+    php_error_log_guard: PhpErrorLogGuard,  # noqa: ARG001
+) -> None:
+    """Issue #4599: an open ip/<table>/apply entry makes the next apply replace that table from its mirror.
+
+    The dismiss leaves it open (only a pfctl operation that succeeds closes it) and clears a download entry beside it.
+    """
+    vm = smoke_vm
+    table = f"pfB_SmokeKeep_{uuid.uuid4().hex[:8]}_v4"
+    apply_message = f"smoke: synthetic table apply failure {uuid.uuid4().hex[:8]}"
+    download_message = f"smoke: synthetic download failure {uuid.uuid4().hex[:8]}"
+    _ledger_open(vm, "ip", table, "apply", apply_message)
+    _ledger_open(vm, "ip", "SmokeKeepFeed_v4", "download", download_message)
+
+    before = _get_failed_body(webui)
+    assert apply_message in before and download_message in before, "seeded entries missing before dismiss"
+
+    _dismiss(webui)
+
+    raw = helpers.read_log_file(vm, f"{_LEDGER_DIR}/pfb_sync_status.json")
+    assert table in raw, f"dismiss POST closed {table!r}'s apply entry, which the next apply's replace needs"
+    after = _get_failed_body(webui)
+    assert download_message not in after, "dismiss POST left the download entry open"
+
+    _ledger_close(vm, "ip", table, "apply")
 
 
 def test_dismiss_still_flips_legacy_error_log_fail_marker(
@@ -266,9 +296,9 @@ def test_dismiss_cross_site_post_does_not_clear_ledger(
     seed/assert shape, with the opposite outcome: the entry SURVIVES.
     """
     vm = smoke_vm
-    item = f"pfB_SmokeCrossSite_{uuid.uuid4().hex[:8]}_v4"
+    item = f"SmokeCrossSite_{uuid.uuid4().hex[:8]}_v4"
     message = f"smoke: synthetic cross-site-blocked failure {uuid.uuid4().hex[:8]}"
-    _ledger_open(vm, "ip", item, "apply", message)
+    _ledger_open(vm, "ip", item, "download", message)
 
     # BEFORE: the seeded open entry is visible, same as any other dismiss test.
     before = _get_failed_body(webui)
@@ -283,7 +313,7 @@ def test_dismiss_cross_site_post_does_not_clear_ledger(
     raw = helpers.read_log_file(vm, f"{_LEDGER_DIR}/pfb_sync_status.json")
     assert item in raw, f"cross-site POST removed {item!r} from the raw ledger file"
 
-    _ledger_close(vm, "ip", item, "apply")
+    _ledger_close(vm, "ip", item, "download")
 
 
 _CORE_UPDATER_STATE = "/usr/local/etc/pfb_core/updater.json"

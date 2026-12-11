@@ -40,10 +40,13 @@ type Request struct {
 	PendingToken         json.RawMessage // the settings store's token, written verbatim and never looked inside; nil or empty for none
 	PendingOutsideWindow bool
 	Reload               bool // the firewall reload an earlier apply reported not launched (issue #4598): the apply launches it
-	Resources            []Resource
-	Removed              []string // the ids whose resources left the configuration
-	DNSBL                *DNSBL
-	Issues               []Issue
+	// Lifecycle and PkgOp: the install lifecycle the platform recorded (issue #4599), which this Update carried to its hooks:
+	// the apply drops the record. Empty Lifecycle: none.
+	Lifecycle, PkgOp string
+	Resources        []Resource
+	Removed          []string // the ids whose resources left the configuration
+	DNSBL            *DNSBL
+	Issues           []Issue
 }
 
 // Resource is one resource to load at its generation. The geo-catalog takes only its id and generation; an ip-set or an
@@ -84,10 +87,20 @@ type wireRequest struct {
 	PendingToken         json.RawMessage `json:"pendingToken,omitempty"`
 	PendingOutsideWindow bool            `json:"pendingOutsideWindow,omitempty"`
 	Reload               bool            `json:"reload,omitempty"`
+	Lifecycle            *wireLifecycle  `json:"lifecycle,omitempty"`
 	Resources            []wireResource  `json:"resources,omitempty"`
 	Removed              []string        `json:"removed,omitempty"`
 	DNSBL                *wireDNSBL      `json:"dnsbl,omitempty"`
 	Issues               []Issue         `json:"issues,omitempty"`
+}
+
+// pkgOps are the package operations a lifecycle names (hooks.PkgOps, the apply's pfb_resync_lifecycle_read()): a copy,
+// since importing hooks here would cycle through starscript and ipset, whose tests import this package.
+var pkgOps = []string{"install", "upgrade", "reinstall", "delete"}
+
+type wireLifecycle struct {
+	Lifecycle string `json:"lifecycle"`
+	PkgOp     string `json:"pkgOp,omitempty"`
 }
 
 type wireResource struct {
@@ -158,6 +171,9 @@ func Encode(r Request) ([]byte, error) {
 	}
 	w := wireRequest{Version: Version, Trigger: r.Trigger, Scope: r.Scope, PendingToken: r.PendingToken,
 		PendingOutsideWindow: r.PendingOutsideWindow, Reload: r.Reload, Removed: r.Removed}
+	if r.Lifecycle != "" {
+		w.Lifecycle = &wireLifecycle{Lifecycle: r.Lifecycle, PkgOp: r.PkgOp}
+	}
 	for _, res := range r.Resources {
 		wr := wireResource{ID: res.ID, Generation: strconv.FormatUint(res.Generation, 10), Action: res.Action, Direction: res.Direction}
 		if res.ID != "geo-catalog" {
@@ -263,6 +279,9 @@ func (r Request) check() error {
 		return errors.New("a dnsbl scope lists no resource and no removed id")
 	case r.Scope == "ip" && r.DNSBL != nil:
 		return errors.New("an ip scope carries no dnsbl object")
+	case r.Lifecycle != "" && (r.Lifecycle != "install" || r.PkgOp != "" && !slices.Contains(pkgOps, r.PkgOp)),
+		r.Lifecycle == "" && r.PkgOp != "":
+		return fmt.Errorf("the lifecycle %q with pkgOp %q is not an install lifecycle", r.Lifecycle, r.PkgOp)
 	case len(r.Resources) > maxEntries || len(r.Removed) > maxEntries || len(r.Resources)+len(r.Removed) > MaxIDs:
 		return fmt.Errorf("resources and removed hold more than %d ids together", MaxIDs)
 	}

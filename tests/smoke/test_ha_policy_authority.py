@@ -314,23 +314,16 @@ def receive_from_a(pair: HaPair, base: Baseline, scope: str, alias: str, address
     return sync
 
 
-def tick_running(vm: SmokeVM) -> bool:
-    # Bracketed `[.]` keeps pgrep -f from matching this probe's own shell command line.
-    result = vm.ssh("if /bin/pgrep -f 'pfblockerng[.]php tick' >/dev/null 2>&1; then echo tick; fi")
-    assert result.returncode == 0, f"tick probe failed: rc={result.returncode} stderr={result.stderr!r}"
-    return bool(result.stdout.split())
-
-
-def wait_tick_gone(vm: SmokeVM) -> None:
-    """Block until the receive-spawned tick process has ended (it wrote the record this test already read)."""
+def wait_update_gone(vm: SmokeVM) -> None:
+    """Block until Core runs no Update (the receive's apply, if any, wrote the record this test already read)."""
     try:
-        h.wait_until(lambda: not tick_running(vm), timeout=SETTLE_TIMEOUT, interval=3.0)
+        h.wait_until(lambda: not h.core_update_view(vm)["running"], timeout=SETTLE_TIMEOUT, interval=3.0)
     except RuntimeError as exc:
-        raise RuntimeError(f"{exc}; a tick process is still running") from exc
+        raise RuntimeError(f"{exc}; Core still runs an Update") from exc
 
 
 def wait_deferred(vm: SmokeVM, *, since: int) -> dict[str, Any]:
-    """Block until the tick that the receive spawned wrote ``waiting: outside the apply window`` (its own record)."""
+    """Block until the receive wrote ``waiting: outside the apply window`` (Core starts no apply outside the window)."""
     seen: dict[str, Any] = {}
 
     def deferred() -> bool:
@@ -437,7 +430,7 @@ def refused(sync: Sync) -> dict[str, Any]:
 def test_invalid_payload_is_refused_whole(ha_pair: HaPair, baseline: Baseline, undo: ExitStack) -> None:
     """Two IPv4 groups with one ``aliasname`` leave A through its real sender and B refuses the whole payload.
 
-    Red when: B stores any part of the payload (its ``installedpackages`` moves), opens an apply record or a tick,
+    Red when: B stores any part of the payload (its ``installedpackages`` moves), opens an apply record or an Update,
     records anything but ``refused`` with the merge's reason, or shows the refusal as accepted on its Sync page; or A
     claims more than "sent, acceptance unconfirmed", or does not send the invalid policy at all.
     """
@@ -469,7 +462,9 @@ def test_invalid_payload_is_refused_whole(ha_pair: HaPair, baseline: Baseline, u
     assert after.digest == before.digest, f"B's policy digest moved: {before.digest} -> {after.digest}"
     assert sync.receive.get("accepted_digest") is None, f"B holds an accepted digest: {sync.receive!r}"
     assert "apply" not in sync.receive, f"a refusal opened an apply record: {sync.receive.get('apply')!r}"
-    assert apply_banners(b) == banners and in_flight(b) == [], "a refused receive started an update pass or tick on B"
+    assert apply_banners(b) == banners and in_flight(b) == [], (
+        "a refused receive started an update pass or Core Update on B"
+    )
 
     with guest_webui(a) as ui_a:
         page_a = render_sync_page(a, ui_a)
@@ -555,7 +550,7 @@ def test_malformed_and_unauthenticated_requests_change_nothing(
         assert state.get("accepted_digest") is None and "apply" not in state, (
             f"{label}: B accepted or applied: {state!r}"
         )
-        assert apply_banners(b) == banners and in_flight(b) == [], f"{label}: B started an update pass or tick"
+        assert apply_banners(b) == banners and in_flight(b) == [], f"{label}: B started an update pass or Core Update"
 
     shape = send_payload(ha_pair, "not-an-array")
     show("non-array payload", shape)
@@ -1046,9 +1041,9 @@ def test_apply_window_defers_and_failure_keeps_pending(
 ) -> None:
     """B holds A's policy (digests equal) while its apply waits (``window``) or fails (``reload-failure``).
 
-    ``window``: A's ``gen/pfb_quiet_hours`` (a policy leaf, so it travels) excludes the current time, B's tick
+    ``window``: A's ``gen/pfb_quiet_hours`` (a policy leaf, so it travels) excludes the current time, the receive
     writes ``waiting: outside the apply window``, one enforcement probe of the new group finds nothing enforced, and
-    the control (window opened, one tick) lets the apply finish and the same probe sees it enforced.
+    the control (window opened, one Core apply) lets the apply finish and the same probe sees it enforced.
     ``reload-failure``: B's package reload script is not executable (restored by the test), so the apply fails with
     the pending mark kept. The runtime is not asserted there: core's own filter-reload event may enforce the group
     anyway, so the failed record only says the package could not confirm its reload.
@@ -1092,11 +1087,11 @@ def test_apply_window_defers_and_failure_keeps_pending(
     digest = node_state(a).digest
     if mode == "window":
         state = wait_deferred(b, since=sync.t0_b)
-        wait_tick_gone(b)
+        wait_update_gone(b)
         expected = ("waiting", "outside the apply window")
     else:
         state = wait_apply(b, since=sync.t0_b)
-        wait_tick_gone(b)
+        wait_update_gone(b)
         expected = ("failed", "firewall reload not confirmed; pending changes kept")
     apply = state["apply"]
     show("B's receive record", state)
@@ -1118,7 +1113,7 @@ def test_apply_window_defers_and_failure_keeps_pending(
         assert apply_banners(b) == banners + 1, (
             "the apply pass did not run on B (the failure must come from its reload)"
         )
-    assert in_flight(b) == ["pending"], f"the pending mark must be kept and the tick gone: {in_flight(b)!r}"
+    assert in_flight(b) == ["pending"], f"the pending mark must be kept and no Update running: {in_flight(b)!r}"
     probe = enforcement(b, alias, address)
     show("B's enforcement probe", probe)
     if mode == "window":
@@ -1126,8 +1121,7 @@ def test_apply_window_defers_and_failure_keeps_pending(
             f"B enforces A's group although its apply has not completed: {probe!r}"
         )
         set_leaves(b, {f"{GEN}/pfb_quiet_hours": ""}, "pfBlockerNG smoke: HA open the apply window")
-        h.reload(b, "tick", wait_unbound=False)  # the first tick inside the window applies what was kept
-        settle(b)
+        h.apply_update(b)  # an apply inside the window applies what was kept
         wait_filter_idle(b)
         control = enforcement(b, alias, address)
         show("B's enforcement probe after the control", control)

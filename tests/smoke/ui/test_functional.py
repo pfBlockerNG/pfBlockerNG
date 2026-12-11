@@ -2173,7 +2173,7 @@ def test_update_page_cron_status_reports_permanent_suppression_with_no_cron_entr
     Issue #1204 added the harness's always-on ``.pfb_cron_disable`` sentinel.
 
     The sentinel outranks the missing-cron branch of the page, so the status without it is asserted in the
-    scheduled window of test_core_scheduled_maintenance_preserves_tick_duties; this case keeps the no-entry
+    scheduled window of test_core_scheduled_maintenance_applies_and_retries; this case keeps the no-entry
     precondition and the suppression banner.
 
     Scenario:

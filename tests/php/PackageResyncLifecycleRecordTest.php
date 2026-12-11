@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_resync_update_start')]
 #[CoversFunction('pfb_resync_lifecycle_record')]
 #[CoversFunction('pfb_resync_lifecycle_drop')]
+#[CoversFunction('pfb_resync_lifecycle_carried')]
 final class PackageResyncLifecycleRecordTest extends TestCase
 {
 	private const OK = ['status' => 200, 'body' => [], 'error' => NULL];
@@ -163,6 +164,27 @@ final class PackageResyncLifecycleRecordTest extends TestCase
 
 		$this->assertSame($newer, @file_get_contents($this->record()), 'the newer record, which no Update carried, is kept');
 		$this->assertSame(['pfb_resync_lifecycle.json'], $this->files(), 'no claimed copy is left beside the record');
+	}
+
+	/** Issue #4599: the apply of the Update that carried the recorded lifecycle removes the record. */
+	public function testTheApplyThatCarriedTheLifecycleDropsItsRecord(): void
+	{
+		pfb_resync_lifecycle_record(['lifecycle' => 'install', 'pkgOp' => 'upgrade']);
+
+		pfb_resync_lifecycle_carried(['lifecycle' => 'install', 'pkgOp' => 'upgrade']);
+
+		$this->assertFileDoesNotExist(pfb_resync_lifecycle_file(), 'the record went with the apply that carried it');
+	}
+
+	/** Issue #4599: a record of another lifecycle, which a later resync wrote, waits for the apply that carries it. */
+	public function testAnApplyThatCarriedAnotherLifecycleKeepsTheRecord(): void
+	{
+		pfb_resync_lifecycle_record(['lifecycle' => 'install', 'pkgOp' => 'reinstall']);
+
+		pfb_resync_lifecycle_carried(['lifecycle' => 'install', 'pkgOp' => 'upgrade']);
+
+		$this->assertSame(['lifecycle' => 'install', 'pkgOp' => 'reinstall'],
+			pfb_resync_lifecycle_read((string) file_get_contents(pfb_resync_lifecycle_file())), 'the later record is kept');
 	}
 }
 

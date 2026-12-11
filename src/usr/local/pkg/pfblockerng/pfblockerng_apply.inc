@@ -54,9 +54,11 @@ function pfb_filter_reload_exec(): int {
 /**
  * The apply's entry, under the held feed-pass lock; sets $pfb_sync_absorb. FALSE when the DNS configuration lock is
  * unavailable: the changes are then already marked pending and each lock whose owner flag is TRUE already released,
- * so the caller returns at once and must not release those locks again.
+ * so the caller returns at once and must not release those locks again. A caller that passes $pfb_listen_failed as FALSE
+ * gets it set when the DNS listener advertisements cannot be written, instead of the changes marked pending (issue #4599:
+ * the Outpost apply fails, and Core owes it).
  */
-function pfb_apply_enter(bool $pfb_feed_pass_owner, bool $pfb_dispatch_owner, ?bool &$pfb_sync_absorb): bool {
+function pfb_apply_enter(bool $pfb_feed_pass_owner, bool $pfb_dispatch_owner, ?bool &$pfb_sync_absorb, ?bool &$pfb_listen_failed = NULL): bool {
 	// issue #3674: a pass that starts suppressed applies a received policy; its own writes into synced sections stay unsent.
 	$pfb_sync_absorb = pfb_sync_receive_suppressed();
 
@@ -78,7 +80,11 @@ function pfb_apply_enter(bool $pfb_feed_pass_owner, bool $pfb_dispatch_owner, ?b
 		}
 		try {
 			if (!pfb_dns_listen_vips_apply()) {
-				pfb_mark_pending_changes();
+				if ($pfb_listen_failed !== NULL) {
+					$pfb_listen_failed = TRUE;
+				} else {
+					pfb_mark_pending_changes();
+				}
 				pfb_logger("\n DNS listener advertisements could not be written.\n", 2);
 			}
 		} finally {
