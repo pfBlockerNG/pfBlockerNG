@@ -1,0 +1,40 @@
+package scheduler
+
+import "testing"
+
+// issue #4598 (owner, 2026-12-11): Core owns apply retries. A quarter hour with nothing due asks for a retry Update while an
+// apply that failed is owed (ApplyOwed reads the apply window and the scheduled-work switch), whatever the scheduled updates
+// setting; work due makes it a scheduled Update, whose apply stage applies what is owed too.
+func TestAnOwedApplyMakesAQuietQuarterHourARetry(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		scheduled, owed bool
+		state           string
+		want            string // the trigger asked for, "" for none
+	}{
+		{name: "owed, nothing due", scheduled: true, owed: true, state: quiet, want: "retry"},
+		{name: "not owed, nothing due", scheduled: true, state: quiet},
+		{name: "owed, scheduled updates off", owed: true, state: quiet, want: "retry"},
+		{name: "owed, a feed due", scheduled: true, owed: true, want: "scheduled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := allEntries()
+			m.Scheduled = tc.scheduled
+			f := newFixture(t, m, tc.state)
+			cfg := f.config()
+			cfg.ApplyOwed = func() bool { return tc.owed }
+			f.s = New(cfg)
+			f.s.Bind(f.start)
+			if err := f.s.Tick(); err != nil {
+				t.Fatalf("Tick = %v", err)
+			}
+			got := ""
+			if reqs := f.requests(); len(reqs) > 0 {
+				got = reqs[len(reqs)-1].Trigger
+			}
+			if got != tc.want {
+				t.Errorf("the quarter hour asked for %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

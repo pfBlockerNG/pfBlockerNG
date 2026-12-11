@@ -1390,6 +1390,38 @@ final class OutpostApplyTest extends TestCase
 		return ['manual' => ['manual'], 'scheduled' => ['scheduled'], 'apply' => ['apply']];
 	}
 
+	/**
+	 * #4598 (owner, 2026-12-11): the Outpost keeps no retry state. WHEN an apply fails, whatever failed THEN it exits 1 and marks
+	 * nothing pending and sets no due flag: Core saw the failure and owes the apply itself.
+	 */
+	#[DataProvider('failuresOfAnApply')]
+	public function testAFailedApplyLeavesTheRetryToCore(array $apply, array $groups): void
+	{
+		$r = $this->applyOnce($apply, $groups);
+
+		$this->assertSame(1, $r['exit'], $r['log']);
+		$this->assertFalse($r['pending'], 'the failed apply marks no change pending');
+		$this->assertFalse($r['ledgerPending'], 'nor sets the due flag');
+	}
+
+	/** @return array<string, array{0: array<string, mixed>, 1: list<string>}> */
+	public static function failuresOfAnApply(): array
+	{
+		$delta = [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], ['192.0.2.2'], self::NEW), self::text(['203.0.113.9']), self::text(['192.0.2.2'])];
+		return [
+			'a resource fails'                => [self::at([self::ABUSE => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Abuse_v4.add'], 'apply' => [
+				'request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => $delta]], ['Abuse']],
+			'the DNSBL accounting fails'      => [['apply' => ['statsFail' => TRUE, 'request' => self::request([], ['scope' => 'dnsbl'] + self::dnsblGroups()),
+				'seams' => ['dns' => ['mode' => 'enabled', 'update' => TRUE], 'unbound' => []]]], ['Abuse']],
+			'the result line is not written'  => [self::at([self::ABUSE => ['2', self::OLD]]) + ['apply' => [
+				'request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => [self::unchanged(self::ABUSE, '2')],
+				'seams' => ['reportFails' => TRUE]]], ['Abuse']],
+			'the apply throws'                => [self::at([self::ABUSE => ['1', self::OLD], self::BETA => ['1', self::OLD]]) + ['apply' => [
+				'request' => self::request([self::resource(self::ABUSE, '2', 3), self::resource(self::BETA, '2', 3)]), 'core' => $delta,
+				'seams' => ['fetchThrowAt' => 2]]], ['Abuse', 'Beta']],
+		];
+	}
+
 	/** WHEN the apply throws part way through the fetch THEN no staged mirror is left beside the old ones and nothing moved. */
 	public function testAnExceptionAfterTheFirstStagedMirrorLeavesNoStagedFile(): void
 	{

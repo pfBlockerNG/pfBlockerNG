@@ -1,6 +1,7 @@
 package update
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,15 @@ func succeedApply(t *testing.T, fx *loopFixture) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// owed is whether the Updater's state records an apply owed.
+func owed(t *testing.T, fx *loopFixture) bool {
+	t.Helper()
+	var st map[string]any
+	b, _ := os.ReadFile(filepath.Join(fx.state, updaterStateName))
+	_ = json.Unmarshal(b, &st)
+	return st["applyOwed"] == true
 }
 
 // locks is the state of the Update lock at each run of the stand-in apply since the file "lockpath" was written.
@@ -99,5 +109,54 @@ func TestAReloadTheApplyCouldNotLaunchIsRequestedAgainUntilOneIsLaunched(t *test
 	}
 	if fx.applyRuns(t) != runs+1 {
 		t.Errorf("apply runs %d, want %d: the launched reload settled the debt", fx.applyRuns(t), runs+1)
+	}
+}
+
+// GIVEN an apply that failed with no resource to name: the DNSBL accounting failed (a line without failures), the result
+// line was not written, or the apply threw (no line)
+// WHEN a scheduled Update with nothing due runs
+// THEN Core starts the apply again under its Update lock; once one succeeded, nothing is owed and none runs.
+func TestAFailedApplyIsOwedUntilOneSucceeds(t *testing.T) {
+	for name, line := range map[string]string{
+		"the DNSBL accounting failed": `{"version":2,"dnsblChanged":true}`,
+		"no result line":              "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newLoopFixture(t)
+			if _, err := fx.run(t, manual()); err != nil {
+				t.Fatal(err)
+			}
+			if owed(t, fx) {
+				t.Fatal("before: an apply is owed after one that succeeded")
+			}
+			failApply(t, fx, line)
+			if _, err := fx.run(t, Request{Trigger: "apply"}); err == nil {
+				t.Fatal("run = nil, want the apply's failure")
+			}
+			if !owed(t, fx) {
+				t.Error("after the failed apply no apply is owed")
+			}
+			succeedApply(t, fx)
+			touch(t, filepath.Join(fx.applyDir, "lockpath"), fx.log.Name()+".lock")
+			runs := fx.applyRuns(t)
+			if _, err := fx.run(t, Request{Trigger: "scheduled"}); err != nil {
+				t.Fatal(err)
+			}
+			if fx.applyRuns(t) != runs+1 {
+				t.Fatalf("apply runs %d, want %d: the failed apply is owed", fx.applyRuns(t), runs+1)
+			}
+			if got := locks(t, fx); len(got) != 1 || got[0] != "held" {
+				t.Errorf("Update lock at the apply's runs = %q, want [held]", got)
+			}
+			if owed(t, fx) {
+				t.Error("an apply is still owed after one succeeded")
+			}
+			if _, err := fx.run(t, Request{Trigger: "scheduled"}); err != nil {
+				t.Fatal(err)
+			}
+			if fx.applyRuns(t) != runs+1 {
+				t.Errorf("apply runs %d, want %d: nothing is owed", fx.applyRuns(t), runs+1)
+			}
+		})
 	}
 }
