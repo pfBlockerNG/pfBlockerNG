@@ -29,6 +29,8 @@ $GLOBALS['pfb_test_config_read_hook'] = static function () use ($root): void {
 	$GLOBALS['pfb']['core_revision_key'] = "$root/revision.key";
 	$GLOBALS['pfb']['core_settings_failed'] = "$root/settings-failed";
 	$GLOBALS['pfb']['pending_marker'] = "$root/pending";
+	$GLOBALS['pfb']['dns_proxy_cert'] = "$root/tls.pem";	// the maintenance's certificate refresh removes the host's otherwise
+	$GLOBALS['pfb']['dns_proxy_cert_legacy'] = "$root/pfb_dns_cert.pem";
 	$GLOBALS['pfb']['folder_array'] = ["$root/db/pfblockerng", "$root/log/pfblockerng"];
 	file_put_contents("$root/initialized", "config read\n", FILE_APPEND);
 };

@@ -19,6 +19,7 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 			$this->assertTrue(mkdir("{$this->dir}/{$sub}", 0755, TRUE));
 		}
 		file_put_contents("{$this->dir}/pending", 'pending apply');
+		file_put_contents("{$this->dir}/tls.pem", 'a certificate no transport wants');
 		file_put_contents("{$this->dir}/log/pfblockerng/pfblockerng.log", "maintenance log must remain unchanged\n");
 	}
 
@@ -133,6 +134,7 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 		// issue #4599: Core's scheduler starts the apply of the pending change; the maintenance asks for no Update
 		$this->assertStringNotContainsString('apply Update', (string) file_get_contents("{$this->dir}/notices.json"), 'no apply was asked for');
 		$this->assertSame('pending apply', file_get_contents("{$this->dir}/pending"), 'the pending change waits for Core\'s apply');
+		$this->assertFileDoesNotExist("{$this->dir}/tls.pem", 'the certificate refresh works on the test\'s file, never the host\'s');
 	}
 
 	public function testAbsentSentinelRunsTheMaintenanceWithNoStdinRequest(): void

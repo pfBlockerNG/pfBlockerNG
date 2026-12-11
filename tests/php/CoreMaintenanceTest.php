@@ -46,6 +46,8 @@ final class CoreMaintenanceTest extends TestCase
 		$pfb['nativedir'] = "{$this->dir}/native";
 		$pfb['origdir'] = "{$this->dir}/original";
 		$pfb['dnsdir'] = "{$this->dir}/dnsbl";
+		$pfb['dns_proxy_cert'] = "{$this->dir}/tls.pem";	// the maintenance's certificate refresh removes the host's otherwise
+		$pfb['dns_proxy_cert_legacy'] = "{$this->dir}/pfb_dns_cert.pem";
 		$pfb['enable'] = PfbToggle::On;
 		$pfb['unbound_py_sources'] = '';
 		unset($pfb);
@@ -101,8 +103,11 @@ final class CoreMaintenanceTest extends TestCase
 		pfb_mark_pending_changes();
 		pfb_due_ledger_set_pending('cron', $this->dir);
 		$this->assertTrue(touch("{$this->dir}/original/feed_v4.fail"));
+		$this->assertTrue(touch("{$this->dir}/tls.pem"));
 
 		$this->maintain();
+
+		$this->assertFileDoesNotExist("{$this->dir}/tls.pem", 'the certificate refresh works on the test\'s file, never the host\'s');
 
 		$this->assertSame(['GetUpdate'], $this->calls, 'Core starts the apply and the retry itself');
 		$this->assertTrue(pfb_core_update_pending_apply(), 'the change still waits for the apply Core starts');
