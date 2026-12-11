@@ -4586,7 +4586,7 @@ function pfb_core_dns_settings(): array {
 	$lists = pfb_core_dns_list_fields();
 	$on = static fn(string $key): bool => pfb_cfg_toggle_read(PfbConfig::read($key)) === PfbToggle::On;
 	$cap = (string) PfbConfig::read('dnsbl/pfb_py_cache_max');
-	$cap = ctype_digit($cap) && (int) $cap >= 1000 && (int) $cap <= 5000000 ? (int) $cap : 10000;	// issue #4607: out of range is the default
+	$cap = pfb_decision_cache_max_in_range(['pfb_py_cache_max' => $cap]) ? (int) $cap : 10000;	// issue #4607: out of range is the default
 	$control = $on('dnsbl/pfb_control');
 	return [
 		'replyLogging'          => $on('dnsbl/pfb_py_reply'),

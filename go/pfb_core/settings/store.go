@@ -309,7 +309,7 @@ func upgradedValue(f Field, raw json.RawMessage, z *sanitizer) json.RawMessage {
 		return raw
 	}
 	var n int64
-	if f.OutOfRangeDefault && json.Unmarshal(raw, &n) == nil && (n < *f.Min || n > *f.Max) {
+	if f.OutOfRangeDefault && f.Min != nil && f.Max != nil && json.Unmarshal(raw, &n) == nil && (n < *f.Min || n > *f.Max) {
 		b, _ := json.Marshal(f.Default)
 		return b
 	}
