@@ -102,7 +102,7 @@ func manifestMissing(loop *update.Loop, st *settings.Store) func() bool {
 }
 
 // applyOwed is the scheduler's test of issue #4598: an apply failed and none succeeded since (update.ApplyOwed), scheduled
-// work is on, and now is inside the apply window, read in zone (nil: time.Local) as the Updater reads it.
+// work is on, and the package is off or now is inside the apply window, read in zone (nil: time.Local) as the Updater reads it.
 func applyOwed(stateDir string, st *settings.Store, zone func() *time.Location) func() bool {
 	return func() bool {
 		if !update.ApplyOwed(stateDir) {
@@ -111,6 +111,9 @@ func applyOwed(stateDir string, st *settings.Store, zone func() *time.Location) 
 		snap, err := st.Get([]string{"ingest"})
 		if err != nil || !snap.Initialized || snap.Projections[0].Value["scheduledWorkDisabled"] == true {
 			return false
+		}
+		if snap.Projections[0].Value["packageDisabled"] == true {
+			return true // a takedown that failed runs whatever the window, as a pending one does (issue #4563)
 		}
 		loc := time.Local
 		if zone != nil {

@@ -40,11 +40,10 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 	"policy/dnsbl", "extras", "hooks"}
 
 // updaterStateName is the Core Updater's own state in Core's state folder: the feeds earlier Updates left to the apply
-// (worklist.Plan.PendingFeeds), what the last apply that ran to its end was requested to load and remove, less what a later
-// apply reported failed, whether an apply is owed since one failed and a firewall reload since one could not be launched
-// (issue #4598: Core owns apply retries), and each feed's
-// failed downloads on the day FailuresDay (local date), which the retry cap ingest.skipFeedLimit is compared with. It holds
-// no setting.
+// (worklist.Plan.PendingFeeds), what the last apply that ran to its end was requested to load and remove, whether an
+// apply is owed since one failed and a firewall reload since one could not be launched (issue #4598: Core owns apply
+// retries), and each feed's failed downloads on the day FailuresDay (local date), which the retry cap
+// ingest.skipFeedLimit is compared with. It holds no setting.
 const updaterStateName = "updater.json"
 
 type updaterState struct {
