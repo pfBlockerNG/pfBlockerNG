@@ -293,7 +293,8 @@ trait CoreRcSandboxTrait
 		$script = (string) preg_replace_callback(
 			'~(?<![\w$.\-/])/(?:usr/sbin|usr/bin|sbin|bin)/([\w.\-]+)~',
 			function (array $m): string {
-				if ($m[0] === '/bin/sh') {
+				// the shell runs the script; nologin is the shell pw gives Core's account, named and never run (issue #4229)
+				if ($m[0] === '/bin/sh' || $m[0] === '/usr/sbin/nologin') {
 					return $m[0];
 				}
 				$this->assertFileExists("{$this->dir}/bin/{$m[1]}", "no command double for {$m[0]}; refusing to run a host binary");
@@ -301,7 +302,7 @@ trait CoreRcSandboxTrait
 			},
 			$text
 		);
-		$named = [$this->dir, ...$hostWords];
+		$named = [$this->dir, '/usr/sbin/nologin', ...$hostWords];
 		usort($named, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
 		$left = str_replace($named, '', $script);
 		preg_match_all('~(?<![\w.\-])/(?:var|usr|etc)/[^\s\'"]*~', $left, $stray);

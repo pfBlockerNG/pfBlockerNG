@@ -3627,7 +3627,7 @@ EOF;
 		exit 1
 	fi
 	if { [ -n "\${group}" ] || /usr/sbin/pw groupadd -n {$account} -g {$id}; } &&
-		{ [ -n "\${user}" ] || /usr/sbin/pw useradd -n {$account} -u {$id} -g {$id} -c 'pfBlockerNG Core' -d /nonexistent -s nologin -h -; }; then
+		{ [ -n "\${user}" ] || /usr/sbin/pw useradd -n {$account} -u {$id} -g {$id} -c 'pfBlockerNG Core' -d /nonexistent -s /usr/sbin/nologin -h -; }; then
 		:
 	else
 		/usr/bin/logger -p daemon.err -t pfb_core "ERROR [{$prefix}] Core's account {$account} (uid and gid {$id}) could not be made - not started"

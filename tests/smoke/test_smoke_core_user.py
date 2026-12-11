@@ -131,7 +131,7 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
     # source gone (downloads unavailable)
     reshape = (
         f'{RC} stop && cd {TOP}/core && for e in * .[!.]*; do [ -e "$e" ] && /bin/mv "$e" {TOP}/; done; '
-        f"cd / && /bin/rmdir {TOP}/core && /usr/sbin/chown -R -h root:wheel {OTHER_TREES} && "
+        f"cd / && /bin/rmdir {TOP}/core && /usr/sbin/chown -R -h root:wheel {TOP} {OTHER_TREES} && "
         f"echo '<pfblockerng/>' > {SNAPSHOT} && /bin/chmod 600 {SNAPSHOT} && /bin/rm -f {source}"
     )
     shaped = vm.ssh(reshape, timeout=60)
@@ -155,7 +155,7 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
     # started as anyone
     squat = vm.ssh(
         f"{RC} stop; /usr/sbin/pw userdel {ACCOUNT} 2>/dev/null; "
-        "/usr/sbin/pw useradd squatter4229 -u 1500 -g 65533 -d /nonexistent -s nologin -h -",
+        "/usr/sbin/pw useradd squatter4229 -u 1500 -g 65533 -d /nonexistent -s /usr/sbin/nologin -h -",
         timeout=60,
     )
     assert squat.returncode == 0, f"the squatter could not be made: {squat.stdout}{squat.stderr}"

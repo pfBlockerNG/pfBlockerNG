@@ -203,7 +203,7 @@ final class PfbCoreServiceTest extends TestCase
 
 		$this->assertSame(0, $status, $out);
 		$this->assertSame(['pw groupadd -n _pfblockerng -g 1500',
-			'pw useradd -n _pfblockerng -u 1500 -g 1500 -c pfBlockerNG Core -d /nonexistent -s nologin -h -', 'launch'], $this->lines('events'));
+			'pw useradd -n _pfblockerng -u 1500 -g 1500 -c pfBlockerNG Core -d /nonexistent -s /usr/sbin/nologin -h -', 'launch'], $this->lines('events'));
 	}
 
 	public function testStartKeepsCoresAccountWhenItIsThere(): void
