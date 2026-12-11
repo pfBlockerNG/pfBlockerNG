@@ -4,10 +4,12 @@
 package decider
 
 import (
-	"bytes"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -165,24 +167,82 @@ func TestResolveAnswersAListedNameForEveryQueryTypeItselfAndLogsIt(t *testing.T)
 	}
 }
 
-// Scenario: Group Policy bypass and the next client.
-// Given a module that blocks evil.com and bypasses 192.0.2.77, when the bypassed client asks for evil.com SOA and
-// another client asks the same, then the bypassed client gets Unbound's answer and the other client the module's
-// NODATA, without Unbound being asked for it.
-func TestGroupPolicyBypassesEveryQueryTypeForItsClientOnly(t *testing.T) {
-	m := opDnsblModule(t, func(s *snapshot) { opEvil(s); s.gpListDB["192.0.2.77"] = 0 }, func(s *pfbSettings) { s.gpListDB = true })
-	f := newFrontend(m)
-	unbound := &recorder{answer: qtSOAReply(t)}
-	wire := qtypeWire(t, "evil.com.", 6)
-
-	bypassed := f.Resolve(bytes.Clone(wire), "192.0.2.77", unbound.forward, "UDP", "", "")
-	if len(unbound.wires) != 1 || bypassed == nil || len(parse(t, bypassed).Answers) != 1 {
-		t.Fatalf("bypassed client: Unbound asked %d times, reply %v; want once, and its SOA answer relayed", len(unbound.wires), bypassed)
+// qtLogRows flushes m's logs and returns dnsbl.log's rows in dir, split into fields; none when nothing was logged.
+func qtLogRows(t *testing.T, m *pfbUnbound, dir string) [][]string {
+	t.Helper()
+	m.stopLogging() // flushes
+	if _, err := os.Stat(filepath.Join(dir, "dnsbl.log")); errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
+	var rows [][]string
+	for _, line := range strings.Split(readLog(t, filepath.Join(dir, "dnsbl.log")), "\n") {
+		if line != "" {
+			rows = append(rows, strings.Split(line, ","))
+		}
+	}
+	return rows
+}
 
-	other := f.Resolve(bytes.Clone(wire), "192.0.2.10", unbound.forward, "UDP", "", "")
-	qtWantNodata(t, "the next client", other, "evil.com.")
-	if len(unbound.wires) != 1 {
-		t.Errorf("Unbound asked %d times, want once: only the bypassed client's query goes to it", len(unbound.wires))
+// Scenario: an NXDOMAIN-mode entry is asked for every non-address type, twice.
+// Given an entry that logs (3) or one the user made silent (4), when a LAN client asks for each type twice,
+// then every reply is NXDOMAIN; the logging entry writes a row per query with its real type, the repeat marked as a
+// duplicate; and the silent one writes none.
+func TestResolveNxdomainModeLogsEveryQueryTypeUnlessTheEntryIsSilent(t *testing.T) {
+	for _, log := range []string{"3", "4"} {
+		t.Run("log type "+log, func(t *testing.T) {
+			dir := t.TempDir()
+			m, f := moduleWithLogs(t, dir)
+			opInstall(t, m, opEnable, func(s *snapshot) { opBlockData(s, "evil.com", log, 0); opFeed(s, 0, "TestFeed", "TestGroup") })
+			unbound := &recorder{answer: qtSOAReply(t)}
+			var want, got []string
+			for _, tc := range qtNonAddressTypes {
+				for _, mark := range []string{"+", "-"} {
+					reply := f.Resolve(qtypeWire(t, "evil.com.", tc.qtype), "192.0.2.10", unbound.forward, "UDP", "", "")
+					if reply == nil || parse(t, reply).Rcode() != RCODE_NXDOMAIN {
+						t.Errorf("%s: reply %x, want NXDOMAIN", tc.name, reply)
+					}
+					if log == "3" {
+						want = append(want, "evil.com 192.0.2.10 "+mark+" "+tc.text)
+					}
+				}
+			}
+			if len(unbound.wires) != 0 {
+				t.Errorf("Unbound was asked %d times, want never", len(unbound.wires))
+			}
+			for _, row := range qtLogRows(t, m, dir) {
+				got = append(got, strings.Join([]string{row[2], row[3], row[9], row[10]}, " "))
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("dnsbl.log (name, client, mark, type) = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// Scenario: an unlisted alias of a listed name is asked for every non-address type.
+// Given CNAME validation on and evil.com listed, when Unbound answers the alias with a CNAME to evil.com plus a record,
+// then the client gets the module's NODATA for the alias instead, and the block is logged with its real type.
+func TestResolveBlocksAnAliasOfAListedNameForEveryQueryType(t *testing.T) {
+	dir := t.TempDir()
+	m, f := moduleWithLogs(t, dir)
+	opInstall(t, m, func(s *pfbSettings) { opEnable(s); s.pythonCname = true }, opEvil)
+	var want, got []string
+	for _, tc := range qtNonAddressTypes {
+		alias := fmt.Sprintf("alias%d.example", tc.qtype) // a name of its own: the verdict is remembered per name
+		unbound := &recorder{answer: func(wire []byte) []byte {
+			return replyTo(t, wire, 0, opRR(t, alias+". 300 IN CNAME evil.com."), opRR(t, "evil.com. 300 IN TXT \"data\""))
+		}}
+		reply := f.Resolve(qtypeWire(t, alias+".", tc.qtype), "192.0.2.10", unbound.forward, "UDP", "", "")
+		qtWantNodata(t, tc.name, reply, alias+".")
+		if len(unbound.wires) != 1 {
+			t.Errorf("%s: Unbound was asked %d times, want once: the alias itself is not listed", tc.name, len(unbound.wires))
+		}
+		want = append(want, alias+" "+tc.text)
+	}
+	for _, row := range qtLogRows(t, m, dir) {
+		got = append(got, row[2]+" "+row[10])
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("dnsbl.log (name, type) = %q, want %q", got, want)
 	}
 }

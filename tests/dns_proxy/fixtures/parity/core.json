@@ -259,9 +259,9 @@
       }
     },
     {
-      "id": "blocked-name-asked-for-an-unnumbered-type-gets-nodata",
+      "id": "blocked-name-asked-for-a-type-written-as-a-number-gets-nodata",
       "family": "qtype",
-      "description": "a type without a mnemonic is decided too: a listed name asked for TYPE35 gets NODATA and is never sent to Unbound (pfb_unbound.py relayed it; Go result signed off by the owner on #4606, 2026-12-11)",
+      "description": "a type the decider writes as a number is decided too: a listed name asked for TYPE35 gets NODATA and is never sent to Unbound (pfb_unbound.py relayed it; Go result signed off by the owner on #4606, 2026-12-11)",
       "query": {"name": "blocked.example.", "type": "TYPE35"},
       "expect": {
         "decision": "answer",
