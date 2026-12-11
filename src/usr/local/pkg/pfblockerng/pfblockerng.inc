@@ -528,7 +528,7 @@ function pfb_resync_lifecycle_drop(string $bytes): void {
 }
 
 /**
- * The Update that carries $lifecycle to its hooks has begun its apply (issue #4599): the record holding that lifecycle is
+ * The Update that carries $lifecycle to its hooks has applied (issue #4599): the record holding that lifecycle is
  * removed (pfb_resync_lifecycle_drop()), and a record holding another, written by a later resync, is kept for the next apply.
  *
  * @param array{lifecycle: string, pkgOp?: string} $lifecycle

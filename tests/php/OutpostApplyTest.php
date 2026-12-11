@@ -420,6 +420,21 @@ final class OutpostApplyTest extends TestCase
 		$this->assertTrue($r['lifecycleRecorded'], 'the deferred Update dropped the install lifecycle it carried');
 	}
 
+	/**
+	 * issue #4599: GIVEN the resync recorded an install lifecycle, WHEN the apply carrying it fails THEN the record stays: a
+	 * failed apply runs no post hook either, and the apply Core owes (#4598) carries it again.
+	 */
+	public function testAFailedApplyKeepsTheLifecycleItCarried(): void
+	{
+		$lifecycle = ['lifecycle' => 'install', 'pkgOp' => 'upgrade'];
+		$apply = ['files' => ['{outpostdir}/pfb_resync_lifecycle.json' => [json_encode($lifecycle)]],
+			'apply' => ['request' => self::request([self::resource('ip-set/Ghost/ipv4', '1', 3)], ['lifecycle' => $lifecycle])]];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(1, $r['exit'], $r['log']);
+		$this->assertTrue($r['lifecycleRecorded'], 'the failed apply dropped the install lifecycle it carried');
+	}
+
 	/** With pendingOutsideWindow the apply marks the changes pending, applies nothing and writes one line without applied. */
 	public function testOutsideTheWindowTheChangesAreMarkedPendingAndNothingIsApplied(): void
 	{

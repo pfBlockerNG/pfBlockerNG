@@ -6139,7 +6139,7 @@ function pfb_quiet_hours_bounds(string $window): ?array
  * pfb_quiet_hours_in_window — is $now inside the configured apply-on-change window?
  *
  * When set, detected changes are only applied INSIDE the window; outside they are
- * deferred (pending) until the next tick inside the window. Format: "HH:MM-HH:MM"
+ * deferred (pending) until Core's first quarter hour inside the window. Format: "HH:MM-HH:MM"
  * in local time (e.g. "02:00-06:00"). Wrapping midnight is supported ("23:00-03:00").
  *
  * Empty string ⇒ TRUE (apply immediately, no deferral — the default).
@@ -6748,9 +6748,10 @@ function pfb_outpost_report($out, array $report): bool
  * marked pending and nothing is applied. The apply trigger clears the due-ledger flag first. A failed apply (exit 1, an apply
  * that throws included) marks nothing pending and sets no due flag: Core saw the failure and owes the apply (issue #4598). A
  * deferral (exit 75) adds no pending mark, except that pfb_apply_enter() marks pending when the DNS configuration lock is
- * unavailable. Core retries a deferred scheduled or retry Update at its next tick (a deferred Update records nothing, so its
- * occurrences stay pending), and does not retry a manual one or the apply trigger: a deferral sets the due flag for a manual
- * Update, and for the apply trigger only when it cleared the flag, so Core's quarter hour starts the apply (issue #4599).
+ * unavailable. Core retries a deferred scheduled or retry Update at its next quarter hour (a deferred Update records nothing, so
+ * its occurrences stay pending), and does not retry a manual one or the apply trigger: a deferral sets the due flag for a manual
+ * Update, and for the apply trigger only when it cleared the flag, so Core's quarter hour starts the apply (issue #4599). The
+ * install lifecycle record the request carries is dropped only once the apply succeeded (pfb_resync_lifecycle_carried()).
  *
  * @param resource $out
  * @param array<string, callable> $seams test seams, each replacing a step that reaches the host: `dns` (pfb_apply_dns()),
@@ -6786,7 +6787,7 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 	// the metrics export's update-pass timing, for an Update with feed work (the update pass skipped a settings save's), with
 	// its end on every exit
 	$timed = FALSE;
-	$carried = FALSE;	// the apply went past the window check: the lifecycle it carries is dropped unless it defers
+	$carried = FALSE;	// the apply went past the window check: the lifecycle it carries is dropped once it applied
 	try {
 		pfb_global();
 		$timed = $request['trigger'] !== 'apply' && pfb_pass_status_record('last_start', $started);
@@ -6822,11 +6823,11 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 		if ($timed) {
 			pfb_pass_status_record('last_end', time());
 		}
-		// issue #4599: a deferred Update runs no post hook, so the next apply carries the recorded install lifecycle again
-		if ($carried && $status !== PFB_EXIT_LOCKED) {
+		// issue #4599: a deferred or failed apply runs no post hook, so the next apply carries the recorded install lifecycle again
+		if ($carried && $status === 0) {
 			pfb_resync_lifecycle_carried($request['lifecycle']);
 		}
-		// a failure is Core's to retry (issue #4598). Core retries a deferred scheduled or retry Update on its next tick (it records
+		// a failure is Core's to retry (issue #4598). Core retries a deferred scheduled or retry Update at its next quarter hour (it records
 		// nothing, so its occurrences stay pending), and not a manual one or the apply trigger: those get the due flag, so Core's
 		// quarter hour starts the apply. The apply trigger puts the flag back only when it cleared one
 		if ($status === PFB_EXIT_LOCKED && ($request['trigger'] === 'manual' || $cleared)) {
