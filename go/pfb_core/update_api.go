@@ -114,11 +114,11 @@ func manifestMissing(loop *update.Loop, st *settings.Store) func() bool {
 	}
 }
 
-// recordedLifecycle is req, an apply asked for without a lifecycle carrying the install lifecycle the platform recorded for
-// it (issue #4599, #3977: a package resync that could not start its Update), when the settings just read again hold one that
-// StartUpdate would take; any other request as it is.
+// recordedLifecycle is req, an apply asked for without a lifecycle or package operation carrying the install lifecycle the
+// platform recorded for it (issue #4599, #3977: a package resync that could not start its Update), when the settings just
+// read again hold one that StartUpdate would take; any other request as it is.
 func recordedLifecycle(st *settings.Store, req update.Request) update.Request {
-	if req.Trigger != "apply" || req.Lifecycle != "" {
+	if req.Trigger != "apply" || req.Lifecycle != "" || req.PkgOp != "" {
 		return req
 	}
 	if lifecycle, pkgOp := st.RecordedLifecycle(); lifecycle == "install" && (pkgOp == "" || slices.Contains(hooks.PkgOps, pkgOp)) {

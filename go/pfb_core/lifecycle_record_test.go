@@ -9,14 +9,16 @@ import (
 
 // Issue #4599: the install lifecycle a package resync could not hand Core (#3977) is reported by the settings read
 // (`platform.lifecycle`), and the apply Update that applies the pending change carries it to its hooks, as the PHP tick's
-// StartUpdate did; a scheduled Update does not (the record waits for its apply), and a lifecycle the Update was asked for
-// wins over the record.
+// StartUpdate did; a scheduled Update does not (the record waits for its apply), and a lifecycle or package operation the
+// Update was asked for wins over the record.
 func TestAnApplyUpdateCarriesTheRecordedInstallLifecycle(t *testing.T) {
 	for _, tc := range []struct{ name, params, request string }{
 		{"an apply", `{"requestId":"a","trigger":"apply"}`,
 			`{"version":1,"trigger":"apply","scope":"both","force":"none","lifecycle":"install","pkgOp":"upgrade"}`},
 		{"an apply asked for with its own lifecycle", `{"requestId":"b","trigger":"apply","lifecycle":"install","pkgOp":"reinstall"}`,
 			`{"version":1,"trigger":"apply","scope":"both","force":"none","lifecycle":"install","pkgOp":"reinstall"}`},
+		{"an apply asked for with its own package operation", `{"requestId":"d","trigger":"apply","pkgOp":"reinstall"}`,
+			`{"version":1,"trigger":"apply","scope":"both","force":"none","pkgOp":"reinstall"}`},
 		{"a manual Update", `{"requestId":"c","trigger":"manual"}`, `{"version":1,"trigger":"manual","scope":"both","force":"none"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
