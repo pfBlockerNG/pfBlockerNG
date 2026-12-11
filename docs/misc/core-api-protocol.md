@@ -849,7 +849,8 @@ layer relays these calls from its authenticated pages; Core is never exposed to 
   file is missing or damaged, it is the process's local zone (logged once per outage). Core plans what is due from
   `settings/schedule` and the `settings/feeds/*` projections as they are then (a save or `SettingsChanged` refreshes them),
   reserves the occurrences and starts a `scheduled` Update with the feeds and Extras (`extra:dcc`, `extra:bl`) that are due.
-  Nothing due starts nothing.
+  Nothing due starts nothing. While `ingest.packageDisabled` is true (issue #4563) it plans and reserves nothing: it starts
+  only the `apply` of a change that waits for one (see [the Core Updater loop](#the-core-updater-loop)).
 - **Fresh facts at the start.** Before each Update's program runs, Core reads its settings backend again, as `SettingsChanged`
   does (issue #3975): the interface addresses and the proxy of [`settings/ingest`](#projection-ingest) change outside Core, and
   the Outpost's tick that tells Core is up to 15 minutes away. A failed read keeps the values in memory, is logged once per
@@ -1246,9 +1247,11 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   0, or holds no initialized settings fails the Update before any later stage. A `scheduled` Update ends `skipped` when
   `ingest.scheduledWorkDisabled` is true, as for exit status 75; other triggers run. While `ingest.packageDisabled` is
   true (issue #4563), every Update but an `apply` ends `skipped` the same way. An `apply`, which a save that turns the
-  package off starts, builds nothing: inside the apply window it runs the apply with no `ip-set`, `ip-aggregate` or
-  `geo-catalog` resource and no removal, so the Outpost takes the package down and leaves the tables as they are; outside
-  it the apply only marks the change pending. The feeds pending stay pending until the package is on again.
+  package off starts, builds nothing and runs the apply at once, whatever the apply window, with no `ip-set`,
+  `ip-aggregate` or `geo-catalog` resource and no removal: the Outpost takes the package down and leaves the tables as they
+  are. The feeds pending stay pending until the package is on again. While the switch is off, Core's quarter hour reads
+  the settings backend again and starts nothing but an `apply` Update, and that only while `platform.pendingApply` is
+  true: the save that turned the package off could not start its own (`conflict`).
 - **Output.** The loop writes its lines to `update.log` and, with `--main-log`, appends them to the main log too. A stage
   that fails writes one line, sanitized as program output is (control characters, TAB and LF escaped) and cut to 300
   bytes of reason; the same text is the receipt's failure. A missing main log is created as the PHP logger creates it:
