@@ -183,10 +183,6 @@ def init_standard(id, env):
     if os.path.isfile(pfb['pfb_py_cache']):
         os.remove(pfb['pfb_py_cache'])
 
-    # DNSBL validation on these RR_TYPES only
-    pfb['rr_types'] = (RR_TYPE_A, RR_TYPE_AAAA, RR_TYPE_ANY, RR_TYPE_CNAME, RR_TYPE_DNAME, RR_TYPE_SIG, \
-                       RR_TYPE_MX, RR_TYPE_NS, RR_TYPE_PTR, RR_TYPE_SRV, RR_TYPE_TXT, 64, 65)
-
     # List of HSTS preload TLDs
     pfb['hsts_tlds'] = ('android', 'app', 'bank', 'chrome', 'dev', 'foo', 'gle', 'gmail', 'google', 'hangout', \
                         'insurance', 'meet', 'new', 'page', 'play', 'search', 'youtube')
@@ -727,9 +723,11 @@ def get_details_dnsbl(m_type, qinfo, qstate, rep, kwargs):
     # Determine if event is a 'reply' or DNSBL block
     isDNSBL = dnsblDB.get(q_name)
     if isDNSBL is not None:
+        q_type = get_q_type(qstate, qinfo)
 
-        # If logging is disabled, do not log blocked DNSBL events (Utilize DNSBL Webserver) except for Python nullblock events
-        if pfb['python_nolog'] and not isDNSBL['null']:
+        # If logging is disabled, do not log blocked DNSBL events (Utilize DNSBL Webserver) except for Python nullblock
+        # events and non-address blocks, which never reach the webserver
+        if pfb['python_nolog'] and not isDNSBL['null'] and q_type in ('A', 'AAAA', 'ANY'):
             return True
 
         # Increment dnsblgroup counter
@@ -737,14 +735,16 @@ def get_details_dnsbl(m_type, qinfo, qstate, rep, kwargs):
             write_sqlite(2, isDNSBL['group'], True)
 
         dupEntry = '+'
-        lastEvent = dnsblDB.get('last-event')
+        # Last logged event under the key None, which no domain name can match
+        event = (isDNSBL, q_type)
+        lastEvent = dnsblDB.get(None)
         if lastEvent is not None:
-            if str(lastEvent) == str(isDNSBL):
+            if str(lastEvent) == str(event):
                 dupEntry = '-'
             else:
-                dnsblDB['last-event'] = isDNSBL
+                dnsblDB[None] = event
         else:
-            dnsblDB['last-event'] = isDNSBL
+            dnsblDB[None] = event
 
         # Skip logging
         if isDNSBL['log'] == '2':
@@ -764,7 +764,7 @@ def get_details_dnsbl(m_type, qinfo, qstate, rep, kwargs):
                 continue
             break
 
-        csv_line = ','.join('{}'.format(v) for v in ('DNSBL-python', timestamp, q_name, q_ip, isDNSBL['p_type'], isDNSBL['b_type'], isDNSBL['group'], isDNSBL['b_eval'], isDNSBL['feed'], dupEntry))
+        csv_line = ','.join('{}'.format(v) for v in ('DNSBL-python', timestamp, q_name, q_ip, isDNSBL['p_type'], isDNSBL['b_type'], isDNSBL['group'], isDNSBL['b_eval'], isDNSBL['feed'], dupEntry, q_type))
         log_entry(csv_line, '/var/log/pfblockerng/dnsbl.log')
         log_entry(csv_line, '/var/log/pfblockerng/unified.log')
 
@@ -1298,8 +1298,8 @@ def operate(id, event, qstate, qdata):
                 qstate.ext_state[id] = MODULE_FINISHED 
                 return True
  
-    # DNSBL Validation for specific RR_TYPES only
-    if qstate_valid and pfb['python_blacklist'] and q_type in pfb['rr_types']:
+    # DNSBL validation for every record type: the client picks the type (issue #4606)
+    if qstate_valid and pfb['python_blacklist']:
 
         # Group Policy - Bypass DNSBL Validation
         bypass_dnsbl = False
@@ -1333,6 +1333,10 @@ def operate(id, event, qstate, qdata):
                             domain = convert_other(rr.entry.data.rr_data[j]).lower()
                             if domain != 'Unknown':
                                 validate.append(domain)
+
+        # The validator's own lookup (is_valrec, no client on the mesh state): DS (43),
+        # DNSKEY (48), or NULL (10, its RFC 8145 key-tag signal)
+        chain_of_trust = q_type in (10, 43, 48) and q_ip == 'Unknown' and qstate.is_valrec
 
         isCNAME = False
         for val_counter, q_name in enumerate(validate, start=1):
@@ -1528,6 +1532,12 @@ def operate(id, event, qstate, qdata):
                     # print "v: " + q_name 
 
                 if isFound and not isInWhitelist:
+
+                    # Let the validator resolve a listed zone's DS/DNSKEY so names below it
+                    # still validate; this state's answer is not cached
+                    if chain_of_trust:
+                        qstate.no_cache_store = 1
+                        break
 
                     # Create FQDN Reply Message
                     msg = DNSMessage(qstate.qinfo.qname_str, q_type, RR_CLASS_IN, PKT_QR | PKT_RA)
