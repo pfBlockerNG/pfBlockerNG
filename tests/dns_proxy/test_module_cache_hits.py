@@ -215,13 +215,15 @@ def test_a_safesearch_redirect_does_not_hang_unbound(dnsbl: DnsblUnbound) -> Non
     """The answer expires every second, so one thread resolves the name while the others serve it from the cache."""
     name = "big.example."  # not a name whose answer an earlier test left in the cache
     dnsbl.upstream.zone |= {(n, A): [f"{n} 1 IN A 192.0.2.77"] for n in (name, "big-target.example.")}
+    expected = _records(f"{name} 1 IN CNAME big-target.example.", _rr("big-target.example.", A, "192.0.2.77"))
     stop = time.monotonic() + 10
     failures: list[BaseException] = []
 
     def client() -> None:
         try:
             while time.monotonic() < stop and not failures:
-                dnsbl.ask(OTHER_CLIENT, name, A)
+                answer = dnsbl.ask(OTHER_CLIENT, name, A)
+                assert answer == expected, f"not the redirect: {answer!r}"
         except BaseException as exc:
             failures.append(exc)
 
@@ -230,4 +232,4 @@ def test_a_safesearch_redirect_does_not_hang_unbound(dnsbl: DnsblUnbound) -> Non
         thread.start()
     for thread in clients:
         thread.join()
-    assert failures == [], f"Unbound stopped answering: {failures!r}"
+    assert failures == [], f"Unbound stopped answering correctly: {failures!r}"
