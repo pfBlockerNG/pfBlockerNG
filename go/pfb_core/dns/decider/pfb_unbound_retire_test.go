@@ -7,6 +7,7 @@ import (
 	"os"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // releaseFifo opens fifo for reading without blocking, so that a writer stuck in its open goes on; it is closed when the
@@ -44,8 +45,8 @@ func TestControlPublishersDoNothingOnceTheModuleIsClosed(t *testing.T) {
 	if got := len(timers.all()); got != 0 {
 		t.Errorf("a closed module started %d timers", got)
 	}
-	m.controlSleep()
-	m.controlAddbypass("192.0.2.9")
+	m.controlSleep(time.Time{})
+	m.controlAddbypass("192.0.2.9", time.Time{})
 	if m.snapshot.Load() != before {
 		t.Errorf("a closed module published a snapshot")
 	}

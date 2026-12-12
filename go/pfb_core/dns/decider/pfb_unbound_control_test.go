@@ -221,7 +221,7 @@ func TestApplyControlCommandMatchesPythonOnTheOracleScenarios(t *testing.T) {
 				}
 			})
 			for _, name := range row.Pre.Timers {
-				m.controlStartThread(name, time.Second, func() {})
+				m.controlStartThread(name, time.Second)
 			}
 			timers.reset()
 			for i, command := range row.Commands {
@@ -313,7 +313,7 @@ func TestSleepExpiryEnablesBlockingEvenAfterAManualEnable(t *testing.T) {
 	}
 	oracle := ctlOracle(t)
 	m.pfbApplyControlCommand([]string{"python_control", "disable"})
-	m.controlSleep()
+	m.controlSleep(time.Time{})
 	if ctlBlacklist(m) != oracle.SleepExpiry.Blacklist {
 		t.Errorf("controlSleep left python_blacklist = %v, want Python's %v", ctlBlacklist(m), oracle.SleepExpiry.Blacklist)
 	}
@@ -388,10 +388,10 @@ func TestAddbypassExpiryMatchesPythonsAddbypassBody(t *testing.T) {
 	m, _ := ctlModule(t)
 	oracle := ctlOracle(t).AddbypassExpiry
 	opInstall(t, m, func(s *pfbSettings) { s.gpListDB = true }, func(s *snapshot) { s.gpListDB["10.0.0.5"], s.gpListDB["10.0.0.6"] = 0, 0 })
-	if got := m.controlAddbypass("10.0.0.5"); got != oracle.First {
+	if got := m.controlAddbypass("10.0.0.5", time.Time{}); got != oracle.First {
 		t.Errorf("first controlAddbypass = %v, want Python's %v", got, oracle.First)
 	}
-	if got := m.controlAddbypass("10.0.0.5"); got != oracle.Second {
+	if got := m.controlAddbypass("10.0.0.5", time.Time{}); got != oracle.Second {
 		t.Errorf("second controlAddbypass = %v, want Python's %v", got, oracle.Second)
 	}
 	if got := ctlEntries(m); !slices.Equal(got, oracle.Entries) {
@@ -744,8 +744,8 @@ func TestControlExpiriesRacingCommandsLoseNoWrite(t *testing.T) {
 		name   string
 		expire func(m *pfbUnbound, i int)
 	}{
-		{"sleep", func(m *pfbUnbound, i int) { m.controlSleep() }},
-		{"addbypass", func(m *pfbUnbound, i int) { m.controlAddbypass(fmt.Sprintf("10.9.0.%d", i)) }},
+		{"sleep", func(m *pfbUnbound, i int) { m.controlSleep(time.Time{}) }},
+		{"addbypass", func(m *pfbUnbound, i int) { m.controlAddbypass(fmt.Sprintf("10.9.0.%d", i), time.Time{}) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, _ := ctlModule(t)

@@ -88,7 +88,7 @@ if (isset($argv[1])) {
 		exit(pfb_core_run_hooks($when, $ctx));
 	}
 	// PFBL-03: root-only DNSBL-control entrypoint (issue #4459): Core's DNSBL Control methods,
-	// which answer once the live decider applied the change.
+	// which apply the change, or hold it until pfB-DNS starts.
 	// Usage: pfblockerng.php dnsbl-control <disable [sec] | enable |
 	//        addbypass <ip> [sec] | removebypass <ip>>
 	// pfb_dnsbl_control() validates the command + argument and Core validates them again, so

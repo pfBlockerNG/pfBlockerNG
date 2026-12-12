@@ -13698,7 +13698,7 @@ function pfb_unbound_py_atomic_write_root($path, $content) {
 
 // PFBL-03: root-only DNSBL Control (issue #4459). Validates the command and its argument (the bypass IP via PFB_FILTER_IP, the
 // lifetime via PFB_FILTER_NUM, 1-3600 s) and asks Core (DNSBLDisable, DNSBLEnable, AddBypass, RemoveBypass), which validates them
-// again and answers once the live decider applied the change. $cmd: disable|enable|addbypass|removebypass; $ip for add/removebypass;
+// again and applies the change, or holds it until pfB-DNS starts ('live' FALSE, issue #4584). $cmd: disable|enable|addbypass|removebypass; $ip for add/removebypass;
 // $duration optional for disable and addbypass. Returns whether it was applied, and Core's message or why not.
 function pfb_dnsbl_control(string $cmd, string $ip = '', string $duration = ''): array {
 	$methods = ['disable' => 'DNSBLDisable', 'enable' => 'DNSBLEnable', 'addbypass' => 'AddBypass', 'removebypass' => 'RemoveBypass'];
@@ -13721,7 +13721,8 @@ function pfb_dnsbl_control(string $cmd, string $ip = '', string $duration = ''):
 	}
 	$reply = pfb_core_call($methods[$cmd], $params, NULL, 10);
 	if ($reply['status'] === 200 && ($reply['body']['applied'] ?? NULL) === TRUE) {
-		return ['ok' => TRUE, 'message' => (string) ($reply['body']['message'] ?? '')];
+		$held = ($reply['body']['live'] ?? TRUE) === FALSE ? ' (held until pfB-DNS starts)' : '';
+		return ['ok' => TRUE, 'message' => (string) ($reply['body']['message'] ?? '') . $held];
 	}
 	return ['ok' => FALSE, 'message' => (string) ($reply['body']['error']['message'] ?? $reply['error'] ?? "Core answered {$reply['status']}")];
 }

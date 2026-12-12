@@ -230,6 +230,7 @@ type snapshot struct {
 	freshSafeSearch bool
 	gpListDB        map[string]int
 	gpNetDB         []netip.Prefix
+	gpConfigured    map[string]int // the settings' own gpListDB, which control commands leave as it is (Held)
 	settings        *pfbSettings
 
 	// carryRuntime marks a snapshot a reload built from the files: noAAAADB, safeSearchDB, gpListDB and gpNetDB are runtime

@@ -327,8 +327,8 @@ func (h *pfbDNS) inputs() dnsInputs {
 	return dnsInputs{pfbdns: h.projection("pfbdns"), pfbDNS: pfbDNSOn, replyLogging: replyLog, dnsbl: dnsbl, enabled: enabled}
 }
 
-// apply serves what Core holds that the serving decider was not given yet: the settings (only changed ones, so that a runtime
-// control change survives), and after an Update the snapshot it wrote (only a new file: a load holds a second generation) with
+// apply serves what Core holds that the serving decider was not given yet: the settings (only changed ones; the DNSBL Control state
+// held takes them while nothing serves), and after an Update the snapshot it wrote (only a new file: a load holds a second generation) with
 // the unlocks, which an Update re-locks; or the unlocks alone. Nothing serving takes nothing: the next boot reads them all.
 func (h *pfbDNS) apply(changed, unlocks, reload bool) {
 	h.mu.Lock()
@@ -336,7 +336,7 @@ func (h *pfbDNS) apply(changed, unlocks, reload bool) {
 	h.mu.Unlock()
 	if changed {
 		dnsValues, policy := h.dnsSettings()
-		if !reflect.DeepEqual(dnsValues, served.dns) || !reflect.DeepEqual(policy, served.policy) {
+		if !h.gateway.Serving() || !reflect.DeepEqual(dnsValues, served.dns) || !reflect.DeepEqual(policy, served.policy) {
 			ok, err := h.gateway.SetSettings(dnsValues, policy)
 			switch {
 			case err != nil:
@@ -553,15 +553,16 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 			dns.Status
 		}{h.instance, st}, nil
 	}}
-	methods["DNSBLDisable"] = dnsblControl(h.gateway, "disable")
-	methods["DNSBLEnable"] = dnsblControl(h.gateway, "enable")
-	methods["AddBypass"] = dnsblControl(h.gateway, "addbypass")
-	methods["RemoveBypass"] = dnsblControl(h.gateway, "removebypass")
+	methods["DNSBLDisable"] = h.dnsblControl("disable")
+	methods["DNSBLEnable"] = h.dnsblControl("enable")
+	methods["AddBypass"] = h.dnsblControl("addbypass")
+	methods["RemoveBypass"] = h.dnsblControl("removebypass")
 }
 
-// dnsblControl is one DNSBL Control method (#4459): command, applied to the serving decider before it answers. bypass methods
-// take the client's ip; disable and addbypass take an optional lifetime in seconds, 1 to 3600.
-func dnsblControl(g *dns.Gateway, command string) method {
+// dnsblControl is one DNSBL Control method (#4459): command, applied to the serving decider before it answers, or held for the next
+// one (#4584): live says which. bypass methods take the client's ip; disable and addbypass take an optional lifetime in seconds,
+// 1 to 3600.
+func (h *pfbDNS) dnsblControl(command string) method {
 	timed := command == "disable" || command == "addbypass"
 	bypass := command == "addbypass" || command == "removebypass"
 	return method{mutating: true, call: func(_ context.Context, params []byte) (any, error) {
@@ -611,7 +612,7 @@ func dnsblControl(g *dns.Gateway, command string) method {
 			}
 			args = append(args, strconv.Itoa(seconds))
 		}
-		applied, message, err := g.Control(args...)
+		applied, live, message, err := h.gateway.Control(args...)
 		switch {
 		case errors.Is(err, decider.ErrControlOff):
 			return nil, newError(codeConflict, err.Error())
@@ -622,8 +623,9 @@ func dnsblControl(g *dns.Gateway, command string) method {
 		}
 		return struct {
 			Applied bool   `json:"applied"`
+			Live    bool   `json:"live"`
 			Message string `json:"message"`
-		}{true, message}, nil
+		}{true, live, message}, nil
 	}}
 }
 
@@ -637,7 +639,7 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 	instance := make([]byte, 16)
 	_, _ = rand.Read(instance) // crypto/rand never fails
 	h.instance = hex.EncodeToString(instance)
-	h.gateway = dns.NewGateway(paths, h.source, h.booted, binder, h.notice, logger.Printf)
+	h.gateway = dns.NewGateway(paths, h.source, h.dnsSettings, h.booted, binder, h.notice, logger.Printf)
 	h.tell(func(w *wants) { w.config = true })
 	if st != nil { // issue #4623: every change of the settings Core holds is served, as SettingsChanged serves it, whoever read it
 		st.Watch(func() { h.tell(func(w *wants) { w.config, w.settings = true, true }) })

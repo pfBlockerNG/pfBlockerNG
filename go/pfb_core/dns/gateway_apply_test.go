@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
@@ -97,7 +98,7 @@ func newApplyRig(t *testing.T) *applyRig {
 	dir := t.TempDir()
 	paths := Paths{LogDir: dir}
 	r.binder = &heldBinder{wants: func() []dnslisten.Want { return []dnslisten.Want{{Kind: "udp+tcp", Host: "127.0.0.1"}} }, record: r.record}
-	r.g = newGatewayWith(paths, func() decider.Options { r.record("source"); return decider.Options{} },
+	r.g = newGatewayWith(paths, func() decider.Options { r.record("source"); return decider.Options{} }, coretest.Settings,
 		func(decider.Options) { r.record("booted") }, r.binder, nil, r.logs.logf, s)
 	t.Cleanup(func() {
 		r.mu.Lock()

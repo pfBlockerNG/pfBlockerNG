@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/quic-go/quic-go"
 )
@@ -68,7 +69,7 @@ func startReloadRig(t *testing.T, pem []byte, why string, root *pki) *reloadRig 
 			{Kind: "doh", Host: "127.0.0.1"}, {Kind: "doq", Host: "127.0.0.1"}}
 	}, cert: pem, certErr: why}
 	dir := t.TempDir()
-	r.g = newGatewayWith(Paths{LogDir: dir}, func() decider.Options { return decider.Options{} },
+	r.g = newGatewayWith(Paths{LogDir: dir}, func() decider.Options { return decider.Options{} }, coretest.Settings,
 		nil, r.binder, nil, r.logs.logf, seams{open: echoOpen})
 	t.Cleanup(r.g.Stop)
 	r.apply()

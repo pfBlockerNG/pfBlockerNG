@@ -145,10 +145,9 @@ func TestAnUnlockLiftsTheBlockUntilTheNextSetOfUnlocks(t *testing.T) {
 	}
 }
 
-// What a control command changed at runtime survives an Update's load, as it survived a reload; a settings change drops it, as a
-// restart does.
-func TestAControlBypassSurvivesALoadAndNotASettingsChange(t *testing.T) {
-	f, _ := hostedFrontend(t, "ads.example")
+// What a control command changed at runtime survives an Update's load and a settings change (#4584), until DNSBL Control is off.
+func TestAControlBypassSurvivesALoadAndASettingsChangeUntilControlIsOff(t *testing.T) {
+	f, _ := controlFrontend(t)
 	m := f.module
 	ctlApply(m, "python_control", "addbypass", "10-0-0-6")
 	if err := f.Reload(nil); err != nil {
@@ -158,11 +157,14 @@ func TestAControlBypassSurvivesALoadAndNotASettingsChange(t *testing.T) {
 	if _, ok := live.gpListDB["10.0.0.6"]; !ok || !live.settings.gpListDB {
 		t.Errorf("the load lost the runtime bypass: gpListDB %v, gate %t", live.gpListDB, live.settings.gpListDB)
 	}
-	dns, policy := coretest.Settings()
-	if err := f.SetSettings(dns, policy); err != nil {
-		t.Fatalf("SetSettings: %v", err)
-	}
-	if _, ok := m.snapshot.Load().gpListDB["10.0.0.6"]; ok {
-		t.Error("a settings change kept the runtime bypass")
+	for _, control := range []bool{true, false} {
+		dns, policy := coretest.Settings()
+		dns["control"] = control
+		if err := f.SetSettings(dns, policy); err != nil {
+			t.Fatalf("SetSettings: %v", err)
+		}
+		if _, ok := m.snapshot.Load().gpListDB["10.0.0.6"]; ok != control {
+			t.Errorf("after a settings change with DNSBL Control %t: bypassed %t", control, ok)
+		}
 	}
 }

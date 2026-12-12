@@ -81,7 +81,7 @@ func asGateway(r string, stderr io.Writer, open func(decider.Options) (frontend,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	g := &Gateway{paths: run.Paths}
+	g := &Gateway{paths: run.Paths, settings: func() (map[string]any, map[string]any) { return opts.DNS, opts.Policy }}
 	if run.ACL != nil {
 		g.SetACL(*run.ACL)
 	}

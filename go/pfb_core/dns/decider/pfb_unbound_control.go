@@ -7,7 +7,7 @@
 // publishes the copy with the same gen: Python clears no decision memo on a control command either, and neither the
 // gate nor the Group Policy bypass is memoized. Every publisher (a command, a timer expiry, rebuildAndSwap) holds
 // pfbUnbound.publishMu across its load and its store, so two of them never lose each other's write; a query in flight
-// keeps the snapshot it loaded (qstate.snap).
+// keeps the snapshot it loaded (qstate.snap). What the commands set outlives the module in Held (#4584).
 package decider
 
 import (
@@ -66,6 +66,17 @@ func (e *controlEdit) listed(ip string) bool {
 	}
 	_, ok := table[ip]
 	return ok
+}
+
+// bypass puts ip on the Group Policy bypass list, or takes it off, and has h hold that.
+func (e *controlEdit) bypass(h *Held, ip string, on bool) {
+	if on {
+		e.writeGpListDB()[ip] = 0
+	} else {
+		delete(e.writeGpListDB(), ip)
+	}
+	_, configured := e.live.gpConfigured[ip]
+	h.setBypass(ip, heldBypass{on: on, configured: configured})
 }
 
 // publishControl stores what the edit changed as the next snapshot; the caller holds publishMu.
@@ -151,40 +162,51 @@ func decimalDigit(r rune) (int, bool) {
 	return int((r - start) % 10), true
 }
 
-// controlThread is python_control_thread: whether a control timer of that name is running. A timer is a thread in
-// Python and stays active until its body returns; here it is a name in controlActive until its callback ends.
+// controlThread is python_control_thread: whether a control timer of that name is running.
 func (m *pfbUnbound) controlThread(tname string) bool {
-	m.controlMu.Lock()
-	defer m.controlMu.Unlock()
-	_, active := m.controlActive[tname]
+	m.held.mu.Lock()
+	defer m.held.mu.Unlock()
+	_, active := m.held.ends[tname]
 	return active
 }
 
-// controlStartThread is python_control_start_thread: body runs after delay, off the caller's goroutine, and the name
-// stays active until it returns. Python's "thread failed" arms have no Go counterpart: starting a timer cannot fail.
-func (m *pfbUnbound) controlStartThread(tname string, delay time.Duration, body func()) {
-	m.controlMu.Lock()
-	if m.controlActive == nil {
-		m.controlActive = map[string]struct{}{}
+// controlStartThread is python_control_start_thread: the timer tname (sleepTimer, or bypassTimer plus the IP) runs out after
+// delay, off the caller's goroutine, and its body then ends what the command set. Python's "thread failed" arms have no Go
+// counterpart: starting a timer cannot fail.
+func (m *pfbUnbound) controlStartThread(tname string, delay time.Duration) {
+	end := time.Now().Add(delay)
+	m.held.mu.Lock()
+	if m.held.ends == nil {
+		m.held.ends = map[string]time.Time{}
 	}
-	m.controlActive[tname] = struct{}{}
-	m.controlMu.Unlock()
+	m.held.ends[tname] = end
+	m.held.mu.Unlock()
+	m.controlAfter(tname, end, delay)
+}
+
+// controlAfter runs the body of the timer tname, which ends at end, after delay.
+func (m *pfbUnbound) controlAfter(tname string, end time.Time, delay time.Duration) {
 	schedule := m.afterFunc
 	if schedule == nil {
 		schedule = func(d time.Duration, f func()) { time.AfterFunc(d, f) }
 	}
 	schedule(delay, func() {
-		body()
-		m.controlMu.Lock()
-		delete(m.controlActive, tname)
-		m.controlMu.Unlock()
+		if bIP, bypass := strings.CutPrefix(tname, bypassTimer); bypass {
+			m.controlAddbypass(bIP, end)
+		} else {
+			m.controlSleep(end)
+		}
 	})
 }
 
-// controlSleep is python_control_sleep's body once the sleep is over: blocking is back on, and the DNSBL statistics
-// database init skipped opens (issue #870).
-func (m *pfbUnbound) controlSleep() {
+// controlSleep is python_control_sleep's body once the sleep that ends at end is over: blocking is back on, and the DNSBL
+// statistics database init skipped opens (issue #870).
+func (m *pfbUnbound) controlSleep(end time.Time) {
 	m.publishMu.Lock()
+	if m.retired.Load() || !m.held.endSleep(end) {
+		m.publishMu.Unlock()
+		return
+	}
 	edit := newControlEdit(m)
 	edit.writeSettings().pythonBlacklist = true
 	m.publishControl(edit)
@@ -192,12 +214,16 @@ func (m *pfbUnbound) controlSleep() {
 	m.openDnsblStatsDbIfWanted(edit.readSettings())
 }
 
-// controlAddbypass is python_control_addbypass's body once the sleep is over: the IP leaves the Group Policy bypass list.
-func (m *pfbUnbound) controlAddbypass(bIP string) bool {
+// controlAddbypass is python_control_addbypass's body once the sleep that ends at end is over: the IP leaves the Group Policy
+// bypass list, unless the settings list it (issue #4584), where Python removed it all the same.
+func (m *pfbUnbound) controlAddbypass(bIP string, end time.Time) bool {
 	m.publishMu.Lock()
 	defer m.publishMu.Unlock()
+	if m.retired.Load() || !m.held.endBypass(bIP, end) {
+		return false
+	}
 	edit := newControlEdit(m)
-	if !edit.listed(bIP) {
+	if _, configured := edit.live.gpConfigured[bIP]; configured || !edit.listed(bIP) {
 		return false
 	}
 	delete(edit.writeGpListDB(), bIP)
@@ -250,8 +276,8 @@ func (m *pfbUnbound) applyControlCommand(edit *controlEdit, controlCommand []str
 				// Validate Duration argument
 				if duration := controlDuration(controlCommand[2]); duration != 0 {
 					// Ensure thread is not active
-					if !m.controlThread("sleep") {
-						m.controlStartThread("sleep", time.Duration(duration)*time.Second, m.controlSleep)
+					if !m.controlThread(sleepTimer) {
+						m.controlStartThread(sleepTimer, time.Duration(duration)*time.Second)
 						controlMsg = fmt.Sprintf("%s for %d second(s)", controlMsg, duration)
 					} else {
 						controlRcd = false
@@ -262,11 +288,15 @@ func (m *pfbUnbound) applyControlCommand(edit *controlEdit, controlCommand []str
 					controlMsg = fmt.Sprintf("Python_control: DNSBL disabled: duration [ %s ] out of range (1-3600sec)", controlCommand[2])
 				}
 			}
+			if controlRcd {
+				m.held.disable(true)
+			}
 
 		case "enable":
 			controlRcd = true
 			controlMsg = "Python_control: DNSBL enabled"
 			edit.writeSettings().pythonBlacklist = true
+			m.held.disable(false)
 			// Enabling newly satisfies _dnsbl_stats_wanted: the statistics database init skipped at boot opens once this is
 			// published (issue #870).
 			edit.openStats = true
@@ -294,9 +324,9 @@ func (m *pfbUnbound) applyControlCommand(edit *controlEdit, controlCommand []str
 					// Validate Duration argument
 					if duration := controlDuration(controlCommand[3]); duration != 0 {
 						// Ensure thread is not active
-						if !m.controlThread("addbypass" + bIP) {
-							m.controlStartThread("addbypass"+bIP, time.Duration(duration)*time.Second, func() { m.controlAddbypass(bIP) })
-							edit.writeGpListDB()[bIP] = 0
+						if !m.controlThread(bypassTimer + bIP) {
+							edit.bypass(m.held, bIP, true)
+							m.controlStartThread(bypassTimer+bIP, time.Duration(duration)*time.Second)
 							controlMsg = fmt.Sprintf("%s for %d second(s)", controlMsg, duration)
 						} else {
 							controlRcd = false
@@ -308,12 +338,12 @@ func (m *pfbUnbound) applyControlCommand(edit *controlEdit, controlCommand []str
 					}
 				} else {
 					// Add bypass called without duration
-					edit.writeGpListDB()[bIP] = 0
+					edit.bypass(m.held, bIP, true)
 				}
 			} else {
 				if edit.listed(bIP) {
 					controlMsg = fmt.Sprintf("Python_control: Remove bypass for IP: [ %s ]", bIP)
-					delete(edit.writeGpListDB(), bIP)
+					edit.bypass(m.held, bIP, false)
 				} else {
 					controlMsg = fmt.Sprintf("Python_control: IP not in Group Policy: [ %s ]", bIP)
 				}

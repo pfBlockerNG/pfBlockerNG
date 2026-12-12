@@ -108,10 +108,10 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `ClearFeedData` | `requestId` | `{}`: the lists in the database folder are removed (`original`, `dnsbl`, `dnsblorig`, `deny`, `permit`, `match`, `native`, `ET`, `snapshot`, `masterfile`, `mastercat`), a link as a link; `conflict` while an Update or Core's maintenance holds Core's admission, and `unavailable` when Core is stopping or cannot take the admission, both with nothing removed; `unavailable` also when a list could not be removed (the others still are). The wizard reset uses it (issue #4450) |
 | `SaveDNSBLStats` | `requestId`, `groups`: `[{"name", "timestamp", "entries"}]`, `active`, `configured` (a list, or `null`) | `{}`: the DNSBL groups' rows and owners are saved ([DNS statistics](#dns-statistics)) |
 | `MetricsClientReconcile` | `requestId`, `on` (boolean), `waitMs` (optional) | `{}`: every statistics database grants client addresses (`on`), or forgets and revokes them |
-| `DNSBLDisable` | `requestId`, `seconds` (optional, 1 to 3600) | `{"applied": true, "message"}` once the live decider stopped blocking ([DNSBL Control](#dnsbl-control)) |
-| `DNSBLEnable` | `requestId` | `{"applied": true, "message"}` once the live decider blocks again |
-| `AddBypass` | `requestId`, `ip`, `seconds` (optional, 1 to 3600) | `{"applied": true, "message"}` once the live decider no longer blocks for the client `ip` |
-| `RemoveBypass` | `requestId`, `ip` | `{"applied": true, "message"}` once the live decider blocks for the client `ip` again |
+| `DNSBLDisable` | `requestId`, `seconds` (optional, 1 to 3600) | `{"applied": true, "live", "message"}`: pfB-DNS stops blocking ([DNSBL Control](#dnsbl-control)) |
+| `DNSBLEnable` | `requestId` | `{"applied": true, "live", "message"}`: pfB-DNS blocks again |
+| `AddBypass` | `requestId`, `ip`, `seconds` (optional, 1 to 3600) | `{"applied": true, "live", "message"}`: pfB-DNS no longer blocks for the client `ip` |
+| `RemoveBypass` | `requestId`, `ip` | `{"applied": true, "live", "message"}`: pfB-DNS blocks for the client `ip` again |
 | `FilterReloaded` | none | `{}`: the CrowdSec bouncer refills its tables, which a filter reload empties |
 | `CrowdSecStatus` | none | `{"running": bool, "status": {...} \| null}`: the CrowdSec bouncer's status, `null` while none runs |
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `force`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
@@ -1132,8 +1132,19 @@ automatically.
 ### DNSBL Control
 
 `DNSBLDisable`, `DNSBLEnable`, `AddBypass` and `RemoveBypass`: privileged; mutating (`requestId`). Issue #4459: DNSBL Control
-(`dnsbl-control` of `pfblockerng.php`) through Core. Each answers once the live decider applied the change, so the next query sees
-it; the change lasts until the decider restarts.
+(`dnsbl-control` of `pfblockerng.php`) through Core. Core holds what they set, in memory only, and accepts them whether or not
+pfB-DNS serves (issue #4584). `live` in the reply says which: `true` once the serving decider applied the change, so that the next
+query sees it; `false` when it is held until pfB-DNS starts, and is then in effect for the first query answered.
+
+The change lasts through a restart of pfB-DNS inside Core, an Update and a settings change, until:
+
+- a later command replaces it, or its `seconds` run out. They count from the call: a late start or a restart does not extend them,
+  and a command whose time ran out before pfB-DNS served never takes effect. A timed `AddBypass` that ends leaves the client to
+  the settings' Group Policy list as it is then, not to an earlier command;
+- DNSBL Control is turned off in the settings, which clears everything held, the running times included;
+- for `AddBypass` and `RemoveBypass`, a settings change takes exactly that address into the settings' Group Policy list, or drops it
+  from there: the list then decides. An address range in the list that covers the client does not count as that address;
+- Core restarts.
 
 - `DNSBLDisable` stops blocking; with `seconds`, for that long. `DNSBLEnable` blocks again.
 - `AddBypass` stops blocking for the client `ip`; with `seconds`, for that long. `RemoveBypass` ends the client's bypass.
@@ -1141,12 +1152,14 @@ it; the change lasts until the decider restarts.
   without a zone (in any valid spelling: the decider gets it canonical), required by `AddBypass` and `RemoveBypass`. Either one on a method that
   does not take it is `invalid_argument` "unknown parameter"; anything else invalid is `invalid_argument` with the field named.
 - DNSBL Control off in the settings (the `dns` projection's `control`) is `conflict`, and so is a command the decider
-  refused (a timed command of the same kind still in progress), which changes nothing; `message` says why.
-- pfB-DNS that serves nothing, or serves without the DNSBL module, is `unavailable`.
+  refused, which changes nothing; `message` says why. A timed command is refused while one of the same kind still runs: a
+  `DNSBLDisable` until the first one's time is over, also after a `DNSBLEnable`; an `AddBypass` while the same client's is in effect.
+  Both are the same whether or not pfB-DNS serves.
+- pfB-DNS that serves without the DNSBL module is `unavailable`.
 
 | Params | Reply |
 | --- | --- |
-| `{"requestId": "...", "seconds": 300}` | `{"applied": true, "message": "Python_control: DNSBL disabled for 300 second(s)"}` |
+| `{"requestId": "...", "seconds": 300}` | `{"applied": true, "live": true, "message": "Python_control: DNSBL disabled for 300 second(s)"}` |
 
 ### FilterReloaded
 
@@ -1731,7 +1744,7 @@ validated.
 | `conflict` | 409 | A `requestId` reused with a different body; a settings call the store's state refuses ([Settings](#settings)); `StartUpdate` while an Update runs ([Update and schedule](#update-and-schedule)); `ClearFeedData` while an Update holds the admission; a DNSBL Control command refused ([DNSBL Control](#dnsbl-control)) |
 | `payload_too_large` | 413 | Body over the limit |
 | `internal` | 500 | The method failed unexpectedly or ran past its deadline (logged); also any code a method returns that is not in this table |
-| `unavailable` | 503 | A repeat of a `requestId` whose first request still ran when the repeat's own deadline passed; the settings backend failed; Core runs no scheduler (no `--update-cmd`) or no resource store (no `--resource-dir`), or is stopping; the schedule cannot be computed ([Update and schedule](#update-and-schedule)); a DNSBL Control command while pfB-DNS serves no DNSBL; a DNS statistics database that cannot be read or cleared; a list `ClearFeedData` could not remove; `GetDNSStatus` while no Core runs (the Outpost's answer) |
+| `unavailable` | 503 | A repeat of a `requestId` whose first request still ran when the repeat's own deadline passed; the settings backend failed; Core runs no scheduler (no `--update-cmd`) or no resource store (no `--resource-dir`), or is stopping; the schedule cannot be computed ([Update and schedule](#update-and-schedule)); a DNSBL Control command while pfB-DNS serves without the DNSBL module; a DNS statistics database that cannot be read or cleared; a list `ClearFeedData` could not remove; `GetDNSStatus` while no Core runs (the Outpost's answer) |
 
 ## requestId and replay
 

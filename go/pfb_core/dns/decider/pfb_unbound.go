@@ -127,9 +127,9 @@ type pfbUnbound struct {
 	// afterFunc starts a control timer (time.AfterFunc's shape; nil is the real one). A test replaces it to fire the
 	// expiry by hand; it must not run f before it returns, as the caller holds publishMu.
 	afterFunc func(delay time.Duration, f func())
-	// controlMu guards controlActive, the names of the running control timers (Python: threading.enumerate()).
-	controlMu     sync.Mutex
-	controlActive map[string]struct{}
+	// held is what control commands set and their running timers (Python: threading.enumerate()): the module's own until Hold
+	// gives it Core's. Set and read under publishMu.
+	held *Held
 
 	// statsDir is the folder of the statistics databases (Core's, #4449); maxmindDB the GeoIP country database DNS Reply Logging reads ("": none).
 	statsDir, maxmindDB string
@@ -430,7 +430,7 @@ func initModule(opts Options) (*pfbUnbound, error) {
 // initModuleWith is initModule with the settings and their tables read by settings.
 func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *snapshot, error)) (module *pfbUnbound, err error) {
 	m := &pfbUnbound{regexRuntime: newRegexRuntime(), readFile: os.ReadFile, logDir: opts.LogDir, statsDir: opts.StatsDir,
-		maxmindDB: opts.MaxmindDB}
+		maxmindDB: opts.MaxmindDB, held: &Held{}}
 	m.redirectStderr() // sys.stderr is py_error.log from here on, as in init_standard
 	defer func() {
 		if err != nil {
@@ -847,7 +847,8 @@ func intOf(value int64) int {
 //
 // A snapshot built with carryRuntime (a reload) takes noAAAADB, safeSearchDB, gpListDB and gpNetDB from the live snapshot
 // at the same moment, under publishMu: Python keeps them as module globals a swap never touches, so a runtime addbypass
-// survives it and one that lands while the reload builds is carried. A published table is never written (a control
+// survives it and one that lands while the reload builds is carried. What control commands hold goes on top of any swap
+// (Held.putOn), so that neither new lists nor new settings undo a command. A published table is never written (a control
 // command clones before it writes), so the new snapshot shares the live one's maps.
 func (m *pfbUnbound) rebuildAndSwap(buildSnapshot func() (*snapshot, error)) bool {
 	next, err := func() (next *snapshot, err error) {
@@ -896,6 +897,7 @@ func (m *pfbUnbound) rebuildAndSwap(buildSnapshot func() (*snapshot, error)) boo
 	if next.freshSafeSearch {
 		settings.safeSearchDB = next.safeSearchDB != nil
 	}
+	m.held.putOn(next, &settings)
 
 	m.snapshot.Store(next)
 	m.publishMu.Unlock()

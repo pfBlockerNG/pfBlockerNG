@@ -5,8 +5,8 @@
 // generation served; at open it leaves the DNSBL off and reported degraded.
 //
 // A settings change applies what lives outside the snapshot (the decision cache's size, the client
-// metrics authority, the GeoIP reader) as a restart would, and, like a restart, drops what control commands changed at
-// runtime. A setting that changes the build (Regex List, PSL policies, TLD Wildcard, TLD Allow, regexCap) reaches the tables
+// metrics authority, the GeoIP reader) as a restart would, and, like a restart, keeps what control commands hold (Held).
+// A setting that changes the build (Regex List, PSL policies, TLD Wildcard, TLD Allow, regexCap) reaches the tables
 // only through the next Update's snapshot: the page that saves one starts that Update.
 package decider
 
@@ -75,7 +75,7 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 		set = *live.settings
 	}
 	next.settings, next.carryRuntime, next.freshSafeSearch = &set, carry, true
-	next.noAAAADB, next.gpListDB, next.gpNetDB = o.tables.noAAAADB, o.tables.gpListDB, o.tables.gpNetDB
+	next.noAAAADB, next.gpListDB, next.gpNetDB, next.gpConfigured = o.tables.noAAAADB, o.tables.gpListDB, o.tables.gpNetDB, o.tables.gpListDB
 	m.finishSnapshot(&next, &set, m.dnsblStatsWanted(&set))
 	return &next
 }

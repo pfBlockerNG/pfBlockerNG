@@ -21,7 +21,7 @@ import (
 // log files open at their first row; an unwritable directory is the pipeline's one "Failed to write" line), add that path
 // when the setup gains a step that can fail.
 func openReplyLog(logDir, maxmindDB string) *pfbUnbound {
-	m := &pfbUnbound{rcodeDB: rcodeNames(), regexRuntime: newRegexRuntime(), decisionDB: newLruCache[*decision](1), logDir: logDir,
+	m := &pfbUnbound{held: &Held{}, rcodeDB: rcodeNames(), regexRuntime: newRegexRuntime(), decisionDB: newLruCache[*decision](1), logDir: logDir,
 		maxmindDB: maxmindDB}
 	m.pfb.pythonReply = true
 	m.openMaxmind() // python_maxmind: on when the database is installed and opens
