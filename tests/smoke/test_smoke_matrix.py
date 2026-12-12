@@ -715,9 +715,12 @@ def test_dnsbl_exact_entry_lets_ds_and_dnskey_through(
                         f"{name} {rtype} expected (upstream answer, upstream asked) = {(want, want)}, "
                         f"got {('pfb.invalid.' not in lan, asked)}\n{lan}"
                     )
-                    if exact.get(rtype) == name:
+                    if want:
                         an, _, _ = _header_counts(lan)
-                        assert an == 1, f"{name} {rtype} expected the upstream's record, got ANSWER={an}\n{lan}"
+                        records = int(exact[rtype] == name)
+                        assert "NOERROR" in lan and an == records, (
+                            f"{name} {rtype} expected the upstream's NOERROR, ANSWER={records}, got ANSWER={an}\n{lan}"
+                        )
                 _raw_dig(client_vm, name, "CAA")
                 h.wait_until(
                     lambda: bool(_dnsbl_log_types(deployed_vm, name) & {"CAA", "TYPE257"}),

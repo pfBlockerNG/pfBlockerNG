@@ -2137,9 +2137,11 @@ class TestOperateDnsbl:
         self._enable(monkeypatch)
         add_zone("c2.com")
         set_feed_group(0, "TestFeed", "TestGroup")
-        qstate = make_qstate("c2.com.", qtype=qtype, is_valrec=1)
+        reply = self._cname_reply("c2.com.")
+        qstate = make_qstate("c2.com.", qtype=qtype, is_valrec=1, return_msg=reply)
         pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
         assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
+        assert qstate.return_msg is reply, f"expected the Resolver's reply, got {qstate.return_msg!r}"
         assert DNSMessage.instances == [], f"expected no synthetic reply, got {DNSMessage.instances!r}"
         assert qstate.return_rcode == 0, f"expected 0, got {qstate.return_rcode!r}"
         assert qstate.no_cache_store == 1, f"expected 1, got {qstate.no_cache_store!r}"

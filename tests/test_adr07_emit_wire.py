@@ -20,7 +20,7 @@ from __future__ import annotations
 from typing import Any, Iterable
 
 import pytest
-from unboundmodule import MODULE_EVENT_NEW, MODULE_WAIT_MODULE
+from unboundmodule import MODULE_EVENT_NEW, MODULE_FINISHED, MODULE_WAIT_MODULE
 
 import pfb_unbound as P
 import tests.test_adr07_decision_spec as spec
@@ -41,6 +41,7 @@ def _build(
     top1m_enabled: bool = False,
     top1m_feeds: Iterable[str] = (),
     user_feeds: Iterable[str] = (),
+    tld_exclusion: Iterable[str] = (),
 ) -> P.BuildResult:
     """Build from an in-memory manifest. ``feeds`` maps a feed name -> raw lines;
     each line is routed by its OWN shape (the permanent per-line capture guard,
@@ -70,7 +71,7 @@ def _build(
     }
     config = {
         "tld_wildcard_blacklist": [],
-        "tld_wildcard_exclusion": [],
+        "tld_wildcard_exclusion": list(tld_exclusion),
         "user_whitelist": list(user_whitelist),
         "user_unlock": list(user_unlock),
     }
@@ -503,8 +504,9 @@ class TestExactEntryDnssec:
     NAME = "ads.example.com"
     EXACT_REGEX = r"/^ads\.example\.com$/"
 
-    def _asked(self, monkeypatch: pytest.MonkeyPatch, result: P.BuildResult, qtype: int) -> bool:
-        """Whether a client query for NAME goes upstream with ``result`` loaded."""
+    def _state(self, monkeypatch: pytest.MonkeyPatch, result: P.BuildResult, qtype: int) -> int:
+        """The module state of a client query for NAME with ``result`` loaded: WAIT_MODULE is
+        upstream, FINISHED is blocked."""
         snap = P.Snapshot(
             data_db=result.data_db,
             zone_db=result.zone_db,
@@ -524,7 +526,8 @@ class TestExactEntryDnssec:
         monkeypatch.setattr(P, "pfb_db_enqueue", lambda *_a: None)
         qstate = make_qstate(f"{self.NAME}.", qtype=qtype, q_ip="192.168.1.66")
         P.operate(0, MODULE_EVENT_NEW, qstate, None)
-        return bool(qstate.ext_state[0] == MODULE_WAIT_MODULE)
+        state: int = qstate.ext_state[0]
+        return state
 
     @pytest.mark.parametrize("qtype", [43, 48])
     @pytest.mark.parametrize(
@@ -559,6 +562,25 @@ class TestExactEntryDnssec:
         qtype: int,
     ) -> None:
         result = _build(feeds, user_feeds=user_feeds)
-        assert not self._asked(monkeypatch, result, 1), f"{feeds}: expected the A query to be blocked"
-        got = self._asked(monkeypatch, result, qtype)
-        assert got is upstream, f"{feeds} qtype {qtype}: expected upstream={upstream}, got {got}"
+        a = self._state(monkeypatch, result, 1)
+        assert a == MODULE_FINISHED, f"{feeds}: expected the A query to be blocked, got state {a}"
+        want = MODULE_WAIT_MODULE if upstream else MODULE_FINISHED
+        got = self._state(monkeypatch, result, qtype)
+        assert got == want, f"{feeds} qtype {qtype}: expected state {want}, got {got}"
+
+    @pytest.mark.parametrize("qtype", [43, 48])
+    @pytest.mark.parametrize(
+        ("lines", "want"),
+        [
+            # A TLD Exclusion turns the zone rule into an exact entry, written after the regex's.
+            ([EXACT_REGEX, f"||{NAME}^"], MODULE_FINISHED),
+            ([f"||{NAME}^"], MODULE_WAIT_MODULE),
+        ],
+    )
+    def test_a_later_exact_entry_keeps_the_regex_mark(
+        self, monkeypatch: pytest.MonkeyPatch, lines: list[str], want: int, qtype: int
+    ) -> None:
+        result = _build({"f": lines}, tld_exclusion=[self.NAME])
+        assert (self.NAME in result.data_db, self.NAME in result.zone_db) == (True, False)
+        got = self._state(monkeypatch, result, qtype)
+        assert got == want, f"{lines} qtype {qtype}: expected state {want}, got {got}"
