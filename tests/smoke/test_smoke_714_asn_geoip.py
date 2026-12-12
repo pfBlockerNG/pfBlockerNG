@@ -31,7 +31,9 @@ without it the module fixture skips cleanly.
 from __future__ import annotations
 
 import os
+import subprocess
 from collections.abc import Iterator
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -72,6 +74,48 @@ _GEOIP_ALIAS = "pfB_Antarctica_v4"
 _GEOIP_ALIAS_FILE = f"/var/db/aliastables/{_GEOIP_ALIAS}.txt"
 _GEOIP_PLACEHOLDER = "127.1.7.7"  # $pfb['ip_ph'] default (pfblockerng.inc:13034)
 
+# Lab GeoIP seed (issue #4649). scripts/smoke-on-box.sh pulls the lab's seed when
+# SMOKE_GEOIP_SEED_REF is set and exports SMOKE_GEOIP_SEED=<tarball>. The tarball is Core's own
+# on-disk form of the geoip dir (root `geoip/`), so the bootstrap update finds a current dataset
+# and downloads nothing. LAB ONLY under the MaxMind licence: never commit it or any GeoLite2 data.
+GEOIP_SEED_ENV = "SMOKE_GEOIP_SEED"
+_GEOIP_SHARE = "/usr/local/share/pfb_core"
+_GEOIP_DIR = f"{_GEOIP_SHARE}/geoip"
+# The three links whose targets name a download generation: unchanged targets prove no download.
+_GEOIP_GENERATION_LINKS = (
+    f"{_GEOIP_DIR}/.GeoLite2-Country.tar.gz",
+    f"{_GEOIP_DIR}/.GeoLite2-Country-CSV.zip",
+    f"{_GEOIP_DIR}/cc",
+)
+
+
+def _geoip_generation_links(vm: SmokeVM) -> dict[str, str]:
+    """``readlink`` of each generation link in the guest (a missing link fails loudly)."""
+    links: dict[str, str] = {}
+    for path in _GEOIP_GENERATION_LINKS:
+        res = vm.ssh("readlink", path)
+        assert res.returncode == 0 and res.stdout.strip(), (
+            f"readlink {path} failed after seeding: rc={res.returncode} {res.stdout!r} {res.stderr!r}"
+        )
+        links[path] = res.stdout.strip()
+    return links
+
+
+def _extract_geoip_seed(vm: SmokeVM, seed: Path) -> dict[str, str]:
+    """Replace the guest geoip dir with the lab seed and return its generation links."""
+    assert seed.is_file(), f"{GEOIP_SEED_ENV}={seed} is not a file"
+    rm = vm.ssh("rm", "-rf", _GEOIP_DIR)
+    assert rm.returncode == 0, f"could not remove {_GEOIP_DIR}: {rm.stderr!r}"
+    extract = subprocess.run(
+        vm.ssh_argv("tar", "-xzpf", "-", "-C", _GEOIP_SHARE),
+        input=seed.read_bytes(),
+        capture_output=True,
+        timeout=300,
+        check=False,
+    )
+    assert extract.returncode == 0, f"could not extract the GeoIP seed: rc={extract.returncode} {extract.stderr!r}"
+    return _geoip_generation_links(vm)
+
 
 @pytest.mark.timeout(900)
 def test_714_c8_geoip_single_ip_preserved(deployed_vm: SmokeVM) -> None:
@@ -90,7 +134,10 @@ def test_714_c8_geoip_single_ip_preserved(deployed_vm: SmokeVM) -> None:
     exercised exactly as production does; only the country data is pinned so the
     "exactly one IP" precondition is deterministic. A first bootstrap update lets the
     real MaxMind auto-download populate its "if not found" gate files so a second
-    update does not regenerate (and clobber) the crafted single-IP source.
+    update does not regenerate (and clobber) the crafted single-IP source. With
+    SMOKE_GEOIP_SEED set (the lab's seed, issue #4649) the dataset is extracted into the guest
+    first and the bootstrap is asserted to leave its generation links unchanged, so no
+    download happens.
 
     Given (before) the Antarctica continent has never been configured (no alias file),
     When  Antarctica is configured to source ONLY a controlled ISO file containing
@@ -109,7 +156,15 @@ def test_714_c8_geoip_single_ip_preserved(deployed_vm: SmokeVM) -> None:
     key = cast(str, key)
     account = cast(str, account)
 
+    seed_env = os.environ.get(GEOIP_SEED_ENV)
+    seeded_links: dict[str, str] | None = None
+
     try:
+        # With a lab seed the dataset is already current: put it in place BEFORE the credentials
+        # exist, so the bootstrap update has nothing to download (issue #4649).
+        if seed_env:
+            seeded_links = _extract_geoip_seed(deployed_vm, Path(seed_env))
+
         snippet_creds = (
             f"$c = config_get_path({h._php_str(h.CFG_IP_SETTINGS)}, array());\n"  # noqa: SLF001
             f"$c['maxmind_key'] = {h._php_str(key)};\n"  # noqa: SLF001
@@ -128,6 +183,12 @@ def test_714_c8_geoip_single_ip_preserved(deployed_vm: SmokeVM) -> None:
         # files once, so it SKIPS on the run under test — otherwise it would regenerate
         # ccdir/AQ_v4.txt from real data and clobber the crafted fixture below.
         h.reload(deployed_vm, "update")
+
+        if seeded_links is not None:
+            # Unchanged generation links prove the bootstrap update downloaded nothing.
+            assert _geoip_generation_links(deployed_vm) == seeded_links, (
+                "the bootstrap update replaced a seeded GeoIP generation, so it downloaded from MaxMind"
+            )
 
         # GIVEN: a controlled, deterministic single-member Antarctica ISO source.
         write_iso = (
