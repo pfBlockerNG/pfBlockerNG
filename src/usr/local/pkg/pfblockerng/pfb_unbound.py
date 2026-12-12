@@ -8306,7 +8306,12 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 # An IDN alert the validator's own lookup leaves unlogged is not memoized,
                 # so the first client query still evaluates the name and logs it (issue #4606).
                 if not (chain_of_trust and dnsbl.idn_alert is not None):
-                    _decision_for(q_name, snap.gen).dnsbl = dnsbl
+                    memo = dnsbl
+                    if isCNAME and dnsbl.in_whitelist:
+                        # The alias's whitelist may have allowed this target, so remember the
+                        # target's own verdict: a direct query for it must stay blocked (issue #4659).
+                        memo = evaluate_domain(q_name, q_name, tld, False, cfg, containers)
+                    _decision_for(q_name, snap.gen).dnsbl = memo
 
                 # ADR-08: a Confusable-mode ALERT (suspicious/flagged, or malicious with
                 # block disabled) does NOT block -- the name resolves -- but the anomaly is
