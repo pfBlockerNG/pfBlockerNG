@@ -1846,7 +1846,8 @@ whoisconvert() {
 						continue
 						;;
 				esac
-				grep -F ",AS${asn}," "${pathasncsv}" | cut -d ',' -f1-2 | tr ',' '-' > "${pfborig}${alias}.wk"
+				# Match the asn column only; start_ip and end_ip never contain a comma.
+				grep "^[^,]*,[^,]*,AS${asn}," "${pathasncsv}" | cut -d ',' -f1-2 | tr ',' '-' > "${pfborig}${alias}.wk"
 
 				# Collect only IPv4 or IPv6 for THIS entry, appending like the
 				# domain branch (issue #1075: a `>` here truncated .orig, so each

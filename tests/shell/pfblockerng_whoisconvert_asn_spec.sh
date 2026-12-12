@@ -9,8 +9,9 @@
 # appends, with per-entry success detected on the variable (the old `[ -s
 # .orig ]` check only worked because of the truncation).
 #
-# The asn.csv rows mirror IPinfo's layout: start_ip,end_ip,ASN,name -- the
-# collector greps `,AS<n>,` and emits "start-end" ranges via cut -f1-2 + tr.
+# The asn.csv rows mirror IPinfo's layout: start_ip,end_ip,asn,name,domain
+# (the older examples below use four columns). The collector selects rows by
+# the asn column and emits "start-end" ranges via cut -f1-2 + tr.
 
 make_timeout_passthrough() {
   pathtimeout="${work}/timeout"
@@ -179,5 +180,65 @@ EOF
     The stdout should include 'Restoring previous data'
     The path "${pfborig}${alias}.fail" should be exist
     The contents of file "${pfborig}${alias}.orig" should equal '198.51.100.7'
+  End
+End
+
+Describe 'whoisconvert() ASN branch selects rows by the asn column only (issue #4605)'
+  # The free-text name column follows the asn column: a row of another AS whose
+  # name is AS64500, or whose quoted name holds ,AS64500, is not an AS64500 row.
+  setup() {
+    work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/whoisasnc.XXXXXX")"
+    pfborig="${work}/orig/"; mkdir -p "$pfborig"
+    alias="ColList"
+    pathhost="${work}/host"
+    printf '#!/bin/sh\nexit 1\n' > "$pathhost"
+    chmod +x "$pathhost"
+    pathasncsv="${work}/asn.csv"
+    cat > "$pathasncsv" <<'EOF'
+start_ip,end_ip,asn,name,domain
+203.0.113.64,203.0.113.127,AS64500,Example Net,example.net
+2001:db8::,2001:db8::ffff,AS64500,Example Net,example.net
+198.51.100.0,198.51.100.63,AS64501,AS64500,example.org
+198.51.100.64,198.51.100.127,AS64502,"Foo,AS64500,Bar",foo.example
+2001:db8:1::,2001:db8:1::ffff,AS64501,AS64500,example.org
+203.0.113.0,203.0.113.63,AS164500,Prefix Net,example.com
+203.0.113.192,203.0.113.255,AS6450012,Long Net,example.com
+198.51.100.192,198.51.100.255,AS64505,AS64504,example.org
+EOF
+  }
+  cleanup() { rm -rf "$work"; }
+  BeforeAll 'pfb_source'
+  Before 'setup'
+  After 'cleanup'
+
+  It 'collects only the v4 row whose asn column is the queried AS'
+    max="_v4"
+    dedup="AS64500"
+    When call whoisconvert
+    The status should be success
+    The stdout should include 'Collecting ASN: AS64500'
+    The contents of file "${pfborig}${alias}.orig" should equal '203.0.113.64-203.0.113.127'
+    The path "${pfborig}${alias}.fail" should not be exist
+  End
+
+  It 'collects only the v6 row whose asn column is the queried AS'
+    max="_v6"
+    dedup="AS64500"
+    When call whoisconvert
+    The status should be success
+    The stdout should include 'Collecting ASN: AS64500'
+    The contents of file "${pfborig}${alias}.orig" should equal '2001:db8::-2001:db8::ffff'
+    The path "${pfborig}${alias}.fail" should not be exist
+  End
+
+  It 'fails an AS named only by another row and restores the previous list'
+    max="_v4"
+    dedup="AS64504"
+    printf '192.0.2.7\n' > "${pfborig}${alias}.orig"
+    When call whoisconvert
+    The status should be success
+    The stdout should include 'Failed to collect ASN'
+    The path "${pfborig}${alias}.fail" should be exist
+    The contents of file "${pfborig}${alias}.orig" should equal '192.0.2.7'
   End
 End
