@@ -13,6 +13,8 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `c651b6bdc`  go, ci: raise every Go module and pin go1.27.5  (#4636) — two quota notices; Codex clean; Leveret failed
+- `5de0e4f1b`  go, ci (4.0): raise every Go module and pin go1.27.5  (#4643) — two quota notices; Codex clean; Leveret failed
 - `8a89cfd2d`  dnsbl (4.0): bound the decision cache and require a 1000-5000000 maximum  (#4632) — two quota notices; Codex clean; Leveret failed
 - `47fe3b610`  feedfetch: select an AS's ranges by the asn column of asn.csv  (#4635) — two quota notices; Codex clean; Leveret triaged
 - `ad46c346b`  pkg (4.0): select an AS's ranges by the asn column of asn.csv  (#4634) — two quota notices; Codex clean; Leveret triaged
