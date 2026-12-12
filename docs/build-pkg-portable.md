@@ -434,10 +434,10 @@ narrow exceptions, both allowlists in the builder (`_GITLAB_MODULE_HOSTS`,
 - `GL_TUPLE` (`[https://gitlab.com:]account:project:<40 lower-case hex commit>:group/subdir`) may supply
   modules under `modernc.org/` only (the first path element, never the bare host). A module listed twice in `modules.txt` is refused. A commit cannot be compared with a tag offline, so only its
   shape is checked, and the module counts at the version `modules.txt` lists.
-- `github.com/remyoudompheng/bigfft` and `go4.org/netipx` (#4033) have no tags, and `github.com/zeebo/xxh3` may be pinned
-  to an untagged upstream commit (owner decision 2026-11-24, #4036; it is at the tag v1.2.0 now): each one pinned to a
-  pseudo-version has a `GH_TUPLE` entry that names the 12-hex
-  revision its pseudo-version ends in (or the full commit that starts with it).
+- `github.com/remyoudompheng/bigfft`, `go4.org/netipx` (#4033) and `go.starlark.net` (#4365) have no tags, and
+  `github.com/zeebo/xxh3` may be pinned to an untagged upstream commit (owner decision 2026-11-24, #4036; it is at a tag
+  since #4620): the `GH_TUPLE` entry of one pinned to a pseudo-version names the 12-hex revision that version ends in
+  (or the full commit that starts with it).
 
 A `do-build` without `--modules-txt` is refused when the source vendors modules, because a real
 `make` would have no vendor tree to build from.

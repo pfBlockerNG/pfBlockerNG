@@ -1832,8 +1832,8 @@ system without that user starts Core with no client.*
   process, the install is kept and the removal says so.
 - **Paths.** Core reads every path from a flag (`--resource-dir`, `--feed-local-dir`, `--script-dir` and `--rsync-bin` must be absolute: a relative one is a usage error; the rc script passes `--resource-dir`, which the Core Updater publishes into). It names no pfSense path and imports nothing but the standard library, its
   own packages, `golang.org/x/net` and `golang.org/x/text` (the feed parser's UTS #46 conversion), `golang.org/x/sys` (CPU
-  feature detection for xxh128) and `github.com/zeebo/xxh3` (the feed content digest, xxh128 as PHP writes it; upstream
-  pinned to a commit, which replaced the pfBlockerNG fork of #3925, #4036), all pinned in `go/go.mod`, the one module
+  feature detection for xxh128) and `github.com/zeebo/xxh3` (the feed content digest, xxh128 as PHP writes it; upstream,
+  which replaced the pfBlockerNG fork of #3925, #4036), all pinned in `go/go.mod`, the one module
   Core shares with pfB-DNS and the CrowdSec bouncer (#4303). `go/pfb_core/boundary_test.go` enforces this, on Core's imports and
   on the packages Core links (`go list -deps`), build-constrained files included, and fails on a violation. The CI Go gate (`test.yml` `go-quality`, `scripts/agent/run-gates.sh`) runs it.
 
