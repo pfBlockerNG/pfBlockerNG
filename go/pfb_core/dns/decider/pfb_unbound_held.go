@@ -71,14 +71,21 @@ func (h *Held) end(name string, end time.Time) bool {
 	return true
 }
 
-// putOn puts what is held on next, about to be published with settings set. DNSBL Control off in set clears all that is held, and
-// an IP that the settings' list has taken in or dropped since its command is left to that list.
+// putOn puts what is held on next, about to be published with settings set. DNSBL Control off in set clears all that is held, what
+// ran out is ended, and an IP that the settings' list has taken in or dropped since its command is left to that list.
 func (h *Held) putOn(next *snapshot, set *pfbSettings) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !set.pythonControl {
 		h.disabled, h.bypass, h.ends = false, nil, nil
 		return
+	}
+	now := time.Now()
+	for name, end := range h.ends { // what ran out with no decider to time it, or is about to be ended by its timer
+		// a reload carries what the live generation has, the command too, and leaves both to the timer
+		if !next.carryRuntime && !end.After(now) {
+			h.clear(name)
+		}
 	}
 	if h.disabled {
 		set.pythonBlacklist = false
@@ -100,18 +107,6 @@ func (h *Held) putOn(next *snapshot, set *pfbSettings) {
 	}
 }
 
-// expire ends what ran out while no decider's timer could.
-func (h *Held) expire() {
-	now := time.Now()
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for name, end := range h.ends {
-		if !end.After(now) {
-			h.clear(name)
-		}
-	}
-}
-
 // Hold has the decider take h as its control state, and dns and policy as SetSettings does: once it returns, what h holds under
 // them is in effect, each timed command until the end it was given, and the decider's own commands are held in h. A decider
 // without the module has nothing to control: it only has h take these settings, and those it is given from then on.
@@ -122,7 +117,6 @@ func (f *Frontend) Hold(h *Held, dns, policy map[string]any) error {
 		f.held = h
 		return h.SetSettings(dns, policy)
 	}
-	h.expire()
 	m.publishMu.Lock()
 	m.held = h
 	m.publishMu.Unlock()
@@ -161,7 +155,6 @@ func (h *Held) unserved(dns, policy map[string]any) (*Frontend, error) {
 	if err != nil {
 		return nil, err
 	}
-	h.expire()
 	tables.settings, tables.gpConfigured = set, tables.gpListDB
 	m.rebuildAndSwap(func() (*snapshot, error) { return tables, nil })
 	return &Frontend{module: m}, nil

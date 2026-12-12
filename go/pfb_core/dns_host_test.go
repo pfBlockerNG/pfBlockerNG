@@ -280,11 +280,16 @@ func (h *dnsHost) forwarded(name string) bool {
 	return len(got) == 1 && got[0] == upstreamA
 }
 
-// blocked is whether the DNSBL answered name itself: an A answer that is not the fake Unbound's.
+// blocked is whether the DNSBL answered name itself: an A answer that is not the fake Unbound's. An answer without an address is
+// neither and fails the test: a SERVFAIL must not pass for "not blocked".
 func (h *dnsHost) blocked(name string) bool {
 	h.t.Helper()
 	got := h.ask(name, dnsmessage.TypeA)
-	return len(got) > 0 && got[0] != upstreamA
+	if len(got) == 0 {
+		h.t.Errorf("the answer for %s has no address: neither blocked nor forwarded", name)
+		return false
+	}
+	return got[0] != upstreamA
 }
 
 // loads counts the snapshot loads Core logged; failures counts the loads it refused, keeping the generation it serves.

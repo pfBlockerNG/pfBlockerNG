@@ -1144,7 +1144,8 @@ The change lasts through a restart of pfB-DNS inside Core, an Update and a setti
   cancels the time of the one it replaces: it lasts;
 - DNSBL Control is turned off in the settings, which clears everything held, the running times included;
 - for `AddBypass` and `RemoveBypass`, a settings change takes exactly that address into the settings' Group Policy list, or drops it
-  from there: the list then decides. An address range in the list that covers the client does not count as that address;
+  from there: the list then decides. An address range in the list that covers the client does not count as that address.
+  Turning Group Policy off or on counts as dropping or taking in every address of the list;
 - Core restarts.
 
 - `DNSBLDisable` stops blocking; with `seconds`, for that long. `DNSBLEnable` blocks again.

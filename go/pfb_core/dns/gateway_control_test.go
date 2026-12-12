@@ -35,7 +35,7 @@ func TestAControlCommandDuringTheBootIsInEffectForTheQueryWaitingForIt(t *testin
 		return fe, err
 	}
 	r.g.Apply(testConfig(newFakeUpstream(t).addr))
-	gate := <-r.opens
+	gate := r.held(t, "the boot")
 	r.binder.mu.Lock()
 	addr := r.binder.held[0].Addr
 	r.binder.mu.Unlock()

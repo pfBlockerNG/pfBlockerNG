@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
@@ -48,8 +49,13 @@ func TestASaveAsTheBootEndsReachesTheDeciderCommandsGoTo(t *testing.T) {
 		saved <- err
 	})
 	r.g.Apply(testConfig(newFakeUpstream(t).addr))
-	if err := <-saved; err != nil {
-		t.Errorf("the save: %v", err)
+	select {
+	case err := <-saved:
+		if err != nil {
+			t.Errorf("the save: %v", err)
+		}
+	case <-time.After(watchdog):
+		t.Fatalf("STUCK/ENVIRONMENT: the boot did not end within the %s watchdog\n%s", watchdog, r.logs.text())
 	}
 	within(t, "serving", r.g.Serving)
 	if applied, live, msg, err := r.g.Control("disable"); applied || !live || !errors.Is(err, decider.ErrControlOff) {
@@ -68,7 +74,11 @@ func TestACommandAfterABootThatWasNoLongerWantedIsHeld(t *testing.T) {
 		close(booted)
 	})
 	r.g.Apply(testConfig(newFakeUpstream(t).addr))
-	<-booted
+	select {
+	case <-booted:
+	case <-time.After(watchdog):
+		t.Fatalf("STUCK/ENVIRONMENT: the boot did not end within the %s watchdog\n%s", watchdog, r.logs.text())
+	}
 	within(t, "the stop", func() bool {
 		st, err := r.g.Status()
 		return err == nil && st.Outcome.State == "stopped"
