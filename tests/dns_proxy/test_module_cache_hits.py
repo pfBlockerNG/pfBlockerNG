@@ -5,7 +5,7 @@ answers later queries from that cache without running the module's operate(). A 
 too, and the answers of names that are not listed must keep coming from the cache.
 
 Issue #4663: so must a SafeSearch redirect, which Unbound has to store itself. Storing it from Python waits for a cache
-lock while holding the GIL, and that deadlocked Unbound.
+lock while holding the GIL, and that deadlocked Unbound. The real answer of a SafeSearch name must not be stored at all.
 """
 
 from __future__ import annotations
@@ -50,11 +50,15 @@ def _chain(alias: str, target: str, rtype: int) -> list[str]:
     return [f"{alias} 300 IN CNAME {target}", _rr(target, rtype, REAL[rtype])]
 
 
+SERVE_EXPIRED = ("python iterator", "stub", "yes")  # modules, the zone's clause, serve-expired
+
+
 @dataclass
 class DnsblUnbound:
     validates: bool
     port: int
     upstream: FakeUnbound
+    authoritative: FakeAuthoritative
 
     def resolves_to(self, alias: str, target: str, rtype: int) -> None:
         chain = _chain(alias, target, rtype)
@@ -78,13 +82,19 @@ def _blocked(name: str, rtype: int) -> list[tuple[str, int, bytes]]:
 
 @pytest.fixture(
     scope="module",
-    params=["python validator iterator", "python iterator", "python dns64 validator iterator"],
-    ids=["dnssec", "no-dnssec", "dns64"],
+    params=[
+        ("python validator iterator", "forward", "no"),
+        ("python iterator", "forward", "no"),
+        ("python dns64 validator iterator", "forward", "no"),
+        SERVE_EXPIRED,
+    ],
+    ids=["dnssec", "no-dnssec", "dns64", "recursion-serve-expired"],
 )
 def dnsbl(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[DnsblUnbound]:
     """Unbound with the shipped module loaded as pfSense loads it, BLOCKED listed, WHITELISTED_ALIAS whitelisted and
     BYPASSED_CLIENT bypassed."""
     _require_image()
+    modules, clause, serve_expired = request.param
     shaped: Path = tmp_path_factory.mktemp("dnsbl-module")
     write_module_dir(shaped)
     with (shaped / "pfb_unbound.ini").open("a", encoding="utf-8") as ini:
@@ -113,12 +123,14 @@ def dnsbl(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFacto
     logfile: ""
     verbosity: 1
     num-threads: 4
-    module-config: "{request.param}"
+    serve-expired: {serve_expired}
+    serve-expired-client-timeout: 1800
+    module-config: "{modules}"
 python:
     python-script: "pfb_unbound.py"
-forward-zone:
+{clause}-zone:
     name: "example."
-    forward-addr: 127.0.0.1@{authoritative.port}
+    {clause}-addr: 127.0.0.1@{authoritative.port}
 """,
             encoding="utf-8",
         )
@@ -129,7 +141,7 @@ forward-zone:
     try:
         port, name, tail = retry_on_taken_port(start)
         try:
-            yield DnsblUnbound("validator" in request.param, port, upstream)
+            yield DnsblUnbound("validator" in modules, port, upstream, authoritative)
         finally:
             _docker("rm", "-f", name)
             tail.close()
@@ -200,30 +212,64 @@ SAFE_ANSWER = _records(f"{DUCK} 300 IN CNAME {SAFE_DUCK}", _rr(SAFE_DUCK, A, "19
 
 @pytest.mark.parametrize("client", [BYPASSED_CLIENT, FILTERED_CLIENT], ids=["bypassed", "filtered"])
 @pytest.mark.parametrize("rtype", [A, AAAA], ids=["A", "AAAA"])
-def test_an_alias_of_a_safesearch_name_keeps_its_real_answer(dnsbl: DnsblUnbound, client: str, rtype: int) -> None:
-    """It can be another service, which the safe address does not serve."""
-    alias, target = "real-alias.example.", "nodata.example."  # with DNSSEC off, the target's real answer stays cached
-    dnsbl.resolves_to(alias, target, rtype)
-    real = _records(*_chain(alias, target, rtype))
-    answers = [dnsbl.ask(client, alias, rtype) for _ in range(2)]
-    assert answers == [real, real], f"in order: {answers!r}"
+@pytest.mark.parametrize("name", [DUCK, "fixed.example.", "doh.example."], ids=["cname", "fixed-address", "nxdomain"])
+def test_a_safesearch_name_and_its_alias_each_keep_their_own_answer(
+    dnsbl: DnsblUnbound, name: str, rtype: int, client: str
+) -> None:
+    """An alias can be another service, which the safe address does not serve."""
+    alias = f"alias-{name}"
+    dnsbl.resolves_to(alias, name, rtype)
+    safe_address = {A: "192.0.2.88", AAAA: "2001:db8::88"}[rtype]
+    dnsbl.upstream.zone[(SAFE_DUCK, rtype)] = [_rr(SAFE_DUCK, rtype, safe_address)]
+    real = _records(*_chain(alias, name, rtype))
+    listed = {
+        DUCK: _records(f"{DUCK} 300 IN CNAME {SAFE_DUCK}", _rr(SAFE_DUCK, rtype, safe_address)),
+        "fixed.example.": _records(_rr("fixed.example.", rtype, {A: "198.51.100.20", AAAA: "2001:db8::20"}[rtype])),
+        "doh.example.": [],
+    }[name]
+    # CD gets a validating Unbound to answer from what it has not validated yet.
+    asked = [
+        (client, alias, False),
+        (client, alias, True),
+        (FILTERED_CLIENT, name, True),
+        (FILTERED_CLIENT, name, False),
+    ]
+    answers = [dnsbl.ask(who, what, rtype, cd=cd) for who, what, cd in [*asked, *asked]]
+    assert answers == [real, real, listed, listed] * 2, f"in order: {answers!r}"
 
 
 def test_a_safesearch_redirect_is_cached(dnsbl: DnsblUnbound) -> None:
-    """A validating Unbound also keeps the real answer that an alias of the name left in the cache from the client."""
     dnsbl.upstream.zone |= {
         (DUCK, A): [_rr(DUCK, A, REAL[A])],
         (SAFE_DUCK, A): [_rr(SAFE_DUCK, A, "192.0.2.88")],
     }
-    if dnsbl.validates:
-        dnsbl.resolves_to("duck-alias.example.", DUCK, A)
-        dnsbl.ask(FILTERED_CLIENT, "duck-alias.example.", A)
     first = dnsbl.ask(FILTERED_CLIENT, DUCK, A)
     assert first == SAFE_ANSWER, f"first query: {first!r}"
     asked_upstream = len(dnsbl.upstream.queries)
     again = [dnsbl.ask(client, DUCK, A) for client in (FILTERED_CLIENT, OTHER_CLIENT)]
     assert again == [SAFE_ANSWER] * 2, f"repeat queries: {again!r}"
     assert len(dnsbl.upstream.queries) == asked_upstream, f"asked again: {dnsbl.upstream.queries[asked_upstream:]!r}"
+
+
+@pytest.mark.parametrize("dnsbl", [SERVE_EXPIRED], ids=["recursion-serve-expired"], indirect=True)
+def test_an_expired_safesearch_redirect_is_served_while_the_upstream_is_silent(dnsbl: DnsblUnbound) -> None:
+    name, target, alias = "silent.example.", "silent-target.example.", "silent-alias.example."
+    redirect = [f"{name} 1 IN CNAME {target}", f"{target} 1 IN A 192.0.2.66"]
+    dnsbl.upstream.zone |= {
+        (name, A): [f"{name} 1 IN A {REAL[A]}"],
+        (target, A): redirect[1:],
+        (alias, A): [f"{alias} 1 IN CNAME {name}", f"{name} 1 IN A {REAL[A]}"],
+    }
+    assert dnsbl.ask(FILTERED_CLIENT, name, A) == _records(*redirect)
+    dnsbl.ask(FILTERED_CLIENT, alias, A)
+    time.sleep(2)
+    gate = dnsbl.authoritative.gate = threading.Event()
+    try:
+        answer = dnsbl.ask(FILTERED_CLIENT, name, A)
+    finally:
+        gate.set()
+        dnsbl.authoritative.gate = None
+    assert answer == _records(*redirect), f"after it expired: {answer!r}"
 
 
 def test_a_safesearch_redirect_does_not_hang_unbound(dnsbl: DnsblUnbound) -> None:

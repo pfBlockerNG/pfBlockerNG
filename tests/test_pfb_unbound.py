@@ -3748,14 +3748,6 @@ class TestSafeSearchCnameRedirect:
         pfb_unbound.inplace_cb_query_response(make_qstate("alias.com.", qtype=qtype, q_ip=client), response)
         assert response.rep is real, f"the reply for {name} was swapped"
 
-    def test_phase1_does_not_start_from_what_an_alias_left_in_the_cache(self) -> None:
-        # With DNSSEC on, Unbound keeps the real address there and would answer from it without asking upstream.
-        self._enable()
-        qstate = make_qstate("duckduckgo.com.", qtype=RR_A)
-        assert pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None) is True
-        assert qstate.ext_state[0] == MODULE_WAIT_MODULE, f"got {qstate.ext_state[0]!r}"
-        assert qstate.no_cache_lookup == 1, f"got {qstate.no_cache_lookup!r}"
-
     def test_phase1_keeps_every_other_upstream_reply(self) -> None:
         self._enable()
         pfb_unbound.safeSearchDB["forcesafe.com"] = {"A": "1.2.3.4", "AAAA": ""}
