@@ -1838,7 +1838,7 @@ whoisconvert() {
 				asn="$(echo "${host}" | tr -d 'AaSs')"
 				printf '  Collecting ASN: AS%s' "${asn}"
 				# An AS number is digits only; drop anything else so the value
-				# spliced into the grep below is a literal, not a live pattern.
+				# handed to awk below holds no escape sequence or stray text.
 				case "${asn}" in
 					''|*[!0-9]*)
 						printf "... Invalid ASN [ %s ]" "${host}"
@@ -1846,8 +1846,23 @@ whoisconvert() {
 						continue
 						;;
 				esac
-				# Match the asn column only; start_ip and end_ip never contain a comma.
-				grep "^[^,]*,[^,]*,AS${asn}," "${pathasncsv}" | cut -d ',' -f1-2 | tr ',' '-' > "${pfborig}${alias}.wk"
+				# Match the asn column only, on lines that start a record: a quoted field may span lines. A quote opens
+				# a field only at its start and closes it only before a comma or the line end; "" is text. A field still
+				# open at the end of the file may hide rows: take none, so the entry fails.
+				LC_ALL=C awk -v as="AS${asn}" '
+					{ rec = !open }
+					index($0, "\"") {
+						s = "," $0; sub(/\r$/, "", s)
+						while ((q = index(s, open ? "\"" : ",\"")) > 0) {
+							if (!open) { open = 1; s = substr(s, q + 2); continue }
+							c = substr(s, q + 1, 1)
+							s = substr(s, q + 1 + (c == "\""))
+							if (c == "" || c == ",") open = 0
+						}
+					}
+					rec && index($0, "," as ",") && split($0, f, ",") > 3 && f[3] == as { row[++n] = f[1] "-" f[2] }
+					END { if (!open) for (i = 1; i <= n; i++) print row[i] }
+				' "${pathasncsv}" > "${pfborig}${alias}.wk"
 
 				# Collect only IPv4 or IPv6 for THIS entry, appending like the
 				# domain branch (issue #1075: a `>` here truncated .orig, so each
