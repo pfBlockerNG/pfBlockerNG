@@ -1,4 +1,4 @@
-// DNSBL decides every query type of a listed name: an address type keeps its sinkhole, every other type is answered
+// DNSBL decides every query type of a listed name, except DS and DNSKEY of a name only an exact-match entry lists: an address type keeps its sinkhole, every other type is answered
 // NODATA (NXDOMAIN in the NXDOMAIN modes) by the module and logged, and nothing about a listed name reaches Unbound for
 // any type. Names that are not blocked still go to Unbound for every type.
 package decider
@@ -38,8 +38,18 @@ var qtNonAddressTypes = []struct {
 	{"TXT", RR_TYPE_TXT, "TXT"},
 }
 
+// qtExactTypes are the non-address types blocked for a name only an exact-match entry lists: its DS and DNSKEY go to
+// Unbound (pfb_unbound_qtype_exact_test.go).
+var qtExactTypes = slices.DeleteFunc(slices.Clone(qtNonAddressTypes), func(tc struct {
+	name  string
+	qtype uint16
+	text  string
+}) bool {
+	return tc.qtype == 43 || tc.qtype == 48
+})
+
 func TestOperateDnsblBlocksAListedNameForEveryQueryType(t *testing.T) {
-	for _, tc := range qtNonAddressTypes {
+	for _, tc := range qtExactTypes {
 		m := opDnsblModule(t, opEvil, nil)
 		q := opQstate("evil.com.", tc.qtype, "192.0.2.1")
 		if q.noCacheStore != 0 || q.returnMsg != nil { // before-state: an untouched, cacheable query
@@ -62,7 +72,7 @@ func TestOperateDnsblBlocksAListedNameForEveryQueryType(t *testing.T) {
 
 func TestOperateDnsblNxdomainModeAnswersNxdomainForEveryQueryType(t *testing.T) {
 	for _, log := range []string{"3", "4"} {
-		for _, tc := range qtNonAddressTypes {
+		for _, tc := range qtExactTypes {
 			m := opDnsblModule(t, func(s *snapshot) { opBlockData(s, "evil.com", log, 0); opFeed(s, 0, "TestFeed", "TestGroup") }, nil)
 			q := opQstate("evil.com.", tc.qtype, "192.0.2.1")
 			what := fmt.Sprintf("log %s %s", log, tc.name)
@@ -146,7 +156,7 @@ func TestResolveAnswersAListedNameForEveryQueryTypeItselfAndLogsIt(t *testing.T)
 	dir := t.TempDir()
 	m, f := moduleWithLogs(t, dir)
 	unbound := &recorder{answer: qtSOAReply(t)}
-	for _, tc := range qtNonAddressTypes {
+	for _, tc := range qtExactTypes {
 		reply := f.Resolve(qtypeWire(t, "lf1.example.", tc.qtype), "192.0.2.10", unbound.forward, "UDP", "", "")
 		qtWantNodata(t, tc.name, reply, "lf1.example.")
 	}
@@ -155,11 +165,11 @@ func TestResolveAnswersAListedNameForEveryQueryTypeItselfAndLogsIt(t *testing.T)
 	}
 	m.stopLogging() // flushes
 	rows := strings.Split(strings.TrimSuffix(readLog(t, filepath.Join(dir, "dnsbl.log")), "\n"), "\n")
-	if len(rows) != len(qtNonAddressTypes) {
-		t.Fatalf("dnsbl.log has %d rows %q, want %d: one per type", len(rows), rows, len(qtNonAddressTypes))
+	if len(rows) != len(qtExactTypes) {
+		t.Fatalf("dnsbl.log has %d rows %q, want %d: one per type", len(rows), rows, len(qtExactTypes))
 	}
 	stamp := `\d{4}-\d\d-\d\d \d\d:\d\d:\d\d`
-	for i, tc := range qtNonAddressTypes {
+	for i, tc := range qtExactTypes {
 		want := regexp.MustCompile(`^DNSBL-python,` + stamp + `,lf1\.example,192\.0\.2\.10,Python,DNSBL,G1,lf1\.example,F1,\+,` + tc.text + `,UDP,,$`)
 		if !want.MatchString(rows[i]) {
 			t.Errorf("dnsbl.log row %d = %q, want the %s block row with type %s", i, rows[i], tc.name, tc.text)
@@ -195,7 +205,7 @@ func TestResolveNxdomainModeLogsEveryQueryTypeUnlessTheEntryIsSilent(t *testing.
 			opInstall(t, m, opEnable, func(s *snapshot) { opBlockData(s, "evil.com", log, 0); opFeed(s, 0, "TestFeed", "TestGroup") })
 			unbound := &recorder{answer: qtSOAReply(t)}
 			var want, got []string
-			for _, tc := range qtNonAddressTypes {
+			for _, tc := range qtExactTypes {
 				for _, mark := range []string{"+", "-"} {
 					reply := f.Resolve(qtypeWire(t, "evil.com.", tc.qtype), "192.0.2.10", unbound.forward, "UDP", "", "")
 					if reply == nil || parse(t, reply).Rcode() != RCODE_NXDOMAIN {

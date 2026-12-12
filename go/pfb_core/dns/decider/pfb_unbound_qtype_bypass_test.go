@@ -11,7 +11,11 @@ import (
 // NODATA without asking Unbound.
 func TestGroupPolicyBypassesEachNonAddressTypeForItsClientOnly(t *testing.T) {
 	for _, tc := range qtNonAddressTypes {
-		m := opDnsblModule(t, func(s *snapshot) { opEvil(s); s.gpListDB["192.0.2.77"] = 0 }, func(s *pfbSettings) { s.gpListDB = true })
+		m := opDnsblModule(t, func(s *snapshot) {
+			s.zoneDB["evil.com"] = &blockEntry{log: "1", index: 0, band: 1} // an exact entry leaves DS and DNSKEY to Unbound
+			opFeed(s, 0, "TestFeed", "TestGroup")
+			s.gpListDB["192.0.2.77"] = 0
+		}, func(s *pfbSettings) { s.gpListDB = true })
 		f := newFrontend(m)
 		unbound := &recorder{answer: qtSOAReply(t)}
 		wire := qtypeWire(t, "evil.com.", tc.qtype)
