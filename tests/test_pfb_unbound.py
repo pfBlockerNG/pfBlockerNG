@@ -1956,7 +1956,7 @@ class TestOperateDnsbl:
     @staticmethod
     def _assert_goes_upstream(qstate: types.SimpleNamespace, what: str) -> None:
         got = (qstate.ext_state[0], qstate.return_rcode, qstate.no_cache_store, DNSMessage.instances)
-        expected = (MODULE_WAIT_MODULE, 0, 0, [])
+        expected: tuple[int, int, int, list[Any]] = (MODULE_WAIT_MODULE, 0, 0, [])
         assert got == expected, f"{what}: expected (state, rcode, no_cache_store, replies) {expected!r}, got {got!r}"
 
     @pytest.mark.parametrize("log", ["1", "3"])

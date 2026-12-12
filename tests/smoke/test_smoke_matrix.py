@@ -720,7 +720,7 @@ def test_dnsbl_exact_entry_lets_ds_and_dnskey_through(
                         assert an == 1, f"{name} {rtype} expected the upstream's record, got ANSWER={an}\n{lan}"
                 _raw_dig(client_vm, name, "CAA")
                 h.wait_until(
-                    lambda name=name: bool(_dnsbl_log_types(deployed_vm, name) & {"CAA", "TYPE257"}),
+                    lambda: bool(_dnsbl_log_types(deployed_vm, name) & {"CAA", "TYPE257"}),
                     timeout=20.0,
                     interval=1.0,
                 )

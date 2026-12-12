@@ -19,8 +19,12 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+import pytest
+from unboundmodule import MODULE_EVENT_NEW, MODULE_WAIT_MODULE
+
 import pfb_unbound as P
 import tests.test_adr07_decision_spec as spec
+from tests.test_pfb_unbound import make_qstate
 
 # --------------------------------------------------------------------------- #
 # Drive the REAL build() with an in-memory abp manifest + a line reader, then run
@@ -490,3 +494,71 @@ class TestUserCustomListSovereign:
         res = _build({"dl": ["x.example.com"]})
         entry = res.zone_db.get("example.com") or res.data_db.get("x.example.com")
         assert entry is not None and entry["band"] == P.PRIO_FEED_BLOCK == 1
+
+
+# --------------------------------------------------------------------------- #
+# Issue #4606: DS and DNSKEY pass for a name only an exact-match entry lists
+# --------------------------------------------------------------------------- #
+class TestExactEntryDnssec:
+    NAME = "ads.example.com"
+    EXACT_REGEX = r"/^ads\.example\.com$/"
+
+    def _asked(self, monkeypatch: pytest.MonkeyPatch, result: P.BuildResult, qtype: int) -> bool:
+        """Whether a client query for NAME goes upstream with ``result`` loaded."""
+        snap = P.Snapshot(
+            data_db=result.data_db,
+            zone_db=result.zone_db,
+            white_db=result.white_db,
+            regex_db=result.regex_db,
+            allow_regex_db=result.allow_regex_db,
+            user_regex_db=result.user_regex_db,
+            user_allow_regex_db=result.user_allow_regex_db,
+            feed_group_index_db=result.feed_group_index_db,
+            hsts_db={},
+            important_rules=result.important_rules,
+        )
+        monkeypatch.setattr(P, "_snapshot", snap)
+        monkeypatch.setitem(P.pfb, "python_blacklist", True)
+        monkeypatch.setitem(P.pfb, "python_blocking", True)
+        monkeypatch.setattr(P, "pfb_log", lambda *_a: None)
+        monkeypatch.setattr(P, "pfb_db_enqueue", lambda *_a: None)
+        qstate = make_qstate(f"{self.NAME}.", qtype=qtype, q_ip="192.168.1.66")
+        P.operate(0, MODULE_EVENT_NEW, qstate, None)
+        return bool(qstate.ext_state[0] == MODULE_WAIT_MODULE)
+
+    @pytest.mark.parametrize("qtype", [43, 48])
+    @pytest.mark.parametrize(
+        ("feeds", "user_feeds", "upstream"),
+        [
+            ({"f": [NAME]}, (), True),
+            # A regex line keeps blocking, also when the build folds it into an exact entry and
+            # whatever other exact line lists the name, in either order.
+            ({"f": [EXACT_REGEX]}, (), False),
+            ({"custom": [EXACT_REGEX]}, ("custom",), False),
+            ({"f": [NAME, EXACT_REGEX]}, (), False),
+            ({"f": [EXACT_REGEX], "g": [NAME]}, (), False),
+            # '.host^' blocks only the names below the host, so just the exact line matches it.
+            ({"f": [NAME, f".{NAME}^"]}, (), True),
+            # A covering entry counts even where a feed allow overrides it and only the
+            # Custom_List's exact line is left blocking the name.
+            (
+                {"custom": [NAME], "f": ["||example.com^"], "g": ["@@||example.com^"]},
+                ("custom",),
+                False,
+            ),
+            # The allow alone covers nothing.
+            ({"custom": [NAME], "g": ["@@||example.com^"]}, ("custom",), True),
+        ],
+    )
+    def test_ds_and_dnskey_pass_only_when_exact_lines_are_all_that_match(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        feeds: dict[str, list[str]],
+        user_feeds: tuple[str, ...],
+        upstream: bool,
+        qtype: int,
+    ) -> None:
+        result = _build(feeds, user_feeds=user_feeds)
+        assert not self._asked(monkeypatch, result, 1), f"{feeds}: expected the A query to be blocked"
+        got = self._asked(monkeypatch, result, qtype)
+        assert got is upstream, f"{feeds} qtype {qtype}: expected upstream={upstream}, got {got}"
