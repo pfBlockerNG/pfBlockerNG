@@ -19,12 +19,14 @@ use PHPUnit\Framework\TestCase;
  *     has the old file open never sees a mixture, and no temporary file is left;
  *   - a certificate that cannot be used (no certificate chosen, bad base64, a key that is encrypted or is not the
  *     certificate's) writes nothing: the file keeps the certificate the gateway serves, and the reason comes back;
- *   - the file exists exactly while DoT, DoH or DoQ is wanted, and is renewed by the apply (pfb_core_service()) and by the
- *     cron tick (pfb_dns_proxy_certificate_sync()); a copy an earlier build left in the Unbound chroot is removed.
+ *   - the file exists exactly while pfB-DNS serves, in either mode, with DoT, DoH or DoQ wanted (pfb_dns_proxy_certificate_wanted(),
+ *     issue #4622), and is renewed by the apply (pfb_core_service()) and by the quarter-hour maintenance
+ *     (pfb_dns_proxy_certificate_sync()); a copy an earlier build left in the Unbound chroot is removed.
  */
 #[CoversFunction('pfb_dns_proxy_certificate_export')]
 #[CoversFunction('pfb_dns_proxy_certificate_refresh')]
 #[CoversFunction('pfb_dns_proxy_certificate_sync')]
+#[CoversFunction('pfb_dns_proxy_certificate_wanted')]
 #[CoversFunction('pfb_dns_proxy_tls_wanted')]
 final class DnsProxyCertificateExportTest extends TestCase
 {
@@ -295,7 +297,7 @@ final class DnsProxyCertificateExportTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// when the file exists: the apply and the cron tick
+	// when the file exists: the apply and the quarter-hour maintenance
 	// -----------------------------------------------------------------------
 
 	/**
@@ -329,7 +331,7 @@ final class DnsProxyCertificateExportTest extends TestCase
 	}
 
 	#[DataProvider('wantedRows')]
-	public function testTheCronTickWritesTheFileWhileAnEncryptedTransportIsWantedAndRemovesItOtherwise(?bool $dot, string $doh, string $doq, bool $wanted): void
+	public function testTheMaintenanceWritesTheFileWhileAnEncryptedTransportIsWantedAndRemovesItOtherwise(?bool $dot, string $doh, string $doq, bool $wanted): void
 	{
 		// Given a good certificate, a stale file, and the copy an earlier build left in the Unbound chroot
 		$this->install(DnsProxyCertificateFixtures::certEntry('cert1', $leaf = DnsProxyCertificateFixtures::issue('localhost')));
@@ -343,7 +345,7 @@ final class DnsProxyCertificateExportTest extends TestCase
 		config_set_path('installedpackages/pfblockerngdnssettings/config/0/pfb_dns_doh', $doh);
 		config_set_path('installedpackages/pfblockerngdnssettings/config/0/pfb_dns_doq', $doq);
 
-		// When the cron tick looks at it
+		// When the maintenance looks at it
 		pfb_dns_proxy_certificate_sync();
 
 		// Then the file is the Resolver's certificate, or gone, and the key copy in the chroot is gone either way
@@ -355,6 +357,55 @@ final class DnsProxyCertificateExportTest extends TestCase
 		}
 	}
 
+	/** @return array<string,array{0:string,1:PfbToggle,2:bool,3?:bool}> pfB-DNS mode, pfB-DNS toggle => does the file the apply exported survive the maintenance; a server to forward to (default yes) */
+	public static function maintenanceAfterApplyRows(): array
+	{
+		return [
+			'Standalone mode serves DoT: kept' => ['standalone', PfbToggle::On, TRUE],
+			'Standalone mode, no server to forward to for now: kept' => ['standalone', PfbToggle::On, TRUE, FALSE],
+			'Unbound mode serves DoT: kept' => ['unbound', PfbToggle::On, TRUE],
+			'Standalone mode, pfB-DNS off: removed' => ['standalone', PfbToggle::Off, FALSE],
+			'Unbound mode, pfB-DNS off: removed' => ['unbound', PfbToggle::Off, FALSE],
+		];
+	}
+
+	/**
+	 * Issue #4622: the quarter-hour maintenance keeps the certificate file exactly while pfB-DNS is on, in either mode, with an
+	 * encrypted transport on. Standalone mode serves with no Resolver behind it, so a rebuilt gateway there needs the file as much,
+	 * also while its server to forward to is gone for a while (a learned one between leases).
+	 */
+	#[DataProvider('maintenanceAfterApplyRows')]
+	public function testTheMaintenanceKeepsTheCertificateExactlyWhilePfbDnsServesItInEitherMode(string $mode, PfbToggle $pfbDns, bool $kept, bool $server = TRUE): void
+	{
+		// Given DoT on, a good certificate, a server to forward to in Standalone mode, and pfB-DNS on or off in that mode
+		$leaf = DnsProxyCertificateFixtures::issue('localhost');
+		$this->install(DnsProxyCertificateFixtures::certEntry('cert1', $leaf));
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
+		$GLOBALS['pfb']['pfb_dns'] = $pfbDns;
+		$GLOBALS['config']['unbound']['enable'] = '';
+		PfbConfig::write('dns/pfb_dns_mode', $mode);
+		PfbConfig::write('dns/pfb_dns_servers', 'custom');
+		PfbConfig::write('dns/pfb_dns_custom_servers', pfb_dns_custom_rows_stored($server ? [['transport' => 'normal', 'host' => '', 'address' => '192.0.2.53', 'descr' => '']] : []));
+		config_set_path('installedpackages/pfblockerngdnssettings/config/0/pfb_dns_dot', 'on');
+		$this->assertTrue(pfb_dns_proxy_tls_wanted(), 'before: DoT is on');
+		$this->assertSame([$kept && $mode === 'unbound', $kept && $server && $mode === 'standalone'], [pfb_dns_proxy_unbound_serves(), pfb_dns_proxy_standalone_serves()],
+		    'before: [pfB-DNS serves in Unbound mode, in Standalone mode]');
+
+		// And the file the apply exported
+		$this->assertTrue(pfb_dns_proxy_certificate_refresh(TRUE));
+		$this->assertFileExists($this->pem, 'before: the apply exported the file');
+
+		// When the quarter-hour maintenance runs its certificate duty
+		pfb_dns_proxy_certificate_sync();
+
+		// Then a gateway that serves keeps the certificate it is rebuilt from; one that does not serve leaves no key on disk
+		if ($kept) {
+			$this->assertStringContainsString($this->body($leaf['cert']), (string) file_get_contents($this->pem), "pfB-DNS serves DoT in {$mode} mode: the file stays");
+		} else {
+			$this->assertFileDoesNotExist($this->pem, "pfB-DNS is off in {$mode} mode: no key stays on disk");
+		}
+	}
+
 	public function testAnUnusableCertificateIsOneNoticePerReasonAndTheServedFileSurvives(): void
 	{
 		// Given a certificate that was exported, and DoT wanted
@@ -363,7 +414,7 @@ final class DnsProxyCertificateExportTest extends TestCase
 		$this->assertTrue(pfb_dns_proxy_certificate_refresh(TRUE));
 		$served = (string) file_get_contents($this->pem);
 
-		// When the certificate is replaced by one whose key is encrypted and three cron ticks follow
+		// When the certificate is replaced by one whose key is encrypted and three maintenance runs follow
 		$GLOBALS['config']['cert'][0]['prv'] = base64_encode("-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----\n");
 		for ($tick = 0; $tick < 3; $tick++) {
 			pfb_dns_proxy_certificate_sync();

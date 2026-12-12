@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/CoreRcSandboxTrait.php';
+require_once __DIR__ . '/DnsProxyCertificateFixtures.php';
 require_once __DIR__ . '/support/PkgUpgradeAncestorRows.php';
 
 use PHPUnit\Framework\Attributes\CoversFunction;
@@ -79,7 +80,7 @@ final class PfbCoreServiceTest extends TestCase
 		if ($this->savedConfig !== NULL) {
 			$GLOBALS['config'] = $this->savedConfig;
 		}
-		unset($GLOBALS['pfb_test_interface_ip'], $GLOBALS['pfb_test_interface_info']);
+		unset($GLOBALS['pfb_test_interface_ip'], $GLOBALS['pfb_test_interface_info'], $GLOBALS['pfb_test_dynamic_nameservers']);
 		$this->sandboxDown();
 	}
 
@@ -555,6 +556,56 @@ final class PfbCoreServiceTest extends TestCase
 			. '<description>[^<]+</description>\s*</service>~',
 			$xml
 		);
+	}
+
+	/** @return array<string,array{PfbToggle,bool,bool}> pfB-DNS toggle, a server to forward to => is the selected certificate written, and does the start write a missing one */
+	public static function certificateRows(): array
+	{
+		return [
+			'pfB-DNS serves DoT in Standalone mode: written, and the start writes a missing one' => [PfbToggle::On, TRUE, TRUE],
+			'pfB-DNS on in Standalone mode, its learned server gone for now: still written' => [PfbToggle::On, FALSE, TRUE],
+			'pfB-DNS off: removed, and the start writes none' => [PfbToggle::Off, TRUE, FALSE],
+		];
+	}
+
+	/**
+	 * Issue #4622: the apply and the quarter-hour maintenance want the certificate file in the same states (pfb_dns_proxy_certificate_wanted()),
+	 * so neither removes what the other has just written: the file follows pfB-DNS being on with an encrypted transport, and a server to
+	 * forward to that is gone for a while (a learned one between leases) neither removes it nor leaves the start unable to write it.
+	 */
+	#[DataProvider('certificateRows')]
+	public function testTheCertificateFileFollowsPfbDnsBeingOnWithAnEncryptedTransport(PfbToggle $pfbDns, bool $server, bool $kept): void
+	{
+		// Given DoT on, a selected certificate and a stale file, Standalone mode with or without its learned System server, and pfB-DNS on or off
+		$GLOBALS['pfb']['dns_proxy_cert'] = $cert = "{$this->dir}/run/tls.pem";
+		$GLOBALS['pfb']['dns_proxy_cert_legacy'] = "{$this->dir}/run/legacy.pem";
+		file_put_contents($cert, 'stale');
+		$leaf = DnsProxyCertificateFixtures::issue('localhost');
+		$GLOBALS['config']['cert'] = [DnsProxyCertificateFixtures::certEntry('cert1', $leaf)];
+		PfbConfig::write('dns/pfb_dns_interface', 'lan');	// pfB-DNS's own settings, not seeded from the Resolver
+		PfbConfig::write('dns/pfb_dns_sslcertref', 'cert1');
+		$GLOBALS['pfb']['enable'] = PfbToggle::On;
+		$GLOBALS['pfb']['pfb_dns'] = $pfbDns;
+		PfbConfig::write('dns/pfb_dns', $pfbDns === PfbToggle::On ? 'on' : '');
+		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
+		PfbConfig::write('dns/pfb_dns_servers', 'system');
+		PfbConfig::write('dns/pfb_dns_transport', 'normal');
+		config_set_path('system/dnsallowoverride', '');
+		$GLOBALS['pfb_test_dynamic_nameservers'] = $server ? ['192.0.2.53'] : [];	// the System server is a learned one (DHCP)
+		config_set_path('installedpackages/pfblockerngdnssettings/config/0/pfb_dns_dot', 'on');
+		$this->assertTrue(pfb_dns_proxy_tls_wanted(), 'before: DoT is on');
+		$this->assertSame($pfbDns === PfbToggle::On && $server, pfb_dns_proxy_standalone_serves(), 'before: does pfB-DNS serve now');
+
+		// When the apply writes Core's service
+		pfb_core_service("{$this->dir}/core");
+
+		// Then the file holds the selected certificate, or is gone, and the start writes a missing one exactly while it is wanted
+		if ($kept) {
+			$this->assertStringContainsString(trim($leaf['cert']), (string) @file_get_contents($cert), 'the apply writes the selected certificate');
+		} else {
+			$this->assertFileDoesNotExist($cert, 'pfB-DNS is off: no key stays on disk');
+		}
+		$this->assertSame($kept, str_contains((string) file_get_contents("{$this->dir}/rc/pfb_core.sh"), 'pfblockerng.inc dns_cert'), 'does the start write a missing certificate');
 	}
 
 	// ---- package upgrade: pfSense's own stop leaves a Core that serves pfB-DNS running (#4303) ---------------------------------

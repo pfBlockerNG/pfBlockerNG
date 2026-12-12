@@ -3572,7 +3572,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} --unbound-conf {$unboundConf}{$coreUser} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
 	$quiet = PFB_CORE_RC_QUIET;
 	$launch = "\t{$daemon}{$quiet}\n";
-	$tls = pfb_dns_proxy_tls_wanted();
+	$tls = pfb_dns_proxy_certificate_wanted();
 	pfb_dns_proxy_certificate_refresh($tls);
 	// A /var that came up empty (RAM disks) has no certificate file when the boot starts Core: PHP writes it first, bounded (timeout(1))
 	// because a start runs under the start lock; a failure costs only the encrypted transports, which pfB-DNS reports
@@ -8035,7 +8035,19 @@ function pfb_dns_proxy_certificate_refresh(bool $wanted): bool {
 
 /** The maintenance's share of the certificate: the file follows the certificate selected on the DNS General page (dns/pfb_dns_sslcertref) between applies, and Core's wake after the maintenance hands a renewal to the running gateway without an apply or a restart (issue #4599). */
 function pfb_dns_proxy_certificate_sync(): void {
-	pfb_dns_proxy_certificate_refresh(pfb_dns_proxy_unbound_serves() && pfb_dns_proxy_tls_wanted());
+	pfb_dns_proxy_certificate_refresh(pfb_dns_proxy_certificate_wanted());
+}
+
+/**
+ * Is the certificate file wanted: an encrypted transport on, and pfB-DNS on in Unbound mode with the Resolver enabled, or on in Standalone
+ * mode? The apply and the maintenance both ask this (issue #4622). Standalone counts whether or not it has a server to forward to now: a
+ * learned one comes back with no apply, and the gateway then serves with the file this keeps.
+ */
+function pfb_dns_proxy_certificate_wanted(): bool {
+	global $pfb;
+
+	return pfb_dns_proxy_tls_wanted() && (pfb_dns_standalone()
+	    ? ($pfb['enable'] ?? NULL) === PfbToggle::On && ($pfb['pfb_dns'] ?? NULL) === PfbToggle::On : pfb_dns_proxy_unbound_serves());
 }
 
 /**
