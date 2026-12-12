@@ -4246,18 +4246,71 @@ def _client_ip_from_qstate(qstate: Any) -> str:
     return "Unknown"
 
 
-def inplace_cb_query_response(qstate: Any, response: Any, **kwargs: Any) -> bool:
-    """Detect an upstream/external DNS block on the RAW upstream response (issue #267).
+def _cname_targets(rep: reply_info) -> list[str]:
+    """The target of every CNAME in the answer, lowercase."""
+    targets: list[str] = []
+    for i in range(0, rep.an_numrrsets):
+        rr = rep.rrsets[i]
 
-    Fires per upstream response, before Unbound rebuilds the client reply, so the
-    upstream RA/AA bits + EDE survive here (the inplace_cb_reply* hooks do not see them).
-    Only active in forwarding mode (pfb["forwarding"]). Observe-and-log only.
+        if rr.rk.type_str != "CNAME":
+            continue
+
+        for j in range(0, rr.entry.data.count):
+            # #714 FIX #3: compare the is_unknown() sentinel BEFORE
+            # lowering it. convert_other() returns the literal "Unknown"
+            # (capital U) on decode failure; lowering first turns it into
+            # "unknown", which never equals "Unknown", so the guard became
+            # a no-op and the bogus "unknown" string was DNSBL-evaluated.
+            domain = convert_other(rr.entry.data.rr_data[j])
+            if domain != "Unknown":
+                targets.append(domain.lower())
+    return targets
+
+
+def _reaches_blocked_name(response: Any, snap: Snapshot) -> bool:
+    """Whether the answer belongs to, or has a CNAME to, a name that is blocked when asked for directly."""
+    names = _cname_targets(response.rep)
+    # operate() lets a reverse lookup resolve, and decides itself on a listed zone's DS (43) and DNSKEY (48).
+    question = response.qinfo.qname_str.rstrip(".").lower()
+    if response.qinfo.qtype not in (43, 48) and not question.endswith(".in-addr.arpa"):
+        names.append(question)
+    for name in names:
+        dnsbl = _dnsbl_memo(name, snap.gen)
+        if dnsbl is UNSET:
+            tld = get_tld_from_name(name) or name  # a bare TLD is its own, as in get_tld()
+            dnsbl = evaluate_domain(name, name, tld, False, _evaluate_cfg(snap), snap.containers())
+            # operate() logs an IDN alert on its first evaluation, so it must still make that one.
+            if dnsbl.idn_alert is None:
+                _decision_for(name, snap.gen).dnsbl = dnsbl
+        if dnsbl.is_found and not dnsbl.in_whitelist:
+            return True
+    return False
+
+
+def inplace_cb_query_response(qstate: Any, response: Any, **kwargs: Any) -> bool:
+    """Act on the RAW upstream response, before Unbound caches it or builds the client reply.
+
+    Keeps the answer of a blocked name, and of any chain through it, out of Unbound's cache (issue
+    #4659): cache hits are served without operate(), so a stored answer would reach every later client.
+    This is the only safe moment. Removing a stored message takes Unbound's cache locks under the GIL
+    and deadlocks with a thread that runs inplace_cb_reply_cache for the same entry.
+
+    In forwarding mode (pfb["forwarding"]), also detects and logs an upstream/external DNS block
+    (issue #267): the upstream RA/AA bits + EDE survive here (the inplace_cb_reply* hooks do not see them).
     """
     try:
         snap = _snapshot
+        rep = getattr(response, "rep", None)
+        # A referral has no answer, and pfB-DNS reports only a reply's flags: neither has anything to keep back.
+        if pfb.get("python_blacklist") and getattr(rep, "an_numrrsets", 0) and _reaches_blocked_name(response, snap):
+            # Unbound stores no message with TTL 0, and a chain gets the lowest TTL of its parts. Unlike
+            # qstate.no_cache_store, this also binds the dns64 module. The client still gets each record's
+            # own TTL (rr_ttl).
+            rep.ttl = 0
+            for i in range(0, rep.an_numrrsets):
+                rep.rrsets[i].entry.data.ttl = 0
         if not pfb.get("forwarding"):
             return True
-        rep = getattr(response, "rep", None)
         flags = getattr(rep, "flags", None) if rep is not None else None
         if not isinstance(flags, int):
             return True
@@ -7089,6 +7142,15 @@ def _decision_for(name: str, snap_gen: int) -> Decision:
     return dec
 
 
+def _dnsbl_memo(name: str, snap_gen: int) -> Any:
+    # The name's memoized DnsblDecision, or UNSET.
+    # issue #1074: a foreign-generation memo is stale -- a thread racing
+    # rebuild_and_swap's clear() can re-insert an old-snapshot verdict after
+    # the swap, so the stamp, not mere presence, decides validity.
+    dec = decisionDB.get(name)
+    return dec.dnsbl if dec is not None and dec.snap_gen == snap_gen else UNSET
+
+
 # Decision-cache size when none is configured; also the bound for a maximum of 0 or below (issue #4607).
 _DECISIONDB_MAX_DEFAULT = 10000
 
@@ -8197,24 +8259,8 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
             validate.append(q_name_original)
 
             # DNSBL CNAME Validation
-            if pfb["python_cname"] and qstate.return_msg:
-                r = qstate.return_msg.rep
-                if r.an_numrrsets > 1:
-                    for i in range(0, r.an_numrrsets):
-                        rr = r.rrsets[i]
-
-                        if rr.rk.type_str != "CNAME":
-                            continue
-
-                        for j in range(0, rr.entry.data.count):
-                            # #714 FIX #3: compare the is_unknown() sentinel BEFORE
-                            # lowering it. convert_other() returns the literal "Unknown"
-                            # (capital U) on decode failure; lowering first turns it into
-                            # "unknown", which never equals "Unknown", so the guard became
-                            # a no-op and the bogus "unknown" string was DNSBL-evaluated.
-                            domain = convert_other(rr.entry.data.rr_data[j])
-                            if domain != "Unknown":
-                                validate.append(domain.lower())
+            if pfb["python_cname"] and qstate.return_msg and qstate.return_msg.rep.an_numrrsets > 1:
+                validate.extend(_cname_targets(qstate.return_msg.rep))
 
         # The validator's own lookup (is_valrec, no client on the mesh state): DS (43),
         # DNSKEY (48), or NULL (10, its RFC 8145 key-tag signal; any clientless validator NULL).
@@ -8229,11 +8275,7 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
             # ("let Unbound resolve it" / whitelisted) -- both are decisions, both
             # are memoized. A repeat query (including a CNAME-blocked name, keyed on
             # the original) short-circuits here without re-resolving or re-evaluating.
-            # issue #1074: a foreign-generation memo is stale -- a thread racing
-            # rebuild_and_swap's clear() can re-insert an old-snapshot verdict after
-            # the swap, so the stamp, not mere presence, decides validity.
-            dec = decisionDB.get(q_name)
-            dnsbl = dec.dnsbl if dec is not None and dec.snap_gen == snap.gen else UNSET
+            dnsbl = _dnsbl_memo(q_name, snap.gen)
             if dnsbl is UNSET:
                 # The original query's TLD comes from qstate; a CNAME target (isCNAME)
                 # has its own TLD, so derive it from the target name being evaluated --
