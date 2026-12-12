@@ -13,6 +13,7 @@ import pytest
 import pfb_unbound
 from tests.test_pfb_unbound import (
     MODULE_EVENT_MODDONE,
+    _regex_entry,
     _rr_dname,
     add_data,
     add_white,
@@ -146,6 +147,34 @@ def test_a_listed_name_stays_blocked_after_a_whitelisted_alias_of_it_resolved() 
     _kept_out_of_the_cache(_reply("listed.com"))
     assert not _blocked_after_resolution("alias.com", "listed.com"), "the whitelisted alias itself"
     assert _blocked_after_resolution("listed.com"), "the listed name"
+
+
+def test_every_listed_name_on_a_whitelisted_chain_stays_blocked() -> None:
+    add_data("listed2.com", log="1", index=0)
+    add_white("alias.com", wildcard=False)
+    _kept_out_of_the_cache(_reply("listed.com", "listed2.com"))
+    assert not _blocked_after_resolution("alias.com", "listed.com", "listed2.com"), "the whitelisted alias itself"
+    direct = {name: _blocked_after_resolution(name) for name in ("listed.com", "listed2.com")}
+    assert direct == {"listed.com": True, "listed2.com": True}
+
+
+def test_a_listed_confusable_target_of_a_whitelisted_alias_stays_blocked_and_is_reported_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    alerts: list[str] = []
+    monkeypatch.setattr(pfb_unbound, "_log_idn_alert", lambda name, *a, **k: alerts.append(name))
+    pfb_unbound.pfb["idn_mode"] = pfb_unbound.IDN_MODE_CONFUSABLE
+    pfb_unbound.pfb["python_idn_block_malicious"] = False
+    pfb_unbound.pfb["python_idn_escalate_suspicious"] = False
+    confusable = "xn--pple-43d.com"
+    pfb_unbound.regexDB["rule"] = _regex_entry("^xn--pple")
+    pfb_unbound.pfb["regexDB"] = True
+    add_white("alias.com", wildcard=False)
+    for _ in range(2):
+        assert _kept_out_of_the_cache(_reply(confusable))
+        assert not _blocked_after_resolution("alias.com", confusable), "the whitelisted alias itself"
+    assert _blocked_after_resolution(confusable), "the listed name"
+    assert alerts == [confusable], f"got {alerts!r}"
 
 
 def test_a_confusable_target_is_still_reported(monkeypatch: pytest.MonkeyPatch) -> None:
