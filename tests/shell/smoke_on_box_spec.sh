@@ -73,6 +73,11 @@ case "$*" in
         ;;
     *\ pull\ *|pull\ *)
         case "$*" in
+            *geoip-seed*)
+                [ "${ORAS_SEED_PULL_EXIT:-0}" -eq 0 ] || exit "$ORAS_SEED_PULL_EXIT"
+                for _f in ${ORAS_SEED_FILES:-geoip-seed.tgz}; do true > "$_f"; done
+                exit 0
+                ;;
             *civm*) true > civm.qcow2 ;;
             *)      true > pfsense.qcow2 ;;
         esac
@@ -320,6 +325,122 @@ STUBEOF
     The contents of file "$ORAS_ARGV_LOG" should include 'manifest fetch --plain-http 10.0.0.111/pfblockerng/pfsense-ce:2.8@sha256:manifest --descriptor'
     The contents of file "$ORAS_ARGV_LOG" should include 'manifest fetch --plain-http 10.0.0.111/pfblockerng/pfsense-ce:2.8@sha256:manifest'
     The contents of file "$ORAS_ARGV_LOG" should not include 'login'
+  End
+
+  # ── the GeoIP seed (issue #4649) ─────────────────────────────────────────── #
+
+  geoip_seed_setup() {
+    printf '0\n' > "${WORK}/port-floor"
+    cat > "${FAKE_ROOT}/scripts/build-leg.sh" <<'STUBEOF'
+#!/bin/sh
+printf '%s\n' /tmp/fake.pkg
+STUBEOF
+    cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
+#!/bin/sh
+printf '%s\n' '[{"freebsd_major":"15","extra_pkgs":[],"py_flavor":"py311","php_version":"8.3"}]'
+STUBEOF
+    cat > "${FAKE_ROOT}/scripts/run-smoke.sh" <<'STUBEOF'
+#!/bin/sh
+printf 'seed=%s\n' "${SMOKE_GEOIP_SEED:-unset}"
+[ -z "${SMOKE_GEOIP_SEED:-}" ] || printf 'seed_is_file=%s\n' "$([ -f "$SMOKE_GEOIP_SEED" ] && echo yes || echo no)"
+STUBEOF
+    chmod +x "${FAKE_ROOT}/scripts/build-leg.sh" "${FAKE_ROOT}/scripts/read-version-matrix.sh" \
+        "${FAKE_ROOT}/scripts/run-smoke.sh"
+    mkdir -p "${FAKE_ROOT}/.venv/bin"
+    printf '#!/bin/sh\nexit 0\n' > "${FAKE_ROOT}/.venv/bin/python"
+    chmod +x "${FAKE_ROOT}/.venv/bin/python"
+    printf '#!/bin/sh\nexit 0\n' > "${WORK}/bin/pkill"
+    chmod +x "${WORK}/bin/pkill"
+    true > "${WORK}/smoke-ssh-key"
+    SMOKE_SSH_KEY="${WORK}/smoke-ssh-key"
+    PFB_LAN_REGISTRY=10.0.0.111
+    PFB_ONBOX_IMAGES_DIR="${FAKE_ROOT}/out/smoke-images"
+    export SMOKE_SSH_KEY PFB_LAN_REGISTRY PFB_ONBOX_IMAGES_DIR
+    unset SMOKE_GEOIP_SEED SMOKE_GEOIP_SEED_REF
+  }
+
+  It 'pulls the GeoIP seed and hands pytest the tarball path when SMOKE_GEOIP_SEED_REF is set'
+    geoip_seed_setup
+    SMOKE_GEOIP_SEED_REF=10.0.0.111/pfblockerng/geoip-seed:latest
+    export SMOKE_GEOIP_SEED_REF
+
+    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    The status should equal 0
+    The stderr should include 'pulling GeoIP seed'
+    The stdout should include "seed=${FAKE_ROOT}/out/geoip-seed/geoip-seed.tgz"
+    The stdout should include 'seed_is_file=yes'
+    The contents of file "$ORAS_ARGV_LOG" should include 'pull --plain-http 10.0.0.111/pfblockerng/geoip-seed:latest'
+  End
+
+  It 'defaults the seed ref to the LAN registry when none is given'
+    geoip_seed_setup
+
+    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    The status should equal 0
+    The stderr should include 'pulling GeoIP seed (10.0.0.111/pfblockerng/geoip-seed:latest)'
+    The stdout should include "seed=${FAKE_ROOT}/out/geoip-seed/geoip-seed.tgz"
+    The contents of file "$ORAS_ARGV_LOG" should include 'pull --plain-http 10.0.0.111/pfblockerng/geoip-seed:latest'
+  End
+
+  It 'lets an explicit seed ref win over the LAN registry default'
+    geoip_seed_setup
+    SMOKE_GEOIP_SEED_REF=10.9.9.9/other/seed:v1
+    export SMOKE_GEOIP_SEED_REF
+
+    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    The status should equal 0
+    The stderr should include 'pulling GeoIP seed (10.9.9.9/other/seed:v1)'
+    The stdout should include 'seed_is_file=yes'
+    The contents of file "$ORAS_ARGV_LOG" should not include 'geoip-seed:latest'
+  End
+
+  It 'carries on unseeded, and says so, when only the default seed cannot be pulled'
+    geoip_seed_setup
+    ORAS_SEED_PULL_EXIT=9
+    export ORAS_SEED_PULL_EXIT
+
+    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    The status should equal 0
+    The stderr should include 'default GeoIP seed unavailable'
+    The stdout should include 'seed=unset'
+  End
+
+  It 'neither pulls a seed nor exports SMOKE_GEOIP_SEED when SMOKE_GEOIP_SEED_REF is unset'
+    geoip_seed_setup
+    unset PFB_LAN_REGISTRY
+    # An inherited path must not leak through when no ref asks for a seed.
+    SMOKE_GEOIP_SEED=/stale/seed.tgz
+    export SMOKE_GEOIP_SEED
+
+    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    The status should equal 0
+    The stderr should not include 'GeoIP seed'
+    The stdout should include 'seed=unset'
+    The contents of file "$ORAS_ARGV_LOG" should not include 'geoip-seed'
+  End
+
+  It 'fails the run when the seed pull fails, rather than running c8 against a download'
+    geoip_seed_setup
+    SMOKE_GEOIP_SEED_REF=10.0.0.111/pfblockerng/geoip-seed:latest
+    ORAS_SEED_PULL_EXIT=9
+    export SMOKE_GEOIP_SEED_REF ORAS_SEED_PULL_EXIT
+
+    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    The status should not equal 0
+    The stderr should include 'GeoIP seed'
+    The stdout should not include 'seed='
+  End
+
+  It 'fails the run when the seed artifact does not carry exactly one file'
+    geoip_seed_setup
+    SMOKE_GEOIP_SEED_REF=10.0.0.111/pfblockerng/geoip-seed:latest
+    ORAS_SEED_FILES='a.tgz b.tgz'
+    export SMOKE_GEOIP_SEED_REF ORAS_SEED_FILES
+
+    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    The status should equal 1
+    The stderr should include 'exactly one file'
+    The stdout should not include 'seed='
   End
 
   It 'pulls only pfSense when --no-two-vm is set'
