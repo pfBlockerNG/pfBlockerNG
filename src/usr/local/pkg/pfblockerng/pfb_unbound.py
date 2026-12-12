@@ -4288,10 +4288,19 @@ def _reaches_blocked_name(response: Any, snap: Snapshot) -> bool:
     return False
 
 
+def _reaches_safesearch_name(response: Any) -> bool:
+    """Whether the answer belongs to, or has a CNAME to, a name that SafeSearch redirects or blocks."""
+    for name in [response.qinfo.qname_str.rstrip(".").lower(), *_cname_targets(response.rep)]:
+        entry = safesearch_entry(name)
+        if entry is not None and (entry["A"] == "nxdomain" or response.qinfo.qtype in (RR_TYPE_A, RR_TYPE_AAAA)):
+            return True
+    return False
+
+
 def inplace_cb_query_response(qstate: Any, response: Any, **kwargs: Any) -> bool:
     """Act on the RAW upstream response, before Unbound caches it or builds the client reply.
 
-    Keeps the answer of a blocked name, and of any chain through it, out of Unbound's cache (issue
+    Keeps the answer of a blocked or SafeSearch name, and of any chain through it, out of Unbound's cache (issue
     #4659): cache hits are served without operate(), so a stored answer would reach every later client.
     This is the only safe moment. Removing a stored message takes Unbound's cache locks under the GIL
     and deadlocks with a thread that runs inplace_cb_reply_cache for the same entry.
@@ -4303,10 +4312,18 @@ def inplace_cb_query_response(qstate: Any, response: Any, **kwargs: Any) -> bool
         snap = _snapshot
         rep = getattr(response, "rep", None)
         flags = getattr(rep, "flags", None)  # the upstream's own, whatever replaces its reply below
+        keep_back = False
         if rep is not None and plant_safesearch_cname(qstate, response):
             rep = response.rep
+        elif pfb["safeSearchDB"] and getattr(rep, "an_numrrsets", 0) and _reaches_safesearch_name(response):
+            keep_back = True
+            # An alias keeps its real answer: it must not go on to the redirect that is cached for the name, nor drop
+            # that redirect from the cache, which storing the name's own answer with TTL 0 does.
+            qstate.no_cache_lookup = qstate.no_cache_store = 1
         # A referral has no answer, and pfB-DNS reports only a reply's flags: neither has anything to keep back.
-        if pfb.get("python_blacklist") and getattr(rep, "an_numrrsets", 0) and _reaches_blocked_name(response, snap):
+        if keep_back or (
+            pfb.get("python_blacklist") and getattr(rep, "an_numrrsets", 0) and _reaches_blocked_name(response, snap)
+        ):
             # Unbound stores no message with TTL 0, and a chain gets the lowest TTL of its parts. Unlike
             # qstate.no_cache_store, this also binds the dns64 module. The client still gets each record's
             # own TTL (rr_ttl).
@@ -8159,9 +8176,7 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 # CNAME we hand it here (issue #149 / unbound #976), so it goes in place of
                 # the upstream's reply (plant_safesearch_cname).
                 elif isSafeSearch["A"] == "cname":
-                    # An alias of the name can have left its real address in the cache. This
-                    # also stops Unbound's serve-expired answers for the name.
-                    qstate.no_cache_lookup = 1
+                    pass
                 else:
                     if (q_type == RR_TYPE_A and isSafeSearch["A"] != "") or (
                         q_type == RR_TYPE_AAAA and isSafeSearch["AAAA"] == ""
