@@ -1311,6 +1311,8 @@ def operate(id, event, qstate, qdata):
 
                 if isgpBypass is not None:
                     bypass_dnsbl = True
+                    # Cache hits skip operate(): other clients must not get this answer (issue #4629)
+                    qstate.no_cache_store = 1
 
         # Create list of Domain/CNAMES to be evaluated
         validate = []
