@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Gate PR diffs for shipped tests and frozen-RED proof.
 
-The checker enforces three path rules:
+The checker enforces four path rules:
 
 1. changed ``src/**`` requires a changed non-documentation ``tests/**`` path;
 2. changed ``src/usr/local/www/**`` additionally requires a changed
    ``tests/smoke/ui/**`` path;
 3. changed release-plane code under ``scripts/**`` or non-documentation
-   ``.github/**`` requires a changed non-documentation ``tests/**`` path.
+   ``.github/**`` requires a changed non-documentation ``tests/**`` path;
+4. a changed non-test ``go/**/*.go`` file requires a changed ``go/**/*_test.go``
+   file in the same package directory (Go keeps tests beside the code).
+
+A changed ``go/**/*_test.go`` file also counts as a shipped test for rules 1 and 3.
 
 ``scripts/*.md``, ``.github/ISSUE_TEMPLATE/**``, documentation, ``.agents/**``,
 ``.claude/**``, and ``legacy/**`` are neutral. ``tests/smoke/**`` is test-side:
@@ -81,6 +85,22 @@ def _is_www(path: str) -> bool:
     return not _is_neutral(path) and path.startswith("src/usr/local/www/")
 
 
+def _is_go_test(path: str) -> bool:
+    """True for a ``go/**/*_test.go`` file."""
+    return not _is_neutral(path) and path.startswith("go/") and path.endswith("_test.go")
+
+
+def _is_go_code(path: str) -> bool:
+    """True for production ``go/**/*.go`` (tests and ``testdata`` excluded)."""
+    return (
+        not _is_neutral(path)
+        and path.startswith("go/")
+        and path.endswith(".go")
+        and not path.endswith("_test.go")
+        and "/testdata/" not in path
+    )
+
+
 def _is_test(path: str) -> bool:
     """True for a non-neutral path under ``tests/**``."""
     return not _is_neutral(path) and path.startswith("tests/")
@@ -102,7 +122,7 @@ def evaluate(changed: list[str], shipped: list[str] | None = None) -> list[str]:
     has_src = any(_is_src(p) for p in changed)
     has_www = any(_is_www(p) for p in changed)
     has_release = any(_is_release_plane(p) for p in changed)
-    has_test = any(_is_test(p) for p in live)
+    has_test = any(_is_test(p) or _is_go_test(p) for p in live)
     has_ui_test = any(_is_ui_test(p) for p in live)
 
     violations: list[str] = []
@@ -123,6 +143,15 @@ def evaluate(changed: list[str], shipped: list[str] | None = None) -> list[str]:
             "release-plane<->tests coverage pairing violated: this PR changes behavior under "
             "`scripts/**` or `.github/**` but ships no non-documentation `tests/**` change. "
             f"{_FIX_HINT}."
+        )
+    go_test_dirs = {p.rpartition("/")[0] for p in live if _is_go_test(p)}
+    unpaired = sorted({p.rpartition("/")[0] for p in changed if _is_go_code(p)} - go_test_dirs)
+    if unpaired:
+        violations.append(
+            "go<->go-tests coverage pairing violated: this PR changes `go/**/*.go` but ships no "
+            "`*_test.go` change in the same package directory ("
+            + ", ".join(unpaired)
+            + f"). {_FIX_HINT}."
         )
     return violations
 

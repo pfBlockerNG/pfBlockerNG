@@ -672,3 +672,29 @@ def test_frozen_hash_uses_repository_native_git_object_format(tmp_path: Path, mo
     body.write_text(_frozen_red_body("tests/native-link.py", digest), encoding="utf-8")
     monkeypatch.chdir(repo)
     assert ccp.main(["--pr-body-file", str(body), "scripts/release.py", "tests/native-link.py"]) == 0
+
+
+def test_go_change_with_same_directory_go_test_passes() -> None:
+    # Go requires _test.go beside the code it tests; that pair satisfies the mandate.
+    violations = ccp.evaluate(["go/pfb_core/feedfetch/x.go", "go/pfb_core/feedfetch/x_test.go"])
+    assert violations == [], f"go change plus same-directory _test.go must pass; got {violations}"
+
+
+def test_go_change_without_go_test_fails() -> None:
+    violations = ccp.evaluate(["go/pfb_core/feedfetch/x.go"])
+    assert len(violations) == 1, f"expected exactly 1 go violation; got {violations}"
+    assert "go/**" in violations[0], f"message must name go/**; got {violations[0]!r}"
+
+
+def test_go_test_in_another_directory_does_not_pair() -> None:
+    violations = ccp.evaluate(["go/pfb_core/feedfetch/x.go", "go/pfb_core/other/x_test.go"])
+    assert len(violations) == 1, f"a test in another package directory must not pair; got {violations}"
+
+
+def test_go_test_only_change_passes() -> None:
+    assert ccp.evaluate(["go/pfb_core/feedfetch/x_test.go"]) == []
+
+
+def test_go_test_satisfies_the_src_rule() -> None:
+    violations = ccp.evaluate(["src/usr/local/pkg/pfblockerng/pfblockerng.inc", "go/pfb_core/feedfetch/x_test.go"])
+    assert violations == [], f"a shipped go _test.go counts as a test for src; got {violations}"
