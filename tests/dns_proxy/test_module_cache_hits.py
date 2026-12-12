@@ -32,12 +32,12 @@ from frontend_constants import (
     SAFESEARCH_CSV,
     write_module_dir,
 )
-from frontend_helpers import FakeAuthoritative, FakeUnbound, build_query, udp_exchange
+from frontend_helpers import FakeAuthoritative, FakeUnbound, UpstreamVerdict, build_query, udp_exchange
 from test_integration_unbound import LogTail, _docker, _launch_unbound, _require_image
 
 OTHER_CLIENT = "127.0.0.7"
 WHITELISTED_ALIAS = "whitelisted.example."
-A, AAAA = dnswire.TYPE_A, dnswire.TYPE_AAAA
+A, AAAA, HTTPS = dnswire.TYPE_A, dnswire.TYPE_AAAA, 65
 REAL = {A: "192.0.2.99", AAAA: "2001:db8::99"}
 SINKHOLE = {A: DNSBL_IPV4, AAAA: DNSBL_IPV6}
 
@@ -67,7 +67,9 @@ class DnsblUnbound:
     def ask(self, client: str, name: str, rtype: int, *, cd: bool = False) -> list[tuple[str, int, bytes]]:
         wire = build_query(name, rtype, cd=cd)
         reply = asyncio.run(udp_exchange(("127.0.0.1", self.port), wire, source=client))[0]
-        answers = dnswire.parse(reply).answers
+        message = dnswire.parse(reply)
+        assert message.rcode in (0, 3), f"neither NOERROR nor NXDOMAIN: {message!r}"
+        answers = message.answers
         assert all(rr.ttl for rr in answers), f"the client got the cache's TTL of 0: {answers!r}"
         return [(rr.name, rr.rtype, rr.rdata) for rr in answers]
 
@@ -236,6 +238,48 @@ def test_a_safesearch_name_and_its_alias_each_keep_their_own_answer(
     ]
     answers = [dnsbl.ask(who, what, rtype, cd=cd) for who, what, cd in [*asked, *asked]]
     assert answers == [real, real, listed, listed] * 2, f"in order: {answers!r}"
+
+
+@pytest.mark.parametrize("first", [HTTPS, dnswire.TYPE_CNAME], ids=["HTTPS", "CNAME"])
+@pytest.mark.parametrize("rtype", [A, AAAA], ids=["A", "AAAA"])
+def test_a_question_of_another_type_first_changes_no_safesearch_answer(
+    dnsbl: DnsblUnbound, rtype: int, first: int
+) -> None:
+    """Browsers ask for HTTPS and for addresses. A CNAME that answers the one must not decide the other."""
+    alias, listed_alias = f"type{first}-{rtype}.example.", f"www.{DUCK}"
+    dnsbl.upstream.zone[(DUCK, first)] = []
+    for name in (alias, listed_alias):
+        dnsbl.resolves_to(name, DUCK, rtype)
+        dnsbl.upstream.zone[(name, first)] = [f"{name} 300 IN CNAME {DUCK}"]
+    safe = _rr(SAFE_DUCK, rtype, {A: "192.0.2.88", AAAA: "2001:db8::88"}[rtype])
+    dnsbl.upstream.zone[(SAFE_DUCK, rtype)] = [safe]
+    dnsbl.ask(FILTERED_CLIENT, DUCK, rtype)  # its redirect is cached
+    answers = []
+    for name in (alias, listed_alias):
+        dnsbl.ask(FILTERED_CLIENT, name, first)
+        answers.append(dnsbl.ask(FILTERED_CLIENT, name, rtype))
+    expected = [_records(*_chain(alias, DUCK, rtype)), _records(f"{listed_alias} 300 IN CNAME {SAFE_DUCK}", safe)]
+    assert answers == expected, f"the alias, then the listed name: {answers!r}"
+
+
+@pytest.mark.parametrize("name", [DUCK, "fixed.example."], ids=["cname", "fixed-address"])
+def test_an_empty_real_answer_does_not_replace_a_safesearch_answer(dnsbl: DnsblUnbound, name: str) -> None:
+    alias = f"empty-{name}"
+    safe = {DUCK: _rr(SAFE_DUCK, AAAA, "2001:db8::88"), "fixed.example.": _rr(name, AAAA, "2001:db8::20")}[name]
+    dnsbl.upstream.zone |= {
+        (alias, HTTPS): [f"{alias} 300 IN CNAME {name}"],
+        (alias, AAAA): [f"{alias} 300 IN CNAME {name}"],
+        (SAFE_DUCK, AAAA): [_rr(SAFE_DUCK, AAAA, "2001:db8::88")],
+    }
+    dnsbl.upstream.verdicts[name] = UpstreamVerdict(0)  # NODATA, with the SOA that lets Unbound store it
+    try:
+        for rtype in (HTTPS, AAAA):
+            dnsbl.ask(FILTERED_CLIENT, alias, rtype, cd=dnsbl.validates)
+        answer = dnsbl.ask(FILTERED_CLIENT, name, AAAA, cd=dnsbl.validates)
+    finally:
+        del dnsbl.upstream.verdicts[name]
+    expected = _records(*([f"{name} 300 IN CNAME {SAFE_DUCK}"] if name == DUCK else []), safe)
+    assert answer == expected, f"the listed name: {answer!r}"
 
 
 def test_a_safesearch_redirect_is_cached(dnsbl: DnsblUnbound) -> None:
