@@ -223,6 +223,23 @@ def test_query_info_exposes_what_the_module_reads() -> None:
     assert shim.query_info("x.", 65280).qtype_str == "TYPE65280"
 
 
+def test_query_info_type_text_the_dnsbl_log_records_per_type() -> None:
+    # Issue #4606: the module logs qtype_str as the row's type. The proxy names the types
+    # in its own table and writes any other type in the RFC 3597 TYPE<n> form, never as A.
+    rendered = {qtype: shim.query_info("x.", qtype).qtype_str for qtype in (6, 10, 13, 43, 48, 64, 65, 257, 65399)}
+    assert rendered == {
+        6: "SOA",
+        10: "TYPE10",
+        13: "TYPE13",
+        43: "DS",
+        48: "DNSKEY",
+        64: "SVCB",
+        65: "HTTPS",
+        257: "TYPE257",
+        65399: "TYPE65399",
+    }, f"unexpected type text: {rendered!r}"
+
+
 def test_qstate_exposes_client_address_through_the_mesh_reply_list() -> None:
     qstate = _qstate(ip="2001:db8::7")
     reply_list = qstate.mesh_info.reply_list
@@ -348,7 +365,7 @@ def test_install_injects_names_before_import_and_uninstall_restores(
     monkeypatch.chdir(tmp_path)
     previous = object()
     monkeypatch.setattr(builtins, "log_info", previous, raising=False)  # e.g. the pytest stub's value
-    monkeypatch.delattr(builtins, "RR_TYPE_DNAME", raising=False)  # a name nobody had set
+    monkeypatch.delattr(builtins, "RR_TYPE_TXT", raising=False)  # a name nobody had set
     monkeypatch.setattr(sys, "path", list(sys.path))
 
     module = shim.install(str(tmp_path))
@@ -357,12 +374,12 @@ def test_install_injects_names_before_import_and_uninstall_restores(
         assert module.CWD == str(tmp_path)
         assert sys.modules["pfb_unbound"] is module
         assert getattr(builtins, "log_info") is shim.log_info  # builtins' injected names are not in its typeshed stub
-        assert getattr(builtins, "RR_TYPE_DNAME") == 39
+        assert getattr(builtins, "RR_TYPE_TXT") == 16
     finally:
         shim.uninstall()
 
     assert getattr(builtins, "log_info") is previous
-    assert not hasattr(builtins, "RR_TYPE_DNAME")
+    assert not hasattr(builtins, "RR_TYPE_TXT")
     assert sys.modules.get("pfb_unbound") is not module
 
 

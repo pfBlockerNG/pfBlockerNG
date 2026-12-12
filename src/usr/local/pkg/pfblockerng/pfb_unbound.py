@@ -83,13 +83,6 @@ if TYPE_CHECKING:
         RR_TYPE_A,
         RR_TYPE_AAAA,
         RR_TYPE_ANY,
-        RR_TYPE_CNAME,
-        RR_TYPE_DNAME,
-        RR_TYPE_MX,
-        RR_TYPE_NS,
-        RR_TYPE_PTR,
-        RR_TYPE_SIG,
-        RR_TYPE_SRV,
         RR_TYPE_TXT,
         DNSMessage,
         invalidateQueryInCache,
@@ -1801,23 +1794,6 @@ def init_standard(id: int, env: module_env) -> bool:
         except OSError:
             pass
 
-    # DNSBL validation on these RR_TYPES only
-    pfb["rr_types"] = (
-        RR_TYPE_A,
-        RR_TYPE_AAAA,
-        RR_TYPE_ANY,
-        RR_TYPE_CNAME,
-        RR_TYPE_DNAME,
-        RR_TYPE_SIG,
-        RR_TYPE_MX,
-        RR_TYPE_NS,
-        RR_TYPE_PTR,
-        RR_TYPE_SRV,
-        RR_TYPE_TXT,
-        64,
-        65,
-    )
-
     # List of HSTS preload TLDs
     pfb["hsts_tlds"] = (
         "android",
@@ -3471,8 +3447,8 @@ def get_details_dnsbl(
     q_name_key = q_name.lower()  # feeds the dedup signature below, not a lookup
     if dnsbl is not UNSET and dnsbl.is_found and not dnsbl.in_whitelist:
         # If logging is disabled, do not log blocked DNSBL events (Utilize DNSBL Webserver)
-        # except for Python nullblock events
-        if pfb["python_nolog"] and not dnsbl.null_blocking:
+        # except for Python nullblock events and non-address blocks, which never reach the webserver
+        if pfb["python_nolog"] and not dnsbl.null_blocking and q_type in ("A", "AAAA", "ANY"):
             return True
 
         # Increment dnsblgroup counter
@@ -4544,6 +4520,7 @@ class BuildResult:
     capture guard routes to parse_abp() sets ``important``/``band`` from the
     reconciled rule:
         data_db[domain]          = {"log": <flag>, "index": <int>, "important": bool, "band": int}
+                                   (+ "regex": True when a regex line folded to this name)
         zone_db[registrable]     = {"log": <flag>,        "index": <int>, "important": bool, "band": int}
                                    (+ "apex": <payload> | False for a '.host^' zone: the payload that
                                    blocks the key itself, or False when nothing does)
@@ -5335,7 +5312,8 @@ class BlockDomainRule:
     the anchor domain itself for a ZONE (ABP ``||host^`` covers subdomains at any
     depth -- no registrable-parent reduction, #718) or the exact domain for DATA
     (an exact fold, or a TLD-exclusion carve-out). ``apex`` False (a ZONE from
-    ``.host^``, issue #4284) leaves the key itself unblocked.
+    ``.host^``, issue #4284) leaves the key itself unblocked. ``regex`` True: folded
+    from a regex line, which keeps blocking DS and DNSKEY (issue #4606).
     """
 
     cls: str
@@ -5347,6 +5325,7 @@ class BlockDomainRule:
     group: str
     log: str
     apex: bool = True
+    regex: bool = False
 
 
 @dataclass(frozen=True)
@@ -5542,6 +5521,7 @@ def reconcile(
                     group=r.group,
                     log=r.log,
                     apex=apex,
+                    regex=r.target == RULE_TARGET_REGEX,
                 )
             )
         # NOTE: a plain user rule alone does NOT force ``important_rules`` -- the fast
@@ -6303,6 +6283,8 @@ def build(
                     track_zone_top1m(b.key, top1m_row)
                 zone_db[b.key] = payload
             elif not (top1m_row and _top1m_listed(b.key, top1m)):
+                if b.regex or data_db.get(b.key, {}).get("regex"):
+                    payload["regex"] = True  # sticks: a later exact line does not undo the regex match
                 data_db[b.key] = payload
 
         # Domain allows (@@||domain^ and reduced @@/re/) -> whiteDB. A user whitelist
@@ -7751,6 +7733,17 @@ def evaluate_domain(
     )
 
 
+def _only_exact_entry_blocks(q_name: str, tld: str, snap: Snapshot) -> bool:
+    """Whether exact-match entries are all that match ``q_name``: no zone entry, TLD Allow, IDN
+    or regex rule does, a regex folded to an exact entry included. Discovery stops at the exact
+    entry, so the verdict of a normal evaluation cannot tell (issue #4606)."""
+    entry = snap.data_db.get(q_name)
+    if entry is None or entry.get("regex"):
+        return False
+    cfg = _evaluate_cfg(snap) | {"dataDB": False}
+    return not evaluate_domain(q_name, q_name, tld, False, cfg, snap.containers()).is_found
+
+
 def _evaluate_cfg(snap: Snapshot) -> dict[str, Any]:
     # ADR-65: operate()'s per-query cfg assembly, extracted so it and the query
     # channel (dnsbl_query_answer) share ONE copy -- a future new key can no longer
@@ -8175,8 +8168,8 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 qstate.ext_state[id] = MODULE_FINISHED
                 return True
 
-    # DNSBL Validation for specific RR_TYPES only
-    if qstate_valid and pfb["python_blacklist"] and q_type in pfb["rr_types"]:
+    # DNSBL validation for every record type: the client picks the type.
+    if qstate_valid and pfb["python_blacklist"]:
         # Group Policy - Bypass DNSBL Validation
         bypass_dnsbl = _gp_bypassed(qstate)
 
@@ -8194,8 +8187,13 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
         # Create list of Domain/CNAMES to be evaluated
         validate = []
 
-        # Skip 'in-addr.arpa' domains
-        if not q_name_original.endswith(".in-addr.arpa") and not bypass_dnsbl:
+        # Skip 'in-addr.arpa' domains, and the DS (43) and DNSKEY (48) of a name only exact-match
+        # entries list: the names below it are not listed, and validating them needs both (issue #4606).
+        if (
+            not q_name_original.endswith(".in-addr.arpa")
+            and not bypass_dnsbl
+            and not (q_type in (43, 48) and _only_exact_entry_blocks(q_name_original, get_tld(qstate), snap))
+        ):
             validate.append(q_name_original)
 
             # DNSBL CNAME Validation
@@ -8217,6 +8215,10 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                             domain = convert_other(rr.entry.data.rr_data[j])
                             if domain != "Unknown":
                                 validate.append(domain.lower())
+
+        # The validator's own lookup (is_valrec, no client on the mesh state): DS (43),
+        # DNSKEY (48), or NULL (10, its RFC 8145 key-tag signal; any clientless validator NULL).
+        chain_of_trust = q_type in (10, 43, 48) and q_ip == "Unknown" and qstate.is_valrec
 
         isCNAME = False
         for val_counter, q_name in enumerate(validate, start=1):
@@ -8256,7 +8258,10 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 # Memoize the DNSBL verdict on the name's Decision (block OR allow), so
                 # this name is decided once; the other axes share the same entry. The
                 # memo is stamped with THIS query's snapshot generation (issue #1074).
-                _decision_for(q_name, snap.gen).dnsbl = dnsbl
+                # An IDN alert the validator's own lookup leaves unlogged is not memoized,
+                # so the first client query still evaluates the name and logs it (issue #4606).
+                if not (chain_of_trust and dnsbl.idn_alert is not None):
+                    _decision_for(q_name, snap.gen).dnsbl = dnsbl
 
                 # ADR-08: a Confusable-mode ALERT (suspicious/flagged, or malicious with
                 # block disabled) does NOT block -- the name resolves -- but the anomaly is
@@ -8264,7 +8269,12 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 # a block (dual-form b_eval so it is actionable). A repeat query reuses the
                 # cached decision and is not re-logged (the name resolves normally).
                 # issue #1349: preserve block/alert exclusivity after cache retirement.
-                if dnsbl.idn_alert is not None and not (dnsbl.is_found and not dnsbl.in_whitelist):
+                # The validator's own lookup has no client to blame (issue #4606).
+                if (
+                    dnsbl.idn_alert is not None
+                    and not chain_of_trust
+                    and not (dnsbl.is_found and not dnsbl.in_whitelist)
+                ):
                     listener_ip, listener_interface = get_q_listener(qstate, None)
                     _log_idn_alert(
                         q_name,
@@ -8291,6 +8301,13 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
             # Block iff found and not whitelisted; an allow decision falls through to
             # the resolver (the WAIT_MODULE below).
             if dnsbl.is_found and not dnsbl.in_whitelist:
+                # Let the validator resolve a listed zone's DS/DNSKEY so names below it still
+                # validate; this state's answer is not cached. The iterator's own DNSKEY
+                # prefetch never reaches this module, so it is not covered.
+                if chain_of_trust:
+                    qstate.no_cache_store = 1
+                    break
+
                 # issue #31: NXDOMAIN block shape ("3" logged / "4" silent). Return a
                 # bare NXDOMAIN rcode with NO answer records -- no DNSMessage, no
                 # sinkhole IP, no DNSBL webserver redirect. Still attributed and logged
@@ -8310,7 +8327,7 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                     qstate.ext_state[id] = MODULE_FINISHED
                     return True
 
-                # Create FQDN Reply Message
+                # Create FQDN Reply Message (IN class even for a CH/ANY-class query: nothing is forwarded)
                 msg = DNSMessage(qstate.qinfo.qname_str, q_type, RR_CLASS_IN, PKT_QR | PKT_RA)
 
                 if dnsbl.log_type not in ("5", "6"):

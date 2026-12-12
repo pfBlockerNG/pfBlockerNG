@@ -19,8 +19,12 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+import pytest
+from unboundmodule import MODULE_EVENT_NEW, MODULE_FINISHED, MODULE_WAIT_MODULE
+
 import pfb_unbound as P
 import tests.test_adr07_decision_spec as spec
+from tests.test_pfb_unbound import make_qstate
 
 # --------------------------------------------------------------------------- #
 # Drive the REAL build() with an in-memory abp manifest + a line reader, then run
@@ -37,6 +41,7 @@ def _build(
     top1m_enabled: bool = False,
     top1m_feeds: Iterable[str] = (),
     user_feeds: Iterable[str] = (),
+    tld_exclusion: Iterable[str] = (),
 ) -> P.BuildResult:
     """Build from an in-memory manifest. ``feeds`` maps a feed name -> raw lines;
     each line is routed by its OWN shape (the permanent per-line capture guard,
@@ -66,7 +71,7 @@ def _build(
     }
     config = {
         "tld_wildcard_blacklist": [],
-        "tld_wildcard_exclusion": [],
+        "tld_wildcard_exclusion": list(tld_exclusion),
         "user_whitelist": list(user_whitelist),
         "user_unlock": list(user_unlock),
     }
@@ -490,3 +495,92 @@ class TestUserCustomListSovereign:
         res = _build({"dl": ["x.example.com"]})
         entry = res.zone_db.get("example.com") or res.data_db.get("x.example.com")
         assert entry is not None and entry["band"] == P.PRIO_FEED_BLOCK == 1
+
+
+# --------------------------------------------------------------------------- #
+# Issue #4606: DS and DNSKEY pass for a name only an exact-match entry lists
+# --------------------------------------------------------------------------- #
+class TestExactEntryDnssec:
+    NAME = "ads.example.com"
+    EXACT_REGEX = r"/^ads\.example\.com$/"
+
+    def _state(self, monkeypatch: pytest.MonkeyPatch, result: P.BuildResult, qtype: int) -> int:
+        """The module state of a client query for NAME with ``result`` loaded: WAIT_MODULE is
+        upstream, FINISHED is blocked."""
+        snap = P.Snapshot(
+            data_db=result.data_db,
+            zone_db=result.zone_db,
+            white_db=result.white_db,
+            regex_db=result.regex_db,
+            allow_regex_db=result.allow_regex_db,
+            user_regex_db=result.user_regex_db,
+            user_allow_regex_db=result.user_allow_regex_db,
+            feed_group_index_db=result.feed_group_index_db,
+            hsts_db={},
+            important_rules=result.important_rules,
+        )
+        monkeypatch.setattr(P, "_snapshot", snap)
+        monkeypatch.setitem(P.pfb, "python_blacklist", True)
+        monkeypatch.setitem(P.pfb, "python_blocking", True)
+        monkeypatch.setattr(P, "pfb_log", lambda *_a: None)
+        monkeypatch.setattr(P, "pfb_db_enqueue", lambda *_a: None)
+        qstate = make_qstate(f"{self.NAME}.", qtype=qtype, q_ip="192.168.1.66")
+        P.operate(0, MODULE_EVENT_NEW, qstate, None)
+        state: int = qstate.ext_state[0]
+        return state
+
+    @pytest.mark.parametrize("qtype", [43, 48])
+    @pytest.mark.parametrize(
+        ("feeds", "user_feeds", "upstream"),
+        [
+            ({"f": [NAME]}, (), True),
+            # A regex line keeps blocking, also when the build folds it into an exact entry and
+            # whatever other exact line lists the name, in either order.
+            ({"f": [EXACT_REGEX]}, (), False),
+            ({"custom": [EXACT_REGEX]}, ("custom",), False),
+            ({"f": [NAME, EXACT_REGEX]}, (), False),
+            ({"f": [EXACT_REGEX], "g": [NAME]}, (), False),
+            # '.host^' blocks only the names below the host, so just the exact line matches it.
+            ({"f": [NAME, f".{NAME}^"]}, (), True),
+            # A covering entry counts even where a feed allow overrides it and only the
+            # Custom_List's exact line is left blocking the name.
+            (
+                {"custom": [NAME], "f": ["||example.com^"], "g": ["@@||example.com^"]},
+                ("custom",),
+                False,
+            ),
+            # The allow alone covers nothing.
+            ({"custom": [NAME], "g": ["@@||example.com^"]}, ("custom",), True),
+        ],
+    )
+    def test_ds_and_dnskey_pass_only_when_exact_lines_are_all_that_match(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        feeds: dict[str, list[str]],
+        user_feeds: tuple[str, ...],
+        upstream: bool,
+        qtype: int,
+    ) -> None:
+        result = _build(feeds, user_feeds=user_feeds)
+        a = self._state(monkeypatch, result, 1)
+        assert a == MODULE_FINISHED, f"{feeds}: expected the A query to be blocked, got state {a}"
+        want = MODULE_WAIT_MODULE if upstream else MODULE_FINISHED
+        got = self._state(monkeypatch, result, qtype)
+        assert got == want, f"{feeds} qtype {qtype}: expected state {want}, got {got}"
+
+    @pytest.mark.parametrize("qtype", [43, 48])
+    @pytest.mark.parametrize(
+        ("lines", "want"),
+        [
+            # A TLD Exclusion turns the zone rule into an exact entry, written after the regex's.
+            ([EXACT_REGEX, f"||{NAME}^"], MODULE_FINISHED),
+            ([f"||{NAME}^"], MODULE_WAIT_MODULE),
+        ],
+    )
+    def test_a_later_exact_entry_keeps_the_regex_mark(
+        self, monkeypatch: pytest.MonkeyPatch, lines: list[str], want: int, qtype: int
+    ) -> None:
+        result = _build({"f": lines}, tld_exclusion=[self.NAME])
+        assert (self.NAME in result.data_db, self.NAME in result.zone_db) == (True, False)
+        got = self._state(monkeypatch, result, qtype)
+        assert got == want, f"{lines} qtype {qtype}: expected state {want}, got {got}"

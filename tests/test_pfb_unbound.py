@@ -25,6 +25,7 @@ from unboundmodule import (
     MODULE_ERROR,
     MODULE_EVENT_MODDONE,
     MODULE_EVENT_NEW,
+    MODULE_EVENT_PASS,
     MODULE_FINISHED,
     MODULE_RESTART_NEXT,
     MODULE_WAIT_MODULE,
@@ -1391,6 +1392,7 @@ def make_qstate(
     q_ip: str | None = None,
     return_msg: Any = None,
     return_rcode: int = 0,
+    is_valrec: int = 0,
 ) -> types.SimpleNamespace:
     reply_list = None
     if q_ip is not None:
@@ -1411,6 +1413,7 @@ def make_qstate(
         return_rcode=return_rcode,
         ext_state={},
         no_cache_store=0,
+        is_valrec=is_valrec,
     )
 
 
@@ -1718,6 +1721,443 @@ class TestOperateDnsbl:
         expected_soa = "{}. 3600 IN SOA {}".format("evil.com", pfb_unbound.DNSBL_NODATA_SOA_RDATA)
         assert msg.authority == [expected_soa], f"expected {[expected_soa]!r}, got {msg.authority!r}"
 
+    # --- Every query type is checked against the block lists ------------------
+
+    def _assert_nodata_block(self, qstate: Any, owner: str, what: str) -> None:
+        assert qstate.ext_state[0] == MODULE_FINISHED, (
+            f"{what}: expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
+        )
+        assert qstate.return_rcode == RCODE_NOERROR, f"{what}: expected {RCODE_NOERROR!r}, got {qstate.return_rcode!r}"
+        msg = DNSMessage.instances[-1]
+        assert msg.qtype == qstate.qinfo.qtype, f"{what}: expected reply type {qstate.qinfo.qtype!r}, got {msg.qtype!r}"
+        assert msg.answer == [], f"{what}: expected an empty answer, got {msg.answer!r}"
+        expected = ["{}. 3600 IN SOA {}".format(owner, pfb_unbound.DNSBL_NODATA_SOA_RDATA)]
+        assert msg.authority == expected, f"{what}: expected {expected!r}, got {msg.authority!r}"
+        assert qstate.no_cache_store == 1, f"{what}: expected 1, got {qstate.no_cache_store!r}"
+
+    @staticmethod
+    def _capture_dnsbl_rows(monkeypatch: Any) -> list[list[str]]:
+        # Rows that would be written to dnsbl.log, split into fields. Call after _enable.
+        monkeypatch.setitem(pfb_unbound.pfb, "python_nolog", False)
+        monkeypatch.setitem(pfb_unbound.pfb, "sqlite3_resolver_con", False)
+        monkeypatch.setitem(pfb_unbound.pfb, "sqlite3_dnsbl_con", False)
+        rows: list[list[str]] = []
+
+        def _log(path: str, line: str) -> None:
+            if path.endswith("dnsbl.log"):
+                rows.append(line.split(","))
+
+        monkeypatch.setattr(pfb_unbound, "pfb_log", _log)
+        return rows
+
+    @pytest.mark.parametrize("qtype", [6, 10, 12, 35, 43, 46, 47, 48, 50, 257, 65280, 65399])
+    def test_client_query_of_any_type_for_a_listed_name_gets_nodata(self, monkeypatch: Any, qtype: int) -> None:
+        # A listed name is answered NODATA for a non-address type, whatever the type is.
+        self._enable(monkeypatch)
+        add_zone("c2.com")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        qstate = make_qstate("data.c2.com.", qtype=qtype, q_ip="192.168.1.66")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        self._assert_nodata_block(qstate, "data.c2.com", f"qtype {qtype}")
+
+    @pytest.mark.parametrize(
+        ("qtype", "type_text", "q_ip"),
+        [(10, "NULL", "192.168.1.66"), (65399, "TYPE65399", "2001:db8::66"), (43, "DS", "192.168.1.66")],
+    )
+    def test_block_of_any_type_is_logged_with_client_and_type(
+        self, monkeypatch: Any, qtype: int, type_text: str, q_ip: str
+    ) -> None:
+        # The block is recorded once, with the client's address and the type as asked.
+        self._enable(monkeypatch)
+        add_zone("c2.com")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        rows = self._capture_dnsbl_rows(monkeypatch)
+        qstate = make_qstate("data.c2.com.", qtype=qtype, q_ip=q_ip)
+        qstate.qinfo.qtype_str = type_text
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        assert len(rows) == 1, f"expected one dnsbl.log row, got {rows!r}"
+        row = rows[0]
+        expected = {0: "DNSBL-python", 2: "data.c2.com", 3: q_ip, 6: "TestGroup", 7: "c2.com", 8: "TestFeed", 9: "+"}
+        assert {i: row[i] for i in expected} == expected, f"expected {expected!r}, got {row!r}"
+        assert row[10] == type_text, f"expected {type_text!r}, got {row[10]!r}"
+
+    @pytest.mark.parametrize(
+        ("qtype", "type_text", "rows_expected"),
+        [(1, "A", 0), (28, "AAAA", 0), (255, "ANY", 0), (10, "NULL", 1), (257, "CAA", 1)],
+    )
+    def test_python_nolog_still_logs_blocks_the_webserver_never_sees(
+        self, monkeypatch: Any, qtype: int, type_text: str, rows_expected: int
+    ) -> None:
+        # With logging left to the DNSBL webserver, an address block is logged when the client
+        # connects to the VIP; a non-address block points the client nowhere, so Python logs it.
+        self._enable(monkeypatch)
+        add_zone("c2.com")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        rows = self._capture_dnsbl_rows(monkeypatch)
+        monkeypatch.setitem(pfb_unbound.pfb, "python_nolog", True)
+        qstate = make_qstate("data.c2.com.", qtype=qtype, q_ip="192.168.1.66")
+        qstate.qinfo.qtype_str = type_text
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        got = [row[10] for row in rows]
+        assert got == [type_text] * rows_expected, f"expected {[type_text] * rows_expected!r}, got {got!r}"
+
+    @pytest.mark.parametrize("qtype", [43, 48])
+    @pytest.mark.parametrize("q_ip", ["192.168.1.66", "2001:db8::66", "127.0.0.1"])
+    def test_client_dnssec_lookup_for_a_listed_zone_is_blocked_from_any_address(
+        self, monkeypatch: Any, qtype: int, q_ip: str
+    ) -> None:
+        # A DS/DNSKEY lookup that carries a client address is the client's, even from loopback.
+        self._enable(monkeypatch)
+        add_zone("c2.com")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        qstate = make_qstate("c2.com.", qtype=qtype, q_ip=q_ip)
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        self._assert_nodata_block(qstate, "c2.com", f"qtype {qtype} from {q_ip}")
+
+    @pytest.mark.parametrize("qtype", [43, 48])
+    @pytest.mark.parametrize("q_ip", ["192.168.1.66", "2001:db8::66", "127.0.0.1"])
+    def test_client_dnssec_lookup_with_the_validator_flag_set_is_still_blocked(
+        self, monkeypatch: Any, qtype: int, q_ip: str
+    ) -> None:
+        # the client address alone decides; the validator flag never exempts a query with a client
+        self._enable(monkeypatch)
+        add_zone("c2.com")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        qstate = make_qstate("c2.com.", qtype=qtype, q_ip=q_ip, is_valrec=1)
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        self._assert_nodata_block(qstate, "c2.com", f"qtype {qtype} from {q_ip} with the validator flag")
+
+    @pytest.mark.parametrize("zone_log", ["1", "3"])
+    @pytest.mark.parametrize("event", [MODULE_EVENT_NEW, MODULE_EVENT_PASS])
+    @pytest.mark.parametrize("qtype", [10, 43, 48])
+    def test_resolver_dnssec_lookup_for_a_listed_zone_resolves_uncached(
+        self, monkeypatch: Any, qtype: int, event: int, zone_log: str
+    ) -> None:
+        # The Resolver's own DS/DNSKEY (or key-tag NULL) lookup for a listed zone is not answered with a
+        # block, so names below the zone keep validating; it is kept out of the shared
+        # cache and leaves no log row.
+        self._enable(monkeypatch)
+        add_zone("c2.com", log=zone_log)
+        set_feed_group(0, "TestFeed", "TestGroup")
+        rows = self._capture_dnsbl_rows(monkeypatch)
+        qstate = make_qstate("c2.com.", qtype=qtype, is_valrec=1)
+        pfb_unbound.operate(0, event, qstate, None)
+        assert qstate.ext_state[0] == MODULE_WAIT_MODULE, (
+            f"expected {MODULE_WAIT_MODULE!r}, got {qstate.ext_state[0]!r}"
+        )
+        assert DNSMessage.instances == [], f"expected no synthetic reply, got {DNSMessage.instances!r}"
+        assert qstate.return_rcode == 0, f"expected 0, got {qstate.return_rcode!r}"
+        assert rows == [], f"expected no dnsbl.log row, got {rows!r}"
+        assert qstate.no_cache_store == 1, f"expected 1, got {qstate.no_cache_store!r}"
+
+    @pytest.mark.parametrize("qtype", [6, 15, 33, 46, 47, 50, 64, 65, 257])
+    def test_resolver_lookup_of_other_types_for_a_listed_zone_is_blocked(self, monkeypatch: Any, qtype: int) -> None:
+        # Only DS, DNSKEY and the key-tag NULL are let through for the Resolver's own lookups.
+        self._enable(monkeypatch)
+        add_zone("c2.com")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        qstate = make_qstate("c2.com.", qtype=qtype, is_valrec=1)
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        self._assert_nodata_block(qstate, "c2.com", f"qtype {qtype}")
+
+    @pytest.mark.parametrize("qtype", [1, 2, 16, 28, 255])
+    def test_resolver_lookup_of_an_address_or_common_type_for_a_listed_zone_is_blocked(
+        self, monkeypatch: Any, qtype: int
+    ) -> None:
+        # The exemption is for the chain-of-trust types only, never A/AAAA/ANY/NS/TXT.
+        self._enable(monkeypatch)
+        add_zone("c2.com")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        qstate = make_qstate("c2.com.", qtype=qtype, is_valrec=1)
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        assert qstate.ext_state[0] == MODULE_FINISHED, (
+            f"qtype {qtype}: expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
+        )
+        assert qstate.no_cache_store == 1, f"qtype {qtype}: expected 1, got {qstate.no_cache_store!r}"
+
+    def test_resolver_trust_anchor_signal_under_tld_allow_resolves_uncached(self, monkeypatch: Any) -> None:
+        # Scenario: TLD Allow lists only "com".
+        #   When the validator sends its RFC 8145 key-tag signal (_ta-<tags>. NULL, no client)
+        #   Then it resolves, uncached, with no dnsbl.log row.
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["tld_allow"] = True
+        pfb_unbound.pfb["tld_allow_list"] = ["com"]
+        rows = self._capture_dnsbl_rows(monkeypatch)
+        qstate = make_qstate("_ta-4f66.", qtype=10, is_valrec=1)
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        assert qstate.ext_state[0] == MODULE_WAIT_MODULE, (
+            f"expected {MODULE_WAIT_MODULE!r}, got {qstate.ext_state[0]!r}"
+        )
+        assert rows == [], f"expected no dnsbl.log row, got {rows!r}"
+        assert qstate.no_cache_store == 1, f"expected 1, got {qstate.no_cache_store!r}"
+
+    def test_client_null_query_for_a_tld_allow_blocked_name_gets_nodata(self, monkeypatch: Any) -> None:
+        # The same name and type asked by a client is blocked like any other type.
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["tld_allow"] = True
+        pfb_unbound.pfb["tld_allow_list"] = ["com"]
+        qstate = make_qstate("_ta-4f66.", qtype=10, q_ip="192.168.1.66")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        self._assert_nodata_block(qstate, "_ta-4f66", "client NULL under TLD Allow")
+
+    @pytest.mark.parametrize("qtype", [12, 6])
+    def test_listed_in_addr_arpa_name_still_resolves(self, monkeypatch: Any, qtype: int) -> None:
+        # Reverse IPv4 names are never DNSBL-evaluated, for any type.
+        self._enable(monkeypatch)
+        add_zone("168.192.in-addr.arpa")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        qstate = make_qstate("1.1.168.192.in-addr.arpa.", qtype=qtype, q_ip="192.168.1.66")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        assert qstate.ext_state[0] == MODULE_WAIT_MODULE, (
+            f"qtype {qtype}: expected {MODULE_WAIT_MODULE!r}, got {qstate.ext_state[0]!r}"
+        )
+        assert qstate.no_cache_store == 0, f"qtype {qtype}: expected 0, got {qstate.no_cache_store!r}"
+
+    def test_listed_ip6_arpa_name_is_blocked(self, monkeypatch: Any) -> None:
+        # The reverse-name skip covers in-addr.arpa only; a listed ip6.arpa name is blocked.
+        self._enable(monkeypatch)
+        add_zone("8.b.d.0.1.0.0.2.ip6.arpa")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        qstate = make_qstate("1.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa.", qtype=12, q_ip="192.168.1.66")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        self._assert_nodata_block(qstate, "1.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa", "ip6.arpa PTR")
+
+    @pytest.mark.parametrize("event", [MODULE_EVENT_NEW, MODULE_EVENT_PASS])
+    @pytest.mark.parametrize(("qtype", "type_text"), [(10, "NULL"), (43, "DS"), (48, "DNSKEY")])
+    def test_clientless_dnssec_lookup_not_raised_by_the_validator_is_blocked(
+        self, monkeypatch: Any, qtype: int, type_text: str, event: int
+    ) -> None:
+        # Without the validator's own marker a clientless DS/DNSKEY lookup is blocked and logged.
+        self._enable(monkeypatch)
+        add_zone("c2.com")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        rows = self._capture_dnsbl_rows(monkeypatch)
+        qstate = make_qstate("c2.com.", qtype=qtype, is_valrec=0)
+        qstate.qinfo.qtype_str = type_text
+        pfb_unbound.operate(0, event, qstate, None)
+        self._assert_nodata_block(qstate, "c2.com", f"qtype {qtype}")
+        assert len(rows) == 1, f"expected one dnsbl.log row, got {rows!r}"
+        assert (rows[0][3], rows[0][10]) == ("127.0.0.1", type_text), (
+            f"expected {('127.0.0.1', type_text)!r}, got {(rows[0][3], rows[0][10])!r}"
+        )
+
+    # --- DS/DNSKEY of a name only an exact-match entry lists (issue #4606) ------
+
+    TYPE_TEXT = {1: "A", 28: "AAAA", 43: "DS", 48: "DNSKEY", 257: "CAA"}
+
+    def _ask(self, qname: str, qtype: int, event: int = MODULE_EVENT_NEW, **kwargs: Any) -> types.SimpleNamespace:
+        """One client query; DNSMessage.instances then holds only its synthetic reply."""
+        DNSMessage.instances = []
+        qstate = make_qstate(qname, qtype=qtype, q_ip="192.168.1.66", **kwargs)
+        qstate.qinfo.qtype_str = self.TYPE_TEXT[qtype]
+        pfb_unbound.operate(0, event, qstate, None)
+        return qstate
+
+    @staticmethod
+    def _assert_goes_upstream(qstate: types.SimpleNamespace, what: str) -> None:
+        got = (qstate.ext_state[0], qstate.return_rcode, qstate.no_cache_store, DNSMessage.instances)
+        expected: tuple[int, int, int, list[Any]] = (MODULE_WAIT_MODULE, 0, 0, [])
+        assert got == expected, f"{what}: expected (state, rcode, no_cache_store, replies) {expected!r}, got {got!r}"
+
+    @pytest.mark.parametrize("log", ["1", "3"])
+    @pytest.mark.parametrize("qtype", [43, 48])
+    def test_exact_entry_leaves_ds_and_dnskey_to_upstream(self, monkeypatch: Any, qtype: int, log: str) -> None:
+        # Given evil.com listed by an exact-match entry only
+        # When a client asks its DS or DNSKEY, which validating the unlisted www.evil.com needs
+        # Then both go upstream like an unlisted name's, and nothing is logged.
+        self._enable(monkeypatch)
+        add_data("evil.com", log=log, index=0)
+        set_feed_group(0, "TestFeed", "TestGroup")
+        rows = self._capture_dnsbl_rows(monkeypatch)
+        self._assert_goes_upstream(self._ask("evil.com.", qtype), f"evil.com {self.TYPE_TEXT[qtype]}")
+        self._assert_goes_upstream(self._ask("www.evil.com.", qtype), f"www.evil.com {self.TYPE_TEXT[qtype]}")
+        assert rows == [], f"expected no dnsbl.log row, got {rows!r}"
+
+    @pytest.mark.parametrize("qtype", [43, 48])
+    def test_exact_entry_keeps_the_upstream_ds_and_dnskey_answer(self, monkeypatch: Any, qtype: int) -> None:
+        # The upstream answer is kept even when it carries a CNAME to a listed name.
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["python_cname"] = True
+        monkeypatch.setattr(pfb_unbound, "convert_other", lambda b: "target.c2.com")
+        add_data("evil.com", log="1", index=0)
+        add_zone("c2.com")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        rows = self._capture_dnsbl_rows(monkeypatch)
+        answer = self._cname_reply("evil.com.")
+        qstate = self._ask("evil.com.", qtype, MODULE_EVENT_MODDONE, return_msg=answer)
+        assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
+        assert qstate.return_msg is answer, f"expected the upstream answer, got {qstate.return_msg!r}"
+        assert rows == [], f"expected no dnsbl.log row, got {rows!r}"
+
+    @pytest.mark.parametrize("order", [(1, 43, 48, 257, 1), (43, 1, 48, 257, 43), (48, 257, 43, 28)])
+    def test_exact_entry_verdict_is_not_shared_between_ds_or_dnskey_and_other_types(
+        self, monkeypatch: Any, order: tuple[int, ...]
+    ) -> None:
+        # Whatever was asked first, DS and DNSKEY go upstream unlogged, and every other type is
+        # blocked and logged with its own type.
+        self._enable(monkeypatch)
+        add_data("evil.com", log="1", index=0)
+        set_feed_group(0, "TestFeed", "TestGroup")
+        rows = self._capture_dnsbl_rows(monkeypatch)
+        for qtype in order:
+            qstate = self._ask("evil.com.", qtype)
+            what = f"{self.TYPE_TEXT[qtype]} in {order}"
+            if qtype in (43, 48):
+                self._assert_goes_upstream(qstate, what)
+            else:
+                assert qstate.ext_state[0] == MODULE_FINISHED, f"{what}: expected a block, got {qstate.ext_state[0]!r}"
+        expected = [self.TYPE_TEXT[t] for t in order if t not in (43, 48)]
+        assert [row[10] for row in rows] == expected, f"expected rows {expected!r}, got {rows!r}"
+
+    @pytest.mark.parametrize("qtype", [43, 48])
+    @pytest.mark.parametrize("first", [None, 1])
+    @pytest.mark.parametrize(
+        "cover", ["zone", "parent zone", "user regex", "feed regex", "tld allow", "idn all", "idn confusable"]
+    )
+    def test_ds_and_dnskey_stay_blocked_when_more_than_the_exact_entry_matches(
+        self, monkeypatch: Any, cover: str, first: int | None, qtype: int
+    ) -> None:
+        # Given an exact-match entry and something else that blocks the same name
+        # When a client asks DS or DNSKEY (alone, or after an A query)
+        # Then it is blocked and logged with its real type.
+        self._enable(monkeypatch)
+        name = {"idn all": "xn--mnchen-3ya.com", "idn confusable": "xn--bnk-1ce.com"}.get(cover, "evil.sub.com")
+        add_data(name, log="1", index=0)
+        set_feed_group(0, "TestFeed", "TestGroup")
+        if cover == "zone":
+            add_zone(name)
+        elif cover == "parent zone":
+            add_zone("sub.com")
+        elif cover == "user regex":
+            pfb_unbound.userRegexDB["rule"] = _regex_entry(r"^evil\.")
+        elif cover == "feed regex":
+            pfb_unbound.regexDB["rule"] = _regex_entry(r"^evil\.")
+        elif cover == "tld allow":
+            pfb_unbound.pfb["tld_allow"] = True
+            pfb_unbound.pfb["tld_allow_list"] = ["net"]
+        elif cover == "idn all":
+            pfb_unbound.pfb["idn_mode"] = pfb_unbound.IDN_MODE_ALL
+        else:
+            pfb_unbound.pfb["idn_mode"] = pfb_unbound.IDN_MODE_CONFUSABLE
+            pfb_unbound.pfb["python_idn_escalate_suspicious"] = True
+        rows = self._capture_dnsbl_rows(monkeypatch)
+        if first is not None:
+            self._ask(f"{name}.", first)
+            rows.clear()
+        self._assert_nodata_block(self._ask(f"{name}.", qtype), name, f"{cover} {self.TYPE_TEXT[qtype]}")
+        assert [row[10] for row in rows] == [self.TYPE_TEXT[qtype]], (
+            f"expected one {self.TYPE_TEXT[qtype]} row, got {rows!r}"
+        )
+
+    @pytest.mark.parametrize("qtype", [43, 48])
+    def test_regex_entry_alone_blocks_ds_and_dnskey(self, monkeypatch: Any, qtype: int) -> None:
+        self._enable(monkeypatch)
+        pfb_unbound.regexDB["rule"] = _regex_entry(r"^ads\.")
+        rows = self._capture_dnsbl_rows(monkeypatch)
+        self._assert_nodata_block(self._ask("ads.net.", qtype), "ads.net", self.TYPE_TEXT[qtype])
+        assert [row[10] for row in rows] == [self.TYPE_TEXT[qtype]], (
+            f"expected one {self.TYPE_TEXT[qtype]} row, got {rows!r}"
+        )
+
+    @pytest.mark.parametrize("qtype", [10, 257])
+    def test_nxdomain_mode_answers_any_type_with_nxdomain(self, monkeypatch: Any, qtype: int) -> None:
+        self._enable(monkeypatch)
+        add_zone("c2.com", log="3")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        qstate = make_qstate("data.c2.com.", qtype=qtype, q_ip="192.168.1.66")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
+        assert qstate.return_rcode == RCODE_NXDOMAIN, f"expected {RCODE_NXDOMAIN!r}, got {qstate.return_rcode!r}"
+        assert DNSMessage.instances == [], f"expected no synthetic reply, got {DNSMessage.instances!r}"
+        assert qstate.no_cache_store == 1, f"expected 1, got {qstate.no_cache_store!r}"
+
+    def test_regex_block_applies_to_any_type(self, monkeypatch: Any) -> None:
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["regexDB"] = True
+        pfb_unbound.regexDB["bad-pattern"] = _regex_entry(r"evil")
+        qstate = make_qstate("evil-domain.com.", qtype=10, q_ip="192.168.1.66")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
+        entry = pfb_unbound.decisionDB.get("evil-domain.com")
+        assert entry is not None, f"expected not None, got {entry!r}"
+        assert entry.dnsbl.group == "DNSBL_Regex", f"expected 'DNSBL_Regex', got {entry.dnsbl.group!r}"
+
+    @pytest.mark.parametrize("event", [MODULE_EVENT_NEW, MODULE_EVENT_MODDONE])
+    def test_cname_target_block_applies_to_any_type(self, monkeypatch: Any, event: int) -> None:
+        # A name whose CNAME target is listed is blocked for a non-address type too, both
+        # when the reply is present at NEW and when the iterator hands it back at MODDONE.
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["python_cname"] = True
+        monkeypatch.setattr(pfb_unbound, "convert_other", lambda b: "evil.com")
+        add_data("evil.com", log="1", index=0)
+        set_feed_group(0, "F", "G")
+        qstate = make_qstate("orig.com.", qtype=257, return_msg=self._cname_reply("orig.com."))
+        pfb_unbound.operate(0, event, qstate, None)
+        assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
+        assert _is_block(pfb_unbound.decisionDB.get("orig.com")), (
+            f"expected a block, got {pfb_unbound.decisionDB.get('orig.com')!r}"
+        )
+
+    # --- Guards: behaviour that must not change -------------------------------
+
+    @pytest.mark.parametrize("qtype", [6, 10, 43, 48, 257, 65399])
+    def test_whitelisted_name_resolves_for_any_type(self, monkeypatch: Any, qtype: int) -> None:
+        self._enable(monkeypatch)
+        add_zone("c2.com")
+        add_white("ok.c2.com")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        rows = self._capture_dnsbl_rows(monkeypatch)
+        qstate = make_qstate("ok.c2.com.", qtype=qtype, q_ip="192.168.1.66")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        assert qstate.ext_state[0] == MODULE_WAIT_MODULE, (
+            f"expected {MODULE_WAIT_MODULE!r}, got {qstate.ext_state[0]!r}"
+        )
+        assert qstate.no_cache_store == 0, f"expected 0, got {qstate.no_cache_store!r}"
+        assert rows == [], f"expected no dnsbl.log row, got {rows!r}"
+
+    @pytest.mark.parametrize("qname", ["good.com.", "ok.c2.com."])
+    @pytest.mark.parametrize("qtype", [43, 48])
+    def test_unlisted_or_whitelisted_resolver_dnssec_lookup_stays_cacheable(
+        self, monkeypatch: Any, qtype: int, qname: str
+    ) -> None:
+        self._enable(monkeypatch)
+        add_zone("c2.com")
+        add_white("ok.c2.com")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        qstate = make_qstate(qname, qtype=qtype, is_valrec=1)
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        assert qstate.ext_state[0] == MODULE_WAIT_MODULE, (
+            f"expected {MODULE_WAIT_MODULE!r}, got {qstate.ext_state[0]!r}"
+        )
+        assert qstate.no_cache_store == 0, f"expected 0, got {qstate.no_cache_store!r}"
+
+    @pytest.mark.parametrize("qtype", [10, 43, 48])
+    def test_resolver_dnssec_lookup_answer_is_untouched_at_moddone(self, monkeypatch: Any, qtype: int) -> None:
+        # The reply to the Resolver's own lookup is passed back as resolved.
+        self._enable(monkeypatch)
+        add_zone("c2.com")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        reply = self._cname_reply("c2.com.")
+        qstate = make_qstate("c2.com.", qtype=qtype, is_valrec=1, return_msg=reply)
+        pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
+        assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
+        assert qstate.return_msg is reply, f"expected the Resolver's reply, got {qstate.return_msg!r}"
+        assert DNSMessage.instances == [], f"expected no synthetic reply, got {DNSMessage.instances!r}"
+        assert qstate.return_rcode == 0, f"expected 0, got {qstate.return_rcode!r}"
+        assert qstate.no_cache_store == 1, f"expected 1, got {qstate.no_cache_store!r}"
+
+    def test_dnsbl_disabled_passes_any_type(self, monkeypatch: Any) -> None:
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["python_blacklist"] = False
+        add_zone("c2.com")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        qstate = make_qstate("data.c2.com.", qtype=10, q_ip="192.168.1.66")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        assert qstate.ext_state[0] == MODULE_WAIT_MODULE, (
+            f"expected {MODULE_WAIT_MODULE!r}, got {qstate.ext_state[0]!r}"
+        )
+        assert DNSMessage.instances == [], f"expected no synthetic reply, got {DNSMessage.instances!r}"
+
     def test_nxdomain_mode_returns_bare_nxdomain(self, monkeypatch: Any) -> None:
         # Issue #31. Scenario: a DNSBL hit in NXDOMAIN-logging mode ("3").
         #   Given evil.com on a feed whose Logging/Blocking mode is NXDOMAIN ("3")
@@ -2018,6 +2458,63 @@ class TestOperateDnsbl:
         fields = logs[0][1].split(",")
         assert fields[5] == "Homoglyph_Alert", f"expected IDN alert type, got {fields!r}"
         assert fields[6] == pfb_unbound.IDN_GROUP_SUSPECT, f"expected suspect group, got {fields!r}"
+
+    @pytest.mark.parametrize("qtype", [10, 43, 48])
+    def test_idn_alert_is_not_logged_for_the_resolvers_own_validation_lookup(
+        self, monkeypatch: Any, qtype: int
+    ) -> None:
+        # Issue #4606: the validator's own DS/DNSKEY/NULL lookup now reaches the DNSBL
+        # evaluation; a confusable zone name must not log an alert row that blames the
+        # firewall (127.0.0.1) for it.
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["idn_mode"] = pfb_unbound.IDN_MODE_CONFUSABLE
+        pfb_unbound.pfb["python_idn_block_malicious"] = False
+        pfb_unbound.pfb["python_idn_escalate_suspicious"] = False
+        logs: list[tuple[str, str]] = []
+        monkeypatch.setattr(pfb_unbound, "pfb_log", lambda path, line: logs.append((path, line)))
+
+        qstate = make_qstate("xn--bnk-1ce.com.", qtype=qtype, is_valrec=1)
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+
+        assert qstate.ext_state[0] == MODULE_WAIT_MODULE, (
+            f"expected {MODULE_WAIT_MODULE!r}, got {qstate.ext_state[0]!r}"
+        )
+        assert logs == [], f"expected no dnsbl.log row, got {logs!r}"
+
+    def test_idn_alert_still_logged_for_the_client_after_the_resolvers_own_lookup(self, monkeypatch: Any) -> None:
+        # Issue #4606: the validator's lookup must not use up the alert; the first client
+        # query for the name still logs it, against that client.
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["idn_mode"] = pfb_unbound.IDN_MODE_CONFUSABLE
+        pfb_unbound.pfb["python_idn_block_malicious"] = False
+        pfb_unbound.pfb["python_idn_escalate_suspicious"] = False
+        logs: list[tuple[str, str]] = []
+        monkeypatch.setattr(pfb_unbound, "pfb_log", lambda path, line: logs.append((path, line)))
+
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, make_qstate("xn--bnk-1ce.com.", qtype=43, is_valrec=1), None)
+        qstate = make_qstate("xn--bnk-1ce.com.", qtype=RR_A, q_ip="192.168.1.66")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+
+        rows = [line.split(",") for _, line in logs]
+        assert [(row[3], row[5]) for row in rows] == [("192.168.1.66", "Homoglyph_Alert")], (
+            f"expected one alert row for the client, got {logs!r}"
+        )
+
+    def test_resolvers_own_lookup_of_a_name_without_an_alert_is_decided_once(self, monkeypatch: Any) -> None:
+        # Issue #4606: only an unreported IDN alert keeps the validator's verdict out of the
+        # memo; any other name is stored at NEW and not evaluated again at MODDONE.
+        self._enable(monkeypatch)
+        evaluated: list[str] = []
+        real = pfb_unbound.evaluate_domain
+
+        def _counting(q_name: str, *args: Any) -> Any:
+            evaluated.append(q_name)
+            return real(q_name, *args)
+
+        monkeypatch.setattr(pfb_unbound, "evaluate_domain", _counting)
+        for event in (MODULE_EVENT_NEW, MODULE_EVENT_MODDONE):
+            pfb_unbound.operate(0, event, make_qstate("good.com.", qtype=43, is_valrec=1), None)
+        assert evaluated == ["good.com"], f"expected one evaluation, got {evaluated!r}"
 
     def test_idn_alert_overlapping_whitelisted_regex_emits_alert_log(self, monkeypatch: Any) -> None:
         self._enable(monkeypatch)
@@ -2618,6 +3115,28 @@ class TestGroupPolicyBypassCidr:
             f"expected {MODULE_WAIT_MODULE!r}, got {qstate.ext_state[0]!r}"
         )
         assert qstate.no_cache_store == 1, f"expected 1, got {qstate.no_cache_store!r}"
+
+    @pytest.mark.parametrize("qtype", [10, 257, 43])
+    def test_group_policy_bypassed_client_resolves_any_type_without_caching(self, monkeypatch: Any, qtype: int) -> None:
+        # The bypass and its cache rule hold for every record type; other clients are blocked.
+        self._load("10.0.0.0/24")
+        pfb_unbound.pfb["python_blacklist"] = True
+        pfb_unbound.pfb["python_blocking"] = True
+        monkeypatch.setattr(pfb_unbound, "pfb_log", lambda *a: None)
+        monkeypatch.setattr(pfb_unbound, "pfb_db_enqueue", lambda *a: None)
+        add_zone("evil.com")
+        set_feed_group(0, "TestFeed", "TestGroup")
+
+        bypassed = make_qstate("evil.com.", qtype=qtype, q_ip="10.0.0.77")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, bypassed, None)
+        other = make_qstate("evil.com.", qtype=qtype, q_ip="10.0.1.1")
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, other, None)
+
+        assert bypassed.ext_state[0] == MODULE_WAIT_MODULE, (
+            f"bypassed: expected {MODULE_WAIT_MODULE!r}, got {bypassed.ext_state[0]!r}"
+        )
+        assert bypassed.no_cache_store == 1, f"bypassed: expected 1, got {bypassed.no_cache_store!r}"
+        assert other.ext_state[0] == MODULE_FINISHED, f"other: expected {MODULE_FINISHED!r}, got {other.ext_state[0]!r}"
 
     def test_group_policy_client_outside_the_bypass_list_stays_cacheable(self) -> None:
         # Only bypassed answers are kept out of the cache: a configured list must not turn
@@ -5852,6 +6371,35 @@ class TestTldBlacklistLogFlagWire:
         answers = DNSMessage.instances[-1].answer
         assert any("0.0.0.0" in a for a in answers), f"expected a 0.0.0.0 match in {answers!r}"
         assert any(path.endswith("dnsbl.log") for path, _ in lines), f"expected a log line, got {lines!r}"
+
+    @pytest.mark.parametrize(("qtype", "type_text"), [(10, "NULL"), (257, "CAA")])
+    def test_tld_blacklist_blocks_any_type(self, monkeypatch: Any, qtype: int, type_text: str) -> None:
+        lines = self._set_up_tld_block(monkeypatch, "1")
+        monkeypatch.setitem(pfb_unbound.pfb, "python_nolog", False)
+        monkeypatch.setitem(pfb_unbound.pfb, "sqlite3_resolver_con", False)
+        monkeypatch.setitem(pfb_unbound.pfb, "sqlite3_dnsbl_con", False)
+        qstate = make_qstate("x.bad.", qtype=qtype, q_ip="192.168.1.66")
+        qstate.qinfo.qtype_str = type_text
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
+        assert qstate.return_rcode == RCODE_NOERROR, f"expected {RCODE_NOERROR!r}, got {qstate.return_rcode!r}"
+        msg = DNSMessage.instances[-1]
+        assert msg.answer == [], f"expected [], got {msg.answer!r}"
+        expected_soa = "{}. 3600 IN SOA {}".format("x.bad", pfb_unbound.DNSBL_NODATA_SOA_RDATA)
+        assert msg.authority == [expected_soa], f"expected {[expected_soa]!r}, got {msg.authority!r}"
+        rows = [line.split(",") for path, line in lines if path.endswith("dnsbl.log")]
+        assert len(rows) == 1, f"expected one dnsbl.log row, got {lines!r}"
+        assert rows[0][10] == type_text, f"expected {type_text!r}, got {rows[0][10]!r}"
+
+    def test_tld_blacklist_resolver_dnssec_lookup_resolves_uncached(self, monkeypatch: Any) -> None:
+        # The Resolver's own DS lookup for a blacklisted TLD resolves, kept out of the shared cache.
+        self._set_up_tld_block(monkeypatch, "1")
+        qstate = make_qstate("bad.", qtype=43, is_valrec=1)
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        assert qstate.ext_state[0] == MODULE_WAIT_MODULE, (
+            f"expected {MODULE_WAIT_MODULE!r}, got {qstate.ext_state[0]!r}"
+        )
+        assert qstate.no_cache_store == 1, f"expected 1, got {qstate.no_cache_store!r}"
 
     @pytest.mark.parametrize("flag", ["2", "4", "6"])
     def test_silent_flags_emit_no_log_line(self, monkeypatch: Any, flag: str) -> None:

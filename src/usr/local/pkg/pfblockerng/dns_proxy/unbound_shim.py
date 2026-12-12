@@ -27,15 +27,8 @@ import dnswire
 MODULE_ID = 0
 
 RR_TYPE_A = 1
-RR_TYPE_NS = 2
-RR_TYPE_CNAME = 5
-RR_TYPE_PTR = 12
-RR_TYPE_MX = 15
 RR_TYPE_TXT = 16
-RR_TYPE_SIG = 24
 RR_TYPE_AAAA = 28
-RR_TYPE_SRV = 33
-RR_TYPE_DNAME = 39
 RR_TYPE_ANY = 255
 RR_CLASS_IN = 1
 
@@ -379,13 +372,6 @@ __all__ = [
     "RR_TYPE_A",
     "RR_TYPE_AAAA",
     "RR_TYPE_ANY",
-    "RR_TYPE_CNAME",
-    "RR_TYPE_DNAME",
-    "RR_TYPE_MX",
-    "RR_TYPE_NS",
-    "RR_TYPE_PTR",
-    "RR_TYPE_SIG",
-    "RR_TYPE_SRV",
     "RR_TYPE_TXT",
     "invalidateQueryInCache",
     "log_err",

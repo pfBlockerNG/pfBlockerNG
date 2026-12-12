@@ -639,6 +639,104 @@ def test_dnsbl_https_svcb_vip_nodata_soa(deployed_vm: SmokeVM, client_vm: SmokeV
         )
 
 
+def test_dnsbl_listed_name_any_query_type_gets_module_nodata(
+    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
+) -> None:
+    """Issue #4606: a listed name is answered by the module for every query type, and logged.
+
+    Given a listed name whose A query is the VIP sinkhole (DNSBL armed),
+    When a LAN client asks for it with SOA, CAA, NULL and a private type (outside the old 13-type list),
+    Then each reply is NOERROR, ANSWER 0, and the module's own ``pfb.invalid.`` SOA in
+      AUTHORITY (not an upstream answer), and dnsbl.log gains a row for each.
+    """
+    blocked = h.unique_domain("qtype27")
+    feed_url = h.write_local_feed(deployed_vm, "smoke_dnsbl_qtype27.txt", f"{blocked}\n")
+    spec = h.DnsblCase(aliasname="smokeqtype27", feed_url=feed_url, header="smokeqtype27", mode=h.DnsblMode.VIP)
+    with h.CaseContext(deployed_vm, spec):
+        a = h.dns_probe_client(client_vm, blocked, "A")
+        assert h.is_vip(a), f"{blocked} A expected VIP {h.DEFAULT_DNSBL_VIP4}, got {a}"
+        for rtype in ("SOA", "CAA", "NULL", "TYPE65399"):
+            lan = _raw_dig(client_vm, blocked, rtype)
+            an, ns, ar = _header_counts(lan)
+            assert "NOERROR" in lan and (an, ns) == (0, 1), (
+                f"{blocked} {rtype} expected NOERROR ANSWER=0 AUTHORITY=1, got ANSWER={an} AUTHORITY={ns} "
+                f"ADDITIONAL={ar}\n{lan}"
+            )
+            assert "pfb.invalid." in lan, f"{blocked} {rtype} expected the module's pfb.invalid. SOA\n{lan}"
+            # Each type is asked once, so a row for the name carries that type in field 10, never A.
+            want = {"SOA": ("SOA", "TYPE6"), "CAA": ("CAA", "TYPE257"), "NULL": ("NULL", "TYPE10")}.get(rtype, (rtype,))
+            h.wait_until(lambda: bool(_dnsbl_log_types(deployed_vm, blocked) & set(want)), timeout=20.0, interval=1.0)
+            logged = _dnsbl_log_types(deployed_vm, blocked)
+            assert logged & set(want), f"{rtype}: expected a dnsbl.log row of type {want}, got types {logged!r}\n{lan}"
+
+
+@pytest.mark.timeout(120)
+def test_dnsbl_exact_entry_lets_ds_and_dnskey_through(
+    deployed_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer, mock_feeds: _MockFeedServer
+) -> None:
+    """Issue #4606: DS and DNSKEY pass for a name only an exact-match entry lists.
+
+    Given names listed by a plain (exact) line, by a plain line plus ``||name^``, and by a regex,
+    When a LAN client asks each for A, DS and DNSKEY, and for CAA last,
+    Then A is the VIP for all three; DS and DNSKEY of the exact name are the upstream's answer and
+      write no dnsbl.log row; the other two get the module's NODATA, never reach the upstream, and
+      log DS and DNSKEY rows.
+    """
+    # The stub holds one record type per name, hence one exact name per type.
+    exact = {"DS": h.unique_domain("exactds"), "DNSKEY": h.unique_domain("exactkey")}
+    rdata = {"DS": f"12345 13 2 {'ab' * 32}", "DNSKEY": f"257 3 13 {'A' * 86}=="}
+    covered = h.unique_domain("coverds")
+    matched = h.unique_domain("regexds")
+    plain = h.write_local_feed(
+        deployed_vm, "smoke_dnsbl_exactds.txt", "".join(f"{name}\n" for name in (*exact.values(), covered))
+    )
+    abp = h.write_local_feed(deployed_vm, "smoke_dnsbl_exactds_abp.txt", f"||{covered}^\n")
+    spec = h.DnsblCase(
+        aliasname="smokeexactds",
+        feed_url=plain,
+        header="smokeexactds",
+        mode=h.DnsblMode.VIP,
+        extra_rows=[("smokeexactdsabp", abp)],
+        user_regex=[f"^{matched.replace('.', '[.]')}$"],
+    )
+    try:
+        for rtype, name in exact.items():
+            stub_dns.register_rdata(name, rtype, rdata[rtype])
+        with h.CaseContext(deployed_vm, spec):
+            h.unblock_egress()
+            for name in (*exact.values(), covered, matched):
+                a = h.dns_probe_client(client_vm, name, "A")
+                assert h.is_vip(a), f"{name} A expected VIP {h.DEFAULT_DNSBL_VIP4}, got {a}"
+                for rtype in ("DS", "DNSKEY"):
+                    lan = _raw_dig(client_vm, name, rtype)
+                    asked = bool(stub_dns.received(name, rtype))
+                    want = name in exact.values()
+                    assert ("pfb.invalid." not in lan, asked) == (want, want), (
+                        f"{name} {rtype} expected (upstream answer, upstream asked) = {(want, want)}, "
+                        f"got {('pfb.invalid.' not in lan, asked)}\n{lan}"
+                    )
+                    if want:
+                        an, _, _ = _header_counts(lan)
+                        records = int(exact[rtype] == name)
+                        assert "NOERROR" in lan and an == records, (
+                            f"{name} {rtype} expected the upstream's NOERROR, ANSWER={records}, got ANSWER={an}\n{lan}"
+                        )
+                _raw_dig(client_vm, name, "CAA")
+                h.wait_until(
+                    lambda: bool(_dnsbl_log_types(deployed_vm, name) & {"CAA", "TYPE257"}),
+                    timeout=20.0,
+                    interval=1.0,
+                )
+                # CAA is asked last, so its row being there means any DS or DNSKEY row is there too.
+                logged = _dnsbl_log_types(deployed_vm, name)
+                expected = {"A", "CAA"} if want else {"A", "CAA", "DS", "DNSKEY"}
+                assert {"CAA" if t == "TYPE257" else t for t in logged} == expected, (
+                    f"{name}: expected dnsbl.log types {expected!r}, got {logged!r}"
+                )
+    finally:
+        stub_dns.clear_cname()
+
+
 def test_dnsbl_exact_null(deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
     """Python-mode null sinkhole: NOERROR + 0.0.0.0/::0 for a logging='disabled' feed.
 
@@ -1941,6 +2039,21 @@ def _dnsbl_log_hits(vm: SmokeVM, needle: str, *, timeout: float = 30.0) -> int:
         timeout=timeout,
     )
     return sum(int(tok) for tok in res.stdout.split() if tok.isdigit())
+
+
+def _dnsbl_log_types(vm: SmokeVM, name: str) -> set[str]:
+    """Query types (field 10) of the ``dnsbl.log`` rows for ``name`` (host + chroot paths)."""
+    res = vm.ssh(
+        "grep",
+        "-hF",
+        "--",
+        f",{name},",
+        "/var/log/pfblockerng/dnsbl.log",
+        "/var/unbound/var/log/pfblockerng/dnsbl.log",
+        timeout=30.0,
+    )
+    rows = [line.split(",") for line in res.stdout.splitlines()]
+    return {row[10] for row in rows if len(row) > 10}
 
 
 def test_dnsbl_block_writes_persistent_log_line(
