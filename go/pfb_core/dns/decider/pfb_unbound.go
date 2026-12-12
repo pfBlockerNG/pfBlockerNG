@@ -1165,7 +1165,7 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 	}
 
 	// DNSBL Validation, for every query type: a blocked name asked for a non-address type gets NODATA, or NXDOMAIN in
-	// the NXDOMAIN modes.
+	// the NXDOMAIN modes. DS and DNSKEY of a name only an exact-match entry lists go to Unbound (issue #4606).
 	if qstateValid && settings.pythonBlacklist {
 		// Group Policy - Bypass DNSBL Validation
 		bypassDnsbl := gpBypassed(snap, qstate)
@@ -1179,7 +1179,8 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 		var validate []string
 
 		// Skip 'in-addr.arpa' domains
-		if !strings.HasSuffix(qNameOriginal, ".in-addr.arpa") && !bypassDnsbl {
+		if !strings.HasSuffix(qNameOriginal, ".in-addr.arpa") && !bypassDnsbl &&
+			!((qType == RR_TYPE_DS || qType == RR_TYPE_DNSKEY) && m.onlyExactEntryBlocks(qNameOriginal, getTld(qstate), snap)) {
 			validate = append(validate, qNameOriginal)
 
 			// DNSBL CNAME Validation

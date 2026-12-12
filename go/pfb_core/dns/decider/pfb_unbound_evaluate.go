@@ -556,6 +556,19 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 	}
 }
 
+// onlyExactEntryBlocks reports whether an exact-match entry lists qName and nothing else matches it. The names below such
+// a name are not listed, and a client that validates them needs its DS and DNSKEY. Discovery stops at the exact entry, so
+// the name is evaluated again without those entries.
+func (m *pfbUnbound) onlyExactEntryBlocks(qName, tld string, snap *snapshot) bool {
+	entry := snap.dataDB[qName]
+	if entry == nil || entry.regex {
+		return false
+	}
+	cfg := m.evaluateCfg(snap)
+	cfg.dataDB = false
+	return !evaluateDomain(qName, qName, tld, false, cfg, snap.containers()).isFound
+}
+
 // evaluateCfg is operate()'s per-query cfg assembly (ADR-65), kept in one place so operate and the query channel
 // cannot drift.
 //

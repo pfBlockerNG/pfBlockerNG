@@ -67,6 +67,8 @@ type blockEntry struct {
 	// that blocked it before the '.host^' was written, or nil (Python's "apex": False) when none did.
 	subdomainsOnly bool
 	apex           *blockEntry
+	// regex marks a dataDB entry a regex rule was folded into, alone or with exact lines.
+	regex bool
 }
 
 func blockEntryBand(entry *blockEntry) int {

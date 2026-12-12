@@ -64,6 +64,9 @@ type fileBlock struct {
 	Important, HasGroupOwner, HasGroupOrigin, Top1m, HasTop1m, SubdomainsOnly bool // Top1m: the entry holds the TOP1M set
 	GroupOwner, GroupOrigin                                                   string
 	Fallback, Apex                                                            int
+	// Regex reads as false from a file written without it. Those files keep the same version, since refusing them would
+	// stop blocking until the next Update writes a new one.
+	Regex bool
 }
 
 // fileKeyed is a dataDB or zoneDB key and the index of its fileBlock.
@@ -339,7 +342,8 @@ func encodeSnapshot(out io.Writer, s *snapshot) error {
 		for i, e := range part {
 			out[i] = fileBlock{Log: e.log, Index: e.index, Band: e.band, Important: e.important, HasGroupOwner: e.hasGroupOwner,
 				HasGroupOrigin: e.hasGroupOrigin, Top1m: e.top1m != nil, HasTop1m: e.hasTop1m, SubdomainsOnly: e.subdomainsOnly,
-				GroupOwner: e.groupOwner, GroupOrigin: e.groupOrigin, Fallback: ref(e.top1mFallback), Apex: ref(e.apex)}
+				GroupOwner: e.groupOwner, GroupOrigin: e.groupOrigin, Fallback: ref(e.top1mFallback), Apex: ref(e.apex),
+				Regex: e.regex}
 		}
 		if err := enc.Encode(out); err != nil {
 			return err
@@ -466,7 +470,7 @@ func decodeSnapshot(path string) (*snapshot, error) {
 			}
 			e := &blockEntry{log: b.Log, index: b.Index, band: b.Band, important: b.Important, groupOwner: b.GroupOwner,
 				groupOrigin: b.GroupOrigin, hasGroupOwner: b.HasGroupOwner, hasGroupOrigin: b.HasGroupOrigin, hasTop1m: b.HasTop1m,
-				subdomainsOnly: b.SubdomainsOnly, top1mFallback: fallback, apex: apex}
+				subdomainsOnly: b.SubdomainsOnly, top1mFallback: fallback, apex: apex, regex: b.Regex}
 			if b.Top1m {
 				e.top1m = top1m
 			}
