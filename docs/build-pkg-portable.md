@@ -358,7 +358,7 @@ marker is ever published, and the activation's readiness wait rolls pfB-DNS back
 A FreeBSD-ports recipe that builds pfB-DNS itself (nightly now; edge once its release
 line carries `go/`) has these parts:
 
-- `USES=go:1.26+,modules,no_targets`, `NO_ARCH_IGNORE=pfb-dns` (`qa.sh` flags every
+- `USES=go:1.27+,modules,no_targets`, `NO_ARCH_IGNORE=pfb-dns` (`qa.sh` flags every
   FreeBSD ELF in a `NO_ARCH` package otherwise) and an empty `STRIP=` (Go linked the
   binaries stripped already; `INSTALL_PROGRAM` must not rewrite the bytes `do-build` checked).
 - `GH_TUPLE`: one entry per module the gateway vendors, each unpacked to
