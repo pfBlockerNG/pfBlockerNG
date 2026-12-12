@@ -7727,6 +7727,16 @@ def evaluate_domain(
     )
 
 
+def _only_exact_entry_blocks(q_name: str, tld: str, snap: Snapshot) -> bool:
+    """Whether an exact-match entry is all that blocks ``q_name``: without it, no zone entry,
+    TLD Allow, IDN or regex rule matches the name. Discovery stops at the exact entry, so the
+    verdict of a normal evaluation cannot tell (issue #4606)."""
+    if q_name not in snap.data_db:
+        return False
+    cfg = _evaluate_cfg(snap) | {"dataDB": False}
+    return not evaluate_domain(q_name, q_name, tld, False, cfg, snap.containers()).is_found
+
+
 def _evaluate_cfg(snap: Snapshot) -> dict[str, Any]:
     # ADR-65: operate()'s per-query cfg assembly, extracted so it and the query
     # channel (dnsbl_query_answer) share ONE copy -- a future new key can no longer
@@ -8170,8 +8180,12 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
         # Create list of Domain/CNAMES to be evaluated
         validate = []
 
+        # An exact-match entry does not cover the names below it, and validating those needs the
+        # listed name's DS (43) and DNSKEY (48): both resolve as for an unlisted name (issue #4606).
+        exact_dnssec = q_type in (43, 48) and _only_exact_entry_blocks(q_name_original, get_tld(qstate), snap)
+
         # Skip 'in-addr.arpa' domains
-        if not q_name_original.endswith(".in-addr.arpa") and not bypass_dnsbl:
+        if not q_name_original.endswith(".in-addr.arpa") and not bypass_dnsbl and not exact_dnssec:
             validate.append(q_name_original)
 
             # DNSBL CNAME Validation
