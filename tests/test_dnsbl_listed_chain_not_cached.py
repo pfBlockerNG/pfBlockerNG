@@ -93,6 +93,7 @@ def test_replies_that_reach_no_blocked_name_stay_cached() -> None:
         "whitelisted": _reply("allowed.com", address=True),
         "no-cname": _reply(address=True),
         "reverse-lookup": _reply(question="1.2.0.192.in-addr.arpa", qtype=12, address=True),
+        "delegated-reverse-lookup": _reply("1.2.0.192.in-addr.arpa", question="1.0.0.192.in-addr.arpa", qtype=12),
         # operate() decides on these: names below an exact-listed zone need them to validate.
         "ds": _reply(question="listed.com", qtype=43, address=True),
         "dnskey": _reply(question="listed.com", qtype=48, address=True),
