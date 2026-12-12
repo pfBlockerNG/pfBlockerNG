@@ -213,7 +213,7 @@ class RunningUnbound:
         return self.conf_dir / pfb_dns_proxy.OBSERVER_SOCKET
 
 
-def _run_unbound(tmp_path_factory: pytest.TempPathFactory, *, observer: bool) -> Iterator[RunningUnbound]:
+def _require_image() -> None:
     probe = _docker("version", "--format", "{{.Server.Version}}")
     if probe.returncode != 0:
         pytest.fail(f"docker daemon unreachable (this must fail, not skip): {probe.stderr.strip()}")
@@ -222,6 +222,9 @@ def _run_unbound(tmp_path_factory: pytest.TempPathFactory, *, observer: bool) ->
         if build.returncode != 0:
             pytest.fail(f"cannot build the Unbound test image:\n{build.stdout}\n{build.stderr}")
 
+
+def _run_unbound(tmp_path_factory: pytest.TempPathFactory, *, observer: bool) -> Iterator[RunningUnbound]:
+    _require_image()
     authoritative = FakeAuthoritative(FakeUnbound(AUTHORITATIVE))
     conf_dir: Path = tmp_path_factory.mktemp("unbound-conf")
     if observer:
@@ -244,10 +247,15 @@ def _start_unbound(
 ) -> tuple[int, str, LogTail] | None:
     """Unbound on `port`, once it serves; None when it exited because another process holds the port."""
     (conf_dir / "unbound.conf").write_text(_conf(port, authoritative.port, observer=observer), encoding="utf-8")
+    return _launch_unbound(port, conf_dir, "unbound", "-d", "-c", "/conf/unbound.conf")
+
+
+def _launch_unbound(port: int, conf_dir: Path, *command: str) -> tuple[int, str, LogTail] | None:
+    """`command` in a container with `conf_dir` on /conf (read-only): what _start_unbound returns."""
     name = f"pfb-frontend-unbound-{uuid.uuid4().hex[:8]}"
     run = _docker(
         "run", "-d", "--network", "host", "--name", name, "-v", f"{conf_dir}:/conf:ro",
-        IMAGE, "unbound", "-d", "-c", "/conf/unbound.conf",
+        IMAGE, *command,
     )  # fmt: skip
     if run.returncode != 0:
         pytest.fail(f"cannot start Unbound: {run.stderr}")
