@@ -4520,6 +4520,7 @@ class BuildResult:
     capture guard routes to parse_abp() sets ``important``/``band`` from the
     reconciled rule:
         data_db[domain]          = {"log": <flag>, "index": <int>, "important": bool, "band": int}
+                                   (+ "regex": True when a regex line folded to this name)
         zone_db[registrable]     = {"log": <flag>,        "index": <int>, "important": bool, "band": int}
                                    (+ "apex": <payload> | False for a '.host^' zone: the payload that
                                    blocks the key itself, or False when nothing does)
@@ -5311,7 +5312,8 @@ class BlockDomainRule:
     the anchor domain itself for a ZONE (ABP ``||host^`` covers subdomains at any
     depth -- no registrable-parent reduction, #718) or the exact domain for DATA
     (an exact fold, or a TLD-exclusion carve-out). ``apex`` False (a ZONE from
-    ``.host^``, issue #4284) leaves the key itself unblocked.
+    ``.host^``, issue #4284) leaves the key itself unblocked. ``regex`` True: folded
+    from a regex line, which keeps blocking DS and DNSKEY (issue #4606).
     """
 
     cls: str
@@ -5323,6 +5325,7 @@ class BlockDomainRule:
     group: str
     log: str
     apex: bool = True
+    regex: bool = False
 
 
 @dataclass(frozen=True)
@@ -5518,6 +5521,7 @@ def reconcile(
                     group=r.group,
                     log=r.log,
                     apex=apex,
+                    regex=r.target == RULE_TARGET_REGEX,
                 )
             )
         # NOTE: a plain user rule alone does NOT force ``important_rules`` -- the fast
@@ -6279,6 +6283,8 @@ def build(
                     track_zone_top1m(b.key, top1m_row)
                 zone_db[b.key] = payload
             elif not (top1m_row and _top1m_listed(b.key, top1m)):
+                if b.regex or data_db.get(b.key, {}).get("regex"):
+                    payload["regex"] = True  # sticks: a later exact line does not undo the regex match
                 data_db[b.key] = payload
 
         # Domain allows (@@||domain^ and reduced @@/re/) -> whiteDB. A user whitelist
@@ -7728,10 +7734,11 @@ def evaluate_domain(
 
 
 def _only_exact_entry_blocks(q_name: str, tld: str, snap: Snapshot) -> bool:
-    """Whether an exact-match entry is all that blocks ``q_name``: without it, no zone entry,
-    TLD Allow, IDN or regex rule matches the name. Discovery stops at the exact entry, so the
-    verdict of a normal evaluation cannot tell (issue #4606)."""
-    if q_name not in snap.data_db:
+    """Whether exact-match entries are all that match ``q_name``: no zone entry, TLD Allow, IDN
+    or regex rule does, a regex folded to an exact entry included. Discovery stops at the exact
+    entry, so the verdict of a normal evaluation cannot tell (issue #4606)."""
+    entry = snap.data_db.get(q_name)
+    if entry is None or entry.get("regex"):
         return False
     cfg = _evaluate_cfg(snap) | {"dataDB": False}
     return not evaluate_domain(q_name, q_name, tld, False, cfg, snap.containers()).is_found
@@ -8180,12 +8187,13 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
         # Create list of Domain/CNAMES to be evaluated
         validate = []
 
-        # An exact-match entry does not cover the names below it, and validating those needs the
-        # listed name's DS (43) and DNSKEY (48): both resolve as for an unlisted name (issue #4606).
-        exact_dnssec = q_type in (43, 48) and _only_exact_entry_blocks(q_name_original, get_tld(qstate), snap)
-
-        # Skip 'in-addr.arpa' domains
-        if not q_name_original.endswith(".in-addr.arpa") and not bypass_dnsbl and not exact_dnssec:
+        # Skip 'in-addr.arpa' domains, and the DS (43) and DNSKEY (48) of a name only exact-match
+        # entries list: the names below it are not listed, and validating them needs both (issue #4606).
+        if (
+            not q_name_original.endswith(".in-addr.arpa")
+            and not bypass_dnsbl
+            and not (q_type in (43, 48) and _only_exact_entry_blocks(q_name_original, get_tld(qstate), snap))
+        ):
             validate.append(q_name_original)
 
             # DNSBL CNAME Validation
