@@ -149,9 +149,7 @@ def evaluate(changed: list[str], shipped: list[str] | None = None) -> list[str]:
     if unpaired:
         violations.append(
             "go<->go-tests coverage pairing violated: this PR changes `go/**/*.go` but ships no "
-            "`*_test.go` change in the same package directory ("
-            + ", ".join(unpaired)
-            + f"). {_FIX_HINT}."
+            "`*_test.go` change in the same package directory (" + ", ".join(unpaired) + f"). {_FIX_HINT}."
         )
     return violations
 
