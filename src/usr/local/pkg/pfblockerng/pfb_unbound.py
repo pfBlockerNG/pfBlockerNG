@@ -4269,10 +4269,12 @@ def _cname_targets(rep: reply_info) -> list[str]:
 
 def _reaches_blocked_name(response: Any, snap: Snapshot) -> bool:
     """Whether the answer belongs to, or has a CNAME to, a name that is blocked when asked for directly."""
-    names = _cname_targets(response.rep)
-    # operate() lets a reverse lookup resolve, and decides itself on a listed zone's DS (43) and DNSKEY (48).
     question = response.qinfo.qname_str.rstrip(".").lower()
-    if response.qinfo.qtype not in (43, 48) and not question.endswith(".in-addr.arpa"):
+    if question.endswith(".in-addr.arpa"):
+        return False  # operate() never blocks a reverse lookup
+    names = _cname_targets(response.rep)
+    # operate() decides whether a listed zone's DS (43) and DNSKEY (48) resolve.
+    if response.qinfo.qtype not in (43, 48):
         names.append(question)
     for name in names:
         dnsbl = _dnsbl_memo(name, snap.gen)
