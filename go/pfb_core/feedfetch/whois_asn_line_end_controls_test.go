@@ -36,6 +36,7 @@ func TestWhoisCountsAnASAtTheLineEndOnlyAsTheWholeASNColumn(t *testing.T) {
 		{"the name column ends the IPv4 line with the AS", "198.51.100.0,198.51.100.255,AS64501,AS64500\n"},
 		{"the name column ends the IPv6 line with the AS", "2001:db8::,2001:db8::ffff,AS64501,AS64500\n"},
 		{"a longer AS ends the line", "2001:db8::,2001:db8::ffff,AS645001\n"},
+		{"a two-field row has no asn column", "198.51.100.0,AS64500\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, feed, orig := whoisFixture(t)
