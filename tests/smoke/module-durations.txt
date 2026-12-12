@@ -596,6 +596,9 @@ test_smoke_upstream_block.py::TestUpstreamBlockForwarderNaturalControl::test_for
 test_smoke_upstream_block.py::TestUpstreamBlockNXRA::test_nxra_block_detected_and_logged 12.13
 test_smoke_upstream_block.py::TestUpstreamBlockNormalControl::test_normal_resolution_not_logged 0.90
 test_smoke_upstream_block.py::TestUpstreamCounterIncrement::test_upstream_counter_increments_on_nxra_block 16.48
+test_smoke_whoisconvert_asn.py 10.35
+test_smoke_whoisconvert_asn.py::test_whoisconvert_asn_skips_lines_inside_a_quoted_name[v4] 3.92
+test_smoke_whoisconvert_asn.py::test_whoisconvert_asn_skips_lines_inside_a_quoted_name[v6] 6.43
 test_stub_shapes.py 9.20
 test_stub_shapes.py::TestStubAuthoritativeShape::test_authoritative_wire_flags 0.12
 test_stub_shapes.py::TestStubBlockEDEShape::test_block_ede15_flags_and_option 0.12

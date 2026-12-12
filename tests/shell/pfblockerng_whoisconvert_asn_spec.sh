@@ -11,7 +11,7 @@
 #
 # The asn.csv rows mirror IPinfo's layout: start_ip,end_ip,asn,name,domain
 # (the older examples below use four columns). The collector selects rows by
-# the asn column and emits "start-end" ranges via cut -f1-2 + tr.
+# the asn column and emits "start-end" ranges.
 
 make_timeout_passthrough() {
   pathtimeout="${work}/timeout"
@@ -240,5 +240,93 @@ EOF
     The stdout should include 'Failed to collect ASN'
     The path "${pfborig}${alias}.fail" should be exist
     The contents of file "${pfborig}${alias}.orig" should equal '192.0.2.7'
+  End
+End
+
+Describe 'whoisconvert() ASN branch reads a quoted name that spans lines as one row (issue #4605)'
+  # AS64500 owns the 203.0.113.0/24 rows and 2001:db8::; 192.0.2.0/24 and
+  # 2001:db8:2:: appear only in row-shaped lines inside another row's quoted field.
+  setup() {
+    work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/whoisasnm.XXXXXX")"
+    pfborig="${work}/orig/"; mkdir -p "$pfborig"
+    alias="MultiList"
+    dedup="AS64500"
+    pathasncsv="${work}/asn.csv"
+    {
+      printf 'start_ip,end_ip,asn,name,domain\n'
+      # a quote inside an unquoted name is text: the rows after it stay rows
+      printf '203.0.113.0,203.0.113.15,AS64500,Stray 5" Net,example.net\n'
+      printf '203.0.113.16,203.0.113.31,AS64500,"Say ""Hi"", Inc",example.net\n'
+      # two lines, CRLF
+      printf '198.51.100.0,198.51.100.15,AS64503,"Example Org\r\n'
+      printf '192.0.2.0,192.0.2.15,AS64500,Ltd",example.org\r\n'
+      printf '203.0.113.32,203.0.113.47,AS64500,AfterTwoLines,example.net\r\n'
+      # three lines, the middle ones row-shaped
+      printf '198.51.100.16,198.51.100.31,AS64503,"Three\n'
+      printf '192.0.2.16,192.0.2.31,AS64500,line,example.org\n'
+      printf '2001:db8:2::,2001:db8:2::ffff,AS64500,line,example.org\n'
+      printf 'Name",example.org\n'
+      printf '203.0.113.48,203.0.113.63,AS64500,AfterThreeLines,example.net\n'
+      # a doubled quote, or a lone one before text, does not close the field
+      printf '198.51.100.32,198.51.100.47,AS64503,"Example ""Org""\n'
+      printf '192.0.2.32,192.0.2.47,AS64500,5" Net,example.org\n'
+      printf '192.0.2.48,192.0.2.63,AS64500,Ltd",example.org\n'
+      # the queried AS's own row may open the name
+      printf '203.0.113.64,203.0.113.79,AS64500,"Own\n'
+      printf '192.0.2.64,192.0.2.79,AS64500,end",example.net\n'
+      # the first field may be the quoted one
+      printf '"198.51.100.48\n'
+      printf '192.0.2.80,192.0.2.95,AS64500,x",198.51.100.63,AS64503,Name,example.org\n'
+      # a second quoted field may be the one that spans lines
+      printf '198.51.100.80,198.51.100.95,AS64503,"Two, Fields","example.org\n'
+      printf '192.0.2.96,192.0.2.111,AS64500,x"\n'
+      # a row cut off at its asn column is not a row
+      printf '192.0.2.112,192.0.2.127,AS64500\n'
+      printf '192.0.2.128,AS64500,AS64500\n'
+      # an empty quoted field, and a quoted last field before CRLF, are closed
+      printf '203.0.113.80,203.0.113.95,AS64500,"",example.net\n'
+      printf '203.0.113.96,203.0.113.111,AS64500,QuotedDomain,"example.net"\r\n'
+      printf '2001:db8::,2001:db8::ffff,AS64500,V6Net,example.net\n'
+      printf '203.0.113.112,203.0.113.127,AS64500,LastRow,example.net\n'
+    } > "$pathasncsv"
+  }
+  cleanup() { rm -rf "$work"; }
+  BeforeAll 'pfb_source'
+  Before 'setup'
+  After 'cleanup'
+
+  It 'collects every v4 row of the AS and no line inside a quoted field'
+    max="_v4"
+    When call whoisconvert
+    The status should be success
+    The stdout should include 'Collecting ASN: AS64500'
+    The contents of file "${pfborig}${alias}.orig" should equal "$(printf '%s\n' \
+      203.0.113.0-203.0.113.15 203.0.113.16-203.0.113.31 203.0.113.32-203.0.113.47 \
+      203.0.113.48-203.0.113.63 203.0.113.64-203.0.113.79 203.0.113.80-203.0.113.95 \
+      203.0.113.96-203.0.113.111 203.0.113.112-203.0.113.127)"
+    The path "${pfborig}${alias}.fail" should not be exist
+  End
+
+  It 'collects the v6 row of the AS and no line inside a quoted field'
+    max="_v6"
+    When call whoisconvert
+    The status should be success
+    The stdout should include 'Collecting ASN: AS64500'
+    The contents of file "${pfborig}${alias}.orig" should equal '2001:db8::-2001:db8::ffff'
+    The path "${pfborig}${alias}.fail" should not be exist
+  End
+
+  It 'fails the AS and keeps the previous list when the last quoted field never closes'
+    # Rows may be hidden behind that quote, so the ranges before it are not the AS's whole list.
+    max="_v4"
+    printf '198.51.100.64,198.51.100.79,AS64503,"Cut off\n' >> "$pathasncsv"
+    printf '203.0.113.128,203.0.113.143,AS64500,Hidden,example.net\n' >> "$pathasncsv"
+    printf '203.0.113.200\n' > "${pfborig}${alias}.orig"
+    When call whoisconvert
+    The status should be success
+    The stdout should include 'Failed to collect ASN'
+    The stdout should include 'Restoring previous data'
+    The path "${pfborig}${alias}.fail" should be exist
+    The contents of file "${pfborig}${alias}.orig" should equal '203.0.113.200'
   End
 End
