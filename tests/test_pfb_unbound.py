@@ -3727,15 +3727,34 @@ class TestSafeSearchCnameRedirect:
 
     @pytest.mark.parametrize("qtype", [RR_A, RR_AAAA], ids=["a", "aaaa"])
     def test_phase1_swaps_the_upstream_reply_for_the_cname(self, qtype: int) -> None:
-        # The asked name, or an alias of it: the reply is for the SafeSearch name either way.
         self._enable()
-        for asked in ("duckduckgo.com.", "alias.com."):
-            qstate, response = make_qstate(asked, qtype=qtype), self._upstream_reply("DuckDuckGo.com.", qtype)
-            assert pfb_unbound.inplace_cb_query_response(qstate, response) is True
-            assert response.rep is qstate.return_msg.rep, f"{asked}: the upstream's own reply was kept"
-            assert DNSMessage.instances[-1].answer == ["DuckDuckGo.com. 3600 IN CNAME safe.duckduckgo.com"], (
-                f"{asked}: got {DNSMessage.instances[-1].answer!r}"
-            )
+        qstate, response = make_qstate("duckduckgo.com.", qtype=qtype), self._upstream_reply("DuckDuckGo.com.", qtype)
+        assert pfb_unbound.inplace_cb_query_response(qstate, response) is True
+        assert response.rep is qstate.return_msg.rep, "the upstream's own reply was kept"
+        assert DNSMessage.instances[-1].answer == ["DuckDuckGo.com. 3600 IN CNAME safe.duckduckgo.com"], (
+            f"got {DNSMessage.instances[-1].answer!r}"
+        )
+
+    @pytest.mark.parametrize("qtype", [RR_A, RR_AAAA], ids=["a", "aaaa"])
+    @pytest.mark.parametrize("client", ["10.0.0.77", "10.0.1.77"], ids=["bypassed", "filtered"])
+    @pytest.mark.parametrize("name", ["duckduckgo.com", "pixabay.com"])
+    def test_phase1_keeps_the_reply_that_an_alias_of_the_name_led_to(self, name: str, client: str, qtype: int) -> None:
+        # An alias can be another service, which the safe address does not serve.
+        self._enable()
+        pfb_unbound.safeSearchDB["pixabay.com"] = {"A": "cname", "AAAA": "safesearch.pixabay.com"}
+        pfb_unbound._load_gp_bypass_list(TestGroupPolicyBypassCidr._config("10.0.0.0/24"))
+        response = self._upstream_reply(f"{name}.", qtype)
+        real = response.rep
+        pfb_unbound.inplace_cb_query_response(make_qstate("alias.com.", qtype=qtype, q_ip=client), response)
+        assert response.rep is real, f"the reply for {name} was swapped"
+
+    def test_phase1_does_not_start_from_what_an_alias_left_in_the_cache(self) -> None:
+        # With DNSSEC on, Unbound keeps the real address there and would answer from it without asking upstream.
+        self._enable()
+        qstate = make_qstate("duckduckgo.com.", qtype=RR_A)
+        assert pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None) is True
+        assert qstate.ext_state[0] == MODULE_WAIT_MODULE, f"got {qstate.ext_state[0]!r}"
+        assert qstate.no_cache_lookup == 1, f"got {qstate.no_cache_lookup!r}"
 
     def test_phase1_keeps_every_other_upstream_reply(self) -> None:
         self._enable()

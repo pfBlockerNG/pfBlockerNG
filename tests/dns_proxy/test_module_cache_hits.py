@@ -194,19 +194,34 @@ def test_a_chain_that_reaches_no_listed_name_is_answered_from_the_cache(dnsbl: D
     assert len(dnsbl.upstream.queries) == asked_upstream, f"asked again: {dnsbl.upstream.queries[asked_upstream:]!r}"
 
 
-DUCK, SAFE_DUCK, DUCK_ALIAS = "duck.example.", "safe.duck.example.", "duck-alias.example."
+DUCK, SAFE_DUCK = "duck.example.", "safe.duck.example."
 SAFE_ANSWER = _records(f"{DUCK} 300 IN CNAME {SAFE_DUCK}", _rr(SAFE_DUCK, A, "192.0.2.88"))
 
 
-def test_a_safesearch_redirect_holds_after_an_alias_of_the_name_and_is_cached(dnsbl: DnsblUnbound) -> None:
-    dnsbl.resolves_to(DUCK_ALIAS, DUCK, A)
-    dnsbl.upstream.zone[(SAFE_DUCK, A)] = [_rr(SAFE_DUCK, A, "192.0.2.88")]
-    alias = dnsbl.ask(FILTERED_CLIENT, DUCK_ALIAS, A, cd=dnsbl.validates)
-    assert alias == [*_records(f"{DUCK_ALIAS} 300 IN CNAME {DUCK}"), *SAFE_ANSWER], f"the alias: {alias!r}"
-    first = dnsbl.ask(FILTERED_CLIENT, DUCK, A, cd=dnsbl.validates)
-    assert first == SAFE_ANSWER, f"after the alias: {first!r}"
+@pytest.mark.parametrize("client", [BYPASSED_CLIENT, FILTERED_CLIENT], ids=["bypassed", "filtered"])
+@pytest.mark.parametrize("rtype", [A, AAAA], ids=["A", "AAAA"])
+def test_an_alias_of_a_safesearch_name_keeps_its_real_answer(dnsbl: DnsblUnbound, client: str, rtype: int) -> None:
+    """It can be another service, which the safe address does not serve."""
+    alias, target = "real-alias.example.", "nodata.example."  # with DNSSEC off, the target's real answer stays cached
+    dnsbl.resolves_to(alias, target, rtype)
+    real = _records(*_chain(alias, target, rtype))
+    answers = [dnsbl.ask(client, alias, rtype) for _ in range(2)]
+    assert answers == [real, real], f"in order: {answers!r}"
+
+
+def test_a_safesearch_redirect_is_cached(dnsbl: DnsblUnbound) -> None:
+    """A validating Unbound also keeps the real answer that an alias of the name left in the cache from the client."""
+    dnsbl.upstream.zone |= {
+        (DUCK, A): [_rr(DUCK, A, REAL[A])],
+        (SAFE_DUCK, A): [_rr(SAFE_DUCK, A, "192.0.2.88")],
+    }
+    if dnsbl.validates:
+        dnsbl.resolves_to("duck-alias.example.", DUCK, A)
+        dnsbl.ask(FILTERED_CLIENT, "duck-alias.example.", A)
+    first = dnsbl.ask(FILTERED_CLIENT, DUCK, A)
+    assert first == SAFE_ANSWER, f"first query: {first!r}"
     asked_upstream = len(dnsbl.upstream.queries)
-    again = [dnsbl.ask(client, DUCK, A, cd=dnsbl.validates) for client in (FILTERED_CLIENT, OTHER_CLIENT)]
+    again = [dnsbl.ask(client, DUCK, A) for client in (FILTERED_CLIENT, OTHER_CLIENT)]
     assert again == [SAFE_ANSWER] * 2, f"repeat queries: {again!r}"
     assert len(dnsbl.upstream.queries) == asked_upstream, f"asked again: {dnsbl.upstream.queries[asked_upstream:]!r}"
 
