@@ -1941,6 +1941,124 @@ class TestOperateDnsbl:
             f"expected {('127.0.0.1', type_text)!r}, got {(rows[0][3], rows[0][10])!r}"
         )
 
+    # --- DS/DNSKEY of a name only an exact-match entry lists (issue #4606) ------
+
+    TYPE_TEXT = {1: "A", 28: "AAAA", 43: "DS", 48: "DNSKEY", 257: "CAA"}
+
+    def _ask(self, qname: str, qtype: int, event: int = MODULE_EVENT_NEW, **kwargs: Any) -> types.SimpleNamespace:
+        """One client query; DNSMessage.instances then holds only its synthetic reply."""
+        DNSMessage.instances = []
+        qstate = make_qstate(qname, qtype=qtype, q_ip="192.168.1.66", **kwargs)
+        qstate.qinfo.qtype_str = self.TYPE_TEXT[qtype]
+        pfb_unbound.operate(0, event, qstate, None)
+        return qstate
+
+    @staticmethod
+    def _assert_goes_upstream(qstate: types.SimpleNamespace, what: str) -> None:
+        got = (qstate.ext_state[0], qstate.return_rcode, qstate.no_cache_store, DNSMessage.instances)
+        expected = (MODULE_WAIT_MODULE, 0, 0, [])
+        assert got == expected, f"{what}: expected (state, rcode, no_cache_store, replies) {expected!r}, got {got!r}"
+
+    @pytest.mark.parametrize("log", ["1", "3"])
+    @pytest.mark.parametrize("qtype", [43, 48])
+    def test_exact_entry_leaves_ds_and_dnskey_to_upstream(self, monkeypatch: Any, qtype: int, log: str) -> None:
+        # Given evil.com listed by an exact-match entry only
+        # When a client asks its DS or DNSKEY, which validating the unlisted www.evil.com needs
+        # Then both go upstream like an unlisted name's, and nothing is logged.
+        self._enable(monkeypatch)
+        add_data("evil.com", log=log, index=0)
+        set_feed_group(0, "TestFeed", "TestGroup")
+        rows = self._capture_dnsbl_rows(monkeypatch)
+        self._assert_goes_upstream(self._ask("evil.com.", qtype), f"evil.com {self.TYPE_TEXT[qtype]}")
+        self._assert_goes_upstream(self._ask("www.evil.com.", qtype), f"www.evil.com {self.TYPE_TEXT[qtype]}")
+        assert rows == [], f"expected no dnsbl.log row, got {rows!r}"
+
+    @pytest.mark.parametrize("qtype", [43, 48])
+    def test_exact_entry_keeps_the_upstream_ds_and_dnskey_answer(self, monkeypatch: Any, qtype: int) -> None:
+        # The upstream answer is kept even when it carries a CNAME to a listed name.
+        self._enable(monkeypatch)
+        pfb_unbound.pfb["python_cname"] = True
+        monkeypatch.setattr(pfb_unbound, "convert_other", lambda b: "target.c2.com")
+        add_data("evil.com", log="1", index=0)
+        add_zone("c2.com")
+        set_feed_group(0, "TestFeed", "TestGroup")
+        rows = self._capture_dnsbl_rows(monkeypatch)
+        answer = self._cname_reply("evil.com.")
+        qstate = self._ask("evil.com.", qtype, MODULE_EVENT_MODDONE, return_msg=answer)
+        assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
+        assert qstate.return_msg is answer, f"expected the upstream answer, got {qstate.return_msg!r}"
+        assert rows == [], f"expected no dnsbl.log row, got {rows!r}"
+
+    @pytest.mark.parametrize("order", [(1, 43, 48, 257, 1), (43, 1, 48, 257, 43), (48, 257, 43, 28)])
+    def test_exact_entry_verdict_is_not_shared_between_ds_or_dnskey_and_other_types(
+        self, monkeypatch: Any, order: tuple[int, ...]
+    ) -> None:
+        # Whatever was asked first, DS and DNSKEY go upstream unlogged, and every other type is
+        # blocked and logged with its own type.
+        self._enable(monkeypatch)
+        add_data("evil.com", log="1", index=0)
+        set_feed_group(0, "TestFeed", "TestGroup")
+        rows = self._capture_dnsbl_rows(monkeypatch)
+        for qtype in order:
+            qstate = self._ask("evil.com.", qtype)
+            what = f"{self.TYPE_TEXT[qtype]} in {order}"
+            if qtype in (43, 48):
+                self._assert_goes_upstream(qstate, what)
+            else:
+                assert qstate.ext_state[0] == MODULE_FINISHED, f"{what}: expected a block, got {qstate.ext_state[0]!r}"
+        expected = [self.TYPE_TEXT[t] for t in order if t not in (43, 48)]
+        assert [row[10] for row in rows] == expected, f"expected rows {expected!r}, got {rows!r}"
+
+    @pytest.mark.parametrize("qtype", [43, 48])
+    @pytest.mark.parametrize("first", [None, 1])
+    @pytest.mark.parametrize(
+        "cover", ["zone", "parent zone", "user regex", "feed regex", "tld allow", "idn all", "idn confusable"]
+    )
+    def test_ds_and_dnskey_stay_blocked_when_more_than_the_exact_entry_matches(
+        self, monkeypatch: Any, cover: str, first: int | None, qtype: int
+    ) -> None:
+        # Given an exact-match entry and something else that blocks the same name
+        # When a client asks DS or DNSKEY (alone, or after an A query)
+        # Then it is blocked and logged with its real type.
+        self._enable(monkeypatch)
+        name = {"idn all": "xn--mnchen-3ya.com", "idn confusable": "xn--bnk-1ce.com"}.get(cover, "evil.sub.com")
+        add_data(name, log="1", index=0)
+        set_feed_group(0, "TestFeed", "TestGroup")
+        if cover == "zone":
+            add_zone(name)
+        elif cover == "parent zone":
+            add_zone("sub.com")
+        elif cover == "user regex":
+            pfb_unbound.userRegexDB["rule"] = _regex_entry(r"^evil\.")
+        elif cover == "feed regex":
+            pfb_unbound.regexDB["rule"] = _regex_entry(r"^evil\.")
+        elif cover == "tld allow":
+            pfb_unbound.pfb["tld_allow"] = True
+            pfb_unbound.pfb["tld_allow_list"] = ["net"]
+        elif cover == "idn all":
+            pfb_unbound.pfb["idn_mode"] = pfb_unbound.IDN_MODE_ALL
+        else:
+            pfb_unbound.pfb["idn_mode"] = pfb_unbound.IDN_MODE_CONFUSABLE
+            pfb_unbound.pfb["python_idn_escalate_suspicious"] = True
+        rows = self._capture_dnsbl_rows(monkeypatch)
+        if first is not None:
+            self._ask(f"{name}.", first)
+            rows.clear()
+        self._assert_nodata_block(self._ask(f"{name}.", qtype), name, f"{cover} {self.TYPE_TEXT[qtype]}")
+        assert [row[10] for row in rows] == [self.TYPE_TEXT[qtype]], (
+            f"expected one {self.TYPE_TEXT[qtype]} row, got {rows!r}"
+        )
+
+    @pytest.mark.parametrize("qtype", [43, 48])
+    def test_regex_entry_alone_blocks_ds_and_dnskey(self, monkeypatch: Any, qtype: int) -> None:
+        self._enable(monkeypatch)
+        pfb_unbound.regexDB["rule"] = _regex_entry(r"^ads\.")
+        rows = self._capture_dnsbl_rows(monkeypatch)
+        self._assert_nodata_block(self._ask("ads.net.", qtype), "ads.net", self.TYPE_TEXT[qtype])
+        assert [row[10] for row in rows] == [self.TYPE_TEXT[qtype]], (
+            f"expected one {self.TYPE_TEXT[qtype]} row, got {rows!r}"
+        )
+
     @pytest.mark.parametrize("qtype", [10, 257])
     def test_nxdomain_mode_answers_any_type_with_nxdomain(self, monkeypatch: Any, qtype: int) -> None:
         self._enable(monkeypatch)
@@ -3004,7 +3122,7 @@ class TestGroupPolicyBypassCidr:
         pfb_unbound.pfb["python_blocking"] = True
         monkeypatch.setattr(pfb_unbound, "pfb_log", lambda *a: None)
         monkeypatch.setattr(pfb_unbound, "pfb_db_enqueue", lambda *a: None)
-        add_data("evil.com", log="1", index=0)
+        add_zone("evil.com")
         set_feed_group(0, "TestFeed", "TestGroup")
 
         bypassed = make_qstate("evil.com.", qtype=qtype, q_ip="10.0.0.77")
