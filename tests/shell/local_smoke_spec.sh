@@ -273,10 +273,11 @@ FAKEEOF
         SMOKE_PHP_VERSION='8.5'
         SMOKE_PY_FLAVOR='py312'
         CIVM_REF='ghcr.io/example/civm:v2'
+        SMOKE_GEOIP_SEED_REF='registry.example.test/geoip-seed:t'
         export SMOKE_REPO_LIVE_URL SMOKE_NIGHTLY_LIVE_URL
         export SMOKE_REPO_EXPECTED_SOURCE_SHA SMOKE_REPO_EXPECTED_VERSION SMOKE_REPO_EXPECTED_CHANNEL
         export SMOKE_NIGHTLY_EXPECTED_SOURCE_SHA SMOKE_NIGHTLY_EXPECTED_VERSION
-        export SMOKE_PFSENSE_REF CIVM_REF SMOKE_PHP_VERSION SMOKE_PY_FLAVOR
+        export SMOKE_PFSENSE_REF CIVM_REF SMOKE_PHP_VERSION SMOKE_PY_FLAVOR SMOKE_GEOIP_SEED_REF
       }
       BeforeCall 'smoke_values'
       When call run_and_diag --ref dummy --shards 1
@@ -284,6 +285,7 @@ FAKEEOF
       The output should include 'exec env'
       The output should include "SMOKE_PFSENSE_REF='ghcr.io/example/pfsense-plus:26.03'"
       The output should include "CIVM_REF='ghcr.io/example/civm:v2'"
+      The output should include "SMOKE_GEOIP_SEED_REF='registry.example.test/geoip-seed:t'"
       The output should include "SMOKE_REPO_LIVE_URL='https://example.test/pkg/docs/edge'"
       The output should include "SMOKE_NIGHTLY_LIVE_URL='https://example.test/pkg/docs/nightly'"
       The output should include "SMOKE_REPO_EXPECTED_SOURCE_SHA='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'"

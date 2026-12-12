@@ -372,8 +372,42 @@ STUBEOF
     The contents of file "$ORAS_ARGV_LOG" should include 'pull --plain-http 10.0.0.111/pfblockerng/geoip-seed:latest'
   End
 
+  It 'defaults the seed ref to the LAN registry when none is given'
+    geoip_seed_setup
+
+    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    The status should equal 0
+    The stderr should include 'pulling GeoIP seed (10.0.0.111/pfblockerng/geoip-seed:latest)'
+    The stdout should include "seed=${FAKE_ROOT}/out/geoip-seed/geoip-seed.tgz"
+    The contents of file "$ORAS_ARGV_LOG" should include 'pull --plain-http 10.0.0.111/pfblockerng/geoip-seed:latest'
+  End
+
+  It 'lets an explicit seed ref win over the LAN registry default'
+    geoip_seed_setup
+    SMOKE_GEOIP_SEED_REF=10.9.9.9/other/seed:v1
+    export SMOKE_GEOIP_SEED_REF
+
+    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    The status should equal 0
+    The stderr should include 'pulling GeoIP seed (10.9.9.9/other/seed:v1)'
+    The stdout should include 'seed_is_file=yes'
+    The contents of file "$ORAS_ARGV_LOG" should not include 'geoip-seed:latest'
+  End
+
+  It 'carries on unseeded, and says so, when only the default seed cannot be pulled'
+    geoip_seed_setup
+    ORAS_SEED_PULL_EXIT=9
+    export ORAS_SEED_PULL_EXIT
+
+    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    The status should equal 0
+    The stderr should include 'default GeoIP seed unavailable'
+    The stdout should include 'seed=unset'
+  End
+
   It 'neither pulls a seed nor exports SMOKE_GEOIP_SEED when SMOKE_GEOIP_SEED_REF is unset'
     geoip_seed_setup
+    unset PFB_LAN_REGISTRY
     # An inherited path must not leak through when no ref asks for a seed.
     SMOKE_GEOIP_SEED=/stale/seed.tgz
     export SMOKE_GEOIP_SEED
