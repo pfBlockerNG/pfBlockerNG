@@ -4273,8 +4273,9 @@ def _reaches_blocked_name(response: Any, snap: Snapshot) -> bool:
     if question.endswith(".in-addr.arpa"):
         return False  # operate() never blocks a reverse lookup
     names = _cname_targets(response.rep)
-    # operate() decides whether a listed zone's DS (43) and DNSKEY (48) resolve.
-    if response.qinfo.qtype not in (43, 48):
+    # operate() lets the DS (43) and DNSKEY (48) of a name resolve when only an exact entry lists it.
+    tld = get_tld_from_name(question) or question
+    if not (response.qinfo.qtype in (43, 48) and _only_exact_entry_blocks(question, tld, snap)):
         names.append(question)
     for name in names:
         dnsbl = _dnsbl_memo(name, snap.gen)
