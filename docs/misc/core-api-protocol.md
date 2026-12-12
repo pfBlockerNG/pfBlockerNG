@@ -1140,7 +1140,8 @@ The change lasts through a restart of pfB-DNS inside Core, an Update and a setti
 
 - a later command replaces it, or its `seconds` run out. They count from the call: a late start or a restart does not extend them,
   and a command whose time ran out before pfB-DNS served never takes effect. A timed `AddBypass` that ends leaves the client to
-  the settings' Group Policy list as it is then, not to an earlier command;
+  the settings' Group Policy list as it is then, not to an earlier command. A `DNSBLDisable` or `AddBypass` without `seconds`
+  cancels the time of the one it replaces: it lasts;
 - DNSBL Control is turned off in the settings, which clears everything held, the running times included;
 - for `AddBypass` and `RemoveBypass`, a settings change takes exactly that address into the settings' Group Policy list, or drops it
   from there: the list then decides. An address range in the list that covers the client does not count as that address;
@@ -1153,7 +1154,7 @@ The change lasts through a restart of pfB-DNS inside Core, an Update and a setti
   does not take it is `invalid_argument` "unknown parameter"; anything else invalid is `invalid_argument` with the field named.
 - DNSBL Control off in the settings (the `dns` projection's `control`) is `conflict`, and so is a command the decider
   refused, which changes nothing; `message` says why. A timed command is refused while one of the same kind still runs: a
-  `DNSBLDisable` until the first one's time is over, also after a `DNSBLEnable`; an `AddBypass` while the same client's is in effect.
+  `DNSBLDisable` until the first one's time is over or cancelled, also after a `DNSBLEnable`; an `AddBypass` while the same client's is in effect.
   Both are the same whether or not pfB-DNS serves.
 - pfB-DNS that serves without the DNSBL module is `unavailable`.
 

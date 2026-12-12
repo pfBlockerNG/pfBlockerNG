@@ -104,9 +104,10 @@ type Gateway struct {
 	applied uint64  // the latest reconfigure generation whose step ended: the status reports it (#4303)
 	outcome Outcome // what the latest step for a generation came to (#4459)
 
-	overlay sync.Mutex   // the decider's overlay calls, and the worker's stop of the server that holds the decider
-	held    decider.Held // what DNSBL Control commands set (#4584): every server's decider takes it before its first query
-	control overlay      // the decider commands go to, from before it answers its first query until its stop; under overlay
+	overlay sync.Mutex        // the decider's overlay calls, and the worker's stop of the server that holds the decider
+	held    decider.Held      // what DNSBL Control commands set (#4584): every server's decider takes it before its first query
+	control overlay           // the decider commands and settings go to, from before it answers its first query until its stop; under overlay
+	given   [2]map[string]any // the dns and policy/dnsbl projections control last took; none after one it refused; under overlay
 	kick    chan struct{}
 	done    chan struct{}
 }
@@ -401,7 +402,7 @@ type overlay interface {
 	SetSettings(dns, policy map[string]any) error
 	SetUnlocks(unlocks []string)
 	Control(command ...string) (applied bool, message string, err error)
-	Hold(h *decider.Held, dns, policy map[string]any)
+	Hold(h *decider.Held, dns, policy map[string]any) error
 	DNSBL() *decider.DNSBLStatus
 }
 
@@ -429,15 +430,17 @@ func (g *Gateway) Reload(unlocks []string) bool {
 	return false
 }
 
-// hold gives fe, booted and not answering yet, the DNSBL Control state, and has the commands from here on go to it. The settings are
-// read again: what is held may rest on newer ones than the boot began with.
+// hold gives fe, booted and not answering yet, the DNSBL Control state, and has the commands and settings from here on go to it. The
+// settings are read again: what is held may rest on newer ones than the boot began with.
 func (g *Gateway) hold(fe frontend) {
 	g.overlay.Lock()
 	defer g.overlay.Unlock()
 	if d, ok := fe.(overlay); ok {
 		dns, policy := g.settings()
-		d.Hold(&g.held, dns, policy)
-		g.control = d
+		g.control, g.given = d, [2]map[string]any{dns, policy}
+		if d.Hold(&g.held, dns, policy) != nil {
+			g.given = [2]map[string]any{}
+		}
 	}
 }
 
@@ -446,8 +449,16 @@ func (g *Gateway) hold(fe frontend) {
 func (g *Gateway) SetSettings(dns, policy map[string]any) (bool, error) {
 	g.overlay.Lock()
 	defer g.overlay.Unlock()
-	if d := g.decider(); d != nil {
-		return true, d.SetSettings(dns, policy)
+	if g.control != nil {
+		given := [2]map[string]any{dns, policy}
+		if reflect.DeepEqual(given, g.given) { // taking them again would empty the decision cache for nothing
+			return true, nil
+		}
+		err := g.control.SetSettings(dns, policy)
+		if g.given = given; err != nil {
+			g.given = [2]map[string]any{}
+		}
+		return true, err
 	}
 	return false, g.held.SetSettings(dns, policy)
 }

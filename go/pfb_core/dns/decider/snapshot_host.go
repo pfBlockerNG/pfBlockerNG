@@ -141,7 +141,10 @@ func (f *Frontend) SetUnlocks(unlocks []string) {
 func (f *Frontend) SetSettings(dns, policy map[string]any) error {
 	m := f.module
 	if m == nil {
-		return nil
+		if f.held == nil {
+			return nil
+		}
+		return f.held.SetSettings(dns, policy)
 	}
 	o := &m.overlay
 	o.mu.Lock()

@@ -1476,7 +1476,8 @@ def test_dnsbl_control_fields_render(webui: WebUI, php_error_log_guard: PhpError
     at the render tier.
 
     Asserts the page passes the clean-render oracle AND that both POST field names
-    (``pfb_control`` + ``pfb_control_legacy``) and their labels are present in the body.
+    (``pfb_control`` + ``pfb_control_legacy``) and their labels are present in the body,
+    and that the help says what ends a command (issue #4584): no longer a Resolver restart.
     """
     path = "/pfblockerng/pfblockerng_dnsbl.php"
     resp = webui.get(path)
@@ -1488,8 +1489,10 @@ def test_dnsbl_control_fields_render(webui: WebUI, php_error_log_guard: PhpError
         'name="pfb_control_legacy"',
         "DNSBL Control",
         "DNSBL Control (legacy DNS TXT)",
+        "It stays in effect until a newer command replaces it",
     ):
         assert needle in body, f"DNSBL page is missing the control marker {needle!r}"
+    assert "reset on a restart of the Resolver" not in body
 
 
 def test_dnsbl_top1m_source_options_exclude_alexa(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:

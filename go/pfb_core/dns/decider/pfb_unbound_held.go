@@ -36,39 +36,38 @@ func (h *Held) disable(disabled bool) {
 func (h *Held) setBypass(ip string, b heldBypass) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.drop(ip)
+	h.clear(bypassTimer + ip)
 	if h.bypass == nil {
 		h.bypass = map[string]heldBypass{}
 	}
 	h.bypass[ip] = b
 }
 
-// drop holds nothing for ip; the caller holds mu.
-func (h *Held) drop(ip string) {
-	delete(h.bypass, ip)
-	delete(h.ends, bypassTimer+ip)
-}
-
-// endSleep ends the disable whose timer ends at end; false when that timer no longer runs.
-func (h *Held) endSleep(end time.Time) bool {
+// cancel has the timer name end nothing any more.
+func (h *Held) cancel(name string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.ends[sleepTimer].Equal(end) {
-		return false
-	}
-	h.disabled = false
-	delete(h.ends, sleepTimer)
-	return true
+	delete(h.ends, name)
 }
 
-// endBypass ends the bypass of ip whose timer ends at end; false when that timer no longer runs.
-func (h *Held) endBypass(ip string, end time.Time) bool {
+// clear ends what the timer name is for, and that timer; the caller holds mu.
+func (h *Held) clear(name string) {
+	if ip, bypass := strings.CutPrefix(name, bypassTimer); bypass {
+		delete(h.bypass, ip)
+	} else {
+		h.disabled = false
+	}
+	delete(h.ends, name)
+}
+
+// end is clear for the timer name that ends at end; false when that timer no longer runs.
+func (h *Held) end(name string, end time.Time) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.ends[bypassTimer+ip].Equal(end) {
+	if !h.ends[name].Equal(end) {
 		return false
 	}
-	h.drop(ip)
+	h.clear(name)
 	return true
 }
 
@@ -92,7 +91,7 @@ func (h *Held) putOn(next *snapshot, set *pfbSettings) {
 	for ip, b := range h.bypass {
 		switch _, configured := next.gpConfigured[ip]; {
 		case configured != b.configured:
-			h.drop(ip)
+			h.clear(bypassTimer + ip)
 		case b.on:
 			next.gpListDB[ip] = 0
 		default:
@@ -105,42 +104,37 @@ func (h *Held) putOn(next *snapshot, set *pfbSettings) {
 func (h *Held) expire() {
 	now := time.Now()
 	h.mu.Lock()
-	ends := maps.Clone(h.ends)
-	h.mu.Unlock()
-	for name, end := range ends {
-		if end.After(now) {
-			continue
-		}
-		if ip, bypass := strings.CutPrefix(name, bypassTimer); bypass {
-			h.endBypass(ip, end)
-		} else {
-			h.endSleep(end)
+	defer h.mu.Unlock()
+	for name, end := range h.ends {
+		if !end.After(now) {
+			h.clear(name)
 		}
 	}
 }
 
 // Hold has the decider take h as its control state, and dns and policy as SetSettings does: once it returns, what h holds under
 // them is in effect, each timed command until the end it was given, and the decider's own commands are held in h. A decider
-// without the module has nothing to control.
-func (f *Frontend) Hold(h *Held, dns, policy map[string]any) {
+// without the module has nothing to control: it only has h take these settings, and those it is given from then on.
+// The error is SetSettings': what h holds is then in effect only once settings are taken.
+func (f *Frontend) Hold(h *Held, dns, policy map[string]any) error {
 	m := f.module
 	if m == nil {
-		return
+		f.held = h
+		return h.SetSettings(dns, policy)
 	}
 	h.expire()
 	m.publishMu.Lock()
 	m.held = h
 	m.publishMu.Unlock()
-	if f.SetSettings(dns, policy) != nil { // reported degraded: the settings it booted with stay
-		m.overlay.mu.Lock()
-		m.swap(&m.overlay, false)
-		m.overlay.mu.Unlock()
-	}
+	err := f.SetSettings(dns, policy)
+	m.publishMu.Lock()
+	defer m.publishMu.Unlock()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for name, end := range h.ends {
 		m.controlAfter(name, end, time.Until(end))
 	}
+	return err
 }
 
 // Control runs one control command as Frontend.Control does, with the dns and policy/dnsbl projections Core holds, while no

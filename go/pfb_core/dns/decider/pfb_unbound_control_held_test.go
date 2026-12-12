@@ -75,7 +75,7 @@ func TestADeciderTakesATimedCommandForWhatIsLeftOfIt(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			var held Held
 			dns, policy := controlSettings()
-			first, oldTimers := controlFrontend(t)
+			first, _ := controlFrontend(t)
 			first.Hold(&held, dns, policy)
 			if applied, msg, err := first.Control(c.command...); !applied || err != nil {
 				t.Fatalf("%v = (%t, %q, %v)", c.command, applied, msg, err)
@@ -90,10 +90,6 @@ func TestADeciderTakesATimedCommandForWhatIsLeftOfIt(t *testing.T) {
 			}
 			if list := timers.all(); len(list) != 1 || list[0].delay > time.Hour/2 {
 				t.Fatalf("timers = %v, want one for the half hour left at most", list)
-			}
-			oldTimers.fire(t, 0) // the closed decider's own timer ends nothing
-			if _, running := held.ends[c.timer]; !running || blockedBy(t, second, "ads.example") {
-				t.Error("the closed decider's timer ended the command")
 			}
 			timers.fire(t, 0)
 			if !blockedBy(t, second, "ads.example") {

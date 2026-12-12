@@ -127,6 +127,9 @@ type pfbUnbound struct {
 	// afterFunc starts a control timer (time.AfterFunc's shape; nil is the real one). A test replaces it to fire the
 	// expiry by hand; it must not run f before it returns, as the caller holds publishMu.
 	afterFunc func(delay time.Duration, f func())
+	// controlTimers is the control timers started, by name, for deinit to stop: one left running would keep the module and its
+	// lists in memory. Under publishMu.
+	controlTimers map[string]*time.Timer
 	// held is what control commands set and their running timers (Python: threading.enumerate()): the module's own until Hold
 	// gives it Core's. Set and read under publishMu.
 	held *Held
@@ -549,6 +552,9 @@ func (m *pfbUnbound) whileNotRetired(f func()) {
 func (m *pfbUnbound) deinit() {
 	m.publishMu.Lock()
 	m.retired.Store(true) // before the stops: a watcher that outlives its bound publishes and opens nothing, and writes no log row, from here on
+	for _, timer := range m.controlTimers {
+		timer.Stop()
+	}
 	m.publishMu.Unlock()
 	m.closeDb()
 	m.stopLogging()

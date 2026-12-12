@@ -11,7 +11,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -66,11 +65,10 @@ type pfbDNS struct {
 	kick chan struct{} // the worker (serve) has something to do
 	mu   sync.Mutex
 	want struct{ config, leases, settings, unlocks, reload bool } // what the worker is to do
-	// what the serving decider was given: set only once a boot serves (booted), and by each change told to it since
+	// the unlocks and snapshot the serving decider was given: set only once a boot serves (booted), and by each change told to it since
 	served struct {
-		dns, policy map[string]any
-		unlocks     []string
-		snapshot    os.FileInfo
+		unlocks  []string
+		snapshot os.FileInfo
 	}
 	booting  struct{ snapshot os.FileInfo } // what the boot in progress read
 	doc      *platform.DNS                  // the platform document, each failed section keeping its last good data; nil before the first read
@@ -135,7 +133,7 @@ func (h *pfbDNS) source() decider.Options {
 // booted records what the decider that now serves was booted from, then has the worker serve whatever changed meanwhile.
 func (h *pfbDNS) booted(opts decider.Options) {
 	h.mu.Lock()
-	h.served.dns, h.served.policy, h.served.unlocks, h.served.snapshot = opts.DNS, opts.Policy, opts.Unlocks, h.booting.snapshot
+	h.served.unlocks, h.served.snapshot = opts.Unlocks, h.booting.snapshot
 	h.mu.Unlock()
 	h.tell(func(w *wants) { w.settings, w.unlocks, w.reload = true, true, true })
 }
@@ -327,25 +325,17 @@ func (h *pfbDNS) inputs() dnsInputs {
 	return dnsInputs{pfbdns: h.projection("pfbdns"), pfbDNS: pfbDNSOn, replyLogging: replyLog, dnsbl: dnsbl, enabled: enabled}
 }
 
-// apply serves what Core holds that the serving decider was not given yet: the settings (only changed ones; the DNSBL Control state
-// held takes them while nothing serves), and after an Update the snapshot it wrote (only a new file: a load holds a second generation) with
-// the unlocks, which an Update re-locks; or the unlocks alone. Nothing serving takes nothing: the next boot reads them all.
+// apply serves the settings Core holds (the DNSBL Control state held takes them while nothing serves), and after an Update the
+// snapshot it wrote (only a new file: a load holds a second generation) with the unlocks, which an Update re-locks; or the unlocks
+// alone. The next boot reads them all.
 func (h *pfbDNS) apply(changed, unlocks, reload bool) {
 	h.mu.Lock()
 	served := h.served
 	h.mu.Unlock()
 	if changed {
 		dnsValues, policy := h.dnsSettings()
-		if !h.gateway.Serving() || !reflect.DeepEqual(dnsValues, served.dns) || !reflect.DeepEqual(policy, served.policy) {
-			ok, err := h.gateway.SetSettings(dnsValues, policy)
-			switch {
-			case err != nil:
-				h.log.Printf("the settings are not served, the ones served stay: %v", err)
-			case ok:
-				h.mu.Lock()
-				h.served.dns, h.served.policy = dnsValues, policy
-				h.mu.Unlock()
-			}
+		if _, err := h.gateway.SetSettings(dnsValues, policy); err != nil {
+			h.log.Printf("the settings are not served, the ones served stay: %v", err)
 		}
 	}
 	if !unlocks {

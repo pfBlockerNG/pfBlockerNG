@@ -184,11 +184,19 @@ func (m *pfbUnbound) controlStartThread(tname string, delay time.Duration) {
 	m.controlAfter(tname, end, delay)
 }
 
-// controlAfter runs the body of the timer tname, which ends at end, after delay.
+// controlAfter runs the body of the timer tname, which ends at end, after delay; the caller holds publishMu.
 func (m *pfbUnbound) controlAfter(tname string, end time.Time, delay time.Duration) {
 	schedule := m.afterFunc
 	if schedule == nil {
-		schedule = func(d time.Duration, f func()) { time.AfterFunc(d, f) }
+		schedule = func(d time.Duration, f func()) {
+			if replaced := m.controlTimers[tname]; replaced != nil {
+				replaced.Stop()
+			}
+			if m.controlTimers == nil {
+				m.controlTimers = map[string]*time.Timer{}
+			}
+			m.controlTimers[tname] = time.AfterFunc(d, f)
+		}
 	}
 	schedule(delay, func() {
 		if bIP, bypass := strings.CutPrefix(tname, bypassTimer); bypass {
@@ -203,7 +211,7 @@ func (m *pfbUnbound) controlAfter(tname string, end time.Time, delay time.Durati
 // statistics database init skipped opens (issue #870).
 func (m *pfbUnbound) controlSleep(end time.Time) {
 	m.publishMu.Lock()
-	if m.retired.Load() || !m.held.endSleep(end) {
+	if m.retired.Load() || !m.held.end(sleepTimer, end) {
 		m.publishMu.Unlock()
 		return
 	}
@@ -219,7 +227,7 @@ func (m *pfbUnbound) controlSleep(end time.Time) {
 func (m *pfbUnbound) controlAddbypass(bIP string, end time.Time) bool {
 	m.publishMu.Lock()
 	defer m.publishMu.Unlock()
-	if m.retired.Load() || !m.held.endBypass(bIP, end) {
+	if m.retired.Load() || !m.held.end(bypassTimer+bIP, end) {
 		return false
 	}
 	edit := newControlEdit(m)
@@ -287,6 +295,8 @@ func (m *pfbUnbound) applyControlCommand(edit *controlEdit, controlCommand []str
 					controlRcd = false
 					controlMsg = fmt.Sprintf("Python_control: DNSBL disabled: duration [ %s ] out of range (1-3600sec)", controlCommand[2])
 				}
+			} else {
+				m.held.cancel(sleepTimer) // replaces a timed one (issue #4584), where Python's timer ended this one too
 			}
 			if controlRcd {
 				m.held.disable(true)
