@@ -8,6 +8,7 @@ too, and the answers of names that are not listed must keep coming from the cach
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -29,6 +30,7 @@ from frontend_helpers import FakeAuthoritative, FakeUnbound, build_query, udp_ex
 from test_integration_unbound import LogTail, _docker, _launch_unbound, _require_image
 
 OTHER_CLIENT = "127.0.0.7"
+WHITELISTED_ALIAS = "whitelisted.example."
 A, AAAA = dnswire.TYPE_A, dnswire.TYPE_AAAA
 REAL = {A: "192.0.2.99", AAAA: "2001:db8::99"}
 SINKHOLE = {A: DNSBL_IPV4, AAAA: DNSBL_IPV6}
@@ -74,12 +76,16 @@ def _blocked(name: str, rtype: int) -> list[tuple[str, int, bytes]]:
     ids=["dnssec", "no-dnssec", "dns64"],
 )
 def dnsbl(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[DnsblUnbound]:
-    """Unbound with the shipped module loaded as pfSense loads it, BLOCKED listed and BYPASSED_CLIENT bypassed."""
+    """Unbound with the shipped module loaded as pfSense loads it, BLOCKED listed, WHITELISTED_ALIAS whitelisted and
+    BYPASSED_CLIENT bypassed."""
     _require_image()
     shaped: Path = tmp_path_factory.mktemp("dnsbl-module")
     write_module_dir(shaped)
     with (shaped / "pfb_unbound.ini").open("a", encoding="utf-8") as ini:
         ini.write(GP_BYPASS_INI)
+    sources = json.loads((shaped / "pfb_py_sources.json").read_text(encoding="utf-8"))
+    sources["config"]["user_whitelist"] = [WHITELISTED_ALIAS.rstrip(".")]
+    (shaped / "pfb_py_sources.json").write_text(json.dumps(sources), encoding="utf-8")
     conf_dir = tmp_path_factory.mktemp("dnsbl-conf") / "conf"
     shutil.copytree(shaped, conf_dir)  # the container cannot follow the shaped dir's symlinks
     upstream = FakeUnbound({})
@@ -142,6 +148,16 @@ def test_a_listed_name_stays_blocked_after_a_chain_through_it_was_resolved(dnsbl
     assert chain == _blocked(alias, rtype), f"the chain: {chain!r}"
     answer = dnsbl.ask(FILTERED_CLIENT, BLOCKED, rtype, cd=dnsbl.validates)
     assert answer == _blocked(BLOCKED, rtype), f"the listed name itself: {answer!r}"
+
+
+@pytest.mark.parametrize("rtype", [A, AAAA], ids=["A", "AAAA"])
+def test_a_listed_name_stays_blocked_after_an_allowed_alias_of_it_resolved(dnsbl: DnsblUnbound, rtype: int) -> None:
+    dnsbl.resolves_to(WHITELISTED_ALIAS, BLOCKED, rtype)
+    # The first query makes the module remember its verdict, so only Unbound's cache can change the last answer.
+    names = (BLOCKED, WHITELISTED_ALIAS, WHITELISTED_ALIAS, BLOCKED)
+    answers = [dnsbl.ask(FILTERED_CLIENT, name, rtype, cd=dnsbl.validates) for name in names]
+    real, sinkhole = _records(*_chain(WHITELISTED_ALIAS, BLOCKED, rtype)), _blocked(BLOCKED, rtype)
+    assert answers == [sinkhole, real, real, sinkhole], f"in order: {answers!r}"
 
 
 def test_a_bypassed_client_gets_the_real_answer_and_leaves_the_block_in_place(dnsbl: DnsblUnbound) -> None:

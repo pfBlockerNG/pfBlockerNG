@@ -114,6 +114,13 @@ def test_an_alias_of_a_listed_reverse_name_is_blocked_and_not_cached() -> None:
     assert _blocked_after_resolution("alias.com", reverse)
 
 
+def test_a_listed_ipv6_reverse_name_is_blocked_and_not_cached() -> None:
+    reverse = "8.b.d.0.1.0.0.2.ip6.arpa"  # only in-addr.arpa is exempt
+    add_data(reverse, log="1", index=0)
+    assert _kept_out_of_the_cache(_reply(question=reverse, qtype=12, address=True))
+    assert _blocked_after_resolution(reverse)
+
+
 def test_the_reply_for_a_bare_tld_does_not_lift_its_tld_allow_block() -> None:
     pfb_unbound.pfb["tld_allow"] = True
     pfb_unbound.pfb["tld_allow_list"] = ["com"]
