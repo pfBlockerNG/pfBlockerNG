@@ -3722,7 +3722,7 @@ class TestSafeSearchCnameRedirect:
 
     @staticmethod
     def _upstream_reply(qname: str, qtype: int) -> types.SimpleNamespace:
-        real = types.SimpleNamespace(security=0, an_numrrsets=0, rrsets=[], flags=0, ttl=300)
+        real = types.SimpleNamespace(security=0, an_numrrsets=0, ns_numrrsets=0, rrsets=[], flags=0, ttl=300)
         return types.SimpleNamespace(qinfo=types.SimpleNamespace(qname_str=qname, qtype=qtype), rep=real)
 
     @pytest.mark.parametrize("qtype", [RR_A, RR_AAAA], ids=["a", "aaaa"])
@@ -3752,6 +3752,24 @@ class TestSafeSearchCnameRedirect:
             real = response.rep
             pfb_unbound.inplace_cb_query_response(make_qstate(name, qtype=qtype), response)
             assert response.rep is real, f"{name} type {qtype}: the reply was swapped"
+
+    @pytest.mark.parametrize(
+        ("authority", "rcode", "swapped"),
+        [("NS", 0, False), ("SOA", 0, True), ("NS", 3, True)],
+        ids=["referral", "nodata", "nxdomain"],
+    )
+    def test_phase1_follows_a_referral_to_the_names_own_servers(
+        self, authority: str, rcode: int, swapped: bool
+    ) -> None:
+        # A parent zone's reply only says whom to ask next. Swapping it makes Unbound retry every parent server.
+        self._enable()
+        response = self._upstream_reply("duckduckgo.com.", RR_A)
+        response.rep.flags = rcode
+        response.rep.ns_numrrsets = 1
+        response.rep.rrsets = [types.SimpleNamespace(rk=types.SimpleNamespace(type_str=authority))]
+        real = response.rep
+        pfb_unbound.inplace_cb_query_response(make_qstate("duckduckgo.com.", qtype=RR_A), response)
+        assert (response.rep is not real) is swapped
 
     def test_phase1_still_reports_an_upstream_block_of_the_name(self, monkeypatch: Any) -> None:
         self._enable()

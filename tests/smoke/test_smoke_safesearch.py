@@ -6,8 +6,8 @@ fabricated with :func:`~helpers.unique_domain` (``uuid-*.com``) and served by
 the stub with distinct RFC 5737 / RFC 3849 fixture IPs.
 
 Mechanism under test: pfBlockerNG plants a synthetic ``src -> CNAME -> target``
-redirect in Unbound's message cache (via ``safesearch_cname_redirect`` in
-``pfb_unbound.py``) and restarts the iterator so the iterator chases the target
+redirect in place of the upstream's reply (via ``plant_safesearch_cname`` in
+``pfb_unbound.py``), so the iterator chases the target
 name.  The stub serves the target's address, so ``src`` resolves to that address
 (#1 chase outcome).  When the target resolves with NO address (NODATA), the module
 falls back to the baked IP embedded in the CSV row (#2 baked-fallback outcome).
@@ -209,7 +209,7 @@ def test_safesearch_cname_chase_reaches_target(safesearch_vm: _SSFixture) -> Non
 
     Background:
         Given the stub serves SS_TARGET_A / SS_TARGET_AAAA for target_chase.
-        Given pfBlockerNG plants src_chase -> CNAME -> target_chase in the message cache.
+        Given pfBlockerNG plants src_chase -> CNAME -> target_chase in place of the reply.
 
     When the iterator chases src_chase.
     Then src_chase A resolves to SS_TARGET_A and src_chase AAAA resolves to SS_TARGET_AAAA

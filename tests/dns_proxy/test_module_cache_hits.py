@@ -201,7 +201,8 @@ SAFE_ANSWER = _records(f"{DUCK} 300 IN CNAME {SAFE_DUCK}", _rr(SAFE_DUCK, A, "19
 def test_a_safesearch_redirect_holds_after_an_alias_of_the_name_and_is_cached(dnsbl: DnsblUnbound) -> None:
     dnsbl.resolves_to(DUCK_ALIAS, DUCK, A)
     dnsbl.upstream.zone[(SAFE_DUCK, A)] = [_rr(SAFE_DUCK, A, "192.0.2.88")]
-    dnsbl.ask(FILTERED_CLIENT, DUCK_ALIAS, A, cd=dnsbl.validates)
+    alias = dnsbl.ask(FILTERED_CLIENT, DUCK_ALIAS, A, cd=dnsbl.validates)
+    assert alias == [*_records(f"{DUCK_ALIAS} 300 IN CNAME {DUCK}"), *SAFE_ANSWER], f"the alias: {alias!r}"
     first = dnsbl.ask(FILTERED_CLIENT, DUCK, A, cd=dnsbl.validates)
     assert first == SAFE_ANSWER, f"after the alias: {first!r}"
     asked_upstream = len(dnsbl.upstream.queries)

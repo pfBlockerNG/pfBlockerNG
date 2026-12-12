@@ -2514,11 +2514,11 @@ def set_unbound_forwarding(vm: SmokeVM, on: bool, *, upstream: str = "1.1.1.1", 
     resolves the real SafeSearch target, unlike the mock stub which answers every name
     identically and would mask the result).
 
-    The redirect works in BOTH modes (the iterator checks the message cache — where the
-    module plants the CNAME — before forwarding or recursing; the chase then forwards/
-    recurses the TARGET). Forcing the mode here — rather than trusting whatever config the
-    previous test in this module left in place — keeps the comparison varying exactly one
-    thing, independent of test order within the module.
+    The redirect works in BOTH modes (the module plants the CNAME in place of the
+    upstream's reply; the chase then forwards/recurses the TARGET). Forcing the mode here —
+    rather than trusting whatever config the previous test in this module left in place —
+    keeps the comparison varying exactly one thing, independent of test order within the
+    module.
 
     Idempotent; written + ``services_unbound_configure`` (restarts Unbound). NOTE: that
     regenerates the base unbound.conf WITHOUT pfBlockerNG's python module, so the caller
