@@ -13,6 +13,10 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `cbf3d31e6`  pkg: keep the pfB-DNS certificate while pfB-DNS serves it in either mode  (#4638) — quota notice; Codex clean; Leveret failed
+- `62be45eb8`  core: serve every settings change Core reads in pfB-DNS, told or not  (#4641) — quota notice; Codex clean; Leveret failed
+- `c5a2a1d8e`  core, outpost: settle a pending change only from a walk of every feed  (#4644) — quota notice; Codex clean; Leveret failed
+- `42db7831f`  outpost: remove the PHP schedule runtime model the retired tick used  (#4631) — two quota notices; Codex clean; Leveret triaged
 - `c651b6bdc`  go, ci: raise every Go module and pin go1.27.5  (#4636) — two quota notices; Codex clean; Leveret failed
 - `5de0e4f1b`  go, ci (4.0): raise every Go module and pin go1.27.5  (#4643) — two quota notices; Codex clean; Leveret failed
 - `8a89cfd2d`  dnsbl (4.0): bound the decision cache and require a 1000-5000000 maximum  (#4632) — two quota notices; Codex clean; Leveret failed
