@@ -639,6 +639,9 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 	h.instance = hex.EncodeToString(instance)
 	h.gateway = dns.NewGateway(paths, h.source, h.booted, binder, h.notice, logger.Printf)
 	h.tell(func(w *wants) { w.config = true })
+	if st != nil { // issue #4623: every change of the settings Core holds is served, as SettingsChanged serves it, whoever read it
+		st.Watch(func() { h.tell(func(w *wants) { w.config, w.settings = true, true }) })
+	}
 	go h.serve()
 	return h
 }

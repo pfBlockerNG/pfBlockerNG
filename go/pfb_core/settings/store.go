@@ -74,6 +74,7 @@ type Store struct {
 	renamed      Renamed                   // what the last read sanitised (nil: nothing); every write names it until a read finds none
 	notifier     Notifier                  // nil: no one is told
 	notified     *[]string                 // the faults the notifier last took (at start: none)
+	watch        func()                    // nil: no one is told a revision moved
 }
 
 // Load reads b once. An empty FileBackend is an uninitialized Core; a configuration that does not read whole under schema
@@ -349,8 +350,23 @@ func (s *Store) RecordedLifecycle() (lifecycle, pkgOp string) {
 
 func (s *Store) set(initialized bool, revision uint64, values map[string]map[string]any) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	moved := initialized != s.initialized || revision != s.revision || !reflect.DeepEqual(values, s.values)
 	s.initialized, s.revision, s.values = initialized, revision, values
+	watch := s.watch
+	s.mu.Unlock()
+	if moved && watch != nil {
+		watch()
+	}
+}
+
+// Watch has fn called each time the settings Core holds change (revision or values), whatever changed them: a save, its read
+// back of what the backend normalized, or a read that finds the configuration changed behind Core's back (issue #4623). fn
+// replaces the one set before. It runs on the caller's goroutine with wmu held (mu is not), so it must not block nor call
+// Initialize, Save or Reload; Get and GetClear are safe.
+func (s *Store) Watch(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.watch = fn
 }
 
 // Schema is the store's schema.

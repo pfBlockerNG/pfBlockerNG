@@ -244,7 +244,8 @@ from Core's `dns` and `policy/dnsbl` projections; the temporary unlocks Core hol
 on the loaded snapshot and swapped in as one generation (`decider/snapshot_host.go`). Core loads the file again when an
 Update is done, before `GetUpdate` stops reporting the Update running, with the settings Core read again for that Update
 (a change no page announced, such as a restore or an HA sync, is served then); `SettingsChanged` and `SetTemporaryUnlocks`
-swap a new generation with no load. A missing, damaged or other-version file keeps the generation served (at start: `dnsbl` reported
+swap a new generation with no load, and so does any other read that moves the settings to a new revision, such as the
+quarter-hour maintenance's (issue #4623). A missing, damaged or other-version file keeps the generation served (at start: `dnsbl` reported
 degraded), and a swap that panics keeps the last good one. There is no poll, no cache folder, no `pfb_unbound.ini`, no
 manifest, no `ReportApplied` and no RAM-disk archive: the coreinput package, `--core-socket`, `--user` (Core runs as root
 until P3) and the `pfb_dns_proxy` rc service and its `pfb_dns.sh` dispatcher are gone. While it hosts pfB-DNS, Core runs a
