@@ -16,6 +16,7 @@ from tests.test_pfb_unbound import (
     _rr_dname,
     add_data,
     add_white,
+    add_zone,
     make_qstate,
 )
 
@@ -94,11 +95,18 @@ def test_replies_that_reach_no_blocked_name_stay_cached() -> None:
         "no-cname": _reply(address=True),
         "reverse-lookup": _reply(question="1.2.0.192.in-addr.arpa", qtype=12, address=True),
         "delegated-reverse-lookup": _reply("1.2.0.192.in-addr.arpa", question="1.0.0.192.in-addr.arpa", qtype=12),
-        # operate() decides on these: names below an exact-listed zone need them to validate.
+        # operate() lets these resolve: names below an exact-listed zone need them to validate.
         "ds": _reply(question="listed.com", qtype=43, address=True),
         "dnskey": _reply(question="listed.com", qtype=48, address=True),
     }
     assert [name for name, reply in replies.items() if _kept_out_of_the_cache(reply)] == []
+
+
+@pytest.mark.parametrize("qtype", [43, 48], ids=["ds", "dnskey"])
+def test_the_ds_and_dnskey_of_a_zone_listed_name_are_not_cached(qtype: int) -> None:
+    # Only an exact entry lets them through (#4606); operate() blocks them under a zone entry.
+    add_zone("zoned.com", log="1", index=0)
+    assert _kept_out_of_the_cache(_reply(question="zoned.com", qtype=qtype, address=True))
 
 
 def test_a_chain_to_a_listed_name_stays_cached_with_dnsbl_off() -> None:
