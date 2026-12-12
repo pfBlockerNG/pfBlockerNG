@@ -698,3 +698,14 @@ def test_go_test_only_change_passes() -> None:
 def test_go_test_satisfies_the_src_rule() -> None:
     violations = ccp.evaluate(["src/usr/local/pkg/pfblockerng/pfblockerng.inc", "go/pfb_core/feedfetch/x_test.go"])
     assert violations == [], f"a shipped go _test.go counts as a test for src; got {violations}"
+
+
+def test_go_test_does_not_satisfy_the_release_plane_rule() -> None:
+    # The frozen-RED table is defined over tests/** paths, so a Go test cannot clear rule 3.
+    violations = ccp.evaluate(["scripts/x.sh", "go/pfb_core/feedfetch/x_test.go"])
+    assert len(violations) == 1 and "release-plane" in violations[0], violations
+
+
+def test_go_testdata_test_file_does_not_count_as_a_test() -> None:
+    violations = ccp.evaluate(["src/usr/local/pkg/pfblockerng/pfblockerng.inc", "go/a/testdata/x_test.go"])
+    assert len(violations) == 1, violations

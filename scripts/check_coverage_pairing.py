@@ -11,7 +11,8 @@ The checker enforces four path rules:
 4. a changed non-test ``go/**/*.go`` file requires a changed ``go/**/*_test.go``
    file in the same package directory (Go keeps tests beside the code).
 
-A changed ``go/**/*_test.go`` file also counts as a shipped test for rules 1 and 3.
+A changed ``go/**/*_test.go`` file also counts as a shipped test for rule 1. It does
+not satisfy rule 3: the frozen-RED table is defined over ``tests/**`` paths only.
 
 ``scripts/*.md``, ``.github/ISSUE_TEMPLATE/**``, documentation, ``.agents/**``,
 ``.claude/**``, and ``legacy/**`` are neutral. ``tests/smoke/**`` is test-side:
@@ -87,7 +88,7 @@ def _is_www(path: str) -> bool:
 
 def _is_go_test(path: str) -> bool:
     """True for a ``go/**/*_test.go`` file."""
-    return not _is_neutral(path) and path.startswith("go/") and path.endswith("_test.go")
+    return not _is_neutral(path) and path.startswith("go/") and path.endswith("_test.go") and "/testdata/" not in path
 
 
 def _is_go_code(path: str) -> bool:
@@ -122,11 +123,12 @@ def evaluate(changed: list[str], shipped: list[str] | None = None) -> list[str]:
     has_src = any(_is_src(p) for p in changed)
     has_www = any(_is_www(p) for p in changed)
     has_release = any(_is_release_plane(p) for p in changed)
-    has_test = any(_is_test(p) or _is_go_test(p) for p in live)
+    has_test = any(_is_test(p) for p in live)
+    has_src_test = has_test or any(_is_go_test(p) for p in live)
     has_ui_test = any(_is_ui_test(p) for p in live)
 
     violations: list[str] = []
-    if has_src and not has_test:
+    if has_src and not has_src_test:
         violations.append(
             "src<->tests coverage pairing violated: this PR changes `src/**` but ships no "
             "`tests/**` change (test mandate #2: 'every change ships WITH its tests'). "
