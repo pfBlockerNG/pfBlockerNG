@@ -170,6 +170,44 @@ func TestAnApplyOfTheIPScopeLeavesTheApplyOwed(t *testing.T) {
 	}
 }
 
+// GIVEN a manual Update of the dnsbl scope whose apply loaded DNSBLIP's sets (issue #4564) and could not launch the firewall
+// reload they needed
+// WHEN another of the dnsbl scope applies, and succeeds, then the apply Update the scheduler asks for
+// THEN the first asks for the reload, without which it would report a success pf does not hold, and pays it; the apply stays
+// owed, since that one held no IP group's set. The second asks for no reload and pays the apply.
+func TestAnApplyOfTheDNSBLScopePaysTheReloadAndNoApply(t *testing.T) {
+	fx := newLoopFixture(t)
+	if _, err := fx.run(t, manual()); err != nil {
+		t.Fatal(err)
+	}
+	dnsbl := Request{Trigger: "manual", Scope: "dnsbl", Force: "parse"}
+	failApply(t, fx, `{"version":2,"failed":[{"id":"ip-set/DNSBLIP/ipv4","stage":"apply","message":"the firewall reload could not be launched"}],"ipChanged":true,"reloadLaunched":false}`, "1")
+	if _, err := fx.run(t, dnsbl); err == nil {
+		t.Fatal("run = nil, want the apply's failure")
+	}
+	if !owed(t, fx) {
+		t.Fatal("after the failed dnsbl apply no apply is owed")
+	}
+	succeedApply(t, fx)
+	runs := fx.applyRuns(t)
+	if _, err := fx.run(t, dnsbl); err != nil {
+		t.Fatal(err)
+	}
+	req := fx.request(t)
+	if fx.applyRuns(t) != runs+1 || req["scope"] != "dnsbl" {
+		t.Fatalf("before: apply runs %d (want %d), scope %v (want dnsbl)", fx.applyRuns(t), runs+1, req["scope"])
+	}
+	if reload := req["reload"]; reload != true || !owed(t, fx) {
+		t.Errorf("the dnsbl apply: request reload %v (want true), owed %v (want true)", reload, owed(t, fx))
+	}
+	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
+		t.Fatal(err)
+	}
+	if reload, ok := fx.request(t)["reload"]; ok || owed(t, fx) {
+		t.Errorf("the apply Update: request reload %v (want none), owed %v (want false)", reload, owed(t, fx))
+	}
+}
+
 // GIVEN an apply owed
 // WHEN a scheduled Update with nothing changed runs inside the apply window (a daily Extra due at the one quarter-hour of a
 // window, unchanged: the scheduler asks for no apply Update while an Extra is due)

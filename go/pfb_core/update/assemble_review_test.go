@@ -14,12 +14,13 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
-// Owner decision: a narrow scope skips the other side's stages entirely, as today.
+// Owner decision: a narrow scope skips the other side's stages, as today, but a dnsbl one builds and applies DNSBLIP's sets
+// (issue #4564).
 //
 // GIVEN a published Update, then a DNSBL whitelist edit and an IP group action edit
 // WHEN an ip Update runs, then a dnsbl Update
 // THEN the ip Update leaves the DNSBL manifest's generation where it was, and the dnsbl Update leaves the IP set where it
-// was and lists no ip-set in its request.
+// was and lists DNSBLIP's sets alone in its request (issue #4564).
 func TestANarrowScopeBuildsNothingOfTheOtherSide(t *testing.T) {
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
@@ -49,8 +50,8 @@ func TestANarrowScopeBuildsNothingOfTheOtherSide(t *testing.T) {
 	if after := generation(t, fx.storeOf(), "ip-set/Abuse/ipv4"); after.Generation != set.Generation {
 		t.Errorf("a dnsbl Update moved ip-set/Abuse/ipv4 from %d to %d", set.Generation, after.Generation)
 	}
-	if ids := requestIDs(fx.request(t)); len(ids) != 0 {
-		t.Errorf("the dnsbl Update's request lists %q, want no ip-set", ids)
+	if ids := requestIDs(fx.request(t)); !slices.Equal(ids, []string{"ip-set/DNSBLIP/ipv4", "ip-set/DNSBLIP/ipv6"}) {
+		t.Errorf("the dnsbl Update's request lists %q, want DNSBLIP's sets alone", ids)
 	}
 }
 

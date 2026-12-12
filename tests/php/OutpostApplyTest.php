@@ -994,6 +994,49 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame($dnsbl ? TRUE : NULL, $r['resultLines'][0]['dnsblChanged'] ?? NULL, 'a group Core changed changes DNSBL');
 	}
 
+	/**
+	 * Issue #4564: an apply of scope dnsbl loads DNSBLIP's sets, which the DNSBL build's lists make, and no other IP resource.
+	 *
+	 * Scenario: GIVEN DNSBL and pfB-DNS on with DNSBLIP's action Deny_Both, and the IP group Abuse built
+	 * WHEN an apply of scope dnsbl is handed ip-set/Abuse/ipv4 and ip-set/DNSBLIP/ipv4
+	 * THEN it fetches ip-set/DNSBLIP/ipv4 alone, writes pfB_DNSBLIP_v4's mirror from it, and reports the alias changed and
+	 * the set applied.
+	 */
+	public function testADnsblScopeAppliesTheDnsblipSetsAlone(): void
+	{
+		$dnsblip = 'ip-set/DNSBLIP/ipv4';
+		$dnsbl = 'installedpackages/pfblockerngdnsblsettings/config/0';
+		$apply = ['config' => ['installedpackages/pfblockerngdns/config/0/pfb_dns' => 'on', 'unbound/enable' => '', 'unbound/python_script' => '',
+			"{$dnsbl}/pfb_dnsbl" => 'on', "{$dnsbl}/action" => 'Deny_Both'], 'apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3), self::resource($dnsblip, '1', 1)], ['scope' => 'dnsbl']),
+			'core'    => [self::full($dnsblip, '1', ['151.101.1.7']), self::text(['151.101.1.7'])]]];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame([$dnsblip], array_keys($r['coreRequests'][0]['params']['resources'] ?? []), 'only DNSBLIP\'s set is fetched');
+		$this->assertCount(2, $r['coreRequests'], 'the item and its body, nothing of Abuse');
+		$this->assertSame(['151.101.1.7'], $r['mirrors']['pfB_DNSBLIP_v4.txt'] ?? NULL, 'pfB_DNSBLIP_v4\'s mirror holds the set');
+		$this->assertSame([$dnsblip => '1'], $r['resultLines'][0]['applied'] ?? NULL);
+		$this->assertSame(['pfB_DNSBLIP_v4'], $r['resultLines'][0]['changedAliases'] ?? NULL);
+	}
+
+	/**
+	 * Issue #4564: an apply of scope dnsbl acts on no removal but DNSBLIP's.
+	 *
+	 * Scenario: GIVEN the IP group Abuse built and DNSBLIP off WHEN an apply of scope dnsbl is handed the removals of
+	 * ip-set/Abuse/ipv4 and ip-set/DNSBLIP/ipv4 THEN it removes DNSBLIP's set alone, reports no failure for Abuse, and
+	 * pfB_Abuse_v4's mirror stays.
+	 */
+	public function testADnsblScopeActsOnNoOtherRemoval(): void
+	{
+		$dnsblip = 'ip-set/DNSBLIP/ipv4';
+		$r = $this->applyOnce(['apply' => ['request' => self::request([], ['scope' => 'dnsbl', 'removed' => [self::ABUSE, $dnsblip]])]]);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertSame([], self::failedPairs($r), 'the Abuse removal is not acted on, so config.xml holding Abuse refuses nothing');
+		$this->assertSame([$dnsblip], $r['resultLines'][0]['removed'] ?? [], 'DNSBLIP\'s set alone is removed');
+		$this->assertArrayHasKey('pfB_Abuse_v4.txt', $r['mirrors'], 'pfB_Abuse_v4 keeps its mirror');
+	}
+
 	/** dnsblChanged is FALSE when no group changed and the Resolver's configuration did not. */
 	public function testDnsblIsUnchangedWhenNoGroupChanged(): void
 	{

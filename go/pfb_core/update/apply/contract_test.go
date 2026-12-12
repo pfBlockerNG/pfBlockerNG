@@ -295,7 +295,7 @@ func decodeAny(t *testing.T, raw []byte) any {
 var notWrittenByCore = map[string]string{
 	"generation-strings-kept":     "Core writes a generation as its decimal number",
 	"generation-of-20-characters": "Core writes a generation as its decimal number",
-	"scope-dnsbl-with-an-ip-set":  "a dnsbl scope lists no resource and no removed id",
+	"scope-dnsbl-with-an-ip-set":  "a dnsbl scope lists DNSBLIP's sets alone",
 	"scope-ip-with-dnsbl":         "an ip scope carries no dnsbl object",
 }
 

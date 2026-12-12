@@ -642,7 +642,8 @@ type PMaxOut struct {
 }
 
 // PMax is the pmax verb: every /24 holding more than max rows across the deny feeds (none named "pfB..." or ending "_v6")
-// becomes one "x.y.z.0/24" row in the first feed, in byte order of name, that held it. A feed left empty gets the placeholder,
+// becomes one "x.y.z.0/24" row in the first feed, in byte order of name with DNSBLIP last, that held it: a dnsbl Update
+// publishes DNSBLIP's own rows alone, so no other feed's may rest on its set (#4564). A feed left empty gets the placeholder,
 // unless placeholder is "" (none: Core's, #4038). A max below 1 is unset: nothing changes and Applied is false.
 // The masterfile loses the rows of those /24s and gains the new ones; when it held none of them it is emptied first.
 func PMax(deny []Feed, master []string, max int, placeholder string) PMaxOut {
@@ -654,8 +655,14 @@ func PMax(deny []Feed, master []string, max int, placeholder string) PMaxOut {
 			scanned = append(scanned, i)
 		}
 	}
-	// The verb walks the folder in the byte order of the file names.
-	slices.SortFunc(scanned, func(a, b int) int { return strings.Compare(deny[a].Name+".", deny[b].Name+".") })
+	// The verb walks the folder in the byte order of the file names, but DNSBLIP last, as in the config order.
+	file := func(i int) string {
+		if deny[i].Name == "DNSBLIP_v4" {
+			return "\xff" // after every file name
+		}
+		return deny[i].Name + "."
+	}
+	slices.SortFunc(scanned, func(a, b int) int { return strings.Compare(file(a), file(b)) })
 	count := map[string]int{}
 	for _, i := range scanned {
 		for _, r := range out.Lists[i].Lines {

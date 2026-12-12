@@ -40,10 +40,10 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 	"policy/dnsbl", "extras", "hooks"}
 
 // updaterStateName is the Core Updater's own state in Core's state folder: the feeds earlier Updates left to the apply
-// (worklist.Plan.PendingFeeds), what the last apply that ran to its end was requested to load and remove, whether an
-// apply is owed since one failed and a firewall reload since one could not be launched (issue #4598: Core owns apply
-// retries), and each feed's failed downloads on the day FailuresDay (local date), which the retry cap
-// ingest.skipFeedLimit is compared with. It holds no setting.
+// (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
+// apply's DNSBLIP sets beside the others), whether an apply is owed since one failed and a firewall reload since one could
+// not be launched (issue #4598: Core owns apply retries), and each feed's failed downloads on the day FailuresDay (local
+// date), which the retry cap ingest.skipFeedLimit is compared with. It holds no setting.
 const updaterStateName = "updater.json"
 
 type updaterState struct {
@@ -470,7 +470,7 @@ func (u *updater) applyWindow() error {
 func (u *updater) building() bool { return u.plan.Decision == worklist.Now }
 
 // scope is the Update's scope: a manual Update's, both for any other. A narrow scope runs none of the other side's
-// stages, as today.
+// stages, but a dnsbl one publishes and applies DNSBLIP's sets (issue #4564).
 func (u *updater) scope() string {
 	if u.req.Trigger != "manual" {
 		return "both"
@@ -673,11 +673,13 @@ func (u *updater) ipStage() error {
 }
 
 // publishIP is stages 13 to 16: the IP sets (recompute, suppression, the canonical sets and the Uber unions run inside
-// IPSets.Build), the closing report, and the geo-catalog.
+// IPSets.Build), the closing report, and the geo-catalog. A dnsbl Update builds and publishes DNSBLIP's sets alone, from
+// the lists its DNSBL build just wrote (issue #4564).
 func (u *updater) publishIP() error {
-	if !u.building() || u.scope() == "dnsbl" {
+	if !u.building() {
 		return nil
 	}
+	only := u.scope() == "dnsbl"
 	sets := IPSets{FeedDirs: map[string]string{"ipv4": u.db("original"), "ipv6": u.db("original")}, Folders: u.folders(),
 		StateDir: u.stateDir, Store: u.store}
 	geo, closer, err := CountryLookup(filepath.Join(u.loop.GeoIPDir, "GeoLite2-Country.mmdb"))
@@ -690,10 +692,10 @@ func (u *updater) publishIP() error {
 			Message: "the MaxMind country database cannot be opened: dMax and the reputation stage run without a country lookup"})
 	}
 	out, err := sets.Build(context.Background(), IPInput{Settings: u.snap, Changed: u.changed, GeoSets: u.geoSetsOut,
-		DNSBLIP: u.dnsblOut.DNSBLIP})
+		DNSBLIP: u.dnsblOut.DNSBLIP, DNSBLIPOnly: only})
 	u.ipOut = out
 	u.issues = append(u.issues, out.Issues...)
-	if err != nil {
+	if err != nil || only {
 		return err
 	}
 	u.closing(out.Closing)
@@ -736,10 +738,23 @@ func (u *updater) closing(s *ipset.Sanity) {
 	}
 }
 
+// applyPrefixes are the id prefixes of what the apply is requested to load within the scope: of a dnsbl Update, DNSBLIP's
+// sets alone (issue #4564).
+func (u *updater) applyPrefixes() []string {
+	switch {
+	case u.off: // the apply takes the package's aliases down
+		return nil
+	case u.scope() == "dnsbl":
+		return []string{apply.DNSBLIPPrefix}
+	}
+	return []string{"geo-catalog", "ip-aggregate/", "ip-set/"}
+}
+
 // request is the apply's version 2 request: every ip-set, ip-aggregate and the geo-catalog the store holds, and every
-// removal, within the scope; or, outside the window, the pending mark alone. Taken from the store, it also hands the apply
-// what an earlier Update published and no apply took. While the package is off it lists none of them: the apply takes the
-// package's aliases down. The token is the Updater's own snapshot's, and only an apply Update or a manual Update of both scopes has one (issue #4621).
+// removal, within the scope (applyPrefixes); or, outside the window, the pending mark alone. Taken from the store, it also
+// hands the apply what an earlier Update published and no apply took. While the package is off it lists none of them: the
+// apply takes the package's aliases down. The token is the Updater's own snapshot's, and only an apply Update or a manual
+// Update of both scopes has one (issue #4621).
 func (u *updater) request() (apply.Request, error) {
 	outside := u.plan.Decision == worklist.Pending
 	r := apply.Request{Trigger: u.req.Trigger, Scope: u.scope(), PendingOutsideWindow: outside, Issues: u.issues,
@@ -747,40 +762,38 @@ func (u *updater) request() (apply.Request, error) {
 	if outside {
 		return r, nil
 	}
-	r.Reload = u.state.ReloadOwed && r.Scope != "dnsbl"
+	r.Reload = u.state.ReloadOwed
 	if u.req.Lifecycle != "" { // issue #4599: the apply drops the install record this Update carried; a pkgOp alone is the hooks'
 		r.Lifecycle, r.PkgOp = u.req.Lifecycle, u.req.PkgOp
 	}
-	if r.Scope != "dnsbl" && !u.off {
-		for _, prefix := range []string{"geo-catalog", "ip-aggregate/", "ip-set/"} {
-			ids, err := u.store.IDs(prefix)
-			if err != nil {
-				return r, err
-			}
-			for _, id := range ids {
-				reply, err := u.store.Current(id) // the index alone: the apply reads and checks the bodies itself
-				if err != nil {
-					return r, err
-				}
-				var meta struct {
-					Action    string   `json:"action"`
-					Direction []string `json:"direction"`
-				}
-				if err := json.Unmarshal(reply.Metadata, &meta); err != nil {
-					return r, err
-				}
-				res := apply.Resource{ID: id, Generation: reply.Generation}
-				if id != "geo-catalog" {
-					res.Action, res.Direction, res.Entries = meta.Action, meta.Direction, reply.Entries
-				}
-				r.Resources = append(r.Resources, res)
-			}
-			removed, err := u.store.RemovedIDs(prefix)
-			if err != nil {
-				return r, err
-			}
-			r.Removed = append(r.Removed, removed...)
+	for _, prefix := range u.applyPrefixes() {
+		ids, err := u.store.IDs(prefix)
+		if err != nil {
+			return r, err
 		}
+		for _, id := range ids {
+			reply, err := u.store.Current(id) // the index alone: the apply reads and checks the bodies itself
+			if err != nil {
+				return r, err
+			}
+			var meta struct {
+				Action    string   `json:"action"`
+				Direction []string `json:"direction"`
+			}
+			if err := json.Unmarshal(reply.Metadata, &meta); err != nil {
+				return r, err
+			}
+			res := apply.Resource{ID: id, Generation: reply.Generation}
+			if id != "geo-catalog" {
+				res.Action, res.Direction, res.Entries = meta.Action, meta.Direction, reply.Entries
+			}
+			r.Resources = append(r.Resources, res)
+		}
+		removed, err := u.store.RemovedIDs(prefix)
+		if err != nil {
+			return r, err
+		}
+		r.Removed = append(r.Removed, removed...)
 	}
 	if r.Scope != "ip" {
 		r.DNSBL = u.dnsblOut.DNSBL
@@ -850,7 +863,7 @@ func (u *updater) applyStage() error {
 			u.applyErr = fmt.Errorf("the apply failed: exit status %d", status)
 		}
 	}
-	if exit == apply.Succeeded && !req.PendingOutsideWindow && req.Scope != "dnsbl" {
+	if exit == apply.Succeeded && !req.PendingOutsideWindow {
 		u.requested = &req // recorded once the settle reconciled the result
 	}
 	res, err := apply.ReadResult(result, req)
@@ -896,15 +909,15 @@ func (u *updater) owe(res apply.Result) bool {
 	return paid || reloaded
 }
 
-// unrequested reports whether, inside the apply window and outside a dnsbl scope, the store holds an ip-set, ip-aggregate
-// or geo-catalog generation, or a removal, that no apply that ran to its end was requested to load. An owed apply is not its
-// to start (issue #4598): the scheduler retries it with an apply Update, which builds the DNSBL data this one leaves out.
+// unrequested reports whether, inside the apply window, the store holds a generation within the scope (applyPrefixes), or a
+// removal, that no apply that ran to its end was requested to load. An owed apply is not its to start (issue #4598): the
+// scheduler retries it with an apply Update, which builds the DNSBL data this one leaves out.
 func (u *updater) unrequested() (bool, error) {
 	// the window is read again now: the change detection's reading may have gone stale
-	if !schedule.InApplyWindow(loopNow().Unix(), settingText(u.snap["ingest"], "applyWindow"), u.zone) || u.scope() == "dnsbl" {
+	if !schedule.InApplyWindow(loopNow().Unix(), settingText(u.snap["ingest"], "applyWindow"), u.zone) {
 		return false, nil
 	}
-	for _, prefix := range []string{"geo-catalog", "ip-aggregate/", "ip-set/"} {
+	for _, prefix := range u.applyPrefixes() {
 		ids, err := u.store.IDs(prefix)
 		if err != nil {
 			return false, err
@@ -978,10 +991,23 @@ func (u *updater) settle() error {
 	// Settled: what the apply was requested to load is not requested again (an id it refused is its own issue to raise),
 	// the plan's pending feeds stand, and the markers whose consumers all succeeded are consumed.
 	if r := u.requested; r != nil {
-		u.state.Requested, u.state.RequestedRemoved = map[string]uint64{}, r.Removed
-		for _, res := range r.Resources {
-			u.state.Requested[res.ID] = res.Generation
+		requested, removed := map[string]uint64{}, slices.Clone(r.Removed)
+		if r.Scope == "dnsbl" { // DNSBLIP's sets alone were requested: what the other applies were requested stands
+			for id, g := range u.state.Requested {
+				if !strings.HasPrefix(id, apply.DNSBLIPPrefix) {
+					requested[id] = g
+				}
+			}
+			for _, id := range u.state.RequestedRemoved {
+				if !strings.HasPrefix(id, apply.DNSBLIPPrefix) {
+					removed = append(removed, id)
+				}
+			}
 		}
+		for _, res := range r.Resources {
+			requested[res.ID] = res.Generation
+		}
+		u.state.Requested, u.state.RequestedRemoved = requested, removed
 	}
 	if err := u.pendingAfter(u.plan.PendingFeeds); err != nil {
 		return err

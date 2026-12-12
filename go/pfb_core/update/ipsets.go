@@ -55,6 +55,11 @@ type IPInput struct {
 	// ($pfb['existing'], pfblockerng_apply.inc:1833-1844) and in the IP stage (:3710, :4411). nil is not supplied: the prune
 	// then leaves the DNSBLIP lists of the class folders alone; non-nil (empty when DNSBLIP is off) lets it remove them.
 	DNSBLIP []GeoSet
+	// DNSBLIPOnly is a dnsbl Update's (issue #4564), which supplies no GeoSets: DNSBLIP's sets alone are built, published or
+	// removed, and DNSBLIP's lists alone are written or pruned. No IP feed's list is read and the pipeline's state is neither
+	// resumed nor saved, so the sets are suppressed (with a deny action) but deduplicated against no other list: no other set
+	// is applied with them.
+	DNSBLIPOnly bool
 }
 
 // IPOut is what the IP sets published.
@@ -94,8 +99,9 @@ type ipState struct {
 
 var classes = []string{"deny", "permit", "match", "native"}
 
-// Build builds and publishes every IP set of the snapshot. An id the store held under ip-set/ or ip-aggregate/ that this
-// Update does not publish is removed. A store that fails a write fails Build; the sets published before stay published.
+// Build builds and publishes every IP set of the snapshot, or DNSBLIP's alone with in.DNSBLIPOnly. An id the store held
+// under ip-set/ or ip-aggregate/ (with in.DNSBLIPOnly: under DNSBLIP's prefix) that no group of this Update holds is removed.
+// A store that fails a write fails Build; the sets published before stay published.
 func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	var out IPOut
 	for _, dir := range []string{s.FeedDirs["ipv4"], s.FeedDirs["ipv6"], s.Folders["deny"], s.Folders["permit"],
@@ -120,7 +126,10 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	if err != nil {
 		return out, err
 	}
-	st := s.loadState()
+	var st ipState
+	if !in.DNSBLIPOnly {
+		st = s.loadState()
+	}
 	var order, changed []string
 	inputs := map[string]string{}
 	for i, g := range groups {
@@ -143,7 +152,8 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	// the one after a loss build every member. Today's pass waits for a feed change or a Force Reload after a policy change.
 	settings := cfg.Settings
 	settings.Geo = nil
-	policyDigest := digestOf(fmt.Sprintf("%+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
+	// "dnsblip-last" names pMax's ownership order: a state saved under the order before issue #4564 is recomputed
+	policyDigest := digestOf(fmt.Sprintf("dnsblip-last %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
 	if !slices.Equal(order, st.Order) || policyDigest != st.Policy {
 		changed = order
 	}
@@ -151,8 +161,10 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	pass := p.Pass(changed, nil)
 	out.Closing = pass.Closing
 	next := p.State()
-	if err := s.saveState(ipState{Order: order, Inputs: inputs, Policy: policyDigest, Snap: next.Snap, Deny: next.Deny, Master: next.Master}); err != nil {
-		return out, err
+	if !in.DNSBLIPOnly {
+		if err := s.saveState(ipState{Order: order, Inputs: inputs, Policy: policyDigest, Snap: next.Snap, Deny: next.Deny, Master: next.Master}); err != nil {
+			return out, err
+		}
 	}
 
 	// Each set's lists as they stand after the recompute and the suppression.
@@ -185,11 +197,13 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			}
 		}
 	}
-	if err := s.prune(final, in.DNSBLIP != nil); err != nil {
+	if err := s.prune(final, in.DNSBLIP != nil, in.DNSBLIPOnly); err != nil {
 		return out, err
 	}
-	if err := s.pruneOriginals(final, in.DNSBLIP != nil); err != nil {
-		return out, err
+	if !in.DNSBLIPOnly {
+		if err := s.pruneOriginals(final, in.DNSBLIP != nil); err != nil {
+			return out, err
+		}
 	}
 	if err := s.writeListsDigest(); err != nil {
 		return out, err
@@ -201,7 +215,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		meta    map[string]any
 	}
 	var pubs []pub
-	builtBy := map[string]bool{} // each id published, and whether a set the loop builds holds it
+	builtBy := map[string]bool{} // each id a group holds, and whether a set the loop builds holds it
 	for _, generated := range []bool{true, false} {
 		for i, g := range groups {
 			if g.generated != generated {
@@ -209,6 +223,10 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			}
 			id, ok := apply.SetID(g.group, g.family)
 			byLoop, taken := builtBy[id]
+			if in.DNSBLIPOnly && !generated && !byLoop {
+				builtBy[id] = false // published by no dnsbl Update, nor removed: a group stored as DNSBLIP keeps its set (#4593)
+				continue
+			}
 			switch {
 			case !ok:
 				out.Issues = append(out.Issues, apply.Issue{Resource: "ip-set/" + g.group + "/" + g.family, Stage: "apply",
@@ -232,8 +250,10 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		}
 	}
 	var aggregates []string
-	for _, r := range rows(policy["aggregates"]) {
-		aggregates = append(aggregates, str(r, "class"))
+	if !in.DNSBLIPOnly {
+		for _, r := range rows(policy["aggregates"]) {
+			aggregates = append(aggregates, str(r, "class"))
+		}
 	}
 	for _, c := range classes {
 		if !slices.Contains(aggregates, c) {
@@ -265,7 +285,11 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		out.Resources = append(out.Resources, r)
 	}
 	slices.SortFunc(out.Resources, func(a, b apply.Resource) int { return strings.Compare(a.ID, b.ID) })
-	for _, prefix := range []string{"ip-aggregate/", "ip-set/"} {
+	prefixes := []string{"ip-aggregate/", "ip-set/"}
+	if in.DNSBLIPOnly {
+		prefixes = []string{apply.DNSBLIPPrefix}
+	}
+	for _, prefix := range prefixes {
 		current, err := s.Store.IDs(prefix)
 		if err != nil {
 			return out, err
@@ -275,7 +299,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			return out, err
 		}
 		for _, id := range current {
-			if !published[id] {
+			if _, held := builtBy[id]; !held && !published[id] { // an aggregate is published, held by no group
 				if err := s.Store.Remove(id); err != nil {
 					return out, err
 				}
@@ -344,6 +368,12 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 			if custom {
 				names = append(names, g.group+"_custom"+suffix)
 			}
+			if in.DNSBLIPOnly { // no list of it is read: it holds its id alone (issue #4564)
+				if len(names) > 0 {
+					out = append(out, g)
+				}
+				continue
+			}
 			for j, name := range names {
 				if generatedName[name] {
 					res.Issues = append(res.Issues, apply.Issue{Resource: "feed/" + kind + ":" + name, Stage: "apply", Code: "list_name_taken",
@@ -378,7 +408,7 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 // prune deletes each list of a class folder that no list of that class names now, as today's orphan prune does
 // (pfblockerng_apply.inc:1962-2035, the <folder>/<name>.txt of a header $pfb['existing'] no longer holds). A continent's list
 // is the GeoIP stage's and is left to it.
-func (s IPSets) prune(final map[string]map[string]string, dnsblip bool) error {
+func (s IPSets) prune(final map[string]map[string]string, dnsblip, only bool) error {
 	for class, lists := range final {
 		files, err := filepath.Glob(filepath.Join(s.Folders[class], "*.txt"))
 		if err != nil {
@@ -386,7 +416,7 @@ func (s IPSets) prune(final map[string]map[string]string, dnsblip bool) error {
 		}
 		for _, f := range files {
 			name := strings.TrimSuffix(filepath.Base(f), ".txt")
-			if _, ok := lists[name]; ok || otherStages(name, dnsblip) {
+			if _, ok := lists[name]; ok || otherStages(name, dnsblip) || only && name != "DNSBLIP_v4" && name != "DNSBLIP_v6" {
 				continue
 			}
 			if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {

@@ -1283,8 +1283,12 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   the store holds an `ip-set`, `ip-aggregate` or `geo-catalog` generation, or a removal, that no apply which ran to its end
   (exit status 0) was requested to load: `updater.json` records each such request, so an id the apply refuses is not
   requested again until it changes. The request lists what the store holds, so such an Update applies what an earlier
-  one published. A narrow scope runs none of the other side's stages, as today:
-  an `ip` Update builds and publishes nothing of DNSBL, a `dnsbl` Update nothing of the IP sets. The `pre` hook fires
+  one published. A narrow scope runs none of the other side's stages but one: an `ip` Update builds and publishes nothing
+  of DNSBL; a `dnsbl` Update parses no IP feed and builds no continent set, but publishes DNSBLIP's sets
+  (`ip-set/DNSBLIP/*`), and only those, built from the lists its DNSBL build wrote alone: with a deny action suppressed,
+  but deduplicated against no IP group's or continent's list, since none of their sets is applied with them, until the
+  next Update of scope `ip` or `both`. Its request lists them alone (issue #4564).
+  What its apply was requested to load is recorded beside what the other applies were. The `pre` hook fires
   only when a pass runs. Exit status 75 of the apply makes the Update `skipped`, 2 fails it; what an apply that failed
   otherwise reported is settled before the Update fails. The pending token handed to the apply is the Core Updater's own
   snapshot's, as the settings read gave it, and only an `apply` Update or a `manual` Update of scope `both` hands one:
@@ -1351,7 +1355,8 @@ writes no result and exits 2. A field that is `null` is absent; an unknown field
 
 `resources` and `removed` hold at most 2,048 ids together, so that the report of every request accepted fits one result line
 (below). `scope` does not constrain what the request lists (`scope: "dnsbl"` with an `ip-set` is accepted): the validator
-checks the request's shape, and the apply honours `scope` when it acts. Each of `resources` and `removed` is still
+checks the request's shape, and the apply honours `scope` when it acts: `dnsbl` acts on DNSBLIP's sets
+(`ip-set/DNSBLIP/*`) alone (issue #4564). Each of `resources` and `removed` is still
 refused over 4,096 entries with `<list> holds more than 4096 entries`, a check that runs before the combined bound.
 
 For an `apply` Update or a `manual` Update of scope `both`, Core writes `pendingToken` as the settings read gave it (`platform.pendingToken`) and does not validate it. The apply reads

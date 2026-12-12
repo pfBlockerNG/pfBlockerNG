@@ -1990,9 +1990,10 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    not succeed, an apply that throws included, and after a deferral only when it cleared the flag;
 2. runs `pfb_apply_enter()` (DNS configuration lock unavailable: exit 75, every lock it took released), then
    `pfb_apply_settings()`;
-3. unless the scope is `dnsbl`: walks config.xml for the aliases it expects (`pfb_outpost_expected_aliases()`:
+3. walks config.xml for the aliases it expects (`pfb_outpost_expected_aliases()`:
    continents, IP groups with DNSBLIP, aggregates, with their alias objects and rule templates as the apply builds
-   them). A resource whose alias is not expected, whose action or direction disagrees with config.xml (decision 2), or
+   them); a `dnsbl` scope acts on its request's DNSBLIP resources and removals (`ip-set/DNSBLIP/*`) alone (issue #4564).
+   A resource whose alias is not expected, whose action or direction disagrees with config.xml (decision 2), or
    whose request entries exceed `system/maximumtableentries` fails with stage `apply` and is not fetched. The others
    are fetched one by one (`pfb_outpost_fetch()`), each new mirror staged beside the old one: a body whose entries
    exceed the limit fails and its staged file is removed, and an unreachable or unavailable Core API, or a body

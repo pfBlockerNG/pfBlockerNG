@@ -6660,88 +6660,92 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 	$work = "{$pfb['outpostdir']}/" . PFB_OUTPOST_WORK_DIR;
 	$applied = $fetched = $removals = $removed = [];
 	$catalog = NULL;
+	if ($request['scope'] === 'dnsbl') {
+		// issue #4564: a dnsbl Update acts on DNSBLIP's sets alone, which its DNSBL build's lists make
+		$dnsblip = static fn (array $item): bool => str_starts_with($item['id'], 'ip-set/DNSBLIP/');
+		$request['resources'] = array_values(array_filter($request['resources'], $dnsblip));
+		$request['removed'] = array_values(array_filter($request['removed'], $dnsblip));
+	}
 	try {
-		if ($request['scope'] !== 'dnsbl') {
-			foreach ($request['resources'] as $i => $resource) {
-				$id = $resource['id'];
-				$alias = $resource['alias'] ?? NULL;
-				if ($alias === NULL) {
-					$mirror = "{$pfb['outpostdir']}/" . PFB_OUTPOST_CATALOG_FILE;
-				} else {
-					$want = $expected[$alias] ?? NULL;
-					$direction = $resource['direction'] ?? NULL;
-					if ($direction !== NULL) {
-						sort($direction);
-					}
-					if ($want === NULL) {
-						$fail($id, 'apply', "{$alias} is not an alias the configuration holds");
-						continue;
-					}
-					// decision 2 on #4037: the rules come from config.xml, so a set is never loaded behind another action's rule
-					if ($want['action'] !== $resource['action'] || $want['direction'] !== $direction) {
-						$fail($id, 'apply', "the action or direction of {$alias} changed since the Update read the settings");
-						continue;
-					}
-					if ($resource['entries'] > $limit) {
-						$fail($id, 'apply', "{$resource['entries']} entries exceed the firewall's table entries limit of {$limit}");
-						continue;
-					}
-					$mirror = "{$pfb['aliasdir']}/{$alias}.txt";
+		foreach ($request['resources'] as $i => $resource) {
+			$id = $resource['id'];
+			$alias = $resource['alias'] ?? NULL;
+			if ($alias === NULL) {
+				$mirror = "{$pfb['outpostdir']}/" . PFB_OUTPOST_CATALOG_FILE;
+			} else {
+				$want = $expected[$alias] ?? NULL;
+				$direction = $resource['direction'] ?? NULL;
+				if ($direction !== NULL) {
+					sort($direction);
 				}
-				$dir = "{$work}/{$i}";
-				if (!is_dir($dir) && !@mkdir($dir, 0700, TRUE)) {
-					$fail($id, 'fetch', "{$dir} cannot be created");
+				if ($want === NULL) {
+					$fail($id, 'apply', "{$alias} is not an alias the configuration holds");
 					continue;
 				}
-				$got = ($seams['fetch'] ?? 'pfb_outpost_fetch')($id, $cursors[$id] ?? NULL, $mirror, $dir, $socket, stage: TRUE);
-				if (!$got['ok']) {
-					// a body that is unavailable once its item answered (the generation is known) is Core not serving, as a call that is
-					if ($got['failure'] === 'unreachable' || $got['failure'] === 'core_unavailable'
-						|| ($got['failure'] === 'unavailable' && $got['generation'] !== NULL)) {
-						pfb_logger("\n Outpost apply deferred: the Core API did not serve {$id}: {$got['error']}\n", 1);
-						return PFB_EXIT_LOCKED;
-					}
-					$fail($id, 'fetch', (string) $got['error']);
+				// decision 2 on #4037: the rules come from config.xml, so a set is never loaded behind another action's rule
+				if ($want['action'] !== $resource['action'] || $want['direction'] !== $direction) {
+					$fail($id, 'apply', "the action or direction of {$alias} changed since the Update read the settings");
 					continue;
 				}
-				if ($got['kind'] === 'not_found') {	// the resource left the configuration (spec section 8.2)
-					if ($alias !== NULL) {	// an alias that is not expected failed above
-						$fail($id, 'apply', $held($alias));
-					} else {
-						$removals[$id] = NULL;
-					}
+				if ($resource['entries'] > $limit) {
+					$fail($id, 'apply', "{$resource['entries']} entries exceed the firewall's table entries limit of {$limit}");
 					continue;
 				}
-				$current = pfb_outpost_generation_cmp((string) $got['generation'], $resource['generation']) === 0;
-				// applied echoes the request's generation string; the cursor keeps Core's
-				$asked = ['id' => $id, 'current' => $current, 'asked' => $resource['generation']];
-				if ($got['kind'] === 'unchanged') {
-					// unchanged answers the cursor sent, so the mirror is its body: a table a failed operation left behind, or one
-					// pf lost, is replaced from it (an empty IP set's, from its placeholder; an empty aggregate is never padded, so
-					// its empty table is its set)
-					if ($alias !== NULL && (isset($stuck[$alias]['apply'])
-						|| ($cursors[$id]['entries'] > 0 || str_starts_with($id, 'ip-set/')) && pfb_pfctl_table_empty($alias))) {
-						$fetched[$alias] = $asked + ['kind' => 'unchanged', 'mirror' => $mirror, 'staged' => NULL] + $cursors[$id];
-					} elseif ($current) {
-						$applied[$id] = $resource['generation'];
-					}
-				} elseif ($alias === NULL) {
-					$catalog = $asked + $got;
-				} elseif ($got['entries'] > $limit) {
-					@unlink((string) $got['staged']);
-					$fail($id, 'apply', "{$got['entries']} entries exceed the firewall's table entries limit of {$limit}");
-				} else {
-					$fetched[$alias] = $asked + $got;
-				}
+				$mirror = "{$pfb['aliasdir']}/{$alias}.txt";
 			}
-			foreach ($request['removed'] as $gone) {
-				$alias = $gone['alias'] ?? NULL;
-				if ($alias !== NULL && isset($expected[$alias])) {
-					$fail($gone['id'], 'apply', $held($alias));
-					continue;
-				}
-				$removals[$gone['id']] = $alias;
+			$dir = "{$work}/{$i}";
+			if (!is_dir($dir) && !@mkdir($dir, 0700, TRUE)) {
+				$fail($id, 'fetch', "{$dir} cannot be created");
+				continue;
 			}
+			$got = ($seams['fetch'] ?? 'pfb_outpost_fetch')($id, $cursors[$id] ?? NULL, $mirror, $dir, $socket, stage: TRUE);
+			if (!$got['ok']) {
+				// a body that is unavailable once its item answered (the generation is known) is Core not serving, as a call that is
+				if ($got['failure'] === 'unreachable' || $got['failure'] === 'core_unavailable'
+					|| ($got['failure'] === 'unavailable' && $got['generation'] !== NULL)) {
+					pfb_logger("\n Outpost apply deferred: the Core API did not serve {$id}: {$got['error']}\n", 1);
+					return PFB_EXIT_LOCKED;
+				}
+				$fail($id, 'fetch', (string) $got['error']);
+				continue;
+			}
+			if ($got['kind'] === 'not_found') {	// the resource left the configuration (spec section 8.2)
+				if ($alias !== NULL) {	// an alias that is not expected failed above
+					$fail($id, 'apply', $held($alias));
+				} else {
+					$removals[$id] = NULL;
+				}
+				continue;
+			}
+			$current = pfb_outpost_generation_cmp((string) $got['generation'], $resource['generation']) === 0;
+			// applied echoes the request's generation string; the cursor keeps Core's
+			$asked = ['id' => $id, 'current' => $current, 'asked' => $resource['generation']];
+			if ($got['kind'] === 'unchanged') {
+				// unchanged answers the cursor sent, so the mirror is its body: a table a failed operation left behind, or one
+				// pf lost, is replaced from it (an empty IP set's, from its placeholder; an empty aggregate is never padded, so
+				// its empty table is its set)
+				if ($alias !== NULL && (isset($stuck[$alias]['apply'])
+					|| ($cursors[$id]['entries'] > 0 || str_starts_with($id, 'ip-set/')) && pfb_pfctl_table_empty($alias))) {
+					$fetched[$alias] = $asked + ['kind' => 'unchanged', 'mirror' => $mirror, 'staged' => NULL] + $cursors[$id];
+				} elseif ($current) {
+					$applied[$id] = $resource['generation'];
+				}
+			} elseif ($alias === NULL) {
+				$catalog = $asked + $got;
+			} elseif ($got['entries'] > $limit) {
+				@unlink((string) $got['staged']);
+				$fail($id, 'apply', "{$got['entries']} entries exceed the firewall's table entries limit of {$limit}");
+			} else {
+				$fetched[$alias] = $asked + $got;
+			}
+		}
+		foreach ($request['removed'] as $gone) {
+			$alias = $gone['alias'] ?? NULL;
+			if ($alias !== NULL && isset($expected[$alias])) {
+				$fail($gone['id'], 'apply', $held($alias));
+				continue;
+			}
+			$removals[$gone['id']] = $alias;
 		}
 
 		// Every resource is fetched: the staged mirrors replace the old ones

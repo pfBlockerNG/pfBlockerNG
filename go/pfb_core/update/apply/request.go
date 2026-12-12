@@ -36,7 +36,7 @@ func leftOut(n int) Issue {
 // Encode writes issues in the form the apply keeps and leaves out what does not fit, and the token as it is.
 type Request struct {
 	Trigger              string          // "scheduled", "manual", "apply" or "retry"
-	Scope                string          // "ip", "dnsbl" or "both": a dnsbl scope lists no resource or removal, an ip scope no DNSBL
+	Scope                string          // "ip", "dnsbl" or "both": a dnsbl scope lists DNSBLIP's sets alone (#4564), an ip scope no DNSBL
 	PendingToken         json.RawMessage // the settings store's token, written verbatim and never looked inside; nil or empty for none
 	PendingOutsideWindow bool
 	Reload               bool // the firewall reload an earlier apply reported not launched (issue #4598): the apply launches it
@@ -267,6 +267,16 @@ func field(s string) string {
 	return string(b)
 }
 
+// DNSBLIPPrefix is the id prefix of DNSBLIP's sets, the IP sets a dnsbl Update publishes and applies (issue #4564).
+const DNSBLIPPrefix = "ip-set/DNSBLIP/"
+
+// dnsblipOnly is whether every id r lists, as a resource or a removal, is one of DNSBLIP's sets: all a dnsbl scope lists
+// (issue #4564).
+func (r Request) dnsblipOnly() bool {
+	other := func(id string) bool { return !strings.HasPrefix(id, DNSBLIPPrefix) }
+	return !slices.ContainsFunc(r.Removed, other) && !slices.ContainsFunc(r.Resources, func(res Resource) bool { return other(res.ID) })
+}
+
 // check refuses what the apply would refuse. An issue's stage is Core's own word and must be one of the contract's stages: an unknown stage is a programming error and
 // refuses the request, while issue text never does.
 func (r Request) check() error {
@@ -275,8 +285,8 @@ func (r Request) check() error {
 		return fmt.Errorf("the trigger %q is not one of scheduled, manual, apply, retry", r.Trigger)
 	case !slices.Contains([]string{"ip", "dnsbl", "both"}, r.Scope):
 		return fmt.Errorf("the scope %q is not one of ip, dnsbl, both", r.Scope)
-	case r.Scope == "dnsbl" && (len(r.Resources) > 0 || len(r.Removed) > 0):
-		return errors.New("a dnsbl scope lists no resource and no removed id")
+	case r.Scope == "dnsbl" && !r.dnsblipOnly():
+		return errors.New("a dnsbl scope lists DNSBLIP's sets alone")
 	case r.Scope == "ip" && r.DNSBL != nil:
 		return errors.New("an ip scope carries no dnsbl object")
 	case r.Lifecycle != "" && (r.Lifecycle != "install" || r.PkgOp != "" && !slices.Contains(pkgOps, r.PkgOp)),

@@ -158,6 +158,16 @@ own side's stages. DNSBL downloads are kept in `dnsbl` under the database folder
 decides. The loop runs only with the `pfb-core` flag `--update-loop`, which the rc script does not pass: it passes the
 loop's folders, so a real Update still runs the `--update-cmd` program alone (`protocol.md` "On pfSense").*
 
+*Amendment 2026-12-11 (issue #4564, owner): a `dnsbl` Update also publishes and applies DNSBLIP's sets
+(`ip-set/DNSBLIP/ipv4` and `ipv6`), and only those, from the lists its DNSBL build just wrote. It parses no IP feed,
+builds no continent set and puts no row of theirs in DNSBLIP's. DNSBLIP's lists go through a pipeline of their own: with a
+deny action suppressed, but deduplicated against no IP group's or continent's list, since none of their sets is applied with
+them; the next Update of scope `ip` or `both` deduplicates them again when deduplication is on. No IP group's coverage rests
+on DNSBLIP's set: it comes last wherever feeds compete for an address, pMax's /24 included, and the first `ip` or `both`
+Update after an upgrade recomputes a saved state that gave DNSBLIP such a /24. A `dnsbl` Update builds no `ip-aggregate` set,
+so one keeps the DNSBLIP rows it held until the next `ip` or `both` Update. Besides DNSBLIP's sets and lists, only the digest
+of every class folder's lists (`ip_lists.xxhash128`) is written: the pipeline's state is not saved.*
+
 *Amendment 2026-11-28 (issue #3977): the rc script passes `--update-loop` and `--main-log /var/log/pfblockerng/pfblockerng.log`,
 so a real Update is the loop, which runs `--update-cmd` once as the Outpost apply. Core refuses `--update-cmd` without
 `--update-loop`, and the Outpost serves only the version 2 request. Before the work list, under the Update lock, the loop
