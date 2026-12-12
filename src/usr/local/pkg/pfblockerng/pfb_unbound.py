@@ -8043,6 +8043,9 @@ def _is_referral(rep: reply_info) -> bool:
 def plant_safesearch_cname(qstate: Any, response: Any) -> bool:
     """Swap an upstream A/AAAA reply for a SafeSearch CNAME name (duckduckgo.com) for a CNAME to its safe variant.
 
+    Only when the client asked for that name: an alias of it can be another service, which the safe address does not
+    serve.
+
     Unbound will not chase a CNAME a module answers with (NLnetLabs/unbound #976), but its iterator chases this one
     as if the upstream had sent it, and stores the result itself. Storing it from Python would wait for Unbound's
     cache locks while holding the GIL, which deadlocks with a thread that runs inplace_cb_reply_cache (issue #4663).
@@ -8051,7 +8054,7 @@ def plant_safesearch_cname(qstate: Any, response: Any) -> bool:
     if not pfb["safeSearchDB"]:
         return False
     qname, q_type = response.qinfo.qname_str, response.qinfo.qtype
-    if q_type not in (RR_TYPE_A, RR_TYPE_AAAA):
+    if q_type not in (RR_TYPE_A, RR_TYPE_AAAA) or qname.lower() != qstate.qinfo.qname_str.lower():
         return False
     entry = safesearch_entry(qname.rstrip(".").lower())
     if entry is None or entry["A"] != "cname" or not entry["AAAA"]:
@@ -8156,7 +8159,9 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 # CNAME we hand it here (issue #149 / unbound #976), so it goes in place of
                 # the upstream's reply (plant_safesearch_cname).
                 elif isSafeSearch["A"] == "cname":
-                    pass
+                    # An alias of the name can have left its real address in the cache. This
+                    # also stops Unbound's serve-expired answers for the name.
+                    qstate.no_cache_lookup = 1
                 else:
                     if (q_type == RR_TYPE_A and isSafeSearch["A"] != "") or (
                         q_type == RR_TYPE_AAAA and isSafeSearch["AAAA"] == ""
