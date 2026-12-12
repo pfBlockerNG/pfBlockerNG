@@ -133,3 +133,9 @@ decisions (the ADR-06/07 oracles). Full per-phase Context/Decision/Findings/Resu
   the decision path pinned by `tests/` (1019 pytest at Phase 5), PHPStan + PHPUnit
   green, all linters clean.
 - Per-phase records preserved in `RESULTS/01–05`.
+
+## Amendment — 2026-12-12: no unlimited cache (issue #4607)
+
+The owner decision of 2026-12-11 on #4607 retires `0` = unlimited. The maximum is 1000 to 5000000, default 10000.
+An upgrade resets a stored value outside that range to 10000, and the decision cache keeps at most 10000 entries when a
+maximum of 0 or below reaches it.

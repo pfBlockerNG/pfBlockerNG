@@ -652,6 +652,32 @@ func TestInitStandardInstallsOneSnapshotOnEveryPath(t *testing.T) {
 	}
 }
 
+// Issue #4607: there is no unlimited decision cache. A maximum of 0 (or below) that reaches the decider, at start or through a
+// settings swap, still evicts at the 10000 default, so clients querying distinct names cannot grow it without bound.
+func TestADecisionCacheMaximumOfZeroStillBoundsTheCacheAtTheDefault(t *testing.T) {
+	const names = 20000
+	for _, path := range []string{"start", "settings swap"} {
+		for _, c := range []struct {
+			max  int64
+			want int
+		}{{1000, 1000}, {0, 10000}, {-1, 10000}} { // 1000: a configured maximum must still reach the cache
+			max := c.max
+			m := opDnsblModule(t, opEvil, func(s *pfbSettings) { s.decisiondbMax = max })
+			if path == "start" {
+				m.decisionDB = modMain(t, fmt.Sprintf("decisiondb_max = %d", max)).decisionDB // the cache a real ini start builds
+			} else {
+				m.applyLiveSettings(m.snapshot.Load().settings)
+			}
+			for i := range names {
+				opOperate(m, MODULE_EVENT_NEW, opQstate(fmt.Sprintf("n%d.example.org.", i), RR_TYPE_A, "192.0.2.1"))
+			}
+			if n := m.decisionDB.len(); n != c.want {
+				t.Errorf("%s, decisiondb_max = %d: the cache holds %d entries after %d distinct names, want %d", path, max, n, names, c.want)
+			}
+		}
+	}
+}
+
 // --- rebuild_and_swap ---
 
 func opSwapSnapshot(counts, regexCount int, fill func(*snapshot)) func() (*snapshot, error) {

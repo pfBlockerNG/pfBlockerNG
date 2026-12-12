@@ -61,7 +61,7 @@ final class DnsblSettingsSaveRaceTest extends TestCase
 		$result = $this->runScenario('interleave');
 
 		// Then the unrelated posted fields were saved ...
-		$this->assertSame('777', self::at($result['disk'], self::DNSBL . '/pfb_py_cache_max'), 'the posted decision cache cap is saved');
+		$this->assertSame('7777', self::at($result['disk'], self::DNSBL . '/pfb_py_cache_max'), 'the posted decision cache cap is saved');
 		// ... and nothing the other writers saved was put back
 		$this->assertSame('', self::at($result['disk'], self::DNSBL . '/pfb_py_reply'), 'the user\'s Off for DNS Reply Logging stays Off');
 		$this->assertSame('lo0', self::at($result['disk'], 'unbound/active_interface'), 'the Resolver change the other save made is kept');
@@ -106,7 +106,7 @@ final class DnsblSettingsSaveRaceTest extends TestCase
 		$this->assertStringContainsString('another save', $result['inputErrors'][0]);
 		$this->assertSame([['try_lock', 'pfb_dns_config', 10]], $result['events'], 'only the bounded attempt: no read, no write');
 		$this->assertSame('', self::at($result['disk'], self::DNSBL . '/pfb_py_reply'), 'what the other writer saved is untouched');
-		$this->assertNotSame('777', self::at($result['disk'], self::DNSBL . '/pfb_py_cache_max'), 'nothing posted was saved');
+		$this->assertNotSame('7777', self::at($result['disk'], self::DNSBL . '/pfb_py_cache_max'), 'nothing posted was saved');
 	}
 
 	public function testAFailedFreshReadIsAnInputErrorThatSavesNothingAndReleasesTheLock(): void
@@ -117,7 +117,7 @@ final class DnsblSettingsSaveRaceTest extends TestCase
 		$this->assertSame(['try_lock', 'unlock'], array_map(static fn (array $event): string => $event[0], $result['events']),
 			'locked, the read failed, released, never written');
 		$this->assertFalse($result['lockHeld']);
-		$this->assertNotSame('777', self::at($result['disk'], self::DNSBL . '/pfb_py_cache_max'), 'nothing posted was saved');
+		$this->assertNotSame('7777', self::at($result['disk'], self::DNSBL . '/pfb_py_cache_max'), 'nothing posted was saved');
 	}
 
 	public function testAWriteThatThrowsStillReleasesTheConfigLock(): void

@@ -265,7 +265,7 @@ func TestInitStandardReadsStringIntAndFloatKeys(t *testing.T) {
 	want.tldAllowList = []string{"com", "net"}
 	modDiff(t, "string, int and float keys", modMust(t, dir).pfb, want)
 
-	// 0 is a valid decisiondb_max (an unbounded cache).
+	// 0 parses as itself; the cache bounds it at the default (issue #4607).
 	m := modMain(t, "decisiondb_max = 0")
 	if m.pfb.decisiondbMax != 0 {
 		t.Errorf("decisiondb_max = %d, want 0", m.pfb.decisiondbMax)

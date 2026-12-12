@@ -405,14 +405,25 @@ type lruItem[V any] struct {
 	value V
 }
 
-// lruCache is the bounded, LRU-evicting store for decisionDB. Recency is bumped on both get and set; once maxsize
-// is exceeded the least-recently-used entry is evicted (maxsize <= 0: unbounded). Python takes the lock only when
-// the module runs threaded; an uncontended sync.Mutex costs nothing, so every operation takes it.
+// lruCache is the bounded, LRU-evicting store for decisionDB: get and set bump recency, and past bound() the
+// least-recently-used entry is evicted. Python locks only when threaded; an uncontended sync.Mutex costs nothing, so
+// every operation takes it.
 type lruCache[V any] struct {
 	mu      sync.Mutex
 	maxsize int
 	items   map[string]*list.Element // Value is *lruItem[V]
 	order   *list.List               // front = least recently used
+}
+
+// decisionDBMaxDefault is the decision cache's size when none is configured, and its bound for a maximum of 0 or below.
+const decisionDBMaxDefault = 10000
+
+// bound is the most entries the cache holds; the caller holds c.mu.
+func (c *lruCache[V]) bound() int {
+	if c.maxsize > 0 {
+		return c.maxsize
+	}
+	return decisionDBMaxDefault
 }
 
 func newLruCache[V any](maxsize int) *lruCache[V] {
@@ -440,7 +451,7 @@ func (c *lruCache[V]) set(key string, value V) {
 	} else {
 		c.items[key] = c.order.PushBack(&lruItem[V]{key: key, value: value})
 	}
-	if 0 < c.maxsize && c.maxsize < len(c.items) {
+	if len(c.items) > c.bound() {
 		oldest := c.order.Front()
 		c.order.Remove(oldest)
 		delete(c.items, oldest.Value.(*lruItem[V]).key)
@@ -492,7 +503,7 @@ func (c *lruCache[V]) resize(maxsize int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.maxsize = maxsize
-	for 0 < c.maxsize && c.maxsize < len(c.items) {
+	for len(c.items) > c.bound() {
 		oldest := c.order.Front()
 		c.order.Remove(oldest)
 		delete(c.items, oldest.Value.(*lruItem[V]).key)

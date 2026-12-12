@@ -395,7 +395,7 @@ func newModuleSettings(statsDir string) pfbSettings {
 	p.pslIncludePrivate = true
 	p.pslFeedPrivatePolicy = "honor"
 	p.pslFeedIcannPolicy = "honor"
-	p.decisiondbMax = 10000
+	p.decisiondbMax = decisionDBMaxDefault
 
 	p.pfbPyDnsbl = filepath.Join(statsDir, DNSBLStatsFile)
 	p.pfbPyResolver = filepath.Join(statsDir, ResolverStatsFile)

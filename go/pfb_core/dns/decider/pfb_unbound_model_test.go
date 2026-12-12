@@ -760,13 +760,14 @@ func TestLruCache(t *testing.T) {
 			t.Errorf("after set(a, 1): contains=%v get=(%d, %v) len=%d", c.contains("a"), v, ok, c.len())
 		}
 	})
-	t.Run("unbounded_when_maxsize_zero", func(t *testing.T) {
-		c := newLruCache[int](0)
-		for i := range 1000 {
+	t.Run("resize_to_zero_evicts_down_to_the_default", func(t *testing.T) { // issue #4607
+		c := newLruCache[int](20000)
+		for i := range 12000 {
 			c.set(fmt.Sprint(i), i)
 		}
-		if c.len() != 1000 {
-			t.Errorf("len = %d, want 1000", c.len())
+		c.resize(0)
+		if c.len() != decisionDBMaxDefault || c.contains("1999") || !c.contains("2000") {
+			t.Errorf("right after resize(0): len = %d, want %d with the oldest 2000 evicted", c.len(), decisionDBMaxDefault)
 		}
 	})
 	t.Run("evicts_lru_at_cap", func(t *testing.T) {

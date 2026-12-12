@@ -44,7 +44,7 @@ func initialized(t *testing.T) (*Store, string) {
 	t.Helper()
 	dir := t.TempDir()
 	st := open(t, dir)
-	if _, err := st.Initialize(t.Context(), changes(t, `{"dns": {"decisionCacheMax": 500}}`)); err != nil {
+	if _, err := st.Initialize(t.Context(), changes(t, `{"dns": {"decisionCacheMax": 5000}}`)); err != nil {
 		t.Fatalf("Initialize: %v", err)
 	}
 	return st, dir
@@ -94,7 +94,7 @@ func TestTheSchemaNamesEveryDnsFieldWithItsTypeAndDefault(t *testing.T) {
 		"pslIncludePrivate": "bool true", "pslAllowPrivate": "bool false",
 		"pslFeedPrivatePolicy": `enum "honor" [ignore apex honor]`, "pslFeedIcannPolicy": `enum "honor" [ignore apex honor]`,
 		"idnMode": `enum "off" [off confusable on]`, "idnBlockMalicious": "bool true", "idnEscalateSuspicious": "bool false",
-		"decisionCacheMax": "int 10000 0..5000000", "cnameValidation": "bool false",
+		"decisionCacheMax": "int 10000 1000..5000000", "cnameValidation": "bool false",
 		"control": "bool false", "controlLegacy": "bool false requires control", "regexCap": "bool false",
 		"metricsClientIp": "bool false",
 		"noAaaa":          "bool false", "noAaaaList": "list []", "groupPolicy": "bool false", "groupPolicyBypassList": "list []", // #4036
@@ -155,7 +155,7 @@ func validationFields(err error) []string {
 
 func TestInitializeTakesSettingsOnceAndRefusesASecondTime(t *testing.T) {
 	st := open(t, t.TempDir())
-	res, err := st.Initialize(t.Context(), changes(t, `{"dns": {"decisionCacheMax": 500, "idnMode": "confusable"}}`))
+	res, err := st.Initialize(t.Context(), changes(t, `{"dns": {"decisionCacheMax": 5000, "idnMode": "confusable"}}`))
 	if err != nil {
 		t.Fatalf("Initialize: %v", err)
 	}
@@ -163,14 +163,14 @@ func TestInitializeTakesSettingsOnceAndRefusesASecondTime(t *testing.T) {
 		t.Errorf("revision after Initialize = %d, want 1", res.Revision)
 	}
 	dns := projection(t, get(t, st, "dns"), "dns")
-	if dns.Value["decisionCacheMax"] != int64(500) || dns.Value["idnMode"] != "confusable" ||
+	if dns.Value["decisionCacheMax"] != int64(5000) || dns.Value["idnMode"] != "confusable" ||
 		dns.Value["replyLogging"] != true {
 		t.Errorf("dns after Initialize = %s, want the given values and the defaults", jsonOf(t, dns))
 	}
-	if _, err := st.Initialize(t.Context(), changes(t, `{"dns": {"decisionCacheMax": 7}}`)); !isConflict(err) {
+	if _, err := st.Initialize(t.Context(), changes(t, `{"dns": {"decisionCacheMax": 7000}}`)); !isConflict(err) {
 		t.Errorf("second Initialize = %v, want a conflict", err)
 	}
-	if snap := get(t, st, "dns"); snap.Revision != 1 || projection(t, snap, "dns").Value["decisionCacheMax"] != int64(500) {
+	if snap := get(t, st, "dns"); snap.Revision != 1 || projection(t, snap, "dns").Value["decisionCacheMax"] != int64(5000) {
 		t.Errorf("the refused Initialize changed the store: %s", jsonOf(t, snap))
 	}
 }
@@ -217,7 +217,7 @@ func TestAnInvalidChangeSetIsRejectedWhole(t *testing.T) {
 func TestSaveAdvancesTheRevisionAndOnlyTheChangedProjectionsGeneration(t *testing.T) {
 	st, _ := initialized(t)
 	before := get(t, st)
-	res, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"decisionCacheMax": 500}, "feedauth": {"user": "u"}}`))
+	res, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"decisionCacheMax": 5000}, "feedauth": {"user": "u"}}`))
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -361,7 +361,7 @@ func TestCrashHelperProcess(t *testing.T) {
 		os.Exit(2)
 	}
 	beforeRename = func() { os.Exit(42) }
-	_, _ = st.Save(t.Context(), 1, changes(t, `{"dns": {"decisionCacheMax": 777}}`))
+	_, _ = st.Save(t.Context(), 1, changes(t, `{"dns": {"decisionCacheMax": 7777}}`))
 	os.Exit(3) // the save returned: the hook never ran
 }
 
@@ -375,15 +375,15 @@ func TestACrashDuringASaveLeavesThePreviousRevisionReadable(t *testing.T) {
 		t.Fatalf("the child = %v, want it killed (exit 42) inside the save", err)
 	}
 	partial, err := os.ReadFile(filepath.Join(dir, storeFile+".tmp"))
-	if err != nil || !strings.Contains(string(partial), "777") {
+	if err != nil || !strings.Contains(string(partial), "7777") {
 		t.Fatalf("the interrupted save left no new store beside the old one (%v): the crash was not inside the write", err)
 	}
 	st := open(t, dir)
 	snap := get(t, st)
-	if snap.Revision != 1 || projection(t, snap, "dns").Value["decisionCacheMax"] != int64(500) {
-		t.Errorf("after the crash = %s, want revision 1 with decisionCacheMax 500", jsonOf(t, snap))
+	if snap.Revision != 1 || projection(t, snap, "dns").Value["decisionCacheMax"] != int64(5000) {
+		t.Errorf("after the crash = %s, want revision 1 with decisionCacheMax 5000", jsonOf(t, snap))
 	}
-	if _, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"decisionCacheMax": 9}}`)); err != nil {
+	if _, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"decisionCacheMax": 9000}}`)); err != nil {
 		t.Errorf("the store takes the next save after a crash: %v", err)
 	}
 }

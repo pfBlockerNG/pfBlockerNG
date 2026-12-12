@@ -262,7 +262,8 @@ func (z *sanitizer) keep(fields []Field, item map[string]json.RawMessage) bool {
 }
 
 // upgraded is what a load validates of a projection's stored values: its retired fields dropped, each legacy token, in list
-// items too, read as its current value, and each Sanitize field stripped (z). The API never applies it.
+// items too, read as its current value, each OutOfRangeDefault integer outside its range read as the default, and each
+// Sanitize field stripped (z). The API never applies it.
 func upgraded(p Projection, given map[string]json.RawMessage, z *sanitizer) map[string]json.RawMessage {
 	out := maps.Clone(given)
 	for _, name := range p.Retired {
@@ -307,6 +308,11 @@ func upgradedValue(f Field, raw json.RawMessage, z *sanitizer) json.RawMessage {
 			return b
 		}
 		return raw
+	}
+	var n int64
+	if f.OutOfRangeDefault && f.Min != nil && f.Max != nil && json.Unmarshal(raw, &n) == nil && (n < *f.Min || n > *f.Max) {
+		b, _ := json.Marshal(f.Default)
+		return b
 	}
 	var token string
 	if len(f.Legacy) > 0 && json.Unmarshal(raw, &token) == nil {

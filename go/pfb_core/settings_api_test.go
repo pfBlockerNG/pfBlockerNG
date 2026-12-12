@@ -72,7 +72,7 @@ func TestTheSettingsMethodsOverTheAPI(t *testing.T) {
 	wantError(t, h.post("/v1/SaveSettings", `{"requestId":"s0","expectedRevision":0,"changes":{"dns":{"control":true}}}`),
 		http.StatusConflict, codeConflict)
 
-	init := h.post("/v1/InitializeSettings", `{"requestId":"i1","settings":{"dns":{"decisionCacheMax":500}}}`)
+	init := h.post("/v1/InitializeSettings", `{"requestId":"i1","settings":{"dns":{"decisionCacheMax":5000}}}`)
 	if init.status != http.StatusOK || !bytes.Contains(init.body, []byte(`"revision":1`)) ||
 		!bytes.Contains(init.body, []byte(`"resourceId":"settings/dns"`)) {
 		t.Fatalf("InitializeSettings = %d %s, want revision 1 with settings/dns", init.status, init.body)
@@ -110,8 +110,8 @@ func TestTheSettingsMethodsOverTheAPI(t *testing.T) {
 		t.Fatalf("GetSettings: %v\n%s", err, got.body)
 	}
 	if !snap.Initialized || snap.Revision != 2 || len(snap.Projections) != 1 || snap.Projections[0].Generation == initialGeneration ||
-		snap.Projections[0].Value["control"] != true || snap.Projections[0].Value["decisionCacheMax"] != float64(500) {
-		t.Errorf("GetSettings = %s, want revision 2 (the replay ran once), a dns generation other than %d, control on, cap 500",
+		snap.Projections[0].Value["control"] != true || snap.Projections[0].Value["decisionCacheMax"] != float64(5000) {
+		t.Errorf("GetSettings = %s, want revision 2 (the replay ran once), a dns generation other than %d, control on, cap 5000",
 			got.body, initialGeneration)
 	}
 	wantError(t, h.post("/v1/GetSettings", `{"projectionIds":["nosuch"]}`), http.StatusBadRequest, codeInvalidArgument,

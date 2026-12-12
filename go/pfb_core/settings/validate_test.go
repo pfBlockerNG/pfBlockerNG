@@ -37,7 +37,7 @@ func TestValidateAcceptsAValidChangeAndWritesNothing(t *testing.T) {
 	before := get(t, st)
 	file := storeBytes(t, dir)
 
-	if err := st.Validate(changes(t, `{"dns": {"control": true, "decisionCacheMax": 700}}`)); err != nil {
+	if err := st.Validate(changes(t, `{"dns": {"control": true, "decisionCacheMax": 7000}}`)); err != nil {
 		t.Fatalf("Validate = %v, want nil", err)
 	}
 
@@ -46,8 +46,8 @@ func TestValidateAcceptsAValidChangeAndWritesNothing(t *testing.T) {
 		t.Errorf("Get after Validate:\n have %s\n want %s", jsonOf(t, after), jsonOf(t, before))
 	}
 	dns := projection(t, after, "dns")
-	if after.Revision != 1 || dns.Value["control"] != false || dns.Value["decisionCacheMax"] != int64(500) {
-		t.Errorf("after Validate: revision %d, dns %+v, want revision 1, control off, cap 500", after.Revision, dns)
+	if after.Revision != 1 || dns.Value["control"] != false || dns.Value["decisionCacheMax"] != int64(5000) {
+		t.Errorf("after Validate: revision %d, dns %+v, want revision 1, control off, cap 5000", after.Revision, dns)
 	}
 	if !bytes.Equal(storeBytes(t, dir), file) {
 		t.Error("Validate changed settings.json")
@@ -70,6 +70,9 @@ func TestValidateSaysWhatSaveWouldSay(t *testing.T) {
 		{"cache a fraction", `{"dns": {"decisionCacheMax": 1.5}}`, true},
 		{"cache null is the default", `{"dns": {"decisionCacheMax": null}}`, false},
 		{"cache at the maximum", `{"dns": {"decisionCacheMax": 5000000}}`, false},
+		{"cache 0, formerly unlimited", `{"dns": {"decisionCacheMax": 0}}`, true},
+		{"cache below the minimum", `{"dns": {"decisionCacheMax": 999}}`, true},
+		{"cache at the minimum", `{"dns": {"decisionCacheMax": 1000}}`, false},
 		{"idnMode outside the enum", `{"dns": {"idnMode": "all"}}`, true},
 		{"idnMode empty", `{"dns": {"idnMode": ""}}`, true},
 		{"idnMode in the enum", `{"dns": {"idnMode": "on"}}`, false},

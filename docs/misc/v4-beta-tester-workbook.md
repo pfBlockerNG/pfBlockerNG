@@ -571,7 +571,8 @@ Under **DNS Bypass Prevention**:
 ### DNS caching
 
 - **Decision cache max entries** — how many domain decisions DNSBL remembers
-  (default 10 000)
+  (default 10 000, allowed 1 000 to 5 000 000). There is no unlimited setting:
+  an upgrade resets a saved 0, or any other value outside the range, to 10 000
 
 The old **Clear Resolver Cache** setting is gone: pfB-DNS takes new DNSBL
 data without it.

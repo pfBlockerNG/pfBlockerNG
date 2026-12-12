@@ -112,13 +112,13 @@ func isBackendError(err error) *BackendError {
 }
 
 func TestLoadReadsTheAdapterAtStart(t *testing.T) {
-	f := newFakeAdapter(t, readReply(t, 7, map[string]any{"control": true, "decisionCacheMax": 500}))
+	f := newFakeAdapter(t, readReply(t, 7, map[string]any{"control": true, "decisionCacheMax": 5000}))
 	st := loadFake(t, f, 0)
 	snap := get(t, st)
 	dns := projection(t, snap, "dns")
-	if !snap.Initialized || snap.Revision != 7 || dns.Value["control"] != true || dns.Value["decisionCacheMax"] != int64(500) ||
+	if !snap.Initialized || snap.Revision != 7 || dns.Value["control"] != true || dns.Value["decisionCacheMax"] != int64(5000) ||
 		dns.Value["replyLogging"] != true {
-		t.Errorf("Get = %s, want initialized at revision 7 with control on, cap 500 and the defaults", jsonOf(t, snap))
+		t.Errorf("Get = %s, want initialized at revision 7 with control on, cap 5000 and the defaults", jsonOf(t, snap))
 	}
 	if got := f.request(); got != `{"version":1,"op":"read"}` {
 		t.Errorf("the adapter was sent %s, want the version 1 read request", got)
@@ -299,7 +299,7 @@ func TestAFailingAdapterFailsTheCallAndKeepsTheLastValues(t *testing.T) {
 		{name: "revision a string", reply: `{"version":1,"revision":"3","settings":{}}`, want: "revision"},
 		{name: "settings missing", reply: `{"version":1,"revision":8}`, want: "settings"},
 		{name: "an unknown key", reply: `{"version":1,"revision":8,"settings":{},"extra":1}`, want: "not one JSON object"},
-		{name: "an invalid value", reply: `{"version":1,"revision":8,"settings":{"dns":{"decisionCacheMax":-1}}}`, want: "dns.decisionCacheMax"},
+		{name: "an invalid value", reply: `{"version":1,"revision":8,"settings":{"dns":{"decisionCacheMax":1.5}}}`, want: "dns.decisionCacheMax"},
 		{name: "an unknown projection", reply: `{"version":1,"revision":8,"settings":{"nosuch":{}}}`, want: "nosuch"},
 		{name: "an unknown field", reply: `{"version":1,"revision":8,"settings":{"dns":{"nosuch":1}}}`, want: "dns.nosuch"},
 		{name: "a projection that is not an object", reply: `{"version":1,"revision":8,"settings":{"dns":[]}}`, want: "not one JSON object"},
@@ -341,7 +341,7 @@ func TestAFailingAdapterFailsTheCallAndKeepsTheLastValues(t *testing.T) {
 }
 
 func TestLoadFailsWhenTheAdapterDoes(t *testing.T) {
-	f := newFakeAdapter(t, `{"version":1,"revision":8,"settings":{"dns":{"decisionCacheMax":-1}}}`)
+	f := newFakeAdapter(t, `{"version":1,"revision":8,"settings":{"dns":{"decisionCacheMax":1.5}}}`)
 	if st, err := Load(&AdapterBackend{Path: f.path}, Production()); err == nil || st != nil ||
 		!strings.Contains(err.Error(), "dns.decisionCacheMax") {
 		t.Errorf("Load over a reply with an invalid value = %v, %v, want no store and an error naming dns.decisionCacheMax", st, err)
