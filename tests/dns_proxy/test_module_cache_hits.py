@@ -3,6 +3,9 @@
 Unbound stores the real answer of a CNAME chain, and of every name on it, before the module can judge the chain, and
 answers later queries from that cache without running the module's operate(). A listed name must stay blocked there
 too, and the answers of names that are not listed must keep coming from the cache.
+
+Issue #4663: so must a SafeSearch redirect, which Unbound has to store itself. Storing it from Python waits for a cache
+lock while holding the GIL, and that deadlocked Unbound.
 """
 
 from __future__ import annotations
@@ -10,6 +13,8 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +29,7 @@ from frontend_constants import (
     DNSBL_IPV6,
     FILTERED_CLIENT,
     GP_BYPASS_INI,
+    SAFESEARCH_CSV,
     write_module_dir,
 )
 from frontend_helpers import FakeAuthoritative, FakeUnbound, build_query, udp_exchange
@@ -83,6 +89,7 @@ def dnsbl(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFacto
     write_module_dir(shaped)
     with (shaped / "pfb_unbound.ini").open("a", encoding="utf-8") as ini:
         ini.write(GP_BYPASS_INI)
+    (shaped / "pfb_py_ss.txt").write_text(SAFESEARCH_CSV, encoding="utf-8")
     sources = json.loads((shaped / "pfb_py_sources.json").read_text(encoding="utf-8"))
     sources["config"]["user_whitelist"] = [WHITELISTED_ALIAS.rstrip(".")]
     (shaped / "pfb_py_sources.json").write_text(json.dumps(sources), encoding="utf-8")
@@ -105,6 +112,7 @@ def dnsbl(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFacto
     use-syslog: no
     logfile: ""
     verbosity: 1
+    num-threads: 4
     module-config: "{request.param}"
 python:
     python-script: "pfb_unbound.py"
@@ -184,3 +192,41 @@ def test_a_chain_that_reaches_no_listed_name_is_answered_from_the_cache(dnsbl: D
     again = [dnsbl.ask(client, name, A) for client in (FILTERED_CLIENT, OTHER_CLIENT) for name in (alias, target)]
     assert again == [first, first[1:]] * 2, f"repeat queries: {again!r}"
     assert len(dnsbl.upstream.queries) == asked_upstream, f"asked again: {dnsbl.upstream.queries[asked_upstream:]!r}"
+
+
+DUCK, SAFE_DUCK, DUCK_ALIAS = "duck.example.", "safe.duck.example.", "duck-alias.example."
+SAFE_ANSWER = _records(f"{DUCK} 300 IN CNAME {SAFE_DUCK}", _rr(SAFE_DUCK, A, "192.0.2.88"))
+
+
+def test_a_safesearch_redirect_holds_after_an_alias_of_the_name_and_is_cached(dnsbl: DnsblUnbound) -> None:
+    dnsbl.resolves_to(DUCK_ALIAS, DUCK, A)
+    dnsbl.upstream.zone[(SAFE_DUCK, A)] = [_rr(SAFE_DUCK, A, "192.0.2.88")]
+    dnsbl.ask(FILTERED_CLIENT, DUCK_ALIAS, A, cd=dnsbl.validates)
+    first = dnsbl.ask(FILTERED_CLIENT, DUCK, A, cd=dnsbl.validates)
+    assert first == SAFE_ANSWER, f"after the alias: {first!r}"
+    asked_upstream = len(dnsbl.upstream.queries)
+    again = [dnsbl.ask(client, DUCK, A, cd=dnsbl.validates) for client in (FILTERED_CLIENT, OTHER_CLIENT)]
+    assert again == [SAFE_ANSWER] * 2, f"repeat queries: {again!r}"
+    assert len(dnsbl.upstream.queries) == asked_upstream, f"asked again: {dnsbl.upstream.queries[asked_upstream:]!r}"
+
+
+def test_a_safesearch_redirect_does_not_hang_unbound(dnsbl: DnsblUnbound) -> None:
+    """The answer expires every second, so one thread resolves the name while the others serve it from the cache."""
+    name = "big.example."  # not a name whose answer an earlier test left in the cache
+    dnsbl.upstream.zone |= {(n, A): [f"{n} 1 IN A 192.0.2.77"] for n in (name, "big-target.example.")}
+    stop = time.monotonic() + 10
+    failures: list[BaseException] = []
+
+    def client() -> None:
+        try:
+            while time.monotonic() < stop and not failures:
+                dnsbl.ask(OTHER_CLIENT, name, A)
+        except BaseException as exc:
+            failures.append(exc)
+
+    clients = [threading.Thread(target=client) for _ in range(16)]
+    for thread in clients:
+        thread.start()
+    for thread in clients:
+        thread.join()
+    assert failures == [], f"Unbound stopped answering: {failures!r}"

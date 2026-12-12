@@ -1,4 +1,3 @@
-import builtins
 import contextlib
 import dataclasses
 import json
@@ -3653,10 +3652,10 @@ class TestSafeSearchCnameRedirect:
         Given SafeSearch is enabled
         And 'duckduckgo.com' is a CNAME entry -> 'safe.duckduckgo.com'
         And the entry carries baked #2-fallback IPs (v4 203.0.113.7 / v6 2001:db8::7)
-      Unbound will not chase a module-handed CNAME (#976), so the redirect runs
-      post-resolution (MODDONE) in two phases: phase 1 plants the CNAME in cache and
-      restarts the iterator; phase 2 finalizes the chased answer (DNSSEC re-stamped),
-      or, when the chase yields no address, answers from the baked fallback IP.
+      Unbound will not chase a module-handed CNAME (#976), so the redirect runs in two
+      phases: phase 1 swaps the upstream's reply for the CNAME, which the iterator then
+      chases; phase 2 (MODDONE) finalizes the chased answer (DNSSEC re-stamped), or,
+      when there is no chased address, answers from the baked fallback IP.
     """
 
     TARGET = "safe.duckduckgo.com"
@@ -3668,27 +3667,6 @@ class TestSafeSearchCnameRedirect:
             entry["v4"] = v4
             entry["v6"] = v6
         pfb_unbound.safeSearchDB["duckduckgo.com"] = entry
-
-    @staticmethod
-    def _spy_cache(monkeypatch: Any, *, store_fails: bool = False) -> dict[str, Any]:
-        calls: dict[str, Any] = {"store": [], "invalidate": 0}
-
-        def store_spy(qs: Any, qi: Any, rep: Any, ref: int) -> bool:
-            # Delegate to the real stub FIRST so its fidelity checks (the
-            # authoritative-reply refusal, the None falsy failure -- issue
-            # #747) still guard these call sites; only then record the call.
-            result = storeQueryInCache(qs, qi, rep, ref)
-            calls["store"].append(ref)
-            # store_fails simulates real Unbound's silent falsy failure (a NULL
-            # msgrep / dns_cache_store failure -- issue #749) without disturbing
-            # the fidelity checks the delegated call above still performed.
-            return False if store_fails else result
-
-        monkeypatch.setattr(builtins, "storeQueryInCache", store_spy)
-        monkeypatch.setattr(
-            builtins, "invalidateQueryInCache", lambda qs, qi: calls.update(invalidate=calls["invalidate"] + 1)
-        )
-        return calls
 
     @staticmethod
     def _reply(qname: str, *, cname: bool, has_a: bool) -> types.SimpleNamespace:
@@ -3742,89 +3720,80 @@ class TestSafeSearchCnameRedirect:
         # non-bogus or the validator SERVFAILs it (issue #149 class).
         assert qstate.return_msg.rep.security == 2, f"expected 2, got {qstate.return_msg.rep.security!r}"
 
-    def test_phase1_plants_cname_and_restarts(self, monkeypatch: Any) -> None:
-        # Phase 1 (When the resolved answer does not yet carry our CNAME): plant the
-        # synthetic 'duckduckgo.com -> CNAME -> safe.duckduckgo.com' into the cache as a
-        # REFERRAL and restart the iterator so it chases the target itself.
-        self._enable()
-        calls = self._spy_cache(monkeypatch)
-        qstate = make_qstate("duckduckgo.com.", qtype=RR_A, return_msg=None)
-        rcd = pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
-        assert rcd is True, f"expected True, got {rcd!r}"
-        assert qstate.ext_state[0] == MODULE_RESTART_NEXT, (
-            f"expected {MODULE_RESTART_NEXT!r}, got {qstate.ext_state[0]!r}"
-        )
-        assert qstate.no_cache_store == 1, f"expected 1, got {qstate.no_cache_store!r}"
-        assert calls["store"] == [1], f"expected [1], got {calls['store']!r}"  # is_referral=1
-        assert calls["invalidate"] == 1, f"expected 1, got {calls['invalidate']!r}"
-        assert any("IN CNAME safe.duckduckgo.com" in a for a in DNSMessage.instances[-1].answer), (
-            f"expected a match in {DNSMessage.instances[-1].answer!r}"
-        )
+    @staticmethod
+    def _upstream_reply(qname: str, qtype: int) -> types.SimpleNamespace:
+        real = types.SimpleNamespace(security=0, an_numrrsets=0, rrsets=[], flags=0, ttl=300)
+        return types.SimpleNamespace(qinfo=types.SimpleNamespace(qname_str=qname, qtype=qtype), rep=real)
 
-    def test_first_pass_store_failure_falls_back_to_baked_ip(self, monkeypatch: Any) -> None:
-        # issue #749: When the phase-1 planted-referral store fails (real Unbound's
-        # silent falsy failure -- a NULL msgrep / dns_cache_store failure), Then the
-        # redirect must NOT restart the iterator on a referral that isn't actually in
-        # cache (a fruitless plant/restart cycle) -- it answers from the #2 baked IP
-        # instead, same as the phase-2 no-address fallback.
+    @pytest.mark.parametrize("qtype", [RR_A, RR_AAAA], ids=["a", "aaaa"])
+    def test_phase1_swaps_the_upstream_reply_for_the_cname(self, qtype: int) -> None:
+        # The asked name, or an alias of it: the reply is for the SafeSearch name either way.
         self._enable()
-        self._spy_cache(monkeypatch, store_fails=True)
-        qstate = make_qstate("duckduckgo.com.", qtype=RR_A, return_msg=None)
-        rcd = pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
-        assert rcd is True, f"expected True, got {rcd!r}"
+        for asked in ("duckduckgo.com.", "alias.com."):
+            qstate, response = make_qstate(asked, qtype=qtype), self._upstream_reply("DuckDuckGo.com.", qtype)
+            assert pfb_unbound.inplace_cb_query_response(qstate, response) is True
+            assert response.rep is qstate.return_msg.rep, f"{asked}: the upstream's own reply was kept"
+            assert DNSMessage.instances[-1].answer == ["DuckDuckGo.com. 3600 IN CNAME safe.duckduckgo.com"], (
+                f"{asked}: got {DNSMessage.instances[-1].answer!r}"
+            )
+
+    def test_phase1_keeps_every_other_upstream_reply(self) -> None:
+        self._enable()
+        pfb_unbound.safeSearchDB["forcesafe.com"] = {"A": "1.2.3.4", "AAAA": ""}
+        pfb_unbound.safeSearchDB["nx.com"] = {"A": "nxdomain", "AAAA": ""}
+        for name, qtype in (
+            ("duckduckgo.com.", RR_TXT),
+            ("safe.duckduckgo.com.", RR_A),
+            ("normal.com.", RR_A),
+            ("forcesafe.com.", RR_A),
+            ("nx.com.", RR_A),
+        ):
+            response = self._upstream_reply(name, qtype)
+            real = response.rep
+            pfb_unbound.inplace_cb_query_response(make_qstate(name, qtype=qtype), response)
+            assert response.rep is real, f"{name} type {qtype}: the reply was swapped"
+
+    def test_phase1_still_reports_an_upstream_block_of_the_name(self, monkeypatch: Any) -> None:
+        self._enable()
+        pfb_unbound.pfb["forwarding"] = True
+        logged: list[str] = []
+        monkeypatch.setattr(pfb_unbound, "_log_upstream_block", lambda name, *a, **k: logged.append(name))
+        response = self._upstream_reply("duckduckgo.com.", RR_A)
+        response.rep.flags = 3  # NXDOMAIN without RA
+        pfb_unbound.inplace_cb_query_response(make_qstate("duckduckgo.com.", qtype=RR_A), response)
+        assert logged == ["duckduckgo.com"], f"got {logged!r}"
+
+    @pytest.mark.parametrize(
+        ("qtype", "answer"), [(RR_A, "IN A 203.0.113.7"), (RR_AAAA, "IN AAAA 2001:db8::7")], ids=["a", "aaaa"]
+    )
+    def test_no_upstream_reply_gets_the_baked_ip(self, qtype: int, answer: str) -> None:
+        # Every upstream timed out, so no reply was swapped.
+        self._enable()
+        qstate = make_qstate("duckduckgo.com.", qtype=qtype, return_msg=None)
+        assert pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None) is True
         assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
-        assert any("IN A 203.0.113.7" in a for a in DNSMessage.instances[-1].answer), (
-            f"expected a match in {DNSMessage.instances[-1].answer!r}"
-        )
+        assert any(answer in a for a in DNSMessage.instances[-1].answer), f"got {DNSMessage.instances[-1].answer!r}"
 
-    def test_first_pass_store_failure_without_baked_ip_errors(self, monkeypatch: Any) -> None:
-        # issue #749: the without-baked side of the pair above -- when the referral
-        # store fails AND there is no baked IP to fall back on, the query must end in
-        # MODULE_ERROR, NEVER MODULE_RESTART_NEXT (restarting on a referral that was
-        # never actually cached is the fruitless-loop failure mode being fixed).
-        self._enable(v4="", v6="")
-        self._spy_cache(monkeypatch, store_fails=True)
-        qstate = make_qstate("duckduckgo.com.", qtype=RR_A, return_msg=None)
-        rcd = pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
-        assert rcd is True, f"expected True, got {rcd!r}"
-        assert qstate.ext_state[0] == MODULE_ERROR, f"expected {MODULE_ERROR!r}, got {qstate.ext_state[0]!r}"
-        assert qstate.ext_state[0] != MODULE_RESTART_NEXT, (
-            f"expected != {MODULE_RESTART_NEXT!r}, got {qstate.ext_state[0]!r}"
+    @pytest.mark.parametrize(
+        ("qtype", "v4", "v6"), [(RR_A, "", ""), (RR_AAAA, "203.0.113.7", "")], ids=["no-baked", "other-family-only"]
+    )
+    def test_an_answer_that_was_never_redirected_is_an_error_without_a_baked_ip(
+        self, qtype: int, v4: str, v6: str
+    ) -> None:
+        # SafeSearch never hands out the real address just because it has no safe one of that family.
+        self._enable(v4=v4, v6=v6)
+        qstate = make_qstate(
+            "duckduckgo.com.", qtype=qtype, return_msg=self._reply("duckduckgo.com.", cname=False, has_a=True)
         )
-
-    def test_first_pass_store_failure_aaaa_falls_back_to_baked_v6(self, monkeypatch: Any) -> None:
-        # issue #749: the AAAA leg of the store-failure fallback -- the baked answer
-        # must come from the v6 column for an AAAA query.
-        self._enable()
-        self._spy_cache(monkeypatch, store_fails=True)
-        qstate = make_qstate("duckduckgo.com.", qtype=RR_AAAA, return_msg=None)
-        rcd = pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
-        assert rcd is True, f"expected True, got {rcd!r}"
-        assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
-        assert any("IN AAAA 2001:db8::7" in a for a in DNSMessage.instances[-1].answer), (
-            f"expected a match in {DNSMessage.instances[-1].answer!r}"
-        )
-
-    def test_first_pass_store_failure_aaaa_without_baked_v6_errors(self, monkeypatch: Any) -> None:
-        # issue #749: family mismatch -- the entry has a baked v4 but the AAAA query
-        # can only use the (empty) v6 column, so the fallback declines and the query
-        # fails CLOSED (MODULE_ERROR), documenting the deliberate qtype-strict choice:
-        # SafeSearch never resolves unsafely just because the other family has an IP.
-        self._enable(v4="203.0.113.7", v6="")
-        self._spy_cache(monkeypatch, store_fails=True)
-        qstate = make_qstate("duckduckgo.com.", qtype=RR_AAAA, return_msg=None)
-        rcd = pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
-        assert rcd is True, f"expected True, got {rcd!r}"
+        assert pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None) is True
         assert qstate.ext_state[0] == MODULE_ERROR, f"expected {MODULE_ERROR!r}, got {qstate.ext_state[0]!r}"
 
     def test_phase2_success_restamps_dnssec_and_finishes(self, monkeypatch: Any) -> None:
         # Phase 2 success (the AFTER of phase 1): the iterator chased our CNAME to an
         # address. Force rep.security to insecure (the synthesized hop is unsigned;
-        # without this a signed original zone would go bogus -> SERVFAIL), re-cache as a
-        # final answer (is_referral=0), and finish.
+        # without this a signed original zone would go bogus -> SERVFAIL) and finish.
         self._enable()
         monkeypatch.setattr(pfb_unbound, "convert_other", lambda b: self.TARGET)
-        calls = self._spy_cache(monkeypatch)
         qstate = make_qstate(
             "duckduckgo.com.", qtype=RR_A, return_msg=self._reply("duckduckgo.com.", cname=True, has_a=True)
         )
@@ -3836,8 +3805,6 @@ class TestSafeSearchCnameRedirect:
         assert qstate.return_msg.rep.security == sec_status_insecure, (
             f"expected {sec_status_insecure!r}, got {qstate.return_msg.rep.security!r}"
         )
-        assert calls["store"] == [0], f"expected [0], got {calls['store']!r}"  # is_referral=0 (final answer)
-        assert calls["invalidate"] == 1, f"expected 1, got {calls['invalidate']!r}"
 
     def test_phase2_bypassed_client_finishes_without_storing_the_chased_answer(self, monkeypatch: Any) -> None:
         # issue #3508: the redirected answer a Group Policy bypassed client receives must not
@@ -3845,7 +3812,6 @@ class TestSafeSearchCnameRedirect:
         # operate(), instead of its block.
         self._enable()
         monkeypatch.setattr(pfb_unbound, "convert_other", lambda b: self.TARGET)
-        calls = self._spy_cache(monkeypatch)
         pfb_unbound._load_gp_bypass_list(TestGroupPolicyBypassCidr._config("10.0.0.0/24"))
         qstate = make_qstate(
             "duckduckgo.com.",
@@ -3853,43 +3819,14 @@ class TestSafeSearchCnameRedirect:
             q_ip="10.0.0.77",
             return_msg=self._reply("duckduckgo.com.", cname=True, has_a=True),
         )
-        qstate.no_cache_store = 1  # as phase 1 (the plant + restart) leaves it
+        qstate.no_cache_store = 1  # as the bypassed client's first pass leaves it
         rcd = pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
         assert rcd is True, f"expected True, got {rcd!r}"
         assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
         assert qstate.return_msg.rep.security == sec_status_insecure, (
             f"expected {sec_status_insecure!r}, got {qstate.return_msg.rep.security!r}"
         )
-        assert calls["store"] == [], f"expected [], got {calls['store']!r}"
         assert qstate.no_cache_store == 1, f"expected 1, got {qstate.no_cache_store!r}"
-
-    def test_phase2_recache_failure_still_finishes(self, monkeypatch: Any) -> None:
-        # issue #749: When the post-restart final-answer re-cache store fails, Then the
-        # already-built, already-validated reply must still be returned as-is -- a cache
-        # failure must not SERVFAIL a valid answer -- but a warning is logged so the
-        # failure is observable.
-        self._enable()
-        monkeypatch.setattr(pfb_unbound, "convert_other", lambda b: self.TARGET)
-        self._spy_cache(monkeypatch, store_fails=True)
-        log_calls: list[str] = []
-        monkeypatch.setattr(builtins, "log_info", lambda msg: log_calls.append(str(msg)))
-        qstate = make_qstate(
-            "duckduckgo.com.", qtype=RR_A, return_msg=self._reply("duckduckgo.com.", cname=True, has_a=True)
-        )
-        rcd = pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
-        assert rcd is True, f"expected True, got {rcd!r}"
-        assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
-        assert qstate.return_rcode == RCODE_NOERROR, f"expected {RCODE_NOERROR!r}, got {qstate.return_rcode!r}"
-        assert qstate.return_msg.rep.security == sec_status_insecure, (
-            f"expected {sec_status_insecure!r}, got {qstate.return_msg.rep.security!r}"
-        )
-        # The failable evidence: THE re-cache warning was actually emitted
-        # (FINISHED/NOERROR/security alone are already true before the fix -- this store
-        # failure is otherwise silently swallowed). Match the warning text itself, not
-        # just the qname, so an unrelated future log line can't green this test.
-        assert any("failed to re-cache" in msg and "duckduckgo.com" in msg for msg in log_calls), (
-            f"expected a match in {log_calls!r}"
-        )
 
     def test_phase2_baked_fallback_when_chase_has_no_address_a(self, monkeypatch: Any) -> None:
         # #2 fallback (When the chase yields only a bare CNAME, no address): answer the
