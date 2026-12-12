@@ -85,7 +85,6 @@ if TYPE_CHECKING:
         RR_TYPE_ANY,
         RR_TYPE_TXT,
         DNSMessage,
-        invalidateQueryInCache,
         log_err,
         log_info,
         log_warn,
@@ -100,7 +99,6 @@ if TYPE_CHECKING:
         reply_info,
         sec_status_indeterminate,
         sec_status_insecure,
-        storeQueryInCache,
     )
 
 global pfb
@@ -4304,6 +4302,9 @@ def inplace_cb_query_response(qstate: Any, response: Any, **kwargs: Any) -> bool
     try:
         snap = _snapshot
         rep = getattr(response, "rep", None)
+        flags = getattr(rep, "flags", None)  # the upstream's own, whatever replaces its reply below
+        if rep is not None and plant_safesearch_cname(qstate, response):
+            rep = response.rep
         # A referral has no answer, and pfB-DNS reports only a reply's flags: neither has anything to keep back.
         if pfb.get("python_blacklist") and getattr(rep, "an_numrrsets", 0) and _reaches_blocked_name(response, snap):
             # Unbound stores no message with TTL 0, and a chain gets the lowest TTL of its parts. Unlike
@@ -4314,7 +4315,6 @@ def inplace_cb_query_response(qstate: Any, response: Any, **kwargs: Any) -> bool
                 rep.rrsets[i].entry.data.ttl = 0
         if not pfb.get("forwarding"):
             return True
-        flags = getattr(rep, "flags", None) if rep is not None else None
         if not isinstance(flags, int):
             return True
         rcode = flags & 0x000F
@@ -8033,27 +8033,32 @@ def _safesearch_baked_fallback(id: int, qstate: module_qstate, q_type: Any, isSa
     return True
 
 
+def plant_safesearch_cname(qstate: Any, response: Any) -> bool:
+    """Swap an upstream A/AAAA reply for a SafeSearch CNAME name (duckduckgo.com) for a CNAME to its safe variant.
+
+    Unbound will not chase a CNAME a module answers with (NLnetLabs/unbound #976), but its iterator chases this one
+    as if the upstream had sent it, and stores the result itself. Storing it from Python would wait for Unbound's
+    cache locks while holding the GIL, which deadlocks with a thread that runs inplace_cb_reply_cache (issue #4663).
+    The built message is also left in qstate.return_msg. Returns True if the reply was swapped.
+    """
+    if not pfb["safeSearchDB"]:
+        return False
+    qname, q_type = response.qinfo.qname_str, response.qinfo.qtype
+    if q_type not in (RR_TYPE_A, RR_TYPE_AAAA):
+        return False
+    entry = safesearch_entry(qname.rstrip(".").lower())
+    if entry is None or entry["A"] != "cname" or not entry["AAAA"]:
+        return False
+    msg = DNSMessage(qname, q_type, RR_CLASS_IN, PKT_QR | PKT_RD | PKT_RA)
+    msg.answer.append("{} 3600 IN CNAME {}".format(qname, entry["AAAA"]))
+    if not msg.set_return_msg(qstate):
+        return False
+    response.rep = qstate.return_msg.rep
+    return True
+
+
 def safesearch_cname_redirect(id: int, qstate: module_qstate, q_type: Any, isSafeSearch: Any) -> bool:
-    """SafeSearch CNAME redirect (e.g. duckduckgo.com -> safe.duckduckgo.com).
-
-    Unbound will not chase a CNAME a module hands it (NLnetLabs/unbound #976), so
-    this uses the field-proven nxforward technique post-resolution (MODDONE):
-
-      1. First pass: plant the synthetic ``orig -> CNAME -> target`` into
-         Unbound's message cache as a REFERRAL and restart the iterator
-         (MODULE_RESTART_NEXT) so the ITERATOR chases the target's A/AAAA itself.
-         If the plant fails to store (real Unbound's silent falsy failure --
-         issue #749), restarting would chase a referral that was never actually
-         cached, so this falls back to the baked target IP (#2) instead -- never
-         MODULE_RESTART_NEXT on a failed store.
-      2. Post-restart pass (the answer now carries our CNAME): if the chase
-         produced an address, force ``rep.security`` so the unsigned synthesized
-         hop is not marked bogus (the historical DNSSEC blocker, issue #149),
-         re-cache as a final answer and finish -- a failure to re-cache here
-         (issue #749) only means the chased answer isn't cached, not that the
-         already-built, already-validated reply is invalid, so it still
-         finishes; if the chase produced no address, fall back to the baked
-         target IP (#2).
+    """Finish a SafeSearch CNAME redirect after resolution: the chased answer, or else the baked target IP.
 
     Runs only for A/AAAA queries. Returns True if it took over the query (caller
     must ``return True``), False to let normal processing continue.
@@ -8062,49 +8067,24 @@ def safesearch_cname_redirect(id: int, qstate: module_qstate, q_type: Any, isSaf
     if not target or q_type not in (RR_TYPE_A, RR_TYPE_AAAA):
         return False
 
-    # Post-restart pass: the iterator has chased our planted CNAME.
-    if _ss_answer_has_cname_to(qstate, target):
-        if _ss_answer_has_address(qstate):
-            qstate.return_rcode = RCODE_NOERROR
-            # The orig->target hop is synthesized (unsigned); without this the
-            # validator marks a signed original zone bogus -> SERVFAIL (issue #149).
-            qstate.return_msg.rep.security = sec_status_insecure
-            invalidateQueryInCache(qstate, qstate.qinfo)
-            # A bypassed client's answer stays out of the shared cache (issue #3508).
-            if _gp_bypassed(qstate):
-                qstate.ext_state[id] = MODULE_FINISHED
-                return True
-            qstate.no_cache_store = 0
-            if not storeQueryInCache(qstate, qstate.qinfo, qstate.return_msg.rep, 0):
-                # A cache-store failure must not SERVFAIL an already-built, already-
-                # validated answer -- log it and finish anyway (issue #749).
-                log_info(
-                    "[pfBlockerNG]: SafeSearch: failed to re-cache chased answer for {}".format(qstate.qinfo.qname_str)
-                )
-            qstate.ext_state[id] = MODULE_FINISHED
-            return True
-        # #1 chase yielded only a bare CNAME -> #2 baked fallback.
-        return _safesearch_baked_fallback(id, qstate, q_type, isSafeSearch)
-
-    # First pass: plant the synthetic CNAME referral and restart the iterator.
-    qname = qstate.qinfo.qname_str
-    cname_msg = DNSMessage(qname, q_type, RR_CLASS_IN, PKT_QR | PKT_RD | PKT_RA)
-    cname_msg.answer.append("{} 3600 IN CNAME {}".format(qname, target))
-    if not cname_msg.set_return_msg(qstate):
-        qstate.ext_state[id] = MODULE_ERROR
+    planted = _ss_answer_has_cname_to(qstate, target)
+    if planted and _ss_answer_has_address(qstate):
+        qstate.return_rcode = RCODE_NOERROR
+        # The orig->target hop is synthesized (unsigned); without this the
+        # validator marks a signed original zone bogus -> SERVFAIL (issue #149).
+        qstate.return_msg.rep.security = sec_status_insecure
+        qstate.ext_state[id] = MODULE_FINISHED
         return True
-    invalidateQueryInCache(qstate, qstate.return_msg.qinfo)
-    if not storeQueryInCache(qstate, qstate.return_msg.qinfo, qstate.return_msg.rep, 1):
-        # The planted referral isn't actually in cache -- restarting the iterator
-        # would chase nothing and fruitlessly loop back into this first pass
-        # (issue #749). Fall back to the baked target IP instead of restarting.
-        log_info("[pfBlockerNG]: SafeSearch: failed to store planted CNAME referral for {}".format(qname))
-        if _safesearch_baked_fallback(id, qstate, q_type, isSafeSearch):
+    if not planted and getattr(qstate, "chases_on_restart", False):  # pfB-DNS: it has no iterator
+        if plant_safesearch_cname(qstate, qstate.return_msg):
+            qstate.ext_state[id] = MODULE_RESTART_NEXT
             return True
-        qstate.ext_state[id] = MODULE_ERROR
+    if _safesearch_baked_fallback(id, qstate, q_type, isSafeSearch):
         return True
-    qstate.no_cache_store = 1
-    qstate.ext_state[id] = MODULE_RESTART_NEXT
+    if planted:
+        return False
+    # No upstream replied, so nothing was swapped. Never answer with anything but the safe variant.
+    qstate.ext_state[id] = MODULE_ERROR
     return True
 
 
@@ -8163,10 +8143,9 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                     qstate.ext_state[id] = MODULE_FINISHED
                     return True
 
-                # CNAME redirect (duckduckgo.com / pixabay.com) is deferred to the
-                # post-resolution MODDONE pass (safesearch_cname_redirect): Unbound
-                # will not chase a CNAME we hand it here (issue #149 / unbound #976),
-                # so we plant it in the cache and let the iterator chase the target.
+                # CNAME redirect (duckduckgo.com / pixabay.com): Unbound will not chase a
+                # CNAME we hand it here (issue #149 / unbound #976), so it goes in place of
+                # the upstream's reply (plant_safesearch_cname).
                 elif isSafeSearch["A"] == "cname":
                     pass
                 else:
@@ -8425,13 +8404,7 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
         return True
 
     if event == MODULE_EVENT_MODDONE:
-        # SafeSearch CNAME redirect (duckduckgo.com / pixabay.com). Handled here,
-        # post-resolution, because Unbound will not chase a CNAME the module hands
-        # it (issue #149 / unbound #976): we plant the synthetic CNAME in the cache
-        # and restart the iterator so it chases the target itself. The first pass
-        # (plant + restart) and the second pass (fix DNSSEC + finish, or the baked
-        # fallback) are distinguished inside safesearch_cname_redirect by the
-        # resolved answer.
+        # SafeSearch CNAME redirect (duckduckgo.com / pixabay.com).
         if qstate_valid and pfb["safeSearchDB"]:
             isSafeSearch = safesearch_entry(q_name_original)
             if isSafeSearch is not None and isSafeSearch["A"] == "cname":
