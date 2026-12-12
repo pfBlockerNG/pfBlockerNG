@@ -25,7 +25,7 @@ func qtServe(t *testing.T, dir string, feeds []dnsbl.Feed, set func(*pfbSettings
 		}
 	}, func(s *snapshot) {
 		lists := smallSet()
-		lists.Feeds = feeds
+		lists.Feeds, lists.TLDWildcard, lists.TLDExclusions = feeds, true, []string{"excluded.example.com", "xn--bnk-1ce.com"}
 		built, err := snapshotFromSet(lists, s.settings, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -91,6 +91,8 @@ func TestResolveLeavesDSAndDNSKEYOfAnExactEntryToUnbound(t *testing.T) {
 		{"a Custom_List regex for the exact name", []dnsbl.Feed{custom(exactRegex)}, nil, nil, "", false},
 		{"an exact entry and a regex for the exact name", []dnsbl.Feed{feed("F", "ads.example.com", exactRegex)}, nil, nil, "", false},
 		{"a regex for the exact name, then an exact entry", []dnsbl.Feed{feed("F", exactRegex), feed("G", "ads.example.com")}, nil, nil, "", false},
+		{"a regex for the exact name, then a TLD Exclusion's zone rule", []dnsbl.Feed{feed("F", `/^excluded\.example\.com$/`, "||excluded.example.com^")}, nil, nil, "excluded.example.com", false},
+		{"a TLD Exclusion's zone rule", []dnsbl.Feed{feed("F", "||excluded.example.com^")}, nil, nil, "excluded.example.com", true},
 		{"a TLD the TLD Allow list lacks", []dnsbl.Feed{feed("F", "ads.example.com")}, func(s *pfbSettings) {
 			s.tldAllow, s.tldAllowList = true, []string{"example"}
 		}, nil, "", false},
