@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `f87cf14a0`  dnsbl (4.0): block a listed name for every query type  (#4645) — finished review at `73d13d647`; test-only head after
 - `cbf3d31e6`  pkg: keep the pfB-DNS certificate while pfB-DNS serves it in either mode  (#4638) — quota notice; Codex clean; Leveret failed
 - `62be45eb8`  core: serve every settings change Core reads in pfB-DNS, told or not  (#4641) — quota notice; Codex clean; Leveret failed
 - `c5a2a1d8e`  core, outpost: settle a pending change only from a walk of every feed  (#4644) — quota notice; Codex clean; Leveret failed
