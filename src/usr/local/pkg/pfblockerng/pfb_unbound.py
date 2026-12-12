@@ -7970,8 +7970,8 @@ def safesearch_entry(q_name_original: str) -> Any:
 def _ss_answer_has_cname_to(qstate: module_qstate, target: str) -> bool:
     """True if the resolved answer carries a CNAME pointing at ``target``.
 
-    Identifies the post-restart pass of the SafeSearch CNAME redirect: the
-    iterator has chased the ``orig -> CNAME -> target`` referral we planted, so
+    Identifies the redirected answer of a SafeSearch CNAME name: the
+    iterator has chased the ``orig -> CNAME -> target`` we planted, so
     the answer now contains that CNAME. A genuine answer for the original name
     would not CNAME to our SafeSearch target.
     """
@@ -7993,7 +7993,7 @@ def _ss_answer_has_cname_to(qstate: module_qstate, target: str) -> bool:
 def _ss_answer_has_address(qstate: module_qstate) -> bool:
     """True if the resolved answer carries at least one A/AAAA RRset.
 
-    On the post-restart pass this means the iterator successfully chased the
+    On a redirected answer this means the iterator successfully chased the
     CNAME to the target's address (the #1 live path); its absence means the
     chase produced only a bare CNAME and the #2 baked fallback must answer.
     """
@@ -8010,8 +8010,8 @@ def _ss_answer_has_address(qstate: module_qstate) -> bool:
 def _safesearch_baked_fallback(id: int, qstate: module_qstate, q_type: Any, isSafeSearch: Any) -> bool:
     """#2 fallback: answer a SafeSearch CNAME name with the baked target IP.
 
-    Used when the #1 live chase yields no address (this Unbound refuses to chase
-    a module-planted CNAME, or the target failed to resolve). The baked v4/v6 are
+    Used when the #1 live chase yields no address (the target
+    failed to resolve, or no upstream replied). The baked v4/v6 are
     resolved by PHP at list-build and kept ~15-min-fresh by the freshness cron.
     Returns True if it answered (caller must ``return True``), False to fall
     through (no baked IP available for this qtype).
@@ -8033,6 +8033,13 @@ def _safesearch_baked_fallback(id: int, qstate: module_qstate, q_type: Any, isSa
     return True
 
 
+def _is_referral(rep: reply_info) -> bool:
+    """Whether the reply only names the servers to ask next."""
+    if rep.flags & 0x000F or rep.an_numrrsets or not rep.ns_numrrsets:
+        return False
+    return all(rep.rrsets[i].rk.type_str != "SOA" for i in range(0, rep.ns_numrrsets))
+
+
 def plant_safesearch_cname(qstate: Any, response: Any) -> bool:
     """Swap an upstream A/AAAA reply for a SafeSearch CNAME name (duckduckgo.com) for a CNAME to its safe variant.
 
@@ -8049,6 +8056,8 @@ def plant_safesearch_cname(qstate: Any, response: Any) -> bool:
     entry = safesearch_entry(qname.rstrip(".").lower())
     if entry is None or entry["A"] != "cname" or not entry["AAAA"]:
         return False
+    if _is_referral(response.rep):
+        return False  # a parent zone's: the name's own servers reply next
     msg = DNSMessage(qname, q_type, RR_CLASS_IN, PKT_QR | PKT_RD | PKT_RA)
     msg.answer.append("{} 3600 IN CNAME {}".format(qname, entry["AAAA"]))
     if not msg.set_return_msg(qstate):
@@ -8083,7 +8092,7 @@ def safesearch_cname_redirect(id: int, qstate: module_qstate, q_type: Any, isSaf
         return True
     if planted:
         return False
-    # No upstream replied, so nothing was swapped. Never answer with anything but the safe variant.
+    # Not the redirected answer: no upstream replied, or it is the real one. Only the safe variant may go out.
     qstate.ext_state[id] = MODULE_ERROR
     return True
 
@@ -8398,8 +8407,7 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 # removed from a list (block->allow staleness). The reply is synthetic, so
                 # not caching it costs only the ~1us in-process matcher re-run (the
                 # decisionDB memo still short-circuits re-evaluation), never an upstream
-                # round-trip. Mirrors the SafeSearch CNAME path, the module's only other
-                # no_cache_store.
+                # round-trip.
                 qstate.no_cache_store = 1
                 qstate.ext_state[id] = MODULE_FINISHED
                 return True
