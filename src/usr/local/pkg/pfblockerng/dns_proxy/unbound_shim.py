@@ -4,10 +4,9 @@ install() exposes them on `builtins` (the technique the repo's test suite uses w
 shipped pfb_unbound.py UNCHANGED from a module dir. Behaviour mirrors Unbound 1.2x: pythonmod/interface.i
 (DNSMessage, rrsets, rr_data), pythonmod_utils.c (createResponse) and services/mesh.c (how a finished query is sent).
 
-Not modelled: the message cache (storeQueryInCache/invalidateQueryInCache are no-ops that keep nothing: the daemon
-runs for weeks) and the cache and local callbacks, which fire only inside Unbound. The query_response callback fires
-here too, but only on what pfb_upstream_observer.py reports from inside Unbound (fire_query_response): a reply the
-proxy relays is Unbound's rebuilt one, which no longer shows what the upstream said.
+Not modelled: the message cache, and the cache and local callbacks, which fire only inside Unbound. The query_response
+callback fires here too, but only on what pfb_upstream_observer.py reports from inside Unbound (fire_query_response): a
+reply the proxy relays is Unbound's rebuilt one, which no longer shows what the upstream said.
 """
 
 from __future__ import annotations
@@ -96,14 +95,6 @@ register_inplace_cb_reply_cache = _registrar("reply_cache")
 register_inplace_cb_reply_local = _registrar("reply_local")
 register_inplace_cb_reply_servfail = _registrar("reply_servfail")
 register_inplace_cb_query_response = _registrar("query_response")
-
-
-def storeQueryInCache(qstate: Any, qinfo: Any, msgrep: Any, is_referral: int) -> bool:
-    return True
-
-
-def invalidateQueryInCache(qstate: Any, qinfo: Any) -> None:
-    pass
 
 
 # --- reply objects -------------------------------------------------------------------------------
@@ -285,6 +276,8 @@ class module_env:
 
 
 class module_qstate:
+    chases_on_restart = True  # Frontend._chase_cname follows the CNAME in return_msg on MODULE_RESTART_NEXT
+
     def __init__(
         self,
         qinfo: query_info,
@@ -373,7 +366,6 @@ __all__ = [
     "RR_TYPE_AAAA",
     "RR_TYPE_ANY",
     "RR_TYPE_TXT",
-    "invalidateQueryInCache",
     "log_err",
     "log_info",
     "log_warn",
@@ -388,7 +380,6 @@ __all__ = [
     "reply_info",
     "sec_status_indeterminate",
     "sec_status_insecure",
-    "storeQueryInCache",
 ]
 
 _MISSING = object()
