@@ -4290,9 +4290,13 @@ def _reaches_blocked_name(response: Any, snap: Snapshot) -> bool:
 
 def _reaches_safesearch_name(response: Any) -> bool:
     """Whether the answer belongs to, or has a CNAME to, a name that SafeSearch redirects or blocks."""
-    for name in [response.qinfo.qname_str.rstrip(".").lower(), *_cname_targets(response.rep)]:
+    targets = _cname_targets(response.rep)
+    for name in [response.qinfo.qname_str.rstrip(".").lower(), *targets]:
         entry = safesearch_entry(name)
-        if entry is not None and (entry["A"] == "nxdomain" or response.qinfo.qtype in (RR_TYPE_A, RR_TYPE_AAAA)):
+        # Unbound uses a cached CNAME for every type: one from an HTTPS answer would decide a later A query.
+        if entry is not None and (
+            entry["A"] == "nxdomain" or targets or response.qinfo.qtype in (RR_TYPE_A, RR_TYPE_AAAA)
+        ):
             return True
     return False
 
@@ -8174,10 +8178,9 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
 
                 # CNAME redirect (duckduckgo.com / pixabay.com): Unbound will not chase a
                 # CNAME we hand it here (issue #149 / unbound #976), so it goes in place of
-                # the upstream's reply (plant_safesearch_cname).
-                elif isSafeSearch["A"] == "cname":
-                    pass
-                else:
+                # the upstream's reply (plant_safesearch_cname). inplace_cb_query_response keeps
+                # the name's real answer out of the cache, so the query does reach the upstream.
+                if isSafeSearch["A"] != "cname":
                     if (q_type == RR_TYPE_A and isSafeSearch["A"] != "") or (
                         q_type == RR_TYPE_AAAA and isSafeSearch["AAAA"] == ""
                     ):
