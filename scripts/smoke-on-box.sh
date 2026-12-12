@@ -51,7 +51,8 @@
 #                     leading ghcr.io/ in PFSENSE_REF/CIVM_REF to
 #                     "${PFB_LAN_REGISTRY}/", add --plain-http to every oras call,
 #                     and skip the token-based ghcr.io login (anonymous LAN cache).
-#   SMOKE_GEOIP_SEED_REF  issue #4649: optional oras ref of the lab GeoIP seed (a tarball rooted at
+#   SMOKE_GEOIP_SEED_REF  issue #4649: optional oras ref (default when PFB_LAN_REGISTRY is set:
+#                     ${PFB_LAN_REGISTRY}/pfblockerng/geoip-seed:latest, best effort) of the lab GeoIP seed (a tarball rooted at
 #                     geoip/). When set it is pulled into out/geoip-seed (same --plain-http
 #                     handling as the images) and SMOKE_GEOIP_SEED=<tarball> is exported, so
 #                     test_714_c8 extracts it instead of downloading from MaxMind. Unset keeps
@@ -384,21 +385,37 @@ fi
 # Lets test_714_c8 start from the lab's own GeoLite2 data instead of downloading it from MaxMind
 # on every run (downloads count against the account's daily limit). The seed is lab-only under
 # the MaxMind licence: it is pulled at run time and never committed. Unset keeps the download.
-if [ -n "${SMOKE_GEOIP_SEED_REF:-}" ]; then
+# A box with a LAN registry seeds by default from that registry's geoip-seed:latest, so a run
+# needs no per-run setting. That default is best effort (a missing artifact leaves c8 on the
+# download path); an explicit SMOKE_GEOIP_SEED_REF must pull or the run stops.
+_seed_ref="${SMOKE_GEOIP_SEED_REF:-}"
+_seed_explicit=1
+if [ -z "$_seed_ref" ] && pfb_lan_registry_active; then
+    _seed_ref="${PFB_LAN_REGISTRY}/pfblockerng/geoip-seed:latest"
+    _seed_explicit=0
+fi
+if [ -n "$_seed_ref" ]; then
     _seed_dir="${REPO_ROOT}/out/geoip-seed"
     rm -rf "$_seed_dir"
     mkdir -p "$_seed_dir"
-    printf 'smoke-on-box: pulling GeoIP seed (%s) -> %s\n' "$SMOKE_GEOIP_SEED_REF" "$_seed_dir" >&2
+    printf 'smoke-on-box: pulling GeoIP seed (%s) -> %s\n' "$_seed_ref" "$_seed_dir" >&2
     # shellcheck disable=SC2086  # intentional: empty flags expand to zero words
-    ( cd "$_seed_dir" && oras pull ${PFB_ORAS_FLAGS:-} "$SMOKE_GEOIP_SEED_REF" ) >&2 || {
-        printf 'smoke-on-box: GeoIP seed pull failed: %s\n' "$SMOKE_GEOIP_SEED_REF" >&2
-        exit 1
-    }
+    if ! ( cd "$_seed_dir" && oras pull ${PFB_ORAS_FLAGS:-} "$_seed_ref" ) >&2; then
+        if [ "$_seed_explicit" -eq 1 ]; then
+            printf 'smoke-on-box: GeoIP seed pull failed: %s\n' "$_seed_ref" >&2
+            exit 1
+        fi
+        printf 'smoke-on-box: default GeoIP seed unavailable (%s); c8 will download\n' "$_seed_ref" >&2
+        rm -rf "$_seed_dir"
+        _seed_ref=""
+    fi
+fi
+if [ -n "$_seed_ref" ]; then
     # The artifact carries exactly one tarball; anything else is not the seed this run expects.
     _seed_file="$(find "$_seed_dir" -type f)"
     case "$_seed_file" in
         ''|*'
-'*) printf 'smoke-on-box: GeoIP seed %s must carry exactly one file\n' "$SMOKE_GEOIP_SEED_REF" >&2; exit 1 ;;
+'*) printf 'smoke-on-box: GeoIP seed %s must carry exactly one file\n' "$_seed_ref" >&2; exit 1 ;;
     esac
     SMOKE_GEOIP_SEED="$_seed_file"
     export SMOKE_GEOIP_SEED
