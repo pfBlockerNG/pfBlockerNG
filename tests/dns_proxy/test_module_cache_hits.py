@@ -1,0 +1,170 @@
+"""Issue #4659: the DNSBL module inside a REAL Unbound (Docker), the 4.0 mode with pfB-DNS off.
+
+Unbound stores the real answer of a CNAME chain, and of every name on it, before the module can judge the chain, and
+answers later queries from that cache without running the module's operate(). A listed name must stay blocked there
+too, and the answers of names that are not listed must keep coming from the cache.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import shutil
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import dnswire
+import pytest
+from dot_helpers import retry_on_taken_port
+from frontend_constants import (
+    BLOCKED,
+    BYPASSED_CLIENT,
+    DNSBL_IPV4,
+    DNSBL_IPV6,
+    FILTERED_CLIENT,
+    GP_BYPASS_INI,
+    write_module_dir,
+)
+from frontend_helpers import FakeAuthoritative, FakeUnbound, build_query, udp_exchange
+from test_integration_unbound import LogTail, _docker, _launch_unbound, _require_image
+
+OTHER_CLIENT = "127.0.0.7"
+A, AAAA = dnswire.TYPE_A, dnswire.TYPE_AAAA
+REAL = {A: "192.0.2.99", AAAA: "2001:db8::99"}
+SINKHOLE = {A: DNSBL_IPV4, AAAA: DNSBL_IPV6}
+
+
+def _rr(name: str, rtype: int, address: str) -> str:
+    return f"{name} 300 IN {'A' if rtype == A else 'AAAA'} {address}"
+
+
+def _chain(alias: str, target: str, rtype: int) -> list[str]:
+    return [f"{alias} 300 IN CNAME {target}", _rr(target, rtype, REAL[rtype])]
+
+
+@dataclass
+class DnsblUnbound:
+    validates: bool
+    port: int
+    upstream: FakeUnbound
+
+    def resolves_to(self, alias: str, target: str, rtype: int) -> None:
+        chain = _chain(alias, target, rtype)
+        self.upstream.zone |= {(alias, rtype): chain, (target, rtype): chain[1:]}
+
+    def ask(self, client: str, name: str, rtype: int, *, cd: bool = False) -> list[tuple[str, int, bytes]]:
+        wire = build_query(name, rtype, cd=cd)
+        reply = asyncio.run(udp_exchange(("127.0.0.1", self.port), wire, source=client))[0]
+        answers = dnswire.parse(reply).answers
+        assert all(rr.ttl for rr in answers), f"the client got the cache's TTL of 0: {answers!r}"
+        return [(rr.name, rr.rtype, rr.rdata) for rr in answers]
+
+
+def _records(*texts: str) -> list[tuple[str, int, bytes]]:
+    return [(rr.name, rr.rtype, rr.rdata) for rr in map(dnswire.rr_from_text, texts)]
+
+
+def _blocked(name: str, rtype: int) -> list[tuple[str, int, bytes]]:
+    return _records(_rr(name, rtype, SINKHOLE[rtype]))
+
+
+@pytest.fixture(
+    scope="module",
+    params=["python validator iterator", "python iterator", "python dns64 validator iterator"],
+    ids=["dnssec", "no-dnssec", "dns64"],
+)
+def dnsbl(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[DnsblUnbound]:
+    """Unbound with the shipped module loaded as pfSense loads it, BLOCKED listed and BYPASSED_CLIENT bypassed."""
+    _require_image()
+    shaped: Path = tmp_path_factory.mktemp("dnsbl-module")
+    write_module_dir(shaped)
+    with (shaped / "pfb_unbound.ini").open("a", encoding="utf-8") as ini:
+        ini.write(GP_BYPASS_INI)
+    conf_dir = tmp_path_factory.mktemp("dnsbl-conf") / "conf"
+    shutil.copytree(shaped, conf_dir)  # the container cannot follow the shaped dir's symlinks
+    upstream = FakeUnbound({})
+    authoritative = FakeAuthoritative(upstream)
+
+    def start(port: int) -> tuple[int, str, LogTail] | None:
+        (conf_dir / "unbound.conf").write_text(
+            f"""server:
+    interface: 127.0.0.1@{port}
+    access-control: 127.0.0.0/8 allow
+    do-ip6: no
+    do-not-query-localhost: no
+    directory: "/module"
+    chroot: ""
+    username: ""
+    pidfile: ""
+    use-syslog: no
+    logfile: ""
+    verbosity: 1
+    module-config: "{request.param}"
+python:
+    python-script: "pfb_unbound.py"
+forward-zone:
+    name: "example."
+    forward-addr: 127.0.0.1@{authoritative.port}
+""",
+            encoding="utf-8",
+        )
+        # the module writes beside its script, so it runs on a copy inside the container
+        script = "mkdir -p /var/log/pfblockerng && cp -r /conf /module && exec unbound -d -c /module/unbound.conf"
+        return _launch_unbound(port, conf_dir, "sh", "-c", script)
+
+    try:
+        port, name, tail = retry_on_taken_port(start)
+        try:
+            yield DnsblUnbound("validator" in request.param, port, upstream)
+        finally:
+            _docker("rm", "-f", name)
+            tail.close()
+    finally:
+        authoritative.close()
+
+
+@pytest.mark.parametrize("rtype", [A, AAAA], ids=["A", "AAAA"])
+def test_an_alias_of_a_listed_name_stays_blocked_for_every_client(dnsbl: DnsblUnbound, rtype: int) -> None:
+    alias = f"alias-{rtype}.example."
+    dnsbl.resolves_to(alias, BLOCKED, rtype)
+    first = dnsbl.ask(FILTERED_CLIENT, alias, rtype)
+    assert first == _blocked(alias, rtype), f"first query: {first!r}"
+    again = {client: dnsbl.ask(client, alias, rtype) for client in (FILTERED_CLIENT, OTHER_CLIENT)}
+    assert again == dict.fromkeys(again, _blocked(alias, rtype)), f"repeat queries: {again!r}"
+
+
+@pytest.mark.parametrize("rtype", [A, AAAA], ids=["A", "AAAA"])
+def test_a_listed_name_stays_blocked_after_a_chain_through_it_was_resolved(dnsbl: DnsblUnbound, rtype: int) -> None:
+    alias = f"through-{rtype}.example."
+    dnsbl.resolves_to(alias, BLOCKED, rtype)
+    # A validating Unbound serves the target's unvalidated answer only to a client that sets CD.
+    chain = dnsbl.ask(FILTERED_CLIENT, alias, rtype, cd=dnsbl.validates)
+    assert chain == _blocked(alias, rtype), f"the chain: {chain!r}"
+    answer = dnsbl.ask(FILTERED_CLIENT, BLOCKED, rtype, cd=dnsbl.validates)
+    assert answer == _blocked(BLOCKED, rtype), f"the listed name itself: {answer!r}"
+
+
+def test_a_bypassed_client_gets_the_real_answer_and_leaves_the_block_in_place(dnsbl: DnsblUnbound) -> None:
+    alias = "bypass.example."
+    dnsbl.resolves_to(alias, BLOCKED, A)
+    asked = [(c, dnsbl.ask(c, alias, A)) for c in (BYPASSED_CLIENT, FILTERED_CLIENT, FILTERED_CLIENT, BYPASSED_CLIENT)]
+    real, sinkhole = _records(*_chain(alias, BLOCKED, A)), _blocked(alias, A)
+    assert [answer for _, answer in asked] == [real, sinkhole, sinkhole, real], f"in order: {asked!r}"
+
+
+def test_a_bypassed_clients_answer_for_the_listed_name_itself_reaches_nobody_else(dnsbl: DnsblUnbound) -> None:
+    real = _rr(BLOCKED, A, REAL[A])
+    dnsbl.upstream.zone[(BLOCKED, A)] = [real]
+    asked = [dnsbl.ask(client, BLOCKED, A) for client in (BYPASSED_CLIENT, FILTERED_CLIENT)]
+    assert asked == [_records(real), _blocked(BLOCKED, A)], f"in order: {asked!r}"
+
+
+def test_a_chain_that_reaches_no_listed_name_is_answered_from_the_cache(dnsbl: DnsblUnbound) -> None:
+    alias, target = "fine.example.", "fine-target.example."
+    dnsbl.resolves_to(alias, target, A)
+    first = dnsbl.ask(FILTERED_CLIENT, alias, A)
+    assert first == _records(*_chain(alias, target, A)), f"first query: {first!r}"
+    asked_upstream = len(dnsbl.upstream.queries)
+    again = [dnsbl.ask(client, name, A) for client in (FILTERED_CLIENT, OTHER_CLIENT) for name in (alias, target)]
+    assert again == [first, first[1:]] * 2, f"repeat queries: {again!r}"
+    assert len(dnsbl.upstream.queries) == asked_upstream, f"asked again: {dnsbl.upstream.queries[asked_upstream:]!r}"
