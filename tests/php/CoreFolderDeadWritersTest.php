@@ -47,7 +47,11 @@ final class CoreFolderDeadWritersTest extends TestCase
 		$files = explode("\0", trim((string) shell_exec('git -C ' . escapeshellarg($root) . " ls-files -z -- 'src/*.php' 'src/*.inc' 'src/*.sh'"), "\0"));
 		$this->assertNotSame([''], $files, 'the shipped files were listed');
 		foreach ($files as $file) {
-			foreach (explode("\n", (string) file_get_contents("{$root}/{$file}")) as $i => $line) {
+			// issue #4619: the upgrade's lists of what it removes from the top of root's folder name those files and write
+			// nothing; they are blanked, line count kept, so a writer anywhere else is still found
+			$text = (string) preg_replace_callback("/PFB_PKGDB_(?:RETIRED|CORE_FILES)='[^']*'/",
+			    static fn (array $m): string => (string) preg_replace('/[^\n]/', ' ', $m[0]), (string) file_get_contents("{$root}/{$file}"));
+			foreach (explode("\n", $text) as $i => $line) {
 				if (preg_match($pattern, $line) === 1) {
 					$found[] = "{$file}:" . ($i + 1);
 				}

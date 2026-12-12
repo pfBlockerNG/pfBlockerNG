@@ -40,6 +40,8 @@ pfb_settings_slots_return($pfb['outpostdir'], $pfb['pkgdbdir']);
 if ($pfb_adopted !== []) {
 	update_status("\nKept the driver files of the previous install: " . implode(', ', $pfb_adopted) . "\n");
 }
+// issue #4619: then what earlier layouts left at the top of root's folder goes, the driver files just copied among them
+exec('/usr/local/pkg/pfblockerng/pfblockerng.sh pkgdb_retire >/dev/null 2>&1');
 
 // issue #2371: capture DNSBL freshness before settings-family restore or migrations mutate it.
 $pfb_psl_feed_policy_fresh_install = pfb_psl_feed_policy_is_fresh_install(

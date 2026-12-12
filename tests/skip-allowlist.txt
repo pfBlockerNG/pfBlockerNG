@@ -35,6 +35,9 @@ phpunit:PfbTarMimeRejectionTest::test_plain_bzip2_remains_accepted  # ext-bz2 ab
 # ShellSpec -- uid 0 bypasses chmod denial (issues #3116, #3148).
 shellspec:tests/shell/precommit_identity_spec.sh::.githooks/check-commit-identity.sh + pre-commit wiring (issue #2982) rejects an unreadable SSH signing key path  # root bypasses file permissions — denial cannot be simulated
 
+# ShellSpec -- only root can give a file to another account (issue #4619); the ci image runs as root.
+shellspec:tests/shell/pfblockerng_pkgdb_retire_spec.sh::pfblockerng.sh pkgdb_retire (#4619) keeps a stale folder that holds another account's file  # chown to another account needs root; the ci image runs as root
+
 # ShellSpec -- a minimal Linux host (C, C.utf8, POSIX locales only) lacks the
 # comma-decimal / de_DE.UTF-8 locale data these three probe (issue #3282); CI
 # installs de_DE.UTF-8 and asserts it drives awk's decimal point before running

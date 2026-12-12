@@ -40,6 +40,17 @@ RETIRED_CHROOT_FILES = [
     "pfb_py_zone.txt",
     "pfb_py_data.txt.raw",
     "pfb_py_zone.txt.raw",
+    # #4619: the module's trigger, fingerprint, ini, allowlist, manifest lock, corrupt-cache copy, manifest, the decider
+    # fingerprint and the SafeSearch staging file, which no current code writes
+    "pfb_py_reload",
+    "pfb_py_reload.applied",
+    "pfb_unbound.ini",
+    "pfb_py_whitelist.txt",
+    "pfb_py_sources.lock",
+    "pfb_py_cache.sqlite.invalid",
+    "pfb_py_sources.json",
+    "pfb_dns_decider.applied",
+    "pfb_py_ss.raw",
 ]
 
 
