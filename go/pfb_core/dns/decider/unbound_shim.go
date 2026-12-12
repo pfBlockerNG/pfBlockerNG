@@ -25,12 +25,10 @@ const (
 	RR_TYPE_PTR    uint16 = 12
 	RR_TYPE_MX     uint16 = 15
 	RR_TYPE_TXT    uint16 = 16
-	RR_TYPE_SIG    uint16 = 24
 	RR_TYPE_AAAA   uint16 = 28
+	RR_TYPE_SRV    uint16 = 33
 	RR_TYPE_DS     uint16 = 43
 	RR_TYPE_DNSKEY uint16 = 48
-	RR_TYPE_SRV    uint16 = 33
-	RR_TYPE_DNAME  uint16 = 39
 	RR_TYPE_ANY    uint16 = 255
 	RR_CLASS_IN    uint16 = 1
 )

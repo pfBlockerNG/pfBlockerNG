@@ -1178,9 +1178,11 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 		// Create list of Domain/CNAMES to be evaluated
 		var validate []string
 
-		// Skip 'in-addr.arpa' domains
-		if !strings.HasSuffix(qNameOriginal, ".in-addr.arpa") && !bypassDnsbl &&
-			!((qType == RR_TYPE_DS || qType == RR_TYPE_DNSKEY) && m.onlyExactEntryBlocks(qNameOriginal, getTld(qstate), snap)) {
+		// Not evaluated, nor the CNAMES of its answer: a bypassed client's query, an 'in-addr.arpa' name, and DS or DNSKEY
+		// of a name only an exact-match entry lists.
+		skip := bypassDnsbl || strings.HasSuffix(qNameOriginal, ".in-addr.arpa") ||
+			(qType == RR_TYPE_DS || qType == RR_TYPE_DNSKEY) && m.onlyExactEntryBlocks(qNameOriginal, getTld(qstate), snap)
+		if !skip {
 			validate = append(validate, qNameOriginal)
 
 			// DNSBL CNAME Validation

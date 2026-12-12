@@ -379,9 +379,7 @@ func TestTheCacheCallsAreNoOpsThatRememberNothing(t *testing.T) {
 func TestShimConstantsCarryUnboundsValues(t *testing.T) {
 	for name, pair := range map[string][2]int{
 		"MODULE_ID":              {MODULE_ID, 0},
-		"RR_TYPE_SIG":            {int(RR_TYPE_SIG), 24},
 		"RR_TYPE_SRV":            {int(RR_TYPE_SRV), 33},
-		"RR_TYPE_DNAME":          {int(RR_TYPE_DNAME), 39},
 		"RR_TYPE_ANY":            {int(RR_TYPE_ANY), 255},
 		"RCODE_NXDOMAIN":         {RCODE_NXDOMAIN, 3},
 		"MODULE_EVENT_NEW":       {MODULE_EVENT_NEW, 0},

@@ -1,6 +1,6 @@
-// DNSBL decides every query type of a listed name, except DS and DNSKEY of a name only an exact-match entry lists: an address type keeps its sinkhole, every other type is answered
-// NODATA (NXDOMAIN in the NXDOMAIN modes) by the module and logged, and nothing about a listed name reaches Unbound for
-// any type. Names that are not blocked still go to Unbound for every type.
+// DNSBL decides every query type of a listed name: an address type keeps its sinkhole, and every other type is answered
+// NODATA (NXDOMAIN in the NXDOMAIN modes) by the module and logged. Unbound gets the names that are not blocked, and DS
+// and DNSKEY of a name only an exact-match entry lists.
 package decider
 
 import (
@@ -16,13 +16,15 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
 )
 
-// qtNonAddressTypes are query types a client can ask for a listed name besides A, AAAA and ANY: well-known ones, the
-// DNSSEC ones a stub validator asks, and a private-use type.
-var qtNonAddressTypes = []struct {
+type qtType struct {
 	name  string
 	qtype uint16
 	text  string // the type as dnsbl.log writes it
-}{
+}
+
+// qtNonAddressTypes are query types a client can ask for a listed name besides A, AAAA and ANY: well-known ones, the
+// DNSSEC ones a stub validator asks, and a private-use type.
+var qtNonAddressTypes = []qtType{
 	{"SOA", 6, "SOA"},
 	{"NULL", 10, "TYPE10"},
 	{"HINFO", 13, "TYPE13"},
@@ -40,12 +42,8 @@ var qtNonAddressTypes = []struct {
 
 // qtExactTypes are the non-address types blocked for a name only an exact-match entry lists: its DS and DNSKEY go to
 // Unbound (pfb_unbound_qtype_exact_test.go).
-var qtExactTypes = slices.DeleteFunc(slices.Clone(qtNonAddressTypes), func(tc struct {
-	name  string
-	qtype uint16
-	text  string
-}) bool {
-	return tc.qtype == 43 || tc.qtype == 48
+var qtExactTypes = slices.DeleteFunc(slices.Clone(qtNonAddressTypes), func(tc qtType) bool {
+	return tc.qtype == RR_TYPE_DS || tc.qtype == RR_TYPE_DNSKEY
 })
 
 func TestOperateDnsblBlocksAListedNameForEveryQueryType(t *testing.T) {
@@ -194,7 +192,7 @@ func qtLogRows(t *testing.T, m *pfbUnbound, dir string) [][]string {
 }
 
 // Scenario: an NXDOMAIN-mode entry is asked for every non-address type, twice.
-// Given an entry that logs (3) or one the user made silent (4), when a LAN client asks for each type twice,
+// Given a zone entry that logs (3) or one the user made silent (4), when a LAN client asks for each type twice,
 // then every reply is NXDOMAIN; the logging entry writes a row per query with its real type, the repeat marked as a
 // duplicate; and the silent one writes none.
 func TestResolveNxdomainModeLogsEveryQueryTypeUnlessTheEntryIsSilent(t *testing.T) {
@@ -202,10 +200,13 @@ func TestResolveNxdomainModeLogsEveryQueryTypeUnlessTheEntryIsSilent(t *testing.
 		t.Run("log type "+log, func(t *testing.T) {
 			dir := t.TempDir()
 			m, f := moduleWithLogs(t, dir)
-			opInstall(t, m, opEnable, func(s *snapshot) { opBlockData(s, "evil.com", log, 0); opFeed(s, 0, "TestFeed", "TestGroup") })
+			opInstall(t, m, opEnable, func(s *snapshot) {
+				s.zoneDB["evil.com"] = &blockEntry{log: log, index: 0, band: 1} // an exact entry leaves DS and DNSKEY to Unbound
+				opFeed(s, 0, "TestFeed", "TestGroup")
+			})
 			unbound := &recorder{answer: qtSOAReply(t)}
 			var want, got []string
-			for _, tc := range qtExactTypes {
+			for _, tc := range qtNonAddressTypes {
 				for _, mark := range []string{"+", "-"} {
 					reply := f.Resolve(qtypeWire(t, "evil.com.", tc.qtype), "192.0.2.10", unbound.forward, "UDP", "", "")
 					if reply == nil || parse(t, reply).Rcode() != RCODE_NXDOMAIN {

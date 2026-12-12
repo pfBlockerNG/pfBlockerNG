@@ -3,9 +3,7 @@
 package decider
 
 import (
-	"fmt"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"testing"
 
@@ -14,8 +12,8 @@ import (
 )
 
 // qtServe puts the lists of feeds, built and read back through the snapshot file, under set's settings in a module whose
-// dnsbl.log is in dir; extra then edits the snapshot.
-func qtServe(t *testing.T, dir string, feeds []dnsbl.Feed, set func(*pfbSettings), extra func(*snapshot)) (*pfbUnbound, *Frontend) {
+// dnsbl.log is in dir.
+func qtServe(t *testing.T, dir string, feeds []dnsbl.Feed, set func(*pfbSettings)) (*pfbUnbound, *Frontend) {
 	t.Helper()
 	m, f := moduleWithLogs(t, dir)
 	opInstall(t, m, func(s *pfbSettings) {
@@ -40,16 +38,13 @@ func qtServe(t *testing.T, dir string, feeds []dnsbl.Feed, set func(*pfbSettings
 		}
 		loaded.settings, loaded.gen = s.settings, s.gen
 		*s = *loaded
-		if extra != nil {
-			extra(s)
-		}
 	})
 	return m, f
 }
 
-var qtTypeText = map[uint16]string{RR_TYPE_A: "A", RR_TYPE_AAAA: "AAAA", 43: "DS", 48: "DNSKEY", 257: "TYPE257"}
+var qtTypeText = map[uint16]string{RR_TYPE_A: "A", RR_TYPE_DS: "DS", RR_TYPE_DNSKEY: "DNSKEY", 257: "TYPE257"}
 
-// Scenario: a listed name is asked for DS and DNSKEY among other types, in several orders.
+// Scenario: a listed name is asked for DS and DNSKEY among other types.
 // Given the lists of each case, when a LAN client asks for the types in order, then DS and DNSKEY reach Unbound, unlogged,
 // exactly when only exact-match entries match the name; every other query is answered by the module and logged with its own
 // type, whatever was asked before it.
@@ -69,68 +64,64 @@ func TestResolveLeavesDSAndDNSKEYOfAnExactEntryToUnbound(t *testing.T) {
 		name     string
 		feeds    []dnsbl.Feed
 		set      func(*pfbSettings)
-		extra    func(*snapshot)
 		qname    string
 		upstream bool
 	}{
-		{"an exact entry", []dnsbl.Feed{feed("F", "ads.example.com")}, nil, nil, "", true},
-		{"an exact entry in NXDOMAIN mode", []dnsbl.Feed{nxdomain}, nil, nil, "", true},
-		{"an exact entry and a rule for the names below it alone", []dnsbl.Feed{feed("F", "ads.example.com", ".ads.example.com^")}, nil, nil, "", true},
-		{"an exact entry and an allow for its zone", []dnsbl.Feed{custom("ads.example.com"), feed("F", "@@||example.com^")}, nil, nil, "", true},
+		{"an exact entry", []dnsbl.Feed{feed("F", "ads.example.com")}, nil, "", true},
+		{"an exact entry in NXDOMAIN mode", []dnsbl.Feed{nxdomain}, nil, "", true},
+		{"an exact entry and a rule for the names below it alone", []dnsbl.Feed{feed("F", "ads.example.com", ".ads.example.com^")}, nil, "", true},
+		{"an exact entry and an allow for its zone", []dnsbl.Feed{custom("ads.example.com"), feed("F", "@@||example.com^")}, nil, "", true},
 
-		{"a zone entry of the name", []dnsbl.Feed{feed("F", "ads.example.com"), feed("G", "||ads.example.com^")}, nil, nil, "", false},
-		{"a zone entry above the name", []dnsbl.Feed{feed("F", "ads.example.com"), feed("G", "||example.com^")}, nil, nil, "", false},
-		{"a zone entry an allow overrides", []dnsbl.Feed{custom("ads.example.com"), feed("F", "||example.com^"), feed("G", "@@||example.com^")}, nil, nil, "", false},
-		{"a feed regex", []dnsbl.Feed{feed("F", "ads.example.com", `/^ads[.]/`)}, nil, nil, "", false},
-		{"a regex alone", []dnsbl.Feed{feed("F", `/^ads[.]/`)}, nil, nil, "", false},
-		{"a user regex", []dnsbl.Feed{feed("F", "ads.example.com")}, nil, func(s *snapshot) {
-			s.userRegexDB.set("r", &regexEntry{re: regexp.MustCompile(`^ads\.`), band: 5})
-		}, "", false},
+		{"a zone entry of the name", []dnsbl.Feed{feed("F", "ads.example.com"), feed("G", "||ads.example.com^")}, nil, "", false},
+		{"a zone entry above the name", []dnsbl.Feed{feed("F", "ads.example.com"), feed("G", "||example.com^")}, nil, "", false},
+		{"a zone entry an allow overrides", []dnsbl.Feed{custom("ads.example.com"), feed("F", "||example.com^"), feed("G", "@@||example.com^")}, nil, "", false},
+		{"a feed regex", []dnsbl.Feed{feed("F", "ads.example.com", `/^ads[.]/`)}, nil, "", false},
+		{"a regex alone", []dnsbl.Feed{feed("F", `/^ads[.]/`)}, nil, "", false},
+		{"a Custom_List regex", []dnsbl.Feed{feed("F", "ads.example.com"), custom(`/^ads[.]/`)}, nil, "", false},
 		// The build folds these regexes into exact entries.
-		{"a feed regex for the exact name", []dnsbl.Feed{feed("F", exactRegex)}, nil, nil, "", false},
-		{"a Custom_List regex for the exact name", []dnsbl.Feed{custom(exactRegex)}, nil, nil, "", false},
-		{"an exact entry and a regex for the exact name", []dnsbl.Feed{feed("F", "ads.example.com", exactRegex)}, nil, nil, "", false},
-		{"a regex for the exact name, then an exact entry", []dnsbl.Feed{feed("F", exactRegex), feed("G", "ads.example.com")}, nil, nil, "", false},
-		{"a regex for the exact name, then a TLD Exclusion's zone rule", []dnsbl.Feed{feed("F", `/^excluded\.example\.com$/`, "||excluded.example.com^")}, nil, nil, "excluded.example.com", false},
-		{"a TLD Exclusion's zone rule", []dnsbl.Feed{feed("F", "||excluded.example.com^")}, nil, nil, "excluded.example.com", true},
+		{"a feed regex for the exact name", []dnsbl.Feed{feed("F", exactRegex)}, nil, "", false},
+		{"a Custom_List regex for the exact name", []dnsbl.Feed{custom(exactRegex)}, nil, "", false},
+		{"an exact entry and a regex for the exact name", []dnsbl.Feed{feed("F", "ads.example.com", exactRegex)}, nil, "", false},
+		{"a regex for the exact name, then an exact entry", []dnsbl.Feed{feed("F", exactRegex), feed("G", "ads.example.com")}, nil, "", false},
+		{"a regex for the exact name, then a TLD Exclusion's zone rule", []dnsbl.Feed{feed("F", `/^excluded\.example\.com$/`, "||excluded.example.com^")}, nil, "excluded.example.com", false},
+		{"a TLD Exclusion's zone rule", []dnsbl.Feed{feed("F", "||excluded.example.com^")}, nil, "excluded.example.com", true},
 		{"a TLD the TLD Allow list lacks", []dnsbl.Feed{feed("F", "ads.example.com")}, func(s *pfbSettings) {
 			s.tldAllow, s.tldAllowList = true, []string{"example"}
-		}, nil, "", false},
-		{"IDN blocking", []dnsbl.Feed{feed("F", "xn--bnk-1ce.com")}, func(s *pfbSettings) { s.idnMode = IdnModeAll }, nil, "xn--bnk-1ce.com", false},
+		}, "", false},
+		{"IDN blocking", []dnsbl.Feed{feed("F", "xn--bnk-1ce.com")}, func(s *pfbSettings) { s.idnMode = IdnModeAll }, "xn--bnk-1ce.com", false},
 		{"IDN Confusable blocking", []dnsbl.Feed{feed("F", "xn--bnk-1ce.com")}, func(s *pfbSettings) {
 			s.idnMode, s.pythonIdnEscalateSuspicious = IdnModeConfusable, true
-		}, nil, "xn--bnk-1ce.com", false},
+		}, "xn--bnk-1ce.com", false},
 	} {
 		if tc.qname == "" {
 			tc.qname = "ads.example.com"
 		}
-		for _, order := range [][]uint16{{43, 48, RR_TYPE_A, 257}, {RR_TYPE_A, 48, 43, 257}, {257, 43, RR_TYPE_AAAA, 48}} {
-			t.Run(fmt.Sprintf("%s %v", tc.name, order), func(t *testing.T) {
-				dir := t.TempDir()
-				m, f := qtServe(t, dir, tc.feeds, tc.set, tc.extra)
-				unbound := &recorder{answer: qtSOAReply(t)}
-				var wantAsked, wantLogged, asked, logged []string
-				for _, qtype := range order {
-					if f.Resolve(qtypeWire(t, tc.qname+".", qtype), "192.0.2.10", unbound.forward, "UDP", "", "") == nil {
-						t.Errorf("%s: no reply", qtTypeText[qtype])
-					}
-					if tc.upstream && (qtype == 43 || qtype == 48) {
-						wantAsked = append(wantAsked, qtTypeText[qtype])
-					} else {
-						wantLogged = append(wantLogged, qtTypeText[qtype])
-					}
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			m, f := qtServe(t, dir, tc.feeds, tc.set)
+			unbound := &recorder{answer: qtSOAReply(t)}
+			var wantAsked, wantLogged, asked, logged []string
+			// The verdict is remembered per name: A follows a passed DS here, and DNSKEY follows a blocked A.
+			for _, qtype := range []uint16{RR_TYPE_DS, RR_TYPE_A, RR_TYPE_DNSKEY, 257} {
+				if f.Resolve(qtypeWire(t, tc.qname+".", qtype), "192.0.2.10", unbound.forward, "UDP", "", "") == nil {
+					t.Errorf("%s: no reply", qtTypeText[qtype])
 				}
-				for _, wire := range unbound.wires {
-					asked = append(asked, qtTypeText[parse(t, wire).Questions[0].Qtype])
+				if tc.upstream && (qtype == RR_TYPE_DS || qtype == RR_TYPE_DNSKEY) {
+					wantAsked = append(wantAsked, qtTypeText[qtype])
+				} else {
+					wantLogged = append(wantLogged, qtTypeText[qtype])
 				}
-				for _, row := range qtLogRows(t, m, dir) {
-					logged = append(logged, row[10])
-				}
-				if !slices.Equal(asked, wantAsked) || !slices.Equal(logged, wantLogged) {
-					t.Errorf("(asked of Unbound, dnsbl.log types) = (%q, %q), want (%q, %q)", asked, logged, wantAsked, wantLogged)
-				}
-			})
-		}
+			}
+			for _, wire := range unbound.wires {
+				asked = append(asked, qtTypeText[parse(t, wire).Questions[0].Qtype])
+			}
+			for _, row := range qtLogRows(t, m, dir) {
+				logged = append(logged, row[10])
+			}
+			if !slices.Equal(asked, wantAsked) || !slices.Equal(logged, wantLogged) {
+				t.Errorf("(asked of Unbound, dnsbl.log types) = (%q, %q), want (%q, %q)", asked, logged, wantAsked, wantLogged)
+			}
+		})
 	}
 }
 
@@ -141,8 +132,8 @@ func TestResolveLeavesDSAndDNSKEYOfAnExactEntryToUnbound(t *testing.T) {
 func TestResolveRelaysUnboundsDSAndDNSKEYAnswerForAnExactEntry(t *testing.T) {
 	dir := t.TempDir()
 	feeds := []dnsbl.Feed{{Name: "F", Group: "DNSBL_G", LogFlag: "1", Rows: []string{"ads.example.com", "||listed.example^"}}}
-	m, f := qtServe(t, dir, feeds, func(s *pfbSettings) { s.pythonCname = true }, nil)
-	for _, qtype := range []uint16{43, 48} {
+	m, f := qtServe(t, dir, feeds, func(s *pfbSettings) { s.pythonCname = true })
+	for _, qtype := range []uint16{RR_TYPE_DS, RR_TYPE_DNSKEY} {
 		for _, name := range []string{"www.ads.example.com.", "ads.example.com."} {
 			// No code here reads the record's RDATA.
 			rrs := []dnswire.RR{{Name: name, Rtype: qtype, Rclass: 1, TTL: 300, Rdata: []byte{1, 1, 3, 13, 7}}}
