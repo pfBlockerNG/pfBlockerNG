@@ -305,6 +305,21 @@ final class DnsProxyStartupCheckTest extends TestCase
 		);
 	}
 
+	public function testAnErrorOfAnEarlierStartThatLaterServedDoesNotMakeASlowStartAFailure(): void
+	{
+		// Given an old failure, a later start that served (its `ready upstream` line), and the start Core runs now
+		$this->box();
+		pfb_test_dns_set(['state' => 'starting']);
+		$this->log('starting pid 4242', 'pfb_dns_gateway: no address could be bound', 'starting pid 4242',
+		    'ready upstream 127.0.0.1:5353 pid 4242', 'starting pid 4242');
+
+		// When a check with no start of its own (an apply's Core restart) reads the whole tail
+		pfb_dns_proxy_startup_check(FALSE);
+
+		// Then the old failure is not blamed: the start is still starting
+		$this->assertSame([self::stillStartingText()], $this->startupTexts());
+	}
+
 	public function testConfirmingAStartCoreStillReportsStartingIsNotReadyAndWarnsThatItIsStillStarting(): void
 	{
 		// Given a start Core still reports `starting`
