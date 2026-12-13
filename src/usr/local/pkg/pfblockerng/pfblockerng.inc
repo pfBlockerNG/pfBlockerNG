@@ -6436,7 +6436,8 @@ function pfb_dns_proxy_await_ready(): bool {
  * the start once it has won its guard, and then restores.
  *
  * @param int|null $since the gateway log's size from before the start (pfb_dns_proxy_log_size()), so that a start that never became ready
- *        is blamed only for the gateway error it logged itself; NULL = nothing was started: the log's whole tail is read for it
+ *        is blamed only for the gateway error it logged itself; NULL = nothing was started: the size the last confirmed start was taken at is used (issue #4671,
+ *        $pfb['dns_proxy_start_since']), and with none stored the log's whole tail is read for it
  * @return bool TRUE iff the proxy is ready; FALSE while it is still starting, or after a failed activation, whatever the rollback achieved
  */
 function pfb_dns_proxy_confirm_ready(?int $since = NULL): bool {
@@ -6445,7 +6446,10 @@ function pfb_dns_proxy_confirm_ready(?int $since = NULL): bool {
 	// issue #4671: a check that made no start (the cron tick) judges from the size the last confirmed start was taken at, so an error
 	// an earlier start logged is never blamed on the one still loading; a reboot empties /var/run, and its boot check takes its own
 	if ($since !== NULL) {
-		@file_put_contents($pfb['dns_proxy_start_since'], "{$since}\n");
+		// Whole or not at all: a tick reading it meanwhile never finds it empty
+		if (@file_put_contents("{$pfb['dns_proxy_start_since']}.tmp", "{$since}\n") !== FALSE) {
+			@rename("{$pfb['dns_proxy_start_since']}.tmp", $pfb['dns_proxy_start_since']);
+		}
 	} elseif (ctype_digit($stored = trim((string) @file_get_contents($pfb['dns_proxy_start_since'])))) {
 		$since = (int) $stored;
 	}
@@ -6699,7 +6703,8 @@ function pfb_dns_proxy_still_starting(?int $since): bool {
  * @param int|null $since the log's size from before the start being checked (pfb_dns_proxy_log_size()), taken by the caller that made
  *        it; NULL = no start was made (a cron tick that restarted nothing, an apply that restarted nothing). It bounds only the gateway
  *        error looked for when the proxy is not ready: the bytes after it (none quoted when this start logged none; a log now shorter
- *        than $since was rotated and is read from its start); with NULL, the whole tail. A ready gateway is judged by its list, never by the log
+ *        than $since was rotated and is read from its start); with NULL, the whole tail (pfb_dns_proxy_confirm_ready() passes the size of
+ *        the last confirmed start instead, issue #4671). A ready gateway is judged by its list, never by the log
  */
 function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL, ?bool $starting = NULL): void {
 	$saved = pfb_dns_proxy_saved();
@@ -6760,7 +6765,7 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL, ?bool $sta
 	} elseif ($problems !== []) {
 		$text = 'pfB-DNS started with problems: ' . implode(' ', array_map(static fn (string $problem): string => rtrim($problem, '.') . '.', $problems)) .
 		    ' Correct the settings on "DNS" > "pfB-DNS" or the cause named, then use "Run Now" on "Update".';
-		$closeRows($text, TRUE);
+		$closeRows($text, !$starting); // a start still being made ends an earlier start's rows, as the warning alone does
 		pfb_dns_proxy_notify($id, $text, '/pfblockerng/pfblockerng_dns.php');
 	} elseif ($judged) {
 		$closeRows();
