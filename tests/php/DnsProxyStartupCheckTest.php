@@ -1050,4 +1050,54 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertSame([$this->stillStartingText()], $this->startupTexts());
 	}
 
+	public function testAStillStartingStartBesideADownInterfaceIsTheWarningAlone(): void
+	{
+		// Given a selected interface that is down (its warning is no problem: its link coming back restores it) and a start still loading
+		$this->box(['pfb_dns_interface' => 'lan,opt1'], ['lan' => '192.0.2.1', 'opt1' => '198.51.100.1'], [], ['opt1']);
+		$this->proxyLivesButNeverServes();
+		$this->log('starting pid 4242');
+
+		pfb_dns_proxy_startup_check(FALSE);
+
+		// Then the one row is the still-starting warning, word for word
+		$this->assertSame([$this->stillStartingText()], $this->startupTexts());
+	}
+
+	public function testAStillStartingRowThatAlsoNamesASettingIsReplacedOnceTheProxyIsReady(): void
+	{
+		// Given a start still loading beside a selected interface with no address: one row names both
+		$this->box(['pfb_dns_interface' => 'lan,opt1'], ['lan' => '192.0.2.1', 'opt1' => NULL]);
+		$this->proxyLivesButNeverServes();
+		$this->log('starting pid 4242');
+		pfb_dns_proxy_startup_check(FALSE);
+		$setting = 'plain DNS interface opt1 has no usable address; it adds no listener.';
+		$this->assertSame([$this->problemText('the DNS proxy is still starting.', $setting)], $this->startupTexts());
+
+		// When the proxy then serves every listener, the setting still unfixed
+		$this->proxyServes();
+		$this->gatewayServes(self::PLAIN);
+		pfb_dns_proxy_startup_check(TRUE);
+
+		// Then only the setting stands: nothing still says the proxy is starting
+		$this->assertSame([$this->problemText($setting)], $this->startupTexts());
+	}
+
+	public function testATickAfterAStoppedStartDoesNotRollBackTheNewStartStillLoading(): void
+	{
+		// Given a log whose tail holds the start a rollback or a restart stopped, then the new start, still loading
+		$this->box();
+		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
+		$this->proxyLivesButNeverServes();
+		$this->log('starting pid 4100', 'pfb_dns_gateway: stopped by signal before the decider was ready', 'starting pid 4242');
+		[$clock, $confirm] = $this->clockedConfirm();
+
+		// When the cron tick confirms it (no size taken: the whole tail is read)
+		$ready = $confirm();
+
+		// Then the stop is no failure of the new start: it is still starting, and nothing is rolled back
+		$this->assertFalse($ready);
+		$this->assertSame(array_fill(0, 10, 100000), $clock->sleeps);
+		$this->assertSame([[self::ID, $this->stillStartingText()]], $this->standing());
+	}
+
 }

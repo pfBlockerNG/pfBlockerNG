@@ -2325,6 +2325,24 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		}
 	}
 
+	public function testTheRollbacksDiagnosisNeverCallsTheFailedStartStillStarting(): void
+	{
+		// Given a start the rollback was asked to undo whose gateway now lives with no error logged (it was judged failed before)
+		$this->activate(TRUE);
+		$this->proxyLivesButNeverServes();
+		file_put_contents($GLOBALS['pfb']['dns_proxy_log'], "starting pid 4242\n");
+
+		// When the rollback of a proxy that did not become ready runs
+		pfb_dns_proxy_roll_back();
+
+		// Then its diagnosis names the failure: a start being rolled back is never reported as still starting
+		$this->assertResolverIsTheOriginal('rolled back');
+		$startup = array_values(array_filter($this->notices(), static fn (array $notice): bool => $notice['id'] === 'pfBlockerNG DNS Proxy startup'));
+		$this->assertCount(1, $startup, 'one startup notice');
+		$this->assertStringContainsString('pfB-DNS is not serving', $startup[0]['notice']);
+		$this->assertStringNotContainsString('still starting', $startup[0]['notice']);
+	}
+
 	public function testAStandDownWithANewerSnapshotLeavesTheNewActivationUntouched(): void
 	{
 		// Given pfB-DNS serving, a Resolver this process sees as disabled, and config.xml holding a newer valid snapshot B with the
