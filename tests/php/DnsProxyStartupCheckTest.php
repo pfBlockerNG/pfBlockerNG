@@ -80,6 +80,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 			'dns_proxy_cert' => "{$this->dir}/etc/pfb_dns/tls.pem",
 			'dns_proxy_cert_legacy' => "{$this->dir}/chroot/pfb_dns_cert.pem",
 			'dns_proxy_ctl' => "{$this->dir}/ctl.sock",
+			'dns_proxy_start_since' => "{$this->dir}/start_since",
 		]);
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
@@ -1097,6 +1098,28 @@ final class DnsProxyStartupCheckTest extends TestCase
 		// Then the stop is no failure of the new start: it is still starting, and nothing is rolled back
 		$this->assertFalse($ready);
 		$this->assertSame(array_fill(0, 10, 100000), $clock->sleeps);
+		$this->assertSame([[self::ID, $this->stillStartingText()]], $this->standing());
+	}
+
+	public function testATickAfterAnEarlierFailureJudgesTheStartStillLoadingFromItsOwnStart(): void
+	{
+		// Given an earlier start that failed and logged no stop (its gateway was already gone), then a new start the activation
+		// confirmed from the size it took before it: still loading, so only the warning
+		$this->box();
+		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
+		$this->proxyLivesButNeverServes();
+		$this->log('starting pid 4100', 'pfb_dns_gateway: cannot start: bind failed');
+		$since = pfb_dns_proxy_log_size();
+		file_put_contents($GLOBALS['pfb']['dns_proxy_log'], "starting pid 4242\n", FILE_APPEND);
+		[$clock, $confirm] = $this->clockedConfirm();
+		$this->assertFalse($confirm($since));
+		$this->assertSame([[self::ID, $this->stillStartingText()]], $this->standing());
+
+		// When the cron tick, which made no start, confirms it while the load goes on
+		$ready = $confirm();
+
+		// Then the earlier start's error is not this one's: it is still starting, and nothing is rolled back
+		$this->assertFalse($ready);
 		$this->assertSame([[self::ID, $this->stillStartingText()]], $this->standing());
 	}
 
