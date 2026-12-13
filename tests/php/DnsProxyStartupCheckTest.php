@@ -1123,4 +1123,25 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertSame([[self::ID, $this->stillStartingText()]], $this->standing());
 	}
 
+	public function testAStillStartingRowThatAlsoNamesASettingReplacesAnEarlierStartsFailure(): void
+	{
+		// Given the notice of an earlier start that failed (its gateway dead), beside a selected interface with no address
+		$this->box(['pfb_dns_interface' => 'lan,opt1'], ['lan' => '192.0.2.1', 'opt1' => NULL]);
+		$this->log('pfb_dns_gateway: bind failed');
+		pfb_dns_proxy_startup_check(FALSE);
+		$this->assertCount(1, $this->startupTexts());
+
+		// When a new start, after the size taken before it, is still loading
+		$since = pfb_dns_proxy_log_size();
+		file_put_contents($GLOBALS['pfb']['dns_proxy_log'], "starting pid 4242\n", FILE_APPEND);
+		$this->proxyLivesButNeverServes();
+		pfb_dns_proxy_startup_check(FALSE, $since);
+
+		// Then only the row of this start stands: the earlier start's failure is over
+		$this->assertSame(
+			[$this->problemText('the DNS proxy is still starting.', 'plain DNS interface opt1 has no usable address; it adds no listener.')],
+			$this->startupTexts()
+		);
+	}
+
 }
