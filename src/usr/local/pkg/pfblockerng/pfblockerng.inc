@@ -8618,7 +8618,8 @@ function pfb_dns_proxy_endpoint(mixed $value): ?string {
  *      pfb_dns_proxy_plain_listen() and pfb_dns_proxy_tls_warnings(), except an interface that is down or
  *      disabled: its link coming back restores its listeners, so there is nothing to correct (issue #3627; the service still logs it).
  * A notice is closed only when the gateway's list was known and nothing was found, or by a serving Standalone proxy (whose only notice here
- * is the not-ready one); file_notice() files a row for every changed text and
+ * is the not-ready one); the still-starting warning (issue #4671) also goes at any ready check, at a refused Resolver move and when
+ * another startup notice is filed, and filing it closes the others; file_notice() files a row for every changed text and
  * close_notice() removes one row per call, so every row of the id is closed, by its key.
  *
  * @param bool $ready whether the gateway is READY (pfb_dns_proxy_ready()): after an activation wait that ran out too, so that a ready gateway
@@ -8632,6 +8633,18 @@ function pfb_dns_proxy_endpoint(mixed $value): ?string {
 function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 	$unbound = pfb_dns_proxy_unbound_serves();
 	$id = 'pfBlockerNG DNS Proxy startup';
+	// issue #4671: the slow-start warning and the other rows of the id never stand together; closes the warning ($starting) or the others
+	$closeRows = static function (bool $starting) use ($id): void {
+		foreach (get_notices() ?: [] as $key => $row) {
+			if (($row['id'] ?? NULL) === htmlentities($id) &&
+			    str_starts_with($row['notice'] ?? '', htmlentities('pfB-DNS is still starting:')) === $starting) {
+				close_notice($key);
+			}
+		}
+	};
+	if ($ready) {
+		$closeRows(TRUE); // a ready proxy has finished its start
+	}
 	if (!$unbound && $ready) {
 		// Standalone: this check files only a not-ready notice, which a ready proxy ends; nothing meant to serve closes nothing
 		if (pfb_dns_proxy_standalone_serves()) {
@@ -8639,17 +8652,9 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 		}
 		return;
 	}
-	// issue #4671: a slow start's warning goes once a check says more: it was filed alone, and the start it names has ended or failed
-	$closeStarting = static function () use ($id): void {
-		foreach (get_notices() ?: [] as $key => $row) {
-			if (($row['id'] ?? NULL) === htmlentities($id) && str_starts_with($row['notice'] ?? '', htmlentities('pfB-DNS is still starting:'))) {
-				close_notice($key);
-			}
-		}
-	};
 	// a refused Resolver move fails the start, and its own notice says why and where to correct it
 	if (!$ready && in_array(htmlentities(PFB_DNS_MOVE_NOTICE), array_column(get_notices() ?: [], 'id'), TRUE)) {
-		$closeStarting();
+		$closeRows(TRUE);
 		return;
 	}
 
@@ -8702,11 +8707,12 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 	}
 
 	if ($starting && count($problems) === 1) {
-		// a later check closes this warning once the start completes, or names what failed
+		// a later check closes this warning once the start completes, or names what failed; an earlier start's rows are over
+		$closeRows(FALSE);
 		pfb_dns_proxy_notify($id, 'pfB-DNS is still starting: the DNS proxy has not finished its start, which loading a large DNSBL can take. ' .
 		    'It serves once the start completes; a start that fails is reported here.', '/pfblockerng/pfblockerng_dns_general.php');
 	} elseif ($problems !== []) {
-		$closeStarting();
+		$closeRows(TRUE);
 		pfb_dns_proxy_notify($id, 'pfB-DNS started with problems: ' .
 		    implode(' ', array_map(static fn (string $problem): string => rtrim($problem, '.') . '.', $problems)) .
 		    ' Correct the settings on "DNS" > "General" or the cause named, then use "Run Now" on "Update".', '/pfblockerng/pfblockerng_dns_general.php');
