@@ -163,7 +163,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 				// Alive, as the supervisor keeps its child alive between restarts, and never publishing the marker; each probe of the
 				// readiness wait notes whether the config lock is held (the budget is 0 under test, so a wait probes once and only its
 				// caller tells it from the rollback's one-shot recheck under the lock)
-				$this->proxyLivesButNeverServes();
+				$this->proxyStartFails();
 				$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = function (): bool {
 					if (in_array('pfb_dns_proxy_await_ready', array_column(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS), 'function'), TRUE)) {
 						$this->lockHeldWhileWaiting[] = !empty($GLOBALS['pfb_test_lock_held']);
@@ -954,7 +954,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		// Given a live proxy whose script is unchanged (the old check was: the pidfile names a live process), no marker
 		$this->activate(TRUE);
 		pfb_dns_proxy_service();
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 		$GLOBALS['pfb_test_service_calls'] = [];
 
 		// When the apply checks it
@@ -970,7 +970,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	{
 		// Given a moved Resolver and a proxy that stops cleanly
 		$this->activate(TRUE);
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 
 		$this->assertTrue(pfb_dns_proxy_roll_back(), 'restored: the old integration runs again');
 		$this->assertResolverIsTheOriginal('rolled back');
@@ -981,7 +981,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		// Given a moved Resolver and a proxy that is still alive after its stop, so the restore is abandoned
 		$this->activate(TRUE);
 		$this->survivesStop = TRUE;
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 
 		$this->assertFalse(pfb_dns_proxy_roll_back(), 'not restored: the caller is told the old integration is not back');
 		$this->assertNotNull(pfb_dns_proxy_saved(), 'the snapshot is kept for the next restore');
@@ -1703,7 +1703,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		// Given a moved Resolver and a proxy that never serves, and a config.xml that refuses the write that turns pfB-DNS off
 		// (and takes every other: a rollback that went on would write the restored Resolver with pfB-DNS still On)
 		$this->activate(TRUE);
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 		$this->configXmlOnDisk($answer, 'pfB-DNS turned off');
 		$snapshot = (string) config_get_path(self::SAVED, '');
 		$moved = config_get_path('unbound');
@@ -1840,7 +1840,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		// Given pfB-DNS on with the Resolver moved, and a gateway process alive that never becomes ready
 		$this->activate(TRUE);
 		if ($alive === 'child') {
-			$this->proxyLivesButNeverServes();
+			$this->proxyStartFails();
 			$this->assertTrue(pfb_dns_proxy_running(), 'before: the child is alive');
 		} else {
 			// alive until the rollback's rc stop, which unsets it: the stop double models the supervisor's exit there
@@ -1902,7 +1902,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	{
 		// Given pfB-DNS on with the Resolver moved, and the backgrounded start left a gateway that lives and never serves
 		$this->activate(TRUE);
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 		$this->assertTrue(pfb_dns_proxy_running(), 'before: the start left a live child');
 		$this->assertSame('on', $this->toggleStored(), 'before: pfB-DNS is requested');
 
@@ -2019,7 +2019,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	{
 		// Given a proxy that never serves: the first confirmation rolls the activation back, and this process keeps the copy it read before
 		$this->activate(TRUE);
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 		$this->configXmlOnDisk();
 		$stale = $GLOBALS['config'];
 		$this->assertFalse(pfb_dns_proxy_confirm_ready(), 'before: the first confirmation rolls the activation back');
@@ -2043,7 +2043,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	{
 		// Given a proxy that never serves, and this process holding the snapshot it read before the admin's restore
 		$this->activate(TRUE);
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 		$this->configXmlOnDisk();
 		$probed = FALSE;
 		$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = function () use (&$probed): bool {
@@ -2073,7 +2073,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	{
 		// Given a proxy that never serves, and another valid snapshot B that lands on config.xml while the wait probes the proxy
 		$this->activate(TRUE);
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 		$this->configXmlOnDisk();
 		$b = $this->snapshotB();
 		$probed = FALSE;
@@ -2105,7 +2105,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		// Given a rollback whose proxy survives its stop: the snapshot is kept and Off is stored
 		$this->activate(TRUE);
 		$this->survivesStop = TRUE;
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 		$this->configXmlOnDisk();
 		$this->assertFalse(pfb_dns_proxy_roll_back(), 'before: the first attempt cannot finish');
 		$this->assertNotNull(pfb_dns_proxy_saved(), 'before: the snapshot is kept');
@@ -2123,7 +2123,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	{
 		// Given a moved Resolver and a proxy that never serves, while another recovery holds the operation lock: the kernel's, on the file every recovery of this box opens
 		$this->activate(TRUE);
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 		$this->configXmlOnDisk();
 		$lockFile = $this->operationLockPath();
 		$other = fopen($lockFile, 'c');
@@ -2167,7 +2167,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	{
 		// Given a proxy that never serves, and config.xml that this process cannot read under the config lock
 		$this->activate(TRUE);
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 		$this->configXmlOnDisk();
 		if ($fault === 'lock') {
 			$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
@@ -2281,21 +2281,25 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		$this->assertSame('on', (string) $this->onDisk(self::TOGGLE, 'on'));
 	}
 
-	/** @return array<string,array{string,string,int,string}> the gateway lines an older start logged, the lines this start logged after the size was taken, the quote its notice carries */
+	/**
+	 * @return array<string,array{list<string>,list<string>,string,bool}> the gateway lines an older start logged, the lines this start logged
+	 *         after the size was taken, the quote its notice carries, and whether this start's gateway still lives (issue #4671: one that
+	 *         lives and logged no error is still starting, so the one with no error of its own has exited)
+	 */
 	public static function gatewayErrorsAroundTheStart(): array
 	{
 		return [
-			'an error of an older start and none from this start' => [['pfb_dns_gateway: old error'], ['listening udp+tcp 127.0.0.1:53'], ''],
-			'an error of an older start and this start\'s own' => [['pfb_dns_gateway: old error'], ['pfb_dns_gateway: this start'], ' (last gateway error: pfb_dns_gateway: this start)'],
+			'an error of an older start and none from this start' => [['pfb_dns_gateway: old error'], ['listening udp+tcp 127.0.0.1:53'], '', FALSE],
+			'an error of an older start and this start\'s own' => [['pfb_dns_gateway: old error'], ['pfb_dns_gateway: this start'], ' (last gateway error: pfb_dns_gateway: this start)', TRUE],
 		];
 	}
 
 	#[DataProvider('gatewayErrorsAroundTheStart')]
-	public function testAFailedConfirmationQuotesOnlyTheGatewayErrorOfItsOwnStartAndRollsBack(array $before, array $after, string $quote): void
+	public function testAFailedConfirmationQuotesOnlyTheGatewayErrorOfItsOwnStartAndRollsBack(array $before, array $after, string $quote, bool $lives): void
 	{
 		// Given a log with an error of an older start, the size taken, and what this start logged after it
 		$this->activate(TRUE);
-		$this->proxyLivesButNeverServes();
+		$this->seedProxy('4242', NULL, $lives);
 		$log = $GLOBALS['pfb']['dns_proxy_log'];
 		try {
 			file_put_contents($log, implode("\n", $before) . "\n");
@@ -2357,7 +2361,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		// Given a proxy that never serves: the first confirmation rolls the activation back in full, while this process's copy
 		// still holds the snapshot it read before that
 		$this->activate(TRUE);
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 		$this->configXmlOnDisk();
 		$stale = $GLOBALS['config'];
 		$this->assertFalse(pfb_dns_proxy_confirm_ready(), 'before: the first confirmation fails and rolls back');
@@ -2385,7 +2389,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	{
 		// Given a valid snapshot that names lan and opt1, a proxy that never serves, and opt1 now configured with no address
 		$this->activate(TRUE);
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 		$this->configXmlOnDisk();
 		$GLOBALS['pfb_test_interface_ip']['opt1'] = '';
 		$this->assertNotNull(pfb_dns_proxy_saved(), 'before: the snapshot is stored');
@@ -2429,7 +2433,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	{
 		// Given a moved Resolver, a proxy that lives but never published its marker, and config.xml held by another apply
 		$this->activate(TRUE);
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 		$snapshot = (string) config_get_path(self::SAVED, '');
 		$moved = config_get_path('unbound');
 		$dir = sys_get_temp_dir() . '/pfb_dns_race_' . bin2hex(random_bytes(6));
@@ -2518,7 +2522,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	{
 		// Given a rollback that has finished its restore, its owner held with the operation lock still taken, and the Unbound it started alive
 		$this->activate(TRUE);
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 		$dir = sys_get_temp_dir() . '/pfb_dns_race_' . bin2hex(random_bytes(6));
 		mkdir($dir, 0700, TRUE);
 		$this->writeRaceState($dir);
@@ -2610,7 +2614,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	 */
 	private function raceTheRecovery(int $pause): array
 	{
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 		$dir = sys_get_temp_dir() . '/pfb_dns_race_' . bin2hex(random_bytes(6));
 		mkdir($dir, 0700, TRUE);
 		$this->writeRaceState($dir);
@@ -2802,7 +2806,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	{
 		// Given a valid snapshot, a live proxy that never serves, and the operation lock's file held by a directory of its name
 		$this->activate(TRUE);
-		$this->proxyLivesButNeverServes();
+		$this->proxyStartFails();
 		$GLOBALS['g']['tmp_path'] = "{$this->tmp}/unopenable";
 		mkdir($GLOBALS['g']['tmp_path'], 0700, TRUE);
 		mkdir($this->operationLockPath(), 0700);

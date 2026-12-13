@@ -114,6 +114,16 @@ trait DnsProxyReadySeedTrait
 	}
 
 	/**
+	 * issue #4671: a start that failed: its process lives and never publishes the marker, and the gateway logged an error for it (its
+	 * supervisor restarts it). A live process that never serves and logs nothing is still making its start, which is no failure.
+	 */
+	private function proxyStartFails(string $child = '4242'): void
+	{
+		$this->proxyLivesButNeverServes($child);
+		file_put_contents((string) $GLOBALS['pfb']['dns_proxy_log'], "pfb_dns_gateway: the decider exited\n", FILE_APPEND);
+	}
+
+	/**
 	 * The running gateway's command line in the process table, for child $child: the installed binary the wrapper execs, with its
 	 * --upstream ($upstream = NULL: none). The running argv names the endpoint the gateway forwards to, not the rc script.
 	 */
