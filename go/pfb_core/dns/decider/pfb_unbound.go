@@ -1103,9 +1103,14 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 				case isSafeSearch.a == "cname":
 
 				default:
-					if (qType == RR_TYPE_A && isSafeSearch.a != "") || (qType == RR_TYPE_AAAA && isSafeSearch.aaaa == "") {
+					if qType == RR_TYPE_A && isSafeSearch.a != "" {
 						msg = newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_A, RR_CLASS_IN, PKT_QR|PKT_RA)
 						msg.answer = append(msg.answer, fmt.Sprintf("%s 300 IN %s %s", qstate.qinfo.qnameStr, "A", isSafeSearch.a))
+						ssFound = true
+					} else if qType == RR_TYPE_AAAA && isSafeSearch.aaaa == "" {
+						// A row without IPv6 answers AAAA with NODATA (issue #4679): no address, not the real one.
+						msg = newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_AAAA, RR_CLASS_IN, PKT_QR|PKT_RA)
+						msg.authority = append(msg.authority, fmt.Sprintf("%s. 3600 IN SOA %s", qNameOriginal, DNSBL_NODATA_SOA_RDATA))
 						ssFound = true
 					} else if qType == RR_TYPE_AAAA && isSafeSearch.aaaa != "" {
 						msg = newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_AAAA, RR_CLASS_IN, PKT_QR|PKT_RA)
