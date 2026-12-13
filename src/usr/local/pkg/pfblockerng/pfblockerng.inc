@@ -8606,6 +8606,8 @@ function pfb_dns_proxy_endpoint(mixed $value): ?string {
  * when there is none. The notices `pfBlockerNG DNS Proxy` (the Resolver's) and `pfBlockerNG DNS Proxy certificate` are never closed or
  * replaced here. The problems, in this order, each one sentence that says what is not served and why:
  *   1. the proxy is not ready, with the gateway's last `pfb_dns_gateway:` error from its log when it has one (this start's own, with a $since);
+ *      a start Core still reports `starting` that logged no error is slow, not failed (issue #4671): alone, the notice is a warning
+ *      that pfB-DNS is still starting;
  *   2. a ready gateway whose Unbound backend does not serve it, with why (pfb_dns_proxy_backend_problem()); issue #3848;
  *   3. each listener Core asked for (issue #4303: Core derives them from its settings) that pfB-DNS could not bind, as its validated
  *      applied inventory reports (pfb_dns_proxy_applied_status()), with the reason it gave, plain DNS first, then DoT, DoH and DoQ. A
