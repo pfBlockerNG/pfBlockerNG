@@ -150,7 +150,7 @@
   },
   {
    "id": "shipped-all",
-   "description": "Every switch on with the shipped lists; the resolver answers nothing for DuckDuckGo, so its rows carry no baked address. Core leaves the CNAME rows' addresses to pfB-DNS (old_expect: today's baked addresses).",
+   "description": "Every switch on with the shipped lists; the resolver answers nothing for DuckDuckGo, so its rows carry no baked address. Core leaves the CNAME rows' addresses to pfB-DNS (old_expect: the baked addresses before #4599, for the list as it was before #4680).",
    "policy": {
     "safeSearch": true,
     "safeSearchYoutube": "Strict",

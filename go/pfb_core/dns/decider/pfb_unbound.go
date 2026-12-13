@@ -1329,11 +1329,11 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 	}
 
 	if event == MODULE_EVENT_MODDONE {
-		// SafeSearch CNAME redirect (every CNAME row). Handled here, post-resolution, because Unbound will
-		// not chase a CNAME the module hands it (issue #149 / unbound #976): we plant the synthetic CNAME in the cache
-		// and restart the iterator so it chases the target itself. The first pass (plant + restart) and the second
-		// pass (fix DNSSEC + finish, or the baked fallback) are distinguished inside safesearchCnameRedirect by the
-		// resolved answer.
+		// SafeSearch CNAME redirect (every CNAME row). Handled here, post-resolution: the first pass plants the
+		// synthetic CNAME and asks for a restart, and pfB-DNS answers that restart by asking Unbound for the target itself
+		// (Frontend.chaseCname; the cache store is a no-op there). The first pass (plant + restart) and the second pass
+		// (fix DNSSEC + finish, or the baked fallback) are distinguished inside safesearchCnameRedirect by the resolved
+		// answer.
 		if qstateValid && settings.safeSearchDB {
 			if isSafeSearch, found := m.safesearchEntry(snap, qNameOriginal); found && isSafeSearch.a == "cname" {
 				if safesearchCnameRedirect(snap, id, qstate, qType, isSafeSearch) {
