@@ -3720,6 +3720,22 @@ class TestSafeSearchCnameRedirect:
         # non-bogus or the validator SERVFAILs it (issue #149 class).
         assert qstate.return_msg.rep.security == 2, f"expected 2, got {qstate.return_msg.rep.security!r}"
 
+    def test_aaaa_for_an_ipv4_only_entry_is_nodata(self) -> None:
+        # Issue #4679: a row without an IPv6 address (Yandex, Bing) answers an AAAA
+        # query with NODATA, not with its A record, and never lets it resolve.
+        pfb_unbound.pfb["safeSearchDB"] = True
+        pfb_unbound.safeSearchDB["forcesafe.com"] = {"A": "1.2.3.4", "AAAA": ""}
+        qstate = make_qstate("forcesafe.com.", qtype=RR_AAAA)
+        pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
+        assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
+        assert qstate.return_rcode == RCODE_NOERROR, f"expected NOERROR, got {qstate.return_rcode!r}"
+        assert qstate.return_msg.rep.security == 2, f"expected 2, got {qstate.return_msg.rep.security!r}"
+        msg = DNSMessage.instances[-1]
+        assert msg.qtype == RR_AAAA, f"expected an AAAA reply, got qtype {msg.qtype!r}"
+        assert msg.answer == [], f"expected no answer, got {msg.answer!r}"
+        expected_soa = "forcesafe.com. 3600 IN SOA {}".format(pfb_unbound.DNSBL_NODATA_SOA_RDATA)
+        assert msg.authority == [expected_soa], f"expected {[expected_soa]!r}, got {msg.authority!r}"
+
     @staticmethod
     def _upstream_reply(qname: str, qtype: int) -> types.SimpleNamespace:
         real = types.SimpleNamespace(security=0, an_numrrsets=0, ns_numrrsets=0, rrsets=[], flags=0, ttl=300)
