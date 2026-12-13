@@ -34,7 +34,7 @@
   },
   {
    "id": "shipped-safesearch",
-   "description": "SafeSearch on with the shipped list: the Bing A rewrite, and the CNAME redirects (Google and Yandex since #4680) with the DuckDuckGo and Pixabay targets resolved by the fixture resolver (pixabay's AAAA unresolved). Core leaves the CNAME rows' addresses to pfB-DNS (old_expect: today's baked addresses).",
+   "description": "SafeSearch on with the shipped list: the Bing A rewrite, and the CNAME redirects (Google and Yandex since #4680) with the DuckDuckGo and Pixabay targets resolved by the fixture resolver (pixabay's AAAA unresolved). Core leaves the CNAME rows' addresses to pfB-DNS (old_expect: the baked addresses before #4599, for the list as it was before #4680).",
    "policy": {
     "safeSearch": true,
     "safeSearchYoutube": "Disable",

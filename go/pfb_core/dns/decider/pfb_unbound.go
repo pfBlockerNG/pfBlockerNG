@@ -1098,7 +1098,7 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 					qstate.extState[id] = MODULE_FINISHED
 					return true
 
-				// CNAME redirect (duckduckgo.com / pixabay.com) is deferred to the post-resolution MODDONE pass: Unbound
+				// Every CNAME redirect row is deferred to the post-resolution MODDONE pass: Unbound
 				// will not chase a CNAME handed to it here (issue #149 / unbound #976).
 				case isSafeSearch.a == "cname":
 
@@ -1329,7 +1329,7 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 	}
 
 	if event == MODULE_EVENT_MODDONE {
-		// SafeSearch CNAME redirect (duckduckgo.com / pixabay.com). Handled here, post-resolution, because Unbound will
+		// SafeSearch CNAME redirect (every CNAME row). Handled here, post-resolution, because Unbound will
 		// not chase a CNAME the module hands it (issue #149 / unbound #976): we plant the synthetic CNAME in the cache
 		// and restart the iterator so it chases the target itself. The first pass (plant + restart) and the second
 		// pass (fix DNSSEC + finish, or the baked fallback) are distinguished inside safesearchCnameRedirect by the
