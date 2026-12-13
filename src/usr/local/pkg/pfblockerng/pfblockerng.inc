@@ -4215,6 +4215,8 @@ $pfb['dns_proxy_ready'] = '/var/unbound/pfb_dns_ready';
 $pfb['dns_proxy_rc_kept'] = '/var/run/pfb_dns_proxy_rc.kept';
 // What the next update must restart once because a package operation could not (a pass under pkg defers it): one line, the reason.
 $pfb['dns_proxy_restart_pending'] = '/var/run/pfb_dns_proxy_restart_pending';
+// issue #4671: the gateway log's size before the last start that was confirmed (pfb_dns_proxy_confirm_ready()); empty after a reboot
+$pfb['dns_proxy_start_since'] = '/var/run/pfb_dns_proxy_start_since';
 // The gateway's log (daemon(8) -o): read only for the last `pfb_dns_gateway:` error of a start that never became ready.
 $pfb['dns_proxy_log'] = PFB_DNS_PROXY_LOG;
 // The certificate selected on the pfB-DNS page (dns/pfb_dns_sslcertref): its chain and key for the gateway's DoT, DoH and DoQ, one PEM file written by pfb_dns_proxy_certificate_export().
@@ -6438,6 +6440,15 @@ function pfb_dns_proxy_await_ready(): bool {
  * @return bool TRUE iff the proxy is ready; FALSE while it is still starting, or after a failed activation, whatever the rollback achieved
  */
 function pfb_dns_proxy_confirm_ready(?int $since = NULL): bool {
+	global $pfb;
+
+	// issue #4671: a check that made no start (the cron tick) judges from the size the last confirmed start was taken at, so an error
+	// an earlier start logged is never blamed on the one still loading; a reboot empties /var/run, and its boot check takes its own
+	if ($since !== NULL) {
+		@file_put_contents($pfb['dns_proxy_start_since'], "{$since}\n");
+	} elseif (ctype_digit($stored = trim((string) @file_get_contents($pfb['dns_proxy_start_since'])))) {
+		$since = (int) $stored;
+	}
 	// The stored snapshot before the wait: the rollback acts only while it is still that one
 	$expected_saved = (string) PfbConfig::read('dns/pfb_dns_saved');
 	if (pfb_dns_proxy_await_ready()) {
@@ -6997,7 +7008,8 @@ function pfb_dns_proxy_decider_restart_fits_ram(): array {
  * back a failed one; every other pass gets the full confirmation.
  *
  * @param string $proxyDir the package's dns_proxy directory, as for pfb_dns_proxy_service()
- * @return bool TRUE iff nothing is moved or the proxy is ready; FALSE after a failed activation (rolled back or not)
+ * @return bool TRUE iff nothing is moved or the proxy is ready; FALSE while it is still starting (issue #4671), or after a failed
+ *         activation (rolled back or not)
  */
 function pfb_dns_proxy_ensure_running(string $proxyDir = PFB_DNS_PROXY_DIR): bool {
 	global $pfb;
@@ -7401,7 +7413,7 @@ if (isset($argv[1])) {
 	// log from the size the hook took BEFORE the start (argv[2], digits only; none: the size now), since the gateway needs seconds to
 	// become ready and logs nothing before. The certificate that could not be exported or pushed gets its notice; then, while a snapshot
 	// is stored, the start is confirmed as an apply confirms its own (issue #3556): its problems become the one startup notice, and a
-	// proxy that does not become ready is rolled back
+	// proxy that does not become ready is rolled back unless it is still starting (issue #4671)
 	elseif ($argv[1] == 'dns_check') {
 			$since = (isset($argv[2]) && ctype_digit($argv[2])) ? (int) $argv[2] : pfb_dns_proxy_log_size();
 			pfb_global();
@@ -18918,7 +18930,7 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	// issue #3515: the proxy hosts the module and re-reads lists and ini only when it boots, so it restarts with
 	// the Resolver (the zero-downtime swap returns above and never gets here). A disabled pass gives the Resolver back.
 	// restart_service() returns before the new proxy serves, which the ledger below depends on: wait for it to be READY,
-	// and a proxy that is not rolls the activation back (the Resolver, the module and Unbound as before), which the
+	// and a proxy that is not, unless it is still starting (issue #4671), rolls the activation back (the Resolver, the module and Unbound as before), which the
 	// reload that rollback runs does not repeat: the restore consumed the snapshot this condition reads.
 	// Under a package operation a running proxy keeps serving and the restart is deferred to the next update (issue #3566); a dead one is started.
 	if ($mode == 'enabled' && pfb_dns_proxy_saved() !== NULL) {

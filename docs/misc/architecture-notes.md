@@ -731,7 +731,8 @@ stored snapshot's start through the same `pfb_dns_proxy_confirm_ready()`, and so
 is live: with none live the tick waits for nothing and rolls nothing back. It may first change the proxy's listeners live, and restart the
 pair once only for a change the gateway does not take (issues #3598 and #3599, below). A proxy that is not ready within the budget while its
 gateway lives, is not READY and has logged no `pfb_dns_gateway:` error since the start (the line a stopped start logs is none) is still loading its DNSBL, not failed (issue #4671):
-the startup notice says pfB-DNS is still starting, nothing is rolled back, and a later check judges it; the gateway's own 300 s ready bound
+the startup notice says pfB-DNS is still starting, nothing is rolled back, and a later check judges it from the log size that start
+was confirmed from (`/var/run/pfb_dns_proxy_start_since`), so an earlier start's error is never blamed on it; the gateway's own 300 s ready bound
 ends a stuck load with an error. Any other proxy that is not ready within the budget has FAILED its
 activation, and `pfb_dns_proxy_roll_back()` runs: under the config lock the requested toggle goes Off (so the next apply
 cannot enable it again, and there is no retry or suppression state of its own), then `pfb_unbound_python($mode, FALSE)` stops

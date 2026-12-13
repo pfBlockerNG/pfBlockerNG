@@ -7285,7 +7285,8 @@ function pfblockerng_tick(
 	// issue #3515: a renewed Resolver certificate reaches the running gateway between applies, pushed on its control socket
 	pfb_dns_proxy_certificate_sync();
 
-	// issue #3556: a proxy that does not become ready within the budget is rolled back as a failed apply is; with no gateway process alive
+	// issue #3556: a proxy that does not become ready within the budget is rolled back as a failed apply is, unless it is still starting
+	// (issue #4671: judged from the size its start was confirmed from); with no gateway process alive
 	// nothing is waited for or rolled back: a stopped service, or a restart between its stop and its launch, is no failed start
 	if (!$pass_running && pfb_dns_proxy_saved() !== NULL && (pfb_dns_proxy_running() || isvalidpid(PFB_DNS_PROXY_DAEMON_PIDFILE))) {
 		// issues #3598, #3599: an address the gateway's start could not assign yet is added live once it can be bound, and a listener the
