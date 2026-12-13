@@ -41,6 +41,7 @@ use PHPUnit\Framework\TestCase;
  * empty-target guard (so the refresh keeps prior baked IPs); a domain-valid target
  * passes the boundary with no rejection logged and proceeds to resolution.
  */
+#[CoversFunction('pfb_ss_csv_build')]
 #[CoversFunction('pfb_ss_csv_rows')]
 #[CoversFunction('pfb_ss_refresh_lines')]
 #[CoversFunction('pfb_ss_resolve_target')]
@@ -279,6 +280,47 @@ final class SafeSearchCnameTest extends TestCase
 				'www.duckduckgo.com,cname,safe.duckduckgo.com,203.0.113.7,',
 			],
 			$out
+		);
+	}
+
+	public function test_csv_build_resolves_a_target_shared_by_many_hosts_once(): void
+	{
+		// Issue #4680: about 190 Google hosts share forcesafesearch.google.com; the list
+		// build resolves each target once, not once per host.
+		$hosts = [
+			'google.com' => ['A' => 'cname', 'AAAA' => 'forcesafesearch.google.com'],
+			'google.es' => ['A' => 'cname', 'AAAA' => 'forcesafesearch.google.com'],
+			'bing.com' => ['A' => '204.79.197.220'],
+		];
+		$targets = [];
+		$resolver = function (string $t) use (&$targets): array {
+			$targets[] = $t;
+			return ['216.239.38.120', '2001:4860:4802:32::78'];
+		};
+
+		$csv = pfb_ss_csv_build($hosts, $resolver);
+
+		$this->assertSame(['forcesafesearch.google.com'], $targets, 'target resolved exactly once');
+		$this->assertSame(
+			"google.com,cname,forcesafesearch.google.com,216.239.38.120,2001:4860:4802:32::78\n" .
+			"www.google.com,cname,forcesafesearch.google.com,216.239.38.120,2001:4860:4802:32::78\n" .
+			"google.es,cname,forcesafesearch.google.com,216.239.38.120,2001:4860:4802:32::78\n" .
+			"www.google.es,cname,forcesafesearch.google.com,216.239.38.120,2001:4860:4802:32::78\n" .
+			"bing.com,204.79.197.220,\n" .
+			"www.bing.com,204.79.197.220,\n",
+			$csv
+		);
+	}
+
+	public function test_csv_build_leaves_the_baked_addresses_empty_when_a_target_does_not_resolve(): void
+	{
+		$hosts = ['duckduckgo.com' => ['A' => 'cname', 'AAAA' => 'safe.duckduckgo.com']];
+
+		$csv = pfb_ss_csv_build($hosts, fn (string $t): array => ['', '']);
+
+		$this->assertSame(
+			"duckduckgo.com,cname,safe.duckduckgo.com,,\nwww.duckduckgo.com,cname,safe.duckduckgo.com,,\n",
+			$csv
 		);
 	}
 
