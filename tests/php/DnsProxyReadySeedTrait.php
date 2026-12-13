@@ -114,13 +114,14 @@ trait DnsProxyReadySeedTrait
 	}
 
 	/**
-	 * issue #4671: a start that failed: its process lives and never publishes the marker, and the gateway logged an error for it (its
-	 * supervisor restarts it). A live process that never serves and logs nothing is still making its start, which is no failure.
+	 * issue #4671: a start that failed: its process lives and never publishes the marker, and the gateway's log holds the error it logged
+	 * (its supervisor restarts it). A live process that never serves and logs nothing is still making its start, which is no failure.
+	 * The lines are appended, after any size a caller took before the start.
 	 */
 	private function proxyStartFails(string $child = '4242'): void
 	{
 		$this->proxyLivesButNeverServes($child);
-		file_put_contents((string) $GLOBALS['pfb']['dns_proxy_log'], "pfb_dns_gateway: the decider exited\n", FILE_APPEND);
+		file_put_contents((string) $GLOBALS['pfb']['dns_proxy_log'], "starting pid {$child}\npfb_dns_gateway: the decider exited\n", FILE_APPEND);
 	}
 
 	/**

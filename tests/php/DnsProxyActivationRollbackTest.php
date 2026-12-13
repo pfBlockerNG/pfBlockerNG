@@ -92,6 +92,8 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		}
 		$this->tmp = sys_get_temp_dir() . '/pfb_dns_rollback_' . getmypid() . '_' . uniqid();
 		mkdir("{$this->tmp}/dnsdir", 0777, TRUE);
+		// issue #4671: a gateway error an earlier test logged must not decide whether this one's start failed
+		@unlink((string) $GLOBALS['pfb']['dns_proxy_log']);
 		$GLOBALS['config'] = [];
 		$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
 		$GLOBALS['g']['varrun_path'] = $this->tmp;
