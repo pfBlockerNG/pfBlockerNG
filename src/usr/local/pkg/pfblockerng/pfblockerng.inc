@@ -14108,6 +14108,98 @@ function pfb_pfctl_test_match_count(string $output): int {
 	return (int) $output;
 }
 
+// Parse `pfctl -t <table> -T test -v -f <file> 2>&1` output. FreeBSD pfctl prints one
+// "M  <address>" line per matched address, then the "N/M addresses match." summary;
+// an entry matched only by a negated table entry prints nothing. Returns the matched
+// addresses as keys.
+//
+// PURE -- no I/O, no globals, no side effects.
+function pfb_pfctl_test_verbose_matches(array $output): array {
+	$matched = [];
+	foreach ($output as $line) {
+		if (preg_match('/^M\s+([0-9A-Fa-f.:]+)$/', trim($line), $match) === 1) {
+			$matched[$match[1]] = TRUE;
+		}
+	}
+	return $matched;
+}
+
+// Test $addrs against pf table $table with one `pfctl -T test -v -f` per $chunk
+// addresses, so the fork count no longer grows with the address count. $tmpfile holds
+// each chunk and is removed before returning. 'error' is the first line of pfctl's
+// output when a chunk did not report its "addresses match" summary (the test did not
+// run); the remaining chunks are then skipped.
+function pfb_pfctl_table_test(string $table, array $addrs, string $pfctl_bin, string $tmpfile, int $chunk = 4096): array {
+	$matched	= [];
+	$error		= '';
+	$table_esc	= escapeshellarg($table);
+	$file_esc	= escapeshellarg($tmpfile);
+
+	foreach (array_chunk(array_values($addrs), max(1, $chunk)) as $batch) {
+		if (@file_put_contents($tmpfile, implode("\n", $batch) . "\n") === FALSE) {
+			$error = "could not write {$tmpfile}";
+			break;
+		}
+		$output = [];
+		exec("{$pfctl_bin} -t {$table_esc} -T test -v -f {$file_esc} 2>&1", $output);
+		if (preg_grep('/^[0-9]+\/[0-9]+ addresses match\.$/', array_map('trim', $output)) === []) {
+			$lines = array_values(array_filter(array_map('trim', $output), static fn (string $l): bool => $l !== ''));
+			$error = $lines[0] ?? 'no output';
+			break;
+		}
+		$matched += pfb_pfctl_test_verbose_matches($output);
+	}
+	unlink_if_exists($tmpfile);
+	return ['matched' => $matched, 'error' => $error];
+}
+
+// Split one `pfctl -s state` line into its interface and every address on it, ports
+// removed. pfctl prints 6 fields for an un-translated state (`if proto A -> B state`,
+// or `<-`), 7 when one side was translated (`A (A') -> B` or `A <- B (B')`) and 8 when
+// both were (`A (A') <- B (B')`). Returns NULL for any other shape.
+//
+// PURE -- no I/O, no globals, no side effects.
+function pfb_state_line_addresses(string $line): ?array {
+	$detail	= preg_split('/\s+/', trim($line), -1, PREG_SPLIT_NO_EMPTY);
+	$count	= count($detail);
+	if ($count < 6 || $count > 8) {
+		return NULL;
+	}
+
+	$addrs = [];
+	$arrows = 0;
+	$prev_bare = FALSE;
+	foreach (array_slice($detail, 2, $count - 3) as $field) {
+		if ($field === '->' || $field === '<-') {
+			$arrows++;
+			$prev_bare = FALSE;
+			continue;
+		}
+		$translated = (strlen($field) > 2 && $field[0] === '(' && substr($field, -1) === ')');
+		if ($translated) {
+			if (!$prev_bare) {
+				return NULL;
+			}
+			$field = substr($field, 1, -1);
+		}
+		$prev_bare = !$translated;
+
+		if (strpos($field, '[') !== FALSE) {
+			$field = strstr($field, '[', TRUE);
+		} elseif (substr_count($field, ':') == 1) {
+			$field = strstr($field, ':', TRUE);
+		}
+		if (filter_var($field, FILTER_VALIDATE_IP) === FALSE) {
+			return NULL;
+		}
+		$addrs[] = $field;
+	}
+	if ($arrows != 1 || count($addrs) != $count - 4) {
+		return NULL;
+	}
+	return ['if' => $detail[0], 'addrs' => $addrs];
+}
+
 // Each pfctl kill emits one summary. Return its canonical nonnegative count;
 // missing, malformed, or overflowing output means zero (issue #3406).
 function pfb_pfctl_killed_count(array $output): int {
@@ -27416,11 +27508,12 @@ function pfb_remove_states() {
 						$rule['type'] == 'reject' ||
 						strpos($rule['descr'], '[ks]') !== FALSE) {
 
-						if (isset($rule['source']['address']) && !isset($rule['source']['not'])) {
-							$pfb_tables[]	= $rule['source']['address'];
-						}
-						elseif (isset($rule['destination']['address']) && !isset($rule['destination']['not'])) {
-							$pfb_tables[]	= $rule['destination']['address'];
+						// The pfB_ alias may sit on either side (a Custom Source puts it on
+						// the destination); an inverted side never contributes a table.
+						foreach (array('source', 'destination') as $side) {
+							if (($rule[$side]['address'] ?? '') === $alias['name'] && !isset($rule[$side]['not'])) {
+								$pfb_tables[]	= $alias['name'];
+							}
 						}
 					}
 				}
@@ -27486,7 +27579,9 @@ function pfb_remove_states() {
 		}
 	}
 
-	$state_count = $all_states = 0;
+	$all_states = $state_lines = $unknown_lines = 0;
+	$examined	= array();
+	$excluded	= array();
 	$states		= array();
 	$states[4]	= array();
 	$states[6]	= array();
@@ -27501,95 +27596,69 @@ function pfb_remove_states() {
 			// SAMPLE : pppoe0 udp 35.170.3.40:57197 (192.168.0.45:681) -> 22.41.123.206:1001	MULTIPLE:MULTIPLE
 			// SAMPLE : em0 tcp 2001:65c:1398:101:124[443] <- 2001:170:2f:3e:a4c4:7b23:fe5f:b36e[52725]	FIN_WAIT_2:FIN_WAIT_2
 
-			if (!empty($sline)) {
-
-				$detail	= array_filter(explode(' ', $sline));
-
-				// Validate states for pfB Interfaces only
-				if (!isset($pfb_int[$detail[0]])) {
-					continue;
+			// Every address on the line is a candidate: either end, and a NAT
+			// translation address in parentheses.
+			$parsed = pfb_state_line_addresses($sline);
+			if ($parsed === NULL) {
+				$s_if = strtok(trim($sline), " \t");
+				if ($s_if !== FALSE && isset($pfb_int[$s_if])) {
+					$state_lines++;
+					$unknown_lines++;
 				}
-
-				$count	= count($detail);
-				if ($count == 6) {
-					$orig_s_ip = $detail[2];
-				}
-				elseif ($count == 7) {
-					$orig_s_ip = $detail[5];
-				}
-				else {
-					continue; // Unknown state line
-				}
-			}
-			else {
 				continue;
 			}
 
-			$ip_version = 4;
-
-			// Strip IPv6 port
-			if (strpos($orig_s_ip, '[') !== FALSE) {
-				list($s_ip, $s_port)  = explode('[', $orig_s_ip);
-				$ip_version = 6;
+			// Validate states for pfB Interfaces only
+			if (!isset($pfb_int[$parsed['if']])) {
+				continue;
 			}
-
-			// Strip IPv4 port
-			elseif (strpos($orig_s_ip, ':') !== FALSE && substr_count($orig_s_ip, ':') == 1) {
-				list($s_ip, $s_port)  = explode(':', $orig_s_ip);
-				$ip_version = 4;
-			}
-
-			// No port listed
-			else {
-				$s_ip	= $orig_s_ip;
-				$s_port = '';
-
-				if (is_ipaddrv6($s_ip)) {
-					$ip_version = 6;
-				}
-			}
-
-			// Exclude local and reserved IPs (Validate unique IPs only once)
-			if (!isset($states[$ip_version][$s_ip])) {
-
-				if ($ip_version == 4) {
-					if (isset($pfb_local[$s_ip]) ||
-					    pfb_local_ip($s_ip, $pfb_localsub) ||
-					    pfb_ip_suppressed($s_ip, $v4suppression) ||
-					    is_private_ip($s_ip) ||
-					    substr($s_ip, 0, 2) == '0.' ||
-					    substr($s_ip, 0, 4) == '127.' ||
-					    substr($s_ip, 0, 3) >= 224) {
-						continue;
-					}
-				}
-				else {
-					if (isset($pfb_local[$s_ip]) ||
-					    pfb_local_ip($s_ip, $pfb_localsub) ||
-					    pfb_ip_suppressed($s_ip, $v6suppression) ||
-					    !filter_var($s_ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
-						continue;
-					}
-				}
-
-				// Exclude any 'Permit' Customlist IPs
-				foreach ($custom_supp as $custom) {
-					if (ip_in_subnet($s_ip, $custom)) {
-						continue 2;
-					}
-				}
-			}
-
+			$state_lines++;
 			$state = rtrim($sline, "\x00..\x1F");
-			$state_count++;
 
-			// Collect IP for state removal verification
-			if (!is_array($states[$ip_version][$s_ip])) {
-				$states[$ip_version][$s_ip] = array();
-			}
+			foreach ($parsed['addrs'] as $s_ip) {
+				$examined[$s_ip] = TRUE;
+				$ip_version = (strpos($s_ip, ':') !== FALSE) ? 6 : 4;
 
-			if (!in_array($state, $states[$ip_version][$s_ip])) {
-				$states[$ip_version][$s_ip][] = $state;
+				// Exclude local and reserved IPs (Validate unique IPs only once)
+				if (!isset($states[$ip_version][$s_ip])) {
+					if (isset($excluded[$s_ip])) {
+						continue;
+					}
+
+					if ($ip_version == 4) {
+						if (isset($pfb_local[$s_ip]) ||
+						    pfb_local_ip($s_ip, $pfb_localsub) ||
+						    pfb_ip_suppressed($s_ip, $v4suppression) ||
+						    is_private_ip($s_ip) ||
+						    substr($s_ip, 0, 2) == '0.' ||
+						    substr($s_ip, 0, 4) == '127.' ||
+						    substr($s_ip, 0, 3) >= 224) {
+							$excluded[$s_ip] = TRUE;
+							continue;
+						}
+					}
+					else {
+						if (isset($pfb_local[$s_ip]) ||
+						    pfb_local_ip($s_ip, $pfb_localsub) ||
+						    pfb_ip_suppressed($s_ip, $v6suppression) ||
+						    !filter_var($s_ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+							$excluded[$s_ip] = TRUE;
+							continue;
+						}
+					}
+
+					// Exclude any 'Permit' Customlist IPs
+					foreach ($custom_supp as $custom) {
+						if (ip_in_subnet($s_ip, $custom)) {
+							$excluded[$s_ip] = TRUE;
+							continue 2;
+						}
+					}
+					$states[$ip_version][$s_ip] = array();
+				}
+
+				// Collect IP for state removal verification (keyed: each line once)
+				$states[$ip_version][$s_ip][$state] = TRUE;
 			}
 		}
 	}
@@ -27600,7 +27669,43 @@ function pfb_remove_states() {
 	if ($s_handle) {
 		@pclose($s_handle);
 	}
-	unset($pfb_local, $pfb_localsub, $custom_supp);
+	unset($pfb_local, $pfb_localsub, $custom_supp, $excluded);
+
+	$log = "\nKill States examined [ {$state_lines} ] state line(s) on pfB interfaces and [ " . count($examined)
+	    . " ] address(es); tested [ " . count($states[4]) . " ] IPv4 and [ " . count($states[6])
+	    . " ] IPv6 address(es) against [ " . count($pfb_tables) . " ] table(s)";
+	if ($unknown_lines > 0) {
+		$log .= "\n[ {$unknown_lines} ] state line(s) of an unrecognised format skipped";
+	}
+	pfb_logger("{$log}\n", 1);
+	unset($examined);
+
+	// One batched table test per table and address family; an address takes the
+	// first table (in rule order) that holds it.
+	$matched = array(4 => array(), 6 => array());
+	foreach ($pfb_tables as $s_table) {
+		foreach (array(4, 6) as $ip_version) {
+			if (strpos($s_table, "_v{$ip_version}") === FALSE) {
+				continue;
+			}
+			$pending = array_keys(array_diff_key($states[$ip_version], $matched[$ip_version]));
+			if (empty($pending)) {
+				continue;
+			}
+			$test_tmp = @tempnam(sys_get_temp_dir(), 'pfb_test_');
+			$result = ($test_tmp === FALSE)
+			    ? ['matched' => [], 'error' => 'could not create a temp file in ' . sys_get_temp_dir()]
+			    : pfb_pfctl_table_test($s_table, $pending, $pfb['pfctl'], $test_tmp);
+			if ($result['error'] !== '') {
+				pfb_logger("\n[ {$s_table} ] table test failed: {$result['error']}\n", 1);
+			}
+			foreach (array_keys($result['matched']) as $s_ip) {
+				if (isset($states[$ip_version][$s_ip]) && !isset($matched[$ip_version][$s_ip])) {
+					$matched[$ip_version][$s_ip] = $s_table;
+				}
+			}
+		}
+	}
 
 	$pfbfound = FALSE;
 	foreach ($states as $ip_version => $details) {
@@ -27612,47 +27717,35 @@ function pfb_remove_states() {
 		}
 
 		foreach ($details as $s_ip => $state) {
-			foreach ($pfb_tables as $s_table) {
+			if (!isset($matched[$ip_version][$s_ip])) {
+				continue;
+			}
+			$s_table	= $matched[$ip_version][$s_ip];
+			$s_ip_esc	= escapeshellarg((string) $s_ip);
 
-				// Compare IP version and aliastable type
-				if ($ip_version == 4 && strpos($s_table, '_v4') !== FALSE ||
-				    $ip_version == 6 && strpos($s_table, '_v6') !== FALSE) {
+			$pfbfound = TRUE;
+			$killed = 0;
 
-					$s_table_esc	= escapeshellarg($s_table);
-					$s_ip_esc	= escapeshellarg($s_ip);
-					// issue #713: parse the numeric match count instead of comparing the
-					// raw output's first character -- see pfb_pfctl_test_match_count().
-					$count = pfb_pfctl_test_match_count(exec("{$pfb['pfctl']} -t {$s_table_esc} -T test {$s_ip_esc} 2>&1"));
-					if ($count > 0) {
+			// Kill states from the IP, then states to it. pfctl requires both
+			// destination-kill hosts to use the same address family (issue #3406).
+			$output = [];
+			exec("{$pfb['pfctl']} -k {$s_ip_esc} 2>&1", $output);
+			$killed += pfb_pfctl_killed_count($output);
 
-						$pfbfound = TRUE;
-						$killed = 0;
+			$any_ip_esc = escapeshellarg($ip_version == 6 ? '::/0' : '0.0.0.0/0');
+			$output = [];
+			exec("{$pfb['pfctl']} -k {$any_ip_esc} -k {$s_ip_esc} 2>&1", $output);
+			$killed += pfb_pfctl_killed_count($output);
 
-						// Kill states from the IP, then states to it. pfctl requires both
-						// destination-kill hosts to use the same address family (issue #3406).
-						$output = [];
-						exec("{$pfb['pfctl']} -k {$s_ip_esc} 2>&1", $output);
-						$killed += pfb_pfctl_killed_count($output);
+			$log = "\n\n\t[ {$s_table} ] Removed {$killed} state(s) for [ {$s_ip} ]\n\n";
+			pfb_logger("{$log}", 1);
 
-						$any_ip_esc = escapeshellarg($ip_version == 6 ? '::/0' : '0.0.0.0/0');
-						$output = [];
-						exec("{$pfb['pfctl']} -k {$any_ip_esc} -k {$s_ip_esc} 2>&1", $output);
-						$killed += pfb_pfctl_killed_count($output);
-
-						$log = "\n\n\t[ {$s_table} ] Removed {$killed} state(s) for [ {$s_ip} ]\n\n";
-						pfb_logger("{$log}", 1);
-
-						foreach ($state as $line) {
-							pfb_logger("\t\t{$line}\n", 1);
-						}
-
-						break;
-					}
-				}
+			foreach (array_keys($state) as $line) {
+				pfb_logger("\t\t{$line}\n", 1);
 			}
 		}
 	}
-	unset($states, $pfb_tables);
+	unset($states, $pfb_tables, $matched);
 
 	if ($pfbfound) {
 		pfb_logger("\n======================================================================\n", 1);
