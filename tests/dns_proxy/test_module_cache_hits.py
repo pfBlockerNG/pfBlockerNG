@@ -295,6 +295,21 @@ def test_a_safesearch_redirect_is_cached(dnsbl: DnsblUnbound) -> None:
     assert len(dnsbl.upstream.queries) == asked_upstream, f"asked again: {dnsbl.upstream.queries[asked_upstream:]!r}"
 
 
+def test_a_cached_safesearch_redirect_answers_no_other_type_of_the_name(dnsbl: DnsblUnbound) -> None:
+    """Issue #4686: Unbound answers any type from a cached CNAME. A mail server must still get the name's own TXT
+    (SPF) and MX records after a client was redirected."""
+    txt = f'{DUCK} 300 IN TXT "v=spf1 -all"'
+    dnsbl.upstream.zone |= {
+        (DUCK, A): [_rr(DUCK, A, REAL[A])],
+        (SAFE_DUCK, A): [_rr(SAFE_DUCK, A, "192.0.2.88")],
+        (DUCK, dnswire.TYPE_TXT): [txt],
+    }
+    assert dnsbl.ask(FILTERED_CLIENT, DUCK, A) == SAFE_ANSWER, "the redirect"
+    answers = [dnsbl.ask(FILTERED_CLIENT, DUCK, dnswire.TYPE_TXT) for _ in range(2)]
+    assert answers == [_records(txt)] * 2, f"TXT after the redirect: {answers!r}"
+    assert dnsbl.ask(OTHER_CLIENT, DUCK, A) == SAFE_ANSWER, "the redirect after the TXT"
+
+
 @pytest.mark.parametrize("dnsbl", [SERVE_EXPIRED], ids=["recursion-serve-expired"], indirect=True)
 def test_an_expired_safesearch_redirect_is_served_while_the_upstream_is_silent(dnsbl: DnsblUnbound) -> None:
     name, target, alias = "silent.example.", "silent-target.example.", "silent-alias.example."
