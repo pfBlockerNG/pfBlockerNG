@@ -8621,7 +8621,8 @@ function pfb_dns_proxy_endpoint(mixed $value): ?string {
  * close_notice() removes one row per call, so every row of the id is closed, by its key.
  *
  * @param bool $ready whether the gateway is READY (pfb_dns_proxy_ready()): after an activation wait that ran out too, so that a ready gateway
- *        with a lost backend is judged by its status. Outside Unbound mode with the proxy ready, nothing is checked, closed or waited for
+ *        with a lost backend is judged by its status. Outside Unbound mode with the proxy ready, nothing is checked or waited for, and
+ *        only a serving Standalone closes the notice
  * @param int|null $since the log's size from before the start being checked (pfb_dns_proxy_log_size()), taken by the caller that made
  *        it; NULL = no start was made (a cron tick that restarted nothing, an apply that restarted nothing). It bounds only the gateway
  *        error looked for when the proxy is not ready: the bytes after it (none quoted when this start logged none; a log now shorter
@@ -8629,10 +8630,14 @@ function pfb_dns_proxy_endpoint(mixed $value): ?string {
  */
 function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 	$unbound = pfb_dns_proxy_unbound_serves();
+	$id = 'pfBlockerNG DNS Proxy startup';
 	if (!$unbound && $ready) {
+		// Standalone: a ready proxy leaves nothing to report, so a slow start's warning goes; nothing meant to serve closes nothing
+		if (pfb_dns_proxy_standalone_serves()) {
+			pfb_core_dns_notice('', $id);
+		}
 		return;
 	}
-	$id = 'pfBlockerNG DNS Proxy startup';
 	// a refused Resolver move fails the start, and its own notice says why and where to correct it
 	if (!$ready && in_array(htmlentities(PFB_DNS_MOVE_NOTICE), array_column(get_notices() ?: [], 'id'), TRUE)) {
 		return;
@@ -8649,7 +8654,7 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 		}
 		// issue #4671: a start Core still runs that logged no error is slow, not failed
 		$starting = ($error === '' && (pfb_dns_core_status()['outcome']['state'] ?? NULL) === 'starting');
-		$problems[] = $starting ? 'the DNS proxy is still starting after ' . PFB_DNS_PROXY_START_WAIT . ' s' :
+		$problems[] = $starting ? 'the DNS proxy is still starting' :
 		    'pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s' .
 		    (($error === '') ? '' : " (last gateway error: {$error})");
 	} else {
@@ -8684,9 +8689,8 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 
 	if ($starting && count($problems) === 1) {
 		// a later check closes this warning once the start completes, or names what failed
-		pfb_dns_proxy_notify($id, 'pfB-DNS is still starting: the DNS proxy did not finish its start within ' . PFB_DNS_PROXY_START_WAIT .
-		    ' s, which loading a large DNSBL can take. It serves once the start completes; a start that fails is reported here.',
-		    '/pfblockerng/pfblockerng_dns_general.php');
+		pfb_dns_proxy_notify($id, 'pfB-DNS is still starting: the DNS proxy has not finished its start, which loading a large DNSBL can take. ' .
+		    'It serves once the start completes; a start that fails is reported here.', '/pfblockerng/pfblockerng_dns_general.php');
 	} elseif ($problems !== []) {
 		pfb_dns_proxy_notify($id, 'pfB-DNS started with problems: ' .
 		    implode(' ', array_map(static fn (string $problem): string => rtrim($problem, '.') . '.', $problems)) .
