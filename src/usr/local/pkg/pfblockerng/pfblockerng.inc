@@ -14153,6 +14153,48 @@ function pfb_pfctl_table_test(string $table, array $addrs, string $pfctl_bin, st
 	return ['matched' => $matched, 'error' => $error];
 }
 
+// Addresses the firewall owns through NAT without a VIP: outbound NAT targets (a single
+// address, an "other subnet" pool, or a host alias of addresses and subnets) and 1:1 NAT
+// external addresses (a subnet when the internal side is one). Returns
+// ['hosts' => [address, ...], 'subnets' => [cidr, ...]].
+//
+// PURE -- no I/O, no globals, no side effects.
+function pfb_nat_owned_addresses(array $outbound_rules, array $onetoone, array $aliases): array {
+	$hosts = $subnets = $entries = [];
+
+	foreach ($outbound_rules as $rule) {
+		$target = is_array($rule) ? (string) ($rule['target'] ?? '') : '';
+		if ($target === 'other-subnet') {
+			$entries[] = (string) ($rule['targetip'] ?? '') . '/' . (string) ($rule['targetip_subnet'] ?? '');
+		} elseif ($target !== '') {
+			$entries[] = $target;
+			foreach ($aliases as $alias) {
+				if (is_array($alias) && ($alias['name'] ?? '') === $target) {
+					$entries = array_merge($entries, preg_split('/\s+/', trim((string) ($alias['address'] ?? ''))));
+				}
+			}
+		}
+	}
+
+	foreach ($onetoone as $rule) {
+		if (!is_array($rule)) {
+			continue;
+		}
+		$external = (string) ($rule['external'] ?? '');
+		$internal = (string) ($rule['source']['address'] ?? '');
+		$entries[] = (strpos($internal, '/') !== FALSE) ? $external . strstr($internal, '/') : $external;
+	}
+
+	foreach ($entries as $entry) {
+		if (is_ipaddr($entry)) {
+			$hosts[] = $entry;
+		} elseif (is_subnet($entry)) {
+			$subnets[] = $entry;
+		}
+	}
+	return ['hosts' => $hosts, 'subnets' => $subnets];
+}
+
 // Split one `pfctl -s state` line into its interface and every address on it, ports
 // removed. pfctl prints 6 fields for an un-translated state (`if proto A -> B state`,
 // or `<-`), 7 when one side was translated (`A (A') -> B` or `A <- B (B')`) and 8 when
@@ -14194,7 +14236,8 @@ function pfb_state_line_addresses(string $line): ?array {
 		}
 		$addrs[] = $field;
 	}
-	if ($arrows != 1 || count($addrs) != $count - 4) {
+	// Every field but the arrow is an address, so one arrow fixes the address count.
+	if ($arrows != 1) {
 		return NULL;
 	}
 	return ['if' => $detail[0], 'addrs' => $addrs];
@@ -27551,6 +27594,13 @@ function pfb_remove_states() {
 	}
 	$pfb_localsub = $data[1] ?: array();
 
+	// The firewall's own outbound and 1:1 NAT addresses: a NAT state carries the
+	// post-NAT address, and killing by it would clear every state translated through it.
+	$data = pfb_nat_owned_addresses(config_get_path('nat/outbound/rule', []), config_get_path('nat/onetoone', []),
+	    config_get_path('aliases/alias', []));
+	$pfb_local	= array_merge($pfb_local, array_fill_keys($data['hosts'], 0));
+	$pfb_localsub	= array_merge($pfb_localsub, $data['subnets']);
+
 	// Collect DNS servers to suppress
 	$pfb_dnsservers = get_dns_servers();
 	if (!empty($pfb_dnsservers)) {
@@ -27580,6 +27630,7 @@ function pfb_remove_states() {
 	}
 
 	$all_states = $state_lines = $unknown_lines = 0;
+	$unknown_sample = '';
 	$examined	= array();
 	$excluded	= array();
 	$states		= array();
@@ -27603,7 +27654,9 @@ function pfb_remove_states() {
 				$s_if = strtok(trim($sline), " \t");
 				if ($s_if !== FALSE && isset($pfb_int[$s_if])) {
 					$state_lines++;
-					$unknown_lines++;
+					if ($unknown_lines++ == 0) {
+						$unknown_sample = addcslashes(substr(trim($sline), 0, 200), "\0..\37\177..\377");
+					}
 				}
 				continue;
 			}
@@ -27675,7 +27728,7 @@ function pfb_remove_states() {
 	    . " ] address(es); tested [ " . count($states[4]) . " ] IPv4 and [ " . count($states[6])
 	    . " ] IPv6 address(es) against [ " . count($pfb_tables) . " ] table(s)";
 	if ($unknown_lines > 0) {
-		$log .= "\n[ {$unknown_lines} ] state line(s) of an unrecognised format skipped";
+		$log .= "\n[ {$unknown_lines} ] state line(s) of an unrecognised format skipped, first: {$unknown_sample}";
 	}
 	pfb_logger("{$log}\n", 1);
 	unset($examined);
