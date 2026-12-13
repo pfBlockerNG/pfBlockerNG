@@ -6666,7 +6666,7 @@ function pfb_dns_proxy_start_error(?int $since): string {
 	return $error;
 }
 
-// What the gateway logs when it is stopped before its decider is ready (go/pfb_dns_gateway/main.go): a stop, never a failed start
+// What the gateway logs when it is stopped before its decider is ready (its main.go): a stop, never a failed start
 const PFB_DNS_PROXY_STOPPED = 'pfb_dns_gateway: stopped by signal before the decider was ready';
 
 /**
