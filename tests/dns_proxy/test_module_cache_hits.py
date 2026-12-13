@@ -310,6 +310,23 @@ def test_a_cached_safesearch_redirect_answers_no_other_type_of_the_name(dnsbl: D
     assert dnsbl.ask(OTHER_CLIENT, DUCK, A) == SAFE_ANSWER, "the redirect after the TXT"
 
 
+@pytest.mark.parametrize("rtype", [HTTPS, 64], ids=["HTTPS", "SVCB"])
+def test_a_safesearch_redirect_name_gets_no_service_binding(dnsbl: DnsblUnbound, rtype: int) -> None:
+    """Issue #4686: an HTTPS or SVCB record carries the name's real addresses as hints, so the question gets an empty
+    answer, before and after the redirect is cached, and never goes to the upstream."""
+    dnsbl.upstream.zone |= {
+        (DUCK, A): [_rr(DUCK, A, REAL[A])],
+        (SAFE_DUCK, A): [_rr(SAFE_DUCK, A, "192.0.2.88")],
+    }
+    sent = len(dnsbl.upstream.queries)
+    before = dnsbl.ask(FILTERED_CLIENT, DUCK, rtype)
+    assert dnsbl.ask(FILTERED_CLIENT, DUCK, A) == SAFE_ANSWER, "the redirect"
+    after = dnsbl.ask(FILTERED_CLIENT, DUCK, rtype)
+    assert (before, after) == ([], []), f"before and after the redirect: {(before, after)!r}"
+    asked = [(q.name, q.qtype) for wire in dnsbl.upstream.queries[sent:] for q in dnswire.parse(wire).questions]
+    assert (DUCK, rtype) not in asked, f"asked the upstream: {asked!r}"
+
+
 @pytest.mark.parametrize("dnsbl", [SERVE_EXPIRED], ids=["recursion-serve-expired"], indirect=True)
 def test_an_expired_safesearch_redirect_is_served_while_the_upstream_is_silent(dnsbl: DnsblUnbound) -> None:
     name, target, alias = "silent.example.", "silent-target.example.", "silent-alias.example."
