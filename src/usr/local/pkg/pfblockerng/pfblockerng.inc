@@ -8617,7 +8617,7 @@ function pfb_dns_proxy_endpoint(mixed $value): ?string {
  *   5. each warning that building the command line gives now (a stored setting skipped, an interface that adds no listener), asked of
  *      pfb_dns_proxy_plain_listen() and pfb_dns_proxy_tls_warnings(), except an interface that is down or
  *      disabled: its link coming back restores its listeners, so there is nothing to correct (issue #3627; the service still logs it).
- * A notice is closed only when the gateway's list was known and nothing was found; file_notice() files a row for every changed text and
+ * A notice is closed only when the gateway's list was known and nothing was found, or by a serving Standalone proxy (it has no list); file_notice() files a row for every changed text and
  * close_notice() removes one row per call, so every row of the id is closed, by its key.
  *
  * @param bool $ready whether the gateway is READY (pfb_dns_proxy_ready()): after an activation wait that ran out too, so that a ready gateway
@@ -8650,6 +8650,8 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 		foreach (pfb_dns_proxy_log_lines($since) as $line) {
 			if (str_starts_with($line, 'pfb_dns_gateway:')) {
 				$error = $line;
+			} elseif (str_starts_with($line, 'ready upstream ')) {
+				$error = ''; // a start that served after it: that error is not this start's
 			}
 		}
 		// issue #4671: a start Core still runs that logged no error is slow, not failed
