@@ -8077,6 +8077,8 @@ def plant_safesearch_cname(qstate: Any, response: Any) -> bool:
     qname, q_type = response.qinfo.qname_str, response.qinfo.qtype
     if q_type not in (RR_TYPE_A, RR_TYPE_AAAA) or qname.lower() != qstate.qinfo.qname_str.lower():
         return False
+    if q_type != qstate.qinfo.qtype:
+        return False  # a qname-minimisation probe for another type (issue #4686): its reply decides that type
     entry = safesearch_entry(qname.rstrip(".").lower())
     if entry is None or entry["A"] != "cname" or not entry["AAAA"]:
         return False
