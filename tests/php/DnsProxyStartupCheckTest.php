@@ -380,6 +380,73 @@ final class DnsProxyStartupCheckTest extends TestCase
 		);
 	}
 
+	public function testAReadyProxyClosesTheStillStartingWarningEvenWhenItsListenerListIsUnknown(): void
+	{
+		// Given the warning a slow start left
+		$this->box();
+		pfb_test_dns_set(['state' => 'starting']);
+		pfb_dns_proxy_startup_check(FALSE);
+		$this->assertSame([self::stillStartingText()], $this->startupTexts());
+
+		// When a later check finds the proxy ready but gets no listener list it can judge
+		pfb_test_dns_set(['state' => 'serving']);
+		$this->gatewayAnswers(['version' => 1, 'ready' => TRUE]);
+		pfb_dns_proxy_startup_check(TRUE);
+
+		// Then the start is over: no row still says it is in progress
+		$this->assertSame([], $this->startupTexts());
+	}
+
+	public function testTurningPfbDnsOffClosesTheStillStartingWarning(): void
+	{
+		// Given the warning a slow start left
+		$this->box();
+		pfb_test_dns_set(['state' => 'starting']);
+		pfb_dns_proxy_startup_check(FALSE);
+		$this->assertSame([self::stillStartingText()], $this->startupTexts());
+
+		// When pfB-DNS is turned off and a later check runs
+		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::Off;
+		pfb_dns_proxy_startup_check(TRUE);
+
+		// Then no row says a start is in progress
+		$this->assertSame([], $this->startupTexts());
+	}
+
+	public function testASlowStartAfterAFailedOneReplacesTheFailure(): void
+	{
+		// Given the problem notice an earlier failed start left
+		$this->box();
+		pfb_test_dns_set(['state' => 'failed']);
+		$this->log('starting pid 4242', 'pfb_dns_gateway: no address could be bound');
+		pfb_dns_proxy_startup_check(FALSE);
+		$this->assertCount(1, $this->startupTexts());
+
+		// When the admin corrects it and the next start is slow
+		pfb_test_dns_set(['state' => 'starting']);
+		pfb_dns_proxy_startup_check(FALSE, (int) filesize($GLOBALS['pfb']['dns_proxy_log']));
+
+		// Then the one row says the start is in progress
+		$this->assertSame([self::stillStartingText()], $this->startupTexts());
+	}
+
+	public function testAReadyCheckThatFindsAProblemReplacesTheStillStartingWarning(): void
+	{
+		// Given the warning a slow start left, on a box with DoT on
+		$this->box(self::DOT_ON);
+		pfb_test_dns_set(['state' => 'starting']);
+		pfb_dns_proxy_startup_check(FALSE);
+		$this->assertSame([self::stillStartingText()], $this->startupTexts());
+
+		// When the start completes with DoT refused on lan
+		pfb_test_dns_set(['state' => 'serving']);
+		$this->gatewayRefusesDotOnLan();
+		pfb_dns_proxy_startup_check(TRUE);
+
+		// Then only the problem stands
+		$this->assertSame([$this->problemText('DoT is not served on 192.0.2.1:853: bind: address already in use.')], $this->startupTexts());
+	}
+
 	public function testConfirmingAStartCoreStillReportsStartingIsNotReadyAndWarnsThatItIsStillStarting(): void
 	{
 		// Given a start Core still reports `starting`
