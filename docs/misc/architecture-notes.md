@@ -564,7 +564,8 @@ or the Resolver disabled, the package removed).
 `pfb_dns_proxy_confirm_ready()` runs `pfb_dns_proxy_startup_check()` with the gateway-level readiness and returns FALSE: the stored
 enable, `unbound.conf` and Unbound are untouched, config.xml is not written, and the proxy keeps
 running (or its supervisor keeps starting it). The operator gets the startup notice ("pfB-DNS is not serving: the DNS proxy did not
-become ready within N s", with the gateway's last error) and the Service line says why the proxy does not serve (see "Service line and
+become ready within N s", with the gateway's last error; a start Core still reports `starting` with no error logged gets "pfB-DNS is
+still starting" instead, issue #4671) and the Service line says why the proxy does not serve (see "Service line and
 degraded parts"). A gateway that is ready with a backend that does not serve is checked too: the notice names the backend and why. A cause
 that stands is not fixed by pfB-DNS (a gateway that exits at every start is started again by its supervisor every 5 s): the admin
 corrects it, or turns pfB-DNS off, which gives Unbound its port back. The reload, the apply and the installer each read the result. Pinned by

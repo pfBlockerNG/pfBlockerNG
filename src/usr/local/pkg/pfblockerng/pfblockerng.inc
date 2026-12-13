@@ -8617,7 +8617,8 @@ function pfb_dns_proxy_endpoint(mixed $value): ?string {
  *   5. each warning that building the command line gives now (a stored setting skipped, an interface that adds no listener), asked of
  *      pfb_dns_proxy_plain_listen() and pfb_dns_proxy_tls_warnings(), except an interface that is down or
  *      disabled: its link coming back restores its listeners, so there is nothing to correct (issue #3627; the service still logs it).
- * A notice is closed only when the gateway's list was known and nothing was found, or by a serving Standalone proxy (it has no list); file_notice() files a row for every changed text and
+ * A notice is closed only when the gateway's list was known and nothing was found, or by a serving Standalone proxy (whose only notice here
+ * is the not-ready one); file_notice() files a row for every changed text and
  * close_notice() removes one row per call, so every row of the id is closed, by its key.
  *
  * @param bool $ready whether the gateway is READY (pfb_dns_proxy_ready()): after an activation wait that ran out too, so that a ready gateway
@@ -8632,20 +8633,31 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 	$unbound = pfb_dns_proxy_unbound_serves();
 	$id = 'pfBlockerNG DNS Proxy startup';
 	if (!$unbound && $ready) {
-		// Standalone: a ready proxy leaves nothing to report, so a slow start's warning goes; nothing meant to serve closes nothing
+		// Standalone: this check files only a not-ready notice, which a ready proxy ends; nothing meant to serve closes nothing
 		if (pfb_dns_proxy_standalone_serves()) {
 			pfb_core_dns_notice('', $id);
 		}
 		return;
 	}
+	// issue #4671: a slow start's warning goes once a check says more: it was filed alone, and the start it names has ended or failed
+	$closeStarting = static function () use ($id): void {
+		foreach (get_notices() ?: [] as $key => $row) {
+			if (($row['id'] ?? NULL) === htmlentities($id) && str_starts_with($row['notice'] ?? '', htmlentities('pfB-DNS is still starting:'))) {
+				close_notice($key);
+			}
+		}
+	};
 	// a refused Resolver move fails the start, and its own notice says why and where to correct it
 	if (!$ready && in_array(htmlentities(PFB_DNS_MOVE_NOTICE), array_column(get_notices() ?: [], 'id'), TRUE)) {
+		$closeStarting();
 		return;
 	}
 
 	$problems = [];
 	$judged = $starting = FALSE;
 	if (!$ready) {
+		// Core's state before its log: a failing start logs its error before it publishes `failed`
+		$state = pfb_dns_core_status()['outcome']['state'] ?? NULL;
 		$error = '';
 		foreach (pfb_dns_proxy_log_lines($since) as $line) {
 			if (str_starts_with($line, 'pfb_dns_gateway:')) {
@@ -8655,7 +8667,7 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 			}
 		}
 		// issue #4671: a start Core still runs that logged no error is slow, not failed
-		$starting = ($error === '' && (pfb_dns_core_status()['outcome']['state'] ?? NULL) === 'starting');
+		$starting = ($error === '' && $state === 'starting');
 		$problems[] = $starting ? 'the DNS proxy is still starting' :
 		    'pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s' .
 		    (($error === '') ? '' : " (last gateway error: {$error})");
@@ -8694,15 +8706,12 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 		pfb_dns_proxy_notify($id, 'pfB-DNS is still starting: the DNS proxy has not finished its start, which loading a large DNSBL can take. ' .
 		    'It serves once the start completes; a start that fails is reported here.', '/pfblockerng/pfblockerng_dns_general.php');
 	} elseif ($problems !== []) {
+		$closeStarting();
 		pfb_dns_proxy_notify($id, 'pfB-DNS started with problems: ' .
 		    implode(' ', array_map(static fn (string $problem): string => rtrim($problem, '.') . '.', $problems)) .
 		    ' Correct the settings on "DNS" > "General" or the cause named, then use "Run Now" on "Update".', '/pfblockerng/pfblockerng_dns_general.php');
 	} elseif ($judged) {
-		foreach (get_notices() ?: [] as $key => $row) {
-			if (($row['id'] ?? NULL) === htmlentities($id)) {
-				close_notice($key);
-			}
-		}
+		pfb_core_dns_notice('', $id);
 	}
 }
 

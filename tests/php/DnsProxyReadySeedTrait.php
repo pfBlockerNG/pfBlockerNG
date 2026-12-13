@@ -79,7 +79,7 @@ trait DnsProxyReadySeedTrait
 		return (string) $GLOBALS['pfb']['dns_proxy_pidfile'];
 	}
 
-	/** Core runs as $child (its pidfile names it and the double says whether it lives); pfB-DNS serves, or (FALSE) still starts. A dead Core does not answer. */
+	/** Core runs as $child (its pidfile names it and the double says whether it lives); pfB-DNS serves, or (FALSE) its start failed. A dead Core does not answer. */
 	private function seedProxy(string $child, bool $serving, bool $alive = TRUE): void
 	{
 		// The applied status is not seeded here: a caller's is never written over (seedRunningGateway() supplies it).
