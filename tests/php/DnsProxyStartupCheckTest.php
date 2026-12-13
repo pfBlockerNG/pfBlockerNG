@@ -288,6 +288,24 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertSame([], $this->startupTexts());
 	}
 
+	public function testAStartStillStartingWithASettingWarningNamesBothAsProblems(): void
+	{
+		// Given a start Core still reports `starting`, and a selected interface with no address
+		$this->box(['pfb_dns_interface' => 'lan,opt1'], ['lan' => '192.0.2.1', 'opt1' => NULL]);
+		pfb_test_dns_set(['state' => 'starting']);
+
+		pfb_dns_proxy_startup_check(FALSE);
+
+		// Then the warning to correct is not hidden behind "still starting": one problem notice says both, not "not serving"
+		$this->assertSame(
+			[$this->problemText(
+				'the DNS proxy is still starting after ' . PFB_DNS_PROXY_START_WAIT . ' s.',
+				'plain DNS interface opt1 has no usable address; it adds no listener.'
+			)],
+			$this->startupTexts()
+		);
+	}
+
 	/** @return array<string,array{?string}> a log that says nothing about a gateway error: none, empty, unreadable (a directory), or only other lines */
 	public static function logsWithoutAGatewayError(): array
 	{
