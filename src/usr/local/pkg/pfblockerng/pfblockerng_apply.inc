@@ -1980,15 +1980,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 			// Python mode create a CSV list of SafeSearch hosts
 			if (!empty($safesearch_hosts)) {
-				foreach ($safesearch_hosts as $host => $data) {
-					$v4 = $v6 = '';
-					// CNAME redirect: bake the target's current A/AAAA as the #2
-					// fallback (issue #149); the freshness cron keeps them current.
-					if (($data['A'] ?? '') === 'cname') {
-						list($v4, $v6) = pfb_ss_resolve_target($data['AAAA'] ?? '');
-					}
-					@file_put_contents('/var/unbound/pfb_py_ss.raw', pfb_ss_csv_rows($host, $data, $v4, $v6), FILE_APPEND);
-				}
+				// CNAME redirect: bake the target's current A/AAAA as the #2
+				// fallback (issue #149); the freshness cron keeps them current.
+				@file_put_contents('/var/unbound/pfb_py_ss.raw', pfb_ss_csv_build($safesearch_hosts, 'pfb_ss_resolve_target'));
 
 				// Copy file if not exists or has been updated
 				if (!file_exists("{$pfb['unbound_py_ss']}") ||

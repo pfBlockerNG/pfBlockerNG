@@ -13955,6 +13955,23 @@ function pfb_ss_csv_rows($host, $data, $v4 = '', $v6 = '') {
 		"www.{$host},{$a},{$aaaa}\n";
 }
 
+// The SafeSearch python CSV for the parsed $hosts (host => fields, as pfb_ss_csv_rows()
+// takes them), each CNAME row carrying its target's baked #2-fallback IPs from
+// $resolver($target) => array($v4, $v6). Each distinct target is resolved once (issue
+// #4680: every Google host shares one target).
+function pfb_ss_csv_build(array $hosts, callable $resolver) {
+	$lines = array();
+	foreach ($hosts as $host => $data) {
+		$rows = explode("\n", rtrim(pfb_ss_csv_rows($host, $data), "\n"));
+		$lines = array_merge($lines, $rows);
+	}
+	if (empty($lines)) {
+		return '';
+	}
+	list($lines) = pfb_ss_refresh_lines($lines, $resolver);
+	return implode("\n", $lines) . "\n";
+}
+
 // Pure transform behind pfblockerng_ss_refresh(): given the SafeSearch CSV lines
 // and a $resolver($target) => array($v4, $v6) callable, refresh the baked #2-fallback
 // IPs on each CNAME row (domain,cname,target,v4,v6) in place; every other row is kept
