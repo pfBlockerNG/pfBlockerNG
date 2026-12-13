@@ -52,16 +52,16 @@
       }
     },
     {
-      "id": "aaaa-query-on-a-row-without-aaaa-gets-the-a-record",
+      "id": "aaaa-query-on-a-row-without-aaaa-is-nodata",
       "family": "safesearch",
-      "description": "a row with an empty AAAA column answers an AAAA query with its A record",
+      "description": "a row with an empty AAAA column answers an AAAA query with NODATA, the SOA in AUTHORITY, and Unbound is never asked (it would answer the real address) (issue #4679)",
       "query": {"name": "ss-v4only.example.", "type": "AAAA"},
       "expect": {
         "decision": "answer",
         "forwards": [],
         "rcode": "NOERROR",
-        "answer": ["ss-v4only.example. 300 IN A 192.0.2.202"],
-        "authority": []
+        "answer": [],
+        "authority": ["ss-v4only.example. 3600 IN SOA pfb.invalid. nobody.invalid. 1 3600 1200 604800 3600"]
       }
     },
     {

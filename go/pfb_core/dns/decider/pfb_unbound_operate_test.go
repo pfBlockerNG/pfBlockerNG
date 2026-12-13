@@ -966,23 +966,26 @@ func TestOperateSafeSearchRewrites(t *testing.T) {
 		"www.www2.com":  {a: "5.6.7.8"},
 	}
 	for _, tc := range []struct {
-		name, qname string
-		qtype       uint16
-		answer      []string
+		name, qname       string
+		qtype             uint16
+		answer, authority []string
 	}{
-		{"A", "forcesafe.com.", RR_TYPE_A, []string{"forcesafe.com. 300 IN A 1.2.3.4"}},
-		// Python answers an AAAA query with the A record when the entry's AAAA is empty.
-		{"AAAA with an empty AAAA column", "forcesafe.com.", RR_TYPE_AAAA, []string{"forcesafe.com. 300 IN A 1.2.3.4"}},
-		{"AAAA with an AAAA column", "both.com.", RR_TYPE_AAAA, []string{"both.com. 300 IN AAAA 2001:db8::4"}},
-		{"A with both columns", "both.com.", RR_TYPE_A, []string{"both.com. 300 IN A 1.2.3.4"}},
-		{"the www. fallback", "www2.com.", RR_TYPE_A, []string{"www2.com. 300 IN A 5.6.7.8"}},
+		{"A", "forcesafe.com.", RR_TYPE_A, []string{"forcesafe.com. 300 IN A 1.2.3.4"}, nil},
+		// Issue #4679: an AAAA query for a row without IPv6 is NODATA, the SOA in AUTHORITY.
+		{"AAAA with an empty AAAA column", "forcesafe.com.", RR_TYPE_AAAA, nil, []string{"forcesafe.com. 3600 IN SOA " + opSOA}},
+		{"AAAA with an AAAA column", "both.com.", RR_TYPE_AAAA, []string{"both.com. 300 IN AAAA 2001:db8::4"}, nil},
+		{"A with both columns", "both.com.", RR_TYPE_A, []string{"both.com. 300 IN A 1.2.3.4"}, nil},
+		{"the www. fallback", "www2.com.", RR_TYPE_A, []string{"www2.com. 300 IN A 5.6.7.8"}, nil},
 	} {
 		m := opSafeSearchOperate(t, entries)
 		q := opQstate(tc.qname, tc.qtype, "192.0.2.1")
 		opWantState(t, tc.name, opOperate(m, MODULE_EVENT_NEW, q), MODULE_FINISHED)
-		opSections(t, tc.name, q, tc.answer, nil)
+		opSections(t, tc.name, q, tc.answer, tc.authority)
 		if q.returnRcode != RCODE_NOERROR || q.returnMsg.rep.security != 2 {
 			t.Errorf("%s: (rcode, security) = (%d, %d), want (NOERROR, 2)", tc.name, q.returnRcode, q.returnMsg.rep.security)
+		}
+		if q.returnMsg.qinfo.qtype != tc.qtype {
+			t.Errorf("%s: reply qtype = %d, want the query's %d", tc.name, q.returnMsg.qinfo.qtype, tc.qtype)
 		}
 	}
 
