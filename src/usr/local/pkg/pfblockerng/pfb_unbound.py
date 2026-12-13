@@ -8181,11 +8181,14 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 # the upstream's reply (plant_safesearch_cname). inplace_cb_query_response keeps
                 # the name's real answer out of the cache, so the query does reach the upstream.
                 if isSafeSearch["A"] != "cname":
-                    if (q_type == RR_TYPE_A and isSafeSearch["A"] != "") or (
-                        q_type == RR_TYPE_AAAA and isSafeSearch["AAAA"] == ""
-                    ):
+                    if q_type == RR_TYPE_A and isSafeSearch["A"] != "":
                         msg = DNSMessage(qstate.qinfo.qname_str, RR_TYPE_A, RR_CLASS_IN, PKT_QR | PKT_RA)
                         msg.answer.append("{} 300 IN {} {}".format(qstate.qinfo.qname_str, "A", isSafeSearch["A"]))
+                        ss_found = True
+                    elif q_type == RR_TYPE_AAAA and isSafeSearch["AAAA"] == "":
+                        # A row without IPv6 answers AAAA with NODATA (issue #4679): no address, not the real one.
+                        msg = DNSMessage(qstate.qinfo.qname_str, RR_TYPE_AAAA, RR_CLASS_IN, PKT_QR | PKT_RA)
+                        msg.authority.append("{}. 3600 IN SOA {}".format(q_name_original, DNSBL_NODATA_SOA_RDATA))
                         ss_found = True
                     elif q_type == RR_TYPE_AAAA and isSafeSearch["AAAA"] != "":
                         msg = DNSMessage(qstate.qinfo.qname_str, RR_TYPE_AAAA, RR_CLASS_IN, PKT_QR | PKT_RA)
