@@ -231,6 +231,63 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertSame(2, $notice['priority']);
 	}
 
+	// -----------------------------------------------------------------------
+	// Row 1b -- issue #4671: a start still loading after the wait is a warning, not a failure
+	// -----------------------------------------------------------------------
+
+	private static function stillStartingText(): string
+	{
+		return 'pfB-DNS is still starting: the DNS proxy did not finish its start within ' . PFB_DNS_PROXY_START_WAIT .
+		    ' s, which loading a large DNSBL can take. It serves once the start completes; a start that fails is reported here.';
+	}
+
+	public function testAStartCoreStillReportsStartingWithNoGatewayErrorIsAWarningNotAProblem(): void
+	{
+		// Given a box serving in Unbound mode whose start Core still reports `starting`, and a log with no gateway error
+		$this->box();
+		pfb_test_dns_set(['state' => 'starting']);
+		$this->log('listening udp+tcp 127.0.0.1:53');
+
+		// When the check runs after the wait ran out
+		pfb_dns_proxy_startup_check(FALSE);
+
+		// Then the one startup notice says pfB-DNS is still starting, not that it is not serving
+		$this->assertSame([self::stillStartingText()], $this->startupTexts());
+	}
+
+	public function testAStartingCoreWhoseStartLoggedAGatewayErrorIsStillAProblem(): void
+	{
+		// Given a start Core reports `starting` again after one that failed (its retry), so the log holds that failure
+		$this->box();
+		pfb_test_dns_set(['state' => 'starting']);
+		$this->log('pfb_dns_gateway: decider did not boot within 5m0s');
+
+		pfb_dns_proxy_startup_check(FALSE);
+
+		// Then it is not called slow: the failure is the problem it names
+		$this->assertSame(
+			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: pfb_dns_gateway: decider did not boot within 5m0s).')],
+			$this->startupTexts()
+		);
+	}
+
+	public function testTheStillStartingWarningIsClosedOnceTheProxyServesEveryListener(): void
+	{
+		// Given the warning a start still loading after the wait left
+		$this->box(self::DOT_ON);
+		pfb_test_dns_set(['state' => 'starting']);
+		pfb_dns_proxy_startup_check(FALSE);
+		$this->assertSame([self::stillStartingText()], $this->startupTexts());
+
+		// When a later check finds the start complete and the gateway serving every listener
+		pfb_test_dns_set(['state' => 'serving']);
+		$this->gatewayServesEverything();
+		pfb_dns_proxy_startup_check(TRUE);
+
+		// Then no startup notice stands
+		$this->assertSame([], $this->startupTexts());
+	}
+
 	/** @return array<string,array{?string}> a log that says nothing about a gateway error: none, empty, unreadable (a directory), or only other lines */
 	public static function logsWithoutAGatewayError(): array
 	{
