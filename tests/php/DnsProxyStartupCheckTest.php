@@ -289,6 +289,22 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertSame([], $this->startupTexts());
 	}
 
+	public function testARetryAfterAFailureOfThisStartIsStillAProblemNotASlowStart(): void
+	{
+		// Given this start failed and Core retries it (a new `starting pid`, outcome `starting` again): it may be stuck, not slow
+		$this->box();
+		pfb_test_dns_set(['state' => 'starting']);
+		$this->log('starting pid 4242', 'pfb_dns_gateway: no address could be bound', 'starting pid 4242');
+
+		pfb_dns_proxy_startup_check(FALSE);
+
+		// Then the failure stays the problem it names
+		$this->assertSame(
+			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: pfb_dns_gateway: no address could be bound).')],
+			$this->startupTexts()
+		);
+	}
+
 	public function testConfirmingAStartCoreStillReportsStartingIsNotReadyAndWarnsThatItIsStillStarting(): void
 	{
 		// Given a start Core still reports `starting`
