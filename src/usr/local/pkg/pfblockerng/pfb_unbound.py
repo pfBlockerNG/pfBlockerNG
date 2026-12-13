@@ -548,6 +548,8 @@ RELOAD_POLL_INTERVAL = 2.0
 # negative-cache TTL. There is no zone SOA to borrow — pfBlockerNG is not
 # authoritative for listed names.
 DNSBL_NODATA_SOA_RDATA = "pfb.invalid. nobody.invalid. 1 3600 1200 604800 3600"
+# Service binding types (RFC 9460): their ipv4hint/ipv6hint carry a name's addresses.
+RR_TYPES_SERVICE_BINDING = (64, 65)  # SVCB, HTTPS
 
 
 def _reload_total_ram_bytes() -> int | None:
@@ -8182,7 +8184,12 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 # CNAME we hand it here (issue #149 / unbound #976), so it goes in place of
                 # the upstream's reply (plant_safesearch_cname). inplace_cb_query_response keeps
                 # the name's real answer out of the cache, so the query does reach the upstream.
-                if isSafeSearch["A"] == "cname" and q_type not in (RR_TYPE_A, RR_TYPE_AAAA):
+                if isSafeSearch["A"] == "cname" and q_type in RR_TYPES_SERVICE_BINDING:
+                    # The real record's address hints would lead past the redirect (issue #4686): NODATA.
+                    msg = DNSMessage(qstate.qinfo.qname_str, q_type, RR_CLASS_IN, PKT_QR | PKT_RA)
+                    msg.authority.append("{}. 3600 IN SOA {}".format(q_name_original, DNSBL_NODATA_SOA_RDATA))
+                    ss_found = True
+                elif isSafeSearch["A"] == "cname" and q_type not in (RR_TYPE_A, RR_TYPE_AAAA):
                     # Unbound answers every type from a cached CNAME: the redirect would replace the name's own
                     # MX, TXT and other records (issue #4686). Only A and AAAA are redirected.
                     qstate.no_cache_lookup = qstate.no_cache_store = 1
