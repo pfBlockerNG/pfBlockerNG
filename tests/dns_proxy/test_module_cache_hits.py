@@ -327,6 +327,23 @@ def test_a_safesearch_redirect_name_gets_no_service_binding(dnsbl: DnsblUnbound,
     assert (DUCK, rtype) not in asked, f"asked the upstream: {asked!r}"
 
 
+def test_an_aaaa_question_for_a_safesearch_name_that_is_an_alias_upstream_is_redirected(dnsbl: DnsblUnbound) -> None:
+    """Issue #4686: with qname minimisation, Unbound first asks the name's A for an AAAA question and follows the CNAME
+    in that reply as the question's own. The redirect must replace that reply, or the real alias is followed and the
+    client gets the baked address instead of the safe target's."""
+    name, target, cdn = "nodata.example.", "nodata-target.example.", "cdn.elsewhere.example."
+    safe = _rr(target, AAAA, "2001:db8::88")
+    dnsbl.upstream.zone |= {
+        (name, A): [f"{name} 300 IN CNAME {cdn}", _rr(cdn, A, REAL[A])],
+        (name, AAAA): [f"{name} 300 IN CNAME {cdn}", _rr(cdn, AAAA, REAL[AAAA])],
+        (cdn, A): [_rr(cdn, A, REAL[A])],
+        (cdn, AAAA): [_rr(cdn, AAAA, REAL[AAAA])],
+        (target, AAAA): [safe],
+    }
+    answer = dnsbl.ask(FILTERED_CLIENT, name, AAAA)
+    assert answer == _records(f"{name} 300 IN CNAME {target}", safe), f"the AAAA answer: {answer!r}"
+
+
 @pytest.mark.parametrize("dnsbl", [SERVE_EXPIRED], ids=["recursion-serve-expired"], indirect=True)
 def test_an_expired_safesearch_redirect_is_served_while_the_upstream_is_silent(dnsbl: DnsblUnbound) -> None:
     name, target, alias = "silent.example.", "silent-target.example.", "silent-alias.example."
