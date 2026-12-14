@@ -209,3 +209,30 @@ func TestAnUnlockBelowATemporaryLockWins(t *testing.T) {
 		t.Errorf("y.p.example, under the lock of p.example, is not blocked: %v", answers(t, f, "y.p.example"))
 	}
 }
+
+// issue #1508: an unlock below a locked domain wins only for the names it allows (itself and its www.), so the lock still
+// blocks a name below the unlocked one, though a wildcard whitelist allows it.
+func TestAnUnlockBelowATemporaryLockLiftsTheLockOnlyWhereItAllows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	dns, policy := coretest.Settings()
+	set := dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{".p.example"},
+		Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"x.p.example", "www.x.p.example", "sub.x.p.example"}}}}
+	if err := WriteSnapshot(path, set, dns, policy); err != nil {
+		t.Fatalf("WriteSnapshot: %v", err)
+	}
+	f, err := Open(Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(f.Close)
+	f.SetUnlocks([]dnsbl.Unlock{{Domain: "p.example", Lock: true}, {Domain: "x.p.example"}})
+	for _, name := range []string{"x.p.example", "www.x.p.example"} {
+		if blockedBy(t, f, name) {
+			t.Errorf("%s, unlocked below a lock of p.example, is blocked: %v", name, answers(t, f, name))
+		}
+	}
+	if !blockedBy(t, f, "sub.x.p.example") {
+		t.Errorf("sub.x.p.example, below the unlock of x.p.example and under the lock of p.example, is not blocked: %v",
+			answers(t, f, "sub.x.p.example"))
+	}
+}

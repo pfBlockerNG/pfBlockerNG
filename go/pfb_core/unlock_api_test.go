@@ -278,7 +278,7 @@ func TestTemporaryUnlocksPastTheirExpiryAreNeitherKeptNorAnswered(t *testing.T) 
 func TestSetTemporaryUnlocksRefusesADomainNamedTwice(t *testing.T) {
 	c, _, store := startUnlockCore(t)
 	_, before := manifestUnlocks(t, store)
-	for i, second := range []string{`"w.example"`, `"W.Example."`} {
+	for i, second := range []string{`"w.example"`, `"W.Example."`, `".w.example"`} {
 		wantError(t, c.post("SetTemporaryUnlocks", `{"requestId":"d`+strconv.Itoa(i)+`","unlocks":[{"domain":"w.example","type":"DNSBL","expires":`+soon+
 			`,"lock":true},{"domain":`+second+`,"type":"DNSBL","expires":`+soon+`}]}`), http.StatusBadRequest, codeInvalidArgument, "unlocks[1].domain")
 	}
