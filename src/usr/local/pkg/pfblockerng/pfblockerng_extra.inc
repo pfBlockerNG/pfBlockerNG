@@ -8429,14 +8429,15 @@ function pfb_live_punch_run(string $pfctl, string $aliasdir, string $dbdir, stri
  * Core's iphole job (issue #1508, owner 2026-12-14): Core decides when an address leaves or re-enters a table, and this carries
  * it out, changing the live pf table and the table's alias file (the mirror a filter reload serves) together under the
  * feed-pass lock. 'punch' takes $ip out of both (pfb_live_punch_run(): the rest of each containing entry is added first, the
- * entry deleted last; the mirror is carved the same way); 'restore' adds $ip to both (pfb_pfctl_checked_op()). Nothing here
- * decides whether to act: a failure is the exit status, which Core retries or reports.
+ * entry deleted last; the mirror is carved the same way); 'restore' adds $ip to both (pfb_pfctl_checked_op()). Each is done
+ * once it holds, so Core may send it again: a punch of an address neither holds changes nothing. A punch whose mirror cannot
+ * be written puts the address back into the live table before it fails. Nothing here decides whether to act: a failure is the
+ * exit status, which Core retries, reports or undoes.
  *
  * NOT pure -- execs pfctl, writes the mirror, takes the feed-pass lock.
  *
- * @return int 0 done; 1 pf or the mirror refused, as stderr says; 2 arguments outside the job; 3 a punch of an address
- *             neither the live table nor the mirror holds; 75 another pass holds the
- *             feed-pass lock (EX_TEMPFAIL)
+ * @return int 0 done; 1 pf or the mirror refused, as stderr says; 2 arguments outside the job (nothing was changed); 75
+ *             another pass holds the feed-pass lock (EX_TEMPFAIL)
  */
 function pfb_ip_hole_run(string $pfctl, string $aliasdir, string $dbdir, string $op, string $table, string $ip): int
 {
@@ -8466,11 +8467,6 @@ function pfb_ip_hole_run(string $pfctl, string $aliasdir, string $dbdir, string 
 				return 1;
 			}
 			$plan = pfb_live_punch_plan($ip, $rows);
-			if ($live['status'] === 'not_blocked' && $plan['delete'] === []) {
-				// issue #1470: nothing blocks the address, so there is no unlock to hold
-				fwrite(STDERR, "iphole: {$ip} is not currently blocked by {$table}.\n");
-				return 3;
-			}
 			$rows = array_merge(array_diff($rows, $plan['delete']), $plan['add']);
 		} else {
 			$live = pfb_pfctl_checked_op($pfctl, $table, 'add', $ip);
@@ -8481,6 +8477,9 @@ function pfb_ip_hole_run(string $pfctl, string $aliasdir, string $dbdir, string 
 			$rows[] = $ip;
 		}
 		if (!pfb_write_canonical_alias($mirror, pfb_canonical_alias_set(implode("\n", $rows)))) {
+			if ($op === 'punch' && $live['status'] === 'applied') {
+				pfb_pfctl_checked_op($pfctl, $table, 'add', $ip);	// the live table blocks it again, as the mirror does
+			}
 			fwrite(STDERR, "iphole: the alias file {$mirror} cannot be written.\n");
 			return 1;
 		}

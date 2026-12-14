@@ -53,6 +53,9 @@ while [ "$#" -gt 0 ]; do
 	esac
 done
 printf '%s|%s|%s\n' "$op" "$table" "$entry" >> "$PFB_TEST_LOG"
+if [ -n "$PFB_TEST_BREAK" ] && [ "$op" = "delete" ]; then
+	rm -f "$PFB_TEST_BREAK" && mkdir "$PFB_TEST_BREAK"
+fi
 if [ "$op" = "show" ]; then
 	[ -f "$PFB_TEST_SHOW_RULE" ] && cat "$PFB_TEST_SHOW_RULE"
 	exit 0
@@ -92,6 +95,7 @@ SH
 		putenv('PFB_TEST_LOG');
 		putenv('PFB_TEST_RULES');
 		putenv('PFB_TEST_SHOW_RULE');
+		putenv('PFB_TEST_BREAK');
 		rmdir_recursive($this->tmp);
 	}
 
@@ -148,16 +152,52 @@ SH
 		$this->assertSame(['198.51.100.1'], $this->mirrored());
 	}
 
-	public function testAPunchOfAnAddressNeitherTheLiveTableNorTheMirrorHoldsIsRefused(): void
+	public function testAPunchOfAnAddressNeitherTheLiveTableNorTheMirrorHoldsIsDone(): void
 	{
-		// issue #1470: an unlock of a host nothing blocks records nothing, so Core holds no unlock of it
+		// review of #4702: a punch done once is done, so Core may send it again (it checks #1470 itself, from its own set)
 		file_put_contents($this->mirror(), "198.51.100.1\n");
 		$before = file_get_contents($this->mirror());
 
-		$this->assertSame(3, $this->hole('punch', '203.0.113.5'));
+		$this->assertSame(0, $this->hole('punch', '203.0.113.5'));
 
 		$this->assertSame(['show|pfB_Test_v4|'], $this->calls());
 		$this->assertSame($before, file_get_contents($this->mirror()), 'the mirror is left as it was');
+	}
+
+	public function testAPunchWhoseMirrorCannotBeWrittenPutsTheAddressBackIntoTheLiveTable(): void
+	{
+		// review of #4702: the live table and the mirror change together, or neither stays changed
+		file_put_contents($this->showRulePath, "203.0.113.0/24\n");
+		file_put_contents($this->mirror(), "203.0.113.0/24\n");
+		putenv("PFB_TEST_BREAK={$this->mirror()}");
+
+		$this->assertSame(1, $this->hole('punch', '203.0.113.5'));
+
+		$calls = $this->calls();
+		$this->assertSame('delete|pfB_Test_v4|203.0.113.0/24', $calls[count($calls) - 2]);
+		$this->assertSame('add|pfB_Test_v4|203.0.113.5', end($calls), 'the address is put back after the punch');
+	}
+
+	public function testAnIPv6PunchAndRestoreChangeTheLiveTableAndTheMirrorTogether(): void
+	{
+		$this->table = 'pfB_Test_v6';
+		file_put_contents($this->showRulePath, "2001:db8::/126\n");
+		file_put_contents($this->mirror(), "2001:db8::/126\n");
+
+		$this->assertSame(0, $this->hole('punch', '2001:db8::1'));
+
+		$this->assertSame('delete|pfB_Test_v6|2001:db8::/126', end($this->calls()));
+		$mirror = $this->mirrored();
+		$this->assertNotContains('2001:db8::/126', $mirror);
+		foreach ($mirror as $row) {
+			$this->assertFalse(ip_in_subnet('2001:db8::1', str_contains($row, '/') ? $row : "{$row}/128"), "the mirror row {$row} still holds the address");
+		}
+		$this->assertNotSame([], $mirror, 'the rest of the /126 stays');
+
+		$this->assertSame(0, $this->hole('restore', '2001:db8::1'));
+
+		$this->assertSame('add|pfB_Test_v6|2001:db8::1', end($this->calls()));
+		$this->assertContains('2001:db8::1', $this->mirrored());
 	}
 
 	public function testAPunchThatPfRefusesFailsAndLeavesTheMirror(): void
