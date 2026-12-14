@@ -17,6 +17,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
 // TotalRAM is the box's physical RAM, as the RAM gate reads it; false when it is unknown.
@@ -32,8 +34,8 @@ type overlay struct {
 	path    string    // the snapshot file
 	base    *snapshot // the last file that loaded; an empty one, its dnsblUnbuilt set, until one does
 	set     *pfbSettings
-	tables  *snapshot // the settings' noAAAA and Group Policy tables
-	unlocks []string
+	tables  *snapshot      // the settings' noAAAA and Group Policy tables
+	unlocks []dnsbl.Unlock // the temporary unlocks and locks Core holds; the domain and the kind alone are read
 	logf    func(format string, args ...any)
 }
 
@@ -55,16 +57,25 @@ func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, statsDi
 	return &set, tables, nil
 }
 
-// compose is the generation of base under the overlay's settings and unlocks: base's tables shared, whiteDB copied only to
-// widen it with the unlocks, as the build merges them (ADR-06). With carry (a load or an unlock, not a settings change) the
+// compose is the generation of base under the overlay's settings, unlocks and locks: base's tables shared, whiteDB copied only to
+// widen it with the unlocks, as the build merges them (ADR-06); the locks go to lockDB. With carry (a load or an unlock, not a settings change) the
 // generation keeps what control commands changed at runtime: the live settings, and the noAAAA and Group Policy tables
 // rebuildAndSwap carries, as a reload did.
 func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 	next := *o.base
 	next.gen = snapshotGen.Add(1)
-	if len(o.unlocks) > 0 {
+	var unlocks []string
+	next.lockDB = map[string]bool{}
+	for _, u := range o.unlocks {
+		if u.Lock {
+			next.lockDB[u.Domain] = true
+		} else {
+			unlocks = append(unlocks, u.Domain)
+		}
+	}
+	if len(unlocks) > 0 {
 		next.whiteDB = maps.Clone(o.base.whiteDB)
-		for domain, entry := range dnsblNormaliseWhitelist(o.unlocks, rejectTally{}, "user-unlock") {
+		for domain, entry := range dnsblNormaliseWhitelist(unlocks, rejectTally{}, "user-unlock") {
 			if existing, found := next.whiteDB[domain]; found {
 				entry = whiteWidenEntry(existing, entry)
 			}
@@ -126,7 +137,7 @@ func (m *pfbUnbound) loadBase(o *overlay) error {
 // Reload loads the snapshot file again (Core calls it when an Update is done) and serves it with unlocks, the temporary
 // unlocks Core holds now. A file that is missing, damaged or of another version keeps the generation served: the error says
 // why. A decider without the module has nothing to load.
-func (f *Frontend) Reload(unlocks []string) error {
+func (f *Frontend) Reload(unlocks []dnsbl.Unlock) error {
 	m := f.module
 	if m == nil {
 		return nil
@@ -145,8 +156,8 @@ func (f *Frontend) Reload(unlocks []string) error {
 	return nil
 }
 
-// SetUnlocks serves the temporary unlocks Core holds now, the whole set, as a new generation of the base loaded.
-func (f *Frontend) SetUnlocks(unlocks []string) {
+// SetUnlocks serves the temporary unlocks and locks Core holds now, the whole set, as a new generation of the base loaded.
+func (f *Frontend) SetUnlocks(unlocks []dnsbl.Unlock) {
 	m := f.module
 	if m == nil {
 		return

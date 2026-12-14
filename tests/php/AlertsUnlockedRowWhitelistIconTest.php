@@ -402,4 +402,20 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 			"TLD unlock type must emit the 5th id field so JS offers TLD Exclusion, got:\n{$html}"
 		);
 	}
+
+	/**
+	 * issue #1508: the panel row of a temporary lock (a Relock of a whitelisted domain) offers to end the lock, which the
+	 * whitelist then allows again, and no whitelist "+": the domain is whitelisted already. An unlock row keeps Re-Lock.
+	 */
+	public function testATemporaryLockPanelRowOffersToEndTheLockAndNoWhitelistPlus(): void
+	{
+		$domain = 'relocked.example';
+		$unlock = implode('', pfb_alerts_unlocked_entry_actions('dnsbl', $domain, 'DNSBL', $GLOBALS['clists'], FALSE));
+		$this->assertStringContainsString('DNSBL_LCK|' . $domain . '|DNSBL', $unlock, "an unlock row must offer Re-Lock, got:\n{$unlock}");
+
+		$lock = implode('', pfb_alerts_unlocked_entry_actions('dnsbl', $domain, 'DNSBL', $GLOBALS['clists'], TRUE));
+		$this->assertStringContainsString('DNSBL_REULCK|' . $domain . '|DNSBL', $lock, "a lock row must offer to end the lock, got:\n{$lock}");
+		$this->assertStringNotContainsString('DNSBL_LCK|', $lock, "a lock row must not offer Re-Lock, got:\n{$lock}");
+		$this->assertStringNotContainsString('DNSBLWT|add|', $lock, "a lock row must not offer the whitelist plus, got:\n{$lock}");
+	}
 }
