@@ -729,11 +729,12 @@ restart path and the installer) and `pfb_dns_proxy_ensure_running()` (the apply;
 unchanged script, so a crash-looping listener is noticed). The boot check (`dns_check`, which the boot hook backgrounds) confirms a
 stored snapshot's start through the same `pfb_dns_proxy_confirm_ready()`, and so does the cron tick, but only while a gateway pidfile
 is live: with none live the tick waits for nothing and rolls nothing back. It may first change the proxy's listeners live, and restart the
-pair once only for a change the gateway does not take (issues #3598 and #3599, below). A proxy that is not ready within the budget while its
-gateway lives, is not READY and has logged no `pfb_dns_gateway:` error since the start (the line a stopped start logs is none) is still loading its DNSBL, not failed (issue #4671):
-the startup notice says pfB-DNS is still starting, nothing is rolled back, and a later check judges it from the log size that start
-was confirmed from (`/var/run/pfb_dns_proxy_start_since`), so an earlier start's error is never blamed on it; the gateway's own 300 s ready bound
-ends a stuck load with an error. Any other proxy that is not ready within the budget has FAILED its
+pair once only for a change the gateway does not take (issues #3598 and #3599, below). A proxy that is not ready within the budget while
+its live gateway child (daemon(8) `-p`) is still the one the start began with is still loading its DNSBL, not failed (issue #4671): the gateway
+exits on any failure, and daemon(8) then starts a new child, so a changed PID is the failure signal; the log is never read to decide it. The
+startup notice says pfB-DNS is still starting, nothing is rolled back, and the confirmation records that child (`/var/run/pfb_dns_proxy_start_child`)
+for a later check (the cron tick, which made no start of its own) to judge; a check with no start on record treats a proxy that is not
+ready as failed. The gateway's own 300 s ready bound ends a stuck load by exiting, which replaces the child. Any other proxy that is not ready within the budget has FAILED its
 activation, and `pfb_dns_proxy_roll_back()` runs: under the config lock the requested toggle goes Off (so the next apply
 cannot enable it again, and there is no retry or suppression state of its own), then `pfb_unbound_python($mode, FALSE)` stops
 the proxy and gives the Resolver exactly its saved settings back and, iff DNSBL is on, puts the DNSBL module back into

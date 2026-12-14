@@ -4215,8 +4215,8 @@ $pfb['dns_proxy_ready'] = '/var/unbound/pfb_dns_ready';
 $pfb['dns_proxy_rc_kept'] = '/var/run/pfb_dns_proxy_rc.kept';
 // What the next update must restart once because a package operation could not (a pass under pkg defers it): one line, the reason.
 $pfb['dns_proxy_restart_pending'] = '/var/run/pfb_dns_proxy_restart_pending';
-// issue #4671: the gateway log's size before the last start that was confirmed (pfb_dns_proxy_confirm_ready()); empty after a reboot
-$pfb['dns_proxy_start_since'] = '/var/run/pfb_dns_proxy_start_since';
+// issue #4671: the gateway child a confirmed start that was still being made began with (pfb_dns_proxy_confirm_ready()); gone after a reboot
+$pfb['dns_proxy_start_child'] = '/var/run/pfb_dns_proxy_start_child';
 // The gateway's log (daemon(8) -o): read only for the last `pfb_dns_gateway:` error of a start that never became ready.
 $pfb['dns_proxy_log'] = PFB_DNS_PROXY_LOG;
 // The certificate selected on the pfB-DNS page (dns/pfb_dns_sslcertref): its chain and key for the gateway's DoT, DoH and DoQ, one PEM file written by pfb_dns_proxy_certificate_export().
@@ -6413,13 +6413,25 @@ function pfb_dns_proxy_serving_ready(): bool {
 	return pfb_dns_proxy_ready() && pfb_dns_proxy_upstream_ready();
 }
 
+/** issue #4671: the gateway child daemon(8) -p names (a new PID each time it starts a gateway that exited), live or not; NULL with none */
+function pfb_dns_proxy_child(): ?int {
+	global $pfb;
+
+	$pid = trim((string) @file_get_contents($pfb['dns_proxy_pidfile']));
+	return ctype_digit($pid) ? (int) $pid : NULL;
+}
+
 /**
  * Wait (bounded, PFB_DNS_PROXY_START_WAIT: 60 s) for the proxy to serve (pfb_dns_proxy_serving_ready()): start_service() and
  * restart_service() return before the new proxy has bound anything. NEVER call it with the DNS config lock held.
+ *
+ * @param int|null $first set to the first gateway child the wait saw (pfb_dns_proxy_child()), NULL when it saw none
  */
-function pfb_dns_proxy_await_ready(): bool {
+function pfb_dns_proxy_await_ready(?int &$first = NULL): bool {
+	$first = NULL;
 	$deadline = hrtime(TRUE) + PFB_DNS_PROXY_START_WAIT * 1000000000;
 	while (!pfb_dns_proxy_serving_ready()) {
+		$first ??= pfb_dns_proxy_child();
 		if (hrtime(TRUE) >= $deadline) {
 			return FALSE;
 		}
@@ -6431,36 +6443,37 @@ function pfb_dns_proxy_await_ready(): bool {
 /**
  * After a start or restart the proxy was asked for, and on the boot check and the cron tick (issue #3556): wait for it to become ready,
  * outside any lock, then check what the start left (pfb_dns_proxy_startup_check(): one notice for every problem). One that does not
- * become ready within the budget while it is still starting (pfb_dns_proxy_still_starting(), issue #4671) is reported and judged by a
- * later check; any other has failed its activation: the activation is rolled back (pfb_dns_proxy_roll_back()), which diagnoses
- * the start once it has won its guard, and then restores.
+ * become ready within the budget while its start is still being made (issue #4671: the live gateway child is the one that start began
+ * with and is not READY) is reported and judged by a later check; any other has failed its activation: the activation is rolled back
+ * (pfb_dns_proxy_roll_back()), which diagnoses the start once it has won its guard, and then restores. The log decides nothing.
  *
- * @param int|null $since the gateway log's size from before the start (pfb_dns_proxy_log_size()), so that a start that never became ready
- *        is blamed only for the gateway error it logged itself; NULL = nothing was started: the size the last confirmed start was taken at is used (issue #4671,
- *        $pfb['dns_proxy_start_since']), and with none stored the log's whole tail is read for it
+ * @param int|null $since the gateway log's size from before the start (pfb_dns_proxy_log_size()): this confirmation judges a start it
+ *        made, which began with the first child its wait saw, and the notice of a failed start quotes only the gateway error that start
+ *        logged. NULL = nothing was started: the start judged is the one a confirmation recorded as still being made
+ *        ($pfb['dns_proxy_start_child']); with none on record, a proxy that is not ready has failed
  * @return bool TRUE iff the proxy is ready; FALSE while it is still starting, or after a failed activation, whatever the rollback achieved
  */
 function pfb_dns_proxy_confirm_ready(?int $since = NULL): bool {
 	global $pfb;
 
-	// issue #4671: a check that made no start (the cron tick) judges from the size the last confirmed start was taken at, so an error
-	// an earlier start logged is never blamed on the one still loading; a reboot empties /var/run, and its boot check takes its own
-	if ($since !== NULL) {
-		// Whole or not at all: a tick reading it meanwhile never finds it empty
-		if (@file_put_contents("{$pfb['dns_proxy_start_since']}.tmp", "{$since}\n") !== FALSE) {
-			@rename("{$pfb['dns_proxy_start_since']}.tmp", $pfb['dns_proxy_start_since']);
-		}
-	} elseif (ctype_digit($stored = trim((string) @file_get_contents($pfb['dns_proxy_start_since'])))) {
-		$since = (int) $stored;
-	}
 	// The stored snapshot before the wait: the rollback acts only while it is still that one
 	$expected_saved = (string) PfbConfig::read('dns/pfb_dns_saved');
-	if (pfb_dns_proxy_await_ready()) {
+	if (pfb_dns_proxy_await_ready($first)) {
 		pfb_dns_proxy_startup_check(TRUE, $since);
 		return TRUE;
 	}
-	// issue #4671: a start still loading is slow, not failed: it is reported, and a later check judges it
-	if (pfb_dns_proxy_still_starting($since)) {
+	// issue #4671: a large DNSBL can take minutes to load. daemon(8) starts a new child for a gateway that exits (a failure, or its own
+	// 300 s ready bound), so the start is still being made only while the live child is the one it began with and is not READY: for
+	// the confirmation that made the start, the first child its wait saw; for a later check, the one that confirmation recorded
+	$record = $pfb['dns_proxy_start_child'];
+	$stored = trim((string) @file_get_contents($record));
+	$began = ($since !== NULL) ? $first : (ctype_digit($stored) ? (int) $stored : NULL);
+	$child = isvalidpid($pfb['dns_proxy_pidfile']) ? pfb_dns_proxy_child() : NULL;
+	if ($child !== NULL && $child === $began && !pfb_dns_proxy_ready()) {
+		// Whole or not at all, so that a check reading it meanwhile never finds it empty
+		if ($since !== NULL && @file_put_contents("{$record}.tmp", "{$child}\n") !== FALSE) {
+			@rename("{$record}.tmp", $record);
+		}
 		pfb_dns_proxy_startup_check(FALSE, $since, TRUE);
 		return FALSE;
 	}
@@ -6649,42 +6662,12 @@ function pfb_dns_proxy_listeners_sync(?array $served): ?string {
 }
 
 /**
- * issue #4671: the last `pfb_dns_gateway:` error the gateway logged after $since (pfb_dns_proxy_log_lines()), '' for none. An error
- * followed by a `ready upstream` line belongs to a start that served, and the stop of a start (a rollback, a restart: the gateway logs
- * PFB_DNS_PROXY_STOPPED) ends it, so neither is counted; an error followed only by `starting pid` is kept, so a start its supervisor
- * retries after a failure stays failed.
- */
-function pfb_dns_proxy_start_error(?int $since): string {
-	$error = '';
-	foreach (pfb_dns_proxy_log_lines($since) as $line) {
-		if (str_starts_with($line, 'ready upstream ') || $line === PFB_DNS_PROXY_STOPPED) {
-			$error = '';
-		} elseif (str_starts_with($line, 'pfb_dns_gateway:')) {
-			$error = $line;
-		}
-	}
-	return $error;
-}
-
-// What the gateway logs when it is stopped before its decider is ready (its main.go): a stop, never a failed start
-const PFB_DNS_PROXY_STOPPED = 'pfb_dns_gateway: stopped by signal before the decider was ready';
-
-/**
- * issue #4671: the gateway is still making its start: its process lives, is not READY (pfb_dns_proxy_ready(): a ready gateway whose
- * backend fails has finished its start) and has logged no error since $since. A large DNSBL can take minutes to load; the gateway's own
- * ready bound (300 s) ends a stuck load with an error, which is what a later check then finds.
- */
-function pfb_dns_proxy_still_starting(?int $since): bool {
-	return pfb_dns_proxy_running() && !pfb_dns_proxy_ready() && pfb_dns_proxy_start_error($since) === '';
-}
-
-/**
  * After a pfB-DNS start (an apply, the boot start) and on the cron tick, from pfb_dns_proxy_confirm_ready(), while the proxy is meant
  * to serve: raise ONE notice, id `pfBlockerNG DNS Proxy startup`, that names every problem, or close the standing notice of that id
  * when there is none. The notices `pfBlockerNG DNS Proxy` (rollback) and `pfBlockerNG DNS Proxy certificate` are never closed or
  * replaced here. The problems, in this order, each one sentence that says what is not served and why:
  *   1. the proxy is not ready, with the gateway's last `pfb_dns_gateway:` error from its log when it has one (this start's own, with a $since);
- *      a start the gateway is still making (pfb_dns_proxy_still_starting(), issue #4671) is a warning that it is still starting instead,
+ *      a start the gateway is still making ($starting, issue #4671) is a warning that it is still starting instead,
  *      filed alone when it is the only problem, and closed by any later check of a ready proxy or replaced by a later notice;
  *   2. a listener the rc script's command names (--listen, --dot-listen, --doh-listen, --doq-listen, with their ports) that the running
  *      gateway does not serve, as it lists them on its control socket (pfb_dns_proxy_listener_list(), issue #3625), with the reason it
@@ -6698,15 +6681,14 @@ function pfb_dns_proxy_still_starting(?int $since): bool {
  *
  * @param bool $ready whether the proxy became ready (the caller waited for it). With no snapshot stored (nothing is meant to serve)
  *        and the proxy ready, nothing is checked, closed or waited for
- * @param bool|null $starting for a proxy that is not ready, whether its start is still being made, as the caller judged it
- *        (pfb_dns_proxy_confirm_ready(): TRUE; the rollback of a failed start: FALSE); NULL = judged here (pfb_dns_proxy_still_starting())
  * @param int|null $since the log's size from before the start being checked (pfb_dns_proxy_log_size()), taken by the caller that made
  *        it; NULL = no start was made (a cron tick that restarted nothing, an apply that restarted nothing). It bounds only the gateway
- *        error looked for when the proxy is not ready: the bytes after it (none quoted when this start logged none; a log now shorter
- *        than $since was rotated and is read from its start); with NULL, the whole tail (pfb_dns_proxy_confirm_ready() passes the size of
- *        the last confirmed start instead, issue #4671). A ready gateway is judged by its list, never by the log
+ *        error quoted when the proxy is not ready: the bytes after it (none quoted when this start logged none; a log now shorter
+ *        than $since was rotated and is read from its start); with NULL, the whole tail. A ready gateway is judged by its list, never by the log
+ * @param bool $starting for a proxy that is not ready, that its start is still being made, as pfb_dns_proxy_confirm_ready() judged it
+ *        from the gateway child (issue #4671): no error is quoted
  */
-function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL, ?bool $starting = NULL): void {
+function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL, bool $starting = FALSE): void {
 	$saved = pfb_dns_proxy_saved();
 	if ($saved === NULL && $ready) {
 		return;
@@ -6726,8 +6708,12 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL, ?bool $sta
 	$problems = [];
 	$judged = FALSE;
 	if (!$ready) {
-		$starting ??= pfb_dns_proxy_still_starting($since);
-		$error = $starting ? '' : pfb_dns_proxy_start_error($since);
+		$error = '';
+		foreach ($starting ? [] : pfb_dns_proxy_log_lines($since) as $line) {
+			if (str_starts_with($line, 'pfb_dns_gateway:')) {
+				$error = $line;
+			}
+		}
 		$problems[] = $starting ? 'the DNS proxy is still starting' :
 		    'pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s' . (($error === '') ? '' : " (last gateway error: {$error})");
 	} else {
