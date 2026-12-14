@@ -13,7 +13,7 @@ import (
 )
 
 // Unlock is one temporary unlock: the domain, and its type, the label the Alerts page shows and sends back on Lock (#3977:
-// Core's set is the page's source of truth). pfB-DNS reads the domain alone.
+// Core's set is the page's source of truth). pfB-DNS reads the domain and Lock.
 type Unlock struct {
 	Domain  string `json:"domain"`
 	Type    string `json:"type"`
@@ -119,8 +119,8 @@ func SetUnlocks(store *resources.Store, unlocks []Unlock) (generation uint64, ok
 	return generation, true, nil
 }
 
-// EndUnlock republishes dnsbl/manifest without u, the one temporary unlock Core undoes at its expiry (issue #1508): a row
-// with the same domain, type and expiry. tried is whether the manifest held it, so a write was tried. The caller is the
+// EndUnlock republishes dnsbl/manifest without u, the one temporary unlock or lock Core undoes at its expiry (issue #1508): a
+// row with the same domain, type, expiry and kind. tried is whether the manifest held it, so a write was tried. The caller is the
 // store's one writer.
 func EndUnlock(store *resources.Store, u Unlock) (tried bool, err error) {
 	held, err := Unlocks(store)

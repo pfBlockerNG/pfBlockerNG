@@ -58,7 +58,7 @@ func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, statsDi
 }
 
 // compose is the generation of base under the overlay's settings, unlocks and locks: base's tables shared, whiteDB copied only to
-// widen it with the unlocks, as the build merges them (ADR-06); the locks go to lockDB. With carry (a load or an unlock, not a settings change) the
+// widen it with the unlocks, keyed as whitelist entries are (ADR-06); the locks go to lockDB. With carry (a load or an unlock, not a settings change) the
 // generation keeps what control commands changed at runtime: the live settings, and the noAAAA and Group Policy tables
 // rebuildAndSwap carries, as a reload did.
 func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
