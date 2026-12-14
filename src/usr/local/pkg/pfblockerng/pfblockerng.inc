@@ -6495,7 +6495,7 @@ function pfb_dns_proxy_confirm_ready(?int $since = NULL): bool {
 		// because a rollback restarts Unbound, which must outlive it
 		if ($since !== NULL) {
 			mwexec_bg('/usr/bin/timeout --foreground -s TERM -k 5 ' . (PFB_DNS_PROXY_LOAD_WAIT + 360) .
-			    " /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_follow {$since}");
+			    " /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_follow {$since} {$began}");
 		}
 		return FALSE;
 	}
@@ -6506,31 +6506,29 @@ function pfb_dns_proxy_confirm_ready(?int $since = NULL): bool {
 /**
  * issue #4671: watch a start that pfb_dns_proxy_confirm_ready() found still loading, polling every second for at most
  * PFB_DNS_PROXY_LOAD_WAIT. Once the proxy serves, its startup check runs (which closes the still-starting warning). The start has failed,
- * and is rolled back at once, when its recorded child ($pfb['dns_proxy_start_child']) is no longer the live child (it exited: daemon(8)
- * starts a new one), when the gateway is READY but does not serve, or when the bound runs out. A start an intentional stop or restart
- * ended (the rc stop removes the record, and a newer start records its own child) is left to that newer start's confirmation.
+ * and is rolled back at once, when its child ($began) is no longer the live child (it exited: daemon(8) starts a new one), or when the
+ * bound runs out with it still not serving. A start an intentional stop or restart ended (the rc stop removes the record before it
+ * signals, and a newer start records its own child) is left to that newer start's confirmation: the follow-up ends as soon as the
+ * record ($pfb['dns_proxy_start_child']) no longer names $began, and its rollback writes nothing once it no longer does.
  *
  * @param int|null $since the gateway log's size from before the start, so that a rollback quotes only the error that start logged
+ * @param int $began the gateway child the confirmation that made the start began with
  */
-function pfb_dns_proxy_follow_start(?int $since = NULL): void {
+function pfb_dns_proxy_follow_start(?int $since, int $began): void {
 	global $pfb;
 
 	$expected_saved = (string) PfbConfig::read('dns/pfb_dns_saved');
-	$stored = trim((string) @file_get_contents($pfb['dns_proxy_start_child']));
-	$began = ctype_digit($stored) ? (int) $stored : NULL;
-	if ($began === NULL) {
-		// No start on record: an intentional stop or restart already ended it before this follow-up ran
-		return;
-	}
 	$deadline = hrtime(TRUE) + PFB_DNS_PROXY_LOAD_WAIT * 1000000000;
 	while (!pfb_dns_proxy_serving_ready()) {
+		// An intentional stop or restart (the rc stop removes the record before it signals) ended this start: a newer start is
+		// judged by its own confirmation, never rolled back from here
+		if (trim((string) @file_get_contents($pfb['dns_proxy_start_child'])) !== (string) $began) {
+			return;
+		}
+		// A READY gateway that does not serve yet (Unbound restarting) is waited for until the bound, like a loading one
 		$child = isvalidpid($pfb['dns_proxy_pidfile']) ? pfb_dns_proxy_child() : NULL;
-		if ($child === NULL || $child !== $began || hrtime(TRUE) >= $deadline || (pfb_dns_proxy_ready() && !pfb_dns_proxy_serving_ready())) {
-			// An intentional stop or restart (the rc stop removes the record) ended this start: a newer start is judged by its own
-			// confirmation, never rolled back from here
-			if (trim((string) @file_get_contents($pfb['dns_proxy_start_child'])) === (string) $began) {
-				pfb_dns_proxy_roll_back(NULL, NULL, $expected_saved, $since);
-			}
+		if ($child !== $began || hrtime(TRUE) >= $deadline) {
+			pfb_dns_proxy_roll_back(NULL, NULL, $expected_saved, $since, $began);
 			return;
 		}
 		usleep(1000000);
@@ -6833,11 +6831,15 @@ function pfb_dns_proxy_rollback_notice(string $text): void {
  *
  * @param string|null $expected_saved the raw marker the caller saw; NULL = the marker read now, before the lock is waited for
  * @param bool $not_ready the caller rolls back a proxy that did not become ready (not an unsafe setting, which stands whether it serves)
+ * @param int|null $began the gateway child of the start being rolled back: once the record names another start, or none (an apply
+ *        restarted the proxy while this rollback waited for its locks), nothing is written; NULL = no such check
  * @return bool|null TRUE iff the toggle was written; FALSE when the lock stayed taken, the read failed, or config.xml did not take the
  *         write (nothing was written, and this process holds the stored toggle again: pfb_dns_config_write_failed()); NULL when the
  *         stored state is no longer this one's to change (nothing was written)
  */
-function pfb_dns_proxy_turn_off(string $why, ?string $expected_saved = NULL, bool $not_ready = FALSE): ?bool {
+function pfb_dns_proxy_turn_off(string $why, ?string $expected_saved = NULL, bool $not_ready = FALSE, ?int $began = NULL): ?bool {
+	global $pfb;
+
 	// The marker is read before the lock is waited for: NULL takes this read, never a bypass of the guard
 	$expected_saved ??= (string) PfbConfig::read('dns/pfb_dns_saved');
 	// One retry: a save that held config.xml through a whole wait is usually done by the second
@@ -6851,6 +6853,9 @@ function pfb_dns_proxy_turn_off(string $why, ?string $expected_saved = NULL, boo
 			return NULL;
 		}
 		if (!pfb_dns_proxy_owns_resolver() && !pfb_dns_proxy_recovery_required()) {
+			return NULL;
+		}
+		if ($began !== NULL && trim((string) @file_get_contents($pfb['dns_proxy_start_child'])) !== (string) $began) {
 			return NULL;
 		}
 		// A newer start on the same snapshot made it serve meanwhile; with Off already stored, a serving proxy is a recovery's own restart
@@ -6889,9 +6894,11 @@ function pfb_dns_proxy_turn_off(string $why, ?string $expected_saved = NULL, boo
  * @param string|null $expected_saved the raw marker the caller saw; NULL = the marker read now, before the operation lock is waited for
  * @param int|null $since the gateway log's size from before the start whose failure this is (pfb_dns_proxy_log_size()), so that the
  *        diagnosis quotes only the gateway error that start logged, once the guard has won; NULL = the log's whole tail is read for it
+ * @param int|null $began the gateway child of the start a follow-up rolls back (pfb_dns_proxy_follow_start()): the turn-off writes only
+ *        while the start record still names it; NULL = no such check
  * @return bool TRUE iff the DNS Resolver is restored and Unbound was restarted with its previous integration
  */
-function pfb_dns_proxy_roll_back(?string $what = NULL, ?string $next = NULL, ?string $expected_saved = NULL, ?int $since = NULL): bool {
+function pfb_dns_proxy_roll_back(?string $what = NULL, ?string $next = NULL, ?string $expected_saved = NULL, ?int $since = NULL, ?int $began = NULL): bool {
 	global $g, $pfb;
 
 	// The marker as it stands before this rollback waits for anything: a snapshot another recovery consumed or replaced meanwhile is not ours
@@ -6912,7 +6919,7 @@ function pfb_dns_proxy_roll_back(?string $what = NULL, ?string $next = NULL, ?st
 		$not_ready = $what === NULL;
 		$what ??= 'the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' seconds of its start';
 		$next ??= 'Read ' . PFB_DNS_PROXY_LOG . ' for the cause, correct it, then turn pfB-DNS on again.';
-		$off = pfb_dns_proxy_turn_off($what, $expected_saved, $not_ready);
+		$off = pfb_dns_proxy_turn_off($what, $expected_saved, $not_ready, $began);
 		if ($off === NULL) {
 			// Resolved by a save or recovery that ran first, or a proxy that became ready meanwhile: this one restores nothing and says nothing
 			return FALSE;
@@ -7478,8 +7485,8 @@ if (isset($argv[1])) {
 	elseif ($argv[1] == 'dns_follow') {
 			$since = (isset($argv[2]) && ctype_digit($argv[2])) ? (int) $argv[2] : NULL;
 			pfb_global();
-			if (pfb_dns_proxy_saved() !== NULL) {
-				pfb_dns_proxy_follow_start($since);
+			if (pfb_dns_proxy_saved() !== NULL && isset($argv[3]) && ctype_digit($argv[3])) {
+				pfb_dns_proxy_follow_start($since, (int) $argv[3]);
 			}
 			exit(0);
 	}

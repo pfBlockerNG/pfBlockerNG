@@ -734,11 +734,12 @@ its live gateway child (daemon(8) `-p`) is still the one the start began with is
 exits on any failure, and daemon(8) then starts a new child, so a changed PID is the failure signal; the log is never read to decide it. The
 startup notice says pfB-DNS is still starting, nothing is rolled back, and the confirmation records that child (`/var/run/pfb_dns_proxy_start_child`)
 as soon as its wait sees it live. The confirmation that made the start then backgrounds a follow-up (`dns_follow`,
-`pfb_dns_proxy_follow_start()`, capped by `timeout(1)`), which polls every second for at most the gateway's own 300 s ready bound
-(`PFB_DNS_PROXY_LOAD_WAIT`): it runs the ready check once the proxy serves, and rolls back at once when the recorded child is no
-longer the live one (the gateway exited: a failed load, or that bound), when the gateway is READY but does not serve, or when the
-bound runs out. An intentional stop or restart ends the start instead: the rc script's stop removes the record before it signals the proxy, so a
-follow-up whose record no longer names its child, or that finds no start on record when it begins, ends without a rollback, and a newer start is judged by its own confirmation. A later check that made no start of its own (the cron tick) judges from the record too; with no start on record, a
+`pfb_dns_proxy_follow_start()`, capped by `timeout(1)`, told the child the start began with), which polls about every second for at most the gateway's own 300 s ready bound
+(`PFB_DNS_PROXY_LOAD_WAIT`): it runs the ready check once the proxy serves, and rolls back at once when that child is no
+longer the live one (the gateway exited: a failed load, or that bound), or when the bound runs out with the proxy still not serving
+(a READY gateway whose Unbound backend is restarting is waited for like a loading one). An intentional stop or restart ends the start instead: the rc script's stop removes the record before it signals the proxy, so a
+follow-up whose record no longer names its child ends without a rollback, and a newer start is judged by its own confirmation. Its rollback
+checks the record again under the DNS config lock before it writes Off, since an apply can restart the proxy while the rollback waits for its locks. A later check that made no start of its own (the cron tick) judges from the record too; with no start on record, a
 proxy that is not ready has failed. Any other proxy that is not ready within the budget has FAILED its
 activation, and `pfb_dns_proxy_roll_back()` runs: under the config lock the requested toggle goes Off (so the next apply
 cannot enable it again, and there is no retry or suppression state of its own), then `pfb_unbound_python($mode, FALSE)` stops
