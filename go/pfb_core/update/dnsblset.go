@@ -169,8 +169,15 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 			unreadable = []apply.Issue{{Resource: dnsbl.ManifestID, Stage: "apply", Code: "dnsbl_unlocks_unreadable",
 				Message: "the temporary unlocks cannot be read, none is kept: " + oneLine(err)}}
 		}
-		covered := decider.WhitelistCovers(set.Whitelist)
-		set.Unlock = slices.DeleteFunc(dnsbl.LiveUnlocks(held, time.Now()), func(u dnsbl.Unlock) bool { return !u.Lock && covered(u.Domain) })
+		live := dnsbl.LiveUnlocks(held, time.Now())
+		var locks []string
+		for _, u := range live {
+			if u.Lock {
+				locks = append(locks, u.Domain)
+			}
+		}
+		covered, locked := decider.WhitelistCovers(set.Whitelist), decider.LockCovers(locks) // an unlock below a lock stays needed
+		set.Unlock = slices.DeleteFunc(live, func(u dnsbl.Unlock) bool { return !u.Lock && covered(u.Domain) && !locked(u.Domain) })
 		res, err := publishDNSBL(s.Store, set)
 		if err != nil {
 			return out, err

@@ -97,6 +97,30 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 	return &next
 }
 
+// LockCovers reports, for each unlock domain, whether one of locks covers it as compose keys them (issue #1508): the lock's
+// domain is the unlock's or lies above it, so the whitelist alone would leave the unlock's names blocked.
+func LockCovers(locks []string) func(domain string) bool {
+	keys := make(map[string]bool, len(locks))
+	for _, l := range locks {
+		if k, _ := normaliseVerdict(l, false); k != "" {
+			keys[k] = true
+		}
+	}
+	return func(domain string) bool {
+		for k, _ := normaliseVerdict(domain, false); k != ""; {
+			if keys[k] {
+				return true
+			}
+			dot := strings.IndexByte(k, '.')
+			if dot < 0 {
+				return false
+			}
+			k = k[dot+1:]
+		}
+		return false
+	}
+}
+
 // WhitelistCovers reports, for each unlock domain, whether whitelist alone allows every name the unlock allows once compose
 // merges it (issue #1508): the unlock's normalised domain is a whitelist entry (a wildcard one for a wildcard unlock), or lies
 // under a wildcard one.
