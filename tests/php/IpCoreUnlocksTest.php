@@ -131,6 +131,14 @@ final class IpCoreUnlocksTest extends TestCase
 		$this->assertSame([], $calls[1][1]['unlocks'] ?? NULL);
 	}
 
+	public function testALockFromAnotherTableThanTheUnlocksSendsNothing(): void
+	{
+		// review of #4702: a Lock ends only the unlock of its own table
+		[$call, $calls] = self::core(self::held([['address' => '198.51.100.1', 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]));
+		$this->assertSame(['error' => NULL, 'sent' => FALSE, 'queued' => FALSE], pfb_ip_unlock_toggle($call, 'lock', '198.51.100.1', 'pfB_Other_v4'));
+		$this->assertCount(1, $calls, 'only the read');
+	}
+
 	public function testALockOfAnAddressCoreHoldsNoUnlockOfSendsNothing(): void
 	{
 		[$call, $calls] = self::core(self::held([['address' => '192.0.2.9', 'table' => 'pfB_Keep_v4', 'expires' => 1900000000]]));

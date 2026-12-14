@@ -52,4 +52,13 @@ final class IpRemoveFilterHostileInputTest extends TestCase
 
 		$this->assertSame('', $result);
 	}
+
+	/** Review of #4702 (owner rule): the whitespace around an address or a table name is stripped, never a reason to refuse it. */
+	public function testTheWhitespaceAroundAnAddressOrATableIsStripped(): void
+	{
+		$this->assertSame('198.51.100.1', pfb_filter(" 198.51.100.1\t", PFB_FILTER_IP, 'ip_remove test'));
+		$this->assertSame('2001:db8::1', pfb_filter("\n2001:db8::1 ", PFB_FILTER_IP, 'ip_remove test'));
+		$this->assertSame('pfB_Deny_v4', pfb_filter(" pfB_Deny_v4\r\n", PFB_FILTER_WORD, 'ip_remove test'));
+		$this->assertSame('', pfb_filter("198.51.100.1 x", PFB_FILTER_IP, 'ip_remove test'), 'whitespace inside is still refused');
+	}
 }

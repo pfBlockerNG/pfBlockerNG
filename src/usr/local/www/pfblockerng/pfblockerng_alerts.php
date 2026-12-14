@@ -361,8 +361,9 @@ if ($dnsbl_unlock_error !== NULL) {
 }
 
 // Collect all existing unlocked IPs, as IP => table: Core holds them (issue #1508)
-$ip_unlock_error = NULL;
-$ip_unlock	= array_map(static fn (array $u): string => $u['table'], pfb_ip_unlocks('pfb_core_call', $ip_unlock_error));
+$ip_unlock_error = $ip_unlock_queued = NULL;
+$ip_unlocks	= pfb_ip_unlocks('pfb_core_call', $ip_unlock_error, $ip_unlock_queued);
+$ip_unlock	= array_map(static fn (array $u): string => $u['table'], $ip_unlocks);
 if ($ip_unlock_error !== NULL) {
 	pfb_logger("\npfblockerng_alerts: pfBlockerNG Core did not give the temporary IP unlocks: {$ip_unlock_error}\n", 1);
 }
@@ -3232,7 +3233,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	// row's table -- a host unlocked in another alias still shows the Unlock
 	// icon here.
 	if ($rtype == 'Block' && !$pfb_geoip && !$crowdsec) {
-		$tnote = "\n\nNote:\n&emsp;&emsp;&#8226; Unlocking is temporary; the next IP table reload locks the IP again.\n"
+		$tnote = "\n\nNote:\n&emsp;&emsp;&#8226; Unlocking is temporary: it ends on its own after the chosen Unlock duration.\n"
 			. "&emsp;&emsp;&#8226; Review Threat Source ( i ) Icons for further IP details.";
 
 		if (($ip_unlock[$host] ?? NULL) !== $table) {
@@ -4187,14 +4188,14 @@ if (!$alert_summary) {
 	));
 	$section->add($group);
 
-	// issue #1508: how long a Domain Unlock lasts
+	// issue #1508: how long a Domain or IP Unlock lasts
 	$section = new Form_Section('Temporary Unlock');
 	$section->addInput(new Form_Select(
 		'unlock_duration',
 		'Unlock duration',
 		(string) PFB_UNLOCK_DURATION_DEFAULT,
 		PFB_UNLOCK_DURATIONS
-	))->setHelp('How long a Domain Unlock lasts. It ends on its own; Re-Lock ends it earlier.');
+	))->setHelp('How long a Domain or IP Unlock lasts. It ends on its own; Re-Lock ends it earlier.');
 	$form->add($section);
 
 	$form->addGlobal(new Form_Input('domain', 'domain', 'hidden', ''));
@@ -4228,7 +4229,7 @@ if (!$alert_summary):
 
 	<?php
 		$height = min( max( array( max(count($ip_unlock), 1), max(count($dnsbl_unlock), 1))) * 63, 200);
-		foreach (array( array($ip_unlock, 'IP', 'Table'),
+		foreach (array( array($ip_unlocks, 'IP', 'Table'),
 				array($dnsbl_unlock, 'Domain', 'Type')) as $key => $data):
 
 			$float = $key %2 ? 'right' : 'left';
@@ -4253,6 +4254,9 @@ if (!$alert_summary):
 					$lock = !empty($type['lock']);
 					$until = ($lock ? ' (locked until ' : ' (until ') . date('Y-m-d H:i', $type['expires']) . ')';
 					$type = $type['type'];
+				} else { // issue #1508: each IP unlock shows when it ends, and whether Core keeps the set queued behind an Update
+					$until = ' (until ' . date('Y-m-d H:i', $type['expires']) . ')' . ($ip_unlock_queued ? ' (queued)' : '');
+					$type = $type['table'];
 				}
 				$actions = pfb_alerts_unlocked_entry_actions($kind, (string) $entry, (string) $type, $clists, $lock);
 				$alert = $actions['alert'];

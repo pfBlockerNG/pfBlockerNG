@@ -8544,7 +8544,8 @@ function pfb_alerts_whitelist_needs_write(array $data, string $domain, bool $wil
 function pfb_alerts_ip_exempt(callable $call, string $ip, string $table): string
 {
 	$end = pfb_ip_unlock_toggle($call, 'exempt', $ip, $table);
-	return $end['error'] === NULL ? '' : " Its temporary unlock stays listed until it ends: pfBlockerNG Core did not end it ({$end['error']}).";
+	// only an unlock Core named (sent) is one the page knows of: a Core that gave no set may hold none
+	return $end['error'] === NULL || !$end['sent'] ? '' : " Its temporary unlock stays listed until it ends: pfBlockerNG Core did not end it ({$end['error']}).";
 }
 
 /**
@@ -8625,7 +8626,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		} elseif ($r['queued']) {
 			$result['savemsg'] = "The Unlock of IP [ {$ip} ] from table [ {$table} ] is queued: pfBlockerNG Core carries it out once the running Update has ended.";
 		} else {
-			$result['savemsg'] = "The IP [ {$ip} ] has been temporarily Unlocked from table [ {$table} ]!";
+			$result['savemsg'] = "The IP [ {$ip} ] has been temporarily Unlocked from table [ {$table} ] until " . date('Y-m-d H:i', $expires) . '!';
 		}
 		return $result;
 	}
@@ -8654,9 +8655,13 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		}
 		$data = isset($metadata['data']) && is_array($metadata['data']) ? $metadata['data'] : [];
 		if (isset($data[$ip])) {
-			// issue #2670: already permitted — still end the temporary unlock
-			pfb_alerts_ip_exempt($call, $ip, $table);
-			$result['redirect'] = FALSE;
+			// issue #2670: already permitted — still end the temporary unlock, and say when Core did not
+			$result['savemsg'] = pfb_alerts_ip_exempt($call, $ip, $table);
+			if ($result['savemsg'] !== '') {
+				$result['savemsg'] = "The IP [ {$ip} ] is already in the Permit alias [ {$table} ]." . $result['savemsg'];
+			} else {
+				$result['redirect'] = FALSE;
+			}
 			return $result;
 		}
 

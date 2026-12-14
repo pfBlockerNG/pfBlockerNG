@@ -31,6 +31,7 @@ session-scoped VM for the sibling flows -- exercises the reverse branch too.
 from __future__ import annotations
 
 import base64
+import re
 import subprocess
 import time
 import uuid
@@ -1681,10 +1682,15 @@ def test_ip_unlock_survives_an_update_and_a_filter_reload_until_it_expires(
         assert helpers.pfctl_table_test_raw(vm, table, target)[0], f"{target} not blocked by {table} before the unlock"
         assert in_mirror(target), f"{target} not in {mirror} before the unlock"
 
-        resp = _ip_post(webui, vm, {"ip_remove": "unlock", "ip": target, "table": table})
+        # the whitespace around the posted address and table is stripped, never a reason to refuse them
+        resp = _ip_post(webui, vm, {"ip_remove": "unlock", "ip": f" {target}\t", "table": f" {table} "})
         assert not looks_like_login_page(resp.text), "ip_remove=unlock POST returned the login form (session lost)"
         held = _ip_unlock_hosts(vm)
         assert held.get(target) == table, f"Core holds no unlock of {target}: {held!r}"
+        panel = _unlocked_panel_html(webui.get(ALERTS_PAGE).text)
+        assert re.search(
+            rf"{re.escape(target)}</td><td>{re.escape(table)} \(until \d{{4}}-\d\d-\d\d \d\d:\d\d\)", panel
+        ), f"the Unlocked panel does not say when the unlock of {target} ends: {panel[:800]!r}"
         # the unlock's end, in reach of this test: the Alerts page's own presets start at a minute
         expires = helpers.guest_now(vm) + 150
         helpers.set_ip_unlocks(vm, {**held, target: table}, expires=expires)

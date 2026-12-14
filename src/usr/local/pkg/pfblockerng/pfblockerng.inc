@@ -1917,6 +1917,10 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 		}
 	}
 	else {
+		// review of #4702 (owner rule): the whitespace around an address or a word is stripped, never a reason to refuse it
+		if ($type === PFB_FILTER_IP || $type === PFB_FILTER_WORD) {
+			$input = trim($input);
+		}
 		if (preg_match("/[\p{Cc}\x{FEFF}]+/u", $input) !== 0) {
 			pfb_logger("{$header} Control characters found [ " . htmlspecialchars($input) . " ]", 6);
 			if (is_array($reject_detail)) {
@@ -19733,8 +19737,8 @@ function pfb_ip_unlock_toggle(callable $call, string $mode, string $ip, string $
 			return ['error' => "it is unlocked from table [ {$set[$ip]['table']} ] until that unlock ends", 'sent' => FALSE, 'queued' => FALSE];
 		}
 		$set[$ip] = ['table' => $table, 'expires' => $expires];
-	} elseif (isset($set[$ip])) {
-		unset($set[$ip]);
+	} elseif (isset($set[$ip]) && ($mode === 'exempt' || $set[$ip]['table'] === $table)) {
+		unset($set[$ip]);	// a Lock ends only its own table's unlock; an exemption covers every table
 	} else {
 		return ['error' => NULL, 'sent' => FALSE, 'queued' => FALSE];
 	}
