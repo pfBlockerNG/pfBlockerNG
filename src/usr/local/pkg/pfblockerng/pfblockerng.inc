@@ -6518,6 +6518,10 @@ function pfb_dns_proxy_follow_start(?int $since = NULL): void {
 	$expected_saved = (string) PfbConfig::read('dns/pfb_dns_saved');
 	$stored = trim((string) @file_get_contents($pfb['dns_proxy_start_child']));
 	$began = ctype_digit($stored) ? (int) $stored : NULL;
+	if ($began === NULL) {
+		// No start on record: an intentional stop or restart already ended it before this follow-up ran
+		return;
+	}
 	$deadline = hrtime(TRUE) + PFB_DNS_PROXY_LOAD_WAIT * 1000000000;
 	while (!pfb_dns_proxy_serving_ready()) {
 		$child = isvalidpid($pfb['dns_proxy_pidfile']) ? pfb_dns_proxy_child() : NULL;
