@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"time"
 
@@ -136,13 +137,20 @@ func EndUnlock(store *resources.Store, u Unlock) (tried bool, err error) {
 
 // currentManifest is the current dnsbl/manifest and its rows; resources.ErrNotFound when the store holds none.
 func currentManifest(store *resources.Store) (resources.Reply, []string, error) {
-	cur, err := store.Current(ManifestID)
-	if err != nil {
-		return cur, nil, err
-	}
-	f, _, err := store.Body(ManifestID, cur.Generation, resources.PartMembers, 0)
-	if err != nil {
-		return cur, nil, err
+	var cur resources.Reply
+	var f *os.File
+	for round := 0; f == nil; round++ {
+		var err error
+		if cur, err = store.Current(ManifestID); err != nil {
+			return cur, nil, err
+		}
+		f, _, err = store.Body(ManifestID, cur.Generation, resources.PartMembers, 0)
+		if errors.Is(err, resources.ErrNotFound) && round < 8 {
+			continue // a write published the next generation in between: not a store without a manifest
+		}
+		if err != nil {
+			return cur, nil, err
+		}
 	}
 	defer f.Close()
 	var rows []string
