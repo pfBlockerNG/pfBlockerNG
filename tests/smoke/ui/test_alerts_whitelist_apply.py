@@ -160,7 +160,7 @@ def test_deleting_a_whitelist_entry_leaves_the_temporary_unlock_to_its_expiry(
 
     Given: the domain is in the DNSBL whitelist, its apply Update has ended, and Core then holds a temporary unlock
         of it.
-    When: the Alerts page deletes the whitelist entry.
+    When: the Alerts page deletes the whitelist entry, and the apply Update it starts ends.
     Then: Core still holds the unlock: it runs to its expiry.
     """
     vm = smoke_vm
@@ -179,6 +179,7 @@ def test_deleting_a_whitelist_entry_leaves_the_temporary_unlock_to_its_expiry(
 
         assert not looks_like_login_page(response.text), "the delete returned the login form"
         assert domain not in _suppression_entries(vm, CFG_WHITELIST), "the whitelist entry must be deleted"
+        _wait_no_update_running(webui)  # the delete's apply Update must keep the unlock too
         held = helpers.dnsbl_unlocks(vm)
         assert domain in held, (
             f"deleting the whitelist entry must leave the unlock to its expiry\n  Core holds: {held!r}"
