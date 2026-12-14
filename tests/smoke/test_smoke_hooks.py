@@ -1092,8 +1092,8 @@ def test_hooks_dnsbl_unchanged_by_a_kept_unlock(deployed_vm: SmokeVM) -> None:
     env_settle = h.read_hook_env(deployed_vm, marker)
     assert env_settle is not None, "post hook did not run during the settling pass"
 
-    # Before-state: after settle, no unlock => PFB_DNSBL_CHANGED must be '0'.
-    # This proves the *subsequent* '1' is caused by the unlock, not leftover state.
+    # Before-state: after settle, no unlock => PFB_DNSBL_CHANGED must be '0', so the pass with
+    # an unlock below starts from the same '0' it must keep.
     h.clear_hook_markers(deployed_vm, token)
     h.reload(deployed_vm, "update")
     env_before = h.read_hook_env(deployed_vm, marker)
@@ -1118,6 +1118,7 @@ def test_hooks_dnsbl_unchanged_by_a_kept_unlock(deployed_vm: SmokeVM) -> None:
         f"got {got!r}\nfull hook env: {env_after}"
     )
 
+    h.set_dnsbl_unlocks(deployed_vm, {})  # the unlock outlives the Update by design: end it for the module's next case
     h.clear_update_hooks(deployed_vm)
 
 
