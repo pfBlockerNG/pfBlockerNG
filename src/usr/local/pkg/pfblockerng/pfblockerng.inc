@@ -6218,6 +6218,8 @@ EOF;
 	# Terminate the DNS proxy and its supervisor and wait for both to exit: TERM at 0 s, KILL at 5 s, give up at 7 s.
 	# A pid is signalled only while its command line is the proxy's: a stale pidfile may name a reused pid.
 	# alive holds validated digits only, so kill gets it unquoted: one argument per pid.
+	# The start record goes first: a follow-up that then finds the proxy gone knows this stop ended its start.
+	/bin/rm -f {$startchild}
 	tick=0
 	stopped=''
 	while true; do
@@ -6251,7 +6253,7 @@ EOF;
 		/bin/sleep 1
 		tick="\$((tick + 1))"
 	done
-	/bin/rm -f {$daemonpid} {$childpid} {$startchild}
+	/bin/rm -f {$daemonpid} {$childpid}
 
 	# The marker is removed only when it names a process stopped here (a KILLed proxy could not remove its own): another
 	# process's marker is never deleted
