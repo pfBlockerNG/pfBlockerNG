@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"os"
 	"strings"
 	"time"
 
@@ -27,16 +28,22 @@ type IPHole struct {
 // IPHoles are the unlocks the store holds, in the store's order of their rows (sorted); a store that holds none has none.
 // A row that cannot be read is dropped, so the next write of the resource replaces it.
 func IPHoles(store *resources.Store) ([]IPHole, error) {
-	cur, err := store.Current(IPHolesID)
-	if errors.Is(err, resources.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	f, _, err := store.Body(IPHolesID, cur.Generation, resources.PartMembers, 0)
-	if err != nil {
-		return nil, err
+	var f *os.File
+	for round := 0; f == nil; round++ {
+		cur, err := store.Current(IPHolesID)
+		if errors.Is(err, resources.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		f, _, err = store.Body(IPHolesID, cur.Generation, resources.PartMembers, 0)
+		if errors.Is(err, resources.ErrNotFound) && round < 8 {
+			continue // a write published the next generation in between
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	defer f.Close()
 	var holes []IPHole
