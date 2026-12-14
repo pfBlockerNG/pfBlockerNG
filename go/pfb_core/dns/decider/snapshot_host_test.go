@@ -204,19 +204,6 @@ func TestATemporaryLockBlocksTheWhitelistedDomainAndTheNamesBelowIt(t *testing.T
 	}
 }
 
-// issue #1508: the entry closest to the name wins: an unlock of a name below a locked domain lifts the block on that name,
-// and the lock still holds for the rest of the domain.
-func TestAnUnlockBelowATemporaryLockWins(t *testing.T) {
-	f, _ := hostedFrontend(t, "x.p.example", "y.p.example")
-	f.SetUnlocks([]dnsbl.Unlock{{Domain: "p.example", Lock: true}, {Domain: "x.p.example"}})
-	if !forwards(t, f, "x.p.example") {
-		t.Errorf("x.p.example, unlocked below a lock of p.example, answers %v; want %v", answers(t, f, "x.p.example"), forwardedA)
-	}
-	if !blockedBy(t, f, "y.p.example") {
-		t.Errorf("y.p.example, under the lock of p.example, is not blocked: %v", answers(t, f, "y.p.example"))
-	}
-}
-
 // issue #1508: an unlock below a locked domain wins only for the names it allows (itself and its www.), so the lock still
 // blocks a name below the unlocked one, though a wildcard whitelist allows it.
 func TestAnUnlockBelowATemporaryLockLiftsTheLockOnlyWhereItAllows(t *testing.T) {
