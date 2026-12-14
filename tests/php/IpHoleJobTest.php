@@ -117,6 +117,27 @@ SH
 		return $content === '' ? [] : explode("\n", $content);
 	}
 
+	/**
+	 * The live table after the pfctl calls the job made, from $start: each add and delete replayed in order.
+	 *
+	 * @param  list<string> $start
+	 * @return list<string>
+	 */
+	private function liveAfter(array $start): array
+	{
+		$live = $start;
+		foreach ($this->calls() as $call) {
+			[$op, , $entry] = explode('|', $call);
+			if ($op === 'add') {
+				$live[] = $entry;
+			} elseif ($op === 'delete') {
+				$live = array_values(array_diff($live, [$entry]));
+			}
+		}
+		sort($live);
+		return array_values(array_unique($live));
+	}
+
 	private function hole(string $op, string $ip, string $table = ''): int
 	{
 		return pfb_ip_hole_run($this->shim, $this->aliasdir, $this->dbdir, $op, $table === '' ? $this->table : $table, $ip);
@@ -164,18 +185,55 @@ SH
 		$this->assertSame($before, file_get_contents($this->mirror()), 'the mirror is left as it was');
 	}
 
-	public function testAPunchWhoseMirrorCannotBeWrittenPutsTheAddressBackIntoTheLiveTable(): void
+	public function testAPunchWhoseMirrorCannotBeWrittenPutsTheLiveTableBackAsTheMirrorHoldsIt(): void
 	{
-		// review of #4702: the live table and the mirror change together, or neither stays changed
+		// review of #4702: the live table and the mirror change together, or neither stays changed. Round 2: the live table is
+		// put back entry for entry, the containing /24 and not the address alone, since the mirror (still the body the
+		// Outpost's cursor records) is what the next delta is computed against: a feed that drops the /24 sends
+		// `-T delete 203.0.113.0/24`, which must leave none of the /24 blocked.
 		file_put_contents($this->showRulePath, "203.0.113.0/24\n");
 		file_put_contents($this->mirror(), "203.0.113.0/24\n");
 		putenv("PFB_TEST_BREAK={$this->mirror()}");
 
 		$this->assertSame(1, $this->hole('punch', '203.0.113.5'));
 
-		$calls = $this->calls();
-		$this->assertSame('delete|pfB_Test_v4|203.0.113.0/24', $calls[count($calls) - 2]);
-		$this->assertSame('add|pfB_Test_v4|203.0.113.5', end($calls), 'the address is put back after the punch');
+		$this->assertSame(['203.0.113.0/24'], $this->liveAfter(['203.0.113.0/24']), 'the live table is not what the mirror holds');
+		$this->assertSame([], array_values(array_diff($this->liveAfter(['203.0.113.0/24']), ['203.0.113.0/24'])),
+			'after the feed drops the /24, part of it stays blocked');
+	}
+
+	public function testARestoreAfterACarvedPunchLeavesAMirrorTheNextApplyReplacesWhole(): void
+	{
+		// review round 2 of #4702: a restore adds the address alone, so the live table and the mirror hold the carved rest of
+		// the /24 beside it. That mirror is no longer the body the Outpost's cursor records (its digest differs), so the next
+		// fetch sends no cursor (OutpostResourceFetchTest::testAMirrorEditedOnDiskSendsNoCursorSoCoreAnswersFull), Core
+		// answers full, and the apply replaces the table from the new mirror (pfb_outpost_apply_run(): $force for a kind
+		// other than delta): a feed that drops the /24 leaves none of it blocked.
+		file_put_contents($this->showRulePath, "203.0.113.0/24\n");
+		$body = "198.51.100.1\n203.0.113.0/24\n";
+		file_put_contents($this->mirror(), $body);
+
+		$this->assertSame(0, $this->hole('punch', '203.0.113.5'));
+		$this->assertSame(0, $this->hole('restore', '203.0.113.5'));
+
+		$this->assertNotSame(pfb_content_hash($body, FALSE), pfb_content_hash($this->mirror()),
+			'the mirror is the cursor\'s body again, so the next apply would send a delta against a table it does not describe');
+		$this->assertContains('203.0.113.5', $this->mirrored());
+	}
+
+	public function testWithoutAnAliasFileOnlyTheLiveTableChanges(): void
+	{
+		// review round 2 of #4702: a table with no alias file has none made by the job, which a filter reload would then load
+		file_put_contents($this->showRulePath, "203.0.113.0/24\n");
+
+		$this->assertSame(0, $this->hole('punch', '203.0.113.5'));
+		$this->assertSame(['203.0.113.0/24'], array_values(array_diff(['203.0.113.0/24'], $this->liveAfter(['203.0.113.0/24']))),
+			'the punch left the live table alone');
+		$this->assertFileDoesNotExist($this->mirror());
+
+		$this->assertSame(0, $this->hole('restore', '203.0.113.5'));
+		$this->assertContains('203.0.113.5', $this->liveAfter(['203.0.113.0/24']));
+		$this->assertFileDoesNotExist($this->mirror());
 	}
 
 	public function testAnIPv6PunchAndRestoreChangeTheLiveTableAndTheMirrorTogether(): void

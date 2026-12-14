@@ -28,17 +28,46 @@ final class IpUnlockRetireTest extends TestCase
 		rmdir_recursive($this->tmp);
 	}
 
+	/**
+	 * The live table $table after the pfctl calls made, from $start: each add and delete replayed in order.
+	 *
+	 * @param  list<string> $start
+	 * @return list<string>
+	 */
+	private function liveAfter(string $table, array $start): array
+	{
+		$live = $start;
+		foreach (file("{$this->tmp}/calls.log", FILE_IGNORE_NEW_LINES) ?: [] as $call) {
+			[, $t, , $op, $entry] = explode(' ', $call);
+			if ($t !== $table) {
+				continue;
+			}
+			$live = $op === 'add' ? [...$live, $entry] : array_values(array_diff($live, [$entry]));
+		}
+		sort($live);
+		return array_values(array_unique($live));
+	}
+
 	public function testEachOldUnlockIsBlockedAgainWhereItsAliasFileHoldsItAndTheFileGoes(): void
 	{
+		// review round 2 of #4702: the old punch replaced each containing entry by the rest of it in the live table alone, so
+		// the live table is put back entry for entry, as the alias file holds it. The alias file is the body the Outpost's
+		// cursor records, so a feed that later drops the /24 sends `-T delete 203.0.113.0/24`, which must leave none of it
+		// blocked.
 		file_put_contents("{$this->tmp}/alias/pfB_Deny_v4.txt", "203.0.113.0/24\n");
 		file_put_contents("{$this->tmp}/alias/pfB_Deny_v6.txt", "2001:db8::/64\n");
 		file_put_contents("{$this->tmp}/ip_unlock", "203.0.113.5,pfB_Deny_v4\n198.51.100.9,pfB_Deny_v4\n2001:db8::7,pfB_Deny_v6\n"
 			. "192.0.2.1,pfB_Gone_v4\n192.0.2.2,x; rm -rf /\n");
+		$v4 = pfb_live_punch_plan('203.0.113.5', ['203.0.113.0/24'])['add'];
+		$v6 = pfb_live_punch_plan('2001:db8::7', ['2001:db8::/64'])['add'];
 
 		pfb_ip_unlock_retire("{$this->tmp}/pfctl", "{$this->tmp}/alias", "{$this->tmp}/ip_unlock");
 
-		$this->assertSame(['-t pfB_Deny_v4 -T add 203.0.113.5', '-t pfB_Deny_v6 -T add 2001:db8::7'],
-			file("{$this->tmp}/calls.log", FILE_IGNORE_NEW_LINES));
+		$this->assertSame(['203.0.113.0/24'], $this->liveAfter('pfB_Deny_v4', $v4), 'the v4 table is not what its alias file holds');
+		$this->assertSame(['2001:db8::/64'], $this->liveAfter('pfB_Deny_v6', $v6), 'the v6 table is not what its alias file holds');
+		$this->assertSame([], array_values(array_diff($this->liveAfter('pfB_Deny_v4', $v4), ['203.0.113.0/24'])),
+			'after the feed drops the /24, part of it stays blocked');
+		$this->assertDoesNotMatchRegularExpression('/pfB_Gone_v4|rm -rf/', (string) file_get_contents("{$this->tmp}/calls.log"));
 		$this->assertFileDoesNotExist("{$this->tmp}/ip_unlock");
 	}
 

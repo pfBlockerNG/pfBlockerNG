@@ -8382,8 +8382,9 @@ function pfb_pfctl_checked_op(string $pfctl, string $table, string $op, string $
  * @param  string $dbdir    Scratch-file directory ($pfb['outpostdir']).
  * @param  string $table    The pf table name (caller-validated).
  * @param  string $ip       The host to carve out (v4 or v6).
- * @return array{status: string, fail: ?string, del_cnt: int, add_cnt: int}
- *         status is one of 'applied'|'not_blocked'|'busy'|'lock_error'|'failed';
+ * @return array{status: string, fail: ?string, del_cnt: int, add_cnt: int, plan?: array{delete: string[], add: string[]}}
+ *         status is one of 'applied'|'not_blocked'|'busy'|'lock_error'|'failed'; 'plan', on 'applied' only, is the plan
+ *         applied, for pfb_live_punch_undo();
  *         'busy' is contention (another pass holds the feed lock) while
  *         'lock_error' is an acquisition failure that retrying will not clear
  *         (issue #3012); 'fail'
@@ -8414,7 +8415,7 @@ function pfb_live_punch_run(string $pfctl, string $aliasdir, string $dbdir, stri
 			return ['status' => 'failed', 'fail' => $apply['fail'], 'del_cnt' => 0, 'add_cnt' => 0];
 		}
 
-		return ['status' => 'applied', 'fail' => NULL, 'del_cnt' => count($plan['delete']), 'add_cnt' => count($plan['add'])];
+		return ['status' => 'applied', 'fail' => NULL, 'del_cnt' => count($plan['delete']), 'add_cnt' => count($plan['add']), 'plan' => $plan];
 	} catch (\RuntimeException $e) {
 		pfb_logger("[pfb_live_punch_run] snapshot: {$e->getMessage()}\n", 2);
 		return ['status' => 'failed', 'fail' => 'snapshot: ' . $e->getMessage(), 'del_cnt' => 0, 'add_cnt' => 0];
@@ -8426,13 +8427,34 @@ function pfb_live_punch_run(string $pfctl, string $aliasdir, string $dbdir, stri
 }
 
 /**
+ * The inverse of an applied pfb_live_punch_plan() plan (review round 2 of #4702): each containing entry the punch deleted is
+ * added back first, then each remainder it added is deleted, except one $keep holds as an entry of its own. The live table is
+ * then what it was before the punch, entry for entry, so a later delta computed against the alias file ($keep) finds every
+ * entry it deletes: putting back the address alone would leave the rest of a containing entry behind it.
+ *
+ * NOT pure -- execs pfctl.
+ *
+ * @param  array{delete: string[], add: string[]} $plan the punch's plan
+ * @param  string[] $keep the alias file's rows
+ * @return array{ok: bool, fail: ?string} see pfb_live_punch_apply()
+ */
+function pfb_live_punch_undo(string $pfctl, string $table, array $plan, array $keep): array {
+	return pfb_live_punch_apply($pfctl, $table, ['add' => $plan['delete'], 'delete' => array_values(array_diff($plan['add'], $keep))]);
+}
+
+/**
  * Core's iphole job (issue #1508, owner 2026-12-14): Core decides when an address leaves or re-enters a table, and this carries
  * it out, changing the live pf table and the table's alias file (the mirror a filter reload serves) together under the
  * feed-pass lock. 'punch' takes $ip out of both (pfb_live_punch_run(): the rest of each containing entry is added first, the
  * entry deleted last; the mirror is carved the same way); 'restore' adds $ip to both (pfb_pfctl_checked_op()). Each is done
  * once it holds, so Core may send it again: a punch of an address neither holds changes nothing. A punch whose mirror cannot
- * be written puts the address back into the live table before it fails. Nothing here decides whether to act: a failure is the
- * exit status, which Core retries, reports or undoes.
+ * be written puts the live table back as it was (pfb_live_punch_undo()) before it fails. A table with no alias file has only
+ * its live table changed: none is made, which a filter reload would load. Nothing here decides whether to act: a failure is
+ * the exit status, which Core retries, reports or undoes.
+ *
+ * A restore adds the address alone, beside the rest a punch left of its containing entry. That mirror is no longer the body
+ * the Outpost's cursor records, so the next apply of the table fetches the full body and replaces the table from it
+ * (pfb_outpost_fetch(), pfb_outpost_apply_run()): the table is Core's set again, entry for entry.
  *
  * NOT pure -- execs pfctl, writes the mirror, takes the feed-pass lock.
  *
@@ -8453,13 +8475,14 @@ function pfb_ip_hole_run(string $pfctl, string $aliasdir, string $dbdir, string 
 		return $contended ? 75 : 1;
 	}
 	try {
-		$mirror  = "{$aliasdir}/{$table}.txt";
-		$applied = file_exists($mirror) ? @file_get_contents($mirror) : '';
+		$mirror     = "{$aliasdir}/{$table}.txt";
+		$has_mirror = file_exists($mirror);
+		$applied    = $has_mirror ? @file_get_contents($mirror) : '';
 		if ($applied === FALSE) {
 			fwrite(STDERR, "iphole: the alias file {$mirror} cannot be read.\n");
 			return 1;
 		}
-		$rows = pfb_canonical_alias_set($applied);
+		$rows = $before = pfb_canonical_alias_set($applied);
 		if ($op === 'punch') {
 			$live = pfb_live_punch_run($pfctl, $aliasdir, $dbdir, $table, $ip);
 			if ($live['status'] !== 'applied' && $live['status'] !== 'not_blocked') {
@@ -8476,9 +8499,12 @@ function pfb_ip_hole_run(string $pfctl, string $aliasdir, string $dbdir, string 
 			}
 			$rows[] = $ip;
 		}
+		if (!$has_mirror) {
+			return 0;
+		}
 		if (!pfb_write_canonical_alias($mirror, pfb_canonical_alias_set(implode("\n", $rows)))) {
 			if ($op === 'punch' && $live['status'] === 'applied') {
-				pfb_pfctl_checked_op($pfctl, $table, 'add', $ip);	// the live table blocks it again, as the mirror does
+				pfb_live_punch_undo($pfctl, $table, $live['plan'], $before);	// the live table blocks it again, as the mirror does
 			}
 			fwrite(STDERR, "iphole: the alias file {$mirror} cannot be written.\n");
 			return 1;
@@ -8493,9 +8519,9 @@ function pfb_ip_hole_run(string $pfctl, string $aliasdir, string $dbdir, string 
 
 /**
  * The upgrade's end of the IP unlocks a release before issue #1508 kept in $path (/tmp/ip_unlock, "address,table" rows): they
- * took the address out of the live table alone, and that release's next Update put each back. Core holds none of them, so each
- * address is added to its live table again where the table's alias file still holds it, and $path is removed. Run under the
- * feed-pass lock (the install holds it).
+ * took the address out of the live table alone, and that release's next Update put each back. Core holds none of them, so where
+ * the table's alias file still holds the address, the live table gets back the alias file's containing entries in place of the
+ * rest the punch left (pfb_live_punch_undo()), and $path is removed. Run under the feed-pass lock (the install holds it).
  *
  * NOT pure -- execs pfctl, removes $path.
  */
@@ -8504,9 +8530,13 @@ function pfb_ip_unlock_retire(string $pfctl, string $aliasdir, string $path): vo
 	foreach (file_exists($path) ? (array) @file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : [] as $row) {
 		[$ip, $table] = array_map('trim', explode(',', (string) $row, 2)) + [1 => ''];
 		$mirror = "{$aliasdir}/{$table}.txt";
-		if (filter_var($ip, FILTER_VALIDATE_IP) !== FALSE && preg_match('/^pfB_\w{1,24}_v[46]$/', $table) === 1 && is_file($mirror)
-		    && pfb_live_punch_plan($ip, pfb_canonical_alias_set((string) @file_get_contents($mirror)))['delete'] !== []) {
-			pfb_pfctl_checked_op($pfctl, $table, 'add', $ip);
+		if (filter_var($ip, FILTER_VALIDATE_IP) === FALSE || preg_match('/^pfB_\w{1,24}_v[46]$/', $table) !== 1 || !is_file($mirror)) {
+			continue;
+		}
+		$rows = pfb_canonical_alias_set((string) @file_get_contents($mirror));
+		$plan = pfb_live_punch_plan($ip, $rows);
+		if ($plan['delete'] !== []) {
+			pfb_live_punch_undo($pfctl, $table, $plan, $rows);
 		}
 	}
 	unlink_if_exists($path);
