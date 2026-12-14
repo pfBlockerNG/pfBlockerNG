@@ -6493,7 +6493,7 @@ function pfb_dns_proxy_confirm_ready(?int $since = NULL): bool {
 		// because a rollback restarts Unbound, which must outlive it
 		if ($since !== NULL) {
 			mwexec_bg('/usr/bin/timeout --foreground -s TERM -k 5 ' . (PFB_DNS_PROXY_LOAD_WAIT + 360) .
-			    ' /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_follow');
+			    " /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_follow {$since}");
 		}
 		return FALSE;
 	}
@@ -6507,8 +6507,10 @@ function pfb_dns_proxy_confirm_ready(?int $since = NULL): bool {
  * and is rolled back at once, when its recorded child ($pfb['dns_proxy_start_child']) is no longer the live child (it exited: daemon(8)
  * starts a new one), when the gateway is READY but does not serve, or when the bound runs out. A start an intentional stop or restart
  * ended (the rc stop removes the record, and a newer start records its own child) is left to that newer start's confirmation.
+ *
+ * @param int|null $since the gateway log's size from before the start, so that a rollback quotes only the error that start logged
  */
-function pfb_dns_proxy_follow_start(): void {
+function pfb_dns_proxy_follow_start(?int $since = NULL): void {
 	global $pfb;
 
 	$expected_saved = (string) PfbConfig::read('dns/pfb_dns_saved');
@@ -6521,7 +6523,7 @@ function pfb_dns_proxy_follow_start(): void {
 			// An intentional stop or restart (the rc stop removes the record) ended this start: a newer start is judged by its own
 			// confirmation, never rolled back from here
 			if (trim((string) @file_get_contents($pfb['dns_proxy_start_child'])) === (string) $began) {
-				pfb_dns_proxy_roll_back(NULL, NULL, $expected_saved);
+				pfb_dns_proxy_roll_back(NULL, NULL, $expected_saved, $since);
 			}
 			return;
 		}
@@ -7465,11 +7467,13 @@ if (isset($argv[1])) {
 			exit(0);
 	}
 
-	// issue #4671: the follow-up of a start still loading its DNSBL (pfb_dns_proxy_confirm_ready() backgrounds it, bounded by timeout(1))
+	// issue #4671: the follow-up of a start still loading its DNSBL (pfb_dns_proxy_confirm_ready() backgrounds it, bounded by timeout(1)),
+	// told the log's size from before that start (argv[2], digits only)
 	elseif ($argv[1] == 'dns_follow') {
+			$since = (isset($argv[2]) && ctype_digit($argv[2])) ? (int) $argv[2] : NULL;
 			pfb_global();
 			if (pfb_dns_proxy_saved() !== NULL) {
-				pfb_dns_proxy_follow_start();
+				pfb_dns_proxy_follow_start($since);
 			}
 			exit(0);
 	}
