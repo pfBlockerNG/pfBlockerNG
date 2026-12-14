@@ -362,7 +362,7 @@ func TestATemporaryUnlockAndASettingsChangeEachSwapAGenerationWithoutAnUpdate(t 
 	if !h.blocked("locked.example") {
 		t.Fatalf("before the unlock locked.example is not blocked: %v", h.ask("locked.example", dnsmessage.TypeA))
 	}
-	wantJSON(t, h.post("SetTemporaryUnlocks", `{"requestId":"un1","unlocks":[{"domain":"locked.example","type":"DNSBL"}]}`), 200, `{}`)
+	wantJSON(t, h.post("SetTemporaryUnlocks", `{"requestId":"un1","unlocks":[{"domain":"locked.example","type":"DNSBL","expires":`+soon+`}]}`), 200, `{}`)
 	waitFor(t, func() bool { return h.forwarded("locked.example") }) // the reply does not wait for the gateway
 	wantJSON(t, h.post("SetTemporaryUnlocks", `{"requestId":"un2","unlocks":[]}`), 200, `{}`)
 	waitFor(t, func() bool { return h.blocked("locked.example") })

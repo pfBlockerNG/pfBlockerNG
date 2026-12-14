@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 )
@@ -47,9 +48,24 @@ func Unlocks(store *resources.Store) ([]Unlock, error) {
 	return out, nil
 }
 
+// MaxUnlock is the longest an unlock lasts (issue #1508, owner 2026-12-14).
+const MaxUnlock = 24 * time.Hour
+
+// LiveUnlocks are the unlocks whose expiry is after now, in their order: an unlock ends at its expiry, and one with no expiry
+// has ended.
+func LiveUnlocks(unlocks []Unlock, now time.Time) []Unlock {
+	live := []Unlock{}
+	for _, u := range unlocks {
+		if u.Expires > now.Unix() {
+			live = append(live, u)
+		}
+	}
+	return live
+}
+
 // SetUnlocks republishes dnsbl/manifest with unlocks as its unlock rows, and its other rows and its metadata as they are
-// (issue #4264): the Alerts page's temporary unlocks, which Core holds and pfB-DNS takes through its poll. The next DNSBL
-// build publishes no unlock row, which re-locks them. A store that holds no manifest has nothing to unlock in: nothing is
+// (issue #4264): the Alerts page's temporary unlocks, which Core holds and pfB-DNS takes through its poll. A DNSBL build
+// keeps the unexpired ones (issue #1508). A store that holds no manifest has nothing to unlock in: nothing is
 // written, and ok is false. The same unlocks again advance no generation. The caller is the store's one writer (it holds
 // the Update gate).
 func SetUnlocks(store *resources.Store, unlocks []Unlock) (generation uint64, ok bool, err error) {

@@ -102,7 +102,8 @@ func (h *pfbDNS) projection(id string) map[string]any {
 	return values
 }
 
-// unlocks is the domains of the temporary unlocks Core holds.
+// unlocks is the domains of the unexpired temporary unlocks Core holds: one past its expiry is never served, even before the
+// minute's expiry republishes the manifest without it (issue #1508).
 func (h *pfbDNS) unlocks() []string {
 	if h.store == nil {
 		return nil
@@ -111,6 +112,7 @@ func (h *pfbDNS) unlocks() []string {
 	if err != nil {
 		h.log.Printf("the temporary unlocks cannot be read, none is served: %v", err)
 	}
+	held = dnsbl.LiveUnlocks(held, clockNow())
 	domains := make([]string, len(held))
 	for i, u := range held {
 		domains[i] = u.Domain

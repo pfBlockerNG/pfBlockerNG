@@ -10,9 +10,9 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 )
 
-// issue #4303: an Update's DNSBL build publishes dnsbl/manifest without unlock rows, which re-locks every temporary unlock: once
-// it is done pfB-DNS blocks an unlocked name again.
-func TestAnUpdateReLocksTheTemporaryUnlocks(t *testing.T) {
+// issue #1508: an Update's DNSBL build keeps every unexpired temporary unlock in dnsbl/manifest (the build's own test pins
+// that), and once the Update is done pfB-DNS still lets the unlocked name through while it blocks the build's new name.
+func TestAnUpdateKeepsAnUnexpiredTemporaryUnlock(t *testing.T) {
 	holdQuarters(t)
 	f := newFakeUpdate(t)
 	dir := scratchDir(t)
@@ -23,21 +23,23 @@ func TestAnUpdateReLocksTheTemporaryUnlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := startDNSCore(t, dir, nil, "--update-cmd", f.path, "--resource-dir", store)
-	wantJSON(t, h.post("SetTemporaryUnlocks", `{"requestId":"un1","unlocks":[{"domain":"locked.example","type":"DNSBL"}]}`), 200, `{}`)
+	wantJSON(t, h.post("SetTemporaryUnlocks", `{"requestId":"un1","unlocks":[{"domain":"locked.example","type":"DNSBL","expires":`+soon+`}]}`), 200, `{}`)
 	waitFor(t, func() bool { return h.forwarded("locked.example") })
 
-	// When an Update's build publishes the manifest and the snapshot again, and is done
+	// When an Update's build publishes the manifest, keeping the unlock, and the snapshot again, and is done
 	f.release()
-	if _, err := dnsbl.Publish(resources.Open(store), blockingSet("locked.example", "other.example")); err != nil {
+	built := blockingSet("locked.example", "other.example")
+	built.Unlock, _ = dnsbl.Unlocks(resources.Open(store))
+	if _, err := dnsbl.Publish(resources.Open(store), built); err != nil {
 		t.Fatal(err)
 	}
 	writeSnapshot(t, h.snapshot, blockingSet("locked.example", "other.example"))
 	wantJSON(t, h.post("StartUpdate", `{"requestId":"u1","trigger":"manual"}`), 200, `{}`)
 	h.waitFinished("manual")
 
-	// Then the unlocked name is blocked again
+	// Then the build's new name is blocked, and the unlocked name still resolves
 	waitFor(t, func() bool { return h.blocked("other.example") })
-	if !h.blocked("locked.example") {
-		t.Errorf("after the Update locked.example is still unlocked: %v", h.ask("locked.example", dnsmessage.TypeA))
+	if !h.forwarded("locked.example") {
+		t.Errorf("after the Update locked.example is blocked again before its expiry: %v", h.ask("locked.example", dnsmessage.TypeA))
 	}
 }

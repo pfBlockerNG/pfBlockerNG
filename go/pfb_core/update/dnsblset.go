@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
@@ -54,8 +55,8 @@ type DNSBLOut struct {
 	// detects a content change itself, as the IP sets do by their inputs' digests.
 	DNSBLIP []GeoSet
 	Issues  []apply.Issue
-	// Changed is whether this build gave dnsbl/manifest a new generation: a feed, a setting, or a temporary unlock it
-	// re-locked (issue #517). The post hook's PFB_DNSBL_CHANGED takes it with the apply's report.
+	// Changed is whether this build gave dnsbl/manifest a new generation: a feed, a setting, or a temporary unlock that
+	// expired (issues #517, #1508). The post hook's PFB_DNSBL_CHANGED takes it with the apply's report.
 	Changed bool
 }
 
@@ -160,6 +161,11 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		if err != nil && !errors.Is(err, resources.ErrNotFound) {
 			return out, err
 		}
+		held, err := dnsbl.Unlocks(s.Store) // issue #1508: an Update keeps each temporary unlock until its expiry
+		if err != nil {
+			return out, err
+		}
+		set.Unlock = dnsbl.LiveUnlocks(held, time.Now())
 		res, err := publishDNSBL(s.Store, set)
 		if err != nil {
 			return out, err
