@@ -328,8 +328,8 @@ func (h *pfbDNS) inputs() dnsInputs {
 }
 
 // apply serves the settings Core holds (the DNSBL Control state held takes them while nothing serves), and after an Update the
-// snapshot it wrote (only a new file: a load holds a second generation) with the unlocks, which an Update re-locks; or the unlocks
-// alone. The next boot reads them all.
+// snapshot it wrote (only a new file: a load holds a second generation) with the unexpired unlocks an Update keeps; or the
+// unlocks alone. The next boot reads them all.
 func (h *pfbDNS) apply(changed, unlocks, reload bool) {
 	h.mu.Lock()
 	served := h.served
