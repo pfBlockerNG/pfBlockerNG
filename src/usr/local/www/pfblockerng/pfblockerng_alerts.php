@@ -5151,6 +5151,11 @@ events.push(function() {
 		}
 	})
 
+	// issue #1508: a reloaded page selects the default duration again, so a chosen one stops the auto-refresh
+	$('#unlock_duration').on('change', function() {
+		$('meta[http-equiv=refresh]').remove();
+	});
+
 
 	$('[id^=DNSBLWT]').click(function(event) {
 		if (confirm(event.target.title)) {
