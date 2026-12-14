@@ -62,7 +62,7 @@ func sampleSet() dnsbl.Set {
 		BuiltinLogFlag: "1",
 		Top1mEnabled:   true,
 		Whitelist:      []string{".example.com", "a.example"},
-		Unlock:         []string{"u.example"},
+		Unlock:         []dnsbl.Unlock{{Domain: "u.example"}},
 		TLDWildcard:    true,
 		TLDBlacklist:   []string{"zip"},
 		TLDExclusions:  []string{"ok.zip"},

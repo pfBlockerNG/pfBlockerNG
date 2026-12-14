@@ -222,7 +222,7 @@ func publishModule(t *testing.T, name string, m module) goldenScenario {
 	set := dnsbl.Set{
 		BuiltinLogFlag: "0",
 		Whitelist:      list("user_whitelist"),
-		Unlock:         list("user_unlock"),
+		Unlock:         unlocksOf(list("user_unlock")),
 		TLDWildcard:    true, // the manifest holds the lists today's writer let through
 		TLDBlacklist:   list("tld_wildcard_blacklist"),
 		TLDExclusions:  list("tld_wildcard_exclusion"),
@@ -382,4 +382,13 @@ func invalidSubpartLen(data []byte) int {
 		lo, hi = 0x80, 0xBF
 	}
 	return n
+}
+
+// unlocksOf is the unlocks of domains, with no type or expiry: the corpus holds domains alone.
+func unlocksOf(domains []string) []dnsbl.Unlock {
+	var out []dnsbl.Unlock
+	for _, d := range domains {
+		out = append(out, dnsbl.Unlock{Domain: d})
+	}
+	return out
 }

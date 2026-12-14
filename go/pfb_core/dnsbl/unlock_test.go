@@ -35,7 +35,7 @@ func withoutUnlocks(rows []string) []string {
 // republishing the manifest alone, without a whole Update.
 func TestSetUnlocksRepublishesTheManifestWithOnlyItsUnlockRowsChanged(t *testing.T) {
 	store := resources.Open(t.TempDir())
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}, Unlock: []string{"old.example"}}); err != nil {
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}, Unlock: []dnsbl.Unlock{{Domain: "old.example"}}}); err != nil {
 		t.Fatal(err)
 	}
 	before, err := store.Current(dnsbl.ManifestID)
@@ -84,7 +84,7 @@ func TestSetUnlocksWithTheSameDomainsAdvancesNoGeneration(t *testing.T) {
 
 func TestSetUnlocksWithNoDomainsLocksEveryOne(t *testing.T) {
 	store := resources.Open(t.TempDir())
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Unlock: []string{"a.example"}}); err != nil {
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Unlock: []dnsbl.Unlock{{Domain: "a.example"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := dnsbl.SetUnlocks(store, nil); err != nil {
@@ -169,5 +169,25 @@ func TestUnlocksReadsBackTheDomainsWithTheirTypes(t *testing.T) {
 	got, err := dnsbl.Unlocks(store)
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("Unlocks = %v, %v; want %v", got, err, want)
+	}
+}
+
+// issue #1508: an unlock ends at its expiry, so the manifest keeps each unlock's expiry, and a build publishes the
+// unlocks it is given with theirs.
+func TestUnlocksKeepTheirExpiryThroughSetUnlocksAndPublish(t *testing.T) {
+	store := resources.Open(t.TempDir())
+	set := []dnsbl.Unlock{{Domain: "a.example", Type: "DNSBL", Expires: 1_900_000_000}}
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Unlock: set}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := dnsbl.Unlocks(store); err != nil || !slices.Equal(got, set) {
+		t.Fatalf("after Publish Unlocks = %v, %v; want %v", got, err, set)
+	}
+	set = append(set, dnsbl.Unlock{Domain: "b.example", Type: "Python", Expires: 1_900_000_060})
+	if _, _, err := dnsbl.SetUnlocks(store, set); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := dnsbl.Unlocks(store); err != nil || !slices.Equal(got, set) {
+		t.Errorf("after SetUnlocks Unlocks = %v, %v; want %v", got, err, set)
 	}
 }
