@@ -40,6 +40,9 @@ var (
 	errIPNotBlocked = errors.New("nothing to unlock")
 )
 
+// ipUnlockExpiresMessage refuses an expiry: a new unlock must end after now, and every unlock within a day.
+const ipUnlockExpiresMessage = "is not a time, in Unix seconds, after now and within a day"
+
 // ipHoleJob has the Outpost carry out op on table for address (issue #1508): "punch" takes the address out of the live pf
 // table and the table's alias file, "restore" puts it back into both. Only a test replaces it.
 var ipHoleJob = func(op, table, address string) error {
@@ -79,8 +82,10 @@ type ipUnlockRequest struct {
 // ipHoles is Core as the only writer of temporary IP unlocks (issue #1508, owner amendment 2026-12-14). A Set is checked,
 // then kept in the pending file, so a restart cannot lose a click, then carried out by one worker under the ledger's hold:
 // each new unlock is recorded in the ledger and stored in ip-holes, then punched by the Outpost; each dropped one is put
-// back by the Outpost if the table's set still holds the address, and removed. A Set the gate refuses while an Update runs is
-// tried again when an Update ends; one the Outpost finds busy, with the ledger's backoff; one that fails otherwise, never.
+// back by the Outpost if the table's set still holds the address, and removed. A Set the gate refuses while an Update or another
+// holder has it is tried again when the gate is given back (Gate.Released) and, for a worker an earlier Core left running, whose
+// end this Core does not see, with the ledger's backoff; one the Outpost finds busy, with that backoff; one that fails
+// otherwise, never.
 type ipHoles struct {
 	store      *resources.Store
 	temp       *ledger
@@ -154,9 +159,9 @@ func (h *ipHoles) run(ctx context.Context) {
 		}
 		retry = nil
 		switch {
-		case errors.Is(err, errIPHoleBusy), errors.Is(err, update.ErrRecoveryRequired):
+		case errors.Is(err, errIPHoleBusy), errors.Is(err, update.ErrRecoveryRequired), errors.Is(err, update.ErrRunning):
 			retry, wait = h.after(wait), min(2*wait, undoRetryMax) // asked before the Set answers: a clock moved after it ends it
-		case errors.Is(err, update.ErrRunning), errors.Is(err, update.ErrStopped): // the Update's end wakes the worker
+		case errors.Is(err, update.ErrStopped): // Core is closing
 		default:
 			wait = undoRetryMin
 			h.mu.Lock()
@@ -185,7 +190,16 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 	}
 	prev, _ := h.readPending()
 	same := func(a, b update.IPHole) bool { return a.Address == b.Address && a.Table == b.Table }
-	for _, w := range update.LiveIPHoles(req.Unlocks, clockNow()) {
+	now := clockNow()
+	for i, u := range req.Unlocks { // a known unlock that ended since the page read it is dropped; a new one must end after now
+		known := func(o update.IPHole) bool { return same(o, u) }
+		if u.Expires <= now.Unix() && !slices.ContainsFunc(held, known) && !slices.ContainsFunc(prev.Unlocks, known) {
+			h.mu.Unlock()
+			return false, newError(codeInvalidArgument, "an unlock is not valid; nothing was changed",
+				fieldError{Field: fmt.Sprintf("unlocks[%d].expires", i), Message: ipUnlockExpiresMessage})
+		}
+	}
+	for _, w := range update.LiveIPHoles(req.Unlocks, now) {
 		if slices.ContainsFunc(prev.Punch, func(p update.IPHole) bool { return same(p, w) }) ||
 			!slices.ContainsFunc(held, func(o update.IPHole) bool { return same(o, w) }) {
 			ok, err := update.Covers(h.store, w.Table, w.Address)
@@ -266,13 +280,16 @@ func (h *ipHoles) flush(req ipUnlockRequest) error {
 			held = slices.DeleteFunc(held, func(x update.IPHole) bool { return x == o })
 			return update.SetIPHoles(h.store, held)
 		}
+		const kept = "Core keeps the unlock until it ends or is locked"
+		var errs []error
 		for _, o := range slices.Clone(held) {
 			if slices.ContainsFunc(want, func(w update.IPHole) bool { return same(w, o) }) {
 				continue
 			}
 			if !slices.Contains(req.Exempt, o.Address) {
-				if err := h.restore(o); err != nil {
-					return err
+				if err := h.restore(o); err != nil { // as a failed punch's put-back: held, and the rest of the Set goes on
+					errs = append(errs, fmt.Errorf("%w; %s", err, kept))
+					continue
 				}
 			}
 			if err := drop(o); err != nil {
@@ -293,7 +310,6 @@ func (h *ipHoles) flush(req ipUnlockRequest) error {
 			}
 			held = next
 		}
-		var errs []error
 		for _, p := range req.Punch {
 			i := slices.IndexFunc(held, func(x update.IPHole) bool { return same(x, p) })
 			if i < 0 {
@@ -310,7 +326,7 @@ func (h *ipHoles) flush(req ipUnlockRequest) error {
 					errs = append(errs, err)
 				}
 			default:
-				err = fmt.Errorf("%w; Core keeps the unlock until it ends or is locked", err)
+				err = fmt.Errorf("%w; %s", err, kept)
 			}
 			errs = append(errs, err)
 		}
@@ -403,9 +419,14 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 				return nil, newError(codeInvalidArgument, "the request names no unlocks; nothing was changed",
 					fieldError{Field: "unlocks", Message: "required: the whole set of unlocked addresses, empty to lock them all"})
 			}
-			if len(*p.Unlocks) > maxUnlocks || len(p.Exempt) > maxUnlocks {
-				return nil, newError(codeInvalidArgument, "the request names too many addresses; nothing was changed",
-					fieldError{Field: "unlocks", Message: fmt.Sprintf("at most %d, and as many exempt", maxUnlocks)})
+			for _, f := range []struct {
+				field string
+				n     int
+			}{{"unlocks", len(*p.Unlocks)}, {"exempt", len(p.Exempt)}} {
+				if f.n > maxUnlocks {
+					return nil, newError(codeInvalidArgument, "the request names too many addresses; nothing was changed",
+						fieldError{Field: f.field, Message: fmt.Sprintf("at most %d", maxUnlocks)})
+				}
 			}
 			var bad []fieldError
 			now := clockNow()
@@ -430,8 +451,8 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 				if id, ok := update.TableID((*p.Unlocks)[i].Table); !ok || valid && strings.HasSuffix(id, "ipv4") != a.Is4() {
 					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].table", i), Message: "is not a table of the address's family"})
 				}
-				if u.Expires <= now.Unix() || u.Expires > latest {
-					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].expires", i), Message: "is not a time, in Unix seconds, after now and within a day"})
+				if u.Expires > latest { // one at or before now: ipHoles.set, which knows the unlocks Core holds
+					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].expires", i), Message: ipUnlockExpiresMessage})
 				}
 			}
 			for i, e := range p.Exempt {
@@ -448,6 +469,9 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 				return nil, unavailable
 			}
 			queued, err := h.set(ipUnlockRequest{Unlocks: *p.Unlocks, Exempt: p.Exempt})
+			if refused, ok := errors.AsType[*apiError](err); ok {
+				return nil, refused
+			}
 			if errors.Is(err, errIPNotBlocked) {
 				return nil, newError(codeConflict, err.Error())
 			}
