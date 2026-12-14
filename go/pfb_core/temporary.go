@@ -128,19 +128,24 @@ func (l *ledger) arm(a tempAction) {
 	if _, running := l.armed.LoadOrStore(a, true); running {
 		return
 	}
+	wait, retry := time.Unix(a.Expires, 0).Sub(l.now()), undoRetryMin
+	var end <-chan time.Time
+	if wait > 0 {
+		end = l.after(min(wait, maxTimerWait)) // asked before a Set answers: a clock that moves after the answer ends the wait
+	}
 	l.timer.Add(1)
 	go func() { // ponytail: one goroutine per entry; a time-ordered queue if ledgers ever hold thousands
 		defer l.timer.Done()
-		wait, retry := time.Unix(a.Expires, 0).Sub(l.now()), undoRetryMin
 		for {
 			if wait > 0 {
 				select {
 				case <-l.ctx.Done():
 					l.armed.Delete(a)
 					return
-				case <-l.after(min(wait, maxTimerWait)):
+				case <-end:
 				}
 				if wait = time.Unix(a.Expires, 0).Sub(l.now()); wait > 0 {
+					end = l.after(min(wait, maxTimerWait))
 					continue
 				}
 			}
@@ -166,7 +171,7 @@ func (l *ledger) arm(a tempAction) {
 			if !errors.Is(err, update.ErrRunning) && !errors.Is(err, update.ErrStopped) {
 				l.logf("the temporary %s of %s did not end, retried in %v: %v", a.Kind, a.Target, retry, err)
 			}
-			wait, retry = retry, min(2*retry, undoRetryMax)
+			wait, retry, end = retry, min(2*retry, undoRetryMax), l.after(retry)
 		}
 	}()
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -78,6 +79,7 @@ type pfbDNS struct {
 	failed   string                         // the failed sections, as logged last
 	retry    *time.Timer                    // asks for the platform document again after a failed read; the worker's alone
 	expiry   *time.Timer                    // serves the leases again at the next expiry, at most a minute away; the worker's alone
+	endWait  context.CancelFunc             // stops the wait for the first expiry of the unlocks read last (rereadAtFirstExpiry)
 	asked    uint64                         // counts SettingsChanged: the reconfigure generation each answers (#4303)
 	instance string                         // this Core's run, as GetDNSStatus names it: a restart is another (#4459)
 }
@@ -113,11 +115,37 @@ func (h *pfbDNS) unlocks() []string {
 		h.log.Printf("the temporary unlocks cannot be read, none is served: %v", err)
 	}
 	held = dnsbl.LiveUnlocks(held, clockNow())
+	h.rereadAtFirstExpiry(held)
 	domains := make([]string, len(held))
 	for i, u := range held {
 		domains[i] = u.Domain
 	}
 	return domains
+}
+
+// rereadAtFirstExpiry has the worker read the unlocks again at the first expiry among held, so pfB-DNS stops serving an unlock
+// at its expiry even while an Update holds the store and its timer cannot republish the manifest yet (issue #1508).
+func (h *pfbDNS) rereadAtFirstExpiry(held []dnsbl.Unlock) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.endWait != nil {
+		h.endWait()
+		h.endWait = nil
+	}
+	if len(held) == 0 {
+		return
+	}
+	first := slices.MinFunc(held, func(a, b dnsbl.Unlock) int { return cmp.Compare(a.Expires, b.Expires) })
+	ctx, cancel := context.WithCancel(h.ctx)
+	h.endWait = cancel
+	end := clockAfter(time.Unix(first.Expires, 0).Sub(clockNow()))
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-end:
+			h.tell(func(w *wants) { w.unlocks = true })
+		}
+	}()
 }
 
 // source is what a boot loads its decider from: the snapshot file, and the settings and unlocks Core holds now. Nothing is
