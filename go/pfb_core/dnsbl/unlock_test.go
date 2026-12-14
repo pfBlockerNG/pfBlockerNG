@@ -191,3 +191,23 @@ func TestUnlocksKeepTheirExpiryThroughSetUnlocksAndPublish(t *testing.T) {
 		t.Errorf("after SetUnlocks Unlocks = %v, %v; want %v", got, err, set)
 	}
 }
+
+// issue #1508: EndUnlock ends one unlock, the row with the same domain, type and expiry, and leaves every other row.
+func TestEndUnlockEndsOnlyTheUnlockItNames(t *testing.T) {
+	store := resources.Open(t.TempDir())
+	kept := []dnsbl.Unlock{{Domain: "a.example", Type: "DNSBL", Expires: 1_900_000_060}, {Domain: "b.example", Type: "DNSBL", Expires: 1_900_000_000}}
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Unlock: append(slices.Clone(kept), dnsbl.Unlock{Domain: "a.example", Type: "DNSBL", Expires: 1_900_000_000})}); err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []dnsbl.Unlock{{Domain: "b.example", Type: "Other", Expires: 1_900_000_000}, {Domain: "c.example", Type: "DNSBL", Expires: 1_900_000_000}} {
+		if tried, err := dnsbl.EndUnlock(store, other); tried || err != nil {
+			t.Errorf("EndUnlock(%v) = %t, %v; want nothing tried: the manifest holds no such unlock", other, tried, err)
+		}
+	}
+	if tried, err := dnsbl.EndUnlock(store, dnsbl.Unlock{Domain: "a.example", Type: "DNSBL", Expires: 1_900_000_000}); !tried || err != nil {
+		t.Fatalf("EndUnlock = %t, %v; want the unlock ended", tried, err)
+	}
+	if got, err := dnsbl.Unlocks(store); err != nil || !slices.Equal(got, kept) {
+		t.Errorf("Unlocks = %v, %v; want %v", got, err, kept)
+	}
+}
