@@ -170,7 +170,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 				Message: "the temporary unlocks cannot be read, none is kept: " + oneLine(err)}}
 		}
 		covered := decider.WhitelistCovers(set.Whitelist)
-		set.Unlock = slices.DeleteFunc(dnsbl.LiveUnlocks(held, time.Now()), func(u dnsbl.Unlock) bool { return covered(u.Domain) })
+		set.Unlock = slices.DeleteFunc(dnsbl.LiveUnlocks(held, time.Now()), func(u dnsbl.Unlock) bool { return !u.Lock && covered(u.Domain) })
 		res, err := publishDNSBL(s.Store, set)
 		if err != nil {
 			return out, err

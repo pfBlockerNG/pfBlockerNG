@@ -135,7 +135,7 @@ func TestWithNoSnapshotTheDNSBLIsReportedDegradedUntilOneLoads(t *testing.T) {
 // A temporary unlock is merged into the generation served, and widens a user whitelist entry rather than narrowing it.
 func TestAnUnlockLiftsTheBlockUntilTheNextSetOfUnlocks(t *testing.T) {
 	f, _ := hostedFrontend(t, "ads.example")
-	f.SetUnlocks([]string{"ads.example"})
+	f.SetUnlocks([]dnsbl.Unlock{{Domain: "ads.example"}})
 	if blockedBy(t, f, "ads.example") {
 		t.Error("an unlocked name is still blocked")
 	}
