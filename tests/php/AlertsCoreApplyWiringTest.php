@@ -53,6 +53,17 @@ final class AlertsCoreApplyWiringTest extends TestCase
 		$this->assertStringContainsString("pfb_dnsbl_unlocks('pfb_core_call'", self::$source, 'the page reads Core\'s set');
 	}
 
+	/** Issue #1508: Core holds the temporary IP unlocks; the page reads its set and each IP action changes it. */
+	public function testIpLockAndUnlockChangeCoresSet(): void
+	{
+		$this->assertStringNotContainsString('pfb_unlock(', self::$source, '/tmp/ip_unlock is gone');
+		$this->assertStringContainsString("pfb_ip_unlocks('pfb_core_call'", self::$source, 'the page reads Core\'s set');
+		$this->assertStringContainsString("pfb_alerts_ip_action(\$ip_remove_action, \$ip, \$table, '', \$clists, 'pfb_core_call', time() + \$unlock_duration)",
+			$this->handler('ip_remove', 'ip_white'), 'an IP Unlock lasts the chosen duration');
+		$this->assertStringContainsString("pfb_alerts_ip_action('ip_white', \$ip, \$table, \$descr, \$clists, 'pfb_core_call')", self::$source);
+		$this->assertStringContainsString("pfb_alerts_ip_action('addsuppress', \$ip, \$table, \$descr, \$clists, 'pfb_core_call')", self::$source);
+	}
+
 	/** #3977: a TLD Exclusion add changes the DNSBL data as a whitelist add does, so both reach the one apply Update. */
 	public function testTheTldExclusionAddStartsTheApplyUpdateToo(): void
 	{

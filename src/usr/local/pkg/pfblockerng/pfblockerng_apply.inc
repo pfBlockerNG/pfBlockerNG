@@ -110,7 +110,7 @@ function pfb_apply_enter(bool $pfb_feed_pass_owner, bool $pfb_dispatch_owner, ?b
  * version 2 apply. Returns the pass's locals it sets up (the run's log redirection, its empty alias accumulators and the
  * group and continent family maps).
  *
- * @return array{elog:string,new_aliases:array,new_aliases_list:array,pfb_alias_lists:array,pfb_alias_lists_all:array,ip_types:array<string,string>,cont_types:array<string,string>}
+ * @return array{elog:string,new_aliases:array,new_aliases_list:array,pfb_alias_lists:array,ip_types:array<string,string>,cont_types:array<string,string>}
  */
 function pfb_apply_settings(): array {
 	global $pfb;
@@ -225,7 +225,6 @@ function pfb_apply_settings(): array {
 	$new_aliases		= array();		// An array of aliases (full details)
 	$new_aliases_list	= array();		// An array of alias names
 	$pfb_alias_lists	= array();		// An array of aliases whose lists were updated during this pass. ('Reputation' disabled)
-	$pfb_alias_lists_all	= array();		// An array of all active aliases. ('Reputation' enabled)
 
 	$ip_types		= array( 'pfblockernglistsv4' => '_v4', 'pfblockernglistsv6' => '_v6');
 	$cont_types		= array( 'countries4' => '_v4', 'countries6' => '_v6');
@@ -350,7 +349,7 @@ function pfb_apply_settings(): array {
 		}
 	}
 
-	return compact('elog', 'new_aliases', 'new_aliases_list', 'pfb_alias_lists', 'pfb_alias_lists_all', 'ip_types', 'cont_types');
+	return compact('elog', 'new_aliases', 'new_aliases_list', 'pfb_alias_lists', 'ip_types', 'cont_types');
 }
 
 /**
@@ -485,8 +484,7 @@ function pfb_outpost_disable_pass_run(): bool {
 		$pfb['dnsbl_publish_failed'] = $pfb['dnsbl_accounting_failed'] = FALSE;
 		pfb_pass_hooks('pre', ['TRIGGER' => 'update']);
 		pfb_logger("\n**Saving configuration**\n", 1);
-		['new_aliases' => $new_aliases, 'new_aliases_list' => $new_aliases_list, 'pfb_alias_lists_all' => $alias_lists_all]
-			= pfb_apply_settings();
+		['new_aliases' => $new_aliases, 'new_aliases_list' => $new_aliases_list] = pfb_apply_settings();
 
 		if (file_exists("{$pfb['dnsbl_file']}.conf")) {
 			$pfb['domain_clear'] = TRUE;
@@ -503,12 +501,11 @@ function pfb_outpost_disable_pass_run(): bool {
 		pfb_apply_dns_proxy();
 
 		pfb_teardown_aggregate_aliases();
-		['changedAliases' => $alias_lists, 'ipUnlockForced' => $ip_unlock_forced]
-			= pfb_apply_objects($new_aliases, $new_aliases_list, [], $alias_lists_all, $absorb);
+		['changedAliases' => $alias_lists] = pfb_apply_objects($new_aliases, $new_aliases_list, [], $absorb);
 
 		pfb_pass_hooks('post', [
 			'TRIGGER'		=> 'update',
-			'IP_CHANGED'		=> (!empty($pfb['filter_configure']) || $ip_unlock_forced) ? '1' : '0',
+			'IP_CHANGED'		=> !empty($pfb['filter_configure']) ? '1' : '0',
 			'DNSBL_CHANGED'		=> $dnsbl_changed ? '1' : '0',
 			'STATUS'		=> 'ok',
 			'CHANGED_IP_ALIASES'	=> implode(' ', array_unique(is_array($alias_lists) ? $alias_lists : [])),
@@ -814,18 +811,17 @@ function pfb_apply_dns_proxy(): void {
 
 /**
  * The pass's pfSense objects. Returns what the `post` hook and the settle read: the aliases whose table changed,
- * whether an IP unlock forced a re-block, whether the reload launch failed, and the loaded tables whose replace or kill
+ * whether the reload launch failed, and the loaded tables whose replace or kill
  * failed on the path with a rule change. $pfb_push, when given, pushes each changed table that has a mirror on the path
- * without a rule change, in place of a full replace: it is called with the alias, the delta mode, the batch size
- * and whether an IP unlock forced the re-block (the version 2 apply, which holds the delta in files). $pfb_reload takes the
+ * without a rule change, in place of a full replace: it is called with the alias, the delta mode and the batch size
+ * (the version 2 apply, which holds the delta in files). $pfb_reload takes the
  * path with a rule change and its filter reload though the rules compare equal: Core asks for it after an apply that could
  * not launch the reload (issue #4598).
  *
- * @param ?callable(string, string, int, bool): mixed $pfb_push
- * @return array{changedAliases:array,ipUnlockForced:bool,reloadUnknown:bool,tableFailed:list<string>}
+ * @param ?callable(string, string, int): mixed $pfb_push
+ * @return array{changedAliases:array,reloadUnknown:bool,tableFailed:list<string>}
  */
-function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $pfb_alias_lists, array $pfb_alias_lists_all,
-    bool $pfb_sync_absorb, ?callable $pfb_push = NULL, bool $pfb_reload = FALSE): array {
+function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $pfb_alias_lists, bool $pfb_sync_absorb, ?callable $pfb_push = NULL, bool $pfb_reload = FALSE): array {
 	global $g, $pfb;
 
 	#########################################
@@ -998,8 +994,6 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 	#################################
 
 	// If 'Rule Changes' are found, utilize the 'filter_configure()' function, if not, utilize 'pfctl replace' command
-	// Captured here (before the if/else) so it is always defined at the post-hook emit.
-	$pfb_ip_unlock_forced = FALSE;
 	$pfb_table_failed = [];
 	if ($pfb_reload || $pfb['autorules'] && ($orig_rules_nocreated ?? []) != ($new_rules_nocreated ?? []) || $pfb['enable'] !== PfbToggle::On || $pfb['remove']) {
 
@@ -1086,24 +1080,8 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 			logger(LOG_NOTICE, $log, LOG_PREFIX_PKG_PFBLOCKERNG);
 			pfb_logger("{$log}\n", 1);
 
-			// Remove Alerts IP unlock file and force Reload of all Aliastables
-			if (file_exists("{$pfb['ip_unlock']}")) {
-				// Captured BEFORE unlink: flag that a temporary unlock forced a re-block this
-				// pass, so PFB_IP_CHANGED reports '1' even though filter_configure() did NOT
-				// run (issue #519).
-				$pfb_ip_unlock_forced = TRUE;
-				unlink_if_exists("{$pfb['ip_unlock']}");
-				$pfb['repcheck'] = TRUE;
-				// ADR-40: ip_unlock forces a re-block of all active aliases (the previously
-				// unlocked IP must be re-added to every alias it belongs to).  With content
-				// gating, $pfb_alias_lists may be empty (if no feed changed this pass), so
-				// explicitly add all active aliases to the reload set here — same as the old
-				// $pfb_alias_lists_all widening via repcheck, but explicit (#519 contract).
-				$pfb_alias_lists = array_unique(array_merge($pfb_alias_lists, $pfb_alias_lists_all));
-			}
-
 			// ADR-40: $pfb_alias_lists is the content-diff set — aliases whose
-			// canonical membership set changed this pass (or ip_unlock forced a re-block).
+			// canonical membership set changed this pass.
 			// $pfb_push applies each one's delta; without it the table is replaced from its mirror.
 			$final_alias = array_unique($pfb_alias_lists);
 
@@ -1116,12 +1094,11 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 
 				foreach ($final_alias as $final) {
 					if ($pfb_push !== NULL && file_exists("{$pfb['aliasdir']}/{$final}.txt")) {
-						$pfb_push($final, $pfb_delta_mode, $pfb_delta_batch, $pfb_ip_unlock_forced);
+						$pfb_push($final, $pfb_delta_mode, $pfb_delta_batch);
 						continue;
 					}
 					if (file_exists("{$pfb['aliasdir']}/{$final}.txt")) {
-						// No previous set is known here, so the table is fully replaced (a pending ip_unlock
-						// needs that too: the unlocked IP is in the set but out of the table, issue #4213).
+						// No previous set is known here, so the table is fully replaced.
 						$mirror_path = "{$pfb['aliasdir']}/{$final}.txt";
 						$desired     = pfb_canonical_alias_set(@file_get_contents($mirror_path) ?: '');
 						pfb_apply_alias_delta($pfb['pfctl'], $final, $mirror_path, $desired, $desired, $pfb_delta_mode, $pfb_delta_batch, TRUE);
@@ -1181,9 +1158,6 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 	$log = '';
 	$pfb_filter_reload_unknown = FALSE;
 	if ($pfb['filter_configure']) {
-
-		// Remove any IPs in Alerts unlock feature
-		unlink_if_exists("{$pfb['ip_unlock']}");
 
 		// Only a LAUNCH failure leaves the firewall state unknown: a detached reload's outcome is pfSense's own -- it loads the
 		// ruleset under pfSense's filter lock and logs its own results. Issue #4598: the failure is reported, and Core retries it.
@@ -1251,7 +1225,7 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 	// Core runs every schedule; this pass only retires the crontab entries earlier versions installed, after the metrics lock is released.
 	pfblockerng_retire_cron_jobs();
 
-	return ['changedAliases' => $pfb_alias_lists, 'ipUnlockForced' => $pfb_ip_unlock_forced, 'reloadUnknown' => $pfb_filter_reload_unknown,
+	return ['changedAliases' => $pfb_alias_lists, 'reloadUnknown' => $pfb_filter_reload_unknown,
 		'tableFailed' => $pfb_table_failed];
 }
 

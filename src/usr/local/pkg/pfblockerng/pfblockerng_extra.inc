@@ -6843,29 +6843,29 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 	$changed = array_values(array_intersect(array_keys($fetched), $new_aliases_list));
 	$pfb['remove'] = $removals !== [];
 	$refused = [];	// alias => TRUE: pfb_apply_alias_delta_files() did not bring the table to its mirror
-	$push = static function (string $alias, string $mode, int $batch, bool $unlock) use ($fetched, $cursors, $work, &$refused): void {
+	$push = static function (string $alias, string $mode, int $batch) use ($fetched, $cursors, $work, &$refused): void {
 		global $pfb;
-		$f = $fetched[$alias] ?? NULL;	// NULL: an alias an IP unlock re-blocks, replaced from its mirror
-		// an unlocked member is in no delta: only a replace from the mirror re-blocks it; and a table that leaves or reaches the
-		// empty set is replaced, so that its placeholder (issue #4196) is never kept beside members, nor missing
-		$force = $f === NULL || $unlock || $f['kind'] !== 'delta' || !isset($cursors[$f['id']]) || (int) $f['entries'] === 0
+		$f = $fetched[$alias];	// pfb_apply_objects() pushes only $changed, every one of them fetched
+		// a table that leaves or reaches the empty set is replaced, so that its placeholder (issue #4196) is never kept beside
+		// members, nor missing
+		$force = $f['kind'] !== 'delta' || !isset($cursors[$f['id']]) || (int) $f['entries'] === 0
 			|| (int) $cursors[$f['id']]['entries'] === 0 || pfb_pfctl_table_empty($alias);
 		$done = pfb_apply_alias_delta_files($pfb['pfctl'], $alias, str_ends_with($alias, '_v6') ? 'ipv6' : 'ipv4', "{$pfb['aliasdir']}/{$alias}.txt",
 			(string) ($f['add'] ?? ''), (int) ($f['addEntries'] ?? 0), (string) ($f['remove'] ?? ''), (int) ($f['removeEntries'] ?? 0),
-			(int) ($f['entries'] ?? 0), $f === NULL ? 0 : (int) ($cursors[$f['id']]['entries'] ?? 0), $mode, $batch, $force, $work);
+			(int) ($f['entries'] ?? 0), (int) ($cursors[$f['id']]['entries'] ?? 0), $mode, $batch, $force, $work);
 		if (!$done['ok']) {
 			$refused[$alias] = TRUE;
 		}
 	};
-	['changedAliases' => $pushed, 'ipUnlockForced' => $unlock, 'reloadUnknown' => $reload_unknown, 'tableFailed' => $replace_failed]
-		= pfb_apply_objects($new_aliases, $new_aliases_list, $changed, $new_aliases_list, $absorb, $push, $request['reload']);
+	['changedAliases' => $pushed, 'reloadUnknown' => $reload_unknown, 'tableFailed' => $replace_failed]
+		= pfb_apply_objects($new_aliases, $new_aliases_list, $changed, $absorb, $push, $request['reload']);
 
 	// A table is at its mirror once its push or its replace (the path with a rule change) succeeded and no ip/<alias>/apply entry
 	// is open: pfctl opens one for every operation that failed, a ledger it cannot write records none, and a push refused before
 	// anything was sent opens none
 	$open = pfb_sync_status_read_all($pfb['outpostdir'])['ip'] ?? [];
 	$table_failed = static fn (string $alias): bool => isset($refused[$alias]) || in_array($alias, $replace_failed, TRUE) || isset($open[$alias]['apply']);
-	// issue #4598: a table this apply failed to re-block (an IP unlock) or to remove (no rule uses it) fails its resource, though
+	// issue #4598: a table this apply failed to replace or to remove (no rule uses it) fails its resource, though
 	// the resource was unchanged; Core applies it again
 	$aliasOf = array_column($request['resources'], 'alias', 'id');
 	foreach ($applied as $id => $generation) {
@@ -6898,7 +6898,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		$applied = [];
 	}
 	$aliases = array_filter([...array_column($request['resources'], 'alias'), ...array_column($request['removed'], 'alias')]);
-	// issue #4598: a table outside the request (an IP unlock re-blocks every table) that pfctl failed to replace has no resource to
+	// issue #4598: a table outside the request that pfctl failed to replace has no resource to
 	// fail; the apply fails, so Core owes it, and its retry replaces the table from its mirror
 	$untracked = array_diff([...array_keys($refused), ...$replace_failed], $aliases);
 	foreach ($untracked as $alias) {
@@ -6908,7 +6908,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		'applied'        => $applied,
 		'removed'        => $removed,
 		'changedAliases' => array_values(array_intersect(array_filter(array_unique($pushed), static fn (string $alias): bool => !$table_failed($alias)), $aliases)),
-		'ipChanged'      => $reloaded || $unlock,
+		'ipChanged'      => $reloaded,
 		'failed'         => $failed,
 	];
 	if ($reloaded) {
@@ -8510,11 +8510,26 @@ function pfb_alerts_whitelist_needs_write(array $data, string $domain, bool $wil
 }
 
 /**
- * Apply an Alerts IP mutation after the page has filtered its inputs.
+ * The end of $ip's temporary unlock because a suppression or a permit now covers it (issue #2670, #1508): '' once Core ended it
+ * (or held none), otherwise a sentence to add to the page's message.
  *
+ * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
+ */
+function pfb_alerts_ip_exempt(callable $call, string $ip, string $table): string
+{
+	$end = pfb_ip_unlock_toggle($call, 'exempt', $ip, $table);
+	return $end['error'] === NULL ? '' : " Its temporary unlock stays listed until it ends: pfBlockerNG Core did not end it ({$end['error']}).";
+}
+
+/**
+ * Apply an Alerts IP mutation after the page has filtered its inputs. Issue #1508: Core holds the temporary IP unlocks and is
+ * their only writer, so an Unlock (until $expires, Unix seconds) and a Lock only ask Core ($call, pfb_core_call()), which has the
+ * Outpost punch or restore the live table and its alias file; a Suppress and a Whitelist end the address's unlock as exempt.
+ *
+ * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  * @return array{redirect: bool, savemsg: string}
  */
-function pfb_alerts_ip_action($action, string $ip, string $table, string $descr, array $clists, array $ip_unlock): array
+function pfb_alerts_ip_action($action, string $ip, string $table, string $descr, array $clists, callable $call, int $expires = 0): array
 {
 	global $pfb;
 
@@ -8572,60 +8587,35 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 			PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
 			write_config("pfBlockerNG: Added {$ip} to the IPv{$family} Suppression customlist", FALSE);
 		}
-		// issue #2670: durable suppress replaces the temporary unlock row
-		pfb_unlock('lock', 'ip', $ip_unlock, $ip, $table);
+		// issue #2670: durable suppress replaces the temporary unlock
+		$result['savemsg'] .= pfb_alerts_ip_exempt($call, $ip, $table);
 		return $result;
 	}
 
 	if ($action === 'unlock') {
-		$apply = pfb_live_punch_run($pfb['pfctl'], $pfb['aliasdir'], $pfb['outpostdir'], $table, $ip);
-		switch ($apply['status']) {
-			case 'applied':
-				pfb_unlock('unlock', 'ip', $ip_unlock, $ip, $table);
-				$result['savemsg'] = "The IP [ {$ip} ] has been temporarily Unlocked from table [ {$table} ]!";
-				break;
-			case 'not_blocked':
-				$result['savemsg'] = "The IP [ {$ip} ] is not currently blocked by table [ {$table} ] -- no unlock was recorded.";
-				break;
-			case 'busy':
-				$result['savemsg'] = "Table [ {$table} ] is mid-update -- please retry the Unlock once the current run finishes.";
-				break;
-			case 'lock_error':
-				$result['savemsg'] = "Table [ {$table} ] could not be updated: the feed-pass lock could not be acquired -- "
-					. "see the pfBlockerNG log. Retrying will not clear this.";
-				break;
-			default:
-				$result['savemsg'] = "The live unlock of IP [ {$ip} ] failed [ {$apply['fail']} ] -- table [ {$table} ] still blocks it; see the pfBlockerNG log.";
-				break;
+		$r = pfb_ip_unlock_toggle($call, 'unlock', $ip, $table, $expires);
+		if ($r['error'] !== NULL) {
+			$result['savemsg'] = "The IP [ {$ip} ] was not unlocked from table [ {$table} ]: {$r['error']}.";
+		} elseif ($r['queued']) {
+			$result['savemsg'] = "The Unlock of IP [ {$ip} ] from table [ {$table} ] is queued: pfBlockerNG Core carries it out once the running Update has ended.";
+		} else {
+			$result['savemsg'] = "The IP [ {$ip} ] has been temporarily Unlocked from table [ {$table} ]!";
 		}
 		return $result;
 	}
 
 	if ($action === 'lock') {
-		$was_held = isset($GLOBALS['pfb_feed_pass_lock']) && is_resource($GLOBALS['pfb_feed_pass_lock']);
-		$contended = FALSE;
-		if (!pfb_feed_pass_acquire($contended)) {
-			$result['savemsg'] = $contended
-				? "Table [ {$table} ] is mid-update -- please retry the re-lock once the current run finishes."
-				: "Table [ {$table} ] could not be updated: the feed-pass lock could not be acquired -- "
-					. "see the pfBlockerNG log. Retrying will not clear this.";
-			return $result;
+		$r = pfb_ip_unlock_toggle($call, 'lock', $ip, $table);
+		if ($r['error'] !== NULL) {
+			$result['savemsg'] = "The IP [ {$ip} ] was not re-locked into table [ {$table} ]: {$r['error']}.";
+		} elseif (!$r['sent']) {
+			$result['savemsg'] = "The IP [ {$ip} ] is not temporarily unlocked from table [ {$table} ].";
+		} elseif ($r['queued']) {
+			$result['savemsg'] = "The re-lock of IP [ {$ip} ] into table [ {$table} ] is queued: pfBlockerNG Core carries it out once the running Update has ended.";
+		} else {
+			$result['savemsg'] = "The IP [ {$ip} ] has been re-locked into table [ {$table} ]!";
 		}
-
-		try {
-			$apply = pfb_pfctl_checked_op($pfb['pfctl'], $table, 'add', $ip);
-			if ($apply['ok']) {
-				pfb_unlock('lock', 'ip', $ip_unlock, $ip, $table);
-				$result['savemsg'] = "The IP [ {$ip} ] has been re-locked into table [ {$table} ]!";
-			} else {
-				$result['savemsg'] = "The live re-lock of IP [ {$ip} ] failed [ {$apply['fail']} ] -- table [ {$table} ] does not block it; see the pfBlockerNG log.";
-			}
-			return $result;
-		} finally {
-			if (!$was_held) {
-				pfb_feed_pass_release();
-			}
-		}
+		return $result;
 	}
 
 	if ($action === 'ip_white') {
@@ -8638,8 +8628,8 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		}
 		$data = isset($metadata['data']) && is_array($metadata['data']) ? $metadata['data'] : [];
 		if (isset($data[$ip])) {
-			// issue #2670: already permitted — still drop the stale unlock row
-			pfb_unlock('lock', 'ip', $ip_unlock, $ip, $table);
+			// issue #2670: already permitted — still end the temporary unlock
+			pfb_alerts_ip_exempt($call, $ip, $table);
 			$result['redirect'] = FALSE;
 			return $result;
 		}
@@ -8681,8 +8671,8 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 			if (!$mirrored) {
 				$result['savemsg'] .= " Its alias file [ {$table}.txt ] could not be updated: run an Update (Run Scope: IP) before a filter reload drops the IP.";
 			}
-			// issue #2670: durable permit replaces the temporary unlock row
-			pfb_unlock('lock', 'ip', $ip_unlock, $ip, $table);
+			// issue #2670: durable permit replaces the temporary unlock
+			$result['savemsg'] .= pfb_alerts_ip_exempt($call, $ip, $table);
 			return $result;
 		} finally {
 			if (!$was_held) {

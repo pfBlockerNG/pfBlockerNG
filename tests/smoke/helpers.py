@@ -1321,6 +1321,49 @@ def set_dnsbl_unlocks(vm: SmokeVM, unlocks: dict[str, str]) -> None:
         raise RuntimeError(f"Core holds {held!r} after SetTemporaryUnlocks({unlocks!r})")
 
 
+def await_core_idle(vm: SmokeVM, *, watchdog: float = 600.0) -> None:
+    """Block until no Update runs: Core queues a change to its temporary IP unlocks while one does (issue #1508)."""
+    deadline = time.monotonic() + watchdog
+    while core_update_view(vm)["running"]:
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"STUCK: an Update still runs after {watchdog:.0f}s")
+        time.sleep(1)
+
+
+def ip_unlocks(vm: SmokeVM) -> dict[str, str]:
+    """The temporary IP unlocks Core holds (``GetTemporaryIPUnlocks``, issue #1508), as address -> table."""
+    reply = core_call(vm, "GetTemporaryIPUnlocks", {})
+    if reply["status"] != 200:
+        raise RuntimeError(f"GetTemporaryIPUnlocks did not answer 200: {reply}")
+    return {u["address"]: u["table"] for u in (reply["body"] or {}).get("unlocks") or []}
+
+
+def set_ip_unlocks(vm: SmokeVM, unlocks: dict[str, str], *, expires: int | None = None) -> None:
+    """Hand Core this whole set of temporary IP unlocks (``SetTemporaryIPUnlocks``), address -> table.
+
+    Each lasts until ``expires`` (the guest's Unix seconds); by default an hour from the guest's clock. Core punches
+    each new one out of its live table and mirror through the Outpost, or queues the set while an Update runs (issue
+    #1508): this returns once Core holds the set and has no queued one left.
+    """
+    if expires is None:
+        expires = guest_now(vm) + 3600
+    rows = [{"address": a, "table": t, "expires": expires} for a, t in unlocks.items()]
+    reply = core_call(vm, "SetTemporaryIPUnlocks", {"requestId": uuid.uuid4().hex, "unlocks": rows})
+    if reply["status"] != 200:
+        raise RuntimeError(f"SetTemporaryIPUnlocks did not answer 200: {reply}")
+    deadline = time.monotonic() + 600
+    while True:
+        body = core_call(vm, "GetTemporaryIPUnlocks", {})["body"] or {}
+        if not body.get("queued"):
+            break
+        if time.monotonic() > deadline:
+            raise RuntimeError("STUCK: Core still queues the temporary IP unlocks after 600s")
+        time.sleep(1)
+    held = ip_unlocks(vm)
+    if held != unlocks:
+        raise RuntimeError(f"Core holds {held!r} after SetTemporaryIPUnlocks({unlocks!r})")
+
+
 def core_update(vm: SmokeVM, trigger: str, *, watchdog: float = 600.0) -> None:
     """Start an Update of ``trigger`` (``apply`` or ``retry``) through Core and wait until it ended in success.
 

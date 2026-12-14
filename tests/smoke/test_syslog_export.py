@@ -828,9 +828,9 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
 
     Given: one blocked host belongs to FeedA, a second host belongs to FeedB, and an
            event caches FeedA plus its evaluated CIDR for the blocked host.
-    When:  a no-op pass, an unlock-only pass, then a genuine refetch move the two
+    When:  a no-op pass, then a genuine refetch move the two
            hosts between feeds while leaving the alias's final membership unchanged.
-    Then:  the no-op and unlock-only passes preserve the cache; after the refetch the
+    Then:  the no-op pass preserves the cache; after the refetch the
            next event recomputes FeedB in CSV, unified, and syslog output, updating its
            host's row in place, while another host's row stays until its own next event
            (owner, 2026-11-29: the cache refreshes row by row, issue #3977) and the
@@ -922,36 +922,6 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
         )
         assert f"feed={feed_a_header}" in noop_syslog, f"no-op cache hit lost FeedA attribution: {noop_syslog!r}"
 
-        # Unlock-only re-block widens alias reloads, but must not invalidate attribution.
-        unlock = h.php_eval(
-            vm,
-            f"file_put_contents('/tmp/ip_unlock', {h._php_str(TEST_IP_BLOCK_DST + ',' + alias + chr(10))}); echo 'OK';",
-        )
-        assert unlock.returncode == 0 and "OK" in unlock.stdout, (
-            f"failed to create unlock fixture: rc={unlock.returncode} {unlock.stderr!r} {unlock.stdout!r}"
-        )
-        h.clear_hook_markers(vm, token)
-        h.reload(vm, "update")
-        env_unlock = h.read_hook_env(vm, marker)
-        assert env_unlock is not None and env_unlock.get("PFB_IP_CHANGED") == "1", (
-            f"unlock-only pass did not report its re-block: {env_unlock!r}"
-        )
-        assert _ip_cache_snapshot(vm) == cached_before_noop, "unlock-only re-block changed the IP cache"
-        assert _filterlog_pid(vm) == daemon_pid, "unlock-only re-block restarted the filterlog daemon"
-
-        events_before = len(_pfb_event_lines(vm))
-        _trigger_ip_block(client_vm, port=18082)
-        unlock_syslog = _wait_for_event(
-            vm,
-            baseline_len=events_before,
-            want=(TEST_IP_BLOCK_DST, "dport=18082"),
-            any_of=IP_ACT_TOKENS,
-        )
-        assert f"feed={feed_a_header}" in unlock_syslog, (
-            f"unlock-only pass should retain cached FeedA attribution: {unlock_syslog!r}"
-        )
-        assert _ip_cache_snapshot(vm) == cached_before_noop, "cache-hit events changed the cached q0/q1 rows"
-
         # Genuine refetch: swap ownership while preserving the exact final alias union.
         h.write_local_feed(vm, "pfb_syslog_ip.txt", f"{control_range}\n")
         h.write_local_feed(vm, "pfb_syslog_ip_b.txt", f"{TEST_IP_BLOCK_RANGE}\n")
@@ -1018,7 +988,6 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
         )
     finally:
         h.clear_update_hooks(vm)
-        vm.ssh("/bin/rm", "-f", "/tmp/ip_unlock", timeout=30)
         h.write_local_feed(vm, "pfb_syslog_ip.txt", f"{TEST_IP_BLOCK_RANGE}\n")
         h.inject(
             vm,

@@ -563,248 +563,139 @@ SH
 	}
 
 	// =====================================================================
-	// ip_remove == 'lock'
+	// ip_remove == 'unlock' | 'lock' -- issue #1508: Core holds the temporary
+	// IP unlocks and has the Outpost punch or restore the table; the page
+	// only asks Core and never runs pfctl or writes the mirror itself.
 	// =====================================================================
 
-	// Seeding a non-empty $ip_unlock (with a leftover 'keepme' entry) matters:
-	// pfb_unlock('lock', ...) always fopen()s the store file and, when the
-	// resulting set is empty, unlinks it right back -- an empty seed would make
-	// "no write happened" and "wrote then self-deleted" indistinguishable. With
-	// a leftover entry, a genuine write leaves an observable file.
-
-	public function testIpRemoveLockFailureSkipsUnlockStoreWrite(): void
+	/** A fake pfb_core_call() whose Core holds no temporary IP unlock and takes every Set. */
+	private static function noCore(): callable
 	{
-		$this->scriptFailure('add', '198.51.100.20');
-		$ip_unlock = ['198.51.100.20' => 'pfB_Deny_v4', 'keepme.example' => 'pfB_Keep_v4'];
-		$before = "198.51.100.20,pfB_Deny_v4\nkeepme.example,pfB_Keep_v4\n";
-		file_put_contents($GLOBALS['pfb']['ip_unlock'], $before);
+		return static fn (string $method): array => ['status' => 200,
+			'body' => $method === 'GetTemporaryIPUnlocks' ? ['unlocks' => []] : [], 'error' => NULL];
+	}
 
-		$clists = [];
-		$result = pfb_alerts_ip_action('lock', '198.51.100.20', 'pfB_Deny_v4', '', $clists, $ip_unlock);
-		$savemsg = $result['savemsg'];
+	/** @var list<array{string, array}> the calls core() answered */
+	private array $coreCalls = [];
 
-		$this->assertStringContainsString('failed', $savemsg);
+	/**
+	 * A fake pfb_core_call() whose Core holds $held and answers a Set with $set (default: taken); calls are recorded in coreCalls.
+	 *
+	 * @param list<array{address: string, table: string, expires: int}> $held
+	 */
+	private function core(array $held = [], ?array $set = NULL): callable
+	{
+		return function (string $method, array $params) use ($held, $set): array {
+			$this->coreCalls[] = [$method, $params];
+			if ($method === 'GetTemporaryIPUnlocks') {
+				return ['status' => 200, 'body' => ['unlocks' => $held], 'error' => NULL];
+			}
+			return $set ?? ['status' => 200, 'body' => [], 'error' => NULL];
+		};
+	}
+
+	/** @return list<array> the params of each SetTemporaryIPUnlocks the fake Core took */
+	private function sets(): array
+	{
+		return array_values(array_map(static fn (array $c): array => $c[1],
+			array_filter($this->coreCalls, static fn (array $c): bool => $c[0] === 'SetTemporaryIPUnlocks')));
+	}
+
+	public function testIpRemoveUnlockAsksCoreUntilTheChosenExpiryAndRunsNoPfctl(): void
+	{
+		$result = pfb_alerts_ip_action('unlock', '198.51.100.22', 'pfB_Deny_v4', '', [], $this->core(), 1900000300);
+
+		$this->assertStringContainsString('temporarily Unlocked', $result['savemsg']);
 		$this->assertTrue($result['redirect']);
-		$this->assertFileExists($GLOBALS['pfb']['ip_unlock']);
-		$this->assertSame($before, file_get_contents($GLOBALS['pfb']['ip_unlock']));
+		$this->assertSame([['address' => '198.51.100.22', 'table' => 'pfB_Deny_v4', 'expires' => 1900000300]], $this->sets()[0]['unlocks'] ?? NULL);
+		$this->assertFileDoesNotExist($this->logPath, 'the page runs no pfctl: Core has the Outpost punch the table');
+		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['aliasdir']}/pfB_Deny_v4.txt", 'the page writes no mirror');
 	}
 
-	public function testIpRemoveLockErrorKeepsUnlockStoreAndSkipsPfctl(): void
+	public function testIpRemoveUnlockIsAskedOfCoreWhileAnotherPassHoldsTheFeedPassLock(): void
 	{
-		$ip = '198.51.100.20';
-		$before = "{$ip},pfB_Deny_v4\nkeepme.example,pfB_Keep_v4\n";
-		$ip_unlock = [$ip => 'pfB_Deny_v4', 'keepme.example' => 'pfB_Keep_v4'];
-		file_put_contents($GLOBALS['pfb']['ip_unlock'], $before);
+		$result = $this->withFeedPassContention(fn (): array =>
+			pfb_alerts_ip_action('unlock', '198.51.100.22', 'pfB_Deny_v4', '', [], $this->core(), 1900000300));
 
-		$result = $this->withFeedPassLockError(
-			static fn (): array => pfb_alerts_ip_action('lock', $ip, 'pfB_Deny_v4', '', [], $ip_unlock)
-		);
-
-		$this->assertStringContainsString('feed-pass lock could not be acquired', $result['savemsg']);
-		$this->assertStringNotContainsString('mid-update', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertSame($before, file_get_contents($GLOBALS['pfb']['ip_unlock']));
-		$this->assertFileDoesNotExist($this->logPath, 'an acquisition error must not call pfctl');
+		$this->assertStringContainsString('temporarily Unlocked', $result['savemsg']);
+		$this->assertCount(1, $this->sets(), 'Core, not the page, waits for the table');
 	}
 
-	public function testIpRemoveLockBusyKeepsUnlockStoreAndSkipsPfctl(): void
+	public function testIpRemoveUnlockQueuedBehindAnUpdateSaysSo(): void
 	{
-		$ip = '198.51.100.20';
-		$before = "{$ip},pfB_Deny_v4\nkeepme.example,pfB_Keep_v4\n";
-		$ip_unlock = [$ip => 'pfB_Deny_v4', 'keepme.example' => 'pfB_Keep_v4'];
-		file_put_contents($GLOBALS['pfb']['ip_unlock'], $before);
+		$result = pfb_alerts_ip_action('unlock', '2001:db8::22', 'pfB_Deny_v6', '', [],
+			$this->core([], ['status' => 200, 'body' => ['queued' => TRUE], 'error' => NULL]), 1900000300);
 
-		$result = $this->withFeedPassContention(
-			static fn (): array => pfb_alerts_ip_action('lock', $ip, 'pfB_Deny_v4', '', [], $ip_unlock)
-		);
-
-		$this->assertStringContainsString('mid-update', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertSame($before, file_get_contents($GLOBALS['pfb']['ip_unlock']));
-		$this->assertFileDoesNotExist($this->logPath, 'a busy re-lock must not call pfctl');
+		$this->assertStringContainsString('queued', $result['savemsg']);
+		$this->assertStringContainsString('Update', $result['savemsg']);
+		$this->assertFileDoesNotExist($this->logPath);
 	}
 
-	public function testIpRemoveLockSuccessAppliesUnlockStoreWrite(): void
+	public function testIpRemoveUnlockCoreRefusesSaysWhy(): void
 	{
-		$ip_unlock = ['198.51.100.20' => 'pfB_Deny_v4', 'keepme.example' => 'pfB_Keep_v4'];
+		$result = pfb_alerts_ip_action('unlock', '198.51.100.24', 'pfB_Deny_v4', '', [], $this->core([],
+			['status' => 503, 'body' => ['error' => ['code' => 'unavailable', 'message' => 'pfctl: Table does not exist.']], 'error' => NULL]), 1900000300);
 
-		$clists = [];
-		$result = pfb_alerts_ip_action('lock', '198.51.100.20', 'pfB_Deny_v4', '', $clists, $ip_unlock);
-		$savemsg = $result['savemsg'];
-
-		$this->assertStringContainsString('re-locked', $savemsg);
-		$this->assertTrue($result['redirect']);
-		$this->assertFileExists($GLOBALS['pfb']['ip_unlock'], 'a successful re-lock must apply the unlock store write');
-		$content = file_get_contents($GLOBALS['pfb']['ip_unlock']);
-		$this->assertStringContainsString('keepme.example', $content, 'the untouched leftover entry must survive the rewrite');
-		$this->assertStringNotContainsString('198.51.100.20', $content, 'the re-locked IP must be removed from the unlock store');
+		$this->assertStringContainsString('was not unlocked', $result['savemsg']);
+		$this->assertStringContainsString('Table does not exist', $result['savemsg']);
+		$this->assertFileDoesNotExist($this->logPath);
 	}
 
-	public function testIpRemoveLockHoldsFeedPassLockThroughUnlockStoreWrite(): void
+	public function testIpRemoveLockAsksCoreAndRunsNoPfctl(): void
 	{
-		$scheme = 'pfbalertslockprobe';
-		$this->assertTrue(stream_wrapper_register($scheme, AlertsFeedPassLockProbeStream::class));
-		try {
-			AlertsFeedPassLockProbeStream::$lockHeldDuringWrite = [];
-			$GLOBALS['pfb']['ip_unlock'] = "{$scheme}://store";
-			$result = pfb_alerts_ip_action(
-				'lock',
-				'198.51.100.20',
-				'pfB_Deny_v4',
-				'',
-				[],
-				['198.51.100.20' => 'pfB_Deny_v4', 'keepme.example' => 'pfB_Keep_v4']
-			);
-
-			$this->assertStringContainsString('re-locked', $result['savemsg']);
-			$this->assertNotEmpty(AlertsFeedPassLockProbeStream::$lockHeldDuringWrite);
-			$this->assertNotContains(
-				FALSE,
-				AlertsFeedPassLockProbeStream::$lockHeldDuringWrite,
-				'the feed-pass lock must remain held through every unlock-store write'
-			);
-			$this->assertFalse($this->feedPassLockIsHeld(), 'the re-lock must release its feed-pass lock after the store write');
-		} finally {
-			stream_wrapper_unregister($scheme);
-		}
-	}
-
-	public function testIpRemoveLockV6SuccessRemovesExactHostOnly(): void
-	{
-		$ip_unlock = ['2001:db8::20' => 'pfB_Deny_v6', 'keepme.example' => 'pfB_Keep_v4'];
-		$clists = [];
-
-		$result = pfb_alerts_ip_action('lock', '2001:db8::20', 'pfB_Deny_v6', '', $clists, $ip_unlock);
+		$held = [['address' => '198.51.100.20', 'table' => 'pfB_Deny_v4', 'expires' => 1900000000],
+			['address' => '192.0.2.9', 'table' => 'pfB_Keep_v4', 'expires' => 1900000000]];
+		$result = pfb_alerts_ip_action('lock', '198.51.100.20', 'pfB_Deny_v4', '', [], $this->core($held));
 
 		$this->assertStringContainsString('re-locked', $result['savemsg']);
 		$this->assertTrue($result['redirect']);
-		$content = file_get_contents($GLOBALS['pfb']['ip_unlock']);
-		$this->assertStringContainsString('keepme.example', $content);
-		$this->assertStringNotContainsString('2001:db8::20', $content);
+		$this->assertSame([$held[1]], $this->sets()[0]['unlocks'] ?? NULL);
+		$this->assertArrayNotHasKey('exempt', $this->sets()[0], 'a Lock puts the address back');
+		$this->assertFileDoesNotExist($this->logPath, 'the page runs no pfctl: Core has the Outpost restore the table');
 	}
 
-	public function testIpRemoveLockZoneIdHostileEntryFailureSkipsStoreWrite(): void
+	public function testIpRemoveLockQueuedBehindAnUpdateSaysSo(): void
 	{
-		// PFB_FILTER_IP passes zone-id IPv6 shapes (fe80::1%em0) -- a zone-id host
-		// recorded in the unlock store, then fed back into the lock re-add.
-		$this->scriptFailure('add', 'fe80::1%em0');
-		$ip_unlock = ['fe80::1%em0' => 'pfB_Deny_v6', 'keepme.example' => 'pfB_Keep_v4'];
+		$held = [['address' => '198.51.100.20', 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]];
+		$result = pfb_alerts_ip_action('lock', '198.51.100.20', 'pfB_Deny_v4', '', [],
+			$this->core($held, ['status' => 200, 'body' => ['queued' => TRUE], 'error' => NULL]));
 
-		$clists = [];
-		$result = pfb_alerts_ip_action('lock', 'fe80::1%em0', 'pfB_Deny_v6', '', $clists, $ip_unlock);
-		$savemsg = $result['savemsg'];
+		$this->assertStringContainsString('queued', $result['savemsg']);
+	}
 
-		$this->assertStringContainsString('failed', $savemsg);
-		$this->assertTrue($result['redirect']);
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['ip_unlock']);
+	public function testIpRemoveLockOfAnAddressCoreHoldsNoUnlockOfSaysSoAndSendsNothing(): void
+	{
+		$result = pfb_alerts_ip_action('lock', '198.51.100.20', 'pfB_Deny_v4', '', [], $this->core());
+
+		$this->assertStringContainsString('not temporarily unlocked', $result['savemsg']);
+		$this->assertSame([], $this->sets());
+		$this->assertFileDoesNotExist($this->logPath);
+	}
+
+	public function testIpRemoveLockCoreRefusesSaysWhy(): void
+	{
+		$held = [['address' => '198.51.100.20', 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]];
+		$result = pfb_alerts_ip_action('lock', '198.51.100.20', 'pfB_Deny_v4', '', [], $this->core($held,
+			['status' => 503, 'body' => ['error' => ['code' => 'unavailable', 'message' => 'pfctl: busy']], 'error' => NULL]));
+
+		$this->assertStringContainsString('was not re-locked', $result['savemsg']);
+		$this->assertStringContainsString('pfctl: busy', $result['savemsg']);
 	}
 
 	#[DataProvider('invalidActionProvider')]
 	public function testUnexpectedAlertActionIsInert(mixed $action): void
 	{
-		$clists = [];
-		$result = pfb_alerts_ip_action($action, '198.51.100.21', 'pfB_Deny_v4', '', $clists, []);
+		$result = pfb_alerts_ip_action($action, '198.51.100.21', 'pfB_Deny_v4', '', [], $this->core());
 
 		$this->assertTrue($result['redirect']);
 		$this->assertSame('Cannot Lock/Unlock - Invalid action.', $result['savemsg']);
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['ip_unlock']);
+		$this->assertSame([], $this->coreCalls);
 		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['aliasdir']}/pfB_Deny_v4.txt");
 	}
 
 	public static function invalidActionProvider(): array
 	{
 		return [['bogus'], [''], [[]]];
-	}
-
-	public function testIpRemoveUnlockAppliedRecordsV4Host(): void
-	{
-		putenv('PFB_TEST_SHOW_ENTRY=198.51.100.22');
-		$clists = [];
-		$result = pfb_alerts_ip_action('unlock', '198.51.100.22', 'pfB_Deny_v4', '', $clists, []);
-
-		$this->assertStringContainsString('temporarily Unlocked', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertFileExists($GLOBALS['pfb']['ip_unlock']);
-		$this->assertStringContainsString('198.51.100.22,pfB_Deny_v4', file_get_contents($GLOBALS['pfb']['ip_unlock']));
-	}
-
-	public function testIpRemoveUnlockAppliedRecordsV6Host(): void
-	{
-		putenv('PFB_TEST_SHOW_ENTRY=2001:db8::22');
-		$clists = [];
-		$result = pfb_alerts_ip_action('unlock', '2001:db8::22', 'pfB_Deny_v6', '', $clists, []);
-
-		$this->assertStringContainsString('temporarily Unlocked', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertStringContainsString('2001:db8::22,pfB_Deny_v6', file_get_contents($GLOBALS['pfb']['ip_unlock']));
-	}
-
-	public function testIpRemoveUnlockStorePersistenceFailureKeepsLivePunchAndSuccessMessage(): void
-	{
-		putenv('PFB_TEST_SHOW_ENTRY=198.51.100.26');
-		$store = $GLOBALS['pfb']['ip_unlock'];
-		$this->assertTrue(mkdir($store), 'setup: unlock-store failure target must be a directory');
-
-		$result = pfb_alerts_ip_action('unlock', '198.51.100.26', 'pfB_Deny_v4', '', [], []);
-
-		$this->assertStringContainsString('temporarily Unlocked', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertSame(['delete', 'pfB_Deny_v4', '198.51.100.26'], $this->lastLogRow());
-		$this->assertDirectoryExists($store, 'unlock-store persistence failure must leave the target directory untouched');
-	}
-
-	public function testIpRemoveUnlockNotBlockedRecordsNothing(): void
-	{
-		$clists = [];
-		$result = pfb_alerts_ip_action('unlock', '198.51.100.23', 'pfB_Deny_v4', '', $clists, []);
-
-		$this->assertStringContainsString('not currently blocked', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['ip_unlock']);
-	}
-
-	public function testIpRemoveUnlockFailedRecordsNothing(): void
-	{
-		$this->scriptFailure('show', '');
-		$clists = [];
-		$result = pfb_alerts_ip_action('unlock', '198.51.100.24', 'pfB_Deny_v4', '', $clists, []);
-
-		$this->assertStringContainsString('live unlock', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['ip_unlock']);
-	}
-
-	public function testIpRemoveUnlockLockErrorRecordsNothingAndSkipsPfctl(): void
-	{
-		$result = $this->withFeedPassLockError(
-			static fn (): array => pfb_alerts_ip_action(
-				'unlock', '198.51.100.25', 'pfB_Deny_v4', '', [], []
-			)
-		);
-
-		$this->assertStringContainsString('feed-pass lock could not be acquired', $result['savemsg']);
-		$this->assertStringNotContainsString('mid-update', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['ip_unlock']);
-		$this->assertFileDoesNotExist($this->logPath, 'an acquisition error must not call pfctl');
-	}
-
-	public function testIpRemoveUnlockBusyRecordsNothing(): void
-	{
-		$lock = fopen("{$GLOBALS['pfb']['dbdir']}/pfb_feed_pass.lock", 'c');
-		$this->assertNotFalse($lock);
-		$this->assertTrue(flock($lock, LOCK_EX | LOCK_NB));
-		try {
-			$clists = [];
-			$result = pfb_alerts_ip_action('unlock', '198.51.100.25', 'pfB_Deny_v4', '', $clists, []);
-		} finally {
-			flock($lock, LOCK_UN);
-			fclose($lock);
-		}
-
-		$this->assertStringContainsString('mid-update', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['ip_unlock']);
 	}
 
 	// =====================================================================
@@ -817,7 +708,7 @@ SH
 		$clists = ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['base64_idx' => 0, 'data' => []]]];
 		$mirror = $this->seedMirror('pfB_Whitelist_v4', "198.51.100.1\n");
 
-		$result = pfb_alerts_ip_action('ip_white', '198.51.100.30', 'pfB_Whitelist_v4', '', $clists, []);
+		$result = pfb_alerts_ip_action('ip_white', '198.51.100.30', 'pfB_Whitelist_v4', '', $clists, self::noCore());
 
 		$this->assertStringContainsString('failed', $result['savemsg']);
 		$this->assertTrue($result['redirect']);
@@ -844,7 +735,7 @@ SH
 
 		$mirror = $this->seedMirror($table, "198.51.100.1\n");
 		$result = $this->withFeedPassLockError(
-			static fn (): array => pfb_alerts_ip_action('ip_white', '198.51.100.30', $table, '', $clists, [])
+			static fn (): array => pfb_alerts_ip_action('ip_white', '198.51.100.30', $table, '', $clists, self::noCore())
 		);
 
 		$this->assertStringContainsString('feed-pass lock could not be acquired', $result['savemsg']);
@@ -864,7 +755,7 @@ SH
 
 		$mirror = $this->seedMirror($table, "198.51.100.1\n");
 		$result = $this->withFeedPassContention(
-			static fn (): array => pfb_alerts_ip_action('ip_white', '198.51.100.30', $table, '', $clists, [])
+			static fn (): array => pfb_alerts_ip_action('ip_white', '198.51.100.30', $table, '', $clists, self::noCore())
 		);
 
 		$this->assertStringContainsString('mid-update', $result['savemsg']);
@@ -889,7 +780,7 @@ SH
 
 		$result = $this->withWriteConfigLockProbe(
 			function () use (&$clists): array {
-				return pfb_alerts_ip_action('ip_white', '198.51.100.31', 'pfB_Whitelist_v4', '', $clists, []);
+				return pfb_alerts_ip_action('ip_white', '198.51.100.31', 'pfB_Whitelist_v4', '', $clists, self::noCore());
 			}
 		);
 
@@ -914,7 +805,7 @@ SH
 		file_put_contents($mirror, "198.51.100.1\n198.51.100.31\n");
 		$clists = ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['base64_idx' => 0, 'data' => []]]];
 
-		$result = pfb_alerts_ip_action('ip_white', '198.51.100.31', 'pfB_Whitelist_v4', '', $clists, []);
+		$result = pfb_alerts_ip_action('ip_white', '198.51.100.31', 'pfB_Whitelist_v4', '', $clists, self::noCore());
 
 		$this->assertStringContainsString('added', $result['savemsg']);
 		$this->assertSame("198.51.100.1\n198.51.100.31\n", file_get_contents($mirror));
@@ -930,7 +821,7 @@ SH
 		$clists = ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['base64_idx' => 0, 'data' => []]]];
 		$this->assertFileDoesNotExist($mirror, 'test setup: no mirror before the add');
 
-		$result = pfb_alerts_ip_action('ip_white', '198.51.100.31', 'pfB_Whitelist_v4', '', $clists, []);
+		$result = pfb_alerts_ip_action('ip_white', '198.51.100.31', 'pfB_Whitelist_v4', '', $clists, self::noCore());
 
 		$this->assertStringContainsString('added', $result['savemsg']);
 		$this->assertSame("198.51.100.31\n", file_get_contents($mirror));
@@ -942,7 +833,7 @@ SH
 		$clists = ['ipwhitelist6' => ['pfB_Whitelist_v6' => ['base64_idx' => 0, 'data' => []]]];
 		$mirror = $this->seedMirror('pfB_Whitelist_v6', "2001:db8::1\n");
 
-		$result = pfb_alerts_ip_action('ip_white', '2001:db8::30', 'pfB_Whitelist_v6', '', $clists, []);
+		$result = pfb_alerts_ip_action('ip_white', '2001:db8::30', 'pfB_Whitelist_v6', '', $clists, self::noCore());
 
 		$this->assertStringContainsString('failed', $result['savemsg']);
 		$this->assertTrue($result['redirect']);
@@ -956,7 +847,7 @@ SH
 		file_put_contents($mirror, "2001:db8::1\n");
 		$clists = ['ipwhitelist6' => ['pfB_Whitelist_v6' => ['base64_idx' => 0, 'data' => []]]];
 
-		$result = pfb_alerts_ip_action('ip_white', '2001:db8::31', 'pfB_Whitelist_v6', '', $clists, []);
+		$result = pfb_alerts_ip_action('ip_white', '2001:db8::31', 'pfB_Whitelist_v6', '', $clists, self::noCore());
 
 		$this->assertStringContainsString('added', $result['savemsg']);
 		$this->assertTrue($result['redirect']);
@@ -976,7 +867,7 @@ SH
 		$alias_path = "{$GLOBALS['pfb']['aliasdir']}/{$table}.txt";
 		$update_path = "{$GLOBALS['pfb']['permitdir']}/Hostile_custom_v4.update";
 
-		$result = pfb_alerts_ip_action('ip_white', '198.51.100.33', $table, 'memo', [], []);
+		$result = pfb_alerts_ip_action('ip_white', '198.51.100.33', $table, 'memo', [], self::noCore());
 
 		$this->assertStringContainsString('metadata missing', $result['savemsg']);
 		$this->assertTrue($result['redirect']);
@@ -999,7 +890,7 @@ SH
 			$table,
 			'',
 			['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]],
-			[]
+			self::noCore()
 		);
 
 		$this->assertStringContainsString('added', $result['savemsg']);
@@ -1023,7 +914,7 @@ SH
 		$table = 'pfB_Whitelist_v4';
 		$this->assertTrue(mkdir("{$GLOBALS['pfb']['aliasdir']}/{$table}.txt"), 'setup: a folder in the mirror\'s place makes its write fail');
 
-		$result = pfb_alerts_ip_action('ip_white', '198.51.100.34', $table, '', ['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]], []);
+		$result = pfb_alerts_ip_action('ip_white', '198.51.100.34', $table, '', ['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]], self::noCore());
 
 		$this->assertStringContainsString('added', $result['savemsg']);
 		$this->assertStringContainsString("alias file [ {$table}.txt ] could not be updated", $result['savemsg']);
@@ -1033,7 +924,7 @@ SH
 	{
 		$clists = ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.32' => "198.51.100.32\r\n"]]]];
 
-		$result = pfb_alerts_ip_action('ip_white', '198.51.100.32', 'pfB_Whitelist_v4', '', $clists, []);
+		$result = pfb_alerts_ip_action('ip_white', '198.51.100.32', 'pfB_Whitelist_v4', '', $clists, self::noCore());
 
 		$this->assertFalse($result['redirect']);
 		$this->assertSame('', $result['savemsg']);
@@ -1046,7 +937,7 @@ SH
 	{
 		$clists = ['ipsuppression' => ['data' => []]];
 
-		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.40', 'pfB_Deny_v4', 'note', $clists, []);
+		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.40', 'pfB_Deny_v4', 'note', $clists, self::noCore());
 
 		$this->assertStringContainsString('Not currently blocked', $result['savemsg']);
 		$this->assertTrue($result['redirect']);
@@ -1059,7 +950,7 @@ SH
 	{
 		$clists = ['ipsuppression_v6' => ['data' => []]];
 
-		$result = pfb_alerts_ip_action('addsuppress', '2001:db8::40', 'pfB_Deny_v6', '', $clists, []);
+		$result = pfb_alerts_ip_action('addsuppress', '2001:db8::40', 'pfB_Deny_v6', '', $clists, self::noCore());
 
 		$this->assertStringContainsString('Not currently blocked', $result['savemsg']);
 		$this->assertTrue($result['redirect']);
@@ -1073,7 +964,7 @@ SH
 		putenv('PFB_TEST_SHOW_ENTRY=198.51.100.42');
 		$clists = ['ipsuppression' => ['data' => []]];
 
-		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.42', 'pfB_Deny_v4', '', $clists, []);
+		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.42', 'pfB_Deny_v4', '', $clists, self::noCore());
 
 		$this->assertStringContainsString('Removed 1 entry, added 0 covering CIDRs', $result['savemsg']);
 		$this->assertTrue($result['redirect']);
@@ -1086,7 +977,7 @@ SH
 		$this->scriptFailure('show', '');
 		$clists = ['ipsuppression' => ['data' => []]];
 
-		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.43', 'pfB_Deny_v4', '', $clists, []);
+		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.43', 'pfB_Deny_v4', '', $clists, self::noCore());
 
 		$this->assertStringContainsString('Live punch failed', $result['savemsg']);
 		$this->assertTrue($result['redirect']);
@@ -1103,7 +994,7 @@ SH
 				'pfB_Deny_v4',
 				'',
 				['ipsuppression' => ['data' => []]],
-				[]
+				self::noCore()
 			)
 		);
 
@@ -1128,7 +1019,7 @@ SH
 		$this->assertTrue(flock($lock, LOCK_EX | LOCK_NB));
 		try {
 			$clists = ['ipsuppression' => ['data' => []]];
-			$result = pfb_alerts_ip_action('addsuppress', '198.51.100.44', 'pfB_Deny_v4', '', $clists, []);
+			$result = pfb_alerts_ip_action('addsuppress', '198.51.100.44', 'pfB_Deny_v4', '', $clists, self::noCore());
 		} finally {
 			flock($lock, LOCK_UN);
 			fclose($lock);
@@ -1144,7 +1035,7 @@ SH
 	{
 		$clists = ['ipsuppression' => ['data' => ['198.51.100.41/32' => "198.51.100.41/32\r\n"], 'base64' => base64_encode("198.51.100.41/32\r\n")]];
 
-		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.41', 'pfB_Deny_v4', '', $clists, []);
+		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.41', 'pfB_Deny_v4', '', $clists, self::noCore());
 
 		$this->assertStringContainsString('already exists', $result['savemsg']);
 		$this->assertTrue($result['redirect']);
@@ -1156,7 +1047,7 @@ SH
 	{
 		$clists = ['ipsuppression_v6' => ['data' => ['2001:db8::41/128' => "2001:db8::41/128\r\n"], 'base64' => base64_encode("2001:db8::41/128\r\n")]];
 
-		$result = pfb_alerts_ip_action('addsuppress', '2001:db8::41', 'pfB_Deny_v6', '', $clists, []);
+		$result = pfb_alerts_ip_action('addsuppress', '2001:db8::41', 'pfB_Deny_v6', '', $clists, self::noCore());
 
 		$this->assertSame('Host IP address 2001:db8::41 already exists in the IPv6 Suppression customlist.', $result['savemsg']);
 		$this->assertTrue($result['redirect']);
@@ -1169,7 +1060,7 @@ SH
 		$line = "198.51.100.0/24\r\n";
 		$clists = ['ipsuppression' => ['data' => ['198.51.100.0/24' => $line], 'base64' => base64_encode($line)]];
 
-		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.41', 'pfB_Deny_v4', '', $clists, []);
+		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.41', 'pfB_Deny_v4', '', $clists, self::noCore());
 
 		$this->assertStringContainsString('already covered', $result['savemsg']);
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
@@ -1177,134 +1068,96 @@ SH
 	}
 
 	// =====================================================================
-	// issue #2670: successful suppress / whitelist must drop the unlock store
+	// issue #2670, #1508: a suppress or a permit whitelist ends Core's
+	// temporary unlock of the address as exempt: its end puts nothing back
 	// =====================================================================
 
-	public function testAddSuppressNotBlockedClearsMatchingUnlockStoreKeepsOthers(): void
+	public function testAddSuppressEndsCoresUnlockAsExemptAndKeepsOthers(): void
 	{
 		$ip = '198.51.100.40';
-		$table = 'pfB_Deny_v4';
-		$ip_unlock = [$ip => $table, 'keepme.example' => 'pfB_Keep_v4'];
-		file_put_contents($GLOBALS['pfb']['ip_unlock'], "{$ip},{$table}\nkeepme.example,pfB_Keep_v4\n");
+		$held = [['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000],
+			['address' => '192.0.2.9', 'table' => 'pfB_Keep_v4', 'expires' => 1900000000]];
 
-		$result = pfb_alerts_ip_action('addsuppress', $ip, $table, 'note', ['ipsuppression' => ['data' => []]], $ip_unlock);
+		$result = pfb_alerts_ip_action('addsuppress', $ip, 'pfB_Deny_v4', 'note', ['ipsuppression' => ['data' => []]], $this->core($held));
 
 		$this->assertStringContainsString('Not currently blocked', $result['savemsg']);
-		$content = (string) file_get_contents($GLOBALS['pfb']['ip_unlock']);
-		$this->assertStringContainsString('keepme.example', $content, 'unrelated unlock entries must survive suppress');
-		$this->assertStringNotContainsString($ip, $content, 'issue #2670: suppress must drop the matching unlock-store row');
+		$this->assertSame([$held[1]], $this->sets()[0]['unlocks'] ?? NULL);
+		$this->assertSame([$ip], $this->sets()[0]['exempt'] ?? NULL);
 	}
 
-	public function testAddSuppressAlreadyExistsStillClearsUnlockStore(): void
+	public function testAddSuppressAlreadyExistsStillEndsCoresUnlock(): void
 	{
 		$ip = '198.51.100.41';
-		$table = 'pfB_Deny_v4';
 		$host_line = "{$ip}/32";
-		$ip_unlock = [$ip => $table, 'keepme.example' => 'pfB_Keep_v4'];
-		file_put_contents($GLOBALS['pfb']['ip_unlock'], "{$ip},{$table}\nkeepme.example,pfB_Keep_v4\n");
-
-		$result = pfb_alerts_ip_action(
-			'addsuppress',
-			$ip,
-			$table,
-			'',
+		$result = pfb_alerts_ip_action('addsuppress', $ip, 'pfB_Deny_v4', '',
 			['ipsuppression' => ['data' => [$host_line => "{$host_line}\r\n"], 'base64' => base64_encode("{$host_line}\r\n")]],
-			$ip_unlock
-		);
+			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]));
 
 		$this->assertStringContainsString('already exists', $result['savemsg']);
-		$content = (string) file_get_contents($GLOBALS['pfb']['ip_unlock']);
-		$this->assertStringContainsString('keepme.example', $content);
-		$this->assertStringNotContainsString($ip, $content, 'issue #2670: already-suppressed still drops the unlock-store row');
+		$this->assertSame([$ip], $this->sets()[0]['exempt'] ?? NULL);
 	}
 
-	public function testAddSuppressAlreadyCoveredClearsUnlockStore(): void
+	public function testAddSuppressAlreadyCoveredStillEndsCoresUnlock(): void
 	{
 		$ip = '198.51.100.41';
-		$table = 'pfB_Deny_v4';
-		$ip_unlock = [$ip => $table, 'keepme.example' => 'pfB_Keep_v4'];
-		file_put_contents($GLOBALS['pfb']['ip_unlock'], "{$ip},{$table}\nkeepme.example,pfB_Keep_v4\n");
 		$line = "198.51.100.0/24\r\n";
-
-		$result = pfb_alerts_ip_action(
-			'addsuppress',
-			$ip,
-			$table,
-			'',
+		$result = pfb_alerts_ip_action('addsuppress', $ip, 'pfB_Deny_v4', '',
 			['ipsuppression' => ['data' => ['198.51.100.0/24' => $line], 'base64' => base64_encode($line)]],
-			$ip_unlock
-		);
+			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]));
 
 		$this->assertStringContainsString('already covered', $result['savemsg']);
-		$content = (string) file_get_contents($GLOBALS['pfb']['ip_unlock']);
-		$this->assertStringContainsString('keepme.example', $content);
-		$this->assertStringNotContainsString($ip, $content, 'issue #2670: already-covered still drops the unlock-store row');
+		$this->assertSame([$ip], $this->sets()[0]['exempt'] ?? NULL);
 	}
 
-	public function testIpWhiteSuccessClearsMatchingUnlockStore(): void
+	public function testAddSuppressWhoseUnlockCoreDoesNotEndSaysSo(): void
+	{
+		$ip = '198.51.100.40';
+		$result = pfb_alerts_ip_action('addsuppress', $ip, 'pfB_Deny_v4', '', ['ipsuppression' => ['data' => []]],
+			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]],
+				['status' => 0, 'body' => NULL, 'error' => 'the Core API is not running']));
+
+		$this->assertStringContainsString('the Core API is not running', $result['savemsg']);
+		$this->assertStringContainsString('stays listed until it ends', $result['savemsg']);
+	}
+
+	public function testIpWhiteSuccessEndsCoresUnlockAsExempt(): void
 	{
 		$ip = '198.51.100.31';
 		$table = 'pfB_Whitelist_v4';
-		$ip_unlock = [$ip => 'pfB_Deny_v4', 'keepme.example' => 'pfB_Keep_v4'];
-		file_put_contents($GLOBALS['pfb']['ip_unlock'], "{$ip},pfB_Deny_v4\nkeepme.example,pfB_Keep_v4\n");
+		$held = [['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000],
+			['address' => '192.0.2.9', 'table' => 'pfB_Keep_v4', 'expires' => 1900000000]];
 
-		$result = pfb_alerts_ip_action(
-			'ip_white',
-			$ip,
-			$table,
-			'',
-			['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]],
-			$ip_unlock
-		);
+		$result = pfb_alerts_ip_action('ip_white', $ip, $table, '', ['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]],
+			$this->core($held));
 
 		$this->assertStringContainsString('added', $result['savemsg']);
-		$content = (string) file_get_contents($GLOBALS['pfb']['ip_unlock']);
-		$this->assertStringContainsString('keepme.example', $content);
-		$this->assertStringNotContainsString($ip, $content, 'issue #2670: permit whitelist must drop the matching unlock-store row');
+		$this->assertSame([$held[1]], $this->sets()[0]['unlocks'] ?? NULL);
+		$this->assertSame([$ip], $this->sets()[0]['exempt'] ?? NULL);
 	}
 
-	public function testIpWhiteDuplicateStillClearsUnlockStore(): void
+	public function testIpWhiteDuplicateStillEndsCoresUnlock(): void
 	{
 		$ip = '198.51.100.32';
 		$table = 'pfB_Whitelist_v4';
-		$ip_unlock = [$ip => 'pfB_Deny_v4', 'keepme.example' => 'pfB_Keep_v4'];
-		file_put_contents($GLOBALS['pfb']['ip_unlock'], "{$ip},pfB_Deny_v4\nkeepme.example,pfB_Keep_v4\n");
-
-		$result = pfb_alerts_ip_action(
-			'ip_white',
-			$ip,
-			$table,
-			'',
+		$result = pfb_alerts_ip_action('ip_white', $ip, $table, '',
 			['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => [$ip => "{$ip}\r\n"]]]],
-			$ip_unlock
-		);
+			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]));
 
 		$this->assertFalse($result['redirect']);
-		$content = (string) file_get_contents($GLOBALS['pfb']['ip_unlock']);
-		$this->assertStringContainsString('keepme.example', $content);
-		$this->assertStringNotContainsString($ip, $content, 'issue #2670: already-whitelisted still drops the unlock-store row');
+		$this->assertSame([$ip], $this->sets()[0]['exempt'] ?? NULL);
 	}
 
-	public function testIpWhiteFailureLeavesUnlockStoreUnchanged(): void
+	public function testIpWhiteFailureLeavesCoresUnlock(): void
 	{
 		$ip = '198.51.100.30';
 		$table = 'pfB_Whitelist_v4';
-		$before = "{$ip},pfB_Deny_v4\nkeepme.example,pfB_Keep_v4\n";
-		$ip_unlock = [$ip => 'pfB_Deny_v4', 'keepme.example' => 'pfB_Keep_v4'];
-		file_put_contents($GLOBALS['pfb']['ip_unlock'], $before);
 		$this->scriptFailure('add', $ip);
 
-		$result = pfb_alerts_ip_action(
-			'ip_white',
-			$ip,
-			$table,
-			'',
-			['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]],
-			$ip_unlock
-		);
+		$result = pfb_alerts_ip_action('ip_white', $ip, $table, '', ['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]],
+			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]));
 
 		$this->assertStringContainsString('failed', $result['savemsg']);
-		$this->assertSame($before, file_get_contents($GLOBALS['pfb']['ip_unlock']), 'a failed permit add must not touch the unlock store');
+		$this->assertSame([], $this->sets(), 'a failed permit add must not end the unlock');
 	}
 
 	public function testAlertsPageDispatchKeepsFiltersNavigationAndStrictIpActions(): void

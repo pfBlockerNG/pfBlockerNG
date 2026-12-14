@@ -378,7 +378,6 @@ test_smoke_hooks.py::test_hooks_changed_aliases_ip_and_dnsbl 5.12
 test_smoke_hooks.py::test_hooks_disabled_entry_not_run_then_enabled_runs 2.76
 test_smoke_hooks.py::test_hooks_failing_hook_does_not_abort_update 2.14
 test_smoke_hooks.py::test_hooks_ip_changed_reflects_pass 5.12
-test_smoke_hooks.py::test_hooks_ip_changed_unlock_forced 17.59
 test_smoke_hooks.py::test_hooks_noop_no_marker 16.64
 test_smoke_hooks.py::test_hooks_pre_and_post_fire_with_context 2.63
 test_smoke_hooks.py::test_hooks_spawned_daemon_does_not_stall_pass 4.04

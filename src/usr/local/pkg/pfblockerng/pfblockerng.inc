@@ -856,7 +856,6 @@ $pfb['dnsbl_doh']			= '/usr/local/pkg/pfblockerng/pfb_dnsbl.doh.conf';
 
 // tmp files
 $pfb['geoip_tmp']		= '/tmp/pfb_continent';
-$pfb['ip_unlock']		= '/tmp/ip_unlock';
 
 $pfb['dnsbl_tld_remove']	= '/tmp/dnsbl_tld_remove';
 $pfb['dnsbl_add']		= '/tmp/dnsbl_add';
@@ -19678,64 +19677,78 @@ function pfb_counters_clear(bool $ip, bool $dnsbl): ?string {
 }
 
 
-// Function to read/lock/unlock IP/Domains from Aliastables/DNSBL (Called via Alerts Page)
-function pfb_unlock($mode, $type, $filename_unlock, $remove='', $r_type='') {
-	global $pfb;
+/**
+ * The temporary IP unlocks Core holds (issue #1508, owner 2026-12-14: Core keeps each address out of its table until it expires), as
+ * address => ['table' => table, 'expires' => Unix seconds]; an entry that is no address, whose table is no word or that has no expiry
+ * or one already past (it has ended) is left out. A Core that does not answer gives none, and $error says why, as one line; it is
+ * NULL otherwise. $queued is TRUE when the set is a change Core keeps until a running Update has ended. The call is bounded by
+ * PFB_CORE_PAGE_TIMEOUT.
+ *
+ * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
+ * @return array<string, array{table: string, expires: int}>
+ */
+function pfb_ip_unlocks(callable $call, ?string &$error = NULL, ?bool &$queued = NULL): array {
+	$queued = FALSE;
+	$answer = $call('GetTemporaryIPUnlocks', [], NULL, PFB_CORE_PAGE_TIMEOUT);
+	if (($error = pfb_update_core_failure($answer)) !== NULL) {
+		return [];
+	}
+	$queued = ($answer['body']['queued'] ?? FALSE) === TRUE;
+	$set = [];
+	$now = time();
+	foreach ((array) ($answer['body']['unlocks'] ?? []) as $u) {
+		$address = is_array($u) && is_string($u['address'] ?? NULL) ? $u['address'] : '';
+		$table = is_array($u) && is_string($u['table'] ?? NULL) ? $u['table'] : '';
+		$expires = is_array($u) && is_int($u['expires'] ?? NULL) ? $u['expires'] : 0;
+		if (filter_var($address, FILTER_VALIDATE_IP) !== FALSE && preg_match('/^\w{1,31}$/', $table) === 1 && $expires > $now) {
+			$set[$address] = ['table' => $table, 'expires' => $expires];
+		}
+	}
+	return $set;
+}
 
-	if ($type == 'ip') {
-		$filename = $pfb['ip_unlock'];
+/**
+ * The Alerts page's change of Core's temporary IP unlocks (SetTemporaryIPUnlocks, issue #1508): an Unlock ('unlock') of $ip from
+ * $table until $expires (Unix seconds), also when it is unlocked already; the end of its unlock by a Lock ('lock'), which has
+ * Core put the address back; or its end because a suppression or a permit now covers it ('exempt'), which leaves it out. Core's
+ * set is read, changed and sent back whole; Core, not the page, has the Outpost change the table. 'error' is why Core does not
+ * hold the change, as one line to show the person (a Core that cannot give its set is sent nothing, since a set sent without it
+ * would drop every other unlock); 'sent' is whether a change was sent ($ip had no unlock to end: none); 'queued' is whether Core
+ * keeps it until a running Update has ended.
+ *
+ * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
+ * @return array{error: ?string, sent: bool, queued: bool}
+ */
+function pfb_ip_unlock_toggle(callable $call, string $mode, string $ip, string $table, int $expires = 0): array {
+	$packed = @inet_pton($ip);
+	$ip = $packed === FALSE ? $ip : (string) inet_ntop($packed);	// as Core holds it, which is how pf logs it
+	$error = NULL;
+	$set = pfb_ip_unlocks($call, $error);
+	if ($error !== NULL) {
+		return ['error' => $error, 'sent' => FALSE, 'queued' => FALSE];
+	}
+	if ($mode === 'unlock') {
+		// Core holds one unlock per address: replacing another table's would end it before its expiry
+		if (isset($set[$ip]) && $set[$ip]['table'] !== $table) {
+			return ['error' => "it is unlocked from table [ {$set[$ip]['table']} ] until that unlock ends", 'sent' => FALSE, 'queued' => FALSE];
+		}
+		$set[$ip] = ['table' => $table, 'expires' => $expires];
+	} elseif (isset($set[$ip])) {
+		unset($set[$ip]);
 	} else {
-		return;
+		return ['error' => NULL, 'sent' => FALSE, 'queued' => FALSE];
 	}
-
-	if ($mode == 'read') {
-		$filename_unlock = array();
-		if (($handle = @fopen("{$filename}", 'r')) !== FALSE) {
-			while (($line = @fgetcsv($handle)) !== FALSE) {
-				if (!empty($line)) {
-					$filename_unlock[$line[0]] = $line[1];
-				}
-			}
-		}
-		if ($handle) {
-			@fclose($handle);
-		}
-
-		if (empty($filename_unlock)) {
-			unlink_if_exists("{$filename}");
-		}
-		return $filename_unlock;
+	$unlocks = [];
+	foreach ($set as $address => $u) {
+		$unlocks[] = ['address' => (string) $address] + $u;
 	}
-	elseif ($mode == 'unlock' && isset($filename_unlock[$remove])) {
-		return;
+	$params = ['requestId' => bin2hex(random_bytes(16)), 'unlocks' => $unlocks];
+	if ($mode === 'exempt') {
+		$params['exempt'] = [$ip];
 	}
-	elseif (empty($remove)) {
-		return;
-	}
-
-	// Add/Remove IP/Domain in unlock file
-	if (($pfb_output = @fopen("{$filename}", 'w')) !== FALSE) {
-		foreach ($filename_unlock as $key => $line) {
-
-			// 'Remove locked IP/Domains' or 'Add existing unlocked IP/Domain' in unlock file
-			if ($mode == 'unlock' || ($mode == 'lock' && $key != $remove)) {
-				@fwrite($pfb_output, "{$key},{$line}\n");
-			}
-		}
-
-		// Add IP/Domain to unlock file
-		if ($mode == 'unlock') {
-			$filename_unlock[$remove] = $r_type;
-			@fwrite($pfb_output, "{$remove},{$r_type}\n");
-		}
-	}
-	if ($pfb_output) {
-		@fclose($pfb_output);
-	}
-
-	if (empty($filename_unlock)) {
-		unlink_if_exists("{$filename}");
-	}
+	$answer = $call('SetTemporaryIPUnlocks', $params, NULL, PFB_CORE_PAGE_TIMEOUT);
+	$error = pfb_update_core_failure($answer);
+	return ['error' => $error, 'sent' => TRUE, 'queued' => $error === NULL && ($answer['body']['queued'] ?? FALSE) === TRUE];
 }
 
 
