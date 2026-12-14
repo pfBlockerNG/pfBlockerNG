@@ -491,3 +491,38 @@ func TestAnIPHoleJobFailureNamesOnlyTheJobsReason(t *testing.T) {
 		t.Errorf("ipHoleJobReason of no output = %q, want empty", got)
 	}
 }
+
+// Scenario: a Core that was down when an IP unlock expired puts the address back as it starts.
+//
+// GIVEN 192.0.2.1 unlocked from pfB_Abuse_v4 for a minute, and Core stopped
+// WHEN Core starts again a minute after the expiry, with no wait of its clock ever ending
+// THEN the Outpost puts the address back and Core holds no unlock.
+func TestACoreStartedAfterAnIPUnlocksExpiryPutsTheAddressBackAsItStarts(t *testing.T) {
+	now := time.Unix(time.Now().Unix(), 0)
+	clk := useWallClock(t, now)
+	store := holeStore(t)
+	dir := t.TempDir()
+	first := &fakeTables{}
+	h := newIPHoles(store, filepath.Join(dir, "ip-unlocks.pending"), t.Logf)
+	h.job = first.job
+	l := newLedger(store, nil, map[string]func(tempAction) error{ipUnlockKind: h.undo}, t.Logf)
+	h.temp = l
+	ctx, cancel := context.WithCancel(context.Background())
+	l.start(ctx)
+	h.start(ctx)
+	exp := now.Add(time.Minute)
+	if _, err := h.set(ipUnlockRequest{Unlocks: []update.IPHole{hole("192.0.2.1", "pfB_Abuse_v4", exp)}}); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	h.close()
+	l.close()
+
+	clk.mu.Lock()
+	clk.now, clk.waits = exp.Add(time.Minute), nil // the waits the stopped Core asked for never end
+	clk.mu.Unlock()
+	tables := &fakeTables{}
+	newHoles(t, store, nil, tables, dir)
+	waitFor(t, func() bool { return slices.Equal(tables.did(), []string{"restore pfB_Abuse_v4 192.0.2.1"}) })
+	waitFor(t, func() bool { return len(storedHoles(t, store)) == 0 })
+}
