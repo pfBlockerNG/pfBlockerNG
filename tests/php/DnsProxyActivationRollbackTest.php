@@ -2265,6 +2265,30 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		$this->assertSame('on', (string) $this->onDisk(self::TOGGLE, ''));
 	}
 
+	public function testAFollowUpsTurnOffWritesNothingWhenARestartEndsItsStartDuringTheServingProbe(): void
+	{
+		// Given a follow-up's rollback for the start of child 4242, still on record when the turn-off wins the config lock, and a
+		// Status > Services restart whose rc stop removes that record while the locked serving probe runs
+		$this->activate(TRUE);
+		$this->configXmlOnDisk();
+		$record = (string) $GLOBALS['pfb']['dns_proxy_start_child'];
+		file_put_contents($record, "4242\n");
+		$this->proxyLivesButNeverServes();
+		$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = static function () use ($record): bool {
+			@unlink($record);
+			return FALSE;
+		};
+		$GLOBALS['pfb_test_write_config_calls'] = [];
+
+		// When its turn-off runs
+		$turned = pfb_dns_proxy_turn_off('the test', NULL, TRUE, 4242);
+
+		// Then nothing is written: the restart ended the start before the write
+		$this->assertNull($turned);
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+		$this->assertSame('on', (string) $this->onDisk(self::TOGGLE, ''));
+	}
+
 	public function testATurnOffWithNoOwnershipAndNoRecoveryToDoIsNullAndWritesNothing(): void
 	{
 		// Given config.xml and this process agree that the Resolver is restored: no snapshot and no block of ours
