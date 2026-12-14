@@ -42,9 +42,9 @@ final class DnsblCoreUnlocksTest extends TestCase
 	public function testTheSetIsReadFromCoreAsDomainToTypeAndExpiry(): void
 	{
 		[$call] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [
-			['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1900000000], ['domain' => 'b.example', 'type' => 'Python', 'expires' => 1900000000]]])]);
+			['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 4100000000], ['domain' => 'b.example', 'type' => 'Python', 'expires' => 4100000000]]])]);
 		$error = 'unset';
-		$this->assertSame(['a.example' => ['type' => 'DNSBL', 'expires' => 1900000000], 'b.example' => ['type' => 'Python', 'expires' => 1900000000]],
+		$this->assertSame(['a.example' => ['type' => 'DNSBL', 'expires' => 4100000000], 'b.example' => ['type' => 'Python', 'expires' => 4100000000]],
 			pfb_dnsbl_unlocks($call, $error));
 		$this->assertNull($error);
 	}
@@ -60,38 +60,38 @@ final class DnsblCoreUnlocksTest extends TestCase
 	public function testAnEntryThatIsNoDomainOrNoWordOrHasNoExpiryIsLeftOut(): void
 	{
 		[$call] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [
-			['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1900000000], ['domain' => '<b>', 'type' => 'DNSBL', 'expires' => 1900000000],
-			['domain' => 'c.example', 'type' => 'x y', 'expires' => 1900000000], ['domain' => 'd.example', 'type' => 'DNSBL'],
-			['domain' => 'e.example', 'type' => 'DNSBL', 'expires' => '1900000000'], 'junk']])]);
+			['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 4100000000], ['domain' => '<b>', 'type' => 'DNSBL', 'expires' => 4100000000],
+			['domain' => 'c.example', 'type' => 'x y', 'expires' => 4100000000], ['domain' => 'd.example', 'type' => 'DNSBL'],
+			['domain' => 'e.example', 'type' => 'DNSBL', 'expires' => '4100000000'], 'junk']])]);
 		$error = NULL;
-		$this->assertSame(['a.example' => ['type' => 'DNSBL', 'expires' => 1900000000]], pfb_dnsbl_unlocks($call, $error));
+		$this->assertSame(['a.example' => ['type' => 'DNSBL', 'expires' => 4100000000]], pfb_dnsbl_unlocks($call, $error));
 	}
 
 	public function testTheWholeSetIsSentWithItsTypesAndExpiries(): void
 	{
 		[$call, $calls] = self::core([]);
-		$this->assertNull(pfb_dnsbl_unlocks_set($call, ['a.example' => ['type' => 'DNSBL', 'expires' => 1900000000],
-			'b.example' => ['type' => 'Python', 'expires' => 1900000000]]));
+		$this->assertNull(pfb_dnsbl_unlocks_set($call, ['a.example' => ['type' => 'DNSBL', 'expires' => 4100000000],
+			'b.example' => ['type' => 'Python', 'expires' => 4100000000]]));
 		$this->assertSame('SetTemporaryUnlocks', $calls[0][0]);
-		$this->assertSame([['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1900000000], ['domain' => 'b.example', 'type' => 'Python', 'expires' => 1900000000]],
+		$this->assertSame([['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 4100000000], ['domain' => 'b.example', 'type' => 'Python', 'expires' => 4100000000]],
 			$calls[0][1]['unlocks']);
 		$this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $calls[0][1]['requestId']);
 	}
 
 	public function testAnUnlockAddsTheDomainToCoresSetUntilTheChosenExpiry(): void
 	{
-		[$call, $calls] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1900000000]]])]);
-		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'unlock', 'b.example', 'Python', 1900000300));
-		$this->assertSame([['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1900000000], ['domain' => 'b.example', 'type' => 'Python', 'expires' => 1900000300]],
+		[$call, $calls] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 4100000000]]])]);
+		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'unlock', 'b.example', 'Python', 4100000300));
+		$this->assertSame([['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 4100000000], ['domain' => 'b.example', 'type' => 'Python', 'expires' => 4100000300]],
 			$calls[1][1]['unlocks']);
 	}
 
 	public function testALockRemovesTheDomainFromCoresSet(): void
 	{
 		[$call, $calls] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [
-			['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1900000000], ['domain' => 'b.example', 'type' => 'Python', 'expires' => 1900000000]]])]);
+			['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 4100000000], ['domain' => 'b.example', 'type' => 'Python', 'expires' => 4100000000]]])]);
 		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'lock', 'a.example', 'DNSBL'));
-		$this->assertSame([['domain' => 'b.example', 'type' => 'Python', 'expires' => 1900000000]], $calls[1][1]['unlocks']);
+		$this->assertSame([['domain' => 'b.example', 'type' => 'Python', 'expires' => 4100000000]], $calls[1][1]['unlocks']);
 	}
 
 	public function testAConflictIsSaidToThePersonAndNothingElseIsWritten(): void
@@ -101,7 +101,7 @@ final class DnsblCoreUnlocksTest extends TestCase
 			'SetTemporaryUnlocks' => ['status' => 409, 'body' => ['error' => ['code' => 'conflict',
 				'message' => 'an Update is running; ask again after it']], 'error' => NULL],
 		]);
-		$error = pfb_dnsbl_unlock_toggle($call, 'unlock', 'a.example', 'DNSBL', 1900000300);
+		$error = pfb_dnsbl_unlock_toggle($call, 'unlock', 'a.example', 'DNSBL', 4100000300);
 		$this->assertStringContainsString('an Update is running', (string) $error);
 		$this->assertCount(2, $calls);
 	}
@@ -109,13 +109,13 @@ final class DnsblCoreUnlocksTest extends TestCase
 	public function testATogglePerformedOnASetCoreCouldNotGiveSendsNothing(): void
 	{
 		[$call, $calls] = self::core(['GetTemporaryUnlocks' => ['status' => 0, 'body' => NULL, 'error' => 'the Core API is not running']]);
-		$this->assertSame('the Core API is not running', pfb_dnsbl_unlock_toggle($call, 'unlock', 'a.example', 'DNSBL', 1900000300));
+		$this->assertSame('the Core API is not running', pfb_dnsbl_unlock_toggle($call, 'unlock', 'a.example', 'DNSBL', 4100000300));
 		$this->assertCount(1, $calls, 'a set sent without the current one would drop every other unlock');
 	}
 
 	public function testALockOfALockedDomainSendsNothing(): void
 	{
-		[$call, $calls] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1900000000]]])]);
+		[$call, $calls] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 4100000000]]])]);
 		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'lock', 'z.example', 'DNSBL'));
 		$this->assertCount(1, $calls, 'a lock of a locked domain sends nothing');
 	}
@@ -127,10 +127,10 @@ final class DnsblCoreUnlocksTest extends TestCase
 	public function testAnUnlockOfAnUnlockedDomainSendsTheNewlyChosenExpiry(): void
 	{
 		[$call, $calls] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [
-			['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1900086400], ['domain' => 'b.example', 'type' => 'DNSBL', 'expires' => 1900000000]]])]);
-		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'unlock', 'a.example', 'DNSBL', 1900000060));
+			['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 4100086400], ['domain' => 'b.example', 'type' => 'DNSBL', 'expires' => 4100000000]]])]);
+		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'unlock', 'a.example', 'DNSBL', 4100000060));
 		$this->assertCount(2, $calls, 'the unlock must be sent with the newly chosen expiry');
-		$this->assertSame([['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1900000060], ['domain' => 'b.example', 'type' => 'DNSBL', 'expires' => 1900000000]],
+		$this->assertSame([['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 4100000060], ['domain' => 'b.example', 'type' => 'DNSBL', 'expires' => 4100000000]],
 			$calls[1][1]['unlocks']);
 	}
 
@@ -138,9 +138,9 @@ final class DnsblCoreUnlocksTest extends TestCase
 	public function testAnUnlockOfADomainWhoseUnlockExpiredSendsTheNewExpiry(): void
 	{
 		[$call, $calls] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1]]])]);
-		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'unlock', 'a.example', 'DNSBL', 1900000300));
+		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'unlock', 'a.example', 'DNSBL', 4100000300));
 		$this->assertCount(2, $calls, 'the ended unlock must not count as current');
-		$this->assertSame([['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1900000300]], $calls[1][1]['unlocks']);
+		$this->assertSame([['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 4100000300]], $calls[1][1]['unlocks']);
 	}
 
 	/** issue #1508: a posted Unlock duration is one of the presets, otherwise the 5-minute default. */
