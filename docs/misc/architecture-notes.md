@@ -1941,6 +1941,16 @@ FreeBSD-ports RUN_DEPENDS so its presence is contractual, not incidental. PHP ne
 validator sidecars in `store.go`; issue #3977 retired PHP's `pfb_download()` and `pfb_update_check()`). PHP keeps
 `pfb_content_hash()` for its own comparisons.
 
+**Last new content — `{header}.orig.changed`** (issue #4708). Core's feed stage stamps the time a feed's
+published copy was last replaced by different bytes: Unix seconds, written in the same run commit that publishes
+the new copy (`go/pfb_core/update/feedstage/publish.go`, `stampCopy`), so a KILL never splits the stamp from its copy.
+A byte-identical download keeps the stamp, whatever its `Last-Modified` or modification time; a change to a header
+timestamp alone is new content. A feed published before the stamp existed gets `<seconds> since` at its next run: no
+change was seen, only that the copy stood then. The Update log's closing report prints it as the IPv4/6 and DNSBL
+**Last Updated List Summary** on every Update that builds (de-duplication or not): every enabled feed, oldest change
+first, with the stored `.orig.lastmod` as a second column (`go/pfb_core/update/lastupdated.go`). The feed folders'
+prunes remove it with the feed's other files.
+
 **Normalize layer (issue #1797)** — a second, *processing-level* change-detection point sits
 ABOVE the wire-byte sidecar: Core's `feedparse.NormalizeFile()` derives `{header}.norm` from
 `{header}.orig` on demand (a BOM-marked UTF-16 file decoded to UTF-8, every other encoding used
