@@ -114,14 +114,18 @@ trait DnsProxyReadySeedTrait
 	}
 
 	/**
-	 * issue #4671: a start that failed: its process lives and never publishes the marker, and the gateway's log holds the error it logged
-	 * (its supervisor restarts it). A live process that never serves and logs nothing is still making its start, which is no failure.
-	 * The lines are appended, after any size a caller took before the start.
+	 * issue #4671: a start that failed: its gateway keeps exiting without ever publishing the marker, and its supervisor (daemon(8))
+	 * starts it again each time, so every look at the pidfile finds a new live child. A live child that stays the same and never
+	 * serves is still making its start, which is no failure.
 	 */
 	private function proxyStartFails(string $child = '4242'): void
 	{
 		$this->proxyLivesButNeverServes($child);
-		file_put_contents((string) $GLOBALS['pfb']['dns_proxy_log'], "starting pid {$child}\npfb_dns_gateway: the decider exited\n", FILE_APPEND);
+		$pidfile = $this->proxyPidfile();
+		$GLOBALS['pfb_test_valid_pids'][$pidfile] = static function () use ($pidfile): bool {
+			file_put_contents($pidfile, ((int) file_get_contents($pidfile) + 1) . "\n");
+			return TRUE;
+		};
 	}
 
 	/**
@@ -138,7 +142,7 @@ trait DnsProxyReadySeedTrait
 	private function clearProxyFiles(): void
 	{
 		// issue #4671: the log size a start was confirmed from belongs to that test's start
-		@unlink((string) $GLOBALS['pfb']['dns_proxy_start_since']);
+		@unlink((string) $GLOBALS['pfb']['dns_proxy_start_child']);
 		@unlink($this->proxyPidfile());
 		@unlink($this->proxyMarker());
 		unset($GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()], $GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE]);

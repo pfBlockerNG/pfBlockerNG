@@ -94,7 +94,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		mkdir("{$this->tmp}/dnsdir", 0777, TRUE);
 		// issue #4671: a gateway error an earlier test logged, or the log size its start was confirmed from, must not decide this one's
 		@unlink((string) $GLOBALS['pfb']['dns_proxy_log']);
-		@unlink((string) $GLOBALS['pfb']['dns_proxy_start_since']);
+		@unlink((string) $GLOBALS['pfb']['dns_proxy_start_child']);
 		$GLOBALS['config'] = [];
 		$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
 		$GLOBALS['g']['varrun_path'] = $this->tmp;
@@ -163,15 +163,16 @@ final class DnsProxyActivationRollbackTest extends TestCase
 				$this->proxyServes();
 				$this->seedRunningGateway();
 			} elseif ($this->behaviour === 'lives') {
-				// Alive, as the supervisor keeps its child alive between restarts, and never publishing the marker; each probe of the
-				// readiness wait notes whether the config lock is held (the budget is 0 under test, so a wait probes once and only its
-				// caller tells it from the rollback's one-shot recheck under the lock)
+				// Alive, as the supervisor keeps a child alive between restarts, a new one each time, and never publishing the marker;
+				// each probe of the readiness wait notes whether the config lock is held (the budget is 0 under test, so a wait probes
+				// once and only its caller tells it from the rollback's one-shot recheck under the lock)
 				$this->proxyStartFails();
-				$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = function (): bool {
+				$replaced = $GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()];
+				$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = function () use ($replaced): bool {
 					if (in_array('pfb_dns_proxy_await_ready', array_column(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS), 'function'), TRUE)) {
 						$this->lockHeldWhileWaiting[] = !empty($GLOBALS['pfb_test_lock_held']);
 					}
-					return TRUE;
+					return $replaced();
 				};
 			} else {
 				$this->clearProxyFiles();
@@ -2285,24 +2286,24 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	}
 
 	/**
-	 * @return array<string,array{list<string>,list<string>,string,bool}> the gateway lines an older start logged, the lines this start logged
-	 *         after the size was taken, the quote its notice carries, and whether this start's gateway still lives (issue #4671: one that
-	 *         lives and logged no error is still starting, so the one with no error of its own has exited)
+	 * @return array<string,array{list<string>,list<string>,string}> the gateway lines an older start logged, the lines this start logged
+	 *         after the size was taken, and the quote its notice carries
 	 */
 	public static function gatewayErrorsAroundTheStart(): array
 	{
 		return [
-			'an error of an older start and none from this start' => [['pfb_dns_gateway: old error'], ['listening udp+tcp 127.0.0.1:53'], '', FALSE],
-			'an error of an older start and this start\'s own' => [['pfb_dns_gateway: old error'], ['pfb_dns_gateway: this start'], ' (last gateway error: pfb_dns_gateway: this start)', TRUE],
+			'an error of an older start and none from this start' => [['pfb_dns_gateway: old error'], ['listening udp+tcp 127.0.0.1:53'], ''],
+			'an error of an older start and this start\'s own' => [['pfb_dns_gateway: old error'], ['pfb_dns_gateway: this start'], ' (last gateway error: pfb_dns_gateway: this start)'],
 		];
 	}
 
 	#[DataProvider('gatewayErrorsAroundTheStart')]
-	public function testAFailedConfirmationQuotesOnlyTheGatewayErrorOfItsOwnStartAndRollsBack(array $before, array $after, string $quote, bool $lives): void
+	public function testAFailedConfirmationQuotesOnlyTheGatewayErrorOfItsOwnStartAndRollsBack(array $before, array $after, string $quote): void
 	{
-		// Given a log with an error of an older start, the size taken, and what this start logged after it
+		// Given a start that failed (its supervisor keeps replacing its gateway), a log with an error of an older start, the size taken,
+		// and what this start logged after it
 		$this->activate(TRUE);
-		$this->seedProxy('4242', NULL, $lives);
+		$this->proxyStartFails();
 		$log = $GLOBALS['pfb']['dns_proxy_log'];
 		try {
 			file_put_contents($log, implode("\n", $before) . "\n");

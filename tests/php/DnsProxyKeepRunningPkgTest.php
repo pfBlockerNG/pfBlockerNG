@@ -151,10 +151,11 @@ final class DnsProxyKeepRunningPkgTest extends TestCase
 		// Given a live gateway that never publishes its marker, and an rc script the package changed
 		$result = $this->runUnderPkg(['op' => 'ensure', 'proxy' => 'lives', 'rc' => 'stale']);
 
-		// Then the pass is not taken as quiet: the full confirmation runs and, the gateway not ready and with no error logged, reports
-		// it still starting (issue #4671)
+		// Then the pass is not taken as quiet: the full confirmation runs and, the gateway not ready and no start of it on record
+		// (issue #4671: only a start a confirmation made or recorded can still be starting), rolls it back
 		$this->assertFalse($result['returned']);
-		$this->assertStringContainsString('pfB-DNS is still starting', $result['log']);
+		$this->assertStringContainsString('did not become ready', $result['log']);
+		$this->assertStringNotContainsString('pfB-DNS is still starting', $result['log']);
 	}
 
 	public function testAReloadStartsADeadProxyEvenUnderAPackageOperation(): void
