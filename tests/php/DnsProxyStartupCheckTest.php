@@ -1391,17 +1391,26 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($GLOBALS['pfb_test_file_notices'], 'id'));
 	}
 
-	public function testTheRcStopRemovesTheStartRecordSoAFollowUpKnowsItsStartWasEnded(): void
+	public function testTheRcStopRemovesTheStartRecordBeforeItSignalsTheProxy(): void
 	{
 		// Given the generated rc script
 		$this->box();
+		$rc = (string) file_get_contents(PFB_DNS_PROXY_RCFILE);
 
-		// Then its stop removes the start record with the pidfiles: any intentional stop or restart, from PHP or Status > Services,
-		// ends the start a follow-up watches
+		// Then its stop removes the start record before its first signal: any intentional stop or restart, from PHP or Status >
+		// Services, ends the start a follow-up watches before the follow-up can see its child gone
+		$this->assertSame(1, preg_match(
+			'#/bin/rm -f \'?' . preg_quote((string) $GLOBALS['pfb']['dns_proxy_start_child'], '#') . '\'?\n#',
+			$rc, $removed, PREG_OFFSET_CAPTURE
+		));
+		$signal = strpos($rc, '/bin/kill -TERM');
+		$this->assertNotFalse($signal);
+		$this->assertLessThan($signal, $removed[0][1]);
+
+		// And the pidfiles are still removed once the proxy is gone
 		$this->assertMatchesRegularExpression(
-			'#/bin/rm -f ' . preg_quote(PFB_DNS_PROXY_DAEMON_PIDFILE, '#') . ' ' . preg_quote(PFB_DNS_PROXY_PIDFILE, '#') . ' \'?'
-			. preg_quote((string) $GLOBALS['pfb']['dns_proxy_start_child'], '#') . '\'?\n#',
-			(string) file_get_contents(PFB_DNS_PROXY_RCFILE)
+			'#/bin/rm -f ' . preg_quote(PFB_DNS_PROXY_DAEMON_PIDFILE, '#') . ' ' . preg_quote(PFB_DNS_PROXY_PIDFILE, '#') . '\n#',
+			$rc
 		);
 	}
 
