@@ -153,7 +153,11 @@ def test_filter_reload_healthy_pass_reaches_finite_terminal_state(deployed_vm: S
     assert elapsed < _HEALTHY_SALVAGE_CEILING, f"stuck/environment: a healthy detached pass took {elapsed:.1f}s"
     # issue #3728: the detached reload may build the table after the pass returned
     assert h.wait_until(
-        lambda: h.member_present(h.pfctl_table_members(deployed_vm, spec.alias), inert_ip),
+        # a table the reload has not built yet is no member: its show would fail
+        lambda: (
+            spec.alias in h.pfctl_tables(deployed_vm)
+            and h.member_present(h.pfctl_table_members(deployed_vm, spec.alias), inert_ip)
+        ),
         timeout=60.0,
         interval=2.0,
     ), f"the reload did not put {inert_ip} in {spec.alias} (finite terminal state not reached)"
