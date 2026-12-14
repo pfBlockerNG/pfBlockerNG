@@ -2738,6 +2738,7 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
         assert f"DNSBLWT|add|{domain}|{dnsbl_type}" in panel, (
             f"Precondition failed: Unlocked panel missing plus for {domain}: {panel!r}"
         )
+        update_before = helpers.core_update_view(vm)["update"]
 
         resp = _post_action(
             webui,
@@ -2760,6 +2761,8 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
             interval=1.0,
             what=f"the apply Update ends the unlock of {domain} with its whitelist entry",
         )
+        # its build publishes before the Update ends; Core refuses unlock writes until then
+        helpers.await_core_update_end(vm, before=update_before)
 
         after = webui.get(ALERTS_PAGE)
         assert not looks_like_login_page(after.text), "alerts GET returned login form after whitelist (session lost)"
