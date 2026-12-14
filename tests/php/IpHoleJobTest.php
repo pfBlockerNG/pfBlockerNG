@@ -244,7 +244,8 @@ SH
 
 		$this->assertSame(0, $this->hole('punch', '2001:db8::1'));
 
-		$this->assertSame('delete|pfB_Test_v6|2001:db8::/126', end($this->calls()));
+		$calls = $this->calls();
+		$this->assertSame('delete|pfB_Test_v6|2001:db8::/126', end($calls));
 		$mirror = $this->mirrored();
 		$this->assertNotContains('2001:db8::/126', $mirror);
 		foreach ($mirror as $row) {
@@ -254,7 +255,8 @@ SH
 
 		$this->assertSame(0, $this->hole('restore', '2001:db8::1'));
 
-		$this->assertSame('add|pfB_Test_v6|2001:db8::1', end($this->calls()));
+		$calls = $this->calls();
+		$this->assertSame('add|pfB_Test_v6|2001:db8::1', end($calls));
 		$this->assertContains('2001:db8::1', $this->mirrored());
 	}
 
