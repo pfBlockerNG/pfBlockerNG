@@ -1041,7 +1041,7 @@ An entry with `"lock": true` is a temporary lock instead (issue #1508: the page'
 a `lock` row: pfB-DNS blocks a name a feed lists under that domain though the whitelist allows it, and the entry closest to
 the name wins between a lock and an unlock. A lock follows the unlock's rules: it lasts until its `expires`, Updates keep it
 (the whitelist does not end it), and its ledger row has the `kind` `dnsbl-lock`, whose timer republishes the manifest without
-that domain's lock row of that expiry. A set names each domain once, ignoring case and a trailing dot; a second entry is
+that domain's lock row of that expiry. A set names each domain once, ignoring case and leading or trailing dots; a second entry is
 `invalid_argument` on its `unlocks[<i>].domain`.
 
 | Params | Reply |
