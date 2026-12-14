@@ -13773,7 +13773,8 @@ function pfb_dnsbl_control(string $cmd, string $ip = '', string $duration = ''):
 
 /**
  * The temporary DNSBL unlocks Core holds (#3977, owner 2026-11-27: Core's set is the Alerts page's source of truth), as
- * domain => ['type' => type, 'expires' => Unix seconds], plus 'lock' => TRUE for a temporary lock (issue #1508); an entry that is no domain, whose type is no word or
+ * domain => ['type' => type, 'expires' => Unix seconds], plus 'lock' => TRUE for a temporary lock (issue #1508); an entry
+ * that is no domain, whose type is no word or
  * that has no expiry or one already past (it has ended) is left out. A Core that does not answer gives none, and
  * $error says why, as one line; it is NULL otherwise. The call is bounded by PFB_CORE_PAGE_TIMEOUT.
  *
@@ -13793,17 +13794,15 @@ function pfb_dnsbl_unlocks(callable $call, ?string &$error = NULL): array {
 		$expires = is_array($u) && is_int($u['expires'] ?? NULL) ? $u['expires'] : 0;
 		if ($domain !== '' && $type !== '' && $expires > $now && preg_match('/^\w{1,64}$/', $type) === 1 &&
 		    !empty(pfb_filter($domain, PFB_FILTER_DOMAIN, 'pfb_dnsbl_unlocks'))) {
-			$set[$domain] = ['type' => $type, 'expires' => $expires];
-			if (($u['lock'] ?? FALSE) === TRUE) {
-				$set[$domain]['lock'] = TRUE;
-			}
+			$set[$domain] = ['type' => $type, 'expires' => $expires] + (($u['lock'] ?? FALSE) === TRUE ? ['lock' => TRUE] : []);
 		}
 	}
 	return $set;
 }
 
 /**
- * Hand Core the whole set of temporary DNSBL unlocks and locks, domain => ['type', 'expires', 'lock'?] (SetTemporaryUnlocks, issues #4264, #1508): NULL once Core took it,
+ * Hand Core the whole set of temporary DNSBL unlocks and locks, domain => ['type', 'expires', 'lock'?]
+ * (SetTemporaryUnlocks, issues #4264, #1508): NULL once Core took it,
  * otherwise why not, as one line to show. The call is bounded by PFB_CORE_PAGE_TIMEOUT.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
@@ -13812,7 +13811,7 @@ function pfb_dnsbl_unlocks(callable $call, ?string &$error = NULL): array {
 function pfb_dnsbl_unlocks_set(callable $call, array $set): ?string {
 	$unlocks = [];
 	foreach ($set as $domain => $u) {
-		$unlocks[] = ['domain' => (string) $domain, 'type' => $u['type'], 'expires' => $u['expires']] + (empty($u['lock']) ? [] : ['lock' => TRUE]);
+		$unlocks[] = ['domain' => (string) $domain] + $u;
 	}
 	return pfb_update_core_failure($call('SetTemporaryUnlocks', ['requestId' => bin2hex(random_bytes(16)), 'unlocks' => $unlocks],
 		NULL, PFB_CORE_PAGE_TIMEOUT));
