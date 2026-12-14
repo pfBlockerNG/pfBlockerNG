@@ -1957,10 +1957,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							} elseif (strpos($line, ' AAAA ') !== FALSE) {
 								$safesearch_hosts[$domain]['AAAA'] = $host_ip;
 
-							// CNAME SafeSearch (duckduckgo.com / pixabay.com): redirected in
-							// Python via a cache-planted CNAME the iterator chases (issue
-							// #149). Store a 'cname' entry; the CSV writer below bakes the
-							// target's A/AAAA as the #2 fallback.
+							// CNAME SafeSearch (Google, Yandex, DuckDuckGo, Pixabay): redirected
+							// in Python by a CNAME planted in the upstream reply, which the
+							// iterator chases (issue #149). Store a 'cname' entry;
+							// pfb_ss_csv_build() bakes the target's A/AAAA as the fallback.
 							} elseif (strpos($line, ' CNAME ') !== FALSE) {
 								$cname = trim(str_replace('CNAME ', '', strstr($line, 'CNAME', FALSE)));
 								$safesearch_hosts[$domain]['A'] = 'cname';

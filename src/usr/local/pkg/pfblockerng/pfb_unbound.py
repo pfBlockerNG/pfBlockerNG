@@ -8182,7 +8182,7 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                     qstate.ext_state[id] = MODULE_FINISHED
                     return True
 
-                # CNAME redirect (duckduckgo.com / pixabay.com): Unbound will not chase a
+                # CNAME redirect (every 'cname' row): Unbound will not chase a
                 # CNAME we hand it here (issue #149 / unbound #976), so it goes in place of
                 # the upstream's reply (plant_safesearch_cname). inplace_cb_query_response keeps
                 # the name's real answer out of the cache, so the query does reach the upstream.
@@ -8458,7 +8458,7 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
         return True
 
     if event == MODULE_EVENT_MODDONE:
-        # SafeSearch CNAME redirect (duckduckgo.com / pixabay.com).
+        # SafeSearch CNAME redirect (every 'cname' row).
         if qstate_valid and pfb["safeSearchDB"]:
             isSafeSearch = safesearch_entry(q_name_original)
             if isSafeSearch is not None and isSafeSearch["A"] == "cname":
