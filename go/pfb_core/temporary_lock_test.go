@@ -50,14 +50,13 @@ func TestATemporaryLockEndsAtItsOwnExpiryNotAtTheNextMinute(t *testing.T) {
 		strconv.FormatInt(expires.Unix(), 10)+`,"lock":true}]}`), 200, `{}`)
 	waitFor(t, func() bool { return h.blocked("relocked.example") })
 
-	waitFor(t, func() bool {
-		clk.set(expires) // a wait asked for after the last move fires on the next one
-		return h.forwarded("relocked.example")
-	})
+	clk.set(expires) // the waits were asked for before the Set answered and pfB-DNS blocked
+	waitFor(t, func() bool { return h.forwarded("relocked.example") })
 	store := resources.Open(storeDir)
-	if got, err := dnsbl.Unlocks(store); err != nil || len(got) != 0 {
-		t.Errorf("after the expiry the manifest holds %v (%v), want no lock", got, err)
-	}
+	waitFor(t, func() bool { // the timer's undo republishes the manifest after pfB-DNS read the locks again
+		got, err := dnsbl.Unlocks(store)
+		return err == nil && len(got) == 0
+	})
 	reread := newLedger(store, nil, nil, t.Logf)
 	waitFor(t, func() bool { return len(ledgerHolds(t, reread)) == 0 }) // the undo removes the entry after it ends the lock
 }
