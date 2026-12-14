@@ -1166,4 +1166,60 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertSame(['pfBlockerNG DNS Proxy'], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
 	}
 
+	public function testAStalePidfileOfADeadChildIsNotTakenAsTheStartsChild(): void
+	{
+		// Given a start whose wait begins while the pidfile still names a dead earlier child (the boot hook runs the start and its
+		// check side by side, and the start removes the stale pidfile only after its lock), and whose new child then loads, live
+		$this->box();
+		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
+		$this->proxyLivesButNeverServes('4100');
+		$calls = 0;
+		$pidfile = $this->proxyPidfile();
+		$probe = static function () use (&$calls, $pidfile): bool {
+			if (++$calls === 1) {
+				return FALSE;
+			}
+			file_put_contents($pidfile, "4242\n");
+			return TRUE;
+		};
+		$GLOBALS['pfb_test_valid_pids'][$pidfile] = $probe;
+		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = $probe;
+		[$clock, $confirm] = $this->clockedConfirm();
+
+		// When the activation that made the start confirms it
+		$ready = $confirm(pfb_dns_proxy_log_size());
+
+		// Then the dead PID is not the start's child: the live one still loading is, so it is still starting
+		$this->assertFalse($ready);
+		$this->assertSame([[self::ID, $this->stillStartingText()]], $this->standing());
+	}
+
+	public function testTheStartsChildIsRecordedOnceItsWaitSeesItNotWhenTheWaitEnds(): void
+	{
+		// Given a start whose live child loads through the whole wait, and a look at the record while that wait still runs (where a
+		// cron tick confirming meanwhile would judge the start)
+		$this->box();
+		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
+		$this->proxyLivesButNeverServes();
+		$record = (string) $GLOBALS['pfb']['dns_proxy_start_child'];
+		$seen = [];
+		$calls = 0;
+		$probe = static function () use (&$calls, &$seen, $record): bool {
+			if (++$calls === 4) {
+				$seen[] = trim((string) @file_get_contents($record));
+			}
+			return TRUE;
+		};
+		$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = $probe;
+		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = $probe;
+		[$clock, $confirm] = $this->clockedConfirm();
+
+		// When the activation that made the start confirms it
+		$this->assertFalse($confirm(pfb_dns_proxy_log_size()));
+
+		// Then the record already named its child during the wait
+		$this->assertSame(['4242'], $seen);
+		$this->assertSame([[self::ID, $this->stillStartingText()]], $this->standing());
+	}
+
 }
