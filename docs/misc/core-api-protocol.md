@@ -1241,8 +1241,12 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   `ip-holes` resource before the Outpost's `iphole` job takes the address out of the live table and the table's alias
   file, so a Core that stops in between still puts it back. An unlock the set no longer names is put back by the `iphole`
   job when the table's set still covers the address, then dropped; one whose put-back fails stays held, so its undo
-  puts the address back at its expiry, and the rest of the request is still carried out. An address in `exempt` (a
-  suppression or a permit now covers it) is dropped without being put back.
+  puts the address back at its expiry, and the rest of the request is still carried out. A failed put-back of an unlock
+  that has already expired is left to its undo, which the ledger retries: it is logged, not reported in the reply. Which
+  unlocks to punch is worked out under the gate, against the unlocks Core holds then, so a request sent while an earlier
+  one is still putting the same address back still punches it. An address in `exempt` (a suppression or a permit now
+  covers it) is dropped without being put back. A Core that stops runs no further job and keeps the request for its next
+  start.
 - The reply waits at most 3 s for the jobs, well within the page's own wait; past that it is `{"queued": true}` and Core
   still carries the request out. While an Update or another holder of the Update gate (the log trim, `RemoveData`) has
   the gate, the reply is `{"queued": true}` and Core carries the request out as soon as the gate is given back; it is also
