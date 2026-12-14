@@ -1275,10 +1275,7 @@ if (isset($_POST) && !empty($_POST)) {
 					}
 				}
 
-				// Remove the Domain from Core's temporary unlocks (#3977)
-				if (isset($dnsbl_unlock[$entry])) {
-					pfb_dnsbl_unlock_toggle('pfb_core_call', 'lock', $entry, $dnsbl_unlock[$entry]['type']);
-				}
+				// issue #1508: a temporary unlock of the Domain runs to its expiry
 
 				$data = '';
 				foreach ($clists['dnsblwhitelist']['data'] as $line) {
