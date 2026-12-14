@@ -143,6 +143,26 @@ final class DnsblCoreUnlocksTest extends TestCase
 		$this->assertSame([['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 4100000300]], $calls[1][1]['unlocks']);
 	}
 
+	/** issue #1508: a Relock of a whitelisted domain adds a temporary lock of it, until the chosen expiry, to Core's set. */
+	public function testARelockAddsATemporaryLockOfTheDomainUntilTheChosenExpiry(): void
+	{
+		[$call, $calls] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1900000000]]])]);
+		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'relock', 'w.example', 'DNSBL', 1900000060));
+		$this->assertSame([['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1900000000],
+			['domain' => 'w.example', 'type' => 'DNSBL', 'expires' => 1900000060, 'lock' => TRUE]], $calls[1][1]['unlocks']);
+	}
+
+	/** issue #1508: a temporary lock is read back as one and sent back unchanged with the next change of the set. */
+	public function testATemporaryLockIsReadBackAndSentUnchanged(): void
+	{
+		$lock = ['domain' => 'w.example', 'type' => 'DNSBL', 'expires' => 1900000000, 'lock' => TRUE];
+		[$call, $calls] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [$lock]])]);
+		$error = NULL;
+		$this->assertSame(['w.example' => ['type' => 'DNSBL', 'expires' => 1900000000, 'lock' => TRUE]], pfb_dnsbl_unlocks($call, $error));
+		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'unlock', 'b.example', 'DNSBL', 1900000300));
+		$this->assertSame([$lock, ['domain' => 'b.example', 'type' => 'DNSBL', 'expires' => 1900000300]], $calls[2][1]['unlocks']);
+	}
+
 	/** issue #1508: a posted Unlock duration is one of the presets, otherwise the 5-minute default. */
 	public function testTheUnlockDurationIsAPresetOrTheDefault(): void
 	{
