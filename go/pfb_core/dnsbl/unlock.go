@@ -12,14 +12,16 @@ import (
 // Unlock is one temporary unlock: the domain, and its type, the label the Alerts page shows and sends back on Lock (#3977:
 // Core's set is the page's source of truth). pfB-DNS reads the domain alone.
 type Unlock struct {
-	Domain string `json:"domain"`
-	Type   string `json:"type"`
+	Domain  string `json:"domain"`
+	Type    string `json:"type"`
+	Expires int64  `json:"expires,omitempty"` // Unix seconds: the unlock ends at this time (issue #1508)
 }
 
 type unlockRow struct {
-	Kind   string `json:"kind"`
-	Domain string `json:"domain"`
-	Type   string `json:"type,omitempty"`
+	Kind    string `json:"kind"`
+	Domain  string `json:"domain"`
+	Type    string `json:"type,omitempty"`
+	Expires int64  `json:"expires,omitempty"`
 }
 
 // Unlocks are the unlock rows of the current dnsbl/manifest, in row order: the temporary unlocks Core holds. A store that
@@ -39,7 +41,7 @@ func Unlocks(store *resources.Store) ([]Unlock, error) {
 			return nil, err
 		}
 		if r.Kind == "unlock" {
-			out = append(out, Unlock{Domain: r.Domain, Type: r.Type})
+			out = append(out, Unlock{Domain: r.Domain, Type: r.Type, Expires: r.Expires})
 		}
 	}
 	return out, nil
@@ -71,7 +73,7 @@ func SetUnlocks(store *resources.Store, unlocks []Unlock) (generation uint64, ok
 		}
 	}
 	for _, u := range unlocks {
-		rows = append(rows, jsonLine(unlockRow{"unlock", u.Domain, u.Type}))
+		rows = append(rows, jsonLine(unlockRow{"unlock", u.Domain, u.Type, u.Expires}))
 	}
 	var raw map[string]json.RawMessage // kept verbatim: the same rows advance no generation
 	if err := json.Unmarshal(cur.Metadata, &raw); err != nil {
