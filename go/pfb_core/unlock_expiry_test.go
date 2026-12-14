@@ -142,7 +142,11 @@ func TestATemporaryUnlockEndsAtItsExpiryAndTheDomainIsBlockedAgain(t *testing.T)
 	waitFor(t, func() bool { return h.forwarded("locked.example") })
 
 	now.Store(expires)
-	minute <- time.Unix(expires, 0)
+	select {
+	case minute <- time.Unix(expires, 0):
+	case <-time.After(watchdog):
+		t.Fatalf("STUCK: the minute check took no tick within the %v watchdog", watchdog)
+	}
 	waitFor(t, func() bool { return h.blocked("locked.example") })
 	if got, err := dnsbl.Unlocks(resources.Open(storeDir)); err != nil || len(got) != 0 {
 		t.Errorf("after the expiry the manifest unlocks %v (%v), want none", got, err)
