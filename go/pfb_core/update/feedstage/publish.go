@@ -62,29 +62,54 @@ var clearable = append(slices.Clone(seeded), ".fail")
 const ChangedStamp = ".orig.changed"
 
 // stampCopy gives the run's copy of the feed stem its ChangedStamp, which the commit publishes with it: now when the copy
-// differs from the published one, "now since" when it is the same and has no stamp yet; otherwise the stamp stands.
+// differs from the published one, "now since" when it is the same and has no valid stamp; otherwise the stamp stands. A copy
+// that is the same keeps its stamp whatever fails. Otherwise a stamp that cannot be written is removed, and only when that
+// fails too is the error returned: the publish then fails, rather than publish the stamp of another copy.
 func stampCopy(dir, run, stem string, now time.Time) error {
+	path := filepath.Join(run, stem+ChangedStamp)
+	same, err := writeStamp(dir, run, stem, path, now)
+	if err == nil || same {
+		return nil
+	}
+	return removeIfExists(path)
+}
+
+func writeStamp(dir, run, stem, path string, now time.Time) (same bool, err error) {
 	info, err := regularFile(filepath.Join(run, stem+".orig"))
 	if info == nil {
-		return err
+		return false, err
 	}
-	same, err := sameCopy(filepath.Join(dir, stem+".orig"), filepath.Join(run, stem+".orig"), info)
+	same, err = sameCopy(filepath.Join(dir, stem+".orig"), filepath.Join(run, stem+".orig"), info)
 	if err != nil {
-		return err
+		return false, err
 	}
-	path := filepath.Join(run, stem+ChangedStamp)
 	value := strconv.FormatInt(now.Unix(), 10)
 	if same {
-		if stamped, err := regularFile(path); stamped != nil || err != nil {
-			return err
+		stamped, err := regularFile(path)
+		if err != nil {
+			return true, err
+		}
+		if stamped != nil {
+			text, err := os.ReadFile(path)
+			if _, _, ok := ParseStamp(string(text)); ok || err != nil {
+				return true, err
+			}
 		}
 		value += " since"
 	}
 	staged, err := stageOutput(run, func(w io.Writer) error { _, err := io.WriteString(w, value); return err })
 	if err != nil {
-		return err
+		return same, err
 	}
-	return rename(staged, path)
+	return same, rename(staged, path)
+}
+
+// ParseStamp reads the text of a ChangedStamp: its Unix seconds, and whether it is a "since" stamp. ok is false for text
+// that is no stamp, or a time not after the epoch.
+func ParseStamp(text string) (secs int64, since, ok bool) {
+	head, since := strings.CutSuffix(strings.TrimSpace(text), " since")
+	secs, err := strconv.ParseInt(head, 10, 64)
+	return secs, since, err == nil && secs > 0
 }
 
 // sameCopy reports whether the run's copy, at staged with info, holds the bytes of the published one.

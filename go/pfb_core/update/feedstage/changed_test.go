@@ -5,10 +5,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -129,7 +131,7 @@ func TestAFeedWithNoStampIsStampedSinceItsNextRun(t *testing.T) {
 // Scenario: issue #4708, the stamp and the copy it describes are one publication.
 // GIVEN a published custom list
 // WHEN its new text is committed THEN the COMMIT that renames the new copy into place renames its new stamp too, and
-// Recover accepts that COMMIT, so a KILL after it rolls both forward and one before it leaves both as they were.
+// Recover reads that COMMIT as a valid one, so it would finish the stamp together with the copy.
 func TestTheStampIsPublishedInTheCommitOfItsCopy(t *testing.T) {
 	stage := testStage(t)
 	dir := stage.Paths.FeedDir
@@ -156,6 +158,93 @@ func TestTheStampIsPublishedInTheCommitOfItsCopy(t *testing.T) {
 	for _, name := range []string{"Test_custom_v4.orig", "Test_custom_v4.orig.changed"} {
 		if !slices.Contains(ops, commitOp{"rename", name}) {
 			t.Errorf("the COMMIT %v does not rename %s", ops, name)
+		}
+	}
+}
+
+// failOnce makes the first fault seam call of op on path fail with EIO, once armed.
+func failOnce(t *testing.T, armed *bool, calls map[[2]string]bool) {
+	t.Helper()
+	withFault(t, func(op, path string) error {
+		key := [2]string{op, path}
+		if *armed && calls[key] {
+			delete(calls, key)
+			return syscall.EIO
+		}
+		return nil
+	})
+}
+
+// Scenario: issue #4708, a stamp that cannot be written never describes another copy.
+// GIVEN a published custom list with a stamp
+// WHEN new text is published but the run cannot compare its copy with the published one THEN the stale stamp is removed
+// in the same publish
+// WHEN the removal of the run's stamp fails as well THEN the run fails at publish and the feed folder keeps its baseline
+// WHEN the text is unchanged and the stamp cannot be read THEN the stamp stands.
+func TestAStampThatCannotBeWrittenNeverDescribesAnotherCopy(t *testing.T) {
+	stage := testStage(t)
+	dir := stage.Paths.FeedDir
+	orig := filepath.Join(dir, "Test_custom_v4.orig")
+	stamp := filepath.Join(dir, "Test_custom_v4"+ChangedStamp)
+	runStamp := filepath.Join(dir, runPrefix+"Test_custom_v4", "Test_custom_v4"+ChangedStamp)
+	feed := Feed{ID: "custom:ipv4:Test", Kind: "ipv4", Name: "Test_custom_v4", State: "enabled", Format: "auto", Custom: true}
+	const old = "1000000000"
+	armed := false
+	saved := step
+	t.Cleanup(func() { step = saved })
+	step = func(name string) { armed = armed || name == "custom-staged" }
+
+	writeFile(t, orig, "203.0.113.1\n")
+	writeFile(t, stamp, old)
+	failOnce(t, &armed, map[[2]string]bool{{"lstat", orig}: true})
+	feed.CustomText = "203.0.113.2\n"
+	if r := run(stage, feed, "none"); r.Disposition != "changed" {
+		t.Fatalf("the run whose copy cannot be compared = %+v, want changed", r)
+	}
+	if _, err := os.Lstat(stamp); err == nil {
+		t.Errorf("the new copy was published beside the stamp %q of the old one", readFile(t, stamp))
+	}
+
+	writeFile(t, stamp, old)
+	baseline := publishedState(t, dir)
+	armed = false
+	failOnce(t, &armed, map[[2]string]bool{{"lstat", orig}: true, {"remove", runStamp}: true})
+	feed.CustomText = "203.0.113.3\n"
+	if r := run(stage, feed, "none"); r.Disposition != "failed" || r.Stage != "publish" || r.Reason != "parsed_publish_failed" {
+		t.Errorf("the run whose stale stamp cannot be removed = %+v, want failed at publish with parsed_publish_failed", r)
+	}
+	if got := publishedState(t, dir); !reflect.DeepEqual(got, baseline) {
+		t.Errorf("the feed folder is\n %q\nwant the baseline\n %q", got, baseline)
+	}
+	runLeftovers(t, dir, "after the failed publish")
+
+	feed.CustomText = readFile(t, orig)
+	armed = true
+	failOnce(t, &armed, map[[2]string]bool{{"lstat", runStamp}: true})
+	if r := run(stage, feed, "none"); r.Disposition == "failed" {
+		t.Fatalf("the unchanged run = %+v", r)
+	}
+	if got, err := os.ReadFile(stamp); err != nil || string(got) != old {
+		t.Errorf("after an unchanged run that could not read the stamp it is %q (%v), want %q kept", got, err, old)
+	}
+}
+
+// Scenario: issue #4708, a stamp that is no stamp is repaired.
+// GIVEN a published custom list whose stamp is not Unix seconds, or is not after the epoch
+// WHEN a run finds its text unchanged THEN it is stamped "since" now, as a feed with no stamp is.
+func TestAMalformedStampIsReplacedBySinceAtTheNextRun(t *testing.T) {
+	for _, bad := range []string{"garbage", "0", "-5", "12 since since", ""} {
+		stage := testStage(t)
+		orig := filepath.Join(stage.Paths.FeedDir, "Test_custom_v4.orig")
+		writeFile(t, orig, "203.0.113.1\n")
+		writeFile(t, filepath.Join(stage.Paths.FeedDir, "Test_custom_v4"+ChangedStamp), bad)
+		before := time.Now().Unix()
+		if r := run(stage, Feed{ID: "custom:ipv4:Test", Kind: "ipv4", Name: "Test_custom_v4", State: "enabled", Format: "auto",
+			Custom: true, CustomText: "203.0.113.1\n"}, "none"); r.Disposition == "failed" {
+			t.Fatalf("%q: the unchanged run = %+v", bad, r)
+		}
+		if got, since := stampOf(t, filepath.Join(stage.Paths.FeedDir, "Test_custom_v4"+ChangedStamp)); got < before || !since {
+			t.Errorf("the stamp %q became %d (since %v), want a since stamp from %d on", bad, got, since, before)
 		}
 	}
 }
