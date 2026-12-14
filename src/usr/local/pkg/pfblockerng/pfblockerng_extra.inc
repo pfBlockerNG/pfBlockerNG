@@ -8434,7 +8434,8 @@ function pfb_live_punch_run(string $pfctl, string $aliasdir, string $dbdir, stri
  *
  * NOT pure -- execs pfctl, writes the mirror, takes the feed-pass lock.
  *
- * @return int 0 done; 1 pf or the mirror refused, as stderr says; 2 arguments outside the job; 75 another pass holds the
+ * @return int 0 done; 1 pf or the mirror refused, as stderr says; 2 arguments outside the job; 3 a punch of an address
+ *             neither the live table nor the mirror holds; 75 another pass holds the
  *             feed-pass lock (EX_TEMPFAIL)
  */
 function pfb_ip_hole_run(string $pfctl, string $aliasdir, string $dbdir, string $op, string $table, string $ip): int
@@ -8465,6 +8466,11 @@ function pfb_ip_hole_run(string $pfctl, string $aliasdir, string $dbdir, string 
 				return 1;
 			}
 			$plan = pfb_live_punch_plan($ip, $rows);
+			if ($live['status'] === 'not_blocked' && $plan['delete'] === []) {
+				// issue #1470: nothing blocks the address, so there is no unlock to hold
+				fwrite(STDERR, "iphole: {$ip} is not currently blocked by {$table}.\n");
+				return 3;
+			}
 			$rows = array_merge(array_diff($rows, $plan['delete']), $plan['add']);
 		} else {
 			$live = pfb_pfctl_checked_op($pfctl, $table, 'add', $ip);

@@ -148,6 +148,18 @@ SH
 		$this->assertSame(['198.51.100.1'], $this->mirrored());
 	}
 
+	public function testAPunchOfAnAddressNeitherTheLiveTableNorTheMirrorHoldsIsRefused(): void
+	{
+		// issue #1470: an unlock of a host nothing blocks records nothing, so Core holds no unlock of it
+		file_put_contents($this->mirror(), "198.51.100.1\n");
+		$before = file_get_contents($this->mirror());
+
+		$this->assertSame(3, $this->hole('punch', '203.0.113.5'));
+
+		$this->assertSame(['show|pfB_Test_v4|'], $this->calls());
+		$this->assertSame($before, file_get_contents($this->mirror()), 'the mirror is left as it was');
+	}
+
 	public function testAPunchThatPfRefusesFailsAndLeavesTheMirror(): void
 	{
 		file_put_contents($this->showRulePath, "203.0.113.5\n");
