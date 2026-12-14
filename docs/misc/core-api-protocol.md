@@ -1039,7 +1039,7 @@ not end an unlock: it runs to its expiry.
 
 An entry with `"lock": true` is a temporary lock instead (issue #1508: the page's Relock of a whitelisted domain), stored as
 a `lock` row: pfB-DNS blocks a name at or under that domain that its DNSBL validation would block (a feed listing, or a TLD
-Allow, IDN or block-regex match) though the whitelist allows it, and the entry closest to the name wins between a lock and an
+Allow, IDN or block-regex match) though the whitelist or an allow rule allows it, and the entry closest to the name wins between a lock and an
 unlock. A query pfB-DNS does not validate against DNSBL (a Group Policy bypass client, a SafeSearch redirect) is not
 affected. A lock follows the unlock's rules: it lasts until its `expires`, Updates keep it
 (the whitelist does not end it, nor an unlock below a live lock), a Set records only the locks it adds, pfB-DNS stops serving one at its expiry even while an
