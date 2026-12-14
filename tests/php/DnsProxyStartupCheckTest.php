@@ -1222,4 +1222,140 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertSame([[self::ID, $this->stillStartingText()]], $this->standing());
 	}
 
+	// -----------------------------------------------------------------------
+	// issue #4671 -- the follow-up judges a still-starting start within the gateway's own ready bound
+	// -----------------------------------------------------------------------
+
+	/** The follow-up, its 1 s polls on the virtual clock, with a bound of 3 s */
+	private function clockedFollow(): array
+	{
+		$clock = new PfbFlockClockFixture();
+		$namespace = $clock->loadChain(['pfb_dns_proxy_follow_start'], ['PFB_DNS_PROXY_LOAD_WAIT' => 3]);
+		return [$clock, $namespace . '\\pfb_dns_proxy_follow_start'];
+	}
+
+	/** A start a confirmation found still starting: its live child 4242, not ready, on record */
+	private function startOnRecord(): void
+	{
+		$this->box();
+		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
+		$this->proxyLivesButNeverServes();
+		file_put_contents((string) $GLOBALS['pfb']['dns_proxy_start_child'], "4242\n");
+	}
+
+	public function testAStillStartingStartLaunchesOneBoundedFollowUpInTheBackground(): void
+	{
+		// Given a start that is still loading when its wait runs out
+		$this->box();
+		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
+		$this->proxyLivesButNeverServes();
+		$GLOBALS['pfb_test_mwexec_bg'] = [];
+		[$clock, $confirm] = $this->clockedConfirm();
+
+		// When the activation that made the start confirms it
+		$this->assertFalse($confirm(pfb_dns_proxy_log_size()));
+
+		// Then one follow-up runs detached, capped by timeout(1) in --foreground mode (a rollback restarts Unbound, which must outlive it)
+		$this->assertCount(1, $GLOBALS['pfb_test_mwexec_bg']);
+		$this->assertMatchesRegularExpression(
+			'#^/usr/bin/timeout --foreground -s TERM -k 5 [1-9][0-9]* /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng\.inc dns_follow$#',
+			$GLOBALS['pfb_test_mwexec_bg'][0]
+		);
+	}
+
+	public function testATickThatFindsTheStartStillLoadingLaunchesNoSecondFollowUp(): void
+	{
+		// Given a start on record, still loading
+		$this->startOnRecord();
+		$GLOBALS['pfb_test_mwexec_bg'] = [];
+		[$clock, $confirm] = $this->clockedConfirm();
+
+		// When the cron tick, which made no start, confirms it
+		$this->assertFalse($confirm());
+
+		// Then the follow-up of the start is the one that watches it
+		$this->assertSame([], $GLOBALS['pfb_test_mwexec_bg']);
+	}
+
+	public function testTheFollowUpRollsBackAsSoonAsTheStartsChildIsReplaced(): void
+	{
+		// Given a start on record whose gateway exits after two polls (its own ready bound, or a failure) and is started again
+		$this->startOnRecord();
+		$calls = 0;
+		$pidfile = $this->proxyPidfile();
+		$probe = static function () use (&$calls, $pidfile): bool {
+			if (++$calls >= 3) {
+				file_put_contents($pidfile, "4243\n");
+			}
+			return TRUE;
+		};
+		$GLOBALS['pfb_test_valid_pids'][$pidfile] = $probe;
+		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = $probe;
+		[$clock, $follow] = $this->clockedFollow();
+
+		// When the follow-up watches it
+		$follow();
+
+		// Then it rolls back at the replacement, before its bound
+		$this->assertLessThan(3, count($clock->sleeps), 'the rollback does not wait for the bound');
+		$this->assertSame(['pfBlockerNG DNS Proxy'], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
+	}
+
+	public function testTheFollowUpRollsBackAtOnceWhenTheStartsChildIsDead(): void
+	{
+		// Given a start on record whose child is gone, its pidfile still naming it (daemon(8) has not started the next one yet)
+		$this->startOnRecord();
+		$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = FALSE;
+		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = FALSE;
+		[$clock, $follow] = $this->clockedFollow();
+
+		// When the follow-up watches it
+		$follow();
+
+		// Then it rolls back without waiting
+		$this->assertSame([], $clock->sleeps);
+		$this->assertSame(['pfBlockerNG DNS Proxy'], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
+	}
+
+	public function testTheFollowUpClosesTheWarningOnceTheStartServes(): void
+	{
+		// Given a start on record, warned as still starting, whose gateway serves after two polls
+		$this->startOnRecord();
+		pfb_dns_proxy_startup_check(FALSE, NULL, TRUE);
+		$this->assertSame([[self::ID, $this->stillStartingText()]], $this->standing());
+		$calls = 0;
+		$probe = function () use (&$calls): bool {
+			if (++$calls === 3) {
+				$this->proxyServes();
+				$this->seedRunningGateway();
+				$this->gatewayServesEverything();
+			}
+			return TRUE;
+		};
+		$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = $probe;
+		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = $probe;
+		[$clock, $follow] = $this->clockedFollow();
+
+		// When the follow-up watches it
+		$follow();
+
+		// Then nothing is rolled back and the warning is closed
+		$this->assertSame([], $this->standing());
+		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($GLOBALS['pfb_test_file_notices'], 'id'));
+	}
+
+	public function testTheFollowUpRollsBackAStartStillNotReadyAtItsBound(): void
+	{
+		// Given a start on record whose child lives through the whole bound and never serves
+		$this->startOnRecord();
+		[$clock, $follow] = $this->clockedFollow();
+
+		// When the follow-up watches it
+		$follow();
+
+		// Then it waits out its bound, then rolls back
+		$this->assertSame(array_fill(0, 3, 1000000), $clock->sleeps);
+		$this->assertSame(['pfBlockerNG DNS Proxy'], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
+	}
+
 }
