@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -199,5 +201,97 @@ func TestAFailedLockUndoStaysAndIsRetried(t *testing.T) {
 	waitFor(t, func() bool { return len(ledgerHolds(t, l)) == 0 })
 	if got, err := dnsbl.Unlocks(store); err != nil || !slices.Equal(got, []dnsbl.Unlock{unlock}) {
 		t.Errorf("after the retry the manifest holds %v, %v; want a.example's unlock alone", got, err)
+	}
+}
+
+// Scenario: a lock ends at its own expiry while an Update runs.
+//
+// GIVEN Core hosting pfB-DNS and a domain a feed lists and the whitelist allows, locked for 30 s
+// WHEN an Update starts and is still running as the clock reaches the expiry
+// THEN pfB-DNS allows the domain again before the Update ends.
+func TestATemporaryLockEndsAtItsExpiryWhileAnUpdateRuns(t *testing.T) {
+	holdQuarters(t)
+	start := time.Unix(time.Now().Unix(), 0)
+	clk := useWallClock(t, start)
+	f := newFakeUpdate(t)
+	dir := scratchDir(t)
+	set := blockingSet("relocked.example")
+	set.Whitelist = []string{"relocked.example"}
+	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), set)
+	storeDir := filepath.Join(dir, "store")
+	if _, err := dnsbl.Publish(resources.Open(storeDir), set); err != nil {
+		t.Fatal(err)
+	}
+	h := startDNSCore(t, dir, nil, "--update-cmd", f.path, "--resource-dir", storeDir)
+	waitFor(t, func() bool { return h.forwarded("relocked.example") })
+	expires := start.Add(30 * time.Second)
+	wantJSON(t, h.post("SetTemporaryUnlocks", `{"requestId":"lk1","unlocks":[{"domain":"relocked.example","type":"DNSBL","expires":`+
+		strconv.FormatInt(expires.Unix(), 10)+`,"lock":true}]}`), 200, `{}`)
+	waitFor(t, func() bool { return h.blocked("relocked.example") })
+	wantJSON(t, h.post("StartUpdate", `{"requestId":"u1","trigger":"manual"}`), 200, `{}`)
+	t.Cleanup(func() { f.release(); h.waitFinished("manual") })
+
+	clk.set(expires)
+	waitFor(t, func() bool { return h.forwarded("relocked.example") })
+	var v updateView
+	if got := h.post("GetUpdate", `{}`); got.status != 200 || json.Unmarshal(got.body, &v) != nil || !v.Running {
+		t.Errorf("GetUpdate = %d %s; want the Update still running when the domain is allowed again", got.status, got.body)
+	}
+}
+
+// Without a DNSBL build a Set that adds a lock is refused before it writes anything, the ledger included: the lock would be
+// kept nowhere, and its ledger entry would outlive the refusal.
+func TestSetTemporaryUnlocksWithoutAPublicationRefusesALockAndWritesNothing(t *testing.T) {
+	holdQuarters(t)
+	f := newFakeUpdate(t)
+	dir := scratchDir(t)
+	storeDir := filepath.Join(dir, "store")
+	if err := os.Mkdir(storeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c := startCore(t, dir, "--update-cmd", f.path, "--resource-dir", storeDir)
+
+	wantError(t, c.post("SetTemporaryUnlocks", `{"requestId":"lk1","unlocks":[{"domain":"w.example","type":"DNSBL","expires":`+soon+
+		`,"lock":true}]}`), http.StatusConflict, codeConflict)
+	if ids, err := resources.Open(storeDir).IDs(""); err != nil || len(ids) != 0 {
+		t.Errorf("the store holds %v (%v), want nothing: not even the ledger of temporary actions", ids, err)
+	}
+}
+
+// A Set that keeps a lock is accepted while the ledger cannot be read: the lock was recorded when it was added, and only what a
+// Set adds is recorded.
+func TestASetThatKeepsALockIsAcceptedWhenTheLedgerCannotBeRead(t *testing.T) {
+	expires := strconv.FormatInt(clockNow().Add(time.Minute).Unix(), 10)
+	dir := t.TempDir()
+	store := resources.Open(dir)
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	l := newLedger(store, nil, nil, t.Logf)
+	m := unlockMethods(store, l)["SetTemporaryUnlocks"]
+	lock := []byte(`{"requestId":"lk","unlocks":[{"domain":"w.example","type":"DNSBL","expires":` + expires + `,"lock":true}]}`)
+	if _, err := m.call(context.Background(), lock); err != nil {
+		t.Fatalf("Relock: %v", err)
+	}
+	cur, err := store.Current(temporaryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := filepath.Join(dir, temporaryID+"."+strconv.FormatUint(cur.Generation, 10)+".body")
+	if err := os.Remove(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(body, 0o700); err != nil { // the ledger's body cannot be read
+		t.Fatal(err)
+	}
+	if _, err := l.read(); err == nil {
+		t.Fatal("the ledger is still readable")
+	}
+
+	if _, err := m.call(context.Background(), lock); err != nil {
+		t.Errorf("a Set that keeps the lock, with an unreadable ledger: %v; want it accepted", err)
+	}
+	if got, err := dnsbl.Unlocks(store); err != nil || len(got) != 1 || !got[0].Lock || got[0].Domain != "w.example" {
+		t.Errorf("after the Set the manifest holds %v, %v; want w.example's lock kept", got, err)
 	}
 }
