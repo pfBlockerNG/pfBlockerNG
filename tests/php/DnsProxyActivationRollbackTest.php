@@ -2237,6 +2237,24 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		$this->assertSame('on', (string) $this->onDisk(self::TOGGLE, ''));
 	}
 
+	public function testAFollowUpsTurnOffWritesNothingOnceANewerStartReplacedItsRecord(): void
+	{
+		// Given a follow-up's rollback for the start of child 4242, and an apply that restarted the proxy on the same snapshot while
+		// that rollback waited for its locks: the newer start has recorded its own child 4300
+		$this->activate(TRUE);
+		$this->configXmlOnDisk();
+		file_put_contents((string) $GLOBALS['pfb']['dns_proxy_start_child'], "4300\n");
+		$GLOBALS['pfb_test_write_config_calls'] = [];
+
+		// When its turn-off runs
+		$turned = pfb_dns_proxy_turn_off('the test', NULL, TRUE, 4242);
+
+		// Then nothing is written: the newer start is not this rollback's to end
+		$this->assertNull($turned);
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+		$this->assertSame('on', (string) $this->onDisk(self::TOGGLE, ''));
+	}
+
 	public function testATurnOffWithNoOwnershipAndNoRecoveryToDoIsNullAndWritesNothing(): void
 	{
 		// Given config.xml and this process agree that the Resolver is restored: no snapshot and no block of ours
@@ -2343,7 +2361,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 			file_put_contents($log, implode("\n", $after) . "\n", FILE_APPEND);
 
 			// When its follow-up finds the child replaced
-			pfb_dns_proxy_follow_start($since);
+			pfb_dns_proxy_follow_start($since, 4242);
 		} finally {
 			@unlink($log);
 		}

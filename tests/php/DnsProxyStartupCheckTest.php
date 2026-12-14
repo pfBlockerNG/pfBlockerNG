@@ -1258,10 +1258,11 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertFalse($confirm($since));
 
 		// Then one follow-up runs detached, capped by timeout(1) in --foreground mode (a rollback restarts Unbound, which must outlive
-		// it), told the log's size from before the start, so that its rollback quotes only this start's own error
+		// it), told the log's size from before the start, so that its rollback quotes only this start's own error, and the child it
+		// began with, so that it never takes a newer start's child for its own
 		$this->assertCount(1, $GLOBALS['pfb_test_mwexec_bg']);
 		$this->assertMatchesRegularExpression(
-			'#^/usr/bin/timeout --foreground -s TERM -k 5 [1-9][0-9]* /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng\.inc dns_follow ' . $since . '$#',
+			'#^/usr/bin/timeout --foreground -s TERM -k 5 [1-9][0-9]* /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng\.inc dns_follow ' . $since . ' 4242$#',
 			$GLOBALS['pfb_test_mwexec_bg'][0]
 		);
 	}
@@ -1297,7 +1298,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		[$clock, $follow] = $this->clockedFollow();
 
 		// When the follow-up watches it
-		$follow();
+		$follow(NULL, 4242);
 
 		// Then it rolls back at the replacement, before its bound
 		$this->assertLessThan(3, count($clock->sleeps), 'the rollback does not wait for the bound');
@@ -1313,7 +1314,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		[$clock, $follow] = $this->clockedFollow();
 
 		// When the follow-up watches it
-		$follow();
+		$follow(NULL, 4242);
 
 		// Then it rolls back without waiting
 		$this->assertSame([], $clock->sleeps);
@@ -1340,7 +1341,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		[$clock, $follow] = $this->clockedFollow();
 
 		// When the follow-up watches it
-		$follow();
+		$follow(NULL, 4242);
 
 		// Then nothing is rolled back and the warning is closed
 		$this->assertSame([], $this->standing());
@@ -1354,7 +1355,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		[$clock, $follow] = $this->clockedFollow();
 
 		// When the follow-up watches it
-		$follow();
+		$follow(NULL, 4242);
 
 		// Then it waits out its bound, then rolls back
 		$this->assertSame(array_fill(0, 3, 1000000), $clock->sleeps);
@@ -1385,7 +1386,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		[$clock, $follow] = $this->clockedFollow();
 
 		// When the old follow-up sees its child gone
-		$follow();
+		$follow(NULL, 4242);
 
 		// Then it ends: the newer start is not rolled back (its own confirmation judges it)
 		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($GLOBALS['pfb_test_file_notices'], 'id'));
@@ -1400,10 +1401,54 @@ final class DnsProxyStartupCheckTest extends TestCase
 		[$clock, $follow] = $this->clockedFollow();
 
 		// When it runs
-		$follow();
+		$follow(NULL, 4242);
 
 		// Then it has no start to follow and ends: the newer start is not rolled back (its own confirmation judges it)
 		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($GLOBALS['pfb_test_file_notices'], 'id'));
+	}
+
+	public function testAFollowUpLaunchedAfterANewerStartRecordedItsChildEndsWithoutARollback(): void
+	{
+		// Given a follow-up for the start of child 4242 that runs only after an apply restarted the proxy and the newer start recorded
+		// its own child 4300, still loading
+		$this->startOnRecord();
+		$this->proxyLivesButNeverServes('4300');
+		file_put_contents((string) $GLOBALS['pfb']['dns_proxy_start_child'], "4300\n");
+		[$clock, $follow] = $this->clockedFollow();
+
+		// When it runs
+		$follow(NULL, 4242);
+
+		// Then the newer start is not its own: it ends at once, and nothing is rolled back (that start's own confirmation judges it)
+		$this->assertSame([], $clock->sleeps);
+		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($GLOBALS['pfb_test_file_notices'], 'id'));
+	}
+
+	public function testAFollowUpKeepsWatchingAReadyGatewayWhileUnboundRestartsAndClosesTheWarningOnceItServes(): void
+	{
+		// Given a start on record, warned as still starting, whose gateway publishes READY while Unbound is restarting (no upstream
+		// sockets yet), and serves once Unbound is back two polls later
+		$this->startOnRecord();
+		pfb_dns_proxy_startup_check(FALSE, NULL, TRUE);
+		$this->proxyServes();
+		$calls = 0;
+		$probe = function () use (&$calls): bool {
+			if (++$calls === 6) {
+				$this->seedRunningGateway();
+				$this->gatewayServesEverything();
+			}
+			return TRUE;
+		};
+		$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = $probe;
+		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = $probe;
+		[$clock, $follow] = $this->clockedFollow();
+
+		// When the follow-up watches it
+		$follow(NULL, 4242);
+
+		// Then a gateway that is READY but not serving yet is not rolled back before the bound, and the warning is closed
+		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($GLOBALS['pfb_test_file_notices'], 'id'));
+		$this->assertSame([], $this->standing());
 	}
 
 	public function testTheRcStopRemovesTheStartRecordBeforeItSignalsTheProxy(): void
