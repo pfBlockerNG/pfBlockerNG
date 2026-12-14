@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -16,10 +17,12 @@ import (
 // temporaryID is the store resource of the temporary-action ledger: one JSON row per tempAction.
 const temporaryID = "temporary-actions"
 
-// Undo retries after a failed undo start at undoRetryMin and double up to undoRetryMax.
+// Undo retries after a failed undo start at undoRetryMin and double up to undoRetryMax. A timer waits maxTimerWait at most
+// before it reads the wall clock again: NTP may step it, and each expiry is a wall-clock time.
 const (
 	undoRetryMin = 5 * time.Second
 	undoRetryMax = time.Minute
+	maxTimerWait = 10 * time.Minute
 )
 
 // tempAction is one temporary action Core undoes at its expiry (issue #1508, owner amendment 2026-12-14): its kind, what it
@@ -94,9 +97,11 @@ func (l *ledger) start(ctx context.Context) {
 }
 
 func (l *ledger) close() {
+	l.mu.Lock() // a record still running arms nothing after this
 	if l.stop != nil {
 		l.stop()
 	}
+	l.mu.Unlock()
 	l.timer.Wait()
 }
 
@@ -106,15 +111,7 @@ func (l *ledger) close() {
 func (l *ledger) record(actions ...tempAction) error {
 	held, err := l.read()
 	if err == nil {
-		var added []tempAction
-		for _, a := range actions {
-			if !slices.Contains(held, a) && !slices.Contains(added, a) {
-				added = append(added, a)
-			}
-		}
-		if len(added) > 0 {
-			err = l.write(append(held, added...))
-		}
+		err = l.write(append(held, actions...)) // the store drops duplicates; the same rows keep their generation
 	}
 	for _, a := range actions {
 		l.arm(a)
@@ -125,8 +122,8 @@ func (l *ledger) record(actions ...tempAction) error {
 // arm waits for a's expiry, then undoes it until an undo succeeds or the ledger stops; an action with a timer already is
 // left to it.
 func (l *ledger) arm(a tempAction) {
-	if l.ctx == nil {
-		return // not started: start arms what the ledger holds
+	if l.ctx == nil || l.ctx.Err() != nil {
+		return // not started (start arms what the ledger holds), or closed
 	}
 	if _, running := l.armed.LoadOrStore(a, true); running {
 		return
@@ -141,7 +138,10 @@ func (l *ledger) arm(a tempAction) {
 				case <-l.ctx.Done():
 					l.armed.Delete(a)
 					return
-				case <-l.after(wait):
+				case <-l.after(min(wait, maxTimerWait)):
+				}
+				if wait = time.Unix(a.Expires, 0).Sub(l.now()); wait > 0 {
+					continue
 				}
 			}
 			err := l.hold(func() error {
@@ -163,7 +163,9 @@ func (l *ledger) arm(a tempAction) {
 			if err == nil {
 				return
 			}
-			l.logf("the temporary %s of %s did not end, retried in %v: %v", a.Kind, a.Target, retry, err)
+			if !errors.Is(err, update.ErrRunning) && !errors.Is(err, update.ErrStopped) {
+				l.logf("the temporary %s of %s did not end, retried in %v: %v", a.Kind, a.Target, retry, err)
+			}
 			wait, retry = retry, min(2*retry, undoRetryMax)
 		}
 	}()
@@ -171,16 +173,22 @@ func (l *ledger) arm(a tempAction) {
 
 // read is the ledger's entries; a store that holds none holds no entry.
 func (l *ledger) read() ([]tempAction, error) {
-	cur, err := l.store.Current(temporaryID)
-	if errors.Is(err, resources.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	f, _, err := l.store.Body(temporaryID, cur.Generation, resources.PartMembers, 0)
-	if err != nil {
-		return nil, err
+	var f *os.File
+	for round := 0; f == nil; round++ {
+		cur, err := l.store.Current(temporaryID)
+		if errors.Is(err, resources.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		f, _, err = l.store.Body(temporaryID, cur.Generation, resources.PartMembers, 0)
+		if errors.Is(err, resources.ErrNotFound) && round < 8 {
+			continue // a write published the next generation in between
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	defer f.Close()
 	var out []tempAction
@@ -189,7 +197,8 @@ func (l *ledger) read() ([]tempAction, error) {
 	for rows.Scan() {
 		var a tempAction
 		if err := json.Unmarshal(rows.Bytes(), &a); err != nil {
-			return nil, err
+			l.logf("a temporary action is not readable and is dropped: %v", err) // else no Set or undo could write again
+			continue
 		}
 		out = append(out, a)
 	}
