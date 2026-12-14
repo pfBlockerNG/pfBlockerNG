@@ -74,12 +74,17 @@ func unlockMethods(store *resources.Store, temp *ledger) map[string]method {
 				if err != nil {
 					return err
 				}
-				// only an unlock the Set adds is recorded (one it keeps was recorded when added), so a Lock never needs the ledger;
-				// a row the ledger lost gets no timer, but every reader serves only unexpired unlocks and an Update drops it
+				// only an unlock or lock the Set adds is recorded (one it keeps was recorded when added), so a Lock, which only drops
+				// an unlock, never needs the ledger; a row the ledger lost gets no timer, but every reader serves only unexpired rows
+				// and an Update drops it
 				var added []tempAction
 				for _, u := range live {
 					if !slices.Contains(held, u) {
-						added = append(added, tempAction{Kind: dnsblUnlockKind, Target: u.Domain, Scope: u.Type, Expires: u.Expires})
+						kind := dnsblUnlockKind
+						if u.Lock {
+							kind = dnsblLockKind
+						}
+						added = append(added, tempAction{Kind: kind, Target: u.Domain, Scope: u.Type, Expires: u.Expires})
 					}
 				}
 				if added != nil {
@@ -125,14 +130,18 @@ func unlockMethods(store *resources.Store, temp *ledger) map[string]method {
 // unlockType is the Alerts page's DNSBL type, a word as pfb_filter()'s PFB_FILTER_WORD takes it.
 var unlockType = regexp.MustCompile(`^\w{1,64}$`)
 
-// dnsblUnlockKind is the ledger kind of a temporary DNSBL unlock: its target is the domain, its scope the DNSBL type.
-const dnsblUnlockKind = "dnsbl-unlock"
+// dnsblUnlockKind and dnsblLockKind are the ledger kinds of a temporary DNSBL unlock and lock: the target is the domain, the
+// scope the DNSBL type.
+const (
+	dnsblUnlockKind = "dnsbl-unlock"
+	dnsblLockKind   = "dnsbl-lock"
+)
 
-// dnsblUnlockUndo ends one temporary DNSBL unlock in store at its expiry, and has host (nil: none) read the unlocks again
-// after any write it tried: a write that reports an error may still have made the new manifest visible.
+// dnsblUnlockUndo ends one temporary DNSBL unlock or lock in store at its expiry, and has host (nil: none) read the unlocks
+// again after any write it tried: a write that reports an error may still have made the new manifest visible.
 func dnsblUnlockUndo(store *resources.Store, host *pfbDNS) func(tempAction) error {
 	return func(a tempAction) error {
-		wrote, err := dnsbl.EndUnlock(store, dnsbl.Unlock{Domain: a.Target, Type: a.Scope, Expires: a.Expires})
+		wrote, err := dnsbl.EndUnlock(store, dnsbl.Unlock{Domain: a.Target, Type: a.Scope, Expires: a.Expires, Lock: a.Kind == dnsblLockKind})
 		if wrote && host != nil {
 			host.tell(func(w *wants) { w.unlocks = true })
 		}
