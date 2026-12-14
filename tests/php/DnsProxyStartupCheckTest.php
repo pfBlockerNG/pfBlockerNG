@@ -1391,6 +1391,21 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($GLOBALS['pfb_test_file_notices'], 'id'));
 	}
 
+	public function testAFollowUpLaunchedAfterAStopRemovedItsStartsRecordEndsWithoutARollback(): void
+	{
+		// Given a follow-up that starts only after an apply's rc stop removed its start's record, while the newer start is still
+		// loading and not yet on record
+		$this->startOnRecord();
+		@unlink((string) $GLOBALS['pfb']['dns_proxy_start_child']);
+		[$clock, $follow] = $this->clockedFollow();
+
+		// When it runs
+		$follow();
+
+		// Then it has no start to follow and ends: the newer start is not rolled back (its own confirmation judges it)
+		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($GLOBALS['pfb_test_file_notices'], 'id'));
+	}
+
 	public function testTheRcStopRemovesTheStartRecordBeforeItSignalsTheProxy(): void
 	{
 		// Given the generated rc script
