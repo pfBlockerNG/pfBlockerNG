@@ -388,6 +388,8 @@ $GLOBALS['pfb_test_config_read_hook'] = static function (): void {
 		$GLOBALS['config'] = worker_disk();
 	}
 };
+// root's folder, where the removal saves the settings snapshot the released packages restore from: never the host's (#4697)
+$pfb['pkgdbdir'] = "{$state}/pkgdb";
 // Core's pidfile is state a retry's process finds as the first one left it
 $pfb['dns_proxy_pidfile'] = "{$state}/pfb_dns_proxy.pid";
 // The gateway's certificate file: DoT is on in the Resolver, so every apply writes the Resolver's certificate to it
