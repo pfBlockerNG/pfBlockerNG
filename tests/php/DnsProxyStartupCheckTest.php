@@ -80,7 +80,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 			'dns_proxy_cert' => "{$this->dir}/etc/pfb_dns/tls.pem",
 			'dns_proxy_cert_legacy' => "{$this->dir}/chroot/pfb_dns_cert.pem",
 			'dns_proxy_ctl' => "{$this->dir}/ctl.sock",
-			'dns_proxy_start_since' => "{$this->dir}/start_since",
+			'dns_proxy_start_child' => "{$this->dir}/start_child",
 		]);
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
@@ -904,8 +904,8 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$saved = (string) config_get_path(self::SAVED);
 		[$clock, $confirm] = $this->clockedConfirm();
 
-		// When the activation confirms it and the wait runs out
-		$ready = $confirm();
+		// When the activation that made the start confirms it and the wait runs out
+		$ready = $confirm(pfb_dns_proxy_log_size());
 
 		// Then it is not ready, nothing is rolled back, and the one notice says it is still starting
 		$this->assertFalse($ready);
@@ -915,58 +915,13 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertTrue(pfb_dns_proxy_running(), 'the loading gateway is not stopped');
 	}
 
-	public function testAStartThatLoggedAGatewayErrorIsStillRolledBack(): void
-	{
-		// Given a gateway that lives but logged an error for this start (its supervisor restarts it: a stuck load ends this way)
-		$this->box();
-		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
-		$this->proxyLivesButNeverServes();
-		$this->log('starting pid 4242', 'pfb_dns_gateway: decider not ready within 5m0s');
-		[$clock, $confirm] = $this->clockedConfirm();
-
-		// When the activation confirms it
-		$ready = $confirm();
-
-		// Then the rollback runs (here it cannot take the config lock, so its recovery notice is all it files)
-		$this->assertFalse($ready);
-		$this->assertSame(array_fill(0, 10, 100000), $clock->sleeps);
-		$this->assertSame(['pfBlockerNG DNS Proxy'], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
-	}
-
-	public function testAnErrorOfAnEarlierStartThatLaterServedDoesNotMakeASlowStartAFailure(): void
-	{
-		// Given a tick (no size taken) whose log tail holds an error, then a start that served, then the start now loading
-		$this->box();
-		$this->proxyLivesButNeverServes();
-		$this->log('pfb_dns_gateway: an old error', 'ready upstream 127.0.0.1:5353 pid 1111', 'starting pid 4242');
-
-		pfb_dns_proxy_startup_check(FALSE);
-
-		$this->assertSame([$this->stillStartingText()], $this->startupTexts());
-	}
-
-	public function testARetryAfterAFailureOfThisStartIsStillAProblem(): void
-	{
-		// Given a start that failed and was restarted by its supervisor: the error stands until a start serves
-		$this->box();
-		$this->proxyLivesButNeverServes();
-		$this->log('starting pid 4241', 'pfb_dns_gateway: decider exited', 'starting pid 4242');
-
-		pfb_dns_proxy_startup_check(FALSE);
-
-		$this->assertSame(
-			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: pfb_dns_gateway: decider exited).')],
-			$this->startupTexts()
-		);
-	}
-
 	public function testAStillStartingStartWithASettingWarningNamesBothAsProblems(): void
 	{
 		$this->box(['pfb_dns_interface' => 'lan,opt1'], ['lan' => '192.0.2.1', 'opt1' => NULL]);
 		$this->proxyLivesButNeverServes();
 		$this->log('starting pid 4242');
 
-		pfb_dns_proxy_startup_check(FALSE);
+		pfb_dns_proxy_startup_check(FALSE, NULL, TRUE);
 
 		$this->assertSame(
 			[$this->problemText('the DNS proxy is still starting.', 'plain DNS interface opt1 has no usable address; it adds no listener.')],
@@ -979,7 +934,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->box(self::DOT_ON);
 		$this->proxyLivesButNeverServes();
 		$this->log('starting pid 4242');
-		pfb_dns_proxy_startup_check(FALSE);
+		pfb_dns_proxy_startup_check(FALSE, NULL, TRUE);
 		$this->assertSame([$this->stillStartingText()], $this->startupTexts());
 
 		$this->proxyServes();
@@ -994,7 +949,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->box();
 		$this->proxyLivesButNeverServes();
 		$this->log('starting pid 4242');
-		pfb_dns_proxy_startup_check(FALSE);
+		pfb_dns_proxy_startup_check(FALSE, NULL, TRUE);
 
 		// The gateway serves, but gives no list: nothing is judged, yet its start is over
 		$this->proxyServes();
@@ -1008,7 +963,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->box(self::DOT_ON);
 		$this->proxyLivesButNeverServes();
 		$this->log('starting pid 4242');
-		pfb_dns_proxy_startup_check(FALSE);
+		pfb_dns_proxy_startup_check(FALSE, NULL, TRUE);
 
 		$this->proxyServes();
 		$this->gatewayLacksDotOnLan();
@@ -1022,7 +977,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->box();
 		$this->proxyLivesButNeverServes();
 		$this->log('starting pid 4242');
-		pfb_dns_proxy_startup_check(FALSE);
+		pfb_dns_proxy_startup_check(FALSE, NULL, TRUE);
 
 		$this->log('starting pid 4242', 'pfb_dns_gateway: decider not ready within 5m0s');
 		pfb_dns_proxy_startup_check(FALSE);
@@ -1045,7 +1000,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$since = pfb_dns_proxy_log_size();
 		file_put_contents($GLOBALS['pfb']['dns_proxy_log'], "starting pid 4242\n", FILE_APPEND);
 		$this->proxyLivesButNeverServes();
-		pfb_dns_proxy_startup_check(FALSE, $since);
+		pfb_dns_proxy_startup_check(FALSE, $since, TRUE);
 
 		// Then only the warning stands: the earlier start's row is over
 		$this->assertSame([$this->stillStartingText()], $this->startupTexts());
@@ -1058,7 +1013,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->proxyLivesButNeverServes();
 		$this->log('starting pid 4242');
 
-		pfb_dns_proxy_startup_check(FALSE);
+		pfb_dns_proxy_startup_check(FALSE, NULL, TRUE);
 
 		// Then the one row is the still-starting warning, word for word
 		$this->assertSame([$this->stillStartingText()], $this->startupTexts());
@@ -1070,7 +1025,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->box(['pfb_dns_interface' => 'lan,opt1'], ['lan' => '192.0.2.1', 'opt1' => NULL]);
 		$this->proxyLivesButNeverServes();
 		$this->log('starting pid 4242');
-		pfb_dns_proxy_startup_check(FALSE);
+		pfb_dns_proxy_startup_check(FALSE, NULL, TRUE);
 		$setting = 'plain DNS interface opt1 has no usable address; it adds no listener.';
 		$this->assertSame([$this->problemText('the DNS proxy is still starting.', $setting)], $this->startupTexts());
 
@@ -1081,46 +1036,6 @@ final class DnsProxyStartupCheckTest extends TestCase
 
 		// Then only the setting stands: nothing still says the proxy is starting
 		$this->assertSame([$this->problemText($setting)], $this->startupTexts());
-	}
-
-	public function testATickAfterAStoppedStartDoesNotRollBackTheNewStartStillLoading(): void
-	{
-		// Given a log whose tail holds the start a rollback or a restart stopped, then the new start, still loading
-		$this->box();
-		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
-		$this->proxyLivesButNeverServes();
-		$this->log('starting pid 4100', 'pfb_dns_gateway: stopped by signal before the decider was ready', 'starting pid 4242');
-		[$clock, $confirm] = $this->clockedConfirm();
-
-		// When the cron tick confirms it (no size taken: the whole tail is read)
-		$ready = $confirm();
-
-		// Then the stop is no failure of the new start: it is still starting, and nothing is rolled back
-		$this->assertFalse($ready);
-		$this->assertSame(array_fill(0, 10, 100000), $clock->sleeps);
-		$this->assertSame([[self::ID, $this->stillStartingText()]], $this->standing());
-	}
-
-	public function testATickAfterAnEarlierFailureJudgesTheStartStillLoadingFromItsOwnStart(): void
-	{
-		// Given an earlier start that failed and logged no stop (its gateway was already gone), then a new start the activation
-		// confirmed from the size it took before it: still loading, so only the warning
-		$this->box();
-		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
-		$this->proxyLivesButNeverServes();
-		$this->log('starting pid 4100', 'pfb_dns_gateway: cannot start: bind failed');
-		$since = pfb_dns_proxy_log_size();
-		file_put_contents($GLOBALS['pfb']['dns_proxy_log'], "starting pid 4242\n", FILE_APPEND);
-		[$clock, $confirm] = $this->clockedConfirm();
-		$this->assertFalse($confirm($since));
-		$this->assertSame([[self::ID, $this->stillStartingText()]], $this->standing());
-
-		// When the cron tick, which made no start, confirms it while the load goes on
-		$ready = $confirm();
-
-		// Then the earlier start's error is not this one's: it is still starting, and nothing is rolled back
-		$this->assertFalse($ready);
-		$this->assertSame([[self::ID, $this->stillStartingText()]], $this->standing());
 	}
 
 	public function testAStillStartingRowThatAlsoNamesASettingReplacesAnEarlierStartsFailure(): void
@@ -1135,13 +1050,120 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$since = pfb_dns_proxy_log_size();
 		file_put_contents($GLOBALS['pfb']['dns_proxy_log'], "starting pid 4242\n", FILE_APPEND);
 		$this->proxyLivesButNeverServes();
-		pfb_dns_proxy_startup_check(FALSE, $since);
+		pfb_dns_proxy_startup_check(FALSE, $since, TRUE);
 
 		// Then only the row of this start stands: the earlier start's failure is over
 		$this->assertSame(
 			[$this->problemText('the DNS proxy is still starting.', 'plain DNS interface opt1 has no usable address; it adds no listener.')],
 			$this->startupTexts()
 		);
+	}
+
+	/** The supervisor replaces the child after $after liveness probes of its pidfile: the pidfile then names 4243, live and not ready either */
+	private function childReplacedAfter(int $after): void
+	{
+		$calls = 0;
+		$pidfile = $this->proxyPidfile();
+		$GLOBALS['pfb_test_valid_pids'][$pidfile] = static function () use (&$calls, $after, $pidfile): bool {
+			if (++$calls === $after) {
+				file_put_contents($pidfile, "4243\n");
+			}
+			return TRUE;
+		};
+	}
+
+	public function testAChildTheSupervisorReplacedDuringTheWaitIsAFailedStart(): void
+	{
+		// Given a start whose gateway exits during the wait and is started again by daemon(8): a new child, which logs no error
+		$this->box();
+		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
+		$this->proxyLivesButNeverServes();
+		$this->childReplacedAfter(5);
+		$this->log('starting pid 4242');
+		[$clock, $confirm] = $this->clockedConfirm();
+
+		// When the activation that made the start confirms it
+		$ready = $confirm(pfb_dns_proxy_log_size());
+
+		// Then the start failed: the rollback runs (it cannot take the config lock here, so its notice is all it files)
+		$this->assertFalse($ready);
+		$this->assertSame(array_fill(0, 10, 100000), $clock->sleeps);
+		$this->assertSame(['pfBlockerNG DNS Proxy'], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
+	}
+
+	public function testAGatewayErrorLineInTheLogDoesNotFailAStartWhoseChildIsUnchanged(): void
+	{
+		// Given a start whose one child lives through the whole wait, not ready, and a log that holds a gateway error line
+		$this->box();
+		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
+		$this->proxyLivesButNeverServes();
+		$since = pfb_dns_proxy_log_size();
+		$this->log('starting pid 4242', 'pfb_dns_gateway: decider exited');
+		[$clock, $confirm] = $this->clockedConfirm();
+
+		// When the activation confirms it
+		$ready = $confirm($since);
+
+		// Then a log line decides nothing: the start is still being made
+		$this->assertFalse($ready);
+		$this->assertSame(array_fill(0, 10, 100000), $clock->sleeps);
+		$this->assertSame([[self::ID, $this->stillStartingText()]], $this->standing());
+	}
+
+	public function testATickJudgesAStartStillLoadingByItsChildNotByTheLog(): void
+	{
+		// Given a start the activation confirmed as still starting
+		$this->box();
+		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
+		$this->proxyLivesButNeverServes();
+		$this->log('starting pid 4242');
+		[$clock, $confirm] = $this->clockedConfirm();
+		$this->assertFalse($confirm(pfb_dns_proxy_log_size()));
+		$this->assertSame([[self::ID, $this->stillStartingText()]], $this->standing());
+
+		// When the log then gains a gateway error line, and the cron tick (no start of its own) confirms the same child
+		file_put_contents($GLOBALS['pfb']['dns_proxy_log'], "pfb_dns_gateway: an error line\n", FILE_APPEND);
+		$ready = $confirm();
+
+		// Then it is still starting, and nothing is rolled back
+		$this->assertFalse($ready);
+		$this->assertSame([[self::ID, $this->stillStartingText()]], $this->standing());
+	}
+
+	public function testATickWhoseLiveChildIsNotTheStartsChildRollsBack(): void
+	{
+		// Given a start the activation confirmed as still starting with child 4242
+		$this->box();
+		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
+		$this->proxyLivesButNeverServes();
+		$this->log('starting pid 4242');
+		[$clock, $confirm] = $this->clockedConfirm();
+		$this->assertFalse($confirm(pfb_dns_proxy_log_size()));
+
+		// When daemon(8) has since replaced that child (the gateway exited: a failure, or its 300 s ready bound), with no log line
+		file_put_contents($this->proxyPidfile(), "4243\n");
+		$ready = $confirm();
+
+		// Then the tick rolls the failed start back
+		$this->assertFalse($ready);
+		$this->assertContains('pfBlockerNG DNS Proxy', array_column($GLOBALS['pfb_test_file_notices'], 'id'));
+	}
+
+	public function testATickWithNoStartOnRecordRollsBackAProxyThatIsNotReady(): void
+	{
+		// Given a live gateway that is not ready, which no confirmed start recorded (a start made outside the activation)
+		$this->box();
+		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
+		$this->proxyLivesButNeverServes();
+		$this->log('starting pid 4242');
+		[$clock, $confirm] = $this->clockedConfirm();
+
+		// When the cron tick confirms it
+		$ready = $confirm();
+
+		// Then nothing says it is still being made: it is rolled back as before
+		$this->assertFalse($ready);
+		$this->assertSame(['pfBlockerNG DNS Proxy'], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
 	}
 
 }
