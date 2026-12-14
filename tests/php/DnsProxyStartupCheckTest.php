@@ -1358,4 +1358,48 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertSame(['pfBlockerNG DNS Proxy'], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
 	}
 
+	public function testAFollowUpWhoseStartANewerStartSupersededEndsWithoutARollback(): void
+	{
+		// Given a start on record whose follow-up is watching it, when an apply restarts the proxy: the rc stop removes the record, the
+		// child goes, and the new start records its own child
+		$this->startOnRecord();
+		$calls = 0;
+		$pidfile = $this->proxyPidfile();
+		$record = (string) $GLOBALS['pfb']['dns_proxy_start_child'];
+		$probe = static function () use (&$calls, $pidfile, $record): bool {
+			if (++$calls === 3) {
+				@unlink($record);
+				return FALSE;
+			}
+			if ($calls > 3) {
+				file_put_contents($pidfile, "4300\n");
+				file_put_contents($record, "4300\n");
+			}
+			return $calls < 3;
+		};
+		$GLOBALS['pfb_test_valid_pids'][$pidfile] = $probe;
+		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = $probe;
+		[$clock, $follow] = $this->clockedFollow();
+
+		// When the old follow-up sees its child gone
+		$follow();
+
+		// Then it ends: the newer start is not rolled back (its own confirmation judges it)
+		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($GLOBALS['pfb_test_file_notices'], 'id'));
+	}
+
+	public function testTheRcStopRemovesTheStartRecordSoAFollowUpKnowsItsStartWasEnded(): void
+	{
+		// Given the generated rc script
+		$this->box();
+
+		// Then its stop removes the start record with the pidfiles: any intentional stop or restart, from PHP or Status > Services,
+		// ends the start a follow-up watches
+		$this->assertMatchesRegularExpression(
+			'#/bin/rm -f ' . preg_quote(PFB_DNS_PROXY_DAEMON_PIDFILE, '#') . ' ' . preg_quote(PFB_DNS_PROXY_PIDFILE, '#') . ' \'?'
+			. preg_quote((string) $GLOBALS['pfb']['dns_proxy_start_child'], '#') . '\'?\n#',
+			(string) file_get_contents(PFB_DNS_PROXY_RCFILE)
+		);
+	}
+
 }
