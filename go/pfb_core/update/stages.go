@@ -700,10 +700,13 @@ func (u *updater) publishIP() error {
 		DNSBLIP: u.dnsblOut.DNSBLIP, DNSBLIPOnly: only, Holes: LiveIPHoles(holes, loopNow())})
 	u.ipOut = out
 	u.issues = append(u.issues, out.Issues...)
+	if err == nil && !only {
+		u.closing(out.Closing)
+	}
+	u.lastUpdated()
 	if err != nil || only {
 		return err
 	}
-	u.closing(out.Closing)
 	members, err := GeoCatalog(u.ccDir(), u.loop.ASNTable)
 	switch {
 	case errors.Is(err, fs.ErrNotExist): // no conversion has published one yet
