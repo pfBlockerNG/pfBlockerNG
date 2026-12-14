@@ -2,6 +2,7 @@ package update
 
 import (
 	"cmp"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,28 +16,29 @@ import (
 )
 
 // lastUpdated is the closing report's Last Updated List Summaries (issue #4708; the former pfblockerng.sh closingprocess):
-// every enabled feed of the Update's scope, oldest change first, with the time its copy last had new content
+// every enabled feed, whatever the Update's scope, oldest change first, with the time its copy last had new content
 // (feedstage.ChangedStamp) and the server's Last-Modified. It prints on every Update that builds, de-duplication or not.
 func (u *updater) lastUpdated() {
-	feeds := worklist.Enabled(worklist.Input{Settings: u.snap, BlacklistDir: u.loop.DBDir}, u.scope())
+	feeds := worklist.Enabled(worklist.Input{Settings: u.snap, BlacklistDir: u.loop.DBDir}, "both")
 	for _, s := range []struct {
 		head, dir string
 		dnsbl     bool
 	}{{"IPv4/6", u.db("original"), false}, {"DNSBL", u.db("dnsbl"), true}} {
 		var names []string
 		for _, f := range feeds {
-			if (f.Kind == "dnsbl") == s.dnsbl && feedstage.ValidName(f.Name) && !slices.Contains(names, f.Name) {
+			if (f.Kind == "dnsbl") == s.dnsbl && feedstage.ValidName(f.Name) {
 				names = append(names, f.Name)
 			}
 		}
 		if len(names) > 0 {
-			u.sinks.Line(false, "%s", lastUpdatedSummary(s.head, s.dir, names, cmp.Or(u.zone, time.Local)))
+			u.sinks.Line(false, "%s", lastUpdatedSummary(s.head, s.dir, names, u.zone))
 		}
 	}
 }
 
-// lastUpdatedSummary is one summary of the feeds names in dir. A feed with no stamp comes first, as "none yet"; a stamp
-// set where no change was seen reads "since <time>".
+// lastUpdatedSummary is one summary of the feeds names in dir. A feed with no valid stamp shows its copy's modification
+// time, marked "(file time)", or "none yet" first when it has no copy; a stamp set where no change was seen reads
+// "since <time>".
 func lastUpdatedSummary(head, dir string, names []string, zone *time.Location) string {
 	type row struct {
 		name, changed, lastMod string
@@ -46,14 +48,15 @@ func lastUpdatedSummary(head, dir string, names []string, zone *time.Location) s
 	rows := make([]row, 0, len(names))
 	for _, name := range names {
 		r := row{name: name, changed: "none yet", lastMod: "-"}
-		if text, err := os.ReadFile(filepath.Join(dir, name+feedstage.ChangedStamp)); err == nil {
-			secs, since := strings.CutSuffix(strings.TrimSpace(string(text)), " since")
-			if n, err := strconv.ParseInt(secs, 10, 64); err == nil {
-				r.at, r.changed = n, at(n)
-				if since {
-					r.changed = "since " + r.changed
-				}
+		text, _ := os.ReadFile(filepath.Join(dir, name+feedstage.ChangedStamp))
+		if secs, since, ok := feedstage.ParseStamp(string(text)); ok {
+			r.at, r.changed = secs, at(secs)
+			if since {
+				r.changed = "since " + r.changed
 			}
+		} else if info, err := os.Stat(filepath.Join(dir, name+".orig")); err == nil {
+			r.at = info.ModTime().Unix()
+			r.changed = at(r.at) + " (file time)"
 		}
 		if text, err := os.ReadFile(filepath.Join(dir, name+".orig.lastmod")); err == nil {
 			if n, err := strconv.ParseInt(strings.TrimSpace(string(text)), 10, 64); err == nil && n > 0 {
@@ -66,9 +69,9 @@ func lastUpdatedSummary(head, dir string, names []string, zone *time.Location) s
 	var out strings.Builder
 	out.WriteString("\n====================[ " + head + " Last Updated List Summary ]==============\n")
 	w := tabwriter.NewWriter(&out, 0, 0, 2, ' ', 0)
-	w.Write([]byte("Feed\tLast new content\tServer Last-Modified\n"))
+	fmt.Fprintln(w, "Feed\tLast new content\tServer Last-Modified")
 	for _, r := range rows {
-		w.Write([]byte(r.name + "\t" + r.changed + "\t" + r.lastMod + "\n"))
+		fmt.Fprintf(w, "%s\t%s\t%s\n", r.name, r.changed, r.lastMod)
 	}
 	w.Flush()
 	return out.String()
