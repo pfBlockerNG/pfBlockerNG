@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
@@ -527,13 +528,15 @@ func TestARemovedFeedIsCleanedUpAndDNSBLOffRemovesEveryResource(t *testing.T) {
 	}
 }
 
-// Scenario: an Update that re-locks a temporary unlock changed DNSBL (issue #517): its post hook's PFB_DNSBL_CHANGED says so.
+// Scenario: an Update keeps every temporary unlock until its expiry (issue #1508), and one that ends an expired unlock
+// changed DNSBL (issue #517): its post hook's PFB_DNSBL_CHANGED says so.
 //
 // GIVEN a published DNSBL build and no feed change
 // WHEN the same build runs again, THEN the manifest keeps its generation and nothing changed;
-// WHEN Core holds a temporary unlock and the build runs, THEN the build re-locks it and reports the change, though no feed
-// of any group was parsed.
-func TestABuildThatRelocksAnUnlockReportsADNSBLChange(t *testing.T) {
+// WHEN Core holds an unexpired and an expired unlock and the build runs, THEN the build keeps the unexpired one, with its
+// type and expiry, ends the expired one and reports the change, though no feed of any group was parsed;
+// WHEN the build runs once more, THEN it keeps the unexpired unlock again and reports no change.
+func TestABuildKeepsAnUnexpiredUnlockAndEndsAnExpiredOne(t *testing.T) {
 	t.Parallel()
 	s := dnsblTree(t)
 	staged(t, s, "Keep", "keep.example")
@@ -549,19 +552,31 @@ func TestABuildThatRelocksAnUnlockReportsADNSBLChange(t *testing.T) {
 		t.Error("before: a build over unchanged feeds and settings reports a DNSBL change")
 	}
 
-	if _, ok, err := dnsbl.SetUnlocks(s.Store, []dnsbl.Unlock{{Domain: "x.example", Type: "DNSBL"}}); !ok || err != nil {
-		t.Fatalf("SetUnlocks = %t, %v; want the unlock kept", ok, err)
+	live := dnsbl.Unlock{Domain: "live.example", Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix()}
+	expired := dnsbl.Unlock{Domain: "expired.example", Type: "DNSBL", Expires: time.Now().Add(-time.Minute).Unix()}
+	if _, ok, err := dnsbl.SetUnlocks(s.Store, []dnsbl.Unlock{expired, live}); !ok || err != nil {
+		t.Fatalf("SetUnlocks = %t, %v; want the unlocks kept", ok, err)
 	}
 	if out, err = s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
 		t.Fatal(err)
 	}
-	if unlocks, err := dnsbl.Unlocks(s.Store); err != nil || len(unlocks) != 0 {
-		t.Fatalf("Unlocks = %v, %v; want the build to re-lock it", unlocks, err)
+	if unlocks, err := dnsbl.Unlocks(s.Store); err != nil || !slices.Equal(unlocks, []dnsbl.Unlock{live}) {
+		t.Fatalf("Unlocks = %v, %v; want the build to keep %v alone", unlocks, err, live)
 	}
 	if slices.ContainsFunc(out.DNSBL.Groups, func(g apply.Group) bool { return g.Changed }) {
 		t.Errorf("groups = %+v: no feed was parsed, so no group changed", out.DNSBL.Groups)
 	}
 	if !out.Changed {
-		t.Error("a build that re-locked an unlock reports no DNSBL change: the post hook would say PFB_DNSBL_CHANGED=0")
+		t.Error("a build that ended an expired unlock reports no DNSBL change: the post hook would say PFB_DNSBL_CHANGED=0")
+	}
+
+	if out, err = s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
+		t.Fatal(err)
+	}
+	if unlocks, err := dnsbl.Unlocks(s.Store); err != nil || !slices.Equal(unlocks, []dnsbl.Unlock{live}) {
+		t.Errorf("a second build: Unlocks = %v, %v; want %v kept", unlocks, err, live)
+	}
+	if out.Changed {
+		t.Error("a build that kept the same unexpired unlock reports a DNSBL change")
 	}
 }

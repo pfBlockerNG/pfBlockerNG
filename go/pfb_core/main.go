@@ -485,6 +485,23 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	stopUpdates := runUpdates(ctx, sched, gate)
 	defer stopUpdates()
+	if resourceStore != nil {
+		expiry := make(chan struct{})
+		expiryCtx, stopExpiry := context.WithCancel(ctx)
+		go func() {
+			runEveryMinute(expiryCtx, clockNow, clockAfter, func(now time.Time) {
+				ended, err := expireUnlocks(resourceStore, gate, now)
+				if err != nil {
+					logger.Printf("the expired temporary unlocks are not ended, the next minute tries again: %v", err)
+				}
+				if ended && host != nil {
+					host.tell(func(w *wants) { w.unlocks = true })
+				}
+			})
+			close(expiry)
+		}()
+		defer func() { stopExpiry(); <-expiry }()
+	}
 	if metricsCmd != "" || countersCmd != "" {
 		clock := make(chan struct{})
 		clockCtx, stopClock := context.WithCancel(ctx)

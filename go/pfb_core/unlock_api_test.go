@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
@@ -18,6 +20,9 @@ import (
 // the temporary unlocks. The Alerts page's Lock and Unlock send the whole set of unlocked domains to SetTemporaryUnlocks, and
 // Core republishes dnsbl/manifest with them as its unlock rows, without running a whole Update; pfB-DNS takes them through
 // its poll. The next DNSBL build re-locks them.
+
+// soon is an expiry an hour from the test run: an unlock that lasts the whole test.
+var soon = strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
 
 // startUnlockCore is a Core with Updates (a fake program) and a resource store holding a DNSBL publication.
 func startUnlockCore(t *testing.T) (*runningCore, *fakeUpdate, *resources.Store) {
@@ -66,13 +71,13 @@ func manifestUnlocks(t *testing.T, store *resources.Store) ([]string, uint64) {
 func TestSetTemporaryUnlocksRepublishesTheManifestWithTheUnlockedDomains(t *testing.T) {
 	c, _, store := startUnlockCore(t)
 
-	wantJSON(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"b.example","type":"DNSBL"},{"domain":"a.example","type":"DNSBL"}]}`), http.StatusOK, `{}`)
+	wantJSON(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"b.example","type":"DNSBL","expires":`+soon+`},{"domain":"a.example","type":"DNSBL","expires":`+soon+`}]}`), http.StatusOK, `{}`)
 	if got, _ := manifestUnlocks(t, store); !slices.Equal(got, []string{"a.example", "b.example"}) {
 		t.Fatalf("after an Unlock the manifest unlocks %v", got)
 	}
 
 	// a Lock sends the set without the domain
-	wantJSON(t, c.post("SetTemporaryUnlocks", `{"requestId":"u2","unlocks":[{"domain":"a.example","type":"DNSBL"}]}`), http.StatusOK, `{}`)
+	wantJSON(t, c.post("SetTemporaryUnlocks", `{"requestId":"u2","unlocks":[{"domain":"a.example","type":"DNSBL","expires":`+soon+`}]}`), http.StatusOK, `{}`)
 	if got, _ := manifestUnlocks(t, store); !slices.Equal(got, []string{"a.example"}) {
 		t.Errorf("after a Lock the manifest unlocks %v, want a.example only", got)
 	}
@@ -87,8 +92,8 @@ func TestSetTemporaryUnlocksRefusesADomainThatIsNoneAndChangesNothing(t *testing
 	_, before := manifestUnlocks(t, store)
 
 	for body, fields := range map[string][]string{
-		`{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL"},{"domain":"not a domain","type":"DNSBL"}]}`: {"unlocks[1].domain"},
-		`{"requestId":"u2","unlocks":[{"domain":"","type":"DNSBL"}]}`:                                                   {"unlocks[0].domain"},
+		`{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL","expires":` + soon + `},{"domain":"not a domain","type":"DNSBL","expires":` + soon + `}]}`: {"unlocks[1].domain"},
+		`{"requestId":"u2","unlocks":[{"domain":"","type":"DNSBL","expires":` + soon + `}]}`:                                                                          {"unlocks[0].domain"},
 		`{"requestId":"u3"}`:                       {"unlocks"},
 		`{"requestId":"u4","unlocks":"a.example"}`: {"unlocks"},
 	} {
@@ -105,7 +110,7 @@ func TestSetTemporaryUnlocksWhileAnUpdateRunsIsAConflict(t *testing.T) {
 	c.waitLog("", "update program started")
 
 	// the Update is the store's writer, and its end re-locks every unlock anyway
-	wantError(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL"}]}`), http.StatusConflict, codeConflict)
+	wantError(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL","expires":`+soon+`}]}`), http.StatusConflict, codeConflict)
 	if got, _ := manifestUnlocks(t, store); len(got) != 0 {
 		t.Errorf("the manifest unlocks %v, want none", got)
 	}
@@ -124,7 +129,7 @@ func TestSetTemporaryUnlocksWithoutAPublicationRefusesAnUnlockAndWritesNothing(t
 	c := startCore(t, dir, "--update-cmd", f.path, "--resource-dir", storeDir)
 
 	// no DNSBL build yet: an unlock would be kept nowhere, so the page must not show it as taken
-	wantError(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL"}]}`), http.StatusConflict, codeConflict)
+	wantError(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL","expires":`+soon+`}]}`), http.StatusConflict, codeConflict)
 	// locking every one is already true
 	wantJSON(t, c.post("SetTemporaryUnlocks", `{"requestId":"u2","unlocks":[]}`), http.StatusOK, `{}`)
 	if ids, err := resources.Open(storeDir).IDs("dnsbl/"); err != nil || len(ids) != 0 {
@@ -137,7 +142,7 @@ func TestSetTemporaryUnlocksRefusesMoreThanItsCap(t *testing.T) {
 	_, before := manifestUnlocks(t, store)
 	domains := make([]string, maxUnlocks+1)
 	for i := range domains {
-		domains[i] = fmt.Sprintf(`{"domain":"d%d.example","type":"DNSBL"}`, i)
+		domains[i] = fmt.Sprintf(`{"domain":"d%d.example","type":"DNSBL","expires":`+soon+`}`, i)
 	}
 	wantError(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[`+strings.Join(domains, ",")+`]}`),
 		http.StatusBadRequest, codeInvalidArgument, "unlocks")
@@ -148,7 +153,7 @@ func TestSetTemporaryUnlocksRefusesMoreThanItsCap(t *testing.T) {
 
 func TestSetTemporaryUnlocksIsUnavailableWithoutAStore(t *testing.T) {
 	c := startCore(t, scratchDir(t), "--update-cmd", newFakeUpdate(t).path)
-	wantError(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL"}]}`), http.StatusServiceUnavailable, codeUnavailable)
+	wantError(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL","expires":`+soon+`}]}`), http.StatusServiceUnavailable, codeUnavailable)
 }
 
 // Without Updates nothing else writes the store, so the unlocks are published without waiting on one.
@@ -164,7 +169,7 @@ func TestSetTemporaryUnlocksWithoutUpdatesStillRepublishesTheManifest(t *testing
 	}
 	c := startCore(t, dir, "--resource-dir", storeDir)
 
-	wantJSON(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL"}]}`), http.StatusOK, `{}`)
+	wantJSON(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL","expires":`+soon+`}]}`), http.StatusOK, `{}`)
 	if got, _ := manifestUnlocks(t, store); !slices.Equal(got, []string{"a.example"}) {
 		t.Errorf("the manifest unlocks %v, want a.example", got)
 	}
@@ -184,7 +189,7 @@ func TestConcurrentSetTemporaryUnlocksAreAllTaken(t *testing.T) {
 	got := make(chan reply, n)
 	for i := range n {
 		go func() {
-			got <- c.post("SetTemporaryUnlocks", fmt.Sprintf(`{"requestId":"c%d","unlocks":[{"domain":"d%d.example","type":"DNSBL"}]}`, i, i))
+			got <- c.post("SetTemporaryUnlocks", fmt.Sprintf(`{"requestId":"c%d","unlocks":[{"domain":"d%d.example","type":"DNSBL","expires":`+soon+`}]}`, i, i))
 		}()
 	}
 	for range n {
@@ -199,10 +204,10 @@ func TestConcurrentSetTemporaryUnlocksAreAllTaken(t *testing.T) {
 func TestGetTemporaryUnlocksAnswersTheSetWithItsTypes(t *testing.T) {
 	c, _, _ := startUnlockCore(t)
 	wantJSON(t, c.post("GetTemporaryUnlocks", `{}`), http.StatusOK, `{"unlocks":[]}`)
-	wantJSON(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"b.example","type":"Python"},{"domain":"a.example","type":"DNSBL"}]}`),
+	wantJSON(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"b.example","type":"Python","expires":`+soon+`},{"domain":"a.example","type":"DNSBL","expires":`+soon+`}]}`),
 		http.StatusOK, `{}`)
 	wantJSON(t, c.post("GetTemporaryUnlocks", `{}`), http.StatusOK,
-		`{"unlocks":[{"domain":"a.example","type":"DNSBL"},{"domain":"b.example","type":"Python"}]}`) // in domain order
+		`{"unlocks":[{"domain":"a.example","type":"DNSBL","expires":`+soon+`},{"domain":"b.example","type":"Python","expires":`+soon+`}]}`) // in domain order
 }
 
 func TestGetTemporaryUnlocksIsAReadForRootAlone(t *testing.T) {
@@ -216,11 +221,29 @@ func TestSetTemporaryUnlocksRefusesATypeThatIsNoWord(t *testing.T) {
 	c, _, store := startUnlockCore(t)
 	_, before := manifestUnlocks(t, store)
 	for body, field := range map[string]string{
-		`{"requestId":"u1","unlocks":[{"domain":"a.example"}]}`:                   "unlocks[0].type",
-		`{"requestId":"u2","unlocks":[{"domain":"a.example","type":"a b"}]}`:      "unlocks[0].type",
-		`{"requestId":"u3","unlocks":[{"domain":"a.example","type":"<script>"}]}`: "unlocks[0].type",
+		`{"requestId":"u1","unlocks":[{"domain":"a.example","expires":` + soon + `}]}`:                   "unlocks[0].type",
+		`{"requestId":"u2","unlocks":[{"domain":"a.example","type":"a b","expires":` + soon + `}]}`:      "unlocks[0].type",
+		`{"requestId":"u3","unlocks":[{"domain":"a.example","type":"<script>","expires":` + soon + `}]}`: "unlocks[0].type",
 	} {
 		wantError(t, c.post("SetTemporaryUnlocks", body), http.StatusBadRequest, codeInvalidArgument, field)
+	}
+	if got, after := manifestUnlocks(t, store); len(got) != 0 || after != before {
+		t.Errorf("after refused requests the manifest unlocks %v at generation %d, want none at %d", got, after, before)
+	}
+}
+
+// issue #1508 (owner, 2026-12-14): every unlock lasts as long as the person chose, 24 hours at most, so each carries its
+// expiry; an unlock with none, or one beyond a day, is refused and changes nothing.
+func TestSetTemporaryUnlocksRefusesAnUnlockWithoutAnExpiryWithinADay(t *testing.T) {
+	c, _, store := startUnlockCore(t)
+	_, before := manifestUnlocks(t, store)
+	beyond := strconv.FormatInt(time.Now().Add(25*time.Hour).Unix(), 10)
+	for _, body := range []string{
+		`{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL"}]}`,
+		`{"requestId":"u2","unlocks":[{"domain":"a.example","type":"DNSBL","expires":0}]}`,
+		`{"requestId":"u3","unlocks":[{"domain":"a.example","type":"DNSBL","expires":` + beyond + `}]}`,
+	} {
+		wantError(t, c.post("SetTemporaryUnlocks", body), http.StatusBadRequest, codeInvalidArgument, "unlocks[0].expires")
 	}
 	if got, after := manifestUnlocks(t, store); len(got) != 0 || after != before {
 		t.Errorf("after refused requests the manifest unlocks %v at generation %d, want none at %d", got, after, before)

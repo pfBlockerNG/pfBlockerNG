@@ -1,0 +1,148 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
+)
+
+// issue #1508 (owner, 2026-12-14): each temporary unlock ends on its own at its expiry; Core checks every minute.
+
+// unlockStore is a store holding a DNSBL publication with unlocks.
+func unlockStore(t *testing.T, unlocks ...dnsbl.Unlock) *resources.Store {
+	t.Helper()
+	store := resources.Open(t.TempDir())
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}, Unlock: unlocks}); err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+// Scenario: the minute check ends what is past due, keeps the rest, and leaves an unchanged set alone.
+//
+// GIVEN a past-due and an unexpired unlock (as Core finds them when it starts after the expiry)
+// WHEN the first check runs, THEN it ends the past-due one alone;
+// WHEN the next check runs with nothing past due, THEN it changes nothing and the manifest keeps its generation.
+func TestExpireUnlocksEndsThePastDueUnlocksAlone(t *testing.T) {
+	now := time.Unix(1_900_000_000, 0)
+	past := dnsbl.Unlock{Domain: "past.example", Type: "DNSBL", Expires: now.Unix()}
+	live := dnsbl.Unlock{Domain: "live.example", Type: "DNSBL", Expires: now.Unix() + 1}
+	store := unlockStore(t, past, live)
+
+	ended, err := expireUnlocks(store, nil, now)
+	if !ended || err != nil {
+		t.Fatalf("expireUnlocks = %t, %v; want the past-due unlock ended", ended, err)
+	}
+	if got, err := dnsbl.Unlocks(store); err != nil || !slices.Equal(got, []dnsbl.Unlock{live}) {
+		t.Fatalf("after the check Unlocks = %v, %v; want %v alone", got, err, live)
+	}
+	before, _ := store.Current(dnsbl.ManifestID)
+	if ended, err := expireUnlocks(store, nil, now); ended || err != nil {
+		t.Errorf("a check with nothing past due = %t, %v; want nothing ended", ended, err)
+	}
+	if after, _ := store.Current(dnsbl.ManifestID); after.Generation != before.Generation {
+		t.Errorf("a check with nothing past due moved the manifest from generation %d to %d", before.Generation, after.Generation)
+	}
+}
+
+// Scenario: while an Update runs the check ends nothing (the Update's build ends what expired), and the next one does.
+func TestExpireUnlocksWaitsOutARunningUpdate(t *testing.T) {
+	now := time.Unix(1_900_000_000, 0)
+	store := unlockStore(t, dnsbl.Unlock{Domain: "past.example", Type: "DNSBL", Expires: now.Unix() - 60})
+	release, running := make(chan struct{}), make(chan struct{})
+	gate := update.New(filepath.Join(t.TempDir(), "update.log"), func(context.Context, update.Request, *os.File) (update.Result, error) {
+		close(running)
+		<-release
+		return update.Result{}, nil
+	}, nil)
+	if err := gate.Start(update.Request{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	<-running
+
+	if ended, err := expireUnlocks(store, gate, now); ended || err != nil {
+		t.Errorf("a check during an Update = %t, %v; want nothing ended and no error", ended, err)
+	}
+	if got, _ := dnsbl.Unlocks(store); len(got) != 1 {
+		t.Errorf("during the Update the store holds %v, want the unlock left to the Update", got)
+	}
+	close(release)
+	waitFor(t, func() bool {
+		ended, err := expireUnlocks(store, gate, now)
+		return ended && err == nil
+	})
+	if got, _ := dnsbl.Unlocks(store); len(got) != 0 {
+		t.Errorf("after the Update the check left %v", got)
+	}
+}
+
+// Each wait is exactly the distance to the next Unix minute, and f gets that boundary.
+func TestRunEveryMinuteCallsAtEachMinuteBoundary(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cur := time.Unix(1_899_999_975, 0) // 15 s past a minute
+	var waits []time.Duration
+	var got []time.Time
+	runEveryMinute(ctx, func() time.Time { return cur }, func(d time.Duration) <-chan time.Time {
+		waits = append(waits, d)
+		if len(waits) > 2 {
+			cancel()
+			return nil
+		}
+		cur = cur.Add(d)
+		ch := make(chan time.Time, 1)
+		ch <- cur
+		return ch
+	}, func(b time.Time) { got = append(got, b) })
+	if want := []time.Duration{45 * time.Second, time.Minute, time.Minute}; !reflect.DeepEqual(waits, want) {
+		t.Errorf("waits = %v, want %v", waits, want)
+	}
+	if want := []time.Time{time.Unix(1_900_000_020, 0), time.Unix(1_900_000_080, 0)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("boundaries = %v, want %v", got, want)
+	}
+}
+
+// Scenario: a running Core ends an unlock at its expiry, and pfB-DNS blocks the name again.
+//
+// GIVEN Core hosting pfB-DNS and a domain unlocked until a minute from now
+// WHEN the clock passes the expiry and the minute's check runs
+// THEN the manifest holds no unlock and pfB-DNS blocks the domain.
+func TestATemporaryUnlockEndsAtItsExpiryAndTheDomainIsBlockedAgain(t *testing.T) {
+	var now atomic.Int64
+	now.Store(time.Now().Unix())
+	minute := make(chan time.Time)
+	oldNow, oldAfter := clockNow, clockAfter
+	t.Cleanup(func() { clockNow, clockAfter = oldNow, oldAfter })
+	clockNow = func() time.Time { return time.Unix(now.Load(), 0) }
+	clockAfter = func(time.Duration) <-chan time.Time { return minute }
+
+	dir := scratchDir(t)
+	set := blockingSet("locked.example")
+	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), set)
+	storeDir := filepath.Join(dir, "store")
+	if _, err := dnsbl.Publish(resources.Open(storeDir), set); err != nil {
+		t.Fatal(err)
+	}
+	h := startDNSCore(t, dir, nil, "--resource-dir", storeDir)
+	expires := now.Load() + 60
+	wantJSON(t, h.post("SetTemporaryUnlocks", `{"requestId":"un1","unlocks":[{"domain":"locked.example","type":"DNSBL","expires":`+
+		strconv.FormatInt(expires, 10)+`}]}`), 200, `{}`)
+	waitFor(t, func() bool { return h.forwarded("locked.example") })
+
+	now.Store(expires)
+	minute <- time.Unix(expires, 0)
+	waitFor(t, func() bool { return h.blocked("locked.example") })
+	if got, err := dnsbl.Unlocks(resources.Open(storeDir)); err != nil || len(got) != 0 {
+		t.Errorf("after the expiry the manifest unlocks %v (%v), want none", got, err)
+	}
+}
