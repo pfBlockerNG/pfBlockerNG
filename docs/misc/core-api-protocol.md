@@ -1228,8 +1228,11 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
 | `{"requestId": "...", "unlocks": [{"address": "203.0.113.5", "table": "pfB_Feed_v4", "expires": 1900000300}], "exempt": ["198.51.100.7"]}` | `{}`, or `{"queued": true}` |
 
 - Each `address` is one host address, without a zone and not IPv4-mapped, named once; `table` is a pfBlockerNG table of
-  the address's family. `expires` is required: Unix seconds after Core's clock and at most a day ahead. Leading and
-  trailing whitespace is dropped. A row outside these rules is `invalid_argument` with a field error, and nothing changes.
+  the address's family. `expires` is required: Unix seconds at most a day ahead, and after Core's clock for an unlock Core
+  does not hold or keep queued yet. A held unlock sent back with an `expires` already past (it ended between the page's
+  Get and its Set) is dropped, as if the Set did not name it. Leading and trailing whitespace is dropped. A row outside
+  these rules is `invalid_argument` with a field error, and nothing changes. `unlocks` and `exempt` hold at most 4096
+  entries each; more is `invalid_argument` naming the field.
 - A new unlock of an address the table's set (as Core last built it) does not hold is refused with `conflict`
   ("... is not currently blocked by ..."), #1470, before Core keeps anything: a request Core refuses leaves a queued one
   as it was.
@@ -1237,14 +1240,19 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   Update gate. Each new unlock is recorded in the temporary-actions ledger, with its one scheduled undo, and stored in the
   `ip-holes` resource before the Outpost's `iphole` job takes the address out of the live table and the table's alias
   file, so a Core that stops in between still puts it back. An unlock the set no longer names is put back by the `iphole`
-  job when the table's set still covers the address, then dropped. An address in `exempt` (a suppression or a permit now
-  covers it) is dropped without being put back.
+  job when the table's set still covers the address, then dropped; one whose put-back fails stays held, so its undo
+  puts the address back at its expiry, and the rest of the request is still carried out. An address in `exempt` (a
+  suppression or a permit now covers it) is dropped without being put back.
 - The reply waits at most 3 s for the jobs, well within the page's own wait; past that it is `{"queued": true}` and Core
-  still carries the request out. While an Update runs the reply is `{"queued": true}` and Core carries the request out as
-  soon as the Update ends; while another pass holds the feed-pass lock (job exit status 75) it is queued too, and retried
-  with the ledger's backoff (5 s doubling to 1 min). A kept request is carried out after a restart.
+  still carries the request out. While an Update or another holder of the Update gate (the log trim, `RemoveData`) has
+  the gate, the reply is `{"queued": true}` and Core carries the request out as soon as the gate is given back; it is also
+  retried with the ledger's backoff (5 s doubling to 1 min), for a worker an earlier Core left running, whose end this Core
+  does not see. While another pass holds the feed-pass lock (job exit status 75) it is queued too, and retried with that
+  backoff. A kept request is carried out after a restart.
 - A punch done once is done: the job exits 0 for an address already out of the table and its alias file, and puts the
-  address back into the live table when it cannot write the alias file. When a punch fails, Core has the Outpost put the
+  live table back as it was, entry for entry, when it cannot write the alias file. A table with no alias file has only its
+  live table changed. A restore adds the address alone, beside what a punch left of its containing entry; that alias file
+  no longer matches the Outpost's cursor, so the next apply of the table fetches the full body and replaces the table. When a punch fails, Core has the Outpost put the
   address back at once and drops the unlock; one the job refused before it acted (exit status 2) is dropped; one whose
   put-back fails too stays held, so its undo puts the address back at its expiry. The reply is then `unavailable` with the
   job's reason, and the request is not tried again.
