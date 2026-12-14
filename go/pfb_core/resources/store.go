@@ -140,14 +140,14 @@ type index struct {
 }
 
 // ValidID reports whether id is ip-set/<seg>/<family>, ip-aggregate/<seg>/<family>, geo-catalog, temporary-actions (Core's
-// ledger of temporary actions, issue #1508) or dnsbl/<seg>.
+// ledger of temporary actions, issue #1508), ip-holes (Core's temporary IP unlocks, issue #1508) or dnsbl/<seg>.
 func ValidID(id string) bool {
 	if len(id) > MaxIDLength {
 		return false
 	}
 	p := strings.Split(id, "/")
 	switch p[0] {
-	case "geo-catalog", "temporary-actions":
+	case "geo-catalog", "temporary-actions", "ip-holes":
 		return len(p) == 1
 	case "dnsbl":
 		return len(p) == 2 && validSeg(p[1])
