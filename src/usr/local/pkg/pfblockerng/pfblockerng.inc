@@ -6499,7 +6499,8 @@ function pfb_dns_proxy_confirm_ready(?int $since = NULL): bool {
 		}
 		return FALSE;
 	}
-	pfb_dns_proxy_roll_back(NULL, NULL, $expected_saved, $since);
+	// The rollback writes nothing once the record no longer names that child: an apply restarted the proxy meanwhile
+	pfb_dns_proxy_roll_back(NULL, NULL, $expected_saved, $since, $began);
 	return FALSE;
 }
 
@@ -6895,8 +6896,8 @@ function pfb_dns_proxy_turn_off(string $why, ?string $expected_saved = NULL, boo
  * @param string|null $expected_saved the raw marker the caller saw; NULL = the marker read now, before the operation lock is waited for
  * @param int|null $since the gateway log's size from before the start whose failure this is (pfb_dns_proxy_log_size()), so that the
  *        diagnosis quotes only the gateway error that start logged, once the guard has won; NULL = the log's whole tail is read for it
- * @param int|null $began the gateway child of the start a follow-up rolls back (pfb_dns_proxy_follow_start()): the turn-off writes only
- *        while the start record still names it; NULL = no such check
+ * @param int|null $began the gateway child of the start being rolled back (by its confirmation or its follow-up): the turn-off writes
+ *        only while the start record still names it; NULL = no such check
  * @return bool TRUE iff the DNS Resolver is restored and Unbound was restarted with its previous integration
  */
 function pfb_dns_proxy_roll_back(?string $what = NULL, ?string $next = NULL, ?string $expected_saved = NULL, ?int $since = NULL, ?int $began = NULL): bool {
