@@ -193,8 +193,8 @@ func TestATemporaryLockBlocksTheWhitelistedDomainAndTheNamesBelowIt(t *testing.T
 	}
 	t.Cleanup(f.Close)
 	for _, name := range []string{"w.example", "sub.p.example"} {
-		if blockedBy(t, f, name) {
-			t.Fatalf("before: whitelisted %s is blocked", name)
+		if !forwards(t, f, name) {
+			t.Fatalf("before: whitelisted %s answers %v; want %v", name, answers(t, f, name), forwardedA)
 		}
 	}
 	f.SetUnlocks([]dnsbl.Unlock{{Domain: "W.Example.", Lock: true}, {Domain: "p.example", Lock: true}})
@@ -229,6 +229,30 @@ func TestAnUnlockBelowATemporaryLockLiftsTheLockOnlyWhereItAllows(t *testing.T) 
 	if !blockedBy(t, f, "sub.x.p.example") {
 		t.Errorf("sub.x.p.example, below the unlock of x.p.example and under the lock of p.example, is not blocked: %v",
 			answers(t, f, "sub.x.p.example"))
+	}
+}
+
+// issue #1508: the closest entry that reaches a name wins the other way too: a lock below an unlock blocks the name it
+// locks, though the unlock above reaches that name (an unlock reaches its www.) and a wildcard whitelist allows it.
+func TestATemporaryLockBelowAnUnlockBlocksTheNameItLocks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	dns, policy := coretest.Settings()
+	set := dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{".p.example"},
+		Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"x.p.example", "www.x.p.example"}}}}
+	if err := WriteSnapshot(path, set, dns, policy); err != nil {
+		t.Fatalf("WriteSnapshot: %v", err)
+	}
+	f, err := Open(Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(f.Close)
+	f.SetUnlocks([]dnsbl.Unlock{{Domain: "x.p.example"}, {Domain: "www.x.p.example", Lock: true}})
+	if !blockedBy(t, f, "www.x.p.example") {
+		t.Errorf("www.x.p.example, locked below the unlock of x.p.example, answers %v; want blocked", answers(t, f, "www.x.p.example"))
+	}
+	if !forwards(t, f, "x.p.example") {
+		t.Errorf("x.p.example, unlocked above the lock, answers %v; want %v", answers(t, f, "x.p.example"), forwardedA)
 	}
 }
 

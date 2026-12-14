@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -84,6 +85,13 @@ func TestACoreStartedAfterALocksExpiryEndsItAsItStarts(t *testing.T) {
 	if code := c.stop(); code != 0 {
 		t.Fatalf("Core exited %d", code)
 	}
+	lock := dnsbl.Unlock{Domain: "relocked.example", Type: "DNSBL", Expires: expires.Unix(), Lock: true}
+	if got, err := dnsbl.Unlocks(store); err != nil || !slices.Equal(got, []dnsbl.Unlock{lock}) {
+		t.Fatalf("before the restart the manifest holds %v, %v; want %v", got, err, lock)
+	}
+	if got := ledgerHolds(t, newLedger(store, nil, nil, t.Logf)); !slices.Equal(got, []tempAction{lockAction("relocked.example", expires.Unix())}) {
+		t.Fatalf("before the restart the ledger holds %v; want the lock's entry", got)
+	}
 
 	clk.mu.Lock()
 	clk.now, clk.waits = expires.Add(time.Minute), nil // the waits the stopped Core asked for never end
@@ -147,6 +155,8 @@ func TestSetTemporaryUnlocksChangesNoLockWhenTheLedgerCannotBeWritten(t *testing
 // THEN the lock and its entry are gone, and a.example's unlock stays.
 func TestAFailedLockUndoStaysAndIsRetried(t *testing.T) {
 	release, running := make(chan struct{}), make(chan struct{})
+	var released sync.Once
+	t.Cleanup(func() { released.Do(func() { close(release) }) }) // a failed assertion still ends the Update
 	gate := update.New(filepath.Join(t.TempDir(), "update.log"), func(context.Context, update.Request, *os.File) (update.Result, error) {
 		close(running)
 		<-release
@@ -155,7 +165,11 @@ func TestAFailedLockUndoStaysAndIsRetried(t *testing.T) {
 	if err := gate.Start(update.Request{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	<-running
+	select {
+	case <-running:
+	case <-time.After(watchdog):
+		t.Fatalf("STUCK: the Update did not start within the %v watchdog", watchdog)
+	}
 	retries := make(chan chan time.Time, 1)
 	lock := dnsbl.Unlock{Domain: "w.example", Type: "DNSBL", Expires: ledgerNow.Unix(), Lock: true}
 	unlock := dnsbl.Unlock{Domain: "a.example", Type: "DNSBL", Expires: ledgerNow.Unix() + 600}
@@ -194,7 +208,7 @@ func TestAFailedLockUndoStaysAndIsRetried(t *testing.T) {
 		t.Errorf("during the Update the manifest holds %v, want the lock and the unlock kept", got)
 	}
 
-	close(release)
+	released.Do(func() { close(release) })
 	waitFor(t, func() bool { return gate.Hold(func() error { return nil }) == nil })
 	retry <- ledgerNow
 	waitFor(t, func() bool { return len(ledgerHolds(t, l)) == 0 })
