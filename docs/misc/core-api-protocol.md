@@ -1029,11 +1029,13 @@ the domain of each unexpired row alone. Issue #1508 (owner, 2026-12-14): each un
 seconds), a day at most. An Update's DNSBL build keeps every unexpired unlock, and ends one only when it has expired or when
 the whitelist it publishes allows every name the unlock allows, as pfB-DNS reads both. Amendment (owner, 2026-12-14): before
 an unlock takes effect, Core records it in its ledger of temporary actions, the store resource `temporary-actions` (one row
-per action: `kind` `dnsbl-unlock`, `target` the domain, `scope` the type, `expires`), and arms one timer for its expiry. The
-timer republishes the manifest without that domain's row of that expiry, then removes the entry. When Core starts, it undoes
-and removes every entry already past its expiry and arms the rest again. An undo that fails, for example while an Update
-runs, stays in the ledger and is retried after 5 seconds, doubling up to one minute. Deleting a whitelist entry does not end
-an unlock: it runs to its expiry.
+per action: `kind` `dnsbl-unlock`, `target` the domain, `scope` the type, `expires`), and arms one timer for its expiry. A
+Set records only the unlocks it adds; one it keeps was recorded when it was added. The timer republishes the manifest without
+the row of that domain, type and expiry, then removes the entry. When Core starts, it undoes and removes every entry already
+past its expiry and arms the rest again. An undo that fails, for example while an Update runs, stays in the ledger and is
+retried after 5 seconds, doubling up to one minute. pfB-DNS reads the unlocks again at the first expiry among those it
+serves, so it stops serving an unlock at its expiry even while an Update holds the store. Deleting a whitelist entry does
+not end an unlock: it runs to its expiry.
 
 | Params | Reply |
 | --- | --- |
