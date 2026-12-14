@@ -1305,13 +1305,12 @@ def dnsbl_unlock_expiries(vm: SmokeVM) -> dict[str, int]:
     return {u["domain"]: u["expires"] for u in (reply["body"] or {}).get("unlocks") or []}
 
 
-def set_dnsbl_unlocks(vm: SmokeVM, unlocks: dict[str, str], *, expires: int | None = None) -> None:
+def set_dnsbl_unlocks(vm: SmokeVM, unlocks: dict[str, str]) -> None:
     """Hand Core this whole set of temporary DNSBL unlocks (``SetTemporaryUnlocks``), domain -> type.
 
-    Each lasts until ``expires`` (the guest's Unix seconds); by default an hour from the guest's clock.
+    Each lasts an hour from the guest's clock.
     """
-    if expires is None:
-        expires = guest_now(vm) + 3600
+    expires = guest_now(vm) + 3600
     rows = [{"domain": d, "type": t, "expires": expires} for d, t in unlocks.items()]
     reply = core_call(vm, "SetTemporaryUnlocks", {"requestId": uuid.uuid4().hex, "unlocks": rows})
     if reply["status"] != 200:
