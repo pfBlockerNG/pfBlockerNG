@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +30,10 @@ const ipHoleJobWait = 2 * time.Minute
 
 // ipHoleJob has the Outpost carry out op on table for address (issue #1508): "punch" takes the address out of the live pf
 // table and the table's alias file, "restore" puts it back into both. Only a test replaces it.
+// errIPHoleBusy is the iphole job's exit status 75: another pass holds the feed-pass lock, so it changed nothing and a later try
+// can succeed. Core queues a Set it meets, as one sent while an Update runs.
+var errIPHoleBusy = errors.New("another pass holds the feed-pass lock")
+
 var ipHoleJob = func(op, table, address string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), ipHoleJobWait)
 	defer cancel()
@@ -37,7 +42,10 @@ var ipHoleJob = func(op, table, address string) error {
 	cmd.Stdout, cmd.Stderr = &out, &out
 	process.WithLink(cmd)
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("the Outpost's %s of %s in %s: %v: %s", op, address, table, err, strings.TrimSpace(out.String()))
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 75 {
+			err = errIPHoleBusy
+		}
+		return fmt.Errorf("the Outpost's %s of %s in %s: %w: %s", op, address, table, err, strings.TrimSpace(out.String()))
 	}
 	return nil
 }
@@ -104,7 +112,7 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 		return false, err
 	}
 	err = h.flushLocked()
-	if errors.Is(err, update.ErrRunning) {
+	if errors.Is(err, update.ErrRunning) || errors.Is(err, errIPHoleBusy) {
 		h.retryLocked()
 		return true, nil
 	}
@@ -213,7 +221,7 @@ func (h *ipHoles) retryLocked() {
 			wait = min(2*wait, undoRetryMax)
 			end = h.after(wait)
 			h.mu.Unlock()
-			if !errors.Is(err, update.ErrRunning) && !errors.Is(err, update.ErrStopped) {
+			if !errors.Is(err, update.ErrRunning) && !errors.Is(err, update.ErrStopped) && !errors.Is(err, errIPHoleBusy) {
 				h.logf("the queued temporary IP unlocks are not carried out, tried again in %v: %v", wait, err)
 			}
 		}

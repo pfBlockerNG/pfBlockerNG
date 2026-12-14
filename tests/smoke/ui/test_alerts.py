@@ -43,6 +43,8 @@ from .conftest import UI_CONFIG_SNAPSHOT
 from .webui import extract_csrf_token, looks_like_login_page, row_containing
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     import requests
 
     from .webui import WebUI
@@ -64,6 +66,14 @@ CFG_IPV4_LISTS = "installedpackages/pfblockernglistsv4/config"
 # The temporary IP unlocks are Core's (issue #1508), keyed by the EXACT alerted host since issue #1412 (never a feed
 # CIDR) -- see _ip_unlock_hosts() below. Named in assertion messages.
 IP_UNLOCK_STORE = "Core's temporary IP unlocks"
+
+
+@pytest.fixture(autouse=True)
+def _drop_ip_unlocks(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
+    """Lock every IP a test left unlocked: Core keeps its temporary IP unlocks across tests (issue #1508)."""
+    yield
+    if helpers.ip_unlocks(smoke_vm):
+        helpers.set_ip_unlocks(smoke_vm, {})
 
 
 def _csrf(webui: WebUI) -> str:
@@ -1115,8 +1125,9 @@ def test_ip_unlock_v4_carves_containing_range_relock_restores_and_spares_sibling
         never the whole entry deleted); the sibling -- a distinct feed entry
         entirely outside the hole -- still matches; IP_UNLOCK_STORE records
         the EXACT host (never the /16).
-    When: ip_remove=lock (re-lock) is posted for the same host.
-    Then: the target matches the table again; IP_UNLOCK_STORE no longer lists it.
+    When: ip_remove=lock (re-lock) is posted while a feed pass holds the feed-pass lock.
+    Then: Core queues it, and once the lock is free the target matches the table again and
+        IP_UNLOCK_STORE no longer lists it.
     """
     vm = smoke_vm
     target = "198.18.6.9"  # inside 198.18.0.0/16
@@ -1171,8 +1182,8 @@ def test_ip_unlock_v4_carves_containing_range_relock_restores_and_spares_sibling
             f"expected {IP_UNLOCK_STORE} to record the exact host {target!r} -> {table!r}, got {unlocked!r}"
         )
 
-        # WHEN: a scheduled feed pass owns the serialization lock, a re-lock POST
-        # must refuse the mutation and leave both live state and durable truth alone.
+        # WHEN: a scheduled feed pass owns the serialization lock, a re-lock POST is
+        # queued by Core (issue #1508): the live table is left alone until the lock is free.
         holder = "/tmp/pfb_alerts_relock_holder.php"
         ready = "/tmp/pfb_alerts_relock_ready"
         stop = "/tmp/pfb_alerts_relock_stop"
@@ -1199,28 +1210,20 @@ for ($i = 0; $i < 1200 && !file_exists('{stop}'); $i++) {{
         try:
             resp = _post_action(webui, {"ip_remove": "lock", "ip": target, "table": table})
             assert not looks_like_login_page(resp.text), "busy ip_remove=lock POST returned the login form"
-            assert "mid-update" in resp.text, f"busy re-lock feedback missing from Alerts response: {resp.text[:500]!r}"
+            assert "is queued" in resp.text, f"busy re-lock feedback missing from Alerts response: {resp.text[:500]!r}"
             matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
             assert not matched, f"{target} was re-locked while the feed-pass lock was busy; pfctl said: {raw!r}"
-            assert _ip_unlock_hosts(vm).get(target) == table, (
-                f"busy re-lock removed {target!r} from {IP_UNLOCK_STORE}: {_ip_unlock_hosts(vm)!r}"
-            )
         finally:
             vm.ssh("touch", stop)
             assert helpers.wait_until(lambda: vm.ssh("test", "!", "-f", ready).returncode == 0, timeout=30.0), (
                 "feed-pass holder did not release after the stop signal"
             )
 
-        # WHEN: the lock is free, re-lock the same host.
-        resp = _ip_post(webui, vm, {"ip_remove": "lock", "ip": target, "table": table})
-        assert not looks_like_login_page(resp.text), "ip_remove=lock POST returned the login form (session lost)"
-
-        # THEN: the target is blocked again; the store no longer lists it.
-        matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
-        assert matched, (
-            f"{target} does not match pf table {table} after ip_remove=lock -- the re-lock did not "
-            f"restore the block; pfctl said: {raw!r}"
-        )
+        # THEN: once the lock is free, Core carries out the queued re-lock: the target is
+        # blocked again and Core no longer holds its unlock.
+        assert helpers.wait_until(
+            lambda: helpers.pfctl_table_test_raw(vm, table, target)[0], timeout=90.0, interval=2.0
+        ), f"{target} does not match pf table {table} after the queued re-lock -- Core did not restore the block"
         assert target not in _ip_unlock_hosts(vm), f"{target} still present in {IP_UNLOCK_STORE} after ip_remove=lock"
     finally:
         helpers.reset(vm)

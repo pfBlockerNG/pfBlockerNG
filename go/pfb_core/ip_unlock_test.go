@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -262,6 +263,31 @@ func TestAnIPUnlockSentWhileAnUpdateRunsIsQueuedAndCarriedOutAfterIt(t *testing.
 	if _, queued, _ := h.get(); queued {
 		t.Error("get still says queued after the Unlock was carried out")
 	}
+}
+
+// Scenario: an Unlock the Outpost cannot carry out yet, because another pass holds the feed-pass lock, is queued and tried
+// again, as one sent while an Update runs.
+//
+// GIVEN the Outpost's iphole job answering that another pass holds the feed-pass lock
+// WHEN the page unlocks 192.0.2.1 from pfB_Abuse_v4
+// THEN Core answers that the Unlock is queued
+// WHEN the lock is free and Core tries again
+// THEN the Outpost punches the table and Core holds the unlock.
+func TestAnIPUnlockTheOutpostFindsBusyIsQueuedAndTriedAgain(t *testing.T) {
+	now := time.Unix(time.Now().Unix(), 0)
+	clk := useWallClock(t, now)
+	store := holeStore(t)
+	tables := &fakeTables{fail: fmt.Errorf("the Outpost's punch: %w", errIPHoleBusy)}
+	h, _ := newHoles(t, store, nil, tables, t.TempDir())
+	want := hole("192.0.2.1", "pfB_Abuse_v4", now.Add(time.Hour))
+
+	if queued, err := h.set(ipUnlockRequest{Unlocks: []update.IPHole{want}}); err != nil || !queued {
+		t.Fatalf("set = %v, %v; want it queued", queued, err)
+	}
+	tables.failWith(nil)
+	clk.set(now.Add(undoRetryMin))
+	waitFor(t, func() bool { return slices.Equal(tables.did(), []string{"punch pfB_Abuse_v4 192.0.2.1"}) })
+	waitFor(t, func() bool { return slices.Equal(storedHoles(t, store), []update.IPHole{want}) })
 }
 
 // Scenario: a queued Unlock survives a Core restart.
