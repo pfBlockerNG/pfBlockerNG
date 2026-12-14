@@ -930,8 +930,8 @@ changed — not iff a member feed was re-fetched. Core computes each group's can
 post-dedup) and publishes it as `ip-set/<group>/<family>` (`go/pfb_core/update/ipsets.go`); the Outpost's v2 apply
 (`pfb_outpost_apply()`) compares it with the last-applied mirror `/var/db/aliastables/pfB_<Alias>_v{4,6}.txt` and pushes
 only the tables whose set changed. `PFB_CHANGED_IP_ALIASES` is the apply result's `changedAliases` — signal-only, no forced `filter_configure()` (same precedent
-as #517/#519's ip_unlock path, which applies a real `-T replace` and signals the change without
-triggering a rule reload). The empty-mirror case (first load / alias reset) treats the set as
+as #517/#519's former ip_unlock path, which applied a real `-T replace` and signalled the change without
+triggering a rule reload; issue #1508 retired it: temporary IP unlocks are Core's, carved out of each Update's sets). The empty-mirror case (first load / alias reset) treats the set as
 changed (missing mirror → always reload). `filter_configure()` still fires only for actual
 firewall *rule* changes.
 
@@ -2074,6 +2074,9 @@ alone:
   says an Update is running and that a later one applies the change.
 - The Alerts page's temporary DNSBL unlocks are Core's (`GetTemporaryUnlocks`, `SetTemporaryUnlocks`); the page keeps no store
   of its own, and pfB-DNS takes a change on its next poll.
+- The Alerts page's temporary IP unlocks are Core's too (`GetTemporaryIPUnlocks`, `SetTemporaryIPUnlocks`, issue #1508): the
+  page runs no `pfctl` for them and keeps no store. Core records each in its ledger, has the Outpost's `iphole` job punch the
+  live table and alias file together, keeps it out of every Update's sets, and restores it once at its expiry.
 - The package resync after an install or upgrade starts one `manual` Update (`pfb_resync_update_start()`, above); the boot branch
   (`pfb_outpost_boot()`) and the uninstall disable pass (`pfb_outpost_disable_pass()`) start none.
 - The `runhooks` verb fires the hooks through `pfb-core --run-hooks`.
@@ -2387,8 +2390,8 @@ deletes the containing entr(y/ies) LAST with every exec status checked via
 `pfb_pfctl_op_failed()` (fail-closed; never via `pfb_pfctl_table_op()` — its ADR-61 ledger entry
 would let the retry sweep mirror-replace the table and revert other valid punches); the whole
 sequence is serialized under the issue-#1175 feed-pass lock so a concurrent ADR-40 replace cannot
-interleave. An unlock of a not-currently-blocked host, a mid-update punch, or a failed punch
-records nothing and says so. Covered by `tests/smoke/ui/test_alerts.py`'s
+interleave. An unlock of a not-currently-blocked host or a failed punch records nothing and
+says so; one sent while an Update runs is queued by Core (issue #1508). Covered by `tests/smoke/ui/test_alerts.py`'s
 `test_addsuppress_{v4,v6}_carves_containing_range_and_spares_sibling`, the
 `test_ip_unlock_double_punch_{v4,v6}_second_punch_keeps_first_carved` pair, and
 `test_ip_unlock_not_currently_blocked_records_nothing`; the update-time proof lives
