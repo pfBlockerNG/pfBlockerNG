@@ -88,13 +88,12 @@ func TestATemporaryUnlockEndsAtItsOwnExpiryNotAtTheNextMinute(t *testing.T) {
 		strconv.FormatInt(expires.Unix(), 10)+`}]}`), 200, `{}`)
 	waitFor(t, func() bool { return h.forwarded("locked.example") })
 
-	waitFor(t, func() bool {
-		clk.set(expires) // a wait asked for after the last move fires on the next one
-		return h.blocked("locked.example")
+	clk.set(expires) // the waits were asked for before the Set answered and pfB-DNS forwarded
+	waitFor(t, func() bool { return h.blocked("locked.example") })
+	waitFor(t, func() bool { // the timer's undo republishes the manifest after pfB-DNS read the unlocks again
+		got, err := dnsbl.Unlocks(resources.Open(storeDir))
+		return err == nil && len(got) == 0
 	})
-	if got, err := dnsbl.Unlocks(resources.Open(storeDir)); err != nil || len(got) != 0 {
-		t.Errorf("after the expiry the manifest unlocks %v (%v), want none", got, err)
-	}
 }
 
 // Scenario: an unlock ends at its own expiry while an Update runs.
