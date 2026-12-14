@@ -48,6 +48,7 @@ type ledger struct {
 	ctx   context.Context
 	stop  context.CancelFunc
 	timer sync.WaitGroup
+	armed sync.Map // tempAction -> true while its timer runs
 }
 
 // newLedger is the ledger in store; undo is each kind's undo, which also runs for an action already undone (a Lock, an Update
@@ -67,14 +68,29 @@ func (l *ledger) hold(fn func() error) error {
 	return l.gate.Hold(fn)
 }
 
-// start arms every entry the ledger holds until ctx ends; stop then waits for the timers.
-func (l *ledger) start(ctx context.Context) error {
+// start arms every entry the ledger holds until ctx ends, reading it again with the undo backoff until a read succeeds;
+// close then waits for the timers.
+func (l *ledger) start(ctx context.Context) {
 	l.ctx, l.stop = context.WithCancel(ctx)
-	held, err := l.read()
-	for _, a := range held {
-		l.arm(a)
-	}
-	return err
+	l.timer.Add(1)
+	go func() {
+		defer l.timer.Done()
+		for retry := undoRetryMin; ; retry = min(2*retry, undoRetryMax) {
+			held, err := l.read()
+			if err == nil {
+				for _, a := range held {
+					l.arm(a)
+				}
+				return
+			}
+			l.logf("the temporary actions cannot be read, read again in %v: %v", retry, err)
+			select {
+			case <-l.ctx.Done():
+				return
+			case <-l.after(retry):
+			}
+		}
+	}()
 }
 
 func (l *ledger) close() {
@@ -84,34 +100,36 @@ func (l *ledger) close() {
 	l.timer.Wait()
 }
 
-// record adds actions to the ledger before they take effect, and arms each it did not hold. The caller holds hold.
+// record adds actions to the ledger before they take effect, and arms each that has no timer, even after a failed write: a
+// write that reports an error may still have stored the entry, and the undo of an action that never took effect changes
+// nothing. The caller holds hold.
 func (l *ledger) record(actions ...tempAction) error {
 	held, err := l.read()
-	if err != nil {
-		return err
-	}
-	var added []tempAction
-	for _, a := range actions {
-		if !slices.Contains(held, a) && !slices.Contains(added, a) {
-			added = append(added, a)
+	if err == nil {
+		var added []tempAction
+		for _, a := range actions {
+			if !slices.Contains(held, a) && !slices.Contains(added, a) {
+				added = append(added, a)
+			}
+		}
+		if len(added) > 0 {
+			err = l.write(append(held, added...))
 		}
 	}
-	if len(added) == 0 {
-		return nil
-	}
-	if err := l.write(append(held, added...)); err != nil {
-		return err
-	}
-	for _, a := range added {
+	for _, a := range actions {
 		l.arm(a)
 	}
-	return nil
+	return err
 }
 
-// arm waits for a's expiry, then undoes it until an undo succeeds or the ledger stops.
+// arm waits for a's expiry, then undoes it until an undo succeeds or the ledger stops; an action with a timer already is
+// left to it.
 func (l *ledger) arm(a tempAction) {
 	if l.ctx == nil {
 		return // not started: start arms what the ledger holds
+	}
+	if _, running := l.armed.LoadOrStore(a, true); running {
+		return
 	}
 	l.timer.Add(1)
 	go func() { // ponytail: one goroutine per entry; a time-ordered queue if ledgers ever hold thousands
@@ -121,6 +139,7 @@ func (l *ledger) arm(a tempAction) {
 			if wait > 0 {
 				select {
 				case <-l.ctx.Done():
+					l.armed.Delete(a)
 					return
 				case <-l.after(wait):
 				}
@@ -135,7 +154,11 @@ func (l *ledger) arm(a tempAction) {
 				if err != nil {
 					return err
 				}
-				return l.write(slices.DeleteFunc(held, func(h tempAction) bool { return h == a }))
+				if err := l.write(slices.DeleteFunc(held, func(h tempAction) bool { return h == a })); err != nil {
+					return err
+				}
+				l.armed.Delete(a) // under hold: a record of the same action after this arms it again
+				return nil
 			})
 			if err == nil {
 				return
