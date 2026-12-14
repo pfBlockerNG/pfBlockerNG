@@ -19,7 +19,7 @@ import (
 // issue #4264 (owner, 2026-11-24, https://github.com/pfBlockerNG/pfBlockerNG/issues/3977#issuecomment-7145862780): Core holds
 // the temporary unlocks. The Alerts page's Lock and Unlock send the whole set of unlocked domains to SetTemporaryUnlocks, and
 // Core republishes dnsbl/manifest with them as its unlock rows, without running a whole Update; pfB-DNS takes them through
-// its poll. The next DNSBL build re-locks them.
+// its poll. The next DNSBL build keeps the unexpired ones the whitelist does not cover.
 
 // soon is an expiry an hour from the test run: an unlock that lasts the whole test.
 var soon = strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
@@ -109,7 +109,7 @@ func TestSetTemporaryUnlocksWhileAnUpdateRunsIsAConflict(t *testing.T) {
 	wantJSON(t, c.post("StartUpdate", `{"requestId":"s1","trigger":"manual"}`), http.StatusOK, `{}`)
 	c.waitLog("", "update program started")
 
-	// the Update is the store's writer, and its end re-locks every unlock anyway
+	// the Update is the store's writer, and an unlock waits until it ends
 	wantError(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL","expires":`+soon+`}]}`), http.StatusConflict, codeConflict)
 	if got, _ := manifestUnlocks(t, store); len(got) != 0 {
 		t.Errorf("the manifest unlocks %v, want none", got)
@@ -238,6 +238,9 @@ func TestSetTemporaryUnlocksRefusesAnUnlockWithoutAnExpiryWithinADay(t *testing.
 	c, _, store := startUnlockCore(t)
 	_, before := manifestUnlocks(t, store)
 	now := time.Now().Unix()
+	oldNow := clockNow
+	t.Cleanup(func() { clockNow = oldNow })
+	clockNow = func() time.Time { return time.Unix(now, 0) }
 	beyond := strconv.FormatInt(now+86401, 10)
 	for _, body := range []string{
 		`{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL"}]}`,

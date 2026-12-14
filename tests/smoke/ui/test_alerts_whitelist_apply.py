@@ -1,10 +1,10 @@
 """Tier-A ``ui_render`` coverage for #3977: the Alerts page's whitelist and TLD Exclusion adds and their apply Update.
 
 * A TLD Exclusion add starts the same ``apply`` Update a whitelist add does, and its message says when it takes effect.
-* A whitelist add leaves the domain's temporary unlock to that Update: the Update publishes the entry and re-locks
-  every temporary unlock in one DNSBL build. While another Update runs (Core answers ``conflict``), the message says
-  that an Update applies the change; the running Update's build re-locks the unlock before the pending apply publishes
-  the entry, so the domain can be blocked until that apply runs.
+* A whitelist add leaves the domain's temporary unlock to that Update: the Update publishes the entry and ends the
+  unlock the entry covers in one DNSBL build (issue #1508). While another Update runs (Core answers ``conflict``), the
+  message says that an Update applies the change; the running Update's build keeps the unexpired unlock, and the
+  pending apply ends it with the entry.
 
 The oracle is Core's own view of its last Update and the page message that the redirect carries back whole.
 """
@@ -137,7 +137,7 @@ def test_a_whitelist_add_leaves_the_temporary_unlock_to_its_apply_update(
             f"the page must say when the entry takes effect\n  expected to contain: {TAKES_EFFECT!r}"
         )
         assert "temporary unlock was not removed" not in html, (
-            "the page must not try to drop the unlock itself: its apply Update re-locks it with the entry"
+            "the page must not try to drop the unlock itself: its apply Update ends it with the entry"
         )
         held = helpers.dnsbl_unlocks(vm)
         assert domain in held, f"the page must leave the unlock to the apply Update\n  Core holds: {held!r}"
@@ -145,7 +145,7 @@ def test_a_whitelist_add_leaves_the_temporary_unlock_to_its_apply_update(
         vm.ssh("/usr/bin/touch", release)
         _wait_no_update_running(webui)
         after = helpers.dnsbl_unlocks(vm)
-        assert domain not in after, f"the apply Update must re-lock the unlock with the entry\n  Core holds: {after!r}"
+        assert domain not in after, f"the apply Update must end the unlock with the entry\n  Core holds: {after!r}"
     finally:
         vm.ssh("/usr/bin/touch", release)
         _wait_no_update_running(webui)

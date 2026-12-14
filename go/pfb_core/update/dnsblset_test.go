@@ -585,9 +585,9 @@ func TestABuildKeepsAnUnexpiredUnlockAndEndsAnExpiredOne(t *testing.T) {
 // the domain is never blocked between the two: pfB-DNS reads the whitelist as the build gives it, exact, without "www." and
 // through a wildcard entry for the domain or a parent.
 //
-// GIVEN live unlocks of w.example, sub.wild.example, www.apex.example and other.example
+// GIVEN live unlocks of w.example, sub.wild.example, wild.example, www.apex.example, notwild.example and other.example
 // WHEN the whitelist lists w.example, .wild.example and apex.example and the build runs
-// THEN only the unlock of other.example, which no whitelist entry covers, is kept.
+// THEN only the unlocks of notwild.example and other.example, which no whitelist entry covers, are kept.
 func TestABuildEndsTheUnlocksTheWhitelistCovers(t *testing.T) {
 	t.Parallel()
 	s := dnsblTree(t)
@@ -598,14 +598,14 @@ func TestABuildEndsTheUnlocksTheWhitelistCovers(t *testing.T) {
 	}
 	soon := time.Now().Add(time.Hour).Unix()
 	var unlocks []dnsbl.Unlock
-	for _, d := range []string{"w.example", "sub.wild.example", "www.apex.example", "other.example"} {
+	for _, d := range []string{"w.example", "sub.wild.example", "wild.example", "www.apex.example", "notwild.example", "other.example"} {
 		unlocks = append(unlocks, dnsbl.Unlock{Domain: d, Type: "DNSBL", Expires: soon})
 	}
 	if _, ok, err := dnsbl.SetUnlocks(s.Store, unlocks); !ok || err != nil {
 		t.Fatalf("SetUnlocks = %t, %v", ok, err)
 	}
-	if got, _ := dnsbl.Unlocks(s.Store); len(got) != 4 {
-		t.Fatalf("before: Unlocks = %v, want all four", got)
+	if got, _ := dnsbl.Unlocks(s.Store); len(got) != 6 {
+		t.Fatalf("before: Unlocks = %v, want all six", got)
 	}
 
 	whitelist := []any{map[string]any{"domain": "w.example"}, map[string]any{"domain": ".wild.example"}, map[string]any{"domain": "apex.example"}}
@@ -613,8 +613,8 @@ func TestABuildEndsTheUnlocksTheWhitelistCovers(t *testing.T) {
 	if _, err := s.Build(context.Background(), DNSBLInput{Settings: after}); err != nil {
 		t.Fatal(err)
 	}
-	want := []dnsbl.Unlock{{Domain: "other.example", Type: "DNSBL", Expires: soon}}
+	want := []dnsbl.Unlock{{Domain: "notwild.example", Type: "DNSBL", Expires: soon}, {Domain: "other.example", Type: "DNSBL", Expires: soon}}
 	if got, err := dnsbl.Unlocks(s.Store); err != nil || !slices.Equal(got, want) {
-		t.Errorf("Unlocks = %v, %v; want %v alone", got, err, want)
+		t.Errorf("Unlocks = %v, %v; want %v", got, err, want)
 	}
 }
