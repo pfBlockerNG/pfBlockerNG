@@ -4752,9 +4752,9 @@ def dnsbl_alert_lock_toggle(
     Core holds (``pfb_dnsbl_unlock_toggle`` over ``pfb_core_call``). Core's pfB-DNS serves the changed set before
     ``SetTemporaryUnlocks`` answers, with no restart. We run the SAME two production functions over ``pfSsh.php``.
 
-    ``action`` is one of the four icon labels: ``'unlock'`` / ``'relock'`` (temporarily allow, block->allow) or
-    ``'lock'`` / ``'reunlock'`` (re-block, allow->block). On return pfB-DNS serves the changed set. An unlock lasts
-    ``seconds`` (issue #1508), as the page's Unlock duration does.
+    ``action`` is one of the four icon labels: ``'unlock'`` (temporarily allow a blocked domain), ``'relock'``
+    (temporarily block a whitelisted one), or ``'lock'`` / ``'reunlock'`` (end either). On return pfB-DNS serves the
+    changed set. An unlock or a relock lasts ``seconds`` (issue #1508), as the page's Unlock duration does.
     """
     if action not in ("unlock", "lock", "relock", "reunlock"):
         raise ValueError(f"action must be one of unlock/lock/relock/reunlock, got {action!r}")
