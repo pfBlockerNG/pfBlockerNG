@@ -54,9 +54,9 @@ const MaxUnlock = 24 * time.Hour
 // LiveUnlocks are the unlocks whose expiry is after now, in their order: an unlock ends at its expiry, and one with no expiry
 // has ended.
 func LiveUnlocks(unlocks []Unlock, now time.Time) []Unlock {
-	live := []Unlock{}
+	live, t := []Unlock{}, now.Unix()
 	for _, u := range unlocks {
-		if u.Expires > now.Unix() {
+		if u.Expires > t {
 			live = append(live, u)
 		}
 	}

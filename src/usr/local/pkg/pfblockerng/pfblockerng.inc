@@ -13774,7 +13774,7 @@ function pfb_dnsbl_control(string $cmd, string $ip = '', string $duration = ''):
 /**
  * The temporary DNSBL unlocks Core holds (#3977, owner 2026-11-27: Core's set is the Alerts page's source of truth), as
  * domain => ['type' => type, 'expires' => Unix seconds] (issue #1508); an entry that is no domain, whose type is no word or
- * that has no expiry is left out. A Core that does not answer gives none, and
+ * that has no expiry or one already past (it has ended) is left out. A Core that does not answer gives none, and
  * $error says why, as one line; it is NULL otherwise. The call is bounded by PFB_CORE_PAGE_TIMEOUT.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
@@ -13786,11 +13786,12 @@ function pfb_dnsbl_unlocks(callable $call, ?string &$error = NULL): array {
 		return [];
 	}
 	$set = [];
+	$now = time();
 	foreach ((array) ($answer['body']['unlocks'] ?? []) as $u) {
 		$domain = is_array($u) && is_string($u['domain'] ?? NULL) ? $u['domain'] : '';
 		$type = is_array($u) && is_string($u['type'] ?? NULL) ? $u['type'] : '';
 		$expires = is_array($u) && is_int($u['expires'] ?? NULL) ? $u['expires'] : 0;
-		if ($domain !== '' && $type !== '' && $expires > 0 && preg_match('/^\w{1,64}$/', $type) === 1 &&
+		if ($domain !== '' && $type !== '' && $expires > $now && preg_match('/^\w{1,64}$/', $type) === 1 &&
 		    !empty(pfb_filter($domain, PFB_FILTER_DOMAIN, 'pfb_dnsbl_unlocks'))) {
 			$set[$domain] = ['type' => $type, 'expires' => $expires];
 		}

@@ -66,9 +66,10 @@ func unlockMethods(store *resources.Store, gate *update.Gate) map[string]method 
 			if store == nil {
 				return nil, newError(codeUnavailable, "Core holds no temporary unlocks without its resource store (start it with --resource-dir)")
 			}
+			live := dnsbl.LiveUnlocks(*p.Unlocks, clockNow()) // one past its expiry has ended (issue #1508)
 			set := func() error {
-				_, ok, err := dnsbl.SetUnlocks(store, *p.Unlocks)
-				if err == nil && !ok && len(*p.Unlocks) > 0 {
+				_, ok, err := dnsbl.SetUnlocks(store, live)
+				if err == nil && !ok && len(live) > 0 {
 					return errNoDNSBLBuild
 				}
 				return err
@@ -106,7 +107,7 @@ func unlockMethods(store *resources.Store, gate *update.Gate) map[string]method 
 			}
 			return struct {
 				Unlocks []dnsbl.Unlock `json:"unlocks"`
-			}{unlocks}, nil
+			}{dnsbl.LiveUnlocks(unlocks, clockNow())}, nil
 		}},
 	}
 }
