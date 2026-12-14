@@ -733,7 +733,7 @@ def test_dnsbl_temp_unlock_kept_by_force_update_until_its_expiry(
         )
 
 
-@pytest.mark.timeout(400)  # a two-minute lock, an update and the minute check after its expiry
+@pytest.mark.timeout(400)  # a two-minute lock, an update and the undo at its expiry
 def test_dnsbl_whitelisted_domain_relocked_blocks_until_its_expiry(
     deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
 ) -> None:
@@ -742,7 +742,7 @@ def test_dnsbl_whitelisted_domain_relocked_blocks_until_its_expiry(
     **Given** a domain a feed lists and the whitelist allows (it resolves)
     **When** the Alerts page relocks it for two minutes (long enough for an update to finish first)
     **Then** it is blocked, and a plain ``update`` before the expiry keeps it blocked;
-    **When** the expiry passes, **Then** Core's minute check ends the lock and the domain resolves again.
+    **When** the expiry passes, **Then** Core's timer for the lock ends it and the domain resolves again.
     """
     domain = h.unique_domain("relocktmp")
     feed_url = h.write_local_feed(deployed_vm, "smoke_dnsbl_relocktmp.txt", f"{domain}\n")
