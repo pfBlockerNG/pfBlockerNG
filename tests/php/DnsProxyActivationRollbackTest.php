@@ -2409,6 +2409,39 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		$this->assertNotSame('', $this->toggleStored());
 	}
 
+	public function testAConfirmationWhoseStartANewerStartReplacedDuringItsWaitDoesNotRollItBack(): void
+	{
+		// Given a start whose confirmation records child 4242, and an apply that restarts the proxy during that wait: its rc stop
+		// removes the record, and the newer start records its own child 4300, still loading
+		$this->activate(TRUE);
+		$this->proxyLivesButNeverServes();
+		$pidfile = $this->proxyPidfile();
+		$record = (string) $GLOBALS['pfb']['dns_proxy_start_child'];
+		$calls = 0;
+		$probe = static function () use (&$calls, $pidfile, $record): bool {
+			if (++$calls === 5) {
+				file_put_contents($pidfile, "4300\n");
+				file_put_contents($record, "4300\n");
+			}
+			return TRUE;
+		};
+		$GLOBALS['pfb_test_valid_pids'][$pidfile] = $probe;
+		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = $probe;
+		$GLOBALS['pfb_test_mwexec_bg'] = [];
+		$clock = new PfbFlockClockFixture();
+		$confirm = $clock->loadChain(['pfb_dns_proxy_confirm_ready', 'pfb_dns_proxy_await_ready'], ['PFB_DNS_PROXY_START_WAIT' => 1])
+		    . '\\pfb_dns_proxy_confirm_ready';
+		$GLOBALS['pfb_test_write_config_calls'] = [];
+
+		// When the wait runs out with the newer start's child live and not ready
+		$this->assertFalse($confirm(pfb_dns_proxy_log_size()));
+
+		// Then the newer start is not rolled back: pfB-DNS stays on, and that start's own confirmation judges it
+		$this->assertSame(5, min($calls, 5), 'the newer start replaced the first during the wait');
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+		$this->assertSame('on', $this->toggleStored());
+	}
+
 	#[DataProvider('gatewayErrorsAroundTheStart')]
 	public function testAFollowUpsRollbackQuotesOnlyTheGatewayErrorOfItsOwnStart(array $before, array $after, string $quote): void
 	{
