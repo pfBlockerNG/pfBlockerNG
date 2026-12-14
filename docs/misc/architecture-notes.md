@@ -2076,7 +2076,9 @@ alone:
   of its own, and pfB-DNS takes a change on its next poll.
 - The Alerts page's temporary IP unlocks are Core's too (`GetTemporaryIPUnlocks`, `SetTemporaryIPUnlocks`, issue #1508): the
   page runs no `pfctl` for them and keeps no store. Core records each in its ledger, has the Outpost's `iphole` job punch the
-  live table and alias file together, keeps it out of every Update's sets, and restores it once at its expiry.
+  live table and alias file together, keeps it out of every Update's sets, and restores it once at its expiry. An upgrade
+  from a release that kept `/tmp/ip_unlock` blocks each of those addresses again where its alias file still holds it
+  (`pfb_ip_unlock_retire()`, run by the installer).
 - The package resync after an install or upgrade starts one `manual` Update (`pfb_resync_update_start()`, above); the boot branch
   (`pfb_outpost_boot()`) and the uninstall disable pass (`pfb_outpost_disable_pass()`) start none.
 - The `runhooks` verb fires the hooks through `pfb-core --run-hooks`.
