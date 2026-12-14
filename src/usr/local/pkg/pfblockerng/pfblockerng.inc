@@ -6478,6 +6478,8 @@ function pfb_dns_proxy_confirm_ready(?int $since = NULL): bool {
 
 	// The stored snapshot before the wait: the rollback acts only while it is still that one
 	$expected_saved = (string) PfbConfig::read('dns/pfb_dns_saved');
+	// The start on record before the wait: a stop or restart during the wait removes the record, and must not leave this check none
+	$entered = trim((string) @file_get_contents($pfb['dns_proxy_start_child']));
 	if (pfb_dns_proxy_await_ready($first, $since !== NULL)) {
 		pfb_dns_proxy_startup_check(TRUE, $since);
 		return TRUE;
@@ -6485,7 +6487,7 @@ function pfb_dns_proxy_confirm_ready(?int $since = NULL): bool {
 	// issue #4671: a large DNSBL can take minutes to load. daemon(8) starts a new child for a gateway that exits (a failure, or its own
 	// 300 s ready bound), so the start is still being made only while the live child is the one it began with and is not READY: for
 	// the confirmation that made the start, the first live child its wait saw; for a later check, the one that confirmation recorded
-	$stored = trim((string) @file_get_contents($pfb['dns_proxy_start_child']));
+	$stored = ctype_digit($entered) ? $entered : trim((string) @file_get_contents($pfb['dns_proxy_start_child']));
 	$began = ($since !== NULL) ? $first : (ctype_digit($stored) ? (int) $stored : NULL);
 	$child = isvalidpid($pfb['dns_proxy_pidfile']) ? pfb_dns_proxy_child() : NULL;
 	if ($child !== NULL && $child === $began && !pfb_dns_proxy_ready()) {

@@ -740,7 +740,7 @@ longer the live one (the gateway exited: a failed load, or that bound), or when 
 (a READY gateway whose Unbound backend is restarting is waited for like a loading one). An intentional stop or restart ends the start instead: the rc script's stop removes the record before it signals the proxy, so a
 follow-up whose record no longer names its child ends without a rollback, and a newer start is judged by its own confirmation. A rollback of a
 start with a known child (the follow-up's, or a confirmation's whose child changed) checks the record again under the DNS config lock,
-last before it writes Off, since an apply can restart the proxy while the rollback waits for its locks or probes. A later check that made no start of its own (the cron tick) judges from the record too; with no start on record, a
+last before it writes Off, since an apply can restart the proxy while the rollback waits for its locks or probes. A later check that made no start of its own (the cron tick) judges from the record too, as it stood when its wait began (a stop or restart during the wait removes it); with no start on record, a
 proxy that is not ready has failed. Any other proxy that is not ready within the budget has FAILED its
 activation, and `pfb_dns_proxy_roll_back()` runs: under the config lock the requested toggle goes Off (so the next apply
 cannot enable it again, and there is no retry or suppression state of its own), then `pfb_unbound_python($mode, FALSE)` stops
