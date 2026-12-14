@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -230,5 +231,62 @@ func TestSetTemporaryUnlocksChangesNothingWhenTheLedgerCannotBeWritten(t *testin
 	}
 	if got, err := dnsbl.Unlocks(store); err != nil || len(got) != 0 {
 		t.Errorf("after the failed Set the manifest unlocks %v, %v; want none", got, err)
+	}
+}
+
+// Scenario: an entry follows the wall clock (issue #1508: each expiry is an absolute wall-clock time), which NTP may step.
+//
+// GIVEN an unlock an hour from now
+// WHEN the ledger starts, THEN its timer waits 10 minutes at most, so a forward step is seen within that;
+// WHEN that wait ends with the wall clock still before the expiry (stepped back), THEN nothing ends and it waits again;
+// WHEN the wall clock has reached the expiry at the next wait's end (stepped forward), THEN the unlock ends.
+func TestATimerEndsItsActionOnlyOnceTheWallClockReachesItsExpiry(t *testing.T) {
+	type wait struct {
+		d  time.Duration
+		ch chan time.Time
+	}
+	waits := make(chan wait, 1)
+	var mu sync.Mutex
+	now := ledgerNow
+	expires := ledgerNow.Add(time.Hour).Unix()
+	l, store := unlockLedger(t, nil, func(d time.Duration) <-chan time.Time {
+		w := wait{d, make(chan time.Time, 1)}
+		waits <- w
+		return w.ch
+	}, dnsbl.Unlock{Domain: "a.example", Type: "DNSBL", Expires: expires})
+	l.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	if err := l.record(unlockAction("a.example", expires)); err != nil {
+		t.Fatal(err)
+	}
+	next := func() wait {
+		t.Helper()
+		select {
+		case w := <-waits:
+			return w
+		case <-time.After(watchdog):
+			t.Fatalf("STUCK: no wait was asked for within the %v watchdog", watchdog)
+			return wait{}
+		}
+	}
+
+	l.start(context.Background())
+	w := next()
+	if w.d != 10*time.Minute {
+		t.Errorf("the first wait is %v, want 10m: an hour-long wait misses a forward clock step", w.d)
+	}
+	w.ch <- now // the clock was stepped back: still an hour before the expiry
+	if w = next(); w.d != 10*time.Minute {
+		t.Errorf("after a wait that ended early the next wait is %v, want 10m", w.d)
+	}
+	if held := ledgerHolds(t, l); len(held) != 1 {
+		t.Errorf("before the expiry the ledger holds %v, want the entry kept", held)
+	}
+	mu.Lock()
+	now = time.Unix(expires, 0) // the clock was stepped forward past the expiry
+	mu.Unlock()
+	w.ch <- now
+	waitFor(t, func() bool { return len(ledgerHolds(t, l)) == 0 })
+	if got, err := dnsbl.Unlocks(store); err != nil || len(got) != 0 {
+		t.Errorf("after the expiry the manifest unlocks %v, %v; want none", got, err)
 	}
 }
