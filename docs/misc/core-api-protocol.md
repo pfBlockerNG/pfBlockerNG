@@ -15,6 +15,8 @@ whether pfB-DNS is enabled or not.
 - HTTP/1.1 over a Unix socket. pfSense: `/var/run/pfb_core/api.sock`.
 - One path per method: `POST /v1/<Method>`, for example `/v1/GetVersion`. The version is in the path. An incompatible change
   is `/v2`; within `v1` only compatible additions are made (a new method, a new optional parameter, a new reply field).
+  Amendment (owner, 2026-12-14, issue #1508): this rule does not bind `devel`, whose Core and Outpost ship together. There a
+  `v1` method may change incompatibly: `SetTemporaryUnlocks` requires `expires`.
 - The request body is one JSON object: the method's parameters. An empty body is the empty object `{}`. Anything else, a
   second value after the object included, is `invalid_argument`. An unknown parameter is `invalid_argument` with a field
   error naming it.
@@ -1025,9 +1027,13 @@ Lock and Unlock on the page sends the whole set of unlocked domains, each with i
 and its metadata as they were, without running an Update; pfB-DNS on the Core input takes them through its poll and reads
 the domain of each unexpired row alone. Issue #1508 (owner, 2026-12-14): each unlock lasts until its `expires` (Unix
 seconds), a day at most. An Update's DNSBL build keeps every unexpired unlock, and ends one only when it has expired or when
-the whitelist it publishes allows every name the unlock allows, as pfB-DNS reads both. Core checks every minute, on the
-Unix minute boundary, and republishes the manifest without the expired rows; while an Update runs the check waits for the
-next minute.
+the whitelist it publishes allows every name the unlock allows, as pfB-DNS reads both. Amendment (owner, 2026-12-14): before
+an unlock takes effect, Core records it in its ledger of temporary actions, the store resource `temporary-actions` (one row
+per action: `kind` `dnsbl-unlock`, `target` the domain, `scope` the type, `expires`), and arms one timer for its expiry. The
+timer republishes the manifest without that domain's row of that expiry, then removes the entry. When Core starts, it undoes
+and removes every entry already past its expiry and arms the rest again. An undo that fails, for example while an Update
+runs, stays in the ledger and is retried after 5 seconds, doubling up to one minute. Deleting a whitelist entry does not end
+an unlock: it runs to its expiry.
 
 | Params | Reply |
 | --- | --- |
