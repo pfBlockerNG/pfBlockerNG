@@ -1073,7 +1073,7 @@ def test_hooks_dnsbl_unchanged_by_a_kept_unlock(deployed_vm: SmokeVM) -> None:
 
     **Then** the DNSBL build keeps the unlock, Core still holds it, and the captured ``PFB_DNSBL_CHANGED`` == ``'0'``:
     the unlock already reached pfB-DNS when it was set. An Update that ends an EXPIRED unlock reports ``'1'`` (#517);
-    Core's ``TestABuildKeepsAnUnexpiredUnlockAndEndsAnExpiredOne`` pins that, since the minute check would race it here.
+    Core's ``TestABuildKeepsAnUnexpiredUnlockAndEndsAnExpiredOne`` pins that; here the unlock's timer would race it.
     """
 
     token = "unlkchg"

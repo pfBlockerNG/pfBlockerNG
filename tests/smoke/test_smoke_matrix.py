@@ -680,7 +680,7 @@ def test_dnsbl_resolve_block_unlock_relock_lifecycle(
         )
 
 
-@pytest.mark.timeout(400)  # a two-minute unlock, an update and the minute check after its expiry
+@pytest.mark.timeout(400)  # a two-minute unlock, an update and the undo at its expiry
 def test_dnsbl_temp_unlock_kept_by_force_update_until_its_expiry(
     deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
 ) -> None:
@@ -689,7 +689,7 @@ def test_dnsbl_temp_unlock_kept_by_force_update_until_its_expiry(
     **Given** a feed-blocked domain unlocked for two minutes (long enough for the update to finish first)
     **When** a plain ``update`` over the UNCHANGED feed runs before the expiry
     **Then** the domain still resolves: the DNSBL build keeps the unexpired unlock;
-    **When** the expiry passes, **Then** Core's minute check ends the unlock and the domain is blocked again.
+    **When** the expiry passes, **Then** Core's timer for the unlock ends it and the domain is blocked again.
 
     NO RESTART (#3977): the Unlock, the update and the expiry reach pfB-DNS as new DNSBL data it takes from Core. The
     DNS hosts' **pids are captured before and asserted UNCHANGED after** all three.
@@ -720,7 +720,7 @@ def test_dnsbl_temp_unlock_kept_by_force_update_until_its_expiry(
         assert not h.is_null_ip(kept), f"the update re-locked {domain} before its expiry: {kept}"
         assert domain in h.dnsbl_unlock_expiries(deployed_vm), f"the update dropped Core's unlock of {domain}"
 
-        # The expiry: Core's minute check ends the unlock, and pfB-DNS blocks the name again.
+        # The expiry: Core's timer for the unlock ends it, and pfB-DNS blocks the name again.
         relocked = h.dns_probe_client_until(client_vm, domain, h.is_null_ip, timeout=200.0)
         assert h.is_null_ip(relocked), f"{domain} still resolving after its unlock expired: {relocked}"
         assert h.guest_now(deployed_vm) >= expires, f"{domain} was blocked again before its unlock expired"
