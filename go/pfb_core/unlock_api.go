@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,7 +27,7 @@ var errNoDNSBLBuild = errors.New("no DNSBL build")
 var unlockMu sync.Mutex
 
 // unlockMethods are SetTemporaryUnlocks and GetTemporaryUnlocks (issue #4264; owner, 2026-11-24): Core holds the Alerts page's
-// temporary unlocks. Each Lock and Unlock sends the whole set of unlocked domains with their types and expiries, and Core republishes dnsbl/manifest with them as its unlock rows,
+// temporary unlocks and locks. Each Lock, Unlock and Relock sends the whole set of domains with their types, expiries and kinds, and Core republishes dnsbl/manifest with them as its unlock rows,
 // without a whole Update; pfB-DNS takes them through its poll. Each lasts until its expiry, a day at most (issue #1508):
 // Updates keep it, and expireUnlocks ends it. Root only: the page runs as root, and an unlock lifts a block.
 func unlockMethods(store *resources.Store, gate *update.Gate) map[string]method {
@@ -49,10 +50,15 @@ func unlockMethods(store *resources.Store, gate *update.Gate) map[string]method 
 			}
 			var bad []fieldError
 			latest := clockNow().Add(dnsbl.MaxUnlock).Unix()
+			seen := make(map[string]bool, len(*p.Unlocks))
 			for i, u := range *p.Unlocks {
+				name := strings.TrimSuffix(strings.ToLower(u.Domain), ".") // one entry per domain: an unlock or a lock (issue #1508)
 				if !feedparse.DomainOK(u.Domain) {
 					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].domain", i), Message: "is not a domain"})
+				} else if seen[name] {
+					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].domain", i), Message: "names a domain an earlier entry names"})
 				}
+				seen[name] = true
 				if !unlockType.MatchString(u.Type) {
 					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].type", i), Message: "is not a word of at most 64 characters"})
 				}

@@ -1755,3 +1755,17 @@ func TestInitStandardInstallsTheManifestBuildAndBlocksFromIt(t *testing.T) {
 		t.Errorf("reload: (ok, memo cleared, entries) = (%v, %v, %d), want (true, true, 1)", ok, !m.decisionDB.contains("stale.example"), entries)
 	}
 }
+
+// issue #1508: a temporary lock of the original name beats the allow memoized for its whitelisted CNAME target.
+func TestOperateCnameATemporaryLockOfTheOriginalBeatsTheTargetsMemoizedAllow(t *testing.T) {
+	m := opCnameModule(t, func(s *snapshot) {
+		opEvilCname(s)
+		s.whiteDB["evil-cname.com"], s.whiteDB["orig.com"] = whiteEntry{legacy: true}, whiteEntry{legacy: true}
+		s.lockDB = map[string]bool{"orig.com": true}
+	}, true)
+	opWantState(t, "the whitelisted target", opOperate(m, MODULE_EVENT_NEW, opQstate("evil-cname.com.", RR_TYPE_A, "192.0.2.1")), MODULE_WAIT_MODULE)
+	q := opQstate("orig.com.", RR_TYPE_A, "192.0.2.1")
+	q.returnMsg = opCnameReply(t, "orig.com", "evil-cname.com")
+	opWantState(t, "the locked original after the target", opOperate(m, MODULE_EVENT_NEW, q), MODULE_FINISHED)
+	opSections(t, "locked original", q, []string{"orig.com. 3600 IN A 0.0.0.0"}, nil)
+}

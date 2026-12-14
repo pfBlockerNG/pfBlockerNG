@@ -2615,7 +2615,7 @@ function convert_dnsbl_log($mode, $fields) {
 		if ($isWhitelist_found) {
 			$s_txt = "\n\nNote:&emsp;The following Domain exists in the DNSBL Whitelist:\n\n"
 				. "Whitelisted:&emsp;[ " . pfb_hsc($wt_line) . " ]\n\n"
-				. "Unlock this Domain by selecting the Unlock Icon!";
+				. "End its temporary lock by selecting the Lock Icon!";
 
 			$unlock_dom = '<i class="fa-solid fa-lock text-warning" id="DNSBL_REULCK|'
 				. $h_qdomain . '|' . $h_unlock_type . '" title="' . $s_txt . '"></i>';

@@ -140,6 +140,18 @@ final class DnsblCoreUnlocksTest extends TestCase
 			['domain' => 'w.example', 'type' => 'DNSBL', 'expires' => 1900000060, 'lock' => TRUE]], $calls[1][1]['unlocks']);
 	}
 
+	/** issue #1508: a Relock of a domain Core holds as an unlock replaces the unlock with the lock; one already locked sends nothing. */
+	public function testARelockReplacesAnUnlockOfTheDomainAndIsANoOpOnALock(): void
+	{
+		[$call, $calls] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [['domain' => 'w.example', 'type' => 'DNSBL', 'expires' => 1900000000],
+			['domain' => 'l.example', 'type' => 'DNSBL', 'expires' => 1900000000, 'lock' => TRUE]]])]);
+		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'relock', 'l.example', 'DNSBL', 1900000060));
+		$this->assertCount(1, $calls, 'a relock of a locked domain sends nothing');
+		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'relock', 'w.example', 'DNSBL', 1900000060));
+		$this->assertSame([['domain' => 'w.example', 'type' => 'DNSBL', 'expires' => 1900000060, 'lock' => TRUE],
+			['domain' => 'l.example', 'type' => 'DNSBL', 'expires' => 1900000000, 'lock' => TRUE]], $calls[2][1]['unlocks']);
+	}
+
 	/** issue #1508: a temporary lock is read back as one and sent back unchanged with the next change of the set. */
 	public function testATemporaryLockIsReadBackAndSentUnchanged(): void
 	{

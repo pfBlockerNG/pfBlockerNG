@@ -649,6 +649,19 @@ func whitelistLookupDomain(name string, whiteDB map[string]whiteEntry) (bool, bo
 	return false, false
 }
 
+// lockedDomain reports whether a temporary lock covers name: one of name itself or a parent (issue #1508).
+func lockedDomain(name string, lockDB map[string]bool) bool {
+	if len(lockDB) == 0 {
+		return false
+	}
+	for q := range iterDomainSuffixes(name) {
+		if lockDB[q] {
+			return true
+		}
+	}
+	return false
+}
+
 func whitelistCheckDomain(name string, whiteDB map[string]whiteEntry) bool {
 	matched, _ := whitelistLookupDomain(name, whiteDB)
 	return matched
