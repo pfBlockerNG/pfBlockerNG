@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -93,6 +94,39 @@ func TestATemporaryUnlockEndsAtItsOwnExpiryNotAtTheNextMinute(t *testing.T) {
 	})
 	if got, err := dnsbl.Unlocks(resources.Open(storeDir)); err != nil || len(got) != 0 {
 		t.Errorf("after the expiry the manifest unlocks %v (%v), want none", got, err)
+	}
+}
+
+// Scenario: an unlock ends at its own expiry while an Update runs.
+//
+// GIVEN Core hosting pfB-DNS and a domain unlocked for 30 s
+// WHEN an Update starts and is still running as the clock reaches the expiry
+// THEN pfB-DNS blocks the domain again before the Update ends.
+func TestATemporaryUnlockEndsAtItsExpiryWhileAnUpdateRuns(t *testing.T) {
+	holdQuarters(t)
+	start := time.Unix(time.Now().Unix(), 0)
+	clk := useWallClock(t, start)
+	f := newFakeUpdate(t)
+	dir := scratchDir(t)
+	set := blockingSet("locked.example")
+	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), set)
+	storeDir := filepath.Join(dir, "store")
+	if _, err := dnsbl.Publish(resources.Open(storeDir), set); err != nil {
+		t.Fatal(err)
+	}
+	h := startDNSCore(t, dir, nil, "--update-cmd", f.path, "--resource-dir", storeDir)
+	expires := start.Add(30 * time.Second)
+	wantJSON(t, h.post("SetTemporaryUnlocks", `{"requestId":"un1","unlocks":[{"domain":"locked.example","type":"DNSBL","expires":`+
+		strconv.FormatInt(expires.Unix(), 10)+`}]}`), 200, `{}`)
+	waitFor(t, func() bool { return h.forwarded("locked.example") })
+	wantJSON(t, h.post("StartUpdate", `{"requestId":"u1","trigger":"manual"}`), 200, `{}`)
+	t.Cleanup(func() { f.release(); h.waitFinished("manual") })
+
+	clk.set(expires)
+	waitFor(t, func() bool { return h.blocked("locked.example") })
+	var v updateView
+	if got := h.post("GetUpdate", `{}`); got.status != 200 || json.Unmarshal(got.body, &v) != nil || !v.Running {
+		t.Errorf("GetUpdate = %d %s; want the Update still running when the domain is blocked again", got.status, got.body)
 	}
 }
 

@@ -72,8 +72,13 @@ func TestEachUndoEndsExactlyItsOwnAction(t *testing.T) {
 	if got, err := dnsbl.Unlocks(store); err != nil || !slices.Equal(got, []dnsbl.Unlock{live}) {
 		t.Errorf("the manifest unlocks %v, %v; want %v alone", got, err, live)
 	}
-	if d := <-waits; d != time.Minute {
-		t.Errorf("live.example's timer waits %v, want the minute to its expiry", d)
+	select {
+	case d := <-waits:
+		if d != time.Minute {
+			t.Errorf("live.example's timer waits %v, want the minute to its expiry", d)
+		}
+	case <-time.After(watchdog):
+		t.Fatalf("STUCK: live.example's timer was not scheduled within the %v watchdog", watchdog)
 	}
 }
 
@@ -86,6 +91,8 @@ func TestEachUndoEndsExactlyItsOwnAction(t *testing.T) {
 // THEN the unlock and its entry are gone.
 func TestAFailedUndoStaysAndIsRetriedWithABoundedBackoff(t *testing.T) {
 	release, running := make(chan struct{}), make(chan struct{})
+	var released sync.Once
+	t.Cleanup(func() { released.Do(func() { close(release) }) }) // a failed assertion still ends the Update
 	gate := update.New(filepath.Join(t.TempDir(), "update.log"), func(context.Context, update.Request, *os.File) (update.Result, error) {
 		close(running)
 		<-release
@@ -99,7 +106,7 @@ func TestAFailedUndoStaysAndIsRetriedWithABoundedBackoff(t *testing.T) {
 		d  time.Duration
 		ch chan time.Time
 	}
-	waits := make(chan wait)
+	waits := make(chan wait, 1) // one more retry than the test takes still reaches the timer's cancellation
 	l, store := unlockLedger(t, gate, func(d time.Duration) <-chan time.Time {
 		w := wait{d, make(chan time.Time, 1)}
 		waits <- w
@@ -134,7 +141,7 @@ func TestAFailedUndoStaysAndIsRetriedWithABoundedBackoff(t *testing.T) {
 		t.Errorf("during the Update the manifest unlocks %v, want the unlock kept", held)
 	}
 
-	close(release)
+	released.Do(func() { close(release) })
 	waitFor(t, func() bool { return gate.Hold(func() error { return nil }) == nil })
 	w.ch <- ledgerNow
 	waitFor(t, func() bool { return len(ledgerHolds(t, l)) == 0 })
@@ -173,18 +180,16 @@ func TestAnUndoKeepsWhatAnUpdateEndedBeforeItsAdmission(t *testing.T) {
 // An undo whose write fails says it tried, so pfB-DNS reads the unlocks again: a store can make the new manifest visible
 // before it reports the error, and the retry then finds nothing to end and would never tell it.
 func TestEndUnlockSaysItTriedAWriteThatFailed(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root writes into a read-only folder")
-	}
 	dir := t.TempDir()
 	store := resources.Open(dir)
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Unlock: []dnsbl.Unlock{{Domain: "past.example", Type: "DNSBL", Expires: ledgerNow.Unix()}}}); err != nil {
+	gen, err := dnsbl.Publish(store, dnsbl.Set{Unlock: []dnsbl.Unlock{{Domain: "past.example", Type: "DNSBL", Expires: ledgerNow.Unix()}}})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0o555); err != nil {
+	// a folder where the manifest's next body goes: its write fails, for root as well
+	if err := os.Mkdir(filepath.Join(dir, "dnsbl~manifest."+strconv.FormatUint(gen.Generation+1, 10)+".body"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 
 	tried, err := dnsbl.EndUnlock(store, dnsbl.Unlock{Domain: "past.example", Type: "DNSBL", Expires: ledgerNow.Unix()})
 	if err == nil {
@@ -208,6 +213,44 @@ func TestSetTemporaryUnlocksRecordsEachUnlockInTheLedger(t *testing.T) {
 	reread := newLedger(store, nil, nil, t.Logf)
 	if got := ledgerHolds(t, reread); !slices.Equal(got, []tempAction{unlockAction("a.example", expires)}) {
 		t.Errorf("the ledger holds %v, want a.example's unlock until %d", got, expires)
+	}
+}
+
+// A Lock ends an unlock whatever the ledger's state: only an unlock it adds is recorded, so a ledger that cannot be read
+// does not keep a domain unlocked.
+func TestALockEndsAnUnlockWhenTheLedgerCannotBeRead(t *testing.T) {
+	expires := clockNow().Add(time.Minute).Unix()
+	dir := t.TempDir()
+	store := resources.Open(dir)
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	l := newLedger(store, nil, nil, t.Logf)
+	m := unlockMethods(store, l)["SetTemporaryUnlocks"]
+	if _, err := m.call(context.Background(), []byte(`{"requestId":"u","unlocks":[{"domain":"a.example","type":"DNSBL","expires":`+
+		strconv.FormatInt(expires, 10)+`}]}`)); err != nil {
+		t.Fatalf("Unlock: %v", err)
+	}
+	cur, err := store.Current(temporaryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := filepath.Join(dir, temporaryID+"."+strconv.FormatUint(cur.Generation, 10)+".body")
+	if err := os.Remove(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(body, 0o700); err != nil { // the ledger's body cannot be read
+		t.Fatal(err)
+	}
+	if _, err := l.read(); err == nil {
+		t.Fatal("the ledger is still readable")
+	}
+
+	if _, err := m.call(context.Background(), []byte(`{"requestId":"l","unlocks":[]}`)); err != nil {
+		t.Errorf("Lock with an unreadable ledger: %v; want the unlock ended", err)
+	}
+	if got, err := dnsbl.Unlocks(store); err != nil || len(got) != 0 {
+		t.Errorf("after the Lock the manifest unlocks %v, %v; want none", got, err)
 	}
 }
 

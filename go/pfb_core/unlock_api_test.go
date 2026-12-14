@@ -132,8 +132,8 @@ func TestSetTemporaryUnlocksWithoutAPublicationRefusesAnUnlockAndWritesNothing(t
 	wantError(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL","expires":`+soon+`}]}`), http.StatusConflict, codeConflict)
 	// locking every one is already true
 	wantJSON(t, c.post("SetTemporaryUnlocks", `{"requestId":"u2","unlocks":[]}`), http.StatusOK, `{}`)
-	if ids, err := resources.Open(storeDir).IDs("dnsbl/"); err != nil || len(ids) != 0 {
-		t.Errorf("the store holds %v (%v), want nothing", ids, err)
+	if ids, err := resources.Open(storeDir).IDs(""); err != nil || len(ids) != 0 {
+		t.Errorf("the store holds %v (%v), want nothing: not even the ledger of temporary actions", ids, err)
 	}
 }
 
