@@ -29,6 +29,7 @@
 # PHPUnit -- union of PHP 8.3 and PHP 8.5 (issue #2356's four remaining skips).
 phpunit:OctetStreamRecoveryWiringTest::test_octet_stream_archive_recovered_to_zip  # host file(1) classification (PHP 8.3 and 8.5); also skips wherever /usr/bin/unzip is Info-ZIP, which exits 1 on the fixture's leading junk bytes that the appliance's bsdunzip reads (issue #3068)
 phpunit:PfbFlockBoundedTest::testBoundedAcquireRealErrorReturnsFalsePromptlyWithTimedOutFalse  # PHP 8.3's php://memory can fail flock(); absent from the PHP 8.5 report (informational there)
+phpunit:GeoipCatalogRenderTest::testAReplacedPageKeepsItsOwnerAndGroup  # chown to another account needs root; the ci image runs as root
 phpunit:PfbTarMimeRejectionTest::test_tar_bzip2_is_accepted_at_inner_gate  # ext-bz2 absent on some host PHP builds; CI loads it
 phpunit:PfbTarMimeRejectionTest::test_plain_bzip2_remains_accepted  # ext-bz2 absent on some host PHP builds; CI loads it
 
