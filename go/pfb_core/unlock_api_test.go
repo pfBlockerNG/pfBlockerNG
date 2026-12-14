@@ -176,7 +176,7 @@ func TestSetTemporaryUnlocksWithoutUpdatesStillRepublishesTheManifest(t *testing
 }
 
 func TestSetTemporaryUnlocksIsForRootAlone(t *testing.T) {
-	m, ok := coreMethods(t.TempDir(), nil, nil, nil, nil)["SetTemporaryUnlocks"]
+	m, ok := coreMethods(t.TempDir(), nil, nil, nil, nil, nil)["SetTemporaryUnlocks"]
 	if !ok || !m.mutating {
 		t.Errorf("SetTemporaryUnlocks = %+v (served %v), want a mutating method", m, ok)
 	}
@@ -211,7 +211,7 @@ func TestGetTemporaryUnlocksAnswersTheSetWithItsTypes(t *testing.T) {
 }
 
 func TestGetTemporaryUnlocksIsAReadForRootAlone(t *testing.T) {
-	m, ok := coreMethods(t.TempDir(), nil, nil, nil, nil)["GetTemporaryUnlocks"]
+	m, ok := coreMethods(t.TempDir(), nil, nil, nil, nil, nil)["GetTemporaryUnlocks"]
 	if !ok || m.mutating {
 		t.Errorf("GetTemporaryUnlocks = %+v (served %v), want a read no client may call", m, ok)
 	}
@@ -235,7 +235,7 @@ func TestSetTemporaryUnlocksRefusesATypeThatIsNoWord(t *testing.T) {
 // issue #1508 (owner, 2026-12-14): every unlock lasts as long as the person chose, 24 hours at most, so each carries its
 // expiry; an unlock with none, or one beyond a day, is refused and changes nothing.
 func TestSetTemporaryUnlocksRefusesAnUnlockWithoutAnExpiryWithinADay(t *testing.T) {
-	// The clock is set before Core starts, whose minute check reads it: the restore, registered first, runs after Core stops.
+	// The clock is set before Core starts, whose ledger reads it: the restore, registered first, runs after Core stops.
 	now := time.Now().Unix()
 	oldNow := clockNow
 	t.Cleanup(func() { clockNow = oldNow })
@@ -268,7 +268,7 @@ func TestTemporaryUnlocksPastTheirExpiryAreNeitherKeptNorAnswered(t *testing.T) 
 		t.Errorf("the manifest unlocks %v, want live.example alone", got)
 	}
 	if _, _, err := dnsbl.SetUnlocks(store, []dnsbl.Unlock{{Domain: "past.example", Type: "DNSBL", Expires: 1}}); err != nil {
-		t.Fatal(err) // as the store holds one before the minute's check ends it
+		t.Fatal(err) // as the store holds one before its timer ends it
 	}
 	wantJSON(t, c.post("GetTemporaryUnlocks", `{}`), http.StatusOK, `{"unlocks":[]}`)
 }

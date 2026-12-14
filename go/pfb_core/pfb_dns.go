@@ -103,7 +103,7 @@ func (h *pfbDNS) projection(id string) map[string]any {
 }
 
 // unlocks is the domains of the unexpired temporary unlocks Core holds (issue #1508): a boot or a reload after an expiry
-// never serves the ended unlock, though the minute's check has not yet republished the manifest without it.
+// never serves the ended unlock, though its timer has not yet republished the manifest without it.
 func (h *pfbDNS) unlocks() []string {
 	if h.store == nil {
 		return nil
