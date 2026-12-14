@@ -65,12 +65,15 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 	next := *o.base
 	next.gen = snapshotGen.Add(1)
 	var unlocks []string
-	next.lockDB = map[string]bool{}
+	next.lockDB = nil
 	for _, u := range o.unlocks {
-		if u.Lock {
-			next.lockDB[u.Domain] = true
-		} else {
+		if !u.Lock {
 			unlocks = append(unlocks, u.Domain)
+		} else if domain, _ := normaliseVerdict(u.Domain, false); domain != "" { // keyed as a query name is
+			if next.lockDB == nil {
+				next.lockDB = map[string]bool{}
+			}
+			next.lockDB[domain] = true
 		}
 	}
 	if len(unlocks) > 0 {
