@@ -131,7 +131,7 @@ func TestSetUnlocksWithoutAManifestWritesNothing(t *testing.T) {
 	}
 }
 
-// The next DNSBL build re-locks: its set carries no unlock (owner, 2026-11-24: the re-lock at an Update's end is Core's).
+// A publication holds only its set's unlocks: the DNSBL build passes the unexpired ones it keeps (issue #1508).
 func TestTheNextPublicationReLocks(t *testing.T) {
 	store := resources.Open(t.TempDir())
 	if _, err := dnsbl.Publish(store, dnsbl.Set{}); err != nil {
