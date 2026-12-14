@@ -68,7 +68,8 @@ func unlockMethods(store *resources.Store, temp *ledger) map[string]method {
 				if err != nil {
 					return err
 				}
-				// only an unlock the Set adds is recorded (one it keeps was recorded when added), so a Lock never needs the ledger
+				// only an unlock the Set adds is recorded (one it keeps was recorded when added), so a Lock never needs the ledger;
+				// a row the ledger lost gets no timer, but every reader serves only unexpired unlocks and an Update drops it
 				var added []tempAction
 				for _, u := range live {
 					if !slices.Contains(held, u) {

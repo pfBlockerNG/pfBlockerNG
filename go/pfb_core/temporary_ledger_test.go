@@ -216,8 +216,8 @@ func TestSetTemporaryUnlocksRecordsEachUnlockInTheLedger(t *testing.T) {
 	}
 }
 
-// A Lock ends an unlock whatever the ledger's state: only an unlock it adds is recorded, so a ledger that cannot be read
-// does not keep a domain unlocked.
+// A Lock ends an unlock whatever the ledger's state: only an unlock a Set adds is recorded, so a ledger that cannot be read
+// neither refuses a Set that keeps an unlock nor keeps a domain unlocked.
 func TestALockEndsAnUnlockWhenTheLedgerCannotBeRead(t *testing.T) {
 	expires := clockNow().Add(time.Minute).Unix()
 	dir := t.TempDir()
@@ -246,6 +246,10 @@ func TestALockEndsAnUnlockWhenTheLedgerCannotBeRead(t *testing.T) {
 		t.Fatal("the ledger is still readable")
 	}
 
+	keep := `{"requestId":"k","unlocks":[{"domain":"a.example","type":"DNSBL","expires":` + strconv.FormatInt(expires, 10) + `}]}`
+	if _, err := m.call(context.Background(), []byte(keep)); err != nil {
+		t.Errorf("a Set that keeps the unlock, with an unreadable ledger: %v; want it accepted", err)
+	}
 	if _, err := m.call(context.Background(), []byte(`{"requestId":"l","unlocks":[]}`)); err != nil {
 		t.Errorf("Lock with an unreadable ledger: %v; want the unlock ended", err)
 	}
@@ -331,5 +335,24 @@ func TestATimerEndsItsActionOnlyOnceTheWallClockReachesItsExpiry(t *testing.T) {
 	waitFor(t, func() bool { return len(ledgerHolds(t, l)) == 0 })
 	if got, err := dnsbl.Unlocks(store); err != nil || len(got) != 0 {
 		t.Errorf("after the expiry the manifest unlocks %v, %v; want none", got, err)
+	}
+}
+
+// A recorded action's timer already waits when record returns, so a Set's answer means its wait exists: a clock that moves
+// after the answer ends it.
+func TestATimerWaitsOnceItsActionIsRecorded(t *testing.T) {
+	waits := make(chan time.Duration, 1)
+	l, _ := unlockLedger(t, nil, func(d time.Duration) <-chan time.Time { waits <- d; return nil })
+	l.start(context.Background())
+	if err := l.hold(func() error { return l.record(unlockAction("a.example", ledgerNow.Unix()+60)) }); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case d := <-waits:
+		if d != time.Minute {
+			t.Errorf("the timer waits %v, want the minute to its expiry", d)
+		}
+	default:
+		t.Error("record returned before the timer asked for its wait")
 	}
 }
