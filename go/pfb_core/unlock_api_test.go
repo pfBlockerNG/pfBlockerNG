@@ -237,7 +237,8 @@ func TestSetTemporaryUnlocksRefusesATypeThatIsNoWord(t *testing.T) {
 func TestSetTemporaryUnlocksRefusesAnUnlockWithoutAnExpiryWithinADay(t *testing.T) {
 	c, _, store := startUnlockCore(t)
 	_, before := manifestUnlocks(t, store)
-	beyond := strconv.FormatInt(time.Now().Add(25*time.Hour).Unix(), 10)
+	now := time.Now().Unix()
+	beyond := strconv.FormatInt(now+86401, 10)
 	for _, body := range []string{
 		`{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL"}]}`,
 		`{"requestId":"u2","unlocks":[{"domain":"a.example","type":"DNSBL","expires":0}]}`,
@@ -248,6 +249,8 @@ func TestSetTemporaryUnlocksRefusesAnUnlockWithoutAnExpiryWithinADay(t *testing.
 	if got, after := manifestUnlocks(t, store); len(got) != 0 || after != before {
 		t.Errorf("after refused requests the manifest unlocks %v at generation %d, want none at %d", got, after, before)
 	}
+	wantJSON(t, c.post("SetTemporaryUnlocks", `{"requestId":"u4","unlocks":[{"domain":"a.example","type":"DNSBL","expires":`+
+		strconv.FormatInt(now+86400, 10)+`}]}`), http.StatusOK, `{}`)
 }
 
 // issue #1508: an unlock past its expiry has ended. Core keeps none it is sent and answers none, so the page never shows an

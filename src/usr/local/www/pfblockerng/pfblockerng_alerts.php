@@ -4184,7 +4184,7 @@ if (!$alert_summary) {
 		'unlock_duration',
 		'Unlock duration',
 		(string) PFB_UNLOCK_DURATION_DEFAULT,
-		array_map('strval', PFB_UNLOCK_DURATIONS)
+		PFB_UNLOCK_DURATIONS
 	))->setHelp('How long a Domain Unlock lasts. It ends on its own; Re-Lock ends it earlier.');
 	$form->add($section);
 
