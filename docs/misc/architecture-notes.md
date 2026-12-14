@@ -1944,12 +1944,17 @@ validator sidecars in `store.go`; issue #3977 retired PHP's `pfb_download()` and
 **Last new content — `{header}.orig.changed`** (issue #4708). Core's feed stage stamps the time a feed's
 published copy was last replaced by different bytes: Unix seconds, written in the same run commit that publishes
 the new copy (`go/pfb_core/update/feedstage/publish.go`, `stampCopy`), so a KILL never splits the stamp from its copy.
-A byte-identical download keeps the stamp, whatever its `Last-Modified` or modification time; a change to a header
-timestamp alone is new content. A feed published before the stamp existed gets `<seconds> since` at its next run: no
-change was seen, only that the copy stood then. The Update log's closing report prints it as the IPv4/6 and DNSBL
-**Last Updated List Summary** on every Update that builds (de-duplication or not): every enabled feed, oldest change
-first, with the stored `.orig.lastmod` as a second column (`go/pfb_core/update/lastupdated.go`). The feed folders'
-prunes remove it with the feed's other files.
+The stamp follows the stored copy (`{header}.orig`, after decompression), not the wire digest
+(`{header}.orig.xxhash128`): a mirror that only recompresses the same file does not look fresh. A byte-identical
+download keeps the stamp, whatever its `Last-Modified` or modification time; a change to a header timestamp alone is
+new content. A feed published before the stamp existed, or whose stamp is no valid time, gets `<seconds> since` at its
+next run: no change was seen, only that the copy stood then. A stamp that cannot be written is removed with the
+publish; if that removal fails, the publish fails, so a stamp never describes another copy. The Update log's closing
+report prints it as the IPv4/6 and DNSBL **Last Updated List Summary** on every Update that builds (de-duplication or
+not, whatever its scope): every enabled feed, oldest change first, with the stored `.orig.lastmod` as a second column
+(`go/pfb_core/update/lastupdated.go`). A feed that has a copy but no valid stamp (a held feed is never run, so it is
+never stamped) shows the copy's modification time, marked `(file time)`; one with no copy shows `none yet`. The feed
+folders' prunes remove the stamp with the feed's other files.
 
 **Normalize layer (issue #1797)** — a second, *processing-level* change-detection point sits
 ABOVE the wire-byte sidecar: Core's `feedparse.NormalizeFile()` derives `{header}.norm` from
