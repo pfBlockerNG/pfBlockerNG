@@ -201,6 +201,7 @@ type snapshot struct {
 	dataDB           map[string]*blockEntry
 	zoneDB           map[string]*blockEntry
 	whiteDB          map[string]whiteEntry
+	lockDB           map[string]bool // the temporary locks Core holds: a listed name blocks though an allow matches (issue #1508)
 	regexDB          *regexDB
 	allowRegexDB     *regexDB
 	userRegexDB      *regexDB
@@ -275,6 +276,7 @@ type matcherContainers struct {
 	dataDB               map[string]*blockEntry
 	zoneDB               map[string]*blockEntry
 	whiteDB              map[string]whiteEntry
+	lockDB               map[string]bool
 	regexDB              *regexDB
 	allowRegexDB         *regexDB
 	userRegexDB          *regexDB
@@ -293,6 +295,7 @@ func (s *snapshot) containers() matcherContainers {
 		dataDB:               s.dataDB,
 		zoneDB:               s.zoneDB,
 		whiteDB:              s.whiteDB,
+		lockDB:               s.lockDB,
 		regexDB:              s.regexDB,
 		allowRegexDB:         s.allowRegexDB,
 		userRegexDB:          s.userRegexDB,

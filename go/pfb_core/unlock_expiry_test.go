@@ -179,3 +179,42 @@ func TestACoreStartedAfterAnExpiryNeverServesTheEndedUnlock(t *testing.T) {
 		t.Errorf("past.example, unlocked until before Core started, is not blocked: %v", h.ask("past.example", dnsmessage.TypeA))
 	}
 }
+
+// Scenario: a Relock of a whitelisted domain is a time-limited block that beats the whitelist until its expiry (issue #1508).
+//
+// GIVEN Core hosting pfB-DNS and a domain a feed lists and the whitelist allows
+// WHEN the domain is relocked until a minute from now
+// THEN pfB-DNS blocks it; WHEN the clock passes the expiry and the minute's check runs THEN the lock has ended and the
+// whitelist allows the domain again.
+func TestAWhitelistedDomainRelockedForAMinuteIsBlockedUntilItsExpiry(t *testing.T) {
+	var now atomic.Int64
+	now.Store(time.Now().Unix())
+	minute := make(chan time.Time)
+	oldNow, oldAfter := clockNow, clockAfter
+	t.Cleanup(func() { clockNow, clockAfter = oldNow, oldAfter })
+	clockNow = func() time.Time { return time.Unix(now.Load(), 0) }
+	clockAfter = func(time.Duration) <-chan time.Time { return minute }
+
+	dir := scratchDir(t)
+	set := blockingSet("relocked.example")
+	set.Whitelist = []string{"relocked.example"}
+	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), set)
+	storeDir := filepath.Join(dir, "store")
+	if _, err := dnsbl.Publish(resources.Open(storeDir), set); err != nil {
+		t.Fatal(err)
+	}
+	h := startDNSCore(t, dir, nil, "--resource-dir", storeDir)
+	waitFor(t, func() bool { return h.forwarded("relocked.example") })
+
+	expires := now.Load() + 60
+	wantJSON(t, h.post("SetTemporaryUnlocks", `{"requestId":"lk1","unlocks":[{"domain":"relocked.example","type":"DNSBL","expires":`+
+		strconv.FormatInt(expires, 10)+`,"lock":true}]}`), 200, `{}`)
+	waitFor(t, func() bool { return h.blocked("relocked.example") })
+
+	now.Store(expires)
+	minute <- time.Unix(expires, 0)
+	waitFor(t, func() bool { return h.forwarded("relocked.example") })
+	if got, err := dnsbl.Unlocks(resources.Open(storeDir)); err != nil || len(got) != 0 {
+		t.Errorf("after the expiry the manifest holds %v (%v), want no lock", got, err)
+	}
+}

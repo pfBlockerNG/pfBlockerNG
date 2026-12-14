@@ -1466,7 +1466,7 @@ if (isset($_POST) && !empty($_POST)) {
 		// sprintf with the (domain-filtered, so '%'-free) name; an unknown action's
 		// empty 'msg' yields an empty savemsg.
 		$savemsg = sprintf($ua['msg'], $domain);
-		if ($ua['mode'] === 'unlock') {
+		if ($ua['mode'] === 'unlock' || $ua['mode'] === 'relock') {
 			$savemsg .= sprintf(gettext(' It ends on its own after %s.'), PFB_UNLOCK_DURATIONS[$unlock_duration]);
 		}
 		if ($ua['mode'] !== '') {
@@ -2297,9 +2297,11 @@ function pfb_alerts_permit_option_suffix($family): string
  * `$supp_ip_txt` and dnsbl_whitelist_type() `$s_txt`, shortened for the panel
  * (no feed/eval-IP, no forced-update / CNAME parenthetical).
  *
+ * $lock marks a domain's temporary lock (issue #1508): its row offers to end the lock, and no "+" (it is whitelisted).
+ *
  * @return array{alert: string, unlock: string, supp: string}
  */
-function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $type, array $clists): array
+function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $type, array $clists, bool $lock = FALSE): array
 {
 	$h_entry = pfb_hsc($entry);
 	$h_type  = pfb_hsc($type);
@@ -2323,6 +2325,13 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 		$supp = '<i class="fa-solid fa-plus icon-pointer" id="PFBIPSUP|' . 'add|' . $h_entry
 			. '|' . $h_type . $permit_option
 			. '" title="' . $supp_txt . '"></i>';
+	} elseif ($lock) {
+		$unlock = '<i class="fa-solid fa-lock text-warning" id="DNSBL_REULCK|' . $h_entry . '|' . $h_type
+			. '" title="End the temporary lock of Domain: [ ' . $h_entry . ' ]? The DNSBL Whitelist allows it again."></i>';
+		$alert = '<a class="fa-solid fa-info icon-pointer" target="_blank" rel="noopener noreferrer"'
+			. ' href="/pfblockerng/pfblockerng_threats.php?domain='
+			. $h_entry . '" title="Click for Threat source Domain Lookup for [ ' . $h_entry . ' ]"></a>';
+		$supp = '';
 	} else {
 		$unlock = '<i class="fa-solid fa-unlock text-primary" id="DNSBL_LCK|' . $h_entry . '|' . $h_type
 			. '" title="Re-Lock Domain: [ ' . $h_entry . ' ] back into DNSBL? "></i>';
@@ -2592,7 +2601,7 @@ function convert_dnsbl_log($mode, $fields) {
 			$s_txt = "\n\nNote:&emsp;The following Domain exists in the DNSBL Whitelist:\n\n"
 				. "Whitelisted:&emsp;[ {$h_qdomain} ]\n\n"
 				. "This Domain can be temporarily Relocked into DNSBL\n"
-				. "by selecting the Unlock Icon!";
+				. "for the Unlock duration by selecting the Unlock Icon!";
 
 			$unlock_dom = '<i class="fa-solid fa-unlock text-warning" id="DNSBL_RELCK|'
 					. $h_qdomain . '|' . $h_unlock_type . '" title="' . $s_txt . '"></i>';
@@ -4239,11 +4248,13 @@ if (!$alert_summary):
 			foreach ($data[0] as $entry => $type) {
 				$kind = ($key == 0) ? 'ip' : 'dnsbl';
 				$until = '';
-				if ($kind === 'dnsbl') { // issue #1508: each domain unlock shows when it ends
-					$until = ' (until ' . date('Y-m-d H:i', $type['expires']) . ')';
+				$lock = FALSE;
+				if ($kind === 'dnsbl') { // issue #1508: each domain unlock or temporary lock shows when it ends
+					$lock = !empty($type['lock']);
+					$until = ($lock ? ' (locked until ' : ' (until ') . date('Y-m-d H:i', $type['expires']) . ')';
 					$type = $type['type'];
 				}
-				$actions = pfb_alerts_unlocked_entry_actions($kind, (string) $entry, (string) $type, $clists);
+				$actions = pfb_alerts_unlocked_entry_actions($kind, (string) $entry, (string) $type, $clists, $lock);
 				$alert = $actions['alert'];
 				$unlock = $actions['unlock'];
 				$supp = $actions['supp'];

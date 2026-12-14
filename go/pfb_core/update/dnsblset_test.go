@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -616,5 +617,40 @@ func TestABuildEndsTheUnlocksTheWhitelistCovers(t *testing.T) {
 	want := []dnsbl.Unlock{{Domain: "notwild.example", Type: "DNSBL", Expires: soon}, {Domain: "other.example", Type: "DNSBL", Expires: soon}}
 	if got, err := dnsbl.Unlocks(s.Store); err != nil || !slices.Equal(got, want) {
 		t.Errorf("Unlocks = %v, %v; want %v", got, err, want)
+	}
+}
+
+// Scenario: a build keeps the unexpired temporary lock of a whitelisted domain (a Relock beats the whitelist, issue #1508),
+// and ends it at its expiry.
+func TestABuildKeepsTheTemporaryLockOfAWhitelistedDomainUntilItsExpiry(t *testing.T) {
+	t.Parallel()
+	s := dnsblTree(t)
+	staged(t, s, "Keep", "w.example")
+	whitelist := []any{map[string]any{"domain": "w.example"}}
+	settings := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(map[string]any{"whitelist": whitelist}))
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
+		t.Fatal(err)
+	}
+	var lock, expired dnsbl.Unlock
+	soon, gone := time.Now().Add(time.Hour).Unix(), time.Now().Add(-time.Minute).Unix()
+	if err := json.Unmarshal([]byte(`{"domain":"w.example","type":"DNSBL","expires":`+strconv.FormatInt(soon, 10)+`,"lock":true}`), &lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"domain":"old.example","type":"DNSBL","expires":`+strconv.FormatInt(gone, 10)+`,"lock":true}`), &expired); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := dnsbl.SetUnlocks(s.Store, []dnsbl.Unlock{lock, expired}); !ok || err != nil {
+		t.Fatalf("SetUnlocks = %t, %v", ok, err)
+	}
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := dnsbl.Unlocks(s.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotJSON, _ := json.Marshal(got)
+	if want := `[{"domain":"w.example","type":"DNSBL","expires":` + strconv.FormatInt(soon, 10) + `,"lock":true}]`; string(gotJSON) != want {
+		t.Errorf("after the build the manifest holds %s, want the unexpired lock alone: %s", gotJSON, want)
 	}
 }

@@ -13773,12 +13773,12 @@ function pfb_dnsbl_control(string $cmd, string $ip = '', string $duration = ''):
 
 /**
  * The temporary DNSBL unlocks Core holds (#3977, owner 2026-11-27: Core's set is the Alerts page's source of truth), as
- * domain => ['type' => type, 'expires' => Unix seconds] (issue #1508); an entry that is no domain, whose type is no word or
+ * domain => ['type' => type, 'expires' => Unix seconds], plus 'lock' => TRUE for a temporary lock (issue #1508); an entry that is no domain, whose type is no word or
  * that has no expiry or one already past (it has ended) is left out. A Core that does not answer gives none, and
  * $error says why, as one line; it is NULL otherwise. The call is bounded by PFB_CORE_PAGE_TIMEOUT.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
- * @return array<string, array{type: string, expires: int}>
+ * @return array<string, array{type: string, expires: int, lock?: true}>
  */
 function pfb_dnsbl_unlocks(callable $call, ?string &$error = NULL): array {
 	$answer = $call('GetTemporaryUnlocks', [], NULL, PFB_CORE_PAGE_TIMEOUT);
@@ -13794,22 +13794,25 @@ function pfb_dnsbl_unlocks(callable $call, ?string &$error = NULL): array {
 		if ($domain !== '' && $type !== '' && $expires > $now && preg_match('/^\w{1,64}$/', $type) === 1 &&
 		    !empty(pfb_filter($domain, PFB_FILTER_DOMAIN, 'pfb_dnsbl_unlocks'))) {
 			$set[$domain] = ['type' => $type, 'expires' => $expires];
+			if (($u['lock'] ?? FALSE) === TRUE) {
+				$set[$domain]['lock'] = TRUE;
+			}
 		}
 	}
 	return $set;
 }
 
 /**
- * Hand Core the whole set of temporary DNSBL unlocks, domain => ['type', 'expires'] (SetTemporaryUnlocks, issues #4264, #1508): NULL once Core took it,
+ * Hand Core the whole set of temporary DNSBL unlocks and locks, domain => ['type', 'expires', 'lock'?] (SetTemporaryUnlocks, issues #4264, #1508): NULL once Core took it,
  * otherwise why not, as one line to show. The call is bounded by PFB_CORE_PAGE_TIMEOUT.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
- * @param array<string, array{type: string, expires: int}> $set
+ * @param array<string, array{type: string, expires: int, lock?: true}> $set
  */
 function pfb_dnsbl_unlocks_set(callable $call, array $set): ?string {
 	$unlocks = [];
 	foreach ($set as $domain => $u) {
-		$unlocks[] = ['domain' => (string) $domain, 'type' => $u['type'], 'expires' => $u['expires']];
+		$unlocks[] = ['domain' => (string) $domain, 'type' => $u['type'], 'expires' => $u['expires']] + (empty($u['lock']) ? [] : ['lock' => TRUE]);
 	}
 	return pfb_update_core_failure($call('SetTemporaryUnlocks', ['requestId' => bin2hex(random_bytes(16)), 'unlocks' => $unlocks],
 		NULL, PFB_CORE_PAGE_TIMEOUT));
@@ -13824,8 +13827,8 @@ function pfb_unlock_duration(mixed $posted): int {
 }
 
 /**
- * The Alerts page's Lock ('lock') or Unlock ('unlock') of one domain: Core's set is read, the domain added (until $expires, in
- * Unix seconds) or removed, and the set sent back. NULL once Core holds the change (or the domain already was as asked), otherwise why not, as one line to show
+ * The Alerts page's Lock ('lock') or Unlock ('unlock') of one domain, or Relock ('relock') of a whitelisted one: Core's set is
+ * read, the domain added as an unlock or a temporary lock (until $expires, in Unix seconds) or removed, and the set sent back. NULL once Core holds the change (or the domain already was as asked), otherwise why not, as one line to show
  * the person: a Core that cannot give its set is sent nothing, since a set sent without it would drop every other unlock.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
@@ -13836,11 +13839,12 @@ function pfb_dnsbl_unlock_toggle(callable $call, string $mode, string $domain, s
 	if ($error !== NULL) {
 		return $error;
 	}
-	if ($mode === 'unlock' ? isset($set[$domain]) : !isset($set[$domain])) {
+	$add = $mode === 'unlock' || $mode === 'relock';
+	if ($add ? isset($set[$domain]) : !isset($set[$domain])) {
 		return NULL;
 	}
-	if ($mode === 'unlock') {
-		$set[$domain] = ['type' => $type, 'expires' => $expires];
+	if ($add) {
+		$set[$domain] = ['type' => $type, 'expires' => $expires] + ($mode === 'relock' ? ['lock' => TRUE] : []);
 	} else {
 		unset($set[$domain]);
 	}
@@ -13850,8 +13854,8 @@ function pfb_dnsbl_unlock_toggle(callable $call, string $mode, string $domain, s
 
 
 // ADR-06 (#51): map a per-alert DNSBL Lock/Unlock action (dnsbl_remove POST value) to its
-// temporary-unlock STORE operation + status message. The four icon actions collapse onto two
-// pfb_unlock modes: unlock/relock ADD the domain ('unlock'), lock/reunlock REMOVE it ('lock').
+// temporary-unlock STORE operation + status message: unlock ADDS an unlock ('unlock'), relock of a
+// whitelisted domain ADDS a temporary lock ('relock', issue #1508), lock/reunlock REMOVE the entry ('lock').
 // An UNKNOWN action returns an empty mode so the handler does NOTHING — a crafted POST cannot
 // mutate the store. 'msg' carries a single %s for the domain (sprintf in the handler); empty
 // for an unknown action so the redirect shows no status.
@@ -13862,7 +13866,7 @@ function pfb_dnsbl_unlock_action($action) {
 		case 'lock':
 			return array('mode' => 'lock',   'msg' => 'The Domain [ %s ] has been Locked into DNSBL!');
 		case 'relock':
-			return array('mode' => 'unlock', 'msg' => 'The Domain [ %s ] has been temporarily Re-Locked into DNSBL!');
+			return array('mode' => 'relock', 'msg' => 'The Domain [ %s ] has been temporarily Re-Locked into DNSBL!');
 		case 'reunlock':
 			return array('mode' => 'lock',   'msg' => 'The Domain [ %s ] has been Unlocked from DNSBL!');
 		default:

@@ -165,7 +165,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		if err != nil {
 			return out, err
 		}
-		set.Unlock = slices.DeleteFunc(dnsbl.LiveUnlocks(held, time.Now()), func(u dnsbl.Unlock) bool { return whitelisted(set.Whitelist, u.Domain) })
+		set.Unlock = slices.DeleteFunc(dnsbl.LiveUnlocks(held, time.Now()), func(u dnsbl.Unlock) bool { return !u.Lock && whitelisted(set.Whitelist, u.Domain) })
 		res, err := publishDNSBL(s.Store, set)
 		if err != nil {
 			return out, err

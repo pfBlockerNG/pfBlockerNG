@@ -23,7 +23,7 @@ final class DnsblUnlockActionTest extends TestCase
 		return [
 			// ADD branches.
 			'unlock adds'   => ['unlock',   'unlock', 'temporarily Unlocked'],
-			'relock adds'   => ['relock',   'unlock', 'temporarily Re-Locked'],
+			'relock adds a lock' => ['relock', 'relock', 'temporarily Re-Locked'],
 			// REMOVE branches.
 			'lock removes'  => ['lock',     'lock',   'Locked into DNSBL'],
 			'reunlock removes' => ['reunlock', 'lock', 'has been Unlocked'],

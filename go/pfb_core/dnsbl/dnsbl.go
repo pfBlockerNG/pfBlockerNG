@@ -3,7 +3,7 @@
 // sidecar, the SafeSearch table and the PSL authority. Publish writes the bodies first and dnsbl/manifest last; the
 // manifest names the generation and digest of each body it goes with.
 //
-//	dnsbl/manifest     JSON Lines: one config row; one whitelist, unlock, tld_blacklist or tld_exclusion row per entry;
+//	dnsbl/manifest     JSON Lines: one config row; one whitelist, unlock, lock, tld_blacklist or tld_exclusion row per entry;
 //	                   one feed row per feed (position, attributes, and its body's resource, generation, digest and
 //	                   entries); one member row per other body. Metadata: the per-group entry counts.
 //	dnsbl/feed-<name>  plain text: the feed's rows, each a domain or a verbatim ABP rule, as a .raw file holds them.
@@ -402,7 +402,7 @@ func manifestRows(set Set, feeds []Feed, byName map[string]*body, bodies []*body
 		add(domainRow{"whitelist", v})
 	}
 	for _, u := range set.Unlock {
-		add(unlockRow{"unlock", u.Domain, u.Type, u.Expires})
+		rows = append(rows, u.row())
 	}
 	for _, v := range exclusions {
 		add(domainRow{"tld_exclusion", v})
