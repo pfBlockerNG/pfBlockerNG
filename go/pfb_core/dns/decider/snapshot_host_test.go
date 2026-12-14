@@ -77,6 +77,13 @@ func blockedBy(t *testing.T, f *Frontend, name string) bool {
 	return len(got) > 0 && got[0] != forwardedA
 }
 
+// forwards reports whether name is answered with the forwarded address alone: allowed and resolved, not merely unanswered.
+func forwards(t *testing.T, f *Frontend, name string) bool {
+	t.Helper()
+	got := answers(t, f, name)
+	return len(got) == 1 && got[0] == forwardedA
+}
+
 // Scenario: an Update is done while queries come in. Given the decider serves snapshot A, when the load of snapshot B takes
 // long, then a query meanwhile is answered from A whole, and once the load ends, from B whole.
 func TestAQueryDuringALongLoadIsAnsweredByTheGenerationServed(t *testing.T) {
@@ -202,8 +209,8 @@ func TestATemporaryLockBlocksTheWhitelistedDomainAndTheNamesBelowIt(t *testing.T
 func TestAnUnlockBelowATemporaryLockWins(t *testing.T) {
 	f, _ := hostedFrontend(t, "x.p.example", "y.p.example")
 	f.SetUnlocks([]dnsbl.Unlock{{Domain: "p.example", Lock: true}, {Domain: "x.p.example"}})
-	if blockedBy(t, f, "x.p.example") {
-		t.Errorf("x.p.example, unlocked below a lock of p.example, is blocked: %v", answers(t, f, "x.p.example"))
+	if !forwards(t, f, "x.p.example") {
+		t.Errorf("x.p.example, unlocked below a lock of p.example, answers %v; want %v", answers(t, f, "x.p.example"), forwardedA)
 	}
 	if !blockedBy(t, f, "y.p.example") {
 		t.Errorf("y.p.example, under the lock of p.example, is not blocked: %v", answers(t, f, "y.p.example"))
@@ -227,8 +234,8 @@ func TestAnUnlockBelowATemporaryLockLiftsTheLockOnlyWhereItAllows(t *testing.T) 
 	t.Cleanup(f.Close)
 	f.SetUnlocks([]dnsbl.Unlock{{Domain: "p.example", Lock: true}, {Domain: "x.p.example"}})
 	for _, name := range []string{"x.p.example", "www.x.p.example"} {
-		if blockedBy(t, f, name) {
-			t.Errorf("%s, unlocked below a lock of p.example, is blocked: %v", name, answers(t, f, name))
+		if !forwards(t, f, name) {
+			t.Errorf("%s, unlocked below a lock of p.example, answers %v; want %v", name, answers(t, f, name), forwardedA)
 		}
 	}
 	if !blockedBy(t, f, "sub.x.p.example") {
