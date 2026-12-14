@@ -120,8 +120,8 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string |
 | `GetSchedule` | none | `{"scheduled", "feeds", "extras", "lastSuccessfulCheck"}`: when the scheduled Updates last ran and are next due, and each item's last successful check |
 | `ResetFeedFailures` | `requestId` | `{}`: every feed's failed-download count for the day is reset ([ResetFeedFailures](#resetfeedfailures)); `unavailable` when the Updater's state cannot be read or written |
-| `SetTemporaryUnlocks` | `requestId`, `unlocks`: `[{"domain", "type", "expires"}]`, at most 4096 | `{}`: `dnsbl/manifest` republished with them as its `unlock` rows ([SetTemporaryUnlocks](#settemporaryunlocks)); `conflict` while an Update runs, or for a non-empty set with no manifest; `unavailable` without `--resource-dir` |
-| `GetTemporaryUnlocks` | none | `{"unlocks": [{"domain", "type", "expires"}]}`: the manifest's unexpired `unlock` rows, `[]` without a manifest; `unavailable` without `--resource-dir` |
+| `SetTemporaryUnlocks` | `requestId`, `unlocks`: `[{"domain", "type", "expires", "lock"}]`, at most 4096 | `{}`: `dnsbl/manifest` republished with them as its `unlock` and `lock` rows ([SetTemporaryUnlocks](#settemporaryunlocks)); `conflict` while an Update runs, or for a non-empty set with no manifest; `unavailable` without `--resource-dir` |
+| `GetTemporaryUnlocks` | none | `{"unlocks": [{"domain", "type", "expires", "lock"}]}`: the manifest's unexpired `unlock` and `lock` rows, `[]` without a manifest; `unavailable` without `--resource-dir` |
 | `GetUpstreamState` | none | `{"serving", "unbound", "fallbackActive", "routes": [{"route", "servers": [{"server", "addresses", "transport", "up", "downUntil", "lastError", "lastErrorAt"}]}]}`: pfB-DNS's upstreams as its forwarder holds them (`go/pfb_core/dns/forward`); `serving` `false`, `routes` `null`, while pfB-DNS serves nothing |
 | `CheckUpstreamServers` | `row` (optional): `{"transport", "host", "address"}` | `{"servers": [{"server", "host", "addresses": [{"address", "works", "transport", "rcode", "reason"}], "reason"}]}`: each server asked the root's NS as the forwarder asks it, within 8 s; without `row` the servers DNS > Status checks (issue #4410), with it that one server; a `row` that cannot be checked is `invalid_argument` (`row.<field>`), platform data that cannot be read is `internal` |
 | `GetSPOAStatus` | none | `{"enabled", "listen", "generation", "loadedAt", "entriesV4", "entriesV6", "aliases", "lookups", "blocked", "errors", "byAlias", "byFeed"}`: the SPOA listener's lists and counters (`go/pfb_core/spoa.go`); `enabled` is whether it answers from pfBlockerNG's lists, the counters cover CrowdSec's answers too |
@@ -1037,9 +1037,16 @@ retried after 5 seconds, doubling up to one minute. pfB-DNS reads the unlocks ag
 serves, so it stops serving an unlock at its expiry even while an Update holds the store. Deleting a whitelist entry does
 not end an unlock: it runs to its expiry.
 
+An entry with `"lock": true` is a temporary lock instead (issue #1508: the page's Relock of a whitelisted domain), stored as
+a `lock` row: pfB-DNS blocks a name a feed lists under that domain though the whitelist allows it, and the entry closest to
+the name wins between a lock and an unlock. A lock follows the unlock's rules: it lasts until its `expires`, Updates keep it
+(the whitelist does not end it), and its ledger row has the `kind` `dnsbl-lock`, whose timer republishes the manifest without
+that domain's lock row of that expiry. A set names each domain once, ignoring case and a trailing dot; a second entry is
+`invalid_argument` on its `unlocks[<i>].domain`.
+
 | Params | Reply |
 | --- | --- |
-| `{"requestId": "...", "unlocks": [{"domain": "example.com", "type": "DNSBL", "expires": 1900000300}, ...]}` | `{}` |
+| `{"requestId": "...", "unlocks": [{"domain": "example.com", "type": "DNSBL", "expires": 1900000300, "lock": false}, ...]}` | `{}` |
 
 `unlocks` is required, at most 4096 of them (a page holding more is refused on every click until a Lock or an expiry brings
 it under). Each `domain` is a domain as `PFB_FILTER_DOMAIN` takes it, each `type` is the page's DNSBL type, 1 to 64 word
@@ -1198,9 +1205,10 @@ to show the unlocked domains and to build the set its next Lock or Unlock sends.
 
 | Params | Reply |
 | --- | --- |
-| `{}` | `{"unlocks": [{"domain": "example.com", "type": "DNSBL", "expires": 1900000300}, ...]}` |
+| `{}` | `{"unlocks": [{"domain": "example.com", "type": "DNSBL", "expires": 1900000300, "lock": true}, ...]}` |
 
-The unlocks are the current `dnsbl/manifest`'s `unlock` rows whose `expires` is after Core's clock, in domain order; `[]`
+The unlocks are the current `dnsbl/manifest`'s `unlock` and `lock` rows whose `expires` is after Core's clock, in domain
+order, with `"lock": true` on a lock (absent on an unlock); `[]`
 when the store holds no manifest.
 Without `--resource-dir` the method answers `unavailable`.
 
