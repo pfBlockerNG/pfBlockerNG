@@ -8492,6 +8492,27 @@ function pfb_ip_hole_run(string $pfctl, string $aliasdir, string $dbdir, string 
 }
 
 /**
+ * The upgrade's end of the IP unlocks a release before issue #1508 kept in $path (/tmp/ip_unlock, "address,table" rows): they
+ * took the address out of the live table alone, and that release's next Update put each back. Core holds none of them, so each
+ * address is added to its live table again where the table's alias file still holds it, and $path is removed. Run under the
+ * feed-pass lock (the install holds it).
+ *
+ * NOT pure -- execs pfctl, removes $path.
+ */
+function pfb_ip_unlock_retire(string $pfctl, string $aliasdir, string $path): void
+{
+	foreach (file_exists($path) ? (array) @file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : [] as $row) {
+		[$ip, $table] = array_map('trim', explode(',', (string) $row, 2)) + [1 => ''];
+		$mirror = "{$aliasdir}/{$table}.txt";
+		if (filter_var($ip, FILTER_VALIDATE_IP) !== FALSE && preg_match('/^pfB_\w{1,24}_v[46]$/', $table) === 1 && is_file($mirror)
+		    && pfb_live_punch_plan($ip, pfb_canonical_alias_set((string) @file_get_contents($mirror)))['delete'] !== []) {
+			pfb_pfctl_checked_op($pfctl, $table, 'add', $ip);
+		}
+	}
+	unlink_if_exists($path);
+}
+
+/**
  * Whether Reports/Alerts addwhitelistdom must append to the DNSBL whitelist.
  *
  * Decode keys are the line host: exact "example.com" vs wildcard ".example.com".
