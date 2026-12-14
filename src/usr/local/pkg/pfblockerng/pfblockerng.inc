@@ -5990,6 +5990,8 @@ function pfb_dns_proxy_service(string $proxyDir = PFB_DNS_PROXY_DIR): void {
 	$upstream = escapeshellarg(pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), PFB_DNS_PROXY_UNBOUND_PORT));
 	$lockfile = PFB_DNS_PROXY_LOCKFILE;
 	$ready = escapeshellarg($pfb['dns_proxy_ready']);
+	// issue #4671: the record of a start still loading; an intentional stop ends that start, so its follow-up ends without a rollback
+	$startchild = escapeshellarg($pfb['dns_proxy_start_child']);
 	$cert = escapeshellarg($pfb['dns_proxy_cert']);
 	$ctl = escapeshellarg($pfb['dns_proxy_ctl']);
 	$pushed = escapeshellarg(pfb_dns_proxy_certificate_pushed_path());
@@ -6249,7 +6251,7 @@ EOF;
 		/bin/sleep 1
 		tick="\$((tick + 1))"
 	done
-	/bin/rm -f {$daemonpid} {$childpid}
+	/bin/rm -f {$daemonpid} {$childpid} {$startchild}
 
 	# The marker is removed only when it names a process stopped here (a KILLed proxy could not remove its own): another
 	# process's marker is never deleted
@@ -6503,7 +6505,8 @@ function pfb_dns_proxy_confirm_ready(?int $since = NULL): bool {
  * issue #4671: watch a start that pfb_dns_proxy_confirm_ready() found still loading, polling every second for at most
  * PFB_DNS_PROXY_LOAD_WAIT. Once the proxy serves, its startup check runs (which closes the still-starting warning). The start has failed,
  * and is rolled back at once, when its recorded child ($pfb['dns_proxy_start_child']) is no longer the live child (it exited: daemon(8)
- * starts a new one), when the gateway is READY but does not serve, or when the bound runs out.
+ * starts a new one), when the gateway is READY but does not serve, or when the bound runs out. A start an intentional stop or restart
+ * ended (the rc stop removes the record, and a newer start records its own child) is left to that newer start's confirmation.
  */
 function pfb_dns_proxy_follow_start(): void {
 	global $pfb;
@@ -6515,7 +6518,11 @@ function pfb_dns_proxy_follow_start(): void {
 	while (!pfb_dns_proxy_serving_ready()) {
 		$child = isvalidpid($pfb['dns_proxy_pidfile']) ? pfb_dns_proxy_child() : NULL;
 		if ($child === NULL || $child !== $began || hrtime(TRUE) >= $deadline || (pfb_dns_proxy_ready() && !pfb_dns_proxy_serving_ready())) {
-			pfb_dns_proxy_roll_back(NULL, NULL, $expected_saved);
+			// An intentional stop or restart (the rc stop removes the record) ended this start: a newer start is judged by its own
+			// confirmation, never rolled back from here
+			if (trim((string) @file_get_contents($pfb['dns_proxy_start_child'])) === (string) $began) {
+				pfb_dns_proxy_roll_back(NULL, NULL, $expected_saved);
+			}
 			return;
 		}
 		usleep(1000000);

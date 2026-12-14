@@ -737,7 +737,8 @@ as soon as its wait sees it live. The confirmation that made the start then back
 `pfb_dns_proxy_follow_start()`, capped by `timeout(1)`), which polls every second for at most the gateway's own 300 s ready bound
 (`PFB_DNS_PROXY_LOAD_WAIT`): it runs the ready check once the proxy serves, and rolls back at once when the recorded child is no
 longer the live one (the gateway exited: a failed load, or that bound), when the gateway is READY but does not serve, or when the
-bound runs out. A later check that made no start of its own (the cron tick) judges from the record too; with no start on record, a
+bound runs out. An intentional stop or restart ends the start instead: the rc script's stop removes the record with the pidfiles, so a
+follow-up whose record no longer names its child ends without a rollback, and a newer start is judged by its own confirmation. A later check that made no start of its own (the cron tick) judges from the record too; with no start on record, a
 proxy that is not ready has failed. Any other proxy that is not ready within the budget has FAILED its
 activation, and `pfb_dns_proxy_roll_back()` runs: under the config lock the requested toggle goes Off (so the next apply
 cannot enable it again, and there is no retry or suppression state of its own), then `pfb_unbound_python($mode, FALSE)` stops
