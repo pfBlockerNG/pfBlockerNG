@@ -161,11 +161,16 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		if err != nil && !errors.Is(err, resources.ErrNotFound) {
 			return out, err
 		}
-		held, err := dnsbl.Unlocks(s.Store) // issue #1508: an Update keeps each temporary unlock until its expiry
+		// issue #1508: an Update keeps each temporary unlock until its expiry, unless the whitelist it publishes covers it. Unlocks
+		// that cannot be read are not kept, as pfB-DNS serves none it cannot read, and the build goes on.
+		held, err := dnsbl.Unlocks(s.Store)
+		var unreadable []apply.Issue
 		if err != nil {
-			return out, err
+			unreadable = []apply.Issue{{Resource: dnsbl.ManifestID, Stage: "apply", Code: "dnsbl_unlocks_unreadable",
+				Message: "the temporary unlocks cannot be read, none is kept: " + oneLine(err)}}
 		}
-		set.Unlock = slices.DeleteFunc(dnsbl.LiveUnlocks(held, time.Now()), func(u dnsbl.Unlock) bool { return whitelisted(set.Whitelist, u.Domain) })
+		covered := decider.WhitelistCovers(set.Whitelist)
+		set.Unlock = slices.DeleteFunc(dnsbl.LiveUnlocks(held, time.Now()), func(u dnsbl.Unlock) bool { return covered(u.Domain) })
 		res, err := publishDNSBL(s.Store, set)
 		if err != nil {
 			return out, err
@@ -177,7 +182,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		for _, name := range res.Refused {
 			refused[name] = true
 		}
-		out.Issues = publishIssues(feeds, refused, invalid, res.Dropped, ssRefused)
+		out.Issues = append(publishIssues(feeds, refused, invalid, res.Dropped, ssRefused), unreadable...)
 		if s.Snapshot != "" {
 			// Core serves the snapshot (#4303): a failed build is reported and keeps the file it had, which Core keeps serving.
 			if err := decider.WriteSnapshot(s.Snapshot, res.Set, in.Settings["dns"], policy); err != nil {
@@ -522,17 +527,6 @@ func mechanismFlag(mechanism string) string {
 func settingText(m map[string]any, key string) string { v, _ := m[key].(string); return v }
 
 func settingBool(m map[string]any, key string) bool { v, _ := m[key].(bool); return v }
-
-// whitelisted reports whether whitelist allows domain as pfB-DNS reads it: the entry itself, the domain without "www.", or a
-// wildcard entry (".parent") for the domain or a parent. Whitelisting a domain ends its temporary unlock (issue #1508).
-func whitelisted(whitelist []string, domain string) bool {
-	for _, w := range whitelist {
-		if w == domain || "www."+w == domain || strings.HasPrefix(w, ".") && (w[1:] == domain || strings.HasSuffix(domain, w)) {
-			return true
-		}
-	}
-	return false
-}
 
 // settingItems is the key of each item of a list field.
 func settingItems(v any, key string) []string {

@@ -618,3 +618,82 @@ func TestABuildEndsTheUnlocksTheWhitelistCovers(t *testing.T) {
 		t.Errorf("Unlocks = %v, %v; want %v", got, err, want)
 	}
 }
+
+// Scenario: a build ends an unlock only when the whitelist it publishes allows every name the unlock allows, as pfB-DNS
+// reads both (issue #1508): each entry and each unlock lose one leading "www." and their case, and a wildcard entry allows
+// its domain and every name under it. An unlock the whitelist does not cover stays until its expiry.
+func TestABuildEndsAnUnlockOnlyWhenTheWhitelistAllowsAllItAllows(t *testing.T) {
+	t.Parallel()
+	s := dnsblTree(t)
+	staged(t, s, "Keep", "keep.example")
+	before := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(nil))
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: before}); err != nil {
+		t.Fatal(err)
+	}
+	soon := time.Now().Add(time.Hour).Unix()
+	var unlocks []dnsbl.Unlock
+	for _, d := range []string{
+		"bare.example",         // covered: the entry www.bare.example is read as bare.example
+		"UPPER.example",        // covered: the entry upper.example, whatever the case
+		"www.www.apex.example", // kept: read as www.apex.example, which the entry www.apex.example (read as apex.example) does not allow
+		"www.narrow.example",   // kept: read as narrow.example, which the wildcard .www.narrow.example does not allow
+		"sub.exact.example",    // kept: the entry exact.example is no wildcard
+	} {
+		unlocks = append(unlocks, dnsbl.Unlock{Domain: d, Type: "DNSBL", Expires: soon})
+	}
+	if _, ok, err := dnsbl.SetUnlocks(s.Store, unlocks); !ok || err != nil {
+		t.Fatalf("SetUnlocks = %t, %v", ok, err)
+	}
+
+	var whitelist []any
+	for _, d := range []string{"www.bare.example", "upper.example", "www.apex.example", ".www.narrow.example", "exact.example"} {
+		whitelist = append(whitelist, map[string]any{"domain": d})
+	}
+	after := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(map[string]any{"whitelist": whitelist}))
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: after}); err != nil {
+		t.Fatal(err)
+	}
+	var want []dnsbl.Unlock
+	for _, d := range []string{"sub.exact.example", "www.narrow.example", "www.www.apex.example"} { // in row order
+		want = append(want, dnsbl.Unlock{Domain: d, Type: "DNSBL", Expires: soon})
+	}
+	if got, err := dnsbl.Unlocks(s.Store); err != nil || !slices.Equal(got, want) {
+		t.Errorf("Unlocks = %v, %v; want %v", got, err, want)
+	}
+}
+
+// Scenario: a manifest body that cannot be read does not stop an Update: the build publishes its new manifest, keeps no
+// unlock (pfB-DNS serves none it cannot read either), and reports that it kept none.
+func TestABuildOverAnUnreadableManifestPublishesWithoutTheUnlocks(t *testing.T) {
+	t.Parallel()
+	s := dnsblTree(t)
+	staged(t, s, "Keep", "keep.example")
+	settings := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(nil))
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := dnsbl.SetUnlocks(s.Store, []dnsbl.Unlock{{Domain: "live.example", Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix()}}); !ok || err != nil {
+		t.Fatalf("SetUnlocks = %t, %v", ok, err)
+	}
+	damaged, err := filepath.Glob(filepath.Join(filepath.Dir(s.FeedDir), "store", "dnsbl~manifest.*.body"))
+	if err != nil || len(damaged) != 1 {
+		t.Fatalf("manifest body files %q, %v", damaged, err)
+	}
+	if err := os.WriteFile(damaged[0], []byte("garbage\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dnsbl.Unlocks(s.Store); err == nil {
+		t.Fatal("before: the damaged manifest's unlocks read without an error")
+	}
+
+	out, err := s.Build(context.Background(), DNSBLInput{Settings: settings})
+	if err != nil {
+		t.Fatalf("Build over an unreadable manifest: %v", err)
+	}
+	if got, err := dnsbl.Unlocks(s.Store); err != nil || len(got) != 0 {
+		t.Errorf("after: Unlocks = %v, %v; want none and no error", got, err)
+	}
+	if !slices.ContainsFunc(out.Issues, func(i apply.Issue) bool { return i.Code == "dnsbl_unlocks_unreadable" }) {
+		t.Errorf("Issues = %+v, want one saying the unlocks were not kept", out.Issues)
+	}
+}
