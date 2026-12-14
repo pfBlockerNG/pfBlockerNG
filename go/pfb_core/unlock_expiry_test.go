@@ -179,3 +179,55 @@ func TestACoreStartedAfterAnExpiryNeverServesTheEndedUnlock(t *testing.T) {
 		t.Errorf("past.example, unlocked until before Core started, is not blocked: %v", h.ask("past.example", dnsmessage.TypeA))
 	}
 }
+
+// Scenario: an Update that ends unlocks just before the check is admitted is not undone by the check.
+//
+// GIVEN a past-due and an unexpired unlock
+// WHEN an Update's build (whose whitelist covers the unexpired one) publishes without both after the check read the
+// manifest but before the gate admits the check
+// THEN the check brings neither back.
+func TestExpireUnlocksKeepsWhatAnUpdateEndedBeforeItsAdmission(t *testing.T) {
+	now := time.Unix(1_900_000_000, 0)
+	store := unlockStore(t,
+		dnsbl.Unlock{Domain: "past.example", Type: "DNSBL", Expires: now.Unix()},
+		dnsbl.Unlock{Domain: "live.example", Type: "DNSBL", Expires: now.Unix() + 60})
+	gate := update.New(filepath.Join(t.TempDir(), "update.log"), nil, nil)
+	gate.Admit = func(string) (*update.Admission, error) {
+		// the Update that held the gate until now published its build without the unlocks
+		_, _, err := dnsbl.SetUnlocks(store, nil)
+		return nil, err
+	}
+
+	if _, err := expireUnlocks(store, gate, now); err != nil {
+		t.Fatalf("expireUnlocks: %v", err)
+	}
+	if got, err := dnsbl.Unlocks(store); err != nil || len(got) != 0 {
+		t.Errorf("after the check Unlocks = %v, %v; want none: the check brought back what the Update ended", got, err)
+	}
+}
+
+// Scenario: a check whose write fails still tells pfB-DNS to read the unlocks again, since a store can make the new
+// manifest visible before it reports the error; the next minute finds nothing to end and would never tell it.
+func TestExpireUnlocksAsksForARereadAfterAFailedWrite(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only folder")
+	}
+	now := time.Unix(1_900_000_000, 0)
+	dir := t.TempDir()
+	store := resources.Open(dir)
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Unlock: []dnsbl.Unlock{{Domain: "past.example", Type: "DNSBL", Expires: now.Unix()}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+	reread, err := expireUnlocks(store, nil, now)
+	if err == nil {
+		t.Fatal("expireUnlocks wrote into a read-only store")
+	}
+	if !reread {
+		t.Errorf("expireUnlocks = false, %v; want true: pfB-DNS must read the unlocks again after a write was tried", err)
+	}
+}
