@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/digest"
@@ -43,7 +45,7 @@ func ProbeFiles() []string { return slices.Clone(probeFiles) }
 // seeded are the suffixes of a feed's published files that a run reads, replaces or removes: each is hard-linked into the
 // run folder before the run starts, and every writer a run reaches replaces such a file by a rename or removes it, never
 // writes through it. ".fail" is not among them: whois touches it in place.
-var seeded = slices.Concat([]string{".orig"}, feedfetch.DigestSuffixes(), retired,
+var seeded = slices.Concat([]string{".orig", ChangedStamp}, feedfetch.DigestSuffixes(), retired,
 	[]string{".raw", ".bk", ".norm", ".norm.src." + digest.XXH128})
 
 // published are the suffixes of every file a commit publishes, in the deterministic order of its renames, which COMMIT lists
@@ -54,6 +56,55 @@ var published = append(slices.Clone(seeded), ".fail", ".parsed.ip", ".parsed.ndj
 
 // clearable are the suffixes a commit may remove: the seeded files the run removed, and the fail marker a transfer clears.
 var clearable = append(slices.Clone(seeded), ".fail")
+
+// ChangedStamp is the suffix of the time a feed's copy was last replaced by different bytes (issue #4708): Unix seconds, or
+// "<seconds> since" where no change was seen, only that the copy stood then.
+const ChangedStamp = ".orig.changed"
+
+// stampCopy gives the run's copy of the feed stem its ChangedStamp, which the commit publishes with it: now when the copy
+// differs from the published one, "now since" when it is the same and has no stamp yet; otherwise the stamp stands.
+func stampCopy(dir, run, stem string, now time.Time) error {
+	info, err := regularFile(filepath.Join(run, stem+".orig"))
+	if info == nil {
+		return err
+	}
+	same, err := sameCopy(filepath.Join(dir, stem+".orig"), filepath.Join(run, stem+".orig"), info)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(run, stem+ChangedStamp)
+	value := strconv.FormatInt(now.Unix(), 10)
+	if same {
+		if stamped, err := regularFile(path); stamped != nil || err != nil {
+			return err
+		}
+		value += " since"
+	}
+	staged, err := stageOutput(run, func(w io.Writer) error { _, err := io.WriteString(w, value); return err })
+	if err != nil {
+		return err
+	}
+	return rename(staged, path)
+}
+
+// sameCopy reports whether the run's copy, at staged with info, holds the bytes of the published one.
+func sameCopy(published, staged string, info fs.FileInfo) (bool, error) {
+	old, err := regularFile(published)
+	switch {
+	case old == nil || err != nil:
+		return false, err
+	case os.SameFile(old, info):
+		return true, nil
+	case old.Size() != info.Size():
+		return false, nil
+	}
+	want, err := digest.File(published)
+	if err != nil {
+		return false, err
+	}
+	got, err := digest.File(staged)
+	return got == want, err
+}
 
 // The file operations of a run and of Recover go through these, so that a test can stop at each one (step "op:<name>").
 func link(from, to string) error { step("op:link"); return os.Link(from, to) }

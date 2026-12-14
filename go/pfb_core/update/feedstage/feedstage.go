@@ -236,6 +236,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 				suffixes = append(slices.Clone(suffixes), ".fail")
 			}
 		}
+		if slices.Contains(suffixes, ".orig") && stampCopy(dir, runDir, f.Name, time.Now()) != nil {
+			_ = removeIfExists(feedPath(feed, ChangedStamp)) // no stamp, rather than one describing another copy
+		}
 		done, markerOnly, err := false, false, error(nil)
 		if suffixes != nil {
 			done, markerOnly, err = commit(dir, runDir, f.Name, suffixes, removable)

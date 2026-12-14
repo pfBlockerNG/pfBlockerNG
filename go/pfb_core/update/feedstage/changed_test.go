@@ -1,0 +1,161 @@
+package feedstage
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// stampOf reads a feed's ".orig.changed": the Unix seconds of its last new content, and whether the stamp only says the
+// copy is that old at least ("since": set where no change was seen).
+func stampOf(t *testing.T, path string) (int64, bool) {
+	t.Helper()
+	text := readFile(t, path)
+	secs, since := strings.CutSuffix(text, " since")
+	n, err := strconv.ParseInt(secs, 10, 64)
+	if err != nil {
+		t.Fatalf("%s = %q, want Unix seconds", filepath.Base(path), text)
+	}
+	return n, since
+}
+
+// Scenario: issue #4708, the time a feed was last downloaded with new content.
+// GIVEN a remote feed whose server can change its body and its Last-Modified apart
+// WHEN it is first downloaded THEN it is stamped now, as new content
+// WHEN it is downloaded again byte-identical, with another Last-Modified and its copy's modification time moved
+// THEN its stamp stands
+// WHEN only a header timestamp of its body changes THEN it is stamped again: the copy was replaced at that time.
+func TestAFeedIsStampedWhenItsDownloadHasNewContent(t *testing.T) {
+	var mu sync.Mutex
+	body, lastMod := "# updated 2026-01-01\n203.0.113.1\n", time.Unix(1_700_000_000, 0)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Last-Modified", lastMod.UTC().Format(http.TimeFormat))
+		_, _ = w.Write([]byte(body))
+	}))
+	defer server.Close()
+	set := func(b string, lm time.Time) { mu.Lock(); body, lastMod = b, lm; mu.Unlock() }
+	stage := testStage(t)
+	feed := testFeed("ipv4", "enabled", "auto", server.URL+"/feed")
+	orig := filepath.Join(stage.Paths.FeedDir, "feed_v4.orig")
+	stamp := orig + ".changed"
+
+	before := time.Now().Unix()
+	if r := run(stage, feed, "none"); r.Disposition != "changed" {
+		t.Fatalf("the first download = %+v, want changed", r)
+	}
+	if got, since := stampOf(t, stamp); got < before || got > time.Now().Unix() || since {
+		t.Fatalf("the first download's stamp = %d (since %v), want a change stamp in [%d, now]", got, since, before)
+	}
+
+	const old = "1000000000" // an earlier stamp, so that one rewritten now is told from it without waiting
+	writeFile(t, stamp, old)
+	set("# updated 2026-01-01\n203.0.113.1\n", time.Unix(1_800_000_000, 0))
+	if err := os.Chtimes(orig, time.Unix(1_600_000_000, 0), time.Unix(1_600_000_000, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(stage, feed, "none"); r.Disposition == "failed" {
+		t.Fatalf("the byte-identical probe = %+v", r)
+	}
+	if got := readFile(t, orig+".lastmod"); got != "1800000000" {
+		t.Fatalf("the byte-identical probe's Last-Modified = %q, want the server's new one stored", got)
+	}
+	if got := readFile(t, stamp); got != old {
+		t.Fatalf("after a byte-identical probe the stamp = %q, want %q kept", got, old)
+	}
+	// A forced download replaces the copy by the same bytes.
+	if r := run(stage, feed, "download"); r.Disposition == "failed" {
+		t.Fatalf("the byte-identical download = %+v", r)
+	}
+	if got := readFile(t, stamp); got != old {
+		t.Fatalf("after a byte-identical download the stamp = %q, want %q kept", got, old)
+	}
+
+	set("# updated 2026-01-02\n203.0.113.1\n", time.Unix(1_800_000_000, 0))
+	before = time.Now().Unix()
+	if r := run(stage, feed, "none"); r.Disposition == "failed" {
+		t.Fatalf("the download with a new header = %+v", r)
+	}
+	if got, since := stampOf(t, stamp); got < before || since {
+		t.Fatalf("after a header-only change the stamp = %d (since %v), want a change stamp from %d on", got, since, before)
+	}
+}
+
+// Scenario: issue #4708, a feed published before the stamp existed (the first Update after the upgrade).
+// GIVEN a published custom list with no stamp
+// WHEN a run finds its text unchanged THEN it is stamped "since" now: no change was seen, only that the copy is that old
+// WHEN another run finds it unchanged THEN the stamp stands
+// WHEN its text changes THEN it gets a change stamp.
+func TestAFeedWithNoStampIsStampedSinceItsNextRun(t *testing.T) {
+	stage := testStage(t)
+	orig := filepath.Join(stage.Paths.FeedDir, "Test_custom_v4.orig")
+	stamp := orig + ".changed"
+	writeFile(t, orig, "203.0.113.1\n")
+	feed := Feed{ID: "custom:ipv4:Test", Kind: "ipv4", Name: "Test_custom_v4", State: "enabled", Format: "auto", Custom: true,
+		CustomText: "203.0.113.1\n"}
+
+	before := time.Now().Unix()
+	if r := run(stage, feed, "none"); r.Disposition == "failed" {
+		t.Fatalf("the unchanged run = %+v", r)
+	}
+	if got, since := stampOf(t, stamp); got < before || !since {
+		t.Fatalf("an unstamped feed's stamp = %d (since %v), want a since stamp from %d on", got, since, before)
+	}
+	const old = "1000000000 since"
+	writeFile(t, stamp, old)
+	if r := run(stage, feed, "none"); r.Disposition == "failed" {
+		t.Fatalf("the second unchanged run = %+v", r)
+	}
+	if got := readFile(t, stamp); got != old {
+		t.Fatalf("after an unchanged run the stamp = %q, want %q kept", got, old)
+	}
+	feed.CustomText = "203.0.113.2\n"
+	if r := run(stage, feed, "none"); r.Disposition != "changed" {
+		t.Fatalf("the changed run = %+v", r)
+	}
+	if got, since := stampOf(t, stamp); got < before || since {
+		t.Fatalf("after new text the stamp = %d (since %v), want a change stamp", got, since)
+	}
+}
+
+// Scenario: issue #4708, the stamp and the copy it describes are one publication.
+// GIVEN a published custom list
+// WHEN its new text is committed THEN the COMMIT that renames the new copy into place renames its new stamp too, and
+// Recover accepts that COMMIT, so a KILL after it rolls both forward and one before it leaves both as they were.
+func TestTheStampIsPublishedInTheCommitOfItsCopy(t *testing.T) {
+	stage := testStage(t)
+	dir := stage.Paths.FeedDir
+	writeFile(t, filepath.Join(dir, "Test_custom_v4.orig"), "203.0.113.1\n")
+	var ops []commitOp
+	saved := step
+	t.Cleanup(func() { step = saved })
+	step = func(name string) {
+		if name != "committed" {
+			return
+		}
+		got, ok, err := readCommit(filepath.Join(dir, runPrefix+"Test_custom_v4"), "Test_custom_v4")
+		if !ok || err != nil {
+			t.Errorf("Recover reads the COMMIT as ok=%v, %v; want it accepted", ok, err)
+		}
+		ops = got
+	}
+	r := stage.Run(t.Context(), Feed{ID: "custom:ipv4:Test", Kind: "ipv4", Name: "Test_custom_v4", State: "enabled",
+		Format: "auto", Custom: true, CustomText: "203.0.113.2\n"}, Change{Force: "none"})
+	step = saved
+	if r.Disposition != "changed" {
+		t.Fatalf("the run = %+v, want changed", r)
+	}
+	for _, name := range []string{"Test_custom_v4.orig", "Test_custom_v4.orig.changed"} {
+		if !slices.Contains(ops, commitOp{"rename", name}) {
+			t.Errorf("the COMMIT %v does not rename %s", ops, name)
+		}
+	}
+}
