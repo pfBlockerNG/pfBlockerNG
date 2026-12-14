@@ -2721,8 +2721,8 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
     """issue #1526: Unlocked panel rows show suppression/whitelist plus beside re-lock.
 
     The panel reads only the unlock stores. Seed both stores (the state after a
-    successful unlock POST), GET Alerts so the page-template print() runs, isolate
-    that panel, and assert plus + re-lock ids for one IP and one domain.
+    successful unlock POST; the IP's from a feed a live table blocks), GET Alerts so
+    the page-template print() runs, isolate that panel, and assert plus + re-lock ids for one IP and one domain.
 
     Given: unlock stores do not list the test host/domain.
     When: the stores record them and Alerts is GET-ted.
@@ -2731,12 +2731,18 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
     """
     vm = smoke_vm
     host = "203.0.113.77"
-    table = "pfB_Exact_v4"
     domain = "ui1526panel.example.com"
     dnsbl_type = "python"
+    # Core unlocks only an address a live table blocks (issue #1508), so a feed lists the host.
+    feed_url = helpers.write_local_feed(vm, "ui1526_panel.txt", f"{host}\n")
+    spec = helpers.IpCase(aliasname="ui1526panel", feed_url=feed_url, header="ui1526panel")
+    table = spec.alias
+    _build_a_dnsbl_manifest(vm, "ui1526")
+    helpers.inject(vm, spec)
+    helpers.reload(vm, "updateip")
+    helpers.apply_filter_sync(vm)
 
     ip_before = _ip_unlock_hosts(vm)
-    _build_a_dnsbl_manifest(vm, "ui1526")
     dnsbl_before = helpers.dnsbl_unlocks(vm)
     try:
         pre = webui.get(ALERTS_PAGE)

@@ -478,3 +478,16 @@ func TestSetTemporaryIPUnlocksWhileAnUpdateRunsIsQueued(t *testing.T) {
 		t.Errorf("the Outpost ran %q while the Update ran", got)
 	}
 }
+
+// The page shows Core's refusal: only the job's own reason, its last line, never what pfSense's PHP prints before it.
+func TestAnIPHoleJobFailureNamesOnlyTheJobsReason(t *testing.T) {
+	out := "Deprecated: Using ${var} in strings is deprecated in /etc/inc/util.inc on line 170\n" +
+		"Warning: Undefined variable $ARCH in /etc/inc/config.inc on line 47\n" +
+		"iphole: 203.0.113.77 is not currently blocked by pfB_Exact_v4.\n"
+	if got, want := ipHoleJobReason(out), "iphole: 203.0.113.77 is not currently blocked by pfB_Exact_v4."; got != want {
+		t.Errorf("ipHoleJobReason = %q, want %q", got, want)
+	}
+	if got := ipHoleJobReason(" \n"); got != "" {
+		t.Errorf("ipHoleJobReason of no output = %q, want empty", got)
+	}
+}

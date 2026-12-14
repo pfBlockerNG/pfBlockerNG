@@ -45,9 +45,15 @@ var ipHoleJob = func(op, table, address string) error {
 		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 75 {
 			err = errIPHoleBusy
 		}
-		return fmt.Errorf("the Outpost's %s of %s in %s: %w: %s", op, address, table, err, strings.TrimSpace(out.String()))
+		return fmt.Errorf("the Outpost's %s of %s in %s: %w: %s", op, address, table, err, ipHoleJobReason(out.String()))
 	}
 	return nil
+}
+
+// ipHoleJobReason is the job's own reason, its last line: pfSense's PHP may print notices before it.
+func ipHoleJobReason(out string) string {
+	out = strings.TrimSpace(out)
+	return out[strings.LastIndexByte(out, '\n')+1:]
 }
 
 // ipUnlockRequest is a Set: the whole set of unlocks the page wants, and the addresses whose unlock ends because a durable
