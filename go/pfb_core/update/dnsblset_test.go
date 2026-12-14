@@ -638,6 +638,7 @@ func TestABuildEndsAnUnlockOnlyWhenTheWhitelistAllowsAllItAllows(t *testing.T) {
 		"www.www.apex.example", // kept: read as www.apex.example, which the entry www.apex.example (read as apex.example) does not allow
 		"www.narrow.example",   // kept: read as narrow.example, which the wildcard .www.narrow.example does not allow
 		"sub.exact.example",    // kept: the entry exact.example is no wildcard
+		".exact.example",       // kept: a wildcard unlock allows the subdomains, which the entry exact.example does not
 	} {
 		unlocks = append(unlocks, dnsbl.Unlock{Domain: d, Type: "DNSBL", Expires: soon})
 	}
@@ -654,7 +655,7 @@ func TestABuildEndsAnUnlockOnlyWhenTheWhitelistAllowsAllItAllows(t *testing.T) {
 		t.Fatal(err)
 	}
 	var want []dnsbl.Unlock
-	for _, d := range []string{"sub.exact.example", "www.narrow.example", "www.www.apex.example"} { // in row order
+	for _, d := range []string{".exact.example", "sub.exact.example", "www.narrow.example", "www.www.apex.example"} { // in row order
 		want = append(want, dnsbl.Unlock{Domain: d, Type: "DNSBL", Expires: soon})
 	}
 	if got, err := dnsbl.Unlocks(s.Store); err != nil || !slices.Equal(got, want) {
