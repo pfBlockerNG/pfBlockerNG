@@ -1275,8 +1275,6 @@ if (isset($_POST) && !empty($_POST)) {
 					}
 				}
 
-				// issue #1508: a temporary unlock of the Domain runs to its expiry
-
 				$data = '';
 				foreach ($clists['dnsblwhitelist']['data'] as $line) {
 					// Delete any associated CNAME entries
@@ -5151,6 +5149,7 @@ events.push(function() {
 	// issue #1508: a reloaded page selects the default duration again, so a chosen one stops the auto-refresh
 	$('#unlock_duration').on('change', function() {
 		$('meta[http-equiv=refresh]').remove();
+		window.stop(); // the browser keeps a reload it already scheduled when its tag is removed
 	});
 
 
