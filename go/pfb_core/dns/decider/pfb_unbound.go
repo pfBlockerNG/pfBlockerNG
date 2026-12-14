@@ -1262,10 +1262,10 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 				}
 			} else {
 				dnsbl = memo.(*dnsblDecision)
-				if isCNAME && dnsbl.isFound && !dnsbl.inWhitelist {
+				if isCNAME && dnsbl.isFound && (!dnsbl.inWhitelist || lockedDomain(qNameOriginal, snap.lockDB)) {
 					// Memo hit on the CNAME *target*: re-evaluate in the original QNAME's CNAME-chain context so the
-					// original's whitelist still applies (issue #3222), then answer in the original's bailiwick only if that
-					// context is still a block.
+					// original's whitelist (issue #3222) and temporary lock (issue #1508) still apply, then answer in the
+					// original's bailiwick only if that context is still a block.
 					dnsbl = evaluateDomain(qName, qNameOriginal, getTldFromName(qName), true, m.evaluateCfg(snap), snap.containers())
 					if dnsbl.isFound && !dnsbl.inWhitelist {
 						qName = qNameOriginal

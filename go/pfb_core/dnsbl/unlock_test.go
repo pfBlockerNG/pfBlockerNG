@@ -211,3 +211,52 @@ func TestEndUnlockEndsOnlyTheUnlockItNames(t *testing.T) {
 		t.Errorf("Unlocks = %v, %v; want %v", got, err, kept)
 	}
 }
+
+// issue #1508: a read of the unlocks and locks while the manifest is published again reads one generation whole, never an
+// empty set. Scenario: pfB-DNS reads the set at an expiry while an Update publishes the next generation; the old body is
+// pruned between the read of the index and the open of the body. The lock held in every generation must be read each time.
+func TestUnlocksReadWhileTheManifestIsPublishedAgainHoldTheLock(t *testing.T) {
+	store := resources.Open(t.TempDir())
+	lock := dnsbl.Unlock{Domain: "w.example", Type: "DNSBL", Expires: 1_900_000_000, Lock: true}
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Unlock: []dnsbl.Unlock{lock}}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	writer := make(chan error, 1)
+	go func() {
+		for i := int64(0); ; i++ {
+			select {
+			case <-done:
+				writer <- nil
+				return
+			default:
+			}
+			// each publication is a new generation that still holds the lock
+			set := []dnsbl.Unlock{lock, {Domain: "u.example", Type: "DNSBL", Expires: 1_900_000_000 + i%2}}
+			if _, _, err := dnsbl.SetUnlocks(store, set); err != nil {
+				writer <- err
+				return
+			}
+		}
+	}()
+	defer func() {
+		close(done)
+		if err := <-writer; err != nil {
+			t.Errorf("SetUnlocks: %v", err)
+		}
+	}()
+	read := 0
+	for range 5000 {
+		got, err := dnsbl.Unlocks(store)
+		if err != nil {
+			continue // a read that cannot finish says so; only a successful read without the lock is wrong
+		}
+		read++
+		if !slices.Contains(got, lock) {
+			t.Fatalf("Unlocks during a publication = %v, nil; want it to hold %v", got, lock)
+		}
+	}
+	if read == 0 {
+		t.Error("no read of 5000 during the publications succeeded")
+	}
+}

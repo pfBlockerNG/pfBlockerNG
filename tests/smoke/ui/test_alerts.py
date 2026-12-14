@@ -33,6 +33,7 @@ from __future__ import annotations
 import base64
 import subprocess
 import time
+import uuid
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -2703,6 +2704,50 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
         )
     finally:
         _write_or_remove_guest_file(vm, IP_UNLOCK_STORE, ip_before)
+        helpers.set_dnsbl_unlocks(vm, dnsbl_before)
+        helpers.reset(vm)
+
+
+@pytest.mark.ui_render
+def test_unlocked_panel_shows_a_temporary_lock_with_its_end_and_an_end_lock_icon(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """issue #1508: a temporary lock (a Relock of a whitelisted domain) shows in the Unlocked panel as a lock.
+
+    Given: Core holds no entry for a unique domain.
+    When: Core holds a temporary lock of it and Alerts is GET-ted.
+    Then: its panel row says when the lock ends, offers to end it (DNSBL_REULCK), and offers
+        neither Re-Lock nor the whitelist plus: the domain is whitelisted already.
+    """
+    vm = smoke_vm
+    domain = helpers.unique_domain("ui1508lock")
+    _build_a_dnsbl_manifest(vm, "ui1508lock")
+    dnsbl_before = helpers.dnsbl_unlocks(vm)
+    try:
+        pre = webui.get(ALERTS_PAGE)
+        assert not looks_like_login_page(pre.text), "alerts GET returned login form before seeding (session lost)"
+        assert f"|{domain}|" not in pre.text, f"Precondition failed: a row for {domain} already present"
+
+        rows = [{"domain": d, "type": t, "expires": helpers.guest_now(vm) + 3600} for d, t in dnsbl_before.items()]
+        rows.append({"domain": domain, "type": "DNSBL", "expires": helpers.guest_now(vm) + 3600, "lock": True})
+        reply = helpers.core_call(vm, "SetTemporaryUnlocks", {"requestId": uuid.uuid4().hex, "unlocks": rows})
+        assert reply["status"] == 200, f"SetTemporaryUnlocks did not take the lock: {reply}"
+
+        resp = webui.get(ALERTS_PAGE)
+        assert not looks_like_login_page(resp.text), "alerts GET returned login form after seeding (session lost)"
+        panel = _unlocked_panel_html(resp.text)
+        assert f"DNSBL_REULCK|{domain}|DNSBL" in panel, (
+            f"Unlocked panel offers no end of the lock of {domain}: {panel!r}"
+        )
+        assert f"{domain}</td><td>DNSBL (locked until " in panel, (
+            f"Unlocked panel does not say when the lock of {domain} ends: {panel!r}"
+        )
+        assert f"DNSBL_LCK|{domain}|" not in panel, f"Unlocked panel offers Re-Lock for the locked {domain}: {panel!r}"
+        assert f"DNSBLWT|add|{domain}|" not in panel, (
+            f"Unlocked panel offers the whitelist plus for {domain}: {panel!r}"
+        )
+    finally:
         helpers.set_dnsbl_unlocks(vm, dnsbl_before)
         helpers.reset(vm)
 

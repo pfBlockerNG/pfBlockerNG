@@ -443,8 +443,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, wake, onUpdateDone...) // nil without --update-cmd
 	var temp *ledger                                                                                                                     // nil without --resource-dir
 	if resourceStore != nil {
-		temp = newLedger(resourceStore, gate, map[string]func(tempAction) error{dnsblUnlockKind: dnsblUnlockUndo(resourceStore, host)},
-			logger.Printf)
+		undo := dnsblUnlockUndo(resourceStore, host)
+		temp = newLedger(resourceStore, gate, map[string]func(tempAction) error{dnsblUnlockKind: undo, dnsblLockKind: undo}, logger.Printf)
 		temp.start(ctx)
 		defer temp.close()
 	}

@@ -4,6 +4,7 @@ package decider
 
 import (
 	"net/netip"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -77,6 +78,13 @@ func blockedBy(t *testing.T, f *Frontend, name string) bool {
 	return len(got) > 0 && got[0] != forwardedA
 }
 
+// forwards reports whether name is answered with the forwarded address alone: allowed and resolved, not merely unanswered.
+func forwards(t *testing.T, f *Frontend, name string) bool {
+	t.Helper()
+	got := answers(t, f, name)
+	return len(got) == 1 && got[0] == forwardedA
+}
+
 // Scenario: an Update is done while queries come in. Given the decider serves snapshot A, when the load of snapshot B takes
 // long, then a query meanwhile is answered from A whole, and once the load ends, from B whole.
 func TestAQueryDuringALongLoadIsAnsweredByTheGenerationServed(t *testing.T) {
@@ -135,7 +143,7 @@ func TestWithNoSnapshotTheDNSBLIsReportedDegradedUntilOneLoads(t *testing.T) {
 // A temporary unlock is merged into the generation served, and widens a user whitelist entry rather than narrowing it.
 func TestAnUnlockLiftsTheBlockUntilTheNextSetOfUnlocks(t *testing.T) {
 	f, _ := hostedFrontend(t, "ads.example")
-	f.SetUnlocks([]string{"ads.example"})
+	f.SetUnlocks([]dnsbl.Unlock{{Domain: "ads.example"}})
 	if blockedBy(t, f, "ads.example") {
 		t.Error("an unlocked name is still blocked")
 	}
@@ -166,5 +174,118 @@ func TestAControlBypassSurvivesALoadAndASettingsChangeUntilControlIsOff(t *testi
 		if _, ok := m.snapshot.Load().gpListDB["10.0.0.6"]; ok != control {
 			t.Errorf("after a settings change with DNSBL Control %t: bypassed %t", control, ok)
 		}
+	}
+}
+
+// issue #1508: a temporary lock beats the whitelist for the domain and the names below it a feed lists, keyed as a query
+// name is (lowercase, no trailing dot): the Alerts row locks the evaluated domain, a zone's apex for a TLD block.
+func TestATemporaryLockBlocksTheWhitelistedDomainAndTheNamesBelowIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	dns, policy := coretest.Settings()
+	set := dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{"w.example", ".p.example"},
+		Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"w.example", "sub.p.example"}}}}
+	if err := WriteSnapshot(path, set, dns, policy); err != nil {
+		t.Fatalf("WriteSnapshot: %v", err)
+	}
+	f, err := Open(Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(f.Close)
+	for _, name := range []string{"w.example", "sub.p.example"} {
+		if !forwards(t, f, name) {
+			t.Fatalf("before: whitelisted %s answers %v; want %v", name, answers(t, f, name), forwardedA)
+		}
+	}
+	f.SetUnlocks([]dnsbl.Unlock{{Domain: "W.Example.", Lock: true}, {Domain: "p.example", Lock: true}})
+	for _, name := range []string{"w.example", "sub.p.example"} {
+		if !blockedBy(t, f, name) {
+			t.Errorf("%s, under a temporary lock, is not blocked: %v", name, answers(t, f, name))
+		}
+	}
+}
+
+// issue #1508: an unlock below a locked domain wins only for the names it allows (itself and its www.), so the lock still
+// blocks a name below the unlocked one, though a wildcard whitelist allows it.
+func TestAnUnlockBelowATemporaryLockLiftsTheLockOnlyWhereItAllows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	dns, policy := coretest.Settings()
+	set := dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{".p.example"},
+		Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"x.p.example", "www.x.p.example", "sub.x.p.example"}}}}
+	if err := WriteSnapshot(path, set, dns, policy); err != nil {
+		t.Fatalf("WriteSnapshot: %v", err)
+	}
+	f, err := Open(Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(f.Close)
+	f.SetUnlocks([]dnsbl.Unlock{{Domain: "p.example", Lock: true}, {Domain: "x.p.example"}})
+	for _, name := range []string{"x.p.example", "www.x.p.example"} {
+		if !forwards(t, f, name) {
+			t.Errorf("%s, unlocked below a lock of p.example, answers %v; want %v", name, answers(t, f, name), forwardedA)
+		}
+	}
+	if !blockedBy(t, f, "sub.x.p.example") {
+		t.Errorf("sub.x.p.example, below the unlock of x.p.example and under the lock of p.example, is not blocked: %v",
+			answers(t, f, "sub.x.p.example"))
+	}
+}
+
+// issue #1508: the closest entry that reaches a name wins the other way too: a lock below an unlock blocks the name it
+// locks, though the unlock above reaches that name (an unlock reaches its www.) and a wildcard whitelist allows it.
+func TestATemporaryLockBelowAnUnlockBlocksTheNameItLocks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	dns, policy := coretest.Settings()
+	set := dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{".p.example"},
+		Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"x.p.example", "www.x.p.example"}}}}
+	if err := WriteSnapshot(path, set, dns, policy); err != nil {
+		t.Fatalf("WriteSnapshot: %v", err)
+	}
+	f, err := Open(Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(f.Close)
+	f.SetUnlocks([]dnsbl.Unlock{{Domain: "x.p.example"}, {Domain: "www.x.p.example", Lock: true}})
+	if !blockedBy(t, f, "www.x.p.example") {
+		t.Errorf("www.x.p.example, locked below the unlock of x.p.example, answers %v; want blocked", answers(t, f, "www.x.p.example"))
+	}
+	if !forwards(t, f, "x.p.example") {
+		t.Errorf("x.p.example, unlocked above the lock, answers %v; want %v", answers(t, f, "x.p.example"), forwardedA)
+	}
+}
+
+// issue #1508: a snapshot that does not load keeps the generation served, but serves on it the temporary unlocks and locks
+// Core holds now. Scenario: a lock ends at its expiry while an Update runs, and the file that Update wrote does not load;
+// then the whitelist allows the domain again, and the feed still blocks the names it lists.
+func TestASnapshotThatDoesNotLoadStillServesTheUnlocksAndLocksCoreHoldsNow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	dns, policy := coretest.Settings()
+	set := dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{"w.example"},
+		Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"w.example", "b.example"}}}}
+	if err := WriteSnapshot(path, set, dns, policy); err != nil {
+		t.Fatalf("WriteSnapshot: %v", err)
+	}
+	f, err := Open(Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(f.Close)
+	f.SetUnlocks([]dnsbl.Unlock{{Domain: "w.example", Lock: true}})
+	if !blockedBy(t, f, "w.example") {
+		t.Fatalf("before: w.example, under a temporary lock, answers %v; want blocked", answers(t, f, "w.example"))
+	}
+	if err := os.WriteFile(path, []byte("not a snapshot"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Reload(nil); err == nil {
+		t.Fatal("Reload of a damaged snapshot returned no error")
+	}
+	if !forwards(t, f, "w.example") {
+		t.Errorf("after the lock ended and the load failed, w.example answers %v; want %v", answers(t, f, "w.example"), forwardedA)
+	}
+	if !blockedBy(t, f, "b.example") {
+		t.Errorf("after the failed load, b.example, which the feed lists, answers %v; want blocked", answers(t, f, "b.example"))
 	}
 }

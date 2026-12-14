@@ -272,3 +272,17 @@ func TestTemporaryUnlocksPastTheirExpiryAreNeitherKeptNorAnswered(t *testing.T) 
 	}
 	wantJSON(t, c.post("GetTemporaryUnlocks", `{}`), http.StatusOK, `{"unlocks":[]}`)
 }
+
+// issue #1508: Core holds one entry per domain, an unlock or a lock, as the Alerts page keeps its set: a request naming a
+// domain twice is refused, whatever case or trailing dot it is written in.
+func TestSetTemporaryUnlocksRefusesADomainNamedTwice(t *testing.T) {
+	c, _, store := startUnlockCore(t)
+	_, before := manifestUnlocks(t, store)
+	for i, second := range []string{`"w.example"`, `"W.Example."`, `".w.example"`} {
+		wantError(t, c.post("SetTemporaryUnlocks", `{"requestId":"d`+strconv.Itoa(i)+`","unlocks":[{"domain":"w.example","type":"DNSBL","expires":`+soon+
+			`,"lock":true},{"domain":`+second+`,"type":"DNSBL","expires":`+soon+`}]}`), http.StatusBadRequest, codeInvalidArgument, "unlocks[1].domain")
+	}
+	if got, after := manifestUnlocks(t, store); len(got) != 0 || after != before {
+		t.Errorf("after refused requests the manifest unlocks %v at generation %d, want none at %d", got, after, before)
+	}
+}

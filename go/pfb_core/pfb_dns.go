@@ -68,7 +68,7 @@ type pfbDNS struct {
 	want struct{ config, leases, settings, unlocks, reload bool } // what the worker is to do
 	// the unlocks and snapshot the serving decider was given: set only once a boot serves (booted), and by each change told to it since
 	served struct {
-		unlocks  []string
+		unlocks  []dnsbl.Unlock
 		snapshot os.FileInfo
 	}
 	booting  struct{ snapshot os.FileInfo } // what the boot in progress read
@@ -104,9 +104,9 @@ func (h *pfbDNS) projection(id string) map[string]any {
 	return values
 }
 
-// unlocks is the domains of the unexpired temporary unlocks Core holds (issue #1508): a boot or a reload after an expiry
-// never serves the ended unlock, though its timer has not yet republished the manifest without it.
-func (h *pfbDNS) unlocks() []string {
+// unlocks is the domain and kind of the unexpired temporary unlocks and locks Core holds (issue #1508): a boot or a reload
+// after an expiry never serves the ended one, though its timer has not yet republished the manifest without it.
+func (h *pfbDNS) unlocks() []dnsbl.Unlock {
 	if h.store == nil {
 		return nil
 	}
@@ -116,11 +116,11 @@ func (h *pfbDNS) unlocks() []string {
 	}
 	held = dnsbl.LiveUnlocks(held, clockNow())
 	h.rereadAtFirstExpiry(held)
-	domains := make([]string, len(held))
+	served := make([]dnsbl.Unlock, len(held))
 	for i, u := range held {
-		domains[i] = u.Domain
+		served[i] = dnsbl.Unlock{Domain: u.Domain, Lock: u.Lock} // a new expiry alone composes no new generation
 	}
-	return domains
+	return served
 }
 
 // rereadAtFirstExpiry has the worker read the unlocks again at the first expiry among held, so pfB-DNS stops serving an unlock

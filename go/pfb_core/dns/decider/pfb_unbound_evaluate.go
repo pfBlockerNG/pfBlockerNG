@@ -529,6 +529,9 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 			}
 			inWhitelist = resolveNumericAllow(qName, qNameOriginal, isCname, cfg, containers.whiteDB, containers.allowRegexDB, containers.userAllowRegexDB, blockBand)
 		}
+		if inWhitelist && (lockedDomain(qName, containers.lockDB) || isCname && lockedDomain(qNameOriginal, containers.lockDB)) {
+			inWhitelist = false // a temporary lock beats every allow until its expiry (issue #1508)
+		}
 	}
 
 	if isFound && !inWhitelist {

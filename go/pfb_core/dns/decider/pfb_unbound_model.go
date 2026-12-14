@@ -201,6 +201,7 @@ type snapshot struct {
 	dataDB           map[string]*blockEntry
 	zoneDB           map[string]*blockEntry
 	whiteDB          map[string]whiteEntry
+	lockDB           map[string]bool // the temporary locks (true) and unlocks (false) Core holds; nil without a lock (issue #1508)
 	regexDB          *regexDB
 	allowRegexDB     *regexDB
 	userRegexDB      *regexDB
@@ -275,6 +276,7 @@ type matcherContainers struct {
 	dataDB               map[string]*blockEntry
 	zoneDB               map[string]*blockEntry
 	whiteDB              map[string]whiteEntry
+	lockDB               map[string]bool
 	regexDB              *regexDB
 	allowRegexDB         *regexDB
 	userRegexDB          *regexDB
@@ -293,6 +295,7 @@ func (s *snapshot) containers() matcherContainers {
 		dataDB:               s.dataDB,
 		zoneDB:               s.zoneDB,
 		whiteDB:              s.whiteDB,
+		lockDB:               s.lockDB,
 		regexDB:              s.regexDB,
 		allowRegexDB:         s.allowRegexDB,
 		userRegexDB:          s.userRegexDB,
@@ -644,6 +647,18 @@ func whitelistLookupDomain(name string, whiteDB map[string]whiteEntry) (bool, bo
 		}
 	}
 	return false, false
+}
+
+// lockedDomain reports whether a temporary lock covers name: the closest entry that reaches name is a lock (issue #1508).
+// lockDB holds the temporary locks (true), which reach the names below them, and unlocks (false), which reach only
+// themselves and their www.
+func lockedDomain(name string, lockDB map[string]bool) bool {
+	for q := range iterDomainSuffixes(name) {
+		if lock, ok := lockDB[q]; ok && (lock || q == name || name == "www."+q) {
+			return lock
+		}
+	}
+	return false
 }
 
 func whitelistCheckDomain(name string, whiteDB map[string]whiteEntry) bool {

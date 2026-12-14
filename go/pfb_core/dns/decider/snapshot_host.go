@@ -17,6 +17,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
 // TotalRAM is the box's physical RAM, as the RAM gate reads it; false when it is unknown.
@@ -32,8 +34,8 @@ type overlay struct {
 	path    string    // the snapshot file
 	base    *snapshot // the last file that loaded; an empty one, its dnsblUnbuilt set, until one does
 	set     *pfbSettings
-	tables  *snapshot // the settings' noAAAA and Group Policy tables
-	unlocks []string
+	tables  *snapshot      // the settings' noAAAA and Group Policy tables
+	unlocks []dnsbl.Unlock // the temporary unlocks and locks Core holds; the domain and the kind alone are read
 	logf    func(format string, args ...any)
 }
 
@@ -55,16 +57,30 @@ func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, statsDi
 	return &set, tables, nil
 }
 
-// compose is the generation of base under the overlay's settings and unlocks: base's tables shared, whiteDB copied only to
-// widen it with the unlocks, as the build merges them (ADR-06). With carry (a load or an unlock, not a settings change) the
+// compose is the generation of base under the overlay's settings, unlocks and locks: base's tables shared, whiteDB copied only to
+// widen it with the unlocks, keyed as whitelist entries are (ADR-06); the locks go to lockDB. With carry (a load or an unlock, not a settings change) the
 // generation keeps what control commands changed at runtime: the live settings, and the noAAAA and Group Policy tables
 // rebuildAndSwap carries, as a reload did.
 func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 	next := *o.base
 	next.gen = snapshotGen.Add(1)
-	if len(o.unlocks) > 0 {
+	var unlocks []string
+	next.lockDB = map[string]bool{}
+	locked := false
+	for _, u := range o.unlocks {
+		if !u.Lock {
+			unlocks = append(unlocks, u.Domain)
+		}
+		if domain, _ := normaliseVerdict(u.Domain, false); domain != "" { // keyed as a query name is
+			next.lockDB[domain], locked = u.Lock, locked || u.Lock
+		}
+	}
+	if !locked {
+		next.lockDB = nil
+	}
+	if len(unlocks) > 0 {
 		next.whiteDB = maps.Clone(o.base.whiteDB)
-		for domain, entry := range dnsblNormaliseWhitelist(o.unlocks, rejectTally{}, "user-unlock") {
+		for domain, entry := range dnsblNormaliseWhitelist(unlocks, rejectTally{}, "user-unlock") {
 			if existing, found := next.whiteDB[domain]; found {
 				entry = whiteWidenEntry(existing, entry)
 			}
@@ -79,6 +95,30 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 	next.noAAAADB, next.gpListDB, next.gpNetDB, next.gpConfigured = o.tables.noAAAADB, o.tables.gpListDB, o.tables.gpNetDB, o.tables.gpListDB
 	m.finishSnapshot(&next, &set, m.dnsblStatsWanted(&set))
 	return &next
+}
+
+// LockCovers reports, for each unlock domain, whether one of locks covers it as compose keys them (issue #1508): the lock's
+// domain is the unlock's or lies above it, so the whitelist alone would leave the unlock's names blocked.
+func LockCovers(locks []string) func(domain string) bool {
+	keys := make(map[string]bool, len(locks))
+	for _, l := range locks {
+		if k, _ := normaliseVerdict(l, false); k != "" {
+			keys[k] = true
+		}
+	}
+	return func(domain string) bool {
+		for k, _ := normaliseVerdict(domain, false); k != ""; {
+			if keys[k] {
+				return true
+			}
+			dot := strings.IndexByte(k, '.')
+			if dot < 0 {
+				return false
+			}
+			k = k[dot+1:]
+		}
+		return false
+	}
 }
 
 // WhitelistCovers reports, for each unlock domain, whether whitelist alone allows every name the unlock allows once compose
@@ -125,9 +165,10 @@ func (m *pfbUnbound) loadBase(o *overlay) error {
 }
 
 // Reload loads the snapshot file again (Core calls it when an Update is done) and serves it with unlocks, the temporary
-// unlocks Core holds now. A file that is missing, damaged or of another version keeps the generation served: the error says
-// why. A decider without the module has nothing to load.
-func (f *Frontend) Reload(unlocks []string) error {
+// unlocks and locks Core holds now. A file that is missing, damaged or of another version keeps the base served, with unlocks
+// all the same (an ended lock does not outlive a failed load, issue #1508): the error says why. A decider without the module
+// has nothing to load.
+func (f *Frontend) Reload(unlocks []dnsbl.Unlock) error {
 	m := f.module
 	if m == nil {
 		return nil
@@ -136,18 +177,16 @@ func (f *Frontend) Reload(unlocks []string) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	runtime.GC() // the last load's garbage goes before this one holds a second generation beside the one served
-	if err := m.loadBase(o); err != nil {
-		return err
-	}
+	err := m.loadBase(o)
 	o.unlocks = unlocks
 	if !m.swap(o, true) {
 		return errors.New("the decider is closing")
 	}
-	return nil
+	return err
 }
 
-// SetUnlocks serves the temporary unlocks Core holds now, the whole set, as a new generation of the base loaded.
-func (f *Frontend) SetUnlocks(unlocks []string) {
+// SetUnlocks serves the temporary unlocks and locks Core holds now, the whole set, as a new generation of the base loaded.
+func (f *Frontend) SetUnlocks(unlocks []dnsbl.Unlock) {
 	m := f.module
 	if m == nil {
 		return

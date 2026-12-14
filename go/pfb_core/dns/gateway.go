@@ -14,6 +14,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
 // Paths are pfB-DNS's files as Core is given them (its --dns-* flags): they never change while Core runs.
@@ -398,9 +399,9 @@ func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struc
 
 // overlay is what the real decider takes from Core while it serves (decider.Frontend).
 type overlay interface {
-	Reload(unlocks []string) error
+	Reload(unlocks []dnsbl.Unlock) error
 	SetSettings(dns, policy map[string]any) error
-	SetUnlocks(unlocks []string)
+	SetUnlocks(unlocks []dnsbl.Unlock)
 	Control(command ...string) (applied bool, message string, err error)
 	Hold(h *decider.Held, dns, policy map[string]any) error
 	DNSBL() *decider.DNSBLStatus
@@ -418,9 +419,10 @@ func (g *Gateway) decider() overlay {
 	return o
 }
 
-// Reload loads the snapshot file again, with unlocks, the temporary unlocks Core holds now: Core's Update is done. A snapshot
-// that does not load keeps the generation served; the decider logs which. Not serving: nothing (the next boot reads it).
-func (g *Gateway) Reload(unlocks []string) bool {
+// Reload loads the snapshot file again, with unlocks, the temporary unlocks and locks Core holds now: Core's Update is done. A
+// snapshot that does not load keeps the base served, with unlocks; the decider logs which. Not serving: nothing (the next boot
+// reads it).
+func (g *Gateway) Reload(unlocks []dnsbl.Unlock) bool {
 	g.overlay.Lock()
 	defer g.overlay.Unlock()
 	if d := g.decider(); d != nil {
@@ -463,8 +465,8 @@ func (g *Gateway) SetSettings(dns, policy map[string]any) (bool, error) {
 	return false, g.held.SetSettings(dns, policy)
 }
 
-// SetUnlocks serves the temporary unlocks Core holds now, the whole set; false when nothing serves them.
-func (g *Gateway) SetUnlocks(unlocks []string) bool {
+// SetUnlocks serves the temporary unlocks and locks Core holds now, the whole set; false when nothing serves them.
+func (g *Gateway) SetUnlocks(unlocks []dnsbl.Unlock) bool {
 	g.overlay.Lock()
 	defer g.overlay.Unlock()
 	if d := g.decider(); d != nil {
