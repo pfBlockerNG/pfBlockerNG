@@ -215,10 +215,21 @@ def test_dnsbl_lock_unlock_lifecycle_via_alerts(
 
         # UNLOCK via the real alerts handler -> the sinkhole is lifted. dnsbl_type is
         # PFB_FILTER_WORD and must be non-empty (handler rejects empty).
-        resp = _post_action(webui, {"dnsbl_remove": "unlock", "domain": domain, "dnsbl_type": "python"})
+        # The page offers the Unlock duration presets, 5 minutes by default (issue #1508).
+        page = webui.get(ALERTS_PAGE)
+        assert 'name="unlock_duration"' in page.text, "the Alerts page shows no Unlock duration selector"
+        assert '<option value="300" selected' in page.text, "the Unlock duration does not default to 5 minutes"
+        resp = _post_action(
+            webui, {"dnsbl_remove": "unlock", "domain": domain, "dnsbl_type": "python", "unlock_duration": "900"}
+        )
         assert not looks_like_login_page(resp.text), "unlock POST returned the login form (session lost)"
         unlocks = helpers.dnsbl_unlocks(vm)
         assert unlocks.get(domain) == "python", f"Core must hold {domain!r} with type 'python', got {unlocks!r}"
+        # The unlock lasts the 15 minutes chosen, and the Unlocked panel says until when.
+        left = helpers.dnsbl_unlock_expiries(vm)[domain] - helpers.guest_now(vm)
+        assert 840 <= left <= 900, f"the 15-minute unlock of {domain} ends in {left} s"
+        panel = _unlocked_panel_html(webui.get(ALERTS_PAGE).text)
+        assert "python (until " in panel, f"the Unlocked panel does not say until when {domain} is unlocked: {panel!r}"
         unlocked = helpers.dns_probe_until(vm, domain, _not_blocked, timeout=60.0)
         assert _not_blocked(unlocked), f"unlocked {domain} still null-blocked via the alerts handler: {unlocked}"
 
@@ -2705,8 +2716,8 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
 
     Given: Core holds a temporary unlock of a unique domain (Unlocked-panel state).
     When: addwhitelistdom POSTs that same domain (the panel plus click).
-    Then: the domain is in the DNSBL whitelist; the apply Update the add starts
-        publishes it and re-locks every temporary unlock, so the domain leaves
+    Then: the domain is in the DNSBL whitelist, and the handler ends its temporary
+        unlock (an Update keeps unexpired unlocks since #1508), so the domain leaves
         Core's unlocks and the Unlocked panel on the next GET.
     """
     vm = smoke_vm
@@ -2747,7 +2758,7 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
             lambda: domain not in helpers.dnsbl_unlocks(vm),
             timeout=300.0,
             interval=1.0,
-            what=f"the apply Update re-locks {domain} with its whitelist entry",
+            what=f"the whitelist add ends the unlock of {domain}",
         )
 
         after = webui.get(ALERTS_PAGE)
