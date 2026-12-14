@@ -4197,6 +4197,11 @@ if (!defined('PFB_DNS_PROXY_SOCKSTAT')) {
 if (!defined('PFB_DNS_PROXY_START_WAIT')) {
 	define('PFB_DNS_PROXY_START_WAIT', 60);
 }
+// issue #4671: how long the follow-up of a start still loading its DNSBL watches it (pfb_dns_proxy_follow_start()): the gateway's own
+// ready bound (300 s, its main.go). A load that fails or reaches that bound exits the gateway, which the follow-up sees at its next poll.
+if (!defined('PFB_DNS_PROXY_LOAD_WAIT')) {
+	define('PFB_DNS_PROXY_LOAD_WAIT', 300);
+}
 // Seconds pfb_dns_proxy_certificate_push() waits for each of its steps (connect, send, reply): below the 5 s the gateway gives a
 // connection on its control socket, above what a gateway that is serving needs.
 if (!defined('PFB_DNS_PROXY_CTL_TIMEOUT')) {
@@ -6481,10 +6486,41 @@ function pfb_dns_proxy_confirm_ready(?int $since = NULL): bool {
 	$child = isvalidpid($pfb['dns_proxy_pidfile']) ? pfb_dns_proxy_child() : NULL;
 	if ($child !== NULL && $child === $began && !pfb_dns_proxy_ready()) {
 		pfb_dns_proxy_startup_check(FALSE, $since, TRUE);
+		// The start is judged within the gateway's ready bound, not left to the next cron tick: a detached follow-up watches its child.
+		// Its cap adds the rollback's own waits (the boot check's 420 s cap less its 60 s readiness wait) to the bound; --foreground,
+		// because a rollback restarts Unbound, which must outlive it
+		if ($since !== NULL) {
+			mwexec_bg('/usr/bin/timeout --foreground -s TERM -k 5 ' . (PFB_DNS_PROXY_LOAD_WAIT + 360) .
+			    ' /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_follow');
+		}
 		return FALSE;
 	}
 	pfb_dns_proxy_roll_back(NULL, NULL, $expected_saved, $since);
 	return FALSE;
+}
+
+/**
+ * issue #4671: watch a start that pfb_dns_proxy_confirm_ready() found still loading, polling every second for at most
+ * PFB_DNS_PROXY_LOAD_WAIT. Once the proxy serves, its startup check runs (which closes the still-starting warning). The start has failed,
+ * and is rolled back at once, when its recorded child ($pfb['dns_proxy_start_child']) is no longer the live child (it exited: daemon(8)
+ * starts a new one), when the gateway is READY but does not serve, or when the bound runs out.
+ */
+function pfb_dns_proxy_follow_start(): void {
+	global $pfb;
+
+	$expected_saved = (string) PfbConfig::read('dns/pfb_dns_saved');
+	$stored = trim((string) @file_get_contents($pfb['dns_proxy_start_child']));
+	$began = ctype_digit($stored) ? (int) $stored : NULL;
+	$deadline = hrtime(TRUE) + PFB_DNS_PROXY_LOAD_WAIT * 1000000000;
+	while (!pfb_dns_proxy_serving_ready()) {
+		$child = isvalidpid($pfb['dns_proxy_pidfile']) ? pfb_dns_proxy_child() : NULL;
+		if ($child === NULL || $child !== $began || hrtime(TRUE) >= $deadline || (pfb_dns_proxy_ready() && !pfb_dns_proxy_serving_ready())) {
+			pfb_dns_proxy_roll_back(NULL, NULL, $expected_saved);
+			return;
+		}
+		usleep(1000000);
+	}
+	pfb_dns_proxy_startup_check(TRUE);
 }
 
 /**
@@ -7418,6 +7454,15 @@ if (isset($argv[1])) {
 			pfb_dns_proxy_certificate_sync();
 			if (pfb_dns_proxy_saved() !== NULL) {
 				pfb_dns_proxy_confirm_ready($since);
+			}
+			exit(0);
+	}
+
+	// issue #4671: the follow-up of a start still loading its DNSBL (pfb_dns_proxy_confirm_ready() backgrounds it, bounded by timeout(1))
+	elseif ($argv[1] == 'dns_follow') {
+			pfb_global();
+			if (pfb_dns_proxy_saved() !== NULL) {
+				pfb_dns_proxy_follow_start();
 			}
 			exit(0);
 	}
