@@ -22,8 +22,8 @@ const maxUnlocks = 4096
 var errNoDNSBLBuild = errors.New("no DNSBL build")
 
 // unlockMethods are SetTemporaryUnlocks and GetTemporaryUnlocks (issue #4264; owner, 2026-11-24): Core holds the Alerts page's
-// temporary unlocks and locks. Each Lock, Unlock and Relock sends the whole set of domains with their types, expiries and kinds, and Core republishes dnsbl/manifest with them as its unlock rows,
-// without a whole Update; pfB-DNS takes them through its poll. Each lasts until its expiry, a day at most (issue #1508):
+// temporary unlocks and locks. Each Lock, Unlock and Relock sends the whole set of domains with their types, expiries and
+// kinds, and Core republishes dnsbl/manifest with them as its unlock and lock rows, without a whole Update; pfB-DNS takes them through its poll. Each lasts until its expiry, a day at most (issue #1508):
 // Updates keep it, and the ledger temp, which records each before it takes effect, ends it then (dnsblUnlockUndo). Root
 // only: the page runs as root, and an unlock lifts a block.
 func unlockMethods(store *resources.Store, temp *ledger) map[string]method {
