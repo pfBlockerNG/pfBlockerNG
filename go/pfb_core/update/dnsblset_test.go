@@ -734,3 +734,36 @@ func TestABuildKeepsTheTemporaryLockOfAWhitelistedDomainUntilItsExpiry(t *testin
 		t.Errorf("after the build the manifest holds %s, want the unexpired lock alone: %s", gotJSON, want)
 	}
 }
+
+// Scenario: a build keeps an unlock below a temporary lock though the whitelist covers it (issue #1508): the lock beats the
+// whitelist, so only the unlock lets its names resolve until either expires.
+//
+// GIVEN a wildcard whitelist entry for p.example, a temporary lock of p.example and a temporary unlock of x.p.example
+// WHEN an Update builds with the same settings
+// THEN the manifest still holds the lock and the unlock.
+func TestABuildKeepsAnUnlockBelowATemporaryLockThatTheWhitelistCovers(t *testing.T) {
+	t.Parallel()
+	s := dnsblTree(t)
+	staged(t, s, "Keep", "p.example")
+	whitelist := []any{map[string]any{"domain": ".p.example"}}
+	settings := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(map[string]any{"whitelist": whitelist}))
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
+		t.Fatal(err)
+	}
+	soon := time.Now().Add(time.Hour).Unix()
+	held := []dnsbl.Unlock{{Domain: "p.example", Type: "DNSBL", Expires: soon, Lock: true}, {Domain: "x.p.example", Type: "DNSBL", Expires: soon}}
+	if _, ok, err := dnsbl.SetUnlocks(s.Store, held); !ok || err != nil {
+		t.Fatalf("SetUnlocks = %t, %v", ok, err)
+	}
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := dnsbl.Unlocks(s.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Slice(got, func(i, j int) bool { return got[i].Domain < got[j].Domain })
+	if !slices.Equal(got, held) {
+		t.Errorf("after the build the manifest holds %+v, want the lock and the unlock below it: %+v", got, held)
+	}
+}
