@@ -1105,21 +1105,23 @@ def test_hooks_dnsbl_unchanged_by_a_kept_unlock(deployed_vm: SmokeVM) -> None:
 
     # Core holds one temporary unlock, an hour from its expiry.
     unlocked = h.unique_domain("unlkchg")
+    prior = h.dnsbl_unlocks(deployed_vm)
     h.set_dnsbl_unlocks(deployed_vm, {unlocked: "DNSBL"})
-
-    h.clear_hook_markers(deployed_vm, token)
-    h.reload(deployed_vm, "update")
-    env_after = h.read_hook_env(deployed_vm, marker)
-    assert env_after is not None, "post hook did not run for the pass with an unlock"
-    assert h.dnsbl_unlocks(deployed_vm) == {unlocked: "DNSBL"}, "the Update must keep the unexpired unlock (#1508)"
-    got = env_after.get("PFB_DNSBL_CHANGED")
-    assert got == "0", (
-        "an Update that keeps an unexpired unlock changes no DNSBL data, so PFB_DNSBL_CHANGED must stay '0': "
-        f"got {got!r}\nfull hook env: {env_after}"
-    )
-
-    h.set_dnsbl_unlocks(deployed_vm, {})  # the unlock outlives the Update by design: end it for the module's next case
-    h.clear_update_hooks(deployed_vm)
+    try:
+        h.clear_hook_markers(deployed_vm, token)
+        h.reload(deployed_vm, "update")
+        env_after = h.read_hook_env(deployed_vm, marker)
+        assert env_after is not None, "post hook did not run for the pass with an unlock"
+        assert h.dnsbl_unlocks(deployed_vm) == {unlocked: "DNSBL"}, "the Update must keep the unexpired unlock (#1508)"
+        got = env_after.get("PFB_DNSBL_CHANGED")
+        assert got == "0", (
+            "an Update that keeps an unexpired unlock changes no DNSBL data, so PFB_DNSBL_CHANGED must stay '0': "
+            f"got {got!r}\nfull hook env: {env_after}"
+        )
+    finally:
+        # the unlock outlives the Update by design: end it, pass or fail, for the module's next case
+        h.set_dnsbl_unlocks(deployed_vm, prior)
+        h.clear_update_hooks(deployed_vm)
 
 
 # --------------------------------------------------------------------------- #
