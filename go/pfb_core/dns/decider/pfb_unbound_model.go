@@ -201,7 +201,7 @@ type snapshot struct {
 	dataDB           map[string]*blockEntry
 	zoneDB           map[string]*blockEntry
 	whiteDB          map[string]whiteEntry
-	lockDB           map[string]bool // the temporary locks Core holds: a listed name blocks though an allow matches (issue #1508)
+	lockDB           map[string]bool // the temporary locks (true) and unlocks (false) Core holds; nil without a lock (issue #1508)
 	regexDB          *regexDB
 	allowRegexDB     *regexDB
 	userRegexDB      *regexDB
@@ -649,14 +649,12 @@ func whitelistLookupDomain(name string, whiteDB map[string]whiteEntry) (bool, bo
 	return false, false
 }
 
-// lockedDomain reports whether a temporary lock covers name: one of name itself or a parent (issue #1508).
+// lockedDomain reports whether a temporary lock covers name: the entry of name itself or of its closest parent that has one
+// is a lock (issue #1508). lockDB holds the temporary locks (true) and unlocks (false).
 func lockedDomain(name string, lockDB map[string]bool) bool {
-	if len(lockDB) == 0 {
-		return false
-	}
 	for q := range iterDomainSuffixes(name) {
-		if lockDB[q] {
-			return true
+		if lock, ok := lockDB[q]; ok {
+			return lock
 		}
 	}
 	return false
