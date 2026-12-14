@@ -141,7 +141,7 @@ trait DnsProxyReadySeedTrait
 
 	private function clearProxyFiles(): void
 	{
-		// issue #4671: the log size a start was confirmed from belongs to that test's start
+		// issue #4671: the gateway child a start recorded belongs to that test's start
 		@unlink((string) $GLOBALS['pfb']['dns_proxy_start_child']);
 		@unlink($this->proxyPidfile());
 		@unlink($this->proxyMarker());
