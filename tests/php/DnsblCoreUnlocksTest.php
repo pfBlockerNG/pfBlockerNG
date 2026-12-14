@@ -113,13 +113,25 @@ final class DnsblCoreUnlocksTest extends TestCase
 		$this->assertCount(1, $calls, 'a set sent without the current one would drop every other unlock');
 	}
 
-	public function testATogglePerformedTwiceChangesNothingMore(): void
+	public function testALockOfALockedDomainSendsNothing(): void
 	{
 		[$call, $calls] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1900000000]]])]);
-		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'unlock', 'a.example', 'DNSBL', 1900000300));
-		$this->assertCount(1, $calls, 'an unlock of an unlocked domain sends nothing');
 		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'lock', 'z.example', 'DNSBL'));
-		$this->assertCount(2, $calls, 'a lock of a locked domain sends nothing');
+		$this->assertCount(1, $calls, 'a lock of a locked domain sends nothing');
+	}
+
+	/**
+	 * issue #1508: an Unlock lasts as long as the person chose last, so an Unlock of a domain already unlocked (from another
+	 * tab, or one whose unlock ends while the request runs) is sent with the newly chosen expiry, and the page says that one.
+	 */
+	public function testAnUnlockOfAnUnlockedDomainSendsTheNewlyChosenExpiry(): void
+	{
+		[$call, $calls] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [
+			['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1900086400], ['domain' => 'b.example', 'type' => 'DNSBL', 'expires' => 1900000000]]])]);
+		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'unlock', 'a.example', 'DNSBL', 1900000060));
+		$this->assertCount(2, $calls, 'the unlock must be sent with the newly chosen expiry');
+		$this->assertSame([['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1900000060], ['domain' => 'b.example', 'type' => 'DNSBL', 'expires' => 1900000000]],
+			$calls[1][1]['unlocks']);
 	}
 
 	/** issue #1508: a row past its expiry has ended, so an Unlock of that domain is sent with the new expiry. */

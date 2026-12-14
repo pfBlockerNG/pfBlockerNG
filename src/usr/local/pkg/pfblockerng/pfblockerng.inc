@@ -13825,7 +13825,7 @@ function pfb_unlock_duration(mixed $posted): int {
 
 /**
  * The Alerts page's Lock ('lock') or Unlock ('unlock') of one domain: Core's set is read, the domain added (until $expires, in
- * Unix seconds) or removed, and the set sent back. NULL once Core holds the change (or the domain already was as asked), otherwise why not, as one line to show
+ * Unix seconds, also when it is unlocked already) or removed, and the set sent back. NULL once Core holds the change (or the domain already was locked), otherwise why not, as one line to show
  * the person: a Core that cannot give its set is sent nothing, since a set sent without it would drop every other unlock.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
@@ -13836,10 +13836,10 @@ function pfb_dnsbl_unlock_toggle(callable $call, string $mode, string $domain, s
 	if ($error !== NULL) {
 		return $error;
 	}
-	if ($mode === 'unlock' ? isset($set[$domain]) : !isset($set[$domain])) {
+	if ($mode !== 'unlock' && !isset($set[$domain])) {
 		return NULL;
 	}
-	if ($mode === 'unlock') {
+	if ($mode === 'unlock') { // issue #1508: an unlocked domain gets the newly chosen expiry
 		$set[$domain] = ['type' => $type, 'expires' => $expires];
 	} else {
 		unset($set[$domain]);
