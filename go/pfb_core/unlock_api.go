@@ -116,21 +116,28 @@ func unlockMethods(store *resources.Store, gate *update.Gate) map[string]method 
 var unlockType = regexp.MustCompile(`^\w{1,64}$`)
 
 // expireUnlocks ends every temporary unlock whose expiry is at or before now (issue #1508): it republishes dnsbl/manifest
-// without them, through the same gate as SetTemporaryUnlocks. True when it ended one; while an Update runs it ends none,
-// and the next minute asks again.
+// without them, through the same gate as SetTemporaryUnlocks, reading the unlocks again once admitted, since an Update may
+// have published in between. True when it tried to write: pfB-DNS reads the unlocks again then, since a write that reports an
+// error may still have made the new manifest visible. While an Update runs it ends none, and the next minute asks again.
 func expireUnlocks(store *resources.Store, gate *update.Gate, now time.Time) (bool, error) {
 	unlockMu.Lock()
 	defer unlockMu.Unlock()
 	held, err := dnsbl.Unlocks(store)
-	if err != nil {
+	if err != nil || len(dnsbl.LiveUnlocks(held, now)) == len(held) {
 		return false, err
 	}
-	live := dnsbl.LiveUnlocks(held, now)
-	if len(live) == len(held) {
-		return false, nil
-	}
+	wrote := false
 	set := func() error {
-		_, _, err := dnsbl.SetUnlocks(store, live)
+		held, err := dnsbl.Unlocks(store)
+		if err != nil {
+			return err
+		}
+		live := dnsbl.LiveUnlocks(held, now)
+		if len(live) == len(held) {
+			return nil
+		}
+		wrote = true
+		_, _, err = dnsbl.SetUnlocks(store, live)
 		return err
 	}
 	if gate == nil {
@@ -141,7 +148,7 @@ func expireUnlocks(store *resources.Store, gate *update.Gate, now time.Time) (bo
 	if errors.Is(err, update.ErrRunning) {
 		return false, nil // the Update's build ends them itself
 	}
-	return err == nil, err
+	return wrote, err
 }
 
 // runEveryMinute calls f at each Unix minute boundary, on the clock now and after give, with the time now reads then, until
