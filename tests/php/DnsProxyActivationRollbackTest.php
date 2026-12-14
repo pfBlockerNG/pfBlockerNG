@@ -1814,6 +1814,16 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		})(['pfblockerng.inc', 'dns_check', $size]);
 	}
 
+	/** The `dns_follow` arm the still-starting confirmation backgrounds, as the CLI runs it, up to the exit that ends that process. */
+	private function dnsFollowArm(string ...$args): void
+	{
+		$source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc');
+		$this->assertSame(1, preg_match("~\\belseif \\(\\\$argv\\[1\\] == 'dns_follow'\\) \\{(.*?)\\bexit\\(0\\);\\s*\\}~s", $source, $arm), 'the dns_follow arm');
+		(static function (array $argv) use ($arm): void {
+			eval($arm[1]);
+		})(['pfblockerng.inc', 'dns_follow', ...$args]);
+	}
+
 	/** What a rollback leaves: pfB-DNS off, the saved Resolver back, the startup notice then the rollback notice, the proxy stopped and never started. */
 	private function assertRolledBackWithNotices(string $why): void
 	{
@@ -2345,6 +2355,34 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		} else {
 			$this->assertStringContainsString($quote, $startup[0]['notice']);
 		}
+	}
+
+	public function testTheDnsFollowArmRollsBackTheFailedStartOfTheChildItIsTold(): void
+	{
+		// Given a start on record whose child 4242 has failed (its supervisor keeps starting new ones)
+		$this->activate(TRUE);
+		$this->proxyStartFails();
+		file_put_contents((string) $GLOBALS['pfb']['dns_proxy_start_child'], "4242\n");
+
+		// When the backgrounded command runs, told the log's size and the child the start began with
+		$this->dnsFollowArm('0', '4242');
+
+		// Then it rolls the start back
+		$this->assertResolverIsTheOriginal('rolled back');
+	}
+
+	public function testTheDnsFollowArmToldNoChildFollowsNothing(): void
+	{
+		// Given the same failed start on record
+		$this->activate(TRUE);
+		$this->proxyStartFails();
+		file_put_contents((string) $GLOBALS['pfb']['dns_proxy_start_child'], "4242\n");
+
+		// When the command runs with no child named (an older confirmation's command line)
+		$this->dnsFollowArm('0');
+
+		// Then it has no start of its own to follow, and leaves pfB-DNS on
+		$this->assertNotSame('', $this->toggleStored());
 	}
 
 	#[DataProvider('gatewayErrorsAroundTheStart')]
