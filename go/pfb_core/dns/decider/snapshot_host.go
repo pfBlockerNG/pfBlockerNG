@@ -82,13 +82,14 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 }
 
 // WhitelistCovers reports, for each unlock domain, whether whitelist alone allows every name the unlock allows once compose
-// merges it (issue #1508): the unlock's normalised domain is a whitelist entry, or lies under a wildcard one.
+// merges it (issue #1508): the unlock's normalised domain is a whitelist entry (a wildcard one for a wildcard unlock), or lies
+// under a wildcard one.
 func WhitelistCovers(whitelist []string) func(domain string) bool {
 	white := dnsblNormaliseWhitelist(whitelist, nil, "")
 	return func(domain string) bool {
-		for name := range dnsblNormaliseWhitelist([]string{domain}, nil, "") {
+		for name, unlock := range dnsblNormaliseWhitelist([]string{domain}, nil, "") {
 			for k := name; ; {
-				if entry, ok := white[k]; ok && (k == name || whiteEntryWildcard(entry)) {
+				if entry, ok := white[k]; ok && ((k == name && !whiteEntryWildcard(unlock)) || whiteEntryWildcard(entry)) {
 					return true
 				}
 				dot := strings.IndexByte(k, '.')
