@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
@@ -103,6 +104,22 @@ func SetUnlocks(store *resources.Store, unlocks []Unlock) (generation uint64, ok
 		return 0, false, err
 	}
 	return generation, true, nil
+}
+
+// EndUnlock republishes dnsbl/manifest without u, the one temporary unlock Core undoes at its expiry (issue #1508): a row
+// with the same domain, type and expiry. tried is whether the manifest held it, so a write was tried. The caller is the
+// store's one writer.
+func EndUnlock(store *resources.Store, u Unlock) (tried bool, err error) {
+	held, err := Unlocks(store)
+	if err != nil {
+		return false, err
+	}
+	kept := slices.DeleteFunc(slices.Clone(held), func(h Unlock) bool { return h == u })
+	if len(kept) == len(held) {
+		return false, nil
+	}
+	_, _, err = SetUnlocks(store, kept)
+	return true, err
 }
 
 // currentManifest is the current dnsbl/manifest and its rows; resources.ErrNotFound when the store holds none.

@@ -115,7 +115,7 @@ const dnsblUnlockKind = "dnsbl-unlock"
 // after any write it tried: a write that reports an error may still have made the new manifest visible.
 func dnsblUnlockUndo(store *resources.Store, host *pfbDNS) func(tempAction) error {
 	return func(a tempAction) error {
-		wrote, err := dnsbl.EndUnlock(store, a.Target, a.Expires)
+		wrote, err := dnsbl.EndUnlock(store, dnsbl.Unlock{Domain: a.Target, Type: a.Scope, Expires: a.Expires})
 		if wrote && host != nil {
 			host.tell(func(w *wants) { w.unlocks = true })
 		}

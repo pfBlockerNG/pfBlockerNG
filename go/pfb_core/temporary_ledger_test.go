@@ -63,9 +63,7 @@ func TestEachUndoEndsExactlyItsOwnAction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := l.start(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	l.start(context.Background())
 	waitFor(t, func() bool { return len(ledgerHolds(t, l)) == 1 })
 	if got := ledgerHolds(t, l); !slices.Equal(got, []tempAction{unlockAction("live.example", live.Expires)}) {
 		t.Errorf("the ledger holds %v, want live.example's entry alone", got)
@@ -111,13 +109,15 @@ func TestAFailedUndoStaysAndIsRetriedWithABoundedBackoff(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := l.start(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	l.start(context.Background())
 	var got []time.Duration
 	var w wait
 	for range 6 {
-		w = <-waits
+		select {
+		case w = <-waits:
+		case <-time.After(watchdog):
+			t.Fatalf("STUCK: no retry was scheduled within the %v watchdog after %v", watchdog, got)
+		}
 		got = append(got, w.d)
 		if held := ledgerHolds(t, l); !slices.Equal(held, []tempAction{a}) {
 			t.Fatalf("after a failed undo the ledger holds %v, want the entry kept", held)
@@ -162,9 +162,7 @@ func TestAnUndoKeepsWhatAnUpdateEndedBeforeItsAdmission(t *testing.T) {
 		return nil, err
 	}
 
-	if err := l.start(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	l.start(context.Background())
 	waitFor(t, func() bool { return len(ledgerHolds(t, l)) == 0 })
 	if got, err := dnsbl.Unlocks(store); err != nil || len(got) != 0 {
 		t.Errorf("after the undo Unlocks = %v, %v; want none: the undo brought back what the Update ended", got, err)
@@ -187,7 +185,7 @@ func TestEndUnlockSaysItTriedAWriteThatFailed(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 
-	tried, err := dnsbl.EndUnlock(store, "past.example", ledgerNow.Unix())
+	tried, err := dnsbl.EndUnlock(store, dnsbl.Unlock{Domain: "past.example", Type: "DNSBL", Expires: ledgerNow.Unix()})
 	if err == nil {
 		t.Fatal("EndUnlock wrote into a read-only store")
 	}
@@ -209,5 +207,28 @@ func TestSetTemporaryUnlocksRecordsEachUnlockInTheLedger(t *testing.T) {
 	reread := newLedger(store, nil, nil, t.Logf)
 	if got := ledgerHolds(t, reread); !slices.Equal(got, []tempAction{unlockAction("a.example", expires)}) {
 		t.Errorf("the ledger holds %v, want a.example's unlock until %d", got, expires)
+	}
+}
+
+// A Set whose ledger write fails changes no unlock: the ledger is written before the unlock takes effect.
+func TestSetTemporaryUnlocksChangesNothingWhenTheLedgerCannotBeWritten(t *testing.T) {
+	dir := t.TempDir()
+	store := resources.Open(dir)
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	// a folder where the ledger's first body goes: its write fails, while the manifest's still succeeds
+	if err := os.Mkdir(filepath.Join(dir, temporaryID+".1.body"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l := newLedger(store, nil, nil, t.Logf)
+	m := unlockMethods(store, l)["SetTemporaryUnlocks"]
+	_, err := m.call(context.Background(), []byte(`{"requestId":"r","unlocks":[{"domain":"a.example","type":"DNSBL","expires":`+
+		strconv.FormatInt(clockNow().Add(time.Minute).Unix(), 10)+`}]}`))
+	if err == nil {
+		t.Fatal("SetTemporaryUnlocks succeeded with an unwritable ledger")
+	}
+	if got, err := dnsbl.Unlocks(store); err != nil || len(got) != 0 {
+		t.Errorf("after the failed Set the manifest unlocks %v, %v; want none", got, err)
 	}
 }

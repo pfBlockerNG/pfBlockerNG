@@ -445,9 +445,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if resourceStore != nil {
 		temp = newLedger(resourceStore, gate, map[string]func(tempAction) error{dnsblUnlockKind: dnsblUnlockUndo(resourceStore, host)},
 			logger.Printf)
-		if err := temp.start(ctx); err != nil {
-			logger.Printf("the temporary actions cannot be read, none is undone until Core starts again: %v", err)
-		}
+		temp.start(ctx)
 		defer temp.close()
 	}
 	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, temp, spoaEng)
