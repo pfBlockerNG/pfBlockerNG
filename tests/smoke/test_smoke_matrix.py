@@ -723,6 +723,7 @@ def test_dnsbl_temp_unlock_kept_by_force_update_until_its_expiry(
         # The expiry: Core's minute check ends the unlock, and pfB-DNS blocks the name again.
         relocked = h.dns_probe_client_until(client_vm, domain, h.is_null_ip, timeout=200.0)
         assert h.is_null_ip(relocked), f"{domain} still resolving after its unlock expired: {relocked}"
+        assert h.guest_now(deployed_vm) >= expires, f"{domain} was blocked again before its unlock expired"
         assert domain not in h.dnsbl_unlock_expiries(deployed_vm), f"Core still holds the expired unlock of {domain}"
 
         pids_after = h.dns_host_pids(deployed_vm)

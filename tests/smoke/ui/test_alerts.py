@@ -2716,9 +2716,9 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
 
     Given: Core holds a temporary unlock of a unique domain (Unlocked-panel state).
     When: addwhitelistdom POSTs that same domain (the panel plus click).
-    Then: the domain is in the DNSBL whitelist, and the handler ends its temporary
-        unlock (an Update keeps unexpired unlocks since #1508), so the domain leaves
-        Core's unlocks and the Unlocked panel on the next GET.
+    Then: the domain is in the DNSBL whitelist, and the apply Update the add starts
+        publishes it and ends the temporary unlock the whitelist now covers (#1508), so
+        the domain leaves Core's unlocks and the Unlocked panel on the next GET.
     """
     vm = smoke_vm
     domain = helpers.unique_domain("ui2670")
@@ -2758,7 +2758,7 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
             lambda: domain not in helpers.dnsbl_unlocks(vm),
             timeout=300.0,
             interval=1.0,
-            what=f"the whitelist add ends the unlock of {domain}",
+            what=f"the apply Update ends the unlock of {domain} with its whitelist entry",
         )
 
         after = webui.get(ALERTS_PAGE)

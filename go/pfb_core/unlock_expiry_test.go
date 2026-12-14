@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
@@ -144,5 +146,36 @@ func TestATemporaryUnlockEndsAtItsExpiryAndTheDomainIsBlockedAgain(t *testing.T)
 	waitFor(t, func() bool { return h.blocked("locked.example") })
 	if got, err := dnsbl.Unlocks(resources.Open(storeDir)); err != nil || len(got) != 0 {
 		t.Errorf("after the expiry the manifest unlocks %v (%v), want none", got, err)
+	}
+}
+
+// Scenario: a Core that starts after an unlock's expiry never serves it, before any minute's check, and the snapshot a build
+// writes from a set with unlocks bakes none in (pfB-DNS overlays the live ones).
+//
+// GIVEN a manifest and a snapshot written from one set, which unlocks live.example until a minute from now and past.example
+// until a minute ago
+// WHEN Core starts, with no minute boundary reached
+// THEN live.example resolves and past.example stays blocked.
+func TestACoreStartedAfterAnExpiryNeverServesTheEndedUnlock(t *testing.T) {
+	var now atomic.Int64
+	now.Store(time.Now().Unix())
+	oldNow, oldAfter := clockNow, clockAfter
+	t.Cleanup(func() { clockNow, clockAfter = oldNow, oldAfter })
+	clockNow = func() time.Time { return time.Unix(now.Load(), 0) }
+	clockAfter = func(time.Duration) <-chan time.Time { return nil } // no minute's check runs
+
+	dir := scratchDir(t)
+	set := blockingSet("live.example", "past.example")
+	set.Unlock = []dnsbl.Unlock{{Domain: "live.example", Type: "DNSBL", Expires: now.Load() + 60},
+		{Domain: "past.example", Type: "DNSBL", Expires: now.Load() - 60}}
+	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), set)
+	storeDir := filepath.Join(dir, "store")
+	if _, err := dnsbl.Publish(resources.Open(storeDir), set); err != nil {
+		t.Fatal(err)
+	}
+	h := startDNSCore(t, dir, nil, "--resource-dir", storeDir)
+	waitFor(t, func() bool { return h.forwarded("live.example") })
+	if !h.blocked("past.example") {
+		t.Errorf("past.example, unlocked until before Core started, is not blocked: %v", h.ask("past.example", dnsmessage.TypeA))
 	}
 }

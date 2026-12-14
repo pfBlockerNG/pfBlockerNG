@@ -1184,13 +1184,8 @@ if (isset($_POST) && !empty($_POST)) {
 			}
 		}
 
-		// issue #1508: whitelisting ends the domain's temporary unlock early
-		if (isset($dnsbl_unlock[$domain])) {
-			pfb_dnsbl_unlock_toggle('pfb_core_call', 'lock', $domain, $dnsbl_unlock[$domain]['type']);
-		}
-
 		// #3977: an apply Update republishes the DNSBL data with the whitelist or TLD Exclusion entry, and pfB-DNS takes it
-		// on its next poll of Core.
+		// on its next poll of Core. The same build ends the temporary unlock of a domain the whitelist now covers (issue #1508).
 		$apply_error = pfb_apply_update_start('pfb_core_call');
 		$savemsg .= ' ' . ($apply_error ?? gettext('It takes effect within about 10 seconds, when pfB-DNS next reads it from pfBlockerNG Core.'));
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));

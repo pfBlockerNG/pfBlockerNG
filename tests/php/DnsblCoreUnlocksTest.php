@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_dnsbl_unlocks')]
 #[CoversFunction('pfb_dnsbl_unlocks_set')]
 #[CoversFunction('pfb_dnsbl_unlock_toggle')]
+#[CoversFunction('pfb_unlock_duration')]
 final class DnsblCoreUnlocksTest extends TestCase
 {
 	/**
@@ -119,5 +120,25 @@ final class DnsblCoreUnlocksTest extends TestCase
 		$this->assertCount(1, $calls, 'an unlock of an unlocked domain sends nothing');
 		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'lock', 'z.example', 'DNSBL'));
 		$this->assertCount(2, $calls, 'a lock of a locked domain sends nothing');
+	}
+
+	/** issue #1508: a row past its expiry has ended, so an Unlock of that domain is sent with the new expiry. */
+	public function testAnUnlockOfADomainWhoseUnlockExpiredSendsTheNewExpiry(): void
+	{
+		[$call, $calls] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1]]])]);
+		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'unlock', 'a.example', 'DNSBL', 1900000300));
+		$this->assertCount(2, $calls, 'the ended unlock must not count as current');
+		$this->assertSame([['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 1900000300]], $calls[1][1]['unlocks']);
+	}
+
+	/** issue #1508: a posted Unlock duration is one of the presets, otherwise the 5-minute default. */
+	public function testTheUnlockDurationIsAPresetOrTheDefault(): void
+	{
+		foreach ([60, 300, 900, 3600, 86400] as $seconds) {
+			$this->assertSame($seconds, pfb_unlock_duration((string) $seconds));
+		}
+		foreach (['0', '120', '999999', '5m', '', NULL, ['300'], 300] as $posted) {
+			$this->assertSame(300, pfb_unlock_duration($posted), var_export($posted, TRUE));
+		}
 	}
 }

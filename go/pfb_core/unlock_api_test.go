@@ -249,3 +249,19 @@ func TestSetTemporaryUnlocksRefusesAnUnlockWithoutAnExpiryWithinADay(t *testing.
 		t.Errorf("after refused requests the manifest unlocks %v at generation %d, want none at %d", got, after, before)
 	}
 }
+
+// issue #1508: an unlock past its expiry has ended. Core keeps none it is sent and answers none, so the page never shows an
+// ended unlock as current, never skips an Unlock for it, and a stale set cannot bring one back.
+func TestTemporaryUnlocksPastTheirExpiryAreNeitherKeptNorAnswered(t *testing.T) {
+	c, _, store := startUnlockCore(t)
+	past := strconv.FormatInt(time.Now().Add(-time.Minute).Unix(), 10)
+	wantJSON(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"past.example","type":"DNSBL","expires":`+past+
+		`},{"domain":"live.example","type":"DNSBL","expires":`+soon+`}]}`), http.StatusOK, `{}`)
+	if got, _ := manifestUnlocks(t, store); !slices.Equal(got, []string{"live.example"}) {
+		t.Errorf("the manifest unlocks %v, want live.example alone", got)
+	}
+	if _, _, err := dnsbl.SetUnlocks(store, []dnsbl.Unlock{{Domain: "past.example", Type: "DNSBL", Expires: 1}}); err != nil {
+		t.Fatal(err) // as the store holds one before the minute's check ends it
+	}
+	wantJSON(t, c.post("GetTemporaryUnlocks", `{}`), http.StatusOK, `{"unlocks":[]}`)
+}
