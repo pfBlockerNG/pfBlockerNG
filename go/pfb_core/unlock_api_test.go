@@ -235,12 +235,13 @@ func TestSetTemporaryUnlocksRefusesATypeThatIsNoWord(t *testing.T) {
 // issue #1508 (owner, 2026-12-14): every unlock lasts as long as the person chose, 24 hours at most, so each carries its
 // expiry; an unlock with none, or one beyond a day, is refused and changes nothing.
 func TestSetTemporaryUnlocksRefusesAnUnlockWithoutAnExpiryWithinADay(t *testing.T) {
-	c, _, store := startUnlockCore(t)
-	_, before := manifestUnlocks(t, store)
+	// The clock is set before Core starts, whose minute check reads it: the restore, registered first, runs after Core stops.
 	now := time.Now().Unix()
 	oldNow := clockNow
 	t.Cleanup(func() { clockNow = oldNow })
 	clockNow = func() time.Time { return time.Unix(now, 0) }
+	c, _, store := startUnlockCore(t)
+	_, before := manifestUnlocks(t, store)
 	beyond := strconv.FormatInt(now+86401, 10)
 	for _, body := range []string{
 		`{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL"}]}`,

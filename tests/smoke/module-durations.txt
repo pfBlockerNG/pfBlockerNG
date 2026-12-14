@@ -376,7 +376,6 @@ test_smoke_helpers.py::test_stub_unregistered_name_is_plain_sentinel 0.12
 test_smoke_hooks.py 81.03
 test_smoke_hooks.py::test_hooks_changed_aliases_ip_and_dnsbl 5.12
 test_smoke_hooks.py::test_hooks_disabled_entry_not_run_then_enabled_runs 2.76
-test_smoke_hooks.py::test_hooks_dnsbl_changed_unlock_forced 3.03
 test_smoke_hooks.py::test_hooks_failing_hook_does_not_abort_update 2.14
 test_smoke_hooks.py::test_hooks_ip_changed_reflects_pass 5.12
 test_smoke_hooks.py::test_hooks_ip_changed_unlock_forced 17.59
@@ -437,7 +436,6 @@ test_smoke_matrix.py::test_dnsbl_python_exact_null 7.62
 test_smoke_matrix.py::test_dnsbl_resolve_block_unlock_relock_lifecycle 10.63
 test_smoke_matrix.py::test_dnsbl_selected_nodata_soa[nodata] 5.25
 test_smoke_matrix.py::test_dnsbl_selected_nodata_soa[nodata_log] 5.21
-test_smoke_matrix.py::test_dnsbl_temp_unlock_cleared_by_force_update 5.12
 test_smoke_matrix.py::test_dnsbl_unbound_config_immutable 3.61
 test_smoke_matrix.py::test_dnsbl_whitelist_passthrough 7.12
 test_smoke_matrix.py::test_dnsbl_whitelist_wildcard_not_demoted_by_www 5.12
