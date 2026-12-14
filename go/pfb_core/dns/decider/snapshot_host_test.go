@@ -4,6 +4,7 @@ package decider
 
 import (
 	"net/netip"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -228,5 +229,39 @@ func TestAnUnlockBelowATemporaryLockLiftsTheLockOnlyWhereItAllows(t *testing.T) 
 	if !blockedBy(t, f, "sub.x.p.example") {
 		t.Errorf("sub.x.p.example, below the unlock of x.p.example and under the lock of p.example, is not blocked: %v",
 			answers(t, f, "sub.x.p.example"))
+	}
+}
+
+// issue #1508: a snapshot that does not load keeps the generation served, but serves on it the temporary unlocks and locks
+// Core holds now. Scenario: a lock ends at its expiry while an Update runs, and the file that Update wrote does not load;
+// then the whitelist allows the domain again, and the feed still blocks the names it lists.
+func TestASnapshotThatDoesNotLoadStillServesTheUnlocksAndLocksCoreHoldsNow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	dns, policy := coretest.Settings()
+	set := dnsbl.Set{BuiltinLogFlag: "1", Whitelist: []string{"w.example"},
+		Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: []string{"w.example", "b.example"}}}}
+	if err := WriteSnapshot(path, set, dns, policy); err != nil {
+		t.Fatalf("WriteSnapshot: %v", err)
+	}
+	f, err := Open(Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(f.Close)
+	f.SetUnlocks([]dnsbl.Unlock{{Domain: "w.example", Lock: true}})
+	if !blockedBy(t, f, "w.example") {
+		t.Fatalf("before: w.example, under a temporary lock, answers %v; want blocked", answers(t, f, "w.example"))
+	}
+	if err := os.WriteFile(path, []byte("not a snapshot"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Reload(nil); err == nil {
+		t.Fatal("Reload of a damaged snapshot returned no error")
+	}
+	if !forwards(t, f, "w.example") {
+		t.Errorf("after the lock ended and the load failed, w.example answers %v; want %v", answers(t, f, "w.example"), forwardedA)
+	}
+	if !blockedBy(t, f, "b.example") {
+		t.Errorf("after the failed load, b.example, which the feed lists, answers %v; want blocked", answers(t, f, "b.example"))
 	}
 }

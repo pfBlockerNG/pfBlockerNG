@@ -419,8 +419,9 @@ func (g *Gateway) decider() overlay {
 	return o
 }
 
-// Reload loads the snapshot file again, with unlocks, the temporary unlocks Core holds now: Core's Update is done. A snapshot
-// that does not load keeps the generation served; the decider logs which. Not serving: nothing (the next boot reads it).
+// Reload loads the snapshot file again, with unlocks, the temporary unlocks and locks Core holds now: Core's Update is done. A
+// snapshot that does not load keeps the base served, with unlocks; the decider logs which. Not serving: nothing (the next boot
+// reads it).
 func (g *Gateway) Reload(unlocks []dnsbl.Unlock) bool {
 	g.overlay.Lock()
 	defer g.overlay.Unlock()
