@@ -6855,11 +6855,12 @@ function pfb_dns_proxy_turn_off(string $why, ?string $expected_saved = NULL, boo
 		if (!pfb_dns_proxy_owns_resolver() && !pfb_dns_proxy_recovery_required()) {
 			return NULL;
 		}
-		if ($began !== NULL && trim((string) @file_get_contents($pfb['dns_proxy_start_child'])) !== (string) $began) {
-			return NULL;
-		}
 		// A newer start on the same snapshot made it serve meanwhile; with Off already stored, a serving proxy is a recovery's own restart
 		if ($not_ready && PfbConfig::read('dns/pfb_dns') === PfbToggle::On && pfb_dns_proxy_serving_ready()) {
+			return NULL;
+		}
+		// Last before the write, after the probes: the rc stop removes the record without this lock
+		if ($began !== NULL && trim((string) @file_get_contents($pfb['dns_proxy_start_child'])) !== (string) $began) {
 			return NULL;
 		}
 		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::Off);
