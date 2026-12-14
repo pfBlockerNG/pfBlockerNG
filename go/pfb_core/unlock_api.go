@@ -48,7 +48,7 @@ func unlockMethods(store *resources.Store, temp *ledger) map[string]method {
 			latest := clockNow().Add(dnsbl.MaxUnlock).Unix()
 			seen := make(map[string]bool, len(*p.Unlocks))
 			for i, u := range *p.Unlocks {
-				name := strings.TrimSuffix(strings.ToLower(u.Domain), ".") // one entry per domain: an unlock or a lock (issue #1508)
+				name := strings.Trim(strings.ToLower(u.Domain), ".") // one entry per domain: an unlock or a lock (issue #1508)
 				if !feedparse.DomainOK(u.Domain) {
 					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].domain", i), Message: "is not a domain"})
 				} else if seen[name] {
