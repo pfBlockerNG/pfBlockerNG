@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
@@ -61,19 +62,28 @@ func unlockMethods(store *resources.Store, temp *ledger) map[string]method {
 			if store == nil || temp == nil {
 				return nil, newError(codeUnavailable, "Core holds no temporary unlocks without its resource store (start it with --resource-dir)")
 			}
-			live := dnsbl.LiveUnlocks(*p.Unlocks, clockNow()) // one past its expiry has ended (issue #1508)
 			err := temp.hold(func() error {
-				actions := make([]tempAction, len(live))
-				for i, u := range live {
-					actions[i] = tempAction{Kind: dnsblUnlockKind, Target: u.Domain, Scope: u.Type, Expires: u.Expires}
-				}
-				if err := temp.record(actions...); err != nil {
+				live := dnsbl.LiveUnlocks(*p.Unlocks, clockNow()) // one past its expiry has ended (issue #1508)
+				held, err := dnsbl.Unlocks(store)
+				if err != nil {
 					return err
 				}
-				_, ok, err := dnsbl.SetUnlocks(store, live)
-				if err == nil && !ok && len(live) > 0 {
-					return errNoDNSBLBuild
+				// only an unlock the Set adds is recorded (one it keeps was recorded when added), so a Lock never needs the ledger
+				var added []tempAction
+				for _, u := range live {
+					if !slices.Contains(held, u) {
+						added = append(added, tempAction{Kind: dnsblUnlockKind, Target: u.Domain, Scope: u.Type, Expires: u.Expires})
+					}
 				}
+				if added != nil {
+					if _, err := store.Current(dnsbl.ManifestID); errors.Is(err, resources.ErrNotFound) {
+						return errNoDNSBLBuild
+					}
+					if err := temp.record(added...); err != nil {
+						return err
+					}
+				}
+				_, _, err = dnsbl.SetUnlocks(store, live)
 				return err
 			})
 			switch {
