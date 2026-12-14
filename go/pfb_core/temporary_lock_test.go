@@ -156,12 +156,15 @@ func TestSetTemporaryUnlocksChangesNoLockWhenTheLedgerCannotBeWritten(t *testing
 func TestAFailedLockUndoStaysAndIsRetried(t *testing.T) {
 	release, running := make(chan struct{}), make(chan struct{})
 	var released sync.Once
-	t.Cleanup(func() { released.Do(func() { close(release) }) }) // a failed assertion still ends the Update
 	gate := update.New(filepath.Join(t.TempDir(), "update.log"), func(context.Context, update.Request, *os.File) (update.Result, error) {
 		close(running)
 		<-release
 		return update.Result{}, nil
 	}, nil)
+	t.Cleanup(func() { // a failed assertion still ends the Update, and its log is closed before the test ends
+		released.Do(func() { close(release) })
+		gate.Stop()
+	})
 	if err := gate.Start(update.Request{}, nil); err != nil {
 		t.Fatal(err)
 	}
