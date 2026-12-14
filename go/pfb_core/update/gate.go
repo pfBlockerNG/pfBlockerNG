@@ -71,10 +71,13 @@ type Status struct {
 
 // Gate admits one Update at a time.
 type Gate struct {
-	logPath        string
-	run            RunFunc
-	Admit          func(string) (*Admission, error) // nil only for a Gate whose run does not own a worker
-	Launch         func(context.Context, *Admission, Request, *os.File) (Result, error)
+	logPath string
+	run     RunFunc
+	Admit   func(string) (*Admission, error) // nil only for a Gate whose run does not own a worker
+	Launch  func(context.Context, *Admission, Request, *os.File) (Result, error)
+	// Released (may be nil; set before the first Start) runs once a local Update has given its admission back, so a writer it
+	// kept out (Hold's ErrRunning) can try again: done runs before that.
+	Released       func()
 	done           func(Request, Result, error)
 	admit          sync.Mutex // taken by Start's and Hold's TryLock and released when the Update or the Hold ends; only Stop waits on it
 	mu             sync.Mutex // everything below
@@ -245,6 +248,9 @@ func (g *Gate) execute(ctx context.Context, cancel context.CancelFunc, lease *Ad
 	g.status = &ended
 	g.admit.Unlock() // under mu: no Start can see the gate free while the status still says running
 	g.mu.Unlock()
+	if g.Released != nil {
+		g.Released()
+	}
 }
 
 // View reports the locally running Update or the validated worker retained across a restart.

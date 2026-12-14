@@ -249,11 +249,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			if direction != nil {
 				meta["direction"] = direction
 			}
-			body, carved := punch(bodies[i], g.family, holesOf(in.Holes, id))
-			if carved != nil {
-				meta["unlocked"] = carved
-			}
-			pubs = append(pubs, pub{id, members(&out, id, g.family, body), meta})
+			pubs = append(pubs, pub{id, members(&out, id, g.family, punched(bodies[i], g.family, id, in.Holes, meta)), meta})
 		}
 	}
 	var aggregates []string
@@ -274,11 +270,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			u := ipset.Union(ipset.Family(short(family)), cfg.Agg, "", lists)
 			id := "ip-aggregate/" + c + "/" + family
 			meta := map[string]any{"action": "alias_only"}
-			body, carved := punch(u.Aggregate, family, holesOf(in.Holes, id))
-			if carved != nil {
-				meta["unlocked"] = carved
-			}
-			pubs = append(pubs, pub{id, members(&out, id, family, body), meta})
+			pubs = append(pubs, pub{id, members(&out, id, family, punched(u.Aggregate, family, id, in.Holes, meta)), meta})
 		}
 	}
 

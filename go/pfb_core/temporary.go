@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"slices"
 	"sync"
 	"time"
@@ -178,22 +177,12 @@ func (l *ledger) arm(a tempAction) {
 
 // read is the ledger's entries; a store that holds none holds no entry.
 func (l *ledger) read() ([]tempAction, error) {
-	var f *os.File
-	for round := 0; f == nil; round++ {
-		cur, err := l.store.Current(temporaryID)
-		if errors.Is(err, resources.ErrNotFound) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		f, _, err = l.store.Body(temporaryID, cur.Generation, resources.PartMembers, 0)
-		if errors.Is(err, resources.ErrNotFound) && round < 8 {
-			continue // a write published the next generation in between
-		}
-		if err != nil {
-			return nil, err
-		}
+	_, f, err := l.store.CurrentMembers(temporaryID)
+	if errors.Is(err, resources.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	defer f.Close()
 	var out []tempAction
@@ -211,14 +200,5 @@ func (l *ledger) read() ([]tempAction, error) {
 }
 
 func (l *ledger) write(actions []tempAction) error {
-	rows := make([]string, len(actions))
-	for i, a := range actions {
-		b, err := json.Marshal(a)
-		if err != nil {
-			return err
-		}
-		rows[i] = string(b)
-	}
-	_, err := l.store.Publish(temporaryID, rows, nil)
-	return err
+	return resources.PublishJSON(l.store, temporaryID, actions)
 }

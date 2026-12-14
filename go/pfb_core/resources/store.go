@@ -541,6 +541,39 @@ func (s *Store) Generation(id string) (uint64, error) {
 	return e.Current.Generation, nil
 }
 
+// CurrentMembers is id's current reply and its members body, read again when a write published the next generation in
+// between; ErrNotFound when the store holds none. The caller closes the file.
+func (s *Store) CurrentMembers(id string) (Reply, *os.File, error) {
+	for round := 0; ; round++ {
+		cur, err := s.Current(id)
+		if err != nil {
+			return cur, nil, err
+		}
+		f, _, err := s.Body(id, cur.Generation, PartMembers, 0)
+		if errors.Is(err, ErrNotFound) {
+			if round < 8 {
+				continue
+			}
+			err = fmt.Errorf("%w: %q kept changing", ErrUnavailable, id) // the resource is there: not ErrNotFound
+		}
+		return cur, f, err
+	}
+}
+
+// PublishJSON publishes each of rows as one JSON member of id, with no metadata.
+func PublishJSON[T any](s *Store, id string, rows []T) error {
+	members := make([]string, len(rows))
+	for i, r := range rows {
+		b, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		members[i] = string(b)
+	}
+	_, err := s.Publish(id, members, nil)
+	return err
+}
+
 // Current is what the index records of id's current body, the body not read: its generation, digest, entries and
 // metadata, as Get answers them without a cursor. ErrNotFound when the store does not hold id or holds it as removed. A
 // writer call, as IDs.

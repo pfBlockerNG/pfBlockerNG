@@ -24,12 +24,14 @@ import (
 // Update builds from. A Set sent while an Update runs is kept in a file and carried out once the Update has ended. At its
 // expiry the ledger's undo has the Outpost put the address back, only if a feed still lists it.
 
-// fakeTables is the Outpost's iphole job: each run it was asked for, in order. While fail is set, every run fails with it.
+// fakeTables is the Outpost's iphole job: each run it was asked for, in order. While fail is set, every run fails with it,
+// or only each run of failOn when that is set.
 type fakeTables struct {
-	mu   sync.Mutex
-	runs []string
-	fail error
-	seen func(op, table, address string) // called before each run; nil: none
+	mu     sync.Mutex
+	runs   []string
+	fail   error
+	failOn string
+	seen   func(op, table, address string) // called before each run; nil: none
 }
 
 func (f *fakeTables) job(op, table, address string) error {
@@ -38,7 +40,7 @@ func (f *fakeTables) job(op, table, address string) error {
 	if f.seen != nil {
 		f.seen(op, table, address)
 	}
-	if f.fail != nil {
+	if f.fail != nil && (f.failOn == "" || f.failOn == op) {
 		return f.fail
 	}
 	f.runs = append(f.runs, op+" "+table+" "+address)
@@ -157,10 +159,10 @@ func TestAnIPUnlockIsRecordedThenPunchedThenHeld(t *testing.T) {
 
 // Scenario: a Lock puts an address back only where a feed still lists it.
 //
-// GIVEN 192.0.2.1 unlocked from pfB_Abuse_v4 (its set holds 192.0.2.0/24), 198.51.100.7 from pfB_Spam_v4 (its set was built
-// with it left out) and 203.0.113.9 from pfB_Abuse_v4 (no feed lists it)
+// GIVEN 192.0.2.1 and 192.0.2.9 unlocked from pfB_Abuse_v4 and 198.51.100.7 from pfB_Spam_v4 (its set was built with it left
+// out), and then pfB_Abuse_v4's set rebuilt as 192.0.2.0/29 (no feed lists 192.0.2.9 any more)
 // WHEN the page locks all three
-// THEN the Outpost puts back 192.0.2.1 and 198.51.100.7, adds nothing for 203.0.113.9, and Core holds no unlock.
+// THEN the Outpost puts back 192.0.2.1 and 198.51.100.7, adds nothing for 192.0.2.9, and Core holds no unlock.
 func TestALockPutsBackOnlyAnAddressAFeedStillLists(t *testing.T) {
 	now := time.Unix(time.Now().Unix(), 0)
 	useWallClock(t, now)
@@ -168,8 +170,11 @@ func TestALockPutsBackOnlyAnAddressAFeedStillLists(t *testing.T) {
 	tables := &fakeTables{}
 	h, _ := newHoles(t, store, nil, tables, t.TempDir())
 	exp := now.Add(time.Hour)
-	unlocks := []update.IPHole{hole("192.0.2.1", "pfB_Abuse_v4", exp), hole("198.51.100.7", "pfB_Spam_v4", exp), hole("203.0.113.9", "pfB_Abuse_v4", exp)}
+	unlocks := []update.IPHole{hole("192.0.2.1", "pfB_Abuse_v4", exp), hole("198.51.100.7", "pfB_Spam_v4", exp), hole("192.0.2.9", "pfB_Abuse_v4", exp)}
 	if _, err := h.set(ipUnlockRequest{Unlocks: unlocks}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Publish("ip-set/Abuse/ipv4", []string{"192.0.2.0/29"}, map[string]any{"action": "deny"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -205,12 +210,12 @@ func TestAnExemptIPUnlockEndsWithoutPuttingTheAddressBack(t *testing.T) {
 	}
 }
 
-// Scenario: an Unlock the Outpost cannot carry out is not held, and is not tried again.
+// Scenario: an Unlock the Outpost cannot carry out is put back at once, is then not held, and is not tried again.
 func TestAnIPUnlockTheOutpostCannotPunchIsNotHeld(t *testing.T) {
 	now := time.Unix(time.Now().Unix(), 0)
 	clk := useWallClock(t, now)
 	store := holeStore(t)
-	tables := &fakeTables{fail: errors.New("pfctl: table does not exist")}
+	tables := &fakeTables{fail: errors.New("pfctl: table does not exist"), failOn: "punch"}
 	dir := t.TempDir()
 	h, _ := newHoles(t, store, nil, tables, dir)
 	if _, err := h.set(ipUnlockRequest{Unlocks: []update.IPHole{hole("192.0.2.1", "pfB_Abuse_v4", now.Add(time.Hour))}}); err == nil {
@@ -222,9 +227,12 @@ func TestAnIPUnlockTheOutpostCannotPunchIsNotHeld(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "ip-unlocks.pending")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the request is still kept (%v), so it would be tried again", err)
 	}
+	if got := tables.did(); !slices.Equal(got, []string{"restore pfB_Abuse_v4 192.0.2.1"}) {
+		t.Errorf("after the failed punch the Outpost ran %q, want the address put back", got)
+	}
 	tables.failWith(nil)
 	clk.set(now.Add(undoRetryMax))
-	if got := tables.did(); len(got) != 0 {
+	if got := tables.did(); len(got) != 1 {
 		t.Errorf("the failed Unlock was tried again: %q", got)
 	}
 }
@@ -234,11 +242,11 @@ func TestAnIPUnlockTheOutpostCannotPunchIsNotHeld(t *testing.T) {
 // GIVEN an Update running
 // WHEN the page unlocks 192.0.2.1 from pfB_Abuse_v4
 // THEN Core answers that the Unlock is queued, Get gives it back as queued, and the Outpost has not been asked yet
-// WHEN the Update ends and Core tries again
+// WHEN the Update ends and its end wakes Core, the clock unmoved
 // THEN the Outpost punches the table and Core holds the unlock.
 func TestAnIPUnlockSentWhileAnUpdateRunsIsQueuedAndCarriedOutAfterIt(t *testing.T) {
 	now := time.Unix(time.Now().Unix(), 0)
-	clk := useWallClock(t, now)
+	useWallClock(t, now)
 	store := holeStore(t)
 	tables := &fakeTables{}
 	gate, end := runningUpdate(t)
@@ -257,7 +265,7 @@ func TestAnIPUnlockSentWhileAnUpdateRunsIsQueuedAndCarriedOutAfterIt(t *testing.
 
 	end()
 	waitFor(t, func() bool { return gate.Hold(func() error { return nil }) == nil })
-	clk.set(now.Add(undoRetryMin))
+	h.wake()
 	waitFor(t, func() bool { return slices.Equal(tables.did(), []string{"punch pfB_Abuse_v4 192.0.2.1"}) })
 	waitFor(t, func() bool { return slices.Equal(storedHoles(t, store), []update.IPHole{want}) })
 	if _, queued, _ := h.get(); queued {
@@ -341,7 +349,7 @@ func TestAnIPUnlockWhoseUndoFailsIsRetried(t *testing.T) {
 	}
 	tried := make(chan struct{}, 8)
 	tables.mu.Lock()
-	tables.fail = errors.New("pfctl: busy")
+	tables.fail = errors.New("pfctl: refused")
 	tables.seen = func(string, string, string) { tried <- struct{}{} }
 	tables.mu.Unlock()
 
