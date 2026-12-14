@@ -902,6 +902,14 @@ foreach (array('existing', 'actual') as $pftype) {
 
 // Canonical action types supported by aggregate aliases; Native intentionally has no firewall rule.
 const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
+
+/**
+ * How long a temporary Unlock lasts, seconds => label (issue #1508, owner 2026-12-14): these presets alone, 5 minutes by
+ * default, 24 hours at most.
+ */
+const PFB_UNLOCK_DURATIONS = [60 => '1 minute', 300 => '5 minutes', 900 => '15 minutes', 3600 => '60 minutes', 86400 => '24 hours'];
+const PFB_UNLOCK_DURATION_DEFAULT = 300;
+
 // Seconds an IP cache row's rDNS answer is kept (issue #3977). Here, above the filterlog daemon's start in this file's top
 // level, which runs before a later constant is defined
 const PFB_IP_CACHE_RDNS_TTL = 86400;
@@ -13805,13 +13813,6 @@ function pfb_dnsbl_unlocks_set(callable $call, array $set): ?string {
 	return pfb_update_core_failure($call('SetTemporaryUnlocks', ['requestId' => bin2hex(random_bytes(16)), 'unlocks' => $unlocks],
 		NULL, PFB_CORE_PAGE_TIMEOUT));
 }
-
-/**
- * How long a temporary Unlock lasts, seconds => label (issue #1508, owner 2026-12-14): these presets alone, 5 minutes by
- * default, 24 hours at most.
- */
-const PFB_UNLOCK_DURATIONS = [60 => '1 minute', 300 => '5 minutes', 900 => '15 minutes', 3600 => '60 minutes', 86400 => '24 hours'];
-const PFB_UNLOCK_DURATION_DEFAULT = 300;
 
 /**
  * The posted Unlock duration in seconds when it is one of PFB_UNLOCK_DURATIONS, otherwise the default.
