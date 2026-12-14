@@ -1,4 +1,4 @@
-"""The shipped SafeSearch list covers every search host it is meant to (issues #4665 and #4673).
+"""The shipped SafeSearch list covers the search hosts it is meant to (issues #4665 and #4673).
 
 pfblockerng_apply.inc turns each `local-zone: "<host>" redirect local-data: "<host> ... CNAME <target>"`
 line of pfb_dnsbl.safesearch.conf into a CNAME row of the Python module's SafeSearch list. DuckDuckGo serves
@@ -40,15 +40,10 @@ def test_every_duckduckgo_search_host_redirects_to_safe_duckduckgo() -> None:
         assert redirects.get(host) == "safe.duckduckgo.com", f"{host}: got {redirects.get(host)!r}"
 
 
-_SAFE_ADDRESS_ROWS = (
-    ("www.google.es", "A", "216.239.38.120"),
-    ("www.google.es", "AAAA", "2001:4860:4802:32::78"),
-    ("yandex.eu", "A", "213.180.193.56"),
-    ("yandex.co.il", "A", "213.180.193.56"),
-)
+# The 4.0 line keeps the Google and Yandex list it shipped before #4673: the hosts added on devel are not added here.
+_DEVEL_ONLY_HOSTS = ("www.google.es", "google.es", "yandex.eu", "yandex.co.il")
 
 
-def test_google_and_yandex_search_domains_answer_with_the_safe_address() -> None:
-    rows = set(re.findall(r'^local-data: "(\S+) (A|AAAA) (\S+)"$', _CONF.read_text(encoding="utf-8"), re.MULTILINE))
-    for row in _SAFE_ADDRESS_ROWS:
-        assert row in rows, f"{row[0]} {row[1]}: not answered with {row[2]}"
+def test_the_hosts_added_on_devel_are_not_on_the_4_0_list() -> None:
+    hosts = set(re.findall(r'^local-data: "(\S+) (?:A|AAAA) \S+"$', _CONF.read_text(encoding="utf-8"), re.MULTILINE))
+    assert hosts.isdisjoint(_DEVEL_ONLY_HOSTS), f"listed: {sorted(hosts.intersection(_DEVEL_ONLY_HOSTS))}"
