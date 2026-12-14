@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"sync"
+	"slices"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
@@ -14,21 +14,18 @@ import (
 )
 
 // maxUnlocks bounds the set of temporary unlocks Core holds, which each request carries whole; a page holding more is refused
-// on every click until a Lock or an Update brings it under.
+// on every click until a Lock or an expiry brings it under.
 const maxUnlocks = 4096
 
 // errNoDNSBLBuild is an unlock asked of a store that holds no dnsbl/manifest: there is nothing to keep it in.
 var errNoDNSBLBuild = errors.New("no DNSBL build")
 
-// unlockMu makes SetTemporaryUnlocks requests one at a time: two clicks at once are no Update to refuse, and without Updates it
-// is the store's one writer.
-var unlockMu sync.Mutex
-
 // unlockMethods are SetTemporaryUnlocks and GetTemporaryUnlocks (issue #4264; owner, 2026-11-24): Core holds the Alerts page's
-// temporary unlocks. Each Lock and Unlock sends the whole set of unlocked domains with their types, and Core republishes dnsbl/manifest with them as its unlock rows,
-// without a whole Update; pfB-DNS takes them through its poll, and the next DNSBL build re-locks them. Root only: the page
-// runs as root, and an unlock lifts a block.
-func unlockMethods(store *resources.Store, gate *update.Gate) map[string]method {
+// temporary unlocks. Each Lock and Unlock sends the whole set of unlocked domains with their types and expiries, and Core republishes dnsbl/manifest with them as its unlock rows,
+// without a whole Update; pfB-DNS takes them through its poll. Each lasts until its expiry, a day at most (issue #1508):
+// Updates keep it, and the ledger temp, which records each before it takes effect, ends it then (dnsblUnlockUndo). Root
+// only: the page runs as root, and an unlock lifts a block.
+func unlockMethods(store *resources.Store, temp *ledger) map[string]method {
 	return map[string]method{
 		"SetTemporaryUnlocks": {mutating: true, call: func(_ context.Context, params []byte) (any, error) {
 			var p struct {
@@ -47,6 +44,7 @@ func unlockMethods(store *resources.Store, gate *update.Gate) map[string]method 
 					fieldError{Field: "unlocks", Message: fmt.Sprintf("at most %d", maxUnlocks)})
 			}
 			var bad []fieldError
+			latest := clockNow().Add(dnsbl.MaxUnlock).Unix()
 			for i, u := range *p.Unlocks {
 				if !feedparse.DomainOK(u.Domain) {
 					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].domain", i), Message: "is not a domain"})
@@ -54,32 +52,44 @@ func unlockMethods(store *resources.Store, gate *update.Gate) map[string]method 
 				if !unlockType.MatchString(u.Type) {
 					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].type", i), Message: "is not a word of at most 64 characters"})
 				}
+				if u.Expires <= 0 || u.Expires > latest {
+					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].expires", i), Message: "is not a time, in Unix seconds, within a day from now"})
+				}
 			}
 			if bad != nil {
-				return nil, newError(codeInvalidArgument, "a domain is not valid; nothing was changed", bad...)
+				return nil, newError(codeInvalidArgument, "an unlock is not valid; nothing was changed", bad...)
 			}
-			if store == nil {
+			if store == nil || temp == nil {
 				return nil, newError(codeUnavailable, "Core holds no temporary unlocks without its resource store (start it with --resource-dir)")
 			}
-			set := func() error {
-				_, ok, err := dnsbl.SetUnlocks(store, *p.Unlocks)
-				if err == nil && !ok && len(*p.Unlocks) > 0 {
-					return errNoDNSBLBuild
+			err := temp.hold(func() error {
+				live := dnsbl.LiveUnlocks(*p.Unlocks, clockNow()) // one past its expiry has ended (issue #1508)
+				held, err := dnsbl.Unlocks(store)
+				if err != nil {
+					return err
 				}
+				// only an unlock the Set adds is recorded (one it keeps was recorded when added), so a Lock never needs the ledger;
+				// a row the ledger lost gets no timer, but every reader serves only unexpired unlocks and an Update drops it
+				var added []tempAction
+				for _, u := range live {
+					if !slices.Contains(held, u) {
+						added = append(added, tempAction{Kind: dnsblUnlockKind, Target: u.Domain, Scope: u.Type, Expires: u.Expires})
+					}
+				}
+				if added != nil {
+					if _, err := store.Current(dnsbl.ManifestID); errors.Is(err, resources.ErrNotFound) {
+						return errNoDNSBLBuild
+					}
+					if err := temp.record(added...); err != nil {
+						return err
+					}
+				}
+				_, _, err = dnsbl.SetUnlocks(store, live)
 				return err
-			}
-			unlockMu.Lock()
-			defer unlockMu.Unlock()
-			// the Updater is the store's other writer: with no Updates, nothing else writes it
-			var err error
-			if gate == nil {
-				err = set()
-			} else {
-				err = gate.Hold(set)
-			}
+			})
 			switch {
 			case errors.Is(err, update.ErrRunning):
-				return nil, newError(codeConflict, "an Update is running, and its end re-locks every temporary unlock; ask again after it")
+				return nil, newError(codeConflict, "an Update is running; ask again after it")
 			case errors.Is(err, errNoDNSBLBuild):
 				return nil, newError(codeConflict, "Core holds no DNSBL build to unlock a domain in; run an Update first")
 			case err != nil:
@@ -101,10 +111,25 @@ func unlockMethods(store *resources.Store, gate *update.Gate) map[string]method 
 			}
 			return struct {
 				Unlocks []dnsbl.Unlock `json:"unlocks"`
-			}{unlocks}, nil
+			}{dnsbl.LiveUnlocks(unlocks, clockNow())}, nil
 		}},
 	}
 }
 
 // unlockType is the Alerts page's DNSBL type, a word as pfb_filter()'s PFB_FILTER_WORD takes it.
 var unlockType = regexp.MustCompile(`^\w{1,64}$`)
+
+// dnsblUnlockKind is the ledger kind of a temporary DNSBL unlock: its target is the domain, its scope the DNSBL type.
+const dnsblUnlockKind = "dnsbl-unlock"
+
+// dnsblUnlockUndo ends one temporary DNSBL unlock in store at its expiry, and has host (nil: none) read the unlocks again
+// after any write it tried: a write that reports an error may still have made the new manifest visible.
+func dnsblUnlockUndo(store *resources.Store, host *pfbDNS) func(tempAction) error {
+	return func(a tempAction) error {
+		wrote, err := dnsbl.EndUnlock(store, dnsbl.Unlock{Domain: a.Target, Type: a.Scope, Expires: a.Expires})
+		if wrote && host != nil {
+			host.tell(func(w *wants) { w.unlocks = true })
+		}
+		return err
+	}
+}

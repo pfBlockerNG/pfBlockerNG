@@ -441,7 +441,14 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		wake = host.platformChanged
 	}
 	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, wake, onUpdateDone...) // nil without --update-cmd
-	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, spoaEng)
+	var temp *ledger                                                                                                                     // nil without --resource-dir
+	if resourceStore != nil {
+		temp = newLedger(resourceStore, gate, map[string]func(tempAction) error{dnsblUnlockKind: dnsblUnlockUndo(resourceStore, host)},
+			logger.Printf)
+		temp.start(ctx)
+		defer temp.close()
+	}
+	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, temp, spoaEng)
 	if loop != nil {
 		maps.Copy(methods, feedCheckMethods(store, loop))
 	}
@@ -517,9 +524,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 }
 
 // coreMethods is every method Core serves, over Core's state directory, its settings, its resource store (nil: none),
-// its Updates (nil: none), and its optional SPOA engine (nil: disabled).
+// its Updates (nil: none), its temporary-action ledger (nil: none), and its optional SPOA engine (nil: disabled).
 func coreMethods(stateDir string, store *settings.Store, resourceStore *resources.Store, sched *scheduler.Scheduler,
-	gate *update.Gate, spoaEng ...*spoaEngine) map[string]method {
+	gate *update.Gate, temp *ledger, spoaEng ...*spoaEngine) map[string]method {
 	var eng *spoaEngine
 	if len(spoaEng) > 0 {
 		eng = spoaEng[0]
@@ -529,7 +536,7 @@ func coreMethods(stateDir string, store *settings.Store, resourceStore *resource
 	maps.Copy(methods, resourceMethods(resourceStore))
 	maps.Copy(methods, updateMethods(stateDir, sched, gate))
 	methods["SettingsChanged"] = pendingNotice(methods["SettingsChanged"], sched)
-	maps.Copy(methods, unlockMethods(resourceStore, gate))
+	maps.Copy(methods, unlockMethods(resourceStore, temp))
 	maps.Copy(methods, spoaMethods(eng))
 	return methods
 }

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
@@ -54,8 +55,8 @@ type DNSBLOut struct {
 	// detects a content change itself, as the IP sets do by their inputs' digests.
 	DNSBLIP []GeoSet
 	Issues  []apply.Issue
-	// Changed is whether this build gave dnsbl/manifest a new generation: a feed, a setting, or a temporary unlock it
-	// re-locked (issue #517). The post hook's PFB_DNSBL_CHANGED takes it with the apply's report.
+	// Changed is whether this build gave dnsbl/manifest a new generation: a feed, a setting, or a temporary unlock that
+	// expired (issues #517, #1508). The post hook's PFB_DNSBL_CHANGED takes it with the apply's report.
 	Changed bool
 }
 
@@ -160,6 +161,16 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		if err != nil && !errors.Is(err, resources.ErrNotFound) {
 			return out, err
 		}
+		// issue #1508: an Update keeps each temporary unlock until its expiry, unless the whitelist it publishes covers it. Unlocks
+		// that cannot be read are not kept, as pfB-DNS serves none it cannot read, and the build goes on.
+		held, err := dnsbl.Unlocks(s.Store)
+		var unreadable []apply.Issue
+		if err != nil {
+			unreadable = []apply.Issue{{Resource: dnsbl.ManifestID, Stage: "apply", Code: "dnsbl_unlocks_unreadable",
+				Message: "the temporary unlocks cannot be read, none is kept: " + oneLine(err)}}
+		}
+		covered := decider.WhitelistCovers(set.Whitelist)
+		set.Unlock = slices.DeleteFunc(dnsbl.LiveUnlocks(held, time.Now()), func(u dnsbl.Unlock) bool { return covered(u.Domain) })
 		res, err := publishDNSBL(s.Store, set)
 		if err != nil {
 			return out, err
@@ -171,7 +182,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		for _, name := range res.Refused {
 			refused[name] = true
 		}
-		out.Issues = publishIssues(feeds, refused, invalid, res.Dropped, ssRefused)
+		out.Issues = append(publishIssues(feeds, refused, invalid, res.Dropped, ssRefused), unreadable...)
 		if s.Snapshot != "" {
 			// Core serves the snapshot (#4303): a failed build is reported and keeps the file it had, which Core keeps serving.
 			if err := decider.WriteSnapshot(s.Snapshot, res.Set, in.Settings["dns"], policy); err != nil {

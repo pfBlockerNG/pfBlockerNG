@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 )
@@ -12,14 +14,16 @@ import (
 // Unlock is one temporary unlock: the domain, and its type, the label the Alerts page shows and sends back on Lock (#3977:
 // Core's set is the page's source of truth). pfB-DNS reads the domain alone.
 type Unlock struct {
-	Domain string `json:"domain"`
-	Type   string `json:"type"`
+	Domain  string `json:"domain"`
+	Type    string `json:"type"`
+	Expires int64  `json:"expires,omitempty"` // Unix seconds: the unlock ends at this time (issue #1508)
 }
 
 type unlockRow struct {
-	Kind   string `json:"kind"`
-	Domain string `json:"domain"`
-	Type   string `json:"type,omitempty"`
+	Kind    string `json:"kind"`
+	Domain  string `json:"domain"`
+	Type    string `json:"type,omitempty"`
+	Expires int64  `json:"expires,omitempty"`
 }
 
 // Unlocks are the unlock rows of the current dnsbl/manifest, in row order: the temporary unlocks Core holds. A store that
@@ -39,15 +43,30 @@ func Unlocks(store *resources.Store) ([]Unlock, error) {
 			return nil, err
 		}
 		if r.Kind == "unlock" {
-			out = append(out, Unlock{Domain: r.Domain, Type: r.Type})
+			out = append(out, Unlock{Domain: r.Domain, Type: r.Type, Expires: r.Expires})
 		}
 	}
 	return out, nil
 }
 
+// MaxUnlock is the longest an unlock lasts (issue #1508, owner 2026-12-14).
+const MaxUnlock = 24 * time.Hour
+
+// LiveUnlocks are the unlocks whose expiry is after now, in their order: an unlock ends at its expiry, and one with no expiry
+// has ended.
+func LiveUnlocks(unlocks []Unlock, now time.Time) []Unlock {
+	live, t := []Unlock{}, now.Unix()
+	for _, u := range unlocks {
+		if u.Expires > t {
+			live = append(live, u)
+		}
+	}
+	return live
+}
+
 // SetUnlocks republishes dnsbl/manifest with unlocks as its unlock rows, and its other rows and its metadata as they are
-// (issue #4264): the Alerts page's temporary unlocks, which Core holds and pfB-DNS takes through its poll. The next DNSBL
-// build publishes no unlock row, which re-locks them. A store that holds no manifest has nothing to unlock in: nothing is
+// (issue #4264): the Alerts page's temporary unlocks, which Core holds and pfB-DNS takes through its poll. A DNSBL build
+// keeps the unexpired ones (issue #1508). A store that holds no manifest has nothing to unlock in: nothing is
 // written, and ok is false. The same unlocks again advance no generation. The caller is the store's one writer (it holds
 // the Update gate).
 func SetUnlocks(store *resources.Store, unlocks []Unlock) (generation uint64, ok bool, err error) {
@@ -71,7 +90,7 @@ func SetUnlocks(store *resources.Store, unlocks []Unlock) (generation uint64, ok
 		}
 	}
 	for _, u := range unlocks {
-		rows = append(rows, jsonLine(unlockRow{"unlock", u.Domain, u.Type}))
+		rows = append(rows, jsonLine(unlockRow{"unlock", u.Domain, u.Type, u.Expires}))
 	}
 	var raw map[string]json.RawMessage // kept verbatim: the same rows advance no generation
 	if err := json.Unmarshal(cur.Metadata, &raw); err != nil {
@@ -85,6 +104,22 @@ func SetUnlocks(store *resources.Store, unlocks []Unlock) (generation uint64, ok
 		return 0, false, err
 	}
 	return generation, true, nil
+}
+
+// EndUnlock republishes dnsbl/manifest without u, the one temporary unlock Core undoes at its expiry (issue #1508): a row
+// with the same domain, type and expiry. tried is whether the manifest held it, so a write was tried. The caller is the
+// store's one writer.
+func EndUnlock(store *resources.Store, u Unlock) (tried bool, err error) {
+	held, err := Unlocks(store)
+	if err != nil {
+		return false, err
+	}
+	kept := slices.DeleteFunc(slices.Clone(held), func(h Unlock) bool { return h == u })
+	if len(kept) == len(held) {
+		return false, nil
+	}
+	_, _, err = SetUnlocks(store, kept)
+	return true, err
 }
 
 // currentManifest is the current dnsbl/manifest and its rows; resources.ErrNotFound when the store holds none.

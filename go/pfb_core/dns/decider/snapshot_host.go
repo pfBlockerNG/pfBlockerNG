@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"maps"
 	"runtime"
+	"strings"
 	"sync"
 )
 
@@ -78,6 +79,28 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 	next.noAAAADB, next.gpListDB, next.gpNetDB, next.gpConfigured = o.tables.noAAAADB, o.tables.gpListDB, o.tables.gpNetDB, o.tables.gpListDB
 	m.finishSnapshot(&next, &set, m.dnsblStatsWanted(&set))
 	return &next
+}
+
+// WhitelistCovers reports, for each unlock domain, whether whitelist alone allows every name the unlock allows once compose
+// merges it (issue #1508): the unlock's normalised domain is a whitelist entry (a wildcard one for a wildcard unlock), or lies
+// under a wildcard one.
+func WhitelistCovers(whitelist []string) func(domain string) bool {
+	white := dnsblNormaliseWhitelist(whitelist, nil, "")
+	return func(domain string) bool {
+		for name, unlock := range dnsblNormaliseWhitelist([]string{domain}, nil, "") {
+			for k := name; ; {
+				if entry, ok := white[k]; ok && ((k == name && !whiteEntryWildcard(unlock)) || whiteEntryWildcard(entry)) {
+					return true
+				}
+				dot := strings.IndexByte(k, '.')
+				if dot < 0 {
+					return false
+				}
+				k = k[dot+1:]
+			}
+		}
+		return false
+	}
 }
 
 // swap composes (compose) and swaps in one generation; the caller holds o.mu. A swap the module refuses (it is closing)

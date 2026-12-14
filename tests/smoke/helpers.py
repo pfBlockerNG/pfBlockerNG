@@ -1289,9 +1289,29 @@ def dnsbl_unlocks(vm: SmokeVM) -> dict[str, str]:
     return {u["domain"]: u["type"] for u in (reply["body"] or {}).get("unlocks") or []}
 
 
+def guest_now(vm: SmokeVM) -> int:
+    """The guest's clock, in Unix seconds: Core judges an unlock's expiry by it."""
+    result = vm.ssh("/bin/date", "+%s")
+    if result.returncode != 0:
+        raise RuntimeError(f"guest_now: date failed: rc={result.returncode} {result.stderr!r}")
+    return int(result.stdout.strip())
+
+
+def dnsbl_unlock_expiries(vm: SmokeVM) -> dict[str, int]:
+    """The expiry, in the guest's Unix seconds, of each temporary DNSBL unlock Core holds (issue #1508)."""
+    reply = core_call(vm, "GetTemporaryUnlocks", {})
+    if reply["status"] != 200:
+        raise RuntimeError(f"GetTemporaryUnlocks did not answer 200: {reply}")
+    return {u["domain"]: u["expires"] for u in (reply["body"] or {}).get("unlocks") or []}
+
+
 def set_dnsbl_unlocks(vm: SmokeVM, unlocks: dict[str, str]) -> None:
-    """Hand Core this whole set of temporary DNSBL unlocks (``SetTemporaryUnlocks``), domain -> type."""
-    rows = [{"domain": d, "type": t} for d, t in unlocks.items()]
+    """Hand Core this whole set of temporary DNSBL unlocks (``SetTemporaryUnlocks``), domain -> type.
+
+    Each lasts an hour from the guest's clock.
+    """
+    expires = guest_now(vm) + 3600
+    rows = [{"domain": d, "type": t, "expires": expires} for d, t in unlocks.items()]
     reply = core_call(vm, "SetTemporaryUnlocks", {"requestId": uuid.uuid4().hex, "unlocks": rows})
     if reply["status"] != 200:
         raise RuntimeError(f"SetTemporaryUnlocks did not answer 200: {reply}")
@@ -4722,7 +4742,9 @@ def force_ip_refetch(vm: SmokeVM, header: str, *, timeout: float = 30.0) -> None
         raise RuntimeError(f"force_ip_refetch({header}) failed: rc={result.returncode} {result.stderr!r}")
 
 
-def dnsbl_alert_lock_toggle(vm: SmokeVM, domain: str, action: str, *, timeout: float = 300.0) -> None:
+def dnsbl_alert_lock_toggle(
+    vm: SmokeVM, domain: str, action: str, *, seconds: int = 300, timeout: float = 300.0
+) -> None:
     """Drive the alerts-page temporary Lock/Unlock for a DNSBL ``domain`` (#51, #3977).
 
     The per-alert temporary Unlock/Lock has NO CLI verb: it is the ``pfblockerng_alerts.php`` ``dnsbl_remove`` web
@@ -4731,7 +4753,8 @@ def dnsbl_alert_lock_toggle(vm: SmokeVM, domain: str, action: str, *, timeout: f
     ``SetTemporaryUnlocks`` answers, with no restart. We run the SAME two production functions over ``pfSsh.php``.
 
     ``action`` is one of the four icon labels: ``'unlock'`` / ``'relock'`` (temporarily allow, block->allow) or
-    ``'lock'`` / ``'reunlock'`` (re-block, allow->block). On return pfB-DNS serves the changed set.
+    ``'lock'`` / ``'reunlock'`` (re-block, allow->block). On return pfB-DNS serves the changed set. An unlock lasts
+    ``seconds`` (issue #1508), as the page's Unlock duration does.
     """
     if action not in ("unlock", "lock", "relock", "reunlock"):
         raise ValueError(f"action must be one of unlock/lock/relock/reunlock, got {action!r}")
@@ -4739,7 +4762,8 @@ def dnsbl_alert_lock_toggle(vm: SmokeVM, domain: str, action: str, *, timeout: f
         "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
         "pfb_global();\n"
         f"$ua = pfb_dnsbl_unlock_action({_php_str(action)});\n"
-        f"$error = pfb_dnsbl_unlock_toggle('pfb_core_call', $ua['mode'], {_php_str(domain)}, 'DNSBL');\n"
+        f"$error = pfb_dnsbl_unlock_toggle('pfb_core_call', $ua['mode'], {_php_str(domain)}, 'DNSBL',"
+        f" time() + {int(seconds)});\n"
         "echo $error === NULL ? 'OK' : \"ERROR: {$error}\";"
     )
     result = php_eval(vm, snippet, timeout=timeout)

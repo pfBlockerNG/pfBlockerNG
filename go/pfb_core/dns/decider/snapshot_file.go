@@ -171,7 +171,6 @@ func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 		pslFeedPrivatePolicy: privatePolicy,
 		pslFeedIcannPolicy:   icannPolicy,
 		userWhitelist:        set.Whitelist,
-		userUnlock:           set.Unlock,
 		regexCap:             settings.regexCap,
 		builtinLogFlag:       set.BuiltinLogFlag,
 	}

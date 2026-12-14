@@ -554,6 +554,10 @@ marker and the module inputs PHP wrote for pfB-DNS are removed. The temporary un
 `dnsbl/manifest` with the `unlock` rows, and the re-lock at the end of an Update is Core's, so the Outpost apply neither reads
 nor re-locks them and PHP's `/tmp/dnsbl_unlock` store is gone.*
 
+*Amendment 2026-12-14 (issue #1508): an Update no longer re-locks the temporary unlocks. Its DNSBL build keeps every
+unexpired unlock, and Core ends each at its own expiry from its ledger of temporary actions
+([`SetTemporaryUnlocks`](../misc/core-api-protocol.md#settemporaryunlocks)).*
+
 ### 10. Logs
 
 The Update transcript is `update.log`, as today. The Core Updater also appends its lines to the package's main log, whose path

@@ -1185,9 +1185,7 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 
 		// #3977: an apply Update republishes the DNSBL data with the whitelist or TLD Exclusion entry, and pfB-DNS takes it
-		// on its next poll of Core. The same build re-locks every temporary unlock (issue #2670). When Core answers
-		// `conflict`, the running Update's build re-locks the unlock before the pending apply publishes the entry, so the
-		// domain can be blocked until that apply runs.
+		// on its next poll of Core. The same build ends the temporary unlock of a domain the whitelist now covers (issue #1508).
 		$apply_error = pfb_apply_update_start('pfb_core_call');
 		$savemsg .= ' ' . ($apply_error ?? gettext('It takes effect within about 10 seconds, when pfB-DNS next reads it from pfBlockerNG Core.'));
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
@@ -1275,11 +1273,6 @@ if (isset($_POST) && !empty($_POST)) {
 						// was dead (the resolver builds from the manifest, not that CSV).
 						$dnsbl_py_changes = TRUE;
 					}
-				}
-
-				// Remove the Domain from Core's temporary unlocks (#3977)
-				if (isset($dnsbl_unlock[$entry])) {
-					pfb_dnsbl_unlock_toggle('pfb_core_call', 'lock', $entry, $dnsbl_unlock[$entry]);
 				}
 
 				$data = '';
@@ -1461,12 +1454,16 @@ if (isset($_POST) && !empty($_POST)) {
 		$ua = pfb_dnsbl_unlock_action($action);
 		if ($ua['mode'] !== '') {
 			// #3977: Core holds the set; pfB-DNS takes it on its next poll, and clears its own decision cache then.
-			$unlock_error = pfb_dnsbl_unlock_toggle('pfb_core_call', $ua['mode'], $domain, $dnsbl_type);
+			$unlock_duration = pfb_unlock_duration($_POST['unlock_duration'] ?? NULL);
+			$unlock_error = pfb_dnsbl_unlock_toggle('pfb_core_call', $ua['mode'], $domain, $dnsbl_type, time() + $unlock_duration);
 		}
 
 		// sprintf with the (domain-filtered, so '%'-free) name; an unknown action's
 		// empty 'msg' yields an empty savemsg.
 		$savemsg = sprintf($ua['msg'], $domain);
+		if ($ua['mode'] === 'unlock') {
+			$savemsg .= sprintf(gettext(' It ends on its own after %s.'), PFB_UNLOCK_DURATIONS[$unlock_duration]);
+		}
 		if ($ua['mode'] !== '') {
 			$savemsg = $unlock_error === NULL ? $savemsg . gettext(' It takes effect within about 10 seconds, when pfB-DNS next reads it from pfBlockerNG Core.')
 			    : sprintf(gettext('The Domain [ %s ] was not changed: '), $domain) . $unlock_error;
@@ -2572,7 +2569,7 @@ function convert_dnsbl_log($mode, $fields) {
 	$unlock_dom = '&nbsp;&nbsp;&nbsp;';
 
 
-	$tnote = "\n\nNote:&emsp;&#8226; Unlocking is temporary; the next DNSBL reload locks the Domain again.\n"
+	$tnote = "\n\nNote:&emsp;&#8226; Unlocking is temporary; it ends on its own after the Unlock duration.\n"
 		. "&emsp;&emsp;&emsp;&nbsp;&#8226; Review Threat Source ( i ) Icon for Domain details.\n"
 		. "&emsp;&emsp;&emsp;&nbsp;&#8226; Clear your Browser and OS cache after each Lock/Unlock!";
 
@@ -4176,6 +4173,16 @@ if (!$alert_summary) {
 	));
 	$section->add($group);
 
+	// issue #1508: how long a Domain Unlock lasts
+	$section = new Form_Section('Temporary Unlock');
+	$section->addInput(new Form_Select(
+		'unlock_duration',
+		'Unlock duration',
+		(string) PFB_UNLOCK_DURATION_DEFAULT,
+		PFB_UNLOCK_DURATIONS
+	))->setHelp('How long a Domain Unlock lasts. It ends on its own; Re-Lock ends it earlier.');
+	$form->add($section);
+
 	$form->addGlobal(new Form_Input('domain', 'domain', 'hidden', ''));
 	$form->addGlobal(new Form_Input('dnsbl_customlist', 'dnsbl_customlist', 'hidden', ''));
 	$form->addGlobal(new Form_Input('table', 'table', 'hidden', ''));
@@ -4226,12 +4233,17 @@ if (!$alert_summary):
 	<?php
 			foreach ($data[0] as $entry => $type) {
 				$kind = ($key == 0) ? 'ip' : 'dnsbl';
+				$until = '';
+				if ($kind === 'dnsbl') { // issue #1508: each domain unlock shows when it ends
+					$until = ' (until ' . date('Y-m-d H:i', $type['expires']) . ')';
+					$type = $type['type'];
+				}
 				$actions = pfb_alerts_unlocked_entry_actions($kind, (string) $entry, (string) $type, $clists);
 				$alert = $actions['alert'];
 				$unlock = $actions['unlock'];
 				$supp = $actions['supp'];
 
-				print ("<tr><td>&nbsp;{$alert}&emsp;{$unlock}&emsp;{$supp}&emsp;" . htmlspecialchars($entry) . "</td><td>" . htmlspecialchars($type) . "</td></tr>");
+				print ("<tr><td>&nbsp;{$alert}&emsp;{$unlock}&emsp;{$supp}&emsp;" . htmlspecialchars($entry) . "</td><td>" . htmlspecialchars($type . $until) . "</td></tr>");
 			}
 	?>
 			</tbody>
@@ -5133,6 +5145,12 @@ events.push(function() {
 			pr.removeClass('fa-solid fa-undo').addClass('fa-solid fa-pause-circle').attr('title', 'Pause Alerts Refresh');
 		}
 	})
+
+	// issue #1508: a reloaded page selects the default duration again, so a chosen one stops the auto-refresh
+	$('#unlock_duration').on('change', function() {
+		$('meta[http-equiv=refresh]').remove();
+		window.stop(); // the browser keeps a reload it already scheduled when its tag is removed
+	});
 
 
 	$('[id^=DNSBLWT]').click(function(event) {
