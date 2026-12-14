@@ -20114,6 +20114,11 @@ if (isset($argv[1]) && $argv[1] == 'core_counters') {
 	pfb_global();
 	exit(pfb_core_counters(array_slice($argv, 2)));
 }
+// Core's iphole job (issue #1508): punch or restore one address in one table, as Core directs.
+if (isset($argv[1]) && $argv[1] == 'core_iphole') {
+	pfb_global();
+	exit(pfb_ip_hole_run($pfb['pfctl'], $pfb['aliasdir'], $pfb['outpostdir'], (string) ($argv[2] ?? ''), (string) ($argv[3] ?? ''), (string) ($argv[4] ?? '')));
+}
 
 // Remove owned firewall objects (VIP, NAT, filter rules) BEFORE the config reference data is
 // wiped by pfb_remove_config_settings(). Catches orphans that the normal disable teardown missed.

@@ -8426,6 +8426,67 @@ function pfb_live_punch_run(string $pfctl, string $aliasdir, string $dbdir, stri
 }
 
 /**
+ * Core's iphole job (issue #1508, owner 2026-12-14): Core decides when an address leaves or re-enters a table, and this carries
+ * it out, changing the live pf table and the table's alias file (the mirror a filter reload serves) together under the
+ * feed-pass lock. 'punch' takes $ip out of both (pfb_live_punch_run(): the rest of each containing entry is added first, the
+ * entry deleted last; the mirror is carved the same way); 'restore' adds $ip to both (pfb_pfctl_checked_op()). Nothing here
+ * decides whether to act: a failure is the exit status, which Core retries or reports.
+ *
+ * NOT pure -- execs pfctl, writes the mirror, takes the feed-pass lock.
+ *
+ * @return int 0 done; 1 pf or the mirror refused, as stderr says; 2 arguments outside the job; 75 another pass holds the
+ *             feed-pass lock (EX_TEMPFAIL)
+ */
+function pfb_ip_hole_run(string $pfctl, string $aliasdir, string $dbdir, string $op, string $table, string $ip): int
+{
+	if (($op !== 'punch' && $op !== 'restore') || preg_match('/^pfB_\w{1,24}_v[46]$/', $table) !== 1
+	    || filter_var($ip, FILTER_VALIDATE_IP) === FALSE) {
+		fwrite(STDERR, "iphole: give punch or restore, a pfBlockerNG table and an address.\n");
+		return 2;
+	}
+	$was_held  = isset($GLOBALS['pfb_feed_pass_lock']) && is_resource($GLOBALS['pfb_feed_pass_lock']);
+	$contended = FALSE;
+	if (!pfb_feed_pass_acquire($contended)) {
+		fwrite(STDERR, $contended ? "iphole: another pass holds the feed-pass lock.\n" : "iphole: the feed-pass lock cannot be taken.\n");
+		return $contended ? 75 : 1;
+	}
+	try {
+		$mirror  = "{$aliasdir}/{$table}.txt";
+		$applied = file_exists($mirror) ? @file_get_contents($mirror) : '';
+		if ($applied === FALSE) {
+			fwrite(STDERR, "iphole: the alias file {$mirror} cannot be read.\n");
+			return 1;
+		}
+		$rows = pfb_canonical_alias_set($applied);
+		if ($op === 'punch') {
+			$live = pfb_live_punch_run($pfctl, $aliasdir, $dbdir, $table, $ip);
+			if ($live['status'] !== 'applied' && $live['status'] !== 'not_blocked') {
+				fwrite(STDERR, "iphole: the punch of {$ip} in {$table} failed: {$live['status']} {$live['fail']}\n");
+				return 1;
+			}
+			$plan = pfb_live_punch_plan($ip, $rows);
+			$rows = array_merge(array_diff($rows, $plan['delete']), $plan['add']);
+		} else {
+			$live = pfb_pfctl_checked_op($pfctl, $table, 'add', $ip);
+			if (!$live['ok']) {
+				fwrite(STDERR, "iphole: the add of {$ip} to {$table} failed: {$live['fail']}\n");
+				return 1;
+			}
+			$rows[] = $ip;
+		}
+		if (!pfb_write_canonical_alias($mirror, pfb_canonical_alias_set(implode("\n", $rows)))) {
+			fwrite(STDERR, "iphole: the alias file {$mirror} cannot be written.\n");
+			return 1;
+		}
+		return 0;
+	} finally {
+		if (!$was_held) {
+			pfb_feed_pass_release();
+		}
+	}
+}
+
+/**
  * Whether Reports/Alerts addwhitelistdom must append to the DNSBL whitelist.
  *
  * Decode keys are the line host: exact "example.com" vs wildcard ".example.com".

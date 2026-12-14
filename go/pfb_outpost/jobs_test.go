@@ -373,3 +373,45 @@ func TestAHookRequestWithALargeEnvironmentRuns(t *testing.T) {
 	}
 	outcome(t, ctrl)
 }
+
+// issue #1508: Core's iphole job runs its program with an operation, a pfBlockerNG table and an address the Outpost checked;
+// anything else is refused and runs nothing.
+func TestTheIPHoleJobRunsItsProgramWithACheckedOperationTableAndAddress(t *testing.T) {
+	const ran = "#!/bin/sh\necho \"$0 $*\"\ntouch \"$RAN\"\n"
+	dir := jobRoot(t, map[string]string{"pfb_core_iphole.sh": ran})
+	t.Setenv("RAN", filepath.Join(dir, "ran"))
+	for _, args := range [][]string{
+		{"punch", "pfB_Abuse_v4", "192.0.2.1"},
+		{"restore", "pfB_Deny_Aggregated_v6", "2001:db8::1"},
+	} {
+		ctrl, out := startJob(t, dir, link.Job{Name: "iphole", Args: args})
+		if o := outcome(t, ctrl); o.Exit != 0 || o.Err != "" {
+			t.Errorf("%q: outcome %+v, want exit 0", args, o)
+		}
+		if got, want := line(t, bufio.NewReader(out)), dir+"/pfb_core_iphole.sh "+strings.Join(args, " "); got != want {
+			t.Errorf("ran %q, want %q", got, want)
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, "ran")); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range []link.Job{
+		{Name: "iphole"},
+		{Name: "iphole", Args: []string{"flush", "pfB_Abuse_v4", "192.0.2.1"}},
+		{Name: "iphole", Args: []string{"punch", "pfB_Abuse_v4", "192.0.2.0/24"}},
+		{Name: "iphole", Args: []string{"punch", "pfB_Abuse_v4", "fe80::1%em0"}},
+		{Name: "iphole", Args: []string{"punch", "pfB_Abuse_v6", "192.0.2.1"}},
+		{Name: "iphole", Args: []string{"punch", "crowdsec_blacklists", "192.0.2.1"}},
+		{Name: "iphole", Args: []string{"punch", "pfB_x;y_v4", "192.0.2.1"}},
+		{Name: "iphole", Args: []string{"punch", "pfB_Abuse_v4", "192.0.2.1", "extra"}},
+		{Name: "iphole", Args: []string{"punch", "pfB_Abuse_v4", "192.0.2.1"}, Env: []string{"PFB_X=1"}},
+	} {
+		ctrl, _ := startJob(t, dir, j)
+		if o := outcome(t, ctrl); o.Exit != 126 || o.Err == "" {
+			t.Errorf("%+v: outcome %+v, want refused (126 and why)", j, o)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ran")); err == nil {
+		t.Error("a refused iphole job ran")
+	}
+}
