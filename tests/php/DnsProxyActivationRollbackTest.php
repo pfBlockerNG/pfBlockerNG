@@ -48,6 +48,7 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversFunction('pfb_dns_proxy_roll_back')]
 #[CoversFunction('pfb_dns_proxy_confirm_ready')]
+#[CoversFunction('pfb_dns_proxy_follow_start')]
 #[CoversFunction('pfb_dns_proxy_ensure_running')]
 #[CoversFunction('pfb_dns_proxy_restart')]
 #[CoversFunction('pfblockerng_tick')]
@@ -2321,6 +2322,37 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		$startup = array_values(array_filter($this->notices(), static fn (array $notice): bool => $notice['id'] === 'pfBlockerNG DNS Proxy startup'));
 		$this->assertCount(1, $startup, 'one startup notice');
 		$this->assertStringNotContainsString('old error', $startup[0]['notice'], 'an older start\'s error is never blamed on this one');
+		if ($quote === '') {
+			$this->assertStringNotContainsString('last gateway error', $startup[0]['notice']);
+		} else {
+			$this->assertStringContainsString($quote, $startup[0]['notice']);
+		}
+	}
+
+	#[DataProvider('gatewayErrorsAroundTheStart')]
+	public function testAFollowUpsRollbackQuotesOnlyTheGatewayErrorOfItsOwnStart(array $before, array $after, string $quote): void
+	{
+		// Given a start on record, still loading when its confirmation ended, and a log with an older start's error before its size
+		$this->activate(TRUE);
+		$this->proxyStartFails();
+		file_put_contents((string) $GLOBALS['pfb']['dns_proxy_start_child'], "4242\n");
+		$log = $GLOBALS['pfb']['dns_proxy_log'];
+		try {
+			file_put_contents($log, implode("\n", $before) . "\n");
+			$since = pfb_dns_proxy_log_size();
+			file_put_contents($log, implode("\n", $after) . "\n", FILE_APPEND);
+
+			// When its follow-up finds the child replaced
+			pfb_dns_proxy_follow_start($since);
+		} finally {
+			@unlink($log);
+		}
+
+		// Then it rolls back, and the startup notice names only this start's own gateway error
+		$this->assertResolverIsTheOriginal('rolled back');
+		$startup = array_values(array_filter($this->notices(), static fn (array $notice): bool => $notice['id'] === 'pfBlockerNG DNS Proxy startup'));
+		$this->assertCount(1, $startup, 'one startup notice');
+		$this->assertStringNotContainsString('old error', $startup[0]['notice'], "an older start's error is never blamed on this one");
 		if ($quote === '') {
 			$this->assertStringNotContainsString('last gateway error', $startup[0]['notice']);
 		} else {

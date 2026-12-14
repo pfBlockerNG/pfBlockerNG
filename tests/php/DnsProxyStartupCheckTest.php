@@ -1250,15 +1250,18 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
 		$this->proxyLivesButNeverServes();
 		$GLOBALS['pfb_test_mwexec_bg'] = [];
+		$this->log("pfb_dns_gateway: an earlier start's error");
+		$since = pfb_dns_proxy_log_size();
 		[$clock, $confirm] = $this->clockedConfirm();
 
 		// When the activation that made the start confirms it
-		$this->assertFalse($confirm(pfb_dns_proxy_log_size()));
+		$this->assertFalse($confirm($since));
 
-		// Then one follow-up runs detached, capped by timeout(1) in --foreground mode (a rollback restarts Unbound, which must outlive it)
+		// Then one follow-up runs detached, capped by timeout(1) in --foreground mode (a rollback restarts Unbound, which must outlive
+		// it), told the log's size from before the start, so that its rollback quotes only this start's own error
 		$this->assertCount(1, $GLOBALS['pfb_test_mwexec_bg']);
 		$this->assertMatchesRegularExpression(
-			'#^/usr/bin/timeout --foreground -s TERM -k 5 [1-9][0-9]* /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng\.inc dns_follow$#',
+			'#^/usr/bin/timeout --foreground -s TERM -k 5 [1-9][0-9]* /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng\.inc dns_follow ' . $since . '$#',
 			$GLOBALS['pfb_test_mwexec_bg'][0]
 		);
 	}
