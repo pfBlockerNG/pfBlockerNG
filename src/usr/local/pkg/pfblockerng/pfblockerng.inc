@@ -6425,13 +6425,24 @@ function pfb_dns_proxy_child(): ?int {
  * Wait (bounded, PFB_DNS_PROXY_START_WAIT: 60 s) for the proxy to serve (pfb_dns_proxy_serving_ready()): start_service() and
  * restart_service() return before the new proxy has bound anything. NEVER call it with the DNS config lock held.
  *
- * @param int|null $first set to the first gateway child the wait saw (pfb_dns_proxy_child()), NULL when it saw none
+ * @param int|null $first set to the first live gateway child the wait saw (pfb_dns_proxy_child()), NULL when it saw none: a pidfile
+ *        that still names a dead earlier child is not the start's (issue #4671)
+ * @param bool $record write that child to $pfb['dns_proxy_start_child'] as soon as it is seen, so a check made meanwhile (the cron
+ *        tick) judges the same start
  */
-function pfb_dns_proxy_await_ready(?int &$first = NULL): bool {
+function pfb_dns_proxy_await_ready(?int &$first = NULL, bool $record = FALSE): bool {
+	global $pfb;
+
 	$first = NULL;
 	$deadline = hrtime(TRUE) + PFB_DNS_PROXY_START_WAIT * 1000000000;
 	while (!pfb_dns_proxy_serving_ready()) {
-		$first ??= pfb_dns_proxy_child();
+		if ($first === NULL && pfb_dns_proxy_running() && ($first = pfb_dns_proxy_child()) !== NULL && $record) {
+			// Whole or not at all, through a staging file of this process's own, so that a check never reads it empty or mixed
+			$staging = "{$pfb['dns_proxy_start_child']}." . getmypid() . '.tmp';
+			if (@file_put_contents($staging, "{$first}\n") !== FALSE) {
+				@rename($staging, $pfb['dns_proxy_start_child']);
+			}
+		}
 		if (hrtime(TRUE) >= $deadline) {
 			return FALSE;
 		}
@@ -6458,22 +6469,17 @@ function pfb_dns_proxy_confirm_ready(?int $since = NULL): bool {
 
 	// The stored snapshot before the wait: the rollback acts only while it is still that one
 	$expected_saved = (string) PfbConfig::read('dns/pfb_dns_saved');
-	if (pfb_dns_proxy_await_ready($first)) {
+	if (pfb_dns_proxy_await_ready($first, $since !== NULL)) {
 		pfb_dns_proxy_startup_check(TRUE, $since);
 		return TRUE;
 	}
 	// issue #4671: a large DNSBL can take minutes to load. daemon(8) starts a new child for a gateway that exits (a failure, or its own
 	// 300 s ready bound), so the start is still being made only while the live child is the one it began with and is not READY: for
-	// the confirmation that made the start, the first child its wait saw; for a later check, the one that confirmation recorded
-	$record = $pfb['dns_proxy_start_child'];
-	$stored = trim((string) @file_get_contents($record));
+	// the confirmation that made the start, the first live child its wait saw; for a later check, the one that confirmation recorded
+	$stored = trim((string) @file_get_contents($pfb['dns_proxy_start_child']));
 	$began = ($since !== NULL) ? $first : (ctype_digit($stored) ? (int) $stored : NULL);
 	$child = isvalidpid($pfb['dns_proxy_pidfile']) ? pfb_dns_proxy_child() : NULL;
 	if ($child !== NULL && $child === $began && !pfb_dns_proxy_ready()) {
-		// Whole or not at all, so that a check reading it meanwhile never finds it empty
-		if ($since !== NULL && @file_put_contents("{$record}.tmp", "{$child}\n") !== FALSE) {
-			@rename("{$record}.tmp", $record);
-		}
 		pfb_dns_proxy_startup_check(FALSE, $since, TRUE);
 		return FALSE;
 	}
@@ -6694,12 +6700,12 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL, bool $star
 		return;
 	}
 	$id = 'pfBlockerNG DNS Proxy startup';
-	// Closes the rows of the id other than $keep (the text this check files; '' = none), or with $starting only those that say the proxy
-	// is still starting (issue #4671): a row that says so never stands beside a later outcome of the start
-	$closeRows = static function (string $keep = '', bool $starting = FALSE) use ($id): void {
+	// Closes the rows of the id other than $keep (the text this check files; '' = none), or with $onlyStarting only those that say the
+	// proxy is still starting (issue #4671): a row that says so never stands beside a later outcome of the start
+	$closeRows = static function (string $keep = '', bool $onlyStarting = FALSE) use ($id): void {
 		foreach (get_notices() ?: [] as $key => $row) {
 			$text = $row['notice'] ?? '';
-			if (($row['id'] ?? NULL) === htmlentities($id) && $text !== htmlentities($keep) && (!$starting || str_contains($text, 'is still starting'))) {
+			if (($row['id'] ?? NULL) === htmlentities($id) && $text !== htmlentities($keep) && (!$onlyStarting || str_contains($text, 'is still starting'))) {
 				close_notice($key);
 			}
 		}
@@ -6707,17 +6713,7 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL, bool $star
 
 	$problems = [];
 	$judged = FALSE;
-	if (!$ready) {
-		$error = '';
-		foreach ($starting ? [] : pfb_dns_proxy_log_lines($since) as $line) {
-			if (str_starts_with($line, 'pfb_dns_gateway:')) {
-				$error = $line;
-			}
-		}
-		$problems[] = $starting ? 'the DNS proxy is still starting' :
-		    'pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s' . (($error === '') ? '' : " (last gateway error: {$error})");
-	} else {
-		$starting = FALSE;
+	if ($ready) {
 		$listeners = pfb_dns_proxy_listener_list();
 		$judged = ($listeners !== NULL);
 		if ($listeners !== NULL) {
@@ -6730,6 +6726,17 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL, bool $star
 				}
 			}
 		}
+	} elseif ($starting) {
+		$problems[] = 'the DNS proxy is still starting';
+	} else {
+		$error = '';
+		foreach (pfb_dns_proxy_log_lines($since) as $line) {
+			if (str_starts_with($line, 'pfb_dns_gateway:')) {
+				$error = $line;
+			}
+		}
+		$problems[] = 'pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s' .
+		    (($error === '') ? '' : " (last gateway error: {$error})");
 	}
 	if ($saved !== NULL) {
 		$warnings = [];
@@ -6867,7 +6874,7 @@ function pfb_dns_proxy_roll_back(?string $what = NULL, ?string $next = NULL, ?st
 		}
 		if ($not_ready) {
 			// Diagnosed once the guard has won, and before the restore consumes the snapshot: the check's listener warnings need it, while its gateway last-error lookup reads the log only
-			pfb_dns_proxy_startup_check(FALSE, $since, FALSE);
+			pfb_dns_proxy_startup_check(FALSE, $since);
 			pfb_logger("\nNot completed: the DNS proxy did not become ready within " . PFB_DNS_PROXY_START_WAIT . ' s', 2);
 		}
 

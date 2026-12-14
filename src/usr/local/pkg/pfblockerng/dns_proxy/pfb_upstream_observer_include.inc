@@ -37,7 +37,7 @@
  * bounded by timeout(1) (420 s: an outer salvage deadline, not a proved bound on normal completion; the components include the 60 s
  * readiness budget, a rollback's 60 s operation-lock wait, the config-lock and proxy-stop waits it bounds and its Unbound restarts; untimed
  * pfBlockerNG mount/umount execs and pfSense services_unbound_configure() are outside any total), confirms the start as an apply does, told the gateway log's size from before the start:
- * a start with problems gets the pfB-DNS startup notice, and one that does not become ready is rolled back
+ * a start with problems gets the pfB-DNS startup notice, and one that does not become ready is rolled back unless it is still starting (issue #4671)
  * (pfb_dns_proxy_confirm_ready()). The ready marker says the front end can answer queries; it is no proof that recursion works,
  * which needs the Unbound this hook runs before. timeout(1) runs it in --foreground mode: the Unbound a rollback restarts must outlive
  * the check, and the default (reaper) mode would wait for it and kill it at the deadline (docs/misc/external-process-waits.md).
