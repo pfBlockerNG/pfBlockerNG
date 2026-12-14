@@ -8527,6 +8527,7 @@ function pfb_ip_hole_run(string $pfctl, string $aliasdir, string $dbdir, string 
  */
 function pfb_ip_unlock_retire(string $pfctl, string $aliasdir, string $path): void
 {
+	$failed = [];
 	foreach (file_exists($path) ? (array) @file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : [] as $row) {
 		[$ip, $table] = array_map('trim', explode(',', (string) $row, 2)) + [1 => ''];
 		$mirror = "{$aliasdir}/{$table}.txt";
@@ -8535,11 +8536,17 @@ function pfb_ip_unlock_retire(string $pfctl, string $aliasdir, string $path): vo
 		}
 		$rows = pfb_canonical_alias_set((string) @file_get_contents($mirror));
 		$plan = pfb_live_punch_plan($ip, $rows);
-		if ($plan['delete'] !== []) {
-			pfb_live_punch_undo($pfctl, $table, $plan, $rows);
+		// A failed put-back keeps its record: Core never learns of it, and the unchanged alias file makes no later Update
+		// replace the table, so the next install tries it again (a reboot loads the table from the alias file anyway).
+		if ($plan['delete'] !== [] && !pfb_live_punch_undo($pfctl, $table, $plan, $rows)['ok']) {
+			$failed[] = "{$ip},{$table}";
 		}
 	}
-	unlink_if_exists($path);
+	if ($failed === []) {
+		unlink_if_exists($path);
+	} else {
+		@file_put_contents($path, implode("\n", $failed) . "\n");
+	}
 }
 
 /**

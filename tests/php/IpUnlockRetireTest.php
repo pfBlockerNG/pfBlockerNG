@@ -71,6 +71,23 @@ final class IpUnlockRetireTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->tmp}/ip_unlock");
 	}
 
+	public function testAnOldUnlockWhoseTableCannotBePutBackStaysForTheNextTry(): void
+	{
+		// Codex review of #4702: a failed put-back must not lose the record. Core never learns of these unlocks, and the alias
+		// file still matches the Outpost's cursor, so no later Update replaces the table: the record is the only trace left.
+		file_put_contents("{$this->tmp}/pfctl", "#!/bin/sh\necho \"\$*\" >> {$this->tmp}/calls.log\n"
+			. "case \"\$*\" in *pfB_Bad_v4*) echo 'pfctl: Table does not exist.'; exit 1;; esac\necho '1/1 addresses added.'\n");
+		file_put_contents("{$this->tmp}/alias/pfB_Deny_v4.txt", "203.0.113.0/24\n");
+		file_put_contents("{$this->tmp}/alias/pfB_Bad_v4.txt", "198.51.100.0/24\n");
+		file_put_contents("{$this->tmp}/ip_unlock", "203.0.113.5,pfB_Deny_v4\n198.51.100.9,pfB_Bad_v4\n");
+
+		pfb_ip_unlock_retire("{$this->tmp}/pfctl", "{$this->tmp}/alias", "{$this->tmp}/ip_unlock");
+
+		$this->assertFileExists("{$this->tmp}/ip_unlock", 'the unlock whose put-back failed was dropped');
+		$this->assertSame(['198.51.100.9,pfB_Bad_v4'], file("{$this->tmp}/ip_unlock", FILE_IGNORE_NEW_LINES),
+			'only the unlock whose put-back failed stays');
+	}
+
 	public function testNoFileChangesNothing(): void
 	{
 		pfb_ip_unlock_retire("{$this->tmp}/pfctl", "{$this->tmp}/alias", "{$this->tmp}/ip_unlock");
