@@ -2740,7 +2740,9 @@ def test_unlocked_panel_shows_a_temporary_lock_with_its_end_and_an_end_lock_icon
         assert f"DNSBL_REULCK|{domain}|DNSBL" in panel, (
             f"Unlocked panel offers no end of the lock of {domain}: {panel!r}"
         )
-        assert "(locked until " in panel, f"Unlocked panel does not say when the lock of {domain} ends: {panel!r}"
+        assert f"{domain}</td><td>DNSBL (locked until " in panel, (
+            f"Unlocked panel does not say when the lock of {domain} ends: {panel!r}"
+        )
         assert f"DNSBL_LCK|{domain}|" not in panel, f"Unlocked panel offers Re-Lock for the locked {domain}: {panel!r}"
         assert f"DNSBLWT|add|{domain}|" not in panel, (
             f"Unlocked panel offers the whitelist plus for {domain}: {panel!r}"
