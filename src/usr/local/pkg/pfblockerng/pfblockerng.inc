@@ -13765,11 +13765,12 @@ function pfb_dnsbl_control(string $cmd, string $ip = '', string $duration = ''):
 
 /**
  * The temporary DNSBL unlocks Core holds (#3977, owner 2026-11-27: Core's set is the Alerts page's source of truth), as
- * domain => type; an entry that is no domain or whose type is no word is left out. A Core that does not answer gives none, and
+ * domain => ['type' => type, 'expires' => Unix seconds] (issue #1508); an entry that is no domain, whose type is no word or
+ * that has no expiry is left out. A Core that does not answer gives none, and
  * $error says why, as one line; it is NULL otherwise. The call is bounded by PFB_CORE_PAGE_TIMEOUT.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
- * @return array<string, string>
+ * @return array<string, array{type: string, expires: int}>
  */
 function pfb_dnsbl_unlocks(callable $call, ?string &$error = NULL): array {
 	$answer = $call('GetTemporaryUnlocks', [], NULL, PFB_CORE_PAGE_TIMEOUT);
@@ -13780,38 +13781,54 @@ function pfb_dnsbl_unlocks(callable $call, ?string &$error = NULL): array {
 	foreach ((array) ($answer['body']['unlocks'] ?? []) as $u) {
 		$domain = is_array($u) && is_string($u['domain'] ?? NULL) ? $u['domain'] : '';
 		$type = is_array($u) && is_string($u['type'] ?? NULL) ? $u['type'] : '';
-		if ($domain !== '' && $type !== '' && preg_match('/^\w{1,64}$/', $type) === 1 &&
+		$expires = is_array($u) && is_int($u['expires'] ?? NULL) ? $u['expires'] : 0;
+		if ($domain !== '' && $type !== '' && $expires > 0 && preg_match('/^\w{1,64}$/', $type) === 1 &&
 		    !empty(pfb_filter($domain, PFB_FILTER_DOMAIN, 'pfb_dnsbl_unlocks'))) {
-			$set[$domain] = $type;
+			$set[$domain] = ['type' => $type, 'expires' => $expires];
 		}
 	}
 	return $set;
 }
 
 /**
- * Hand Core the whole set of temporary DNSBL unlocks, domain => type (SetTemporaryUnlocks, issue #4264): NULL once Core took it,
+ * Hand Core the whole set of temporary DNSBL unlocks, domain => ['type', 'expires'] (SetTemporaryUnlocks, issues #4264, #1508): NULL once Core took it,
  * otherwise why not, as one line to show. The call is bounded by PFB_CORE_PAGE_TIMEOUT.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
- * @param array<string, string> $set
+ * @param array<string, array{type: string, expires: int}> $set
  */
 function pfb_dnsbl_unlocks_set(callable $call, array $set): ?string {
 	$unlocks = [];
-	foreach ($set as $domain => $type) {
-		$unlocks[] = ['domain' => (string) $domain, 'type' => (string) $type];
+	foreach ($set as $domain => $u) {
+		$unlocks[] = ['domain' => (string) $domain, 'type' => $u['type'], 'expires' => $u['expires']];
 	}
 	return pfb_update_core_failure($call('SetTemporaryUnlocks', ['requestId' => bin2hex(random_bytes(16)), 'unlocks' => $unlocks],
 		NULL, PFB_CORE_PAGE_TIMEOUT));
 }
 
 /**
- * The Alerts page's Lock ('lock') or Unlock ('unlock') of one domain: Core's set is read, the domain added or removed, and the
- * set sent back. NULL once Core holds the change (or the domain already was as asked), otherwise why not, as one line to show
+ * How long a temporary Unlock lasts, seconds => label (issue #1508, owner 2026-12-14): these presets alone, 5 minutes by
+ * default, 24 hours at most.
+ */
+const PFB_UNLOCK_DURATIONS = [60 => '1 minute', 300 => '5 minutes', 900 => '15 minutes', 3600 => '60 minutes', 86400 => '24 hours'];
+const PFB_UNLOCK_DURATION_DEFAULT = 300;
+
+/**
+ * The posted Unlock duration in seconds when it is one of PFB_UNLOCK_DURATIONS, otherwise the default.
+ */
+function pfb_unlock_duration(mixed $posted): int {
+	$seconds = is_string($posted) && ctype_digit($posted) ? (int) $posted : 0;
+	return isset(PFB_UNLOCK_DURATIONS[$seconds]) ? $seconds : PFB_UNLOCK_DURATION_DEFAULT;
+}
+
+/**
+ * The Alerts page's Lock ('lock') or Unlock ('unlock') of one domain: Core's set is read, the domain added (until $expires, in
+ * Unix seconds) or removed, and the set sent back. NULL once Core holds the change (or the domain already was as asked), otherwise why not, as one line to show
  * the person: a Core that cannot give its set is sent nothing, since a set sent without it would drop every other unlock.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  */
-function pfb_dnsbl_unlock_toggle(callable $call, string $mode, string $domain, string $type): ?string {
+function pfb_dnsbl_unlock_toggle(callable $call, string $mode, string $domain, string $type, int $expires = 0): ?string {
 	$error = NULL;
 	$set = pfb_dnsbl_unlocks($call, $error);
 	if ($error !== NULL) {
@@ -13821,7 +13838,7 @@ function pfb_dnsbl_unlock_toggle(callable $call, string $mode, string $domain, s
 		return NULL;
 	}
 	if ($mode === 'unlock') {
-		$set[$domain] = $type;
+		$set[$domain] = ['type' => $type, 'expires' => $expires];
 	} else {
 		unset($set[$domain]);
 	}
@@ -15360,7 +15377,7 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython) {
 	touch("{$pfb['dnsbl_file']}.sync");
 
 	// Marker file(s) to instruct Unbound to be reloaded
-	// #3977: the temporary unlocks are Core's, re-locked by the DNSBL build of an Update, which publishes no unlock row.
+	// #3977: the temporary unlocks are Core's; an Update keeps each until its expiry (issue #1508).
 	if (file_exists("{$pfb['dnsbl_file']}.reload")) {
 
 		$pfbupdate = TRUE;

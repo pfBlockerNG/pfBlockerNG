@@ -47,7 +47,9 @@ final class AlertsCoreApplyWiringTest extends TestCase
 	public function testLockAndUnlockChangeCoresSet(): void
 	{
 		$region = $this->handler('dnsbl_remove', 'ip_remove');
-		$this->assertStringContainsString("pfb_dnsbl_unlock_toggle('pfb_core_call', \$ua['mode'], \$domain, \$dnsbl_type)", $region);
+		$this->assertStringContainsString("pfb_dnsbl_unlock_toggle('pfb_core_call', \$ua['mode'], \$domain, \$dnsbl_type, time() + \$unlock_duration)",
+			$region, 'issue #1508: an Unlock lasts the chosen duration');
+		$this->assertStringContainsString("pfb_unlock_duration(\$_POST['unlock_duration'] ?? NULL)", $region);
 		$this->assertStringContainsString("pfb_dnsbl_unlocks('pfb_core_call'", self::$source, 'the page reads Core\'s set');
 	}
 

@@ -1057,23 +1057,23 @@ def test_hooks_webhook_dnsbl_guard_branch(
 
 
 # --------------------------------------------------------------------------- #
-# 11) issue #517 — unlock-forced DNSBL reload must report PFB_DNSBL_CHANGED=1
+# 11) issue #1508 — an Update that keeps an unexpired DNSBL unlock changes nothing (PFB_DNSBL_CHANGED=0)
 # --------------------------------------------------------------------------- #
 
 
-def test_hooks_dnsbl_changed_unlock_forced(deployed_vm: SmokeVM) -> None:
-    """An Update that re-locks a temporary DNSBL unlock reports ``PFB_DNSBL_CHANGED='1'`` to post-hooks (#517).
+def test_hooks_dnsbl_unchanged_by_a_kept_unlock(deployed_vm: SmokeVM) -> None:
+    """An Update that keeps an unexpired temporary DNSBL unlock reports ``PFB_DNSBL_CHANGED='0'`` to post-hooks (#1508).
 
     **Given** a post env-dump hook is enabled; DNSBL has been deployed (``deployed_vm`` fixture guarantees this);
     there is NO pending feed change, so a full ``update`` reports ``PFB_DNSBL_CHANGED='0'`` (the before-state).
 
-    **And** Core holds a temporary unlock for one domain (the Alerts page's Unlock).
+    **And** Core holds a temporary unlock for one domain (the Alerts page's Unlock), an hour from its expiry.
 
-    **When** ``helpers.reload(vm, 'update')`` fires the pass (still no feed change, so the unlock is the SOLE change:
-    the DNSBL build re-locks it).
+    **When** ``helpers.reload(vm, 'update')`` fires the pass (still no feed change).
 
-    **Then** the captured ``PFB_DNSBL_CHANGED`` from the post-hook env == ``'1'``. A HAProxy-style recipe keyed on
-    ``PFB_DNSBL_CHANGED`` would otherwise MISS the re-lock.
+    **Then** the DNSBL build keeps the unlock, Core still holds it, and the captured ``PFB_DNSBL_CHANGED`` == ``'0'``:
+    the unlock already reached pfB-DNS when it was set. An Update that ends an EXPIRED unlock reports ``'1'`` (#517);
+    Core's ``TestABuildKeepsAnUnexpiredUnlockAndEndsAnExpiredOne`` pins that, since the minute check would race it here.
     """
 
     token = "unlkchg"
@@ -1103,17 +1103,19 @@ def test_hooks_dnsbl_changed_unlock_forced(deployed_vm: SmokeVM) -> None:
         f"got {env_before.get('PFB_DNSBL_CHANGED')!r} — {env_before}"
     )
 
-    # Core holds one temporary unlock: the only change the next Update sees.
-    h.set_dnsbl_unlocks(deployed_vm, {h.unique_domain("unlkchg"): "DNSBL"})
+    # Core holds one temporary unlock, an hour from its expiry.
+    unlocked = h.unique_domain("unlkchg")
+    h.set_dnsbl_unlocks(deployed_vm, {unlocked: "DNSBL"})
 
     h.clear_hook_markers(deployed_vm, token)
     h.reload(deployed_vm, "update")
     env_after = h.read_hook_env(deployed_vm, marker)
-    assert env_after is not None, "post hook did not run for the unlock-forced pass"
+    assert env_after is not None, "post hook did not run for the pass with an unlock"
+    assert h.dnsbl_unlocks(deployed_vm) == {unlocked: "DNSBL"}, "the Update must keep the unexpired unlock (#1508)"
     got = env_after.get("PFB_DNSBL_CHANGED")
-    assert got == "1", (
-        "an Update that re-locks an unlock must set PFB_DNSBL_CHANGED='1' to post-hooks (issue #517): "
-        f"expected '1', got {got!r}\nfull hook env: {env_after}"
+    assert got == "0", (
+        "an Update that keeps an unexpired unlock changes no DNSBL data, so PFB_DNSBL_CHANGED must stay '0': "
+        f"got {got!r}\nfull hook env: {env_after}"
     )
 
     h.clear_update_hooks(deployed_vm)
