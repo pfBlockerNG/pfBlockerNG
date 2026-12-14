@@ -1917,9 +1917,10 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 		}
 	}
 	else {
-		// review of #4702 (owner rule): the whitespace around an address or a word is stripped, never a reason to refuse it
+		// review of #4702 (owner rule): the whitespace around an address or a word is stripped, never a reason to refuse it.
+		// Whitespace only, as Java's strip() takes it: a NUL or another control character is still refused below.
 		if ($type === PFB_FILTER_IP || $type === PFB_FILTER_WORD) {
-			$input = trim($input);
+			$input = trim($input, " \t\n\r\x0B\f\x1C..\x1F");
 		}
 		if (preg_match("/[\p{Cc}\x{FEFF}]+/u", $input) !== 0) {
 			pfb_logger("{$header} Control characters found [ " . htmlspecialchars($input) . " ]", 6);
