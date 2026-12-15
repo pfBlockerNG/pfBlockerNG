@@ -112,25 +112,31 @@ def _blocked(name: str, *targets: str) -> bool:
     return qstate.return_rcode is not None  # only a block sets it
 
 
-def test_unbound_calls_the_module_for_each_upstream_reply(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("accepted", [True, False])
+def test_unbound_calls_the_module_for_each_upstream_reply(monkeypatch: pytest.MonkeyPatch, accepted: bool) -> None:
     registered: list[Any] = []
-    for hook in ("reply", "reply_cache", "reply_local", "query_response"):
-        monkeypatch.setattr(
-            builtins,
-            f"register_inplace_cb_{hook}",
-            lambda callback, _env, _id: registered.append(callback) or True,
-            raising=False,
-        )
+
+    def register(result: bool) -> Any:
+        return lambda callback, _env, _id: registered.append(callback) or result
+
+    for hook, result in {"reply": True, "reply_cache": True, "reply_local": True, "query_response": accepted}.items():
+        monkeypatch.setattr(builtins, f"register_inplace_cb_{hook}", register(result), raising=False)
     # A refused last hook ends init_standard() before it needs a live Unbound.
-    monkeypatch.setattr(builtins, "register_inplace_cb_reply_servfail", lambda *_a: False, raising=False)
+    monkeypatch.setattr(builtins, "register_inplace_cb_reply_servfail", register(False), raising=False)
     assert pfb_unbound.init_standard(0, None) is False
-    assert pfb_unbound.inplace_cb_query_response in registered
+    assert registered[-2:] == [pfb_unbound.inplace_cb_query_response, pfb_unbound.inplace_cb_reply_servfail]
 
 
 @pytest.mark.parametrize(
     ("targets", "address"),
-    [(["listed.com"], False), (["listed.com"], True), (["mid.net", "listed.com"], True), (["sub.zoned.com"], True)],
-    ids=["lone-cname", "with-address", "two-hops", "zone-listed"],
+    [
+        (["listed.com"], False),
+        (["listed.com"], True),
+        (["mid.net", "listed.com"], True),
+        (["sub.zoned.com"], True),
+        (["Listed.COM"], True),
+    ],
+    ids=["lone-cname", "with-address", "two-hops", "zone-listed", "mixed-case"],
 )
 def test_a_reply_that_leads_to_a_listed_name_is_not_cached(targets: list[str], address: bool) -> None:
     assert _kept_out_of_the_cache(_reply(*targets, address=address))
@@ -178,12 +184,14 @@ def test_a_chain_to_a_listed_name_stays_cached_with_dnsbl_off() -> None:
 @pytest.mark.parametrize("rule", ["tld-allow", "idn", "regex"])
 def test_a_name_blocked_by_a_rule_is_not_cached(rule: str) -> None:
     target = {"tld-allow": "target.ai", "idn": "xn--pple-43d.com", "regex": "ads.net"}[rule]
-    pfb_unbound.pfb.update({
-        "python_tld": rule == "tld-allow",
-        "python_tlds": ["com", "net"],
-        "python_idn": rule == "idn",
-        "regexDB": rule == "regex",
-    })
+    pfb_unbound.pfb.update(
+        {
+            "python_tld": rule == "tld-allow",
+            "python_tlds": ["com", "net"],
+            "python_idn": rule == "idn",
+            "regexDB": rule == "regex",
+        }
+    )
     pfb_unbound.regexDB["rule"] = re.compile("^ads")
     assert _kept_out_of_the_cache(_reply(target))
     assert not _kept_out_of_the_cache(_reply("fine.com"))
