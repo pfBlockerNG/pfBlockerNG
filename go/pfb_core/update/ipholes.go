@@ -123,7 +123,7 @@ func TableID(table string) (id string, ok bool) {
 	}
 	name = name[:len(name)-3]
 	id = "ip-set/" + name + "/" + family
-	if class, agg := strings.CutSuffix(name, "_Aggregated"); agg {
+	if class, agg := strings.CutSuffix(name, "_Aggregated"); agg && slices.Contains([]string{"Deny", "Permit", "Match", "Native"}, class) {
 		id = "ip-aggregate/" + strings.ToLower(class) + "/" + family
 	}
 	if alias, ok := apply.Alias(id); !ok || alias != table {

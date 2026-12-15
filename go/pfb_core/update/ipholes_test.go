@@ -230,6 +230,7 @@ func TestTableIDIsTheResourceOfATable(t *testing.T) {
 		"pfB_Abuse_v6":            "ip-set/Abuse/ipv6",
 		"pfB_Deny_Aggregated_v4":  "ip-aggregate/deny/ipv4",
 		"pfB_Match_Aggregated_v6": "ip-aggregate/match/ipv6",
+		"pfB_Feed_Aggregated_v4":  "ip-set/Feed_Aggregated/ipv4",
 		"pfB_Abuse":               "",
 		"Abuse_v4":                "",
 		"pfB_A-b_v4":              "",
