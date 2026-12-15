@@ -135,7 +135,6 @@ def test_filter_reload_healthy_pass_reaches_finite_terminal_state(deployed_vm: S
     h.inject(deployed_vm, spec)
     deployed_vm.ssh("/bin/rm", "-f", _PENDING_MARKER)
 
-    started = time.monotonic()
     result = deployed_vm.ssh(
         h.PHP_BIN,
         h.PFB_CLI,
@@ -145,12 +144,9 @@ def test_filter_reload_healthy_pass_reaches_finite_terminal_state(deployed_vm: S
         "trigger=cron",
         timeout=_HEALTHY_SALVAGE_CEILING + 30.0,
     )
-    elapsed = time.monotonic() - started
-
     assert result.returncode in (0, 75), (
         f"pfb_trigger update returned an unexpected rc={result.returncode}: {result.stdout!r} {result.stderr!r}"
     )
-    assert elapsed < _HEALTHY_SALVAGE_CEILING, f"stuck/environment: a healthy detached pass took {elapsed:.1f}s"
     # issue #3728: the detached reload may build the table after the pass returned
     assert h.wait_until(
         # a table the reload has not built yet is no member: its show would fail

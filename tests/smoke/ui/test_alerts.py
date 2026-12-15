@@ -1709,10 +1709,13 @@ def test_ip_unlock_survives_an_update_and_a_filter_reload_until_it_expires(
             timeout=expires - helpers.guest_now(vm) + 60.0,
             interval=5.0,
         ), f"{target} is not back in {table} and its mirror after the unlock expired"
+        assert helpers.guest_now(vm) >= expires, f"{target} was put back before its unlock ended"
         assert target not in _ip_unlock_hosts(vm), f"Core still holds the expired unlock of {target}"
     finally:
-        helpers.set_ip_unlocks(vm, {a: t for a, t in _ip_unlock_hosts(vm).items() if a != target})
-        helpers.reset(vm)
+        try:
+            helpers.set_ip_unlocks(vm, {a: t for a, t in _ip_unlock_hosts(vm).items() if a != target})
+        finally:
+            helpers.reset(vm)
 
 
 def test_ip_unlock_not_currently_blocked_records_nothing(
@@ -2671,33 +2674,6 @@ def test_crowdsec_alert_renders_as_logged_with_the_status_lookup(webui: "WebUI",
         assert restored.returncode == 0, f"restore {ip_block_log}: rc={restored.returncode} {restored.stderr!r}"
 
 
-def _read_guest_file(vm: helpers.SmokeVM, path: str) -> str | None:
-    result = vm.ssh("cat", path)
-    if result.returncode == 0:
-        return result.stdout
-    if vm.ssh("test", "!", "-e", path).returncode == 0:
-        return None
-    raise RuntimeError(f"failed to read {path}: {result.stderr!r}")
-
-
-def _write_or_remove_guest_file(vm: helpers.SmokeVM, path: str, content: str | None) -> None:
-    if content is None:
-        result = vm.ssh("rm", "-f", path)
-        if result.returncode != 0:
-            raise RuntimeError(f"failed to remove {path}: {result.stderr!r}")
-        return
-    result = subprocess.run(
-        vm.ssh_argv("tee", path),
-        input=content,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"failed to write {path}: {result.stderr!r}")
-
-
 def _unlocked_panel_html(page_html: str) -> str:
     """Slice the Unlocked IP(s) & Domain(s) panel out of an Alerts GET body.
 
@@ -2773,9 +2749,11 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
             f"issue #1526: Unlocked panel missing whitelist plus for {domain}: {panel!r}"
         )
     finally:
-        helpers.set_ip_unlocks(vm, ip_before)
-        helpers.set_dnsbl_unlocks(vm, dnsbl_before)
-        helpers.reset(vm)
+        try:
+            helpers.set_ip_unlocks(vm, ip_before)
+            helpers.set_dnsbl_unlocks(vm, dnsbl_before)
+        finally:
+            helpers.reset(vm)
 
 
 @pytest.mark.ui_render

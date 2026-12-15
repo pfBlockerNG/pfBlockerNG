@@ -1353,8 +1353,10 @@ def set_ip_unlocks(vm: SmokeVM, unlocks: dict[str, str], *, expires: int | None 
         raise RuntimeError(f"SetTemporaryIPUnlocks did not answer 200: {reply}")
     deadline = time.monotonic() + 600
     while True:
-        body = core_call(vm, "GetTemporaryIPUnlocks", {})["body"] or {}
-        if not body.get("queued"):
+        reply = core_call(vm, "GetTemporaryIPUnlocks", {})
+        if reply["status"] != 200:
+            raise RuntimeError(f"GetTemporaryIPUnlocks did not answer 200: {reply}")
+        if not (reply["body"] or {}).get("queued"):
             break
         if time.monotonic() > deadline:
             raise RuntimeError("STUCK: Core still queues the temporary IP unlocks after 600s")
