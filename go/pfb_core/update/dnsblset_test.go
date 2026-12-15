@@ -479,6 +479,7 @@ func TestARemovedFeedIsCleanedUpAndDNSBLOffRemovesEveryResource(t *testing.T) {
 	for _, name := range []string{"Keep", "Gone", "Dis", "UT1_x"} {
 		staged(t, s, name, strings.ToLower(name)+".example")
 		touch(t, filepath.Join(s.FeedDir, name+".orig"), "raw\n")
+		touch(t, filepath.Join(s.FeedDir, name+".orig.changed"), "1700000000") // issue #4708: its change stamp goes with it
 	}
 	touch(t, filepath.Join(s.FeedDir, "README"), "not a feed\n")
 	touch(t, filepath.Join(s.FeedDir, "Keep_b.orig"), "raw\n")
@@ -505,7 +506,7 @@ func TestARemovedFeedIsCleanedUpAndDNSBLOffRemovesEveryResource(t *testing.T) {
 	for i := range left {
 		left[i] = filepath.Base(left[i])
 	}
-	if want := []string{"Keep.orig", "Keep.parsed.ndjson", "Keep_b.orig", "README"}; !slices.Equal(left, want) {
+	if want := []string{"Keep.orig", "Keep.orig.changed", "Keep.parsed.ndjson", "Keep_b.orig", "README"}; !slices.Equal(left, want) {
 		t.Errorf("feed folder = %q, want %q", left, want)
 	}
 	held, _ := s.Store.IDs("dnsbl/")

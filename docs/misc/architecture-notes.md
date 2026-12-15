@@ -1941,6 +1941,24 @@ FreeBSD-ports RUN_DEPENDS so its presence is contractual, not incidental. PHP ne
 validator sidecars in `store.go`; issue #3977 retired PHP's `pfb_download()` and `pfb_update_check()`). PHP keeps
 `pfb_content_hash()` for its own comparisons.
 
+**Last new content — `{header}.orig.changed`** (issue #4708). Core's feed stage stamps the time a feed's
+published copy was last replaced by different bytes: Unix seconds, written in the same run commit that publishes
+the new copy (`go/pfb_core/update/feedstage/publish.go`, `stampCopy`), so a KILL never splits the stamp from its copy.
+The stamp follows the stored copy (`{header}.orig`, after decompression), not the wire digest
+(`{header}.orig.xxhash128`): a mirror that only recompresses the same file does not look fresh. A byte-identical
+download keeps the stamp, whatever its `Last-Modified` or modification time; a change to a header timestamp alone is
+new content. A feed published before the stamp existed, or whose stamp is no valid time, gets `<seconds> since` at the
+next run that finds its copy the same: no change was seen, only that the copy stood then. A stamp that cannot be written is removed with the
+publish; if that removal fails, the publish fails, so a stamp never describes another copy. The Update log's closing
+report prints it as the IPv4/6 and DNSBL **Last Updated List Summary** on every Update that builds (de-duplication or
+not, whatever its scope): every enabled feed, oldest change first, with the stored `.orig.lastmod` as a second column
+(`go/pfb_core/update/lastupdated.go`). A family with no enabled feed has no summary. A feed that has a copy but no valid
+stamp (such as a held feed published before the stamp existed: Hold does not run it again while its list stands) shows
+the copy's modification time, marked `(file time)`; one with no copy shows `none yet`, whatever stamp was left behind.
+The feed folders' prunes remove the stamp with the feed's other files. The second column reads
+`-` for a source that gives no server date (a local file, rsync, whois or a custom list), and for an HTTP(S) feed after
+its first download or a forced one, which stores no validators, until the next probe stores them.
+
 **Normalize layer (issue #1797)** — a second, *processing-level* change-detection point sits
 ABOVE the wire-byte sidecar: Core's `feedparse.NormalizeFile()` derives `{header}.norm` from
 `{header}.orig` on demand (a BOM-marked UTF-16 file decoded to UTF-8, every other encoding used

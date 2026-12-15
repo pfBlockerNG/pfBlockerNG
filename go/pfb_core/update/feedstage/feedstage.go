@@ -237,7 +237,10 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 			}
 		}
 		done, markerOnly, err := false, false, error(nil)
-		if suffixes != nil {
+		if slices.Contains(suffixes, ".orig") {
+			err = stampCopy(dir, runDir, f.Name, time.Now())
+		}
+		if suffixes != nil && err == nil {
 			done, markerOnly, err = commit(dir, runDir, f.Name, suffixes, removable)
 		}
 		if !done {

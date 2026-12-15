@@ -10,19 +10,18 @@ import (
 )
 
 // Scenario: ADR-40's prune of the IP feed folder (pfblockerng_apply.inc, "Remove orphaned IP original feed files"): it keys
-// on the configuration, never on whether a feed's list exists now, so the IPv4/6 "Last Updated List Summary" stops
-// listing a feed the user removed.
-// GIVEN a configured feed A with its download, its change-detect probe and its parsed list, and the download
-// and fail marker of a feed Z no group names any more
+// on the configuration, never on whether a feed's list exists now, so no file of a feed the user removed outlives it.
+// GIVEN a configured feed A with its download, its change-detect probe, its change stamp and its parsed list, and the
+// download, change stamp and fail marker of a feed Z no group names any more
 // WHEN the IP sets are built THEN A's files are kept and every file of Z is removed.
 func TestTheIPSetsPruneTheDownloadsOfAFeedNoGroupNames(t *testing.T) {
 	t.Parallel()
 	s := ipTree(t)
 	dir := s.FeedDirs["ipv4"]
 	parsed(t, s, "A_v4", "192.0.2.1\n")
-	kept := []string{"A_v4.orig", "A_v4.md5.orig", "A_v4.parsed.ip"}
-	gone := []string{"Z_v4.orig", "Z_v4.fail"}
-	for _, name := range append(kept[:2:2], gone...) {
+	kept := []string{"A_v4.orig", "A_v4.md5.orig", "A_v4.orig.changed", "A_v4.parsed.ip"}
+	gone := []string{"Z_v4.orig", "Z_v4.orig.changed", "Z_v4.fail"}
+	for _, name := range append(kept[:3:3], gone...) {
 		touch(t, filepath.Join(dir, name), "198.51.100.1\n")
 	}
 	build(t, s, IPInput{Settings: ipSettings([]any{group("A", "Deny_Both", "deny", "A")}, nil)})

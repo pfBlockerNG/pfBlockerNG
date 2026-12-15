@@ -623,7 +623,7 @@ def test_adr40_delta_replace_mode(adr40_vm: h.SmokeVM) -> None:
 def test_ip_orig_pruned_only_when_feed_unconfigured(adr40_vm: SmokeVM) -> None:
     """origdir/*.orig is reclaimed iff the feed is no longer CONFIGURED -- not merely missing a .txt.
 
-    The IPv4/6 'Last Updated List Summary' lists every *.orig in origdir. A feed the user
+    The 3.x IPv4/6 'Last Updated List Summary' listed every *.orig in origdir. A feed the user
     un-subscribed used to leave its <header>.orig behind forever -- the IP side lacked the
     orphan-prune the DNSBL side has -- so removed feeds kept appearing in the summary. The prune
     keys on CONFIG, not on .txt presence: the .orig is the cached download the reuse/reparse path

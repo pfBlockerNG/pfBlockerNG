@@ -621,6 +621,19 @@ func (b *builder) feeds(scope string) []listed {
 	return out
 }
 
+// Enabled are the feeds of the scope ("ip", "dnsbl" or "both") that Build walks, in its order, but for a category whose name a
+// configured DNSBL feed holds: what the closing report's Last Updated List Summary names. It reads only in.Settings and
+// in.BlacklistDir.
+func Enabled(in Input, scope string) []feedstage.Feed {
+	var out []feedstage.Feed
+	for _, f := range (&builder{in: in}).feeds(scope) {
+		if !f.taken {
+			out = append(out, f.Feed)
+		}
+	}
+	return out
+}
+
 // categories are the selected Blacklist categories as DNSBL feeds "blacklist:<id>:<category>", provider by provider in
 // settings order (today's $lists, pfblockerng_apply.inc), each named "<title>_<category>", a dash of the category an
 // underscore, and read from the local file <BlacklistDir>/<id>/<id>_<category>. A title that is no word stops its
