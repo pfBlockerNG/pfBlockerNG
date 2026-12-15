@@ -111,3 +111,16 @@ func section(t *testing.T, text, head string) []string {
 	}
 	return lines[:end]
 }
+
+// Scenario: issue #4708, a stamp left behind by a copy that is gone (a cleanup that removed the copy but not its stamp).
+// GIVEN a feed folder holding F.orig.changed but no F.orig
+// WHEN the summary lists F THEN F reads "none yet": the stamp describes no copy.
+func TestAStampWithoutItsCopyReadsNoneYet(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, filepath.Join(dir, "F.orig.changed"), "2000000000")
+	rows := strings.Split(lastUpdatedSummary("IPv4/6", dir, []string{"F"}, time.UTC), "\n")
+	if i := slices.IndexFunc(rows, func(r string) bool { return strings.HasPrefix(r, "F ") }); i < 0 ||
+		!strings.Contains(rows[i], "none yet") {
+		t.Errorf("the summary of a stamp without its copy = %q, want F \"none yet\"", rows)
+	}
+}
