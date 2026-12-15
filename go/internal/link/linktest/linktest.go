@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
@@ -22,6 +23,7 @@ func Outpost(t testing.TB, serve func(j link.Job, ctrl *net.UnixConn, files []*o
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = core.Close(); _ = outpost.Close() })
+	var answering sync.Mutex
 	go func() {
 		for {
 			j, ctrl, files, err := link.ReadJob(outpost)
@@ -32,6 +34,10 @@ func Outpost(t testing.TB, serve func(j link.Job, ctrl *net.UnixConn, files []*o
 				defer ctrl.Close()
 				switch j.Name {
 				case link.Listeners, link.ListenersUp, link.ListenersDown:
+					// one answer at a time, until its copies are closed: a copy still open holds its port, and listeners may
+					// close and bind that port again for the next request (#4478)
+					answering.Lock()
+					defer answering.Unlock()
 					var b link.Bound
 					var socks []*os.File
 					if listeners != nil {
