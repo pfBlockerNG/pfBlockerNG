@@ -112,15 +112,16 @@ func section(t *testing.T, text, head string) []string {
 	return lines[:end]
 }
 
-// Scenario: issue #4708, a stamp left behind by a copy that is gone (a cleanup that removed the copy but not its stamp).
-// GIVEN a feed folder holding F.orig.changed but no F.orig
-// WHEN the summary lists F THEN F reads "none yet": the stamp describes no copy.
+// Scenario: issue #4708, a stamp and a server date left behind by a copy that is gone (a cleanup that removed the copy but not
+// its other files).
+// GIVEN a feed folder holding F.orig.changed and F.orig.lastmod but no F.orig
+// WHEN the summary lists F THEN F reads "none yet" and "-": neither describes a copy.
 func TestAStampWithoutItsCopyReadsNoneYet(t *testing.T) {
 	dir := t.TempDir()
 	touch(t, filepath.Join(dir, "F.orig.changed"), "2000000000")
-	rows := strings.Split(lastUpdatedSummary("IPv4/6", dir, []string{"F"}, time.UTC), "\n")
-	if i := slices.IndexFunc(rows, func(r string) bool { return strings.HasPrefix(r, "F ") }); i < 0 ||
-		!strings.Contains(rows[i], "none yet") {
-		t.Errorf("the summary of a stamp without its copy = %q, want F \"none yet\"", rows)
+	touch(t, filepath.Join(dir, "F.orig.lastmod"), "1900000000")
+	rows := section(t, lastUpdatedSummary("IPv4/6", dir, []string{"F"}, time.UTC)+"\n", "IPv4/6 Last Updated List Summary")
+	if len(rows) != 1 || !slices.Equal(strings.Fields(rows[0]), []string{"F", "none", "yet", "-"}) {
+		t.Errorf("the summary of a stamp and a server date without their copy = %q, want F, none yet and -", rows)
 	}
 }

@@ -1955,9 +1955,9 @@ not, whatever its scope): every enabled feed, oldest change first, with the stor
 (`go/pfb_core/update/lastupdated.go`). A family with no enabled feed has no summary. A feed that has a copy but no valid
 stamp (such as a held feed published before the stamp existed: Hold does not run it again while its list stands) shows
 the copy's modification time, marked `(file time)`; one with no copy shows `none yet`, whatever stamp was left behind.
-The feed folders' prunes remove the stamp with the feed's other files. An ingest that fetches the body itself stores the
-`ETag` and `Last-Modified` its response carried, as one that publishes a probe's body does; a response that carried
-neither leaves the stored ones.
+The feed folders' prunes remove the stamp with the feed's other files. The second column reads
+`-` after a download that had no probe before it (a feed's first, or a forced one), which stores no validators, until
+the next probe stores them.
 
 **Normalize layer (issue #1797)** — a second, *processing-level* change-detection point sits
 ABOVE the wire-byte sidecar: Core's `feedparse.NormalizeFile()` derives `{header}.norm` from

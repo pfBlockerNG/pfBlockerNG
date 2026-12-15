@@ -48,7 +48,7 @@ func lastUpdatedSummary(head, dir string, names []string, zone *time.Location) s
 	rows := make([]row, 0, len(names))
 	for _, name := range names {
 		r := row{name: name, changed: "none yet", lastMod: "-"}
-		if info, err := os.Stat(filepath.Join(dir, name+".orig")); err == nil { // a stamp without its copy describes nothing
+		if info, err := os.Stat(filepath.Join(dir, name+".orig")); err == nil { // the files beside a copy that is gone describe nothing
 			text, _ := os.ReadFile(filepath.Join(dir, name+feedstage.ChangedStamp))
 			if secs, since, ok := feedstage.ParseStamp(string(text)); ok {
 				r.at, r.changed = secs, at(secs)
@@ -59,10 +59,10 @@ func lastUpdatedSummary(head, dir string, names []string, zone *time.Location) s
 				r.at = info.ModTime().Unix()
 				r.changed = at(r.at) + " (file time)"
 			}
-		}
-		if text, err := os.ReadFile(filepath.Join(dir, name+".orig.lastmod")); err == nil {
-			if n, err := strconv.ParseInt(strings.TrimSpace(string(text)), 10, 64); err == nil && n > 0 {
-				r.lastMod = at(n)
+			if text, err := os.ReadFile(filepath.Join(dir, name+".orig.lastmod")); err == nil {
+				if n, err := strconv.ParseInt(strings.TrimSpace(string(text)), 10, 64); err == nil && n > 0 {
+					r.lastMod = at(n)
+				}
 			}
 		}
 		rows = append(rows, r)
