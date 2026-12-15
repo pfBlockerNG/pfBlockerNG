@@ -232,3 +232,19 @@ func TestAnUnreadableDenySetIsNamedAndTheOthersAreUnlocked(t *testing.T) {
 	}
 	ran(t, tables, 0, "punch", "pfB_Abuse_v4", "pfB_Deny_Aggregated_v4")
 }
+
+// Scenario: an unlock from a table that dropped the address is refused when the Deny tables hold it through Custom Lists alone.
+func TestAnIPUnlockThatWouldOpenNothingIsRefused(t *testing.T) {
+	now := time.Unix(time.Now().Unix(), 0)
+	useWallClock(t, now)
+	store := tablesStore(t)
+	for _, id := range []string{"ip-set/Abuse/ipv4", "ip-set/Spam/ipv4", "ip-aggregate/deny/ipv4"} {
+		keepIn(t, store, id, "deny")
+	}
+	tables := &fakeTables{}
+	h, _ := newHoles(t, store, nil, tables, t.TempDir())
+	_, err := h.set(ipUnlockRequest{Unlocks: []update.IPHole{hole("192.0.2.1", "pfB_Clean_v4", now.Add(time.Hour))}})
+	if !errors.Is(err, errIPNotBlocked) || len(tables.did()) != 0 || len(storedHoles(t, store)) != 0 {
+		t.Errorf("set = %v, the Outpost ran %q, want it refused with nothing changed", err, tables.did())
+	}
+}
