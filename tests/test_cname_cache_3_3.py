@@ -100,15 +100,17 @@ def _blocked(name: str, *targets: str) -> bool:
         mesh_info=SimpleNamespace(
             reply_list=SimpleNamespace(query_reply=SimpleNamespace(addr="192.168.1.77"), next=None)
         ),
-        return_msg=_reply(*targets, address=True, question=name),
+        return_msg=_reply(question=name),  # nothing is resolved yet
         return_rcode=None,
         ext_state={},
         no_cache_store=0,
     )
     for event in (builtins.MODULE_EVENT_NEW, MODULE_EVENT_MODDONE):
         pfb_unbound.operate(0, event, qstate, None)
+        assert qstate.ext_state[0] != builtins.MODULE_ERROR
         if qstate.ext_state[0] == builtins.MODULE_FINISHED:
             break
+        qstate.return_msg = _reply(*targets, address=True, question=name)
     return qstate.return_rcode is not None  # only a block sets it
 
 
@@ -197,7 +199,7 @@ def test_a_name_blocked_by_a_rule_is_not_cached(rule: str) -> None:
     assert not _kept_out_of_the_cache(_reply("fine.com"))
 
 
-@pytest.mark.parametrize("target", ["x.ads-tracker-13.com", "x.a-much-longer-tracker-name.com"], ids=["13", "26"])
+@pytest.mark.parametrize("target", ["x.ads-tracker13.com", "x.a-much-longer-tracker-name.com"], ids=["13", "26"])
 def test_a_listed_target_with_a_long_label_is_blocked_and_not_cached(target: str) -> None:
     # A label's length byte of 13 or more is no printable separator (#717).
     pfb_unbound.zoneDB[target.split(".", 1)[1]] = {"log": "1", "index": 0}
@@ -252,7 +254,7 @@ def test_a_listed_name_stays_blocked_after_a_whitelisted_alias_of_it_resolved() 
 
 def test_a_target_stays_blocked_by_tld_allow_after_an_alias_in_an_allowed_tld_resolved() -> None:
     pfb_unbound.pfb.update({"python_tld": True, "python_tlds": ["com"]})
-    _blocked("alias.com", "target.ai")
+    assert not _blocked("alias.com", "target.ai"), "the alias"
     assert _blocked("target.ai")
 
 
