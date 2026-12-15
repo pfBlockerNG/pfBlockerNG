@@ -1822,6 +1822,57 @@ def test_ip_unlock_lifts_the_block_of_every_feed(
             helpers.reset(vm)
 
 
+def test_ip_unlock_and_suppress_are_not_offered_for_a_custom_list_entry(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """Issue #4718: an alert that names a Custom List offers no Unlock and no Suppress, which would not cover its entry.
+
+    Given: a Deny group whose feed lists one host and whose Custom List lists another, both applied by an Update.
+    When: the block log holds an alert of each, and the Alerts page is opened.
+    Then: the feed's alert offers Unlock and the "+", and the Custom List's alert is shown with neither.
+    """
+    vm = smoke_vm
+    feed_host, custom_host = "198.19.13.1", "198.19.13.2"
+    name = "uicustomicon"
+    spec = helpers.IpCase(
+        aliasname=name,
+        feed_url=helpers.write_local_feed(vm, f"{name}.txt", f"{feed_host}\n"),
+        header=name,
+        custom=f"{custom_host}\n",
+    )
+    ts = time.strftime("%b %d %H:%M:%S")
+    rows = "".join(
+        f"{ts},100,em0,WAN,block,4,6,TCP,{host},10.0.0.5,12345,443,in,US,{spec.alias},{host},{feed},"
+        "Unknown,Unknown,Unknown,,,+\n"
+        for host, feed in ((feed_host, f"{name}_v4"), (custom_host, f"{name}_custom_v4"))
+    )
+    log = helpers.IP_BLOCK_LOG
+    size = vm.ssh(f"mkdir -p {log.rsplit('/', 1)[0]} && touch {log} && stat -f %z {log}", timeout=15).stdout.strip()
+    assert size.isdigit(), f"cannot read the size of {log}: {size!r}"
+    try:
+        helpers.inject_ip_lists(vm, [spec])
+        helpers.reload(vm, "updateip")
+        for host in (feed_host, custom_host):
+            assert helpers.pfctl_table_test_raw(vm, spec.alias, host)[0], f"{spec.alias} does not hold {host}"
+        added = subprocess.run(
+            vm.ssh_argv("tee", "-a", log), input=rows, capture_output=True, text=True, timeout=15, check=False
+        )
+        assert added.returncode == 0, f"cannot add the alerts to {log}: {added.stderr!r}"
+
+        page = webui.get(ALERTS_PAGE).text
+        assert not looks_like_login_page(page), "the Alerts page returned the login form (session lost)"
+        for icon in ("IPULCK|", "PFBIPSUP|add|"):
+            assert f"{icon}{feed_host}|{spec.alias}" in page, f"the feed's alert offers no {icon}"
+            assert f"{icon}{custom_host}|" not in page, f"the Custom List's alert offers {icon}"
+        assert f"{name}_custom_v4" in page, "the Custom List's alert is not shown"
+    finally:
+        try:
+            vm.ssh("/usr/bin/truncate", "-s", size, log, timeout=15)
+        finally:
+            helpers.reset(vm)
+
+
 def test_ip_unlock_not_currently_blocked_records_nothing(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
