@@ -23,8 +23,12 @@ import (
 // ipUnlockKind is the ledger kind of a temporary IP unlock: the target is the address, the scope the table.
 const ipUnlockKind = "ip-unlock"
 
-// ipHoleJobWait bounds Core's wait for one iphole job; the job itself, which changes pf, is never signalled.
-const ipHoleJobWait = 2 * time.Minute
+// ipHoleJobWait bounds Core's wait for one iphole job; the job itself, which changes pf, is never signalled. Only a test
+// changes it.
+var ipHoleJobWait = 2 * time.Minute
+
+// ipHoleJobOutputWait bounds Core's wait for the job's output after its deadline: the Outpost's job holds it open.
+const ipHoleJobOutputWait = time.Second
 
 // ipUnlockAnswerWait bounds how long a Set waits for its jobs before Core answers it as queued: well within the page's own
 // wait for Core (PFB_CORE_PAGE_TIMEOUT, 5 s), so the page never reports a failure for a Set Core then carries out.
@@ -51,6 +55,7 @@ var ipHoleJob = func(op, table, address string) error {
 	var out bytes.Buffer
 	cmd := process.CommandContext(ctx, process.JobPrefix+"iphole", op, table, address)
 	cmd.Stdout, cmd.Stderr = &out, &out
+	cmd.WaitDelay = ipHoleJobOutputWait
 	process.WithLink(cmd)
 	if err := cmd.Run(); err != nil {
 		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
@@ -196,6 +201,8 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 	}
 	prev, _ := h.readPending()
 	now := clockNow()
+	// an expired unlock's address may be back in its table: a renewal of it is checked and punched as a new one
+	live := update.LiveIPHoles(held, now)
 	for i, u := range req.Unlocks { // a known unlock that ended since the page read it is dropped; a new one must end after now
 		known := func(o update.IPHole) bool { return sameHole(o, u) }
 		if u.Expires <= now.Unix() && !slices.ContainsFunc(held, known) && !slices.ContainsFunc(prev.Unlocks, known) {
@@ -210,7 +217,7 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 		if carried {
 			req.Punch = append(req.Punch, w) // a punch the queued Set has not carried out yet
 		}
-		if carried || !slices.ContainsFunc(held, known) {
+		if carried || !slices.ContainsFunc(live, known) {
 			ok, err := update.Covers(h.store, w.Table, w.Address)
 			if err == nil && !ok {
 				err = fmt.Errorf("%w: %s is not currently blocked by %s", errIPNotBlocked, w.Address, w.Table)
@@ -277,11 +284,11 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 			return err
 		}
 		now := clockNow()
-		want := update.LiveIPHoles(req.Unlocks, now)
-		punch := slices.Clone(req.Punch) // every wanted unlock Core does not hold yet, besides those a try before kept
+		want, live := update.LiveIPHoles(req.Unlocks, now), update.LiveIPHoles(held, now)
+		punch := slices.Clone(req.Punch) // every wanted unlock Core does not hold live yet, besides those a try before kept
 		for _, w := range want {
 			known := func(o update.IPHole) bool { return sameHole(o, w) }
-			if !slices.ContainsFunc(held, known) && !slices.ContainsFunc(punch, known) {
+			if !slices.ContainsFunc(live, known) && !slices.ContainsFunc(punch, known) {
 				punch = append(punch, w)
 			}
 		}
@@ -512,7 +519,7 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 				if id, ok := update.TableID((*p.Unlocks)[i].Table); !ok || valid && strings.HasSuffix(id, "ipv4") != a.Is4() {
 					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].table", i), Message: "is not a table of the address's family"})
 				}
-				if u.Expires > latest { // one at or before now: ipHoles.set, which knows the unlocks Core holds
+				if u.Expires == 0 || u.Expires > latest { // one at or before now: ipHoles.set, which knows the unlocks Core holds
 					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].expires", i), Message: ipUnlockExpiresMessage})
 				}
 			}
