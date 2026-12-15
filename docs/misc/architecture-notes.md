@@ -2431,7 +2431,8 @@ and the next reload rebuilds the canonical set. The legacy 255-sibling-host reve
 (nothing produces exploded state any more; pre-ADR-53 leftovers self-heal on the next reload).
 The `entry_delete` gate validates `PFB_FILTER_IP` (both families), and the Alerts suppression
 icons render for any Block/non-GeoIP row — v6 and broader-than-`/24` v4 rows included; the
-unlock-icon eligibility is deliberately unchanged.
+unlock-icon eligibility is deliberately unchanged. A row that names a group's Custom List offers neither "+" nor
+Unlock/Re-Lock, because neither covers its entries (issue #4718); the trash-can stays.
 
 **Tests.** Off-appliance: Core's ipset corpus (the suppression rows), `tests/php/V6CidrSubtractTest.php` (the live
 punch's v6 subtraction, incl. the `/64 − /128 = 64` vector),

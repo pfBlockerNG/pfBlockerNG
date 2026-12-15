@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -279,6 +280,85 @@ final class AlertsIpUnlockIconTest extends TestCase
 
 		$this->assertStringNotContainsString('IPULCK|198.51.100.90', $html);
 		$this->assertStringNotContainsString('IPLCK|198.51.100.90', $html);
+	}
+
+	/**
+	 * Issue #4718: neither an Unlock nor a Suppression covers Custom List entries, so a row that names one offers neither, also
+	 * while the host is unlocked through a feed of another table, and in the row of the Deny aggregate.
+	 *
+	 * @param array<int, mixed> $row
+	 */
+	#[DataProvider('customListRows')]
+	public function testACustomListRowOffersNoUnlockAndNoSuppress(string $entry, string $list, array $row): void
+	{
+		file_put_contents("{$this->denydir}/{$list}.txt", "{$entry}\n");
+		file_put_contents("{$this->aliasdir}/pfB_Mine_v4.txt", "192.0.2.0/24\n");
+		file_put_contents("{$this->aliasdir}/pfB_Mine_v6.txt", "2001:db8::/32\n");
+		file_put_contents("{$this->aliasdir}/{$row[14]}.txt", "{$entry}\n");
+		$fields = $this->rawFields($row + [15 => $entry, 16 => $list]);
+
+		foreach ([[], [$row[8] => [$row[14]]]] as $unlocked) {
+			$GLOBALS['ip_unlock'] = $unlocked;
+			$html = $this->render($fields, 'Block');
+			$this->assertStringContainsString($list, $html, 'the row is shown');
+			foreach (['IPULCK|', 'IPLCK|', 'PFBIPSUP|'] as $icon) {
+				$this->assertStringNotContainsString($icon, $html);
+			}
+		}
+	}
+
+	public static function customListRows(): array
+	{
+		return [
+			'an address' => ['192.0.2.11', 'Mine_custom_v4', [8 => '192.0.2.11', 14 => 'pfB_Mine_v4']],
+			'a range' => ['192.0.2.0/24', 'Mine_custom_v4', [8 => '192.0.2.11', 14 => 'pfB_Mine_v4']],
+			'IPv6' => ['2001:db8::5', 'Mine_custom_v6', [5 => 6, 8 => '2001:db8::5', 9 => '2001:db8:2::1', 14 => 'pfB_Mine_v6']],
+			'the Deny aggregate' => ['192.0.2.11', 'Mine_custom_v4', [8 => '192.0.2.11', 14 => 'pfB_Deny_Aggregated_v4']],
+		];
+	}
+
+	/** Issue #4718: a list the host has moved to since the alert decides, not the one the log names. */
+	public function testARowWhoseAddressIsInACustomListNowOffersNoUnlock(): void
+	{
+		file_put_contents("{$this->denydir}/Mine_custom_v4.txt", "192.0.2.11\n");
+		file_put_contents("{$this->aliasdir}/pfB_Mine_v4.txt", "192.0.2.11\n");
+		$html = $this->render($this->rawFields([14 => 'pfB_Mine_v4', 16 => 'OldFeed_v4']), 'Block');
+		$this->assertStringContainsString('Mine_custom_v4', $html);
+		$this->assertStringNotContainsString('IPULCK|', $html);
+		$this->assertStringNotContainsString('PFBIPSUP|', $html);
+	}
+
+	/** Issue #4718: a feed whose own name ends in _custom is no Custom List: no group has the name before it. */
+	public function testAFeedNamedLikeACustomListKeepsItsIcons(): void
+	{
+		file_put_contents("{$this->denydir}/My_custom_v4.txt", "192.0.2.11\n");
+		file_put_contents("{$this->aliasdir}/pfB_Group_v4.txt", "192.0.2.11\n");
+		$html = $this->render($this->rawFields([14 => 'pfB_Group_v4', 16 => 'My_custom_v4']), 'Block');
+		$this->assertStringContainsString('IPULCK|192.0.2.11|pfB_Group_v4', $html);
+		$this->assertStringContainsString('PFBIPSUP|add|192.0.2.11', $html);
+	}
+
+	/** Issue #4718: an IP a Suppression list already holds can still be taken off it from a Custom List row. */
+	public function testACustomListRowStillOffersToRemoveItsSuppression(): void
+	{
+		file_put_contents("{$this->denydir}/Mine_custom_v4.txt", "192.0.2.11\n");
+		file_put_contents("{$this->aliasdir}/pfB_Mine_v4.txt", "192.0.2.11\n");
+		$GLOBALS['pfb']['supp'] = 'on';
+		$GLOBALS['clists']['ipsuppression'] = ['data' => ['192.0.2.11' => "192.0.2.11\r\n"]];
+		$html = $this->render($this->rawFields([14 => 'pfB_Mine_v4', 16 => 'Mine_custom_v4']), 'Block');
+		$this->assertStringContainsString('delete_ip|192.0.2.11', $html);
+		$this->assertStringNotContainsString('IPULCK|', $html);
+	}
+
+	/** Issue #4718: an IP a Permit alias already holds can still be taken off it from a Custom List row. */
+	public function testACustomListRowStillOffersToRemoveItsPermitEntry(): void
+	{
+		file_put_contents("{$this->denydir}/Mine_custom_v4.txt", "192.0.2.11\n");
+		file_put_contents("{$this->aliasdir}/pfB_Mine_v4.txt", "192.0.2.11\n");
+		$GLOBALS['clists']['ipwhitelist4'] = ['Allowed' => ['data' => ['192.0.2.11' => "192.0.2.11\r\n"]]];
+		$html = $this->render($this->rawFields([14 => 'pfB_Mine_v4', 16 => 'Mine_custom_v4']), 'Block');
+		$this->assertStringContainsString('delete_ipwhitelist|192.0.2.11|Allowed', $html);
+		$this->assertStringNotContainsString('IPULCK|', $html);
 	}
 
 	/** Non-Block rows (Match, Permit, ...) stay excluded -- $rtype gate, FALSE arm. */

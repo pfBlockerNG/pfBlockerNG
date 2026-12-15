@@ -3147,6 +3147,11 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		$eval_ip = $eval_new;
 	}
 
+	// The list that holds the IP is a group's own Custom List, <group>_custom_v4 or _v6: neither a Suppression nor an Unlock
+	// covers its entries (issue #4718). A feed named so counts only when that group exists too.
+	$custom_list = preg_match('/^(\w+)_custom(_v[46])$/', (string) (!empty($feed_new) ? $feed_new : $fields[15]), $cl) === 1
+		&& is_file("{$pfb['aliasdir']}/pfB_{$cl[1]}{$cl[2]}.txt");
+
 	// HTML-encoded copies of the IP/alias tokens that get folded into the icon
 	// id/title/href markup below (the raw values stay for lookup paths).
 	$h_host		= pfb_hsc($host);
@@ -3157,7 +3162,8 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 			$h_host . '" title="Click for Threat source IP Lookup for [ ' . $h_host . ' ]"></a>';
 
 	// Suppression Icon -- any family, any mask (ADR-53 follow-up, issue #422).
-	// GeoIP rows stay excluded (maintainer constraint).
+	// GeoIP rows stay excluded (maintainer constraint). A Custom List row offers
+	// only to remove the IP from a list that already holds it (issue #4718).
 	$supp_ip = $unlock_ip = '&nbsp;&nbsp;&nbsp;';
 	if ($crowdsec) {
 		$supp_ip = '<a class="fa-solid fa-shield-halved icon-pointer" target="_blank" rel="noopener noreferrer" href="'
@@ -3186,7 +3192,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 			}
 
 			// Add Suppression/Whitelist Icon
-			if ($supp_ip_wl === NULL) {
+			if ($supp_ip_wl === NULL && !$custom_list) {
 				$permit_option = pfb_alerts_permit_option_suffix($clists['ipwhitelist' . $vtype] ?? NULL);
 
 				$supp_ip_txt  = "Note:&emsp;The following IPv{$vtype} was blocked:\n\n"
@@ -3230,8 +3236,8 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	// that same exact host (Core holds each unlock under the posted host,
 	// issue #1508). An unlock covers every Deny table and its own (issue
 	// #4716): a host unlocked from another Native table alone still shows the
-	// Unlock icon here.
-	if ($rtype == 'Block' && !$pfb_geoip && !$crowdsec) {
+	// Unlock icon here. A Custom List row has none (issue #4718).
+	if ($rtype == 'Block' && !$pfb_geoip && !$crowdsec && !$custom_list) {
 		$tnote = "\n\nNote:\n&emsp;&emsp;&#8226; Unlocking is temporary: it ends on its own after the chosen Unlock duration.\n"
 			. "&emsp;&emsp;&#8226; It covers the feeds of this table and of every Deny table. GeoIP and Custom List entries keep blocking the IP, as with Suppression.\n"
 			. "&emsp;&emsp;&#8226; Review Threat Source ( i ) Icons for further IP details.";
