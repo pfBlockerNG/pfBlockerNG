@@ -268,9 +268,7 @@ func TestAnIPUnlockSentWhileAnUpdateRunsIsQueuedAndCarriedOutAfterIt(t *testing.
 	h.wake()
 	waitFor(t, func() bool { return slices.Equal(tables.did(), []string{"punch pfB_Abuse_v4 192.0.2.1"}) })
 	waitFor(t, func() bool { return slices.Equal(storedHoles(t, store), []update.IPHole{want}) })
-	if _, queued, _ := h.get(); queued {
-		t.Error("get still says queued after the Unlock was carried out")
-	}
+	waitFor(t, func() bool { _, queued, _ := h.get(); return !queued }) // the worker drops the pending file after the job
 }
 
 // Scenario: an Unlock the Outpost cannot carry out yet, because another pass holds the feed-pass lock, is queued and tried

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -222,12 +223,14 @@ func TestASetWhoseJobOutlastsTheAnswerIsQueuedAndCarriedOut(t *testing.T) {
 	release := make(chan struct{})
 	tables := &fakeTables{seen: func(string, string, string) { <-release }}
 	h, _ := newHoles(t, store, nil, tables, t.TempDir())
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free) // before the worker is closed: a failed check still lets the job end
 	h.answerWait = 20 * time.Millisecond
 	want := hole("192.0.2.1", "pfB_Abuse_v4", now.Add(time.Hour))
 	if queued, err := h.set(ipUnlockRequest{Unlocks: []update.IPHole{want}}); err != nil || !queued {
 		t.Fatalf("set = %v, %v; want it queued", queued, err)
 	}
-	close(release)
+	free()
 	waitFor(t, func() bool { return slices.Equal(tables.did(), []string{"punch pfB_Abuse_v4 192.0.2.1"}) })
 	waitFor(t, func() bool { _, queued, _ := h.get(); return !queued })
 	if got := storedHoles(t, store); !slices.Equal(got, []update.IPHole{want}) {
