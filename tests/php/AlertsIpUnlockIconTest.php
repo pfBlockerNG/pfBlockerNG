@@ -350,6 +350,17 @@ final class AlertsIpUnlockIconTest extends TestCase
 		$this->assertStringNotContainsString('IPULCK|', $html);
 	}
 
+	/** Issue #4718: an IP a Permit alias already holds can still be taken off it from a Custom List row. */
+	public function testACustomListRowStillOffersToRemoveItsPermitEntry(): void
+	{
+		file_put_contents("{$this->denydir}/Mine_custom_v4.txt", "192.0.2.11\n");
+		file_put_contents("{$this->aliasdir}/pfB_Mine_v4.txt", "192.0.2.11\n");
+		$GLOBALS['clists']['ipwhitelist4'] = ['Allowed' => ['data' => ['192.0.2.11' => "192.0.2.11\r\n"]]];
+		$html = $this->render($this->rawFields([14 => 'pfB_Mine_v4', 16 => 'Mine_custom_v4']), 'Block');
+		$this->assertStringContainsString('delete_ipwhitelist|192.0.2.11|Allowed', $html);
+		$this->assertStringNotContainsString('IPULCK|', $html);
+	}
+
 	/** Non-Block rows (Match, Permit, ...) stay excluded -- $rtype gate, FALSE arm. */
 	public function testMatchRowDoesNotRenderUnlockIcon(): void
 	{

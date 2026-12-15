@@ -1853,6 +1853,7 @@ def test_ip_unlock_and_suppress_are_not_offered_for_a_custom_list_entry(
     try:
         helpers.inject_ip_lists(vm, [spec])
         helpers.reload(vm, "updateip")
+        helpers.apply_filter_sync(vm)
         for host in (feed_host, custom_host):
             assert helpers.pfctl_table_test_raw(vm, spec.alias, host)[0], f"{spec.alias} does not hold {host}"
         added = subprocess.run(
@@ -1868,7 +1869,8 @@ def test_ip_unlock_and_suppress_are_not_offered_for_a_custom_list_entry(
         assert f"{name}_custom_v4" in page, "the Custom List's alert is not shown"
     finally:
         try:
-            vm.ssh("/usr/bin/truncate", "-s", size, log, timeout=15)
+            restored = vm.ssh("/usr/bin/truncate", "-s", size, log, timeout=15)
+            assert restored.returncode == 0, f"cannot restore {log}: {restored.stderr!r}"
         finally:
             helpers.reset(vm)
 
