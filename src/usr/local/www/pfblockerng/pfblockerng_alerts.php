@@ -3148,7 +3148,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	}
 
 	// The list that holds the IP is a group's own Custom List, <group>_custom_v4 or _v6: neither a Suppression nor an Unlock
-	// covers its entries (issue #4718). A feed named so has no table of the name before it.
+	// covers its entries (issue #4718). A feed named so counts only when that group exists too.
 	$custom_list = preg_match('/^(\w+)_custom(_v[46])$/', (string) (!empty($feed_new) ? $feed_new : $fields[15]), $cl) === 1
 		&& is_file("{$pfb['aliasdir']}/pfB_{$cl[1]}{$cl[2]}.txt");
 
