@@ -26,7 +26,7 @@ func TestCoreClosesTheSocketsItDoesNotKeepBeforeItsNextListenerRequest(t *testin
 		t.Fatal(err)
 	}
 	defer read.Close()
-	o := &outpostListeners{spoa: &spoaEngine{}, logf: t.Logf}
+	o := &outpostListeners{spoa: &spoaEngine{}, logf: t.Errorf} // it logs only a request that failed: Core then held no copies
 	var down sync.WaitGroup
 	asked := false
 	core := linktest.Outpost(t, func(link.Job, *net.UnixConn, []*os.File) link.Outcome {
