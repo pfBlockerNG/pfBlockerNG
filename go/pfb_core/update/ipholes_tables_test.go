@@ -1,63 +1,117 @@
 package update
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
-	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 )
 
-// Scenario: an Update leaves an unlocked address out of every Deny set it builds, whichever table it was unlocked from, and
-// of no Native set but the unlock's own (issue #4716).
-//
-// GIVEN the Deny group Abuse (feeds A, B), and Extra with a Custom List, holding 93.184.216.1, and the Native groups Own and
-// Other holding it too
-// WHEN Core holds an unlock of it from pfB_Own_v4 and an Update runs
-// THEN Abuse, Extra and Own leave it out and name it as left out, and Other still holds it
-// WHEN the unlock has ended and an Update runs
-// THEN every set holds it again.
-func TestAnUpdateKeepsAnUnlockedIPOutOfEveryDenySet(t *testing.T) {
-	now := time.Now().Truncate(time.Second)
-	pinLoopNow(t, now)
-	fx := newLoopFixture(t)
-	group := func(name, action, class string) map[string]any {
-		return map[string]any{"name": name, "action": action, "listClass": class, "updateFrequency": "01hour", "customList": "93.184.216.1"}
-	}
-	fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any), group("Extra", "Alias_Deny", "deny"),
-		group("Own", "Alias_Native", "native"), group("Other", "Alias_Native", "native"))
-	fx.settings["policy/ip"]["dedup"] = false // else one Deny set alone holds the address
-	fx.reply(t)
-	s := fx.storeOf()
-	holds := func(id string) bool { return slices.Contains(storeMembers(t, s, id), "93.184.216.1") }
-	ids := []string{"ip-set/Abuse/ipv4", "ip-set/Extra/ipv4", "ip-set/Own/ipv4", "ip-set/Other/ipv4"}
-	if _, err := fx.run(t, manual()); err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range ids {
-		if !holds(id) {
-			t.Fatalf("before the unlock %s holds %v", id, storeMembers(t, s, id))
-		}
-	}
-	if err := SetIPHoles(s, []IPHole{{Address: "93.184.216.1", Table: "pfB_Own_v4", Expires: now.Add(time.Minute).Unix()}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range ids {
-		if got, want := holds(id), id == "ip-set/Other/ipv4"; got != want {
-			t.Errorf("during the unlock %s holds the address: %v, want %v", id, got, want)
-		}
-	}
-	wantUnlocked(t, s, "ip-set/Abuse/ipv4", "93.184.216.1")
-	wantUnlocked(t, s, "ip-set/Other/ipv4")
+// issue #4716: an unlock lifts what a suppression would: the rows of feeds. Rows of GeoIP and Custom Lists keep blocking.
 
-	pinLoopNow(t, now.Add(time.Minute))
-	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
-		t.Fatal(err)
+const unlockedIP = "93.184.216.1"
+
+// feedsTree is a tree whose feed lists A, B, N and M hold the unlocked address, A in a range, and whose feed C holds another.
+func feedsTree(t *testing.T) IPSets {
+	t.Helper()
+	s := ipTree(t)
+	parsed(t, s, "A_v4", "93.184.216.0/30\n")
+	for _, name := range []string{"B_v4", "N_v4", "M_v4"} {
+		parsed(t, s, name, unlockedIP+"\n")
 	}
-	for _, id := range ids {
-		if !holds(id) {
-			t.Errorf("after the unlock %s holds %v", id, storeMembers(t, s, id))
+	parsed(t, s, "C_v4", "198.51.100.1\n")
+	return s
+}
+
+// withCustom is g with a Custom List of the unlocked address, whose parsed list s holds.
+func withCustom(t *testing.T, s IPSets, g map[string]any) map[string]any {
+	t.Helper()
+	g["customList"] = unlockedIP
+	parsed(t, s, g["name"].(string)+"_custom_v4", unlockedIP+"\n")
+	return g
+}
+
+// wantSets fails t unless each set holds its rows.
+func wantSets(t *testing.T, store *resources.Store, want map[string][]string) {
+	t.Helper()
+	for id, rows := range want {
+		if got := body(t, store, id); !slices.Equal(got, rows) {
+			t.Errorf("%s holds %q, want %q", id, got, rows)
 		}
 	}
+}
+
+// wantTables fails t unless an unlock from table lifts the block of the address in exactly want.
+func wantTables(t *testing.T, store *resources.Store, table string, want ...string) {
+	t.Helper()
+	got, err := HoleTables(store, IPHole{Address: unlockedIP, Table: table})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("an unlock from %s changes %q, want %q", table, got, want)
+	}
+}
+
+// Scenario: an Update leaves an unlocked address out of every Deny set that holds it through a feed, the Deny aggregate too, and
+// of no Native set but the unlock's own.
+//
+// GIVEN the Deny groups Wide (a range) and Exact, the Deny aggregate, and the Native groups Own and Other, all fed the address
+// WHEN an Update builds them during an unlock from pfB_Own_v4
+// THEN the Deny sets, the aggregate and Own leave it out, the rest of the range stays, and Other holds it
+// AND the unlock still covers those tables, so its end puts the address back into each
+// WHEN an Update builds them after the unlock THEN every set holds it again.
+func TestAnUpdateKeepsAnUnlockedIPOutOfEveryFeedsSet(t *testing.T) {
+	t.Parallel()
+	s := feedsTree(t)
+	settings := ipSettings([]any{group("Wide", "Deny_Both", "deny", "A"), group("Exact", "Deny_Both", "deny", "B"),
+		group("Own", "Alias_Native", "native", "N"), group("Other", "Alias_Native", "native", "M")}, nil)
+	settings["policy/ip"]["aggregates"] = []any{map[string]any{"class": "deny"}}
+	rest := []string{"93.184.216.0", "93.184.216.2/31"}
+	build(t, s, IPInput{Settings: settings, Holes: []IPHole{{Address: unlockedIP, Table: "pfB_Own_v4"}}})
+	wantSets(t, s.Store, map[string][]string{"ip-set/Wide/ipv4": rest, "ip-set/Exact/ipv4": {}, "ip-aggregate/deny/ipv4": rest,
+		"ip-set/Own/ipv4": {}, "ip-set/Other/ipv4": {unlockedIP}})
+	wantTables(t, s.Store, "pfB_Own_v4", "pfB_Own_v4", "pfB_Deny_Aggregated_v4", "pfB_Exact_v4", "pfB_Wide_v4")
+
+	build(t, s, IPInput{Settings: settings})
+	wantSets(t, s.Store, map[string][]string{"ip-set/Wide/ipv4": {"93.184.216.0/30"}, "ip-set/Exact/ipv4": {unlockedIP},
+		"ip-aggregate/deny/ipv4": {"93.184.216.0/30"}, "ip-set/Own/ipv4": {unlockedIP}, "ip-set/Other/ipv4": {unlockedIP}})
+}
+
+// Scenario: GeoIP and Custom List rows keep blocking an unlocked address, as they do a suppressed one.
+//
+// GIVEN the Deny groups Feeds (a range), Mixed (feed C and a Custom List of the address) and Both (feed B and that Custom
+// List), the continent Asia whose range holds it, the Native group Own with it in its Custom List, and the Deny aggregate
+// WHEN an Update builds them during an unlock
+// THEN Feeds alone leaves it out, and each of the others is built as without the unlock
+// AND the unlock changes no table but pfB_Feeds_v4, at its start and at its end.
+func TestAnUnlockLeavesGeoIPAndCustomListRowsBlocking(t *testing.T) {
+	t.Parallel()
+	s := feedsTree(t)
+	continent := filepath.Join(s.Folders["deny"], "pfB_Asia_v4.txt")
+	touch(t, continent, "93.184.216.0/24\n")
+	settings := ipSettings([]any{group("Feeds", "Deny_Both", "deny", "A"), withCustom(t, s, group("Mixed", "Deny_Both", "deny", "C")),
+		withCustom(t, s, group("Both", "Deny_Both", "deny", "B")), withCustom(t, s, group("Own", "Alias_Native", "native", "N"))}, nil)
+	settings["policy/ip"]["aggregates"] = []any{map[string]any{"class": "deny"}}
+	in := IPInput{Settings: settings, Holes: []IPHole{{Address: unlockedIP, Table: "pfB_Own_v4"}},
+		GeoSets: []GeoSet{{Alias: "pfB_Asia_v4", Group: "Asia", Family: "ipv4", Action: "Deny_Both", ListClass: "deny", Path: continent, Changed: true}}}
+	build(t, s, in)
+	wantSets(t, s.Store, map[string][]string{"ip-set/Feeds/ipv4": {"93.184.216.0", "93.184.216.2/31"},
+		"ip-set/Mixed/ipv4": {"198.51.100.1", unlockedIP}, "ip-set/Both/ipv4": {unlockedIP}, "ip-set/Asia/ipv4": {"93.184.216.0/24"},
+		"ip-set/Own/ipv4": {unlockedIP}, "ip-aggregate/deny/ipv4": {"198.51.100.1", "93.184.216.0/24"}})
+	wantTables(t, s.Store, "pfB_Own_v4", "pfB_Feeds_v4")
+
+	in.Holes = nil
+	build(t, s, in)
+	wantTables(t, s.Store, "pfB_Own_v4", "pfB_Feeds_v4")
+}
+
+// Scenario: an address unlocked from two tables is left out of a set once.
+func TestASetNamesAnAddressUnlockedTwiceOnce(t *testing.T) {
+	t.Parallel()
+	s := feedsTree(t)
+	build(t, s, IPInput{Settings: ipSettings([]any{group("Wide", "Deny_Both", "deny", "A")}, nil),
+		Holes: []IPHole{{Address: unlockedIP, Table: "pfB_Own_v4"}, {Address: unlockedIP, Table: "pfB_Wide_v4"}}})
+	wantUnlocked(t, s.Store, "ip-set/Wide/ipv4", unlockedIP)
 }

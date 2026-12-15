@@ -3233,7 +3233,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	// Unlock icon here.
 	if ($rtype == 'Block' && !$pfb_geoip && !$crowdsec) {
 		$tnote = "\n\nNote:\n&emsp;&emsp;&#8226; Unlocking is temporary: it ends on its own after the chosen Unlock duration.\n"
-			. "&emsp;&emsp;&#8226; It covers this table and every Deny table that lists the IP.\n"
+			. "&emsp;&emsp;&#8226; It covers the feeds of this table and of every Deny table. GeoIP and Custom List entries keep blocking the IP, as with Suppression.\n"
 			. "&emsp;&emsp;&#8226; Review Threat Source ( i ) Icons for further IP details.";
 
 		if (!in_array($table, $ip_unlock[$host] ?? [], TRUE)) {

@@ -2094,8 +2094,9 @@ alone:
   of its own, and pfB-DNS takes a change on its next poll.
 - The Alerts page's temporary IP unlocks are Core's too (`GetTemporaryIPUnlocks`, `SetTemporaryIPUnlocks`, issue #1508): the
   page runs no `pfctl` for them and keeps no store. Core records each in its ledger, has the Outpost's `iphole` job punch
-  each Deny table that holds the address, and the alert's own table (issue #4716), live and alias file together, keeps it out of
-  every Update's sets, and restores it once at its expiry. An upgrade
+  each Deny table that holds the address through a feed, and the alert's own table (issue #4716), live and alias file together,
+  keeps it out of every Update's sets, and restores it once at its expiry. GeoIP and Custom List entries keep blocking, as they do
+  for a suppression. An upgrade
   from a release that kept `/tmp/ip_unlock` blocks each of those addresses again where its alias file still holds it
   (`pfb_ip_unlock_retire()`, run by the installer).
 - The package resync after an install or upgrade starts one `manual` Update (`pfb_resync_update_start()`, above); the boot branch

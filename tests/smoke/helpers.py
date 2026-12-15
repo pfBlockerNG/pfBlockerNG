@@ -323,6 +323,7 @@ class IpCase:
       feed_url   -> CFG_IP_V4_LISTS/<n>/row/0/url
       header     -> CFG_IP_V4_LISTS/<n>/row/0/header
       action     -> CFG_IP_V4_LISTS/<n>/action  (Deny_Both, etc.)
+      custom     -> CFG_IP_V4_LISTS/<n>/custom  (the Custom List's rows; :func:`inject_ip_lists` only)
       family     -> "v4" (CFG_IP_V4_LISTS) or "v6" (CFG_IP_V6_LISTS)
       control_local_data / control_local_zone -> as DnsblCase
     """
@@ -331,6 +332,7 @@ class IpCase:
     feed_url: str
     header: str = "smoketest"
     action: str = "Deny_Both"
+    custom: str = ""
     family: str = "v4"
     control_local_data: dict[str, dict[str, str]] = field(default_factory=dict)
     control_local_zone: dict[str, str] = field(default_factory=dict)
@@ -3134,6 +3136,8 @@ def _ip_list_php(spec: IpCase) -> str:
         f"{_php_str(k)} => {_php_str(v)}"
         for k, v in (("aliasname", spec.aliasname), ("action", spec.action), ("cron", "EveryDay"))
     )
+    if spec.custom:
+        base += f", 'custom' => base64_encode({_php_str(spec.custom)})"
     row = {"header": spec.header, "url": spec.feed_url, "state": "Enabled", "format": "auto"}
     return f"array({base}, 'row' => array({_php_kv_array(row)}))"
 

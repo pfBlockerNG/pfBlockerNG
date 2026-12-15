@@ -19734,7 +19734,7 @@ function pfb_ip_unlock_tables(array $unlocks, array $deny): array {
  * The Alerts page's change of Core's temporary IP unlocks (SetTemporaryIPUnlocks, issue #1508): an Unlock ('unlock') of $ip from
  * the alert's $table until $expires (Unix seconds), also when it is unlocked already; the end of its unlock by a Lock ('lock'), which
  * has Core put the address back; or its end because a suppression or a permit now covers it ('exempt'), which leaves it out. An unlock
- * covers every Deny table and its own (issue #4716): an Unlock from a table none of $ip's rows covers (a second Native one) adds a row,
+ * covers the feeds of every Deny table and of its own (issue #4716): an Unlock from a table none of $ip's rows covers (a second Native one) adds a row,
  * any Unlock moves the end of all its rows, and a Lock from any covered table ends them all. Core's
  * set is read, changed and sent back whole; Core, not the page, has the Outpost change the table. 'error' is why Core does not
  * hold the change, as one line to show the person (a Core that cannot give its set is sent nothing, since a set sent without it
@@ -19767,7 +19767,7 @@ function pfb_ip_unlock_toggle(callable $call, string $mode, string $ip, string $
 	}
 	if ($mode === 'unlock' && !$covered) {
 		$unlocks[] = ['address' => $ip, 'table' => $table, 'expires' => $expires];
-	} elseif ($mode !== 'unlock' && !($mode === 'exempt' ? $held : $covered)) {
+	} elseif (($mode === 'lock' && !$covered) || ($mode === 'exempt' && !$held)) {
 		return ['error' => NULL, 'sent' => FALSE, 'queued' => FALSE];
 	}
 	$params = ['requestId' => bin2hex(random_bytes(16)), 'unlocks' => $unlocks];

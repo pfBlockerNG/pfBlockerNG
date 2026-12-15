@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"slices"
 	"strings"
@@ -22,9 +23,10 @@ const IPHolesID = "ip-holes"
 // denyClass is the list class of a Deny set.
 const denyClass = "deny"
 
-// IPHole is one temporary IP unlock: an address left out of every Deny set, and of the set of Table, the one whose alert it was
-// unlocked from, until its expiry, in Unix seconds (issue #4716). Table matters for a Native one: what a Native table does is up
-// to the user's rules, so only the unlock's own is changed.
+// IPHole is one temporary IP unlock: an address left out of every Deny set that holds it through a feed, and of the set of Table,
+// the one whose alert it was unlocked from, until its expiry, in Unix seconds (issue #4716). Table matters for a Native one: what
+// a Native table does is up to the user's rules, so only the unlock's own is changed. GeoIP and Custom List rows keep blocking,
+// as they do for a suppression (setMeta.Kept).
 type IPHole struct {
 	Address string `json:"address"`
 	Table   string `json:"table"`
@@ -59,31 +61,49 @@ func SetIPHoles(store *resources.Store, holes []IPHole) error {
 	return resources.PublishJSON(store, IPHolesID, holes)
 }
 
+// setMeta is what the unlocks read of a set's metadata; one Core cannot read is empty.
+type setMeta struct {
+	ListClass string   `json:"listClass"`
+	Unlocked  []string `json:"unlocked"` // the addresses its build left out as unlocks
+	Kept      []string `json:"kept"`     // the files of its GeoIP and Custom Lists, whose rows no unlock lifts
+}
+
+func metaOf(raw json.RawMessage) (m setMeta) {
+	_ = json.Unmarshal(raw, &m)
+	return m
+}
+
 // Covers reports whether table's set, as Core last built it, holds address: a row of it does, or the build left the address
-// out as an unlock (its metadata "unlocked"). A table no resource is applied to, and one Core holds no set of, holds none.
-func Covers(store *resources.Store, table, address string) (bool, error) {
+// out as an unlock. kept is true when GeoIP or a Custom List of the set holds it too, so an unlock does not lift its block. A
+// table no resource is applied to, and one Core holds no set of, holds none.
+func Covers(store *resources.Store, table, address string) (covers, kept bool, err error) {
 	id, ok := TableID(table)
 	addr, err := netip.ParseAddr(address)
 	if !ok || err != nil {
-		return false, nil
+		return false, false, nil
 	}
 	cur, f, err := store.CurrentMembers(id)
 	if errors.Is(err, resources.ErrNotFound) {
-		return false, nil
+		return false, false, nil
 	}
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer f.Close()
-	var meta struct {
-		Unlocked []string `json:"unlocked"`
-	}
-	_ = json.Unmarshal(cur.Metadata, &meta) // metadata Core cannot read names nothing
+	meta, family := metaOf(cur.Metadata), id[strings.LastIndex(id, "/")+1:]
 	if slices.Contains(meta.Unlocked, addr.String()) {
-		return true, nil
+		return true, false, nil
 	}
-	family := id[strings.LastIndex(id, "/")+1:]
-	rows := bufio.NewScanner(f)
+	if covers, err = holds(f, family, addr); err != nil || !covers {
+		return false, false, err
+	}
+	kept, err = keeps(meta.Kept, family, addr)
+	return err == nil, kept, err
+}
+
+// holds reports whether a row of r holds addr.
+func holds(r io.Reader, family string, addr netip.Addr) (bool, error) {
+	rows := bufio.NewScanner(r)
 	rows.Buffer(nil, resources.MaxMemberLength+1)
 	for rows.Scan() {
 		if p, err := memberPrefix(rows.Text(), family); err == nil && p.Contains(addr) {
@@ -91,6 +111,20 @@ func Covers(store *resources.Store, table, address string) (bool, error) {
 		}
 	}
 	return false, rows.Err()
+}
+
+// keeps reports whether a row of lists, the files of a set's GeoIP and Custom Lists, holds addr. A list that is gone has none.
+func keeps(lists []string, family string, addr netip.Addr) (bool, error) {
+	for _, path := range lists {
+		text, err := readList(path)
+		if err != nil {
+			return false, err
+		}
+		if ok, err := holds(strings.NewReader(text), family, addr); ok || err != nil {
+			return ok, err
+		}
+	}
+	return false, nil
 }
 
 // DenyTables are the tables whose set Core built as a Deny one (its metadata "listClass"), the Deny aggregates included, in the
@@ -104,14 +138,13 @@ func DenyTables(store *resources.Store) ([]string, error) {
 		}
 		for _, id := range ids {
 			cur, err := store.Current(id)
+			if errors.Is(err, resources.ErrNotFound) { // an Update removed it since
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
-			var meta struct {
-				ListClass string `json:"listClass"`
-			}
-			_ = json.Unmarshal(cur.Metadata, &meta) // metadata Core cannot read names no class
-			if table, ok := apply.Alias(id); ok && meta.ListClass == denyClass {
+			if table, ok := apply.Alias(id); ok && metaOf(cur.Metadata).ListClass == denyClass {
 				tables = append(tables, table)
 			}
 		}
@@ -119,8 +152,8 @@ func DenyTables(store *resources.Store) ([]string, error) {
 	return tables, nil
 }
 
-// HoleTables are the tables h lifts the block of: its own and each Deny table whose set covers its address (Covers), without
-// those an unlock of others lifts too. A table whose set cannot be read is left out and named by err; the rest are given.
+// HoleTables are the tables h lifts the block of: its own and each Deny table whose set covers its address through feeds alone
+// (Covers), without those an unlock of others lifts too. A table whose set cannot be read is left out and named by err; the rest are given.
 func HoleTables(store *resources.Store, h IPHole, others ...IPHole) ([]string, error) {
 	deny, err := DenyTables(store)
 	if err != nil {
@@ -136,15 +169,16 @@ func HoleTables(store *resources.Store, h IPHole, others ...IPHole) ([]string, e
 	}
 	var tables []string
 	var errs []error
+	family := h.Table[max(0, len(h.Table)-3):] // _v4 or _v6
 	for _, t := range append([]string{h.Table}, deny...) {
-		if lifted[t] || !strings.HasSuffix(t, h.Table[max(0, len(h.Table)-3):]) { // _v4 or _v6, as its own table
+		if lifted[t] || !strings.HasSuffix(t, family) {
 			continue
 		}
 		lifted[t] = true
-		ok, err := Covers(store, t, h.Address)
+		covers, kept, err := Covers(store, t, h.Address)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("the set of %s cannot be read: %w", t, err))
-		} else if ok {
+		} else if covers && !kept {
 			tables = append(tables, t)
 		}
 	}
@@ -235,13 +269,25 @@ func punch(body []string, family string, holes []netip.Addr) (out []string, carv
 	return out, carved
 }
 
-// punched is body without the holes of id's set, whose metadata is meta, and meta names the holes it left out ("unlocked").
-func punched(body []string, family, id string, holes []IPHole, meta map[string]any) []string {
-	out, carved := punch(body, family, holesOf(holes, id, meta["listClass"] == denyClass))
+// punched is body without the holes of id's set that none of kept, the files of its GeoIP and Custom Lists, holds. meta, its
+// metadata, names kept and the holes left out (setMeta).
+func punched(body []string, family, id string, holes []IPHole, kept []string, meta map[string]any) ([]string, error) {
+	if kept != nil {
+		meta["kept"] = kept
+	}
+	var open []netip.Addr
+	for _, a := range holesOf(holes, id, meta["listClass"] == denyClass) {
+		if ok, err := keeps(kept, family, a); err != nil {
+			return nil, err
+		} else if !ok {
+			open = append(open, a)
+		}
+	}
+	out, carved := punch(body, family, open)
 	if carved != nil {
 		meta["unlocked"] = carved
 	}
-	return out
+	return out, nil
 }
 
 // holesOf are the addresses of holes left out of id's set: every one for a Deny set, else those whose table is the alias of id.
