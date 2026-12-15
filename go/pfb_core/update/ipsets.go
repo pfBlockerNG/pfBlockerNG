@@ -60,8 +60,8 @@ type IPInput struct {
 	// resumed nor saved, so the sets are suppressed (with a deny action) but deduplicated against no other list: no other set
 	// is applied with them.
 	DNSBLIPOnly bool
-	// Holes are the live temporary IP unlocks (issue #1508): each set whose table one names is published without its address,
-	// and its metadata "unlocked" names the addresses the set would have held.
+	// Holes are the live temporary IP unlocks (issues #1508, #4716): each Deny set, and the set of the table one names, is
+	// published without its address unless GeoIP or a Custom List of the set holds it (punched).
 	Holes []IPHole
 }
 
@@ -245,11 +245,15 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			}
 			builtBy[id] = generated
 			action, direction := actionOf(g.action)
-			meta := map[string]any{"action": action}
+			meta := map[string]any{"action": action, "listClass": g.class}
 			if direction != nil {
 				meta["direction"] = direction
 			}
-			pubs = append(pubs, pub{id, members(&out, id, g.family, punched(bodies[i], g.family, id, in.Holes, meta)), meta})
+			body, err := punched(bodies[i], g.family, id, in.Holes, s.kept(g), meta)
+			if err != nil {
+				return out, err
+			}
+			pubs = append(pubs, pub{id, members(&out, id, g.family, body), meta})
 		}
 	}
 	var aggregates []string
@@ -267,10 +271,20 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			for name, text := range final[c] {
 				lists = append(lists, ipset.Feed{Name: name, Text: text})
 			}
+			var kept []string
+			for _, g := range groups {
+				if g.class == c && g.family == family {
+					kept = append(kept, s.kept(g)...)
+				}
+			}
 			u := ipset.Union(ipset.Family(short(family)), cfg.Agg, "", lists)
 			id := "ip-aggregate/" + c + "/" + family
-			meta := map[string]any{"action": "alias_only"}
-			pubs = append(pubs, pub{id, members(&out, id, family, punched(u.Aggregate, family, id, in.Holes, meta)), meta})
+			meta := map[string]any{"action": "alias_only", "listClass": c}
+			body, err := punched(u.Aggregate, family, id, in.Holes, kept, meta)
+			if err != nil {
+				return out, err
+			}
+			pubs = append(pubs, pub{id, members(&out, id, family, body), meta})
 		}
 	}
 
@@ -314,6 +328,17 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		out.Removed = append(out.Removed, removed...)
 	}
 	return out, nil
+}
+
+// kept are the files of g's GeoIP and Custom Lists, which neither a suppression nor an unlock opens. Build has written them.
+func (s IPSets) kept(g ipGroup) []string {
+	var files []string
+	for _, l := range g.lists {
+		if l.geo || l.custom {
+			files = append(files, filepath.Join(s.Folders[g.class], l.name+".txt"))
+		}
+	}
+	return files
 }
 
 // groups are the sets of the snapshot, IPv4 then IPv6: per family the continents in the package's order, then the

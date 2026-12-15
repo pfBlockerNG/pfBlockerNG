@@ -176,8 +176,8 @@ func TestTheIDTakenIssueNamesWhoTookTheID(t *testing.T) {
 	}
 }
 
-// issue #1508: an IP unlocked from the Uber aggregate's table is left out of that aggregate, and only of it.
-func TestAnIPUnlockFromTheUberAggregateLeavesItOutOfTheAggregateAlone(t *testing.T) {
+// issues #1508, #4716: an IP unlocked from the Deny Uber aggregate's table is left out of that aggregate and of its members.
+func TestAnIPUnlockFromTheUberAggregateLeavesItOutOfItsMembersToo(t *testing.T) {
 	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "192.0.2.1\n192.0.2.2\n")
@@ -191,7 +191,7 @@ func TestAnIPUnlockFromTheUberAggregateLeavesItOutOfTheAggregateAlone(t *testing
 	if got := body(t, s.Store, "ip-aggregate/deny/ipv4"); !slices.Equal(got, []string{"192.0.2.2"}) {
 		t.Errorf("the deny aggregate = %q, want 192.0.2.1 left out", got)
 	}
-	if got := body(t, s.Store, "ip-set/A/ipv4"); !slices.Equal(got, []string{"192.0.2.1", "192.0.2.2"}) {
-		t.Errorf("A = %q, want both addresses", got)
+	if got := body(t, s.Store, "ip-set/A/ipv4"); !slices.Equal(got, []string{"192.0.2.2"}) {
+		t.Errorf("A = %q, want 192.0.2.1 left out", got)
 	}
 }
