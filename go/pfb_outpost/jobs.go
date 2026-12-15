@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,6 +62,11 @@ func lookup(j link.Job, dir, core string) (spec, error) {
 			return spec{}, errors.New("the counters job takes clearip and cleardnsbl only")
 		}
 		return spec{argv: append([]string{program("pfb_core_counters.sh")}, j.Args...)}, nil
+	case "iphole": // issue #1508: punch or restore one address in one pfBlockerNG table, as Core directs
+		if len(j.Args) != 3 || len(j.Env) > 0 || j.Args[0] != "punch" && j.Args[0] != "restore" || !ipHoleTarget(j.Args[1], j.Args[2]) {
+			return spec{}, errors.New("the iphole job takes punch or restore, a pfBlockerNG table and an address of its family")
+		}
+		return spec{argv: append([]string{program("pfb_core_iphole.sh")}, j.Args...)}, nil
 	case "hook":
 		if len(j.Args) != 1 {
 			return spec{}, errors.New("the hook job takes one hook name")
@@ -82,6 +88,17 @@ func lookup(j link.Job, dir, core string) (spec, error) {
 		return spec{argv: argv, hangup: killOwn, env: append(env, j.Env...)}, nil
 	}
 	return spec{}, fmt.Errorf("no job is named %q", j.Name)
+}
+
+// ipHoleTarget reports whether table is a pfBlockerNG table name (pfB_, then letters, digits and underscores, then _v4 or
+// _v6; 31 characters at most, pf's limit) and address a plain address of its family.
+func ipHoleTarget(table, address string) bool {
+	name, ok := strings.CutPrefix(table, "pfB_")
+	a, err := netip.ParseAddr(address)
+	if !ok || len(table) > 31 || err != nil || a.Zone() != "" || a.Is4In6() || strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != "" {
+		return false
+	}
+	return a.Is4() && strings.HasSuffix(name, "_v4") || a.Is6() && strings.HasSuffix(name, "_v6")
 }
 
 // hookPath is the hook named name, as Core's runner vets it (pfb_hook_script_valid()): a bare hook_pre_ or hook_post_ name
@@ -124,6 +141,10 @@ func (q *turn) next() (after, done chan struct{}) {
 // overlap the next or finish after it.
 var settingsTurn turn
 
+// ipHoleTurn queues the iphole jobs likewise: a punch Core gave up on, run after the restore that undoes it, would leave the
+// address out of its table with nothing to put it back.
+var ipHoleTurn turn
+
 // serveJobs runs each job request on l, from the package folder dir and with core Core's program, until every holder of Core's end has closed it (a worker of an earlier Core may
 // still hold one), then closes l. A platform request is answered from src (nil: refused).
 func serveJobs(l *net.UnixConn, dir, core string, lst *listeners, src *platformSource, logf func(string, ...any)) {
@@ -153,8 +174,11 @@ func serveJobs(l *net.UnixConn, dir, core string, lst *listeners, src *platformS
 			continue
 		}
 		var after, done chan struct{}
-		if j.Name == "settings" {
-			after, done = settingsTurn.next() // taken here, in arrival order
+		switch j.Name { // taken here, in arrival order
+		case "settings":
+			after, done = settingsTurn.next()
+		case "iphole":
+			after, done = ipHoleTurn.next()
 		}
 		go func() {
 			defer ctrl.Close()

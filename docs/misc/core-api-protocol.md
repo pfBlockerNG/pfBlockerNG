@@ -43,15 +43,15 @@ by its name.
   (`PFB_*` environment entries for a hook only) on the job's control channel, then
   ends as the job did: its exit status, or killed by the job's signal (without a core dump). TERM to the stand-in TERMs the job's own process, except a `settings` job's.
 - **The Outpost** runs, as root, the program compiled into it (`go/pfb_outpost/jobs.go`), never a path from Core. The
-  `counters` job takes only `clearip` and `cleardnsbl`. The `hook` job takes one vetted hook name, run from the Outpost's
+  `counters` job takes only `clearip` and `cleardnsbl`. The `iphole` job takes exactly `punch` or `restore`, a pfBlockerNG table (`pfB_<name>_v4` or `_v6`) and an address of the table's family ([SetTemporaryIPUnlocks](#settemporaryipunlocks)). The `hook` job takes one vetted hook name, run from the Outpost's
   own hook folder (`/usr/local/pkg/pfblockerng/hooks`, whatever Core's `--hook-dir`), and only `PFB_*` environment entries,
   over the Outpost's own environment. The other jobs take no data. A request outside the table gets
   exit 126 and the reason on the stand-in's stderr.
 - **When the stand-in dies** before the job ends: a hook's own process is KILLed. `settings`, `apply`, `maintenance`,
-  `metrics` and `counters` are never signalled: a settings call Core gave up on at its deadline still finishes its
+  `metrics`, `counters` and `iphole` are never signalled: a settings call Core gave up on at its deadline still finishes its
   config.xml write or service reload, and what it started lives on. Settings jobs therefore run one at a time, in
-  arrival order, across every link: one Core gave up on never overlaps the next or finishes after it. Every job runs in
-  a session of its own.
+  arrival order, across every link: one Core gave up on never overlaps the next or finishes after it. So do `iphole`
+  jobs, in a queue of their own: a restore never runs before the punch it undoes. Every job runs in a session of its own.
 - **The job link** is a socketpair of its own, Core's fd 4 (`--jobs-fd 4`), apart from the API link: Core, its workers,
   holders and stand-ins share it, and only Core holds its end of the API link. The link message is the byte `J` and the
   descriptors, and the request's JSON follows on the control channel, length first: FreeBSD caps a `SOCK_SEQPACKET`
@@ -122,6 +122,8 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `ResetFeedFailures` | `requestId` | `{}`: every feed's failed-download count for the day is reset ([ResetFeedFailures](#resetfeedfailures)); `unavailable` when the Updater's state cannot be read or written |
 | `SetTemporaryUnlocks` | `requestId`, `unlocks`: `[{"domain", "type", "expires", "lock"}]`, at most 4096 | `{}`: `dnsbl/manifest` republished with them as its `unlock` and `lock` rows ([SetTemporaryUnlocks](#settemporaryunlocks)); `conflict` while an Update runs, or for a non-empty set with no manifest; `unavailable` without `--resource-dir` |
 | `GetTemporaryUnlocks` | none | `{"unlocks": [{"domain", "type", "expires", "lock"}]}` (`lock` only on a lock): the manifest's unexpired `unlock` and `lock` rows, `[]` without a manifest; `unavailable` without `--resource-dir` |
+| `SetTemporaryIPUnlocks` | `requestId`, `unlocks`: `[{"address", "table", "expires"}]`, at most 4096; `exempt` (optional): `[address]` | `{}` once Core holds them, `{"queued": true}` while an Update runs, the Outpost is busy or its jobs outlast 3 s ([SetTemporaryIPUnlocks](#settemporaryipunlocks)); `conflict` for an address the table's set does not hold; `unavailable` when the Outpost could not punch or restore an address, or without `--resource-dir` |
+| `GetTemporaryIPUnlocks` | none | `{"unlocks": [{"address", "table", "expires"}], "queued"}` (`queued` only while a Set waits): the unexpired temporary IP unlocks; `unavailable` without `--resource-dir` |
 | `GetUpstreamState` | none | `{"serving", "unbound", "fallbackActive", "routes": [{"route", "servers": [{"server", "addresses", "transport", "up", "downUntil", "lastError", "lastErrorAt"}]}]}`: pfB-DNS's upstreams as its forwarder holds them (`go/pfb_core/dns/forward`); `serving` `false`, `routes` `null`, while pfB-DNS serves nothing |
 | `CheckUpstreamServers` | `row` (optional): `{"transport", "host", "address"}` | `{"servers": [{"server", "host", "addresses": [{"address", "works", "transport", "rcode", "reason"}], "reason"}]}`: each server asked the root's NS as the forwarder asks it, within 8 s; without `row` the servers DNS > Status checks (issue #4410), with it that one server; a `row` that cannot be checked is `invalid_argument` (`row.<field>`), platform data that cannot be read is `internal` |
 | `GetSPOAStatus` | none | `{"enabled", "listen", "generation", "loadedAt", "entriesV4", "entriesV6", "aliases", "lookups", "blocked", "errors", "byAlias", "byFeed"}`: the SPOA listener's lists and counters (`go/pfb_core/spoa.go`); `enabled` is whether it answers from pfBlockerNG's lists, the counters cover CrowdSec's answers too |
@@ -1216,6 +1218,63 @@ manifest's row order (the locks, then the unlocks, each in domain order), with `
 when the store holds no manifest.
 Without `--resource-dir` the method answers `unavailable`.
 
+### SetTemporaryIPUnlocks
+
+Privileged; mutating. Issue #1508 (owner, 2026-12-14): Core is the only writer of temporary IP unlocks, the Alerts page's
+Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemporaryUnlocks](#settemporaryunlocks).
+
+| Params | Reply |
+| --- | --- |
+| `{"requestId": "...", "unlocks": [{"address": "203.0.113.5", "table": "pfB_Feed_v4", "expires": 1900000300}], "exempt": ["198.51.100.7"]}` | `{}`, or `{"queued": true}` |
+
+- Each `address` is one host address, without a zone and not IPv4-mapped, named once; `table` is a pfBlockerNG table of
+  the address's family. `expires` is required: Unix seconds at most a day ahead, and after Core's clock for an unlock Core
+  does not hold or keep queued yet. A held unlock sent back with an `expires` already past (it ended between the page's
+  Get and its Set) is dropped, as if the Set did not name it. Leading and trailing whitespace is dropped. A row outside
+  these rules is `invalid_argument` with a field error, and nothing changes. `unlocks` and `exempt` hold at most 4096
+  entries each; more is `invalid_argument` naming the field.
+- A new unlock of an address the table's set (as Core last built it) does not hold is refused with `conflict`
+  ("... is not currently blocked by ..."), #1470, before Core keeps anything: a request Core refuses leaves a queued one
+  as it was.
+- Core keeps the request in `ip-unlocks.pending` in `--state-dir` (synced to disk) first, then carries it out under the
+  Update gate. Each new unlock is recorded in the temporary-actions ledger, with its one scheduled undo, and stored in the
+  `ip-holes` resource before the Outpost's `iphole` job takes the address out of the live table and the table's alias
+  file, so a Core that stops in between still puts it back. An unlock the set no longer names is put back by the `iphole`
+  job when the table's set still covers the address, then dropped; one whose put-back fails stays held, so its undo
+  puts the address back at its expiry, and the rest of the request is still carried out. A failed put-back of an unlock
+  that has already expired is left to its undo, which the ledger retries: it is logged, not reported in the reply. Which
+  unlocks to punch is worked out under the gate, against the unlocks Core holds then, so a request sent while an earlier
+  one is still putting the same address back still punches it. An address in `exempt` (a suppression or a permit now
+  covers it) is dropped without being put back. A Core that stops runs no further job and keeps the request for its next
+  start.
+- The reply waits at most 3 s for the jobs, well within the page's own wait; past that it is `{"queued": true}` and Core
+  still carries the request out. While an Update or another holder of the Update gate (the log trim, `RemoveData`) has
+  the gate, the reply is `{"queued": true}` and Core carries the request out as soon as the gate is given back; it is also
+  retried with the ledger's backoff (5 s doubling to 1 min), for a worker an earlier Core left running, whose end this Core
+  does not see. While another pass holds the feed-pass lock (job exit status 75) it is queued too, and retried with that
+  backoff. A kept request is carried out after a restart.
+- A punch done once is done: the job exits 0 for an address already out of the table and its alias file, and puts the
+  live table back as it was, entry for entry, when it cannot write the alias file. A table with no alias file has only its
+  live table changed. A restore adds the address alone, beside what a punch left of its containing entry; that alias file
+  no longer matches the Outpost's cursor, so the next apply of the table fetches the full body and replaces the table. When a punch fails, Core has the Outpost put the
+  address back at once and drops the unlock; one the job refused before it acted (exit status 2) is dropped; one whose
+  put-back fails too stays held, so its undo puts the address back at its expiry. The reply is then `unavailable` with the
+  job's reason, and the request is not tried again.
+- Every Update keeps each unexpired unlock out of its table's set (`ip-set/...` metadata `unlocked` names the addresses
+  carved out). At `expires` the ledger's undo puts the address back, once, if the table's set still covers it; a failed
+  undo is retried with backoff.
+
+### GetTemporaryIPUnlocks
+
+Privileged; read-only. The Alerts page reads it to show the unlocked addresses and to build the set its next Lock or
+Unlock sends.
+
+| Params | Reply |
+| --- | --- |
+| `{}` | `{"unlocks": [{"address": "203.0.113.5", "table": "pfB_Feed_v4", "expires": 1900000300}], "queued": true}` |
+
+The unlocks are those of a queued Set, with `"queued": true`, else those Core holds; only unexpired ones.
+
 ### Update command
 
 `--update-cmd PATH` names the program an independent worker runs for each admitted Update; the path comes only from the flag. On pfSense it is `outpost:apply`, the Outpost's [apply job](#outpost-jobs). Core refuses to start (exit status 2, a line naming the flag) when it is not valid UTF-8 or holds a control character, and when it is given without `--update-loop` (issue #3977: the Outpost serves no version 1 request). In production the program is the Outpost apply, run by the [Core Updater loop](#the-core-updater-loop) with a [version 2](#update-command-version-2) request. Only Core's test binary runs the program without the loop (program mode), with the version 1 request below, through a fake program.
@@ -1584,7 +1643,7 @@ issue #4303, nothing reports one, as Core's pfB-DNS serves the snapshot file the
 empty report) and the delta between them, and nothing else.
 
 **Resource ids.** `ip-set/<group>/<family>`, `ip-aggregate/<class>/<family>`, `geo-catalog`, `temporary-actions` (Core's
-ledger of temporary actions, issue #1508) and `dnsbl/<scope>`. A
+ledger of temporary actions, issue #1508), `ip-holes` (Core's temporary IP unlocks, issue #1508) and `dnsbl/<scope>`. A
 `<group>`, `<class>` or `<scope>` is one segment of `[A-Za-z0-9_-]+`, a `<family>` is `ipv4` or `ipv6`, and an id is at most
 128 bytes. Any other id is `invalid_argument`.
 

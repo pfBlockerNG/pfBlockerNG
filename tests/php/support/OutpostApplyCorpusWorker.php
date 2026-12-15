@@ -683,7 +683,6 @@ foreach ($sc['steps'] as $step) {
 		'lifecycleRecorded' => is_file(pfb_resync_lifecycle_file()),
 		'applyRecord'  => isset($receive['apply']) ? array_diff_key($receive['apply'], ['time' => 1, 'opened' => 1]) : NULL,
 		'syncStatus'   => $ledger,
-		'ipUnlock'     => is_file($pfb['ip_unlock']),
 		'ipCache'      => is_file($pfb['ip_cache']),
 		'log'          => corpus_normal((string) file_get_contents($pfb['log']), $work),
 		// Whether the GUI change was still pending when the `post` hook ran; NULL: no hook ran.

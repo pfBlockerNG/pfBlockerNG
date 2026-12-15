@@ -31,6 +31,7 @@ session-scoped VM for the sibling flows -- exercises the reverse branch too.
 from __future__ import annotations
 
 import base64
+import re
 import subprocess
 import time
 import uuid
@@ -43,6 +44,8 @@ from .conftest import UI_CONFIG_SNAPSHOT
 from .webui import extract_csrf_token, looks_like_login_page, row_containing
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     import requests
 
     from .webui import WebUI
@@ -61,10 +64,17 @@ CFG_V6SUPPRESSION = "installedpackages/pfblockerngipsettings/config/0/v6suppress
 # collection reads Permit aliases from (alerts.php:170-251).
 CFG_IPV4_LISTS = "installedpackages/pfblockernglistsv4/config"
 
-# The IP temporary Lock/Unlock state store ($pfb['ip_unlock']). Written SYNCHRONOUSLY by pfb_unlock(),
-# keyed by the EXACT alerted
-# host since issue #1412 (never a feed CIDR) -- see _ip_unlock_hosts() below.
-IP_UNLOCK_STORE = "/tmp/ip_unlock"
+# The temporary IP unlocks are Core's (issue #1508), keyed by the EXACT alerted host since issue #1412 (never a feed
+# CIDR) -- see _ip_unlock_hosts() below. Named in assertion messages.
+IP_UNLOCK_STORE = "Core's temporary IP unlocks"
+
+
+@pytest.fixture(autouse=True)
+def _drop_ip_unlocks(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
+    """Lock every IP a test left unlocked: Core keeps its temporary IP unlocks across tests (issue #1508)."""
+    yield
+    if helpers.ip_unlocks(smoke_vm):
+        helpers.set_ip_unlocks(smoke_vm, {})
 
 
 def _csrf(webui: WebUI) -> str:
@@ -120,24 +130,19 @@ def _suppression_entries(vm: helpers.SmokeVM, cfg_path: str) -> set[str]:
     return {line.split()[0] for line in text.splitlines() if line.strip()}
 
 
-def _ip_unlock_hosts(vm: helpers.SmokeVM) -> dict[str, str]:
-    """Return IP_UNLOCK_STORE's content as {exact host: table}.
+def _ip_post(webui: WebUI, vm: helpers.SmokeVM, data: dict[str, str]) -> requests.Response:
+    """POST an IP Unlock or Lock once no Update runs, so Core acts on it at once instead of queuing it (issue #1508)."""
+    helpers.await_core_idle(vm)
+    return _post_action(webui, data)
 
-    pfb_unlock() (pfblockerng.inc) writes one ``host,table`` CSV line per
-    unlocked entry -- since issue #1412 ``host`` is the EXACT alerted host the
-    ip_remove handler validated (never a feed CIDR), so this is the faithful
-    oracle for "did the handler unlock/re-lock the RIGHT token". An
-    absent/empty store is an empty dict.
+
+def _ip_unlock_hosts(vm: helpers.SmokeVM) -> dict[str, str]:
+    """Return the temporary IP unlocks Core holds as {exact host: table}.
+
+    Since issue #1412 the host is the EXACT alerted host the ip_remove handler validated (never a feed CIDR), so this is
+    the faithful oracle for "did the handler unlock/re-lock the RIGHT token".
     """
-    raw = helpers.read_log_file(vm, IP_UNLOCK_STORE)
-    entries: dict[str, str] = {}
-    for line in raw.splitlines():
-        if not line.strip():
-            continue
-        parts = line.split(",", 1)
-        if len(parts) == 2:
-            entries[parts[0]] = parts[1]
-    return entries
+    return helpers.ip_unlocks(vm)
 
 
 def _config_sha256(vm: helpers.SmokeVM) -> str:
@@ -1121,8 +1126,9 @@ def test_ip_unlock_v4_carves_containing_range_relock_restores_and_spares_sibling
         never the whole entry deleted); the sibling -- a distinct feed entry
         entirely outside the hole -- still matches; IP_UNLOCK_STORE records
         the EXACT host (never the /16).
-    When: ip_remove=lock (re-lock) is posted for the same host.
-    Then: the target matches the table again; IP_UNLOCK_STORE no longer lists it.
+    When: ip_remove=lock (re-lock) is posted while a feed pass holds the feed-pass lock.
+    Then: Core queues it, and once the lock is free the target matches the table again and
+        IP_UNLOCK_STORE no longer lists it.
     """
     vm = smoke_vm
     target = "198.18.6.9"  # inside 198.18.0.0/16
@@ -1147,7 +1153,7 @@ def test_ip_unlock_v4_carves_containing_range_relock_restores_and_spares_sibling
         assert target not in _ip_unlock_hosts(vm), f"{target} already in {IP_UNLOCK_STORE} before the test"
 
         # WHEN: unlock the target -- the ADR-53 live punch carves it out of the /16.
-        resp = _post_action(webui, {"ip_remove": "unlock", "ip": target, "table": table})
+        resp = _ip_post(webui, vm, {"ip_remove": "unlock", "ip": target, "table": table})
         assert not looks_like_login_page(resp.text), "ip_remove=unlock POST returned the login form (session lost)"
 
         # THEN: the target no longer matches (carved out); the sibling -- a
@@ -1177,8 +1183,8 @@ def test_ip_unlock_v4_carves_containing_range_relock_restores_and_spares_sibling
             f"expected {IP_UNLOCK_STORE} to record the exact host {target!r} -> {table!r}, got {unlocked!r}"
         )
 
-        # WHEN: a scheduled feed pass owns the serialization lock, a re-lock POST
-        # must refuse the mutation and leave both live state and durable truth alone.
+        # WHEN: a scheduled feed pass owns the serialization lock, a re-lock POST is
+        # queued by Core (issue #1508): the live table is left alone until the lock is free.
         holder = "/tmp/pfb_alerts_relock_holder.php"
         ready = "/tmp/pfb_alerts_relock_ready"
         stop = "/tmp/pfb_alerts_relock_stop"
@@ -1205,28 +1211,20 @@ for ($i = 0; $i < 1200 && !file_exists('{stop}'); $i++) {{
         try:
             resp = _post_action(webui, {"ip_remove": "lock", "ip": target, "table": table})
             assert not looks_like_login_page(resp.text), "busy ip_remove=lock POST returned the login form"
-            assert "mid-update" in resp.text, f"busy re-lock feedback missing from Alerts response: {resp.text[:500]!r}"
+            assert "is queued" in resp.text, f"busy re-lock feedback missing from Alerts response: {resp.text[:500]!r}"
             matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
             assert not matched, f"{target} was re-locked while the feed-pass lock was busy; pfctl said: {raw!r}"
-            assert _ip_unlock_hosts(vm).get(target) == table, (
-                f"busy re-lock removed {target!r} from {IP_UNLOCK_STORE}: {_ip_unlock_hosts(vm)!r}"
-            )
         finally:
             vm.ssh("touch", stop)
             assert helpers.wait_until(lambda: vm.ssh("test", "!", "-f", ready).returncode == 0, timeout=30.0), (
                 "feed-pass holder did not release after the stop signal"
             )
 
-        # WHEN: the lock is free, re-lock the same host.
-        resp = _post_action(webui, {"ip_remove": "lock", "ip": target, "table": table})
-        assert not looks_like_login_page(resp.text), "ip_remove=lock POST returned the login form (session lost)"
-
-        # THEN: the target is blocked again; the store no longer lists it.
-        matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
-        assert matched, (
-            f"{target} does not match pf table {table} after ip_remove=lock -- the re-lock did not "
-            f"restore the block; pfctl said: {raw!r}"
-        )
+        # THEN: once the lock is free, Core carries out the queued re-lock: the target is
+        # blocked again and Core no longer holds its unlock.
+        assert helpers.wait_until(
+            lambda: helpers.pfctl_table_test_raw(vm, table, target)[0], timeout=90.0, interval=2.0
+        ), f"{target} does not match pf table {table} after the queued re-lock -- Core did not restore the block"
         assert target not in _ip_unlock_hosts(vm), f"{target} still present in {IP_UNLOCK_STORE} after ip_remove=lock"
     finally:
         helpers.reset(vm)
@@ -1260,7 +1258,7 @@ def test_ip_relock_acquisition_error_names_failure_and_keeps_live_and_store_stat
         assert matched, f"{target} expected to match pf table {table} before unlock; pfctl said: {raw!r}"
         assert target not in _ip_unlock_hosts(vm), f"{target} already in {IP_UNLOCK_STORE} before the test"
 
-        resp = _post_action(webui, {"ip_remove": "unlock", "ip": target, "table": table})
+        resp = _ip_post(webui, vm, {"ip_remove": "unlock", "ip": target, "table": table})
         assert not looks_like_login_page(resp.text), "ip_remove=unlock POST returned the login form (session lost)"
         matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
         assert not matched, f"{target} still matches pf table {table} after unlock; pfctl said: {raw!r}"
@@ -1279,7 +1277,8 @@ def test_ip_relock_acquisition_error_names_failure_and_keeps_live_and_store_stat
             )
             resp = _post_action(webui, {"ip_remove": "lock", "ip": target, "table": table})
             assert not looks_like_login_page(resp.text), "lock-error ip_remove=lock POST returned the login form"
-            assert "feed-pass lock could not be acquired" in resp.text, (
+            # Core's iphole job could not take the lock (issue #1508): the page shows Core's refusal.
+            assert "feed-pass lock cannot be taken" in resp.text, (
                 f"acquisition-error feedback missing from Alerts response: {resp.text[:500]!r}"
             )
             assert "mid-update" not in resp.text, (
@@ -1330,7 +1329,7 @@ def test_ip_unlock_v6_carves_containing_range_relock_restores_and_spares_sibling
         assert matched, f"{sibling} expected to match pf table {table} before unlock; pfctl said: {raw!r}"
         assert target not in _ip_unlock_hosts(vm), f"{target} already in {IP_UNLOCK_STORE} before the test"
 
-        resp = _post_action(webui, {"ip_remove": "unlock", "ip": target, "table": table})
+        resp = _ip_post(webui, vm, {"ip_remove": "unlock", "ip": target, "table": table})
         assert not looks_like_login_page(resp.text), "ip_remove=unlock POST returned the login form (session lost)"
 
         matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
@@ -1356,7 +1355,7 @@ def test_ip_unlock_v6_carves_containing_range_relock_restores_and_spares_sibling
             f"expected {IP_UNLOCK_STORE} to record the exact host {target!r} -> {table!r}, got {unlocked!r}"
         )
 
-        resp = _post_action(webui, {"ip_remove": "lock", "ip": target, "table": table})
+        resp = _ip_post(webui, vm, {"ip_remove": "lock", "ip": target, "table": table})
         assert not looks_like_login_page(resp.text), "ip_remove=lock POST returned the login form (session lost)"
 
         matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
@@ -1507,7 +1506,7 @@ def test_ip_unlock_double_punch_v4_second_punch_keeps_first_carved(
         assert second not in _ip_unlock_hosts(vm), f"{second} already in {IP_UNLOCK_STORE} before the test"
 
         # WHEN: unlock the FIRST host -- carved out of the /16.
-        resp = _post_action(webui, {"ip_remove": "unlock", "ip": first, "table": table})
+        resp = _ip_post(webui, vm, {"ip_remove": "unlock", "ip": first, "table": table})
         assert not looks_like_login_page(resp.text), (
             "first ip_remove=unlock POST returned the login form (session lost)"
         )
@@ -1519,7 +1518,7 @@ def test_ip_unlock_double_punch_v4_second_punch_keeps_first_carved(
         )
 
         # WHEN: WITHOUT any reload, unlock the SECOND host -- same containing /16.
-        resp = _post_action(webui, {"ip_remove": "unlock", "ip": second, "table": table})
+        resp = _ip_post(webui, vm, {"ip_remove": "unlock", "ip": second, "table": table})
         assert not looks_like_login_page(resp.text), (
             "second ip_remove=unlock POST returned the login form (session lost)"
         )
@@ -1603,7 +1602,7 @@ def test_ip_unlock_double_punch_v6_second_punch_keeps_first_carved(
         assert first not in _ip_unlock_hosts(vm), f"{first} already in {IP_UNLOCK_STORE} before the test"
         assert second not in _ip_unlock_hosts(vm), f"{second} already in {IP_UNLOCK_STORE} before the test"
 
-        resp = _post_action(webui, {"ip_remove": "unlock", "ip": first, "table": table})
+        resp = _ip_post(webui, vm, {"ip_remove": "unlock", "ip": first, "table": table})
         assert not looks_like_login_page(resp.text), (
             "first ip_remove=unlock POST returned the login form (session lost)"
         )
@@ -1613,7 +1612,7 @@ def test_ip_unlock_double_punch_v6_second_punch_keeps_first_carved(
             f"take effect; pfctl said: {raw!r}"
         )
 
-        resp = _post_action(webui, {"ip_remove": "unlock", "ip": second, "table": table})
+        resp = _ip_post(webui, vm, {"ip_remove": "unlock", "ip": second, "table": table})
         assert not looks_like_login_page(resp.text), (
             "second ip_remove=unlock POST returned the login form (session lost)"
         )
@@ -1650,17 +1649,85 @@ def test_ip_unlock_double_punch_v6_second_punch_keeps_first_carved(
         helpers.reset(vm)
 
 
+def test_ip_unlock_survives_an_update_and_a_filter_reload_until_it_expires(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """Issue #1508: a temporary IP unlock lasts until its expiry, whatever runs meanwhile.
+
+    Given: a feed lists the target and a sibling, both blocked by the live table.
+    When: the target is unlocked through the Alerts page and an Update applies its table.
+    Then: the table and its mirror leave the target out, and keep the sibling.
+    When: a filter reload rebuilds the tables from the mirrors.
+    Then: the target stays out.
+    When: the unlock expires.
+    Then: Core's one scheduled undo of the unlock puts the target back in the table and the mirror, and Core holds no
+        unlock of it.
+    """
+    vm = smoke_vm
+    target = "198.18.9.9"
+    sibling = "198.18.9.10"
+    feed_url = helpers.write_local_feed(vm, "ui_ipunlock_ttl.txt", f"{target}\n{sibling}\n")
+    spec = helpers.IpCase(aliasname="uiipunlockttl", feed_url=feed_url, header="uiipunlockttl")
+    table = spec.alias
+    mirror = f"/var/db/aliastables/{table}.txt"
+
+    def in_mirror(ip: str) -> bool:
+        return ip in helpers.read_log_file(vm, mirror).split()
+
+    helpers.inject(vm, spec)
+    helpers.reload(vm, "updateip")
+    helpers.apply_filter_sync(vm)
+    try:
+        assert helpers.pfctl_table_test_raw(vm, table, target)[0], f"{target} not blocked by {table} before the unlock"
+        assert in_mirror(target), f"{target} not in {mirror} before the unlock"
+
+        # the whitespace around the posted address and table is stripped, never a reason to refuse them
+        resp = _ip_post(webui, vm, {"ip_remove": "unlock", "ip": f" {target}\t", "table": f" {table} "})
+        assert not looks_like_login_page(resp.text), "ip_remove=unlock POST returned the login form (session lost)"
+        held = _ip_unlock_hosts(vm)
+        assert held.get(target) == table, f"Core holds no unlock of {target}: {held!r}"
+        panel = _unlocked_panel_html(webui.get(ALERTS_PAGE).text)
+        assert re.search(
+            rf"{re.escape(target)}</td><td>{re.escape(table)} \(until \d{{4}}-\d\d-\d\d \d\d:\d\d\)", panel
+        ), f"the Unlocked panel does not say when the unlock of {target} ends: {panel[:800]!r}"
+        # the unlock's end, in reach of this test: the Alerts page's own presets start at a minute
+        expires = helpers.guest_now(vm) + 150
+        helpers.set_ip_unlocks(vm, {**held, target: table}, expires=expires)
+
+        helpers.apply_update(vm)
+        assert not helpers.pfctl_table_test_raw(vm, table, target)[0], f"an Update blocked {target} during its unlock"
+        assert helpers.pfctl_table_test_raw(vm, table, sibling)[0], f"an Update left the sibling {sibling} out"
+        assert not in_mirror(target), f"the mirror {mirror} holds {target} during its unlock"
+
+        helpers.apply_filter_sync(vm)
+        assert not helpers.pfctl_table_test_raw(vm, table, target)[0], f"a reload blocked {target} during its unlock"
+        assert helpers.guest_now(vm) < expires, "the checks above ran past the unlock's end, so they prove nothing"
+
+        assert helpers.wait_until(
+            lambda: helpers.pfctl_table_test_raw(vm, table, target)[0] and in_mirror(target),
+            timeout=expires - helpers.guest_now(vm) + 60.0,
+            interval=5.0,
+        ), f"{target} is not back in {table} and its mirror after the unlock expired"
+        assert helpers.guest_now(vm) >= expires, f"{target} was put back before its unlock ended"
+        assert target not in _ip_unlock_hosts(vm), f"Core still holds the expired unlock of {target}"
+    finally:
+        try:
+            helpers.set_ip_unlocks(vm, {a: t for a, t in _ip_unlock_hosts(vm).items() if a != target})
+        finally:
+            helpers.reset(vm)
+
+
 def test_ip_unlock_not_currently_blocked_records_nothing(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
     """ip_remove=unlock on a host nothing live blocks records NO unlock (issue #1470).
 
-    Before this fix, an unlock POST for a host the table does not cover still
-    called ``pfb_unlock()`` and claimed success. The handler now computes the
-    live punch PLAN first (``pfb_live_punch_plan()``); an empty ``delete`` set
-    means nothing live blocks the host, so NO store write happens and the
-    savemsg says so instead of claiming an unlock that never occurred.
+    The handler sends the Unlock to Core, which checks its built set first
+    (``update.Covers``) and refuses a host the set does not hold, before it
+    keeps anything, so NO unlock is held and the savemsg says so instead of
+    claiming an unlock that never occurred.
 
     Given: a local IPv4 feed populates a live pf table (``198.18.0.0/16``,
         represented by an in-range host, ``member``); the target host
@@ -1703,7 +1770,7 @@ def test_ip_unlock_not_currently_blocked_records_nothing(
         assert target not in store_before, f"{target} already in {IP_UNLOCK_STORE} before the test"
 
         # WHEN: unlock is posted for a host nothing live blocks.
-        resp = _post_action(webui, {"ip_remove": "unlock", "ip": target, "table": table})
+        resp = _ip_post(webui, vm, {"ip_remove": "unlock", "ip": target, "table": table})
         assert not looks_like_login_page(resp.text), "ip_remove=unlock POST returned the login form (session lost)"
 
         # THEN: no unlock was recorded -- the store is BYTE-FOR-BYTE unchanged,
@@ -2607,33 +2674,6 @@ def test_crowdsec_alert_renders_as_logged_with_the_status_lookup(webui: "WebUI",
         assert restored.returncode == 0, f"restore {ip_block_log}: rc={restored.returncode} {restored.stderr!r}"
 
 
-def _read_guest_file(vm: helpers.SmokeVM, path: str) -> str | None:
-    result = vm.ssh("cat", path)
-    if result.returncode == 0:
-        return result.stdout
-    if vm.ssh("test", "!", "-e", path).returncode == 0:
-        return None
-    raise RuntimeError(f"failed to read {path}: {result.stderr!r}")
-
-
-def _write_or_remove_guest_file(vm: helpers.SmokeVM, path: str, content: str | None) -> None:
-    if content is None:
-        result = vm.ssh("rm", "-f", path)
-        if result.returncode != 0:
-            raise RuntimeError(f"failed to remove {path}: {result.stderr!r}")
-        return
-    result = subprocess.run(
-        vm.ssh_argv("tee", path),
-        input=content,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"failed to write {path}: {result.stderr!r}")
-
-
 def _unlocked_panel_html(page_html: str) -> str:
     """Slice the Unlocked IP(s) & Domain(s) panel out of an Alerts GET body.
 
@@ -2662,8 +2702,8 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
     """issue #1526: Unlocked panel rows show suppression/whitelist plus beside re-lock.
 
     The panel reads only the unlock stores. Seed both stores (the state after a
-    successful unlock POST), GET Alerts so the page-template print() runs, isolate
-    that panel, and assert plus + re-lock ids for one IP and one domain.
+    successful unlock POST; the IP's from a feed a live table blocks), GET Alerts so
+    the page-template print() runs, isolate that panel, and assert plus + re-lock ids for one IP and one domain.
 
     Given: unlock stores do not list the test host/domain.
     When: the stores record them and Alerts is GET-ted.
@@ -2672,12 +2712,18 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
     """
     vm = smoke_vm
     host = "203.0.113.77"
-    table = "pfB_Exact_v4"
     domain = "ui1526panel.example.com"
     dnsbl_type = "python"
-
-    ip_before = _read_guest_file(vm, IP_UNLOCK_STORE)
+    # Core unlocks only an address a live table blocks (issue #1508), so a feed lists the host.
+    feed_url = helpers.write_local_feed(vm, "ui1526_panel.txt", f"{host}\n")
+    spec = helpers.IpCase(aliasname="ui1526panel", feed_url=feed_url, header="ui1526panel")
+    table = spec.alias
     _build_a_dnsbl_manifest(vm, "ui1526")
+    helpers.inject(vm, spec)
+    helpers.reload(vm, "updateip")
+    helpers.apply_filter_sync(vm)
+
+    ip_before = _ip_unlock_hosts(vm)
     dnsbl_before = helpers.dnsbl_unlocks(vm)
     try:
         pre = webui.get(ALERTS_PAGE)
@@ -2687,7 +2733,7 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
         )
         assert f"DNSBLWT|add|{domain}" not in pre.text, f"Precondition failed: panel plus for {domain} already present"
 
-        _write_or_remove_guest_file(vm, IP_UNLOCK_STORE, f"{host},{table}\n")
+        helpers.set_ip_unlocks(vm, {**ip_before, host: table})
         helpers.set_dnsbl_unlocks(vm, {**dnsbl_before, domain: dnsbl_type})
 
         resp = webui.get(ALERTS_PAGE)
@@ -2703,9 +2749,11 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
             f"issue #1526: Unlocked panel missing whitelist plus for {domain}: {panel!r}"
         )
     finally:
-        _write_or_remove_guest_file(vm, IP_UNLOCK_STORE, ip_before)
-        helpers.set_dnsbl_unlocks(vm, dnsbl_before)
-        helpers.reset(vm)
+        try:
+            helpers.set_ip_unlocks(vm, ip_before)
+            helpers.set_dnsbl_unlocks(vm, dnsbl_before)
+        finally:
+            helpers.reset(vm)
 
 
 @pytest.mark.ui_render

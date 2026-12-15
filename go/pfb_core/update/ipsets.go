@@ -60,6 +60,9 @@ type IPInput struct {
 	// resumed nor saved, so the sets are suppressed (with a deny action) but deduplicated against no other list: no other set
 	// is applied with them.
 	DNSBLIPOnly bool
+	// Holes are the live temporary IP unlocks (issue #1508): each set whose table one names is published without its address,
+	// and its metadata "unlocked" names the addresses the set would have held.
+	Holes []IPHole
 }
 
 // IPOut is what the IP sets published.
@@ -246,7 +249,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			if direction != nil {
 				meta["direction"] = direction
 			}
-			pubs = append(pubs, pub{id, members(&out, id, g.family, bodies[i]), meta})
+			pubs = append(pubs, pub{id, members(&out, id, g.family, punched(bodies[i], g.family, id, in.Holes, meta)), meta})
 		}
 	}
 	var aggregates []string
@@ -266,7 +269,8 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			}
 			u := ipset.Union(ipset.Family(short(family)), cfg.Agg, "", lists)
 			id := "ip-aggregate/" + c + "/" + family
-			pubs = append(pubs, pub{id, members(&out, id, family, u.Aggregate), map[string]any{"action": "alias_only"}})
+			meta := map[string]any{"action": "alias_only"}
+			pubs = append(pubs, pub{id, members(&out, id, family, punched(u.Aggregate, family, id, in.Holes, meta)), meta})
 		}
 	}
 

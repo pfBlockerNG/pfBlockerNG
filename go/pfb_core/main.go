@@ -440,15 +440,28 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if host != nil {
 		wake = host.platformChanged
 	}
+	var holes *ipHoles // nil without --resource-dir
+	if resourceStore != nil {
+		holes = newIPHoles(resourceStore, filepath.Join(*stateDir, "ip-unlocks.pending"), logger.Printf)
+		onUpdateDone = append(onUpdateDone, holes.wake) // a queued Set is tried once an Update ends
+	}
 	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, wake, onUpdateDone...) // nil without --update-cmd
-	var temp *ledger                                                                                                                     // nil without --resource-dir
+	if gate != nil && holes != nil {
+		gate.Released = holes.wake // onUpdateDone runs before the Update gives the gate back
+	}
+	var temp *ledger // nil without --resource-dir
 	if resourceStore != nil {
 		undo := dnsblUnlockUndo(resourceStore, host)
-		temp = newLedger(resourceStore, gate, map[string]func(tempAction) error{dnsblUnlockKind: undo, dnsblLockKind: undo}, logger.Printf)
+		temp = newLedger(resourceStore, gate, map[string]func(tempAction) error{dnsblUnlockKind: undo, dnsblLockKind: undo,
+			ipUnlockKind: holes.undo}, logger.Printf)
+		holes.temp = temp
 		temp.start(ctx)
 		defer temp.close()
+		holes.start(ctx)
+		defer holes.close()
 	}
 	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, temp, spoaEng)
+	maps.Copy(methods, ipUnlockMethods(holes))
 	if loop != nil {
 		maps.Copy(methods, feedCheckMethods(store, loop))
 	}

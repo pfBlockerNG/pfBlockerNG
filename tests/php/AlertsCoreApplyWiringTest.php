@@ -53,6 +53,26 @@ final class AlertsCoreApplyWiringTest extends TestCase
 		$this->assertStringContainsString("pfb_dnsbl_unlocks('pfb_core_call'", self::$source, 'the page reads Core\'s set');
 	}
 
+	/** Issue #1508: Core holds the temporary IP unlocks; the page reads its set and each IP action changes it. */
+	public function testIpLockAndUnlockChangeCoresSet(): void
+	{
+		$this->assertStringContainsString("pfb_ip_unlocks('pfb_core_call'", self::$source, 'the page reads Core\'s set');
+		$this->assertStringContainsString("pfb_alerts_ip_action(\$ip_remove_action, \$ip, \$table, '', \$clists, 'pfb_core_call', time() + \$unlock_duration)",
+			$this->handler('ip_remove', 'ip_white'), 'an IP Unlock lasts the chosen duration');
+		$this->assertStringContainsString("pfb_alerts_ip_action('ip_white', \$ip, \$table, \$descr, \$clists, 'pfb_core_call')", self::$source);
+		$this->assertStringContainsString("pfb_alerts_ip_action('addsuppress', \$ip, \$table, \$descr, \$clists, 'pfb_core_call')", self::$source);
+	}
+
+	/** Review of #4702: the Unlocked panel says when each IP unlock ends and when Core keeps the set queued; no text says a reload ends it. */
+	public function testTheUnlockedPanelSaysWhenAnIpUnlockEndsAndWhenItIsQueued(): void
+	{
+		$this->assertStringContainsString("pfb_ip_unlocks('pfb_core_call', \$ip_unlock_error, \$ip_unlock_queued)", self::$source);
+		$this->assertStringContainsString("array(\$ip_unlocks, 'IP', 'Table')", self::$source, 'the panel lists Core\'s unlocks with their expiry');
+		$this->assertStringContainsString("\$ip_unlock_queued ? ' (queued)' : ''", self::$source);
+		$this->assertStringNotContainsString('next IP table reload locks the IP again', self::$source);
+		$this->assertStringContainsString('How long a Domain or IP Unlock lasts', self::$source);
+	}
+
 	/** #3977: a TLD Exclusion add changes the DNSBL data as a whitelist add does, so both reach the one apply Update. */
 	public function testTheTldExclusionAddStartsTheApplyUpdateToo(): void
 	{

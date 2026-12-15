@@ -306,6 +306,23 @@ func TestSettingsJobsRunOneAtATimeInArrivalOrder(t *testing.T) {
 	}
 }
 
+// Scenario: issue #1508, a punch Core gave up on at its deadline, whose restore would run before it.
+// GIVEN a punch that has started and not yet changed pf WHEN Core gives up on it and sends the restore that undoes it
+// THEN the restore starts once the punch has ended: the address does not leave its table after it was put back.
+func TestIPHoleJobsRunOneAtATimeInArrivalOrder(t *testing.T) {
+	dir := jobRoot(t, map[string]string{"pfb_core_iphole.sh": "#!/bin/sh\necho \"start $1\" >> \"${0%/*}/log\"\n" +
+		"[ \"$1\" = restore ] || sleep 0.5\necho \"end $1\" >> \"${0%/*}/log\"\n"})
+	log := filepath.Join(dir, "log")
+	punch, _ := startJob(t, dir, link.Job{Name: "iphole", Args: []string{"punch", "pfB_Abuse_v4", "192.0.2.1"}})
+	waitFor(t, func() bool { b, _ := os.ReadFile(log); return len(b) > 0 })
+	restore, _ := startJob(t, dir, link.Job{Name: "iphole", Args: []string{"restore", "pfB_Abuse_v4", "192.0.2.1"}})
+	_ = punch.Close()
+	outcome(t, restore)
+	if b, _ := os.ReadFile(log); string(b) != "start punch\nend punch\nstart restore\nend restore\n" {
+		t.Errorf("iphole jobs ran as %q, want the restore after the punch", b)
+	}
+}
+
 // A service the settings code started, as a reload restarting a daemon, outlives the program.
 func TestWhatTheSettingsProgramStartedOutlivesIt(t *testing.T) {
 	dir := jobRoot(t, map[string]string{"pfb_core_settings.sh": "#!/bin/sh\nsleep 300 >/dev/null 2>&1 &\necho $!\n"})
@@ -372,4 +389,49 @@ func TestAHookRequestWithALargeEnvironmentRuns(t *testing.T) {
 		t.Errorf("the hook saw %s bytes of PFB_CHANGED_IP_ALIASES, want %d", got, len(big))
 	}
 	outcome(t, ctrl)
+}
+
+// issue #1508: Core's iphole job runs its program with an operation, a pfBlockerNG table and an address the Outpost checked;
+// anything else is refused and runs nothing.
+func TestTheIPHoleJobRunsItsProgramWithACheckedOperationTableAndAddress(t *testing.T) {
+	const ran = "#!/bin/sh\necho \"$0 $*\"\ntouch \"$RAN\"\n"
+	dir := jobRoot(t, map[string]string{"pfb_core_iphole.sh": ran})
+	t.Setenv("RAN", filepath.Join(dir, "ran"))
+	for _, args := range [][]string{
+		{"punch", "pfB_Abuse_v4", "192.0.2.1"},
+		{"restore", "pfB_Deny_Aggregated_v6", "2001:db8::1"},
+	} {
+		ctrl, out := startJob(t, dir, link.Job{Name: "iphole", Args: args})
+		if o := outcome(t, ctrl); o.Exit != 0 || o.Err != "" {
+			t.Errorf("%q: outcome %+v, want exit 0", args, o)
+		}
+		if got, want := line(t, bufio.NewReader(out)), dir+"/pfb_core_iphole.sh "+strings.Join(args, " "); got != want {
+			t.Errorf("ran %q, want %q", got, want)
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, "ran")); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range []link.Job{
+		{Name: "iphole"},
+		{Name: "iphole", Args: []string{"flush", "pfB_Abuse_v4", "192.0.2.1"}},
+		{Name: "iphole", Args: []string{"punch", "pfB_Abuse_v4", "192.0.2.0/24"}},
+		{Name: "iphole", Args: []string{"punch", "pfB_Abuse_v4", "fe80::1%em0"}},
+		{Name: "iphole", Args: []string{"punch", "pfB_Abuse_v6", "192.0.2.1"}},
+		{Name: "iphole", Args: []string{"punch", "pfB_Abuse_v6", "fe80::1%em0"}},
+		{Name: "iphole", Args: []string{"punch", "pfB_Abuse_v6", "::ffff:192.0.2.1"}},
+		{Name: "iphole", Args: []string{"punch", "pfB_" + strings.Repeat("A", 25) + "_v4", "192.0.2.1"}},
+		{Name: "iphole", Args: []string{"punch", "crowdsec_blacklists", "192.0.2.1"}},
+		{Name: "iphole", Args: []string{"punch", "pfB_x;y_v4", "192.0.2.1"}},
+		{Name: "iphole", Args: []string{"punch", "pfB_Abuse_v4", "192.0.2.1", "extra"}},
+		{Name: "iphole", Args: []string{"punch", "pfB_Abuse_v4", "192.0.2.1"}, Env: []string{"PFB_X=1"}},
+	} {
+		ctrl, _ := startJob(t, dir, j)
+		if o := outcome(t, ctrl); o.Exit != 126 || o.Err == "" {
+			t.Errorf("%+v: outcome %+v, want refused (126 and why)", j, o)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ran")); err == nil {
+		t.Error("a refused iphole job ran")
+	}
 }

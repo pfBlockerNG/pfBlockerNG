@@ -822,46 +822,6 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame([self::ABUSE => '1'], $r['resultLines'][0]['applied'] ?? NULL);
 	}
 
-	/** #4598: WHEN an IP unlock re-blocks an unchanged table and its replace fails THEN its resource fails, not applied. */
-	public function testATableAnIpUnlockReblocksThatFailsItsReplaceFailsItsResource(): void
-	{
-		$apply = self::at([self::ABUSE => ['2', self::OLD], self::BETA => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Beta_v4.replace']];
-		$apply['files']['ip_unlock'] = [''];	// the Alerts page's IP unlock: every table is re-blocked
-		$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3), self::resource(self::BETA, '1', 3)]),
-			'core' => [self::unchanged(self::ABUSE, '2'), self::unchanged(self::BETA, '1')]];
-		$r = $this->applyOnce($apply, ['Abuse', 'Beta']);
-
-		$this->assertContains('pfB_Beta_v4 replace', self::verbs($r), 'before: the unlock replaced the table');
-		$this->assertSame(1, $r['exit'], $r['log']);
-		$this->assertSame([[self::BETA, 'apply']], self::failedPairs($r));
-		$this->assertSame([self::ABUSE => '2'], $r['resultLines'][0]['applied'] ?? NULL);
-	}
-
-	/**
-	 * #4598: GIVEN an IP unlock whose re-block of an unchanged table failed (the unlock marker is spent), WHEN Core's retry applies
-	 * the same generations, THEN the table is replaced from its mirror, its ledger entry closes and its resource is applied.
-	 */
-	public function testCoresRetryReplacesATableWhoseUnlockReblockFailed(): void
-	{
-		$resources = [self::resource(self::ABUSE, '2', 3), self::resource(self::BETA, '1', 3)];
-		$unchanged = [self::unchanged(self::ABUSE, '2'), self::unchanged(self::BETA, '1')];
-		$apply = self::at([self::ABUSE => ['2', self::OLD], self::BETA => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Beta_v4.replace']];
-		$apply['files']['ip_unlock'] = [''];	// the Alerts page's IP unlock: every table is re-blocked
-		$apply['kernel']['pfB_Beta_v4'] = array_slice(self::OLD, 1);	// the unlocked member is out of the table
-		$apply['apply'] = ['request' => self::request($resources), 'core' => $unchanged];
-		$retry = ['apply' => ['request' => self::request($resources), 'core' => $unchanged]];
-		[, $failed, $retried] = $this->runSteps([self::prime([self::group('Abuse'), self::group('Beta')]), $apply, $retry]);
-
-		$this->assertSame([[self::BETA, 'apply']], self::failedPairs($failed), 'before: the re-block failed');
-		$this->assertSame(array_slice(self::OLD, 1), $failed['kernel']['pfB_Beta_v4'], 'before: the unlocked member is still out');
-		$this->assertStringContainsString('pfB_Beta_v4', implode('', $failed['syncStatus']), 'before: its ledger entry is open');
-		$this->assertSame(0, $retried['exit'], $retried['log']);
-		$this->assertSame(['pfB_Beta_v4 replace'], self::verbs($retried), 'the retry replaces the table from its mirror');
-		$this->assertSame(self::OLD, $retried['kernel']['pfB_Beta_v4']);
-		$this->assertStringNotContainsString('pfB_Beta_v4', implode('', $retried['syncStatus']), 'its ledger entry is closed');
-		$this->assertSame([self::ABUSE => '2', self::BETA => '1'], $retried['resultLines'][0]['applied'] ?? NULL);
-	}
-
 	/**
 	 * #4598: GIVEN a rule change whose kill of a table no rule uses failed, WHEN Core's retry applies the same generations, THEN the
 	 * table is brought to its mirror, as the retired tick did, its ledger entry closes and its resource is applied.
@@ -887,35 +847,21 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame([self::ABUSE => '1', self::BETA => '1'], $retried['resultLines'][0]['applied'] ?? NULL);
 	}
 
-	/** changedAliases names only aliases of the request: an IP unlock re-blocks every table, and only the request's are reported. */
-	public function testChangedAliasesNamesOnlyTheRequestsAliases(): void
+	/**
+	 * Issue #1508: the Alerts page's IP unlock marker is retired (Core keeps the unlocked address out of its table's set), so a
+	 * marker file left behind re-blocks nothing: only the requested table is pushed, and the IP side reports no change of its own.
+	 */
+	public function testALeftoverIpUnlockMarkerReblocksNoTable(): void
 	{
 		$apply = self::at([self::ABUSE => ['2', self::OLD], self::BETA => ['1', self::OLD]]);
-		$apply['files']['ip_unlock'] = [''];	// the Alerts page's IP unlock: every table is re-blocked
+		$apply['files']['ip_unlock'] = [''];	// the retired marker of the Alerts page's IP unlock, left behind
 		$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => [self::unchanged(self::ABUSE, '2')]];
 		$r = $this->applyOnce($apply, ['Abuse', 'Beta']);
 
 		$this->assertSame(0, $r['exit'], $r['log']);
-		$this->assertSame(['pfB_Abuse_v4', 'pfB_Beta_v4'], array_values(array_unique(array_map(static fn (array $c): string =>
-			(string) preg_replace('/^-t (\S+) .*$/', '$1', $c['call']), self::pushes($r)))), 'before: the unlock re-blocks both tables');
-		$this->assertSame(['pfB_Abuse_v4'], $r['resultLines'][0]['changedAliases']);
-		$this->assertTrue($r['resultLines'][0]['ipChanged']);
-	}
-
-	/**
-	 * #4598: WHEN an IP unlock re-blocks a table outside the request and its replace fails THEN the apply fails (exit 1), though
-	 * no requested resource did: the unlock marker is spent, so Core must owe the apply for its retry to repair the table.
-	 */
-	public function testAFailedReblockOfATableOutsideTheRequestFailsTheApply(): void
-	{
-		$apply = self::at([self::ABUSE => ['2', self::OLD], self::BETA => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Beta_v4.replace']];
-		$apply['files']['ip_unlock'] = [''];	// the Alerts page's IP unlock: every table is re-blocked
-		$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => [self::unchanged(self::ABUSE, '2')]];
-		$r = $this->applyOnce($apply, ['Abuse', 'Beta']);
-
-		$this->assertContains('pfB_Beta_v4 replace', self::verbs($r), 'before: the unlock re-blocked the table outside the request');
-		$this->assertSame([], self::failedPairs($r), 'before: no requested resource failed');
-		$this->assertSame(1, $r['exit'], $r['log']);
+		$this->assertSame([], self::pushes($r), 'an unchanged table is not replaced');
+		$this->assertSame([], $r['resultLines'][0]['changedAliases'] ?? []);
+		$this->assertFalse($r['resultLines'][0]['ipChanged']);
 	}
 
 	/** An empty kernel table is replaced from the mirror, though the cursor would allow a delta. */
@@ -1680,17 +1626,16 @@ final class OutpostApplyTest extends TestCase
 		return array_map(static fn (array $c): string => (string) preg_replace('/^-t (\S+) -T (\w+).*$/', '$1 $2', $c['call']), self::pushes($record));
 	}
 
-	/** WHEN an IP unlock coincides with a delta THEN the table is replaced from its mirror: the delta alone would leave the unlocked member out. */
-	public function testAnIpUnlockThatCoincidesWithADeltaReplacesTheTable(): void
+	/** Issue #1508: WHEN the retired IP unlock marker is left behind and a delta arrives THEN the delta is pushed, not a replace. */
+	public function testALeftoverIpUnlockMarkerLeavesADeltaADelta(): void
 	{
 		$apply = self::at([self::ABUSE => ['1', self::OLD]]);
-		$apply['files']['ip_unlock'] = [''];	// the Alerts page's IP unlock
+		$apply['files']['ip_unlock'] = [''];	// the retired marker of the Alerts page's IP unlock, left behind
 		$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => self::abuseDelta()];
 		$r = $this->applyOnce($apply);
 
 		$this->assertSame(0, $r['exit'], $r['log']);
-		$this->assertTrue($r['resultLines'][0]['ipChanged'], 'before: the unlock forced a re-block');
-		$this->assertSame(['pfB_Abuse_v4 replace'], self::verbs($r), 'mode delta, yet a replace from the mirror');
+		$this->assertNotContains('pfB_Abuse_v4 replace', self::verbs($r), 'mode delta: no replace');
 		$this->assertSame(self::NEW, $r['kernel']['pfB_Abuse_v4']);
 		$this->assertSame([self::ABUSE => '2'], $r['resultLines'][0]['applied']);
 	}

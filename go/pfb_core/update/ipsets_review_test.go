@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
 // The review of sub-slice 9h (#4038): the IP sets heal themselves from their own state, follow the policy, take the Uber
@@ -171,5 +173,25 @@ func TestTheIDTakenIssueNamesWhoTookTheID(t *testing.T) {
 	if len(out.Issues) != 1 || out.Issues[0].Code != "set_id_taken" || strings.Contains(out.Issues[0].Message, "builds itself") ||
 		!strings.Contains(out.Issues[0].Message, "group") {
 		t.Errorf("issues = %+v, want one set_id_taken naming another configured group", out.Issues)
+	}
+}
+
+// issue #1508: an IP unlocked from the Uber aggregate's table is left out of that aggregate, and only of it.
+func TestAnIPUnlockFromTheUberAggregateLeavesItOutOfTheAggregateAlone(t *testing.T) {
+	t.Parallel()
+	s := ipTree(t)
+	parsed(t, s, "A_v4", "192.0.2.1\n192.0.2.2\n")
+	settings := ipSettings([]any{group("A", "Deny_Both", "deny", "A")}, nil)
+	settings["policy/ip"] = map[string]any{"aggregates": []any{map[string]any{"class": "deny"}}}
+	alias, ok := apply.Alias("ip-aggregate/deny/ipv4")
+	if !ok {
+		t.Fatal("the deny aggregate has no alias")
+	}
+	build(t, s, IPInput{Settings: settings, Holes: []IPHole{{Address: "192.0.2.1", Table: alias, Expires: 1 << 40}}})
+	if got := body(t, s.Store, "ip-aggregate/deny/ipv4"); !slices.Equal(got, []string{"192.0.2.2"}) {
+		t.Errorf("the deny aggregate = %q, want 192.0.2.1 left out", got)
+	}
+	if got := body(t, s.Store, "ip-set/A/ipv4"); !slices.Equal(got, []string{"192.0.2.1", "192.0.2.2"}) {
+		t.Errorf("A = %q, want both addresses", got)
 	}
 }
