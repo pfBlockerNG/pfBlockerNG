@@ -189,6 +189,31 @@ def test_a_name_blocked_by_a_rule_is_not_cached(rule: str) -> None:
     assert not _kept_out_of_the_cache(_reply("fine.com"))
 
 
+@pytest.mark.parametrize("target", ["x.ads-tracker-13.com", "x.a-much-longer-tracker-name.com"], ids=["13", "26"])
+def test_a_listed_target_with_a_long_label_is_blocked_and_not_cached(target: str) -> None:
+    # A label's length byte of 13 or more is no printable separator (#717).
+    pfb_unbound.zoneDB[target.split(".", 1)[1]] = {"log": "1", "index": 0}
+    assert _kept_out_of_the_cache(_reply(target))
+    assert _blocked("alias.com", target)
+
+
+def test_tld_allow_keeps_caching_the_root_and_allowed_targets() -> None:
+    pfb_unbound.pfb.update({"python_tld": True, "python_tlds": ["com", "net"]})
+    assert not _kept_out_of_the_cache(_reply(question="", qtype=2, address=True)), "the root's own NS"
+    assert not _kept_out_of_the_cache(_reply("foo.azurewebsites.net", address=True)), "a 13-byte label"
+
+
+@pytest.mark.parametrize(
+    "wire",
+    [b"", b"\0", b"\0\1\0", b"\0\2\xc0\x0c", b"\0\4\x3fabc"],
+    ids=["empty", "length-only", "root", "pointer", "overrun"],
+)
+def test_a_malformed_cname_names_no_target(wire: bytes) -> None:
+    reply = _reply(address=True)
+    reply.rep.rrsets[0] = _rrset("CNAME", wire)
+    assert pfb_unbound.get_cname_targets(reply.rep) == []
+
+
 @pytest.mark.parametrize("response", [None, SimpleNamespace(qinfo=None, rep=None)], ids=["timeout", "no-reply"])
 def test_no_upstream_reply_is_harmless(response: Any, capsys: pytest.CaptureFixture[str]) -> None:
     assert pfb_unbound.inplace_cb_query_response(None, response) is True
@@ -230,3 +255,13 @@ def test_a_repeated_block_adds_one_row_to_the_reports_cache(monkeypatch: pytest.
     for _ in range(3):
         assert _blocked("alias.com", "listed.com")
     assert rows == [["DNSBL_CNAME", "alias.com", "Group", "listed.com", "Feed"]]
+
+
+def test_an_alias_that_rotates_between_listed_targets_adds_one_row_to_the_reports_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows: list[Any] = []
+    monkeypatch.setattr(pfb_unbound, "write_sqlite", lambda _db, _group, row: rows.append(row))
+    for target in ("listed.com", "sub.zoned.com") * 2:
+        assert _blocked("alias.com", target)
+    assert len(rows) == 1, f"got {rows!r}"

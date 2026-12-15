@@ -1051,7 +1051,7 @@ def inplace_cb_reply_servfail(qinfo, qstate, rep, rcode, edns, opt_list_out, reg
 
 # Evaluate a domain against the DNSBL databases, rules and Whitelist. For a CNAME target, 'alias' is the queried domain:
 # its Whitelist entry allows the target too.
-def dnsbl_lookup(q_name, tld, alias=None):
+def dnsbl_lookup(q_name: str, tld: str, alias: str | None = None) -> tuple:
     isFound = False
     isInWhitelist = False
     log_type = False
@@ -1173,8 +1173,21 @@ def dnsbl_lookup(q_name, tld, alias=None):
     return isFound, isInWhitelist, log_type, b_type, b_eval, feed, group
 
 
+# Decode the target of a CNAME: a 2-byte length, then labels of a length byte and that many bytes. Empty if malformed
+def convert_cname(x: bytes) -> str:
+    labels = []
+    pos = 2
+    while pos < len(x) and x[pos] != 0:
+        end = pos + 1 + x[pos]
+        if x[pos] > 63 or end > len(x):
+            return ''
+        labels.append(x[pos + 1:end].decode('latin-1'))
+        pos = end
+    return '.'.join(labels)
+
+
 # Collect the target of each CNAME in an answer
-def get_cname_targets(rep):
+def get_cname_targets(rep) -> list:
     targets = []
     for i in range(0, rep.an_numrrsets):
         rr = rep.rrsets[i]
@@ -1183,15 +1196,15 @@ def get_cname_targets(rep):
             continue
 
         for j in range(0, rr.entry.data.count):
-            domain = convert_other(rr.entry.data.rr_data[j])
-            if domain != 'Unknown':
+            domain = convert_cname(rr.entry.data.rr_data[j])
+            if domain:
                 targets.append(domain.lower())
     return targets
 
 
 # Determine if an upstream reply belongs to, or has a CNAME to, a domain that is blocked when queried directly
-def is_blocked_reply(response):
-    q_name = get_q_name_qinfo(response.qinfo).lower()
+def is_blocked_reply(response) -> bool:
+    q_name = response.qinfo.qname_str.rstrip('.').lower()
 
     # operate() never blocks a reverse lookup
     if q_name.endswith('.in-addr.arpa'):
@@ -1212,7 +1225,7 @@ def is_blocked_reply(response):
 
 # Called for each upstream reply, before Unbound stores it. Unbound answers cache hits without operate(), so the answer
 # of a blocked domain, and of any CNAME chain through it, must not be stored (issue #4720)
-def inplace_cb_query_response(qstate, response, **kwargs):
+def inplace_cb_query_response(qstate, response, **kwargs) -> bool:
     global pfb
 
     try:
@@ -1584,11 +1597,11 @@ def operate(id, event, qstate, qdata):
                             q_name = q_name_original
 
                         # Skip subsequent DNSBL validation for domain, and add domain to dict for get_details_dnsbl function
-                        details = {'qname': q_name, 'b_type': b_type, 'p_type': p_type, 'null': nullBlocking, 'log': log_type, 'feed': feed, 'group': group, 'b_eval': b_eval }
-                        if dnsblDB.get(q_name) != details:
-                            dnsblDB[q_name] = details
+                        isNew = dnsblDB.get(q_name) is None
+                        dnsblDB[q_name] = {'qname': q_name, 'b_type': b_type, 'p_type': p_type, 'null': nullBlocking, 'log': log_type, 'feed': feed, 'group': group, 'b_eval': b_eval }
 
-                            # Add domain data to DNSBL cache for Reports tab
+                        # Add domain data to DNSBL cache for Reports tab
+                        if isNew:
                             write_sqlite(3, '', [b_type, q_name, group, b_eval, feed])
 
                 # Use previously blocked domain details
