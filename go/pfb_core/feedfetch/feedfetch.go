@@ -297,6 +297,11 @@ func (f *Fetcher) ingest(ctx context.Context, feed Feed, req Request) Result {
 		}
 	} else if src.ftp != nil && f.Proxy == nil {
 		writeFTPMetadataAt(published, ftpMetadataFor(t))
+	} else if t.etag != "" || !t.lastMod.IsZero() {
+		// This response's own validators replace the pair; one that carried none leaves them, as the former PHP did (#4708).
+		os.Remove(published + ".etag")
+		os.Remove(published + ".lastmod")
+		writeValidators(feed, t.etag, t.lastMod)
 	}
 	return Result{OK: true, Status: t.status}
 }

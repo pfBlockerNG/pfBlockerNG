@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -88,6 +89,47 @@ func TestAFeedIsStampedWhenItsDownloadHasNewContent(t *testing.T) {
 	}
 	if got, since := stampOf(t, stamp); got < before || since {
 		t.Fatalf("after a header-only change the stamp = %d (since %v), want a change stamp from %d on", got, since, before)
+	}
+}
+
+// Scenario: issue #4708, the summary's Last-Modified column describes the copy beside it.
+// GIVEN a remote feed whose server sends a Last-Modified
+// WHEN it is first downloaded, and WHEN a forced download repeats it with another Last-Modified, neither after a probe
+// THEN the server's date is stored beside the copy each time
+// WHEN its body changes size THEN the new copy is stamped as new content.
+func TestADirectDownloadStoresItsLastModified(t *testing.T) {
+	var lastMod atomic.Int64
+	var body atomic.Value
+	body.Store("203.0.113.1\n")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Last-Modified", time.Unix(lastMod.Load(), 0).UTC().Format(http.TimeFormat))
+		_, _ = w.Write([]byte(body.Load().(string)))
+	}))
+	defer server.Close()
+	stage := testStage(t)
+	orig := filepath.Join(stage.Paths.FeedDir, "feed_v4.orig")
+	feed := testFeed("ipv4", "enabled", "auto", server.URL+"/feed")
+	for _, step := range []struct {
+		force   string
+		lastMod int64
+	}{{"none", 1_700_000_000}, {"download", 1_800_000_000}} {
+		lastMod.Store(step.lastMod)
+		if r := run(stage, feed, step.force); r.Disposition == "failed" {
+			t.Fatalf("the download (force %s) = %+v", step.force, r)
+		}
+		if got, err := os.ReadFile(orig + ".lastmod"); err != nil || string(got) != strconv.FormatInt(step.lastMod, 10) {
+			t.Errorf("after the download (force %s) the Last-Modified = %q (%v), want %d", step.force, got, err, step.lastMod)
+		}
+	}
+
+	const old = "1000000000"
+	writeFile(t, orig+".changed", old)
+	body.Store("203.0.113.1\n203.0.113.2\n")
+	if r := run(stage, feed, "download"); r.Disposition != "changed" {
+		t.Fatalf("the download of a longer body = %+v, want changed", r)
+	}
+	if got := readFile(t, orig+".changed"); got == old {
+		t.Errorf("a copy of another size kept the stamp %q", got)
 	}
 }
 
