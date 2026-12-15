@@ -306,8 +306,8 @@ SH
 
 	public function testArgumentsOutsideTheJobAreRefusedAndRunNothing(): void
 	{
-		foreach ([['flush', '203.0.113.5', ''], ['punch', 'not-an-ip', ''], ['restore', '203.0.113.5', 'x; rm -rf /'], ['punch', '203.0.113.5', '../etc_v4']] as [$op, $ip, $table]) {
-			$this->assertSame(2, $this->hole($op, $ip, $table), "{$op} {$ip} {$table}");
+		foreach ([['flush', '203.0.113.5', ''], ['punch', 'not-an-ip', ''], ['restore', '203.0.113.5', 'x; rm -rf /'], ['punch', '203.0.113.5', '../etc_v4'], ['punch', '203.0.113.5', "pfB_Test_v4\n"]] as [$op, $ip, $table]) {
+			$this->assertSame(2, $this->hole($op, $ip, $table), json_encode([$op, $ip, $table]));
 		}
 		$this->assertSame([], $this->calls());
 	}

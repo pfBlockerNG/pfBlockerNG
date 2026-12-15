@@ -8463,7 +8463,7 @@ function pfb_live_punch_undo(string $pfctl, string $table, array $plan, array $k
  */
 function pfb_ip_hole_run(string $pfctl, string $aliasdir, string $dbdir, string $op, string $table, string $ip): int
 {
-	if (($op !== 'punch' && $op !== 'restore') || preg_match('/^pfB_\w{1,24}_v[46]$/', $table) !== 1
+	if (($op !== 'punch' && $op !== 'restore') || preg_match('/^pfB_\w{1,24}_v[46]$/D', $table) !== 1
 	    || filter_var($ip, FILTER_VALIDATE_IP) === FALSE) {
 		fwrite(STDERR, "iphole: give punch or restore, a pfBlockerNG table and an address.\n");
 		return 2;
@@ -8531,7 +8531,7 @@ function pfb_ip_unlock_retire(string $pfctl, string $aliasdir, string $path): vo
 	foreach (file_exists($path) ? (array) @file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : [] as $row) {
 		[$ip, $table] = array_map('trim', explode(',', (string) $row, 2)) + [1 => ''];
 		$mirror = "{$aliasdir}/{$table}.txt";
-		if (filter_var($ip, FILTER_VALIDATE_IP) === FALSE || preg_match('/^pfB_\w{1,24}_v[46]$/', $table) !== 1 || !is_file($mirror)) {
+		if (filter_var($ip, FILTER_VALIDATE_IP) === FALSE || preg_match('/^pfB_\w{1,24}_v[46]$/D', $table) !== 1 || !is_file($mirror)) {
 			continue;
 		}
 		$rows = pfb_canonical_alias_set((string) @file_get_contents($mirror));
