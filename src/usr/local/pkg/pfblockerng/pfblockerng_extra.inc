@@ -8427,7 +8427,7 @@ function pfb_live_punch_run(string $pfctl, string $aliasdir, string $dbdir, stri
 }
 
 /**
- * The inverse of an applied pfb_live_punch_plan() plan (review round 2 of #4702): each containing entry the punch deleted is
+ * The inverse of an applied pfb_live_punch_plan() plan: each containing entry the punch deleted is
  * added back first, then each remainder it added is deleted, except one $keep holds as an entry of its own. The live table is
  * then what it was before the punch, entry for entry, so a later delta computed against the alias file ($keep) finds every
  * entry it deletes: putting back the address alone would leave the rest of a containing entry behind it.

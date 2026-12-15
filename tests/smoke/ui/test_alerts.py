@@ -1721,11 +1721,10 @@ def test_ip_unlock_not_currently_blocked_records_nothing(
 ) -> None:
     """ip_remove=unlock on a host nothing live blocks records NO unlock (issue #1470).
 
-    Before this fix, an unlock POST for a host the table does not cover still
-    called ``pfb_unlock()`` and claimed success. The handler now computes the
-    live punch PLAN first (``pfb_live_punch_plan()``); an empty ``delete`` set
-    means nothing live blocks the host, so NO store write happens and the
-    savemsg says so instead of claiming an unlock that never occurred.
+    The handler sends the Unlock to Core, which checks its built set first
+    (``update.Covers``) and refuses a host the set does not hold, before it
+    keeps anything, so NO unlock is held and the savemsg says so instead of
+    claiming an unlock that never occurred.
 
     Given: a local IPv4 feed populates a live pf table (``198.18.0.0/16``,
         represented by an in-range host, ``member``); the target host

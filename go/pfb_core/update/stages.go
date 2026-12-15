@@ -694,7 +694,7 @@ func (u *updater) publishIP() error {
 	holes, err := IPHoles(u.store)
 	if err != nil { // as an unreadable manifest's DNSBL unlocks: built without them
 		u.issues = append(u.issues, apply.Issue{Resource: IPHolesID, Stage: "dedup", Code: "ip_unlocks_unreadable",
-			Message: "the temporary IP unlocks cannot be read, so every unlocked IP is blocked again: " + err.Error()})
+			Message: "the temporary IP unlocks cannot all be read, so each one that cannot is blocked again: " + err.Error()})
 	}
 	out, err := sets.Build(context.Background(), IPInput{Settings: u.snap, Changed: u.changed, GeoSets: u.geoSetsOut,
 		DNSBLIP: u.dnsblOut.DNSBLIP, DNSBLIPOnly: only, Holes: LiveIPHoles(holes, loopNow())})

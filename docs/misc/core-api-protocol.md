@@ -1643,7 +1643,7 @@ issue #4303, nothing reports one, as Core's pfB-DNS serves the snapshot file the
 empty report) and the delta between them, and nothing else.
 
 **Resource ids.** `ip-set/<group>/<family>`, `ip-aggregate/<class>/<family>`, `geo-catalog`, `temporary-actions` (Core's
-ledger of temporary actions, issue #1508) and `dnsbl/<scope>`. A
+ledger of temporary actions, issue #1508), `ip-holes` (Core's temporary IP unlocks, issue #1508) and `dnsbl/<scope>`. A
 `<group>`, `<class>` or `<scope>` is one segment of `[A-Za-z0-9_-]+`, a `<family>` is `ipv4` or `ipv6`, and an id is at most
 128 bytes. Any other id is `invalid_argument`.
 

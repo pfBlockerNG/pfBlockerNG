@@ -2022,11 +2022,11 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    and its retry, which finds the table gone, drops it); a `geo-catalog` body renders the GeoIP pages;
    registers every expected alias with a mirror and runs `pfb_apply_objects()` with a push that sends each changed
    table through `pfb_apply_alias_delta_files()`: a replace from the mirror for a `full` or `unchanged` reply, no
-   cursor, an empty kernel table or an IP unlock (with a delta too: the unlocked member is in no delta), else the mode
-   and churn decision of ADR-40. A table whose push failed, whose replace or kill on the path with a rule change failed
+   cursor or an empty kernel table, else the mode and churn decision of ADR-40 (a temporary IP unlock is already left out
+   of Core's set, issue #1508). A table whose push failed, whose replace or kill on the path with a rule change failed
    (the result `pfb_apply_objects()` returns, not the ledger), or whose `ip/<alias>/apply` ledger entry is open afterwards,
-   failed; the others advance their cursor. An unchanged resource whose table an IP unlock could not re-block, or that the
-   path with a rule change could not kill, fails too (issue #4598). A request with `reload: true` takes the path with a rule
+   failed; the others advance their cursor. An unchanged resource that the path with a rule change could not kill fails too
+   (issue #4598). A request with `reload: true` takes the path with a rule
    change though the rules compare equal. The work folder of delta parts and batch files is renamed aside and removed
    when the apply ends, whatever ends it;
 6. writes one result line: `applied` (the resources at the requested generation, the request's generation string,
@@ -2382,18 +2382,20 @@ prefix-aware via `pfb_ip_suppressed()` (both families), replacing the old exact-
 `subnetv4_expand` host-materialisation.
 
 **Alerts "+" live punch — a SEPARATE mechanism, not this engine.** `pfb_live_punch_run()`
-(`pfblockerng_extra.inc`) mutates the LIVE pf table directly from a single web click, independent
-of any reload — the update-time engines above never run for it. Since PR #1503 (ADR-53
-Amendment 1; issues #1467/#1470/#1471): the snapshot is live `pfctl -T show` ONLY (the ADR-40
-mirror is never read — it goes stale on every punch and made a second same-entry punch revert the
-first), streamed as a lazy `\Generator` into `pfb_live_punch_plan()` so the web-UI process never
+(`pfblockerng_extra.inc`) mutates the LIVE pf table directly, independent of any reload — the
+update-time engines above never run for it. Since issue #1508 a temporary IP Unlock reaches it only
+through Core's `iphole` Outpost job (`pfb_ip_hole_run()`), which carves the table's alias file (the
+mirror) the same way under the same lock. Since PR #1503 (ADR-53 Amendment 1; issues #1467, #1470
+and #1471): the live plan's snapshot is live `pfctl -T show` ONLY (a second same-entry punch
+planned from a stale mirror reverted the first), streamed as a lazy `\Generator` into `pfb_live_punch_plan()` so the web-UI process never
 materializes the table; `pfb_live_punch_apply()` adds the covering-CIDR remainders FIRST and
 deletes the containing entr(y/ies) LAST with every exec status checked via
 `pfb_pfctl_op_failed()` (fail-closed; never via `pfb_pfctl_table_op()` — its ADR-61 ledger entry
 would let the retry sweep mirror-replace the table and revert other valid punches); the whole
 sequence is serialized under the issue-#1175 feed-pass lock so a concurrent ADR-40 replace cannot
-interleave. An unlock of a not-currently-blocked host or a failed punch records nothing and
-says so; one sent while an Update runs is queued by Core (issue #1508). Covered by `tests/smoke/ui/test_alerts.py`'s
+interleave. Core refuses an Unlock of a host its built set does not hold (`Covers`); a punch that
+fails is put back and dropped, unless the put-back fails too, when Core keeps the unlock until its
+undo; one sent while an Update runs is queued by Core (issue #1508). Covered by `tests/smoke/ui/test_alerts.py`'s
 `test_addsuppress_{v4,v6}_carves_containing_range_and_spares_sibling`, the
 `test_ip_unlock_double_punch_{v4,v6}_second_punch_keeps_first_carved` pair, and
 `test_ip_unlock_not_currently_blocked_records_nothing`; the update-time proof lives
