@@ -116,27 +116,6 @@ func TestAnUnlockedIPInsideAListedRangeLeavesTheRestOfTheRangeInTheSet(t *testin
 	wantUnlocked(t, s, "ip-set/Abuse/ipv4", "93.184.216.1")
 }
 
-// Scenario: an unlock from one table leaves the same address in every other table's set.
-func TestAnUnlockFromAnotherTableLeavesTheSetAsItIs(t *testing.T) {
-	now := time.Now().Truncate(time.Second)
-	pinLoopNow(t, now)
-	fx := newLoopFixture(t)
-	if _, err := fx.run(t, manual()); err != nil {
-		t.Fatal(err)
-	}
-	s := fx.storeOf()
-	if _, err := s.Publish("ip-holes", []string{holeRow("93.184.216.1", "pfB_Other_v4", now.Add(time.Minute))}, nil); err != nil {
-		t.Fatalf("Core cannot hold the unlock: %v", err)
-	}
-	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := storeMembers(t, s, "ip-set/Abuse/ipv4"); !slices.Equal(got, []string{"93.184.216.1", "93.184.217.1"}) {
-		t.Errorf("an unlock from pfB_Other_v4 left pfB_Abuse_v4 holding %v, want both addresses", got)
-	}
-	wantUnlocked(t, s, "ip-set/Abuse/ipv4")
-}
-
 // Scenario: a listed range written with a zero-padded length (/030), which Core publishes as /30, is carved like /30.
 func TestAnUnlockedIPInsideAZeroPaddedRangeLeavesTheRestOfTheRangeInTheSet(t *testing.T) {
 	now := time.Now().Truncate(time.Second)

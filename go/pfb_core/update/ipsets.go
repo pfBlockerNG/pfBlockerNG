@@ -245,7 +245,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			}
 			builtBy[id] = generated
 			action, direction := actionOf(g.action)
-			meta := map[string]any{"action": action}
+			meta := map[string]any{"action": action, "listClass": g.class}
 			if direction != nil {
 				meta["direction"] = direction
 			}
@@ -269,7 +269,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			}
 			u := ipset.Union(ipset.Family(short(family)), cfg.Agg, "", lists)
 			id := "ip-aggregate/" + c + "/" + family
-			meta := map[string]any{"action": "alias_only"}
+			meta := map[string]any{"action": "alias_only", "listClass": c}
 			pubs = append(pubs, pub{id, members(&out, id, family, punched(u.Aggregate, family, id, in.Holes, meta)), meta})
 		}
 	}

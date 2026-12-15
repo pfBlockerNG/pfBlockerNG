@@ -224,7 +224,7 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 	public function testUnlockedIpBlockRowStillRendersSuppressionPlusBesideRelock(): void
 	{
 		file_put_contents("{$this->denydir}/ExactFeed.txt", "192.0.2.11\n");
-		$GLOBALS['ip_unlock'] = ['192.0.2.11' => 'pfB_Exact_v4'];
+		$GLOBALS['ip_unlock'] = ['192.0.2.11' => ['pfB_Exact_v4']];
 		$fields = $this->rawIpFields([
 			8 => '192.0.2.11', 15 => '192.0.2.11',
 			14 => 'pfB_Exact_v4', 16 => 'ExactFeed',

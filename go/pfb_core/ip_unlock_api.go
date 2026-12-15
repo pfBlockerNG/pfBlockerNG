@@ -86,8 +86,8 @@ type ipUnlockRequest struct {
 
 // ipHoles is Core as the only writer of temporary IP unlocks (issue #1508, owner amendment 2026-12-14). A Set is checked,
 // then kept in the pending file, so a restart cannot lose a click, then carried out by one worker under the ledger's hold:
-// each new unlock is recorded in the ledger and stored in ip-holes, then punched by the Outpost; each dropped one is put
-// back by the Outpost if the table's set still holds the address, and removed. A Set the gate refuses while an Update or another
+// each new unlock is recorded in the ledger and stored in ip-holes, then punched by the Outpost in each table that holds the
+// address (update.HoleTables); each dropped one is put back by the Outpost where the set still holds the address, and removed. A Set the gate refuses while an Update or another
 // holder has it is tried again when the gate is given back (Gate.Released) and, for a worker an earlier Core left running, whose
 // end this Core does not see, with the ledger's backoff; one the Outpost finds busy, with that backoff; one that fails
 // otherwise, never.
@@ -219,8 +219,11 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 		}
 		if carried || !slices.ContainsFunc(live, known) {
 			ok, err := update.Covers(h.store, w.Table, w.Address)
-			if err == nil && !ok {
-				err = fmt.Errorf("%w: %s is not currently blocked by %s", errIPNotBlocked, w.Address, w.Table)
+			if err == nil && !ok { // read only then: the alert's own table nearly always holds the address
+				var tables []string
+				if tables, err = update.HoleTables(h.store, w); err == nil && len(tables) == 0 {
+					err = fmt.Errorf("%w: %s is not currently blocked by %s or a Deny table", errIPNotBlocked, w.Address, w.Table)
+				}
 			}
 			if err != nil {
 				h.mu.Unlock()
@@ -328,7 +331,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 				return err
 			}
 			if !slices.Contains(req.Exempt, o.Address) {
-				if err := h.restore(o); err != nil { // as a failed punch's put-back: held, and the rest of the Set goes on
+				if err := h.restore(o, held); err != nil { // as a failed punch's put-back: held, and the rest of the Set goes on
 					if o.Expires <= now.Unix() {
 						h.logf("the put-back of an expired temporary IP unlock is left to its undo: %v", err)
 					} else {
@@ -363,13 +366,30 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 			if err := stopped(); err != nil {
 				return err
 			}
-			err := h.job("punch", p.Table, p.Address)
+			tables, err := update.HoleTables(h.store, p) // also those another unlock lifts: this one may be stored before it is punched
+			failed, done, refused := []error{err}, 0, err == nil
+			for _, table := range tables {
+				if err := stopped(); err != nil {
+					return err
+				}
+				err := h.job("punch", table, p.Address)
+				switch {
+				case err == nil:
+					done++
+				case errors.Is(err, errIPHoleBusy):
+					return err // tried again whole: a punch done once is done
+				default:
+					failed = append(failed, err)
+					refused = refused && errors.Is(err, errIPHoleRefused)
+				}
+			}
+			err = errors.Join(failed...)
 			switch {
 			case err == nil:
 				continue
-			case errors.Is(err, errIPHoleBusy):
-				return err // tried again whole: a punch done once is done
-			case errors.Is(err, errIPHoleRefused) || h.restore(held[i]) == nil:
+			case done > 0: // held, so its end puts the address back; the next Update leaves it out of the failed tables too
+				err = fmt.Errorf("%w; the address is unlocked from the other tables until the unlock ends", err)
+			case refused || h.restore(held[i], held) == nil:
 				if err := drop(held[i]); err != nil {
 					errs = append(errs, err)
 				}
@@ -414,19 +434,22 @@ func (h *ipHoles) undo(a tempAction) error {
 	if !slices.Contains(held, o) {
 		return nil
 	}
-	if err := h.restore(o); err != nil {
+	if err := h.restore(o, held); err != nil {
 		return err
 	}
 	return update.SetIPHoles(h.store, slices.DeleteFunc(held, func(x update.IPHole) bool { return x == o }))
 }
 
-// restore has the Outpost put o's address back into its table when the table's set still covers it (update.Covers).
-func (h *ipHoles) restore(o update.IPHole) error {
-	ok, err := update.Covers(h.store, o.Table, o.Address)
-	if err != nil || !ok {
-		return err
+// restore has the Outpost put o's address back into each table o lifts and no other unlock of held does (update.HoleTables). One
+// table that fails does not stop the rest, which would stay open for it.
+func (h *ipHoles) restore(o update.IPHole, held []update.IPHole) error {
+	others := slices.DeleteFunc(slices.Clone(held), func(x update.IPHole) bool { return sameHole(x, o) })
+	tables, err := update.HoleTables(h.store, o, others...)
+	errs := []error{err}
+	for _, table := range tables {
+		errs = append(errs, h.job("restore", table, o.Address))
 	}
-	return h.job("restore", o.Table, o.Address)
+	return errors.Join(errs...)
 }
 
 // readPending is the Set the pending file keeps; ok is false when it keeps none. The caller holds mu.
@@ -468,7 +491,8 @@ func writeFileAtomic(path string, data []byte) error {
 }
 
 // ipUnlockMethods are SetTemporaryIPUnlocks and GetTemporaryIPUnlocks (issue #1508, owner 2026-12-14): Core holds the Alerts
-// page's temporary IP unlocks, a time-limited suppression of one address in one table, and is their only writer (ipHoles).
+// page's temporary IP unlocks, each a time-limited suppression of one address in the Deny tables and the alert's own (issue
+// #4716), and is their only writer (ipHoles). Get also names the Deny tables, which every unlock covers.
 // Each Unlock, Lock, Suppress and Whitelist sends the whole set. The answer says when the Set is queued behind a running
 // Update. Root only: the page runs as root, and an unlock lifts a block.
 func ipUnlockMethods(h *ipHoles) map[string]method {
@@ -499,7 +523,7 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 			var bad []fieldError
 			now := clockNow()
 			latest := now.Add(dnsbl.MaxUnlock).Unix()
-			seen := map[netip.Addr]bool{}
+			seen := map[update.IPHole]bool{}
 			// plainAddr is s, without the whitespace around it, as an address with no zone that is not IPv4-mapped
 			plainAddr := func(s string) (netip.Addr, bool) {
 				a, err := netip.ParseAddr(strings.TrimSpace(s))
@@ -507,16 +531,17 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 			}
 			for i, u := range *p.Unlocks {
 				a, valid := plainAddr(u.Address)
+				u.Address, u.Table = a.String(), strings.TrimSpace(u.Table) // the address as pf logs it, which the page looks up
+				key := update.IPHole{Address: u.Address, Table: u.Table}
 				switch {
 				case !valid:
 					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].address", i), Message: "is not an address"})
-				case seen[a]: // one entry per address, as the page keeps them
-					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].address", i), Message: "names an address an earlier entry names"})
+				case seen[key]:
+					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].address", i), Message: "names an address an earlier entry names for the same table"})
 				}
-				seen[a] = true
-				(*p.Unlocks)[i].Address = a.String() // as pf logs it, which the page looks up
-				(*p.Unlocks)[i].Table = strings.TrimSpace(u.Table)
-				if id, ok := update.TableID((*p.Unlocks)[i].Table); !ok || valid && strings.HasSuffix(id, "ipv4") != a.Is4() {
+				seen[key] = true
+				(*p.Unlocks)[i] = u
+				if id, ok := update.TableID(u.Table); !ok || valid && strings.HasSuffix(id, "ipv4") != a.Is4() {
 					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].table", i), Message: "is not a table of the address's family"})
 				}
 				if u.Expires == 0 || u.Expires > latest { // one at or before now: ipHoles.set, which knows the unlocks Core holds
@@ -561,10 +586,15 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 			if err != nil {
 				return nil, newError(codeUnavailable, err.Error())
 			}
+			deny, err := update.DenyTables(h.store)
+			if err != nil {
+				return nil, newError(codeUnavailable, err.Error())
+			}
 			return struct {
-				Unlocks []update.IPHole `json:"unlocks"`
-				Queued  bool            `json:"queued,omitempty"`
-			}{unlocks, queued}, nil
+				Unlocks    []update.IPHole `json:"unlocks"`
+				Queued     bool            `json:"queued,omitempty"`
+				DenyTables []string        `json:"denyTables,omitempty"`
+			}{unlocks, queued, deny}, nil
 		}},
 	}
 }

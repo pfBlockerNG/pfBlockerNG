@@ -451,12 +451,12 @@ func TestSetTemporaryIPUnlocksRefusesWhatIsNoUnlock(t *testing.T) {
 	c, tables, _ := startIPUnlockCore(t)
 	beyond := strconv.FormatInt(now+86401, 10)
 	for body, field := range map[string]string{
-		`{"requestId":"i1","unlocks":[{"address":"192.0.2.300","table":"pfB_Abuse_v4","expires":` + soon + `}]}`:                                                                    "unlocks[0].address",
-		`{"requestId":"i2","unlocks":[{"address":"192.0.2.0/24","table":"pfB_Abuse_v4","expires":` + soon + `}]}`:                                                                   "unlocks[0].address",
-		`{"requestId":"i3","unlocks":[{"address":"192.0.2.1","table":"pfB Abuse","expires":` + soon + `}]}`:                                                                         "unlocks[0].table",
-		`{"requestId":"i4","unlocks":[{"address":"192.0.2.1","table":"pfB_Abuse_v4"}]}`:                                                                                             "unlocks[0].expires",
-		`{"requestId":"i5","unlocks":[{"address":"192.0.2.1","table":"pfB_Abuse_v4","expires":` + beyond + `}]}`:                                                                    "unlocks[0].expires",
-		`{"requestId":"i6","unlocks":[{"address":"192.0.2.1","table":"pfB_Abuse_v4","expires":` + soon + `},{"address":"192.0.2.1","table":"pfB_Spam_v4","expires":` + soon + `}]}`: "unlocks[1].address",
+		`{"requestId":"i1","unlocks":[{"address":"192.0.2.300","table":"pfB_Abuse_v4","expires":` + soon + `}]}`:                                                                     "unlocks[0].address",
+		`{"requestId":"i2","unlocks":[{"address":"192.0.2.0/24","table":"pfB_Abuse_v4","expires":` + soon + `}]}`:                                                                    "unlocks[0].address",
+		`{"requestId":"i3","unlocks":[{"address":"192.0.2.1","table":"pfB Abuse","expires":` + soon + `}]}`:                                                                          "unlocks[0].table",
+		`{"requestId":"i4","unlocks":[{"address":"192.0.2.1","table":"pfB_Abuse_v4"}]}`:                                                                                              "unlocks[0].expires",
+		`{"requestId":"i5","unlocks":[{"address":"192.0.2.1","table":"pfB_Abuse_v4","expires":` + beyond + `}]}`:                                                                     "unlocks[0].expires",
+		`{"requestId":"i6","unlocks":[{"address":"192.0.2.1","table":"pfB_Abuse_v4","expires":` + soon + `},{"address":"192.0.2.1","table":"pfB_Abuse_v4","expires":` + soon + `}]}`: "unlocks[1].address",
 		`{"requestId":"i7"}`: "unlocks",
 		`{"requestId":"i8","unlocks":[{"address":"192.0.2.1","table":"pfB_Abuse_v6","expires":` + soon + `}]}`:        "unlocks[0].table",
 		`{"requestId":"i9","unlocks":[{"address":"::ffff:192.0.2.1","table":"pfB_Abuse_v4","expires":` + soon + `}]}`: "unlocks[0].address",

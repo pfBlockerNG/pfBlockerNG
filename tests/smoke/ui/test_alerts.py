@@ -1735,6 +1735,77 @@ def test_ip_unlock_survives_an_update_and_a_filter_reload_until_it_expires(
             helpers.reset(vm)
 
 
+def test_ip_unlock_lifts_the_block_in_every_deny_table(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """Issue #4716: one Unlock lifts the block of an IP in every Deny table, and a Lock blocks it again.
+
+    Given: one Deny group lists the target itself, a second lists a range around it, and a Permit group lists it too.
+    When: the target is unlocked from the first group's alert.
+    Then: no Deny table or mirror covers it, the rest of the range stays blocked, and the Permit table holds it.
+    When: an Update applies the tables during the unlock.
+    Then: that is still so.
+    When: the target is locked from the second group's alert.
+    Then: both Deny tables block it again, and Core holds no unlock of it.
+    """
+    vm = smoke_vm
+    target = "198.18.12.9"
+    neighbour = "198.18.12.10"
+
+    def group(name: str, rows: str, action: str) -> helpers.IpCase:
+        return helpers.IpCase(
+            aliasname=name, feed_url=helpers.write_local_feed(vm, f"{name}.txt", rows), header=name, action=action
+        )
+
+    exact = group("uiunlockexact", f"{target}\n198.19.12.1\n", "Deny_Both")
+    wide = group("uiunlockwide", "198.18.12.0/24\n", "Deny_Both")
+    permit = group("uiunlockpermit", f"{target}\n", "Permit_Outbound")
+
+    def blocked(spec: helpers.IpCase, ip: str = target) -> bool:
+        return helpers.pfctl_table_test_raw(vm, spec.alias, ip)[0]
+
+    def mirror(spec: helpers.IpCase) -> list[str]:
+        return helpers.read_log_file(vm, f"/var/db/aliastables/{spec.alias}.txt").split()
+
+    def assert_unlocked(when: str) -> None:
+        assert not blocked(exact), f"{exact.alias} blocks {target} {when}"
+        assert not blocked(wide), f"{wide.alias} blocks {target} {when}"
+        assert blocked(wide, neighbour), f"{wide.alias} no longer blocks the neighbour {neighbour} {when}"
+        assert target not in mirror(exact), f"the mirror of {exact.alias} holds {target} {when}"
+        assert "198.18.12.0/24" not in mirror(wide), f"the mirror of {wide.alias} holds the whole range {when}"
+        assert blocked(permit), f"the Permit table {permit.alias} lost {target} {when}"
+
+    helpers.inject_ip_lists(vm, [exact, wide, permit])
+    helpers.reload(vm, "updateip")
+    helpers.apply_filter_sync(vm)
+    try:
+        for spec in (exact, wide, permit):
+            assert blocked(spec), f"{spec.alias} does not hold {target} before the unlock"
+
+        helpers.await_core_idle(vm)
+        resp = _ip_post(
+            webui, vm, {"ip_remove": "unlock", "ip": target, "table": exact.alias, "unlock_duration": "3600"}
+        )
+        assert not looks_like_login_page(resp.text), "ip_remove=unlock POST returned the login form (session lost)"
+        assert_unlocked("after the Unlock")
+
+        helpers.apply_update(vm)
+        assert_unlocked("after an Update during the unlock")
+
+        helpers.await_core_idle(vm)
+        resp = _ip_post(webui, vm, {"ip_remove": "lock", "ip": target, "table": wide.alias})
+        assert not looks_like_login_page(resp.text), "ip_remove=lock POST returned the login form (session lost)"
+        for spec in (exact, wide):
+            assert blocked(spec), f"{spec.alias} does not block {target} after the Lock"
+        assert target not in _ip_unlock_hosts(vm), f"Core still holds the unlock of {target} after the Lock"
+    finally:
+        try:
+            helpers.set_ip_unlocks(vm, {a: t for a, t in _ip_unlock_hosts(vm).items() if a != target})
+        finally:
+            helpers.reset(vm)
+
+
 def test_ip_unlock_not_currently_blocked_records_nothing(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,

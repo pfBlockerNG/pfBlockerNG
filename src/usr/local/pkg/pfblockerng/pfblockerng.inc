@@ -19683,22 +19683,25 @@ function pfb_counters_clear(bool $ip, bool $dnsbl): ?string {
 
 
 /**
- * The temporary IP unlocks Core holds (issue #1508, owner 2026-12-14: Core keeps each address out of its table until it expires), as
- * address => ['table' => table, 'expires' => Unix seconds]; an entry that is no address, whose table is no word or that has no expiry
- * or one already past (it has ended) is left out. A Core that does not answer gives none, and $error says why, as one line; it is
- * NULL otherwise. $queued is TRUE when the set is a change Core keeps until a running Update has ended. The call is bounded by
- * PFB_CORE_PAGE_TIMEOUT.
+ * The temporary IP unlocks Core holds (issue #1508, owner 2026-12-14: Core keeps each address out of the tables until it expires), as
+ * rows of address, table (the one it was unlocked from) and expires (Unix seconds); an entry that is no address, whose table is no word
+ * or that has no expiry or one already past (it has ended) is left out. $deny is the Deny tables, which every unlock covers besides its
+ * own (issue #4716). A Core that does not answer gives none, and $error says why, as one line; it is NULL otherwise. $queued is TRUE when
+ * the set is a change Core keeps until a running Update has ended. The call is bounded by PFB_CORE_PAGE_TIMEOUT.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
- * @return array<string, array{table: string, expires: int}>
+ * @param ?list<string> $deny
+ * @return list<array{address: string, table: string, expires: int}>
  */
-function pfb_ip_unlocks(callable $call, ?string &$error = NULL, ?bool &$queued = NULL): array {
+function pfb_ip_unlocks(callable $call, ?string &$error = NULL, ?bool &$queued = NULL, ?array &$deny = NULL): array {
 	$queued = FALSE;
+	$deny = [];
 	$answer = $call('GetTemporaryIPUnlocks', [], NULL, PFB_CORE_PAGE_TIMEOUT);
 	if (($error = pfb_update_core_failure($answer)) !== NULL) {
 		return [];
 	}
 	$queued = ($answer['body']['queued'] ?? FALSE) === TRUE;
+	$deny = array_values(array_filter((array) ($answer['body']['denyTables'] ?? []), 'is_string'));
 	$set = [];
 	$now = time();
 	foreach ((array) ($answer['body']['unlocks'] ?? []) as $u) {
@@ -19706,16 +19709,33 @@ function pfb_ip_unlocks(callable $call, ?string &$error = NULL, ?bool &$queued =
 		$table = is_array($u) && is_string($u['table'] ?? NULL) ? $u['table'] : '';
 		$expires = is_array($u) && is_int($u['expires'] ?? NULL) ? $u['expires'] : 0;
 		if (filter_var($address, FILTER_VALIDATE_IP) !== FALSE && preg_match('/^\w{1,31}$/', $table) === 1 && $expires > $now) {
-			$set[$address] = ['table' => $table, 'expires' => $expires];
+			$set[] = ['address' => $address, 'table' => $table, 'expires' => $expires];
 		}
 	}
 	return $set;
 }
 
 /**
+ * The tables each address of $unlocks (pfb_ip_unlocks()) is unlocked in: its rows' own and every Deny table $deny (issue #4716).
+ *
+ * @param list<array{address: string, table: string, expires: int}> $unlocks
+ * @param list<string> $deny
+ * @return array<string, list<string>>
+ */
+function pfb_ip_unlock_tables(array $unlocks, array $deny): array {
+	$tables = [];
+	foreach ($unlocks as $u) {
+		$tables[$u['address']] = array_values(array_unique(array_merge($tables[$u['address']] ?? [], [$u['table']], $deny)));
+	}
+	return $tables;
+}
+
+/**
  * The Alerts page's change of Core's temporary IP unlocks (SetTemporaryIPUnlocks, issue #1508): an Unlock ('unlock') of $ip from
- * $table until $expires (Unix seconds), also when it is unlocked already; the end of its unlock by a Lock ('lock'), which has
- * Core put the address back; or its end because a suppression or a permit now covers it ('exempt'), which leaves it out. Core's
+ * the alert's $table until $expires (Unix seconds), also when it is unlocked already; the end of its unlock by a Lock ('lock'), which
+ * has Core put the address back; or its end because a suppression or a permit now covers it ('exempt'), which leaves it out. An unlock
+ * covers every Deny table and its own (issue #4716): an Unlock from a table none of $ip's rows covers (a second Native one) adds a row,
+ * any Unlock moves the end of all its rows, and a Lock from any covered table ends them all. Core's
  * set is read, changed and sent back whole; Core, not the page, has the Outpost change the table. 'error' is why Core does not
  * hold the change, as one line to show the person (a Core that cannot give its set is sent nothing, since a set sent without it
  * would drop every other unlock); 'sent' is whether a change was sent ($ip had no unlock to end: none); 'queued' is whether Core
@@ -19728,24 +19748,27 @@ function pfb_ip_unlock_toggle(callable $call, string $mode, string $ip, string $
 	$packed = @inet_pton($ip);
 	$ip = $packed === FALSE ? $ip : (string) inet_ntop($packed);	// as Core holds it, which is how pf logs it
 	$error = NULL;
-	$set = pfb_ip_unlocks($call, $error);
+	$set = pfb_ip_unlocks($call, $error, $queued, $deny);
 	if ($error !== NULL) {
 		return ['error' => $error, 'sent' => FALSE, 'queued' => FALSE];
 	}
-	if ($mode === 'unlock') {
-		// Core holds one unlock per address: replacing another table's would end it before its expiry
-		if (isset($set[$ip]) && $set[$ip]['table'] !== $table) {
-			return ['error' => "it is unlocked from table [ {$set[$ip]['table']} ] until that unlock ends", 'sent' => FALSE, 'queued' => FALSE];
-		}
-		$set[$ip] = ['table' => $table, 'expires' => $expires];
-	} elseif (isset($set[$ip]) && ($mode === 'exempt' || $set[$ip]['table'] === $table)) {
-		unset($set[$ip]);	// a Lock ends only its own table's unlock; an exemption covers every table
-	} else {
-		return ['error' => NULL, 'sent' => FALSE, 'queued' => FALSE];
-	}
+	$covered = in_array($table, pfb_ip_unlock_tables($set, $deny)[$ip] ?? [], TRUE);
 	$unlocks = [];
-	foreach ($set as $address => $u) {
-		$unlocks[] = ['address' => (string) $address] + $u;
+	$held = FALSE;
+	foreach ($set as $u) {
+		if ($u['address'] !== $ip) {
+			$unlocks[] = $u;
+			continue;
+		}
+		$held = TRUE;
+		if ($mode === 'unlock') {
+			$unlocks[] = array_replace($u, ['expires' => $expires]);
+		}
+	}
+	if ($mode === 'unlock' && !$covered) {
+		$unlocks[] = ['address' => $ip, 'table' => $table, 'expires' => $expires];
+	} elseif ($mode !== 'unlock' && !($mode === 'exempt' ? $held : $covered)) {
+		return ['error' => NULL, 'sent' => FALSE, 'queued' => FALSE];
 	}
 	$params = ['requestId' => bin2hex(random_bytes(16)), 'unlocks' => $unlocks];
 	if ($mode === 'exempt') {

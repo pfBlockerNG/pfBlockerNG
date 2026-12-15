@@ -66,7 +66,7 @@ final class AlertsCoreApplyWiringTest extends TestCase
 	/** Review of #4702: the Unlocked panel says when each IP unlock ends and when Core keeps the set queued; no text says a reload ends it. */
 	public function testTheUnlockedPanelSaysWhenAnIpUnlockEndsAndWhenItIsQueued(): void
 	{
-		$this->assertStringContainsString("pfb_ip_unlocks('pfb_core_call', \$ip_unlock_error, \$ip_unlock_queued)", self::$source);
+		$this->assertStringContainsString("pfb_ip_unlocks('pfb_core_call', \$ip_unlock_error, \$ip_unlock_queued, \$ip_deny_tables)", self::$source);
 		$this->assertStringContainsString("array(\$ip_unlocks, 'IP', 'Table')", self::$source, 'the panel lists Core\'s unlocks with their expiry');
 		$this->assertStringContainsString("\$ip_unlock_queued ? ' (queued)' : ''", self::$source);
 		$this->assertStringNotContainsString('next IP table reload locks the IP again', self::$source);

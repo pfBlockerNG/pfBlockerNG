@@ -306,7 +306,7 @@ final class AlertsIpUnlockIconTest extends TestCase
 	public function testAlreadyUnlockedHostRendersRelockIconKeyedByHost(): void
 	{
 		file_put_contents("{$this->denydir}/ExactFeed.txt", "192.0.2.11\n");
-		$GLOBALS['ip_unlock'] = ['192.0.2.11' => 'pfB_Exact_v4'];
+		$GLOBALS['ip_unlock'] = ['192.0.2.11' => ['pfB_Other_v4', 'pfB_Exact_v4']];	// issue #4716: unlocked in both
 
 		$fields = $this->rawFields([
 			8 => '192.0.2.11', 15 => '192.0.2.11',
@@ -328,7 +328,7 @@ final class AlertsIpUnlockIconTest extends TestCase
 	{
 		file_put_contents("{$this->denydir}/ExactFeed.txt", "192.0.2.11\n");
 		// The host is unlocked in a DIFFERENT table -- this row's table is not.
-		$GLOBALS['ip_unlock'] = ['192.0.2.11' => 'pfB_Other_v4'];
+		$GLOBALS['ip_unlock'] = ['192.0.2.11' => ['pfB_Other_v4']];
 
 		$fields = $this->rawFields([
 			8 => '192.0.2.11', 15 => '192.0.2.11',

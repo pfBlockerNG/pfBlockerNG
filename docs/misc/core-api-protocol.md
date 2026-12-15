@@ -122,8 +122,8 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `ResetFeedFailures` | `requestId` | `{}`: every feed's failed-download count for the day is reset ([ResetFeedFailures](#resetfeedfailures)); `unavailable` when the Updater's state cannot be read or written |
 | `SetTemporaryUnlocks` | `requestId`, `unlocks`: `[{"domain", "type", "expires", "lock"}]`, at most 4096 | `{}`: `dnsbl/manifest` republished with them as its `unlock` and `lock` rows ([SetTemporaryUnlocks](#settemporaryunlocks)); `conflict` while an Update runs, or for a non-empty set with no manifest; `unavailable` without `--resource-dir` |
 | `GetTemporaryUnlocks` | none | `{"unlocks": [{"domain", "type", "expires", "lock"}]}` (`lock` only on a lock): the manifest's unexpired `unlock` and `lock` rows, `[]` without a manifest; `unavailable` without `--resource-dir` |
-| `SetTemporaryIPUnlocks` | `requestId`, `unlocks`: `[{"address", "table", "expires"}]`, at most 4096; `exempt` (optional): `[address]` | `{}` once Core holds them, `{"queued": true}` while an Update runs, the Outpost is busy or its jobs outlast 3 s ([SetTemporaryIPUnlocks](#settemporaryipunlocks)); `conflict` for an address the table's set does not hold; `unavailable` when the Outpost could not punch or restore an address, or without `--resource-dir` |
-| `GetTemporaryIPUnlocks` | none | `{"unlocks": [{"address", "table", "expires"}], "queued"}` (`queued` only while a Set waits): the unexpired temporary IP unlocks; `unavailable` without `--resource-dir` |
+| `SetTemporaryIPUnlocks` | `requestId`, `unlocks`: `[{"address", "table", "expires"}]`, at most 4096; `exempt` (optional): `[address]` | `{}` once Core holds them, `{"queued": true}` while an Update runs, the Outpost is busy or its jobs outlast 3 s ([SetTemporaryIPUnlocks](#settemporaryipunlocks)); `conflict` for an address neither the table's set nor a Deny set holds; `unavailable` when the Outpost could not punch or restore an address, or without `--resource-dir` |
+| `GetTemporaryIPUnlocks` | none | `{"unlocks": [{"address", "table", "expires"}], "queued", "denyTables": [table]}` (`queued` only while a Set waits): the unexpired temporary IP unlocks and the Deny tables each of them covers; `unavailable` without `--resource-dir` |
 | `GetUpstreamState` | none | `{"serving", "unbound", "fallbackActive", "routes": [{"route", "servers": [{"server", "addresses", "transport", "up", "downUntil", "lastError", "lastErrorAt"}]}]}`: pfB-DNS's upstreams as its forwarder holds them (`go/pfb_core/dns/forward`); `serving` `false`, `routes` `null`, while pfB-DNS serves nothing |
 | `CheckUpstreamServers` | `row` (optional): `{"transport", "host", "address"}` | `{"servers": [{"server", "host", "addresses": [{"address", "works", "transport", "rcode", "reason"}], "reason"}]}`: each server asked the root's NS as the forwarder asks it, within 8 s; without `row` the servers DNS > Status checks (issue #4410), with it that one server; a `row` that cannot be checked is `invalid_argument` (`row.<field>`), platform data that cannot be read is `internal` |
 | `GetSPOAStatus` | none | `{"enabled", "listen", "generation", "loadedAt", "entriesV4", "entriesV6", "aliases", "lookups", "blocked", "errors", "byAlias", "byFeed"}`: the SPOA listener's lists and counters (`go/pfb_core/spoa.go`); `enabled` is whether it answers from pfBlockerNG's lists, the counters cover CrowdSec's answers too |
@@ -1227,20 +1227,25 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
 | --- | --- |
 | `{"requestId": "...", "unlocks": [{"address": "203.0.113.5", "table": "pfB_Feed_v4", "expires": 1900000300}], "exempt": ["198.51.100.7"]}` | `{}`, or `{"queued": true}` |
 
-- Each `address` is one host address, without a zone and not IPv4-mapped, named once; `table` is a pfBlockerNG table of
-  the address's family. `expires` is required: Unix seconds at most a day ahead, and after Core's clock for an unlock Core
+- An unlock lifts the block of its `address` in every Deny table whose set holds it (a set whose `listClass` is `deny`, the
+  Deny aggregate included) and in `table`, the one whose alert it was unlocked from (issue #4716). `table` matters for a
+  Native one: the user's rules decide what a Native table does, so no other Native table is changed, nor a Permit or Match
+  one. In each table the range that holds the address is split on its own.
+- Each `address` is one host address, without a zone and not IPv4-mapped, named once for a `table`; `table` is a pfBlockerNG
+  table of the address's family. Several rows may name one address from several tables: the end of one leaves out the tables
+  another still covers. `expires` is required: Unix seconds at most a day ahead, and after Core's clock for an unlock Core
   does not hold or keep queued yet. A held unlock sent back with an `expires` already past (it ended between the page's
   Get and its Set) is dropped, as if the Set did not name it. Leading and trailing whitespace is dropped. A row outside
   these rules is `invalid_argument` with a field error, and nothing changes. `unlocks` and `exempt` hold at most 4096
   entries each; more is `invalid_argument` naming the field.
-- A new unlock of an address the table's set (as Core last built it) does not hold is refused with `conflict`
+- A new unlock of an address neither the table's set nor a Deny set (as Core last built them) holds is refused with `conflict`
   ("... is not currently blocked by ..."), #1470, before Core keeps anything: a request Core refuses leaves a queued one
   as it was.
 - Core keeps the request in `ip-unlocks.pending` in `--state-dir` (synced to disk) first, then carries it out under the
   Update gate. Each new unlock is recorded in the temporary-actions ledger, with its one scheduled undo, and stored in the
-  `ip-holes` resource before the Outpost's `iphole` job takes the address out of the live table and the table's alias
+  `ip-holes` resource before the Outpost's `iphole` job takes the address out of each live table and the table's alias
   file, so a Core that stops in between still puts it back. An unlock the set no longer names is put back by the `iphole`
-  job when the table's set still covers the address, then dropped; one whose put-back fails stays held, so its undo
+  job into each table whose set still covers the address, then dropped; one whose put-back fails stays held, so its undo
   puts the address back at its expiry, and the rest of the request is still carried out. A failed put-back of an unlock
   that has already expired is left to its undo, which the ledger retries: it is logged, not reported in the reply. Which
   unlocks to punch is worked out under the gate, against the unlocks Core holds then, so a request sent while an earlier
@@ -1256,13 +1261,16 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
 - A punch done once is done: the job exits 0 for an address already out of the table and its alias file, and puts the
   live table back as it was, entry for entry, when it cannot write the alias file. A table with no alias file has only its
   live table changed. A restore adds the address alone, beside what a punch left of its containing entry; that alias file
-  no longer matches the Outpost's cursor, so the next apply of the table fetches the full body and replaces the table. When a punch fails, Core has the Outpost put the
+  no longer matches the Outpost's cursor, so the next apply of the table fetches the full body and replaces the table. When the punch of some tables fails, the
+  others stay unlocked and the unlock stays held until its end; the next Update leaves the address out of the failed ones too.
+  When every punch fails, Core has the Outpost put the
   address back at once and drops the unlock; one the job refused before it acted (exit status 2) is dropped; one whose
   put-back fails too stays held, so its undo puts the address back at its expiry. The reply is then `unavailable` with the
   job's reason, and the request is not tried again.
-- Every Update keeps each unexpired unlock out of its table's set (`ip-set/...` metadata `unlocked` names the addresses
-  carved out). At `expires` the ledger's undo puts the address back, once, if the table's set still covers it; a failed
-  undo is retried with backoff.
+- Every Update keeps each unexpired unlock out of every Deny set and its table's set (`ip-set/...` metadata `unlocked` names the
+  addresses carved out), also a set that gets the address during the unlock. At `expires` the ledger's undo puts the address
+  back, once, into each of those tables whose set still covers it; one that fails does not stop the others, and the undo is
+  retried with backoff.
 
 ### GetTemporaryIPUnlocks
 
@@ -1271,9 +1279,11 @@ Unlock sends.
 
 | Params | Reply |
 | --- | --- |
-| `{}` | `{"unlocks": [{"address": "203.0.113.5", "table": "pfB_Feed_v4", "expires": 1900000300}], "queued": true}` |
+| `{}` | `{"unlocks": [{"address": "203.0.113.5", "table": "pfB_Feed_v4", "expires": 1900000300}], "queued": true, "denyTables": ["pfB_Feed_v4"]}` |
 
 The unlocks are those of a queued Set, with `"queued": true`, else those Core holds; only unexpired ones.
+`denyTables` (absent when there is none) names the Deny tables of both families, which every unlock of an address of the
+family covers besides its own `table`.
 
 ### Update command
 

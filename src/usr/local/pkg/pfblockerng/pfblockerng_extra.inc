@@ -8659,11 +8659,11 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 	if ($action === 'unlock') {
 		$r = pfb_ip_unlock_toggle($call, 'unlock', $ip, $table, $expires);
 		if ($r['error'] !== NULL) {
-			$result['savemsg'] = "The IP [ {$ip} ] was not unlocked from table [ {$table} ]: {$r['error']}.";
+			$result['savemsg'] = "The IP [ {$ip} ] was not unlocked from every table that blocks it: {$r['error']}.";
 		} elseif ($r['queued']) {
-			$result['savemsg'] = "The Unlock of IP [ {$ip} ] from table [ {$table} ] is queued: pfBlockerNG Core carries it out once the running Update has ended.";
+			$result['savemsg'] = "The Unlock of IP [ {$ip} ] is queued: pfBlockerNG Core carries it out once the running Update has ended.";
 		} else {
-			$result['savemsg'] = "The IP [ {$ip} ] has been temporarily Unlocked from table [ {$table} ] until " . date('Y-m-d H:i', $expires) . '!';
+			$result['savemsg'] = "The IP [ {$ip} ] has been temporarily Unlocked from table [ {$table} ] and every Deny table until " . date('Y-m-d H:i', $expires) . '!';
 		}
 		return $result;
 	}
@@ -8671,13 +8671,13 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 	if ($action === 'lock') {
 		$r = pfb_ip_unlock_toggle($call, 'lock', $ip, $table);
 		if ($r['error'] !== NULL) {
-			$result['savemsg'] = "The IP [ {$ip} ] was not re-locked into table [ {$table} ]: {$r['error']}.";
+			$result['savemsg'] = "The IP [ {$ip} ] was not re-locked into every table that lists it: {$r['error']}.";
 		} elseif (!$r['sent']) {
 			$result['savemsg'] = "The IP [ {$ip} ] is not temporarily unlocked from table [ {$table} ].";
 		} elseif ($r['queued']) {
-			$result['savemsg'] = "The re-lock of IP [ {$ip} ] into table [ {$table} ] is queued: pfBlockerNG Core carries it out once the running Update has ended.";
+			$result['savemsg'] = "The re-lock of IP [ {$ip} ] is queued: pfBlockerNG Core carries it out once the running Update has ended.";
 		} else {
-			$result['savemsg'] = "The IP [ {$ip} ] has been re-locked into table [ {$table} ]!";
+			$result['savemsg'] = "The IP [ {$ip} ] has been re-locked into every table that lists it!";
 		}
 		return $result;
 	}

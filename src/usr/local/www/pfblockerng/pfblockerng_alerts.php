@@ -360,10 +360,10 @@ if ($dnsbl_unlock_error !== NULL) {
 	pfb_logger("\npfblockerng_alerts: pfBlockerNG Core did not give the temporary DNSBL unlocks: {$dnsbl_unlock_error}\n", 1);
 }
 
-// Collect all existing unlocked IPs, as IP => table: Core holds them (issue #1508)
-$ip_unlock_error = $ip_unlock_queued = NULL;
-$ip_unlocks	= pfb_ip_unlocks('pfb_core_call', $ip_unlock_error, $ip_unlock_queued);
-$ip_unlock	= array_map(static fn (array $u): string => $u['table'], $ip_unlocks);
+// Collect all existing unlocked IPs, and the tables each is unlocked in: Core holds them (issues #1508, #4716)
+$ip_unlock_error = $ip_unlock_queued = $ip_deny_tables = NULL;
+$ip_unlocks	= pfb_ip_unlocks('pfb_core_call', $ip_unlock_error, $ip_unlock_queued, $ip_deny_tables);
+$ip_unlock	= pfb_ip_unlock_tables($ip_unlocks, $ip_deny_tables);
 if ($ip_unlock_error !== NULL) {
 	pfb_logger("\npfblockerng_alerts: pfBlockerNG Core did not give the temporary IP unlocks: {$ip_unlock_error}\n", 1);
 }
@@ -2309,8 +2309,7 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 
 	if ($kind === 'ip') {
 		$unlock = '<i class="fa-solid fa-unlock text-primary" id="IPLCK|' . $h_entry . '|' . $h_type
-			. '" title="Re-Lock IP: [ ' . $h_entry . ' ] back into Aliastable [ '
-			. $h_type . ' ]? "></i>';
+			. '" title="Re-Lock IP: [ ' . $h_entry . ' ] back into every table that lists it? "></i>';
 		$alert = '<a class="fa-solid fa-info icon-pointer" target="_blank" rel="noopener noreferrer"'
 			. ' href="/pfblockerng/pfblockerng_threats.php?host='
 			. $h_entry . '" title="Click for Threat source IP Lookup for [ ' . $h_entry . ' ]"></a>';
@@ -3229,20 +3228,21 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	// SAME exact-host token the Suppression "+" posts ($host), never the
 	// possibly-CIDR $eval_ip a feed match can report; $ip_unlock is keyed by
 	// that same exact host (Core holds each unlock under the posted host,
-	// issue #1508). The stored table must match THIS
-	// row's table -- a host unlocked in another alias still shows the Unlock
-	// icon here.
+	// issue #1508). An unlock covers every Deny table and its own (issue
+	// #4716): a host unlocked from another Native table alone still shows the
+	// Unlock icon here.
 	if ($rtype == 'Block' && !$pfb_geoip && !$crowdsec) {
 		$tnote = "\n\nNote:\n&emsp;&emsp;&#8226; Unlocking is temporary: it ends on its own after the chosen Unlock duration.\n"
+			. "&emsp;&emsp;&#8226; It covers this table and every Deny table that lists the IP.\n"
 			. "&emsp;&emsp;&#8226; Review Threat Source ( i ) Icons for further IP details.";
 
-		if (($ip_unlock[$host] ?? NULL) !== $table) {
+		if (!in_array($table, $ip_unlock[$host] ?? [], TRUE)) {
 			$unlock_ip = '<i class="fa-solid fa-lock text-danger" id="IPULCK|' . $h_host . '|'  . $h_table
 					. '" title="Unlock IP: [ ' . $h_host . ' ] from Aliastable [ ' . $h_table . ' ]?'
 					. $tnote . '" ></i>';
 		} else {
 			$unlock_ip = '<i class="fa-solid fa-unlock text-primary" id="IPLCK|' . $h_host . '|' . $h_table
-					. '" title="Re-Lock IP: [ ' . $h_host . ' ] back into Aliastable [ ' . $h_table . ' ]?'
+					. '" title="Re-Lock IP: [ ' . $h_host . ' ] back into every table that lists it?'
 					. $tnote . '" ></i>';
 		}
 	}
@@ -4228,7 +4228,7 @@ if (!$alert_summary):
 	</div>
 
 	<?php
-		$height = min( max( array( max(count($ip_unlock), 1), max(count($dnsbl_unlock), 1))) * 63, 200);
+		$height = min( max( array( max(count($ip_unlocks), 1), max(count($dnsbl_unlock), 1))) * 63, 200);
 		foreach (array( array($ip_unlocks, 'IP', 'Table'),
 				array($dnsbl_unlock, 'Domain', 'Type')) as $key => $data):
 
@@ -4256,6 +4256,7 @@ if (!$alert_summary):
 					$type = $type['type'];
 				} else { // issue #1508: each IP unlock shows when it ends, and whether Core keeps the set queued behind an Update
 					$until = ' (until ' . date('Y-m-d H:i', $type['expires']) . ')' . ($ip_unlock_queued ? ' (queued)' : '');
+					$entry = $type['address'];
 					$type = $type['table'];
 				}
 				$actions = pfb_alerts_unlocked_entry_actions($kind, (string) $entry, (string) $type, $clists, $lock);
