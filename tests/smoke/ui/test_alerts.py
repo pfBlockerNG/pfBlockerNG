@@ -1684,12 +1684,13 @@ def test_ip_unlock_survives_an_update_and_a_filter_reload_until_it_expires(
         assert helpers.pfctl_table_test_raw(vm, table, target)[0], f"{target} not blocked by {table} before the unlock"
         assert in_mirror(target), f"{target} not in {mirror} before the unlock"
 
-        # the whitespace around the posted address and table is stripped, never a reason to refuse them
         chosen = 900
         page = webui.get(ALERTS_PAGE).text
         select = re.search(r'<select[^>]*name="unlock_duration".*?</select>', page, re.DOTALL)
         assert select and f'value="{chosen}"' in select[0], "the Alerts page offers no 15-minute Unlock duration"
+        helpers.await_core_idle(vm)  # outside the window below, which must stay far shorter than 10 minutes
         before = helpers.guest_now(vm)
+        # the whitespace around the posted address and table is stripped, never a reason to refuse them
         resp = _ip_post(
             webui,
             vm,
