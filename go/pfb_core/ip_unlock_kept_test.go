@@ -32,12 +32,13 @@ func keepIn(t *testing.T, store *resources.Store, id, class string) string {
 	return list
 }
 
-// Scenario: an unlock changes no table whose Custom List or GeoIP holds the address, neither at its start nor at its end.
+// Scenario: an unlock opens no table whose Custom List or GeoIP holds the address; its end blocks it in every table that holds it,
+// since what the lists hold then does not tell what was opened.
 //
 // GIVEN 192.0.2.1 in the Deny tables Abuse, Spam and the aggregate, and in the Custom List of Spam's group
 // WHEN the page unlocks it from pfB_Abuse_v4, and then locks it
-// THEN the Outpost punches and restores Abuse and the aggregate alone.
-func TestAnIPUnlockChangesNoTableWhoseCustomListHoldsTheAddress(t *testing.T) {
+// THEN the Outpost punches Abuse and the aggregate alone, and restores all three.
+func TestAnIPUnlockOpensNoTableWhoseCustomListHoldsTheAddress(t *testing.T) {
 	now := time.Unix(time.Now().Unix(), 0)
 	useWallClock(t, now)
 	store := tablesStore(t)
@@ -51,7 +52,7 @@ func TestAnIPUnlockChangesNoTableWhoseCustomListHoldsTheAddress(t *testing.T) {
 	if _, err := h.set(ipUnlockRequest{Unlocks: []update.IPHole{}}); err != nil {
 		t.Fatal(err)
 	}
-	ran(t, tables, 2, "restore", "pfB_Abuse_v4", "pfB_Deny_Aggregated_v4")
+	ran(t, tables, 2, "restore", "pfB_Abuse_v4", "pfB_Deny_Aggregated_v4", "pfB_Spam_v4")
 }
 
 // Scenario: an unlock from the alert of a table that keeps blocking the address is refused, says why, and changes nothing.
@@ -77,25 +78,36 @@ func TestAnIPUnlockFromATableWhoseCustomListHoldsTheAddressIsRefused(t *testing.
 	}
 }
 
-// Scenario: an address taken out of the Custom List during the unlock is put back at the end, as an Update carved it meanwhile.
-func TestAnIPUnlocksEndGoesByTheCustomListAsItIsThen(t *testing.T) {
-	now := time.Unix(time.Now().Unix(), 0)
-	useWallClock(t, now)
-	store := tablesStore(t)
-	list := keepIn(t, store, "ip-set/Spam/ipv4", "deny")
-	tables := &fakeTables{}
-	h, _ := newHoles(t, store, nil, tables, t.TempDir())
-	if _, err := h.set(ipUnlockRequest{Unlocks: []update.IPHole{hole("192.0.2.1", "pfB_Abuse_v4", now.Add(time.Hour))}}); err != nil {
-		t.Fatal(err)
+// Scenario: an unlocked table whose Custom List gets the address during the unlock blocks it again at the end, also when the
+// Update that wrote the list did not reload pf, and also when the list cannot be read.
+//
+// GIVEN 192.0.2.1 unlocked from pfB_Abuse_v4, with Spam punched too
+// WHEN Spam's Custom List gets the address, or becomes unreadable, and the unlock is locked
+// THEN the Outpost restores Spam as well.
+func TestAnIPUnlocksEndBlocksATableWhoseCustomListGotTheAddress(t *testing.T) {
+	for name, unreadable := range map[string]bool{"holds it": false, "is unreadable": true} {
+		t.Run(name, func(t *testing.T) {
+			now := time.Unix(time.Now().Unix(), 0)
+			useWallClock(t, now)
+			store := tablesStore(t)
+			tables := &fakeTables{}
+			h, _ := newHoles(t, store, nil, tables, t.TempDir())
+			if _, err := h.set(ipUnlockRequest{Unlocks: []update.IPHole{hole("192.0.2.1", "pfB_Abuse_v4", now.Add(time.Hour))}}); err != nil {
+				t.Fatal(err)
+			}
+			ran(t, tables, 0, "punch", "pfB_Abuse_v4", "pfB_Spam_v4", "pfB_Deny_Aggregated_v4")
+			list := keepIn(t, store, "ip-set/Spam/ipv4", "deny")
+			if unreadable {
+				if err := errors.Join(os.Remove(list), os.Mkdir(list, 0o700)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := h.set(ipUnlockRequest{Unlocks: []update.IPHole{}}); err != nil {
+				t.Fatal(err)
+			}
+			ran(t, tables, 3, "restore", "pfB_Abuse_v4", "pfB_Spam_v4", "pfB_Deny_Aggregated_v4")
+		})
 	}
-	n := len(tables.did())
-	if err := os.WriteFile(list, []byte("203.0.113.9\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.set(ipUnlockRequest{Unlocks: []update.IPHole{}}); err != nil {
-		t.Fatal(err)
-	}
-	ran(t, tables, n, "restore", "pfB_Abuse_v4", "pfB_Spam_v4", "pfB_Deny_Aggregated_v4")
 }
 
 // Scenario: the Lock of an address unlocked from two Native tables blocks it in the Deny tables also when one Native table's

@@ -221,13 +221,17 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 			req.Punch = append(req.Punch, w) // a punch the queued Set has not carried out yet
 		}
 		if carried || !slices.ContainsFunc(live, known) {
-			covers, kept, err := update.Covers(h.store, w.Table, w.Address)
+			kept, err := update.Kept(h.store, w.Table, w.Address)
 			if kept {
 				err = fmt.Errorf("%w: GeoIP or a Custom List in %s blocks %s", errIPKept, w.Table, w.Address)
 			}
+			var covers bool
+			if err == nil {
+				covers, err = update.Covers(h.store, w.Table, w.Address)
+			}
 			if err == nil && !covers { // read only then: the alert's own table nearly always holds the address
 				var tables []string
-				if tables, err = update.HoleTables(h.store, w); err == nil && len(tables) == 0 {
+				if tables, err = update.HoleTables(h.store, w, false); err == nil && len(tables) == 0 {
 					err = fmt.Errorf("%w: %s is not currently blocked by %s or through a feed of a Deny table", errIPNotBlocked, w.Address, w.Table)
 				}
 			}
@@ -378,7 +382,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 			if err := stopped(); err != nil {
 				return err
 			}
-			tables, err := update.HoleTables(h.store, p, open...)
+			tables, err := update.HoleTables(h.store, p, false, open...)
 			failed, done, refused := []error{err}, 0, err == nil
 			for _, table := range tables {
 				if err := stopped(); err != nil {
@@ -463,7 +467,7 @@ func (h *ipHoles) undo(a tempAction) error {
 // restore has the Outpost put o's address back into each table o lifts and none of others does (update.HoleTables). One table
 // that fails does not stop the rest, which would stay open for it; a ctx that ends does, with update.ErrStopped.
 func (h *ipHoles) restore(ctx context.Context, o update.IPHole, others []update.IPHole) error {
-	tables, err := update.HoleTables(h.store, o, others...)
+	tables, err := update.HoleTables(h.store, o, true, others...)
 	errs := []error{err}
 	for _, table := range tables {
 		if ctx.Err() != nil {

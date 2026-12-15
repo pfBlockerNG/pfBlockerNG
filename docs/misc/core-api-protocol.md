@@ -1230,7 +1230,7 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
 - An unlock lifts the block of its `address` in every Deny table whose set holds it through a feed, DNSBLIP included (a set
   whose `listClass` is `deny`, the Deny aggregate included), and in `table`, the one whose alert it was unlocked from (issue
   #4716). It covers what a suppression covers: a table that also holds the address through GeoIP or a Custom List (the files its
-  metadata `kept` names) is not changed and keeps blocking it. `table` matters for a
+  metadata `kept` names) keeps blocking it. With deduplication on, an entry an earlier feed also holds is that feed's, for both. `table` matters for a
   Native one: the user's rules decide what a Native table does, so no other Native table is changed, nor a Permit or Match
   one. In each table the range that holds the address is split on its own.
 - Each `address` is one host address, without a zone and not IPv4-mapped, named once for a `table`; `table` is a pfBlockerNG
@@ -1272,7 +1272,7 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   job's reason, and the request is not tried again.
 - Every Update keeps each unexpired unlock out of every Deny set and its table's set (`ip-set/...` metadata `unlocked` names the
   addresses carved out), also a set that gets the address during the unlock, unless GeoIP or a Custom List of the set holds it. At `expires` the ledger's undo puts the address
-  back, once, into each of those tables whose set still covers it; one that fails does not stop the others, and the undo is
+  back, once, into each of those tables whose set still covers it, also one GeoIP or a Custom List holds it in by then; one that fails does not stop the others, and the undo is
   retried with backoff.
 
 ### GetTemporaryIPUnlocks

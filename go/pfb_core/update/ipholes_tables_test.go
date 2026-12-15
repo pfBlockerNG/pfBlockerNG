@@ -45,7 +45,7 @@ func wantSets(t *testing.T, store *resources.Store, want map[string][]string) {
 // wantTables fails t unless an unlock from table lifts the block of the address in exactly want.
 func wantTables(t *testing.T, store *resources.Store, table string, want ...string) {
 	t.Helper()
-	got, err := HoleTables(store, IPHole{Address: unlockedIP, Table: table})
+	got, err := HoleTables(store, IPHole{Address: unlockedIP, Table: table}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +105,22 @@ func TestAnUnlockLeavesGeoIPAndCustomListRowsBlocking(t *testing.T) {
 	in.Holes = nil
 	build(t, s, in)
 	wantTables(t, s.Store, "pfB_Own_v4", "pfB_Feeds_v4")
+}
+
+// Scenario: an unlock opens DNSBLIP, a feed's list though the loop builds it, and the Custom List of a Native group keeps no Deny
+// aggregate blocking.
+func TestAnUnlockOpensDNSBLIPAndTheAggregateBesideANativeCustomList(t *testing.T) {
+	t.Parallel()
+	s := feedsTree(t)
+	list := filepath.Join(t.TempDir(), "DNSBLIP_v4.txt")
+	touch(t, list, "93.184.216.0/30\n")
+	settings := ipSettings([]any{withCustom(t, s, group("Own", "Alias_Native", "native", "N"))}, nil)
+	settings["policy/ip"]["aggregates"] = []any{map[string]any{"class": "deny"}}
+	build(t, s, IPInput{Settings: settings, Holes: []IPHole{{Address: unlockedIP, Table: "pfB_DNSBLIP_v4"}},
+		DNSBLIP: []GeoSet{{Alias: "DNSBLIP_v4", Group: "DNSBLIP", Family: "ipv4", Action: "Deny_Both", ListClass: "deny", Path: list, Changed: true}}})
+	rest := []string{"93.184.216.0", "93.184.216.2/31"}
+	wantSets(t, s.Store, map[string][]string{"ip-set/DNSBLIP/ipv4": rest, "ip-aggregate/deny/ipv4": rest, "ip-set/Own/ipv4": {unlockedIP}})
+	wantTables(t, s.Store, "pfB_DNSBLIP_v4", "pfB_DNSBLIP_v4", "pfB_Deny_Aggregated_v4")
 }
 
 // Scenario: an address unlocked from two tables is left out of a set once.
