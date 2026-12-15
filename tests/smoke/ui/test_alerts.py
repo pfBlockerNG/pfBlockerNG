@@ -1656,7 +1656,9 @@ def test_ip_unlock_survives_an_update_and_a_filter_reload_until_it_expires(
     """Issue #1508: a temporary IP unlock lasts until its expiry, whatever runs meanwhile.
 
     Given: a feed lists the target and a sibling, both blocked by the live table.
-    When: the target is unlocked through the Alerts page and an Update applies its table.
+    When: the target is unlocked through the Alerts page for a chosen 15 minutes, not the default 5.
+    Then: Core holds the unlock until 15 minutes from the click.
+    When: an Update applies its table.
     Then: the table and its mirror leave the target out, and keep the sibling.
     When: a filter reload rebuilds the tables from the mirrors.
     Then: the target stays out.
@@ -1682,9 +1684,24 @@ def test_ip_unlock_survives_an_update_and_a_filter_reload_until_it_expires(
         assert helpers.pfctl_table_test_raw(vm, table, target)[0], f"{target} not blocked by {table} before the unlock"
         assert in_mirror(target), f"{target} not in {mirror} before the unlock"
 
+        chosen = 900
+        page = webui.get(ALERTS_PAGE).text
+        select = re.search(r'<select[^>]*name="unlock_duration".*?</select>', page, re.DOTALL)
+        assert select and f'value="{chosen}"' in select[0], "the Alerts page offers no 15-minute Unlock duration"
+        helpers.await_core_idle(vm)  # outside the window below, which must stay far shorter than 10 minutes
+        before = helpers.guest_now(vm)
         # the whitespace around the posted address and table is stripped, never a reason to refuse them
-        resp = _ip_post(webui, vm, {"ip_remove": "unlock", "ip": f" {target}\t", "table": f" {table} "})
+        resp = _ip_post(
+            webui,
+            vm,
+            {"ip_remove": "unlock", "ip": f" {target}\t", "table": f" {table} ", "unlock_duration": str(chosen)},
+        )
+        after = helpers.guest_now(vm)
         assert not looks_like_login_page(resp.text), "ip_remove=unlock POST returned the login form (session lost)"
+        ends = helpers.ip_unlock_ends(vm).get(target, 0)
+        assert before + chosen <= ends <= after + chosen, (
+            f"the unlock of {target} ends at {ends}, want {chosen}s after the click, in [{before}, {after}] + {chosen}"
+        )
         held = _ip_unlock_hosts(vm)
         assert held.get(target) == table, f"Core holds no unlock of {target}: {held!r}"
         panel = _unlocked_panel_html(webui.get(ALERTS_PAGE).text)

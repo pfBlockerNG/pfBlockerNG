@@ -1330,12 +1330,22 @@ def await_core_idle(vm: SmokeVM, *, watchdog: float = 600.0) -> None:
         time.sleep(1)
 
 
-def ip_unlocks(vm: SmokeVM) -> dict[str, str]:
-    """The temporary IP unlocks Core holds (``GetTemporaryIPUnlocks``, issue #1508), as address -> table."""
+def _ip_unlock_rows(vm: SmokeVM) -> list[dict[str, Any]]:
+    """The temporary IP unlocks Core holds (``GetTemporaryIPUnlocks``, issue #1508): address, table and expires."""
     reply = core_call(vm, "GetTemporaryIPUnlocks", {})
     if reply["status"] != 200:
         raise RuntimeError(f"GetTemporaryIPUnlocks did not answer 200: {reply}")
-    return {u["address"]: u["table"] for u in (reply["body"] or {}).get("unlocks") or []}
+    return (reply["body"] or {}).get("unlocks") or []
+
+
+def ip_unlocks(vm: SmokeVM) -> dict[str, str]:
+    """The temporary IP unlocks Core holds, as address -> table."""
+    return {u["address"]: u["table"] for u in _ip_unlock_rows(vm)}
+
+
+def ip_unlock_ends(vm: SmokeVM) -> dict[str, int]:
+    """When each temporary IP unlock Core holds ends, as address -> the guest's Unix seconds."""
+    return {u["address"]: u["expires"] for u in _ip_unlock_rows(vm)}
 
 
 def set_ip_unlocks(vm: SmokeVM, unlocks: dict[str, str], *, expires: int | None = None) -> None:
