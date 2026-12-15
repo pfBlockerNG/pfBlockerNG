@@ -123,7 +123,7 @@ def _slots(vm: SmokeVM) -> list[str]:
     """The settings snapshot files in the package's db dir, sorted."""
     out = _sh(
         vm,
-        f'for f in {h.PFB_OUTPOSTDIR}/settings-*.xml; do [ -e "$f" ] && echo "$f"; done; true',
+        f'for f in {h.PFB_DBDIR}/settings-*.xml; do [ -e "$f" ] && echo "$f"; done; true',
         what="list settings snapshots",
     )
     return sorted(out.split())
@@ -182,7 +182,7 @@ class Slot:
     """
 
     def __init__(self, vm: SmokeVM, family: str) -> None:
-        path = f"{h.PFB_OUTPOSTDIR}/settings-{family}.xml"
+        path = f"{h.PFB_DBDIR}/settings-{family}.xml"
         self.path = path
         # %HT is the file type, and stat does not follow a symlink, so a link reads "Symbolic Link".
         self.attributes = _sh(vm, f"stat -f '%Lp %u %HT' {path}", what=f"stat {path}").strip()
@@ -258,7 +258,7 @@ def _stage_unmarked_legacy_settings(vm: SmokeVM) -> str:
     _pkg_delete(vm, _branch_pkg().name.removesuffix(".pkg"))
     _expect("owned pfblockerng* sections after pkg delete (Keep Settings on)", owned_before, _owned_sections(vm))
     h.config_restore_state(vm, MARKER_PATH, (False, ""))
-    _sh(vm, f"rm -f {h.PFB_OUTPOSTDIR}/settings-*.xml", what="remove the settings snapshots")
+    _sh(vm, f"rm -f {h.PFB_DBDIR}/settings-*.xml", what="remove the settings snapshots")
     h.config_set(vm, SENTINEL_PATH, sentinel)
 
     _expect("package installed before the install under test", "", _installed(vm))
@@ -300,7 +300,7 @@ def _put_back(vm: SmokeVM, slots_before: list[str]) -> None:
     def restore_snapshots() -> None:
         _sh(
             vm,
-            f"rm -f {h.PFB_OUTPOSTDIR}/settings-*.xml; {_copy_snapshots(SLOT_STASH, h.PFB_OUTPOSTDIR)}",
+            f"rm -f {h.PFB_DBDIR}/settings-*.xml; {_copy_snapshots(SLOT_STASH, h.PFB_DBDIR)}",
             what="restore the settings snapshots",
         )
 
@@ -327,7 +327,7 @@ def lifecycle_vm(legacy_pkg: Path, smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
     _sh(smoke_vm, f"cp -p /conf/config.xml {BASELINE_COPY}", what="save the baseline config")
     _sh(
         smoke_vm,
-        f"rm -rf {SLOT_STASH} && mkdir -p {SLOT_STASH} && {_copy_snapshots(h.PFB_OUTPOSTDIR, SLOT_STASH)}",
+        f"rm -rf {SLOT_STASH} && mkdir -p {SLOT_STASH} && {_copy_snapshots(h.PFB_DBDIR, SLOT_STASH)}",
         what="stash the settings snapshots",
     )
     slots_before = _slots(smoke_vm)
@@ -382,3 +382,42 @@ def test_shipped_3_3_13_restores_the_3_3_settings_and_marker_after_the_4x_packag
     _expect("installed package", shipped.group(0), _installed(vm))
     _expect("sentinel after the downgrade (present, value)", (True, sentinel), h.config_get_state(vm, SENTINEL_PATH))
     _expect("settings_family marker after the downgrade (present, value)", (True, "3.3"), _marker(vm))
+
+
+@pytest.mark.timeout(900)  # pkg delete + a fixture put-back that reinstalls the branch
+def test_a_keep_off_removal_removes_cores_install_and_never_follows_its_links(lifecycle_vm: SmokeVM) -> None:
+    """Issue #4450: Keep Settings off, ``pkg delete`` removes Core's folders and root's database folder above them.
+
+    Core's user may make anything in its folders a link to root's files, so a link there goes as a link: the file and
+    the folder it points at outlive the removal.
+    """
+    vm, branch = lifecycle_vm, _branch_pkg()
+    sentinel_file, sentinel_dir = "/root/pfb-smoke-4450-sentinel", "/root/pfb-smoke-4450-sentinel.d"
+    core = [h.PFB_COREDBDIR, h.CORE_LOGDIR, h.CORE_STATE_DIR, "/usr/local/share/pfb_core"]
+    try:
+        _sh(
+            vm,
+            f"echo root > {sentinel_file} && mkdir -p {sentinel_dir} && echo root > {sentinel_dir}/kept"
+            + "".join(
+                f" && mkdir -p {d} && ln -sfn {sentinel_file} {d}/to-file && ln -sfn {sentinel_dir} {d}/to-dir"
+                for d in core
+            ),
+            what="link Core's folders to root's sentinels",
+        )
+        h.config_set(vm, KEEP_PATH, "off")
+        _pkg_delete(vm, branch.name.removesuffix(".pkg"))
+        _announce(vm, "branch removed with Keep Settings off")
+
+        left = _sh(
+            vm,
+            f'for p in {" ".join([*core, h.PFB_DBDIR])}; do [ -e "$p" ] && echo "$p"; done; true',
+            what="list what is left",
+        )
+        _expect("Core's folders and root's database folder left after the removal", "", left.strip())
+        _expect(
+            "root's sentinels the links pointed at",
+            "root\nroot",
+            _sh(vm, f"cat {sentinel_file} {sentinel_dir}/kept", what="read the sentinels").strip(),
+        )
+    finally:
+        vm.ssh("rm", "-rf", sentinel_file, sentinel_dir)

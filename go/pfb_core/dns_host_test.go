@@ -115,6 +115,7 @@ type dnsHost struct {
 	addr     string
 	snapshot string
 	adapter  *fakeAdapter
+	outpost  *fakeOutpost
 	dir      string
 	seq      atomic.Int64 // numbers the requestIds of control calls
 }
@@ -216,6 +217,7 @@ func startDNSCoreOff(t *testing.T, dir string, dns, pfbdns map[string]any, extra
 	h := &dnsHost{adapter: dnsAdapter(t, dnsReadReply(t, 1, dns, pfbdns)), dir: dir}
 	writeFacts(t, h.adapter, freeDNSPort(t), fakeResolver(t), nil)
 	o := &fakeOutpost{t: t, adapter: h.adapter} // binds pfB-DNS's sockets, as the Outpost does
+	h.outpost = o
 	args := append(dnsPaths(t, dir), append([]string{"--settings-backend-cmd", h.adapter.path, "--jobs-fd", o.jobs()}, extra...)...)
 	h.runningCore = startCore(t, dir, args...)
 	h.snapshot = filepath.Join(h.state, "dnsbl.snapshot")
@@ -278,11 +280,16 @@ func (h *dnsHost) forwarded(name string) bool {
 	return len(got) == 1 && got[0] == upstreamA
 }
 
-// blocked is whether the DNSBL answered name itself: an A answer that is not the fake Unbound's.
+// blocked is whether the DNSBL answered name itself: an A answer that is not the fake Unbound's. An answer without an address is
+// neither and fails the test: a SERVFAIL must not pass for "not blocked".
 func (h *dnsHost) blocked(name string) bool {
 	h.t.Helper()
 	got := h.ask(name, dnsmessage.TypeA)
-	return len(got) > 0 && got[0] != upstreamA
+	if len(got) == 0 {
+		h.t.Errorf("the answer for %s has no address: neither blocked nor forwarded", name)
+		return false
+	}
+	return got[0] != upstreamA
 }
 
 // loads counts the snapshot loads Core logged; failures counts the loads it refused, keeping the generation it serves.
@@ -355,7 +362,7 @@ func TestATemporaryUnlockAndASettingsChangeEachSwapAGenerationWithoutAnUpdate(t 
 	if !h.blocked("locked.example") {
 		t.Fatalf("before the unlock locked.example is not blocked: %v", h.ask("locked.example", dnsmessage.TypeA))
 	}
-	wantJSON(t, h.post("SetTemporaryUnlocks", `{"requestId":"un1","unlocks":[{"domain":"locked.example","type":"DNSBL"}]}`), 200, `{}`)
+	wantJSON(t, h.post("SetTemporaryUnlocks", `{"requestId":"un1","unlocks":[{"domain":"locked.example","type":"DNSBL","expires":`+soon+`}]}`), 200, `{}`)
 	waitFor(t, func() bool { return h.forwarded("locked.example") }) // the reply does not wait for the gateway
 	wantJSON(t, h.post("SetTemporaryUnlocks", `{"requestId":"un2","unlocks":[]}`), 200, `{}`)
 	waitFor(t, func() bool { return h.blocked("locked.example") })

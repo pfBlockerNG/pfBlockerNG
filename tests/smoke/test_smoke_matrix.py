@@ -680,18 +680,19 @@ def test_dnsbl_resolve_block_unlock_relock_lifecycle(
         )
 
 
-@pytest.mark.timeout(120)  # ADR-10: multiple wait-for-apply round-trips > the 30s smoke cap.
-def test_dnsbl_temp_unlock_cleared_by_force_update(
+@pytest.mark.timeout(400)  # a two-minute unlock, an update and the undo at its expiry
+def test_dnsbl_temp_unlock_kept_by_force_update_until_its_expiry(
     deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
 ) -> None:
-    """#51: a temporary Unlock is re-locked by a Cron/Force update, even with NO feed change.
+    """#1508: a temporary Unlock outlives a Cron/Force update and ends on its own at its expiry.
 
-    Core holds the temporary unlocks until the next DNSBL build, which re-locks them (#4264). A plain ``update`` over
-    the UNCHANGED feed is therefore enough to block the domain again.
+    **Given** a feed-blocked domain unlocked for two minutes (long enough for the update to finish first)
+    **When** a plain ``update`` over the UNCHANGED feed runs before the expiry
+    **Then** the domain still resolves: the DNSBL build keeps the unexpired unlock;
+    **When** the expiry passes, **Then** Core's timer for the unlock ends it and the domain is blocked again.
 
-    NO RESTART (#3977): both the Unlock and the Force ``update`` reach pfB-DNS as new DNSBL data it takes from Core.
-    The DNS hosts' **pids are captured before and asserted UNCHANGED after** both operations. The Force update runs
-    with ``data_path=True`` so the helper waits until pfB-DNS reports the new generation.
+    NO RESTART (#3977): the Unlock, the update and the expiry reach pfB-DNS as new DNSBL data it takes from Core. The
+    DNS hosts' **pids are captured before and asserted UNCHANGED after** all three.
     """
     domain = h.unique_domain("unlocktmp")
     feed_url = h.write_local_feed(deployed_vm, "smoke_dnsbl_unlocktmp.txt", f"{domain}\n")
@@ -703,30 +704,70 @@ def test_dnsbl_temp_unlock_cleared_by_force_update(
         # (unlock) probe must reach the controlled stub. The block probes return the VIP
         # locally, so there is no false-green from leaving egress open.
         h.unblock_egress()
-        # Blocked by the feed -> VIP (the "before" of the Unlock operation).
         blocked = h.dns_probe_client(client_vm, domain, "A")
         assert h.is_null_ip(blocked), f"{domain} expected a null block, got {blocked}"
-
-        # NO-RESTART invariant: capture the DNSBL hosts' pids before the Unlock + Force-update re-lock.
         pids_before = h.dns_host_pids(deployed_vm)
 
-        # Unlock -> resolves again through the stub sentinel. The helper waits until pfB-DNS serves Core's set.
-        h.dnsbl_alert_lock_toggle(deployed_vm, domain, "unlock")
+        h.dnsbl_alert_lock_toggle(deployed_vm, domain, "unlock", seconds=120)
+        expires = h.dnsbl_unlock_expiries(deployed_vm)[domain]
         unlocked = h.dns_probe_client(client_vm, domain, "A")
         assert not h.is_null_ip(unlocked), f"unlocked {domain} still null-blocked: {unlocked}"
 
-        # A Cron/Force update over the UNCHANGED feed re-locks it: the DNSBL build drops Core's
-        # temporary unlocks. data_path=True waits until pfB-DNS reports the new generation.
+        # A Cron/Force update over the UNCHANGED feed keeps the unexpired unlock.
         h.reload(deployed_vm, "update", data_path=True)
-        relocked = h.dns_probe_client(client_vm, domain, "A")
-        assert h.is_null_ip(relocked), f"re-locked {domain} still resolving: {relocked}"
+        assert h.guest_now(deployed_vm) < expires, "ENVIRONMENT: the update outlasted the two-minute unlock"
+        kept = h.dns_probe_client(client_vm, domain, "A")
+        assert not h.is_null_ip(kept), f"the update re-locked {domain} before its expiry: {kept}"
+        assert domain in h.dnsbl_unlock_expiries(deployed_vm), f"the update dropped Core's unlock of {domain}"
 
-        # Both the Unlock and the Force-update re-lock applied with NO restart: pids unchanged.
+        # The expiry: Core's timer for the unlock ends it, and pfB-DNS blocks the name again.
+        relocked = h.dns_probe_client_until(client_vm, domain, h.is_null_ip, timeout=200.0)
+        assert h.is_null_ip(relocked), f"{domain} still resolving after its unlock expired: {relocked}"
+        assert h.guest_now(deployed_vm) >= expires, f"{domain} was blocked again before its unlock expired"
+        assert domain not in h.dnsbl_unlock_expiries(deployed_vm), f"Core still holds the expired unlock of {domain}"
+
         pids_after = h.dns_host_pids(deployed_vm)
         assert pids_after == pids_before, (
-            f"#51 Unlock + Cron/Force re-lock must apply via the no-restart swap, but a DNSBL host "
+            f"#51 Unlock, update and expiry must apply via the no-restart swap, but a DNSBL host "
             f"restarted: (Unbound pid, pfB-DNS gateway starts) {pids_before} -> {pids_after}"
         )
+
+
+@pytest.mark.timeout(400)  # a two-minute lock, an update and the undo at its expiry
+def test_dnsbl_whitelisted_domain_relocked_blocks_until_its_expiry(
+    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
+) -> None:
+    """#1508: a Relock of a whitelisted domain blocks it until the lock's expiry, then the whitelist allows it again.
+
+    **Given** a domain a feed lists and the whitelist allows (it resolves)
+    **When** the Alerts page relocks it for two minutes (long enough for an update to finish first)
+    **Then** it is blocked, and a plain ``update`` before the expiry keeps it blocked;
+    **When** the expiry passes, **Then** Core's timer for the lock ends it and the domain resolves again.
+    """
+    domain = h.unique_domain("relocktmp")
+    feed_url = h.write_local_feed(deployed_vm, "smoke_dnsbl_relocktmp.txt", f"{domain}\n")
+    spec = h.DnsblCase(aliasname="smokerelocktmp", feed_url=feed_url, header="smokerelocktmp", whitelist=[domain])
+    with h.CaseContext(deployed_vm, spec):
+        # Egress OPEN: the allowed probes must reach the controlled stub; the block probes return the VIP locally.
+        h.unblock_egress()
+        allowed = h.dns_probe_client(client_vm, domain, "A")
+        assert h.resolves_to(allowed, STUB_DNS_A), f"whitelisted {domain} should resolve via stub, got {allowed}"
+
+        h.dnsbl_alert_lock_toggle(deployed_vm, domain, "relock", seconds=120)
+        expires = h.dnsbl_unlock_expiries(deployed_vm)[domain]
+        h.flush_unbound_name(deployed_vm, domain)
+        locked = h.dns_probe_client(client_vm, domain, "A")
+        assert h.is_null_ip(locked), f"relocked {domain} still resolving: {locked}"
+
+        h.reload(deployed_vm, "update", data_path=True)
+        assert h.guest_now(deployed_vm) < expires, "ENVIRONMENT: the update outlasted the two-minute lock"
+        kept = h.dns_probe_client(client_vm, domain, "A")
+        assert h.is_null_ip(kept), f"the update ended the lock of {domain} before its expiry: {kept}"
+
+        released = h.dns_probe_client_until(client_vm, domain, lambda a: h.resolves_to(a, STUB_DNS_A), timeout=200.0)
+        assert h.resolves_to(released, STUB_DNS_A), f"{domain} still blocked after its lock expired: {released}"
+        assert h.guest_now(deployed_vm) >= expires, f"{domain} resolved again before its lock expired"
+        assert domain not in h.dnsbl_unlock_expiries(deployed_vm), f"Core still holds the expired lock of {domain}"
 
 
 # --------------------------------------------------------------------------- #

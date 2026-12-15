@@ -151,7 +151,7 @@ byte-verbatim upstream copy. Seeding both halves via `helpers.seed_geoip_dataset
 *entire* pipeline end to end: the CSVs feed
 Core's GeoIP conversion (credential-free and network-free) for the 9
 continent/category pages, and the binary `.mmdb` feeds `pfb-core --mmdb-lookup country`, the
-filterlog daemon's GeoIP lookup (#4322) — same corpus, same on-box `/usr/local/share/GeoIP/` seed step.
+filterlog daemon's GeoIP lookup (#4322) — same corpus, same on-box `/usr/local/share/pfb_core/geoip/` seed step.
 
 | File | Contents | Purpose |
 | --- | --- | --- |

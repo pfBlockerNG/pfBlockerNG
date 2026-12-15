@@ -184,7 +184,7 @@ final class OutpostApplyTest extends TestCase
 	public function testADeltaIsAppliedFromItsPartsAndAdvancesTheCursor(): void
 	{
 		$apply = self::at([self::ABUSE => ['1', self::OLD]]) + ['pendingToken' => 'tok-1', 'apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['pendingToken' => 'tok-1']),
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['scope' => 'both', 'pendingToken' => 'tok-1']),
 			'core'    => [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], ['192.0.2.2'], self::NEW), self::text(['203.0.113.9']),
 				self::text(['192.0.2.2'])],
 		]];
@@ -203,8 +203,8 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame(self::NEW, $r['kernel']['pfB_Abuse_v4'], 'pfctl -T show equals the canonical set');
 		$this->assertSame(['schema' => 1, 'resources' => [self::ABUSE => ['generation' => '2', 'digest' => self::digest(self::NEW), 'entries' => 3]]],
 			$r['cursors']);
-		$this->assertSame([['version' => 2, 'applied' => [self::ABUSE => '2'], 'changedAliases' => ['pfB_Abuse_v4'], 'ipChanged' => FALSE]],
-			$r['resultLines']);
+		$this->assertSame([['version' => 2, 'applied' => [self::ABUSE => '2'], 'changedAliases' => ['pfB_Abuse_v4'], 'ipChanged' => FALSE,
+			'dnsblChanged' => FALSE]], $r['resultLines']);
 		$this->assertFalse($r['pending'], "the request's pending token is settled");
 	}
 
@@ -286,21 +286,24 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame(self::OLD, $r['mirrors']['pfB_Abuse_v4.txt']);
 	}
 
-	/** @return array<string, array{0: array<string, mixed>, 1: int}> a step of the apply trigger that does not complete, and its exit status */
+	/** @return array<string, array{0: array<string, mixed>, 1: int, 2: bool}> a step of the apply trigger that does not complete, its exit status, and whether it puts the flag back */
 	public static function applyTriggersThatDoNotComplete(): array
 	{
 		$request = self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => 'apply']);
 		return [
-			'deferred: Core does not answer' => [['apply' => ['request' => $request]], PFB_EXIT_LOCKED],
+			'deferred: Core does not answer' => [['apply' => ['request' => $request]], PFB_EXIT_LOCKED, TRUE],
 			'failed: pfctl fails for the table' => [['pfctlFail' => ['pfB_Abuse_v4.add'], 'apply' => ['request' => $request,
 				'core' => [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], ['192.0.2.2'], self::NEW), self::text(['203.0.113.9']),
-					self::text(['192.0.2.2'])]]], 1],
+					self::text(['192.0.2.2'])]]], 1, FALSE],
 		];
 	}
 
-	/** The apply trigger clears the due-ledger flag first and puts it back when the apply does not complete. */
+	/**
+	 * The apply trigger clears the due-ledger flag first and puts it back when the apply defers; a failed apply leaves it clear,
+	 * as Core owes it (issue #4598).
+	 */
 	#[DataProvider('applyTriggersThatDoNotComplete')]
-	public function testTheApplyTriggerClearsTheDueFlagAndRestoresItWhenTheApplyDoesNotComplete(array $step, int $exit): void
+	public function testTheApplyTriggerClearsTheDueFlagAndRestoresItWhenTheApplyDoesNotComplete(array $step, int $exit, bool $restored): void
 	{
 		$incomplete = self::at([self::ABUSE => ['1', self::OLD]]) + ['pending' => TRUE] + $step;
 		$applied = ['pending' => TRUE, 'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => 'apply']),
@@ -309,7 +312,7 @@ final class OutpostApplyTest extends TestCase
 
 		$this->assertSame($exit, $i['exit'], $i['log']);
 		$this->assertFalse($i['fetches']['ledgerPending'], 'the flag is clear before the apply fetches anything');
-		$this->assertTrue($i['ledgerPending'], 'an apply that does not complete keeps the pending apply flag');
+		$this->assertSame($restored, $i['ledgerPending'], 'a deferred apply keeps the pending apply flag; a failed one is Core\'s to retry');
 		$this->assertSame(0, $a['exit'], $a['log']);
 		$this->assertFalse($a['fetches']['ledgerPending'], 'the flag is clear before the apply fetches anything');
 		$this->assertFalse($a['ledgerPending'], 'a completed apply clears it');
@@ -328,6 +331,42 @@ final class OutpostApplyTest extends TestCase
 
 		$this->assertSame(0, $r['exit'], $r['log']);
 		$this->assertTrue($r['pending'], 'the later mark is still pending');
+	}
+
+	/** @return array<string, array{0: string, 1: array<string, mixed>, 2: ?string, 3: string, 4: bool, 5?: string}> trigger, the step's pending state, the request's token, the apply record after, still pending, the scope */
+	public static function triggersThatSettle(): array
+	{
+		return [
+			'a retry walks its failed feeds alone'   => ['retry', ['pending' => TRUE], NULL, 'waiting', TRUE, 'both'],
+			'a scheduled walk takes its due feeds'   => ['scheduled', ['pending' => TRUE], NULL, 'waiting', TRUE, 'both'],
+			'a manual Update walks every feed'       => ['manual', ['pendingToken' => 'tok-7'], 'tok-7', 'applied', FALSE, 'both'],
+			'a manual Update of one scope'           => ['manual', ['pending' => TRUE], NULL, 'waiting', TRUE, 'ip'],
+			'an apply Update builds what is pending' => ['apply', ['pendingToken' => 'tok-7'], 'tok-7', 'applied', FALSE, 'both'],
+		];
+	}
+
+	/**
+	 * issue #4621 (owner, 2026-12-11): only a walk of every feed of its snapshot, an apply or a manual Update of both scopes,
+	 * settles a pending change. WHEN an HA receive waits for its apply and a retry, scheduled or one-scope manual Update's apply
+	 * completes THEN the receive's apply record stays waiting and the change stays pending, the due flag included: that walk
+	 * never built all the receive added.
+	 */
+	#[DataProvider('triggersThatSettle')]
+	public function testOnlyAWalkOfEveryFeedSettlesAReceivesPendingChange(string $trigger, array $pending, ?string $token, string $record, bool $still,
+	    string $scope = 'ip'): void
+	{
+		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['openRecord' => TRUE] + $pending + ['apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => $trigger, 'scope' => $scope, 'pendingToken' => $token]),
+			'core'    => [self::unchanged(self::ABUSE, '2')],
+		]];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertSame($record, $r['applyRecord']['outcome'] ?? NULL, "a {$trigger} Update's apply record");
+		$this->assertSame($still, $r['pending'], "after a {$trigger} Update, the change is pending");
+		if ($still) {
+			$this->assertTrue($r['ledgerPending'], "a {$trigger} Update keeps the due flag");
+		}
 	}
 
 	/**
@@ -380,6 +419,56 @@ final class OutpostApplyTest extends TestCase
 		$this->assertTrue($r['pending']);
 		$this->assertStringContainsString('pending_token_invalid', $r['syncStatus']['pfb_sync_status.json'] ?? '',
 			'the status page shows the repair');
+	}
+
+	/**
+	 * issue #4599: GIVEN the resync recorded an install lifecycle, WHEN an Update carrying it applies THEN the record is
+	 * dropped, and WHEN the Update defers outside the window THEN the record stays for the apply that follows.
+	 */
+	public function testAnAppliedUpdateDropsTheLifecycleItCarried(): void
+	{
+		$lifecycle = ['lifecycle' => 'install', 'pkgOp' => 'upgrade'];
+		foreach (['applied' => [[], FALSE], 'outside the window' => [['pendingOutsideWindow' => TRUE], TRUE]] as $case => [$more, $kept]) {
+			$apply = self::at([self::ABUSE => ['2', self::OLD]]);
+			$apply['files']['{outpostdir}/pfb_resync_lifecycle.json'] = [json_encode($lifecycle)];
+			$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)], ['lifecycle' => $lifecycle] + $more),
+				'core' => [self::unchanged(self::ABUSE, '2')]];
+			$r = $this->applyOnce($apply);
+
+			$this->assertSame(0, $r['exit'], "{$case}: {$r['log']}");
+			$this->assertSame($kept, $r['lifecycleRecorded'], $case);
+		}
+	}
+
+	/**
+	 * issue #4599: GIVEN the resync recorded an install lifecycle, WHEN the Update carrying it defers inside the window (Core
+	 * serves no resource body) THEN the record stays: a deferred Update runs no post hook, and the next apply carries it again.
+	 */
+	public function testADeferredUpdateKeepsTheLifecycleItCarried(): void
+	{
+		$lifecycle = ['lifecycle' => 'install', 'pkgOp' => 'upgrade'];
+		$apply = self::at([self::ABUSE => ['1', self::OLD]]);
+		$apply['files']['{outpostdir}/pfb_resync_lifecycle.json'] = [json_encode($lifecycle)];
+		$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)], ['lifecycle' => $lifecycle])];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(PFB_EXIT_LOCKED, $r['exit'], $r['log']);
+		$this->assertTrue($r['lifecycleRecorded'], 'the deferred Update dropped the install lifecycle it carried');
+	}
+
+	/**
+	 * issue #4599: GIVEN the resync recorded an install lifecycle, WHEN the apply carrying it fails THEN the record stays: a
+	 * failed apply runs no post hook either, and the apply Core owes (#4598) carries it again.
+	 */
+	public function testAFailedApplyKeepsTheLifecycleItCarried(): void
+	{
+		$lifecycle = ['lifecycle' => 'install', 'pkgOp' => 'upgrade'];
+		$apply = ['files' => ['{outpostdir}/pfb_resync_lifecycle.json' => [json_encode($lifecycle)]],
+			'apply' => ['request' => self::request([self::resource('ip-set/Ghost/ipv4', '1', 3)], ['lifecycle' => $lifecycle])]];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(1, $r['exit'], $r['log']);
+		$this->assertTrue($r['lifecycleRecorded'], 'the failed apply dropped the install lifecycle it carried');
 	}
 
 	/** With pendingOutsideWindow the apply marks the changes pending, applies nothing and writes one line without applied. */
@@ -674,8 +763,11 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame([self::ABUSE => '1'], self::generations($r));
 	}
 
-	/** #3813: with a reload needed that could not be launched, nothing is reported applied and reloadLaunched is FALSE. */
-	public function testNothingIsAppliedWhenTheNeededReloadIsNotLaunched(): void
+	/**
+	 * #3813, #4598: with a reload needed that could not be launched, every resource is reported failed, reloadLaunched is FALSE,
+	 * and the apply marks nothing pending: Core owns the retry.
+	 */
+	public function testEveryResourceFailsWhenTheNeededReloadIsNotLaunched(): void
 	{
 		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['reload' => 'missing',
 			'config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse'), self::group('Beta')]],
@@ -685,24 +777,91 @@ final class OutpostApplyTest extends TestCase
 
 		$this->assertSame(1, $r['exit'], $r['log']);
 		$this->assertContains('pfB_Beta_v4', array_column($r['aliases'], 'name'), 'before: the new alias and its rule need a reload');
-		$this->assertSame(['version' => 2, 'changedAliases' => ['pfB_Beta_v4'], 'ipChanged' => TRUE, 'reloadLaunched' => FALSE],
-			$r['resultLines'][0], 'no applied: both resources stay pending');
-		$this->assertTrue($r['pending']);
+		$this->assertFalse($r['resultLines'][0]['reloadLaunched'] ?? NULL, 'the needed reload was not launched');
+		$this->assertArrayNotHasKey('applied', $r['resultLines'][0], 'nothing is applied');
+		$this->assertEqualsCanonicalizing([[self::ABUSE, 'apply'], [self::BETA, 'apply']], self::failedPairs($r), 'each resource is reported failed');
+		$this->assertFalse($r['pending'], 'no pending mark is the retry signal: Core retries the failed resources');
 	}
 
-	/** changedAliases names only aliases of the request: an IP unlock re-blocks every table, and only the request's are reported. */
-	public function testChangedAliasesNamesOnlyTheRequestsAliases(): void
+	/**
+	 * #4597, #4598: GIVEN a rule change whose firewall reload cannot be launched, WHEN Core's retry asks for the reload, THEN that
+	 * apply launches it, though config.xml already holds the new rules.
+	 */
+	public function testAReloadThatFailedToLaunchIsLaunchedByTheRetryCoreAsksFor(): void
+	{
+		$abuse = [self::resource(self::ABUSE, '1', 1)];
+		$change = ['config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse', 'Deny_Both')]], 'reload' => 'missing',
+			'apply' => ['request' => self::request($abuse), 'core' => [self::full(self::ABUSE, '1', ['192.0.2.1']), self::text(['192.0.2.1'])]]];
+		// Core's retry of the failed resource, asking for the reload the failed apply reported not launched
+		$retry = ['reload' => 'ok', 'apply' => ['request' => self::request($abuse, ['reload' => TRUE]), 'core' => [self::unchanged(self::ABUSE, '1')]]];
+		[, $failed, $retried] = $this->runSteps([self::prime([self::group('Abuse', 'Deny_Inbound')]), $change, $retry]);
+
+		$this->assertSame(1, $failed['exit'], $failed['log']);
+		$this->assertFalse($failed['resultLines'][0]['reloadLaunched'] ?? NULL, 'before: the reload was needed and not launched');
+		$this->assertSame([[self::ABUSE, 'apply']], self::failedPairs($failed), 'the resource the reload was for failed');
+		$this->assertFalse($failed['pending'], 'the failed launch marks nothing pending');
+		$this->assertSame(0, $retried['exit'], $retried['log']);
+		$this->assertTrue($retried['resultLines'][0]['reloadLaunched'] ?? NULL, 'the retry launches the firewall reload the failed apply owed');
+		$this->assertSame([self::ABUSE => '1'], $retried['resultLines'][0]['applied'] ?? NULL);
+	}
+
+	/** #4598: WHEN the rule change kills a loaded table no rule uses and the kill fails THEN the resource of that table fails. */
+	public function testAnInactiveTableWhoseKillFailsFailsItsResource(): void
+	{
+		$alias = ['id' => self::BETA, 'generation' => '1', 'action' => 'alias_only', 'entries' => 3];
+		$apply = self::at([self::ABUSE => ['1', ['192.0.2.1']], self::BETA => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Beta_v4.kill'],
+			'config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse', 'Deny_Both'), self::group('Beta', 'Alias_Deny')]],
+			'apply' => ['request' => self::request([self::resource(self::ABUSE, '1', 1), $alias]),
+				'core' => [self::unchanged(self::ABUSE, '1'), self::unchanged(self::BETA, '1')]]];
+		$r = $this->runSteps([self::prime([self::group('Abuse', 'Deny_Inbound')]), $apply])[1];
+
+		$this->assertContains('pfB_Beta_v4 kill', self::verbs($r), 'before: the rule change killed the table no rule uses');
+		$this->assertArrayHasKey('pfB_Beta_v4', $r['kernel'], 'before: the kill failed');
+		$this->assertSame(1, $r['exit'], $r['log']);
+		$this->assertSame([[self::BETA, 'apply']], self::failedPairs($r));
+		$this->assertSame([self::ABUSE => '1'], $r['resultLines'][0]['applied'] ?? NULL);
+	}
+
+	/**
+	 * #4598: GIVEN a rule change whose kill of a table no rule uses failed, WHEN Core's retry applies the same generations, THEN the
+	 * table is brought to its mirror, as the retired tick did, its ledger entry closes and its resource is applied.
+	 */
+	public function testCoresRetryRepairsATableWhoseKillFailed(): void
+	{
+		$alias = ['id' => self::BETA, 'generation' => '1', 'action' => 'alias_only', 'entries' => 3];
+		$resources = [self::resource(self::ABUSE, '1', 1), $alias];
+		$unchanged = [self::unchanged(self::ABUSE, '1'), self::unchanged(self::BETA, '1')];
+		$apply = self::at([self::ABUSE => ['1', ['192.0.2.1']], self::BETA => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Beta_v4.kill'],
+			'config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse', 'Deny_Both'), self::group('Beta', 'Alias_Deny')]],
+			'apply' => ['request' => self::request($resources), 'core' => $unchanged]];
+		$apply['kernel']['pfB_Beta_v4'] = array_slice(self::OLD, 1);	// the table no longer holds its mirror
+		$retry = ['apply' => ['request' => self::request($resources), 'core' => $unchanged]];
+		[, $failed, $retried] = $this->runSteps([self::prime([self::group('Abuse', 'Deny_Inbound')]), $apply, $retry]);
+
+		$this->assertSame([[self::BETA, 'apply']], self::failedPairs($failed), 'before: the kill failed');
+		$this->assertStringContainsString('pfB_Beta_v4', implode('', $failed['syncStatus']), 'before: its ledger entry is open');
+		$this->assertSame(0, $retried['exit'], $retried['log']);
+		$this->assertSame(['pfB_Beta_v4 replace'], self::verbs($retried), 'the retry replaces the table from its mirror');
+		$this->assertSame(self::OLD, $retried['kernel']['pfB_Beta_v4']);
+		$this->assertStringNotContainsString('pfB_Beta_v4', implode('', $retried['syncStatus']), 'its ledger entry is closed');
+		$this->assertSame([self::ABUSE => '1', self::BETA => '1'], $retried['resultLines'][0]['applied'] ?? NULL);
+	}
+
+	/**
+	 * Issue #1508: the Alerts page's IP unlock marker is retired (Core keeps the unlocked address out of its table's set), so a
+	 * marker file left behind re-blocks nothing: only the requested table is pushed, and the IP side reports no change of its own.
+	 */
+	public function testALeftoverIpUnlockMarkerReblocksNoTable(): void
 	{
 		$apply = self::at([self::ABUSE => ['2', self::OLD], self::BETA => ['1', self::OLD]]);
-		$apply['files']['ip_unlock'] = [''];	// the Alerts page's IP unlock: every table is re-blocked
+		$apply['files']['ip_unlock'] = [''];	// the retired marker of the Alerts page's IP unlock, left behind
 		$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => [self::unchanged(self::ABUSE, '2')]];
 		$r = $this->applyOnce($apply, ['Abuse', 'Beta']);
 
 		$this->assertSame(0, $r['exit'], $r['log']);
-		$this->assertSame(['pfB_Abuse_v4', 'pfB_Beta_v4'], array_values(array_unique(array_map(static fn (array $c): string =>
-			(string) preg_replace('/^-t (\S+) .*$/', '$1', $c['call']), self::pushes($r)))), 'before: the unlock re-blocks both tables');
-		$this->assertSame(['pfB_Abuse_v4'], $r['resultLines'][0]['changedAliases']);
-		$this->assertTrue($r['resultLines'][0]['ipChanged']);
+		$this->assertSame([], self::pushes($r), 'an unchanged table is not replaced');
+		$this->assertSame([], $r['resultLines'][0]['changedAliases'] ?? []);
+		$this->assertFalse($r['resultLines'][0]['ipChanged']);
 	}
 
 	/** An empty kernel table is replaced from the mirror, though the cursor would allow a delta. */
@@ -779,6 +938,49 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame($ip ? [self::ABUSE => '2'] : NULL, $r['resultLines'][0]['applied'] ?? NULL);
 		$this->assertSame($dnsbl ? ['DNSBL_Ads' => '120', 'DNSBL_Malware' => '7'] : NULL, $r['dnsblStats'], 'the statistics rows of the groups Core published');
 		$this->assertSame($dnsbl ? TRUE : NULL, $r['resultLines'][0]['dnsblChanged'] ?? NULL, 'a group Core changed changes DNSBL');
+	}
+
+	/**
+	 * Issue #4564: an apply of scope dnsbl loads DNSBLIP's sets, which the DNSBL build's lists make, and no other IP resource.
+	 *
+	 * Scenario: GIVEN DNSBL and pfB-DNS on with DNSBLIP's action Deny_Both, and the IP group Abuse built
+	 * WHEN an apply of scope dnsbl is handed ip-set/Abuse/ipv4 and ip-set/DNSBLIP/ipv4
+	 * THEN it fetches ip-set/DNSBLIP/ipv4 alone, writes pfB_DNSBLIP_v4's mirror from it, and reports the alias changed and
+	 * the set applied.
+	 */
+	public function testADnsblScopeAppliesTheDnsblipSetsAlone(): void
+	{
+		$dnsblip = 'ip-set/DNSBLIP/ipv4';
+		$dnsbl = 'installedpackages/pfblockerngdnsblsettings/config/0';
+		$apply = ['config' => ['installedpackages/pfblockerngdns/config/0/pfb_dns' => 'on', 'unbound/enable' => '', 'unbound/python_script' => '',
+			"{$dnsbl}/pfb_dnsbl" => 'on', "{$dnsbl}/action" => 'Deny_Both'], 'apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3), self::resource($dnsblip, '1', 1)], ['scope' => 'dnsbl']),
+			'core'    => [self::full($dnsblip, '1', ['151.101.1.7']), self::text(['151.101.1.7'])]]];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame([$dnsblip], array_keys($r['coreRequests'][0]['params']['resources'] ?? []), 'only DNSBLIP\'s set is fetched');
+		$this->assertCount(2, $r['coreRequests'], 'the item and its body, nothing of Abuse');
+		$this->assertSame(['151.101.1.7'], $r['mirrors']['pfB_DNSBLIP_v4.txt'] ?? NULL, 'pfB_DNSBLIP_v4\'s mirror holds the set');
+		$this->assertSame([$dnsblip => '1'], $r['resultLines'][0]['applied'] ?? NULL);
+		$this->assertSame(['pfB_DNSBLIP_v4'], $r['resultLines'][0]['changedAliases'] ?? NULL);
+	}
+
+	/**
+	 * Issue #4564: an apply of scope dnsbl acts on no removal but DNSBLIP's.
+	 *
+	 * Scenario: GIVEN the IP group Abuse built and DNSBLIP off WHEN an apply of scope dnsbl is handed the removals of
+	 * ip-set/Abuse/ipv4 and ip-set/DNSBLIP/ipv4 THEN it removes DNSBLIP's set alone, reports no failure for Abuse, and
+	 * pfB_Abuse_v4's mirror stays.
+	 */
+	public function testADnsblScopeActsOnNoOtherRemoval(): void
+	{
+		$dnsblip = 'ip-set/DNSBLIP/ipv4';
+		$r = $this->applyOnce(['apply' => ['request' => self::request([], ['scope' => 'dnsbl', 'removed' => [self::ABUSE, $dnsblip]])]]);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertSame([], self::failedPairs($r), 'the Abuse removal is not acted on, so config.xml holding Abuse refuses nothing');
+		$this->assertSame([$dnsblip], $r['resultLines'][0]['removed'] ?? [], 'DNSBLIP\'s set alone is removed');
+		$this->assertArrayHasKey('pfB_Abuse_v4.txt', $r['mirrors'], 'pfB_Abuse_v4 keeps its mirror');
 	}
 
 	/** dnsblChanged is FALSE when no group changed and the Resolver's configuration did not. */
@@ -959,7 +1161,7 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame([], $s['resultLines'] ?? []);
 	}
 
-	/** A removal whose kill fails keeps the resource's cursor and its ledger entry, with no mirror: the tick's retry kills the table. */
+	/** A removal whose kill fails keeps the resource's cursor and its ledger entry, with no mirror: Core's retry kills the table. */
 	public function testARemovalWhoseKillFailsIsRetriedAsAKill(): void
 	{
 		$apply = self::at([self::BETA => ['3', self::OLD]]) + ['pfctlFail' => ['pfB_Beta_v4.kill'],
@@ -971,7 +1173,7 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame([[self::BETA, 'apply']], self::failedPairs($r));
 		$this->assertSame([self::BETA => '3'], self::generations($r));
 		$this->assertArrayHasKey('pfB_Beta_v4', $r['kernel'], 'the table is still loaded');
-		$this->assertArrayNotHasKey('pfB_Beta_v4.txt', $r['mirrors'], 'no mirror: pfb_ip_apply_retry() kills a table that has none');
+		$this->assertArrayNotHasKey('pfB_Beta_v4.txt', $r['mirrors'], 'no mirror: the retry kills a table that has none');
 		$this->assertArrayHasKey('apply', json_decode($r['syncStatus']['pfb_sync_status.json'], TRUE)['ip']['pfB_Beta_v4'] ?? []);
 	}
 
@@ -979,12 +1181,33 @@ final class OutpostApplyTest extends TestCase
 	public function testAFailedResourceIsRecordedAsSuch(): void
 	{
 		$apply = self::at([self::ABUSE => ['1', self::OLD]]) + ['openRecord' => TRUE, 'pfctlFail' => ['pfB_Abuse_v4.add'], 'apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)]),
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['scope' => 'both']),
 			'core'    => [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], ['192.0.2.2'], self::NEW), self::text(['203.0.113.9']), self::text(['192.0.2.2'])]]];
 		$r = $this->applyOnce($apply);
 
 		$this->assertSame(1, $r['exit'], $r['log']);
 		$this->assertSame(['outcome' => 'failed', 'reason' => 'a resource was not applied; pending changes kept'], $r['applyRecord']);
+	}
+
+	/**
+	 * #4599: WHEN the DNS listener advertisements cannot be written THEN the apply fails (exit 1) and marks nothing pending:
+	 * Core owes the failed apply and retries it, with no tick left to run a pending mark.
+	 */
+	public function testAFailedListenerAdvertisementFailsTheApply(): void
+	{
+		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['openRecord' => TRUE, 'config' => [
+			'installedpackages/pfblockerng/config/0/pfb_dns_listen_vip'       => 'on',
+			'installedpackages/pfblockerng/config/0/pfb_dns_listen_interface' => 'lan',
+			'installedpackages/pfblockerng/config/0/pfb_dns_listen_vip4'      => 'none',
+			'installedpackages/pfblockerng/config/0/pfb_dns_listen_auto4'     => '192.0.2.53',
+		], 'writeConfigFail' => ['pfBlockerNG: saving DNSBL auto-VIP changes'], 'apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['scope' => 'both']), 'core' => [self::unchanged(self::ABUSE, '2')]]];
+		$r = $this->applyOnce($apply);
+
+		$this->assertContains('pfBlockerNG: saving DNSBL auto-VIP changes', $r['writeConfig'], 'before: the advertisement write was refused');
+		$this->assertSame(1, $r['exit'], $r['log']);
+		$this->assertFalse($r['pending'], 'nothing is marked pending');
+		$this->assertSame(['outcome' => 'failed', 'reason' => 'the DNS listener advertisements could not be written; pending changes kept'], $r['applyRecord']);
 	}
 
 	/** A body over the table entries limit fails its resource and never reaches the mirror, which keeps the generation it holds. */
@@ -1034,8 +1257,8 @@ final class OutpostApplyTest extends TestCase
 		$this->assertContains('pfB_Beta_v4', array_column($r['aliases'], 'name'));
 	}
 
-	/** WHEN the apply throws THEN the apply trigger still puts the due-ledger flag back. */
-	public function testTheApplyTriggerRestoresTheDueFlagWhenTheApplyThrows(): void
+	/** WHEN the apply throws THEN the apply trigger leaves the due-ledger flag clear and the lock released: Core owes the apply (issue #4598). */
+	public function testTheApplyTriggerLeavesTheRetryOfAThrownApplyToCore(): void
 	{
 		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['pending' => TRUE, 'config' => ['system/maximumtableentries' => ''],
 			'writeConfigThrow' => ['pfBlockerNG: save max Firewall table entries limit'],
@@ -1044,8 +1267,8 @@ final class OutpostApplyTest extends TestCase
 
 		$this->assertSame(1, $r['exit'], $r['log']);
 		$this->assertStringContainsString('throws, as the scenario asks', $r['log'], 'before: the apply threw');
-		$this->assertTrue($r['ledgerPending']);
-		$this->assertTrue($r['pending']);
+		$this->assertFalse($r['ledgerPending']);
+		$this->assertTrue($r['pending'], 'the change marked pending before the apply stays pending');
 		$this->assertFalse($r['locks']['feedPass']);
 	}
 
@@ -1113,7 +1336,7 @@ final class OutpostApplyTest extends TestCase
 	#[DataProvider('failedAccountings')]
 	public function testAFailedAccountingIsNotSettledAsApplied(string $effect): void
 	{
-		$apply = ['pendingToken' => 'tok-5', 'openRecord' => TRUE, 'apply' => ['request' => self::request([], ['scope' => 'dnsbl', 'pendingToken' => 'tok-5'] + self::dnsblGroups()),
+		$apply = ['pendingToken' => 'tok-5', 'openRecord' => TRUE, 'apply' => ['request' => self::request([], ['scope' => 'both', 'pendingToken' => 'tok-5'] + self::dnsblGroups()),
 			'seams' => ['dns' => ['mode' => 'enabled', 'update' => TRUE], 'unbound' => ['effect' => $effect]]]];
 		$r = $this->applyOnce($apply);
 
@@ -1303,7 +1526,7 @@ final class OutpostApplyTest extends TestCase
 	public function testAnUnwrittenResultLineIsNotRecordedAsApplied(): void
 	{
 		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['pendingToken' => 'tok-6', 'openRecord' => TRUE, 'apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['pendingToken' => 'tok-6']),
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['scope' => 'both', 'pendingToken' => 'tok-6']),
 			'core' => [self::unchanged(self::ABUSE, '2')], 'seams' => ['reportFails' => TRUE]]];
 		$r = $this->applyOnce($apply);
 
@@ -1312,9 +1535,12 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame('failed', $r['applyRecord']['outcome'] ?? NULL);
 	}
 
-	/** WHEN the apply does not complete THEN the due flag is set again, whatever the trigger. */
+	/**
+	 * WHEN an apply fails THEN the due flag a GUI change set is not cleared by the settlement; only the apply trigger, which
+	 * clears it before it runs, leaves it clear: Core owes the failed apply (issue #4598).
+	 */
 	#[DataProvider('triggersOfAnApply')]
-	public function testAnApplyThatFailsKeepsTheDueFlagForEveryTrigger(string $trigger): void
+	public function testAFailedApplyClearsNoDueFlagItDidNotTake(string $trigger): void
 	{
 		$apply = self::at([self::ABUSE => ['1', self::OLD]]) + ['pending' => TRUE, 'pfctlFail' => ['pfB_Abuse_v4.add'], 'apply' => [
 			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => $trigger]),
@@ -1323,13 +1549,45 @@ final class OutpostApplyTest extends TestCase
 		$r = $this->applyOnce($apply);
 
 		$this->assertSame(1, $r['exit'], $r['log']);
-		$this->assertTrue($r['ledgerPending'], "a failed {$trigger} apply keeps the pending apply flag");
+		$this->assertSame($trigger !== 'apply', $r['ledgerPending'], "the due flag after a failed {$trigger} apply");
 	}
 
 	/** @return array<string, array{0: string}> */
 	public static function triggersOfAnApply(): array
 	{
 		return ['manual' => ['manual'], 'scheduled' => ['scheduled'], 'apply' => ['apply']];
+	}
+
+	/**
+	 * #4598 (owner, 2026-12-11): the Outpost keeps no retry state. WHEN an apply fails, whatever failed THEN it exits 1 and marks
+	 * nothing pending and sets no due flag: Core saw the failure and owes the apply itself.
+	 */
+	#[DataProvider('failuresOfAnApply')]
+	public function testAFailedApplyLeavesTheRetryToCore(array $apply, array $groups): void
+	{
+		$r = $this->applyOnce($apply, $groups);
+
+		$this->assertSame(1, $r['exit'], $r['log']);
+		$this->assertFalse($r['pending'], 'the failed apply marks no change pending');
+		$this->assertFalse($r['ledgerPending'], 'nor sets the due flag');
+	}
+
+	/** @return array<string, array{0: array<string, mixed>, 1: list<string>}> */
+	public static function failuresOfAnApply(): array
+	{
+		$delta = [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], ['192.0.2.2'], self::NEW), self::text(['203.0.113.9']), self::text(['192.0.2.2'])];
+		return [
+			'a resource fails'                => [self::at([self::ABUSE => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Abuse_v4.add'], 'apply' => [
+				'request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => $delta]], ['Abuse']],
+			'the DNSBL accounting fails'      => [['apply' => ['statsFail' => TRUE, 'request' => self::request([], ['scope' => 'dnsbl'] + self::dnsblGroups()),
+				'seams' => ['dns' => ['mode' => 'enabled', 'update' => TRUE], 'unbound' => []]]], ['Abuse']],
+			'the result line is not written'  => [self::at([self::ABUSE => ['2', self::OLD]]) + ['apply' => [
+				'request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => [self::unchanged(self::ABUSE, '2')],
+				'seams' => ['reportFails' => TRUE]]], ['Abuse']],
+			'the apply throws'                => [self::at([self::ABUSE => ['1', self::OLD], self::BETA => ['1', self::OLD]]) + ['apply' => [
+				'request' => self::request([self::resource(self::ABUSE, '2', 3), self::resource(self::BETA, '2', 3)]), 'core' => $delta,
+				'seams' => ['fetchThrowAt' => 2]]], ['Abuse', 'Beta']],
+		];
 	}
 
 	/** WHEN the apply throws part way through the fetch THEN no staged mirror is left beside the old ones and nothing moved. */
@@ -1368,17 +1626,16 @@ final class OutpostApplyTest extends TestCase
 		return array_map(static fn (array $c): string => (string) preg_replace('/^-t (\S+) -T (\w+).*$/', '$1 $2', $c['call']), self::pushes($record));
 	}
 
-	/** WHEN an IP unlock coincides with a delta THEN the table is replaced from its mirror: the delta alone would leave the unlocked member out. */
-	public function testAnIpUnlockThatCoincidesWithADeltaReplacesTheTable(): void
+	/** Issue #1508: WHEN the retired IP unlock marker is left behind and a delta arrives THEN the delta is pushed, not a replace. */
+	public function testALeftoverIpUnlockMarkerLeavesADeltaADelta(): void
 	{
 		$apply = self::at([self::ABUSE => ['1', self::OLD]]);
-		$apply['files']['ip_unlock'] = [''];	// the Alerts page's IP unlock
+		$apply['files']['ip_unlock'] = [''];	// the retired marker of the Alerts page's IP unlock, left behind
 		$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => self::abuseDelta()];
 		$r = $this->applyOnce($apply);
 
 		$this->assertSame(0, $r['exit'], $r['log']);
-		$this->assertTrue($r['resultLines'][0]['ipChanged'], 'before: the unlock forced a re-block');
-		$this->assertSame(['pfB_Abuse_v4 replace'], self::verbs($r), 'mode delta, yet a replace from the mirror');
+		$this->assertNotContains('pfB_Abuse_v4 replace', self::verbs($r), 'mode delta: no replace');
 		$this->assertSame(self::NEW, $r['kernel']['pfB_Abuse_v4']);
 		$this->assertSame([self::ABUSE => '2'], $r['resultLines'][0]['applied']);
 	}
@@ -1512,6 +1769,30 @@ final class OutpostApplyTest extends TestCase
 		$this->assertArrayNotHasKey('changedAliases', $r['resultLines'][0]);
 	}
 
+	/**
+	 * #4598: GIVEN an unchanged empty aggregate whose table a failed operation left with an entry, its ledger entry open, WHEN
+	 * Core's retry applies it THEN the table is replaced from its empty mirror and its ledger entry closes.
+	 */
+	public function testCoresRetryReplacesAnEmptyAggregateWhoseOperationFailed(): void
+	{
+		$agg = 'ip-aggregate/deny/ipv4';
+		$apply = self::at([$agg => ['1', []]]);
+		$apply['files']['{aliasdir}/pfB_Deny_Aggregated_v4.txt'] = [];
+		$apply['files']['{outpostdir}/pfb_sync_status.json'] = [json_encode(['ip' => ['pfB_Deny_Aggregated_v4' => ['apply' =>
+			['stage' => 'apply', 'message' => 'pfctl did not bring pfB_Deny_Aggregated_v4 to its mirror']]]])];
+		$apply['kernel']['pfB_Deny_Aggregated_v4'] = ['192.0.2.9'];
+		$apply['config'] = ['installedpackages/pfblockerng/config/0/pfb_agg_types' => 'Deny'];
+		$apply['apply'] = ['request' => self::request([['id' => $agg, 'generation' => '1', 'action' => 'alias_only', 'entries' => 0]]),
+			'core' => [self::unchanged($agg, '1')]];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertSame(['pfB_Deny_Aggregated_v4 replace'], self::verbs($r), 'the table is replaced from its mirror');
+		$this->assertSame([], $r['kernel']['pfB_Deny_Aggregated_v4'] ?? NULL);
+		$this->assertStringNotContainsString('pfB_Deny_Aggregated_v4', implode('', $r['syncStatus']), 'its ledger entry is closed');
+		$this->assertSame([$agg => '1'], $r['resultLines'][0]['applied']);
+	}
+
 	/** @return array<string, array{0: array<string, mixed>, 1: int}> an apply that fetched a delta's parts, and its exit status */
 	public static function appliesThatFetchedParts(): array
 	{
@@ -1592,7 +1873,7 @@ final class OutpostApplyTest extends TestCase
 		$apply = self::at([self::ABUSE => ['2', self::OLD]]);
 		$apply['files']['{outpostdir}/pfb_due_ledger.json'] = [json_encode(['cron' => ['last_run' => 0, 'next_due' => 0, 'jitter' => 0, 'pending_apply' => TRUE]])];
 		$apply['files']['{outpostdir}/pfb_due_ledger.json.lock/blocked'] = [];	// a folder at the ledger's lock: no ledger write succeeds
-		$apply += ['openRecord' => TRUE, 'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)]),
+		$apply += ['openRecord' => TRUE, 'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)], ['scope' => 'both']),
 			'core' => [self::unchanged(self::ABUSE, '2')]]];
 		$r = $this->applyOnce($apply);
 

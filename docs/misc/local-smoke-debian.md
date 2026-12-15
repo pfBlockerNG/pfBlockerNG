@@ -106,9 +106,9 @@ for lease-token assertions, and a run pointed at those fails with `No route to h
 reads like harness broken.
 
 ```sh
-export PFB_BOXES="root@<box-1> root@<box-2>"   # this box's own pool, never a tracked address
+export PFB_BOXES="root@<box-1> root@<box-2> root@<box-3> root@<box-4>"   # this box's own pool, never a tracked address
 
-# Full smoke (marker=smoke, current HEAD):
+# Full smoke (marker=smoke, current HEAD), four shards on four boxes by default:
 scripts/local-smoke.sh
 
 # Specific --filter (pytest -k expression rides as one quoted arg, no word-split):
@@ -181,7 +181,12 @@ bootstrap command string.
 scripts/local-smoke.sh --shards 3
 ```
 
-`--shards N` (default 1) leases N boxes at once, one `select-box.sh` invocation per shard,
+A full run (no `--filter`, marker `smoke`) defaults to `--shards 4`, because one box runs
+past a 2-hour task limit (issue #4558); it refuses to start when `PFB_BOXES` lists fewer
+than four boxes. A scoped run defaults to one shard. An explicit `--shards N` always wins,
+so `--shards 1` runs a full suite on one box.
+
+`--shards N` leases N boxes at once, one `select-box.sh` invocation per shard,
 each forwarding `--shard I --shard-total N` down to `run-smoke.sh` (module round-robin via
 `scripts/shard-modules.sh` — same splitter CI's `smoke.yml` uses, so local and CI sharding
 same mechanism). Logs land one-per-shard under kept `mktemp` dir (path printed at
@@ -190,18 +195,18 @@ failed shard's last 25 log lines.
 
 Constraints: `--shards N>1` refuses `--filter` and any `--marker` other than default
 `smoke` — narrowed run can collect zero tests for given shard, and pytest's exit 5 (no
-tests collected) would fail that shard spuriously. `N` should stay at or under free
+tests collected) would fail that shard spuriously. An explicit `N` should stay at or under free
 `PFB_BOXES` pool; oversized `N` just makes excess shards fail loudly on
 `select-box.sh`'s own pool-exhaustion path rather than pre-counting pool.
 
 ### Isolated scheduled-maintenance acceptance
 
-Ordinary smoke retains `.pfb_cron_disable` and drives explicit `tick` controls.
+Ordinary smoke retains `.pfb_cron_disable` and starts Core's Updates and maintenance explicitly.
 Only the owner-approved production-cadence case accepts a bounded exception:
 
 ```sh
 scripts/local-smoke.sh --scheduled-exception allow --marker smoke --shards 1 \
-  --filter test_core_scheduled_maintenance_preserves_tick_duties
+  --filter test_core_scheduled_maintenance_applies_and_retries
 ```
 
 Use the configured disposable `PFB_BOXES` pool. Native runs follow the independent
@@ -222,16 +227,16 @@ verifies the sentinel **before caller configuration cleanup**, rechecks dispatch
 absence, and requires the same running cron identity.
 
 The case skips in ordinary and CI smoke runs (`tests/skip-allowlist.txt` records the skip) and is exercised only by this explicit exception run.
-It observes three real guest quarter-hour boundaries (up to 15 minutes each), records guest
-timestamps and has a 3300-second body cap: sentinel present (Core, restarted so that its first
-skip is logged, starts no maintenance worker), sentinel absent (Core runs the tick) and package
-disabled (Core starts nothing). Each phase ends on an event (Core's flip line, the receipt and duty
-locks), never on a margin after the boundary. Manual tick is only a compatibility control, never scheduled
-proof. The evidence is the SafeSearch CSV effect, the Outpost's duty lock files
-(`pfb_ss_refresh.lock`, `pfb_apply_reconcile.lock`, removed before each window) and a new
-`maintenance.log.result` receipt in Core's state dir; the tick keeps no duty ledger (see
-issue #3996). Unexercised native duty effects must be reported separately, not inferred from timer
-activity alone.
+It observes four real guest quarter-hour boundaries (up to 15 minutes each), records guest
+timestamps and has a 4500-second body cap. With the sentinel present and a change pending,
+Core (restarted so that its first skip is logged) starts nothing. With the sentinel absent, Core
+runs the maintenance and starts the `apply` Update for the pending change. Next, with a feed's
+`.fail` marker, it starts the `retry` Update that fetches the feed again. With the package
+disabled, Core starts nothing. Each phase ends on an event (Core's flip line, a new
+`maintenance.log.result` receipt in Core's state dir, or an ended Update), never on a margin
+after the boundary. The PHP tick is retired (issue #4599) and the maintenance keeps no duty
+ledger (issue #3996). Unexercised native duty effects must be reported separately, not inferred
+from timer activity alone.
 
 The other two lanes need no exception: the metrics lane (`test_smoke_metrics.py`) and the
 counters lane (`test_smoke_counters_lane.py`, which steps the guest clock and restores it in a

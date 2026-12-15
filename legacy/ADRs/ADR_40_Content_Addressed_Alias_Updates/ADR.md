@@ -324,3 +324,16 @@ construction) and the **measurement kill-gate** before any risky swap. The corre
   `$pfb_alias_lists` (cheaper, less general).
 - Canonical output proves not byte/set-stable in practice and set-diff via `-T show` is too costly
   at scale → the gate is unreliable → reject.
+
+## 8. Post-merge amendments (2026-12-15)
+
+The sections above are left as written for the historical record; **this section is the
+authoritative correction.** It corrects the point below only.
+
+1. **An IP unlock that ends gives a post-hook no signal.** §1.3, the "ADR-12 emit" row and
+   contract item 6 of §2, §4, Phases 3 and 5 of §6 and the definition of done of §7 carry over
+   #519: `PFB_IP_CHANGED=1` for the ip_unlock-forced re-block. That signal was a side effect of
+   the forced reload that ended an unlock, and was never intended. Hooks run only within Updates,
+   never for a temporary unlock, a temporary lock or their expiry (owner, 2026-12-14). #4702
+   (f11822e8c, part of #1508) retired the forced re-block: Core ends each unlock at its own
+   expiry, outside any Update, and no hook runs for it.

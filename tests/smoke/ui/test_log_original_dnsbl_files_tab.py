@@ -18,8 +18,8 @@ if TYPE_CHECKING:
     from .webui import WebUI
 
 PAGE = "/pfblockerng/pfblockerng_log.php"
-FEED_DIR = "/var/db/pfblockerng/dnsbl"
-OLD_DIR = "/var/db/pfblockerng/dnsblorig"
+FEED_DIR = "/var/db/pfblockerng/core/dnsbl"
+OLD_DIR = "/var/db/pfblockerng/core/dnsblorig"
 
 
 def _tab_options(webui: WebUI) -> set[str]:

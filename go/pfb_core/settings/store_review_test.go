@@ -59,7 +59,7 @@ func TestConcurrentSavesAtOneRevisionAcceptExactlyOne(t *testing.T) {
 	results := make(chan error, n)
 	for i := range n {
 		wg.Go(func() {
-			_, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"decisionCacheMax": `+jsonOf(t, i+1)+`}}`))
+			_, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"decisionCacheMax": `+jsonOf(t, 1000+i)+`}}`))
 			results <- err
 		})
 	}

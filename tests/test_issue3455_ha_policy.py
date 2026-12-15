@@ -650,7 +650,7 @@ def _sync_once_rig(hp: ModuleType, monkeypatch: pytest.MonkeyPatch, outcome: str
 def test_sync_once_does_not_wait_for_an_apply_after_a_receive_that_opens_none_but_still_drains_b(
     hp: ModuleType, monkeypatch: pytest.MonkeyPatch, outcome: str
 ) -> None:
-    """The tick spawn is delayed: a "no pass ran" claim read before B is idle could miss a pass that starts late."""
+    """Core starts the apply after the receive returns: a "no pass ran" claim read before B is idle could miss it."""
     pair, events = _sync_once_rig(hp, monkeypatch, outcome)
 
     assert hp.sync_once(pair, "automatic").passes == 0
@@ -840,31 +840,38 @@ def _guest_running(tmp_path: Path, *processes: str) -> SimpleNamespace:
     return SimpleNamespace(ssh=ssh)
 
 
-TICK = "php /usr/local/www/pfblockerng/pfblockerng.php tick"
 SYNC = "/bin/sh /etc/rc.filter_synchronize"
 
 
 @pytest.mark.parametrize(
-    ("running", "signals"),
+    ("running", "update", "signals"),
     [
-        ((TICK, SYNC), ["pending", "tick", "sync"]),
-        ((TICK,), ["pending", "tick"]),
-        ((SYNC,), ["pending", "sync"]),
-        (("/usr/sbin/sshd",), ["pending"]),
+        ((SYNC,), True, ["pending", "update", "sync"]),
+        (("/usr/sbin/sshd",), True, ["pending", "update"]),
+        ((SYNC,), False, ["pending", "sync"]),
+        (("/usr/sbin/sshd",), False, ["pending"]),
     ],
 )
-def test_in_flight_reports_each_signal_from_its_own_process_and_never_from_the_probe_itself(
-    hp: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, running: tuple[str, ...], signals: list[str]
+def test_in_flight_reports_each_signal_from_its_own_source_and_never_from_the_probe_itself(
+    hp: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    running: tuple[str, ...],
+    update: bool,
+    signals: list[str],
 ) -> None:
+    """``update`` is Core's own word (GetUpdate ``running``, issue #4599); ``sync`` is core's HA sync process."""
     monkeypatch.setattr(hp, "php_json", lambda *_a, **_k: True)
+    monkeypatch.setattr(hp.h, "core_update_view", lambda _vm: {"running": update})
 
     assert hp.in_flight(_guest_running(tmp_path, *running)) == signals
 
 
-def test_in_flight_is_empty_when_nothing_is_pending_and_no_process_runs(
+def test_in_flight_is_empty_when_nothing_is_pending_and_nothing_runs(
     hp: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(hp, "php_json", lambda *_a, **_k: False)
+    monkeypatch.setattr(hp.h, "core_update_view", lambda _vm: {"running": False})
 
     assert hp.in_flight(_guest_running(tmp_path, "/usr/sbin/sshd")) == []
 

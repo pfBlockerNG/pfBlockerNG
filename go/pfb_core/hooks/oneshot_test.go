@@ -559,7 +559,7 @@ func TestOneShotOnAnUninitializedCoreRunsNothingAndExitsZero(t *testing.T) {
 // row still runs nothing (TestOneShotWithoutUsableSettingsRunsNothing).
 func TestOneShotReadsTheHooksProjectionAlone(t *testing.T) {
 	for name, other := range map[string]map[string]any{
-		"a refused dns value":   {"dns": map[string]any{"decisionCacheMax": -1}},
+		"a refused dns value":   {"dns": map[string]any{"decisionCacheMax": 1.5}},
 		"an unknown projection": {"future": map[string]any{"x": 1}},
 	} {
 		t.Run(name, func(t *testing.T) {

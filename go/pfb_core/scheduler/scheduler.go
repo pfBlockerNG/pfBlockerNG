@@ -55,8 +55,20 @@ type Config struct {
 	// ManifestMissing reports that DNSBL is on and the resource store holds no dnsbl/manifest (nil: never). It is called
 	// without the scheduler's lock, as Model is.
 	ManifestMissing func() bool
+	// FeedFailed reports that a feed m schedules (an enabled entry) has the fail marker its feed stage left after a failed
+	// download (nil: never; issue #4599). It is called without the scheduler's lock, as Model is.
+	FeedFailed func(m schedule.Model) bool
 	// Recorded (may be nil) runs once a recovery has recorded an Update's result, outside the scheduler's locks.
 	Recorded func()
+	// ApplyOwed (may be nil: never) reports that an apply failed and none has succeeded since, or that a change waits for an
+	// apply (issue #4599), inside the apply window and with scheduled work on (issue #4598: Core owns apply retries). It is called without the scheduler's lock, as Model is.
+	ApplyOwed func() bool
+	// NoticeApply (may be nil: never) is ApplyOwed for a notice that a change waits for an apply (ApplyDue), whatever the
+	// scheduled-work off switch says (issue #4599).
+	NoticeApply func() bool
+	// Off (may be nil: never) reads the settings again and reports whether pfBlockerNG's master switch is off, and whether a
+	// change waits for an apply (issue #4563). It is called without the scheduler's lock, as Model is.
+	Off func() (off, pendingApply bool)
 }
 
 type Scheduler struct {
@@ -115,13 +127,48 @@ func (s *Scheduler) zone() *time.Location {
 }
 
 // Tick is one quarter-hour evaluation. It starts nothing and writes nothing when nothing is due, and an Update already
-// running skips it without an error.
+// running skips it without an error. While the package is off it starts nothing but the apply of a change that waits for
+// one: the save that turned the package off could not start it (issue #4563).
 func (s *Scheduler) Tick() error {
+	if s.cfg.Off != nil {
+		if off, pending := s.cfg.Off(); off {
+			if !pending && (s.cfg.ApplyOwed == nil || !s.cfg.ApplyOwed()) {
+				return s.Recover() // a retained completion is recorded on every quarter hour, as admit does when it starts one
+			}
+			err := s.Start("apply", "", "")
+			if errors.Is(err, update.ErrRunning) {
+				s.cfg.Logf("scheduler: the apply Update was skipped: %v", err)
+				return nil
+			}
+			if err != nil {
+				s.cfg.Logf("scheduler: the apply Update was not started: %v", err)
+			}
+			return err
+		}
+	}
 	scheduled := update.Request{Trigger: "scheduled"}
 	if err := s.admit(func() error { return s.evaluate(scheduled, false) }); !errors.Is(err, update.ErrRunning) {
 		return err
 	}
 	return nil
+}
+
+// ApplyDue starts the apply Update now when an apply is due (NoticeApply: owed or pending, inside the apply window): the
+// platform just reported a change that waits for one (issue #4599), and the quarter hour need not be waited for. An Update
+// that runs is no error: the quarter hour after it asks again.
+func (s *Scheduler) ApplyDue() error {
+	if s.cfg.NoticeApply == nil || !s.cfg.NoticeApply() {
+		return nil
+	}
+	err := s.Start("apply", "", "")
+	if errors.Is(err, update.ErrRunning) {
+		s.cfg.Logf("scheduler: the apply Update was skipped: %v", err)
+		return nil
+	}
+	if err != nil {
+		s.cfg.Logf("scheduler: the apply Update was not started: %v", err)
+	}
+	return err
 }
 
 // evaluate plans what is due and asks for an Update of asked's trigger and package operation with it (always: force),
@@ -136,6 +183,9 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 	// issue #2607: a missing manifest leaves pfB-DNS matching nothing, so a quarter hour asks for a retry Update even when
 	// nothing is due, as the PHP tick did (scheduled updates on, whatever the apply window).
 	manifest := trigger == "scheduled" && m.Scheduled && cfg.ManifestMissing != nil && cfg.ManifestMissing()
+	// issue #4599: a failed feed is retried at a quarter hour with nothing else due, as the PHP tick asked (whatever the window)
+	failed := trigger == "scheduled" && m.Scheduled && !manifest && cfg.FeedFailed != nil && cfg.FeedFailed(m)
+	owed := trigger == "scheduled" && cfg.ApplyOwed != nil && cfg.ApplyOwed()
 	loc := s.zone()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -167,11 +217,21 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 		}
 	}
 	if len(req.Feeds) == 0 && len(req.Extras) == 0 && !force {
-		if !manifest {
+		// issue #4599: an apply that waits comes first, as the tick's did; it builds the DNSBL data too (#4598), while a retry
+		// builds none of a pending change and leaves it pending (#4621)
+		switch {
+		case owed: // issue #4598: an apply Update builds what the apply needs, the DNSBL data included
+			trigger, req.Trigger = "apply", "apply"
+			cfg.Logf("scheduler: an apply is owed or a change waits for one: asking for an apply Update")
+		case manifest:
+			trigger, req.Trigger = "retry", "retry"
+			cfg.Logf("scheduler: the DNSBL manifest is missing: asking for a retry Update that rebuilds it")
+		case failed:
+			trigger, req.Trigger = "retry", "retry"
+			cfg.Logf("scheduler: a feed failed: asking for a retry Update that fetches it again")
+		default:
 			return nil
 		}
-		trigger, req.Trigger = "retry", "retry"
-		cfg.Logf("scheduler: the DNSBL manifest is missing: asking for a retry Update that rebuilds it")
 	}
 	snap := map[string]int64{}
 	for _, id := range append(append([]string{}, req.Feeds...), req.Extras...) {

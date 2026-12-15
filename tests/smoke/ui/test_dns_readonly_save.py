@@ -167,7 +167,7 @@ def test_readonly_dns_forms_refuse_save_and_redisplay_submitted_values(
                 ("DNSBL Group Policy",),
                 "pfb_py_cache_max",
                 "10000",
-                "777",
+                "2000",
                 ("save", "save"),
             ),
         ):

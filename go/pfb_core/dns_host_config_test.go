@@ -156,7 +156,7 @@ func TestTheAPIAnswersWhilePfbDNSBoots(t *testing.T) {
 	waitFor(t, func() bool { return strings.Count(h.stderr.String(), "starting pid") == 1 })
 
 	h.adapter.reply(dnsReadReply(t, 3, map[string]any{"noAaaa": true}, nil))
-	for _, call := range [][2]string{{"SettingsChanged", `{}`}, {"SetTemporaryUnlocks", `{"requestId":"un1","unlocks":[{"domain":"locked.example","type":"DNSBL"}]}`},
+	for _, call := range [][2]string{{"SettingsChanged", `{}`}, {"SetTemporaryUnlocks", `{"requestId":"un1","unlocks":[{"domain":"locked.example","type":"DNSBL","expires":` + soon + `}]}`},
 		{"PlatformChanged", `{}`}, {"ClearDNSCache", `{"requestId":"c1"}`}} {
 		select {
 		case got := <-h.postAsync(call[0], call[1]):

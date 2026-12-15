@@ -121,7 +121,12 @@ type rowRequest struct {
 	Scope                *string         `json:"scope"`
 	PendingToken         json.RawMessage `json:"pendingToken"`
 	PendingOutsideWindow *bool           `json:"pendingOutsideWindow"`
-	Resources            []struct {
+	Reload               *bool           `json:"reload"`
+	Lifecycle            *struct {
+		Lifecycle string `json:"lifecycle"`
+		PkgOp     string `json:"pkgOp"`
+	} `json:"lifecycle"`
+	Resources []struct {
 		ID         *string  `json:"id"`
 		Generation *string  `json:"generation"`
 		Action     *string  `json:"action"`
@@ -180,6 +185,12 @@ func asRequest(stdin []byte) (apply.Request, string) {
 	if in.PendingOutsideWindow != nil {
 		r.PendingOutsideWindow = *in.PendingOutsideWindow
 	}
+	if in.Lifecycle != nil {
+		r.Lifecycle, r.PkgOp = in.Lifecycle.Lifecycle, in.Lifecycle.PkgOp
+	}
+	if in.Reload != nil {
+		r.Reload = *in.Reload
+	}
 	for _, res := range in.Resources {
 		g, ok := gen(res.Generation)
 		if !ok {
@@ -233,7 +244,7 @@ func normalForm(t *testing.T, written []byte) any {
 		t.Fatalf("Core wrote what is not one JSON object: %v", err)
 	}
 	delete(m, "version")
-	defaults := map[string]any{"scope": "both", "pendingToken": nil, "pendingOutsideWindow": false, "resources": []any{},
+	defaults := map[string]any{"scope": "both", "pendingToken": nil, "pendingOutsideWindow": false, "reload": false, "lifecycle": nil, "resources": []any{},
 		"removed": []any{}, "dnsbl": nil, "issues": []any{}}
 	for k, v := range defaults {
 		if _, ok := m[k]; !ok {
@@ -284,7 +295,7 @@ func decodeAny(t *testing.T, raw []byte) any {
 var notWrittenByCore = map[string]string{
 	"generation-strings-kept":     "Core writes a generation as its decimal number",
 	"generation-of-20-characters": "Core writes a generation as its decimal number",
-	"scope-dnsbl-with-an-ip-set":  "a dnsbl scope lists no resource and no removed id",
+	"scope-dnsbl-with-an-ip-set":  "a dnsbl scope lists DNSBLIP's sets alone",
 	"scope-ip-with-dnsbl":         "an ip scope carries no dnsbl object",
 }
 
@@ -641,14 +652,15 @@ func TestEveryResultLineTheApplyWritesIsRead(t *testing.T) {
 				ChangedAliases []string          `json:"changedAliases"`
 				IPChanged      bool              `json:"ipChanged"`
 				DNSBLChanged   bool              `json:"dnsblChanged"`
-				ReloadLaunched bool              `json:"reloadLaunched"`
+				ReloadLaunched *bool             `json:"reloadLaunched"`
 				Failed         []apply.Failure   `json:"failed"`
 			}
 			if err := json.Unmarshal(line, &said); err != nil {
 				t.Fatal(err)
 			}
 			want := apply.Result{Removed: said.Removed, ChangedAliases: said.ChangedAliases, IPChanged: said.IPChanged,
-				DNSBLChanged: said.DNSBLChanged, ReloadLaunched: said.ReloadLaunched, Failed: said.Failed}
+				DNSBLChanged: said.DNSBLChanged, ReloadLaunched: said.ReloadLaunched != nil && *said.ReloadLaunched,
+				ReloadOwed: said.ReloadLaunched != nil && !*said.ReloadLaunched, Failed: said.Failed}
 			for id, g := range said.Applied {
 				n, err := strconv.ParseUint(g, 10, 64)
 				if err != nil {

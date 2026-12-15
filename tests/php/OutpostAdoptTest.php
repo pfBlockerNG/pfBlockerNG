@@ -16,9 +16,11 @@ final class OutpostAdoptTest extends TestCase
 	/** The driver files a 4.0 install keeps in /var/db/pfblockerng (v4.0.0.b8). */
 	private const FROM_4_0 = [
 		'pfb_due_ledger.json', 'pfb_sync_status.json', 'pfb_sync_findings.json', 'pfb_sync_send.json', 'pfb_sync_receive.json',
-		'pfb_sync_copied.json', '.pfb_cron_disable', '.pfb_software_panel', 'software_update.json', 'settings-3.3.xml',
-		'settings-4.0.xml', 'settings-4.1.xml',
+		'pfb_sync_copied.json', '.pfb_cron_disable', '.pfb_software_panel', 'software_update.json',
 	];
+
+	/** issue #4450 (owner, issuecomment-7585929159): the settings snapshots are root's at the top of that folder, and stay there. */
+	private const SNAPSHOTS = ['settings-3.3.xml', 'settings-4.0.xml', 'settings-4.1.xml'];
 
 	private string $base = '';
 
@@ -55,7 +57,7 @@ final class OutpostAdoptTest extends TestCase
 
 	public function testEveryDriverFileA40InstallLeftIsCopiedAndCoresFolderIsLeftAsItWas(): void
 	{
-		foreach (self::FROM_4_0 as $name) {
+		foreach ([...self::FROM_4_0, ...self::SNAPSHOTS] as $name) {
 			file_put_contents("{$this->core}/{$name}", "4.0 {$name}");
 		}
 		file_put_contents("{$this->core}/masterfile", 'Core data');

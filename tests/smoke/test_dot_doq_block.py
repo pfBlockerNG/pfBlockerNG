@@ -1225,7 +1225,7 @@ def test_dot_block_master_disable_removes_rules_despite_toggle_on(deployed_vm: S
         And 1 pfB_DoT_Block_<iface> filter/rule entry is present (before-state),
         And pfctl -sr shows the port-853 block rule (before-state),
 
-      When the master switch is turned OFF (enable_cb='') and a full reload runs,
+      When the master switch is turned OFF (enable_cb='') and the save's apply runs,
 
       Then filter/rule has 0 pfB_DoT_Block_* entries (rules force-removed by $mode coupling).
         And pfctl -sr shows no port-853 block rule.
@@ -1253,9 +1253,10 @@ def test_dot_block_master_disable_removes_rules_despite_toggle_on(deployed_vm: S
             + _dot_block_match_report(vm, expected_present=True)
         )
 
-        # WHEN — turn master OFF; reload (dnsbl_dot_block toggle remains ON).
+        # WHEN — turn master OFF; the save's apply runs (dnsbl_dot_block toggle remains ON). Issue #4563: Core skips any
+        # other Update while the package is off.
         h.set_package_enabled(vm, False)
-        h.reload(vm, "update", wait_unbound=False)
+        h.apply_update(vm)
         h.apply_filter_sync(vm)
 
         # THEN — all DoT block filter rules must be gone (force-removed by $mode coupling).

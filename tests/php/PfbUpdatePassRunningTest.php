@@ -6,12 +6,12 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * pfb_update_pass_running — the tick's "is an update pass dispatching/running right now"
+ * pfb_update_pass_running — the log-maintenance gate's "is an update pass running right now"
  * guard (issue #573 review finding, PR #790). Deliberately not every pfBlockerNG verb:
- * it EXCLUDES 'tick' (the only caller IS the tick, which would
+ * it EXCLUDES 'tick' (the gate's caller before issue #4599, which would
  * always see itself in `ps` and permanently close its own gate) and INCLUDES 'dcc'/'bl'
  * (both append to $pfb['extraslog'] for potentially minutes, so a dispatched/running dcc
- * or bl pass must also hold pfblockerng_tick()'s log-maintenance gate closed).
+ * or bl pass must also hold pfblockerng_maintenance()'s log-maintenance gate closed).
  *
  * $ps_lines is injected (bypassing exec()) so every branch is asserted deterministically,
  * off-appliance, with no live `ps` dependency.
@@ -80,20 +80,18 @@ final class PfbUpdatePassRunningTest extends TestCase
 	}
 
 	/**
-	 * 'tick' is deliberately EXCLUDED: the only caller is pfblockerng_tick() itself, so
-	 * a ps snapshot always contains the running tick's own line -- including 'tick' here
-	 * would make the log-maintenance gate permanently closed.
+	 * Issue #4599: the quarter-hour maintenance Core runs (`core_maintenance`) is the log-maintenance gate's own caller, so its
+	 * own line must not count as a pass: counting it would keep the gate closed for good, and log maintenance would never run.
 	 */
-	public function testTickOnlyLineIsNotRunning(): void
+	public function testTheMaintenanceLineIsNotRunning(): void
 	{
-		$this->assertFalse(pfb_update_pass_running($this->psLine('tick')));
+		$line = ['  1234  -  Is    0:00.12 /usr/local/bin/php -d display_errors=stderr -f /usr/local/pkg/pfblockerng/pfblockerng.inc core_maintenance'];
+		$this->assertFalse(pfb_update_pass_running($line));
 	}
 
 	/**
-	 * The SCHEDULED tick runs as the 'cron-tick' verb (issue #1204) and must be excluded
-	 * for the same reason 'tick' is: it is the log-maintenance gate's own caller. A verb
-	 * prefix match ('cron' + a word boundary the hyphen satisfies) would leave the gate
-	 * permanently closed on every real box, silently stopping scheduled log maintenance.
+	 * A retired verb that only shares the 'cron' prefix ('cron-tick', issue #1204) is no pass: the verb must end where 'cron'
+	 * does, so a prefix match the hyphen satisfies does not count it.
 	 */
 	public function testCronTickLineIsNotRunning(): void
 	{

@@ -623,7 +623,7 @@ def test_adr40_delta_replace_mode(adr40_vm: h.SmokeVM) -> None:
 def test_ip_orig_pruned_only_when_feed_unconfigured(adr40_vm: SmokeVM) -> None:
     """origdir/*.orig is reclaimed iff the feed is no longer CONFIGURED -- not merely missing a .txt.
 
-    The IPv4/6 'Last Updated List Summary' lists every *.orig in origdir. A feed the user
+    The 3.x IPv4/6 'Last Updated List Summary' listed every *.orig in origdir. A feed the user
     un-subscribed used to leave its <header>.orig behind forever -- the IP side lacked the
     orphan-prune the DNSBL side has -- so removed feeds kept appearing in the summary. The prune
     keys on CONFIG, not on .txt presence: the .orig is the cached download the reuse/reparse path
@@ -636,7 +636,7 @@ def test_ip_orig_pruned_only_when_feed_unconfigured(adr40_vm: SmokeVM) -> None:
 
     Red->green: before the fix the IP side had no prune, so the unconfigured orphan survived.
     """
-    origdir = "/var/db/pfblockerng/original"
+    origdir = "/var/db/pfblockerng/core/original"
 
     # Given: one configured IPv4 deny feed, settled on disk (its .orig written by the download).
     feed_url = h.write_local_feed(adr40_vm, "smoke_origprune.txt", "203.0.113.7\n")
@@ -658,7 +658,7 @@ def test_ip_orig_pruned_only_when_feed_unconfigured(adr40_vm: SmokeVM) -> None:
 
     # And: delete that feed's parsed .txt -- the reuse/reparse/empty case where keying on .txt
     # would wrongly delete a still-configured feed's cached .orig.
-    adr40_vm.ssh("rm -f /var/db/pfblockerng/deny/smokeorigprune*")
+    adr40_vm.ssh("rm -f /var/db/pfblockerng/core/deny/smokeorigprune*")
 
     # And: an unconfigured orphan .orig (a feed removed from config in some prior pass).
     orphan = f"{origdir}/zzz_orphan_xyzzy.orig"

@@ -99,7 +99,7 @@ SELECT
   }
 
   run_and_diag() {
-    _out="$(sh "$SCRIPT" --ref dummy 2>&1)"
+    _out="$(sh "$SCRIPT" --ref dummy --shards 1 2>&1)"
     _rc=$?
     _git_calls=0
     _mutations=0

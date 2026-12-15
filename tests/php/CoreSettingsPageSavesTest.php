@@ -237,7 +237,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertSame([], $result['writes'], 'nothing is written');
 		$this->assertSame($result['before'], $result['disk'], 'config.xml is as it was');
 		$this->assertTrue($result['returned'], 'the page renders the errors, rather than exiting through its redirect');
-		$this->assertSame('777', $result['postedCacheMax'], 'the form re-displays what was submitted');
+		$this->assertSame('7777', $result['postedCacheMax'], 'the form re-displays what was submitted');
 		$this->assertFalse($result['pendingMarked']);
 		$this->assertFalse($result['lockHeld'], 'the lock is released');
 		$this->assertSame(['ValidateSettings'], $this->methods(), 'a refused save tells Core nothing');
@@ -570,7 +570,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 
 		$this->assertSame([[
 			'pfBlockerNG Core has not read the saved settings yet: the Core API did not answer: &lt;b&gt;&quot;refused&quot;&lt;/b&gt; &amp; more. '
-			. 'They are saved in the pfSense configuration; the next tick tells Core again.',
+			. 'They are saved in the pfSense configuration; the next scheduled maintenance run tells Core again.',
 			'warning',
 		]], $boxes);
 	}

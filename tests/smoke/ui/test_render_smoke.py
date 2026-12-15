@@ -38,7 +38,6 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from tests._workflow_steps import extract_between
 from tests.test_feeds_catalog import MIRAGE_URL, QFEEDS_ENTRIES
 
 from .. import helpers, pkg_identity
@@ -536,6 +535,14 @@ _PFB_JS_PAGES: tuple[str, ...] = (
 )
 
 
+def test_edit_list_scripts_says_a_script_runs_as_cores_account(webui: WebUI) -> None:
+    """Issue #4229: the Update worker runs a list script with Core's credentials, so the page's warning names Core's
+    account, not root."""
+    body = webui.get("/pfblockerng/pfblockerng_edit_list_scripts.php").text
+    assert "runs as the <code>_pfblockerng</code> account" in body, "the warning does not name Core's account"
+    assert "<strong>as root</strong>" not in body, "the warning still says a list script runs as root"
+
+
 @pytest.mark.parametrize("path", _PFB_JS_PAGES, ids=lambda v: v)
 def test_pfblockerng_js_include_carries_a_nonzero_cache_buster(path: str, webui: WebUI) -> None:
     """The shipped pfBlockerNG.js include renders with a non-zero mtime cache-buster (#1845).
@@ -790,7 +797,7 @@ def test_update_page_cron_status_reports_harness_disable_flag(
         f"Update page cron-status line is missing the harness disable banner for {flag}"
     )
     # Issue #3996: no crontab entry exists. The sentinel outranks the missing-cron branch, so the page's status
-    # without it is asserted inside test_core_scheduled_maintenance_preserves_tick_duties's scheduled window.
+    # without it is asserted inside test_core_scheduled_maintenance_applies_and_retries's scheduled window.
     helpers.assert_no_pfb_cron_entry(smoke_vm, "update page render")
 
 
@@ -1268,7 +1275,7 @@ def test_update_page_schedule_section_is_cores_schedule(webui: WebUI, php_error_
 
 _CFG_PFB_ENABLE = "installedpackages/pfblockerng/config/0/enable_cb"
 _CFG_TICK_INTERVAL = "installedpackages/pfblockerng/config/0/pfb_tick_interval"
-_DNSBL_STAT_DB = "/var/db/pfblockerng/pfb_py_dnsbl.sqlite"
+_DNSBL_STAT_DB = "/var/db/pfblockerng/core/pfb_py_dnsbl.sqlite"
 _WIDGET_PAGE = "/widgets/widgets/pfblockerng.widget.php"
 
 
@@ -1469,7 +1476,8 @@ def test_dnsbl_control_fields_render(webui: WebUI, php_error_log_guard: PhpError
     at the render tier.
 
     Asserts the page passes the clean-render oracle AND that both POST field names
-    (``pfb_control`` + ``pfb_control_legacy``) and their labels are present in the body.
+    (``pfb_control`` + ``pfb_control_legacy``) and their labels are present in the body,
+    and that the help says what ends a command (issue #4584).
     """
     path = "/pfblockerng/pfblockerng_dnsbl.php"
     resp = webui.get(path)
@@ -1481,6 +1489,7 @@ def test_dnsbl_control_fields_render(webui: WebUI, php_error_log_guard: PhpError
         'name="pfb_control_legacy"',
         "DNSBL Control",
         "DNSBL Control (legacy DNS TXT)",
+        "It stays in effect until a newer command replaces it",
     ):
         assert needle in body, f"DNSBL page is missing the control marker {needle!r}"
 
@@ -3460,7 +3469,7 @@ def test_corrupt_group_actions_render_repairably(
 
     unified_log = "/var/log/pfblockerng/unified.log"
     ip_feed_name = "pfB_RepairActionFeed1346_v4"
-    ip_feed = f"/var/db/pfblockerng/deny/{ip_feed_name}.txt"
+    ip_feed = f"/var/db/pfblockerng/core/deny/{ip_feed_name}.txt"
     unified_size = file_size(unified_log)
     feed_size = file_size(ip_feed)
 
@@ -3979,7 +3988,7 @@ _SOFTWARE_PANEL_MARKER = "pfb-software-panel"
 _SOFTWARE_TAB_HREF = "/pfblockerng/pfblockerng_software.php"
 # Mirrors PFB_SOFTWARE_PANEL_OVERRIDE in pfblockerng.inc (the hidden test/support sentinel).
 _SOFTWARE_OVERRIDE_NAME = ".pfb_software_panel"
-_SOFTWARE_OVERRIDE_FILE = f"{helpers.PFB_DBDIR}/{_SOFTWARE_OVERRIDE_NAME}"
+_SOFTWARE_OVERRIDE_FILE = f"{helpers.PFB_OUTPOSTDIR}/{_SOFTWARE_OVERRIDE_NAME}"
 
 
 @contextmanager
@@ -3995,7 +4004,7 @@ def software_panel_forced(vm: SmokeVM, state: str) -> Iterator[None]:
     failed write, so a silent failure can't let the forced-off case pass on the default-hidden
     path; the cleanup ``rm`` is checked too so a failure can't leak override state into a later
     test."""
-    helpers.write_local_feed(vm, _SOFTWARE_OVERRIDE_NAME, state)
+    helpers.write_local_feed(vm, _SOFTWARE_OVERRIDE_NAME, state, folder=helpers.PFB_OUTPOSTDIR)
     try:
         yield
     finally:
@@ -4655,16 +4664,6 @@ def test_page_table_covers_every_pfblockerng_page() -> None:
     assert "dnsbl_vip_sinkhole_pages" not in excluded_names
 
 
-def test_pfblockerng_tick_delegates_safesearch_to_due_ledger() -> None:
-    """Pin the CLI-only tick dispatch that Tier-A HTTP rendering cannot execute."""
-    source_path = helpers.SMOKE_DIR.parent.parent / "src/usr/local/www/pfblockerng/pfblockerng.php"
-    source = source_path.read_text(encoding="utf-8")
-
-    tick_branch = extract_between(source, "elseif ($argv[1] == 'tick') {", "elseif ($argv[1] == 'cron-tick') {")
-    assert tick_branch.count("pfblockerng_tick();") == 1
-    assert "pfblockerng_ss_refresh" not in tick_branch
-
-
 def test_pfblockerng_dispatcher_answers_a_verb_query_over_http_with_nothing(
     webui: WebUI,
     php_error_log_guard: PhpErrorLogGuard,  # noqa: ARG001
@@ -4712,12 +4711,14 @@ def test_reputation_page_help_text_names_relocated_matchgen_paths(
     body = resp.text
 
     for needle in (
-        "/var/db/pfblockerng/match/generated/pfB_Match_Exempt_v4.txt",
-        "/var/db/pfblockerng/match/generated/pfB_Match_ET_v4.txt",
+        "/var/db/pfblockerng/core/match/generated/pfB_Match_Exempt_v4.txt",
+        "/var/db/pfblockerng/core/match/generated/pfB_Match_ET_v4.txt",
     ):
         assert needle in body, f"relocated matchgen path {needle!r} missing from Reputation help text"
 
     for needle in (
+        "/var/db/pfblockerng/core/match/matchdedup.txt",
+        "/var/db/pfblockerng/core/match/ETMatch.txt",
         "/var/db/pfblockerng/match/matchdedup.txt",
         "/var/db/pfblockerng/match/ETMatch.txt",
     ):

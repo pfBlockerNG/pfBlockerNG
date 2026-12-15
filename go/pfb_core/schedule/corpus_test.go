@@ -12,9 +12,9 @@ import (
 )
 
 // Replays testdata/schedule.json (schema: testdata/README.md). This is the authority for every section. The PHP runner,
-// tests/php/ScheduleCorpusTest.php, still replays the sections whose PHP function remains (quiet_hours, model, blacklist), so
-// a case where Core and PHP differ fails on one side; the other sections lost their PHP functions with the cutover (#3941)
-// and only this runner replays them.
+// tests/php/ScheduleCorpusTest.php, still replays the section whose PHP function remains (quiet_hours), so a case where
+// Core and PHP differ fails on one side; the other sections lost their PHP functions with the cutover (#3941) or the tick's
+// retirement (model and blacklist, #4614), and only this runner replays them.
 
 // sectionKeys are the keys of each section's cases, in order (the PHP runner holds the same list, retired sections included).
 var sectionKeys = map[string][]string{

@@ -92,12 +92,13 @@ PHP_BIN = "/usr/local/bin/php"
 # loaded + locked), so config_set_path/write_config persist a valid config.xml.
 PFSSH_BIN = "/usr/local/sbin/pfSsh.php"
 PFB_CLI = "/usr/local/www/pfblockerng/pfblockerng.php"
+PFB_INC = "/usr/local/pkg/pfblockerng/pfblockerng.inc"
 PFB_WWW_DIR = "/usr/local/www/pfblockerng"
 PFCTL = "/sbin/pfctl"
 
 # issue #1219: where Core's GeoIP conversion (extra:dcc) reads its MaxMind-schema CSVs from —
 # a purely local conversion, no credential gate.
-GEOIP_SHARE_DIR = "/usr/local/share/GeoIP"
+GEOIP_SHARE_DIR = "/usr/local/share/pfb_core/geoip"
 
 # pfSense config API roots (see pfblockerng.inc).
 CFG_GLOBAL = "installedpackages/pfblockerng/config/0"
@@ -371,9 +372,8 @@ def deploy(vm: SmokeVM, pkg_path: str | None = None, *, timeout: float = 300.0) 
     install-pkg.sh polls ``unbound-control status`` after POST-INSTALL, so on
     return Unbound is ready.
 
-    Also reasserts the :data:`PFB_CRON_DISABLE_PATH` sentinel: the box's own wall-clock
-    cron-tick must never dispatch an update pass mid-suite (issue #1179's flake). The
-    suite asserts cron-tick suppression and drives work explicitly via ``tick`` (#1204).
+    Also reasserts the :data:`PFB_CRON_DISABLE_PATH` sentinel: Core's scheduled work must never
+    start an Update mid-suite (issue #1179's flake). The suite drives work explicitly (#1204).
     """
     pkg = pkg_path or os.environ.get("SMOKE_PKG")
     if not pkg or not Path(pkg).is_file():
@@ -391,7 +391,7 @@ def deploy(vm: SmokeVM, pkg_path: str | None = None, *, timeout: float = 300.0) 
         vm.ssh_key_path,
     ]
     # BEFORE the installer: POST-INSTALL arms the cron entry, so a sentinel written only
-    # afterwards leaves a window in which the box's own cron-tick can dispatch a pass.
+    # afterwards leaves a window in which Core's scheduled work can start an Update.
     _write_cron_disable_flag(vm, timeout=timeout)
 
     result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
@@ -470,8 +470,8 @@ def _write_cron_disable_flag(vm: SmokeVM, *, timeout: float = 60.0) -> None:
 
 
 def _touch_cron_disable_flag(vm: SmokeVM, *, timeout: float = 60.0) -> None:
-    """Reassert the scheduled-tick off-switch without changing config.xml."""
-    # NEVER REMOVE: every smoke test must keep scheduled ticks disabled for its entire lifetime.
+    """Reassert the scheduled-work off-switch without changing config.xml."""
+    # NEVER REMOVE: every smoke test must keep scheduled work disabled for its entire lifetime.
     result = vm.ssh(f"/bin/mkdir -p {PFB_OUTPOSTDIR} && /usr/bin/touch {PFB_CRON_DISABLE_PATH}", timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(
@@ -735,16 +735,18 @@ def deinstall_debug(vm: SmokeVM, *, timeout: float = 30.0) -> str:
 
 
 PFB_DBDIR = "/var/db/pfblockerng"
+# issue #4450: Core's data (list folders, masterfile, markers, DNS statistics) lives in its own subfolder
+PFB_COREDBDIR = "/var/db/pfblockerng/core"
 # issue #4450: the driver's own files (ledgers, locks, markers, caches) live in their own folder, never in Core's
 PFB_OUTPOSTDIR = "/var/db/pfb_outpost"
 # issue #1204: presence-only sentinel pfb_cron_disabled() checks — mirrors
 # pfb_cron_disable_path()'s default (pfblockerng.inc). Written at boot before deploy so the
-# guest's own wall-clock cron-tick never races the suite; never gates the tick verb.
+# guest's own scheduled work never races the suite; never gates a receive's pending-change notice (#4599).
 PFB_CRON_DISABLE_PATH = f"{PFB_OUTPOSTDIR}/.pfb_cron_disable"
 
 
-def write_local_feed(vm: SmokeVM, name: str, contents: str, *, timeout: float = 30.0) -> str:
-    """Write ``contents`` to /var/db/pfblockerng/<name> on the guest; return the path.
+def write_local_feed(vm: SmokeVM, name: str, contents: str, *, timeout: float = 30.0, folder: str = PFB_DBDIR) -> str:
+    """Write ``contents`` to /var/db/pfblockerng/<name> on the guest (or to ``folder``/<name>); return the path.
 
     The file goes DIRECTLY under /var/db/pfblockerng (NOT the deny/permit/native
     subdirs — those are pfBlockerNG's own reload output). The path is then used
@@ -755,19 +757,19 @@ def write_local_feed(vm: SmokeVM, name: str, contents: str, *, timeout: float = 
     reload — e.g. the whole ABP matrix's first test — would otherwise hit
     ``tee: …: No such file or directory``.
     """
-    path = f"{PFB_DBDIR}/{name}"
+    path = f"{folder}/{name}"
     # Ensure the data dir exists FIRST, as its own simple round-trip, so the tee
     # below keeps stdin free for the file contents (no `mkdir … && tee …` pipeline
     # competing for stdin). `SmokeVM.ssh` already routes the argv through `/bin/sh`.
     mk = subprocess.run(
-        vm.ssh_argv("/bin/mkdir", "-p", PFB_DBDIR),
+        vm.ssh_argv("/bin/mkdir", "-p", folder),
         capture_output=True,
         text=True,
         timeout=timeout,
         check=False,
     )
     if mk.returncode != 0:
-        raise RuntimeError(f"write_local_feed({path}): mkdir {PFB_DBDIR} failed: rc={mk.returncode} {mk.stderr!r}")
+        raise RuntimeError(f"write_local_feed({path}): mkdir {folder} failed: rc={mk.returncode} {mk.stderr!r}")
     result = subprocess.run(
         vm.ssh_argv("tee", path),
         input=contents,
@@ -810,7 +812,7 @@ _GEOIP_MMDB_PROBE_CC = "BT"
 _PFB_CORE_BIN = "/usr/local/pkg/pfblockerng/core/bin/pfb-core"
 # $pfb['ccdir'] (pfblockerng.inc) -- per-continent/per-ISO-code txt files Core's extra:dcc conversion derives from the
 # CSVs (#3977); teardown_geoip_dataset's cleanup.
-_GEOIP_CCDIR = "/usr/local/share/GeoIP/cc"
+_GEOIP_CCDIR = "/usr/local/share/pfb_core/geoip/cc"
 
 
 def convert_geoip_through_core(vm: SmokeVM, *, timeout: float = 120.0) -> None:
@@ -835,7 +837,7 @@ def convert_geoip_through_core(vm: SmokeVM, *, timeout: float = 120.0) -> None:
         "$s = is_file($f) ? json_decode((string) file_get_contents($f), TRUE) : NULL;\n"
         "if (is_array($s) && isset($s['items']['extra:dcc'])) { unset($s['items']['extra:dcc']);"
         " if (file_put_contents($f, json_encode($s)) === FALSE) { exit(1); } }\n"
-        f"if (!touch({_php_str(PFB_DBDIR + '/geoip.update')})) {{ exit(1); }}\n"
+        f"if (!touch({_php_str(PFB_COREDBDIR + '/geoip.update')})) {{ exit(1); }}\n"
         "echo 'OK';",
         timeout=timeout,
     )
@@ -861,7 +863,7 @@ def convert_geoip_through_core(vm: SmokeVM, *, timeout: float = 120.0) -> None:
     if reply["status"] != 200:
         raise RuntimeError(f"convert_geoip_through_core: StartUpdate did not answer 200: {reply}")
     view = await_core_update_end(vm, before=before)
-    if vm.ssh("test", "-e", f"{PFB_DBDIR}/geoip.update", timeout=timeout).returncode == 0:
+    if vm.ssh("test", "-e", f"{PFB_COREDBDIR}/geoip.update", timeout=timeout).returncode == 0:
         raise RuntimeError(
             f"convert_geoip_through_core: the Update ended without consuming geoip.update: {view}\n"
             f"{core_update_log(vm)[-3000:]}"
@@ -1287,9 +1289,29 @@ def dnsbl_unlocks(vm: SmokeVM) -> dict[str, str]:
     return {u["domain"]: u["type"] for u in (reply["body"] or {}).get("unlocks") or []}
 
 
+def guest_now(vm: SmokeVM) -> int:
+    """The guest's clock, in Unix seconds: Core judges an unlock's expiry by it."""
+    result = vm.ssh("/bin/date", "+%s")
+    if result.returncode != 0:
+        raise RuntimeError(f"guest_now: date failed: rc={result.returncode} {result.stderr!r}")
+    return int(result.stdout.strip())
+
+
+def dnsbl_unlock_expiries(vm: SmokeVM) -> dict[str, int]:
+    """The expiry, in the guest's Unix seconds, of each temporary DNSBL unlock Core holds (issue #1508)."""
+    reply = core_call(vm, "GetTemporaryUnlocks", {})
+    if reply["status"] != 200:
+        raise RuntimeError(f"GetTemporaryUnlocks did not answer 200: {reply}")
+    return {u["domain"]: u["expires"] for u in (reply["body"] or {}).get("unlocks") or []}
+
+
 def set_dnsbl_unlocks(vm: SmokeVM, unlocks: dict[str, str]) -> None:
-    """Hand Core this whole set of temporary DNSBL unlocks (``SetTemporaryUnlocks``), domain -> type."""
-    rows = [{"domain": d, "type": t} for d, t in unlocks.items()]
+    """Hand Core this whole set of temporary DNSBL unlocks (``SetTemporaryUnlocks``), domain -> type.
+
+    Each lasts an hour from the guest's clock.
+    """
+    expires = guest_now(vm) + 3600
+    rows = [{"domain": d, "type": t, "expires": expires} for d, t in unlocks.items()]
     reply = core_call(vm, "SetTemporaryUnlocks", {"requestId": uuid.uuid4().hex, "unlocks": rows})
     if reply["status"] != 200:
         raise RuntimeError(f"SetTemporaryUnlocks did not answer 200: {reply}")
@@ -1297,6 +1319,61 @@ def set_dnsbl_unlocks(vm: SmokeVM, unlocks: dict[str, str]) -> None:
     if held != unlocks:
         # Core keeps the unlocks as rows of its DNSBL manifest: with no manifest (no DNSBL feed built) it keeps none.
         raise RuntimeError(f"Core holds {held!r} after SetTemporaryUnlocks({unlocks!r})")
+
+
+def await_core_idle(vm: SmokeVM, *, watchdog: float = 600.0) -> None:
+    """Block until no Update runs: Core queues a change to its temporary IP unlocks while one does (issue #1508)."""
+    deadline = time.monotonic() + watchdog
+    while core_update_view(vm)["running"]:
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"STUCK: an Update still runs after {watchdog:.0f}s")
+        time.sleep(1)
+
+
+def _ip_unlock_rows(vm: SmokeVM) -> list[dict[str, Any]]:
+    """The temporary IP unlocks Core holds (``GetTemporaryIPUnlocks``, issue #1508): address, table and expires."""
+    reply = core_call(vm, "GetTemporaryIPUnlocks", {})
+    if reply["status"] != 200:
+        raise RuntimeError(f"GetTemporaryIPUnlocks did not answer 200: {reply}")
+    return (reply["body"] or {}).get("unlocks") or []
+
+
+def ip_unlocks(vm: SmokeVM) -> dict[str, str]:
+    """The temporary IP unlocks Core holds, as address -> table."""
+    return {u["address"]: u["table"] for u in _ip_unlock_rows(vm)}
+
+
+def ip_unlock_ends(vm: SmokeVM) -> dict[str, int]:
+    """When each temporary IP unlock Core holds ends, as address -> the guest's Unix seconds."""
+    return {u["address"]: u["expires"] for u in _ip_unlock_rows(vm)}
+
+
+def set_ip_unlocks(vm: SmokeVM, unlocks: dict[str, str], *, expires: int | None = None) -> None:
+    """Hand Core this whole set of temporary IP unlocks (``SetTemporaryIPUnlocks``), address -> table.
+
+    Each lasts until ``expires`` (the guest's Unix seconds); by default an hour from the guest's clock. Core punches
+    each new one out of its live table and mirror through the Outpost, or queues the set while an Update runs (issue
+    #1508): this returns once Core holds the set and has no queued one left.
+    """
+    if expires is None:
+        expires = guest_now(vm) + 3600
+    rows = [{"address": a, "table": t, "expires": expires} for a, t in unlocks.items()]
+    reply = core_call(vm, "SetTemporaryIPUnlocks", {"requestId": uuid.uuid4().hex, "unlocks": rows})
+    if reply["status"] != 200:
+        raise RuntimeError(f"SetTemporaryIPUnlocks did not answer 200: {reply}")
+    deadline = time.monotonic() + 600
+    while True:
+        reply = core_call(vm, "GetTemporaryIPUnlocks", {})
+        if reply["status"] != 200:
+            raise RuntimeError(f"GetTemporaryIPUnlocks did not answer 200: {reply}")
+        if not (reply["body"] or {}).get("queued"):
+            break
+        if time.monotonic() > deadline:
+            raise RuntimeError("STUCK: Core still queues the temporary IP unlocks after 600s")
+        time.sleep(1)
+    held = ip_unlocks(vm)
+    if held != unlocks:
+        raise RuntimeError(f"Core holds {held!r} after SetTemporaryIPUnlocks({unlocks!r})")
 
 
 def core_update(vm: SmokeVM, trigger: str, *, watchdog: float = 600.0) -> None:
@@ -2527,7 +2604,7 @@ def use_stub_for_safesearch(vm: SmokeVM, forwarding_on: bool, *, timeout: float 
 def restart_pfb_dns_if_hosting_dnsbl(vm: SmokeVM, *, timeout: float = 60.0) -> bool:
     """Restart the pfB-DNS service when it hosts the DNSBL module and return True; False when Unbound hosts it.
 
-    pfB-DNS is one process (the ``pfb-dns`` gateway decides in-process), so its restart is the product's own module
+    pfB-DNS is one process (the ``pfb-core`` gateway decides in-process), so its restart is the product's own module
     reload: the new process re-reads the lists and the ini as an Unbound restart does for the module in Unbound. The
     restart is the product's own ``pfb_dns_proxy_restart()`` (rc script, restart, wait for the gateway to serve again).
     On False the caller reloads Unbound.
@@ -3449,10 +3526,8 @@ def reload(
     ``scope`` maps to an explicit trigger request (ADR-43 Phase 3, via ``pfb_trigger``):
     ``update`` (scope=both force=false trigger=cron — full update, respects change detector),
     ``updateip`` (scope=ip force=true trigger=force — IP-side force reload),
-    ``updatednsbl`` (scope=dnsbl force=true trigger=force — DNSBL-side force reload),
-    or ``tick`` (the scheduled tick via ``pfblockerng_tick()`` — the only path that runs ``pfb_log_mgmt()``,
-    and only on an IDLE tick: skipped when this tick dispatches an update pass or one from an earlier tick is
-    still running, see ``pfb_update_pass_running()`` in ``pfblockerng.inc``).
+    or ``updatednsbl`` (scope=dnsbl force=true trigger=force — DNSBL-side force reload). The quarter-hour
+    maintenance (``pfb_log_mgmt()`` among it) is :func:`run_maintenance`.
 
     READINESS depends on whether a restart is expected:
 
@@ -3481,16 +3556,12 @@ def reload(
     (naming the attempts and the time spent): for a caller whose first pass can land inside core's own package
     restart (``rc.start_packages``). A retry that happened is printed with its attempt count and elapsed seconds.
     """
-    if scope not in _SCOPE_TO_PFBTRIGGER and scope != "tick":
-        raise ValueError(f"reload scope must be update/updateip/updatednsbl/tick, got {scope!r}")
+    if scope not in _SCOPE_TO_PFBTRIGGER:
+        raise ValueError(f"reload scope must be update/updateip/updatednsbl, got {scope!r}")
     swap_before = pfb_dns_applied(vm) if data_path else ""
     deadline = time.monotonic() + timeout
-    argv: tuple[str, ...]
-    if scope == "tick":
-        argv = (PHP_BIN, PFB_CLI, scope)
-    else:
-        s, f, t = _SCOPE_TO_PFBTRIGGER[scope]
-        argv = (PHP_BIN, PFB_CLI, "pfb_trigger", f"scope={s}", f"force={f}", f"trigger={t}")
+    s, f, t = _SCOPE_TO_PFBTRIGGER[scope]
+    argv = (PHP_BIN, PFB_CLI, "pfb_trigger", f"scope={s}", f"force={f}", f"trigger={t}")
     # One extra attempt per interval of the budget at most, so a stuck clock or sleep cannot keep this loop alive.
     attempts = 1 + math.ceil(retry_deferred / RELOAD_RETRY_INTERVAL)
     started = time.monotonic()
@@ -3522,6 +3593,27 @@ def reload(
     else:
         return  # a pf-level caller never probes DNS
     _require_pfb_dns_serving(vm)
+
+
+def reload_skipped(vm: SmokeVM, scope: str = "update") -> None:
+    """Run the ``scope`` reload (:func:`reload`'s verbs) and require Core to skip its Update: pfBlockerNG is disabled.
+
+    The verb exits 75 for a skipped Update; Core's record of the Update reads ``skipped`` and its log names the reason.
+    """
+    if scope not in _SCOPE_TO_PFBTRIGGER:
+        raise ValueError(f"reload_skipped scope must be update/updateip/updatednsbl, got {scope!r}")
+    s, f, t = _SCOPE_TO_PFBTRIGGER[scope]
+    result = vm.ssh(PHP_BIN, PFB_CLI, "pfb_trigger", f"scope={s}", f"force={f}", f"trigger={t}", timeout=600)
+    assert result.returncode == 75, (
+        f"reload({scope}) must be skipped (rc=75), got rc={result.returncode}: "
+        f"stdout={result.stdout[-2000:]!r} stderr={result.stderr!r}"
+    )
+    update = core_update_view(vm)["update"] or {}
+    assert update.get("result") == "skipped", f"Core's last Update must read skipped, got {update}"
+    log = core_update_log(vm)
+    assert "the Update is skipped: pfBlockerNG is disabled" in log, (
+        f"the Update's log must say it was skipped because pfBlockerNG is disabled; got {log[-2000:]!r}"
+    )
 
 
 def reload_deprecated_verb(vm: SmokeVM, verb: str, *, timeout: float = 600.0) -> None:
@@ -3934,6 +4026,7 @@ def reboot_vm(
     *,
     timeout: float = DEFAULT_BOOT_TIMEOUT,
     require_pkg_metadata: bool = False,
+    wait_unbound: bool = True,
 ) -> None:
     """Reboot, observe the guest go offline, then a new ``kern.boottime``, then await full readiness.
 
@@ -4047,8 +4140,10 @@ def reboot_vm(
     if flag.returncode != 0:
         raise RuntimeError(f"reboot_vm: earlyshellcmd did not restore {PFB_CRON_DISABLE_PATH} before tests resumed")
     _write_cron_disable_flag(vm)
-    # Extra over a bare boot: the reboot tests probe DNS, so wait for Unbound to answer.
-    wait_unbound_ready(vm)
+    # Extra over a bare boot: the reboot tests probe DNS, so wait for Unbound to answer. pfB-DNS in Standalone mode
+    # stops Unbound at boot, so its callers pass wait_unbound=False and wait for pfB-DNS instead.
+    if wait_unbound:
+        wait_unbound_ready(vm)
 
 
 # pfBlockerNG archives its IP aliastables + DNSBL DB here for RAMDISK installs; the
@@ -4493,16 +4588,23 @@ def wait_boot_complete(
     )
 
 
-# Mirrors pfb_update_pass_running() (pfblockerng.inc): a CLI pass, a tick, or the Update Core runs (issue #3941).
-_PFB_TASK_RE = re.compile(
-    r"pfblockerng[.](?:php\s+(?:cron-tick|cron|update|pfb_trigger|tick|forcecheck)|inc\s+core_update)"
-)
+# A CLI pass or the Update Core runs (issue #3941), as pfb_update_pass_running() (pfblockerng.inc) reads them.
+_PFB_TASK_RE = re.compile(r"pfblockerng[.](?:php\s+(?:cron|update|pfb_trigger|forcecheck)|inc\s+core_update)")
+
+
+def run_maintenance(vm: SmokeVM, *, timeout: float = 180.0) -> subprocess.CompletedProcess[str]:
+    """Drain active pfBlockerNG tasks, then run the quarter-hour maintenance Core runs (``core_maintenance``, #4599).
+
+    Core's own quarter hour is off in smoke (``.pfb_cron_disable``), so a test that needs the maintenance runs it here.
+    """
+    wait_no_active_pfb_task(vm)
+    return vm.ssh(PHP_BIN, "-f", PFB_INC, "core_maintenance", timeout=timeout)
 
 
 def wait_no_active_pfb_task(vm: SmokeVM, *, timeout: float = 90.0, delay: float = 1.0) -> None:
     """Block until no pfBlockerNG feed task is running on the box.
 
-    The Update page's Run Now guard skips when a cron/update/pfb_trigger/tick/forcecheck
+    The Update page's Run Now guard skips when a cron/update/pfb_trigger/forcecheck
     process is already running -- so a test that POSTs Run Now while a PRIOR test's
     backgrounded run is still alive gets skipped (no reload, no sidecar clear) and fails
     spuriously. ``pfb_runnow*`` blocks on the log marker, but ``pfblockerng_sync_cron``
@@ -4523,7 +4625,7 @@ def wait_no_active_pfb_task(vm: SmokeVM, *, timeout: float = 90.0, delay: float 
         time.sleep(delay)
     raise AssertionError(
         f"pfBlockerNG task still running after {timeout:.0f}s -- Run Now would be skipped.\n"
-        f"  expected: no cron/update/pfb_trigger/tick/forcecheck process\n"
+        f"  expected: no cron/update/pfb_trigger/forcecheck process\n"
         f"  actual:   {last!r}"
     )
 
@@ -4539,7 +4641,7 @@ def wait_no_active_pfb_task(vm: SmokeVM, *, timeout: float = 90.0, delay: float 
 UNBOUND_PID_FILE = "/var/run/unbound.pid"
 # The pfB-DNS gateway's pidfile (PFB_DNS_PROXY_PIDFILE): the pid of the one process that decides.
 PFB_DNS_PROXY_PIDFILE = "/var/run/pfb_core.pid"
-# The driver's main log (pfb_logger: the tick, the Outpost apply, install, page actions); Core's is CORE_MAIN_LOG.
+# The driver's main log (pfb_logger: maintenance, the Outpost apply, install, page actions); Core's is CORE_MAIN_LOG.
 PFB_LOG = f"{PFB_LOGDIR}/pfblockerng.log"
 # The per-run log (issue #680): truncated at the start of every sync run and fed BOTH the
 # pfb_logger() mirror AND the raw stdout of the dispatched process and the hook scripts
@@ -4677,7 +4779,7 @@ def force_dnsbl_refetch(vm: SmokeVM, header: str, *, timeout: float = 30.0) -> N
     ``{header}.fail`` feed as changed (worklist ``pass``), downloads it again and retires the marker on success. A test
     that rewrites a local feed fixture in place therefore touches the marker, as a failed download would leave it.
     """
-    marker = f"{PFB_DBDIR}/dnsbl/{header}.fail"
+    marker = f"{PFB_COREDBDIR}/dnsbl/{header}.fail"
     result = vm.ssh("/usr/bin/touch", marker, timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(f"force_dnsbl_refetch({header}) failed: rc={result.returncode} {result.stderr!r}")
@@ -4689,13 +4791,15 @@ def force_ip_refetch(vm: SmokeVM, header: str, *, timeout: float = 30.0) -> None
     Pass the FULL on-disk header INCLUDING the family suffix (e.g. ``f"{spec.header}_v4"``), not the bare
     ``IpCase.header``: IP feed files are named ``{row.header}_v4`` / ``_v6``.
     """
-    marker = f"{PFB_DBDIR}/original/{header}.fail"
+    marker = f"{PFB_COREDBDIR}/original/{header}.fail"
     result = vm.ssh("/usr/bin/touch", marker, timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(f"force_ip_refetch({header}) failed: rc={result.returncode} {result.stderr!r}")
 
 
-def dnsbl_alert_lock_toggle(vm: SmokeVM, domain: str, action: str, *, timeout: float = 300.0) -> None:
+def dnsbl_alert_lock_toggle(
+    vm: SmokeVM, domain: str, action: str, *, seconds: int = 300, timeout: float = 300.0
+) -> None:
     """Drive the alerts-page temporary Lock/Unlock for a DNSBL ``domain`` (#51, #3977).
 
     The per-alert temporary Unlock/Lock has NO CLI verb: it is the ``pfblockerng_alerts.php`` ``dnsbl_remove`` web
@@ -4703,8 +4807,9 @@ def dnsbl_alert_lock_toggle(vm: SmokeVM, domain: str, action: str, *, timeout: f
     Core holds (``pfb_dnsbl_unlock_toggle`` over ``pfb_core_call``). Core's pfB-DNS serves the changed set before
     ``SetTemporaryUnlocks`` answers, with no restart. We run the SAME two production functions over ``pfSsh.php``.
 
-    ``action`` is one of the four icon labels: ``'unlock'`` / ``'relock'`` (temporarily allow, block->allow) or
-    ``'lock'`` / ``'reunlock'`` (re-block, allow->block). On return pfB-DNS serves the changed set.
+    ``action`` is one of the four icon labels: ``'unlock'`` (temporarily allow a blocked domain), ``'relock'``
+    (temporarily block a whitelisted one), or ``'lock'`` / ``'reunlock'`` (end either). On return pfB-DNS serves the
+    changed set. An unlock or a relock lasts ``seconds`` (issue #1508), as the page's Unlock duration does.
     """
     if action not in ("unlock", "lock", "relock", "reunlock"):
         raise ValueError(f"action must be one of unlock/lock/relock/reunlock, got {action!r}")
@@ -4712,7 +4817,8 @@ def dnsbl_alert_lock_toggle(vm: SmokeVM, domain: str, action: str, *, timeout: f
         "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
         "pfb_global();\n"
         f"$ua = pfb_dnsbl_unlock_action({_php_str(action)});\n"
-        f"$error = pfb_dnsbl_unlock_toggle('pfb_core_call', $ua['mode'], {_php_str(domain)}, 'DNSBL');\n"
+        f"$error = pfb_dnsbl_unlock_toggle('pfb_core_call', $ua['mode'], {_php_str(domain)}, 'DNSBL',"
+        f" time() + {int(seconds)});\n"
         "echo $error === NULL ? 'OK' : \"ERROR: {$error}\";"
     )
     result = php_eval(vm, snippet, timeout=timeout)
@@ -5897,7 +6003,7 @@ def dump_diagnostics(vm: SmokeVM) -> None:
         ("pf rules (pfB_/DNSBL refs)", "/sbin/pfctl -sr 2>/dev/null | grep -iE 'pfB_|DNSBL' || true"),
         ("/var/db/pfblockerng listing", "ls -lR /var/db/pfblockerng 2>/dev/null | head -80 || true"),
         (
-            # The listing above shows only presence/size; the tick (ADR-43) failures need
+            # The listing above shows only presence/size; the scheduling (ADR-43) failures need
             # the actual per-job next_due values as they were at failure time.
             "due-ledger content (pfb_due_ledger.json)",
             "cat /var/db/pfb_outpost/pfb_due_ledger.json 2>/dev/null || echo '(absent)'",
@@ -5984,11 +6090,11 @@ def dump_diagnostics(vm: SmokeVM) -> None:
         ),
         (
             "DNSBL db files (orig + parsed)",
-            "ls -lR /var/db/pfblockerng/dnsbl /var/db/pfblockerng/dnsblorig 2>/dev/null | head -60 || true",
+            "ls -lR /var/db/pfblockerng/core/dnsbl /var/db/pfblockerng/core/dnsblorig 2>/dev/null | head -60 || true",
         ),
         (
             "DNSBL parsed/orig sample",
-            "for f in /var/db/pfblockerng/dnsbl/*.txt /var/db/pfblockerng/dnsblorig/*; do "
+            "for f in /var/db/pfblockerng/core/dnsbl/*.txt /var/db/pfblockerng/core/dnsblorig/*; do "
             'echo "== $f =="; head -3 "$f" 2>/dev/null; done 2>/dev/null | head -40 || true',
         ),
         (

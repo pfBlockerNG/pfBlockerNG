@@ -13,11 +13,11 @@ use PHPUnit\Framework\TestCase;
  *     adapter (CoreSettingsBackendTest) answers exactly this projection;
  *   - pfb_core_settings_validate(): the dry run through Core before a save; only a Core `invalid_argument` refuses, anything
  *     else (Core down, no such method, an error) leaves the page's own checks to decide;
- *   - pfblockerng_tick() tells Core about config.xml changes once per tick (pfb_core_settings_changed()), a running update pass or not.
+ *   - pfblockerng_maintenance() tells Core about config.xml changes once per run (pfb_core_settings_changed()), a running update pass or not.
  */
 #[CoversFunction('pfb_core_dns_settings')]
 #[CoversFunction('pfb_core_settings_validate')]
-#[CoversFunction('pfblockerng_tick')]
+#[CoversFunction('pfblockerng_maintenance')]
 final class CoreSettingsDnsSettingsTest extends TestCase
 {
 	private const FIXTURE = __DIR__ . '/../core/fixtures/settings_dns_parity.json';
@@ -173,12 +173,14 @@ final class CoreSettingsDnsSettingsTest extends TestCase
 	/** @return array<string, array{0: string, 1: int}> */
 	public static function cacheCaps(): array
 	{
-		return ['above the cap is clamped' => ['9999999', 5000000], 'empty is the default' => ['', 10000], 'junk is the default' => ['abc', 10000],
-			'negative is the default' => ['-1', 10000], 'zero is unlimited' => ['0', 0], 'a number is itself' => ['42', 42]];
+		return ['above the maximum is the default' => ['9999999', 10000], 'empty is the default' => ['', 10000], 'junk is the default' => ['abc', 10000],
+			'negative is the default' => ['-1', 10000], 'zero, formerly unlimited, is the default' => ['0', 10000],
+			'below the minimum is the default' => ['999', 10000], 'the minimum is itself' => ['1000', 1000],
+			'a number in range is itself' => ['4242', 4242], 'the maximum is itself' => ['5000000', 5000000]];
 	}
 
 	#[DataProvider('cacheCaps')]
-	public function testTheDecisionCacheCapIsClampedAsTheIniClampsIt(string $stored, int $expected): void
+	public function testAStoredDecisionCacheCapOutside1000To5000000IsTheDefault(string $stored, int $expected): void
 	{
 		$this->store(['dnsbl/pfb_py_cache_max' => $stored]);
 
@@ -284,7 +286,7 @@ final class CoreSettingsDnsSettingsTest extends TestCase
 
 		// When the tick runs
 		pfb_global();
-		pfblockerng_tick(ps_lines: $psLines, core_settings: function () use (&$notices): ?string {
+		pfblockerng_maintenance(ps_lines: $psLines, core_settings: function () use (&$notices): ?string {
 			$notices++;
 			return NULL;
 		});

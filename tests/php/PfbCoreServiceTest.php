@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/CoreRcSandboxTrait.php';
+require_once __DIR__ . '/DnsProxyCertificateFixtures.php';
 require_once __DIR__ . '/support/PkgUpgradeAncestorRows.php';
 
 use PHPUnit\Framework\Attributes\CoversFunction;
@@ -35,9 +36,11 @@ final class PfbCoreServiceTest extends TestCase
 	use CoreRcSandboxTrait;
 
 	/** Issue #3975: the folders a file:// feed may sit directly in (pfb_filter()'s local-path rule), as Core's --feed-local-dir flags, without the trailing slash. */
-	private const LOCAL_DIRS = ['/var/db/pfblockerng', '/var/db/pfblockerng/deny', '/var/db/pfblockerng/permit', '/var/db/pfblockerng/match',
-		'/var/db/pfblockerng/native', '/var/db/pfblockerng/original', '/var/db/pfblockerng/dnsbl', '/var/db/pfblockerng/dnsblorig', '/var/db/pfblockerng/ET',
-		'/var/db/pfblockerng/ut1', '/var/db/pfblockerng/shallalist', '/usr/local/www', '/usr/local/share/GeoIP', '/usr/local/share/GeoIP/cc'];
+	// issue #4450: an admin's file at the top of root's folder, and Core's lists in its subfolder
+	private const LOCAL_DIRS = ['/var/db/pfblockerng', '/var/db/pfblockerng/core', '/var/db/pfblockerng/core/deny', '/var/db/pfblockerng/core/permit',
+		'/var/db/pfblockerng/core/match', '/var/db/pfblockerng/core/match/generated', '/var/db/pfblockerng/core/native', '/var/db/pfblockerng/core/original', '/var/db/pfblockerng/core/dnsbl',
+		'/var/db/pfblockerng/core/dnsblorig', '/var/db/pfblockerng/core/ET', '/var/db/pfblockerng/core/ut1', '/var/db/pfblockerng/core/shallalist',
+		'/usr/local/www', '/usr/local/share/pfb_core/geoip', '/usr/local/share/pfb_core/geoip/cc'];
 	/** The list scripts' folders in search order, Core's --script-dir flags: a built-in wins over a same-named admin script. */
 	private const SCRIPT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts/builtin', '/usr/local/pkg/pfblockerng/list_scripts', '/usr/local/pkg/pfblockerng'];
 	private const RSYNC = '/usr/local/bin/rsync';
@@ -49,13 +52,15 @@ final class PfbCoreServiceTest extends TestCase
 
 	protected function setUp(): void
 	{
-		$this->sandboxUp(['daemon', 'logger', 'lockf', 'pgrep', 'pkill', 'sleep', 'id', 'ps', 'timeout', 'sockstat', 'php'],
+		$this->sandboxUp(['daemon', 'logger', 'lockf', 'pgrep', 'pkill', 'sleep', 'id', 'ps', 'timeout', 'sockstat', 'php', 'pw'],
 			['log', 'core/bin'], [
 				'core_socket'         => 'run/pfb_core/api.sock',
 				'core_state'          => 'db/pfb_core',
 				'dbdir'               => 'dbdir',
+				'pkgdbdir'            => 'pkgdbdir',
 				'logdir'              => 'log',
 				'corelogdir'          => 'log/core',
+				'coreshare'           => 'share/pfb_core',
 				'schedule_state_dir'  => 'etc',
 				'core_log'            => 'log/core.log',
 				'core_pidfile'        => 'run/pfb_core.pid',
@@ -75,7 +80,7 @@ final class PfbCoreServiceTest extends TestCase
 		if ($this->savedConfig !== NULL) {
 			$GLOBALS['config'] = $this->savedConfig;
 		}
-		unset($GLOBALS['pfb_test_interface_ip'], $GLOBALS['pfb_test_interface_info']);
+		unset($GLOBALS['pfb_test_interface_ip'], $GLOBALS['pfb_test_interface_info'], $GLOBALS['pfb_test_dynamic_nameservers']);
 		$this->sandboxDown();
 	}
 
@@ -138,6 +143,8 @@ final class PfbCoreServiceTest extends TestCase
 			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS,
 			// issue #4303: pfB-DNS's files, which Core is told; and the stop's Standalone check, which reads config.xml through pfSense's tool
 			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, $GLOBALS['pfb']['dns_proxy_cert'],
+			// issue #4450: the shared folder Core moves its GeoIP from, and Core's ASN table, which Core is told
+			'/usr/local/share/GeoIP', '/usr/local/share/pfb_core/pfblockerng_asn.txt',
 			'/usr/local/sbin/read_xml_tag.sh', "{$GLOBALS['pfb']['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound"];
 		$this->sandboxArrange($text, $named, $scenario + ['TERM_AFTER' => '2'], $running, $child);
 	}
@@ -163,7 +170,10 @@ final class PfbCoreServiceTest extends TestCase
 			// issue #4451: Core's exits are counted in the Outpost's crash file, which an Outpost restart keeps
 			'--crash-file', $GLOBALS['pfb']['core_crash_file'],
 			// issue #4448: the Outpost walks the Resolver's ACL and sends it to Core in the platform document; Core reads no unbound.conf
-			'--unbound-conf', '/var/unbound/unbound.conf', '--',
+			'--unbound-conf', '/var/unbound/unbound.conf',
+			// issue #4229: Core runs as its own account, which the Outpost hands Core's folders to: its state, database, log and share folders
+			'--core-user', '_pfblockerng', '--core-state', $GLOBALS['pfb']['core_state'], '--core-folder', $GLOBALS['pfb']['dbdir'],
+			'--core-folder', $GLOBALS['pfb']['corelogdir'], '--core-folder', $GLOBALS['pfb']['coreshare'], '--',
 			'--state-dir', $GLOBALS['pfb']['core_state'],
 			// issue #4303: each program is the Outpost's job of that name, never a path Core is given
 			'--settings-backend-cmd', 'outpost:settings',
@@ -179,20 +189,129 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertSame(['0 1 2 '], $this->lines('fds'), 'the daemon inherited a descriptor of the caller (stdio must be /dev/null)');
 	}
 
-	/**
-	 * Issue #4449: Core keeps its DNS statistics in its database folder, which a RAM-disk /var does not have at boot: the start makes it
-	 * before Core runs, so that pfB-DNS can count from its first query.
-	 */
-	public function testStartMakesTheDatabaseFolderCoreKeepsItsStatisticsIn(): void
+	private const ACCOUNT_GROUP = "_pfblockerng:*:753:\n";
+	private const ACCOUNT_USER = "_pfblockerng:*:753:753::0:0:pfBlockerNG Core:/nonexistent:/usr/sbin/nologin\n";
+	private const MAKE_USER = '-c pfBlockerNG Core -d /nonexistent -s /usr/sbin/nologin -h -';
+
+	/** @return iterable<string, array{0: array<string, string>, 1: list<string>}> the pw(8) scenario, and the adds the start makes */
+	public static function missingAccounts(): iterable
 	{
-		$this->install();
-		$this->arrange();
-		$this->assertDirectoryDoesNotExist($GLOBALS['pfb']['dbdir'], 'the scenario starts without the database folder');
+		yield 'uid and gid 753 are free: 753' => [['PW_GROUPS' => '', 'PW_USERS' => ''],
+			['pw groupadd -n _pfblockerng -g 753', 'pw useradd -n _pfblockerng -u 753 -g _pfblockerng ' . self::MAKE_USER]];
+		yield 'uid 753 is another user\'s: ids pw picks' => [['PW_GROUPS' => '', 'PW_USERS' => "someone:*:753:753::0:0::/home/someone:/bin/sh\n"],
+			['pw groupadd -n _pfblockerng', 'pw useradd -n _pfblockerng -g _pfblockerng ' . self::MAKE_USER]];
+		yield 'gid 753 is another group\'s: ids pw picks' => [['PW_GROUPS' => "staff2:*:753:\n", 'PW_USERS' => ''],
+			['pw groupadd -n _pfblockerng', 'pw useradd -n _pfblockerng -g _pfblockerng ' . self::MAKE_USER]];
+		yield 'its group is there, gid 753: the user gets 753' => [['PW_GROUPS' => self::ACCOUNT_GROUP, 'PW_USERS' => ''],
+			['pw useradd -n _pfblockerng -u 753 -g _pfblockerng ' . self::MAKE_USER]];
+		yield 'its group is there with another gid: a uid pw picks' => [['PW_GROUPS' => "_pfblockerng:*:1600:\n", 'PW_USERS' => ''],
+			['pw useradd -n _pfblockerng -g _pfblockerng ' . self::MAKE_USER]];
+	}
+
+	/**
+	 * Issue #4229 (owner, 2026-12-11): Core runs as its own account, _pfblockerng. Every start makes it when it is missing (a base
+	 * upgrade may drop it), before Core is launched: uid and gid 753 when both are free, else ids pw picks; the user logs in nowhere.
+	 */
+	#[DataProvider('missingAccounts')]
+	public function testStartMakesCoresAccountWhenItIsMissingBeforeLaunchingCore(array $scenario, array $adds): void
+	{
+		$this->arrangeInstalled(scenario: $scenario);
 
 		[$status, $out] = $this->rc('start');
 
 		$this->assertSame(0, $status, $out);
-		$this->assertDirectoryExists($GLOBALS['pfb']['dbdir'], 'the start did not make the database folder');
+		$this->assertSame([...$adds, 'launch'], $this->lines('events'));
+	}
+
+	/**
+	 * daemon(8) opens Core's log before the Outpost runs, and the Outpost makes only Core's own folders (issue #4229): the folder the
+	 * log is in is the start's to make, as on a RAM-disk /var at boot.
+	 */
+	public function testStartMakesTheFolderDaemonWritesCoresLogInBeforeLaunchingCore(): void
+	{
+		$this->arrangeInstalled();
+		$folder = dirname($GLOBALS['pfb']['core_log']);
+		exec('/bin/rm -rf ' . escapeshellarg($folder));
+		$this->assertDirectoryDoesNotExist($folder);
+
+		[$status, $out] = $this->rc('start');
+
+		$this->assertSame(0, $status, $out);
+		$this->assertDirectoryExists($folder, "the rc script did not make the folder Core's log is in");
+	}
+
+	/** @return iterable<string, array{0: array<string, string>}> */
+	public static function accountsOfOurs(): iterable
+	{
+		yield 'uid and gid 753' => [['PW_GROUPS' => self::ACCOUNT_GROUP, 'PW_USERS' => self::ACCOUNT_USER]];
+		yield 'ids pw picked' => [['PW_GROUPS' => "_pfblockerng:*:1500:\n",
+			'PW_USERS' => "_pfblockerng:*:1500:1500::0:0:pfBlockerNG Core:/nonexistent:/usr/sbin/nologin\n"]];
+	}
+
+	/** Issue #4229: the account is Core's by its name and its shape, whatever its ids. */
+	#[DataProvider('accountsOfOurs')]
+	public function testStartKeepsCoresAccountWhenItIsThere(array $scenario): void
+	{
+		$this->arrangeInstalled(scenario: $scenario);
+
+		[$status, $out] = $this->rc('start');
+
+		$this->assertSame(0, $status, $out);
+		$this->assertSame(['launch'], $this->lines('events'));
+	}
+
+	/** @return iterable<string, array{0: array<string, string>, 1: string}> the pw(8) scenario, and what the refusal names */
+	public static function accountsCoreCannotUse(): iterable
+	{
+		yield 'a login shell' => [['PW_GROUPS' => self::ACCOUNT_GROUP,
+			'PW_USERS' => "_pfblockerng:*:753:753::0:0:pfBlockerNG Core:/nonexistent:/bin/sh\n"], ':/bin/sh'];
+		yield 'a home' => [['PW_GROUPS' => self::ACCOUNT_GROUP,
+			'PW_USERS' => "_pfblockerng:*:753:753::0:0:pfBlockerNG Core:/home/x:/usr/sbin/nologin\n"], ':/home/x:'];
+		yield 'another comment' => [['PW_GROUPS' => self::ACCOUNT_GROUP,
+			'PW_USERS' => "_pfblockerng:*:753:753::0:0:Someone:/nonexistent:/usr/sbin/nologin\n"], ':Someone:'];
+		yield 'no group of its name' => [['PW_GROUPS' => '', 'PW_USERS' => self::ACCOUNT_USER], ':pfBlockerNG Core:'];
+		yield 'another primary group' => [['PW_GROUPS' => self::ACCOUNT_GROUP,
+			'PW_USERS' => "_pfblockerng:*:753:0::0:0:pfBlockerNG Core:/nonexistent:/usr/sbin/nologin\n"], ':753:0:'];
+	}
+
+	/** Issue #4229: an account named _pfblockerng that is not Core's shape is never taken over, and Core is not started as it. */
+	#[DataProvider('accountsCoreCannotUse')]
+	public function testStartRefusesAnAccountCoreCannotUseAndLaunchesNothing(array $scenario, string $named): void
+	{
+		$this->arrangeInstalled(scenario: $scenario);
+
+		[$status, $out] = $this->rc('start');
+
+		$this->assertSame(1, $status, $out);
+		$this->assertSame([], $this->lines('events'), 'an account was added, or Core launched');
+		$log = implode("\n", $this->lines('logger'));
+		$this->assertStringContainsString("Core's account _pfblockerng is not pfBlockerNG's", $log);
+		$this->assertStringContainsString($named, $log);
+	}
+
+	public function testStartReportsAnAccountItCouldNotMakeAndLaunchesNothing(): void
+	{
+		$this->arrangeInstalled(scenario: ['PW_GROUPS' => '', 'PW_USERS' => '', 'PW_ADD_EXIT' => '1']);
+
+		[$status, $out] = $this->rc('start');
+
+		$this->assertSame(1, $status, $out);
+		$this->assertSame(['pw groupadd -n _pfblockerng -g 753'], $this->lines('events'));
+		$this->assertStringContainsString("Core's account _pfblockerng could not be made", implode("\n", $this->lines('logger')));
+	}
+
+	/** Issue #4229: the refusal names the record, never its password hash (pw usershow prints it to root). */
+	public function testStartRefusalLogsNoPasswordHash(): void
+	{
+		$this->arrangeInstalled(scenario: ['PW_GROUPS' => "_pfblockerng:\$6\$grouphash:753:\n",
+			'PW_USERS' => "_pfblockerng:\$6\$userhash:753:753::0:0:Someone:/home/someone:/bin/sh\n"]);
+
+		[$status, $out] = $this->rc('start');
+
+		$this->assertSame(1, $status, $out);
+		$log = implode("\n", $this->lines('logger'));
+		$this->assertStringContainsString('/home/someone', $log);
+		$this->assertStringNotContainsString('hash', $log);
 	}
 
 	/** @return iterable<string, array{0: string, 1: string, 2: string, 3: list<string>}> */
@@ -270,10 +389,15 @@ final class PfbCoreServiceTest extends TestCase
 	{
 		$pfb = $GLOBALS['pfb'];
 		return ['--resource-dir', "{$pfb['dbdir']}/store", '--hook-dir', '/usr/local/pkg/pfblockerng/hooks',
-			'--db-dir', $pfb['dbdir'], '--geoip-dir', '/usr/local/share/GeoIP', '--cc-dir', '/usr/local/share/GeoIP/cc',
+			// issue #4450: Core's GeoIP in its own share, and moves there what an earlier install kept in the shared one
+			// issue #4450: Core's database folder is its subfolder of root's, and Core moves there what 4.0 kept at the top
+			'--db-dir', $pfb['dbdir'], '--db-from', $pfb['pkgdbdir'], '--geoip-dir', '/usr/local/share/pfb_core/geoip', '--cc-dir', '/usr/local/share/pfb_core/geoip/cc',
+			'--geoip-from', '/usr/local/share/GeoIP',
 			// issue #4450: Core logs in its own folder, its main log included, and takes over the logs an earlier install kept in the package's
 			'--log-dir', "{$pfb['logdir']}/core", '--log-from', $pfb['logdir'],
-			'--pkg-dir', '/usr/local/pkg/pfblockerng', '--asn-table', '/usr/local/www/pfblockerng/pfblockerng_asn.txt',
+			// issue #4450: Core's ASN table is its own, started from the one the package ships
+			'--pkg-dir', '/usr/local/pkg/pfblockerng', '--asn-table', '/usr/local/share/pfb_core/pfblockerng_asn.txt',
+			'--asn-table-seed', '/usr/local/www/pfblockerng/pfblockerng_asn.txt',
 			'--update-loop', '--main-log', "{$pfb['logdir']}/core/pfblockerng.log"];
 	}
 
@@ -284,7 +408,7 @@ final class PfbCoreServiceTest extends TestCase
 	 */
 	private function dnsFlags(): array
 	{
-		return ['--dns-host', '--dns-stats-from', '/var/unbound', '--dns-maxmind-db', PFB_DNS_PROXY_MAXMIND_DB];
+		return ['--dns-host', '--dns-stats-from', '/var/unbound', '--dns-maxmind-db', '/usr/local/share/pfb_core/geoip/GeoLite2-Country.mmdb'];
 	}
 
 	private function feedFlags(array $dirs = self::LOCAL_DIRS, string $userAgent = self::USER_AGENT): array
@@ -316,21 +440,6 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertIsInt($first, 'the daemon was given no --feed-local-dir: ' . implode(' ', $argv));
 		$this->assertSame([...$this->feedFlags([...self::LOCAL_DIRS, (string) realpath("{$this->dir}/real_db")]), ...$this->dnsFlags()], array_slice($argv, $first),
 			'the feed flags: every value its own argument');
-	}
-
-	/** Issue #4450: a RAM-disk /var has no log folder at boot, and Core logs (pfB-DNS's rows among them) only into a folder that exists. */
-	public function testStartMakesCoresLogFolderBeforeCoreStarts(): void
-	{
-		// Given no Core log folder, as on a RAM-disk /var at boot
-		$this->assertDirectoryDoesNotExist($GLOBALS['pfb']['corelogdir']);
-		$this->arrangeInstalled();
-
-		// When the service starts
-		[$status, $out] = $this->rc('start');
-
-		// Then Core's log folder is there
-		$this->assertSame(0, $status, $out);
-		$this->assertDirectoryExists($GLOBALS['pfb']['corelogdir'], "the rc script did not make Core's log folder");
 	}
 
 	public function testTheUserAgentCoreIsToldHasNoLineBreak(): void
@@ -449,6 +558,56 @@ final class PfbCoreServiceTest extends TestCase
 		);
 	}
 
+	/** @return array<string,array{PfbToggle,bool,bool}> pfB-DNS toggle, a server to forward to => is the selected certificate written, and does the start write a missing one */
+	public static function certificateRows(): array
+	{
+		return [
+			'pfB-DNS serves DoT in Standalone mode: written, and the start writes a missing one' => [PfbToggle::On, TRUE, TRUE],
+			'pfB-DNS on in Standalone mode, its learned server gone for now: still written' => [PfbToggle::On, FALSE, TRUE],
+			'pfB-DNS off: removed, and the start writes none' => [PfbToggle::Off, TRUE, FALSE],
+		];
+	}
+
+	/**
+	 * Issue #4622: the apply and the quarter-hour maintenance want the certificate file in the same states (pfb_dns_proxy_certificate_wanted()),
+	 * so neither removes what the other has just written: the file follows pfB-DNS being on with an encrypted transport, and a server to
+	 * forward to that is gone for a while (a learned one between leases) neither removes it nor leaves the start unable to write it.
+	 */
+	#[DataProvider('certificateRows')]
+	public function testTheCertificateFileFollowsPfbDnsBeingOnWithAnEncryptedTransport(PfbToggle $pfbDns, bool $server, bool $kept): void
+	{
+		// Given DoT on, a selected certificate and a stale file, Standalone mode with or without its learned System server, and pfB-DNS on or off
+		$GLOBALS['pfb']['dns_proxy_cert'] = $cert = "{$this->dir}/run/tls.pem";
+		$GLOBALS['pfb']['dns_proxy_cert_legacy'] = "{$this->dir}/run/legacy.pem";
+		file_put_contents($cert, 'stale');
+		$leaf = DnsProxyCertificateFixtures::issue('localhost');
+		$GLOBALS['config']['cert'] = [DnsProxyCertificateFixtures::certEntry('cert1', $leaf)];
+		PfbConfig::write('dns/pfb_dns_interface', 'lan');	// pfB-DNS's own settings, not seeded from the Resolver
+		PfbConfig::write('dns/pfb_dns_sslcertref', 'cert1');
+		$GLOBALS['pfb']['enable'] = PfbToggle::On;
+		$GLOBALS['pfb']['pfb_dns'] = $pfbDns;
+		PfbConfig::write('dns/pfb_dns', $pfbDns === PfbToggle::On ? 'on' : '');
+		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
+		PfbConfig::write('dns/pfb_dns_servers', 'system');
+		PfbConfig::write('dns/pfb_dns_transport', 'normal');
+		config_set_path('system/dnsallowoverride', '');
+		$GLOBALS['pfb_test_dynamic_nameservers'] = $server ? ['192.0.2.53'] : [];	// the System server is a learned one (DHCP)
+		config_set_path('installedpackages/pfblockerngdnssettings/config/0/pfb_dns_dot', 'on');
+		$this->assertTrue(pfb_dns_proxy_tls_wanted(), 'before: DoT is on');
+		$this->assertSame($pfbDns === PfbToggle::On && $server, pfb_dns_proxy_standalone_serves(), 'before: does pfB-DNS serve now');
+
+		// When the apply writes Core's service
+		pfb_core_service("{$this->dir}/core");
+
+		// Then the file holds the selected certificate, or is gone, and the start writes a missing one exactly while it is wanted
+		if ($kept) {
+			$this->assertStringContainsString(trim($leaf['cert']), (string) @file_get_contents($cert), 'the apply writes the selected certificate');
+		} else {
+			$this->assertFileDoesNotExist($cert, 'pfB-DNS is off: no key stays on disk');
+		}
+		$this->assertSame($kept, str_contains((string) file_get_contents("{$this->dir}/rc/pfb_core.sh"), 'pfblockerng.inc dns_cert'), 'does the start write a missing certificate');
+	}
+
 	// ---- package upgrade: pfSense's own stop leaves a Core that serves pfB-DNS running (#4303) ---------------------------------
 
 	/** The script of a Core that serves pfB-DNS: the Resolver is moved aside for it, the gateway's files are the sandbox's. */
@@ -473,7 +632,8 @@ final class PfbCoreServiceTest extends TestCase
 		$named = ['/usr/local/pkg/pfblockerng/pfb_core_settings.sh', '/usr/local/pkg/pfblockerng/pfb_core_update.sh', '/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh',
 			'/usr/local/pkg/pfblockerng/pfb_core_metrics.sh', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh', '--zoneinfo /etc/localtime', self::RSYNC,
 			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS, '/usr/local/sbin/read_xml_tag.sh', '/usr/local/pkg/pfblockerng/pfblockerng.inc',
-			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, '/etc/rc.packages'];
+			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, '/etc/rc.packages',
+			'/usr/local/share/GeoIP', '/usr/local/share/pfb_core/pfblockerng_asn.txt'];
 		$this->sandboxArrange($text, $named, ['TERM_AFTER' => '2'], TRUE);
 	}
 

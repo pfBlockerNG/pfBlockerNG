@@ -80,7 +80,7 @@ func storeOver(t *testing.T, b *refreshBackend) *Store {
 // config.xml behind Core's back), and has it refuse the next write as the adapter does.
 func movedUnderCore(b *refreshBackend) {
 	b.revision = 5
-	b.values = map[string]map[string]any{"dns": {"decisionCacheMax": int64(900), "control": true}}
+	b.values = map[string]map[string]any{"dns": {"decisionCacheMax": int64(9000), "control": true}}
 	b.writeErr = &ConflictError{Field: "expectedRevision", Message: "the backend is at revision 5, not 1"}
 }
 
@@ -91,10 +91,10 @@ func decisionCacheMax(t *testing.T, st *Store) any {
 
 // An API client that gets a conflict reads at once and must see the revision that moved, not wait for the next tick.
 func TestSaveRereadsTheBackendWhenItsWriteConflicts(t *testing.T) {
-	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(500)}})
+	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(5000)}})
 	st := storeOver(t, b)
-	if snap := get(t, st, "dns"); snap.Revision != 1 || decisionCacheMax(t, st) != int64(500) {
-		t.Fatalf("before the save: %s, want revision 1 and decisionCacheMax 500", jsonOf(t, snap))
+	if snap := get(t, st, "dns"); snap.Revision != 1 || decisionCacheMax(t, st) != int64(5000) {
+		t.Fatalf("before the save: %s, want revision 1 and decisionCacheMax 5000", jsonOf(t, snap))
 	}
 	movedUnderCore(b)
 
@@ -103,8 +103,8 @@ func TestSaveRereadsTheBackendWhenItsWriteConflicts(t *testing.T) {
 	}
 	snap := get(t, st, "dns")
 	dns := projection(t, snap, "dns")
-	if snap.Revision != 5 || dns.Value["decisionCacheMax"] != int64(900) || dns.Value["control"] != true {
-		t.Errorf("after the conflict: %s, want the backend's revision 5 with decisionCacheMax 900 and control true", jsonOf(t, snap))
+	if snap.Revision != 5 || dns.Value["decisionCacheMax"] != int64(9000) || dns.Value["control"] != true {
+		t.Errorf("after the conflict: %s, want the backend's revision 5 with decisionCacheMax 9000 and control true", jsonOf(t, snap))
 	}
 }
 
@@ -115,19 +115,19 @@ func TestInitializeRereadsTheBackendWhenItsWriteConflicts(t *testing.T) {
 		t.Fatal("the store is initialized before Initialize")
 	}
 	b.revision = 5
-	b.values = map[string]map[string]any{"dns": {"decisionCacheMax": int64(900)}}
+	b.values = map[string]map[string]any{"dns": {"decisionCacheMax": int64(9000)}}
 	b.writeErr = &ConflictError{Field: "expectedRevision", Message: "the backend is at revision 5, not 0"}
 
 	if _, err := st.Initialize(t.Context(), nil); !isConflict(err) {
 		t.Fatalf("Initialize over a moved backend = %v, want a conflict", err)
 	}
-	if snap := get(t, st, "dns"); !snap.Initialized || snap.Revision != 5 || decisionCacheMax(t, st) != int64(900) {
-		t.Errorf("after the conflict: %s, want initialized at the backend's revision 5 with decisionCacheMax 900", jsonOf(t, snap))
+	if snap := get(t, st, "dns"); !snap.Initialized || snap.Revision != 5 || decisionCacheMax(t, st) != int64(9000) {
+		t.Errorf("after the conflict: %s, want initialized at the backend's revision 5 with decisionCacheMax 9000", jsonOf(t, snap))
 	}
 }
 
 func TestSaveKeepsItsStateWhenTheRereadAfterAConflictFails(t *testing.T) {
-	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(500)}})
+	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(5000)}})
 	st := storeOver(t, b)
 	movedUnderCore(b)
 	b.readErr = errString("the backend is gone")
@@ -139,13 +139,13 @@ func TestSaveKeepsItsStateWhenTheRereadAfterAConflictFails(t *testing.T) {
 	if b.reads != reads+1 {
 		t.Errorf("the backend was read %d times after the conflict, want 1 re-read attempt", b.reads-reads)
 	}
-	if snap := get(t, st, "dns"); snap.Revision != 1 || decisionCacheMax(t, st) != int64(500) {
-		t.Errorf("after the failed re-read: %s, want the state as it was: revision 1, decisionCacheMax 500", jsonOf(t, snap))
+	if snap := get(t, st, "dns"); snap.Revision != 1 || decisionCacheMax(t, st) != int64(5000) {
+		t.Errorf("after the failed re-read: %s, want the state as it was: revision 1, decisionCacheMax 5000", jsonOf(t, snap))
 	}
 }
 
 func TestSaveDoesNotRereadWhenTheBackendRefusesAValidationError(t *testing.T) {
-	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(500)}})
+	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(5000)}})
 	st := storeOver(t, b)
 	b.writeErr = &ValidationError{Fields: []FieldError{{Field: "dns.cnameValidation", Message: "the adapter refuses it"}}}
 	reads := b.reads
@@ -163,7 +163,7 @@ func TestSaveDoesNotRereadWhenTheBackendRefusesAValidationError(t *testing.T) {
 }
 
 func TestSaveDoesNotRereadOrCallTheBackendOnItsOwnStaleRevisionConflict(t *testing.T) {
-	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(500)}})
+	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(5000)}})
 	st := storeOver(t, b)
 	reads := b.reads
 
@@ -182,7 +182,7 @@ func lowerUser(b *refreshBackend) {
 
 // Core holds what the adapter stored, and the result shows exactly the projections that differ from before, as stored.
 func TestSaveRereadShowsWhatTheBackendNormalized(t *testing.T) {
-	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(500)}})
+	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(5000)}})
 	b.afterWrite = lowerUser
 	st := storeOver(t, b)
 
@@ -211,7 +211,7 @@ func TestSaveRereadShowsWhatTheBackendNormalized(t *testing.T) {
 
 // A change the backend normalizes back to what Core held is no change: the result must not list it.
 func TestSaveRereadOmitsAProjectionTheBackendNormalizedBackToWhatItWas(t *testing.T) {
-	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(500)}, "feedauth": {"user": "alice"}})
+	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(5000)}, "feedauth": {"user": "alice"}})
 	b.afterWrite = lowerUser
 	st := storeOver(t, b)
 
@@ -230,7 +230,7 @@ func TestSaveRereadOmitsAProjectionTheBackendNormalizedBackToWhatItWas(t *testin
 
 // The result carries the revision the store holds after the re-read, not the one the write answered.
 func TestSaveRereadReportsTheRevisionTheStoreHolds(t *testing.T) {
-	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(500)}})
+	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(5000)}})
 	b.afterWrite = func(b *refreshBackend) { b.revision++ } // another writer slipped in after this one
 	st := storeOver(t, b)
 
@@ -244,7 +244,7 @@ func TestSaveRereadReportsTheRevisionTheStoreHolds(t *testing.T) {
 }
 
 func TestSaveKeepsTheWrittenValuesWhenTheRereadAfterItFails(t *testing.T) {
-	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(500)}})
+	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(5000)}})
 	st := storeOver(t, b)
 	b.readErr = errString("the backend is gone")
 	reads := b.reads
@@ -268,7 +268,7 @@ func TestSaveKeepsTheWrittenValuesWhenTheRereadAfterItFails(t *testing.T) {
 // Reload and Save both hold wmu across their backend call. The backend is deliberately not synchronized, so a Reload that
 // does not wait for a Save in flight reads and writes it unordered, which -race reports; with wmu it reads the saved revision.
 func TestSaveRaceWithAReloadIsSerializedByTheWriteLock(t *testing.T) {
-	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(500)}})
+	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(5000)}})
 	st := storeOver(t, b)
 	entered, release := make(chan struct{}), make(chan struct{})
 	b.onWrite = func() {
@@ -299,3 +299,18 @@ func TestSaveRaceWithAReloadIsSerializedByTheWriteLock(t *testing.T) {
 type errString string
 
 func (e errString) Error() string { return string(e) }
+
+// Issue #4607: a decision-cache maximum stored before the range became 1000 to 5000000 (0 meant unlimited) loads as the 10000
+// default rather than stopping the load; one in the range loads as itself.
+func TestAStoredDecisionCacheMaximumOutsideTheRangeLoadsAsTheDefault(t *testing.T) {
+	for stored, want := range map[int64]string{0: "10000", -1: "10000", 999: "10000", 5000001: "10000", 1000: "1000", 5000000: "5000000"} {
+		st, err := Load(newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": stored}}), testSchema())
+		if err != nil {
+			t.Errorf("a stored decisionCacheMax %d does not load: %v", stored, err)
+			continue
+		}
+		if got := jsonOf(t, projection(t, get(t, st, "dns"), "dns").Value["decisionCacheMax"]); got != want {
+			t.Errorf("a stored decisionCacheMax %d loads as %s, want %s", stored, got, want)
+		}
+	}
+}

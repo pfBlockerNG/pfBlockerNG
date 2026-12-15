@@ -148,6 +148,15 @@ final class DnsStatusThroughCoreTest extends TestCase
 		$this->assertNotSame($this->calls[0][1]['requestId'], $this->calls[1][1]['requestId']);
 	}
 
+	public function testDnsblControlSaysWhenCoreHoldsTheChangeUntilPfbDnsStarts(): void
+	{
+		$reply = static fn (bool $live): array => ['status' => 200, 'error' => NULL,
+		    'body' => ['applied' => TRUE, 'live' => $live, 'message' => 'Python_control: DNSBL disabled']];
+		$this->core($reply(FALSE), $reply(TRUE));
+		$this->assertSame(['ok' => TRUE, 'message' => 'Python_control: DNSBL disabled (held until pfB-DNS starts)'], pfb_dnsbl_control('disable'));
+		$this->assertSame(['ok' => TRUE, 'message' => 'Python_control: DNSBL disabled'], pfb_dnsbl_control('disable'));
+	}
+
 	public function testDnsblControlRefusesWhatItCannotValidateAndReportsWhatCoreRefused(): void
 	{
 		$this->core(['status' => 409, 'error' => NULL, 'body' => ['error' => ['code' => 'conflict', 'message' => 'DNSBL Control is off in the DNSBL settings']]]);

@@ -445,7 +445,7 @@ func TestSqliteStatsMatchPython(t *testing.T) {
 				case "control":
 					m.pfbApplyControlCommand(step.Command)
 				case "control_sleep":
-					m.controlSleep()
+					m.controlSleep(m.held.ends[sleepTimer])
 				case "swap":
 					m.rebuildAndSwap(func() (*snapshot, error) {
 						next := *m.snapshot.Load()

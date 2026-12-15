@@ -1,10 +1,12 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-maxmind-db PATH]] [--dns-stats-from PATH] [--log-from PATH]
+//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-maxmind-db PATH]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap]
+//	pfb-core --check-settings
 //	pfb-core --mmdb-lookup country|asn DB IP
+//	pfb-core --move-earlier --state-dir DIR [CORE-FLAGS...]
 //
 //	--socket PATH       the API's Unix socket: its directory is made 0700 and the socket 0600, the server's user's alone
 //	--state-dir DIR     Core's own storage: core.lock, dnsbl.snapshot (what pfB-DNS serves) and, without
@@ -67,9 +69,19 @@
 //	--check-regex       check the DNSBL regex list on stdin as the decider serves it (#4322) and exit: one
 //	                    `line <n>: <excerpt>: <reason>` on stderr for each pattern RE2 does not compile; no socket, no lock
 //	--regex-cap         with --check-regex: the opt-in 200-character cap is on
+//	--check-settings    check the candidate settings document on stdin, {projection: {field: value}} as a settings backend
+//	                    holds it (#4548), as Core checks the settings it reads, and exit: nothing is read from or written to
+//	                    a backend, no socket, no lock, nothing published or applied. Prints one JSON object on stdout,
+//	                    {"fieldErrors": [{"field": "dns.decisionCacheMax", "message": ...}...], "faults": [...]}: every
+//	                    setting at fault ("<projection>.<field>", or a projection id Core does not know), then the values
+//	                    a load would leave out
 //	--mmdb-lookup country|asn
 //	                    print what the MaxMind database DB holds for the address IP and exit (#4322), for the filterlog daemon:
 //	                    country, the ISO code; asn, the ASN blob (geoip.ASN). An empty line when DB holds nothing for IP
+//	--move-earlier      make the moves of --db-from, --dns-stats-from, --log-from and --geoip-from once and exit (#4229): the
+//	                    Outpost runs it as root before Core first runs as its own user, which cannot rename out of root's
+//	                    folders. Every other flag is ignored; no socket, nothing served. It holds the state directory's lock,
+//	                    so it moves nothing while a Core runs
 //	--allow-uid UID     the privileged caller's uid, read from the kernel's credential of each connection (default 0, root)
 //	--dns-host          Core hosts pfB-DNS (#4448), serving what its settings and the platform document say (the Outpost's, or
 //	                    dns_platform.json in the state directory), ACL included, from <state-dir>/dnsbl.snapshot, on the sockets
@@ -80,10 +92,21 @@
 //	                    the folder an earlier install kept the DNS statistics in (an upgrade from 4.0, #4449): at start, each
 //	                    database --db-dir does not have yet moves from there into --db-dir, with its counters. Only a regular
 //	                    file moves: a link, or a move that fails (logged), stays where it is, and that database starts over
+//	--db-from PATH
+//	                    the folder 4.0 kept Core's database in (#4450): at start, its folders and Core's own files there move into
+//	                    --db-dir, a subfolder of it, unless --db-dir has them already; the top-1m list moves with its whole
+//	                    baseline or not at all. A link, the settings snapshots and what is not Core's stay: the folder is root's
 //	--log-from PATH
 //	                    the folder an earlier install kept Core's logs in (#4450): at start, each of them --log-dir does not have
 //	                    yet moves from there into --log-dir. Only a regular file moves; the package's main, error and extras logs
 //	                    stay the driver's
+//	--geoip-from PATH
+//	                    the shared folder 4.0 kept Core's GeoIP in (#4450): at start, Core's downloads (regular files) and its
+//	                    country folder move from there into --geoip-dir, unless --geoip-dir has them already. A link, and
+//	                    what is not Core's, stays
+//	--asn-table-seed PATH
+//	                    the ASN table the package ships (#4450): at start, Core without its --asn-table, or with an older
+//	                    one, starts it from a copy of this one
 //
 // Every path Core uses arrives as a flag: Core names no pfSense path (boundary_test.go). Log lines go to stderr; the rc
 // script points it at the package log. TERM or INT stops scheduling and observation without signaling admitted workers;
@@ -91,6 +114,10 @@
 //
 // Exit status: 0 after a clean stop, 1 when it cannot serve (including settings it cannot read at start), 2 for a usage error.
 // With --check-regex: 0 when every pattern is served, 1 when one is not, 2 for a usage error or a list it cannot read.
+// With --check-settings: 0 when Core would load the document, 1 when not, 2 for a usage error, input that is not a
+// settings document (nothing on stdout) or a report it cannot write.
+// With --move-earlier: 0 once the moves ran (one that fails is logged and stays), 1 when a Core holds the state directory, 2
+// for a usage error.
 // With --mmdb-lookup: 0 once it printed the answer, 1 when DB cannot be read or looked up in, 2 for a usage error.
 // With --run-hooks: 0 once the hooks ran, whatever they did, or when the settings are not initialized; 1 when the hooks
 // did not all run: the settings cannot be read (nothing runs), TERM, INT or HUP came while the context was read (nothing
@@ -103,6 +130,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -166,6 +194,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl.Func("dns-stats-from", "the folder an earlier install kept the DNS statistics in (an absolute path)", absolutePath(&statsFrom))
 	var logFrom string
 	fl.Func("log-from", "the folder an earlier install kept Core's logs in (an absolute path)", absolutePath(&logFrom))
+	var dbFrom string
+	fl.Func("db-from", "the folder an earlier install kept Core's database in (an absolute path)", absolutePath(&dbFrom))
+	var geoipFrom, asnSeed string
+	fl.Func("geoip-from", "the shared folder an earlier install kept Core's GeoIP in (an absolute path)", absolutePath(&geoipFrom))
+	fl.Func("asn-table-seed", "the ASN table the package ships, Core's first --asn-table (an absolute path)", absolutePath(&asnSeed))
 	var resourceDir, hookDir, mainLog, runHooksWhen, dbDir, geoipDir, ccDir, logDir, pkgDir, asnTable string
 	fl.Func("resource-dir", "the resource store's directory (an absolute path)", absolutePath(&resourceDir))
 	fl.Func("hook-dir", "the folder of the update hooks (an absolute path)", absolutePath(&hookDir))
@@ -195,8 +228,27 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	checkRegex := fl.Bool("check-regex", false, "check the DNSBL regex list on stdin and exit")
 	regexCap := fl.Bool("regex-cap", false, "with --check-regex: the 200-character cap is on")
 	mmdbKind := fl.String("mmdb-lookup", "", "print the country or asn record of DB for IP and exit")
+	checkSettings := fl.Bool("check-settings", false, "check the candidate settings document on stdin and exit")
+	moveEarlier := fl.Bool("move-earlier", false, "move what an earlier install kept (the --*-from flags) and exit")
 	if err := fl.Parse(args); err != nil {
 		return 2
+	}
+	if *moveEarlier {
+		if *stateDir == "" || fl.NArg() != 0 {
+			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --move-earlier --state-dir DIR [CORE-FLAGS...]")
+			return 2
+		}
+		return moveEarlierData(*stateDir, dbFrom, dbDir, statsFrom, logFrom, logDir, geoipFrom, geoipDir, stderr)
+	}
+	if *checkSettings {
+		if fl.NArg() != 0 || fl.NFlag() != 1 {
+			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --check-settings")
+			return 2
+		}
+		if ownSignals { // a stdout with no reader fails the report's write (exit 2) instead of ending the run
+			signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+		}
+		return checkSettingsDocument(os.Stdin, os.Stdout, stderr)
 	}
 	others := false // a flag of another mode, given with --check-regex or --regex-cap
 	fl.Visit(func(f *flag.Flag) { others = others || f.Name != "check-regex" && f.Name != "regex-cap" })
@@ -275,7 +327,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if (*socket == "") == (*linkFD < 0) || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-maxmind-db PATH]] [--dns-stats-from PATH] [--log-from PATH]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-maxmind-db PATH]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
 		return 2
 	}
 	if ownSignals {
@@ -312,6 +364,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return 1
 	}
 	defer lock.Close()
+	if dbFrom != "" && dbDir != "" {
+		moveCoreDB(dbFrom, dbDir, logger.Printf) // before the resource store, the SPOA lists or an Update read it
+	}
 	drivers, kind := platformDrivers(*stateDir, *backendCmd, logger)
 	store, err := settings.LoadOn(drivers, settings.Production())
 	if err != nil {
@@ -357,6 +412,12 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if logFrom != "" && logDir != "" {
 		moveCoreLogs(logFrom, logDir, logger.Printf) // before anything of Core's appends to them
 	}
+	if geoipFrom != "" && geoipDir != "" {
+		moveGeoIP(geoipFrom, geoipDir, logger.Printf) // before an Update or pfB-DNS reads them
+	}
+	if asnSeed != "" && asnTable != "" {
+		seedASNTable(asnSeed, asnTable, logger.Printf)
+	}
 	// pfB-DNS: what it serves comes from the settings and the platform document (#4303, #4448), on the sockets the Outpost binds;
 	// Core without --dns-host or the Outpost never serves it
 	var host *pfbDNS
@@ -375,8 +436,32 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	// an Update has the bouncer read its settings again
 	onUpdateDone = append(onUpdateDone, bouncerHost.tell)
-	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, onUpdateDone...) // nil without --update-cmd
-	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, spoaEng)
+	var wake func()
+	if host != nil {
+		wake = host.platformChanged
+	}
+	var holes *ipHoles // nil without --resource-dir
+	if resourceStore != nil {
+		holes = newIPHoles(resourceStore, filepath.Join(*stateDir, "ip-unlocks.pending"), logger.Printf)
+		onUpdateDone = append(onUpdateDone, holes.wake) // a queued Set is tried once an Update ends
+	}
+	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, wake, onUpdateDone...) // nil without --update-cmd
+	if gate != nil && holes != nil {
+		gate.Released = holes.wake // onUpdateDone runs before the Update gives the gate back
+	}
+	var temp *ledger // nil without --resource-dir
+	if resourceStore != nil {
+		undo := dnsblUnlockUndo(resourceStore, host)
+		temp = newLedger(resourceStore, gate, map[string]func(tempAction) error{dnsblUnlockKind: undo, dnsblLockKind: undo,
+			ipUnlockKind: holes.undo}, logger.Printf)
+		holes.temp = temp
+		temp.start(ctx)
+		defer temp.close()
+		holes.start(ctx)
+		defer holes.close()
+	}
+	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, temp, spoaEng)
+	maps.Copy(methods, ipUnlockMethods(holes))
 	if loop != nil {
 		maps.Copy(methods, feedCheckMethods(store, loop))
 	}
@@ -388,6 +473,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if dbDir != "" {
 		stats := newDNSStats(dbDir, zone)
 		stats.wrap(methods)
+		maps.Copy(methods, dataMethods(dbDir, gate))
 		clearStats = stats.counters(logger.Printf)
 	}
 	if logDir != "" && dbDir != "" {
@@ -451,9 +537,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 }
 
 // coreMethods is every method Core serves, over Core's state directory, its settings, its resource store (nil: none),
-// its Updates (nil: none), and its optional SPOA engine (nil: disabled).
+// its Updates (nil: none), its temporary-action ledger (nil: none), and its optional SPOA engine (nil: disabled).
 func coreMethods(stateDir string, store *settings.Store, resourceStore *resources.Store, sched *scheduler.Scheduler,
-	gate *update.Gate, spoaEng ...*spoaEngine) map[string]method {
+	gate *update.Gate, temp *ledger, spoaEng ...*spoaEngine) map[string]method {
 	var eng *spoaEngine
 	if len(spoaEng) > 0 {
 		eng = spoaEng[0]
@@ -462,7 +548,8 @@ func coreMethods(stateDir string, store *settings.Store, resourceStore *resource
 	maps.Copy(methods, settingsMethods(store))
 	maps.Copy(methods, resourceMethods(resourceStore))
 	maps.Copy(methods, updateMethods(stateDir, sched, gate))
-	maps.Copy(methods, unlockMethods(resourceStore, gate))
+	methods["SettingsChanged"] = pendingNotice(methods["SettingsChanged"], sched)
+	maps.Copy(methods, unlockMethods(resourceStore, temp))
 	maps.Copy(methods, spoaMethods(eng))
 	return methods
 }
@@ -526,6 +613,28 @@ func lockStateDir(dir string) (*os.File, error) {
 	return lock, nil
 }
 
+// moveEarlierData is --move-earlier (#4229): the moves Core's start makes, each for the flags that name both its folders, made
+// once by root before Core first runs as its own user, which cannot rename out of the folders root keeps. The state
+// directory's lock keeps it from moving data a running Core uses.
+func moveEarlierData(stateDir, dbFrom, dbDir, statsFrom, logFrom, logDir, geoipFrom, geoipDir string, stderr io.Writer) int {
+	logger := log.New(stderr, "pfb_core: ", log.LstdFlags)
+	lock, err := lockStateDir(stateDir)
+	if err != nil {
+		logger.Printf("%v", err)
+		return 1
+	}
+	defer lock.Close()
+	for _, m := range []struct {
+		from, dir string
+		move      func(string, string, func(string, ...any))
+	}{{dbFrom, dbDir, moveCoreDB}, {statsFrom, dbDir, moveDNSStats}, {logFrom, logDir, moveCoreLogs}, {geoipFrom, geoipDir, moveGeoIP}} {
+		if m.from != "" && m.dir != "" {
+			m.move(m.from, m.dir, logger.Printf)
+		}
+	}
+	return 0
+}
+
 func main() {
 	ownSignals = true
 	os.Exit(run(context.Background(), os.Args[1:], os.Stderr))
@@ -554,6 +663,45 @@ func checkRegexList(list io.Reader, capped bool, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "pfb-core: the regex list cannot be read: %v\n", err)
 		return 2
 	case !ok:
+		return 1
+	}
+	return 0
+}
+
+// checkSettingsDocument is --check-settings (#4548): a dry run of Core's read of doc, a candidate settings document, that
+// changes nothing. It prints the JSON report (fieldErrors, faults) and answers 0 when Core would load doc, 1 when not, and 2
+// when doc is no settings document or the report cannot be written.
+func checkSettingsDocument(doc io.Reader, stdout, stderr io.Writer) int {
+	var projections map[string]map[string]json.RawMessage
+	dec := json.NewDecoder(doc)
+	err := dec.Decode(&projections)
+	if err == nil && projections == nil {
+		err = errors.New("null is not an object")
+	}
+	if err == nil {
+		if _, end := dec.Token(); end == nil {
+			err = errors.New("data after the document")
+		} else if !errors.Is(end, io.EOF) {
+			err = end
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "pfb-core: the settings document cannot be read: %v\n", err)
+		return 2
+	}
+	errs, faults := settings.Check(settings.Production(), projections)
+	report := struct {
+		FieldErrors []fieldError `json:"fieldErrors"`
+		Faults      []string     `json:"faults"`
+	}{[]fieldError{}, append([]string{}, faults...)}
+	for _, f := range errs {
+		report.FieldErrors = append(report.FieldErrors, fieldError{Field: f.Field, Message: f.Message})
+	}
+	if err := json.NewEncoder(stdout).Encode(report); err != nil {
+		fmt.Fprintf(stderr, "pfb-core: cannot write the report: %v\n", err)
+		return 2
+	}
+	if errs != nil {
 		return 1
 	}
 	return 0

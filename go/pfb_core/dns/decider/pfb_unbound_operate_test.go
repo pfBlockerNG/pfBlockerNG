@@ -652,6 +652,32 @@ func TestInitStandardInstallsOneSnapshotOnEveryPath(t *testing.T) {
 	}
 }
 
+// Issue #4607: there is no unlimited decision cache. A maximum of 0 (or below) that reaches the decider, at start or through a
+// settings swap, still evicts at the 10000 default, so clients querying distinct names cannot grow it without bound.
+func TestADecisionCacheMaximumOfZeroStillBoundsTheCacheAtTheDefault(t *testing.T) {
+	const names = 20000
+	for _, path := range []string{"start", "settings swap"} {
+		for _, c := range []struct {
+			max  int64
+			want int
+		}{{1000, 1000}, {0, 10000}, {-1, 10000}} { // 1000: a configured maximum must still reach the cache
+			max := c.max
+			m := opDnsblModule(t, opEvil, func(s *pfbSettings) { s.decisiondbMax = max })
+			if path == "start" {
+				m.decisionDB = modMain(t, fmt.Sprintf("decisiondb_max = %d", max)).decisionDB // the cache a real ini start builds
+			} else {
+				m.applyLiveSettings(m.snapshot.Load().settings)
+			}
+			for i := range names {
+				opOperate(m, MODULE_EVENT_NEW, opQstate(fmt.Sprintf("n%d.example.org.", i), RR_TYPE_A, "192.0.2.1"))
+			}
+			if n := m.decisionDB.len(); n != c.want {
+				t.Errorf("%s, decisiondb_max = %d: the cache holds %d entries after %d distinct names, want %d", path, max, n, names, c.want)
+			}
+		}
+	}
+}
+
 // --- rebuild_and_swap ---
 
 func opSwapSnapshot(counts, regexCount int, fill func(*snapshot)) func() (*snapshot, error) {
@@ -940,23 +966,26 @@ func TestOperateSafeSearchRewrites(t *testing.T) {
 		"www.www2.com":  {a: "5.6.7.8"},
 	}
 	for _, tc := range []struct {
-		name, qname string
-		qtype       uint16
-		answer      []string
+		name, qname       string
+		qtype             uint16
+		answer, authority []string
 	}{
-		{"A", "forcesafe.com.", RR_TYPE_A, []string{"forcesafe.com. 300 IN A 1.2.3.4"}},
-		// Python answers an AAAA query with the A record when the entry's AAAA is empty.
-		{"AAAA with an empty AAAA column", "forcesafe.com.", RR_TYPE_AAAA, []string{"forcesafe.com. 300 IN A 1.2.3.4"}},
-		{"AAAA with an AAAA column", "both.com.", RR_TYPE_AAAA, []string{"both.com. 300 IN AAAA 2001:db8::4"}},
-		{"A with both columns", "both.com.", RR_TYPE_A, []string{"both.com. 300 IN A 1.2.3.4"}},
-		{"the www. fallback", "www2.com.", RR_TYPE_A, []string{"www2.com. 300 IN A 5.6.7.8"}},
+		{"A", "forcesafe.com.", RR_TYPE_A, []string{"forcesafe.com. 300 IN A 1.2.3.4"}, nil},
+		// Issue #4679: an AAAA query for a row without IPv6 is NODATA, the SOA in AUTHORITY.
+		{"AAAA with an empty AAAA column", "forcesafe.com.", RR_TYPE_AAAA, nil, []string{"forcesafe.com. 3600 IN SOA " + opSOA}},
+		{"AAAA with an AAAA column", "both.com.", RR_TYPE_AAAA, []string{"both.com. 300 IN AAAA 2001:db8::4"}, nil},
+		{"A with both columns", "both.com.", RR_TYPE_A, []string{"both.com. 300 IN A 1.2.3.4"}, nil},
+		{"the www. fallback", "www2.com.", RR_TYPE_A, []string{"www2.com. 300 IN A 5.6.7.8"}, nil},
 	} {
 		m := opSafeSearchOperate(t, entries)
 		q := opQstate(tc.qname, tc.qtype, "192.0.2.1")
 		opWantState(t, tc.name, opOperate(m, MODULE_EVENT_NEW, q), MODULE_FINISHED)
-		opSections(t, tc.name, q, tc.answer, nil)
+		opSections(t, tc.name, q, tc.answer, tc.authority)
 		if q.returnRcode != RCODE_NOERROR || q.returnMsg.rep.security != 2 {
 			t.Errorf("%s: (rcode, security) = (%d, %d), want (NOERROR, 2)", tc.name, q.returnRcode, q.returnMsg.rep.security)
+		}
+		if q.returnMsg.qinfo.qtype != tc.qtype {
+			t.Errorf("%s: reply qtype = %d, want the query's %d", tc.name, q.returnMsg.qinfo.qtype, tc.qtype)
 		}
 	}
 
@@ -1132,7 +1161,6 @@ func TestOperateDnsblAllowsWhatIsNotBlocked(t *testing.T) {
 	}{
 		{"an unlisted name", opEvil, nil, nil, "good.com.", RR_TYPE_A},
 		{"a whitelisted listed name", func(s *snapshot) { opEvil(s); s.whiteDB["evil.com"] = whiteEntry{legacy: true} }, nil, nil, "evil.com.", RR_TYPE_A},
-		{"a q_type outside rr_types", opEvil, nil, nil, "evil.com.", 6},
 		// Only the gate keeps the memoized block from being served.
 		{"the master gate off", nil, func(s *pfbSettings) { s.pythonBlacklist = false }, opBlockVerdict(nil), "evil.com.", RR_TYPE_A},
 		{"an in-addr.arpa name", func(s *snapshot) { opBlockData(s, "1.0.0.10.in-addr.arpa", "1", 0) }, nil, nil, "1.0.0.10.in-addr.arpa.", RR_TYPE_PTR},
@@ -1436,7 +1464,7 @@ func TestOperateReadsSafeSearchFromTheQuerysOwnSnapshot(t *testing.T) {
 
 func TestOperateReadsGroupPolicyFromTheQuerysOwnSnapshot(t *testing.T) {
 	m := modMust(t, t.TempDir())
-	settings := func(s *pfbSettings) { opEnable(s); s.gpListDB = true; s.rrTypes = []uint16{RR_TYPE_A} }
+	settings := func(s *pfbSettings) { opEnable(s); s.gpListDB = true }
 	opInstall(t, m, settings, func(s *snapshot) { opBlockData(s, "b.example", "1", 0); opFeed(s, 0, "F", "G") })
 	q := opQstate("b.example.", RR_TYPE_A, "192.0.2.77")
 	opWantState(t, "NEW on A, client not bypassed: blocked", opOperate(m, MODULE_EVENT_NEW, q), MODULE_FINISHED)
@@ -1481,7 +1509,6 @@ func raceSettings(t *testing.T, side raceSide) pfbSettings {
 	var s pfbSettings
 	opEnable(&s)
 	s.pythonCname = true
-	s.rrTypes = []uint16{RR_TYPE_A, RR_TYPE_AAAA}
 	return s
 }
 
@@ -1727,4 +1754,18 @@ func TestInitStandardInstallsTheManifestBuildAndBlocksFromIt(t *testing.T) {
 	if entries, _ := opCounts(m); !ok || m.decisionDB.contains("stale.example") || entries != 1 {
 		t.Errorf("reload: (ok, memo cleared, entries) = (%v, %v, %d), want (true, true, 1)", ok, !m.decisionDB.contains("stale.example"), entries)
 	}
+}
+
+// issue #1508: a temporary lock of the original name beats the allow memoized for its whitelisted CNAME target.
+func TestOperateCnameATemporaryLockOfTheOriginalBeatsTheTargetsMemoizedAllow(t *testing.T) {
+	m := opCnameModule(t, func(s *snapshot) {
+		opEvilCname(s)
+		s.whiteDB["evil-cname.com"], s.whiteDB["orig.com"] = whiteEntry{legacy: true}, whiteEntry{legacy: true}
+		s.lockDB = map[string]bool{"orig.com": true}
+	}, true)
+	opWantState(t, "the whitelisted target", opOperate(m, MODULE_EVENT_NEW, opQstate("evil-cname.com.", RR_TYPE_A, "192.0.2.1")), MODULE_WAIT_MODULE)
+	q := opQstate("orig.com.", RR_TYPE_A, "192.0.2.1")
+	q.returnMsg = opCnameReply(t, "orig.com", "evil-cname.com")
+	opWantState(t, "the locked original after the target", opOperate(m, MODULE_EVENT_NEW, q), MODULE_FINISHED)
+	opSections(t, "locked original", q, []string{"orig.com. 3600 IN A 0.0.0.0"}, nil)
 }

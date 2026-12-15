@@ -46,13 +46,25 @@ func init() {
 // standInApply is the Outpost apply as the contract describes it: it records its stdin, refuses (exit status 2, no result)
 // a request the contract fixture would not accept, exits with the status in the file "exit" without a result when it
 // exists, and otherwise writes one result line that applies every resource and removal of the request, or, outside the
-// window, one line that applies nothing. A file "dnsbl-unchanged" makes the line report no DNSBL change.
+// window, one line that applies nothing. A file "dnsbl-unchanged" makes the line report no DNSBL change, a file "line" is
+// written as the result line instead, and a file "lockpath" names the Update lock, whose state at each run ("held" or
+// "free") the stand-in appends to the file "locks".
 func standInApply(dir string) int {
 	in, err := readAllStdin()
 	if err != nil {
 		return 1
 	}
 	appendFile(filepath.Join(dir, "runs"), "run\n")
+	if path, err := os.ReadFile(filepath.Join(dir, "lockpath")); err == nil { // whether the Update lock is held while the apply runs
+		held := "free\n"
+		if f, err := os.Open(string(path)); err == nil {
+			if errors.Is(syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB), syscall.EWOULDBLOCK) {
+				held = "held\n"
+			}
+			f.Close()
+		}
+		appendFile(filepath.Join(dir, "locks"), held)
+	}
 	_ = os.WriteFile(filepath.Join(dir, "request.json"), in, 0o600)
 	if reason := contractRefusal(dir, in); reason != "" {
 		_ = os.WriteFile(filepath.Join(dir, "refused"), []byte(reason), 0o600)
@@ -66,6 +78,7 @@ func standInApply(dir string) int {
 		Removed              []string        `json:"removed"`
 		DNSBL                json.RawMessage `json:"dnsbl"`
 		PendingOutsideWindow bool            `json:"pendingOutsideWindow"`
+		Reload               bool            `json:"reload"`
 	}
 	if json.Unmarshal(in, &req) != nil {
 		return 1
@@ -81,14 +94,22 @@ func standInApply(dir string) int {
 		}
 		line["applied"], line["removed"], line["changedAliases"] = applied, append([]string{}, req.Removed...), aliases
 		line["ipChanged"], line["dnsblChanged"] = len(req.Resources) > 0, len(req.DNSBL) > 0 && string(req.DNSBL) != "null"
+		if req.Reload {
+			line["reloadLaunched"] = true // as the apply does: a reload Core asks for is always launched
+		}
 		if _, err := os.Stat(filepath.Join(dir, "dnsbl-unchanged")); err == nil {
 			line["dnsblChanged"] = false // an apply that reports no DNSBL change of its own
 		}
 	}
 	b, _ := json.Marshal(line)
+	if l, err := os.ReadFile(filepath.Join(dir, "line")); err == nil { // the result line the scenario gives, in place of this one
+		b = bytes.TrimSpace(l)
+	}
 	result := os.NewFile(3, "result")
-	if _, err := result.Write(append(b, '\n')); err != nil {
-		return 1
+	if len(b) > 0 { // an empty line the scenario gives is none written
+		if _, err := result.Write(append(b, '\n')); err != nil {
+			return 1
+		}
 	}
 	// An exit status in the file "exit" ends the apply after its line: the loop must not settle what a deferring or a
 	// failing apply reported.

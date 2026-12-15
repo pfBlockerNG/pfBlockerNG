@@ -92,16 +92,18 @@ _make_box() {
     PFB_FINGERPRINT_DIR="${_mb_dir}/fingerprints/pfblockerng"
     # What `uname -p` answers on the box: each catalogue is per architecture (#4322).
     PFB_MACHINE="${4:-amd64}"
+    # The hook's restore copy (#4586), staged for the same reason.
+    PFB_RESTORE_HOOK="${_mb_dir}/pfblockerng_repo_restore.sh"
     PATH="${_mb_dir}/bin:${PATH}"
     export PFB_RELEASE_CONF PFB_STABLE_CONF PFB_TESTING_CONF PFB_EDGE_CONF \
            PFB_NIGHTLY_CONF PFB_PRODUCT_LABEL PFB_VERSION_FILE PFB_FINGERPRINT_DIR \
-           PFB_MACHINE PKG_STUB_LOG PATH
+           PFB_MACHINE PFB_RESTORE_HOOK PKG_STUB_LOG PATH
 }
 
 _unset_box() {
     unset PFB_RELEASE_CONF PFB_STABLE_CONF PFB_TESTING_CONF PFB_EDGE_CONF \
           PFB_NIGHTLY_CONF PFB_PRODUCT_LABEL PFB_VERSION_FILE PFB_FINGERPRINT_DIR \
-          PFB_MACHINE PKG_STUB_LOG
+          PFB_MACHINE PFB_RESTORE_HOOK PKG_STUB_LOG
 }
 
 # How many conf files the box currently carries — the single-subscription oracle.
@@ -122,13 +124,16 @@ Describe 'generate hook — orphan: no conf present'
       The value "$(_conf_count "${_o_dir}")" should equal 0
     End
 
-    It 'writes nothing, never invokes pkg, and exits 0'
+    It 'writes no conf, never invokes pkg, and exits 0'
       When run sh "${HOOK}" onestart
       The status should be success
       The value "$(_conf_count "${_o_dir}")" should equal 0
       # The orphan guard returns before detection, and detection itself never
       # touches pkg (arch-less; issue #1806).
       The path "${PKG_STUB_LOG}" should not be exist
+      # Every run refreshes the restore copy (#4586); with no conf it stays inert.
+      The stderr should include "wrote the restore script ${PFB_RESTORE_HOOK}"
+      The path "${PFB_RESTORE_HOOK}" should be executable
     End
 End
 
@@ -283,12 +288,14 @@ Describe 'generate hook — leaves a leftover legacy release conf untouched'
       The contents of file "${PFB_RELEASE_CONF}" should include "pending"
       # Orphan guard: the nightly conf the user never bootstrapped stays absent.
       The path "${PFB_NIGHTLY_CONF}" should not be exist
+      The stderr should include "wrote the restore script"
     End
 
     It 'never invokes pkg at all (arch-less; issue #1806)'
       When run sh "${HOOK}" onestart
       The status should be success
       The path "${PKG_STUB_LOG}" should not be exist
+      The stderr should include "wrote the restore script"
     End
 End
 

@@ -685,6 +685,9 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				}
 				zoneDB[b.key] = payload
 			} else if !(top1mRow && top1mListed(b.key, top1m)) {
+				// The last rule for a key wins, but the regex mark of an earlier one stays.
+				prev := dataDB[b.key]
+				payload.regex = b.regex || prev != nil && prev.regex
 				dataDB[b.key] = payload
 			}
 		}

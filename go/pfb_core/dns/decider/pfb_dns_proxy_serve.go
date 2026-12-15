@@ -3,7 +3,11 @@
 // serve_decisions did before it served (the module boot, the reply log), Close its `finally`. The upstream observer went in #4303.
 package decider
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+)
 
 // Options are what the decider is opened with: the flags of pfb_dns_proxy.py (removed in #3791) and, since #4303, what Core
 // gives it.
@@ -14,9 +18,9 @@ type Options struct {
 	LogDir    string // where the module and the reply log write dnsbl.log and dns_reply.log
 	MaxmindDB string // the GeoIP country database DNS Reply Logging reads; empty = none
 	Snapshot  string // the DNSBL snapshot file the Update worker writes, loaded at Open and by Reload
-	// DNS and Policy are Core's dns and policy/dnsbl projections; Unlocks the temporary unlocks Core holds.
+	// DNS and Policy are Core's dns and policy/dnsbl projections; Unlocks the temporary unlocks and locks Core holds.
 	DNS, Policy map[string]any
-	Unlocks     []string
+	Unlocks     []dnsbl.Unlock
 	// Logf is where the module says which snapshot it serves (Core's log); nil: nowhere.
 	Logf func(format string, args ...any)
 }

@@ -1008,7 +1008,7 @@ $section->addInput(new Form_StaticText(
 	. '<strong>ccblack Action:</strong> applies to all other countries and defaults to <strong>Block</strong>.</p>'
 	. '<p>Selecting <strong>Match</strong> takes additional processing time; use it only if you create rules for the resulting list.</p>'
 	. '<p>Create an alias and set <strong>List Action</strong> to <strong>Alias Match</strong>. Use this file as its <strong>Source</strong>:</p>'
-	. '<p><code style="overflow-wrap:anywhere">/var/db/pfblockerng/match/generated/pfB_Match_Exempt_v4.txt</code></p>'
+	. '<p><code style="overflow-wrap:anywhere">/var/db/pfblockerng/core/match/generated/pfB_Match_Exempt_v4.txt</code></p>'
 	. '<p><strong>Note:</strong> Country Code options require a MaxMind key and a downloaded, updated MaxMind database.</p>'
 	. '</div>'
 ));
@@ -1058,9 +1058,9 @@ $section->addInput(new Form_StaticText(
 	. 'Replace <code>XXXXXXXXXXXXXXXX</code> with your ETPRO code. See '
 	. '<a target="_blank" rel="noopener noreferrer" href="https://www.proofpoint.com/us/solutions/products/threat-intelligence">Proofpoint IQRisk</a> for details.</p>'
 	. '<p>To use the Match list, create an alias with <strong>List Action</strong> set to <strong>Alias Match</strong> and this file as its <strong>Source</strong>:</p>'
-	. '<p><code style="overflow-wrap:anywhere">/var/db/pfblockerng/match/generated/pfB_Match_ET_v4.txt</code></p>'
+	. '<p><code style="overflow-wrap:anywhere">/var/db/pfblockerng/core/match/generated/pfB_Match_ET_v4.txt</code></p>'
 	. '<p>Individual ET IQRisk Match lists are stored in:</p>'
-	. '<p><code style="overflow-wrap:anywhere">/var/db/pfblockerng/ET</code></p>'
+	. '<p><code style="overflow-wrap:anywhere">/var/db/pfblockerng/core/ET</code></p>'
 ));
 
 $section->addInput(new Form_Input(

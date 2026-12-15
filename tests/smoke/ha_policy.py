@@ -10,7 +10,8 @@ one), and every completion is read from the records the package itself writes:
   ``apply`` record),
 * B's ``===[  Aliastables / Rules  ]`` headers (one per apply pass).
 
-Scheduled ticks stay off (``.pfb_cron_disable``); the only pass that can run on B is the receive-triggered one.
+Core's scheduled work stays off (``.pfb_cron_disable``); the only pass that can run on B is the apply Core starts on
+the receive's notice.
 Guest work goes through ``/bin/sh`` (``SmokeVM.ssh``) or pfSsh snippets (``helpers.php_eval``).
 """
 
@@ -470,20 +471,19 @@ def show(label: str, value: Any, *, secrets: Iterable[str] = ()) -> None:
 
 
 def in_flight(vm: SmokeVM) -> list[str]:
-    """The signals still set: ``pending`` (``pfb_pending_changes()``), ``tick`` (a tick process alive), ``sync`` (core's HA sync run)."""
+    """The signals still set: ``pending`` (``pfb_pending_changes()``), ``update`` (Core runs an Update), ``sync`` (core's HA sync run)."""
     # The marker persists after an apply (#3481), so only the package's own check says whether it is pending.
     signals = ["pending"] if php_json(vm, emit("pfb_pending_changes()")) else []
     # Bracketed `[.]` keeps pgrep -f from matching this probe's own shell command line.
-    result = vm.ssh(
-        "if /bin/pgrep -f 'pfblockerng[.]php tick' >/dev/null 2>&1; then echo tick; fi; "
-        "if /bin/pgrep -f 'rc[.]filter_synchronize' >/dev/null 2>&1; then echo sync; fi"
-    )
+    if h.core_update_view(vm)["running"]:
+        signals.append("update")
+    result = vm.ssh("if /bin/pgrep -f 'rc[.]filter_synchronize' >/dev/null 2>&1; then echo sync; fi")
     assert result.returncode == 0, f"in-flight probe failed: rc={result.returncode} stderr={result.stderr!r}"
     return signals + result.stdout.split()
 
 
 def settle(vm: SmokeVM, *, timeout: float = SETTLE_TIMEOUT) -> None:
-    """Block until nothing is pending and no tick process is left (a record-backed bounded poll)."""
+    """Block until nothing is pending and Core runs no Update (a record-backed bounded poll)."""
     seen = ["<never probed>"]
 
     def over() -> bool:
@@ -734,8 +734,8 @@ class Sync:
 def sync_once(pair: HaPair, transport: Transport, *, manual_pass: str = "update", wait: bool = True) -> Sync:
     """Trigger one send from A, then read B's receive record (written before the call returned).
 
-    With ``wait``, block until B is idle (no pending change, no tick, no core sync run) before the update passes are
-    counted, whatever the receive outcome: the tick spawn is delayed, so a pass opened by an unchanged or refused
+    With ``wait``, block until B is idle (no pending change, no Core Update, no core sync run) before the update passes are
+    counted, whatever the receive outcome: Core starts the apply after the receive returns, so a pass opened by an unchanged or refused
     receive could otherwise be missed. A ``changed`` receive first waits for the apply to leave ``waiting``. The
     receive is never polled for: both transports are synchronous. Without ``wait`` B is not settled, because a
     deferred apply keeps its pending mark.

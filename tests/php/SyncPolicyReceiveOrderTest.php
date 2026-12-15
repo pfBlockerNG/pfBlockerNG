@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Issue #3452 -- three receive properties the other Sync tests pin only by outcome, each mutation
- * proven: the pending marker exists before the tick is started, a suppressed manual sync returns
+ * proven: the pending marker exists before Core is told of it, a suppressed manual sync returns
  * before its banner, and a leading-zero leaf change counts as a change (strict comparison).
  */
 #[CoversFunction('pfblockerng_plugin_xmlrpc_recv_done')]
@@ -93,8 +93,8 @@ final class SyncPolicyReceiveOrderTest extends TestCase
 		return $result;
 	}
 
-	// M1: the marker is already on disk, and the apply record already reads 'waiting', when the tick is started.
-	public function testPendingMarkerExistsBeforeTheTickIsStarted(): void
+	// M1: the marker is already on disk, and the apply record already reads 'waiting', when Core is told of the pending change.
+	public function testPendingMarkerExistsBeforeCoreIsTold(): void
 	{
 		$this->seedNode();
 		$this->receive(['pfblockernglistsv4' => ['config' => [0 => self::alpha('Alias_Native')]]]);
@@ -102,22 +102,20 @@ final class SyncPolicyReceiveOrderTest extends TestCase
 		$this->assertFileDoesNotExist($marker, 'before-state: the receive itself marks nothing');
 
 		$seen = [];
-		$GLOBALS['pfb_test_mwexec_bg'] = new class ($seen, $marker, $this->dir) implements ArrayAccess {
-			public function __construct(private array &$seen, private string $marker, private string $dir) {}
-			public function offsetExists(mixed $o): bool { return FALSE; }
-			public function offsetGet(mixed $o): mixed { return NULL; }
-			public function offsetSet(mixed $o, mixed $v): void
-			{
-				$this->seen[] = [$v, file_exists($this->marker), pfb_sync_receive_state_read($this->dir)['apply']['outcome'] ?? NULL];
-			}
-			public function offsetUnset(mixed $o): void {}
+		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params) use (&$seen, $marker): array {
+			$seen[] = [$method, $params, file_exists($marker), pfb_sync_receive_state_read($this->dir)['apply']['outcome'] ?? NULL];
+			return ['status' => 200, 'body' => [], 'error' => NULL];
 		};
+		try {
+			pfblockerng_plugin_xmlrpc_recv_done(NULL);
+		} finally {
+			unset($GLOBALS['pfb_test_core_call']);
+		}
 
-		pfblockerng_plugin_xmlrpc_recv_done(NULL);
-
-		$this->assertCount(1, $seen, 'exactly one tick is started');
-		$this->assertTrue($seen[0][1], 'the pending marker must exist when mwexec_bg() starts the tick');
-		$this->assertSame('waiting', $seen[0][2], 'the apply record must read waiting when mwexec_bg() starts the tick');
+		// a received CrowdSec setting also has the bouncer tell Core that the settings changed; that notice says nothing pending
+		$pending = array_values(array_filter($seen, static fn (array $call): bool => $call[1] === ['pendingApply' => TRUE]));
+		$this->assertSame([['SettingsChanged', ['pendingApply' => TRUE], TRUE, 'waiting']], $pending,
+			'the pending marker exists and the apply record reads waiting when Core is told');
 	}
 
 	// M2: a suppressed manual sync returns before it announces itself.

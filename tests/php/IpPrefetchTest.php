@@ -146,6 +146,8 @@ final class IpPrefetchTest extends TestCase
 		// below a no-op: it reused a PRIOR test's seed for the identical row instead of
 		// exercising its own pfb_ip_prefetch() call.
 		pfb_ip_render_memos_reset();
+		// issue #4450: Core's publisher makes the GeoIP lock file; a reader never does
+		touch("{$this->fixturesDir}/geoip/.pfb_generation.lock");
 	}
 
 	protected function tearDown(): void
@@ -452,6 +454,7 @@ final class IpPrefetchTest extends TestCase
 		];
 		$tmp = sys_get_temp_dir() . '/pfb_1367_collisions_' . bin2hex(random_bytes(6));
 		mkdir($tmp, 0777, true);
+		touch("{$tmp}/.pfb_generation.lock");	// issue #4450: Core's publisher makes it; a reader never does
 		$savedCcdir = $GLOBALS['pfb']['ccdir'];
 
 		try {

@@ -33,12 +33,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import BinaryIO
 
-GO_VERSION = "go1.27.0"
+GO_VERSION = "go1.27.5"
 # (platform.system(), platform.machine()) -> (archive, sha256); https://go.dev/dl/?mode=json&include=all lists both.
 ARCHIVES = {
     ("Linux", "x86_64"): (
         f"{GO_VERSION}.linux-amd64.tar.gz",
-        "675c26c449cbb18fc24b74650de1eabbae6e16f64326fd85a283fb3b58280685",
+        "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91",
     ),
 }
 URL = "https://go.dev/dl/{}"

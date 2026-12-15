@@ -158,6 +158,16 @@ own side's stages. DNSBL downloads are kept in `dnsbl` under the database folder
 decides. The loop runs only with the `pfb-core` flag `--update-loop`, which the rc script does not pass: it passes the
 loop's folders, so a real Update still runs the `--update-cmd` program alone (`protocol.md` "On pfSense").*
 
+*Amendment 2026-12-11 (issue #4564, owner): a `dnsbl` Update also publishes and applies DNSBLIP's sets
+(`ip-set/DNSBLIP/ipv4` and `ipv6`), and only those, from the lists its DNSBL build just wrote. It parses no IP feed,
+builds no continent set and puts no row of theirs in DNSBLIP's. DNSBLIP's lists go through a pipeline of their own: with a
+deny action suppressed, but deduplicated against no IP group's or continent's list, since none of their sets is applied with
+them; the next Update of scope `ip` or `both` deduplicates them again when deduplication is on. No IP group's coverage rests
+on DNSBLIP's set: it comes last wherever feeds compete for an address, pMax's /24 included, and the first `ip` or `both`
+Update after an upgrade recomputes a saved state that gave DNSBLIP such a /24. A `dnsbl` Update builds no `ip-aggregate` set,
+so one keeps the DNSBLIP rows it held until the next `ip` or `both` Update. Besides DNSBLIP's sets and lists, only the digest
+of every class folder's lists (`ip_lists.xxhash128`) is written: the pipeline's state is not saved.*
+
 *Amendment 2026-11-28 (issue #3977): the rc script passes `--update-loop` and `--main-log /var/log/pfblockerng/pfblockerng.log`,
 so a real Update is the loop, which runs `--update-cmd` once as the Outpost apply. Core refuses `--update-cmd` without
 `--update-loop`, and the Outpost serves only the version 2 request. Before the work list, under the Update lock, the loop
@@ -515,7 +525,9 @@ in the apply request:
 {"version": 1, "revision": 123, "settings": {...}, "platform": {"pendingToken": "..."}}
 ```
 
-The apply settles exactly that token (`apply.inc:5617`), so a change marked while the Update ran stays pending.
+The apply settles exactly that token (`apply.inc:5617`), so a change marked while the Update ran stays pending. Only an
+`apply` Update or a `manual` Update of scope `both` hands it back: a `retry`, `scheduled` or one-scope walk never builds all a
+pending change added, so it hands no token and settles nothing (issue #4621).
 
 ### 9. DNSBL data
 
@@ -541,6 +553,10 @@ marker and the module inputs PHP wrote for pfB-DNS are removed. The temporary un
 2026-11-27): the Alerts page reads and sets them through `GetTemporaryUnlocks` and `SetTemporaryUnlocks`, Core republishes
 `dnsbl/manifest` with the `unlock` rows, and the re-lock at the end of an Update is Core's, so the Outpost apply neither reads
 nor re-locks them and PHP's `/tmp/dnsbl_unlock` store is gone.*
+
+*Amendment 2026-12-14 (issue #1508): an Update no longer re-locks the temporary unlocks. Its DNSBL build keeps every
+unexpired unlock, and Core ends each at its own expiry from its ledger of temporary actions
+([`SetTemporaryUnlocks`](../misc/core-api-protocol.md#settemporaryunlocks)).*
 
 ### 10. Logs
 

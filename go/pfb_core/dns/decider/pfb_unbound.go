@@ -89,8 +89,6 @@ type pfbSettings struct {
 
 	pfbPyDnsbl    string
 	pfbPyResolver string
-
-	rrTypes []uint16
 }
 
 type pfbUnbound struct {
@@ -127,9 +125,12 @@ type pfbUnbound struct {
 	// afterFunc starts a control timer (time.AfterFunc's shape; nil is the real one). A test replaces it to fire the
 	// expiry by hand; it must not run f before it returns, as the caller holds publishMu.
 	afterFunc func(delay time.Duration, f func())
-	// controlMu guards controlActive, the names of the running control timers (Python: threading.enumerate()).
-	controlMu     sync.Mutex
-	controlActive map[string]struct{}
+	// controlTimers is the control timers started, by name, for deinit to stop: one left running would keep the module and its
+	// lists in memory. Under publishMu.
+	controlTimers map[string]*time.Timer
+	// held is what control commands set and their running timers (Python: threading.enumerate()): the module's own until Hold
+	// gives it Core's. Set and read under publishMu.
+	held *Held
 
 	// statsDir is the folder of the statistics databases (Core's, #4449); maxmindDB the GeoIP country database DNS Reply Logging reads ("": none).
 	statsDir, maxmindDB string
@@ -395,26 +396,10 @@ func newModuleSettings(statsDir string) pfbSettings {
 	p.pslIncludePrivate = true
 	p.pslFeedPrivatePolicy = "honor"
 	p.pslFeedIcannPolicy = "honor"
-	p.decisiondbMax = 10000
+	p.decisiondbMax = decisionDBMaxDefault
 
 	p.pfbPyDnsbl = filepath.Join(statsDir, DNSBLStatsFile)
 	p.pfbPyResolver = filepath.Join(statsDir, ResolverStatsFile)
-
-	p.rrTypes = []uint16{
-		RR_TYPE_A,
-		RR_TYPE_AAAA,
-		RR_TYPE_ANY,
-		RR_TYPE_CNAME,
-		RR_TYPE_DNAME,
-		RR_TYPE_SIG,
-		RR_TYPE_MX,
-		RR_TYPE_NS,
-		RR_TYPE_PTR,
-		RR_TYPE_SRV,
-		RR_TYPE_TXT,
-		64,
-		65,
-	}
 	return p
 }
 
@@ -430,7 +415,7 @@ func initModule(opts Options) (*pfbUnbound, error) {
 // initModuleWith is initModule with the settings and their tables read by settings.
 func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *snapshot, error)) (module *pfbUnbound, err error) {
 	m := &pfbUnbound{regexRuntime: newRegexRuntime(), readFile: os.ReadFile, logDir: opts.LogDir, statsDir: opts.StatsDir,
-		maxmindDB: opts.MaxmindDB}
+		maxmindDB: opts.MaxmindDB, held: &Held{}}
 	m.redirectStderr() // sys.stderr is py_error.log from here on, as in init_standard
 	defer func() {
 		if err != nil {
@@ -549,6 +534,9 @@ func (m *pfbUnbound) whileNotRetired(f func()) {
 func (m *pfbUnbound) deinit() {
 	m.publishMu.Lock()
 	m.retired.Store(true) // before the stops: a watcher that outlives its bound publishes and opens nothing, and writes no log row, from here on
+	for _, timer := range m.controlTimers {
+		timer.Stop()
+	}
 	m.publishMu.Unlock()
 	m.closeDb()
 	m.stopLogging()
@@ -847,7 +835,8 @@ func intOf(value int64) int {
 //
 // A snapshot built with carryRuntime (a reload) takes noAAAADB, safeSearchDB, gpListDB and gpNetDB from the live snapshot
 // at the same moment, under publishMu: Python keeps them as module globals a swap never touches, so a runtime addbypass
-// survives it and one that lands while the reload builds is carried. A published table is never written (a control
+// survives it and one that lands while the reload builds is carried. What control commands hold goes on top of any swap
+// (Held.putOn), so that neither new lists nor new settings undo a command. A published table is never written (a control
 // command clones before it writes), so the new snapshot shares the live one's maps.
 func (m *pfbUnbound) rebuildAndSwap(buildSnapshot func() (*snapshot, error)) bool {
 	next, err := func() (next *snapshot, err error) {
@@ -896,6 +885,7 @@ func (m *pfbUnbound) rebuildAndSwap(buildSnapshot func() (*snapshot, error)) boo
 	if next.freshSafeSearch {
 		settings.safeSearchDB = next.safeSearchDB != nil
 	}
+	m.held.putOn(next, &settings)
 
 	m.snapshot.Store(next)
 	m.publishMu.Unlock()
@@ -1108,14 +1098,19 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 					qstate.extState[id] = MODULE_FINISHED
 					return true
 
-				// CNAME redirect (duckduckgo.com / pixabay.com) is deferred to the post-resolution MODDONE pass: Unbound
+				// Every CNAME redirect row is deferred to the post-resolution MODDONE pass: Unbound
 				// will not chase a CNAME handed to it here (issue #149 / unbound #976).
 				case isSafeSearch.a == "cname":
 
 				default:
-					if (qType == RR_TYPE_A && isSafeSearch.a != "") || (qType == RR_TYPE_AAAA && isSafeSearch.aaaa == "") {
+					if qType == RR_TYPE_A && isSafeSearch.a != "" {
 						msg = newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_A, RR_CLASS_IN, PKT_QR|PKT_RA)
 						msg.answer = append(msg.answer, fmt.Sprintf("%s 300 IN %s %s", qstate.qinfo.qnameStr, "A", isSafeSearch.a))
+						ssFound = true
+					} else if qType == RR_TYPE_AAAA && isSafeSearch.aaaa == "" {
+						// A row without IPv6 answers AAAA with NODATA (issue #4679): no address, not the real one.
+						msg = newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_AAAA, RR_CLASS_IN, PKT_QR|PKT_RA)
+						msg.authority = append(msg.authority, fmt.Sprintf("%s. 3600 IN SOA %s", qNameOriginal, DNSBL_NODATA_SOA_RDATA))
 						ssFound = true
 					} else if qType == RR_TYPE_AAAA && isSafeSearch.aaaa != "" {
 						msg = newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_AAAA, RR_CLASS_IN, PKT_QR|PKT_RA)
@@ -1174,13 +1169,13 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 		}
 	}
 
-	// DNSBL Validation for specific RR_TYPES only
-	if qstateValid && settings.pythonBlacklist && slices.Contains(settings.rrTypes, qType) {
+	// DNSBL Validation, for every query type: a blocked name asked for a non-address type gets NODATA, or NXDOMAIN in
+	// the NXDOMAIN modes. DS and DNSKEY of a name only an exact-match entry lists go to Unbound (issue #4606).
+	if qstateValid && settings.pythonBlacklist {
 		// Group Policy - Bypass DNSBL Validation
 		bypassDnsbl := gpBypassed(snap, qstate)
 
-		// Cache hits are served before operate() runs: a bypassed answer must never reach other clients through the
-		// shared cache (issue #3508).
+		// A bypassed answer stays out of the shared cache, so it never reaches another client (issue #3508).
 		if bypassDnsbl {
 			qstate.noCacheStore = 1
 		}
@@ -1188,8 +1183,11 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 		// Create list of Domain/CNAMES to be evaluated
 		var validate []string
 
-		// Skip 'in-addr.arpa' domains
-		if !strings.HasSuffix(qNameOriginal, ".in-addr.arpa") && !bypassDnsbl {
+		// Not evaluated, nor the CNAMES of its answer: a bypassed client's query, an 'in-addr.arpa' name, and DS or DNSKEY
+		// of a name only an exact-match entry lists.
+		skip := bypassDnsbl || strings.HasSuffix(qNameOriginal, ".in-addr.arpa") ||
+			(qType == RR_TYPE_DS || qType == RR_TYPE_DNSKEY) && m.onlyExactEntryBlocks(qNameOriginal, getTld(qstate), snap)
+		if !skip {
 			validate = append(validate, qNameOriginal)
 
 			// DNSBL CNAME Validation
@@ -1264,10 +1262,10 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 				}
 			} else {
 				dnsbl = memo.(*dnsblDecision)
-				if isCNAME && dnsbl.isFound && !dnsbl.inWhitelist {
+				if isCNAME && dnsbl.isFound && (!dnsbl.inWhitelist || lockedDomain(qNameOriginal, snap.lockDB)) {
 					// Memo hit on the CNAME *target*: re-evaluate in the original QNAME's CNAME-chain context so the
-					// original's whitelist still applies (issue #3222), then answer in the original's bailiwick only if that
-					// context is still a block.
+					// original's whitelist (issue #3222) and temporary lock (issue #1508) still apply, then answer in the
+					// original's bailiwick only if that context is still a block.
 					dnsbl = evaluateDomain(qName, qNameOriginal, getTldFromName(qName), true, m.evaluateCfg(snap), snap.containers())
 					if dnsbl.isFound && !dnsbl.inWhitelist {
 						qName = qNameOriginal
@@ -1331,11 +1329,11 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 	}
 
 	if event == MODULE_EVENT_MODDONE {
-		// SafeSearch CNAME redirect (duckduckgo.com / pixabay.com). Handled here, post-resolution, because Unbound will
-		// not chase a CNAME the module hands it (issue #149 / unbound #976): we plant the synthetic CNAME in the cache
-		// and restart the iterator so it chases the target itself. The first pass (plant + restart) and the second
-		// pass (fix DNSSEC + finish, or the baked fallback) are distinguished inside safesearchCnameRedirect by the
-		// resolved answer.
+		// SafeSearch CNAME redirect (every CNAME row). Handled here, post-resolution: the first pass plants the
+		// synthetic CNAME and asks for a restart, and pfB-DNS answers that restart by asking Unbound for the target itself
+		// (Frontend.chaseCname; the cache store is a no-op there). The first pass (plant + restart) and the second pass
+		// (fix DNSSEC + finish, or the baked fallback) are distinguished inside safesearchCnameRedirect by the resolved
+		// answer.
 		if qstateValid && settings.safeSearchDB {
 			if isSafeSearch, found := m.safesearchEntry(snap, qNameOriginal); found && isSafeSearch.a == "cname" {
 				if safesearchCnameRedirect(snap, id, qstate, qType, isSafeSearch) {

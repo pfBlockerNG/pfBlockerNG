@@ -244,7 +244,8 @@ from Core's `dns` and `policy/dnsbl` projections; the temporary unlocks Core hol
 on the loaded snapshot and swapped in as one generation (`decider/snapshot_host.go`). Core loads the file again when an
 Update is done, before `GetUpdate` stops reporting the Update running, with the settings Core read again for that Update
 (a change no page announced, such as a restore or an HA sync, is served then); `SettingsChanged` and `SetTemporaryUnlocks`
-swap a new generation with no load. A missing, damaged or other-version file keeps the generation served (at start: `dnsbl` reported
+swap a new generation with no load, and so does any other read that moves the settings to a new revision, such as the
+quarter-hour maintenance's (issue #4623). A missing, damaged or other-version file keeps the generation served (at start: `dnsbl` reported
 degraded), and a swap that panics keeps the last good one. There is no poll, no cache folder, no `pfb_unbound.ini`, no
 manifest, no `ReportApplied` and no RAM-disk archive: the coreinput package, `--core-socket`, `--user` (Core runs as root
 until P3) and the `pfb_dns_proxy` rc service and its `pfb_dns.sh` dispatcher are gone. While it hosts pfB-DNS, Core runs a
@@ -272,8 +273,8 @@ projection: DNS > General's listener, transport, DDR, Mode, DNS servers, Transpo
 `maintenance`) and from the platform document the Outpost answers (issue #4448: interface and VIP addresses, the Resolver's state,
 port and backend port, the system's DNS servers, host and domain overrides, the Resolver's ACL, static mappings, and Kea's leases, which the Outpost reads). It applies a configuration in
 its own process, latest first (`dns.Gateway.Apply`: an unchanged one is a no-op, a start that fails is retried), on its start, on
-`SettingsChanged` (every DNS page save and apply, and the tick when config.xml moved) and on `PlatformChanged` (the Outpost's, once its
-document changed, and the tick's, while pfB-DNS is wanted: an address or a learned DNS server may have changed). pfB-DNS serves while pfBlockerNG and pfB-DNS are on and,
+`SettingsChanged` (every DNS page save and apply, and the maintenance when config.xml moved) and on `PlatformChanged` (the Outpost's, once its
+document changed), and after each quarter-hour maintenance run (issue #4599, Core's own wake while it hosts pfB-DNS: the maintenance may have rewritten the gateway's certificate; the Outpost's own platform reads, every five minutes, tell Core of an address or a learned DNS server). pfB-DNS serves while pfBlockerNG and pfB-DNS are on and,
 in Unbound mode, the DNS Resolver is enabled (in Standalone mode, while a usable server is left to forward to; `dnslisten.PlanOf()`); `pfb_dns_proxy_launched()`
 mirrors that decision for Status. PHP keeps the runtime Resolver move (`pfb_core_unbound()`, which the Outpost runs), the startup notice and the status, and reads what pfB-DNS
 serves only from its applied status (Core's `GetDNSStatus`, issue #4459): the transports of the status panel list Core's listeners and refusals, and with
@@ -289,7 +290,7 @@ resolves a server's host name over plain DNS (bootstrap), and asks the public fa
 Its reply cache is `github.com/maypok86/otter/v2`, bounded by Cache size and by `min(record TTL, Maximum cache time)`; replies from
 Unbound are not cached, and Clear cache on DNS > General calls `ClearDNSCache`. In both modes pfB-DNS answers local names itself
 (`go/pfb_core/dns/local`): host overrides, static DHCP mappings, Kea leases (through Kea's control socket when its `lease_cmds` hook is
-loaded, else its lease CSV), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*
+loaded, else its lease CSV, read from every file Kea itself loads so that Kea's lease file cleanup drops no valid lease, #4538), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*
 
 pfB-DNS (its settings are on **DNS > General**; registered toggle `dns/pfb_dns`, runtime mirror `$pfb['pfb_dns']`, `sync` policy: only the enable syncs, like the DNSBL enable; its listener lists and transports stay node-local) is
 the Go gateway hosted by `pfb-core` (UDP, TCP, DoT, DoH, DoQ), which decides DNSBL in its own process (`go/pfb_core/dns/decider`; there is no child), on the addresses of
@@ -488,16 +489,16 @@ key), root-owned and only while the Resolver's own SSL/TLS Service is on, which 
 that is not the certificate's, bad base64 and a missing certificate write nothing: the file keeps what it has and one notice per
 reason (`pfBlockerNG DNS Proxy certificate`) says why. A file whose content is already right is not rewritten; a changed one
 replaces it by rename. The file is written by every `pfb_core_service()` call (the apply, a restart, the installer, a
-removal's recovery), by the cron tick (`pfblockerng_tick()` calls `pfb_dns_proxy_certificate_sync()`, every 15 minutes) and, when it
+removal's recovery), by the quarter-hour maintenance (`pfblockerng_maintenance()` calls `pfb_dns_proxy_certificate_sync()`) and, when it
 is missing (`/var` came up empty on a RAM disk), by the rc script's start (`php -f pfblockerng.inc dns_cert`, under `timeout(1)`,
 before the launch; a failure is logged and the start goes on). It is removed by the next apply
-or cron tick once no encrypted transport is wanted or pfB-DNS is off, and by a package removal; every
+or maintenance run once no encrypted transport is wanted or pfB-DNS is off, and by a package removal; every
 refresh also removes `/var/unbound/pfb_dns_cert.pem` (`$pfb['dns_proxy_cert_legacy']`), the Unbound-readable copy builds of this
 branch wrote before the key was made root's alone.
 
 Core never reads the file. The Outpost, root, is given it as `--tls-pem` and reads it whenever it hands Core pfB-DNS's sockets
-while DoT, DoH or DoQ is wanted (bound or refused): at Core's start and at every reconcile (the apply's `SettingsChanged`, the cron tick's
-`PlatformChanged`, which follow the file's refresh). Its content travels in the listener reply's `cert` (at most 64 KiB), or
+while DoT, DoH or DoQ is wanted (bound or refused): at Core's start and at every reconcile (the apply's `SettingsChanged`, and Core's wake of pfB-DNS
+after each quarter-hour maintenance run, which follow the file's refresh). Its content travels in the listener reply's `cert` (at most 64 KiB), or
 the reason it cannot be read in `certErr`. Core serves it through `GetCertificate` from the next handshake on: a renewal needs no
 restart, fails no handshake and leaves open connections as they are; one that does not parse, or whose key does not match, is
 logged and the previous certificate stays; a start with no usable certificate binds the TLS listeners with none, so that the first
@@ -556,14 +557,15 @@ check before `daemon(8)` has written a pidfile and both launch. A start that can
 Every caller that starts or restarts the proxy waits for serving readiness (`pfb_dns_proxy_await_ready()`, on
 `pfb_dns_proxy_serving_ready()`: 60 s, never under a lock): `pfb_dns_proxy_restart()`
 (the reload and installer), and `pfb_dns_proxy_ensure_running()` only when it started or restarted the gateway.
-The cron tick only keeps the certificate in step (`pfb_dns_proxy_certificate_sync()`).
+The quarter-hour maintenance only keeps the certificate in step (`pfb_dns_proxy_certificate_sync()`).
 A proxy that is not serving within the budget changes nothing (owner decision, 2026-11-11; issue #3848): pfB-DNS never
 fails to start, and the Outpost gives Unbound its port back only when the gateway stops serving (pfB-DNS turned off, pfBlockerNG
 or the Resolver disabled, the package removed).
 `pfb_dns_proxy_confirm_ready()` runs `pfb_dns_proxy_startup_check()` with the gateway-level readiness and returns FALSE: the stored
 enable, `unbound.conf` and Unbound are untouched, config.xml is not written, and the proxy keeps
 running (or its supervisor keeps starting it). The operator gets the startup notice ("pfB-DNS is not serving: the DNS proxy did not
-become ready within N s", with the gateway's last error) and the Service line says why the proxy does not serve (see "Service line and
+become ready within N s", with the gateway's last error; a start Core still reports `starting` with no error logged gets "pfB-DNS is
+still starting" instead, issue #4671) and the Service line says why the proxy does not serve (see "Service line and
 degraded parts"). A gateway that is ready with a backend that does not serve is checked too: the notice names the backend and why. A cause
 that stands is not fixed by pfB-DNS (a gateway that exits at every start is started again by its supervisor every 5 s): the admin
 corrects it, or turns pfB-DNS off, which gives Unbound its port back. The reload, the apply and the installer each read the result. Pinned by
@@ -711,7 +713,7 @@ has Unbound moved, as it walks the Resolver's ACL for the platform document, and
   `PlatformChanged` or apply configures the addresses Core then finds.
 - When pfB-DNS's plain DNS list is All (what a Resolver on All seeds), tunnel addresses that are not assigned interfaces (OpenVPN, WireGuard) and
   addresses that are only link-local IPv6 are not served by the proxy; pfSense lists neither.
-- A renewed Resolver certificate reaches the gateway at the next apply or cron tick (at most 15 minutes), not the moment it is
+- A renewed Resolver certificate reaches the gateway at the next apply or maintenance run (at most 15 minutes), not the moment it is
   saved; from then on new connections get it with no restart. The Outpost, root, reads it and hands it to Core; the key file
   remains root-only and cannot be read by Unbound or Core.
 - High availability: config.xml never holds the Resolver moved (issue #4303), so pfSense's DNS Resolver XMLRPC sync copies the
@@ -928,8 +930,8 @@ changed — not iff a member feed was re-fetched. Core computes each group's can
 post-dedup) and publishes it as `ip-set/<group>/<family>` (`go/pfb_core/update/ipsets.go`); the Outpost's v2 apply
 (`pfb_outpost_apply()`) compares it with the last-applied mirror `/var/db/aliastables/pfB_<Alias>_v{4,6}.txt` and pushes
 only the tables whose set changed. `PFB_CHANGED_IP_ALIASES` is the apply result's `changedAliases` — signal-only, no forced `filter_configure()` (same precedent
-as #517/#519's ip_unlock path, which applies a real `-T replace` and signals the change without
-triggering a rule reload). The empty-mirror case (first load / alias reset) treats the set as
+as #517/#519's former ip_unlock path, which applied a real `-T replace` and signalled the change without
+triggering a rule reload; issue #1508 retired it: temporary IP unlocks are Core's, carved out of each Update's sets). The empty-mirror case (first load / alias reset) treats the set as
 changed (missing mirror → always reload). `filter_configure()` still fires only for actual
 firewall *rule* changes.
 
@@ -1431,9 +1433,10 @@ into the shipped tree so the package can install/refresh it).** Installed on-box
 exists, it detects the box's `<varver>` (arch-less, issue #1806) and overwrites the conf with
 the canonical body (channel-correct URL + a marker comment). The
 legacy shared release conf (`pfblockerng.conf`, pre-#2148) is retired by install.sh and
-NEVER regenerated — a leftover survives byte-unchanged. **No `pkg` call, no network, no
-snapshot, no reconcile** — re-deriving the conf from scratch is
-strictly simpler than diffing and patching one in place, and never wrong. Key properties:
+NEVER regenerated — a leftover survives byte-unchanged. Regeneration makes **no `pkg` call,
+no network, no snapshot, no reconcile** — re-deriving the conf from scratch is
+strictly simpler than diffing and patching one in place, and never wrong. Only the restore
+step below, run by the unowned copy at boot, calls `pkg`. Key properties:
 
 - **The catalog BASE is not re-derived (issue #2459):** an explicit `PFB_BASE_URL` wins
   (`install.sh` drives the hook with one precisely to MOVE a box onto another base);
@@ -1450,20 +1453,53 @@ strictly simpler than diffing and patching one in place, and never wrong. Key pr
   four channel confs is present the hook is a complete no-op (an orphaned hook left after
   the user removes our repo is inert, and a channel the user never bootstrapped is never
   created).
-- **Ordering:** `REQUIRE: FILESYSTEMS` (so `/usr/local` is mounted) and `BEFORE: NETWORKING` — it
-  runs *before* anything that could invoke `pkg` over the network, so the conf is already correct
-  by the time the box first reaches for a catalog. Running this early is safe precisely because it
-  is local-file-only (no network, no daemon).
-- **Folded detection (KISS):** edition = "`/etc/product_label` contains `Plus`" → `plus`, else
-  `ce`; version = major.minor of `/etc/version`, with any dash suffix (e.g. `-BETA`/`-RC`)
-  stripped FIRST. This **mirrors** `catalog_name_from_version()` in
+- **Ordering (corrected by issue #4586):** pfSense does not run `/usr/local/etc/rc.d/*.sh`
+  through rcorder at boot, so the `BEFORE: NETWORKING` line the hook used to carry never
+  applied. `/etc/rc.start_packages` runs each script with `start`, in the background, after
+  `pfSense-upgrade -b 3` has already called `pkg`. The conf is therefore NOT correct before the
+  first `pkg` call of a boot. In particular, the pkgbase migration of a 26.07 → 26.10 upgrade
+  (`pkg upgrade -f -r pfSense`) replaces our package with Netgate's build long before the hook
+  runs. The restore step below repairs that afterwards.
+- **Restore after a pfSense upgrade (issue #4586):** every run of the owned hook writes or
+  refreshes `/usr/local/etc/rc.d/pfblockerng_repo_restore.sh`, a byte-identical copy that no
+  package owns, so it survives our package being replaced or removed while each package
+  version still updates its logic. The package's install step runs the hook, and `install.sh`
+  writes the copy from its own hook once an install succeeds (the build it installed may ship
+  an older hook), so the copy exists right after install. The copy must exist before the
+  pfSense upgrade: a box still running a build from before #4586 has none, and after the
+  migration it gets our build back by running `install.sh` again. At boot the copy regenerates the conf for the
+  box's current edition, version and architecture. Then, when exactly one channel conf exists
+  and it was just regenerated, it checks `pfSense-pkg-pfBlockerNG`: when the package came from
+  another repository than `pfblockerng-<channel>`, or its `pfb_build_record` route names
+  another catalogue (only the catalogue half is compared, since a slower channel may serve a
+  faster channel's build; Nightly skips the route, because one Nightly build serves every
+  catalogue sharing its runtime tuple, #2926), it runs `pkg update -r pfblockerng-<channel>` and a forced,
+  version-qualified install of that repository's newest build. A build added from a file
+  (`pkg add`, which pkg reports as `unknown-repository`) is left alone. The install takes no
+  `-r`, which would confine the dependencies to our repository (#3484); the exact version
+  and our repository's priority 100 select our build. It runs without `timeout(1)`, because
+  its post-install step starts pfBlockerNG's daemons and FreeBSD's `timeout` reaps every
+  descendant; only the catalogue update is bounded. The repair runs in the background, at
+  most once per boot (the marker `/var/run/pfblockerng_repo_restore.boot`, created
+  atomically; pfSense empties `/var/run` at every boot), logs to
+  `/var/log/pfblockerng_repo_restore.log` (outside `/var/log/pfblockerng`, which the
+  replaced package's uninstall step deletes), and never blocks or fails the boot.
+- **Opting out of the restore:** without a channel conf the copy writes nothing at all, the
+  trust store included, so removing our repository conf is enough. To drop the copy itself, delete
+  `/usr/local/etc/rc.d/pfblockerng_repo_restore.sh`; the next run of an installed package's
+  hook writes it again.
+- **Folded detection (KISS):** version = major.minor of `/etc/version`, with any dash suffix
+  (e.g. `-BETA`/`-RC`) stripped FIRST; edition = `pfsense` from 26.10 on (one unified catalogue,
+  whatever the product label still says during the first boot after the upgrade), otherwise
+  "`/etc/product_label` contains `Plus`" → `plus`, else `ce`. This **mirrors** `catalog_name_from_version()` in
   `scripts/build-repo-portable.py` exactly, including that strip — a live box's `/etc/version`
   can carry a pre-release suffix the matrix's version never does (issue #1786), and the
   producers strip it identically so a pre-release box and the publisher agree on one catalog
   dir (issue #1965); there is **no** separate `/lib` detection helper (it is
-  folded into the one self-contained hook file). **issue #1806:** the catalog is arch-less, so
-  the hook no longer calls `pkg config abi` at all (it used to read the arch leaf; there is no
-  arch leaf to read any more) — one fewer moving part, and it no longer needs `pkg` on the PATH.
+  folded into the one self-contained hook file). **issue #1806:** release catalogues are arch-less, so
+  the hook never calls `pkg config abi` and needs no `pkg` on the PATH. Nightly publishes one
+  catalogue per architecture (#4322): its conf ends in `/<arch>`, named as `uname -p` names it
+  (`amd64` or `aarch64`).
 - **Byte-identical output:** the conf body the hook writes is byte-for-byte identical to
   `build-repo.sh --print-conf` and `build-repo-portable.py --print-conf` (drift-pinned by
   `tests/test_repo_conf_generators.py` across the three producers).
@@ -1905,6 +1941,24 @@ FreeBSD-ports RUN_DEPENDS so its presence is contractual, not incidental. PHP ne
 validator sidecars in `store.go`; issue #3977 retired PHP's `pfb_download()` and `pfb_update_check()`). PHP keeps
 `pfb_content_hash()` for its own comparisons.
 
+**Last new content — `{header}.orig.changed`** (issue #4708). Core's feed stage stamps the time a feed's
+published copy was last replaced by different bytes: Unix seconds, written in the same run commit that publishes
+the new copy (`go/pfb_core/update/feedstage/publish.go`, `stampCopy`), so a KILL never splits the stamp from its copy.
+The stamp follows the stored copy (`{header}.orig`, after decompression), not the wire digest
+(`{header}.orig.xxhash128`): a mirror that only recompresses the same file does not look fresh. A byte-identical
+download keeps the stamp, whatever its `Last-Modified` or modification time; a change to a header timestamp alone is
+new content. A feed published before the stamp existed, or whose stamp is no valid time, gets `<seconds> since` at the
+next run that finds its copy the same: no change was seen, only that the copy stood then. A stamp that cannot be written is removed with the
+publish; if that removal fails, the publish fails, so a stamp never describes another copy. The Update log's closing
+report prints it as the IPv4/6 and DNSBL **Last Updated List Summary** on every Update that builds (de-duplication or
+not, whatever its scope): every enabled feed, oldest change first, with the stored `.orig.lastmod` as a second column
+(`go/pfb_core/update/lastupdated.go`). A family with no enabled feed has no summary. A feed that has a copy but no valid
+stamp (such as a held feed published before the stamp existed: Hold does not run it again while its list stands) shows
+the copy's modification time, marked `(file time)`; one with no copy shows `none yet`, whatever stamp was left behind.
+The feed folders' prunes remove the stamp with the feed's other files. The second column reads
+`-` for a source that gives no server date (a local file, rsync, whois or a custom list), and for an HTTP(S) feed after
+its first download or a forced one, which stores no validators, until the next probe stores them.
+
 **Normalize layer (issue #1797)** — a second, *processing-level* change-detection point sits
 ABOVE the wire-byte sidecar: Core's `feedparse.NormalizeFile()` derives `{header}.norm` from
 `{header}.orig` on demand (a BOM-marked UTF-16 file decoded to UTF-8, every other encoding used
@@ -1955,9 +2009,10 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    not succeed, an apply that throws included, and after a deferral only when it cleared the flag;
 2. runs `pfb_apply_enter()` (DNS configuration lock unavailable: exit 75, every lock it took released), then
    `pfb_apply_settings()`;
-3. unless the scope is `dnsbl`: walks config.xml for the aliases it expects (`pfb_outpost_expected_aliases()`:
+3. walks config.xml for the aliases it expects (`pfb_outpost_expected_aliases()`:
    continents, IP groups with DNSBLIP, aggregates, with their alias objects and rule templates as the apply builds
-   them). A resource whose alias is not expected, whose action or direction disagrees with config.xml (decision 2), or
+   them); a `dnsbl` scope acts on its request's DNSBLIP resources and removals (`ip-set/DNSBLIP/*`) alone (issue #4564).
+   A resource whose alias is not expected, whose action or direction disagrees with config.xml (decision 2), or
    whose request entries exceed `system/maximumtableentries` fails with stage `apply` and is not fetched. The others
    are fetched one by one (`pfb_outpost_fetch()`), each new mirror staged beside the old one: a body whose entries
    exceed the limit fails and its staged file is removed, and an unreachable or unavailable Core API, or a body
@@ -1981,22 +2036,24 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    converged (`pfb_dnsbl_converged()`: pfB-DNS runs); a failed accounting or a marker that remains keeps the changes
    pending. A request with no `dnsbl` body cannot reconcile the marker, so the apply neither fails on it nor clears it;
 5. removes what left the configuration (the mirror, then `pfctl -T kill`, then the cursor: a kill that fails keeps its
-   ledger entry, and the tick's retry kills a table that has no mirror; a cursor that cannot be dropped fails the id,
+   ledger entry and fails the removal, and Core's retry kills a table that has no mirror; a cursor that cannot be dropped fails the id,
    and its retry, which finds the table gone, drops it); a `geo-catalog` body renders the GeoIP pages;
    registers every expected alias with a mirror and runs `pfb_apply_objects()` with a push that sends each changed
    table through `pfb_apply_alias_delta_files()`: a replace from the mirror for a `full` or `unchanged` reply, no
-   cursor, an empty kernel table or an IP unlock (with a delta too: the unlocked member is in no delta), else the mode
-   and churn decision of ADR-40. A table whose push failed, whose replace on the path with a rule change failed (the
-   result `pfb_apply_objects()` returns, not the ledger), or whose `ip/<alias>/apply` ledger entry is open afterwards,
-   failed; the others advance their cursor. The work folder of delta parts and batch files is renamed aside and removed
+   cursor or an empty kernel table, else the mode and churn decision of ADR-40 (a temporary IP unlock is already left out
+   of Core's set, issue #1508). A table whose push failed, whose replace or kill on the path with a rule change failed
+   (the result `pfb_apply_objects()` returns, not the ledger), or whose `ip/<alias>/apply` ledger entry is open afterwards,
+   failed; the others advance their cursor. An unchanged resource that the path with a rule change could not kill fails too
+   (issue #4598). A request with `reload: true` takes the path with a rule
+   change though the rules compare equal. The work folder of delta parts and batch files is renamed aside and removed
    when the apply ends, whatever ends it;
 6. writes one result line: `applied` (the resources at the requested generation, the request's generation string,
-   `unchanged` ones included, and none when a needed filter reload was not launched), `removed`, `changedAliases` (the
+   `unchanged` ones included; when a needed filter reload was not launched, each of them is in `failed` instead), `removed`, `changedAliases` (the
    tables pushed successfully, of the request's aliases), `ipChanged`, `dnsblChanged` (DNS steps run, or the Resolver
    reloaded), `reloadLaunched` (a reload was needed) and `failed`; settles the request's `pendingToken` unless something
-   failed (a failed resource, a reload not launched or a result line that was not written is the apply record's reason,
-   and keeps the due flag); exits 0, or 1 when a resource failed, the reload was not launched, the DNSBL statistics could
-   not be written, the line was not written or the settlement could not clear the due flag (a due ledger that cannot be
+   failed (a reload not launched, a failed resource or a result line that was not written is the apply record's reason;
+   issue #4598: a failure marks nothing pending and sets no due flag, Core owes the apply); exits 0, or 1 when a resource failed, the reload was not launched, the DNS listener advertisements (issue #4599) or the
+   DNSBL statistics could not be written, the line was not written or the settlement could not clear the due flag (a due ledger that cannot be
    read is not clear). A deferral (exit 75: a lock is held or Core does not serve) adds no pending mark,
    except that `pfb_apply_enter()` marks pending when the DNS configuration lock is unavailable. Core retries a deferred
    `scheduled` or `retry` Update on its next tick (a deferred Update records nothing, so its occurrences stay pending), and
@@ -2035,6 +2092,11 @@ alone:
   says an Update is running and that a later one applies the change.
 - The Alerts page's temporary DNSBL unlocks are Core's (`GetTemporaryUnlocks`, `SetTemporaryUnlocks`); the page keeps no store
   of its own, and pfB-DNS takes a change on its next poll.
+- The Alerts page's temporary IP unlocks are Core's too (`GetTemporaryIPUnlocks`, `SetTemporaryIPUnlocks`, issue #1508): the
+  page runs no `pfctl` for them and keeps no store. Core records each in its ledger, has the Outpost's `iphole` job punch the
+  live table and alias file together, keeps it out of every Update's sets, and restores it once at its expiry. An upgrade
+  from a release that kept `/tmp/ip_unlock` blocks each of those addresses again where its alias file still holds it
+  (`pfb_ip_unlock_retire()`, run by the installer).
 - The package resync after an install or upgrade starts one `manual` Update (`pfb_resync_update_start()`, above); the boot branch
   (`pfb_outpost_boot()`) and the uninstall disable pass (`pfb_outpost_disable_pass()`) start none.
 - The `runhooks` verb fires the hooks through `pfb-core --run-hooks`.
@@ -2048,13 +2110,14 @@ The four legacy cron families (`cron`/`dcc`/`bl`/`ss_refresh`) collapse to **one
 installs **no crontab entry at all**. PHP is the Outpost bridge to pfSense and decides nothing about when its work runs: Core (the whole Go
 side, `pfb-core`: the API process and the Updater) reads the read-only `maintenance` projection the settings adapter answers
 (`pfb_core_maintenance_settings()`: master enable, the sentinel's presence, the metrics option, the two counter cadences) and calls
-three programs. It runs the tick (`--maintenance-cmd`, `pfb_core_maintenance.sh`, the `core_maintenance` verb) every quarter hour while
-the package is enabled and `/var/db/pfb_outpost/.pfb_cron_disable` (issue #1204 — the smoke suite's scheduler off switch, installed before
-the package and never removed; the Update page reports the suppression) is absent; the verb itself has no gate. The by-hand
-`pfblockerng.php cron-tick` verb keeps its own sentinel check, and the direct `tick` verb is never gated. The tick carries **no**
-scheduling logic and keeps no due-ledger entry of its own: every tick does the Outpost's work (the pfB-DNS and certificate upkeep, the
-notice to Core of a changed configuration, the SafeSearch re-resolution and the apply-stage reconciliation, each under its own bounded
-lock, and log maintenance) and asks Core for the Updates it needs. Install, upgrade, every apply (`pfb_apply_objects()`) and the deinstall call
+three programs. It runs the maintenance (`--maintenance-cmd`, `pfb_core_maintenance.sh`, the `core_maintenance` verb,
+`pfblockerng_maintenance()`) every quarter hour while the package is enabled and `/var/db/pfb_outpost/.pfb_cron_disable` (issue #1204 —
+the smoke suite's scheduler off switch, installed before the package and never removed; the Update page reports the suppression) is
+absent; the verb itself has no gate. Issue #4599 retired the PHP tick and its `tick`, `cron-tick` and `ss_refresh` verbs: the
+maintenance carries **no** scheduling logic, keeps no due-ledger entry of its own and asks Core for no Update. It does the Outpost's
+own work (the gateway certificate file, the notice to Core of a changed configuration, the `waiting` apply record outside the apply
+window, the DNSBL apply entry's reading, and log maintenance); Core's scheduler starts the apply of a pending change and the retry of a
+failed feed, and Core wakes pfB-DNS to read the platform again after each run. Install, upgrade, every apply (`pfb_apply_objects()`) and the deinstall call
 `pfblockerng_retire_cron_jobs()`, which removes every crontab entry an earlier version installed (the tick, the old fleet jobs, `metrics`,
 `clearip`/`cleardnsbl`, quoted forms included) and installs none; non-pfB cron jobs are left untouched.
 
@@ -2147,9 +2210,10 @@ lines (`Package uninstall proceeding WITHOUT the feed-pass lock`).
 cadence, their pending occurrences and outcomes live in Core (`schedule_state.json`, `docs/misc/core-api-protocol.md`
 "Update and schedule"), and Core starts every Update through the `core_update` verb (`pfb_core_update_serve()`).
 `pfb_due_ledger.json` keeps only the Outpost's own: the `cron` entry's `pending_apply` flag (`ss_refresh` and `apply_reconcile`
-entries an earlier version wrote stay and are ignored since issue #3996). The tick (`pfblockerng_tick()`) reads no schedule state or cache; it asks Core for an `apply`
-(pending change inside the apply window) or a `retry` (a `*.fail` marker of an enabled feed). A missing DNSBL manifest
-is Core's to see: its Updater plans a retry when its own DNSBL publication has none.
+entries an earlier version wrote stay and are ignored since issue #3996). Core's scheduler starts an `apply` (pending change inside
+the apply window, which it reads as the adapter's `platform.pendingApply`) or a `retry` (a `*.fail` marker of an enabled feed, or a
+missing DNSBL manifest) at a quarter hour with nothing else due (issue #4599; the PHP tick asked for these before). A waiting
+apply comes first, since it builds the DNSBL data too; the scheduled-work switch holds back a failed feed's retry.
 Every install and upgrade drops the PHP state file and the retired ledger entries once (`pfb_core_service()`).
 
 The ledger rides issue #468's persist/restore set (added to `pfb_aliastables('update')`'s backup),
@@ -2177,7 +2241,8 @@ starts it (`force=none`), the ADR-42 detector gates reparse, and ADR-40 (the v2 
 `pfb_apply_alias_delta_files()`) / ADR-10 (pfB-DNS's zero-downtime swap) gate apply. No change ⇒ no apply. The separate "when to apply" schedule is gone; the only
 batching control is an **optional quiet-hours window** (`pfb_quiet_hours`, default empty = apply
 immediately). When set and the current time is **outside** the window, a detected change is recorded
-**pending** in the ledger and **deferred**; the first tick **inside** the window applies it. The
+**pending** in the ledger and **deferred**; Core's first quarter hour **inside** the window applies it (an HA receive's notice
+applies it at once inside the window). The
 window boundary check (`pfb_quiet_hours_in_window()`) is clock-injectable and handles
 midnight-wrapping ranges.
 
@@ -2207,9 +2272,9 @@ via config/CLI for advanced tuning:
 
 Off-appliance (PHPUnit): `TriggerAdaptersTest` (deprecation + force-vs-detector), `DueLedgerTest` (round-trip/corrupt),
 `TickCronTest` (single-tick generator + due computation), `QuietHoursApplyTest` (apply-now / defer /
-boundary), `CfgGatewayTest` (knob round-trips). Live-VM (ADR-04 / ADR-14, dispatch-only):
-`tests/smoke/test_smoke_tick.py` (the tick asks Core to retry a failed feed and starts no Update when nothing asks; a wiped
-ledger regrows no duty rows; `-m reboot` persistence), `test_smoke_apply_on_change.py` (apply without Force; the apply window),
+boundary), `CfgGatewayTest` (knob round-trips), `CoreMaintenanceTest` (issue #4599: the maintenance asks Core for no Update). Live-VM
+(ADR-04 / ADR-14, dispatch-only): `tests/smoke/test_core_scheduled_maintenance.py` (Core's quarter hour applies a pending change and
+retries a failed feed with no tick; opt-in), `test_smoke_apply_on_change.py` (apply without Force; the apply window),
 `test_trigger_api.py` (new API + deprecation log + HA), and the Update-page Tier A/B in
 `tests/smoke/ui/`. Per CLAUDE.md "ADR acceptance", ADR-43 moves to Accepted on the green CE+Plus
 live-VM fan-out of those cases.
@@ -2255,36 +2320,19 @@ next success. Open is idempotent-by-key: opening an already-open key refreshes
 | Facility | Stage | Writer/clearer site | Notes |
 | --- | --- | --- | --- |
 | `ip`, `dnsbl` | Core's stage (`download`, `script`, `parse`, `dedup`; `core` for Core's `apply`) | `pfb_outpost_issues()` (`pfblockerng_extra.inc`), from the v2 apply request's issues | item is the resource; an entry this apply opened that a later request no longer names is closed |
-| `ip` | `apply` | `pfb_pfctl_table_op()` and `pfb_apply_alias_delta_members()` (`pfblockerng.inc`) | a failed call opens the key; a successful replace or kill closes it (the delta's replace branch, the rule-change pre-sync, aggregate build/teardown, the tick's retry); a delta batch never closes it (issue #4189): a failed or skipped batch opens it naming that failure; a delta run that sent a batch and then stopped on a refused line or ended on a wrong count opens it naming the reason, unless a pfctl call of the run failed or a batch file could not be written, whose message it keeps; an exception after a batch went out opens it when no failure of the run had, and escapes; a run that finds the key open replaces the table from its mirror instead of applying its delta, and when that replace fails applies its delta after it, the key staying open, so a table whose replace keeps failing still moves (only a replace the open key forced falls back: not mode `replace`, a forced replace, auto mode's churn replace, nor a run with a negative count); issue #980 logging level remains unchanged |
+| `ip` | `apply` | `pfb_pfctl_table_op()` and `pfb_apply_alias_delta_members()` (`pfblockerng.inc`) | a failed call opens the key; a successful replace or kill closes it (the delta's replace branch, the rule-change pre-sync, aggregate build/teardown, Core's apply retry); the dashboard's Clear Failed leaves it open (issue #4599); a delta batch never closes it (issue #4189): a failed or skipped batch opens it naming that failure; a delta run that sent a batch and then stopped on a refused line or ended on a wrong count opens it naming the reason, unless a pfctl call of the run failed or a batch file could not be written, whose message it keeps; an exception after a batch went out opens it when no failure of the run had, and escapes; a run that finds the key open replaces the table from its mirror instead of applying its delta, and when that replace fails applies its delta after it, the key staying open, so a table whose replace keeps failing still moves (only a replace the open key forced falls back: not mode `replace`, a forced replace, auto mode's churn replace, nor a run with a negative count); issue #980 logging level remains unchanged |
 | `dnsbl` | `apply` | `pfb_dnsbl_apply_ledger_update()` and `pfb_reload_unbound()` (`pfblockerng.inc`) | convergence paths update the key; disabled-mode teardown clears it |
 | `dnsbl` | `parse` | decider-owned `pfbPyStatusOpen()` / `pfbPyStatusClose()` sites (`decider/pfb_unbound_status.go`) | loader/build failures with stable item identities use the gateway ledger; capability and background-thread errors remain free text |
 
-### Tick-driven reconciliation — apply stage only
+### Apply retries belong to Core
 
-`pfblockerng_tick()` runs one apply reconciliation on every tick (issue #3996: Core decides how often the tick runs, and the tick keeps no
-ledger entry of its own), placed after SafeSearch handling and before the
-log-maintenance tail. It takes `pfb_apply_reconcile.lock` under a bounded exclusive wait and runs one reconciliation scan.
-It never sets `$dispatched`, so it does not interact with the log-trim race
-guard. A lock/open failure or thrown scan is retried by the next tick. The scan handles every
-open `stage=apply` entry:
-
-- **IP:** re-applies the already-persisted mirror directly — `pfb_pfctl_table_op($item,
-  'replace', '-f '.escapeshellarg("{$pfb['aliasdir']}/{$item}.txt"))` when the mirror exists
-  (or `kill` when it doesn't) — no re-download, no re-parse, no re-dedup. Reuses
-  `pfb_pfctl_table_op()`'s own ledger wiring; the tick step makes zero direct ledger calls on
-  the IP side.
-- **DNSBL:** re-runs `pfb_dnsbl_apply_ledger_update()`, which closes the entry once DNSBL converged (pfB-DNS runs;
-  issue #3977) and leaves it open otherwise.
-
-**Deliberate narrowing (permanent, not a stopgap):** the DNSBL retry never restarts anything. Restarting from each
-reconciliation attempt would restart a live DNS resolver indefinitely for a condition that stays genuinely stuck.
-Consequence: a DNSBL apply entry stays open/yellow until pfB-DNS runs again or an operator's own Update restarts it. A stuck IP `pfctl` condition, by contrast, self-heals within one tick —
-the two facilities are not symmetric on this specific point, by design.
-
-Retry is unbounded and uncounted — no attempt-count field, no backoff timer, per direct
-instruction (a genuinely un-fixable condition retries forever, once per tick; cheap
-per-attempt, accepted as fine). Download/parse-stage entries are never touched by this step —
-those failures stay ledger-visible but retry only at their normal fetch/parse cadence.
+Issue #4598 (owner, 2026-12-11) retired the tick's apply reconciliation (`pfb_ip_apply_retry()` and its
+`pfb_apply_reconcile.lock`). Nothing in PHP retries a table or a reload on its own: the Outpost apply reports each resource's
+outcome, and Core's scheduler starts an apply Update while an apply is owed (`docs/misc/core-api-protocol.md`, "Update
+command, version 2"). In that apply an unchanged table whose `ip/<alias>/apply` entry is open is replaced from its mirror,
+as the retired tick did. The ledger stays the record the widget and the Sync Status page show. The quarter-hour maintenance
+(issue #4599) calls `pfb_dnsbl_apply_ledger_update()` while the DNSBL apply entry is open, a status reading that closes it once pfB-DNS runs;
+`pfb_reload_unbound()` calls it too.
 
 ### The widget — a pure reader
 
@@ -2352,18 +2400,20 @@ prefix-aware via `pfb_ip_suppressed()` (both families), replacing the old exact-
 `subnetv4_expand` host-materialisation.
 
 **Alerts "+" live punch — a SEPARATE mechanism, not this engine.** `pfb_live_punch_run()`
-(`pfblockerng_extra.inc`) mutates the LIVE pf table directly from a single web click, independent
-of any reload — the update-time engines above never run for it. Since PR #1503 (ADR-53
-Amendment 1; issues #1467/#1470/#1471): the snapshot is live `pfctl -T show` ONLY (the ADR-40
-mirror is never read — it goes stale on every punch and made a second same-entry punch revert the
-first), streamed as a lazy `\Generator` into `pfb_live_punch_plan()` so the web-UI process never
+(`pfblockerng_extra.inc`) mutates the LIVE pf table directly, independent of any reload — the
+update-time engines above never run for it. Since issue #1508 a temporary IP Unlock reaches it only
+through Core's `iphole` Outpost job (`pfb_ip_hole_run()`), which carves the table's alias file (the
+mirror) the same way under the same lock. Since PR #1503 (ADR-53 Amendment 1; issues #1467, #1470
+and #1471): the live plan's snapshot is live `pfctl -T show` ONLY (a second same-entry punch
+planned from a stale mirror reverted the first), streamed as a lazy `\Generator` into `pfb_live_punch_plan()` so the web-UI process never
 materializes the table; `pfb_live_punch_apply()` adds the covering-CIDR remainders FIRST and
 deletes the containing entr(y/ies) LAST with every exec status checked via
 `pfb_pfctl_op_failed()` (fail-closed; never via `pfb_pfctl_table_op()` — its ADR-61 ledger entry
 would let the retry sweep mirror-replace the table and revert other valid punches); the whole
 sequence is serialized under the issue-#1175 feed-pass lock so a concurrent ADR-40 replace cannot
-interleave. An unlock of a not-currently-blocked host, a mid-update punch, or a failed punch
-records nothing and says so. Covered by `tests/smoke/ui/test_alerts.py`'s
+interleave. Core refuses an Unlock of a host its built set does not hold (`Covers`); a punch that
+fails is put back and dropped, unless the put-back fails too, when Core keeps the unlock until its
+undo; one sent while an Update runs is queued by Core (issue #1508). Covered by `tests/smoke/ui/test_alerts.py`'s
 `test_addsuppress_{v4,v6}_carves_containing_range_and_spares_sibling`, the
 `test_ip_unlock_double_punch_{v4,v6}_second_punch_keeps_first_carved` pair, and
 `test_ip_unlock_not_currently_blocked_records_nothing`; the update-time proof lives

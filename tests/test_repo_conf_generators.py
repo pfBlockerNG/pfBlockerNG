@@ -237,6 +237,8 @@ def _run_hook(
         # hook writes the HOST's real /usr/local/etc/pkg/fingerprints — silent only
         # where that path happens not to be writable.
         "PFB_FINGERPRINT_DIR": os.path.join(root, "fingerprints", "pfblockerng"),
+        # The hook's restore copy (#4586), staged for the same reason.
+        "PFB_RESTORE_HOOK": os.path.join(root, "pfblockerng_repo_restore.sh"),
     }
     if base_url is not None:
         env["PFB_BASE_URL"] = base_url

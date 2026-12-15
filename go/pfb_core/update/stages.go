@@ -40,15 +40,18 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 	"policy/dnsbl", "extras", "hooks"}
 
 // updaterStateName is the Core Updater's own state in Core's state folder: the feeds earlier Updates left to the apply
-// (worklist.Plan.PendingFeeds), what the last apply that ran to its end was requested to load and remove, and each feed's
-// failed downloads on the day FailuresDay (local date), which the retry cap ingest.skipFeedLimit is compared with. It holds
-// no setting.
+// (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
+// apply's DNSBLIP sets beside the others), whether an apply is owed since one failed and a firewall reload since one could
+// not be launched (issue #4598: Core owns apply retries), and each feed's failed downloads on the day FailuresDay (local
+// date), which the retry cap ingest.skipFeedLimit is compared with. It holds no setting.
 const updaterStateName = "updater.json"
 
 type updaterState struct {
 	PendingFeeds     []string          `json:"pendingFeeds"`
 	Requested        map[string]uint64 `json:"requested,omitempty"`
 	RequestedRemoved []string          `json:"requestedRemoved,omitempty"`
+	ApplyOwed        bool              `json:"applyOwed,omitempty"`
+	ReloadOwed       bool              `json:"reloadOwed,omitempty"`
 	FailuresDay      string            `json:"failuresDay,omitempty"`
 	Failures         map[string]int    `json:"failures,omitempty"` // feed name -> failed downloads on FailuresDay
 }
@@ -61,6 +64,12 @@ func readUpdaterState(dir string) updaterState {
 		return updaterState{}
 	}
 	return st
+}
+
+// ApplyOwed reports whether the Updater's state in dir records an apply that failed (a firewall reload it did not launch
+// included) and that no apply has made good since: Core's scheduler asks for an apply Update that applies it again.
+func ApplyOwed(dir string) bool {
+	return readUpdaterState(dir).ApplyOwed
 }
 
 // lockState takes the lock of the Updater's state in dir, which a reset and the Updater's own saves take around their read
@@ -160,6 +169,13 @@ func (u *updater) workList() error {
 	}
 	if u.program == "" {
 		return errors.New("the loop needs the apply program (--update-cmd)")
+	}
+	// issue #4450: the list folders and the GeoIP share are Core's to make; the package makes the database folder only
+	for _, d := range []string{u.db("original"), u.db("dnsbl"), u.db("deny"), u.db("permit"), u.db("match", "generated"),
+		u.db("native"), u.db("ET"), u.loop.GeoIPDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return fmt.Errorf("the folder %s was not made: %w", d, err)
+		}
 	}
 	u.snap = map[string]map[string]any{}
 	for _, id := range loopProjections {
@@ -392,11 +408,17 @@ func (u *updater) changeDetection() error {
 	if day := loopNow().In(zone).Format(time.DateOnly); u.state.FailuresDay != day {
 		u.state.FailuresDay, u.state.Failures = day, nil
 	}
+	if u.off {
+		// A switched-off package builds nothing, and the pending feeds wait for it to be on again. Its apply runs at once,
+		// whatever the window (owner, 2026-12-11): the window paces Updates, it does not delay switching the package off.
+		u.plan = worklist.Plan{Decision: worklist.Nothing, PendingFeeds: u.pending}
+		return nil
+	}
 	plan, err := worklist.Build(context.Background(), worklist.Input{Trigger: u.req.Trigger, Scope: u.scope(),
 		Force: cmp.Or(u.req.Force, "none"),
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
 		InWindow:      u.inWindow,
-		ExtrasChanged: u.extrasOut.Changed, PendingApply: u.settings.PendingApply(),
+		ExtrasChanged: u.extrasOut.Changed, PendingApply: u.settings.PendingApply(), ApplyOwed: u.state.ApplyOwed,
 		SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
 		GeoIPChanged: u.geoMarker || u.extrasOut.GeoIPChanged, BlacklistDir: u.loop.DBDir,
 		ManifestMissing: u.dnsblActive() && errors.Is(manifestErr, resources.ErrNotFound)})
@@ -433,10 +455,12 @@ func (u *updater) changeDetection() error {
 
 // applyWindow is the rest of stage 7: outside the window nothing is built and the apply only records the pending work.
 func (u *updater) applyWindow() error {
-	switch u.plan.Decision {
-	case worklist.Pending:
+	switch {
+	case u.off:
+		u.sinks.Line(false, "Core Updater: pfBlockerNG is disabled: the apply runs with no IP resource\n")
+	case u.plan.Decision == worklist.Pending:
 		u.sinks.Line(false, "Core Updater: outside the apply window: %d feeds are left to the apply\n", len(u.plan.PendingFeeds))
-	case worklist.Nothing:
+	case u.plan.Decision == worklist.Nothing:
 		u.sinks.Line(false, "Core Updater: nothing is due\n")
 	}
 	return nil
@@ -446,7 +470,7 @@ func (u *updater) applyWindow() error {
 func (u *updater) building() bool { return u.plan.Decision == worklist.Now }
 
 // scope is the Update's scope: a manual Update's, both for any other. A narrow scope runs none of the other side's
-// stages, as today.
+// stages, but a dnsbl one publishes and applies DNSBLIP's sets (issue #4564).
 func (u *updater) scope() string {
 	if u.req.Trigger != "manual" {
 		return "both"
@@ -649,11 +673,13 @@ func (u *updater) ipStage() error {
 }
 
 // publishIP is stages 13 to 16: the IP sets (recompute, suppression, the canonical sets and the Uber unions run inside
-// IPSets.Build), the closing report, and the geo-catalog.
+// IPSets.Build), the closing report, and the geo-catalog. A dnsbl Update builds and publishes DNSBLIP's sets alone, from
+// the lists its DNSBL build just wrote (issue #4564).
 func (u *updater) publishIP() error {
-	if !u.building() || u.scope() == "dnsbl" {
+	if !u.building() {
 		return nil
 	}
+	only := u.scope() == "dnsbl"
 	sets := IPSets{FeedDirs: map[string]string{"ipv4": u.db("original"), "ipv6": u.db("original")}, Folders: u.folders(),
 		StateDir: u.stateDir, Store: u.store}
 	geo, closer, err := CountryLookup(filepath.Join(u.loop.GeoIPDir, "GeoLite2-Country.mmdb"))
@@ -665,14 +691,22 @@ func (u *updater) publishIP() error {
 		u.issues = append(u.issues, apply.Issue{Resource: "geoip", Stage: "dedup", Code: "country_lookup_failed",
 			Message: "the MaxMind country database cannot be opened: dMax and the reputation stage run without a country lookup"})
 	}
+	holes, err := IPHoles(u.store)
+	if err != nil { // as an unreadable manifest's DNSBL unlocks: built without them
+		u.issues = append(u.issues, apply.Issue{Resource: IPHolesID, Stage: "dedup", Code: "ip_unlocks_unreadable",
+			Message: "the temporary IP unlocks cannot all be read, so each one that cannot is blocked again: " + err.Error()})
+	}
 	out, err := sets.Build(context.Background(), IPInput{Settings: u.snap, Changed: u.changed, GeoSets: u.geoSetsOut,
-		DNSBLIP: u.dnsblOut.DNSBLIP})
+		DNSBLIP: u.dnsblOut.DNSBLIP, DNSBLIPOnly: only, Holes: LiveIPHoles(holes, loopNow())})
 	u.ipOut = out
 	u.issues = append(u.issues, out.Issues...)
-	if err != nil {
+	if err == nil && !only {
+		u.closing(out.Closing)
+	}
+	u.lastUpdated()
+	if err != nil || only {
 		return err
 	}
-	u.closing(out.Closing)
 	members, err := GeoCatalog(u.ccDir(), u.loop.ASNTable)
 	switch {
 	case errors.Is(err, fs.ErrNotExist): // no conversion has published one yet
@@ -712,9 +746,23 @@ func (u *updater) closing(s *ipset.Sanity) {
 	}
 }
 
+// applyPrefixes are the id prefixes of what the apply is requested to load within the scope: of a dnsbl Update, DNSBLIP's
+// sets alone (issue #4564).
+func (u *updater) applyPrefixes() []string {
+	switch {
+	case u.off: // the apply takes the package's aliases down
+		return nil
+	case u.scope() == "dnsbl":
+		return []string{apply.DNSBLIPPrefix}
+	}
+	return []string{"geo-catalog", "ip-aggregate/", "ip-set/"}
+}
+
 // request is the apply's version 2 request: every ip-set, ip-aggregate and the geo-catalog the store holds, and every
-// removal, within the scope; or, outside the window, the pending mark alone. Taken from the store, it also hands the apply
-// what an earlier Update published and no apply took. The token is the Updater's own snapshot's.
+// removal, within the scope (applyPrefixes); or, outside the window, the pending mark alone. Taken from the store, it also
+// hands the apply what an earlier Update published and no apply took. While the package is off it lists none of them: the
+// apply takes the package's aliases down. The token is the Updater's own snapshot's, and only an apply Update or a manual
+// Update of both scopes has one (issue #4621).
 func (u *updater) request() (apply.Request, error) {
 	outside := u.plan.Decision == worklist.Pending
 	r := apply.Request{Trigger: u.req.Trigger, Scope: u.scope(), PendingOutsideWindow: outside, Issues: u.issues,
@@ -722,36 +770,38 @@ func (u *updater) request() (apply.Request, error) {
 	if outside {
 		return r, nil
 	}
-	if r.Scope != "dnsbl" {
-		for _, prefix := range []string{"geo-catalog", "ip-aggregate/", "ip-set/"} {
-			ids, err := u.store.IDs(prefix)
-			if err != nil {
-				return r, err
-			}
-			for _, id := range ids {
-				reply, err := u.store.Current(id) // the index alone: the apply reads and checks the bodies itself
-				if err != nil {
-					return r, err
-				}
-				var meta struct {
-					Action    string   `json:"action"`
-					Direction []string `json:"direction"`
-				}
-				if err := json.Unmarshal(reply.Metadata, &meta); err != nil {
-					return r, err
-				}
-				res := apply.Resource{ID: id, Generation: reply.Generation}
-				if id != "geo-catalog" {
-					res.Action, res.Direction, res.Entries = meta.Action, meta.Direction, reply.Entries
-				}
-				r.Resources = append(r.Resources, res)
-			}
-			removed, err := u.store.RemovedIDs(prefix)
-			if err != nil {
-				return r, err
-			}
-			r.Removed = append(r.Removed, removed...)
+	r.Reload = u.state.ReloadOwed
+	if u.req.Lifecycle != "" { // issue #4599: the apply drops the install record this Update carried; a pkgOp alone is the hooks'
+		r.Lifecycle, r.PkgOp = u.req.Lifecycle, u.req.PkgOp
+	}
+	for _, prefix := range u.applyPrefixes() {
+		ids, err := u.store.IDs(prefix)
+		if err != nil {
+			return r, err
 		}
+		for _, id := range ids {
+			reply, err := u.store.Current(id) // the index alone: the apply reads and checks the bodies itself
+			if err != nil {
+				return r, err
+			}
+			var meta struct {
+				Action    string   `json:"action"`
+				Direction []string `json:"direction"`
+			}
+			if err := json.Unmarshal(reply.Metadata, &meta); err != nil {
+				return r, err
+			}
+			res := apply.Resource{ID: id, Generation: reply.Generation}
+			if id != "geo-catalog" {
+				res.Action, res.Direction, res.Entries = meta.Action, meta.Direction, reply.Entries
+			}
+			r.Resources = append(r.Resources, res)
+		}
+		removed, err := u.store.RemovedIDs(prefix)
+		if err != nil {
+			return r, err
+		}
+		r.Removed = append(r.Removed, removed...)
 	}
 	if r.Scope != "ip" {
 		r.DNSBL = u.dnsblOut.DNSBL
@@ -763,7 +813,7 @@ func (u *updater) request() (apply.Request, error) {
 // apply runs (process.RunIndependent: never signalled). Its stdin is the request, its fd 3 a result file of its own,
 // update.log.apply, read with the version 2 rules. Its state is saved first: the plan's pending feeds.
 func (u *updater) applyStage() error {
-	if u.plan.Decision == worklist.Nothing {
+	if u.plan.Decision == worklist.Nothing && !u.off {
 		// Nothing is due, but inside the window the store may hold what an earlier Update published and no apply that
 		// ran to its end was requested to load: it is applied now.
 		waiting, err := u.unrequested()
@@ -821,11 +871,22 @@ func (u *updater) applyStage() error {
 			u.applyErr = fmt.Errorf("the apply failed: exit status %d", status)
 		}
 	}
-	if exit == apply.Succeeded && !req.PendingOutsideWindow && req.Scope != "dnsbl" {
+	if exit == apply.Succeeded && !req.PendingOutsideWindow {
 		u.requested = &req // recorded once the settle reconciled the result
 	}
 	res, err := apply.ReadResult(result, req)
-	if err != nil && !errors.Is(err, apply.ErrCut) {
+	unreadable := err != nil && !errors.Is(err, apply.ErrCut)
+	// a failed apply whose result is not whole may have needed a firewall reload it did not launch (ErrCut's lower bounds)
+	blind := exit == apply.Failed && (err != nil || emptyFile(result))
+	// issue #4598: an apply that failed, or whose result cannot be read, is owed until one succeeds, with the firewall reload
+	// it reported, or may have left, not launched; recorded at once, in one write, whatever follows
+	if exit == apply.Failed || unreadable || res.ReloadOwed {
+		u.state.ApplyOwed, u.state.ReloadOwed = true, u.state.ReloadOwed || res.ReloadOwed || blind
+		if serr := u.saveState(); serr != nil {
+			return errors.Join(u.applyErr, fmt.Errorf("the Updater's state cannot record the apply owed: %w", serr))
+		}
+	}
+	if unreadable {
 		return errors.Join(u.applyErr, fmt.Errorf("the apply's result cannot be read: %w", err))
 	}
 	if err != nil {
@@ -836,14 +897,35 @@ func (u *updater) applyStage() error {
 	return nil
 }
 
-// unrequested reports whether, inside the apply window and outside a dnsbl scope, the store holds an ip-set, ip-aggregate
-// or geo-catalog generation, or a removal, that no apply that ran to its end was requested to load.
+// emptyFile is whether f holds nothing, or cannot be told to hold something.
+func emptyFile(f *os.File) bool {
+	fi, err := f.Stat()
+	return err != nil || fi.Size() == 0
+}
+
+// owe pays the debts applyStage recorded (issue #4598): an owed apply is paid by one of both scopes that succeeded inside the
+// window, an owed firewall reload by any apply that launched one. It reports whether the state changed.
+func (u *updater) owe(res apply.Result) bool {
+	paid := u.state.ApplyOwed && u.requested != nil && u.requested.Scope == "both"
+	reloaded := u.state.ReloadOwed && res.ReloadLaunched
+	if paid {
+		u.state.ApplyOwed = false
+	}
+	if reloaded {
+		u.state.ReloadOwed = false
+	}
+	return paid || reloaded
+}
+
+// unrequested reports whether, inside the apply window, the store holds a generation within the scope (applyPrefixes), or a
+// removal, that no apply that ran to its end was requested to load. An owed apply is not its to start (issue #4598): the
+// scheduler retries it with an apply Update, which builds the DNSBL data this one leaves out.
 func (u *updater) unrequested() (bool, error) {
 	// the window is read again now: the change detection's reading may have gone stale
-	if !schedule.InApplyWindow(loopNow().Unix(), settingText(u.snap["ingest"], "applyWindow"), u.zone) || u.scope() == "dnsbl" {
+	if !schedule.InApplyWindow(loopNow().Unix(), settingText(u.snap["ingest"], "applyWindow"), u.zone) {
 		return false, nil
 	}
-	for _, prefix := range []string{"geo-catalog", "ip-aggregate/", "ip-set/"} {
+	for _, prefix := range u.applyPrefixes() {
 		ids, err := u.store.IDs(prefix)
 		if err != nil {
 			return false, err
@@ -908,16 +990,32 @@ func (u *updater) settle() error {
 	if u.store != nil {
 		errs = append(errs, u.foldDNSBL(), u.store.Sweep())
 	}
+	if u.applied != nil && u.owe(*u.applied) {
+		errs = append(errs, u.saveState())
+	}
 	if err := errors.Join(append(errs, u.applyErr)...); err != nil {
 		return err
 	}
 	// Settled: what the apply was requested to load is not requested again (an id it refused is its own issue to raise),
 	// the plan's pending feeds stand, and the markers whose consumers all succeeded are consumed.
 	if r := u.requested; r != nil {
-		u.state.Requested, u.state.RequestedRemoved = map[string]uint64{}, r.Removed
-		for _, res := range r.Resources {
-			u.state.Requested[res.ID] = res.Generation
+		requested, removed := map[string]uint64{}, slices.Clone(r.Removed)
+		if r.Scope == "dnsbl" { // DNSBLIP's sets alone were requested: what the other applies were requested stands
+			for id, g := range u.state.Requested {
+				if !strings.HasPrefix(id, apply.DNSBLIPPrefix) {
+					requested[id] = g
+				}
+			}
+			for _, id := range u.state.RequestedRemoved {
+				if !strings.HasPrefix(id, apply.DNSBLIPPrefix) {
+					removed = append(removed, id)
+				}
+			}
 		}
+		for _, res := range r.Resources {
+			requested[res.ID] = res.Generation
+		}
+		u.state.Requested, u.state.RequestedRemoved = requested, removed
 	}
 	if err := u.pendingAfter(u.plan.PendingFeeds); err != nil {
 		return err

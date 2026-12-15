@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHELLCHECK_PIN = "v0.11.0"
 SHELLSPEC_PIN = "0.28.1"
 KCOV_PIN = "a39874f938ce13f7a65f253120d1ec946b349ffe"  # the commit tag v43 pointed at
-GO_PIN = "1.27.0"  # the compiler that cross-builds the pfB-DNS payload (issue #3513)
+GO_PIN = "1.27.5"  # the compiler that cross-builds the pfB-DNS payload (issue #3513)
 UV_PIN = "0.13.9"  # the uv that syncs the locked dependency-package toolchain
 
 

@@ -80,12 +80,8 @@ final class ScheduleProducerCanonicalizationTest extends TestCase
 			'schedule_hour' => '2', 'schedule_minute' => '30',
 		], $this->schedule($group));
 		$this->assertArrayNotHasKey('dow', $group);
-
-		$model = pfb_schedule_runtime_model(self::GENERAL, ['ipv4' => [], 'ipv6' => [], 'dnsbl' => [$group]]);
-		$this->assertSame(
-			['weekday' => 3, 'hour' => 2, 'minute' => 30],
-			$model['entries']['dnsbl:easy']['override'] ?? NULL
-		);
+		$this->assertSame(['unbound', 'Weekly'], [$group['action'] ?? NULL, $group['cron'] ?? NULL],
+			'the converted group keeps the action and cadence its schedule entry is built from');
 	}
 
 	public function testEasyListNonWeeklyOrInvalidWeekdayInheritsDefault(): void
@@ -103,10 +99,6 @@ final class ScheduleProducerCanonicalizationTest extends TestCase
 		], $this->schedule($invalid));
 		$this->assertArrayNotHasKey('dow', $daily);
 		$this->assertArrayNotHasKey('dow', $invalid);
-
-		$model = pfb_schedule_runtime_model(self::GENERAL, ['ipv4' => [], 'ipv6' => [], 'dnsbl' => [$daily]]);
-		$this->assertArrayHasKey('dnsbl:easy', $model['entries']);
-		$this->assertNull($model['entries']['dnsbl:easy']['override']);
 	}
 
 	public function testWizardGroupsInheritDefaultWithCompleteCanonicalRecords(): void
@@ -122,12 +114,9 @@ final class ScheduleProducerCanonicalizationTest extends TestCase
 		$this->assertSame($expected, $this->schedule($dnsbl));
 		$this->assertArrayNotHasKey('dow', $ipv4);
 		$this->assertArrayNotHasKey('dow', $dnsbl);
-
-		$model = pfb_schedule_runtime_model(self::GENERAL, ['ipv4' => [$ipv4], 'ipv6' => [], 'dnsbl' => [$dnsbl]]);
-		$this->assertArrayHasKey('ipv4:wizard_v4', $model['entries']);
-		$this->assertArrayHasKey('dnsbl:wizard', $model['entries']);
-		$this->assertNull($model['entries']['ipv4:wizard_v4']['override']);
-		$this->assertNull($model['entries']['dnsbl:wizard']['override']);
+		$this->assertSame(['Deny_Outbound', '01hour'], [$ipv4['action'] ?? NULL, $ipv4['cron'] ?? NULL], 'the wizard IPv4 group schedules hourly');
+		$this->assertNotEmpty($ipv4['row'] ?? [], 'the wizard IPv4 group keeps its feed row');
+		$this->assertNotEmpty($dnsbl['row'] ?? [], 'the wizard DNSBL group keeps its feed row');
 	}
 
 	public function testProducerFallbacksCanonicalizeInvalidGeneralTokens(): void

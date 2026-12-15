@@ -14,6 +14,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
 // Paths are pfB-DNS's files as Core is given them (its --dns-* flags): they never change while Core runs.
@@ -81,12 +82,14 @@ type Socket struct {
 type Gateway struct {
 	paths  Paths
 	source func() decider.Options // what a boot loads: the snapshot file, Core's settings and unlocks, read when the boot begins
-	booted func(decider.Options)  // told, once a boot serves, what it booted from
-	binder Binder
-	notify func(text string) // the user's notices (a forwarding fallback); nil: logged only
-	logf   func(format string, args ...any)
-	seams  seams // a test's
-	timer  func(d time.Duration) (<-chan time.Time, func() bool)
+	// settings is the dns and policy/dnsbl projections Core holds now: what DNSBL Control commands are judged by while none serves
+	settings func() (dns, policy map[string]any)
+	booted   func(decider.Options) // told, once a boot serves, what it booted from
+	binder   Binder
+	notify   func(text string) // the user's notices (a forwarding fallback); nil: logged only
+	logf     func(format string, args ...any)
+	seams    seams // a test's
+	timer    func(d time.Duration) (<-chan time.Time, func() bool)
 
 	mu     sync.Mutex
 	want   *Config
@@ -102,7 +105,10 @@ type Gateway struct {
 	applied uint64  // the latest reconfigure generation whose step ended: the status reports it (#4303)
 	outcome Outcome // what the latest step for a generation came to (#4459)
 
-	overlay sync.Mutex // the decider's overlay calls, and the worker's stop of the server that holds the decider
+	overlay sync.Mutex        // the decider's overlay calls, and the worker's stop of the server that holds the decider
+	held    decider.Held      // what DNSBL Control commands set (#4584): every server's decider takes it before its first query
+	control overlay           // the decider commands and settings go to, from before it answers its first query until its stop; under overlay
+	given   [2]map[string]any // the dns and policy/dnsbl projections control last took; none after one it refused; under overlay
 	kick    chan struct{}
 	done    chan struct{}
 }
@@ -113,14 +119,14 @@ const (
 )
 
 // NewGateway is a Gateway over paths that serves nothing until Apply; its goroutine runs until Stop.
-func NewGateway(paths Paths, source func() decider.Options, booted func(decider.Options), binder Binder, notify func(string),
+func NewGateway(paths Paths, source func() decider.Options, settings func() (dns, policy map[string]any), booted func(decider.Options), binder Binder, notify func(string),
 	logf func(format string, args ...any)) *Gateway {
-	return newGatewayWith(paths, source, booted, binder, notify, logf, seams{})
+	return newGatewayWith(paths, source, settings, booted, binder, notify, logf, seams{})
 }
 
-func newGatewayWith(paths Paths, source func() decider.Options, booted func(decider.Options), binder Binder, notify func(string),
+func newGatewayWith(paths Paths, source func() decider.Options, settings func() (dns, policy map[string]any), booted func(decider.Options), binder Binder, notify func(string),
 	logf func(format string, args ...any), s seams) *Gateway {
-	g := &Gateway{paths: paths, source: source, booted: booted, binder: binder, notify: notify, logf: logf, seams: s,
+	g := &Gateway{paths: paths, source: source, settings: settings, booted: booted, binder: binder, notify: notify, logf: logf, seams: s,
 		timer: s.bootTimer, kick: make(chan struct{}, 1), done: make(chan struct{})}
 	if g.timer == nil {
 		g.timer = wallTimer
@@ -255,6 +261,7 @@ func (g *Gateway) step(want *Config, gen uint64) error {
 			g.outcome.State = "starting"
 		}
 		g.mu.Unlock()
+		g.control = nil
 		cur.shutdown()
 		g.overlay.Unlock()
 		g.awaitClose(cur)
@@ -299,7 +306,10 @@ func (g *Gateway) step(want *Config, gen uint64) error {
 		return err
 	}
 	if stale {
+		g.overlay.Lock()
+		g.control = nil
 		srv.shutdown()
+		g.overlay.Unlock()
 		g.awaitClose(srv)
 		g.release()
 		return nil
@@ -383,16 +393,17 @@ func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struc
 	cfg.acl, cfg.statsDir, cfg.logDir, cfg.maxmindDB = &g.acl, g.paths.StatsDir, g.paths.LogDir, g.paths.MaxmindDB
 	cfg.source, cfg.interrupt, cfg.seams = opts, interrupt, g.seams
 	fwd := c.Forward
-	cfg.forward, cfg.notify, cfg.binder = &fwd, g.notify, g.binder
+	cfg.forward, cfg.notify, cfg.binder, cfg.ready = &fwd, g.notify, g.binder, g.hold
 	return cfg
 }
 
 // overlay is what the real decider takes from Core while it serves (decider.Frontend).
 type overlay interface {
-	Reload(unlocks []string) error
+	Reload(unlocks []dnsbl.Unlock) error
 	SetSettings(dns, policy map[string]any) error
-	SetUnlocks(unlocks []string)
+	SetUnlocks(unlocks []dnsbl.Unlock)
 	Control(command ...string) (applied bool, message string, err error)
+	Hold(h *decider.Held, dns, policy map[string]any) error
 	DNSBL() *decider.DNSBLStatus
 }
 
@@ -408,9 +419,10 @@ func (g *Gateway) decider() overlay {
 	return o
 }
 
-// Reload loads the snapshot file again, with unlocks, the temporary unlocks Core holds now: Core's Update is done. A snapshot
-// that does not load keeps the generation served; the decider logs which. Not serving: nothing (the next boot reads it).
-func (g *Gateway) Reload(unlocks []string) bool {
+// Reload loads the snapshot file again, with unlocks, the temporary unlocks and locks Core holds now: Core's Update is done. A
+// snapshot that does not load keeps the base served, with unlocks; the decider logs which. Not serving: nothing (the next boot
+// reads it).
+func (g *Gateway) Reload(unlocks []dnsbl.Unlock) bool {
 	g.overlay.Lock()
 	defer g.overlay.Unlock()
 	if d := g.decider(); d != nil {
@@ -420,18 +432,41 @@ func (g *Gateway) Reload(unlocks []string) bool {
 	return false
 }
 
-// SetSettings serves Core's dns and policy/dnsbl projections now; false when nothing serves them.
+// hold gives fe, booted and not answering yet, the DNSBL Control state, and has the commands and settings from here on go to it. The
+// settings are read again: what is held may rest on newer ones than the boot began with.
+func (g *Gateway) hold(fe frontend) {
+	g.overlay.Lock()
+	defer g.overlay.Unlock()
+	if d, ok := fe.(overlay); ok {
+		dns, policy := g.settings()
+		g.control, g.given = d, [2]map[string]any{dns, policy}
+		if d.Hold(&g.held, dns, policy) != nil {
+			g.given = [2]map[string]any{}
+		}
+	}
+}
+
+// SetSettings serves Core's dns and policy/dnsbl projections now; false when nothing serves them: what they change of the DNSBL
+// Control state held is changed all the same.
 func (g *Gateway) SetSettings(dns, policy map[string]any) (bool, error) {
 	g.overlay.Lock()
 	defer g.overlay.Unlock()
-	if d := g.decider(); d != nil {
-		return true, d.SetSettings(dns, policy)
+	if g.control != nil {
+		given := [2]map[string]any{dns, policy}
+		if reflect.DeepEqual(given, g.given) { // taking them again would empty the decision cache for nothing
+			return true, nil
+		}
+		err := g.control.SetSettings(dns, policy)
+		if g.given = given; err != nil {
+			g.given = [2]map[string]any{}
+		}
+		return true, err
 	}
-	return false, nil
+	return false, g.held.SetSettings(dns, policy)
 }
 
-// SetUnlocks serves the temporary unlocks Core holds now, the whole set; false when nothing serves them.
-func (g *Gateway) SetUnlocks(unlocks []string) bool {
+// SetUnlocks serves the temporary unlocks and locks Core holds now, the whole set; false when nothing serves them.
+func (g *Gateway) SetUnlocks(unlocks []dnsbl.Unlock) bool {
 	g.overlay.Lock()
 	defer g.overlay.Unlock()
 	if d := g.decider(); d != nil {
@@ -516,16 +551,16 @@ func (g *Gateway) Status() (Status, error) {
 	return st, nil
 }
 
-// Control applies one DNSBL Control command (decider.Frontend.Control) to the serving decider, and returns once it is applied.
-// Not serving: ErrNotServing.
-func (g *Gateway) Control(command ...string) (bool, string, error) {
+// Control runs one DNSBL Control command (decider.Frontend.Control) and reports whether it is live: applied to the serving decider
+// once it returns. Otherwise it is judged by the settings Core holds, and held for the next one.
+func (g *Gateway) Control(command ...string) (applied, live bool, message string, err error) {
 	g.overlay.Lock()
 	defer g.overlay.Unlock()
-	if d := g.decider(); d != nil {
-		return d.Control(command...)
+	if g.control != nil {
+		applied, message, err = g.control.Control(command...)
+		return applied, true, message, err
 	}
-	return false, "", ErrNotServing
+	dns, policy := g.settings()
+	applied, message, err = g.held.Control(dns, policy, command...)
+	return applied, false, message, err
 }
-
-// ErrNotServing is a Control while pfB-DNS serves nothing.
-var ErrNotServing = errors.New("pfB-DNS is not serving")

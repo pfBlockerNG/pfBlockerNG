@@ -288,8 +288,8 @@ func (m *pfbUnbound) seen(event dnsblEvent) bool {
 	return duplicate
 }
 
-// getDetailsDnsbl logs the block `dnsbl` that operate() served for the query, unless the block is silent (python_nolog
-// for a VIP block, log type 2, 4 or 6). A nil dnsbl is UNSET, a defensive no-op. groupEpoch is the group's counter
+// getDetailsDnsbl logs the block `dnsbl` that operate() served for the query, unless the block is silent (log type
+// 2, 4 or 6). A nil dnsbl is UNSET, a defensive no-op. groupEpoch is the group's counter
 // authority from the query's snapshot: the group counter is enqueued, silent or not, only under it.
 func (m *pfbUnbound) getDetailsDnsbl(mType string, qinfo *queryInfo, qstate *moduleQstate, kwargs *logKwargs, dnsbl *dnsblDecision, groupEpoch string) bool {
 	var qName string
@@ -362,7 +362,7 @@ func (m *pfbUnbound) getDetailsDnsbl(mType string, qinfo *queryInfo, qstate *mod
 }
 
 // logIdnAlert logs an ADR-08 Confusable-mode ALERT (the name still resolves) in a block's shape, b_type Homoglyph_Alert
-// and b_eval the dual form. No python_nolog or log-type gate, and no duplicate check.
+// and b_eval the dual form. No log-type gate, and no duplicate check.
 func (m *pfbUnbound) logIdnAlert(qName, qIP string, alert idnAlert, qType, transport, listenerIP, listenerInterface string) {
 	listenerIP, listenerInterface = getQListener(nil, &logKwargs{listenerIP: listenerIP, listenerInterface: listenerInterface})
 	if qIP == "Unknown" {

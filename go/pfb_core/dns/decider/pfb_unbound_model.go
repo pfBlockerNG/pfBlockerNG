@@ -67,6 +67,8 @@ type blockEntry struct {
 	// that blocked it before the '.host^' was written, or nil (Python's "apex": False) when none did.
 	subdomainsOnly bool
 	apex           *blockEntry
+	// regex marks a dataDB entry a regex rule was folded into, alone or with exact lines.
+	regex bool
 }
 
 func blockEntryBand(entry *blockEntry) int {
@@ -199,6 +201,7 @@ type snapshot struct {
 	dataDB           map[string]*blockEntry
 	zoneDB           map[string]*blockEntry
 	whiteDB          map[string]whiteEntry
+	lockDB           map[string]bool // the temporary locks (true) and unlocks (false) Core holds; nil without a lock (issue #1508)
 	regexDB          *regexDB
 	allowRegexDB     *regexDB
 	userRegexDB      *regexDB
@@ -230,6 +233,7 @@ type snapshot struct {
 	freshSafeSearch bool
 	gpListDB        map[string]int
 	gpNetDB         []netip.Prefix
+	gpConfigured    map[string]int // the settings' own gpListDB, which control commands leave as it is (Held)
 	settings        *pfbSettings
 
 	// carryRuntime marks a snapshot a reload built from the files: noAAAADB, safeSearchDB, gpListDB and gpNetDB are runtime
@@ -272,6 +276,7 @@ type matcherContainers struct {
 	dataDB               map[string]*blockEntry
 	zoneDB               map[string]*blockEntry
 	whiteDB              map[string]whiteEntry
+	lockDB               map[string]bool
 	regexDB              *regexDB
 	allowRegexDB         *regexDB
 	userRegexDB          *regexDB
@@ -290,6 +295,7 @@ func (s *snapshot) containers() matcherContainers {
 		dataDB:               s.dataDB,
 		zoneDB:               s.zoneDB,
 		whiteDB:              s.whiteDB,
+		lockDB:               s.lockDB,
 		regexDB:              s.regexDB,
 		allowRegexDB:         s.allowRegexDB,
 		userRegexDB:          s.userRegexDB,
@@ -405,14 +411,25 @@ type lruItem[V any] struct {
 	value V
 }
 
-// lruCache is the bounded, LRU-evicting store for decisionDB. Recency is bumped on both get and set; once maxsize
-// is exceeded the least-recently-used entry is evicted (maxsize <= 0: unbounded). Python takes the lock only when
-// the module runs threaded; an uncontended sync.Mutex costs nothing, so every operation takes it.
+// lruCache is the bounded, LRU-evicting store for decisionDB: get and set bump recency, and past bound() the
+// least-recently-used entry is evicted. Python locks only when threaded; an uncontended sync.Mutex costs nothing, so
+// every operation takes it.
 type lruCache[V any] struct {
 	mu      sync.Mutex
 	maxsize int
 	items   map[string]*list.Element // Value is *lruItem[V]
 	order   *list.List               // front = least recently used
+}
+
+// decisionDBMaxDefault is the decision cache's size when none is configured, and its bound for a maximum of 0 or below.
+const decisionDBMaxDefault = 10000
+
+// bound is the most entries the cache holds; the caller holds c.mu.
+func (c *lruCache[V]) bound() int {
+	if c.maxsize > 0 {
+		return c.maxsize
+	}
+	return decisionDBMaxDefault
 }
 
 func newLruCache[V any](maxsize int) *lruCache[V] {
@@ -440,7 +457,7 @@ func (c *lruCache[V]) set(key string, value V) {
 	} else {
 		c.items[key] = c.order.PushBack(&lruItem[V]{key: key, value: value})
 	}
-	if 0 < c.maxsize && c.maxsize < len(c.items) {
+	if len(c.items) > c.bound() {
 		oldest := c.order.Front()
 		c.order.Remove(oldest)
 		delete(c.items, oldest.Value.(*lruItem[V]).key)
@@ -492,7 +509,7 @@ func (c *lruCache[V]) resize(maxsize int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.maxsize = maxsize
-	for 0 < c.maxsize && c.maxsize < len(c.items) {
+	for len(c.items) > c.bound() {
 		oldest := c.order.Front()
 		c.order.Remove(oldest)
 		delete(c.items, oldest.Value.(*lruItem[V]).key)
@@ -630,6 +647,18 @@ func whitelistLookupDomain(name string, whiteDB map[string]whiteEntry) (bool, bo
 		}
 	}
 	return false, false
+}
+
+// lockedDomain reports whether a temporary lock covers name: the closest entry that reaches name is a lock (issue #1508).
+// lockDB holds the temporary locks (true), which reach the names below them, and unlocks (false), which reach only
+// themselves and their www.
+func lockedDomain(name string, lockDB map[string]bool) bool {
+	for q := range iterDomainSuffixes(name) {
+		if lock, ok := lockDB[q]; ok && (lock || q == name || name == "www."+q) {
+			return lock
+		}
+	}
+	return false
 }
 
 func whitelistCheckDomain(name string, whiteDB map[string]whiteEntry) bool {

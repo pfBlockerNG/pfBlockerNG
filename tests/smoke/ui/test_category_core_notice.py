@@ -3,8 +3,8 @@
 Core reads the IP and DNSBL groups through its settings adapter; the Groups editor and the group list tell Core once
 their write succeeded. With Core serving, a Groups editor save leaves Core at the revision config.xml projects, holding
 the saved group in the adapter's read. With Core stopped, a group list delete is written anyway and DNS General shows
-that Core has not read the settings yet; a started Core reads them, and the next tick clears the notice. The oracle is
-Core's own answer and config.xml read back over SSH, never the HTTP body.
+that Core has not read the settings yet; a started Core reads them, and the next maintenance clears the notice.
+The oracle is Core's own answer and config.xml read back over SSH, never the HTTP body.
 """
 
 from __future__ import annotations
@@ -16,7 +16,15 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
-from ..test_smoke_core_api import CORE_RC, await_core_up, config_revision, core_dns, php_json, run_tick, tell_core
+from ..test_smoke_core_api import (
+    CORE_RC,
+    await_core_up,
+    config_revision,
+    core_dns,
+    php_json,
+    run_maintenance,
+    tell_core,
+)
 from .render_oracle import PhpErrorLogGuard, evaluate_render
 from .test_blacklist import BLACKLIST_PAGE, CFG_ROOT, _direct_post, _save_payload
 from .test_category import CATEGORY_PAGE, IPV4_LISTS, _ajax_post, _restore_lists, _seed_single_ipv4_row, _snapshot_lists
@@ -98,7 +106,7 @@ def test_a_group_delete_with_core_stopped_is_written_and_says_core_does_not_have
 
     Given: an IPv4 group in config.xml and in Core, then Core stopped
     When:  the group list deletes it
-    Then:  config.xml no longer holds it and DNS General shows the notice; a started Core reads it, a tick clears it
+    Then:  config.xml drops it and DNS General shows the notice; a started Core reads it, maintenance clears it
     """
     vm = smoke_vm
     alias = "pfbcorefeed"
@@ -124,7 +132,7 @@ def test_a_group_delete_with_core_stopped_is_written_and_says_core_does_not_have
             assert start.returncode == 0, f"{CORE_RC} start failed: {start.stdout}{start.stderr}"
             await_core_up(vm)
             assert _core_revision(vm) == config_revision(vm), "a started Core reads config.xml as the delete left it"
-            run_tick(vm)
+            run_maintenance(vm)
             assert NOTICE not in _render(vm, webui), "Core holds the settings: the notice must be gone"
         finally:
             _restore_lists(vm, snap)
@@ -133,7 +141,7 @@ def test_a_group_delete_with_core_stopped_is_written_and_says_core_does_not_have
 def test_a_blacklist_save_with_core_serving_leaves_core_at_the_revision_config_xml_projects(
     smoke_vm: SmokeVM, webui: WebUI, core_serving: None
 ) -> None:
-    """Core reads a Blacklist save at once, not at the next tick: its scheduler plans ``extra:bl`` from these fields.
+    """Core reads a Blacklist save at once, not at the next maintenance: it plans ``extra:bl`` from these fields.
 
     Given: Core serving at config.xml's revision
     When:  the Blacklist page saves a new update frequency

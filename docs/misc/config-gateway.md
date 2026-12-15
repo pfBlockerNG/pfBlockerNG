@@ -226,6 +226,10 @@ Authorization = property of **write**, not call site (generalises
   - **`pfb_cache` retired (issue #3701):** the Resolver cache backup/restore option,
     runtime mirror and reload argument are removed. The migration deletes only the current
     DNSBL preference; saved settings-family snapshots, including 3.3, remain unchanged.
+  - **`dnsbl/pfb_py_cache_max` range (issue #4607):** the decision-cache maximum accepts a whole number
+    from 1000 to 5000000, or blank for the 10000 default; there is no "unlimited" 0. The
+    `issue4607-decision-cache-max-range` migration resets a stored value outside that range to `10000`, and the
+    page shows such a value (a restored pre-fix backup skips the migration) as `10000`.
   - **`dns/pfb_dns` → `PfbToggle`** (issue #3515, pfB-DNS, mirror `$pfb['pfb_dns']`; section `dns` =
     `installedpackages/pfblockerngdns/config/0`, the pfB-DNS settings' own, on **DNS > General**): default Off, sync `policy` (the only `dns` key that syncs, #3770); opt-in,
     pfBlockerNG DNS proxy in front of the DNS Resolver. DNSBL runs only through it, so DNSBL
@@ -721,7 +725,7 @@ Distinct from per-path foreign-key list above: `RequireConfigGatewaySniff` exclu
 originally because `pfblockerng_extra.inc` hosts `PfbConfig` itself (gateway can't call
 through itself) and `pfblockerng_migrate.inc` predates registry. `pfblockerng_extra.inc` has
 since grown well beyond gateway — also hosts real dispatch/scheduling logic (e.g.
-ADR-43 due-ledger API and `pfblockerng_tick()`). That code is registered-field-adjacent (reads
+ADR-43 due-ledger API and `pfblockerng_maintenance()`). That code is registered-field-adjacent (reads
 `pfb_interval`/`pfb_quiet_hours` via `PfbConfig::read()` already) but sniff
 cannot enforce it there — any new code landing in this file must self-police `PfbConfig` usage for
 registered keys (direct `config_get_path`/`config_set_path` on one is rule violation sniff

@@ -67,11 +67,11 @@ final class SourceScanningWiringPolicyTest extends TestCase
 		'DnsblRegexEntryErrorTest.php' => 'executes the shipped Python helper',
 		'FeedsDiscontinuedTest.php' => 'parses the shipped JSON feed catalogue',
 		'HookEditorDeleteTest.php' => 'requires and calls the page-only include',
+		'MaintenanceLogTest.php' => 'calls the bootstrap-loaded entrypoint',
 		'PrivPageMatchesTest.php' => 'requires shipped privilege data',
 		'RequireConfigGatewaySniffTest.php' => 'whole-tree PHPCS analyzer contract',
 		'SourceScanningWiringPolicyTest.php' => 'comment-mutation audit harness, not a wiring assertion',
 		'SrcPhpDeprecationLintTest.php' => 'whole-tree PHP lint contract',
-		'TickEntrypointTest.php' => 'calls the bootstrap-loaded entrypoint',
 	];
 
 	private const BEHAVIORAL = [

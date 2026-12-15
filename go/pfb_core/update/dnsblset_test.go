@@ -17,8 +17,10 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
@@ -477,6 +479,7 @@ func TestARemovedFeedIsCleanedUpAndDNSBLOffRemovesEveryResource(t *testing.T) {
 	for _, name := range []string{"Keep", "Gone", "Dis", "UT1_x"} {
 		staged(t, s, name, strings.ToLower(name)+".example")
 		touch(t, filepath.Join(s.FeedDir, name+".orig"), "raw\n")
+		touch(t, filepath.Join(s.FeedDir, name+".orig.changed"), "1700000000") // issue #4708: its change stamp goes with it
 	}
 	touch(t, filepath.Join(s.FeedDir, "README"), "not a feed\n")
 	touch(t, filepath.Join(s.FeedDir, "Keep_b.orig"), "raw\n")
@@ -503,7 +506,7 @@ func TestARemovedFeedIsCleanedUpAndDNSBLOffRemovesEveryResource(t *testing.T) {
 	for i := range left {
 		left[i] = filepath.Base(left[i])
 	}
-	if want := []string{"Keep.orig", "Keep.parsed.ndjson", "Keep_b.orig", "README"}; !slices.Equal(left, want) {
+	if want := []string{"Keep.orig", "Keep.orig.changed", "Keep.parsed.ndjson", "Keep_b.orig", "README"}; !slices.Equal(left, want) {
 		t.Errorf("feed folder = %q, want %q", left, want)
 	}
 	held, _ := s.Store.IDs("dnsbl/")
@@ -527,13 +530,15 @@ func TestARemovedFeedIsCleanedUpAndDNSBLOffRemovesEveryResource(t *testing.T) {
 	}
 }
 
-// Scenario: an Update that re-locks a temporary unlock changed DNSBL (issue #517): its post hook's PFB_DNSBL_CHANGED says so.
+// Scenario: an Update keeps every temporary unlock until its expiry (issue #1508), and one that ends an expired unlock
+// changed DNSBL (issue #517): its post hook's PFB_DNSBL_CHANGED says so.
 //
 // GIVEN a published DNSBL build and no feed change
 // WHEN the same build runs again, THEN the manifest keeps its generation and nothing changed;
-// WHEN Core holds a temporary unlock and the build runs, THEN the build re-locks it and reports the change, though no feed
-// of any group was parsed.
-func TestABuildThatRelocksAnUnlockReportsADNSBLChange(t *testing.T) {
+// WHEN Core holds an unexpired and an expired unlock and the build runs, THEN the build keeps the unexpired one, with its
+// type and expiry, ends the expired one and reports the change, though no feed of any group was parsed;
+// WHEN the build runs once more, THEN it keeps the unexpired unlock again and reports no change.
+func TestABuildKeepsAnUnexpiredUnlockAndEndsAnExpiredOne(t *testing.T) {
 	t.Parallel()
 	s := dnsblTree(t)
 	staged(t, s, "Keep", "keep.example")
@@ -549,19 +554,217 @@ func TestABuildThatRelocksAnUnlockReportsADNSBLChange(t *testing.T) {
 		t.Error("before: a build over unchanged feeds and settings reports a DNSBL change")
 	}
 
-	if _, ok, err := dnsbl.SetUnlocks(s.Store, []dnsbl.Unlock{{Domain: "x.example", Type: "DNSBL"}}); !ok || err != nil {
-		t.Fatalf("SetUnlocks = %t, %v; want the unlock kept", ok, err)
+	live := dnsbl.Unlock{Domain: "live.example", Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix()}
+	expired := dnsbl.Unlock{Domain: "expired.example", Type: "DNSBL", Expires: time.Now().Add(-time.Minute).Unix()}
+	if _, ok, err := dnsbl.SetUnlocks(s.Store, []dnsbl.Unlock{expired, live}); !ok || err != nil {
+		t.Fatalf("SetUnlocks = %t, %v; want the unlocks kept", ok, err)
 	}
 	if out, err = s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
 		t.Fatal(err)
 	}
-	if unlocks, err := dnsbl.Unlocks(s.Store); err != nil || len(unlocks) != 0 {
-		t.Fatalf("Unlocks = %v, %v; want the build to re-lock it", unlocks, err)
+	if unlocks, err := dnsbl.Unlocks(s.Store); err != nil || !slices.Equal(unlocks, []dnsbl.Unlock{live}) {
+		t.Fatalf("Unlocks = %v, %v; want the build to keep %v alone", unlocks, err, live)
 	}
 	if slices.ContainsFunc(out.DNSBL.Groups, func(g apply.Group) bool { return g.Changed }) {
 		t.Errorf("groups = %+v: no feed was parsed, so no group changed", out.DNSBL.Groups)
 	}
 	if !out.Changed {
-		t.Error("a build that re-locked an unlock reports no DNSBL change: the post hook would say PFB_DNSBL_CHANGED=0")
+		t.Error("a build that ended an expired unlock reports no DNSBL change: the post hook would say PFB_DNSBL_CHANGED=0")
+	}
+
+	if out, err = s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
+		t.Fatal(err)
+	}
+	if unlocks, err := dnsbl.Unlocks(s.Store); err != nil || !slices.Equal(unlocks, []dnsbl.Unlock{live}) {
+		t.Errorf("a second build: Unlocks = %v, %v; want %v kept", unlocks, err, live)
+	}
+	if out.Changed {
+		t.Error("a build that kept the same unexpired unlock reports a DNSBL change")
+	}
+}
+
+// Scenario: whitelisting a domain ends its temporary unlock in the same publication as the whitelist entry (issue #1508), so
+// the domain is never blocked between the two: pfB-DNS reads the whitelist as the build gives it, exact, without "www." and
+// through a wildcard entry for the domain or a parent.
+//
+// GIVEN live unlocks of w.example, sub.wild.example, wild.example, www.apex.example, notwild.example and other.example
+// WHEN the whitelist lists w.example, .wild.example and apex.example and the build runs
+// THEN only the unlocks of notwild.example and other.example, which no whitelist entry covers, are kept.
+func TestABuildEndsTheUnlocksTheWhitelistCovers(t *testing.T) {
+	t.Parallel()
+	s := dnsblTree(t)
+	staged(t, s, "Keep", "keep.example")
+	before := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(nil))
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: before}); err != nil {
+		t.Fatal(err)
+	}
+	soon := time.Now().Add(time.Hour).Unix()
+	var unlocks []dnsbl.Unlock
+	for _, d := range []string{"w.example", "sub.wild.example", "wild.example", "www.apex.example", "notwild.example", "other.example"} {
+		unlocks = append(unlocks, dnsbl.Unlock{Domain: d, Type: "DNSBL", Expires: soon})
+	}
+	if _, ok, err := dnsbl.SetUnlocks(s.Store, unlocks); !ok || err != nil {
+		t.Fatalf("SetUnlocks = %t, %v", ok, err)
+	}
+	if got, _ := dnsbl.Unlocks(s.Store); len(got) != 6 {
+		t.Fatalf("before: Unlocks = %v, want all six", got)
+	}
+
+	whitelist := []any{map[string]any{"domain": "w.example"}, map[string]any{"domain": ".wild.example"}, map[string]any{"domain": "apex.example"}}
+	after := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(map[string]any{"whitelist": whitelist}))
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: after}); err != nil {
+		t.Fatal(err)
+	}
+	want := []dnsbl.Unlock{{Domain: "notwild.example", Type: "DNSBL", Expires: soon}, {Domain: "other.example", Type: "DNSBL", Expires: soon}}
+	if got, err := dnsbl.Unlocks(s.Store); err != nil || !slices.Equal(got, want) {
+		t.Errorf("Unlocks = %v, %v; want %v", got, err, want)
+	}
+}
+
+// Scenario: a build ends an unlock only when the whitelist it publishes allows every name the unlock allows, as pfB-DNS
+// reads both (issue #1508): each entry and each unlock lose one leading "www." and their case, and a wildcard entry allows
+// its domain and every name under it. An unlock the whitelist does not cover stays until its expiry.
+func TestABuildEndsAnUnlockOnlyWhenTheWhitelistAllowsAllItAllows(t *testing.T) {
+	t.Parallel()
+	s := dnsblTree(t)
+	staged(t, s, "Keep", "keep.example")
+	before := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(nil))
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: before}); err != nil {
+		t.Fatal(err)
+	}
+	soon := time.Now().Add(time.Hour).Unix()
+	var unlocks []dnsbl.Unlock
+	for _, d := range []string{
+		"bare.example",         // covered: the entry www.bare.example is read as bare.example
+		"UPPER.example",        // covered: the entry upper.example, whatever the case
+		"www.www.apex.example", // kept: read as www.apex.example, which the entry www.apex.example (read as apex.example) does not allow
+		"www.narrow.example",   // kept: read as narrow.example, which the wildcard .www.narrow.example does not allow
+		"sub.exact.example",    // kept: the entry exact.example is no wildcard
+		".exact.example",       // kept: a wildcard unlock allows the subdomains, which the entry exact.example does not
+	} {
+		unlocks = append(unlocks, dnsbl.Unlock{Domain: d, Type: "DNSBL", Expires: soon})
+	}
+	if _, ok, err := dnsbl.SetUnlocks(s.Store, unlocks); !ok || err != nil {
+		t.Fatalf("SetUnlocks = %t, %v", ok, err)
+	}
+
+	var whitelist []any
+	for _, d := range []string{"www.bare.example", "upper.example", "www.apex.example", ".www.narrow.example", "exact.example"} {
+		whitelist = append(whitelist, map[string]any{"domain": d})
+	}
+	after := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(map[string]any{"whitelist": whitelist}))
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: after}); err != nil {
+		t.Fatal(err)
+	}
+	var want []dnsbl.Unlock
+	for _, d := range []string{".exact.example", "sub.exact.example", "www.narrow.example", "www.www.apex.example"} { // in row order
+		want = append(want, dnsbl.Unlock{Domain: d, Type: "DNSBL", Expires: soon})
+	}
+	if got, err := dnsbl.Unlocks(s.Store); err != nil || !slices.Equal(got, want) {
+		t.Errorf("Unlocks = %v, %v; want %v", got, err, want)
+	}
+}
+
+// Scenario: a manifest body that cannot be read does not stop an Update: the build publishes its new manifest, keeps no
+// unlock (pfB-DNS serves none it cannot read either), and reports that it kept none.
+func TestABuildOverAnUnreadableManifestPublishesWithoutTheUnlocks(t *testing.T) {
+	t.Parallel()
+	s := dnsblTree(t)
+	staged(t, s, "Keep", "keep.example")
+	settings := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(nil))
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := dnsbl.SetUnlocks(s.Store, []dnsbl.Unlock{{Domain: "live.example", Type: "DNSBL", Expires: time.Now().Add(time.Hour).Unix()}}); !ok || err != nil {
+		t.Fatalf("SetUnlocks = %t, %v", ok, err)
+	}
+	damaged, err := filepath.Glob(filepath.Join(filepath.Dir(s.FeedDir), "store", "dnsbl~manifest.*.body"))
+	if err != nil || len(damaged) != 1 {
+		t.Fatalf("manifest body files %q, %v", damaged, err)
+	}
+	if err := os.WriteFile(damaged[0], []byte("garbage\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dnsbl.Unlocks(s.Store); err == nil {
+		t.Fatal("before: the damaged manifest's unlocks read without an error")
+	}
+
+	out, err := s.Build(context.Background(), DNSBLInput{Settings: settings})
+	if err != nil {
+		t.Fatalf("Build over an unreadable manifest: %v", err)
+	}
+	if got, err := dnsbl.Unlocks(s.Store); err != nil || len(got) != 0 {
+		t.Errorf("after: Unlocks = %v, %v; want none and no error", got, err)
+	}
+	if !slices.ContainsFunc(out.Issues, func(i apply.Issue) bool { return i.Code == "dnsbl_unlocks_unreadable" }) {
+		t.Errorf("Issues = %+v, want one saying the unlocks were not kept", out.Issues)
+	}
+}
+
+// Scenario: a build keeps the unexpired temporary lock of a whitelisted domain (a Relock beats the whitelist, issue #1508),
+// and ends it at its expiry.
+func TestABuildKeepsTheTemporaryLockOfAWhitelistedDomainUntilItsExpiry(t *testing.T) {
+	t.Parallel()
+	s := dnsblTree(t)
+	staged(t, s, "Keep", "w.example")
+	whitelist := []any{map[string]any{"domain": "w.example"}}
+	settings := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(map[string]any{"whitelist": whitelist}))
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
+		t.Fatal(err)
+	}
+	var lock, expired dnsbl.Unlock
+	soon, gone := time.Now().Add(time.Hour).Unix(), time.Now().Add(-time.Minute).Unix()
+	if err := json.Unmarshal([]byte(`{"domain":"w.example","type":"DNSBL","expires":`+strconv.FormatInt(soon, 10)+`,"lock":true}`), &lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"domain":"old.example","type":"DNSBL","expires":`+strconv.FormatInt(gone, 10)+`,"lock":true}`), &expired); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := dnsbl.SetUnlocks(s.Store, []dnsbl.Unlock{lock, expired}); !ok || err != nil {
+		t.Fatalf("SetUnlocks = %t, %v", ok, err)
+	}
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := dnsbl.Unlocks(s.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotJSON, _ := json.Marshal(got)
+	if want := `[{"domain":"w.example","type":"DNSBL","expires":` + strconv.FormatInt(soon, 10) + `,"lock":true}]`; string(gotJSON) != want {
+		t.Errorf("after the build the manifest holds %s, want the unexpired lock alone: %s", gotJSON, want)
+	}
+}
+
+// Scenario: a build keeps an unlock below a temporary lock though the whitelist covers it (issue #1508): the lock beats the
+// whitelist, so only the unlock lets its names resolve until either expires.
+//
+// GIVEN a wildcard whitelist entry for p.example, a temporary lock of p.example and a temporary unlock of x.p.example
+// WHEN an Update builds with the same settings
+// THEN the manifest still holds the lock and the unlock.
+func TestABuildKeepsAnUnlockBelowATemporaryLockThatTheWhitelistCovers(t *testing.T) {
+	t.Parallel()
+	s := dnsblTree(t)
+	staged(t, s, "Keep", "p.example")
+	whitelist := []any{map[string]any{"domain": ".p.example"}}
+	settings := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(map[string]any{"whitelist": whitelist}))
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
+		t.Fatal(err)
+	}
+	soon := time.Now().Add(time.Hour).Unix()
+	held := []dnsbl.Unlock{{Domain: "p.example", Type: "DNSBL", Expires: soon, Lock: true}, {Domain: "x.p.example", Type: "DNSBL", Expires: soon}}
+	if _, ok, err := dnsbl.SetUnlocks(s.Store, held); !ok || err != nil {
+		t.Fatalf("SetUnlocks = %t, %v", ok, err)
+	}
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := dnsbl.Unlocks(s.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Slice(got, func(i, j int) bool { return got[i].Domain < got[j].Domain })
+	if !slices.Equal(got, held) {
+		t.Errorf("after the build the manifest holds %+v, want the lock and the unlock below it: %+v", got, held)
 	}
 }

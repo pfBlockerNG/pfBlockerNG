@@ -34,6 +34,7 @@ type fakeOutpost struct {
 	serving     bool
 	held        map[string][]heldSocket // by "<kind> <addr>"
 	hold        chan struct{}           // each answer waits for it to close first; nil: none
+	platformAsk chan struct{}           // each platform document waits for it to close first; nil: none
 }
 
 type heldSocket struct {
@@ -67,6 +68,12 @@ func (o *fakeOutpost) jobs() string {
 // control socket the facts name (kea), as the settings adapter's dns op hands it to the Outpost. A facts.fail file beside the
 // facts fails the facts with its content, as a settings job that cannot answer.
 func (o *fakeOutpost) platform(ctrl *net.UnixConn) {
+	o.mu.Lock()
+	hold := o.platformAsk
+	o.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
 	var f struct {
 		dnslisten.Facts
 		Kea struct {
@@ -140,6 +147,8 @@ func fakeKeaRead(ctx context.Context, socket, command string) platform.Leases {
 				IP       string `json:"ip-address"`
 				Hostname string `json:"hostname"`
 				State    int    `json:"state"`
+				CLTT     int64  `json:"cltt"`
+				ValidLft int64  `json:"valid-lft"`
 			} `json:"leases"`
 		} `json:"arguments"`
 	}
@@ -162,7 +171,7 @@ func fakeKeaRead(ctx context.Context, socket, command string) platform.Leases {
 	out := platform.Leases{Section: platform.Section{State: platform.Loaded}}
 	for _, l := range reply.Arguments.Leases {
 		if l.State == 0 && l.Hostname != "" {
-			out.Leases = append(out.Leases, platform.Lease{Hostname: l.Hostname, Address: l.IP})
+			out.Leases = append(out.Leases, platform.Lease{Hostname: l.Hostname, Address: l.IP, Expires: l.CLTT + l.ValidLft})
 		}
 	}
 	return out
@@ -181,6 +190,19 @@ func (o *fakeOutpost) holdAnswers() (release func()) {
 	defer o.mu.Unlock()
 	hold := make(chan struct{})
 	o.hold = hold
+	var once sync.Once
+	release = func() { once.Do(func() { close(hold) }) }
+	o.t.Cleanup(release)
+	return release
+}
+
+// holdPlatform has each platform document from now on wait until release, as an Outpost slow to give it. The test's cleanup
+// releases it too.
+func (o *fakeOutpost) holdPlatform() (release func()) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	hold := make(chan struct{})
+	o.platformAsk = hold
 	var once sync.Once
 	release = func() { once.Do(func() { close(hold) }) }
 	o.t.Cleanup(release)

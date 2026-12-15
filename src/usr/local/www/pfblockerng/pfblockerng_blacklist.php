@@ -35,7 +35,7 @@ pfb_global();
  * per-language NAME/DESC variants). Dropping in a new '*_global_usage' file adds
  * a provider to this page with no code changes; it is parsed below into
  * $blacklist_types / $blacklist_options. Feeds are fetched from FEED and
- * extracted into /var/db/pfblockerng/<XML>/ by pfblockerng.inc.
+ * extracted into Core's /var/db/pfblockerng/core/<XML>/.
  */
 $blacklist_types = glob("/usr/local/pkg/pfblockerng/*_global_usage");
 

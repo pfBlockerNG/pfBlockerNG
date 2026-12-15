@@ -13,6 +13,31 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `7f705e8fb`  dnsbl: report a slow pfB-DNS start as still starting, not as not serving  (#4678) — two quota notices; Codex clean at `ed4f865`
+- `f87cf14a0`  dnsbl (4.0): block a listed name for every query type  (#4645) — finished review at `73d13d647`; test-only head after
+- `cbf3d31e6`  pkg: keep the pfB-DNS certificate while pfB-DNS serves it in either mode  (#4638) — quota notice; Codex clean; Leveret failed
+- `62be45eb8`  core: serve every settings change Core reads in pfB-DNS, told or not  (#4641) — quota notice; Codex clean; Leveret failed
+- `c5a2a1d8e`  core, outpost: settle a pending change only from a walk of every feed  (#4644) — quota notice; Codex clean; Leveret failed
+- `42db7831f`  outpost: remove the PHP schedule runtime model the retired tick used  (#4631) — two quota notices; Codex clean; Leveret triaged
+- `c651b6bdc`  go, ci: raise every Go module and pin go1.27.5  (#4636) — two quota notices; Codex clean; Leveret failed
+- `5de0e4f1b`  go, ci (4.0): raise every Go module and pin go1.27.5  (#4643) — two quota notices; Codex clean; Leveret failed
+- `8a89cfd2d`  dnsbl (4.0): bound the decision cache and require a 1000-5000000 maximum  (#4632) — two quota notices; Codex clean; Leveret failed
+- `47fe3b610`  feedfetch: select an AS's ranges by the asn column of asn.csv  (#4635) — two quota notices; Codex clean; Leveret triaged
+- `ad46c346b`  pkg (4.0): select an AS's ranges by the asn column of asn.csv  (#4634) — two quota notices; Codex clean; Leveret triaged
+- `82e7ec153`  core: wait for the maintenance workers before the lifetime tests' folder cleanup  (#4633) — two quota notices; Codex clean; Leveret failed
+- `e9dcf5066`  rc.d: give each conf rewrite its own staging file  (#4612) — two quota notices; Codex clean; Leveret triaged
+- `cf2629d9c`  rc.d (4.0): give each conf rewrite its own staging file  (#4611) — two quota notices; Codex clean; Leveret triaged
+- `217a31aa0`  pkg: restore our build after pfSense 26.10's pkgbase migration  (#4595) — two quota notices; Codex clean; Leveret triaged
+- `d509edc77`  pkg (4.0): restore our build after pfSense 26.10's pkgbase migration  (#4594) — two quota notices; Codex clean; Leveret failed
+- `689b8eb21`  pkg (3.3): restore our build after pfSense 26.10's pkgbase migration  (#4592) — finished review at `148b34ee4`; test-only head after
+- `3a3a03004`  pkg: look for failed feeds where Core's feed stages keep their fail markers  (#4574) — quota notice; Codex clean; Leveret failed
+- `67929d2ef`  tests: count only the running Core's metrics lane flips  (#4576) — quota notice; Codex clean; Leveret triaged
+- `e4722b899`  tests: read Core's Update record where smoke read the removed PHP pass lines  (#4573) — quota notice; Codex clean
+- `49e2c7b62`  tests: let Kea 3 use the independent-update fixture's private folder  (#4569) — quota notice; Codex clean
+- `5aa17ce8f`  tests: reset Core's crash count before the safe-mode test counts exits  (#4572) — quota notice; Codex clean
+- `a452e6244`  tests: wait for a refused LAPI pull before checking the refusal is reported  (#4571) — quota notice; Codex clean
+- `fdb7af978`  tests: count the decider ledger among the metrics sources Core answers  (#4570) — quota notice; Codex clean
+- `aabfaa0b2`  tests: put back an absent Resolver port as absent after the gateway tests  (#4567) — quota notice; Codex clean
 - `93790f241`  pkg: keep the driver's own files in /var/db/pfb_outpost  (#4530) — skipped at 128 files (over the 100 cap); Codex clean
 - `0c4f2bc3d`  core: publish an AS with no prefix of the family as an empty list  (#4481) — one review on an earlier head; two quota notices on the fix heads
 - `1a356a59b`  feeds: decode the &amp; layers 3.1.0_14 left in feed URLs  (#4482) — never asked

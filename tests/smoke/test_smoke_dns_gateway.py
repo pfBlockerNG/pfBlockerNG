@@ -1,13 +1,13 @@
 """Issue #3513, step 5: the Go DNS gateway in front of Unbound on a live pfSense, asked from a LAN client over every
 transport.
 
-The package ships the gateway as ``pfb-dns``, one raw FreeBSD binary per architecture under ``dns_proxy/bin/``, and
-``pfb_dns.sh``, which runs the one for the machine; with the DNS Proxy toggle on, pfBlockerNG's rc script runs that
-wrapper under daemon(8). The gateway decides in-process and has no child. This module installs nothing of its own for
-the gateway, so a broken package cannot hide behind an uploaded binary: it asserts the INSTALLED package's payload,
-turns DoH and DoQ on next to the toggle, and watches the box and the LAN client VM. Only the client's DoQ probe,
-``pfb_doq_probe``, is built here, from ``go/``, with the Go that built the package (smoke-on-box.sh's, CI's, or, when
-there is none, the pinned one scripts/go_toolchain.py installs in this module's scratch directory and deletes).
+Core hosts the gateway (#4303): with the DNS Proxy toggle on, pfBlockerNG's rc script runs the package's ``pfb-outpost``
+under daemon(8), and the Outpost starts ``pfb-core`` (#4400), which decides in-process and has no child. This module
+installs nothing of its own for the gateway, so a broken package cannot hide behind an uploaded binary: it asserts the
+INSTALLED package's processes, turns DoH and DoQ on next to the toggle, and watches the box and the LAN client VM. Only
+the client's DoQ probe, ``pfb_doq_probe``, is built here, from ``go/``, with the Go that built the package
+(smoke-on-box.sh's, CI's, or, when there is none, the pinned one scripts/go_toolchain.py installs in this module's
+scratch directory and deletes).
 
 Module setup, put back in ``finally`` (``test_smoke_dns_proxy.py`` drives the same gateway through the toggle's
 lifecycle: modes, restarts, boot, removal)::
@@ -17,14 +17,11 @@ lifecycle: modes, restarts, boot, removal)::
 
 What it proves, in file order:
 
-* package: both ``pfb-dns`` binaries are 0555 and byte-equal to the built ``.pkg``'s members, ``pfb_dns.sh`` is 0644
-  (run as ``/bin/sh``), and the installed package's ABI is a wildcard (``NO_ARCH``);
-* service: the daemon supervises ``pfb-dns``, the binary ``pfb_dns.sh`` chose for ``uname -p`` (the wrapper exec'd, so
-  the pidfile's pid is the gateway's), whose pid Core's ``GetDNSStatus`` reports serving; it runs as
-  ``unbound`` with ``--module-dir /var/unbound`` and no `` -- `` decider command, has no child, and no process runs
-  ``pfb_dns_proxy.py``; ``dns_proxy.log`` has the ``listening`` lines and
-  ``ready upstream 127.0.0.1:5353 pid N``, N the gateway's; the gateway owns every client-facing socket (DoH and DoQ on
-  loopback too, for a local HAProxy) and Unbound listens on loopback 5353 and 5354 only;
+* service: the daemon supervises the package's ``pfb-outpost``, whose child is ``pfb-core`` (the pidfile's pid), the pid
+  Core's ``GetDNSStatus`` reports serving; it runs as ``root`` with ``--dns-stats-from /var/unbound`` and no `` -- ``
+  decider command, has no child, and no process runs ``pfb_dns_proxy.py``; ``dns_proxy.log`` has the ``listening`` lines
+  and ``ready upstream 127.0.0.1:5353 pid N``, N the gateway's; the gateway owns every client-facing socket (DoH and DoQ
+  on loopback too, for a local HAProxy) and Unbound listens on loopback 5353 and 5354 only;
 * DNS General's status panel is one table per transport with a Localhost row (loopbacks plus the served lo0 VIP
   for plain DNS and DoT) and a LAN row (the LAN address), each reading ``Listening`` for a screen reader (issue #3555);
 * when Unbound stops under the live gateway (issues #3560, #3848), the status panel names the lost backend and every
@@ -144,6 +141,8 @@ GOARCH_OF_UNAME = {"amd64": "amd64", "x86_64": "amd64", "arm64": "arm64", "aarch
 PACKAGE_DIR = "/usr/local/pkg/pfblockerng/core"  # Core hosts the gateway (#4303)
 # the one pfb-core a per-architecture package installs (#4322)
 CORE_BINARY = f"{PACKAGE_DIR}/bin/pfb-core"
+# daemon(8) supervises the Outpost, which runs Core (#4400)
+OUTPOST_BINARY = f"{PACKAGE_DIR}/bin/pfb-outpost"
 PROBE_BIN = "/tmp/pfb_doq_probe"  # on the client VM
 DOT_PORT, DOH_PORT, DOQ_PORT = 853, 4443, 853
 FEED_HEADER = "smoke3513"
@@ -156,7 +155,8 @@ LOOPBACK = {"127.0.0.1", "::1"}  # DoH and DoQ always listen here too, whatever 
 LAN_CONFIG_DESCRIPTION = "PFB3757LAN"
 LAN_DESCRIPTION = "PFB3757LAN"  # pfSense's interface API canonicalizes descriptions to uppercase
 SYSLOG_OWNER_DESCRIPTION = 'LAN, "旧" & OWNER'
-SNAPSHOT_FILE = "/tmp/pfb3513_cfg_snapshot.json"  # on the guest: survives a dead test process
+# on the guest: survives a dead test process and the reboot test (pfSense CE 2.9 empties /tmp at boot, CE 2.8 does not)
+SNAPSHOT_FILE = "/var/tmp/pfb3513_cfg_snapshot.json"
 
 LISTENER_SETTINGS = {
     "pfb_dns_doh": "on",
@@ -636,11 +636,14 @@ def _acl(name: str, action: str, network: str, mask: str) -> dict[str, object]:
 
 
 @contextlib.contextmanager
-def _resolver_acls(vm: SmokeVM, added: list[dict[str, object]], *, auto_rows: bool = True) -> Iterator[None]:
+def _resolver_acls(
+    vm: SmokeVM, added: list[dict[str, object]], *, auto_rows: bool = True, wait_unbound: bool = True
+) -> Iterator[None]:
     """`added` after the Resolver's access lists as they are; unless `auto_rows`, pfSense's own LAN rows are off too.
 
     Unbound rewrote access_lists.conf from them. The lists as they were and the setting of the automatic rows are put
-    back (and Unbound restarted on them) on the way out.
+    back (and Unbound restarted on them) on the way out. Without `wait_unbound` (pfB-DNS Standalone, which runs no
+    Unbound) nothing waits for Unbound after a write.
     """
     read = _php_ok(
         vm,
@@ -665,7 +668,8 @@ def _resolver_acls(vm: SmokeVM, added: list[dict[str, object]], *, auto_rows: bo
             "services_unbound_configure(FALSE);",
             "Resolver ACLs",
         )
-        h.wait_unbound_ready(vm)
+        if wait_unbound:
+            h.wait_unbound_ready(vm)
 
     write([*prior_acls, *added], prior["auto"] if auto_rows else "yes")
     try:
@@ -877,13 +881,12 @@ def _processes(vm: SmokeVM) -> list[Process]:
 def test_the_daemon_supervises_the_gateway_and_the_gateway_is_the_one_process_that_decides(
     gw: Gateway, gateway_on: State
 ) -> None:
-    """The service is the one Go gateway: a supervisor and a gateway with no child, and no Python decider anywhere.
+    """The service is the one Go gateway: a supervisor, the Outpost and a gateway with no child, and no Python decider.
 
-    Then Status > Services says `pfb_core` runs; the supervisor's ps title is `daemon: pfb_core[<child pid>]`;
-      the child (the pidfile's pid) is the pfb-dns `pfb_dns.sh` chose for this machine, as `unbound`, started with
-      `--module-dir /var/unbound` and no ` -- ` decider command; it has no child process; no process runs
-      `pfb_dns_proxy.py`; dns_proxy.log has a `listening` line per transport and
-      `ready upstream 127.0.0.1:5353 pid <gateway>` after them.
+    Then Status > Services says `pfb_core` runs; the supervisor's ps title is `daemon: pfb_core[<child pid>]`, its child
+      is the package's pfb-outpost (#4400), and the Outpost's child (the pidfile's pid) is the package's pfb-core,
+      started with no ` -- ` decider command; it has no child process; no process runs `pfb_dns_proxy.py`;
+      dns_proxy.log has a `listening` line per transport and `ready upstream 127.0.0.1:5353 pid <gateway>` after them.
     """
     state = gateway_on
     assert state.service == "running", f"service pfb_core: {state.service}"
@@ -891,13 +894,19 @@ def test_the_daemon_supervises_the_gateway_and_the_gateway_is_the_one_process_th
     procs = _processes(gw.vm)
     by_pid = {p.pid: p for p in procs}
     supervisor, gateway = by_pid.get(state.daemon_pid), by_pid.get(state.proxy_pid)
-    assert supervisor and re.search(rf"\bdaemon: pfb_core\[{state.proxy_pid}\]", supervisor.args), (
-        f"supervisor {supervisor}; ps: {procs}"
-    )
     assert gateway and gateway.args.split()[0] == CORE_BINARY, (
         f"the pidfile's process is not the package's pfb-core ({CORE_BINARY}): {gateway}"
     )
-    assert gateway.user == "root", f"Core runs as root until P3 (#4303): {gateway}"
+    outpost = by_pid.get(gateway.ppid)
+    assert outpost and outpost.args.split()[0] == OUTPOST_BINARY, (
+        f"the gateway's parent is not the package's pfb-outpost ({OUTPOST_BINARY}): {outpost}"
+    )
+    assert supervisor and re.search(rf"\bdaemon: pfb_core\[{outpost.pid}\]", supervisor.args), (
+        f"supervisor {supervisor}; ps: {procs}"
+    )
+    assert outpost.ppid == supervisor.pid, f"the Outpost is not the supervisor's child: {outpost}"
+    assert gateway.user == "_pfblockerng", f"Core runs as its own account (#4229): {gateway}"
+    assert outpost.user == "root", f"the Outpost runs as root: {outpost}"
     # Core moves 4.0's statistics out of /var/unbound, and runs no decider command (#4303, #4449)
     assert "--dns-stats-from /var/unbound" in gateway.args, gateway.args
     assert " -- " not in gateway.args, f"Core's command line still carries a decider command: {gateway.args}"
@@ -2452,7 +2461,8 @@ def test_an_apply_whose_generation_fails_returns_with_the_failure_reported(
     vm = gw.vm
     _seed_listener_settings(gui)
     prior = {key: h.config_get(vm, h.dns_config_path(key)) for key in LAN_ONLY_LISTS}
-    plain_prior = h.config_get(vm, "unbound/port")
+    # absent and empty are two states: restoring an absent port as "" leaves the Resolver unlike it was
+    plain_prior = h.config_get_state(vm, "unbound/port")
     try:
         _set_lists(vm, LAN_ONLY_LISTS)
         _apply(vm)
@@ -2485,11 +2495,7 @@ def test_an_apply_whose_generation_fails_returns_with_the_failure_reported(
     finally:
         vm.ssh("pkill -x nc", timeout=30)
         # the port first: a box left on 1053 breaks every later smoke
-        _php_ok(
-            vm,
-            f"config_set_path('unbound/port', {h._php_str(plain_prior)}); write_config('smoke: restore plain port');",
-            "restore plain port",
-        )
+        h.config_restore_state(vm, "unbound/port", plain_prior)
         _set_lists(vm, prior)
         _apply(vm)
         with contextlib.suppress(RuntimeError):
@@ -2809,7 +2815,8 @@ def test_managed_vips_exclude_all_custom_ports_and_ddr_uses_bound_standard_ports
     }
     _seed_listener_settings(gui)
     prior = {key: h.config_get(vm, h.dns_config_path(key)) for key in settings}
-    plain_prior = h.config_get(vm, "unbound/port")
+    # absent and empty are two states: restoring an absent port as "" leaves the Resolver unlike it was
+    plain_prior = h.config_get_state(vm, "unbound/port")
     try:
         _set_lists(vm, settings)
         _php_ok(vm, "config_set_path('unbound/port', '1053'); write_config('smoke: custom plain port');", "plain port")
@@ -2977,11 +2984,7 @@ def test_managed_vips_exclude_all_custom_ports_and_ddr_uses_bound_standard_ports
             },
         )
         _set_lists(vm, prior)
-        _php_ok(
-            vm,
-            f"config_set_path('unbound/port', {h._php_str(plain_prior)}); write_config('smoke: restore plain port');",
-            "restore plain port",
-        )
+        h.config_restore_state(vm, "unbound/port", plain_prior)
         _apply(vm)
         cleanup = (
             h.config_get(vm, f"{h.CFG_GLOBAL}/pfb_dns_listen_vip_only"),

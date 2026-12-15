@@ -25,7 +25,7 @@ def _run(report: Path) -> int:
 
 
 def test_the_scheduled_maintenance_skip_is_allowlisted(tmp_path: Path) -> None:
-    name = "test_core_scheduled_maintenance_preserves_tick_duties"
+    name = "test_core_scheduled_maintenance_applies_and_retries"
     assert _run(_report(tmp_path, "tests.smoke.test_core_scheduled_maintenance", name)) == 0
 
 

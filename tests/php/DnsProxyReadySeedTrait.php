@@ -79,7 +79,7 @@ trait DnsProxyReadySeedTrait
 		return (string) $GLOBALS['pfb']['dns_proxy_pidfile'];
 	}
 
-	/** Core runs as $child (its pidfile names it and the double says whether it lives); pfB-DNS serves, or (FALSE) still starts. A dead Core does not answer. */
+	/** Core runs as $child (its pidfile names it and the double says whether it lives); pfB-DNS serves, or (FALSE) its start failed. A dead Core does not answer. */
 	private function seedProxy(string $child, bool $serving, bool $alive = TRUE): void
 	{
 		// The applied status is not seeded here: a caller's is never written over (seedRunningGateway() supplies it).
@@ -88,7 +88,7 @@ trait DnsProxyReadySeedTrait
 			pfb_test_core_hosts_dns(TRUE);
 		}
 		file_put_contents($this->proxyPidfile(), "{$child}\n");
-		pfb_test_dns_set(['state' => !$alive ? 'down' : ($serving ? 'serving' : 'starting')]);
+		pfb_test_dns_set(['state' => !$alive ? 'down' : ($serving ? 'serving' : 'failed')]);
 		$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = $alive;
 		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = $alive;
 	}
@@ -99,7 +99,7 @@ trait DnsProxyReadySeedTrait
 		$this->seedProxy($child, TRUE);
 	}
 
-	/** Core lives and pfB-DNS never comes up: a listener that failed to bind or to initialize. */
+	/** Core lives and pfB-DNS never comes up: its start failed (a listener that did not bind, a decider that did not initialize). */
 	private function proxyLivesButNeverServes(string $child = '4242'): void
 	{
 		$this->seedProxy($child, FALSE);

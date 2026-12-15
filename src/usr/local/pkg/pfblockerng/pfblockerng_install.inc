@@ -31,13 +31,19 @@ pfb_global();
 // lasts until the post-install resync releases it, before it asks Core for the Update (#3977).
 update_status("\nSerialising against any in-flight pfBlockerNG feed pass...");
 update_status(pfb_install_feed_pass_hold() ? " done.\n" : " lock not taken; continuing anyway.\n");
+// Review of #4702: the IP unlocks an earlier release kept in /tmp/ip_unlock are blocked again; Core holds them no more
+pfb_ip_unlock_retire($pfb['pfctl'], $pfb['aliasdir'], '/tmp/ip_unlock');
 
-// issue #4450: the driver files a 4.0 install kept in Core's database folder are copied to the driver's before anything reads
-// them (the settings-family restore below, the ledgers)
-$pfb_adopted = pfb_outpost_adopt_once($pfb['dbdir'], $pfb['outpostdir']);
+// issue #4450: the driver files a 4.0 install kept in its database folder, now root's, are copied to the driver's before anything
+// reads them (the ledgers); the settings snapshots a build after #4530 kept in the driver's folder go back to the top of root's,
+// where the settings-family restore below and the released packages read them
+$pfb_adopted = pfb_outpost_adopt_once($pfb['pkgdbdir'], $pfb['outpostdir']);
+pfb_settings_slots_return($pfb['outpostdir'], $pfb['pkgdbdir']);
 if ($pfb_adopted !== []) {
 	update_status("\nKept the driver files of the previous install: " . implode(', ', $pfb_adopted) . "\n");
 }
+// issue #4619: then what earlier layouts left at the top of root's folder goes, the driver files just copied among them
+exec('/usr/local/pkg/pfblockerng/pfblockerng.sh pkgdb_retire >/dev/null 2>&1');
 
 // issue #2371: capture DNSBL freshness before settings-family restore or migrations mutate it.
 $pfb_psl_feed_policy_fresh_install = pfb_psl_feed_policy_is_fresh_install(

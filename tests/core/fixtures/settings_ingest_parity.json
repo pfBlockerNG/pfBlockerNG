@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "projection": "ingest",
-  "defaults": {"suppression": true, "suppressionCidrV4": 0, "suppressionCidrV6": 0, "dnsblIp": false, "dnsblParseMode": "ports", "feedHostFilter": true, "feedHostAllowlist": [], "selfAddresses": [], "proxyUrl": "", "proxyUser": "", "proxyPassword": "", "proxyUnusable": false, "scheduledWorkDisabled": false, "applyWindow": "", "skipFeedLimit": 0, "feedSanity": false},
+  "defaults": {"suppression": true, "suppressionCidrV4": 0, "suppressionCidrV6": 0, "dnsblIp": false, "dnsblParseMode": "ports", "feedHostFilter": true, "feedHostAllowlist": [], "selfAddresses": [], "proxyUrl": "", "proxyUser": "", "proxyPassword": "", "proxyUnusable": false, "scheduledWorkDisabled": false, "packageDisabled": false, "applyWindow": "", "skipFeedLimit": 0, "feedSanity": false},
   "skipFeedFailures": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
   "cases": [
     {"id":"defaults","description":"Nothing stored: suppression on with no CIDR limit, the DNSBL IP action off and Allow Ports parsing, the feed-host filter on with an empty allowlist, no address of the box, no proxy.","config":{},"ingest":{},"php":{"supp":true,"floors":["Disabled","Disabled"],"dnsblIp":false,"parseMode":"ports","filter":true,"allow":[],"proxy":{"host":null,"port":null,"userpwd":null}}},
@@ -85,6 +85,8 @@
     {"id":"self-interface-and-vip","description":"Interface addresses, a VIP and the PPPoE server's address, IPv4 then IPv6, as pfSense lists them.","config":{},"platform":{"ipv4":{"lan":"192.168.1.1","wan":"203.0.113.5","_vip1":"192.168.1.2","poes1":"10.10.10.1"},"ipv6":{"lan":"2001:db8:1::1","_vip2":"2001:db8:1::2"}},"ingest":{"selfAddresses":[{"address":"192.168.1.1"},{"address":"203.0.113.5"},{"address":"192.168.1.2"},{"address":"10.10.10.1"},{"address":"2001:db8:1::1"},{"address":"2001:db8:1::2"}]},"php":{"self":{"192.168.1.1":true,"192.168.1.2":true,"10.10.10.1":true,"2001:db8:1::2":true,"192.168.1.99":false,"127.0.0.1":true}}},
     {"id":"self-link-local-excluded","description":"A link-local address the platform lists is not projected, though PHP would call it the box's own.","config":{},"platform":{"ipv4":{"lan":"192.168.1.1","opt1":"169.254.7.7"},"ipv6":{"lan":"fe80::1"}},"ingest":{"selfAddresses":[{"address":"192.168.1.1"}]},"php":{"self":{"192.168.1.1":true,"169.254.7.7":true,"fe80::1":true}}},
     {"id":"self-hostile-addresses","description":"An interface with no address, the unspecified addresses, a mapped IPv4, a word and an address listed twice: only the two real addresses are projected, once each; PHP would call 0.0.0.0 and :: the box's own.","config":{},"platform":{"ipv4":{"a":"0.0.0.0","b":null,"c":"192.168.1.1","d":"192.168.1.1","e":"not-an-ip"},"ipv6":{"a":"::","b":"::ffff:192.168.1.5","c":"2001:db8::1","d":""}},"ingest":{"selfAddresses":[{"address":"192.168.1.1"},{"address":"2001:db8::1"}]},"php":{"self":{"0.0.0.0":true,"::":true,"192.168.1.1":true}}},
+    {"id":"package-on","description":"The master switch enable_cb stored 'on' (what setUp stores): Core runs its Updates.","config":{"gen":{"enable_cb":"on"}},"ingest":{},"php":{}},
+    {"id":"package-off","description":"The master switch enable_cb stored empty, the General page's Off (issue #4563): Core runs no Update but the apply of the save.","config":{"gen":{"enable_cb":""}},"ingest":{"packageDisabled":true},"php":{}},
     {"id":"scheduled-work-no-marker","description":"No .pfb_cron_disable marker: scheduled work runs.","config":{},"ingest":{},"php":{"cronDisabled":false}},
     {"id":"scheduled-work-empty-marker","description":"An empty .pfb_cron_disable file disables scheduled work: only its presence counts.","config":{},"cronDisable":"empty","ingest":{"scheduledWorkDisabled":true},"php":{"cronDisabled":true}},
     {"id":"scheduled-work-marker-with-content","description":"The marker's content is ignored.","config":{},"cronDisable":"content","ingest":{"scheduledWorkDisabled":true},"php":{"cronDisabled":true}},
@@ -156,6 +158,7 @@
     {"id":"proxy-url-without-host","description":"The proxy URL names a host.","ingest":{"proxyUrl":"http://:3128"},"field":"proxyUrl"},
     {"id":"proxy-user-number","description":"proxyUser is a string.","ingest":{"proxyUser":5},"field":"proxyUser"},
     {"id":"proxy-password-bool","description":"proxyPassword is a string.","ingest":{"proxyPassword":true},"field":"proxyPassword"},
+    {"id":"package-disabled-string","description":"packageDisabled is a bool.","ingest":{"packageDisabled":"yes"},"field":"packageDisabled"},
     {"id":"scheduled-work-disabled-string","description":"scheduledWorkDisabled is a bool.","ingest":{"scheduledWorkDisabled":"yes"},"field":"scheduledWorkDisabled"},
     {"id":"skipfeed-limit-beyond-page","description":"skipFeedLimit is 0 to 6, as the page offers.","ingest":{"skipFeedLimit":7},"field":"skipFeedLimit"},
     {"id":"skipfeed-limit-negative","description":"skipFeedLimit is 0 to 6.","ingest":{"skipFeedLimit":-1},"field":"skipFeedLimit"},

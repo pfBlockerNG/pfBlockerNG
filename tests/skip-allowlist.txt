@@ -29,11 +29,15 @@
 # PHPUnit -- union of PHP 8.3 and PHP 8.5 (issue #2356's four remaining skips).
 phpunit:OctetStreamRecoveryWiringTest::test_octet_stream_archive_recovered_to_zip  # host file(1) classification (PHP 8.3 and 8.5); also skips wherever /usr/bin/unzip is Info-ZIP, which exits 1 on the fixture's leading junk bytes that the appliance's bsdunzip reads (issue #3068)
 phpunit:PfbFlockBoundedTest::testBoundedAcquireRealErrorReturnsFalsePromptlyWithTimedOutFalse  # PHP 8.3's php://memory can fail flock(); absent from the PHP 8.5 report (informational there)
+phpunit:GeoipCatalogRenderTest::testAReplacedPageKeepsItsOwnerAndGroup  # chown to another account needs root; the ci image runs as root
 phpunit:PfbTarMimeRejectionTest::test_tar_bzip2_is_accepted_at_inner_gate  # ext-bz2 absent on some host PHP builds; CI loads it
 phpunit:PfbTarMimeRejectionTest::test_plain_bzip2_remains_accepted  # ext-bz2 absent on some host PHP builds; CI loads it
 
 # ShellSpec -- uid 0 bypasses chmod denial (issues #3116, #3148).
 shellspec:tests/shell/precommit_identity_spec.sh::.githooks/check-commit-identity.sh + pre-commit wiring (issue #2982) rejects an unreadable SSH signing key path  # root bypasses file permissions — denial cannot be simulated
+
+# ShellSpec -- only root can give a file to another account (issue #4619); the ci image runs as root.
+shellspec:tests/shell/pfblockerng_pkgdb_retire_spec.sh::pfblockerng.sh pkgdb_retire (#4619) keeps a stale folder that holds another account's file  # chown to another account needs root; the ci image runs as root
 
 # ShellSpec -- a minimal Linux host (C, C.utf8, POSIX locales only) lacks the
 # comma-decimal / de_DE.UTF-8 locale data these three probe (issue #3282); CI
@@ -119,7 +123,7 @@ smoke:tests.smoke.test_ha_policy_authority::test_unreachable_peer_is_reported_tr
 
 # smoke -- the HA Auto VIP module rides the same CE-only pair (issue #3540).
 
-smoke:tests.smoke.test_core_scheduled_maintenance::test_core_scheduled_maintenance_preserves_tick_duties  # runs only under scripts/local-smoke.sh --scheduled-exception allow on an owned disposable VM (it removes .pfb_cron_disable for a window); ordinary and CI smoke keep the sentinel throughout (issue #3996)
+smoke:tests.smoke.test_core_scheduled_maintenance::test_core_scheduled_maintenance_applies_and_retries  # runs only under scripts/local-smoke.sh --scheduled-exception allow on an owned disposable VM (it removes .pfb_cron_disable for a window); ordinary and CI smoke keep the sentinel throughout (issue #3996)
 smoke:tests.smoke.test_smoke_update_loop_corpus::test_case_matches_todays_update[both_first_run_then_unchanged_then_changed]  # on-demand corpus capture (PFB_SMOKE_UPDATE_LOOP_CAPTURE=1); the Go replay checks the corpus in every CI run (#4038)
 smoke:tests.smoke.test_smoke_update_loop_corpus::test_case_matches_todays_update[failed_fetch_keeps_the_other_feeds]  # on-demand corpus capture (PFB_SMOKE_UPDATE_LOOP_CAPTURE=1); the Go replay checks the corpus in every CI run (#4038)
 smoke:tests.smoke.test_smoke_update_loop_corpus::test_case_matches_todays_update[narrow_scope_leaves_the_other_side_alone]  # on-demand corpus capture (PFB_SMOKE_UPDATE_LOOP_CAPTURE=1); the Go replay checks the corpus in every CI run (#4038)

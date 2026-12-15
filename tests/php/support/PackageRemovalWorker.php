@@ -388,6 +388,8 @@ $GLOBALS['pfb_test_config_read_hook'] = static function (): void {
 		$GLOBALS['config'] = worker_disk();
 	}
 };
+// root's folder, where the removal saves the settings snapshot the released packages restore from: never the host's (#4697)
+$pfb['pkgdbdir'] = "{$state}/pkgdb";
 // Core's pidfile is state a retry's process finds as the first one left it
 $pfb['dns_proxy_pidfile'] = "{$state}/pfb_dns_proxy.pid";
 // The gateway's certificate file: DoT is on in the Resolver, so every apply writes the Resolver's certificate to it
@@ -427,7 +429,7 @@ if (is_file("{$state}/config.json")) {
 	config_set_path("{$dnsbl}/pfb_dnsvip4", '_vip_test_a');
 	config_set_path("{$dnsbl}/pfb_py_reply", 'on');
 	config_set_path("{$dnsbl}/pfb_control", 'on');
-	config_set_path("{$dnsbl}/pfb_py_cache_max", '777');	// a cap the apply writes into the ini: the recovery must not reset it to the default
+	config_set_path("{$dnsbl}/pfb_py_cache_max", '7777');	// a cap the apply writes into the ini: the recovery must not reset it to the default
 	// The DNSBL logging policy an earlier apply already migrated (issue #3288): without the key the disable pass's policy
 	// upgrade calls pfb_global() again, which re-reads enable_cb and turns the uninstall's disable back on (unmigratedPolicy).
 	if (empty($scenario['unmigratedPolicy'])) {

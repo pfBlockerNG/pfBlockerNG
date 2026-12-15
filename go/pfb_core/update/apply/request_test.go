@@ -80,10 +80,11 @@ func TestTheRequestBoundCountsTheToken(t *testing.T) {
 	}
 }
 
-// WHEN Core writes a narrower scope THEN a dnsbl scope lists no IP resource, removal or geo-catalog and an ip scope carries
-// no dnsbl object (C row 13 of the #4038 plan).
+// WHEN Core writes a narrower scope THEN a dnsbl scope lists no IP resource, removal or geo-catalog but DNSBLIP's sets
+// (issue #4564), and an ip scope carries no dnsbl object (C row 13 of the #4038 plan).
 func TestTheScopeRule(t *testing.T) {
 	ipSet := apply.Resource{ID: "ip-set/Abuse/ipv4", Generation: 1, Action: "alias_only"}
+	dnsblip := apply.Resource{ID: "ip-set/DNSBLIP/ipv4", Generation: 1, Action: "alias_only"}
 	dnsbl := &apply.DNSBL{Generation: 1}
 	for _, c := range []struct {
 		name   string
@@ -95,6 +96,12 @@ func TestTheScopeRule(t *testing.T) {
 		{"dnsbl scope, an ip-set", apply.Request{Scope: "dnsbl", Resources: []apply.Resource{ipSet}}, false},
 		{"dnsbl scope, the geo-catalog", apply.Request{Scope: "dnsbl", Resources: []apply.Resource{{ID: "geo-catalog", Generation: 1}}}, false},
 		{"dnsbl scope, a removal", apply.Request{Scope: "dnsbl", Removed: []string{"ip-set/Old/ipv4"}}, false},
+		{"dnsbl scope, DNSBLIP's set", apply.Request{Scope: "dnsbl", Resources: []apply.Resource{dnsblip}, DNSBL: dnsbl}, true},
+		{"dnsbl scope, DNSBLIP's removal", apply.Request{Scope: "dnsbl", Removed: []string{"ip-set/DNSBLIP/ipv6"}}, true},
+		{"dnsbl scope, DNSBLIP's set and an ip-set", apply.Request{Scope: "dnsbl", Resources: []apply.Resource{dnsblip, ipSet}}, false},
+		{"dnsbl scope, DNSBLIP's set and its other family's removal", apply.Request{Scope: "dnsbl", Resources: []apply.Resource{dnsblip}, Removed: []string{"ip-set/DNSBLIP/ipv6"}}, true},
+		{"dnsbl scope, a set named like DNSBLIP", apply.Request{Scope: "dnsbl", Resources: []apply.Resource{{ID: "ip-set/DNSBLIPx/ipv4", Generation: 1, Action: "alias_only"}}}, false},
+		{"dnsbl scope, DNSBLIP's removal and another", apply.Request{Scope: "dnsbl", Removed: []string{"ip-set/DNSBLIP/ipv6", "ip-set/Old/ipv4"}}, false},
 		{"ip scope, IP only", apply.Request{Scope: "ip", Resources: []apply.Resource{ipSet}, Removed: []string{"geo-catalog"}}, true},
 		{"ip scope, a dnsbl object", apply.Request{Scope: "ip", DNSBL: dnsbl}, false},
 		{"both, everything", apply.Request{Scope: "both", Resources: []apply.Resource{ipSet}, DNSBL: dnsbl}, true},

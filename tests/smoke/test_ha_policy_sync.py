@@ -409,7 +409,12 @@ def test_repeat_and_timed_out_retry_are_idempotent(ha_pair: HaPair, baseline: Ba
     try:
         sender.start()
         # The only completion signal for "the client's attempt timed out" is its own log line: bounded, STUCK on expiry.
-        h.wait_until(lambda: h.count_log_marker(a, SYSTEM_LOG, CLIENT_RETRY_MARKER) > retries, timeout=180, interval=2)
+        # A sender that failed ends the wait: the asserts below then name its error instead of the timeout.
+        h.wait_until(
+            lambda: "error" in outcome or h.count_log_marker(a, SYSTEM_LOG, CLIENT_RETRY_MARKER) > retries,
+            timeout=180,
+            interval=2,
+        )
         during = (receive_state(b).get("last") or {}).copy()
     finally:
         resumed = b.ssh("pkill -CONT nginx")

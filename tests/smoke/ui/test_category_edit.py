@@ -764,12 +764,38 @@ def test_ipv4_alias_permit_any_guard_rejects_and_valid_persists(
         _del_rowid(vm, CFG_IPV4, rowid)
 
 
+def test_ipv4_group_named_dnsblip_is_rejected_leaves_config_unchanged(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """An IPv4 group cannot take the name DNSBLIP (issue #4593).
+
+    pfB_DNSBLIP_v4 is the alias pfBlockerNG builds from the DNSBL feeds' IP addresses, so a
+    group of that name would share its alias and alias file. Transition: a valid save
+    establishes a known name at the rowid, then renaming it to DNSBLIP is refused and the
+    stored name stays as it was.
+    """
+    vm = smoke_vm
+    rowid = _free_rowid(vm, CFG_IPV4)
+    cfg = f"{CFG_IPV4}/{rowid}/aliasname"
+    good = "smokeip4name"
+    try:
+        _post_form(webui, _ipv4_payload(rowid, good))
+        assert helpers.config_get(vm, cfg) == good, "precondition: the valid IPv4 group name did not persist"
+        _post_form(webui, _ipv4_payload(rowid, "DNSBLIP"), expect_rejection="is reserved by pfBlockerNG")
+        assert helpers.config_get(vm, cfg) == good, (
+            "the refused name DNSBLIP must leave the stored group name unchanged"
+        )
+    finally:
+        _del_rowid(vm, CFG_IPV4, rowid)
+
+
 # --------------------------------------------------------------------------- #
 # ASN autocomplete JSON endpoint (?term=...) -- read-only GET, assert JSON shape.
 # --------------------------------------------------------------------------- #
 
 
-_ASN_CACHE = "/usr/local/www/pfblockerng/pfblockerng_asn.txt"
+_ASN_CACHE = "/usr/local/share/pfb_core/pfblockerng_asn.txt"
 
 
 def _seed_file(vm: helpers.SmokeVM, path: str, content: str, *, timeout: float = 30.0) -> None:
@@ -879,7 +905,7 @@ def test_asn_search_is_read_by_core_never_by_the_page(
             assert back.returncode == 0, f"the ASN table was not put back: {back.stderr!r}"
 
 
-_GEOIP_CC = "/usr/local/share/GeoIP/cc"
+_GEOIP_CC = "/usr/local/share/pfb_core/geoip/cc"
 _GEOIP_ISOS = f"{_GEOIP_CC}/.geoip_isos"
 
 

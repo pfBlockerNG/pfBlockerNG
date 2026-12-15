@@ -8,8 +8,8 @@ double is invented here. The payload is built the way the manual sender builds i
 config: the gate leaf forced to ``policy`` plus the policy projection of the sections with ONE intended change (a new
 IPv4 group fed by a local file), copied path by path with the expression core uses for the automatic transport.
 
-Scheduled ticks stay inhibited (``.pfb_cron_disable``; the ``tick`` verb is not gated by it), so the only thing that
-can apply a change here is the receive-triggered ``pfblockerng.php tick``.
+Core's scheduled work stays inhibited (``.pfb_cron_disable``; a receive's pending-change notice is not gated by it), so
+the only thing that can apply a change here is the apply Core starts on the receive's notice.
 
   Scenario: a changed policy payload is received
     Given cron is inhibited, the package is on, no apply is pending and the group's alias table does not exist
@@ -21,7 +21,7 @@ can apply a change here is the receive-triggered ``pfblockerng.php tick``.
   Scenario: the identical payload is received again (client retry)
     Given the changed payload was received and its apply is over
     When  the same payload is received
-    Then  the record says ``unchanged``; nothing is pending, no tick is running, no second update pass ran and the
+    Then  the record says ``unchanged``; nothing is pending, Core runs no Update, no second update pass ran and the
           stored ``installedpackages`` is byte-identical
 
   Scenario: a payload the receiver must refuse (a duplicate ``aliasname``)
@@ -37,7 +37,7 @@ can apply a change here is the receive-triggered ``pfblockerng.php tick``.
   Scenario: a real manual policy sync to a closed local port and to the box's own webGUI (#3453)
     Then  the sender panel lists each target with its own result and the state file's digest; no secret is in it
 
-Completion is synchronized on records -- the pending marker, the tick process, the receive state file -- never on
+Completion is synchronized on records -- the pending marker, Core's Update state, the receive state file -- never on
 sleeps. The only wait is the bounded poll for the apply to finish. The password travels only in the stdin snippet
 and is redacted from every message.
 """
@@ -223,17 +223,14 @@ def _assert_record(state: dict[str, Any], sent: dict[str, Any], outcome: str) ->
 
 
 def _in_flight(box: _Box) -> list[str]:
-    """The apply's signals still set: ``pending`` (``pfb_pending_changes()``) and ``tick`` (a tick process alive)."""
+    """The apply's signals still set: ``pending`` (``pfb_pending_changes()``) and ``update`` (Core runs an Update)."""
     # The marker persists after an apply (#3481), so only the package's own check says whether it is pending.
     signals = ["pending"] if _guest_json(box.vm, _emit("pfb_pending_changes()")) else []
-    # Bracketed `[.]` keeps pgrep -f from matching this probe's own shell command line.
-    result = box.vm.ssh("if /bin/pgrep -f 'pfblockerng[.]php tick' >/dev/null 2>&1; then echo tick; fi")
-    assert result.returncode == 0, f"in-flight probe failed: rc={result.returncode} stderr={result.stderr!r}"
-    return signals + result.stdout.split()
+    return signals + (["update"] if helpers.core_update_view(box.vm)["running"] else [])
 
 
 def _settle(box: _Box) -> None:
-    """Block until the receive-triggered apply is over: nothing pending and no tick process left."""
+    """Block until the receive-triggered apply is over: nothing pending and Core runs no Update."""
     seen = ["<never probed>"]
 
     def over() -> bool:
@@ -291,7 +288,7 @@ def box(deployed_vm: helpers.SmokeVM, admin_credentials: tuple[str, str], webgui
     """
     vm = deployed_vm
     assert vm.ssh("/bin/test", "-f", helpers.PFB_CRON_DISABLE_PATH).returncode == 0, (
-        f"scheduled ticks must be inhibited: {helpers.PFB_CRON_DISABLE_PATH} is absent"
+        f"Core's scheduled work must be inhibited: {helpers.PFB_CRON_DISABLE_PATH} is absent"
     )
     # Core's loop guard answers `true` and does nothing when synchronizetoip equals the caller (127.0.0.1 here).
     sync_to_ip = helpers.config_get(vm, "hasync/synchronizetoip")
@@ -309,7 +306,7 @@ def box(deployed_vm: helpers.SmokeVM, admin_credentials: tuple[str, str], webgui
 
         user, password = admin_credentials
         arranged = _Box(vm, webgui_protocol, port, user, password, feed)
-        assert _in_flight(arranged) == [], "before-state: an apply is already pending or a tick is running"
+        assert _in_flight(arranged) == [], "before-state: an apply is already pending or Core runs an Update"
         assert _table_members(vm) == [], f"before-state: table {TABLE} must not exist yet"
         yield arranged
     finally:

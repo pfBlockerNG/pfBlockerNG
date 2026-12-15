@@ -57,6 +57,7 @@ type config struct {
 	statsDir           string          // Paths.StatsDir: the folder of the DNS statistics databases the decider counts into
 	logDir             string          // Paths.LogDir: where the decider writes dnsbl.log and dns_reply.log
 	maxmindDB          string          // Paths.MaxmindDB: the GeoIP country database reply logging reads; "" = none
+	ready              func(frontend)  // called with the decider booted, before any listener answers a query; nil: nothing
 	source             decider.Options // what Core gives the decider: the snapshot file, the settings and the unlocks
 	noModule           bool            // pfB-DNS modes: decider.Options' fields of the same names
 	replyLog           bool
@@ -277,6 +278,9 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	}
 	interfaces := listenerInterfaceTable(cfg.listenerInterfaces, logf)
 	g.listenerInterfaces.Store(&interfaces)
+	if cfg.ready != nil {
+		cfg.ready(fe)
+	}
 	s := &server{cfg: cfg, logf: logf, g: g, frontend: fe, handed: handed, certs: certs}
 	set := newListenerSet(g, cfg)
 	set.refused = refused // the binds above record into it before the set exists

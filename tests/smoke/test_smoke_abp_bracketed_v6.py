@@ -78,7 +78,7 @@ def test_abp_bracketed_v6_anchor_collects_into_dnsblip_v6(deployed_vm: SmokeVM, 
         v6 = h.pfctl_table_members(vm, "pfB_DNSBLIP_v6")
         assert h.member_present(v6, V6_IP), f"{V6_LINE}: expected {V6_IP} in pfB_DNSBLIP_v6, got {v6}"
 
-        staged_path = f"{h.PFB_DBDIR}/dnsbl/{HEADER}.txt"
+        staged_path = f"{h.PFB_COREDBDIR}/dnsbl/{HEADER}.txt"
         staged = vm.ssh("cat", staged_path)
         assert staged.returncode == 0 and control in staged.stdout, (
             f"{staged_path} is not this pass's staging file (expected a {control} row): "

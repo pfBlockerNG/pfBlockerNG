@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -11,7 +12,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -65,12 +65,11 @@ type pfbDNS struct {
 
 	kick chan struct{} // the worker (serve) has something to do
 	mu   sync.Mutex
-	want struct{ config, settings, unlocks, reload bool } // what the worker is to do
-	// what the serving decider was given: set only once a boot serves (booted), and by each change told to it since
+	want struct{ config, leases, settings, unlocks, reload bool } // what the worker is to do
+	// the unlocks and snapshot the serving decider was given: set only once a boot serves (booted), and by each change told to it since
 	served struct {
-		dns, policy map[string]any
-		unlocks     []string
-		snapshot    os.FileInfo
+		unlocks  []dnsbl.Unlock
+		snapshot os.FileInfo
 	}
 	booting  struct{ snapshot os.FileInfo } // what the boot in progress read
 	doc      *platform.DNS                  // the platform document, each failed section keeping its last good data; nil before the first read
@@ -79,6 +78,8 @@ type pfbDNS struct {
 	unread   string                         // the sections pfB-DNS waits for, as logged last
 	failed   string                         // the failed sections, as logged last
 	retry    *time.Timer                    // asks for the platform document again after a failed read; the worker's alone
+	expiry   *time.Timer                    // serves the leases again at the next expiry, at most a minute away; the worker's alone
+	endWait  context.CancelFunc             // stops the wait for the first expiry of the unlocks read last (rereadAtFirstExpiry)
 	asked    uint64                         // counts SettingsChanged: the reconfigure generation each answers (#4303)
 	instance string                         // this Core's run, as GetDNSStatus names it: a restart is another (#4459)
 }
@@ -103,8 +104,9 @@ func (h *pfbDNS) projection(id string) map[string]any {
 	return values
 }
 
-// unlocks is the domains of the temporary unlocks Core holds.
-func (h *pfbDNS) unlocks() []string {
+// unlocks is the domain and kind of the unexpired temporary unlocks and locks Core holds (issue #1508): a boot or a reload
+// after an expiry never serves the ended one, though its timer has not yet republished the manifest without it.
+func (h *pfbDNS) unlocks() []dnsbl.Unlock {
 	if h.store == nil {
 		return nil
 	}
@@ -112,11 +114,38 @@ func (h *pfbDNS) unlocks() []string {
 	if err != nil {
 		h.log.Printf("the temporary unlocks cannot be read, none is served: %v", err)
 	}
-	domains := make([]string, len(held))
+	held = dnsbl.LiveUnlocks(held, clockNow())
+	h.rereadAtFirstExpiry(held)
+	served := make([]dnsbl.Unlock, len(held))
 	for i, u := range held {
-		domains[i] = u.Domain
+		served[i] = dnsbl.Unlock{Domain: u.Domain, Lock: u.Lock} // a new expiry alone composes no new generation
 	}
-	return domains
+	return served
+}
+
+// rereadAtFirstExpiry has the worker read the unlocks again at the first expiry among held, so pfB-DNS stops serving an unlock
+// at its expiry even while an Update holds the store and its timer cannot republish the manifest yet (issue #1508).
+func (h *pfbDNS) rereadAtFirstExpiry(held []dnsbl.Unlock) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.endWait != nil {
+		h.endWait()
+		h.endWait = nil
+	}
+	if len(held) == 0 {
+		return
+	}
+	first := slices.MinFunc(held, func(a, b dnsbl.Unlock) int { return cmp.Compare(a.Expires, b.Expires) })
+	ctx, cancel := context.WithCancel(h.ctx)
+	h.endWait = cancel
+	end := clockAfter(time.Unix(first.Expires, 0).Sub(clockNow()))
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-end:
+			h.tell(func(w *wants) { w.unlocks = true })
+		}
+	}()
 }
 
 // source is what a boot loads its decider from: the snapshot file, and the settings and unlocks Core holds now. Nothing is
@@ -134,12 +163,12 @@ func (h *pfbDNS) source() decider.Options {
 // booted records what the decider that now serves was booted from, then has the worker serve whatever changed meanwhile.
 func (h *pfbDNS) booted(opts decider.Options) {
 	h.mu.Lock()
-	h.served.dns, h.served.policy, h.served.unlocks, h.served.snapshot = opts.DNS, opts.Policy, opts.Unlocks, h.booting.snapshot
+	h.served.unlocks, h.served.snapshot = opts.Unlocks, h.booting.snapshot
 	h.mu.Unlock()
 	h.tell(func(w *wants) { w.settings, w.unlocks, w.reload = true, true, true })
 }
 
-type wants = struct{ config, settings, unlocks, reload bool }
+type wants = struct{ config, leases, settings, unlocks, reload bool }
 
 // tell has the worker do what set asks; it never waits.
 func (h *pfbDNS) tell(set func(*wants)) {
@@ -171,6 +200,8 @@ func (h *pfbDNS) serve() {
 		h.mu.Unlock()
 		if want.config {
 			h.configure(asked)
+		} else if want.leases {
+			h.serveLeases()
 		}
 		h.apply(want.settings || want.reload, want.unlocks || want.reload, want.reload)
 	}
@@ -221,9 +252,41 @@ func (h *pfbDNS) configure(generation uint64) {
 	}
 	// the ACL and the local records go first (#4416, #4448): a gateway this starts answers by them from its first query
 	h.gateway.SetACL(h.doc.ACLs)
-	leases := slices.Concat(h.doc.DHCP.Leases.V4.Leases, h.doc.DHCP.Leases.V6.Leases)
-	h.gateway.SetLocal(local.New(facts.localRecords(h.plain, leases)))
+	h.serveLeases()
 	h.gateway.ApplyGeneration(cfg, generation)
+}
+
+// serveLeases has the gateway serve the local records with the document's leases that have not expired, a failed family's kept
+// ones too (#4538), when pfB-DNS serves. It arms h.expiry to serve them again by the next expiry, with no new read of the platform.
+func (h *pfbDNS) serveLeases() {
+	if h.doc == nil || h.unread != "" {
+		return
+	}
+	live, wait := liveLeases(slices.Concat(h.doc.DHCP.Leases.V4.Leases, h.doc.DHCP.Leases.V6.Leases), time.Now())
+	if h.expiry != nil {
+		h.expiry.Stop()
+	}
+	if wait > 0 {
+		h.expiry = time.AfterFunc(wait, func() { h.tell(func(w *wants) { w.leases = true }) })
+	}
+	h.gateway.SetLocal(local.New((&dnsFacts{h.doc.Facts()}).localRecords(h.plain, live)))
+}
+
+// liveLeases are the leases that have not expired at now (one stating no expiry never does), and how long until they are looked
+// at again: the first expiry, at most a minute away, so that a wall clock stepped forward ends a lease within a minute; 0 when
+// none expires.
+func liveLeases(leases []platform.Lease, now time.Time) ([]platform.Lease, time.Duration) {
+	live := slices.DeleteFunc(slices.Clone(leases), func(l platform.Lease) bool { return l.Expires != 0 && l.Expires <= now.Unix() })
+	var wait time.Duration
+	for _, l := range live {
+		if l.Expires != 0 {
+			d := min(time.Unix(l.Expires, 0).Sub(now), time.Minute)
+			if wait == 0 || d < wait {
+				wait = d
+			}
+		}
+	}
+	return live, wait
 }
 
 // merged is next with each failed section keeping the good data the last document gave it (#4448); the first document is taken
@@ -292,25 +355,17 @@ func (h *pfbDNS) inputs() dnsInputs {
 	return dnsInputs{pfbdns: h.projection("pfbdns"), pfbDNS: pfbDNSOn, replyLogging: replyLog, dnsbl: dnsbl, enabled: enabled}
 }
 
-// apply serves what Core holds that the serving decider was not given yet: the settings (only changed ones, so that a runtime
-// control change survives), and after an Update the snapshot it wrote (only a new file: a load holds a second generation) with
-// the unlocks, which an Update re-locks; or the unlocks alone. Nothing serving takes nothing: the next boot reads them all.
+// apply serves the settings Core holds (the DNSBL Control state held takes them while nothing serves), and after an Update the
+// snapshot it wrote (only a new file: a load holds a second generation) with the unexpired unlocks an Update keeps; or the
+// unlocks alone. The next boot reads them all.
 func (h *pfbDNS) apply(changed, unlocks, reload bool) {
 	h.mu.Lock()
 	served := h.served
 	h.mu.Unlock()
 	if changed {
 		dnsValues, policy := h.dnsSettings()
-		if !reflect.DeepEqual(dnsValues, served.dns) || !reflect.DeepEqual(policy, served.policy) {
-			ok, err := h.gateway.SetSettings(dnsValues, policy)
-			switch {
-			case err != nil:
-				h.log.Printf("the settings are not served, the ones served stay: %v", err)
-			case ok:
-				h.mu.Lock()
-				h.served.dns, h.served.policy = dnsValues, policy
-				h.mu.Unlock()
-			}
+		if _, err := h.gateway.SetSettings(dnsValues, policy); err != nil {
+			h.log.Printf("the settings are not served, the ones served stay: %v", err)
 		}
 	}
 	if !unlocks {
@@ -399,6 +454,12 @@ func (r serverCheckRow) server() (forward.Server, error) {
 	return forwardServer(sv), nil
 }
 
+// platformChanged has pfB-DNS read the platform document again (PlatformChanged), which also hands a renewed certificate
+// to the running gateway (#3515): the Outpost tells it, and Core's quarter-hour maintenance does after each run (issue #4599).
+func (h *pfbDNS) platformChanged() {
+	h.tell(func(w *wants) { w.config = true })
+}
+
 // wrap has SettingsChanged and SetTemporaryUnlocks tell pfB-DNS what they changed, once they succeeded, and adds pfB-DNS's own
 // methods: PlatformChanged (the platform document changed: read it again, #4448), ClearDNSCache, GetUpstreamState and
 // CheckUpstreamServers. SettingsChanged still answers at once, adding the reconfigure generation it started (dnsGeneration): the
@@ -443,7 +504,7 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		if err := decodeParams(params, &struct{}{}); err != nil {
 			return nil, err
 		}
-		h.tell(func(w *wants) { w.config = true })
+		h.platformChanged()
 		return struct{}{}, nil
 	}}
 	methods["GetUpstreamState"] = method{call: func(_ context.Context, params []byte) (any, error) {
@@ -512,15 +573,16 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 			dns.Status
 		}{h.instance, st}, nil
 	}}
-	methods["DNSBLDisable"] = dnsblControl(h.gateway, "disable")
-	methods["DNSBLEnable"] = dnsblControl(h.gateway, "enable")
-	methods["AddBypass"] = dnsblControl(h.gateway, "addbypass")
-	methods["RemoveBypass"] = dnsblControl(h.gateway, "removebypass")
+	methods["DNSBLDisable"] = h.dnsblControl("disable")
+	methods["DNSBLEnable"] = h.dnsblControl("enable")
+	methods["AddBypass"] = h.dnsblControl("addbypass")
+	methods["RemoveBypass"] = h.dnsblControl("removebypass")
 }
 
-// dnsblControl is one DNSBL Control method (#4459): command, applied to the serving decider before it answers. bypass methods
-// take the client's ip; disable and addbypass take an optional lifetime in seconds, 1 to 3600.
-func dnsblControl(g *dns.Gateway, command string) method {
+// dnsblControl is one DNSBL Control method (#4459): command, applied to the serving decider before it answers, or held for the next
+// one (#4584): live says which. bypass methods take the client's ip; disable and addbypass take an optional lifetime in seconds,
+// 1 to 3600.
+func (h *pfbDNS) dnsblControl(command string) method {
 	timed := command == "disable" || command == "addbypass"
 	bypass := command == "addbypass" || command == "removebypass"
 	return method{mutating: true, call: func(_ context.Context, params []byte) (any, error) {
@@ -570,7 +632,7 @@ func dnsblControl(g *dns.Gateway, command string) method {
 			}
 			args = append(args, strconv.Itoa(seconds))
 		}
-		applied, message, err := g.Control(args...)
+		applied, live, message, err := h.gateway.Control(args...)
 		switch {
 		case errors.Is(err, decider.ErrControlOff):
 			return nil, newError(codeConflict, err.Error())
@@ -581,8 +643,9 @@ func dnsblControl(g *dns.Gateway, command string) method {
 		}
 		return struct {
 			Applied bool   `json:"applied"`
+			Live    bool   `json:"live"`
 			Message string `json:"message"`
-		}{true, message}, nil
+		}{true, live, message}, nil
 	}}
 }
 
@@ -596,8 +659,11 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 	instance := make([]byte, 16)
 	_, _ = rand.Read(instance) // crypto/rand never fails
 	h.instance = hex.EncodeToString(instance)
-	h.gateway = dns.NewGateway(paths, h.source, h.booted, binder, h.notice, logger.Printf)
+	h.gateway = dns.NewGateway(paths, h.source, h.dnsSettings, h.booted, binder, h.notice, logger.Printf)
 	h.tell(func(w *wants) { w.config = true })
+	if st != nil { // issue #4623: every change of the settings Core holds is served, as SettingsChanged serves it, whoever read it
+		st.Watch(func() { h.tell(func(w *wants) { w.config, w.settings = true, true }) })
+	}
 	go h.serve()
 	return h
 }
@@ -609,6 +675,9 @@ func (h *pfbDNS) stop() {
 	<-h.done
 	if h.retry != nil {
 		h.retry.Stop()
+	}
+	if h.expiry != nil {
+		h.expiry.Stop()
 	}
 	h.gateway.Stop()
 	h.notices.Wait()

@@ -29,7 +29,8 @@ def test_core_independent_update(smoke_vm: SmokeVM, family: str, signal: str, re
     helpers.deploy(smoke_vm)
     directory = f"/root/pfb-independent-{uuid4().hex}"
     fixture = Path(__file__).parent / "fixtures" / "independent_update.php"
-    created = smoke_vm.ssh(f"mkdir -m 700 {directory}", timeout=30)
+    # Kea keeps its control socket here, and Plus 26.03's Kea refuses the folder at any mode but 0750
+    created = smoke_vm.ssh(f"mkdir -m 750 {directory}", timeout=30)
     assert created.returncode == 0, created.stderr
     try:
         _upload(smoke_vm, fixture, f"{directory}/fixture.php", "root:wheel")

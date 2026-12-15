@@ -36,13 +36,17 @@ func leftOut(n int) Issue {
 // Encode writes issues in the form the apply keeps and leaves out what does not fit, and the token as it is.
 type Request struct {
 	Trigger              string          // "scheduled", "manual", "apply" or "retry"
-	Scope                string          // "ip", "dnsbl" or "both": a dnsbl scope lists no resource or removal, an ip scope no DNSBL
+	Scope                string          // "ip", "dnsbl" or "both": a dnsbl scope lists DNSBLIP's sets alone (#4564), an ip scope no DNSBL
 	PendingToken         json.RawMessage // the settings store's token, written verbatim and never looked inside; nil or empty for none
 	PendingOutsideWindow bool
-	Resources            []Resource
-	Removed              []string // the ids whose resources left the configuration
-	DNSBL                *DNSBL
-	Issues               []Issue
+	Reload               bool // the firewall reload an earlier apply reported not launched (issue #4598): the apply launches it
+	// Lifecycle and PkgOp: the install lifecycle the platform recorded (issue #4599), which this Update carried to its hooks:
+	// the apply drops the record. Empty Lifecycle: none.
+	Lifecycle, PkgOp string
+	Resources        []Resource
+	Removed          []string // the ids whose resources left the configuration
+	DNSBL            *DNSBL
+	Issues           []Issue
 }
 
 // Resource is one resource to load at its generation. The geo-catalog takes only its id and generation; an ip-set or an
@@ -82,10 +86,21 @@ type wireRequest struct {
 	Scope                string          `json:"scope"`
 	PendingToken         json.RawMessage `json:"pendingToken,omitempty"`
 	PendingOutsideWindow bool            `json:"pendingOutsideWindow,omitempty"`
+	Reload               bool            `json:"reload,omitempty"`
+	Lifecycle            *wireLifecycle  `json:"lifecycle,omitempty"`
 	Resources            []wireResource  `json:"resources,omitempty"`
 	Removed              []string        `json:"removed,omitempty"`
 	DNSBL                *wireDNSBL      `json:"dnsbl,omitempty"`
 	Issues               []Issue         `json:"issues,omitempty"`
+}
+
+// pkgOps are the package operations a lifecycle names (hooks.PkgOps, the apply's pfb_resync_lifecycle_read()): a copy,
+// since importing hooks here would cycle through starscript and ipset, whose tests import this package.
+var pkgOps = []string{"install", "upgrade", "reinstall", "delete"}
+
+type wireLifecycle struct {
+	Lifecycle string `json:"lifecycle"`
+	PkgOp     string `json:"pkgOp,omitempty"`
 }
 
 type wireResource struct {
@@ -155,7 +170,10 @@ func Encode(r Request) ([]byte, error) {
 		return nil, err
 	}
 	w := wireRequest{Version: Version, Trigger: r.Trigger, Scope: r.Scope, PendingToken: r.PendingToken,
-		PendingOutsideWindow: r.PendingOutsideWindow, Removed: r.Removed}
+		PendingOutsideWindow: r.PendingOutsideWindow, Reload: r.Reload, Removed: r.Removed}
+	if r.Lifecycle != "" {
+		w.Lifecycle = &wireLifecycle{Lifecycle: r.Lifecycle, PkgOp: r.PkgOp}
+	}
 	for _, res := range r.Resources {
 		wr := wireResource{ID: res.ID, Generation: strconv.FormatUint(res.Generation, 10), Action: res.Action, Direction: res.Direction}
 		if res.ID != "geo-catalog" {
@@ -249,6 +267,16 @@ func field(s string) string {
 	return string(b)
 }
 
+// DNSBLIPPrefix is the id prefix of DNSBLIP's sets, the IP sets a dnsbl Update publishes and applies (issue #4564).
+const DNSBLIPPrefix = "ip-set/DNSBLIP/"
+
+// dnsblipOnly is whether every id r lists, as a resource or a removal, is one of DNSBLIP's sets: all a dnsbl scope lists
+// (issue #4564).
+func (r Request) dnsblipOnly() bool {
+	other := func(id string) bool { return !strings.HasPrefix(id, DNSBLIPPrefix) }
+	return !slices.ContainsFunc(r.Removed, other) && !slices.ContainsFunc(r.Resources, func(res Resource) bool { return other(res.ID) })
+}
+
 // check refuses what the apply would refuse. An issue's stage is Core's own word and must be one of the contract's stages: an unknown stage is a programming error and
 // refuses the request, while issue text never does.
 func (r Request) check() error {
@@ -257,10 +285,13 @@ func (r Request) check() error {
 		return fmt.Errorf("the trigger %q is not one of scheduled, manual, apply, retry", r.Trigger)
 	case !slices.Contains([]string{"ip", "dnsbl", "both"}, r.Scope):
 		return fmt.Errorf("the scope %q is not one of ip, dnsbl, both", r.Scope)
-	case r.Scope == "dnsbl" && (len(r.Resources) > 0 || len(r.Removed) > 0):
-		return errors.New("a dnsbl scope lists no resource and no removed id")
+	case r.Scope == "dnsbl" && !r.dnsblipOnly():
+		return errors.New("a dnsbl scope lists DNSBLIP's sets alone")
 	case r.Scope == "ip" && r.DNSBL != nil:
 		return errors.New("an ip scope carries no dnsbl object")
+	case r.Lifecycle != "" && (r.Lifecycle != "install" || r.PkgOp != "" && !slices.Contains(pkgOps, r.PkgOp)),
+		r.Lifecycle == "" && r.PkgOp != "":
+		return fmt.Errorf("the lifecycle %q with pkgOp %q is not an install lifecycle", r.Lifecycle, r.PkgOp)
 	case len(r.Resources) > maxEntries || len(r.Removed) > maxEntries || len(r.Resources)+len(r.Removed) > MaxIDs:
 		return fmt.Errorf("resources and removed hold more than %d ids together", MaxIDs)
 	}

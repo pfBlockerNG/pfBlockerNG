@@ -780,7 +780,7 @@ final class PfbWidgetOracleTest extends TestCase
 
 	public function testClearfailedClosesASingleOpenIpEntry(): void
 	{
-		pfb_sync_status_open('ip', 'pfB_Example_v4', 'apply', '[pfctl] op=replace failed', $this->dir);
+		pfb_sync_status_open('ip', 'Example_v4', 'download', 'the download failed', $this->dir);
 		$this->assertNotEmpty(pfb_sync_status_list_open($this->dir), 'before-state: the ip entry must be open');
 
 		pfBlockerNG_clearfailed($this->dir);
@@ -800,7 +800,7 @@ final class PfbWidgetOracleTest extends TestCase
 
 	public function testClearfailedClosesAllEntriesAcrossBothFacilitiesNoPartialClear(): void
 	{
-		pfb_sync_status_open('ip', 'pfB_Example_v4', 'apply', 'apply failed', $this->dir);
+		pfb_sync_status_open('ip', 'Example_v4', 'download', 'the download failed', $this->dir);
 		pfb_sync_status_open('ip', 'dedup', 'dedup', 'Database Sanity check [ FAILED ]', $this->dir);
 		pfb_sync_status_open('dnsbl', 'dnsbl', 'apply', 'DNSBL apply not converged', $this->dir);
 		$this->assertCount(3, pfb_sync_status_list_open($this->dir), 'before-state: all three entries must be open');

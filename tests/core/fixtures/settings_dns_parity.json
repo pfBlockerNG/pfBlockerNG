@@ -943,17 +943,14 @@
 		},
 		{
 			"id": "decisionCacheMax-stored-0",
-			"description": "0 is kept: unlimited.",
+			"description": "0, formerly unlimited, is out of range: the 10000 default (issue #4607).",
 			"source": "stored",
 			"values": {
 				"dnsbl/pfb_py_cache_max": "0"
 			},
-			"input": {
-				"decisionCacheMax": 0
-			},
 			"valid": true,
 			"native": {
-				"decisionCacheMax": 0
+				"decisionCacheMax": 10000
 			}
 		},
 		{
@@ -973,14 +970,14 @@
 		},
 		{
 			"id": "decisionCacheMax-stored-9999999",
-			"description": "A stored value above the ceiling is capped to 5000000.",
+			"description": "A stored value above the maximum is out of range: the 10000 default (issue #4607).",
 			"source": "stored",
 			"values": {
 				"dnsbl/pfb_py_cache_max": "9999999"
 			},
 			"valid": true,
 			"native": {
-				"decisionCacheMax": 5000000
+				"decisionCacheMax": 10000
 			}
 		},
 		{
@@ -996,30 +993,42 @@
 			}
 		},
 		{
-			"id": "decisionCacheMax-stored-007",
+			"id": "decisionCacheMax-stored-01000",
 			"description": "Leading zeros read as the number.",
 			"source": "stored",
 			"values": {
-				"dnsbl/pfb_py_cache_max": "007"
+				"dnsbl/pfb_py_cache_max": "01000"
 			},
 			"valid": true,
 			"native": {
-				"decisionCacheMax": 7
+				"decisionCacheMax": 1000
 			}
 		},
 		{
-			"id": "decisionCacheMax-stored-1",
-			"description": "A small cap is kept.",
+			"id": "decisionCacheMax-stored-999",
+			"description": "A stored value below the minimum is out of range: the 10000 default (issue #4607).",
 			"source": "stored",
 			"values": {
-				"dnsbl/pfb_py_cache_max": "1"
-			},
-			"input": {
-				"decisionCacheMax": 1
+				"dnsbl/pfb_py_cache_max": "999"
 			},
 			"valid": true,
 			"native": {
-				"decisionCacheMax": 1
+				"decisionCacheMax": 10000
+			}
+		},
+		{
+			"id": "decisionCacheMax-stored-1000",
+			"description": "The minimum is kept.",
+			"source": "stored",
+			"values": {
+				"dnsbl/pfb_py_cache_max": "1000"
+			},
+			"input": {
+				"decisionCacheMax": 1000
+			},
+			"valid": true,
+			"native": {
+				"decisionCacheMax": 1000
 			}
 		},
 		{
@@ -1038,18 +1047,18 @@
 			}
 		},
 		{
-			"id": "decisionCacheMax-posted-42",
-			"description": "The page accepts a whole number.",
+			"id": "decisionCacheMax-posted-1000",
+			"description": "The page accepts the minimum.",
 			"source": "posted",
 			"values": {
-				"dnsbl/pfb_py_cache_max": "42"
+				"dnsbl/pfb_py_cache_max": "1000"
 			},
 			"input": {
-				"decisionCacheMax": 42
+				"decisionCacheMax": 1000
 			},
 			"valid": true,
 			"native": {
-				"decisionCacheMax": 42
+				"decisionCacheMax": 1000
 			}
 		},
 		{
@@ -1069,7 +1078,7 @@
 		},
 		{
 			"id": "decisionCacheMax-posted-zero",
-			"description": "The page accepts 0: unlimited.",
+			"description": "The page refuses 0: there is no unlimited (issue #4607).",
 			"source": "posted",
 			"values": {
 				"dnsbl/pfb_py_cache_max": "0"
@@ -1077,10 +1086,19 @@
 			"input": {
 				"decisionCacheMax": 0
 			},
-			"valid": true,
-			"native": {
-				"decisionCacheMax": 0
-			}
+			"valid": false
+		},
+		{
+			"id": "decisionCacheMax-posted-999",
+			"description": "The page refuses a cap below 1000.",
+			"source": "posted",
+			"values": {
+				"dnsbl/pfb_py_cache_max": "999"
+			},
+			"input": {
+				"decisionCacheMax": 999
+			},
+			"valid": false
 		},
 		{
 			"id": "decisionCacheMax-posted-5000001",

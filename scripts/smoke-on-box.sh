@@ -30,7 +30,7 @@
 #   --marker M       pytest -m marker (default: smoke)
 #   --filter EXPR    pytest -k filter expr (default: none)
 #   --scheduled-exception allow  only for marker smoke, shard 0/1, and filter
-#                    test_core_scheduled_maintenance_preserves_tick_duties.
+#                    test_core_scheduled_maintenance_applies_and_retries.
 #   --no-two-vm      skip civm image pull and set NO_TWO_VM=1
 #   --shard I        0-based shard index, forwarded to run-smoke.sh (default: 0;
 #                     issue #797)
@@ -169,7 +169,7 @@ while [ "$#" -gt 0 ]; do
 done
 if [ "$_SCHEDULED_EXCEPTION" = allow ] && {
     [ "$_MARKER" != smoke ] || [ "$_SHARD" != 0 ] || [ "$_SHARD_TOTAL" != 1 ] ||
-    [ "$_FILTER" != test_core_scheduled_maintenance_preserves_tick_duties ]
+    [ "$_FILTER" != test_core_scheduled_maintenance_applies_and_retries ]
 }; then
     printf 'smoke-on-box: --scheduled-exception requires marker smoke, shard 0/1, and the exact maintenance test filter\n' >&2
     exit 2

@@ -139,14 +139,15 @@ type index struct {
 	Resources map[string]*entry `json:"resources"`
 }
 
-// ValidID reports whether id is ip-set/<seg>/<family>, ip-aggregate/<seg>/<family>, geo-catalog or dnsbl/<seg>.
+// ValidID reports whether id is ip-set/<seg>/<family>, ip-aggregate/<seg>/<family>, geo-catalog, temporary-actions (Core's
+// ledger of temporary actions, issue #1508), ip-holes (Core's temporary IP unlocks, issue #1508) or dnsbl/<seg>.
 func ValidID(id string) bool {
 	if len(id) > MaxIDLength {
 		return false
 	}
 	p := strings.Split(id, "/")
 	switch p[0] {
-	case "geo-catalog":
+	case "geo-catalog", "temporary-actions", "ip-holes":
 		return len(p) == 1
 	case "dnsbl":
 		return len(p) == 2 && validSeg(p[1])
@@ -538,6 +539,39 @@ func (s *Store) Generation(id string) (uint64, error) {
 		return 0, fmt.Errorf("%w: %q", ErrNotFound, id)
 	}
 	return e.Current.Generation, nil
+}
+
+// CurrentMembers is id's current reply and its members body, read again when a write published the next generation in
+// between; ErrNotFound when the store holds none. The caller closes the file.
+func (s *Store) CurrentMembers(id string) (Reply, *os.File, error) {
+	for round := 0; ; round++ {
+		cur, err := s.Current(id)
+		if err != nil {
+			return cur, nil, err
+		}
+		f, _, err := s.Body(id, cur.Generation, PartMembers, 0)
+		if errors.Is(err, ErrNotFound) {
+			if round < 8 {
+				continue
+			}
+			err = fmt.Errorf("%w: %q kept changing", ErrUnavailable, id) // the resource is there: not ErrNotFound
+		}
+		return cur, f, err
+	}
+}
+
+// PublishJSON publishes each of rows as one JSON member of id, with no metadata.
+func PublishJSON[T any](s *Store, id string, rows []T) error {
+	members := make([]string, len(rows))
+	for i, r := range rows {
+		b, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		members[i] = string(b)
+	}
+	_, err := s.Publish(id, members, nil)
+	return err
 }
 
 // Current is what the index records of id's current body, the body not read: its generation, digest, entries and

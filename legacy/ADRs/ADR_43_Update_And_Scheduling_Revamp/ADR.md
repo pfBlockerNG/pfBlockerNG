@@ -392,3 +392,26 @@ historical decision. They are superseded by issue #2090:
 - `pfb_tick_interval` is no longer a registered `PfbConfig` field or supported config/CLI knob.
 - A stale raw `pfb_tick_interval` value in `config.xml` is left unchanged but is inert; no schema
   migration is performed.
+
+### 2026-12-11 — the PHP tick is retired (issue #4599)
+
+The tick in §2 and in the 2026-08-11 amendment above remains as the historical decision. Since issue #3996 no
+crontab entry runs it; it ran in pfb-core's quarter-hour maintenance lane. Issue #4599 retires it, following the
+owner's principle that the Outpost only reports the result of an apply and Core decides what to apply and when:
+
+- Core's scheduler starts the `apply` Update for a change that waits for one inside the apply window, and the `retry`
+  Update for a `*.fail` marker of an enabled feed. A waiting apply comes before any retry, a missing manifest's included.
+  The scheduled-work switch holds back the failed feed's retry, as it held back the cron tick. Outside the window the
+  change still waits, and the apply record still says `waiting`.
+- An apply Update carries the install lifecycle that a package resync recorded. Core reads that record through its
+  settings adapter.
+- The maintenance lane runs `pfblockerng_maintenance()`, which keeps only the Outpost's own duties: the gateway
+  certificate file, the settings notice to Core, the `waiting` apply record, the DNSBL apply entry's reading, and log
+  maintenance. It asks Core for no Update. After each run, Core wakes pfB-DNS to read the platform again.
+- An HA receive tells Core of its pending change (`SettingsChanged` with `pendingApply`). It no longer launches a tick.
+  Outside the apply window, the receive writes the `waiting` reason into its apply record itself. The scheduled-work
+  switch does not hold back this notice.
+- The `tick`, `cron-tick` and `ss_refresh` verbs are retired, and so is the SafeSearch CNAME refresh, whose CSV the
+  install already retires. Upgrades still remove the legacy crontab entries (`PFB_LEGACY_CRON_NEEDLES`).
+- The `.pfb_cron_disable` sentinel remains Core's scheduled-work switch (`scheduledWorkDisabled`). Only the
+  `cron-tick` verb's own check of it is gone.

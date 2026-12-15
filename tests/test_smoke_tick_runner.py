@@ -1,4 +1,4 @@
-"""Off-appliance contract tests for the tick smoke runner."""
+"""Off-appliance contract tests for the maintenance smoke runner."""
 
 from __future__ import annotations
 
@@ -7,13 +7,13 @@ from typing import Any
 
 import pytest
 
-from tests.smoke import test_smoke_tick as tick
+from tests.smoke import helpers as h
 
 
-def test_run_tick_drains_before_dispatch_and_returns_ssh_result(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_maintenance_drains_before_the_verb_and_returns_ssh_result(monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[tuple[Any, ...]] = []
     vm: Any = SimpleNamespace()
-    ssh_result: Any = SimpleNamespace(returncode=0, stdout="tick output", stderr="")
+    ssh_result: Any = SimpleNamespace(returncode=0, stdout="", stderr="")
 
     def wait_no_active_pfb_task(received_vm: Any) -> None:
         events.append(("drain", received_vm))
@@ -23,14 +23,12 @@ def test_run_tick_drains_before_dispatch_and_returns_ssh_result(monkeypatch: pyt
         return ssh_result
 
     vm.ssh = ssh
-    monkeypatch.setattr(tick.h, "wait_no_active_pfb_task", wait_no_active_pfb_task)
+    monkeypatch.setattr(h, "wait_no_active_pfb_task", wait_no_active_pfb_task)
 
-    result = tick._run_tick(vm)
+    result = h.run_maintenance(vm)
 
-    # issue #2506: the tick dispatches feed/apply passes inline, so the runner widens the
-    # per-call SSH budget past SmokeVM.ssh's 60s default — the widened value is part of the
-    # runner's contract.
-    assert events == [("drain", vm), ("ssh", (tick._PHP, tick._PFB_PHP, "tick"), 180.0)], (
-        f"expected drain before tick dispatch with the widened 180s budget, got events={events!r}"
+    # Core's own maintenance verb (issue #4599), never the retired tick, with the 180s budget the runner keeps.
+    assert events == [("drain", vm), ("ssh", (h.PHP_BIN, "-f", h.PFB_INC, "core_maintenance"), 180.0)], (
+        f"expected drain before the maintenance verb with the 180s budget, got events={events!r}"
     )
     assert result is ssh_result, f"runner must preserve SSH result object, got {result!r}"

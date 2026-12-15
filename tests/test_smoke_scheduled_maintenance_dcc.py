@@ -168,7 +168,7 @@ class DccSetup:
                 return subprocess.CompletedProcess(
                     argv,
                     0,
-                    "root 1 pfb_core --maintenance-cmd /usr/local/pkg/pfblockerng/pfb_core_maintenance.sh\n",
+                    "/usr/local/pkg/pfblockerng/core/bin/pfb-core --maintenance-cmd outpost:maintenance\n",
                     "",
                 )
             if argv == ("test", "-f", acceptance.SENTINEL):

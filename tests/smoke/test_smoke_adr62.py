@@ -175,7 +175,7 @@ def test_adr62_abp_full_shape_set_no_marker(deployed_vm: SmokeVM, client_vm: Smo
         )
         assert not h.is_null_ip(ans_elem), f"{elem} wrongly null-blocked by an element-hiding line: {ans_elem}"
 
-        marker = f"{h.PFB_DBDIR}/dnsbl/{header}.abp"
+        marker = f"{h.PFB_COREDBDIR}/dnsbl/{header}.abp"
         marker_check = deployed_vm.ssh("/bin/test", "-e", marker)
         assert marker_check.returncode != 0, (
             f"'.abp' marker file {marker} exists on-box — the marker mechanism is retired (ADR-62 Decision 5), "

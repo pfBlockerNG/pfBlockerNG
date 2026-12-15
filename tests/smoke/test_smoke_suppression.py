@@ -59,7 +59,7 @@ from .conftest import FIXTURES_DIR, SmokeVM
 pytestmark = pytest.mark.smoke
 
 CFG_IP_SETTINGS = h.CFG_IP_SETTINGS
-DENYDIR = f"{h.PFB_DBDIR}/deny"
+DENYDIR = f"{h.PFB_COREDBDIR}/deny"
 
 # The two bare hosts each fixture carries, in both notations iprange/the v6
 # engine may render a lone covering host (bare, or explicitly masked) -- used

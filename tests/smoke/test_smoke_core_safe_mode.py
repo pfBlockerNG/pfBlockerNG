@@ -35,6 +35,9 @@ def core_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
     if not os.environ.get("SMOKE_PKG"):
         pytest.skip("SMOKE_PKG not set — no built .pkg to deploy")
     h.deploy(smoke_vm)
+    # A re-deploy over an installed package runs no install hook (#3724), so the exits earlier modules caused stay
+    # counted in the crash file; the reset clears them, as a fresh install would.
+    smoke_vm.ssh(f"/usr/local/bin/php -f {INC} core_reset", timeout=120)
     await_core_up(smoke_vm)
     yield smoke_vm
     # never leave the box in safe mode for the next module
@@ -87,7 +90,7 @@ def test_a_core_that_keeps_exiting_ends_in_safe_mode_with_dns_and_the_firewall_u
 ) -> None:
     """Given Core serving, when it is killed five times in a row, then safe mode holds; the reset starts Core again."""
     vm = core_vm
-    assert vm.ssh(f"test -e {CRASH_FILE}", timeout=30).returncode != 0, "before-state: no crash file after the install"
+    assert vm.ssh(f"test -e {CRASH_FILE}", timeout=30).returncode != 0, "before-state: no crash file after the reset"
     assert _resolver_answers(vm) == "", "before-state: the Resolver answers on 53"
     outpost = vm.ssh(f"cat {OUTPOST_PID}", timeout=30).stdout.strip()
 

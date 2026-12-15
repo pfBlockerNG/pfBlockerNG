@@ -529,6 +529,9 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 			}
 			inWhitelist = resolveNumericAllow(qName, qNameOriginal, isCname, cfg, containers.whiteDB, containers.allowRegexDB, containers.userAllowRegexDB, blockBand)
 		}
+		if inWhitelist && (lockedDomain(qName, containers.lockDB) || isCname && lockedDomain(qNameOriginal, containers.lockDB)) {
+			inWhitelist = false // a temporary lock beats every allow until its expiry (issue #1508)
+		}
 	}
 
 	if isFound && !inWhitelist {
@@ -554,6 +557,19 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 		groupOwner:   groupOwner,
 		groupOrigin:  groupOrigin,
 	}
+}
+
+// onlyExactEntryBlocks reports whether an exact-match entry lists qName and nothing else matches it. The names below such
+// a name are not listed, and a client that validates them needs its DS and DNSKEY. Discovery stops at the exact entry, so
+// the name is evaluated again without those entries.
+func (m *pfbUnbound) onlyExactEntryBlocks(qName, tld string, snap *snapshot) bool {
+	entry := snap.dataDB[qName]
+	if entry == nil || entry.regex {
+		return false
+	}
+	cfg := m.evaluateCfg(snap)
+	cfg.dataDB = false
+	return !evaluateDomain(qName, qName, tld, false, cfg, snap.containers()).isFound
 }
 
 // evaluateCfg is operate()'s per-query cfg assembly (ADR-65), kept in one place so operate and the query channel

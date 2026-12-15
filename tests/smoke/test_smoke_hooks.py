@@ -101,6 +101,7 @@ def deployed_vm(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[SmokeVM
     if not os.environ.get("SMOKE_PKG"):
         pytest.skip("SMOKE_PKG not set — no built .pkg to deploy")
     h.deploy(smoke_vm)
+    h.set_package_enabled(smoke_vm, True)  # a deployed package is off, and Core runs no Update for it (issue #4563)
     h.snapshot_unbound_conf(smoke_vm)
     h.use_system_dns_upstream(smoke_vm)
     # Defensive: start from a known-clean hook list so nothing left over from an
@@ -297,44 +298,32 @@ def test_starlark_post_hook_gets_typed_context(deployed_vm: SmokeVM, mock_feeds:
     h.clear_update_hooks(deployed_vm)
 
 
-def test_post_hook_output_precedes_end_marker(deployed_vm: SmokeVM) -> None:
-    """The "UPDATE PROCESS ENDED" marker is logged AFTER the post-update hooks.
+def test_post_hook_output_is_in_the_log_of_the_ended_update(deployed_vm: SmokeVM) -> None:
+    """A post hook runs as part of the Update and its output lands in that Update's log (issue #4367).
 
-    The marker must be the genuine last line of the update log. The ADR-12 post-update
-    hooks log their output (``[ pfB Hook ] post <name> ...``) progressively — a HAProxy
-    reload hook can run up to its timeout — so emitting the marker BEFORE the hooks would
-    place it mid-run. The marker is now emitted after ``pfb_run_hooks('post', ...)``.
-    (The Update-page live tail itself now stops on the dispatched process exiting, not on
-    this marker, but the marker still bounds the end of the run in the log.)
+    The ADR-12 post-update hooks log their output (``[ pfB Hook ] post <name> ...``) to the Update's transcript. The
+    PHP pass marked its end with an "UPDATE PROCESS ENDED" line written after the hooks; issue #4327 removed that
+    pass, so this test checks the hook's line is in the log of the Update Core reports ended. It does not prove the
+    ordering: a fast hook's line would be there even if Core reported the end first.
 
-    Given a clean update log and an enabled post hook,
-    When a force update runs,
-    Then the post hook's runner line appears in the log BEFORE the terminal marker.
-    Pre-fix the order was reversed (marker first), so this assertion FAILED then and
-    passes only after the relocation.
+    Given an enabled post hook,
+    When an update runs and Core reports it ended,
+    Then that Update's log says the post hook completed, and the hook's script ran.
     """
     token = "endorder"
     h.set_update_hooks(deployed_vm, [h.env_dump_hook(token, "post")])
     h.clear_hook_markers(deployed_vm, token)
-
-    # Truncate the update log so the slice we read is exactly this one pass (truncate(1)
-    # is a clean argv command — no shell redirection through the guest login shell).
-    deployed_vm.ssh("/usr/bin/truncate", "-s", "0", h.PFB_LOG)
+    h.wait_no_active_pfb_task(deployed_vm)
+    before = h.core_update_view(deployed_vm)["update"]
 
     h.reload(deployed_vm, "update")
 
-    log = deployed_vm.ssh("cat", h.PFB_LOG).stdout
-    hook_line = "[ pfB Hook ] post"
-    marker = "UPDATE PROCESS ENDED"
-    hook_pos = log.find(hook_line)
-    marker_pos = log.find(marker)
-
-    assert hook_pos != -1, f"post hook runner line {hook_line!r} absent from the update log:\n{log[-2000:]}"
-    assert marker_pos != -1, f"terminal marker {marker!r} absent from the update log:\n{log[-2000:]}"
-    assert hook_pos < marker_pos, (
-        "post-hook output must be logged BEFORE the terminal marker so the live tail "
-        f"streams it; got hook@{hook_pos} marker@{marker_pos} (marker emitted too early):\n{log[-2000:]}"
-    )
+    view = h.await_core_update_end(deployed_vm, before=before)
+    log = h.core_update_log(deployed_vm)
+    lines = log.splitlines()
+    completed = [line for line in lines if line.startswith("[ pfB Hook ] post ") and line.endswith(" completed")]
+    assert completed, f"the ended Update {view['update']} logs no completed post hook:\n{log[-2000:]}"
+    assert h.hook_marker_exists(deployed_vm, h.hook_marker_path(token, "post")), "the post hook did not run its script"
 
     h.clear_update_hooks(deployed_vm)
 
@@ -1068,23 +1057,23 @@ def test_hooks_webhook_dnsbl_guard_branch(
 
 
 # --------------------------------------------------------------------------- #
-# 11) issue #517 — unlock-forced DNSBL reload must report PFB_DNSBL_CHANGED=1
+# 11) issue #1508 — an Update that keeps an unexpired DNSBL unlock changes nothing (PFB_DNSBL_CHANGED=0)
 # --------------------------------------------------------------------------- #
 
 
-def test_hooks_dnsbl_changed_unlock_forced(deployed_vm: SmokeVM) -> None:
-    """An Update that re-locks a temporary DNSBL unlock reports ``PFB_DNSBL_CHANGED='1'`` to post-hooks (#517).
+def test_hooks_dnsbl_unchanged_by_a_kept_unlock(deployed_vm: SmokeVM) -> None:
+    """An Update that keeps an unexpired temporary DNSBL unlock reports ``PFB_DNSBL_CHANGED='0'`` to post-hooks (#1508).
 
     **Given** a post env-dump hook is enabled; DNSBL has been deployed (``deployed_vm`` fixture guarantees this);
     there is NO pending feed change, so a full ``update`` reports ``PFB_DNSBL_CHANGED='0'`` (the before-state).
 
-    **And** Core holds a temporary unlock for one domain (the Alerts page's Unlock).
+    **And** Core holds a temporary unlock for one domain (the Alerts page's Unlock), an hour from its expiry.
 
-    **When** ``helpers.reload(vm, 'update')`` fires the pass (still no feed change, so the unlock is the SOLE change:
-    the DNSBL build re-locks it).
+    **When** ``helpers.reload(vm, 'update')`` fires the pass (still no feed change).
 
-    **Then** the captured ``PFB_DNSBL_CHANGED`` from the post-hook env == ``'1'``. A HAProxy-style recipe keyed on
-    ``PFB_DNSBL_CHANGED`` would otherwise MISS the re-lock.
+    **Then** the DNSBL build keeps the unlock, Core still holds it, and the captured ``PFB_DNSBL_CHANGED`` == ``'0'``:
+    the unlock already reached pfB-DNS when it was set. An Update that ends an EXPIRED unlock reports ``'1'`` (#517);
+    Core's ``TestABuildKeepsAnUnexpiredUnlockAndEndsAnExpiredOne`` pins that; here the unlock's timer would race it.
     """
 
     token = "unlkchg"
@@ -1103,8 +1092,8 @@ def test_hooks_dnsbl_changed_unlock_forced(deployed_vm: SmokeVM) -> None:
     env_settle = h.read_hook_env(deployed_vm, marker)
     assert env_settle is not None, "post hook did not run during the settling pass"
 
-    # Before-state: after settle, no unlock => PFB_DNSBL_CHANGED must be '0'.
-    # This proves the *subsequent* '1' is caused by the unlock, not leftover state.
+    # Before-state: after settle, no unlock => PFB_DNSBL_CHANGED must be '0', so the pass with
+    # an unlock below starts from the same '0' it must keep.
     h.clear_hook_markers(deployed_vm, token)
     h.reload(deployed_vm, "update")
     env_before = h.read_hook_env(deployed_vm, marker)
@@ -1114,129 +1103,22 @@ def test_hooks_dnsbl_changed_unlock_forced(deployed_vm: SmokeVM) -> None:
         f"got {env_before.get('PFB_DNSBL_CHANGED')!r} — {env_before}"
     )
 
-    # Core holds one temporary unlock: the only change the next Update sees.
-    h.set_dnsbl_unlocks(deployed_vm, {h.unique_domain("unlkchg"): "DNSBL"})
-
-    h.clear_hook_markers(deployed_vm, token)
-    h.reload(deployed_vm, "update")
-    env_after = h.read_hook_env(deployed_vm, marker)
-    assert env_after is not None, "post hook did not run for the unlock-forced pass"
-    got = env_after.get("PFB_DNSBL_CHANGED")
-    assert got == "1", (
-        "an Update that re-locks an unlock must set PFB_DNSBL_CHANGED='1' to post-hooks (issue #517): "
-        f"expected '1', got {got!r}\nfull hook env: {env_after}"
-    )
-
-    h.clear_update_hooks(deployed_vm)
-
-
-# --------------------------------------------------------------------------- #
-# 12) issue #519 — unlock-forced IP re-block must report PFB_IP_CHANGED=1
-# --------------------------------------------------------------------------- #
-
-
-def test_hooks_ip_changed_unlock_forced(deployed_vm: SmokeVM) -> None:
-    """An unlock-forced IP re-block (sole trigger: /tmp/ip_unlock) reports
-    ``PFB_IP_CHANGED='1'`` to post-hooks (issue #519).
-
-    Scenario: the no-rule-change ``else`` branch in ``sync_package_pfblockerng``
-    fires because ``file_exists($pfb['ip_unlock'])`` is true — no feed change, no
-    firewall rule change.  Before the fix, ``PFB_IP_CHANGED`` was emitted as
-    ``!empty($pfb['filter_configure'])`` only (``inc:15310``), which is FALSE in the
-    ``else`` branch, so the post-hook saw ``'0'`` even though the ``pfctl -T
-    replace`` re-block did run.  A HAProxy-style recipe keyed on ``PFB_IP_CHANGED``
-    would therefore MISS the re-lock.
-
-    **Given** a post env-dump hook is enabled; an IP feed has been injected and
-    settled so the pf aliastable ``pfB_smokehookilkchg_v4`` is active on the guest;
-    there is NO pending feed change — a full ``update`` over the UNCHANGED on-disk
-    feed reuse-caches the IP alias (``$pfbreuse`` path, ``inc:10211``), so
-    ``$pfb['filter_configure']`` is FALSE (the before-state asserts
-    ``PFB_IP_CHANGED='0'``).
-
-    **And** a ``/tmp/ip_unlock`` file is written on the guest with a valid
-    ``ip,table`` CSV row (RFC 5737 IP ``192.0.2.123`` and the settled table
-    ``pfB_smokehookilkchg_v4``) so the ``else`` branch's
-    ``file_exists($pfb['ip_unlock'])`` gate is true.
-
-    **When** ``helpers.reload(vm, 'update')`` fires the pass (still no feed
-    change, so the unlock file is the SOLE trigger).
-
-    **Then** the captured ``PFB_IP_CHANGED`` from the post-hook env == ``'1'``
-    (the unlock-forced re-block is reported as an IP change to post-hooks).
-
-    FAILS on pre-fix code (``PFB_IP_CHANGED`` is ``'0'`` because the emit keys
-    only on ``filter_configure``); PASSES after the fix adds a separate
-    ``$pfb_ip_unlock_forced`` flag captured before the ``else`` branch unlinks the
-    file and emits it alongside ``filter_configure``.
-    """
-    import subprocess
-
-    token = "iulkchg"
-    marker = h.hook_marker_path(token, "post")
-
-    # Inject and settle an IP feed so the pf aliastable is active on the guest.
-    # RFC 5737 test address; the table is the one this feed creates.
-    inert_ip = "192.0.2.123"
-    ip_feed = h.write_local_feed(deployed_vm, "smoke_hook_iulkchg_ip.txt", f"{inert_ip}\n")
-    ip_spec = h.IpCase(aliasname="smokehookilkchg", feed_url=ip_feed, header="smokehookilkchg")
-    h.inject(deployed_vm, ip_spec)
-    h.set_update_hooks(deployed_vm, [h.env_dump_hook(token, "post")])
-
-    # Settle: a full 'update' lands the IP feed and creates the pf aliastable.
-    # After this pass, the on-disk feed is reuse-cached (inc:10211) so subsequent
-    # 'update' runs over the same unchanged feed do NOT set filter_configure.
-    h.clear_hook_markers(deployed_vm, token)
-    h.reload(deployed_vm, "update")
-    env_settle = h.read_hook_env(deployed_vm, marker)
-    assert env_settle is not None, "post hook did not run during the settling pass"
-
-    # Before-state: no unlock file present => PFB_IP_CHANGED must be '0'.
-    # filter_configure is FALSE (feed is reuse-cached, no rule change), and no
-    # unlock file exists to trigger the else-branch re-block.  This proves the
-    # subsequent '1' is caused by the unlock file, not leftover state.
-    h.clear_hook_markers(deployed_vm, token)
-    h.reload(deployed_vm, "update")
-    env_before = h.read_hook_env(deployed_vm, marker)
-    assert env_before is not None, "post hook did not run for the before-state pass"
-    assert env_before.get("PFB_IP_CHANGED") == "0", (
-        "before-state: expected PFB_IP_CHANGED='0' with no feed change and no unlock file, "
-        f"got {env_before.get('PFB_IP_CHANGED')!r} — {env_before}"
-    )
-
-    # Write /tmp/ip_unlock on the guest with a valid ip,table CSV row.
-    # Format: "<ip>,<aliastable>\n" — matches pfb_unlock() fwrite at inc:10844.
-    # SmokeVM.ssh routes through /bin/sh (CLAUDE.md tcsh rule) so tee is safe here.
-    unlock_path = "/tmp/ip_unlock"
-    unlock_content = f"{inert_ip},{ip_spec.alias}\n"
-    result = subprocess.run(
-        deployed_vm.ssh_argv("tee", unlock_path),
-        input=unlock_content,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"test_hooks_ip_changed_unlock_forced: failed to write {unlock_path}: "
-            f"rc={result.returncode} {result.stderr!r}"
+    # Core holds one temporary unlock, an hour from its expiry.
+    unlocked = h.unique_domain("unlkchg")
+    prior = h.dnsbl_unlocks(deployed_vm)
+    h.set_dnsbl_unlocks(deployed_vm, {unlocked: "DNSBL"})
+    try:
+        h.clear_hook_markers(deployed_vm, token)
+        h.reload(deployed_vm, "update")
+        env_after = h.read_hook_env(deployed_vm, marker)
+        assert env_after is not None, "post hook did not run for the pass with an unlock"
+        assert h.dnsbl_unlocks(deployed_vm) == {unlocked: "DNSBL"}, "the Update must keep the unexpired unlock (#1508)"
+        got = env_after.get("PFB_DNSBL_CHANGED")
+        assert got == "0", (
+            "an Update that keeps an unexpired unlock changes no DNSBL data, so PFB_DNSBL_CHANGED must stay '0': "
+            f"got {got!r}\nfull hook env: {env_after}"
         )
-
-    # After-state: same no-feed-change 'update', but now the unlock file is present,
-    # so the else branch sets $pfb['repcheck']=TRUE (inc:14930) and runs
-    # pfctl -T replace for the active aliastable, re-inserting the IP.  The unlock
-    # file is unlinked during the pass (inc:14929), so the fix must capture the
-    # forced-re-block flag BEFORE the unlink and include it in the PFB_IP_CHANGED
-    # expression at the emit site (the fix: $pfb_ip_unlock_forced local var).
-    h.clear_hook_markers(deployed_vm, token)
-    h.reload(deployed_vm, "update")
-    env_after = h.read_hook_env(deployed_vm, marker)
-    assert env_after is not None, "post hook did not run for the unlock-forced pass"
-    got = env_after.get("PFB_IP_CHANGED")
-    assert got == "1", (
-        "unlock-forced IP re-block must set PFB_IP_CHANGED='1' to post-hooks (issue #519): "
-        f"expected '1', got {got!r}\nfull hook env: {env_after}"
-    )
-
-    h.clear_update_hooks(deployed_vm)
+    finally:
+        # the unlock outlives the Update by design: end it, pass or fail, for the module's next case
+        h.set_dnsbl_unlocks(deployed_vm, prior)
+        h.clear_update_hooks(deployed_vm)

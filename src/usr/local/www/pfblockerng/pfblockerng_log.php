@@ -227,7 +227,7 @@ if ($pfb['blconfig'] &&
 	match, as the page's own dropdown offers) or its 'ext' patterns (glob "*<ext>",
 	mirroring getlogs()). A logtype must carry one or the other; a bare logdir match never
 	authorizes, so a sibling logtype sharing a directory (e.g. masterfiles + top1m both
-	under /var/db/pfblockerng/) cannot lend blanket access to unlisted files there.	*/
+	under /var/db/pfblockerng/core/) cannot lend blanket access to unlisted files there.	*/
 function pfb_validate_filepath($validate, $pfb_logtypes, $action) {
 
 	$path = pathinfo($validate, PATHINFO_DIRNAME) . '/';

@@ -166,7 +166,7 @@ func TestAnInvalidLoopIsRefusedBeforeAnySideEffectOfAnUpdate(t *testing.T) {
 	}
 	f := newFakeUpdate(t)
 	f.release()
-	sched, gate := newUpdates(f.path, "", "", stateDir, &update.Loop{ResourceDir: "relative/store"}, st, newLaneSettings(st, t.Logf), t.Logf)
+	sched, gate := newUpdates(f.path, "", "", stateDir, &update.Loop{ResourceDir: "relative/store"}, st, newLaneSettings(st, t.Logf), t.Logf, nil)
 	t.Cleanup(gate.Stop)
 	files := func() map[string]string {
 		got := map[string]string{}

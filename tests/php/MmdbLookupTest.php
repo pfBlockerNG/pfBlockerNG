@@ -28,7 +28,12 @@ final class MmdbLookupTest extends TestCase
 		file_put_contents($bin, "#!/bin/sh\nprintf '%s\\n' \"\$@\" > {$this->dir}/args\n" .
 			"echo 'pfb-core: noise' >&2\nprintf '  ASN:  AS64500 | domain:  example.com | name:  Example Inc. |\\n'\n");
 		chmod($bin, 0o755);
+		// issue #4229: chroot(8) drops to Core's account; this one records how it was asked, then runs the command after its "/"
+		$chroot = "{$this->dir}/chroot";
+		file_put_contents($chroot, "#!/bin/sh\nfor a; do shift; [ \"\$a\" = / ] && break; printf '%s\\n' \"\$a\" >> {$this->dir}/chroot.args; done\nexec \"\$@\"\n");
+		chmod($chroot, 0o755);
 		$this->savedPfb = $GLOBALS['pfb'];
+		$GLOBALS['pfb']['chroot'] = $chroot;
 		$GLOBALS['pfb']['geoipshare'] = $this->dir;
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";
 	}
@@ -44,6 +49,17 @@ final class MmdbLookupTest extends TestCase
 		$answer = pfb_mmdb_lookup('asn', "{$this->dir}/asn.mmdb", '192.0.2.7', "{$this->dir}/core");
 		$this->assertSame('  ASN:  AS64500 | domain:  example.com | name:  Example Inc. |', $answer, 'stdout only, as printed');
 		$this->assertSame(['--mmdb-lookup', 'asn', "{$this->dir}/asn.mmdb", '192.0.2.7'], file("{$this->dir}/args", FILE_IGNORE_NEW_LINES));
+	}
+
+	/**
+	 * Issue #4229: the database is Core's file, which Core's account may have written, so it is parsed as that account, never as
+	 * root: chroot(8) with the account's user, its group and no other group, in / itself.
+	 */
+	public function testTheLookupRunsAsCoresAccountAlone(): void
+	{
+		pfb_mmdb_lookup('country', "{$this->dir}/asn.mmdb", '192.0.2.7', "{$this->dir}/core");
+		$this->assertSame(['-u', '_pfblockerng', '-g', '_pfblockerng', '-G', '_pfblockerng'], file("{$this->dir}/chroot.args", FILE_IGNORE_NEW_LINES));
+		$this->assertSame(['--mmdb-lookup', 'country', "{$this->dir}/asn.mmdb", '192.0.2.7'], file("{$this->dir}/args", FILE_IGNORE_NEW_LINES));
 	}
 
 	public function testWithoutTheDatabaseNothingRunsAndTheAnswerIsEmpty(): void

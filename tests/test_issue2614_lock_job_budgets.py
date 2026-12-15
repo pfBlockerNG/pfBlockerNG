@@ -601,9 +601,7 @@ def test_the_acquire_scan_finds_the_real_production_and_fixture_lock_sites() -> 
     assert "src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc" in src_files, sorted(src_files)
 
     php_files = {hit.rsplit(":", 1)[0] for hit in kernel_lock_acquires("tests/php")}
-    # The forked pair that both append under LOCK_EX to the SAME paths: a genuine blocking
-    # waiter, which is what makes the php-unit budget load-bearing rather than decorative.
-    assert "tests/php/TickSafeSearchReservationTest.php" in php_files
+    # A genuine blocking waiter, which is what makes the php-unit budget load-bearing rather than decorative.
     assert "tests/php/FeedPassLockTest.php" in php_files
 
     assert kernel_lock_acquires("tests/smoke"), "tests/smoke must keep its appliance LOCK_EX writes"

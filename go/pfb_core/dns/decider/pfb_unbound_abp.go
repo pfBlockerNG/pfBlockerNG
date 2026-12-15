@@ -552,6 +552,7 @@ type blockDomainRule struct {
 	log        string
 	// subdomainsOnly (a ZONE from '.host^', issue #4284) leaves the key itself unblocked.
 	subdomainsOnly bool
+	regex          bool // folded from a regex
 }
 
 type allowDomainRule struct {
@@ -691,6 +692,7 @@ func reconcile(rules []rule, tlds map[string]map[string]string, exclusion map[st
 				group:          r.group,
 				log:            r.log,
 				subdomainsOnly: r.subdomainsOnly,
+				regex:          r.target == RULE_TARGET_REGEX,
 			})
 		}
 	}

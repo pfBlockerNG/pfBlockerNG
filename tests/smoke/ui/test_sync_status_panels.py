@@ -199,7 +199,7 @@ def assert_no_peer_check(html: str) -> None:
 
 def read_state(vm: SmokeVM, name: str) -> str | None:
     """The guest state file's text; ``None`` while the file does not exist."""
-    path = f"{helpers.PFB_DBDIR}/{name}"
+    path = f"{helpers.PFB_OUTPOSTDIR}/{name}"
     if vm.ssh("/bin/test", "-e", path).returncode != 0:
         return None
     result = vm.ssh("/bin/cat", path)
@@ -209,7 +209,7 @@ def read_state(vm: SmokeVM, name: str) -> str | None:
 
 def read_mode(vm: SmokeVM, name: str) -> str | None:
     """The guest state file's octal permission bits (FreeBSD ``stat -f %Lp``); ``None`` while it does not exist."""
-    path = f"{helpers.PFB_DBDIR}/{name}"
+    path = f"{helpers.PFB_OUTPOSTDIR}/{name}"
     if vm.ssh("/bin/test", "-e", path).returncode != 0:
         return None
     result = vm.ssh("/usr/bin/stat", "-f", "%Lp", path)
@@ -218,7 +218,7 @@ def read_mode(vm: SmokeVM, name: str) -> str | None:
 
 
 def _chmod(vm: SmokeVM, name: str, mode: str) -> None:
-    path = f"{helpers.PFB_DBDIR}/{name}"
+    path = f"{helpers.PFB_OUTPOSTDIR}/{name}"
     done = vm.ssh("/bin/chmod", mode, path)
     assert done.returncode == 0, f"chmod {mode} {path}: rc={done.returncode} stderr={done.stderr!r}"
 
@@ -227,10 +227,10 @@ def seed(vm: SmokeVM, *, receive: str | None, findings: str | None, send: str | 
     """Write each state file's text on the guest, root-only (0600) like the package's own; ``None`` removes it."""
     for name, text in ((RECEIVE, receive), (FINDINGS, findings), (SEND, send)):
         if text is None:
-            removed = vm.ssh("/bin/rm", "-f", f"{helpers.PFB_DBDIR}/{name}")
+            removed = vm.ssh("/bin/rm", "-f", f"{helpers.PFB_OUTPOSTDIR}/{name}")
             assert removed.returncode == 0, f"rm {name}: rc={removed.returncode} stderr={removed.stderr!r}"
         else:
-            helpers.write_local_feed(vm, name, text)
+            helpers.write_local_feed(vm, name, text, folder=helpers.PFB_OUTPOSTDIR)
             _chmod(vm, name, "600")
 
 

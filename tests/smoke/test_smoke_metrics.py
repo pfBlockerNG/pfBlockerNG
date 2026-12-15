@@ -72,6 +72,7 @@ _PROM = f"{_TEXTFILE_DIR}/pfblockerng.prom"
 _CORE_LOG = "/var/log/pfblockerng/core.log"
 _LANE_SKIPS = "the metrics lane skips its runs:"
 _LANE_RUNS = "the metrics lane runs again:"
+_CORE_STARTED = " serving API "  # Core logs it at start, before its clock decides the first minute
 _MINUTE_CAP = 150.0  # a hung-run cap for one guest minute boundary plus Core's run; never an expected wait
 _SENTINEL = "/usr/local/etc/pfb_metrics_enabled"
 _ERROR_LOG = f"{h.PFB_LOGDIR}/error.log"
@@ -167,34 +168,54 @@ def _prom_stamp(vm: SmokeVM) -> str:
     return result.stdout.strip() if result.returncode == 0 else "absent"
 
 
-def _metrics_lane_flips(vm: SmokeVM) -> tuple[int, int]:
-    """How often Core's log says the metrics lane flipped to skipping and back to running."""
-    return h.count_log_marker(vm, _CORE_LOG, _LANE_SKIPS), h.count_log_marker(vm, _CORE_LOG, _LANE_RUNS)
+def _metrics_lane_flips(vm: SmokeVM) -> tuple[int, int, int]:
+    """How often Core started, and how often the running Core logged its metrics lane flipping to skipping and back.
+
+    The log also holds the lines of a Core stopped since, whose skip says nothing about the running Core's lane.
+    """
+    count = (
+        f"/usr/bin/awk '/{_CORE_STARTED}/{{n++; s=0; r=0}} /{_LANE_SKIPS}/{{s++}} /{_LANE_RUNS}/{{r++}}"
+        f" END{{print n+0, s+0, r+0}}' {_CORE_LOG}"
+    )
+    result = vm.ssh(count)
+    if result.returncode != 0:
+        raise RuntimeError(f"cannot read {_CORE_LOG}: rc={result.returncode} {result.stderr!r}")
+    starts, skips, runs = (int(n) for n in result.stdout.split())
+    if starts == 0:
+        raise RuntimeError(f"no line of Core starting ({_CORE_STARTED!r}) in {_CORE_LOG}")
+    return starts, skips, runs
 
 
-def _await_lane_running(vm: SmokeVM) -> int:
-    """Poll until Core's metrics lane runs, and return how often it has logged a skip so far.
+def _await_lane_running(vm: SmokeVM) -> tuple[int, int]:
+    """Poll until Core's metrics lane runs, and return how often Core has started and its lane logged a skip so far.
 
     Core logs a line only when the lane flips, so the lane must be running before a switch-off for its skip to be
     logged: no flip since Core started means it runs, and a skip is followed by a runs-again line.
     """
 
+    seen = (0, 0)
+
     def running() -> bool:
-        skips, runs = _metrics_lane_flips(vm)
+        nonlocal seen
+        starts, skips, runs = _metrics_lane_flips(vm)
+        seen = (starts, skips)
         return skips <= runs
 
     h.wait_until(running, timeout=_MINUTE_CAP, interval=1.0, what="Core's metrics lane running before the switch-off")
-    return _metrics_lane_flips(vm)[0]
+    return seen  # the sample that showed the lane running: a later read could hold a skip it never accepted
 
 
-def _await_lane_skip(vm: SmokeVM, skips_before: int) -> None:
-    """Poll until Core logs that its metrics lane skips: the minute boundary has decided against a run."""
-    h.wait_until(
-        lambda: _metrics_lane_flips(vm)[0] > skips_before,
-        timeout=_MINUTE_CAP,
-        interval=1.0,
-        what="Core logging that its metrics lane skips its runs",
-    )
+def _await_lane_skip(vm: SmokeVM, before: tuple[int, int]) -> None:
+    """Poll until Core logs that its metrics lane skips: the minute boundary has decided against a run.
+
+    A Core started since ``before`` counts its skips from none.
+    """
+
+    def skipped() -> bool:
+        starts, skips, _runs = _metrics_lane_flips(vm)
+        return skips > (before[1] if starts == before[0] else 0)
+
+    h.wait_until(skipped, timeout=_MINUTE_CAP, interval=1.0, what="Core logging that its metrics lane skips its runs")
 
 
 def _exists(vm: SmokeVM, path: str) -> bool:
@@ -326,8 +347,9 @@ def test_metrics_master_disable_removes_file(deployed_vm: SmokeVM) -> None:
 
     Scenario:
         Given the option is on and the file is published,
-        When the master switch is turned off and a sync pass runs,
-        Then no pfblockerng.prom remains, also after Core logs that its metrics lane skips.
+        When the master switch is turned off and the save's apply runs,
+        Then no pfblockerng.prom remains, also after Core logs that its metrics lane skips,
+        And an Update asked for while the switch is off is skipped (issue #4563).
     """
     vm = deployed_vm
     _set_export(vm, True)
@@ -335,12 +357,13 @@ def test_metrics_master_disable_removes_file(deployed_vm: SmokeVM) -> None:
     _run_verb(vm)
     assert _exists(vm, _PROM), "precondition: the file must be published"
     try:
-        skips = _await_lane_running(vm)
+        lane = _await_lane_running(vm)
         h.set_package_enabled(vm, False)
         h.tell_core_the_settings_changed(vm)  # what a settings save does: Core, not the sync, stops the lane
-        _sync(vm)
+        h.apply_update(vm)  # the save's apply, which Core runs while the switch is off
         assert not _exists(vm, _PROM), "pfblockerng.prom must be removed while pfBlockerNG is disabled"
-        _await_lane_skip(vm, skips)
+        h.reload_skipped(vm, "update")
+        _await_lane_skip(vm, lane)
         assert not _exists(vm, _PROM), "Core republished pfblockerng.prom while pfBlockerNG is disabled"
         h.assert_no_pfb_cron_entry(vm, "master switch off")
     finally:
@@ -363,11 +386,11 @@ def test_metrics_toggle_off_removes_file(deployed_vm: SmokeVM) -> None:
     _run_verb(vm)
     assert _exists(vm, _PROM), "precondition: the file must be published"
 
-    skips = _await_lane_running(vm)
+    lane = _await_lane_running(vm)
     _set_export(vm, False)
     _sync(vm)
     assert not _exists(vm, _PROM), "pfblockerng.prom must be removed when the option is off"
-    _await_lane_skip(vm, skips)
+    _await_lane_skip(vm, lane)
     assert not _exists(vm, _PROM), "Core republished pfblockerng.prom while the option is off"
     h.assert_no_pfb_cron_entry(vm, "option off")
 
@@ -542,7 +565,7 @@ def _accounting_apply_state(vm: SmokeVM) -> dict[str, object]:
 def _epochs(vm: SmokeVM) -> dict[tuple[str, str], str]:
     output = _php_ok(
         vm,
-        "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite', SQLITE3_OPEN_READONLY);"
+        "$db = new SQLite3('/var/db/pfblockerng/core/pfb_py_dnsbl.sqlite', SQLITE3_OPEN_READONLY);"
         "$rows = $db->query('SELECT owner, origin, epoch FROM dnsbl_group_epochs');"
         "$epochs = array(); while ($row = $rows->fetchArray(SQLITE3_ASSOC)) { $epochs[] = $row; }"
         "$owners = array(); foreach (array('dns_metric_totals', 'dns_metric_blocks') as $table) {"
@@ -683,7 +706,7 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
         null_b = h.DnsblCase(aliasname=aliases[1], header=aliases[1], mode=h.DnsblMode.NULL, feed_url=specs[1].feed_url)
         _php_ok(
             vm,
-            "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
+            "$db = new SQLite3('/var/db/pfblockerng/core/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
             '$db->exec("CREATE TRIGGER metric_accounting_refusal BEFORE DELETE ON dnsbl_group_epochs '
             "BEGIN SELECT RAISE(ABORT,'metrics smoke accounting refusal'); END\"); $db->close();",
             "refuse actual accounting deletion",
@@ -695,7 +718,8 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
             )
             assert failed.returncode == 1, f"accounting failure must fail the apply: {failed.stdout}\n{failed.stderr}"
             failed_apply = _accounting_apply_state(vm)
-            assert failed_apply["retry"] == "accounting" and failed_apply["pending"], failed_apply
+            # issue #4598: the failed apply marks nothing pending: Core owes the apply and retries it
+            assert failed_apply["retry"] == "accounting" and not failed_apply["pending"], failed_apply
             assert failed_apply["applied"] == prior_apply["applied"], (prior_apply, failed_apply)
             assert _epochs(vm) == epochs, "failed reconciliation changed authority"
             answer, raw = _ask(gw.client, "udp", held)
@@ -706,7 +730,7 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
         finally:
             _php_ok(
                 vm,
-                "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
+                "$db = new SQLite3('/var/db/pfblockerng/core/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
                 "$db->exec('DROP TRIGGER IF EXISTS metric_accounting_refusal'); $db->close();",
                 "restore writable accounting",
             )
@@ -1055,7 +1079,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
         }
         output = _php_ok(
             vm,
-            "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
+            "$db = new SQLite3('/var/db/pfblockerng/core/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
             "$db->exec('BEGIN'); $state = array();"
             + "".join(
                 f"$state[{h._php_str(key)}] = $db->querySingle({h._php_str(query)});" for key, query in queries.items()
@@ -1082,8 +1106,8 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             "$state = array('ready'=>pfb_dns_proxy_ready(),"
             "'gateway_pid'=>(string) (pfb_dns_proxy_applied_status()['pid'] ?? ''),"
             f"'client_ip'=>(string) config_get_path('{client_path}', ''), 'db'=>array());"
-            "foreach (array('resolver'=>array('/var/db/pfblockerng/pfb_py_resolver.sqlite','dns_metric_queries'),"
-            "'dnsbl'=>array('/var/db/pfblockerng/pfb_py_dnsbl.sqlite','dns_metric_blocks')) as $kind=>$spec) {"
+            "foreach (array('resolver'=>array('/var/db/pfblockerng/core/pfb_py_resolver.sqlite','dns_metric_queries'),"
+            "'dnsbl'=>array('/var/db/pfblockerng/core/pfb_py_dnsbl.sqlite','dns_metric_blocks')) as $kind=>$spec) {"
             "$db = new SQLite3($spec[0], SQLITE3_OPEN_READONLY); $db->enableExceptions(TRUE);"
             "$db->exec('BEGIN'); $rows = array();"
             "$result = $db->query('SELECT client_ip,SUM(count) AS count FROM '.$spec[1].' GROUP BY client_ip');"
@@ -1144,7 +1168,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             counted(4, {CLIENT_LAN_IP: 1, BYPASSED_ALIAS_IP: 1})
             _php_ok(
                 vm,
-                "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
+                "$db = new SQLite3('/var/db/pfblockerng/core/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
                 '$db->exec("CREATE TRIGGER privacy3757_save BEFORE DELETE ON dns_metric_blocks '
                 "BEGIN SELECT RAISE(ABORT,'privacy3757 refused Save'); END\"); $db->close();",
                 "refuse the required privacy transaction",
@@ -1155,7 +1179,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             finally:
                 _php_ok(
                     vm,
-                    "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite');"
+                    "$db = new SQLite3('/var/db/pfblockerng/core/pfb_py_dnsbl.sqlite');"
                     "$db->exec('DROP TRIGGER IF EXISTS privacy3757_save'); $db->close();",
                     "release the refused privacy transaction",
                 )
@@ -1166,7 +1190,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             # Fail a real client-bearing batch; OFF can still coalesce to blank client_ip.
             _php_ok(
                 vm,
-                "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
+                "$db = new SQLite3('/var/db/pfblockerng/core/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
                 '$db->exec("CREATE TRIGGER privacy3757 BEFORE INSERT ON dns_metric_blocks '
                 "WHEN NEW.client_ip != '' BEGIN SELECT RAISE(ABORT,'privacy3757 retry'); END\"); $db->close();",
                 "hold client-bearing metric retry",
@@ -1213,7 +1237,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
                 ), "OFF Save left a published client label"
             _php_ok(
                 vm,
-                "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite');"
+                "$db = new SQLite3('/var/db/pfblockerng/core/pfb_py_dnsbl.sqlite');"
                 "$db->exec('DROP TRIGGER privacy3757'); $db->close();",
                 "release old metric retry",
             )
@@ -1287,7 +1311,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
         try:
             _php_ok(
                 vm,
-                "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite');"
+                "$db = new SQLite3('/var/db/pfblockerng/core/pfb_py_dnsbl.sqlite');"
                 "$db->exec('DROP TRIGGER IF EXISTS privacy3757'); $db->close();",
                 "remove privacy retry fixture",
             )

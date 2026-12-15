@@ -6,7 +6,7 @@
   connect, while root can;
 * issue #3924: config.xml is the only store of ``settings/dns``: Core keeps no settings file and reads config.xml
   through the settings adapter. The install leaves Core at the revision config.xml projects, a change made without a
-  page (or an older config restored) reaches Core with the next tick, a Core that was down when the setting changed
+  page (or an older config restored) reaches Core with the next maintenance, a Core down when the setting changed
   reads it at its start, and a Core ``SaveSettings`` changes config.xml through the adapter and leaves a config history
   entry.
 * issue #3908: two ``start`` calls at once leave one supervisor, the one the daemon pidfile names, and Core answers
@@ -44,7 +44,8 @@ VERSION = {"service": "pfblockerng-core", "apiVersion": "v1", "status": "serving
 OPEN, CLOSE = "<<<CORE>>>", "<<<CORE-END>>>"
 # Outer bound on the service coming up after the install: salvage only, never an assertion about duration.
 READY_WATCHDOG = 60.0
-# Outer bound on Core reading a change (the service's start, a tick): salvage only, never an assertion about duration.
+# Outer bound on Core reading a change (the service's start, a maintenance run): salvage only, never an assertion
+# about duration.
 SYNC_WATCHDOG = 90.0
 CORE_RC = "/usr/local/etc/rc.d/pfb_core.sh"
 PHP = "/usr/local/bin/php"
@@ -362,11 +363,10 @@ def tell_core(vm: SmokeVM) -> None:
     assert reason is None, f"Core was not told that the settings changed: {reason}"
 
 
-def run_tick(vm: SmokeVM) -> None:
-    """One tick by hand: it tells Core when config.xml moved past the revision Core holds."""
-    h.wait_no_active_pfb_task(vm)
-    tick = vm.ssh(f"{PHP} {PFB_PHP} tick 2>&1", timeout=180)
-    assert tick.returncode == 0, f"the tick failed: {tick.stdout}"
+def run_maintenance(vm: SmokeVM) -> None:
+    """One quarter-hour maintenance by hand: it tells Core when config.xml moved past the revision Core holds."""
+    result = h.run_maintenance(vm)
+    assert result.returncode == 0, f"the maintenance failed: {result.stdout} {result.stderr}"
 
 
 def core_save_idn_malicious(vm: SmokeVM, revision: int, value: bool) -> dict[str, Any]:
@@ -436,8 +436,8 @@ def test_the_install_leaves_core_at_the_revision_config_xml_projects(core_vm: Sm
     assert held[0] == projected, f"Core is at revision {held[0]}, config.xml projects {projected}"
 
 
-def test_a_change_made_without_a_page_reaches_core_with_the_next_tick(core_vm: SmokeVM) -> None:
-    """A restore or an HA receive writes config.xml with no page save: the tick finds Core's revision differs."""
+def test_a_change_made_without_a_page_reaches_core_with_the_next_maintenance(core_vm: SmokeVM) -> None:
+    """A restore or an HA receive writes config.xml with no page save: the maintenance finds Core's revision differs."""
     original = h.config_get_state(core_vm, IDN_MALICIOUS)
     try:
         tell_core(core_vm)
@@ -451,7 +451,7 @@ def test_a_change_made_without_a_page_reaches_core_with_the_next_tick(core_vm: S
         )
         held = core_dns(core_vm)
         assert held is not None and held[1] == before, f"before-state: Core must still hold the old value, holds {held}"
-        run_tick(core_vm)
+        run_maintenance(core_vm)
         await_core_dns(core_vm, after)
     finally:
         h.config_restore_state(core_vm, IDN_MALICIOUS, original)
@@ -539,8 +539,8 @@ def test_a_core_save_changes_config_xml_and_leaves_a_config_history_entry(core_v
         tell_core(core_vm)
 
 
-def test_an_older_config_restored_reaches_core_with_the_next_tick(core_vm: SmokeVM) -> None:
-    """Config History's restore (pfSense ``config_restore()``) of the config before a Core save: the tick tells Core."""
+def test_an_older_config_restored_reaches_core_with_the_next_maintenance(core_vm: SmokeVM) -> None:
+    """Config History's restore (pfSense ``config_restore()``) before a Core save: maintenance tells Core."""
     original = h.config_get_state(core_vm, IDN_MALICIOUS)
     try:
         tell_core(core_vm)
@@ -558,7 +558,7 @@ def test_an_older_config_restored_reaches_core_with_the_next_tick(core_vm: Smoke
         assert config_dns_settings(core_vm) == older, "before-state: the older value is back in config.xml"
         held = core_dns(core_vm)
         assert held is not None and held[1] == newer, f"before-state: Core must still hold the newer value: {held}"
-        run_tick(core_vm)
+        run_maintenance(core_vm)
         await_core_dns(core_vm, older)
     finally:
         h.config_restore_state(core_vm, IDN_MALICIOUS, original)

@@ -24,7 +24,7 @@ func fieldErrorsOf(t *testing.T, r reply) string {
 
 func TestValidateSettingsIsADryRunOfSaveSettings(t *testing.T) {
 	h := startSettings(t)
-	h.post("/v1/InitializeSettings", `{"requestId":"i1","settings":{"dns":{"decisionCacheMax":500}}}`)
+	h.post("/v1/InitializeSettings", `{"requestId":"i1","settings":{"dns":{"decisionCacheMax":5000}}}`)
 	before := h.post("/v1/GetSettings", `{}`)
 
 	cases := []struct {
@@ -42,7 +42,7 @@ func TestValidateSettingsIsADryRunOfSaveSettings(t *testing.T) {
 		{"unknown field", `{"dns":{"nosuch":1}}`, true, "changes.dns.nosuch"},
 		{"unknown projection", `{"nosuch":{}}`, true, "changes.nosuch"},
 		{"controlLegacy over a held control", `{"dns":{"controlLegacy":true}}`, false, ""},
-		{"valid", `{"dns":{"control":true,"decisionCacheMax":700}}`, false, ""},
+		{"valid", `{"dns":{"control":true,"decisionCacheMax":7000}}`, false, ""},
 		{"empty", `{}`, false, ""},
 	}
 	for i, c := range cases {

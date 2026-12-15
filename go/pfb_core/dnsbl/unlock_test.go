@@ -35,7 +35,7 @@ func withoutUnlocks(rows []string) []string {
 // republishing the manifest alone, without a whole Update.
 func TestSetUnlocksRepublishesTheManifestWithOnlyItsUnlockRowsChanged(t *testing.T) {
 	store := resources.Open(t.TempDir())
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}, Unlock: []string{"old.example"}}); err != nil {
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Whitelist: []string{"w.example"}, Unlock: []dnsbl.Unlock{{Domain: "old.example"}}}); err != nil {
 		t.Fatal(err)
 	}
 	before, err := store.Current(dnsbl.ManifestID)
@@ -84,7 +84,7 @@ func TestSetUnlocksWithTheSameDomainsAdvancesNoGeneration(t *testing.T) {
 
 func TestSetUnlocksWithNoDomainsLocksEveryOne(t *testing.T) {
 	store := resources.Open(t.TempDir())
-	if _, err := dnsbl.Publish(store, dnsbl.Set{Unlock: []string{"a.example"}}); err != nil {
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Unlock: []dnsbl.Unlock{{Domain: "a.example"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := dnsbl.SetUnlocks(store, nil); err != nil {
@@ -131,8 +131,8 @@ func TestSetUnlocksWithoutAManifestWritesNothing(t *testing.T) {
 	}
 }
 
-// The next DNSBL build re-locks: its set carries no unlock (owner, 2026-11-24: the re-lock at an Update's end is Core's).
-func TestTheNextPublicationReLocks(t *testing.T) {
+// A publication holds only its set's unlocks: the DNSBL build passes the unexpired ones it keeps (issue #1508).
+func TestAPublicationHoldsOnlyItsSetsUnlocks(t *testing.T) {
 	store := resources.Open(t.TempDir())
 	if _, err := dnsbl.Publish(store, dnsbl.Set{}); err != nil {
 		t.Fatal(err)
@@ -169,5 +169,94 @@ func TestUnlocksReadsBackTheDomainsWithTheirTypes(t *testing.T) {
 	got, err := dnsbl.Unlocks(store)
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("Unlocks = %v, %v; want %v", got, err, want)
+	}
+}
+
+// issue #1508: an unlock ends at its expiry, so the manifest keeps each unlock's expiry, and a build publishes the
+// unlocks it is given with theirs.
+func TestUnlocksKeepTheirExpiryThroughSetUnlocksAndPublish(t *testing.T) {
+	store := resources.Open(t.TempDir())
+	set := []dnsbl.Unlock{{Domain: "a.example", Type: "DNSBL", Expires: 1_900_000_000}}
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Unlock: set}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := dnsbl.Unlocks(store); err != nil || !slices.Equal(got, set) {
+		t.Fatalf("after Publish Unlocks = %v, %v; want %v", got, err, set)
+	}
+	set = append(set, dnsbl.Unlock{Domain: "b.example", Type: "Python", Expires: 1_900_000_060})
+	if _, _, err := dnsbl.SetUnlocks(store, set); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := dnsbl.Unlocks(store); err != nil || !slices.Equal(got, set) {
+		t.Errorf("after SetUnlocks Unlocks = %v, %v; want %v", got, err, set)
+	}
+}
+
+// issue #1508: EndUnlock ends one unlock, the row with the same domain, type and expiry, and leaves every other row.
+func TestEndUnlockEndsOnlyTheUnlockItNames(t *testing.T) {
+	store := resources.Open(t.TempDir())
+	kept := []dnsbl.Unlock{{Domain: "a.example", Type: "DNSBL", Expires: 1_900_000_060}, {Domain: "b.example", Type: "DNSBL", Expires: 1_900_000_000}}
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Unlock: append(slices.Clone(kept), dnsbl.Unlock{Domain: "a.example", Type: "DNSBL", Expires: 1_900_000_000})}); err != nil {
+		t.Fatal(err)
+	}
+	for _, other := range []dnsbl.Unlock{{Domain: "b.example", Type: "Other", Expires: 1_900_000_000}, {Domain: "c.example", Type: "DNSBL", Expires: 1_900_000_000}} {
+		if tried, err := dnsbl.EndUnlock(store, other); tried || err != nil {
+			t.Errorf("EndUnlock(%v) = %t, %v; want nothing tried: the manifest holds no such unlock", other, tried, err)
+		}
+	}
+	if tried, err := dnsbl.EndUnlock(store, dnsbl.Unlock{Domain: "a.example", Type: "DNSBL", Expires: 1_900_000_000}); !tried || err != nil {
+		t.Fatalf("EndUnlock = %t, %v; want the unlock ended", tried, err)
+	}
+	if got, err := dnsbl.Unlocks(store); err != nil || !slices.Equal(got, kept) {
+		t.Errorf("Unlocks = %v, %v; want %v", got, err, kept)
+	}
+}
+
+// issue #1508: a read of the unlocks and locks while the manifest is published again reads one generation whole, never an
+// empty set. Scenario: pfB-DNS reads the set at an expiry while an Update publishes the next generation; the old body is
+// pruned between the read of the index and the open of the body. The lock held in every generation must be read each time.
+func TestUnlocksReadWhileTheManifestIsPublishedAgainHoldTheLock(t *testing.T) {
+	store := resources.Open(t.TempDir())
+	lock := dnsbl.Unlock{Domain: "w.example", Type: "DNSBL", Expires: 1_900_000_000, Lock: true}
+	if _, err := dnsbl.Publish(store, dnsbl.Set{Unlock: []dnsbl.Unlock{lock}}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	writer := make(chan error, 1)
+	go func() {
+		for i := int64(0); ; i++ {
+			select {
+			case <-done:
+				writer <- nil
+				return
+			default:
+			}
+			// each publication is a new generation that still holds the lock
+			set := []dnsbl.Unlock{lock, {Domain: "u.example", Type: "DNSBL", Expires: 1_900_000_000 + i%2}}
+			if _, _, err := dnsbl.SetUnlocks(store, set); err != nil {
+				writer <- err
+				return
+			}
+		}
+	}()
+	defer func() {
+		close(done)
+		if err := <-writer; err != nil {
+			t.Errorf("SetUnlocks: %v", err)
+		}
+	}()
+	read := 0
+	for range 5000 {
+		got, err := dnsbl.Unlocks(store)
+		if err != nil {
+			continue // a read that cannot finish says so; only a successful read without the lock is wrong
+		}
+		read++
+		if !slices.Contains(got, lock) {
+			t.Fatalf("Unlocks during a publication = %v, nil; want it to hold %v", got, lock)
+		}
+	}
+	if read == 0 {
+		t.Error("no read of 5000 during the publications succeeded")
 	}
 }

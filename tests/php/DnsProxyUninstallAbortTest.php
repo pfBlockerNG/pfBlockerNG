@@ -201,6 +201,15 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertStringNotContainsString('DNS proxy is running', $text, 'and is never told the proxy is running');
 	}
 
+	public function testTheRemovalKeepsItsSettingsSnapshotInTheTestsOwnFolder(): void
+	{
+		$removal = $this->aborted('on');
+
+		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'the removal stops');
+		$this->assertNotSame([], glob("{$removal['state']}/pkgdb/settings-*.xml") ?: [],
+			'the settings snapshot is written in the test\'s state folder, never in the host\'s /var/db/pfblockerng (#4697)');
+	}
+
 	public function testAbortWhoseProxyNeverComesUpDoesNotClaimItIsRunning(): void
 	{
 		$removal = $this->aborted('on', ['proxyWontStart' => TRUE]);

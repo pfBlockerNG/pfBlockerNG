@@ -212,7 +212,12 @@ def deployed_vm(smoke_vm: SmokeVM) -> SmokeVM:
     from .. import helpers
 
     helpers.deploy(smoke_vm)
-    helpers.seed_geoip_dataset(smoke_vm)
+    # a deployed package is off and Core runs no Update for it (issue #4563): on for the conversion, then off again
+    helpers.set_package_enabled(smoke_vm, True)
+    try:
+        helpers.seed_geoip_dataset(smoke_vm)
+    finally:
+        helpers.set_package_enabled(smoke_vm, False)
     return smoke_vm
 
 

@@ -139,6 +139,7 @@ func moduleDecides(query *dnswire.Message) bool {
 // snapshot and guards its memo, and what a Frontend keeps of its own (the rate limits of three log lines) is under mu.
 type Frontend struct {
 	module *pfbUnbound // nil: no module, every query is forwarded (Python --no-module)
+	held   *Held       // without a module: what Hold gave, which the settings still change
 	// replyLog is the row writer of a module-less decider that logs each relayed reply (--reply-log), nil without one.
 	replyLog       *pfbUnbound
 	replyLogFailed sync.Once // ReplyLog._failed: a row that cannot be written is reported once

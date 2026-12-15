@@ -52,4 +52,27 @@ final class IpRemoveFilterHostileInputTest extends TestCase
 
 		$this->assertSame('', $result);
 	}
+
+	/** Review of #4702 (owner rule): the whitespace around an address or a table name is stripped, never a reason to refuse it. */
+	public function testTheWhitespaceAroundAnAddressOrATableIsStripped(): void
+	{
+		$this->assertSame('198.51.100.1', pfb_filter(" 198.51.100.1\t", PFB_FILTER_IP, 'ip_remove test'));
+		$this->assertSame('2001:db8::1', pfb_filter("\n2001:db8::1 ", PFB_FILTER_IP, 'ip_remove test'));
+		$this->assertSame('pfB_Deny_v4', pfb_filter(" pfB_Deny_v4\r\n", PFB_FILTER_WORD, 'ip_remove test'));
+		$this->assertSame('', pfb_filter("198.51.100.1 x", PFB_FILTER_IP, 'ip_remove test'), 'whitespace inside is still refused');
+	}
+
+	/**
+	 * Review round 2 of #4702: only whitespace is stripped, as Java's strip() takes it (space, \t, \n, \x0B, \f, \r and the
+	 * separators \x1C-\x1F). A NUL or another control character is no whitespace, and is refused as before.
+	 */
+	public function testOnlyWhitespaceIsStrippedAndANulIsStillRefused(): void
+	{
+		$this->assertSame('198.51.100.1', pfb_filter("\f\x0B198.51.100.1\x1C\x1F", PFB_FILTER_IP, 'ip_remove test'));
+		$this->assertSame('pfB_Deny_v4', pfb_filter("\x1EpfB_Deny_v4\f", PFB_FILTER_WORD, 'ip_remove test'));
+		foreach (["\x00198.51.100.1", "198.51.100.1\x00", "\x07198.51.100.1", "198.51.100.1\x7F"] as $input) {
+			$this->assertSame('', pfb_filter($input, PFB_FILTER_IP, 'ip_remove test'), bin2hex($input) . ' was not refused');
+		}
+		$this->assertSame('', pfb_filter("pfB_Deny_v4\x00", PFB_FILTER_WORD, 'ip_remove test'), 'a NUL after a table name was not refused');
+	}
 }

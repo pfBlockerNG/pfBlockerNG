@@ -196,7 +196,7 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
         h.wait_until(stats_counted, timeout=60.0, interval=5.0)
     except RuntimeError:
         pass  # the test of the statistics reports what Core served
-    db_ls = vm.ssh("/bin/ls", "-la", "/var/db/pfblockerng").stdout
+    db_ls = vm.ssh("/bin/ls", "-la", "/var/db/pfblockerng/core").stdout
 
     return DnsblRebootObservation(
         domain=domain,
@@ -237,7 +237,7 @@ def test_dns_statistics_come_back_in_cores_folder_after_a_ramdisk_var_reboot(
     assert obs.var_wiped, f"{VAR_WIPE_SENTINEL} survived the reboot; not a RAM-disk /var"
     assert _resolver_count(obs.stats_after) > 0, (
         f"#4449: Core serves DNSBL|Resolver counts {obs.stats_after} after the reboot, want a Resolver count above 0.\n"
-        f"/var/db/pfblockerng:\n{obs.db_ls}"
+        f"/var/db/pfblockerng/core:\n{obs.db_ls}"
     )
 
 

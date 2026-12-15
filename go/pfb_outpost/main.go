@@ -3,7 +3,8 @@
 // kernel credential, makes a socketpair per request and hands one end to Core over the link (go/internal/link) with that
 // uid, so Core's own admission stays as it was.
 //
-//	pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] [--unbound-conf PATH] -- CORE-ARGS...
+//	pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] [--unbound-conf PATH]
+//	            [--core-user NAME --core-state DIR [--core-folder DIR]...] -- CORE-ARGS...
 //
 // --socket       the API's Unix socket: its folder is made 0700 and the socket 0600
 // --core         Core's program, run as `CORE --link-fd 3 --jobs-fd 4 CORE-ARGS...` with the API link as fd 3 and the job link as fd 4
@@ -11,6 +12,9 @@
 // --tls-pem      pfB-DNS's certificate file (the chain, then the key), root's alone: read for, and handed with, each listener
 // answer while a DoT, DoH or DoQ socket is wanted
 // --crash-file   keeps the count of Core's exits across the Outpost's own restarts; without it the count is in memory only
+// --core-user    the account Core runs as, with its own group alone (#4229); without it Core runs as the Outpost does. Before
+// each start Core's folders, --core-state (0700) and each --core-folder (0755), are made and handed to it (coreuser.go); a
+// start that cannot be prepared, the account missing or root's, starts no Core and counts as an exit
 //
 // Core that exits is started again 5 s later, as daemon(8) -R 5 did, until it has exited 5 times within 10 minutes: then safe
 // mode (#4451) starts it no more, until the driver's reset removes the crash file and restarts the Outpost. In safe mode
@@ -60,7 +64,8 @@ func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stderr))
 }
 
-const usage = "pfb-outpost: usage: pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] [--unbound-conf PATH] -- CORE-ARGS..."
+const usage = "pfb-outpost: usage: pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] [--unbound-conf PATH] " +
+	"[--core-user NAME --core-state DIR [--core-folder DIR]...] -- CORE-ARGS..."
 
 func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl := flag.NewFlagSet("pfb-outpost", flag.ContinueOnError)
@@ -71,8 +76,16 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	pem := fl.String("tls-pem", "", "pfB-DNS's certificate file")
 	crashFile := fl.String("crash-file", "", "keeps the count of Core's exits")
 	unboundConf := fl.String("unbound-conf", "", "the Resolver's config, whose access-control rows the platform document carries")
+	coreUserName := fl.String("core-user", "", "the account Core runs as")
+	coreState := fl.String("core-state", "", "Core's state folder, handed to --core-user")
+	var coreFolders []string
+	fl.Func("core-folder", "a folder of Core's, handed to --core-user (repeatable)", func(v string) error {
+		coreFolders = append(coreFolders, v)
+		return nil
+	})
 	// Core's flags follow a "--": the Outpost never reads them as its own
-	if err := fl.Parse(args); err != nil || *socket == "" || *core == "" || *pidfile == "" ||
+	if err := fl.Parse(args); err != nil || *socket == "" || *core == "" || *pidfile == "" || (*coreUserName == "") != (*coreState == "") ||
+		*coreUserName == "" && len(coreFolders) > 0 ||
 		len(args) == len(fl.Args()) || args[len(args)-len(fl.Args())-1] != "--" {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -90,6 +103,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return 1
 	}
 	s := &supervisor{core: *core, args: coreArgs, pidfile: *pidfile, crashFile: *crashFile, logf: logger.Printf, listeners: newListeners(pkgDir, filepath.Dir(*socket), *pem, logger.Printf)}
+	if *coreUserName != "" {
+		s.user = &coreUser{name: *coreUserName, state: *coreState, folders: coreFolders}
+	}
 	s.listeners.hook = "/var/unbound/pfb_core_include.inc" // pfSense's regeneration runs /var/unbound/<python_script>_include.inc
 	go s.listeners.watch(ctx.Done())
 	s.platform = newPlatformSource(func() ([]byte, error) { return s.listeners.settings([]byte(`{"version":1,"op":"dns"}`)) },
@@ -146,6 +162,7 @@ type supervisor struct {
 	logf      func(string, ...any)
 	listeners *listeners
 	platform  *platformSource // nil: none, as in a test
+	user      *coreUser       // nil: Core runs as the Outpost
 
 	link atomic.Pointer[net.UnixConn] // nil while no Core runs
 
@@ -215,6 +232,14 @@ func (s *supervisor) notice(text string) {
 // once runs Core until it exits, and returns how it did; "" when ctx ended it.
 func (s *supervisor) once(ctx context.Context) string {
 	defer s.listeners.coreGone() // its gateway serves no more, or never did: Unbound answers until the next Core takes over
+	var cred *syscall.Credential
+	if s.user != nil {
+		var err error
+		if cred, err = s.user.prepare(s.moveEarlier); err != nil {
+			s.logf("Core not started: %v", err)
+			return "Core not started: " + err.Error()
+		}
+	}
 	mine, theirs, err := link.Pair()
 	if err != nil {
 		s.logf("cannot make Core's link: %v", err)
@@ -244,7 +269,7 @@ func (s *supervisor) once(ctx context.Context) string {
 	cmd := exec.Command(s.core, append([]string{"--link-fd", "3", "--jobs-fd", "4"}, s.args...)...)
 	cmd.ExtraFiles = []*os.File{theirs, theirJobs}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr // daemon(8) -o: Core's lines go to the service log
-	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
 	dieWithParent(cmd.SysProcAttr)
 	err = cmd.Start()
 	_ = theirs.Close()
@@ -280,6 +305,15 @@ func (s *supervisor) once(ctx context.Context) string {
 	s.link.Store(nil)
 	_ = os.Remove(s.pidfile)
 	return why
+}
+
+// moveEarlier runs `CORE --move-earlier CORE-ARGS...` as root, to its end: the moves Core cannot make as its own user (#4229).
+func (s *supervisor) moveEarlier() error {
+	cmd := exec.Command(s.core, append([]string{"--move-earlier"}, s.args...)...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	dieWithParent(cmd.SysProcAttr)
+	return cmd.Run()
 }
 
 // writePID replaces path whole, so a reader never sees it empty or half written.

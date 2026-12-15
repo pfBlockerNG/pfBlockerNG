@@ -7,10 +7,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * pfb_unbound_clear_work_files() -- issue #1083 review: the writer/unlink sites for
- * the legacy DNSBL_TLD.txt diagnostic were retired, but a pre-#1083 box's stray file
- * would otherwise sit forever. This sweep runs on every DNSBL update pass
- * (pfb_update_unbound()), so adding it here is the natural opportunistic cleanup site.
+ * pfb_unbound_clear_work_files() runs on every DNSBL update pass (pfb_update_unbound()). It deletes the driver's work
+ * files and nothing in Core's DNSBL folder, which root does not write (issue #4450).
  */
 #[CoversFunction('pfb_unbound_clear_work_files')]
 final class PfbUnboundClearWorkFilesTest extends TestCase
@@ -50,25 +48,19 @@ final class PfbUnboundClearWorkFilesTest extends TestCase
 		rmdir_recursive($this->workdir);
 	}
 
-	public function testLegacyDnsblTldTxtIsSweptAlongsideTheOtherWorkFiles(): void
+	/** issue #4450: Core's DNSBL folder is Core's; 4.0 already swept the 3.x DNSBL_TLD.txt, so the driver deletes nothing there. */
+	public function testNothingInCoresDnsblFolderIsDeleted(): void
 	{
-		$legacy = "{$this->workdir}/dnsdir/DNSBL_TLD.txt";
-		file_put_contents($legacy, "stale pre-#1083 diagnostic content\n");
-		$this->assertFileExists($legacy, 'precondition: the stray legacy file exists');
+		$core = ['DNSBL_TLD.txt', 'DNSBL_Ads.txt', 'DNSBL_Ads.parsed.ndjson', 'manifest'];
+		foreach ($core as $name) {
+			file_put_contents("{$this->workdir}/dnsdir/{$name}", "Core's\n");
+		}
 
 		pfb_unbound_clear_work_files();
 
-		$this->assertFileDoesNotExist($legacy, 'a stray pre-upgrade DNSBL_TLD.txt must be swept opportunistically');
-	}
-
-	public function testAbsentLegacyDnsblTldTxtIsANoOp(): void
-	{
-		$legacy = "{$this->workdir}/dnsdir/DNSBL_TLD.txt";
-		$this->assertFileDoesNotExist($legacy);
-
-		pfb_unbound_clear_work_files();
-
-		$this->assertFileDoesNotExist($legacy);
+		$left = array_values(array_diff(scandir("{$this->workdir}/dnsdir"), ['.', '..']));
+		sort($core);
+		$this->assertSame($core, $left, "the driver deleted a file in Core's DNSBL folder");
 	}
 
 	/** @return iterable<string,array{0:list<string>}> */

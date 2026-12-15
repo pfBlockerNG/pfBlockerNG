@@ -1,10 +1,10 @@
 """Tier-A ``ui_render`` coverage for #3977: the Alerts page's whitelist and TLD Exclusion adds and their apply Update.
 
 * A TLD Exclusion add starts the same ``apply`` Update a whitelist add does, and its message says when it takes effect.
-* A whitelist add leaves the domain's temporary unlock to that Update: the Update publishes the entry and re-locks
-  every temporary unlock in one DNSBL build. While another Update runs (Core answers ``conflict``), the message says
-  that an Update applies the change; the running Update's build re-locks the unlock before the pending apply publishes
-  the entry, so the domain can be blocked until that apply runs.
+* A whitelist add leaves the domain's temporary unlock to that Update: the Update publishes the entry and ends the
+  unlock the entry covers in one DNSBL build (issue #1508). While another Update runs (Core answers ``conflict``), the
+  message says that an Update applies the change; the running Update's build keeps the unexpired unlock, and the
+  pending apply ends it with the entry.
 
 The oracle is Core's own view of its last Update and the page message that the redirect carries back whole.
 """
@@ -137,7 +137,7 @@ def test_a_whitelist_add_leaves_the_temporary_unlock_to_its_apply_update(
             f"the page must say when the entry takes effect\n  expected to contain: {TAKES_EFFECT!r}"
         )
         assert "temporary unlock was not removed" not in html, (
-            "the page must not try to drop the unlock itself: its apply Update re-locks it with the entry"
+            "the page must not try to drop the unlock itself: its apply Update ends it with the entry"
         )
         held = helpers.dnsbl_unlocks(vm)
         assert domain in held, f"the page must leave the unlock to the apply Update\n  Core holds: {held!r}"
@@ -145,9 +145,46 @@ def test_a_whitelist_add_leaves_the_temporary_unlock_to_its_apply_update(
         vm.ssh("/usr/bin/touch", release)
         _wait_no_update_running(webui)
         after = helpers.dnsbl_unlocks(vm)
-        assert domain not in after, f"the apply Update must re-lock the unlock with the entry\n  Core holds: {after!r}"
+        assert domain not in after, f"the apply Update must end the unlock with the entry\n  Core holds: {after!r}"
     finally:
         vm.ssh("/usr/bin/touch", release)
+        _wait_no_update_running(webui)
+        helpers.config_set(vm, CFG_WHITELIST, original)
+        helpers.apply_update(vm)
+
+
+def test_deleting_a_whitelist_entry_leaves_the_temporary_unlock_to_its_expiry(
+    smoke_vm: SmokeVM, webui: WebUI, unlockable: dict[str, str]
+) -> None:
+    """Scenario: deleting the whitelist entry of a temporarily unlocked domain (issue #1508, owner 2026-12-14).
+
+    Given: the domain is in the DNSBL whitelist, its apply Update has ended, and Core then holds a temporary unlock
+        of it.
+    When: the Alerts page deletes the whitelist entry, and the apply Update it starts ends.
+    Then: Core still holds the unlock: it runs to its expiry.
+    """
+    vm = smoke_vm
+    domain = helpers.unique_domain("uiwldelkept")
+    original = helpers.config_get(vm, CFG_WHITELIST)
+    try:
+        await_core_up(vm)
+        _wait_no_update_running(webui)
+        _add(webui, domain, exclude=False)
+        _wait_no_update_running(webui)  # its build ends any unlock the entry covers; the unlock below comes after it
+        assert domain in _suppression_entries(vm, CFG_WHITELIST), "the whitelist entry must be written"
+        helpers.set_dnsbl_unlocks(vm, {**unlockable, domain: "DNSBL"})
+        assert domain in helpers.dnsbl_unlocks(vm), "precondition: Core must hold the unlock"
+
+        response = _post_action(webui, {"entry_delete": "delete_domain", "domain": domain, "table": "DNSBL"})
+
+        assert not looks_like_login_page(response.text), "the delete returned the login form"
+        assert domain not in _suppression_entries(vm, CFG_WHITELIST), "the whitelist entry must be deleted"
+        _wait_no_update_running(webui)  # the delete's apply Update must keep the unlock too
+        held = helpers.dnsbl_unlocks(vm)
+        assert domain in held, (
+            f"deleting the whitelist entry must leave the unlock to its expiry\n  Core holds: {held!r}"
+        )
+    finally:
         _wait_no_update_running(webui)
         helpers.config_set(vm, CFG_WHITELIST, original)
         helpers.apply_update(vm)

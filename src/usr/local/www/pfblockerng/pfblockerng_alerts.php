@@ -360,8 +360,13 @@ if ($dnsbl_unlock_error !== NULL) {
 	pfb_logger("\npfblockerng_alerts: pfBlockerNG Core did not give the temporary DNSBL unlocks: {$dnsbl_unlock_error}\n", 1);
 }
 
-// Collect all existing unlocked IPs
-$ip_unlock	= pfb_unlock('read', 'ip', '', '', '');
+// Collect all existing unlocked IPs, as IP => table: Core holds them (issue #1508)
+$ip_unlock_error = $ip_unlock_queued = NULL;
+$ip_unlocks	= pfb_ip_unlocks('pfb_core_call', $ip_unlock_error, $ip_unlock_queued);
+$ip_unlock	= array_map(static fn (array $u): string => $u['table'], $ip_unlocks);
+if ($ip_unlock_error !== NULL) {
+	pfb_logger("\npfblockerng_alerts: pfBlockerNG Core did not give the temporary IP unlocks: {$ip_unlock_error}\n", 1);
+}
 $pfb['filterlogentries'] = FALSE;
 
 if (!$stats_data && isset($_REQUEST)) {
@@ -845,7 +850,7 @@ if (isset($_POST) && !empty($_POST)) {
 		if (isset($_POST['descr']) && !empty($_POST['descr'])) {
 			$descr = pfb_filter($_POST['descr'], PFB_FILTER_HTML, 'alerts addsuppress');
 		}
-		$result = pfb_alerts_ip_action('addsuppress', $ip, $table, $descr, $clists, $ip_unlock);
+		$result = pfb_alerts_ip_action('addsuppress', $ip, $table, $descr, $clists, 'pfb_core_call');
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($result['savemsg']));
 		exit;
 	}
@@ -1185,9 +1190,7 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 
 		// #3977: an apply Update republishes the DNSBL data with the whitelist or TLD Exclusion entry, and pfB-DNS takes it
-		// on its next poll of Core. The same build re-locks every temporary unlock (issue #2670). When Core answers
-		// `conflict`, the running Update's build re-locks the unlock before the pending apply publishes the entry, so the
-		// domain can be blocked until that apply runs.
+		// on its next poll of Core. The same build ends the temporary unlock of a domain the whitelist now covers (issue #1508).
 		$apply_error = pfb_apply_update_start('pfb_core_call');
 		$savemsg .= ' ' . ($apply_error ?? gettext('It takes effect within about 10 seconds, when pfB-DNS next reads it from pfBlockerNG Core.'));
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
@@ -1275,11 +1278,6 @@ if (isset($_POST) && !empty($_POST)) {
 						// was dead (the resolver builds from the manifest, not that CSV).
 						$dnsbl_py_changes = TRUE;
 					}
-				}
-
-				// Remove the Domain from Core's temporary unlocks (#3977)
-				if (isset($dnsbl_unlock[$entry])) {
-					pfb_dnsbl_unlock_toggle('pfb_core_call', 'lock', $entry, $dnsbl_unlock[$entry]);
 				}
 
 				$data = '';
@@ -1461,12 +1459,16 @@ if (isset($_POST) && !empty($_POST)) {
 		$ua = pfb_dnsbl_unlock_action($action);
 		if ($ua['mode'] !== '') {
 			// #3977: Core holds the set; pfB-DNS takes it on its next poll, and clears its own decision cache then.
-			$unlock_error = pfb_dnsbl_unlock_toggle('pfb_core_call', $ua['mode'], $domain, $dnsbl_type);
+			$unlock_duration = pfb_unlock_duration($_POST['unlock_duration'] ?? NULL);
+			$unlock_error = pfb_dnsbl_unlock_toggle('pfb_core_call', $ua['mode'], $domain, $dnsbl_type, time() + $unlock_duration);
 		}
 
 		// sprintf with the (domain-filtered, so '%'-free) name; an unknown action's
 		// empty 'msg' yields an empty savemsg.
 		$savemsg = sprintf($ua['msg'], $domain);
+		if ($ua['mode'] === 'unlock' || $ua['mode'] === 'relock') {
+			$savemsg .= sprintf(gettext(' It ends on its own after %s.'), PFB_UNLOCK_DURATIONS[$unlock_duration]);
+		}
 		if ($ua['mode'] !== '') {
 			$savemsg = $unlock_error === NULL ? $savemsg . gettext(' It takes effect within about 10 seconds, when pfB-DNS next reads it from pfBlockerNG Core.')
 			    : sprintf(gettext('The Domain [ %s ] was not changed: '), $domain) . $unlock_error;
@@ -1497,7 +1499,8 @@ if (isset($_POST) && !empty($_POST)) {
 		    ($_POST['ip_remove'] === 'unlock' || $_POST['ip_remove'] === 'lock')) {
 			$ip_remove_action = $_POST['ip_remove'];
 		}
-		$result = pfb_alerts_ip_action($ip_remove_action, $ip, $table, '', $clists, $ip_unlock);
+		$unlock_duration = pfb_unlock_duration($_POST['unlock_duration'] ?? NULL);
+		$result = pfb_alerts_ip_action($ip_remove_action, $ip, $table, '', $clists, 'pfb_core_call', time() + $unlock_duration);
 		if ($result['redirect']) {
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($result['savemsg']));
 			exit;
@@ -1534,7 +1537,7 @@ if (isset($_POST) && !empty($_POST)) {
 			exit;
 		}
 
-		$result = pfb_alerts_ip_action('ip_white', $ip, $table, $descr, $clists, $ip_unlock);
+		$result = pfb_alerts_ip_action('ip_white', $ip, $table, $descr, $clists, 'pfb_core_call');
 		if ($result['redirect']) {
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($result['savemsg']));
 			exit;
@@ -2295,9 +2298,11 @@ function pfb_alerts_permit_option_suffix($family): string
  * `$supp_ip_txt` and dnsbl_whitelist_type() `$s_txt`, shortened for the panel
  * (no feed/eval-IP, no forced-update / CNAME parenthetical).
  *
+ * $lock marks a domain's temporary lock (issue #1508): its row offers to end the lock, and no "+" (it is whitelisted).
+ *
  * @return array{alert: string, unlock: string, supp: string}
  */
-function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $type, array $clists): array
+function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $type, array $clists, bool $lock = FALSE): array
 {
 	$h_entry = pfb_hsc($entry);
 	$h_type  = pfb_hsc($type);
@@ -2321,6 +2326,13 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 		$supp = '<i class="fa-solid fa-plus icon-pointer" id="PFBIPSUP|' . 'add|' . $h_entry
 			. '|' . $h_type . $permit_option
 			. '" title="' . $supp_txt . '"></i>';
+	} elseif ($lock) {
+		$unlock = '<i class="fa-solid fa-lock text-warning" id="DNSBL_REULCK|' . $h_entry . '|' . $h_type
+			. '" title="End the temporary lock of Domain: [ ' . $h_entry . ' ]? The DNSBL Whitelist allows it again."></i>';
+		$alert = '<a class="fa-solid fa-info icon-pointer" target="_blank" rel="noopener noreferrer"'
+			. ' href="/pfblockerng/pfblockerng_threats.php?domain='
+			. $h_entry . '" title="Click for Threat source Domain Lookup for [ ' . $h_entry . ' ]"></a>';
+		$supp = '';
 	} else {
 		$unlock = '<i class="fa-solid fa-unlock text-primary" id="DNSBL_LCK|' . $h_entry . '|' . $h_type
 			. '" title="Re-Lock Domain: [ ' . $h_entry . ' ] back into DNSBL? "></i>';
@@ -2572,7 +2584,7 @@ function convert_dnsbl_log($mode, $fields) {
 	$unlock_dom = '&nbsp;&nbsp;&nbsp;';
 
 
-	$tnote = "\n\nNote:&emsp;&#8226; Unlocking is temporary; the next DNSBL reload locks the Domain again.\n"
+	$tnote = "\n\nNote:&emsp;&#8226; Unlocking is temporary; it ends on its own after the Unlock duration.\n"
 		. "&emsp;&emsp;&emsp;&nbsp;&#8226; Review Threat Source ( i ) Icon for Domain details.\n"
 		. "&emsp;&emsp;&emsp;&nbsp;&#8226; Clear your Browser and OS cache after each Lock/Unlock!";
 
@@ -2590,7 +2602,7 @@ function convert_dnsbl_log($mode, $fields) {
 			$s_txt = "\n\nNote:&emsp;The following Domain exists in the DNSBL Whitelist:\n\n"
 				. "Whitelisted:&emsp;[ {$h_qdomain} ]\n\n"
 				. "This Domain can be temporarily Relocked into DNSBL\n"
-				. "by selecting the Unlock Icon!";
+				. "for the Unlock duration by selecting the Unlock Icon!";
 
 			$unlock_dom = '<i class="fa-solid fa-unlock text-warning" id="DNSBL_RELCK|'
 					. $h_qdomain . '|' . $h_unlock_type . '" title="' . $s_txt . '"></i>';
@@ -2604,7 +2616,7 @@ function convert_dnsbl_log($mode, $fields) {
 		if ($isWhitelist_found) {
 			$s_txt = "\n\nNote:&emsp;The following Domain exists in the DNSBL Whitelist:\n\n"
 				. "Whitelisted:&emsp;[ " . pfb_hsc($wt_line) . " ]\n\n"
-				. "Unlock this Domain by selecting the Unlock Icon!";
+				. "End its temporary lock by selecting the Lock Icon!";
 
 			$unlock_dom = '<i class="fa-solid fa-lock text-warning" id="DNSBL_REULCK|'
 				. $h_qdomain . '|' . $h_unlock_type . '" title="' . $s_txt . '"></i>';
@@ -3216,12 +3228,12 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	// the retired $mask_unlock were v4-only /24|/32 restrictions), and the
 	// SAME exact-host token the Suppression "+" posts ($host), never the
 	// possibly-CIDR $eval_ip a feed match can report; $ip_unlock is keyed by
-	// that same exact host (the package seam calls pfb_unlock() with $ip = the
-	// posted host). The stored table must match THIS
+	// that same exact host (Core holds each unlock under the posted host,
+	// issue #1508). The stored table must match THIS
 	// row's table -- a host unlocked in another alias still shows the Unlock
 	// icon here.
 	if ($rtype == 'Block' && !$pfb_geoip && !$crowdsec) {
-		$tnote = "\n\nNote:\n&emsp;&emsp;&#8226; Unlocking is temporary; the next IP table reload locks the IP again.\n"
+		$tnote = "\n\nNote:\n&emsp;&emsp;&#8226; Unlocking is temporary: it ends on its own after the chosen Unlock duration.\n"
 			. "&emsp;&emsp;&#8226; Review Threat Source ( i ) Icons for further IP details.";
 
 		if (($ip_unlock[$host] ?? NULL) !== $table) {
@@ -4176,6 +4188,16 @@ if (!$alert_summary) {
 	));
 	$section->add($group);
 
+	// issue #1508: how long a Domain or IP Unlock lasts
+	$section = new Form_Section('Temporary Unlock');
+	$section->addInput(new Form_Select(
+		'unlock_duration',
+		'Unlock duration',
+		(string) PFB_UNLOCK_DURATION_DEFAULT,
+		PFB_UNLOCK_DURATIONS
+	))->setHelp('How long a Domain or IP Unlock lasts. It ends on its own; Re-Lock ends it earlier.');
+	$form->add($section);
+
 	$form->addGlobal(new Form_Input('domain', 'domain', 'hidden', ''));
 	$form->addGlobal(new Form_Input('dnsbl_customlist', 'dnsbl_customlist', 'hidden', ''));
 	$form->addGlobal(new Form_Input('table', 'table', 'hidden', ''));
@@ -4207,7 +4229,7 @@ if (!$alert_summary):
 
 	<?php
 		$height = min( max( array( max(count($ip_unlock), 1), max(count($dnsbl_unlock), 1))) * 63, 200);
-		foreach (array( array($ip_unlock, 'IP', 'Table'),
+		foreach (array( array($ip_unlocks, 'IP', 'Table'),
 				array($dnsbl_unlock, 'Domain', 'Type')) as $key => $data):
 
 			$float = $key %2 ? 'right' : 'left';
@@ -4226,12 +4248,22 @@ if (!$alert_summary):
 	<?php
 			foreach ($data[0] as $entry => $type) {
 				$kind = ($key == 0) ? 'ip' : 'dnsbl';
-				$actions = pfb_alerts_unlocked_entry_actions($kind, (string) $entry, (string) $type, $clists);
+				$until = '';
+				$lock = FALSE;
+				if ($kind === 'dnsbl') { // issue #1508: each domain unlock or temporary lock shows when it ends
+					$lock = !empty($type['lock']);
+					$until = ($lock ? ' (locked until ' : ' (until ') . date('Y-m-d H:i', $type['expires']) . ')';
+					$type = $type['type'];
+				} else { // issue #1508: each IP unlock shows when it ends, and whether Core keeps the set queued behind an Update
+					$until = ' (until ' . date('Y-m-d H:i', $type['expires']) . ')' . ($ip_unlock_queued ? ' (queued)' : '');
+					$type = $type['table'];
+				}
+				$actions = pfb_alerts_unlocked_entry_actions($kind, (string) $entry, (string) $type, $clists, $lock);
 				$alert = $actions['alert'];
 				$unlock = $actions['unlock'];
 				$supp = $actions['supp'];
 
-				print ("<tr><td>&nbsp;{$alert}&emsp;{$unlock}&emsp;{$supp}&emsp;" . htmlspecialchars($entry) . "</td><td>" . htmlspecialchars($type) . "</td></tr>");
+				print ("<tr><td>&nbsp;{$alert}&emsp;{$unlock}&emsp;{$supp}&emsp;" . htmlspecialchars($entry) . "</td><td>" . htmlspecialchars($type . $until) . "</td></tr>");
 			}
 	?>
 			</tbody>
@@ -5133,6 +5165,12 @@ events.push(function() {
 			pr.removeClass('fa-solid fa-undo').addClass('fa-solid fa-pause-circle').attr('title', 'Pause Alerts Refresh');
 		}
 	})
+
+	// issue #1508: a reloaded page selects the default duration again, so a chosen one stops the auto-refresh
+	$('#unlock_duration').on('change', function() {
+		$('meta[http-equiv=refresh]').remove();
+		window.stop(); // the browser keeps a reload it already scheduled when its tag is removed
+	});
 
 
 	$('[id^=DNSBLWT]').click(function(event) {

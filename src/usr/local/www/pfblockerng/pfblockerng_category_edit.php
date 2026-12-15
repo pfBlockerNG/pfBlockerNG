@@ -554,6 +554,12 @@ if ($_POST && isset($_POST['save'])) {
 		if ($len_post > 24) {
 			$input_errors[] = "Info: Name field cannot exceed 24 characters. [ {$len_post} characters submitted. ]";
 		}
+		// issue #4593: refuse a reserved name for a new group or a rename; a group stored under one before the rule keeps saving.
+		// The exemption is the loaded group's: the locked #3955 check below confirms the row still holds it.
+		$pfb_name_reserved = $_POST['aliasname'] === ($_POST['aliasname_loaded'] ?? NULL) ? '' : pfb_ip_group_name_reserved_error($_POST['aliasname']);
+		if ($pfb_name_reserved !== '') {
+			$input_errors[] = "Info: {$pfb_name_reserved}";
+		}
 	}
 
 	// Validate CIDR Limit
@@ -1342,7 +1348,7 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 				<dt>Local file:</dt>
 					<dd><code>http(s)://127.0.0.1/filename</code> or <code>/var/db/pfblockerng/filename</code></dd>
 				<dt>GeoIP ISO:</dt>
-					<dd>Set <strong>Format</strong> to <strong>GeoIP</strong> and choose a country from autocomplete. For a local file, set <strong>Format</strong> to <strong>Auto</strong> and enter its path, such as <code>/usr/local/share/GeoIP/cc/US_v4.txt</code>.</dd>
+					<dd>Set <strong>Format</strong> to <strong>GeoIP</strong> and choose a country from autocomplete. For a local file, set <strong>Format</strong> to <strong>Auto</strong> and enter its path, such as <code>/usr/local/share/pfb_core/geoip/cc/US_v4.txt</code>.</dd>
 				<dt>Whois:</dt><dd>Domain name to IP address (for example <code>facebook.com</code>)<br />
 					Note: This will only return a partial list of resolved IPs for each Domain!</dd>
 				<dt>ASN:</dt><dd>ASN to IP address (for example <code>AS32934</code>)

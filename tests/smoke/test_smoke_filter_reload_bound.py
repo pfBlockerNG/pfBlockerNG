@@ -14,10 +14,9 @@ with the real ``/etc/rc.filter_configure_sync``.
 
 ROWS:
 
-* **Healthy row** — a real, supported filter-changing update pass (an
-  ip_unlock-forced re-block over a settled IP alias, issue #519's trigger)
-  finishes bounded, the pf table reflects the reload, and nothing is logged as
-  ``TIMED OUT``.
+* **Healthy row** — a real, supported filter-changing update pass (a new IP
+  alias, whose rule the pass adds) finishes bounded, the pf table reflects the
+  reload, and nothing is logged as ``TIMED OUT``.
 * **Stalled row** — the real script is temporarily swapped for a double that
   ignores SIGTERM and never exits on its own (``trap '' TERM; exec sleep 300``).
   The pass must NOT be blocked by it: it completes, logs no ``TIMED OUT``,
@@ -45,6 +44,7 @@ the smoke deps; without them it skips cleanly.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import time
@@ -61,12 +61,6 @@ pytestmark = pytest.mark.smoke
 # default for the off-appliance injection point $pfb['filter_configure_sync']).
 _RELOAD_SCRIPT = "/etc/rc.filter_configure_sync"
 _RELOAD_SCRIPT_BACKUP = "/etc/rc.filter_configure_sync.pfbsmoke_orig"
-
-# The ip_unlock sentinel (pfblockerng.inc $pfb['ip_unlock']) — writing it forces an
-# unconditional re-block of every active alias (issue #519's mechanism), which is the
-# simplest deterministic way to reach filter_configure=TRUE without depending on any
-# feed actually changing content.
-_IP_UNLOCK_PATH = "/tmp/ip_unlock"
 
 # pfb_pending_changes_marker() default (pfblockerng.inc) — touched ONLY on a launch
 # failure now (never by a healthy or merely-stalled detached reload).
@@ -98,41 +92,6 @@ def deployed_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
         yield smoke_vm
     finally:
         h.collect_host_diagnostics(smoke_vm)
-
-
-def _settle_alias(vm: SmokeVM, aliasname: str, inert_ip: str) -> h.IpCase:
-    """Inject + settle one tiny IP alias so ip_unlock has an active table to re-block."""
-    feed = h.write_local_feed(vm, f"smoke_frb_{aliasname}_ip.txt", f"{inert_ip}\n")
-    spec = h.IpCase(aliasname=aliasname, feed_url=feed, header=aliasname)
-    h.inject(vm, spec)
-    h.reload(vm, "update")
-    # issue #3728: the detached reload may not have built the table yet; block until it has.
-    h.apply_filter_sync(vm)
-    assert h.wait_until(
-        lambda: h.member_present(h.pfctl_table_members(vm, spec.alias), inert_ip),
-        timeout=60.0,
-        interval=2.0,
-    ), f"settle pass did not populate {spec.alias} with {inert_ip}"
-    return spec
-
-
-def _write_ip_unlock(vm: SmokeVM, inert_ip: str, alias: str) -> None:
-    """Write ``/tmp/ip_unlock`` with a valid ``ip,table`` row (pfb_unlock() format,
-    issue #519's forced-re-block trigger — matches
-    ``test_hooks_ip_changed_unlock_forced``'s construction)."""
-    content = f"{inert_ip},{alias}\n"
-    result = subprocess.run(
-        vm.ssh_argv("tee", _IP_UNLOCK_PATH),
-        input=content,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"_write_ip_unlock: failed to write {_IP_UNLOCK_PATH}: rc={result.returncode} {result.stderr!r}"
-        )
 
 
 def _swap_reload_script(vm: SmokeVM, body: str, mode: str = "755") -> None:
@@ -170,12 +129,12 @@ def test_filter_reload_healthy_pass_reaches_finite_terminal_state(deployed_vm: S
     """A real, supported filter-changing update pass finishes bounded and the pf
     table reflects it — the healthy row for the detached reload."""
     inert_ip = "203.0.113.50"  # RFC 5737 TEST-NET-3
-    spec = _settle_alias(deployed_vm, "smokefrbhealthy", inert_ip)
-
-    _write_ip_unlock(deployed_vm, inert_ip, spec.alias)
+    # A NEW alias: the pass adds its rule, so it reloads the filter (issue #1508 retired the ip_unlock trigger).
+    feed = h.write_local_feed(deployed_vm, "smoke_frb_smokefrbhealthy_ip.txt", f"{inert_ip}\n")
+    spec = h.IpCase(aliasname="smokefrbhealthy", feed_url=feed, header="smokefrbhealthy")
+    h.inject(deployed_vm, spec)
     deployed_vm.ssh("/bin/rm", "-f", _PENDING_MARKER)
 
-    started = time.monotonic()
     result = deployed_vm.ssh(
         h.PHP_BIN,
         h.PFB_CLI,
@@ -185,18 +144,20 @@ def test_filter_reload_healthy_pass_reaches_finite_terminal_state(deployed_vm: S
         "trigger=cron",
         timeout=_HEALTHY_SALVAGE_CEILING + 30.0,
     )
-    elapsed = time.monotonic() - started
-
     assert result.returncode in (0, 75), (
         f"pfb_trigger update returned an unexpected rc={result.returncode}: {result.stdout!r} {result.stderr!r}"
     )
-    assert elapsed < _HEALTHY_SALVAGE_CEILING, f"stuck/environment: a healthy detached pass took {elapsed:.1f}s"
-    members_after = h.pfctl_table_members(deployed_vm, spec.alias)
-    assert h.member_present(members_after, inert_ip), (
-        f"the ip_unlock-forced reload did not leave {inert_ip} in {spec.alias} "
-        f"(finite terminal state not reached): {members_after}"
-    )
-    deployed_vm.ssh("/bin/rm", "-f", _IP_UNLOCK_PATH, _PENDING_MARKER)
+    # issue #3728: the detached reload may build the table after the pass returned
+    assert h.wait_until(
+        # a table the reload has not built yet is no member: its show would fail
+        lambda: (
+            spec.alias in h.pfctl_tables(deployed_vm)
+            and h.member_present(h.pfctl_table_members(deployed_vm, spec.alias), inert_ip)
+        ),
+        timeout=60.0,
+        interval=2.0,
+    ), f"the reload did not put {inert_ip} in {spec.alias} (finite terminal state not reached)"
+    deployed_vm.ssh("/bin/rm", "-f", _PENDING_MARKER)
 
 
 @pytest.mark.timeout(240)
@@ -215,8 +176,8 @@ def test_filter_reload_stall_does_not_block_the_pass(deployed_vm: SmokeVM) -> No
         _swap_reload_script(deployed_vm, stub)
         backed_up = True
 
-        # Inject a NEW alias with the stub already in place. A second update of an
-        # already-settled alias skips filter_configure (ip_unlock only pfctl-replaces).
+        # Inject a NEW alias with the stub already in place: a second update of an
+        # already-settled alias skips filter_configure.
         feed = h.write_local_feed(deployed_vm, "smoke_frb_smokefrbstall_ip.txt", f"{inert_ip}\n")
         spec = h.IpCase(aliasname="smokefrbstall", feed_url=feed, header="smokefrbstall")
         h.inject(deployed_vm, spec)
@@ -264,7 +225,6 @@ def test_filter_reload_stall_does_not_block_the_pass(deployed_vm: SmokeVM) -> No
             "-c",
             f"[ -f {_STALL_PIDFILE} ] && kill -9 $(cat {_STALL_PIDFILE}) 2>/dev/null; " + f"rm -f {_STALL_PIDFILE}",
         )
-        deployed_vm.ssh("/bin/rm", "-f", _IP_UNLOCK_PATH)
         # Resettle with the REAL script so the guest isn't left with a stale pf
         # ruleset for whatever runs next (best-effort — never masks the result above).
         try:
@@ -276,8 +236,11 @@ def test_filter_reload_stall_does_not_block_the_pass(deployed_vm: SmokeVM) -> No
 @pytest.mark.timeout(240)
 def test_filter_reload_launch_gate_marks_pending_and_names_itself(deployed_vm: SmokeVM) -> None:
     """A non-executable reload script is the one owned failure: the pass still
-    completes (nothing blocks), marks itself pending so the next tick re-applies,
-    and names the gate in the error log."""
+    completes (nothing blocks), Core owes the apply and retries it, and the gate
+    names itself in the error log.
+
+    Since #4327 Core runs the pass: the apply that could not launch the reload exits 1, so Core records the Update
+    `failed` and the CLI returns 1 (the PHP pass it replaced returned 0 and left the failure to the log)."""
     inert_ip = "203.0.113.70"  # RFC 5737 TEST-NET-3, distinct from the other rows
     backed_up = False
     try:
@@ -292,6 +255,7 @@ def test_filter_reload_launch_gate_marks_pending_and_names_itself(deployed_vm: S
         deployed_vm.ssh("/bin/rm", "-f", _PENDING_MARKER)
 
         lines_before = int(deployed_vm.ssh("/usr/bin/wc", "-l", h.PFB_LOG).stdout.split()[0])
+        update_before = h.core_update_view(deployed_vm)["update"]
 
         started = time.monotonic()
         result = deployed_vm.ssh(
@@ -305,9 +269,13 @@ def test_filter_reload_launch_gate_marks_pending_and_names_itself(deployed_vm: S
         )
         elapsed = time.monotonic() - started
 
-        assert result.returncode in (0, 75), (
-            f"pfb_trigger update returned an unexpected rc={result.returncode}: {result.stdout!r} {result.stderr!r}"
+        assert result.returncode == 1, (
+            f"pfb_trigger update must report the failed apply (rc=1), got rc={result.returncode}: "
+            f"{result.stdout!r} {result.stderr!r}"
         )
+        update = h.core_update_view(deployed_vm)["update"]
+        assert update != update_before, f"the trigger started no Update: Core's last is still {update_before}"
+        assert update["result"] == "failed", f"Core must record the Update whose reload never launched failed: {update}"
         assert elapsed < _STALLED_SALVAGE_CEILING, (
             f"stuck/environment: the launch-gate pass took {elapsed:.1f}s — nothing should block on a gate refusal"
         )
@@ -321,15 +289,16 @@ def test_filter_reload_launch_gate_marks_pending_and_names_itself(deployed_vm: S
             f"the launch gate must name itself in the error log: {errlog_tail!r}"
         )
 
+        # #4598: a failed apply marks nothing pending; Core records the apply it owes and retries it (#4599: no tick)
         pending = deployed_vm.ssh("/bin/test", "-f", _PENDING_MARKER)
-        assert pending.returncode == 0, (
-            f"a failed reload launch must mark the pass pending ({_PENDING_MARKER} missing) so the next tick re-applies"
-        )
+        assert pending.returncode != 0, f"a failed apply must leave no pending mark ({_PENDING_MARKER} exists)"
+        state = json.loads(deployed_vm.ssh("/bin/cat", f"{h.CORE_STATE_DIR}/updater.json").stdout or "{}")
+        assert state.get("applyOwed") is True, f"Core must owe the apply whose reload never launched: {state}"
 
     finally:
         if backed_up:
             _restore_reload_script(deployed_vm)
-        deployed_vm.ssh("/bin/rm", "-f", _IP_UNLOCK_PATH, _PENDING_MARKER)
+        deployed_vm.ssh("/bin/rm", "-f", _PENDING_MARKER)
         try:
             h.reload(deployed_vm, "update")
         except Exception as exc:  # noqa: BLE001 - best-effort teardown, never masks the test result
