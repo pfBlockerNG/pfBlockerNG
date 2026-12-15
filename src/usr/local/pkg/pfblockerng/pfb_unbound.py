@@ -83,6 +83,13 @@ def init_standard(id, env):
         log_info('[pfBlockerNG]: Failed register_inplace_cb_reply_local')
         return False
 
+    # An Unbound without this callback must still resolve
+    try:
+        if not register_inplace_cb_query_response(inplace_cb_query_response, env, id):
+            log_info('[pfBlockerNG]: Failed register_inplace_cb_query_response')
+    except Exception as e:
+        log_info("[pfBlockerNG]: Failed register_inplace_cb_query_response: {}" .format(e))
+
     if not register_inplace_cb_reply_servfail(inplace_cb_reply_servfail, env, id):
         log_info('[pfBlockerNG]: Failed register_inplace_cb_reply_servfail')
         return False
@@ -1042,6 +1049,187 @@ def inplace_cb_reply_servfail(qinfo, qstate, rep, rcode, edns, opt_list_out, reg
     get_details_reply('servfail', qinfo, qstate, rep, kwargs)
     return True
 
+# Evaluate a domain against the DNSBL databases, rules and Whitelist. For a CNAME target, 'alias' is the queried domain:
+# its Whitelist entry allows the target too.
+def dnsbl_lookup(q_name, tld, alias=None):
+    isFound = False
+    isInWhitelist = False
+    log_type = False
+    b_type = 'Python'
+    b_eval = ''
+    feed = 'Unknown'
+    group = 'Unknown'
+
+    # Determine if domain is in DNSBL 'data|zone' database
+    if pfb['python_blocking']:
+
+        # Determine if domain is in DNSBL 'data' database (log to dnsbl.log)
+        isDomainInData = False
+        if pfb['dataDB']:
+            isDomainInData = dataDB.get(q_name)
+            if isDomainInData is not None:
+                #print q_name + ' data: ' + str(isDomainInData) 
+                isFound = True
+                log_type = isDomainInData['log']
+
+                # Collect Feed/Group
+                feedGroup = feedGroupIndexDB.get(isDomainInData['index'])
+                if feedGroup is not None:
+                    feed = feedGroup['feed']
+                    group = feedGroup['group']
+
+                b_type = 'DNSBL'
+                b_eval = q_name
+
+        # Determine if domain is in DNSBL 'zone' database (log to dnsbl.log)
+        if not isFound and pfb['zoneDB']:
+            q = q_name
+            for x in range(q.count('.') +1, 0, -1):
+                isDomainInZone = zoneDB.get(q)
+                if isDomainInZone is not None:
+                    #print q_name + ' zone: ' + str(isDomainInZone)
+                    isFound = True
+                    log_type = isDomainInZone['log']
+
+                    # Collect Feed/Group
+                    feedGroup = feedGroupIndexDB.get(isDomainInZone['index'])
+                    if feedGroup is not None:
+                        feed = feedGroup['feed']
+                        group = feedGroup['group']
+
+                    b_type = 'TLD'
+                    b_eval = q
+                    break
+                else:
+                    q = q.split('.', 1)
+                    q = q[-1]
+
+    # Validate other python methods, if not blocked via DNSBL zone/data
+    if not isFound:
+
+        # Allow only approved TLDs
+        if pfb['python_tld'] and tld != '' and q_name not in (pfb['dnsbl_ipv4'], pfb['dnsbl_ipv6']) and tld not in pfb['python_tlds']:
+            isFound = True
+            feed = 'TLD_Allow'
+            group = 'DNSBL_TLD_Allow'
+
+        # Block IDN or 'xn--' Domains
+        if not isFound and pfb['python_idn'] and (q_name.startswith('xn--') or '.xn--' in q_name):
+            isFound = True
+            feed = 'IDN'
+            group = 'DNSBL_IDN'
+
+        # Block via Regex
+        if not isFound and pfb['regexDB']:
+            isRegexMatch = pfb_regex_match(q_name)
+            #print q_name + ' regex: ' + str(isRegexMatch)
+            if isRegexMatch:
+                isFound = True
+                feed = isRegexMatch
+                group = 'DNSBL_Regex'
+
+        if isFound:
+            b_eval = q_name
+            log_type = '1'
+
+    # Validate domain in DNSBL Whitelist
+    if isFound and pfb['whiteDB']:
+        # print q_name + ' w'
+
+        # Create list of Domain/CNAMES to be validated against Whitelist
+        whitelist_validate = []
+        whitelist_validate.append(q_name)
+
+        if alias is not None:
+            whitelist_validate.append(alias)
+
+        for w_q_name in whitelist_validate:
+
+            # Determine full domain match
+            isDomainInWhitelist = whiteDB.get(w_q_name)
+            if isDomainInWhitelist is not None:
+                isInWhitelist = True
+            elif w_q_name.startswith('www.'):
+               isDomainInWhitelist = whiteDB.get(w_q_name[4:])
+               if isDomainInWhitelist is not None:
+                    isInWhitelist = True
+
+            # Determine TLD segment matches
+            if not isInWhitelist:
+                q = w_q_name.split('.', 1)
+                q = q[-1]
+                for x in range(q.count('.') +1, 0, -1):
+                    if x >= pfb['python_tld_seg']:
+                        isDomainInWhitelist = whiteDB.get(q)
+
+                        # Determine if domain is a wildcard whitelist entry
+                        if isDomainInWhitelist is not None and isDomainInWhitelist:
+                            isInWhitelist = True
+                            break
+                        else:
+                            q = q.split('.', 1)
+                            q = q[-1]
+
+    return isFound, isInWhitelist, log_type, b_type, b_eval, feed, group
+
+
+# Collect the target of each CNAME in an answer
+def get_cname_targets(rep):
+    targets = []
+    for i in range(0, rep.an_numrrsets):
+        rr = rep.rrsets[i]
+
+        if rr.rk.type_str != 'CNAME':
+            continue
+
+        for j in range(0, rr.entry.data.count):
+            domain = convert_other(rr.entry.data.rr_data[j])
+            if domain != 'Unknown':
+                targets.append(domain.lower())
+    return targets
+
+
+# Determine if an upstream reply belongs to, or has a CNAME to, a domain that is blocked when queried directly
+def is_blocked_reply(response):
+    q_name = get_q_name_qinfo(response.qinfo).lower()
+
+    # operate() never blocks a reverse lookup
+    if q_name.endswith('.in-addr.arpa'):
+        return False
+
+    names = get_cname_targets(response.rep)
+
+    # operate() never blocks DS (43) and DNSKEY (48): the domains below this one need them to validate
+    if response.qinfo.qtype not in (43, 48):
+        names.append(q_name)
+
+    for name in names:
+        isFound, isInWhitelist = dnsbl_lookup(name, name.rsplit('.', 1)[-1])[:2]
+        if isFound and not isInWhitelist:
+            return True
+    return False
+
+
+# Called for each upstream reply, before Unbound stores it. Unbound answers cache hits without operate(), so the answer
+# of a blocked domain, and of any CNAME chain through it, must not be stored (issue #4720)
+def inplace_cb_query_response(qstate, response, **kwargs):
+    global pfb
+
+    try:
+        rep = getattr(response, 'rep', None)
+        if pfb['python_blacklist'] and getattr(rep, 'an_numrrsets', 0) and is_blocked_reply(response):
+
+            # Unbound stores no message with TTL 0, and a chain gets the lowest TTL of its parts.
+            # The client still gets the TTL of each record (rr_ttl)
+            rep.ttl = 0
+            for i in range(0, rep.an_numrrsets):
+                rep.rrsets[i].entry.data.ttl = 0
+    except Exception as e:
+        sys.stderr.write("[pfBlockerNG]: Failed inplace_cb_query_response: {}" .format(e))
+        pass
+    return True
+
+
 def deinit(id):
     global pfb, maxmindReader
 
@@ -1325,16 +1513,7 @@ def operate(id, event, qstate, qdata):
             if pfb['python_cname'] and qstate.return_msg:
                 r = qstate.return_msg.rep
                 if r.an_numrrsets > 1:
-                    for i in range (0, r.an_numrrsets):
-                        rr = r.rrsets[i]
-
-                        if rr.rk.type_str != 'CNAME':
-                            continue
-
-                        for j in range(0, rr.entry.data.count):
-                            domain = convert_other(rr.entry.data.rr_data[j]).lower()
-                            if domain != 'Unknown':
-                                validate.append(domain)
+                    validate.extend(get_cname_targets(r))
 
         isCNAME = False
         for val_counter, q_name in enumerate(validate, start=1):
@@ -1345,135 +1524,25 @@ def operate(id, event, qstate, qdata):
             # Determine if domain has been previously validated
             if q_name not in excludeDB:
 
-                isFound = False
-                log_type = False
                 isInWhitelist = False
                 isInHsts = False
                 nullBlocking = True
-                b_type = 'Python'
                 p_type = 'Python'
-                feed = 'Unknown'
-                group = 'Unknown'
 
                 # print "v0: " + q_name
 
-                # Determine if domain was previously DNSBL blocked
-                isDomainInDNSBL = dnsblDB.get(q_name)
+                # Determine if domain was previously DNSBL blocked. A CNAME target is always evaluated: the queried domain
+                # may be whitelisted
+                isDomainInDNSBL = None if isCNAME else dnsblDB.get(q_name)
                 if isDomainInDNSBL is None:
                     tld = get_tld(qstate)
 
-                    # Determine if domain is in DNSBL 'data|zone' database
-                    if pfb['python_blocking']:
+                    isFound, isInWhitelist, log_type, b_type, b_eval, feed, group = \
+                        dnsbl_lookup(q_name, tld, q_name_original if isCNAME else None)
 
-                        # Determine if domain is in DNSBL 'data' database (log to dnsbl.log)
-                        isDomainInData = False
-                        if pfb['dataDB']:
-                            isDomainInData = dataDB.get(q_name)
-                            if isDomainInData is not None:
-                                #print q_name + ' data: ' + str(isDomainInData) 
-                                isFound = True
-                                log_type = isDomainInData['log']
-
-                                # Collect Feed/Group
-                                feedGroup = feedGroupIndexDB.get(isDomainInData['index'])
-                                if feedGroup is not None:
-                                    feed = feedGroup['feed']
-                                    group = feedGroup['group']
-
-                                b_type = 'DNSBL'
-                                b_eval = q_name
-
-                        # Determine if domain is in DNSBL 'zone' database (log to dnsbl.log)
-                        if not isFound and pfb['zoneDB']:
-                            q = q_name
-                            for x in range(q.count('.') +1, 0, -1):
-                                isDomainInZone = zoneDB.get(q)
-                                if isDomainInZone is not None:
-                                    #print q_name + ' zone: ' + str(isDomainInZone)
-                                    isFound = True
-                                    log_type = isDomainInZone['log']
-
-                                    # Collect Feed/Group
-                                    feedGroup = feedGroupIndexDB.get(isDomainInZone['index'])
-                                    if feedGroup is not None:
-                                        feed = feedGroup['feed']
-                                        group = feedGroup['group']
-
-                                    b_type = 'TLD'
-                                    b_eval = q
-                                    break
-                                else:
-                                    q = q.split('.', 1)
-                                    q = q[-1]
-
-                    # Validate other python methods, if not blocked via DNSBL zone/data
-                    if not isFound:
-
-                        # Allow only approved TLDs
-                        if pfb['python_tld'] and tld != '' and q_name not in (pfb['dnsbl_ipv4'], pfb['dnsbl_ipv6']) and tld not in pfb['python_tlds']:
-                            isFound = True
-                            feed = 'TLD_Allow'
-                            group = 'DNSBL_TLD_Allow'
-
-                        # Block IDN or 'xn--' Domains
-                        if not isFound and pfb['python_idn'] and (q_name.startswith('xn--') or '.xn--' in q_name):
-                            isFound = True
-                            feed = 'IDN'
-                            group = 'DNSBL_IDN'
-
-                        # Block via Regex
-                        if not isFound and pfb['regexDB']:
-                            isRegexMatch = pfb_regex_match(q_name)
-                            #print q_name + ' regex: ' + str(isRegexMatch)
-                            if isRegexMatch:
-                                isFound = True
-                                feed = isRegexMatch
-                                group = 'DNSBL_Regex'
-
-                        if isFound:
-                            b_eval = q_name
-                            log_type = '1'
-
-                    # Validate domain in DNSBL Whitelist
-                    if isFound and pfb['whiteDB']:
-                        # print q_name + ' w'
-
-                        # Create list of Domain/CNAMES to be validated against Whitelist
-                        whitelist_validate = []
-                        whitelist_validate.append(q_name)
-
-                        if isCNAME:
-                            whitelist_validate.append(q_name_original)
-
-                        for w_q_name in whitelist_validate:
-
-                            # Determine full domain match
-                            isDomainInWhitelist = whiteDB.get(w_q_name)
-                            if isDomainInWhitelist is not None:
-                                isInWhitelist = True
-                            elif w_q_name.startswith('www.'):
-                               isDomainInWhitelist = whiteDB.get(w_q_name[4:])
-                               if isDomainInWhitelist is not None:
-                                    isInWhitelist = True
-
-                            # Determine TLD segment matches
-                            if not isInWhitelist:
-                                q = w_q_name.split('.', 1)
-                                q = q[-1]
-                                for x in range(q.count('.') +1, 0, -1):
-                                    if x >= pfb['python_tld_seg']:
-                                        isDomainInWhitelist = whiteDB.get(q)
-
-                                        # Determine if domain is a wildcard whitelist entry
-                                        if isDomainInWhitelist is not None and isDomainInWhitelist:
-                                            isInWhitelist = True
-                                            break
-                                        else:
-                                            q = q.split('.', 1)
-                                            q = q[-1]
-
-                    # Add domain to excludeDB to skip subsequent blacklist validation
-                    if not isFound or isInWhitelist:
+                    # Add domain to excludeDB to skip subsequent blacklist validation. Not a CNAME target: the queried domain's
+                    # Whitelist entry or TLD may have allowed it, and a direct query for it must stay blocked
+                    if not isCNAME and (not isFound or isInWhitelist):
                         #print "Add to Pass: " + q_name 
                         excludeDB.append(q_name)
 
@@ -1515,13 +1584,12 @@ def operate(id, event, qstate, qdata):
                             q_name = q_name_original
 
                         # Skip subsequent DNSBL validation for domain, and add domain to dict for get_details_dnsbl function
-                        dnsblDB[q_name] = {'qname': q_name, 'b_type': b_type, 'p_type': p_type, 'null': nullBlocking, 'log': log_type, 'feed': feed, 'group': group, 'b_eval': b_eval }
-                        # Skip subsequent DNSBL validation for original domain (CNAME validation), and add domain to dict for get_details_dnsbl function
-                        if isCNAME and dnsblDB.get(q_name_original) is None:
-                            dnsblDB[q_name_original] = {'qname': q_name_original, 'b_type': b_type, 'p_type': p_type, 'null': nullBlocking, 'log': log_type, 'feed': feed, 'group': group, 'b_eval': b_eval }
+                        details = {'qname': q_name, 'b_type': b_type, 'p_type': p_type, 'null': nullBlocking, 'log': log_type, 'feed': feed, 'group': group, 'b_eval': b_eval }
+                        if dnsblDB.get(q_name) != details:
+                            dnsblDB[q_name] = details
 
-                        # Add domain data to DNSBL cache for Reports tab
-                        write_sqlite(3, '', [b_type, q_name, group, b_eval, feed])
+                            # Add domain data to DNSBL cache for Reports tab
+                            write_sqlite(3, '', [b_type, q_name, group, b_eval, feed])
 
                 # Use previously blocked domain details
                 else:
