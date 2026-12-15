@@ -1173,7 +1173,8 @@ def dnsbl_lookup(q_name: str, tld: str, alias: str | None = None) -> tuple:
     return isFound, isInWhitelist, log_type, b_type, b_eval, feed, group
 
 
-# Decode the target of a CNAME: a 2-byte length, then labels of a length byte and that many bytes. Empty if malformed
+# Decode the target of a CNAME: a 2-byte length, then labels of a length byte and that many bytes. Empty if malformed.
+# Bytes that Unbound prints as '?' in a queried domain become '?' here too, so none can break a log line
 def convert_cname(x: bytes) -> str:
     labels = []
     pos = 2
@@ -1181,7 +1182,7 @@ def convert_cname(x: bytes) -> str:
         end = pos + 1 + x[pos]
         if x[pos] > 63 or end > len(x):
             return ''
-        labels.append(x[pos + 1:end].decode('latin-1'))
+        labels.append(re.sub(r'[^A-Za-z0-9_*-]', '?', x[pos + 1:end].decode('latin-1')))
         pos = end
     return '.'.join(labels)
 

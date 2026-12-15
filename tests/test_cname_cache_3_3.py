@@ -211,6 +211,15 @@ def test_tld_allow_keeps_caching_the_root_and_allowed_targets() -> None:
     assert not _kept_out_of_the_cache(_reply("foo.azurewebsites.net", address=True)), "a 13-byte label"
 
 
+def test_a_cname_target_reads_as_unbound_prints_a_name() -> None:
+    # Unbound prints any other byte as "?" (dname_str). A raw newline or comma would forge a dnsbl.log line.
+    label = b"a-Z_9*\n\r\0,.| \x7f\xe9"
+    wire = bytes([len(label)]) + label + b"\3com\0"
+    reply = _reply(address=True)
+    reply.rep.rrsets[0] = _rrset("CNAME", len(wire).to_bytes(2, "big") + wire)
+    assert pfb_unbound.get_cname_targets(reply.rep) == ["a-z_9*?????????.com"]
+
+
 @pytest.mark.parametrize(
     "wire",
     [b"", b"\0", b"\0\1\0", b"\0\2\xc0\x0c", b"\0\4\x3fabc"],
