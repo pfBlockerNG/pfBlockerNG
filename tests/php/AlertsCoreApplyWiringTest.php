@@ -67,6 +67,7 @@ final class AlertsCoreApplyWiringTest extends TestCase
 	public function testTheUnlockedPanelSaysWhenAnIpUnlockEndsAndWhenItIsQueued(): void
 	{
 		$this->assertStringContainsString("pfb_ip_unlocks('pfb_core_call', \$ip_unlock_error, \$ip_unlock_queued, \$ip_deny_tables)", self::$source);
+		$this->assertStringContainsString('= pfb_ip_unlock_tables($ip_unlocks, $ip_deny_tables);', self::$source, 'an alert of any Deny table offers the Lock (issue #4716)');
 		$this->assertStringContainsString("array(\$ip_unlocks, 'IP', 'Table')", self::$source, 'the panel lists Core\'s unlocks with their expiry');
 		$this->assertStringContainsString("\$ip_unlock_queued ? ' (queued)' : ''", self::$source);
 		$this->assertStringNotContainsString('next IP table reload locks the IP again', self::$source);

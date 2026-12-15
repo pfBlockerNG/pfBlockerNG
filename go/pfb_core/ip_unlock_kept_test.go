@@ -248,3 +248,30 @@ func TestAnIPUnlockThatWouldOpenNothingIsRefused(t *testing.T) {
 		t.Errorf("set = %v, the Outpost ran %q, want it refused with nothing changed", err, tables.did())
 	}
 }
+
+// Scenario: the retry of a busy Set opens nothing for an unlock that ended meanwhile, also when its put-back fails in one table.
+//
+// GIVEN an unlock of 192.0.2.1 that ended, which Core still holds, and the Set that a busy Outpost made Core keep with its punch
+// WHEN Core tries the Set again and the put-back into pfB_Spam_v4 fails
+// THEN the Outpost restores the other tables and punches none.
+func TestTheRetryOfAnEndedIPUnlockOpensNothing(t *testing.T) {
+	now := time.Unix(time.Now().Unix(), 0)
+	useWallClock(t, now)
+	store := tablesStore(t)
+	ended := hole("192.0.2.1", "pfB_Abuse_v4", now)
+	if err := update.SetIPHoles(store, []update.IPHole{ended}); err != nil {
+		t.Fatal(err)
+	}
+	tables := &fakeTables{}
+	h, _ := newHoles(t, store, nil, tables, t.TempDir())
+	h.job = func(op, table, address string) error {
+		if op == "restore" && table == "pfB_Spam_v4" {
+			return errors.New("pfctl failed")
+		}
+		return tables.job(op, table, address)
+	}
+	if err := h.flush(t.Context(), ipUnlockRequest{Unlocks: []update.IPHole{ended}, Punch: []update.IPHole{ended}}); err != nil {
+		t.Fatal(err)
+	}
+	ran(t, tables, 0, "restore", "pfB_Abuse_v4", "pfB_Deny_Aggregated_v4")
+}

@@ -298,14 +298,17 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 		}
 		now := clockNow()
 		want, live := update.LiveIPHoles(req.Unlocks, now), update.LiveIPHoles(held, now)
-		punch := slices.Clone(req.Punch) // every wanted unlock Core does not hold live yet, besides those a try before kept
+		var punch []update.IPHole // every wanted unlock Core does not hold live yet, and those a try before kept
+		fresh := false
 		for _, w := range want {
 			known := func(o update.IPHole) bool { return sameHole(o, w) }
-			if !slices.ContainsFunc(live, known) && !slices.ContainsFunc(punch, known) {
+			kept := slices.ContainsFunc(req.Punch, known)
+			if kept || !slices.ContainsFunc(live, known) {
 				punch = append(punch, w)
+				fresh = fresh || !kept
 			}
 		}
-		if len(punch) > len(req.Punch) { // kept before the unlocks are stored, so a retry or a restart punches them too
+		if fresh { // kept before the unlocks are stored, so a retry or a restart punches them too
 			if err := h.keepPunch(punch); err != nil {
 				return err
 			}

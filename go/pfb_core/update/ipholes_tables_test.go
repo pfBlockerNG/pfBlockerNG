@@ -107,8 +107,8 @@ func TestAnUnlockLeavesGeoIPAndCustomListRowsBlocking(t *testing.T) {
 	wantTables(t, s.Store, "pfB_Own_v4", "pfB_Feeds_v4")
 }
 
-// Scenario: an unlock opens DNSBLIP, a feed's list though the loop builds it, and the Custom List of a Native group keeps no Deny
-// aggregate blocking.
+// Scenario: an unlock opens DNSBLIP, which counts as a feed. It also opens the Deny aggregate when only the Custom List of a
+// Native group holds the address, since that group is no part of the aggregate.
 func TestAnUnlockOpensDNSBLIPAndTheAggregateBesideANativeCustomList(t *testing.T) {
 	t.Parallel()
 	s := feedsTree(t)

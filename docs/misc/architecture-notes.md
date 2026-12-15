@@ -2404,8 +2404,8 @@ prefix-aware via `pfb_ip_suppressed()` (both families), replacing the old exact-
 **Alerts "+" live punch — a SEPARATE mechanism, not this engine.** `pfb_live_punch_run()`
 (`pfblockerng_extra.inc`) mutates the LIVE pf table directly, independent of any reload — the
 update-time engines above never run for it. Since issue #1508 a temporary IP Unlock reaches it only
-through Core's `iphole` Outpost job (`pfb_ip_hole_run()`), which carves the table's alias file (the
-mirror) the same way under the same lock. Since PR #1503 (ADR-53 Amendment 1; issues #1467, #1470
+through Core's `iphole` Outpost job (`pfb_ip_hole_run()`), which carves the alias file (the
+mirror) of each table the unlock covers (issue #4716) the same way under the same lock. Since PR #1503 (ADR-53 Amendment 1; issues #1467, #1470
 and #1471): the live plan's snapshot is live `pfctl -T show` ONLY (a second same-entry punch
 planned from a stale mirror reverted the first), streamed as a lazy `\Generator` into `pfb_live_punch_plan()` so the web-UI process never
 materializes the table; `pfb_live_punch_apply()` adds the covering-CIDR remainders FIRST and
@@ -2413,9 +2413,9 @@ deletes the containing entr(y/ies) LAST with every exec status checked via
 `pfb_pfctl_op_failed()` (fail-closed; never via `pfb_pfctl_table_op()` — its ADR-61 ledger entry
 would let the retry sweep mirror-replace the table and revert other valid punches); the whole
 sequence is serialized under the issue-#1175 feed-pass lock so a concurrent ADR-40 replace cannot
-interleave. Core refuses an Unlock of a host its built set does not hold (`Covers`); a punch that
-fails is put back and dropped, unless the put-back fails too, when Core keeps the unlock until its
-undo; one sent while an Update runs is queued by Core (issue #1508). Covered by `tests/smoke/ui/test_alerts.py`'s
+interleave. Core refuses an Unlock of a host that neither the alert's built set nor a Deny set holds through a feed (`Covers`, `Kept`); an
+unlock whose every punch fails is put back and dropped, unless the put-back fails too; that one, and one whose punch worked in
+some tables only, Core keeps until its undo; one sent while an Update runs is queued by Core (issue #1508). Covered by `tests/smoke/ui/test_alerts.py`'s
 `test_addsuppress_{v4,v6}_carves_containing_range_and_spares_sibling`, the
 `test_ip_unlock_double_punch_{v4,v6}_second_punch_keeps_first_carved` pair, and
 `test_ip_unlock_not_currently_blocked_records_nothing`; the update-time proof lives
