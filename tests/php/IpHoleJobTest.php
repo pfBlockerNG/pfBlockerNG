@@ -202,9 +202,9 @@ SH
 			'after the feed drops the /24, part of it stays blocked');
 	}
 
-	public function testARestoreAfterACarvedPunchLeavesAMirrorTheNextApplyReplacesWhole(): void
+	public function testARestoreAfterACarvedPunchLeavesAMirrorThatIsNotTheCursorsBody(): void
 	{
-		// review round 2 of #4702: a restore adds the address alone, so the live table and the mirror hold the carved rest of
+		// a restore adds the address alone, so the live table and the mirror hold the carved rest of
 		// the /24 beside it. That mirror is no longer the body the Outpost's cursor records (its digest differs), so the next
 		// fetch sends no cursor (OutpostResourceFetchTest::testAMirrorEditedOnDiskSendsNoCursorSoCoreAnswersFull), Core
 		// answers full, and the apply replaces the table from the new mirror (pfb_outpost_apply_run(): $force for a kind
@@ -223,12 +223,16 @@ SH
 
 	public function testWithoutAnAliasFileOnlyTheLiveTableChanges(): void
 	{
-		// review round 2 of #4702: a table with no alias file has none made by the job, which a filter reload would then load
+		// a table with no alias file has none made by the job, which a filter reload would then load
 		file_put_contents($this->showRulePath, "203.0.113.0/24\n");
 
 		$this->assertSame(0, $this->hole('punch', '203.0.113.5'));
-		$this->assertSame(['203.0.113.0/24'], array_values(array_diff(['203.0.113.0/24'], $this->liveAfter(['203.0.113.0/24']))),
-			'the punch left the live table alone');
+		$live = $this->liveAfter(['203.0.113.0/24']);
+		$this->assertNotContains('203.0.113.0/24', $live, 'the punch left the live table alone');
+		$this->assertCount(8, $live, 'the /24 is not replaced by the 8 prefixes of the rest of it');
+		foreach ($live as $row) {
+			$this->assertFalse(ip_in_subnet('203.0.113.5', str_contains($row, '/') ? $row : "{$row}/32"), "the live row {$row} holds the address");
+		}
 		$this->assertFileDoesNotExist($this->mirror());
 
 		$this->assertSame(0, $this->hole('restore', '203.0.113.5'));

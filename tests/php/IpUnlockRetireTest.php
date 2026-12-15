@@ -65,8 +65,6 @@ final class IpUnlockRetireTest extends TestCase
 
 		$this->assertSame(['203.0.113.0/24'], $this->liveAfter('pfB_Deny_v4', $v4), 'the v4 table is not what its alias file holds');
 		$this->assertSame(['2001:db8::/64'], $this->liveAfter('pfB_Deny_v6', $v6), 'the v6 table is not what its alias file holds');
-		$this->assertSame([], array_values(array_diff($this->liveAfter('pfB_Deny_v4', $v4), ['203.0.113.0/24'])),
-			'after the feed drops the /24, part of it stays blocked');
 		$this->assertDoesNotMatchRegularExpression('/pfB_Gone_v4|rm -rf/', (string) file_get_contents("{$this->tmp}/calls.log"));
 		$this->assertFileDoesNotExist("{$this->tmp}/ip_unlock");
 	}

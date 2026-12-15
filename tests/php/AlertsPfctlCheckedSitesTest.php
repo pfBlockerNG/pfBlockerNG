@@ -27,44 +27,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
  * failures) since pfb_pfctl_checked_op() ultimately execs through the same
  * `pfctl -t <table> -T <op> <entry>` shape.
  */
-final class AlertsFeedPassLockProbeStream
-{
-	/** @var resource|null */
-	public $context;
-	/** @var list<bool> */
-	public static array $lockHeldDuringWrite = [];
-
-	public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
-	{
-		return TRUE;
-	}
-
-	public function stream_write(string $data): int
-	{
-		$probe = fopen("{$GLOBALS['pfb']['dbdir']}/pfb_feed_pass.lock", 'c');
-		if ($probe === FALSE) {
-			throw new RuntimeException('test probe: failed to open the feed-pass lock');
-		}
-		$acquired = flock($probe, LOCK_EX | LOCK_NB);
-		if ($acquired) {
-			flock($probe, LOCK_UN);
-		}
-		fclose($probe);
-		self::$lockHeldDuringWrite[] = !$acquired;
-		return strlen($data);
-	}
-
-	/** @return array<string, int> */
-	public function stream_stat(): array
-	{
-		return [];
-	}
-
-	public function stream_close(): void
-	{
-	}
-}
-
 final class AlertsPfctlCheckedSitesTest extends TestCase
 {
 	private string $tmp;
