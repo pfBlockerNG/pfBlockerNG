@@ -306,6 +306,23 @@ func TestSettingsJobsRunOneAtATimeInArrivalOrder(t *testing.T) {
 	}
 }
 
+// Scenario: issue #1508, a punch Core gave up on at its deadline, whose restore would run before it.
+// GIVEN a punch that has started and not yet changed pf WHEN Core gives up on it and sends the restore that undoes it
+// THEN the restore starts once the punch has ended: the address does not leave its table after it was put back.
+func TestIPHoleJobsRunOneAtATimeInArrivalOrder(t *testing.T) {
+	dir := jobRoot(t, map[string]string{"pfb_core_iphole.sh": "#!/bin/sh\necho \"start $1\" >> \"${0%/*}/log\"\n" +
+		"[ \"$1\" = restore ] || sleep 0.5\necho \"end $1\" >> \"${0%/*}/log\"\n"})
+	log := filepath.Join(dir, "log")
+	punch, _ := startJob(t, dir, link.Job{Name: "iphole", Args: []string{"punch", "pfB_Abuse_v4", "192.0.2.1"}})
+	waitFor(t, func() bool { b, _ := os.ReadFile(log); return len(b) > 0 })
+	restore, _ := startJob(t, dir, link.Job{Name: "iphole", Args: []string{"restore", "pfB_Abuse_v4", "192.0.2.1"}})
+	_ = punch.Close()
+	outcome(t, restore)
+	if b, _ := os.ReadFile(log); string(b) != "start punch\nend punch\nstart restore\nend restore\n" {
+		t.Errorf("iphole jobs ran as %q, want the restore after the punch", b)
+	}
+}
+
 // A service the settings code started, as a reload restarting a daemon, outlives the program.
 func TestWhatTheSettingsProgramStartedOutlivesIt(t *testing.T) {
 	dir := jobRoot(t, map[string]string{"pfb_core_settings.sh": "#!/bin/sh\nsleep 300 >/dev/null 2>&1 &\necho $!\n"})

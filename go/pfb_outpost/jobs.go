@@ -141,6 +141,10 @@ func (q *turn) next() (after, done chan struct{}) {
 // overlap the next or finish after it.
 var settingsTurn turn
 
+// ipHoleTurn queues the iphole jobs likewise: a punch Core gave up on, run after the restore that undoes it, would leave the
+// address out of its table with nothing to put it back.
+var ipHoleTurn turn
+
 // serveJobs runs each job request on l, from the package folder dir and with core Core's program, until every holder of Core's end has closed it (a worker of an earlier Core may
 // still hold one), then closes l. A platform request is answered from src (nil: refused).
 func serveJobs(l *net.UnixConn, dir, core string, lst *listeners, src *platformSource, logf func(string, ...any)) {
@@ -170,8 +174,11 @@ func serveJobs(l *net.UnixConn, dir, core string, lst *listeners, src *platformS
 			continue
 		}
 		var after, done chan struct{}
-		if j.Name == "settings" {
-			after, done = settingsTurn.next() // taken here, in arrival order
+		switch j.Name { // taken here, in arrival order
+		case "settings":
+			after, done = settingsTurn.next()
+		case "iphole":
+			after, done = ipHoleTurn.next()
 		}
 		go func() {
 			defer ctrl.Close()
