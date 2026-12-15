@@ -62,6 +62,8 @@ func (o *outpostListeners) follow() {
 func (o *outpostListeners) stop() { o.stopRun() }
 
 func (o *outpostListeners) Up(ctx context.Context) (dns.Handed, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	return o.ask(ctx, link.ListenersUp)
 }
 
@@ -74,8 +76,11 @@ func (o *outpostListeners) refresh(ctx context.Context) {
 	o.tell(ctx, link.Listeners, "cannot ask the Outpost for the SPOA listener: %v")
 }
 
-// tell asks for name, logs failed when the request does, and closes pfB-DNS's sockets: only the SPOA engine takes from it.
+// tell asks for name, logs failed when the request does, and closes pfB-DNS's sockets: only the SPOA engine takes from it. They are
+// closed before the next request goes out: a copy still open holds its port, which the Outpost may have to bind again for it (#4478).
 func (o *outpostListeners) tell(ctx context.Context, name, failed string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	h, err := o.ask(ctx, name)
 	if err != nil {
 		o.logf(failed, err)
@@ -85,9 +90,8 @@ func (o *outpostListeners) tell(ctx context.Context, name, failed string) {
 	}
 }
 
+// ask is one request; the caller holds o.mu.
 func (o *outpostListeners) ask(ctx context.Context, name string) (dns.Handed, error) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
 	b, files, err := process.Listeners(ctx, name)
 	if err != nil {
 		return dns.Handed{}, err
