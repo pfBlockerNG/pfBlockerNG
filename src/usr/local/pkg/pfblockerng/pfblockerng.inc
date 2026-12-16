@@ -5490,7 +5490,8 @@ function pfb_core_maintenance_settings(): array {
 	// issue #4450: the caps of the logs Core trims, from the General page's setting for each; a line count of 0 is no limit, and
 	// a stored 0, which the page never saves, is its default
 	foreach (['Log' => 'log', 'Errlog' => 'errlog', 'Extraslog' => 'extraslog', 'Dnslog' => 'dnslog', 'Dnsreplylog' => 'dnsreplylog',
-	    'DnsblParseErr' => 'dnsbl_parse_err', 'IpParseErr' => 'ip_parse_err'] as $field => $log) {
+	    'DnsblParseErr' => 'dnsbl_parse_err', 'IpParseErr' => 'ip_parse_err', 'IpBlocklog' => 'ip_blocklog', 'IpPermitlog' => 'ip_permitlog',
+	    'IpMatchlog' => 'ip_matchlog', 'Unilog' => 'unilog'] as $field => $log) {
 		$lines = pfb_log_max_lines(PfbConfig::read("gen/log_max_{$log}"));
 		$settings["logMaxLines{$field}"] = $lines === 'nolimit' ? 0 : ($lines ?: 20000);
 		$settings["logMaxDays{$field}"] = pfb_log_max_days(PfbConfig::read("gen/log_max_days_{$log}"));
@@ -5902,8 +5903,8 @@ function pfb_core_safe_mode_reset(bool $restart = TRUE): bool {
  * Every projection Core reads through its settings adapter, in the protocol's order (issue #3937): `dns`, then each feed projection
  * as `groups`, config.xml's groups that project (pfb_core_feed_groups()) with their feeds, in config order, then `schedule` (issue #3941)
  * the read-only `ingest` (issue #3975), then the table-driven projections (pfb_core_table_projections(), issue #4031) and `feeds/geoip`
- * (pfb_core_geoip_groups(), issue #4031), the read-only `hooks` (pfb_core_hooks_settings()), the read-only `maintenance` (issue #3996) and last the read-only
- * `pfbdns` (issue #4303).
+ * (pfb_core_geoip_groups(), issue #4031), the read-only `hooks` (pfb_core_hooks_settings()), the read-only `maintenance` (issue #3996), and the read-only
+ * `pfbdns`, `crowdsec` (issue #4303) and `events` (issue #4724).
  *
  * @param ?callable(): array<string, string> $interfaces realif => IPv4 address; pfb_core_interface_addresses() by default (a test seam)
  * @return array<string, array<string, mixed>>
@@ -5928,7 +5929,23 @@ function pfb_core_settings(?callable $interfaces = NULL): array {
 	$settings['maintenance'] = pfb_core_maintenance_settings();
 	$settings['pfbdns'] = pfb_core_pfbdns_settings();
 	$settings['crowdsec'] = pfb_core_crowdsec_settings();
+	$settings['events'] = pfb_core_events_settings();
 	return $settings;
+}
+
+/**
+ * The read-only `events` projection (issue #4724): what Core makes its event logs by, from the General, IP and Reputation pages.
+ *
+ * @return array<string, bool|string>
+ */
+function pfb_core_events_settings(): array {
+	return [
+		'syslog'   => PfbConfig::read('gen/log_syslog') === PfbToggle::On,
+		'rdns'     => pfb_resolve_enabled(),
+		'asn'      => PfbConfig::read('ip/asn_reporting') !== 'disabled' 
+		    || !empty(PfbConfig::readSection(PFB_SECTIONS['ip'])['asn_token']),
+		'etHeader' => trim((string) config_get_path(PFB_SECTIONS['rep'] . '/et_header', '')),
+	];
 }
 
 /**
@@ -6778,10 +6795,10 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		return pfb_core_settings_refusal('invalid_argument', 'expectedRevision must be a non-negative integer', [['field' => 'expectedRevision', 'message' => 'must be a non-negative integer']]);
 	}
 	$settings = $request['settings'];
-	$projections = ['dns', ...array_keys(PFB_CORE_FEED_SECTIONS), 'schedule', 'ingest', ...array_keys(pfb_core_table_projections()), 'feeds/geoip', 'hooks', 'maintenance', 'pfbdns', 'crowdsec'];
+	$projections = ['dns', ...array_keys(PFB_CORE_FEED_SECTIONS), 'schedule', 'ingest', ...array_keys(pfb_core_table_projections()), 'feeds/geoip', 'hooks', 'maintenance', 'pfbdns', 'crowdsec', 'events'];
 	if (!is_array($settings) || count($settings) !== count($projections) || array_diff($projections, array_keys($settings)) !== [] || !is_array($settings['dns'])
 	    || !is_array($settings['ingest']) || !is_array($settings['maintenance']) || !is_array($settings['hooks']) || !is_array($settings['pfbdns'])
-	    || !is_array($settings['crowdsec'])) {
+	    || !is_array($settings['crowdsec']) || !is_array($settings['events'])) {
 		return pfb_core_settings_refusal('invalid_argument', 'settings must hold exactly ' . implode(', ', $projections));
 	}
 	$dns = $settings['dns'];
@@ -6936,7 +6953,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 			return $refusal;
 		}
 		// issue #3975: Core holds a read-only projection as it read it, and the revision just matched, so a difference is a write of it
-		foreach (['ingest', 'maintenance', 'hooks', 'pfbdns', 'crowdsec'] as $id) {
+		foreach (['ingest', 'maintenance', 'hooks', 'pfbdns', 'crowdsec', 'events'] as $id) {
 			$readOnly = pfb_core_ingest_faults($request['settings'][$id], $now[$id], $id);
 			if ($readOnly !== []) {
 				return pfb_core_settings_refusal('invalid_argument', "{$id} is read-only: config.xml and the platform own it", $readOnly);

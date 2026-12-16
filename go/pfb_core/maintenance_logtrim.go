@@ -26,6 +26,10 @@ var coreLogs = []struct {
 	{"dns_reply.log", "Dnsreplylog", logtrim.Field1},
 	{"dnsbl_parsed_error.log", "DnsblParseErr", logtrim.Field0},
 	{"ip_parsed_error.log", "IpParseErr", logtrim.Field0},
+	{"ip_block.log", "IpBlocklog", logtrim.Field0}, // #4724, with the next three
+	{"ip_permit.log", "IpPermitlog", logtrim.Field0},
+	{"ip_match.log", "IpMatchlog", logtrim.Field0},
+	{"unified.log", "Unilog", logtrim.Field1},
 }
 
 // trimCoreLogs trims each of Core's logs in dir with the caps settings/maintenance holds for it. A log that cannot be trimmed
@@ -71,6 +75,10 @@ func logTrimmer(dir string, lanes *laneSettings) func() error {
 		if err != nil {
 			return err
 		}
-		return trimCoreLogs(dir, values, time.Now())
+		trim := func() error { return trimCoreLogs(dir, values, time.Now()) }
+		if lanes.events != nil {
+			return lanes.events.Hold(trim)
+		}
+		return trim()
 	}
 }

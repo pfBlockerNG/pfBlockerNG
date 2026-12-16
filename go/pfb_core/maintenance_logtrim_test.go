@@ -94,7 +94,7 @@ func TestAFailedTickIsReturnedAndTheTrimStillRuns(t *testing.T) {
 func TestCoreTrimsEachOfItsLogsWithItsCaps(t *testing.T) {
 	dir := t.TempDir()
 	logs := []string{"pfblockerng.log", "error.log", "extras.log", "dnsbl.log", "dns_reply.log", "dnsbl_parsed_error.log",
-		"ip_parsed_error.log", "py_error.log", "unified.log"}
+		"ip_parsed_error.log", "ip_block.log", "ip_permit.log", "ip_match.log", "unified.log", "py_error.log", "other.log"}
 	for _, name := range logs {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("a\nb\nc\n"), 0o644); err != nil {
 			t.Fatal(err)
@@ -102,7 +102,8 @@ func TestCoreTrimsEachOfItsLogsWithItsCaps(t *testing.T) {
 	}
 	values := map[string]any{"logMaxLinesLog": int64(1), "logMaxLinesErrlog": int64(1), "logMaxLinesExtraslog": int64(1),
 		"logMaxLinesDnslog": int64(1), "logMaxLinesDnsreplylog": int64(1), "logMaxLinesDnsblParseErr": int64(1),
-		"logMaxLinesIpParseErr": int64(2)}
+		"logMaxLinesIpParseErr": int64(2), "logMaxLinesIpBlocklog": int64(1), "logMaxLinesIpPermitlog": int64(2),
+		"logMaxLinesIpMatchlog": int64(1), "logMaxLinesUnilog": int64(2)}
 
 	if err := trimCoreLogs(dir, values, time.Now()); err != nil {
 		t.Fatal(err)
@@ -110,7 +111,7 @@ func TestCoreTrimsEachOfItsLogsWithItsCaps(t *testing.T) {
 
 	want := map[string]string{"pfblockerng.log": "c\n", "error.log": "c\n", "extras.log": "c\n", "dnsbl.log": "c\n",
 		"dns_reply.log": "c\n", "dnsbl_parsed_error.log": "c\n", "ip_parsed_error.log": "b\nc\n", "py_error.log": "a\nb\nc\n",
-		"unified.log": "a\nb\nc\n"}
+		"ip_block.log": "c\n", "ip_permit.log": "b\nc\n", "ip_match.log": "c\n", "unified.log": "b\nc\n", "other.log": "a\nb\nc\n"}
 	for name, content := range want {
 		b, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {

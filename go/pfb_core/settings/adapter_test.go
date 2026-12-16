@@ -373,6 +373,7 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 	}
 	if want := `{"version":1,"op":"write","expectedRevision":7,"settings":{"crowdsec":{"apiKey":"","appsecFailureAction":"passthrough","appsecTimeout":"500ms","appsecUrl":"","enabled":false,` +
 		`"lapiUrl":"","logLevel":"info","spoa":false},"dns":` + allDnsFields +
+		`,"events":{"asn":false,"etHeader":"","rdns":false,"syslog":false}` +
 		`,"extras":{"ipinfoToken":"","maxmindAccount":"","maxmindCsvDisabled":false,"maxmindKey":"","maxmindLocale":"en","top1mProvider":"tranco","top1mToken":""}` +
 		`,"feeds/dnsbl":{"groups":[]},"feeds/geoip":{"groups":[` +
 		`{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Top"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Africa"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Antarctica"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Asia"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Europe"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_NAmerica"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Oceania"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_SAmerica"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_PS"}` +
@@ -380,9 +381,9 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 		`"hooks":{"rows":[]},"ingest":{"applyWindow":"","dnsblIp":false,"dnsblParseMode":"ports","feedHostAllowlist":[],"feedHostFilter":true,"feedSanity":false,"packageDisabled":false,"proxyPassword":"","proxyUnusable":false,"proxyUrl":"",` +
 		`"proxyUser":"","scheduledWorkDisabled":false,"selfAddresses":[],"skipFeedLimit":0,"suppression":true,"suppressionCidrV4":0,"suppressionCidrV6":0},` +
 		`"maintenance":{"clearDnsblCounters":"never","clearIpCounters":"never","enabled":false,` +
-		`"logMaxDaysDnsblParseErr":0,"logMaxDaysDnslog":0,"logMaxDaysDnsreplylog":0,"logMaxDaysErrlog":0,"logMaxDaysExtraslog":0,"logMaxDaysIpParseErr":0,"logMaxDaysLog":0,` +
+		`"logMaxDaysDnsblParseErr":0,"logMaxDaysDnslog":0,"logMaxDaysDnsreplylog":0,"logMaxDaysErrlog":0,"logMaxDaysExtraslog":0,"logMaxDaysIpBlocklog":0,"logMaxDaysIpMatchlog":0,"logMaxDaysIpParseErr":0,"logMaxDaysIpPermitlog":0,"logMaxDaysLog":0,"logMaxDaysUnilog":0,` +
 		`"logMaxLinesDnsblParseErr":20000,"logMaxLinesDnslog":20000,"logMaxLinesDnsreplylog":20000,"logMaxLinesErrlog":20000,"logMaxLinesExtraslog":20000,` +
-		`"logMaxLinesIpParseErr":20000,"logMaxLinesLog":20000,"logTrimMarginPct":0,"metricsExport":false,"scheduledWorkDisabled":false},` +
+		`"logMaxLinesIpBlocklog":20000,"logMaxLinesIpMatchlog":20000,"logMaxLinesIpParseErr":20000,"logMaxLinesIpPermitlog":20000,"logMaxLinesLog":20000,"logMaxLinesUnilog":20000,"logTrimMarginPct":0,"metricsExport":false,"scheduledWorkDisabled":false},` +
 		`"pfbdns":{"cacheMaxTime":3600,"cacheSize":10000,"customServers":"","ddr":false,"ddrDoH443Interfaces":"","dnsName":"","doh":false,"dohInterfaces":"all",` +
 		`"dohPort":"4443","dohPort6":"","dohTrusted":"","doq":false,"doqInterfaces":"all","doqPort":"853","doqPort6":"","dot":false,"dotInterfaces":"all","dotPort":"853","dotPort6":"",` +
 		`"interfaces":"all","mode":"unbound","servers":"system","transport":"normal","vipOnly":false},` +
