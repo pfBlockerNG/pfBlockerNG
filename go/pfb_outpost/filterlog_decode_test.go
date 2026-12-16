@@ -265,3 +265,28 @@ func TestAFailedReadOfTheRulesIsTriedAgainInTheNextStep(t *testing.T) {
 		t.Errorf("after the failed read the reload is forgotten: list %q (%t)", got.Rule.List, ok)
 	}
 }
+
+// A reload while pfctl runs may have changed the rules it read: they are read once more.
+func TestAReloadDuringTheReadIsNotForgotten(t *testing.T) {
+	out, runs := recordedRules, 0
+	r := rigRules(t, &out, &runs)
+	read := r.pfctl
+	r.pfctl = func(ctx context.Context, args ...string) ([]byte, error) {
+		if runs == 1 {
+			r.reloaded()
+		}
+		return read(ctx, args...)
+	}
+	r.reloaded()
+	for range 4 {
+		if _, ok := r.event(t.Context(), "Dec 16 09:40:01 pfSense filterlog[1]: "+blockedTCP, readAt); !ok {
+			t.Fatal("the line makes no event")
+		}
+		if runs == 1 {
+			r.reloaded() // the second read is under way when the next reload comes
+		}
+	}
+	if runs != 3 {
+		t.Errorf("pfctl ran %d times, want 3: first, after the reload, after the one during that read", runs)
+	}
+}

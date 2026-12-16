@@ -142,7 +142,13 @@ func TestQuietRotationsKeepAtMostTwoFilesOpen(t *testing.T) {
 func TestATruncatedLogIsReadFromItsStart(t *testing.T) {
 	r := newLogRig(t)
 	r.reopen()
+	r.write(fl(0) + fl(0) + fl(0))
 	r.want()
+	if err := os.Truncate(r.path, 0); err != nil { // before any line was read
+		t.Fatal(err)
+	}
+	r.write(fl(9))
+	r.want("9")
 	r.write(fl(1) + fl(2) + "half a filterlog]: li")
 	r.want("1", "2")
 	if err := os.Truncate(r.path, 0); err != nil {

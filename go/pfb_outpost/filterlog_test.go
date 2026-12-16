@@ -30,6 +30,7 @@ type readerRig struct {
 	*logRig
 	reader *filterReader
 	calls  []coreCall
+	logged []string
 	answer func(coreCall) (int, error)
 }
 
@@ -49,7 +50,7 @@ func newReaderRig(t *testing.T) *readerRig {
 			return r.answer(c)
 		}
 		return http.StatusOK, nil
-	}, t.Logf)
+	}, func(format string, args ...any) { r.logged = append(r.logged, fmt.Sprintf(format, args...)) })
 	t.Cleanup(r.reader.log.close)
 	out, runs := recordedRules, 0
 	r.reader.rules = rigRules(t, &out, &runs)
@@ -158,6 +159,47 @@ func TestEventsOverTheBoundAreCounted(t *testing.T) {
 	if want := append(count(1, 10), count(36, filterQueued)...); !slices.Equal(r.took(before), want) || lost != 25 {
 		t.Errorf("Core got %d events and %d lost, want %d and 25", len(r.took(before)), lost, len(want))
 	}
+}
+
+// The bound holds while a long backlog is read, not only after it.
+func TestTheQueueStaysBoundedWhileTheLogIsRead(t *testing.T) {
+	r := newReaderRig(t)
+	r.answer = func(coreCall) (int, error) { return 0, errDown }
+	held, read := 0, r.reader.rules.pfctl
+	r.reader.rules.pfctl = func(ctx context.Context, args ...string) ([]byte, error) {
+		held = max(held, len(r.reader.queue))
+		return read(ctx, args...)
+	}
+	r.block(1, 2*filterQueued)
+	r.write("Dec 16 09:40:01 pfSense filterlog[1]: " + strings.Replace(blockedTCP, "177400401", "4242", 1) + "\n") // has pfctl run at the end
+	r.reader.step(t.Context())
+	if held != filterQueued {
+		t.Errorf("the queue held %d events at the end of the log, want %d", held, filterQueued)
+	}
+}
+
+// A failure is logged once until it changes, and again when it comes back.
+func TestAFailureIsLoggedOnce(t *testing.T) {
+	r := newReaderRig(t)
+	r.answer = func(coreCall) (int, error) { return 0, errDown }
+	step := func(want int) {
+		t.Helper()
+		r.reader.step(t.Context())
+		if len(r.logged) != want {
+			t.Fatalf("logged %q, want %d lines", r.logged, want)
+		}
+	}
+	r.block(1, 1)
+	step(1)
+	step(1)
+	if !strings.Contains(r.logged[0], errDown.Error()) {
+		t.Errorf("logged %q, want the reason", r.logged[0])
+	}
+	r.answer = nil
+	step(1)
+	r.answer = func(coreCall) (int, error) { return 0, errDown }
+	r.block(2, 1)
+	step(2)
 }
 
 // A burst larger than the bound is no loss while Core takes the events.

@@ -67,20 +67,28 @@ func (r *filterReader) run(ctx context.Context) {
 	}
 }
 
-// step reads what the log got since the last step and sends it, stopping at the first call that has to wait. What is over the bound
-// then is lost.
+// step reads what the log got since the last step and sends it as it reads, until the first call that has to wait. From then on
+// what is over the bound is lost.
 func (r *filterReader) step(ctx context.Context) {
 	r.rules.failed = nil
 	now := time.Now().In(hostZone())
+	var sendErr error
 	err := r.log.poll(func(line string) {
-		if e, ok := r.rules.event(ctx, line, now); ok {
-			r.queue = append(r.queue, e)
+		e, ok := r.rules.event(ctx, line, now)
+		if !ok {
+			return
+		}
+		r.queue = append(r.queue, e)
+		if len(r.queue) >= filterBatch && sendErr == nil {
+			sendErr = r.flush(ctx)
+		}
+		if over := len(r.queue) - filterQueued; over > 0 {
+			r.queue = r.queue[over:]
+			r.lost += over
 		}
 	})
-	sendErr := r.flush(ctx)
-	if over := len(r.queue) - filterQueued; over > 0 {
-		r.queue = r.queue[over:]
-		r.lost += over
+	if sendErr == nil {
+		sendErr = r.flush(ctx)
 	}
 	r.outcome(cmp.Or(err, r.rules.failed, sendErr))
 }
@@ -105,7 +113,7 @@ func (r *filterReader) outcome(err error) {
 		failed = err.Error()
 	}
 	if failed != r.failed && failed != "" {
-		r.logf("the filter log's events do not reach Core: %s", failed)
+		r.logf("the filter log's firewall events: %s", failed)
 	}
 	r.failed = failed
 }
@@ -125,7 +133,7 @@ func (r *filterReader) flush(ctx context.Context) error {
 		case status == http.StatusServiceUnavailable:
 			return errors.New("Core cannot take them now")
 		case status != http.StatusOK: // a repeat gets the same answer
-			r.logf("Core answered %d to %d firewall events, which are lost", status, r.call.gone)
+			r.logf("Core answered %d to a call with firewall events, which are lost", status) // Core logs how many
 			r.lost += r.call.gone
 		}
 		r.call = nil

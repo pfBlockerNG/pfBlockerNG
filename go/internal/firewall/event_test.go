@@ -48,6 +48,9 @@ func TestCheckRefusesWhatIsNoEvent(t *testing.T) {
 		"a zoned address": func(e *Event) {
 			e.Source, e.Destination = netip.MustParseAddr("fe80::1%em0"), netip.MustParseAddr("fe80::2")
 		},
+		"a zoned destination": func(e *Event) {
+			e.Source, e.Destination = netip.MustParseAddr("fe80::2"), netip.MustParseAddr("fe80::1%em0")
+		},
 		"a time JSON has not": func(e *Event) { e.Time = e.Time.In(time.FixedZone("", 24*60*60)) },
 	} {
 		e := sample()

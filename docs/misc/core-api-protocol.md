@@ -1205,8 +1205,9 @@ pull, which reconciles the tables too.
 
 Privileged; mutating. Issue #4723: the platform's driver hands Core the packets that pfBlockerNG's firewall rules logged. Core
 checks every event, and one it cannot use refuses the whole call (`invalid_argument`, naming `events[<index>]`). It then hands them in order to
-its consumer, which takes them over without making the call wait. No consumer exists yet (issue #4724), so the method is `unavailable`. `lost`
-is the number of events the driver dropped since the last call Core took; Core logs it.
+its consumer, which takes them over without making the call wait. No consumer exists yet (issue #4724), so the method is `unavailable`.
+It must not answer that for a passing state: a repeat with the same `requestId` gets the same answer for as long as this Core runs.
+`lost` is the number of events the driver dropped since the last call Core took; Core logs it.
 
 An event (`go/internal/firewall`) names no file and no log format:
 

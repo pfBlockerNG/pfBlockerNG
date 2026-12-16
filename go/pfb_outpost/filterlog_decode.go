@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"regexp"
 	"strconv"
@@ -49,8 +50,9 @@ func (r *ruleTable) find(ctx context.Context, k ruleKey) (firewall.Rule, bool) {
 	rule, known := r.rules[k]
 	if r.failed == nil && (r.stale.Load() || !known && !r.unknown[k]) {
 		reloaded := r.stale.Swap(false) // before pfctl: a reload during it needs another look
-		var out []byte
-		if out, r.failed = r.pfctl(ctx, "-vvsr"); r.failed != nil {
+		out, err := r.pfctl(ctx, "-vvsr")
+		if err != nil {
+			r.failed = fmt.Errorf("cannot read pf's rules, those read before stand: %w", err)
 			if reloaded {
 				r.reloaded()
 			}
