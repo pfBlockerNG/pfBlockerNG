@@ -853,7 +853,8 @@ pfb_be_is_permanent() {
 # round-trip answers present / running / gone / idle. Patterns are bracket-escaped
 # (`[-]`, `[.]`) so the pattern text in this command's own argv never satisfies itself
 # as a `pgrep -f` match. pfSense's root login shell is tcsh, so it runs under /bin/sh.
-PFB_METADATA_PROBE='if /bin/test -f /var/run/pfSense_version.rc; then echo present; elif /bin/pgrep -f "pfSense[-]upgrade|rc[.]update_pkg_metadata" >/dev/null 2>&1; then echo running; elif /bin/test -e /var/run/booting || /bin/pgrep -f "[/]etc/pfSense[-]rc" >/dev/null 2>&1; then echo gone; else echo idle; fi'
+# The last marker test catches a job that published it and exited between the checks.
+PFB_METADATA_PROBE='if /bin/test -f /var/run/pfSense_version.rc; then echo present; elif /bin/pgrep -f "pfSense[-]upgrade|rc[.]update_pkg_metadata" >/dev/null 2>&1; then echo running; elif /bin/test -e /var/run/booting || /bin/pgrep -f "[/]etc/pfSense[-]rc" >/dev/null 2>&1; then echo gone; elif /bin/test -f /var/run/pfSense_version.rc; then echo present; else echo idle; fi'
 
 # Use the local runner's monotonic clock. NTP can move wall time during a retry.
 pfb_metadata_clock() {
@@ -866,7 +867,7 @@ pfb_metadata_clock() {
 # not recognize the device ID of a guest without a Plus license (issue #4491).
 pfb_report_idle_metadata_failure() {
     warn 'collecting pfSense version, disk space and native metadata refresh output'
-    _prim_out=$(PFB_IMAGE_SSH_TIMEOUT=30 ssh_guest "/bin/sh -c 'cat /etc/version; df -h / /var /tmp; /usr/local/sbin/pfSense-upgrade -uf; rc=\$?; printf \"pfSense-upgrade -uf exit: %s\\n\" \"\$rc\"; if [ \"\$rc\" -eq 0 ]; then /usr/local/sbin/pfSense-upgrade -C -j; printf \"pfSense-upgrade -C -j exit: %s\\n\" \"\$?\"; fi'" 2>&1) ||
+    _prim_out=$(PFB_IMAGE_SSH_TIMEOUT=30 ssh_guest "/bin/sh -c 'cat /etc/version; df -h / /var /tmp; /usr/local/sbin/pfSense-upgrade -uf; rc=\$?; printf \"pfSense-upgrade -uf exit: %s\\n\" \"\$rc\"; if [ \"\$rc\" -eq 0 ]; then /usr/local/sbin/pfSense-upgrade -C; printf \"pfSense-upgrade -C exit: %s\\n\" \"\$?\"; fi'" 2>&1) ||
         warn 'could not collect all native metadata refresh output'
     printf '%s\n' "$_prim_out" >&2
     [ "${TYPE:-}" = ce ] &&
@@ -914,13 +915,6 @@ pfb_wait_pkg_metadata() {
         if [ "$_pwpm_word" = present ]; then
             return 0
         fi
-        if [ "$_pwpm_word" = idle ] && [ "$_pwpm_retried" -eq 1 ] && [ "$_pwpm_reported" -eq 0 ]; then
-            _pwpm_reported=1
-            if pfb_report_idle_metadata_failure; then
-                warn "Netgate's server does not recognize this guest's device ID; continuing without the package metadata (issue #4491)"
-                return 0
-            fi
-        fi
         if [ "$_pwpm_elapsed" -ge "$_pwpm_timeout" ]; then
             die "pfSense package metadata did not settle within ${_pwpm_timeout}s (last probe: ${_pwpm_word:-<empty>}) — refusing to read pkg state or power the box off mid-refresh (issues #2242, #2458)"
         fi
@@ -938,6 +932,12 @@ pfb_wait_pkg_metadata() {
             _pwpm_elapsed=$((_pwpm_elapsed + _pwpm_retry_finished - _pwpm_retry_started))
             _pwpm_retried=1
             _pwpm_seen=0
+        elif [ "$_pwpm_word" = idle ] && [ "$_pwpm_reported" -eq 0 ]; then
+            _pwpm_reported=1
+            if pfb_report_idle_metadata_failure; then
+                warn "Netgate's server does not recognize this guest's device ID; continuing without the package metadata (issue #4491)"
+                return 0
+            fi
         elif [ "$_pwpm_word" = idle ] && [ "$_pwpm_seen" -eq 1 ]; then
             die "pfSense package metadata refresh exited without publishing /var/run/pfSense_version.rc — the job was seen running and is now gone, so the refresh FAILED (issues #2242, #2458)"
         fi

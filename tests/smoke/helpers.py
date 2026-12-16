@@ -4479,10 +4479,12 @@ def wait_unbound_ready(vm: SmokeVM, *, timeout: float = 120.0, delay: float = 2.
 # embedded in THIS command's own argv never satisfies itself as a match --
 # unescaped, `pgrep -f` matches its own invoking shell (verified live: an unescaped
 # `pfSense-upgrade` branch made every probe report "running" with no job anywhere).
+# The last marker test catches a job that published it and exited between the checks.
 _METADATA_PROBE_CMD = (
     "if /bin/test -f /var/run/pfSense_version.rc; then echo present; "
     "elif /bin/pgrep -f 'pfSense[-]upgrade|rc[.]update_pkg_metadata' >/dev/null 2>&1; then echo running; "
     "elif /bin/test -e /var/run/booting || /bin/pgrep -f '[/]etc/pfSense[-]rc' >/dev/null 2>&1; then echo gone; "
+    "elif /bin/test -f /var/run/pfSense_version.rc; then echo present; "
     "else echo idle; fi"
 )
 

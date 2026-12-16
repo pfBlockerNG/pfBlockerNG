@@ -17,6 +17,7 @@ only ``present`` is success.
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -59,6 +60,30 @@ def test_metadata_probe_waits_for_guest_boot_to_finish(tmp_path: Path, monkeypat
     assert verdict() == "gone"
     monkeypatch.delenv("PFB_TEST_BOOT_PROCESS")
     assert verdict() == "idle"
+
+
+def _image_job_probe() -> str:
+    script = (Path(__file__).resolve().parent.parent / "scripts/image-upgrade.sh").read_text()
+    found = re.search(r"^PFB_METADATA_PROBE='([^']+)'$", script, re.MULTILINE)
+    assert found, "PFB_METADATA_PROBE not found in image-upgrade.sh"
+    return found.group(1)
+
+
+@pytest.mark.parametrize("probe", [helpers._METADATA_PROBE_CMD, _image_job_probe()], ids=["smoke", "image-job"])
+def test_metadata_probe_sees_a_marker_published_while_it_ran(tmp_path: Path, probe: str) -> None:
+    """The job can publish the marker and exit after the probe looked for the marker but
+    before it looked for the job. That is a finished refresh, not an idle guest."""
+    marker = tmp_path / "metadata.rc"
+    pgrep = tmp_path / "pgrep"
+    pgrep.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n")
+    pgrep.chmod(0o755)
+    probe = (
+        probe.replace("/var/run/pfSense_version.rc", str(marker))
+        .replace("/var/run/booting", str(tmp_path / "booting"))
+        .replace("/bin/pgrep", str(pgrep))
+    )
+
+    assert subprocess.check_output(["/bin/sh", "-c", probe], text=True).strip() == "present"
 
 
 def test_wait_boot_complete_retries_an_idle_refresh_once(monkeypatch: pytest.MonkeyPatch) -> None:

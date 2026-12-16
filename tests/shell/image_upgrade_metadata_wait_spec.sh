@@ -8,10 +8,10 @@
 # rewrites pkg's effective ABI while it runs (#2242 measured ABI 15 with no
 # metadata process at 10:16:37Z and ABI 16 with the job active 26s later).
 #
-# So wait_guest_ssh also waits for the metadata job, using the same three-word
-# predicate tests/smoke/helpers.py uses: `gone` before any `running` means the
-# job has not started, `gone` after one means it died without publishing the
-# sentinel, and only `present` is done.
+# So wait_guest_ssh also waits for the metadata job, using the same predicate
+# tests/smoke/helpers.py uses: `gone` means the guest is between boot stages,
+# `idle` means boot has finished with no job and no sentinel (retried once), and
+# `present` is done. A refused device ID (#4491) is the only other way to go on.
 #
 # Hermetic: lifts the helpers out of the script and drives them with a stub
 # guest runner — no VM, no ssh.
@@ -70,6 +70,8 @@ exec(sys.argv[1])
           *"pfSense-upgrade -uf"*)
             printf "diagnostics:%s\n" "${PFB_IMAGE_SSH_TIMEOUT:-unbounded}" >> "$COUNT.diagnostics"
             printf "%s\n" "${_native_output:-native refresh error}"
+            # pfSense-upgrade takes -C but has no -j option.
+            case "$1" in *" -C -j"*) printf "Illegal option -j\n" ;; esac
             return 7
             ;;
         esac
@@ -116,6 +118,7 @@ exec(sys.argv[1])
 
   It 'charges the synchronous retry to the existing metadata budget'
     When call run_wait 'gone idle idle present' 8
+    The path "$COUNT.diagnostics" should not be exist
     The status should be failure
     The stderr should include 'did not settle within 10s'
     The stdout should include 'retrying the pfSense package metadata refresh'
@@ -257,6 +260,7 @@ GTO
     The stdout should include 'retrying the pfSense package metadata refresh'
     The stderr should include 'native refresh error'
     The stderr should include 'did not settle within 10s'
+    The stderr should not include 'Illegal option'
     The contents of file "$COUNT.diagnostics" should equal 'diagnostics:30'
   End
 
