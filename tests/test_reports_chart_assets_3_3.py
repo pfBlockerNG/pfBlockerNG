@@ -17,11 +17,11 @@ _CHARTS = _WWW / "pfblockerng/vendor/charts"
 
 def test_every_chart_library_the_page_loads_is_shipped() -> None:
     source = _PAGE.read_text(encoding="utf-8")
-    urls = re.findall(r'(?:src|href)="([^"?]*vendor/[^"?]+)', source)
+    urls = re.findall(r"""(?:src|href)=["']([^"'?]*vendor/[^"'?]+)""", source)
     assert [Path(url).name for url in urls] == ["d3.min.js", "d3pie.min.js", "nv.d3.min.js", "nv.d3.min.css"]
     # filemtime() of a file the package does not ship warns on every page load.
     stamped = re.findall(r"filemtime\('/usr/local/www/([^']*vendor/[^']+)'\)", source)
-    assert stamped, "the chart scripts must carry a cache-busting version"
+    assert [Path(path).name for path in stamped] == ["d3.min.js", "d3pie.min.js", "nv.d3.min.js"]
     for path in [f"pfblockerng/{url}" for url in urls] + stamped:
         assert path.startswith("pfblockerng/vendor/charts/"), f"loaded from outside the package: {path}"
         assert (_WWW / path).is_file(), f"not shipped: {path}"
