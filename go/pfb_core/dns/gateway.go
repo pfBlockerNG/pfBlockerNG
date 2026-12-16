@@ -51,10 +51,10 @@ func sameListeners(a, b *Config) bool {
 }
 
 // Binder hands pfB-DNS the sockets it serves (#4303): on pfSense the Outpost, which binds them as root from config.xml and the
-// interfaces' addresses, never from what Core asks; on a platform without an Outpost Core's own (#4740), which touches no Unbound. Up says the gateway may serve now (in Standalone its decider booted: the
-// Outpost stops Unbound before it binds port 53) and returns what it handed. Asked again while nothing changed, it hands the same
-// sockets, and the certificate as it is then. Down says the gateway serves no more: its sockets close, and Unbound comes back as
-// the platform has it.
+// interfaces' addresses, never from what Core asks; on a platform without an Outpost Core's own (#4740). Up says the gateway may
+// serve now (in Standalone its decider booted) and returns what it handed. Asked again while nothing changed, it hands the same
+// sockets, and the certificate as it is then. Down says the gateway serves no more: its sockets close. The Outpost also has Unbound
+// leave the port at Up and gives it back at Down; Core's own binder touches no Unbound.
 type Binder interface {
 	Up(ctx context.Context) (Handed, error)
 	Down(ctx context.Context)

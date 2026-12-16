@@ -197,8 +197,8 @@ func ListenTCP(host string, port int) (*net.TCPListener, error) {
 }
 
 // reuseAddr lets a UDP bind of a specific address succeed while another socket (Unbound, before it moves) holds the port on the
-// wildcard address, as Go's TCP listeners already do (issue #4303): port 53 is bound before Unbound leaves it, never after. Not on
-// Linux, where two UDP sockets that both set it share even one address and port, and one of them gets no datagram (#4740).
+// wildcard address, as Go's TCP listeners already do (issue #4303). Not on Linux, where two UDP sockets that both set it share even
+// one address and port, and one of them gets no datagram (#4740).
 var reuseAddr = net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
 	if runtime.GOOS == "linux" {
 		return nil

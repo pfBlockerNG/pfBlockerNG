@@ -94,8 +94,13 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 
 Without the link, a Core started with `--dns-host` binds pfB-DNS's listeners itself (issue #4740, `go/pfb_core/own_listeners.go`),
 so it needs the right to bind their ports. It binds the same plan, from the settings and from `dns_platform.json` in the state
-directory, whatever the settings backend is. Core leaves the platform's own resolver alone, and it binds no SPOA listener.
+directory ([PlatformChanged](#platformchanged)), whatever the settings backend is. Core leaves the platform's own resolver alone, and
+it binds no SPOA listener.
 
+- **A missing `dns_platform.json`** is a document that cannot be read, as one that is malformed. pfB-DNS serves nothing until the first
+  good document, keeps the last good one after that, and reads again after 30 seconds. A platform that has nothing to say writes
+  `{"version": 1}`.
+- **The platform writes the `acls` section:** left out or `absent`, it allows every client that reaches the listeners.
 - **Sockets:** Core keeps the sockets while the gateway runs. A restart of the gateway closes them and binds them again.
 - **A refused listener** is listed with its reason while the others serve. Core tries it again whenever pfB-DNS is configured again: at
   `SettingsChanged`, at `PlatformChanged`, when the settings Core holds change (as `SaveSettings` does), after an Update and after a
@@ -103,10 +108,11 @@ directory, whatever the settings backend is. Core leaves the platform's own reso
   for example once IPv6 duplicate address detection has ended.
 - **With every plain DNS address refused** pfB-DNS does not start, its encrypted listeners included. Core tries again every 30
   seconds.
-- **The certificate:** `--dns-tls-pem PATH` names the file (the chain, then the key, as PEM) for DoT, DoH and DoQ, read again
-  whenever pfB-DNS is configured again, as above. Without the flag, or with a file that is empty or cannot be read when the gateway
-  starts, the encrypted listeners refuse every handshake until Core has a certificate. When the file is empty or cannot be read later,
-  the previous certificate stays. Core logs the reason in each case. With the link the Outpost binds, and the flag is ignored.
+- **The certificate:** `--dns-tls-pem PATH` names the file (the chain, then the key, as PEM, at most 64 KiB) for DoT, DoH and DoQ,
+  read again whenever pfB-DNS is configured again, as above. Without the flag, or with a file that is empty or cannot be read when the
+  gateway starts or restarts, the encrypted listeners refuse every handshake until Core has a certificate. When the file is empty or
+  cannot be read while the gateway runs on, the previous certificate stays. Core logs the reason in each case. With the link the
+  Outpost binds, and the flag is ignored.
 
 ## Methods
 
