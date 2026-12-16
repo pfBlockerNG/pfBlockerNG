@@ -47,10 +47,10 @@ function config_set_path(string $path, mixed $value): void
 	$GLOBALS['packages'][3] = $value;
 }
 
-function write_config(string $message, bool $backup = true): void
+function write_config(string $message, bool $backup = true, bool $config_only = false): void
 {
 	$GLOBALS['ran'][] = 'write ' . $GLOBALS['packages'][3]['version'] . (isset($GLOBALS['packages'][3]['include_file']) ? '' : ' stripped')
-		. ($backup ? ' with a revision' : '');
+		. ($backup ? ' with a revision' : '') . ($config_only ? '' : ' with an HA sync');
 }
 
 function read_package_config(string $name): array|false
