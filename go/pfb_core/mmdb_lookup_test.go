@@ -25,7 +25,7 @@ func TestMmdbLookupPrintsTheAnswerLine(t *testing.T) {
 func TestMmdbLookupOfADatabaseThatCannotBeReadIsExit1(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := mmdbLookup("asn", "geoip/testdata/absent.mmdb", "192.0.2.7", &stdout, &stderr)
-	if code != 1 || stdout.Len() != 0 || stderr.String() != "pfb-core: open geoip/testdata/absent.mmdb: no such file or directory\n" {
+	if code != 1 || stdout.Len() != 0 || stderr.String() != "pfb-core: stat geoip/testdata/absent.mmdb: no such file or directory\n" {
 		t.Errorf("mmdbLookup of an absent database = %d, %q, %q; want 1, \"\", the reason", code, stdout.String(), stderr.String())
 	}
 }
