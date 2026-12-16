@@ -68,7 +68,7 @@ exec(sys.argv[1])
         fi
         case "$1" in
           *"pfSense-upgrade -uf"*)
-            printf "diagnostics:%s\n" "${PFB_IMAGE_SSH_TIMEOUT:-unbounded}" > "$COUNT.diagnostics"
+            printf "diagnostics:%s\n" "${PFB_IMAGE_SSH_TIMEOUT:-unbounded}" >> "$COUNT.diagnostics"
             printf "%s\n" "${_native_output:-native refresh error}"
             return 7
             ;;
@@ -233,6 +233,14 @@ GTO
     The path "$COUNT.diagnostics" should not be exist
   End
 
+  It 'dies when the first job never stops running before the deadline'
+    When call run_wait 'running'
+    The status should be failure
+    The stderr should include 'did not settle'
+    The stdout should include 'waiting for the pfSense package metadata refresh'
+    The path "$COUNT.retry" should not be exist
+  End
+
   It 'dies when the job never appears before the deadline'
     # A box where the metadata job never runs must not be handed to `pkg add`
     # or powered off silently: the wait ends by dying, never by returning.
@@ -290,6 +298,15 @@ pfSense-upgrade -uf exit: 1"
 
   It 'still dies when a refused refresh was cut off before it finished'
     When call run_wait_refused ce "$REFUSED"
+    The status should be failure
+    The stdout should include 'retrying the pfSense package metadata refresh'
+    The stderr should include 'did not settle within 10s'
+    The stderr should not include 'continuing without the package metadata'
+  End
+
+  It 'still dies when the refresh succeeded despite the refusal text'
+    When call run_wait_refused ce "$REFUSED
+pfSense-upgrade -uf exit: 0"
     The status should be failure
     The stdout should include 'retrying the pfSense package metadata refresh'
     The stderr should include 'did not settle within 10s'

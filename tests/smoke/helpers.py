@@ -4497,6 +4497,7 @@ def _metadata_refused(vm: SmokeVM, *, timeout: float) -> bool:
         refresh = vm.ssh("/usr/local/sbin/pfSense-upgrade", "-uf", timeout=timeout)
     except subprocess.TimeoutExpired:
         return False
+    print(f"PFB_BOOT_METADATA pfSense-upgrade -uf rc={refresh.returncode}\n{refresh.stdout}{refresh.stderr}")
     return (
         refresh.returncode != 0
         and "device fingerprint not recognized" in refresh.stdout + refresh.stderr

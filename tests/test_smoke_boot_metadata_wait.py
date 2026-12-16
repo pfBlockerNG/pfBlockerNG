@@ -223,6 +223,7 @@ def test_wait_boot_complete_raises_when_retried_job_exits_without_sentinel(
 )
 def test_wait_boot_complete_accepts_only_a_refused_device_id(
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
     variant: str,
     returncode: int | None,
     output: str,
@@ -248,7 +249,7 @@ def test_wait_boot_complete_accepts_only_a_refused_device_id(
     monkeypatch.setattr(
         helpers, "php_eval", lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0, "<<BOOT>>0<<END>>", "")
     )
-    monkeypatch.setattr(helpers, "own_variant", lambda: SimpleNamespace(variant=variant), raising=False)
+    monkeypatch.setattr(helpers, "own_variant", lambda: SimpleNamespace(variant=variant))
     monkeypatch.setattr(helpers.time, "sleep", lambda _delay: None)
     monkeypatch.setattr(helpers.time, "monotonic", lambda: next(clock))
 
@@ -259,6 +260,8 @@ def test_wait_boot_complete_accepts_only_a_refused_device_id(
         with pytest.raises(RuntimeError, match=r"pfSense_version\.rc"):
             helpers.wait_boot_complete(vm, timeout=60, delay=0)
     assert foreground == [_FOREGROUND_REFRESH_ARGV], "the foreground refresh must run exactly once"
+    if returncode is not None:
+        assert output.splitlines()[-1] in capsys.readouterr().out, "pfSense's own error must reach the log"
 
 
 def test_wait_boot_complete_metadata_job_stuck_running_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
