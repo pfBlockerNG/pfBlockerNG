@@ -101,6 +101,15 @@ func fakeCore(args []string) int {
 		case "/v1/Creds": // whom Core runs as (#4229)
 			groups, _ := os.Getgroups()
 			fmt.Fprintf(w, "uid=%d euid=%d gid=%d egid=%d groups=%v\n", os.Getuid(), os.Geteuid(), os.Getgid(), os.Getegid(), groups)
+		case "/v1/FirewallEvents": // what Core was sent, a call a line
+			body, _ := io.ReadAll(r.Body)
+			f, err := os.OpenFile(os.Getenv(fakeEventsEnv), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			defer f.Close()
+			fmt.Fprintf(f, "%s\n", body)
 		case "/v1/Args":
 			fmt.Fprintf(w, "%q\n", args[4:])
 		case "/v1/Empty": // an empty message on the job link, which reads as the last holder hanging up
@@ -122,6 +131,9 @@ func fakeCore(args []string) int {
 	_ = srv.Close()
 	return 0
 }
+
+// fakeEventsEnv names the file a fake Core keeps its FirewallEvents calls in.
+const fakeEventsEnv = "PFB_OUTPOST_TEST_EVENTS"
 
 const workerArg = "--fake-worker"
 
@@ -184,6 +196,12 @@ func start(t *testing.T, coreArgs ...string) *outpost {
 // startDelayed runs the Outpost with Core restarted delay after it exits (set before the Outpost reads it).
 func startDelayed(t *testing.T, delay time.Duration, coreArgs ...string) *outpost {
 	t.Helper()
+	return startWith(t, delay, nil, coreArgs...)
+}
+
+// startWith is startDelayed with flags of the Outpost's own.
+func startWith(t *testing.T, delay time.Duration, flags []string, coreArgs ...string) *outpost {
+	t.Helper()
 	t.Setenv(fakeCoreEnv, "1")
 	restartDelay = delay
 	dir, err := os.MkdirTemp("", "outpost") // short: a socket path has a length limit
@@ -194,7 +212,8 @@ func startDelayed(t *testing.T, delay time.Duration, coreArgs ...string) *outpos
 	o := &outpost{socket: filepath.Join(dir, "run", "api.sock"), pidfile: filepath.Join(dir, "core.pid"), code: make(chan int, 1), stderr: &syncBuffer{}}
 	var ctx context.Context
 	ctx, o.cancel = context.WithCancel(context.Background())
-	args := append([]string{"--socket", o.socket, "--core", os.Args[0], "--core-pidfile", o.pidfile, "--"}, coreArgs...)
+	args := append([]string{"--socket", o.socket, "--core", os.Args[0], "--core-pidfile", o.pidfile}, flags...)
+	args = append(append(args, "--"), coreArgs...)
 	go func() { o.code <- run(ctx, args, o.stderr) }()
 	t.Cleanup(func() {
 		o.cancel()

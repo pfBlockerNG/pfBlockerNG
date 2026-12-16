@@ -490,6 +490,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		(&logFiles{logDir: logDir, dbDir: dbDir, ccDir: logsCC, asnTable: asnTable}).wrap(methods)
 	}
 	bouncerHost.wrap(methods)
+	methods["FirewallEvents"] = firewallEvents(nil, logger.Printf) // no consumer yet: the platform's driver does not send (#4724)
 	if outpost != nil {
 		outpost.wrap(methods)
 	}

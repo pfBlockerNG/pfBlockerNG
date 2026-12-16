@@ -4,7 +4,7 @@
 // uid, so Core's own admission stays as it was.
 //
 //	pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] [--unbound-conf PATH]
-//	            [--core-user NAME --core-state DIR [--core-folder DIR]...] -- CORE-ARGS...
+//	            [--filter-log PATH] [--core-user NAME --core-state DIR [--core-folder DIR]...] -- CORE-ARGS...
 //
 // --socket       the API's Unix socket: its folder is made 0700 and the socket 0600
 // --core         Core's program, run as `CORE --link-fd 3 --jobs-fd 4 CORE-ARGS...` with the API link as fd 3 and the job link as fd 4
@@ -12,6 +12,8 @@
 // --tls-pem      pfB-DNS's certificate file (the chain, then the key), root's alone: read for, and handed with, each listener
 // answer while a DoT, DoH or DoQ socket is wanted
 // --crash-file   keeps the count of Core's exits across the Outpost's own restarts; without it the count is in memory only
+// --filter-log   pf's filter log, whose lines of pfBlockerNG's rules are sent to Core as firewall events (filterlog.go, #4723); without
+// it none are
 // --core-user    the account Core runs as, with its own group alone (#4229); without it Core runs as the Outpost does. Before
 // each start Core's folders, --core-state (0700) and each --core-folder (0755), are made and handed to it (coreuser.go); a
 // start that cannot be prepared, the account missing or root's, starts no Core and counts as an exit
@@ -25,6 +27,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -65,7 +68,7 @@ func main() {
 }
 
 const usage = "pfb-outpost: usage: pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] [--unbound-conf PATH] " +
-	"[--core-user NAME --core-state DIR [--core-folder DIR]...] -- CORE-ARGS..."
+	"[--filter-log PATH] [--core-user NAME --core-state DIR [--core-folder DIR]...] -- CORE-ARGS..."
 
 func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl := flag.NewFlagSet("pfb-outpost", flag.ContinueOnError)
@@ -76,6 +79,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	pem := fl.String("tls-pem", "", "pfB-DNS's certificate file")
 	crashFile := fl.String("crash-file", "", "keeps the count of Core's exits")
 	unboundConf := fl.String("unbound-conf", "", "the Resolver's config, whose access-control rows the platform document carries")
+	filterLog := fl.String("filter-log", "", "the firewall's log, whose pfBlockerNG lines are sent to Core")
 	coreUserName := fl.String("core-user", "", "the account Core runs as")
 	coreState := fl.String("core-state", "", "Core's state folder, handed to --core-user")
 	var coreFolders []string
@@ -112,6 +116,12 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		s.platformChanged, s.logf)
 	s.platform.unboundConf = *unboundConf
 	go s.platform.run(ctx)
+	if *filterLog != "" {
+		s.firewall = newFilterReader(*filterLog, func(ctx context.Context, body []byte) (int, error) {
+			return s.callCore(ctx, "FirewallEvents", body)
+		}, s.logf)
+		go s.firewall.run(ctx)
+	}
 	srv := &http.Server{
 		Handler:           s.proxy(),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -163,6 +173,7 @@ type supervisor struct {
 	listeners *listeners
 	platform  *platformSource // nil: none, as in a test
 	user      *coreUser       // nil: Core runs as the Outpost
+	firewall  *filterReader   // nil: no filter log is read
 
 	link atomic.Pointer[net.UnixConn] // nil while no Core runs
 
@@ -382,8 +393,31 @@ func (s *supervisor) proxy() http.Handler {
 			s.platform.refresh(ctx) // Core reads the platform document on this notice: it holds what PHP just changed
 			cancel()
 		}
+		if r.URL.Path == "/v1/FilterReloaded" && s.firewall != nil {
+			s.firewall.rules.reloaded()
+		}
 		rp.ServeHTTP(w, r)
 	})
+}
+
+// callCore calls a method of the running Core as the Outpost itself, and returns the answer's HTTP status.
+func (s *supervisor) callCore(ctx context.Context, method string, body []byte) (int, error) {
+	l := s.link.Load()
+	if l == nil {
+		return 0, errCoreDown
+	}
+	c := http.Client{Transport: &http.Transport{DisableKeepAlives: true,
+		DialContext: func(context.Context, string, string) (net.Conn, error) { return link.Dial(l, uint32(os.Getuid())) }}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://pfb-core/v1/"+method, bytes.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	return resp.StatusCode, resp.Body.Close()
 }
 
 var errCoreDown = errors.New("Core is not running")
