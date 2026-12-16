@@ -48,6 +48,26 @@ func TestCoreMovesItsOwnLogsFromTheOldFolder(t *testing.T) {
 	}
 }
 
+// Issue #4725: the firewall events' logs were the PHP daemon's. Core writes them now, and goes on with the rows that are there.
+func TestCoreTakesOverTheLogsOfTheFirewallEvents(t *testing.T) {
+	from, dir := t.TempDir(), t.TempDir()
+	logs := []string{"ip_block.log", "ip_permit.log", "ip_match.log", "unified.log"}
+	for _, name := range logs {
+		writeFile(t, filepath.Join(from, name), "an earlier row of "+name+"\n")
+	}
+
+	moveCoreLogs(from, dir, t.Logf)
+
+	for _, name := range logs {
+		if got := readFile(t, filepath.Join(dir, name)); got != "an earlier row of "+name+"\n" {
+			t.Errorf("Core's %s = %q, want the earlier row", name, got)
+		}
+		if _, err := os.Lstat(filepath.Join(from, name)); !os.IsNotExist(err) {
+			t.Errorf("the old %s is still there: %v", name, err)
+		}
+	}
+}
+
 // A link in the old folder is never followed: its target is not copied, and it stays where it is.
 func TestCoreMovesNoLinkFromTheOldFolder(t *testing.T) {
 	from, dir := t.TempDir(), t.TempDir()

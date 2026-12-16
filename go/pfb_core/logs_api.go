@@ -45,7 +45,8 @@ func (l *logFiles) types() map[string]logType {
 		// the logs Core writes, in its own log folder (issue #4450; the Logs page keeps a copy of these names: pfblockerng_log.php,
 		// corelogs); the driver's own stay in the package's
 		"corelogs": {dir: l.logDir, names: []string{"pfblockerng.log", "error.log", "dnsbl.log", "dns_reply.log", "py_error.log",
-			"extras.log", "dnsbl_parsed_error.log", "ip_parsed_error.log", "maxmind_ver"}, clear: true, truncate: true},
+			"extras.log", "dnsbl_parsed_error.log", "ip_parsed_error.log", "maxmind_ver", "ip_block.log", "ip_permit.log", "ip_match.log",
+			"unified.log"}, clear: true, truncate: true},
 		"masterfiles":  {dir: l.dbDir, names: []string{"masterfile", "mastercat"}},
 		"top1m":        {dir: l.dbDir, names: []string{"pfbalexawhitelist.txt"}, clear: true},
 		"originallogs": list(db("original"), "orig", "raw"),

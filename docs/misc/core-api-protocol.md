@@ -1976,7 +1976,7 @@ started with `--log-dir` and `--db-dir`.
 
 | Type | Folder | Files | Clear |
 |---|---|---|---|
-| `corelogs` | `--log-dir` | `pfblockerng.log`, `error.log`, `dnsbl.log`, `dns_reply.log`, `py_error.log`, `extras.log`, `dnsbl_parsed_error.log`, `ip_parsed_error.log`, `maxmind_ver` | emptied in place |
+| `corelogs` | `--log-dir` | `pfblockerng.log`, `error.log`, `dnsbl.log`, `dns_reply.log`, `py_error.log`, `extras.log`, `dnsbl_parsed_error.log`, `ip_parsed_error.log`, `maxmind_ver`, `ip_block.log`, `ip_permit.log`, `ip_match.log`, `unified.log` | emptied in place |
 | `masterfiles` | `--db-dir` | `masterfile`, `mastercat` | no |
 | `top1m` | `--db-dir` | `pfbalexawhitelist.txt` | removed |
 | `originallogs` | `original/` | `*orig`, `*raw` | removed |
@@ -1988,7 +1988,7 @@ started with `--log-dir` and `--db-dir`.
 
 A name is one path element the type offers. Only a regular file is read: a link or anything else is `invalid_argument`, and
 a missing file `not_found`. `ListLogs` of a missing folder lists nothing. Clearing a file already gone succeeds. The driver's
-own logs (`pfblockerng.log`, `error.log`, `ip_*.log`, `unified.log`, `wizard.log`) and the alias files stay the driver's.
+own logs (`pfblockerng.log`, `error.log`, `extras.log`, `wizard.log`) and the alias files stay the driver's.
 
 A `ReadLog` preview holds whole lines only: when the last `tail` lines exceed 8 MiB, it holds the last lines that fit, so
 `data` may hold fewer lines than `tail` and `lines`. A preview whose line count outlasts the method's deadline is `unavailable`; one that finished counting is sent. A whole-file
