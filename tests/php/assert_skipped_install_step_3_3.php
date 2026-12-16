@@ -25,7 +25,8 @@ function reset_box(?string $registered, ?string $installed, bool $install_works 
 {
 	$GLOBALS['packages'] = [0 => ['name' => 'Cron', 'version' => '0.3.8_6', 'configurationfile' => 'cron.xml']];
 	if ($registered !== null) {
-		$GLOBALS['packages'][3] = ['name' => 'pfBlockerNG', 'version' => $registered, 'configurationfile' => 'pfblockerng.xml'];
+		$GLOBALS['packages'][3] = ['name' => 'pfBlockerNG', 'version' => $registered, 'configurationfile' => 'pfblockerng.xml',
+			'include_file' => '/usr/local/pkg/pfblockerng/pfblockerng.inc'];
 	}
 	$GLOBALS['installed'] = $installed;
 	$GLOBALS['install_works'] = $install_works;
@@ -40,15 +41,16 @@ function config_get_path(string $path, mixed $default = null): mixed
 
 function config_set_path(string $path, mixed $value): void
 {
-	if ($path !== 'installedpackages/package/3/version') {
+	if ($path !== 'installedpackages/package/3') {
 		throw new LogicException("unexpected path {$path}");
 	}
-	$GLOBALS['packages'][3]['version'] = $value;
+	$GLOBALS['packages'][3] = $value;
 }
 
-function write_config(string $message): void
+function write_config(string $message, bool $backup = true): void
 {
-	$GLOBALS['ran'][] = 'write ' . $GLOBALS['packages'][3]['version'];
+	$GLOBALS['ran'][] = 'write ' . $GLOBALS['packages'][3]['version'] . (isset($GLOBALS['packages'][3]['include_file']) ? '' : ' stripped')
+		. ($backup ? ' with a revision' : '');
 }
 
 function read_package_config(string $name): array|false
@@ -56,11 +58,11 @@ function read_package_config(string $name): array|false
 	return $name === 'pfBlockerNG' && $GLOBALS['installed'] !== null ? ['name' => $name, 'version' => $GLOBALS['installed']] : false;
 }
 
-/** pfSense's order: it records the new version, then evals the install command and the resync command. */
+/** pfSense's order: it records info.xml's fields alone, evals the install and resync commands, then adds the others back. */
 function install_package_xml(string $name): bool
 {
 	$GLOBALS['ran'][] = "install {$name}";
-	$GLOBALS['packages'][3]['version'] = $GLOBALS['installed'];
+	$GLOBALS['packages'][3] = ['name' => $name, 'version' => $GLOBALS['installed'], 'configurationfile' => 'pfblockerng.xml'];
 	if (!$GLOBALS['install_works']) {
 		$GLOBALS['g']['pfblockerng_install'] = true;
 		throw new RuntimeException('unable to save source settings family');
