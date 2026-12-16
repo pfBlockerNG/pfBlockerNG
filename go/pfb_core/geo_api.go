@@ -5,12 +5,16 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
 	"golang.org/x/text/cases"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 )
 
 // maxASNMatches is how many table lines SearchASN answers: the category editor's autocomplete shows 20. maxASNLine is
@@ -20,8 +24,14 @@ const (
 	maxASNLine    = 256 << 10
 )
 
+// The databases --geoip-dir holds, as an Update leaves them.
+const (
+	countryDatabase = "GeoLite2-Country.mmdb"
+	asnDatabase     = "asn.mmdb"
+)
+
 // wrapGeo adds SearchASN and GetGeoISOs (#4453): the category editor's ASN search and its GeoIP source list, read from
-// the ASN table and the country folder Core writes, so root never opens them.
+// the ASN table and the country folder Core writes, so root never opens them. It also adds GeoLookup (#4724): the country and the AS of an address, for the Reports pages.
 func (l *logFiles) wrapGeo(methods map[string]method) {
 	methods["SearchASN"] = method{call: func(ctx context.Context, params []byte) (any, error) {
 		var p struct {
@@ -70,6 +80,32 @@ func (l *logFiles) wrapGeo(methods map[string]method) {
 			return nil, newError(codeInternal, "the ISO list cannot be read: "+err.Error())
 		}
 		return map[string]any{"isos": strings.TrimSpace(string(b))}, nil
+	}}
+	methods["GeoLookup"] = method{call: func(_ context.Context, params []byte) (any, error) {
+		var p struct {
+			Address string `json:"address"`
+		}
+		if err := decodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		if a, err := netip.ParseAddr(p.Address); err != nil || a.Zone() != "" {
+			return nil, newError(codeInvalidArgument, "no address to look up", fieldError{Field: "address", Message: "must be an IPv4 or IPv6 address"})
+		}
+		found := map[string]any{"country": "", "asn": ""}
+		for _, db := range []struct {
+			field, file, what string
+			look              func(db, ip string) (string, error)
+		}{{"country", countryDatabase, "the GeoIP database", geoip.Country}, {"asn", asnDatabase, "the ASN database", geoip.ASN}} {
+			if l.geoipDir == "" {
+				break
+			}
+			answer, err := db.look(filepath.Join(l.geoipDir, db.file), p.Address)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) { // one that is missing has nothing: the user set none up
+				return nil, newError(codeInternal, db.what+" cannot be read") // the error names its path
+			}
+			found[db.field] = answer
+		}
+		return found, nil
 	}}
 }
 

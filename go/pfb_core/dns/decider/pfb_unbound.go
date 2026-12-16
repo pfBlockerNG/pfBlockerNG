@@ -143,6 +143,7 @@ type pfbUnbound struct {
 	logsMu  sync.RWMutex // guards logs: a query that outlives Close reads it while deinit stops the writer
 	logDir  string
 	logSink func(name, line string)
+	rows    func(columns []string) // Options.Rows
 	// clock is the time source of the rows' timestamp and the cache TTL; nil is the local time.
 	clock func() time.Time
 	// maxmind is maxmindReader, nil when python_maxmind is off.
@@ -415,7 +416,7 @@ func initModule(opts Options) (*pfbUnbound, error) {
 // initModuleWith is initModule with the settings and their tables read by settings.
 func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *snapshot, error)) (module *pfbUnbound, err error) {
 	m := &pfbUnbound{regexRuntime: newRegexRuntime(), readFile: os.ReadFile, logDir: opts.LogDir, statsDir: opts.StatsDir,
-		maxmindDB: opts.MaxmindDB, held: &Held{}}
+		maxmindDB: opts.MaxmindDB, rows: opts.Rows, held: &Held{}}
 	m.redirectStderr() // sys.stderr is py_error.log from here on, as in init_standard
 	defer func() {
 		if err != nil {

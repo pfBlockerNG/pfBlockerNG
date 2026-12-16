@@ -5785,6 +5785,23 @@ function pfb_core_dns_platform(): array {
 }
 
 /**
+ * What pfSense calls the things a firewall event names (issue #4724): each interface's device with its description, and the names of
+ * the addresses and the port forwards' targets it knows.
+ *
+ * @return array{interfaces: object, clients: object}
+ */
+function pfb_core_firewall_platform(): array {
+	$interfaces = [];
+	foreach ((array) get_configured_interface_with_descr() as $interface => $description) {
+		$device = (string) get_real_interface($interface);
+		if ($device !== '') {
+			$interfaces[$device] = (string) $description;
+		}
+	}
+	return ['interfaces' => (object) $interfaces, 'clients' => (object) array_map('strval', pfb_collect_localhosts())];
+}
+
+/**
  * Kea's control sockets and lease files, as its own configuration names them (pfSense writes it): empty strings for what it lacks.
  *
  * @return array{socket4: string, socket6: string, file4: string, file6: string}
@@ -6890,7 +6907,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 	}
 	// issues #4303, #4298: the DNS platform driver
 	if ($request['op'] === 'dns') {
-		return ['version' => 1, 'dns' => pfb_core_dns_platform()];
+		return ['version' => 1, 'dns' => pfb_core_dns_platform(), 'firewall' => pfb_core_firewall_platform()];
 	}
 	if ($request['op'] === 'unbound') {
 		$why = pfb_core_unbound($request['action'], $request['regenerate'] ?? FALSE);

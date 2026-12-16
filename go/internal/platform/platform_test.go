@@ -13,6 +13,7 @@ func TestDecodeRefusesAnotherVersionOrAnUnknownState(t *testing.T) {
 	for doc, want := range map[string]string{
 		`{"version":2}`: "version is 2",
 		`{"version":1,"dns":{"dhcp":{"leases":{"v6":{"state":"stale"}}}}}`: `dhcp.leases.v6 section has the unknown state "stale"`,
+		`{"version":1,"firewall":{"state":"stale"}}`:                       `firewall section has the unknown state "stale"`,
 		`[]`: "the platform document",
 	} {
 		if _, err := Decode([]byte(doc)); err == nil || !strings.Contains(err.Error(), want) {

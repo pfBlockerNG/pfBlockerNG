@@ -183,6 +183,24 @@ func TestReplyLogWritesTheOraclesRows(t *testing.T) {
 	}
 }
 
+// Scenario (#4724): Options.Rows gets each row as its columns, until the decider closes.
+func TestReplyLogHandsItsRowsOn(t *testing.T) {
+	var handed []string
+	f := openOK(t, Options{LogDir: t.TempDir(), NoModule: true, ReplyLog: true, Rows: func(columns []string) { handed = append(handed, csvRow(columns)) }})
+	var logged []string
+	f.replyLog.logSink = func(_, line string) { logged = append(logged, line) }
+	c := oracleCases["hostile-name"]
+	ask := func() { f.Resolve(c.wire(t), "192.0.2.5", c.upstream(t), "Unknown", "", "") }
+	ask()
+	if len(logged) != 1 || !slices.Equal(handed, logged) {
+		t.Errorf("handed on %q, want the log's one row %q", handed, logged)
+	}
+	f.Close()
+	if ask(); len(handed) != 1 {
+		t.Errorf("a closed decider handed on %q", handed[1:])
+	}
+}
+
 func TestReplyLogNeverChangesWhatTheClientGets(t *testing.T) {
 	oracle := loadStandaloneRows(t)
 	logged, _ := replyLogRows(t, "")

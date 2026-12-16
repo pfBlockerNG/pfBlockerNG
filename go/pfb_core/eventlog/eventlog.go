@@ -43,7 +43,7 @@ type Config struct {
 	LogDir           string
 	DBDir, CCDir     string // the published lists, and the countries' ones
 	CountryDB, ASNDB string
-	Zone             *time.Location // of the rows' time
+	Zone             func() *time.Location // of the rows' time
 	Settings         func() Settings
 	Platform         func(context.Context) (platform.Firewall, error) // the platform's names
 	Security         slog.Handler                                     // the platform's log of security events
@@ -281,7 +281,7 @@ func (l *Log) attribute(e *firewall.Event, name string) row {
 		l.report("the ASN database", err)
 		r.asn = asText(blob)
 	}
-	r.render(e, l.Zone, entry, client(e, other, known.Clients))
+	r.render(e, l.Zone(), entry, client(e, other, known.Clients))
 	return r
 }
 

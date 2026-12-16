@@ -57,7 +57,7 @@ func start(t *testing.T, set func(*rig, *Config)) *rig {
 	t.Cleanup(func() { _ = r.syslog.Close() })
 	security := syslogport.SecurityEvents(r.on.Load)
 	security.Socket = socket
-	c := Config{LogDir: dir, DBDir: dir, CCDir: filepath.Join(dir, "cc"), CountryDB: countryDB, ASNDB: asnDB, Zone: time.UTC, Security: security,
+	c := Config{LogDir: dir, DBDir: dir, CCDir: filepath.Join(dir, "cc"), CountryDB: countryDB, ASNDB: asnDB, Zone: func() *time.Location { return time.UTC }, Security: security,
 		Settings:   func() Settings { return *r.settings.Load() },
 		Platform:   func(context.Context) (platform.Firewall, error) { return platform.Firewall{}, nil },
 		LookupAddr: func(context.Context, string) ([]string, error) { return nil, nil },
@@ -186,7 +186,7 @@ func TestTheCorpusMakesTheDaemonsRows(t *testing.T) {
 		writeLists(t, r.dir, corpus.Lists)
 		r.on.Store(true)
 		r.settings.Store(&Settings{RDNS: true, ASN: true, ETHeader: corpus.ETHeader})
-		c.Zone = zone
+		c.Zone = func() *time.Location { return zone }
 		c.Platform = func(context.Context) (platform.Firewall, error) {
 			return platform.Firewall{Interfaces: corpus.Interfaces, Clients: corpus.Clients}, nil
 		}

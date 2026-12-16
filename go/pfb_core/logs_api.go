@@ -18,6 +18,7 @@ import (
 type logFiles struct {
 	logDir, dbDir, ccDir string
 	asnTable             string // the ASN table the Update loop writes (--asn-table), which SearchASN reads
+	geoipDir             string // the GeoIP and the ASN databases, which GeoLookup reads
 }
 
 // logType is one type of the Logs page: its folder and the files it offers, exact names or name suffixes.

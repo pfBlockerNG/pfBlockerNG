@@ -1,7 +1,7 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-maxmind-db PATH]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
+//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-maxmind-db PATH]] [--firewall-events] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap]
 //	pfb-core --check-settings
@@ -89,6 +89,8 @@
 //	                    and with the certificate the Outpost hands it; without it Core never serves DNS
 //	--dns-maxmind-db PATH
 //	                    the GeoIP database pfB-DNS's DNS Reply Logging reads (#4303)
+//	--firewall-events   Core attributes the firewall events the Outpost sends it, and writes the block, permit, match and unified logs
+//	                    in --log-dir (#4724). Needs --log-dir, --db-dir and --geoip-dir; without it FirewallEvents is unavailable
 //	--dns-stats-from PATH
 //	                    the folder an earlier install kept the DNS statistics in (an upgrade from 4.0, #4449): at start, each
 //	                    database --db-dir does not have yet moves from there into --db-dir, with its counters. Only a regular
@@ -155,6 +157,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unixsock"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
@@ -192,6 +195,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	feed := addFeedFlags(fl)
 	dnsHost := fl.Bool("dns-host", false, "host pfB-DNS, as the settings and the platform document say")
 	var dnsPaths dns.Paths
+	firewallLogs := fl.Bool("firewall-events", false, "attribute the firewall events the Outpost sends, and write their logs")
 	var statsFrom string
 	fl.Func("dns-maxmind-db", "pfB-DNS's GeoIP database (an absolute path)", absolutePath(&dnsPaths.MaxmindDB))
 	fl.Func("dns-stats-from", "the folder an earlier install kept the DNS statistics in (an absolute path)", absolutePath(&statsFrom))
@@ -308,6 +312,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		reason = "--update-cmd needs --update-loop"
 	case *updateLoop && updateCmd == "":
 		reason = "--update-loop needs --update-cmd"
+	case *firewallLogs && (logDir == "" || dbDir == "" || geoipDir == ""):
+		reason = "--firewall-events needs --log-dir, --db-dir and --geoip-dir"
 	case mainLog != "" && !*updateLoop:
 		reason = "--main-log needs --update-loop"
 	case *updateLoop && *backendCmd != "" && update.CheckProgram(*backendCmd) != nil:
@@ -332,7 +338,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if (*socket == "") == (*linkFD < 0) || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-maxmind-db PATH]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-maxmind-db PATH]] [--firewall-events] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
 		return 2
 	}
 	if ownSignals {
@@ -424,6 +430,24 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if asnSeed != "" && asnTable != "" {
 		seedASNTable(asnSeed, asnTable, logger.Printf)
 	}
+	var driver dnsPlatform = fileDNS{dir: *stateDir, logger: logger}
+	if *backendCmd != "" {
+		driver = outpostDNS{&settings.AdapterDNS{Path: *backendCmd}}
+	}
+	zone := hostZone(*zoneinfo, logger.Printf)
+	countriesDir := ccDir
+	if countriesDir == "" && geoipDir != "" {
+		countriesDir = filepath.Join(geoipDir, "cc")
+	}
+	var events *eventlog.Log // nil without --firewall-events
+	var dnsRows func([]string)
+	if *firewallLogs {
+		// not ctx: it ends with Stop, once nothing sends it events any more
+		events = newEventLog(context.WithoutCancel(ctx), logDir, dbDir, geoipDir, countriesDir, zone, store, driver, logger.Printf)
+		defer events.Stop()
+		lanes.events, dnsRows = events, events.DNSRow
+		onUpdateDone = append(onUpdateDone, events.ListsChanged)
+	}
 	// pfB-DNS: what it serves comes from the settings and the platform document (#4303, #4448), on the sockets the Outpost binds;
 	// Core without --dns-host or the Outpost never serves it
 	var host *pfbDNS
@@ -432,11 +456,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			logger.Printf("pfB-DNS does not serve: it has no Outpost to bind its sockets")
 		} else {
 			dnsPaths.LogDir, dnsPaths.StatsDir = logDir, dbDir
-			var dnsDriver dnsPlatform = fileDNS{dir: *stateDir, logger: logger}
-			if *backendCmd != "" {
-				dnsDriver = outpostDNS{&settings.AdapterDNS{Path: *backendCmd}}
-			}
-			host = newPfbDNS(ctx, dnsPaths, *stateDir, dnsDriver, outpost, store, resourceStore, log.New(stderr, "", 0))
+			host = newPfbDNS(ctx, dnsPaths, *stateDir, driver, outpost, store, resourceStore, dnsRows, log.New(stderr, "", 0))
 			onUpdateDone = append(onUpdateDone, host.reload)
 		}
 	}
@@ -474,7 +494,6 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if host != nil {
 		host.wrap(methods)
 	}
-	zone := hostZone(*zoneinfo, logger.Printf)
 	var clearStats func([]string) // the counters lane's own half
 	if dbDir != "" {
 		stats := newDNSStats(dbDir, zone)
@@ -483,14 +502,14 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		clearStats = stats.counters(logger.Printf)
 	}
 	if logDir != "" && dbDir != "" {
-		logsCC := ccDir
-		if logsCC == "" && geoipDir != "" {
-			logsCC = filepath.Join(geoipDir, "cc")
-		}
-		(&logFiles{logDir: logDir, dbDir: dbDir, ccDir: logsCC, asnTable: asnTable}).wrap(methods)
+		(&logFiles{logDir: logDir, dbDir: dbDir, ccDir: countriesDir, asnTable: asnTable, geoipDir: geoipDir}).wrap(methods)
 	}
 	bouncerHost.wrap(methods)
-	methods["FirewallEvents"] = firewallEvents(nil, logger.Printf) // no consumer yet: the platform's driver does not send (#4724)
+	if events != nil {
+		wrapEventLog(methods, events, logger.Printf)
+	} else {
+		methods["FirewallEvents"] = firewallEvents(nil, logger.Printf)
+	}
 	if outpost != nil {
 		outpost.wrap(methods)
 	}

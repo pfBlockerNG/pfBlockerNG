@@ -23,6 +23,9 @@ type Options struct {
 	Unlocks     []dnsbl.Unlock
 	// Logf is where the module says which snapshot it serves (Core's log); nil: nowhere.
 	Logf func(format string, args ...any)
+	// Rows also gets each row of dnsbl.log and dns_reply.log, as its columns, which it may keep; it must not wait, as a query
+	// does. nil: nobody does.
+	Rows func(columns []string)
 }
 
 // Open boots the decider: the module (unless NoModule), then the reply log (ReplyLog). A flag combination argparse refuses
@@ -41,7 +44,7 @@ func Open(opts Options) (*Frontend, error) {
 	}
 	f := newFrontend(module)
 	if opts.ReplyLog {
-		f.replyLog = openReplyLog(opts.LogDir, opts.MaxmindDB)
+		f.replyLog = openReplyLog(opts)
 	}
 	return f, nil
 }

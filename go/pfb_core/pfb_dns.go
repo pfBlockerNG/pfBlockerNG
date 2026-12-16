@@ -57,6 +57,7 @@ type pfbDNS struct {
 	settings *settings.Store
 	store    *resources.Store // nil without --resource-dir: no temporary unlocks
 	platform dnsPlatform
+	rows     func([]string)  // gets each row of pfB-DNS's logs (decider.Options); nil: nobody does
 	log      *log.Logger     // the gateway's lines, without Core's prefix: pfBlockerNG reads them as pfb-dns wrote them
 	ctx      context.Context // Core's run, until stop
 	cancel   context.CancelFunc
@@ -157,7 +158,7 @@ func (h *pfbDNS) source() decider.Options {
 	h.booting.snapshot = snapshot
 	h.mu.Unlock()
 	h.setMemoryLimit()
-	return decider.Options{Snapshot: h.snapshot, DNS: dnsValues, Policy: policy, Unlocks: h.unlocks(), Logf: h.log.Printf}
+	return decider.Options{Snapshot: h.snapshot, DNS: dnsValues, Policy: policy, Unlocks: h.unlocks(), Logf: h.log.Printf, Rows: h.rows}
 }
 
 // booted records what the decider that now serves was booted from, then has the worker serve whatever changed meanwhile.
@@ -652,9 +653,9 @@ func (h *pfbDNS) dnsblControl(command string) method {
 // newPfbDNS is pfB-DNS in Core: paths are its files, platform its DNS platform driver, binder the Outpost that binds its sockets;
 // it serves nothing until its first configure.
 func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform dnsPlatform, binder dns.Binder, st *settings.Store,
-	store *resources.Store, logger *log.Logger) *pfbDNS {
+	store *resources.Store, rows func([]string), logger *log.Logger) *pfbDNS {
 	ctx, cancel := context.WithCancel(ctx)
-	h := &pfbDNS{snapshot: filepath.Join(stateDir, snapshotFile), settings: st, store: store, platform: platform, log: logger, ctx: ctx,
+	h := &pfbDNS{snapshot: filepath.Join(stateDir, snapshotFile), settings: st, store: store, platform: platform, rows: rows, log: logger, ctx: ctx,
 		cancel: cancel, done: make(chan struct{}), kick: make(chan struct{}, 1)}
 	instance := make([]byte, 16)
 	_, _ = rand.Read(instance) // crypto/rand never fails
