@@ -40,7 +40,8 @@ final class InstallStepRerunTest extends TestCase
 	{
 		$packages = [['name' => 'Cron', 'version' => '0.3.8_6', 'configurationfile' => 'cron.xml']];
 		if ($registered !== NULL) {
-			$packages[] = ['name' => 'pfBlockerNG', 'version' => $registered, 'configurationfile' => 'pfblockerng.xml'];
+			$packages[] = ['name' => 'pfBlockerNG', 'version' => $registered, 'configurationfile' => 'pfblockerng.xml',
+				'include_file' => '/usr/local/pkg/pfblockerng/pfblockerng.inc'];
 		}
 		$GLOBALS['config'] = ['installedpackages' => ['package' => $packages]];
 		$GLOBALS['pfb_test_package_info'] = $installed === NULL ? []
@@ -78,7 +79,7 @@ final class InstallStepRerunTest extends TestCase
 	/**
 	 * The install step throws when it cannot save the settings. Nothing in pfSense's boot-time package start catches that, so it
 	 * would keep every package after this one from starting; and pfSense has recorded the new version by then, so the step would
-	 * never run again.
+	 * never run again. It has also replaced the package's entry with info.xml's fields: the plugins and the rule hook are gone.
 	 */
 	public function testAnInstallStepThatThrowsLetsTheResyncGoOnAndIsTriedAgain(): void
 	{
@@ -86,9 +87,10 @@ final class InstallStepRerunTest extends TestCase
 		$GLOBALS['g']['pfblockerng_install'] = TRUE;
 		$GLOBALS['pfb']['hook_lifecycle'] = 'install';
 		$GLOBALS['pfb_test_write_config_calls'] = [];
+		$entry = config_get_path('installedpackages/package/1');
 		$this->assertFalse(pfb_install_step_rerun());
-		$this->assertSame('1.0', config_get_path('installedpackages/package/1/version'));
-		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'the old version is written back');
+		$this->assertSame($entry, config_get_path('installedpackages/package/1'), 'the whole old entry is back');
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'the old entry is written back');
 		$this->assertArrayNotHasKey('pfblockerng_install', $GLOBALS['g'], 'the resync is not taken for an install');
 		$this->assertArrayNotHasKey('hook_lifecycle', $GLOBALS['pfb']);
 
