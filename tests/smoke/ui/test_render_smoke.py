@@ -2359,7 +2359,6 @@ def test_reports_save_with_reply_logging_off_defaults_the_omitted_reply_controls
             helpers.config_restore_state(smoke_vm, path, prior)
 
 
-@pytest.mark.ui_render
 @pytest.mark.parametrize("view", ["ip_block_stat", "dnsbl_stat", "dnsbl_reply_stat"])
 def test_stats_page_serves_its_chart_libraries(webui: WebUI, view: str) -> None:
     """issue #4726: the statistics pages load every chart library from the package's own folder, and it is served."""

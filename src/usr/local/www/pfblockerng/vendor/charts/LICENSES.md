@@ -69,7 +69,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 - License: Apache-2.0
 - Source: <https://github.com/novus/nvd3>
 
-###nvd3.js License
+### nvd3.js License
 
 Copyright (c) 2011-2014 [Novus Partners, Inc.][novus]
 
@@ -89,7 +89,7 @@ limitations under the License.
 
 
 
-###d3.js License
+### d3.js License
 
 Copyright (c) 2012, Michael Bostock
 All rights reserved.
