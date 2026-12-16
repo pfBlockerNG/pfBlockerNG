@@ -4915,10 +4915,10 @@ foreach ($stats_payload['panels'] ?? [] as $index => $panel) {
 }
 ?>
 <form action="/pfblockerng/pfblockerng_alerts.php" method="post" name="iform_stats" id="iform_stats" class="form-horizontal">
-<script src="../vendor/d3/d3.min.js?v=<?=pfb_file_mtime('/usr/local/www/vendor/d3/d3.min.js')?>"></script>
-<script src="../vendor/d3pie/d3pie.min.js"></script>
-<script src="../vendor/nvd3/nv.d3.min.js?v=<?=pfb_file_mtime('/usr/local/www/vendor/nvd3/nv.d3.min.js')?>"></script>
-<link href="../vendor/nvd3/nv.d3.min.css" media="screen, projection" rel="stylesheet" type="text/css">
+<?=pfb_js_asset('vendor/charts/d3.min.js', '/usr/local/www/pfblockerng/vendor/charts/d3.min.js')?>
+<?=pfb_js_asset('vendor/charts/d3pie.min.js', '/usr/local/www/pfblockerng/vendor/charts/d3pie.min.js')?>
+<?=pfb_js_asset('vendor/charts/nv.d3.min.js', '/usr/local/www/pfblockerng/vendor/charts/nv.d3.min.js')?>
+<link href="vendor/charts/nv.d3.min.css" media="screen, projection" rel="stylesheet" type="text/css">
 <div class="panel panel-default">
 	<div class="panel-heading">
 		<h2 class="panel-title"><?=$alert_title;?> Statistics&emsp;<small>Total event(s):
