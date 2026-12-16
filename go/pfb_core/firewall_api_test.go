@@ -125,8 +125,8 @@ func TestCoreWritesTheLogsOfTheFirewallEvents(t *testing.T) {
 
 	c.ask("blocked.example", dnsmessage.TypeA)
 	c.ask("allowed.example", dnsmessage.TypeA)
-	waitFor(t, has("dns_reply.log", "allowed.example"))
-	for _, log := range []string{"dnsbl.log", "dns_reply.log"} {
+	for log, name := range map[string]string{"dnsbl.log": "blocked.example", "dns_reply.log": "allowed.example"} {
+		waitFor(t, has(log, name))
 		waitFor(t, has("unified.log", lines(log)[0]))
 	}
 }

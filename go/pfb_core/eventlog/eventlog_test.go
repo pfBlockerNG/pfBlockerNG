@@ -131,10 +131,11 @@ func (r *rig) sent() string {
 	return strings.TrimSuffix(text, "\n")
 }
 
-// silent fails the test when syslog got a line.
+// silent fails the test when syslog got a line for the rows written so far: an event's line is sent before its row is written. An expired
+// deadline would have Read look at none.
 func (r *rig) silent() {
 	r.t.Helper()
-	_ = r.syslog.SetReadDeadline(time.Now().Add(-time.Second))
+	_ = r.syslog.SetReadDeadline(time.Now().Add(10 * time.Millisecond))
 	b := make([]byte, 4096)
 	if n, err := r.syslog.Read(b); err == nil {
 		r.t.Errorf("syslog got %q", b[:n])

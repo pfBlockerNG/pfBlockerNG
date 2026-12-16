@@ -18251,11 +18251,11 @@ function pfb_collect_localhosts() {
 	}
 
 	// A row without an address or a name is passed over: config.xml holds an empty one as ''
-	$name = static function (mixed $address, mixed $label) use (&$local_hosts): void {
+	$name = static function (mixed $address, mixed $label, string $port = '') use (&$local_hosts): void {
 		$address = is_string($address) ? trim($address) : '';
 		if ($address !== '' && is_string($label) && $label !== '') {
 			$packed = @inet_pton($address); // the logs have an IPv6 address in its short form
-			$local_hosts[$packed === FALSE ? $address : inet_ntop($packed)] = strtolower($label);
+			$local_hosts[($packed === FALSE ? $address : inet_ntop($packed)) . $port] = strtolower($label);
 		}
 	};
 
@@ -18277,9 +18277,7 @@ function pfb_collect_localhosts() {
 
 	// Collect NAT IP addresses by Target:Port
 	foreach ((array) config_get_path('nat/rule', []) as $natent) {
-		if (is_string($natent['target'] ?? NULL)) {
-			$name("{$natent['target']}:" . ($natent['local-port'] ?? ''), $natent['descr'] ?? '');
-		}
+		$name($natent['target'] ?? NULL, $natent['descr'] ?? '', ':' . ($natent['local-port'] ?? ''));
 	}
 
 	// Collect virtual IP aliases

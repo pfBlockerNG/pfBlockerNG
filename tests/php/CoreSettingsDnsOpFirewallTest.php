@@ -39,7 +39,8 @@ final class CoreSettingsDnsOpFirewallTest extends TestCase
 	{
 		$GLOBALS['config'] = [
 			'dhcpd'      => ['lan' => ['staticmap' => [['hostname' => 'NAS', 'ipaddr' => '192.168.89.15']]]],
-			'nat'        => ['rule' => [['target' => '192.168.89.15', 'local-port' => '8080', 'descr' => 'Web "new"']]],
+			'nat'        => ['rule' => [['target' => '192.168.89.15', 'local-port' => '8080', 'descr' => 'Web "new"'],
+				['target' => '2001:0::1:0:0:1:1', 'local-port' => '80', 'descr' => 'Web6']]],
 		];
 		$GLOBALS['pfb_test_kea4leases'] = [['ip' => '192.168.89.30', 'hostname' => 'laptop']];
 		$GLOBALS['pfb_test_interfaces'] = ['wan' => 'Fibre', 'lan' => 'Home', 'opt1' => 'Not there'];
@@ -52,6 +53,7 @@ final class CoreSettingsDnsOpFirewallTest extends TestCase
 		$clients = (array) $reply['firewall']['clients'];
 		$this->assertSame('nas', $clients['192.168.89.15']);
 		$this->assertSame('web "new"', $clients['192.168.89.15:8080']);
+		$this->assertSame('web6', $clients['2001::1:0:0:1:1:80'] ?? NULL, 'the port is no part of the address');
 		$this->assertSame('laptop', $clients['192.168.89.30'], 'a DHCP lease');
 	}
 
