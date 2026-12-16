@@ -401,7 +401,7 @@ func (l *listeners) run() {
 			// plain DNS is bound while Unbound still holds the port, so a query always finds a socket; what the kernel refuses
 			// while Unbound holds it is bound once Unbound is out of the way, below
 			for _, w := range l.wants(plan, "") {
-				if key := w.Kind + " " + w.Addr; (w.Kind == "udp" || w.Kind == "tcp") && l.held[key] == nil {
+				if key := w.Key(); (w.Kind == "udp" || w.Kind == "tcp") && l.held[key] == nil {
 					if f, err := w.Open(); err == nil {
 						l.held[key] = f
 					}
@@ -434,12 +434,12 @@ func (l *listeners) run() {
 		}
 	}
 	for key, f := range l.held {
-		if (dns || isSPOA(key)) && !slices.ContainsFunc(wants, func(w dnslisten.Bind) bool { return w.Kind+" "+w.Addr == key }) {
+		if (dns || isSPOA(key)) && !slices.ContainsFunc(wants, func(w dnslisten.Bind) bool { return w.Key() == key }) {
 			l.drop(key, f)
 		}
 	}
 	for _, w := range wants {
-		key := w.Kind + " " + w.Addr
+		key := w.Key()
 		if _, ok := l.held[key]; ok {
 			continue
 		}

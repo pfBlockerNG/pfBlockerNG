@@ -5,7 +5,6 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"sync"
 	"sync/atomic"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
@@ -13,36 +12,31 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 )
 
-// ownListeners is pfB-DNS's binder on a platform without an Outpost (#4740): Core binds the plan's sockets itself. It keeps each socket
-// it bound while the plan wants it, and hands copies, so that a gateway asking again is handed the same ones. It leaves the
-// platform's own resolver alone.
+// ownListeners is pfB-DNS's binder on a platform without an Outpost (#4740): Core binds the plan's sockets itself. While the
+// gateway runs it keeps each socket the plan wants, and hands copies, so that a gateway asking again is handed the same ones; a gateway
+// that restarts calls Down first, which closes them all. It leaves the platform's own resolver alone. Only the gateway's goroutine calls
+// Up and Down, so what they touch has no lock; plan is another's to set.
 type ownListeners struct {
 	pem  string // the certificate file (the chain, then the key); "": none was given
 	logf func(string, ...any)
 	plan atomic.Pointer[dnslisten.Plan] // what pfB-DNS was last configured to listen on; nil: nothing
 
-	mu   sync.Mutex
-	held map[string]*os.File // by "<kind> <addr>"
-
-	certWhy string // why the certificate file could not be read last, logged once; the gateway itself logs it at its start
+	held    map[string]*os.File // by Bind.Key
+	certWhy string              // why the certificate file could not be read last, logged once; the gateway itself logs it at its start
 }
 
 // Up has the sockets held match the plan, and hands a copy of each.
 func (o *ownListeners) Up(context.Context) (dns.Handed, error) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
 	plan := o.plan.Load()
 	if plan == nil {
 		plan = &dnslisten.Plan{}
 	}
 	starting := len(o.held) == 0 // nothing is held before a gateway's start, nor after Down
 	binds := plan.Binds(o.logf)
-	o.drop(func(key string) bool {
-		return slices.ContainsFunc(binds, func(b dnslisten.Bind) bool { return b.Kind+" "+b.Addr == key })
-	})
+	o.keep(binds)
 	h := dns.Handed{Refused: map[string]string{}}
 	for _, b := range binds {
-		key := b.Kind + " " + b.Addr
+		key := b.Key()
 		f, err := o.held[key], error(nil)
 		if f == nil {
 			if f, err = b.Open(); err == nil {
@@ -76,15 +70,13 @@ func (o *ownListeners) Up(context.Context) (dns.Handed, error) {
 
 // Down closes every socket held.
 func (o *ownListeners) Down(context.Context) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.drop(func(string) bool { return false })
+	o.keep(nil)
 }
 
-// drop closes the sockets keep does not want; the caller holds o.mu.
-func (o *ownListeners) drop(keep func(key string) bool) {
+// keep closes every socket held that is none of binds.
+func (o *ownListeners) keep(binds []dnslisten.Bind) {
 	maps.DeleteFunc(o.held, func(key string, f *os.File) bool {
-		if keep(key) {
+		if slices.ContainsFunc(binds, func(b dnslisten.Bind) bool { return b.Key() == key }) {
 			return false
 		}
 		_ = f.Close()

@@ -76,6 +76,9 @@ type Bind struct {
 	Open       func() (*os.File, error)
 }
 
+// Key names b: "<kind> <addr>", each half of plain DNS apart.
+func (b Bind) Key() string { return b.Kind + " " + b.Addr }
+
 // Binds are the sockets p asks for, in the order of Wants; an address that cannot be one is logged and left out.
 func (p *Plan) Binds(logf func(string, ...any)) []Bind {
 	var out []Bind

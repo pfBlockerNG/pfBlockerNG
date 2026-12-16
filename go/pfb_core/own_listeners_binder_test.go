@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -68,6 +69,63 @@ func TestOwnListenersHandTheSameSocketsUntilDownClosesThem(t *testing.T) {
 	_, _ = tcp.Close(), udp.Close()
 }
 
+// Scenario (#4740): given plain DNS's address held by another program and DoT after it in the plan, when the gateway asks, then plain DNS
+// is refused under one key for its two sockets, with the system's reason, and DoT is handed over. When the plan then names no listener,
+// then the next Up closes the DoT socket.
+func TestOwnListenersGoOnAfterARefusalAndCloseWhatThePlanDrops(t *testing.T) {
+	other, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	addr := other.Addr().(*net.TCPAddr)
+	o := &ownListeners{logf: t.Logf, held: map[string]*os.File{}}
+	o.plan.Store(&dnslisten.Plan{Listen: []string{"127.0.0.1"}, Port: addr.Port, DoTListen: []string{"127.0.0.1"}})
+	h, err := o.Up(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if why := h.Refused["udp+tcp "+addr.String()]; len(h.Refused) != 1 || !strings.Contains(why, "address already in use") {
+		t.Errorf("refused %v, want only udp+tcp %s, in use", h.Refused, addr)
+	}
+	if len(h.Sockets) != 1 || h.Sockets[0].Kind != "dot" {
+		t.Fatalf("handed %+v, want the DoT socket alone", h.Sockets)
+	}
+	ln, err := net.FileListener(h.Sockets[0].File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_, _ = ln.Close(), h.Sockets[0].File.Close()
+
+	o.plan.Store(&dnslisten.Plan{})
+	if h, err = o.Up(context.Background()); err != nil || len(h.Sockets)+len(h.Refused) != 0 {
+		t.Fatalf("Up = %+v, %v; want nothing for a plan that names no listener", h, err)
+	}
+	freed, err := dnslisten.ListenTCP("127.0.0.1", port)
+	if err != nil {
+		t.Fatalf("the DoT address the plan dropped is still held: %v", err)
+	}
+	_ = freed.Close()
+}
+
+// Scenario (#4740): given no link and a settings program, when Core hosts pfB-DNS, then its platform document is dns_platform.json, and
+// it serves on the port that names.
+func TestWithoutTheOutpostThePlatformDocumentIsTheFileWhateverTheSettingsBackend(t *testing.T) {
+	dir := scratchDir(t)
+	state := filepath.Join(dir, "state")
+	writeSnapshot(t, filepath.Join(state, "dnsbl.snapshot"), blockingSet("blocked.example"))
+	port := freeDNSPort(t)
+	storeOwnPlatform(t, state, port, fakeResolver(t))
+	adapter := dnsAdapter(t, dnsReadReply(t, 1, nil, nil))
+	h := &dnsHost{dir: dir, adapter: adapter, addr: loopbackAddr(port),
+		runningCore: startCore(t, dir, append(dnsPaths(t, dir), "--settings-backend-cmd", adapter.path)...)}
+	waitFor(t, h.ready)
+	if !h.forwarded("free.example") {
+		t.Errorf("pfB-DNS does not serve on %s, the file's port", h.addr)
+	}
+}
+
 // Scenario (#4740): given nothing configured, when the gateway asks, then it is handed nothing, and no certificate is missed.
 func TestOwnListenersHandNothingWithoutAPlan(t *testing.T) {
 	o := &ownListeners{logf: t.Logf, held: map[string]*os.File{}}
@@ -78,13 +136,24 @@ func TestOwnListenersHandNothingWithoutAPlan(t *testing.T) {
 }
 
 // Scenario (#4740): given the Outpost's link, when Core hosts pfB-DNS with DoT on and a certificate flag, then the Outpost still
-// binds every socket, and the certificate is the Outpost's to give: Core does not read the flag's file.
+// binds every socket, and the certificate is the Outpost's to give: Core does not open the flag's file, a FIFO no one writes, on which
+// it would wait and never be ready.
 func TestWithTheOutpostCoreBindsNoDNSListenerItself(t *testing.T) {
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
-	absent := filepath.Join(dir, "absent.pem")
+	fifo := filepath.Join(dir, "tls.pem")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	h := startDNSCoreOff(t, dir, nil, map[string]any{"dot": true, "dotPort": strconv.Itoa(freeDNSPort(t)), "dotInterfaces": "lo0",
-		"dnsName": "dns.example"}, "--dns-tls-pem", absent)
+		"dnsName": "dns.example"}, "--dns-tls-pem", fifo)
+	t.Cleanup(func() { // before Core's stop: a Core that waits on the FIFO is let go
+		if t.Failed() {
+			if f, err := os.OpenFile(fifo, os.O_RDWR, 0); err == nil {
+				_ = f.Close()
+			}
+		}
+	})
 	waitFor(t, h.ready)
 	h.addr = lastListener(t, h.runningCore)
 	h.outpost.mu.Lock()
@@ -92,8 +161,5 @@ func TestWithTheOutpostCoreBindsNoDNSListenerItself(t *testing.T) {
 	h.outpost.mu.Unlock()
 	if held != 2 || !h.forwarded("free.example") {
 		t.Errorf("the Outpost holds %d sockets for %s, want plain DNS's two, served", held, h.addr)
-	}
-	if strings.Contains(h.stderr.String(), absent) {
-		t.Error("Core read the certificate file itself")
 	}
 }
