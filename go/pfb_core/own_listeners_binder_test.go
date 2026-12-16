@@ -109,14 +109,44 @@ func TestOwnListenersGoOnAfterARefusalAndCloseWhatThePlanDrops(t *testing.T) {
 	_ = freed.Close()
 }
 
+// Scenario (#4740): given a held socket that cannot be copied, when the gateway asks, then it gets an error, not a lost listener, so that
+// it serves on and asks again; and the copy made before it is closed.
+func TestASocketThatCannotBeCopiedIsAnErrorNotARefusal(t *testing.T) {
+	ctx := context.Background()
+	addr := loopbackAddr(freeDNSPort(t))
+	_, p, _ := net.SplitHostPort(addr)
+	port, _ := strconv.Atoi(p)
+	o := &ownListeners{logf: t.Logf, held: map[string]*os.File{}}
+	o.plan.Store(&dnslisten.Plan{Listen: []string{"127.0.0.1"}, Port: port})
+	h, err := o.Up(ctx)
+	if err != nil || len(h.Sockets) != 2 {
+		t.Fatalf("Up = %+v, %v; want plain DNS's two sockets", h, err)
+	}
+	for _, s := range h.Sockets {
+		_ = s.File.Close()
+	}
+
+	_ = o.held["udp "+addr].Close() // TCP comes first, and is copied
+	if h, err = o.Up(ctx); err == nil || len(h.Sockets)+len(h.Refused) != 0 {
+		t.Fatalf("Up = %+v, %v; want only an error", h, err)
+	}
+	o.Down(ctx)
+	freed, err := dnslisten.ListenTCP("127.0.0.1", port)
+	if err != nil {
+		t.Fatalf("the copy made before the failure is still open: %v", err)
+	}
+	_ = freed.Close()
+}
+
 // Scenario (#4740): given no link and a settings program, when Core hosts pfB-DNS, then its platform document is dns_platform.json, and
 // it serves on the port that names.
 func TestWithoutTheOutpostThePlatformDocumentIsTheFileWhateverTheSettingsBackend(t *testing.T) {
 	dir := scratchDir(t)
 	state := filepath.Join(dir, "state")
 	writeSnapshot(t, filepath.Join(state, "dnsbl.snapshot"), blockingSet("blocked.example"))
+	upstream := fakeResolver(t)
 	port := freeDNSPort(t)
-	storeOwnPlatform(t, state, port, fakeResolver(t))
+	storeOwnPlatform(t, state, port, upstream)
 	adapter := dnsAdapter(t, dnsReadReply(t, 1, nil, nil))
 	h := &dnsHost{dir: dir, adapter: adapter, addr: loopbackAddr(port),
 		runningCore: startCore(t, dir, append(dnsPaths(t, dir), "--settings-backend-cmd", adapter.path)...)}

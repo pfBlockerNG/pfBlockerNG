@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"os"
 	"slices"
@@ -43,15 +44,18 @@ func (o *ownListeners) Up(context.Context) (dns.Handed, error) {
 				o.held[key] = f
 			}
 		}
-		if err == nil {
-			f, err = link.Dup(f)
-		}
 		if err != nil {
 			if b.Kind == "udp" || b.Kind == "tcp" {
 				key = "udp+tcp " + b.Addr
 			}
 			h.Refused[key] = dnslisten.Reason(err)
 			continue
+		}
+		if f, err = link.Dup(f); err != nil { // no refusal: the socket is there, and a gateway serving on it must not restart
+			for _, s := range h.Sockets {
+				_ = s.File.Close()
+			}
+			return dns.Handed{}, fmt.Errorf("%s: %w", key, err)
 		}
 		h.Sockets = append(h.Sockets, dns.Socket{Kind: b.Kind, Addr: b.Addr, File: f})
 	}
