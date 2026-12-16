@@ -5,7 +5,7 @@ there: the strict runner (``internal/process``: a pre-script's attached descenda
 the leader keeps its TERM grace, and Core's death cleans the transient group), the feed pre-script cases built on
 it, the hooks' survivor runner (only the hook's own process is signalled; a child it started outlives it), and the
 Update's apply program hosted independently (its exit status, its result descriptor, and a child it leaves running), and
-the Outpost's jobs.
+the Outpost's jobs. One case is of a socket, not a process: the bind beside Unbound's wildcard socket.
 
 DESELECTED from the default ``python -m pytest``. Run it on the pool::
 
@@ -96,6 +96,8 @@ CASES: dict[str, tuple[str, tuple[str, ...]]] = {
             "TestAHookRequestWithALargeEnvironmentRuns",
         ),
     ),
+    # issue #4740: plain DNS takes port 53 over beside Unbound's wildcard socket, which the unit test skips on Linux.
+    "dnslisten": ("../internal/dnslisten", ("TestPlainDNSBindsASpecificAddressBesideAWildcardHolder",)),
     # FreeBSD /dev/fd paths do not report descriptor types; this case checks the actual files.
     "fstat": ("./update", ("TestTheProgramReceivesFourRegularFilesByFstatAndReportsItsResult",)),
 }
