@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -266,18 +265,14 @@ func answerPlatform(j link.Job, ctrl *net.UnixConn, files []*os.File, p *platfor
 // platformChanged tells the running Core that the platform document changed. A Core that is not running reads it when it starts,
 // and one that hosts no pfB-DNS has no such method.
 func (s *supervisor) platformChanged() bool {
-	l := s.link.Load()
-	if l == nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	status, err := s.callCore(ctx, "PlatformChanged", []byte("{}"))
+	if errors.Is(err, errCoreDown) {
 		return true
 	}
-	c := http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
-		DialContext: func(context.Context, string, string) (net.Conn, error) { return link.Dial(l, uint32(os.Getuid())) }}}
-	resp, err := c.Post("http://pfb-core/v1/PlatformChanged", "application/json", strings.NewReader("{}"))
-	if err == nil {
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNotFound { // 404: this Core hosts no pfB-DNS
-			err = fmt.Errorf("Core answered %s", resp.Status)
-		}
+	if err == nil && status != http.StatusOK && status != http.StatusNotFound { // 404: this Core hosts no pfB-DNS
+		err = fmt.Errorf("Core answered %d", status)
 	}
 	if err != nil {
 		s.logf("cannot tell Core that the platform changed: %v", err)

@@ -118,6 +118,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `AddBypass` | `requestId`, `ip`, `seconds` (optional, 1 to 3600) | `{"applied": true, "live", "message"}`: pfB-DNS no longer blocks for the client `ip` |
 | `RemoveBypass` | `requestId`, `ip` | `{"applied": true, "live", "message"}`: pfB-DNS blocks for the client `ip` again |
 | `FilterReloaded` | none | `{}`: the CrowdSec bouncer refills its tables, which a filter reload empties |
+| `FirewallEvents` | `requestId`, `lost`, `events`: at least one | `{}`: Core took what pfBlockerNG's firewall rules logged ([FirewallEvents](#firewallevents)); `unavailable` while this Core has no consumer for them |
 | `CrowdSecStatus` | none | `{"running": bool, "status": {...} \| null}`: the CrowdSec bouncer's status, `null` while none runs |
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `force`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string |
@@ -1196,8 +1197,54 @@ The change lasts through a restart of pfB-DNS inside Core, an Update and a setti
 
 Privileged; not mutating. Issue #4303 slice C: pfSense reloaded its filter, which empties the CrowdSec bouncer's tables. The running
 bouncer checks them at once and refills a missing or short one from memory, with no LAPI request; with no bouncer running it is a
-no-op. The reply does not wait for the check. The bouncer's rule hook sends it when the reload's PHP process ends; a missed one costs
-at most one pull, which reconciles the tables too.
+no-op. The reply does not wait for the check. The bouncer's rule hook sends it when the PHP process of any reload ends, with the bouncer on
+or off, since the Outpost reads pf's rules again on it ([FirewallEvents](#firewallevents)). A missed one costs the bouncer at most one
+pull, which reconciles the tables too.
+
+### FirewallEvents
+
+Privileged; mutating. Issue #4723: the platform's driver hands Core the packets that pfBlockerNG's firewall rules logged. Core
+checks every event, and one it cannot use refuses the whole call (`invalid_argument`, naming `events[<index>]`). It then hands them in order to
+its consumer, which takes them over without making the call wait. No consumer exists yet (issue #4724), so the method is `unavailable`.
+It must not answer that for a passing state: a repeat with the same `requestId` gets the same answer for as long as the replay cache holds it.
+`lost` is the number of events the driver dropped since the last call Core took; Core logs it.
+
+An event (`go/internal/firewall`) names no file and no log format:
+
+| Field | Value |
+|---|---|
+| `time` | RFC 3339; the log's own time of the packet, or the time the line was read if that one is unreadable |
+| `rule` | `id`, the rule's lasting number; `list`, the address list it matches (`pfB_<name>_v4` or `_v6`, or the CrowdSec bouncer's `crowdsec_v4` or `crowdsec_v6`); `side`, the packet's address the list is matched against, `source` or `destination` |
+| `action` | `block`, `permit` or `match` |
+| `interface` | the platform's device name, as `em0` |
+| `direction` | `in` or `out`, as the interface saw the packet |
+| `protocol` | `number`, and `name` as the firewall writes it (pfSense: `tcp` for IPv4, `TCP` for IPv6) |
+| `source`, `destination` | the addresses, both of one family |
+| `ports` | `source` and `destination`; left out when the log shows none |
+| `tcpFlags` | TCP only: the flags' letters, as `SA` |
+| `detail` | without ports only: the log's two fields after the addresses, as an ICMP type and its id; left out when both are empty |
+
+Every text is printable ASCII without spaces, at most 64 characters. An interface's name, the box's own networks and its
+clients' names are platform facts and not part of an event.
+
+On pfSense the sender is the Outpost, started with `--filter-log <path>` (`go/pfb_outpost/filterlog.go`). The rc script does not pass it yet: until the
+cutover (issue #4725) the PHP filterlog daemon logs these packets. The Outpost:
+
+- **Follows the log** from the end it has when the Outpost starts, looking every second. After a rotation it reads the old file on until
+  syslogd has written to the new one. A log that appears later, or was emptied, is read from its start. It starts no `tail` or `clog`.
+  Three cases lose lines without counting them: a log that is emptied and grows past its old length between two looks, one that is
+  emptied before a look has read all of it, and a file that is rotated away a second time before it was looked at. If syslogd changes files
+  in the middle of a look, the old file's last lines can come after the new one's first; each event has its own time.
+- **Reads the times** that name no zone in the zone `/etc/localtime` has at that look, so a changed time zone needs no restart.
+- **Knows the rules** by tracker and action from `pfctl -vvsr`, which it reads again for a tracker it does not know, once each, and after
+  each [FilterReloaded](#filterreloaded) that passes through it. When `pfctl` fails, the rules it read before stand, and it runs
+  again in the next second; until it succeeds, a line of a rule it has not read yet is passed over.
+  A line names only the tracker, so one that was logged just before a reload and read after it is taken for a line of the new rules.
+- **Sends** at most 500 events a call, in log order. It repeats a call that Core did not answer, or answered with `unavailable`, byte for byte, each second, so its
+  `requestId` keeps Core from taking it twice. Only a Core that dies after taking a call and before answering it leaves that call to be taken again by
+  the next Core, which remembers no `requestId`.
+- **While Core is down or slow** keeps the newest 10000 events beside the call under way, and counts the older ones it drops in `lost`.
+  A call that gets any other error counts too, since a repeat would get the same answer. Events the Outpost holds when it stops, and lines written while it does not run, are not sent.
 
 ### CrowdSecStatus
 
