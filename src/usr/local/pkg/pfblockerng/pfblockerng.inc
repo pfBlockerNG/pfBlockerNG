@@ -18252,8 +18252,10 @@ function pfb_collect_localhosts() {
 
 	// A row without an address or a name is passed over: config.xml holds an empty one as ''
 	$name = static function (mixed $address, mixed $label) use (&$local_hosts): void {
-		if (is_string($address) && $address !== '' && is_string($label) && $label !== '') {
-			$local_hosts[$address] = strtolower($label);
+		$address = is_string($address) ? trim($address) : '';
+		if ($address !== '' && is_string($label) && $label !== '') {
+			$packed = @inet_pton($address); // the logs have an IPv6 address in its short form
+			$local_hosts[$packed === FALSE ? $address : inet_ntop($packed)] = strtolower($label);
 		}
 	};
 

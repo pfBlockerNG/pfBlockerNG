@@ -64,7 +64,7 @@ final class CoreSettingsDnsOpFirewallTest extends TestCase
 			'dhcpd'      => ['lan' => ['staticmap' => ['', ['ipaddr' => '192.168.89.15', 'hostname' => 'nas'], ['hostname' => 'no-address']]], 'opt1' => ''],
 			'dhcpdv6'    => ['lan' => ['staticmap' => ['']]],
 			'nat'        => ['rule' => ['', ['target' => ['network' => 'lan'], 'local-port' => '80']]],
-			'unbound'    => ['hosts' => ['', ['ip' => '192.168.89.15', 'descr' => ''], ['ip' => '192.168.89.20,2001:db8::20', 'descr' => 'Printer']]],
+			'unbound'    => ['hosts' => ['', ['ip' => '192.168.89.15', 'descr' => ''], ['ip' => '192.168.89.20, 2001:DB8:0::20', 'descr' => 'Printer']]],
 			'virtualip'  => ['vip' => ['']],
 		];
 		$GLOBALS['pfb_test_kea4leases'] = [['ip' => '192.168.89.30', 'hostname' => "John's-iPhone"], ['ip' => '192.168.89.31', 'hostname' => 'laptop']];
