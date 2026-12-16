@@ -98,6 +98,10 @@
 	<custom_php_resync_config_command>
 		<![CDATA[
 		global $pfb;
+		// issue #4064: a pfSense upgrade can skip the install step; it runs here then, and this command with it
+		if (pfb_install_step_rerun()) {
+			return;
+		}
 		// issue #4365: lists that name the retired AWS shell pre-scripts move to their .star scripts first
 		pfb_list_scripts_star_retire();
 		if (platform_booting()) {

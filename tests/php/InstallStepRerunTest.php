@@ -1,0 +1,98 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * issue #4064: a pfSense upgrade defers package install scripts to the next boot, and there runs only those of packages from
+ * pfSense's own repository. A package from ours keeps the previous version's service scripts and settings until it is
+ * reinstalled. pfSense records a package's version in config.xml when its install step runs, so the package resync, which
+ * pfSense runs for every registered package at boot, compares that with the installed version and runs the skipped step.
+ */
+#[CoversFunction('pfb_install_step_rerun')]
+final class InstallStepRerunTest extends TestCase
+{
+	private array $priorConfig = [];
+	private mixed $priorLog = NULL;
+
+	protected function setUp(): void
+	{
+		$this->priorConfig = $GLOBALS['config'] ?? [];
+		$this->priorLog = $GLOBALS['pfb']['log'] ?? NULL;
+		$GLOBALS['pfb']['log'] = '/dev/null';
+		$GLOBALS['pfb_test_install_package_xml_calls'] = [];
+		$this->box('1.0', '2.0');
+	}
+
+	protected function tearDown(): void
+	{
+		$GLOBALS['config'] = $this->priorConfig;
+		$GLOBALS['pfb']['log'] = $this->priorLog;
+		unset($GLOBALS['pfb_test_install_package_xml_calls'], $GLOBALS['pfb_test_install_package_xml_result'],
+			$GLOBALS['pfb_test_package_info']);
+	}
+
+	/** Another package is registered first; NULL leaves ours unregistered, or without a readable info.xml. */
+	private function box(?string $registered, ?string $installed): void
+	{
+		$packages = [['name' => 'Cron', 'version' => '0.3.8_6']];
+		if ($registered !== NULL) {
+			$packages[] = ['name' => 'pfBlockerNG', 'version' => $registered];
+		}
+		$GLOBALS['config'] = ['installedpackages' => ['package' => $packages]];
+		$GLOBALS['pfb_test_package_info'] = $installed === NULL ? [] : ['pfBlockerNG' => ['name' => 'pfBlockerNG', 'version' => $installed]];
+	}
+
+	public function testASkippedInstallStepRunsOnce(): void
+	{
+		$this->assertTrue(pfb_install_step_rerun());
+		$this->assertSame(['pfBlockerNG'], $GLOBALS['pfb_test_install_package_xml_calls']);
+
+		$this->assertFalse(pfb_install_step_rerun(), 'the resync that the install step runs, and every later one, goes on as usual');
+		$this->assertSame(['pfBlockerNG'], $GLOBALS['pfb_test_install_package_xml_calls']);
+	}
+
+	/** @return array<string, array{?string, ?string}> */
+	public static function nothingToRun(): array
+	{
+		return [
+			'the install step ran' => ['2.0', '2.0'],
+			'pfSense has not registered the package' => [NULL, '2.0'],
+			'the installed version cannot be read' => ['2.0', NULL],
+		];
+	}
+
+	#[DataProvider('nothingToRun')]
+	public function testTheResyncGoesOnWhenNoInstallStepWasSkipped(?string $registered, ?string $installed): void
+	{
+		$this->box($registered, $installed);
+		$this->assertFalse(pfb_install_step_rerun());
+		$this->assertSame([], $GLOBALS['pfb_test_install_package_xml_calls']);
+	}
+
+	public function testAFailedInstallStepLeavesTheResyncToGoOn(): void
+	{
+		$GLOBALS['pfb_test_install_package_xml_result'] = FALSE;
+		$this->assertFalse(pfb_install_step_rerun());
+		$this->assertSame(['pfBlockerNG'], $GLOBALS['pfb_test_install_package_xml_calls']);
+	}
+
+	/** pfSense's sync_package() evals this command; the install step has run it already, so nothing after the check may run. */
+	public function testTheResyncCommandRunsTheSkippedStepAndStops(): void
+	{
+		$xml = simplexml_load_file(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng.xml');
+		$this->assertNotFalse($xml);
+		$save = $GLOBALS['pfb']['save'] ?? NULL;
+		try {
+			unset($GLOBALS['pfb']['save']);
+			eval((string) $xml->custom_php_resync_config_command);
+			$this->assertSame(['pfBlockerNG'], $GLOBALS['pfb_test_install_package_xml_calls']);
+			$this->assertArrayNotHasKey('save', $GLOBALS['pfb'], 'the command stops after the install step');
+		} finally {
+			$GLOBALS['pfb']['save'] = $save;
+		}
+	}
+}
