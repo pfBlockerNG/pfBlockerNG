@@ -27505,11 +27505,11 @@ function pfb_install_step_rerun(): bool {
 		install_package_xml($packages[$id]['name']);
 		return TRUE;
 	} catch (Throwable $e) {
-		// Nothing in pfSense's boot-time package start catches this: the packages after this one would not start. The old version
-		// goes back, so that the next resync tries again.
+		// Nothing in pfSense's boot-time package start catches this: the packages after this one would not start. The old entry
+		// goes back whole (pfSense has replaced it with info.xml's fields), so that the next resync tries again.
 		unset($g['pfblockerng_install'], $pfb['hook_lifecycle']);
-		config_set_path("installedpackages/package/{$id}/version", $registered);
-		write_config("pfBlockerNG: the install step of {$installed} failed and is tried again at the next package resync");
+		config_set_path("installedpackages/package/{$id}", $packages[$id]);
+		write_config("pfBlockerNG: the install step of {$installed} failed and is tried again at the next package resync", FALSE);
 		pfb_logger("\nThe install step of pfBlockerNG {$installed} failed: {$e->getMessage()}\n", 2);
 		return FALSE;
 	}
