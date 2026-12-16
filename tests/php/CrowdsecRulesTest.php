@@ -320,17 +320,14 @@ final class CrowdsecRulesTest extends TestCase
 			'the child ends without telling Core; the reload tells it once');
 	}
 
-	public function testAReloadWithoutTheRulesTellsCoreNothing(): void
+	/** The Outpost reads pf's rules again on this notice (#4723), so a reload that adds none of the bouncer's rules sends it too. */
+	public function testAReloadWithoutTheRulesTellsCoreToo(): void
 	{
-		$out = self::reload(['types' => ['filter', 'pfearly', 'nat'], 'running' => FALSE]);
-		$this->assertSame(0, $out['exit'], $out['stderr']);
-		$this->assertSame("rules filter none\nrules pfearly none\nrules nat none\nreturned\n", $out['stdout']);
-	}
-
-	public function testAReloadWhileTheBouncerRunsWithBothFamiliesOffTellsCoreNothing(): void
-	{
-		$out = self::reload(['types' => ['pfearly'], 'running' => TRUE, 'families' => FALSE]);
-		$this->assertSame(0, $out['exit'], $out['stderr']);
-		$this->assertSame("rules pfearly none\nreturned\n", $out['stdout'], 'no rules reference the tables, so there is nothing to restore');
+		foreach (['the bouncer is off' => ['running' => FALSE], 'both families are off' => ['running' => TRUE, 'families' => FALSE]] as $why => $scenario) {
+			$out = self::reload($scenario + ['types' => ['filter', 'pfearly', 'nat', 'pfearly']]);
+			$this->assertSame(0, $out['exit'], $out['stderr']);
+			$this->assertSame("rules filter none\nrules pfearly none\nrules nat none\nrules pfearly none\nreturned\ncore FilterReloaded []\n",
+				$out['stdout'], $why);
+		}
 	}
 }

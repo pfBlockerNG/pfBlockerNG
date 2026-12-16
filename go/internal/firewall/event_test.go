@@ -41,8 +41,14 @@ func TestCheckRefusesWhatIsNoEvent(t *testing.T) {
 		"two address families": func(e *Event) { e.Source = netip.MustParseAddr("2001:db8::1") },
 		"a long text":          func(e *Event) { e.Interface = long },
 		"a control character":  func(e *Event) { e.TCPFlags = "S\n" },
-		"three details":        func(e *Event) { e.Detail = []string{"a", "b", "c"} },
-		"a long detail":        func(e *Event) { e.Detail = []string{long} },
+		"three details":        func(e *Event) { e.Ports, e.Detail = nil, []string{"a", "b", "c"} },
+		"a long detail":        func(e *Event) { e.Ports, e.Detail = nil, []string{long} },
+		"ports and a detail":   func(e *Event) { e.Detail = []string{"a"} },
+		"another's TCP flags":  func(e *Event) { e.Protocol = Protocol{Number: 17, Name: "udp"} },
+		"a zoned address": func(e *Event) {
+			e.Source, e.Destination = netip.MustParseAddr("fe80::1%em0"), netip.MustParseAddr("fe80::2")
+		},
+		"a time JSON has not": func(e *Event) { e.Time = e.Time.In(time.FixedZone("", 24*60*60)) },
 	} {
 		e := sample()
 		edit(&e)

@@ -686,7 +686,8 @@ written). What changes:
   they hold until the first pull replaces it, so a restart leaves no window in which banned addresses pass. Turning the
   bouncer off empties them, and so does a Core that starts with it off. Deinstall kills both tables.
 - **After a filter reload (D5).** The rule hook's shutdown function calls Core's `FilterReloaded` instead of sending
-  `SIGUSR1`; the bouncer then reconciles at once, logging `filter reloaded: checking the tables`.
+  `SIGUSR1`; the bouncer then reconciles at once, logging `filter reloaded: checking the tables`. Every reload sends it, with
+  the bouncer on or off: the Outpost, which the call passes through, reads pf's rules again on it (issue #4723).
 - **Status (D1, D6, D7).** No status file: the bouncer publishes its status in memory, and Core's `CrowdSecStatus` answers it
   (`{"running", "status"}`), with the same fields. The Status subtab and the metrics source read it; `source_up` is `0` while
   Core runs no bouncer or does not answer.

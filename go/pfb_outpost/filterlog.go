@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
@@ -17,20 +19,21 @@ const (
 	filterWait   = 30 * time.Second // one call, past Core's own 25 s for a method
 )
 
-// filterEvery is how often the filter log is looked at. A test sets it.
-var filterEvery = time.Second
+// filterEvery is how often the filter log is looked at, and zoneFile the host's time zone. A test sets them.
+var (
+	filterEvery = time.Second
+	zoneFile    = "/etc/localtime"
+)
 
 // filterReader sends what pfBlockerNG's rules logged to Core as firewall events (#4723): it follows pf's filter log from the
 // end it has when the reader is made, and hands Core each event in log order with FirewallEvents. A call that Core did not
-// answer is repeated byte for byte, so Core knows it by its requestId and takes it once; only a Core that died between taking a
-// call and answering it leaves that one call to be taken by the next Core too.
+// answer, or cannot take now, is repeated byte for byte, so Core knows it by its requestId and takes it once; only a Core that died
+// between taking a call and answering it leaves that one call to be taken by the next Core too.
 type filterReader struct {
 	log    follower
 	rules  *ruleTable
 	send   func(ctx context.Context, body []byte) (status int, err error) // calls FirewallEvents
 	logf   func(string, ...any)
-	stream string // this Outpost's own part of the requestIds
-	calls  int
 	queue  []firewall.Event
 	lost   int        // events dropped that Core was not told of
 	call   *eventCall // under way: not answered yet
@@ -44,7 +47,7 @@ type eventCall struct {
 }
 
 func newFilterReader(path string, send func(context.Context, []byte) (int, error), logf func(string, ...any)) *filterReader {
-	r := &filterReader{log: follower{path: path}, rules: &ruleTable{pfctl: pf.run, logf: logf}, send: send, logf: logf, stream: rand.Text()}
+	r := &filterReader{log: follower{path: path}, rules: &ruleTable{pfctl: pf.run}, send: send, logf: logf}
 	r.outcome(r.log.poll(func(string) {}))
 	return r
 }
@@ -64,31 +67,35 @@ func (r *filterReader) run(ctx context.Context) {
 	}
 }
 
-// step reads what the log got since the last step and sends it, stopping at the first call Core does not take.
+// step reads what the log got since the last step and sends it, stopping at the first call that has to wait. What is over the bound
+// then is lost.
 func (r *filterReader) step(ctx context.Context) {
-	var sendErr error
-	now := time.Now()
+	r.rules.failed = nil
+	now := time.Now().In(hostZone())
 	err := r.log.poll(func(line string) {
-		e, ok := r.rules.event(ctx, line, now)
-		if !ok {
-			return
-		}
-		r.queue = append(r.queue, e)
-		if len(r.queue) >= filterBatch && sendErr == nil {
-			sendErr = r.flush(ctx)
-		}
-		if over := len(r.queue) - filterQueued; over > 0 {
-			r.queue = r.queue[over:]
-			r.lost += over
+		if e, ok := r.rules.event(ctx, line, now); ok {
+			r.queue = append(r.queue, e)
 		}
 	})
-	if sendErr == nil {
-		sendErr = r.flush(ctx)
+	sendErr := r.flush(ctx)
+	if over := len(r.queue) - filterQueued; over > 0 {
+		r.queue = r.queue[over:]
+		r.lost += over
 	}
-	if err == nil {
-		err = sendErr
+	r.outcome(cmp.Or(err, r.rules.failed, sendErr))
+}
+
+// hostZone is the zone of the log's times that name none. It is read at each step: the process keeps the zone it was started in.
+func hostZone() *time.Location {
+	data, err := os.ReadFile(zoneFile)
+	if err != nil {
+		return time.Local
 	}
-	r.outcome(err)
+	zone, err := time.LoadLocationFromTZData("host", data)
+	if err != nil {
+		return time.Local
+	}
+	return zone
 }
 
 // outcome logs a step's failure, once until it changes.
@@ -115,11 +122,11 @@ func (r *filterReader) flush(ctx context.Context) error {
 		switch {
 		case err != nil:
 			return err
-		case status == http.StatusBadRequest: // it never takes this one
-			r.logf("Core refused %d firewall events", r.call.gone)
+		case status == http.StatusServiceUnavailable:
+			return errors.New("Core cannot take them now")
+		case status != http.StatusOK: // a repeat gets the same answer
+			r.logf("Core answered %d to %d firewall events, which are lost", status, r.call.gone)
 			r.lost += r.call.gone
-		case status != http.StatusOK:
-			return fmt.Errorf("Core answered %d", status)
 		}
 		r.call = nil
 	}
@@ -129,12 +136,11 @@ func (r *filterReader) flush(ctx context.Context) error {
 // next makes the call of the oldest events in the queue.
 func (r *filterReader) next() {
 	n := min(len(r.queue), filterBatch)
-	r.calls++
 	body, _ := json.Marshal(struct { // plain data: it always marshals
 		RequestID string           `json:"requestId"`
 		Lost      int              `json:"lost"`
 		Events    []firewall.Event `json:"events"`
-	}{fmt.Sprintf("%s-%d", r.stream, r.calls), r.lost, r.queue[:n]})
+	}{rand.Text(), r.lost, r.queue[:n]})
 	r.call = &eventCall{body: body, gone: n + r.lost}
 	r.queue = r.queue[n:]
 	r.lost = 0

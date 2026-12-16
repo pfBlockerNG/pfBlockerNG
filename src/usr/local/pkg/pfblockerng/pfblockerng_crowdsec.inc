@@ -541,13 +541,27 @@ function pfb_crowdsec_rule_families(array $s): array {
  * none left gets no rules), each with its fixed tracker (#4159), `log` and `tag` when set. A rule's name is its first label, which
  * pfSense CE's firewall log shows, and again a `descr=` label, which pfSense versions with keyed labels show. A stored tag the
  * Settings would refuse is left out: it reaches the ruleset verbatim.
- * The tables are never declared: the bouncer creates them. The reload kills them (#4070), so the first call that returns rules
- * registers pfb_crowdsec_filter_reloaded() to run when this process ends, after the kill.
+ * The tables are never declared: the bouncer creates them. The reload kills them (#4070), so the first call registers
+ * pfb_crowdsec_filter_reloaded() to run when this process ends, after the kill. It does so whether or not the bouncer should run: the
+ * Outpost reads pf's rules again on the same notice (#4723).
  */
 function pfb_crowdsec_rules(string $type): string {
 	static $registered = FALSE;
 
-	if ($type !== 'pfearly' || !pfb_crowdsec_should_run()) {
+	if ($type !== 'pfearly') {
+		return '';
+	}
+	if (!$registered) {
+		// Only the reload's own process tells Core: a process it forks inherits the shutdown function
+		$pid = getmypid();
+		register_shutdown_function(static function () use ($pid): void {
+			if (getmypid() === $pid) {
+				pfb_crowdsec_filter_reloaded();
+			}
+		});
+		$registered = TRUE;
+	}
+	if (!pfb_crowdsec_should_run()) {
 		return '';
 	}
 	$s = pfb_crowdsec_settings();
@@ -564,16 +578,6 @@ function pfb_crowdsec_rules(string $type): string {
 		$out = (string) pfb_crowdsec_rule_name($id['out']);
 		$rules .= "block drop in{$log} quick{$on} {$af} from <{$table}> to any label \"{$in}\" label \"descr={$in}\" ridentifier {$id['in']}{$tag}\n"
 		    . "block drop out{$log} quick{$on} {$af} from any to <{$table}> label \"{$out}\" label \"descr={$out}\" ridentifier {$id['out']}{$tag}\n";
-	}
-	if ($rules !== '' && !$registered) {
-		// Only the reload's own process tells Core: a process it forks inherits the shutdown function
-		$pid = getmypid();
-		register_shutdown_function(static function () use ($pid): void {
-			if (getmypid() === $pid) {
-				pfb_crowdsec_filter_reloaded();
-			}
-		});
-		$registered = TRUE;
 	}
 	return $rules;
 }
@@ -652,8 +656,9 @@ function pfb_crowdsec_rule_name(int $tracker): ?string {
 }
 
 /**
- * After a filter reload (D5), which empties the bouncer's tables: Core has the bouncer refill them from memory at once. A Core that does
- * not answer within 2 s costs at most one pull: the bouncer's next one reconciles.
+ * After a filter reload (D5), which empties the bouncer's tables: Core has the bouncer refill them from memory at once, and the Outpost,
+ * which the call passes through, reads pf's rules again for the filter log's events (#4723). A Core that does not answer within 2 s costs
+ * the bouncer at most one pull: its next one reconciles.
  *
  * @param ?callable $call pfb_core_call() by default (a test seam)
  */

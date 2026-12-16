@@ -86,9 +86,9 @@ func TestAnUnfinishedLineWaitsForItsEnd(t *testing.T) {
 	r.reopen()
 	r.want()
 	line := fl(12)
-	r.write(fl(1) + line[:20])
+	r.write(fl(1) + line[:len(line)-2])
 	r.want("1")
-	r.write(line[20:])
+	r.write(line[len(line)-2:])
 	r.want("12")
 }
 
@@ -152,14 +152,19 @@ func TestATruncatedLogIsReadFromItsStart(t *testing.T) {
 	r.want("3")
 }
 
-func TestAnOverlongLineIsSkippedWhole(t *testing.T) {
+// A first look that fails is no look: the next one starts at the end, not with the lines of before.
+func TestAFirstLookThatFailsDoesNotCount(t *testing.T) {
 	r := newLogRig(t)
+	r.f.path = filepath.Join(r.path, "below-a-file")
 	r.reopen()
+	r.write(fl(1))
+	if err := r.f.poll(func(string) {}); err == nil {
+		t.Fatal("a path below a file can be looked at")
+	}
+	r.f.path = r.path
 	r.want()
-	r.write("filterlog]: " + strings.Repeat("x", 3*maxLogLine))
-	r.want()
-	r.write(strings.Repeat("filterlog]: ", maxLogLine) + "\n" + fl(1))
-	r.want("1")
+	r.write(fl(2))
+	r.want("2")
 }
 
 func TestABacklogLargerThanOneReadIsGivenWhole(t *testing.T) {

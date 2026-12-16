@@ -36,7 +36,10 @@ type readerRig struct {
 func newReaderRig(t *testing.T) *readerRig {
 	t.Helper()
 	r := &readerRig{logRig: newLogRig(t)}
-	r.reader = newFilterReader(r.path, func(_ context.Context, body []byte) (int, error) {
+	r.reader = newFilterReader(r.path, func(ctx context.Context, body []byte) (int, error) {
+		if _, bounded := ctx.Deadline(); !bounded {
+			t.Error("a call that Core never answers would hold up the reader for good")
+		}
 		var c coreCall
 		if err := json.Unmarshal(body, &c); err != nil {
 			t.Errorf("Core cannot read %s: %v", body, err)
@@ -167,22 +170,62 @@ func TestABurstOverTheBoundIsSentWhileItIsRead(t *testing.T) {
 	}
 }
 
-// A call Core refuses for good does not hold up the ones after it: its events count as lost.
-func TestARefusedCallIsCountedAndPassed(t *testing.T) {
-	r := newReaderRig(t)
-	r.answer = func(c coreCall) (int, error) {
-		if c.Events[0].Ports.Source == 1 {
-			return http.StatusBadRequest, nil
+// A call Core answers with a refusal or a failure does not hold up the ones after it, since Core gives a repeat the same answer: its
+// events count as lost, and so do the lost ones it told of.
+func TestACallCoreFailsIsCountedAndPassed(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError} {
+		r := newReaderRig(t)
+		r.answer = func(c coreCall) (int, error) {
+			if c.Events[0].Ports.Source <= filterBatch+1 {
+				return status, nil
+			}
+			return http.StatusOK, nil
 		}
-		return http.StatusOK, nil
+		r.block(1, 2*filterBatch+2)
+		r.reader.step(t.Context())
+		if len(r.calls) != 3 {
+			t.Fatalf("%d: %d calls, want 3", status, len(r.calls))
+		}
+		if c := r.calls[2]; c.Lost != 2*filterBatch || len(c.Events) != 2 {
+			t.Errorf("%d: the last call has %d events and %d lost, want 2 and %d", status, len(c.Events), c.Lost, 2*filterBatch)
+		}
 	}
-	r.block(1, filterBatch+2)
+}
+
+// A host whose time zone was changed has the new one's times in its log, and the process still the old one's.
+func TestTheLogsTimesAreInTheHostsZone(t *testing.T) {
+	zone, err := os.ReadFile("/usr/share/zoneinfo/Asia/Kolkata")
+	if err != nil {
+		t.Skipf("the host has no zoneinfo: %v", err)
+	}
+	old := zoneFile
+	t.Cleanup(func() { zoneFile = old })
+	zoneFile = filepath.Join(t.TempDir(), "localtime")
+	r := newReaderRig(t)
+	if err := os.WriteFile(zoneFile, zone, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kolkata := time.FixedZone("", 5*3600+1800)
+	when := time.Now().Add(-time.Minute).In(kolkata).Truncate(time.Second)
+	r.write(when.Format("Jan _2 15:04:05") + " pfSense filterlog[1]: " + blockedTCP + "\n")
 	r.reader.step(t.Context())
-	if len(r.calls) != 2 {
-		t.Fatalf("%d calls, want 2", len(r.calls))
+	if len(r.calls) != 1 || !r.calls[0].Events[0].Time.Equal(when) {
+		t.Errorf("calls %+v, want one event of %v", r.calls, when)
 	}
-	if c := r.calls[1]; c.Lost != filterBatch || len(c.Events) != 2 {
-		t.Errorf("the second call has %d events and %d lost, want 2 and %d", len(c.Events), c.Lost, filterBatch)
+}
+
+// The step after one whose pfctl failed asks it again.
+func TestAFailedReadOfTheRulesEndsWithItsStep(t *testing.T) {
+	r := newReaderRig(t)
+	out, runs := "", 0
+	r.reader.rules = rigRules(t, &out, &runs)
+	r.block(1, 2)
+	r.reader.step(t.Context())
+	out = recordedRules
+	r.block(3, 1)
+	r.reader.step(t.Context())
+	if got := r.took(0); !slices.Equal(got, []int{3}) || runs != 2 {
+		t.Errorf("Core got %v after %d runs of pfctl, want the second step's line after 2", got, runs)
 	}
 }
 

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"bytes"
+	"bufio"
 	"errors"
 	"io"
 	"io/fs"
@@ -9,13 +9,10 @@ import (
 	"strings"
 )
 
-// maxLogLine is the longest line the follower gives out: filterlog's own are a few hundred bytes. A longer one is skipped whole.
-const maxLogLine = 4096
-
 // follower gives out the lines of a log that syslogd writes and newsyslog rotates, from the end the file had at its first poll.
 type follower struct {
 	path  string
-	polls bool       // polled before: a file that appears from then on is read from its start
+	polls bool       // looked at path before: a file that appears from then on is read from its start
 	files []*logFile // the one at path last, before it the one it replaced, which syslogd may still write to
 }
 
@@ -23,17 +20,15 @@ type follower struct {
 type logFile struct {
 	f       *os.File
 	info    fs.FileInfo
-	off     int64
-	rest    []byte // the start of a line whose end is not written yet
-	skip    bool   // rest was over maxLogLine: drop what follows up to the line's end
+	r       *bufio.Reader
+	off     int64  // what was read of it
+	rest    string // the start of a line whose end is not written yet
 	written bool   // syslogd wrote here: the file has a filterlog line, not newsyslog's own first line alone
 }
 
 // poll gives every line that was completed since the last poll to line. After a rotation syslogd goes on in the old file until
 // newsyslog's HUP reaches it, so the old one is read on until syslogd has written to the new one, and once more after that.
 func (t *follower) poll(line func(string)) error {
-	first := !t.polls
-	t.polls = true
 	moved := len(t.files) == 2 && t.files[1].written
 	for _, l := range t.files {
 		if err := l.read(line); err != nil {
@@ -45,6 +40,7 @@ func (t *follower) poll(line func(string)) error {
 	}
 	now, err := os.Stat(t.path)
 	if errors.Is(err, fs.ErrNotExist) {
+		t.polls = true
 		return nil // not written yet, or newsyslog is about to make it
 	}
 	if err != nil {
@@ -57,14 +53,15 @@ func (t *follower) poll(line func(string)) error {
 	if err != nil {
 		return err
 	}
-	l := &logFile{f: f}
-	if l.info, err = f.Stat(); err != nil {
+	l := &logFile{f: f, r: bufio.NewReader(f)}
+	if l.info, err = f.Stat(); err == nil && !t.polls {
+		l.off, err = f.Seek(0, io.SeekEnd)
+	}
+	if err != nil {
 		_ = f.Close()
 		return err
 	}
-	if first {
-		l.off = l.info.Size()
-	}
+	t.polls = true
 	t.files = append(t.files, l)
 	if len(t.files) > 2 { // rotated twice: syslogd had its HUP for the first
 		t.drop()
@@ -85,42 +82,25 @@ func (l *logFile) read(line func(string)) error {
 		return err
 	}
 	if now.Size() < l.off {
-		l.off, l.rest, l.skip = 0, nil, false
+		if _, err := l.f.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		l.off, l.rest = 0, ""
 	}
-	buf := make([]byte, 64<<10)
 	for {
-		n, err := l.f.ReadAt(buf, l.off)
-		l.off += int64(n)
-		l.split(buf[:n], line)
+		text, err := l.r.ReadString('\n')
+		l.off += int64(len(text))
+		l.rest += text
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
+		l.written = l.written || strings.Contains(l.rest, "filterlog")
+		line(strings.TrimSuffix(l.rest, "\n"))
+		l.rest = ""
 	}
-}
-
-// split gives the lines that b completes and keeps the start of the one it does not.
-func (l *logFile) split(b []byte, line func(string)) {
-	for {
-		end := bytes.IndexByte(b, '\n')
-		if end < 0 {
-			break
-		}
-		if !l.skip && len(l.rest)+end <= maxLogLine {
-			text := string(l.rest) + string(b[:end])
-			l.written = l.written || strings.Contains(text, "filterlog")
-			line(text)
-		}
-		l.rest, l.skip = nil, false
-		b = b[end+1:]
-	}
-	if l.skip = l.skip || len(l.rest)+len(b) > maxLogLine; l.skip {
-		l.rest = nil
-		return
-	}
-	l.rest = append(l.rest, b...)
 }
 
 func (t *follower) close() {

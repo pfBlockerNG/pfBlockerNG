@@ -1197,8 +1197,9 @@ The change lasts through a restart of pfB-DNS inside Core, an Update and a setti
 
 Privileged; not mutating. Issue #4303 slice C: pfSense reloaded its filter, which empties the CrowdSec bouncer's tables. The running
 bouncer checks them at once and refills a missing or short one from memory, with no LAPI request; with no bouncer running it is a
-no-op. The reply does not wait for the check. The bouncer's rule hook sends it when the reload's PHP process ends; a missed one costs
-at most one pull, which reconciles the tables too.
+no-op. The reply does not wait for the check. The bouncer's rule hook sends it when the PHP process of any reload ends, with the bouncer on
+or off, since the Outpost reads pf's rules again on it ([FirewallEvents](#firewallevents)). A missed one costs the bouncer at most one
+pull, which reconciles the tables too.
 
 ### FirewallEvents
 
@@ -1230,13 +1231,17 @@ cutover (issue #4725) the PHP filterlog daemon logs these packets. The Outpost:
 
 - **Follows the log** from the end it has when the Outpost starts, looking every second. After a rotation it reads the old file on until
   syslogd has written to the new one. A log that appears later, or was emptied, is read from its start. It starts no `tail` or `clog`.
+  Two cases lose lines without counting them: a log that is emptied and grows past its old length between two looks, and a file
+  that is rotated away a second time before it was looked at.
+- **Reads the times** that name no zone in the zone `/etc/localtime` has at that look, so a changed time zone needs no restart.
 - **Knows the rules** by tracker and action from `pfctl -vvsr`, which it reads again for a tracker it does not know, once each, and after
-  each [FilterReloaded](#filterreloaded) that passes through it.
-- **Sends** at most 500 events a call, in log order. It repeats a call Core did not answer byte for byte, each second, so its
+  each [FilterReloaded](#filterreloaded) that passes through it. When `pfctl` fails, the rules it read before stand, and it runs
+  again in the next second.
+- **Sends** at most 500 events a call, in log order. It repeats a call that Core did not answer, or answered with `unavailable`, byte for byte, each second, so its
   `requestId` keeps Core from taking it twice. Only a Core that dies after taking a call and before answering it leaves that call to be taken again by
   the next Core, which remembers no `requestId`.
 - **While Core is down or slow** keeps the newest 10000 events beside the call under way, and counts the older ones it drops in `lost`.
-  A call Core refuses counts too. Events the Outpost holds when it stops, and lines written while it does not run, are not sent.
+  A call that gets any other error counts too, since a repeat would get the same answer. Events the Outpost holds when it stops, and lines written while it does not run, are not sent.
 
 ### CrowdSecStatus
 

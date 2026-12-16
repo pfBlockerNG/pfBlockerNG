@@ -84,8 +84,9 @@ func TestFirewallEventsRefusesACallWithABadEvent(t *testing.T) {
 	wantError(t, h.post("/v1/FirewallEvents", `{"requestId":"a-3","lost":-1}`), 400, codeInvalidArgument, "lost")
 }
 
-// Scenario (#4723): a Core with no consumer takes no events, so the driver keeps them.
-func TestFirewallEventsWithoutAConsumerIsUnavailable(t *testing.T) {
-	h, _ := eventsCore(t, nil)
-	wantError(t, h.post("/v1/FirewallEvents", eventsBody(t, "a-1", 0, blocked("198.51.100.1"))), 503, codeUnavailable)
+// Scenario (#4723): Core as it runs today has no consumer and takes no events, so the driver keeps them.
+func TestTheRunningCoreTakesNoFirewallEventsYet(t *testing.T) {
+	c := startCore(t, scratchDir(t))
+	c.initialize()
+	wantError(t, c.post("FirewallEvents", eventsBody(t, "a-1", 0, blocked("198.51.100.1"))), 503, codeUnavailable)
 }

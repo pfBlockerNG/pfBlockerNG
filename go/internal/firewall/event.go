@@ -63,6 +63,9 @@ const (
 	Destination Side = "destination"
 )
 
+// TCP is the protocol that has flags.
+const TCP = 6
+
 // maxText bounds each text of an event.
 const maxText = 64
 
@@ -71,6 +74,8 @@ func (e *Event) Check() error {
 	switch {
 	case e.Time.IsZero():
 		return errors.New("time: missing")
+	case e.Rule.ID == "" || e.Rule.List == "" || e.Interface == "" || e.Protocol.Name == "":
+		return errors.New("rule.id, rule.list, interface, protocol.name: one is missing")
 	case e.Rule.Side != Source && e.Rule.Side != Destination:
 		return errors.New("rule.side: neither source nor destination")
 	case e.Action != Block && e.Action != Permit && e.Action != Match:
@@ -81,14 +86,15 @@ func (e *Event) Check() error {
 		return errors.New("source, destination: an address is missing")
 	case e.Source.Is4() != e.Destination.Is4():
 		return errors.New("source, destination: of two address families")
-	case len(e.Detail) > 2:
-		return errors.New("detail: more than two")
+	case e.Source.Zone() != "" || e.Destination.Zone() != "":
+		return errors.New("source, destination: an address names a zone")
+	case e.TCPFlags != "" && e.Protocol.Number != TCP:
+		return errors.New("tcpFlags: the protocol is not TCP")
+	case len(e.Detail) > 2 || len(e.Detail) > 0 && e.Ports != nil:
+		return errors.New("detail: more than two, or beside ports")
 	}
-	for _, t := range []struct{ name, text string }{{"rule.id", e.Rule.ID}, {"rule.list", e.Rule.List}, {"interface", e.Interface},
-		{"protocol.name", e.Protocol.Name}} {
-		if t.text == "" {
-			return fmt.Errorf("%s: missing", t.name)
-		}
+	if _, err := e.Time.MarshalText(); err != nil { // JSON has no such time
+		return fmt.Errorf("time: %w", err)
 	}
 	for _, t := range append([]string{e.Rule.ID, e.Rule.List, e.Interface, e.Protocol.Name, e.TCPFlags}, e.Detail...) {
 		if len(t) > maxText || strings.ContainsFunc(t, func(r rune) bool { return r <= ' ' || r > '~' }) {

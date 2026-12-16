@@ -33,36 +33,35 @@ type ruleKey struct {
 }
 
 // ruleTable knows which of pf's rules are pfBlockerNG's, by tracker and action. It reads the rules again for a tracker and action
-// it does not know, once each until a reload: lines of an anchor's rules carry trackers that pfctl does not list.
+// it does not know, once each, and after a reload: lines of an anchor's rules carry trackers that pfctl does not list.
 type ruleTable struct {
 	pfctl   func(ctx context.Context, args ...string) ([]byte, error)
-	logf    func(string, ...any)
 	rules   map[ruleKey]firewall.Rule // no list: not pfBlockerNG's
 	unknown map[ruleKey]bool          // pf did not have them
 	stale   atomic.Bool
+	failed  error // pfctl's, in this step of the reader: it is asked again in the next
 }
 
 // reloaded has the next line read pf's rules again: a tracker may be new, or its rule on another list.
 func (r *ruleTable) reloaded() { r.stale.Store(true) }
 
 func (r *ruleTable) find(ctx context.Context, k ruleKey) (firewall.Rule, bool) {
-	if r.stale.Swap(false) {
-		r.rules, r.unknown = nil, nil
-	}
 	rule, known := r.rules[k]
-	if !known && !r.unknown[k] {
-		out, err := r.pfctl(ctx, "-vvsr")
-		if err != nil {
-			r.logf("cannot read pf's rules, so a filter log line is passed over: %v", err)
-			return rule, false
+	if r.failed == nil && (r.stale.Load() || !known && !r.unknown[k]) {
+		reloaded := r.stale.Swap(false) // before pfctl: a reload during it needs another look
+		var out []byte
+		if out, r.failed = r.pfctl(ctx, "-vvsr"); r.failed != nil {
+			if reloaded {
+				r.reloaded()
+			}
+			return rule, rule.List != ""
 		}
 		r.rules = parseRules(out)
-		if rule, known = r.rules[k]; !known {
-			if r.unknown == nil {
-				r.unknown = map[ruleKey]bool{}
-			}
-			r.unknown[k] = true
+		if r.unknown == nil {
+			r.unknown = map[ruleKey]bool{}
 		}
+		rule, known = r.rules[k]
+		r.unknown[k] = !known
 	}
 	return rule, rule.List != ""
 }
@@ -90,9 +89,7 @@ func parseRules(out []byte) map[ruleKey]firewall.Rule {
 				rule.Side = firewall.Destination
 			}
 		}
-		if rules[k].List == "" { // pf makes several rules of one that names several interfaces
-			rules[k] = rule
-		}
+		rules[k] = rule // pf makes several alike of one that names several interfaces
 	}
 	return rules
 }
@@ -122,12 +119,7 @@ func (r *ruleTable) event(ctx context.Context, line string, now time.Time) (fire
 	if !ok {
 		return firewall.Event{}, false
 	}
-	field := func(i int) string {
-		if i < len(d) {
-			return d[i]
-		}
-		return ""
-	}
+	d = append(d, "", "", "", "") // a line may end after the addresses
 	protocol, err := strconv.ParseUint(d[number], 10, 8)
 	if err != nil {
 		return firewall.Event{}, false
@@ -136,15 +128,15 @@ func (r *ruleTable) event(ctx context.Context, line string, now time.Time) (fire
 		Protocol: firewall.Protocol{Number: uint8(protocol), Name: d[name]}}
 	e.Source, _ = netip.ParseAddr(d[src]) // one that does not parse is missing: Check refuses it
 	e.Destination, _ = netip.ParseAddr(d[src+1])
-	from, ferr := strconv.ParseUint(field(after), 10, 16)
-	to, terr := strconv.ParseUint(field(after+1), 10, 16)
+	from, ferr := strconv.ParseUint(d[after], 10, 16)
+	to, terr := strconv.ParseUint(d[after+1], 10, 16)
 	if ferr == nil && terr == nil {
 		e.Ports = &firewall.Ports{Source: uint16(from), Destination: uint16(to)}
-	} else if field(after) != "" || field(after+1) != "" {
-		e.Detail = []string{field(after), field(after + 1)}
+	} else if d[after] != "" || d[after+1] != "" {
+		e.Detail = []string{d[after], d[after+1]}
 	}
-	if strings.EqualFold(e.Protocol.Name, "tcp") { // IPv6 lines have it in capitals
-		e.TCPFlags = field(flags)
+	if protocol == firewall.TCP {
+		e.TCPFlags = d[flags]
 	}
 	return e, e.Check() == nil
 }

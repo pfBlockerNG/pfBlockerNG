@@ -36,7 +36,7 @@ const recordedRules = `@0 scrub from any to <vpn_networks:*> fragment no reassem
 
 // rigRules is a ruleTable over out, which the test may change, counting pfctl's runs.
 func rigRules(t *testing.T, out *string, runs *int) *ruleTable {
-	return &ruleTable{logf: t.Logf, pfctl: func(_ context.Context, args ...string) ([]byte, error) {
+	return &ruleTable{pfctl: func(_ context.Context, args ...string) ([]byte, error) {
 		if got := strings.Join(args, " "); got != "-vvsr" {
 			t.Errorf("pfctl %s, want pfctl -vvsr", got)
 		}
@@ -110,6 +110,8 @@ func TestOtherFormsOfALine(t *testing.T) {
 	esp.Protocol, esp.Ports, esp.TCPFlags, esp.Detail = firewall.Protocol{Number: 50, Name: "esp"}, nil, "", []string{"datalength=40", ""}
 	not := in
 	not.Rule, not.Destination = firewall.Rule{ID: "1770000004", List: "pfB_Rec_v4", Side: firewall.Source}, netip.MustParseAddr("203.0.113.9")
+	noCount := withPorts(ev(at(9, 40, 1), "177400602", "crowdsec_v6", firewall.Destination, firewall.Block, 6, "TCP", "2001:db8::1", "2001:db8::2"), 8435, 443, "S")
+	noCount.Interface, noCount.Direction = "em0", firewall.In
 	described := in
 	described.Rule = firewall.Rule{ID: "1770000005", List: "pfB_Rec_v4", Side: firewall.Source}
 	for name, c := range map[string]struct {
@@ -119,8 +121,10 @@ func TestOtherFormsOfALine(t *testing.T) {
 		"a description with a tracker in it": {"Dec 16 09:40:01 pfSense filterlog[1]: " + strings.Replace(blockedTCP, "177400401", "1770000005", 1), described},
 		"RFC 5424": {"<134>1 2026-12-16T09:40:01.250000+02:00 pfSense.home.arpa filterlog 68428 - - " + blockedTCP,
 			when(in, time.Date(2026, 12, 16, 7, 40, 1, 250e6, time.UTC))},
-		"a one-digit day":       {"Dec  6 09:40:01 pfSense filterlog[1]: " + blockedTCP, when(in, time.Date(2026, 12, 6, 9, 40, 1, 0, time.Local))},
-		"a carriage return":     {"Dec 16 09:40:01 pfSense filterlog[1]: " + blockedTCP + "\r", in},
+		"a one-digit day":   {"Dec  6 09:40:01 pfSense filterlog[1]: " + blockedTCP, when(in, time.Date(2026, 12, 6, 9, 40, 1, 0, time.Local))},
+		"a carriage return": {"Dec 16 09:40:01 pfSense filterlog[1]: " + blockedTCP + "\r", in},
+		"a table without a count": {"Dec 16 09:40:01 pfSense filterlog[1]: " + strings.NewReplacer("177400401", "177400602", ",in,4,0x0,,64,0,0,DF,6,tcp,60,", ",in,6,0x00,0x00000,64,TCP,6,60,",
+			"192.0.2.10", "2001:db8::1", "192.168.89.15", "2001:db8::2").Replace(blockedTCP), noCount},
 		"an unreadable time":    {"Dez 16 09:40:01 pfSense filterlog[1]: " + blockedTCP, when(in, readAt)},
 		"a protocol sans ports": {"Dec 16 09:40:01 pfSense filterlog[1]: 1,,,177400401,em0,match,block,in,4,0x0,,64,0,0,DF,50,esp,60,192.0.2.10,192.168.89.15,datalength=40", esp},
 		"a negated list":        {"Dec 16 09:40:01 pfSense filterlog[1]: " + strings.NewReplacer("177400401", "1770000004", "192.168.89.15", "203.0.113.9").Replace(blockedTCP), not},
@@ -234,16 +238,30 @@ func TestAReloadForgetsWhatTheRulesWere(t *testing.T) {
 	}
 }
 
-// A pfctl that fails once does not make the tracker unknown for good.
-func TestAFailedReadOfTheRulesIsTriedAgain(t *testing.T) {
+// A pfctl that fails is asked once a step, whatever the lines; the rules read before stand until it answers.
+func TestAFailedReadOfTheRulesIsTriedAgainInTheNextStep(t *testing.T) {
+	const head = "Dec 16 09:40:01 pfSense filterlog[1]: "
 	out, runs := "", 0
 	r := rigRules(t, &out, &runs)
-	line := "Dec 16 09:40:01 pfSense filterlog[1]: " + blockedTCP
-	if _, ok := r.event(t.Context(), line, readAt); ok {
-		t.Fatal("made an event without rules")
+	for range 3 {
+		if _, ok := r.event(t.Context(), head+blockedTCP, readAt); ok {
+			t.Fatal("made an event without rules")
+		}
 	}
-	out = recordedRules
-	if _, ok := r.event(t.Context(), line, readAt); !ok {
-		t.Error("the line after pfctl's failure makes no event")
+	if runs != 1 || r.failed == nil {
+		t.Errorf("pfctl ran %d times in one step, want once (its error: %v)", runs, r.failed)
+	}
+	out, r.failed = recordedRules, nil
+	if _, ok := r.event(t.Context(), head+blockedTCP, readAt); !ok {
+		t.Error("the line of the step after pfctl's failure makes no event")
+	}
+	r.reloaded()
+	out = ""
+	if _, ok := r.event(t.Context(), head+blockedTCP, readAt); !ok || r.failed == nil {
+		t.Errorf("a failed read after a reload dropped the rules known before (its error: %v)", r.failed)
+	}
+	out, r.failed = strings.ReplaceAll(recordedRules, "crowdsec_v4", "pfB_Moved_v4"), nil
+	if got, ok := r.event(t.Context(), head+blockedTCP, readAt); !ok || got.Rule.List != "pfB_Moved_v4" {
+		t.Errorf("after the failed read the reload is forgotten: list %q (%t)", got.Rule.List, ok)
 	}
 }
