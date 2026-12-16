@@ -173,3 +173,38 @@ func TestLinesFromSeveralGoroutinesAllArrive(t *testing.T) {
 		t.Errorf("syslog got %v and the fallback %q; want 8 different lines and nothing", got, fallback.String())
 	}
 }
+
+// The security events' log (#4724) writes its fields as they come, whatever its message, quotes a value that would be read as more
+// than one, and keeps the line one line and, for an interface, ASCII.
+func TestASecurityEventIsItsFields(t *testing.T) {
+	path := socketPath(t)
+	conn := listen(t, path)
+	h := SecurityEvents(func() bool { return true })
+	h.Socket = path
+	slog.New(h).Info("{act}", "act", "block", "n", 3, "eval", "a=\"b\"\r\nc", "empty", "", "listener_interface", "B\u00fc/\\\"\U0001f600")
+	want := `<182>`
+	got := next(t, conn)
+	if text := `]: act=block n=3 eval="a=\"b\" c" empty= listener_interface="B\u00fc/\\\"\ud83d\ude00"` + "\n"; !strings.HasPrefix(got, want) ||
+		!strings.Contains(got, " pfblockerng[") || !strings.HasSuffix(got, text) {
+		t.Errorf("datagram = %q; want priority %s, tag pfblockerng and text %q", got, want, text)
+	}
+}
+
+// While its toggle is off a security event is neither made text nor sent; the toggle counts at once.
+func TestASecurityEventThatIsOffIsNeverMadeText(t *testing.T) {
+	path := socketPath(t)
+	conn := listen(t, path)
+	on, times := false, 0
+	h := SecurityEvents(func() bool { return on })
+	h.Socket = path
+	log := slog.New(h)
+	log.Info("", "v", rendered{&times})
+	if times != 0 {
+		t.Errorf("%d values made text while the log is off", times)
+	}
+	on = true
+	log.Info("", "v", rendered{&times})
+	if got := next(t, conn); times != 1 || !strings.HasSuffix(got, "]: v=value\n") {
+		t.Errorf("first datagram %q, %d values made text; want the line sent once it is on", got, times)
+	}
+}
