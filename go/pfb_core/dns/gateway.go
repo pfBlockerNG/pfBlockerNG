@@ -51,7 +51,7 @@ func sameListeners(a, b *Config) bool {
 }
 
 // Binder hands pfB-DNS the sockets it serves (#4303): on pfSense the Outpost, which binds them as root from config.xml and the
-// interfaces' addresses, never from what Core asks. Up says the gateway may serve now (in Standalone its decider booted: the
+// interfaces' addresses, never from what Core asks; on a platform without an Outpost Core's own (#4740), which touches no Unbound. Up says the gateway may serve now (in Standalone its decider booted: the
 // Outpost stops Unbound before it binds port 53) and returns what it handed. Asked again while nothing changed, it hands the same
 // sockets, and the certificate as it is then. Down says the gateway serves no more: its sockets close, and Unbound comes back as
 // the platform has it.
@@ -62,7 +62,8 @@ type Binder interface {
 
 // Handed is a Binder's answer: every DNS socket bound, as files of their own (kinds udp and tcp: plain DNS; dot, doh, doq), the
 // refusals by "<kind> <addr>" (plain DNS as "udp+tcp"), and with a TLS socket among them the certificate DoT, DoH and DoQ serve
-// (the chain, then the key, as PEM; the Binder reads it, so that Core never reads the root-only key), or why there is none.
+// (the chain, then the key, as PEM; the Binder reads it, so that on pfSense Core never reads the root-only key), or why there is
+// none.
 type Handed struct {
 	Sockets []Socket
 	Refused map[string]string

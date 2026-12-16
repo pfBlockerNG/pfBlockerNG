@@ -1,0 +1,283 @@
+// Core without the Outpost's link binds pfB-DNS's listeners itself (#4740): its settings are settings.json and its platform
+// document dns_platform.json, both in the state directory.
+package main
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"math/big"
+	"net"
+	"net/netip"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+)
+
+// overrideA is the host override router.example.
+var overrideA = netip.MustParseAddr("192.0.2.53")
+
+// storeOwnSettings writes settings.json at revision: pfBlockerNG, pfB-DNS and DNSBL on, pfB-DNS on loopback in Unbound mode, with
+// pfbdns over the pfbdns settings. A test writes the file, as the platform would: pfbdns is read-only through the API.
+func storeOwnSettings(t *testing.T, state string, revision int, pfbdns map[string]any) {
+	t.Helper()
+	over := map[string]map[string]any{"dns": {"pfbDnsEnabled": true}, "maintenance": {"enabled": true},
+		"policy/dnsbl": {"enabled": true}, "pfbdns": {"interfaces": "lo0"}}
+	for name, v := range pfbdns {
+		over["pfbdns"][name] = v
+	}
+	projections := map[string]any{}
+	for _, p := range settings.Production().Projections {
+		projections[p.ID] = map[string]any{"values": projectionDefaults(t, p.ID, over[p.ID])}
+	}
+	b, err := json.Marshal(map[string]any{"format": 1, "revision": revision, "projections": projections})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaceFile(t, filepath.Join(state, "settings.json"), string(b), 0o600)
+}
+
+// storeOwnPlatform writes dns_platform.json: plain DNS on port, Unbound's backend at upstream, and one host override.
+func storeOwnPlatform(t *testing.T, state string, port int, upstream string) {
+	t.Helper()
+	_, backend, _ := net.SplitHostPort(upstream)
+	doc := platform.Document{Version: platform.Version}
+	doc.DNS.SetFacts(dnslisten.Facts{
+		Interfaces:    map[string]dnslisten.Interface{"lo0": {State: "up", Addresses: []string{"127.0.0.1"}}},
+		Resolver:      dnslisten.Resolver{Enabled: true, Port: strconv.Itoa(port), BackendPort: backend, Loopback: "127.0.0.1"},
+		HostOverrides: []dnslisten.HostOverride{{Host: "router", Domain: "example", Addresses: []string{overrideA.String()}}},
+	}, nil)
+	b, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaceFile(t, filepath.Join(state, "dns_platform.json"), string(b), 0o600)
+}
+
+// startOwnCore starts a Core with no job link that hosts pfB-DNS, and waits until it serves. It returns Unbound's fake backend too.
+func startOwnCore(t *testing.T, pfbdns map[string]any, extra ...string) (*dnsHost, string) {
+	t.Helper()
+	dir := scratchDir(t)
+	state := filepath.Join(dir, "state")
+	writeSnapshot(t, filepath.Join(state, "dnsbl.snapshot"), blockingSet("blocked.example"))
+	upstream := fakeResolver(t)
+	storeOwnSettings(t, state, 1, pfbdns)
+	storeOwnPlatform(t, state, freeDNSPort(t), upstream)
+	h := &dnsHost{dir: dir, runningCore: startCore(t, dir, append(dnsPaths(t, dir), extra...)...)}
+	if strings.Contains(h.stderr.String(), "pfB-DNS does not serve") {
+		t.Fatalf("Core without the Outpost serves no DNS")
+	}
+	waitFor(t, func() bool { return h.ready() })
+	h.addr = lastListener(t, h.runningCore)
+	return h, upstream
+}
+
+// askTCP is ask over TCP: the addresses of the A answer for name.
+func (h *dnsHost) askTCP(name string) []netip.Addr {
+	h.t.Helper()
+	r := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", h.addr)
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
+	defer cancel()
+	got, err := r.LookupNetIP(ctx, "ip4", name+".")
+	if err != nil {
+		h.t.Fatalf("no answer over TCP for %s: %v", name, err)
+	}
+	return got
+}
+
+// listener is the state and reason of one listener in GetDNSStatus; "" when it is not listed.
+func (h *dnsHost) listener(kind, addr string) (state, reason string) {
+	h.t.Helper()
+	var rows []struct{ Kind, Address, State, Reason string }
+	raw := h.dnsStatus().Status["listeners"]
+	if raw == nil {
+		return "", ""
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		h.t.Fatalf("the status's listeners %s: %v", raw, err)
+	}
+	for _, r := range rows {
+		if r.Kind == kind && r.Address == addr {
+			return r.State, r.Reason
+		}
+	}
+	return "", ""
+}
+
+// starts is how many times pfB-DNS's gateway started serving.
+func (h *dnsHost) starts() int { return strings.Count(h.stderr.String(), "ready upstream ") }
+
+func loopbackAddr(port int) string { return net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) }
+
+// Scenario (#4740): given a Core with no job link, when it hosts pfB-DNS, then it answers a blocked name, a forwarded name and a host
+// override, over UDP and over TCP.
+func TestCoreWithoutTheOutpostServesDNSOnSocketsItBindsItself(t *testing.T) {
+	h, _ := startOwnCore(t, nil)
+	udp := func(name string) []netip.Addr { return h.ask(name, dnsmessage.TypeA) }
+	for transport, ask := range map[string]func(string) []netip.Addr{"udp": udp, "tcp": h.askTCP} {
+		for name, want := range map[string]netip.Addr{"blocked.example": netip.IPv4Unspecified(), "free.example": upstreamA,
+			"router.example": overrideA} {
+			if got := ask(name); !slices.Equal(got, []netip.Addr{want}) {
+				t.Errorf("%s over %s = %v, want [%v]", name, transport, got, want)
+			}
+		}
+	}
+}
+
+// Scenario (#4740): given pfB-DNS serving on sockets Core bound, when a setting that moves no listener changes, then the same gateway
+// serves on; when the plain DNS port changes, then it serves on the new one and the old one is free.
+func TestOnlyAChangeThatMovesAListenerRestartsPfbDNSOnCoresOwnSockets(t *testing.T) {
+	h, upstream := startOwnCore(t, nil)
+	if got := h.starts(); got != 1 {
+		t.Fatalf("pfB-DNS started %d times before any change, want 1", got)
+	}
+
+	storeOwnSettings(t, h.state, 2, map[string]any{"cacheMaxTime": 60})
+	h.reconfigure()
+	if got := h.starts(); got != 1 || !h.forwarded("free.example") {
+		t.Fatalf("after a change that moves no listener pfB-DNS started %d times, want 1 and the same gateway serving", got)
+	}
+
+	old := h.addr
+	port := freeDNSPort(t)
+	storeOwnPlatform(t, h.state, port, upstream)
+	h.reconfigure()
+	if h.addr = lastListener(t, h.runningCore); h.addr != loopbackAddr(port) || !h.forwarded("free.example") {
+		t.Fatalf("pfB-DNS serves on %s, want %s", h.addr, loopbackAddr(port))
+	}
+	_, oldPort, _ := net.SplitHostPort(old)
+	n, _ := strconv.Atoi(oldPort)
+	tcp, udp, err := dnslisten.ListenPlain("127.0.0.1", n)
+	if err != nil {
+		t.Fatalf("the address pfB-DNS left is not free: %v", err)
+	}
+	_, _ = tcp.Close(), udp.Close()
+}
+
+// Scenario (#4740): given DoT's address held by another program, when pfB-DNS starts, then the status lists DoT as refused with the
+// system's reason while plain DNS serves; once the address is free, the next platform notice has DoT served.
+func TestAListenerCoreCannotBindIsListedWithItsReasonWhileTheRestServe(t *testing.T) {
+	other, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	addr := other.Addr().String()
+	_, port, _ := net.SplitHostPort(addr)
+	h, _ := startOwnCore(t, map[string]any{"dot": true, "dotPort": port, "dotInterfaces": "lo0", "dnsName": "dns.example"})
+
+	if state, reason := h.listener("dot", addr); state != "refused" || !strings.Contains(reason, "address already in use") {
+		t.Fatalf("the status has DoT on %s as %q (%q), want refused with the system's reason", addr, state, reason)
+	}
+	if !h.forwarded("free.example") {
+		t.Fatal("plain DNS does not serve beside the refused DoT listener")
+	}
+
+	_ = other.Close()
+	wantJSON(t, h.post("PlatformChanged", `{}`), 200, `{}`)
+	waitFor(t, func() bool { state, _ := h.listener("dot", addr); return state == "listening" })
+}
+
+// tlsPEM writes a new self-signed certificate and its key to path, and returns the certificate.
+func tlsPEM(t *testing.T, path string) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"dns.example"},
+		NotBefore: time.Unix(0, 0), NotAfter: time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaceFile(t, path, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))+
+		string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})), 0o600)
+	return der
+}
+
+// Scenario (#4740): given a certificate file and DoT, DoH and DoQ on, when Core binds the listeners, then all three are served with that
+// certificate; when the file is renewed, then the next platform notice has the renewed one served with no restart.
+func TestCoresOwnTLSListenersServeTheCertificateFileAndItsRenewal(t *testing.T) {
+	pemFile := filepath.Join(scratchDir(t), "tls.pem")
+	first := tlsPEM(t, pemFile)
+	ports := []int{freeDNSPort(t)}
+	for len(ports) < 3 {
+		if p := freeDNSPort(t); !slices.Contains(ports, p) {
+			ports = append(ports, p)
+		}
+	}
+	on := map[string]any{"dnsName": "dns.example"}
+	for i, kind := range []string{"dot", "doh", "doq"} {
+		on[kind], on[kind+"Port"], on[kind+"Interfaces"] = true, strconv.Itoa(ports[i]), "lo0"
+	}
+	h, _ := startOwnCore(t, on, "--dns-tls-pem", pemFile)
+	for i, kind := range []string{"dot", "doh", "doq"} {
+		if state, reason := h.listener(kind, loopbackAddr(ports[i])); state != "listening" {
+			t.Errorf("the status has %s as %q (%q), want listening", kind, state, reason)
+		}
+	}
+	served := func() []byte {
+		c, err := tls.Dial("tcp", loopbackAddr(ports[0]), &tls.Config{InsecureSkipVerify: true}) // the certificate is compared below
+		if err != nil {
+			t.Fatalf("the DoT handshake: %v", err)
+		}
+		defer c.Close()
+		return c.ConnectionState().PeerCertificates[0].Raw
+	}
+	if !slices.Equal(served(), first) {
+		t.Fatal("DoT does not serve the certificate file's certificate")
+	}
+
+	renewed := tlsPEM(t, pemFile)
+	wantJSON(t, h.post("PlatformChanged", `{}`), 200, `{}`)
+	waitFor(t, func() bool { return slices.Equal(served(), renewed) })
+	if got := h.starts(); got != 1 {
+		t.Errorf("pfB-DNS started %d times, want the renewal served with no restart", got)
+	}
+}
+
+// Scenario (#4740): given DoT on and no certificate that can be read, when Core binds the listeners, then it says why, and plain DNS
+// serves.
+func TestCoresOwnListenersSayWhyThereIsNoCertificate(t *testing.T) {
+	absent := filepath.Join(scratchDir(t), "absent.pem")
+	for name, c := range map[string]struct {
+		flags []string
+		why   string
+	}{
+		"no flag":     {nil, "--dns-tls-pem"},
+		"absent file": {[]string{"--dns-tls-pem", absent}, absent + ": cannot read: no such file or directory"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := startOwnCore(t, map[string]any{"dot": true, "dotPort": strconv.Itoa(freeDNSPort(t)), "dotInterfaces": "lo0",
+				"dnsName": "dns.example"}, c.flags...)
+			_, log, _ := strings.Cut(h.stderr.String(), "TLS certificate not loaded: ")
+			if line, _, _ := strings.Cut(log, "\n"); !strings.Contains(line, c.why) {
+				t.Errorf("the certificate's reason is %q, want it to say %q", line, c.why)
+			}
+			if !h.forwarded("free.example") {
+				t.Error("plain DNS does not serve without a certificate")
+			}
+		})
+	}
+}

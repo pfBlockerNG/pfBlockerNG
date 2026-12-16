@@ -46,11 +46,16 @@ type dnsInputs struct {
 	enabled      bool // maintenance.enabled: pfBlockerNG is on
 }
 
+// listen is what the listen plan (dnslisten.PlanOf) reads of in.
+func (in dnsInputs) listen() dnslisten.Inputs {
+	return dnslisten.Inputs{PfbDNS: dnslisten.Settings(in.pfbdns), On: in.pfbDNS, Enabled: in.enabled}
+}
+
 // dnsConfigOf is what pfB-DNS serves for in and f, nil when it is off, and the warnings about what it leaves out. Its listeners
-// are dnslisten's, which the Outpost binds.
+// are dnslisten's, which the Outpost binds, or Core itself without one.
 func dnsConfigOf(in dnsInputs, f *dnsFacts) (*dns.Config, []string) {
 	s := pfbSettings(in.pfbdns)
-	p, warnings := dnslisten.PlanOf(dnslisten.Inputs{PfbDNS: dnslisten.Settings(in.pfbdns), On: in.pfbDNS, Enabled: in.enabled}, &f.Facts)
+	p, warnings := dnslisten.PlanOf(in.listen(), &f.Facts)
 	if p == nil {
 		return nil, warnings
 	}
@@ -397,7 +402,7 @@ func (f *dnsFacts) localRecords(plain []string, leases []platform.Lease) []local
 // server is checked, and the bootstrap is the one the stored settings name, for a row DNS General checks.
 func (f *dnsFacts) serversToCheck(in dnsInputs) ([]forward.Server, []netip.AddrPort) {
 	s := pfbSettings(in.pfbdns)
-	p, _ := dnslisten.PlanOf(dnslisten.Inputs{PfbDNS: dnslisten.Settings(in.pfbdns), On: in.pfbDNS, Enabled: in.enabled}, &f.Facts)
+	p, _ := dnslisten.PlanOf(in.listen(), &f.Facts)
 	if p == nil {
 		p = &dnslisten.Plan{}
 		p.System, _ = f.SystemServers(dnslisten.Settings(s), nil, nil)

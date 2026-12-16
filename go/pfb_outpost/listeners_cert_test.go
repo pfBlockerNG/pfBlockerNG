@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
@@ -46,7 +47,7 @@ func TestTheAnswerCarriesTheCertificateFileAsItIsAtEachRequest(t *testing.T) {
 // Scenario: given DoT on, when the certificate file cannot be used (absent, or larger than any chain and key), then the answer
 // carries no certificate and says why, naming the file.
 func TestAnUnusableCertificateFileIsAnsweredWithItsReason(t *testing.T) {
-	for name, content := range map[string][]byte{"absent": nil, "too large": bytes.Repeat([]byte("x"), maxPEM+1)} {
+	for name, content := range map[string][]byte{"absent": nil, "too large": bytes.Repeat([]byte("x"), dnslisten.MaxPEM+1)} {
 		t.Run(name, func(t *testing.T) {
 			p := &fakePlatform{mode: "unbound", port: freePort(t), dot: freePort(t)}
 			l := newTestListeners(t, p)

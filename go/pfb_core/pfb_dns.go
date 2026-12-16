@@ -58,6 +58,7 @@ type pfbDNS struct {
 	settings *settings.Store
 	store    *resources.Store // nil without --resource-dir: no temporary unlocks
 	platform dnsPlatform
+	own      *ownListeners     // the binder when Core binds its sockets itself (#4740); nil with the Outpost
 	events   *eventlog.Log     // gets the rows of pfB-DNS's logs, and the names the platform document holds; nil: there is none
 	names    platform.Firewall // those it held last; the worker's alone
 	log      *log.Logger       // the gateway's lines, without Core's prefix: pfBlockerNG reads them as pfb-dns wrote them
@@ -252,7 +253,8 @@ func (h *pfbDNS) configure(generation uint64) {
 		return
 	}
 	facts := &dnsFacts{h.doc.Facts()}
-	cfg, warnings := dnsConfigOf(h.inputs(), facts)
+	in := h.inputs()
+	cfg, warnings := dnsConfigOf(in, facts)
 	if text := strings.Join(warnings, "\n"); text != h.warned {
 		for _, w := range warnings {
 			h.log.Printf("DNS proxy: %s", w)
@@ -266,6 +268,10 @@ func (h *pfbDNS) configure(generation uint64) {
 	// the ACL and the local records go first (#4416, #4448): a gateway this starts answers by them from its first query
 	h.gateway.SetACL(h.doc.ACLs)
 	h.serveLeases()
+	if h.own != nil { // told before the gateway asks it for the sockets
+		plan, _ := dnslisten.PlanOf(in.listen(), &facts.Facts)
+		h.own.plan.Store(plan)
+	}
 	h.gateway.ApplyGeneration(cfg, generation)
 }
 
@@ -662,8 +668,8 @@ func (h *pfbDNS) dnsblControl(command string) method {
 	}}
 }
 
-// newPfbDNS is pfB-DNS in Core: paths are its files, platform its DNS platform driver, binder the Outpost that binds its sockets;
-// it serves nothing until its first configure.
+// newPfbDNS is pfB-DNS in Core: paths are its files, platform its DNS platform driver, binder what binds its sockets (the Outpost, or
+// Core's own ownListeners); it serves nothing until its first configure.
 func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform dnsPlatform, binder dns.Binder, st *settings.Store,
 	store *resources.Store, events *eventlog.Log, logger *log.Logger) *pfbDNS {
 	ctx, cancel := context.WithCancel(ctx)
@@ -672,6 +678,7 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 	instance := make([]byte, 16)
 	_, _ = rand.Read(instance) // crypto/rand never fails
 	h.instance = hex.EncodeToString(instance)
+	h.own, _ = binder.(*ownListeners)
 	h.gateway = dns.NewGateway(paths, h.source, h.dnsSettings, h.booted, binder, h.notice, logger.Printf)
 	h.tell(func(w *wants) { w.config = true })
 	if st != nil { // issue #4623: every change of the settings Core holds is served, as SettingsChanged serves it, whoever read it

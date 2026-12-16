@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"strconv"
 	"syscall"
@@ -64,6 +67,100 @@ func (p *Plan) Wants() []Want {
 	add("doq", p.DoQListen, family(p.DoQPort, p.DoQPort6))
 	add("doq", p.DoQListen853, fixed(port853))
 	return out
+}
+
+// Bind is one socket to bind: its kind (udp and tcp, plain DNS; dot, doh, doq), its address HOST:PORT, and the bind itself.
+type Bind struct {
+	Kind, Addr string
+	Open       func() (*os.File, error)
+}
+
+// Binds are the sockets p asks for, in the order of Wants; an address that cannot be one is logged and left out.
+func (p *Plan) Binds(logf func(string, ...any)) []Bind {
+	var out []Bind
+	for _, w := range p.Wants() {
+		ap, err := BindAddr(w.Host, w.Port)
+		if err != nil {
+			logf("%v", err)
+			continue
+		}
+		addr := ap.String()
+		switch w.Kind {
+		case "udp+tcp":
+			// one bind makes both: they share the port, and are bound and closed together
+			var pair [2]*os.File
+			var pairErr error
+			bindPair := func(i int) func() (*os.File, error) {
+				return func() (*os.File, error) {
+					if pair[i] == nil && pairErr == nil {
+						tcp, udp, err := ListenPlain(w.Host, w.Port)
+						if pairErr = err; err == nil {
+							pair[0], pairErr = SocketFile(tcp)
+							if pairErr != nil {
+								_ = udp.Close()
+							} else if pair[1], pairErr = SocketFile(udp); pairErr != nil {
+								_ = pair[0].Close()
+								pair[0] = nil
+							}
+						}
+					}
+					return pair[i], pairErr
+				}
+			}
+			out = append(out, Bind{"tcp", addr, bindPair(0)}, Bind{"udp", addr, bindPair(1)})
+		case "doq":
+			out = append(out, Bind{w.Kind, addr, func() (*os.File, error) {
+				c, err := ListenUDP(w.Host, w.Port)
+				if err != nil {
+					return nil, err
+				}
+				return SocketFile(c)
+			}})
+		default:
+			out = append(out, Bind{w.Kind, addr, func() (*os.File, error) {
+				ln, err := ListenTCP(w.Host, w.Port)
+				if err != nil {
+					return nil, err
+				}
+				return SocketFile(ln)
+			}})
+		}
+	}
+	return out
+}
+
+// SocketFile is a bound socket as a file of its own; the socket itself is closed.
+func SocketFile(c interface {
+	File() (*os.File, error)
+	Close() error
+}) (*os.File, error) {
+	f, err := c.File()
+	_ = c.Close()
+	return f, err
+}
+
+// MaxPEM bounds the certificate file: a chain of a few certificates and a key are a few KiB.
+const MaxPEM = 64 << 10
+
+// ReadPEM is the content of the certificate file at path (the chain, then the key), read now, or why there is none.
+func ReadPEM(path string) ([]byte, string) {
+	f, err := os.Open(path)
+	if err != nil {
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		return nil, fmt.Sprintf("%s: cannot read: %v", path, err)
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, MaxPEM+1))
+	switch {
+	case err != nil:
+		return nil, fmt.Sprintf("%s: cannot read: %v", path, err)
+	case len(raw) > MaxPEM:
+		return nil, fmt.Sprintf("%s: larger than %d bytes", path, MaxPEM)
+	}
+	return raw, ""
 }
 
 // BindAddr checks host (an IP address) and port; an IPv4-mapped IPv6 host binds as IPv4.
