@@ -14154,7 +14154,8 @@ function pfb_pfctl_table_test(string $table, array $addrs, string $pfctl_bin, st
 	return ['matched' => $matched, 'error' => $error];
 }
 
-// Addresses the firewall owns through enabled NAT rules without a VIP: outbound NAT targets
+// Addresses the firewall owns through enabled NAT rules without a VIP ("Do not NAT" / "Do not BINAT"
+// rules translate nothing; the caller passes outbound rules only in a mode pfSense loads them in): outbound NAT targets
 // (a single address, a routed pool of address and subnet bits, an "other subnet" pool, or an
 // alias, nested aliases and ranges included) and 1:1 NAT external addresses (a subnet when the
 // internal side is one: a network, or an interface net whose prefix length $if_bits gives as
@@ -14172,7 +14173,7 @@ function pfb_nat_owned_addresses(array $outbound_rules, array $onetoone, array $
 
 	$entries = [];
 	foreach ($outbound_rules as $rule) {
-		if (!is_array($rule) || isset($rule['disabled'])) {
+		if (!is_array($rule) || isset($rule['disabled']) || isset($rule['nonat'])) {
 			continue;
 		}
 		$target = (string) ($rule['target'] ?? '');
@@ -14187,7 +14188,7 @@ function pfb_nat_owned_addresses(array $outbound_rules, array $onetoone, array $
 	}
 
 	foreach ($onetoone as $rule) {
-		if (!is_array($rule) || isset($rule['disabled'])) {
+		if (!is_array($rule) || isset($rule['disabled']) || isset($rule['nobinat'])) {
 			continue;
 		}
 		$external = (string) ($rule['external'] ?? '');
@@ -27630,7 +27631,10 @@ function pfb_remove_states() {
 			$if_bits[$network] = array(4 => get_interface_subnet($network), 6 => get_interface_subnetv6($network));
 		}
 	}
-	$data = pfb_nat_owned_addresses(config_get_path('nat/outbound/rule', []), config_get_path('nat/onetoone', []),
+	// pfSense loads the outbound NAT rules only in advanced or hybrid mode.
+	$outbound_rules = in_array(config_get_path('nat/outbound/mode', ''), ['advanced', 'hybrid'], TRUE)
+	    ? config_get_path('nat/outbound/rule', []) : [];
+	$data = pfb_nat_owned_addresses($outbound_rules, config_get_path('nat/onetoone', []),
 	    config_get_path('aliases/alias', []), $if_bits);
 	$pfb_local	= array_merge($pfb_local, array_fill_keys($data['hosts'], 0));
 	$pfb_localsub	= array_merge($pfb_localsub, $data['subnets']);
@@ -27665,7 +27669,7 @@ function pfb_remove_states() {
 	unset($custom);
 
 	$state_lines = $other_lines = $unknown_lines = 0;
-	$unknown_sample = '';
+	$unknown_sample = $last_line = '';
 	$examined	= array();
 	$excluded	= array();
 	$states		= array();
@@ -27675,6 +27679,10 @@ function pfb_remove_states() {
 	// Read the state table straight from pfctl: no dump file at a fixed name.
 	if (($s_handle = @popen("{$pfb['pfctl']} -s state 2>&1", 'r')) !== FALSE) {
 		while (($sline = @fgets($s_handle)) !== FALSE) {
+			if (trim($sline) === '') {
+				continue;
+			}
+			$last_line = trim($sline);
 
 			// SAMPLE : em0 udp 93.15.36.22:6881 -> 192.168.0.3:681		MULTIPLE:MULTIPLE
 			// SAMPLE : pppoe0 udp 35.170.3.40:57197 (192.168.0.45:681) -> 22.41.123.206:1001	MULTIPLE:MULTIPLE
@@ -27755,10 +27763,13 @@ function pfb_remove_states() {
 		pfb_logger("\n No Firewall States found", 1);
 	}
 
-	if ($s_handle) {
-		@pclose($s_handle);
-	}
+	$dump_rc = ($s_handle !== FALSE) ? pclose($s_handle) : 0;
 	unset($pfb_local, $pfb_localsub, $custom_supp, $excluded);
+	// pfctl ends with its error, after any states it printed before it.
+	if ($dump_rc !== 0) {
+		pfb_logger("\n Kill States skipped: pfctl -s state failed: " . ($last_line !== '' ? $last_line : "exit {$dump_rc}") . "\n", 1);
+		return;
+	}
 
 	$log = "\nKill States examined [ {$state_lines} ] state line(s) on pfB interfaces and [ " . count($examined)
 	    . " ] address(es); tested [ " . count($states[4]) . " ] IPv4 and [ " . count($states[6])
@@ -27773,7 +27784,7 @@ function pfb_remove_states() {
 	unset($examined);
 
 	// One batched table test per table and address family; an address takes the
-	// first table (in rule order) that holds it.
+	// first table (in alias order) that holds it.
 	$matched = array(4 => array(), 6 => array());
 	foreach ($pfb_tables as $s_table) {
 		foreach (array(4, 6) as $ip_version) {
@@ -27978,8 +27989,9 @@ function pfb_collect_localip() {
 			}
 			unset($pfb_local[$cnt]);
 			$members = pfb_alias_members($entry, $pfb_alias_addrs);
-			$pfb_local = array_merge($pfb_local, $members['hosts']);
-			$pfb_localsub = array_merge($pfb_localsub, $members['subnets']);
+			// Append in place: array_merge() would renumber the keys this loop unsets by.
+			array_push($pfb_local, ...$members['hosts']);
+			array_push($pfb_localsub, ...$members['subnets']);
 		}
 	}
 
