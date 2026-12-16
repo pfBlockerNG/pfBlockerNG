@@ -94,11 +94,18 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 
 Without the link, a Core started with `--dns-host` binds pfB-DNS's listeners itself (issue #4740, `go/pfb_core/own_listeners.go`),
 so it needs the right to bind their ports. It binds the same plan, from the settings and from `dns_platform.json` in the state
-directory, whatever the settings backend is. It keeps a socket while it is wanted, and lists one it cannot bind as refused while the
-others serve. `--dns-tls-pem PATH` names the certificate file (the chain, then the key, as PEM) for DoT, DoH and DoQ, read again at
-each `SettingsChanged` and `PlatformChanged`. Without the flag, or when the file cannot be read, Core logs why, and the encrypted
-listeners refuse every handshake until it has a certificate. Core leaves the platform's own resolver alone, and it binds no SPOA
-listener. With the link the Outpost binds and the flag is ignored.
+directory, whatever the settings backend is. Core leaves the platform's own resolver alone, and it binds no SPOA listener.
+
+- **Sockets:** Core keeps the sockets while the gateway runs. A restart of the gateway closes them and binds them again.
+- **A refused listener** is listed with its reason while the others serve. Core tries it again at the next `SettingsChanged` or
+  `PlatformChanged` only, so a platform without an Outpost sends `PlatformChanged` when an address becomes usable, for example once
+  IPv6 duplicate address detection has ended.
+- **With every plain DNS address refused** pfB-DNS does not start, its encrypted listeners included. Core tries again every 30
+  seconds.
+- **The certificate:** `--dns-tls-pem PATH` names the file (the chain, then the key, as PEM) for DoT, DoH and DoQ, read again at each
+  `SettingsChanged` and `PlatformChanged`. Without the flag, or with a file that cannot be read when the gateway starts, the encrypted
+  listeners refuse every handshake until Core has a certificate. When the file cannot be read later, the previous certificate stays.
+  Core logs the reason in each case. With the link the Outpost binds, and the flag is ignored.
 
 ## Methods
 
