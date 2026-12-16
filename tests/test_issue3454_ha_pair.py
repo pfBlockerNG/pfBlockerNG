@@ -590,6 +590,13 @@ def test_wait_carp_state_timeout_reports_expected_and_actual(ha: ModuleType) -> 
 _MATRIX_ROWS = (
     {"pfsense_version": "2.8", "variant": "CE", "freebsd_major": "15", "php_version": "8.3", "py_flavor": "py311"},
     {"pfsense_version": "26.03", "variant": "Plus", "freebsd_major": "16", "php_version": "8.5", "py_flavor": "py311"},
+    {
+        "pfsense_version": "26.10",
+        "variant": "pfSense",
+        "freebsd_major": "16",
+        "php_version": "8.5",
+        "py_flavor": "py312",
+    },
 )
 
 
@@ -612,7 +619,7 @@ def _start_peer_vm(tmp_path_factory: pytest.TempPathFactory) -> Any:
 
 @pytest.mark.parametrize(
     ("version", "pkg", "reason"),
-    [("26.03", "pkg.pkg", "HA pair is CE-only"), ("2.8", None, "SMOKE_PKG not set")],
+    [("26.03", "pkg.pkg", "HA pair does not run on Plus"), ("2.8", None, "SMOKE_PKG not set")],
     ids=["plus-leg", "no-pkg"],
 )
 def test_peer_vm_skips_before_booting_when_the_pair_cannot_run(
@@ -634,10 +641,11 @@ def test_peer_vm_skips_before_booting_when_the_pair_cannot_run(
         next(_start_peer_vm(tmp_path_factory))
 
 
-def test_peer_vm_on_a_ce_leg_boots_node_b_on_its_own_ports_and_the_mirrored_sync_link(
-    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+@pytest.mark.parametrize("version", ["2.8", "26.10"], ids=["ce-leg", "unified-leg"])
+def test_peer_vm_boots_node_b_on_its_own_ports_and_the_mirrored_sync_link(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory, version: str
 ) -> None:
-    _leg(monkeypatch, "2.8", "pkg.pkg")
+    _leg(monkeypatch, version, "pkg.pkg")
     booted: dict[str, Any] = {}
     handle = SimpleNamespace(
         vm=object(), process="process", qmp_sock="qmp.sock", overlay="overlay.qcow2", log_file=io.StringIO()
@@ -655,7 +663,11 @@ def test_peer_vm_on_a_ce_leg_boots_node_b_on_its_own_ports_and_the_mirrored_sync
     )
 
     fixture = _start_peer_vm(tmp_path_factory)
-    node_b = next(fixture)
+    try:
+        node_b = next(fixture)
+    except pytest.skip.Exception as skipped:
+        # A skip raised here would report this test as skipped, not as failed.
+        pytest.fail(f"peer_vm skipped the {version} leg: {skipped}")
 
     assert node_b is handle.vm
     assert booted["ssh_port"] == smoke_conftest.DEFAULT_PEER_SSH_PORT, f"node B booted with {booted}"
