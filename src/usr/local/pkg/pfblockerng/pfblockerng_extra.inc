@@ -1961,7 +1961,7 @@ function pfb_cfg_registry(): array
 		// Default '' (off) — zero impact on existing installs.
 		// ADR-38 Amendment 1: only the master toggle is configurable. The export
 		// facility (LOG_LOCAL6) and severity (LOG_INFO) are fixed in
-		// pfb_syslog_event() — events route to the dedicated pfblockerng_syslog.log
+		// Core's log port — events route to the dedicated pfblockerng_syslog.log
 		// by program name, so facility never affects routing, and every event is
 		// the same class of informational record, so a severity picker is moot.
 		'gen/log_syslog' => [

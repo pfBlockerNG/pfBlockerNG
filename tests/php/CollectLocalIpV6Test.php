@@ -6,15 +6,10 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * pfb_collect_localip() — local-IPv6 recognition for Reports/Alerts external-host detection.
+ * pfb_collect_localip() — local-IPv6 recognition, so that Kill States spares the box's own addresses.
  *
- * pfb_daemon_filterlog() uses pfb_collect_localip() to tell apart local and remote
- * hosts: if the destination IP is in the local set, the *source* is the external host
- * (inbound); otherwise the *destination* is external (outbound). When a local IPv6
- * address from a dynamic prefix (track6/dhcp6/SLAAC — where interfaces[x][ipaddr] is
- * a keyword like 'track6', not a literal IP) is not recognised as local, the local host
- * ends up being treated as the external host and GeoIP/ASN run against the user's own
- * ISP instead of the foreign source.
+ * A local IPv6 address from a dynamic prefix (track6/dhcp6/SLAAC — where interfaces[x][ipaddr] is a keyword like 'track6', not a
+ * literal IP) must be recognised as local too (issue #361).
  *
  * Scenario: Local-IPv6 recognition in pfb_collect_localip()
  *   Background:

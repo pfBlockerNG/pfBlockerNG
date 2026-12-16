@@ -206,7 +206,7 @@ if (!function_exists('system_get_uniqueid')) {
 }
 
 if (!function_exists('write_rcfile')) {
-	// pfb_filter_service()/pfb_dnsbl_service() call this at load time. Capture the rc
+	// The package writes its rc scripts with it. Capture the rc
 	// array (keyed by its 'file') so a test can assert the generated start/stop bodies
 	// (e.g. the #662 daemon-fd-detach), and count the writes per file. On disk it is a no-op unless a test
 	// sets $GLOBALS['pfb_test_rcfile_dir']: then the file is written there, wrapped as pfSense's
@@ -1824,24 +1824,6 @@ if (!function_exists('ip_range_to_subnet_array')) {
 		}
 
 		return $out;
-	}
-}
-
-if (!class_exists('Net_IPv6')) {
-	// PEAR Net_IPv6 -- a pfSense on-appliance dependency (pulled in via util.inc's PEAR
-	// includes), not installed off-appliance. pfblockerng.inc calls exactly ONE method,
-	// isInNetmask($ip, "$network/$bits"), inside find_reported_header()'s (and, since
-	// issue #809 Phase 3b, pfb_match_reported_cidr()'s) IPv6 CIDR-containment check —
-	// this double stands in for that ONE call. FAITHFUL, not a shortcut: it delegates to
-	// pfb_ip_in_cidr() (pfblockerng.inc), the package's own byte/bitmask packed-address
-	// containment test, already covered by its own suite (IpInCidrTest) -- so this
-	// double carries no independent containment logic to get wrong. Guarded by
-	// class_exists() so a real PEAR install (never present off-appliance) is never
-	// shadowed.
-	class Net_IPv6 {
-		public static function isInNetmask($ip, $cidr) {
-			return pfb_ip_in_cidr($ip, $cidr);
-		}
 	}
 }
 

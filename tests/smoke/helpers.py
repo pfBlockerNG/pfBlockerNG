@@ -4279,6 +4279,12 @@ def ensure_core_log(vm: SmokeVM, path: str) -> None:
     assert made.returncode == 0, f"failed to ensure {path!r} exists: rc={made.returncode} stderr={made.stderr!r}"
 
 
+def reread_lists(vm: SmokeVM) -> None:
+    """Have Core's event log read the lists again after a test wrote one itself: their digest is newer then."""
+    touched = vm.ssh("/usr/bin/touch", f"{PFB_COREDBDIR}/ip_lists.xxhash128", timeout=15)
+    assert touched.returncode == 0, f"touching the lists' digest failed: {touched.stderr!r}"
+
+
 PFB_DNS_PROXY_LOG = f"{PFB_LOGDIR}/core.log"  # Core hosts pfB-DNS (#4303): the gateway logs there
 
 

@@ -1229,23 +1229,14 @@ reorder on the GeoIP tab — `category.php` drops the row `class="sortable"` mar
 DNSBL rows are attributed **once**, at event time, by the log writer (the pfB-DNS gateway for
 `dnsbl.log`; issue #4053 removed the webserver-hit path and its ADR-65 query channel) — the
 page renders exactly what was logged, with no render-time re-check. IP rows keep the older
-two-phase model: attributed once at event time by the filterlog daemon (feed match, GeoIP,
-rDNS, ASN, incl. the `unified` log, ADR-38 Amendment 1), then **re-validated at render time**
-by the Alerts page against the *current* feed state to show drift and pick action icons. The
-IP render-time pass is per-row shell pipelines + per-row SQLite cycles and dominates IP-table
-load time; the IP render path has no cache in front of it at all (`ipcache` is write-only from
-the daemon's perspective). The daemon's own attribution cache (`ip_cache.sqlite`: one row per host) refreshes row by row
-(#3977, owner 2026-11-29). After each Update's IP sets Core writes `ip_lists.xxhash128` beside the
-deny, permit, match and native folders: the xxh128 of each list's class, name and xxh128 in that
-order, rewritten (rename-atomic) only when a list changed; the daemon reads it again only when its
-inode changed (`pfb_ip_lists_digest()`). A row records the alias it was attributed for, that
-digest, the GeoIP database's generation (the MaxMind file's identity) and when its rDNS was looked
-up. `pfb_ip_cache_entry()` uses the row as it is while the event's alias and the digest match;
-otherwise it redoes only the feed attribution (`find_reported_header()`, then the ET IQRisk step)
-and updates the row in place. GeoIP is redone when the generation moved, rDNS once it is a day old
-(`PFB_IP_CACHE_RDNS_TTL`). No list or rule change drops the whole cache: an address that moves
-between two feeds of one alias changes no table, and its host's next event re-attributes it. A
-cache of the older schema is recreated once; install, deinstall and disable still remove the file. Full model, cost table, IP ordering constraints (the IP filter gate
+two-phase model: Core attributes them once at event time (feed match, GeoIP, rDNS, ASN, incl. the
+`unified` log; "The event log" in [`core-api-protocol.md`](core-api-protocol.md), issue #4725), then they are
+**re-validated at render time** by the Alerts page against the *current* feed state to show drift and
+pick action icons. The page asks Core (`CheckListed`) about all the rows of a table at once, and greps the
+alias tables only for addresses that moved. After each Update's IP sets Core writes `ip_lists.xxhash128`
+beside the deny, permit, match and native folders: the xxh128 of each list's class, name and xxh128 in that
+order, rewritten (rename-atomic) only when a list changed; the event log reads the lists again when that
+file was replaced. Full model, cost table, IP ordering constraints (the IP filter gate
 matches *corrected* fields and cannot be hoisted), and the day-to-day variability mechanics:
 [`alerts-reports-pipeline.md`](alerts-reports-pipeline.md). Perf work: issue #809. The
 DNSBL-side render-time-recheck helpers this model left orphaned (`pfb_dnsbl_parse()` and the
@@ -1822,28 +1813,21 @@ pfBlockerNG can export IP Block/Permit/Match and DNSBL block events to syslog in
 form, tagged `pfblockerng`. The feature is **opt-in** (default off) via the **Log Settings →
 Send Security Events to System Log** toggle (`log_syslog` — the only syslog config key,
 registered in `PfbConfig` / `pfb_cfg_registry()` as a `PfbToggle`). Facility and severity are
-**fixed constants** in `pfb_syslog_event()` (`pfblockerng_extra.inc`):
-`openlog('pfblockerng', LOG_PID, LOG_LOCAL6)` + `syslog(LOG_INFO, …)` — the old
-facility/priority selects are retired and no longer stored in config.
+**fixed constants** in `go/internal/syslogport`: program `pfblockerng`, facility `local6`, severity
+`info` — the old facility/priority selects are retired and no longer stored in config.
 
 **Dedicated log** — a syslog.d drop-in (managed by `pfblockerng.xml` install/uninstall) routes
 `!pfblockerng`-tagged messages to `/var/log/pfblockerng_syslog.log` exclusively, keeping them
-out of `/var/log/system.log`. There is **no `<logsocket>` entry**: both emit legs run host-side
-in PHP, so nothing needs a chroot-local socket any more.
+out of `/var/log/system.log`. There is **no `<logsocket>` entry**: Core sends the
+events on the host, so nothing needs a chroot-local socket any more.
 
-**Both emit paths live in `pfb_daemon_filterlog()`** (`pfblockerng.inc`) — the single writer of
-`unified.log` and the host-side DNSBL syslog emitter — each gated by
-`PfbConfig::read('gen/log_syslog') === PfbToggle::On`, with the daemon's config refreshed first so
-a LIVE toggle takes effect without a restart:
+**Core's event log sends the events** (`go/pfb_core/eventlog`, through the platform's log port below), as it writes
+the rows of the block, permit, match and `unified` logs. `settings/events` carries the toggle: a page save tells
+Core, so a LIVE toggle takes effect without a restart:
 
-- **IP events** — `pfb_syslog_event(pfb_syslog_format_ip($fields))` at the pf-filter CSV write
-  site. Fields: `act`, `dir`, `if`, `proto`, `src`, `dst`, `sport`, `dport`, `ipver`, plus
+- **IP events** — `act`, `dir`, `if`, `proto`, `src`, `dst`, `sport`, `dport`, `ipver`, plus
   optional enrichment `geoip`, `alias`, `feed`, `host`, `asn` (omitted when absent).
-- **DNSBL events** — `pfb_syslog_event(pfb_syslog_format_dnsbl($fields))` on the
-  `DNSBL-python,`-prefixed feature-log rows the same stdin carries
-  (`tail_pfb -F dnsbl.log dns_reply.log`). `pfb_syslog_format_dnsbl()` is the PHP port of the
-  retired Python `syslog_format_dnsbl()` (ADR-38 Amendment 1 — the in-resolver
-  `SysLogHandler` emitter is gone). Fixed key order: `act=dnsbl`, `qname`, `qip`, `qtype`,
+- **DNSBL events** — fixed key order: `act=dnsbl`, `qname`, `qip`, `qtype`,
   `group`/`feed` (omitted when empty), `btype`, `eval`.
 
 **Remote delivery** — no in-package remote syslog target. Use pfSense
@@ -1857,8 +1841,8 @@ Core exports a log line through a `slog.Handler`, the platform's log port: a lev
 braces, and the fields. Core always calls the port. The implementation decides whether the line is written and where, and builds the
 text. Core's packages may not import `log/syslog` (`go/pfb_core/boundary_test.go`).
 
-pfSense's implementation is `go/internal/syslogport`, one `Handler` per log. Its only log is the CrowdSec bouncer's
-(`docs/specs/crowdsec-integration.md`, amendment of 2026-12-16). A secret is removed before the port is called, never in the
+pfSense's implementation is `go/internal/syslogport`, one `Handler` per log: the CrowdSec bouncer's
+(`docs/specs/crowdsec-integration.md`, amendment of 2026-12-16) and the security events (above). A secret is removed before the port is called, never in the
 implementation (`logFiltered` in `go/pfb_core/crowdsec/log.go`).
 
 ## Feed content-sanity scan (ADR-49)

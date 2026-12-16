@@ -12,11 +12,11 @@ use PHPUnit\Framework\TestCase;
  * (e.g. '10.0.0.1 10.0.0.2'). Before the fix, an $pfb_local entry that matched
  * an alias name was replaced with that compound string VERBATIM; once
  * $pfb_local is array_flip()ed at the end of pfb_collect_localip(), the whole
- * compound string becomes ONE unmatchable key. pfb_remove_states() and
- * pfb_daemon_filterlog() then check isset($pfb_local[$s_ip]) against a single
+ * compound string becomes ONE unmatchable key. pfb_remove_states()
+ * then checks isset($pfb_local[$s_ip]) against a single
  * member IP, which can never match the compound key — so a local IP behind a
  * multi-entry alias (a NAT target, a VIP, a gateway) is never spared by the
- * kill-states / Reports "local host" exclusion.
+ * kill-states "local host" exclusion.
  *
  * Scenario: Firewall-Alias conversion in pfb_collect_localip()
  *   Background:

@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * pfb_file_mtime() — reads a file's mtime with PHP's per-process stat cache cleared
- * first (issue #536), so a long-lived process (e.g. the filterlog daemon) — and any
+ * first (issue #536), so a long-lived process — and any
  * caller — always sees the true on-disk mtime rather than a value PHP cached on an
  * earlier stat of the same path. A single choke point: every filemtime read in the tree
  * routes through it, so no call site has to remember to clear the cache.
@@ -15,8 +15,8 @@ use PHPUnit\Framework\TestCase;
  * The bug it fixes: PHP's per-process stat cache holds the mtime from the first stat of
  * a path. If the file is then changed by ANOTHER process, a bare filemtime() in this
  * process keeps returning the cached (stale) value until clearstatcache() is called.
- * The filterlog daemon captured its config.xml baseline that way and could miss the very
- * first config-change event.
+ * The filterlog daemon of 4.0 captured its config.xml baseline that way and could miss the
+ * very first config-change event.
  */
 #[CoversFunction('pfb_file_mtime')]
 final class FileMtimeTest extends TestCase

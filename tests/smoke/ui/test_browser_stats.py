@@ -212,7 +212,7 @@ def test_stats_ip_block_pie_fluid_and_screenshots(
 
     Cleanup: ip_block.log is restored to its pre-seed size in finally.
 
-    ip_block.log CSV format (IPv4 line — from pfb_daemon_filterlog writer):
+    ip_block.log CSV format (IPv4 line, as Core writes it):
       field 1:  timestamp (e.g. "Jun  8 12:00:00")
       field 2:  rule number
       field 3:  action (numeric ID)

@@ -20,8 +20,7 @@ node_exporter package serves. pfBlockerNG opens no listener of its own.
   pfSense core's `is_pkg_installed()` (`pkg info -e`).
 - The configuration field goes through `PfbConfig` (`docs/misc/config-gateway.md`).
 - Collection is read-only. In particular, the DNSBL and resolver SQLite files are
-  opened with `SQLITE3_OPEN_READONLY`, not through `pfb_open_sqlite()`, because that
-  helper can create, repair, or drop tables.
+  opened with `SQLITE3_OPEN_READONLY`, so a collection never creates, repairs or drops a table.
 - Language: PHP only, no appliance Python, matching the rest of the package's scheduled
   entry points.
 - DNS counters may label known receiving IPs and address-owner interfaces. Client IP labels are a separate,

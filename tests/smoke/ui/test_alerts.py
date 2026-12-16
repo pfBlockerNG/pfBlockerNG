@@ -2076,6 +2076,7 @@ def test_alerts_rows_render_suppress_icons_for_v6_and_broad_v4(
         assert seed_result.returncode == 0, (
             f"Failed to seed deny-folder feed files: rc={seed_result.returncode}, stderr={seed_result.stderr!r}"
         )
+        helpers.reread_lists(vm)
 
         # BEFORE (no false pass): none of the three icon markers are present yet.
         pre = webui.get(ALERTS_PAGE)
@@ -2316,6 +2317,7 @@ def test_alerts_rows_render_whitelist_icons_oracle(
         assert seed_result.returncode == 0, (
             f"Failed to seed deny/GeoIP feed files: rc={seed_result.returncode}, stderr={seed_result.stderr!r}"
         )
+        helpers.reread_lists(vm)
 
         # BEFORE (no false pass): neither icon marker is present yet.
         pre = webui.get(ALERTS_PAGE)

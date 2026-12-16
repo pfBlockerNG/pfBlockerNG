@@ -8816,7 +8816,7 @@ function pfb_package_registration_restore(?string $xml_file = NULL): ?string {
  *    removal's pass runs 'disabled', and nothing but a regenerated ini may carry that over.
  * 5. Start the proxy through its service, then wait for it (start_service() returns first): it keeps serving as it is when it
  *    survived. Start the DNSBL web server only when config.xml says they run (apply's own conditions)
- *    and they do not: pfSense stopped all three, and which of them was running before is not recorded. With DNSBL on, give the
+ *    and they do not: pfSense stopped them, and which of them was running before is not recorded. With DNSBL on, give the
  *    running Core the client-IP permission config.xml stores (pfb_metrics_client_apply()).
  *
  * Registration failed: the rc scripts and the ini are still written, nothing is started (a start through a service nothing
@@ -9565,7 +9565,7 @@ function pfb_log_iso_timestamp(): string {
 // issue #1054: TRUE when $path's NEXT pfb_logger() write starts a new physical
 // line -- the file is absent/empty, or its last byte is "\n". Probed on EVERY
 // write, never cached: other writers append to these same files in-process
-// (hook-output persistence :4250, pfb_open_sqlite() errlog writes) and a
+// (hook-output persistence) and a
 // short write can leave the file mid-line, so only the real last byte is safe.
 function pfb_logger_target_starts_at_bol(string $path): bool {
 	clearstatcache(FALSE, $path);

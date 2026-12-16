@@ -1319,8 +1319,7 @@ An event (`go/internal/firewall`) names no file and no log format:
 Every text is printable ASCII without spaces, commas and double quotes, at most 64 characters. An interface's name, the box's own networks and its
 clients' names are platform facts and not part of an event.
 
-On pfSense the sender is the Outpost, started with `--filter-log <path>` (`go/pfb_outpost/filterlog.go`). The rc script does not pass it yet: until the
-cutover (issue #4725) the PHP filterlog daemon logs these packets. The Outpost:
+On pfSense the sender is the Outpost, started with `--filter-log <path>` (`go/pfb_outpost/filterlog.go`). The Outpost:
 
 - **Follows the log** from the end it has when the Outpost starts, looking every second. After a rotation it reads the old file on until
   syslogd has written to the new one. A log that appears later, or was emptied, is read from its start. It starts no `tail` or `clog`.
@@ -1341,9 +1340,8 @@ cutover (issue #4725) the PHP filterlog daemon logs these packets. The Outpost:
 #### The event log
 
 Issue #4724 (`go/pfb_core/eventlog`). Core started with `--firewall-events` attributes the events and is the only writer of `ip_block.log`,
-`ip_permit.log`, `ip_match.log` and `unified.log` in `--log-dir`. The rc script does not pass the flag yet: the PHP filterlog daemon logs
-the packets until the cutover (issue #4725). The rows are the daemon's (docs/misc/alerts-reports-pipeline.md):
-`tests/core/fixtures/firewall_events_corpus.json` holds both to the same rows and syslog lines.
+`ip_permit.log`, `ip_match.log` and `unified.log` in `--log-dir`. The rows are those of the PHP filterlog daemon it replaced (issue #4725;
+docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corpus.json` holds the rows and syslog lines it made.
 
 - **The feed and its entry** come from an index, in memory, of the lists in `--db-dir`. Core reads them again for the first event after the
   lists' digest there (`ip_lists.xxhash128`) was replaced, which an Update does as soon as they are published, and after each Update, for the

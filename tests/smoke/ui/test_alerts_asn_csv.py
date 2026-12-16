@@ -93,7 +93,7 @@ def _seeded_ip_block_log(smoke_vm: SmokeVM) -> Iterator[None]:
     """Append one new-schema + one legacy-schema row to ``ip_block.log``; restore size after.
 
     Feed files are seeded in the deny folder so both rows are "still listed"
-    (avoids the unrelated find_reported_header() miss-path noise; the NB in
+    (avoids the unrelated "Not listed!" noise; the NB in
     ``test_alerts.py``'s suppression-icon test explains why this matters for
     a clean, focused assertion).
     """
@@ -137,6 +137,7 @@ def _seeded_ip_block_log(smoke_vm: SmokeVM) -> Iterator[None]:
         )
         feeds_seeded = True
         assert seed.returncode == 0, f"failed to seed deny-folder feed files: stderr={seed.stderr!r}"
+        helpers.reread_lists(vm)
 
         size_before = vm.ssh("stat", "-f", "%z", IP_BLOCK_LOG, timeout=15)
         assert size_before.returncode == 0, f"failed to stat {IP_BLOCK_LOG}: stderr={size_before.stderr!r}"

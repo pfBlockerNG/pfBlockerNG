@@ -3606,6 +3606,7 @@ def test_corrupt_group_actions_render_repairably(
             f"failed to append alert fixture feed {ip_feed!r}: "
             f"rc={feed_append.returncode}, stderr={feed_append.stderr!r}"
         )
+        helpers.reread_lists(vm)
 
         alerts_path = "/pfblockerng/pfblockerng_alerts.php?view=unified"
         pre = webui.get(alerts_path)

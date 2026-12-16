@@ -29,7 +29,7 @@ wire.
 Cherry-pick constraint: this module drives the page over HTTP and seeds
 fixtures only via raw file writes and generic ``config_get_path`` calls
 -- it never calls a PHP function PR #825 introduced (``pfb_dnsbl_prefetch``,
-``pfb_find_reported_headers``, ``pfb_ip_render_query``, …), so it applies
+``pfb_ip_render_query``, …), so it applies
 cleanly to a base commit that predates that PR.
 
 Corrections vs. the original brief (verified against the CURRENT source,
@@ -717,6 +717,7 @@ def _seed_feed_files(vm: helpers.SmokeVM) -> None:
             vm.ssh_argv("tee", path), input=content, capture_output=True, text=True, timeout=30, check=False
         )
         assert result.returncode == 0, f"failed to write {path!r}: rc={result.returncode} stderr={result.stderr!r}"
+    helpers.reread_lists(vm)
 
     alias_order = vm.ssh(f'for file in {ALIASTABLES_DIR}/*.txt; do printf "%s\\n" "$file"; done', timeout=15)
     assert alias_order.returncode == 0, (
@@ -898,9 +899,8 @@ def test_s1_still_listed_renders_without_strike(render_diff_state: dict[str, dic
     """S1: an IP still present in its logged feed renders with NO drift strike.
 
     Given: 192.0.2.10 is logged against RVFeedA and IS present in FEED_A.
-    Then: convert_ip_log()'s first (feed-scoped) validate succeeds, so the
-    ENTIRE miss-block (find_reported_header + aliastables sweep) never runs --
-    the row shows its logged feed/eval verbatim, with no <s> strike anywhere.
+    Then: Core finds the logged entry in the logged feed, so the row shows its logged
+    feed/eval verbatim, with no <s> strike anywhere.
     """
     body = render_diff_state["captures"]["alert"].body
     row = row_containing(body, f"host={S1_IP}")
@@ -912,7 +912,7 @@ def test_s2_delisted_renders_not_listed(render_diff_state: dict[str, dict[str, C
     """S2: an IP absent from every deny/native feed file renders 'Not listed!'.
 
     Given: 192.0.2.20 is logged against RVFeedA but present NOWHERE on disk.
-    Then: find_reported_header() returns ('Unknown','Unknown') -> both the feed
+    Then: Core names no feed that holds it now -> both the feed
     and evaluated-IP cells substitute 'Not listed!' (struck old value first).
     """
     body = render_diff_state["captures"]["alert"].body
@@ -941,8 +941,7 @@ def test_s4_cidr_renders_evaluated_cell(render_diff_state: dict[str, dict[str, C
 
     Given: 203.0.113.77 is logged with an exact ip_eval, but FEED_A only lists the
     containing 203.0.113.0/24 network.
-    Then: pfb_match_reported_cidr()'s prefix-match branch finds the CIDR and it
-    appears as the row's (re-)evaluated match.
+    Then: Core finds the CIDR and it appears as the row's (re-)evaluated match.
     """
     body = render_diff_state["captures"]["alert"].body
     row = row_containing(body, f"host={S4_IP}")
