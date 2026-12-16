@@ -105,7 +105,7 @@ STUBEOF
       The status should equal 0
       The stdout should include 'Done. pfBlockerNG'
       The result of function info_xml should include '<version>4.0.0.b9</version>'
-      The result of function calls should include '--exclude=/share/pfSense-pkg-pfBlockerNG/info.xml'
+      The result of function calls should include '--exclude=/share/pfSense-pkg-pfBlockerNG/ '
     End
 
     It 'rejects --channel: the package name is not a channel any more'
