@@ -43,7 +43,7 @@ PKG_VERSION="$(ssh "$SSH_TARGET" pkg query %v pfSense-pkg-pfBlockerNG)" || true
 rsync -az --no-owner --no-group --no-perms --rsync-path="rsync" \
     --exclude="*.pyc" \
     --exclude="__pycache__/" \
-    --exclude=/share/pfSense-pkg-pfBlockerNG/info.xml \
+    --exclude=/share/pfSense-pkg-pfBlockerNG/ \
     "${REPO_ROOT}/src/usr/local/" \
     "${SSH_TARGET}:${PKG_PREFIX}/"
 
