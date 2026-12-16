@@ -11414,6 +11414,23 @@ function pfb_pkg_op_tears_down(string $op): bool {
 }
 
 
+/**
+ * issue #4064: run the package's install step when pfSense skipped it. A pfSense upgrade defers install scripts to the next boot and
+ * there runs only those of packages from pfSense's own repository, so one from ours keeps the previous version's service scripts
+ * and settings. pfSense records the version in config.xml when the install step starts: one that differs from the installed
+ * package's was skipped. install_package_xml() runs the resync command too, so after TRUE the caller has nothing left to do.
+ */
+function pfb_install_step_rerun(): bool {
+	$id = get_package_id('pfBlockerNG');
+	$installed = read_package_config('pfBlockerNG')['version'] ?? '';
+	if ($id < 0 || $installed === '' || $installed === config_get_path("installedpackages/package/{$id}/version")) {
+		return FALSE;
+	}
+	pfb_logger("\nThe install step of pfBlockerNG {$installed} did not run during the upgrade; running it now.\n", 1);
+	return install_package_xml('pfBlockerNG') !== FALSE;
+}
+
+
 // Function to De-Install pfBlockerNG
 function pfblockerng_php_pre_deinstall_command(?callable $operation = NULL) {
 	require_once('config.inc');
