@@ -2,6 +2,7 @@ package link
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"net"
 	"syscall"
@@ -24,7 +25,7 @@ func TestAConnectionHandedOverArrivesWithItsCallersUID(t *testing.T) {
 	defer ln.Close()
 
 	for _, uid := range []uint32{0, 1500} {
-		mine, err := Dial(outpost, uid)
+		mine, err := Dial(t.Context(), outpost, uid)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -44,6 +45,40 @@ func TestAConnectionHandedOverArrivesWithItsCallersUID(t *testing.T) {
 		}
 		_ = mine.Close()
 		_ = got.Close()
+	}
+}
+
+// A Core that runs but takes no connection fills the link (#4725): Dial then ends with its context, and holds no descriptor.
+func TestDialOnAFullLinkEndsWithItsContext(t *testing.T) {
+	outpost, core, err := Pair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outpost.Close()
+	defer core.Close() // nobody reads it
+	if err := outpost.SetWriteBuffer(4096); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error)
+	go func() {
+		for {
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			c, err := Dial(ctx, outpost, 0)
+			cancel()
+			if err != nil {
+				ended <- err
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Dial = %v, want its context's end", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("Dial waits past its context")
 	}
 }
 
@@ -98,7 +133,7 @@ func TestAMessageWithoutAConnectionIsNotAccepted(t *testing.T) {
 	if _, err := outpost.Write([]byte{0, 0, 0, 0}); err != nil {
 		t.Fatal(err)
 	}
-	mine, err := Dial(outpost, 7)
+	mine, err := Dial(t.Context(), outpost, 7)
 	if err != nil {
 		t.Fatal(err)
 	}

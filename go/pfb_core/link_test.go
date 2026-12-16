@@ -44,7 +44,7 @@ func callAs(t *testing.T, outpost *net.UnixConn, uid uint32) (int, []byte) {
 	t.Helper()
 	client := &http.Client{Timeout: watchdog, Transport: &http.Transport{
 		DisableKeepAlives: true,
-		DialContext:       func(context.Context, string, string) (net.Conn, error) { return link.Dial(outpost, uid) },
+		DialContext:       func(ctx context.Context, _, _ string) (net.Conn, error) { return link.Dial(ctx, outpost, uid) },
 	}}
 	resp, err := client.Post("http://pfb-core/v1/GetVersion", "application/json", strings.NewReader(`{}`))
 	if err != nil {

@@ -214,12 +214,14 @@ func (l *Log) take() {
 }
 
 // event writes a's row, its host named name. A repeat gets the row of the event it repeats again, marked, and is no event of its own in the
-// unified log.
+// unified log. A repeat whose event's row is not the last one, as that of an event that waited for its name came between, is written as
+// an event: whoever reads a log counts a repeat for the row above it.
 func (l *Log) event(a arrival, name string) {
-	if l.last.of != a.first {
-		l.last = l.attribute(a.first, name)
+	repeat, mark := l.last.of == a.first, ",+"
+	if !repeat {
+		l.last = l.attribute(a.event, name)
+		l.last.of = a.first
 	}
-	repeat, mark := a.event != a.first, ",+"
 	if repeat {
 		mark = ",-"
 	} else {

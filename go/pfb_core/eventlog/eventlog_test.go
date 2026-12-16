@@ -503,6 +503,35 @@ func TestARepeatIsOfTheEventThatCameBeforeIt(t *testing.T) {
 	}
 }
 
+// Alerts counts a repeat for the row above it (#4725): one whose event's row is not the last any more gets a row of its own.
+func TestARepeatThatDoesNotFollowItsEventIsARowOfItsOwn(t *testing.T) {
+	answer := make(chan struct{})
+	r := start(t, func(r *rig, c *Config) {
+		r.settings.Store(&Settings{RDNS: true})
+		c.LookupAddr = func(_ context.Context, addr string) ([]string, error) {
+			if addr == "192.0.2.1" {
+				<-answer
+			}
+			return []string{"."}, nil
+		}
+	})
+	slow, fast := block("192.0.2.1", 1), block("192.0.2.2", 1)
+	r.Events([]firewall.Event{slow, fast})
+	r.rows("ip_block.log", 1)
+	close(answer)
+	r.rows("ip_block.log", 2)
+	again := fast
+	again.Time = fast.Time.Add(time.Second)
+	r.Events([]firewall.Event{again, again})
+	rows := r.rows("ip_block.log", 4)
+	if got := column(rows, 22); !slices.Equal(got, []string{"+", "+", "+", "-"}) || len(r.lines(unifiedLog)) != 3 {
+		t.Errorf("marks %q, unified %q: want the first repeat to be a row of its own", got, r.lines(unifiedLog))
+	}
+	if got := column(rows, 0); got[2] == got[0] || got[3] != got[2] {
+		t.Errorf("times %q: want the row to have its own packet's", got)
+	}
+}
+
 // Nothing is appended to the logs while Hold's work rewrites them, and what came meanwhile is there afterwards.
 func TestNothingIsAppendedWhileTheLogsAreHeld(t *testing.T) {
 	r := start(t, nil)
