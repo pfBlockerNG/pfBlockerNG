@@ -38,14 +38,16 @@ On pfSense Core starts none of its package programs itself (issue #4303; the fee
 outpost:maintenance`, `--metrics-cmd outpost:metrics` and `--counters-cmd outpost:counters`. A hook runs as the `hook` job,
 by its name.
 
-- **The stand-in.** Where Core, an Update worker or a holder would run the program, it runs `pfb-core --outpost-job <job>
+- **The stand-in.** Where Core, an Update worker or the apply's holder would run the program, it runs `pfb-core --outpost-job <job>
   [data]`. The stand-in sends its own descriptors 0, 1, 2, 3... over a copy of the job link, and the job's name and data
   (`PFB_*` environment entries for a hook only) on the job's control channel, then
   ends as the job did: its exit status, or killed by the job's signal (without a core dump). TERM to the stand-in TERMs the job's own process, except a `settings` job's.
 - **The Outpost** runs, as root, the program compiled into it (`go/pfb_outpost/jobs.go`), never a path from Core. The
-  `counters` job takes only `clearip` and `cleardnsbl`. The `iphole` job takes exactly `punch` or `restore`, a pfBlockerNG table (`pfB_<name>_v4` or `_v6`) and an address of the table's family ([SetTemporaryIPUnlocks](#settemporaryipunlocks)). The `hook` job takes one vetted hook name, run from the Outpost's
-  own hook folder (`/usr/local/pkg/pfblockerng/hooks`, whatever Core's `--hook-dir`), and only `PFB_*` environment entries,
-  over the Outpost's own environment. The other jobs take no data. A request outside the table gets
+  `counters` job takes only `clearip` and `cleardnsbl`. The `iphole` job takes exactly `punch` or `restore`, a pfBlockerNG table (`pfB_<name>_v4` or `_v6`) and an address of the table's family ([SetTemporaryIPUnlocks](#settemporaryipunlocks)). The `hook` job takes the fire point (`pre` or `post`) and one hook name, run from the Outpost's
+  own hook folder (`/usr/local/pkg/pfblockerng/hooks`), and only `PFB_*` environment entries,
+  over the Outpost's own environment. The Outpost alone judges the hook's file and its `#!` interpreter (#4452,
+  `go/internal/hookfile`): a hook whose file it refuses gets exit 126 and the reason in the outcome's `skipped`, which the stand-in
+  passes to the hook runner on the descriptor after the link and Core logs. The other jobs take no data. A request outside the table gets
   exit 126 and the reason on the stand-in's stderr.
 - **When the stand-in dies** before the job ends: a hook's own process is KILLed. `settings`, `apply`, `maintenance`,
   `metrics`, `counters` and `iphole` are never signalled: a settings call Core gave up on at its deadline still finishes its
@@ -58,7 +60,8 @@ by its name.
   message at 8 KiB. A worker that outlives Core keeps its copy, which the Outpost serves until every copy is closed.
 
 Without the link a flag names the program itself: on other platforms, in tests, and for the lifecycle hooks PHP runs as root
-through `pfb-core --run-hooks` ("Hooks outside an Update").
+through `pfb-core --run-hooks` ("Hooks outside an Update"). An Update without the link runs no hook: the hook folder is the
+Outpost's (#4452).
 
 #### Listeners
 
@@ -1357,7 +1360,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
 
 - **Paths.** Core copies its path flags into the worker's request as a `loop` object: `settingsCmd`
   (`--settings-backend-cmd`; absent means `settings.json` in `--state-dir`), `resourceDir`, `feedLocalDirs`, `scriptDirs`,
-  `rsyncBin`, `hookDir`, `mainLog` (`--main-log PATH`, Core's main log, which needs
+  `rsyncBin`, `mainLog` (`--main-log PATH`, Core's main log, which needs
   `--update-loop`), `dbDir` (`--db-dir`, the package's database folder), `geoipShareDir` (`--geoip-dir`, the GeoIP
   share), `ccDir` (`--cc-dir`, its country folder; absent: `cc` in the share), `logDir` (`--log-dir`; absent: the error,
   Extras and parse-error logs are not written), `pkgDir` (`--pkg-dir`, the folder of the PSL and the SafeSearch lists), `asnTable`
@@ -1415,11 +1418,11 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   day `failuresDay`). The Blacklist providers' `.update` markers and `geoip.update` are consumed only
   once the settle succeeded, `geoip.update` only when no geoip-format feed failed or was out of scope. The first loop run
   moves the PHP pass's DNSBL downloads from `dnsblorig` into `dnsbl` under `dbDir` (`update/dnsblorig.go`).
-- **Lock.** In loop mode the worker itself holds the Update lock, and no process it starts inherits it. Two holders keep
-  it on purpose: the apply's holder (`--update-hold`) while the apply runs, and each hook's holder (`--hook-hold`), which
-  keeps it until the hook's own process exits, so a worker killed during a hook admits no next Update while the hook still
-  runs. The holder closes the lock before the hook starts, so a service the hook leaves running never holds it; it
-  passes TERM on to the hook, and the hook dies with the holder (parent-death signal). The worker's rsync dies with the
+- **Lock.** In loop mode the worker itself holds the Update lock, and no process it starts inherits it, with two exceptions on
+  purpose: the apply's holder (`--update-hold`) while the apply runs, and each hook's stand-in ("Outpost jobs"), which keeps it
+  until the hook's own process exits, so a worker killed during a hook admits no next Update while the hook still runs. The
+  stand-in gives the hook job no lock, so a service the hook leaves running never holds it; it passes TERM on to the hook, and
+  the hook dies with the stand-in. The worker's rsync dies with the
   worker. Two departures stay: a killed worker's settings adapter call is left to finish, and a pre-script that its
   watchdog is ending may outlive the lock for the watchdog's TERM grace (issue #4038, sub-slice 9j-2, #4226).
 
@@ -1578,7 +1581,7 @@ package without the binary logs that once and runs no hook).
 pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR) < context
 ```
 
-- **Flags.** The same flags the daemon takes. The hook rows come from the [`hooks`](#projection-hooks) projection, read once
+- **Flags.** The same flags the daemon takes, and `--hook-dir`, which the daemon refuses (#4452). The hook rows come from the [`hooks`](#projection-hooks) projection, read once
   through the settings backend: the adapter program of `--settings-backend-cmd`, else `settings.json` in `--state-dir`. Only
   that projection is read: another projection holding a value Core refuses, or
   one Core does not know, does not stop the run, although the daemon refuses to start on it. A state directory without
@@ -1923,7 +1926,7 @@ system without that user starts Core with no client.*
 | Binary | `/usr/local/pkg/pfblockerng/core/bin/pfb-core`, one per package, built for the package's architecture (issue #4322; static, `CGO_ENABLED=0`; built by `scripts/build-pfb-dns.py`) |
 | Outpost | `/usr/local/pkg/pfblockerng/core/bin/pfb-outpost` (issue #4303), built beside pfb-core. It owns the API socket and runs pfb-core as its child, `pfb-core --link-fd 3 --jobs-fd 4 <every Core flag>`, fd 4 being the link Core asks for the Outpost's jobs on ("Outpost jobs"). Each request goes to Core over a fresh socketpair, handed over the link (`go/internal/link`, a `SOCK_SEQPACKET` socketpair) with the caller's `getpeereid()` uid, which Core admits as it did the socket's. Core that exits is started again 5 s later; Core dies with the Outpost (the link's EOF). A call while Core is down gets no answer: the Outpost closes the connection, which `pfb_core_call()` reports as status 0, as it did a missing socket |
 | rc script | `/usr/local/etc/rc.d/pfb_core.sh`, written by `pfb_core_service()`; pfSense service `pfb_core`; it starts pfb-core with `--settings-backend-cmd`, `--update-cmd`, `--maintenance-cmd`, `--metrics-cmd`, `--counters-cmd`, `--zoneinfo /etc/localtime` (the host's zone, which the scheduler reads local time in), the Core Updater loop's folders below and the feed phase's flags below; pfB-DNS (issue #4303, #4448: `--dns-host`, and its files `--dns-stats-from /var/unbound` (the folder 4.0 kept the DNS statistics in, #4449) and `--dns-maxmind-db`; the Outpost gets `--unbound-conf /var/unbound/unbound.conf`, whose ACL it walks for the platform document), with which Core serves DNS from `/usr/local/etc/pfb_core/dnsbl.snapshot` on the sockets the Outpost binds ("Listeners"); and with pfBlockerNG's SPOA on, `--spoa-lists` and `--spoa-aliases` |
-| Loop folders | Issue #4038: `--resource-dir /var/db/pfblockerng/store`, `--hook-dir /usr/local/pkg/pfblockerng/hooks`, `--db-dir /var/db/pfblockerng`, `--geoip-dir /usr/local/share/pfb_core/geoip`, `--cc-dir /usr/local/share/pfb_core/geoip/cc` and `--geoip-from /usr/local/share/GeoIP` (#4450: Core's GeoIP is in its own share, and at start it moves there the regular files it downloads and the country folder 4.0 kept in the shared one, never a link), `--log-dir /var/log/pfblockerng/core` and `--log-from /var/log/pfblockerng` (#4450: Core's logs are in its own folder, and at start it moves there the ones an earlier install kept in the package's), `--pkg-dir /usr/local/pkg/pfblockerng`, `--asn-table /usr/local/share/pfb_core/pfblockerng_asn.txt` and `--asn-table-seed /usr/local/www/pfblockerng/pfblockerng_asn.txt` (#4450: Core's ASN table is its own; Core without one starts it from the copy the package ships), each `escapeshellarg()`-quoted, then `--update-loop` and `--main-log /var/log/pfblockerng/core/pfblockerng.log` (#3977, #4450): an Update is the Core Updater's loop, which runs `--update-cmd` once, as the Outpost apply, and appends its lines to Core's main log too |
+| Loop folders | Issue #4038: `--resource-dir /var/db/pfblockerng/store`, `--db-dir /var/db/pfblockerng`, `--geoip-dir /usr/local/share/pfb_core/geoip`, `--cc-dir /usr/local/share/pfb_core/geoip/cc` and `--geoip-from /usr/local/share/GeoIP` (#4450: Core's GeoIP is in its own share, and at start it moves there the regular files it downloads and the country folder 4.0 kept in the shared one, never a link), `--log-dir /var/log/pfblockerng/core` and `--log-from /var/log/pfblockerng` (#4450: Core's logs are in its own folder, and at start it moves there the ones an earlier install kept in the package's), `--pkg-dir /usr/local/pkg/pfblockerng`, `--asn-table /usr/local/share/pfb_core/pfblockerng_asn.txt` and `--asn-table-seed /usr/local/www/pfblockerng/pfblockerng_asn.txt` (#4450: Core's ASN table is its own; Core without one starts it from the copy the package ships), each `escapeshellarg()`-quoted, then `--update-loop` and `--main-log /var/log/pfblockerng/core/pfblockerng.log` (#3977, #4450): an Update is the Core Updater's loop, which runs `--update-cmd` once, as the Outpost apply, and appends its lines to Core's main log too |
 | Feed phase flags | `--feed-local-dir` once per folder a `file://` feed may sit directly in: the 14 of `pfb_filter()`'s local-path rule (`/var/db/pfblockerng` and its `deny`, `permit`, `match`, `native`, `original`, `dnsbl`, `dnsblorig`, `ET`, `ut1` and `shallalist` folders, `/usr/local/www`, `/usr/local/share/pfb_core/geoip`, `…/geoip/cc`) and the real path of the database folder (resolved when the script is generated, when it exists); `--script-dir` three times, in search order (`/usr/local/pkg/pfblockerng/list_scripts/builtin`, where the package's own scripts ship, then `/usr/local/pkg/pfblockerng/list_scripts`, then `/usr/local/pkg/pfblockerng`); `--rsync-bin /usr/local/bin/rsync`; `--user-agent` the cURL user agent of the package, `pfSense/pfBlockerNG cURL download agent-<unique id>`, as one quoted argument without the line break an id may end with. Each value is `escapeshellarg()`-quoted; Core refuses a relative path and a user agent with a control character as a usage error (exit status 2) |
 | Supervisor | `daemon(8) -r -R 5 -t pfb_core` running `pfb-outpost --socket … --core … --core-pidfile /var/run/pfb_core.pid --tls-pem /var/etc/pfb_dns/tls.pem --unbound-conf … --core-user _pfblockerng --core-state /usr/local/etc/pfb_core --core-folder /var/db/pfblockerng/core --core-folder /var/log/pfblockerng/core --core-folder /usr/local/share/pfb_core -- <Core flags>` (the Outpost reads pfB-DNS's certificate and hands it to Core with the listeners), pidfiles `/var/run/pfb_core_daemon.pid` (supervisor), `/var/run/pfb_outpost.pid` (the Outpost) and `/var/run/pfb_core.pid` (pfb-core, written by the Outpost) |
 | Core's account | Issue #4229: pfb-core and every program it starts (the Update worker, the feed phase's list scripts and rsync, `--mmdb-lookup` through `chroot -u _pfblockerng -g _pfblockerng -G _pfblockerng /`) run as `_pfblockerng`, with its group alone; the Outpost, its jobs and the lifecycle hooks stay root. The account is Core's by its name and its shape (comment `pfBlockerNG Core`, home `/nonexistent`, shell `/usr/sbin/nologin`, primary group `_pfblockerng`), whatever its ids, which the Outpost looks up by name at each start. rc start makes the account when it is missing (`pw groupadd`, `pw useradd … -d /nonexistent -s /usr/sbin/nologin -h -`), with uid and gid 753 when both are free (free in freebsd-ports' `UIDs`/`GIDs`, below `pw`'s ids from 1000 and pfSense's local users from 2000) and else with ids `pw` picks, and refuses to start, logging why (the record without its password hash), when an account of that name has another shape. Before each Core start the Outpost makes Core's folders (`--core-folder`, 0755, and `--core-state`, 0700) where missing, under folders of root's, and refuses a link, a non-folder, or one another account owns; a folder of a uid no account has (the account lost and made again with other ids) is taken as root's. While the state folder is still root's (the first start after the upgrade from 4.0, whose Core ran as root) the Outpost first runs `pfb-core --move-earlier <Core flags>` as root, which moves 4.0's data into Core's folders under Core's lock and exits, then hands every tree to the account without following a link and leaving its owner a hard-linked file with a name outside Core's folders, the state folder itself last (an interrupted hand-over is redone in full); once the state folder is the account's, a start hands over only the folders themselves. `/var/db/pfblockerng` and its settings snapshots stay root's |

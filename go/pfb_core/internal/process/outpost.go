@@ -51,7 +51,7 @@ func SetLink(f *os.File) { outpost = f }
 func Linked() bool { return outpost != nil }
 
 // Command is exec.Command for program, or for the stand-in of the Outpost job program names (JobPrefix). A caller sets the
-// command up as usual, then calls WithLink last, once its ExtraFiles and Env are final.
+// command up as usual and calls WithLink once its Env and the ExtraFiles meant for the job are final.
 func Command(program string, args ...string) *exec.Cmd {
 	name, argv, err := resolve(program, args)
 	cmd := exec.Command(name, argv...)
@@ -81,8 +81,9 @@ func resolve(program string, args []string) (string, []string, error) {
 	return self, append([]string{jobArg, name}, args...), err
 }
 
-// WithLink hands this process's link to cmd when cmd runs this binary (a job's stand-in, an Update worker, a holder), as its
-// last extra file. Any other program never gets it.
+// WithLink hands this process's link to cmd when cmd runs this binary (a job's stand-in, an Update worker, the apply's holder), as its
+// last extra file. Any other program never gets it. A descriptor the caller appends after it stays with a stand-in: its job never
+// gets one.
 func WithLink(cmd *exec.Cmd) {
 	self, err := os.Executable()
 	if outpost == nil || err != nil || cmd.Path != self {
@@ -96,7 +97,8 @@ func WithLink(cmd *exec.Cmd) {
 }
 
 // standIn runs the job argv names on the Outpost with this process's descriptors below the link as the job's 0, 1, 2, 3...
-// and its PFB_* environment entries, and returns the job's exit status, or dies by the job's signal.
+// and its PFB_* environment entries, and returns the job's exit status, or dies by the job's signal. Why the Outpost skipped a hook
+// goes to the descriptor after the link, where the hook runner (hooks.Runner) puts a pipe.
 func standIn(argv []string) int {
 	if len(argv) == 0 {
 		return 2
@@ -119,6 +121,7 @@ func standIn(argv []string) int {
 	if argv[0] == "hook" {
 		env = slices.DeleteFunc(os.Environ(), func(e string) bool { return !strings.HasPrefix(e, "PFB_") })
 	}
+	skipped := outpost.Fd() + 1
 	c, err := net.FileConn(outpost)
 	_ = outpost.Close()
 	if err != nil {
@@ -140,6 +143,9 @@ func standIn(argv []string) int {
 	}
 	if o.Err != "" {
 		fmt.Fprintf(os.Stderr, "pfb-core: the %s job: %s\n", argv[0], o.Err)
+	}
+	if o.Skipped != "" {
+		_, _ = os.NewFile(skipped, "skipped").WriteString(o.Skipped)
 	}
 	if o.Signal != 0 {
 		// sh dies by it, as the job did: the Go runtime turns a SEGV or an ABRT sent to itself into exit 2 and a goroutine dump

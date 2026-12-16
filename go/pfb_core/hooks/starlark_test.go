@@ -127,7 +127,7 @@ func TestAStarlarkHookOnTheLinkRunsAsTheOutpostsHookJob(t *testing.T) {
 	log := starHook(t, "pre", "def hook(ctx):\n    print(\"ran in core\")\n", 0, hooks.Context{Vars: map[string]string{"TRIGGER": "cron"}})
 	select {
 	case j := <-got:
-		if j.Name != "hook" || !slices.Equal(j.Args, []string{"hook_pre_t.star"}) || !slices.Contains(j.Env, "PFB_TRIGGER=cron") {
+		if j.Name != "hook" || !slices.Equal(j.Args, []string{"pre", "hook_pre_t.star"}) || !slices.Contains(j.Env, "PFB_TRIGGER=cron") {
 			t.Errorf("job %+v, want the hook job for hook_pre_t.star with PFB_TRIGGER", j)
 		}
 	default:

@@ -328,6 +328,42 @@ def test_post_hook_output_is_in_the_log_of_the_ended_update(deployed_vm: SmokeVM
     h.clear_update_hooks(deployed_vm)
 
 
+def test_hooks_that_cannot_run_are_skipped_with_their_reason(deployed_vm: SmokeVM) -> None:
+    """The Outpost judges each hook's file, and the Update's log says why one was skipped (issue #4452).
+
+    Given three enabled pre hooks: one whose file does not exist, one whose #! names a missing interpreter, a good one,
+    When an update runs,
+    Then its log gives each bad hook's reason, neither bad hook ran, and the good hook still runs and completes.
+    """
+    gone = h.env_dump_hook("skipgone", "pre")
+    del gone["_body"]
+    unrunnable = h.env_dump_hook("skipinterp", "pre")
+    unrunnable["_body"] = unrunnable["_body"].replace("#!/bin/sh", "#!/nonexistent/interpreter")
+    good = h.env_dump_hook("skipgood", "pre")
+    h.set_update_hooks(deployed_vm, [gone, unrunnable, good])
+    for token in ("skipgone", "skipinterp", "skipgood"):
+        h.clear_hook_markers(deployed_vm, token)
+    h.wait_no_active_pfb_task(deployed_vm)
+    before = h.core_update_view(deployed_vm)["update"]
+
+    h.reload(deployed_vm, "update")
+
+    h.await_core_update_end(deployed_vm, before=before)
+    log = h.core_update_log(deployed_vm)
+    skips = [line for line in log.splitlines() if line.startswith("[ pfB Hook ] pre ") and line.endswith("; skipping")]
+    reasons = [line.partition(" script ")[2] for line in skips]
+    assert reasons == [
+        f"'{gone['script']}' not a valid file in {h.HOOK_SCRIPT_DIR}; skipping",
+        f"'{unrunnable['script']}' names interpreter '/nonexistent/interpreter', which does not exist; skipping",
+    ], f"the Update's log does not give each skipped hook's reason:\n{log[-3000:]}"
+    assert not h.hook_marker_exists(deployed_vm, h.hook_marker_path("skipinterp", "pre")), "the skipped hook ran"
+    assert h.hook_marker_exists(deployed_vm, h.hook_marker_path("skipgood", "pre")), (
+        "the hook after the skips did not run"
+    )
+
+    h.clear_update_hooks(deployed_vm)
+
+
 # --------------------------------------------------------------------------- #
 # 4) PFB_TRIGGER — both reachable values (branch coverage of pfb_hook_trigger)
 # --------------------------------------------------------------------------- #

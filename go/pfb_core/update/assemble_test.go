@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -18,9 +20,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link/linktest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/schedule"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
@@ -334,7 +339,23 @@ func newLoopFixture(t *testing.T) *loopFixture {
 	}
 	fx.adapter, fx.adapterDir = settingsAdapter(t, "{}")
 	fx.reply(t)
+	process.SetLink(linktest.Outpost(t, fx.serveHook, nil))
+	t.Cleanup(func() { process.SetLink(nil) })
 	return fx
+}
+
+// serveHook runs the hook job j names from fx.hooks, as the Outpost does.
+func (fx *loopFixture) serveHook(j link.Job, _ *net.UnixConn, files []*os.File) link.Outcome {
+	if j.Name != "hook" || len(j.Args) == 0 {
+		return link.Outcome{Exit: 126, Err: "refused: not the hook job"}
+	}
+	cmd := exec.Command(filepath.Join(fx.hooks, j.Args[len(j.Args)-1]))
+	cmd.Env = append(os.Environ(), j.Env...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = files[0], files[1], files[2]
+	if err := cmd.Run(); cmd.ProcessState == nil {
+		return link.Outcome{Exit: 126, Err: err.Error()}
+	}
+	return link.Outcome{Exit: cmd.ProcessState.ExitCode()}
 }
 
 // reply writes the adapter's answer from fx.settings and fx.token.
@@ -348,7 +369,7 @@ func (fx *loopFixture) reply(t *testing.T) {
 }
 
 func (fx *loopFixture) loop() *Loop {
-	return &Loop{SettingsCmd: fx.adapter, ResourceDir: fx.store, FeedLocalDirs: []string{fx.src}, HookDir: fx.hooks, DBDir: fx.db,
+	return &Loop{SettingsCmd: fx.adapter, ResourceDir: fx.store, FeedLocalDirs: []string{fx.src}, DBDir: fx.db,
 		GeoIPDir: fx.geoip, LogDir: fx.logs, PkgDir: fx.pkg, ASNTable: filepath.Join(fx.root, "pfblockerng_asn.txt")}
 }
 

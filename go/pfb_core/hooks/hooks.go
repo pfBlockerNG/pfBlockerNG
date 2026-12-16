@@ -13,13 +13,13 @@ import (
 	"math"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
 	"unicode"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/hookfile"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/starscript"
@@ -79,7 +79,7 @@ type Context struct {
 
 // Runner runs the hooks of one fire point.
 type Runner struct {
-	Dir        string        // the hook directory
+	Dir        string        // the hook directory; unread on the Outpost's link, whose hook job has its own
 	Log        io.Writer     // the main log: every line and all of each hook's output (nil: none)
 	Errors     io.Writer     // the error log: skipped or failed hooks, failed output writes, a cancelled run (nil: none)
 	Transcript io.Writer     // the Update transcript: every line and the first 1,048,576 bytes of each hook's output (nil: none)
@@ -88,14 +88,14 @@ type Runner struct {
 	// as failed rather than cut short: a signal sent to the whole process group can end the hook before its handler has
 	// cancelled ctx. 0 waits not at all: only whether ctx has ended when the hook does counts.
 	SignalLag time.Duration
-	// Hold, when set, is a lock each hook's holder keeps until the hook's own process exits, so that a caller killed
-	// while a hook runs does not free it early; the hook and what it starts never get it (issue #4225).
+	// Hold, when set, is a lock that on the Outpost's link each hook's stand-in keeps until the hook's own process exits, so
+	// that a caller killed while a hook runs does not free it early; the hook and what it starts never get it (issue #4225).
 	Hold *os.File
 }
 
 // Run runs the enabled hooks of when (pre or post) among rows, one after another in list order, and returns when the
-// last has exited. A hook's script is vetted on every run: a bare hook_<when>_*.sh, .py or .star file name of a regular
-// file in the hook directory, else it is logged and never run. Each hook's own process gets TERM at its timeout and
+// last has exited. A hook's file is vetted on every run, by the Outpost on its link, else here (hookfile.Vet): one that is not
+// run is logged with the reason. Each hook's own process gets TERM at its timeout and
 // KILL after the grace; what it started is left alone, except the process group a .star hook's run() started, which
 // dies with it. A hook that is skipped, times out or exits non-zero is logged and the next one runs: the caller never
 // fails because of a hook. When ctx ends, a running hook gets TERM and KILL the same way, no further hook starts, and
@@ -142,26 +142,24 @@ func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []s
 	if label == "" {
 		label = fmt.Sprintf("#%d", index)
 	}
-	path := r.vetted(h.Script, when)
-	if path == "" {
-		missing := ""
-		if h.Script != "" {
-			missing = "'" + h.Script + "' "
-		}
-		r.sinks().Line(true, "[ pfB Hook ] %s %s script %snot a valid file in %s; skipping\n", when, label, missing, r.Dir)
-		return ran
+	skip := func(why string) {
+		r.sinks().Line(true, "[ pfB Hook ] %s %s script '%s' %s; skipping\n", when, label, h.Script, why)
 	}
-	if name := missingInterpreter(path); name != "" && !strings.HasSuffix(path, ".star") { // #! is a Starlark comment
-		r.sinks().Line(true, "[ pfB Hook ] %s %s script '%s' names interpreter '%s', which does not exist; skipping\n",
-			when, label, h.Script, name)
-		return ran
+	argv := []string{when, h.Script} // the Outpost's hook job judges the file itself (#4452)
+	if !process.Linked() {
+		path, why := hookfile.Vet(r.Dir, when, h.Script)
+		if why != "" {
+			skip(why)
+			return ran
+		}
+		argv = []string{path}
 	}
 	timeout := h.Timeout
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
 	r.sinks().Line(false, "\n[ pfB Hook ] %s %s (%s, timeout %ds)\n", when, label, h.Script, timeout)
-	status, e := r.exec(ctx, path, env, time.Duration(min(timeout, math.MaxInt64/int64(time.Second)))*time.Second)
+	status, skipped, e := r.exec(ctx, argv, env, time.Duration(min(timeout, math.MaxInt64/int64(time.Second)))*time.Second)
 	// decided before any line is written, so that a slow log never widens the window in which a cancel still counts
 	cut := status > 128 && (ctx.Err() != nil || r.SignalLag > 0 && cancelledWithin(ctx, r.SignalLag))
 	switch {
@@ -169,6 +167,8 @@ func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []s
 		r.sinks().Line(true, "[ pfB Hook ] %s %s TIMED OUT after %ds (killed); continuing\n", when, label, timeout)
 	case e != ran:
 		return e
+	case skipped != "":
+		skip(skipped)
 	case status != 0:
 		r.sinks().Line(true, "[ pfB Hook ] %s %s exited non-zero [ %d ]; continuing\n", when, label, status)
 		if cut {
@@ -192,65 +192,13 @@ var cancelledWithin = func(ctx context.Context, lag time.Duration) bool {
 	}
 }
 
-// vetted is pfb_hook_script_valid(): the absolute path of script when it is a bare hook_<when>_*.sh, .py or .star name and the
-// file it names resolves to a regular file directly in the hook directory (a symlink to a file there counts; one
-// leading out does not), else "". The runner executes that path: a name without a slash would be looked up in PATH.
-func (r Runner) vetted(script, when string) string {
-	if strings.Contains(script, "/") || !strings.HasPrefix(script, "hook_"+when+"_") ||
-		!strings.HasSuffix(script, ".sh") && !strings.HasSuffix(script, ".py") && !strings.HasSuffix(script, ".star") {
-		return ""
-	}
-	base, err := filepath.Abs(r.Dir)
-	if err != nil {
-		return ""
-	}
-	dir, err := filepath.EvalSymlinks(base)
-	if err != nil {
-		return ""
-	}
-	path := filepath.Join(base, script)
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil || filepath.Dir(real) != dir {
-		return ""
-	}
-	if info, err := os.Stat(real); err != nil || !info.Mode().IsRegular() {
-		return ""
-	}
-	return path
-}
-
-// missingInterpreter is the interpreter the #! line of the script at path names when that is an absolute path to
-// nothing, else "": exec would report only that the hook does not exist.
-func missingInterpreter(path string) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	head := make([]byte, 256)
-	n, _ := io.ReadFull(f, head)
-	line, ok := strings.CutPrefix(string(head[:n]), "#!")
-	if !ok {
-		return ""
-	}
-	line, _, _ = strings.Cut(line, "\n")
-	fields := strings.Fields(line)
-	if len(fields) == 0 || !filepath.IsAbs(fields[0]) {
-		return ""
-	}
-	if _, err := os.Stat(fields[0]); errors.Is(err, fs.ErrNotExist) {
-		return fields[0]
-	}
-	return ""
-}
-
-// hookCommand runs the hook argv names: on the Outpost's link (#4303) as its hook job, by the hook's name, else itself; a
-// .star hook is a pfb-core child (starscript.Main), as the Outpost's hook job runs it.
+// hookCommand runs the hook argv names: on the Outpost's link (#4303) as its hook job, argv being the fire point and the
+// hook's name; else the vetted file at argv's path, a .star one as a pfb-core child (starscript.Main), as the Outpost runs it.
 func hookCommand(argv []string) *exec.Cmd {
-	path := argv[len(argv)-1]
 	if process.Linked() {
-		return process.Command(process.JobPrefix+"hook", filepath.Base(path))
+		return process.Command(process.JobPrefix+"hook", argv...)
 	}
+	path := argv[len(argv)-1]
 	if !strings.HasSuffix(path, ".star") {
 		return exec.Command(argv[0], argv[1:]...)
 	}
@@ -267,12 +215,12 @@ func (r Runner) grace() time.Duration {
 	return defaultGrace
 }
 
-// exec runs the hook at path under the survivor policy with its output captured (output.Capture): sanitized into the
+// exec runs the hook argv names (hookCommand) under the survivor policy with its output captured (output.Capture): sanitized into the
 // logs while the hook runs, and up to its size sampled once the hook's own process has exited and been reaped, so that
 // what a service the hook left running writes in between is included. status is the exit status: 128+n for signal n; as
 // timeout(1) reports a failure to start, 127 when the program does not exist and 126 when it exists but cannot be
-// started; and -1 when no output file can be made.
-func (r Runner) exec(ctx context.Context, path string, env []string, timeout time.Duration) (status int, e end) {
+// started; and -1 when no output file can be made. skipped is why the Outpost did not run the hook, else "".
+func (r Runner) exec(ctx context.Context, argv, env []string, timeout time.Duration) (status int, skipped string, e end) {
 	ctx, cancel := context.WithTimeoutCause(ctx, timeout, errTimedOut)
 	defer cancel()
 	var out process.Outcome
@@ -280,47 +228,55 @@ func (r Runner) exec(ctx context.Context, path string, env []string, timeout tim
 		func(hook *os.File) {
 			start := func(argv []string) process.Outcome {
 				cmd := hookCommand(argv)
-				if r.Hold != nil {
-					self, err := os.Executable()
-					if err != nil {
-						return process.Outcome{CommandErr: err}
-					}
-					cmd = exec.Command(self, append([]string{holdArg}, argv...)...)
-					cmd.ExtraFiles = []*os.File{r.Hold}
-				}
 				cmd.Env, cmd.Stdout, cmd.Stderr = env, hook, hook
+				if !process.Linked() {
+					return process.RunSurvivor(ctx, cmd, r.grace())
+				}
+				report, w, err := os.Pipe()
+				if err != nil {
+					return process.Outcome{CommandErr: err}
+				}
+				defer report.Close()
 				process.WithLink(cmd)
-				return process.RunSurvivor(ctx, cmd, r.grace())
+				cmd.ExtraFiles = append(cmd.ExtraFiles, w) // right after the link, where the stand-in writes why a hook was skipped
+				if r.Hold != nil {
+					cmd.ExtraFiles = append(cmd.ExtraFiles, r.Hold)
+				}
+				o := process.RunSurvivor(ctx, cmd, r.grace())
+				_ = w.Close()
+				why, _ := io.ReadAll(report) // ends at once: only the stand-in, which has exited, held the other end
+				skipped = string(why)
+				return o
 			}
-			out = start([]string{path})
+			out = start(argv)
 			// a .sh hook with no #! line: sh runs it, as execvp() does; a .py one fails to start
-			if strings.HasSuffix(path, ".sh") && errors.Is(out.CommandErr, syscall.ENOEXEC) {
-				out = start([]string{bourneShell, path})
+			if strings.HasSuffix(argv[0], ".sh") && errors.Is(out.CommandErr, syscall.ENOEXEC) {
+				out = start([]string{bourneShell, argv[0]})
 			}
 		})
 	if !captured {
-		return -1, ran
+		return -1, "", ran
 	}
 	notStarted := ctx.Err() != nil && errors.Is(out.CommandErr, context.Cause(ctx))
 	var exit *exec.ExitError
 	switch {
 	case (out.Interrupted != nil || notStarted) && errors.Is(context.Cause(ctx), errTimedOut):
-		return 0, timedOut
+		return 0, "", timedOut
 	case out.Interrupted != nil:
-		return 0, interrupted
+		return 0, "", interrupted
 	case notStarted:
-		return 0, cancelled
+		return 0, "", cancelled
 	case out.CommandErr == nil:
-		return 0, ran
+		return 0, "", ran
 	case errors.As(out.CommandErr, &exit):
 		if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-			return 128 + int(ws.Signal()), ran
+			return 128 + int(ws.Signal()), "", ran
 		}
-		return exit.ExitCode(), ran
+		return exit.ExitCode(), skipped, ran
 	case errors.Is(out.CommandErr, fs.ErrNotExist):
-		return 127, ran
+		return 127, "", ran
 	}
-	return 126, ran
+	return 126, "", ran
 }
 
 func (r Runner) sinks() output.Sinks {

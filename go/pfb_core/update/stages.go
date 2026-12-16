@@ -23,6 +23,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/schedule"
@@ -326,11 +327,11 @@ func (u *updater) hookTrigger() string {
 }
 
 func (u *updater) hooks(ctx context.Context, when string, vars map[string]string) {
-	if u.loop.HookDir == "" {
+	if !process.Linked() { // the Outpost runs them, from its own hook folder (#4452)
 		return
 	}
 	vars["TRIGGER"] = u.hookTrigger()
-	runner := hooks.Runner{Dir: u.loop.HookDir, Log: u.sinks.Log, Errors: u.errors, Transcript: u.sinks.Transcript,
+	runner := hooks.Runner{Log: u.sinks.Log, Errors: u.errors, Transcript: u.sinks.Transcript,
 		Hold: u.lock}
 	runner.Run(ctx, when, hooks.Rows(u.snap["hooks"]), hooks.Context{Lifecycle: u.req.Lifecycle, PkgOp: u.req.PkgOp, Vars: vars})
 }
