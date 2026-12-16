@@ -2426,6 +2426,23 @@ def test_reports_save_with_reply_logging_off_defaults_the_omitted_reply_controls
             helpers.config_restore_state(smoke_vm, path, prior)
 
 
+@pytest.mark.ui_render
+@pytest.mark.parametrize("view", ["ip_block_stat", "dnsbl_stat", "dnsbl_reply_stat"])
+def test_stats_page_serves_its_chart_libraries(webui: WebUI, view: str) -> None:
+    """issue #4726: the statistics pages load every chart library from the package's own folder, and it is served."""
+    body = webui.get(f"/pfblockerng/pfblockerng_alerts.php?view={view}").text
+    assets = re.findall(r'(?:src|href)="([^"]*/(?:d3|d3pie|nv\.d3)\.min\.(?:js|css)[^"]*)"', body)
+    assert [asset.split("?")[0] for asset in assets] == [
+        "vendor/charts/d3.min.js",
+        "vendor/charts/d3pie.min.js",
+        "vendor/charts/nv.d3.min.js",
+        "vendor/charts/nv.d3.min.css",
+    ]
+    for asset in assets:
+        response = webui.get(f"/pfblockerng/{asset}")
+        assert response.status_code == 200 and "d3" in response.text, f"{asset}: HTTP {response.status_code}"
+
+
 @pytest.mark.ui_e2e
 def test_reports_save_with_a_nested_stat_select_entry_stores_the_default(smoke_vm: SmokeVM, webui: WebUI) -> None:
     """issue #4000: a crafted nested entry in a stat multi-select (``pfbblockstat[1][]``) is not an option: the save
