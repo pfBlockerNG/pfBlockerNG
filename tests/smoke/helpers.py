@@ -808,11 +808,9 @@ _GEOIP_CSV_FIXTURES = (
 )
 _GEOIP_MMDB_FIXTURE = "GeoLite2-Country.mmdb"
 # issue #1228: 67.43.156.0/24 -> BT in the pinned MaxMind-DB test corpus (see
-# tests/smoke/fixtures/README.md) -- the `pfb-core --mmdb-lookup country` the filterlog daemon runs (#4322).
+# tests/smoke/fixtures/README.md) -- Core's country lookup (GeoLookup).
 _GEOIP_MMDB_PROBE_IP = "67.43.156.1"
 _GEOIP_MMDB_PROBE_CC = "BT"
-# The package's one pfb-core, built for this machine (#4322).
-_PFB_CORE_BIN = "/usr/local/pkg/pfblockerng/core/bin/pfb-core"
 # $pfb['ccdir'] (pfblockerng.inc) -- per-continent/per-ISO-code txt files Core's extra:dcc conversion derives from the
 # CSVs (#3977); teardown_geoip_dataset's cleanup.
 _GEOIP_CCDIR = "/usr/local/share/pfb_core/geoip/cc"
@@ -884,7 +882,7 @@ def seed_geoip_dataset(vm: SmokeVM, *, timeout: float = 120.0) -> None:
     mkdir-then-tee round trip (mkdir first, as its own request, so `tee` keeps stdin free).
 
     FAILS LOUDLY on a failed conversion Update, a missing generated page, a corrupted mmdb
-    transfer, or a failing `pfb-core --mmdb-lookup` sanity probe -- never a silent skip that would
+    transfer, or a failing GeoLookup sanity probe -- never a silent skip that would
     let a 404 or a corrupt database reach the Tier-A sweep uninformed.
     """
     mk = subprocess.run(
@@ -951,15 +949,9 @@ def seed_geoip_dataset(vm: SmokeVM, *, timeout: float = 120.0) -> None:
             f"{vm.ssh('/usr/bin/tail', '-n', '40', f'{CORE_LOGDIR}/extras.log', timeout=timeout).stdout}"
         )
 
-    lookup = vm.ssh(
-        f"{_PFB_CORE_BIN} --mmdb-lookup country {shlex.quote(mmdb_path)} {_GEOIP_MMDB_PROBE_IP}",
-        timeout=timeout,
-    )
-    if lookup.returncode != 0 or lookup.stdout.strip() != _GEOIP_MMDB_PROBE_CC:
-        raise RuntimeError(
-            f"seed_geoip_dataset: pfb-core --mmdb-lookup sanity check failed: rc={lookup.returncode} "
-            f"stdout={lookup.stdout!r} stderr={lookup.stderr!r}"
-        )
+    lookup = core_call(vm, "GeoLookup", {"address": _GEOIP_MMDB_PROBE_IP})
+    if lookup["status"] != 200 or lookup["body"]["country"] != _GEOIP_MMDB_PROBE_CC:
+        raise RuntimeError(f"seed_geoip_dataset: Core does not look up the seeded database: {lookup}")
 
 
 def teardown_geoip_dataset(vm: SmokeVM, *, timeout: float = 60.0) -> None:
