@@ -727,19 +727,15 @@ func (outpostDNS) Platform(ctx context.Context) (json.RawMessage, error) {
 	return process.Platform(ctx)
 }
 
-// fileDNS is the file platform's DNS driver: dns_platform.json in Core's state directory is its platform document, and no file is
-// a document whose every section is absent; it has no Unbound, and its notices are log lines.
+// fileDNS is the file platform's DNS driver: dns_platform.json in Core's state directory is its platform document, and a missing file
+// is an error, as absent acls would allow every client; it has no Unbound, and its notices are log lines.
 type fileDNS struct {
 	dir    string
 	logger *log.Logger
 }
 
 func (f fileDNS) Platform(context.Context) (json.RawMessage, error) {
-	raw, err := os.ReadFile(filepath.Join(f.dir, "dns_platform.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		return json.RawMessage(`{"version":1}`), nil
-	}
-	return raw, err
+	return os.ReadFile(filepath.Join(f.dir, "dns_platform.json"))
 }
 
 func (f fileDNS) Notice(_ context.Context, text string) error {
