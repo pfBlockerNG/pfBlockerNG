@@ -181,7 +181,7 @@ if [ "$expect" = recovered ]; then
 	# What probe.php reports once pkg delete has returned and the holder has ended, read once; nothing waits before it. Services not
 	# registered again, or a proxy not running, FAIL here; the readiness waits below run only once both hold.
 	gate_before=$fail
-	check "the three services are registered again" has "$s1" '"registered_services":\["pfb_dnsbl","pfb_dns_proxy","pfb_filter"\]'
+	check "the service is registered again" has "$s1" '"registered_services":\["pfb_core"\]'
 	check "the proxy is running after the aborted removal" has "$s1" '"proxy_running":true'
 	if [ "$fail" -gt "$gate_before" ]; then
 		note "== $label: FAIL ($((fail - gate_before))): after the aborted removal probe.php does not report pfB-DNS registered and running; readiness waits not run"

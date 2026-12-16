@@ -1125,6 +1125,12 @@ def pfb_core_pid(vm: SmokeVM) -> str:
     return pids[0] if len(pids) == 1 else ""
 
 
+def event_reader_pid(vm: SmokeVM) -> str:
+    """The pid of the Outpost that reads the filter log for Core (#4725); "" unless exactly one runs."""
+    pids = vm.ssh("/bin/pgrep", "-f", "pfb-outpost .*--filter-log /var/log/filter.log").stdout.split()
+    return pids[0] if len(pids) == 1 else ""
+
+
 def pfb_core_listening(vm: SmokeVM, listen: str) -> bool:
     """pfb-core holds a TCP listener on the loopback address ``listen`` (sockstat's own address column)."""
     result = vm.ssh("/usr/bin/sockstat", "-l", "-P", "tcp")
@@ -4240,13 +4246,37 @@ CORE_LOGDIR = f"{PFB_LOGDIR}/core"
 CORE_MAIN_LOG = f"{CORE_LOGDIR}/pfblockerng.log"  # the Update loop, feed stages, hooks runner (--main-log)
 # The logs only Core writes; pfblockerng.log, error.log and extras.log exist in both folders, each its writer's
 CORE_ONLY_LOGS = frozenset(
-    {"dnsbl.log", "dns_reply.log", "py_error.log", "dnsbl_parsed_error.log", "ip_parsed_error.log", "maxmind_ver"}
+    {
+        "dnsbl.log",
+        "dns_reply.log",
+        "ip_block.log",
+        "ip_permit.log",
+        "ip_match.log",
+        "unified.log",
+        "py_error.log",
+        "dnsbl_parsed_error.log",
+        "ip_parsed_error.log",
+        "maxmind_ver",
+    }
 )
 
 
 def pfb_log_path(name: str) -> str:
     """The path of the pfBlockerNG log ``name``: Core's folder for the logs only Core writes, else the package's."""
     return f"{CORE_LOGDIR if name in CORE_ONLY_LOGS else PFB_LOGDIR}/{name}"
+
+
+# issue #4725: the firewall events' logs, which Core writes from what the Outpost reads in the filter log
+IP_BLOCK_LOG = pfb_log_path("ip_block.log")
+UNIFIED_LOG = pfb_log_path("unified.log")
+
+
+def ensure_core_log(vm: SmokeVM, path: str) -> None:
+    """Core's log ``path`` exists, created empty as Core's own: one root creates is one Core cannot append to."""
+    made = vm.ssh(
+        f"[ -e {path} ] || /usr/bin/install -o _pfblockerng -g _pfblockerng -m 644 /dev/null {path}", timeout=15
+    )
+    assert made.returncode == 0, f"failed to ensure {path!r} exists: rc={made.returncode} stderr={made.stderr!r}"
 
 
 PFB_DNS_PROXY_LOG = f"{PFB_LOGDIR}/core.log"  # Core hosts pfB-DNS (#4303): the gateway logs there
@@ -6313,9 +6343,6 @@ IPV6_LOCAL_BITS = 64  # prefix length → /64
 IPV6_LOCAL_SUBNET = "2001:db8:51:1::/64"  # network address of the /64, CIDR notation
 IPV6_LOCAL_HOST = "2001:db8:51:1::1234"  # a host INSIDE the /64
 IPV6_FOREIGN = "2001:db8:dead:beef::1"  # OUTSIDE the /64 → must be foreign
-
-# ip_block.log lives here on a pfSense guest (pfblockerng.inc:81).
-IP_BLOCK_LOG = "/var/log/pfblockerng/ip_block.log"
 
 
 def set_interface_ipv6(

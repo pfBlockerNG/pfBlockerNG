@@ -19,8 +19,8 @@ only), `is_process_running`, `daemon(8)`, `lockf(1)` (over `flock`), `uname -p`,
 procps-ng 4.0.4's `pgrep` takes `-F` but rejects `-q` (exit 2), and the r272 core's `isvalidpid()` makes that call, so every pid read as
 dead without it), and the pfb-dns
 payload of the Go gateway (below). The shared PHPUnit bootstrap loads `pfblockerng.inc`
-before core does, so core's load-time rewrite of `pfb_filter.sh` / `pfb_dnsbl.sh` is not reproduced (the PHPUnit worker models it);
-the recovery writes all three rc scripts itself.
+before core does, so core's load-time rewrite of `pfb_core.sh` is not reproduced (the PHPUnit worker models it);
+the recovery writes the rc script itself.
 
 ## The Go gateway on this Linux oracle: what is and is not proven
 

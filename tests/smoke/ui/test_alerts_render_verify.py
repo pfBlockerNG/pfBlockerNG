@@ -96,13 +96,12 @@ CFG_DNSBL_ENABLE = f"{CFG_DNSBL_SETTINGS}/pfb_dnsbl"
 
 FIXED_TS = "Jan 01 00:00:00"  # literal -- never derived from the wall clock
 
-PFB_LOGDIR = "/var/log/pfblockerng"
 IP_BLOCK_LOG = helpers.IP_BLOCK_LOG
-IP_PERMIT_LOG = f"{PFB_LOGDIR}/ip_permit.log"
-IP_MATCH_LOG = f"{PFB_LOGDIR}/ip_match.log"
-DNSBL_LOG = f"{PFB_LOGDIR}/core/dnsbl.log"
-DNS_REPLY_LOG = f"{PFB_LOGDIR}/core/dns_reply.log"
-UNIFIED_LOG = f"{PFB_LOGDIR}/unified.log"
+IP_PERMIT_LOG = helpers.pfb_log_path("ip_permit.log")
+IP_MATCH_LOG = helpers.pfb_log_path("ip_match.log")
+DNSBL_LOG = helpers.pfb_log_path("dnsbl.log")
+DNS_REPLY_LOG = helpers.pfb_log_path("dns_reply.log")
+UNIFIED_LOG = helpers.UNIFIED_LOG
 
 PY_DATA_FILE = "/var/unbound/pfb_py_data.txt"
 PY_ZONE_FILE = "/var/unbound/pfb_py_zone.txt"
@@ -671,10 +670,8 @@ def _write_diagnostics(baseline: dict[str, Capture], captures: dict[str, Capture
 
 
 def _ensure_log(vm: helpers.SmokeVM, path: str) -> str:
-    """mkdir -p + touch a log file idempotently; return its ORIGINAL byte size (str)."""
-    log_dir = path.rsplit("/", 1)[0]
-    ensure = vm.ssh(f"mkdir -p {log_dir} && touch {path}", timeout=15)
-    assert ensure.returncode == 0, f"failed to ensure {path!r} exists: rc={ensure.returncode} stderr={ensure.stderr!r}"
+    """Ensure Core's log exists; return its ORIGINAL byte size (str)."""
+    helpers.ensure_core_log(vm, path)
     size = vm.ssh("stat", "-f", "%z", path, timeout=15)
     assert size.returncode == 0, f"failed to stat {path!r}: rc={size.returncode} stderr={size.stderr!r}"
     return size.stdout.strip()

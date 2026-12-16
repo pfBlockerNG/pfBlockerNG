@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from .. import helpers
 from .render_oracle import PhpErrorLogGuard, evaluate_render
 from .webui import row_containing
 
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.ui_render
 
-IP_BLOCK_LOG = "/var/log/pfblockerng/ip_block.log"
+IP_BLOCK_LOG = helpers.IP_BLOCK_LOG
 IP_BLOCK_STATS = "/pfblockerng/pfblockerng_alerts.php?view=ip_block_stat"
 FIXED_TS = "2030-08-03 00:00:00"
 

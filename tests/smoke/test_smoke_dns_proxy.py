@@ -1131,9 +1131,7 @@ CFG_REPLY_LOG = (
     f"{h.CFG_DNSBL_SETTINGS}/pfb_py_reply"  # the DNS General DNS Reply Logging: 'on', or the empty Off token
 )
 REPLY_LOG = f"{h.CORE_LOGDIR}/dns_reply.log"
-UNIFIED_LOG = (
-    f"{h.PFB_LOGDIR}/unified.log"  # the filterlog daemon's copy of dns_reply.log rows: Reports and Stats read it
-)
+UNIFIED_LOG = h.UNIFIED_LOG  # Core's copy of dns_reply.log rows: Reports and Stats read it
 
 
 def _put_reply_logging(vm: SmokeVM, value: str | None) -> None:
@@ -1183,7 +1181,7 @@ def test_pfb_dns_without_dnsbl_logs_replies_for_the_client_only_while_dns_reply_
     Given pfB-DNS on and DNSBL off and applied, and DNS Reply Logging switched on and applied,
     Then pfB-DNS applies no DNSBL module and reply logging; a LAN client's query for a name nobody asked before is
       answered by the upstream, and dns_reply.log gains one row (type reply, A, A, a TTL, the name, the CLIENT's
-      address, the upstream's answer) which the filterlog daemon copies into unified.log, the log Reports and Stats
+      address, the upstream's answer) which Core copies into unified.log, the log Reports and Stats
       read; dnsbl.log gains none;
     When DNS Reply Logging is switched off and applied,
     Then pfB-DNS applies no reply logging, a second new name is answered the same way, and neither log has a row
@@ -1372,7 +1370,7 @@ base=$(packages)
 # rc.start_packages creates RUNNING before it logs MARK and removes it as its last act, after it has started every other
 # package rc script in the background (`<script> start &`); the proxy's rc script is one of them, and its repeated start
 # is the one thing in that stage that can replace the proxy. The package stage is over when RUNNING is gone and that
-# start is not running. Other package rc scripts are no measure: pfb_filter.sh stays resident with its own daemons.
+# start is not running.
 # shortcut: a start forked but not yet exec'd still shows as a bare `/bin/sh`, so one sample can miss it; the proxy pids
 # the test compares after the probe's end still show a proxy that start replaced
 RUNNING=/tmp/.rc.start_packages.running

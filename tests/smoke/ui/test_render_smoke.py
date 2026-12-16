@@ -3469,7 +3469,7 @@ def test_corrupt_group_actions_render_repairably(
     dnsbl_valid_base = f"{CFG_DNSBL}/{dnsbl_rowid + 1}"
     ipv4_valid_base = f"{CFG_IPV4}/{ipv4_rowid + 1}"
 
-    unified_log = "/var/log/pfblockerng/unified.log"
+    unified_log = helpers.UNIFIED_LOG
     ip_feed_name = "pfB_RepairActionFeed1346_v4"
     ip_feed = f"/var/db/pfblockerng/core/deny/{ip_feed_name}.txt"
     unified_size = file_size(unified_log)

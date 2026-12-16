@@ -104,7 +104,6 @@ switch ($cmd) {
 			'feeds' => [['raw' => 'pfb_py_raw/feed.txt', 'feed' => 'TestFeed', 'group' => 'TestGroup', 'log_flag' => '0']],
 		]));
 		pfb_core_service();
-		pfb_filter_service();
 		echo 'seeded; ', oracle_state(), "\n";
 		break;
 	case 'start':

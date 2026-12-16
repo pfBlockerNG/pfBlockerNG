@@ -4,14 +4,14 @@ Proves the §2.2 contract (as revised by Amendment 1) on a real pfSense CE VM:
 
   1. Toggle OFF ⇒ zero event export, CSV logging unchanged.
   2. Toggle ON  ⇒ a ``pfblockerng`` key=value record per DNSBL block event in the
-     dedicated /var/log/pfblockerng_syslog.log, emitted HOST-SIDE by
-     ``pfb_daemon_filterlog`` — not by the chrooted python.
+     dedicated /var/log/pfblockerng_syslog.log, emitted by Core
+     on the host, not from the Unbound chroot.
   3. Toggle ON + IP path ⇒ a ``pfblockerng`` record per IP Block event, exercised
      LIVE: civm reaches a blocked WAN-subnet IP through a floating, logged
-     Deny_Outbound rule on LAN (where client egress enters), and the host daemon exports the act=block event.
+     Deny_Outbound rule on LAN (where client egress enters), and Core exports the act=block event.
   4. CSV logging is unchanged in both states (export is purely additive).
   5. The toggle takes effect LIVE — no service restart between flipping it and
-     the next event (the daemon re-reads config on config.xml change).
+     the next event (the save tells Core).
   6. Events go to the dedicated file ONLY — NOT duplicated into system.log.
 
 ADR-38 Amendment 1: the export uses pfSense's standard package ``<logging>``
@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import json
 import os
 import subprocess
 import tempfile
@@ -63,11 +62,9 @@ NEWSYSLOG_ENTRY = "/var/etc/newsyslog.conf.d/pfblockerng_syslog.log.conf"
 SYSTEM_LOG = "/var/log/system.log"
 
 # pfBlockerNG CSV security logs (unchanged by syslog export).
-PFB_LOGDIR = "/var/log/pfblockerng"
-DNSBL_LOG = f"{PFB_LOGDIR}/core/dnsbl.log"
-IP_BLOCK_LOG = f"{PFB_LOGDIR}/ip_block.log"
-UNIFIED_LOG = f"{PFB_LOGDIR}/unified.log"
-IP_CACHE = "/var/db/pfb_outpost/ip_cache.sqlite"
+DNSBL_LOG = h.pfb_log_path("dnsbl.log")
+IP_BLOCK_LOG = h.IP_BLOCK_LOG
+UNIFIED_LOG = h.UNIFIED_LOG
 
 # Config path for the syslog export toggle (under the General settings section).
 CFG_GENERAL = "installedpackages/pfblockerng/config/0"
@@ -104,8 +101,8 @@ def deployed_vm(
            drain, and ON-state barrier queries stay distinguishable) + one IP block feed
            (RFC 5737), and do a full reload with syslog export OFF (the default).
            The reload runs sync_package_pfblockerng, which materializes the syslog
-           routing drop-in (ADR-38) and (re)starts the filterlog daemon tailing
-           filter.log + dnsbl.log + dns_reply.log.
+           routing drop-in (ADR-38) and (re)starts Core, with the Outpost
+           reading filter.log for it.
     Then:  the module VM is ready for the per-test assertions.
     """
     if not os.environ.get("SMOKE_PKG"):
@@ -137,7 +134,7 @@ def deployed_vm(
     # inject() wires inbound/outbound_interface=wan (SMOKE_IP_IFACE);
     # _enable_ip_floating_logged_rule moves the Outbound interface to LAN and floats the rule:
     # `block in quick log on lan` matches civm's SYN ENTERING LAN (a WAN rule never sees it)
-    # and emits a filter.log line the daemon can export.
+    # and emits a filter.log line Core can export.
     _ip_feed_path = h.write_local_feed(smoke_vm, "pfb_syslog_ip.txt", f"{TEST_IP_BLOCK_RANGE}\n")
     h.inject(
         smoke_vm,
@@ -155,7 +152,7 @@ def deployed_vm(
     _set_syslog_enabled(smoke_vm, on=False)
 
     # Full reload: installs DNSBL + IP block, materializes the syslog routing, and
-    # starts the filterlog daemon.
+    # starts Core.
     h.reload(smoke_vm, "update")
 
     # Precondition: the civm -> pfSense LAN link is healthy (civm can resolve via
@@ -205,11 +202,9 @@ def _syslog_export_off(deployed_vm: SmokeVM) -> None:
 
 
 def _set_syslog_enabled(vm: SmokeVM, *, on: bool, timeout: float = 60.0) -> None:
-    """Toggle log_syslog and write_config — NO service restart.
+    """Toggle log_syslog as the General page saves it: write_config, then tell Core. NO service restart.
 
-    ADR-38 Amendment 1: the long-running pfb_filter daemon re-reads log_syslog on
-    config.xml change (pfb_filterlog_refresh_config + pfb_syslog_event read fresh),
-    so a LIVE toggle takes effect on the next block event with no restart. The test
+    ADR-38 Amendment 1: a LIVE toggle takes effect on the next block event. The test
     deliberately does NOT restart anything — that is the behaviour being proven.
     """
     val = "on" if on else ""
@@ -218,6 +213,8 @@ def _set_syslog_enabled(vm: SmokeVM, *, on: bool, timeout: float = 60.0) -> None
         f"$g['log_syslog'] = {h._php_str(val)};\n"
         f"config_set_path({h._php_str(CFG_GENERAL)}, $g);\n"
         "write_config('pfBlockerNG smoke: toggle log_syslog');\n"
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
+        "pfb_core_settings_changed(NULL, TRUE);\n"
         "echo 'OK';"
     )
     result = h.php_eval(vm, snippet, timeout=timeout)
@@ -240,7 +237,7 @@ def _enable_ip_floating_logged_rule(vm: SmokeVM, *, timeout: float = 60.0) -> No
       rebuild drops the "allow LAN→any" and breaks civm's DNS.
     * ``enable_log`` (global IP logging): pfBlockerNG only stamps ``log`` on the rule when
       global logging is on or the list's aliaslog='enabled' (inc:8175). Without it the
-      rule blocks SILENTLY — no filter.log line — so the host filterlog daemon never sees
+      rule blocks SILENTLY — no filter.log line — so the Outpost never sees
       the event and nothing is exported. This is the flag the IP syslog leg hinges on.
     """
     snippet = (
@@ -397,7 +394,7 @@ def _wait_for_event(
 
 
 def _unified_dnsbl_lines(vm: SmokeVM) -> list[str]:
-    """Return DNSBL rows already consumed by the filterlog daemon."""
+    """Return DNSBL rows already consumed by Core."""
     return [line for line in h.read_log_file(vm, UNIFIED_LOG).splitlines() if line.startswith("DNSBL-python,")]
 
 
@@ -448,17 +445,10 @@ def syslog_export_state_snapshot(vm: SmokeVM) -> str:
         routing = ls.stdout.strip() or "(absent)"
     except Exception:
         routing = "(error)"
-    daemon = "(error)"
     try:
-        ps = vm.ssh(
-            "/bin/sh",
-            "-c",
-            "/bin/ps -waxo pid,start,command | /usr/bin/grep '[p]fblockerng.inc filterlog'",
-            timeout=10.0,
-        )
-        daemon = ps.stdout.strip() or "(not running)"
+        reader = h.event_reader_pid(vm) or "(not running)"
     except Exception:
-        pass
+        reader = "(error)"
     try:
         events = _pfb_event_lines(vm)
     except Exception:
@@ -468,7 +458,7 @@ def syslog_export_state_snapshot(vm: SmokeVM) -> str:
     recent = "\n    ".join(events[-8:]) if events else "(none)"
     return (
         f"log_syslog={log_syslog!r} event_lines={len(events)}\n"
-        f"  routing: {routing}\n  filterlog: {daemon}\n"
+        f"  routing: {routing}\n  event reader: {reader}\n"
         f"  recent {PFB_SYSLOG_LOG} lines (last {min(len(events), 8)}):\n    {recent}"
     )
 
@@ -494,57 +484,6 @@ def _trigger_ip_block(client: SmokeVM, *, port: int = 80, timeout: float = 30.0)
         f"curl --connect-timeout 2 --max-time 4 http://{TEST_IP_BLOCK_DST}:{port}/ >/dev/null 2>&1 || true",
         timeout=timeout,
     )
-
-
-def _ip_cache_snapshot(vm: SmokeVM, *, timeout: float = 30.0) -> tuple[int, dict[str, tuple[str, str]]] | None:
-    """Return the cache inode plus host -> (feed, evaluated entry), or None when absent."""
-    open_marker = "<<<IPCACHE>>>"
-    close_marker = "<<<IPCACHEEND>>>"
-    snippet = (
-        f"$path = {h._php_str(IP_CACHE)};\n"
-        f"if (!file_exists($path)) {{ echo {h._php_str(open_marker + 'MISSING' + close_marker)}; }} else {{\n"
-        "$db = new SQLite3($path);\n"
-        "$rows = array();\n"
-        "$result = $db->query('SELECT host, q0, q1 FROM ipcache ORDER BY host');\n"
-        "while ($row = $result->fetchArray(SQLITE3_ASSOC)) { $rows[] = $row; }\n"
-        f"echo {h._php_str(open_marker)} . json_encode(array('inode' => fileinode($path), 'rows' => $rows))"
-        f" . {h._php_str(close_marker)};\n"
-        "$db->close();\n"
-        "}"
-    )
-    result = h.php_eval(vm, snippet, timeout=timeout)
-    if result.returncode != 0:
-        raise RuntimeError(f"IP cache snapshot failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
-    start = result.stdout.find(open_marker)
-    end = result.stdout.find(close_marker, start + len(open_marker))
-    if start == -1 or end == -1:
-        raise RuntimeError(f"IP cache snapshot markers absent: {result.stdout!r}")
-    raw = result.stdout[start + len(open_marker) : end]
-    if raw == "MISSING":
-        return None
-    payload = json.loads(raw)
-    rows = {str(row["host"]): (str(row["q0"]), str(row["q1"])) for row in payload["rows"]}
-    return int(payload["inode"]), rows
-
-
-def _seed_ip_cache_row(vm: SmokeVM, host: str, feed: str, evaluated: str, *, timeout: float = 30.0) -> None:
-    """Add a second production-shaped cache row, which an event of another host leaves as it is."""
-    snippet = (
-        f"$db = new SQLite3({h._php_str(IP_CACHE)});\n"
-        "$stmt = $db->prepare('INSERT INTO ipcache (host, q0, q1, geoip, resolved_host) "
-        "VALUES (:host, :q0, :q1, :geoip, :resolved_host)');\n"
-        f"$stmt->bindValue(':host', {h._php_str(host)}, SQLITE3_TEXT);\n"
-        f"$stmt->bindValue(':q0', {h._php_str(feed)}, SQLITE3_TEXT);\n"
-        f"$stmt->bindValue(':q1', {h._php_str(evaluated)}, SQLITE3_TEXT);\n"
-        "$stmt->bindValue(':geoip', 'Unk', SQLITE3_TEXT);\n"
-        "$stmt->bindValue(':resolved_host', 'Unknown', SQLITE3_TEXT);\n"
-        "$ok = $stmt->execute();\n"
-        "echo $ok ? 'OK' : 'FAIL';\n"
-        "$db->close();"
-    )
-    result = h.php_eval(vm, snippet, timeout=timeout)
-    if result.returncode != 0 or "OK" not in result.stdout:
-        raise RuntimeError(f"IP cache seed failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
 
 
 def _set_ip_attribution_rows(vm: SmokeVM, feed_a: str, feed_b: str, *, timeout: float = 60.0) -> None:
@@ -582,18 +521,12 @@ def _set_ip_attribution_rows(vm: SmokeVM, feed_a: str, feed_b: str, *, timeout: 
         )
 
 
-def _filterlog_pid(vm: SmokeVM, *, timeout: float = 30.0) -> str:
-    """Return the live filterlog daemon PID, failing loudly when it is absent."""
-    result = vm.ssh(
-        "/bin/sh",
-        "-c",
-        "/bin/ps -waxo pid,command | /usr/bin/awk '/[p]fblockerng.inc filterlog/{print $1; exit}'",
-        timeout=timeout,
-    )
-    pid = result.stdout.strip()
-    if result.returncode != 0 or not pid:
-        raise RuntimeError(f"filterlog daemon PID absent: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
-    return pid
+def _event_pids(vm: SmokeVM) -> tuple[str, str]:
+    """The pids of the Outpost, which reads the filter log, and of Core, which logs what it reads; both must run."""
+    pids = h.event_reader_pid(vm), h.pfb_core_pid(vm)
+    if not all(pids):
+        raise RuntimeError(f"(Outpost, Core) pids {pids!r}: both must run")
+    return pids
 
 
 def _last_log_line(vm: SmokeVM, path: str, *tokens: str) -> str:
@@ -652,7 +585,7 @@ def test_syslog_on_dnsbl_event_exported(deployed_vm: SmokeVM, client_vm: SmokeVM
     sys_leak_before = len(_system_log_export_leaks(vm))
 
     # While OFF, emit a later distinguishable DNSBL event. Seeing that drain row in
-    # unified.log proves tail_pfb consumed the earlier subject before the gate flips ON.
+    # unified.log proves Core consumed the earlier subject before the gate flips ON.
     unified_baseline = len(_unified_dnsbl_lines(vm))
     dnsbl_off_before = h.count_log_marker(vm, DNSBL_LOG, domain_off)
     h.flush_unbound_name(vm, domain_off)
@@ -684,7 +617,7 @@ def test_syslog_on_dnsbl_event_exported(deployed_vm: SmokeVM, client_vm: SmokeVM
     # Then: DNSBL still blocks (additive).
     assert h.is_null_ip(ans), f"DNSBL block shape changed after enabling syslog: expected VIP, got {ans}"
 
-    # Then: a NEW dedicated-file record (poll — tail/daemon latency). Match on
+    # Then: a NEW dedicated-file record (poll: the event crosses two processes). Match on
     # act=dnsbl + the queried name (qname=). NOTE: b_type is the MATCH type
     # ('DNSBL'/'TLD'/'Python'), NOT the sinkhole mode — there is no 'VIP' b_type.
     _wait_for_event(vm, baseline_len=barrier_baseline, want=("act=dnsbl", f"qname={barrier_domain}", f"qip={civm_ip}"))
@@ -721,13 +654,13 @@ def test_syslog_on_dnsbl_event_exported(deployed_vm: SmokeVM, client_vm: SmokeVM
 # LAN (_enable_ip_floating_logged_rule) blocking a WAN-subnet victim (TEST_IP_BLOCK_DST):
 #   * a NON-floating LAN-interface pfB rule was found to break ALL civm->pfSense traffic (the
 #     LAN filter rebuild drops the permissive allow; civm DNS/ICMP then hit the
-#     default block, rule 1000000103 — filterlog-confirmed);
+#     default block, rule 1000000103, confirmed in filter.log);
 #   * a Deny_Outbound rule on WAN never matches civm's forwarded traffic: it is a
 #     direction-in rule (issue #3382) and civm's SYN enters LAN, not WAN;
 #   * a non-WAN TEST-NET dst depends on the (flaky) SLIRP default gateway and
 #     never traverses the WAN-out path;
 #   * without global IP logging the rule blocks SILENTLY (no `log`, inc:8175), so
-#     filter.log/the daemon never see it — enable_log is what makes it exportable.
+#     filter.log and Core never see it — enable_log is what makes it exportable.
 # The floating `block in quick log` on LAN matches the forwarded SYN AND leaves the
 # LAN allow intact (it matches only dst=<alias>); the WAN-subnet victim is
 # directly connected so it routes out WAN with no default-gateway dependency.
@@ -739,7 +672,7 @@ def test_syslog_on_ip_block_event_exported(deployed_vm: SmokeVM, client_vm: Smok
 
     Given: a floating Deny_Outbound rule covering TEST_IP_BLOCK_RANGE; syslog export
            ON (seeded by THIS test — LIVE toggle, no restart, never inherited from a
-           sibling, #1396); the filterlog daemon running; the civm client
+           sibling, #1396); the Outpost reading the filter log; the civm client
            behind the firewall.
     When:  the civm client curls the blocked WAN IP (pass-through traffic pf blocks
            + logs entering LAN — NOT pfSense's own traffic, which the rule misses).
@@ -764,13 +697,12 @@ def test_syslog_on_ip_block_event_exported(deployed_vm: SmokeVM, client_vm: Smok
     try:
         _wait_for_event(vm, baseline_len=len(before), want=(TEST_IP_BLOCK_DST,), any_of=IP_ACT_TOKENS)
     except RuntimeError as exc:
-        ps = vm.ssh("/bin/ps", "-wax", timeout=30)
-        daemon_running = "pfblockerng.inc filterlog" in ps.stdout
+        reader = h.event_reader_pid(vm)
         pfctl = vm.ssh("/sbin/pfctl", "-t", "pfB_pfb_syslog_iptest_v4", "-T", "show", timeout=30)
         alias_populated = TEST_IP_BLOCK_DST in pfctl.stdout
         # #814 near-miss diagnostic: the OLD (loose) match was "any new pfB act= event" —
         # any_of=IP_ACT_TOKENS with no want. If that loose condition WOULD have matched but the
-        # tightened want=(TEST_IP_BLOCK_DST,) did not, the daemon IS exporting IP-block events,
+        # tightened want=(TEST_IP_BLOCK_DST,) did not, Core IS exporting IP-block events,
         # just not ones that reference the victim dst literally (e.g. a resolved hostname in
         # its place) — the exact evidence needed to tell "nothing exported" apart from "exported,
         # but not the literal IP".
@@ -779,24 +711,24 @@ def test_syslog_on_ip_block_event_exported(deployed_vm: SmokeVM, client_vm: Smok
             ln for ln in new_lines if any(tok in ln for tok in IP_ACT_TOKENS) and TEST_IP_BLOCK_DST not in ln
         ]
         near_miss_report = "\n    ".join(near_misses[-5:]) if near_misses else "(none)"
-        # An unpopulated alias or a dead filterlog daemon are NOT benign preconditions to skip
+        # An unpopulated alias or a dead event reader are NOT benign preconditions to skip
         # past -- this un-xfailed leg (ADR-38 A2.4) exists specifically to catch those two
-        # regression classes (a failed IP feed reload / a crashed export daemon), so both fold
+        # regression classes (a failed IP feed reload / a crashed event reader), so both fold
         # into the same hard failure instead of turning a target regression into a green skip.
         if not alias_populated:
             precondition = (
                 f"IP block alias pfB_pfb_syslog_iptest_v4 not populated with {TEST_IP_BLOCK_RANGE} "
                 "— IP feed reload likely failed"
             )
-        elif not daemon_running:
-            precondition = "filterlog daemon not running — the pfBlockerNG export daemon died"
+        elif not reader:
+            precondition = "the Outpost reads no filter log: it died, or runs without --filter-log"
         elif near_misses:
             precondition = (
                 f"a new pfB IP event fired but did not reference {TEST_IP_BLOCK_DST} literally — "
                 "see the near-miss lines below (possibly a resolved hostname instead of the dst IP)"
             )
         else:
-            precondition = "none — daemon running and alias populated"
+            precondition = "none — event reader running and alias populated"
         raise RuntimeError(
             f"salvage cap expired / stuck or environment: no new IP-block export record referencing "
             f"{TEST_IP_BLOCK_DST} after connection to it.\n"
@@ -804,9 +736,8 @@ def test_syslog_on_ip_block_event_exported(deployed_vm: SmokeVM, client_vm: Smok
             f"  actual:   no matching line found\n"
             f"  new pfB events that did NOT reference the victim dst (last {min(len(near_misses), 5)}):\n"
             f"    {near_miss_report}\n"
-            f"  daemon_running={daemon_running} alias_populated={alias_populated}\n"
+            f"  event_reader={reader!r} alias_populated={alias_populated}\n"
             f"  precondition broken: {precondition}\n"
-            f"  ps: {ps.stdout[:400]!r}\n"
             f"  pfctl: {pfctl.stdout!r}\n"
             f"  {syslog_export_state_snapshot(vm)}"
         ) from exc
@@ -818,22 +749,20 @@ def test_syslog_on_ip_block_event_exported(deployed_vm: SmokeVM, client_vm: Smok
 
 
 # --------------------------------------------------------------------------- #
-# Test 3: event-time IP attribution cache follows successful feed ownership moves.
+# Test 3: event-time IP attribution follows successful feed ownership moves.
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.timeout(120)  # four Core Updates and their applies, three filterlog events, and the cleanup's Update
-def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
-    """A successful feed reparse re-attributes a cached host on its next event, without a rule reload.
+@pytest.mark.timeout(120)  # four Core Updates and their applies, three firewall events, and the cleanup's Update
+def test_ip_attribution_follows_a_feed_ownership_change(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
+    """A successful feed reparse re-attributes a host on its next event, without a rule reload or a restart.
 
     Given: one blocked host belongs to FeedA, a second host belongs to FeedB, and an
-           event caches FeedA plus its evaluated CIDR for the blocked host.
+           event is logged under FeedA with its evaluated CIDR.
     When:  a no-op pass, then a genuine refetch move the two
            hosts between feeds while leaving the alias's final membership unchanged.
-    Then:  the no-op pass preserves the cache; after the refetch the
-           next event recomputes FeedB in CSV, unified, and syslog output, updating its
-           host's row in place, while another host's row stays until its own next event
-           (owner, 2026-11-29: the cache refreshes row by row, issue #3977) and the
+    Then:  after the no-op pass the next event still names FeedA; after the refetch the
+           next event names FeedB in CSV, unified, and syslog output, while the
            historical FeedA CSV row remains unchanged.
     """
     vm = deployed_vm
@@ -844,7 +773,6 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
     control_ip = "198.51.100.240"
     control_range = f"{control_ip}/32"
     feed_b_path = h.write_local_feed(vm, "pfb_syslog_ip_b.txt", f"{control_range}\n")
-    sentinel_host = "203.0.113.250"
     original_syslog = h.config_get(vm, CFG_GENERAL + "/log_syslog")
     token = "ipattrcache"
     marker = h.hook_marker_path(token, "post")
@@ -866,10 +794,7 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
             f"{control_ip!r}, got {sorted(membership_before)!r}"
         )
 
-        # Missing-cache state: the first real event must recreate it naturally.
-        vm.ssh("/bin/rm", "-f", IP_CACHE, timeout=30)
-        assert _ip_cache_snapshot(vm) is None, "precondition: IP cache still exists after explicit removal"
-        daemon_pid = _filterlog_pid(vm)
+        pids = _event_pids(vm)
 
         events_before = len(_pfb_event_lines(vm))
         _trigger_ip_block(client_vm, port=18080)
@@ -890,18 +815,7 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
                 f"evaluated={TEST_IP_BLOCK_DST!r}, got {line!r}"
             )
 
-        initial_cache = _ip_cache_snapshot(vm)
-        assert initial_cache is not None, "first event did not recreate the missing IP cache"
-        assert initial_cache[1].get(TEST_IP_BLOCK_DST) == (feed_a_header, TEST_IP_BLOCK_DST), (
-            f"initial cached q0/q1 mismatch: {initial_cache!r}"
-        )
-        _seed_ip_cache_row(vm, sentinel_host, "SentinelFeed", f"{sentinel_host}/32")
-        cached_before_noop = _ip_cache_snapshot(vm)
-        assert cached_before_noop is not None and sentinel_host in cached_before_noop[1], (
-            f"second host was not seeded into the shared cache: {cached_before_noop!r}"
-        )
-
-        # True reuse/no-op: both the inode and every row survive, and events still hit FeedA.
+        # A no-op pass: events still hit FeedA.
         h.clear_hook_markers(vm, token)
         h.reload(vm, "update")
         env_noop = h.read_hook_env(vm, marker)
@@ -909,8 +823,7 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
         assert env_noop.get("PFB_IP_CHANGED") == "0" and env_noop.get("PFB_CHANGED_IP_ALIASES") == "", (
             f"expected a true no-op pass, got {env_noop!r}"
         )
-        assert _ip_cache_snapshot(vm) == cached_before_noop, "no-op update changed the IP cache inode or rows"
-        assert _filterlog_pid(vm) == daemon_pid, "no-op update restarted the filterlog daemon"
+        assert _event_pids(vm) == pids, "no-op update restarted the Outpost or Core"
 
         events_before = len(_pfb_event_lines(vm))
         _trigger_ip_block(client_vm, port=18081)
@@ -920,7 +833,9 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
             want=(TEST_IP_BLOCK_DST, "dport=18081"),
             any_of=IP_ACT_TOKENS,
         )
-        assert f"feed={feed_a_header}" in noop_syslog, f"no-op cache hit lost FeedA attribution: {noop_syslog!r}"
+        assert f"feed={feed_a_header}" in noop_syslog, (
+            f"the event after a no-op update lost FeedA attribution: {noop_syslog!r}"
+        )
 
         # Genuine refetch: swap ownership while preserving the exact final alias union.
         h.write_local_feed(vm, "pfb_syslog_ip.txt", f"{control_range}\n")
@@ -937,7 +852,7 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
         assert env_refresh.get("PFB_CHANGED_IP_ALIASES") == "", (
             f"final alias union changed during ownership-only move: {env_refresh!r}"
         )
-        assert _filterlog_pid(vm) == daemon_pid, "ownership-only content refresh restarted the filterlog daemon"
+        assert _event_pids(vm) == pids, "ownership-only content refresh restarted the Outpost or Core"
 
         table = vm.ssh("/sbin/pfctl", "-t", alias, "-T", "show", timeout=30)
         membership_after = {line.strip() for line in table.stdout.splitlines() if line.strip()}
@@ -962,7 +877,7 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
         )
         assert f"feed={feed_b_header}" in refreshed_syslog, (
             f"post-refresh event stayed stale instead of recomputing FeedB {feed_b_header!r}: "
-            f"actual={refreshed_syslog!r} cached_before={cached_before_noop!r}"
+            f"actual={refreshed_syslog!r}"
         )
         assert f"feed={feed_a_header}" not in refreshed_syslog, (
             f"post-refresh syslog still contains removed FeedA attribution: {refreshed_syslog!r}"
@@ -977,15 +892,6 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
         assert initial_csv in h.read_log_file(vm, IP_BLOCK_LOG).splitlines(), (
             f"historical FeedA CSV row was rewritten or lost: {initial_csv!r}"
         )
-
-        refreshed_cache = _ip_cache_snapshot(vm)
-        assert refreshed_cache is not None, "post-refresh event did not recreate the IP cache"
-        assert refreshed_cache[1].get(TEST_IP_BLOCK_DST) == (feed_b_header, TEST_IP_BLOCK_DST), (
-            f"post-refresh cached q0/q1 mismatch: {refreshed_cache!r}"
-        )
-        assert refreshed_cache[1].get(sentinel_host) == ("SentinelFeed", f"{sentinel_host}/32"), (
-            f"a host with no event since the refresh lost its row, or it changed: {refreshed_cache!r}"
-        )
     finally:
         h.clear_update_hooks(vm)
         h.write_local_feed(vm, "pfb_syslog_ip.txt", f"{TEST_IP_BLOCK_RANGE}\n")
@@ -999,13 +905,12 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
                 header="pfb_syslog_ip",
             ),
         )
-        h.config_set(vm, CFG_GENERAL + "/log_syslog", original_syslog)
+        _set_syslog_enabled(vm, on=original_syslog == "on")
         h.force_ip_refetch(vm, feed_a_header)
         h.reload(vm, "update")
         vm.ssh(
             "/bin/rm",
             "-f",
-            IP_CACHE,
             feed_b_path,
             f"{h.PFB_COREDBDIR}/deny/{feed_b_header}.txt",
             f"{h.PFB_COREDBDIR}/deny/{feed_b_header}.update",

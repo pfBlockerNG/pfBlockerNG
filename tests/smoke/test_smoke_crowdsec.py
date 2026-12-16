@@ -77,7 +77,7 @@ Net = ipaddress.IPv4Network | ipaddress.IPv6Network
 PAGE = "/pfblockerng/pfblockerng_crowdsec.php"
 STATUS_PAGE = "/pfblockerng/pfblockerng_crowdsec_status.php"
 ALERTS_PAGE = "/pfblockerng/pfblockerng_alerts.php"
-UNIFIED_LOG = f"{h.PFB_LOGDIR}/unified.log"
+UNIFIED_LOG = h.UNIFIED_LOG
 WIDGET = "/widgets/widgets/pfblockerng.widget.php"
 GENERAL_PAGE = "/pfblockerng/pfblockerng_general.php"
 SECTION = "installedpackages/pfblockerngcrowdsec/config/0"
@@ -930,7 +930,7 @@ def test_a_drop_by_the_bouncers_rule_is_logged_with_its_tracker(bouncer: SmokeVM
 
 
 def test_a_drop_by_the_bouncers_rule_shows_in_alerts(bouncer: SmokeVM, engine: StubLapi, gui: WebUI) -> None:
-    """Given the bouncer on with logging on, and pfBlockerNG's filterlog daemon running,
+    """Given the bouncer on with logging on, and the Outpost reading the filter log,
     When the firewall sends a packet to a banned IPv4 address (a seed decision),
     Then ip_block.log gets an outbound block row under crowdsec_v4 with the outbound IPv4 rule's tracker, CrowdSec as
     the feed and the matched entry Unknown,
@@ -944,8 +944,7 @@ def test_a_drop_by_the_bouncers_rule_shows_in_alerts(bouncer: SmokeVM, engine: S
             lambda: _rules(vm), lambda r: len(r) == 4 and all(" log " in line for line in r), "the four logged rules"
         )
         _await(lambda: _tables(vm), _holds(banned), f"{banned} banned again after the reload")
-        # The filterlog daemon runs
-        _sh(vm, "/bin/ps -waxo command | /usr/bin/grep -q '[p]fblockerng.inc filterlog'")
+        assert h.event_reader_pid(vm), "the Outpost reads no filter log"
         # Earlier tests' drops of the address are in the logs already: start from empty ones
         _sh(vm, f"true > {h.IP_BLOCK_LOG} && true > {UNIFIED_LOG}")
         assert lookup not in gui.get(ALERTS_PAGE).text, f"before-state: no Alerts row links {lookup}"
@@ -963,7 +962,7 @@ def test_a_drop_by_the_bouncers_rule_shows_in_alerts(bouncer: SmokeVM, engine: S
         got = {(r[1], r[4], r[5], r[9], r[12], r[14], r[15], r[16]) for r in rows}
         assert got == {("177400402", "block", "4", banned, "out", "crowdsec_v4", "Unknown", "CrowdSec")}, rows
 
-        # The daemon writes unified.log, which the Alerts page's default view reads, after ip_block.log
+        # Core writes unified.log, which the Alerts page's default view reads, after ip_block.log
         deadline = time.monotonic() + 30.0
         page = gui.get(ALERTS_PAGE).text
         while lookup not in page and time.monotonic() < deadline:

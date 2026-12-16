@@ -38,6 +38,12 @@ SQUAT = "squat4229"  # a group that takes gid 753
 DROP = f"{{ /usr/sbin/pw userdel {ACCOUNT}; /usr/sbin/pw groupdel {ACCOUNT}; }} 2>/dev/null"  # Core's account, if any
 MARKER = "/tmp/pfb_smoke_4229.marker"
 SNAPSHOT = f"{TOP}/settings-4.0.xml"
+# issue #4725: a row of 4.0's block log, which 4.0 kept in root's log folder
+EARLIER_LOG = f"{h.PFB_LOGDIR}/ip_block.log"
+EARLIER_EVENT = (
+    "2026-01-15 09:00:00,100,em0,WAN,block,4,6,TCP-S,192.0.2.77,198.51.100.7,4242,443,in,US,"
+    "pfB_smoke4725_v4,192.0.2.0/24,smoke4725_v4,Unknown,Unknown,Unknown,,,+"
+)
 
 pytestmark = pytest.mark.smoke
 
@@ -53,6 +59,8 @@ class CoreUserObservation:
     upgraded_creds: str
     upgraded_strays: str  # anything in Core's trees not the account's after the 4.0 hand-over
     upgraded_lists: str  # the DNSBL folder 4.0 kept at the top, now in Core's
+    upgraded_events: str  # Core's block log, where the row 4.0 logged now is
+    earlier_log: str  # 4.0's own block log, if it is still there
     snapshot: str  # "<owner> <mode>" of the 4.0 settings snapshot, which stays at the top
     sinkholes_after_upgrade: bool
     resource_after_upgrade: str  # GetResources on the DNSBL manifest: "<status> <kind>"
@@ -143,7 +151,8 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
         f'{RC} stop && cd {TOP}/core && for e in * .[!.]*; do {{ [ -e "$e" ] || [ -L "$e" ]; }} || continue; '
         f'/bin/rm -rf {TOP}/"$e" && /usr/sbin/chown -R -h root:wheel "$e" && /bin/mv "$e" {TOP}/ || exit 1; done; '
         f"cd / && /bin/rmdir {TOP}/core && /usr/sbin/chown -R -h root:wheel {OTHER_TREES} && "
-        f"echo '<pfblockerng/>' > {SNAPSHOT} && /bin/chmod 600 {SNAPSHOT} && /bin/rm -f {source}"
+        f"echo '<pfblockerng/>' > {SNAPSHOT} && /bin/chmod 600 {SNAPSHOT} && /bin/rm -f {source} && "
+        f"/bin/rm -f {h.IP_BLOCK_LOG} && echo '{EARLIER_EVENT}' > {EARLIER_LOG}"
     )
     shaped = vm.ssh(reshape, timeout=60)
     assert shaped.returncode == 0, f"the box could not be put back as 4.0 left it: {shaped.stdout}{shaped.stderr}"
@@ -164,6 +173,8 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
     upgrade_update_result = _update(vm)
     upgraded_strays = _strays(vm, newer=False)
     upgraded_lists = vm.ssh(f"/bin/ls {TOP}/core/dnsbl {TOP}/dnsbl 2>&1").stdout.strip()
+    upgraded_events = h.read_log_file(vm, h.IP_BLOCK_LOG)
+    earlier_log = vm.ssh(f"/bin/ls {EARLIER_LOG} 2>/dev/null").stdout.strip()
     snapshot = vm.ssh(f"/usr/bin/stat -f '%Su %Lp' {SNAPSHOT}").stdout.strip()
     vm.ssh(f"/bin/rm -f {SNAPSHOT}")  # the placeholder is no snapshot for later cases to restore
 
@@ -206,6 +217,8 @@ def observation(core_user_vm: SmokeVM) -> CoreUserObservation:
         upgraded_creds=upgraded_creds,
         upgraded_strays=upgraded_strays,
         upgraded_lists=upgraded_lists,
+        upgraded_events=upgraded_events,
+        earlier_log=earlier_log,
         snapshot=snapshot,
         sinkholes_after_upgrade=sinkholes,
         resource_after_upgrade=resource,
@@ -306,3 +319,8 @@ def test_a_missing_account_is_made_again_at_start_with_753(observation: CoreUser
     assert _ours(obs.recreated_account) == [ID, ID], obs.recreated_account
     assert _runs_as_the_account(obs.recreated_creds), obs.recreated_creds
     assert obs.recreated_strays == "", f"not {ACCOUNT}'s after the account was made again:\n{obs.recreated_strays}"
+
+
+def test_the_events_4_0_logged_are_in_cores_block_log_after_the_upgrade(observation: CoreUserObservation) -> None:
+    assert EARLIER_EVENT in observation.upgraded_events.splitlines(), f"got {observation.upgraded_events[-600:]!r}"
+    assert observation.earlier_log == "", "4.0's block log is still in root's log folder: the row would exist twice"

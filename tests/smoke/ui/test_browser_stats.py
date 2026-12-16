@@ -55,7 +55,7 @@ ALERTS_IP_STAT = "/pfblockerng/pfblockerng_alerts.php?view=ip_block_stat&range=m
 ALERTS_DNSBL_STAT = "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat&range=max"
 
 # ── log paths (on the VM) ─────────────────────────────────────────────────────
-IP_BLOCK_LOG = "/var/log/pfblockerng/ip_block.log"
+IP_BLOCK_LOG = helpers.IP_BLOCK_LOG
 DNSBL_LOG = "/var/log/pfblockerng/core/dnsbl.log"
 
 # ── stat_type ids used in the pie container selector ─────────────────────────

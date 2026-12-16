@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_render
 
 ALERTS_PAGE = "/pfblockerng/pfblockerng_alerts.php"
-IP_BLOCK_LOG = "/var/log/pfblockerng/ip_block.log"
+IP_BLOCK_LOG = helpers.IP_BLOCK_LOG
 ASN_REPORTING_CFG = "installedpackages/pfblockerngipsettings/config/0/asn_reporting"
 
 # RFC 5737 TEST-NET-3 -- clearly synthetic, never a real routable host.
@@ -120,7 +120,6 @@ def _seeded_ip_block_log(smoke_vm: SmokeVM) -> Iterator[None]:
         "|ASN:  AS99999 | domain:  legacy.example | name:  Legacy Org |,+\n"
     )
 
-    log_dir = IP_BLOCK_LOG.rsplit("/", 1)[0]
     deny_feed_new = "/var/db/pfblockerng/core/deny/pfB_AsnFeedNew.txt"
     deny_feed_legacy = "/var/db/pfblockerng/core/deny/pfB_AsnFeedLegacy.txt"
 
@@ -130,8 +129,7 @@ def _seeded_ip_block_log(smoke_vm: SmokeVM) -> Iterator[None]:
     feeds_seeded = False
     original_size: str | None = None
     try:
-        ensure = vm.ssh(f"mkdir -p {log_dir} && touch {IP_BLOCK_LOG}", timeout=15)
-        assert ensure.returncode == 0, f"failed to ensure {IP_BLOCK_LOG} exists: {ensure.stderr!r}"
+        helpers.ensure_core_log(vm, IP_BLOCK_LOG)
 
         seed = vm.ssh(
             f"printf '{NEW_SCHEMA_HOST}\\n' > {deny_feed_new} && printf '{LEGACY_SCHEMA_HOST}\\n' > {deny_feed_legacy}",

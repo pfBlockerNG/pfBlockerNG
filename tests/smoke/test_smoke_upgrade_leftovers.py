@@ -69,6 +69,14 @@ ADOPTED = (
     "software_update.json",
     ".pfb_cron_disable",
 )
+# The firewall filter service of the builds before #4725: Core logs the firewall events now
+SERVICE_FILES = (
+    "/usr/local/etc/rc.d/pfb_filter.sh",
+    "/usr/local/bin/php_pfb",
+    "/usr/local/sbin/clog_pfb",
+    "/usr/bin/tail_pfb",
+    f"{OUTPOST}/ip_cache.sqlite",
+)
 CHROOT_LEFTOVERS = (
     "pfb_py_reload",
     "pfb_py_reload.applied",
@@ -89,6 +97,8 @@ class UpgradeObservation:
     after: dict[str, str]  # and after it
     chroot_after: str  # which of the module's leftovers, and unbound.conf, are in /var/unbound after it
     outside_after: str  # what the links named, after it
+    service_before: str  # the filter service before the upgrade: its registration, its process and SERVICE_FILES
+    service_after: str  # and after it
 
 
 def _top(vm: SmokeVM) -> dict[str, str]:
@@ -102,6 +112,17 @@ def _top(vm: SmokeVM) -> dict[str, str]:
         name, kind, owner = line.split("|")
         out[name] = f"{kind}|{owner}"
     return out
+
+
+def _filter_service(vm: SmokeVM) -> str:
+    registered = h._php_read_scalar(
+        vm,
+        "$names = array_column(config_get_path('installedpackages/service', []), 'name');",
+        "in_array('pfb_filter', $names, TRUE) ? 'registered' : ''",
+    )
+    running = vm.ssh("/bin/pgrep -f '[p]fblockerng.inc filterlog' >/dev/null && echo running").stdout.strip()
+    files = vm.ssh(f"/bin/ls {' '.join(SERVICE_FILES)} 2>/dev/null; true").stdout.split()
+    return " ".join([registered, running, *files]).strip()
 
 
 def _plant(vm: SmokeVM) -> None:
@@ -135,6 +156,8 @@ def observation(smoke_vm: SmokeVM, prev_pkg: Path) -> Iterator[UpgradeObservatio
         hv.install_build(vm, prev_pkg, "previous", node="A", phase="the downgrade (#4586)")
         _plant(vm)
         before = _top(vm)
+        vm.ssh(f"/usr/bin/touch {OUTPOST}/ip_cache.sqlite")  # the service makes it at the first event
+        service_before = _filter_service(vm)
         names = " ".join(ADOPTED)
         held = vm.ssh(f'cd {OUTPOST} && for n in {names}; do [ -f "$n" ] && [ ! -L "$n" ] && echo "$n"; done; true')
         copied = set(held.stdout.split())
@@ -143,6 +166,7 @@ def observation(smoke_vm: SmokeVM, prev_pkg: Path) -> Iterator[UpgradeObservatio
         hv.install_build(vm, Path(os.environ["SMOKE_PKG"]), "branch", node="A", phase="the upgrade")
         await_core_up(vm)
         after = _top(vm)
+        service_after = _filter_service(vm)
         chroot_after = vm.ssh(
             f"cd {CHROOT} && /bin/ls -d {' '.join(CHROOT_LEFTOVERS)} unbound.conf 2>/dev/null; true"
         ).stdout.strip()
@@ -154,6 +178,8 @@ def observation(smoke_vm: SmokeVM, prev_pkg: Path) -> Iterator[UpgradeObservatio
             after=after,
             chroot_after=chroot_after,
             outside_after=outside_after,
+            service_before=service_before,
+            service_after=service_after,
         )
     finally:
         h.collect_host_diagnostics(vm)
@@ -169,6 +195,14 @@ def test_the_upgrade_removes_every_leftover_the_issue_lists(observation: Upgrade
     assert planted == list(TOP_LEFTOVERS), f"not every leftover was planted before the upgrade: {observation.before}"
     left = sorted(n for n in TOP_LEFTOVERS if n in observation.after)
     assert left == [], f"the upgrade left these at the top of {TOP}: {left}\nafter: {observation.after}"
+
+
+def test_the_upgrade_removes_the_firewall_filter_service(observation: UpgradeObservation) -> None:
+    before = observation.service_before.split()
+    assert {"registered", "running", SERVICE_FILES[0], SERVICE_FILES[-1]} <= set(before), (
+        f"the older build did not run its filter service: {observation.service_before!r}"
+    )
+    assert observation.service_after == "", f"the upgrade left: {observation.service_after!r}"
 
 
 def test_the_upgrade_removes_a_moved_driver_file_only_once_the_driver_holds_a_copy(

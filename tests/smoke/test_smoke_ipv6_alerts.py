@@ -4,7 +4,7 @@ Before the fix, ``pfb_collect_localip()`` did not enumerate runtime IPv6 address
 for interfaces whose ``ipaddrv6`` config key stores a dynamic-mode keyword
 (``track6``, ``dhcp6``, ``slaac``, etc.) rather than a static address.  As a
 result, a local destination's IPv6 was not recognised as local and
-``pfb_daemon_filterlog()`` misidentified it as the external ``$host``, running
+the filter log reader misidentified it as the external host, running
 GeoIP/ASN lookups on the local machine's own address.
 
 The fix adds a ``get_configured_ipv6_addresses()`` enumeration pass to

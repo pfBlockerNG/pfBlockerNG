@@ -1,8 +1,8 @@
 """Live-VM smoke (issue #3395): a real pf-logged IPv6 block reaches ip_block.log in the Alerts shape.
 
 civm opens a TCP connection to a public IPv6 victim listed in a logged, floating
-Deny_Outbound v6 list. pf blocks the SYN as it enters LAN and logs it, and the filterlog
-daemon (``pfb_daemon_filterlog``) turns that line into an ip_block.log row matching
+Deny_Outbound v6 list. pf blocks the SYN as it enters LAN and logs it, and the Outpost
+sends that line to Core, which turns it into an ip_block.log row matching
 ``ui/test_alerts.py``'s ``_ipv6_alert_seed_fields`` layout: the synthetic row
 ``test_ipv6_alert_external_host_attribution`` proves the Alerts page renders. This is the
 IPv6 twin of ``test_syslog_export``'s IPv4 real-filterlog path.
@@ -29,7 +29,7 @@ import pytest
 
 from . import helpers as h
 from .conftest import SmokeVM
-from .test_syslog_export import _enable_ip_floating_logged_rule, _filterlog_pid
+from .test_syslog_export import _enable_ip_floating_logged_rule
 from .ui.test_alerts import _ipv6_alert_seed_fields
 
 pytestmark = pytest.mark.smoke
@@ -94,7 +94,7 @@ def _connect_victim(client_vm: SmokeVM) -> None:
 
 
 def _wait_victim_rows(vm: SmokeVM, case: h.IpCase, src: str) -> list[list[str]]:
-    """Completion barrier: the victim's ip_block.log rows, once the daemon has written one."""
+    """Completion barrier: the victim's ip_block.log rows, once Core has written one."""
     rows: list[list[str]] = []
 
     def logged() -> bool:
@@ -138,8 +138,8 @@ def _alerts_shape(row: list[str], seed: dict[str, str]) -> dict[str, object]:
 def test_real_ipv6_block_reaches_ip_block_log(smoke_vm: SmokeVM, client_vm: SmokeVM, v6_deny_list: h.IpCase) -> None:
     """Issue #3395 rows D1+D2: pf's logged IPv6 block becomes an ip_block.log row in the Alerts shape.
 
-    Given a logged, floating Deny_Outbound v6 list holding VICTIM on LAN, the filterlog daemon
-      running, and civm's route to VICTIM pinned via pfSense's LAN IPv6,
+    Given a logged, floating Deny_Outbound v6 list holding VICTIM on LAN, the Outpost reading
+      the filter log, and civm's route to VICTIM pinned via pfSense's LAN IPv6,
       And ip_block.log holding no row for VICTIM,
     When civm opens a TCP connection to VICTIM,
     Then a ``block`` row lands in the layout the Alerts IPv6 attribution test seeds:
@@ -149,7 +149,7 @@ def test_real_ipv6_block_reaches_ip_block_log(smoke_vm: SmokeVM, client_vm: Smok
     """
     vm = smoke_vm
     lan6 = h.get_lan_ipv6(vm)
-    _filterlog_pid(vm)
+    assert h.event_reader_pid(vm), "the Outpost reads no filter log"
     _set_victim_blackhole(vm, present=True)
     try:
         src = h.pin_client_route6(client_vm, VICTIM, lan6)

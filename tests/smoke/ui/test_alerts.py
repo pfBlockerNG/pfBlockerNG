@@ -2048,14 +2048,7 @@ def test_alerts_rows_render_suppress_icons_for_v6_and_broad_v4(
     deny_feed_v4 = "/var/db/pfblockerng/core/deny/pfB_TestFeed_v4.txt"
     deny_feed_v6 = "/var/db/pfblockerng/core/deny/pfB_TestFeed_v6.txt"
 
-    # ip_block.log is created lazily -- guarantee it (and its dir) exist idempotently
-    # before appending (mirrors the issue #361 test's precondition handling).
-    log_dir = ip_block_log.rsplit("/", 1)[0]
-    ensure_result = vm.ssh(f"mkdir -p {log_dir} && touch {ip_block_log}", timeout=15)
-    assert ensure_result.returncode == 0, (
-        f"Failed to ensure {ip_block_log!r} exists before mutation: "
-        f"rc={ensure_result.returncode}, stderr={ensure_result.stderr!r}"
-    )
+    helpers.ensure_core_log(vm, ip_block_log)
     size_result = vm.ssh("stat", "-f", "%z", ip_block_log, timeout=15)
     assert size_result.returncode == 0, (
         f"Failed to stat {ip_block_log!r} before mutation: rc={size_result.returncode}, stderr={size_result.stderr!r}"
@@ -2284,13 +2277,7 @@ def test_alerts_rows_render_whitelist_icons_oracle(
         "custom": helpers._b64_textarea([trash_host]),
     }
 
-    # ip_block.log is created lazily -- guarantee it (and its dir) exists
-    # idempotently before appending.
-    ensure_result = vm.ssh(f"mkdir -p {ip_block_log.rsplit('/', 1)[0]} && touch {ip_block_log}", timeout=15)
-    assert ensure_result.returncode == 0, (
-        f"Failed to ensure {ip_block_log!r} exists before mutation: "
-        f"rc={ensure_result.returncode}, stderr={ensure_result.stderr!r}"
-    )
+    helpers.ensure_core_log(vm, ip_block_log)
     block_size_result = vm.ssh("stat", "-f", "%z", ip_block_log, timeout=15)
     assert block_size_result.returncode == 0, (
         f"Failed to stat {ip_block_log!r} before mutation: rc={block_size_result.returncode}, "
@@ -2545,8 +2532,7 @@ def test_upstream_block_renders_cloud_icon_and_correct_group(
 # The display logic in convert_ip_log() is:
 #   inbound ($fields[11] == 'in') → $host = $fields[7] (SRC = external/blocked)
 #                                   $client = $fields[8] (DST = local)
-# The fix for issue #361 ensures pfb_daemon_filterlog() correctly identifies
-# local IPv6 before writing the log row, so the stored SRC/DST are authoritative.
+# Core identifies local IPv6 before writing the log row, so the stored SRC/DST are authoritative.
 # We verify the RENDERING layer honours the stored values — a complementary check
 # to the smoke test that drives the PHP logic directly.
 # --------------------------------------------------------------------------- #
@@ -2612,8 +2598,8 @@ def test_ipv6_alert_external_host_attribution(
     Background:
         ``pfblockerng_alerts.php`` ``convert_ip_log()`` chooses the external host
         by direction: for ``dir == 'in'`` the host is the SRC IP (``$fields[7]``),
-        for ``dir == 'out'`` it is the DST IP (``$fields[8]``).  The fix for issue
-        #361 makes ``pfb_daemon_filterlog()`` classify local IPv6 correctly so the
+        for ``dir == 'out'`` it is the DST IP (``$fields[8]``).  Core
+        classifies local IPv6 (issue #361) so the
         FOREIGN endpoint is always the host and the LOCAL endpoint is the client.
 
         This test seeds a synthetic IPv6 row for BOTH directions (parametrized),
@@ -2667,22 +2653,8 @@ def test_ipv6_alert_external_host_attribution(
     threat_foreign = f"/pfblockerng/pfblockerng_threats.php?host={foreign}"
     threat_local = f"/pfblockerng/pfblockerng_threats.php?host={local}"
 
-    # ip_block.log is created lazily by the package — only after the first real
-    # IP-block event — so on a clean VM (or before any IP has been blocked) it may
-    # not exist yet, while the sibling dnsbl.log test passes because DNSBL activity
-    # creates its log. This test only needs the file PRESENT to append a synthetic
-    # row and check the rendering; it does not need a real block event. Guarantee
-    # the file (and its directory) exist idempotently before the stat below so the
-    # precondition cannot fail on a missing log. mkdir -p / touch are no-ops when
-    # the dir/file already exist, and touch preserves an existing log's content and
-    # size — a freshly created file is empty, so original_size == "0" and the
-    # finally truncate-back still restores it cleanly.
-    log_dir = ip_block_log.rsplit("/", 1)[0]
-    ensure_result = vm.ssh(f"mkdir -p {log_dir} && touch {ip_block_log}", timeout=15)
-    assert ensure_result.returncode == 0, (
-        f"Failed to ensure {ip_block_log!r} exists before mutation: "
-        f"rc={ensure_result.returncode}, stderr={ensure_result.stderr!r}"
-    )
+    # Core creates ip_block.log at the first real IP-block event, so a clean VM may not have it yet.
+    helpers.ensure_core_log(vm, ip_block_log)
 
     # Capture the original byte size — fail fast so cleanup cannot wipe the log.
     size_result = vm.ssh("stat", "-f", "%z", ip_block_log, timeout=15)
@@ -2763,10 +2735,10 @@ def test_ipv6_alert_external_host_attribution(
 
 @pytest.mark.ui_render
 def test_crowdsec_alert_renders_as_logged_with_the_status_lookup(webui: "WebUI", smoke_vm: helpers.SmokeVM) -> None:
-    """A drop by the CrowdSec bouncer's rule (#4164) renders as the filterlog daemon logged it.
+    """A drop by the CrowdSec bouncer's rule (#4164) renders as Core logged it.
 
     Given ip_block.log holding no row for a TEST-NET-3 address,
-    When a row is appended as the daemon writes a drop by the bouncer's inbound IPv4 rule (alias ``crowdsec_v4``,
+    When a row is appended as Core writes a drop by the bouncer's inbound IPv4 rule (alias ``crowdsec_v4``,
       feed ``CrowdSec``, evaluated ``Unknown``) and the Alerts page is GET-ted,
     Then that row names the bouncer's rule in the Rule cell's tooltip, links the address to the CrowdSec Status
       subtab's lookup, shows the feed and evaluated cell as
@@ -2790,8 +2762,7 @@ def test_crowdsec_alert_renders_as_logged_with_the_status_lookup(webui: "WebUI",
     }
     lookup = f"/pfblockerng/pfblockerng_crowdsec_status.php?lookup={banned}"
     ip_block_log = helpers.IP_BLOCK_LOG
-    ensure = vm.ssh(f"mkdir -p {ip_block_log.rsplit('/', 1)[0]} && touch {ip_block_log}", timeout=15)
-    assert ensure.returncode == 0, f"ensure {ip_block_log}: rc={ensure.returncode} {ensure.stderr!r}"
+    helpers.ensure_core_log(vm, ip_block_log)
     size = vm.ssh("stat", "-f", "%z", ip_block_log, timeout=15)
     assert size.returncode == 0, f"stat {ip_block_log}: rc={size.returncode} {size.stderr!r}"
     original_size = size.stdout.strip()
