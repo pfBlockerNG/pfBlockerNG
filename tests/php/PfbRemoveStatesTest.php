@@ -126,7 +126,7 @@ final class PfbRemoveStatesTest extends TestCase
 	{
 		$GLOBALS['config'] = $this->savedConfig;
 		$GLOBALS['pfb']    = $this->savedPfb;
-		unset($GLOBALS['pfb_test_dns_servers']);
+		unset($GLOBALS['pfb_test_dns_servers'], $GLOBALS['pfb_test_interface_subnet']);
 		foreach (['PFB_FAKE_RULES', 'PFB_FAKE_STATES', 'PFB_FAKE_MATCH', 'PFB_FAKE_KILL_LOG', 'PFB_FAKE_KILLED', 'PFB_FAKE_KILLED_SOURCE', 'PFB_FAKE_TEST_LOG', 'PFB_FAKE_MISSING_TABLE'] as $env) {
 			putenv($env);
 		}
@@ -1105,6 +1105,24 @@ final class PfbRemoveStatesTest extends TestCase
 			'1:1 NAT external subnet' => [[
 				'nat' => ['onetoone' => [['external' => '198.51.100.200', 'source' => ['address' => '192.168.1.8/29']]]],
 			]],
+			'outbound NAT target, routed pool (address + subnet bits)' => [[
+				'nat' => ['outbound' => ['rule' => [['target' => '198.51.100.200', 'target_subnet' => '30']]]],
+			]],
+			'outbound NAT target, nested alias pool' => [[
+				'nat' => ['outbound' => ['rule' => [['target' => 'NatPool']]]],
+				'aliases' => [
+					['type' => 'host', 'name' => 'NatPool', 'address' => '198.51.100.222 NatInner', 'descr' => ''],
+					['type' => 'host', 'name' => 'NatInner', 'address' => 'NatPool 198.51.100.201', 'descr' => ''],
+				],
+			]],
+			'outbound NAT target, alias pool holding a range' => [[
+				'nat' => ['outbound' => ['rule' => [['target' => 'NatPool']]]],
+				'aliases' => [['type' => 'host', 'name' => 'NatPool', 'address' => '198.51.100.200-198.51.100.203', 'descr' => '']],
+			]],
+			'1:1 NAT, internal side an interface net' => [[
+				'nat' => ['onetoone' => [['external' => '198.51.100.200', 'source' => ['network' => 'lan']]]],
+				'subnet' => ['lan' => '29'],
+			]],
 		];
 	}
 
@@ -1127,12 +1145,125 @@ final class PfbRemoveStatesTest extends TestCase
 		if (isset($seed['alias'])) {
 			$GLOBALS['config']['aliases']['alias'][] = $seed['alias'];
 		}
+		foreach ($seed['aliases'] ?? [] as $alias) {
+			$GLOBALS['config']['aliases']['alias'][] = $alias;
+		}
+		$GLOBALS['pfb_test_interface_subnet'] = $seed['subnet'] ?? [];
 		$this->seedStates('em0 tcp 198.51.100.201:5000 (192.168.1.10:5000) -> 198.51.100.9:80 SYN_SENT:CLOSED');
 		$this->seedTableMatches('198.51.100.201', self::V4_VICTIM);
 
 		$kills = $this->runRemoveStates();
 
 		$this->assertSame([self::V4_VICTIM], $this->killedHosts($kills), "kill log was:\n{$kills}");
+	}
+
+	/**
+	 * Disabled NAT rules, one row per config source. 198.51.100.201 would be the
+	 * owned address if the rule were enabled.
+	 *
+	 * @return array<string, array{array<string, mixed>}>
+	 */
+	public static function disabledNatProvider(): array
+	{
+		return [
+			'disabled outbound NAT rule' => [['outbound' => ['rule' => [['target' => '198.51.100.201', 'disabled' => '']]]]],
+			'disabled 1:1 NAT rule' => [['onetoone' => [['external' => '198.51.100.201', 'source' => ['address' => '192.168.1.10'], 'disabled' => '']]]],
+		];
+	}
+
+	/**
+	 * Scenario — a disabled NAT rule owns no address.
+	 *
+	 * Given: an outbound or 1:1 NAT rule that is disabled, whose address
+	 *        198.51.100.201 is a table-matched remote peer on a state line.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  both that peer and the victim are killed: a retired translation
+	 *        address is not the firewall's.
+	 */
+	#[DataProvider('disabledNatProvider')]
+	public function test_disabled_nat_rule_excludes_nothing(array $nat): void
+	{
+		$this->seedConfig();
+		$GLOBALS['config']['nat'] = $nat;
+		$this->seedStates('em0 tcp 198.51.100.201:5000 -> 198.51.100.9:80 SYN_SENT:CLOSED');
+		$this->seedTableMatches('198.51.100.201', self::V4_VICTIM);
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertSame([self::V4_VICTIM, '198.51.100.201'], $this->killedHosts($kills), "kill log was:\n{$kills}");
+	}
+
+	/**
+	 * Scenario — an IPv6 NAT address written in a non-canonical form is still excluded.
+	 *
+	 * Given: a 1:1 NAT external address typed as 3FFF:0:0::201 and a state line
+	 *        where pfctl prints it as 3fff::201, both it and the victim table-matched.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  only the victim is killed.
+	 */
+	public function test_ipv6_nat_address_is_matched_in_canonical_form(): void
+	{
+		$this->seedConfig();
+		$GLOBALS['config']['nat'] = ['onetoone' => [['external' => '3FFF:0:0::201', 'source' => ['address' => 'fd00::10']]]];
+		$this->seedStates('em0 tcp 3fff::201[5000] -> ' . self::V6_VICTIM . '[80] SYN_SENT:CLOSED');
+		$this->seedTableMatches('3fff::201', self::V6_VICTIM);
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertSame([self::V6_VICTIM], $this->killedHosts($kills), "kill log was:\n{$kills}");
+	}
+
+	/**
+	 * Scenario — every Permit custom list entry spares its own address.
+	 *
+	 * Given: a Permit custom list holding two bare addresses, each a table-matched
+	 *        peer with its own state, and a table-matched victim.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  only the victim is killed; the last Permit entry protects its address
+	 *        as well as the first.
+	 */
+	public function test_every_permit_entry_spares_its_address(): void
+	{
+		$this->seedConfig([
+			['aliasname' => 'permit', 'action' => 'Permit_Outbound', 'custom' => base64_encode(self::V4_PERMIT . "\r\n198.51.100.8")],
+		]);
+		$this->seedStates(
+			$this->v4State(self::V4_PERMIT),
+			$this->v4State('198.51.100.8', 54322),
+			$this->v4State(self::V4_VICTIM, 54323)
+		);
+		$this->seedTableMatches(self::V4_PERMIT, '198.51.100.8', self::V4_VICTIM);
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertSame([self::V4_VICTIM], $this->killedHosts($kills), "kill log was:\n{$kills}");
+	}
+
+	/**
+	 * Scenario — lines on other interfaces are counted, never taken as unrecognised.
+	 *
+	 * Given: one pfB-interface state and three lines on other interfaces: a
+	 *        parsed one, a floating `all` one and one of an unrecognised shape.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  the log counts 1 pfB-interface line and 3 lines on other interfaces
+	 *        skipped, and reports no unrecognised line.
+	 */
+	public function test_log_counts_lines_on_other_interfaces(): void
+	{
+		$this->seedConfig();
+		$this->seedStates(
+			$this->v4State(self::V4_VICTIM),
+			'em9 tcp 198.51.100.77:5000 -> 198.51.100.78:80 SYN_SENT:CLOSED',
+			'all tcp 198.51.100.79:5000 -> 198.51.100.80:80 SYN_SENT:CLOSED',
+			'em9 tcp garbled'
+		);
+
+		$this->runRemoveStates();
+		$log = $this->removalLog();
+
+		$this->assertStringContainsString('Kill States examined [ 1 ] state line(s) on pfB interfaces', $log);
+		$this->assertStringContainsString('[ 3 ] state line(s) on other interfaces skipped', $log);
+		$this->assertStringNotContainsString('unrecognised format', $log);
 	}
 
 	/**
