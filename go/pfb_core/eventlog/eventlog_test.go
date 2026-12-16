@@ -200,7 +200,11 @@ func TestTheCorpusMakesTheDaemonsRows(t *testing.T) {
 		}
 	})
 	r.SetNames(platform.Firewall{Interfaces: corpus.Interfaces, Clients: corpus.Clients})
-	var events, rows int
+	dnsRows := slices.DeleteFunc(slices.Clone(corpus.Logs[unifiedLog]), func(row string) bool { // the steps' DNS rows, in order
+		log, _, _ := strings.Cut(row, ",")
+		return log == "Block" || log == "Permit" || log == "Match"
+	})
+	var events, rows, dns int
 	var syslog []string
 	for _, s := range corpus.Steps { // one at a time: a row that waits for its name is written after later ones
 		if s.Event != nil {
@@ -210,7 +214,8 @@ func TestTheCorpusMakesTheDaemonsRows(t *testing.T) {
 			events++
 			r.Events([]firewall.Event{*s.Event})
 		} else {
-			r.DNSRow(corpus.Logs[unifiedLog][len(r.lines(unifiedLog))], s.DNS)
+			r.DNSRow(dnsRows[dns], s.DNS)
+			dns++
 		}
 		if s.Event != nil || s.DNS[0] == dnsblRow {
 			syslog = append(syslog, r.sent())

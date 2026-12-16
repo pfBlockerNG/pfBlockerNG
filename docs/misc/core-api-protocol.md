@@ -118,7 +118,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `AddBypass` | `requestId`, `ip`, `seconds` (optional, 1 to 3600) | `{"applied": true, "live", "message"}`: pfB-DNS no longer blocks for the client `ip` |
 | `RemoveBypass` | `requestId`, `ip` | `{"applied": true, "live", "message"}`: pfB-DNS blocks for the client `ip` again |
 | `FilterReloaded` | none | `{}`: the CrowdSec bouncer refills its tables, which a filter reload empties |
-| `FirewallEvents` | `requestId`, `lost`, `events`: at least one | `{}`: Core took what pfBlockerNG's firewall rules logged ([FirewallEvents](#firewallevents)); `unavailable` in a Core started without `--firewall-events` |
+| `FirewallEvents` | `requestId`, `lost`, `events`: at least one | `{}`: Core took what pfBlockerNG's firewall rules logged ([FirewallEvents](#firewallevents)); `unavailable` in a Core started without `--firewall-events` or without an Outpost |
 | `CrowdSecStatus` | none | `{"running": bool, "status": {...} \| null}`: the CrowdSec bouncer's status, `null` while none runs |
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `force`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string |
@@ -139,7 +139,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `ClearLog` | `requestId`, `type`, `folder`, `name` | `{"cleared": true}`: the file emptied (a log Core keeps open) or removed; `invalid_argument` for a type that is never cleared |
 | `SearchASN` | `term` | `{"asns": [...]}`: the first 20 lines of the ASN table (`--asn-table`) that hold `term`, ignoring case; `[]` without a table. Read-only (issue #4453) |
 | `GetGeoISOs` | none | `{"isos"}`: the GeoIP country folder's ISO list (`.geoip_isos`), as one comma-separated string; `""` before a conversion published one. Read-only (issue #4453) |
-| `GeoLookup` | `address` | `{"country", "asn"}`: the ISO code the GeoIP database holds for the address, and the record of the ASN database, in the form `--mmdb-lookup asn` prints; `""` for what they do not hold, and for a database that is not there. Read-only (issue #4724) |
+| `GeoLookup` | `address` | `{"country", "asn"}`: the ISO code the GeoIP database holds for the address, and the record of the ASN database, in the form `--mmdb-lookup asn` prints; `""` for what they do not hold, and for a database that is not there. Read-only; only in a Core with `--log-dir` and `--db-dir` (issue #4724) |
 | `CheckFeedURL` | `url`, `rsync` (optional boolean: the feed's format is rsync) | `{"allowed": bool, "reason"}`: whether a feed download would accept `url`, by the download's own gate (`feedfetch.Policy.Check`) over the `ingest` and `schedule` projections' feed-host policy; `reason`, only on a refusal, says why. Literal hosts are vetted as written, names are resolved by Core. Read-only; only in a Core started with `--update-loop` (issue #4510) |
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests.
@@ -246,7 +246,7 @@ Protocol, version 1:
 
 | Request | Reply |
 |---|---|
-| `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}, "pfbdns": {...}}, "platform": {"pendingToken": "...", "pendingApply": false}}` |
+| `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}, "pfbdns": {...}, "crowdsec": {...}, "events": {...}}, "platform": {"pendingToken": "...", "pendingApply": false}}` |
 | `{"version": 1, "op": "write", "expectedRevision": N, "settings": {...every projection, every field}, "renamed": {...}}` (`renamed` optional) | `{"version": 1, "revision": M}` |
 
 A write may hold `renamed` (issue #3977): for each value Core's read sanitised, the value stored, as
@@ -261,7 +261,7 @@ feed out of its settings, keeps running, maps the stored value to `""`, and the 
 included, as it is. Core tells the user through its platform's notification driver (below).
 
 | `{"version": 1, "op": "notify", "faults": ["...", ...]}` | `{"version": 1}` |
-| `{"version": 1, "op": "dns"}` | `{"version": 1, "dns": {...}}`: the Outpost's own op, which its platform document is made from |
+| `{"version": 1, "op": "dns"}` | `{"version": 1, "dns": {...}, "firewall": {...}}`: the Outpost's own op, which its platform document is made from |
 | `{"version": 1, "op": "unbound", "action": "stop"}` (or `"move"`, `"start"`) | `{"version": 1}` |
 | `{"version": 1, "op": "dns_notice", "text": "..."}` | `{"version": 1}` |
 | `{"version": 1, "op": "core_notice", "text": "..."}` | `{"version": 1}` |
@@ -1227,7 +1227,7 @@ pull, which reconciles the tables too.
 
 Privileged; mutating. Issue #4723: the platform's driver hands Core the packets that pfBlockerNG's firewall rules logged. Core
 checks every event, and one it cannot use refuses the whole call (`invalid_argument`, naming `events[<index>]`). It then hands them in order to
-its [event log](#the-event-log), which takes them over without making the call wait. A Core started without `--firewall-events` has none, and the
+its [event log](#the-event-log), which takes them over without making the call wait. A Core started without `--firewall-events` or without an Outpost has none, and the
 method is `unavailable`. It must not answer that for a passing state: a repeat with the same `requestId` gets the same answer for as long as the replay cache holds it.
 `lost` is the number of events the driver dropped since the last call Core took; Core logs it.
 
@@ -1292,7 +1292,7 @@ the packets until the cutover (issue #4725). The rows are the daemon's (docs/mis
 - **Where the rows differ from the daemon's:** the host and the direction follow the side the rule matches, not a guess over the box's own
   networks; a feed with two networks around the address has the wider one named, not the first in its file; a network whose text starts
   otherwise than the address (`10.0.0.0/7` for `11.1.1.1`) is found; the AS is the host's own, not its /24's or /48's; and an AS's
-  name stays as the database has it in UTF-8.
+  name stays in UTF-8, without the quotes, braces and commas that `--mmdb-lookup asn` leaves out too.
 
 ### CrowdSecStatus
 

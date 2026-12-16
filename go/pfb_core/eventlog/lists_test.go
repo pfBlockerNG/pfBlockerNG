@@ -35,9 +35,11 @@ func TestAnAddressIsNamedByTheListThatHoldsIt(t *testing.T) {
 		"native/A_v4.txt":        {"192.0.2.9", "100.64.0.0/10"},
 		"permit/A_v4.txt":        {"192.0.2.10"},
 		"match/A_v4.txt":         {"192.0.2.11"},
-		"cc/GB_v4.txt":           {"198.51.100.0/24"},
+		"cc/GB_v4.txt":           {"198.51.100.0/24", "198.51.99.9/32"},
+		"cc/GB_v6.txt":           {"2001:db8:9::9/128"},
+		"deny/pfB_Europe_v6.txt": {"2001:db8:9::9/128"},
 		"cc/Europe_v4.txt":       {"198.51.0.0/16"},
-		"deny/pfB_Europe_v4.txt": {"198.51.0.0/16", "198.51.100.7"},
+		"deny/pfB_Europe_v4.txt": {"198.51.0.0/16", "198.51.100.7", "198.51.99.9/32"},
 	})
 	x := loadIndex(dir, filepath.Join(dir, "cc"), t.Logf)
 	for _, c := range []struct {
@@ -60,6 +62,8 @@ func TestAnAddressIsNamedByTheListThatHoldsIt(t *testing.T) {
 		{"a file that is no list", firewall.Block, "pfB_X_v4", "192.0.2.200", unknown, unknown},
 		{"a continent names the country, not the continent", firewall.Block, "pfB_Europe_v4", "198.51.100.8", "GB_v4", "198.51.100.0/24"},
 		{"a continent's own address", firewall.Block, "pfB_Europe_v4", "198.51.100.7", "pfB_Europe_v4", "198.51.100.7"},
+		{"a country's network of one address", firewall.Block, "pfB_Europe_v4", "198.51.99.9", "GB_v4", "198.51.99.9/32"},
+		{"IPv6, a country's network of one address", firewall.Block, "pfB_Europe_v6", "2001:db8:9::9", "GB_v6", "2001:db8:9::9/128"},
 		{"another list never names the country", firewall.Block, "pfB_X_v4", "198.51.100.8", "pfB_Europe_v4", "198.51.0.0/16"},
 		{"a rule on a list without a family", firewall.Block, "x", "192.0.2.1", "B_v4", "192.0.2.1"},
 	} {

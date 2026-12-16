@@ -207,7 +207,7 @@ func (l *Log) take() {
 	}
 	for _, r := range rows {
 		l.append(unifiedLog, r.line)
-		if r.columns[0] == dnsblRow {
+		if r.columns[0] == dnsblRow && l.security.Enabled(l.ctx, slog.LevelInfo) { // else its fields are made for nothing
 			l.security.LogAttrs(l.ctx, slog.LevelInfo, "DNSBL blocked a name", dnsblFields(r.columns)...)
 		}
 	}
@@ -226,7 +226,9 @@ func (l *Log) event(a arrival, name string) {
 		l.append(unifiedLog, words[a.event.Action].unified+","+l.last.line+mark)
 	}
 	l.append(words[a.event.Action].log, l.last.line+mark)
-	l.security.LogAttrs(l.ctx, slog.LevelInfo, "a firewall rule logged a packet", l.last.fields(a.event, repeat)...)
+	if l.security.Enabled(l.ctx, slog.LevelInfo) {
+		l.security.LogAttrs(l.ctx, slog.LevelInfo, "a firewall rule logged a packet", l.last.fields(a.event, repeat)...)
+	}
 }
 
 // index is the lists as they are published now.

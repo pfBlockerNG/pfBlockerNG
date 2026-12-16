@@ -24,12 +24,12 @@ type index struct {
 	country func() *table              // the countries' lists, read at their first use: only a continent's rule needs them
 }
 
-// table is the entries of some lists, in the lists' order. An IPv4 entry takes 8 bytes and an IPv6 one 24; a prefix trie (bart) took
+// table is the entries of some lists, in the lists' order. An IPv4 entry takes 8 bytes and an IPv6 one 20; a prefix trie (bart) took
 // eight times the memory.
 type table struct {
 	names []string     // the lists' names, by the number an entry keeps
-	v4    [33][]uint64 // by prefix length: the network and, in the low half, the list's number; sorted
-	v6    [129][]entry6
+	v4    [34][]uint64 // by prefix length, a bare address after /32: the network and, in the low half, the list's number; sorted
+	v6    [130][]entry6
 }
 
 type entry6 struct {
@@ -123,18 +123,20 @@ func (t *table) read(path, name string) error {
 	for lines.Scan() {
 		line := strings.TrimSpace(lines.Text())
 		p, err := netip.ParsePrefix(line)
+		bits := p.Bits()
 		if err != nil {
 			a, err := netip.ParseAddr(line)
 			if err != nil || a.Zone() != "" {
 				continue
 			}
 			p = netip.PrefixFrom(a, a.BitLen())
+			bits = a.BitLen() + 1
 		}
 		p = p.Masked()
 		if p.Addr().Is4() {
-			t.v4[p.Bits()] = append(t.v4[p.Bits()], key4(p.Addr())|uint64(list))
+			t.v4[bits] = append(t.v4[bits], key4(p.Addr())|uint64(list))
 		} else {
-			t.v6[p.Bits()] = append(t.v6[p.Bits()], entry6{p.Addr().As16(), list})
+			t.v6[bits] = append(t.v6[bits], entry6{p.Addr().As16(), list})
 		}
 	}
 	return lines.Err()
@@ -147,7 +149,7 @@ func key4(a netip.Addr) uint64 {
 
 // exact is the last list that holds addr itself, "" when none does.
 func (t *table) exact(addr netip.Addr) string {
-	if _, last, ok := t.holders(netip.PrefixFrom(addr, addr.BitLen())); ok {
+	if _, last, ok := t.holders(addr, addr.BitLen()+1); ok {
 		return t.names[last]
 	}
 	return ""
@@ -156,9 +158,9 @@ func (t *table) exact(addr netip.Addr) string {
 // network is the first list with a network that holds addr, and that network: the widest of them when the list has more.
 func (t *table) network(addr netip.Addr) (name string, entry netip.Prefix) {
 	found := uint32(len(t.names))
-	for bits := range addr.BitLen() {
+	for bits := range addr.BitLen() + 1 {
 		p := netip.PrefixFrom(addr, bits).Masked()
-		if first, _, ok := t.holders(p); ok && first < found {
+		if first, _, ok := t.holders(p.Addr(), bits); ok && first < found {
 			found, entry = first, p
 		}
 	}
@@ -168,10 +170,10 @@ func (t *table) network(addr netip.Addr) (name string, entry netip.Prefix) {
 	return t.names[found], entry
 }
 
-// holders are the first and the last list with the entry p.
-func (t *table) holders(p netip.Prefix) (first, last uint32, ok bool) {
-	if p.Addr().Is4() {
-		entries, key := t.v4[p.Bits()], key4(p.Addr())
+// holders are the first and the last list with the entry addr among those of the length bits.
+func (t *table) holders(addr netip.Addr, bits int) (first, last uint32, ok bool) {
+	if addr.Is4() {
+		entries, key := t.v4[bits], key4(addr)
 		i, _ := slices.BinarySearch(entries, key)
 		j, _ := slices.BinarySearch(entries, key|math.MaxUint32)
 		if i == j {
@@ -179,9 +181,9 @@ func (t *table) holders(p netip.Prefix) (first, last uint32, ok bool) {
 		}
 		return uint32(entries[i]), uint32(entries[j-1]), true
 	}
-	entries, addr := t.v6[p.Bits()], p.Addr().As16()
-	i, _ := slices.BinarySearchFunc(entries, entry6{addr, 0}, compare6)
-	j, _ := slices.BinarySearchFunc(entries, entry6{addr, ^uint32(0)}, compare6)
+	entries, key := t.v6[bits], addr.As16()
+	i, _ := slices.BinarySearchFunc(entries, entry6{key, 0}, compare6)
+	j, _ := slices.BinarySearchFunc(entries, entry6{key, ^uint32(0)}, compare6)
 	if i == j {
 		return 0, 0, false
 	}
@@ -192,8 +194,8 @@ func (t *table) holders(p netip.Prefix) (first, last uint32, ok bool) {
 var continents = []string{"pfB_Africa", "pfB_Antarctica", "pfB_Asia", "pfB_Europe", "pfB_NAmerica", "pfB_Oceania", "pfB_SAmerica", "pfB_Top"}
 
 // attribute is the feed, and the entry of it, that made a rule of list act on addr, or Unknown for both. As the log has always
-// named them: the last list that holds the address itself, else the first one with a network around it, of which the widest is named. A feed whose name holds
-// etHeader names the ET IQRisk category of the address, when it has one.
+// named them: the last list that holds the address itself, else the first one with a network around it, of which the widest is named; a
+// /32 or /128 is a network. A feed whose name holds etHeader names the ET IQRisk category of the address, when it has one.
 func (x *index) attribute(action firewall.Action, list, etHeader string, addr netip.Addr) (feed, entry string) {
 	t := x.classes[action]
 	if feed = cmp.Or(x.native.exact(addr), t.exact(addr)); feed != "" {

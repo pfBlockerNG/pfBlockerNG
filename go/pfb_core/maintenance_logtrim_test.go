@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -105,10 +106,29 @@ func TestCoreTrimsEachOfItsLogsWithItsCaps(t *testing.T) {
 		"logMaxLinesIpParseErr": int64(2), "logMaxLinesIpBlocklog": int64(1), "logMaxLinesIpPermitlog": int64(2),
 		"logMaxLinesIpMatchlog": int64(1), "logMaxLinesUnilog": int64(2)}
 
-	if err := trimCoreLogs(dir, values, time.Now()); err != nil {
+	read := func(name string) string { b, _ := os.ReadFile(filepath.Join(dir, name)); return string(b) }
+	var held []string // the logs that change while the event log is held: it waits for no other's trim
+	hold := func(trim func() error) error {
+		before := map[string]string{}
+		for _, name := range logs {
+			before[name] = read(name)
+		}
+		err := trim()
+		for _, name := range logs {
+			if read(name) != before[name] {
+				held = append(held, name)
+			}
+		}
+		return err
+	}
+
+	if err := trimCoreLogs(dir, values, time.Now(), hold); err != nil {
 		t.Fatal(err)
 	}
 
+	if want := []string{"ip_block.log", "ip_permit.log", "ip_match.log", "unified.log"}; !slices.Equal(held, want) {
+		t.Errorf("the event log is held for %q, want %q", held, want)
+	}
 	want := map[string]string{"pfblockerng.log": "c\n", "error.log": "c\n", "extras.log": "c\n", "dnsbl.log": "c\n",
 		"dns_reply.log": "c\n", "dnsbl_parsed_error.log": "c\n", "ip_parsed_error.log": "b\nc\n", "py_error.log": "a\nb\nc\n",
 		"ip_block.log": "c\n", "ip_permit.log": "b\nc\n", "ip_match.log": "c\n", "unified.log": "b\nc\n", "other.log": "a\nb\nc\n"}
@@ -136,7 +156,7 @@ func TestALogThatCannotBeTrimmedDoesNotStopTheOthers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := trimCoreLogs(dir, map[string]any{"logMaxLinesDnslog": int64(1), "logMaxLinesErrlog": int64(1)}, time.Now())
+	err := trimCoreLogs(dir, map[string]any{"logMaxLinesDnslog": int64(1), "logMaxLinesErrlog": int64(1)}, time.Now(), freely)
 
 	if err == nil {
 		t.Error("the link was not reported")
@@ -162,7 +182,7 @@ func TestCoresUnstampedLogsKeepTheirLinesUnderAnAgeCap(t *testing.T) {
 	values := map[string]any{"logMaxDaysLog": int64(30), "logMaxDaysErrlog": int64(30), "logMaxDaysExtraslog": int64(30),
 		"logMaxLinesExtraslog": int64(1)}
 
-	if err := trimCoreLogs(dir, values, time.Now()); err != nil {
+	if err := trimCoreLogs(dir, values, time.Now(), freely); err != nil {
 		t.Fatal(err)
 	}
 
