@@ -5959,7 +5959,7 @@ function pfb_core_events_settings(): array {
 	return [
 		'syslog'   => PfbConfig::read('gen/log_syslog') === PfbToggle::On,
 		'rdns'     => pfb_resolve_enabled(),
-		'asn'      => PfbConfig::read('ip/asn_reporting') !== 'disabled' 
+		'asn'      => PfbConfig::read('ip/asn_reporting') !== 'disabled'
 		    || !empty(PfbConfig::readSection(PFB_SECTIONS['ip'])['asn_token']),
 		'etHeader' => trim((string) config_get_path(PFB_SECTIONS['rep'] . '/et_header', '')),
 	];
