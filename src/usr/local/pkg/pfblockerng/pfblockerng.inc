@@ -14153,44 +14153,72 @@ function pfb_pfctl_table_test(string $table, array $addrs, string $pfctl_bin, st
 	return ['matched' => $matched, 'error' => $error];
 }
 
-// Addresses the firewall owns through NAT without a VIP: outbound NAT targets (a single
-// address, an "other subnet" pool, or a host alias of addresses and subnets) and 1:1 NAT
-// external addresses (a subnet when the internal side is one). Returns
-// ['hosts' => [address, ...], 'subnets' => [cidr, ...]].
+// Addresses the firewall owns through enabled NAT rules without a VIP: outbound NAT targets
+// (a single address, a routed pool of address and subnet bits, an "other subnet" pool, or an
+// alias, nested aliases and ranges included) and 1:1 NAT external addresses (a subnet when the
+// internal side is one: a network, or an interface net whose prefix length $if_bits gives as
+// [interface => [4 => bits, 6 => bits]]). Host addresses come back in canonical form, as pfctl
+// prints them. Returns ['hosts' => [address, ...], 'subnets' => [cidr, ...]].
 //
 // PURE -- no I/O, no globals, no side effects.
-function pfb_nat_owned_addresses(array $outbound_rules, array $onetoone, array $aliases): array {
-	$hosts = $subnets = $entries = [];
+function pfb_nat_owned_addresses(array $outbound_rules, array $onetoone, array $aliases, array $if_bits = []): array {
+	$alias_addrs = [];
+	foreach ($aliases as $alias) {
+		if (is_array($alias) && isset($alias['name'])) {
+			$alias_addrs[$alias['name']] = (string) ($alias['address'] ?? '');
+		}
+	}
 
+	$entries = [];
 	foreach ($outbound_rules as $rule) {
-		$target = is_array($rule) ? (string) ($rule['target'] ?? '') : '';
+		if (!is_array($rule) || isset($rule['disabled'])) {
+			continue;
+		}
+		$target = (string) ($rule['target'] ?? '');
+		$bits = (string) ($rule['target_subnet'] ?? '');
 		if ($target === 'other-subnet') {
 			$entries[] = (string) ($rule['targetip'] ?? '') . '/' . (string) ($rule['targetip_subnet'] ?? '');
-		} elseif ($target !== '') {
+		} elseif (array_key_exists($target, $alias_addrs)) {
 			$entries[] = $target;
-			foreach ($aliases as $alias) {
-				if (is_array($alias) && ($alias['name'] ?? '') === $target) {
-					$entries = array_merge($entries, preg_split('/\s+/', trim((string) ($alias['address'] ?? ''))));
-				}
-			}
+		} elseif ($target !== '') {
+			$entries[] = ($bits !== '' && is_subnet("{$target}/{$bits}")) ? "{$target}/{$bits}" : $target;
 		}
 	}
 
 	foreach ($onetoone as $rule) {
-		if (!is_array($rule)) {
+		if (!is_array($rule) || isset($rule['disabled'])) {
 			continue;
 		}
 		$external = (string) ($rule['external'] ?? '');
 		$internal = (string) ($rule['source']['address'] ?? '');
-		$entries[] = (strpos($internal, '/') !== FALSE) ? $external . strstr($internal, '/') : $external;
+		$network = (string) ($rule['source']['network'] ?? '');
+		$bits = '';
+		if (strpos($internal, '/') !== FALSE) {
+			$bits = substr(strstr($internal, '/'), 1);
+		} elseif ($network !== '') {
+			$bits = (string) ($if_bits[$network][is_ipaddrv6($external) ? 6 : 4] ?? '');
+		}
+		$entries[] = ($bits !== '' && is_subnet("{$external}/{$bits}")) ? "{$external}/{$bits}" : $external;
 	}
 
+	$hosts = $subnets = [];
 	foreach ($entries as $entry) {
-		if (is_ipaddr($entry)) {
-			$hosts[] = $entry;
-		} elseif (is_subnet($entry)) {
-			$subnets[] = $entry;
+		$found = array_key_exists($entry, $alias_addrs) ? pfb_alias_members($entry, $alias_addrs)
+		    : ['hosts' => [], 'subnets' => [], 'other' => [$entry]];
+		foreach ($found['other'] as $member) {
+			if (is_ipaddr($member)) {
+				$found['hosts'][] = $member;
+			} elseif (is_subnet($member)) {
+				$found['subnets'][] = $member;
+			} elseif (is_iprange($member)) {
+				[$first, $last] = explode('-', $member, 2);
+				$found['subnets'] = array_merge($found['subnets'], ip_range_to_subnet_array($first, $last));
+			}
 		}
+		foreach ($found['hosts'] as $host) {
+			$hosts[] = inet_ntop(inet_pton($host));
+		}
+		$subnets = array_merge($subnets, $found['subnets']);
 	}
 	return ['hosts' => $hosts, 'subnets' => $subnets];
 }
@@ -27596,8 +27624,15 @@ function pfb_remove_states() {
 
 	// The firewall's own outbound and 1:1 NAT addresses: a NAT state carries the
 	// post-NAT address, and killing by it would clear every state translated through it.
+	$if_bits = array();
+	foreach (config_get_path('nat/onetoone', []) as $rule) {
+		$network = is_array($rule) ? (string) ($rule['source']['network'] ?? '') : '';
+		if ($network !== '' && !isset($if_bits[$network])) {
+			$if_bits[$network] = array(4 => get_interface_subnet($network), 6 => get_interface_subnetv6($network));
+		}
+	}
 	$data = pfb_nat_owned_addresses(config_get_path('nat/outbound/rule', []), config_get_path('nat/onetoone', []),
-	    config_get_path('aliases/alias', []));
+	    config_get_path('aliases/alias', []), $if_bits);
 	$pfb_local	= array_merge($pfb_local, array_fill_keys($data['hosts'], 0));
 	$pfb_localsub	= array_merge($pfb_localsub, $data['subnets']);
 
@@ -27628,8 +27663,9 @@ function pfb_remove_states() {
 			$custom = $custom . '/32';
 		}
 	}
+	unset($custom);
 
-	$all_states = $state_lines = $unknown_lines = 0;
+	$state_lines = $other_lines = $unknown_lines = 0;
 	$unknown_sample = '';
 	$examined	= array();
 	$excluded	= array();
@@ -27640,8 +27676,6 @@ function pfb_remove_states() {
 	// Read the state table straight from pfctl: no dump file at a fixed name.
 	if (($s_handle = @popen("{$pfb['pfctl']} -s state 2>&1", 'r')) !== FALSE) {
 		while (($sline = @fgets($s_handle)) !== FALSE) {
-
-			$all_states++;
 
 			// SAMPLE : em0 udp 93.15.36.22:6881 -> 192.168.0.3:681		MULTIPLE:MULTIPLE
 			// SAMPLE : pppoe0 udp 35.170.3.40:57197 (192.168.0.45:681) -> 22.41.123.206:1001	MULTIPLE:MULTIPLE
@@ -27657,12 +27691,15 @@ function pfb_remove_states() {
 					if ($unknown_lines++ == 0) {
 						$unknown_sample = addcslashes(substr(trim($sline), 0, 200), "\0..\37\177..\377");
 					}
+				} else {
+					$other_lines++;
 				}
 				continue;
 			}
 
 			// Validate states for pfB Interfaces only
 			if (!isset($pfb_int[$parsed['if']])) {
+				$other_lines++;
 				continue;
 			}
 			$state_lines++;
@@ -27727,6 +27764,9 @@ function pfb_remove_states() {
 	$log = "\nKill States examined [ {$state_lines} ] state line(s) on pfB interfaces and [ " . count($examined)
 	    . " ] address(es); tested [ " . count($states[4]) . " ] IPv4 and [ " . count($states[6])
 	    . " ] IPv6 address(es) against [ " . count($pfb_tables) . " ] table(s)";
+	if ($other_lines > 0) {
+		$log .= "\n[ {$other_lines} ] state line(s) on other interfaces skipped";
+	}
 	if ($unknown_lines > 0) {
 		$log .= "\n[ {$unknown_lines} ] state line(s) of an unrecognised format skipped, first: {$unknown_sample}";
 	}
@@ -27822,6 +27862,39 @@ function pfb_local_ip($subnet, $pfb_localsub) {
 }
 
 
+// The members of alias $name, with nested aliases expanded in place. Each alias expands at most
+// once, so cycles and self-references end and a wide alias-of-aliases tree costs work linear in
+// config size. $alias_addrs maps an alias name to its space-separated 'address'. Returns
+// ['hosts' => [...], 'subnets' => [...], 'other' => [...]]: 'other' holds members that are
+// neither an address, a subnet nor an alias (a host name or a range), in config order.
+//
+// PURE -- no I/O, no globals, no side effects.
+function pfb_alias_members(string $name, array $alias_addrs): array {
+	$found = ['hosts' => [], 'subnets' => [], 'other' => []];
+	$seen = [$name => TRUE];
+	$members = preg_split('/\s+/', trim((string) ($alias_addrs[$name] ?? '')));
+	while (!empty($members)) {
+		$member = array_shift($members);
+		if ($member === '') {
+			continue;
+		}
+		if (is_ipaddr($member)) {
+			$found['hosts'][] = $member;
+		} elseif (is_subnet($member)) {
+			$found['subnets'][] = $member;
+		} elseif (!array_key_exists($member, $alias_addrs)) {
+			$found['other'][] = $member;
+		} elseif (!isset($seen[$member])) {
+			$seen[$member] = TRUE;
+			foreach (preg_split('/\s+/', trim($alias_addrs[$member])) as $sub_member) {
+				$members[] = $sub_member;
+			}
+		}
+	}
+	return $found;
+}
+
+
 // Collect local IP addresses
 function pfb_collect_localip() {
 	$pfb_local = $pfb_localsub = array();
@@ -27905,24 +27978,9 @@ function pfb_collect_localip() {
 				continue;
 			}
 			unset($pfb_local[$cnt]);
-			$pfb_alias_seen = array($entry => TRUE);
-			$members = preg_split('/\s+/', trim($pfb_alias_addrs[$entry]));
-			while (!empty($members)) {
-				$member = array_shift($members);
-				if ($member === '') {
-					continue;
-				}
-				if (is_ipaddr($member)) {
-					$pfb_local[] = $member;
-				} elseif (is_subnet($member)) {
-					$pfb_localsub[] = $member;
-				} elseif (array_key_exists($member, $pfb_alias_addrs) && !isset($pfb_alias_seen[$member])) {
-					$pfb_alias_seen[$member] = TRUE;
-					foreach (preg_split('/\s+/', trim($pfb_alias_addrs[$member])) as $sub_member) {
-						$members[] = $sub_member;
-					}
-				}
-			}
+			$members = pfb_alias_members($entry, $pfb_alias_addrs);
+			$pfb_local = array_merge($pfb_local, $members['hosts']);
+			$pfb_localsub = array_merge($pfb_localsub, $members['subnets']);
 		}
 	}
 

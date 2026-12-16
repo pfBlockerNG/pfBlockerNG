@@ -1822,6 +1822,25 @@ if (!function_exists('text_to_compressed_ip6')) {
 	}
 }
 
+if (!function_exists('is_iprange')) {
+	// pfSense util.inc, VENDORED VERBATIM: 4 or 6 for an "a-b" range of one family, else false.
+	// Body byte-identical at CE 2.8.0 (ed6c2eb84595), CE 2.8.1 (97f9eb5c819f) and master
+	// (62d7ebfacbdd, 2026-03-17) on the public pfsense/pfsense mirror.
+	function is_iprange($range) {
+		if (substr_count($range, '-') != 1) {
+			return false;
+		}
+		list($ip1, $ip2) = explode ('-', $range);
+		if (is_ipaddrv4($ip1) && is_ipaddrv4($ip2)) {
+			return 4;
+		}
+		if (is_ipaddrv6($ip1) && is_ipaddrv6($ip2)) {
+			return 6;
+		}
+		return false;
+	}
+}
+
 if (!function_exists('ip_range_to_subnet_array')) {
 	/*
 	 * Convert an IPv4 or IPv6 IP range to an array of subnets which can contain the range.
