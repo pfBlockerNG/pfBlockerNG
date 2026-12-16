@@ -127,22 +127,10 @@ if (strpos($widgets, 'pfblockerng') === FALSE) {
 	write_config('Added pfBlockerNG widget to the dashboard');
 }
 
-// Create Firewall filter service and link required executables
-update_status("\nCreating Firewall filter service...");
-pfb_filter_service();
-stop_service('pfb_filter');
-update_status(" done.\nRenew Firewall filter executables...");
-unlink_if_exists('/usr/local/bin/php_pfb');
-link('/usr/local/bin/php', '/usr/local/bin/php_pfb');
-
-// clog is not required for pfSense 2.5 and above
-unlink_if_exists('/usr/local/sbin/clog_pfb');
-unlink_if_exists('/usr/bin/tail_pfb');
-link('/usr/bin/tail', '/usr/bin/tail_pfb');
+// issue #4725: Core logs the firewall events; an earlier install's filterlog daemon ends here, with its files
+pfb_filter_service_retire();
 
 // Remove cache databases
-unlink_if_exists("{$pfb['asn_cache']}");
-unlink_if_exists("{$pfb['ip_cache']}");
 foreach (array($pfb['dnsbl_cache'], "{$pfb['dnsbl_cache']}-wal", "{$pfb['dnsbl_cache']}-shm") as $legacy_cache) {
 	unlink_if_exists($legacy_cache);
 }
@@ -152,10 +140,7 @@ unlink_if_exists('/usr/local/www/pfblockerng/chart_stats.csv');
 // basename matches the pfb_py_* cache-save glob -- remove it once here.
 unlink_if_exists('/var/unbound/pfb_py_tld.txt');
 
-update_status(" done.\nStarting Firewall filter Service...");
-start_service('pfb_filter');
-
-update_status(" done.\n\n");
+update_status("\n\n");
 
 // issue #4053: the DNSBL web server is retired; strip what an earlier version left (service, conf, certificate, NAT, auto-VIP,
 // and its settings keys).

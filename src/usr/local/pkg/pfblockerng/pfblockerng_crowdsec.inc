@@ -631,19 +631,6 @@ function pfb_crowdsec_rule_table(string $tracker, string $line): ?string {
 }
 
 /**
- * The direction of the bouncer's rule a tracker identifies (D5): 'in' (it drops from its table) or 'out' (to it); NULL for any
- * other tracker.
- */
-function pfb_crowdsec_rule_direction(int $tracker): ?string {
-	foreach (PFB_CROWDSEC_TRACKERS as $ids) {
-		if (($dir = array_search($tracker, $ids, TRUE)) !== FALSE) {
-			return $dir;
-		}
-	}
-	return NULL;
-}
-
-/**
  * The name of the bouncer's rule a tracker identifies (D5): "CrowdSec IPv4", "CrowdSec IPv4 out", "CrowdSec IPv6" or "CrowdSec IPv6 out";
  * NULL for any other tracker.
  */

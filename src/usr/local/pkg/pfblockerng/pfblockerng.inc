@@ -338,38 +338,6 @@ function pfb_core_binary(string $coreDir): ?string {
 }
 
 /**
- * What the MaxMind database $db holds for the address $ip (#4322), through `pfb-core --mmdb-lookup`, bounded by timeout(1):
- * $kind 'country' is the ISO country code, 'asn' the ASN blob (docs/misc/alerts-reports-pipeline.md). '' when $db is not a
- * file, pfb-core is not installed, or the database holds nothing for $ip.
- */
-function pfb_mmdb_lookup(string $kind, string $db, string $ip, string $coreDir = PFB_CORE_DIR): string {
-	global $pfb;
-	$binary = pfb_core_binary($coreDir);
-	if ($binary === NULL || !is_file($db)) {
-		return '';
-	}
-	// issue #4229: the database is Core's file, which Core's account may write, so it is parsed as that account alone, never as root
-	$command = ['/usr/bin/timeout', '-s', 'TERM', '-k', '1', '5', $pfb['chroot'] ?? '/usr/sbin/chroot', '-u', PFB_CORE_USER, '-g', PFB_CORE_USER,
-		'-G', PFB_CORE_USER, '/', $binary, '--mmdb-lookup', $kind, $db, $ip];
-	return (string) exec(implode(' ', array_map('escapeshellarg', $command)) . ' 2>/dev/null');
-}
-
-/**
- * The filterlog daemon's ASN blob for $ip (#4322): pfb_mmdb_lookup() of asn.mmdb in the GeoIP share. Without asn.mmdb each
- * lookup says so in error.log, as `pfblockerng.sh iptoasn` did, and answers ''.
- */
-function pfb_asn_lookup(string $ip, string $coreDir = PFB_CORE_DIR): string {
-	global $pfb;
-
-	$asndb = "{$pfb['geoipshare']}/asn.mmdb";
-	if (!is_file($asndb)) {
-		@file_put_contents($pfb['errlog'], "Database ASN [ asn.mmdb ] not found: Core downloads it on the next Update when an IPinfo token is set.\n", FILE_APPEND);
-		return '';
-	}
-	return pfb_mmdb_lookup('asn', $asndb, $ip, $coreDir);
-}
-
-/**
  * Run the $when ('pre' or 'post') hooks outside an Update (#3977, spec section 5: the `runhooks` verb, the uninstall disable pass)
  * through `pfb-core --run-hooks`: $context is its stdin (docs/misc/core-api-protocol.md, "Hooks outside an Update"), its stdout
  * reaches ours (the package operation's console) and its stderr the main log. The one-shot's exit status is returned; without
@@ -803,10 +771,10 @@ $pfb['log']		= "{$pfb['logdir']}/pfblockerng.log";
 $pfb['runlog']		= "{$pfb['logdir']}/pfblockerng_run.log";
 $pfb['dnslog']		= "{$pfb['corelogdir']}/dnsbl.log";
 $pfb['dnsreplylog']	= "{$pfb['corelogdir']}/dns_reply.log";
-$pfb['ip_blocklog']	= "{$pfb['logdir']}/ip_block.log";
-$pfb['ip_permitlog']	= "{$pfb['logdir']}/ip_permit.log";
-$pfb['ip_matchlog']	= "{$pfb['logdir']}/ip_match.log";
-$pfb['unilog']		= "{$pfb['logdir']}/unified.log";
+$pfb['ip_blocklog']	= "{$pfb['corelogdir']}/ip_block.log";
+$pfb['ip_permitlog']	= "{$pfb['corelogdir']}/ip_permit.log";
+$pfb['ip_matchlog']	= "{$pfb['corelogdir']}/ip_match.log";
+$pfb['unilog']		= "{$pfb['corelogdir']}/unified.log";
 $pfb['errlog']		= "{$pfb['logdir']}/error.log";
 $pfb['pyerrlog']	= "{$pfb['corelogdir']}/py_error.log";
 $pfb['extraslog']	= "{$pfb['logdir']}/extras.log";
@@ -816,8 +784,6 @@ $pfb['ip_parse_err']	= "{$pfb['corelogdir']}/ip_parsed_error.log";
 $pfb['master']		= "{$pfb['dbdir']}/masterfile";
 // Legacy reports-cache path retained for exact upgrade cleanup only.
 $pfb['dnsbl_cache']	= '/var/unbound/pfb_py_cache.sqlite';
-$pfb['asn_cache']	= "{$pfb['outpostdir']}/asn_cache.sqlite";
-$pfb['ip_cache']	= "{$pfb['outpostdir']}/ip_cache.sqlite";
 
 $pfb['script']		= '/usr/local/pkg/pfblockerng/pfblockerng.sh';
 $pfb['feeds']		= '/usr/local/www/pfblockerng/pfblockerng_feeds.json';
@@ -909,9 +875,7 @@ const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
 const PFB_UNLOCK_DURATIONS = [60 => '1 minute', 300 => '5 minutes', 900 => '15 minutes', 3600 => '60 minutes', 86400 => '24 hours'];
 const PFB_UNLOCK_DURATION_DEFAULT = 300;
 
-// Seconds an IP cache row's rDNS answer is kept (issue #3977). Here, above the filterlog daemon's start in this file's top
-// level, which runs before a later constant is defined
-const PFB_IP_CACHE_RDNS_TTL = 86400;
+
 
 
 // issue #2658: ceilings on how much one feed may pull down and how much it may
@@ -3573,7 +3537,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	// issue #4303, #4448: Core hosts pfB-DNS, with its files; what it serves, and to whom, comes from the settings and the platform
 	// document, whose ACL the Outpost walks from the Resolver's config. Issue #4449: the DNS statistics are Core's, in --db-dir; at
 	// start Core moves the ones a 4.0 install kept in /var/unbound
-	$dnsFlags = ' --dns-host';
+	$dnsFlags = ' --dns-host --firewall-events';	// issue #4725: Core logs what the Outpost reads in the filter log (--filter-log)
 	foreach (['stats-from' => '/var/unbound', 'maxmind-db' => PFB_DNS_PROXY_MAXMIND_DB] as $flag => $path) {
 		$dnsFlags .= " --dns-{$flag} " . escapeshellarg($path);
 	}
@@ -3587,7 +3551,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	}
 	$account = PFB_CORE_USER;
 	$id = PFB_CORE_ID;
-	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} --unbound-conf {$unboundConf}{$coreUser} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
+	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} --unbound-conf {$unboundConf} --filter-log /var/log/filter.log{$coreUser} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
 	$quiet = PFB_CORE_RC_QUIET;
 	$launch = "\t{$daemon}{$quiet}\n";
 	$tls = pfb_dns_proxy_certificate_wanted();
@@ -3748,6 +3712,12 @@ EOF;
 	# The Outpost stops Unbound (Standalone, issue #4298) or moves the Resolver (Unbound mode, issue #4303) while pfB-DNS serves, and
 	# gives it back as it stops; again here, as config.xml has it, for an Outpost that died first. Core's stop does not fail on it
 	/usr/bin/timeout -s TERM -k 5 60 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound >/dev/null 2>&1 || :
+
+	# A RAM-disk install (use_mfs_tmpvar) restores this archive at boot: write it when none exists yet (#3713)
+	if [ ! -f '{$pfb['aliasarchive']}.zst' ] && [ ! -f '{$pfb['aliasarchive']}.bz2' ] &&
+	    [ "\$(/usr/local/sbin/read_xml_tag.sh boolean system/use_mfs_tmpvar)" = 'true' ]; then
+		/usr/bin/timeout -s TERM -k 5 60 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc aliastables >/dev/null 2>&1 || :
+	fi
 
 EOF;
 	// `pfb_core.sh restart` by hand: a survivor must fail it (pfSense's restart_service() runs stop, then start, itself)
@@ -7185,102 +7155,6 @@ function pfb_core_settings_validate(?callable $call = NULL, array $dns = []): ar
 }
 
 
-// Firewall Filter Service
-function pfb_filter_service() {
-	global $pfb;
-	$LOG_PREFIX_PKG_PFBLOCKERNG = LOG_PREFIX_PKG_PFBLOCKERNG;
-
-	$rc		= array();
-	$rc['file']	= 'pfb_filter.sh';
-	$rc['start']	= <<<EOF
-
-	# Check if pfBlockerNG is enabled
-	pfbcheck="\$(/usr/local/sbin/read_xml_tag.sh string installedpackages/pfblockerng/config/enable_cb)"
-	if [ "\${pfbcheck}" != 'on' ]; then
-		exit
-	fi
-
-	# Ensure all processes are stopped
-	rc_stop
-
-	# clog is not required for pfSense 2.5 and above
-	filter_type='tail_pfb'
-	if [ -e "/usr/local/sbin/clog_pfb" ]; then
-		filter_type='clog_pfb'
-	fi
-
-	# Compare php/php_pfb versions
-	php_path='/usr/local/bin'
-
-	phpver="\$(/usr/bin/stat \${php_path}/php | cut -d '/' -f1)"
-	if [ -e "\${php_path}/php_pfb" ]; then
-		phppfbver="\$(/usr/bin/stat \${php_path}/php_pfb | cut -d '/' -f1)"
-	else
-		phppfbver=''
-	fi
-
-	# Create new hard link for php_pfb on version mismatch
-	if [ "\${phpver}" != "\${phppfbver}" ]; then
-		if [ -e "\${php_path}/php_pfb" ]; then
-			tmpfile="\$(/usr/bin/mktemp /tmp/pfb_php.XXXXXX)"
-			/bin/mv "\${php_path}/php_pfb" "\${tmpfile}"
-		fi
-
-		/bin/ln "\${php_path}/php" "\${php_path}/php_pfb"
-	fi
-
-	# Start pfBlockerNG Firewall filter Daemon
-	if [ -e '/var/log/filter.log' ]; then
-		/usr/bin/logger -p daemon.info -t "\${filter_type}" "INFO [{$LOG_PREFIX_PKG_PFBLOCKERNG}] Firewall Filter Service started"
-
-		# Detach the daemon's std fds (#662): a backgrounded daemon that inherits the
-		# caller's pipe -- e.g. the package-manager capture pipe when start_service() runs
-		# during a package install/upgrade -- holds it open for its whole life, so pkg's
-		# streamed output never reaches EOF and the upgrade page's live log freezes. Group
-		# the pipeline and redirect its outer fds to /dev/null (stdin too); the internal
-		# tail->php_pfb pipe is unaffected, so only the inherited descriptor is released.
-		if [ "\${filter_type}" == 'clog_pfb' ]; then
-			# clog_pfb is the pre-2.5 circular-log reader (below min CE 2.8); it reads
-			# only the filter.log clog. The DNSBL feature-log tail is tail_pfb-only.
-			{ /usr/local/sbin/clog_pfb -f /var/log/filter.log | /usr/local/bin/php_pfb -f /usr/local/pkg/pfblockerng/pfblockerng.inc filterlog ; } >/dev/null 2>&1 </dev/null &
-		else
-			# ADR-38 Amendment 1: one daemon also tails the DNSBL feature logs so it
-			# can write unified.log + emit DNSBL syslog host-side. -q suppresses tail's
-			# per-file "==> name <==" headers; -F retries files that don't exist yet.
-			{ /usr/bin/tail_pfb -q -n0 -F /var/log/filter.log {$pfb['dnslog']} {$pfb['dnsreplylog']} | /usr/local/bin/php_pfb -f /usr/local/pkg/pfblockerng/pfblockerng.inc filterlog ; } >/dev/null 2>&1 </dev/null &
-		fi
-	fi
-
-EOF;
-	$rc['stop']	= <<<EOF
-
-	# A RAM-disk install (use_mfs_tmpvar) restores this archive at boot: write it when none exists yet (#3713)
-	if [ ! -f '{$pfb['aliasarchive']}.zst' ] && [ ! -f '{$pfb['aliasarchive']}.bz2' ] &&
-	    [ "\$(/usr/local/sbin/read_xml_tag.sh boolean system/use_mfs_tmpvar)" = 'true' ]; then
-		/usr/bin/timeout -s TERM -k 5 60 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc aliastables >/dev/null 2>&1
-	fi
-
-	# clog is not required for pfSense 2.5 and above
-	filter_type='tail_pfb'
-	if [ -e "/usr/local/sbin/clog_pfb" ]; then
-		filter_type='clog_pfb'
-	fi
-
-	# Terminate pfBlockerNG Firewall filter Daemon (clog) and filter Daemon, if found
-	/usr/bin/logger -p daemon.info -t "\${filter_type}" "INFO [{$LOG_PREFIX_PKG_PFBLOCKERNG}] Firewall Filter Service stopped"
-	/usr/bin/logger -p daemon.info -t php_pfb "INFO [{$LOG_PREFIX_PKG_PFBLOCKERNG}] filterlog daemon stopped"
-	pidnum="\$(/bin/ps -wax | /usr/bin/grep '[c]log_pfb -f /var/log/filter.log\|[t]ail_pfb -q -n0 -F /var/log/filter.log\|[p]fblockerng.inc filterlog' | /usr/bin/awk '{print \$1}')"
-	if [ ! -z "\${pidnum}" ]; then
-		for i in \${pidnum}; do
-			/bin/kill -9 "\${i}"
-		done
-	fi
-
-EOF;
-	write_rcfile($rc);
-}
-
-
 /**
  * Is this an address a client can be given: valid, no zone, not link-local, not loopback (127.0.0.0/8, ::1)?
  *
@@ -8934,7 +8808,7 @@ function pfb_package_registration_restore(?string $xml_file = NULL): ?string {
  * 4. Write the DNSBL module's ini again from the stored settings when the proxy hosts the module, in 'enabled' mode: the
  *    removal's pass runs 'disabled', and nothing but a regenerated ini may carry that over.
  * 5. Start the proxy through its service, then wait for it (start_service() returns first): it keeps serving as it is when it
- *    survived. Start the filter daemon and the DNSBL web server only when config.xml says they run (apply's own conditions)
+ *    survived. Start the DNSBL web server only when config.xml says they run (apply's own conditions)
  *    and they do not: pfSense stopped all three, and which of them was running before is not recorded. With DNSBL on, give the
  *    running Core the client-IP permission config.xml stores (pfb_metrics_client_apply()).
  *
@@ -8964,7 +8838,6 @@ function pfb_package_removal_recover(): array {
 
 		// The stored settings, read after the registration's fresh read of config.xml
 		pfb_global();
-		pfb_filter_service();
 		pfb_core_service();
 
 		if ($why === NULL) {
@@ -8973,9 +8846,6 @@ function pfb_package_removal_recover(): array {
 				if (!pfb_dns_proxy_await_ready()) {
 					$failed[] = 'the DNS proxy did not become ready';
 				}
-			}
-			if (($pfb['enable'] ?? NULL) === PfbToggle::On && !is_service_running('pfb_filter')) {
-				start_service('pfb_filter');
 			}
 			// issue #3841: the Core API runs whatever the settings say
 			if (!is_service_running('pfb_core')) {
@@ -9011,40 +8881,11 @@ function pfb_package_removal_stopped(): bool {
 }
 
 
-// Create Firewall filter service
-if (!file_exists('/usr/local/etc/rc.d/pfb_filter.sh')) {
-	pfb_filter_service();
-}
-
-// clog is not required for pfSense 2.5 and above
-if (file_exists('/usr/local/sbin/clog_pfb')) {
-	unlink_if_exists('/usr/local/sbin/clog_pfb');
-	unlink_if_exists('/usr/bin/tail_pfb');
-	link('/usr/bin/tail', '/usr/bin/tail_pfb');
-	restart_service('pfb_filter');
-}
-
 // Commandline arguments for daemons
 if (isset($argv[1])) {
 
-	// IP filter daemon to convert filter.log to ip_block|ip_permit|ip_match log format
-	if ($argv[1] == 'filterlog') {
-			pfb_global();
-			ignore_user_abort(TRUE);
-			set_time_limit(0);
-			if (!file_exists('/var/log/filter.log')) {
-				logger(LOG_INFO, localize_text('pfSense Firewall log missing'), LOG_PREFIX_PKG_PFBLOCKERNG);
-				exit;
-			}
-			// The CrowdSec bouncer's trackers and tables (#4164): this branch exits before the includes at the end of this file
-			require_once __DIR__ . '/pfblockerng_spoa.inc';
-require_once __DIR__ . '/pfblockerng_crowdsec.inc';
-			pfb_daemon_filterlog();
-			exit;
-	}
-
 	// The certificate selected on the DNS General page (dns/pfb_dns_sslcertref) for the gateway's DoT, DoH and DoQ, written where the rc script's start finds it missing
-	elseif ($argv[1] == 'dns_cert') {
+	if ($argv[1] == 'dns_cert') {
 			exit(pfb_dns_proxy_certificate_refresh(TRUE) ? 0 : 1);
 	}
 
@@ -9069,7 +8910,7 @@ require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 			exit(0);
 	}
 
-	// The pfb_filter rc stop: write the aliastables archive a RAM-disk /var restores at boot when none exists (issue #3713)
+	// The pfb_core rc stop: write the aliastables archive a RAM-disk /var restores at boot when none exists (issue #3713)
 	elseif ($argv[1] == 'aliastables') {
 			pfb_aliastables('update');
 			exit(0);
@@ -9386,8 +9227,8 @@ function pfb_log_trim_margin_pct($raw): int {
 
 // ADR-60 S2.1: where a log type's Y-m-d H:i:s timestamp lives in a line -- a
 // leading line-prefix for the free-text logs, else a fixed CSV field (verified
-// per writer: pfb_logger()/pfb_daemon_filterlog()/pfb_parse_fail_log()/dnsbl.log's
-// python+PHP writers/pfb_unified_format_ip()'s comma-join).
+// per writer: pfb_logger()/pfb_parse_fail_log()/Core's
+// rows).
 function pfb_log_age_field_mode(string $logtype): string {
 	switch ($logtype) {
 		case 'log':
@@ -9608,54 +9449,6 @@ function pfb_update_unbound_feed_count(string $dir, ?callable $counter = NULL): 
 	return $counter($dir);
 }
 
-/** The lock a reader of the country folder shares with its publisher: the Core Updater's `.<name>.lock` beside its link, else PHP's in the folder. */
-function pfb_geoip_generation_lock_path(string $ccdir): string {
-	return is_link($ccdir) ? dirname($ccdir) . '/.' . basename($ccdir) . '.lock' : "{$ccdir}/.pfb_generation.lock";
-}
-
-/** Hold a shared generation lock until the caller finishes reading and publishing its result. */
-function pfb_geoip_generation_read_lock() {
-	global $pfb;
-
-	if (isset($GLOBALS['pfb_geoip_generation_read_lock']) &&
-	    is_resource($GLOBALS['pfb_geoip_generation_read_lock'])) {
-		$GLOBALS['pfb_geoip_generation_read_depth']++;
-		return $GLOBALS['pfb_geoip_generation_read_lock'];
-	}
-	if (empty($pfb['ccdir'])) {
-		return FALSE;
-	}
-	// issue #4450: the publisher's file in Core's share, opened read-only; a lock that is not a regular file is not opened
-	$path = pfb_geoip_generation_lock_path($pfb['ccdir']);
-	if (@filetype($path) !== 'file') {
-		return FALSE;
-	}
-	$lock = @fopen($path, 'r');
-	if ($lock === FALSE || !@flock($lock, LOCK_SH | LOCK_NB)) {
-		if (is_resource($lock)) {
-			@fclose($lock);
-		}
-		return FALSE;
-	}
-	$GLOBALS['pfb_geoip_generation_read_lock'] = $lock;
-	$GLOBALS['pfb_geoip_generation_read_depth'] = 1;
-	return $lock;
-}
-
-function pfb_geoip_generation_read_unlock($lock): void {
-	if (!is_resource($lock) || !isset($GLOBALS['pfb_geoip_generation_read_lock']) ||
-	    $lock !== $GLOBALS['pfb_geoip_generation_read_lock']) {
-		return;
-	}
-	$GLOBALS['pfb_geoip_generation_read_depth']--;
-	if ($GLOBALS['pfb_geoip_generation_read_depth'] > 0) {
-		return;
-	}
-	@flock($lock, LOCK_UN);
-	@fclose($lock);
-	unset($GLOBALS['pfb_geoip_generation_read_lock'], $GLOBALS['pfb_geoip_generation_read_depth']);
-}
-
 function pfb_download_extraction_succeeded(int $retval): bool {
 	return $retval === 0;
 }
@@ -9713,8 +9506,8 @@ function pfb_log_mgmt() {
 	// the parse is what let an unclamped margin reach the window arithmetic.
 	$margin_raw = PfbConfig::read('gen/pfb_log_trim_margin_pct');
 
-	// issue #4450: the driver's own logs; Core trims its own (dnsbl.log, dns_reply.log, the parse-error logs) after its tick
-	foreach (array('log', 'errlog', 'extraslog', 'ip_blocklog', 'ip_permitlog', 'ip_matchlog', 'unilog') as $logtype) {
+	// issue #4450: the driver's own logs; Core trims its own (the DNS, the block, permit, match and unified and the parse-error logs) after its tick
+	foreach (array('log', 'errlog', 'extraslog') as $logtype) {
 
 		// Max lines in Log file
 		$logmax = pfb_log_max_lines($pfb['config']['log_max_' . $logtype] ?? '');
@@ -9730,7 +9523,6 @@ function pfb_log_mgmt() {
 		}
 
 		if (file_exists($pfb[$logtype])) {
-			// issue #3850: every log is written on the host (pfB-DNS: dnsbl.log, dns_reply.log; the filterlog daemon: unified.log)
 			$temp = tempnam("{$g['tmp_path']}/", 'pfb_log_');
 			// issue #1109: skip this tick's whole pass unless an active cap is past its margin-widened high-water mark.
 			if (!pfb_log_trim_needed($logmax, $agedays, $pfb[$logtype], $logtype, $margin_raw)) {
@@ -9795,24 +9587,6 @@ function pfb_stdout_is_terminal(): bool {
 // shared timestamp helper for pfBlockerNG's log writers.
 function pfb_log_iso_timestamp(): string {
 	return date('Y-m-d H:i:s', time());
-}
-
-// ADR-60 S2.1: BSD year-infers vs $now, rolling back a year past a 6h skew
-// (rollback reparse unchecked -- mirrors pre-extraction behaviour); syslog keeps
-// $f[1]'s real year. Both fall back to pfb_log_iso_timestamp() on initial FALSE.
-function pfb_filterlog_timestamp(array $f, string $log_type, int $now): string {
-	if ($log_type == 'BSD') {
-		$ts = strtotime("{$f[0]} {$f[1]} {$f[2]}", $now);
-		if ($ts === FALSE) {
-			return pfb_log_iso_timestamp();
-		}
-		if ($ts > $now + 6 * 3600) {
-			$ts = strtotime("{$f[0]} {$f[1]} {$f[2]} " . ((int) date('Y', $now) - 1), $now);
-		}
-		return date('Y-m-d H:i:s', $ts);
-	}
-	$ts = strtotime($f[1]);
-	return ($ts === FALSE) ? pfb_log_iso_timestamp() : date('Y-m-d H:i:s', $ts);
 }
 
 // issue #1054: TRUE when $path's NEXT pfb_logger() write starts a new physical
@@ -13331,6 +13105,35 @@ function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_DIRS): void 
 	}
 }
 
+/**
+ * Issue #4725: Core logs the firewall events. Stops the filterlog daemon of an earlier install by its own rc script, then removes the
+ * script, the daemon's program links and caches, and its service entry. $root is a test's.
+ */
+function pfb_filter_service_retire(string $root = ''): void {
+	global $pfb;
+
+	$rcfile = "{$root}/usr/local/etc/rc.d/pfb_filter.sh";
+	if (is_file($rcfile)) {
+		pfb_logger("Stop Service firewall filter\n", 1);
+		mwexec(escapeshellarg($rcfile) . ' stop');
+	}
+	$files = [$rcfile, "{$root}/usr/local/bin/php_pfb", "{$root}/usr/local/sbin/clog_pfb", "{$root}/usr/bin/tail_pfb"];
+	foreach (['ip_cache.sqlite', 'asn_cache.sqlite'] as $cache) {
+		foreach (['', '-wal', '-shm'] as $suffix) {
+			$files[] = "{$pfb['outpostdir']}/{$cache}{$suffix}";
+		}
+	}
+	foreach ($files as $file) {
+		unlink_if_exists($file);
+	}
+	$services = config_get_path('installedpackages/service', []);
+	$kept = array_values(array_filter(is_array($services) ? $services : [], static fn ($row): bool => ($row['name'] ?? '') !== 'pfb_filter'));
+	if (is_array($services) && count($kept) !== count($services)) {
+		config_set_path('installedpackages/service', $kept);
+		write_config('pfBlockerNG: removed the firewall filter service (issue #4725)');
+	}
+}
+
 // Issue #4053: the DNSBL web server (lighttpd), its NAT redirect, certificate and auto-created VIP are removed. This strips
 // whatever an earlier version left: the exact pfB DNSBL NAT rows, the lighttpd conf and certificate, the running service and
 // the marked auto-VIP (pfb_dnsbl_vip_retire()). Idempotent, so a restored old backup is cleaned by the next apply.
@@ -15578,371 +15381,112 @@ function ip_explode($ip) {
 }
 
 
-// Determine the header which Alerted an IP address and return the header name
-function find_reported_header($ip, $pfbfolder, $geoip=FALSE) {
-	global $pfb;
-	$geoip_lock = FALSE;
-	if ($geoip) {
-		$geoip_lock = pfb_geoip_generation_read_lock();
-		if ($geoip_lock === FALSE) {
-			return array('Unknown', 'Unknown');
-		}
-	}
-
-	// Find exact IP match
-	$q_ip = pfb_ip_exact_entry_pattern($ip);
-	if ($q_ip === NULL) {
-		pfb_geoip_generation_read_unlock($geoip_lock);
-		return array('Unknown', 'Unknown');
-	}
-	$q_ip = escapeshellarg($q_ip);
-	// issue #833: /dev/null forces grep to always be given >=2 files, so it
-	// always emits the "path:" prefix -- even when $pfbfolder's glob resolves to
-	// exactly ONE .txt file. Without it, pfb_parse_query() gets an unprefixed
-	// line and returns a 1-element array (no [1]), corrupting every downstream
-	// consumer that reads it.
-	$query	= exec("{$pfb['grep']} -s {$q_ip} {$pfbfolder} /dev/null 2>&1");
-	if (!empty($query)) {
-		$rx = pfb_parse_query($query);
-		pfb_geoip_generation_read_unlock($geoip_lock);
-		return $rx;
-	}
-	else {
-		$v4_type = FALSE;
-		if (substr_count($ip, ':') > 1) {
-			$query		= strstr($ip, ':', TRUE);	// IPv6 Prefix
-			$query_esc	= escapeshellarg("^{$query}:");
-		} else {
-			$query		= strstr($ip, '.', TRUE);	// IPv4 Octet #1
-			$query_esc	= escapeshellarg("^{$query}\.");
-			$v4_type	= TRUE;
-		}
-
-		$result = array();
-		if (!$geoip) {
-			// issue #833: same /dev/null forced-prefix fix as the exact-match exec
-			// above.
-			exec("{$pfb['grep']} -s {$query_esc} {$pfbfolder} /dev/null 2>&1", $result);
-		} else {
-			$geoip_list = "Africa\|Antarctica\|Asia\|Europe\|North_America\|South_America\|Oceania\|Proxy_and_Satellite\|Top_Spammers";
-			exec("{$pfb['grep']} -s {$query_esc} {$pfb['ccdir']}/*.txt /dev/null | {$pfb['grep']} -v '{$geoip_list}' 2>&1", $result);
-		}
-
-		// issue #809: the CIDR-selection loop (collect CIDR-shaped candidates
-		// from $result, then walk them doing the v4 mask math / v6 gen_subnetv6 +
-		// Net_IPv6::isInNetmask() match) is extracted to pfb_match_reported_cidr() so the
-		// batched pfb_find_reported_headers() sibling below can reuse the EXACT same logic
-		// against a SHARED grep-output array. Same $result, same v4/v6 math, same
-		// "first CIDR containing $ip wins" order -- this function's own behaviour is
-		// unchanged.
-		$rx = pfb_match_reported_cidr($result, $ip, $v4_type);
-		unset($result);
-		if ($rx !== NULL) {
-			pfb_geoip_generation_read_unlock($geoip_lock);
-			return $rx;
-		}
-	}
-
-	unset($result);
-	pfb_geoip_generation_read_unlock($geoip_lock);
-	return array('Unknown', 'Unknown');
-}
-
-
-// Shared CIDR-selection core of find_reported_header()'s prefix-match branch (issue #809):
-// given the RAW grep output lines already collected for a first-octet (v4) or
-// prefix (v6) query, parse out every CIDR-shaped candidate and return the first one
-// containing $ip, or NULL if none does. find_reported_header() calls this on its own
-// single-host $result array (behaviour unchanged); the batched pfb_find_reported_headers()
-// sibling calls it once per GROUP on a SHARED $result array (every still-unresolved host in
-// that group), once per host.
-function pfb_match_reported_cidr(array $result, string $ip, bool $v4_type): ?array {
-
-	$cidrs = array();
-	if (!empty($result)) {
-		foreach ($result as $line) {
-			$rx = pfb_parse_query($line);
-
-			// Collect all CIDRs for analysis if Alert is from a CIDR (a non-".txt:"-shaped
-			// stderr line parses to an empty value and is skipped here -- issue #843)
-			if (strpos($rx[1], '/') !== FALSE) {
-				$cidrs[] = $rx;
-			}
-		}
-	}
-
-	if (!empty($cidrs)) {
-		foreach ($cidrs as $line) {
-			$validate = FALSE;
-			if ($v4_type) {
-				list($addr, $mask) = explode('/', $line[1]);
-				// issue #1157: skip malformed CIDR candidates -- a bad mask fataled
-				// (TypeError/negative shift) here
-				if (!ctype_digit((string) $mask) || (int) $mask > 32 || !is_ipaddrv4($addr)) {
-					continue;
-				}
-				$mask = (0xffffffff << (32 - $mask)) & 0xffffffff;
-				$validate = ((ip2long($ip) & $mask) == (ip2long($addr) & $mask));
-			}
-			else {
-				/* Normalize IPv6 prefix to its start address to avoid PHP errors
-				 * https://redmine.pfsense.org/issues/14256
-				 */
-				list($prefix, $length) = explode('/', $line[1]);
-				// issue #1157: skip malformed CIDR candidates -- a bad length false-matched here
-				if (!ctype_digit((string) $length) || (int) $length > 128 || !is_ipaddrv6($prefix)) {
-					continue;
-				}
-				$prefix = gen_subnetv6($prefix, $length);
-				$subnet = "{$prefix}/{$length}";
-
-				$validate = (Net_IPv6::isInNetmask($ip, $subnet));
-			}
-
-			// Return header on CIDR match
-			if ($validate) {
-				return $line;
-			}
-		}
-	}
-
-	return NULL;
-}
-
-
-// issue #1250: the feed dirs a 'match' event is attributed against -- matchdir holds the user's
-// own Match lists, matchgendir the machine-generated reputation/ET artifacts. Globs '.txt'
-// because matchdir NESTS matchgendir: a bare '/*' would hand grep the subdirectory itself.
-// Callers append their own nativedir glob (the two call sites differ in its suffix).
-function pfb_ip_match_folders(): string {
-	global $pfb;
-
-	return "{$pfb['matchdir']}/*.txt {$pfb['matchgendir']}/*.txt";
-}
-
-
-// issue #809: the exact per-row query derivation pfb_ip_render_attribution() needs before
-// validating/re-locating a reported IP — extracted VERBATIM so the batched
-// prefetch pass (pfb_ip_prefetch()) derives IDENTICAL lookup groups from the same $fields.
-// $fields must already be in convert_ip_log()'s POST-REORDER shape (called AFTER
-// `$fields[99] = array_shift($fields);`).
-//
-// Returns: host (reported IP/CIDR); hostname (array('src','dst'), RAW); pfb_geoip (TRUE iff a
-// GeoIP continent alias); field15 (Proofpoint IQRisk prefix stripped, render-visible — caller
-// writes back); folder (feed-dir glob); validate_file_cmd/validate_cmd (row-grouping find pipe
-// / exact memoized validate command, each NULL when this row never validates).
+/**
+ * What a row of the block, permit or match log says of the address its list held, for pfb_ip_render_attribution() and, as 'ask',
+ * for Core's CheckListed. $fields is in convert_ip_log()'s order, the timestamp moved to [99]. field15 is the feed without the prefix of
+ * an ET IQRisk one.
+ *
+ * @return array{host: string, hostname: array{src: string, dst: string}, pfb_geoip: bool, field15: string, ask: array<string, string>}
+ */
 function pfb_ip_render_query(array $fields): array {
-	global $pfb, $continents;
+	global $continents;
 
-	// Inbound event
-	if ($fields[11] == 'in') {
-		$host		= $fields[7];
-		$hostname	= array( 'src' => $fields[16], 'dst' => $fields[17] );
-	}
-	// Outbound event
-	else {
-		$host		= $fields[8];
-		$hostname	= array( 'src' => $fields[17], 'dst' => $fields[16] );
-	}
-
-	// GeoIP event
-	$pfb_geoip = FALSE;
-	if (isset($continents[ substr($fields[13], 0, -3) ])) {
-		$pfb_geoip = TRUE;
-	}
-
-	// Determine if Proofpoint IQRisk based Feed (Based on ':' in Feedname - Defines Feed Category)
-	$et_header = FALSE;
-	if (strpos($fields[15], ':') !== FALSE) {
-		$data		= explode(':', $fields[15]);
-		$fields[15]	= $data[1];
-		$et_header	= TRUE;
-	}
-
-	// Determine folder type
-	$folder		= '';
-	$query_prefix	= "|";
-	$query		= "{$pfb['grep']}";
-	$query_host	= "{$fields[15]}.txt";
-
-	if ($pfb_geoip) {
-		$folder = "{$pfb['ccdir']}/*.txt";
-	} elseif ($et_header) {
-		$folder		= "{$pfb['etdir']}/*.txt";
-		$query		= '';
-		$query_host	= '';
-		$query_prefix	= '';
-	} elseif ($fields[3] == 'block') {
-		$folder = "{$pfb['denydir']}/*.txt {$pfb['nativedir']}/*.txt";
-	} elseif ($fields[3] == 'pass') {
-		$folder = "{$pfb['permitdir']}/*.txt {$pfb['nativedir']}/*.txt";
-	} elseif ($fields[3] == 'match') {
-		$folder = pfb_ip_match_folders() . " {$pfb['nativedir']}/*.txt";
-	}
-
-	// Determine if event IP still exists in Feed Aliastable -- builds the exact validate
-	// command pfb_ip_render_attribution() execs (via its page-scope memo); NULL reproduces today's
-	// `$validate = '';` no-exec guard (an 'Unknown' evaluated IP or feed name never ran a
-	// validate exec at all).
-	$validate_file_cmd = NULL;
-	$validate_cmd	    = NULL;
-	$q_ip		    = NULL;
-	if ($fields[14] != 'Unknown' && $fields[15] != 'Unknown') {
-		$q_ip = pfb_ip_exact_entry_pattern($fields[14]);
-	}
-
-	if ($q_ip !== NULL) {
-		$q_ip_esc = escapeshellarg($q_ip);
-		// issue #832: the ET/Proofpoint branch above blanks $query/$query_host/
-		// $query_prefix (no filename filter -- every file under etdir is a
-		// candidate), so only append the filter tail when there IS one -- two
-		// escaped empty-string operands (plus the blank, contentless $query_prefix)
-		// made `find` error out ("unknown primary or operator"), which silently
-		// killed the validate round for every ET row.
-		$filter = '';
-		if ($query !== '') {
-			$query_esc	= escapeshellarg($query);
-			$query_host_esc	= escapeshellarg($query_host);
-			$filter = " {$query_prefix} {$query_esc} {$query_host_esc}";
-		}
-
-		$validate_file_cmd = "/usr/bin/find {$folder} -type f{$filter}";
-		$validate_cmd	   = "{$validate_file_cmd} | xargs {$pfb['grep']} {$q_ip_esc} 2>&1";
-	}
-
+	$in = $fields[11] == 'in';
+	$host = (string) $fields[$in ? 7 : 8];
+	$feed = (string) $fields[15];
 	return array(
-		'host'			=> $host,
-		'hostname'		=> $hostname,
-		'pfb_geoip'		=> $pfb_geoip,
-		'field15'		=> $fields[15],
-		'folder'		=> $folder,
-		'validate_file_cmd'	=> $validate_file_cmd,
-		'validate_cmd'		=> $validate_cmd,
+		'host'		=> $host,
+		'hostname'	=> array('src' => $fields[$in ? 16 : 17], 'dst' => $fields[$in ? 17 : 16]),
+		'pfb_geoip'	=> isset($continents[substr($fields[13], 0, -3)]),
+		'field15'	=> strpos($feed, ':') === FALSE ? $feed : explode(':', $feed)[1],
+		'ask'		=> array('action' => array('pass' => 'permit', 'match' => 'match')[$fields[3]] ?? 'block', 'list' => (string) $fields[13],
+			'feed' => $feed, 'entry' => (string) $fields[14], 'address' => $host),
 	);
 }
 
 
-// Render-time attribution for one POST-timestamp-reorder IP row. The page keeps
-// filtering, counters, icons, and HTML; this seam owns the per-row lookup fallback.
+/**
+ * Render-time attribution of one row: whether the feed and the entry the log names still hold its address, or which do now. The page
+ * keeps filtering, counters, icons and HTML. A row Core cannot be asked about renders as it was logged.
+ */
 function pfb_ip_render_attribution(array $fields): array {
+	$rq = pfb_ip_render_query($fields);
+	$row = array('host' => $rq['host'], 'hostname' => $rq['hostname'], 'pfb_geoip' => $rq['pfb_geoip'], 'field15' => $rq['field15'],
+		'mask' => '', 'feed_new' => '', 'eval_new' => '', 'alias_new' => '', 'pfb_matchtitle' => '');
+	// A drop by the CrowdSec bouncer's rule (#4164): no feed list or alias table holds its tables' entries
+	if (in_array($fields[13], PFB_CROWDSEC_TABLES, TRUE)) {
+		$row['pfb_geoip'] = FALSE;
+		return $row;
+	}
+	$mask = static fn (string $entry): string => $fields[4] == 4 ? (strstr($entry, '/') ?: '/32') : '';
+
+	pfb_ip_prefetch(array($rq['ask']));	// nothing is asked for a row the page has asked for with the others
+	$now = pfb_ip_render_memo()[pfb_ip_render_key($rq['ask'])] ?? NULL;
+	if ($now === NULL || $now['listed']) {
+		$row['mask'] = $mask($fields[14]);
+	} elseif ($now['feed'] === '') {
+		$row['feed_new'] = $row['eval_new'] = 'Not listed!';
+		$row['pfb_matchtitle'] = 'This IP is not currently listed!';
+	} else {
+		$row['feed_new'] = $now['feed'];
+		$row['eval_new'] = $now['entry'];
+		$row['mask'] = $mask($now['entry']);
+		$row['alias_new'] = $now['alias'] == $fields[13] ? '' : $now['alias'];
+	}
+	return $row;
+}
+
+/** What Core answered about each row this page load asked about (pfb_ip_render_key()); NULL: it did not. */
+function &pfb_ip_render_memo(): array {
+	static $memo = array();
+	return $memo;
+}
+
+/** @param array<string, string> $ask */
+function pfb_ip_render_key(array $ask): string {
+	return implode('|', $ask);
+}
+
+// The most rows one CheckListed call asks about: well under Core's 1 MiB body limit
+const PFB_CHECK_LISTED_ROWS = 2000;
+
+/**
+ * Ask Core about many rows at once, each the 'ask' of pfb_ip_render_query(), and find the alias table of each entry that holds an
+ * address now. pfb_ip_render_attribution() then asks nothing for them.
+ *
+ * @param list<array<string, string>> $asks
+ */
+function pfb_ip_prefetch(array $asks): void {
 	global $pfb;
 
-	$rq = pfb_ip_render_query($fields);
-	// A drop by the CrowdSec bouncer's rule (#4164) renders as logged: no feed list or alias table holds its tables' entries
-	if (in_array($fields[13], PFB_CROWDSEC_TABLES, TRUE)) {
-		return array('host' => $rq['host'], 'hostname' => $rq['hostname'], 'pfb_geoip' => FALSE, 'field15' => $rq['field15'],
-			'mask' => '', 'feed_new' => '', 'eval_new' => '', 'alias_new' => '', 'pfb_matchtitle' => '');
-	}
-	$geoip_lock = FALSE;
-	if ($rq['pfb_geoip']) {
-		$geoip_lock = pfb_geoip_generation_read_lock();
-		if ($geoip_lock === FALSE) {
-			return array(
-			'host' => $rq['host'],
-			'hostname' => $rq['hostname'],
-			'pfb_geoip' => TRUE,
-			'field15' => $rq['field15'],
-			'mask' => '',
-			'feed_new' => 'Not listed!',
-			'eval_new' => 'Not listed!',
-			'alias_new' => '',
-			'pfb_matchtitle' => 'This IP is not currently listed!',
-			);
+	$memo = &pfb_ip_render_memo();
+	$new = array();
+	foreach ($asks as $ask) {
+		$key = pfb_ip_render_key($ask);
+		if (!array_key_exists($key, $memo)) {
+			$new[$key] = $ask;
 		}
 	}
-	$memos = &pfb_ip_render_memos();
-	$mask = '';
-	if ($fields[4] == 4) {
-		$mask = strstr($fields[14], '/', FALSE) ?: '/32';
-	}
-
-	$feed_new = $eval_new = $alias_new = $pfb_matchtitle = '';
-	$validate = '';
-	if ($rq['validate_cmd'] !== NULL) {
-		$validate_cmd = $rq['validate_cmd'];
-		$validate = pfb_render_memo($memos['validate'], $validate_cmd, function () use ($validate_cmd) {
-			return exec($validate_cmd);
-		});
-	}
-
-	if (empty($validate)) {
-		$miss_key = "{$rq['host']}|{$rq['folder']}";
-		list($pfb_query, $validate) = pfb_render_memo($memos['miss'], $miss_key, function () use ($rq, $pfb) {
-			$pfb_query = find_reported_header($rq['host'], $rq['folder']);
-			$eval_new = ($pfb_query[1] == 'Unknown') ? 'Not listed!' : $pfb_query[1];
-			$raw_validate = '';
-			$q_ip = pfb_ip_exact_entry_pattern($eval_new);
-			if ($q_ip !== NULL) {
-				$q_ip_esc = escapeshellarg($q_ip);
-				$raw_validate = exec("/usr/bin/find {$pfb['aliasdir']}/*.txt -type f | xargs {$pfb['grep']} {$q_ip_esc} /dev/null 2>&1");
+	$moved = array();
+	foreach (array_chunk($new, PFB_CHECK_LISTED_ROWS, TRUE) as $rows) {
+		$reply = pfb_core_call('CheckListed', array('rows' => array_values($rows)), NULL, PFB_CORE_PAGE_TIMEOUT);
+		foreach (array_keys($rows) as $i => $key) {
+			$now = $reply['status'] == 200 ? ($reply['body']['rows'][$i] ?? NULL) : NULL;
+			$memo[$key] = is_array($now) ? array('listed' => !empty($now['listed']), 'feed' => (string) ($now['feed'] ?? ''),
+				'entry' => (string) ($now['entry'] ?? ''), 'alias' => '') : NULL;
+			if (is_array($now) && !empty($now['entry'])) {
+				$moved[$key] = $memo[$key]['entry'];
 			}
-			return array($pfb_query, $raw_validate);
-		});
-
-		if ($pfb_query[0] == 'Unknown') {
-			$feed_new = 'Not listed!';
-			$pfb_matchtitle = 'This IP is not currently listed!';
-		} else {
-			$feed_new = $pfb_query[0];
-		}
-
-		if ($pfb_query[1] == 'Unknown') {
-			$mask = '';
-			$eval_new = 'Not listed!';
-		} else {
-			if ($fields[4] == 4) {
-				$mx = explode('/', $pfb_query[1]);
-				$mask = empty($mx[1]) ? '/32' : "/{$mx[1]}";
-			}
-			$eval_new = $pfb_query[1];
-		}
-
-		$validate = ltrim(strrchr(strstr(strstr($validate, ':', TRUE), '.txt', TRUE), '/'), '/');
-		if ($validate != $fields[13]) {
-			$alias_new = $validate;
 		}
 	}
 
-	$result = array(
-		'host' => $rq['host'],
-		'hostname' => $rq['hostname'],
-		'pfb_geoip' => $rq['pfb_geoip'],
-		'field15' => $rq['field15'],
-		'mask' => $mask,
-		'feed_new' => $feed_new,
-		'eval_new' => $eval_new,
-		'alias_new' => $alias_new,
-		'pfb_matchtitle' => $pfb_matchtitle,
-	);
-	pfb_geoip_generation_read_unlock($geoip_lock);
-	return $result;
-}
-
-
-// issue #809: exposes the render-attribution memo stores ($validate_memo / $ip_miss_memo)
-// through a reference-returning accessor so the batched prefetch pass below
-// (pfb_ip_prefetch()) can seed them before pfb_ip_render_attribution() consumes them. Same
-// one-page-load lifetime as before (a static local, just declared here). No reset is needed
-// between the three per-type IP tables rendered on one page load: every key is content-derived
-// (the exact validate command string, or "$host|$folder") and therefore stable regardless of
-// which table populated it first.
-function &pfb_ip_render_memos(): array {
-	static $memos = array('validate' => array(), 'miss' => array());
-	return $memos;
-}
-
-
-// Test-only reset hook for pfb_ip_render_memos()'s function-static store (issue #809
-// review, T1). Production never needs this (see the docblock above -- a page render is
-// one PHP process, and every memo key is content-derived, so cross-table reuse within
-// that one load is correct by design). PHPUnit, though, runs every test method in ONE
-// process, so without an explicit per-test reset a later test can silently inherit an
-// earlier test's seeded memo entries -- a sibling-order leak that made a "covered rows
-// survive the backing dirs disappearing" test a no-op (it reused a prior test's seed
-// instead of exercising its own pfb_ip_prefetch() call).
-function pfb_ip_render_memos_reset(): void {
-	$memos = &pfb_ip_render_memos();
-	$memos = array('validate' => array(), 'miss' => array());
+	// '/dev/null' has grep name the file of each line, also when there is one alias table
+	$lines = pfb_ip_prefetch_grep_lines("/usr/bin/find {$pfb['aliasdir']}/*.txt -type f | xargs {$pfb['grep']} -f", '/dev/null 2>&1',
+		array_values(array_unique(array_filter(array_map('pfb_ip_exact_entry_pattern', $moved)))));
+	foreach ($moved as $key => $entry) {
+		$line = pfb_ip_prefetch_last_match($lines ?? array(), $entry);
+		$memo[$key]['alias'] = $line === NULL ? '' : basename(explode(':', $line, 2)[0], '.txt');
+	}
 }
 
 
@@ -15957,13 +15501,10 @@ function pfb_prefetch_pattern_file_write_ok($written, string $data): bool {
 }
 
 
-// Run ONE batched `grep -f <patternfile>` pass, sharing the pattern-file plumbing across every
-// IP-table batched round (validate / miss-header / aliastables) below. Returns every matched
-// line (not a first-match map) since callers attribute possibly-many lines per candidate
-// themselves. The pattern-file path is inserted between
-// $cmd_prefix and $cmd_suffix verbatim (no sprintf/format-string parsing). Returns NULL —
+// Run one `grep -f <patternfile>` over the alias tables. Returns every matched line. The pattern-file path is
+// inserted between $cmd_prefix and $cmd_suffix verbatim (no sprintf/format-string parsing). Returns NULL —
 // distinct from a genuine empty-array no-match — when the pattern file could not be created or
-// fully written; every caller must treat NULL as "did not run" and leave rows UNSEEDED.
+// fully written.
 function pfb_ip_prefetch_grep_lines(string $cmd_prefix, string $cmd_suffix, array $patterns): ?array {
 
 	$lines = array();
@@ -16019,301 +15560,6 @@ function pfb_ip_prefetch_last_match(array $lines, string $raw_entry): ?string {
 		}
 	}
 	return $match;
-}
-
-
-// Batched sibling of find_reported_header(): resolves every host in $hosts against the SAME
-// $pfbfolder/$geoip via one exact-match Round-A pass over ALL hosts, then Round B for any
-// Round-A miss: one grep per DISTINCT first-octet (v4) / prefix (v6) group among the
-// still-missing hosts (worst case one PER HOST under fully-diverse prefixes). At most two
-// batched exec()s touch any ONE host, replacing one-to-two exec() calls run independently per
-// host. Returns host => $pfb_query (['Unknown','Unknown'] on a total miss). Round A's batched
-// grep can fail with a NULL sentinel (pattern file unwritable, distinct from a genuine
-// zero-hit round); on that failure Round B does NOT run, and every host is reported via
-// $grep_failed so the caller leaves them UNSEEDED rather than caching a false Unknown/Unknown.
-function pfb_find_reported_headers(array $hosts, $pfbfolder, $geoip = FALSE, ?array &$grep_failed = NULL): array {
-	global $pfb;
-
-	$hosts = array_values(array_unique($hosts));
-	$grep_failed = array();
-	$out = array();
-	foreach ($hosts as $host) {
-		$out[$host] = array('Unknown', 'Unknown');
-	}
-	if (empty($hosts)) {
-		return $out;
-	}
-	$geoip_lock = FALSE;
-	if ($geoip) {
-		$geoip_lock = pfb_geoip_generation_read_lock();
-		if ($geoip_lock === FALSE) {
-			$grep_failed = array_fill_keys($hosts, TRUE);
-			return $out;
-		}
-	}
-
-	// Round A (exact): same command shape as find_reported_header()'s exact-match exec,
-	// batched into one `-f patternfile` pass. pfb_ip_prefetch_last_match() recovers each
-	// host's own LAST matching line from the shared batched output, reproducing what a
-	// per-row `exec()` (last-line-of-output) call would have returned for that host alone.
-	$patterns = array();
-	$valid_hosts = array();
-	foreach ($hosts as $host) {
-		$pattern = pfb_ip_exact_entry_pattern($host);
-		if ($pattern !== NULL) {
-			$patterns[] = $pattern;
-			$valid_hosts[$host] = TRUE;
-		}
-	}
-	// issue #833: /dev/null forces the same file-prefix output as find_reported_
-	// header()'s own exact-match exec, even for a single-file $pfbfolder glob.
-	$lines = pfb_ip_prefetch_grep_lines("{$pfb['grep']} -s -f", "{$pfbfolder} /dev/null 2>&1", $patterns);
-
-	if ($lines === NULL) {
-		$grep_failed = array_fill_keys($hosts, TRUE);
-		pfb_geoip_generation_read_unlock($geoip_lock);
-		return $out;
-	}
-
-	$missed = array();
-	foreach ($hosts as $host) {
-		if (!isset($valid_hosts[$host])) {
-			continue;
-		}
-		$match = pfb_ip_prefetch_last_match($lines, $host);
-		if ($match !== NULL) {
-			$out[$host] = pfb_parse_query($match);
-		} else {
-			$missed[] = $host;
-		}
-	}
-
-	if (empty($missed)) {
-		pfb_geoip_generation_read_unlock($geoip_lock);
-		return $out;
-	}
-
-	// Round B (prefix + CIDR): group the still-missing hosts by their IDENTICAL first-
-	// octet (v4) / prefix (v6) query string -- find_reported_header()'s own query for that
-	// host -- so hosts sharing one query run it exactly ONCE, then share pfb_match_
-	// reported_cidr()'s CIDR walk over that one shared grep-output array.
-	//
-	// B4 (issue #809 review): the group key is qualified by address family ('4|'/'6|'
-	// prefix) -- a bare $query alone (e.g. "10") collides between a v4 host ("10.0.0.5")
-	// and an unrelated v6 host ("10::1"): both would fall into ONE shared group keyed
-	// "10", and whichever host's entry created that group silently handed its
-	// v4_type/grep pattern to the OTHER family's host too. 'query'/'v4_type' are stored IN
-	// the group array and read back from there (never re-derived from the qualified key),
-	// which also sidesteps strstr()'s FALSE-return being coerced to an int-0 array key for
-	// a segmentless host.
-	$groups = array();
-	foreach ($missed as $host) {
-		$v4_type = TRUE;
-		if (substr_count($host, ':') > 1) {
-			$query   = strstr($host, ':', TRUE);
-			$v4_type = FALSE;
-		} else {
-			$query = strstr($host, '.', TRUE);
-		}
-		$gkey = ($v4_type ? '4|' : '6|') . $query;
-		if (!isset($groups[$gkey])) {
-			$groups[$gkey] = array('v4_type' => $v4_type, 'query' => $query, 'hosts' => array());
-		}
-		$groups[$gkey]['hosts'][] = $host;
-	}
-
-	foreach ($groups as $group) {
-		if ($group['v4_type']) {
-			$query_esc = escapeshellarg("^{$group['query']}\.");
-		} else {
-			$query_esc = escapeshellarg("^{$group['query']}:");
-		}
-
-		$result = array();
-		if (!$geoip) {
-			// issue #833: same /dev/null forced-prefix fix as Round A above.
-			exec("{$pfb['grep']} -s {$query_esc} {$pfbfolder} /dev/null 2>&1", $result);
-		} else {
-			$geoip_list = "Africa\|Antarctica\|Asia\|Europe\|North_America\|South_America\|Oceania\|Proxy_and_Satellite\|Top_Spammers";
-			exec("{$pfb['grep']} -s {$query_esc} {$pfb['ccdir']}/*.txt /dev/null | {$pfb['grep']} -v '{$geoip_list}' 2>&1", $result);
-		}
-
-		foreach ($group['hosts'] as $host) {
-			$rx = pfb_match_reported_cidr($result, $host, $group['v4_type']);
-			if ($rx !== NULL) {
-				$out[$host] = $rx;
-			}
-		}
-	}
-
-	pfb_geoip_generation_read_unlock($geoip_lock);
-	return $out;
-}
-
-
-// Batch every buffered, filter-ACCEPTED row's render-time IP lookups ahead of the per-type IP
-// table's replay pass: the validate round (is the logged IP/CIDR still in its feed file), the
-// miss round (find_reported_header()'s exact + prefix/CIDR search), and the aliastables round
-// (which alias table now holds the resolved IP), each collapsed from one exec() per row to at
-// most one grep pass per distinct group. Seeds pfb_ip_render_memos() —
-// pfb_ip_render_attribution() consults the same stores, falling back to a per-row exec for
-// anything unseeded.
-// $rows: one entry per buffered, filter-accepted row — 'host', 'folder', 'pfb_geoip',
-// 'eval_ip_raw', and 'validate_file_cmd'/'validate_cmd' from pfb_ip_render_query().
-function pfb_ip_prefetch(array $rows): void {
-	global $pfb;
-
-	$geoip_lock = FALSE;
-	$has_geoip = FALSE;
-	foreach ($rows as $row) {
-		if (!empty($row['pfb_geoip'])) {
-			$has_geoip = TRUE;
-			break;
-		}
-	}
-	if ($has_geoip) {
-		$geoip_lock = pfb_geoip_generation_read_lock();
-	}
-	$rows = array_values(array_filter($rows, static function (array $row) use ($has_geoip, $geoip_lock): bool {
-		return empty($row['pfb_geoip']) || !$has_geoip || $geoip_lock !== FALSE;
-	}));
-	if (empty($rows)) {
-		return;
-	}
-
-	$memos = &pfb_ip_render_memos();
-
-	// --- Validate round: group by the shared file-listing pipeline -------------------
-	$validate_groups = array();
-	foreach ($rows as $row) {
-		if ($row['validate_cmd'] === NULL) {
-			continue;	// mirrors pfb_ip_render_attribution()'s no-exec guard -- never validated
-		}
-		if (array_key_exists($row['validate_cmd'], $memos['validate'])) {
-			continue;	// already resolved (this row, or an identical earlier one)
-		}
-		$key = $row['validate_file_cmd'];
-		if (!isset($validate_groups[$key])) {
-			$validate_groups[$key] = array('file_cmd' => $row['validate_file_cmd'], 'entries' => array());
-		}
-		$validate_groups[$key]['entries'][$row['validate_cmd']] = $row['eval_ip_raw'];
-	}
-
-	foreach ($validate_groups as $group) {
-		$patterns = array();
-		foreach ($group['entries'] as $raw_ip) {
-			$pattern = pfb_ip_exact_entry_pattern($raw_ip);
-			if ($pattern !== NULL) {
-				$patterns[] = $pattern;
-			}
-		}
-		$patterns = array_values(array_unique($patterns));
-
-		$lines = pfb_ip_prefetch_grep_lines("{$group['file_cmd']} | xargs {$pfb['grep']} -f", '2>&1', $patterns);
-		if ($lines === NULL) {
-			// B3 (issue #809 review): this group's pattern file could not be created/
-			// written -- leave every row in it UNSEEDED (never cache a false ''/no-hit)
-			// so pfb_ip_render_attribution()'s per-row exec fallback runs for them instead.
-			continue;
-		}
-
-		foreach ($group['entries'] as $cmd => $raw_ip) {
-			$memos['validate'][$cmd] = pfb_ip_prefetch_last_match($lines, $raw_ip) ?? '';
-		}
-	}
-
-	// --- Miss round: every row whose (seeded or guard-absent) validate is empty -------
-	$miss_rows = array();
-	foreach ($rows as $row) {
-		$seeded_validate = ($row['validate_cmd'] !== NULL) ? ($memos['validate'][$row['validate_cmd']] ?? '') : '';
-		if (!empty($seeded_validate)) {
-			continue;
-		}
-		$miss_key = "{$row['host']}|{$row['folder']}";
-		if (isset($memos['miss'][$miss_key]) || isset($miss_rows[$miss_key])) {
-			continue;	// already seeded (or a duplicate host+folder within this batch)
-		}
-		$miss_rows[$miss_key] = $row;
-	}
-
-	if (empty($miss_rows)) {
-		pfb_geoip_generation_read_unlock($geoip_lock);
-		return;
-	}
-
-	// Round A/B (batched find_reported_header()), grouped by folder. NOTE -- quirk
-	// PRESERVED, not introduced by this phase: pfb_ip_render_attribution()'s miss-round call is
-	// `find_reported_header($host, $folder)`, no third argument, so it ALWAYS runs with
-	// $geoip=FALSE even for a GeoIP row (whose $folder already points at ccdir on its own,
-	// so the exact-match round is unaffected either way -- only the prefix round's
-	// continent-name exclusion differs). Reproduced verbatim: this call always passes
-	// FALSE too, matching today's Alerts-page behaviour exactly.
-	$hosts_by_folder = array();
-	foreach ($miss_rows as $row) {
-		$hosts_by_folder[$row['folder']][$row['host']] = TRUE;
-	}
-
-	// B3 (issue #809 review): a host whose Round-A batching failed for its folder-group
-	// is reported via $grep_failed and excluded here entirely -- it never enters
-	// $headers_by_host_folder, so it is skipped by BOTH rounds below and stays unseeded.
-	$headers_by_host_folder = array();
-	foreach ($hosts_by_folder as $folder => $hosts) {
-		$headers = pfb_find_reported_headers(array_keys($hosts), $folder, FALSE, $grep_failed);
-		foreach ($headers as $host => $pfb_query) {
-			if (isset($grep_failed[$host])) {
-				continue;
-			}
-			$headers_by_host_folder["{$host}|{$folder}"] = $pfb_query;
-		}
-	}
-
-	// --- Aliastables round: ONE batched pass across every STILL-resolved miss row -----
-	// A miss_key absent from $headers_by_host_folder (its find_reported_headers() call
-	// failed above) is dropped from this round too -- left unseeded rather than seeded
-	// with a wrong/placeholder value.
-	$alias_patterns  = array();
-	$eval_new_by_key = array();
-	foreach ($miss_rows as $miss_key => $row) {
-		if (!array_key_exists($miss_key, $headers_by_host_folder)) {
-			continue;
-		}
-		// issue #833: find_reported_header()/pfb_find_reported_headers() now force
-		// grep's file-prefix output at every exec() site (a trailing /dev/null), so
-		// pfb_parse_query() always returns the 2-element [feed, value] shape -- the
-		// issue #831 1-element skip-seed guard that used to live here is dead code,
-		// removed.
-		$pfb_query = $headers_by_host_folder[$miss_key];
-		$eval_new = ($pfb_query[1] == 'Unknown') ? 'Not listed!' : $pfb_query[1];
-		$eval_new_by_key[$miss_key] = $eval_new;
-		$pattern = pfb_ip_exact_entry_pattern($eval_new);
-		if ($pattern !== NULL) {
-			$alias_patterns[] = $pattern;
-		}
-	}
-	$alias_patterns = array_values(array_unique($alias_patterns));
-
-	// issue #833: '/dev/null' rides ahead of xargs's own appended file list, so
-	// grep always has >=2 files and always emits the "path:" prefix, matching
-	// pfb_ip_render_attribution()'s per-row aliastables exec, which needs that same
-	// forced-prefix fix for its downstream alias-name parse.
-	$alias_lines = pfb_ip_prefetch_grep_lines(
-		"/usr/bin/find {$pfb['aliasdir']}/*.txt -type f | xargs {$pfb['grep']} -f",
-		'/dev/null 2>&1',
-		$alias_patterns
-	);
-	if ($alias_lines === NULL) {
-		// B3: the aliastables pattern file could not be created/written -- leave every
-		// remaining row unseeded (per-row fallback fires for all of them).
-		pfb_geoip_generation_read_unlock($geoip_lock);
-		return;
-	}
-
-	foreach ($eval_new_by_key as $miss_key => $eval_new) {
-		$pfb_query    = $headers_by_host_folder[$miss_key];
-		$raw_validate = pfb_ip_prefetch_last_match($alias_lines, $eval_new) ?? '';
-		$memos['miss'][$miss_key] = array($pfb_query, $raw_validate);
-	}
-	pfb_geoip_generation_read_unlock($geoip_lock);
 }
 
 
@@ -18294,67 +17540,6 @@ function pfb_collect_localhosts() {
 }
 
 
-// Resolve a filter.log Tracker ID to a pfBlockerNG rule. Returns TRUE when $tracker is a pfB
-// rule whose type matches $type (caller processes the line); FALSE for a known non-pfB
-// ('other') or an unresolvable tracker (caller skips).
-//
-// $rule_list: positive cache from pfb_filterrules(); rebuilt in place on a reparse.
-// $miss_cache: PERSISTENT negative cache keyed by "tracker\0type"; survives reparses, so each
-//   unresolvable tracker/type (except the CrowdSec bouncer's fixed trackers, never cached: #4164) triggers at most ONE
-//   reparse for the daemon's life (keyed by
-//   type + checking the positive cache first, so a transient type mismatch never suppresses a
-//   later match). $reparse: callable() => array, fresh rule list. $on_reparse: callable() =>
-//   void, refresh daemon-local IP/host collections after a reparse.
-function pfb_resolve_tracker(
-	array &$rule_list,
-	array &$miss_cache,
-	string $tracker,
-	string $type,
-	callable $reparse,
-	?callable $on_reparse = NULL
-): bool {
-	// Known pfB tracker of the matching type. Checked before the miss cache so a tracker
-	// that becomes valid (e.g. after a reparse for another tracker) always resolves.
-	if (isset($rule_list[$tracker]) && $rule_list[$tracker]['type'] == $type) {
-		return TRUE;
-	}
-
-	$miss_key = "{$tracker}\0{$type}";
-
-	// Negative cache: a tracker/type the ruleset doesn't list (anchor/trackerless) — never reparse again.
-	if (isset($miss_cache[$miss_key])) {
-		return FALSE;
-	}
-
-	// Known non-pfB tracker.
-	if (isset($rule_list['other'][$tracker])) {
-		return FALSE;
-	}
-
-	// Unknown — reparse ONCE to pick up a freshly added/changed rule.
-	$rule_list = ($reparse)();
-	if ($on_reparse !== NULL) {
-		($on_reparse)();
-	}
-
-	if (isset($rule_list[$tracker]) && $rule_list[$tracker]['type'] == $type) {
-		return TRUE;
-	}
-
-	if (isset($rule_list['other'][$tracker])) {
-		return FALSE;
-	}
-
-	// Still unresolved for this tracker/type after a fresh parse — record in the negative cache. Not the CrowdSec bouncer's
-	// fixed trackers (#4164): its rules come back with them when it is turned on again, and its lines come only while they
-	// are loaded or just after
-	if (!in_array((int) $tracker, pfb_crowdsec_tracker_ids(), TRUE)) {
-		$miss_cache[$miss_key] = TRUE;
-	}
-	return FALSE;
-}
-
-
 // Reverse-DNS (PTR) lookup for block-log entries (issue #336). Defaults OFF for
 // new installs; existing installs are seeded 'on' at upgrade (see
 // pfb_rdns_seed_value() + pfblockerng_install.inc) to preserve prior behaviour.
@@ -18378,7 +17563,7 @@ function pfb_rdns_seed_value(array $gconfig, array $ipconfig): ?string {
 
 
 // Read $path's modification time with the per-process stat cache CLEARED first, so a
-// long-lived process (e.g. the filterlog daemon) — and any caller — always sees the true
+// long-lived process — and any caller — always sees the true
 // on-disk mtime rather than a value PHP cached on an earlier stat of the same path. Single
 // choke point so no call site has to remember to clear the cache. Returns the mtime, or
 // FALSE if $path is absent.
@@ -18407,774 +17592,6 @@ function pfb_content_hash($path_or_data, $is_file = TRUE) {
 		return @hash_file('xxh128', $path_or_data);
 	}
 	return hash('xxh128', (string) $path_or_data);
-}
-
-// ADR-38 Amendment 1: keep the long-running filterlog daemon's view of the
-// log_syslog toggle fresh. The daemon loads $config once at start; a live toggle
-// (GUI save / CLI) writes config.xml, but the daemon's in-memory $config is stale,
-// so the syslog gate would not change until a restart (a bug: enabled+syslog-on
-// must emit; enabled+syslog-off must not, with no restart).
-// Reload $config from disk ONLY when config.xml's content changes. The observation is
-// mtime + inode: mtime alone is second-granular, so a same-second toggle (#3384) would be
-// missed, and an atomic rename (temp file renamed over config.xml) publishes a new inode
-// under a possibly unchanged mtime. Content is hashed (xxh128) only when the mtime or
-// inode moved or the mtime is still racy, so the steady-state cost per block event is one
-// stat. The first call records the baseline and never reloads.
-function pfb_filterlog_refresh_config(string $path = '/conf/config.xml', ?int $now = NULL) {
-	$now ??= time();
-	clearstatcache(TRUE, $path);
-	$st = @stat($path);
-	$mtime = $st === FALSE ? FALSE : $st['mtime'];
-	$ino = $st === FALSE ? FALSE : $st['ino'];
-	$seen = $GLOBALS['pfb_daemon_config_seen'] ?? NULL;
-	// Racy-mtime rule (as git's index): a same-mtime rewrite is only possible while the
-	// last look fell inside the file's own mtime second, so only then is content re-read.
-	// shortcut: an in-place mtime-preserving rewrite (cp -p, touch -r) of a settled file
-	// keeps mtime and inode and is not detected; hash every call if that ever matters.
-	if ($seen !== NULL && $mtime === $seen['mtime'] && $ino === $seen['ino'] && $seen['settled']) {
-		return;
-	}
-	$hash = pfb_content_hash($path);
-	if ($hash === FALSE) {
-		return;
-	}
-	// $now precedes the read: any write stamped with an mtime before $now landed before it.
-	$GLOBALS['pfb_daemon_config_seen'] = array('mtime' => $mtime, 'ino' => $ino, 'hash' => $hash, 'settled' => $now > $mtime);
-	if ($seen !== NULL && $hash !== $seen['hash']) {
-		// Read config.xml itself so the reload never depends on config.cache freshness.
-		config_read_file(FALSE, FALSE);
-	}
-}
-
-// Select the correct filterlog port field for an exploded filter.log CSV row ($d) by IP
-// version ($d[8]) and flow direction. v4 carries ports at $d[20]/$d[21] (src/dst); v6 — fewer
-// leading fields — carries them at $d[17]/$d[18]. Issue #713: the port-selection used to use
-// v4 indices unconditionally, mis-attributing the local_hosts reverse-lookup key for v6 flows.
-// PURE — no I/O, no globals, no side effects.
-//
-// @param array<int, string> $d           Exploded filter.log CSV row.
-// @param bool                $is_inbound  TRUE for the 'in' branch (dst is local).
-function pfb_filterlog_port(array $d, bool $is_inbound): string {
-	$is_v6 = ((int) ($d[8] ?? 0)) === 6;
-	if ($is_inbound) {
-		return $is_v6 ? ($d[18] ?? '') : ($d[21] ?? '');
-	}
-	return $is_v6 ? ($d[17] ?? '') : ($d[20] ?? '');
-}
-
-
-// Map the ASN Reporting setting to the SQLite relative-time window used to expire
-// cached ASN lookups (the pfb_daemon_filterlog() cache-eviction DELETE). Falls back
-// to '-24 hours' for BOTH 'disabled' and any unrecognised token, so the window is
-// ALWAYS defined -- including when reporting is 'disabled' but an ASN token is still
-// configured (issue #713: the old call site only ran this mapping when reporting
-// wasn't 'disabled', leaving $asn_cache undefined/NULL for the token-only case, so
-// the DELETE bound NULL and the cache never expired).
-//
-// PURE -- no I/O, no globals, no side effects.
-function pfb_asn_cache_window(string $asn_reporting): string {
-	switch ($asn_reporting) {
-		case '1hour':
-			return '-1 hour';
-		case '4hour':
-			return '-4 hours';
-		case '12hour':
-			return '-12 hours';
-		case '24hour':
-			return '-24 hours';
-		case 'week':
-			return '-1 week';
-		default:
-			return '-24 hours';
-	}
-}
-
-
-// Number of already-processed filter.log lines to skip on daemon (re)start.
-// issue #713/#1261: $count is pfb_count_lines()'s ?int -- NULL (e.g. a TOCTOU
-// race between the caller's file_exists() guard and the read) means "count
-// unknown", so skip nothing: the daemon reprocesses the whole log rather than
-// silently dropping lines it never actually parsed.
-//
-// PURE -- no I/O, no globals, no side effects.
-function pfb_filterlog_skip_count(?int $count): int {
-	return $count === NULL ? 0 : max($count - 1, 0);
-}
-
-
-// Firewall filter.log parser daemon
-/**
- * The published lists' digest Core writes ($file, ip_lists.xxhash128, a new file on each change), '' without one. $seen and
- * $value are the caller's memory of the file's identity and digest: the file is read again only when its inode changed, so
- * the filterlog daemon does not read it for each event.
- */
-function pfb_ip_lists_digest(?string &$seen, ?string &$value, string $file): string {
-	clearstatcache(TRUE, $file);
-	$stat = @stat($file);
-	$id = $stat === FALSE ? 'none' : "{$stat['dev']}:{$stat['ino']}";
-	if ($id !== $seen || $value === NULL) {
-		$seen = $id;
-		$value = $stat === FALSE ? '' : trim((string) @file_get_contents($file));
-	}
-	return $value;
-}
-
-/** The GeoIP database's generation: the identity of the MaxMind file it reads, which Core replaces whole; '' without one. */
-function pfb_ip_cache_geoip_generation(string $mmdb): string {
-	clearstatcache(TRUE, $mmdb);
-	$stat = @stat($mmdb);
-	return $stat === FALSE ? '' : "{$stat['dev']}:{$stat['ino']}:{$stat['mtime']}";
-}
-
-/**
- * The IP cache row of $host for an event of $alias (issue #3977, owner 2026-11-29): its feed attribution (q0, q1), GeoIP and
- * rDNS, each refreshed on its own. The attribution is redone when the row was made for another alias or under other lists
- * ($lists, pfb_ip_lists_digest()), the GeoIP when the GeoIP database's generation moved ($geoip_gen), the rDNS once it is
- * PFB_IP_CACHE_RDNS_TTL old; the rest is the row's. With $store, the host's one row is written, in place. A cache of the
- * schema before the row recorded these is recreated once.
- *
- * @param array{attribute: callable(): array{0: string, 1: string}, geoip: callable(): string, rdns: callable(): string} $look
- *        each lookup's value, filtered as the row stores it
- * @return array{0: string, 1: string, 2: string, 3: string} q0, q1, the GeoIP and the rDNS as the event shows them
- */
-function pfb_ip_cache_entry(string $host, string $alias, string $lists, string $geoip_gen, int $now, array $look, bool $store): array {
-	global $pfb;
-	static $checked = [];
-
-	$row = FALSE;
-	$db_handle = pfb_open_sqlite(7, 'Query ip cache');
-	if ($db_handle) {
-		if (!isset($checked[$pfb['ip_cache']])) {
-			$columns = [];
-			$info = $db_handle->query('PRAGMA table_info(ipcache);');
-			while ($info && ($column = $info->fetchArray(SQLITE3_ASSOC))) {
-				$columns[] = $column['name'];
-			}
-			if (!in_array('rdns_at', $columns, TRUE)) {
-				$db_handle->exec('DROP TABLE IF EXISTS ipcache; ' . pfb_sqlite_table_spec(7)['db_create']);
-			}
-			$checked[$pfb['ip_cache']] = TRUE;
-		}
-		$stmt = $db_handle->prepare('SELECT * FROM ipcache WHERE host = :host;');
-		if ($stmt) {
-			$stmt->bindValue(':host', $host, SQLITE3_TEXT);
-			$result = $stmt->execute();
-			$row = $result ? $result->fetchArray(SQLITE3_ASSOC) : FALSE;
-		}
-	}
-
-	$kept = static fn(string $key): string => htmlspecialchars((string) ($row[$key] ?? '')) ?: 'Unknown';
-	$fresh = ['attribute' => !$row || $row['alias'] !== $alias || $row['lists'] !== $lists,
-		'geoip' => !$row || $row['geoip_gen'] !== $geoip_gen, 'rdns' => !$row || $now - (int) $row['rdns_at'] >= PFB_IP_CACHE_RDNS_TTL];
-	[$q0, $q1] = $fresh['attribute'] ? $look['attribute']() : [$kept('q0'), $kept('q1')];
-	$geoip = $fresh['geoip'] ? $look['geoip']() : $kept('geoip');
-	$rdns = $fresh['rdns'] ? $look['rdns']() : $kept('resolved_host');
-
-	if ($db_handle && $store && in_array(TRUE, $fresh, TRUE)) {
-		$stored = static fn(string $what, string $key, string $value): string => $fresh[$what] ? $value : (string) $row[$key];
-		$stmt = $db_handle->prepare($row
-			? 'UPDATE ipcache SET q0 = :q0, q1 = :q1, geoip = :geoip, resolved_host = :resolved_host, alias = :alias, lists = :lists, '
-				. 'geoip_gen = :geoip_gen, rdns_at = :rdns_at WHERE host = :host;'
-			: 'INSERT INTO ipcache ( host, q0, q1, geoip, resolved_host, alias, lists, geoip_gen, rdns_at ) '
-				. 'VALUES ( :host, :q0, :q1, :geoip, :resolved_host, :alias, :lists, :geoip_gen, :rdns_at );');
-		if ($stmt) {
-			foreach (['host' => $host, 'q0' => $stored('attribute', 'q0', $q0), 'q1' => $stored('attribute', 'q1', $q1),
-			    'geoip' => $stored('geoip', 'geoip', $geoip), 'resolved_host' => $stored('rdns', 'resolved_host', $rdns), 'alias' => $alias,
-			    'lists' => $lists, 'geoip_gen' => $geoip_gen] as $name => $value) {
-				$stmt->bindValue(":{$name}", $value, SQLITE3_TEXT);
-			}
-			$stmt->bindValue(':rdns_at', $fresh['rdns'] ? $now : (int) $row['rdns_at'], SQLITE3_INTEGER);
-			$stmt->execute();
-		}
-	}
-	pfb_close_sqlite($db_handle);
-	return [$q0, $q1, $geoip, $rdns];
-}
-
-function pfb_daemon_filterlog() {
-	global $pfb;
-
-	// ADR-38 Amendment 1: record the config.xml baseline for the live log_syslog
-	// refresh at daemon start, when $config was loaded, so any later change is
-	// detected on the block path.
-	pfb_filterlog_refresh_config();
-
-	// ASN Reporting - cached setting. Unconditional (issue #713): the cache-eviction
-	// use site below runs whenever reporting is enabled OR an ASN token is set, so
-	// $asn_cache must always be defined -- see pfb_asn_cache_window().
-	$asn_cache = pfb_asn_cache_window($pfb['asn_reporting']);
-
-	$geoipdb = "{$pfb['geoipshare']}/GeoLite2-Country.mmdb";
-
-	// Proofpoint ET IQRisk header name reference
-	$et_header	= config_get_path('installedpackages/pfblockerngreputation/config/0/et_header', '');
-	$et_enabled = TRUE;
-	if (empty($et_header)) {
-		$et_enabled = FALSE;
-	}
-
-	$p_entry 	= '';
-	$line_cnt	= 0;
-	$rule_list	= $rule_list['other'] = array();
-
-	// INIT-GAP (#1497): each of these is assigned per-line inside the
-	// `if ($dup_entry == '+')` branch below, but read again OUTSIDE that
-	// branch (unconditional write/syslog emit) -- init here so a duplicate
-	// (or the very first) stdin line never reads an undefined variable.
-	$details	= '';
-	$iplog		= '';
-	$log		= '';
-	$dir		= '';
-	$int		= '';
-	$geoip		= '';
-	$pfb_alias	= '';
-	$pfb_query	= array();
-	$resolved_host	= '';
-	$asn		= '';
-
-	if (file_exists('/usr/local/sbin/clog_pfb')) {
-
-		// Parse full filter.log on first run, otherwise only parse new filter.log events
-		if (!file_exists($pfb['ip_blocklog']) && !file_exists($pfb['ip_permitlog']) && !file_exists($pfb['ip_matchlog'])) {
-			$filter_cnt = 0;
-		} elseif (file_exists('/var/log/filter.log')) {
-			// issue #713/#1261: pfb_count_lines() replaces the exec()+grep fork;
-			// pfb_filterlog_skip_count() treats its NULL (read failure) as skip-nothing.
-			$filter_cnt = pfb_filterlog_skip_count(pfb_count_lines('/var/log/filter.log'));
-		} else {
-			$filter_cnt = 0;
-		}
-		$skip_cnt = $filter_cnt;
-	}
-	else {
-		$skip_cnt = $filter_cnt = 0;
-	}
-
-	/* filter.log reference: URL: https://docs.netgate.com/pfsense/en/latest/monitoring/logs/raw-filter-format.html
-
-		$line -> $f
-
-		[ BSD format ]	[ syslog format ]
-		[0][1][2]	[1]			= Date/timestamp
-		[5]		[7]			= Event Details
-
-		$f[5] -> $d
-
-		[0]	= Rule number
-		[1]	= Sub-rule number
-		[2]	= Anchor
-		[3]	= Tracker ID
-		[4]	= Real Interface
-		[5]	= Reason
-		[6]	= Action
-		[7]	= Direction
-		[8]	= IP version
-		[9]	= IP Specific data
-
-		IPv4	IPv6
-		[10]	[]	=
-		[11]	[]	=
-		[12]	[]	=
-		[13]	[]	=
-		[14]	[]	=
-		[15]	[13]	= Protocol ID
-		[16]	[12]	= Protocol
-		[17]	[]	=
-		[18]	[15]	= SRC IP
-		[19]	[16]	= DST IP
-		[20]	[17]	= SRC Port
-		[21]	[18]	= DST Port
-		[22]	[]	=
-		[23]	[20]	= TCP Protocol Flags
-
-	Final output reference:
-		[0]	= Date/Timestamp
-		[1]	= Rulenum
-		[2]	= Real Interface
-		[3]	= Friendly Interface name
-		[4]	= Action
-		[5]	= Version
-		[6]	= Protocol ID
-		[7]	= Protocol
-		[8]	= SRC IP
-		[9]	= DST IP
-		[10]	= SRC Port
-		[11]	= DST Port
-		[12]	= Direction
-		[13]	= GeoIP code
-		[14]	= IP Alias Name
-		[15]	= IP evaluated
-		[16]	= Feed Name
-		[17]	= gethostbyaddr resolved hostname
-		[18]	= Client Hostname
-		[19]	= Duplicate ID indicator		*/
-
-	// Persistent negative cache: trackers absent from the ruleset are never reparsed again.
-	$tracker_misses = array();
-	// The CrowdSec bouncer's rows' GeoIP and rDNS per host (#4164), which the IP cache does not keep
-	$crowdsec_hosts = array();
-	$ip_lists_seen = $ip_lists_digest = NULL;	// the lists' digest file at the last read (pfb_ip_lists_digest())
-
-	if (($s_handle = @fopen('php://stdin', 'r')) !== FALSE) {
-		logger(LOG_NOTICE, localize_text('filterlog daemon started'), LOG_PREFIX_PKG_PFBLOCKERNG);
-		while (!feof($s_handle)) {
-			$line = @fgets($s_handle);
-
-				// ADR-38 Amendment 1: pfb_daemon_filterlog is the single writer of
-				// unified.log and the host-side DNSBL syslog emitter. The same stdin
-				// also carries the DNSBL feature logs (tail_pfb -F dnsbl.log dns_reply.log).
-				// Discriminate by the leading CSV token BEFORE the pf-filter parsing /
-				// htmlspecialchars below (those feature-log rows are written verbatim, so
-				// their bytes must not be altered — unified.log fidelity).
-				if (is_string($line)) {
-					if (strncmp($line, 'DNSBL-python,', 13) === 0) {
-						$dnsline = rtrim($line, "\r\n");
-						if ($dnsline !== '') {
-							$df = str_getcsv($dnsline, ',', '"', '');
-							@file_put_contents("{$pfb['unilog']}", "{$dnsline}\n", FILE_APPEND | LOCK_EX);
-							// Emit syslog only for a well-formed logical row; raw unified.log
-							// preservation above covers malformed rows without corruption.
-							if (in_array(count($df), array(11, 12, 14), TRUE)) {
-								// Every DNSBL block line syslogs uniformly (incl. the PHP-path
-								// block the old python-only emitter missed). pfb_syslog_event
-								// no-ops when the toggle is off. Refresh the daemon's config
-								// first so a LIVE log_syslog toggle takes effect (no restart).
-								pfb_filterlog_refresh_config();
-								if (PfbConfig::read('gen/log_syslog') === PfbToggle::On) {
-									pfb_syslog_event(pfb_syslog_format_dnsbl(array(
-										'q_name' => $df[2], 'q_ip' => $df[3], 'q_type' => $df[10],
-										'group' => $df[6], 'feed' => $df[8], 'b_type' => $df[5],
-										'b_eval' => $df[7],
-										...(count($df) >= 12 ? ['transport' => $df[11]] : []),
-										...(count($df) === 14 ? ['listener_ip' => $df[12], 'listener_interface' => $df[13]] : []),
-									)));
-								}
-							}
-						}
-						continue;
-					}
-					if (strncmp($line, 'DNS-reply,', 10) === 0) {
-						$rpline = rtrim($line, "\r\n");
-						if ($rpline !== '') {
-							// Preserve the RFC4180 row verbatim, including optional transport.
-							// DNS-reply -> unified.log ONLY (blocks-only syslog: never here).
-							@file_put_contents("{$pfb['unilog']}", "{$rpline}\n", FILE_APPEND | LOCK_EX);
-						}
-						continue;
-					}
-				}
-
-			// Only parse new filter events
-			if ($filter_cnt > 0 && $skip_cnt > 0) {
-				$skip_cnt--;
-				continue;
-			}
-
-			$log_type = 'BSD';
-			$f_pos = 5;
-			if (str_starts_with($line, '<')) {
-				$log_type = 'syslog';
-				$f_pos = 7;
-			}
-
-			// Remove any '^M' characters
-			$line = htmlspecialchars(rtrim($line, "\x00..\x1F"));
-
-			$f = explode(' ', $line);
-
-			// Remove double space for single date entry nuance
-			if ($log_type == 'BSD' && empty($f[1])) {
-				array_splice($f, 1, 1);
-			}
-			// issue #1768: a short/malformed filterlog line has no field at $f_pos --
-			// guard so explode() doesn't get NULL.
-			$d = explode(',', $f[$f_pos] ?? '');
-
-			// Resolve the Tracker ID: reparse at most once per unknown tracker; persistent
-			// negative cache prevents repeated reparses for anchor/trackerless rules.
-			if (!empty($d[3])) {
-				// On reparse: refresh the daemon-local IP/host collections from the box.
-				$pfb_reparse_cb = function () use (&$pfb_local, &$pfb_localsub, &$local_hosts) {
-					$data		= pfb_collect_localip();
-					$pfb_local	= $data[0] ?: array();
-					$pfb_localsub	= $data[1] ?: array();
-					$local_hosts	= pfb_collect_localhosts();
-				};
-
-				// Resolve the Tracker ID — returns TRUE when a matching pfB rule is found.
-				if (!pfb_resolve_tracker($rule_list, $tracker_misses, $d[3], $d[6], 'pfb_filterrules', $pfb_reparse_cb)) {
-					continue;
-				}
-
-				// Duplicate entry comparison: "Tracker ID/Action/SRC IP/DST IP/DST Port"
-				$dup_entry = '+';
-				if ($d[8] == 4 && "{$d[3]}{$d[6]}{$d[18]}{$d[19]}{$d[21]}" == $p_entry) {
-					$dup_entry = '-';
-				} elseif ($d[8] == 6 && "{$d[3]}{$d[6]}{$d[15]}{$d[16]}{$d[18]}" == $p_entry) {
-					$dup_entry = '-';
-				}
-
-				if ($dup_entry == '+') {
-
-					$int		= convert_real_interface_to_friendly_descr($d[4]);
-					$pfb_alias	= pfb_filter($rule_list[$d[3]]['name'], PFB_FILTER_WORD, 'pfb_daemon_filterlog', 'Unknown');
-					// A drop by the CrowdSec bouncer's rule (#4164): its tables are no feed, and the log does not say which
-					// decision matched
-					$crowdsec	= in_array($pfb_alias, PFB_CROWDSEC_TABLES, TRUE);
-
-					// Action setting variables
-					if ($d[6] == 'block') {
-						$folder = "{$pfb['denydir']}/* {$pfb['nativedir']}/*";
-						$iplog	= "{$pfb['ip_blocklog']}";
-						$l_type = 'Block';
-					}
-					elseif ($d[6] == 'pass') {
-						$folder = "{$pfb['permitdir']}/* {$pfb['nativedir']}/*";
-						$iplog	= "{$pfb['ip_permitlog']}";
-						$l_type = 'Permit';
-					}
-					elseif ($d[6] == 'unkn(%u)') {
-						$d[6]	= 'match';
-						$folder = pfb_ip_match_folders() . " {$pfb['nativedir']}/*";
-						$iplog	= "{$pfb['ip_matchlog']}";
-						$l_type = 'Match';
-					}
-					// INIT-GAP (#1497): defined defaults for an out-of-format action
-					// (unreachable per the kernel filterlog format: $d[6] is always
-					// block/pass/unkn(%u)).
-					else {
-						$folder = '';
-						$iplog	= '';
-						$l_type = 'Unknown';
-					}
-
-					if ($d[8] == 4) {
-						$srcip		= $d[18] ?: 'Unknown';
-						$dstip		= $d[19] ?: 'Unknown';
-						$tcp_flags	= $d[16] == 'tcp' ? $d[23] : '';	// Keep protocol flags for TCP only
-					} else {
-						$srcip		= $d[15] ?: 'Unknown';
-						$dstip		= $d[16] ?: 'Unknown';
-						$tcp_flags	= $d[12] == 'tcp' ? $d[20] : '';
-					}
-
-					// Determine if DST IP or SRC IP is the external host. The CrowdSec bouncer's rules (#4164) say which side is
-					// banned: the inbound rule's source, the outbound rule's destination.
-					// issue #713: port field is selected by IP version -- see pfb_filterlog_port().
-					$crowdsec_dir = $crowdsec ? pfb_crowdsec_rule_direction((int) $d[3]) : NULL;
-					if ($crowdsec_dir !== NULL ? $crowdsec_dir === 'in' : (isset($pfb_local[$dstip]) || pfb_local_ip($dstip, $pfb_localsub))) {
-						$dir	= 'in';
-						$host	= $srcip;
-						$client	= $dstip;
-						$port	= pfb_filterlog_port($d, TRUE);
-					} else {
-						$dir	= 'out';
-						$host	= $dstip;
-						$client	= $srcip;
-						$port	= pfb_filterlog_port($d, FALSE);
-					}
-
-					if (!is_ipaddr($host)) {
-						continue;
-					}
-					if (!is_ipaddr($client)) {
-						continue;
-					}
-					if (!is_port($port)) {
-						$port = '';
-					}
-
-					switch (TRUE) {
-						case isset($local_hosts["{$client}:{$port}"]) && !empty($local_hosts["{$client}:{$port}"]):
-							$hostname = $local_hosts["{$client}:{$port}"];
-							break;
-						case isset($local_hosts[$client]) && !empty($local_hosts[$client]):
-							$hostname = $local_hosts[$client];
-							break;
-						default:
-							$hostname = 'Unknown';
-					}
-
-					// Find the header which alerted this host: a continent's list is read under the GeoIP generation's lock
-					$geoip_folder = isset($pfb['continent_list'][substr($pfb_alias, 0, -3)]);
-					$geoip_lock = $geoip_folder ? pfb_geoip_generation_read_lock() : FALSE;
-					$geoip_deferred = $geoip_folder && $geoip_lock === FALSE;
-					$look = [
-						// No feed lookup for a CrowdSec row: it is no feed attribution
-						'attribute' => static function () use ($crowdsec, $host, $folder, $geoip_folder, $et_enabled, $et_header): array {
-							global $pfb;
-							$pfb_query = $crowdsec ? array('CrowdSec', 'Unknown') : find_reported_header($host, $folder, $geoip_folder);
-							// Report specific ET IQRisk details
-							if (!$crowdsec && $et_enabled && strpos($pfb_query[0], "{$et_header}") !== FALSE) {
-								$ET_orig = $pfb_query;
-								$pfb_query = find_reported_header($host, "{$pfb['etdir']}/*", FALSE);
-								// ET IQRisk category is unknown.
-								$pfb_query = $pfb_query[1] == 'Unknown' ? $ET_orig : ["{$et_header}:{$pfb_query[0]}", $pfb_query[1]];
-							}
-							return [pfb_filter($pfb_query[0], PFB_FILTER_HTML, 'pfb_daemon_filterlog'),
-								pfb_filter($pfb_query[1], PFB_FILTER_HTML, 'pfb_daemon_filterlog')];
-						},
-						// Determine GeoIP isocode of host
-						'geoip' => static function () use ($geoipdb, $host): string {
-							$geoip = pfb_mmdb_lookup('country', $geoipdb, $host);
-							$geoip = pfb_filter($geoip, PFB_FILTER_ALPHA, 'pfb_daemon_filterlog', 'Unk');
-							return pfb_filter($geoip, PFB_FILTER_HTML, 'pfb_daemon_filterlog');
-						},
-						'rdns' => static function () use ($host): string {
-							global $pfb;
-							$resolved_host = $pfb['rdns'] ? (gethostbyaddr($host) ?: 'Unknown') : 'Unknown';
-							if ($host == $resolved_host) {
-								$resolved_host = 'Unknown';
-							}
-							return pfb_filter($resolved_host, PFB_FILTER_HOSTNAME, 'pfb_daemon_filterlog', 'Unknown');
-						},
-					];
-					$lists = pfb_ip_lists_digest($ip_lists_seen, $ip_lists_digest, "{$pfb['dbdir']}/ip_lists.xxhash128");
-					$geoip_gen = pfb_ip_cache_geoip_generation("{$pfb['geoipshare']}/GeoLite2-Country.mmdb");
-					if ($crowdsec) {
-						// A CrowdSec row stays out of the IP cache, which answers pfB rows: it reads a pfB row's GeoIP and rDNS,
-						// else its own, once per host
-						if (!isset($crowdsec_hosts[$host])) {
-							if (count($crowdsec_hosts) >= 10000) {
-								$crowdsec_hosts = array();
-							}
-							[, , $geoip, $resolved_host] = pfb_ip_cache_entry($host, $pfb_alias, $lists, $geoip_gen, time(), $look, FALSE);
-							$crowdsec_hosts[$host] = array($geoip, $resolved_host);
-						}
-						[$geoip, $resolved_host] = $crowdsec_hosts[$host];
-						$pfb_query = array('CrowdSec', 'Unknown');
-					} else {
-						// The row is saved only when its attribution was not deferred by a GeoIP swap
-						[$q0, $q1, $geoip, $resolved_host] = pfb_ip_cache_entry($host, $pfb_alias, $lists, $geoip_gen, time(), $look, !$geoip_deferred);
-						$pfb_query = array($q0, $q1);
-					}
-					pfb_geoip_generation_read_unlock($geoip_lock);
-
-					// Modify host for ASN query
-					if ($d[8] == 4) {
-						// For ASN, query for IP Network address (x.x.x.0)
-						$ix = ip_explode($host);
-						$ip = "{$ix['6']}0";
-					} else {
-						// For ASN, query for IP Network address with /48 subnet
-						$ip = gen_subnetv6($host, 48);
-					}
-					$ip = pfb_filter($ip, PFB_FILTER_IP, 'pfb_daemon_filterlog');
-
-					// Determine ASN number of host
-					$asn = 'null';
-					if (($pfb['asn_reporting'] != 'disabled' || !empty($pfb['asn_token'])) && !empty($ip)) {
-
-						$is_asn_cache = FALSE;
-						$db_handle = pfb_open_sqlite(5, 'Query ASN cache');
-						if ($db_handle) {
-
-							// Clear cached entries older than defined cache setting
-							$db_update = "DELETE FROM asncache WHERE timestamp <= datetime('now', 'localtime', :asn_cache)";
-							$stmt = $db_handle->prepare($db_update);
-							if ($stmt) {
-								$stmt->bindValue(':asn_cache', $asn_cache, SQLITE3_TEXT);
-								$stmt->execute();
-							}
-
-							// Query for cached Host IP
-							$db_update = "SELECT * FROM asncache WHERE host = :host;";
-							$stmt = $db_handle->prepare($db_update);
-							if ($stmt) {
-								$stmt->bindValue(':host', $ip, SQLITE3_TEXT);
-								$result = $stmt->execute();
-								if ($result) {
-									$is_asn_cache = $result->fetchArray(SQLITE3_ASSOC);
-								}
-							}
-						}
-						pfb_close_sqlite($db_handle);
-
-						// If Host IP is not in ASN cache, collect ASN from ASN database
-						if (!$is_asn_cache) {
-							$asn = pfb_asn_lookup($ip);
-
-							// Convert any IDN to ASCII
-							$asn_final = '';
-							if (!empty($asn) && !ctype_print($asn)) {
-								if (strpos($asn, '|') !== FALSE) {
-									$asn_ex = explode('|', $asn);
-									if (is_array($asn_ex) && !empty($asn_ex)) {
-										foreach ($asn_ex as $asn_element) {
-											if (strpos($asn_element, ':') !== FALSE) {
-												$asn_element_ex = explode(':', $asn_element);
-												if (is_array($asn_element_ex) && (is_string($asn_element_ex[1]) && (strlen($asn_element_ex[1]) > 0))) {
-													if (!ctype_print($asn_element_ex[1])) {
-														$asn_element_ex[1] = mb_convert_encoding($asn_element_ex[1], 'UTF-8',
-															mb_detect_encoding($asn_element_ex[1], 'UTF-8, ASCII, ISO-8859-1'));
-														$asn_element_ex[1] = idn_to_ascii($asn_element_ex[1]);
-													}
-													$asn_final .= "{$asn_element_ex[0]}:{$asn_element_ex[1]}|";
-												}
-											}
-										}
-									}
-								}
-							}
-							else {
-								$asn_final = $asn;
-							}
-							$asn = pfb_filter($asn_final, PFB_FILTER_HTML, 'pfb_daemon_filterlog - asn');
-
-							if (empty($asn) || strpos($asn, 'ASN:') === FALSE) {
-								$asn = 'Unknown';
-							}
-
-							// Save entry to ASN cache
-							else {
-								$db_update = "INSERT into asncache ( asn, host, timestamp ) VALUES ( :asn, :host, datetime('now', 'localtime'))";
-								$db_handle = pfb_open_sqlite(5, 'Add to ASN cache');
-								if ($db_handle) {
-									$stmt	= $db_handle->prepare($db_update);
-									if ($stmt) {
-										$asn = "|{$asn}";
-										$stmt->bindValue(':asn', $asn, SQLITE3_TEXT);
-										$stmt->bindValue(':host', $ip, SQLITE3_TEXT);
-										$stmt->execute();
-									}
-								}
-								pfb_close_sqlite($db_handle);
-							}
-						}
-
-						// Use cached ASN Entry
-						else {
-							$asn = htmlspecialchars($is_asn_cache['asn'])	?: 'Unknown';
-						}
-					}
-
-					// Log: "Date timestamp/Tracker ID/Interface/Interface Name/Action/IP Version"
-					$ts_formatted = pfb_filterlog_timestamp($f, $log_type, time());
-					$log = "{$ts_formatted},{$d[3]},{$d[4]},{$int},{$d[6]},{$d[8]},";
-
-					// Details:	"Direction/GeoIP/Aliasname/IP evaluated/Feed Name/Resolved Hostname/Client Hostname/ASN,ASN Domain,ASN Name/Duplicate status"
-					// issue #1369: the single pipe-blob ASN field is replaced by 3 plain
-					// CSV columns (asn, asn_domain, asn_name), CSV-escaped by
-					// pfb_asn_csv_fields() (native fputcsv(), explicit empty escape arg,
-					// CR/LF normalized to spaces first) -- see ADR-38 Amendment 3. The raw
-					// $asn blob itself is untouched and still feeds the syslog asn= value
-					// below + the asncache.asn row.
-					// issue #1784: $resolved_host/$hostname carry admin-authored
-					// descr/hostname text (NAT rules, host aliases, static maps) --
-					// CSV-quote them at the join (pfb_csv_field, the #1369 contract
-					// every reader parses under) so a comma never shifts the row.
-					$details	= "{$dir},{$geoip},{$pfb_alias},{$pfb_query[1]},{$pfb_query[0]}," . pfb_csv_field($resolved_host) . ',' . pfb_csv_field($hostname) . ',' . pfb_asn_csv_fields($asn);
-
-					// Reverse Match text
-					if ($d[6] == 'match') {
-						$d[6] = 'unkn(%u)';
-					}
-
-					if ($d[8] == 4) {
-						// Previous:	"Tracker ID/Action/SRC IP/DST IP/DST Port"
-						$p_entry	= "{$d[3]}{$d[6]}{$d[18]}{$d[19]}{$d[21]}";
-						$d[16]		= str_replace('TCP', 'TCP-', strtoupper($d[16]), $d[16]) . $tcp_flags;
-
-						// Log:		"Protocol ID/Protocol/SRC IP/DST IP/SRC Port/DST Port"
-						$log		.= "{$d[15]},{$d[16]},{$d[18]},{$d[19]},{$d[20]},{$d[21]}";
-					}
-					else {
-						$p_entry	= "{$d[3]}{$d[6]}{$d[15]}{$d[16]}{$d[18]}";
-						$d[12]		= str_replace('TCP', 'TCP-', strtoupper($d[12]), $d[12]) . $tcp_flags;
-						$log		.= "{$d[13]},{$d[12]},{$d[15]},{$d[16]},{$d[17]},{$d[18]}";
-					}
-				}
-				@file_put_contents("{$iplog}", "{$log},{$details},{$dup_entry}\n", FILE_APPEND | LOCK_EX);
-
-				// ADR-38: emit one syslog record per CSV line when the toggle is on.
-				// Refresh the daemon's config first so a LIVE log_syslog toggle takes
-				// effect without a restart; pfb_syslog_event() then reads it fresh too.
-				// Build the field array only when log_syslog is enabled; skip otherwise.
-				// Emitted EXACTLY ONCE here — not again for the unified-log copy below.
-				pfb_filterlog_refresh_config();
-				if (PfbConfig::read('gen/log_syslog') === PfbToggle::On) {
-					// Map $d[6] back to the canonical act value.
-					// At this point $d[6] is 'block'|'pass'|'unkn(%u)' (match was reversed).
-					$pfb_syslog_act = ($d[6] === 'unkn(%u)') ? 'match' : $d[6];
-					if ($d[8] == 4) {
-						$pfb_syslog_fields = [
-							'act'   => $pfb_syslog_act,
-							'dir'   => $dir,
-							'if'    => $int,
-							'proto' => $d[16],
-							'src'   => $d[18],
-							'dst'   => $d[19],
-							'sport' => $d[20],
-							'dport' => $d[21],
-							'ipver' => '4',
-							'geoip' => $geoip,
-							'alias' => $pfb_alias,
-							'feed'  => $pfb_query[0],
-							'host'  => $resolved_host,
-							'asn'   => $asn,
-						];
-					} else {
-						$pfb_syslog_fields = [
-							'act'   => $pfb_syslog_act,
-							'dir'   => $dir,
-							'if'    => $int,
-							'proto' => $d[12],
-							'src'   => $d[15],
-							'dst'   => $d[16],
-							'sport' => $d[17],
-							'dport' => $d[18],
-							'ipver' => '6',
-							'geoip' => $geoip,
-							'alias' => $pfb_alias,
-							'feed'  => $pfb_query[0],
-							'host'  => $resolved_host,
-							'asn'   => $asn,
-						];
-					}
-					pfb_syslog_event(pfb_syslog_format_ip($pfb_syslog_fields));
-				}
-
-				// Write to Unified Log (schema owned by pfb_unified_format_ip — ADR-38 Amendment 1)
-				if ($dup_entry == '+') {
-					@file_put_contents("{$pfb['unilog']}", pfb_unified_format_ip(array('l_type' => $l_type, 'log' => $log, 'details' => $details, 'dup' => $dup_entry)) . "\n", FILE_APPEND | LOCK_EX);
-				}
-			}
-		}
-	}
-	else {
-		logger(LOG_ERR, localize_text('filterlog - Failed to read STDIN'), LOG_PREFIX_PKG_PFBLOCKERNG);
-	}
-	if ($s_handle) {
-		@fclose($s_handle);
-	}
-}
-
-
-// Function to parse grep output and return Aliasname and IP fields
-function pfb_parse_query($line) {
-	$rx = explode('.txt:', $line);
-	$rx[0] = ltrim(strrchr($rx[0], '/'), '/');
-
-	// issue #843: a non-".txt:"-shaped line can reach this parser -- e.g. a grep stderr
-	// message captured via 2>&1 ("grep -s" only silences "no such file") or a "Binary
-	// file X matches" notice -- and explode() then yields a single element. Return a
-	// stable 2-element [feed, value] shape so no consumer ever reads past the array.
-	return array($rx[0], $rx[1] ?? '');
-}
-
-
-// Page-scope memoisation helper (issue #809 -- Alerts page render-time performance).
-// A render request is one PHP process, so a $store passed in as a function-static
-// array lives for exactly one page load: the first call for a given $key runs
-// $resolver() and keeps the result; every later call with the same $key returns it
-// with zero extra work. array_key_exists() (never isset()) so a resolver returning
-// NULL/FALSE/''/0 is still cached -- those are valid resolved values, not "not yet
-// resolved".
-function pfb_render_memo(array &$store, string $key, callable $resolver) {
-	if (!array_key_exists($key, $store)) {
-		$store[$key] = $resolver();
-	}
-	return $store[$key];
 }
 
 
@@ -19250,142 +17667,6 @@ function pfb_alerts_ip_replay_step($entry): array {
 
 	list($fields, ) = $entry;
 	return array('render' => $fields);
-}
-
-
-// Map a numeric SQLite3 handle index (5 or 7, see pfb_open_sqlite() callers) to its
-// table name + CREATE statement. Extracted as a pure function so the index->table
-// mapping is unit-testable without a live SQLite3 file. Issue #4449: 1, 2, 3 and 6 were
-// the DNS statistics, which only Core opens; 4 is the retired reports cache (#1349).
-// Unknown $table returns empty strings.
-function pfb_sqlite_table_spec(int $table): array {
-	switch ($table) {
-		case 5:
-			return [ 'db_table' => 'asncache', 'db_create' => "CREATE TABLE IF NOT EXISTS asncache ( asn TEXT, host TEXT, timestamp TEXT );" ];
-		case 7:
-			// issue #3977: a row records what it was attributed under (pfb_ip_cache_entry())
-			return [ 'db_table' => 'ipcache', 'db_create' => "CREATE TABLE IF NOT EXISTS ipcache ( host TEXT, q0 TEXT, q1 TEXT, geoip TEXT, resolved_host TEXT, alias TEXT, lists TEXT, geoip_gen TEXT, rdns_at INTEGER );" ];
-		default:
-			return [ 'db_table' => '', 'db_create' => '' ];
-	}
-}
-
-
-// Function to create/open SQLite3 database(s)
-function pfb_open_sqlite($table, $message) {
-	global $pfb;
-
-	// An unknown $table opens nothing (pfb_sqlite_table_spec()).
-	$database	= '';
-
-	if ($table == 5) {
-		$database	= $pfb['asn_cache'];
-	} elseif ($table == 7) {
-		$database	= $pfb['ip_cache'];
-	}
-
-	$table_spec	= pfb_sqlite_table_spec((int) $table);
-	$db_table	= $table_spec['db_table'];
-	$db_create	= $table_spec['db_create'];
-	if ($database === '' || $db_table === '' || $db_create === '') {
-		return NULL;
-	}
-
-	// ADR-60: these writes bypass pfb_logger() entirely, so they stamp themselves.
-	$now = pfb_log_iso_timestamp();
-
-	// issue #1494: both connection attempts below can throw, leaving $db_handle
-	// unset at the `if ($db_handle)` check -- init here so that path returns
-	// FALSE cleanly instead of reading an undefined variable.
-	$db_handle = NULL;
-
-	try {
-		$db_handle = new SQLite3($database);
-		$db_handle->busyTimeout("{$pfb['sqlite_timeout']}");
-	}
-	catch (Exception $e) {
-		@file_put_contents($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to open DB - {$message}", FILE_APPEND | LOCK_EX);
-
-		try {
-			$db_handle = new SQLite3($database);
-			$db_handle->busyTimeout("{$pfb['sqlite_timeout']}");
-		}
-		catch (Exception $e) {
-			@file_put_contents($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to open DB 2nd attempt - {$message}", FILE_APPEND | LOCK_EX);
-		}
-	}
-
-	if ($db_handle) {
-
-		// ADR-03: use WAL so the persistent gateway connection and the PHP
-		// readers and writers coexist without 'database is locked'. WAL is a sticky property of the
-		// database file and must be set outside of a transaction.
-		try {
-			// querySingle both sets and returns the effective journal mode, so we
-			// can confirm WAL stuck (exec() returns only success, not the mode).
-			$journal_mode = strtolower((string) $db_handle->querySingle('PRAGMA journal_mode = WAL;'));
-			if ($journal_mode !== 'wal') {
-				@file_put_contents($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to enable WAL ({$journal_mode}) - {$message}", FILE_APPEND | LOCK_EX);
-			}
-		}
-		catch (Exception $e) {
-			@file_put_contents($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to enable WAL - {$message}", FILE_APPEND | LOCK_EX);
-		}
-
-		// Validate database integrity
-		$validate = $pfb_validate = FALSE;
-		try {
-			$validate = $db_handle->query("PRAGMA integrity_check;");
-		}
-		catch (Exception $e) {
-			@file_put_contents($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to validate database - {$message}", FILE_APPEND | LOCK_EX);
-		}
-
-		if ($validate) {
-			while ($res = $validate->fetchArray(SQLITE3_ASSOC)) {
-				if ($res['integrity_check'] == 'ok') {
-					$pfb_validate = TRUE;
-				}
-			}
-		}
-
-		if (!$pfb_validate) {
-			logger(LOG_WARNING, localize_text("DNSBL SQLite3 database [ %s ] corrupt. Table deletion/re-creation completed.", $db_table), LOG_PREFIX_PKG_PFBLOCKERNG);
-			@copy("{$database}", "{$database}.invalid");
-			// IF EXISTS: the table may already be absent (e.g. a fresh/never-created
-			// DB, or exactly the table-6 'stats'/'lastclear' name mismatch this fix
-			// resolves) -- a bare DROP TABLE on a missing table errors and aborts the
-			// whole BEGIN/END TRANSACTION below, so 'lastclear' (etc.) never gets
-			// rebuilt and recovery silently fails (issue #713 bug 10).
-			$db_create = "DROP TABLE IF EXISTS {$db_table}; {$db_create}";
-		}
-
-		try {
-			$db_handle->exec("BEGIN TRANSACTION;"
-					. "{$db_create}"
-					. "END TRANSACTION;");
-		}
-		catch (Exception $e) {
-			@file_put_contents($pfb['errlog'], "\n{$now} DNSBL_SQL: Database failure - {$message}", FILE_APPEND | LOCK_EX);
-			return;
-		}
-
-		if ($table <= 4 && file_exists($database)) {
-			@chown($database, 'unbound');
-			@chgrp($database, 'unbound');
-		}
-		return $db_handle;
-	}
-	return FALSE;
-}
-
-
-// Function to close SQLite3 database
-function pfb_close_sqlite($db_handle) {
-	if (!empty($db_handle)) {
-		$db_handle->close();
-		unset($db_handle);
-	}
 }
 
 
@@ -19823,8 +18104,6 @@ function pfb_clear_contents() {
 	foreach (array($pfb['dnsbl_cache'], "{$pfb['dnsbl_cache']}-wal", "{$pfb['dnsbl_cache']}-shm") as $legacy_cache) {
 		unlink_if_exists($legacy_cache);
 	}
-	unlink_if_exists("{$pfb['asn_cache']}");
-	unlink_if_exists("{$pfb['ip_cache']}");
 	pfb_counters_clear(FALSE, TRUE);	// issue #4449: the DNS statistics are Core's
 }
 
@@ -20454,20 +18733,15 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	}
 
 	unlink_if_exists('/usr/local/sbin/lighttpd_pfb');
-	unlink_if_exists('/usr/local/bin/php_pfb');
-	unlink_if_exists('/usr/local/sbin/clog_pfb');
-	unlink_if_exists('/usr/bin/tail_pfb');
 	stop_service('pfb_core');
 	pfb_core_install_remove($pfb['keep']);
 	pfb_crowdsec_teardown();
 	unlink_if_exists(PFB_CORE_RCFILE);
-	unlink_if_exists('/usr/local/etc/rc.d/pfb_filter.sh');
 	unlink_if_exists('/usr/local/etc/rc.d/pfb_dnsbl.sh');
 
 	foreach (array($pfb['dnsbl_cache'], "{$pfb['dnsbl_cache']}-wal", "{$pfb['dnsbl_cache']}-shm") as $legacy_cache) {
 		unlink_if_exists($legacy_cache);
 	}
-	unlink_if_exists("{$pfb['ip_cache']}");
 
 	// Remove incorrect xml setting
 	config_del_path('installedpackages/pfblockerngantartica');
