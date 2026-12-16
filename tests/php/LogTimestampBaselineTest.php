@@ -11,16 +11,9 @@ use PHPUnit\Framework\TestCase;
  * Phases 2-4's red→green proofs. Phases 2-4 have since flipped every row
  * (below) to pin the FIXED, always-on ISO-8601 behaviour instead: all 10 log
  * types now share the same 'Y-m-d H:i:s' shape.
- *
- * SyslogEventTest exercises the daemon's DNSBL stdin branch in a bounded child
- * process. This file keeps the 'BSD'/'syslog' timestamp branch (§1.3's
- * ip_blocklog/ip_permitlog/ip_matchlog row) on its smaller pure seam,
- * pfb_filterlog_timestamp(). Issue #4053 removed pfb_log_event(), the block page's dnsbl.log writer.
  */
 #[CoversFunction('pfb_logger')]
 #[CoversFunction('pfb_log_iso_timestamp')]
-#[CoversFunction('pfb_filterlog_timestamp')]
-#[CoversFunction('pfb_open_sqlite')]
 final class LogTimestampBaselineTest extends TestCase
 {
 	/** @var string[] temp files to remove in tearDown */
@@ -184,8 +177,7 @@ final class LogTimestampBaselineTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// §1.3 row: errlog -- ADR-60 P2: both writers (pfb_logger()'s $elog and
-	// the pfb_open_sqlite() bypass) are always stamped now.
+	// §1.3 row: errlog -- ADR-60 P2: pfb_logger()'s $elog is always stamped now.
 	// -----------------------------------------------------------------------
 
 	public function testErrlogAndMainLogBothStampedSameFormat(): void
@@ -210,175 +202,6 @@ final class LogTimestampBaselineTest extends TestCase
 			$errWritten,
 			'a logtype-2 write must land the IDENTICAL stamped line in both log and errlog'
 		);
-	}
-
-	public function testErrlogBypassWriteAlwaysStamped(): void
-	{
-		$errlog = $this->tempFile('pfb_errlog_bypass_');
-		$dir = $this->tempFile('pfb_sqlite_dir_');
-		unlink($dir);
-		mkdir($dir);
-		$this->saved['ip_cache'] = array_key_exists('ip_cache', $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb']['ip_cache'] : FALSE;
-		$this->saved['sqlite_timeout'] = array_key_exists('sqlite_timeout', $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb']['sqlite_timeout'] : FALSE;
-		$this->saved['errlog'] = array_key_exists('errlog', $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb']['errlog'] : FALSE;
-		$GLOBALS['pfb']['ip_cache'] = $dir;
-		$GLOBALS['pfb']['sqlite_timeout'] = 1;
-		$GLOBALS['pfb']['errlog'] = $errlog;
-
-		try {
-			$this->assertFalse(pfb_open_sqlite(7, 'Query ip cache'), 'an SQLite directory path must fail open and exercise the errlog bypass');
-		} finally {
-			rmdir($dir);
-		}
-
-		$written = (string) file_get_contents($errlog);
-		$lines = array_values(array_filter(explode("\n", $written), static fn (string $line): bool => $line !== ''));
-		$this->assertCount(2, $lines, "the failed first and second SQLite opens must both log a stamped line; got: {$written}");
-		foreach ($lines as $line) {
-			$this->assertMatchesRegularExpression(
-				'/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} DNSBL_SQL: Failed to open DB(?: 2nd attempt)? - Query ip cache$/',
-				$line,
-				"the pfb_open_sqlite() bypass write must carry a real ISO timestamp now; got: {$line}"
-			);
-		}
-	}
-
-	// -----------------------------------------------------------------------
-	// §1.3 row: ip_blocklog/ip_permitlog/ip_matchlog -- pfb_filterlog_timestamp()'s
-	// 'BSD' branch year-infers, 'syslog' keeps its already-real year.
-	// -----------------------------------------------------------------------
-
-	public function testFilterlogBsdBranchYearInfersFromNow(): void
-	{
-		// A classic BSD syslog triple has no year field at all -- infer it from $now.
-		// A line timestamped for "today" (a few hours before $now, the live-tailing
-		// daemon's normal case) must pick $now's own year, no rollback.
-		$now = strtotime('2026-07-08 10:00:00 UTC');
-		$f = ['Jul', '8', '07:00:00'];
-
-		$ts_formatted = pfb_filterlog_timestamp($f, 'BSD', $now);
-
-		$this->assertSame('2026-07-08 07:00:00', $ts_formatted, 'BSD triple must year-infer against $now, unrolled');
-	}
-
-	public function testFilterlogSyslogBranchKeepsRealYear(): void
-	{
-		// A synthetic RFC-5424 timestamp field -- it DOES carry a year, verbatim.
-		$f = [1 => '2024-11-05T13:30:45+00:00'];
-		$this->assertStringContainsString('2024', $f[1], 'fixture sanity: the RFC-5424 source must carry a year');
-
-		$ts_formatted = pfb_filterlog_timestamp($f, 'syslog', time());
-
-		$this->assertSame('2024-11-05 13:30:45', $ts_formatted, "the 'syslog' branch must keep \$f[1]'s real year verbatim, not discard it");
-	}
-
-	/**
-	 * issue #1006: a malformed RFC-5424 $f[1] must fall back to
-	 * pfb_log_iso_timestamp()'s "now", never stamp 1970 -- an unguarded
-	 * strtotime()===FALSE previously fed date() a FALSE (=> 0) timestamp,
-	 * which the age-cutoff (Phase 6) would then treat as always-expired,
-	 * silently dropping a genuinely recent line.
-	 */
-	public function testFilterlogSyslogBranchUnparseableFallsBackToIsoNow(): void
-	{
-		$f = [1 => 'not-a-valid-rfc5424-timestamp'];
-		$this->assertFalse(strtotime($f[1]), 'fixture sanity: the garbage $f[1] must fail to parse (FALSE)');
-
-		$ts_formatted = pfb_filterlog_timestamp($f, 'syslog', time());
-
-		$this->assertMatchesRegularExpression(
-			'/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/',
-			$ts_formatted,
-			"the FALSE-parse fallback must be pfb_log_iso_timestamp()'s ISO-8601 \"now\" shape"
-		);
-		$this->assertStringStartsNotWith('1970-01-01', $ts_formatted, 'must never silently stamp the Unix epoch on a parse failure');
-	}
-
-	/**
-	 * Hostile-input row (a): a real RFC-5424 timestamp spanning a year
-	 * boundary must parse to EXACTLY that year -- never inferred.
-	 */
-	public function testFilterlogSyslogBranchPreservesYearAcrossBoundary(): void
-	{
-		$f = [1 => '2025-12-31T23:59:59+00:00'];
-
-		$ts_formatted = pfb_filterlog_timestamp($f, 'syslog', time());
-
-		$this->assertSame(
-			'2025-12-31 23:59:59',
-			$ts_formatted,
-			'a syslog line spanning a year boundary must keep its verbatim source year, never year-inferred'
-		);
-	}
-
-	/**
-	 * Hostile-input row (c): a December BSD line read in January (the classic
-	 * yearless-BSD-syslog case) must roll back exactly one year.
-	 */
-	public function testFilterlogBsdBranchDecemberReadInJanuaryRollsBackYear(): void
-	{
-		$now = strtotime('2026-01-05 10:00:00 UTC');
-		$f = ['Dec', '31', '23:00:00'];
-
-		$naiveTs = strtotime("{$f[0]} {$f[1]} {$f[2]}", $now);
-		$this->assertGreaterThan($now + 6 * 3600, $naiveTs, 'fixture sanity: the naive same-year parse must land in the future');
-
-		$ts_formatted = pfb_filterlog_timestamp($f, 'BSD', $now);
-
-		$this->assertSame('2025-12-31 23:00:00', $ts_formatted, 'a December BSD line read in January must roll back exactly one year');
-	}
-
-	/**
-	 * Adversarial review nitpick (PR #1005): the '6*3600' skew-tolerance boundary
-	 * itself (a value beyond the ADR's literal "roll back if in the future" text,
-	 * added to avoid misreading a same-day line near midnight/DST as "next year")
-	 * had no test pinning its exact edge. Reproduces the full production formula
-	 * on both sides of the threshold, same $bsd_now, only the BSD line's time
-	 * differing by +/- 1 minute around exactly 6 hours ahead.
-	 */
-	public function testFilterlogBsdBranchSixHourSkewToleranceBoundary(): void
-	{
-		$bsdNow = strtotime('2026-07-08 12:00:00 UTC');
-
-		// 5h59m ahead: AT/under tolerance -- no rollback, current year kept.
-		$this->assertSame(
-			'2026-07-08 17:59:00',
-			pfb_filterlog_timestamp(['Jul', '8', '17:59:00'], 'BSD', $bsdNow),
-			'just under the 6h tolerance must NOT roll back the year'
-		);
-
-		// 6h01m ahead: OVER tolerance -- the guard fires and rolls back a year
-		// (the heuristic applies uniformly, not only at a literal Dec/Jan boundary --
-		// a documented, already-shipped characteristic, pinned here, not redesigned).
-		$this->assertSame(
-			'2025-07-08 18:01:00',
-			pfb_filterlog_timestamp(['Jul', '8', '18:01:00'], 'BSD', $bsdNow),
-			'just over the 6h tolerance must roll back the year'
-		);
-	}
-
-	/**
-	 * Hostile-input row (d): unparseable BSD fields must never raise a PHP
-	 * warning/fatal -- the daemon falls back to pfb_log_iso_timestamp()'s "now".
-	 */
-	public function testFilterlogBsdBranchUnparseableFallsBackToIsoNow(): void
-	{
-		$warnings = [];
-		set_error_handler(function ($errno, $errstr) use (&$warnings) {
-			$warnings[] = $errstr;
-			return true;
-		});
-		$f = ['Foo', '99', '99:99:99'];
-		$ts_formatted = pfb_filterlog_timestamp($f, 'BSD', time());
-		restore_error_handler();
-
-		$this->assertSame([], $warnings, 'pfb_filterlog_timestamp() on garbage BSD fields must never raise a PHP warning');
-		$this->assertMatchesRegularExpression(
-			'/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/',
-			$ts_formatted,
-			"the FALSE-parse fallback must be pfb_log_iso_timestamp()'s ISO-8601 \"now\" shape"
-		);
-		$this->assertStringStartsNotWith('1970-01-01', $ts_formatted, 'must never silently stamp the Unix epoch on a parse failure');
 	}
 
 	// -----------------------------------------------------------------------

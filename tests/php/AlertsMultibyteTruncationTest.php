@@ -5,6 +5,8 @@ declare(strict_types=1);
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/support/CheckListedStandIn.php';
+
 /**
  * issue #1815: the 10 byte-substr() display-truncation sites in
  * pfblockerng_alerts.php's row builders (convert_dnsbl_log / convert_dns_reply_log /
@@ -40,9 +42,7 @@ use PHPUnit\Framework\TestCase;
  * printed output via ob_start()/ob_get_clean() -- never asserts against a
  * hand-built string. Harness combines AlertsRowOutputEncodingTest's dnsbl globals,
  * AlertsDnsReplyWhitelistTypeTest's dns-reply globals, and
- * AlertsIpConvertPrefetchParityTest/AlertsIpUnlockIconTest's real fixture-dir IP
- * harness (find/grep exec() calls against a temp sandbox, no mocking of the lookup
- * layer) into one setUp() so all three builders are available to every test method.
+ * AlertsIpUnlockIconTest's IP fixtures into one setUp() so all three builders are available to every test method.
  */
 #[CoversFunction('convert_dnsbl_log')]
 #[CoversFunction('convert_dns_reply_log')]
@@ -97,12 +97,6 @@ final class AlertsMultibyteTruncationTest extends TestCase
 		] as $d) {
 			mkdir($d, 0777, TRUE);
 		}
-		// Keeps multi-glob dirs non-empty so grep's output carries the "path:" prefix
-		// (see AlertsIpConvertPrefetchParityTest's setUp() for the full rationale).
-		file_put_contents("{$this->nativedir}/NativePlaceholder.txt", "placeholder\n");
-		file_put_contents("{$this->matchdir}/MatchPlaceholder.txt", "placeholder\n");
-		file_put_contents("{$this->matchgendir}/MatchGenPlaceholder.txt", "placeholder\n");
-		file_put_contents("{$this->aliasdir}/AliasPlaceholder.txt", "10.0.0.3\n");
 
 		$GLOBALS['pfb'] = [
 			'filterlogentries' => FALSE,
@@ -149,12 +143,14 @@ final class AlertsMultibyteTruncationTest extends TestCase
 		$GLOBALS['ipfilterlimit']            = FALSE;
 		$GLOBALS['ipfilterlimitentries']     = 0;
 
-		pfb_ip_render_memos_reset();
+		$GLOBALS['pfb_test_core_call'] = pfb_test_core_listed($this->denydir);
 	}
 
 	protected function tearDown(): void
 	{
-		pfb_ip_render_memos_reset();
+		unset($GLOBALS['pfb_test_core_call']);
+		$memo = &pfb_ip_render_memo();
+		$memo = [];
 
 		foreach ($this->savedGlobals as $g => $v) {
 			if ($v === null) {
@@ -281,7 +277,7 @@ final class AlertsMultibyteTruncationTest extends TestCase
 
 	/**
 	 * Raw, PRE-reorder $fields row -- same 22-element shape/reference as
-	 * AlertsIpConvertPrefetchParityTest::rawFields() / AlertsIpUnlockIconTest::rawFields().
+	 * AlertsIpUnlockIconTest::rawFields().
 	 */
 	private function ipRawFields(array $overrides): array
 	{
@@ -443,7 +439,7 @@ final class AlertsMultibyteTruncationTest extends TestCase
 		$this->assertStringContainsString('é', $html);
 	}
 
-	/** "Still-listed" shape (AlertsIpConvertPrefetchParityTest case 1): the reported IP is
+	/** "Still-listed" shape (AlertsIpAttributionTest): the reported IP is
 	 * still an exact line in its OWN logged feed file, so $feed_new stays empty and only
 	 * the logged $fields[15] (site 9) is exercised. */
 	public function test_row09_ip_feed_name_truncation_keeps_multibyte_char_whole(): void
@@ -464,7 +460,7 @@ final class AlertsMultibyteTruncationTest extends TestCase
 		$this->assertStringContainsString('é', $html);
 	}
 
-	/** "Moved-feed" shape (AlertsIpConvertPrefetchParityTest case 3): the logged feed name
+	/** "Moved-feed" shape (AlertsIpAttributionTest): the logged feed name
 	 * has no on-disk file, forcing the attribution seam's miss path to re-locate the IP
 	 * under a DIFFERENT feed file -- driving $feed_new (site 10) non-empty for real. */
 	public function test_row10_ip_feed_new_truncation_keeps_multibyte_char_whole(): void

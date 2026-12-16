@@ -94,15 +94,6 @@ final class CoreFolderReadsTest extends TestCase
 
 	/** Reads that #4337 (firewall events and Reports through Core) removes with the code they sit in. */
 	private const REPORTS = [
-		self::PKG . 'pfblockerng.inc :: pfb_asn_lookup :: $pfb[\'geoipshare\']',
-		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'dbdir\']',	// the published lists' digest Core writes there
-		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'geoipshare\']',
-		self::PKG . 'pfblockerng.inc :: pfb_filter_service :: $pfb[\'dnslog\']',
-		self::PKG . 'pfblockerng.inc :: pfb_filter_service :: $pfb[\'dnsreplylog\']',
-		self::PKG . 'pfblockerng.inc :: pfb_geoip_generation_read_lock :: $pfb[\'ccdir\']',
-		self::PKG . 'pfblockerng.inc :: find_reported_header :: $pfb[\'ccdir\']',
-		self::PKG . 'pfblockerng.inc :: pfb_find_reported_headers :: $pfb[\'ccdir\']',
-		self::PKG . 'pfblockerng.inc :: pfb_ip_render_query :: $pfb[\'ccdir\']',
 		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'dnslog\']',
 		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'dnsreplylog\']',
 	];
@@ -143,12 +134,9 @@ final class CoreFolderReadsTest extends TestCase
 	private const LINES = [
 		self::PKG . 'pfblockerng.inc :: (top level) :: usr/local/share/pfb_core' => 4,
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: pfblockerng_asn.txt' => 2,
-		self::PKG . 'pfblockerng.inc :: pfb_geoip_generation_read_lock :: $pfb[\'ccdir\']' => 2,
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'corelogdir\']' => 6,
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'coreshare\']' => 2,
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'corelogdir\']' => 3,
-		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'dbdir\']' => 1,
-		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'geoipshare\']' => 2,
 		self::PKG . 'pfblockerng.sh :: (shell) :: usr/local/share/GeoIP' => 2,
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dnsbl.log' => 2,
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dns_reply.log' => 2,

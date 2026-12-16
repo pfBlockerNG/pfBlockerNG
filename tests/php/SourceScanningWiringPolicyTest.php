@@ -15,7 +15,6 @@ use PHPUnit\Framework\TestCase;
 final class SourceScanningWiringPolicyTest extends TestCase
 {
 	private const SOURCE_EXECUTION = [
-		'AlertDetailsCsvFieldTest.php',
 		'AlertsAsnCsvTest.php',
 		'AlertsCustomlistIdnRecognitionTest.php',
 		'AlertsDnsblFeedGroupCellGroupingTest.php',
@@ -25,7 +24,6 @@ final class SourceScanningWiringPolicyTest extends TestCase
 		'AlertsFeedMatchCellGroupingTest.php',
 		'AlertsFilterFieldsInitTest.php',
 		'AlertsFreshTopBlockTest.php',
-		'AlertsIpConvertPrefetchParityTest.php',
 		'AlertsIpUnlockIconTest.php',
 		'AlertsMultibyteTruncationTest.php',
 		'AlertsPieBlockAndStatsGuardTest.php',
@@ -45,7 +43,6 @@ final class SourceScanningWiringPolicyTest extends TestCase
 		'FeedsCustomOutputEncodingTest.php',
 		'FeedsUrlCompareAltHeaderUndefinedKeyTest.php',
 		'FeedsUrlCompareIconRenderTest.php',
-		'FilterlogFieldGuardTest.php',
 		'FreshConfigNullGuardCloseoutTest.php',
 		'HooksSanitizeIngestionTest.php',
 		'InstallGeneralToIpMigrationTest.php',
@@ -85,7 +82,6 @@ final class SourceScanningWiringPolicyTest extends TestCase
 		'EditHooksPageWiringTest.php',
 		'EditHooksSyntaxHighlightWiringTest.php',
 		'GeneralAllowlistEditorWiringTest.php',
-		'GeoipContinentCatStderrGuardTest.php',
 		'GeoipDocLinkTest.php',
 		'IpSuppressionEditorWiringTest.php',
 		'LintEndpointWiringTest.php',

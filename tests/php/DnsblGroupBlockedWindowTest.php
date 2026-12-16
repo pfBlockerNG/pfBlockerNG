@@ -133,7 +133,7 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 	 */
 	private function collect(?string $since, array $hidden): array
 	{
-		$line = static fn (string $date, string $group, string $mode = 'DNSBL'): string => "DNSBL-python,{$date},blocked.example,192.0.2.1,Python,{$mode}," . pfb_csv_field($group) . ",blocked.example,Feed,+,A\n";
+		$line = static fn (string $date, string $group, string $mode = 'DNSBL'): string => "DNSBL-python,{$date},blocked.example,192.0.2.1,Python,{$mode},\"{$group}\",blocked.example,Feed,+,A\n";
 		$log = $this->tempFile('pfb_gp_dnsbl_');
 		file_put_contents(
 			$log,

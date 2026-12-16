@@ -7,7 +7,7 @@ declare(strict_types=1);
  * dispatch (`if (isset($argv[1])) {`). Mirrors tests/php/bootstrap.php's
  * essential doubles/sandbox wiring, but does NOT require bootstrap.php --
  * its step 4 defuses $argv, which would keep the dispatch dormant here too.
- * Usage: php cli_dispatch_entry.php <verb>  (verb: dnsbl|index|filterlog)
+ * Usage: php cli_dispatch_entry.php <verb>  (verb: aliastables, ...)
  */
 
 // 1. Forward the verb as the production dispatch expects it (argv[0] is the
@@ -47,10 +47,7 @@ $GLOBALS['config'] = [];
 config_set_path('installedpackages/pfblockerngdnsblsettings/config/0',
 	['global_log_mode' => 'override', 'global_log' => 'enabled']);
 
-// issue #3041: the 'filterlog' branch's missing-/var/log/filter.log guard calls
-// logger()/localize_text() -- CE-compat shims defined only inside
-// pfblockerng_extra.inc, which pfblockerng.inc's own top-of-file file_exists()
-// guard never finds off-appliance. Preload them BEFORE the dispatch can fire.
+// pfblockerng.inc's own file_exists() guard never finds its extras file (PfbConfig and the rest) off-appliance: load it first.
 require_once dirname(__DIR__, 3) . '/src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc';
 
 // Load the real file unmodified. The dispatch fires mid-include (this is the

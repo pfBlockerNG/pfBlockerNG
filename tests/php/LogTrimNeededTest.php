@@ -77,7 +77,7 @@ final class LogTrimNeededTest extends TestCase
 	{
 		$this->seedLines(8);
 		$this->assertFalse(
-			pfb_log_trim_needed(10, 0, $this->tmpFile, 'log', 0),
+			pfb_log_trim_needed(10, 0, $this->tmpFile, 0),
 			'8 lines under a 10-line cap must not need a trim -- the redundant-rewrite elision'
 		);
 	}
@@ -86,7 +86,7 @@ final class LogTrimNeededTest extends TestCase
 	{
 		$this->seedLines(12);
 		$this->assertTrue(
-			pfb_log_trim_needed(10, 0, $this->tmpFile, 'log', 0),
+			pfb_log_trim_needed(10, 0, $this->tmpFile, 0),
 			'12 lines over a 10-line cap must need a trim'
 		);
 	}
@@ -99,7 +99,7 @@ final class LogTrimNeededTest extends TestCase
 	{
 		$this->seedLines(12); // 1.2x of 10
 		$this->assertFalse(
-			pfb_log_trim_needed(10, 0, $this->tmpFile, 'log', 50),
+			pfb_log_trim_needed(10, 0, $this->tmpFile, 50),
 			'12 lines (1.2x cap) under the 1.5x high-water must not need a trim'
 		);
 	}
@@ -108,7 +108,7 @@ final class LogTrimNeededTest extends TestCase
 	{
 		$this->seedLines(16); // 1.6x of 10
 		$this->assertTrue(
-			pfb_log_trim_needed(10, 0, $this->tmpFile, 'log', 50),
+			pfb_log_trim_needed(10, 0, $this->tmpFile, 50),
 			'16 lines (1.6x cap) over the 1.5x high-water must need a trim'
 		);
 	}
@@ -121,7 +121,7 @@ final class LogTrimNeededTest extends TestCase
 	{
 		file_put_contents($this->tmpFile, $this->daysAgo(5) . " a\n");
 		$this->assertFalse(
-			pfb_log_trim_needed('nolimit', 10, $this->tmpFile, 'log', 0),
+			pfb_log_trim_needed('nolimit', 10, $this->tmpFile, 0),
 			'margin=0: unexpired head must not need a trim (identical to #1052)'
 		);
 	}
@@ -130,7 +130,7 @@ final class LogTrimNeededTest extends TestCase
 	{
 		file_put_contents($this->tmpFile, $this->daysAgo(15) . " a\n");
 		$this->assertTrue(
-			pfb_log_trim_needed('nolimit', 10, $this->tmpFile, 'log', 0),
+			pfb_log_trim_needed('nolimit', 10, $this->tmpFile, 0),
 			'margin=0: expired head must need a trim (identical to #1052)'
 		);
 	}
@@ -143,7 +143,7 @@ final class LogTrimNeededTest extends TestCase
 	{
 		file_put_contents($this->tmpFile, $this->daysAgo(12) . " a\n"); // cap=10, window=15
 		$this->assertFalse(
-			pfb_log_trim_needed('nolimit', 10, $this->tmpFile, 'log', 50),
+			pfb_log_trim_needed('nolimit', 10, $this->tmpFile, 50),
 			'margin=50: a 12-day head under the 15-day window must not need a trim'
 		);
 	}
@@ -152,7 +152,7 @@ final class LogTrimNeededTest extends TestCase
 	{
 		file_put_contents($this->tmpFile, $this->daysAgo(20) . " a\n"); // cap=10, window=15
 		$this->assertTrue(
-			pfb_log_trim_needed('nolimit', 10, $this->tmpFile, 'log', 50),
+			pfb_log_trim_needed('nolimit', 10, $this->tmpFile, 50),
 			'margin=50: a 20-day head over the 15-day window must need a trim'
 		);
 	}
@@ -165,7 +165,7 @@ final class LogTrimNeededTest extends TestCase
 	{
 		$this->seedAgedLines(0, 0, 5); // 5 fresh lines; cap=10, age-cap=10 days
 		$this->assertFalse(
-			pfb_log_trim_needed(10, 10, $this->tmpFile, 'log', 0),
+			pfb_log_trim_needed(10, 10, $this->tmpFile, 0),
 			'5 fresh lines under a 10-line cap with an unexpired head must not fire'
 		);
 	}
@@ -178,7 +178,7 @@ final class LogTrimNeededTest extends TestCase
 		// unparseable-first-line fallthrough.
 		$this->seedAgedLines(0, 0, 12); // 12 fresh lines > 10-line cap
 		$this->assertTrue(
-			pfb_log_trim_needed(10, 10, $this->tmpFile, 'log', 0),
+			pfb_log_trim_needed(10, 10, $this->tmpFile, 0),
 			'line cap alone exceeding must fire regardless of a fresh (unexpired) age head'
 		);
 	}
@@ -187,7 +187,7 @@ final class LogTrimNeededTest extends TestCase
 	{
 		$this->seedAgedLines(1, 15, 2); // 3 total lines (well under cap); head 15d old > 10d age-cap
 		$this->assertTrue(
-			pfb_log_trim_needed(10, 10, $this->tmpFile, 'log', 0),
+			pfb_log_trim_needed(10, 10, $this->tmpFile, 0),
 			'age cap alone exceeding must fire regardless of line count'
 		);
 	}
@@ -203,7 +203,7 @@ final class LogTrimNeededTest extends TestCase
 		// age: head 12d old, cap=10d -> window=15d; 12<15, not expired.
 		$this->seedAgedLines(1, 12, 10);
 		$this->assertFalse(
-			pfb_log_trim_needed(10, 10, $this->tmpFile, 'log', 50),
+			pfb_log_trim_needed(10, 10, $this->tmpFile, 50),
 			'neither the 1.2x-cap line count nor the 12d/15d-window age head must fire'
 		);
 	}
@@ -212,7 +212,7 @@ final class LogTrimNeededTest extends TestCase
 	{
 		$this->seedAgedLines(0, 0, 17); // 17 lines > 1.5x10=15; head is TODAY (well within any age window)
 		$this->assertTrue(
-			pfb_log_trim_needed(10, 10, $this->tmpFile, 'log', 50),
+			pfb_log_trim_needed(10, 10, $this->tmpFile, 50),
 			'the line cap exceeding its own 1.5x high-water must fire even with a fresh age head'
 		);
 	}
@@ -221,7 +221,7 @@ final class LogTrimNeededTest extends TestCase
 	{
 		$this->seedAgedLines(1, 20, 4); // 5 total lines, well under 15 high-water; head 20d > 15d window
 		$this->assertTrue(
-			pfb_log_trim_needed(10, 10, $this->tmpFile, 'log', 50),
+			pfb_log_trim_needed(10, 10, $this->tmpFile, 50),
 			'the age head exceeding its own 15-day window must fire even with a small line count'
 		);
 	}
@@ -234,7 +234,7 @@ final class LogTrimNeededTest extends TestCase
 	public function testAbsurdLogMaxDoesNotCrashAndReturnsFalseForNormalFile(): void
 	{
 		$this->seedLines(5);
-		$result = pfb_log_trim_needed(PHP_INT_MAX, 0, $this->tmpFile, 'log', 50);
+		$result = pfb_log_trim_needed(PHP_INT_MAX, 0, $this->tmpFile, 50);
 		$this->assertFalse($result, 'an absurd cap must never fire for a normal-sized file, and must not throw');
 	}
 
@@ -247,7 +247,7 @@ final class LogTrimNeededTest extends TestCase
 	{
 		$missing = $this->tmpFile . '-does-not-exist';
 		$this->assertTrue(
-			pfb_log_trim_needed(10, 0, $missing, 'log', 0),
+			pfb_log_trim_needed(10, 0, $missing, 0),
 			'an unopenable log path with a line cap active must fire the trim guard, never skip it'
 		);
 	}
@@ -266,7 +266,7 @@ final class LogTrimNeededTest extends TestCase
 	{
 		file_put_contents($this->tmpFile, $this->daysAgo(100) . " x\n");
 		$result = $this->assertNoPhpWarning(
-			fn () => pfb_log_trim_needed('nolimit', 3650000, $this->tmpFile, 'log', PHP_INT_MAX)
+			fn () => pfb_log_trim_needed('nolimit', 3650000, $this->tmpFile, PHP_INT_MAX)
 		);
 		$this->assertFalse($result, 'PHP_INT_MAX margin must clamp to 1000% inside the internal age call too');
 	}
@@ -279,7 +279,7 @@ final class LogTrimNeededTest extends TestCase
 	{
 		$this->seedLines(10); // exactly at cap
 		$this->assertFalse(
-			pfb_log_trim_needed(10, 0, $this->tmpFile, 'log', -5),
+			pfb_log_trim_needed(10, 0, $this->tmpFile, -5),
 			'-5 must resolve to margin=0, not a literal negative margin that lowers the high-water'
 		);
 	}
@@ -289,7 +289,7 @@ final class LogTrimNeededTest extends TestCase
 	{
 		$this->seedLines(12); // over a 10-line cap even at margin=0
 		$this->assertTrue(
-			pfb_log_trim_needed(10, 0, $this->tmpFile, 'log', ['50']),
+			pfb_log_trim_needed(10, 0, $this->tmpFile, ['50']),
 			'an array raw margin must fall back to 0, not TypeError'
 		);
 	}
@@ -308,6 +308,6 @@ final class LogTrimNeededTest extends TestCase
 	public function testHostileOversizedStringRawMarginClampsHighWaterToBoundary(int $lineCount, bool $expected): void
 	{
 		$this->seedLines($lineCount);
-		$this->assertSame($expected, pfb_log_trim_needed(10, 0, $this->tmpFile, 'log', '999999999'));
+		$this->assertSame($expected, pfb_log_trim_needed(10, 0, $this->tmpFile, '999999999'));
 	}
 }

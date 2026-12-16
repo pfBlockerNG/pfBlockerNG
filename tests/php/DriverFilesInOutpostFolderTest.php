@@ -26,7 +26,7 @@ final class DriverFilesInOutpostFolderTest extends TestCase
 	public static function setUpBeforeClass(): void
 	{
 		global $pfb;
-		foreach (['outpostdir', 'core_settings_failed', 'core_revision_key', 'ip_cache', 'asn_cache'] as $key) {
+		foreach (['outpostdir', 'core_settings_failed', 'core_revision_key'] as $key) {
 			self::$loaded[$key] = $pfb[$key] ?? NULL;
 		}
 	}
@@ -71,8 +71,6 @@ final class DriverFilesInOutpostFolderTest extends TestCase
 		return [
 			'why Core was not told of a settings change' => ['core_settings_failed'],
 			"the settings revision's key"                => ['core_revision_key'],
-			"the filterlog's attribution cache"          => ['ip_cache'],
-			"the filterlog's ASN cache"                  => ['asn_cache'],
 		];
 	}
 

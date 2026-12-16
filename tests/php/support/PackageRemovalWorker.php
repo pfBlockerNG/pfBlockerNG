@@ -267,14 +267,6 @@ function worker_core_prelude(): void
 		}
 	}
 	write_config('Intermediate config write during package removal for pfBlockerNG.', FALSE, TRUE);
-	// Core then loads the package's include: its load-time block (pfblockerng.inc, "Create Firewall filter service") writes
-	// the rc script it finds missing. The proxy's rc script has no such writer.
-	$GLOBALS['pfb_test_rcfile_dir'] = rtrim(RCFILEPREFIX, '/');
-	foreach (['pfb_filter.sh' => 'pfb_filter_service'] as $rcfile => $writer) {
-		if (!file_exists(RCFILEPREFIX . $rcfile)) {
-			$writer();
-		}
-	}
 }
 
 /** install_package_xml()'s menu and service registration (pkg-utils.inc master 916-952), the seed's registered state. */
@@ -493,11 +485,10 @@ if (!is_file("{$state}/baseline.json")) {
 	// The baseline: what the last apply left behind while pfB-DNS served -- the proxy's rc script from the settings config.xml
 	// stores, and the services running (the DNSBL manifest went with #4303: Core's pfB-DNS serves its snapshot)
 	pfb_core_service();
-	pfb_filter_service();
 	file_put_contents("{$state}/baseline.json", json_encode([
 		'rc'  => (string) file_get_contents(PFB_DNS_PROXY_RCFILE),
 	], JSON_THROW_ON_ERROR));
-	foreach (['pfb_core', 'pfb_filter', 'squid', 'zeek'] as $running) {
+	foreach (['pfb_core', 'squid', 'zeek'] as $running) {
 		worker_service_up($running);
 	}
 }

@@ -5,14 +5,13 @@ declare(strict_types=1);
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/support/CheckListedStandIn.php';
+
 /**
  * issue #1369 (ADR-38 Amendment 3) -- ASN CSV-column coverage for the Alerts
  * page's IP-row converter.
  *
- * The internal pipe-delimited ASN blob (`pfb-core --mmdb-lookup asn`, formerly
- * pfblockerng.sh's iptoasn()) is replaced, on the IP feature-log write path,
- * by 3 plain CSV columns -- asn, asn_domain, asn_name -- CSV-escaped via
- * native fputcsv() (pfb_asn_csv_fields(), pfblockerng_extra.inc). The
+ * Core writes the ASN as 3 plain CSV columns -- asn, asn_domain, asn_name. The
  * owner's 2026-07-18 amendment to issue #1369 drops ALL back-compat for log
  * entries: convert_ip_log() parses ONLY the current 23-field feature-row /
  * 24-field Unified-row schema; any other field count -- including every
@@ -25,14 +24,12 @@ use PHPUnit\Framework\TestCase;
  *   View:      Block (non_unified) + Unified (24-field, leading event type)
  *   Family:    IPv4, IPv6
  *   ASN state: found, 'Unknown', null/missing metadata
- *   Text:      comma, quote, colon, Unicode, empty, CR/LF in asn_name/domain
+ *   Text:      comma, quote, colon, Unicode, empty in asn_name/domain
  *              -- round-trips through real fgetcsv() parsing, no bespoke
  *              escaping needed by the reader
  *   Consumers: Alerts table + tooltip (built from domain+name), ASN filter
  *
- * Harness mirrors AlertsIpConvertPrefetchParityTest's off-appliance load +
- * real-tmpdir technique (AlertsPageLoader.php; no mocking of the lookup
- * layer convert_ip_log() itself drives for the non-ASN parts of the row).
+ * The page's functions are loaded off the appliance (AlertsPageLoader.php).
  */
 #[CoversFunction('convert_ip_log')]
 #[CoversFunction('pfb_ip_log_row_schema_ok')]
@@ -80,15 +77,8 @@ final class AlertsAsnCsvTest extends TestCase
 		] as $d) {
 			mkdir($d, 0777, TRUE);
 		}
-		// Keeps nativedir/matchdir/matchgendir non-empty (avoids the shell literal-glob
-		// edge case on an otherwise-empty dir) -- same rationale as
-		// AlertsIpConvertPrefetchParityTest's setUp().
-		file_put_contents("{$this->nativedir}/NativePlaceholder.txt", "placeholder\n");
-		file_put_contents("{$this->matchdir}/MatchPlaceholder.txt", "placeholder\n");
-		file_put_contents("{$this->matchgendir}/MatchGenPlaceholder.txt", "placeholder\n");
-		file_put_contents("{$this->aliasdir}/AliasPlaceholder.txt", "10.0.0.3\n");
 		// The reported host is present in its logged feed, so the render never
-		// falls into find_reported_header()'s miss path -- irrelevant to the
+		// is looked up as moved -- irrelevant to the
 		// ASN column under test, kept simple/deterministic.
 		file_put_contents("{$this->denydir}/DefaultFeed.txt", "192.0.2.11\n2001:db8:dead::5\n");
 
@@ -129,12 +119,14 @@ final class AlertsAsnCsvTest extends TestCase
 		$GLOBALS['ipfilterlimit']       = FALSE;
 		$GLOBALS['ipfilterlimitentries'] = 0;
 
-		pfb_ip_render_memos_reset();
+		$GLOBALS['pfb_test_core_call'] = pfb_test_core_listed($this->denydir);
 	}
 
 	protected function tearDown(): void
 	{
-		pfb_ip_render_memos_reset();
+		unset($GLOBALS['pfb_test_core_call']);
+		$memo = &pfb_ip_render_memo();
+		$memo = [];
 
 		foreach ($this->savedGlobals as $g => $v) {
 			if ($v === null) {
@@ -151,7 +143,7 @@ final class AlertsAsnCsvTest extends TestCase
 	 * Build a raw, PRE-reorder, NEW-SCHEMA (22-element) $fields row -- the
 	 * exact non_unified shape the page's log reader delivers to
 	 * convert_ip_log() (dup marker already popped, timestamp still at [0]).
-	 * Same base as AlertsIpConvertPrefetchParityTest::rawFields(), extended
+	 * Same base as AlertsIpUnlockIconTest::rawFields(), extended
 	 * with the 2 new ASN columns at [20]/[21].
 	 */
 	private function rawFields(array $overrides): array
@@ -420,51 +412,19 @@ final class AlertsAsnCsvTest extends TestCase
 	// proving the writer+reader round trip end to end.
 	// -----------------------------------------------------------------------
 
-	/**
-	 * Build a raw CSV line the way pfb_daemon_filterlog() does (log fields,
-	 * then $details ending in pfb_asn_csv_fields()'s encoded tail), parse it
-	 * back with the SAME escape argument the page's read loop now uses, pop
-	 * the trailing dup marker (mirroring the non_unified read-loop caller),
-	 * and hand the result straight to convert_ip_log() -- exercising the
-	 * real write -> real CSV parse -> render pipeline for one row.
-	 */
-	private function renderFromRealAsnBlob(string $blob, array $overrides = []): array
+	/** Render a row whose three ASN columns are $asnCsv as Core writes them to the log, read back with the page's fgetcsv() arguments. */
+	private function renderLogged(string $asnCsv): array
 	{
-		$asnCsv = pfb_asn_csv_fields($blob);
-		$o = array_replace([
-			'ts' => '2026-07-18 00:00:00', 'rule' => 'rule1', 'int' => 'em0', 'fint' => 'WAN',
-			'action' => 'block', 'ver' => 4, 'protoid' => 'tcp', 'proto' => 'TCP',
-			'src' => '192.0.2.11', 'dst' => '198.51.100.1', 'sport' => '12345', 'dport' => '443',
-			'dir' => 'in', 'geoip' => 'US', 'alias' => 'pfB_Default_v4', 'eval' => '192.0.2.11',
-			'feed' => 'DefaultFeed', 'resolved' => '', 'client' => '',
-		], $overrides);
-
-		$line = implode(',', [
-			$o['ts'], $o['rule'], $o['int'], $o['fint'], $o['action'], $o['ver'], $o['protoid'], $o['proto'],
-			$o['src'], $o['dst'], $o['sport'], $o['dport'], $o['dir'], $o['geoip'], $o['alias'], $o['eval'],
-			$o['feed'], $o['resolved'], $o['client'],
-		]) . ',' . $asnCsv . ',+';
-
-		$fh = fopen('php://temp', 'r+');
-		$this->assertNotFalse($fh);
-		fwrite($fh, $line . "\n");
-		rewind($fh);
-		$fields = fgetcsv($fh, 0, ',', '"', '');
-		fclose($fh);
-		$this->assertNotFalse($fields, 'the synthetic line must parse as valid CSV');
-
-		$dup = array_pop($fields);	// mirrors the page's non_unified read loop
-		$this->assertSame('+', $dup);
-		$this->assertCount(22, $fields, 'fixture sanity: 22-element new non_unified schema after popping dup');
-
+		$line = '2026-07-18 00:00:00,rule1,em0,WAN,block,4,tcp,TCP,192.0.2.11,198.51.100.1,12345,443,in,US,pfB_Default_v4,192.0.2.11,DefaultFeed,,,'
+			. $asnCsv . ',+';
+		$fields = str_getcsv($line, ',', '"', '');
+		$this->assertSame('+', array_pop($fields));	// as the page's non_unified read loop pops it
 		return $this->render($fields, 'non_unified', 'Block');
 	}
 
 	public function testTextHandlingCommaInDomainRoundTripsAndRenders(): void
 	{
-		[, $html, $warnings] = $this->renderFromRealAsnBlob(
-			'|ASN:  AS64510 | domain:  ex,ample.com | name:  CommaOrg |'
-		);
+		[, $html, $warnings] = $this->renderLogged('AS64510,"ex,ample.com",CommaOrg');
 
 		$this->assertSame([], $warnings);
 		$this->assertStringContainsString('>AS64510<', $html);
@@ -473,9 +433,7 @@ final class AlertsAsnCsvTest extends TestCase
 
 	public function testTextHandlingQuoteInNameRoundTripsAndRenders(): void
 	{
-		[, $html, $warnings] = $this->renderFromRealAsnBlob(
-			'|ASN:  AS64511 | domain:  example.net | name:  "Quoted" Org |'
-		);
+		[, $html, $warnings] = $this->renderLogged('AS64511,example.net,"""Quoted"" Org"');
 
 		$this->assertSame([], $warnings);
 		$this->assertStringContainsString('>AS64511<', $html);
@@ -485,9 +443,7 @@ final class AlertsAsnCsvTest extends TestCase
 
 	public function testTextHandlingColonInNameRoundTripsAndRenders(): void
 	{
-		[, $html, $warnings] = $this->renderFromRealAsnBlob(
-			'|ASN:  AS64512 | domain:  example.org | name:  Org: EMEA Division |'
-		);
+		[, $html, $warnings] = $this->renderLogged('AS64512,example.org,"Org: EMEA Division"');
 
 		$this->assertSame([], $warnings);
 		$this->assertStringContainsString('>AS64512<', $html);
@@ -496,9 +452,7 @@ final class AlertsAsnCsvTest extends TestCase
 
 	public function testTextHandlingUnicodeInNameRoundTripsAndRenders(): void
 	{
-		[, $html, $warnings] = $this->renderFromRealAsnBlob(
-			'|ASN:  AS64513 | domain:  xn--ls8h.example | name:  Ünïcödé Örg 日本 |'
-		);
+		[, $html, $warnings] = $this->renderLogged('AS64513,xn--ls8h.example,"Ünïcödé Örg 日本"');
 
 		$this->assertSame([], $warnings);
 		$this->assertStringContainsString('>AS64513<', $html);
@@ -507,25 +461,11 @@ final class AlertsAsnCsvTest extends TestCase
 
 	public function testTextHandlingEmptyDomainAndNameRenderBlankTooltipSegments(): void
 	{
-		[, $html, $warnings] = $this->renderFromRealAsnBlob(
-			'|ASN:  AS64514 | domain:   | name:   |'
-		);
+		[, $html, $warnings] = $this->renderLogged('AS64514,,');
 
 		$this->assertSame([], $warnings);
 		$this->assertStringContainsString('>AS64514<', $html);
 		$this->assertStringContainsString('title="domain:   | name:  "', $html, 'empty domain/name must render as blank tooltip segments, not warnings/placeholders');
-	}
-
-	public function testTextHandlingCrLfInNameRoundTripsAsNormalizedSpace(): void
-	{
-		[, $html, $warnings] = $this->renderFromRealAsnBlob(
-			"|ASN:  AS64515 | domain:  example.io | name:  Line One\r\nLine Two |"
-		);
-
-		$this->assertSame([], $warnings);
-		$this->assertStringContainsString('>AS64515<', $html);
-		$this->assertStringContainsString('Line One Line Two', $html, 'CR/LF in the name must have been normalized to a space before it ever reached the log');
-		$this->assertStringNotContainsString("Line One\r\nLine Two", $html);
 	}
 
 	// -----------------------------------------------------------------------

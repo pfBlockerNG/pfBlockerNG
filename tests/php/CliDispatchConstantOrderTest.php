@@ -9,7 +9,7 @@ use PHPUnit\Framework\TestCase;
  * (unlike functions/enums). The CLI dispatch (`if (isset($argv[1])) {`) calls
  * pfb_global() mid-file; a dispatch-referenced constant declared BELOW it is
  * undefined when the dispatch runs, fatalling every CLI invocation
- * (pfblockerng.inc filterlog|dnsbl|index). issue #3304: the guarded
+ * (pfblockerng.inc aliastables|dns_cert|...). issue #3304: the guarded
  * `if (!defined('X')) { define('X', ...); }` form runs mid-include the same way,
  * so it is held to the same order.
  */
@@ -64,8 +64,8 @@ final class CliDispatchConstantOrderTest extends TestCase
 	}
 
 	/**
-	 * Given a bare CLI invocation of the real pfblockerng.inc ('filterlog', the
-	 *   IP filter daemon verb) with no dispatch-defusing bootstrap involved,
+	 * Given a bare CLI invocation of the real pfblockerng.inc ('aliastables', which
+	 *   pfb_core's rc stop runs) with no dispatch-defusing bootstrap involved,
 	 * When the include reaches the dispatch and it calls pfb_global(),
 	 * Then the process exits 0 with no fatal error -- reproduces issue #3041's
 	 *   64 red-smoke hits verbatim (pre-fix: exit 255, "Undefined constant
@@ -80,7 +80,7 @@ final class CliDispatchConstantOrderTest extends TestCase
 		$status = 0;
 		$timeout = (string) ($GLOBALS['pfb']['timeout'] ?? '/usr/bin/timeout');
 		exec(escapeshellarg($timeout) . ' -s TERM -k 2 ' . self::SALVAGE_SECONDS . ' ' .
-			escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($runner) . ' filterlog 2>&1', $output, $status);
+			escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($runner) . ' aliastables 2>&1', $output, $status);
 		$rendered = implode("\n", $output);
 
 		$this->assertSame(0, $status, "CLI dispatch entry must exit 0, got {$status}:\n{$rendered}");

@@ -5,6 +5,8 @@ declare(strict_types=1);
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/support/CheckListedStandIn.php';
+
 /**
  * Issue #4164 -- how the Alerts page renders a drop by the CrowdSec bouncer's rule, which the filterlog daemon logs under the
  * bouncer's table with CrowdSec as the feed and the matched entry Unknown.
@@ -69,12 +71,14 @@ final class AlertsCrowdsecRowTest extends TestCase
 		$GLOBALS['dup'] = ['Block' => 0];
 		$GLOBALS['ipfilterlimit'] = FALSE;
 		$GLOBALS['ipfilterlimitentries'] = 0;
-		pfb_ip_render_memos_reset();
+		$GLOBALS['pfb_test_core_call'] = pfb_test_core_listed("{$this->tmpDir}/deny");
 	}
 
 	protected function tearDown(): void
 	{
-		pfb_ip_render_memos_reset();
+		unset($GLOBALS['pfb_test_core_call']);
+		$memo = &pfb_ip_render_memo();
+		$memo = [];
 		foreach ($this->savedGlobals as $g => $v) {
 			if ($v === NULL) {
 				unset($GLOBALS[$g]);

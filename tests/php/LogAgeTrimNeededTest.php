@@ -54,7 +54,7 @@ final class LogAgeTrimNeededTest extends TestCase
 	{
 		file_put_contents($this->tmpFile, $this->daysAgo(5) . " fresh-enough\n");
 		$this->assertFalse(
-			pfb_log_age_trim_needed($this->tmpFile, 10, 'log', 0),
+			pfb_log_age_trim_needed($this->tmpFile, 10, 0),
 			'margin=0: a 5-day-old first line under a 10-day cap must not need a pass'
 		);
 	}
@@ -64,7 +64,7 @@ final class LogAgeTrimNeededTest extends TestCase
 	{
 		file_put_contents($this->tmpFile, $this->daysAgo(15) . " too-old\n");
 		$this->assertTrue(
-			pfb_log_age_trim_needed($this->tmpFile, 10, 'log', 0),
+			pfb_log_age_trim_needed($this->tmpFile, 10, 0),
 			'margin=0: a 15-day-old first line past a 10-day cap must need a pass'
 		);
 	}
@@ -76,7 +76,7 @@ final class LogAgeTrimNeededTest extends TestCase
 		// but still inside the widened window.
 		file_put_contents($this->tmpFile, $this->daysAgo(12) . " past-cap-in-window\n");
 		$this->assertFalse(
-			pfb_log_age_trim_needed($this->tmpFile, 10, 'log', 50),
+			pfb_log_age_trim_needed($this->tmpFile, 10, 50),
 			'margin=50: a 12-day-old first line (cap=10, window=15) must not need a pass'
 		);
 	}
@@ -86,7 +86,7 @@ final class LogAgeTrimNeededTest extends TestCase
 	{
 		file_put_contents($this->tmpFile, $this->daysAgo(20) . " past-window\n");
 		$this->assertTrue(
-			pfb_log_age_trim_needed($this->tmpFile, 10, 'log', 50),
+			pfb_log_age_trim_needed($this->tmpFile, 10, 50),
 			'margin=50: a 20-day-old first line (cap=10, window=15) must need a pass'
 		);
 	}
@@ -96,7 +96,7 @@ final class LogAgeTrimNeededTest extends TestCase
 	{
 		file_put_contents($this->tmpFile, '');
 		$this->assertTrue(
-			pfb_log_age_trim_needed($this->tmpFile, 10, 'log', 50),
+			pfb_log_age_trim_needed($this->tmpFile, 10, 50),
 			'an empty file must fall through to TRUE (let the no-op pass run)'
 		);
 	}
@@ -106,7 +106,7 @@ final class LogAgeTrimNeededTest extends TestCase
 	{
 		file_put_contents($this->tmpFile, "pre-ADR-60 legacy line, no timestamp\n");
 		$this->assertTrue(
-			pfb_log_age_trim_needed($this->tmpFile, 10, 'log', 50),
+			pfb_log_age_trim_needed($this->tmpFile, 10, 50),
 			'an unparseable/legacy first line must fall through to TRUE'
 		);
 	}
@@ -116,7 +116,7 @@ final class LogAgeTrimNeededTest extends TestCase
 	{
 		$missing = $this->tmpFile . '-does-not-exist';
 		$this->assertTrue(
-			pfb_log_age_trim_needed($missing, 10, 'log', 50),
+			pfb_log_age_trim_needed($missing, 10, 50),
 			'an unopenable path must fall through to TRUE'
 		);
 	}
@@ -136,7 +136,7 @@ final class LogAgeTrimNeededTest extends TestCase
 	{
 		file_put_contents($this->tmpFile, $this->daysAgo(100) . " x\n");
 		$result = $this->assertNoPhpWarning(
-			fn () => pfb_log_age_trim_needed($this->tmpFile, 3650000, 'log', PHP_INT_MAX)
+			fn () => pfb_log_age_trim_needed($this->tmpFile, 3650000, PHP_INT_MAX)
 		);
 		$this->assertFalse($result, 'PHP_INT_MAX margin must clamp to 1000%, never collapse the window to 0');
 	}
@@ -155,7 +155,7 @@ final class LogAgeTrimNeededTest extends TestCase
 	public function testHostileOversizedStringRawMarginClampsToBoundary(int $secondsAgo, bool $expected): void
 	{
 		file_put_contents($this->tmpFile, $this->secondsAgo($secondsAgo) . " x\n");
-		$this->assertSame($expected, pfb_log_age_trim_needed($this->tmpFile, 10, 'log', '999999999'));
+		$this->assertSame($expected, pfb_log_age_trim_needed($this->tmpFile, 10, '999999999'));
 	}
 
 	/**
@@ -167,7 +167,7 @@ final class LogAgeTrimNeededTest extends TestCase
 	{
 		file_put_contents($this->tmpFile, $this->secondsAgo(850000) . " x\n");
 		$this->assertFalse(
-			pfb_log_age_trim_needed($this->tmpFile, 10, 'log', -5),
+			pfb_log_age_trim_needed($this->tmpFile, 10, -5),
 			'-5 must resolve to margin=0, not a literal negative margin that shrinks the window'
 		);
 	}
@@ -177,7 +177,7 @@ final class LogAgeTrimNeededTest extends TestCase
 	{
 		file_put_contents($this->tmpFile, $this->daysAgo(15) . " x\n");
 		$this->assertTrue(
-			pfb_log_age_trim_needed($this->tmpFile, 10, 'log', ['50']),
+			pfb_log_age_trim_needed($this->tmpFile, 10, ['50']),
 			'an array raw margin must fall back to 0, not TypeError'
 		);
 	}

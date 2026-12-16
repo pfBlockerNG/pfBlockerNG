@@ -9225,44 +9225,11 @@ function pfb_log_trim_margin_pct($raw): int {
 	return 0;
 }
 
-// ADR-60 S2.1: where a log type's Y-m-d H:i:s timestamp lives in a line -- a
-// leading line-prefix for the free-text logs, else a fixed CSV field (verified
-// per writer: pfb_logger()/pfb_parse_fail_log()/Core's
-// rows).
-function pfb_log_age_field_mode(string $logtype): string {
-	switch ($logtype) {
-		case 'log':
-		case 'errlog':
-		case 'extraslog':
-			return 'prefix';
-		case 'dnslog':
-		case 'dnsreplylog':
-		case 'unilog':
-			return 'field1';
-		default: // ip_blocklog, ip_permitlog, ip_matchlog, ip_parse_err, dnsbl_parse_err
-			return 'field0';
-	}
-}
-
-// Extract + strictly validate the Y-m-d H:i:s timestamp at $field_mode's position
-// in $line ('prefix' = leading 19 chars; 'field0'/'field1' = the CSV column at
-// that index). NULL for anything not an exact, real timestamp -- a truncated,
-// garbled, or legacy pre-rework line is deliberately unparseable (ADR-60 S2.2
+// Extract + strictly validate the Y-m-d H:i:s timestamp a log line starts with (pfb_logger()). NULL for anything not an
+// exact, real timestamp -- a truncated, garbled, or legacy pre-rework line is deliberately unparseable (ADR-60 S2.2
 // "Unparseable line policy": treated as expired by the caller).
-function pfb_log_line_timestamp(string $line, string $field_mode): ?int {
-	switch ($field_mode) {
-		case 'field0':
-			$candidate = explode(',', $line, 2)[0];
-			break;
-		case 'field1':
-			$fields = explode(',', $line, 3);
-			$candidate = $fields[1] ?? '';
-			break;
-		default: // 'prefix'
-			$candidate = substr($line, 0, 19);
-			break;
-	}
-
+function pfb_log_line_timestamp(string $line): ?int {
+	$candidate = substr($line, 0, 19);
 	if (strlen($candidate) !== 19) {
 		return NULL;
 	}
@@ -9287,9 +9254,9 @@ function pfb_log_line_timestamp(string $line, string $field_mode): ?int {
 // there on is kept without re-checking. An unparseable/corrupted timestamp
 // counts as expired (safe: only ever runs on the already line-capped candidate --
 // issue #1012 moved the 'nolimit' whole-file case off this array-based path). PURE.
-function pfb_log_age_cutoff(array $lines, int $cutoff_ts, string $field_mode): array {
+function pfb_log_age_cutoff(array $lines, int $cutoff_ts): array {
 	foreach ($lines as $i => $line) {
-		$ts = pfb_log_line_timestamp($line, $field_mode);
+		$ts = pfb_log_line_timestamp($line);
 		if ($ts !== NULL && $ts >= $cutoff_ts) {
 			return array_slice($lines, $i);
 		}
@@ -9300,7 +9267,7 @@ function pfb_log_age_cutoff(array $lines, int $cutoff_ts, string $field_mode): a
 // Same leading-run drop as pfb_log_age_cutoff(), streamed line-by-line into a
 // scratch file instead of an in-memory array -- issue #1012: a 'nolimit' log
 // has no line-count cap, so the candidate can be the whole unbounded file.
-function pfb_log_age_trim_temp_stream(string $temp, int $cutoff_ts, string $field_mode): bool {
+function pfb_log_age_trim_temp_stream(string $temp, int $cutoff_ts): bool {
 	$in = @fopen($temp, 'r');
 	if ($in === FALSE) {
 		return FALSE;
@@ -9320,7 +9287,7 @@ function pfb_log_age_trim_temp_stream(string $temp, int $cutoff_ts, string $fiel
 	$ok = TRUE;
 	while (($line = fgets($in)) !== FALSE) {
 		if (!$kept) {
-			$ts = pfb_log_line_timestamp(rtrim($line, "\r\n"), $field_mode);
+			$ts = pfb_log_line_timestamp($line);
 			if ($ts === NULL || $ts < $cutoff_ts) {
 				continue;
 			}
@@ -9352,32 +9319,31 @@ function pfb_log_age_trim_temp_stream(string $temp, int $cutoff_ts, string $fiel
 }
 
 // Rewrite the truncation-candidate file $temp in place, keeping only lines
-// within the last $days (ADR-60 S2.2) per $logtype's field position. Returns
+// within the last $days (ADR-60 S2.2). Returns
 // FALSE on any read/write failure so the caller can gate its exec chain on it,
 // exactly like the existing tail/cat steps -- a failed pass must never reach
 // the final cat-over-the-live-log step with truncated/garbage content.
 // $unbounded_candidate (issue #1012): route 'nolimit' through the streaming
 // helper -- the array/@file() path below stays exact for the line-capped case.
-function pfb_log_age_trim_temp(string $temp, int $days, string $logtype, bool $unbounded_candidate = FALSE): bool {
-	$field_mode = pfb_log_age_field_mode($logtype);
+function pfb_log_age_trim_temp(string $temp, int $days, bool $unbounded_candidate = FALSE): bool {
 	$cutoff_ts = time() - ($days * 86400);
 
 	if ($unbounded_candidate) {
-		return pfb_log_age_trim_temp_stream($temp, $cutoff_ts, $field_mode);
+		return pfb_log_age_trim_temp_stream($temp, $cutoff_ts);
 	}
 
 	$lines = @file($temp, FILE_IGNORE_NEW_LINES);
 	if ($lines === FALSE) {
 		return FALSE;
 	}
-	$kept = pfb_log_age_cutoff($lines, $cutoff_ts, $field_mode);
+	$kept = pfb_log_age_cutoff($lines, $cutoff_ts);
 	$content = $kept ? implode("\n", $kept) . "\n" : '';
 	return pfb_log_age_trim_write_ok(file_put_contents($temp, $content), $content);
 }
 
 // issue #1053: a short (partial, non-FALSE) write must count as failure -- else a
 // disk-full write silently truncates the candidate that then gets cat-ed over the
-// live log. Mirrors pfb_prefetch_pattern_file_write_ok()'s decision shape.
+// live log.
 function pfb_log_age_trim_write_ok($written, string $content): bool {
 	return $written !== FALSE && $written === strlen($content);
 }
@@ -9385,7 +9351,7 @@ function pfb_log_age_trim_write_ok($written, string $content): bool {
 // issue #1052/#1109: probe-before-copy (both branches); unparseable/empty/
 // unopenable fall through TRUE. issue #1258: parses $margin_raw HERE
 // (self-defending) -- no caller can hand an unclamped margin.
-function pfb_log_age_trim_needed(string $path, int $agedays, string $logtype, $margin_raw = 0): bool {
+function pfb_log_age_trim_needed(string $path, int $agedays, $margin_raw = 0): bool {
 	$margin_pct = pfb_log_trim_margin_pct($margin_raw);
 	$fh = @fopen($path, 'r');
 	if ($fh === FALSE) {
@@ -9397,7 +9363,7 @@ function pfb_log_age_trim_needed(string $path, int $agedays, string $logtype, $m
 		return TRUE; // empty file -- let the existing pass handle it (no-op either way)
 	}
 
-	$ts = pfb_log_line_timestamp(rtrim($first, "\r\n"), pfb_log_age_field_mode($logtype));
+	$ts = pfb_log_line_timestamp($first);
 	if ($ts === NULL) {
 		return TRUE; // unparseable/legacy first line -- must run the full pass
 	}
@@ -9483,7 +9449,7 @@ function pfb_stage_publish(string $target, callable $extract): bool {
 // issue #1109/#1258: ONE unified high-water guard for both pfb_log_mgmt()
 // branches -- fires past a margin-widened high-water mark; $margin_raw is
 // parsed HERE (self-defending). $logmax unclamped -- float math, not intdiv().
-function pfb_log_trim_needed(int|string $logmax, int $agedays, string $path, string $logtype, $margin_raw): bool {
+function pfb_log_trim_needed(int|string $logmax, int $agedays, string $path, $margin_raw): bool {
 	$margin_pct = pfb_log_trim_margin_pct($margin_raw);
 	if ($logmax !== 'nolimit') {
 		$high_water = (float) $logmax * (1.0 + ($margin_pct / 100.0));
@@ -9493,7 +9459,7 @@ function pfb_log_trim_needed(int|string $logmax, int $agedays, string $path, str
 		}
 	}
 
-	return $agedays > 0 && pfb_log_age_trim_needed($path, $agedays, $logtype, $margin_pct);
+	return $agedays > 0 && pfb_log_age_trim_needed($path, $agedays, $margin_pct);
 }
 
 // Manage log files line limit + age-based retention (ADR-60)
@@ -9525,7 +9491,7 @@ function pfb_log_mgmt() {
 		if (file_exists($pfb[$logtype])) {
 			$temp = tempnam("{$g['tmp_path']}/", 'pfb_log_');
 			// issue #1109: skip this tick's whole pass unless an active cap is past its margin-widened high-water mark.
-			if (!pfb_log_trim_needed($logmax, $agedays, $pfb[$logtype], $logtype, $margin_raw)) {
+			if (!pfb_log_trim_needed($logmax, $agedays, $pfb[$logtype], $margin_raw)) {
 				unlink_if_exists($temp);
 				continue;
 			}
@@ -9540,7 +9506,7 @@ function pfb_log_mgmt() {
 			}
 			if ($ret !== 0) {
 				pfb_logger("\npfb_log_mgmt: failed to produce {$pfb[$logtype]}'s truncation candidate", 2);
-			} elseif ($agedays > 0 && !pfb_log_age_trim_temp($temp, $agedays, $logtype, $logmax === 'nolimit')) {
+			} elseif ($agedays > 0 && !pfb_log_age_trim_temp($temp, $agedays, $logmax === 'nolimit')) {
 				pfb_logger("\npfb_log_mgmt: failed to age-trim {$pfb[$logtype]}'s truncation candidate", 2);
 				$ret = 1;
 			}
@@ -15447,9 +15413,6 @@ function pfb_ip_render_key(array $ask): string {
 	return implode('|', $ask);
 }
 
-// The most rows one CheckListed call asks about: well under Core's 1 MiB body limit
-const PFB_CHECK_LISTED_ROWS = 2000;
-
 /**
  * Ask Core about many rows at once, each the 'ask' of pfb_ip_render_query(), and find the alias table of each entry that holds an
  * address now. pfb_ip_render_attribution() then asks nothing for them.
@@ -15468,7 +15431,7 @@ function pfb_ip_prefetch(array $asks): void {
 		}
 	}
 	$moved = array();
-	foreach (array_chunk($new, PFB_CHECK_LISTED_ROWS, TRUE) as $rows) {
+	foreach (array_chunk($new, 2000, TRUE) as $rows) {	// a request well under Core's 1 MiB body limit
 		$reply = pfb_core_call('CheckListed', array('rows' => array_values($rows)), NULL, PFB_CORE_PAGE_TIMEOUT);
 		foreach (array_keys($rows) as $i => $key) {
 			$now = $reply['status'] == 200 ? ($reply['body']['rows'][$i] ?? NULL) : NULL;
@@ -15490,17 +15453,6 @@ function pfb_ip_prefetch(array $asks): void {
 }
 
 
-// Shared write-outcome check for a batched-prefetch pattern-file write (issue #809
-// review, B3/R1). file_put_contents() returns FALSE on total failure, or the number of
-// bytes actually written -- a partial write (e.g. a full disk) returns a SHORT byte
-// count, not FALSE, so a bare `=== FALSE` check alone misses it. Comparing the return
-// value against strlen($data) catches both failure shapes; only an exact full-length
-// write counts as complete. Used by pfb_ip_prefetch_grep_lines()'s pattern-file write.
-function pfb_prefetch_pattern_file_write_ok($written, string $data): bool {
-	return $written !== FALSE && $written === strlen($data);
-}
-
-
 // Run one `grep -f <patternfile>` over the alias tables. Returns every matched line. The pattern-file path is
 // inserted between $cmd_prefix and $cmd_suffix verbatim (no sprintf/format-string parsing). Returns NULL —
 // distinct from a genuine empty-array no-match — when the pattern file could not be created or
@@ -15519,8 +15471,7 @@ function pfb_ip_prefetch_grep_lines(string $cmd_prefix, string $cmd_suffix, arra
 
 	try {
 		$data = implode("\n", $patterns) . "\n";
-		$written = file_put_contents($pattern_file, $data);
-		if (!pfb_prefetch_pattern_file_write_ok($written, $data)) {
+		if (file_put_contents($pattern_file, $data) !== strlen($data)) {	// a full disk writes a part of it
 			return NULL;
 		}
 
