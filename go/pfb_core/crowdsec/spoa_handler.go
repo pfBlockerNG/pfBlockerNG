@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -35,7 +36,7 @@ type spoaState struct {
 	appsecErrors  atomic.Uint64
 }
 
-func newSPOAState(cfg *Config, log *logger) *spoaState {
+func newSPOAState(cfg *Config, log *slog.Logger) *spoaState {
 	st := &spoaState{}
 	st.tree.Store(spoa.NewRadixBuilder[spoaDecision]().Build())
 	if cfg != nil && cfg.AppSecURL != "" {
@@ -122,11 +123,11 @@ type appSecClient struct {
 	timeout       time.Duration
 	failureAction string // "passthrough" or "deny"
 	client        *http.Client
-	log           *logger
+	log           *slog.Logger
 	lastErrLog    atomic.Int64
 }
 
-func newAppSecClient(endpoint, apiKey string, timeout time.Duration, failureAction string, log *logger) *appSecClient {
+func newAppSecClient(endpoint, apiKey string, timeout time.Duration, failureAction string, log *slog.Logger) *appSecClient {
 	if timeout <= 0 {
 		timeout = defaultAppSecTimeout
 	}
@@ -250,7 +251,7 @@ func (c *appSecClient) onFailure(err error) (spoaDecision, bool, error) {
 	now := time.Now().UnixNano()
 	prev := c.lastErrLog.Load()
 	if c.log != nil && (prev == 0 || now-prev >= int64(appSecErrLogWindow)) && c.lastErrLog.CompareAndSwap(prev, now) {
-		c.log.warnf("appsec evaluation failed (%s): %v", c.failureAction, err)
+		logFiltered(c.log, c.apiKey, slog.LevelWarn, "appsec evaluation failed ({action}): {err}", "err", err, "action", c.failureAction)
 	}
 	if c.failureAction == "deny" {
 		return spoaDecision{Remediation: "ban", Origin: "appsec-error"}, true, err

@@ -33,7 +33,9 @@ Criteria and their tests:
 * 15 deinstall leaves no table behind — ``test_deinstall_leaves_no_table_behind`` (last: it reinstalls the package).
 
 Each log line reaches syslog at its level's severity (#4158) —
-``test_each_log_line_reaches_syslog_at_its_levels_severity``.
+``test_each_log_line_reaches_syslog_at_its_levels_severity``. Core writes them as its own unprivileged
+user, and the Status page shows them (#4722) —
+``test_core_as_its_own_user_writes_the_system_log_the_status_page_shows``.
 pfSense CE 2.9 and Plus 26.x keep daemon lines in the system log only from the System Logs log level up (notice by
 default), so the module raises it to info, which the tests' info lines need; CE 2.8 keeps daemon.info and up anyway.
 
@@ -771,6 +773,27 @@ def test_each_log_line_reaches_syslog_at_its_levels_severity(
     for severity, level in (("debug", "debug"), ("info", "info"), ("warning", "warning"), ("err", "error")):
         assert all(f"level={level} msg=" in line for line in lines[severity]), f"{severity}: {lines[severity]}"
     assert lines["notice"] == [], f"no bouncer line at notice: {lines['notice']}"
+
+
+def test_core_as_its_own_user_writes_the_system_log_the_status_page_shows(bouncer: SmokeVM, gui: WebUI) -> None:
+    """Given the bouncer on, in a Core that runs as the unprivileged user _pfblockerng,
+    When it logs a line (a check after Core's FilterReloaded),
+    Then that line is in the system log, written by that user's own pfb-core process, and the Status page shows it."""
+    vm = bouncer
+    mark = _log_mark(vm)
+    told = h.core_call(vm, "FilterReloaded", {})
+    assert told["status"] == 200, f"FilterReloaded answered {told}"
+    lines = _await(
+        lambda: [line for line in _bouncer_log(vm, mark) if RELOADED in line],
+        lambda found: bool(found),
+        "the reload check's line in the system log",
+    )
+    sender = re.search(r"\bpfb_crowdsec(?:\[| )(\d+)", lines[-1])
+    assert sender is not None, f"the line names its process: {lines[-1]!r}"
+    process = _sh(vm, f"ps -o user= -o comm= -p {sender.group(1)}").split()
+    assert process == ["_pfblockerng", "pfb-core"], f"the line's process {sender.group(1)} is {process}"
+    shown = _text_by_id(gui.get(STATUS_PAGE).text, "cs-log")
+    assert f"level=info msg={RELOADED}" in shown, f"the Status page's log: {shown[-500:]!r}"
 
 
 # --------------------------------------------------------------------------------------------------------------------

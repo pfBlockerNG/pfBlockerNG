@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -15,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/syslogport"
 )
 
 // tablesCall is one call the fake Tables saw, rendered as "<op> [<table>] [values]": a patch's adds as +value and deletes
@@ -322,14 +325,19 @@ func newHarness(t *testing.T, replies ...lapiReply) *harness {
 	t.Helper()
 	h := &harness{pf: newFakeTables(), lapi: newStubLAPI(t, replies...), logs: &bytes.Buffer{}, now: testEpoch}
 	h.cfg = testConfig(t, h.lapi.srv.URL+"/")
-	log := newLogger(&lockedWriter{w: h.logs}, levelDebug)
-	log.setSecret(h.cfg.APIKey)
 	api, err := newLAPIClient(h.cfg)
 	if err != nil {
 		t.Fatalf("newLAPIClient = %v", err)
 	}
-	h.d = newDaemon(h.cfg, log, h.pf, api, func() time.Time { return h.now })
+	h.d = newDaemon(h.cfg, slog.New(textPort(&lockedWriter{w: h.logs})), h.pf, api, func() time.Time { return h.now })
 	return h
+}
+
+// textPort is the bouncer's log at level debug with no syslogd to take its lines: they go to w.
+func textPort(w io.Writer) *syslogport.Handler {
+	port := syslogport.CrowdSec(slog.LevelDebug, w)
+	port.Socket = "no syslogd"
+	return port
 }
 
 type lockedWriter struct {
@@ -366,7 +374,7 @@ func (d *daemon) pull(ctx context.Context) error {
 func (d *daemon) sendUsage(ctx context.Context) {
 	body, err := d.usageBody(ctx)
 	if err != nil {
-		d.log.warnf("usage metrics not sent: %v", err)
+		logFiltered(d.log, d.cfg.APIKey, slog.LevelWarn, "usage metrics not sent: {err}", "err", err)
 		return
 	}
 	d.finishUsage(d.api.postUsage(ctx, body))

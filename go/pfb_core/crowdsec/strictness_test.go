@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,9 +14,7 @@ import (
 // reply that repeats the key is dropped from the error text.
 func TestAShortKeyNeitherGarblesLogsNorLeaksThroughAnEchoedReply(t *testing.T) {
 	var buf bytes.Buffer
-	l := newLogger(&buf, levelDebug)
-	l.setSecret("e")
-	l.infof("pfb_crowdsec started")
+	logFiltered(slog.New(textPort(&buf)), "e", slog.LevelInfo, "{what}", "what", "pfb_crowdsec started")
 	if got := buf.String(); got != "level=info msg=pfb_crowdsec started\n" {
 		t.Fatalf("log line = %q; want it unchanged", got)
 	}

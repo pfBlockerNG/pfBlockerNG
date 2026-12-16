@@ -2,6 +2,7 @@ package crowdsec
 
 import (
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"testing"
 )
@@ -31,7 +32,7 @@ func TestParseConfigReadsTheD3File(t *testing.T) {
 	if cfg.APIURL != "https://lapi.example.test:8080/" || cfg.APIKey != testKey {
 		t.Fatalf("parsed config = %+v; want the file's values", cfg)
 	}
-	if cfg.level != levelInfo {
+	if cfg.level != slog.LevelInfo {
 		t.Fatalf("level = %d; want info", cfg.level)
 	}
 }
@@ -45,7 +46,7 @@ func TestParseConfigDefaultsTheOptionalValues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseConfig(minimal) = %v", err)
 	}
-	if cfg.level != levelInfo || cfg.AppSecFailureAction != "passthrough" || cfg.appSecTimeout != defaultAppSecTimeout {
+	if cfg.level != slog.LevelInfo || cfg.AppSecFailureAction != "passthrough" || cfg.appSecTimeout != defaultAppSecTimeout {
 		t.Fatalf("defaults = %+v (level %d); want the D3 values", cfg, cfg.level)
 	}
 }

@@ -7,8 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"log/syslog"
+	"log/slog"
 	"net/netip"
 	"runtime/debug"
 	"time"
@@ -29,43 +28,36 @@ type Bouncer struct {
 	reloaded chan struct{}
 }
 
-// Start checks cfg, creates both tables and starts the bouncer. Its lines go to syslog (facility daemon, tag pfb_crowdsec) when
-// dial is set, else, and whenever syslog does not take a line, to out.
-func Start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error)) (*Bouncer, error) {
-	return start(cfg, out, dial, outpostTables{})
+// Start checks cfg, creates both tables and starts the bouncer. Its lines go to the platform's log port, whose level it sets to cfg's.
+func Start(cfg Config, port slog.Handler, level *slog.LevelVar) (*Bouncer, error) {
+	return start(cfg, port, level, outpostTables{})
 }
 
-func start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error), tables Tables) (*Bouncer, error) {
-	fail := func(err error) (*Bouncer, error) { return nil, err }
+func start(cfg Config, port slog.Handler, level *slog.LevelVar, tables Tables) (*Bouncer, error) {
 	if err := cfg.validate(); err != nil {
-		return fail(fmt.Errorf("%w: %w", ErrConfig, err))
+		return nil, fmt.Errorf("%w: %w", ErrConfig, err)
 	}
-	log := newLogger(out, cfg.level)
-	log.toSyslog(dial)
-	log.setSecret(cfg.APIKey)
-	fail = func(err error) (*Bouncer, error) {
-		log.close()
-		return nil, err
-	}
+	level.Set(cfg.level)
+	log := slog.New(port)
 	api, err := newLAPIClient(&cfg)
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
 	d := newDaemon(&cfg, log, tables, api, time.Now)
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := d.setup(ctx); err != nil {
 		cancel()
-		return fail(err)
+		return nil, err
 	}
 	d.publishStatus() // Core reports the bouncer running before its first pull ends
 	b := &Bouncer{d: d, cancel: cancel, done: make(chan struct{}), reloaded: make(chan struct{}, 1)}
-	log.infof("pfb_crowdsec %s starting: LAPI %s, tables %s and %s, every %s", version, cfg.APIURL, tableV4, tableV6, interval)
+	logFiltered(log, cfg.APIKey, slog.LevelInfo, "pfb_crowdsec {version} starting: LAPI {url}, tables {v4} and {v6}, every {interval}",
+		"url", cfg.APIURL, "version", version, "v4", tableV4, "v6", tableV6, "interval", interval)
 	go func() {
 		defer close(b.done)
-		defer log.close() // after the panic's line, if any
 		defer func() {
 			if r := recover(); r != nil {
-				log.errorf("stopped on a panic: %v\n%s", r, debug.Stack())
+				logFiltered(log, cfg.APIKey, slog.LevelError, "stopped on a panic: {panic}\n{stack}", "panic", r, "stack", string(debug.Stack()))
 			}
 		}()
 		ticker := time.NewTicker(interval)
@@ -75,19 +67,14 @@ func start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error), table
 		status := time.NewTicker(interval)
 		defer status.Stop()
 		d.run(ctx, ticker.C, usage.C, status.C, b.reloaded, nil)
-		log.infof("stopped")
+		log.Info("stopped")
 	}()
 	return b, nil
 }
 
-// Refused has the bouncer's log (as Start opens it, key redacted) say that a start was refused, and why. Core calls it once per
-// refusal it has not seen last.
-func Refused(err error, key string, out io.Writer, dial func() (*syslog.Writer, error)) {
-	log := newLogger(out, levelError)
-	log.toSyslog(dial)
-	log.setSecret(key)
-	log.errorf("not started: %v", err)
-	log.close()
+// Refused has the bouncer's log say that a start was refused, and why. Core calls it once per refusal it has not seen last.
+func Refused(err error, key string, port slog.Handler) {
+	logFiltered(slog.New(port), key, slog.LevelError, "not started: {err}", "err", err)
 }
 
 // Stop stops the bouncer and waits for it.

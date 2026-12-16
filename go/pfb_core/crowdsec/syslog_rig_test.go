@@ -2,12 +2,14 @@ package crowdsec
 
 import (
 	"bytes"
-	"log/syslog"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/syslogport"
 )
 
 // syslogRig is a syslogd of the test's own with the bouncer's log on it.
@@ -15,7 +17,8 @@ type syslogRig struct {
 	t        *testing.T
 	conn     *net.UnixConn
 	fallback *bytes.Buffer // Core's own log
-	dial     func() (*syslog.Writer, error)
+	port     slog.Handler
+	level    slog.LevelVar
 }
 
 func newSyslogRig(t *testing.T) *syslogRig {
@@ -31,9 +34,11 @@ func newSyslogRig(t *testing.T) *syslogRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	return &syslogRig{t: t, conn: conn, fallback: &bytes.Buffer{}, dial: func() (*syslog.Writer, error) {
-		return syslog.Dial("unixgram", path, syslog.LOG_DAEMON|syslog.LOG_INFO, "pfb_crowdsec")
-	}}
+	r := &syslogRig{t: t, conn: conn, fallback: &bytes.Buffer{}}
+	port := syslogport.CrowdSec(&r.level, r.fallback)
+	port.Socket = path
+	r.port = port
+	return r
 }
 
 // next is the next datagram syslogd got.
@@ -50,18 +55,17 @@ func (r *syslogRig) next() string {
 
 // start starts a bouncer that logs to the rig.
 func (r *syslogRig) start(cfg Config, tables Tables) (*Bouncer, error) {
-	return start(cfg, r.fallback, r.dial, tables)
+	return start(cfg, r.port, &r.level, tables)
 }
 
-func (r *syslogRig) refused(err error, key string) { Refused(err, key, r.fallback, r.dial) }
+func (r *syslogRig) refused(err error, key string) { Refused(err, key, r.port) }
 
 // harness is newHarness with the daemon, and an AppSec client, logging to the rig.
 func (r *syslogRig) harness(replies ...lapiReply) (*harness, *appSecClient) {
 	r.t.Helper()
 	h := newHarness(r.t, replies...)
-	log := newLogger(r.fallback, levelDebug)
-	log.toSyslog(r.dial)
-	log.setSecret(h.cfg.APIKey)
+	r.level.Set(slog.LevelDebug)
+	log := slog.New(r.port)
 	h.d.log = log
 	return h, newAppSecClient("http://127.0.0.1:1/", h.cfg.APIKey, time.Second, "passthrough", log)
 }

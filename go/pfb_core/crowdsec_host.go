@@ -3,8 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"io"
-	"log/syslog"
+	"log/slog"
 	"net/netip"
 	"sync"
 	"time"
@@ -236,12 +235,11 @@ func (h *crowdSecHost) wrap(methods map[string]method) {
 	}}
 }
 
-// newCrowdSecHost is the bouncer in Core: it starts once Core's settings ask for it, its lines going to syslog (or out).
-func newCrowdSecHost(ctx context.Context, st *settings.Store, out io.Writer, logf func(string, ...any)) *crowdSecHost {
-	dial := func() (*syslog.Writer, error) { return syslog.New(syslog.LOG_DAEMON|syslog.LOG_INFO, "pfb_crowdsec") }
+// newCrowdSecHost is the bouncer in Core: it starts once Core's settings ask for it, its lines going to port, whose level it sets.
+func newCrowdSecHost(ctx context.Context, st *settings.Store, port slog.Handler, level *slog.LevelVar, logf func(string, ...any)) *crowdSecHost {
 	h := &crowdSecHost{settings: st, logf: logf, ctx: ctx, retry: crowdSecRetry, kick: make(chan struct{}, 1), stopped: make(chan struct{}),
-		start:   func(cfg crowdsec.Config) (bouncer, error) { return crowdsec.Start(cfg, out, dial) },
-		refused: func(err error, key string) { crowdsec.Refused(err, key, out, dial) },
+		start:   func(cfg crowdsec.Config) (bouncer, error) { return crowdsec.Start(cfg, port, level) },
+		refused: func(err error, key string) { crowdsec.Refused(err, key, port) },
 		flush:   crowdsec.Flush}
 	h.tell()
 	go h.serve()

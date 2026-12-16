@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -57,7 +57,7 @@ func TestSPOAHandlerLocalDecisionsAndLAPIOutageSurvival(t *testing.T) {
 		appSecTimeout:       500 * time.Millisecond,
 		AppSecFailureAction: "passthrough",
 	}
-	d := newDaemon(cfg, newLogger(io.Discard, levelError), newFakeTables(), nil, time.Now)
+	d := newDaemon(cfg, slog.New(slog.DiscardHandler), newFakeTables(), nil, time.Now)
 
 	// Initial full pull populates ban, range ban, captcha, and secret-containing origin.
 	resp := &streamResponse{
