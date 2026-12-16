@@ -23,6 +23,8 @@ type ownListeners struct {
 
 	mu   sync.Mutex
 	held map[string]*os.File // by "<kind> <addr>"
+
+	certWhy string // why the certificate file could not be read last, logged once; the gateway itself logs it at its start
 }
 
 // Up has the sockets held match the plan, and hands a copy of each.
@@ -33,6 +35,7 @@ func (o *ownListeners) Up(context.Context) (dns.Handed, error) {
 	if plan == nil {
 		plan = &dnslisten.Plan{}
 	}
+	starting := len(o.held) == 0 // nothing is held before a gateway's start, nor after Down
 	binds := plan.Binds(o.logf)
 	o.drop(func(key string) bool {
 		return slices.ContainsFunc(binds, func(b dnslisten.Bind) bool { return b.Kind+" "+b.Addr == key })
@@ -64,6 +67,10 @@ func (o *ownListeners) Up(context.Context) (dns.Handed, error) {
 			h.Cert, h.CertErr = dnslisten.ReadPEM(o.pem)
 		}
 	}
+	if !starting && h.CertErr != "" && h.CertErr != o.certWhy {
+		o.logf("TLS certificate not handed over: %s", h.CertErr)
+	}
+	o.certWhy = h.CertErr
 	return h, nil
 }
 

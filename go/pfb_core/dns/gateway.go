@@ -355,7 +355,7 @@ func (g *Gateway) rebound(srv *server) (bool, error) {
 	}
 	slices.Sort(gained)
 	slices.Sort(lost)
-	g.logf("the Outpost hands other sockets (new %v, gone %v): restarting the gateway", gained, lost)
+	g.logf("the listeners changed (new %v, gone %v): restarting the gateway", gained, lost)
 	return true, nil
 }
 

@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"net"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -210,6 +211,9 @@ func TestAListenerCoreCannotBindIsListedWithItsReasonWhileTheRestServe(t *testin
 	_ = other.Close()
 	wantJSON(t, h.post("PlatformChanged", `{}`), 200, `{}`)
 	waitFor(t, func() bool { state, _ := h.listener("dot", addr); return state == "listening" })
+	if want := "the listeners changed (new [dot " + addr + "], gone []): restarting the gateway"; !strings.Contains(h.stderr.String(), want) {
+		t.Errorf("Core's log does not say %q", want)
+	}
 }
 
 // Scenario (#4740): given DoQ on the port plain DNS has, when pfB-DNS starts, then DoQ is listed as refused, and plain DNS over UDP
@@ -248,6 +252,58 @@ func tlsPEM(t *testing.T, path string) []byte {
 	return der
 }
 
+// servedCert is the certificate DoT serves on port.
+func servedCert(t *testing.T, port int) []byte {
+	t.Helper()
+	c, err := tls.Dial("tcp", loopbackAddr(port), &tls.Config{InsecureSkipVerify: true}) // the caller compares the certificate
+	if err != nil {
+		t.Fatalf("the DoT handshake: %v", err)
+	}
+	defer c.Close()
+	return c.ConnectionState().PeerCertificates[0].Raw
+}
+
+// Scenario (#4740): given DoT serving the certificate file, when the file is gone and pfB-DNS is configured twice, then Core logs the
+// reason once and serves the old certificate on; when a certificate is back, then that one is served, with no restart; and when the
+// file is gone again, then that is logged again.
+func TestACertificateFileLostAfterTheStartIsLoggedOnceAndTheOldCertificateServed(t *testing.T) {
+	pemFile := filepath.Join(scratchDir(t), "tls.pem")
+	first := tlsPEM(t, pemFile)
+	ports := distinctPorts(t, 2)
+	h, _ := startOwnCoreOn(t, ports[0], map[string]any{"dot": true, "dotPort": strconv.Itoa(ports[1]), "dotInterfaces": "lo0",
+		"dnsName": "dns.example"}, "--dns-tls-pem", pemFile)
+	lost := func(want int) {
+		t.Helper()
+		if err := os.Remove(pemFile); err != nil {
+			t.Fatal(err)
+		}
+		h.reconfigure()
+		h.reconfigure()
+		why := "TLS certificate not handed over: " + pemFile + ": cannot read: no such file or directory\n"
+		if got := strings.Count(h.stderr.String(), why); got != want {
+			t.Errorf("Core logged %q %d times, want %d", why, got, want)
+		}
+	}
+	if !slices.Equal(servedCert(t, ports[1]), first) {
+		t.Fatal("DoT does not serve the certificate file's certificate")
+	}
+
+	lost(1)
+	if !slices.Equal(servedCert(t, ports[1]), first) {
+		t.Error("without the file DoT no longer serves the certificate it had")
+	}
+
+	back := tlsPEM(t, pemFile)
+	h.reconfigure()
+	if !slices.Equal(servedCert(t, ports[1]), back) {
+		t.Error("DoT does not serve the certificate that is back")
+	}
+	lost(2)
+	if got := h.starts(); got != 1 {
+		t.Errorf("pfB-DNS started %d times, want 1", got)
+	}
+}
+
 // Scenario (#4740): given a certificate file and DoT, DoH and DoQ on, when Core binds the listeners, then all three are served with that
 // certificate; when the file is renewed, then the next platform notice has the renewed one served with no restart.
 func TestCoresOwnTLSListenersServeTheCertificateFileAndItsRenewal(t *testing.T) {
@@ -264,14 +320,7 @@ func TestCoresOwnTLSListenersServeTheCertificateFileAndItsRenewal(t *testing.T) 
 			t.Errorf("the status has %s as %q (%q), want listening", kind, state, reason)
 		}
 	}
-	served := func() []byte {
-		c, err := tls.Dial("tcp", loopbackAddr(ports[0]), &tls.Config{InsecureSkipVerify: true}) // the certificate is compared below
-		if err != nil {
-			t.Fatalf("the DoT handshake: %v", err)
-		}
-		defer c.Close()
-		return c.ConnectionState().PeerCertificates[0].Raw
-	}
+	served := func() []byte { return servedCert(t, ports[0]) }
 	if !slices.Equal(served(), first) {
 		t.Fatal("DoT does not serve the certificate file's certificate")
 	}
@@ -301,6 +350,10 @@ func TestCoresOwnListenersSayWhyThereIsNoCertificate(t *testing.T) {
 			_, log, _ := strings.Cut(h.stderr.String(), "TLS certificate not loaded: ")
 			if line, _, _ := strings.Cut(log, "\n"); !strings.Contains(line, c.why) {
 				t.Errorf("the certificate's reason is %q, want it to say %q", line, c.why)
+			}
+			h.reconfigure()
+			if got := strings.Count(h.stderr.String(), c.why); got != 1 {
+				t.Errorf("the reason the start logged is in the log %d times, want once", got)
 			}
 			if !h.forwarded("free.example") {
 				t.Error("plain DNS does not serve without a certificate")
