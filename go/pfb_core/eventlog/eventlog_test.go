@@ -34,6 +34,7 @@ type rig struct {
 	dir      string
 	settings atomic.Pointer[Settings]
 	on       atomic.Bool // the security events' toggle
+	unnamed  bool        // the platform's names are the test's to give
 	syslog   *net.UnixConn
 
 	mu     sync.Mutex
@@ -58,9 +59,9 @@ func start(t *testing.T, set func(*rig, *Config)) *rig {
 	security := syslogport.SecurityEvents(r.on.Load)
 	security.Socket = socket
 	c := Config{LogDir: dir, DBDir: dir, CCDir: filepath.Join(dir, "cc"), CountryDB: countryDB, ASNDB: asnDB, Zone: func() *time.Location { return time.UTC }, Security: security,
-		Settings:   func() Settings { return *r.settings.Load() },
-		Platform:   func(context.Context) (platform.Firewall, error) { return platform.Firewall{}, nil },
-		LookupAddr: func(context.Context, string) ([]string, error) { return nil, nil },
+		Settings:    func() Settings { return *r.settings.Load() },
+		ListsDigest: filepath.Join(dir, "lists.digest"),
+		LookupAddr:  func(context.Context, string) ([]string, error) { return nil, nil },
 		Logf: func(format string, args ...any) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
@@ -70,6 +71,9 @@ func start(t *testing.T, set func(*rig, *Config)) *rig {
 		set(r, &c)
 	}
 	r.Log = Start(t.Context(), c)
+	if !r.unnamed {
+		r.SetNames(platform.Firewall{})
+	}
 	t.Cleanup(r.Stop)
 	return r
 }
@@ -187,9 +191,6 @@ func TestTheCorpusMakesTheDaemonsRows(t *testing.T) {
 		r.on.Store(true)
 		r.settings.Store(&Settings{RDNS: true, ASN: true, ETHeader: corpus.ETHeader})
 		c.Zone = func() *time.Location { return zone }
-		c.Platform = func(context.Context) (platform.Firewall, error) {
-			return platform.Firewall{Interfaces: corpus.Interfaces, Clients: corpus.Clients}, nil
-		}
 		c.LookupAddr = func(_ context.Context, addr string) ([]string, error) {
 			if name := corpus.Names[addr]; name != "" {
 				return []string{name + "."}, nil
@@ -197,6 +198,7 @@ func TestTheCorpusMakesTheDaemonsRows(t *testing.T) {
 			return nil, &net.DNSError{Err: "no such host", Name: addr, IsNotFound: true}
 		}
 	})
+	r.SetNames(platform.Firewall{Interfaces: corpus.Interfaces, Clients: corpus.Clients})
 	var events, rows int
 	var syslog []string
 	for _, s := range corpus.Steps { // one at a time: a row that waits for its name is written after later ones
@@ -207,7 +209,7 @@ func TestTheCorpusMakesTheDaemonsRows(t *testing.T) {
 			events++
 			r.Events([]firewall.Event{*s.Event})
 		} else {
-			r.DNSRow(s.DNS)
+			r.DNSRow(corpus.Logs[unifiedLog][len(r.lines(unifiedLog))], s.DNS)
 		}
 		if s.Event != nil || s.DNS[0] == dnsblRow {
 			syslog = append(syslog, r.sent())
@@ -239,8 +241,13 @@ func TestTheNextEventNamesTheFeedOfTheListsPublishedNow(t *testing.T) {
 	r.rows("ip_block.log", 1)
 	writeLists(t, r.dir, map[string][]string{"deny/Old_v4.txt": {"192.0.2.2"}, "deny/New_v4.txt": {"192.0.2.0/24"}})
 	r.Events([]firewall.Event{block("192.0.2.1", 2)})
-	r.rows("ip_block.log", 2) // the Update is not done: the lists read last name the feed
-	r.ListsChanged()
+	r.rows("ip_block.log", 2)                       // the lists are not whole yet: the ones read last name the feed
+	for _, digest := range []string{"old", "new"} { // replaced, as an Update does once its lists are published, before it ends
+		writeLists(t, r.dir, map[string][]string{digest: {digest}})
+		if err := os.Rename(filepath.Join(r.dir, digest), filepath.Join(r.dir, "lists.digest")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	r.Events([]firewall.Event{block("192.0.2.1", 3)})
 	rows := r.rows("ip_block.log", 3)
 	if got, want := column(rows, 16), []string{"Old_v4", "Old_v4", "New_v4"}; !slices.Equal(got, want) {
@@ -286,15 +293,17 @@ func TestTheSyslogToggleStopsTheSyslogLinesAlone(t *testing.T) {
 	r := start(t, nil)
 	dnsbl := []string{dnsblRow, "2026-12-16 10:00:30", "a.example", "192.168.89.15", "Python", "DNSBL", "G", "a.example", "F", "+", "A", "UDP", "", ""}
 	r.Events([]firewall.Event{block("192.0.2.1", 1)})
-	r.DNSRow(dnsbl)
-	r.rows(unifiedLog, 2)
+	r.DNSRow("the row, as pfB-DNS logs it", dnsbl)
+	if rows := r.rows(unifiedLog, 2); !slices.Contains(rows, "the row, as pfB-DNS logs it") {
+		t.Errorf("unified.log = %q", rows)
+	}
 	r.silent()
 	r.on.Store(true)
 	r.Events([]firewall.Event{block("192.0.2.1", 2)})
 	if got := r.sent(); !strings.HasPrefix(got, "act=block ") || !strings.Contains(got, " dport=2 ") {
 		t.Errorf("sent %q", got)
 	}
-	r.DNSRow(dnsbl)
+	r.DNSRow("", dnsbl)
 	if got := r.sent(); !strings.HasPrefix(got, "act=dnsbl qname=a.example ") {
 		t.Errorf("sent %q", got)
 	}
@@ -367,9 +376,9 @@ func TestNamesAreKeptForATime(t *testing.T) {
 	asked := 0
 	var err error
 	n := newNames(func(context.Context, string) ([]string, error) { asked++; return nil, err })
-	addr, now, e := netip.MustParseAddr("192.0.2.1"), time.Now(), block("192.0.2.1", 1)
+	addr, now := netip.MustParseAddr("192.0.2.1"), time.Now()
 	ask := func(addr netip.Addr, now time.Time) bool { // whether it was looked up
-		if _, ok := n.name(t.Context(), addr, &e, now); ok {
+		if _, ok := n.name(t.Context(), addr, arrival{}, now); ok {
 			return false
 		}
 		if _, waited := n.answer(<-n.answers, now); len(waited) != 1 {
@@ -401,17 +410,17 @@ func TestNamesAreKeptForATime(t *testing.T) {
 
 // The queue is bounded: what comes past it is lost, and the log says how many.
 func TestAFloodPastTheQueueIsCounted(t *testing.T) {
-	read := make(chan struct{})
-	r := start(t, func(_ *rig, c *Config) {
-		c.Platform = func(context.Context) (platform.Firewall, error) { <-read; return platform.Firewall{}, nil } // holds the writer
-	})
+	r := start(t, func(r *rig, _ *Config) { r.unnamed = true }) // holds the writer
 	r.Events(slices.Repeat([]firewall.Event{block("192.0.2.1", 1)}, maxQueued-1))
 	r.Events(slices.Repeat([]firewall.Event{block("192.0.2.1", 1)}, 3))
-	close(read)
+	for range maxQueued + 1 {
+		r.DNSRow("a row", []string{"DNS-reply"})
+	}
+	r.SetNames(platform.Firewall{})
 	if got := len(r.rows("ip_block.log", maxQueued)); got != maxQueued {
 		t.Errorf("%d rows, want %d", got, maxQueued)
 	}
-	if want := "2 security events came faster than they can be logged, and are lost"; !slices.Equal(r.said(), []string{want}) {
+	if want := "3 security events came faster than they can be logged, and are lost"; !slices.Equal(r.said(), []string{want}) {
 		t.Errorf("logged %q, want %q", r.said(), want)
 	}
 }
@@ -430,41 +439,77 @@ func TestStopWritesWhatWaits(t *testing.T) {
 	}
 }
 
-// The platform's names are read at the start, before the first row, and again when they changed; a failed read keeps the last ones.
+// The first rows wait for the platform's names, and the next ones have those it gives later.
 func TestTheRowsHaveThePlatformsNames(t *testing.T) {
-	type answer struct {
-		names platform.Firewall
-		err   error
-	}
-	answers := make(chan answer)
-	r := start(t, func(_ *rig, c *Config) {
-		c.Platform = func(ctx context.Context) (platform.Firewall, error) {
-			select {
-			case a := <-answers:
-				return a.names, a.err
-			case <-ctx.Done():
-				return platform.Firewall{}, ctx.Err()
-			}
-		}
-	})
+	r := start(t, func(r *rig, _ *Config) { r.unnamed = true })
 	r.Events([]firewall.Event{block("192.0.2.1", 1)})
-	answers <- answer{names: platform.Firewall{Interfaces: map[string]string{"em0": "WAN"}, Clients: map[string]string{"192.168.89.2": "wan"}}}
+	r.SetNames(platform.Firewall{Interfaces: map[string]string{"em0": "WAN"}, Clients: map[string]string{"192.168.89.2": "wan"}})
 	r.rows("ip_block.log", 1)
-	r.PlatformChanged()
-	answers <- answer{err: errors.New("no answer")}
-	r.PlatformChanged()
-	answers <- answer{names: platform.Firewall{Interfaces: map[string]string{"em0": "DSL"}}}
-	r.eventually("the names are not read", func() bool { return r.known.Load().Interfaces["em0"] == "DSL" })
+	r.SetNames(platform.Firewall{Interfaces: map[string]string{"em1": "LAN"}})
 	r.Events([]firewall.Event{block("192.0.2.1", 2)})
 	rows := r.rows("ip_block.log", 2)
-	if got := column(rows, 3); !slices.Equal(got, []string{"WAN", "DSL"}) {
-		t.Errorf("interfaces %q", got)
+	if got := column(rows, 3); !slices.Equal(got, []string{"WAN", "em0"}) {
+		t.Errorf("interfaces %q, want the name, then the device that has none", got)
 	}
 	if got := column(rows, 18); !slices.Equal(got, []string{"wan", unknown}) {
 		t.Errorf("clients %q", got)
 	}
-	if len(r.said()) != 1 || !strings.Contains(r.said()[0], "no answer") {
-		t.Errorf("logged %q, want the failed read", r.said())
+}
+
+// Whether an event repeats the one before it goes by when they came, not by when their names did.
+func TestARepeatIsOfTheEventThatCameBeforeIt(t *testing.T) {
+	answer := make(chan struct{})
+	r := start(t, func(r *rig, c *Config) {
+		r.settings.Store(&Settings{RDNS: true})
+		c.LookupAddr = func(_ context.Context, addr string) ([]string, error) {
+			if addr == "192.0.2.1" {
+				<-answer
+			}
+			return []string{"."}, nil // no host's name
+		}
+	})
+	slow, fast := block("192.0.2.1", 1), block("192.0.2.2", 1)
+	r.Events([]firewall.Event{slow, fast, slow, slow})
+	r.rows("ip_block.log", 1)
+	close(answer)
+	rows := r.rows("ip_block.log", 4)
+	if got := column(rows, 22); !slices.Equal(got, []string{"+", "+", "+", "-"}) || len(r.lines(unifiedLog)) != 3 {
+		t.Errorf("marks %q, unified %q: want the last alone as a repeat", got, r.lines(unifiedLog))
+	}
+	if got := column(rows, 17); !slices.Equal(got, []string{unknown, unknown, unknown, unknown}) {
+		t.Errorf("names %q", got)
+	}
+}
+
+// Nothing is appended to the logs while Hold's work rewrites them, and what came meanwhile is there afterwards.
+func TestNothingIsAppendedWhileTheLogsAreHeld(t *testing.T) {
+	r := start(t, nil)
+	r.Events([]firewall.Event{block("192.0.2.1", 1)})
+	r.rows("ip_block.log", 1)
+	if err := r.Hold(func() error {
+		r.Events([]firewall.Event{block("192.0.2.1", 2)})
+		r.eventually("the event is not taken", func() bool { r.Log.mu.Lock(); defer r.Log.mu.Unlock(); return len(r.Log.events) == 0 })
+		time.Sleep(20 * time.Millisecond) // an absence: a writer that did not wait has long appended by then
+		if got := r.lines("ip_block.log"); len(got) != 1 {
+			t.Errorf("%q appended while the logs are held", got[1:])
+		}
+		return os.Remove(filepath.Join(r.dir, "ip_block.log"))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := column(r.rows("ip_block.log", 1), 11); !slices.Equal(got, []string{"2"}) {
+		t.Errorf("rows for the ports %q, want the event that came while they were held", got)
+	}
+}
+
+// A log folder that is missing loses rows, so it is said; a database that is missing is not.
+func TestAMissingLogFolderIsSaid(t *testing.T) {
+	r := start(t, func(r *rig, c *Config) { c.LogDir = filepath.Join(r.dir, "none") })
+	r.Events([]firewall.Event{block("192.0.2.1", 1)})
+	r.eventually("nothing is logged", func() bool { return len(r.said()) == 2 })
+	r.Stop()
+	if got := r.said(); !strings.Contains(strings.Join(got, " "), "ip_block.log") || len(got) != 2 {
+		t.Errorf("logged %q, want the two logs that cannot be written", got)
 	}
 }
 

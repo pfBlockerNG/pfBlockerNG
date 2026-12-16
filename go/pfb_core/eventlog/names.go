@@ -1,14 +1,13 @@
 package eventlog
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net"
 	"net/netip"
 	"strings"
 	"time"
-
-	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 )
 
 // The bounds of the addresses' names: how many are looked up at once, for how long, how many events wait for them, and how many names
@@ -27,9 +26,9 @@ const (
 type names struct {
 	lookup  func(context.Context, string) ([]string, error)
 	kept    map[netip.Addr]keptName
-	waiting map[netip.Addr][]firewall.Event // the events of each address that is looked up
-	events  int                             // how many those are
-	answers chan found                      // has room for every lookup, so that none waits for the writer
+	waiting map[netip.Addr][]arrival // the events of each address that is looked up
+	events  int                      // how many those are
+	answers chan found               // has room for every lookup, so that none waits for the writer
 }
 
 type keptName struct {
@@ -45,11 +44,11 @@ type found struct {
 }
 
 func newNames(lookup func(context.Context, string) ([]string, error)) names {
-	return names{lookup: lookup, kept: map[netip.Addr]keptName{}, waiting: map[netip.Addr][]firewall.Event{}, answers: make(chan found, maxLookups)}
+	return names{lookup: lookup, kept: map[netip.Addr]keptName{}, waiting: map[netip.Addr][]arrival{}, answers: make(chan found, maxLookups)}
 }
 
-// name is addr's name at now. Without one yet it is looked up, and e waits for its answer (false).
-func (n *names) name(ctx context.Context, addr netip.Addr, e *firewall.Event, now time.Time) (string, bool) {
+// name is addr's name at now. Without one yet it is looked up, and a waits for its answer (false).
+func (n *names) name(ctx context.Context, addr netip.Addr, a arrival, now time.Time) (string, bool) {
 	if k, ok := n.kept[addr]; ok && now.Before(k.expires) {
 		return k.name, true
 	}
@@ -57,7 +56,7 @@ func (n *names) name(ctx context.Context, addr netip.Addr, e *firewall.Event, no
 	if n.events >= maxWaiting || !asked && len(n.waiting) >= maxLookups {
 		return unknown, true
 	}
-	n.waiting[addr] = append(waiting, *e)
+	n.waiting[addr] = append(waiting, a)
 	n.events++
 	if !asked {
 		go func() { n.answers <- n.find(ctx, addr) }()
@@ -72,7 +71,7 @@ func (n *names) find(ctx context.Context, addr netip.Addr) found {
 	var dns *net.DNSError
 	switch {
 	case len(got) > 0: // some of the names may be no host's: the others count
-		return found{addr, strings.TrimSuffix(got[0], "."), nameTTL}
+		return found{addr, cmp.Or(strings.TrimSuffix(got[0], "."), unknown), nameTTL}
 	case err == nil || errors.As(err, &dns) && dns.IsNotFound:
 		return found{addr, unknown, nameTTL}
 	}
@@ -80,7 +79,7 @@ func (n *names) find(ctx context.Context, addr netip.Addr) found {
 }
 
 // answer keeps an answer, and gives the events that waited for it.
-func (n *names) answer(a found, now time.Time) (string, []firewall.Event) {
+func (n *names) answer(a found, now time.Time) (string, []arrival) {
 	if len(n.kept) >= maxNames {
 		for addr, k := range n.kept {
 			if !now.Before(k.expires) {
@@ -99,8 +98,8 @@ func (n *names) answer(a found, now time.Time) (string, []firewall.Event) {
 }
 
 // giveUp gives every event that waits.
-func (n *names) giveUp() []firewall.Event {
-	var all []firewall.Event
+func (n *names) giveUp() []arrival {
+	var all []arrival
 	for _, events := range n.waiting {
 		all = append(all, events...)
 	}

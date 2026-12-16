@@ -297,7 +297,7 @@ func TestADNSBLUpdateLeavesNoHoleWherePMaxCollapsedAnIPGroup(t *testing.T) {
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
 	}
-	digestBefore, err := os.ReadFile(filepath.Join(fx.db, listsDigestFile))
+	digestBefore, err := os.ReadFile(filepath.Join(fx.db, ListsDigestFile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,8 +311,8 @@ func TestADNSBLUpdateLeavesNoHoleWherePMaxCollapsedAnIPGroup(t *testing.T) {
 	if members := storeMembers(t, fx.storeOf(), "ip-set/Abuse/ipv4"); !slices.Contains(members, "151.101.1.0/24") {
 		t.Errorf("ip-set/Abuse/ipv4 = %q, want 151.101.1.0/24 in it: its addresses are in no set", members)
 	}
-	if b, err := os.ReadFile(filepath.Join(fx.db, listsDigestFile)); err != nil || string(b) == string(digestBefore) {
-		t.Errorf("%s = %q (%v), want it to follow the changed deny/DNSBLIP_v4.txt", listsDigestFile, b, err)
+	if b, err := os.ReadFile(filepath.Join(fx.db, ListsDigestFile)); err != nil || string(b) == string(digestBefore) {
+		t.Errorf("%s = %q (%v), want it to follow the changed deny/DNSBLIP_v4.txt", ListsDigestFile, b, err)
 	}
 }
 

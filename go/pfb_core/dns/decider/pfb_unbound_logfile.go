@@ -252,9 +252,10 @@ func (m *pfbUnbound) logPath(name string) string {
 
 // logRow logs a row of one of the two logs, and hands it to Options.Rows.
 func (m *pfbUnbound) logRow(name string, columns []string) {
-	m.pfbLog(name, csvRow(columns))
+	line := csvRow(columns)
+	m.pfbLog(name, line)
 	if m.rows != nil && !m.retired.Load() {
-		m.rows(columns)
+		m.rows(line, columns)
 	}
 }
 

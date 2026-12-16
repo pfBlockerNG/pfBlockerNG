@@ -146,7 +146,7 @@ func (p *platformSource) readFacts() (changed, moved bool) {
 			} `json:"kea"`
 		} `json:"dns"`
 		Firewall platform.Firewall `json:"firewall"`
-		Error *struct {
+		Error    *struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`

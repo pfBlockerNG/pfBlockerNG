@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"errors"
 	"io/fs"
+	"math"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -17,12 +18,14 @@ import (
 
 // index is the published lists of one generation: which feed and which entry of it hold an address. An Update makes a new one.
 type index struct {
-	classes map[firewall.Action]*table // the lists a rule of each action was made from
+	classes map[firewall.Action]*table // the lists a rule of each action was made from, but for the native ones
+	native  *table                     // those of every action
 	et      *table                     // the ET IQRisk categories
 	country func() *table              // the countries' lists, read at their first use: only a continent's rule needs them
 }
 
-// table is the entries of some lists, in the lists' order. An IPv4 entry takes 8 bytes and an IPv6 one 24.
+// table is the entries of some lists, in the lists' order. An IPv4 entry takes 8 bytes and an IPv6 one 24; a prefix trie (bart) took
+// eight times the memory.
 type table struct {
 	names []string     // the lists' names, by the number an entry keeps
 	v4    [33][]uint64 // by prefix length: the network and, in the low half, the list's number; sorted
@@ -55,10 +58,11 @@ func loadIndex(dbDir, ccDir string, logf func(string, ...any)) *index {
 	}
 	return &index{
 		classes: map[firewall.Action]*table{
-			firewall.Block:  in("deny", "native"),
-			firewall.Permit: in("permit", "native"),
-			firewall.Match:  in("match", "match/generated", "native"),
+			firewall.Block:  in("deny"),
+			firewall.Permit: in("permit"),
+			firewall.Match:  in("match", "match/generated"),
 		},
+		native:  in("native"),
 		et:      in("ET"),
 		country: sync.OnceValue(func() *table { return read(noCountry, ccDir) }),
 	}
@@ -169,10 +173,7 @@ func (t *table) holders(p netip.Prefix) (first, last uint32, ok bool) {
 	if p.Addr().Is4() {
 		entries, key := t.v4[p.Bits()], key4(p.Addr())
 		i, _ := slices.BinarySearch(entries, key)
-		j, _ := slices.BinarySearch(entries, key+1<<32) // the last address's key wraps to 0
-		if key+1<<32 == 0 {
-			j = len(entries)
-		}
+		j, _ := slices.BinarySearch(entries, key|math.MaxUint32)
 		if i == j {
 			return 0, 0, false
 		}
@@ -187,21 +188,24 @@ func (t *table) holders(p netip.Prefix) (first, last uint32, ok bool) {
 	return entries[i].list, entries[j-1].list, true
 }
 
-// continents are the GeoIP lists, whose rows name the country's list instead.
+// continents are the GeoIP lists, whose rows name the country's list instead; pfB_PS is none of them, as it never was.
 var continents = []string{"pfB_Africa", "pfB_Antarctica", "pfB_Asia", "pfB_Europe", "pfB_NAmerica", "pfB_Oceania", "pfB_SAmerica", "pfB_Top"}
 
 // attribute is the feed, and the entry of it, that made a rule of list act on addr, or Unknown for both. As the log has always
-// named them: the last list that holds the address itself, else the first one with a network around it. A feed whose name holds
+// named them: the last list that holds the address itself, else the first one with a network around it, of which the widest is named. A feed whose name holds
 // etHeader names the ET IQRisk category of the address, when it has one.
 func (x *index) attribute(action firewall.Action, list, etHeader string, addr netip.Addr) (feed, entry string) {
 	t := x.classes[action]
-	if feed = t.exact(addr); feed != "" {
+	if feed = cmp.Or(x.native.exact(addr), t.exact(addr)); feed != "" {
 		entry = addr.String()
 	} else {
-		if slices.Contains(continents, list[:max(len(list)-len("_v4"), 0)]) {
-			t = x.country()
+		var name string
+		var network netip.Prefix
+		if slices.Contains(continents, strings.TrimSuffix(strings.TrimSuffix(list, "_v4"), "_v6")) {
+			name, network = x.country().network(addr)
+		} else if name, network = t.network(addr); name == "" {
+			name, network = x.native.network(addr)
 		}
-		name, network := t.network(addr)
 		if name == "" {
 			return unknown, unknown
 		}

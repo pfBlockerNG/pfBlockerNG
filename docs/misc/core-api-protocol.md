@@ -103,7 +103,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `SaveSettings` | `requestId`, `expectedRevision`, `changes` | `{"revision", "projections": [...]}`: the projections whose value changed, and the revision, as Core read the backend again after the write (a failed read keeps what was written) |
 | `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rules for an added `noAaaaList` entry or IP group); changes nothing |
 | `SettingsChanged` | optional `pendingApply` (issue #4599) | what `GetSettings` answers: Core read its backend again, and pfB-DNS and the CrowdSec bouncer are configured again |
-| `PlatformChanged` | none | `{}`: Core reads the platform document again, configures pfB-DNS with it and names the firewall events' interfaces and clients by it |
+| `PlatformChanged` | none | `{}`: Core reads the platform document again, configures pfB-DNS with it and names the [event log](#the-event-log)'s interfaces and clients by it |
 | `ClearDNSCache` | `requestId` | `{"cleared": bool}`: pfB-DNS's reply cache is emptied; `false` while pfB-DNS serves nothing |
 | `GetDNSStatus` | none | `{"instance", "generation", "outcome": {"state", "generation", "error"}, "status", "dnsbl"}`: pfB-DNS's state, its applied status and what the decider loaded ([GetDNSStatus](#getdnsstatus)) |
 | `GetDNSBLStats` | `detail` (optional boolean) | `{"groups", "totals", "owners", "detail", "clientEpoch"}`: the DNSBL statistics; `totals`, `owners` and `detail` only with `detail` ([DNS statistics](#dns-statistics)) |
@@ -147,7 +147,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 pfB-DNS's methods (`PlatformChanged`, `ClearDNSCache`, `GetDNSStatus`, `DNSBLDisable`, `DNSBLEnable`, `AddBypass`,
 `RemoveBypass`, `GetUpstreamState` and `CheckUpstreamServers`) exist only in a Core
 that hosts pfB-DNS: one started with pfB-DNS's files and an Outpost to bind its sockets (`go/pfb_core/main.go`). Any other Core
-answers them `not_found`, but for `PlatformChanged` with `--firewall-events`.
+answers them `not_found`.
 
 The DNS statistics methods (`GetDNSBLStats`, `GetResolverStats`, `ValidateClientEpochs`, `ClearDNSCounters`, `SaveDNSBLStats`
 and `MetricsClientReconcile`) and `ClearFeedData` exist only in a Core started with `--db-dir`, whose folder holds the two databases
@@ -1275,18 +1275,23 @@ Issue #4724 (`go/pfb_core/eventlog`). Core started with `--firewall-events` attr
 the packets until the cutover (issue #4725). The rows are the daemon's (docs/misc/alerts-reports-pipeline.md):
 `tests/core/fixtures/firewall_events_corpus.json` holds both to the same rows and syslog lines.
 
-- **The feed and its entry** come from an index, in memory, of the lists the last Update published in `--db-dir`. When an Update ends, Core builds a new
-  one and swaps it in. The address looked up is the one the rule matches its list against (`rule.side`).
+- **The feed and its entry** come from an index, in memory, of the lists in `--db-dir`. Core reads them again for the first event after the
+  lists' digest there (`ip_lists.xxhash128`) was replaced, which an Update does as soon as they are published. The address looked up is the one the rule matches its list against (`rule.side`).
 - **The country and the AS** come from the databases in `--geoip-dir`, which stay open and are opened again when their file changes.
 - **The host's name** is looked up with at most 128 lookups at a time, 5 s each, and is kept for 24 hours (a failed lookup for 5 minutes). An event
-  waits for its own host's name only, so rows can be out of order by those seconds. While 10000 events wait, or 10000 names are kept, a
-  new one's name is `Unknown` at once.
-- **The interface's and the client's names** come from the platform document's `firewall` section.
+  waits for its own host's name only, so rows can be out of order by those seconds. While 128 lookups run or 10000 events wait, a new
+  host's name is `Unknown` at once. At most 10000 names are kept: when they are all in use, they are dropped and looked up again.
+- **The interface's and the client's names** come from the platform document's `firewall` section, which pfB-DNS's host reads, so the flag needs
+  `--dns-host`. A device without a name keeps its own, as `ovpns1`.
 - **pfB-DNS's rows** of `dnsbl.log` and `dns_reply.log` go into `unified.log` as pfB-DNS writes them, handed over inside Core.
 - **Security events**: each block, permit and match, and each DNSBL block, goes to the platform's log port as fields. pfSense's implementation
   (`go/internal/syslogport`) sends them to the local syslog as `pfblockerng`, facility `local6`, severity `info`, while `settings/events` has
   `syslog` on; otherwise it makes no line.
 - **Bounds:** at most 10000 events and 10000 of pfB-DNS's rows wait for the writer. Past that the newest are lost, and Core logs how many.
+- **Where the rows differ from the daemon's:** the host and the direction follow the side the rule matches, not a guess over the box's own
+  networks; a feed with two networks around the address has the wider one named, not the first in its file; a network whose text starts
+  otherwise than the address (`10.0.0.0/7` for `11.1.1.1`) is found; the AS is the host's own, not its /24's or /48's; and an AS's
+  name stays as the database has it in UTF-8.
 
 ### CrowdSecStatus
 

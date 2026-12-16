@@ -1847,6 +1847,26 @@ function pfb_feed_local_dirs(): array {
 	return $dirs;
 }
 
+/**
+ * Whether PFB_FILTER_HOSTNAME passes $input, for a caller that asks without a log line.
+ */
+function pfb_is_hostname(string $input): bool {
+	// Validate hostname. issue #1731: same punycode-candidate approach as
+	// PFB_FILTER_TLD -- a non-ASCII (IDN) hostname converts to its
+	// punycode candidate before is_hostname(); on success the ORIGINAL
+	// input is returned (the read path IDN-converts separately).
+	// issue #1807: run nontransitional UTS46 with CONTEXTJ checks so a
+	// joiner placement IDNA2008 forbids is rejected. IDNA_CHECK_CONTEXTJ
+	// alone is a no-op here: default (transitional) processing DELETES
+	// ZWJ/ZWNJ before the check runs, silently accepting the forbidden
+	// placement and returning the joiner-bearing original.
+	$candidate = $input;
+	if (preg_match('/[^\x00-\x7F]/', $input)) {
+		$candidate = idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+	}
+	return !empty($candidate) && is_hostname($candidate);
+}
+
 // Function to filter/sanitize user input.
 //
 // ADR-48: $reject_detail is an optional by-ref out-param for the PFB_FILTER_FILE_MIME /
@@ -1996,21 +2016,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			}
 			break;
 		case PFB_FILTER_HOSTNAME:
-			// Validate hostname. issue #1731: same punycode-candidate approach as
-			// PFB_FILTER_TLD -- a non-ASCII (IDN) hostname converts to its
-			// punycode candidate before is_hostname(); on success the ORIGINAL
-			// input is returned (the read path IDN-converts separately).
-			// issue #1807: run nontransitional UTS46 with CONTEXTJ checks so a
-			// joiner placement IDNA2008 forbids is rejected. IDNA_CHECK_CONTEXTJ
-			// alone is a no-op here: default (transitional) processing DELETES
-			// ZWJ/ZWNJ before the check runs, silently accepting the forbidden
-			// placement and returning the joiner-bearing original.
-			$candidate = $input;
-			if (preg_match('/[^\x00-\x7F]/', $input)) {
-				$candidate = idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
-				$candidate = empty($candidate) ? FALSE : $candidate;
-			}
-			if (($candidate !== FALSE) && is_hostname($candidate)) {
+			if (pfb_is_hostname($input)) {
 				$result = htmlspecialchars($input);
 			}
 			break;
@@ -5791,14 +5797,20 @@ function pfb_core_dns_platform(): array {
  * @return array{interfaces: object, clients: object}
  */
 function pfb_core_firewall_platform(): array {
-	$interfaces = [];
+	$interfaces = ['enc0' => 'IPsec'];
 	foreach ((array) get_configured_interface_with_descr() as $interface => $description) {
 		$device = (string) get_real_interface($interface);
 		if ($device !== '') {
 			$interfaces[$device] = (string) $description;
 		}
 	}
-	return ['interfaces' => (object) $interfaces, 'clients' => (object) array_map('strval', pfb_collect_localhosts())];
+	try {
+		$clients = array_map('strval', pfb_collect_localhosts());
+	} catch (Throwable $e) { // pfB-DNS's facts are in the same answer: they go without the clients' names
+		pfb_logger("\nThe clients' names cannot be read: " . $e->getMessage(), 6);
+		$clients = [];
+	}
+	return ['interfaces' => (object) $interfaces, 'clients' => (object) $clients];
 }
 
 /**
@@ -18199,7 +18211,7 @@ function pfb_collect_localhosts() {
 		// DHCP ISC
 		$leasesfile = "{$g['dhcpd_chroot_path']}/var/db/dhcpd.leases";
 
-		$end = $hostname = '';
+		$end = $ip = $hostname = '';
 		if (file_exists("{$leasesfile}")) {
 			if (($l_handle = @fopen("{$leasesfile}", 'r')) !== FALSE) {
 				while (($line = @fgets($l_handle)) !== FALSE) {
@@ -18216,15 +18228,7 @@ function pfb_collect_localhosts() {
 						$end = TRUE;
 					}
 					if ($end) {
-						if (!empty($ip)) {
-							$ip = pfb_filter($ip, PFB_FILTER_IP, 'Collect dynamic DHCP hostnames');
-						}
-
-						if (!empty($hostname)) {
-							$hostname = pfb_filter($hostname, PFB_FILTER_HOSTNAME, 'Collect dynamic DHCP hostnames');
-						}
-
-						if (!empty($ip) && !empty($hostname)) {
+						if (is_ipaddr($ip) && pfb_is_hostname($hostname)) {
 							$local_hosts[$ip] = $hostname;
 						}
 						$ip = $hostname = '';
@@ -18239,52 +18243,45 @@ function pfb_collect_localhosts() {
 		$leases = system_get_kea4leases();
 		if (isset($leases) && is_array($leases['lease'])) {
 			foreach ($leases['lease'] as $lease) {
-				if (!empty($lease)) {
-					$ip		= pfb_filter($lease['ip'], PFB_FILTER_IP, 'Collect dynamic DHCP hostnames');
-					$hostname	= pfb_filter($lease['hostname'], PFB_FILTER_HOSTNAME, 'Collect dynamic DHCP hostnames');
-
-					if (!empty($ip) && !empty($hostname)) {
-						$local_hosts[$ip] = $hostname;
-					}
+				if (is_ipaddr($lease['ip'] ?? '') && pfb_is_hostname((string) ($lease['hostname'] ?? ''))) {
+					$local_hosts[$lease['ip']] = $lease['hostname'];
 				}
 			}
 		}
 	}
 
-	// Collect static DHCP hostnames/IPs
-	foreach (config_get_path('dhcpd', []) as $dhcp) {
-		if (isset($dhcp['staticmap']) && is_array($dhcp['staticmap'])) {
-			foreach ($dhcp['staticmap'] as $smap) {
-				$local_hosts[$smap['ipaddr']] = strtolower("{$smap['hostname']}");
-			}
+	// A row that names nothing is passed over: config.xml holds an empty one as ''
+	$name = static function (mixed $address, mixed $label) use (&$local_hosts): void {
+		if (is_string($address) && $address !== '') {
+			$local_hosts[$address] = is_string($label) ? strtolower($label) : '';
 		}
-	}
+	};
 
-	// Collect static DHCPv6 hostnames/IPs
-	foreach (config_get_path('dhcpdv6', []) as $dhcpv6) {
-		if (isset($dhcpv6['staticmap']) && is_array($dhcpv6['staticmap'])) {
-			foreach ($dhcpv6['staticmap'] as $smap) {
-				$local_hosts[$smap['ipaddrv6']] = strtolower("{$smap['hostname']}");
+	// Collect static DHCP and DHCPv6 hostnames/IPs
+	foreach (['dhcpd' => 'ipaddr', 'dhcpdv6' => 'ipaddrv6'] as $section => $field) {
+		foreach ((array) config_get_path($section, []) as $dhcp) {
+			foreach ((array) ($dhcp['staticmap'] ?? []) as $smap) {
+				$name($smap[$field] ?? NULL, $smap['hostname'] ?? '');
 			}
 		}
 	}
 
 	// Collect Unbound Host overrides
-	$hosts = config_get_path('unbound/hosts', []);
-	foreach ($hosts as $host) {
-		$local_hosts[$host['ip']] = strtolower("{$host['descr']}");
+	foreach ((array) config_get_path('unbound/hosts', []) as $host) {
+		$name($host['ip'] ?? NULL, $host['descr'] ?? '');
 	}
 
 	// Collect NAT IP addresses by Target:Port
-	foreach (config_get_path('nat/rule', []) as $natent) {
-		$local_hosts["{$natent['target']}:{$natent['local-port']}"] = strtolower("{$natent['descr']}");
+	foreach ((array) config_get_path('nat/rule', []) as $natent) {
+		if (is_string($natent['target'] ?? NULL)) {
+			$name("{$natent['target']}:" . ($natent['local-port'] ?? ''), $natent['descr'] ?? '');
+		}
 	}
 
 	// Collect virtual IP aliases
-	foreach (config_get_path('virtualip/vip', []) as $list) {
-		if (!empty($list['subnet']) && !empty($list['subnet_bits'])) {
-	
-			$local_hosts[$list['subnet']] = strtolower("{$list['descr']}");
+	foreach ((array) config_get_path('virtualip/vip', []) as $list) {
+		if (!empty($list['subnet_bits'])) {
+			$name($list['subnet'] ?? NULL, $list['descr'] ?? '');
 		}
 	}
 

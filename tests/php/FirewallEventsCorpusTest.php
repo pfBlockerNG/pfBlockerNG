@@ -66,7 +66,7 @@ final class FirewallEventsCorpusTest extends TestCase
 			[, $root, $tests] = $argv;
 			require "{$tests}/bootstrap.php";
 			$corpus = json_decode((string) file_get_contents("{$tests}/../core/fixtures/firewall_events_corpus.json"), TRUE);
-			function convert_real_interface_to_friendly_descr($if) { global $corpus; return $corpus['interfaces'][$if] ?? ''; }
+			function convert_real_interface_to_friendly_descr($if) { global $corpus; return $corpus['interfaces'][$if] ?? $if; }
 			function dhcp_is_backend($backend) { return FALSE; }
 			function system_get_kea4leases() {
 				global $corpus;

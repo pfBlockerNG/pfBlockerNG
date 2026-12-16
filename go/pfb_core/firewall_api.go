@@ -8,22 +8,20 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
-	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/syslogport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
 
-// newEventLog starts the event log over Core's folders: what its rows and the platform's log of security events hold follows the
-// settings Core holds, and the platform document driver gives names the interfaces and the clients.
-func newEventLog(ctx context.Context, logDir, dbDir, geoipDir, ccDir string, zone func() *time.Location, st *settings.Store, driver dnsPlatform,
-	logf func(string, ...any)) *eventlog.Log {
+// eventLogConfig has the event log work over Core's folders, by the settings Core holds at each event.
+func eventLogConfig(logDir, dbDir, geoipDir, ccDir string, zone func() *time.Location, st *settings.Store, logf func(string, ...any)) eventlog.Config {
 	values := func() map[string]any { // none while the settings are not initialized: every switch is off
 		v, _ := st.GetClear("events")
 		return v
 	}
 	on := func(v any) bool { b, _ := v.(bool); return b }
-	return eventlog.Start(ctx, eventlog.Config{LogDir: logDir, DBDir: dbDir, CCDir: ccDir,
+	return eventlog.Config{LogDir: logDir, DBDir: dbDir, CCDir: ccDir, ListsDigest: filepath.Join(dbDir, update.ListsDigestFile),
 		CountryDB: filepath.Join(geoipDir, countryDatabase), ASNDB: filepath.Join(geoipDir, asnDatabase),
 		Zone: func() *time.Location { return zoneOf(zone) },
 		Settings: func() eventlog.Settings {
@@ -31,35 +29,8 @@ func newEventLog(ctx context.Context, logDir, dbDir, geoipDir, ccDir string, zon
 			header, _ := v["etHeader"].(string)
 			return eventlog.Settings{RDNS: on(v["rdns"]), ASN: on(v["asn"]), ETHeader: header}
 		},
-		Platform: func(ctx context.Context) (platform.Firewall, error) {
-			raw, err := driver.Platform(ctx)
-			if err != nil {
-				return platform.Firewall{}, err
-			}
-			doc, err := platform.Decode(raw)
-			if err == nil && !doc.Firewall.Good() {
-				err = fmt.Errorf("the platform cannot give them: %s", doc.Firewall.Reason)
-			}
-			return doc.Firewall, err
-		},
 		Security:   syslogport.SecurityEvents(func() bool { return on(values()["syslog"]) }),
-		LookupAddr: net.DefaultResolver.LookupAddr, Logf: logf})
-}
-
-// wrapEventLog has FirewallEvents feed log, and PlatformChanged tell it too.
-func wrapEventLog(methods map[string]method, log *eventlog.Log, logf func(string, ...any)) {
-	methods["FirewallEvents"] = firewallEvents(log.Events, logf)
-	next := methods["PlatformChanged"].call // nil without pfB-DNS
-	methods["PlatformChanged"] = method{call: func(ctx context.Context, params []byte) (any, error) {
-		if err := decodeParams(params, &struct{}{}); err != nil {
-			return nil, err
-		}
-		log.PlatformChanged()
-		if next != nil {
-			return next(ctx, params)
-		}
-		return struct{}{}, nil
-	}}
+		LookupAddr: net.DefaultResolver.LookupAddr, Logf: logf}
 }
 
 // firewallEvents is FirewallEvents (#4723): the platform's driver hands Core what pfBlockerNG's firewall rules logged. consume

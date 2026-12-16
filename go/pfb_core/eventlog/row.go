@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 )
@@ -33,7 +31,7 @@ var words = map[firewall.Action]struct{ row, unified, log string }{
 // row is what Core writes of one firewall event: its fields, and its line but for the duplicate mark. The format is the one the
 // Alerts and Reports pages read (docs/misc/alerts-reports-pipeline.md).
 type row struct {
-	key                                         string // two events in a row with one key are duplicates
+	of                                          *firewall.Event
 	dir, iface, proto, country, feed, name, asn string
 	line                                        string
 }
@@ -55,6 +53,7 @@ func ports(e *firewall.Event) (source, destination string) {
 	return detail[0], detail[1]
 }
 
+// duplicateKey is the same for an event and one that repeats it.
 func duplicateKey(e *firewall.Event) string {
 	_, dport := ports(e)
 	return strings.Join([]string{e.Rule.ID, string(e.Action), e.Source.String(), e.Destination.String(), dport}, " ")
@@ -168,14 +167,6 @@ func csvField(v string) string {
 	return quoted(v)
 }
 
-func csvRow(columns []string) string {
-	fields := make([]string, len(columns))
-	for i, c := range columns {
-		fields[i] = csvField(c)
-	}
-	return strings.Join(fields, ",")
-}
-
 // spaceField is csvField for an AS's columns, where white space is quoted too.
 func spaceField(v string) string {
 	v = newlines.Replace(v)
@@ -199,17 +190,12 @@ func dnsblFields(r []string) []slog.Attr {
 	if r[8] != "" {
 		attrs = append(attrs, slog.String("feed", r[8]))
 	}
-	transport := r[11]
-	if !slices.Contains([]string{"TCP", "UDP", "DoT", "DoH", "DoQ"}, transport) {
-		transport = unknown
+	attrs = append(attrs, slog.String("btype", r[5]), slog.String("eval", r[7]), slog.String("transport", r[11]))
+	if r[12] != "" {
+		attrs = append(attrs, slog.String("listener_ip", r[12]))
 	}
-	attrs = append(attrs, slog.String("btype", r[5]), slog.String("eval", r[7]), slog.String("transport", transport))
-	if listener, err := netip.ParseAddr(r[12]); err == nil && listener.Zone() == "" && !listener.Unmap().IsUnspecified() {
-		attrs = append(attrs, slog.Any("listener_ip", listener))
-		if label := r[13]; label != "" && utf8.ValidString(label) &&
-			!strings.ContainsFunc(label, func(c rune) bool { return unicode.In(c, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp) }) {
-			attrs = append(attrs, slog.String("listener_interface", label))
-		}
+	if r[13] != "" {
+		attrs = append(attrs, slog.String("listener_interface", r[13]))
 	}
 	return attrs
 }

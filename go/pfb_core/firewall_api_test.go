@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,8 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
 // eventsCore serves FirewallEvents with consume, and returns what Core logged.
@@ -101,8 +104,8 @@ func TestCoreWritesTheLogsOfTheFirewallEvents(t *testing.T) {
 
 	wantJSON(t, c.post("FirewallEvents", eventsBody(t, "a-1", 0, blocked("198.51.100.1"))), 200, `{}`)
 	waitFor(t, has("ip_block.log", "198.51.100.1"))
-	if row := lines("ip_block.log")[0]; !strings.Contains(row, ",US_v4,") || strings.Contains(row, "WAN") {
-		t.Errorf("the row %q, want its country's list and no name of the interface", row)
+	if row := lines("ip_block.log")[0]; !strings.Contains(row, ",US_v4,") || !strings.Contains(row, ",em0,em0,") {
+		t.Errorf("the row %q, want its country's list and the device without a name", row)
 	}
 
 	var facts map[string]any
@@ -128,18 +131,58 @@ func TestCoreWritesTheLogsOfTheFirewallEvents(t *testing.T) {
 	}
 }
 
-// Scenario (#4724): without pfB-DNS the event log alone takes PlatformChanged; --firewall-events without the folders it works in is a
-// usage error.
-func TestFirewallEventsWithoutPfbDNS(t *testing.T) {
+// Scenario (#4724): Core that stops has written every event it took.
+func TestAStoppingCoreWritesTheEventsItTook(t *testing.T) {
 	dir := scratchDir(t)
-	folders := []string{"--log-dir", filepath.Join(dir, "log"), "--db-dir", filepath.Join(dir, "db")}
-	c := startCore(t, dir, append(folders, "--geoip-dir", filepath.Join(dir, "geoip"), "--firewall-events")...)
-	wantJSON(t, c.post("PlatformChanged", `{}`), 200, `{}`)
-	wantError(t, c.post("PlatformChanged", `{"x":1}`), 400, codeInvalidArgument, "x")
+	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked.example"))
+	c := startDNSCore(t, dir, nil, "--firewall-events", "--geoip-dir", filepath.Join(dir, "geoip"))
+	var events []firewall.Event
+	for i := range 200 {
+		events = append(events, blocked(fmt.Sprintf("198.51.100.%d", i+1)))
+	}
+	wantJSON(t, c.post("FirewallEvents", eventsBody(t, "a-1", 0, events...)), 200, `{}`)
+	c.stop()
+	if got := strings.Count(readFile(t, filepath.Join(dir, "log", "ip_block.log")), "\n"); got != len(events) {
+		t.Errorf("ip_block.log has %d rows after the stop, want %d", got, len(events))
+	}
+}
 
+// Scenario (#4724): each of settings/events' switches reaches what it switches, at the next event.
+func TestTheEventLogFollowsTheSettings(t *testing.T) {
+	backend := &csBackend{}
+	st, err := settings.Load(backend, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := eventLogConfig("", "", "", "", nil, st, t.Logf)
+	for _, want := range []struct {
+		values map[string]any
+		syslog bool
+		eventlog.Settings
+	}{
+		{map[string]any{}, false, eventlog.Settings{}},
+		{map[string]any{"syslog": true}, true, eventlog.Settings{}},
+		{map[string]any{"rdns": true}, false, eventlog.Settings{RDNS: true}},
+		{map[string]any{"asn": true}, false, eventlog.Settings{ASN: true}},
+		{map[string]any{"etHeader": "IQ"}, false, eventlog.Settings{ETHeader: "IQ"}},
+	} {
+		backend.mu.Lock()
+		backend.values = map[string]map[string]any{"events": want.values}
+		backend.mu.Unlock()
+		if _, err := st.Reload(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Settings(); got != want.Settings || c.Security.Enabled(t.Context(), slog.LevelInfo) != want.syslog {
+			t.Errorf("%v: settings %+v, syslog %t", want.values, got, !want.syslog)
+		}
+	}
+}
+
+// Scenario (#4724): --firewall-events without what it works with is a usage error.
+func TestFirewallEventsNeedsItsFolders(t *testing.T) {
 	var stderr strings.Builder
-	args := coreArgs(scratchDir(t), "run", append(folders, "--firewall-events")...)
-	if code := run(t.Context(), args, &stderr); code != 2 || !strings.Contains(stderr.String(), "--firewall-events needs --log-dir, --db-dir and --geoip-dir") {
+	args := coreArgs(scratchDir(t), "run", append(dnsPaths(t, scratchDir(t)), "--firewall-events")...)
+	if code := run(t.Context(), args, &stderr); code != 2 || !strings.Contains(stderr.String(), "--firewall-events needs --dns-host, --log-dir, --db-dir and --geoip-dir") {
 		t.Errorf("without --geoip-dir: exit %d, %q", code, stderr.String())
 	}
 }

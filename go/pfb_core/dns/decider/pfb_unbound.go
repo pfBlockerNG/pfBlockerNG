@@ -143,7 +143,7 @@ type pfbUnbound struct {
 	logsMu  sync.RWMutex // guards logs: a query that outlives Close reads it while deinit stops the writer
 	logDir  string
 	logSink func(name, line string)
-	rows    func(columns []string) // Options.Rows
+	rows    func(line string, columns []string) // Options.Rows
 	// clock is the time source of the rows' timestamp and the cache TTL; nil is the local time.
 	clock func() time.Time
 	// maxmind is maxmindReader, nil when python_maxmind is off.

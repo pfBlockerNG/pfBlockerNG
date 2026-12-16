@@ -97,8 +97,8 @@ func (e *Event) Check() error {
 		return fmt.Errorf("time: %w", err)
 	}
 	for _, t := range append([]string{e.Rule.ID, e.Rule.List, e.Interface, e.Protocol.Name, e.TCPFlags}, e.Detail...) {
-		if len(t) > maxText || strings.ContainsFunc(t, func(r rune) bool { return r <= ' ' || r > '~' }) {
-			return fmt.Errorf("%.*q: longer than %d characters, or not printable ASCII", maxText, t, maxText)
+		if len(t) > maxText || strings.ContainsFunc(t, func(r rune) bool { return r <= ' ' || r > '~' || r == ',' || r == '"' }) {
+			return fmt.Errorf("%.*q: longer than %d characters, or not printable ASCII without commas and quotes", maxText, t, maxText)
 		}
 	}
 	return nil

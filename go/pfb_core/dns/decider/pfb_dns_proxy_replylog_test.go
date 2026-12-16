@@ -183,10 +183,14 @@ func TestReplyLogWritesTheOraclesRows(t *testing.T) {
 	}
 }
 
-// Scenario (#4724): Options.Rows gets each row as its columns, until the decider closes.
+// Scenario (#4724): Options.Rows gets each row, its line and its columns, until the decider closes.
 func TestReplyLogHandsItsRowsOn(t *testing.T) {
 	var handed []string
-	f := openOK(t, Options{LogDir: t.TempDir(), NoModule: true, ReplyLog: true, Rows: func(columns []string) { handed = append(handed, csvRow(columns)) }})
+	f := openOK(t, Options{LogDir: t.TempDir(), NoModule: true, ReplyLog: true, Rows: func(line string, columns []string) {
+		if line == csvRow(columns) {
+			handed = append(handed, line)
+		}
+	}})
 	var logged []string
 	f.replyLog.logSink = func(_, line string) { logged = append(logged, line) }
 	c := oracleCases["hostile-name"]
