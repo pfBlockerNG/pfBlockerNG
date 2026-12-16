@@ -27509,7 +27509,7 @@ function pfb_install_step_rerun(): bool {
 		// goes back whole (pfSense has replaced it with info.xml's fields), so that the next resync tries again.
 		unset($g['pfblockerng_install'], $pfb['hook_lifecycle']);
 		config_set_path("installedpackages/package/{$id}", $packages[$id]);
-		write_config("pfBlockerNG: the install step of {$installed} failed and is tried again at the next package resync", FALSE);
+		write_config("pfBlockerNG: the install step of {$installed} failed and is tried again at the next package resync", FALSE, TRUE);
 		pfb_logger("\nThe install step of pfBlockerNG {$installed} failed: {$e->getMessage()}\n", 2);
 		return FALSE;
 	}

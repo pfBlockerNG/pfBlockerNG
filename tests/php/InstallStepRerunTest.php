@@ -86,11 +86,12 @@ final class InstallStepRerunTest extends TestCase
 		$GLOBALS['pfb_test_install_package_xml_throws'] = new RuntimeException('unable to save source settings family');
 		$GLOBALS['g']['pfblockerng_install'] = TRUE;
 		$GLOBALS['pfb']['hook_lifecycle'] = 'install';
-		$GLOBALS['pfb_test_write_config_calls'] = [];
+		$GLOBALS['pfb_test_write_config_args'] = [];
 		$entry = config_get_path('installedpackages/package/1');
 		$this->assertFalse(pfb_install_step_rerun());
 		$this->assertSame($entry, config_get_path('installedpackages/package/1'), 'the whole old entry is back');
-		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'the old entry is written back');
+		$this->assertSame([[FALSE, TRUE]], array_map(static fn(array $args): array => array_slice($args, 1), $GLOBALS['pfb_test_write_config_args']),
+			'the old entry is written back once, without a configuration revision or an HA sync');
 		$this->assertArrayNotHasKey('pfblockerng_install', $GLOBALS['g'], 'the resync is not taken for an install');
 		$this->assertArrayNotHasKey('hook_lifecycle', $GLOBALS['pfb']);
 
