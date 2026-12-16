@@ -68,15 +68,33 @@ func storeOwnPlatform(t *testing.T, state string, port int, upstream string) {
 	replaceFile(t, filepath.Join(state, "dns_platform.json"), string(b), 0o600)
 }
 
+// distinctPorts are n loopback ports, each free for UDP and TCP now and none twice.
+func distinctPorts(t *testing.T, n int) []int {
+	t.Helper()
+	var ports []int
+	for len(ports) < n {
+		if p := freeDNSPort(t); !slices.Contains(ports, p) {
+			ports = append(ports, p)
+		}
+	}
+	return ports
+}
+
 // startOwnCore starts a Core with no job link that hosts pfB-DNS, and waits until it serves. It returns Unbound's fake backend too.
 func startOwnCore(t *testing.T, pfbdns map[string]any, extra ...string) (*dnsHost, string) {
+	t.Helper()
+	return startOwnCoreOn(t, freeDNSPort(t), pfbdns, extra...)
+}
+
+// startOwnCoreOn is startOwnCore with plain DNS on port.
+func startOwnCoreOn(t *testing.T, port int, pfbdns map[string]any, extra ...string) (*dnsHost, string) {
 	t.Helper()
 	dir := scratchDir(t)
 	state := filepath.Join(dir, "state")
 	writeSnapshot(t, filepath.Join(state, "dnsbl.snapshot"), blockingSet("blocked.example"))
 	upstream := fakeResolver(t)
 	storeOwnSettings(t, state, 1, pfbdns)
-	storeOwnPlatform(t, state, freeDNSPort(t), upstream)
+	storeOwnPlatform(t, state, port, upstream)
 	h := &dnsHost{dir: dir, runningCore: startCore(t, dir, append(dnsPaths(t, dir), extra...)...)}
 	if strings.Contains(h.stderr.String(), "pfB-DNS does not serve") {
 		t.Fatalf("Core without the Outpost serves no DNS")
@@ -194,6 +212,20 @@ func TestAListenerCoreCannotBindIsListedWithItsReasonWhileTheRestServe(t *testin
 	waitFor(t, func() bool { state, _ := h.listener("dot", addr); return state == "listening" })
 }
 
+// Scenario (#4740): given DoQ on the port plain DNS has, when pfB-DNS starts, then DoQ is listed as refused, and plain DNS over UDP
+// answers: the two never share the socket address.
+func TestDoQOnThePlainDNSPortIsRefusedAndPlainDNSAnswers(t *testing.T) {
+	port := freeDNSPort(t)
+	h, _ := startOwnCoreOn(t, port, map[string]any{"doq": true, "doqPort": strconv.Itoa(port), "doqInterfaces": "lo0",
+		"dnsName": "dns.example"})
+	if state, reason := h.listener("doq", loopbackAddr(port)); state != "refused" || !strings.Contains(reason, "address already in use") {
+		t.Fatalf("the status has DoQ on plain DNS's port as %q (%q), want refused with the system's reason", state, reason)
+	}
+	if !h.forwarded("free.example") {
+		t.Error("plain DNS over UDP does not answer")
+	}
+}
+
 // tlsPEM writes a new self-signed certificate and its key to path, and returns the certificate.
 func tlsPEM(t *testing.T, path string) []byte {
 	t.Helper()
@@ -221,17 +253,12 @@ func tlsPEM(t *testing.T, path string) []byte {
 func TestCoresOwnTLSListenersServeTheCertificateFileAndItsRenewal(t *testing.T) {
 	pemFile := filepath.Join(scratchDir(t), "tls.pem")
 	first := tlsPEM(t, pemFile)
-	ports := []int{freeDNSPort(t)}
-	for len(ports) < 3 {
-		if p := freeDNSPort(t); !slices.Contains(ports, p) {
-			ports = append(ports, p)
-		}
-	}
+	ports := distinctPorts(t, 4) // DoT, DoH, DoQ and plain DNS
 	on := map[string]any{"dnsName": "dns.example"}
 	for i, kind := range []string{"dot", "doh", "doq"} {
 		on[kind], on[kind+"Port"], on[kind+"Interfaces"] = true, strconv.Itoa(ports[i]), "lo0"
 	}
-	h, _ := startOwnCore(t, on, "--dns-tls-pem", pemFile)
+	h, _ := startOwnCoreOn(t, ports[3], on, "--dns-tls-pem", pemFile)
 	for i, kind := range []string{"dot", "doh", "doq"} {
 		if state, reason := h.listener(kind, loopbackAddr(ports[i])); state != "listening" {
 			t.Errorf("the status has %s as %q (%q), want listening", kind, state, reason)
