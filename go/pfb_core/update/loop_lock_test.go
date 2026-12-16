@@ -84,7 +84,7 @@ func TestAKilledWorkerKeepsTheUpdateLockUntilItsHookExits(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = release.WriteString("go\n"); _ = release.Close() })
 	script(t, filepath.Join(fx.hooks, "hook_pre_rec.sh"), "D="+hold+"\nsleep 60 </dev/null >/dev/null 2>&1 &\n"+
-		"echo $! > \"$D/service\"\necho $$ > \"$D/hook\"\n: > \"$D/started\"\nread _ < \"$D/release\"")
+		"echo $! > \"$D/service\"\n: > \"$D/started\"\nread _ < \"$D/release\"")
 
 	c := &Command{Path: filepath.Join(fx.applyDir, "apply.sh"), Loop: fx.loop()}
 	done := make(chan error, 1)
@@ -95,7 +95,7 @@ func TestAKilledWorkerKeepsTheUpdateLockUntilItsHookExits(t *testing.T) {
 	awaitFile(t, filepath.Join(hold, "started"))
 	service := pidIn(t, filepath.Join(hold, "service"))
 	t.Cleanup(func() { _ = syscall.Kill(service, syscall.SIGKILL) })
-	if err := syscall.Kill(runningWorker(t), syscall.SIGKILL); err != nil {
+	if err := syscall.Kill(runningWorker(t, fx.log.Name()), syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -196,8 +196,8 @@ func workerOf(t *testing.T, pid int) int {
 	return 0
 }
 
-// runningWorker is the worker this test's Command runs. A hook has none among its ancestors: the Outpost runs it.
-func runningWorker(t *testing.T) int {
+// runningWorker is the worker this test's Command runs on log. A hook has none among its ancestors: the Outpost runs it.
+func runningWorker(t *testing.T, log string) int {
 	t.Helper()
 	procs, _ := filepath.Glob("/proc/[0-9]*/cmdline")
 	if len(procs) == 0 {
@@ -209,7 +209,7 @@ func runningWorker(t *testing.T) int {
 		if err != nil || len(fields) < 2 || fields[1] != strconv.Itoa(os.Getpid()) {
 			continue
 		}
-		if cmdline, _ := os.ReadFile(name); bytes.Contains(cmdline, []byte(workerArg)) {
+		if cmdline, _ := os.ReadFile(name); bytes.Contains(cmdline, []byte(workerArg+"\x00"+log+"\x00")) {
 			return pid
 		}
 	}

@@ -107,7 +107,7 @@ func TestTermToAJobCommandReachesTheJob(t *testing.T) {
 		}
 		return link.Outcome{Exit: 7}
 	})
-	cmd := Command("outpost:hook", "hook_pre_a.sh")
+	cmd := Command("outpost:hook", "pre", "hook_pre_a.sh")
 	WithLink(cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -140,7 +140,7 @@ func TestTheJobGetsOnlyThePFBEntriesOfTheEnvironment(t *testing.T) {
 		_, _ = files[1].Write([]byte(strings.Join(j.Env, " ")))
 		return link.Outcome{}
 	})
-	cmd := Command("outpost:hook", "hook_pre_a.sh")
+	cmd := Command("outpost:hook", "pre", "hook_pre_a.sh")
 	cmd.Env = []string{"PFB_WHEN=pre", "LD_PRELOAD=/x.so", "PATH=/bin"}
 	var out bytes.Buffer
 	cmd.Stdout = &out

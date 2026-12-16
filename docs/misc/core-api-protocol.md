@@ -46,7 +46,7 @@ by its name.
   `counters` job takes only `clearip` and `cleardnsbl`. The `iphole` job takes exactly `punch` or `restore`, a pfBlockerNG table (`pfB_<name>_v4` or `_v6`) and an address of the table's family ([SetTemporaryIPUnlocks](#settemporaryipunlocks)). The `hook` job takes the fire point (`pre` or `post`) and one hook name, run from the Outpost's
   own hook folder (`/usr/local/pkg/pfblockerng/hooks`), and only `PFB_*` environment entries,
   over the Outpost's own environment. The Outpost alone judges the hook's file and its `#!` interpreter (#4452,
-  `go/internal/hookfile`): a hook it does not run gets exit 126 and the reason in the outcome's `skipped`, which the stand-in
+  `go/internal/hookfile`): a hook whose file it refuses gets exit 126 and the reason in the outcome's `skipped`, which the stand-in
   passes to the hook runner on the descriptor after the link and Core logs. The other jobs take no data. A request outside the table gets
   exit 126 and the reason on the stand-in's stderr.
 - **When the stand-in dies** before the job ends: a hook's own process is KILLed. `settings`, `apply`, `maintenance`,

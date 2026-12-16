@@ -155,8 +155,8 @@ the Update hooks, and builds the DNSBL and IP data; the package then applies
 the result to pfSense. What changes for you:
 
 - **Hooks** keep the variables listed under [Update Hooks](#update-hooks),
-  `PFB_TRIGGER` included, with the same values. They now run as children of
-  `pfb-core`, and their output appears in the Update log while they run.
+  `PFB_TRIGGER` included, with the same values. Their output now
+  appears in the Update log while they run.
 - **Saving General, CrowdSec or an Alerts whitelist or custom-list change**
   asks Core for an Update that applies it. If one is already running, the page
   says so and the change stays pending until a later Update applies it.
@@ -179,8 +179,9 @@ general configuration reference. Two additions are worth calling out.
 
 Run your own script before (`pre`) or after (`post`) every Update — for
 example, to reload a downstream service when the blocklist changes. Hooks are
-run by pfBlockerNG Core (`pfb-core`), the process that runs every Update; a
-`post` hook runs once the firewall and DNSBL changes have been applied. Create
+started by pfBlockerNG Core (`pfb-core`), which runs every Update, and run under
+`pfb-outpost`; a `post` hook runs once the firewall and DNSBL changes have been
+applied. Create
 the script on the Update page's **Edit Hooks** tab, or place it on the firewall
 in `/usr/local/pkg/pfblockerng/hooks/`, named `hook_pre_<name>.star` or
 `hook_post_<name>.star`, then enable it on the **Hooks** tab. Hooks run as root
