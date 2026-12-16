@@ -734,8 +734,7 @@ final class ThemeSafetyUiTest extends TestCase
 					continue;
 				}
 				$ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
-				// 'css' matches nothing under these roots today; kept for a stylesheet that
-				// lands later, pinned by testScanTreeReadsAStylesheet...() (issue #2963).
+				// 'css' covers the shipped chart stylesheet; pinned by testScanTreeReadsAStylesheet...() (issue #2963).
 				if (!in_array($ext, ['php', 'inc', 'js', 'css'], TRUE)) {
 					continue;
 				}
