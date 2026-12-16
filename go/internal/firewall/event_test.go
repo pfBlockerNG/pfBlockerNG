@@ -41,6 +41,8 @@ func TestCheckRefusesWhatIsNoEvent(t *testing.T) {
 		"two address families": func(e *Event) { e.Source = netip.MustParseAddr("2001:db8::1") },
 		"a long text":          func(e *Event) { e.Interface = long },
 		"a control character":  func(e *Event) { e.TCPFlags = "S\n" },
+		"a comma":              func(e *Event) { e.Interface = "em0,x" },
+		"a quote":              func(e *Event) { e.Rule.List = `pfB_"x` },
 		"three details":        func(e *Event) { e.Ports, e.Detail = nil, []string{"a", "b", "c"} },
 		"a long detail":        func(e *Event) { e.Ports, e.Detail = nil, []string{long} },
 		"ports and a detail":   func(e *Event) { e.Detail = []string{"a"} },

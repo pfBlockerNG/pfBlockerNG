@@ -250,6 +250,15 @@ func (m *pfbUnbound) logPath(name string) string {
 	return filepath.Join(m.logDir, name)
 }
 
+// logRow logs a row of one of the two logs, and hands it to Options.Rows.
+func (m *pfbUnbound) logRow(name string, columns []string) {
+	line := csvRow(columns)
+	m.pfbLog(name, line)
+	if m.rows != nil && !m.retired.Load() {
+		m.rows(line, columns)
+	}
+}
+
 // pfbLog is pfb_log: a row to an app log through the writer, else appended directly; a test's logSink takes it instead.
 func (m *pfbUnbound) pfbLog(name, line string) {
 	path := m.logPath(name)

@@ -3,9 +3,35 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
+	"path/filepath"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/syslogport"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
+
+// eventLogConfig has the event log work over Core's folders, by the settings Core holds at each event.
+func eventLogConfig(logDir, dbDir, geoipDir, ccDir string, zone func() *time.Location, st *settings.Store, logf func(string, ...any)) eventlog.Config {
+	values := func() map[string]any { // none while the settings are not initialized: every switch is off
+		v, _ := st.GetClear("events")
+		return v
+	}
+	on := func(v any) bool { b, _ := v.(bool); return b }
+	return eventlog.Config{LogDir: logDir, DBDir: dbDir, CCDir: ccDir, ListsDigest: filepath.Join(dbDir, update.ListsDigestFile),
+		CountryDB: filepath.Join(geoipDir, countryDatabase), ASNDB: filepath.Join(geoipDir, asnDatabase),
+		Zone: func() *time.Location { return zoneOf(zone) },
+		Settings: func() eventlog.Settings {
+			v := values()
+			header, _ := v["etHeader"].(string)
+			return eventlog.Settings{RDNS: on(v["rdns"]), ASN: on(v["asn"]), ETHeader: header}
+		},
+		Security:   syslogport.SecurityEvents(func() bool { return on(values()["syslog"]) }),
+		LookupAddr: net.DefaultResolver.LookupAddr, Logf: logf}
+}
 
 // firewallEvents is FirewallEvents (#4723): the platform's driver hands Core what pfBlockerNG's firewall rules logged. consume
 // gets the events in order and takes them over: it returns without waiting for what it does with them. Without one the method is

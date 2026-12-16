@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "projection": "events",
+  "defaults": {
+    "syslog": false,
+    "rdns": false,
+    "asn": false,
+    "etHeader": ""
+  },
+  "cases": [
+    {
+      "id": "defaults",
+      "description": "Nothing stored: no syslog, no host names, no AS and no ET IQRisk feed.",
+      "config": {},
+      "events": {}
+    },
+    {
+      "id": "syslog",
+      "description": "The syslog export of the General page.",
+      "config": {
+        "gen/log_syslog": "on"
+      },
+      "events": {
+        "syslog": true
+      }
+    },
+    {
+      "id": "rdns",
+      "description": "The host names of the IP page.",
+      "config": {
+        "ip/enable_rdns": "on"
+      },
+      "events": {
+        "rdns": true
+      }
+    },
+    {
+      "id": "asn",
+      "description": "ASN reporting with a cache time, which Core needs none of.",
+      "config": {
+        "ip/asn_reporting": "24hour"
+      },
+      "events": {
+        "asn": true
+      }
+    },
+    {
+      "id": "asn-token",
+      "description": "An IPinfo token turns the AS lookup on by itself.",
+      "config": {
+        "ip/asn_token": "token"
+      },
+      "events": {
+        "asn": true
+      }
+    },
+    {
+      "id": "et-header",
+      "description": "The header of the ET IQRisk feed, its outer spaces dropped.",
+      "config": {
+        "rep/et_header": " IQRisk "
+      },
+      "events": {
+        "etHeader": "IQRisk"
+      }
+    }
+  ],
+  "refused": [
+    {
+      "id": "syslog-text",
+      "description": "A toggle that is no bool.",
+      "events": {
+        "syslog": "on"
+      },
+      "field": "syslog"
+    },
+    {
+      "id": "unknown-field",
+      "description": "A field the projection does not have.",
+      "events": {
+        "asnToken": "x"
+      },
+      "field": "asnToken"
+    }
+  ]
+}

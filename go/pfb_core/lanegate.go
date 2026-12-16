@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
@@ -17,6 +18,7 @@ type maintenanceSettings struct {
 // reload runs the Outpost's adapter, so never once per minute). A fault is logged once per outage and the last values stay.
 type laneSettings struct {
 	st                *settings.Store
+	events            *eventlog.Log // appends to some of the logs the maintenance lane trims; nil: nothing does
 	logf              func(string, ...any)
 	unusable, stalled atomic.Bool
 }

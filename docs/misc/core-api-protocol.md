@@ -103,7 +103,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `SaveSettings` | `requestId`, `expectedRevision`, `changes` | `{"revision", "projections": [...]}`: the projections whose value changed, and the revision, as Core read the backend again after the write (a failed read keeps what was written) |
 | `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rules for an added `noAaaaList` entry or IP group); changes nothing |
 | `SettingsChanged` | optional `pendingApply` (issue #4599) | what `GetSettings` answers: Core read its backend again, and pfB-DNS and the CrowdSec bouncer are configured again |
-| `PlatformChanged` | none | `{}`: Core reads the platform document again and configures pfB-DNS with it |
+| `PlatformChanged` | none | `{}`: Core reads the platform document again, configures pfB-DNS with it and names the [event log](#the-event-log)'s interfaces and clients by it |
 | `ClearDNSCache` | `requestId` | `{"cleared": bool}`: pfB-DNS's reply cache is emptied; `false` while pfB-DNS serves nothing |
 | `GetDNSStatus` | none | `{"instance", "generation", "outcome": {"state", "generation", "error"}, "status", "dnsbl"}`: pfB-DNS's state, its applied status and what the decider loaded ([GetDNSStatus](#getdnsstatus)) |
 | `GetDNSBLStats` | `detail` (optional boolean) | `{"groups", "totals", "owners", "detail", "clientEpoch"}`: the DNSBL statistics; `totals`, `owners` and `detail` only with `detail` ([DNS statistics](#dns-statistics)) |
@@ -118,7 +118,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `AddBypass` | `requestId`, `ip`, `seconds` (optional, 1 to 3600) | `{"applied": true, "live", "message"}`: pfB-DNS no longer blocks for the client `ip` |
 | `RemoveBypass` | `requestId`, `ip` | `{"applied": true, "live", "message"}`: pfB-DNS blocks for the client `ip` again |
 | `FilterReloaded` | none | `{}`: the CrowdSec bouncer refills its tables, which a filter reload empties |
-| `FirewallEvents` | `requestId`, `lost`, `events`: at least one | `{}`: Core took what pfBlockerNG's firewall rules logged ([FirewallEvents](#firewallevents)); `unavailable` while this Core has no consumer for them |
+| `FirewallEvents` | `requestId`, `lost`, `events`: at least one | `{}`: Core took what pfBlockerNG's firewall rules logged ([FirewallEvents](#firewallevents)); `unavailable` in a Core started without `--firewall-events` or without an Outpost |
 | `CrowdSecStatus` | none | `{"running": bool, "status": {...} \| null}`: the CrowdSec bouncer's status, `null` while none runs |
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `force`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string |
@@ -139,6 +139,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `ClearLog` | `requestId`, `type`, `folder`, `name` | `{"cleared": true}`: the file emptied (a log Core keeps open) or removed; `invalid_argument` for a type that is never cleared |
 | `SearchASN` | `term` | `{"asns": [...]}`: the first 20 lines of the ASN table (`--asn-table`) that hold `term`, ignoring case; `[]` without a table. Read-only (issue #4453) |
 | `GetGeoISOs` | none | `{"isos"}`: the GeoIP country folder's ISO list (`.geoip_isos`), as one comma-separated string; `""` before a conversion published one. Read-only (issue #4453) |
+| `GeoLookup` | `address` | `{"country", "asn"}`: the ISO code the GeoIP database holds for the address, and the record of the ASN database, in the form `--mmdb-lookup asn` prints; `""` for what they do not hold, and for a database that is not there. Read-only; only in a Core with `--log-dir` and `--db-dir` (issue #4724) |
 | `CheckFeedURL` | `url`, `rsync` (optional boolean: the feed's format is rsync) | `{"allowed": bool, "reason"}`: whether a feed download would accept `url`, by the download's own gate (`feedfetch.Policy.Check`) over the `ingest` and `schedule` projections' feed-host policy; `reason`, only on a refusal, says why. Literal hosts are vetted as written, names are resolved by Core. Read-only; only in a Core started with `--update-loop` (issue #4510) |
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests.
@@ -245,7 +246,7 @@ Protocol, version 1:
 
 | Request | Reply |
 |---|---|
-| `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}, "pfbdns": {...}}, "platform": {"pendingToken": "...", "pendingApply": false}}` |
+| `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}, "pfbdns": {...}, "crowdsec": {...}, "events": {...}}, "platform": {"pendingToken": "...", "pendingApply": false}}` |
 | `{"version": 1, "op": "write", "expectedRevision": N, "settings": {...every projection, every field}, "renamed": {...}}` (`renamed` optional) | `{"version": 1, "revision": M}` |
 
 A write may hold `renamed` (issue #3977): for each value Core's read sanitised, the value stored, as
@@ -260,7 +261,7 @@ feed out of its settings, keeps running, maps the stored value to `""`, and the 
 included, as it is. Core tells the user through its platform's notification driver (below).
 
 | `{"version": 1, "op": "notify", "faults": ["...", ...]}` | `{"version": 1}` |
-| `{"version": 1, "op": "dns"}` | `{"version": 1, "dns": {...}}`: the Outpost's own op, which its platform document is made from |
+| `{"version": 1, "op": "dns"}` | `{"version": 1, "dns": {...}, "firewall": {...}}`: the Outpost's own op, which its platform document is made from |
 | `{"version": 1, "op": "unbound", "action": "stop"}` (or `"move"`, `"start"`) | `{"version": 1}` |
 | `{"version": 1, "op": "dns_notice", "text": "..."}` | `{"version": 1}` |
 | `{"version": 1, "op": "core_notice", "text": "..."}` | `{"version": 1}` |
@@ -902,18 +903,34 @@ What Core's timed lanes decide from (issue #3996), published as `settings/mainte
 
 `<Log>` is each log Core trims in its log folder (issue #4450), with the General key it reads: `Log` (`log`, Core's `pfblockerng.log`),
 `Errlog` (`errlog`, `error.log`), `Extraslog` (`extraslog`, `extras.log`), `Dnslog` (`dnslog`, `dnsbl.log`), `Dnsreplylog`
-(`dnsreplylog`, `dns_reply.log`), `DnsblParseErr` (`dnsbl_parse_err`, `dnsbl_parsed_error.log`) and `IpParseErr` (`ip_parse_err`,
-`ip_parsed_error.log`). After each maintenance tick Core trims them as the driver's `pfb_log_mgmt()` trims its own logs, under the
+(`dnsreplylog`, `dns_reply.log`), `DnsblParseErr` (`dnsbl_parse_err`, `dnsbl_parsed_error.log`), `IpParseErr` (`ip_parse_err`,
+`ip_parsed_error.log`), `IpBlocklog` (`ip_blocklog`, `ip_block.log`), `IpPermitlog` (`ip_permitlog`, `ip_permit.log`), `IpMatchlog`
+(`ip_matchlog`, `ip_match.log`) and `Unilog` (`unilog`, `unified.log`). After each maintenance tick Core trims them as the driver's `pfb_log_mgmt()` trims its own logs, under the
 admission an Update takes, so no Update appends to a log while it is rewritten (issue #4519); an Update asked to start meanwhile is
 refused as running and starts on a later request. Core writes `pfblockerng.log`, `error.log` and `extras.log` without timestamps,
 so they take the line cap alone. pfB-DNS appends to `dnsbl.log` and `dns_reply.log` outside that admission: a row it appends while
-either is rewritten can be lost, as with the driver's trim before.
+either is rewritten can be lost, as with the driver's trim before. The event log (issue #4724) appends nothing to its four logs while
+they are rewritten, and loses no row.
 
 - **Garbage reads as never.** A counter cadence that is none of the three exact values (`Daily`, `1`, empty, an array, absent) is `never`.
   Core refuses what a backend answers outside the schema, as for `ingest`: an unknown enum value, a non-string enum, a bool that is not a JSON bool and
   a field the projection lacks fail the read naming `maintenance.<field>`; a field the backend leaves out is its default.
 
 Parity fixture: `tests/core/fixtures/settings_maintenance_parity.json` (`config` as sections `gen` and `pfblockerngglobal`, the sentinel as `cronDisable`).
+
+### Projection `events`
+
+What Core makes its logs of security events by (issue #4724, [FirewallEvents](#firewallevents)), published as `settings/events`. It is
+**read-only**: the pages save the settings and tell Core (`SettingsChanged`), and the next event follows them.
+
+| Field | Type, default | config.xml (PHP reader `pfb_core_events_settings()`) |
+|---|---|---|
+| `syslog` | bool, `false` | General `log_syslog` is `on`: the security events also go to the platform's system log |
+| `rdns` | bool, `false` | `pfb_resolve_enabled()`: the host names of addresses are looked up |
+| `asn` | bool, `false` | IP `asn_reporting` is not `disabled`, or `asn_token` is set |
+| `etHeader` | string, `""` | Reputation `et_header`: the name of a feed that holds it gets the ET IQRisk category of the address |
+
+Parity fixture: `tests/core/fixtures/settings_events_parity.json`.
 
 ### Projection `pfbdns`
 
@@ -1087,6 +1104,11 @@ only when a file the walk read changed; `acls` rows are distinct netblocks with 
 loaded section with no rows refuses every client but localhost; an absent one allows every client. A Core that could not be told is told again on the next read. Section reasons name no
 path: the Outpost logs the details.
 
+The `firewall` section (issue #4724), beside `dns`, is what the platform calls the things a [firewall event](#firewallevents) names:
+`interfaces`, each device's description, and `clients`, the name of each address the platform knows (its own, DHCP leases and static
+mappings, host overrides, virtual IPs) and of each port forward's target, `<address>:<port>`. The `dns` op's reply carries it as
+`firewall`.
+
 ### ClearDNSCache
 
 Privileged; mutating (`requestId`). Issue #4298: empties pfB-DNS's reply cache (the forwarder's otter cache) at once; Clear cache on
@@ -1205,8 +1227,8 @@ pull, which reconciles the tables too.
 
 Privileged; mutating. Issue #4723: the platform's driver hands Core the packets that pfBlockerNG's firewall rules logged. Core
 checks every event, and one it cannot use refuses the whole call (`invalid_argument`, naming `events[<index>]`). It then hands them in order to
-its consumer, which takes them over without making the call wait. No consumer exists yet (issue #4724), so the method is `unavailable`.
-It must not answer that for a passing state: a repeat with the same `requestId` gets the same answer for as long as the replay cache holds it.
+its [event log](#the-event-log), which takes them over without making the call wait. A Core started without `--firewall-events` or without an Outpost has none, and the
+method is `unavailable`. It must not answer that for a passing state: a repeat with the same `requestId` gets the same answer for as long as the replay cache holds it.
 `lost` is the number of events the driver dropped since the last call Core took; Core logs it.
 
 An event (`go/internal/firewall`) names no file and no log format:
@@ -1224,7 +1246,7 @@ An event (`go/internal/firewall`) names no file and no log format:
 | `tcpFlags` | TCP only: the flags' letters, as `SA` |
 | `detail` | without ports only: the log's two fields after the addresses, as an ICMP type and its id; left out when both are empty |
 
-Every text is printable ASCII without spaces, at most 64 characters. An interface's name, the box's own networks and its
+Every text is printable ASCII without spaces, commas and double quotes, at most 64 characters. An interface's name, the box's own networks and its
 clients' names are platform facts and not part of an event.
 
 On pfSense the sender is the Outpost, started with `--filter-log <path>` (`go/pfb_outpost/filterlog.go`). The rc script does not pass it yet: until the
@@ -1245,6 +1267,32 @@ cutover (issue #4725) the PHP filterlog daemon logs these packets. The Outpost:
   the next Core, which remembers no `requestId`.
 - **While Core is down or slow** keeps the newest 10000 events beside the call under way, and counts the older ones it drops in `lost`.
   A call that gets any other error counts too, since a repeat would get the same answer. Events the Outpost holds when it stops, and lines written while it does not run, are not sent.
+
+#### The event log
+
+Issue #4724 (`go/pfb_core/eventlog`). Core started with `--firewall-events` attributes the events and is the only writer of `ip_block.log`,
+`ip_permit.log`, `ip_match.log` and `unified.log` in `--log-dir`. The rc script does not pass the flag yet: the PHP filterlog daemon logs
+the packets until the cutover (issue #4725). The rows are the daemon's (docs/misc/alerts-reports-pipeline.md):
+`tests/core/fixtures/firewall_events_corpus.json` holds both to the same rows and syslog lines.
+
+- **The feed and its entry** come from an index, in memory, of the lists in `--db-dir`. Core reads them again for the first event after the
+  lists' digest there (`ip_lists.xxhash128`) was replaced, which an Update does as soon as they are published, and after each Update, for the
+  countries' lists and the ET IQRisk categories. The address looked up is the one the rule matches its list against (`rule.side`).
+- **The country and the AS** come from the databases in `--geoip-dir`, which stay open and are opened again when their file changes.
+- **The host's name** is looked up with at most 128 lookups at a time, 5 s each, and is kept for 24 hours (a failed lookup for 5 minutes). An event
+  waits for its own host's name only, so rows can be out of order by those seconds. While 128 lookups run or 10000 events wait, a new
+  host's name is `Unknown` at once. At most 10000 names are kept: when they are all in use, they are dropped and looked up again.
+- **The interface's and the client's names** come from the platform document's `firewall` section, which pfB-DNS's host reads, so the flag needs
+  `--dns-host`. A device without a name keeps its own, as `ovpns1`.
+- **pfB-DNS's rows** of `dnsbl.log` and `dns_reply.log` go into `unified.log` as pfB-DNS writes them, handed over inside Core.
+- **Security events**: each block, permit and match, and each DNSBL block, goes to the platform's log port as fields. pfSense's implementation
+  (`go/internal/syslogport`) sends them to the local syslog as `pfblockerng`, facility `local6`, severity `info`, while `settings/events` has
+  `syslog` on; otherwise it makes no line.
+- **Bounds:** at most 10000 events and 10000 of pfB-DNS's rows wait for the writer. Past that the newest are lost, and Core logs how many.
+- **Where the rows differ from the daemon's:** the host and the direction follow the side the rule matches, not a guess over the box's own
+  networks; a feed with two networks around the address has the wider one named, not the first in its file; a network whose text starts
+  otherwise than the address (`10.0.0.0/7` for `11.1.1.1`) is found; the AS is the host's own, not its /24's or /48's; and an AS's
+  name stays in UTF-8, without the quotes, braces and commas that `--mmdb-lookup asn` leaves out too.
 
 ### CrowdSecStatus
 

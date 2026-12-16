@@ -18,29 +18,41 @@ import (
 var coreLogs = []struct {
 	name, setting string
 	mode          logtrim.Mode
+	event         bool // the event log appends to it, and is held while it is trimmed
 }{
-	{"pfblockerng.log", "Log", logtrim.Unstamped},
-	{"error.log", "Errlog", logtrim.Unstamped},
-	{"extras.log", "Extraslog", logtrim.Unstamped},
-	{"dnsbl.log", "Dnslog", logtrim.Field1},
-	{"dns_reply.log", "Dnsreplylog", logtrim.Field1},
-	{"dnsbl_parsed_error.log", "DnsblParseErr", logtrim.Field0},
-	{"ip_parsed_error.log", "IpParseErr", logtrim.Field0},
+	{"pfblockerng.log", "Log", logtrim.Unstamped, false},
+	{"error.log", "Errlog", logtrim.Unstamped, false},
+	{"extras.log", "Extraslog", logtrim.Unstamped, false},
+	{"dnsbl.log", "Dnslog", logtrim.Field1, false},
+	{"dns_reply.log", "Dnsreplylog", logtrim.Field1, false},
+	{"dnsbl_parsed_error.log", "DnsblParseErr", logtrim.Field0, false},
+	{"ip_parsed_error.log", "IpParseErr", logtrim.Field0, false},
+	{"ip_block.log", "IpBlocklog", logtrim.Field0, true}, // #4724, with the next three
+	{"ip_permit.log", "IpPermitlog", logtrim.Field0, true},
+	{"ip_match.log", "IpMatchlog", logtrim.Field0, true},
+	{"unified.log", "Unilog", logtrim.Field1, true},
 }
 
 // trimCoreLogs trims each of Core's logs in dir with the caps settings/maintenance holds for it. A log that cannot be trimmed
 // does not stop the others; their errors are returned together.
-func trimCoreLogs(dir string, values map[string]any, now time.Time) error {
+func trimCoreLogs(dir string, values map[string]any, now time.Time, hold func(func() error) error) error {
 	number := func(name string) int64 { n, _ := values[name].(int64); return n }
 	var errs []error
 	for _, l := range coreLogs {
 		c := logtrim.Cap{Lines: number("logMaxLines" + l.setting), Days: number("logMaxDays" + l.setting), MarginPct: number("logTrimMarginPct")}
-		if _, err := logtrim.Trim(filepath.Join(dir, l.name), c, l.mode, now); err != nil {
+		held := hold
+		if !l.event {
+			held = freely
+		}
+		if err := held(func() error { _, err := logtrim.Trim(filepath.Join(dir, l.name), c, l.mode, now); return err }); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", l.name, err))
 		}
 	}
 	return errors.Join(errs...)
 }
+
+// freely runs a trim that nothing has to wait for.
+func freely(trim func() error) error { return trim() }
 
 // withLogTrim runs the maintenance tick, then trims Core's logs under hold, the admission an Update takes (issue #4519 M2):
 // while an Update runs the trim waits for the next tick, and no Update starts, so none appends, while a log is rewritten. Once
@@ -71,6 +83,10 @@ func logTrimmer(dir string, lanes *laneSettings) func() error {
 		if err != nil {
 			return err
 		}
-		return trimCoreLogs(dir, values, time.Now())
+		hold := freely
+		if lanes.events != nil {
+			hold = lanes.events.Hold
+		}
+		return trimCoreLogs(dir, values, time.Now(), hold)
 	}
 }

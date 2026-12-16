@@ -80,6 +80,7 @@ func (o *fakeOutpost) platform(ctrl *net.UnixConn) {
 			Socket4 string `json:"socket4"`
 			Socket6 string `json:"socket6"`
 		} `json:"kea"`
+		Firewall platform.Firewall `json:"firewall"` // its state too
 	}
 	d := platform.Document{Version: platform.Version}
 	var raw []byte
@@ -94,6 +95,7 @@ func (o *fakeOutpost) platform(ctrl *net.UnixConn) {
 		}
 	}
 	d.DNS.SetFacts(f.Facts, err)
+	d.Firewall = f.Firewall
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	d.DNS.DHCP.Leases.V4 = fakeKeaRead(ctx, f.Kea.Socket4, "lease4-get-all")

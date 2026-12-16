@@ -1,6 +1,8 @@
 package geoip_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
@@ -44,4 +46,44 @@ func TestALookupInADatabaseThatCannotBeReadFails(t *testing.T) {
 	if _, err := geoip.ASN("testdata/README", "192.0.2.7"); err == nil {
 		t.Error("ASN of a file that is no database: no error")
 	}
+}
+
+// Issue #4724: a database that stays open answers from the file its path names now: one put in its place is read, and one that is
+// gone is an error until another is there.
+func TestAnOpenDatabaseReadsTheFileThatReplacedIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "country.mmdb")
+	put := func(from string) {
+		t.Helper()
+		b, err := os.ReadFile(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path+".new", b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".new", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := &geoip.Database{Path: path}
+	defer d.Close()
+	expect := func(when, want string, fails bool) {
+		t.Helper()
+		for range 2 {
+			if got, err := d.Country("2.125.160.216"); got != want || (err != nil) != fails {
+				t.Errorf("%s: %q, %v; want %q, an error: %t", when, got, err, want, fails)
+			}
+		}
+	}
+	expect("no database", "", true)
+	put("../dns/decider/testdata/GeoLite2-Country-Test.mmdb")
+	expect("the first", "GB", false)
+	put("testdata/asn-test.mmdb")
+	expect("one without the address", "", false)
+	put("../dns/decider/testdata/GeoLite2-Country-Test.mmdb")
+	expect("the first again", "GB", false)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	expect("gone", "", true)
 }

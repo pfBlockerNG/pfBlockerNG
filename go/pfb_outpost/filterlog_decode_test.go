@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/netip"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -288,5 +290,41 @@ func TestAReloadDuringTheReadIsNotForgotten(t *testing.T) {
 	}
 	if runs != 3 {
 		t.Errorf("pfctl ran %d times, want 3: first, after the reload, after the one during that read", runs)
+	}
+}
+
+// Scenario (#4724): the events that Core's log rows are tested with are the ones this decoder makes of the firewall's log, which the
+// PHP daemon's rows were recorded from.
+func TestTheCorpusLinesBecomeItsEvents(t *testing.T) {
+	raw, err := os.ReadFile("../../tests/core/fixtures/firewall_events_corpus.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var corpus struct {
+		Rules []string
+		Steps []struct {
+			What, Line string
+			Event      *firewall.Event
+		}
+	}
+	if err := json.Unmarshal(raw, &corpus); err != nil {
+		t.Fatal(err)
+	}
+	out, runs, events := strings.Join(corpus.Rules, "\n")+"\n", 0, 0
+	r := rigRules(t, &out, &runs)
+	for _, s := range corpus.Steps {
+		if s.Event == nil {
+			continue
+		}
+		events++
+		got, ok := r.event(t.Context(), s.Line, readAt)
+		same := got.Time.Equal(s.Event.Time)
+		got.Time = s.Event.Time
+		if !ok || !same || !reflect.DeepEqual(got, *s.Event) {
+			t.Errorf("%s: %s\ngot  %+v (%t, its time %t)\nwant %+v", s.What, s.Line, got, ok, same, *s.Event)
+		}
+	}
+	if events == 0 {
+		t.Error("the corpus has no event")
 	}
 }

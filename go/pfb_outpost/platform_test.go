@@ -24,7 +24,8 @@ func factsReply(kea4 string) string {
 	return `{"version":1,"dns":{"interfaces":{"lan":{"state":"up","addresses":["192.168.1.1"]}},
  "resolver":{"enabled":true,"port":"53","backendPort":"5353","loopback":"127.0.0.1"},"system":{"hostname":"fw","domain":"home.arpa"},
  "hostOverrides":[{"host":"nas","domain":"home.arpa","addresses":["192.168.1.10"]}],"staticMaps":[{"hostname":"printer","address":"192.168.1.20"}],
- "kea":{"socket4":"` + kea4 + `","socket6":"","file4":"","file6":""}}}`
+ "kea":{"socket4":"` + kea4 + `","socket6":"","file4":"","file6":""}},
+ "firewall":{"interfaces":{"em0":"WAN"},"clients":{"192.168.1.10":"nas"}}}`
 }
 
 // askPlatform serves src's platform requests on a link as the Outpost does and asks for the document from Core's end.
@@ -86,6 +87,9 @@ func TestThePlatformRequestAnswersAfterTheFirstPassWithoutKeasPaths(t *testing.T
 		dns.DHCP.Static.State != platform.Loaded || dns.DHCP.Static.Maps[0].Hostname != "printer" {
 		t.Errorf("the facts' sections = %+v", dns)
 	}
+	if f := d.Firewall; f.State != platform.Loaded || f.Interfaces["em0"] != "WAN" || f.Clients["192.168.1.10"] != "nas" {
+		t.Errorf("the firewall section = %+v", f)
+	}
 	if v4, v6 := dns.DHCP.Leases.V4, dns.DHCP.Leases.V6; v4.State != platform.Failed || v6.State != platform.Absent {
 		t.Errorf("Kea's families = v4 %+v, v6 %+v; want v4 failed (its socket is down) and v6 absent (no path)", v4, v6)
 	}
@@ -117,6 +121,9 @@ func TestFactsThatCannotBeReadFailTheirSections(t *testing.T) {
 		fail, reply = c.fail, c.reply
 		if changed, _ := src.readFacts(); !changed {
 			t.Errorf("facts failing with %q did not change the document", c.reason)
+		}
+		if f := src.doc.Firewall; f.State != platform.Failed || f.Reason != c.reason || f.Interfaces != nil {
+			t.Errorf("firewall = %+v, want failed with %q and no data", f, c.reason)
 		}
 		for _, s := range src.doc.DNS.Sections() {
 			if !s.Leases && s.Name != "acls" && (s.State != platform.Failed || s.Reason != c.reason) { // the ACL is walked, not read from the facts

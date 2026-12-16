@@ -14,7 +14,7 @@ func newGeoRig(t *testing.T) *logRig {
 	t.Helper()
 	r := newLogRig(t)
 	r.methods = map[string]method{}
-	(&logFiles{logDir: r.logDir, dbDir: r.dbDir, ccDir: r.ccDir, asnTable: filepath.Join(r.dbDir, "asn.txt")}).wrap(r.methods)
+	(&logFiles{logDir: r.logDir, dbDir: r.dbDir, ccDir: r.ccDir, asnTable: filepath.Join(r.dbDir, "asn.txt"), geoipDir: r.dbDir}).wrap(r.methods)
 	return r
 }
 
@@ -187,5 +187,42 @@ func TestGetGeoISOsWithoutACountryFolderReadsNothing(t *testing.T) {
 	asJSON(t, got, &reply)
 	if reply.ISOs != "" {
 		t.Errorf("got %q from the working directory, want none", reply.ISOs)
+	}
+}
+
+// Scenario (#4724): GeoLookup answers what the GeoIP and the ASN databases hold for an address, and nothing for one they do not hold, or
+// without the databases.
+func TestGeoLookupAnswersTheCountryAndTheASOfAnAddress(t *testing.T) {
+	r := newGeoRig(t)
+	lookup := func(address string) string {
+		t.Helper()
+		got, err := r.call(t, "GeoLookup", fmt.Sprintf(`{"address": %q}`, address))
+		if err != nil {
+			t.Fatalf("GeoLookup %s: %v", address, err)
+		}
+		var reply struct{ Country, ASN string }
+		asJSON(t, got, &reply)
+		return reply.Country + "|" + reply.ASN
+	}
+	if got := lookup("216.160.83.56"); got != "|" {
+		t.Errorf("without the databases: %q", got)
+	}
+	for name, from := range map[string]string{"GeoLite2-Country.mmdb": "dns/decider/testdata/GeoLite2-Country-Test.mmdb", "asn.mmdb": "geoip/testdata/asn-test.mmdb"} {
+		r.write(t, filepath.Join(r.dbDir, name), readFile(t, from))
+	}
+	if got := lookup("216.160.83.56"); got != "US|" {
+		t.Errorf("216.160.83.56: %q, want US and no AS", got)
+	}
+	if got := lookup("192.0.2.7"); got != "|  ASN:  AS64500 | domain:  example.com | name:  Example Inc. |" {
+		t.Errorf("192.0.2.7: %q, want its AS", got)
+	}
+	for _, params := range []string{`{}`, `{"address": "example.com"}`, `{"address": "fe80::1%em0"}`} {
+		if _, err := r.call(t, "GeoLookup", params); apiCode(err) != codeInvalidArgument {
+			t.Errorf("%s: %v, want it refused", params, err)
+		}
+	}
+	r.write(t, filepath.Join(r.dbDir, "asn.mmdb"), "no database")
+	if _, err := r.call(t, "GeoLookup", `{"address": "192.0.2.1"}`); apiCode(err) != codeInternal || strings.Contains(err.Error(), r.dbDir) {
+		t.Errorf("a broken database: %v, want an internal error that names no path", err)
 	}
 }

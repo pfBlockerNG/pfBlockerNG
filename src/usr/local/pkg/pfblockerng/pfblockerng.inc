@@ -1847,6 +1847,26 @@ function pfb_feed_local_dirs(): array {
 	return $dirs;
 }
 
+/**
+ * Whether PFB_FILTER_HOSTNAME passes $input, for a caller that asks without a log line.
+ */
+function pfb_is_hostname(string $input): bool {
+	// Validate hostname. issue #1731: same punycode-candidate approach as
+	// PFB_FILTER_TLD -- a non-ASCII (IDN) hostname converts to its
+	// punycode candidate before is_hostname(); on success the ORIGINAL
+	// input is returned (the read path IDN-converts separately).
+	// issue #1807: run nontransitional UTS46 with CONTEXTJ checks so a
+	// joiner placement IDNA2008 forbids is rejected. IDNA_CHECK_CONTEXTJ
+	// alone is a no-op here: default (transitional) processing DELETES
+	// ZWJ/ZWNJ before the check runs, silently accepting the forbidden
+	// placement and returning the joiner-bearing original.
+	$candidate = $input;
+	if (preg_match('/[^\x00-\x7F]/', $input)) {
+		$candidate = idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+	}
+	return !empty($candidate) && is_hostname($candidate);
+}
+
 // Function to filter/sanitize user input.
 //
 // ADR-48: $reject_detail is an optional by-ref out-param for the PFB_FILTER_FILE_MIME /
@@ -1996,21 +2016,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			}
 			break;
 		case PFB_FILTER_HOSTNAME:
-			// Validate hostname. issue #1731: same punycode-candidate approach as
-			// PFB_FILTER_TLD -- a non-ASCII (IDN) hostname converts to its
-			// punycode candidate before is_hostname(); on success the ORIGINAL
-			// input is returned (the read path IDN-converts separately).
-			// issue #1807: run nontransitional UTS46 with CONTEXTJ checks so a
-			// joiner placement IDNA2008 forbids is rejected. IDNA_CHECK_CONTEXTJ
-			// alone is a no-op here: default (transitional) processing DELETES
-			// ZWJ/ZWNJ before the check runs, silently accepting the forbidden
-			// placement and returning the joiner-bearing original.
-			$candidate = $input;
-			if (preg_match('/[^\x00-\x7F]/', $input)) {
-				$candidate = idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
-				$candidate = empty($candidate) ? FALSE : $candidate;
-			}
-			if (($candidate !== FALSE) && is_hostname($candidate)) {
+			if (pfb_is_hostname($input)) {
 				$result = htmlspecialchars($input);
 			}
 			break;
@@ -5490,7 +5496,8 @@ function pfb_core_maintenance_settings(): array {
 	// issue #4450: the caps of the logs Core trims, from the General page's setting for each; a line count of 0 is no limit, and
 	// a stored 0, which the page never saves, is its default
 	foreach (['Log' => 'log', 'Errlog' => 'errlog', 'Extraslog' => 'extraslog', 'Dnslog' => 'dnslog', 'Dnsreplylog' => 'dnsreplylog',
-	    'DnsblParseErr' => 'dnsbl_parse_err', 'IpParseErr' => 'ip_parse_err'] as $field => $log) {
+	    'DnsblParseErr' => 'dnsbl_parse_err', 'IpParseErr' => 'ip_parse_err', 'IpBlocklog' => 'ip_blocklog', 'IpPermitlog' => 'ip_permitlog',
+	    'IpMatchlog' => 'ip_matchlog', 'Unilog' => 'unilog'] as $field => $log) {
 		$lines = pfb_log_max_lines(PfbConfig::read("gen/log_max_{$log}"));
 		$settings["logMaxLines{$field}"] = $lines === 'nolimit' ? 0 : ($lines ?: 20000);
 		$settings["logMaxDays{$field}"] = pfb_log_max_days(PfbConfig::read("gen/log_max_days_{$log}"));
@@ -5784,6 +5791,29 @@ function pfb_core_dns_platform(): array {
 }
 
 /**
+ * What pfSense calls the things a firewall event names (issue #4724): each interface's device with its description, and the names of
+ * the addresses and the port forwards' targets it knows.
+ *
+ * @return array{interfaces: object, clients: object}
+ */
+function pfb_core_firewall_platform(): array {
+	$interfaces = ['enc0' => 'IPsec'];
+	foreach ((array) get_configured_interface_with_descr() as $interface => $description) {
+		$device = (string) get_real_interface($interface);
+		if ($device !== '') {
+			$interfaces[$device] = (string) $description;
+		}
+	}
+	try {
+		$clients = array_map('strval', pfb_collect_localhosts());
+	} catch (Throwable $e) { // pfB-DNS's facts are in the same answer: they go without the clients' names
+		pfb_logger("\nThe clients' names cannot be read: " . $e->getMessage(), 6);
+		$clients = [];
+	}
+	return ['interfaces' => (object) $interfaces, 'clients' => (object) $clients];
+}
+
+/**
  * Kea's control sockets and lease files, as its own configuration names them (pfSense writes it): empty strings for what it lacks.
  *
  * @return array{socket4: string, socket6: string, file4: string, file6: string}
@@ -5902,8 +5932,8 @@ function pfb_core_safe_mode_reset(bool $restart = TRUE): bool {
  * Every projection Core reads through its settings adapter, in the protocol's order (issue #3937): `dns`, then each feed projection
  * as `groups`, config.xml's groups that project (pfb_core_feed_groups()) with their feeds, in config order, then `schedule` (issue #3941)
  * the read-only `ingest` (issue #3975), then the table-driven projections (pfb_core_table_projections(), issue #4031) and `feeds/geoip`
- * (pfb_core_geoip_groups(), issue #4031), the read-only `hooks` (pfb_core_hooks_settings()), the read-only `maintenance` (issue #3996) and last the read-only
- * `pfbdns` (issue #4303).
+ * (pfb_core_geoip_groups(), issue #4031), the read-only `hooks` (pfb_core_hooks_settings()), the read-only `maintenance` (issue #3996), and the read-only
+ * `pfbdns`, `crowdsec` (issue #4303) and `events` (issue #4724).
  *
  * @param ?callable(): array<string, string> $interfaces realif => IPv4 address; pfb_core_interface_addresses() by default (a test seam)
  * @return array<string, array<string, mixed>>
@@ -5928,7 +5958,23 @@ function pfb_core_settings(?callable $interfaces = NULL): array {
 	$settings['maintenance'] = pfb_core_maintenance_settings();
 	$settings['pfbdns'] = pfb_core_pfbdns_settings();
 	$settings['crowdsec'] = pfb_core_crowdsec_settings();
+	$settings['events'] = pfb_core_events_settings();
 	return $settings;
+}
+
+/**
+ * The read-only `events` projection (issue #4724): what Core makes its event logs by, from the General, IP and Reputation pages.
+ *
+ * @return array<string, bool|string>
+ */
+function pfb_core_events_settings(): array {
+	return [
+		'syslog'   => PfbConfig::read('gen/log_syslog') === PfbToggle::On,
+		'rdns'     => pfb_resolve_enabled(),
+		'asn'      => PfbConfig::read('ip/asn_reporting') !== 'disabled'
+		    || !empty(PfbConfig::readSection(PFB_SECTIONS['ip'])['asn_token']),
+		'etHeader' => trim((string) config_get_path(PFB_SECTIONS['rep'] . '/et_header', '')),
+	];
 }
 
 /**
@@ -6778,10 +6824,10 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		return pfb_core_settings_refusal('invalid_argument', 'expectedRevision must be a non-negative integer', [['field' => 'expectedRevision', 'message' => 'must be a non-negative integer']]);
 	}
 	$settings = $request['settings'];
-	$projections = ['dns', ...array_keys(PFB_CORE_FEED_SECTIONS), 'schedule', 'ingest', ...array_keys(pfb_core_table_projections()), 'feeds/geoip', 'hooks', 'maintenance', 'pfbdns', 'crowdsec'];
+	$projections = ['dns', ...array_keys(PFB_CORE_FEED_SECTIONS), 'schedule', 'ingest', ...array_keys(pfb_core_table_projections()), 'feeds/geoip', 'hooks', 'maintenance', 'pfbdns', 'crowdsec', 'events'];
 	if (!is_array($settings) || count($settings) !== count($projections) || array_diff($projections, array_keys($settings)) !== [] || !is_array($settings['dns'])
 	    || !is_array($settings['ingest']) || !is_array($settings['maintenance']) || !is_array($settings['hooks']) || !is_array($settings['pfbdns'])
-	    || !is_array($settings['crowdsec'])) {
+	    || !is_array($settings['crowdsec']) || !is_array($settings['events'])) {
 		return pfb_core_settings_refusal('invalid_argument', 'settings must hold exactly ' . implode(', ', $projections));
 	}
 	$dns = $settings['dns'];
@@ -6873,7 +6919,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 	}
 	// issues #4303, #4298: the DNS platform driver
 	if ($request['op'] === 'dns') {
-		return ['version' => 1, 'dns' => pfb_core_dns_platform()];
+		return ['version' => 1, 'dns' => pfb_core_dns_platform(), 'firewall' => pfb_core_firewall_platform()];
 	}
 	if ($request['op'] === 'unbound') {
 		$why = pfb_core_unbound($request['action'], $request['regenerate'] ?? FALSE);
@@ -6936,7 +6982,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 			return $refusal;
 		}
 		// issue #3975: Core holds a read-only projection as it read it, and the revision just matched, so a difference is a write of it
-		foreach (['ingest', 'maintenance', 'hooks', 'pfbdns', 'crowdsec'] as $id) {
+		foreach (['ingest', 'maintenance', 'hooks', 'pfbdns', 'crowdsec', 'events'] as $id) {
 			$readOnly = pfb_core_ingest_faults($request['settings'][$id], $now[$id], $id);
 			if ($readOnly !== []) {
 				return pfb_core_settings_refusal('invalid_argument', "{$id} is read-only: config.xml and the platform own it", $readOnly);
@@ -18165,7 +18211,7 @@ function pfb_collect_localhosts() {
 		// DHCP ISC
 		$leasesfile = "{$g['dhcpd_chroot_path']}/var/db/dhcpd.leases";
 
-		$end = $hostname = '';
+		$end = $ip = $hostname = '';
 		if (file_exists("{$leasesfile}")) {
 			if (($l_handle = @fopen("{$leasesfile}", 'r')) !== FALSE) {
 				while (($line = @fgets($l_handle)) !== FALSE) {
@@ -18182,15 +18228,7 @@ function pfb_collect_localhosts() {
 						$end = TRUE;
 					}
 					if ($end) {
-						if (!empty($ip)) {
-							$ip = pfb_filter($ip, PFB_FILTER_IP, 'Collect dynamic DHCP hostnames');
-						}
-
-						if (!empty($hostname)) {
-							$hostname = pfb_filter($hostname, PFB_FILTER_HOSTNAME, 'Collect dynamic DHCP hostnames');
-						}
-
-						if (!empty($ip) && !empty($hostname)) {
+						if (is_ipaddr($ip) && pfb_is_hostname($hostname)) {
 							$local_hosts[$ip] = $hostname;
 						}
 						$ip = $hostname = '';
@@ -18205,52 +18243,47 @@ function pfb_collect_localhosts() {
 		$leases = system_get_kea4leases();
 		if (isset($leases) && is_array($leases['lease'])) {
 			foreach ($leases['lease'] as $lease) {
-				if (!empty($lease)) {
-					$ip		= pfb_filter($lease['ip'], PFB_FILTER_IP, 'Collect dynamic DHCP hostnames');
-					$hostname	= pfb_filter($lease['hostname'], PFB_FILTER_HOSTNAME, 'Collect dynamic DHCP hostnames');
-
-					if (!empty($ip) && !empty($hostname)) {
-						$local_hosts[$ip] = $hostname;
-					}
+				if (is_ipaddr($lease['ip'] ?? '') && pfb_is_hostname((string) ($lease['hostname'] ?? ''))) {
+					$local_hosts[$lease['ip']] = $lease['hostname'];
 				}
 			}
 		}
 	}
 
-	// Collect static DHCP hostnames/IPs
-	foreach (config_get_path('dhcpd', []) as $dhcp) {
-		if (isset($dhcp['staticmap']) && is_array($dhcp['staticmap'])) {
-			foreach ($dhcp['staticmap'] as $smap) {
-				$local_hosts[$smap['ipaddr']] = strtolower("{$smap['hostname']}");
-			}
+	// A row without an address or a name is passed over: config.xml holds an empty one as ''
+	$name = static function (mixed $address, mixed $label, string $port = '') use (&$local_hosts): void {
+		$address = is_string($address) ? trim($address) : '';
+		if ($address !== '' && is_string($label) && $label !== '') {
+			$packed = @inet_pton($address); // the logs have an IPv6 address in its short form
+			$local_hosts[($packed === FALSE ? $address : inet_ntop($packed)) . $port] = strtolower($label);
 		}
-	}
+	};
 
-	// Collect static DHCPv6 hostnames/IPs
-	foreach (config_get_path('dhcpdv6', []) as $dhcpv6) {
-		if (isset($dhcpv6['staticmap']) && is_array($dhcpv6['staticmap'])) {
-			foreach ($dhcpv6['staticmap'] as $smap) {
-				$local_hosts[$smap['ipaddrv6']] = strtolower("{$smap['hostname']}");
+	// Collect static DHCP and DHCPv6 hostnames/IPs
+	foreach (['dhcpd' => 'ipaddr', 'dhcpdv6' => 'ipaddrv6'] as $section => $field) {
+		foreach ((array) config_get_path($section, []) as $dhcp) {
+			foreach ((array) ($dhcp['staticmap'] ?? []) as $smap) {
+				$name($smap[$field] ?? NULL, $smap['hostname'] ?? '');
 			}
 		}
 	}
 
 	// Collect Unbound Host overrides
-	$hosts = config_get_path('unbound/hosts', []);
-	foreach ($hosts as $host) {
-		$local_hosts[$host['ip']] = strtolower("{$host['descr']}");
+	foreach ((array) config_get_path('unbound/hosts', []) as $host) {
+		foreach (explode(',', is_string($host['ip'] ?? NULL) ? $host['ip'] : '') as $address) {
+			$name($address, $host['descr'] ?? '');
+		}
 	}
 
 	// Collect NAT IP addresses by Target:Port
-	foreach (config_get_path('nat/rule', []) as $natent) {
-		$local_hosts["{$natent['target']}:{$natent['local-port']}"] = strtolower("{$natent['descr']}");
+	foreach ((array) config_get_path('nat/rule', []) as $natent) {
+		$name($natent['target'] ?? NULL, $natent['descr'] ?? '', ':' . ($natent['local-port'] ?? ''));
 	}
 
 	// Collect virtual IP aliases
-	foreach (config_get_path('virtualip/vip', []) as $list) {
-		if (!empty($list['subnet']) && !empty($list['subnet_bits'])) {
-	
-			$local_hosts[$list['subnet']] = strtolower("{$list['descr']}");
+	foreach ((array) config_get_path('virtualip/vip', []) as $list) {
+		if (!empty($list['subnet_bits'])) {
+			$name($list['subnet'] ?? NULL, $list['descr'] ?? '');
 		}
 	}
 

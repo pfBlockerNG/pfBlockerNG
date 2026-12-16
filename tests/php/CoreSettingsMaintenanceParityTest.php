@@ -146,7 +146,7 @@ final class CoreSettingsMaintenanceParityTest extends TestCase
 		$this->assertSame('maintenance', $doc['projection']);
 		$logs = [];
 		// issue #4450: the caps of the logs Core trims, each after the field before it
-		foreach (['Log', 'Errlog', 'Extraslog', 'Dnslog', 'Dnsreplylog', 'DnsblParseErr', 'IpParseErr'] as $log) {
+		foreach (['Log', 'Errlog', 'Extraslog', 'Dnslog', 'Dnsreplylog', 'DnsblParseErr', 'IpParseErr', 'IpBlocklog', 'IpPermitlog', 'IpMatchlog', 'Unilog'] as $log) {
 			array_push($logs, "logMaxLines{$log}", "logMaxDays{$log}");
 		}
 		$this->assertSame(['enabled', 'scheduledWorkDisabled', 'metricsExport', 'clearIpCounters', 'clearDnsblCounters', ...$logs, 'logTrimMarginPct'],

@@ -145,7 +145,8 @@ func (p *platformSource) readFacts() (changed, moved bool) {
 				File6   string `json:"file6"`
 			} `json:"kea"`
 		} `json:"dns"`
-		Error *struct {
+		Firewall platform.Firewall `json:"firewall"`
+		Error    *struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`
@@ -179,6 +180,11 @@ func (p *platformSource) readFacts() (changed, moved bool) {
 		p.kea = paths
 	}
 	p.doc.DNS.SetFacts(f, err)
+	if p.doc.Firewall = reply.Firewall; err != nil {
+		p.doc.Firewall = platform.Firewall{Section: platform.Fail(err)}
+	} else {
+		p.doc.Firewall.Section = platform.Section{State: platform.Loaded}
+	}
 	p.putACLs()
 	return p.encoded() != before, moved
 }

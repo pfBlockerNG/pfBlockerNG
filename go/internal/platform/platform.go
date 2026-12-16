@@ -37,8 +37,18 @@ func Fail(err error) Section { return Section{State: Failed, Reason: err.Error()
 
 // Document is one platform document.
 type Document struct {
-	Version int `json:"version"`
-	DNS     DNS `json:"dns"`
+	Version  int      `json:"version"`
+	DNS      DNS      `json:"dns"`
+	Firewall Firewall `json:"firewall"`
+}
+
+// Firewall is what the platform calls the things a firewall event (go/internal/firewall) names (#4724).
+type Firewall struct {
+	Section
+	// Interfaces is each device's description, as em0's WAN
+	Interfaces map[string]string `json:"interfaces,omitempty"`
+	// Clients is the name of each address the platform knows, and of each target of a port forward, "<address>:<port>"
+	Clients map[string]string `json:"clients,omitempty"`
 }
 
 // DNS is pfB-DNS's part of the document.
@@ -191,7 +201,7 @@ func Decode(raw []byte) (Document, error) {
 	if d.Version != Version {
 		return Document{}, fmt.Errorf("the platform document's version is %d, not %d", d.Version, Version)
 	}
-	for _, s := range d.DNS.Sections() {
+	for _, s := range append(d.DNS.Sections(), Named{"firewall", false, &d.Firewall.Section}) {
 		switch s.State {
 		case "", Loaded, Absent, Failed:
 		default:
@@ -209,6 +219,7 @@ func Decode(raw []byte) (Document, error) {
 	loadedOnly(&d.DNS.DHCP.Static)
 	loadedOnly(&d.DNS.DHCP.Leases.V4)
 	loadedOnly(&d.DNS.DHCP.Leases.V6)
+	loadedOnly(&d.Firewall)
 	for _, r := range d.DNS.ACLs.Rows {
 		if !r.Netblock.IsValid() {
 			return Document{}, fmt.Errorf("the platform document's acls section has a row without a netblock")

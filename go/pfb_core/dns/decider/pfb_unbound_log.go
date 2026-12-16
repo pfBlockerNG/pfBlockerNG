@@ -354,10 +354,10 @@ func (m *pfbUnbound) getDetailsDnsbl(mType string, qinfo *queryInfo, qstate *mod
 		qIP = "127.0.0.1"
 	}
 
-	m.pfbLog(dnsblLogName, csvRow([]string{
+	m.logRow(dnsblLogName, []string{
 		"DNSBL-python", m.makeTimestamp(), logText(qName), qIP, dnsbl.pType, dnsbl.bType, dnsbl.group, logText(dnsbl.bEval),
 		dnsbl.feed, dupEntry, qType, transport, listenerIP, listenerInterface,
-	}))
+	})
 	return true
 }
 
@@ -368,10 +368,10 @@ func (m *pfbUnbound) logIdnAlert(qName, qIP string, alert idnAlert, qType, trans
 	if qIP == "Unknown" {
 		qIP = "127.0.0.1"
 	}
-	m.pfbLog(dnsblLogName, csvRow([]string{
+	m.logRow(dnsblLogName, []string{
 		"DNSBL-python", m.makeTimestamp(), logText(qName), qIP, "Python", "Homoglyph_Alert", alert.group, logText(alert.bEval),
 		alert.feed, "+", qType, getQTransport(nil, &logKwargs{transport: transport}), listenerIP, listenerInterface,
-	}))
+	})
 }
 
 // getDetailsReply logs the reply the client is about to get as a dns_reply.log row. mType is reply (the module's own
@@ -459,10 +459,10 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 		ttl = cacheTtl(ttl, m.now().Unix())
 	}
 
-	m.pfbLog(dnsReplyLogName, csvRow([]string{
+	m.logRow(dnsReplyLogName, []string{
 		"DNS-reply", m.makeTimestamp(), mType, oType, qType, ttl, logText(qName), qIP, logText(rAddr), m.geoIPCode(snap.settings, rAddr),
 		transport, listenerIP, listenerInterface,
-	}))
+	})
 	return nil
 }
 

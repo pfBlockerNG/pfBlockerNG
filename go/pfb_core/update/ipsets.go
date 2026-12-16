@@ -573,10 +573,10 @@ func dnsblipClamped(text, kind string, ingest map[string]any) string {
 	return b.String()
 }
 
-// listsDigestFile, beside the list folders, holds the lists' combined digest (issue #3977): the xxh128 of each list's class,
+// ListsDigestFile, beside the list folders, holds the lists' combined digest (issue #3977): the xxh128 of each list's class,
 // name and xxh128, in class and name order. The filterlog daemon's attribution cache, which names the list that holds an
-// address, drops itself when it moves; it stays, and the file is not rewritten, while no list's content changed.
-const listsDigestFile = "ip_lists.xxhash128"
+// address, drops itself when it moves, and Core's event log (#4724) reads the lists again; it stays, and the file is not rewritten, while no list's content changed.
+const ListsDigestFile = "ip_lists.xxhash128"
 
 func (s IPSets) writeListsDigest() error {
 	var b strings.Builder
@@ -594,7 +594,7 @@ func (s IPSets) writeListsDigest() error {
 			fmt.Fprintf(&b, "%s/%s %s\n", class, filepath.Base(f), sum)
 		}
 	}
-	return writeList(filepath.Join(filepath.Dir(s.Folders["deny"]), listsDigestFile), digest.Bytes([]byte(b.String())))
+	return writeList(filepath.Join(filepath.Dir(s.Folders["deny"]), ListsDigestFile), digest.Bytes([]byte(b.String())))
 }
 
 func writeList(path, text string) error {

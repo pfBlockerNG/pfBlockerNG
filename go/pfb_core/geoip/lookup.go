@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 
@@ -14,12 +15,19 @@ import (
 // country the database holds for ip, "" when ip is not an address, the database holds no record for it, or the record
 // has no country code. The error is a database that cannot be read or looked up in.
 func Country(db, ip string) (string, error) {
+	d := Database{Path: db}
+	defer d.Close()
+	return d.Country(ip)
+}
+
+// Country is the package's Country, in d.
+func (d *Database) Country(ip string) (string, error) {
 	var rec struct {
 		Country struct {
 			ISOCode string `maxminddb:"iso_code"`
 		} `maxminddb:"country"`
 	}
-	err := lookup(db, ip, &rec)
+	err := d.lookup(ip, &rec)
 	return rec.Country.ISOCode, err
 }
 
@@ -32,8 +40,15 @@ func Country(db, ip string) (string, error) {
 // value without the characters "{}, its runs of white space made one space. "" when ip is not an address or the database holds
 // no record for it. The error is a database that cannot be read or looked up in.
 func ASN(db, ip string) (string, error) {
+	d := Database{Path: db}
+	defer d.Close()
+	return d.ASN(ip)
+}
+
+// ASN is the package's ASN, in d.
+func (d *Database) ASN(ip string) (string, error) {
 	var rec map[string]any
-	if err := lookup(db, ip, &rec); err != nil {
+	if err := d.lookup(ip, &rec); err != nil {
 		return "", err
 	}
 	var blob strings.Builder
@@ -56,16 +71,41 @@ func ASN(db, ip string) (string, error) {
 	return blob.String(), nil
 }
 
-// lookup decodes the record db holds for ip into rec, leaving rec alone when ip is not an address or db holds none.
-func lookup(db, ip string, rec any) error {
-	reader, err := maxminddb.Open(db)
+// Database is a database that stays open between lookups, for a caller with many: each lookup is in the file Path names now. It is
+// for one goroutine.
+type Database struct {
+	Path string
+
+	reader *maxminddb.Reader // nil: none is open
+	file   os.FileInfo       // the file it was opened from
+}
+
+// Close closes the database; a later lookup opens it again.
+func (d *Database) Close() {
+	if d.reader != nil {
+		_ = d.reader.Close()
+		d.reader = nil
+	}
+}
+
+// lookup decodes the record the database holds for ip into rec, leaving rec alone when ip is not an address or it holds none.
+func (d *Database) lookup(ip string, rec any) error {
+	now, err := os.Stat(d.Path)
 	if err != nil {
+		d.Close()
 		return err
 	}
-	defer reader.Close()
+	if d.reader == nil || !os.SameFile(now, d.file) || !now.ModTime().Equal(d.file.ModTime()) || now.Size() != d.file.Size() {
+		d.Close()
+		if d.reader, err = maxminddb.Open(d.Path); err != nil {
+			d.reader = nil
+			return err
+		}
+		d.file = now
+	}
 	addr, err := netip.ParseAddr(ip)
 	if err != nil {
 		return nil
 	}
-	return reader.Lookup(addr).Decode(rec)
+	return d.reader.Lookup(addr).Decode(rec)
 }

@@ -12,17 +12,19 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
-// Handler sends each line to syslog as `level=<level> msg=<message>`, at its level's severity, with every {field} the message names
-// replaced by that field's value. A line syslog does not take (not up yet at boot, or restarting) goes to the fallback, and the next
-// line dials again.
+// Handler sends each line its log lets through to syslog, in the log's own format and at its level's severity. A line syslog does not
+// take (not up yet at boot, or restarting) goes to the fallback, and the next line dials again.
 type Handler struct {
 	Socket string // syslogd's datagram socket; "" is the local syslog's own
 
 	tag      string
 	facility syslog.Priority
-	level    slog.Leveler
+	enabled  func(slog.Level) bool
+	format   func(level, message string, fields []slog.Attr) string // of one line; the first field of a name counts
 	fallback io.Writer
 	attrs    []slog.Attr
 	*conn
@@ -34,27 +36,29 @@ type conn struct {
 	sys *syslog.Writer
 }
 
-// CrowdSec is the CrowdSec bouncer's log: lines from level up.
+// CrowdSec is the CrowdSec bouncer's log: lines from level up, as `level=<level> msg=<message>`, with every {field} the message names
+// replaced by that field's value.
 func CrowdSec(level slog.Leveler, fallback io.Writer) *Handler {
-	return &Handler{tag: "pfb_crowdsec", facility: syslog.LOG_DAEMON, level: level, fallback: fallback, conn: &conn{}}
+	return &Handler{tag: "pfb_crowdsec", facility: syslog.LOG_DAEMON, enabled: func(l slog.Level) bool { return l >= level.Level() },
+		format: inMessage, fallback: fallback, conn: &conn{}}
+}
+
+// SecurityEvents is the log of what pfBlockerNG blocked, permitted and matched (#4724), as `<field>=<value>` pairs, while on says
+// so. The rows Core keeps have the same events, so a line that syslog does not take is dropped.
+func SecurityEvents(on func() bool) *Handler {
+	return &Handler{tag: "pfblockerng", facility: syslog.LOG_LOCAL6, enabled: func(slog.Level) bool { return on() },
+		format: pairs, fallback: io.Discard, conn: &conn{}}
 }
 
 // Enabled reports whether a line of this level is written.
-func (h *Handler) Enabled(_ context.Context, level slog.Level) bool { return level >= h.level.Level() }
+func (h *Handler) Enabled(_ context.Context, level slog.Level) bool { return h.enabled(level) }
 
 // Handle writes one line; its error is the fallback's.
 func (h *Handler) Handle(_ context.Context, r slog.Record) error {
-	var names []string
-	add := func(a slog.Attr) bool {
-		names = append(names, "{"+a.Key+"}", a.Value.Resolve().String())
-		return true
-	}
-	r.Attrs(add) // first: the replacer takes the first value of a name
-	for _, a := range h.attrs {
-		add(a)
-	}
+	fields := make([]slog.Attr, 0, r.NumAttrs()+len(h.attrs))
+	r.Attrs(func(a slog.Attr) bool { fields = append(fields, a); return true })
 	level, send := severity(r.Level)
-	line := "level=" + level + " msg=" + escapeControls(strings.NewReplacer(names...).Replace(r.Message))
+	line := escapeControls(h.format(level, r.Message, append(fields, h.attrs...)))
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -82,6 +86,57 @@ func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 
 // WithGroup is h: a message names its fields without their group.
 func (h *Handler) WithGroup(string) slog.Handler { return h }
+
+// inMessage is CrowdSec's format.
+func inMessage(level, message string, fields []slog.Attr) string {
+	names := make([]string, 0, 2*len(fields))
+	for _, f := range fields { // the replacer takes the first value of a name
+		names = append(names, "{"+f.Key+"}", f.Value.Resolve().String())
+	}
+	return "level=" + level + " msg=" + strings.NewReplacer(names...).Replace(message)
+}
+
+// listenerInterface is the one field whose value is written as JSON.
+const listenerInterface = "listener_interface"
+
+// pairs is the security events' format: a value that holds a space, = or " is quoted.
+func pairs(_, _ string, fields []slog.Attr) string {
+	var b strings.Builder
+	for i, f := range fields {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		v := newlines.Replace(f.Value.Resolve().String())
+		switch {
+		case f.Key == listenerInterface:
+			v = asciiJSON(v)
+		case strings.ContainsAny(v, ` ="`):
+			v = `"` + strings.ReplaceAll(v, `"`, `\"`) + `"`
+		}
+		b.WriteString(f.Key + "=" + v)
+	}
+	return b.String()
+}
+
+var newlines = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
+
+// asciiJSON is s as a JSON string in ASCII: FreeBSD's syslogd rewrites bytes of UTF-8 that look like control characters.
+func asciiJSON(s string) string {
+	b := []byte{'"'}
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\':
+			b = append(b, '\\', byte(r))
+		case r < utf8.RuneSelf:
+			b = append(b, byte(r))
+		default:
+			for _, u := range utf16.AppendRune(nil, r) {
+				b = fmt.Appendf(b, `\u%04x`, u)
+			}
+		}
+	}
+	return string(append(b, '"'))
+}
 
 // severity is a level's name in the text, and its syslog severity.
 func severity(level slog.Level) (string, func(*syslog.Writer, string) error) {
