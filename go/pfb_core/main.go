@@ -25,7 +25,7 @@
 //	--update-loop       run each Update through the Core Updater loop (issue #4038), which runs the --update-cmd program
 //	                    once as the Outpost apply (version 2). The
 //	                    worker reads the settings itself and is given the path flags (--settings-backend-cmd, --resource-dir,
-//	                    --feed-local-dir, --script-dir, --rsync-bin, --hook-dir, --main-log, --db-dir,
+//	                    --feed-local-dir, --script-dir, --rsync-bin, --main-log, --db-dir,
 //	                    --geoip-dir, --cc-dir, --log-dir, --pkg-dir, --asn-table, --zoneinfo) and --user-agent in its request
 //	                    (update.log.request). Needs --update-cmd; an Update fails without --resource-dir, --db-dir,
 //	                    --geoip-dir and --pkg-dir
@@ -62,7 +62,8 @@
 //	--script-dir PATH   an absolute folder a group's pre and post scripts are looked up in; repeatable, searched in the order given
 //	--rsync-bin PATH    the absolute path of the rsync program a rsync feed is transferred with
 //	--user-agent STRING what feed hosts are told Core is: no control character
-//	--hook-dir PATH     the absolute folder of the update hooks (hook_pre_*, hook_post_*)
+//	--hook-dir PATH     the absolute folder of the update hooks (hook_pre_*, hook_post_*), for --run-hooks alone: in an Update
+//	                    the Outpost runs them from its own (#4452)
 //	--run-hooks pre|post
 //	                    run the hooks of that fire point once and exit, with the context as one JSON object on stdin
 //	                    (docs/misc/core-api-protocol.md "Hooks outside an Update"): no socket, no lock, nothing published
@@ -299,6 +300,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	var reason string
 	switch {
+	case hookDir != "":
+		reason = "--hook-dir needs --run-hooks"
 	case updateCmd != "" && !*updateLoop && !programMode:
 		reason = "--update-cmd needs --update-loop"
 	case *updateLoop && updateCmd == "":
@@ -312,7 +315,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			flag  string
 			paths []string
 		}{{"--resource-dir", []string{resourceDir}}, {"--feed-local-dir", feed.LocalDirs},
-			{"--script-dir", feed.ScriptDirs}, {"--rsync-bin", []string{feed.RsyncBin}}, {"--hook-dir", []string{hookDir}},
+			{"--script-dir", feed.ScriptDirs}, {"--rsync-bin", []string{feed.RsyncBin}},
 			{"--main-log", []string{mainLog}}, {"--db-dir", []string{dbDir}},
 			{"--geoip-dir", []string{geoipDir}}, {"--cc-dir", []string{ccDir}}, {"--log-dir", []string{logDir}}, {"--pkg-dir", []string{pkgDir}},
 			{"--asn-table", []string{asnTable}}, {"--zoneinfo", []string{*zoneinfo}}} {
@@ -384,7 +387,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	var loop *update.Loop // nil: the switch is off and an Update runs the program
 	if *updateLoop {
 		loop = &update.Loop{SettingsCmd: *backendCmd, ResourceDir: resourceDir, FeedLocalDirs: feed.LocalDirs, ScriptDirs: feed.ScriptDirs,
-			RsyncBin: feed.RsyncBin, HookDir: hookDir, MainLog: mainLog, DBDir: dbDir, GeoIPDir: geoipDir,
+			RsyncBin: feed.RsyncBin, MainLog: mainLog, DBDir: dbDir, GeoIPDir: geoipDir,
 			CCDir: ccDir, LogDir: logDir, PkgDir: pkgDir, ASNTable: asnTable, Zoneinfo: *zoneinfo, UserAgent: feed.UserAgent}
 	}
 	// The CrowdSec bouncer: it runs whenever the settings ask for it (#4303 slice C), and answers the SPOA listener while it does

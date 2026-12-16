@@ -15,6 +15,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/hookfile"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
@@ -37,6 +38,8 @@ type spec struct {
 	argv   []string
 	hangup hangup
 	env    []string // nil: the Outpost's own
+	// skipped, when set, is why the hook job does not run its hook (link.Outcome.Skipped); the rest is then unset.
+	skipped string
 }
 
 // lookup maps a request to its job in the package folder dir, with core Core's program, or says why it is refused.
@@ -68,18 +71,18 @@ func lookup(j link.Job, dir, core string) (spec, error) {
 		}
 		return spec{argv: append([]string{program("pfb_core_iphole.sh")}, j.Args...)}, nil
 	case "hook":
-		if len(j.Args) != 1 {
-			return spec{}, errors.New("the hook job takes one hook name")
-		}
-		path, err := hookPath(j.Args[0], dir)
-		if err != nil {
-			return spec{}, err
+		if len(j.Args) != 2 || j.Args[0] != "pre" && j.Args[0] != "post" {
+			return spec{}, errors.New("the hook job takes pre or post and one hook name")
 		}
 		env := slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, "PFB_") })
 		for _, e := range j.Env {
 			if !strings.HasPrefix(e, "PFB_") || !strings.Contains(e, "=") {
 				return spec{}, fmt.Errorf("the hook job takes PFB_* environment entries only, not %q", e)
 			}
+		}
+		path, why := hookfile.Vet(filepath.Join(dir, "hooks"), j.Args[0], j.Args[1])
+		if why != "" {
+			return spec{skipped: why}, nil
 		}
 		argv := []string{path}
 		if strings.HasSuffix(path, ".star") { // Core's Starlark child on the vetted path: starscript.Arg, starscript.HookArg
@@ -99,28 +102,6 @@ func ipHoleTarget(table, address string) bool {
 		return false
 	}
 	return a.Is4() && strings.HasSuffix(name, "_v4") || a.Is6() && strings.HasSuffix(name, "_v6")
-}
-
-// hookPath is the hook named name, as Core's runner vets it (pfb_hook_script_valid()): a bare hook_pre_ or hook_post_ name
-// ending .sh, .py or .star of a regular file directly in the hook folder; a symlink to a file there counts, one leading out does not.
-func hookPath(name, pkg string) (string, error) {
-	if strings.Contains(name, "/") || !strings.HasPrefix(name, "hook_pre_") && !strings.HasPrefix(name, "hook_post_") ||
-		!strings.HasSuffix(name, ".sh") && !strings.HasSuffix(name, ".py") && !strings.HasSuffix(name, ".star") {
-		return "", fmt.Errorf("%q is no hook name", name)
-	}
-	dir, err := filepath.EvalSymlinks(filepath.Join(pkg, "hooks"))
-	if err != nil {
-		return "", err
-	}
-	path := filepath.Join(pkg, "hooks", name)
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return "", err
-	}
-	if info, err := os.Stat(real); err != nil || filepath.Dir(real) != dir || !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%s is no regular file in the hook folder", name)
-	}
-	return path, nil
 }
 
 // turn queues work to run one at a time, in arrival order: last is the last one's, closed once it ends.
@@ -236,6 +217,9 @@ func runJob(j link.Job, dir, core string, ctrl *net.UnixConn, files []*os.File) 
 	}
 	if err != nil {
 		return link.Outcome{Exit: 126, Err: "refused: " + err.Error()}
+	}
+	if s.skipped != "" {
+		return link.Outcome{Exit: 126, Skipped: s.skipped}
 	}
 	start := func(argv []string) (*exec.Cmd, error) {
 		cmd := exec.Command(argv[0], argv[1:]...)

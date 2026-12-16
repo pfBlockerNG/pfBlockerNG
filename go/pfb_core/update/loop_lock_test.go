@@ -95,7 +95,7 @@ func TestAKilledWorkerKeepsTheUpdateLockUntilItsHookExits(t *testing.T) {
 	awaitFile(t, filepath.Join(hold, "started"))
 	service := pidIn(t, filepath.Join(hold, "service"))
 	t.Cleanup(func() { _ = syscall.Kill(service, syscall.SIGKILL) })
-	if err := syscall.Kill(workerOf(t, pidIn(t, filepath.Join(hold, "hook"))), syscall.SIGKILL); err != nil {
+	if err := syscall.Kill(runningWorker(t), syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -193,6 +193,27 @@ func workerOf(t *testing.T, pid int) int {
 		p, _ = strconv.Atoi(fields[1])
 	}
 	t.Fatalf("no worker among the ancestors of %d", pid)
+	return 0
+}
+
+// runningWorker is the worker this test's Command runs. A hook has none among its ancestors: the Outpost runs it.
+func runningWorker(t *testing.T) int {
+	t.Helper()
+	procs, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	if len(procs) == 0 {
+		t.Skip("ENVIRONMENT: no /proc to find the worker")
+	}
+	for _, name := range procs {
+		pid, _ := strconv.Atoi(filepath.Base(filepath.Dir(name)))
+		fields, err := procStat(pid)
+		if err != nil || len(fields) < 2 || fields[1] != strconv.Itoa(os.Getpid()) {
+			continue
+		}
+		if cmdline, _ := os.ReadFile(name); bytes.Contains(cmdline, []byte(workerArg)) {
+			return pid
+		}
+	}
+	t.Fatal("no worker among this process's children")
 	return 0
 }
 

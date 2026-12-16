@@ -14,7 +14,7 @@ import (
 // refused as any other.
 func TestAStarlarkHookJobRunsCoresStarlarkChildOnTheVettedHook(t *testing.T) {
 	dir := jobRoot(t, map[string]string{"pfb-core": "#!/bin/sh\necho \"$0 $* $PFB_TRIGGER\"\n", "hooks/hook_pre_a.star": "def hook(ctx):\n    pass\n"})
-	ctrl, out := startJob(t, dir, link.Job{Name: "hook", Args: []string{"hook_pre_a.star"}, Env: []string{"PFB_TRIGGER=cron"}})
+	ctrl, out := startJob(t, dir, link.Job{Name: "hook", Args: []string{"pre", "hook_pre_a.star"}, Env: []string{"PFB_TRIGGER=cron"}})
 	if o := outcome(t, ctrl); o.Exit != 0 || o.Err != "" {
 		t.Fatalf("outcome %+v, want exit 0", o)
 	}
@@ -30,7 +30,7 @@ func TestAStarlarkHookJobRunsCoresStarlarkChildOnTheVettedHook(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, "hooks", "hook_pre_b.star")); err != nil {
 		t.Fatal(err)
 	}
-	ctrl, _ = startJob(t, dir, link.Job{Name: "hook", Args: []string{"hook_pre_b.star"}})
+	ctrl, _ = startJob(t, dir, link.Job{Name: "hook", Args: []string{"pre", "hook_pre_b.star"}})
 	if o := outcome(t, ctrl); o.Exit != 126 {
 		t.Fatalf("a .star hook leading out of the hook folder: outcome %+v, want it refused", o)
 	}

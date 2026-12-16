@@ -21,11 +21,13 @@ type Job struct {
 }
 
 // Outcome is what the Outpost writes on a job's control channel once the job's own process has exited: the exit status or
-// the signal, or Err with exit 127 (no such program) or 126 (refused or not startable).
+// the signal, or Err with exit 127 (no such program) or 126 (refused or not startable), or Skipped with exit 126: why the
+// Outpost did not run a hook, worded to follow the hook's name in a log line.
 type Outcome struct {
-	Exit   int    `json:"exit"`
-	Signal int    `json:"signal,omitempty"`
-	Err    string `json:"err,omitempty"`
+	Exit    int    `json:"exit"`
+	Signal  int    `json:"signal,omitempty"`
+	Err     string `json:"err,omitempty"`
+	Skipped string `json:"skipped,omitempty"`
 }
 
 // Term, written on a job's control channel by Core, asks the Outpost to TERM the job's own process.

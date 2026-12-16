@@ -3531,7 +3531,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	// issue #4038: the Core Updater loop's folders; #3977: with its switch on, an Update is the loop, which runs --update-cmd once as
 	// the Outpost apply, and its lines also go to the package log (--main-log)
 	$loopFlags = '';
-	foreach (['resource-dir' => "{$pfb['dbdir']}/store", 'hook-dir' => PFB_HOOK_SCRIPT_DIR,
+	foreach (['resource-dir' => "{$pfb['dbdir']}/store",
 	    // issue #4450: Core's database folder is its subfolder of root's, and Core moves there what 4.0 kept at the top
 	    'db-dir' => $pfb['dbdir'], 'db-from' => $pfb['pkgdbdir'], 'geoip-dir' => $pfb['geoipshare'], 'cc-dir' => $pfb['ccdir'],
 	    // issue #4450: Core's GeoIP is in its own share, and Core moves there what an earlier install kept in the shared one

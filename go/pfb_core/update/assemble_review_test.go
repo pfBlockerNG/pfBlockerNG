@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 )
 
 // Owner decision: a narrow scope skips the other side's stages, as today, but a dnsbl one builds and applies DNSBLIP's sets
@@ -211,6 +212,19 @@ func TestThePreHookFiresOnlyWhenAPassRuns(t *testing.T) {
 		}
 		if _, ran := readHook(t, fx, "pre"); ran {
 			t.Error("the pre hook fired on an Update deferred outside the apply window")
+		}
+	})
+	t.Run("no Outpost link", func(t *testing.T) { // Core has no hook folder of its own (#4452), nor takes its working directory for one
+		fx := newLoopFixture(t)
+		process.SetLink(nil)
+		t.Chdir(fx.hooks)
+		if _, err := fx.run(t, manual()); err != nil {
+			t.Fatal(err)
+		}
+		for _, when := range []string{"pre", "post"} {
+			if _, ran := readHook(t, fx, when); ran {
+				t.Errorf("the %s hook ran without the Outpost", when)
+			}
 		}
 	})
 	t.Run("apply trigger", func(t *testing.T) {

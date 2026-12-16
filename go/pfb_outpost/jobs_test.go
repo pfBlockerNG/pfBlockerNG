@@ -125,7 +125,7 @@ func TestEachJobRunsExactlyItsCompiledProgram(t *testing.T) {
 		{link.Job{Name: "maintenance"}, dir + "/pfb_core_maintenance.sh "},
 		{link.Job{Name: "metrics"}, dir + "/pfb_core_metrics.sh "},
 		{link.Job{Name: "counters", Args: []string{"clearip", "cleardnsbl"}}, dir + "/pfb_core_counters.sh clearip cleardnsbl"},
-		{link.Job{Name: "hook", Args: []string{"hook_pre_a.sh"}}, dir + "/hooks/hook_pre_a.sh "},
+		{link.Job{Name: "hook", Args: []string{"pre", "hook_pre_a.sh"}}, dir + "/hooks/hook_pre_a.sh "},
 	} {
 		ctrl, out := startJob(t, dir, c.job)
 		if o := outcome(t, ctrl); o.Exit != 0 || o.Err != "" {
@@ -139,22 +139,17 @@ func TestEachJobRunsExactlyItsCompiledProgram(t *testing.T) {
 
 func TestARequestOutsideTheJobTableIsRefusedAndRunsNothing(t *testing.T) {
 	const ran = "#!/bin/sh\ntouch \"$RAN\"\n"
-	dir := jobRoot(t, map[string]string{"pfb_core_settings.sh": ran, "pfb_core_counters.sh": ran, "hooks/hook_pre_a.sh": ran,
-		"hooks/hook_pre_b.txt": ran})
+	dir := jobRoot(t, map[string]string{"pfb_core_settings.sh": ran, "pfb_core_counters.sh": ran, "hooks/hook_pre_a.sh": ran})
 	t.Setenv("RAN", filepath.Join(dir, "ran"))
-	if err := os.Symlink(filepath.Join(dir, "pfb_core_settings.sh"), filepath.Join(dir, "hooks", "hook_pre_out.sh")); err != nil {
-		t.Fatal(err)
-	}
 	for _, j := range []link.Job{
 		{Name: "shell"},
 		{Name: "settings", Args: []string{"/bin/sh"}},
 		{Name: "counters"},
 		{Name: "counters", Args: []string{"clearip", "rm"}},
 		{Name: "hook"},
-		{Name: "hook", Args: []string{"../pfb_core_settings.sh"}},
-		{Name: "hook", Args: []string{"hook_pre_b.txt"}},
-		{Name: "hook", Args: []string{"hook_pre_out.sh"}}, // a symlink leading out of the hook folder
-		{Name: "hook", Args: []string{"hook_pre_a.sh"}, Env: []string{"LD_PRELOAD=/tmp/x.so"}},
+		{Name: "hook", Args: []string{"hook_pre_a.sh"}},
+		{Name: "hook", Args: []string{"install", "hook_pre_a.sh"}},
+		{Name: "hook", Args: []string{"pre", "hook_pre_a.sh"}, Env: []string{"LD_PRELOAD=/tmp/x.so"}},
 	} {
 		ctrl, _ := startJob(t, dir, j)
 		if o := outcome(t, ctrl); o.Exit != 126 || o.Err == "" {
@@ -170,7 +165,7 @@ func TestAHookGetsTheOutpostsEnvironmentWithTheRequestsPFBEntriesInstead(t *test
 	dir := jobRoot(t, map[string]string{"hooks/hook_post_env.sh": "#!/bin/sh\necho \"${PFB_WHEN}|${PFB_OWN-unset}|${HOME-unset}\"\n"})
 	t.Setenv("PFB_OWN", "outposts")
 	t.Setenv("HOME", "/root")
-	ctrl, out := startJob(t, dir, link.Job{Name: "hook", Args: []string{"hook_post_env.sh"}, Env: []string{"PFB_WHEN=post"}})
+	ctrl, out := startJob(t, dir, link.Job{Name: "hook", Args: []string{"post", "hook_post_env.sh"}, Env: []string{"PFB_WHEN=post"}})
 	if got := line(t, bufio.NewReader(out)); got != "post|unset|/root" {
 		t.Errorf("the hook saw %q, want the request's PFB_WHEN, none of the Outpost's PFB_* and its HOME", got)
 	}
@@ -179,12 +174,25 @@ func TestAHookGetsTheOutpostsEnvironmentWithTheRequestsPFBEntriesInstead(t *test
 
 func TestAShHookWithoutAShebangRunsUnderSh(t *testing.T) {
 	dir := jobRoot(t, map[string]string{"hooks/hook_pre_bare.sh": "echo bare\n"})
-	ctrl, out := startJob(t, dir, link.Job{Name: "hook", Args: []string{"hook_pre_bare.sh"}})
+	ctrl, out := startJob(t, dir, link.Job{Name: "hook", Args: []string{"pre", "hook_pre_bare.sh"}})
 	if got := line(t, bufio.NewReader(out)); got != "bare" {
 		t.Errorf("the hook wrote %q, want sh to run it", got)
 	}
 	if o := outcome(t, ctrl); o.Exit != 0 {
 		t.Errorf("outcome %+v, want exit 0", o)
+	}
+}
+
+// A .py hook with no #! line fails to start: sh never runs it as shell code (issue #4322).
+func TestAPyHookWithoutAShebangNeverRunsUnderSh(t *testing.T) {
+	canary := filepath.Join(t.TempDir(), "canary")
+	dir := jobRoot(t, map[string]string{"hooks/hook_pre_bare.py": "touch '" + canary + "'\n"})
+	ctrl, _ := startJob(t, dir, link.Job{Name: "hook", Args: []string{"pre", "hook_pre_bare.py"}})
+	if o := outcome(t, ctrl); o.Exit != 126 || o.Err == "" {
+		t.Errorf("outcome %+v, want exit 126 and why it did not start", o)
+	}
+	if _, err := os.Stat(canary); err == nil {
+		t.Error("sh ran the Python hook as shell code")
 	}
 }
 
@@ -245,7 +253,7 @@ func TestAHangupLeavesTheSettingsJobAndWhatItStartedRunning(t *testing.T) {
 func TestTermReachesAHooksOwnProcessAndAHangupKillsOnlyThatProcess(t *testing.T) {
 	dir := jobRoot(t, map[string]string{"hooks/hook_pre_t.sh": "#!/bin/sh\ntrap 'exit 7' TERM\necho ready\nwhile :; do sleep 0.05; done\n",
 		"hooks/hook_pre_k.sh": "#!/bin/sh\nsleep 300 &\necho $!\necho $$\nexec sleep 301\n"})
-	ctrl, out := startJob(t, dir, link.Job{Name: "hook", Args: []string{"hook_pre_t.sh"}})
+	ctrl, out := startJob(t, dir, link.Job{Name: "hook", Args: []string{"pre", "hook_pre_t.sh"}})
 	line(t, bufio.NewReader(out))
 	if _, err := ctrl.Write([]byte{link.Term}); err != nil {
 		t.Fatal(err)
@@ -254,7 +262,7 @@ func TestTermReachesAHooksOwnProcessAndAHangupKillsOnlyThatProcess(t *testing.T)
 		t.Errorf("outcome %+v, want the hook's TERM trap exit 7", o)
 	}
 
-	ctrl, out = startJob(t, dir, link.Job{Name: "hook", Args: []string{"hook_pre_k.sh"}})
+	ctrl, out = startJob(t, dir, link.Job{Name: "hook", Args: []string{"pre", "hook_pre_k.sh"}})
 	p := pids(t, out, 2)
 	t.Cleanup(func() { _ = syscall.Kill(p[0], syscall.SIGKILL) })
 	_ = ctrl.Close() // the grace after TERM ran out: Core KILLed the trampoline
@@ -384,7 +392,7 @@ func TestARequestWithoutStdinStdoutAndStderrIsRefused(t *testing.T) {
 func TestAHookRequestWithALargeEnvironmentRuns(t *testing.T) {
 	dir := jobRoot(t, map[string]string{"hooks/hook_post_big.sh": "#!/bin/sh\necho ${#PFB_CHANGED_IP_ALIASES}\n"})
 	big := strings.Repeat("pfB_smoke_alias_v4 ", 1000)
-	ctrl, out := startJob(t, dir, link.Job{Name: "hook", Args: []string{"hook_post_big.sh"}, Env: []string{"PFB_CHANGED_IP_ALIASES=" + big}})
+	ctrl, out := startJob(t, dir, link.Job{Name: "hook", Args: []string{"post", "hook_post_big.sh"}, Env: []string{"PFB_CHANGED_IP_ALIASES=" + big}})
 	if got := line(t, bufio.NewReader(out)); got != strconv.Itoa(len(big)) {
 		t.Errorf("the hook saw %s bytes of PFB_CHANGED_IP_ALIASES, want %d", got, len(big))
 	}

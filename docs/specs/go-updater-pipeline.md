@@ -202,6 +202,9 @@ before the hook starts, so a service the hook leaves running never holds it. The
 with the Core Updater (parent-death signal). A killed Core Updater's settings adapter call is left to finish, and a
 pre-script being ended by its watchdog may outlive the lock for the watchdog's TERM grace.*
 
+*Amendment 2026-12-16 (issue #4452): the hook holder is gone. An Update runs its hooks only as the Outpost's `hook` job, whose
+stand-in keeps the lock until the hook's own process exits; the hook dies with it.*
+
 ### 5. Scripts and hooks: the Core Updater runs them
 
 | What | Today | After |
@@ -240,6 +243,8 @@ cutover it runs after both. No parity test covers either point.
 - Launcher: a `.sh` runs directly; a `.py` runs through the Python wrapper, whose path comes from a flag
   (`pfb_hook_script_command`, `pfb.inc:12445-12453`; `AGENTS.md` never-list). No usable launcher: logged and skipped. A `.star`
   hook runs in a pfb-core child that calls its `hook(ctx)` (#4365).
+  *Amendment 2026-12-16 (issue #4452): in an Update the Outpost vets the hook's file and interpreter in its own hook folder and
+  runs it, and Core logs the reason it gives for a skip. Only the `--run-hooks` one-shot still takes `--hook-dir`.*
 - Environment: `PFB_WHEN`, `PFB_TRIGGER`, `PFB_POST_INSTALL`, `PFB_PRE_UNINSTALL`, `PFB_PKG_OP`, and for `post`
   `PFB_IP_CHANGED`, `PFB_DNSBL_CHANGED`, `PFB_STATUS` (the reserved `ok`), `PFB_CHANGED_IP_ALIASES`,
   `PFB_CHANGED_DNSBL_GROUPS` (`pfb.inc:12655-12684`; `apply.inc:5582-5591`). A name that is not `[A-Z0-9_]+` is dropped. The

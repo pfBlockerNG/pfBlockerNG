@@ -388,7 +388,7 @@ final class PfbCoreServiceTest extends TestCase
 	private function loopFlags(): array
 	{
 		$pfb = $GLOBALS['pfb'];
-		return ['--resource-dir', "{$pfb['dbdir']}/store", '--hook-dir', '/usr/local/pkg/pfblockerng/hooks',
+		return ['--resource-dir', "{$pfb['dbdir']}/store",
 			// issue #4450: Core's GeoIP in its own share, and moves there what an earlier install kept in the shared one
 			// issue #4450: Core's database folder is its subfolder of root's, and Core moves there what 4.0 kept at the top
 			'--db-dir', $pfb['dbdir'], '--db-from', $pfb['pkgdbdir'], '--geoip-dir', '/usr/local/share/pfb_core/geoip', '--cc-dir', '/usr/local/share/pfb_core/geoip/cc',

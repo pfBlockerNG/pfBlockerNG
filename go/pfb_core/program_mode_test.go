@@ -37,3 +37,17 @@ func TestAnUpdateProgramWithoutTheLoopIsRefusedOutsideTheTestBinary(t *testing.T
 		t.Errorf("stderr = %q, want the loop's refusal of --zoneinfo and not the refusal of --update-cmd", got)
 	}
 }
+
+// WHEN Core is started to serve with --hook-dir THEN it is a usage error (#4452): the hook folder is the driver's, and only
+// the --run-hooks one-shot, which runs the hooks itself, takes it.
+func TestTheHookFolderIsRefusedOutsideTheOneShot(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
+	defer cancel()
+	var stderr bytes.Buffer
+	if code := run(ctx, coreArgs(scratchDir(t), "run", "--hook-dir", "/hooks"), &stderr); code != 2 {
+		t.Errorf("run with --hook-dir = %d, want the usage error 2", code)
+	}
+	if !strings.Contains(stderr.String(), "pfb-core: --hook-dir needs --run-hooks") {
+		t.Errorf("stderr = %q, want the refusal", stderr.String())
+	}
+}
