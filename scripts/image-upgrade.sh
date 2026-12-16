@@ -862,10 +862,16 @@ pfb_metadata_clock() {
 
 # The native rc wrapper backgrounds its work and suppresses both streams. On
 # a failed idle guest, run the same checks in the foreground to expose errors.
+# Returns 0 only when the refresh finished and failed because Netgate's server does
+# not recognize the device ID of a guest without a Plus license (issue #4491).
 pfb_report_idle_metadata_failure() {
     warn 'collecting pfSense version, disk space and native metadata refresh output'
-    PFB_IMAGE_SSH_TIMEOUT=30 ssh_guest "/bin/sh -c 'cat /etc/version; df -h / /var /tmp; /usr/local/sbin/pfSense-upgrade -uf; rc=\$?; printf \"pfSense-upgrade -uf exit: %s\\n\" \"\$rc\"; if [ \"\$rc\" -eq 0 ]; then /usr/local/sbin/pfSense-upgrade -C -j; printf \"pfSense-upgrade -C -j exit: %s\\n\" \"\$?\"; fi'" >&2 ||
+    _prim_out=$(PFB_IMAGE_SSH_TIMEOUT=30 ssh_guest "/bin/sh -c 'cat /etc/version; df -h / /var /tmp; /usr/local/sbin/pfSense-upgrade -uf; rc=\$?; printf \"pfSense-upgrade -uf exit: %s\\n\" \"\$rc\"; if [ \"\$rc\" -eq 0 ]; then /usr/local/sbin/pfSense-upgrade -C -j; printf \"pfSense-upgrade -C -j exit: %s\\n\" \"\$?\"; fi'" 2>&1) ||
         warn 'could not collect all native metadata refresh output'
+    printf '%s\n' "$_prim_out" >&2
+    [ "${TYPE:-}" = ce ] &&
+        printf '%s\n' "$_prim_out" | grep -q '^pfSense-upgrade -uf exit: [1-9]' &&
+        printf '%s\n' "$_prim_out" | grep -q 'device fingerprint not recognized'
 }
 
 # pfb_wait_pkg_metadata [TIMEOUT] — block until pfSense's post-boot package metadata
@@ -876,7 +882,9 @@ pfb_report_idle_metadata_failure() {
 #
 # `gone` can occur between boot stages, even if an earlier stage was running.
 # An idle guest has finished the boot script, so retry its native refresh once.
-# Only `present` is success.
+# Only `present` is success, with one exception: if the guest is idle again after the
+# retry because Netgate's server refuses its device ID, no wait can produce the marker.
+# The refresh has finished then, so go on; pfb_verify_artifact still checks the ABI.
 #
 # The counter charges sleeps and the synchronous retry. The wall clock may also
 # include probe latency, a final poll interval and bounded failure diagnostics.
@@ -897,6 +905,7 @@ pfb_wait_pkg_metadata() {
     _pwpm_elapsed=0
     _pwpm_seen=0
     _pwpm_retried=0
+    _pwpm_reported=0
     log "waiting for the pfSense package metadata refresh to settle"
     while true; do
         # 2>/dev/null + last-non-empty-line for the same reason pfb_refresh_pkgs does it:
@@ -905,10 +914,14 @@ pfb_wait_pkg_metadata() {
         if [ "$_pwpm_word" = present ]; then
             return 0
         fi
-        if [ "$_pwpm_elapsed" -ge "$_pwpm_timeout" ]; then
-            if [ "$_pwpm_word" = idle ] && [ "$_pwpm_retried" -eq 1 ]; then
-                pfb_report_idle_metadata_failure
+        if [ "$_pwpm_word" = idle ] && [ "$_pwpm_retried" -eq 1 ] && [ "$_pwpm_reported" -eq 0 ]; then
+            _pwpm_reported=1
+            if pfb_report_idle_metadata_failure; then
+                warn "Netgate's server does not recognize this guest's device ID; continuing without the package metadata (issue #4491)"
+                return 0
             fi
+        fi
+        if [ "$_pwpm_elapsed" -ge "$_pwpm_timeout" ]; then
             die "pfSense package metadata did not settle within ${_pwpm_timeout}s (last probe: ${_pwpm_word:-<empty>}) — refusing to read pkg state or power the box off mid-refresh (issues #2242, #2458)"
         fi
         if [ "$_pwpm_word" = running ]; then
@@ -926,7 +939,6 @@ pfb_wait_pkg_metadata() {
             _pwpm_retried=1
             _pwpm_seen=0
         elif [ "$_pwpm_word" = idle ] && [ "$_pwpm_seen" -eq 1 ]; then
-            pfb_report_idle_metadata_failure
             die "pfSense package metadata refresh exited without publishing /var/run/pfSense_version.rc — the job was seen running and is now gone, so the refresh FAILED (issues #2242, #2458)"
         fi
         sleep "$_pwpm_interval"

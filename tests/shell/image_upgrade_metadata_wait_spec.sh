@@ -69,7 +69,7 @@ exec(sys.argv[1])
         case "$1" in
           *"pfSense-upgrade -uf"*)
             printf "diagnostics:%s\n" "${PFB_IMAGE_SSH_TIMEOUT:-unbounded}" > "$COUNT.diagnostics"
-            printf "native refresh error\n"
+            printf "%s\n" "${_native_output:-native refresh error}"
             return 7
             ;;
         esac
@@ -110,6 +110,7 @@ exec(sys.argv[1])
     The status should be success
     The contents of file "$COUNT.retry" should equal 'retry:9'
     The contents of file "$COUNT" should equal '5'
+    The stderr should include 'native refresh error'
     The stdout should include 'waiting for the pfSense package metadata refresh'
   End
 
@@ -249,6 +250,59 @@ GTO
     The stderr should include 'native refresh error'
     The stderr should include 'did not settle within 10s'
     The contents of file "$COUNT.diagnostics" should equal 'diagnostics:30'
+  End
+
+  # Issue #4491: Netgate's server can refuse the guest's device ID. Nothing the
+  # job can do settles the metadata then, so an unlicensed image goes on without it.
+  REFUSED='10405 0fa8e7b4 device fingerprint not recognized'
+
+  run_wait_refused() {
+    TYPE="$1" _native_output="$2" run_wait "${3:-idle}"
+  }
+
+  It 'goes on without the marker when the server refuses a CE guest device ID'
+    When call run_wait_refused ce "$REFUSED
+pfSense-upgrade -uf exit: 1"
+    The status should be success
+    The stdout should include 'retrying the pfSense package metadata refresh'
+    The stderr should include 'device fingerprint not recognized'
+    The stderr should include 'continuing without the package metadata'
+    # Found on the first idle probe after the retry, not at the deadline.
+    The contents of file "$COUNT" should equal '2'
+  End
+
+  It 'goes on when the refused refresh was seen running first'
+    When call run_wait_refused ce "$REFUSED
+pfSense-upgrade -uf exit: 1" 'idle running idle'
+    The status should be success
+    The stdout should include 'retrying the pfSense package metadata refresh'
+    The stderr should include 'continuing without the package metadata'
+  End
+
+  It 'still dies when the server refuses a Plus guest device ID'
+    When call run_wait_refused plus "$REFUSED
+pfSense-upgrade -uf exit: 1"
+    The status should be failure
+    The stdout should include 'retrying the pfSense package metadata refresh'
+    The stderr should include 'did not settle within 10s'
+    The stderr should not include 'continuing without the package metadata'
+  End
+
+  It 'still dies when a refused refresh was cut off before it finished'
+    When call run_wait_refused ce "$REFUSED"
+    The status should be failure
+    The stdout should include 'retrying the pfSense package metadata refresh'
+    The stderr should include 'did not settle within 10s'
+    The stderr should not include 'continuing without the package metadata'
+  End
+
+  It 'still dies when the refresh of a CE guest fails for another reason'
+    When call run_wait_refused ce 'failed to fetch the repo data
+pfSense-upgrade -uf exit: 1'
+    The status should be failure
+    The stdout should include 'retrying the pfSense package metadata refresh'
+    The stderr should include 'did not settle within 10s'
+    The stderr should not include 'continuing without the package metadata'
   End
 
   # run_wait_zero_interval — METADATA_INTERVAL=0 would leave the elapsed counter

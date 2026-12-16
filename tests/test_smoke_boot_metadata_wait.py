@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -26,6 +27,8 @@ import pytest
 from tests.smoke import helpers
 
 _PROBE_ARGV = ("/bin/sh", "-c", helpers._METADATA_PROBE_CMD)
+_FOREGROUND_REFRESH_ARGV = ("/usr/local/sbin/pfSense-upgrade", "-uf")
+_REFUSED = "server returned error response: 400 Bad Request\n10405 0fa8e7b4 device fingerprint not recognized\n"
 
 
 def test_metadata_probe_waits_for_guest_boot_to_finish(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -76,7 +79,7 @@ def test_wait_boot_complete_retries_an_idle_refresh_once(monkeypatch: pytest.Mon
     helpers.wait_boot_complete(cast(helpers.SmokeVM, FakeVM()), timeout=5, delay=0)
 
     assert calls[:3] == [_PROBE_ARGV, _PROBE_ARGV, ("/etc/rc.update_pkg_metadata", "now")]
-    assert calls[3:] == [_PROBE_ARGV] * 3
+    assert calls[3:] == [_PROBE_ARGV, _FOREGROUND_REFRESH_ARGV, _PROBE_ARGV, _PROBE_ARGV]
 
 
 def test_wait_boot_complete_waits_for_boot_metadata_sentinel(
@@ -203,7 +206,59 @@ def test_wait_boot_complete_raises_when_retried_job_exits_without_sentinel(
         helpers.wait_boot_complete(cast(helpers.SmokeVM, FakeVM()), timeout=5, delay=0)
 
     assert calls[:3] == [_PROBE_ARGV, _PROBE_ARGV, ("/etc/rc.update_pkg_metadata", "now")]
-    assert calls[3:] == [_PROBE_ARGV] * 2
+    assert calls[3:] == [_PROBE_ARGV, _PROBE_ARGV, _FOREGROUND_REFRESH_ARGV]
+
+
+@pytest.mark.parametrize(
+    ("variant", "returncode", "output", "accepted"),
+    [
+        ("pfSense", 1, _REFUSED, True),
+        ("CE", 1, _REFUSED, True),
+        ("Plus", 1, _REFUSED, False),
+        ("pfSense", 1, "failed to fetch the repo data\n", False),
+        ("pfSense", 0, _REFUSED, False),
+        ("pfSense", None, _REFUSED, False),
+    ],
+    ids=["unified", "ce", "plus", "other-error", "refresh-succeeded", "refresh-timed-out"],
+)
+def test_wait_boot_complete_accepts_only_a_refused_device_id(
+    monkeypatch: pytest.MonkeyPatch,
+    variant: str,
+    returncode: int | None,
+    output: str,
+    accepted: bool,
+) -> None:
+    """Issue #4491: Netgate's server can refuse the guest's device ID, and then the
+    marker never appears. Only a finished refresh that failed for that reason, on a
+    guest without a Plus license, may go on without it."""
+    clock = iter(float(n) for n in range(10_000))
+    foreground: list[tuple[str, ...]] = []
+
+    class FakeVM:
+        def ssh(self, *remote: str, timeout: float = 60.0) -> subprocess.CompletedProcess[str]:
+            if remote == _PROBE_ARGV:
+                return subprocess.CompletedProcess(remote, 0, "idle", "")
+            if remote == _FOREGROUND_REFRESH_ARGV:
+                foreground.append(remote)
+                if returncode is None:
+                    raise subprocess.TimeoutExpired(remote, timeout, output=output)
+                return subprocess.CompletedProcess(remote, returncode, "", output)
+            return subprocess.CompletedProcess(remote, 0, "", "")
+
+    monkeypatch.setattr(
+        helpers, "php_eval", lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0, "<<BOOT>>0<<END>>", "")
+    )
+    monkeypatch.setattr(helpers, "own_variant", lambda: SimpleNamespace(variant=variant), raising=False)
+    monkeypatch.setattr(helpers.time, "sleep", lambda _delay: None)
+    monkeypatch.setattr(helpers.time, "monotonic", lambda: next(clock))
+
+    vm = cast(helpers.SmokeVM, FakeVM())
+    if accepted:
+        helpers.wait_boot_complete(vm, timeout=60, delay=0)
+    else:
+        with pytest.raises(RuntimeError, match=r"pfSense_version\.rc"):
+            helpers.wait_boot_complete(vm, timeout=60, delay=0)
+    assert foreground == [_FOREGROUND_REFRESH_ARGV], "the foreground refresh must run exactly once"
 
 
 def test_wait_boot_complete_metadata_job_stuck_running_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
