@@ -265,24 +265,28 @@ func servedCert(t *testing.T, port int) []byte {
 
 // Scenario (#4740): given DoT serving the certificate file, when the file is gone and pfB-DNS is configured twice, then Core logs the
 // reason once and serves the old certificate on; when a certificate is back, then that one is served, with no restart; and when the
-// file is gone again, then that is logged again.
+// file is gone again, then that is logged again, and so is a file that is there but empty.
 func TestACertificateFileLostAfterTheStartIsLoggedOnceAndTheOldCertificateServed(t *testing.T) {
 	pemFile := filepath.Join(scratchDir(t), "tls.pem")
 	first := tlsPEM(t, pemFile)
 	ports := distinctPorts(t, 2)
 	h, _ := startOwnCoreOn(t, ports[0], map[string]any{"dot": true, "dotPort": strconv.Itoa(ports[1]), "dotInterfaces": "lo0",
 		"dnsName": "dns.example"}, "--dns-tls-pem", pemFile)
+	logged := func(reason string, want int) {
+		t.Helper()
+		h.reconfigure()
+		h.reconfigure()
+		why := "TLS certificate not handed over: " + pemFile + ": " + reason + "\n"
+		if got := strings.Count(h.stderr.String(), why); got != want {
+			t.Errorf("Core logged %q %d times, want %d", why, got, want)
+		}
+	}
 	lost := func(want int) {
 		t.Helper()
 		if err := os.Remove(pemFile); err != nil {
 			t.Fatal(err)
 		}
-		h.reconfigure()
-		h.reconfigure()
-		why := "TLS certificate not handed over: " + pemFile + ": cannot read: no such file or directory\n"
-		if got := strings.Count(h.stderr.String(), why); got != want {
-			t.Errorf("Core logged %q %d times, want %d", why, got, want)
-		}
+		logged("cannot read: no such file or directory", want)
 	}
 	if !slices.Equal(servedCert(t, ports[1]), first) {
 		t.Fatal("DoT does not serve the certificate file's certificate")
@@ -299,6 +303,11 @@ func TestACertificateFileLostAfterTheStartIsLoggedOnceAndTheOldCertificateServed
 		t.Error("DoT does not serve the certificate that is back")
 	}
 	lost(2)
+	writeFile(t, pemFile, "")
+	logged("is empty", 1)
+	if !slices.Equal(servedCert(t, ports[1]), back) {
+		t.Error("with an empty file DoT no longer serves the certificate it had")
+	}
 	if got := h.starts(); got != 1 {
 		t.Errorf("pfB-DNS started %d times, want 1", got)
 	}
@@ -336,12 +345,14 @@ func TestCoresOwnTLSListenersServeTheCertificateFileAndItsRenewal(t *testing.T) 
 // Scenario (#4740): given DoT on and no certificate that can be read, when Core binds the listeners, then it says why, and plain DNS
 // serves.
 func TestCoresOwnListenersSayWhyThereIsNoCertificate(t *testing.T) {
-	absent := filepath.Join(scratchDir(t), "absent.pem")
+	absent, empty := filepath.Join(scratchDir(t), "absent.pem"), filepath.Join(scratchDir(t), "empty.pem")
+	writeFile(t, empty, "")
 	for name, c := range map[string]struct {
 		flags []string
 		why   string
 	}{
 		"no flag":     {nil, "--dns-tls-pem"},
+		"empty file":  {[]string{"--dns-tls-pem", empty}, empty + ": is empty"},
 		"absent file": {[]string{"--dns-tls-pem", absent}, absent + ": cannot read: no such file or directory"},
 	} {
 		t.Run(name, func(t *testing.T) {

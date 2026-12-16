@@ -58,7 +58,9 @@ func (o *ownListeners) Up(context.Context) (dns.Handed, error) {
 	if len(plan.TLS) > 0 {
 		h.CertErr = "Core was given no certificate file (--dns-tls-pem)"
 		if o.pem != "" {
-			h.Cert, h.CertErr = dnslisten.ReadPEM(o.pem)
+			if h.Cert, h.CertErr = dnslisten.ReadPEM(o.pem); h.CertErr == "" && len(h.Cert) == 0 {
+				h.CertErr = o.pem + ": is empty"
+			}
 		}
 	}
 	if !starting && h.CertErr != "" && h.CertErr != o.certWhy {
