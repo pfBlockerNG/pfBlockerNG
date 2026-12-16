@@ -443,6 +443,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		events = eventlog.Start(context.WithoutCancel(ctx), eventLogConfig(logDir, dbDir, geoipDir, countriesDir, zone, store, logger.Printf))
 		defer events.Stop()
 		lanes.events = events
+		onUpdateDone = append(onUpdateDone, events.ListsChanged)
 	}
 	// pfB-DNS: what it serves comes from the settings and the platform document (#4303, #4448), on the sockets the Outpost binds;
 	// Core without --dns-host or the Outpost never serves it

@@ -258,6 +258,22 @@ func TestTheNextEventNamesTheFeedOfTheListsPublishedNow(t *testing.T) {
 	}
 }
 
+// The digest is of the feeds' lists only: an Update that moves an address to another country's list leaves it as it was.
+func TestTheEventsAfterAnUpdateNameTheCountryOfTheListsItLeft(t *testing.T) {
+	r := start(t, func(r *rig, _ *Config) { writeLists(t, r.dir, map[string][]string{"cc/DE_v4.txt": {"192.0.2.0/24"}}) })
+	europe := block("192.0.2.1", 1)
+	europe.Rule.List = "pfB_Europe_v4"
+	r.Events([]firewall.Event{europe})
+	r.rows("ip_block.log", 1)
+	writeLists(t, r.dir, map[string][]string{"cc/DE_v4.txt": nil, "cc/FR_v4.txt": {"192.0.2.0/24"}})
+	r.ListsChanged()
+	europe.Source = netip.MustParseAddr("192.0.2.2")
+	r.Events([]firewall.Event{europe})
+	if got, want := column(r.rows("ip_block.log", 2), 16), []string{"DE_v4", "FR_v4"}; !slices.Equal(got, want) {
+		t.Errorf("feeds %q, want %q", got, want)
+	}
+}
+
 // A GeoIP database that an Update replaced answers for the next event.
 func TestTheNextEventReadsTheGeoIPDatabaseThatIsThereNow(t *testing.T) {
 	put := func(r *rig, from string) {

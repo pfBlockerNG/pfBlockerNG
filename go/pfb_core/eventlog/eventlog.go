@@ -56,6 +56,7 @@ type Log struct {
 	known    atomic.Pointer[platform.Firewall] // the platform's names
 	named    chan struct{}                     // closed once the platform's names are there
 	nameOnce sync.Once
+	stale    atomic.Bool   // the lists may be others than those read last
 	kick     chan struct{} // something is queued
 
 	mu     sync.Mutex // guards what is queued
@@ -144,6 +145,10 @@ func (l *Log) SetNames(known platform.Firewall) {
 	l.nameOnce.Do(func() { close(l.named) })
 }
 
+// ListsChanged has the next event read the lists again: an Update ended, and ListsDigest is of the feeds' lists only, not of the
+// countries' and the ET IQRisk categories.
+func (l *Log) ListsChanged() { l.stale.Store(true) }
+
 // Hold runs trim, which rewrites the logs, while nothing is appended to them.
 func (l *Log) Hold(trim func() error) error {
 	l.files.Lock()
@@ -228,7 +233,7 @@ func (l *Log) event(a arrival, name string) {
 func (l *Log) index() *index {
 	now, _ := os.Stat(l.ListsDigest) // nil: none is published
 	same := now == nil && l.digest == nil || now != nil && l.digest != nil && os.SameFile(now, l.digest) && now.ModTime().Equal(l.digest.ModTime())
-	if l.lists == nil || !same {
+	if l.stale.Swap(false) || l.lists == nil || !same {
 		l.lists, l.digest = loadIndex(l.DBDir, l.CCDir, l.Logf), now
 	}
 	return l.lists

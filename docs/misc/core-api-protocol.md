@@ -1246,7 +1246,7 @@ An event (`go/internal/firewall`) names no file and no log format:
 | `tcpFlags` | TCP only: the flags' letters, as `SA` |
 | `detail` | without ports only: the log's two fields after the addresses, as an ICMP type and its id; left out when both are empty |
 
-Every text is printable ASCII without spaces, at most 64 characters. An interface's name, the box's own networks and its
+Every text is printable ASCII without spaces, commas and double quotes, at most 64 characters. An interface's name, the box's own networks and its
 clients' names are platform facts and not part of an event.
 
 On pfSense the sender is the Outpost, started with `--filter-log <path>` (`go/pfb_outpost/filterlog.go`). The rc script does not pass it yet: until the
@@ -1276,7 +1276,8 @@ the packets until the cutover (issue #4725). The rows are the daemon's (docs/mis
 `tests/core/fixtures/firewall_events_corpus.json` holds both to the same rows and syslog lines.
 
 - **The feed and its entry** come from an index, in memory, of the lists in `--db-dir`. Core reads them again for the first event after the
-  lists' digest there (`ip_lists.xxhash128`) was replaced, which an Update does as soon as they are published. The address looked up is the one the rule matches its list against (`rule.side`).
+  lists' digest there (`ip_lists.xxhash128`) was replaced, which an Update does as soon as they are published, and after each Update, for the
+  countries' lists and the ET IQRisk categories. The address looked up is the one the rule matches its list against (`rule.side`).
 - **The country and the AS** come from the databases in `--geoip-dir`, which stay open and are opened again when their file changes.
 - **The host's name** is looked up with at most 128 lookups at a time, 5 s each, and is kept for 24 hours (a failed lookup for 5 minutes). An event
   waits for its own host's name only, so rows can be out of order by those seconds. While 128 lookups run or 10000 events wait, a new

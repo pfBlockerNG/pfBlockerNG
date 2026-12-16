@@ -69,7 +69,7 @@ const TCP = 6
 // maxText bounds each text of an event.
 const maxText = 64
 
-// Check reports the first thing that makes e no event. Every text is printable ASCII without spaces, as the logs need it.
+// Check reports the first thing that makes e no event. Every text is printable ASCII without spaces, commas and double quotes, as the logs need it.
 func (e *Event) Check() error {
 	switch {
 	case e.Time.IsZero():

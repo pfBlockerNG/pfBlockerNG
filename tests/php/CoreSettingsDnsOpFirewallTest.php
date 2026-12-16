@@ -64,7 +64,7 @@ final class CoreSettingsDnsOpFirewallTest extends TestCase
 			'dhcpd'      => ['lan' => ['staticmap' => ['', ['ipaddr' => '192.168.89.15', 'hostname' => 'nas'], ['hostname' => 'no-address']]], 'opt1' => ''],
 			'dhcpdv6'    => ['lan' => ['staticmap' => ['']]],
 			'nat'        => ['rule' => ['', ['target' => ['network' => 'lan'], 'local-port' => '80']]],
-			'unbound'    => ['hosts' => ['']],
+			'unbound'    => ['hosts' => ['', ['ip' => '192.168.89.15', 'descr' => ''], ['ip' => '192.168.89.20,2001:db8::20', 'descr' => 'Printer']]],
 			'virtualip'  => ['vip' => ['']],
 		];
 		$GLOBALS['pfb_test_kea4leases'] = [['ip' => '192.168.89.30', 'hostname' => "John's-iPhone"], ['ip' => '192.168.89.31', 'hostname' => 'laptop']];
@@ -73,7 +73,7 @@ final class CoreSettingsDnsOpFirewallTest extends TestCase
 			$clients = (array) pfb_core_firewall_platform()['clients'];
 
 			unset($clients['127.0.0.1']);
-			$this->assertSame(['192.168.89.31' => 'laptop', '192.168.89.15' => 'nas'], $clients);
+			$this->assertSame(['192.168.89.31' => 'laptop', '192.168.89.15' => 'nas', '192.168.89.20' => 'printer', '2001:db8::20' => 'printer'], $clients);
 			$this->assertSame('', file_get_contents($log));
 		} finally {
 			unlink($log);

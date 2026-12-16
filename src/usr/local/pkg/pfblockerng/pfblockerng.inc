@@ -18250,10 +18250,10 @@ function pfb_collect_localhosts() {
 		}
 	}
 
-	// A row that names nothing is passed over: config.xml holds an empty one as ''
+	// A row without an address or a name is passed over: config.xml holds an empty one as ''
 	$name = static function (mixed $address, mixed $label) use (&$local_hosts): void {
-		if (is_string($address) && $address !== '') {
-			$local_hosts[$address] = is_string($label) ? strtolower($label) : '';
+		if (is_string($address) && $address !== '' && is_string($label) && $label !== '') {
+			$local_hosts[$address] = strtolower($label);
 		}
 	};
 
@@ -18268,7 +18268,9 @@ function pfb_collect_localhosts() {
 
 	// Collect Unbound Host overrides
 	foreach ((array) config_get_path('unbound/hosts', []) as $host) {
-		$name($host['ip'] ?? NULL, $host['descr'] ?? '');
+		foreach (explode(',', is_string($host['ip'] ?? NULL) ? $host['ip'] : '') as $address) {
+			$name($address, $host['descr'] ?? '');
+		}
 	}
 
 	// Collect NAT IP addresses by Target:Port
