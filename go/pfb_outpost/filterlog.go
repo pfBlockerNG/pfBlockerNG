@@ -1,13 +1,13 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
@@ -90,7 +90,7 @@ func (r *filterReader) step(ctx context.Context) {
 	if sendErr == nil {
 		sendErr = r.flush(ctx)
 	}
-	r.outcome(cmp.Or(err, r.rules.failed, sendErr))
+	r.outcome(errors.Join(err, r.rules.failed, sendErr))
 }
 
 // hostZone is the zone of the log's times that name none. It is read at each step: the process keeps the zone it was started in.
@@ -110,7 +110,7 @@ func hostZone() *time.Location {
 func (r *filterReader) outcome(err error) {
 	failed := ""
 	if err != nil {
-		failed = err.Error()
+		failed = strings.ReplaceAll(err.Error(), "\n", "; ") // a step may have failed in two ways
 	}
 	if failed != r.failed && failed != "" {
 		r.logf("the filter log's firewall events: %s", failed)
@@ -133,7 +133,7 @@ func (r *filterReader) flush(ctx context.Context) error {
 		case status == http.StatusServiceUnavailable:
 			return errors.New("Core cannot take them now")
 		case status != http.StatusOK: // a repeat gets the same answer
-			r.logf("Core answered %d to a call with firewall events, which are lost", status) // Core logs how many
+			r.logf("Core answered %d to a call with firewall events, which are lost", status)
 			r.lost += r.call.gone
 		}
 		r.call = nil

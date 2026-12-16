@@ -176,6 +176,60 @@ func TestTheQueueStaysBoundedWhileTheLogIsRead(t *testing.T) {
 	if held != filterQueued {
 		t.Errorf("the queue held %d events at the end of the log, want %d", held, filterQueued)
 	}
+	if len(r.calls) != 1 { // each may wait filterWait
+		t.Errorf("the step called a Core that is down %d times, want once", len(r.calls))
+	}
+}
+
+// Core is back when the queue is full and the log has more: the events are sent before any is dropped.
+func TestAFullQueueLosesNothingOnceCoreIsBack(t *testing.T) {
+	r := newReaderRig(t)
+	r.answer = func(coreCall) (int, error) { return 0, errDown }
+	r.block(1, filterBatch+filterQueued)
+	r.reader.step(t.Context())
+	r.answer = nil
+	before := len(r.calls)
+	r.block(filterBatch+filterQueued+1, 200)
+	r.reader.step(t.Context())
+	if got := r.took(before); !slices.Equal(got, count(1, filterBatch+filterQueued+200)) {
+		t.Errorf("Core got %d events, want %d in order", len(got), filterBatch+filterQueued+200)
+	}
+}
+
+// What was dropped while a call waited still counts when Core then fails that call.
+func TestAFailedCallAddsToWhatWasLost(t *testing.T) {
+	r := newReaderRig(t)
+	r.answer = func(coreCall) (int, error) { return 0, errDown }
+	r.block(1, 10)
+	r.reader.step(t.Context())
+	r.block(11, filterQueued+25)
+	r.reader.step(t.Context())
+	r.answer = func(c coreCall) (int, error) {
+		if c.Events[0].Ports.Source == 1 {
+			return http.StatusInternalServerError, nil
+		}
+		return http.StatusOK, nil
+	}
+	before := len(r.calls)
+	r.reader.step(t.Context())
+	if got := r.calls[before+1].Lost; got != 35 {
+		t.Errorf("the call after the failed one tells of %d lost events, want 25 dropped and 10 of the call", got)
+	}
+}
+
+// Two failures of one step are both in the log, on one line.
+func TestBothFailuresOfAStepAreLogged(t *testing.T) {
+	r := newReaderRig(t)
+	r.block(1, 1)
+	r.reader.step(t.Context()) // reads the rules
+	r.answer = func(coreCall) (int, error) { return 0, errDown }
+	r.reader.rules.pfctl = func(context.Context, ...string) ([]byte, error) { return nil, errors.New("pfctl: busy") }
+	r.reader.rules.reloaded()
+	r.block(2, 1)
+	r.reader.step(t.Context())
+	if len(r.logged) != 1 || !strings.Contains(r.logged[0], "pfctl: busy; "+errDown.Error()) {
+		t.Errorf("logged %q, want one line with both", r.logged)
+	}
 }
 
 // A failure is logged once until it changes, and again when it comes back.

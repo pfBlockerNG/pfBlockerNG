@@ -1232,8 +1232,8 @@ cutover (issue #4725) the PHP filterlog daemon logs these packets. The Outpost:
 
 - **Follows the log** from the end it has when the Outpost starts, looking every second. After a rotation it reads the old file on until
   syslogd has written to the new one. A log that appears later, or was emptied, is read from its start. It starts no `tail` or `clog`.
-  Two cases lose lines without counting them: a log that is emptied and grows past its old length between two looks, and a file
-  that is rotated away a second time before it was looked at.
+  Three cases lose lines without counting them: a log that is emptied and grows past its old length between two looks, one that is
+  emptied before a look has read all of it, and a file that is rotated away a second time before it was looked at.
 - **Reads the times** that name no zone in the zone `/etc/localtime` has at that look, so a changed time zone needs no restart.
 - **Knows the rules** by tracker and action from `pfctl -vvsr`, which it reads again for a tracker it does not know, once each, and after
   each [FilterReloaded](#filterreloaded) that passes through it. When `pfctl` fails, the rules it read before stand, and it runs

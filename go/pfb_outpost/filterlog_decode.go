@@ -52,7 +52,7 @@ func (r *ruleTable) find(ctx context.Context, k ruleKey) (firewall.Rule, bool) {
 		reloaded := r.stale.Swap(false) // before pfctl: a reload during it needs another look
 		out, err := r.pfctl(ctx, "-vvsr")
 		if err != nil {
-			r.failed = fmt.Errorf("cannot read pf's rules, those read before stand: %w", err)
+			r.failed = fmt.Errorf("cannot read pf's rules: %w", err)
 			if reloaded {
 				r.reloaded()
 			}
