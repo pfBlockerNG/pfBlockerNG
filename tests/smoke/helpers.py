@@ -64,6 +64,7 @@ from typing import Any, Concatenate, NamedTuple, ParamSpec
 
 from ..timing import step_min_seconds, timed, timed_step  # issue #605 — per-step timing (PFB_TIMING)
 from . import cron_entries
+from ._matrix import own_variant
 from .conftest import (
     DEFAULT_BOOT_TIMEOUT,
     FIXTURES_DIR,
@@ -4478,12 +4479,32 @@ def wait_unbound_ready(vm: SmokeVM, *, timeout: float = 120.0, delay: float = 2.
 # embedded in THIS command's own argv never satisfies itself as a match --
 # unescaped, `pgrep -f` matches its own invoking shell (verified live: an unescaped
 # `pfSense-upgrade` branch made every probe report "running" with no job anywhere).
+# The last marker test catches a job that published it and exited between the checks.
 _METADATA_PROBE_CMD = (
     "if /bin/test -f /var/run/pfSense_version.rc; then echo present; "
     "elif /bin/pgrep -f 'pfSense[-]upgrade|rc[.]update_pkg_metadata' >/dev/null 2>&1; then echo running; "
     "elif /bin/test -e /var/run/booting || /bin/pgrep -f '[/]etc/pfSense[-]rc' >/dev/null 2>&1; then echo gone; "
+    "elif /bin/test -f /var/run/pfSense_version.rc; then echo present; "
     "else echo idle; fi"
 )
+
+
+def _metadata_refused(vm: SmokeVM, *, timeout: float) -> bool:
+    """Whether the refresh fails because Netgate's server does not recognize the guest's device ID.
+
+    No wait can produce the marker then (issue #4491). A Plus guest has a licensed device ID, so a
+    refusal there stays an error.
+    """
+    try:
+        refresh = vm.ssh("/usr/local/sbin/pfSense-upgrade", "-uf", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return False
+    print(f"PFB_BOOT_METADATA pfSense-upgrade -uf rc={refresh.returncode}\n{refresh.stdout}{refresh.stderr}")
+    return (
+        refresh.returncode != 0
+        and "device fingerprint not recognized" in refresh.stdout + refresh.stderr
+        and own_variant().variant != "Plus"
+    )
 
 
 def wait_boot_complete(
@@ -4515,6 +4536,7 @@ def wait_boot_complete(
     metadata process absent at 10:16:37Z and active 26s later), so an absent job is only
     conclusive once the job has been observed running -- and then it means the refresh
     FAILED, which raises rather than letting callers pkg-add through the ABI flip window.
+    The exception is a refresh Netgate's server refuses, see ``_metadata_refused``.
     """
     deadline = time.monotonic() + timeout
     snippet = "echo '<<BOOT>>' . (is_platform_booting() ? '1' : '0') . '<<END>>';"
@@ -4522,6 +4544,7 @@ def wait_boot_complete(
     last_metadata = "not checked"
     seen_metadata_job = False
     retried_metadata_job = False
+    checked_refusal = False
     while True:
         remaining = deadline - time.monotonic()
         if not remaining > 0:
@@ -4556,6 +4579,17 @@ def wait_boot_complete(
                 word = metadata.stdout.strip()
                 if word == "present":
                     return
+                if word == "idle" and retried_metadata_job and not checked_refusal:
+                    checked_refusal = True
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    if _metadata_refused(vm, timeout=min(30.0, remaining)):
+                        print(
+                            "PFB_BOOT_METADATA sentinel=absent: Netgate's server does not recognize this "
+                            "guest's device ID; continuing without the package metadata (issue #4491)"
+                        )
+                        return
                 if word == "running":
                     seen_metadata_job = True
                 elif word == "idle" and not retried_metadata_job:

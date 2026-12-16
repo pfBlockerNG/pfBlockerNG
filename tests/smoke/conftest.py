@@ -905,14 +905,14 @@ def peer_vm(
     restores both nodes), so later one-node modules don't carry a second guest. Depends on ``smoke_vm`` (node A,
     the HA primary) so A is up first and torn down last. Its own SSH/web/LAN
     host-forwards and sync-link UDP ports sit inside the lane's port block, and its net3 MAC differs from A's
-    (``_peer_vm_mac``). Skips before any boot when no .pkg was built or the leg is not CE (the pair is CE-only),
+    (``_peer_vm_mac``). Skips before any boot when no .pkg was built or the leg is Plus (out of scope for the pair),
     and refuses to boot when A came up without the sync link: that happens only when no collected test requests
     ``ha_pair`` (``_ha_sync_env``).
     """
     if not os.environ.get("SMOKE_PKG"):
         pytest.skip("SMOKE_PKG not set — no built .pkg to deploy")
-    if own_variant().variant != "CE":
-        pytest.skip("HA pair is CE-only: Plus legs are out of scope (#3454)")
+    if own_variant().variant == "Plus":
+        pytest.skip("HA pair does not run on Plus legs: they are out of scope (#3454)")
     if not _ha_sync_env(request.session.items):
         raise RuntimeError("peer_vm needs the HA sync link, but smoke_vm booted without it (no collected ha_pair test)")
     work = tmp_path_factory.mktemp("peer-vm")

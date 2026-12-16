@@ -8,10 +8,10 @@
 # rewrites pkg's effective ABI while it runs (#2242 measured ABI 15 with no
 # metadata process at 10:16:37Z and ABI 16 with the job active 26s later).
 #
-# So wait_guest_ssh also waits for the metadata job, using the same three-word
-# predicate tests/smoke/helpers.py uses: `gone` before any `running` means the
-# job has not started, `gone` after one means it died without publishing the
-# sentinel, and only `present` is done.
+# So wait_guest_ssh also waits for the metadata job, using the same predicate
+# tests/smoke/helpers.py uses: `gone` means the guest is between boot stages,
+# `idle` means boot has finished with no job and no sentinel (retried once), and
+# `present` is done. A refused device ID (#4491) is the only other way to go on.
 #
 # Hermetic: lifts the helpers out of the script and drives them with a stub
 # guest runner — no VM, no ssh.
@@ -66,6 +66,15 @@ exec(sys.argv[1])
           printf "retry:%s\n" "${PFB_IMAGE_SSH_TIMEOUT:-unbounded}" >> "$COUNT.retry"
           return
         fi
+        case "$1" in
+          *"pfSense-upgrade -uf"*)
+            printf "diagnostics:%s\n" "${PFB_IMAGE_SSH_TIMEOUT:-unbounded}" >> "$COUNT.diagnostics"
+            printf "%s\n" "${_native_output:-native refresh error}"
+            # pfSense-upgrade takes -C but has no -j option.
+            case "$1" in *" -C -j"*) printf "Illegal option -j\n" ;; esac
+            return 7
+            ;;
+        esac
         _n=$(cat "$COUNT"); _n=$((_n + 1)); printf "%s\n" "$_n" > "$COUNT"
         _i=0
         _pick=
@@ -103,11 +112,13 @@ exec(sys.argv[1])
     The status should be success
     The contents of file "$COUNT.retry" should equal 'retry:9'
     The contents of file "$COUNT" should equal '5'
+    The stderr should include 'native refresh error'
     The stdout should include 'waiting for the pfSense package metadata refresh'
   End
 
   It 'charges the synchronous retry to the existing metadata budget'
     When call run_wait 'gone idle idle present' 8
+    The path "$COUNT.diagnostics" should not be exist
     The status should be failure
     The stderr should include 'did not settle within 10s'
     The stdout should include 'retrying the pfSense package metadata refresh'
@@ -217,12 +228,20 @@ GTO
   End
 
   It 'dies when the job never stops running before the deadline'
-    # The stuck-job row. `running` forever is not success and not a reason to
-    # return; the wait ends through the deadline, loudly.
+    When call run_wait 'idle running'
+    The status should be failure
+    The stderr should include 'did not settle'
+    The stdout should include 'waiting for the pfSense package metadata refresh'
+    The contents of file "$COUNT.retry" should equal 'retry:10'
+    The path "$COUNT.diagnostics" should not be exist
+  End
+
+  It 'dies when the first job never stops running before the deadline'
     When call run_wait 'running'
     The status should be failure
     The stderr should include 'did not settle'
     The stdout should include 'waiting for the pfSense package metadata refresh'
+    The path "$COUNT.retry" should not be exist
   End
 
   It 'dies when the job never appears before the deadline'
@@ -232,6 +251,79 @@ GTO
     The status should be failure
     The stderr should include 'did not settle'
     The stdout should include 'waiting for the pfSense package metadata refresh'
+    The path "$COUNT.diagnostics" should not be exist
+  End
+
+  It 'reports bounded vendor diagnostics when the retried guest stays idle'
+    When call run_wait 'idle'
+    The status should be failure
+    The stdout should include 'retrying the pfSense package metadata refresh'
+    The stderr should include 'native refresh error'
+    The stderr should include 'did not settle within 10s'
+    The stderr should not include 'Illegal option'
+    The contents of file "$COUNT.diagnostics" should equal 'diagnostics:30'
+  End
+
+  # Issue #4491: Netgate's server can refuse the guest's device ID. Nothing the
+  # job can do settles the metadata then, so an unlicensed image goes on without it.
+  REFUSED='10405 0fa8e7b4 device fingerprint not recognized'
+
+  run_wait_refused() {
+    TYPE="$1" _native_output="$2" run_wait "${3:-idle}"
+  }
+
+  It 'goes on without the marker when the server refuses a CE guest device ID'
+    When call run_wait_refused ce "$REFUSED
+pfSense-upgrade -uf exit: 1"
+    The status should be success
+    The stdout should include 'retrying the pfSense package metadata refresh'
+    The stderr should include 'device fingerprint not recognized'
+    The stderr should include 'continuing without the package metadata'
+    # Found on the first idle probe after the retry, not at the deadline.
+    The contents of file "$COUNT" should equal '2'
+  End
+
+  It 'goes on when the refused refresh was seen running first'
+    When call run_wait_refused ce "$REFUSED
+pfSense-upgrade -uf exit: 1" 'idle running idle'
+    The status should be success
+    The stdout should include 'retrying the pfSense package metadata refresh'
+    The stderr should include 'continuing without the package metadata'
+  End
+
+  It 'still dies when the server refuses a Plus guest device ID'
+    When call run_wait_refused plus "$REFUSED
+pfSense-upgrade -uf exit: 1"
+    The status should be failure
+    The stdout should include 'retrying the pfSense package metadata refresh'
+    The stderr should include 'did not settle within 10s'
+    The stderr should not include 'continuing without the package metadata'
+  End
+
+  It 'still dies when a refused refresh was cut off before it finished'
+    When call run_wait_refused ce "$REFUSED"
+    The status should be failure
+    The stdout should include 'retrying the pfSense package metadata refresh'
+    The stderr should include 'did not settle within 10s'
+    The stderr should not include 'continuing without the package metadata'
+  End
+
+  It 'still dies when the refresh succeeded despite the refusal text'
+    When call run_wait_refused ce "$REFUSED
+pfSense-upgrade -uf exit: 0"
+    The status should be failure
+    The stdout should include 'retrying the pfSense package metadata refresh'
+    The stderr should include 'did not settle within 10s'
+    The stderr should not include 'continuing without the package metadata'
+  End
+
+  It 'still dies when the refresh of a CE guest fails for another reason'
+    When call run_wait_refused ce 'failed to fetch the repo data
+pfSense-upgrade -uf exit: 1'
+    The status should be failure
+    The stdout should include 'retrying the pfSense package metadata refresh'
+    The stderr should include 'did not settle within 10s'
+    The stderr should not include 'continuing without the package metadata'
   End
 
   # run_wait_zero_interval — METADATA_INTERVAL=0 would leave the elapsed counter
