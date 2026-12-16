@@ -3973,16 +3973,21 @@ function pfb_core_fetch_body(array $params, $file, int $max, ?string $socket = N
 }
 
 /**
- * Stream a Core method's text/plain body to the output (issue #4453: a Logs page download), without holding it in memory or
- * in a file. $start runs once, with Core's Content-Length, after Core's headers and before the first byte, so the caller sends
+ * Stream a Core method's text/plain body to the output (issue #4453: a Logs page download) or to the open file $to, without
+ * holding it in memory. $start runs once, with Core's Content-Length, after Core's headers and before the first byte, so the caller sends
  * its own headers only when a body follows; any other answer reaches no output.
  *
  * @param array<string, mixed> $params
  * @param callable(?int): void $start
  * @param int $timeout seconds the reply may stall: a long body to a slow browser keeps going while it moves
+ * @param ?resource $to
  * @return ?string NULL once the whole body was sent; otherwise the error envelope's code, or 'unreachable' when no whole reply came
  */
-function pfb_core_send_body(string $method, array $params, callable $start, ?string $socket = NULL, int $timeout = 60): ?string {
+function pfb_core_send_body(string $method, array $params, callable $start, ?string $socket = NULL, int $timeout = 60, $to = NULL): ?string {
+	// TEST SEAM: a unit test answers Core in its own process, as pfb_core_call()'s
+	if (isset($GLOBALS['pfb_test_core_body'])) {
+		return $GLOBALS['pfb_test_core_body']($method, $params, $start, $to);
+	}
 	$ch = pfb_core_request($method, $params, $socket, $timeout);
 	if (is_string($ch)) {
 		return 'unreachable';
@@ -4010,8 +4015,10 @@ function pfb_core_send_body(string $method, array $params, callable $start, ?str
 			}
 			return strlen($header);
 		},
-		CURLOPT_WRITEFUNCTION   => static function ($ch, string $data) use (&$started, &$error): int {
-			if ($started) {
+		CURLOPT_WRITEFUNCTION   => static function ($ch, string $data) use (&$started, &$error, $to): int {
+			if ($started && $to !== NULL) {
+				return (int) fwrite($to, $data);	// less than it was given, on a full disk, ends the transfer
+			} elseif ($started) {
 				echo $data;
 			} elseif (strlen($error) + strlen($data) <= 65536) {
 				$error .= $data;
@@ -15444,7 +15451,7 @@ function pfb_ip_prefetch(array $asks): void {
 	}
 
 	// '/dev/null' has grep name the file of each line, also when there is one alias table
-	$lines = pfb_ip_prefetch_grep_lines("/usr/bin/find {$pfb['aliasdir']}/*.txt -type f | xargs {$pfb['grep']} -f", '/dev/null 2>&1',
+	$lines = pfb_ip_prefetch_grep_lines("/usr/bin/find {$pfb['aliasdir']} -name '*.txt' -type f | xargs {$pfb['grep']} -f", '/dev/null 2>&1',
 		array_values(array_unique(array_filter(array_map('pfb_ip_exact_entry_pattern', $moved)))));
 	foreach ($moved as $key => $entry) {
 		$line = pfb_ip_prefetch_last_match($lines ?? array(), $entry);

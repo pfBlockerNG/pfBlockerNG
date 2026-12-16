@@ -385,6 +385,7 @@ PHP
 		$missing = '/nonexistent/' . bin2hex(random_bytes(4));
 		$this->assertSame(['2027-01-14 08:00:00', '2027-01-15 08:00:00'], pfb_stats_window('24', $now, $missing, 0), 'a numeric range never reads the log');
 		$this->assertNull(pfb_stats_window('max', $now, $missing, 0));
+		$this->assertNull(pfb_stats_window('max', $now, '', 0), 'Core has no such log yet (pfb_core_log())');
 
 		date_default_timezone_set('America/New_York'); // local wall-clock, like the log stamps
 		$this->assertSame(['2027-01-14 03:00:00', '2027-01-15 03:00:00'], pfb_stats_window('24', $now, $missing, 0));

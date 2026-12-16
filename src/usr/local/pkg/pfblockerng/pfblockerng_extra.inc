@@ -5038,7 +5038,7 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 		$batch = [];
 		$batch_bytes = 0;
 	};
-	$handle = $stat_info ? @fopen($path, 'r') : FALSE;
+	$handle = $stat_info && $path !== '' ? @fopen($path, 'r') : FALSE;
 	if ($handle !== FALSE) {
 		if ($since !== NULL) {
 			fseek($handle, pfb_log_window_offset($path, 1, $since));

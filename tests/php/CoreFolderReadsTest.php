@@ -20,8 +20,8 @@ use PHPUnit\Framework\TestCase;
  */
 final class CoreFolderReadsTest extends TestCase
 {
-	private const NAMES = '/(?:\$pfb|\$GLOBALS\s*\[\s*[\'"]pfb[\'"]\s*\])\s*\[\s*[\'"](?:ccdir|geoipshare|corelogdir|dnslog|dnsreplylog|pyerrlog|dnsbl_parse_err|ip_parse_err|dbdir|core_state|coreshare)[\'"]\s*\]'
-		. '|pfblockerng_asn\.txt|usr\/local\/share\/(?:GeoIP|pfb_core)|\.geoip_isos\b|\b(?:dnsbl|dns_reply|py_error|dnsbl_parsed_error|ip_parsed_error)\.log\b'
+	private const NAMES = '/(?:\$pfb|\$GLOBALS\s*\[\s*[\'"]pfb[\'"]\s*\])\s*\[\s*[\'"](?:ccdir|geoipshare|corelogdir|dnslog|dnsreplylog|pyerrlog|dnsbl_parse_err|ip_parse_err|ip_blocklog|ip_permitlog|ip_matchlog|unilog|dbdir|core_state|coreshare)[\'"]\s*\]'
+		. '|pfblockerng_asn\.txt|usr\/local\/share\/(?:GeoIP|pfb_core)|\.geoip_isos\b|\b(?:dnsbl|dns_reply|py_error|dnsbl_parsed_error|ip_parsed_error|ip_block|ip_permit|ip_match|unified)\.log\b'
 		. '|\bmaxmind_ver\b|\/var\/db\/pfblockerng\/core\b'
 		// issue #4450: Core's folders spelled under root's, or at the top where 4.0 kept them
 		. '|pkgdbdir[\'"]\s*\]\s*(?:\}|\.\s*[\'"])?\/(?:core|deny|permit|match|native|original|dnsbl|dnsblorig|ET|ut1|shallalist)\b'
@@ -57,6 +57,24 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dnsbl_parse_err\']' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'ip_parse_err\']' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: dnsbl.log' => 'defines the logs',
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'ip_blocklog\']' => 'defines the logs',
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'ip_permitlog\']' => 'defines the logs',
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'ip_matchlog\']' => 'defines the logs',
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'unilog\']' => 'defines the logs',
+		self::PKG . 'pfblockerng.inc :: (top level) :: ip_block.log' => 'defines the logs',
+		self::PKG . 'pfblockerng.inc :: (top level) :: ip_permit.log' => 'defines the logs',
+		self::PKG . 'pfblockerng.inc :: (top level) :: ip_match.log' => 'defines the logs',
+		self::PKG . 'pfblockerng.inc :: (top level) :: unified.log' => 'defines the logs',
+		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'dnslog\']' => 'read through Core (pfb_core_log())',
+		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'dnsreplylog\']' => 'read through Core (pfb_core_log())',
+		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'ip_blocklog\']' => 'read through Core (pfb_core_log())',
+		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'ip_permitlog\']' => 'read through Core (pfb_core_log())',
+		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'ip_matchlog\']' => 'read through Core (pfb_core_log())',
+		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'unilog\']' => 'read through Core (pfb_core_log())',
+		self::WWW . 'pfblockerng_log.php :: (top level) :: ip_block.log' => "the Logs page's Core logs, read through Core",
+		self::WWW . 'pfblockerng_log.php :: (top level) :: ip_permit.log' => "the Logs page's Core logs, read through Core",
+		self::WWW . 'pfblockerng_log.php :: (top level) :: ip_match.log' => "the Logs page's Core logs, read through Core",
+		self::WWW . 'pfblockerng_log.php :: (top level) :: unified.log' => "the Logs page's Core logs, read through Core",
 		self::PKG . 'pfblockerng.inc :: (top level) :: dns_reply.log' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: py_error.log' => 'defines the logs',
 		self::PKG . 'pfblockerng.inc :: (top level) :: dnsbl_parsed_error.log' => 'defines the logs',
@@ -92,19 +110,13 @@ final class CoreFolderReadsTest extends TestCase
 		self::WWW . 'pfblockerng_log.php :: (top level) :: $pfb[\'dbdir\']' => "the Logs page's Core types, read through Core (ListLogs, ReadLog)",
 	];
 
-	/** Reads that #4337 (firewall events and Reports through Core) removes with the code they sit in. */
-	private const REPORTS = [
-		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'dnslog\']',
-		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'dnsreplylog\']',
-	];
-
 	/**
 	 * A full path in one of Core's folders (issue #4450): a `$pfb` key of one of them or of a folder or file in them, or a literal
 	 * path in one, also spelled under root's folders or at the top where 4.0 kept Core's data. The write check reads every line
 	 * for these, not only the places NAMES lists: root reads Core's lists in many more places than it names Core's logs.
 	 */
 	private const CORE_PATH = '/(?:\$pfb|\$GLOBALS\s*\[\s*[\'"]pfb[\'"]\s*\])\s*\[\s*[\'"](?:ccdir|geoipshare|corelogdir|dnslog|dnsreplylog|pyerrlog'
-		. '|dnsbl_parse_err|ip_parse_err|dbdir|core_state|coreshare|dnsbl_snapshot|etdir|nativedir|denydir|matchdir|matchgendir|permitdir|origdir'
+		. '|dnsbl_parse_err|ip_parse_err|ip_blocklog|ip_permitlog|ip_matchlog|unilog|dbdir|core_state|coreshare|dnsbl_snapshot|etdir|nativedir|denydir|matchdir|matchgendir|permitdir|origdir'
 		. '|snapdir|dnsdir|dnsorigdir|master)[\'"]\s*\]'
 		. '|\/var\/(?:db|log)\/pfblockerng\/core(?![\w.])|\/usr\/local\/(?:etc|share)\/pfb_core\b'
 		. '|(?:pkgdbdir|logdir)[\'"]\s*\]\s*(?:\}|\.\s*[\'"])?\/core(?![\w.])'
@@ -134,13 +146,17 @@ final class CoreFolderReadsTest extends TestCase
 	private const LINES = [
 		self::PKG . 'pfblockerng.inc :: (top level) :: usr/local/share/pfb_core' => 4,
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: pfblockerng_asn.txt' => 2,
-		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'corelogdir\']' => 6,
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'corelogdir\']' => 10,
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'coreshare\']' => 2,
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'corelogdir\']' => 3,
 		self::PKG . 'pfblockerng.sh :: (shell) :: usr/local/share/GeoIP' => 2,
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dnsbl.log' => 2,
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dns_reply.log' => 2,
 		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'dnslog\']' => 3,
+		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'ip_blocklog\']' => 2,
+		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'ip_permitlog\']' => 2,
+		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'ip_matchlog\']' => 2,
+		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'unilog\']' => 2,
 		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'dnsreplylog\']' => 3,
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dbdir\']' => 11,
 		self::PKG . 'pfblockerng.inc :: (top level) :: /var/db/pfblockerng/core' => 3,
@@ -152,7 +168,7 @@ final class CoreFolderReadsTest extends TestCase
 	public function testOnlyTheListedPlacesNameCoresFolders(): void
 	{
 		$listed = [];
-		foreach ([...array_keys(self::NAMED), ...self::REPORTS] as $place) {
+		foreach (array_keys(self::NAMED) as $place) {
 			$listed[$place] = self::LINES[$place] ?? 1;
 		}
 		$found = array_map('count', self::places(self::NAMES));

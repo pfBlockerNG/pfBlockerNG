@@ -152,9 +152,7 @@ foreach (array(81,82,83,84,85,86,87,88,89,90,91,92) as $field_2) {
 	$filterfieldsarray[2][$field_2] = '';
 }
 
-// $alert_log is set by the view handler below but read in the stats section much later;
-// default it so it is defined when that section runs without a view request. file_exists('')
-// is false, so the stats block is skipped exactly as it was when $alert_log was undefined.
+// Core's log of the view, set by the view handler below and read through Core in the stats section much later
 $alert_log = '';
 
 if (isset($_GET) && isset($_GET['view']) || isset($_REQUEST) && isset($_REQUEST['alert_view'])) {
@@ -1659,6 +1657,7 @@ $stats_since	= pfb_stats_since($stats_range, $stats_now);
 
 // Collect Alert Statistics
 $stats_timeline = [];
+$log_error = NULL;	// why Core did not serve a log the page shows (#4725)
 $stat_hidden = array();
 if ($stats_data && session_status() === PHP_SESSION_ACTIVE) {
 	session_write_close();
@@ -1765,7 +1764,13 @@ if ($alert_summary) {
 			if ($window_groups) {
 				$scan_stats['dnsblgpblock'] = 7;
 			}
-			$dns_stats = $scan_stats ? pfb_dns_stats($alert_log, $scan_stats, $unknown_msg, $stats_since) : ['stats' => [], 'chart' => []];
+			$stats_log = pfb_core_log($alert_log, $log_error);
+			if ($log_error !== NULL) {
+				http_response_code(503);
+				echo json_encode(['error' => ['code' => 'unavailable', 'message' => $log_error]]);
+				exit;
+			}
+			$dns_stats = $scan_stats ? pfb_dns_stats($stats_log, $scan_stats, $unknown_msg, $stats_since) : ['stats' => [], 'chart' => []];
 			$alert_stats[$alert_view] = $dns_stats['stats'];
 			if ($visible_stats) {
 				$alert_stats['count'][$alert_view] = $dns_stats['count'];
@@ -1777,12 +1782,12 @@ if ($alert_summary) {
 		}
 	} else {
 		// #3773: a range window is copied once to a private temp file that every pipeline below reads;
-		// 'max' reads the log itself. A copy that fails for a log that exists (full /tmp, unreadable log) is logged,
+		// 'max' reads the whole log. A copy that fails for a log that exists (full /tmp) is logged,
 		// then reads as an absent log; a valid empty window is not a failure.
-		$stats_log = $alert_log;
-		if ($stats_since !== NULL) {
-			$window_log = pfb_stats_window_log($alert_log, $stats_since);
-			if ($window_log === NULL && file_exists($alert_log)) {
+		$stats_log = pfb_core_log($alert_log, $log_error);
+		if ($stats_since !== NULL && $stats_log !== '') {
+			$window_log = pfb_stats_window_log($stats_log, $stats_since);
+			if ($window_log === NULL) {
 				pfb_logger("\npfblockerng_alerts: Stats time-window copy of [ {$alert_log} ] FAILED; this view shows no events\n", 2);
 			}
 			$stats_log = $window_log ?? '';
@@ -2082,14 +2087,13 @@ function pfb_match_filter_field($flent, $fields) {
 /* Render-time attribution model (docs/misc/alerts-reports-pipeline.md; perf: issue #809)
 
    The logs already carry full event-time attribution: the pfB-DNS gateway writes the DNSBL/
-   DNS-reply verdicts, and the filterlog daemon (pfb_daemon_filterlog) resolves the bare
-   pf event into rule/feed/GeoIP/rDNS/ASN once, at event time, caching in its ipcache.
+   DNS-reply verdicts, and Core (go/pfb_core/eventlog) resolves the bare
+   pf event into rule/feed/GeoIP/rDNS/ASN once, at event time.
    DNSBL rows therefore render their logged fields directly — no render-time lookup.
    Issue #1349 removed the retired per-row re-check and drill machinery. Only
    the IP converter still re-checks the logged attribution against the CURRENT feed state
-   (drift strikethrough + icon decisions): the issue #809 batched pfb_ip_prefetch() pass seeds
-   in-process memos to cut per-row execs, but has no PERSISTENT cache (ipcache is daemon-write-
-   only, never read here). See the doc before changing lookup ordering or caching here. */
+   (drift strikethrough + icon decisions): it asks Core (CheckListed), once for all the rows of a
+   table (pfb_ip_prefetch()). See the doc before changing lookup ordering or caching here. */
 
 // Function to collect DNSBL Log event details based on Blocking mode field
 function dnsbl_log_details($fields) {
@@ -2751,7 +2755,7 @@ function convert_dns_reply_log($mode, $fields) {
 	}
 	$counter[$mode == 'Unified' && !$pfb['filterlogentries'] ? 'Unified' : 'DNS']++;
 
-	$hostname = $local_hosts[$fields[7]] ?: '';
+	$hostname = $local_hosts[$fields[7]] ?? '';
 	$title_hostname = '';
 	if (!empty($hostname) && mb_strlen($hostname, 'UTF-8') >= 25) {
 		$title_hostname = pfb_hsc($hostname);
@@ -3514,6 +3518,10 @@ if (isset($savemsg)) {
 if (isset($_REQUEST['savemsg'])) {
 	$savemsg = htmlspecialchars($_REQUEST['savemsg']);
 	print_info_box($savemsg);
+}
+
+if ($log_error !== NULL) {
+	print_info_box(pfb_hsc($log_error), 'danger');
 }
 
 
@@ -4386,6 +4394,12 @@ if (!$alert_summary):
 			continue;
 		}
 
+		$pfb_log = pfb_core_log($pfb_log, $log_error);
+		if ($log_error !== NULL) {
+			print_info_box(pfb_hsc("{$logtype}: {$log_error}"), 'danger');
+			continue;
+		}
+
 		$ipfilterlimit = $dnsblfilterlimit = $dnsfilterlimit = FALSE;
 		?>
 
@@ -4434,7 +4448,7 @@ if (!$alert_summary):
 			// (unlimited) its flag never sets and this still scans to EOF, exactly as before.
 			// issue #1369: every fgetcsv() call reading these logs (all 5 sites in this
 			// file) passes an explicit empty escape argument, matching the writer's
-			// pfb_asn_csv_fields()/fputcsv() -- a bare fgetcsv() defaults to a backslash
+			// Core's CSV quoting -- a bare fgetcsv() defaults to a backslash
 			// escape char, which would mis-parse a literal backslash inside a quoted ASN
 			// domain/name field (RFC4180 has no escape char at all; PHP's default is a
 			// non-standard extension the two sides must agree on to round-trip).
@@ -4637,8 +4651,8 @@ if (!$alert_summary):
 				}
 			} else {
 				// Two passes over the reversed log instead of one: render-time IP lookups for
-				// every buffered row are batched via pfb_ip_prefetch() instead of one-to-three
-				// exec()s per row. Buffer entries: array($fields, TRUE) (accepted row), int N
+				// every buffered row are batched via pfb_ip_prefetch() into one call of Core's
+				// CheckListed. Buffer entries: array($fields, TRUE) (accepted row), int N
 				// (N dup-marker lines), or array('rej'=>TRUE,'dup'=>N) (a mixed dup/reject run
 				// collapsed to one gap marker). Bound + correctness proof:
 				// docs/misc/alerts-reports-pipeline.md; compression logic is
@@ -4698,41 +4712,26 @@ if (!$alert_summary):
 					@pclose($handle);
 				}
 
-				// Pass 1.5 (derive + batch): every ACCEPTED buffered row's lookups, via the
-				// SAME helper (pfb_ip_render_query()) the Pass 2 attribution seam calls
-				// -- so the two passes can never derive a different answer for the same row.
-				// int runs and gap markers carry no fields and are never looked up.
-				$ip_prefetch_rows = array();
+				// Pass 1.5: ask Core about every ACCEPTED buffered row at once, as pfb_ip_render_attribution() would
+				// one by one. int runs and gap markers carry no fields; a CrowdSec row renders as logged (#4164).
+				$ip_asks = array();
 				foreach ($ip_buffered as $ip_entry) {
 					if (is_int($ip_entry) || isset($ip_entry['rej'])) {
 						continue;
 					}
-					list($ip_fields, ) = $ip_entry;
-
-					$ip_copy = $ip_fields;
+					$ip_copy = $ip_entry[0];
 					$ip_copy[99] = array_shift($ip_copy);
-					// The CrowdSec bouncer's rows render as logged (#4164): nothing to look up
-					if (in_array($ip_copy[13], PFB_CROWDSEC_TABLES, TRUE)) {
-						continue;
+					if (!in_array($ip_copy[13], PFB_CROWDSEC_TABLES, TRUE)) {
+						$ip_asks[] = pfb_ip_render_query($ip_copy)['ask'];
 					}
-					$ip_rq = pfb_ip_render_query($ip_copy);
-
-					$ip_prefetch_rows[] = array(
-						'host'			=> $ip_rq['host'],
-						'folder'		=> $ip_rq['folder'],
-						'pfb_geoip'		=> $ip_rq['pfb_geoip'],
-						'validate_file_cmd'	=> $ip_rq['validate_file_cmd'],
-						'validate_cmd'		=> $ip_rq['validate_cmd'],
-						'eval_ip_raw'		=> $ip_copy[14],
-					);
 				}
-				pfb_ip_prefetch($ip_prefetch_rows);
+				pfb_ip_prefetch($ip_asks);
 
 				// Pass 2 (render): replay the buffer in the same (reversed) order via
 				// pfb_alerts_ip_replay_step() (pfblockerng.inc; decode contract documented
 				// there), unit-pinned by AlertsBufferReplayTest -- 'render' rows replay through
-				// the unchanged convert_ip_log() loop body, whose attribution seam consults the
-				// batched pfb_ip_render_memos() first. $rtype was already coalesced above (the
+				// the unchanged convert_ip_log() loop body, whose attribution finds its rows asked about
+				// already. $rtype was already coalesced above (the
 				// $ipfilterlimitentries coalesce note), so it is provably defined here.
 				foreach ($ip_buffered as $ip_entry) {
 					$ip_step = pfb_alerts_ip_replay_step($ip_entry);
@@ -4903,7 +4902,7 @@ foreach ($stats_payload['panels'] ?? [] as $index => $panel) {
 			&emsp;[ <span id="Alert_Stats_Total"><?=$stats_progressive ? '…' : ($stats_payload['total'] ?? '—')?></span> ]</small>
 		</h2>
 	</div>
-	<?php $stats_window = pfb_stats_window($stats_range, $stats_now, $alert_log, $stats_progressive ? 1 : 0); ?>
+	<?php $stats_window = pfb_stats_window($stats_range, $stats_now, $stats_range === 'max' ? pfb_core_log($alert_log) : '', $stats_progressive ? 1 : 0); ?>
 	<div class="panel-body">
 <?php
 $stats_range_group = new Form_Group('Time range');

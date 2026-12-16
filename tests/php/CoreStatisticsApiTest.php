@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/PidShimHarnessTrait.php';
+require_once __DIR__ . '/support/CoreLogStandIn.php';
 require_once __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_stats.inc';
 
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -222,6 +223,7 @@ PHP;
 		require_once __DIR__ . '/PageStatementLoader.php';
 		$log = "{$this->dir}/dnsbl.log";
 		file_put_contents($log, '');
+		$GLOBALS['pfb_test_core_body'] = pfb_test_core_logs($log);
 		$code = pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_alerts.php', '// Collect Alert Statistics', "if (\$stats_data) {\n\t\$stats_payload = [");
 		$scope = pfb_test_page_eval($code, [
 			'stats_data' => TRUE, 'alert_summary' => TRUE, 'alert_view' => 'dnsbl_stat', 'alert_log' => $log, 'stats_since' => NULL,

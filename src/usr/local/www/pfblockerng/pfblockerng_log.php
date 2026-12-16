@@ -73,8 +73,7 @@ function getlogs($logdir, $log_extentions = array('log')) {
 
 $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'logdir'	=> "{$pfb['logdir']}/",
-						'logs'		=> array('pfblockerng.log', 'error.log', 'ip_block.log', 'ip_permit.log', 'ip_match.log',
-									'unified.log', 'extras.log', 'wizard.log'),
+						'logs'		=> array('pfblockerng.log', 'error.log', 'extras.log', 'wizard.log'),
 						'download'	=> TRUE,
 						'clear'		=> TRUE
 						),
@@ -82,7 +81,8 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 			'corelogs'	=> array('name'		=> 'Core Log Files',
 						'core'		=> 'corelogs',
 						'logdir'	=> "{$pfb['corelogdir']}/",
-						'logs'		=> array('pfblockerng.log', 'error.log', 'extras.log', 'dnsbl.log', 'dns_reply.log', 'py_error.log',
+						'logs'		=> array('pfblockerng.log', 'error.log', 'extras.log', 'ip_block.log', 'ip_permit.log', 'ip_match.log',
+									'unified.log', 'dnsbl.log', 'dns_reply.log', 'py_error.log',
 									'dnsbl_parsed_error.log', 'ip_parsed_error.log', 'maxmind_ver'),
 						'download'	=> TRUE,
 						'clear'		=> TRUE
@@ -342,17 +342,6 @@ function pfb_log_download_headers($path, $length) {
 	}
 }
 
-// The driver's own logs: Core's are cleared through pfb_log_core_clear().
-function pfb_clear_logfile($path) {
-	unlink_if_exists($path);
-
-	if (strpos($path, 'unified.log') !== FALSE) {
-		touch($path);
-		@chown($path, 'unbound');
-		@chgrp($path, 'unbound');
-	}
-}
-
 $pconfig = array();
 if ($_POST) {
 	$pconfig = $_POST;
@@ -458,7 +447,7 @@ if (isset($pconfig['logFile']) && !empty($pconfig['logFile']) && (isset($pconfig
 				$pfb_core_failed = sprintf(gettext('pfBlockerNG Core could not clear the file, or did not confirm it: %s'), $s_logfile);
 			}
 		} else {
-			pfb_clear_logfile($s_logfile);
+			unlink_if_exists($s_logfile);
 		}
 	}
 

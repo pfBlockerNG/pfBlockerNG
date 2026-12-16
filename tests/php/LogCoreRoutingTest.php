@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/support/ProcessRunner.php';
+require_once __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_stats.inc';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -72,6 +73,8 @@ final class LogCoreRoutingTest extends TestCase
 			"Core's main log"            => ['/var/log/pfblockerng/core/pfblockerng.log', 'load', ['type' => 'corelogs', 'name' => 'pfblockerng.log']],
 			"Core's error log"           => ['/var/log/pfblockerng/core/error.log', 'clear', ['type' => 'corelogs', 'name' => 'error.log']],
 			"Core's extras log"          => ['/var/log/pfblockerng/core/extras.log', 'download', ['type' => 'corelogs', 'name' => 'extras.log']],
+			'the block log'              => ['/var/log/pfblockerng/core/ip_block.log', 'load', ['type' => 'corelogs', 'name' => 'ip_block.log']],
+			'the unified log'            => ['/var/log/pfblockerng/core/unified.log', 'clear', ['type' => 'corelogs', 'name' => 'unified.log']],
 			'a masterfile'               => ['/var/db/pfblockerng/mastercat', 'load', ['type' => 'masterfiles', 'name' => 'mastercat']],
 			'the TOP1M list beside it'   => ['/var/db/pfblockerng/pfbalexawhitelist.txt', 'clear', ['type' => 'top1m', 'name' => 'pfbalexawhitelist.txt']],
 			'an original DNSBL download' => ['/var/db/pfblockerng/dnsbl/Ads.orig', 'load', ['type' => 'origdnslogs', 'name' => 'Ads.orig']],
@@ -102,7 +105,6 @@ final class LogCoreRoutingTest extends TestCase
 	{
 		return [
 			'a log the driver writes' => ['/var/log/pfblockerng/pfblockerng.log', 'clear'],
-			'the unified log'         => ['/var/log/pfblockerng/unified.log', 'load'],
 			"the driver's error log"  => ['/var/log/pfblockerng/error.log', 'load'],
 			"the driver's extras log" => ['/var/log/pfblockerng/extras.log', 'clear'],
 			'an alias file'           => ['/var/db/aliastables/pfB_Abuse_v4.txt', 'download'],
@@ -377,5 +379,43 @@ final class LogCoreRoutingTest extends TestCase
 			static fn () => pfb_log_core_download(['type' => 'denylogs', 'name' => 'a.txt'], '/var/db/pfblockerng/deny/a.txt'));
 		$this->assertFalse($started);
 		$this->assertSame('', $out);
+	}
+
+	/** issue #4725: the Alerts and Reports pages read Core's logs from a private copy Core sends, made once for a page load. */
+	public function testAPageReadsALogFromOnePrivateCopy(): void
+	{
+		[[$copy, $again, $error]] = $this->serve([['status' => 200, 'type' => 'text/plain; charset=utf-8', 'body' => "a\nb\n"]], static function (): array {
+			$error = 'unset';
+			$path = '/var/log/pfblockerng/core/' . bin2hex(random_bytes(4)) . '.log';
+			return [pfb_core_log($path, $error), pfb_core_log($path), $error];
+		});
+		$this->assertSame("a\nb\n", file_get_contents($copy));
+		$this->assertSame(0600, fileperms($copy) & 0777, 'a log names the hosts of the network: nobody else reads it');
+		$this->assertSame($copy, $again, 'the second read asks Core for nothing');
+		$this->assertNull($error);
+	}
+
+	public static function logsNotRead(): array
+	{
+		$refuse = static fn (int $status, string $code): array => ['status' => $status, 'type' => 'application/json',
+			'body' => json_encode(['error' => ['code' => $code, 'message' => 'no']])];
+		return [
+			'no event was logged yet'  => [$refuse(404, 'not_found'), NULL],
+			'Core cannot serve it'     => [$refuse(503, 'unavailable'), 'unavailable'],
+			'a log cut short'          => [['status' => 200, 'type' => 'text/plain; charset=utf-8', 'body' => 'abc', 'length' => 100], 'unreachable'],
+		];
+	}
+
+	/** A page that shows no events says why, unless there are none. */
+	#[DataProvider('logsNotRead')]
+	public function testALogThatCannotBeReadIsToldFromOneThatIsNotThere(array $reply, ?string $why): void
+	{
+		$before = glob(sys_get_temp_dir() . '/pfb-log-*');
+		[[$copy, $error]] = $this->serve([$reply], static function (): array {
+			return [pfb_core_log('/var/log/pfblockerng/core/' . bin2hex(random_bytes(4)) . '.log', $error), $error];
+		});
+		$this->assertSame('', $copy);
+		$this->assertSame($why === NULL ? NULL : "pfBlockerNG Core did not serve this log ({$why})", $error);
+		$this->assertSame($before, glob(sys_get_temp_dir() . '/pfb-log-*'), 'no copy is left');
 	}
 }

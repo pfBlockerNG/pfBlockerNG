@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/support/CoreLogStandIn.php';
+require_once __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_stats.inc';
+
 final class DnsStatsAggregationTest extends TestCase
 {
 	public static function aggregate(string $view, ?string $contents, array $hidden = []): array
@@ -24,10 +27,12 @@ final class DnsStatsAggregationTest extends TestCase
 		$alert_view = $view;
 		$pfbdnsblstat = $pfbdnsblreplystat = $pfbblockstat = $pfbpermitstat = $pfbmatchstat = $hidden;
 		$pfb = ['cut' => 'cut', 'grep' => 'grep', 'sed' => 'sed', 'awk' => 'awk'];
+		$GLOBALS['pfb_test_core_body'] = pfb_test_core_logs($alert_log);
 		try {
 			eval($code);
 			return [$alert_stats, $stats_timeline];
 		} finally {
+			unset($GLOBALS['pfb_test_core_body']);
 			foreach (glob($dir . '/*') as $file) {
 				unlink($file);
 			}

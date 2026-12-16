@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/support/CoreLogStandIn.php';
+require_once __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_stats.inc';
+
 require_once __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_stats.inc';
 require_once __DIR__ . '/support/CoreStatisticsStandIn.php';
 
@@ -56,7 +59,7 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 
 	protected function tearDown(): void
 	{
-		unset($GLOBALS['pfb_test_core_call']);
+		unset($GLOBALS['pfb_test_core_call'], $GLOBALS['pfb_test_core_body']);
 		foreach ($this->saved as $key => $previous) {
 			if ($previous === FALSE) {
 				unset($GLOBALS['pfb'][$key]);
@@ -148,6 +151,7 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 			// every b_type but "Homoglyph_Alert" is a block (TLD blocks, for one)
 			. str_repeat($line('2030-01-16 15:00:00', 'GroupTld', 'TLD'), 4)
 		);
+		$GLOBALS['pfb_test_core_body'] = pfb_test_core_logs($log);
 		$code = pfb_test_page_region(self::PAGE, '// Collect Alert Statistics', "if (\$stats_data) {\n\t\$stats_payload = [");
 		$scope = pfb_test_page_eval($code, [
 			'stats_data' => TRUE,

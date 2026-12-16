@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/support/CoreLogStandIn.php';
 require_once __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_stats.inc';
 
 /**
  * #3773: an IP Stats view reads a private time-window copy of its log. When that copy cannot be made for a log that
- * exists (full /tmp, unreadable log), the view must not silently read as "No events found": the failure is logged. A
- * valid empty window and an absent log stay quiet. The page's own collector region is evaluated; the failing copy is a
- * unix socket where the log should be (it exists, but cannot be opened, whoever runs the test).
+ * exists (full /tmp), the view must not silently read as "No events found": the failure is logged. A
+ * valid empty window and an absent log stay quiet.
+ * The page's own collector region is evaluated.
  */
 final class IpStatsWindowCopyFailureTest extends TestCase
 {
@@ -21,8 +22,6 @@ final class IpStatsWindowCopyFailureTest extends TestCase
 	private array $tmpfiles = [];
 	/** @var array<string, mixed> */
 	private array $saved = [];
-	/** @var resource|null */
-	private $socket = NULL;
 
 	public static function setUpBeforeClass(): void
 	{
@@ -39,9 +38,7 @@ final class IpStatsWindowCopyFailureTest extends TestCase
 
 	protected function tearDown(): void
 	{
-		if (is_resource($this->socket)) {
-			fclose($this->socket);
-		}
+		unset($GLOBALS['pfb_test_core_body']);
 		foreach ($this->saved as $key => $previous) {
 			if ($previous === FALSE) {
 				unset($GLOBALS['pfb'][$key]);
@@ -59,34 +56,41 @@ final class IpStatsWindowCopyFailureTest extends TestCase
 
 	public function testAWindowCopyThatFailsForAnExistingLogIsLoggedAndTheViewStaysEmpty(): void
 	{
-		$socket = $this->tempPath('pfb_ipwin_sock_');
-		unlink($socket);
-		$this->socket = stream_socket_server("unix://{$socket}", $errno, $errstr);
-		$this->assertIsResource($this->socket, "could not create the fixture socket: {$errstr}");
-		$this->tmpfiles[] = $socket;
-		$this->assertFileExists($socket);
-		$this->assertFalse(@fopen($socket, 'rb'), 'fixture: the log exists but cannot be opened');
+		$log = $this->tempFile('pfb_ipwin_log_');
+		file_put_contents($log, "2030-01-15 13:00:00,in the window\n");
+		$served = pfb_test_core_logs($log);
+		$scope = $this->collect($log, static function (string $method, array $params, callable $start, $to) use ($served): ?string {
+			$code = $served($method, $params, $start, $to);
+			unlink(stream_get_meta_data($to)['uri']);	// the copy cannot be read again
+			return $code;
+		});
 
-		$stats = $this->collect($socket);
-
-		$this->assertSame(0, $stats['count']['ip_block_stat'], 'the failed copy reads as an empty window, as before');
-		$this->assertSame([], $stats['ip_block_stat']['ipfeed']);
+		$this->assertSame(0, $scope['alert_stats']['count']['ip_block_stat'], 'the failed copy reads as an empty window, as before');
+		$this->assertSame([], $scope['alert_stats']['ip_block_stat']['ipfeed']);
 		foreach (['log', 'errlog'] as $key) {
 			$logged = (string) file_get_contents($GLOBALS['pfb'][$key]);
-			$this->assertStringContainsString($socket, $logged, "{$key}: the log path");
+			$this->assertStringContainsString($log, $logged, "{$key}: the log path");
 			$this->assertStringContainsString('time-window copy', $logged, "{$key}: what failed");
 		}
+	}
+
+	/** issue #4725: the page says that Core did not serve the log, rather than "No events found" alone. */
+	public function testALogCoreDoesNotServeIsToldToThePage(): void
+	{
+		$scope = $this->collect($this->tempFile('pfb_ipwin_log_'), static fn (): string => 'unreachable');
+		$this->assertSame(0, $scope['alert_stats']['count']['ip_block_stat']);
+		$this->assertSame('pfBlockerNG Core did not serve this log (unreachable)', $scope['log_error']);
 	}
 
 	public function testAValidEmptyWindowAndAnAbsentLogStayQuiet(): void
 	{
 		$empty = $this->tempFile('pfb_ipwin_empty_');
 		file_put_contents($empty, "2030-01-10 08:00:00,old\n"); // a log with nothing in the window
-		$stats = $this->collect($empty);
-		$this->assertSame(0, $stats['count']['ip_block_stat']);
-
-		$stats = $this->collect($empty . '.absent');
-		$this->assertSame(0, $stats['count']['ip_block_stat']);
+		foreach ([$empty, $empty . '.absent'] as $log) {
+			$scope = $this->collect($log);
+			$this->assertSame(0, $scope['alert_stats']['count']['ip_block_stat']);
+			$this->assertNull($scope['log_error']);
+		}
 
 		foreach (['log', 'errlog'] as $key) {
 			$this->assertSame('', (string) file_get_contents($GLOBALS['pfb'][$key]), "{$key}: nothing to report");
@@ -96,10 +100,11 @@ final class IpStatsWindowCopyFailureTest extends TestCase
 	/**
 	 * Run the page's own stats collector for the IP Block view over $log in the window starting at SINCE.
 	 *
-	 * @return array<string, mixed> `$alert_stats`
+	 * @return array<string, mixed> the page's variables
 	 */
-	private function collect(string $log): array
+	private function collect(string $log, ?Closure $core = NULL): array
 	{
+		$GLOBALS['pfb_test_core_body'] = $core ?? pfb_test_core_logs($log);
 		$code = pfb_test_page_region(self::PAGE, '// Collect Alert Statistics', "if (\$stats_data) {\n\t\$stats_payload = [");
 		$scope = pfb_test_page_eval($code, [
 			'stats_data' => FALSE,
@@ -115,19 +120,13 @@ final class IpStatsWindowCopyFailureTest extends TestCase
 			'local_hosts' => [],
 			'pfb' => $GLOBALS['pfb'] + ['cut' => 'cut', 'grep' => 'grep', 'sed' => 'sed', 'awk' => 'awk', 'asn_reporting' => 'disabled'],
 		]);
-		return $scope['alert_stats'];
-	}
-
-	private function tempPath(string $prefix): string
-	{
-		$file = tempnam(sys_get_temp_dir(), $prefix);
-		$this->assertIsString($file);
-		return $file;
+		return $scope;
 	}
 
 	private function tempFile(string $prefix): string
 	{
-		$file = $this->tempPath($prefix);
+		$file = tempnam(sys_get_temp_dir(), $prefix);
+		$this->assertIsString($file);
 		$this->tmpfiles[] = $file;
 		return $file;
 	}
