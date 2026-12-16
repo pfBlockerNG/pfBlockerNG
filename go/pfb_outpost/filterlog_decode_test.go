@@ -272,7 +272,7 @@ func TestAReloadDuringTheReadIsNotForgotten(t *testing.T) {
 	r := rigRules(t, &out, &runs)
 	read := r.pfctl
 	r.pfctl = func(ctx context.Context, args ...string) ([]byte, error) {
-		if runs == 1 {
+		if runs == 1 { // the second read is under way
 			r.reloaded()
 		}
 		return read(ctx, args...)
@@ -283,7 +283,7 @@ func TestAReloadDuringTheReadIsNotForgotten(t *testing.T) {
 			t.Fatal("the line makes no event")
 		}
 		if runs == 1 {
-			r.reloaded() // the second read is under way when the next reload comes
+			r.reloaded() // has the next line start the second read
 		}
 	}
 	if runs != 3 {

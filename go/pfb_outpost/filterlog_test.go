@@ -330,7 +330,11 @@ func TestFilterReloadedHasTheRulesReadAgain(t *testing.T) {
 	r := newReaderRig(t)
 	h := (&supervisor{firewall: r.reader, logf: t.Logf}).proxy()
 	call := func(method string) {
-		defer func() { _ = recover() }() // Core is down: the proxy aborts the request once it forwards it
+		defer func() { // Core is down: the proxy aborts the request once it forwards it
+			if p := recover(); p != nil && p != http.ErrAbortHandler {
+				panic(p)
+			}
+		}()
 		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/"+method, strings.NewReader("{}")))
 	}
 	call("GetVersion")
@@ -360,7 +364,9 @@ func TestTheOutpostSendsTheFilterLogsEventsToCore(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer f.Close()
-		_, _ = f.WriteString("Dec 16 09:40:01 pfSense filterlog[1]: " + strings.Replace(blockedTCP, "8435", port, 1) + "\n")
+		if _, err := f.WriteString("Dec 16 09:40:01 pfSense filterlog[1]: " + strings.Replace(blockedTCP, "8435", port, 1) + "\n"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	sent := func(port string) func() bool {
 		return func() bool {
@@ -370,6 +376,8 @@ func TestTheOutpostSendsTheFilterLogsEventsToCore(t *testing.T) {
 	}
 	write("1111")
 	waitFor(t, sent("1111"))
+	write("1112")
+	waitFor(t, sent("1112")) // the next call is under way: the first one was answered, so nothing may repeat it
 	first := o.corePID(t)
 	if err := syscall.Kill(first, syscall.SIGKILL); err != nil {
 		t.Fatal(err)

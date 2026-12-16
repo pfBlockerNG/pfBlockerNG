@@ -9,8 +9,7 @@ import (
 
 // firewallEvents is FirewallEvents (#4723): the platform's driver hands Core what pfBlockerNG's firewall rules logged. consume
 // gets the events in order and takes them over: it returns without waiting for what it does with them. Without one the method is
-// unavailable, and the driver keeps its events. Nothing else may make it unavailable: the replay cache gives the driver's repeat of a
-// call the same answer for as long as this Core runs.
+// unavailable, and the driver keeps its events. Nothing else may make it unavailable: see the protocol's FirewallEvents.
 func firewallEvents(consume func([]firewall.Event), logf func(string, ...any)) method {
 	return method{mutating: true, call: func(_ context.Context, params []byte) (any, error) {
 		var p struct {
