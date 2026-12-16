@@ -1,0 +1,660 @@
+{
+ "description": "issue #4724: recorded filter.log lines, the events the Outpost makes of them (#4723) and pfB-DNS's rows; the log files and the syslog lines are what pfb_daemon_filterlog() wrote for them (tests/php/FirewallEventsCorpusTest.php runs it), and what Core writes (go/pfb_core/eventlog).",
+ "timezone": "Europe/Madrid",
+ "etHeader": "IQRisk",
+ "rules": [
+  "@0 block drop in log quick inet from <crowdsec_v4:2> to any label \"CrowdSec IPv4\" label \"descr=CrowdSec IPv4\" ridentifier 177400401",
+  "@3 block drop out log quick inet6 from any to <crowdsec_v6> label \"CrowdSec IPv6 out\" label \"descr=CrowdSec IPv6 out\" ridentifier 177400602",
+  "@100 block drop in log quick inet from <pfB_Deny_v4:3> to any label \"USER_RULE: pfB_Deny_v4\" ridentifier 1770000001",
+  "@101 block drop out log quick inet from any to <pfB_Deny_v4:3> label \"USER_RULE: pfB_Deny_v4\" ridentifier 1770000002",
+  "@102 pass out log quick inet from any to <pfB_Allow_v4:3> flags S/SA keep state (if-bound) label \"USER_RULE: pfB_Allow_v4\" ridentifier 1770000003",
+  "@103 match in log inet from <pfB_Seen_v4:3> to any label \"USER_RULE: pfB_Seen_v4 auto rule\" ridentifier 1770000004",
+  "@104 block drop in log quick inet from <pfB_Europe_v4:3> to any label \"USER_RULE: pfB_Europe_v4\" ridentifier 1770000005",
+  "@105 block drop out log quick inet6 from any to <pfB_Deny_v6:3> label \"USER_RULE: pfB_Deny_v6\" ridentifier 1770000006"
+ ],
+ "lists": {
+  "deny/Abuse_v4.txt": [
+   "2.125.160.0/24",
+   "192.0.2.7",
+   "203.0.113.0/24"
+  ],
+  "deny/Zeta_v4.txt": [
+   "192.0.2.7",
+   "203.0.113.0/25"
+  ],
+  "deny/Abuse_v6.txt": [
+   "2001:218::1",
+   "2001:db8::/48"
+  ],
+  "deny/IQRisk_v4.txt": [
+   "198.51.100.50",
+   "198.51.100.51"
+  ],
+  "deny/pfB_Europe_v4.txt": [
+   "2.125.160.0/20"
+  ],
+  "native/Native_v4.txt": [
+   "198.51.100.9"
+  ],
+  "permit/Allow_v4.txt": [
+   "198.51.100.0/24"
+  ],
+  "match/Seen_v4.txt": [
+   "198.51.100.77"
+  ],
+  "match/generated/pfB_Match_v4.txt": [
+   "198.51.100.77"
+  ],
+  "ET/Scanner.txt": [
+   "198.51.100.50"
+  ],
+  "cc/Europe_v4.txt": [
+   "2.125.160.0/20"
+  ],
+  "cc/GB_v4.txt": [
+   "2.125.160.0/20"
+  ]
+ },
+ "interfaces": {
+  "em0": "WAN",
+  "em1": "LAN"
+ },
+ "clients": {
+  "192.168.89.2": "wan",
+  "192.168.89.15": "nas",
+  "192.168.89.15:8080": "web, \"new\" server",
+  "2001:db8:89::5": "laptop"
+ },
+ "countries": {
+  "2.125.160.216": "GB",
+  "2001:218::1": "JP"
+ },
+ "asns": {
+  "192.0.2.0": "|ASN:  AS64500 | domain:  example.com | name:  Example Inc. |",
+  "203.0.113.0": "|ASN:  AS64502 | domain:  | name:  No Domain |",
+  "2001:db8::": "|ASN:  AS64501 | domain:  example.net | name:  Exämple Net |"
+ },
+ "names": {
+  "203.0.113.9": "host9.example.net",
+  "2001:db8::1": "six.example.net"
+ },
+ "steps": [
+  {
+   "what": "an address two feeds hold is the last one's",
+   "line": "<134>1 2026-12-16T10:00:01+01:00 fw filterlog 123 - - 1,,,1770000001,em0,match,block,in,4,0x0,,64,0,0,DF,6,tcp,60,192.0.2.7,192.168.89.2,8435,443,0,S,1572756400,,65228,,mss",
+   "event": {
+    "time": "2026-12-16T10:00:01+01:00",
+    "rule": {
+     "id": "1770000001",
+     "list": "pfB_Deny_v4",
+     "side": "source"
+    },
+    "action": "block",
+    "interface": "em0",
+    "direction": "in",
+    "protocol": {
+     "number": 6,
+     "name": "tcp"
+    },
+    "source": "192.0.2.7",
+    "destination": "192.168.89.2",
+    "ports": {
+     "source": 8435,
+     "destination": 443
+    },
+    "tcpFlags": "S"
+   }
+  },
+  {
+   "what": "the same packet again repeats the row",
+   "line": "<134>1 2026-12-16T10:00:02+01:00 fw filterlog 123 - - 1,,,1770000001,em0,match,block,in,4,0x0,,64,0,0,DF,6,tcp,60,192.0.2.7,192.168.89.2,8436,443,0,S,1572756400,,65228,,mss",
+   "event": {
+    "time": "2026-12-16T10:00:02+01:00",
+    "rule": {
+     "id": "1770000001",
+     "list": "pfB_Deny_v4",
+     "side": "source"
+    },
+    "action": "block",
+    "interface": "em0",
+    "direction": "in",
+    "protocol": {
+     "number": 6,
+     "name": "tcp"
+    },
+    "source": "192.0.2.7",
+    "destination": "192.168.89.2",
+    "ports": {
+     "source": 8436,
+     "destination": 443
+    },
+    "tcpFlags": "S"
+   }
+  },
+  {
+   "what": "another port is another event, to a forwarded port's host",
+   "line": "<134>1 2026-12-16T10:00:03+01:00 fw filterlog 123 - - 1,,,1770000001,em0,match,block,in,4,0x0,,64,0,0,DF,6,tcp,60,192.0.2.7,192.168.89.15,8437,8080,0,S,1572756400,,65228,,mss",
+   "event": {
+    "time": "2026-12-16T10:00:03+01:00",
+    "rule": {
+     "id": "1770000001",
+     "list": "pfB_Deny_v4",
+     "side": "source"
+    },
+    "action": "block",
+    "interface": "em0",
+    "direction": "in",
+    "protocol": {
+     "number": 6,
+     "name": "tcp"
+    },
+    "source": "192.0.2.7",
+    "destination": "192.168.89.15",
+    "ports": {
+     "source": 8437,
+     "destination": 8080
+    },
+    "tcpFlags": "S"
+   }
+  },
+  {
+   "what": "a network two feeds hold is the first one's; an ASN without a domain",
+   "line": "<134>1 2026-12-16T10:00:04+01:00 fw filterlog 123 - - 1,,,1770000002,em1,match,block,out,4,0x0,,64,0,0,DF,17,udp,60,192.168.89.15,203.0.113.9,3116,53,40",
+   "event": {
+    "time": "2026-12-16T10:00:04+01:00",
+    "rule": {
+     "id": "1770000002",
+     "list": "pfB_Deny_v4",
+     "side": "destination"
+    },
+    "action": "block",
+    "interface": "em1",
+    "direction": "out",
+    "protocol": {
+     "number": 17,
+     "name": "udp"
+    },
+    "source": "192.168.89.15",
+    "destination": "203.0.113.9",
+    "ports": {
+     "source": 3116,
+     "destination": 53
+    }
+   }
+  },
+  {
+   "what": "a permit rule reads the permit lists, an unnamed client",
+   "line": "<134>1 2026-12-16T10:00:05+01:00 fw filterlog 123 - - 1,,,1770000003,em1,match,pass,out,4,0x0,,64,0,0,DF,6,tcp,60,192.168.89.99,198.51.100.9,50000,443,0,SEC,1,,64240,,mss",
+   "event": {
+    "time": "2026-12-16T10:00:05+01:00",
+    "rule": {
+     "id": "1770000003",
+     "list": "pfB_Allow_v4",
+     "side": "destination"
+    },
+    "action": "permit",
+    "interface": "em1",
+    "direction": "out",
+    "protocol": {
+     "number": 6,
+     "name": "tcp"
+    },
+    "source": "192.168.89.99",
+    "destination": "198.51.100.9",
+    "ports": {
+     "source": 50000,
+     "destination": 443
+    },
+    "tcpFlags": "SEC"
+   }
+  },
+  {
+   "what": "a permitted network",
+   "line": "<134>1 2026-12-16T10:00:06+01:00 fw filterlog 123 - - 1,,,1770000003,em1,match,pass,out,4,0x0,,64,0,0,DF,6,tcp,60,192.168.89.15,198.51.100.10,50001,443,0,S,1572756400,,65228,,mss",
+   "event": {
+    "time": "2026-12-16T10:00:06+01:00",
+    "rule": {
+     "id": "1770000003",
+     "list": "pfB_Allow_v4",
+     "side": "destination"
+    },
+    "action": "permit",
+    "interface": "em1",
+    "direction": "out",
+    "protocol": {
+     "number": 6,
+     "name": "tcp"
+    },
+    "source": "192.168.89.15",
+    "destination": "198.51.100.10",
+    "ports": {
+     "source": 50001,
+     "destination": 443
+    },
+    "tcpFlags": "S"
+   }
+  },
+  {
+   "what": "a match rule reads the match lists, the generated ones last",
+   "line": "<134>1 2026-12-16T10:00:07+01:00 fw filterlog 123 - - 1,,,1770000004,em0,match,unkn(%u),in,4,0x0,,64,0,0,DF,6,tcp,60,198.51.100.77,192.168.89.2,1,22,0,S,1572756400,,65228,,mss",
+   "event": {
+    "time": "2026-12-16T10:00:07+01:00",
+    "rule": {
+     "id": "1770000004",
+     "list": "pfB_Seen_v4",
+     "side": "source"
+    },
+    "action": "match",
+    "interface": "em0",
+    "direction": "in",
+    "protocol": {
+     "number": 6,
+     "name": "tcp"
+    },
+    "source": "198.51.100.77",
+    "destination": "192.168.89.2",
+    "ports": {
+     "source": 1,
+     "destination": 22
+    },
+    "tcpFlags": "S"
+   }
+  },
+  {
+   "what": "a GeoIP alias names the country's list",
+   "line": "<134>1 2026-12-16T10:00:08+01:00 fw filterlog 123 - - 1,,,1770000005,em0,match,block,in,4,0x0,,64,0,0,DF,6,tcp,60,2.125.160.216,192.168.89.2,40000,25,0,S,1572756400,,65228,,mss",
+   "event": {
+    "time": "2026-12-16T10:00:08+01:00",
+    "rule": {
+     "id": "1770000005",
+     "list": "pfB_Europe_v4",
+     "side": "source"
+    },
+    "action": "block",
+    "interface": "em0",
+    "direction": "in",
+    "protocol": {
+     "number": 6,
+     "name": "tcp"
+    },
+    "source": "2.125.160.216",
+    "destination": "192.168.89.2",
+    "ports": {
+     "source": 40000,
+     "destination": 25
+    },
+    "tcpFlags": "S"
+   }
+  },
+  {
+   "what": "an ET IQRisk address names its category",
+   "line": "<134>1 2026-12-16T10:00:09+01:00 fw filterlog 123 - - 1,,,1770000001,em0,match,block,in,4,0x0,,64,0,0,DF,6,tcp,60,198.51.100.50,192.168.89.2,40001,25,0,S,1572756400,,65228,,mss",
+   "event": {
+    "time": "2026-12-16T10:00:09+01:00",
+    "rule": {
+     "id": "1770000001",
+     "list": "pfB_Deny_v4",
+     "side": "source"
+    },
+    "action": "block",
+    "interface": "em0",
+    "direction": "in",
+    "protocol": {
+     "number": 6,
+     "name": "tcp"
+    },
+    "source": "198.51.100.50",
+    "destination": "192.168.89.2",
+    "ports": {
+     "source": 40001,
+     "destination": 25
+    },
+    "tcpFlags": "S"
+   }
+  },
+  {
+   "what": "an ET IQRisk address of no category keeps its feed",
+   "line": "<134>1 2026-12-16T10:00:10+01:00 fw filterlog 123 - - 1,,,1770000001,em0,match,block,in,4,0x0,,64,0,0,DF,6,tcp,60,198.51.100.51,192.168.89.2,40001,25,0,S,1572756400,,65228,,mss",
+   "event": {
+    "time": "2026-12-16T10:00:10+01:00",
+    "rule": {
+     "id": "1770000001",
+     "list": "pfB_Deny_v4",
+     "side": "source"
+    },
+    "action": "block",
+    "interface": "em0",
+    "direction": "in",
+    "protocol": {
+     "number": 6,
+     "name": "tcp"
+    },
+    "source": "198.51.100.51",
+    "destination": "192.168.89.2",
+    "ports": {
+     "source": 40001,
+     "destination": 25
+    },
+    "tcpFlags": "S"
+   }
+  },
+  {
+   "what": "an address no list holds",
+   "line": "<134>1 2026-12-16T10:00:11+01:00 fw filterlog 123 - - 1,,,1770000001,em0,match,block,in,4,0x0,,64,0,0,DF,6,tcp,60,198.51.100.200,192.168.89.2,40001,25,0,S,1572756400,,65228,,mss",
+   "event": {
+    "time": "2026-12-16T10:00:11+01:00",
+    "rule": {
+     "id": "1770000001",
+     "list": "pfB_Deny_v4",
+     "side": "source"
+    },
+    "action": "block",
+    "interface": "em0",
+    "direction": "in",
+    "protocol": {
+     "number": 6,
+     "name": "tcp"
+    },
+    "source": "198.51.100.200",
+    "destination": "192.168.89.2",
+    "ports": {
+     "source": 40001,
+     "destination": 25
+    },
+    "tcpFlags": "S"
+   }
+  },
+  {
+   "what": "ICMP has a type and an id where the ports are",
+   "line": "<134>1 2026-12-16T10:00:12+01:00 fw filterlog 123 - - 1,,,1770000002,em1,match,block,out,4,0x0,,64,0,0,DF,1,icmp,60,192.168.89.15,203.0.113.77,request,15389,064",
+   "event": {
+    "time": "2026-12-16T10:00:12+01:00",
+    "rule": {
+     "id": "1770000002",
+     "list": "pfB_Deny_v4",
+     "side": "destination"
+    },
+    "action": "block",
+    "interface": "em1",
+    "direction": "out",
+    "protocol": {
+     "number": 1,
+     "name": "icmp"
+    },
+    "source": "192.168.89.15",
+    "destination": "203.0.113.77",
+    "detail": [
+     "request",
+     "15389"
+    ]
+   }
+  },
+  {
+   "what": "a protocol without ports",
+   "line": "<134>1 2026-12-16T10:00:13+01:00 fw filterlog 123 - - 1,,,1770000001,em0,match,block,in,4,0x0,,64,0,0,DF,50,esp,60,192.0.2.7,192.168.89.2,datalength=40,",
+   "event": {
+    "time": "2026-12-16T10:00:13+01:00",
+    "rule": {
+     "id": "1770000001",
+     "list": "pfB_Deny_v4",
+     "side": "source"
+    },
+    "action": "block",
+    "interface": "em0",
+    "direction": "in",
+    "protocol": {
+     "number": 50,
+     "name": "esp"
+    },
+    "source": "192.0.2.7",
+    "destination": "192.168.89.2",
+    "detail": [
+     "datalength=40",
+     ""
+    ]
+   }
+  },
+  {
+   "what": "CrowdSec names no feed's entry",
+   "line": "<134>1 2026-12-16T10:00:14+01:00 fw filterlog 123 - - 1,,,177400401,em0,match,block,in,4,0x0,,64,0,0,DF,6,tcp,60,192.0.2.7,192.168.89.2,8435,443,0,S,1572756400,,65228,,mss",
+   "event": {
+    "time": "2026-12-16T10:00:14+01:00",
+    "rule": {
+     "id": "177400401",
+     "list": "crowdsec_v4",
+     "side": "source"
+    },
+    "action": "block",
+    "interface": "em0",
+    "direction": "in",
+    "protocol": {
+     "number": 6,
+     "name": "tcp"
+    },
+    "source": "192.0.2.7",
+    "destination": "192.168.89.2",
+    "ports": {
+     "source": 8435,
+     "destination": 443
+    },
+    "tcpFlags": "S"
+   }
+  },
+  {
+   "what": "CrowdSec, IPv6 outbound",
+   "line": "<134>1 2026-12-16T10:00:15+01:00 fw filterlog 123 - - 1,,,177400602,em1,match,block,out,6,0x00,0x00000,64,UDP,17,40,2001:db8:89::5,2001:db8:0:1::9,5353,53,40",
+   "event": {
+    "time": "2026-12-16T10:00:15+01:00",
+    "rule": {
+     "id": "177400602",
+     "list": "crowdsec_v6",
+     "side": "destination"
+    },
+    "action": "block",
+    "interface": "em1",
+    "direction": "out",
+    "protocol": {
+     "number": 17,
+     "name": "UDP"
+    },
+    "source": "2001:db8:89::5",
+    "destination": "2001:db8:0:1::9",
+    "ports": {
+     "source": 5353,
+     "destination": 53
+    }
+   }
+  },
+  {
+   "what": "IPv6 TCP shows no flags",
+   "line": "<134>1 2026-12-16T10:00:16+01:00 fw filterlog 123 - - 1,,,1770000006,em1,match,block,out,6,0x00,0x00000,64,TCP,6,40,2001:db8:89::5,2001:db8::1,21227,443,0,S,1572756400,,65228,,mss",
+   "event": {
+    "time": "2026-12-16T10:00:16+01:00",
+    "rule": {
+     "id": "1770000006",
+     "list": "pfB_Deny_v6",
+     "side": "destination"
+    },
+    "action": "block",
+    "interface": "em1",
+    "direction": "out",
+    "protocol": {
+     "number": 6,
+     "name": "TCP"
+    },
+    "source": "2001:db8:89::5",
+    "destination": "2001:db8::1",
+    "ports": {
+     "source": 21227,
+     "destination": 443
+    },
+    "tcpFlags": "S"
+   }
+  },
+  {
+   "what": "ICMPv6 on an interface without a name",
+   "line": "<134>1 2026-12-16T10:00:17+01:00 fw filterlog 123 - - 1,,,1770000006,ovpns1,match,block,out,6,0x00,0x00000,64,ICMPv6,58,40,2001:db8:89::5,2001:218::1,",
+   "event": {
+    "time": "2026-12-16T10:00:17+01:00",
+    "rule": {
+     "id": "1770000006",
+     "list": "pfB_Deny_v6",
+     "side": "destination"
+    },
+    "action": "block",
+    "interface": "ovpns1",
+    "direction": "out",
+    "protocol": {
+     "number": 58,
+     "name": "ICMPv6"
+    },
+    "source": "2001:db8:89::5",
+    "destination": "2001:218::1"
+   }
+  },
+  {
+   "what": "a DNSBL block",
+   "dns": [
+    "DNSBL-python",
+    "2026-12-16 10:00:30",
+    "ads.example.com",
+    "192.168.89.15",
+    "Python",
+    "DNSBL",
+    "DNSBL_Ads",
+    "ads.example.com",
+    "Ads_Feed",
+    "+",
+    "A",
+    "UDP",
+    "192.168.89.1",
+    "LAN"
+   ]
+  },
+  {
+   "what": "a DNSBL block with text to quote",
+   "dns": [
+    "DNSBL-python",
+    "2026-12-16 10:00:31",
+    "x.example.com",
+    "2001:db8:89::5",
+    "Python",
+    "DNSBL_Regex",
+    "",
+    "^x=\"a, b\"",
+    "",
+    "-",
+    "HTTPS",
+    "DoH",
+    "2001:DB8:89:0::1",
+    "Büro \"2\"/b"
+   ]
+  },
+  {
+   "what": "a listener address and a transport nobody knows",
+   "dns": [
+    "DNSBL-python",
+    "2026-12-16 10:00:32",
+    "y.example.com",
+    "192.168.89.15",
+    "Python",
+    "DNSBL_TLD",
+    "DNSBL_TLD",
+    "com",
+    "TLD",
+    "+",
+    "AAAA",
+    "Unknown",
+    "Unknown",
+    ""
+   ]
+  },
+  {
+   "what": "a DNS reply",
+   "dns": [
+    "DNS-reply",
+    "2026-12-16 10:00:33",
+    "reply",
+    "A",
+    "A",
+    "300",
+    "www.example.org",
+    "192.168.89.15",
+    "192.0.2.80",
+    "US",
+    "DoT",
+    "192.168.89.1",
+    "LAN, wired"
+   ]
+  }
+ ],
+ "logs": {
+  "ip_block.log": [
+   "2026-12-16 10:00:01,1770000001,em0,WAN,block,4,6,TCP-S,192.0.2.7,192.168.89.2,8435,443,in,Unk,pfB_Deny_v4,192.0.2.7,Zeta_v4,Unknown,wan,AS64500,example.com,\"Example Inc.\",+",
+   "2026-12-16 10:00:01,1770000001,em0,WAN,block,4,6,TCP-S,192.0.2.7,192.168.89.2,8435,443,in,Unk,pfB_Deny_v4,192.0.2.7,Zeta_v4,Unknown,wan,AS64500,example.com,\"Example Inc.\",-",
+   "2026-12-16 10:00:03,1770000001,em0,WAN,block,4,6,TCP-S,192.0.2.7,192.168.89.15,8437,8080,in,Unk,pfB_Deny_v4,192.0.2.7,Zeta_v4,Unknown,\"web, \"\"new\"\" server\",AS64500,example.com,\"Example Inc.\",+",
+   "2026-12-16 10:00:04,1770000002,em1,LAN,block,4,17,UDP,192.168.89.15,203.0.113.9,3116,53,out,Unk,pfB_Deny_v4,203.0.113.0/24,Abuse_v4,host9.example.net,nas,AS64502,,\"No Domain\",+",
+   "2026-12-16 10:00:08,1770000005,em0,WAN,block,4,6,TCP-S,2.125.160.216,192.168.89.2,40000,25,in,GB,pfB_Europe_v4,2.125.160.0/20,GB_v4,Unknown,wan,Unknown,,,+",
+   "2026-12-16 10:00:09,1770000001,em0,WAN,block,4,6,TCP-S,198.51.100.50,192.168.89.2,40001,25,in,Unk,pfB_Deny_v4,198.51.100.50,IQRisk:Scanner,Unknown,wan,Unknown,,,+",
+   "2026-12-16 10:00:10,1770000001,em0,WAN,block,4,6,TCP-S,198.51.100.51,192.168.89.2,40001,25,in,Unk,pfB_Deny_v4,198.51.100.51,IQRisk_v4,Unknown,wan,Unknown,,,+",
+   "2026-12-16 10:00:11,1770000001,em0,WAN,block,4,6,TCP-S,198.51.100.200,192.168.89.2,40001,25,in,Unk,pfB_Deny_v4,Unknown,Unknown,Unknown,wan,Unknown,,,+",
+   "2026-12-16 10:00:12,1770000002,em1,LAN,block,4,1,ICMP,192.168.89.15,203.0.113.77,request,15389,out,Unk,pfB_Deny_v4,203.0.113.0/24,Abuse_v4,Unknown,nas,AS64502,,\"No Domain\",+",
+   "2026-12-16 10:00:13,1770000001,em0,WAN,block,4,50,ESP,192.0.2.7,192.168.89.2,datalength=40,,in,Unk,pfB_Deny_v4,192.0.2.7,Zeta_v4,Unknown,wan,AS64500,example.com,\"Example Inc.\",+",
+   "2026-12-16 10:00:14,177400401,em0,WAN,block,4,6,TCP-S,192.0.2.7,192.168.89.2,8435,443,in,Unk,crowdsec_v4,Unknown,CrowdSec,Unknown,wan,AS64500,example.com,\"Example Inc.\",+",
+   "2026-12-16 10:00:15,177400602,em1,LAN,block,6,17,UDP,2001:db8:89::5,2001:db8:0:1::9,5353,53,out,Unk,crowdsec_v6,Unknown,CrowdSec,Unknown,laptop,AS64501,example.net,\"Exämple Net\",+",
+   "2026-12-16 10:00:16,1770000006,em1,LAN,block,6,6,TCP-,2001:db8:89::5,2001:db8::1,21227,443,out,Unk,pfB_Deny_v6,2001:db8::/48,Abuse_v6,six.example.net,laptop,AS64501,example.net,\"Exämple Net\",+",
+   "2026-12-16 10:00:17,1770000006,ovpns1,,block,6,58,ICMPV6,2001:db8:89::5,2001:218::1,,,out,JP,pfB_Deny_v6,2001:218::1,Abuse_v6,Unknown,laptop,Unknown,,,+"
+  ],
+  "ip_permit.log": [
+   "2026-12-16 10:00:05,1770000003,em1,LAN,pass,4,6,TCP-SEC,192.168.89.99,198.51.100.9,50000,443,out,Unk,pfB_Allow_v4,198.51.100.9,Native_v4,Unknown,Unknown,Unknown,,,+",
+   "2026-12-16 10:00:06,1770000003,em1,LAN,pass,4,6,TCP-S,192.168.89.15,198.51.100.10,50001,443,out,Unk,pfB_Allow_v4,198.51.100.0/24,Allow_v4,Unknown,nas,Unknown,,,+"
+  ],
+  "ip_match.log": [
+   "2026-12-16 10:00:07,1770000004,em0,WAN,match,4,6,TCP-S,198.51.100.77,192.168.89.2,1,22,in,Unk,pfB_Seen_v4,198.51.100.77,pfB_Match_v4,Unknown,wan,Unknown,,,+"
+  ],
+  "unified.log": [
+   "Block,2026-12-16 10:00:01,1770000001,em0,WAN,block,4,6,TCP-S,192.0.2.7,192.168.89.2,8435,443,in,Unk,pfB_Deny_v4,192.0.2.7,Zeta_v4,Unknown,wan,AS64500,example.com,\"Example Inc.\",+",
+   "Block,2026-12-16 10:00:03,1770000001,em0,WAN,block,4,6,TCP-S,192.0.2.7,192.168.89.15,8437,8080,in,Unk,pfB_Deny_v4,192.0.2.7,Zeta_v4,Unknown,\"web, \"\"new\"\" server\",AS64500,example.com,\"Example Inc.\",+",
+   "Block,2026-12-16 10:00:04,1770000002,em1,LAN,block,4,17,UDP,192.168.89.15,203.0.113.9,3116,53,out,Unk,pfB_Deny_v4,203.0.113.0/24,Abuse_v4,host9.example.net,nas,AS64502,,\"No Domain\",+",
+   "Permit,2026-12-16 10:00:05,1770000003,em1,LAN,pass,4,6,TCP-SEC,192.168.89.99,198.51.100.9,50000,443,out,Unk,pfB_Allow_v4,198.51.100.9,Native_v4,Unknown,Unknown,Unknown,,,+",
+   "Permit,2026-12-16 10:00:06,1770000003,em1,LAN,pass,4,6,TCP-S,192.168.89.15,198.51.100.10,50001,443,out,Unk,pfB_Allow_v4,198.51.100.0/24,Allow_v4,Unknown,nas,Unknown,,,+",
+   "Match,2026-12-16 10:00:07,1770000004,em0,WAN,match,4,6,TCP-S,198.51.100.77,192.168.89.2,1,22,in,Unk,pfB_Seen_v4,198.51.100.77,pfB_Match_v4,Unknown,wan,Unknown,,,+",
+   "Block,2026-12-16 10:00:08,1770000005,em0,WAN,block,4,6,TCP-S,2.125.160.216,192.168.89.2,40000,25,in,GB,pfB_Europe_v4,2.125.160.0/20,GB_v4,Unknown,wan,Unknown,,,+",
+   "Block,2026-12-16 10:00:09,1770000001,em0,WAN,block,4,6,TCP-S,198.51.100.50,192.168.89.2,40001,25,in,Unk,pfB_Deny_v4,198.51.100.50,IQRisk:Scanner,Unknown,wan,Unknown,,,+",
+   "Block,2026-12-16 10:00:10,1770000001,em0,WAN,block,4,6,TCP-S,198.51.100.51,192.168.89.2,40001,25,in,Unk,pfB_Deny_v4,198.51.100.51,IQRisk_v4,Unknown,wan,Unknown,,,+",
+   "Block,2026-12-16 10:00:11,1770000001,em0,WAN,block,4,6,TCP-S,198.51.100.200,192.168.89.2,40001,25,in,Unk,pfB_Deny_v4,Unknown,Unknown,Unknown,wan,Unknown,,,+",
+   "Block,2026-12-16 10:00:12,1770000002,em1,LAN,block,4,1,ICMP,192.168.89.15,203.0.113.77,request,15389,out,Unk,pfB_Deny_v4,203.0.113.0/24,Abuse_v4,Unknown,nas,AS64502,,\"No Domain\",+",
+   "Block,2026-12-16 10:00:13,1770000001,em0,WAN,block,4,50,ESP,192.0.2.7,192.168.89.2,datalength=40,,in,Unk,pfB_Deny_v4,192.0.2.7,Zeta_v4,Unknown,wan,AS64500,example.com,\"Example Inc.\",+",
+   "Block,2026-12-16 10:00:14,177400401,em0,WAN,block,4,6,TCP-S,192.0.2.7,192.168.89.2,8435,443,in,Unk,crowdsec_v4,Unknown,CrowdSec,Unknown,wan,AS64500,example.com,\"Example Inc.\",+",
+   "Block,2026-12-16 10:00:15,177400602,em1,LAN,block,6,17,UDP,2001:db8:89::5,2001:db8:0:1::9,5353,53,out,Unk,crowdsec_v6,Unknown,CrowdSec,Unknown,laptop,AS64501,example.net,\"Exämple Net\",+",
+   "Block,2026-12-16 10:00:16,1770000006,em1,LAN,block,6,6,TCP-,2001:db8:89::5,2001:db8::1,21227,443,out,Unk,pfB_Deny_v6,2001:db8::/48,Abuse_v6,six.example.net,laptop,AS64501,example.net,\"Exämple Net\",+",
+   "Block,2026-12-16 10:00:17,1770000006,ovpns1,,block,6,58,ICMPV6,2001:db8:89::5,2001:218::1,,,out,JP,pfB_Deny_v6,2001:218::1,Abuse_v6,Unknown,laptop,Unknown,,,+",
+   "DNSBL-python,2026-12-16 10:00:30,ads.example.com,192.168.89.15,Python,DNSBL,DNSBL_Ads,ads.example.com,Ads_Feed,+,A,UDP,192.168.89.1,LAN",
+   "DNSBL-python,2026-12-16 10:00:31,x.example.com,2001:db8:89::5,Python,DNSBL_Regex,,\"^x=\"\"a, b\"\"\",,-,HTTPS,DoH,2001:DB8:89:0::1,\"Büro \"\"2\"\"/b\"",
+   "DNSBL-python,2026-12-16 10:00:32,y.example.com,192.168.89.15,Python,DNSBL_TLD,DNSBL_TLD,com,TLD,+,AAAA,Unknown,Unknown,",
+   "DNS-reply,2026-12-16 10:00:33,reply,A,A,300,www.example.org,192.168.89.15,192.0.2.80,US,DoT,192.168.89.1,\"LAN, wired\""
+  ]
+ },
+ "syslog": [
+  "act=block dir=in if=WAN proto=TCP-S src=192.0.2.7 dst=192.168.89.2 sport=8435 dport=443 ipver=4 alias=pfB_Deny_v4 feed=Zeta_v4 asn=\"|ASN:  AS64500 | domain:  example.com | name:  Example Inc. |\"",
+  "act=block dir=in if=WAN proto=tcp src=192.0.2.7 dst=192.168.89.2 sport=8436 dport=443 ipver=4 alias=pfB_Deny_v4 feed=Zeta_v4 asn=\"|ASN:  AS64500 | domain:  example.com | name:  Example Inc. |\"",
+  "act=block dir=in if=WAN proto=TCP-S src=192.0.2.7 dst=192.168.89.15 sport=8437 dport=8080 ipver=4 alias=pfB_Deny_v4 feed=Zeta_v4 asn=\"|ASN:  AS64500 | domain:  example.com | name:  Example Inc. |\"",
+  "act=block dir=out if=LAN proto=UDP src=192.168.89.15 dst=203.0.113.9 sport=3116 dport=53 ipver=4 alias=pfB_Deny_v4 feed=Abuse_v4 host=host9.example.net asn=\"|ASN:  AS64502 | domain:  | name:  No Domain |\"",
+  "act=pass dir=out if=LAN proto=TCP-SEC src=192.168.89.99 dst=198.51.100.9 sport=50000 dport=443 ipver=4 alias=pfB_Allow_v4 feed=Native_v4",
+  "act=pass dir=out if=LAN proto=TCP-S src=192.168.89.15 dst=198.51.100.10 sport=50001 dport=443 ipver=4 alias=pfB_Allow_v4 feed=Allow_v4",
+  "act=match dir=in if=WAN proto=TCP-S src=198.51.100.77 dst=192.168.89.2 sport=1 dport=22 ipver=4 alias=pfB_Seen_v4 feed=pfB_Match_v4",
+  "act=block dir=in if=WAN proto=TCP-S src=2.125.160.216 dst=192.168.89.2 sport=40000 dport=25 ipver=4 geoip=GB alias=pfB_Europe_v4 feed=GB_v4",
+  "act=block dir=in if=WAN proto=TCP-S src=198.51.100.50 dst=192.168.89.2 sport=40001 dport=25 ipver=4 alias=pfB_Deny_v4 feed=IQRisk:Scanner",
+  "act=block dir=in if=WAN proto=TCP-S src=198.51.100.51 dst=192.168.89.2 sport=40001 dport=25 ipver=4 alias=pfB_Deny_v4 feed=IQRisk_v4",
+  "act=block dir=in if=WAN proto=TCP-S src=198.51.100.200 dst=192.168.89.2 sport=40001 dport=25 ipver=4 alias=pfB_Deny_v4",
+  "act=block dir=out if=LAN proto=ICMP src=192.168.89.15 dst=203.0.113.77 sport=request dport=15389 ipver=4 alias=pfB_Deny_v4 feed=Abuse_v4 asn=\"|ASN:  AS64502 | domain:  | name:  No Domain |\"",
+  "act=block dir=in if=WAN proto=ESP src=192.0.2.7 dst=192.168.89.2 sport=\"datalength=40\" ipver=4 alias=pfB_Deny_v4 feed=Zeta_v4 asn=\"|ASN:  AS64500 | domain:  example.com | name:  Example Inc. |\"",
+  "act=block dir=in if=WAN proto=TCP-S src=192.0.2.7 dst=192.168.89.2 sport=8435 dport=443 ipver=4 alias=crowdsec_v4 feed=CrowdSec asn=\"|ASN:  AS64500 | domain:  example.com | name:  Example Inc. |\"",
+  "act=block dir=out if=LAN proto=UDP src=2001:db8:89::5 dst=2001:db8:0:1::9 sport=5353 dport=53 ipver=6 alias=crowdsec_v6 feed=CrowdSec asn=\"|ASN:  AS64501 | domain:  example.net | name:  Exämple Net |\"",
+  "act=block dir=out if=LAN proto=TCP- src=2001:db8:89::5 dst=2001:db8::1 sport=21227 dport=443 ipver=6 alias=pfB_Deny_v6 feed=Abuse_v6 host=six.example.net asn=\"|ASN:  AS64501 | domain:  example.net | name:  Exämple Net |\"",
+  "act=block dir=out if= proto=ICMPV6 src=2001:db8:89::5 dst=2001:218::1 ipver=6 geoip=JP alias=pfB_Deny_v6 feed=Abuse_v6",
+  "act=dnsbl qname=ads.example.com qip=192.168.89.15 qtype=A group=DNSBL_Ads feed=Ads_Feed btype=DNSBL eval=ads.example.com transport=UDP listener_ip=192.168.89.1 listener_interface=\"LAN\"",
+  "act=dnsbl qname=x.example.com qip=2001:db8:89::5 qtype=HTTPS btype=DNSBL_Regex eval=\"^x=\\\"a, b\\\"\" transport=DoH listener_ip=2001:db8:89::1 listener_interface=\"B\\u00fcro \\\"2\\\"/b\"",
+  "act=dnsbl qname=y.example.com qip=192.168.89.15 qtype=AAAA group=DNSBL_TLD feed=TLD btype=DNSBL_TLD eval=com transport=Unknown"
+ ]
+}
