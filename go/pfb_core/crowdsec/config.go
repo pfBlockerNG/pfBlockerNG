@@ -3,6 +3,7 @@ package crowdsec
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 	"time"
@@ -29,7 +30,7 @@ type Config struct {
 	AppSecFailureAction string // passthrough or deny; "" is passthrough
 
 	appSecTimeout time.Duration
-	level         logLevel
+	level         slog.Level
 }
 
 func (c *Config) validate() error {

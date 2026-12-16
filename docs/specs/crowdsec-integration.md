@@ -737,3 +737,17 @@ says the daemon runs `pfctl`.
   answer is length-prefixed JSON on the request's control channel. Core bounds each request at two minutes.
 - **Without the Outpost** (Core run by hand), the bouncer cannot create its tables and does not start, and turning it off
   has no table to empty.
+
+## Amendment 2026-12-16 — the bouncer logs through the platform log port (#4722)
+
+Owner design of 2026-12-16 on #4337. What reaches syslog is unchanged: the bytes, the severity, facility `daemon` and the tag
+`pfb_crowdsec`. This replaces the code named by the amendment of 2026-11-20 (#4158).
+
+- **The port** is the standard library's `slog.Handler`. The bouncer gives it a level, a constant message that names its fields
+  (`{table}: {values} values added`) and the fields. It never composes a line.
+- **The pfSense implementation** is `go/internal/syslogport`. It decides whether a line is written, and only then builds the text.
+  A line syslog does not take goes to Core's own log, and the next line dials again. It does not read `gen/log_syslog`.
+- **The level** is the bouncer's own `log_level`, set at each start.
+- **The API key.** Core replaces the key before it calls the port, in the fields that may repeat it: the LAPI's and AppSec's
+  errors, the reason for a refused start, refused ban values, the LAPI URL and a panic's value. It does so only for a line the port takes. As before, a key
+  shorter than 8 characters is not replaced.

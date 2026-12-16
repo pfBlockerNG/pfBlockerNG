@@ -3,6 +3,7 @@ package crowdsec
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"runtime/debug"
 	"strings"
@@ -14,7 +15,7 @@ import (
 // makes its LAPI requests on others and takes their results back.
 type daemon struct {
 	cfg    *Config
-	log    *logger
+	log    *slog.Logger
 	pf     Tables
 	api    *lapiClient
 	bans   *banSet
@@ -34,7 +35,7 @@ type daemon struct {
 	window    [2]RuleCounters // drops counted since the last usage post, across counter resets
 }
 
-func newDaemon(cfg *Config, log *logger, pf Tables, api *lapiClient, now func() time.Time) *daemon {
+func newDaemon(cfg *Config, log *slog.Logger, pf Tables, api *lapiClient, now func() time.Time) *daemon {
 	var sp *spoaState
 	if cfg != nil && cfg.SPOA {
 		sp = newSPOAState(cfg, log)
@@ -72,7 +73,7 @@ func (d *daemon) setup(ctx context.Context) error {
 func (d *daemon) recovered(err *error) {
 	if r := recover(); r != nil {
 		*err = fmt.Errorf("panic: %v", r)
-		d.log.errorf("LAPI request panicked: %v\n%s", r, debug.Stack())
+		logFiltered(d.log, d.cfg.APIKey, slog.LevelError, "LAPI request panicked: {panic}\n{stack}", "panic", r, "stack", string(debug.Stack()))
 	}
 }
 
@@ -85,7 +86,7 @@ func (d *daemon) finishPull(ctx context.Context, full bool, resp *streamResponse
 	d.synced = err == nil
 	if err != nil {
 		d.lastErr, d.lastErrAt = err.Error(), d.now()
-		d.log.errorf("LAPI pull failed: %v", err)
+		logFiltered(d.log, d.cfg.APIKey, slog.LevelError, "LAPI pull failed: {err}", "err", err)
 	} else {
 		d.lastPull = d.now()
 		if full {
@@ -113,10 +114,10 @@ func (d *daemon) apply(ctx context.Context, resp *streamResponse) []netip.Addr {
 		add, del := res.add[f], res.del[f]
 		if len(add)+len(del) > 0 && d.loaded(Family(f), "updating", d.pf.Patch(ctx, Family(f), prefixesOf(add), prefixesOf(del))) {
 			if len(del) > 0 {
-				d.log.infof("%s: %d values deleted", tables[f], len(del))
+				d.log.Info("{table}: {values} values deleted", "table", tables[f], "values", len(del))
 			}
 			if len(add) > 0 {
-				d.log.infof("%s: %d values added", tables[f], len(add))
+				d.log.Info("{table}: {values} values added", "table", tables[f], "values", len(add))
 			}
 		}
 		for _, b := range add {
@@ -140,7 +141,7 @@ func (d *daemon) replace(ctx context.Context, resp *streamResponse) []netip.Addr
 	var fresh []netip.Addr
 	for f, bans := range res.add {
 		if d.loaded(Family(f), "replacing", d.pf.Replace(ctx, Family(f), prefixesOf(bans))) {
-			d.log.infof("%s: replaced with the full set of %d values", tables[f], len(bans))
+			d.log.Info("{table}: replaced with the full set of {values} values", "table", tables[f], "values", len(bans))
 		}
 		for _, b := range bans {
 			if _, was := old.entries[b.key]; b.single && !was {
@@ -153,17 +154,17 @@ func (d *daemon) replace(ctx context.Context, resp *streamResponse) []netip.Addr
 
 func (d *daemon) logUnused(res applyResult) {
 	if n := len(res.invalid); n > 0 {
-		d.log.warnf("ignored %d invalid ban values (first: %s)", n, strings.Join(res.invalid[:min(n, 3)], ", "))
+		logFiltered(d.log, d.cfg.APIKey, slog.LevelWarn, "ignored {count} invalid ban values (first: {first})", "first", commaList(res.invalid[:min(n, 3)]), "count", n)
 	}
 	if res.skipped > 0 {
-		d.log.debugf("skipped %d decisions that are not ip or range bans", res.skipped)
+		d.log.Debug("skipped {count} decisions that are not ip or range bans", "count", res.skipped)
 	}
 }
 
 // loaded reports how a patch or replace of f's table ended; a failure marks the table for replacement by the next reconcile.
 func (d *daemon) loaded(f Family, what string, err error) bool {
 	if err != nil {
-		d.log.errorf("%s table %s: %v", what, d.tables()[f], err)
+		d.log.Error("{what} table {table}: {err}", "what", what, "table", d.tables()[f], "err", err)
 		d.dirty[f] = true
 		return false
 	}
@@ -184,10 +185,10 @@ func (d *daemon) killStates(ctx context.Context, fresh []netip.Addr) {
 		return
 	}
 	if err := d.pf.KillStates(ctx, fresh); err != nil {
-		d.log.errorf("killing the states of %d new addresses: %v", len(fresh), err)
+		d.log.Error("killing the states of {count} new addresses: {err}", "count", len(fresh), "err", err)
 		return
 	}
-	d.log.debugf("killed the states of %d new addresses, where they had any", len(fresh))
+	d.log.Debug("killed the states of {count} new addresses, where they had any", "count", len(fresh))
 }
 
 // reconcile re-creates a missing table and replaces a table whose count differs from the in-memory set, or whose
@@ -198,7 +199,7 @@ func (d *daemon) reconcile(ctx context.Context) {
 	}
 	have, err := d.pf.Counts(ctx)
 	if err != nil {
-		d.log.errorf("reading the tables: %v", err)
+		d.log.Error("reading the tables: {err}", "err", err)
 		return
 	}
 	for f, table := range d.tables() {
@@ -207,7 +208,7 @@ func (d *daemon) reconcile(ctx context.Context) {
 		missing, addresses := !c.Exists, c.N
 		if missing {
 			if err := d.pf.Ensure(ctx, Family(f)); err != nil {
-				d.log.errorf("creating table %s: %v", table, err)
+				d.log.Error("creating table {table}: {err}", "table", table, "err", err)
 				continue
 			}
 		}
@@ -215,25 +216,22 @@ func (d *daemon) reconcile(ctx context.Context) {
 			continue
 		}
 		if err := d.pf.Replace(ctx, Family(f), want); err != nil {
-			d.log.errorf("replacing table %s: %v", table, err)
+			d.log.Error("replacing table {table}: {err}", "table", table, "err", err)
 			continue
 		}
 		d.dirty[f] = false
-		d.log.infof("%s: restored %d values (table was %s)", table, len(want), describe(missing, addresses))
+		if missing {
+			d.log.Info("{table}: restored {values} values (table was missing)", "table", table, "values", len(want))
+		} else {
+			d.log.Info("{table}: restored {values} values (table was holding {held})", "table", table, "values", len(want), "held", addresses)
+		}
 	}
-}
-
-func describe(missing bool, addresses int) string {
-	if missing {
-		return "missing"
-	}
-	return fmt.Sprintf("holding %d", addresses)
 }
 
 func (d *daemon) readCounters(ctx context.Context) {
 	sums, err := d.pf.Counters(ctx)
 	if err != nil {
-		d.log.warnf("reading the rule counters: %v", err)
+		d.log.Warn("reading the rule counters: {err}", "err", err)
 		return
 	}
 	for f := range d.dropped {
@@ -314,10 +312,10 @@ func (d *daemon) usageBody(ctx context.Context) ([]byte, error) {
 func (d *daemon) finishUsage(err error) {
 	d.count(err)
 	if err != nil {
-		d.log.warnf("usage metrics not sent: %v", err)
+		logFiltered(d.log, d.cfg.APIKey, slog.LevelWarn, "usage metrics not sent: {err}", "err", err)
 		return
 	}
-	d.log.debugf("usage metrics sent")
+	d.log.Debug("usage metrics sent")
 }
 
 func (d *daemon) count(err error) {
@@ -363,7 +361,7 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 				}()
 				return
 			}
-			d.log.warnf("usage metrics not sent: %v", err)
+			logFiltered(d.log, d.cfg.APIKey, slog.LevelWarn, "usage metrics not sent: {err}", "err", err)
 			notify("usage")
 		}
 		if pullDue {
@@ -395,7 +393,7 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 			pullDue = true
 			next()
 		case <-reloaded:
-			d.log.infof("filter reloaded: checking the tables")
+			d.log.Info("filter reloaded: checking the tables")
 			d.reconcile(ctx)
 			notify("reconcile")
 		case <-usage:

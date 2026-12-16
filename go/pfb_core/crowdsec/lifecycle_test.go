@@ -2,6 +2,7 @@ package crowdsec
 
 import (
 	"bytes"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ func TestABouncerRunsItsLifecycle(t *testing.T) {
 	out := &lockedWriter{w: &bytes.Buffer{}}
 	logged := func() string { out.mu.Lock(); defer out.mu.Unlock(); return out.w.(*bytes.Buffer).String() }
 	lapi := newStubLAPI(t, ok(startupBody))
-	b, err := start(Config{APIURL: lapi.srv.URL + "/", APIKey: testKey}, out, nil, tables)
+	b, err := start(Config{APIURL: lapi.srv.URL + "/", APIKey: testKey}, textPort(out), new(slog.LevelVar), tables)
 	if err != nil {
 		t.Fatal(err)
 	}

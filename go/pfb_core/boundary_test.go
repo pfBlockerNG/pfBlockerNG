@@ -105,7 +105,8 @@ func boundaryViolations(t *testing.T, root string) (violations []string, files i
 		for _, imp := range f.Imports {
 			p, _ := strconv.Unquote(imp.Path.Value)
 			first, _, _ := strings.Cut(p, "/")
-			if strings.Contains(first, ".") && !slices.Contains(coreOwn, p) && !strings.HasPrefix(p, coreModule+"/") && !moduleAllowed(p) {
+			// log/syslog: a log leaves Core through the platform log port, a slog.Handler (#4722)
+			if p == "log/syslog" || strings.Contains(first, ".") && !slices.Contains(coreOwn, p) && !strings.HasPrefix(p, coreModule+"/") && !moduleAllowed(p) {
 				violations = append(violations, fset.Position(imp.Pos()).String()+": imports "+p)
 			}
 		}
@@ -132,7 +133,7 @@ func boundaryViolations(t *testing.T, root string) (violations []string, files i
 }
 
 // coreOwn are the packages of go/go.mod Core may link: its own, and the boundary rule its tests run.
-var coreOwn = []string{coreModule, ownModule + "/internal/boundary", ownModule + "/internal/dnslisten", ownModule + "/internal/hookfile", ownModule + "/internal/link", ownModule + "/internal/peercred", ownModule + "/internal/platform", ownModule + "/internal/unixsock"}
+var coreOwn = []string{coreModule, ownModule + "/internal/boundary", ownModule + "/internal/dnslisten", ownModule + "/internal/hookfile", ownModule + "/internal/link", ownModule + "/internal/peercred", ownModule + "/internal/platform", ownModule + "/internal/syslogport", ownModule + "/internal/unixsock"}
 
 // depViolations judges the packages Core's code and tests link (boundary.DepFormat lines). Core shares go/go.mod with
 // the Outpost and pfb_dns_gateway (#4303), so the modules Core links, not that go.mod's requirements, are what the rule holds
@@ -176,6 +177,7 @@ func TestBoundaryRuleAllowsOnlyTheNamedModules(t *testing.T) {
 		want            string // "" = clean, else a substring of the one expected violation
 	}{
 		{"stdlib only", "strings", "import _ \"strings\"\n", ""},
+		{"the local syslog imported", "", "import _ \"log/syslog\"\n", "imports log/syslog"},
 		{"x/net import and dependency", "golang.org/x/net/idna golang.org/x/net;golang.org/x/text/unicode/norm golang.org/x/text", idnImport, ""},
 		{"Core's own package", coreModule + "/feedparse " + ownModule, "import _ \"" + coreModule + "/feedparse\"\n", ""},
 		{"x/text import", "", "import _ \"golang.org/x/text/unicode/norm\"\n", ""},

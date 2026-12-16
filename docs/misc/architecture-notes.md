@@ -1851,6 +1851,16 @@ a LIVE toggle takes effect without a restart:
 
 Live-VM smoke: `tests/smoke/test_syslog_export.py` (marker `smoke`).
 
+## Platform log port (issue #4722)
+
+Core exports a log line through a `slog.Handler`, the platform's log port: a level, a constant message that names its fields in
+braces, and the fields. Core always calls the port. The implementation decides whether the line is written and where, and builds the
+text. Core's packages may not import `log/syslog` (`go/pfb_core/boundary_test.go`).
+
+pfSense's implementation is `go/internal/syslogport`, one `Handler` per log. Its only log is the CrowdSec bouncer's
+(`docs/specs/crowdsec-integration.md`, amendment of 2026-12-16). A secret is removed before the port is called, never in the
+implementation (`logFiltered` in `go/pfb_core/crowdsec/log.go`).
+
 ## Feed content-sanity scan (ADR-49)
 
 **The scan is opt-in and its registered default is OFF.** `gen/pfb_feed_sanity` (a `PfbToggle`,

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -726,7 +727,7 @@ func TestAResyncReplacesTablesWhoseCountDidNotChange(t *testing.T) {
 func TestABouncerWithItsSPOACheckOffAnswersNothing(t *testing.T) {
 	h := newHarness(t)
 	h.cfg.SPOA = false
-	h.d = newDaemon(h.cfg, newLogger(io.Discard, levelError), h.pf, nil, time.Now)
+	h.d = newDaemon(h.cfg, slog.New(slog.DiscardHandler), h.pf, nil, time.Now)
 	if acts, blocked := (&Bouncer{d: h.d}).CheckSPOA(context.Background(), netip.MustParseAddr("198.51.100.10"), spoa.Message{}, true); acts != nil || blocked {
 		t.Fatalf("CheckSPOA = (%v, %v); want nothing while the SPOA check is off", acts, blocked)
 	}

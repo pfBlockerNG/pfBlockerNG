@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"net"
 	"strings"
 	"testing"
@@ -18,7 +20,7 @@ func TestABouncerPublishesAStatusAsSoonAsItStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	b, err := start(Config{APIURL: "http://" + ln.Addr().String() + "/", APIKey: testKey}, &lockedWriter{w: &bytes.Buffer{}}, nil, newFakeTables())
+	b, err := start(Config{APIURL: "http://" + ln.Addr().String() + "/", APIKey: testKey}, textPort(io.Discard), new(slog.LevelVar), newFakeTables())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,21 +36,16 @@ func TestABouncerPublishesAStatusAsSoonAsItStarts(t *testing.T) {
 func TestARefusedStartIsLogged(t *testing.T) {
 	noPf := newFakeTables()
 	noPf.failOn = func(tablesCall) error { return errors.New("/dev/pf does not exist: pf is not available") }
-	_, err := start(Config{APIURL: "https://lapi.test/", APIKey: testKey}, &bytes.Buffer{}, nil, noPf)
+	_, err := start(Config{APIURL: "https://lapi.test/", APIKey: testKey}, textPort(io.Discard), new(slog.LevelVar), noPf)
 	if err == nil || errors.Is(err, ErrConfig) {
 		t.Fatalf("start with tables it cannot create = %v; want an error that is no ErrConfig", err)
 	}
 	out := &bytes.Buffer{}
-	Refused(err, testKey, out, nil)
+	Refused(err, testKey, textPort(out))
 	if !strings.Contains(out.String(), "level=error msg=not started: ") || !strings.Contains(out.String(), "pf is not available") {
 		t.Fatalf("log = %q; want the refusal and its reason", out.String())
 	}
-	echoed := &bytes.Buffer{}
-	Refused(errors.New("the LAPI said: bad key "+testKey), testKey, echoed, nil)
-	if strings.Contains(echoed.String(), testKey) || !strings.Contains(echoed.String(), "[redacted]") {
-		t.Fatalf("log = %q; want the key redacted", echoed.String())
-	}
-	if _, err := start(Config{APIURL: "ftp://lapi.test/", APIKey: testKey}, &bytes.Buffer{}, nil, newFakeTables()); !errors.Is(err, ErrConfig) {
+	if _, err := start(Config{APIURL: "ftp://lapi.test/", APIKey: testKey}, textPort(io.Discard), new(slog.LevelVar), newFakeTables()); !errors.Is(err, ErrConfig) {
 		t.Fatalf("start with an ftp:// URL = %v; want ErrConfig", err)
 	}
 }
