@@ -67,5 +67,7 @@ func (r *syslogRig) harness(replies ...lapiReply) (*harness, *appSecClient) {
 	r.level.Set(slog.LevelDebug)
 	log := slog.New(r.port)
 	h.d.log = log
-	return h, newAppSecClient("http://127.0.0.1:1/", h.cfg.APIKey, time.Second, "passthrough", log)
+	cfg := *h.cfg
+	cfg.AppSecURL, cfg.AppSecFailureAction = "http://127.0.0.1:1/", "passthrough"
+	return h, newSPOAState(&cfg, log).appSec
 }

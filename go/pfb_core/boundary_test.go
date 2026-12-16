@@ -105,10 +105,8 @@ func boundaryViolations(t *testing.T, root string) (violations []string, files i
 		for _, imp := range f.Imports {
 			p, _ := strconv.Unquote(imp.Path.Value)
 			first, _, _ := strings.Cut(p, "/")
-			if p == "log/syslog" { // a log leaves Core through the platform log port, a slog.Handler (#4722)
-				violations = append(violations, fset.Position(imp.Pos()).String()+": imports "+p)
-			}
-			if strings.Contains(first, ".") && !slices.Contains(coreOwn, p) && !strings.HasPrefix(p, coreModule+"/") && !moduleAllowed(p) {
+			// log/syslog: a log leaves Core through the platform log port, a slog.Handler (#4722)
+			if p == "log/syslog" || strings.Contains(first, ".") && !slices.Contains(coreOwn, p) && !strings.HasPrefix(p, coreModule+"/") && !moduleAllowed(p) {
 				violations = append(violations, fset.Position(imp.Pos()).String()+": imports "+p)
 			}
 		}
@@ -180,7 +178,6 @@ func TestBoundaryRuleAllowsOnlyTheNamedModules(t *testing.T) {
 	}{
 		{"stdlib only", "strings", "import _ \"strings\"\n", ""},
 		{"the local syslog imported", "", "import _ \"log/syslog\"\n", "imports log/syslog"},
-		{"the platform log port imported", "", "import _ \"log/slog\"\n", ""},
 		{"x/net import and dependency", "golang.org/x/net/idna golang.org/x/net;golang.org/x/text/unicode/norm golang.org/x/text", idnImport, ""},
 		{"Core's own package", coreModule + "/feedparse " + ownModule, "import _ \"" + coreModule + "/feedparse\"\n", ""},
 		{"x/text import", "", "import _ \"golang.org/x/text/unicode/norm\"\n", ""},

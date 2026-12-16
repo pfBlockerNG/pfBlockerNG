@@ -749,5 +749,5 @@ Owner design of 2026-12-16 on #4337. What reaches syslog is unchanged: the bytes
   A line syslog does not take goes to Core's own log, and the next line dials again. It does not read `gen/log_syslog`.
 - **The level** is the bouncer's own `log_level`, set at each start.
 - **The API key.** Core replaces the key before it calls the port, in the fields that may repeat it: the LAPI's and AppSec's
-  errors, refused ban values, the LAPI URL and a panic's value. It does so only for a line the port takes. As before, a key
+  errors, the reason for a refused start, refused ban values, the LAPI URL and a panic's value. It does so only for a line the port takes. As before, a key
   shorter than 8 characters is not replaced.

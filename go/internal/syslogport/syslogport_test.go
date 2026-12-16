@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -105,13 +106,14 @@ func TestALineBelowTheLevelIsNeverMadeText(t *testing.T) {
 }
 
 // A field stands where the message names it, whatever its type, also when it was set up front; a value is never read for names,
-// and its control characters cannot start another line.
+// and its control characters cannot start another line. A line's own field stands before one set up front.
 func TestTheTextNamesItsFieldsOnOneLine(t *testing.T) {
 	var out bytes.Buffer
 	log := crowdSecAt(socketPath(t), slog.LevelInfo, &out)
 	log.With("table", "v4").Info("{table}: {n} in {every}, {err}, {table}", "n", 3, "every", 10*time.Second, "err", "{n}\nlevel=error msg=forged\x1b[2J\u009b")
 	log.Info("{table} unset")
-	want := `level=info msg=v4: 3 in 10s, {n}\x0alevel=error msg=forged\x1b[2J\x9b, v4` + "\nlevel=info msg={table} unset\n"
+	log.With("table", "v4").Info("{table} of the line", "table", "v6")
+	want := `level=info msg=v4: 3 in 10s, {n}\x0alevel=error msg=forged\x1b[2J\x9b, v4` + "\nlevel=info msg={table} unset\nlevel=info msg=v6 of the line\n"
 	if out.String() != want {
 		t.Errorf("got  %q\nwant %q", out.String(), want)
 	}
@@ -149,4 +151,25 @@ func TestALineSyslogDoesNotTakeGoesToTheFallbackUntilSyslogIsBack(t *testing.T) 
 	_ = os.Remove(path)
 	toFallback("gone")
 	toSyslog(listen(t, path), "back")
+}
+
+// Core logs from several goroutines at once: each line reaches syslog whole (the race detector watches the connection).
+func TestLinesFromSeveralGoroutinesAllArrive(t *testing.T) {
+	path := socketPath(t)
+	conn := listen(t, path)
+	var fallback bytes.Buffer
+	log := crowdSecAt(path, slog.LevelInfo, &fallback)
+	var wg sync.WaitGroup
+	for n := range 8 {
+		wg.Go(func() { log.Info("line {n}", "n", n) })
+	}
+	wg.Wait()
+	got := map[string]bool{}
+	for range 8 {
+		_, text, _ := strings.Cut(next(t, conn), "msg=")
+		got[text] = true
+	}
+	if len(got) != 8 || fallback.Len() != 0 {
+		t.Errorf("syslog got %v and the fallback %q; want 8 different lines and nothing", got, fallback.String())
+	}
 }

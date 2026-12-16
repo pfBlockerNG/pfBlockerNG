@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"log/syslog"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -48,10 +49,10 @@ func (h *Handler) Handle(_ context.Context, r slog.Record) error {
 		names = append(names, "{"+a.Key+"}", a.Value.Resolve().String())
 		return true
 	}
+	r.Attrs(add) // first: the replacer takes the first value of a name
 	for _, a := range h.attrs {
 		add(a)
 	}
-	r.Attrs(add)
 	level, send := severity(r.Level)
 	line := "level=" + level + " msg=" + escapeControls(strings.NewReplacer(names...).Replace(r.Message))
 
@@ -75,7 +76,7 @@ func (h *Handler) Handle(_ context.Context, r slog.Record) error {
 // WithAttrs is h with fields every line has.
 func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	with := *h
-	with.attrs = append(h.attrs[:len(h.attrs):len(h.attrs)], attrs...)
+	with.attrs = slices.Concat(h.attrs, attrs)
 	return &with
 }
 

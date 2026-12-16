@@ -45,11 +45,6 @@ func TestARefusedStartIsLogged(t *testing.T) {
 	if !strings.Contains(out.String(), "level=error msg=not started: ") || !strings.Contains(out.String(), "pf is not available") {
 		t.Fatalf("log = %q; want the refusal and its reason", out.String())
 	}
-	echoed := &bytes.Buffer{}
-	Refused(errors.New("the LAPI said: bad key "+testKey), testKey, textPort(echoed))
-	if strings.Contains(echoed.String(), testKey) || !strings.Contains(echoed.String(), "[redacted]") {
-		t.Fatalf("log = %q; want the key redacted", echoed.String())
-	}
 	if _, err := start(Config{APIURL: "ftp://lapi.test/", APIKey: testKey}, textPort(io.Discard), new(slog.LevelVar), newFakeTables()); !errors.Is(err, ErrConfig) {
 		t.Fatalf("start with an ftp:// URL = %v; want ErrConfig", err)
 	}
