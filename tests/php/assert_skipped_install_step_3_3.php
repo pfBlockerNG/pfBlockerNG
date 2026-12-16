@@ -23,20 +23,32 @@ if (preg_match('/^function pfb_install_step_rerun\(.*?^}/ms', $inc, $found) === 
 
 function reset_box(?string $registered, ?string $installed, bool $install_works = true): void
 {
-	$GLOBALS['registered'] = $registered;
+	$GLOBALS['packages'] = [0 => ['name' => 'Cron', 'version' => '0.3.8_6', 'configurationfile' => 'cron.xml']];
+	if ($registered !== null) {
+		$GLOBALS['packages'][3] = ['name' => 'pfBlockerNG', 'version' => $registered, 'configurationfile' => 'pfblockerng.xml'];
+	}
 	$GLOBALS['installed'] = $installed;
 	$GLOBALS['install_works'] = $install_works;
+	$GLOBALS['g'] = [];
 	$GLOBALS['ran'] = [];
-}
-
-function get_package_id(string $name): int
-{
-	return $name === 'pfBlockerNG' && $GLOBALS['registered'] !== null ? 3 : -1;
 }
 
 function config_get_path(string $path, mixed $default = null): mixed
 {
-	return $path === 'installedpackages/package/3/version' ? $GLOBALS['registered'] : $default;
+	return $path === 'installedpackages/package' ? $GLOBALS['packages'] : $default;
+}
+
+function config_set_path(string $path, mixed $value): void
+{
+	if ($path !== 'installedpackages/package/3/version') {
+		throw new LogicException("unexpected path {$path}");
+	}
+	$GLOBALS['packages'][3]['version'] = $value;
+}
+
+function write_config(string $message): void
+{
+	$GLOBALS['ran'][] = 'write ' . $GLOBALS['packages'][3]['version'];
 }
 
 function read_package_config(string $name): array|false
@@ -48,9 +60,10 @@ function read_package_config(string $name): array|false
 function install_package_xml(string $name): bool
 {
 	$GLOBALS['ran'][] = "install {$name}";
-	$GLOBALS['registered'] = $GLOBALS['installed'];
+	$GLOBALS['packages'][3]['version'] = $GLOBALS['installed'];
 	if (!$GLOBALS['install_works']) {
-		return false;
+		$GLOBALS['g']['pfblockerng_install'] = true;
+		throw new RuntimeException('unable to save source settings family');
 	}
 	resync();
 	return true;
@@ -58,12 +71,11 @@ function install_package_xml(string $name): bool
 
 function sync_package_pfblockerng(): void
 {
-	$GLOBALS['ran'][] = 'pass';
+	$GLOBALS['ran'][] = empty($GLOBALS['g']['pfblockerng_install']) ? 'pass' : 'pass skipped';
 }
 
 function pfb_logger(string $message, int $type): void
 {
-	$GLOBALS['logged'][] = $message;
 }
 
 function resync(): void
@@ -102,7 +114,11 @@ reset_box('3.3.20', null);
 row('an unreadable package description runs nothing', ['pass']);
 
 reset_box('3.3.19', '3.3.20', false);
-row('a failed install step still leaves the pass', ['install pfBlockerNG', 'pass']);
+row('an install step that throws leaves the pass, and the other packages\' start, alone',
+	['install pfBlockerNG', 'write 3.3.19', 'pass']);
+$GLOBALS['install_works'] = true;
+$GLOBALS['ran'] = [];
+row('the next resync tries it again', ['install pfBlockerNG', 'pass']);
 
 if ($failures > 0) {
 	exit(1);

@@ -11421,13 +11421,31 @@ function pfb_pkg_op_tears_down(string $op): bool {
  * package's was skipped. install_package_xml() runs the resync command too, so after TRUE the caller has nothing left to do.
  */
 function pfb_install_step_rerun(): bool {
-	$id = get_package_id('pfBlockerNG');
-	$installed = read_package_config('pfBlockerNG')['version'] ?? '';
-	if ($id < 0 || $installed === '' || $installed === config_get_path("installedpackages/package/{$id}/version")) {
+	global $g, $pfb;
+
+	$packages = config_get_path('installedpackages/package', []);
+	$id = array_search('pfblockerng.xml', array_map(static fn($package) => $package['configurationfile'] ?? '', $packages), TRUE);
+	if ($id === FALSE) {
+		return FALSE;
+	}
+	$registered = $packages[$id]['version'] ?? '';
+	$installed = (read_package_config($packages[$id]['name'])['version'] ?? '') ?: $registered;
+	if ($installed === $registered) {
 		return FALSE;
 	}
 	pfb_logger("\nThe install step of pfBlockerNG {$installed} did not run during the upgrade; running it now.\n", 1);
-	return install_package_xml('pfBlockerNG') !== FALSE;
+	try {
+		install_package_xml($packages[$id]['name']);
+		return TRUE;
+	} catch (Throwable $e) {
+		// Nothing in pfSense's boot-time package start catches this: the packages after this one would not start. The old version
+		// goes back, so that the next resync tries again.
+		unset($g['pfblockerng_install'], $pfb['hook_lifecycle']);
+		config_set_path("installedpackages/package/{$id}/version", $registered);
+		write_config("pfBlockerNG: the install step of {$installed} failed and is tried again at the next package resync");
+		pfb_logger("\nThe install step of pfBlockerNG {$installed} failed: {$e->getMessage()}\n", 2);
+		return FALSE;
+	}
 }
 
 
