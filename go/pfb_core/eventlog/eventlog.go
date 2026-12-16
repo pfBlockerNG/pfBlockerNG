@@ -66,11 +66,13 @@ type Log struct {
 
 	files sync.Mutex // held while the logs are appended to, or trimmed
 
+	reading sync.Mutex // guards the two below
+	lists   *index
+	digest  os.FileInfo // ListsDigest, as it was when lists were read
+
 	// the writer's own
 	country, asn geoip.Database
 	names        names
-	lists        *index
-	digest       os.FileInfo                 // ListsDigest, as it was when lists were read
 	came         *firewall.Event             // the event that came last, but for repeats of it
 	last         row                         // the one written last
 	out          map[string]*strings.Builder // each log's lines that are not written yet
@@ -235,6 +237,8 @@ func (l *Log) event(a arrival, name string) {
 
 // index is the lists as they are published now.
 func (l *Log) index() *index {
+	l.reading.Lock()
+	defer l.reading.Unlock()
 	now, _ := os.Stat(l.ListsDigest) // nil: none is published
 	same := now == nil && l.digest == nil || now != nil && l.digest != nil && os.SameFile(now, l.digest) && now.ModTime().Equal(l.digest.ModTime())
 	if l.stale.Swap(false) || l.lists == nil || !same {

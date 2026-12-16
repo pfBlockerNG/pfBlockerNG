@@ -549,6 +549,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		consume = events.Events
 	}
 	methods["FirewallEvents"] = firewallEvents(consume, logger.Printf)
+	methods["CheckListed"] = checkListed(events)
 	if outpost != nil {
 		outpost.wrap(methods)
 	}
