@@ -97,15 +97,16 @@ so it needs the right to bind their ports. It binds the same plan, from the sett
 directory, whatever the settings backend is. Core leaves the platform's own resolver alone, and it binds no SPOA listener.
 
 - **Sockets:** Core keeps the sockets while the gateway runs. A restart of the gateway closes them and binds them again.
-- **A refused listener** is listed with its reason while the others serve. Core tries it again at the next `SettingsChanged` or
-  `PlatformChanged` only, so a platform without an Outpost sends `PlatformChanged` when an address becomes usable, for example once
-  IPv6 duplicate address detection has ended.
+- **A refused listener** is listed with its reason while the others serve. Core tries it again whenever pfB-DNS is configured again: at
+  `SettingsChanged`, at `PlatformChanged`, when the settings Core holds change (as `SaveSettings` does), after an Update and after a
+  maintenance run. None of these follows an address, so a platform without an Outpost sends `PlatformChanged` when one becomes usable,
+  for example once IPv6 duplicate address detection has ended.
 - **With every plain DNS address refused** pfB-DNS does not start, its encrypted listeners included. Core tries again every 30
   seconds.
-- **The certificate:** `--dns-tls-pem PATH` names the file (the chain, then the key, as PEM) for DoT, DoH and DoQ, read again at each
-  `SettingsChanged` and `PlatformChanged`. Without the flag, or with a file that cannot be read when the gateway starts, the encrypted
-  listeners refuse every handshake until Core has a certificate. When the file cannot be read later, the previous certificate stays.
-  Core logs the reason in each case. With the link the Outpost binds, and the flag is ignored.
+- **The certificate:** `--dns-tls-pem PATH` names the file (the chain, then the key, as PEM) for DoT, DoH and DoQ, read again
+  whenever pfB-DNS is configured again, as above. Without the flag, or with a file that is empty or cannot be read when the gateway
+  starts, the encrypted listeners refuse every handshake until Core has a certificate. When the file is empty or cannot be read later,
+  the previous certificate stays. Core logs the reason in each case. With the link the Outpost binds, and the flag is ignored.
 
 ## Methods
 
