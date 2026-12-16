@@ -114,8 +114,8 @@ func TestCoreWritesTheLogsOfTheFirewallEvents(t *testing.T) {
 		{"action": "block", "list": "pfB_Top_v4", "feed": "Unknown", "entry": "Unknown", "address": "192.0.2.1"}]}`), 200,
 		`{"rows": [{"listed": true, "feed": "", "entry": ""}, {"listed": false, "feed": "US_v4", "entry": "198.51.100.0/24"},
 		{"listed": false, "feed": "", "entry": ""}]}`)
-	for _, row := range []string{`{"action": "reject", "address": "192.0.2.1"}`, `{"action": "block", "address": "nowhere"}`, `{"action": "block"}`} {
-		wantError(t, c.post("CheckListed", `{"rows": [`+row+`]}`), 400, codeInvalidArgument)
+	for row, field := range map[string]string{`{"action": "reject", "address": "192.0.2.1"}`: "action", `{"action": "block", "address": "nowhere"}`: "address", `{"action": "block"}`: "address"} {
+		wantError(t, c.post("CheckListed", `{"rows": [`+row+`]}`), 400, codeInvalidArgument, "rows[0]."+field)
 	}
 
 	var facts map[string]any
