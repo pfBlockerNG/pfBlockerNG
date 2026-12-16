@@ -622,18 +622,6 @@ if (!function_exists('write_config')) {
 	}
 }
 
-if (!function_exists('get_package_id')) {
-	// pfSense pkg-utils.inc: a registered package's index in config.xml, -1 for none.
-	function get_package_id($package_name) {
-		foreach (config_get_path('installedpackages/package', []) as $idx => $package) {
-			if ($package['name'] === $package_name) {
-				return $idx;
-			}
-		}
-		return -1;
-	}
-}
-
 if (!function_exists('read_package_config')) {
 	// pfSense pkg-utils.inc: the <package> of the installed package's info.xml, false when there is none.
 	function read_package_config($package_name) {
@@ -645,8 +633,15 @@ if (!function_exists('install_package_xml')) {
 	// pfSense pkg-utils.inc: it records the installed version in config.xml before it runs the package's commands (not modelled).
 	function install_package_xml($package_name) {
 		$GLOBALS['pfb_test_install_package_xml_calls'][] = $package_name;
-		config_set_path('installedpackages/package/' . get_package_id($package_name), read_package_config($package_name));
-		return $GLOBALS['pfb_test_install_package_xml_result'] ?? true;
+		foreach (config_get_path('installedpackages/package', []) as $idx => $package) {
+			if ($package['name'] === $package_name) {
+				config_set_path("installedpackages/package/{$idx}", read_package_config($package_name));
+			}
+		}
+		if (isset($GLOBALS['pfb_test_install_package_xml_throws'])) {
+			throw $GLOBALS['pfb_test_install_package_xml_throws'];
+		}
+		return true;
 	}
 }
 

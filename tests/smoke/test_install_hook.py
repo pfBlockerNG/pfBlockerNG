@@ -57,21 +57,24 @@ echo "SUPPRESSION=" . (is_scalar($v) ? (string)$v : "__NONSCALAR__") . "\n";
 # service scripts. The resync pfSense runs at boot must bring both up to the installed version.
 RC=/usr/local/etc/rc.d/pfb_filter.sh
 echo "# previous version" > "$RC"
-php -r '
+SHORT=${NAME#pfSense-pkg-}
+cat > /tmp/pfb-rerun.php <<'EOF'
+<?php
 require_once "config.inc";
 require_once "pkg-utils.inc";
-$version = "installedpackages/package/" . get_package_id("pfBlockerNG") . "/version";
-config_set_path($version, "previous");
-write_config("smoke: an install step that pfSense skipped", false);
-sync_package("pfBlockerNG");
-'
-php -r '
-require_once "config.inc";
-require_once "pkg-utils.inc";
-$now = config_get_path("installedpackages/package/" . get_package_id("pfBlockerNG") . "/version");
-echo "RERUN_VERSION=" . ($now === read_package_config("pfBlockerNG")["version"] ? "installed" : $now) . "\n";
-'
-if grep -q "previous version" "$RC"; then echo "RERUN_RC=previous"; else echo "RERUN_RC=installed"; fi
+$version = "installedpackages/package/" . get_package_id($argv[1]) . "/version";
+if ($argv[2] === "skip") {
+	config_set_path($version, "previous");
+	write_config("smoke: an install step that pfSense skipped", false);
+	sync_package($argv[1]);
+} else {
+	$now = config_get_path($version);
+	echo "RERUN_VERSION=" . ($now === read_package_config($argv[1])["version"] ? "installed" : $now) . "\n";
+}
+EOF
+php -f /tmp/pfb-rerun.php "$SHORT" skip
+php -f /tmp/pfb-rerun.php "$SHORT" show
+if [ -x "$RC" ] && grep -q php_pfb "$RC"; then echo "RERUN_RC=installed"; else echo "RERUN_RC=previous"; fi
 # Leave the VM clean for the repo-install module (which expects the pkg ABSENT).
 env ASSUME_ALWAYS_YES=yes pkg delete -y "$NAME" >/dev/null 2>&1 || true
 """

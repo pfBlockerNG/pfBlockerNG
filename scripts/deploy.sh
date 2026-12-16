@@ -25,6 +25,9 @@ PKG_PREFIX="/usr/local"
 
 echo "==> Deploying pfBlockerNG to $SSH_TARGET"
 
+# issue #4064: info.xml keeps the installed version. Any other makes the next package resync run the install step.
+PKG_VERSION="$(ssh "$SSH_TARGET" pkg query %v pfSense-pkg-pfBlockerNG)" || true
+
 # Sync all source files. src/ mirrors the filesystem root, so src/usr/local/ maps
 # to /usr/local/ — syncing src/usr/ -> /usr/local/ would land everything under
 # /usr/local/local/ (silently a no-op on a running box). Matches the port's
@@ -56,7 +59,7 @@ INFO_XML_TMP="$(mktemp)"
 trap 'rm -f "$INFO_XML_TMP"' EXIT
 trap 'rm -f "$INFO_XML_TMP"; trap - EXIT; exit 130' INT
 trap 'rm -f "$INFO_XML_TMP"; trap - EXIT; exit 143' TERM
-sed "s|%%PKGNAME%%|pfBlockerNG|g" \
+sed "s|%%PKGNAME%%|pfBlockerNG|g; s|%%PKGVERSION%%|${PKG_VERSION}|g" \
     "${REPO_ROOT}/src/usr/local/share/pfSense-pkg-pfBlockerNG/info.xml" \
     > "${INFO_XML_TMP}"
 ssh "$SSH_TARGET" mkdir -p "${PKG_PREFIX}/share/pfSense-pkg-pfBlockerNG"

@@ -31,19 +31,20 @@ final class InstallStepRerunTest extends TestCase
 	{
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb']['log'] = $this->priorLog;
-		unset($GLOBALS['pfb_test_install_package_xml_calls'], $GLOBALS['pfb_test_install_package_xml_result'],
-			$GLOBALS['pfb_test_package_info']);
+		unset($GLOBALS['pfb_test_install_package_xml_calls'], $GLOBALS['pfb_test_install_package_xml_throws'],
+			$GLOBALS['pfb_test_package_info'], $GLOBALS['g']['pfblockerng_install'], $GLOBALS['pfb']['hook_lifecycle']);
 	}
 
 	/** Another package is registered first; NULL leaves ours unregistered, or without a readable info.xml. */
 	private function box(?string $registered, ?string $installed): void
 	{
-		$packages = [['name' => 'Cron', 'version' => '0.3.8_6']];
+		$packages = [['name' => 'Cron', 'version' => '0.3.8_6', 'configurationfile' => 'cron.xml']];
 		if ($registered !== NULL) {
-			$packages[] = ['name' => 'pfBlockerNG', 'version' => $registered];
+			$packages[] = ['name' => 'pfBlockerNG', 'version' => $registered, 'configurationfile' => 'pfblockerng.xml'];
 		}
 		$GLOBALS['config'] = ['installedpackages' => ['package' => $packages]];
-		$GLOBALS['pfb_test_package_info'] = $installed === NULL ? [] : ['pfBlockerNG' => ['name' => 'pfBlockerNG', 'version' => $installed]];
+		$GLOBALS['pfb_test_package_info'] = $installed === NULL ? []
+			: ['pfBlockerNG' => ['name' => 'pfBlockerNG', 'version' => $installed, 'configurationfile' => 'pfblockerng.xml']];
 	}
 
 	public function testASkippedInstallStepRunsOnce(): void
@@ -62,6 +63,7 @@ final class InstallStepRerunTest extends TestCase
 			'the install step ran' => ['2.0', '2.0'],
 			'pfSense has not registered the package' => [NULL, '2.0'],
 			'the installed version cannot be read' => ['2.0', NULL],
+			'the installed version is empty' => ['2.0', ''],
 		];
 	}
 
@@ -73,11 +75,26 @@ final class InstallStepRerunTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_install_package_xml_calls']);
 	}
 
-	public function testAFailedInstallStepLeavesTheResyncToGoOn(): void
+	/**
+	 * The install step throws when it cannot save the settings. Nothing in pfSense's boot-time package start catches that, so it
+	 * would keep every package after this one from starting; and pfSense has recorded the new version by then, so the step would
+	 * never run again.
+	 */
+	public function testAnInstallStepThatThrowsLetsTheResyncGoOnAndIsTriedAgain(): void
 	{
-		$GLOBALS['pfb_test_install_package_xml_result'] = FALSE;
+		$GLOBALS['pfb_test_install_package_xml_throws'] = new RuntimeException('unable to save source settings family');
+		$GLOBALS['g']['pfblockerng_install'] = TRUE;
+		$GLOBALS['pfb']['hook_lifecycle'] = 'install';
+		$GLOBALS['pfb_test_write_config_calls'] = [];
 		$this->assertFalse(pfb_install_step_rerun());
-		$this->assertSame(['pfBlockerNG'], $GLOBALS['pfb_test_install_package_xml_calls']);
+		$this->assertSame('1.0', config_get_path('installedpackages/package/1/version'));
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'the old version is written back');
+		$this->assertArrayNotHasKey('pfblockerng_install', $GLOBALS['g'], 'the resync is not taken for an install');
+		$this->assertArrayNotHasKey('hook_lifecycle', $GLOBALS['pfb']);
+
+		unset($GLOBALS['pfb_test_install_package_xml_throws']);
+		$this->assertTrue(pfb_install_step_rerun());
+		$this->assertSame(['pfBlockerNG', 'pfBlockerNG'], $GLOBALS['pfb_test_install_package_xml_calls']);
 	}
 
 	/** pfSense's sync_package() evals this command; the install step has run it already, so nothing after the check may run. */
@@ -85,14 +102,9 @@ final class InstallStepRerunTest extends TestCase
 	{
 		$xml = simplexml_load_file(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng.xml');
 		$this->assertNotFalse($xml);
-		$save = $GLOBALS['pfb']['save'] ?? NULL;
-		try {
-			unset($GLOBALS['pfb']['save']);
-			eval((string) $xml->custom_php_resync_config_command);
-			$this->assertSame(['pfBlockerNG'], $GLOBALS['pfb_test_install_package_xml_calls']);
-			$this->assertArrayNotHasKey('save', $GLOBALS['pfb'], 'the command stops after the install step');
-		} finally {
-			$GLOBALS['pfb']['save'] = $save;
-		}
+		$resynced = FALSE;
+		eval($xml->custom_php_resync_config_command . "\n\$resynced = TRUE;");
+		$this->assertSame(['pfBlockerNG'], $GLOBALS['pfb_test_install_package_xml_calls']);
+		$this->assertFalse($resynced, 'the command stops after the install step');
 	}
 }
