@@ -14142,8 +14142,9 @@ function pfb_pfctl_table_test(string $table, array $addrs, string $pfctl_bin, st
 		}
 		$output = [];
 		exec("{$pfctl_bin} -t {$table_esc} -T test -v -f {$file_esc} 2>&1", $output);
-		if (preg_grep('/^[0-9]+\/[0-9]+ addresses match\.$/', array_map('trim', $output)) === []) {
-			$lines = array_values(array_filter(array_map('trim', $output), static fn (string $l): bool => $l !== ''));
+		$output = array_map('trim', $output);
+		if (preg_grep('/^[0-9]+\/[0-9]+ addresses match\.$/', $output) === []) {
+			$lines = array_values(array_filter($output, static fn (string $l): bool => $l !== ''));
 			$error = $lines[0] ?? 'no output';
 			break;
 		}
@@ -27573,18 +27574,15 @@ function pfb_remove_states() {
 	foreach (config_get_path('aliases/alias', []) as $alias) {
 		if ($alias['type'] == 'urltable' && strpos($alias['name'], 'pfB_') !== FALSE && strpos($alias['descr'], '[s]') === FALSE) {
 			foreach (config_get_path('filter/rule', []) as $rule) {
-				if ($alias['name'] === $rule['source']['address'] || $alias['name'] === $rule['destination']['address']) {
+				if ($rule['type'] == 'block' ||
+					$rule['type'] == 'reject' ||
+					strpos($rule['descr'], '[ks]') !== FALSE) {
 
-					if ($rule['type'] == 'block' ||
-						$rule['type'] == 'reject' ||
-						strpos($rule['descr'], '[ks]') !== FALSE) {
-
-						// The pfB_ alias may sit on either side (a Custom Source puts it on
-						// the destination); an inverted side never contributes a table.
-						foreach (array('source', 'destination') as $side) {
-							if (($rule[$side]['address'] ?? '') === $alias['name'] && !isset($rule[$side]['not'])) {
-								$pfb_tables[]	= $alias['name'];
-							}
+					// The pfB_ alias may sit on either side (a Custom Source puts it on
+					// the destination); an inverted side never contributes a table.
+					foreach (array('source', 'destination') as $side) {
+						if (($rule[$side]['address'] ?? '') === $alias['name'] && !isset($rule[$side]['not'])) {
+							$pfb_tables[]	= $alias['name'];
 						}
 					}
 				}
