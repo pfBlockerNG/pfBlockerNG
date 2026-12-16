@@ -1236,7 +1236,7 @@ cutover (issue #4725) the PHP filterlog daemon logs these packets. The Outpost:
 - **Reads the times** that name no zone in the zone `/etc/localtime` has at that look, so a changed time zone needs no restart.
 - **Knows the rules** by tracker and action from `pfctl -vvsr`, which it reads again for a tracker it does not know, once each, and after
   each [FilterReloaded](#filterreloaded) that passes through it. When `pfctl` fails, the rules it read before stand, and it runs
-  again in the next second.
+  again in the next second; until it succeeds, a line of a rule it has not read yet is passed over.
 - **Sends** at most 500 events a call, in log order. It repeats a call that Core did not answer, or answered with `unavailable`, byte for byte, each second, so its
   `requestId` keeps Core from taking it twice. Only a Core that dies after taking a call and before answering it leaves that call to be taken again by
   the next Core, which remembers no `requestId`.
