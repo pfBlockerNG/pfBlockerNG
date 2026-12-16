@@ -14217,7 +14217,8 @@ function pfb_nat_owned_addresses(array $outbound_rules, array $onetoone, array $
 			}
 		}
 		foreach ($found['hosts'] as $host) {
-			$hosts[] = inet_ntop(inet_pton($host));
+			$packed = @inet_pton($host);
+			$hosts[] = ($packed === FALSE) ? $host : inet_ntop($packed);
 		}
 		$subnets = array_merge($subnets, $found['subnets']);
 	}
