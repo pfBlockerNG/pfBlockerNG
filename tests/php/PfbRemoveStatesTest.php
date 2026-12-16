@@ -1214,6 +1214,28 @@ final class PfbRemoveStatesTest extends TestCase
 	}
 
 	/**
+	 * Scenario — a NAT address inet_pton() cannot read is kept as typed.
+	 *
+	 * Given: a 1:1 NAT external address fe80::1%em0 (pfSense's is_ipaddr()
+	 *        accepts a scoped link-local address; inet_pton() does not) and one
+	 *        written in upper case.
+	 * When:  pfb_nat_owned_addresses() reads them.
+	 * Then:  the scoped one comes back unchanged, the other in canonical form.
+	 */
+	public function test_nat_address_inet_pton_cannot_read_is_kept_as_typed(): void
+	{
+		$onetoone = [
+			['external' => 'fe80::1%em0', 'source' => ['address' => 'fd00::10']],
+			['external' => '3FFF:0:0::201', 'source' => ['address' => 'fd00::11']],
+		];
+
+		$this->assertSame(
+			['hosts' => ['fe80::1%em0', '3fff::201'], 'subnets' => []],
+			pfb_nat_owned_addresses([], $onetoone, [])
+		);
+	}
+
+	/**
 	 * Scenario — every Permit custom list entry spares its own address.
 	 *
 	 * Given: a Permit custom list holding two bare addresses, each a table-matched
