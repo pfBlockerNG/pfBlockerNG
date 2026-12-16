@@ -154,6 +154,9 @@ def observation(smoke_vm: SmokeVM, prev_pkg: Path) -> Iterator[UpgradeObservatio
     try:
         # Given the downgrade to an older build, and what earlier layouts left
         hv.install_build(vm, prev_pkg, "previous", node="A", phase="the downgrade (#4586)")
+        h.set_package_enabled(vm, True)  # the older build starts its filter service only then
+        started = vm.ssh(SERVICE_FILES[0], "start")
+        assert started.returncode == 0, f"starting the filter service failed: {started.stdout}{started.stderr}"
         _plant(vm)
         before = _top(vm)
         vm.ssh(f"/usr/bin/touch {OUTPOST}/ip_cache.sqlite")  # the service makes it at the first event
@@ -188,6 +191,7 @@ def observation(smoke_vm: SmokeVM, prev_pkg: Path) -> Iterator[UpgradeObservatio
         vm.ssh(f"/bin/rm -rf {OUTSIDE} {planted}", timeout=60)
         if hv.build_of(vm) != "branch":  # a failure between the two installs leaves the older build
             hv.install_build(vm, Path(os.environ["SMOKE_PKG"]), "branch", node="A", phase="restore the branch build")
+        h.set_package_enabled(vm, False)
 
 
 def test_the_upgrade_removes_every_leftover_the_issue_lists(observation: UpgradeObservation) -> None:

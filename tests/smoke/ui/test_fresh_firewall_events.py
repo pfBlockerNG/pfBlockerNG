@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
-from .test_dns_stats_review import _stats_data
 from .test_log import _csrf, _decode_load_body, _post_load
 from .webui import row_containing
 
@@ -82,7 +81,7 @@ def test_a_blocked_packet_shows_on_every_page_attributed_to_its_feed(webui: WebU
         assert f"{NAME}_v4" in alert and ENTRY in alert, f"the Alerts row names the feed and its entry: {alert}"
         assert "Not listed" not in alert, f"the feed still lists it: {alert}"
 
-        stats = "".join(panel["html"] for panel in _stats_data(webui, "ip_block_stat")["panels"])
+        stats = webui.get(f"{ALERTS_PAGE}?view=ip_block_stat").text
         assert BLOCKED in stats and f"{NAME}_v4" in stats, "Reports counts the host and its feed"
 
         code, shown = _decode_load_body(_post_load(webui, _csrf(webui), helpers.IP_BLOCK_LOG).text)
