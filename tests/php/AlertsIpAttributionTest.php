@@ -128,7 +128,7 @@ final class AlertsIpAttributionTest extends TestCase
 	/** Several alias tables can hold one entry, as an aggregate and a group do: the last by name is shown, in whatever order a folder has them. */
 	public function testOfTheAliasTablesWithTheEntryTheLastByNameIsShown(): void
 	{
-		foreach (['Z', 'M', 'A', 'Q', 'B', 'Y', 'C', 'K'] as $name) {
+		foreach (['A', 'M', 'K', 'Z', 'Q', 'B', 'Y', 'C'] as $name) {	// neither the first nor the last made
 			file_put_contents("{$this->dir}/pfB_{$name}_v4.txt", "192.0.2.0/25\n");
 		}
 		$this->answers['192.0.2.11'] = ['listed' => FALSE, 'feed' => 'New_Feed_v4', 'entry' => '192.0.2.0/25'];

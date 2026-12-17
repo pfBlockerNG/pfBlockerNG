@@ -936,7 +936,7 @@ def test_a_drop_by_the_bouncers_rule_shows_in_alerts(bouncer: SmokeVM, engine: S
     the feed and the matched entry Unknown,
     And the Alerts page shows it, linking the address to the Status subtab's lookup."""
     vm = bouncer
-    banned = "192.0.2.10"
+    banned = "198.51.100.7"  # no other test's: Core logs a packet like the one before it as a repeat
     lookup = f"{STATUS_PAGE}?lookup={banned}"
     _save(gui, {**_on_fields(engine), "rules_log": "on"})
     try:

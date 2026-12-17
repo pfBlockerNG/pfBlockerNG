@@ -84,7 +84,7 @@ final class LogFormatConsumersTest extends TestCase
 		);
 
 		$cutField2 = "/usr/bin/cut -d ',' -f2 {$fixture}";
-		exec("{$cutField2} | /usr/bin/grep -E '^[0-9]{4}-' | cut -d ' ' -f1 | uniq -c", $stats);
+		exec("{$cutField2} | /usr/bin/grep -E '^[0-9]{4}-' | cut -d ' ' -f1 | sort | uniq -c", $stats);
 
 		$this->assertCount(2, $stats, 'two distinct days must produce exactly two buckets');
 		$buckets = array_map(static fn (string $l): array => array_map('trim', explode(' ', trim($l), 2)), $stats);

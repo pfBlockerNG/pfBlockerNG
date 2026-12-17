@@ -631,6 +631,7 @@ func TestARepeatOfARowThatIsNotThereIsARowOfItsOwn(t *testing.T) {
 			lose(r)
 			r.Events([]firewall.Event{block("192.0.2.1", 1), block("192.0.2.1", 1)})
 			rows := r.rows("ip_block.log", 2)
+			r.Stop() // the two logs are appended to in any order
 			if got := column(rows, 22); !slices.Equal(got, []string{"+", "-"}) || len(r.lines(unifiedLog)) != 2 {
 				t.Errorf("marks %q, unified %q: want the first repeat to be a row of its own in both logs", got, r.lines(unifiedLog))
 			}
