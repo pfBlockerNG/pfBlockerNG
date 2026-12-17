@@ -7,6 +7,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/ConfigXmlDiskTrait.php';
+require_once __DIR__ . '/PageStatementLoader.php';
 
 /**
  * Issue #4812 -- a CrowdSec settings save that pfSense refuses to write (write_config() answers FALSE for a read-only user, -1 when
@@ -68,16 +69,11 @@ final class CrowdsecRefusedSaveTest extends TestCase
 			$GLOBALS['pfb_test_config_read_calls']);
 	}
 
-	/** @return array{pconfig: array, input_errors: list<string>, savemsg: ?string, key_stored: bool, captcha_secret_stored: bool} */
+	/** @return array<string, mixed> the page's variables after it handled the request */
 	private static function page(): array
 	{
-		$source = file_get_contents(__DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_crowdsec.php');
-		self::assertSame(1, preg_match('~^\$interfaces = .*?(?=^\$pgtitle = )~ms', (string) $source, $m), "the page's request handling was not found");
-		return (static function (string $code): array {
-			$savemsg = NULL;
-			eval($code);
-			return compact('pconfig', 'input_errors', 'savemsg', 'key_stored', 'captcha_secret_stored');
-		})($m[0]);
+		return pfb_test_page_eval(pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_crowdsec.php', '$interfaces = ', '$pgtitle = '),
+			['savemsg' => NULL]);
 	}
 
 	private function assertNothingApplied(): void

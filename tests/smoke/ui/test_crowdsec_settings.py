@@ -389,6 +389,7 @@ def test_a_read_only_users_save_is_refused_and_shows_the_stored_settings(
     original_nextuid = helpers.config_get(vm, "system/nextuid")
     created = False
     try:
+        helpers.set_package_enabled(vm, True)  # so that a stored enable and key would start the bouncer
         helpers.config_set(vm, f"{SECTION}/rules_tag", "stored4812")
         await_core_up(vm)
         _create_scoped_user(vm, username, password)
