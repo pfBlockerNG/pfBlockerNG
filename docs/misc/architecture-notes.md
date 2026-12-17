@@ -1985,7 +1985,7 @@ Every Update is Core's (issue #3941, #3977): `StartUpdate` takes a `{trigger, sc
 
 **The apply functions (#4037).** The parts of the Outpost that touch pfSense are functions of their own in
 `pfblockerng_apply.inc`: `pfb_apply_enter()` (the HA receive-suppression flag and the DNSBL policy upgrade; the DNS listener VIPs are
-the save's and the maintenance's, issue #4798), `pfb_apply_settings()` (the RAM-disk
+the save's, the HA receive's and the maintenance's, issue #4798), `pfb_apply_settings()` (the RAM-disk
 registrations, the table entries limit, the rule options, tracker ids, the auto rule suffix and the rule interfaces),
 `pfb_apply_dns()` (the Resolver integration, the retired block-page objects, then `pfb_apply_dns_redirect()` and
 `pfb_apply_dot_block()`), `pfb_apply_objects()` (alias and rule writes, the pfctl table updates,

@@ -20517,6 +20517,7 @@ function pfblockerng_plugin_xmlrpc_recv_done($unused) {
 	$reason = pfb_quiet_hours_in_window(time(), (string) PfbConfig::read('gen/pfb_quiet_hours')) ? '' : 'outside the apply window';
 	pfb_sync_apply_record('waiting', $reason, $pfb['outpostdir'], TRUE);
 	pfb_mark_pending_changes();
+	pfb_dns_listen_vips_upkeep();	// issue #4798: the received Resolver VIPs are in place before Core serves the received settings
 	// issue #4599: Core reads the received settings and starts the apply inside the apply window, else once it opens. A Core that
 	// is not told now still finds the pending change at its next quarter hour.
 	pfb_core_settings_changed(force: TRUE, pending_apply: TRUE);

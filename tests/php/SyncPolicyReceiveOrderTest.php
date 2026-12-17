@@ -118,6 +118,52 @@ final class SyncPolicyReceiveOrderTest extends TestCase
 			'the pending marker exists and the apply record reads waiting when Core is told');
 	}
 
+	// issue #4798: the Resolver VIPs the received settings name are in place when Core is told, so pfB-DNS serves on them at once
+	public function testTheResolverVipsAreInPlaceWhenCoreIsTold(): void
+	{
+		$doubles = ['pfb_test_vip_list', 'pfb_test_configured_subnets', 'pfb_test_interface_ip', 'pfb_test_configured_ipv6', 'pfb_test_interfaces',
+			'pfb_test_interface_info', 'pfb_test_write_config_calls', 'pfb_test_unbound_configure_calls', 'pfb_test_dhcpd_configure_calls'];
+		$saved = [];
+		foreach ($doubles as $name) {
+			$saved[$name] = [array_key_exists($name, $GLOBALS), $GLOBALS[$name] ?? NULL];
+		}
+		$GLOBALS['pfb_test_vip_list'] = $GLOBALS['pfb_test_configured_subnets'] = $GLOBALS['pfb_test_write_config_calls'] = [];
+		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1', 'lo0' => '127.0.0.1'];
+		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8::1', 'lo0' => '::1'];
+		$GLOBALS['pfb_test_interfaces'] = ['lan' => 'LAN'];
+		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
+		$this->seedNode();
+		// Given a receive that left Resolver addresses on with an automatic IPv4 VIP that no VIP row backs yet
+		$this->receive(['pfblockernglistsv4' => ['config' => [0 => self::alpha('Alias_Native')]]]);
+		PfbConfig::write('gen/pfb_dns_listen_vip', 'on');
+		PfbConfig::write('gen/pfb_dns_listen_vip4', 'auto');
+		PfbConfig::write('gen/pfb_dns_listen_auto4', '172.16.53.53');
+		$this->assertSame([], config_get_path('virtualip/vip', []), 'before: no VIP row');
+
+		$seen = [];
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use (&$seen): array {
+			$seen[] = [$method, $params, array_column(config_get_path('virtualip/vip', []), 'descr')];
+			return ['status' => 200, 'body' => [], 'error' => NULL];
+		};
+		try {
+			// When the receive is done
+			pfblockerng_plugin_xmlrpc_recv_done(NULL);
+		} finally {
+			unset($GLOBALS['pfb_test_core_call']);
+			foreach ($saved as $name => [$existed, $value]) {
+				if ($existed) {
+					$GLOBALS[$name] = $value;
+				} else {
+					unset($GLOBALS[$name]);
+				}
+			}
+		}
+
+		// Then Core is told of the received settings once the VIP is in place
+		$pending = array_values(array_filter($seen, static fn (array $call): bool => $call[1] === ['pendingApply' => TRUE]));
+		$this->assertSame([['SettingsChanged', ['pendingApply' => TRUE], ['pfB_DNS_LISTEN_VIP_v4']]], $pending);
+	}
+
 	// M2: a suppressed manual sync returns before it announces itself.
 	public function testSuppressedManualSyncReturnsBeforeTheBanner(): void
 	{
