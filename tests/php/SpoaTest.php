@@ -33,6 +33,7 @@ final class SpoaTest extends TestCase
 			'unix:/tmp/haproxy_chroot/a\\b.sock',
 			'unix:/tmp/haproxy_chroot/' . str_repeat('a', 120) . '.sock',
 			'unix@/tmp/haproxy_chroot/spoa.sock',
+			'unix@127.0.0.1:10090',
 			'127.0.0.1:10090#',
 			'127.0.0.1:10090 check',
 			"127.0.0.1:10090\tcheck",

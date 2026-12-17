@@ -72,12 +72,12 @@ func TestValueRoundTripAndParseIP(t *testing.T) {
 	}
 }
 
-// listenOn binds spec as the Outpost hands Core its SPOA socket: a loopback TCP address.
-func listenOn(t *testing.T, spec string) net.Listener {
+// listen binds a loopback TCP address, as the Outpost does for Core's SPOA socket.
+func listen(t *testing.T) net.Listener {
 	t.Helper()
-	ln, err := net.Listen("tcp", spec)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("listen %s: %v", spec, err)
+		t.Fatalf("listen: %v", err)
 	}
 	return ln
 }
@@ -127,8 +127,7 @@ func decodeActionsForTest(t *testing.T, payload []byte) []Action {
 	return out
 }
 
-func runEndToEndSuite(t *testing.T, listenSpec string) {
-	t.Helper()
+func TestServerLoopbackTCP(t *testing.T) {
 	srv, err := NewServer(ServerConfig{
 		Handler: func(_ context.Context, msgs []Message) ([]Action, bool, error) {
 			for _, m := range msgs {
@@ -152,9 +151,9 @@ func runEndToEndSuite(t *testing.T, listenSpec string) {
 			}
 			return []Action{SetTxnVar("blocked", BoolValue(false))}, false, nil
 		},
-	}, listenOn(t, listenSpec))
+	}, listen(t))
 	if err != nil {
-		t.Fatalf("NewServer(%q): %v", listenSpec, err)
+		t.Fatalf("NewServer: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -280,15 +279,11 @@ func runEndToEndSuite(t *testing.T, listenSpec string) {
 	}
 }
 
-func TestServerLoopbackTCP(t *testing.T) {
-	runEndToEndSuite(t, "127.0.0.1:0")
-}
-
 func TestServerRejectsUnsupportedVersionAndOversizedFrame(t *testing.T) {
 	srv, err := NewServer(ServerConfig{
 		MaxFrameSize: 512,
 		Handler:      func(_ context.Context, _ []Message) ([]Action, bool, error) { return nil, false, nil },
-	}, listenOn(t, "127.0.0.1:0"))
+	}, listen(t))
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}

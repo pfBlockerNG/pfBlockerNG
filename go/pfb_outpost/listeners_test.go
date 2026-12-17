@@ -352,7 +352,11 @@ func TestTheSPOAListenerFollowsItsSetting(t *testing.T) {
 // Scenario (#4776, #4413): HAProxy reaches Core's SPOA listener on loopback TCP alone. Given a unix: SPOA address, then the Outpost
 // binds nothing, removes nothing at its path, and says why.
 func TestTheOutpostRefusesAUnixSPOAAddress(t *testing.T) {
-	dir := t.TempDir()
+	dir, err := os.MkdirTemp("", "outpost") // short: a socket path has a length limit
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	foreign := filepath.Join(dir, "other-service.sock")
 	ln, err := net.Listen("unix", foreign)
 	if err != nil {
