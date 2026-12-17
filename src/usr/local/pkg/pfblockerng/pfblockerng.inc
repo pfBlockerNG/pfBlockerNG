@@ -2912,14 +2912,12 @@ function pfb_dns_listen_vips_upkeep(): void {
 	}
 	$lock = pfb_dns_config_lock();
 	if ($lock === NULL) {
-		pfb_logger("
-DNS listener VIP: the configuration lock is taken; the next maintenance run applies the Resolver addresses", 1);
+		pfb_logger("\nDNS listener VIP: the configuration lock is taken; the next maintenance run applies the Resolver addresses", 1);
 		return;
 	}
 	try {
 		if (!pfb_dns_listen_vips_apply()) {
-			pfb_logger("
-DNS listener VIP: the Resolver VIP or its advertisements could not be written; the next maintenance run tries again", 2);
+			pfb_logger("\nDNS listener VIP: the Resolver VIP or its advertisements could not be written; the next maintenance run tries again", 2);
 		}
 	} finally {
 		unlock($lock);
@@ -8670,12 +8668,13 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 }
 
 /**
- * pfB-DNS's service step at a DNS > General save (issue #4798; issue #4303): Core's rc script is written (its pfB-DNS files only), and Core is told to serve pfB-DNS as
- * config.xml says now (pfb_dns_proxy_reconfigure()); Core reconfigures it in its own process, so nothing is restarted from here.
+ * pfB-DNS's service step at a DNS > General save (issues #4798, #4303): Core's rc script is written (its pfB-DNS files only), and
+ * Core is told to serve pfB-DNS as config.xml says now (pfb_dns_proxy_reconfigure()); Core reconfigures it in its own process, so
+ * nothing is restarted from here.
  * The Outpost moves the Resolver (Unbound mode) or stops Unbound (Standalone, issue #4298) when the gateway takes over.
  *
- * A pass that started nothing leaves the gateway running whatever its status or backend say. The shared pfb_dns_proxy_confirm_started()
- * files the startup notice and returns marker readiness for it; a start this pass made waits for serving readiness
+ * A call that started nothing leaves the gateway running whatever its status or backend say. The shared pfb_dns_proxy_confirm_started()
+ * files the startup notice and returns marker readiness for it; a start this call made waits for serving readiness
  * (pfb_dns_proxy_confirm_ready()). Neither gives the Resolver back: only the admin's own switches do.
  *
  * @return bool TRUE iff pfB-DNS does not serve or the proxy is ready; FALSE while the proxy is not

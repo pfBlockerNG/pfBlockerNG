@@ -541,9 +541,9 @@ activation waits for and what the status panel's Service reads as Running. The a
 gateway-level READY alone.
 
 The save's `pfb_dns_proxy_ensure_running()` uses one guard, `pfb_dns_proxy_confirm_started()`: a start made
-by that pass is an activation to confirm. Otherwise startup diagnostics run, and nothing else, for failed status
+by that call is an activation to confirm. Otherwise startup diagnostics run, and nothing else, for failed status
 reads or a missing Resolver backend, regardless of which read fails (owner decisions,
-2026-11-11; issues #3845 and #3848): no pass gives the Resolver back.
+2026-11-11; issues #3845 and #3848): no pass or save gives the Resolver back.
 `pfb_dns_proxy_backend_problem()` gives the one reason the Service line and the startup notice share (see "Service line and
 degraded parts"). A running gateway whose Resolver backend is down stays up.
 
@@ -554,7 +554,7 @@ The controlled Unbound restart waits for old
 the current gateway's front-end bindings independently. A running Unbound does not prove successful recursion;
 the boot query probe and the smoke tests prove actual DNS answers. A healthy repeated `start` of Core's rc script keeps the serving Core, and `start` runs under
 `lockf -k -t 20 /var/run/pfb_core.lock` (the script runs itself once more inside the lock, guarded by an environment
-variable): two starts (an apply's and the package stage's at boot, say) otherwise both pass the "already serving?"
+variable): two starts (a DNS > General save's and the package stage's at boot, say) otherwise both pass the "already serving?"
 check before `daemon(8)` has written a pidfile and both launch. A start that cannot take the lock logs an error and exits 75.
 
 Every caller that starts or restarts the proxy waits for serving readiness (`pfb_dns_proxy_await_ready()`, on

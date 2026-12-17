@@ -5699,8 +5699,9 @@ function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir, float $t
  *
  * Core decides and starts every Update: its scheduler starts the apply of a pending change inside the apply window and the
  * retry of a failed feed, and wakes pfB-DNS to read the platform again. The maintenance keeps what only the Outpost does: the
- * gateway's certificate file, pfB-DNS's Resolver VIPs and advertisements (pfb_dns_listen_vips_upkeep()), the notice to Core that the settings moved, the apply record of a change that waits for the
- * window, the DNSBL apply entry's reading and log maintenance. It asks Core for no Update.
+ * gateway's certificate file, pfB-DNS's Resolver VIPs and advertisements (pfb_dns_listen_vips_upkeep()), the notice to Core
+ * that the settings moved, the apply record of a change that waits for the window, the DNSBL apply entry's reading and log
+ * maintenance. It asks Core for no Update.
  *
  * Log maintenance (pfb_log_mgmt) is skipped while an Update runs (one Core reports in GetUpdate, or a pass in the process
  * table): pfb_log_mgmt() rewrites the same logs those append to.

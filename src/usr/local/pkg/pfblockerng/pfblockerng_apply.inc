@@ -57,7 +57,7 @@ function pfb_filter_reload_exec(): int {
  */
 function pfb_apply_enter(): bool {
 	// issue #3674: a pass that starts suppressed applies a received policy; its own writes into synced sections stay unsent.
-	$pfb_sync_absorb = pfb_sync_receive_suppressed();
+	$absorb = pfb_sync_receive_suppressed();
 
 	// issue #3288: opportunistically bring a legacy/still-fresh DNSBL policy
 	// state up to date under the held feed-pass lock, before this pass
@@ -68,7 +68,7 @@ function pfb_apply_enter(): bool {
 		pfb_global();
 	}
 
-	return $pfb_sync_absorb;
+	return $absorb;
 }
 
 /**

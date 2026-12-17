@@ -1064,21 +1064,12 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame(['feed/ipv4:Foo_v4'], array_keys($ledger['ip'] ?? []), 'the ip entries: ' . json_encode($ledger));
 	}
 
-	/** @return array<string, array{array<string, mixed>}> a lock another process holds */
-	public static function locksHeldElsewhere(): array
-	{
-		return [
-			'the scheduler dispatcher lock' => [['apply' => ['dispatchLockHeld' => TRUE]]],
-		];
-	}
-
-	/** WHEN a lock the update pass takes is held elsewhere THEN the apply defers with no result line and leaves no lock of its own held. */
-	#[DataProvider('locksHeldElsewhere')]
-	public function testALockThePassTakesDefersTheApply(array $step): void
+	/** WHEN the scheduler dispatcher lock is held elsewhere THEN the apply defers with no result line and leaves no lock of its own held. */
+	public function testADispatcherLockHeldElsewhereDefersTheApply(): void
 	{
 		// nothing listens for Core: the fetch count, not a Core that waits for a request, shows that nothing was asked
-		$apply = array_replace_recursive(self::at([self::ABUSE => ['2', self::OLD]]) + ['apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)])]], $step);
+		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'dispatchLockHeld' => TRUE]];
 		$r = $this->applyOnce($apply);
 
 		$this->assertSame(PFB_EXIT_LOCKED, $r['exit'], $r['log']);

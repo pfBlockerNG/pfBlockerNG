@@ -32,7 +32,7 @@ declare(strict_types=1);
  * removes), `kernel` (table => lines, NULL removes), `pfctlFail` (list of "<table>.<verb>"), `pending` (TRUE: a GUI
  * change is marked pending before the pass), `openRecord` (TRUE: a received policy's apply record is open),
  * `received` (TRUE: the node accepted the legacy payload it now holds, so the pass starts suppressed), `reload` ("ok"
- * or "missing"), `dnsConfigLockHeld` (TRUE: another process holds the DNS configuration lock), `dispatchHeld` (TRUE:
+ * or "missing"), `dispatchHeld` (TRUE:
  * the caller already holds the scheduler dispatcher lock, as a scheduled tick does), `writeConfigFail` (write_config()
  * descriptions that fail), `writeConfigThrow` (write_config() descriptions that throw), `save` (TRUE: a settings-save pass), `pendingToken` (the pending mark holds exactly this token). The
  * record of a pass, compacted by corpus_compact(), is what the test compares with the step's `expect`.
@@ -590,7 +590,6 @@ foreach ($sc['steps'] as $step) {
 		pfb_mark_pending_changes();
 		pfb_due_ledger_set_pending('cron', $pfb['outpostdir']);
 	}
-	$GLOBALS['pfb_test_try_lock_fail'] = !empty($step['dnsConfigLockHeld']);	// the DNS configuration lock is held elsewhere
 	$failing = $step['writeConfigFail'] ?? [];
 	$throwing = $step['writeConfigThrow'] ?? [];
 	$GLOBALS['pfb_test_write_config_hook'] = static function (string $desc) use ($failing, $throwing): void {
