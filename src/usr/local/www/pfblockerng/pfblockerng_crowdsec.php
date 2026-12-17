@@ -31,8 +31,6 @@ pfb_global();
 
 $interfaces = get_configured_interface_with_descr();
 $settings = pfb_crowdsec_settings();
-$key_stored = $settings['api_key'] !== '';
-$captcha_secret_stored = $settings['captcha_secret'] !== '';
 
 $pconfig = array();
 foreach ($settings as $field => $value) {
@@ -49,8 +47,6 @@ if ($_POST && isset($_POST['save'])) {
 		pfb_crowdsec_save($checked['values']);
 		// #4788: a save that does not redirect renders what it stored
 		$settings = pfb_crowdsec_settings();
-		$key_stored = $settings['api_key'] !== '';
-		$captcha_secret_stored = $settings['captcha_secret'] !== '';
 		$savemsg = pfb_apply_update_start('pfb_core_call');
 		if ($savemsg === NULL) {
 			header('Location: ' . PFB_CROWDSEC_PAGE);
@@ -61,6 +57,8 @@ if ($_POST && isset($_POST['save'])) {
 	$pconfig = array_diff_key($checked['values'], array('api_key' => '', 'captcha_secret' => ''));
 	$pconfig['rules_interfaces'] = implode(',', array_filter((array) ($_POST['rules_interfaces'] ?? array()), 'is_string'));
 }
+$key_stored = $settings['api_key'] !== '';
+$captcha_secret_stored = $settings['captcha_secret'] !== '';
 
 $pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('IP'), gettext('CrowdSec'), gettext('Settings'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_ip.php', PFB_CROWDSEC_PAGE, '@self');
