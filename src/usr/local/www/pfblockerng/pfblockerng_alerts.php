@@ -1073,12 +1073,12 @@ if (isset($_POST) && !empty($_POST)) {
 						$whitelist .= "\r\n";
 					}
 				}
-				$savemsg = gettext('Removed - Domain|CNAME(s) | ') . "{$removed}";
+				$savemsg = gettext('Added Domain|CNAME(s) | ') . "{$removed}";
 			}
 			else {
-				$savemsg = gettext('Removed Domain: [ ') . "{$domain}" . ' ]';
+				$savemsg = gettext('Added Domain: [ ') . "{$domain}" . ' ]';
 			}
-			$savemsg .= gettext(" from DNSBL. You may need to flush your OS/Browser DNS Cache!");
+			$savemsg .= gettext(" to the DNSBL Whitelist. You may need to flush your OS/Browser DNS Cache!");
 
 			// Save changes. Exact apex already listed must not skip a
 			// leading-dot wildcard write — TLD/zone children stay blocked

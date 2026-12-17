@@ -663,7 +663,7 @@ $suppression_text = '<p>Applies to IPv4 entries from <code>/8</code> through <co
 			addresses are also filtered on feed download, update or reload.</p>
 			<p>Enter one IPv4 address per line. Use <code>#</code> after an address to add a comment, for example <code>203.0.113.7/32 # example.com</code>.</p>
 			<p>Enable <strong>Suppression</strong> and use the <strong>+</strong> icon on <strong>Reports</strong> &gt; <strong>Alerts</strong>
-			to add IPv4 addresses automatically to <strong>IPv4 Suppression</strong> and immediately remove them from the Deny alias table.</p>
+			to add IPv4 addresses automatically to <strong>IPv4 Suppression</strong>; the next Update removes them from the Deny alias table.</p>
 			<p>After manually adding addresses, open <strong>Update</strong>, set <strong>Run Scope</strong> to <strong>IP</strong> and
 			<strong>Force</strong> to <strong>Parse</strong>, then use <strong>Run Now</strong>.</p>';
 
@@ -687,7 +687,7 @@ $suppression_text_v6 = '<p>Applies to IPv6 entries from <code>/32</code> through
 			addresses are also filtered on feed download, update or reload.</p>
 			<p>Enter one IPv6 address per line. Use <code>#</code> after an address to add a comment, for example <code>2001:db8::1/128 # example.com</code>.</p>
 			<p>Enable <strong>Suppression</strong> and use the <strong>+</strong> icon on <strong>Reports</strong> &gt; <strong>Alerts</strong>
-			to add IPv6 addresses automatically to <strong>IPv6 Suppression</strong> and immediately remove them from the Deny alias table.</p>
+			to add IPv6 addresses automatically to <strong>IPv6 Suppression</strong>; the next Update removes them from the Deny alias table.</p>
 			<p>After manually adding addresses, open <strong>Update</strong>, set <strong>Run Scope</strong> to <strong>IP</strong> and
 			<strong>Force</strong> to <strong>Parse</strong>, then use <strong>Run Now</strong>.</p>';
 
