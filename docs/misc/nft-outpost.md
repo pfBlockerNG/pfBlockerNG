@@ -71,8 +71,10 @@ request it gave up on changed; when the bouncer stopped, the flush Core sends ne
 Refused for now, each in the form Core reads its answer in:
 
 - `tables kill` and `tables counters`, with `refused: no tables operation is named ...`;
-- `apply`, `iphole`, `settings`, `maintenance`, `metrics`, `counters` and any other program job, with an `Outcome` of
-  exit 126 and an error starting with `refused:`;
+- `iphole`, with an `Outcome` of exit 2 and an error starting with `refused:`: Core reads exit 2 as refused before
+  any change, and runs no put-back;
+- `apply`, `settings`, `maintenance`, `metrics`, `counters` and any other program job, with an `Outcome` of exit 126
+  and an error starting with `refused:`;
 - listener and platform requests, with an answer whose error starts with `refused:`.
 
 A `hook` job is skipped: `Outcome{Exit: 126, Skipped: "hooks do not run on this platform"}`, which Core logs. An

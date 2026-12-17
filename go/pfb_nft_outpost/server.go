@@ -169,6 +169,8 @@ func refuse(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 		_ = link.WriteBound(ctrl, link.Bound{Err: why}, nil)
 	case link.Platform:
 		_ = link.WritePlatform(ctrl, link.PlatformAnswer{Err: why})
+	case "iphole": // exit 2 is iphole's refused before any change: Core then runs no put-back (pfb_core/ip_unlock_api.go)
+		_ = json.NewEncoder(ctrl).Encode(link.Outcome{Exit: 2, Err: why})
 	default:
 		_ = json.NewEncoder(ctrl).Encode(link.Outcome{Exit: 126, Err: why})
 	}
