@@ -199,10 +199,8 @@ func parseHTTPRequest(msg spoa.Message) httpRequest {
 	}
 	r.method, r.url, r.version = str("method"), str("url"), str("version")
 	if raw := str("headers"); raw != "" {
-		h, err := textproto.NewReader(bufio.NewReader(strings.NewReader(raw + "\r\n"))).ReadMIMEHeader()
-		if err == nil || len(h) > 0 {
-			r.header = http.Header(h)
-		}
+		h, _ := textproto.NewReader(bufio.NewReader(strings.NewReader(raw + "\r\n"))).ReadMIMEHeader()
+		r.header = http.Header(h)
 	}
 	if v, ok := msg.Arg("body"); ok {
 		if v.Type == spoa.DataTypeBinary {

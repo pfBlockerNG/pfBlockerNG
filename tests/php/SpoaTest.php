@@ -136,7 +136,8 @@ final class SpoaTest extends TestCase
 			$this->assertStringContainsString('http-request send-spoe-group pfb pfb-check if { req.body_size -m int gt 51200 }', $s['haproxy_frontend'], $label);
 			$this->assertSame($captcha, str_contains($s['haproxy_frontend'], "lf-file {$pages}captcha.html if { var(txn.pfb.remediation) -m str captcha } { req.hdr(Accept) -m sub text/html }"), $label);
 			$this->assertSame($captcha, str_contains($s['haproxy_frontend'], 'http-request redirect code 302 location %[url] if { var(txn.pfb.redirect) -m found }'), $label);
-			$this->assertSame($captcha, str_contains($s['haproxy_frontend'], 'http-after-response set-header Set-Cookie %[var(txn.pfb.captcha_cookie)] if { var(txn.pfb.captcha_cookie) -m found }'), $label);
+			$this->assertSame($captcha, str_contains($s['haproxy_frontend'], 'http-after-response add-header Set-Cookie %[var(txn.pfb.captcha_cookie)] if { var(txn.pfb.captcha_cookie) -m found }'), $label);
+			$this->assertStringNotContainsString('set-header Set-Cookie', $s['haproxy_frontend'], "{$label}: the application's own cookies are kept");
 			$this->assertSame(1, preg_match('/timeout processing (\d+)ms/', $s['spoe'], $processing), $label);
 			$this->assertGreaterThanOrEqual($captcha ? 3250 : 750, (int) $processing[1], "{$label}: the check covers the provider's 3-second answer");
 
@@ -152,6 +153,28 @@ final class SpoaTest extends TestCase
 			$this->assertStringContainsString("%[var(txn.pfb.{$var})]", $captchaPage, "the captcha page reads txn.pfb.{$var}");
 		}
 		$this->assertMatchesRegularExpression('/<form method="post"[^>]*>/', $captchaPage, 'the answer is posted to the same URL');
+	}
+
+	/**
+	 * HAProxy reads each page with lf-file as a log-format string (#4767): every per cent sign is either doubled or starts one of
+	 * Core's variables, or HAProxy refuses the whole configuration.
+	 */
+	public function testThePagesAreHaproxyLogFormat(): void
+	{
+		$root = dirname(__DIR__, 2) . '/src' . PFB_SPOA_HAPROXY_PAGES;
+		foreach (['ban.html', 'captcha.html'] as $page) {
+			$text = str_replace('%%', '', (string) file_get_contents($root . $page));
+			$stray = preg_replace('/%\[var\(txn\.pfb\.[a-z_]+\)\]/', '', $text);
+			$this->assertStringNotContainsString('%', (string) $stray, "{$page}: a per cent sign HAProxy cannot read");
+		}
+	}
+
+	/** AppSec answers first, then Core may ask the captcha provider: HAProxy waits for both (#4767). */
+	public function testTheCheckWaitsForAppSecThenTheCaptchaProvider(): void
+	{
+		$s = pfb_spoa_haproxy_snippets('127.0.0.1:10090', TRUE, '2s', 'passthrough', TRUE);
+		$this->assertSame(1, preg_match('/timeout processing (\d+)ms/', $s['spoe'], $processing));
+		$this->assertGreaterThan(2000 + PFB_SPOA_CAPTCHA_VERIFY_MS, (int) $processing[1]);
 	}
 
 	/** One read-only field per destination, each naming where its text goes; none is submitted on Save, and nothing follows it (#4763). */

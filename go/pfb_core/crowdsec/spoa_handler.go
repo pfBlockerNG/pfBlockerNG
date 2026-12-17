@@ -43,10 +43,10 @@ type spoaState struct {
 func newSPOAState(cfg *Config, log *slog.Logger) *spoaState {
 	st := &spoaState{}
 	st.swap(nil, nil)
-	if cfg != nil && cfg.AppSecURL != "" {
-		st.appSec = newAppSecClient(cfg.AppSecURL, cfg.APIKey, cfg.appSecTimeout, cfg.AppSecFailureAction, log)
-	}
 	if cfg != nil {
+		if cfg.AppSecURL != "" {
+			st.appSec = newAppSecClient(cfg.AppSecURL, cfg.APIKey, cfg.appSecTimeout, cfg.AppSecFailureAction, log)
+		}
 		var err error
 		if st.captcha, err = newCaptcha(cfg); err != nil && log != nil {
 			log.Warn("captcha off, a captcha is answered ban: the signing key: {err}", "err", err)
@@ -86,80 +86,96 @@ func (s *spoaState) lookup(ip netip.Addr) (spoaDecision, bool) {
 	return t.captchas.Lookup(ip)
 }
 
-// check answers one SPOA request for the client ip (invalid: the request named none) from the cached LAPI decisions, then, when
-// the lists did not ban (listsBan) and none matched, from AppSec. It sets the request's one remediation (#4767): ban when the lists
-// or CrowdSec banned, the captcha flow for a captcha (ban without a provider), else allow.
+// check answers one SPOA request for the client ip (invalid: the request named none) like CrowdSec's bouncer (#4767): the cached
+// LAPI decisions, else AppSec, give CrowdSec's remediation; a captcha runs the captcha flow (ban without a provider), and a client
+// through its captcha still goes to AppSec. It sets the request's one remediation (ban whenever the lists banned, listsBan) and
+// reports whether CrowdSec kept the client out.
 func (s *spoaState) check(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool) {
-	actions, blocked := s.decide(ctx, ip, msg, !listsBan)
 	s.lookups.Add(1)
+	actions, rem := s.fromDecisions(ip)
+	if listsBan {
+		blocked := rem != "bypass"
+		if blocked {
+			s.blocked.Add(1)
+		}
+		return append(actions, spoa.SetTxnVar("remediation", spoa.StringValue("ban"))), blocked
+	}
+	appSec := ip.IsValid() && s.appSec != nil && hasAppSecArgs(msg)
+	r := parseHTTPRequest(msg)
+	if rem == "bypass" && appSec {
+		actions, rem = s.fromAppSec(ctx, ip, r)
+	}
+	more, remediation, solved := s.remediate(ctx, ip, r, rem)
+	if remediation == "allow" && rem == "captcha" && !solved && appSec { // the answered captcha is redirected: it reaches no application
+		if appActs, appRem := s.fromAppSec(ctx, ip, r); appRem != "bypass" {
+			var after []spoa.Action
+			after, remediation, _ = s.remediate(ctx, ip, r, appRem)
+			actions, more = append(actions, appActs...), append(more, after...)
+		}
+	}
+	blocked := remediation != "allow"
 	if blocked {
 		s.blocked.Add(1)
 	}
-	captchaDecision := actionMap(actions)[spoaVar+"remediation"].String == "captcha"
-	remediation := "allow"
+	return append(append(actions, more...), spoa.SetTxnVar("remediation", spoa.StringValue(remediation))), blocked
+}
+
+// remediate turns CrowdSec's remediation into the request's: allow for none (clearing a captcha cookie), the captcha flow for a
+// captcha while a provider is set (solved: this request answered it), else ban.
+func (s *spoaState) remediate(ctx context.Context, ip netip.Addr, r httpRequest, rem string) (actions []spoa.Action, remediation string, solved bool) {
 	switch {
-	case listsBan || (blocked && !(captchaDecision && s.captcha != nil)):
-		remediation = "ban"
-	case captchaDecision:
-		more, rem, solved := s.captcha.answer(ctx, ip, parseHTTPRequest(msg))
-		actions, remediation = append(actions, more...), rem
-		if rem == "captcha" {
+	case rem == "bypass":
+		if s.captcha != nil {
+			return s.captcha.clear(r), "allow", false
+		}
+		return nil, "allow", false
+	case rem == "captcha" && s.captcha != nil:
+		actions, remediation, solved = s.captcha.answer(ctx, ip, r)
+		if remediation == "captcha" {
 			s.captchaServed.Add(1)
 		}
 		if solved {
 			s.captchaSolved.Add(1)
 		}
-	case s.captcha != nil:
-		actions = append(actions, s.captcha.clear(parseHTTPRequest(msg))...)
+		return actions, remediation, solved
 	}
-	return append(actions, spoa.SetTxnVar("remediation", spoa.StringValue(remediation))), blocked
+	return nil, "ban", false
 }
 
-func actionMap(actions []spoa.Action) map[string]spoa.Value {
-	out := make(map[string]spoa.Value, len(actions))
-	for _, a := range actions {
-		out[a.Name] = a.Value
+// fromDecisions is the cached LAPI decision for ip as CrowdSec's variables, and its remediation ("bypass" for none).
+func (s *spoaState) fromDecisions(ip netip.Addr) ([]spoa.Action, string) {
+	dec, ok := spoaDecision{}, false
+	if ip.IsValid() {
+		dec, ok = s.lookup(ip)
 	}
-	return out
+	if !ok || dec.Remediation == "" {
+		dec = spoaDecision{Remediation: "bypass"}
+	}
+	return decisionVars(dec), dec.Remediation
 }
 
-func (s *spoaState) decide(ctx context.Context, ip netip.Addr, msg spoa.Message, appSec bool) ([]spoa.Action, bool) {
-	bypass := []spoa.Action{spoa.SetTxnVar(spoaVar+"remediation", spoa.StringValue("bypass"))}
-	if !ip.IsValid() {
-		return bypass, false
+// fromAppSec is AppSec's answer for the request as CrowdSec's variables, and its remediation ("bypass" for none).
+func (s *spoaState) fromAppSec(ctx context.Context, ip netip.Addr, r httpRequest) ([]spoa.Action, string) {
+	s.appsecLookups.Add(1)
+	dec, blocked, err := s.appSec.evaluate(ctx, ip, r)
+	if err != nil {
+		s.appsecErrors.Add(1)
 	}
-
-	if dec, ok := s.lookup(ip); ok {
-		actions := []spoa.Action{
-			spoa.SetTxnVar(spoaVar+"remediation", spoa.StringValue(dec.Remediation)),
-			spoa.SetTxnVar(spoaVar+"origin", spoa.StringValue(dec.Origin)),
-			spoa.SetTxnVar(spoaVar+"scenario", spoa.StringValue(dec.Scenario)),
-		}
-		return actions, dec.Remediation != "" && dec.Remediation != "bypass"
+	if blocked {
+		s.appsecBlocked.Add(1)
 	}
+	return decisionVars(dec), dec.Remediation
+}
 
-	if appSec && s.appSec != nil && hasAppSecArgs(msg) {
-		s.appsecLookups.Add(1)
-		dec, blocked, err := s.appSec.evaluate(ctx, ip, parseHTTPRequest(msg))
-		if err != nil {
-			s.appsecErrors.Add(1)
-		}
-		if blocked {
-			s.appsecBlocked.Add(1)
-		}
-		actions := []spoa.Action{
-			spoa.SetTxnVar(spoaVar+"remediation", spoa.StringValue(dec.Remediation)),
-		}
-		if dec.Origin != "" {
-			actions = append(actions, spoa.SetTxnVar(spoaVar+"origin", spoa.StringValue(dec.Origin)))
-		}
-		if dec.Scenario != "" {
-			actions = append(actions, spoa.SetTxnVar(spoaVar+"scenario", spoa.StringValue(dec.Scenario)))
-		}
-		return actions, blocked
+func decisionVars(dec spoaDecision) []spoa.Action {
+	actions := []spoa.Action{spoa.SetTxnVar(spoaVar+"remediation", spoa.StringValue(dec.Remediation))}
+	if dec.Origin != "" {
+		actions = append(actions, spoa.SetTxnVar(spoaVar+"origin", spoa.StringValue(dec.Origin)))
 	}
-
-	return bypass, false
+	if dec.Scenario != "" {
+		actions = append(actions, spoa.SetTxnVar(spoaVar+"scenario", spoa.StringValue(dec.Scenario)))
+	}
+	return actions
 }
 
 func hasAppSecArgs(m spoa.Message) bool {
@@ -303,14 +319,10 @@ func requestURI(raw string) string {
 
 // appSecHTTPVersion is HAProxy's req.ver ("1.1", "2.0") as AppSec reads it ("11", "20"); none is HTTP/1.1.
 func appSecHTTPVersion(raw string) string {
-	v := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(raw)), "HTTP/")
-	switch v {
-	case "":
+	if raw == "" {
 		return "11"
-	case "1", "2", "3":
-		return v + "0"
 	}
-	return strings.ReplaceAll(v, ".", "")
+	return strings.ReplaceAll(raw, ".", "")
 }
 
 func sanitizeHeaderValue(s string) string {

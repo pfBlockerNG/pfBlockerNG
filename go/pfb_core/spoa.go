@@ -60,6 +60,9 @@ type spoaEngine struct {
 	byFeed  map[string]uint64
 }
 
+// spoaMaxFrame takes the frames of the snippet's tune.bufsize 65536, which carry a request body of up to 51,200 bytes (#4767).
+const spoaMaxFrame = 65536
+
 func newSPOAEngine(ctx context.Context, dbDir string, store *settings.Store, aliasesCSV string, lists bool, logf func(string, ...any)) *spoaEngine {
 	if logf == nil {
 		logf = func(string, ...any) {}
@@ -438,7 +441,7 @@ func (e *spoaEngine) use(addr string, f *os.File, refused string) {
 	_ = f.Close()
 	var srv *spoa.Server
 	if err == nil {
-		srv, err = spoa.NewServer(spoa.ServerConfig{Logf: e.logf, Handler: e.Handle}, ln)
+		srv, err = spoa.NewServer(spoa.ServerConfig{Logf: e.logf, Handler: e.Handle, MaxFrameSize: spoaMaxFrame}, ln)
 	}
 	if err != nil {
 		if ln != nil {

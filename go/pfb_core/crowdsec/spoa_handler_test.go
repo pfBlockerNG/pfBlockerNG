@@ -191,3 +191,11 @@ func TestSPOACheckWithoutAnAddressBypasses(t *testing.T) {
 		t.Fatalf("no address: blocked=%v acts=%+v; want bypass", blocked, acts)
 	}
 }
+
+func actionMap(actions []spoa.Action) map[string]spoa.Value {
+	out := make(map[string]spoa.Value, len(actions))
+	for _, a := range actions {
+		out[a.Name] = a.Value
+	}
+	return out
+}

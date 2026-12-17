@@ -94,8 +94,8 @@ func (b *Bouncer) FilterReloaded() {
 	}
 }
 
-// CheckSPOA answers Core's SPOA listener for the client ip (invalid: the request named none), CrowdSec's variables crowdsec.*; AppSec
-// runs only when appSec is true and no decision matched. Nothing while the bouncer's SPOA is off.
+// CheckSPOA answers Core's SPOA listener for the client ip (invalid: the request named none), CrowdSec's variables crowdsec.* and the one
+// remediation; AppSec runs only when the lists did not ban (listsBan) and the decisions let the client in. Nothing while the bouncer's SPOA is off.
 func (b *Bouncer) CheckSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool) {
 	if b.d.spoa == nil {
 		return nil, false

@@ -218,7 +218,7 @@ $section->addInput(new Form_Input(
 	'password',
 	'',
 	['placeholder' => $captcha_secret_stored ? gettext('A secret is stored -- leave blank to keep it') : '', 'autocomplete' => 'new-password']
-))->setHelp('The provider\'s secret key, with which the firewall checks each answer. It never leaves this firewall. '
+))->setHelp('The provider\'s secret key, with which the firewall checks each answer. It is sent only to the provider, with each answer, and stays on this firewall: HA sync does not copy it. '
 	. ($captcha_secret_stored ? '<strong>A secret is stored.</strong> Leave blank on Save to keep it.' : 'No secret is stored.'));
 
 $form->add($section);

@@ -144,7 +144,7 @@ function pfb_spoa_haproxy_snippets(
 		$processingMs = max(500, pfb_spoa_timeout_ms($appsecTimeout) + 250);
 	}
 	if ($captchaEnabled) {
-		$processingMs = max($processingMs, PFB_SPOA_CAPTCHA_VERIFY_MS + 250);	// Core waits up to 3 s for the provider's answer
+		$processingMs = max($processingMs, 250) + PFB_SPOA_CAPTCHA_VERIFY_MS;	// after AppSec's answer, Core waits up to 3 s for the provider's
 	}
 	$args = 'args src-ip=src' . ($request ? ' method=method url=url version=req.ver headers=req.hdrs ssl=ssl_fc' : '');
 	$groups = $request ? 'pfb-check pfb-check-body' : 'pfb-check';
@@ -214,7 +214,7 @@ EOF;
 	if ($captchaEnabled) {
 		$lines[] = "http-request return status 200 content-type \"text/html; charset=utf-8\" {$noCache} lf-file {$pages}captcha.html if { var(txn.pfb.remediation) -m str captcha } {$html}";
 		$lines[] = "http-request return status 200 content-type text/plain {$noCache} string \"Captcha required\\n\" if { var(txn.pfb.remediation) -m str captcha }";
-		$lines[] = 'http-after-response set-header Set-Cookie %[var(txn.pfb.captcha_cookie)] if { var(txn.pfb.captcha_cookie) -m found }';
+		$lines[] = 'http-after-response add-header Set-Cookie %[var(txn.pfb.captcha_cookie)] if { var(txn.pfb.captcha_cookie) -m found }';
 	}
 
 	return [
