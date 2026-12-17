@@ -65,9 +65,10 @@ func lookup(j link.Job, dir, core string) (spec, error) {
 			return spec{}, errors.New("the counters job takes clearip and cleardnsbl only")
 		}
 		return spec{argv: append([]string{program("pfb_core_counters.sh")}, j.Args...)}, nil
-	case "iphole": // issue #1508: punch or restore one address in one pfBlockerNG table, as Core directs
-		if len(j.Args) != 3 || len(j.Env) > 0 || j.Args[0] != "punch" && j.Args[0] != "restore" || !ipHoleTarget(j.Args[1], j.Args[2]) {
-			return spec{}, errors.New("the iphole job takes punch or restore, a pfBlockerNG table and an address of its family")
+	case "iphole": // issue #1508, #4706: punch, restore or delete one entry of one pfBlockerNG table, as Core directs
+		if len(j.Args) != 3 || len(j.Env) > 0 || !slices.Contains([]string{"punch", "restore", "delete"}, j.Args[0]) ||
+			!ipHoleTarget(j.Args[1], j.Args[2], j.Args[0] != "punch") {
+			return spec{}, errors.New("the iphole job takes punch (an address), restore or delete (an address or a range), a pfBlockerNG table and an entry of its family")
 		}
 		return spec{argv: append([]string{program("pfb_core_iphole.sh")}, j.Args...)}, nil
 	case "hook":
@@ -94,10 +95,13 @@ func lookup(j link.Job, dir, core string) (spec, error) {
 }
 
 // ipHoleTarget reports whether table is a pfBlockerNG table name (pfB_, then letters, digits and underscores, then _v4 or
-// _v6; 31 characters at most, pf's limit) and address a plain address of its family.
-func ipHoleTarget(table, address string) bool {
+// _v6; 31 characters at most, pf's limit) and entry a plain address of its family, or with ranges a range of it too.
+func ipHoleTarget(table, entry string, ranges bool) bool {
 	name, ok := strings.CutPrefix(table, "pfB_")
-	a, err := netip.ParseAddr(address)
+	a, err := netip.ParseAddr(entry)
+	if p, perr := netip.ParsePrefix(entry); ranges && perr == nil {
+		a, err = p.Addr(), nil
+	}
 	if !ok || len(table) > 31 || err != nil || a.Zone() != "" || a.Is4In6() || strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != "" {
 		return false
 	}

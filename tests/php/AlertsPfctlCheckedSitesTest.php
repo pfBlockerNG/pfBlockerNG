@@ -17,8 +17,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
  * fail-closed pfb_live_punch_apply()) and gates every store write + the
  * success savemsg on the outcome.
  *
- * delete_ip/delete_ipwhitelist remain top-level page code and keep their
- * source-evaluated oracle coverage. Alerts IP mutations use the package seam
+ * issue #4706: delete_ip and delete_ipwhitelist now ask Core (RemoveIPExemption) and run
+ * no pfctl; they remain top-level page code and keep their source-evaluated oracle coverage. Alerts IP mutations use the package seam
  * directly so store/config ordering and explicit redirect results are tested
  * without executing page headers or exits.
  *
@@ -157,6 +157,7 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 		rmdir_recursive($this->tmp);
 		unset($GLOBALS['pfb_test_write_config_calls']);
 		unset($GLOBALS['pfb_test_write_config_hook']);
+		unset($GLOBALS['pfb_test_core_call']);
 
 		// issue #1666: restore every $pfb key overridden in setUp() -- otherwise
 		// every later test class inherits $pfb['log'] etc. pointing at the tree
@@ -306,108 +307,142 @@ SH
 	}
 
 	// =====================================================================
-	// delete_ip
+	// issue #4706: Core decides what changes on pf. The removal of a
+	// suppression or of a Permit entry asks Core (RemoveIPExemption), which
+	// has the Outpost change the live table and its alias file; the page runs
+	// no pfctl and takes no feed-pass lock. The customlist entry is removed
+	// only once Core has changed the table (#1505).
 	// =====================================================================
 
-	public function testDeleteIpV4FailureKeepsSuppressionEntryAndSkipsWrite(): void
+	/** @var list<array{string, array}> the calls the page's Core (pfb_core_call()'s test seam) took */
+	private array $pageCoreCalls = [];
+
+	/** Answer the page's pfb_core_call() with $answer (default: done), recording each call. */
+	private function pageCore(?array $answer = NULL): void
 	{
-		$this->scriptFailure('add', '198.51.100.5');
-		$clists = ['ipsuppression' => ['data' => ['198.51.100.5' => "198.51.100.5\r\n"]]];
+		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params) use ($answer): array {
+			$this->pageCoreCalls[] = [$method, $params];
+			return $answer ?? ['status' => 200, 'body' => [], 'error' => NULL];
+		};
+	}
 
-		$result = pfb_alerts_oracle_delete_ip("'198.51.100.5'", "'pfB_Deny_v4'", $clists);
+	/** @return list<array> the params of each RemoveIPExemption the page sent, without its requestId */
+	private function exemptionRemovals(): array
+	{
+		$out = [];
+		foreach ($this->pageCoreCalls as [$method, $params]) {
+			$this->assertSame('RemoveIPExemption', $method, 'the page asks Core nothing else');
+			$this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $params['requestId'] ?? '', 'a mutating call names its request');
+			unset($params['requestId']);
+			$out[] = $params;
+		}
+		return $out;
+	}
 
-		$this->assertFalse($result['pfb_found'], 'a failed re-add must not report success ($pfb_found)');
-		$this->assertStringContainsString('failed', $result['savemsg'], 'savemsg must name the failure');
-		$this->assertArrayHasKey(
-			'198.51.100.5',
-			$clists['ipsuppression']['data'],
-			'a failed re-add must KEEP the suppression customlist entry'
-		);
+	private function conflict(string $message): array
+	{
+		return ['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => $message]], 'error' => NULL];
 	}
 
 	/**
-	 * Issue #3012: the www/ half. This row is the non-contended partner of the
-	 * 'busy' row below -- same dispatch, same oracle, opposite lock state. It is
-	 * the hermetic half testing.md requires alongside the live tier, and it fails
-	 * if either message is wrong or if the two states collapse to one wording.
+	 * Scenario: removing a suppression has Core put its entry back into the alert's table.
+	 * GIVEN the IPv4 suppression 198.51.100.0/24 covers the alert's address
+	 * WHEN the person removes it and Core carries it out
+	 * THEN Core is asked to put 198.51.100.0/24 back into pfB_Deny_v4, the page runs no pfctl, and the entry is removed
 	 */
-	public function testDeleteIpLockErrorSaysSoRatherThanClaimingMidUpdate(): void
+	public function testRemovingASuppressionAsksCoreAndRunsNoPfctl(): void
 	{
-		$clists = ['ipsuppression' => ['data' => ['198.51.100.5' => "198.51.100.5\r\n"]]];
+		$this->pageCore();
+		$clists = ['ipsuppression' => ['data' => ['198.51.100.0/24' => "198.51.100.0/24\r\n"]]];
 
-		$result = $this->withFeedPassLockError(
-			function () use (&$clists): array {
-				return pfb_alerts_oracle_delete_ip("'198.51.100.5'", "'pfB_Deny_v4'", $clists);
-			}
-		);
+		$result = pfb_alerts_oracle_delete_ip("'198.51.100.5'", "'pfB_Deny_v4'", $clists);
 
-		$this->assertFalse($result['pfb_found']);
-		$this->assertStringContainsString('could not be acquired', $result['savemsg'],
-			'an acquisition error must say the lock could not be acquired');
-		$this->assertStringNotContainsString('mid-update', $result['savemsg'],
-			'an acquisition error must NOT tell the operator to wait for a run that is not happening');
-		$this->assertArrayHasKey('198.51.100.5', $clists['ipsuppression']['data'],
-			'a refused mutation must keep the customlist entry');
-		$this->assertFileDoesNotExist($this->logPath, 'a refused mutation must not call pfctl');
+		$this->assertSame([['kind' => 'suppression', 'table' => 'pfB_Deny_v4', 'entry' => '198.51.100.0/24']], $this->exemptionRemovals());
+		$this->assertFileDoesNotExist($this->logPath, 'the page ran pfctl');
+		$this->assertTrue($result['pfb_found'], $result['savemsg']);
+		$this->assertArrayNotHasKey('198.51.100.0/24', $clists['ipsuppression']['data']);
+		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls'] ?? [], 'the removal is saved');
 	}
 
-	public function testDeleteIpBusyKeepsSuppressionEntryAndSkipsPfctlAndWrites(): void
+	public function testRemovingAnIPv6SuppressionAsksCoreForTheV6Table(): void
 	{
-		$clists = ['ipsuppression' => ['data' => ['198.51.100.5' => "198.51.100.5\r\n"]]];
-
-		$result = $this->withFeedPassContention(
-			function () use (&$clists): array {
-				return pfb_alerts_oracle_delete_ip("'198.51.100.5'", "'pfB_Deny_v4'", $clists);
-			}
-		);
-
-		$this->assertFalse($result['pfb_found']);
-		$this->assertStringContainsString('mid-update', $result['savemsg']);
-		$this->assertArrayHasKey('198.51.100.5', $clists['ipsuppression']['data']);
-		$this->assertFileDoesNotExist($this->logPath, 'a busy mutation must not call pfctl');
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [], 'a busy mutation must not persist config');
-	}
-
-	public function testDeleteIpV4SuccessRemovesEntryAndWrites(): void
-	{
-		$clists = ['ipsuppression' => ['data' => ['198.51.100.5' => "198.51.100.5\r\n"]]];
-
-		$result = $this->withWriteConfigLockProbe(
-			function () use (&$clists): array {
-				return pfb_alerts_oracle_delete_ip("'198.51.100.5'", "'pfB_Deny_v4'", $clists);
-			}
-		);
-
-		$this->assertTrue($result['pfb_found']);
-		$this->assertStringContainsString('Removed', $result['savemsg']);
-		$this->assertArrayNotHasKey('198.51.100.5', $clists['ipsuppression']['data']);
-		$this->assertSame(
-			['add', 'pfB_Deny_v4', '198.51.100.5'],
-			$this->lastLogRow(),
-			'the re-add must reach pfctl as -t pfB_Deny_v4 -T add 198.51.100.5'
-		);
-	}
-
-	public function testDeleteIpV6FailureKeepsSuppressionEntryAndSkipsWrite(): void
-	{
-		$this->scriptFailure('add', '2001:db8::5');
-		$clists = ['ipsuppression_v6' => ['data' => ['2001:db8::5' => "2001:db8::5\r\n"]]];
+		$this->pageCore();
+		$clists = ['ipsuppression_v6' => ['data' => ['2001:db8::5/128' => "2001:db8::5/128\r\n"]]];
 
 		$result = pfb_alerts_oracle_delete_ip("'2001:db8::5'", "'pfB_Deny_v6'", $clists);
 
-		$this->assertFalse($result['pfb_found']);
-		$this->assertStringContainsString('failed', $result['savemsg']);
-		$this->assertArrayHasKey('2001:db8::5', $clists['ipsuppression_v6']['data']);
+		$this->assertSame([['kind' => 'suppression', 'table' => 'pfB_Deny_v6', 'entry' => '2001:db8::5/128']], $this->exemptionRemovals());
+		$this->assertFileDoesNotExist($this->logPath, 'the page ran pfctl');
+		$this->assertTrue($result['pfb_found'], $result['savemsg']);
+		$this->assertArrayNotHasKey('2001:db8::5/128', $clists['ipsuppression_v6']['data']);
 	}
 
-	public function testDeleteIpV6SuccessRemovesEntryAndWrites(): void
+	/**
+	 * Scenario: Core does not carry out the removal of a suppression (#1505).
+	 * GIVEN an Update runs, so Core refuses the change
+	 * WHEN the person removes the suppression
+	 * THEN the page says why, keeps the entry and saves nothing
+	 */
+	public function testASuppressionCoreDoesNotPutBackStaysWithCoresReason(): void
 	{
-		$clists = ['ipsuppression_v6' => ['data' => ['2001:db8::5' => "2001:db8::5\r\n"]]];
+		$this->pageCore($this->conflict('an Update is running; ask again after it'));
+		$clists = ['ipsuppression' => ['data' => ['198.51.100.5/32' => "198.51.100.5/32\r\n"]]];
 
-		$result = pfb_alerts_oracle_delete_ip("'2001:db8::5'", "'pfB_Deny_v6'", $clists);
+		$result = pfb_alerts_oracle_delete_ip("'198.51.100.5'", "'pfB_Deny_v4'", $clists);
 
-		$this->assertTrue($result['pfb_found']);
-		$this->assertArrayNotHasKey('2001:db8::5', $clists['ipsuppression_v6']['data']);
+		$this->assertCount(1, $this->exemptionRemovals());
+		$this->assertFalse($result['pfb_found']);
+		$this->assertStringContainsString('an Update is running; ask again after it', $result['savemsg']);
+		$this->assertArrayHasKey('198.51.100.5/32', $clists['ipsuppression']['data'], 'the suppression entry is kept');
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [], 'nothing is saved');
+		$this->assertFileDoesNotExist($this->logPath, 'the page ran pfctl');
+	}
+
+	/**
+	 * Scenario: removing a Permit entry has Core take that address out of the Permit table.
+	 * GIVEN 198.51.100.9 is in the Permit alias pfB_Permit_v4
+	 * WHEN the person removes it and Core carries it out
+	 * THEN Core is asked to delete 198.51.100.9 from pfB_Permit_v4, the page runs no pfctl, and the entry is removed
+	 */
+	public function testRemovingAPermitEntryAsksCoreAndRunsNoPfctl(): void
+	{
+		$this->pageCore();
+		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
+
+		$result = pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
+
+		$this->assertSame([['kind' => 'permit', 'table' => 'pfB_Permit_v4', 'entry' => '198.51.100.9']], $this->exemptionRemovals());
+		$this->assertFileDoesNotExist($this->logPath, 'the page ran pfctl');
+		$this->assertTrue($result['pfb_found'], $result['savemsg']);
+		$this->assertArrayNotHasKey('198.51.100.9', $clists['ipwhitelist4']['pfB_Permit_v4']['data']);
+		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls'] ?? [], 'the removal is saved');
+	}
+
+	public function testRemovingAnIPv6PermitEntryAsksCoreForTheV6Table(): void
+	{
+		$this->pageCore();
+		$clists = ['ipwhitelist6' => ['pfB_Permit_v6' => ['base64_idx' => 0, 'data' => ['2001:db8::9' => "2001:db8::9\r\n"]]]];
+
+		$result = pfb_alerts_oracle_delete_ipwhitelist("'2001:db8::9'", "'pfB_Permit_v6'", $clists);
+
+		$this->assertSame([['kind' => 'permit', 'table' => 'pfB_Permit_v6', 'entry' => '2001:db8::9']], $this->exemptionRemovals());
+		$this->assertTrue($result['pfb_found'], $result['savemsg']);
+		$this->assertArrayNotHasKey('2001:db8::9', $clists['ipwhitelist6']['pfB_Permit_v6']['data']);
+	}
+
+	public function testAPermitEntryCoreDoesNotTakeOutStaysWithCoresReason(): void
+	{
+		$this->pageCore(['status' => 503, 'body' => ['error' => ['code' => 'unavailable', 'message' => "the Outpost's delete of 198.51.100.9 in pfB_Permit_v4: exit status 1"]], 'error' => NULL]);
+		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
+
+		$result = pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
+
+		$this->assertCount(1, $this->exemptionRemovals());
+		$this->assertFalse($result['pfb_found']);
+		$this->assertStringContainsString("the Outpost's delete of 198.51.100.9 in pfB_Permit_v4: exit status 1", $result['savemsg']);
+		$this->assertArrayHasKey('198.51.100.9', $clists['ipwhitelist4']['pfB_Permit_v4']['data'], 'the Permit entry is kept');
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [], 'nothing is saved');
+		$this->assertFileDoesNotExist($this->logPath, 'the page ran pfctl');
 	}
 
 	// =====================================================================
@@ -426,101 +461,6 @@ SH
 		);
 		$this->assertFalse($result['pfb_found']);
 		$this->assertStringContainsString('not found', $result['savemsg']);
-	}
-
-	public function testDeleteIpWhitelistV4FailureKeepsEntryAndSkipsWrite(): void
-	{
-		$this->scriptFailure('delete', '198.51.100.9');
-		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
-
-		$result = pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
-
-		$this->assertFalse($result['pfb_found'], 'a failed delete must not report success ($pfb_found)');
-		$this->assertStringContainsString('failed', $result['savemsg']);
-		$this->assertArrayHasKey(
-			'198.51.100.9',
-			$clists['ipwhitelist4']['pfB_Permit_v4']['data'],
-			'a failed delete must KEEP the Permit customlist entry'
-		);
-	}
-
-	public function testDeleteIpWhitelistLockErrorKeepsEntryAndSkipsPfctlAndWrites(): void
-	{
-		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
-
-		$result = $this->withFeedPassLockError(
-			function () use (&$clists): array {
-				return pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
-			}
-		);
-
-		$this->assertFalse($result['pfb_found']);
-		$this->assertStringContainsString('feed-pass lock could not be acquired', $result['savemsg']);
-		$this->assertStringNotContainsString('mid-update', $result['savemsg']);
-		$this->assertArrayHasKey('198.51.100.9', $clists['ipwhitelist4']['pfB_Permit_v4']['data']);
-		$this->assertFileDoesNotExist($this->logPath, 'an acquisition error must not call pfctl');
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [],
-			'an acquisition error must not persist config');
-	}
-
-	public function testDeleteIpWhitelistBusyKeepsEntryAndSkipsPfctlAndWrites(): void
-	{
-		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
-
-		$result = $this->withFeedPassContention(
-			function () use (&$clists): array {
-				return pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
-			}
-		);
-
-		$this->assertFalse($result['pfb_found']);
-		$this->assertStringContainsString('mid-update', $result['savemsg']);
-		$this->assertArrayHasKey('198.51.100.9', $clists['ipwhitelist4']['pfB_Permit_v4']['data']);
-		$this->assertFileDoesNotExist($this->logPath, 'a busy mutation must not call pfctl');
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [], 'a busy mutation must not persist config');
-	}
-
-	public function testDeleteIpWhitelistV4SuccessRemovesEntryAndWrites(): void
-	{
-		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
-
-		$result = $this->withWriteConfigLockProbe(
-			function () use (&$clists): array {
-				return pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
-			}
-		);
-
-		$this->assertTrue($result['pfb_found']);
-		$this->assertStringContainsString('deleted', $result['savemsg']);
-		$this->assertArrayNotHasKey('198.51.100.9', $clists['ipwhitelist4']['pfB_Permit_v4']['data']);
-		$this->assertSame(
-			['delete', 'pfB_Permit_v4', '198.51.100.9'],
-			$this->lastLogRow(),
-			'the delete must reach pfctl as -t pfB_Permit_v4 -T delete 198.51.100.9'
-		);
-		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls'] ?? []);
-	}
-
-	public function testDeleteIpWhitelistV6FailureKeepsEntryAndSkipsWrite(): void
-	{
-		$this->scriptFailure('delete', '2001:db8::9');
-		$clists = ['ipwhitelist6' => ['pfB_Permit_v6' => ['base64_idx' => 0, 'data' => ['2001:db8::9' => "2001:db8::9\r\n"]]]];
-
-		$result = pfb_alerts_oracle_delete_ipwhitelist("'2001:db8::9'", "'pfB_Permit_v6'", $clists);
-
-		$this->assertFalse($result['pfb_found']);
-		$this->assertStringContainsString('failed', $result['savemsg']);
-		$this->assertArrayHasKey('2001:db8::9', $clists['ipwhitelist6']['pfB_Permit_v6']['data']);
-	}
-
-	public function testDeleteIpWhitelistV6SuccessRemovesEntryAndWrites(): void
-	{
-		$clists = ['ipwhitelist6' => ['pfB_Permit_v6' => ['base64_idx' => 0, 'data' => ['2001:db8::9' => "2001:db8::9\r\n"]]]];
-
-		$result = pfb_alerts_oracle_delete_ipwhitelist("'2001:db8::9'", "'pfB_Permit_v6'", $clists);
-
-		$this->assertTrue($result['pfb_found']);
-		$this->assertArrayNotHasKey('2001:db8::9', $clists['ipwhitelist6']['pfB_Permit_v6']['data']);
 	}
 
 	// =====================================================================

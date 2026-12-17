@@ -1323,41 +1323,24 @@ if (isset($_POST) && !empty($_POST)) {
 				// the old /32-before-/24 precedence.
 				$match = pfb_ip_suppressed_match($ip, array_keys($clists[$supp_key]['data']));
 				if ($match !== NULL) {
-					$was_held = isset($GLOBALS['pfb_feed_pass_lock']) && is_resource($GLOBALS['pfb_feed_pass_lock']);
-					$pfb_contended = FALSE;
-					if (!pfb_feed_pass_acquire($pfb_contended)) {
+					// issue #4706: Core puts the entry back into the table; #1505: a failed put-back leaves the suppression entry in place.
+					$failure = pfb_ip_exemption_remove('pfb_core_call', 'suppression', trim($table, "'"), $match);
+					if ($failure === NULL) {
+						unset($clists[$supp_key]['data'][$match]);
+
+						$data = '';
+						foreach ($clists[$supp_key]['data'] as $line) {
+							$data .= "{$line}";
+						}
+						$clists[$supp_key]['base64'] = pfb_text_area_encode($data);
+						PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
+						write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
+						$config_flushed = TRUE;
+
+						$savemsg = "Removed [ {$match} ] from {$type} customlist and re-added it back into the aliastable [ {$table} ]";
+					} else {
 						$pfb_found = FALSE;
-						$savemsg = $pfb_contended
-							? "Table [ {$table} ] is mid-update -- please retry removing [ {$match} ] from the {$type} customlist once the current run finishes."
-							: "Table [ {$table} ] could not be updated: the feed-pass lock could not be acquired -- see the pfBlockerNG log. Retrying will not clear this.";
-						break;
-					}
-
-					try {
-						// issue #1505: check the re-add before touching the customlist --
-						// a failed re-add must leave the suppression entry in place.
-						$apply = pfb_pfctl_checked_op($pfb['pfctl'], trim($table, "'"), 'add', $match);
-						if ($apply['ok']) {
-							unset($clists[$supp_key]['data'][$match]);
-
-							$data = '';
-							foreach ($clists[$supp_key]['data'] as $line) {
-								$data .= "{$line}";
-							}
-							$clists[$supp_key]['base64'] = pfb_text_area_encode($data);
-							PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
-							write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
-							$config_flushed = TRUE;
-
-							$savemsg = "Removed [ {$match} ] from {$type} customlist and re-added it back into the aliastable [ {$table} ]";
-						} else {
-							$pfb_found = FALSE;
-							$savemsg = "The re-add of [ {$match} ] into aliastable [ {$table} ] failed [ {$apply['fail']} ] -- the {$type} customlist entry was kept; see the pfBlockerNG log.";
-						}
-					} finally {
-						if (!$was_held) {
-							pfb_feed_pass_release();
-						}
+						$savemsg = "[ {$match} ] was not re-added into aliastable [ {$table} ]: {$failure} -- the {$type} customlist entry was kept.";
 					}
 				}
 				else {
@@ -1376,42 +1359,25 @@ if (isset($_POST) && !empty($_POST)) {
 				$ix	= ip_explode(trim($entry, "'"));	// Explode IP into evaluation strings
 
 				if (isset($clists['ipwhitelist' . $vtype][$table_2]['data'][$ix[0]])) {
-					$was_held = isset($GLOBALS['pfb_feed_pass_lock']) && is_resource($GLOBALS['pfb_feed_pass_lock']);
-					$pfb_contended = FALSE;
-					if (!pfb_feed_pass_acquire($pfb_contended)) {
+					// issue #4706: Core takes the address out of the table; #1505: a failed delete leaves the Permit entry in place.
+					$failure = pfb_ip_exemption_remove('pfb_core_call', 'permit', $table_2, trim($entry, "'"));
+					if ($failure === NULL) {
+						unset($clists['ipwhitelist' . $vtype][$table_2]['data'][$ix[0]]);
+
+						$data = '';
+						foreach ($clists['ipwhitelist' . $vtype][$table_2]['data'] as $line) {
+							$data .= "{$line}";
+						}
+
+						$clists['ipwhitelist' . $vtype][$table_2]['base64'] = pfb_text_area_encode($data);
+						// foreign structure: pfblockernglistsv4/v6/config/{row}/custom is a dynamic per-row key, not in registry
+						config_set_path("installedpackages/pfblockernglistsv{$vtype}/config/{$clists['ipwhitelist' . $vtype][$table_2]['base64_idx']}/custom", $clists['ipwhitelist' . $vtype][$table_2]['base64']);
+						write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
+						$config_flushed = TRUE;
+						$savemsg = "The IP [ {$entry} ] has been deleted from the [ {$table} ] Permit Alias customlist.";
+					} else {
 						$pfb_found = FALSE;
-						$savemsg = $pfb_contended
-							? "Table [ {$table} ] is mid-update -- please retry deleting [ {$entry} ] from the {$type} customlist once the current run finishes."
-							: "Table [ {$table} ] could not be updated: the feed-pass lock could not be acquired -- see the pfBlockerNG log. Retrying will not clear this.";
-						break;
-					}
-
-					try {
-						// issue #1505: check the delete before touching the customlist --
-						// a failed delete must leave the Permit entry in place.
-						$apply = pfb_pfctl_checked_op($pfb['pfctl'], $table_2, 'delete', trim($entry, "'"));
-						if ($apply['ok']) {
-							unset($clists['ipwhitelist' . $vtype][$table_2]['data'][$ix[0]]);
-
-							$data = '';
-							foreach ($clists['ipwhitelist' . $vtype][$table_2]['data'] as $line) {
-								$data .= "{$line}";
-							}
-
-							$clists['ipwhitelist' . $vtype][$table_2]['base64'] = pfb_text_area_encode($data);
-							// foreign structure: pfblockernglistsv4/v6/config/{row}/custom is a dynamic per-row key, not in registry
-							config_set_path("installedpackages/pfblockernglistsv{$vtype}/config/{$clists['ipwhitelist' . $vtype][$table_2]['base64_idx']}/custom", $clists['ipwhitelist' . $vtype][$table_2]['base64']);
-							write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
-							$config_flushed = TRUE;
-							$savemsg = "The IP [ {$entry} ] has been deleted from the [ {$table} ] Permit Alias customlist.";
-						} else {
-							$pfb_found = FALSE;
-							$savemsg = "The delete of [ {$entry} ] from aliastable [ {$table} ] failed [ {$apply['fail']} ] -- the {$type} customlist entry was kept; see the pfBlockerNG log.";
-						}
-					} finally {
-						if (!$was_held) {
-							pfb_feed_pass_release();
-						}
+						$savemsg = "[ {$entry} ] was not deleted from aliastable [ {$table} ]: {$failure} -- the {$type} customlist entry was kept.";
 					}
 				}
 				else {

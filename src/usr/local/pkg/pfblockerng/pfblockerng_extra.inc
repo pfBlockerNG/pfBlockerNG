@@ -8010,9 +8010,9 @@ function pfb_live_punch_apply(string $pfctl, string $table, array $plan): array 
 
 /**
  * pfb_pfctl_checked_op -- issue #1505: fail-closed single-entry `pfctl -T
- * add|delete` for the four Alerts page mutation sites (delete_ip,
- * delete_ipwhitelist, ip_remove=lock, ip_white) that used to ignore exec()'s
- * status outright. Builds a one-entry plan and runs it through the SAME
+ * add|delete` for the Alerts mutation sites that used to ignore exec()'s
+ * status outright: ip_white, and Core's iphole job (pfb_ip_hole_run()), which
+ * carries out the others now. Builds a one-entry plan and runs it through the SAME
  * fail-closed executor pfb_live_punch_apply() -- never pfb_pfctl_table_op():
  * see that function's docblock (ADR-61 ledger).
  *
@@ -8127,7 +8127,8 @@ function pfb_live_punch_undo(string $pfctl, string $table, array $plan, array $k
  * Core's iphole job (issue #1508, owner 2026-12-14): Core decides when an address leaves or re-enters a table, and this carries
  * it out, changing the live pf table and the table's alias file (the mirror a filter reload serves) together under the
  * feed-pass lock. 'punch' takes $ip out of both (pfb_live_punch_run(): the rest of each containing entry is added first, the
- * entry deleted last; the mirror is carved the same way); 'restore' adds $ip to both (pfb_pfctl_checked_op()). Each is done
+ * entry deleted last; the mirror is carved the same way); 'restore' adds $ip to both (pfb_pfctl_checked_op()), and 'delete'
+ * takes the entry $ip alone out of both (issue #4706); these two also take a range. Each is done
  * once it holds, so Core may send it again: a punch of an address neither holds changes nothing. A punch whose mirror cannot
  * be written puts the live table back as it was (pfb_live_punch_undo()) before it fails. A table with no alias file has only
  * its live table changed: none is made, which a filter reload would load. Nothing here decides whether to act: a failure is
@@ -8144,9 +8145,9 @@ function pfb_live_punch_undo(string $pfctl, string $table, array $plan, array $k
  */
 function pfb_ip_hole_run(string $pfctl, string $aliasdir, string $dbdir, string $op, string $table, string $ip): int
 {
-	if (($op !== 'punch' && $op !== 'restore') || preg_match('/^pfB_\w{1,24}_v[46]$/D', $table) !== 1
-	    || filter_var($ip, FILTER_VALIDATE_IP) === FALSE) {
-		fwrite(STDERR, "iphole: give punch or restore, a pfBlockerNG table and an address.\n");
+	if (!in_array($op, ['punch', 'restore', 'delete'], TRUE) || preg_match('/^pfB_\w{1,24}_v[46]$/D', $table) !== 1
+	    || (filter_var($ip, FILTER_VALIDATE_IP) === FALSE && ($op === 'punch' || !is_subnet($ip)))) {
+		fwrite(STDERR, "iphole: give punch (an address), restore or delete (an address or a range), a pfBlockerNG table and an entry.\n");
 		return 2;
 	}
 	$was_held  = isset($GLOBALS['pfb_feed_pass_lock']) && is_resource($GLOBALS['pfb_feed_pass_lock']);
@@ -8173,12 +8174,13 @@ function pfb_ip_hole_run(string $pfctl, string $aliasdir, string $dbdir, string 
 			$plan = pfb_live_punch_plan($ip, $rows);
 			$rows = array_merge(array_diff($rows, $plan['delete']), $plan['add']);
 		} else {
-			$live = pfb_pfctl_checked_op($pfctl, $table, 'add', $ip);
+			$verb = $op === 'restore' ? 'add' : 'delete';
+			$live = pfb_pfctl_checked_op($pfctl, $table, $verb, $ip);
 			if (!$live['ok']) {
-				fwrite(STDERR, "iphole: the add of {$ip} to {$table} failed: {$live['fail']}\n");
+				fwrite(STDERR, "iphole: the {$verb} of {$ip} in {$table} failed: {$live['fail']}\n");
 				return 1;
 			}
-			$rows[] = $ip;
+			$rows = $op === 'restore' ? [...$rows, $ip] : array_diff($rows, [$ip]);
 		}
 		if (!$has_mirror) {
 			return 0;
@@ -8264,6 +8266,19 @@ function pfb_alerts_ip_exempt(callable $call, string $ip, string $table): string
 	$end = pfb_ip_unlock_toggle($call, 'exempt', $ip, $table);
 	// only an unlock Core named (sent) is one the page knows of: a Core that gave no set may hold none
 	return $end['error'] === NULL || !$end['sent'] ? '' : " Its temporary unlock stays listed until it ends: pfBlockerNG Core did not end it ({$end['error']}).";
+}
+
+/**
+ * The Alerts page's removal of a suppression ('suppression') or of a Permit entry ('permit') of $table (RemoveIPExemption, issue
+ * #4706): Core has the Outpost put $entry back into the table, or take it out, with the table's alias file. NULL once the table
+ * changed; otherwise why not, as one line, and the page keeps its customlist entry (#1505). Bounded by PFB_CORE_PAGE_TIMEOUT.
+ *
+ * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
+ */
+function pfb_ip_exemption_remove(callable $call, string $kind, string $table, string $entry): ?string
+{
+	return pfb_update_core_failure($call('RemoveIPExemption',
+		['requestId' => bin2hex(random_bytes(16)), 'kind' => $kind, 'table' => $table, 'entry' => $entry], NULL, PFB_CORE_PAGE_TIMEOUT));
 }
 
 /**

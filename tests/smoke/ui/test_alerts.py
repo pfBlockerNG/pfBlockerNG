@@ -1069,8 +1069,8 @@ def test_delete_ipwhitelist_noop_paths_skip_config_write(
         resp = _post_action(webui, {"entry_delete": "delete_ipwhitelist", "domain": host, "table": table})
         assert not looks_like_login_page(resp.text), "delete_ipwhitelist POST returned the login form (session lost)"
 
-        # THEN (1): the failure savemsg is surfaced (pfblockerng_alerts.php:1430).
-        for marker in ("failed [", "customlist entry was kept"):
+        # THEN (1): the failure savemsg is surfaced: Core's Outpost could not delete it (issue #4706).
+        for marker in ("was not deleted from aliastable", "customlist entry was kept"):
             assert marker in resp.text, (
                 f"expected the pfctl-failure savemsg fragment {marker!r} after a failed delete_ipwhitelist POST; "
                 f"response body did not contain it"
@@ -1092,6 +1092,65 @@ def test_delete_ipwhitelist_noop_paths_skip_config_write(
         assert config_after == config_before, "missing Permit entry unexpectedly created a config.xml revision"
     finally:
         _del_list_row(vm, CFG_IPV4_LISTS, rowid)
+
+
+def test_delete_ipwhitelist_has_core_take_the_entry_out_of_the_table_and_its_alias_file(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """Removing a Permit entry takes that address alone out of the live table and the alias file (issue #4706).
+
+    Scenario: Core decides what changes on pf; the page only asks it (RemoveIPExemption), and Core's Outpost
+    deletes the entry from the live table and the table's alias file together.
+
+    Given: a Permit v4 alias whose Custom List holds ``192.0.2.170`` and whose feed holds ``192.0.2.171``, built
+    by an Update, so its pf table and alias file hold both.
+    When: ``entry_delete=delete_ipwhitelist`` is posted for ``192.0.2.170``.
+    Then: the Custom List no longer holds it, nor does the pf table or the alias file, and the feed's address stays.
+    """
+    vm = smoke_vm
+    host = "192.0.2.170"  # RFC 5737 TEST-NET-1 -- unused elsewhere in this module
+    sibling = "192.0.2.171"
+    feed_url = helpers.write_local_feed(vm, "ui_wldel4.txt", f"{sibling}/32\n")
+    spec = helpers.IpCase(
+        aliasname="uiwldel4", feed_url=feed_url, header="uiwldel4", action="Permit_Inbound", custom=f"{host}\r\n"
+    )
+    table = spec.alias
+    custom_path = f"{CFG_IPV4_LISTS}/0/custom"
+    alias_file = f"/var/db/aliastables/{table}.txt"
+
+    def alias_rows() -> set[str]:
+        out = helpers.php_eval(vm, f"echo @file_get_contents({helpers._php_str(alias_file)});").stdout
+        return {line.strip() for line in out.splitlines() if line.strip()}
+
+    helpers.inject(vm, spec)
+    helpers.reload(vm, "updateip")
+    helpers.apply_filter_sync(vm)
+    try:
+        # GIVEN: the Custom List, the live table and the alias file all hold the host.
+        assert host in _suppression_entries(vm, custom_path), f"{host} not in the {table} Custom List before the delete"
+        matched, raw = helpers.pfctl_table_test_raw(vm, table, host)
+        assert matched, f"{host} does not match pf table {table} before the delete; pfctl said: {raw!r}"
+        assert host in alias_rows(), f"{host} not in {alias_file} before the delete: {alias_rows()}"
+
+        # WHEN: entry_delete=delete_ipwhitelist for the host.
+        resp = _post_action(webui, {"entry_delete": "delete_ipwhitelist", "domain": host, "table": table})
+        assert not looks_like_login_page(resp.text), "delete_ipwhitelist POST returned the login form (session lost)"
+        assert "has been deleted from the" in resp.text, "the delete did not report success"
+
+        # THEN: the host is gone from the Custom List, the live table and the alias file ...
+        entries = _suppression_entries(vm, custom_path)
+        assert host not in entries, f"{host} still in the {table} Custom List after the delete; entries={entries}"
+        matched, raw = helpers.pfctl_table_test_raw(vm, table, host)
+        assert not matched, f"{host} still matches pf table {table} after the delete; pfctl said: {raw!r}"
+        rows = alias_rows()
+        assert host not in rows, f"{host} still in {alias_file} after the delete: {rows}"
+        # ... and the feed's address is still permitted.
+        matched, raw = helpers.pfctl_table_test_raw(vm, table, sibling)
+        assert matched, f"{sibling} no longer matches pf table {table}; pfctl said: {raw!r}"
+        assert f"{sibling}/32" in rows or sibling in rows, f"{sibling} dropped from {alias_file}: {rows}"
+    finally:
+        helpers.reset(vm)
 
 
 # --------------------------------------------------------------------------- #

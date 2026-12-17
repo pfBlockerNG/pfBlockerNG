@@ -295,6 +295,57 @@ SH
 		$this->assertSame(['198.51.100.1'], $this->mirrored());
 	}
 
+	public function testARestoreOfARangePutsTheRangeBackIntoTheLiveTableAndTheMirror(): void
+	{
+		// issue #4706: the removal of a suppression has Core put its entry back, a range as much as an address
+		file_put_contents($this->mirror(), "198.51.100.1\n");
+
+		$this->assertSame(0, $this->hole('restore', '203.0.113.0/24'));
+
+		$this->assertSame(['add|pfB_Test_v4|203.0.113.0/24'], $this->calls());
+		$this->assertSame(['198.51.100.1', '203.0.113.0/24'], $this->mirrored());
+	}
+
+	public function testADeleteTakesTheEntryAloneOutOfTheLiveTableAndTheMirror(): void
+	{
+		// issue #4706: the removal of a Permit entry takes that entry out, never a range that also holds the address
+		file_put_contents($this->mirror(), "198.51.100.0/24\n198.51.100.9\n203.0.113.1\n");
+
+		$this->assertSame(0, $this->hole('delete', '198.51.100.9'));
+
+		$this->assertSame(['delete|pfB_Test_v4|198.51.100.9'], $this->calls());
+		$this->assertSame(['198.51.100.0/24', '203.0.113.1'], $this->mirrored());
+	}
+
+	public function testAnIPv6DeleteChangesTheLiveTableAndTheMirrorTogether(): void
+	{
+		$this->table = 'pfB_Test_v6';
+		file_put_contents($this->mirror(), "2001:db8::9\n2001:db8::a\n");
+
+		$this->assertSame(0, $this->hole('delete', '2001:db8::9'));
+
+		$this->assertSame(['delete|pfB_Test_v6|2001:db8::9'], $this->calls());
+		$this->assertSame(['2001:db8::a'], $this->mirrored());
+	}
+
+	public function testADeleteThatPfRefusesFailsAndLeavesTheMirror(): void
+	{
+		file_put_contents($this->mirror(), "198.51.100.9\n");
+		file_put_contents($this->rulesPath, "delete|198.51.100.9|1|pfctl: Table does not exist.\n");
+
+		$this->assertSame(1, $this->hole('delete', '198.51.100.9'));
+
+		$this->assertSame(['198.51.100.9'], $this->mirrored());
+	}
+
+	public function testARangeIsRefusedForAPunchAndAMalformedOneForAll(): void
+	{
+		foreach ([['punch', '203.0.113.0/24'], ['restore', '203.0.113.0/33'], ['delete', '203.0.113.0/'], ['restore', '2001:db8::/129']] as [$op, $entry]) {
+			$this->assertSame(2, $this->hole($op, $entry), json_encode([$op, $entry]));
+		}
+		$this->assertSame([], $this->calls());
+	}
+
 	public function testABusyFeedPassLockRunsNothingAndSaysSoByItsStatus(): void
 	{
 		file_put_contents($this->mirror(), "203.0.113.5\n");

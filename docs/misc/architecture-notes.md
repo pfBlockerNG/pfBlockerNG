@@ -2091,7 +2091,10 @@ alone:
   page runs no `pfctl` for them and keeps no store. Core records each in its ledger, has the Outpost's `iphole` job punch
   each Deny table that holds the address through a feed, and the alert's own table (issue #4716), live and alias file together,
   keeps it out of every Update's sets, and restores it once at its expiry. GeoIP and Custom List entries keep blocking, as they do
-  for a suppression. An upgrade
+  for a suppression. The removal of a suppression or a Permit entry asks Core too (`RemoveIPExemption`, issue #4706): under
+  the Update gate, the `iphole` job puts the suppression's entry back into the alert's table, or takes the Permit entry alone
+  out of its table, live and alias file together, and the page removes the customlist entry only once that is done (#1505).
+  The Suppress and Permit adds still change pf from the page (issue #4770). An upgrade
   from a release that kept `/tmp/ip_unlock` blocks each of those addresses again where its alias file still holds it
   (`pfb_ip_unlock_retire()`, run by the installer).
 - The package resync after an install or upgrade starts one `manual` Update (`pfb_resync_update_start()`, above); the boot branch
@@ -2420,7 +2423,8 @@ coverage. Remaining unchecked `pfctl` exec sites outside the punch path: issue #
 **Alerts un-suppress + row icons (issue #422 follow-up).** The trash-can revert (`delete_ip`)
 matches the covering suppression entry prefix-aware via `pfb_ip_suppressed_match()`
 (`pfblockerng_extra.inc` — longest prefix wins; also drives the suppressed-row icon detection),
-removes exactly that entry (either family, any mask) and `pfctl -T add`s it back — the union of
+removes exactly that entry (either family, any mask) once Core has put it back (`RemoveIPExemption`, issue #4706: the
+Outpost's `iphole` job adds it to the live table and the alias file; the page runs no `pfctl`) — the union of
 the re-added entry with any covering CIDRs a live punch left behind equals the original coverage,
 and the next reload rebuilds the canonical set. The legacy 255-sibling-host revert loop is gone
 (nothing produces exploded state any more; pre-ADR-53 leftovers self-heal on the next reload).

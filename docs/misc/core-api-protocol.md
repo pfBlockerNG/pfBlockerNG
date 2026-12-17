@@ -43,7 +43,7 @@ by its name.
   (`PFB_*` environment entries for a hook only) on the job's control channel, then
   ends as the job did: its exit status, or killed by the job's signal (without a core dump). TERM to the stand-in TERMs the job's own process, except a `settings` job's.
 - **The Outpost** runs, as root, the program compiled into it (`go/pfb_outpost/jobs.go`), never a path from Core. The
-  `counters` job takes only `clearip` and `cleardnsbl`. The `iphole` job takes exactly `punch` or `restore`, a pfBlockerNG table (`pfB_<name>_v4` or `_v6`) and an address of the table's family ([SetTemporaryIPUnlocks](#settemporaryipunlocks)). The `hook` job takes the fire point (`pre` or `post`) and one hook name, run from the Outpost's
+  `counters` job takes only `clearip` and `cleardnsbl`. The `iphole` job takes exactly `punch`, `restore` or `delete`, a pfBlockerNG table (`pfB_<name>_v4` or `_v6`) and an entry of the table's family: an address, or for `restore` and `delete` also a range ([SetTemporaryIPUnlocks](#settemporaryipunlocks), [RemoveIPExemption](#removeipexemption)). The `hook` job takes the fire point (`pre` or `post`) and one hook name, run from the Outpost's
   own hook folder (`/usr/local/pkg/pfblockerng/hooks`), and only `PFB_*` environment entries,
   over the Outpost's own environment. The Outpost alone judges the hook's file and its `#!` interpreter (#4452,
   `go/internal/hookfile`): a hook whose file it refuses gets exit 126 and the reason in the outcome's `skipped`, which the stand-in
@@ -170,6 +170,7 @@ it binds no SPOA listener. It asks no Outpost for the platform document.
 | `SetTemporaryUnlocks` | `requestId`, `unlocks`: `[{"domain", "type", "expires", "lock"}]`, at most 4096 | `{}`: `dnsbl/manifest` republished with them as its `unlock` and `lock` rows ([SetTemporaryUnlocks](#settemporaryunlocks)); `conflict` while an Update runs, or for a non-empty set with no manifest; `unavailable` without `--resource-dir` |
 | `GetTemporaryUnlocks` | none | `{"unlocks": [{"domain", "type", "expires", "lock"}]}` (`lock` only on a lock): the manifest's unexpired `unlock` and `lock` rows, `[]` without a manifest; `unavailable` without `--resource-dir` |
 | `SetTemporaryIPUnlocks` | `requestId`, `unlocks`: `[{"address", "table", "expires"}]`, at most 4096; `exempt` (optional): `[address]` | `{}` once Core holds them, `{"queued": true}` while an Update runs, the Outpost is busy or cannot be reached, or its jobs outlast 3 s ([SetTemporaryIPUnlocks](#settemporaryipunlocks)); `conflict` for an address neither the table's set nor a Deny set holds, or one `table` holds through GeoIP or a Custom List; `unavailable` when the Outpost could not punch or restore an address, or without `--resource-dir` |
+| `RemoveIPExemption` | `requestId`, `kind`: `suppression` or `permit`, `table`, `entry` | `{}` once the Outpost changed the table ([RemoveIPExemption](#removeipexemption)); `conflict` while an Update runs or another pass holds the feed-pass lock; `unavailable` when the Outpost could not change the table, or without `--resource-dir` |
 | `GetTemporaryIPUnlocks` | none | `{"unlocks": [{"address", "table", "expires"}], "queued", "denyTables": [table]}` (`queued` only while a Set waits): the unexpired temporary IP unlocks and the Deny tables each of them covers; `unavailable` without `--resource-dir` |
 | `GetUpstreamState` | none | `{"serving", "unbound", "fallbackActive", "routes": [{"route", "servers": [{"server", "addresses", "transport", "up", "downUntil", "lastError", "lastErrorAt"}]}]}`: pfB-DNS's upstreams as its forwarder holds them (`go/pfb_core/dns/forward`); `serving` `false`, `routes` `null`, while pfB-DNS serves nothing |
 | `CheckUpstreamServers` | `row` (optional): `{"transport", "host", "address"}` | `{"servers": [{"server", "host", "addresses": [{"address", "works", "transport", "rcode", "reason"}], "reason"}]}`: each server asked the root's NS as the forwarder asks it, within 8 s; without `row` the servers DNS > Status checks (issue #4410), with it that one server; a `row` that cannot be checked is `invalid_argument` (`row.<field>`), platform data that cannot be read is `internal` |
@@ -1445,6 +1446,26 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   addresses carved out), also a set that gets the address during the unlock, unless GeoIP or a Custom List of the set holds it. At `expires` the ledger's undo puts the address
   back, once, into each of those tables whose set still covers it, also one GeoIP or a Custom List holds it in by then; one that fails does not stop the others, and the undo is
   retried with backoff.
+
+### RemoveIPExemption
+
+Privileged; mutating. Issue #4706: Core decides what changes on pf when the Alerts page removes a suppression or a Permit
+entry; the page runs no `pfctl` for either.
+
+| Params | Reply |
+| --- | --- |
+| `{"requestId": "...", "kind": "suppression", "table": "pfB_Feed_v4", "entry": "198.51.100.0/24"}` | `{}` |
+
+- `kind` `suppression` has the Outpost's `iphole` job put `entry` back into `table` (`restore`), the alert's table; `permit`
+  has it take `entry` alone out of `table` (`delete`), its Permit table, also when a range of the table holds the address. The
+  job changes the live table and the table's alias file together, under the feed-pass lock.
+- `entry` is an address or a range, without a zone and not IPv4-mapped; `table` is a pfBlockerNG table of its family.
+  Leading and trailing whitespace is dropped. Anything else is `invalid_argument` with a field error, and nothing changes.
+- Core runs the job under the Update gate, at once, and keeps nothing to try again: while an Update or another holder of the
+  gate has it, or another pass holds the feed-pass lock (job exit status 75), the reply is `conflict` and nothing changed.
+  A job that fails, or that finds no Outpost at `--jobs-socket`, is `unavailable` with its reason. The page removes its
+  customlist entry only after `{}` (#1505), so a request that is not carried out leaves both as they were, and the next
+  Update builds the table from the customlist either way.
 
 ### GetTemporaryIPUnlocks
 

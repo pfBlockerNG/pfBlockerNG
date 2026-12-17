@@ -443,3 +443,44 @@ func TestTheIPHoleJobRunsItsProgramWithACheckedOperationTableAndAddress(t *testi
 		t.Error("a refused iphole job ran")
 	}
 }
+
+// issue #4706: Core also has the iphole job put a removed suppression back, a range or an address ("restore"), and take one
+// removed Permit entry alone out of its table ("delete"); a punch still takes one address only.
+func TestTheIPHoleJobRestoresARangeAndDeletesOneEntry(t *testing.T) {
+	const ran = "#!/bin/sh\necho \"$0 $*\"\ntouch \"$RAN\"\n"
+	dir := jobRoot(t, map[string]string{"pfb_core_iphole.sh": ran})
+	t.Setenv("RAN", filepath.Join(dir, "ran"))
+	for _, args := range [][]string{
+		{"restore", "pfB_Abuse_v4", "192.0.2.0/24"},
+		{"restore", "pfB_Abuse_v6", "2001:db8::/64"},
+		{"delete", "pfB_Allow_v4", "192.0.2.9"},
+		{"delete", "pfB_Allow_v6", "2001:db8::9"},
+		{"delete", "pfB_Allow_v4", "198.51.100.0/24"},
+	} {
+		ctrl, out := startJob(t, dir, link.Job{Name: "iphole", Args: args})
+		if o := outcome(t, ctrl); o.Exit != 0 || o.Err != "" {
+			t.Errorf("%q: outcome %+v, want exit 0", args, o)
+		}
+		if got, want := line(t, bufio.NewReader(out)), dir+"/pfb_core_iphole.sh "+strings.Join(args, " "); got != want {
+			t.Errorf("ran %q, want %q", got, want)
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, "ran")); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"restore", "pfB_Abuse_v4", "192.0.2.0/33"},
+		{"restore", "pfB_Abuse_v4", "2001:db8::/64"},
+		{"restore", "pfB_Abuse_v6", "::ffff:192.0.2.0/120"},
+		{"delete", "pfB_Allow_v6", "192.0.2.9"},
+		{"delete", "pfB_Allow_v4", "192.0.2.9/"},
+	} {
+		ctrl, _ := startJob(t, dir, link.Job{Name: "iphole", Args: args})
+		if o := outcome(t, ctrl); o.Exit != 126 || o.Err == "" {
+			t.Errorf("%q: outcome %+v, want refused (126 and why)", args, o)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ran")); err == nil {
+		t.Error("a refused iphole job ran")
+	}
+}

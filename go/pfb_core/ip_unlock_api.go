@@ -541,13 +541,30 @@ func writeFileAtomic(path string, data []byte) error {
 	return os.Rename(tmp, path)
 }
 
+// exemptionOps are what the Outpost does to a table when the Alerts page removes an exemption of an entry from it (issue #4706):
+// a suppression's entry is put back into the alert's table, a Permit entry is taken out of its Permit table.
+var exemptionOps = map[string]string{"suppression": "restore", "permit": "delete"}
+
+// exemptionEntry is s, without the whitespace around it, as an address or a range with no zone that is not IPv4-mapped, and
+// whether it is IPv4.
+func exemptionEntry(s string) (entry string, v4, ok bool) {
+	s = strings.TrimSpace(s)
+	if a, err := netip.ParseAddr(s); err == nil {
+		return a.String(), a.Is4(), a.Zone() == "" && !a.Is4In6()
+	}
+	p, err := netip.ParsePrefix(s)
+	return p.String(), p.Addr().Is4(), err == nil && !p.Addr().Is4In6()
+}
+
 // ipUnlockMethods are SetTemporaryIPUnlocks and GetTemporaryIPUnlocks (issue #1508, owner 2026-12-14): Core holds the Alerts
 // page's temporary IP unlocks, each a time-limited suppression of one address in the feeds of the Deny tables and of the
 // alert's own (issue #4716), and is their only writer (ipHoles). Get also names the Deny tables, which every unlock covers.
 // Each Unlock, Lock, Suppress and Whitelist sends the whole set. The answer says when the Set is queued behind a running
-// Update. Root only: the page runs as root, and an unlock lifts a block.
+// Update. Root only: the page runs as root, and an unlock lifts a block. RemoveIPExemption has the Outpost change a table
+// when the page removes a suppression or a Permit entry (issue #4706), under the same hold, at once or not at all: the page
+// keeps its customlist entry unless the table changed (#1505), so Core keeps nothing to try again.
 func ipUnlockMethods(h *ipHoles) map[string]method {
-	unavailable := newError(codeUnavailable, "Core holds no temporary IP unlocks without its resource store (start it with --resource-dir)")
+	unavailable := newError(codeUnavailable, "Core holds no temporary IP unlocks and changes no IP table without its resource store (start it with --resource-dir)")
 	return map[string]method{
 		"SetTemporaryIPUnlocks": {mutating: true, call: func(_ context.Context, params []byte) (any, error) {
 			var p struct {
@@ -625,6 +642,46 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 			return struct {
 				Queued bool `json:"queued,omitempty"`
 			}{queued}, nil
+		}},
+		"RemoveIPExemption": {mutating: true, call: func(_ context.Context, params []byte) (any, error) {
+			var p struct {
+				RequestID string `json:"requestId"`
+				Kind      string `json:"kind"`
+				Table     string `json:"table"`
+				Entry     string `json:"entry"`
+			}
+			if err := decodeParams(params, &p); err != nil {
+				return nil, err
+			}
+			op := exemptionOps[p.Kind]
+			entry, v4, valid := exemptionEntry(p.Entry)
+			table := strings.TrimSpace(p.Table)
+			var bad []fieldError
+			if op == "" {
+				bad = append(bad, fieldError{Field: "kind", Message: "is suppression or permit"})
+			}
+			if id, ok := update.TableID(table); !ok || valid && strings.HasSuffix(id, "ipv4") != v4 {
+				bad = append(bad, fieldError{Field: "table", Message: "is not a table of the entry's family"})
+			}
+			if !valid {
+				bad = append(bad, fieldError{Field: "entry", Message: "is not an address or a range"})
+			}
+			if bad != nil {
+				return nil, newError(codeInvalidArgument, "the request is not valid; nothing was changed", bad...)
+			}
+			if h == nil {
+				return nil, unavailable
+			}
+			err := h.temp.hold(func() error { return h.job(op, table, entry) })
+			switch {
+			case errors.Is(err, update.ErrRunning):
+				return nil, newError(codeConflict, "an Update is running; ask again after it")
+			case errors.Is(err, errIPHoleBusy):
+				return nil, newError(codeConflict, err.Error()+"; ask again after it")
+			case err != nil:
+				return nil, newError(codeUnavailable, err.Error())
+			}
+			return struct{}{}, nil
 		}},
 		"GetTemporaryIPUnlocks": {call: func(_ context.Context, params []byte) (any, error) {
 			if err := decodeParams(params, &struct{}{}); err != nil {
