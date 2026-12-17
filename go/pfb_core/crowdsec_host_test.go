@@ -126,6 +126,13 @@ func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *cs
 				}
 				return nil, err
 			}
+			if p, ok := prev.(*fakeBouncer); ok {
+				select {
+				case <-p.done:
+				default:
+					t.Errorf("a bouncer was started while the one it replaces, %p, still runs", p)
+				}
+			}
 			f := &fakeBouncer{cfg: cfg, prev: prev, done: make(chan struct{}), reloaded: make(chan struct{}, 1), stops: make(chan struct{}, 1),
 				started: h.started}
 			emit("start " + cfg.APIURL)
