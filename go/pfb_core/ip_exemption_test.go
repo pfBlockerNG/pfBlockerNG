@@ -7,7 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"time"
+
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
 
 // issue #4706: Core decides what changes on pf. The Alerts page's removal of a suppression or of a Permit entry asks Core
@@ -54,8 +57,8 @@ func TestRemovingAnIPExemptionWhileAnUpdateRunsIsRefusedAndChangesNothing(t *tes
 	_, err := removeExemption(t, h, `{"requestId":"a","kind":"permit","table":"pfB_Allow_v4","entry":"192.0.2.9"}`)
 
 	var refused *apiError
-	if !errors.As(err, &refused) || refused.Code != codeConflict || !strings.Contains(refused.Message, "an Update is running") {
-		t.Errorf("the removal = %v, want conflict: an Update is running", err)
+	if !errors.As(err, &refused) || refused.Code != codeConflict || !strings.Contains(refused.Message, "an Update or another change holds the tables") {
+		t.Errorf("the removal = %v, want conflict: an Update or another change holds the tables", err)
 	}
 	if got := tables.did(); len(got) != 0 {
 		t.Errorf("the Outpost ran %q while an Update runs", got)
@@ -116,5 +119,74 @@ func TestRemovingAnIPExemptionOutsideTheRulesIsRefused(t *testing.T) {
 	var refused *apiError
 	if !errors.As(err, &refused) || refused.Code != codeUnavailable {
 		t.Errorf("without a resource store: %v, want unavailable", err)
+	}
+}
+
+// Scenario: Core answers within the page's wait, so the page never reports a failure for a removal Core then carries out.
+//
+// GIVEN a Set whose punch holds the ledger while the Outpost runs it
+// WHEN the page removes a Permit entry
+// THEN Core answers conflict at once and runs no job for it, also after the punch ends.
+func TestRemovingAnIPExemptionWhileAnotherChangeHoldsTheTablesIsRefusedAtOnce(t *testing.T) {
+	now := time.Unix(time.Now().Unix(), 0)
+	useWallClock(t, now)
+	punching, release := make(chan struct{}), make(chan struct{})
+	tables := &fakeTables{}
+	tables.seen = func(op, _, _ string) {
+		if op == "punch" {
+			close(punching)
+			<-release
+		}
+	}
+	h, _ := newHoles(t, holeStore(t), nil, tables, t.TempDir())
+	set := make(chan error, 1)
+	go func() {
+		_, err := h.set(ipUnlockRequest{Unlocks: []update.IPHole{hole("192.0.2.1", "pfB_Abuse_v4", now.Add(time.Hour))}})
+		set <- err
+	}()
+	select {
+	case <-punching:
+	case <-time.After(watchdog):
+		t.Fatalf("STUCK: the Set's punch did not start within the %v watchdog", watchdog)
+	}
+
+	answer := make(chan error, 1)
+	go func() {
+		_, err := removeExemption(t, h, `{"requestId":"a","kind":"permit","table":"pfB_Allow_v4","entry":"192.0.2.9"}`)
+		answer <- err
+	}()
+	var err error
+	select {
+	case err = <-answer:
+	case <-time.After(watchdog):
+		close(release)
+		t.Fatalf("STUCK: the removal waited for the Set's punch past the %v watchdog", watchdog)
+	}
+	close(release)
+	<-set
+
+	var refused *apiError
+	if !errors.As(err, &refused) || refused.Code != codeConflict || !strings.Contains(refused.Message, "ask again after it") {
+		t.Errorf("the removal = %v, want conflict: ask again after it", err)
+	}
+	if got := tables.did(); slices.ContainsFunc(got, func(r string) bool { return strings.HasPrefix(r, "delete") }) {
+		t.Errorf("the Outpost ran %q: a removal Core refused ran its job", got)
+	}
+}
+
+// A range is sent to the Outpost as its network, and an IPv4-mapped range is refused like an IPv4-mapped address.
+func TestRemovingAnIPExemptionSendsARangeAsItsNetwork(t *testing.T) {
+	tables := &fakeTables{}
+	h, _ := newHoles(t, holeStore(t), nil, tables, t.TempDir())
+	if _, err := removeExemption(t, h, `{"requestId":"a","kind":"suppression","table":"pfB_Abuse_v4","entry":"192.0.2.5/24"}`); err != nil {
+		t.Fatal(err)
+	}
+	if got := tables.did(); !slices.Equal(got, []string{"restore pfB_Abuse_v4 192.0.2.0/24"}) {
+		t.Errorf("the Outpost ran %q, want the /24's network restored", got)
+	}
+	_, err := removeExemption(t, h, `{"requestId":"a","kind":"suppression","table":"pfB_Abuse_v6","entry":"::ffff:192.0.2.0/120"}`)
+	var refused *apiError
+	if !errors.As(err, &refused) || refused.Code != codeInvalidArgument || refused.FieldErrors[0].Field != "entry" {
+		t.Errorf("an IPv4-mapped range: %v, want invalid_argument naming entry", err)
 	}
 }

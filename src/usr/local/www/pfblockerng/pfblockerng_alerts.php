@@ -1340,7 +1340,7 @@ if (isset($_POST) && !empty($_POST)) {
 						$savemsg = "Removed [ {$match} ] from {$type} customlist and re-added it back into the aliastable [ {$table} ]";
 					} else {
 						$pfb_found = FALSE;
-						$savemsg = "[ {$match} ] was not re-added into aliastable [ {$table} ]: {$failure} -- the {$type} customlist entry was kept.";
+						$savemsg = "pfBlockerNG Core did not confirm the re-add of [ {$match} ] into aliastable [ {$table} ]: {$failure} -- the {$type} customlist entry was kept.";
 					}
 				}
 				else {
@@ -1377,7 +1377,7 @@ if (isset($_POST) && !empty($_POST)) {
 						$savemsg = "The IP [ {$entry} ] has been deleted from the [ {$table} ] Permit Alias customlist.";
 					} else {
 						$pfb_found = FALSE;
-						$savemsg = "[ {$entry} ] was not deleted from aliastable [ {$table} ]: {$failure} -- the {$type} customlist entry was kept.";
+						$savemsg = "pfBlockerNG Core did not confirm the delete of [ {$entry} ] from aliastable [ {$table} ]: {$failure} -- the {$type} customlist entry was kept.";
 					}
 				}
 				else {

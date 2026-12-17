@@ -170,7 +170,7 @@ it binds no SPOA listener. It asks no Outpost for the platform document.
 | `SetTemporaryUnlocks` | `requestId`, `unlocks`: `[{"domain", "type", "expires", "lock"}]`, at most 4096 | `{}`: `dnsbl/manifest` republished with them as its `unlock` and `lock` rows ([SetTemporaryUnlocks](#settemporaryunlocks)); `conflict` while an Update runs, or for a non-empty set with no manifest; `unavailable` without `--resource-dir` |
 | `GetTemporaryUnlocks` | none | `{"unlocks": [{"domain", "type", "expires", "lock"}]}` (`lock` only on a lock): the manifest's unexpired `unlock` and `lock` rows, `[]` without a manifest; `unavailable` without `--resource-dir` |
 | `SetTemporaryIPUnlocks` | `requestId`, `unlocks`: `[{"address", "table", "expires"}]`, at most 4096; `exempt` (optional): `[address]` | `{}` once Core holds them, `{"queued": true}` while an Update runs, the Outpost is busy or cannot be reached, or its jobs outlast 3 s ([SetTemporaryIPUnlocks](#settemporaryipunlocks)); `conflict` for an address neither the table's set nor a Deny set holds, or one `table` holds through GeoIP or a Custom List; `unavailable` when the Outpost could not punch or restore an address, or without `--resource-dir` |
-| `RemoveIPExemption` | `requestId`, `kind`: `suppression` or `permit`, `table`, `entry` | `{}` once the Outpost changed the table ([RemoveIPExemption](#removeipexemption)); `conflict` while an Update runs or another pass holds the feed-pass lock; `unavailable` when the Outpost could not change the table, or without `--resource-dir` |
+| `RemoveIPExemption` | `requestId`, `kind`: `suppression` or `permit`, `table`, `entry` | `{}` once the Outpost changed the table ([RemoveIPExemption](#removeipexemption)); `conflict` while an Update or another change holds the tables, or another pass holds the feed-pass lock; `unavailable` when the Outpost could not change the table, or without `--resource-dir` |
 | `GetTemporaryIPUnlocks` | none | `{"unlocks": [{"address", "table", "expires"}], "queued", "denyTables": [table]}` (`queued` only while a Set waits): the unexpired temporary IP unlocks and the Deny tables each of them covers; `unavailable` without `--resource-dir` |
 | `GetUpstreamState` | none | `{"serving", "unbound", "fallbackActive", "routes": [{"route", "servers": [{"server", "addresses", "transport", "up", "downUntil", "lastError", "lastErrorAt"}]}]}`: pfB-DNS's upstreams as its forwarder holds them (`go/pfb_core/dns/forward`); `serving` `false`, `routes` `null`, while pfB-DNS serves nothing |
 | `CheckUpstreamServers` | `row` (optional): `{"transport", "host", "address"}` | `{"servers": [{"server", "host", "addresses": [{"address", "works", "transport", "rcode", "reason"}], "reason"}]}`: each server asked the root's NS as the forwarder asks it, within 8 s; without `row` the servers DNS > Status checks (issue #4410), with it that one server; a `row` that cannot be checked is `invalid_argument` (`row.<field>`), platform data that cannot be read is `internal` |
@@ -1459,13 +1459,16 @@ entry; the page runs no `pfctl` for either.
 - `kind` `suppression` has the Outpost's `iphole` job put `entry` back into `table` (`restore`), the alert's table; `permit`
   has it take `entry` alone out of `table` (`delete`), its Permit table, also when a range of the table holds the address. The
   job changes the live table and the table's alias file together, under the feed-pass lock.
-- `entry` is an address or a range, without a zone and not IPv4-mapped; `table` is a pfBlockerNG table of its family.
+- `entry` is an address or a range (sent to the Outpost as its network), without a zone and not IPv4-mapped; `table` is a
+  pfBlockerNG table of its family.
   Leading and trailing whitespace is dropped. Anything else is `invalid_argument` with a field error, and nothing changes.
 - Core runs the job under the Update gate, at once, and keeps nothing to try again: while an Update or another holder of the
-  gate has it, or another pass holds the feed-pass lock (job exit status 75), the reply is `conflict` and nothing changed.
-  A job that fails, or that finds no Outpost at `--jobs-socket`, is `unavailable` with its reason. The page removes its
-  customlist entry only after `{}` (#1505), so a request that is not carried out leaves both as they were, and the next
-  Update builds the table from the customlist either way.
+  gate has it, another change of the temporary IP unlocks is being carried out, or another pass holds the feed-pass lock
+  (job exit status 75), the reply is `conflict` and nothing changed; Core does not wait for any of them, so it answers well
+  within the page's wait. A job that fails, or that finds no Outpost at `--jobs-socket`, is `unavailable` with its reason.
+  The page removes its customlist entry only after `{}` (#1505). A job that outlasts the page's wait still finishes; the
+  page then says Core did not confirm the change, and a retry changes nothing more. The next Update builds the table from
+  the customlist either way.
 
 ### GetTemporaryIPUnlocks
 

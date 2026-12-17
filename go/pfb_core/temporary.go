@@ -70,6 +70,21 @@ func (l *ledger) hold(fn func() error) error {
 	return l.gate.Hold(fn)
 }
 
+// errHeld refuses holdNow while another change holds the ledger.
+var errHeld = errors.New("another change holds the tables")
+
+// holdNow is hold without waiting for another change to give the ledger back: errHeld then.
+func (l *ledger) holdNow(fn func() error) error {
+	if !l.mu.TryLock() {
+		return errHeld
+	}
+	defer l.mu.Unlock()
+	if l.gate == nil {
+		return fn()
+	}
+	return l.gate.Hold(fn)
+}
+
 // start arms every entry the ledger holds until ctx ends, reading it again with the undo backoff until a read succeeds;
 // close then waits for the timers.
 func (l *ledger) start(ctx context.Context) {

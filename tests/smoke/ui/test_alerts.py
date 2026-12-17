@@ -1070,7 +1070,7 @@ def test_delete_ipwhitelist_noop_paths_skip_config_write(
         assert not looks_like_login_page(resp.text), "delete_ipwhitelist POST returned the login form (session lost)"
 
         # THEN (1): the failure savemsg is surfaced: Core's Outpost could not delete it (issue #4706).
-        for marker in ("was not deleted from aliastable", "customlist entry was kept"):
+        for marker in ("did not confirm the delete of", "customlist entry was kept"):
             assert marker in resp.text, (
                 f"expected the pfctl-failure savemsg fragment {marker!r} after a failed delete_ipwhitelist POST; "
                 f"response body did not contain it"

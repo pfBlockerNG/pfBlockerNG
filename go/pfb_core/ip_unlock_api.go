@@ -545,7 +545,7 @@ func writeFileAtomic(path string, data []byte) error {
 // a suppression's entry is put back into the alert's table, a Permit entry is taken out of its Permit table.
 var exemptionOps = map[string]string{"suppression": "restore", "permit": "delete"}
 
-// exemptionEntry is s, without the whitespace around it, as an address or a range with no zone that is not IPv4-mapped, and
+// exemptionEntry is s, without the whitespace around it, as an address or a range (its network) with no zone that is not IPv4-mapped, and
 // whether it is IPv4.
 func exemptionEntry(s string) (entry string, v4, ok bool) {
 	s = strings.TrimSpace(s)
@@ -553,7 +553,7 @@ func exemptionEntry(s string) (entry string, v4, ok bool) {
 		return a.String(), a.Is4(), a.Zone() == "" && !a.Is4In6()
 	}
 	p, err := netip.ParsePrefix(s)
-	return p.String(), p.Addr().Is4(), err == nil && !p.Addr().Is4In6()
+	return p.Masked().String(), p.Addr().Is4(), err == nil && !p.Addr().Is4In6()
 }
 
 // ipUnlockMethods are SetTemporaryIPUnlocks and GetTemporaryIPUnlocks (issue #1508, owner 2026-12-14): Core holds the Alerts
@@ -672,10 +672,11 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 			if h == nil {
 				return nil, unavailable
 			}
-			err := h.temp.hold(func() error { return h.job(op, table, entry) })
+			// at once or not at all, well within the page's wait: a page that gave up would keep an entry Core then changed
+			err := h.temp.holdNow(func() error { return h.job(op, table, entry) })
 			switch {
-			case errors.Is(err, update.ErrRunning):
-				return nil, newError(codeConflict, "an Update is running; ask again after it")
+			case errors.Is(err, update.ErrRunning), errors.Is(err, errHeld):
+				return nil, newError(codeConflict, "an Update or another change holds the tables; ask again after it")
 			case errors.Is(err, errIPHoleBusy):
 				return nil, newError(codeConflict, err.Error()+"; ask again after it")
 			case err != nil:
