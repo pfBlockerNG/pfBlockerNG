@@ -807,12 +807,14 @@ $section->addInput(new Form_Input(
 	. 'HAProxy may also pass an <code>alias</code> argument per message to narrow one frontend to a single alias.');
 
 $coreListen = ($pconfig['spoa_listen'] ?? '') !== '' ? (string) $pconfig['spoa_listen'] : PFB_CORE_SPOA_DEFAULT_LISTEN;
+$crowdsecOn = PfbConfig::read('crowdsec/enable') === PfbToggle::On;
 $spoaSnippets = pfb_spoa_haproxy_snippets(
 	$coreListen,
-	// AppSec's arguments only while CrowdSec answers the listener
-	PfbConfig::read('crowdsec/enable') === PfbToggle::On && (string) PfbConfig::read('crowdsec/appsec_url') !== '',
+	// AppSec's arguments and the captcha only while CrowdSec answers the listener
+	$crowdsecOn && (string) PfbConfig::read('crowdsec/appsec_url') !== '',
 	(string) PfbConfig::read('crowdsec/appsec_timeout') ?: PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT,
-	(string) PfbConfig::read('crowdsec/appsec_failure_action') ?: 'passthrough'
+	(string) PfbConfig::read('crowdsec/appsec_failure_action') ?: 'passthrough',
+	$crowdsecOn && pfb_crowdsec_captcha_configured()
 );
 foreach (pfb_spoa_haproxy_snippet_fields($spoaSnippets) as $title => $html) {
 	$section->addInput(new Form_StaticText($title, $html));

@@ -89,6 +89,12 @@ function pfb_core_crowdsec_settings(): array {
 	];
 }
 
+/** Whether Core can serve a captcha (#4767): a known provider, its site key and this node's secret, as Core's projection reads them. */
+function pfb_crowdsec_captcha_configured(): bool {
+	$s = pfb_core_crowdsec_settings();
+	return $s['captchaProvider'] !== '' && $s['captchaSiteKey'] !== '' && $s['captchaSecret'] !== '';
+}
+
 /**
  * Why the bouncer does not run (D4, shown by D7), or NULL when it should: pfBlockerNG's master enable, the CrowdSec enable, and a key
  * stored on this node. The master enable is $pfb['enable'] once pfb_global() loaded it (a removal turns it off in its own process), else

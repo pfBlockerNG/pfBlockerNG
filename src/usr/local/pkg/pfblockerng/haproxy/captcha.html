@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<!-- pfBlockerNG (#4767): HAProxy serves this page with "http-request return ... lf-file", which reads it as a log-format string:
+     %[var(...)] is filled from pfBlockerNG Core's answer. Write a literal per cent sign as two. The provider's widget adds its answer
+     (<widget class>-response) to the form, which posts it to the same URL; Core checks it with the provider. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Checking your browser</title>
+<script src="%[var(txn.pfb.captcha_frontend_js)]" async defer></script>
+<style>
+body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; font-family: system-ui, sans-serif; background: #f4f5f7; color: #1f2933; }
+main { max-width: 32rem; padding: 2rem; background: #fff; border-radius: .75rem; box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
+h1 { margin-top: 0; font-size: 1.5rem; }
+@media (prefers-color-scheme: dark) { body { background: #111827; color: #e5e7eb; } main { background: #1f2937; } }
+</style>
+</head>
+<body>
+<main>
+<h1>One more step</h1>
+<p>This site's firewall asks you to prove you are not a robot before it lets requests from your network address through.</p>
+<form method="post" action="" id="pfb-captcha">
+<div class="%[var(txn.pfb.captcha_frontend_key)]" data-sitekey="%[var(txn.pfb.captcha_site_key)]" data-callback="pfbCaptchaSolved"></div>
+<noscript><p>Enable JavaScript to solve the challenge.</p></noscript>
+</form>
+</main>
+<script>
+function pfbCaptchaSolved() {
+	document.getElementById('pfb-captcha').submit();
+}
+</script>
+</body>
+</html>
