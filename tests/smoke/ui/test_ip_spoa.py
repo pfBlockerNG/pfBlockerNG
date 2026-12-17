@@ -79,7 +79,7 @@ def test_ip_spoa_controls_and_snippet_render(webui: WebUI) -> None:
 
 
 @pytest.mark.ui_e2e
-def test_ip_spoa_save_updates_config_and_rc_script(webui: WebUI, ip_spoa_state: helpers.SmokeVM) -> None:
+def test_ip_spoa_save_applies_the_lists_without_a_restart(webui: WebUI, ip_spoa_state: helpers.SmokeVM) -> None:
     vm = ip_spoa_state
     pid = helpers.pfb_core_pid(vm)
     assert pid, "one pfb-core runs"
