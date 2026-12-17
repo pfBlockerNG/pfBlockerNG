@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -88,5 +89,25 @@ func TestASiteKeyThePageCannotHoldTurnsTheCaptchaOff(t *testing.T) {
 		if st := newSPOAState(&cfg, slog.New(slog.DiscardHandler)); st.captcha != nil {
 			t.Errorf("site key %q: captcha set up", key)
 		}
+	}
+}
+
+// A client through AppSec's own captcha is asked of AppSec once per request, not again after its cookie lets it through.
+func TestAClientThroughAppSecsCaptchaIsAskedOfAppSecOnce(t *testing.T) {
+	var hits atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"action":"captcha","http_status":403}`))
+	}))
+	defer ts.Close()
+	h := newCaptchaHarness(t, filepath.Join(t.TempDir(), "captcha.key"))
+	h.d.spoa.appSec = newAppSecClient(ts.URL, "k", 500*time.Millisecond, "passthrough", slog.New(slog.DiscardHandler))
+
+	pending := h.ask("203.0.113.7", "GET", "", "", true)["captcha_cookie"].String
+	passed := h.ask("203.0.113.7", "POST", cookiePair(pending), "cf-turnstile-response=good", true)["captcha_cookie"].String
+	before := hits.Load()
+	if v := h.ask("203.0.113.7", "GET", cookiePair(passed), "", true); v["remediation"].String != "allow" || hits.Load()-before != 1 {
+		t.Errorf("through AppSec's captcha: remediation %q, AppSec asked %d times; want allow after one ask", v["remediation"].String, hits.Load()-before)
 	}
 }
