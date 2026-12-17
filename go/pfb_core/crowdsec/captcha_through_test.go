@@ -30,8 +30,9 @@ func TestAClientThroughItsCaptchaIsNotCountedBlocked(t *testing.T) {
 		}}, false)
 	}
 
-	if _, blocked := get(""); !blocked || h.d.spoa.blocked.Load() != 1 {
-		t.Fatalf("captcha served: blocked %v, counted %d; want blocked and counted once", blocked, h.d.spoa.blocked.Load())
+	if _, blocked := get(""); !blocked || h.d.spoa.blocked.Load() != 1 || h.d.spoa.appsecBlocked.Load() != 0 {
+		t.Fatalf("captcha served: blocked %v, counted %d, of these by AppSec %d; want blocked, counted once and not as AppSec's",
+			blocked, h.d.spoa.blocked.Load(), h.d.spoa.appsecBlocked.Load())
 	}
 	passed := h.ask("192.0.2.50", "POST", "", "cf-turnstile-response=good", true)["captcha_cookie"].String
 	counted := h.d.spoa.blocked.Load()
