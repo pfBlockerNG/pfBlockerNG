@@ -157,6 +157,7 @@ EOF;	// the empty line ends the text with a newline: HAProxy refuses an SPOE fil
 	$backend = <<<EOF
 backend be_pfb_spoa
     mode tcp
+    option spop-check
     timeout connect 1s
     timeout server  35s
     server pfb-core {$addr} check

@@ -72,6 +72,16 @@ final class SpoaTest extends TestCase
 	}
 
 	/**
+	 * #4771: a plain TCP health check ends in a reset that Core counts as an error; an SPOP check is a HELLO Core answers.
+	 */
+	public function testHaproxyBackendHealthChecksWithSpop(): void
+	{
+		foreach (['127.0.0.1:10090', 'unix:/var/run/pfb_core/spoa.sock'] as $addr) {
+			$this->assertMatchesRegularExpression('/^    option spop-check$/m', pfb_spoa_haproxy_snippets($addr)['haproxy_backend']);
+		}
+	}
+
+	/**
 	 * #4387: HAProxy refused the generated text: send-spoe-group needs the agent to list the group, and every named ACL must be
 	 * declared in the pasted text itself or predefined by HAProxy (pfSense's HAProxy package writes the GUI's ACLs after "Advanced pass thru").
 	 */
