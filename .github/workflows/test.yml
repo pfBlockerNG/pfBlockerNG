@@ -472,6 +472,19 @@ jobs:
             go_gate go
         run: $CI_RUN bash -ec "$GATE"
 
+      - name: Live nftables tests (pfb_nft_outpost, in a network namespace of their own)
+        # The ci container may not make a network namespace, so TestLiveNftables skips in the Go gate above: the ci image
+        # builds its test binary, and the runner runs it as root. The canary leads: a skipped run must fail the check.
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends nftables
+          $CI_RUN bash -ec 'cd go && CGO_ENABLED=0 go test -c -o ../nft-live.test ./pfb_nft_outpost'
+          passed() { grep -q '^--- PASS: TestLiveNftables ' "$1"; }
+          printf -- '--- SKIP: TestLiveNftables (0.00s)\n' > "$RUNNER_TEMP/canary.log"
+          if passed "$RUNNER_TEMP/canary.log"; then echo "red canary failed: a skipped live run passed the check"; exit 1; fi
+          set -o pipefail
+          sudo ./nft-live.test -test.run '^TestLiveNftables$' -test.v -test.count=1 2>&1 | tee nft-live.log
+          passed nft-live.log
+
   shell-tests:
     name: shellspec (POSIX sh)
     runs-on: ubuntu-latest
