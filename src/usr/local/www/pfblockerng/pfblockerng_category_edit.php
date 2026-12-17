@@ -324,7 +324,7 @@ include_once('head.inc');
 
 // Collect pre/post processing scripts
 $list_prefix = ($gtype == 'ipv4' || $gtype == 'ipv6') ? 'ip' : 'dnsbl';
-// issue #4454: the scripts Core keeps, its built-ins and the admin's; the list's own while Core does not answer
+// issue #4454: the scripts Core keeps, its built-ins and the admin's, and the list's own
 $pfb_script_row = PfbConfig::readSection("installedpackages/{$conf_type}/config")[$rowid] ?? [];
 ['pre' => $options_script_pre, 'post' => $options_script_post] = pfb_list_script_options($list_prefix, pfb_list_scripts_core(),
     is_array($pfb_script_row) ? $pfb_script_row : []);

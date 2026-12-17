@@ -198,7 +198,7 @@ it binds no SPOA listener. It asks no Outpost for the platform document.
 | `GeoLookup` | `address` | `{"country", "asn"}`: the ISO code the GeoIP database holds for the address, and the record of the ASN database as one text (`ASN:  AS64500 \| domain:  example.com \| name:  Example Inc. \|`); `""` for what they do not hold, and for a database that is not there. Read-only; only in a Core with `--log-dir` and `--db-dir` (issue #4724) |
 | `ListListScripts` | none | `{"scripts": [{"name", "builtin"}]}`: the list scripts Core keeps, the built-ins in its share (`builtin` true) first, then the admin's, each sorted by name; an admin script a built-in shadows is not listed. Read-only (issue #4454) |
 | `ReadListScript` | `name` | `{"name", "builtin", "content"}`: the script a feed's bare `name` finds; `not_found` for none. Read-only |
-| `SaveListScript` | `requestId`, `name`, `content` | `{}`: the admin's script `name` holds `content` (a shell or Python script executable, a Starlark one only read), written whole; `conflict` for a built-in's name |
+| `SaveListScript` | `requestId`, `name`, `content`, `create` (optional, default false) | `{}`: the admin's script `name` holds `content` (a shell or Python script executable, a Starlark one only read), written whole; `conflict` for a built-in's name, and with `create` true also for a name the admin already has, which keeps its content |
 | `DeleteListScript` | `requestId`, `name` | `{}`: the admin's script is gone; `not_found` for none, `conflict` for a built-in |
 | `CheckFeedURL` | `url`, `rsync` (optional boolean: the feed's format is rsync) | `{"allowed": bool, "reason"}`: whether a feed download would accept `url`, by the download's own gate (`feedfetch.Policy.Check`) over the `ingest` and `schedule` projections' feed-host policy; `reason`, only on a refusal, says why. Literal hosts are vetted as written, names are resolved by Core. Read-only; only in a Core started with `--update-loop` (issue #4510) |
 
@@ -2009,12 +2009,14 @@ format character; anything else is `invalid_argument` (`name`). A feed stores th
 the move.
 
 On pfSense, the Edit List Scripts page calls these methods, and the IP and DNSBL list pages offer the names
-`ListListScripts` gives; while Core does not answer, a list page offers the scripts the list already names, so saving
-it keeps them. The package resync, and the quarter-hour maintenance for a Core that answered late, send the scripts 4.0 kept
-(`/usr/local/pkg/pfblockerng/list_scripts/`, then `/usr/local/pkg/pfblockerng/`) through `SaveListScript` and remove each
-one Core saved, with the copy 4.0 shadowed; a name Core already keeps is never sent again, so each moves once
-(`pfb_list_scripts_import()`, pinned by `ListScriptImportTest` and `ListScriptImportOnceTest`). Only the scripts move: a
-helper file a 4.0 script ran beside it does not.
+`ListListScripts` gives and the scripts the list already names, so saving a list keeps them while Core does not answer or
+does not have them yet. The page's Create and the import below pass `create`, so neither replaces a script saved since
+Core was asked for its list. The package resync, and the quarter-hour maintenance for a Core that answered late, send the
+scripts 4.0 kept (`/usr/local/pkg/pfblockerng/list_scripts/`, then `/usr/local/pkg/pfblockerng/`) through
+`SaveListScript` and remove each one Core saved, with the copy 4.0 shadowed; a name Core already keeps is never sent
+again, so each moves once. A name the admin saved while the import ran is a `conflict`: the 4.0 file stays, and the next
+run removes it (`pfb_list_scripts_import()`, pinned by `ListScriptImportTest`, `ListScriptImportOnceTest` and
+`ListScriptCreateTest`). Only the scripts move: a helper file a 4.0 script ran beside it does not.
 
 ## Logs
 

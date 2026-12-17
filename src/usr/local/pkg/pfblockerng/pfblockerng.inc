@@ -13018,20 +13018,20 @@ function pfb_list_scripts_core(?callable $call = NULL, ?callable $sleep = NULL):
 	}
 }
 
-/** Issue #4454: Core saves list script $name; NULL, or why it did not. */
-function pfb_list_script_save(callable $call, string $name, string $content): ?string
+/** Issue #4454: Core's answer to saving list script $name; with $create, a conflict when the admin already has that name. */
+function pfb_list_script_save(callable $call, string $name, string $content, bool $create): array
 {
-	return pfb_update_core_failure($call('SaveListScript', ['requestId' => bin2hex(random_bytes(16)), 'name' => $name,
-		'content' => $content], NULL, PFB_CORE_PAGE_TIMEOUT));
+	return $call('SaveListScript', ['requestId' => bin2hex(random_bytes(16)), 'name' => $name, 'content' => $content,
+		'create' => $create], NULL, PFB_CORE_PAGE_TIMEOUT);
 }
 
 /**
  * Issue #4454: the pre- and post-scripts a list of kind $prefix (ip, dnsbl) may name, as select options: the ones Core lists
- * ($scripts), or, while Core does not answer (NULL), the ones the list $row already names, so saving it keeps them.
+ * ($scripts; NULL: it did not answer) and the ones the list $row already names, so saving it keeps them.
  */
 function pfb_list_script_options(string $prefix, ?array $scripts, array $row): array
 {
-	$names = $scripts === NULL ? [(string) ($row['script_pre'] ?? ''), (string) ($row['script_post'] ?? '')] : array_keys($scripts);
+	$names = [...array_keys($scripts ?? []), (string) ($row['script_pre'] ?? ''), (string) ($row['script_post'] ?? '')];
 	$options = ['pre' => [], 'post' => []];
 	foreach ($names as $name) {
 		foreach (['pre', 'post'] as $when) {
@@ -13046,8 +13046,8 @@ function pfb_list_script_options(string $prefix, ?array $scripts, array $row): a
 /**
  * Issue #4454: 4.0 kept the admin's list scripts in $dirs; the package resync (and the quarter-hour maintenance, for a Core that
  * answered late) sends each to Core (SaveListScript) and removes it, with every copy 4.0 shadowed, so it moves once. A name Core
- * already keeps is never sent again: the copies are removed. A file Core does not take (no UTF-8, a built-in's name) stays, logged
- * by the resync (a $sleep given) and retried quietly by the maintenance.
+ * already keeps is never sent again: the copies are removed; one saved meanwhile is a conflict, left to the next run. A file Core
+ * does not take (no UTF-8, a built-in's name) stays, logged by the resync (a $sleep given) and retried quietly by the maintenance.
  */
 function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL, array $dirs = PFB_LIST_SCRIPT_IMPORT_DIRS): void {
 	$call ??= 'pfb_core_call';
@@ -13069,7 +13069,7 @@ function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL
 		$done = 'is already in pfBlockerNG Core: removed the 4.0 copy';
 		if (($kept[$name] ?? TRUE) === TRUE) {	// not yet one of the admin's in Core
 			$content = @file_get_contents($paths[0]);
-			$failure = is_string($content) && mb_check_encoding($content, 'UTF-8') ? pfb_list_script_save($call, $name, $content)
+			$failure = is_string($content) && mb_check_encoding($content, 'UTF-8') ? pfb_update_core_failure(pfb_list_script_save($call, $name, $content, TRUE))
 			    : 'it cannot be read, or is not UTF-8';
 			$done = 'moved into pfBlockerNG Core';
 		}

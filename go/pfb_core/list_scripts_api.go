@@ -137,6 +137,7 @@ func (s listScripts) wrap(methods map[string]method) {
 			RequestID string `json:"requestId"`
 			Name      string `json:"name"`
 			Content   string `json:"content"`
+			Create    bool   `json:"create"` // refuse a name the admin already has
 		}
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
@@ -152,7 +153,9 @@ func (s listScripts) wrap(methods map[string]method) {
 		if strings.HasSuffix(name, ".star") {
 			mode = 0o644
 		}
-		if err := writeScript(s.admin, name, p.Content, mode); err != nil {
+		if err := writeScript(s.admin, name, p.Content, mode, p.Create); p.Create && errors.Is(err, fs.ErrExist) {
+			return nil, newError(codeConflict, "a list script has that name")
+		} else if err != nil {
 			return nil, newError(codeUnavailable, "the list script cannot be saved: "+err.Error())
 		}
 		return struct{}{}, nil
@@ -181,8 +184,9 @@ func (s listScripts) wrap(methods map[string]method) {
 	}}
 }
 
-// writeScript writes content to dir/name through a temporary file renamed over it, so an Update never runs half a script.
-func writeScript(dir, name, content string, mode os.FileMode) error {
+// writeScript writes content to dir/name through a temporary file renamed over it, so an Update never runs half a script. With
+// create the file is linked there instead, which fails with fs.ErrExist when dir already has name.
+func writeScript(dir, name, content string, mode os.FileMode, create bool) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -200,10 +204,14 @@ func writeScript(dir, name, content string, mode os.FileMode) error {
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	if err == nil {
-		err = os.Rename(f.Name(), filepath.Join(dir, name))
+	place := os.Rename
+	if create {
+		place = os.Link
 	}
-	if err != nil {
+	if err == nil {
+		err = place(f.Name(), filepath.Join(dir, name))
+	}
+	if err != nil || create {
 		os.Remove(f.Name())
 	}
 	return err
