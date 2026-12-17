@@ -41,7 +41,7 @@ final class SpoaTest extends TestCase
 		$this->assertSame(1, substr_count($tcp['spoe'], 'spoe-agent '), $tcp['spoe']);
 		$this->assertSame(1, substr_count($tcp['spoe'], 'spoe-message '), $tcp['spoe']);
 		$this->assertStringContainsString('option var-prefix pfb', $tcp['spoe']);
-		$this->assertStringContainsString("spoe-message pfb-check\n    args src-ip=src\n", $tcp['spoe'] . "\n");
+		$this->assertStringContainsString("spoe-message pfb-check\n    args src-ip=src\n", $tcp['spoe']);
 		$this->assertStringContainsString('timeout processing 100ms', $tcp['spoe']);
 		$this->assertSame(1, substr_count($tcp['haproxy_backend'], 'backend '), $tcp['haproxy_backend']);
 		$this->assertStringContainsString('server pfb-core 127.0.0.1:10090 check', $tcp['haproxy_backend']);
@@ -60,11 +60,20 @@ final class SpoaTest extends TestCase
 		$this->assertStringContainsString('args src-ip=src method=method', $unixAppSec['spoe']);
 		$this->assertStringContainsString('timeout processing 2250ms', $unixAppSec['spoe']);
 		$this->assertStringContainsString('var(txn.pfb.error) -m found', $unixAppSec['haproxy_frontend']);
+		$this->assertStringContainsString("    option dontlog-normal\n", $tcp['spoe'], 'one log line per request otherwise');
+	}
+
+	public function testHaproxyBackendOutlastsTheLongestCheck(): void
+	{
+		$longest = pfb_spoa_haproxy_snippets('127.0.0.1:10090', TRUE, '30s');
+		$this->assertSame(1, preg_match('/timeout processing (\d+)ms/', $longest['spoe'], $processing));
+		$this->assertSame(1, preg_match('/timeout server +(\d+)s/', $longest['haproxy_backend'], $server));
+		$this->assertGreaterThan((int) $processing[1], (int) $server[1] * 1000);
 	}
 
 	/**
 	 * #4387: HAProxy refused the generated text: send-spoe-group needs the agent to list the group, and every named ACL must be
-	 * declared in the pasted text itself (pfSense's HAProxy package writes the GUI's ACLs after "Advanced pass thru").
+	 * declared in the pasted text itself or predefined by HAProxy (pfSense's HAProxy package writes the GUI's ACLs after "Advanced pass thru").
 	 */
 	public function testHaproxySnippetNamesOnlyWhatItDeclares(): void
 	{
@@ -94,6 +103,7 @@ final class SpoaTest extends TestCase
 	public function testHaproxySnippetFieldsSeparateTheDestinations(): void
 	{
 		$snippets = pfb_spoa_haproxy_snippets('127.0.0.1:10090', TRUE, '2s', 'deny');
+		$titles = array_keys(pfb_spoa_haproxy_snippet_fields($snippets));
 		$fields = array_values(pfb_spoa_haproxy_snippet_fields($snippets));
 		$destinations = [
 			['spoe', '/usr/local/etc/spoe-pfb.conf'],
@@ -107,7 +117,7 @@ final class SpoaTest extends TestCase
 			$this->assertStringContainsString('readonly', $m[2]);
 			$this->assertStringNotContainsString('name=', $m[2]);
 			$this->assertSame($snippets[$key], html_entity_decode($m[3], ENT_QUOTES, 'UTF-8'));
-			$this->assertStringContainsString('<button type="button"', $m[4]);
+			$this->assertStringContainsString('<button type="button" title="' . $titles[$i] . '"', $m[4], 'tells the Copy buttons apart');
 		}
 	}
 

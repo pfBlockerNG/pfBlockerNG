@@ -153,6 +153,7 @@ spoe-agent pfb-agent
     timeout processing {$processing}
     use-backend be_pfb_spoa
     log global
+    option dontlog-normal
 
 spoe-group pfb-check
     messages pfb-check
@@ -166,7 +167,7 @@ EOF;	// the empty line ends the text with a newline: HAProxy refuses an SPOE fil
 backend be_pfb_spoa
     mode tcp
     timeout connect 1s
-    timeout server  30s
+    timeout server  35s
     server pfb-core {$addr} check
 EOF;
 
@@ -178,6 +179,7 @@ EOF;
 	$spoeFile = PFB_SPOA_HAPROXY_SPOE_FILE;
 	$frontend = <<<EOF
 # Behind Cloudflare, check the client and not the proxy: put Cloudflare's ranges in the acl and uncomment both lines.
+# Every later rule of this frontend then sees the client as the source too.
 #acl pfb_cloudflare src 192.0.2.0/24 2001:db8::/32
 #http-request set-src req.hdr_ip(CF-Connecting-IP) if pfb_cloudflare
 
@@ -206,18 +208,18 @@ function pfb_spoa_haproxy_snippet_fields(array $snippets): array {
 	$fields = [];
 	foreach ([
 		'spoe'             => [gettext('HAProxy SPOE file'), sprintf(gettext('Do this first: save as %s with <strong>Diagnostics &gt; Edit File</strong>, '
-		    . 'on each firewall of an HA pair. Keep the empty last line, which HAProxy needs.'),
+		    . 'on each firewall of an HA pair, and again after restoring a configuration backup. Keep the empty last line, which HAProxy needs.'),
 		    '<code>' . PFB_SPOA_HAPROXY_SPOE_FILE . '</code>')],
 		'haproxy_backend'  => [gettext('HAProxy backend'), gettext('Add at the end of <strong>Services &gt; HAProxy &gt; Settings &gt; '
-		    . 'Global Advanced pass thru &gt; Custom options</strong>.')],
+		    . 'Global Advanced pass thru &gt; Custom options</strong>, in place of any earlier be_pfb_spoa backend.')],
 		'haproxy_frontend' => [gettext('HAProxy frontend'), gettext('Add to <strong>Services &gt; HAProxy &gt; Frontend &gt; Edit &gt; '
-		    . 'Advanced pass thru</strong> of each HTTP frontend to protect.')],
+		    . 'Advanced pass thru</strong> of each HTTP frontend to protect. For a shared frontend, add it to the primary frontend.')],
 	] as $key => [$title, $where]) {
 		$fields[$title] = '<p>' . $where . '</p>'
 		    . '<textarea class="form-control pfb-spoa-snippet" style="font-family:monospace;" wrap="off" readonly rows="'
 		    . (substr_count($snippets[$key], "\n") + 2) . '" aria-label="' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '">'
 		    . htmlspecialchars($snippets[$key], ENT_QUOTES, 'UTF-8') . '</textarea>'
-		    . '<button type="button" class="btn btn-sm btn-info" onclick="this.previousElementSibling.select(); '
+		    . '<button type="button" title="' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '" class="btn btn-sm btn-info" onclick="this.previousElementSibling.select(); '
 		    . 'if (document.execCommand(\'copy\')) { this.textContent = this.dataset.copied; }" data-copied="'
 		    . htmlspecialchars(gettext('Copied'), ENT_QUOTES, 'UTF-8') . '">' . gettext('Copy') . '</button>';
 	}
