@@ -107,6 +107,9 @@ trait SyncPolicyFixtureTrait
 			'ip/spoa_enable',
 			'ip/spoa_listen',
 			'crowdsec/appsec_timeout',
+
+			// issue #4767: each node keeps its own captcha provider secret
+			'crowdsec/captcha_secret',
 		]);
 	}
 
@@ -119,6 +122,7 @@ trait SyncPolicyFixtureTrait
 			'ip/asn_token'       => 'a1b2c3d4e5f607',
 			'dnsbl/top1m_token'  => 'eyJhbGciOiJIUzI1NiJ9.cf-top1m.Q3J5cHRv',
 			'crowdsec/api_key'   => 'Hq7-cs_bouncer.KEY~4f1e9a0b2c',
+			'crowdsec/captcha_secret' => '0x4AAAAAAA-captcha_SECRET.9d2e',
 		];
 	}
 

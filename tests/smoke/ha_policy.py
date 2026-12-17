@@ -289,13 +289,14 @@ UNSEEDED_LOCAL_KEYS = {
     f"{GEN}/pfb_dns_listen_added": "the apply pass's own record of addresses it inserted; a seeded value would make a later disable remove a server the pass did not add",
     **{
         f"{CROWDSEC}/{leaf}": "the CrowdSec bouncer stays off in this harness, so its node-local settings change nothing; "
-        "tests/php/CrowdsecSyncTest.php pins that they never travel (#4071, #4309)"
+        "tests/php/CrowdsecSyncTest.php and SyncPolicyTransportTest.php pin that they never travel (#4071, #4309, #4767)"
         for leaf in (
             "api_key",
             "log_level",
             "rules_all_interfaces",
             "rules_interfaces",
             "appsec_timeout",
+            "captcha_secret",
         )
     },
     **{
