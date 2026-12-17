@@ -57,8 +57,14 @@ Core started itself is repaired the same way.
 
 **Bounds.** A request runs at most 90 seconds from its turn, the wait for the lock included, which is under Core's own
 two-minute wait for it. Each `nft` run is bounded to one minute and killed when it overruns. When Core hangs up (it gave
-up, or the bouncer stopped), the request ends at once: if it has not taken the lock yet, or its `nft` has not returned,
-it changes nothing, and its `nft` is killed. The answer's write is bounded to 10 seconds.
+up, or the bouncer stopped), the request ends soon after, and its `nft` is killed. The hang-up is noticed while the
+request runs, not before it starts: a request Core already gave up on may still take the lock, and its `nft` run may
+still start. The answer's write is bounded to 10 seconds.
+
+A killed `nft`, by a hang-up or by its bound, may already have committed its batch. The set then holds the new body and
+the file the old one, until Core's next reconcile replaces the set again or the platform's next load fills it from the
+file: the same window as a crash between the refill and the file write. Core's next reconcile also repairs a set that a
+request it gave up on changed.
 
 Refused for now, each in the form Core reads its answer in:
 

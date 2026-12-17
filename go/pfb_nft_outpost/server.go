@@ -25,12 +25,15 @@ import (
 
 const (
 	// requestWait bounds a request from its turn on, lock wait included: under Core's own wait for it (tablesWait, 2 min),
-	// so a request Core gave up on ends soon after. Core's hang-up ends it at once.
+	// so a request Core gave up on ends soon after. Core's hang-up ends it once noticed.
 	requestWait = 90 * time.Second
 	nftWait     = time.Minute            // bounds each nft run, as pfctl's on pfSense
 	answerWait  = 10 * time.Second       // bounds writing the answer
 	lockPoll    = 100 * time.Millisecond // how often a request tries the set lock again while another holds it
 	chunk       = 10000                  // the elements of one add element statement
+	// reapWait bounds waiting for nft's output after nft ends or is killed, when a child it left still holds the pipe:
+	// long enough to read what nft wrote, short against requestWait.
+	reapWait = 10 * time.Second
 )
 
 // server answers Core's tables requests, one at a time, in arrival order.
@@ -60,7 +63,7 @@ func runNft(path string) func(context.Context, []byte, ...string) ([]byte, error
 	return func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, path, args...)
 		cmd.Stdin = bytes.NewReader(stdin)
-		cmd.WaitDelay = answerWait // a child left holding its output does not hold the request
+		cmd.WaitDelay = reapWait // a child left holding its output does not hold the request
 		return cmd.CombinedOutput()
 	}
 }
