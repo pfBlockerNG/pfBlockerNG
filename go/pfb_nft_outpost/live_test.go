@@ -79,12 +79,12 @@ func TestLiveNftables(t *testing.T) {
 	var gated atomic.Bool
 	inNft, release := make(chan struct{}), make(chan struct{})
 	real := runNft(nftPath)
-	s := newServer(dir, "inet andaru", uint32(os.Getuid()), func(stdin []byte, args ...string) ([]byte, error) {
+	s := newServer(dir, "inet andaru", uint32(os.Getuid()), func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
 		if gated.Load() {
 			inNft <- struct{}{}
 			<-release
 		}
-		return real(stdin, args...)
+		return real(ctx, stdin, args...)
 	}, t.Logf)
 	s.peerUID = peercred.UID
 	waiting := make(chan struct{}, 1)
@@ -148,7 +148,7 @@ func TestLiveNftables(t *testing.T) {
 
 	// The platform loads the table from the files, under the set lock, while replaces go on: the kernel never ends with an
 	// older body than the last replace answered.
-	load := func(lock *os.File) {
+	load := func() { // under the lock the caller holds
 		body, err := os.ReadFile(filepath.Join(dir, "crowdsec_v4"))
 		if err != nil {
 			t.Error(err)
@@ -161,7 +161,6 @@ func TestLiveNftables(t *testing.T) {
 		if out, err := nftInput(nftPath, "table inet andaru\ndelete table inet andaru\ntable inet andaru {\n\t"+set+"\n}\n"); err != nil {
 			t.Errorf("the platform's load: %v: %s", err, out)
 		}
-		_ = lock.Close()
 	}
 	// The platform takes the lock first: the replace waits, the load commits the file before it, then the replace refills.
 	lock := holdLock(t, dir)
@@ -177,8 +176,9 @@ func TestLiveNftables(t *testing.T) {
 	}
 	replaceAsync("203.0.113.6\n")
 	<-waiting
-	load(lock)
-	kernelIs("crowdsec_v4", "203.0.113.5") // the load ran before the replace's refill, holding the last replace answered
+	load()
+	kernelIs("crowdsec_v4", "203.0.113.5") // the load, still holding the lock, committed the last replace answered
+	_ = lock.Close()
 	if err := <-replaced; err != nil {
 		t.Fatalf("replace = %v", err)
 	}
@@ -205,8 +205,9 @@ func TestLiveNftables(t *testing.T) {
 	if err := <-locked; err != nil {
 		t.Fatal(err)
 	}
-	load(lock)
+	load()
 	kernelIs("crowdsec_v4", "203.0.113.7")
+	_ = lock.Close()
 
 	// No table at all, as under a factory or deny-all filter: a replace ends well and keeps the file; neither set exists.
 	nftRun(t, nftPath, "delete table inet andaru\n")

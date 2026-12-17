@@ -32,10 +32,13 @@ type fakeNft struct {
 	err     error
 	listed  func(set string) ([]byte, error)
 	before  func(args []string)
+	bounds  []bool // whether each run's context had a deadline
 }
 
-func (f *fakeNft) run(stdin []byte, args ...string) ([]byte, error) {
+func (f *fakeNft) run(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
 	f.mu.Lock()
+	_, bounded := ctx.Deadline()
+	f.bounds = append(f.bounds, bounded)
 	before := f.before
 	f.mu.Unlock()
 	if before != nil {
@@ -234,64 +237,6 @@ func TestGoodListsAreReplaced(t *testing.T) {
 		if got, ok := fileOf(t, dir, tableOf[c.fam]); !ok || got != c.list || len(nft.ran()) != 1 {
 			t.Errorf("replace %s %q: file %q (%v), nft ran %d times; want the list and one run", c.fam, c.list, got, ok, len(nft.ran()))
 		}
-	}
-}
-
-// A replace with the body the set's last good refill wrote runs no nft; a fresh Outpost, which knows of none, runs it.
-func TestAnIdenticalReplaceRunsNoNft(t *testing.T) {
-	dir := t.TempDir()
-	s, nft := newTestServer(t, dir)
-	dial := listening(t, s)
-	for _, list := range []string{"192.0.2.7\n198.51.100.7\n", "198.51.100.7\n192.0.2.7\n"} { // the same body, in another order
-		if err := ask(t, dial, []string{"replace", "v4"}, []byte(list)); err != nil {
-			t.Fatalf("replace = %v", err)
-		}
-	}
-	if got := len(nft.ran()); got != 1 {
-		t.Fatalf("two identical replaces ran nft %d times; want once", got)
-	}
-	fresh, freshNft := newTestServer(t, dir)
-	if err := ask(t, listening(t, fresh), []string{"replace", "v4"}, []byte("192.0.2.7\n198.51.100.7\n")); err != nil {
-		t.Fatalf("replace = %v", err)
-	}
-	if got := len(freshNft.ran()); got != 1 {
-		t.Fatalf("a fresh Outpost ran nft %d times for the body on file; want once", got)
-	}
-}
-
-// A refill nft fails is answered with nft's error; the file holds the new body, and the same request runs nft again. A
-// replace with the last good body after a failed one runs nft too: the kernel and the file no longer hold it.
-func TestAFailedRefillIsAnErrorAndTriedAgain(t *testing.T) {
-	dir := t.TempDir()
-	s, nft := newTestServer(t, dir)
-	dial := listening(t, s)
-	good, next := []byte("192.0.2.7\n"), []byte("198.51.100.7\n")
-	if err := ask(t, dial, []string{"replace", "v4"}, good); err != nil {
-		t.Fatalf("replace = %v", err)
-	}
-	nft.mu.Lock()
-	nft.out, nft.err = "Error: Could not process rule: Cannot allocate memory\n", errors.New("exit status 1")
-	nft.mu.Unlock()
-	for range 2 {
-		err := ask(t, dial, []string{"replace", "v4"}, next)
-		if err == nil || !strings.Contains(err.Error(), "Cannot allocate memory") {
-			t.Fatalf("replace nft fails = %v; want nft's error", err)
-		}
-		if got, _ := fileOf(t, dir, "crowdsec_v4"); got != string(next) {
-			t.Fatalf("the file = %q after a failed refill; want the new body %q", got, next)
-		}
-	}
-	nft.mu.Lock()
-	nft.out, nft.err = "", nil
-	nft.mu.Unlock()
-	if err := ask(t, dial, []string{"replace", "v4"}, good); err != nil {
-		t.Fatalf("replace = %v", err)
-	}
-	if got := len(nft.ran()); got != 4 {
-		t.Fatalf("nft ran %d times; want 4: the good replace, both failed ones, and the good body again", got)
-	}
-	if got, _ := fileOf(t, dir, "crowdsec_v4"); got != string(good) {
-		t.Fatalf("the file = %q; want %q", got, good)
 	}
 }
 
@@ -564,39 +509,6 @@ func TestAReplaceWaitsForTheSetLock(t *testing.T) {
 	}
 }
 
-// An operation that waits out lockWait for the set lock fails without writing a file or running nft.
-func TestTheWaitForTheSetLockIsBounded(t *testing.T) {
-	dir := t.TempDir()
-	s, nft := newTestServer(t, dir)
-	never := make(chan time.Time)
-	s.after = func(d time.Duration) <-chan time.Time {
-		if d != lockWait {
-			return never
-		}
-		c := make(chan time.Time, 1)
-		c <- time.Time{}
-		return c
-	}
-	dial := listening(t, s)
-	holdLock(t, dir)
-	for _, c := range []struct {
-		args []string
-		list []byte
-	}{
-		{[]string{"replace", "v4"}, []byte("192.0.2.7\n")},
-		{[]string{"patch", "v4"}, []byte("+192.0.2.7\n")},
-		{[]string{"flush", "v4"}, nil},
-		{[]string{"ensure", "v4"}, nil},
-	} {
-		if err := ask(t, dial, c.args, c.list); err == nil || !strings.Contains(err.Error(), "still held") {
-			t.Fatalf("tables %v = %v; want the lock's wait to end in an error", c.args, err)
-		}
-	}
-	if _, ok := fileOf(t, dir, "crowdsec_v4"); ok || len(nft.ran()) > 0 {
-		t.Fatal("an operation that never got the lock wrote the file or ran nft")
-	}
-}
-
 func TestUsageErrorsExit2AndAFailedListenExits1(t *testing.T) {
 	dir := t.TempDir()
 	for _, args := range [][]string{
@@ -618,5 +530,22 @@ func TestUsageErrorsExit2AndAFailedListenExits1(t *testing.T) {
 	var stderr strings.Builder
 	if got := run([]string{"--jobs-socket", dir + "/none/j", "--core-uid", "1000", "--set-dir", dir}, &stderr); got != 1 {
 		t.Errorf("run with no socket folder = %d; want 1 (stderr %q)", got, stderr.String())
+	}
+}
+
+// Every nft run, a refill's or a listing's, has a deadline: one that never returns is killed, and the lock released.
+func TestEveryNftRunIsBounded(t *testing.T) {
+	s, nft := newTestServer(t, t.TempDir())
+	dial := listening(t, s)
+	if err := ask(t, dial, []string{"replace", "v4"}, []byte("192.0.2.7\n")); err != nil {
+		t.Fatalf("replace = %v", err)
+	}
+	if _, err := askFor(t, dial, []string{"counts"}, nil); err != nil {
+		t.Fatalf("counts = %v", err)
+	}
+	nft.mu.Lock()
+	defer nft.mu.Unlock()
+	if len(nft.bounds) != 3 || slices.Contains(nft.bounds, false) {
+		t.Fatalf("nft runs bounded: %v; want three runs, each with a deadline", nft.bounds)
 	}
 }

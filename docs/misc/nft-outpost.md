@@ -41,14 +41,24 @@ the names the pfSense Outpost gives its pf tables and the platform declares.
 
 Every change refills the set whole:
 
-1. Each line of the list is checked first (see the format below); one bad line refuses the whole request, and neither
-   the file nor the set changes.
-2. When the new file's sha256 equals the body of the set's last refill that ended well in this run, the request is
-   answered at once.
-3. The Outpost takes the set lock, writes the file atomically, then runs `nft -f -` with the refill transaction.
-4. The answer is success when `nft` succeeds, or when its only errors say that the set or its table does not exist (the
-   set is not declared now; the platform fills it from the file when it declares it). Any other `nft` error is the
-   answer, and the next request runs `nft` again whatever its body.
+1. Each line of the list, and for `patch` each line kept from the file, is checked first (see the format below); one bad
+   line refuses the whole request, and neither the file nor the set changes.
+2. When the new body equals the body of the set's last refill in this run and that refill found the set missing, the
+   request is answered at once: the file holds it, and the platform fills the set from it when it declares it. Any other
+   refill runs `nft`, since the kernel's set may have lost what the file holds.
+3. The Outpost takes the set lock and runs `nft -f -` with the refill transaction.
+4. When `nft` succeeds, or when its only errors say that the set or its table does not exist (the set is not declared
+   now), the Outpost writes the file atomically and answers success. Any other `nft` error is the answer, and the file
+   keeps its old body.
+
+The file is written only after the refill, so after a failed refill it still holds the old body. `counts` then answers
+the old entries, which differ from what Core's bouncer holds, and Core's next reconcile replaces the set again: a refill
+Core started itself is repaired the same way.
+
+**Bounds.** A request runs at most 90 seconds from its turn, the wait for the lock included, which is under Core's own
+two-minute wait for it. Each `nft` run is bounded to one minute and killed when it overruns. When Core hangs up (it gave
+up, or the bouncer stopped), the request ends at once: if it has not taken the lock yet, or its `nft` has not returned,
+it changes nothing, and its `nft` is killed. The answer's write is bounded to 10 seconds.
 
 Refused for now, each in the form Core reads its answer in:
 
@@ -86,16 +96,22 @@ add element inet andaru crowdsec_v4 { 192.0.2.0/24, 192.0.2.7, 198.51.100.7 }
 `<set-dir>/lock` is taken with `flock(LOCK_EX)`. The Outpost creates it if it is missing, mode `0644`, and opens it
 read-only, so the platform can take it the same way whoever created it.
 
-- The Outpost holds it from before it writes the temporary file until `nft` returns, for every operation that changes a file. It waits
-  10 minutes at most for it, trying again every 100 ms; then the operation fails, and Core's retry covers it.
+- The Outpost holds it from before it runs `nft` until the file is written, for every operation that changes a file. It
+  tries it again every 100 ms while another holds it, within the request's bound; then the operation fails, and Core's
+  next reconcile covers it.
 - The platform holds it from before it reads the set files until its own `nft -f` that loads the table returns, in every
   path that replaces the table. The platform takes its own locks first; the Outpost takes only the set lock, so the two
   cannot deadlock.
 - A load therefore reads the newest file, or commits before the next refill starts. It never commits an older body over a
   newer refill.
 
-The file is written before the refill, so after a failed refill the file is newer than the kernel's set. The answer is
-an error, Core sends the request again, and the next platform load reads the newer file.
+## What the platform must do
+
+- Declare `crowdsec_v4` and `crowdsec_v6` (and, later, the `pfB_*` sets) with `flags interval; auto-merge`.
+- Fill each set from its file whenever it declares it or loads the table, under the lock. A missing or unreadable file
+  fills the set empty.
+- `counts` reads the entries from the files, not from the kernel. A set changed outside this contract, such as one an
+  administrator flushes by hand, goes unnoticed until the next change or load.
 
 ## Tests and measurements
 

@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -23,9 +24,13 @@ import (
 )
 
 const (
-	lockWait = 10 * time.Minute       // how long an operation waits for the set lock before it fails
-	lockPoll = 100 * time.Millisecond // how often it tries the lock again meanwhile
-	chunk    = 10000                  // the elements of one add element statement
+	// requestWait bounds a request from its turn on, lock wait included: under Core's own wait for it (tablesWait, 2 min),
+	// so a request Core gave up on ends soon after. Core's hang-up ends it at once.
+	requestWait = 90 * time.Second
+	nftWait     = time.Minute            // bounds each nft run, as pfctl's on pfSense
+	answerWait  = 10 * time.Second       // bounds writing the answer
+	lockPoll    = 100 * time.Millisecond // how often a request tries the set lock again while another holds it
+	chunk       = 10000                  // the elements of one add element statement
 )
 
 // server answers Core's tables requests, one at a time, in arrival order.
@@ -34,26 +39,28 @@ type server struct {
 	table   string // the nftables family and table, as "inet andaru"
 	coreUID uint32 // the one user id admitted
 	peerUID func(*net.UnixConn) (uint32, error)
-	nft     func(stdin []byte, args ...string) ([]byte, error) // runs nft with args and stdin: its output
+	nft     func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) // runs nft with args and stdin: its output
 	logf    func(string, ...any)
 	after   func(time.Duration) <-chan time.Time
 	waiting func() // an operation found the set lock held and waits for it
 	ops     turn.Queue
-	// lastGood is the sha256 of each set's body as the last refill that ended well wrote it to its file and to nft, in this
-	// run: a refill with the same body changes nothing, so it is answered at once.
-	lastGood map[string][sha256.Size]byte
+	// unheld is the sha256 of each set's body when the last refill of the set, in this run, found nft holding no such set:
+	// the file holds the body, and the platform fills the set from it when it declares it, so a refill with the same body
+	// is answered at once. Any other refill runs nft, since the kernel's set may have lost what the file holds.
+	unheld map[string][sha256.Size]byte
 }
 
-func newServer(dir, table string, coreUID uint32, nft func([]byte, ...string) ([]byte, error), logf func(string, ...any)) *server {
+func newServer(dir, table string, coreUID uint32, nft func(context.Context, []byte, ...string) ([]byte, error), logf func(string, ...any)) *server {
 	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, after: time.After, waiting: func() {},
-		lastGood: map[string][sha256.Size]byte{}}
+		unheld: map[string][sha256.Size]byte{}}
 }
 
-// runNft is the nft runner: the program at path, never through a shell.
-func runNft(path string) func([]byte, ...string) ([]byte, error) {
-	return func(stdin []byte, args ...string) ([]byte, error) {
-		cmd := exec.Command(path, args...)
+// runNft is the nft runner: the program at path, never through a shell, killed when ctx ends.
+func runNft(path string) func(context.Context, []byte, ...string) ([]byte, error) {
+	return func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, path, args...)
 		cmd.Stdin = bytes.NewReader(stdin)
+		cmd.WaitDelay = answerWait // a child left holding its output does not hold the request
 		return cmd.CombinedOutput()
 	}
 }
@@ -95,13 +102,28 @@ func (s *server) read(c *net.UnixConn) {
 			if after != nil {
 				<-after
 			}
-			a := s.tables(j, files)
-			if a.Err != "" {
-				s.logf("tables %s: %s", strings.Join(j.Args, " "), a.Err)
-			}
-			_ = link.WriteTables(ctrl, a)
+			s.answer(j, ctrl, files)
 		}()
 	}
+}
+
+// answer runs one tables request and answers it on its control channel. Core sends nothing more on that channel, so a read
+// that ends means Core hung up (it gave up, or the bouncer stopped): the request ends there, changing nothing it had not
+// changed yet, instead of holding every later request behind it.
+func (s *server) answer(j link.Job, ctrl *net.UnixConn, files []*os.File) {
+	ctx, cancel := context.WithTimeout(context.Background(), requestWait)
+	defer cancel()
+	go func() {
+		_, _ = ctrl.Read(make([]byte, 1)) // ends at the latest when the caller's Close does
+		cancel()
+	}()
+	a, err := s.do(ctx, j, files)
+	if err != nil {
+		s.logf("tables %s: %v", strings.Join(j.Args, " "), err)
+		a = link.TablesAnswer{Err: err.Error()}
+	}
+	_ = ctrl.SetWriteDeadline(time.Now().Add(answerWait))
+	_ = link.WriteTables(ctrl, a)
 }
 
 // refuse answers a request this Outpost does not serve, in the form its kind is answered in. A hook is skipped: an Outpost
@@ -139,17 +161,9 @@ var families = []string{"v4", "v6"}
 // size of the list that is the request's fd 0. kill and counters are not served yet.
 var operations = map[string]string{"counts": "", "ensure": "f", "flush": "f", "replace": "fl", "patch": "fl"}
 
-// tables runs one tables request: Args are its operation, then a family where it takes one, then the size of its list (fd 0)
+// do runs one tables request: Args are its operation, then a family where it takes one, then the size of its list (fd 0)
 // where it takes one. Anything else is refused.
-func (s *server) tables(j link.Job, files []*os.File) link.TablesAnswer {
-	a, err := s.do(j, files)
-	if err != nil {
-		return link.TablesAnswer{Err: err.Error()}
-	}
-	return a
-}
-
-func (s *server) do(j link.Job, files []*os.File) (link.TablesAnswer, error) {
+func (s *server) do(ctx context.Context, j link.Job, files []*os.File) (link.TablesAnswer, error) {
 	var none link.TablesAnswer
 	if len(j.Args) == 0 || len(j.Env) > 0 {
 		return none, errors.New("refused: a tables request names its operation and carries no environment")
@@ -163,13 +177,12 @@ func (s *server) do(j link.Job, files []*os.File) (link.TablesAnswer, error) {
 	if len(args) != len(shape) || len(files) != lists {
 		return none, fmt.Errorf("refused: the %s operation takes %d arguments and %d descriptors", op, len(shape), lists)
 	}
-	var set string
-	v6 := false
+	var set, fam string
 	if strings.HasPrefix(shape, "f") {
-		if set, ok = tableOf[args[0]]; !ok {
-			return none, fmt.Errorf("refused: no family is named %q", args[0])
+		if fam = args[0]; tableOf[fam] == "" {
+			return none, fmt.Errorf("refused: no family is named %q", fam)
 		}
-		v6 = args[0] == "v6"
+		set = tableOf[fam]
 	}
 	var list []byte
 	if lists > 0 {
@@ -180,19 +193,19 @@ func (s *server) do(j link.Job, files []*os.File) (link.TablesAnswer, error) {
 	}
 	switch op {
 	case "counts":
-		return s.counts()
+		return s.counts(ctx)
 	case "ensure":
-		return none, s.ensure(set)
+		return none, s.ensure(ctx, set)
 	case "flush":
-		return none, s.refill(set, nil)
+		return none, s.refill(ctx, set, nil)
 	case "replace":
-		all, err := members(list, v6, false)
+		all, err := members(list, fam, false)
 		if err != nil {
 			return none, err
 		}
-		return none, s.refill(set, body(all[0]))
+		return none, s.refill(ctx, set, body(all[0]))
 	}
-	change, err := members(list, v6, true)
+	change, err := members(list, fam, true)
 	if err != nil {
 		return none, err
 	}
@@ -200,17 +213,20 @@ func (s *server) do(j link.Job, files []*os.File) (link.TablesAnswer, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return none, err
 	}
+	kept, err := members(held, fam, false)
+	if err != nil {
+		return none, fmt.Errorf("the file of %s does not read: %w", set, err)
+	}
 	gone := map[string]bool{}
 	for _, m := range change[1] {
 		gone[m] = true
 	}
-	kept := slices.DeleteFunc(strings.Split(string(held), "\n"), func(m string) bool { return m == "" || gone[m] })
-	return none, s.refill(set, body(append(kept, change[0]...)))
+	return none, s.refill(ctx, set, body(append(slices.DeleteFunc(kept[0], func(m string) bool { return gone[m] }), change[0]...)))
 }
 
 // counts answers each family's set: the entries of its file, and whether nft holds the set. A listing that fails for any
 // other reason is an error, never a set missing.
-func (s *server) counts() (link.TablesAnswer, error) {
+func (s *server) counts(ctx context.Context) (link.TablesAnswer, error) {
 	a := link.TablesAnswer{Counts: map[string]link.TableCount{}}
 	table := strings.Fields(s.table)
 	for _, f := range families {
@@ -218,7 +234,7 @@ func (s *server) counts() (link.TablesAnswer, error) {
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return link.TablesAnswer{}, err
 		}
-		out, err := s.nft(nil, "-t", "list", "set", table[0], table[1], tableOf[f])
+		out, err := s.runNft(ctx, nil, "-t", "list", "set", table[0], table[1], tableOf[f])
 		if err != nil && !missing(out) {
 			return link.TablesAnswer{}, fmt.Errorf("nft: %v: %s", err, bytes.TrimSpace(out))
 		}
@@ -228,8 +244,8 @@ func (s *server) counts() (link.TablesAnswer, error) {
 }
 
 // ensure makes set's file, empty, when there is none; the platform declares the set and fills it from the file.
-func (s *server) ensure(set string) error {
-	unlock, err := s.lock()
+func (s *server) ensure(ctx context.Context, set string) error {
+	unlock, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
@@ -240,38 +256,47 @@ func (s *server) ensure(set string) error {
 	return writeSet(s.dir, set, nil)
 }
 
-// refill replaces set whole with body: it writes the set's file, then refills the set in one nft transaction. A set or
-// table nft does not hold is a refill that ended well: the platform fills the set from the file when it declares it.
-func (s *server) refill(set string, body []byte) error {
+// refill replaces set whole with body under the set lock: it refills the set in one nft transaction, then writes the set's
+// file. A refill nft fails leaves the file as it was, so counts answers the old entries and Core's reconcile repairs the set.
+// A set or table nft does not hold is a refill that ended well: the file is written, and the platform fills the set from it
+// when it declares it.
+func (s *server) refill(ctx context.Context, set string, body []byte) error {
 	sum := sha256.Sum256(body)
-	if last, ok := s.lastGood[set]; ok && last == sum {
+	if last, ok := s.unheld[set]; ok && last == sum {
 		return nil
 	}
-	unlock, err := s.lock()
+	unlock, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	delete(s.lastGood, set) // from here the file or the kernel may differ from the last good body
+	delete(s.unheld, set)
+	out, err := s.runNft(ctx, script(s.table, set, body), "-f", "-")
+	unheld := err != nil && missing(out)
+	if err != nil && !unheld {
+		return fmt.Errorf("nft: %v: %s", err, bytes.TrimSpace(out))
+	}
 	if err := writeSet(s.dir, set, body); err != nil {
 		return err
 	}
-	if out, err := s.nft(script(s.table, set, body), "-f", "-"); err != nil && !missing(out) {
-		return fmt.Errorf("nft: %v: %s", err, bytes.TrimSpace(out))
+	if unheld {
+		s.unheld[set] = sum
 	}
-	s.lastGood[set] = sum
 	return nil
+}
+
+// runNft runs nft for a request, bounded by nftWait.
+func (s *server) runNft(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, nftWait)
+	defer cancel()
+	return s.nft(ctx, stdin, args...)
 }
 
 // members reads a list of the family's addresses and prefixes, one per line, each in the one spelling
 // netip.Prefix.Masked() gives it (a bare address for a host), every line ending in a newline. With patch, each line starts
 // with + (add: the first slice) or - (delete: the second). Anything else refuses the whole list.
-func members(list []byte, v6, patch bool) ([2][]string, error) {
+func members(list []byte, fam string, patch bool) ([2][]string, error) {
 	var out [2][]string
-	fam := "v4"
-	if v6 {
-		fam = "v6"
-	}
 	for line := range strings.Lines(string(list)) {
 		value, ok := strings.CutSuffix(line, "\n")
 		if !ok {
@@ -288,7 +313,7 @@ func members(list []byte, v6, patch bool) ([2][]string, error) {
 			}
 			value = value[1:]
 		}
-		if !canonical(value, v6) {
+		if !canonical(value, fam == "v6") {
 			return [2][]string{}, fmt.Errorf("refused: %s is no address or prefix of family %s in its canonical form", quote(value), fam)
 		}
 		out[which] = append(out[which], value)
@@ -326,16 +351,24 @@ func canonical(member string, v6 bool) bool {
 }
 
 // lock takes the set lock, <dir>/lock, which the platform also takes while it reads the files and loads the table. It
-// waits lockWait at most; unlock releases it.
-func (s *server) lock() (unlock func(), err error) {
+// waits until ctx ends at the latest, and a ctx that has ended takes no lock: the request then changes nothing. unlock
+// releases it.
+func (s *server) lock(ctx context.Context) (unlock func(), err error) {
 	f, err := os.OpenFile(filepath.Join(s.dir, "lock"), os.O_RDONLY|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, err
 	}
-	expired := s.after(lockWait)
 	for told := false; ; told = true {
+		if err := ctx.Err(); err != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("the set lock: %w", err)
+		}
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
+			if err := ctx.Err(); err != nil { // ended while the lock was taken
+				_ = f.Close()
+				return nil, fmt.Errorf("the set lock: %w", err)
+			}
 			return func() { _ = f.Close() }, nil
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
@@ -346,9 +379,7 @@ func (s *server) lock() (unlock func(), err error) {
 			s.waiting()
 		}
 		select {
-		case <-expired:
-			_ = f.Close()
-			return nil, fmt.Errorf("the set lock %s is still held after %v", f.Name(), lockWait)
+		case <-ctx.Done():
 		case <-s.after(lockPoll):
 		}
 	}
