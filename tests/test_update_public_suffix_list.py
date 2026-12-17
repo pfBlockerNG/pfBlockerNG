@@ -1,5 +1,5 @@
 """Tests for scripts/misc/update_public_suffix_list.py -- the Public Suffix List
-(ICANN + PRIVATE) sync tool for src/usr/local/pkg/pfblockerng/dnsbl_psl.
+(ICANN + PRIVATE) sync tool for src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl.
 
 No network: every test drives the pure parse/convert functions (or main() with
 fetch_psl monkeypatched) directly against small fake fixtures. The real network
@@ -25,7 +25,7 @@ sys.modules[_spec.name] = upsl
 _spec.loader.exec_module(upsl)
 
 _SHIPPED_TLD_FILE = Path(__file__).resolve().parent.parent / "src/usr/local/pkg/pfblockerng/dnsbl_tld"
-_SHIPPED_PSL_FILE = Path(__file__).resolve().parent.parent / "src/usr/local/pkg/pfblockerng/dnsbl_psl"
+_SHIPPED_PSL_FILE = Path(__file__).resolve().parent.parent / "src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl"
 _LOG_PHP = Path(__file__).resolve().parent.parent / "src/usr/local/www/pfblockerng/pfblockerng_log.php"
 
 

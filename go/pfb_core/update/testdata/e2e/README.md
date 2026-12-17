@@ -56,7 +56,7 @@ a pfSense box under a sandbox root, created as an installed package has them:
 | `dbDir` | `/var/db/pfblockerng` under the sandbox root (on a box, `$pfb['dbdir']` is `/var/db/pfblockerng/core`), with `deny`, `permit`, `match/generated`, `native`, `original`, `snapshot`, `dnsbl`, `dnsblorig` and `ET` |
 | `geoipShareDir` | `$pfb['geoipshare']`, `/usr/local/share/pfb_core/geoip` |
 | `ccDir` | `$pfb['ccdir']`, `/usr/local/share/pfb_core/geoip/cc` (not created) |
-| `pkgDir` | `/usr/local/pkg/pfblockerng`: the SafeSearch lists `pfb_dnsbl.*.conf` and `dnsbl_psl` (the repository's `src` copy) |
+| `shareDir` | Core's share, `/usr/local/pkg/pfblockerng/core/share`: the SafeSearch lists `pfb_dnsbl.*.conf` and `dnsbl_psl` (the repository's `src` copy) |
 
 The apply program is the test binary standing in for it: it records each version 2 request and answers one result line
 that applies every resource and removal the request names.

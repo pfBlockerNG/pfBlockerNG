@@ -42,11 +42,17 @@ func loopFlags(t *testing.T) (flags []string, paths map[string]any) {
 	}
 	flags = []string{"--resource-dir", p("store"), "--feed-local-dir", p("feeds1"), "--feed-local-dir", p("feeds2"),
 		"--script-dir", p("scripts"), "--rsync-bin", p("rsync"),
-		"--db-dir", p("db"), "--geoip-dir", p("GeoIP"), "--log-dir", p("log"), "--pkg-dir", p("pkg"), "--asn-table", p("asn.txt"),
+		"--db-dir", p("db"), "--geoip-dir", p("GeoIP"), "--log-dir", p("log"), "--asn-table", p("asn.txt"),
 		"--main-log", p("main.log")}
 	paths = map[string]any{"resourceDir": p("store"), "feedLocalDirs": []any{p("feeds1"), p("feeds2")}, "scriptDirs": []any{p("scripts")},
 		"rsyncBin": p("rsync"), "mainLog": p("main.log"), "dbDir": p("db"),
-		"geoipShareDir": p("GeoIP"), "logDir": p("log"), "pkgDir": p("pkg"), "asnTable": p("asn.txt")}
+		"geoipShareDir": p("GeoIP"), "logDir": p("log"), "asnTable": p("asn.txt")}
+	// issue #4454: the PSL and the SafeSearch lists are Core's own, in the share beside the bin folder Core runs from; no flag names them
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths["shareDir"] = filepath.Join(filepath.Dir(filepath.Dir(exe)), "share")
 	return flags, paths
 }
 

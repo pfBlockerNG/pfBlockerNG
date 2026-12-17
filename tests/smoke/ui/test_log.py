@@ -41,11 +41,12 @@ LOG_DIR = "/var/log/pfblockerng"
 # A path outside every logtype tuple; the handler must refuse it.
 EVIL_PATH = "/etc/passwd"
 
-# The validator binds the pkg-dir logtypes to exact extension patterns and their
-# capability flags, so package source must reject while dnsbl_psl still downloads.
+# Package source sits in no logtype's folder since the PSL moved into Core's
+# install (#4454), so it must reject while dnsbl_psl still downloads. The
+# per-logtype extension patterns are pinned by LogValidateFilepathTest.
 PKG_DIR = "/usr/local/pkg/pfblockerng"
 PKG_SOURCE = f"{PKG_DIR}/pfblockerng.inc"
-DNSBL_PSL_FILE = f"{PKG_DIR}/dnsbl_psl"
+DNSBL_PSL_FILE = f"{PKG_DIR}/core/share/dnsbl_psl"  # issue #4454: the PSL ships in Core's install
 
 
 def _csrf(webui: WebUI) -> str:
@@ -379,8 +380,8 @@ def test_download_streams_file_with_attachment_header(webui: WebUI, smoke_vm: he
         _rm(vm, target)
 
 
-def test_download_rejects_package_source_in_whitelisted_dir(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """Package source is rejected even though its directory has listed downloads."""
+def test_download_rejects_package_source(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Package source, in a folder no logtype owns, is never downloaded."""
     vm = smoke_vm
     before = _cat(vm, PKG_SOURCE)
     assert before, "could not read pfblockerng.inc before the rejected download"
@@ -396,8 +397,8 @@ def test_download_rejects_package_source_in_whitelisted_dir(webui: WebUI, smoke_
     assert _cat(vm, PKG_SOURCE) == before, "pfblockerng.inc changed after a rejected download (must be untouched)"
 
 
-def test_clear_rejects_package_source_in_whitelisted_dir(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """Package source cannot be cleared by a logtype that does not list it."""
+def test_clear_rejects_package_source(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Package source, in a folder no logtype owns, is never cleared."""
     vm = smoke_vm
     before = _cat(vm, PKG_SOURCE)
     assert before, "could not read pfblockerng.inc before the rejected clear"
@@ -673,3 +674,28 @@ def test_a_download_core_cannot_serve_says_so(webui: WebUI, smoke_vm: helpers.Sm
         assert DOWNLOAD_FAILED in resp.text, "the page did not say the download failed"
         assert f"{DOWNLOAD_FAILED} {CORE_STOPPED_FILE}" in resp.text, "the notice does not name the file"
         assert _cat(vm, CORE_STOPPED_FILE) == CORE_STOPPED_LINE, "the file was not there to withhold"
+
+
+LIST_FAILED = f"{CORE_FAILED} list the files of this type."
+
+
+@pytest.mark.ui_render
+def test_a_listing_core_cannot_answer_says_so(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A type whose files Core lists, chosen while Core is stopped: the page says Core could not list them.
+
+    Given: Core is stopped
+    When:  the page is asked for the DNSBL Public Suffix List type (issue #4454: Core lists its share)
+    Then:  the page says Core could not list the files and offers none, where it used to offer an empty choice
+    """
+    with _core_file_with_core_stopped(smoke_vm):
+        resp = webui.session.post(
+            webui.url(LOG_PAGE),
+            data={"__csrf_magic": _csrf(webui), "logtype": "dnsbl_psl"},
+            verify=webui._verify,
+            timeout=60,
+        )
+
+        assert resp.status_code == 200, f"logtype POST answered HTTP {resp.status_code}"
+        assert not looks_like_login_page(resp.text), "logtype POST returned the login form (session lost)"
+        assert LIST_FAILED in resp.text, "the page did not say Core could not list the files"
+        assert f'value="{DNSBL_PSL_FILE}"' not in resp.text, "the PSL was offered without Core"

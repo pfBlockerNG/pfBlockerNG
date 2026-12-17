@@ -261,11 +261,11 @@ func recordHook(dir string) int {
 // loopFixture is one box for the loop: Core's private state folder with update.log, the package's folders, local feed
 // sources, the resource store, the hooks, the settings adapter and the stand-in apply, every one a temporary folder.
 type loopFixture struct {
-	root, state, db, geoip, logs, pkg, src, hooks, store, applyDir, hookDir string
-	log                                                                     *os.File
-	adapter, adapterDir                                                     string
-	settings                                                                map[string]map[string]any
-	token                                                                   string
+	root, state, db, geoip, logs, share, src, hooks, store, applyDir, hookDir string
+	log                                                                       *os.File
+	adapter, adapterDir                                                       string
+	settings                                                                  map[string]map[string]any
+	token                                                                     string
 }
 
 func mkdirs(t *testing.T, dirs ...string) {
@@ -288,9 +288,9 @@ func newLoopFixture(t *testing.T) *loopFixture {
 	t.Helper()
 	root := t.TempDir()
 	fx := &loopFixture{root: root, state: filepath.Join(root, "state"), db: filepath.Join(root, "db"), geoip: filepath.Join(root, "GeoIP"),
-		logs: filepath.Join(root, "log"), pkg: filepath.Join(root, "pkg"), src: filepath.Join(root, "src"), hooks: filepath.Join(root, "hooks"),
+		logs: filepath.Join(root, "log"), share: filepath.Join(root, "share"), src: filepath.Join(root, "src"), hooks: filepath.Join(root, "hooks"),
 		store: filepath.Join(root, "store"), applyDir: filepath.Join(root, "apply"), hookDir: filepath.Join(root, "hookrec"), token: "tok-A"}
-	mkdirs(t, fx.db, fx.geoip, fx.logs, fx.pkg, fx.src, fx.hooks, fx.applyDir, fx.hookDir)
+	mkdirs(t, fx.db, fx.geoip, fx.logs, fx.share, fx.src, fx.hooks, fx.applyDir, fx.hookDir)
 	if err := os.Mkdir(fx.state, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func newLoopFixture(t *testing.T) *loopFixture {
 	}
 	t.Cleanup(func() { log.Close() })
 	fx.log = log
-	touch(t, filepath.Join(fx.pkg, "dnsbl_psl"), testPSL)
+	touch(t, filepath.Join(fx.share, "dnsbl_psl"), testPSL)
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.1\n")
 	touch(t, filepath.Join(fx.src, "B.txt"), "93.184.217.1\n")
 	touch(t, filepath.Join(fx.src, "D.txt"), "ads.example\n151.101.1.7\n")
@@ -370,7 +370,7 @@ func (fx *loopFixture) reply(t *testing.T) {
 
 func (fx *loopFixture) loop() *Loop {
 	return &Loop{SettingsCmd: fx.adapter, ResourceDir: fx.store, FeedLocalDirs: []string{fx.src}, DBDir: fx.db,
-		GeoIPDir: fx.geoip, LogDir: fx.logs, PkgDir: fx.pkg, ASNTable: filepath.Join(fx.root, "pfblockerng_asn.txt")}
+		GeoIPDir: fx.geoip, LogDir: fx.logs, ShareDir: fx.share, ASNTable: filepath.Join(fx.root, "pfblockerng_asn.txt")}
 }
 
 func (fx *loopFixture) storeOf() *resources.Store { return resources.Open(fx.store) }

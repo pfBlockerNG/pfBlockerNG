@@ -65,7 +65,7 @@ github.io
 // ===END PRIVATE DOMAINS===
 `
 
-const pslShippedAuthority = "../../../../src/usr/local/pkg/pfblockerng/dnsbl_psl"
+const pslShippedAuthority = "../../../../src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl"
 
 func pslMustParse(t *testing.T, text string) pslRules {
 	t.Helper()

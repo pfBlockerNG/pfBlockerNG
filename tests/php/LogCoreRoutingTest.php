@@ -90,6 +90,9 @@ final class LogCoreRoutingTest extends TestCase
 			'a dotless ET IPRep file'    => ['/var/db/pfblockerng/ET/iprepdata', 'load', ['type' => 'etiprep', 'name' => 'iprepdata']],
 			'a GeoIP file'               => ['/usr/local/share/pfb_core/geoip/cc/Europe_v4.txt', 'load', ['type' => 'GeoIP', 'name' => 'Europe_v4.txt']],
 			'a DNSBL category file'      => ['/var/db/pfblockerng/shallalist/ads.txt', 'load', ['type' => 'category', 'name' => 'ads.txt', 'folder' => 'shallalist']],
+			// issue #4454: the PSL and the SafeSearch lists ship in Core's install, and Core reads them
+			'the PSL'                    => ['/usr/local/pkg/pfblockerng/core/share/dnsbl_psl', 'load', ['type' => 'psl', 'name' => 'dnsbl_psl']],
+			'a SafeSearch list'          => ['/usr/local/pkg/pfblockerng/core/share/pfb_dnsbl.safesearch.conf', 'download', ['type' => 'safesearch', 'name' => 'pfb_dnsbl.safesearch.conf']],
 		];
 	}
 
@@ -108,8 +111,16 @@ final class LogCoreRoutingTest extends TestCase
 			"the driver's error log"  => ['/var/log/pfblockerng/error.log', 'load'],
 			"the driver's extras log" => ['/var/log/pfblockerng/extras.log', 'clear'],
 			'an alias file'           => ['/var/db/aliastables/pfB_Abuse_v4.txt', 'download'],
-			'the PSL'                 => ['/usr/local/pkg/pfblockerng/dnsbl_psl', 'load'],
 		];
+	}
+
+	/** issue #1649, #4454: no type of the page offers the package's own folder, so its source is never loaded, downloaded or cleared. */
+	public function testThePackageSourceIsOfferedForNoAction(): void
+	{
+		$types = pfb_log_test_types(self::PFB);
+		foreach (['load', 'download', 'clear'] as $action) {
+			$this->assertFalse(pfb_validate_filepath('/usr/local/pkg/pfblockerng/pfblockerng.inc', $types, $action), $action);
+		}
 	}
 
 	#[DataProvider('driverFiles')]
@@ -141,10 +152,16 @@ final class LogCoreRoutingTest extends TestCase
 		$this->assertSame([['ListLogs', ['type' => 'category', 'folder' => 'shallalist']]], $this->calls);
 	}
 
-	public function testATypeCoreCannotListListsNothing(): void
+	/** A type Core does not answer for, or refuses, is unknown (NULL), so the page can say so; an empty folder lists nothing. */
+	public function testATypeCoreCannotListIsUnknownNotEmpty(): void
 	{
+		$types = pfb_log_test_types(self::PFB);
 		$this->answer(['status' => 0, 'body' => NULL, 'error' => 'down']);
-		$this->assertSame([], pfb_log_core_list(pfb_log_test_types(self::PFB)['denylogs']));
+		$this->assertNull(pfb_log_core_list($types['denylogs']), 'Core did not answer');
+		$this->answer(['status' => 400, 'body' => ['code' => 'invalid_argument'], 'error' => NULL]);
+		$this->assertNull(pfb_log_core_list($types['dnsbl_psl']), 'Core refused the type, as it does without its share');
+		$this->answer(['status' => 200, 'body' => ['files' => []], 'error' => NULL]);
+		$this->assertSame([], pfb_log_core_list($types['denylogs']), 'an empty folder');
 	}
 
 	public function testALoadAsksForTheLast10000LinesAndReportsTheTotal(): void

@@ -30,7 +30,7 @@ func TestHashLedBannerAndElementHidingLinesRaiseNoRowsLeftOut(t *testing.T) {
 			[]string{"||tracker.example.com^"}},
 	}
 	s := dnsblTree(t)
-	icann, err := feedparse.LoadICANNTLDs(filepath.Join("..", "..", "..", "src", "usr", "local", "pkg", "pfblockerng", "dnsbl_psl"))
+	icann, err := feedparse.LoadICANNTLDs(filepath.Join("..", "..", "..", "src", "usr", "local", "pkg", "pfblockerng", "core", "share", "dnsbl_psl"))
 	if err != nil {
 		t.Fatal(err)
 	}

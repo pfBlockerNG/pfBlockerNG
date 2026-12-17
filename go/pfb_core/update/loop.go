@@ -33,22 +33,18 @@ type Loop struct {
 	FeedLocalDirs []string `json:"feedLocalDirs,omitempty"`
 	ScriptDirs    []string `json:"scriptDirs,omitempty"`
 	RsyncBin      string   `json:"rsyncBin,omitempty"`
-	// Retired (#4322, #4452) and ignored: a receipt written before then still carries them, and one Core refuses blocks every
-	// later Update. ponytail: drop with the 4.0 migration.
-	HookDir       string `json:"hookDir,omitempty"`
-	PythonWrapper string `json:"pythonWrapper,omitempty"`
-	MainLog       string `json:"mainLog,omitempty"` // the package's main log the loop's lines are appended to; empty: none
+	MainLog       string   `json:"mainLog,omitempty"` // the package's main log the loop's lines are appended to; empty: none
 	// The package's folders the stages work in: the database folder ($pfb['dbdir']: the class folders deny, permit, match
 	// and native, original for IP feeds and baselines, dnsbl for DNSBL feeds, the Blacklist providers), the GeoIP share
 	// ($pfb['geoipshare']), the country folder ($pfb['ccdir']; empty: cc in the share), the log folder ($pfb['logdir'];
-	// empty: the error, Extras and parse-error logs are not written) and the package's own files (dnsbl_psl and the
-	// SafeSearch lists). ASNTable is the ASN choices file (pfblockerng_asn.txt), Zoneinfo the time zone file the apply
+	// empty: the error, Extras and parse-error logs are not written) and Core's share, the files Core ships (dnsbl_psl and
+	// the SafeSearch lists, #4454). ASNTable is the ASN choices file (pfblockerng_asn.txt), Zoneinfo the time zone file the apply
 	// window is read in (--zoneinfo; empty: the local zone).
 	DBDir    string `json:"dbDir,omitempty"`
 	GeoIPDir string `json:"geoipShareDir,omitempty"`
 	CCDir    string `json:"ccDir,omitempty"`
 	LogDir   string `json:"logDir,omitempty"`
-	PkgDir   string `json:"pkgDir,omitempty"`
+	ShareDir string `json:"shareDir,omitempty"`
 	ASNTable string `json:"asnTable,omitempty"`
 	Zoneinfo string `json:"zoneinfo,omitempty"`
 	// UserAgent is what feed hosts are told (--user-agent), free of control characters.
@@ -82,7 +78,7 @@ func (l *Loop) validate() error {
 		return fmt.Errorf("the loop's settings program %q %w", l.SettingsCmd, err)
 	}
 	for _, p := range []string{l.SettingsFile, l.ResourceDir, l.RsyncBin, l.MainLog, l.DBDir, l.GeoIPDir,
-		l.CCDir, l.LogDir, l.PkgDir, l.ASNTable, l.Zoneinfo} {
+		l.CCDir, l.LogDir, l.ShareDir, l.ASNTable, l.Zoneinfo} {
 		if err := CheckPath(p); p != "" && err != nil {
 			return fmt.Errorf("the loop path %q %w", p, err)
 		}

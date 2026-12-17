@@ -183,14 +183,16 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'clear'		=> FALSE
 						),
 			'dnsbl_psl'	=> array('name'		=> 'DNSBL Public Suffix List',
+						'core'		=> 'psl',
 						'ext'		=> array('dnsbl_psl'),
-						'logdir'	=> '/usr/local/pkg/pfblockerng/',
+						'logdir'	=> PFB_CORE_DIR . '/share/',	// issue #4454: Core's install holds the PSL and SafeSearch
 						'download'	=> TRUE,
 						'clear'		=> FALSE
 						),
 			'dnsbl_safe'	=> array('name'		=> 'DNSBL SafeSearch',
+						'core'		=> 'safesearch',
 						'ext'		=> array('pfb_dnsbl*.conf'),
-						'logdir'	=> '/usr/local/pkg/pfblockerng/',
+						'logdir'	=> PFB_CORE_DIR . '/share/',
 						'download'	=> TRUE,
 						'clear'		=> FALSE
 						),
@@ -279,12 +281,12 @@ function pfb_log_core_target($validate, $pfb_logtypes, $action) {
 	return NULL;
 }
 
-// The files Core offers for a type; none when Core cannot list them.
+// The files Core offers for a type; NULL when Core did not list them (it did not answer, or refused the type).
 function pfb_log_core_list($pfb_sel) {
 	$params = array('type' => $pfb_sel['core']) + (isset($pfb_sel['folder']) ? array('folder' => $pfb_sel['folder']) : array());
 	$reply = pfb_core_call('ListLogs', $params, NULL, PFB_CORE_PAGE_TIMEOUT);
 	$files = $reply['status'] == 200 ? ($reply['body']['files'] ?? NULL) : NULL;
-	return is_array($files) ? array_values(array_filter($files, 'is_string')) : array();
+	return is_array($files) ? array_values(array_filter($files, 'is_string')) : NULL;
 }
 
 // The AJAX 'load' answer for a file Core serves: its last 10000 lines (at most 8 MiB) and its line count.
@@ -533,6 +535,10 @@ if (isset($pfb_sel['logs'])) {
 	$logs = $pfb_sel['logs'];
 } elseif (isset($pfb_sel['core'])) {
 	$logs = pfb_log_core_list($pfb_sel);
+	if ($logs === NULL) {
+		$logs = array();
+		print_info_box(gettext('pfBlockerNG Core could not list the files of this type.'), 'danger');
+	}
 } else {
 	$logs = getlogs($pfb_sel['logdir'], $pfb_sel['ext']);
 }

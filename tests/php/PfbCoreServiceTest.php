@@ -400,7 +400,7 @@ final class PfbCoreServiceTest extends TestCase
 			// issue #4450: Core logs in its own folder, its main log included, and takes over the logs an earlier install kept in the package's
 			'--log-dir', "{$pfb['logdir']}/core", '--log-from', $pfb['logdir'],
 			// issue #4450: Core's ASN table is its own, started from the one the package ships
-			'--pkg-dir', '/usr/local/pkg/pfblockerng', '--asn-table', '/usr/local/share/pfb_core/pfblockerng_asn.txt',
+			'--asn-table', '/usr/local/share/pfb_core/pfblockerng_asn.txt',
 			'--asn-table-seed', '/usr/local/www/pfblockerng/pfblockerng_asn.txt',
 			'--update-loop', '--main-log', "{$pfb['logdir']}/core/pfblockerng.log"];
 	}

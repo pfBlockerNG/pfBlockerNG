@@ -447,3 +447,71 @@ func TestAPreviewOfAFileEmptiedMeanwhileHoldsNothing(t *testing.T) {
 		t.Errorf("got %d bytes, %d lines, %v; want an empty preview of the counted line", len(data), lines, err)
 	}
 }
+
+// WHEN the Logs page asks for the PSL or a SafeSearch list THEN Core reads them from its own share (#4454), read-only: no
+// other file there, and no clear.
+func TestTheLogsPageReadsTheShareCoreShipsReadOnly(t *testing.T) {
+	share := t.TempDir()
+	methods := map[string]method{}
+	(&logFiles{logDir: t.TempDir(), dbDir: t.TempDir(), shareDir: share}).wrap(methods)
+	r := &logRig{methods: methods}
+	r.write(t, filepath.Join(share, "dnsbl_psl"), "com\n")
+	r.write(t, filepath.Join(share, "pfb_dnsbl.safesearch.conf"), "local-data\n")
+	r.write(t, filepath.Join(share, "other.conf"), "secret")
+	for params, want := range map[string]string{`{"type":"psl","name":"dnsbl_psl"}`: "com\n",
+		`{"type":"safesearch","name":"pfb_dnsbl.safesearch.conf"}`: "local-data\n"} {
+		got, err := r.call(t, "ReadLog", params)
+		if err != nil {
+			t.Fatalf("ReadLog %s: %v", params, err)
+		}
+		b, ok := got.(*bodyStream)
+		if !ok {
+			t.Fatalf("ReadLog %s: reply %T, want a streamed body", params, got)
+		}
+		body, _ := io.ReadAll(b.f)
+		b.f.Close()
+		if string(body) != want {
+			t.Errorf("ReadLog %s = %q, want %q", params, body, want)
+		}
+	}
+	if got, err := r.call(t, "ReadLog", `{"type":"safesearch","name":"other.conf"}`); apiCode(err) != codeInvalidArgument {
+		if b, ok := got.(*bodyStream); ok {
+			b.f.Close()
+		}
+		t.Errorf("ReadLog of another file in the share = %v, want invalid_argument", err)
+	}
+	got, err := r.call(t, "ListLogs", `{"type":"safesearch"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed struct {
+		Files []string `json:"files"`
+	}
+	asJSON(t, got, &listed)
+	if !slices.Equal(listed.Files, []string{"pfb_dnsbl.safesearch.conf"}) {
+		t.Errorf("ListLogs safesearch = %q, want the shipped list alone", listed.Files)
+	}
+	if _, err := r.call(t, "ClearLog", `{"requestId":"r1","type":"psl","name":"dnsbl_psl"}`); apiCode(err) != codeInvalidArgument {
+		t.Errorf("ClearLog of the PSL = %v, want invalid_argument", err)
+	}
+	// Without a share, as when Core cannot find its own install, neither type exists
+	if _, ok := (&logFiles{logDir: "/l", dbDir: "/d"}).types()["psl"]; ok {
+		t.Error("the psl type exists without a share")
+	}
+}
+
+// The safesearch type offers exactly the SafeSearch lists the package ships in Core's share.
+func TestTheSafeSearchTypeOffersTheListsTheShareShips(t *testing.T) {
+	shipped, err := filepath.Glob("../../src/usr/local/pkg/pfblockerng/core/share/pfb_dnsbl*.conf")
+	if err != nil || len(shipped) == 0 {
+		t.Fatalf("no SafeSearch list shipped: %v", err)
+	}
+	for i, p := range shipped {
+		shipped[i] = filepath.Base(p)
+	}
+	slices.Sort(shipped) // Glob's order is not part of its contract
+	offered := slices.Sorted(slices.Values((&logFiles{shareDir: "/s"}).types()["safesearch"].names))
+	if !slices.Equal(offered, shipped) {
+		t.Errorf("safesearch offers %q, the share ships %q", offered, shipped)
+	}
+}

@@ -1,7 +1,7 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
+//	pfb-core --socket PATH --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap]
 //	pfb-core --check-settings [--current-settings PATH]
@@ -38,15 +38,17 @@
 //	                    once as the Outpost apply (version 2). The
 //	                    worker reads the settings itself and is given the path flags (--settings-backend-cmd, --settings-file, --resource-dir,
 //	                    --feed-local-dir, --script-dir, --rsync-bin, --main-log, --db-dir,
-//	                    --geoip-dir, --cc-dir, --log-dir, --pkg-dir, --asn-table, --zoneinfo) and --user-agent in its request
-//	                    (update.log.request). Needs --update-cmd; an Update fails without --resource-dir, --db-dir,
-//	                    --geoip-dir and --pkg-dir
+//	                    --geoip-dir, --cc-dir, --log-dir, --asn-table, --zoneinfo) and --user-agent in its request
+//	                    (update.log.request), with Core's share: the share folder beside the bin folder Core runs from,
+//	                    which holds the PSL and the SafeSearch lists Core ships (#4454). Needs --update-cmd; an Update fails
+//	                    without --resource-dir, --db-dir and --geoip-dir, or when Core could not find its share (its log
+//	                    says why)
 //	--main-log PATH     the absolute path of Core's main log, which the loop appends its lines to beside update.log.
 //	                    Needs --update-loop. With the switch on, every path the loop is given (--settings-backend-cmd too)
 //	                    must be absolute, clean, valid UTF-8 and hold no control character
-//	--db-dir, --geoip-dir, --cc-dir, --log-dir, --pkg-dir, --asn-table PATH
+//	--db-dir, --geoip-dir, --cc-dir, --log-dir, --asn-table PATH
 //	                    the loop's folders: the package's database folder, the GeoIP share, its country folder, the log
-//	                    folder, the folder of the PSL and the SafeSearch lists, and the ASN choices file. --db-dir also holds
+//	                    folder, and the ASN choices file. --db-dir also holds
 //	                    the DNS statistics (#4449): the databases pfB-DNS counts into, which the DNS statistics methods
 //	                    (GetDNSBLStats, GetResolverStats, ValidateClientEpochs, ClearDNSCounters, SaveDNSBLStats,
 //	                    MetricsClientReconcile) serve; without it those methods are not served
@@ -232,7 +234,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	var geoipFrom, asnSeed string
 	fl.Func("geoip-from", "the shared folder an earlier install kept Core's GeoIP in (an absolute path)", absolutePath(&geoipFrom))
 	fl.Func("asn-table-seed", "the ASN table the package ships, Core's first --asn-table (an absolute path)", absolutePath(&asnSeed))
-	var resourceDir, hookDir, mainLog, runHooksWhen, dbDir, geoipDir, ccDir, logDir, pkgDir, asnTable string
+	var resourceDir, hookDir, mainLog, runHooksWhen, dbDir, geoipDir, ccDir, logDir, asnTable string
 	fl.Func("resource-dir", "the resource store's directory (an absolute path)", absolutePath(&resourceDir))
 	fl.Func("hook-dir", "the folder of the update hooks (an absolute path)", absolutePath(&hookDir))
 	fl.Func("main-log", "Core's main log the Update loop appends to (an absolute path)", absolutePath(&mainLog))
@@ -240,7 +242,6 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl.Func("geoip-dir", "the GeoIP share the Update loop converts into (an absolute path)", absolutePath(&geoipDir))
 	fl.Func("cc-dir", "the GeoIP country folder (an absolute path; default: cc in --geoip-dir)", absolutePath(&ccDir))
 	fl.Func("log-dir", "Core's log folder the Update loop logs to (an absolute path)", absolutePath(&logDir))
-	fl.Func("pkg-dir", "the package's folder of the PSL and the SafeSearch lists (an absolute path)", absolutePath(&pkgDir))
 	fl.Func("asn-table", "the ASN choices file the Update loop writes (an absolute path)", absolutePath(&asnTable))
 	fl.Func("run-hooks", "run the pre or post hooks once and exit", func(v string) error {
 		if v != "pre" && v != "post" {
@@ -349,7 +350,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		}{{"--settings-file", []string{settingsFile}}, {"--resource-dir", []string{resourceDir}}, {"--feed-local-dir", feed.LocalDirs},
 			{"--script-dir", feed.ScriptDirs}, {"--rsync-bin", []string{feed.RsyncBin}},
 			{"--main-log", []string{mainLog}}, {"--db-dir", []string{dbDir}},
-			{"--geoip-dir", []string{geoipDir}}, {"--cc-dir", []string{ccDir}}, {"--log-dir", []string{logDir}}, {"--pkg-dir", []string{pkgDir}},
+			{"--geoip-dir", []string{geoipDir}}, {"--cc-dir", []string{ccDir}}, {"--log-dir", []string{logDir}},
 			{"--asn-table", []string{asnTable}}, {"--zoneinfo", []string{*zoneinfo}}} {
 			for _, p := range f.paths {
 				if err := update.CheckPath(p); p != "" && err != nil && reason == "" {
@@ -362,7 +363,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if (*socket == "") == (*linkFD < 0) || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
 		return 2
 	}
 	if ownSignals {
@@ -420,11 +421,19 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		resourceStore = resources.Open(resourceDir)
 	}
 	lanes := newLaneSettings(store, logger.Printf)
+	// Core's share, the files it ships beside its binary (<core>/bin/pfb-core: <core>/share, #4454); "" when Core cannot
+	// find itself, and then an Update refuses to start and the Logs page offers none of them
+	var share string
+	if exe, err := os.Executable(); err != nil {
+		logger.Printf("cannot find Core's own install, so not its share: %v", err)
+	} else {
+		share = filepath.Join(filepath.Dir(filepath.Dir(exe)), "share")
+	}
 	var loop *update.Loop // nil: the switch is off and an Update runs the program
 	if *updateLoop {
 		loop = &update.Loop{SettingsCmd: *backendCmd, SettingsFile: settingsFile, ResourceDir: resourceDir, FeedLocalDirs: feed.LocalDirs, ScriptDirs: feed.ScriptDirs,
 			RsyncBin: feed.RsyncBin, MainLog: mainLog, DBDir: dbDir, GeoIPDir: geoipDir,
-			CCDir: ccDir, LogDir: logDir, PkgDir: pkgDir, ASNTable: asnTable, Zoneinfo: *zoneinfo, UserAgent: feed.UserAgent}
+			CCDir: ccDir, LogDir: logDir, ShareDir: share, ASNTable: asnTable, Zoneinfo: *zoneinfo, UserAgent: feed.UserAgent}
 	}
 	// The CrowdSec bouncer: it runs whenever the settings ask for it (#4303 slice C), and answers the SPOA listener while it does
 	bouncerLog := func(level slog.Leveler) slog.Handler { return syslogport.CrowdSec(level, stderr) }
@@ -529,7 +538,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		clearStats = stats.counters(logger.Printf)
 	}
 	if logDir != "" && dbDir != "" {
-		files := &logFiles{logDir: logDir, dbDir: dbDir, ccDir: countriesDir, asnTable: asnTable, geoipDir: geoipDir}
+		files := &logFiles{logDir: logDir, dbDir: dbDir, ccDir: countriesDir, asnTable: asnTable, geoipDir: geoipDir, shareDir: share}
 		if events != nil {
 			files.cleared = events.Cleared
 		}

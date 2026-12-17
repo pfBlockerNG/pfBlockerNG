@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """update_public_suffix_list.py -- refresh dnsbl_psl from the Public Suffix List.
 
-src/usr/local/pkg/pfblockerng/dnsbl_psl is the SOLE shipped PSL artifact (issue
+src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl is the SOLE shipped PSL artifact (issue
 #1541): a self-describing authority carrying both the ICANN and PRIVATE
 sections, with exact, wildcard ('*.') and exception ('!') rule syntax intact.
 It is consumed by the pure PSL resolver (parsePslRules in the gateway's decider) to
@@ -78,7 +78,7 @@ PRIVATE_END_MARKER = "// ===END PRIVATE DOMAINS==="
 MIN_PLAUSIBLE_SUFFIXES = 5000
 MIN_PLAUSIBLE_PRIVATE_SUFFIXES = 1000
 
-DEFAULT_PSL_FILE = Path(__file__).resolve().parent.parent.parent / "src/usr/local/pkg/pfblockerng/dnsbl_psl"
+DEFAULT_PSL_FILE = Path(__file__).resolve().parent.parent.parent / "src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl"
 
 HEADER_TEMPLATE = (
     "# Public Suffix List (ICANN and PRIVATE sections) - https://publicsuffix.org/list/public_suffix_list.dat\n"

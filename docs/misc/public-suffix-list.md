@@ -3,7 +3,7 @@
 Scope: maintain vendored `dnsbl_psl` Public Suffix List authority. Load when:
 refresh or audit `dnsbl_psl` against publicsuffix.org.
 
-`src/usr/local/pkg/pfblockerng/dnsbl_psl` = the SOLE shipped PSL artifact (issue #1541):
+`src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl` = the SOLE shipped PSL artifact (issue #1541):
 a self-describing authority carrying both ICANN and PRIVATE sections, exact/wildcard
 (`*.`)/exception (`!`) rule syntax preserved. Consumed by the pure PSL resolver
 (`parsePslRules` in the gateway's `decider/pfb_unbound_psl.go`) to derive each domain's registrable parent for

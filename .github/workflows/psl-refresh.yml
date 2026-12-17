@@ -4,7 +4,7 @@ name: PSL Refresh (dnsbl_psl)
 # sections, with exact/wildcard/exception rule syntax preserved -- issue
 # #1541: dnsbl_psl is the SOLE shipped PSL artifact).
 # scripts/misc/update_public_suffix_list.py rewrites
-# src/usr/local/pkg/pfblockerng/dnsbl_psl in place. When the upstream list
+# src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl in place. When the upstream list
 # drifts, this workflow opens/updates a PR against devel — it NEVER pushes to
 # devel directly.
 #
@@ -94,13 +94,13 @@ jobs:
           # or network error is nonzero), and its churn guard already no-ops
           # on a header-only VERSION/COMMIT bump, so gate on the file diff.
           python3 scripts/misc/update_public_suffix_list.py
-          if git diff --quiet -- src/usr/local/pkg/pfblockerng/dnsbl_psl; then
+          if git diff --quiet -- src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "dnsbl_psl already matches the Public Suffix List — nothing to propose."
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "PSL drift detected:"
-            git diff --stat -- src/usr/local/pkg/pfblockerng/dnsbl_psl
+            git diff --stat -- src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl
           fi
 
       - name: Configure pfblockerng-bot signing
@@ -128,7 +128,7 @@ jobs:
 
           # No pipeline: a missing header must fail loudly under set -e, not
           # yield an empty sha in the commit message.
-          COMMIT_SHA=$(grep -m1 '^# COMMIT:' src/usr/local/pkg/pfblockerng/dnsbl_psl)
+          COMMIT_SHA=$(grep -m1 '^# COMMIT:' src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl)
           COMMIT_SHA="${COMMIT_SHA#\# COMMIT: }"
           TODAY=$(date -u +%Y-%m-%d)
           SYNC_MSG="dnsbl_psl: sync with publicsuffix/list @ $COMMIT_SHA ($TODAY)"
@@ -136,7 +136,7 @@ jobs:
           # Rebuild the bot-owned automation branch from the current change and
           # force-push it (no human works on it, so a reset+force is safe).
           git checkout -B "$BRANCH"
-          git add src/usr/local/pkg/pfblockerng/dnsbl_psl
+          git add src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl
           git commit -m "$SYNC_MSG"
           git push --force origin "$BRANCH"
           HEAD_SHA=$(git rev-parse HEAD)
@@ -201,4 +201,4 @@ jobs:
         run: |
           set -eu
           echo "=== DRY-RUN: drift detected, but no branch pushed and no PR opened ==="
-          git diff -- src/usr/local/pkg/pfblockerng/dnsbl_psl | head -60
+          git diff -- src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl | head -60

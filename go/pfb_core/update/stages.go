@@ -163,10 +163,13 @@ func (u *updater) dnsblActive() bool {
 // decision itself is stage 6's, which probes: it needs the Extras of stage 5 first.
 func (u *updater) workList() error {
 	for _, p := range []struct{ flag, path string }{{"--resource-dir", u.loop.ResourceDir}, {"--db-dir", u.loop.DBDir},
-		{"--geoip-dir", u.loop.GeoIPDir}, {"--pkg-dir", u.loop.PkgDir}} {
+		{"--geoip-dir", u.loop.GeoIPDir}} {
 		if p.path == "" {
 			return fmt.Errorf("the loop needs %s: the %s path is not set", p.flag, strings.TrimPrefix(p.flag, "--"))
 		}
+	}
+	if u.loop.ShareDir == "" {
+		return errors.New("the loop needs Core's share, which Core could not find: see its start in the log")
 	}
 	if u.program == "" {
 		return errors.New("the loop needs the apply program (--update-cmd)")
@@ -210,7 +213,7 @@ func (u *updater) workList() error {
 	cfg := feedstage.Config{Suppression: flag(ingest, "suppression"), FloorV4: num(ingest, "suppressionCidrV4"),
 		FloorV6: num(ingest, "suppressionCidrV6"), DNSBLIP: flag(ingest, "dnsblIp"), ParseMode: feedparse.ParseMode(str(ingest, "dnsblParseMode"))}
 	// An Adblock feed keeps a hostname only under an ICANN TLD of the shipped PSL (pfb_psl_icann_tlds(), issue #4272).
-	if cfg.ICANN, err = feedparse.LoadICANNTLDs(filepath.Join(u.loop.PkgDir, "dnsbl_psl")); err != nil {
+	if cfg.ICANN, err = feedparse.LoadICANNTLDs(filepath.Join(u.loop.ShareDir, "dnsbl_psl")); err != nil {
 		u.sinks.Line(true, "\n  [ dnsbl_psl ] unreadable (%s): Adblock feeds keep no hostnames, hosts lines or hostname masks\n", oneLine(err))
 	} else if cfg.ICANN.Len() == 0 {
 		u.sinks.Line(true, "\n  [ dnsbl_psl ] has no ICANN TLDs: Adblock feeds keep no hostnames, hosts lines or hostname masks\n")
@@ -631,7 +634,7 @@ func (u *updater) publishDNSBLStage() error {
 	}
 	u.top1mWhitelist()
 	out, err := DNSBLSet{Store: u.store, FeedDir: u.db("dnsbl"), ListDir: u.loop.DBDir, Top1m: u.db("pfbalexawhitelist.txt"),
-		PSL: filepath.Join(u.loop.PkgDir, "dnsbl_psl"), SafeSearchDir: u.loop.PkgDir, Snapshot: filepath.Join(u.stateDir, "dnsbl.snapshot")}.Build(context.Background(),
+		PSL: filepath.Join(u.loop.ShareDir, "dnsbl_psl"), SafeSearchDir: u.loop.ShareDir, Snapshot: filepath.Join(u.stateDir, "dnsbl.snapshot")}.Build(context.Background(),
 		DNSBLInput{Settings: u.snap, Changed: u.changed})
 	u.dnsblOut = out
 	u.issues = append(u.issues, out.Issues...)

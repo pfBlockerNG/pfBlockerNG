@@ -67,7 +67,7 @@ func TestSafeSearchTableMatchesTheParityFixture(t *testing.T) {
 	if err := dec.Decode(&doc); err != nil || doc.Schema != 1 || len(doc.Cases) < 10 {
 		t.Fatalf("fixture: err %v, schema %d, %d cases", err, doc.Schema, len(doc.Cases))
 	}
-	shipped := filepath.Join("..", "..", "..", "src", "usr", "local", "pkg", "pfblockerng")
+	shipped := filepath.Join("..", "..", "..", "src", "usr", "local", "pkg", "pfblockerng", "core", "share")
 	for _, c := range doc.Cases {
 		t.Run(c.ID, func(t *testing.T) {
 			if c.OldExpect != nil && c.OldExpect.CSV == c.Expect.CSV {
