@@ -77,6 +77,8 @@ def test_ip_spoa_controls_and_snippet_render(webui: WebUI) -> None:
     assert html.count('class="form-control pfb-spoa-snippet"') == 3, "expected three separate HAProxy snippet fields"
     assert "/usr/local/etc/spoe-pfb.conf" in html, "missing the SPOE file's path"
     assert "/var/etc/haproxy" not in html, "the SPOE file is in the directory the HAProxy package deletes"
+    # #4776: HAProxy runs in a chroot, so the page offers loopback TCP alone, never a Unix socket
+    assert "unix:" not in html and "unix@" not in html, "the page still offers a Unix socket listen address"
 
 
 @pytest.mark.ui_e2e
@@ -159,3 +161,20 @@ def test_ip_spoa_invalid_listen_and_aliases_refused(webui: WebUI, ip_spoa_state:
     )
     assert "HAProxy SPOA Listen Address" in html, "non-loopback spoa_listen was not rejected"
     assert "HAProxy SPOA Aliases" in html, "invalid spoa_aliases was not rejected"
+
+
+@pytest.mark.ui_e2e
+def test_ip_spoa_unix_listen_refused(webui: WebUI, ip_spoa_state: helpers.SmokeVM) -> None:
+    """#4776: a Unix socket, even one inside HAProxy's chroot, is refused, and the saved address stays."""
+    vm = ip_spoa_state
+    saved = helpers.config_get_state(vm, f"{IP_SECTION}/spoa_listen")
+    html = _save_ip(
+        webui,
+        {
+            "spoa_enable": "on",
+            "spoa_listen": "unix:/tmp/haproxy_chroot/spoa.sock",
+            "spoa_aliases": "",
+        },
+    )
+    assert "HAProxy SPOA Listen Address" in html, "a unix: spoa_listen was not rejected"
+    assert helpers.config_get_state(vm, f"{IP_SECTION}/spoa_listen") == saved, "a refused spoa_listen was saved"

@@ -43,7 +43,8 @@ final class CoreSettingsListenersOpTest extends TestCase
 	{
 		yield 'off: none'                              => ['', '', '127.0.0.1:10095', ''];
 		yield 'off with CrowdSec on: none'             => ['', 'on', '127.0.0.1:10095', ''];
-		yield 'on: its address'                        => ['on', '', 'unix:/var/run/pfb_spoa.sock', 'unix:/var/run/pfb_spoa.sock'];
+		yield 'on: its address'                        => ['on', '', '127.0.0.1:10095', '127.0.0.1:10095'];
+		yield 'a unix: address (#4776): default'        => ['on', '', 'unix:/var/run/pfb_spoa.sock', PFB_CORE_SPOA_DEFAULT_LISTEN];
 		yield 'on with CrowdSec on: the same address'  => ['on', 'on', '[::1]:10095', '[::1]:10095'];
 		yield 'an address that is not valid: default'  => ['on', '', '0.0.0.0:10095', PFB_CORE_SPOA_DEFAULT_LISTEN];
 	}

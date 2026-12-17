@@ -115,7 +115,6 @@ func newTestListeners(t *testing.T, p *fakePlatform) *listeners {
 	dir := t.TempDir()
 	l := newListeners(dir, dir, "", t.Logf)
 	l.settings = p.settings(t)
-	l.group = func() (int, bool) { return os.Getgid(), true }
 	t.Cleanup(l.stop)
 	return l
 }
@@ -321,8 +320,8 @@ func TestAListenerThatCannotBeBoundIsRefusedWithItsReason(t *testing.T) {
 	}
 }
 
-// Scenario: the SPOA listener follows its setting with no Core restart. Given SPOA on a TCP address, when the address becomes a unix
-// socket, then the TCP socket is closed and the unix one is bound, 0660, in the www group; when SPOA is turned off, it goes too.
+// Scenario: the SPOA listener follows its setting with no Core restart. Given SPOA on a TCP address, when the address moves to
+// another, then the old socket is closed and the new one is bound; when SPOA is turned off, it goes too.
 func TestTheSPOAListenerFollowsItsSetting(t *testing.T) {
 	p := &fakePlatform{mode: "unbound", port: freePort(t)}
 	tcp := fmt.Sprintf("127.0.0.1:%d", freePort(t))
@@ -331,19 +330,16 @@ func TestTheSPOAListenerFollowsItsSetting(t *testing.T) {
 	if got := askHeld(t, l, link.Listeners); !slices.Equal(got, []string{"spoa " + tcp}) {
 		t.Fatalf("SPOA on %s: %v, want its socket alone", tcp, got)
 	}
-	path := filepath.Join(t.TempDir(), "spoa.sock")
+	moved := fmt.Sprintf("[::1]:%d", freePort(t))
 	p.mu.Lock()
-	p.spoa = "unix:" + path
+	p.spoa = moved
 	p.mu.Unlock()
-	if got := askHeld(t, l, link.Listeners); !slices.Equal(got, []string{"spoa unix:" + path}) {
-		t.Fatalf("SPOA moved to %s: %v, want the unix socket alone", path, got)
+	if got := askHeld(t, l, link.Listeners); !slices.Equal(got, []string{"spoa " + moved}) {
+		t.Fatalf("SPOA moved to %s: %v, want its socket alone", moved, got)
 	}
 	if c, err := net.Dial("tcp4", tcp); err == nil {
 		_ = c.Close()
 		t.Errorf("the old SPOA address %s still accepts", tcp)
-	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o660 {
-		t.Errorf("the SPOA socket: %v, %v; want mode 0660", info, err)
 	}
 	p.mu.Lock()
 	p.spoa = ""
@@ -351,8 +347,38 @@ func TestTheSPOAListenerFollowsItsSetting(t *testing.T) {
 	if got := askHeld(t, l, link.Listeners); len(got) != 0 {
 		t.Errorf("SPOA off: %v, want no socket", got)
 	}
-	if _, err := os.Lstat(path); err == nil {
-		t.Errorf("SPOA off: its socket %s is left behind", path)
+}
+
+// Scenario (#4776, #4413): HAProxy reaches Core's SPOA listener on loopback TCP alone. Given a unix: SPOA address, then the Outpost
+// binds nothing, removes nothing at its path, and says why.
+func TestTheOutpostRefusesAUnixSPOAAddress(t *testing.T) {
+	dir := t.TempDir()
+	foreign := filepath.Join(dir, "other-service.sock")
+	ln, err := net.Listen("unix", foreign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	before, err := os.Lstat(foreign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{foreign, filepath.Join(dir, "spoa.sock")} {
+		p := &fakePlatform{mode: "unbound", port: freePort(t), spoa: "unix:" + path}
+		l := newTestListeners(t, p)
+		b, files, _ := l.ask(link.Listeners)
+		if got := held(t, b, files); len(got) != 0 {
+			t.Errorf("SPOA on unix:%s: %v, want no socket", path, got)
+		}
+		if b.Refused["spoa unix:"+path] == "" {
+			t.Errorf("refused %v, want unix:%s refused", b.Refused, path)
+		}
+	}
+	if after, err := os.Lstat(foreign); err != nil || !os.SameFile(before, after) {
+		t.Errorf("the foreign socket %s was replaced (%v)", foreign, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "spoa.sock")); err == nil {
+		t.Error("a socket was bound at the unix: SPOA path")
 	}
 }
 

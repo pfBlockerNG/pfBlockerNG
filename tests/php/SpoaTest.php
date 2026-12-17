@@ -8,10 +8,41 @@ final class SpoaTest extends TestCase
 {
 	public function testListenAddressValidation(): void
 	{
-		foreach (['127.0.0.1:10090', '[::1]:10091', 'unix:/var/run/pfb_core/spoa.sock', 'unix:/var/empty/spoa.sock'] as $ok) {
+		foreach (['127.0.0.1:10090', '[::1]:10091', '127.0.0.1:65535', '[::1]:1'] as $ok) {
 			$this->assertTrue(pfb_spoa_listen_valid($ok), "expected valid listen address: {$ok}");
 		}
 		foreach (['', '0.0.0.0:10090', '192.168.1.1:10090', '127.0.0.1:0', '127.0.0.1:70000', 'unix:relative.sock', 'unix:/var/run/../spoa.sock', "127.0.0.1:10090\n"] as $bad) {
+			$this->assertFalse(pfb_spoa_listen_valid($bad), "expected invalid listen address: {$bad}");
+		}
+	}
+
+	/**
+	 * #4776, #4751: pfSense's HAProxy package runs HAProxy in /tmp/haproxy_chroot, so a Unix socket outside it is out of HAProxy's
+	 * reach, and one inside it needs a server line other than its path: loopback TCP is the only listen address. Nor does an address
+	 * pass that holds what HAProxy's configuration reads as syntax: a comment, a quote, a backslash or whitespace.
+	 */
+	public function testListenAddressIsLoopbackTcpOnly(): void
+	{
+		$hostile = [
+			'unix:/var/run/pfb_core/spoa.sock',
+			'unix:/var/empty/spoa.sock',
+			'unix:/tmp/haproxy_chroot/spoa.sock',
+			'unix:/tmp/haproxy_chroot/a#b.sock',
+			"unix:/tmp/haproxy_chroot/a'b.sock",
+			'unix:/tmp/haproxy_chroot/a"b.sock',
+			'unix:/tmp/haproxy_chroot/a\\b.sock',
+			'unix:/tmp/haproxy_chroot/' . str_repeat('a', 120) . '.sock',
+			'unix@/tmp/haproxy_chroot/spoa.sock',
+			'127.0.0.1:10090#',
+			'127.0.0.1:10090 check',
+			"127.0.0.1:10090\tcheck",
+			"'127.0.0.1:10090'",
+			'"[::1]:10091"',
+			'[::1]:10091\\',
+			'127.0.0.1:010090',
+			'localhost:10090',
+		];
+		foreach ($hostile as $bad) {
 			$this->assertFalse(pfb_spoa_listen_valid($bad), "expected invalid listen address: {$bad}");
 		}
 	}
@@ -51,8 +82,8 @@ final class SpoaTest extends TestCase
 		$this->assertStringNotContainsString('txn.crowdsec.', implode("\n", $tcp));
 		$this->assertStringNotContainsString('var(txn.pfb.error)', $tcp['haproxy_frontend']);
 
-		$unixAppSec = pfb_spoa_haproxy_snippets('unix:/var/run/pfb_core/spoa.sock', TRUE, '2s', 'deny');
-		$this->assertStringContainsString('server pfb-core unix@/var/run/pfb_core/spoa.sock check', $unixAppSec['haproxy_backend']);
+		$unixAppSec = pfb_spoa_haproxy_snippets('[::1]:10091', TRUE, '2s', 'deny');
+		$this->assertStringContainsString('server pfb-core [::1]:10091 check', $unixAppSec['haproxy_backend']);
 		$this->assertStringContainsString('args src-ip=src method=method', $unixAppSec['spoe']);
 		$this->assertStringContainsString('timeout processing 2250ms', $unixAppSec['spoe']);
 		$this->assertStringContainsString('var(txn.pfb.error) -m found', $unixAppSec['haproxy_frontend']);
@@ -72,7 +103,7 @@ final class SpoaTest extends TestCase
 	 */
 	public function testHaproxyBackendHealthChecksWithSpop(): void
 	{
-		foreach (['127.0.0.1:10090', 'unix:/var/run/pfb_core/spoa.sock'] as $addr) {
+		foreach (['127.0.0.1:10090', '[::1]:10091'] as $addr) {
 			$this->assertMatchesRegularExpression('/^    option spop-check$/m', pfb_spoa_haproxy_snippets($addr)['haproxy_backend']);
 		}
 	}
