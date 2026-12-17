@@ -5,7 +5,6 @@
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap]
 //	pfb-core --check-settings [--current-settings PATH]
-//	pfb-core --mmdb-lookup country|asn DB IP
 //	pfb-core --move-earlier --state-dir DIR [CORE-FLAGS...]
 //
 //	--socket PATH       the API's Unix socket: its directory is made 0700 and the socket 0600, the server's user's alone
@@ -93,9 +92,6 @@
 //	                    with --check-settings: the settings in force, a file of the same document as stdin's (#4752). What the
 //	                    candidate adds or changes is then held to a save's rules: those for an added item (noAaaaList entries, IP
 //	                    groups), and a value a load would clean or convert passes only where they hold it too
-//	--mmdb-lookup country|asn
-//	                    print what the MaxMind database DB holds for the address IP and exit (#4322), for the filterlog daemon:
-//	                    country, the ISO code; asn, the ASN blob (geoip.ASN). An empty line when DB holds nothing for IP
 //	--move-earlier      make the moves of --db-from, --dns-stats-from, --log-from and --geoip-from once and exit (#4229): the
 //	                    Outpost runs it as root before Core first runs as its own user, which cannot rename out of root's
 //	                    folders. Every other flag is ignored; no socket, nothing served. It holds the state directory's lock,
@@ -144,7 +140,6 @@
 // --current-settings Core would not load, or a report it cannot write.
 // With --move-earlier: 0 once the moves ran (one that fails is logged and stays), 1 when a Core holds the state directory, 2
 // for a usage error.
-// With --mmdb-lookup: 0 once it printed the answer, 1 when DB cannot be read or looked up in, 2 for a usage error.
 // With --run-hooks: 0 once the hooks ran, whatever they did, or when the settings are not initialized; 1 when the hooks
 // did not all run: the settings cannot be read (nothing runs), TERM, INT or HUP came while the context was read (nothing
 // runs), or such a signal left an enabled hook unrun or cut one short; 2 for a usage error or a context it refuses
@@ -182,7 +177,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
@@ -264,7 +258,6 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl.StringVar(&spoaAliases, "spoa-aliases", "", "comma-separated IP aliases exposed via SPOA (empty: all deny aliases)")
 	checkRegex := fl.Bool("check-regex", false, "check the DNSBL regex list on stdin and exit")
 	regexCap := fl.Bool("regex-cap", false, "with --check-regex: the 200-character cap is on")
-	mmdbKind := fl.String("mmdb-lookup", "", "print the country or asn record of DB for IP and exit")
 	checkSettings := fl.Bool("check-settings", false, "check the candidate settings document on stdin and exit")
 	moveEarlier := fl.Bool("move-earlier", false, "move what an earlier install kept (the --*-from flags) and exit")
 	if err := fl.Parse(args); err != nil {
@@ -292,13 +285,6 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if *regexCap && !*checkRegex {
 		fmt.Fprintln(stderr, "pfb-core: --regex-cap needs --check-regex")
 		return 2
-	}
-	if *mmdbKind != "" {
-		if fl.NArg() != 2 || fl.NFlag() != 1 || *mmdbKind != "country" && *mmdbKind != "asn" {
-			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --mmdb-lookup country|asn DB IP")
-			return 2
-		}
-		return mmdbLookup(*mmdbKind, fl.Arg(0), fl.Arg(1), os.Stdout, stderr)
 	}
 	if *checkRegex {
 		if fl.NArg() != 0 || others {
@@ -541,7 +527,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		clearStats = stats.counters(logger.Printf)
 	}
 	if logDir != "" && dbDir != "" {
-		(&logFiles{logDir: logDir, dbDir: dbDir, ccDir: countriesDir, asnTable: asnTable, geoipDir: geoipDir}).wrap(methods)
+		files := &logFiles{logDir: logDir, dbDir: dbDir, ccDir: countriesDir, asnTable: asnTable, geoipDir: geoipDir}
+		if events != nil {
+			files.cleared = events.Cleared
+		}
+		files.wrap(methods)
 	}
 	bouncerHost.wrap(methods)
 	var consume func([]firewall.Event)
@@ -549,6 +539,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		consume = events.Events
 	}
 	methods["FirewallEvents"] = firewallEvents(consume, logger.Printf)
+	methods["CheckListed"] = checkListed(events)
 	if outpost != nil {
 		outpost.wrap(methods)
 	}
@@ -706,21 +697,6 @@ func moveEarlierData(stateDir, dbFrom, dbDir, statsFrom, logFrom, logDir, geoipF
 func main() {
 	ownSignals = true
 	os.Exit(run(context.Background(), os.Args[1:], os.Stderr))
-}
-
-// mmdbLookup is --mmdb-lookup: the filterlog daemon's GeoIP and ASN columns (#4322).
-func mmdbLookup(kind, db, ip string, stdout, stderr io.Writer) int {
-	lookup := geoip.Country
-	if kind == "asn" {
-		lookup = geoip.ASN
-	}
-	answer, err := lookup(db, ip)
-	if err != nil {
-		fmt.Fprintf(stderr, "pfb-core: %v\n", err)
-		return 1
-	}
-	fmt.Fprintln(stdout, answer)
-	return 0
 }
 
 // checkRegexList is --check-regex: the DNSBL page's save-time check of its regex list (#4322).

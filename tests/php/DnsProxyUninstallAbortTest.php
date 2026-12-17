@@ -19,7 +19,7 @@ require_once __DIR__ . '/support/ProcessRunner.php';
  * returns FALSE and the package XML exits with PFB_PKG_REMOVAL_ABORT.
  *
  * But pfSense's delete_package_xml() has already done its own half of the removal when the hook starts, and persisted it:
- * it stopped each registered service (Core, which hosts pfB-DNS, and the filter daemon), unlinked their rc scripts and deleted their
+ * it stopped each registered service (Core, which hosts pfB-DNS), unlinked their rc scripts and deleted their
  * registrations and the menu entry. Aborting then leaves the package installed with nothing registered that could start pfB-DNS, and a
  * retry that finds no registered service to stop. So an abort also puts back what pfSense took: the registrations (next to every other
  * package's, never twice), the rc scripts, pfB-DNS serving as config.xml stores it (issue #4303: Unbound mode while pfBlockerNG, pfB-DNS
@@ -35,7 +35,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 	private const PKG_ABORT = 3;
 
 	/** What the package registers, next to the two services of other packages the worker seeds. */
-	private const OURS = ['pfb_core', 'pfb_filter'];
+	private const OURS = ['pfb_core'];
 	private const THEIRS = ['squid', 'zeek'];
 
 	/** @var list<string> */
@@ -100,7 +100,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'before: the removal aborted');
 		$services = $removal['services'];
 		sort($services);
-		$this->assertSame(['pfb_core', 'pfb_filter', 'squid', 'zeek'], $services,
+		$this->assertSame(['pfb_core', 'squid', 'zeek'], $services,
 			'the package\'s services are registered again, once each, and the other packages\' are all still there: ' . json_encode($removal['services']));
 		$this->assertSame(1, count(array_keys($removal['menus'], 'Firewall:pfBlockerNG', TRUE)), 'its menu entry is back, once: ' . json_encode($removal['menus']));
 		$this->assertTrue($removal['foreign'], 'another package\'s service and menu entry are untouched, field for field');
@@ -127,9 +127,8 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$removal = $this->aborted($keep);
 
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'before: the removal aborted');
-		$this->assertContains('pfb_filter', $removal['running'], 'the filter daemon: pfBlockerNG is enabled');
 		$this->assertContains('pfb_core', $removal['running'], 'the Core API: it runs whatever the settings say (issue #3841)');
-		$this->assertEqualsCanonicalizing(['pfb_core', 'pfb_dns_proxy', 'pfb_filter', 'squid', 'zeek'], $removal['running'], 'and nothing else comes up');
+		$this->assertEqualsCanonicalizing(['pfb_core', 'pfb_dns_proxy', 'squid', 'zeek'], $removal['running'], 'and nothing else comes up');
 		$this->assertSame([self::STOPPED], $removal['notices'], 'the notice says the removal stopped and that the registrations are back');
 	}
 
@@ -147,7 +146,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 	public static function whatConfigXmlSaysIsOn(): array
 	{
 		return [
-			'DNSBL off: the proxy only forwards, there is no web server to start'            => ['dnsbl_off', ['pfb_core', 'pfb_dns_proxy', 'pfb_filter']],
+			'DNSBL off: the proxy only forwards, there is no web server to start'            => ['dnsbl_off', ['pfb_core', 'pfb_dns_proxy']],
 			'pfBlockerNG off: pfB-DNS does not serve, the Core API runs, nothing else is started'   => ['disabled', ['pfb_core']],
 		];
 	}
@@ -280,7 +279,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		// ... what pfSense took before the hook is put back, and pfB-DNS serves as config.xml stores it (issue #4303)
 		$services = $removal['services'];
 		sort($services);
-		$this->assertSame(['pfb_core', 'pfb_filter', 'squid', 'zeek'], $services, 'the package\'s services are registered again, once each: ' . json_encode($removal['services']));
+		$this->assertSame(['pfb_core', 'squid', 'zeek'], $services, 'the package\'s services are registered again, once each: ' . json_encode($removal['services']));
 		$this->assertContains('pfb_dns_proxy', $removal['running'], 'pfB-DNS serves again');
 		$this->assertFalse($removal['lockHeld'], 'no config lock is left held');
 

@@ -48,12 +48,6 @@
 		<custom_php_service_status_command>isvalidpid('/var/run/pfb_core.pid')</custom_php_service_status_command>
 		<description>pfBlockerNG Core API</description>
 	</service>
-	<service>
-		<name>pfb_filter</name>
-		<rcfile>pfb_filter.sh</rcfile>
-		<executable>php_pfb</executable>
-		<description>pfBlockerNG firewall filter service</description>
-	</service>
 	<tabs>
 	</tabs>
 	<fields>
@@ -61,9 +55,9 @@
 	<!-- ADR-38: declarative syslog routing. pfSense core turns this into a
 	     syslog.d drop-in (!pfblockerng -> /var/log/pfblockerng_syslog.log), a
 	     newsyslog rotation entry, and a Status->System Logs->Packages subtab,
-	     and removes the drop-in on uninstall. NO <logsocket>: both syslog legs
-	     emit host-side from pfb_daemon_filterlog (not from the Unbound chroot),
-	     so no in-chroot socket is needed (ADR-38 Amendment 1). -->
+	     and removes the drop-in on uninstall. NO <logsocket>: Core sends
+	     the events on the host (not from the Unbound chroot), so no in-chroot
+	     socket is needed (ADR-38 Amendment 1). -->
 	<logging>
 		<!-- Pin the Status > System Logs > Packages subtab label to "pfBlockerNG" on
 		     both channels; core else falls back to the package short name, which reads

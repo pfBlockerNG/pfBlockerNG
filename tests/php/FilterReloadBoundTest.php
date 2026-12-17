@@ -323,19 +323,6 @@ final class FilterReloadBoundTest extends TestCase
 			'no bare mwexec() boundary may survive anywhere in the apply pass');
 	}
 
-	public function testTheReloadStaysAheadOfTheFilterDaemonStage(): void
-	{
-		$stripped = php_strip_whitespace(self::APPLY);
-		$scope = $this->syncScope($stripped);
-
-		$reload = strpos($scope, 'pfb_filter_reload_exec(');
-		$daemon = strpos($scope, 'Restarting firewall filter daemon');
-		$this->assertNotFalse($reload);
-		$this->assertNotFalse($daemon);
-		$this->assertLessThan($daemon, $reload,
-			'the required ordering holds: the reload must precede the filter-daemon management stage');
-	}
-
 	public function testOnlyALaunchFailureLeavesTheFirewallStateUnknown(): void
 	{
 		$stripped = php_strip_whitespace(self::APPLY);
@@ -343,7 +330,7 @@ final class FilterReloadBoundTest extends TestCase
 		// the seam's definition: that wider slice matched the definition's own text
 		// and the pass's other pfb_mark_pending_changes() calls.
 		$scope = $this->scope($this->syncScope($stripped), 'pfb_filter_reload_exec(',
-			'Stopping firewall filter daemon');
+			'pfb_remove_states(');
 
 		$this->assertStringNotContainsString('pfb_mark_pending_changes();', $scope,
 			'issue #4598: a launch failure marks nothing pending; it is reported, and Core retries it');

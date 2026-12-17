@@ -40,7 +40,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_render
 
 ALERTS_PAGE = "/pfblockerng/pfblockerng_alerts.php"
-IP_BLOCK_LOG = "/var/log/pfblockerng/ip_block.log"
+IP_BLOCK_LOG = helpers.IP_BLOCK_LOG
 ASN_REPORTING_CFG = "installedpackages/pfblockerngipsettings/config/0/asn_reporting"
 
 # RFC 5737 TEST-NET-3 -- clearly synthetic, never a real routable host.
@@ -93,7 +93,7 @@ def _seeded_ip_block_log(smoke_vm: SmokeVM) -> Iterator[None]:
     """Append one new-schema + one legacy-schema row to ``ip_block.log``; restore size after.
 
     Feed files are seeded in the deny folder so both rows are "still listed"
-    (avoids the unrelated find_reported_header() miss-path noise; the NB in
+    (avoids the unrelated "Not listed!" noise; the NB in
     ``test_alerts.py``'s suppression-icon test explains why this matters for
     a clean, focused assertion).
     """
@@ -103,7 +103,7 @@ def _seeded_ip_block_log(smoke_vm: SmokeVM) -> Iterator[None]:
     # NEW schema (23 raw fields incl. timestamp): ...,feed,rhost,chost,
     # asn,asn_domain,asn_name,dup -- the comma-bearing domain/name are
     # RFC4180-quoted (double-quote wrapping, no escape character), the
-    # exact bytes pfb_asn_csv_fields()/fputcsv() emit for these values.
+    # exact bytes Core writes for these values.
     new_row = (
         f"{ts},100,em0,WAN,block,4,6,TCP,"
         f"{NEW_SCHEMA_HOST},10.0.0.5,12345,443,"
@@ -120,7 +120,6 @@ def _seeded_ip_block_log(smoke_vm: SmokeVM) -> Iterator[None]:
         "|ASN:  AS99999 | domain:  legacy.example | name:  Legacy Org |,+\n"
     )
 
-    log_dir = IP_BLOCK_LOG.rsplit("/", 1)[0]
     deny_feed_new = "/var/db/pfblockerng/core/deny/pfB_AsnFeedNew.txt"
     deny_feed_legacy = "/var/db/pfblockerng/core/deny/pfB_AsnFeedLegacy.txt"
 
@@ -130,8 +129,7 @@ def _seeded_ip_block_log(smoke_vm: SmokeVM) -> Iterator[None]:
     feeds_seeded = False
     original_size: str | None = None
     try:
-        ensure = vm.ssh(f"mkdir -p {log_dir} && touch {IP_BLOCK_LOG}", timeout=15)
-        assert ensure.returncode == 0, f"failed to ensure {IP_BLOCK_LOG} exists: {ensure.stderr!r}"
+        helpers.ensure_core_log(vm, IP_BLOCK_LOG)
 
         seed = vm.ssh(
             f"printf '{NEW_SCHEMA_HOST}\\n' > {deny_feed_new} && printf '{LEGACY_SCHEMA_HOST}\\n' > {deny_feed_legacy}",
@@ -139,6 +137,7 @@ def _seeded_ip_block_log(smoke_vm: SmokeVM) -> Iterator[None]:
         )
         feeds_seeded = True
         assert seed.returncode == 0, f"failed to seed deny-folder feed files: stderr={seed.stderr!r}"
+        helpers.reread_lists(vm)
 
         size_before = vm.ssh("stat", "-f", "%z", IP_BLOCK_LOG, timeout=15)
         assert size_before.returncode == 0, f"failed to stat {IP_BLOCK_LOG}: stderr={size_before.stderr!r}"

@@ -808,11 +808,9 @@ _GEOIP_CSV_FIXTURES = (
 )
 _GEOIP_MMDB_FIXTURE = "GeoLite2-Country.mmdb"
 # issue #1228: 67.43.156.0/24 -> BT in the pinned MaxMind-DB test corpus (see
-# tests/smoke/fixtures/README.md) -- the `pfb-core --mmdb-lookup country` the filterlog daemon runs (#4322).
+# tests/smoke/fixtures/README.md) -- Core's country lookup (GeoLookup).
 _GEOIP_MMDB_PROBE_IP = "67.43.156.1"
 _GEOIP_MMDB_PROBE_CC = "BT"
-# The package's one pfb-core, built for this machine (#4322).
-_PFB_CORE_BIN = "/usr/local/pkg/pfblockerng/core/bin/pfb-core"
 # $pfb['ccdir'] (pfblockerng.inc) -- per-continent/per-ISO-code txt files Core's extra:dcc conversion derives from the
 # CSVs (#3977); teardown_geoip_dataset's cleanup.
 _GEOIP_CCDIR = "/usr/local/share/pfb_core/geoip/cc"
@@ -884,7 +882,7 @@ def seed_geoip_dataset(vm: SmokeVM, *, timeout: float = 120.0) -> None:
     mkdir-then-tee round trip (mkdir first, as its own request, so `tee` keeps stdin free).
 
     FAILS LOUDLY on a failed conversion Update, a missing generated page, a corrupted mmdb
-    transfer, or a failing `pfb-core --mmdb-lookup` sanity probe -- never a silent skip that would
+    transfer, or a failing GeoLookup sanity probe -- never a silent skip that would
     let a 404 or a corrupt database reach the Tier-A sweep uninformed.
     """
     mk = subprocess.run(
@@ -951,15 +949,9 @@ def seed_geoip_dataset(vm: SmokeVM, *, timeout: float = 120.0) -> None:
             f"{vm.ssh('/usr/bin/tail', '-n', '40', f'{CORE_LOGDIR}/extras.log', timeout=timeout).stdout}"
         )
 
-    lookup = vm.ssh(
-        f"{_PFB_CORE_BIN} --mmdb-lookup country {shlex.quote(mmdb_path)} {_GEOIP_MMDB_PROBE_IP}",
-        timeout=timeout,
-    )
-    if lookup.returncode != 0 or lookup.stdout.strip() != _GEOIP_MMDB_PROBE_CC:
-        raise RuntimeError(
-            f"seed_geoip_dataset: pfb-core --mmdb-lookup sanity check failed: rc={lookup.returncode} "
-            f"stdout={lookup.stdout!r} stderr={lookup.stderr!r}"
-        )
+    lookup = core_call(vm, "GeoLookup", {"address": _GEOIP_MMDB_PROBE_IP})
+    if lookup["status"] != 200 or lookup["body"]["country"] != _GEOIP_MMDB_PROBE_CC:
+        raise RuntimeError(f"seed_geoip_dataset: Core does not look up the seeded database: {lookup}")
 
 
 def teardown_geoip_dataset(vm: SmokeVM, *, timeout: float = 60.0) -> None:
@@ -1130,6 +1122,12 @@ def _pfb_dns_on_php() -> str:
 def pfb_core_pid(vm: SmokeVM) -> str:
     """The pid of pfb-core as the Outpost runs it; "" unless exactly one runs."""
     pids = vm.ssh("/bin/pgrep", "-f", "/pfb-core --link-fd").stdout.split()
+    return pids[0] if len(pids) == 1 else ""
+
+
+def event_reader_pid(vm: SmokeVM) -> str:
+    """The pid of the Outpost that reads the filter log for Core (#4725); "" unless exactly one runs."""
+    pids = vm.ssh("/bin/pgrep", "-f", "pfb-outpost .*--filter-log /var/log/filter.log").stdout.split()
     return pids[0] if len(pids) == 1 else ""
 
 
@@ -4248,13 +4246,43 @@ CORE_LOGDIR = f"{PFB_LOGDIR}/core"
 CORE_MAIN_LOG = f"{CORE_LOGDIR}/pfblockerng.log"  # the Update loop, feed stages, hooks runner (--main-log)
 # The logs only Core writes; pfblockerng.log, error.log and extras.log exist in both folders, each its writer's
 CORE_ONLY_LOGS = frozenset(
-    {"dnsbl.log", "dns_reply.log", "py_error.log", "dnsbl_parsed_error.log", "ip_parsed_error.log", "maxmind_ver"}
+    {
+        "dnsbl.log",
+        "dns_reply.log",
+        "ip_block.log",
+        "ip_permit.log",
+        "ip_match.log",
+        "unified.log",
+        "py_error.log",
+        "dnsbl_parsed_error.log",
+        "ip_parsed_error.log",
+        "maxmind_ver",
+    }
 )
 
 
 def pfb_log_path(name: str) -> str:
     """The path of the pfBlockerNG log ``name``: Core's folder for the logs only Core writes, else the package's."""
     return f"{CORE_LOGDIR if name in CORE_ONLY_LOGS else PFB_LOGDIR}/{name}"
+
+
+# issue #4725: the firewall events' logs, which Core writes from what the Outpost reads in the filter log
+IP_BLOCK_LOG = pfb_log_path("ip_block.log")
+UNIFIED_LOG = pfb_log_path("unified.log")
+
+
+def ensure_core_log(vm: SmokeVM, path: str) -> None:
+    """Core's log ``path`` exists, created empty as Core's own: one root creates is one Core cannot append to."""
+    made = vm.ssh(
+        f"[ -e {path} ] || /usr/bin/install -o _pfblockerng -g _pfblockerng -m 644 /dev/null {path}", timeout=15
+    )
+    assert made.returncode == 0, f"failed to ensure {path!r} exists: rc={made.returncode} stderr={made.stderr!r}"
+
+
+def reread_lists(vm: SmokeVM) -> None:
+    """Have Core's event log read the lists again after a test wrote one itself: their digest is newer then."""
+    touched = vm.ssh("/usr/bin/touch", f"{PFB_COREDBDIR}/ip_lists.xxhash128", timeout=15)
+    assert touched.returncode == 0, f"touching the lists' digest failed: {touched.stderr!r}"
 
 
 PFB_DNS_PROXY_LOG = f"{PFB_LOGDIR}/core.log"  # Core hosts pfB-DNS (#4303): the gateway logs there
@@ -6321,9 +6349,6 @@ IPV6_LOCAL_BITS = 64  # prefix length → /64
 IPV6_LOCAL_SUBNET = "2001:db8:51:1::/64"  # network address of the /64, CIDR notation
 IPV6_LOCAL_HOST = "2001:db8:51:1::1234"  # a host INSIDE the /64
 IPV6_FOREIGN = "2001:db8:dead:beef::1"  # OUTSIDE the /64 → must be foreign
-
-# ip_block.log lives here on a pfSense guest (pfblockerng.inc:81).
-IP_BLOCK_LOG = "/var/log/pfblockerng/ip_block.log"
 
 
 def set_interface_ipv6(

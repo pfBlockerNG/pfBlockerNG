@@ -33,16 +33,6 @@ use PHPUnit\Framework\TestCase;
  *     - testNonNumericLogMaxDaysConfigValueIsTreatedAsOff
  *     - testOversizedLogMaxDaysConfigValueDoesNotCrash
  *
- *   Per-type field-position wiring (at least one per DISTINCT field mode --
- *   'log' above covers 'prefix'; these cover the other two):
- *     - testFieldZeroModeAgeCutoffTrimsIpBlocklog             (field0)
- *     - testFieldZeroModeNolimitAgeCutoffTrimsIpBlocklog      (field0, streaming)
- *     - testFieldOneModeAgeCutoffTrimsUnilog                  (field1, also
- *       exercises the chroot-branch code path -- chroot dir absent on this
- *       runner, so it falls back to the host path per LogRotateResetTest's
- *       established note)
- *     - testFieldOneModeNolimitAgeCutoffTrimsDnslog           (field1, streaming)
- *
  *   Inode + ownership: fileinode() before/after in the tail-based path (the
  *   'set x set' tests above) AND the 'nolimit'-with-age copy()-based path
  *   (testNolimitWithAgeSetStillTrimsByAge) -- both code paths that write the
@@ -705,146 +695,6 @@ final class LogMgmtAgeCutoffTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// Per-type field-position wiring -- field0 and field1 (prefix already
-	// covered by every 'log' test above).
-	// -----------------------------------------------------------------------
-
-	/**
-	 * field0 mode ('ip_blocklog'): the timestamp is CSV column 0. Age cutoff
-	 * must correctly parse and trim by it.
-	 *
-	 * Scenario:
-	 *   Given log_max_days_ip_blocklog='10'; log_max_ip_blocklog unset (no
-	 *         line-count effect).
-	 *   And   1 CSV row 40 days old + 1 CSV row from today (field 0 = ts).
-	 *   Before: 2 rows.
-	 *   When  pfb_log_mgmt() is called.
-	 *   Then  only the fresh row survives.
-	 */
-	public function testFieldZeroModeAgeCutoffTrimsIpBlocklog(): void
-	{
-		$this->seedMinimalConfig();
-		$gen = 'installedpackages/pfblockerng/config/0';
-		config_set_path("{$gen}/log_max_days_ip_blocklog", '10');
-		$this->ensureLogDir();
-		pfb_global();
-
-		$logPath = $this->logPath('ip_blocklog');
-		$old   = $this->daysAgo(40) . ',1,em0,WAN,block,4,17,UDP,10.0.0.1,10.0.0.2,1234,53,in,US,-,-,-,-,-,+';
-		$fresh = $this->now()       . ',2,em0,WAN,block,4,17,UDP,10.0.0.3,10.0.0.4,1235,53,in,US,-,-,-,-,-,+';
-		file_put_contents($logPath, $old . "\n" . $fresh . "\n");
-
-		$inodeBefore = fileinode($logPath);
-
-		pfb_log_mgmt();
-
-		clearstatcache(TRUE, $logPath);
-		$linesAfter = array_values(array_filter(explode("\n", (string) file_get_contents($logPath)), 'strlen'));
-		$this->assertSame([$fresh], $linesAfter,
-			'field0 age cutoff must drop the 40-day-old CSV row, got ' . var_export($linesAfter, TRUE)
-		);
-		$this->assertSame($inodeBefore, fileinode($logPath), 'inode must be unchanged (in-place)');
-	}
-
-	/**
-	 * field0 mode, NOLIMIT (issue #1012): same as
-	 * testFieldZeroModeAgeCutoffTrimsIpBlocklog but log_max_ip_blocklog is
-	 * also 'nolimit' -- exercises the streaming trim path with field0 CSV
-	 * timestamps instead of the array/@file() path.
-	 */
-	public function testFieldZeroModeNolimitAgeCutoffTrimsIpBlocklog(): void
-	{
-		$this->seedMinimalConfig();
-		$this->setLogCaps('ip_blocklog', 'nolimit', '10');
-		$this->ensureLogDir();
-		pfb_global();
-
-		$logPath = $this->logPath('ip_blocklog');
-		$old   = $this->daysAgo(40) . ',1,em0,WAN,block,4,17,UDP,10.0.0.1,10.0.0.2,1234,53,in,US,-,-,-,-,-,+';
-		$fresh = $this->now()       . ',2,em0,WAN,block,4,17,UDP,10.0.0.3,10.0.0.4,1235,53,in,US,-,-,-,-,-,+';
-		file_put_contents($logPath, $old . "\n" . $fresh . "\n");
-
-		$inodeBefore = fileinode($logPath);
-
-		pfb_log_mgmt();
-
-		clearstatcache(TRUE, $logPath);
-		$linesAfter = array_values(array_filter(explode("\n", (string) file_get_contents($logPath)), 'strlen'));
-		$this->assertSame([$fresh], $linesAfter,
-			'field0 nolimit streaming trim must drop the 40-day-old CSV row, got ' . var_export($linesAfter, TRUE)
-		);
-		$this->assertSame($inodeBefore, fileinode($logPath), 'inode must be unchanged (in-place)');
-	}
-
-	/**
-	 * field1 mode ('unilog', issue #4450: dnsbl.log is Core's to trim): field 0 is a type label ('DNSBL-python'), the
-	 * timestamp is CSV column 1. Also exercises the chroot-branch code path
-	 * (unilog) -- the chroot dir is absent on this runner,
-	 * so it falls back to the host path (LogRotateResetTest's established note).
-	 *
-	 * Scenario:
-	 *   Given log_max_days_unilog='10'; log_max_unilog unset (no line-count effect).
-	 *   And   1 row 40 days old + 1 row from today (field 0 = label, field 1 = ts).
-	 *   Before: 2 rows; inode = I.
-	 *   When  pfb_log_mgmt() is called.
-	 *   Then  only the fresh row survives; inode unchanged.
-	 */
-	public function testFieldOneModeAgeCutoffTrimsUnilog(): void
-	{
-		$this->seedMinimalConfig();
-		$gen = 'installedpackages/pfblockerng/config/0';
-		config_set_path("{$gen}/log_max_days_unilog", '10');
-		$this->ensureLogDir();
-		pfb_global();
-
-		$logPath = $this->logPath('unilog');
-		$old   = 'DNSBL-python,' . $this->daysAgo(40) . ',old.example.com,127.0.0.1,Python,Block,Feed,eval,feed,+,A';
-		$fresh = 'DNSBL-python,' . $this->now()       . ',new.example.com,127.0.0.1,Python,Block,Feed,eval,feed,+,A';
-		file_put_contents($logPath, $old . "\n" . $fresh . "\n");
-
-		$inodeBefore = fileinode($logPath);
-
-		pfb_log_mgmt();
-
-		clearstatcache(TRUE, $logPath);
-		$linesAfter = array_values(array_filter(explode("\n", (string) file_get_contents($logPath)), 'strlen'));
-		$this->assertSame([$fresh], $linesAfter,
-			'field1 age cutoff must drop the 40-day-old row, got ' . var_export($linesAfter, TRUE)
-		);
-		$this->assertSame($inodeBefore, fileinode($logPath), 'inode must be unchanged (in-place)');
-	}
-
-	/**
-	 * field1 mode, NOLIMIT (issue #1012): same as
-	 * testFieldOneModeAgeCutoffTrimsUnilog but log_max_unilog is also
-	 * 'nolimit' -- exercises the streaming trim path with field1 CSV
-	 * timestamps, also under the chroot-branch code path.
-	 */
-	public function testFieldOneModeNolimitAgeCutoffTrimsUnilog(): void
-	{
-		$this->seedMinimalConfig();
-		$this->setLogCaps('unilog', 'nolimit', '10');
-		$this->ensureLogDir();
-		pfb_global();
-
-		$logPath = $this->logPath('unilog');
-		$old   = 'DNSBL-python,' . $this->daysAgo(40) . ',old.example.com,127.0.0.1,Python,Block,Feed,eval,feed,+,A';
-		$fresh = 'DNSBL-python,' . $this->now()       . ',new.example.com,127.0.0.1,Python,Block,Feed,eval,feed,+,A';
-		file_put_contents($logPath, $old . "\n" . $fresh . "\n");
-
-		$inodeBefore = fileinode($logPath);
-
-		pfb_log_mgmt();
-
-		clearstatcache(TRUE, $logPath);
-		$linesAfter = array_values(array_filter(explode("\n", (string) file_get_contents($logPath)), 'strlen'));
-		$this->assertSame([$fresh], $linesAfter,
-			'field1 nolimit streaming trim must drop the 40-day-old row, got ' . var_export($linesAfter, TRUE)
-		);
-		$this->assertSame($inodeBefore, fileinode($logPath), 'inode must be unchanged (in-place)');
-	}
-
-	// -----------------------------------------------------------------------
 	// Failure gating -- a failed exec must never blank/corrupt the live log.
 	// -----------------------------------------------------------------------
 
@@ -890,8 +740,7 @@ final class LogMgmtAgeCutoffTest extends TestCase
 	 * Issue #1053: pfb_log_age_trim_temp()'s array path must treat a SHORT
 	 * (partial, non-FALSE) file_put_contents() write as failure, not success --
 	 * a genuine disk-full short write cannot be forced deterministically/
-	 * portably in a unit test (same constraint documented at
-	 * IpPrefetchTest's write-outcome predicate tests),
+	 * portably in a unit test,
 	 * so this pins the extracted write-outcome predicate directly with
 	 * fabricated byte counts -- the "testable shape" fallback for an
 	 * unforceable OS failure. The predicate is new code: it does not exist
@@ -953,38 +802,6 @@ final class LogMgmtAgeCutoffTest extends TestCase
 		clearstatcache(TRUE, $logPath);
 		$this->assertSame($content, file_get_contents($logPath),
 			'12 lines (1.2x a 10-line cap) under the 1.5x margin high-water must be left byte-identical'
-		);
-		$this->assertSame($inodeBefore, fileinode($logPath), 'inode must be unchanged when the pass is skipped');
-	}
-
-	/**
-	 * Same proof as above on the CHROOT-fallback branch ('unilog') -- Matrix
-	 * row E: every behavioural row exercised through both pfb_log_mgmt()
-	 * branches (chroot dir absent off-appliance -> falls back to the host
-	 * path, per LogRotateResetTest's established note).
-	 */
-	public function testMarginHysteresisSkipsLineCapTrimWithinHighWaterChrootBranch(): void
-	{
-		$this->seedMinimalConfig();
-		$this->setLogCaps('unilog', '10', '0');
-		$this->setMarginPct('50');
-		$this->ensureLogDir();
-		pfb_global();
-
-		$logPath = $this->logPath('unilog');
-		$lines = [];
-		for ($i = 0; $i < 12; $i++) {
-			$lines[] = 'DNSBL-python,' . $this->now() . ",d{$i}.example.com,127.0.0.1,Python,Block,Feed,eval,feed,+,A";
-		}
-		$content = implode("\n", $lines) . "\n";
-		file_put_contents($logPath, $content);
-		$inodeBefore = fileinode($logPath);
-
-		pfb_log_mgmt();
-
-		clearstatcache(TRUE, $logPath);
-		$this->assertSame($content, file_get_contents($logPath),
-			'chroot branch: 12 rows (1.2x a 10-row cap) under the 1.5x margin high-water must be byte-identical'
 		);
 		$this->assertSame($inodeBefore, fileinode($logPath), 'inode must be unchanged when the pass is skipped');
 	}
@@ -1056,29 +873,6 @@ final class LogMgmtAgeCutoffTest extends TestCase
 		clearstatcache(TRUE, $logPath);
 		$this->assertSame($content, file_get_contents($logPath),
 			'a 12-day-old head (age-cap=10d, margin=50 -> window=15d) must be left byte-identical'
-		);
-	}
-
-	/** Same proof as above on the CHROOT-fallback branch ('unilog'). */
-	public function testMarginHysteresisSkipsAgeCapTrimWithinWindowChrootBranch(): void
-	{
-		$this->seedMinimalConfig();
-		$this->setLogCaps('unilog', 'nolimit', '10');
-		$this->setMarginPct('50');
-		$this->ensureLogDir();
-		pfb_global();
-
-		$logPath = $this->logPath('unilog');
-		$old = 'DNSBL-python,' . $this->daysAgo(12) . ',old.example.com,127.0.0.1,Python,Block,Feed,eval,feed,+,A';
-		$new = 'DNSBL-python,' . $this->now()       . ',new.example.com,127.0.0.1,Python,Block,Feed,eval,feed,+,A';
-		$content = $old . "\n" . $new . "\n";
-		file_put_contents($logPath, $content);
-
-		pfb_log_mgmt();
-
-		clearstatcache(TRUE, $logPath);
-		$this->assertSame($content, file_get_contents($logPath),
-			'chroot branch: a 12-day-old head within the margin window must be left byte-identical'
 		);
 	}
 
@@ -1288,57 +1082,6 @@ final class LogMgmtAgeCutoffTest extends TestCase
 		);
 	}
 
-	#[DataProvider('hostileMarginConfigValues')]
-	public function testHostileMarginConfigValueDoesNotCrashChrootBranch(string $marginRaw): void
-	{
-		$this->seedMinimalConfig();
-		$this->setLogCaps('unilog', '10', '0');
-		$this->setMarginPct($marginRaw);
-		$this->ensureLogDir();
-		pfb_global();
-
-		$logPath = $this->logPath('unilog');
-		$lines = [];
-		for ($i = 0; $i < 3; $i++) {
-			$lines[] = 'DNSBL-python,' . $this->now() . ",d{$i}.example.com,127.0.0.1,Python,Block,Feed,eval,feed,+,A";
-		}
-		$content = implode("\n", $lines) . "\n"; // 3 rows, well under the 10-row cap
-		file_put_contents($logPath, $content);
-
-		pfb_log_mgmt();
-
-		clearstatcache(TRUE, $logPath);
-		$this->assertSame($content, file_get_contents($logPath),
-			"chroot branch: a hostile pfb_log_trim_margin_pct ('{$marginRaw}') must not crash and must not wipe a within-cap log"
-		);
-	}
-
-	/** Chroot-branch companion to testMarginConfigValueAsArrayDoesNotCrash() (plain branch only). */
-	public function testHostileArrayMarginConfigValueDoesNotCrashChrootBranch(): void
-	{
-		$this->seedMinimalConfig();
-		$this->setLogCaps('unilog', '10', '0');
-		config_set_path('installedpackages/pfblockerng/config/0/pfb_log_trim_margin_pct', ['50']);
-		$this->ensureLogDir();
-		$warnings = self::warningsDuring(pfb_global(...));
-
-		$logPath = $this->logPath('unilog');
-		$lines = [];
-		for ($i = 0; $i < 3; $i++) {
-			$lines[] = 'DNSBL-python,' . $this->now() . ",d{$i}.example.com,127.0.0.1,Python,Block,Feed,eval,feed,+,A";
-		}
-		$content = implode("\n", $lines) . "\n";
-		file_put_contents($logPath, $content);
-
-		$warnings = array_merge($warnings, self::warningsDuring(pfb_log_mgmt(...)));
-		$this->assertSame(['Array to string conversion'], array_values(array_unique($warnings)));
-
-		clearstatcache(TRUE, $logPath);
-		$this->assertSame($content, file_get_contents($logPath),
-			'chroot branch: an array pfb_log_trim_margin_pct value must parse to 0 and must not crash pfb_log_mgmt()'
-		);
-	}
-
 	/**
 	 * Issue #4450: Core trims its own logs. pfb_log_mgmt() trims the driver's logs and leaves Core's as they are, past their caps
 	 * too.
@@ -1346,19 +1089,19 @@ final class LogMgmtAgeCutoffTest extends TestCase
 	public function testTheDriverTrimsItsOwnLogsAndLeavesCoresAlone(): void
 	{
 		$this->seedMinimalConfig();
-		foreach (['log', 'dnslog', 'dnsreplylog', 'dnsbl_parse_err', 'ip_parse_err'] as $logtype) {
+		foreach (['log', 'dnslog', 'dnsreplylog', 'dnsbl_parse_err', 'ip_parse_err', 'ip_blocklog', 'ip_permitlog', 'ip_matchlog', 'unilog'] as $logtype) {
 			$this->setLogCaps($logtype, '1', '0');
 		}
 		$this->ensureLogDir();
 		pfb_global();
-		foreach (['log', 'dnslog', 'dnsreplylog', 'dnsbl_parse_err', 'ip_parse_err'] as $logtype) {
+		foreach (['log', 'dnslog', 'dnsreplylog', 'dnsbl_parse_err', 'ip_parse_err', 'ip_blocklog', 'ip_permitlog', 'ip_matchlog', 'unilog'] as $logtype) {
 			file_put_contents($this->logPath($logtype), "a\nb\nc\n");
 		}
 
 		pfb_log_mgmt();
 
 		$this->assertSame("c\n", file_get_contents($this->logPath('log')), "the driver's log is trimmed to its cap");
-		foreach (['dnslog', 'dnsreplylog', 'dnsbl_parse_err', 'ip_parse_err'] as $logtype) {
+		foreach (['dnslog', 'dnsreplylog', 'dnsbl_parse_err', 'ip_parse_err', 'ip_blocklog', 'ip_permitlog', 'ip_matchlog', 'unilog'] as $logtype) {
 			$this->assertSame("a\nb\nc\n", file_get_contents($this->logPath($logtype)), "Core's {$logtype} is left as it is");
 		}
 	}

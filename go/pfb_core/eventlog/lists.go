@@ -121,25 +121,48 @@ func (t *table) read(path, name string) error {
 	t.names = append(t.names, name)
 	lines := bufio.NewScanner(f)
 	for lines.Scan() {
-		line := strings.TrimSpace(lines.Text())
-		p, err := netip.ParsePrefix(line)
-		bits := p.Bits()
-		if err != nil {
-			a, err := netip.ParseAddr(line)
-			if err != nil || a.Zone() != "" {
-				continue
-			}
-			p = netip.PrefixFrom(a, a.BitLen())
-			bits = a.BitLen() + 1
+		addr, bits, ok := parseEntry(strings.TrimSpace(lines.Text()))
+		if !ok {
+			continue
 		}
-		p = p.Masked()
-		if p.Addr().Is4() {
-			t.v4[bits] = append(t.v4[bits], key4(p.Addr())|uint64(list))
+		if addr.Is4() {
+			t.v4[bits] = append(t.v4[bits], key4(addr)|uint64(list))
 		} else {
-			t.v6[bits] = append(t.v6[bits], entry6{p.Addr().As16(), list})
+			t.v6[bits] = append(t.v6[bits], entry6{addr.As16(), list})
 		}
 	}
 	return lines.Err()
+}
+
+// parseEntry is a list's entry as a table keeps it: the network, and its length, or one more than the longest for a bare address.
+func parseEntry(s string) (addr netip.Addr, bits int, ok bool) {
+	if p, err := netip.ParsePrefix(s); err == nil {
+		return p.Masked().Addr(), p.Bits(), true
+	}
+	a, err := netip.ParseAddr(s)
+	return a, a.BitLen() + 1, err == nil && a.Zone() == ""
+}
+
+// has is whether the list name has entry.
+func (t *table) has(name, entry string) bool {
+	addr, bits, ok := parseEntry(entry)
+	if !ok {
+		return false
+	}
+	for i, n := range t.names { // two folders of one table may have a list of one name
+		if n != name {
+			continue
+		}
+		if addr.Is4() {
+			_, ok = slices.BinarySearch(t.v4[bits], key4(addr)|uint64(i))
+		} else {
+			_, ok = slices.BinarySearchFunc(t.v6[bits], entry6{addr.As16(), uint32(i)}, compare6)
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
 }
 
 func key4(a netip.Addr) uint64 {
@@ -193,6 +216,11 @@ func (t *table) holders(addr netip.Addr, bits int) (first, last uint32, ok bool)
 // continents are the GeoIP lists, whose rows name the country's list instead; pfB_PS is none of them, as it never was.
 var continents = []string{"pfB_Africa", "pfB_Antarctica", "pfB_Asia", "pfB_Europe", "pfB_NAmerica", "pfB_Oceania", "pfB_SAmerica", "pfB_Top"}
 
+// ofContinent is whether list, an alias, is one of those.
+func ofContinent(list string) bool {
+	return slices.Contains(continents, strings.TrimSuffix(strings.TrimSuffix(list, "_v4"), "_v6"))
+}
+
 // attribute is the feed, and the entry of it, that made a rule of list act on addr, or Unknown for both. As the log has always
 // named them: the last list that holds the address itself, else the first one with a network around it, of which the widest is named; a
 // /32 or /128 is a network. A feed whose name holds etHeader names the ET IQRisk category of the address, when it has one.
@@ -203,7 +231,7 @@ func (x *index) attribute(action firewall.Action, list, etHeader string, addr ne
 	} else {
 		var name string
 		var network netip.Prefix
-		if slices.Contains(continents, strings.TrimSuffix(strings.TrimSuffix(list, "_v4"), "_v6")) {
+		if ofContinent(list) {
 			name, network = x.country().network(addr)
 		} else if name, network = t.network(addr); name == "" {
 			name, network = x.native.network(addr)

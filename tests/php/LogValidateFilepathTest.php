@@ -23,31 +23,10 @@ use PHPUnit\Framework\TestCase;
  */
 final class LogValidateFilepathTest extends TestCase
 {
-	private string $tmpDir;
-
 	public static function setUpBeforeClass(): void
 	{
 		require_once __DIR__ . '/LogPageLoader.php';
 		pfb_test_load_log_page_functions();
-	}
-
-	protected function setUp(): void
-	{
-		$this->tmpDir = sys_get_temp_dir() . '/pfb_log_clear_' . getmypid() . '_' . bin2hex(random_bytes(4));
-		mkdir($this->tmpDir, 0700, TRUE);
-	}
-
-	protected function tearDown(): void
-	{
-		foreach (glob($this->tmpDir . '/*') ?: [] as $path) {
-			@unlink($path);
-		}
-		@rmdir($this->tmpDir);
-	}
-
-	private function tempLog(string $basename): string
-	{
-		return $this->tmpDir . '/' . $basename;
 	}
 
 	/**
@@ -362,32 +341,5 @@ final class LogValidateFilepathTest extends TestCase
 			pfb_validate_filepath('/var/unbound/pfb_py_error.txt', $this->logtypes(), 'download'),
 			'a pfb_py*.txt file under /var/unbound/ must pass via the python logtype'
 		);
-	}
-
-	// Clear behavior is hermetic here; Tier-B smoke coverage stays read-only on active logs.
-	public function testClearOfPlainLogUnlinksIt(): void
-	{
-		$path = $this->tempLog('ip_block.log');
-		file_put_contents($path, "plain\n");
-		$this->assertFileExists($path, 'plain log must exist before clear');
-		$this->assertGreaterThan(0, filesize($path), 'plain log must be non-empty before clear');
-
-		pfb_clear_logfile($path);
-
-		$this->assertFileDoesNotExist($path, 'plain log clear must unlink the file');
-	}
-
-	// #4453: Core's logs (dnsbl.log, py_error.log, ...) are cleared by Core's ClearLog; this covers the driver's own.
-	public function testClearOfUnifiedLogRetouchesEmptyFile(): void
-	{
-		$path = $this->tempLog('unified.log');
-		file_put_contents($path, "unified\n");
-		$this->assertFileExists($path, 'unified.log must exist before clear');
-		$this->assertGreaterThan(0, filesize($path), 'unified.log must be non-empty before clear');
-
-		pfb_clear_logfile($path);
-
-		$this->assertFileExists($path, 'unified.log clear must retouch the file');
-		$this->assertSame(0, filesize($path), 'unified.log clear must leave an empty file');
 	}
 }

@@ -5,6 +5,8 @@ declare(strict_types=1);
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/support/CheckListedStandIn.php';
+
 /**
  * issue #1526: an Alerts-table row that is temporarily unlocked must still
  * render the permanent whitelist/suppression "+" next to the lock/unlock
@@ -66,10 +68,6 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 		] as $d) {
 			mkdir($d, 0777, TRUE);
 		}
-		file_put_contents("{$this->nativedir}/NativePlaceholder.txt", "placeholder\n");
-		file_put_contents("{$this->matchdir}/MatchPlaceholder.txt", "placeholder\n");
-		file_put_contents("{$this->matchgendir}/MatchGenPlaceholder.txt", "placeholder\n");
-		file_put_contents("{$this->aliasdir}/AliasPlaceholder.txt", "10.0.0.3\n");
 
 		$GLOBALS['pfb'] = [
 			'grep'             => '/usr/bin/grep',
@@ -114,12 +112,14 @@ final class AlertsUnlockedRowWhitelistIconTest extends TestCase
 		$GLOBALS['dnsblfilterlimitentries'] = 100;
 		$GLOBALS['config']               = ['system' => ['webgui' => ['webguicss' => '']]];
 
-		pfb_ip_render_memos_reset();
+		$GLOBALS['pfb_test_core_call'] = pfb_test_core_listed($this->denydir);
 	}
 
 	protected function tearDown(): void
 	{
-		pfb_ip_render_memos_reset();
+		unset($GLOBALS['pfb_test_core_call']);
+		$memo = &pfb_ip_render_memo();
+		$memo = [];
 
 		foreach ($this->savedGlobals as $g => $v) {
 			if ($v === null) {

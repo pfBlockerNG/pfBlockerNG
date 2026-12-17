@@ -585,7 +585,6 @@ final class CoreSettingsBackendTest extends TestCase
 	public function testABusyMetricsDatabaseIsWaitedForOnlyTheAdaptersSqliteWait(): void
 	{
 		$this->arrange(['gen/pfb_metrics_client_ip' => 'on']);
-		$GLOBALS['pfb']['sqlite_timeout'] = 100000;
 		$current = pfb_core_dns_settings();
 		$before = $GLOBALS['config'];
 		$this->reconcileAnswer = ['status' => 503, 'body' => ['error' => ['code' => 'unavailable',

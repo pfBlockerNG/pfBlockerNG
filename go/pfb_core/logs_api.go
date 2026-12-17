@@ -19,6 +19,7 @@ type logFiles struct {
 	logDir, dbDir, ccDir string
 	asnTable             string // the ASN table the Update loop writes (--asn-table), which SearchASN reads
 	geoipDir             string // the GeoIP and the ASN databases, which GeoLookup reads
+	cleared              func() // told after a log was emptied; nil without an event log
 }
 
 // logType is one type of the Logs page: its folder and the files it offers, exact names or name suffixes.
@@ -45,7 +46,8 @@ func (l *logFiles) types() map[string]logType {
 		// the logs Core writes, in its own log folder (issue #4450; the Logs page keeps a copy of these names: pfblockerng_log.php,
 		// corelogs); the driver's own stay in the package's
 		"corelogs": {dir: l.logDir, names: []string{"pfblockerng.log", "error.log", "dnsbl.log", "dns_reply.log", "py_error.log",
-			"extras.log", "dnsbl_parsed_error.log", "ip_parsed_error.log", "maxmind_ver"}, clear: true, truncate: true},
+			"extras.log", "dnsbl_parsed_error.log", "ip_parsed_error.log", "maxmind_ver", "ip_block.log", "ip_permit.log", "ip_match.log",
+			"unified.log"}, clear: true, truncate: true},
 		"masterfiles":  {dir: l.dbDir, names: []string{"masterfile", "mastercat"}},
 		"top1m":        {dir: l.dbDir, names: []string{"pfbalexawhitelist.txt"}, clear: true},
 		"originallogs": list(db("original"), "orig", "raw"),
@@ -280,6 +282,9 @@ func (l *logFiles) wrap(methods map[string]method) {
 			}
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return nil, newError(codeUnavailable, "the file cannot be emptied: "+err.Error())
+			}
+			if l.cleared != nil {
+				l.cleared()
 			}
 		} else if err := syscall.Unlink(path); err != nil && !errors.Is(err, fs.ErrNotExist) { // a file or a link, never a folder
 			return nil, newError(codeUnavailable, "the file cannot be removed: "+err.Error())

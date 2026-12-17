@@ -6,7 +6,7 @@ declare(strict_types=1);
  * Shared off-appliance loader for the pfblockerng_alerts.php function block.
  *
  * Three sibling test classes (WhitelistTrashIconTest, AlertsRowOutputEncodingTest,
- * AlertsIpConvertPrefetchParityTest) each need convert_ip_log() / convert_dnsbl_log() /
+ * AlertsIpUnlockIconTest) each need convert_ip_log() / convert_dnsbl_log() /
  * pfb_whitelist_trash_icon() and friends defined off-appliance, without running the
  * page's top-level render wiring (which needs a live pfSense runtime). All of them
  * live in ONE contiguous function block in the page source, so one load covers every

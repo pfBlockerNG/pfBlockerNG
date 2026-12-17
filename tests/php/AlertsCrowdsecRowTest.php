@@ -5,8 +5,10 @@ declare(strict_types=1);
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/support/CheckListedStandIn.php';
+
 /**
- * Issue #4164 -- how the Alerts page renders a drop by the CrowdSec bouncer's rule, which the filterlog daemon logs under the
+ * Issue #4164 -- how the Alerts page renders a drop by the CrowdSec bouncer's rule, which Core logs under the
  * bouncer's table with CrowdSec as the feed and the matched entry Unknown.
  *
  * Intent pinned here:
@@ -69,12 +71,14 @@ final class AlertsCrowdsecRowTest extends TestCase
 		$GLOBALS['dup'] = ['Block' => 0];
 		$GLOBALS['ipfilterlimit'] = FALSE;
 		$GLOBALS['ipfilterlimitentries'] = 0;
-		pfb_ip_render_memos_reset();
+		$GLOBALS['pfb_test_core_call'] = pfb_test_core_listed("{$this->tmpDir}/deny");
 	}
 
 	protected function tearDown(): void
 	{
-		pfb_ip_render_memos_reset();
+		unset($GLOBALS['pfb_test_core_call']);
+		$memo = &pfb_ip_render_memo();
+		$memo = [];
 		foreach ($this->savedGlobals as $g => $v) {
 			if ($v === NULL) {
 				unset($GLOBALS[$g]);
@@ -85,7 +89,7 @@ final class AlertsCrowdsecRowTest extends TestCase
 		rmdir_recursive($this->tmpDir);
 	}
 
-	/** An ip_block.log row as the filterlog daemon writes a drop by the bouncer's rule, duplicate marker popped. */
+	/** An ip_block.log row as Core writes a drop by the bouncer's rule, duplicate marker popped. */
 	private static function row(string $tracker, int $family, string $src, string $dst, string $dir, string $table): array
 	{
 		return ['2026-11-21 10:00:00', $tracker, 'vtnet0', 'WAN', 'block', $family, '6', 'TCP-S', $src, $dst, '51234', '22', $dir,

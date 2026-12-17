@@ -15,7 +15,7 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversFunction('pfb_aliastables')]
 #[CoversFunction('pfb_dnsbl_cache')]
-#[CoversFunction('pfb_filter_service')]
+#[CoversFunction('pfb_core_service')]
 final class RamDiskArchiveTest extends TestCase
 {
 	/** Every command the rc stop bodies run, as one script that picks its role from $0. */
@@ -29,7 +29,7 @@ final class RamDiskArchiveTest extends TestCase
 		timeout) echo "$*" >> "$S/timeout.args"; shift 5; exec "$@" ;;
 		php|pfblockerng.sh) echo "${0##*/} $*" >> "$S/calls"; exit "$SAVE_RC" ;;
 		pgrep) exit 1 ;;
-		ps|grep|awk|logger|kill|killall|sleep) : ;;
+		logger|pkill|rm|lockf|sleep) : ;;
 		*) exit 2 ;;
 		esac
 		SH;
@@ -58,12 +58,10 @@ final class RamDiskArchiveTest extends TestCase
 		'/usr/local/sbin/read_xml_tag.sh',
 		'/usr/bin/timeout',
 		'/usr/bin/logger',
-		'/bin/ps',
-		'/usr/bin/grep',
-		'/usr/bin/awk',
-		'/bin/kill',
+		'/usr/bin/lockf',
 		'/bin/pgrep',
-		'/usr/bin/killall',
+		'/bin/pkill',
+		'/bin/rm',
 		'/bin/sleep',
 	];
 
@@ -113,7 +111,7 @@ final class RamDiskArchiveTest extends TestCase
 
 		$this->writeScript();
 		$this->writeExecutable("{$this->dir}/double.sh", str_replace('@STATE@', escapeshellarg("{$this->dir}/state"), self::DOUBLE) . "\n");
-		foreach (['read_xml_tag.sh', 'timeout', 'php', 'pfblockerng.sh', 'pgrep', 'ps', 'grep', 'awk', 'logger', 'kill', 'killall', 'sleep'] as $name) {
+		foreach (['read_xml_tag.sh', 'timeout', 'php', 'pfblockerng.sh', 'pgrep', 'pkill', 'rm', 'lockf', 'logger', 'sleep'] as $name) {
 			$this->assertTrue(symlink("{$this->dir}/double.sh", "{$this->dir}/bin/{$name}"), "double link failed: {$name}");
 		}
 
@@ -216,7 +214,8 @@ final class RamDiskArchiveTest extends TestCase
 		$rc = $GLOBALS['pfb_test_rcfiles'][$file] ?? NULL;
 		$this->assertIsArray($rc, "write_rcfile() never produced {$file}");
 
-		$map = ['/usr/local/sbin/clog_pfb' => "{$this->dir}/absent/clog_pfb"];
+		// Named in a process pattern, and for the start lock rcStop() says is held: neither is run
+		$map = ['/usr/sbin/daemon ' => 'daemon ', '/bin/sh ' => 'sh '];
 		foreach (self::HOST_BINARIES as $path) {
 			$map[$path] = "{$this->dir}/bin/" . basename($path);
 		}
@@ -238,7 +237,7 @@ final class RamDiskArchiveTest extends TestCase
 	/** Run `rc.sh stop` under dash and the host timeout(1) watchdog. @return array{0: int, 1: string} */
 	private function rcStop(): array
 	{
-		return $this->runWatched($GLOBALS['pfb_test_timeout'], '-k', '2', '20', $this->shell, "{$this->dir}/rc.sh", 'stop');
+		return $this->runWatched($GLOBALS['pfb_test_timeout'], '-k', '2', '20', 'env', 'PFB_CORE_START_LOCKED=1', $this->shell, "{$this->dir}/rc.sh", 'stop');
 	}
 
 	/**
@@ -256,10 +255,10 @@ final class RamDiskArchiveTest extends TestCase
 		return [proc_close($proc), $output];
 	}
 
-	/** @return list<string> lines of a state file the doubles appended to */
+	/** @return list<string> lines of a state file the doubles appended to, without the stop's other php call, dns_unbound */
 	private function stateLines(string $file): array
 	{
-		return file("{$this->dir}/state/{$file}", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
+		return array_values(preg_grep('/ dns_unbound$/', file("{$this->dir}/state/{$file}", FILE_IGNORE_NEW_LINES) ?: [], PREG_GREP_INVERT));
 	}
 
 	public static function extProvider(): array
@@ -390,10 +389,10 @@ final class RamDiskArchiveTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'the arm archives only; registering the restore (a config write) is the pass\'s job');
 	}
 
-	public function testFilterStopWritesTheMissingAliastablesArchiveOnARamDisk(): void
+	public function testTheCoreStopWritesTheMissingAliastablesArchiveOnARamDisk(): void
 	{
 		// Given a RAM-disk /var (the rc reads use_mfs_tmpvar on) and no aliastables archive
-		$this->arrangeRc('pfb_filter.sh', static fn () => pfb_filter_service(), TRUE);
+		$this->arrangeRc('pfb_core.sh', static fn () => pfb_core_service(), TRUE);
 		$this->assertNull($this->archive($this->aliasBase), 'precondition: no aliastables archive');
 
 		// When the rc stop runs before a clean reboot
@@ -414,11 +413,11 @@ final class RamDiskArchiveTest extends TestCase
 	}
 
 	#[DataProvider('extProvider')]
-	public function testFilterStopLeavesAPresentArchiveAlone(string $ext): void
+	public function testTheCoreStopLeavesAPresentArchiveAlone(string $ext): void
 	{
 		// Given a RAM-disk /var and an aliastables archive already present as .{$ext}
 		$this->existing($this->aliasBase, $ext);
-		$this->arrangeRc('pfb_filter.sh', static fn () => pfb_filter_service(), TRUE);
+		$this->arrangeRc('pfb_core.sh', static fn () => pfb_core_service(), TRUE);
 
 		// When the rc stop runs
 		[$status, $output] = $this->rcStop();
@@ -428,10 +427,10 @@ final class RamDiskArchiveTest extends TestCase
 		$this->assertSame([], $this->stateLines('calls'), 'a present aliastables archive is never rewritten at stop');
 	}
 
-	public function testFilterStopOnADiskVarArchivesNothing(): void
+	public function testTheCoreStopOnADiskVarArchivesNothing(): void
 	{
 		// Given a disk /var (the rc reads use_mfs_tmpvar off) and no aliastables archive
-		$this->arrangeRc('pfb_filter.sh', static fn () => pfb_filter_service(), FALSE);
+		$this->arrangeRc('pfb_core.sh', static fn () => pfb_core_service(), FALSE);
 
 		// When the rc stop runs
 		[$status, $output] = $this->rcStop();
@@ -442,12 +441,12 @@ final class RamDiskArchiveTest extends TestCase
 	}
 
 	/** issue #3977: the pfBlockerNG stop leaves the DNSBL archive to pfB-DNS's own stop, which runs with pfB-DNS stopped. */
-	public function testFilterStopLeavesTheMissingDnsblArchiveToPfbDnsStop(): void
+	public function testTheCoreStopLeavesTheMissingDnsblArchiveToPfbDnsStop(): void
 	{
 		// Given a RAM-disk /var, pfB-DNS's manifest, and no DNSBL archive
 		$this->manifest();
 		$this->existing($this->aliasBase, 'zst');	// the alias archive is there, so only a DNSBL arm could call php
-		$this->arrangeRc('pfb_filter.sh', static fn () => pfb_filter_service(), TRUE);
+		$this->arrangeRc('pfb_core.sh', static fn () => pfb_core_service(), TRUE);
 		$this->assertNull($this->archive($this->dnsblBase), 'precondition: no DNSBL archive');
 
 		// When the rc stop runs

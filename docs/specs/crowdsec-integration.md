@@ -753,6 +753,12 @@ Owner design of 2026-12-16 on #4337. What reaches syslog is unchanged: the bytes
   errors, the reason for a refused start, refused ban values, the LAPI URL and a panic's value. It does so only for a line the port takes. As before, a key
   shorter than 8 characters is not replaced.
 
+## Amendment 2026-12-16 — Core logs the bouncer's drops (#4725)
+
+Supersedes the mechanism, not the result, of the 2026-11-21 amendment (#4164). The filterlog daemon, `pfb_filterrules()` and `pfb_crowdsec_rule_table()` are gone; Kill States reads the pfB rules' interfaces with `pfb_rule_interfaces()`.
+The Outpost reads the filter log and the loaded ruleset (`go/pfb_outpost/filterlog.go`) and names the bouncer's rules by the same trackers
+and tables; Core attributes the drop and writes the rows (`go/pfb_core/eventlog`). The row, the direction and the timing stay as described there.
+
 ## Amendment 2026-12-17 — CrowdSec under IP, and one SPOA switch (#4749)
 
 Owner decision of 2026-12-17. This replaces D2's place for the tab, and the switch of the amendment of 2026-12-02.

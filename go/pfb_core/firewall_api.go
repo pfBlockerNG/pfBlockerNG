@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"path/filepath"
 	"time"
 
@@ -63,5 +64,42 @@ func firewallEvents(consume func([]firewall.Event), logf func(string, ...any)) m
 		}
 		consume(p.Events)
 		return struct{}{}, nil
+	}}
+}
+
+// checkListed is CheckListed (#4725): whether the feed and the entry that rows of the logs name still hold their addresses, and what
+// does now. Without an event log (nil), which reads the lists, it is unavailable.
+func checkListed(events *eventlog.Log) method {
+	return method{call: func(ctx context.Context, params []byte) (any, error) {
+		var p struct {
+			Rows []struct {
+				Action  firewall.Action `json:"action"`
+				List    string          `json:"list"`
+				Feed    string          `json:"feed"`
+				Entry   string          `json:"entry"`
+				Address string          `json:"address"`
+			} `json:"rows"`
+		}
+		if err := decodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		if events == nil {
+			return nil, newError(codeUnavailable, "this Core has no event log")
+		}
+		rows := make([]eventlog.Current, len(p.Rows))
+		for i, r := range p.Rows {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			address, err := netip.ParseAddr(r.Address)
+			if err != nil || address.Zone() != "" {
+				return nil, newError(codeInvalidArgument, "a row has no address", fieldError{Field: fmt.Sprintf("rows[%d].address", i), Message: "must be an IPv4 or IPv6 address"})
+			}
+			if r.Action != firewall.Block && r.Action != firewall.Permit && r.Action != firewall.Match {
+				return nil, newError(codeInvalidArgument, "a row has no action", fieldError{Field: fmt.Sprintf("rows[%d].action", i), Message: "must be block, permit or match"})
+			}
+			rows[i] = events.Check(eventlog.Logged{Action: r.Action, List: r.List, Feed: r.Feed, Entry: r.Entry, Address: address})
+		}
+		return map[string]any{"rows": rows}, nil
 	}}
 }

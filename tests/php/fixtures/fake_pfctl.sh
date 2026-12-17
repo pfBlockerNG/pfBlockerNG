@@ -1,11 +1,11 @@
 #!/bin/sh
 # Fake pfctl for tests/php/PfbRemoveStatesTest.php.
 #
-# pfb_remove_states() (and its pfb_filterrules() helper) reach pfctl exclusively
+# pfb_remove_states() (and its pfb_rule_interfaces() helper) reach pfctl exclusively
 # through $pfb['pfctl'], in four invocation shapes. This stub answers each from
 # env-configured canned data so the REAL function runs off-appliance:
 #
-#   pfctl -vvsr                   -> cat "$PFB_FAKE_RULES"   (pfb_filterrules)
+#   pfctl -vvsr                   -> cat "$PFB_FAKE_RULES"   (pfb_rule_interfaces)
 #   pfctl -s state                -> cat "$PFB_FAKE_STATES"  (caller redirects to states_tmp)
 #   pfctl -t <table> -T test <ip> -> "1/1 addresses match." when <ip> is listed in
 #                                    PFB_FAKE_MATCH (space-separated), else "0/1 ..."

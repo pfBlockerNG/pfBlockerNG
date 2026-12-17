@@ -283,9 +283,9 @@ if ($_POST) {
 					// ADR-38: persist syslog export toggle. Written into $pfb['gconfig'] so the
 					// writeSection() call below includes it; a bare PfbConfig::write() before
 					// writeSection() would be clobbered by the section-level write.
-					// Facility and priority are fixed constants in pfb_syslog_event() and no
-					// longer stored; the daemon reads the toggle fresh on each event so no
-					// service restart is needed when the toggle changes.
+					// Facility and priority are fixed constants in Core's log port and no
+					// longer stored; the save tells Core of the toggle, so no service restart
+					// is needed when it changes.
 					$pfb['gconfig']['log_syslog']	= pfb_filter($_POST['log_syslog'], PFB_FILTER_ON_OFF, 'general', '');
 
 					$pfb['gconfig']['pfb_syntax_highlight']	= pfb_filter($_POST['pfb_syntax_highlight'] ?? '', PFB_FILTER_ON_OFF, 'general') ?: '';

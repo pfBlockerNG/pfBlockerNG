@@ -1961,7 +1961,7 @@ function pfb_cfg_registry(): array
 		// Default '' (off) — zero impact on existing installs.
 		// ADR-38 Amendment 1: only the master toggle is configurable. The export
 		// facility (LOG_LOCAL6) and severity (LOG_INFO) are fixed in
-		// pfb_syslog_event() — events route to the dedicated pfblockerng_syslog.log
+		// Core's log port — events route to the dedicated pfblockerng_syslog.log
 		// by program name, so facility never affects routing, and every event is
 		// the same class of informational record, so a severity picker is moot.
 		'gen/log_syslog' => [
@@ -4814,8 +4814,7 @@ function pfb_dnsbl_regex_upgrade_comment_out(
  * action-scoped) — the collision does not depend on which action/folder the
  * offending list itself routes to.
  *
- * The reserved set is read from $pfb['continents'] (its 9 VALUES) — never
- * $pfb['continent_list'], which is missing pfB_PS — so a future continent
+ * The reserved set is read from $pfb['continents'] (its 9 VALUES), so a future continent
  * addition is automatically covered.
  *
  * @param  string $header  Candidate Header value (already normalised by the
@@ -4892,173 +4891,6 @@ function pfb_reserved_header_skip_active(bool $is_reserved_owner, string $header
 	return !$is_reserved_owner && pfb_header_reserved_error($header) !== '';
 }
 
-// ---------------------------------------------------------------------------
-// ADR-38: pure key=value syslog event formatters (pfb_syslog_format_ip() etc.) — the fixed
-// key order, empty-value omission rules, and quoting/escaping are specified in
-// legacy/ADRs/ADR_38_System_Log_Integration/ and pinned by tests/php/SyslogFormatTest.php.
-// PURE — no globals, no I/O, no config reads.
-// ---------------------------------------------------------------------------
-
-/**
- * pfb_syslog_escape — escape a single value for syslog key=value emission:
- * strip newlines, then quote if needed. Shared by pfb_syslog_format_ip() and
- * pfb_syslog_format_dnsbl() (ADR-38).
- *
- * @param string $v  Raw value.
- * @return string    Escaped/quoted value.
- */
-function pfb_syslog_escape(string $v): string
-{
-	// Strip embedded newlines to keep the message single-line.
-	$v = str_replace(["\r\n", "\r", "\n"], ' ', $v);
-	// Quote if the value contains space, '=', or '"'.
-	if (strpos($v, ' ') !== FALSE || strpos($v, '=') !== FALSE || strpos($v, '"') !== FALSE) {
-		$v = '"' . str_replace('"', '\\"', $v) . '"';
-	}
-	return $v;
-}
-
-/**
- * pfb_syslog_format_ip — format an IP security event as a key=value string.
- *
- * @param array<string,string> $fields  Associative array of event fields.
- *                                      Keys: act, dir, if, proto, src, dst,
- *                                      sport, dport, ipver, geoip, alias,
- *                                      feed, host, asn.
- * @return string  Space-separated "k=v ..." body; never multi-line.
- */
-function pfb_syslog_format_ip(array $fields): string
-{
-	// Sentinels treated as "absent" for optional fields.
-	static $absent_sentinels = ['', 'Unknown', 'Unk', 'null'];
-
-	$parts = [];
-
-	// Required fields — always emitted. Cast to string: a caller may pass a
-	// non-string scalar (e.g. FALSE), and pfb_syslog_escape()'s string param
-	// would silently coerce it at the call boundary anyway — cast here too
-	// for uniformity with the optional-field sites below.
-	$parts[] = 'act='   . pfb_syslog_escape((string) ($fields['act'] ?? ''));
-	$parts[] = 'dir='   . pfb_syslog_escape((string) ($fields['dir'] ?? ''));
-	$parts[] = 'if='    . pfb_syslog_escape((string) ($fields['if'] ?? ''));
-	$parts[] = 'proto=' . pfb_syslog_escape((string) ($fields['proto'] ?? ''));
-	$parts[] = 'src='   . pfb_syslog_escape((string) ($fields['src'] ?? ''));
-	$parts[] = 'dst='   . pfb_syslog_escape((string) ($fields['dst'] ?? ''));
-
-	// Optional integer-ish fields — omit when empty. Cast BEFORE the '' check
-	// so a non-string scalar (e.g. FALSE) compares/escapes as its coerced
-	// string form, not its raw type.
-	$sport = (string) ($fields['sport'] ?? '');
-	if ($sport !== '') {
-		$parts[] = 'sport=' . pfb_syslog_escape($sport);
-	}
-	$dport = (string) ($fields['dport'] ?? '');
-	if ($dport !== '') {
-		$parts[] = 'dport=' . pfb_syslog_escape($dport);
-	}
-
-	// Required IP version.
-	$parts[] = 'ipver=' . pfb_syslog_escape((string) ($fields['ipver'] ?? ''));
-
-	// Optional enrichment fields — omit when empty or a known absent-sentinel.
-	// Cast BEFORE the in_array() sentinel check: a non-string scalar (e.g.
-	// FALSE) must coerce to '' first so it matches the '' sentinel, exactly
-	// as the retired $get() closure's `: string` return type did.
-	foreach (['geoip', 'alias', 'feed', 'host', 'asn'] as $key) {
-		$val = (string) ($fields[$key] ?? '');
-		if (!in_array($val, $absent_sentinels, TRUE)) {
-			$parts[] = $key . '=' . pfb_syslog_escape($val);
-		}
-	}
-
-	return implode(' ', $parts);
-}
-
-// ---------------------------------------------------------------------------
-// ADR-38 Amendment 1 — DNSBL syslog + unified.log formatters. pfb_syslog_format_dnsbl()
-// (PHP port of the retired Python syslog_format_dnsbl()) formats a DNSBL block event as
-// key=value; fixed order act qname qip qtype [group] [feed] btype eval (group/feed omitted
-// when ''); escaping matches pfb_syslog_format_ip. pfb_unified_format_ip/_dnsreply
-// render comma-joined unified.log rows; Amendment 4 keeps the DNSBL formatter as a
-// pure schema oracle while production preserves the Python writer's RFC4180 bytes.
-// All four are PURE — no globals, no I/O, no config reads.
-// ---------------------------------------------------------------------------
-
-/**
- * pfb_syslog_format_dnsbl — format a DNSBL block event as a key=value string.
- *
- * PHP port of the retired Python syslog_format_dnsbl().  The escaping rule is
- * identical to pfb_syslog_format_ip: values containing a space, '=', or '"'
- * are double-quoted; internal '"' chars are backslash-escaped; newlines are
- * replaced with a space.
- *
- * Fixed key order: act qname qip qtype [group] [feed] btype eval.
- * group/feed are omitted entirely when their value is ''.
- *
- * @param array<string,string> $fields  Keys: q_name, q_ip, q_type, group,
- *                                      feed, b_type, b_eval.  Missing => ''.
- * @return string  Space-separated "k=v ..." body; never multi-line.
- */
-function pfb_syslog_format_dnsbl(array $fields): string
-{
-	// Cast every extraction to string: a caller may pass a non-string scalar
-	// (e.g. FALSE), and the '' emptiness check below must see its coerced
-	// string form — exactly as the retired $get() closure's `: string`
-	// return type did.
-	$parts   = [];
-	$parts[] = 'act=dnsbl';
-	$parts[] = 'qname='  . pfb_syslog_escape((string) ($fields['q_name'] ?? ''));
-	$parts[] = 'qip='    . pfb_syslog_escape((string) ($fields['q_ip'] ?? ''));
-	$parts[] = 'qtype='  . pfb_syslog_escape((string) ($fields['q_type'] ?? ''));
-
-	// Optional fields — omit the token entirely when the value is ''.
-	$group = (string) ($fields['group'] ?? '');
-	if ($group !== '') {
-		$parts[] = 'group=' . pfb_syslog_escape($group);
-	}
-	$feed = (string) ($fields['feed'] ?? '');
-	if ($feed !== '') {
-		$parts[] = 'feed=' . pfb_syslog_escape($feed);
-	}
-
-	$parts[] = 'btype=' . pfb_syslog_escape((string) ($fields['b_type'] ?? ''));
-	$parts[] = 'eval='  . pfb_syslog_escape((string) ($fields['b_eval'] ?? ''));
-	if (array_key_exists('transport', $fields)) {
-		$parts[] = 'transport=' . pfb_dns_transport($fields['transport']);
-	}
-	$listener = pfb_dns_canonical_ip($fields['listener_ip'] ?? '');
-	if ($listener !== NULL) {
-		$parts[] = 'listener_ip=' . pfb_syslog_escape($listener);
-		$interface = $fields['listener_interface'] ?? '';
-		if ($interface !== '' && pfb_dns_listener_label_valid($interface)) {
-			// ASCII JSON preserves UTF-8 through FreeBSD syslogd's byte-oriented C1 escaping.
-			$parts[] = 'listener_interface=' . json_encode($interface, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-		}
-	}
-
-	return implode(' ', $parts);
-}
-
-/**
- * pfb_unified_format_ip — render an IP unified.log row as a comma-joined string.
- *
- * Owns the column schema for IP rows in unified.log.  Raw passthrough — no
- * escaping applied; the caller appends "\n".
- *
- * @param array<string,string> $fields  Keys (in column order): l_type, log,
- *                                      details, dup.  Missing => ''.
- * @return string  Comma-joined, no trailing newline.
- */
-function pfb_unified_format_ip(array $fields): string
-{
-	return implode(',', [
-		$fields['l_type']   ?? '',
-		$fields['log']      ?? '',
-		$fields['details']  ?? '',
-		$fields['dup']      ?? '',
-	]);
-}
-
 /** Canonical client transport only; never infer it from an upstream resolver. */
 function pfb_dns_transport(mixed $value): string
 {
@@ -5084,113 +4916,6 @@ function pfb_dns_canonical_ip(mixed $ip): ?string
 function pfb_dns_listener_label_valid(mixed $label): bool
 {
 	return is_string($label) && preg_match('/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $label) === 0;
-}
-
-// ---------------------------------------------------------------------------
-// issue #1369 (ADR-38 Amendment 3) -- ASN CSV-column helpers. The internal
-// pipe-delimited ASN blob (`pfb-core --mmdb-lookup asn`, formerly pfblockerng.sh's
-// iptoasn(), e.g. "|ASN:  AS50360 | domain:  4vendeta.com | name:  Tamatiya
-// EOOD |") stays the wire/cache format for the lookup/asncache.asn/the syslog
-// asn= value -- these two helpers are the ONLY place that blob is decoded
-// into the three plain CSV columns (asn, asn_domain, asn_name) the IP log
-// writer now emits, replacing the single blob field in ip_block/permit/
-// match.log + unified.log. PURE -- no globals; pfb_asn_csv_fields()'s only
-// I/O is an in-memory stream.
-// ---------------------------------------------------------------------------
-
-/**
- * pfb_asn_blob_split — split the internal ASN blob into its three labelled
- * parts. The blob is either a bare state literal ('null' when ASN reporting
- * was off at write time, 'Unknown' when the lookup found nothing, or empty)
- * or the pipe-delimited "label:  value" shape above: split on '|' into
- * segments, each segment split at its FIRST ':' into label/value. A blob
- * with no '|' or no ':' (unrecognised shape) is treated as a bare ASN state
- * literal, verbatim.
- *
- * @param string $blob Raw internal ASN value ($asn as pfb_daemon_filterlog builds it).
- * @return array{asn: string, domain: string, name: string}
- */
-function pfb_asn_blob_split(string $blob): array
-{
-	$blob = trim($blob);
-
-	if ($blob === '' || strpos($blob, '|') === FALSE || strpos($blob, ':') === FALSE) {
-		return ['asn' => ($blob === '' ? 'Unknown' : $blob), 'domain' => '', 'name' => ''];
-	}
-
-	$parts = ['asn' => '', 'domain' => '', 'name' => ''];
-	foreach (explode('|', $blob) as $segment) {
-		$segment = trim($segment);
-		if ($segment === '') {
-			continue;
-		}
-		$colon = strpos($segment, ':');
-		if ($colon === FALSE) {
-			continue;
-		}
-		$label = strtolower(trim(substr($segment, 0, $colon)));
-		$value = trim(substr($segment, $colon + 1));
-		if (array_key_exists($label, $parts) && $value !== '') {
-			$parts[$label] = $value;
-		}
-	}
-
-	if ($parts['asn'] === '') {
-		$parts['asn'] = 'Unknown';
-	}
-
-	return $parts;
-}
-
-/**
- * pfb_asn_csv_fields — render the 3 new ASN CSV columns (asn, asn_domain,
- * asn_name) from the internal blob (pfb_asn_blob_split()), CSV-escaped via
- * native fputcsv() with an explicit empty escape argument -- RFC4180
- * double-quote doubling, never PHP's default backslash-escape quirk -- so a
- * comma/quote/colon/Unicode value in the domain or organisation name
- * round-trips through fgetcsv() with no bespoke escaping. CR/LF is
- * normalized to a single space FIRST so the written row always stays one
- * physical line (reverse-tail readers rely on this).
- *
- * @param string $blob Raw internal ASN blob/state.
- * @return string Three comma-joined, CSV-escaped fields (no trailing newline).
- */
-function pfb_asn_csv_fields(string $blob): string
-{
-	$split = pfb_asn_blob_split($blob);
-
-	$row = array_map(
-		static function (string $v): string {
-			return str_replace(["\r\n", "\r", "\n"], ' ', $v);
-		},
-		[$split['asn'], $split['domain'], $split['name']]
-	);
-
-	$fh = fopen('php://temp', 'r+');
-	fputcsv($fh, $row, ',', '"', '');
-	rewind($fh);
-	$line = (string) stream_get_contents($fh);
-	fclose($fh);
-
-	return rtrim($line, "\r\n");
-}
-
-/**
- * pfb_csv_field — one CSV field under the same issue-#1369 contract
- * pfb_asn_csv_fields() writes (fputcsv semantics, explicit empty escape,
- * CR/LF normalized to spaces): quoted ONLY when the value needs it, so
- * well-formed values serialize byte-identically to the bare join they
- * replace. issue #1784: admin-authored descr/hostname values reach the
- * comma-joined alert $details line unfiltered; quoting at the join is the
- * single guard (every reader is already fgetcsv-quote-aware).
- */
-function pfb_csv_field(string $value): string
-{
-	$value = str_replace(["\r\n", "\r", "\n"], ' ', $value);
-	if (strpbrk($value, ",\"") === FALSE) {
-		return $value;
-	}
-	return '"' . str_replace('"', '""', $value) . '"';
 }
 
 /**
@@ -5312,7 +5037,7 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 		$batch = [];
 		$batch_bytes = 0;
 	};
-	$handle = $stat_info ? @fopen($path, 'r') : FALSE;
+	$handle = $stat_info && $path !== '' ? @fopen($path, 'r') : FALSE;
 	if ($handle !== FALSE) {
 		if ($since !== NULL) {
 			fseek($handle, pfb_log_window_offset($path, 1, $since));
@@ -5421,43 +5146,6 @@ function pfb_ip_log_row_schema_ok(array $fields, string $mode): bool
 	return count($fields) === ($mode === 'Unified' ? 23 : 22);
 }
 
-// ---------------------------------------------------------------------------
-// ADR-38 — PHP syslog event emitter. pfb_syslog_event(string $body) emits ONE record with
-// ident 'pfblockerng' at a FIXED facility (LOG_LOCAL6) and severity (LOG_INFO) — not
-// user-configurable: the package <logging> PROGRAM-name filter routes events regardless of
-// facility, and every event is the same informational-security class. Reads log_syslog FRESH
-// on every call (no per-process cache) since the long-running pfb_filter daemon is the sole
-// caller and the user can toggle it live; no-op when off (PfbToggle::Off / '').
-// ---------------------------------------------------------------------------
-
-/**
- * pfb_syslog_event — emit a single syslog record for one security event.
- *
- * Reads log_syslog FRESH from PfbConfig on every call. Fixed facility LOG_LOCAL6
- * and severity LOG_INFO. No-op when the toggle is off.
- *
- * TEST SEAM: when $GLOBALS['pfb_test_syslog_spy'] is set (to any non-null value),
- * the call is recorded in $GLOBALS['pfb_test_syslog_calls'] instead of hitting
- * the real built-ins. The legacy $GLOBALS['pfb_test_syslog_reset'] flag is
- * accepted but inert (there is no longer a cache to reset).
- *
- * @param  string $body  The key=value message body (output of pfb_syslog_format_ip()).
- * @return void
- */
-function pfb_syslog_event(string $body): void
-{
-	// Legacy reset flag is a no-op now (no cache) — clear it so it cannot leak.
-	unset($GLOBALS['pfb_test_syslog_reset']);
-
-	// Fresh gate: read the current toggle on every call.
-	if (PfbConfig::read('gen/log_syslog') !== PfbToggle::On) {
-		return;
-	}
-
-	pfb_syslog_emit($body);
-}
-
-
 /**
  * pfb_syslog_emit — the raw pfblockerng-ident syslog emitter (issue #1769 B3).
  *
@@ -5465,10 +5153,10 @@ function pfb_syslog_event(string $body): void
  * /var/log/pfblockerng_syslog.log: the syslog.d routing is program-based
  * (`!pfblockerng`), so a bare logger()/syslog() call without the ident lands
  * in NO file at all (probed live on CE 2.8 — not system.log either, since
- * user.info clears no selector there). Ungated — callers that need the
- * log_syslog toggle gate go through pfb_syslog_event().
+ * user.info clears no selector there). Not gated by the log_syslog toggle: Core's
+ * security events are.
  *
- * TEST SEAM: same spy as pfb_syslog_event() — when
+ * TEST SEAM: when
  * $GLOBALS['pfb_test_syslog_spy'] is set, the call is recorded in
  * $GLOBALS['pfb_test_syslog_calls'] instead of hitting the real built-ins.
  */

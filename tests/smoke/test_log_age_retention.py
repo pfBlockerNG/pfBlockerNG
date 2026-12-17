@@ -2,7 +2,7 @@
 
 Proves the §2.2/§2.3 contract on a real pfSense CE VM:
 
-  1. Host-side CSV log (``ip_blocklog``): lines older than the configured
+  1. The driver's own log (``extraslog``): lines older than the configured
      ``log_max_days_<type>`` cutoff are dropped, newer ones kept, inode preserved.
   2. Control: ``log_max_days_<type>='0'`` (the default) is a total no-op for the age
      logic — the log stays byte-identical, proving line-count-only behaviour is
@@ -46,8 +46,8 @@ pytestmark = pytest.mark.smoke
 PFB_LOGDIR = "/var/log/pfblockerng"
 PFB_DBDIR = "/var/db/pfblockerng"
 
-# Host-side (non-chrooted) PHP-written CSV log; timestamp at CSV field 0.
-LOG_IP_BLOCKLOG = f"{PFB_LOGDIR}/ip_block.log"
+# A log the driver writes and trims itself (Core trims its own, #4450): each line starts with its timestamp.
+LOG_EXTRAS = f"{PFB_LOGDIR}/extras.log"
 
 CFG_GENERAL = "installedpackages/pfblockerng/config/0"
 
@@ -87,7 +87,7 @@ def _reset_log_max_days(deployed_vm: SmokeVM) -> None:
     Without this, a sibling test's leftover config could leak into the next one — the
     module VM is shared (CLAUDE.md "self-encapsulated — never order-dependent").
     """
-    _set_log_max_days(deployed_vm, {"ip_blocklog": "0", "dnslog": "0"})
+    _set_log_max_days(deployed_vm, {"extraslog": "0"})
 
 
 # --------------------------------------------------------------------------- #
@@ -112,7 +112,7 @@ def _set_enable_cb(vm: SmokeVM, *, timeout: float = 60.0) -> None:
 def _set_log_max_days(vm: SmokeVM, values: dict[str, str], *, timeout: float = 60.0) -> None:
     """Set one or more log_max_days_<type> config values (numeric string, '0' = off).
 
-    ``values`` maps log type (e.g. ``'ip_blocklog'``) to the day-count string. Mirrors the
+    ``values`` maps log type (e.g. ``'extraslog'``) to the day-count string. Mirrors the
     retired ADR-30 ``_set_log_rotate_schedule()``'s config-set shape, adapted for ADR-60's
     numeric key — written directly into the General settings config section so
     PfbConfig::read picks it up on the next maintenance run.
@@ -245,19 +245,13 @@ def _ts(days_ago: float) -> str:
     return (dt.datetime.now() - dt.timedelta(days=days_ago)).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _ip_blocklog_line(ts: str, ip: str) -> str:
-    """One realistic ip_blocklog CSV row: ADR-60 field0 timestamp, then pfb_daemon_filterlog()'s
-    real column shape (inc:12734/:12750/:12758) with inert filler (RFC 5737 TEST-NET-1 IP,
-    synthetic labels) — semantic correctness of the filler fields isn't required, only that
-    field 0 is a real timestamp the age-cutoff parser must actually parse."""
-    return (
-        f"{ts},1,em0,WAN,block,4,tcp,{ip},192.0.2.254,12345,443,"
-        f"in,US,pfB_TestList,{ip},pfB_TestList,Unknown,Unknown,Unknown,+\n"
-    )
+def _extras_line(ts: str, ip: str) -> str:
+    """One line as pfb_logger() writes it: the timestamp the age cutoff parses, then its text."""
+    return f"{ts} pfBlockerNG smoke line {ip}\n"
 
 
 # --------------------------------------------------------------------------- #
-# Case 1: host-side CSV log (ip_blocklog) — age cutoff trims only expired lines
+# Case 1: the driver's own log (extraslog) — age cutoff trims only expired lines
 # --------------------------------------------------------------------------- #
 
 # issue #1769: the deferred-maintenance marker pfblockerng_maintenance() emits via
@@ -269,12 +263,12 @@ _DEFERRED_LOG = "/var/log/pfblockerng_syslog.log"
 _DEFERRED_MARKER = "log maintenance deferred (an update pass is running)"
 
 
-def test_age_cutoff_trims_expired_lines_host_path_ip_blocklog(deployed_vm: SmokeVM) -> None:
+def test_age_cutoff_trims_expired_lines_host_path_extraslog(deployed_vm: SmokeVM) -> None:
     """Scenario 1 — host-path age cutoff: expired lines dropped, current lines kept, inode stable.
 
     Given:
-      - ``ip_blocklog`` seeded with 2 lines older than a 7-day cutoff and 2 lines newer.
-      - ``log_max_days_ip_blocklog`` = 7.
+      - ``extraslog`` seeded with 2 lines older than a 7-day cutoff and 2 lines newer.
+      - ``log_max_days_extraslog`` = 7.
       - Inode captured before the cron runs.
 
     When: the (idle) maintenance runs (``core_maintenance`` -> ``pfblockerng_maintenance()`` ->
@@ -285,20 +279,20 @@ def test_age_cutoff_trims_expired_lines_host_path_ip_blocklog(deployed_vm: Smoke
       - Inode is UNCHANGED (in-place truncation preserved it, per §2.3 item 1).
     """
     vm = deployed_vm
-    expired = _ip_blocklog_line(_ts(10), "192.0.2.1") + _ip_blocklog_line(_ts(8), "192.0.2.2")
-    kept = _ip_blocklog_line(_ts(3), "192.0.2.3") + _ip_blocklog_line(_ts(1), "192.0.2.4")
+    expired = _extras_line(_ts(10), "192.0.2.1") + _extras_line(_ts(8), "192.0.2.2")
+    kept = _extras_line(_ts(3), "192.0.2.3") + _extras_line(_ts(1), "192.0.2.4")
     seed = expired + kept
 
     try:
         # --- Given ---
-        _set_log_max_days(vm, {"ip_blocklog": str(_CUTOFF_DAYS)})
-        _seed_log(vm, LOG_IP_BLOCKLOG, seed)
+        _set_log_max_days(vm, {"extraslog": str(_CUTOFF_DAYS)})
+        _seed_log(vm, LOG_EXTRAS, seed)
 
         # --- Before ---
-        content_before = _read_file(vm, LOG_IP_BLOCKLOG)
+        content_before = _read_file(vm, LOG_EXTRAS)
         assert content_before == seed, f"BEFORE: seed did not land verbatim, got {content_before!r}"
-        inode_before = _get_inode(vm, LOG_IP_BLOCKLOG)
-        assert inode_before, "BEFORE: could not read ip_blocklog inode — file may not exist"
+        inode_before = _get_inode(vm, LOG_EXTRAS)
+        assert inode_before, "BEFORE: could not read extraslog inode — file may not exist"
 
         # --- When ---
         # issue #1769: capture the deferred-maintenance marker count BEFORE this
@@ -310,7 +304,7 @@ def test_age_cutoff_trims_expired_lines_host_path_ip_blocklog(deployed_vm: Smoke
         _maintain(vm)
 
         # --- Then ---
-        content_after = _read_file(vm, LOG_IP_BLOCKLOG)
+        content_after = _read_file(vm, LOG_EXTRAS)
         if content_after != kept:
             # issue #1769: self-diagnosing failure -- if the log-maintenance gate was
             # closed by a running update pass, the product now says so; a NEW-since-
@@ -322,18 +316,18 @@ def test_age_cutoff_trims_expired_lines_host_path_ip_blocklog(deployed_vm: Smoke
         else:
             deferred_seen = False
         assert content_after == kept, (
-            f"AFTER: ip_blocklog should hold exactly the 2 non-expired lines.\n"
+            f"AFTER: extraslog should hold exactly the 2 non-expired lines.\n"
             f"  expected: {kept!r}\n  got: {content_after!r}\n"
             f"  NEW '{_DEFERRED_MARKER}' line in {_DEFERRED_LOG} since this run: {deferred_seen} "
             "(TRUE would mean an update pass held the gate closed despite the idle wait -- issue #1769)"
         )
-        inode_after = _get_inode(vm, LOG_IP_BLOCKLOG)
+        inode_after = _get_inode(vm, LOG_EXTRAS)
         assert inode_after == inode_before, (
-            f"AFTER: ip_blocklog inode changed — file was recreated instead of truncated in place "
+            f"AFTER: extraslog inode changed — file was recreated instead of truncated in place "
             f"(before={inode_before!r}, after={inode_after!r})"
         )
     finally:
-        _rm_log(vm, LOG_IP_BLOCKLOG)
+        _rm_log(vm, LOG_EXTRAS)
 
 
 # --------------------------------------------------------------------------- #
@@ -342,15 +336,15 @@ def test_age_cutoff_trims_expired_lines_host_path_ip_blocklog(deployed_vm: Smoke
 
 
 def test_log_max_days_zero_leaves_only_line_count_trim(deployed_vm: SmokeVM) -> None:
-    """Scenario 2 — control: log_max_days_ip_blocklog='0' (default) never engages the age logic.
+    """Scenario 2 — control: log_max_days_extraslog='0' (default) never engages the age logic.
 
     Pairs with Scenario 1 (a set cutoff) to prove the OFF default is a true no-op, not just
     a large/inert cutoff (§2.3 item 2: "Default log_max_days_<type> = '0' ⇒ zero behaviour
     change to the existing line-count trim").
 
     Given:
-      - ``ip_blocklog`` seeded with lines far older than any plausible cutoff (400/200 days).
-      - ``log_max_days_ip_blocklog`` left at '0' (the autouse fixture's reset value).
+      - ``extraslog`` seeded with lines far older than any plausible cutoff (400/200 days).
+      - ``log_max_days_extraslog`` left at '0' (the autouse fixture's reset value).
 
     When: the (idle) maintenance runs.
 
@@ -361,32 +355,32 @@ def test_log_max_days_zero_leaves_only_line_count_trim(deployed_vm: SmokeVM) -> 
       - Inode is UNCHANGED.
     """
     vm = deployed_vm
-    seed = _ip_blocklog_line(_ts(400), "192.0.2.20") + _ip_blocklog_line(_ts(200), "192.0.2.21")
+    seed = _extras_line(_ts(400), "192.0.2.20") + _extras_line(_ts(200), "192.0.2.21")
 
     try:
-        # --- Given (log_max_days_ip_blocklog already '0' via the autouse fixture) ---
-        _seed_log(vm, LOG_IP_BLOCKLOG, seed)
+        # --- Given (log_max_days_extraslog already '0' via the autouse fixture) ---
+        _seed_log(vm, LOG_EXTRAS, seed)
 
         # --- Before ---
-        content_before = _read_file(vm, LOG_IP_BLOCKLOG)
+        content_before = _read_file(vm, LOG_EXTRAS)
         assert content_before == seed, f"BEFORE: seed did not land verbatim, got {content_before!r}"
-        inode_before = _get_inode(vm, LOG_IP_BLOCKLOG)
-        assert inode_before, "BEFORE: could not read ip_blocklog inode — file may not exist"
+        inode_before = _get_inode(vm, LOG_EXTRAS)
+        assert inode_before, "BEFORE: could not read extraslog inode — file may not exist"
 
         # --- When ---
         _maintain(vm)
 
         # --- Then ---
-        content_after = _read_file(vm, LOG_IP_BLOCKLOG)
+        content_after = _read_file(vm, LOG_EXTRAS)
         assert content_after == content_before, (
-            f"AFTER: log_max_days_ip_blocklog='0' should leave the log byte-identical (no age "
+            f"AFTER: log_max_days_extraslog='0' should leave the log byte-identical (no age "
             f"trim engaged even for 400/200-day-old lines), but it changed: "
             f"before={content_before!r}, after={content_after!r}"
         )
-        inode_after = _get_inode(vm, LOG_IP_BLOCKLOG)
+        inode_after = _get_inode(vm, LOG_EXTRAS)
         assert inode_after == inode_before, (
             f"AFTER: inode changed even though log_max_days='0' should have left the file untouched "
             f"(before={inode_before!r}, after={inode_after!r})"
         )
     finally:
-        _rm_log(vm, LOG_IP_BLOCKLOG)
+        _rm_log(vm, LOG_EXTRAS)

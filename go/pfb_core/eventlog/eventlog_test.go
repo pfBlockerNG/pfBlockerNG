@@ -158,8 +158,7 @@ func column(rows []string, n int) []string {
 	return out
 }
 
-// Core writes the logs and the syslog lines that the PHP daemon writes for the same events: tests/php/FirewallEventsCorpusTest.php
-// holds the daemon to the same fixture.
+// Core writes the logs and the syslog lines that the PHP daemon, gone since #4725, was recorded writing for the same events.
 func TestTheCorpusMakesTheDaemonsRows(t *testing.T) {
 	raw, err := os.ReadFile("../../../tests/core/fixtures/firewall_events_corpus.json")
 	if err != nil {
@@ -503,6 +502,35 @@ func TestARepeatIsOfTheEventThatCameBeforeIt(t *testing.T) {
 	}
 }
 
+// Alerts counts a repeat for the row above it (#4725): one whose event's row is not the last any more gets a row of its own.
+func TestARepeatThatDoesNotFollowItsEventIsARowOfItsOwn(t *testing.T) {
+	answer := make(chan struct{})
+	r := start(t, func(r *rig, c *Config) {
+		r.settings.Store(&Settings{RDNS: true})
+		c.LookupAddr = func(_ context.Context, addr string) ([]string, error) {
+			if addr == "192.0.2.1" {
+				<-answer
+			}
+			return []string{"."}, nil
+		}
+	})
+	slow, fast := block("192.0.2.1", 1), block("192.0.2.2", 1)
+	r.Events([]firewall.Event{slow, fast})
+	r.rows("ip_block.log", 1)
+	close(answer)
+	r.rows("ip_block.log", 2)
+	again := fast
+	again.Time = fast.Time.Add(time.Second)
+	r.Events([]firewall.Event{again, again})
+	rows := r.rows("ip_block.log", 4)
+	if got := column(rows, 22); !slices.Equal(got, []string{"+", "+", "+", "-"}) || len(r.lines(unifiedLog)) != 3 {
+		t.Errorf("marks %q, unified %q: want the first repeat to be a row of its own", got, r.lines(unifiedLog))
+	}
+	if got := column(rows, 0); got[2] == got[0] || got[3] != got[2] {
+		t.Errorf("times %q: want the row to have its own packet's", got)
+	}
+}
+
 // Nothing is appended to the logs while Hold's work rewrites them, and what came meanwhile is there afterwards.
 func TestNothingIsAppendedWhileTheLogsAreHeld(t *testing.T) {
 	r := start(t, nil)
@@ -573,4 +601,58 @@ func TestALogThatCannotBeWrittenIsSaidOnce(t *testing.T) {
 	if len(r.said()) != 1 || !strings.Contains(r.said()[0], "ip_block.log") {
 		t.Errorf("logged %q, want the log that cannot be written, once", r.said())
 	}
+}
+
+// A repeat counts for the row above it, so it gets a row of its own once that row is not in the log: the log was cleared, or could not be
+// written (#4725).
+func TestARepeatOfARowThatIsNotThereIsARowOfItsOwn(t *testing.T) {
+	for name, lose := range map[string]func(*rig){
+		"cleared": func(r *rig) {
+			r.Events([]firewall.Event{block("192.0.2.1", 1)})
+			r.rows("ip_block.log", 1)
+			if err := r.Hold(func() error { return os.Truncate(filepath.Join(r.dir, "ip_block.log"), 0) }); err != nil {
+				r.t.Fatal(err)
+			}
+			r.Cleared()
+		},
+		"not written": func(r *rig) {
+			if err := os.Mkdir(filepath.Join(r.dir, "ip_block.log"), 0o755); err != nil {
+				r.t.Fatal(err)
+			}
+			r.Events([]firewall.Event{block("192.0.2.1", 1)})
+			r.rows(unifiedLog, 1)
+			if err := r.Hold(func() error { return os.Remove(filepath.Join(r.dir, "ip_block.log")) }); err != nil {
+				r.t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := start(t, nil)
+			lose(r)
+			r.Events([]firewall.Event{block("192.0.2.1", 1), block("192.0.2.1", 1)})
+			rows := r.rows("ip_block.log", 2)
+			r.Stop() // the two logs are appended to in any order
+			if got := column(rows, 22); !slices.Equal(got, []string{"+", "-"}) || len(r.lines(unifiedLog)) != 2 {
+				t.Errorf("marks %q, unified %q: want the first repeat to be a row of its own in both logs", got, r.lines(unifiedLog))
+			}
+		})
+	}
+}
+
+// The pages' checks and the writer read one index of the lists (#4725), while Updates publish new ones; -race sees them apart.
+func TestRowsAreCheckedWhileEventsAreWritten(t *testing.T) {
+	r := start(t, nil)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 50 {
+			r.ListsChanged()
+			r.Check(Logged{Action: firewall.Block, List: "pfB_X_v4", Feed: "A_v4", Entry: "192.0.2.1", Address: netip.MustParseAddr("192.0.2.1")})
+		}
+	}()
+	for n := range 50 {
+		r.Events([]firewall.Event{block(fmt.Sprintf("192.0.2.%d", n+1), 1)})
+	}
+	<-done
+	r.rows("ip_block.log", 50)
 }

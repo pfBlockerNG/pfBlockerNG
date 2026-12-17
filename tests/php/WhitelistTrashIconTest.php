@@ -24,7 +24,7 @@ final class WhitelistTrashIconTest extends TestCase
 	public static function setUpBeforeClass(): void
 	{
 		// See AlertsPageLoader.php for the off-appliance load mechanics (shared with
-		// AlertsRowOutputEncodingTest / AlertsIpConvertPrefetchParityTest).
+		// AlertsRowOutputEncodingTest / AlertsIpUnlockIconTest).
 		require_once __DIR__ . '/AlertsPageLoader.php';
 		pfb_test_load_alerts_page_functions();
 	}

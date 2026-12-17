@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from .. import helpers
 from .render_oracle import PhpErrorLogGuard, evaluate_render
 from .webui import row_containing
 
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.ui_render
 
-IP_BLOCK_LOG = "/var/log/pfblockerng/ip_block.log"
+IP_BLOCK_LOG = helpers.IP_BLOCK_LOG
 IP_BLOCK_STATS = "/pfblockerng/pfblockerng_alerts.php?view=ip_block_stat"
 FIXED_TS = "2030-08-03 00:00:00"
 
@@ -58,6 +59,7 @@ def exact_ip_block_log(smoke_vm: SmokeVM) -> Iterator[None]:
         assert moved.returncode == 0, f"failed to back up {IP_BLOCK_LOG}: {moved.stderr!r}"
 
     try:
+        helpers.ensure_core_log(vm, IP_BLOCK_LOG)
         written = subprocess.run(
             vm.ssh_argv("tee", IP_BLOCK_LOG),
             input="".join(_ip_row(ip, hostname) for ip, hostname in CASES),

@@ -19,8 +19,8 @@ func listsDigest(t *testing.T, s IPSets) string {
 	return string(b)
 }
 
-// The filterlog daemon attributes a blocked address to the feed list that holds it and caches the answer; it drops the
-// cache when the lists' combined digest moves (issue #3977). The digest moves with any list's content, an address that
+// Core's event log attributes a blocked address to the feed list that holds it, from an index of the lists; it reads them
+// again when their combined digest moves (issue #3977). The digest moves with any list's content, an address that
 // moves between two feeds of one alias included (no table changes then), and stays when nothing changed.
 func TestTheListsDigestMovesWithAnyListsContentAndOnlyThen(t *testing.T) {
 	t.Parallel()

@@ -171,22 +171,6 @@ PHP;
 	public static function inlineFixtureRows(): array
 	{
 		return [
-			'exact prefetch' => [
-				'pfb_833_exact_', 'IpPrefetchTest', 'test_single_file_folder_exact_match_resolves_correctly_per_row_and_batched',
-				'', [],
-			],
-			'CIDR prefetch' => [
-				'pfb_833_cidr_', 'IpPrefetchTest', 'test_single_file_folder_cidr_only_coverage_resolves_correctly_per_row_and_batched',
-				'', [],
-			],
-			'miss prefetch' => [
-				'pfb_831_', 'IpPrefetchTest', 'test_single_file_folder_miss_row_is_correctly_seeded_after_the_833_fix',
-				'/cc', [],
-			],
-			'ET prefetch' => [
-				'pfb_832_et_', 'IpPrefetchTest', 'test_et_header_still_listed_ip_is_found_by_the_real_validate_exec',
-				'', [],
-			],
 			'hook scripts' => [
 				'pfb_hook_test_', 'PfbHookScriptsTest', 'testEnumerationExcludesSymlinksEscapingTheDirAndIncludesContainedAlias',
 				'', [],

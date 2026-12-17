@@ -23,14 +23,14 @@ IP logs self-sufficient for rendering complete table; render-time pass is freshn
 | --- | ------ | -------------------------------- |
 | `dnsbl.log` | pfB-DNS gateway (decider) | full verdict: block type, group, evaluated domain/zone, feed, query type, client transport, receiving IP and address-owner interface |
 | `dns_reply.log` | pfB-DNS gateway (decider) | reply type/record, TTL, resolved address, GeoIP iso code, client transport, receiving IP and address-owner interface |
-| `ip_block/permit/match.log` | filterlog daemon (`pfb_daemon_filterlog`, `pfblockerng.inc`) | pf tracker → pfB rule/alias, matching feed + IP/CIDR entry (`find_reported_header()`), GeoIP (`pfb-core --mmdb-lookup country`), rDNS, ASN (3 CSV columns, issue #1369 — see below) |
-| `unified.log` | filterlog daemon (sole writer, ADR-38 Amendments 1/4) | reformatted IP rows; byte-identical RFC4180 DNSBL and DNS-reply rows |
+| `ip_block/permit/match.log` | Core's event log (`go/pfb_core/eventlog`), from what the Outpost reads in the filter log | pf tracker → pfB rule/alias, matching feed + IP/CIDR entry, GeoIP, rDNS, ASN (3 CSV columns, issue #1369 — see below) |
+| `unified.log` | Core's event log (sole writer) | reformatted IP rows; byte-identical RFC4180 DNSBL and DNS-reply rows |
 
-Core's event log (`go/pfb_core/eventlog`, #4724) writes the same rows for the same events, behind `--firewall-events`; until the cutover (#4725) the rc script does not pass it and the daemon stays the writer. See "The event log" in `core-api-protocol.md`.
+The logs are in Core's log folder (`/var/log/pfblockerng/core`), which Core owns; the pages read them through Core's `ReadLog` (#4725), never by opening a file: `pfb_core_log()` keeps one private copy of a log per page load. See "The event log" in `core-api-protocol.md`.
 
-The CrowdSec bouncer's rules (#4164) resolve too: `pfb_filterrules()` lists them under their table (`crowdsec_v4`/`crowdsec_v6`), and the daemon logs their drops with feed `CrowdSec` and IP evaluated `Unknown` (no feed file holds the bouncer's decisions, and the log does not say which one matched). `pfb_ip_render_attribution()` renders such a row as logged, with no re-check, and `convert_ip_log()` offers the CrowdSec Status lookup instead of the suppress/unlock/whitelist actions. Spec: `docs/specs/crowdsec-integration.md`, #4164 amendment.
+The CrowdSec bouncer's rules (#4164) resolve too: the Outpost knows them under their table (`crowdsec_v4`/`crowdsec_v6`), and Core logs their drops with feed `CrowdSec` and IP evaluated `Unknown` (no feed file holds the bouncer's decisions, and the log does not say which one matched). `pfb_ip_render_attribution()` renders such a row as logged, with no re-check, and `convert_ip_log()` offers the CrowdSec Status lookup instead of the suppress/unlock/whitelist actions. Spec: `docs/specs/crowdsec-integration.md`, #4164 amendment.
 
-Daemon reconstructs bare pf event into fully attributed record **once**, at event time, caches its lookups in `ipcache` SQLite table so repeated offenders cheap on write path.
+Core reconstructs bare pf event into fully attributed record **once**, at event time, from an index of the lists in memory and the open GeoIP databases.
 
 Issue #4053 removed the block-page webserver, its hit attributor (`pfb_log_event()`) and the read-only query channel (`pfb_dnsbl_query()`) it used; Alerts still reads older `DNSBL-Full`/`DNSBL-1x1`/`DNSBL-HTTPS` lines until the log rotates. Issue #1349 retired unconsumed reports-cache SQLite writer/table; event log is sole durable per-block record.
 
@@ -38,7 +38,7 @@ Issue #4053 removed the block-page webserver, its hit attributor (`pfb_log_event
 
 Transport is append-only: DNSBL field **11** follows query type at 10; DNS reply field **10** follows GeoIP at 9 (zero-based). Historical DNSBL rows with 10/11 fields and reply rows with 10 fields retain every existing offset. Reports and Unified show a dedicated Transport column; only exact `TCP`, `UDP`, `DoT`, `DoH`, `DoQ` strings are accepted. Absent or invalid metadata stays internally `Unknown` and displays **—**, never a guessed UDP value. The existing regex filters use DNSBL key 21 and reply key 90 against the displayed transport; use `^—$` to select unavailable metadata.
 
-The daemon copies both DNS CSV rows verbatim into Unified, preserving quoted commas/quotes in names and answers. DNS reply still never emits a syslog event. Stats retain their old indexed fields, and raw log downloads retain original bytes.
+Core copies both DNS CSV rows verbatim into Unified, preserving quoted commas/quotes in names and answers. DNS reply still never emits a syslog event. Stats retain their old indexed fields, and raw log downloads retain original bytes.
 
 ### Receiving endpoint (issue #3757)
 
@@ -59,17 +59,17 @@ The separate opt-in client-metrics setting does not remove client addresses from
 
 ### ASN CSV columns, no back-compat for log entries (issue #1369, ADR-38 Amendment 3)
 
-IP feature logs and `unified.log` used to embed ASN metadata as single pipe-delimited blob field (`|ASN:  AS50360 | domain:  4vendeta.com | name:  Tamatiya EOOD |` — flattened `mmdblookup` output of the former `pfblockerng.sh` `iptoasn()`, now printed by `pfb-core --mmdb-lookup asn`, #4322). That field now **three plain CSV columns** — `asn`, `asn_domain`, `asn_name` — written via `fputcsv()` with explicit empty escape argument (RFC4180 quoting, never PHP's default backslash-escape quirk) and CR/LF normalized to space first, so row always stays one physical line. Feature-log rows go from 21 to 23 fields; `unified.log` IP rows (leading event-type field included) go from 22 to 24. Internal pipe blob itself **unchanged** — the ASN lookup, `asncache.asn` SQLite column, syslog `asn=` value (ADR-38 §2.1) all keep it; only *log-line* representation changed. `pfb_asn_blob_split()`/`pfb_asn_csv_fields()` (`pfblockerng_extra.inc`) are pure helpers bridging the two.
+IP feature logs and `unified.log` used to embed ASN metadata as single pipe-delimited blob field (`|ASN:  AS50360 | domain:  4vendeta.com | name:  Tamatiya EOOD |` — flattened `mmdblookup` output of the former `pfblockerng.sh` `iptoasn()`). That field now **three plain CSV columns** — `asn`, `asn_domain`, `asn_name` — RFC4180 quoted, with CR/LF normalized to space first, so row always stays one physical line. Feature-log rows go from 21 to 23 fields; `unified.log` IP rows (leading event-type field included) go from 22 to 24. The syslog `asn=` value (ADR-38 §2.1) keeps the pipe blob; only *log-line* representation changed.
 
 **No back-compat for log entries** (owner decision, 2026-07-18): `convert_ip_log()`, Top ASN statistics pipeline, and Unified view parse **only** current field-count schema. Any other count — including every pre-upgrade legacy row still on disk — skipped silently, zero PHP warnings, until log rotation removes it (`pfb_ip_log_row_schema_ok()`, checked before timestamp-shift reorder in every one of `convert_ip_log()`'s three call sites, plus two-pass buffer's Pass 1). See ADR-38 Amendment 3 for full contract, reader `fgetcsv()` escape-parameter correction it required, and Top ASN `awk` field-count gate's known comma-in-name limitation.
 
 ## Read path — the Alerts page
 
-Landing view defaults to **Unified** (`pfbpageload` default `'unified'`) with 200 entries (`pfbunicnt`); classic Alerts view renders four tables (DNSBL + Block + Permit + Match, 25 entries each); page auto-refreshes every 60 s (`alertrefresh` default on). Each table render does `tail -r <log> > <log>.rev` (full on-disk copy), then walks reversed file with `fgetcsv`, feeding each line to converter:
+Landing view defaults to **Unified** (`pfbpageload` default `'unified'`) with 200 entries (`pfbunicnt`); classic Alerts view renders four tables (DNSBL + Block + Permit + Match, 25 entries each); page auto-refreshes every 60 s (`alertrefresh` default on). Each table render copies the log from Core to a private temporary file, then walks it newest first (`tail -r` through a pipe) with `fgetcsv`, feeding each line to converter:
 
 - `convert_dnsbl_log()` — DNSBL rows. Renders row's own logged fields (group@6, feed@8) directly — no external lookup, no re-check. Also decides whitelist/exclusion/unlock icons (`dnsbl_whitelist_type()`).
 - `convert_dns_reply_log()` — DNS-reply rows. String work only; cheap.
-- `convert_ip_log()` — IP rows. Re-validates logged IP/CIDR still present in logged feed's file; on miss, hunts where IP lives *now* (new feed, new CIDR, new alias table) and renders drift.
+- `convert_ip_log()` — IP rows. Renders Core's answer to whether logged IP/CIDR is still in logged feed's list, or where IP lives *now* (new feed, new CIDR, new alias table), as drift.
 
 The Reports settings form omits controls for disabled DNSBL or DNS reply logging. On save, omitted select fields take their declared defaults before option validation; valid submitted selections remain unchanged.
 
@@ -77,15 +77,11 @@ Because DNSBL rows need no lookup, `convert_dnsbl_log()`'s counter/limit gate ru
 
 ### IP filter/lookup ordering
 
-`convert_ip_log()` filters and applies counter/limit gates to raw, timestamp-reordered fields before attribution. Accepted rows then call package seam `pfb_ip_render_attribution()`, which owns per-row validate/miss/alias fallback and returns values needed for rendering. Bounded Block/Permit/Match path derives same queries in Pass 1.5 for `pfb_ip_prefetch()`; page remains consumer and keeps filter, counter, icon, HTML decisions.
+`convert_ip_log()` filters and applies counter/limit gates to raw, timestamp-reordered fields before attribution. Accepted rows then call package seam `pfb_ip_render_attribution()`, which turns Core's answer into values needed for rendering. Bounded Block/Permit/Match path derives same queries in Pass 1.5 for `pfb_ip_prefetch()`; page remains consumer and keeps filter, counter, icon, HTML decisions.
 
 ## The IP report cache
 
-| Cache | Table/file | Written by | Read by | Invalidation |
-| ----- | ---------- | ---------- | ------- | ------------ |
-| IP event cache | `ipcache` (SQLite) | filterlog daemon at event time | filterlog daemon only | rebuilt as events arrive |
-
-`ipcache` never consulted by Alerts page, so IP re-validation re-greps feed directories every load and every 60 s refresh — no render-time cache on IP side at all. DNSBL rows need no cache: nothing external read at render time.
+No cache on IP side: each load and every 60 s refresh asks Core again, whose index of the lists is in memory. DNSBL rows need none: nothing external read at render time.
 
 ## Render-time costs (per displayed row)
 
@@ -93,15 +89,16 @@ DNSBL rows have no render-time cost beyond parsing own logged fields — SQLite 
 
 IP row (`convert_ip_log` via `pfb_ip_render_attribution`):
 
-- validate: `find <feed dirs> | xargs grep '^<ip>'` (narrowed to logged feed's file in common case; whole dir for GeoIP/ET rows) — **unless** row already resolved by batched prefetch pass below;
-- on miss: `find_reported_header()` — exact-IP grep across every file in deny+native (or GeoIP) dirs, then first-octet/prefix grep whose output PHP walks doing per-CIDR math — plus one more `find | xargs grep` across **all of `/var/db/aliastables/*.txt`** (millions of lines with large/aggregated tables) — same prefetch exception.
+- one row of a `CheckListed` call (issue #4725): Core answers from its index whether the logged feed still lists the logged entry, else which feed and entry hold the address now;
+- for an address that moved, a `grep` across **all of `/var/db/aliastables/*.txt`** (millions of lines with large/aggregated tables) to name its alias table now. Batched with the other rows of the table by the prefetch below.
 
-**Batched prefetch (issue #809 Phase 3b), scope-limited:** per-type Block/Permit/Match table (`convert_ip_log()` via `Block`/`Permit`/`Match` branch in `pfblockerng_alerts.php`) runs two-pass render whenever **finite row bound** exists — non-filter mode, or filter mode with real per-row limit (`$ipfilterlimitentries != 0`) *and* real filter fields set. Pass 1 buffers rows render will walk (run-length compressing `'-'` duplicate markers); in filter mode it replays `pfb_match_filter_field()` on copy and compresses each mixed run of dup-marker and REJECTED lines into one gap marker `(had-reject, dups-after-last-reject)` — sound because rejected row's entire streamed-loop effect is constant and field-independent (`$dup = 0` reset plus `$p_query_port = ''`), so only dups after run's last reject survive into next rendered row's badge. That bounds buffer at ≤ (limit + 1) field arrays plus ≤ (limit + 2) scalar/marker entries regardless of log size or filter selectivity — O(rows rendered), never O(rows scanned). Pass 1.5 derives every accepted row's query (`pfb_ip_render_query()` — SAME derivation `pfb_ip_render_attribution()` uses) and hands them to `pfb_ip_prefetch()`, which runs, in bounded number of `grep -f <patternfile>` passes: validate round (grouped by shared file-listing pipeline), miss round (`pfb_find_reported_headers()`, batched exact + prefix/CIDR sibling of `find_reported_header()` sharing `pfb_match_reported_cidr()` with it), and aliastables round (one pass across every still-missing row). Pass 2 replays buffer through unchanged per-row loop body; its attribution seam transparently consults seeded results (`pfb_ip_render_memos()`) instead of re-`exec`'ing. Filter mode with `$ipfilterlimitentries == 0` (genuinely unbounded — log scanned to EOF regardless) and degenerate `empty($filterfieldsarray[0])` case both keep single-pass streaming loop verbatim. Unified table untouched — its own accept/skip decisions converter-internal, so exact pre-collection can't be proven equivalent there.
+A row Core cannot be asked about renders as it was logged.
+
+**Batched prefetch (issue #809 Phase 3b), scope-limited:** per-type Block/Permit/Match table (`convert_ip_log()` via `Block`/`Permit`/`Match` branch in `pfblockerng_alerts.php`) runs two-pass render whenever **finite row bound** exists — non-filter mode, or filter mode with real per-row limit (`$ipfilterlimitentries != 0`) *and* real filter fields set. Pass 1 buffers rows render will walk (run-length compressing `'-'` duplicate markers); in filter mode it replays `pfb_match_filter_field()` on copy and compresses each mixed run of dup-marker and REJECTED lines into one gap marker `(had-reject, dups-after-last-reject)` — sound because rejected row's entire streamed-loop effect is constant and field-independent (`$dup = 0` reset plus `$p_query_port = ''`), so only dups after run's last reject survive into next rendered row's badge. That bounds buffer at ≤ (limit + 1) field arrays plus ≤ (limit + 2) scalar/marker entries regardless of log size or filter selectivity — O(rows rendered), never O(rows scanned). Pass 1.5 derives every accepted row's query (`pfb_ip_render_query()` — SAME derivation `pfb_ip_render_attribution()` uses) and hands them to `pfb_ip_prefetch()`, which makes one `CheckListed` call per 2000 rows and one `grep -f <patternfile>` pass over the alias tables for the addresses that moved. Pass 2 replays buffer through unchanged per-row loop body; its attribution seam finds the answers already there (`pfb_ip_render_memo()`) and asks nothing. Filter mode with `$ipfilterlimitentries == 0` (genuinely unbounded — log scanned to EOF regardless) and degenerate `empty($filterfieldsarray[0])` case both keep single-pass streaming loop verbatim. Unified table untouched — its own accept/skip decisions converter-internal, so exact pre-collection can't be proven equivalent there.
 
 Page level:
 
-- one full `tail -r` log copy per table per load;
-- Unified loop reads reversed log to EOF even after all row limits filled (converters no-op, but `fgetcsv` still parses every remaining line);
+- one full log copy per log per load (`pfb_core_log()`);
 - DNSBL and DNS Reply Stats aggregate enabled categories, physical-line totals and hourly timeline buckets in one streaming pass through `pfb_dns_stats()` (#3754). Unquoted rows use direct field splitting; any quoted record is read by PHP's native CSV parser, including embedded newlines. Totals follow raw physical boundaries even if the final quoted record is truncated. Domain/type and domain/IP consumers preserve commas within domains. Counts are sorted after aggregation, and repeated hours are combined even when log rows are out of order. Aggregation counts records in bounded batches (at most 1024 records or 512 KiB of raw log) and merges per-value frequencies; results are unchanged (#3766).
 - Requested domain-suffix categories count each row at its deepest eligible selected depth, then propagate distinct bucket frequencies to shallower selected depths (#3759). This avoids repeated per-row suffix aggregation without caching domains or discarding history.
 - IP stat views retain their per-category `cut|sort|uniq|sed` pipelines. Their total is computed once with `pfb_count_lines()`, not once per category.
@@ -120,7 +117,7 @@ On DNSBL Block Stats the **Top Blocked Group** panel follows the same window: it
 
 ## Why load time varies day to day
 
-- Each IP-side re-check that ends up hunting moved entry can involve slow filesystem scans over large alias tables. (DNSBL side no longer re-checks at render time — ADR-65 — so cost is IP-only.)
+- Each IP-side re-check that ends up hunting moved entry can involve a slow scan over large alias tables. (DNSBL side no longer re-checks at render time — ADR-65 — so cost is IP-only.)
 - Logs grew — every `tail -r`, converter walk, stats pipeline scales with log size until rotation trims them.
 
-Quick on-box check: time load of IP tables right after feed update (entries moved/de-listed, so more rows take miss path above) against second load of same view once nothing changed, and `ls -lh /var/log/pfblockerng/`.
+Quick on-box check: time load of IP tables right after feed update (entries moved/de-listed, so more rows take miss path above) against second load of same view once nothing changed, and `ls -lh /var/log/pfblockerng/core/`.

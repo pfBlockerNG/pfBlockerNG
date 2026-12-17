@@ -6,6 +6,8 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/support/CheckListedStandIn.php';
+
 /**
  * Pin convert_ip_log()'s Unlock/Lock icon render-eligibility gate (issue
  * #1412 -- ADR-53 parity for the Alerts page's temporary IP Unlock/Re-Lock
@@ -27,11 +29,8 @@ use PHPUnit\Framework\TestCase;
  * host), with $ip_unlock keyed by that same $host (matching how the
  * ip_remove handler now stores it).
  *
- * Harness mirrors AlertsIpConvertPrefetchParityTest's off-appliance load +
- * fixture-file technique (real find/grep exec() calls against a temp
- * sandbox, no mocking of the lookup layer) but drives a single render per
- * case instead of the prefetch/cold parity dance -- this file is about the
- * RENDERED MARKUP, not the prefetch producer/consumer contract.
+ * The page's functions are loaded off the appliance (AlertsPageLoader.php), and
+ * Core is stood in for by the feed files each test writes (CheckListedStandIn.php).
  */
 #[CoversFunction('convert_ip_log')]
 final class AlertsIpUnlockIconTest extends TestCase
@@ -77,12 +76,6 @@ final class AlertsIpUnlockIconTest extends TestCase
 		] as $d) {
 			mkdir($d, 0777, TRUE);
 		}
-		// A second, non-matching file in each multi-glob dir -- same "path:" grep-prefix
-		// requirement AlertsIpConvertPrefetchParityTest's setUp documents.
-		file_put_contents("{$this->nativedir}/NativePlaceholder.txt", "placeholder\n");
-		file_put_contents("{$this->matchdir}/MatchPlaceholder.txt", "placeholder\n");
-		file_put_contents("{$this->matchgendir}/MatchGenPlaceholder.txt", "placeholder\n");
-		file_put_contents("{$this->aliasdir}/AliasPlaceholder.txt", "10.0.0.3\n");
 
 		$GLOBALS['pfb'] = [
 			'grep'             => '/usr/bin/grep',
@@ -112,12 +105,14 @@ final class AlertsIpUnlockIconTest extends TestCase
 		$GLOBALS['ipfilterlimit']       = FALSE;
 		$GLOBALS['ipfilterlimitentries'] = 0;
 
-		pfb_ip_render_memos_reset();
+		$GLOBALS['pfb_test_core_call'] = pfb_test_core_listed($this->denydir, $this->matchdir, $this->ccdir);
 	}
 
 	protected function tearDown(): void
 	{
-		pfb_ip_render_memos_reset();
+		unset($GLOBALS['pfb_test_core_call']);
+		$memo = &pfb_ip_render_memo();
+		$memo = [];
 
 		foreach ($this->savedGlobals as $g => $v) {
 			if ($v === null) {
@@ -131,11 +126,9 @@ final class AlertsIpUnlockIconTest extends TestCase
 	}
 
 	/**
-	 * Build a raw, PRE-reorder $fields row -- same shape/reference as
-	 * AlertsIpConvertPrefetchParityTest::rawFields().
+	 * Build a raw, PRE-reorder $fields row.
 	 *
-	 * issue #1369: 22 elements (0-21) -- see that file's rawFields() docblock;
-	 * convert_ip_log() silently skips any other field count.
+	 * issue #1369: 22 elements (0-21) -- convert_ip_log() silently skips any other field count.
 	 */
 	private function rawFields(array $overrides): array
 	{

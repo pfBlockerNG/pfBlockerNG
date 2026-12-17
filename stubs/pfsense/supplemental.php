@@ -6,8 +6,7 @@
  * on its supported target (CE 2.8) but which are ABSENT from the pinned
  * stub-source version used by scripts/update-pfsense-stubs.py (currently
  * 2.7.2 — the newest public pfSense source; Netgate's GitHub mirror has no
- * RELENG_2_8_0 ref) — plus symbols the generator can never cover: a bundled
- * third-party library pfSense's core requires (Net_IPv6) and a native PHP
+ * RELENG_2_8_0 ref) — plus a symbol the generator can never cover: a native PHP
  * extension function with no PHP source at all (pfSense_get_pf_rules).
  *
  * The generator never overwrites this file (it is not a STUB_MODULES output),
@@ -49,16 +48,6 @@ class pfsense_xmlrpc_client
     public function xmlrpc_method(string $method, mixed $parameter = '', int $timeout = 240): mixed {}
 
     public function get_error(): ?string { return null; }
-}
-
-/**
- * PEAR Net_IPv6 (etc/inc/util.inc: require_once('Net/IPv6.php')) — a bundled
- * third-party library, not pfSense-authored; https://github.com/pear/Net_IPv6.
- * Only the member pfBlockerNG calls is declared.
- */
-class Net_IPv6
-{
-    public static function isInNetmask(string $ip, string $netmask, mixed $bits = null): bool {}
 }
 
 /**

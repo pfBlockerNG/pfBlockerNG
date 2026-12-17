@@ -1155,7 +1155,6 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 	#  Call filter_configure once	#
 	#################################
 
-	$log = '';
 	$pfb_filter_reload_unknown = FALSE;
 	if ($pfb['filter_configure']) {
 
@@ -1165,35 +1164,6 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 		if ($reload_status !== 0) {
 			$pfb_filter_reload_unknown = TRUE;
 		}
-
-
-		// Stop/Restart pfb_filter service for new rule changes
-		if ($pfb['enable'] !== PfbToggle::On) {
-			if (is_service_running('pfb_filter')) {
-				$log = 'Stopping firewall filter daemon';
-				stop_service('pfb_filter');
-			}
-		}
-		else {
-			$log = 'Restarting firewall filter daemon';
-			restart_service('pfb_filter');
-		}
-	}
-	else {
-		// Stop/Start Firewall filter daemon
-		if ($pfb['enable'] !== PfbToggle::On && is_service_running('pfb_filter')) {
-			$log = 'Stopping firewall filter daemon';
-			stop_service('pfb_filter');
-		}
-		elseif ($pfb['enable'] === PfbToggle::On && !is_service_running('pfb_filter')) {
-			$log = 'Starting firewall filter daemon';
-			start_service('pfb_filter');
-		}
-	}
-
-	if (!empty($log)) {
-		pfb_logger("\n\n** {$log} **\n", 1);
-		logger(LOG_NOTICE, localize_text($log), LOG_PREFIX_PKG_PFBLOCKERNG);
 	}
 
 

@@ -68,6 +68,7 @@ final class PfbCoreServiceTest extends TestCase
 				'core_outpost_pidfile' => 'run/pfb_outpost.pid',
 				'core_daemon_pidfile' => 'run/pfb_core_daemon.pid',
 				'core_lockfile'       => 'run/pfb_core.lock',
+				'aliasarchive'        => 'run/aliastables.tar',
 				'php'                 => 'bin/php',
 			]);
 		// what the script holds follows config.xml (pfB-DNS on adds the upgrade check): every case starts from none
@@ -143,9 +144,12 @@ final class PfbCoreServiceTest extends TestCase
 			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS,
 			// issue #4303: pfB-DNS's files, which Core is told; and the stop's Standalone check, which reads config.xml through pfSense's tool
 			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, $GLOBALS['pfb']['dns_proxy_cert'],
+			// issue #4725: pfSense's filter log, which the Outpost reads
+			'--filter-log /var/log/filter.log',
 			// issue #4450: the shared folder Core moves its GeoIP from, and Core's ASN table, which Core is told
 			'/usr/local/share/GeoIP', '/usr/local/share/pfb_core/pfblockerng_asn.txt',
-			'/usr/local/sbin/read_xml_tag.sh', "{$GLOBALS['pfb']['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound"];
+			'/usr/local/sbin/read_xml_tag.sh', "{$GLOBALS['pfb']['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound",
+			"{$GLOBALS['pfb']['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc aliastables"];
 		$this->sandboxArrange($text, $named, $scenario + ['TERM_AFTER' => '2'], $running, $child);
 	}
 
@@ -171,6 +175,8 @@ final class PfbCoreServiceTest extends TestCase
 			'--crash-file', $GLOBALS['pfb']['core_crash_file'],
 			// issue #4448: the Outpost walks the Resolver's ACL and sends it to Core in the platform document; Core reads no unbound.conf
 			'--unbound-conf', '/var/unbound/unbound.conf',
+			// issue #4725: the Outpost reads pfSense's filter log and sends Core our rules' events
+			'--filter-log', '/var/log/filter.log',
 			// issue #4229: Core runs as its own account, which the Outpost hands Core's folders to: its state, database, log and share folders
 			'--core-user', '_pfblockerng', '--core-state', $GLOBALS['pfb']['core_state'], '--core-folder', $GLOBALS['pfb']['dbdir'],
 			'--core-folder', $GLOBALS['pfb']['corelogdir'], '--core-folder', $GLOBALS['pfb']['coreshare'], '--',
@@ -406,7 +412,7 @@ final class PfbCoreServiceTest extends TestCase
 	 */
 	private function dnsFlags(): array
 	{
-		return ['--dns-host', '--dns-stats-from', '/var/unbound', '--dns-maxmind-db', '/usr/local/share/pfb_core/geoip/GeoLite2-Country.mmdb'];
+		return ['--dns-host', '--firewall-events', '--dns-stats-from', '/var/unbound', '--dns-maxmind-db', '/usr/local/share/pfb_core/geoip/GeoLite2-Country.mmdb'];
 	}
 
 	private function feedFlags(array $dirs = self::LOCAL_DIRS, string $userAgent = self::USER_AGENT): array
@@ -628,7 +634,7 @@ final class PfbCoreServiceTest extends TestCase
 		pfb_core_service("{$this->dir}/core");
 		$text = (string) file_get_contents("{$this->dir}/rc/pfb_core.sh");
 		$named = ['/usr/local/pkg/pfblockerng/pfb_core_settings.sh', '/usr/local/pkg/pfblockerng/pfb_core_update.sh', '/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh',
-			'/usr/local/pkg/pfblockerng/pfb_core_metrics.sh', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh', '--zoneinfo /etc/localtime', self::RSYNC,
+			'/usr/local/pkg/pfblockerng/pfb_core_metrics.sh', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh', '--zoneinfo /etc/localtime', '--filter-log /var/log/filter.log', self::RSYNC,
 			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS, '/usr/local/sbin/read_xml_tag.sh', '/usr/local/pkg/pfblockerng/pfblockerng.inc',
 			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, '/etc/rc.packages',
 			'/usr/local/share/GeoIP', '/usr/local/share/pfb_core/pfblockerng_asn.txt'];

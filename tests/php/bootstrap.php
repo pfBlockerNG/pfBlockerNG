@@ -16,9 +16,6 @@
  *      writable temp sandbox (pfb_logger uses @file_put_contents — harmless).
  *   4. Clear $argv so the bottom-of-file daemon dispatch (if (isset($argv[1])))
  *      stays dormant under PHPUnit.
- *
- * The two top-level service installers (pfb_filter_service/pfb_dnsbl_service)
- * only build an rc array and call write_rcfile(), which we double to a no-op.
  */
 
 require_once __DIR__ . '/pfsense_doubles.php';

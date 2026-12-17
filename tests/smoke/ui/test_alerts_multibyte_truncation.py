@@ -53,6 +53,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from .. import helpers
 from .render_oracle import PhpErrorLogGuard, evaluate_render
 from .webui import row_containing
 
@@ -64,8 +65,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.ui_render
 
-PFB_LOGDIR = "/var/log/pfblockerng"
-UNIFIED_LOG = f"{PFB_LOGDIR}/unified.log"
+UNIFIED_LOG = helpers.UNIFIED_LOG
 ALERTS_PAGE = "/pfblockerng/pfblockerng_alerts.php"
 UNIFIED_VIEW = f"{ALERTS_PAGE}?view=unified"
 
@@ -137,8 +137,7 @@ def seeded_unified_rows(smoke_vm: SmokeVM) -> Iterator[tuple[tuple[str, str, int
     """
     vm = smoke_vm
 
-    ensure = vm.ssh(f"mkdir -p {PFB_LOGDIR} && touch {UNIFIED_LOG}", timeout=15)
-    assert ensure.returncode == 0, f"failed to ensure {UNIFIED_LOG} exists: {ensure.stderr!r}"
+    helpers.ensure_core_log(vm, UNIFIED_LOG)
 
     size_before = vm.ssh("stat", "-f", "%z", UNIFIED_LOG, timeout=15)
     assert size_before.returncode == 0, f"failed to stat {UNIFIED_LOG}: stderr={size_before.stderr!r}"

@@ -19,9 +19,8 @@ node_exporter package serves. pfBlockerNG opens no listener of its own.
 - The package dependency is `pfSense-pkg-node_exporter`. Presence is checked with
   pfSense core's `is_pkg_installed()` (`pkg info -e`).
 - The configuration field goes through `PfbConfig` (`docs/misc/config-gateway.md`).
-- Collection is read-only. In particular, the DNSBL and resolver SQLite files are
-  opened with `SQLITE3_OPEN_READONLY`, not through `pfb_open_sqlite()`, because that
-  helper can create, repair, or drop tables.
+- Collection is read-only. In particular, the DNSBL and resolver statistics come from Core's
+  `GetDNSBLStats` and `GetResolverStats`, so a collection never creates, repairs or drops a table.
 - Language: PHP only, no appliance Python, matching the rest of the package's scheduled
   entry points.
 - DNS counters may label known receiving IPs and address-owner interfaces. Client IP labels are a separate,
@@ -229,8 +228,7 @@ and sets `pfblockerng_metrics_source_up{source="…"} 0`. A source fails when:
 
 - `pfctl` exits non-zero, even if it printed some tables first (a zero exit with no
   output is up with an empty table set);
-- a SQLite file cannot be opened or queried (an open waits for a locked database for
-  `$pfb['sqlite_timeout']`, capped at 5 seconds, before it counts as a failure);
+- Core does not answer the call for the DNSBL or the resolver statistics, or answers it with an error;
 - a status or state file fails to parse, including `pfb_sync_status.json` that is
   unreadable, is not JSON, or is not an object, or whose read lock times out;
 - the source's collection code throws.

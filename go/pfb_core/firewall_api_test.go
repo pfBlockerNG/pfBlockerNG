@@ -108,6 +108,16 @@ func TestCoreWritesTheLogsOfTheFirewallEvents(t *testing.T) {
 		t.Errorf("the row %q, want its country's list and the device without a name", row)
 	}
 
+	wantJSON(t, c.post("CheckListed", `{"rows": [
+		{"action": "block", "list": "pfB_Top_v4", "feed": "US_v4", "entry": "198.51.100.0/24", "address": "198.51.100.1"},
+		{"action": "block", "list": "pfB_Top_v4", "feed": "CA_v4", "entry": "198.51.100.0/24", "address": "198.51.100.1"},
+		{"action": "block", "list": "pfB_Top_v4", "feed": "Unknown", "entry": "Unknown", "address": "192.0.2.1"}]}`), 200,
+		`{"rows": [{"listed": true, "feed": "", "entry": ""}, {"listed": false, "feed": "US_v4", "entry": "198.51.100.0/24"},
+		{"listed": false, "feed": "", "entry": ""}]}`)
+	for row, field := range map[string]string{`{"action": "reject", "address": "192.0.2.1"}`: "action", `{"action": "block", "address": "nowhere"}`: "address", `{"action": "block"}`: "address"} {
+		wantError(t, c.post("CheckListed", `{"rows": [`+row+`]}`), 400, codeInvalidArgument, "rows[0]."+field)
+	}
+
 	var facts map[string]any
 	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(c.adapter.dir, "facts"))), &facts); err != nil {
 		t.Fatal(err)
@@ -187,9 +197,10 @@ func TestFirewallEventsNeedsItsFolders(t *testing.T) {
 	}
 }
 
-// Scenario (#4723): Core without --firewall-events, as it runs today, takes no events, so the driver keeps them.
-func TestTheRunningCoreTakesNoFirewallEventsYet(t *testing.T) {
+// Scenario (#4723): Core without --firewall-events takes no events, so the driver keeps them.
+func TestACoreWithoutTheEventLogTakesNoFirewallEvents(t *testing.T) {
 	c := startCore(t, scratchDir(t))
 	c.initialize()
 	wantError(t, c.post("FirewallEvents", eventsBody(t, "a-1", 0, blocked("198.51.100.1"))), 503, codeUnavailable)
+	wantError(t, c.post("CheckListed", `{"rows": []}`), 503, codeUnavailable)
 }

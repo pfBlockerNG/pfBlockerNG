@@ -8,93 +8,28 @@ use PHPUnit\Framework\TestCase;
 /**
  * ADR-60 S2.2 age-cutoff pure helpers:
  *
- *   pfb_log_age_field_mode(string $logtype): string
- *   pfb_log_line_timestamp(string $line, string $field_mode): ?int
- *   pfb_log_age_cutoff(array $lines, int $cutoff_ts, string $field_mode): array
+ *   pfb_log_line_timestamp(string $line): ?int
+ *   pfb_log_age_cutoff(array $lines, int $cutoff_ts): array
  *
- * All three are pure (no I/O) -- pfb_log_mgmt()'s integration with real files
+ * Both are pure (no I/O) -- pfb_log_mgmt()'s integration with real files
  * (LogMgmtAgeCutoffTest.php) exercises the wiring; this suite pins the parsing
  * and scan logic in isolation, including every S2.6 hostile-input row.
  */
-#[CoversFunction('pfb_log_age_field_mode')]
 #[CoversFunction('pfb_log_line_timestamp')]
 #[CoversFunction('pfb_log_age_cutoff')]
 final class LogAgeCutoffTest extends TestCase
 {
 	// -----------------------------------------------------------------------
-	// pfb_log_age_field_mode() -- per-type field-position mapping (S2.1).
-	// -----------------------------------------------------------------------
-
-	/**
-	 * Every one of the 11 log types maps to its verified field position:
-	 * 'log'/'errlog'/'extraslog' are a leading line-prefix; 'dnslog'/
-	 * 'dnsreplylog'/'unilog' carry the timestamp at CSV field 1 (field 0 is a
-	 * type label prepended by both writers); the rest are CSV field 0.
-	 */
-	public function testFieldModeMapsEveryLogTypeToItsVerifiedPosition(): void
-	{
-		$expected = [
-			'log'             => 'prefix',
-			'errlog'          => 'prefix',
-			'extraslog'       => 'prefix',
-			'ip_blocklog'     => 'field0',
-			'ip_permitlog'    => 'field0',
-			'ip_matchlog'     => 'field0',
-			'ip_parse_err'    => 'field0',
-			'dnsbl_parse_err' => 'field0',
-			'dnslog'          => 'field1',
-			'dnsreplylog'     => 'field1',
-			'unilog'          => 'field1',
-		];
-
-		foreach ($expected as $logtype => $mode) {
-			$this->assertSame($mode, pfb_log_age_field_mode($logtype),
-				"{$logtype} must map to field mode '{$mode}'"
-			);
-		}
-	}
-
-	// -----------------------------------------------------------------------
 	// pfb_log_line_timestamp() -- extraction + strict validation.
 	// -----------------------------------------------------------------------
 
 	/**
-	 * 'prefix' mode reads the leading 19 chars ('log'/'errlog'/'extraslog' shape).
+	 * The timestamp is the line's first 19 characters.
 	 */
-	public function testPrefixModeParsesLeadingTimestamp(): void
+	public function testParsesLeadingTimestamp(): void
 	{
-		$ts = pfb_log_line_timestamp('2026-07-08 14:30:00 some log message', 'prefix');
+		$ts = pfb_log_line_timestamp('2026-07-08 14:30:00 some log message');
 		$this->assertSame(mktime(14, 30, 0, 7, 8, 2026), $ts, 'prefix timestamp must parse to the exact second');
-	}
-
-	/**
-	 * 'field0' mode reads CSV column 0 ('ip_blocklog'/'dnsbl_parse_err' shape).
-	 */
-	public function testField0ModeParsesFirstCsvColumn(): void
-	{
-		$ts = pfb_log_line_timestamp('2026-07-08 14:30:00,3,eth0,WAN,block,4', 'field0');
-		$this->assertSame(mktime(14, 30, 0, 7, 8, 2026), $ts, 'field0 timestamp must parse to the exact second');
-	}
-
-	/**
-	 * 'field1' mode reads CSV column 1 -- the label at column 0 (e.g.
-	 * 'DNSBL-python'/'block') is skipped ('dnslog'/'dnsreplylog'/'unilog' shape).
-	 */
-	public function testField1ModeParsesSecondCsvColumnSkippingTheLabel(): void
-	{
-		$ts = pfb_log_line_timestamp('DNSBL-python,2026-07-08 14:30:00,example.com,127.0.0.1', 'field1');
-		$this->assertSame(mktime(14, 30, 0, 7, 8, 2026), $ts, 'field1 timestamp must parse to the exact second');
-	}
-
-	/**
-	 * 'field1' mode with a line missing the second column (only 1 field, no
-	 * comma at all) has no candidate to parse -- NULL, not a crash.
-	 */
-	public function testField1ModeWithMissingSecondColumnReturnsNull(): void
-	{
-		$this->assertNull(pfb_log_line_timestamp('onlyonefield', 'field1'),
-			'field1 mode with no second CSV column must return NULL'
-		);
 	}
 
 	/**
@@ -103,7 +38,7 @@ final class LogAgeCutoffTest extends TestCase
 	 */
 	public function testCorruptedTruncatedPrefixIsUnparseable(): void
 	{
-		$this->assertNull(pfb_log_line_timestamp('2026-07-08 14:3', 'prefix'),
+		$this->assertNull(pfb_log_line_timestamp('2026-07-08 14:3'),
 			'a truncated 15-char prefix must not parse as a valid timestamp'
 		);
 	}
@@ -114,7 +49,7 @@ final class LogAgeCutoffTest extends TestCase
 	 */
 	public function testGarbageLineIsUnparseable(): void
 	{
-		$this->assertNull(pfb_log_line_timestamp('garbage line here', 'prefix'),
+		$this->assertNull(pfb_log_line_timestamp('garbage line here'),
 			'a line with no timestamp shape at all must return NULL'
 		);
 	}
@@ -124,7 +59,7 @@ final class LogAgeCutoffTest extends TestCase
 	 */
 	public function testEmptyLineIsUnparseable(): void
 	{
-		$this->assertNull(pfb_log_line_timestamp('', 'prefix'), 'an empty line must return NULL');
+		$this->assertNull(pfb_log_line_timestamp(''), 'an empty line must return NULL');
 	}
 
 	/**
@@ -136,7 +71,7 @@ final class LogAgeCutoffTest extends TestCase
 	 */
 	public function testInvalidButShapedTimestampIsRejectedByRoundTripCheck(): void
 	{
-		$this->assertNull(pfb_log_line_timestamp('2026-13-45 99:99:99', 'prefix'),
+		$this->assertNull(pfb_log_line_timestamp('2026-13-45 99:99:99'),
 			'an out-of-range but 19-char-shaped timestamp must be rejected, not silently overflowed'
 		);
 	}
@@ -150,7 +85,7 @@ final class LogAgeCutoffTest extends TestCase
 	 */
 	public function testEmptyLinesArrayReturnsEmptyArray(): void
 	{
-		$this->assertSame([], pfb_log_age_cutoff([], time(), 'prefix'), 'empty input must yield empty output');
+		$this->assertSame([], pfb_log_age_cutoff([], time()), 'empty input must yield empty output');
 	}
 
 	/**
@@ -160,7 +95,7 @@ final class LogAgeCutoffTest extends TestCase
 	public function testAllLegacyFormatLinesAreAllDropped(): void
 	{
 		$lines = ['legacy line one', 'legacy line two', 'legacy line three'];
-		$this->assertSame([], pfb_log_age_cutoff($lines, time(), 'prefix'),
+		$this->assertSame([], pfb_log_age_cutoff($lines, time()),
 			'a file with only unparseable lines must be entirely dropped (unparseable = expired)'
 		);
 	}
@@ -176,7 +111,7 @@ final class LogAgeCutoffTest extends TestCase
 			date('Y-m-d H:i:s', $now - 30) . ' two',
 			date('Y-m-d H:i:s', $now)      . ' three',
 		];
-		$this->assertSame($lines, pfb_log_age_cutoff($lines, $now - 3600, 'prefix'),
+		$this->assertSame($lines, pfb_log_age_cutoff($lines, $now - 3600),
 			'all lines within the window must be kept, in order'
 		);
 	}
@@ -198,7 +133,7 @@ final class LogAgeCutoffTest extends TestCase
 		$fresh2 = date('Y-m-d H:i:s', $now)      . ' fresh two';
 		$lines  = ['legacy one', 'legacy two', $fresh1, $fresh2];
 
-		$this->assertSame([$fresh1, $fresh2], pfb_log_age_cutoff($lines, $now - 3600, 'prefix'),
+		$this->assertSame([$fresh1, $fresh2], pfb_log_age_cutoff($lines, $now - 3600),
 			'the leading legacy run must be dropped; both fresh lines must survive'
 		);
 	}
@@ -218,7 +153,7 @@ final class LogAgeCutoffTest extends TestCase
 		$lines = [$expired1, $expired2, $fresh1, $fresh2];
 		$cutoff = $now - (10 * 86400); // 10-day window
 
-		$this->assertSame([$fresh1, $fresh2], pfb_log_age_cutoff($lines, $cutoff, 'prefix'),
+		$this->assertSame([$fresh1, $fresh2], pfb_log_age_cutoff($lines, $cutoff),
 			'the leading 40/35-day-old lines must be dropped; the fresh tail must survive in order'
 		);
 	}
@@ -233,7 +168,7 @@ final class LogAgeCutoffTest extends TestCase
 		$cutoff = time() - (10 * 86400);
 		$line   = date('Y-m-d H:i:s', $cutoff) . ' boundary';
 
-		$this->assertSame([$line], pfb_log_age_cutoff([$line], $cutoff, 'prefix'),
+		$this->assertSame([$line], pfb_log_age_cutoff([$line], $cutoff),
 			'a line timestamped exactly at the cutoff must be kept (not "older than")'
 		);
 	}
@@ -247,7 +182,7 @@ final class LogAgeCutoffTest extends TestCase
 		$cutoff = time() - (10 * 86400);
 		$line   = date('Y-m-d H:i:s', $cutoff - 1) . ' just too old';
 
-		$this->assertSame([], pfb_log_age_cutoff([$line], $cutoff, 'prefix'),
+		$this->assertSame([], pfb_log_age_cutoff([$line], $cutoff),
 			'a line one second older than the cutoff must be dropped'
 		);
 	}
@@ -263,7 +198,7 @@ final class LogAgeCutoffTest extends TestCase
 		$fresh  = date('Y-m-d H:i:s', $now) . ' fresh';
 		$lines  = ['2026-07-08 14:3', $fresh]; // truncated, then a fresh line
 
-		$this->assertSame([$fresh], pfb_log_age_cutoff($lines, $now - 3600, 'prefix'),
+		$this->assertSame([$fresh], pfb_log_age_cutoff($lines, $now - 3600),
 			'a corrupted/truncated leading timestamp must be treated as expired and dropped'
 		);
 	}
@@ -282,7 +217,7 @@ final class LogAgeCutoffTest extends TestCase
 
 		$lines = [$keeper, $garbled];
 
-		$this->assertSame([$keeper, $garbled], pfb_log_age_cutoff($lines, $now - 3600, 'prefix'),
+		$this->assertSame([$keeper, $garbled], pfb_log_age_cutoff($lines, $now - 3600),
 			'a garbled line AFTER the first keeper must be kept unconditionally, not re-validated'
 		);
 	}

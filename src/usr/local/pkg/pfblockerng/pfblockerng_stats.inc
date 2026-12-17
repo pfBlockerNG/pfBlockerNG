@@ -94,6 +94,44 @@ function pfb_log_window_offset(string $path, int $date_index, string $since): in
 	return $best;
 }
 
+/** A new private temp file, FALSE when none can be made. It is removed when the request ends, also one that dies. */
+function pfb_request_file(string $prefix): string|false {
+	$file = tempnam(sys_get_temp_dir(), $prefix);
+	if ($file !== FALSE) {
+		// A forked child inherits this function: only the process that made the file may remove it, and only if it is still there.
+		$owner = getmypid();
+		register_shutdown_function(static function () use ($file, $owner): void {
+			if (getmypid() === $owner && is_file($file)) {
+				unlink($file);
+			}
+		});
+	}
+	return $file;
+}
+
+/**
+ * A copy of one of Core's logs (issue #4725: root opens no file of Core's), made once for a page load. '' while Core has no such log,
+ * and when it cannot be read: $error then says why, for the page to show.
+ * ponytail: the whole log, also for its last 25 rows. A log without a line cap needs its size free in the temp folder; a tail of
+ * ReadLog would do for a page without a filter, if that ever matters.
+ */
+function pfb_core_log(string $path, ?string &$error = NULL): string {
+	static $copies = [];
+	if (!isset($copies[$path])) {
+		$file = pfb_request_file('pfb-log-');
+		$to = $file === FALSE ? FALSE : @fopen($file, 'wb');
+		$code = $to === FALSE ? 'no temporary file' : pfb_core_send_body('ReadLog',
+			['type' => 'corelogs', 'name' => basename($path), 'tail' => 0], static function (): void {}, to: $to);
+		if ($code !== NULL && $file !== FALSE) {
+			unlink($file);
+		}
+		$copies[$path] = $code === NULL ? [$file, NULL]
+			: ['', $code === 'not_found' ? NULL : "This log could not be read from pfBlockerNG Core ({$code})"];
+	}
+	[$file, $error] = $copies[$path];
+	return $file;
+}
+
 /**
  * Copy the lines of a log whose first field is an ISO date at or after $since to a new private temp file and return
  * its path (the caller unlinks it; a shutdown function does too if the request dies first); NULL if the log cannot be
@@ -105,17 +143,7 @@ function pfb_stats_window_log(string $path, string $since): ?string {
 		return NULL;
 	}
 	fseek($source, pfb_log_window_offset($path, 0, $since));
-	$target = tempnam(sys_get_temp_dir(), 'pfb-stats-');
-	if ($target !== FALSE) {
-		// Nothing after the copy loop runs if the request dies in it (fatal error, time limit, exit). A forked child
-		// inherits this function: only the process that made the file may remove it, and only if it is still there.
-		$owner = getmypid();
-		register_shutdown_function(static function () use ($target, $owner): void {
-			if (getmypid() === $owner && is_file($target)) {
-				unlink($target);
-			}
-		});
-	}
+	$target = pfb_request_file('pfb-stats-');
 	$copy = $target === FALSE ? FALSE : @fopen($target, 'wb');
 	if ($target === FALSE || $copy === FALSE) {
 		fclose($source);
@@ -148,7 +176,7 @@ function pfb_stats_window_log(string $path, string $since): ?string {
  * pieces (a line that does not start with one is read past, never held); NULL if the log is unreadable or has none.
  */
 function pfb_log_first_date(string $path, int $date_index): ?string {
-	$handle = @fopen($path, 'rb');
+	$handle = $path === '' ? FALSE : @fopen($path, 'rb');
 	if ($handle === FALSE) {
 		return NULL;
 	}

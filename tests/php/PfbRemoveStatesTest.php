@@ -107,8 +107,8 @@ final class PfbRemoveStatesTest extends TestCase
 		unset($GLOBALS['pfb']['runlog'], $GLOBALS['pfb']['runlog_active']);
 		$GLOBALS['pfb_test_dns_servers'] = [];
 
-		// One pfB block rule on IFACE — enough for pfb_filterrules() to list the
-		// interface (only rule_list['int'] is consumed by pfb_remove_states).
+		// One pfB block rule on IFACE — enough for pfb_rule_interfaces() to list the
+		// interface.
 		$rules = '@1(0) block return in log quick on ' . self::IFACE
 			. ' inet from any to <pfB_pfbunit_v4:1> label "USER_RULE" ridentifier 1770000001' . "\n";
 		file_put_contents("{$this->root}/rules.txt", $rules);
@@ -137,6 +137,23 @@ final class PfbRemoveStatesTest extends TestCase
 			}
 			@rmdir($this->root);
 		}
+	}
+
+	/** Only pfB rules say where states are killed: not the CrowdSec bouncer's (#4164), and an interface keeps its whole name (#4725). */
+	public function testTheInterfacesOfThePfbRules(): void
+	{
+		file_put_contents("{$this->root}/rules.txt", <<<'RULES'
+			@3(0) block drop in log quick on vtnet2 inet from <crowdsec_v4:2> to any label "CrowdSec IPv4" ridentifier 177400401
+			  [ Evaluations: 10        Packets: 0         Bytes: 0           States: 0     ]
+			@7(0) block drop in log quick on vtnet0 inet from <pfB_Test_v4:1> to any label "USER_RULE: pfB_Test_v4" ridentifier 1770000001
+			@8(0) pass out log quick on ovpns1 inet from any to <pfB_Test_v4> flags S/SA keep state label "x on y" ridentifier 1770000002
+			@9(0) match in log on vtnet0 inet from <pfB_Other_v4:1> to any ridentifier 1770000003
+			@10(0) block drop in log quick inet from <pfB_Floating_v4:1> to any label "USER_RULE on vtnet9" ridentifier 1770000004
+			@11(0) pass on em0 inet from any to <pfB_Test_v4:1> flags S/SA keep state label "USER_RULE: any direction" ridentifier 1770000006
+			@12(0) block drop in log quick on vtnet3 inet all label "USER_RULE" ridentifier 1770000005
+
+			RULES);
+		$this->assertSame(['vtnet0', 'ovpns1', 'em0'], pfb_rule_interfaces());
 	}
 
 	/**

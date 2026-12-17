@@ -509,7 +509,7 @@ Protocol, limits and log lines: `docs/misc/dns-gateway-transports.md`. Pinned by
 `listeners_cert_test.go` and the gateway's `ctl_status_test.go`, `tls_reload_test.go` and `tlsconfig_test.go`.
 
 Lifecycle: the package removal does not touch the Resolver (issue #4303): config.xml never holds it moved, and Core's stop gives Unbound back (the Outpost, then the rc stop). `pfb_dns_proxy_deinstall()` runs before the uninstall disable pass and again after it: it removes the certificate file, and returns FALSE only while Unbound's python settings stay stored after the disable pass (below); `pfblockerng_php_pre_deinstall_command()` then stops the removal before the live-object teardown and the Keep Settings wipe, which would destroy the recovery path (pending-changes marker, generated files, package settings). Only status 3 makes pkg(8) abandon a removal: `rc.packages` discards the hook's return value and exits 0, and pkg only logs a failed DEINSTALL script and removes the files anyway (libpkg `pkg_delete()` aborts on a failed pre-deinstall script in developer mode only), while `pkg_script_run_child()` ends the whole pkg process with exit 0 on a script status of 3 (same code in pkg 1.12 to 2.4; observed against a pkg 2.1.0 build). So `pfblockerng.xml` exits with `PFB_PKG_REMOVAL_ABORT` (3) when the hook returns FALSE, and the package stays installed, with its runtime files and settings.
-pfSense's own half of the removal has already run when the hook starts, and persisted: `delete_package_xml()` stops each registered service (Core, which hosts pfB-DNS and the CrowdSec bouncer, and the filter daemon), unlinks its rc script, deletes its registration and the package's menu entry, and writes config.xml, and only then loads the package's include and evaluates the hook (pfSense master `9363ac5b`, `pkg-utils.inc` 1002-1097, and RELENG_2_7_2 `ec956d34` 993-1090; the pinned lines and a probe of a real pkg 2.1.0 delete are in the issue-3515 handoff). At the abort the proxy is therefore stopped, nothing is registered that could start it (`start_service()` and `stop_service()` act only on a registered service whose rc script exists), and a retry would find no registered service to stop, so the proxy would survive its stop and the removal would abort again for ever. `pfb_package_removal_recover()` puts that back, from what config.xml stores and without an apply: it drops the removal's masks (`$pfb['install']`, `save` and the lifecycle context) and re-reads `pfb_global()`, so Core is given the stored DNSBL state and not the uninstall's; `pfb_package_registration_restore()` appends the menu entry and the two services from the installed `pfblockerng.xml` (`install_package_xml()`'s own append-and-dedupe over config.xml read afresh under the DNS config lock, `write_config()` as pfSense writes its half: other packages' entries are untouched, nothing is registered twice); the two rc scripts are written again; Core is told to serve pfB-DNS (`pfb_dns_proxy_reconfigure()`) and waited for to be READY (`pfb_dns_proxy_await_ready()`, outside the config lock) while pfB-DNS serves (`pfb_dns_proxy_unbound_serves()` or Standalone), and the filter daemon and DNSBL web server are started only when config.xml enables them and they are not running (which of them ran before pfSense stopped them is not recorded). The TOP1M teardown removes the DNSBL manifest and raw lists a restarted proxy loads its blocklists from, so it runs after the abort check and an aborted removal keeps them. Registration that cannot be written (config locked or unreadable) starts nothing, because a start through an unregistered service does nothing and a proxy started past it could never be stopped by a retry; the rc scripts are still written, and the notice names the failed step and the rc script's `start` command. The recovery never throws (a status other than 3 lets pkg delete the files) and never claims success it did not observe. What the removal's disable pass changed beyond that (an auto-created DNSBL VIP, the DNS-redirect and DoT/DoQ block rules, pf rules and tables) is not re-applied. The removal stops when config.xml does not take the write that removes Unbound's python settings (an earlier version's observer or DNSBL module). The order inside the disable pass matters: `pfb_unbound_python()` makes that write first, then `pfb_unbound_dnsbl()` patches unbound.conf and stages or tears down the scripts (`pfblockerng.sh dnsbl_cache stage|teardown`) by the script Unbound is given, all before the hook's second `pfb_dns_proxy_deinstall()` reads the outcome. A refused write therefore keeps the settings stored, schedules no unmount of the python libraries and sets `$pfb['python_removal_failed']`, and `pfb_unbound_dnsbl()` takes the script config.xml still names as the one Unbound is given: unbound.conf keeps loading it and its files stay staged, where a pass that treated it as removed would have torn them down before the removal stopped. `pfb_dns_proxy_deinstall()` then returns FALSE, before the TOP1M teardown and the hook's own `dnsbl_cache teardown` (the one the abort skips), and the notice says config.xml could not be written (`DnsProxyUninstallAbortTest`, `DnsProxyModuleGatingTest`). Known limit: the removal's last write (`remove package config sections on deinstall`, which persists the Keep Settings off wipe) is not checked, because the hook can no longer abort there (see Known limits). The operator removes the package again once config.xml can be written;
+pfSense's own half of the removal has already run when the hook starts, and persisted: `delete_package_xml()` stops the registered service (Core, which hosts pfB-DNS and the CrowdSec bouncer), unlinks its rc script, deletes its registration and the package's menu entry, and writes config.xml, and only then loads the package's include and evaluates the hook (pfSense master `9363ac5b`, `pkg-utils.inc` 1002-1097, and RELENG_2_7_2 `ec956d34` 993-1090; the pinned lines and a probe of a real pkg 2.1.0 delete are in the issue-3515 handoff). At the abort the proxy is therefore stopped, nothing is registered that could start it (`start_service()` and `stop_service()` act only on a registered service whose rc script exists), and a retry would find no registered service to stop, so the proxy would survive its stop and the removal would abort again for ever. `pfb_package_removal_recover()` puts that back, from what config.xml stores and without an apply: it drops the removal's masks (`$pfb['install']`, `save` and the lifecycle context) and re-reads `pfb_global()`, so Core is given the stored DNSBL state and not the uninstall's; `pfb_package_registration_restore()` appends the menu entry and the service from the installed `pfblockerng.xml` (`install_package_xml()`'s own append-and-dedupe over config.xml read afresh under the DNS config lock, `write_config()` as pfSense writes its half: other packages' entries are untouched, nothing is registered twice); the rc script is written again; Core is told to serve pfB-DNS (`pfb_dns_proxy_reconfigure()`) and waited for to be READY (`pfb_dns_proxy_await_ready()`, outside the config lock) while pfB-DNS serves (`pfb_dns_proxy_unbound_serves()` or Standalone), and Core is started when it is not running. The TOP1M teardown removes the DNSBL manifest and raw lists a restarted proxy loads its blocklists from, so it runs after the abort check and an aborted removal keeps them. Registration that cannot be written (config locked or unreadable) starts nothing, because a start through an unregistered service does nothing and a proxy started past it could never be stopped by a retry; the rc script is still written, and the notice names the failed step and the rc script's `start` command. The recovery never throws (a status other than 3 lets pkg delete the files) and never claims success it did not observe. What the removal's disable pass changed beyond that (an auto-created DNSBL VIP, the DNS-redirect and DoT/DoQ block rules, pf rules and tables) is not re-applied. The removal stops when config.xml does not take the write that removes Unbound's python settings (an earlier version's observer or DNSBL module). The order inside the disable pass matters: `pfb_unbound_python()` makes that write first, then `pfb_unbound_dnsbl()` patches unbound.conf and stages or tears down the scripts (`pfblockerng.sh dnsbl_cache stage|teardown`) by the script Unbound is given, all before the hook's second `pfb_dns_proxy_deinstall()` reads the outcome. A refused write therefore keeps the settings stored, schedules no unmount of the python libraries and sets `$pfb['python_removal_failed']`, and `pfb_unbound_dnsbl()` takes the script config.xml still names as the one Unbound is given: unbound.conf keeps loading it and its files stay staged, where a pass that treated it as removed would have torn them down before the removal stopped. `pfb_dns_proxy_deinstall()` then returns FALSE, before the TOP1M teardown and the hook's own `dnsbl_cache teardown` (the one the abort skips), and the notice says config.xml could not be written (`DnsProxyUninstallAbortTest`, `DnsProxyModuleGatingTest`). Known limit: the removal's last write (`remove package config sections on deinstall`, which persists the Keep Settings off wipe) is not checked, because the hook can no longer abort there (see Known limits). The operator removes the package again once config.xml can be written;
 `pfb_reload_unbound()`'s restart path tells Core to reconfigure pfB-DNS after Unbound's restart and waits for READY
 (`pfb_dns_proxy_restart()`, see "Readiness" below); the apply ledger reads the result. The zero-downtime swap never restarts
 pfB-DNS. Every apply calls `pfb_dns_proxy_ensure_running()` after its reload branch, DNSBL on or off: it writes Core's rc script
@@ -1229,23 +1229,15 @@ reorder on the GeoIP tab — `category.php` drops the row `class="sortable"` mar
 DNSBL rows are attributed **once**, at event time, by the log writer (the pfB-DNS gateway for
 `dnsbl.log`; issue #4053 removed the webserver-hit path and its ADR-65 query channel) — the
 page renders exactly what was logged, with no render-time re-check. IP rows keep the older
-two-phase model: attributed once at event time by the filterlog daemon (feed match, GeoIP,
-rDNS, ASN, incl. the `unified` log, ADR-38 Amendment 1), then **re-validated at render time**
-by the Alerts page against the *current* feed state to show drift and pick action icons. The
-IP render-time pass is per-row shell pipelines + per-row SQLite cycles and dominates IP-table
-load time; the IP render path has no cache in front of it at all (`ipcache` is write-only from
-the daemon's perspective). The daemon's own attribution cache (`ip_cache.sqlite`: one row per host) refreshes row by row
-(#3977, owner 2026-11-29). After each Update's IP sets Core writes `ip_lists.xxhash128` beside the
-deny, permit, match and native folders: the xxh128 of each list's class, name and xxh128 in that
-order, rewritten (rename-atomic) only when a list changed; the daemon reads it again only when its
-inode changed (`pfb_ip_lists_digest()`). A row records the alias it was attributed for, that
-digest, the GeoIP database's generation (the MaxMind file's identity) and when its rDNS was looked
-up. `pfb_ip_cache_entry()` uses the row as it is while the event's alias and the digest match;
-otherwise it redoes only the feed attribution (`find_reported_header()`, then the ET IQRisk step)
-and updates the row in place. GeoIP is redone when the generation moved, rDNS once it is a day old
-(`PFB_IP_CACHE_RDNS_TTL`). No list or rule change drops the whole cache: an address that moves
-between two feeds of one alias changes no table, and its host's next event re-attributes it. A
-cache of the older schema is recreated once; install, deinstall and disable still remove the file. Full model, cost table, IP ordering constraints (the IP filter gate
+two-phase model: Core attributes them once at event time (feed match, GeoIP, rDNS, ASN, incl. the
+`unified` log; "The event log" in [`core-api-protocol.md`](core-api-protocol.md), issue #4725), then they are
+**re-validated at render time** by the Alerts page against the *current* feed state to show drift and
+pick action icons. The page asks Core (`CheckListed`) about the rows of a Block, Permit or Match table with a row limit in
+calls of up to 2000, elsewhere (Unified, no limit) about each row it has not asked about yet, and greps the
+alias tables only for addresses that moved. After each Update's IP sets Core writes `ip_lists.xxhash128`
+beside the deny, permit, match and native folders: the xxh128 of each list's class, name and xxh128 in that
+order, rewritten (rename-atomic) only when a list changed; the event log reads the lists again when that
+file was replaced. Full model, cost table, IP ordering constraints (the IP filter gate
 matches *corrected* fields and cannot be hoisted), and the day-to-day variability mechanics:
 [`alerts-reports-pipeline.md`](alerts-reports-pipeline.md). Perf work: issue #809. The
 DNSBL-side render-time-recheck helpers this model left orphaned (`pfb_dnsbl_parse()` and the
@@ -1822,28 +1814,21 @@ pfBlockerNG can export IP Block/Permit/Match and DNSBL block events to syslog in
 form, tagged `pfblockerng`. The feature is **opt-in** (default off) via the **Log Settings →
 Send Security Events to System Log** toggle (`log_syslog` — the only syslog config key,
 registered in `PfbConfig` / `pfb_cfg_registry()` as a `PfbToggle`). Facility and severity are
-**fixed constants** in `pfb_syslog_event()` (`pfblockerng_extra.inc`):
-`openlog('pfblockerng', LOG_PID, LOG_LOCAL6)` + `syslog(LOG_INFO, …)` — the old
-facility/priority selects are retired and no longer stored in config.
+**fixed constants** in `go/internal/syslogport`: program `pfblockerng`, facility `local6`, severity
+`info` — the old facility/priority selects are retired and no longer stored in config.
 
 **Dedicated log** — a syslog.d drop-in (managed by `pfblockerng.xml` install/uninstall) routes
 `!pfblockerng`-tagged messages to `/var/log/pfblockerng_syslog.log` exclusively, keeping them
-out of `/var/log/system.log`. There is **no `<logsocket>` entry**: both emit legs run host-side
-in PHP, so nothing needs a chroot-local socket any more.
+out of `/var/log/system.log`. There is **no `<logsocket>` entry**: Core sends the
+events on the host, so nothing needs a chroot-local socket any more.
 
-**Both emit paths live in `pfb_daemon_filterlog()`** (`pfblockerng.inc`) — the single writer of
-`unified.log` and the host-side DNSBL syslog emitter — each gated by
-`PfbConfig::read('gen/log_syslog') === PfbToggle::On`, with the daemon's config refreshed first so
-a LIVE toggle takes effect without a restart:
+**Core's event log sends the events** (`go/pfb_core/eventlog`, through the platform's log port below), as it writes
+the rows of the block, permit, match and `unified` logs. `settings/events` carries the toggle: a page save tells
+Core, so a LIVE toggle takes effect without a restart:
 
-- **IP events** — `pfb_syslog_event(pfb_syslog_format_ip($fields))` at the pf-filter CSV write
-  site. Fields: `act`, `dir`, `if`, `proto`, `src`, `dst`, `sport`, `dport`, `ipver`, plus
+- **IP events** — `act`, `dir`, `if`, `proto`, `src`, `dst`, `sport`, `dport`, `ipver`, plus
   optional enrichment `geoip`, `alias`, `feed`, `host`, `asn` (omitted when absent).
-- **DNSBL events** — `pfb_syslog_event(pfb_syslog_format_dnsbl($fields))` on the
-  `DNSBL-python,`-prefixed feature-log rows the same stdin carries
-  (`tail_pfb -F dnsbl.log dns_reply.log`). `pfb_syslog_format_dnsbl()` is the PHP port of the
-  retired Python `syslog_format_dnsbl()` (ADR-38 Amendment 1 — the in-resolver
-  `SysLogHandler` emitter is gone). Fixed key order: `act=dnsbl`, `qname`, `qip`, `qtype`,
+- **DNSBL events** — fixed key order: `act=dnsbl`, `qname`, `qip`, `qtype`,
   `group`/`feed` (omitted when empty), `btype`, `eval`.
 
 **Remote delivery** — no in-package remote syslog target. Use pfSense
@@ -1857,8 +1842,8 @@ Core exports a log line through a `slog.Handler`, the platform's log port: a lev
 braces, and the fields. Core always calls the port. The implementation decides whether the line is written and where, and builds the
 text. Core's packages may not import `log/syslog` (`go/pfb_core/boundary_test.go`).
 
-pfSense's implementation is `go/internal/syslogport`, one `Handler` per log. Its only log is the CrowdSec bouncer's
-(`docs/specs/crowdsec-integration.md`, amendment of 2026-12-16). A secret is removed before the port is called, never in the
+pfSense's implementation is `go/internal/syslogport`, one `Handler` per log: the CrowdSec bouncer's
+(`docs/specs/crowdsec-integration.md`, amendment of 2026-12-16) and the security events (above). A secret is removed before the port is called, never in the
 implementation (`logFiltered` in `go/pfb_core/crowdsec/log.go`).
 
 ## Feed content-sanity scan (ADR-49)
@@ -2232,7 +2217,7 @@ The ledger rides issue #468's persist/restore set (added to `pfb_aliastables('up
 so a **clean** reboot keeps the schedule; only a true RAM-disk wipe falls back to due-now-jittered.
 A missing aliastables archive (when any of its files exists), or a missing DNSBL cache archive (when
 a DNSBL manifest exists), is also written by every pass's `'conf'` step and
-by the `pfb_filter` / `pfb_dnsbl` rc `stop` that pfSense runs before a GUI or console reboot or halt
+by the `pfb_core` rc `stop` that pfSense runs before a GUI or console reboot or halt
 (issue #3713), so static feeds that never reach a change still get one.
 DNSBL saves hold the existing manifest publication lock through archive capture, including the rc
 stop's PHP entry point, so publication and generation GC cannot split a snapshot. Saving does not

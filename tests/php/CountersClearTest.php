@@ -81,7 +81,7 @@ final class CountersClearTest extends TestCase
 	public function testAResetOfTheContentsClearsTheDnsStatistics(): void
 	{
 		$this->core(['status' => 200, 'body' => [], 'error' => NULL]);
-		$keys = ['dbdir', 'outpostdir', 'supptxt', 'supptxt_v6', 'dnsbl_supptxt', 'dnsbl_cache', 'asn_cache', 'ip_cache', 'origdir', 'snapdir',
+		$keys = ['dbdir', 'outpostdir', 'supptxt', 'supptxt_v6', 'dnsbl_supptxt', 'dnsbl_cache', 'origdir', 'snapdir',
 		    'matchdir', 'permitdir', 'denydir', 'nativedir', 'etdir', 'dnsdir', 'dnsorigdir'];
 		foreach ($keys as $key) {
 			$GLOBALS['pfb'][$key] = "{$this->dir}/{$key}";
@@ -98,7 +98,7 @@ final class CountersClearTest extends TestCase
 	public function testAResetOfTheContentsAsksCoreToClearTheLists(): void
 	{
 		$this->core(['status' => 200, 'body' => [], 'error' => NULL]);
-		foreach (['dnsbl_cache', 'asn_cache', 'ip_cache'] as $key) {
+		foreach (['dnsbl_cache'] as $key) {
 			$GLOBALS['pfb'][$key] = "{$this->dir}/{$key}";
 		}
 		$GLOBALS['pfb']['dbdir'] = "{$this->dir}/db";
@@ -134,7 +134,7 @@ final class CountersClearTest extends TestCase
 			$this->calls = [];
 			@unlink("{$this->dir}/pfblockerng.log");
 			$this->core($answer);
-			foreach (['dnsbl_cache', 'asn_cache', 'ip_cache'] as $key) {
+			foreach (['dnsbl_cache'] as $key) {
 				$GLOBALS['pfb'][$key] = "{$this->dir}/{$key}";
 				file_put_contents($GLOBALS['pfb'][$key], 'cache');
 			}
@@ -146,7 +146,7 @@ final class CountersClearTest extends TestCase
 			pfb_clear_contents();
 
 			$this->assertStringContainsString("Core did not clear the lists: {$logged}", $this->log());
-			foreach (['dnsbl_cache', 'asn_cache', 'ip_cache'] as $key) {
+			foreach (['dnsbl_cache'] as $key) {
 				$this->assertFileDoesNotExist($GLOBALS['pfb'][$key], "the reset stopped before the driver's {$key}");
 			}
 			$this->assertSame([['ClearDNSCounters', ['ip' => FALSE, 'dnsbl' => TRUE]]],

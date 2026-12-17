@@ -29,8 +29,9 @@ wire.
 Cherry-pick constraint: this module drives the page over HTTP and seeds
 fixtures only via raw file writes and generic ``config_get_path`` calls
 -- it never calls a PHP function PR #825 introduced (``pfb_dnsbl_prefetch``,
-``pfb_find_reported_headers``, ``pfb_ip_render_query``, …), so it applies
-cleanly to a base commit that predates that PR.
+``pfb_ip_render_query``, …), so it applied
+cleanly to a base commit that predates that PR. Since issue #4725 it seeds the
+firewall logs in Core's folder, so it compares commits from that one on.
 
 Corrections vs. the original brief (verified against the CURRENT source,
 CLAUDE.md "follow the code"):
@@ -96,13 +97,12 @@ CFG_DNSBL_ENABLE = f"{CFG_DNSBL_SETTINGS}/pfb_dnsbl"
 
 FIXED_TS = "Jan 01 00:00:00"  # literal -- never derived from the wall clock
 
-PFB_LOGDIR = "/var/log/pfblockerng"
 IP_BLOCK_LOG = helpers.IP_BLOCK_LOG
-IP_PERMIT_LOG = f"{PFB_LOGDIR}/ip_permit.log"
-IP_MATCH_LOG = f"{PFB_LOGDIR}/ip_match.log"
-DNSBL_LOG = f"{PFB_LOGDIR}/core/dnsbl.log"
-DNS_REPLY_LOG = f"{PFB_LOGDIR}/core/dns_reply.log"
-UNIFIED_LOG = f"{PFB_LOGDIR}/unified.log"
+IP_PERMIT_LOG = helpers.pfb_log_path("ip_permit.log")
+IP_MATCH_LOG = helpers.pfb_log_path("ip_match.log")
+DNSBL_LOG = helpers.pfb_log_path("dnsbl.log")
+DNS_REPLY_LOG = helpers.pfb_log_path("dns_reply.log")
+UNIFIED_LOG = helpers.UNIFIED_LOG
 
 PY_DATA_FILE = "/var/unbound/pfb_py_data.txt"
 PY_ZONE_FILE = "/var/unbound/pfb_py_zone.txt"
@@ -671,10 +671,8 @@ def _write_diagnostics(baseline: dict[str, Capture], captures: dict[str, Capture
 
 
 def _ensure_log(vm: helpers.SmokeVM, path: str) -> str:
-    """mkdir -p + touch a log file idempotently; return its ORIGINAL byte size (str)."""
-    log_dir = path.rsplit("/", 1)[0]
-    ensure = vm.ssh(f"mkdir -p {log_dir} && touch {path}", timeout=15)
-    assert ensure.returncode == 0, f"failed to ensure {path!r} exists: rc={ensure.returncode} stderr={ensure.stderr!r}"
+    """Ensure Core's log exists; return its ORIGINAL byte size (str)."""
+    helpers.ensure_core_log(vm, path)
     size = vm.ssh("stat", "-f", "%z", path, timeout=15)
     assert size.returncode == 0, f"failed to stat {path!r}: rc={size.returncode} stderr={size.stderr!r}"
     return size.stdout.strip()
@@ -720,6 +718,7 @@ def _seed_feed_files(vm: helpers.SmokeVM) -> None:
             vm.ssh_argv("tee", path), input=content, capture_output=True, text=True, timeout=30, check=False
         )
         assert result.returncode == 0, f"failed to write {path!r}: rc={result.returncode} stderr={result.stderr!r}"
+    helpers.reread_lists(vm)
 
     alias_order = vm.ssh(f'for file in {ALIASTABLES_DIR}/*.txt; do printf "%s\\n" "$file"; done', timeout=15)
     assert alias_order.returncode == 0, (
@@ -817,6 +816,7 @@ def render_diff_state(smoke_vm: helpers.SmokeVM, webui: WebUI) -> Iterator[dict[
 
         try:
             errors.extend(_restore_seeded_files(vm, seeded_backups))
+            helpers.reread_lists(vm)
         except Exception as exc:
             errors.append(f"restore seeded files raised unexpectedly: {exc}")
 
@@ -901,9 +901,8 @@ def test_s1_still_listed_renders_without_strike(render_diff_state: dict[str, dic
     """S1: an IP still present in its logged feed renders with NO drift strike.
 
     Given: 192.0.2.10 is logged against RVFeedA and IS present in FEED_A.
-    Then: convert_ip_log()'s first (feed-scoped) validate succeeds, so the
-    ENTIRE miss-block (find_reported_header + aliastables sweep) never runs --
-    the row shows its logged feed/eval verbatim, with no <s> strike anywhere.
+    Then: Core finds the logged entry in the logged feed, so the row shows its logged
+    feed/eval verbatim, with no <s> strike anywhere.
     """
     body = render_diff_state["captures"]["alert"].body
     row = row_containing(body, f"host={S1_IP}")
@@ -915,7 +914,7 @@ def test_s2_delisted_renders_not_listed(render_diff_state: dict[str, dict[str, C
     """S2: an IP absent from every deny/native feed file renders 'Not listed!'.
 
     Given: 192.0.2.20 is logged against RVFeedA but present NOWHERE on disk.
-    Then: find_reported_header() returns ('Unknown','Unknown') -> both the feed
+    Then: Core names no feed that holds it now -> both the feed
     and evaluated-IP cells substitute 'Not listed!' (struck old value first).
     """
     body = render_diff_state["captures"]["alert"].body
@@ -944,8 +943,7 @@ def test_s4_cidr_renders_evaluated_cell(render_diff_state: dict[str, dict[str, C
 
     Given: 203.0.113.77 is logged with an exact ip_eval, but FEED_A only lists the
     containing 203.0.113.0/24 network.
-    Then: pfb_match_reported_cidr()'s prefix-match branch finds the CIDR and it
-    appears as the row's (re-)evaluated match.
+    Then: Core finds the CIDR and it appears as the row's (re-)evaluated match.
     """
     body = render_diff_state["captures"]["alert"].body
     row = row_containing(body, f"host={S4_IP}")
