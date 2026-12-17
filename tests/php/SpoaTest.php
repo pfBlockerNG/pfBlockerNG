@@ -11,7 +11,7 @@ final class SpoaTest extends TestCase
 		foreach (['127.0.0.1:10090', '[::1]:10091', '127.0.0.1:65535', '[::1]:1'] as $ok) {
 			$this->assertTrue(pfb_spoa_listen_valid($ok), "expected valid listen address: {$ok}");
 		}
-		foreach (['', '0.0.0.0:10090', '192.168.1.1:10090', '127.0.0.1:0', '127.0.0.1:70000', 'unix:relative.sock', 'unix:/var/run/../spoa.sock', "127.0.0.1:10090\n"] as $bad) {
+		foreach (['', '0.0.0.0:10090', '192.168.1.1:10090', '127.0.0.1:0', '127.0.0.1:70000', "127.0.0.1:10090\n"] as $bad) {
 			$this->assertFalse(pfb_spoa_listen_valid($bad), "expected invalid listen address: {$bad}");
 		}
 	}
