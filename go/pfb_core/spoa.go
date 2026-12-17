@@ -147,7 +147,7 @@ func (e *spoaEngine) feedCatalog() map[string]feedMeta {
 }
 
 // wantedLists is what settings/spoa asks for: whether the lists are answered from, and the alias filter (empty: every deny
-// alias), each name stripped of the whitespace around it; filter is the set's key, sorted.
+// alias); filter is the set's key, sorted.
 func (e *spoaEngine) wantedLists() (lists bool, aliases map[string]bool, filter string) {
 	aliases = map[string]bool{}
 	if e.store == nil {
@@ -159,9 +159,9 @@ func (e *spoaEngine) wantedLists() (lists bool, aliases map[string]bool, filter 
 	}
 	lists, _ = values["enabled"].(bool)
 	csv, _ := values["aliases"].(string)
-	for part := range strings.SplitSeq(csv, ",") {
-		if t := strings.TrimSpace(part); t != "" {
-			aliases[t] = true
+	for name := range strings.SplitSeq(csv, ",") {
+		if name != "" {
+			aliases[name] = true
 		}
 	}
 	return lists, aliases, strings.Join(slices.Sorted(maps.Keys(aliases)), ",")
@@ -512,12 +512,19 @@ func spoaMethods(e *spoaEngine) map[string]method {
 			if e == nil {
 				return e.status(), nil
 			}
-			if lists, _, _ := e.wantedLists(); lists || e.snap.Load().lists {
-				e.Reload()
-			}
+			e.refresh()
 			return e.status(), nil
 		}},
 	}
+}
+
+// refresh rebuilds the tree when the lists are answered from or were until now, as after an Update or on ReloadSPOA; nil:
+// they are off, and nothing was rebuilt.
+func (e *spoaEngine) refresh() *spoaSnapshot {
+	if lists, _, _ := e.wantedLists(); lists || e.snap.Load().lists {
+		return e.Reload()
+	}
+	return nil
 }
 
 // wrap has SettingsChanged apply settings/spoa before it answers (#4454): a change of the lists' switch or alias filter
