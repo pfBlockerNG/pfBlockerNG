@@ -23,16 +23,19 @@
 // Scroll to page anchor and open collapsed window
 window.onload = function() {
 	if (location.hash) {
-		var elId = location.hash.replace('#','');
-		var scrollToEl = document.getElementById(elId);
+		// Queued behind pfSense.js's own ready handler, which focuses the first field and so scrolls to the top.
+		$(function() {
+			var elId = location.hash.replace('#','');
+			var scrollToEl = document.getElementById(elId);
 
-		// Open the collapsed windows first: they change how far the page can scroll.
-		$("[id$='customlist_panel-body']").add(document.getElementById(elId + '_panel-body')).removeClass('out').addClass('in');
+			// Open the collapsed windows first: they change how far the page can scroll.
+			$("[id$='customlist_panel-body']").add(document.getElementById(elId + '_panel-body')).removeClass('out').addClass('in');
 
-		// A hash naming no element (bad/stale bookmark) must not crash onload (#714).
-		if (scrollToEl) {
-			scrollToEl.scrollIntoView(true);
-		}
+			// A hash naming no element (bad/stale bookmark) must not crash onload (#714).
+			if (scrollToEl) {
+				scrollToEl.scrollIntoView(true);
+			}
+		});
 	}
 }
 

@@ -39,8 +39,8 @@
     "pfblockerng_Proxy_and_Satellite.php": "a601b213194d5d4bb5c0281c327b7d946b4c28e890781fc380a1e736a71088ab",
     "pfblockerng_Top_Spammers.php": "0759703b7976a86d4449094ad151caad074b2999ec23b17d99f18d0511875712"
   },
-  "reputation_empty": "ac8c9815fbd92fdcb74cb845c89bb725badc573b5eb00e63476628373783823c",
-  "reputation_populated": "6757de500dfa9dbe3f7beff9f6c4351e0b9e609770b7f2a2150b523376ccd88d",
+  "reputation_empty": "a8085bcc6c295e4da588e7275d7efb632bd6d0cd52b32067d0b9aa290e13ff80",
+  "reputation_populated": "a38fd69b477e323eb4439c0c030fe7b049037880b86069e6300252d67862cf35",
   "continent_pages_amended": "issue #1845: the generated pages now carry the pfBlockerNG.js cache-buster; the pre-move template is otherwise unchanged",
   "reputation_hashes_amended": "issue #1896: the Reputation section's config_get_path/config_set_path calls now route through PfbConfig::readSection()/writeSection(); the pre-move template is otherwise unchanged",
   "continent_behavior_amended": "issue #2103: generated pages route anchor layout and MaxMind documentation rendering through behavior-tested helpers",
@@ -52,5 +52,6 @@
   "help_copy_amended": "issue #2918: generated continent and Reputation help text and markup are revised (apply timing, List Action definitions, Reputation lists, literal wrapping); continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
   "dns_general_nav_amended": "issue #3688: the generated DNS top tab opens pfblockerng_dns_general.php; continent_pages are refreshed",
   "core_notice_amended": "issue #4031: each generated continent page and the Reputation page tells Core (pfb_core_settings_changed) after a successful write_config(); continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
-  "core_subfolder_amended": "issue #4450: the Reputation help names Core's lists under /var/db/pfblockerng/core (match/generated, ET); reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged"
+  "core_subfolder_amended": "issue #4450: the Reputation help names Core's lists under /var/db/pfblockerng/core (match/generated, ET); reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged",
+  "crowdsec_subtab_amended": "issue #4749: the Reputation page's IP row ends with the CrowdSec subtab; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged"
 }
