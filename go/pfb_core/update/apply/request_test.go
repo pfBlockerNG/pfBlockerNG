@@ -5,11 +5,21 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
+
+// WHEN Core admits a package operation (hooks.PkgOps) THEN the request it writes may carry it (apply.PkgOps): the two lists,
+// kept apart because apply cannot import hooks, hold the same operations in the same order.
+func TestTheRequestCarriesEveryPackageOperationCoreAdmits(t *testing.T) {
+	if !slices.Equal(apply.PkgOps(), hooks.PkgOps) {
+		t.Errorf("apply.PkgOps() is %q, hooks.PkgOps is %q", apply.PkgOps(), hooks.PkgOps)
+	}
+}
 
 // WHEN Core writes a request with the settings read's pending token THEN the token's JSON value reaches the request byte for
 // byte, whatever it holds, and no member is written for no token: the token is the platform's and Core never looks inside it.

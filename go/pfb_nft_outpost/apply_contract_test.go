@@ -127,6 +127,13 @@ func TestTheOutpostReadsEveryRequestAsTheApplyDoes(t *testing.T) {
 						t.Errorf("%s: %d entries read, the apply reads %d", list, lists[list], n)
 					}
 				}
+				aliases := map[string]bool{}
+				for _, r := range got.Resources {
+					if r.Alias == "" || aliases[r.Alias] {
+						t.Errorf("%s has the alias %q: every resource has an alias of its own", r.ID, r.Alias)
+					}
+					aliases[r.Alias] = true
+				}
 				return
 			}
 			written, err := json.Marshal(got)
@@ -227,8 +234,18 @@ func TestTheOutpostReadsJSONAsPHPDoes(t *testing.T) {
 	}
 }
 
-// asReport is the report raw as a report, applied in the order written; ok is false when a report cannot hold it.
+// asReport is the report raw as a report, applied in the order written; ok is false when a report cannot hold it, as for a list
+// that is null, which the apply refuses as not a list.
 func asReport(raw []byte) (report, bool) {
+	var present map[string]json.RawMessage
+	if json.Unmarshal(raw, &present) != nil {
+		return report{}, false
+	}
+	for _, l := range []string{"removed", "changedAliases", "failed"} {
+		if string(present[l]) == "null" {
+			return report{}, false
+		}
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var in struct {
