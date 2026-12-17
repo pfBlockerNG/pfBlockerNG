@@ -37,14 +37,26 @@
     },
     {
       "id": "aliases-with-whitespace",
-      "description": "Whitespace around an alias name is kept as stored; Core strips it.",
+      "description": "Whitespace around an alias name is stripped: Core is given the names alone.",
       "ip": {
         "spoa_enable": "on",
         "spoa_aliases": " pfB_PRI1_v4 , pfB_Spamhaus_v6"
       },
       "spoa": {
         "enabled": true,
-        "aliases": " pfB_PRI1_v4 , pfB_Spamhaus_v6"
+        "aliases": "pfB_PRI1_v4,pfB_Spamhaus_v6"
+      }
+    },
+    {
+      "id": "aliases-with-line-ends",
+      "description": "Line ends around an alias name, as a restored or hand-edited config.xml may hold, are stripped too.",
+      "ip": {
+        "spoa_enable": "on",
+        "spoa_aliases": "pfB_A_v4\r\n,\tpfB_B_v4\n"
+      },
+      "spoa": {
+        "enabled": true,
+        "aliases": "pfB_A_v4,pfB_B_v4"
       }
     },
     {
@@ -73,6 +85,14 @@
       "description": "An alias name longer than the IP page takes (64 characters).",
       "spoa": {
         "aliases": "pfB_A_v4,xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "field": "aliases"
+    },
+    {
+      "id": "aliases-whitespace",
+      "description": "Whitespace around a name: the projection carries the names alone.",
+      "spoa": {
+        "aliases": " pfB_A_v4"
       },
       "field": "aliases"
     }
