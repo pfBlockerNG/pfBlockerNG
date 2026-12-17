@@ -222,6 +222,8 @@ func newAppSecClient(endpoint, apiKey string, timeout time.Duration, failureActi
 				MaxIdleConnsPerHost: 64,
 				IdleConnTimeout:     60 * time.Second,
 			},
+			// a redirect is an answer without a verdict: following it would send the key on and take the target's 200 as allow (#4814)
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		log: log,
 	}
