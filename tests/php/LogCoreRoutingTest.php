@@ -90,6 +90,9 @@ final class LogCoreRoutingTest extends TestCase
 			'a dotless ET IPRep file'    => ['/var/db/pfblockerng/ET/iprepdata', 'load', ['type' => 'etiprep', 'name' => 'iprepdata']],
 			'a GeoIP file'               => ['/usr/local/share/pfb_core/geoip/cc/Europe_v4.txt', 'load', ['type' => 'GeoIP', 'name' => 'Europe_v4.txt']],
 			'a DNSBL category file'      => ['/var/db/pfblockerng/shallalist/ads.txt', 'load', ['type' => 'category', 'name' => 'ads.txt', 'folder' => 'shallalist']],
+			// issue #4454: the PSL and the SafeSearch lists ship in Core's install, and Core reads them
+			'the PSL'                    => ['/usr/local/pkg/pfblockerng/core/share/dnsbl_psl', 'load', ['type' => 'psl', 'name' => 'dnsbl_psl']],
+			'a SafeSearch list'          => ['/usr/local/pkg/pfblockerng/core/share/pfb_dnsbl.safesearch.conf', 'download', ['type' => 'safesearch', 'name' => 'pfb_dnsbl.safesearch.conf']],
 		];
 	}
 
@@ -108,9 +111,6 @@ final class LogCoreRoutingTest extends TestCase
 			"the driver's error log"  => ['/var/log/pfblockerng/error.log', 'load'],
 			"the driver's extras log" => ['/var/log/pfblockerng/extras.log', 'clear'],
 			'an alias file'           => ['/var/db/aliastables/pfB_Abuse_v4.txt', 'download'],
-			// issue #4454: the PSL and the SafeSearch lists ship in Core's install, read-only to everyone
-			'the PSL'                 => ['/usr/local/pkg/pfblockerng/core/share/dnsbl_psl', 'load'],
-			'a SafeSearch list'       => ['/usr/local/pkg/pfblockerng/core/share/pfb_dnsbl.safesearch.conf', 'download'],
 		];
 	}
 
