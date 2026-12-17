@@ -323,17 +323,18 @@ final class PfbCoreServiceTest extends TestCase
 	/** @return iterable<string, array{0: string, 1: string, 2: list<string>}> */
 	public static function spoaListenerSettings(): iterable
 	{
-		yield 'off with CrowdSec on: no lists'  => ['', 'on', []];
-		yield 'on: the lists'                   => ['on', '', ['--spoa-lists', '--spoa-aliases', 'pfB_PRI1_v4']];
-		yield 'on with CrowdSec on: the lists'  => ['on', 'on', ['--spoa-lists', '--spoa-aliases', 'pfB_PRI1_v4']];
+		yield 'off with CrowdSec on'  => ['', 'on', []];
+		yield 'on'                    => ['on', '', []];
+		yield 'on with CrowdSec on'   => ['on', 'on', []];
 	}
 
 	/**
-	 * #4303: Core's one SPOA listener answers from the lists' tree (and its alias filter) only with pfBlockerNG's SPOA on; the
-	 * listener itself is the Outpost's to bind (CoreSettingsListenersOpTest), never a flag.
+	 * #4454: whether Core's one SPOA listener answers from the lists, and from which aliases, is its `spoa` settings projection's
+	 * (CoreSettingsSpoaProjectionParityTest), so a change applies without a restart; the listener itself is the Outpost's to bind
+	 * (CoreSettingsListenersOpTest). Neither is a flag.
 	 */
 	#[DataProvider('spoaListenerSettings')]
-	public function testCoreAnswersFromTheListsOnlyWithPfBlockerNGsSpoaOn(string $ipSpoa, string $crowdsec, array $expected): void
+	public function testCoresCommandLineNamesNoSpoaSetting(string $ipSpoa, string $crowdsec, array $expected): void
 	{
 		$GLOBALS['config']['installedpackages']['pfblockerngipsettings']['config'][0] = ['spoa_enable' => $ipSpoa, 'spoa_listen' => '127.0.0.1:10095', 'spoa_aliases' => 'pfB_PRI1_v4'];
 		$GLOBALS['config']['installedpackages']['pfblockerngcrowdsec']['config'][0] = ['enable' => $crowdsec];
