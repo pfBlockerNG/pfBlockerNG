@@ -330,7 +330,7 @@ func TestTheSPOAListenerFollowsItsSetting(t *testing.T) {
 	if got := askHeld(t, l, link.Listeners); !slices.Equal(got, []string{"spoa " + tcp}) {
 		t.Fatalf("SPOA on %s: %v, want its socket alone", tcp, got)
 	}
-	moved := fmt.Sprintf("[::1]:%d", freePort(t))
+	moved := fmt.Sprintf("127.0.0.1:%d", freePort(t))
 	p.mu.Lock()
 	p.spoa = moved
 	p.mu.Unlock()

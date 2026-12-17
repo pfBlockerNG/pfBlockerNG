@@ -38,7 +38,7 @@ type Metrics struct {
 	ActiveConns int64
 }
 
-// Server serves HAProxy SPOP v2.0 connections over loopback TCP or a Unix domain socket.
+// Server serves HAProxy SPOP v2.0 connections over loopback TCP.
 type Server struct {
 	cfg ServerConfig
 	ln  net.Listener

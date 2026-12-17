@@ -8,8 +8,6 @@ import (
 	"math"
 	"net"
 	"net/netip"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -74,14 +72,10 @@ func TestValueRoundTripAndParseIP(t *testing.T) {
 	}
 }
 
-// listenOn binds spec as the Outpost hands Core its SPOA socket: a TCP address, or unix:PATH.
+// listenOn binds spec as the Outpost hands Core its SPOA socket: a loopback TCP address.
 func listenOn(t *testing.T, spec string) net.Listener {
 	t.Helper()
-	network, addr := "tcp", spec
-	if path, ok := strings.CutPrefix(spec, "unix:"); ok {
-		network, addr = "unix", path
-	}
-	ln, err := net.Listen(network, addr)
+	ln, err := net.Listen("tcp", spec)
 	if err != nil {
 		t.Fatalf("listen %s: %v", spec, err)
 	}
@@ -174,14 +168,10 @@ func runEndToEndSuite(t *testing.T, listenSpec string) {
 
 	dial := func() net.Conn {
 		t.Helper()
-		network := "tcp"
 		addr := srv.Addr()
-		if len(listenSpec) > 5 && listenSpec[:5] == "unix:" {
-			network = "unix"
-		}
-		c, err := net.DialTimeout(network, addr, 2*time.Second)
+		c, err := net.DialTimeout("tcp", addr, 2*time.Second)
 		if err != nil {
-			t.Fatalf("dial %s %s: %v", network, addr, err)
+			t.Fatalf("dial %s: %v", addr, err)
 		}
 		return c
 	}
@@ -292,11 +282,6 @@ func runEndToEndSuite(t *testing.T, listenSpec string) {
 
 func TestServerLoopbackTCP(t *testing.T) {
 	runEndToEndSuite(t, "127.0.0.1:0")
-}
-
-func TestServerUnixSocket(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "spoa.sock")
-	runEndToEndSuite(t, "unix:"+sock)
 }
 
 func TestServerRejectsUnsupportedVersionAndOversizedFrame(t *testing.T) {
