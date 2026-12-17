@@ -41,7 +41,8 @@
 //	                    --geoip-dir, --cc-dir, --log-dir, --asn-table, --zoneinfo) and --user-agent in its request
 //	                    (update.log.request), with Core's share: the share folder beside the bin folder Core runs from,
 //	                    which holds the PSL and the SafeSearch lists Core ships (#4454). Needs --update-cmd; an Update fails
-//	                    without --resource-dir, --db-dir and --geoip-dir
+//	                    without --resource-dir, --db-dir and --geoip-dir, or when Core could not find its share (its log
+//	                    says why)
 //	--main-log PATH     the absolute path of Core's main log, which the loop appends its lines to beside update.log.
 //	                    Needs --update-loop. With the switch on, every path the loop is given (--settings-backend-cmd too)
 //	                    must be absolute, clean, valid UTF-8 and hold no control character
