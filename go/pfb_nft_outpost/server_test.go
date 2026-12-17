@@ -420,10 +420,14 @@ func TestEverythingElseIsRefused(t *testing.T) {
 		}
 		return o
 	}
-	for _, name := range []string{"apply", "settings", "iphole", "counters", "maintenance", "metrics", "nosuchjob"} {
+	for _, name := range []string{"apply", "settings", "counters", "maintenance", "metrics", "nosuchjob"} {
 		if o := job(link.Job{Name: name}); o.Exit != 126 || !strings.HasPrefix(o.Err, "refused: ") || o.Skipped != "" {
 			t.Errorf("the %s job = %+v; want exit 126, refused", name, o)
 		}
+	}
+	// Core reads iphole's exit 2 as refused before any change: it then runs no put-back
+	if o := job(link.Job{Name: "iphole"}); o.Exit != 2 || !strings.HasPrefix(o.Err, "refused: ") || o.Skipped != "" {
+		t.Errorf("the iphole job = %+v; want exit 2, refused", o)
 	}
 	if o := job(link.Job{Name: "hook", Args: []string{"pre", "x.sh"}}); o != (link.Outcome{Exit: 126, Skipped: "hooks do not run on this platform"}) {
 		t.Errorf("the hook job = %+v; want it skipped", o)
