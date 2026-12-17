@@ -674,3 +674,28 @@ def test_a_download_core_cannot_serve_says_so(webui: WebUI, smoke_vm: helpers.Sm
         assert DOWNLOAD_FAILED in resp.text, "the page did not say the download failed"
         assert f"{DOWNLOAD_FAILED} {CORE_STOPPED_FILE}" in resp.text, "the notice does not name the file"
         assert _cat(vm, CORE_STOPPED_FILE) == CORE_STOPPED_LINE, "the file was not there to withhold"
+
+
+LIST_FAILED = f"{CORE_FAILED} list the files of this type."
+
+
+@pytest.mark.ui_render
+def test_a_listing_core_cannot_answer_says_so(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A type whose files Core lists, chosen while Core is stopped: the page says Core could not list them.
+
+    Given: Core is stopped
+    When:  the page is asked for the DNSBL Public Suffix List type (issue #4454: Core lists its share)
+    Then:  the page says Core could not list the files and offers none, where it used to offer an empty choice
+    """
+    with _core_file_with_core_stopped(smoke_vm):
+        resp = webui.session.post(
+            webui.url(LOG_PAGE),
+            data={"__csrf_magic": _csrf(webui), "logtype": "dnsbl_psl"},
+            verify=webui._verify,
+            timeout=60,
+        )
+
+        assert resp.status_code == 200, f"logtype POST answered HTTP {resp.status_code}"
+        assert not looks_like_login_page(resp.text), "logtype POST returned the login form (session lost)"
+        assert LIST_FAILED in resp.text, "the page did not say Core could not list the files"
+        assert f'value="{DNSBL_PSL_FILE}"' not in resp.text, "the PSL was offered without Core"

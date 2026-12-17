@@ -152,10 +152,16 @@ final class LogCoreRoutingTest extends TestCase
 		$this->assertSame([['ListLogs', ['type' => 'category', 'folder' => 'shallalist']]], $this->calls);
 	}
 
-	public function testATypeCoreCannotListListsNothing(): void
+	/** A type Core does not answer for, or refuses, is unknown (NULL), so the page can say so; an empty folder lists nothing. */
+	public function testATypeCoreCannotListIsUnknownNotEmpty(): void
 	{
+		$types = pfb_log_test_types(self::PFB);
 		$this->answer(['status' => 0, 'body' => NULL, 'error' => 'down']);
-		$this->assertSame([], pfb_log_core_list(pfb_log_test_types(self::PFB)['denylogs']));
+		$this->assertNull(pfb_log_core_list($types['denylogs']), 'Core did not answer');
+		$this->answer(['status' => 400, 'body' => ['code' => 'invalid_argument'], 'error' => NULL]);
+		$this->assertNull(pfb_log_core_list($types['dnsbl_psl']), 'Core refused the type, as it does without its share');
+		$this->answer(['status' => 200, 'body' => ['files' => []], 'error' => NULL]);
+		$this->assertSame([], pfb_log_core_list($types['denylogs']), 'an empty folder');
 	}
 
 	public function testALoadAsksForTheLast10000LinesAndReportsTheTotal(): void
