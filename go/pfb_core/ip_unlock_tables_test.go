@@ -241,6 +241,7 @@ func TestAnIPUnlocksEndBlocksEveryTableItCanAndRetriesTheRest(t *testing.T) {
 	if got := storedHoles(t, store); len(got) != 1 {
 		t.Errorf("after the failed put-back Core holds %v, want the unlock kept for its retry", got)
 	}
+	waitFor(t, func() bool { return clk.waitsFor(exp.Add(undoRetryMin)) }) // the retry is armed (#4766)
 	clk.set(exp.Add(undoRetryMin))
 	waitFor(t, func() bool { return slices.Contains(tables.did(), "restore pfB_Abuse_v4 192.0.2.1") })
 	waitFor(t, func() bool { return len(storedHoles(t, store)) == 0 })

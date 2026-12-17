@@ -361,6 +361,7 @@ func TestAnIPUnlockWhoseUndoFailsIsRetried(t *testing.T) {
 		t.Errorf("after the failed undo Core holds %v, want the unlock kept", got)
 	}
 	tables.failWith(nil)
+	waitFor(t, func() bool { return clk.waitsFor(exp.Add(undoRetryMin)) }) // the retry is armed (#4766)
 	clk.set(exp.Add(undoRetryMin))
 	waitFor(t, func() bool { return slices.Contains(tables.did(), "restore pfB_Abuse_v4 192.0.2.1") })
 	waitFor(t, func() bool { return len(storedHoles(t, store)) == 0 && len(ledgerHolds(t, l)) == 0 })
