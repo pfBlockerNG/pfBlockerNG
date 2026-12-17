@@ -10,7 +10,18 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
+
+// listsOn is settings that have SPOA answer from every deny list.
+func listsOn(t *testing.T) *settings.Store {
+	t.Helper()
+	st, err := settings.Load(&csBackend{values: map[string]map[string]any{"spoa": {"enabled": true}}}, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
 
 func actionVars(actions []spoa.Action) map[string]spoa.Value {
 	out := make(map[string]spoa.Value, len(actions))
@@ -33,7 +44,7 @@ func TestSPOAEngineLoadLookupHotSwapAndAliasOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	eng := newSPOAEngine(context.Background(), dbDir, nil, "", true, nil)
+	eng := newSPOAEngine(context.Background(), dbDir, listsOn(t), nil)
 	snap := eng.Reload()
 	if snap.generation != 1 || snap.entriesV4 != 2 || snap.entriesV6 != 1 {
 		t.Fatalf("initial Reload = gen %d v4=%d v6=%d, want gen 1 v4=2 v6=1", snap.generation, snap.entriesV4, snap.entriesV6)
@@ -148,7 +159,7 @@ func TestOneSPOAHandlerAnswersForEachEnabledCheck(t *testing.T) {
 		return actionVars(acts), blocked
 	}
 
-	both := newSPOAEngine(context.Background(), dbDir, nil, "", true, nil)
+	both := newSPOAEngine(context.Background(), dbDir, listsOn(t), nil)
 	both.Reload()
 	both.crowdSec = crowdSec
 
@@ -171,7 +182,7 @@ func TestOneSPOAHandlerAnswersForEachEnabledCheck(t *testing.T) {
 	}
 
 	// Scenario: pfB's lists off: its tree is not looked at and none of its variables are set.
-	csOnly := newSPOAEngine(context.Background(), dbDir, nil, "", false, nil)
+	csOnly := newSPOAEngine(context.Background(), dbDir, nil, nil)
 	csOnly.Reload()
 	csOnly.crowdSec = crowdSec
 	v, blocked = ask(csOnly, "198.51.100.7")
@@ -180,7 +191,7 @@ func TestOneSPOAHandlerAnswersForEachEnabledCheck(t *testing.T) {
 	}
 
 	// Scenario: CrowdSec off: only pfB's variables.
-	listsOnly := newSPOAEngine(context.Background(), dbDir, nil, "", true, nil)
+	listsOnly := newSPOAEngine(context.Background(), dbDir, listsOn(t), nil)
 	listsOnly.Reload()
 	v, blocked = ask(listsOnly, "198.51.100.7")
 	if _, set := v["crowdsec.remediation"]; set || !blocked || !v["blocked"].Bool {
@@ -190,7 +201,7 @@ func TestOneSPOAHandlerAnswersForEachEnabledCheck(t *testing.T) {
 
 // Without pfBlockerNG's lists the listener still runs for CrowdSec: its status names it, and says the lists are off.
 func TestSPOAStatusReportsTheListenerWithoutTheLists(t *testing.T) {
-	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, "", false, nil)
+	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, nil)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -214,7 +225,7 @@ func TestSPOAStatusReportsTheListenerWithoutTheLists(t *testing.T) {
 
 // Each refresh hands Core the Outpost's socket again: the same address keeps the server it has, and HAProxy its connections.
 func TestTheSameSPOAAddressAgainKeepsHAProxysConnections(t *testing.T) {
-	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, "", false, nil)
+	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, nil)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
