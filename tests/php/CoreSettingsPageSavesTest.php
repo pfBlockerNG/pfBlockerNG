@@ -253,8 +253,9 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertSame([self::DNSBL_SAVE], $result['writes']);
 		$this->assertFalse($result['returned'], 'the save ends in its redirect');
 		$requests = $this->requests();
-		// #4303: the worker's form also turns on the Regex List and the TLD settings the DNSBL snapshot is built with: an Update follows
-		$this->assertSame(['ValidateSettings', 'SettingsChanged', 'StartUpdate'], array_column($requests, 'method'));
+		// issue #4706: the worker's form also turns on the Regex List and the TLD settings the DNSBL snapshot is built with; the next
+		// Update applies them, so the save starts none
+		$this->assertSame(['ValidateSettings', 'SettingsChanged'], array_column($requests, 'method'));
 		$dns = $requests[0]['body']['changes']['dns'];
 		$this->assertTrue($dns['idnBlockMalicious'], 'the dry run judges the posted IDN switch');
 		$this->assertTrue($dns['tldWildcard'], 'the dry run judges the posted TLD wildcard');
@@ -275,8 +276,8 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertSame([self::DNSBL_SAVE], $result['writes']);
 		$requests = $this->requests();
-		$this->assertSame(['ValidateSettings', 'SettingsChanged', 'StartUpdate'], array_column($requests, 'method'),
-		    'judged before the write, told after it; the worker form\'s snapshot build settings start an Update (#4303)');
+		$this->assertSame(['ValidateSettings', 'SettingsChanged'], array_column($requests, 'method'),
+		    'judged before the write, told after it; the next Update applies it (#4706)');
 		$dns = $requests[0]['body']['changes']['dns'];
 		$this->assertTrue($dns['noAaaa'] ?? NULL, 'the dry run judges the posted noAAAA switch');
 		$this->assertSame([['domain' => 'example.com'], ['domain' => '.ads.example.net']], $dns['noAaaaList'] ?? NULL, 'the dry run judges the posted noAAAA list');
@@ -290,8 +291,8 @@ final class CoreSettingsPageSavesTest extends TestCase
 
 		$this->save('DnsblSaveWorker', 'plain', ['core' => ['socket' => $socket], 'post' => ['pfb_idn_block_malicious' => 'on']]);
 
-		// No GetRevision; the StartUpdate is the worker form's snapshot build settings (#4303)
-		$this->assertSame(['ValidateSettings', 'SettingsChanged', 'StartUpdate'], $this->methods());
+		// No GetRevision, and no StartUpdate: the next Update applies the save (#4706)
+		$this->assertSame(['ValidateSettings', 'SettingsChanged'], $this->methods());
 	}
 
 	#[DataProvider('failedWrites')]
