@@ -1,0 +1,846 @@
+//go:build linux
+
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+	"github.com/zeebo/xxh3"
+)
+
+// stamp is the clock of every apply test: the DNSBL statistics rows carry it.
+var stamp = time.Date(2026, 12, 17, 9, 30, 0, 0, time.UTC)
+
+// published is one resource a fake Core holds: its current generation and body, and the applied baseline a delta starts
+// from ("" for none).
+type published struct{ gen, body, baseGen, baseBody string }
+
+// fakeCore serves the Core API methods the apply calls (docs/misc/core-api-protocol.md "Resources", "DNS statistics") from
+// res, and records every call.
+type fakeCore struct {
+	mu          sync.Mutex
+	res         map[string]published
+	unavailable map[string]bool                    // ids whose GetResources item is the unavailable error
+	bodyDown    map[string]bool                    // ids whose GetResourceBody answers unavailable (503)
+	pruneOnce   map[string]bool                    // ids whose first GetResourceBody answers not_found, as a body a publish pruned
+	tamper      func(id, part, body string) string // changes a body as it is served
+	statsFail   bool
+	calls       []coreCall
+}
+
+type coreCall struct {
+	method string
+	params map[string]json.RawMessage
+}
+
+func xxh128(body string) string {
+	h := xxh3.New128()
+	_, _ = h.Write([]byte(body))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func lines(body string) int { return strings.Count(body, "\n") }
+
+// diff is the lines of a not in b.
+func diff(a, b string) string {
+	var out strings.Builder
+	for l := range strings.Lines(a) {
+		if !strings.Contains("\n"+b, "\n"+l) {
+			out.WriteString(l)
+		}
+	}
+	return out.String()
+}
+
+func envelope(w http.ResponseWriter, status int, code string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	fmt.Fprintf(w, `{"error":{"code":%q,"message":"the fake Core says %s"}}`, code, code)
+}
+
+func (c *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	method := strings.TrimPrefix(r.URL.Path, "/v1/")
+	var params map[string]json.RawMessage
+	if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&params) != nil {
+		envelope(w, 400, "invalid_argument")
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.calls = append(c.calls, coreCall{method, params})
+	text := func(k string) string {
+		var s string
+		_ = json.Unmarshal(params[k], &s)
+		return s
+	}
+	switch method {
+	case "GetResources":
+		var asked map[string]struct{ Generation, Digest string }
+		if json.Unmarshal(params["resources"], &asked) != nil || len(asked) > 16 {
+			envelope(w, 400, "invalid_argument")
+			return
+		}
+		items := map[string]any{}
+		for id, cur := range asked {
+			p, ok := c.res[id]
+			switch {
+			case c.unavailable[id]:
+				items[id] = map[string]any{"error": map[string]string{"code": "unavailable", "message": "unreadable"}}
+			case !ok:
+				items[id] = map[string]any{"error": map[string]string{"code": "not_found", "message": "no such resource"}}
+			case cur.Generation == p.gen && cur.Digest == xxh128(p.body):
+				items[id] = map[string]any{"kind": "unchanged", "generation": p.gen}
+			case p.baseGen != "" && cur.Generation == p.baseGen && cur.Digest == xxh128(p.baseBody):
+				items[id] = map[string]any{"kind": "delta", "generation": p.gen, "from": p.baseGen, "digest": xxh128(p.body),
+					"entries": lines(p.body), "metadata": map[string]any{}, "addEntries": lines(diff(p.body, p.baseBody)),
+					"removeEntries": lines(diff(p.baseBody, p.body))}
+			default:
+				items[id] = map[string]any{"kind": "full", "generation": p.gen, "digest": xxh128(p.body), "entries": lines(p.body),
+					"metadata": map[string]any{}}
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"resources": items})
+	case "GetResourceBody":
+		id, gen, part, from := text("id"), text("generation"), text("part"), text("from")
+		p, ok := c.res[id]
+		var body string
+		switch {
+		case c.bodyDown[id]:
+			envelope(w, 503, "unavailable")
+			return
+		case c.pruneOnce[id]:
+			delete(c.pruneOnce, id)
+			envelope(w, 404, "not_found")
+			return
+		case ok && part == "members" && gen == p.gen:
+			body = p.body
+		case ok && part == "members" && gen == p.baseGen && p.baseGen != "":
+			body = p.baseBody
+		case ok && part == "add" && gen == p.gen && from == p.baseGen && p.baseGen != "":
+			body = diff(p.body, p.baseBody)
+		case ok && part == "remove" && gen == p.gen && from == p.baseGen && p.baseGen != "":
+			body = diff(p.baseBody, p.body)
+		default:
+			envelope(w, 404, "not_found")
+			return
+		}
+		if c.tamper != nil {
+			body = c.tamper(id, part, body)
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(body))
+	case "SaveDNSBLStats":
+		if c.statsFail {
+			envelope(w, 503, "unavailable")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{}"))
+	default:
+		envelope(w, 404, "not_found")
+	}
+}
+
+// called is the calls of method, in order.
+func (c *fakeCore) called(method string) []map[string]json.RawMessage {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []map[string]json.RawMessage
+	for _, call := range c.calls {
+		if call.method == method {
+			out = append(out, call.params)
+		}
+	}
+	return out
+}
+
+// sent is every cursor the apply sent for id with GetResources, as JSON.
+func (c *fakeCore) sent(id string) []string {
+	var out []string
+	for _, p := range c.called("GetResources") {
+		var asked map[string]json.RawMessage
+		_ = json.Unmarshal(p["resources"], &asked)
+		if raw, ok := asked[id]; ok {
+			out = append(out, string(raw))
+		}
+	}
+	return out
+}
+
+// parts is every part the apply asked GetResourceBody for, as "id part".
+func (c *fakeCore) parts() []string {
+	var out []string
+	for _, p := range c.called("GetResourceBody") {
+		var id, part string
+		_ = json.Unmarshal(p["id"], &id)
+		_ = json.Unmarshal(p["part"], &part)
+		out = append(out, id+" "+part)
+	}
+	return out
+}
+
+// applyRig is an Outpost with a fake nft and a fake Core API, serving at a socket of its own.
+type applyRig struct {
+	dir  string
+	s    *server
+	nft  *fakeNft
+	core *fakeCore
+	dial func() *net.UnixConn
+}
+
+// serve serves c's API at a fresh socket and returns its path.
+func (c *fakeCore) serve(t *testing.T) string {
+	t.Helper()
+	sockDir, err := os.MkdirTemp("", "core") // short: a socket path is at most 107 bytes
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	api := filepath.Join(sockDir, "api.sock")
+	ln, err := net.Listen("unix", api)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: c}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return api
+}
+
+func newFakeCore() *fakeCore {
+	return &fakeCore{res: map[string]published{}, unavailable: map[string]bool{}, bodyDown: map[string]bool{}, pruneOnce: map[string]bool{}}
+}
+
+// newApplyRig makes the rig; setup, when not nil, runs before the Outpost serves, so nothing it sets races with it.
+func newApplyRig(t *testing.T, setup func(r *applyRig)) *applyRig {
+	t.Helper()
+	dir := t.TempDir()
+	s, f := newTestServer(t, dir)
+	core := newFakeCore()
+	s.core = core.serve(t)
+	s.now = func() time.Time { return stamp }
+	r := &applyRig{dir: dir, s: s, nft: f, core: core}
+	if setup != nil {
+		setup(r)
+	}
+	r.dial = listening(t, s)
+	return r
+}
+
+// with runs f under the fake's lock: a test changes what Core serves only through it.
+func (c *fakeCore) with(f func(c *fakeCore)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f(c)
+}
+
+// count is the calls Core got.
+func (c *fakeCore) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.calls)
+}
+
+// write puts a set file and its cursor in place, as an earlier apply left them.
+func (r *applyRig) write(t *testing.T, id, set, gen, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(r.dir, set), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cursors := map[string]json.RawMessage{}
+	if raw, err := os.ReadFile(filepath.Join(r.dir, ".cursors.json")); err == nil {
+		var doc struct{ Resources map[string]json.RawMessage }
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		cursors = doc.Resources
+	}
+	cursors[id] = json.RawMessage(cursorJSON(gen, body))
+	raw, _ := json.Marshal(map[string]any{"schema": 1, "resources": cursors})
+	if err := os.WriteFile(filepath.Join(r.dir, ".cursors.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// cursor is the cursor file's entry for id, as JSON ("" for none).
+func (r *applyRig) cursor(t *testing.T, id string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(r.dir, ".cursors.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Schema    int
+		Resources map[string]json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil || doc.Schema != 1 {
+		t.Fatalf("the cursor file %s is not of schema 1: %v", raw, err)
+	}
+	return string(doc.Resources[id])
+}
+
+func cursorJSON(gen, body string) string {
+	return fmt.Sprintf(`{"generation":%q,"digest":%q,"entries":%d}`, gen, xxh128(body), lines(body))
+}
+
+// applied is one apply job's end: its outcome, its result file and what it wrote to the Update log.
+type applied struct {
+	outcome   link.Outcome
+	line, log string
+}
+
+func tempFile(t *testing.T, name, content string) *os.File {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(t.TempDir(), name), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	if _, err := f.WriteString(content); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// start sends the apply job with request as its stdin, as Core's stand-in does: fds 0 the request, 1 and 2 the Update log,
+// 3 the result file. It returns the control channel and a function that waits for the outcome.
+func (r *applyRig) start(t *testing.T, request string) (*net.UnixConn, func() applied) {
+	t.Helper()
+	return startApply(t, r.dial, request)
+}
+
+// startApply is applyRig.start on the Outpost dial reaches.
+func startApply(t *testing.T, dial func() *net.UnixConn, request string) (*net.UnixConn, func() applied) {
+	t.Helper()
+	in, log, result := tempFile(t, "stdin", request), tempFile(t, "update.log", ""), tempFile(t, "result", "")
+	ctrl, err := link.Start(dial(), link.Job{Name: "apply"}, []*os.File{in, log, log, result})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ctrl.Close() })
+	return ctrl, func() applied {
+		t.Helper()
+		_ = ctrl.SetReadDeadline(time.Now().Add(readWait)) // fails a stuck apply only
+		var a applied
+		if err := json.NewDecoder(ctrl).Decode(&a.outcome); err != nil {
+			t.Fatalf("STUCK or broken: the apply's outcome: %v", err)
+		}
+		line, _ := os.ReadFile(result.Name())
+		logged, _ := os.ReadFile(log.Name())
+		a.line, a.log = string(line), string(logged)
+		return a
+	}
+}
+
+func (r *applyRig) apply(t *testing.T, request string) applied {
+	t.Helper()
+	_, wait := r.start(t, request)
+	return wait()
+}
+
+func wantExit(t *testing.T, a applied, exit int) {
+	t.Helper()
+	if a.outcome != (link.Outcome{Exit: exit}) {
+		t.Fatalf("the apply's outcome = %+v; want exit %d\nresult: %s\nlog:\n%s", a.outcome, exit, a.line, a.log)
+	}
+}
+
+func wantLine(t *testing.T, a applied, line string) {
+	t.Helper()
+	if a.line != line+"\n" {
+		t.Fatalf("the result line =\n%s\nwant\n%s\nlog:\n%s", a.line, line, a.log)
+	}
+}
+
+func set(id string, gen string) string {
+	return fmt.Sprintf(`{"id":%q,"generation":%q,"action":"deny","direction":["ingress"],"entries":1}`, id, gen)
+}
+
+func request(trigger string, resources []string, extra string) string {
+	return `{"version":2,"trigger":"` + trigger + `","resources":[` + strings.Join(resources, ",") + `]` + extra + `}`
+}
+
+const abuse, abuseSet = "ip-set/Abuse/ipv4", "pfB_Abuse_v4"
+
+// The Outpost's digest is Core's, which PHP's hash('xxh128') wrote first: the empty body's and a two-member body's, from the
+// feed-fetch parity fixtures.
+func TestTheApplyDigestIsTheXXH128CoreAndPHPWrite(t *testing.T) {
+	for body, want := range map[string]string{"": "99aa06d3014798d86001c324468d497f", "1.2.3.4\n5.6.7.8\n": "3a37adf6991862f9608d33aceb0fbd96"} {
+		if got := digestOf([]byte(body)); got != want {
+			t.Errorf("digestOf(%q) = %s; want %s", body, got, want)
+		}
+	}
+}
+
+// A request the apply does not take is refused whole: exit 2, the validator's reason in the Update log, no result line,
+// nothing asked of Core.
+func TestAnApplyRefusesARequestOfAnotherVersion(t *testing.T) {
+	r := newApplyRig(t, nil)
+	a := r.apply(t, `{"version":1,"trigger":"apply"}`)
+	wantExit(t, a, 2)
+	if a.line != "" || !strings.Contains(a.log, "the request is not of version 2") || r.core.count() != 0 {
+		t.Fatalf("a refused request wrote %q, logged %q and called Core %d times; want no line, its reason, no call", a.line, a.log, r.core.count())
+	}
+}
+
+// Scenario: a set the Outpost never loaded. Given Core publishes generation 42 of ip-set/Abuse/ipv4, when the apply runs,
+// then it asks with no cursor, loads the full body into the set's file and refills the set whole, records the cursor, and
+// reports the resource applied and its alias changed.
+func TestAnApplyLoadsAFullBodyAndRecordsItsCursor(t *testing.T) {
+	r := newApplyRig(t, nil)
+	body := "192.0.2.0/24\n198.51.100.7\n"
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: body} })
+	if _, ok := fileOf(t, r.dir, abuseSet); ok {
+		t.Fatal("the set file exists before the apply")
+	}
+	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	wantExit(t, a, 0)
+	wantLine(t, a, `{"version":2,"applied":{"ip-set/Abuse/ipv4":"42"},"changedAliases":["pfB_Abuse_v4"],"ipChanged":true,"dnsblChanged":false}`)
+	if got := r.core.sent(abuse); !slices.Equal(got, []string{"{}"}) {
+		t.Errorf("the cursors sent = %v; want none ({})", got)
+	}
+	if got, _ := fileOf(t, r.dir, abuseSet); got != body {
+		t.Errorf("the set file = %q; want %q", got, body)
+	}
+	if got := r.nft.ran(); !slices.Equal(got, []string{"flush set inet andaru pfB_Abuse_v4\nadd element inet andaru pfB_Abuse_v4 { 192.0.2.0/24, 198.51.100.7 }\n"}) {
+		t.Errorf("nft ran %q; want one flush and add of the body", got)
+	}
+	if got := r.cursor(t, abuse); got != cursorJSON("42", body) {
+		t.Errorf("the cursor = %s; want %s", got, cursorJSON("42", body))
+	}
+}
+
+// A body newer than the request's generation is loaded and its cursor recorded, but the resource is not reported applied:
+// Core asks for it again.
+func TestAnApplyReportsOnlyTheGenerationItWasAskedFor(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "43", body: "192.0.2.1\n"} })
+	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	wantExit(t, a, 0)
+	wantLine(t, a, `{"version":2,"changedAliases":["pfB_Abuse_v4"],"ipChanged":true,"dnsblChanged":false}`)
+	if got := r.cursor(t, abuse); got != cursorJSON("43", "192.0.2.1\n") {
+		t.Errorf("the cursor = %s; want generation 43's", got)
+	}
+}
+
+// Scenario: a set at its cursor. Given the set file is the body of generation 41 and Core holds 42 with 41 as its
+// baseline, when the apply runs, then it sends the cursor, fetches only the delta's parts, merges them into the file and
+// refills the set from the merged body.
+func TestAnApplyMergesADeltaIntoTheSetFile(t *testing.T) {
+	r := newApplyRig(t, nil)
+	old, now := "192.0.2.1\n192.0.2.2\n", "192.0.2.2\n192.0.2.3\n"
+	r.write(t, abuse, abuseSet, "41", old)
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: now, baseGen: "41", baseBody: old} })
+	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	wantExit(t, a, 0)
+	wantLine(t, a, `{"version":2,"applied":{"ip-set/Abuse/ipv4":"42"},"changedAliases":["pfB_Abuse_v4"],"ipChanged":true,"dnsblChanged":false}`)
+	if got, want := r.core.sent(abuse), []string{fmt.Sprintf(`{"generation":"41","digest":%q}`, xxh128(old))}; !slices.Equal(got, want) {
+		t.Errorf("the cursors sent = %v; want %v", got, want)
+	}
+	if got := r.core.parts(); !slices.Equal(got, []string{abuse + " add", abuse + " remove"}) {
+		t.Errorf("the parts fetched = %v; want the delta's add and remove only", got)
+	}
+	if got, _ := fileOf(t, r.dir, abuseSet); got != now {
+		t.Errorf("the set file = %q; want %q", got, now)
+	}
+	if got := r.cursor(t, abuse); got != cursorJSON("42", now) {
+		t.Errorf("the cursor = %s; want %s", got, cursorJSON("42", now))
+	}
+}
+
+// A set file that is not the body its cursor records (edited, or written after a crash) sends no cursor, so Core answers
+// the full body. So does a cursor file that does not read.
+func TestAnApplySendsNoCursorForASetFileThatIsNotItsBody(t *testing.T) {
+	for name, spoil := range map[string]func(r *applyRig){
+		"edited set file": func(r *applyRig) {
+			_ = os.WriteFile(filepath.Join(r.dir, abuseSet), []byte("192.0.2.9\n"), 0o644)
+		},
+		"unreadable cursor file": func(r *applyRig) {
+			_ = os.WriteFile(filepath.Join(r.dir, ".cursors.json"), []byte("{not json"), 0o600)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newApplyRig(t, nil)
+			old, now := "192.0.2.1\n", "192.0.2.3\n"
+			r.write(t, abuse, abuseSet, "41", old)
+			spoil(r)
+			r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: now, baseGen: "41", baseBody: old} })
+			a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
+			wantExit(t, a, 0)
+			if got := r.core.sent(abuse); !slices.Equal(got, []string{"{}"}) {
+				t.Errorf("the cursors sent = %v; want none ({})", got)
+			}
+			if got := r.core.parts(); !slices.Equal(got, []string{abuse + " members"}) {
+				t.Errorf("the parts fetched = %v; want the full body", got)
+			}
+			if got, _ := fileOf(t, r.dir, abuseSet); got != now {
+				t.Errorf("the set file = %q; want %q", got, now)
+			}
+		})
+	}
+}
+
+// An unchanged set is applied without fetching or refilling anything; the request's generation is echoed as it was sent
+// ("042" is generation 42).
+func TestAnApplyLeavesAnUnchangedSetAlone(t *testing.T) {
+	r := newApplyRig(t, nil)
+	body := "192.0.2.1\n"
+	r.write(t, abuse, abuseSet, "42", body)
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: body} })
+	a := r.apply(t, request("scheduled", []string{set(abuse, "042")}, ""))
+	wantExit(t, a, 0)
+	wantLine(t, a, `{"version":2,"applied":{"ip-set/Abuse/ipv4":"042"},"ipChanged":false,"dnsblChanged":false}`)
+	if len(r.nft.ran()) != 0 || len(r.core.parts()) != 0 {
+		t.Errorf("an unchanged set ran nft %q and fetched %v; want neither", r.nft.ran(), r.core.parts())
+	}
+}
+
+// The geo-catalog is reported applied at the request's generation; nothing is fetched for it (owner ruling, #4829).
+func TestAnApplyReportsTheGeoCatalogAppliedWithoutFetchingIt(t *testing.T) {
+	r := newApplyRig(t, nil)
+	a := r.apply(t, request("scheduled", []string{`{"id":"geo-catalog","generation":"3"}`}, ""))
+	wantExit(t, a, 0)
+	wantLine(t, a, `{"version":2,"applied":{"geo-catalog":"3"},"ipChanged":false,"dnsblChanged":false}`)
+	if r.core.count() != 0 {
+		t.Errorf("the apply called Core %d times for the geo-catalog; want none", r.core.count())
+	}
+}
+
+// A requested id Core no longer has fails, at the apply stage as on pfSense, and stays pending: its set file and cursor
+// are left as they were.
+func TestAnApplyFailsAResourceCoreNoLongerHas(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.write(t, abuse, abuseSet, "41", "192.0.2.1\n")
+	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	wantExit(t, a, 1)
+	if !strings.HasPrefix(a.line, `{"version":2,"ipChanged":false,"dnsblChanged":false,"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply","message":"`) {
+		t.Fatalf("the result line = %s; want the resource failed at the apply stage", a.line)
+	}
+	if got, _ := fileOf(t, r.dir, abuseSet); got != "192.0.2.1\n" || r.cursor(t, abuse) != cursorJSON("41", "192.0.2.1\n") {
+		t.Errorf("the set file %q and cursor %s changed; want both as they were", got, r.cursor(t, abuse))
+	}
+}
+
+// Core not serving defers the apply (exit 75) with no result line and nothing changed, even when another set was already
+// fetched: every body is fetched before any set changes.
+func TestAnApplyDefersWhenCoreDoesNotServe(t *testing.T) {
+	other, otherSet := "ip-set/Other/ipv4", "pfB_Other_v4"
+	for name, down := range map[string]func(r *applyRig){
+		"no Core at the socket":          func(r *applyRig) { r.s.core = filepath.Join(r.dir, "no.sock") },
+		"a body Core cannot serve (503)": func(r *applyRig) { r.core.bodyDown[other] = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newApplyRig(t, down)
+			r.write(t, abuse, abuseSet, "41", "192.0.2.1\n")
+			r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.2\n"} })
+			r.core.with(func(c *fakeCore) { c.res[other] = published{gen: "7", body: "198.51.100.1\n"} })
+			a := r.apply(t, request("scheduled", []string{set(abuse, "42"), set(other, "7")}, ""))
+			wantExit(t, a, 75)
+			if a.line != "" || len(r.nft.ran()) != 0 {
+				t.Fatalf("a deferred apply wrote %q and ran nft %q; want neither", a.line, r.nft.ran())
+			}
+			if got, _ := fileOf(t, r.dir, abuseSet); got != "192.0.2.1\n" || r.cursor(t, abuse) != cursorJSON("41", "192.0.2.1\n") {
+				t.Errorf("a deferred apply changed %s: file %q, cursor %s", abuseSet, got, r.cursor(t, abuse))
+			}
+			if _, ok := fileOf(t, r.dir, otherSet); ok {
+				t.Errorf("a deferred apply wrote %s", otherSet)
+			}
+		})
+	}
+}
+
+// A removal empties the set, deletes its file and forgets its cursor.
+func TestAnApplyRemovesASetCoreNoLongerPublishes(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.write(t, "ip-set/Old/ipv4", "pfB_Old_v4", "5", "192.0.2.1\n")
+	a := r.apply(t, request("scheduled", nil, `,"removed":["ip-set/Old/ipv4"]`))
+	wantExit(t, a, 0)
+	wantLine(t, a, `{"version":2,"removed":["ip-set/Old/ipv4"],"ipChanged":true,"dnsblChanged":false}`)
+	if _, ok := fileOf(t, r.dir, "pfB_Old_v4"); ok {
+		t.Error("the removed set's file is still there")
+	}
+	if got := r.nft.ran(); !slices.Equal(got, []string{"flush set inet andaru pfB_Old_v4\n"}) {
+		t.Errorf("nft ran %q; want the set flushed", got)
+	}
+	if got := r.cursor(t, "ip-set/Old/ipv4"); got != "" {
+		t.Errorf("the removed set's cursor = %s; want none", got)
+	}
+}
+
+// A refill nft refuses fails its resource with nft's reason; the set file and the cursor keep the old body, so the next
+// apply fetches the change again.
+func TestAnApplyFailsASetNftRefuses(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.write(t, abuse, abuseSet, "41", "192.0.2.1\n")
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.2\n"} })
+	r.nft.mu.Lock()
+	r.nft.out, r.nft.err = "Error: Could not process rule: Cannot allocate memory", errors.New("exit status 1")
+	r.nft.mu.Unlock()
+	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	wantExit(t, a, 1)
+	if !strings.Contains(a.line, `"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply","message":"nft: exit status 1: Error: Could not process rule: Cannot allocate memory"}]`) ||
+		strings.Contains(a.line, `"applied"`) || strings.Contains(a.line, `"changedAliases"`) {
+		t.Fatalf("the result line = %s; want the resource failed with nft's reason, nothing applied or changed", a.line)
+	}
+	if got, _ := fileOf(t, r.dir, abuseSet); got != "192.0.2.1\n" || r.cursor(t, abuse) != cursorJSON("41", "192.0.2.1\n") {
+		t.Errorf("a refused refill changed the file (%q) or the cursor (%s)", got, r.cursor(t, abuse))
+	}
+}
+
+// A body with a line that is not a member of the set's family in its one spelling fails the resource at the fetch stage,
+// and nothing changes. So does one out of byte order, or one that is not the digest Core named.
+func TestAnApplyFailsABodyThatIsNotCanonical(t *testing.T) {
+	for name, body := range map[string]string{
+		"host bits":       "10.0.0.1/8\n",
+		"another family":  "2001:db8::1\n",
+		"out of order":    "192.0.2.2\n192.0.2.1\n",
+		"another digest":  "192.0.2.1\n",
+		"no last newline": "192.0.2.1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newApplyRig(t, nil)
+			r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.5\n"} })
+			r.core.with(func(c *fakeCore) {
+				c.tamper = func(_, _, _ string) string { return body }
+				if name != "another digest" {
+					c.res[abuse] = published{gen: "42", body: body} // the digest and count Core names fit the body sent
+				}
+			})
+			a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
+			wantExit(t, a, 1)
+			if !strings.Contains(a.line, `"failed":[{"id":"ip-set/Abuse/ipv4","stage":"fetch"`) || len(r.nft.ran()) != 0 {
+				t.Fatalf("the result line = %s, nft ran %q; want the resource failed at fetch, no refill", a.line, r.nft.ran())
+			}
+			if _, ok := fileOf(t, r.dir, abuseSet); ok || r.cursor(t, abuse) != "" {
+				t.Error("a refused body left a set file or a cursor")
+			}
+		})
+	}
+}
+
+// A delta whose merge is not the body Core described is discarded and the full body applied instead; a body a publish
+// pruned under the apply is asked for again once.
+func TestAnApplyRecoversFromADeltaThatDoesNotFitAndFromAPrunedBody(t *testing.T) {
+	old, now := "192.0.2.1\n192.0.2.2\n", "192.0.2.2\n192.0.2.3\n"
+	for name, spoil := range map[string]func(c *fakeCore){
+		"a delta that does not merge to the digest": func(c *fakeCore) {
+			c.tamper = func(_, part, body string) string {
+				if part == "add" {
+					return "192.0.2.4\n"
+				}
+				return body
+			}
+		},
+		"a pruned body": func(c *fakeCore) { c.pruneOnce[abuse] = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newApplyRig(t, nil)
+			r.write(t, abuse, abuseSet, "41", old)
+			r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: now, baseGen: "41", baseBody: old} })
+			r.core.with(spoil)
+			a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
+			wantExit(t, a, 0)
+			if got, _ := fileOf(t, r.dir, abuseSet); got != now || r.cursor(t, abuse) != cursorJSON("42", now) {
+				t.Errorf("the set file = %q, cursor %s; want generation 42's body and cursor", got, r.cursor(t, abuse))
+			}
+		})
+	}
+}
+
+// The DNSBL statistics go to Core with SaveDNSBLStats: each group Core published as DNSBL_<name>, its count and the
+// apply's time; configured null, as the Outpost has no settings to prove a deletion from, and no built-in row.
+func TestAnApplySavesTheDNSBLStatistics(t *testing.T) {
+	r := newApplyRig(t, nil)
+	dnsbl := `,"dnsbl":{"generation":"88","groups":[{"name":"Ads","entries":120,"changed":true},{"name":"Malware","entries":0,"changed":false}]}`
+	a := r.apply(t, request("scheduled", nil, dnsbl))
+	wantExit(t, a, 0)
+	wantLine(t, a, `{"version":2,"ipChanged":false,"dnsblChanged":true}`)
+	calls := r.core.called("SaveDNSBLStats")
+	if len(calls) != 1 {
+		t.Fatalf("SaveDNSBLStats was called %d times; want once", len(calls))
+	}
+	p := calls[0]
+	var id string
+	if json.Unmarshal(p["requestId"], &id) != nil || len(id) == 0 || len(id) > 128 || strings.ContainsAny(id, " \t") {
+		t.Errorf("requestId = %s; want 1 to 128 printable characters", p["requestId"])
+	}
+	want := map[string]string{
+		"groups":     `[{"name":"DNSBL_Ads","timestamp":"2026-12-17 09:30:00","entries":"120"},{"name":"DNSBL_Malware","timestamp":"2026-12-17 09:30:00","entries":"0"}]`,
+		"active":     `["DNSBL_Ads","DNSBL_Malware"]`,
+		"configured": `null`,
+	}
+	for k, v := range want {
+		if string(p[k]) != v {
+			t.Errorf("SaveDNSBLStats %s = %s; want %s", k, p[k], v)
+		}
+	}
+	if len(p) != 4 {
+		t.Errorf("SaveDNSBLStats params = %v; want requestId, groups, active and configured only", p)
+	}
+}
+
+// Statistics Core cannot save fail the apply (exit 1); an ip Update saves none.
+func TestAnApplyFailsWhenTheStatisticsAreNotSavedAndSavesNoneForAnIPUpdate(t *testing.T) {
+	dnsbl := `,"dnsbl":{"generation":"88","groups":[{"name":"Ads","entries":1,"changed":false}]}`
+	r := newApplyRig(t, nil)
+	r.core.with(func(c *fakeCore) { c.statsFail = true })
+	wantExit(t, r.apply(t, request("scheduled", nil, dnsbl)), 1)
+
+	r = newApplyRig(t, nil)
+	a := r.apply(t, request("manual", nil, `,"scope":"ip"`+dnsbl))
+	wantExit(t, a, 0)
+	wantLine(t, a, `{"version":2,"ipChanged":false}`)
+	if n := len(r.core.called("SaveDNSBLStats")); n != 0 {
+		t.Errorf("an ip Update called SaveDNSBLStats %d times; want none", n)
+	}
+}
+
+// Outside the apply window the apply loads nothing and reports nothing; Core's issues go to the Update log only.
+func TestAnApplyOutsideTheWindowLoadsNothingAndLogsCoresIssues(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
+	issues := `,"issues":[{"resource":"feed/ipv4:Foo_v4","stage":"download","code":"curl_incomplete","message":"the transfer\nstopped"}]`
+	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, `,"pendingOutsideWindow":true`+issues))
+	wantExit(t, a, 0)
+	wantLine(t, a, `{"version":2}`)
+	if r.core.count() != 0 || len(r.nft.ran()) != 0 {
+		t.Errorf("an apply outside the window called Core %d times and ran nft %q; want neither", r.core.count(), r.nft.ran())
+	}
+	if !strings.Contains(a.log, "feed/ipv4:Foo_v4 download curl_incomplete: the transfer stopped") {
+		t.Errorf("the Update log = %q; want Core's issue on it", a.log)
+	}
+}
+
+// A dnsbl Update applies DNSBLIP's sets alone.
+func TestADNSBLApplyLoadsOnlyDNSBLIPsSets(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
+	r.core.with(func(c *fakeCore) { c.res["ip-set/DNSBLIP/ipv4"] = published{gen: "9", body: "10.10.10.1\n"} })
+	a := r.apply(t, request("manual", []string{set(abuse, "42"), set("ip-set/DNSBLIP/ipv4", "9")}, `,"scope":"dnsbl"`))
+	wantExit(t, a, 0)
+	wantLine(t, a, `{"version":2,"applied":{"ip-set/DNSBLIP/ipv4":"9"},"changedAliases":["pfB_DNSBLIP_v4"],"ipChanged":true,"dnsblChanged":false}`)
+	if got := r.core.sent(abuse); len(got) != 0 {
+		t.Errorf("a dnsbl Update asked for %s: %v", abuse, got)
+	}
+}
+
+// pfBlockerNG switched off: Core's request names no resource and no removal, and the set files are left alone.
+func TestAnApplyWithPfBlockerNGOffLeavesTheSetFilesAlone(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.write(t, abuse, abuseSet, "41", "192.0.2.1\n")
+	a := r.apply(t, request("apply", nil, ""))
+	wantExit(t, a, 0)
+	wantLine(t, a, `{"version":2,"ipChanged":false,"dnsblChanged":false}`)
+	if got, ok := fileOf(t, r.dir, abuseSet); !ok || got != "192.0.2.1\n" || len(r.nft.ran()) != 0 {
+		t.Errorf("the set file = %q (%v), nft ran %q; want the file untouched and no refill", got, ok, r.nft.ran())
+	}
+}
+
+// A request that asks for the reload an earlier apply did not launch refills every set from its full body, cursors
+// ignored, and says whether every refill succeeded. Without one, reloadLaunched is never written (the other tests).
+func TestAnApplyAskedToReloadRefillsEverySetFromItsFullBody(t *testing.T) {
+	r := newApplyRig(t, nil)
+	body := "192.0.2.1\n"
+	r.write(t, abuse, abuseSet, "42", body)
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: body} })
+	a := r.apply(t, request("apply", []string{set(abuse, "42")}, `,"reload":true`))
+	wantExit(t, a, 0)
+	wantLine(t, a, `{"version":2,"applied":{"ip-set/Abuse/ipv4":"42"},"changedAliases":["pfB_Abuse_v4"],"ipChanged":true,"dnsblChanged":false,"reloadLaunched":true}`)
+	if got := r.core.sent(abuse); !slices.Equal(got, []string{"{}"}) {
+		t.Errorf("the cursors sent = %v; want none: a reload refills from the full body", got)
+	}
+	if len(r.nft.ran()) != 1 {
+		t.Errorf("nft ran %q; want the set refilled", r.nft.ran())
+	}
+}
+
+// A reload with a refill that fails is not launched: every resource the apply would report applied fails instead.
+func TestAnApplyWhoseReloadFailsReportsItNotLaunched(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
+	r.core.with(func(c *fakeCore) { c.res["ip-set/Bad/ipv4"] = published{gen: "1", body: "192.0.2.9\n"} })
+	r.nft.mu.Lock()
+	r.nft.before = func([]string) {
+		r.nft.mu.Lock()
+		defer r.nft.mu.Unlock()
+		if len(r.nft.scripts) == 1 { // the second refill
+			r.nft.out, r.nft.err = "Error: Could not process rule: No buffer space available", errors.New("exit status 1")
+		}
+	}
+	r.nft.mu.Unlock()
+	a := r.apply(t, request("apply", []string{set(abuse, "42"), set("ip-set/Bad/ipv4", "1")}, `,"reload":true`))
+	wantExit(t, a, 1)
+	for _, want := range []string{`"reloadLaunched":false`, `{"id":"ip-set/Abuse/ipv4","stage":"apply","message":"the firewall reload could not be launched"}`,
+		`{"id":"ip-set/Bad/ipv4","stage":"apply"`} {
+		if !strings.Contains(a.line, want) {
+			t.Errorf("the result line = %s; want %s in it", a.line, want)
+		}
+	}
+	if strings.Contains(a.line, `"applied"`) {
+		t.Errorf("the result line = %s; want nothing applied", a.line)
+	}
+}
+
+// More than 16 sets are asked for in calls of at most 16, the bound of GetResources.
+func TestAnApplyAsksForAtMost16ResourcesAtATime(t *testing.T) {
+	r := newApplyRig(t, nil)
+	var sets []string
+	for i := range 17 {
+		id := "ip-set/G" + strconv.Itoa(i) + "/ipv4"
+		r.core.with(func(c *fakeCore) { c.res[id] = published{gen: "1", body: fmt.Sprintf("192.0.2.%d\n", i)} })
+		sets = append(sets, set(id, "1"))
+	}
+	a := r.apply(t, request("scheduled", sets, ""))
+	wantExit(t, a, 0)
+	if n := len(r.core.called("GetResources")); n != 2 {
+		t.Errorf("GetResources was called %d times; want 2", n)
+	}
+}
+
+// Core's TERM stops the apply: the refill in progress is cancelled, and the result line still says what happened.
+func TestAnApplyStoppedByCoreStillWritesItsResult(t *testing.T) {
+	inNft := make(chan struct{})
+	r := newApplyRig(t, func(r *applyRig) {
+		r.s.nft = func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+			close(inNft)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+	})
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
+	ctrl, wait := r.start(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	<-inNft
+	if _, err := ctrl.Write([]byte{link.Term}); err != nil {
+		t.Fatal(err)
+	}
+	a := wait()
+	wantExit(t, a, 1)
+	if !strings.Contains(a.line, `"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply"`) {
+		t.Fatalf("the result line = %q; want the resource failed", a.line)
+	}
+	if _, ok := fileOf(t, r.dir, abuseSet); ok || r.cursor(t, abuse) != "" {
+		t.Error("a stopped refill left a set file or a cursor")
+	}
+}

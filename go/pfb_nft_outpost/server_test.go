@@ -526,6 +526,7 @@ func TestUsageErrorsExit2AndAFailedListenExits1(t *testing.T) {
 		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--table", "inet andaru; flush ruleset"},
 		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--table", "andaru"},
 		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--nft", "nft"},
+		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--core-socket", "api.sock"},
 		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "extra"},
 		{"--bogus"},
 	} {
@@ -537,6 +538,11 @@ func TestUsageErrorsExit2AndAFailedListenExits1(t *testing.T) {
 	var stderr strings.Builder
 	if got := run([]string{"--jobs-socket", dir + "/none/j", "--core-uid", "1000", "--set-dir", dir}, &stderr); got != 1 {
 		t.Errorf("run with no socket folder = %d; want 1 (stderr %q)", got, stderr.String())
+	}
+	// Core's API socket, for the apply job, is taken as an absolute path: the run goes on to listen
+	stderr.Reset()
+	if got := run([]string{"--jobs-socket", dir + "/none/j", "--core-uid", "1000", "--set-dir", dir, "--core-socket", dir + "/api.sock"}, &stderr); got != 1 {
+		t.Errorf("run with --core-socket and no socket folder = %d; want 1 (stderr %q)", got, stderr.String())
 	}
 }
 
