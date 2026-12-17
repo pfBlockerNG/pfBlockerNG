@@ -216,6 +216,9 @@ EOF;
 		$lines[] = "http-request return status 200 content-type text/plain {$noCache} string \"Captcha required\\n\" if { var(txn.pfb.remediation) -m str captcha }";
 		$lines[] = 'http-after-response add-header Set-Cookie %[var(txn.pfb.captcha_cookie)] if { var(txn.pfb.captcha_cookie) -m found }';
 	}
+	// A frontend copied before the captcha provider was set has no captcha lines while Core answers captcha and redirect: refuse them
+	$lines[] = 'http-request deny deny_status 403 if { var(txn.pfb.remediation) -m found } !{ var(txn.pfb.remediation) -m str allow } '
+	    . '|| { var(txn.pfb.redirect) -m found }';
 
 	return [
 		'spoe'             => $spoe,

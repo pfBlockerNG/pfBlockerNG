@@ -170,6 +170,21 @@ final class SpoaTest extends TestCase
 		}
 	}
 
+	/**
+	 * A frontend copied before the captcha provider was set has no captcha lines, while Core already answers captcha and redirect
+	 * (#4767): its last request rule refuses every remediation but allow, and a redirect, so such a request never reaches the backend.
+	 */
+	public function testTheFrontendRefusesWhatItDoesNotServe(): void
+	{
+		$last = 'http-request deny deny_status 403 if { var(txn.pfb.remediation) -m found } !{ var(txn.pfb.remediation) -m str allow } '
+		    . '|| { var(txn.pfb.redirect) -m found }';
+		foreach ([[FALSE, FALSE], [TRUE, FALSE], [FALSE, TRUE], [TRUE, TRUE]] as [$appsec, $captcha]) {
+			$s = pfb_spoa_haproxy_snippets('127.0.0.1:10090', $appsec, '200ms', 'passthrough', $captcha);
+			preg_match_all('/^http-request .*$/m', $s['haproxy_frontend'], $rules);
+			$this->assertSame($last, end($rules[0]), "AppSec {$appsec}, captcha {$captcha}");
+		}
+	}
+
 	/** AppSec answers first, then Core may ask the captcha provider: HAProxy waits for both (#4767). */
 	public function testTheCheckWaitsForAppSecThenTheCaptchaProvider(): void
 	{
