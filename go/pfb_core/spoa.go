@@ -48,6 +48,7 @@ type spoaEngine struct {
 
 	reloadMu sync.Mutex
 	gen      uint64
+	catalog  map[string]feedMeta // the feed catalog the lists under dbDir were last read with
 	snap     atomic.Pointer[spoaSnapshot]
 
 	srvMu   sync.Mutex
@@ -77,6 +78,9 @@ func newSPOAEngine(ctx context.Context, dbDir string, store *settings.Store, log
 		global:  spoa.NewRadixBuilder[ipMatch]().Build(),
 		byAlias: map[string]*spoa.RadixTree[ipMatch]{},
 	})
+	if store != nil { // the lists follow the settings Core holds, whoever read them (#4454); a watcher must not block
+		store.Watch(func() { go e.follow() })
+	}
 	return e
 }
 
@@ -179,23 +183,46 @@ func actionClass(action string) string {
 	}
 }
 
-// Reload scans configured IP list files under dbDir, builds a fresh immutable radix tree, and swaps it atomically. Settings
-// that changed while it built are built again: SettingsChanged compared them with the snapshot before this one (#4454).
-func (e *spoaEngine) Reload() *spoaSnapshot {
+// Reload reads the lists under dbDir again, as at startup, after an Update or on ReloadSPOA, with the feed catalog the
+// settings hold now, and publishes their tree; nil: the lists are off and were off until now, and nothing was rebuilt.
+func (e *spoaEngine) Reload() *spoaSnapshot { return e.apply(true) }
+
+// follow publishes the tree the settings ask for once they changed the lists' switch or alias filter (#4454), with the feed
+// catalog the lists were last read with: a feeds change waits for the Update that applies it; nil: nothing was rebuilt.
+func (e *spoaEngine) follow() *spoaSnapshot {
+	s := e.apply(false)
+	if s != nil {
+		e.logf("spoa follows the settings: lists %t, %d aliases, gen %d (%d v4, %d v6 prefixes)", s.lists, len(s.aliases), s.generation, s.entriesV4, s.entriesV6)
+	}
+	return s
+}
+
+// apply builds and publishes the tree the settings ask for (files: the lists under dbDir changed). A build that the settings
+// changed under is dropped, never served, and the settings are looked at again.
+func (e *spoaEngine) apply(files bool) *spoaSnapshot {
 	e.reloadMu.Lock()
 	defer e.reloadMu.Unlock()
+	if files || e.catalog == nil {
+		e.catalog = e.feedCatalog()
+	}
 	for {
 		lists, aliases, filter := e.wantedLists()
+		if cur := e.snap.Load(); files && !lists && !cur.lists || !files && lists == cur.lists && filter == cur.filter {
+			return nil
+		}
 		snap := e.build(lists, aliases, filter)
 		if now, _, f := e.wantedLists(); now == lists && f == filter {
+			e.gen++
+			snap.generation = e.gen
+			e.snap.Store(snap)
 			return snap
 		}
 	}
 }
 
-// build makes and publishes the snapshot of the lists asked for; Reload holds reloadMu.
+// build makes the snapshot of the lists asked for; apply holds reloadMu.
 func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *spoaSnapshot {
-	catalog := e.feedCatalog()
+	catalog := e.catalog
 	globalBuilder := spoa.NewRadixBuilder[ipMatch]()
 	aliasBuilders := map[string]*spoa.RadixBuilder[ipMatch]{}
 
@@ -253,20 +280,16 @@ func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *
 	}
 	slices.Sort(aliasNames)
 	v4, v6 := globalTree.Counts()
-	e.gen++
-	snap := &spoaSnapshot{
-		global:     globalTree,
-		byAlias:    byAlias,
-		generation: e.gen,
-		loadedAt:   time.Now().UTC(),
-		aliases:    aliasNames,
-		entriesV4:  v4,
-		entriesV6:  v6,
-		lists:      lists,
-		filter:     filter,
+	return &spoaSnapshot{
+		global:    globalTree,
+		byAlias:   byAlias,
+		loadedAt:  time.Now().UTC(),
+		aliases:   aliasNames,
+		entriesV4: v4,
+		entriesV6: v6,
+		lists:     lists,
+		filter:    filter,
 	}
-	e.snap.Store(snap)
-	return snap
 }
 
 func loadPrefixFile(path string, match ipMatch, builders ...*spoa.RadixBuilder[ipMatch]) error {
@@ -509,34 +532,21 @@ func spoaMethods(e *spoaEngine) map[string]method {
 			if e == nil {
 				return e.status(), nil
 			}
-			e.refresh()
+			e.Reload()
 			return e.status(), nil
 		}},
 	}
 }
 
-// refresh rebuilds the tree when the lists are answered from or were until now, as after an Update or on ReloadSPOA; nil:
-// they are off, and nothing was rebuilt.
-func (e *spoaEngine) refresh() *spoaSnapshot {
-	if lists, _, _ := e.wantedLists(); lists || e.snap.Load().lists {
-		return e.Reload()
-	}
-	return nil
-}
-
-// wrap has SettingsChanged apply settings/spoa before it answers (#4454): a change of the lists' switch or alias filter
-// rebuilds the tree, any other change leaves it as it is.
+// wrap has SettingsChanged answer once settings/spoa is applied (#4454): a change of the lists' switch or alias filter
+// rebuilds the tree before it answers, any other change leaves it as it is.
 func (e *spoaEngine) wrap(methods map[string]method) {
 	m := methods["SettingsChanged"]
 	call := m.call
 	m.call = func(ctx context.Context, params []byte) (any, error) {
 		res, err := call(ctx, params)
 		if err == nil {
-			snap := e.snap.Load()
-			if lists, _, filter := e.wantedLists(); lists != snap.lists || filter != snap.filter {
-				s := e.Reload()
-				e.logf("spoa follows the settings: lists %t, %d aliases, gen %d (%d v4, %d v6 prefixes)", s.lists, len(s.aliases), s.generation, s.entriesV4, s.entriesV6)
-			}
+			e.follow()
 		}
 		return res, err
 	}

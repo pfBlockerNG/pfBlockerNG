@@ -303,7 +303,7 @@ Protocol, version 1:
 
 | Request | Reply |
 |---|---|
-| `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}, "pfbdns": {...}, "crowdsec": {...}, "spoa": {...}, "events": {...}}, "platform": {"pendingToken": "...", "pendingApply": false}}` |
+| `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}, "pfbdns": {...}, "crowdsec": {...}, "events": {...}, "spoa": {...}}, "platform": {"pendingToken": "...", "pendingApply": false}}` |
 | `{"version": 1, "op": "write", "expectedRevision": N, "settings": {...every projection, every field}, "renamed": {...}}` (`renamed` optional) | `{"version": 1, "revision": M}` |
 
 A write may hold `renamed` (issue #3977): for each value Core's read sanitised, the value stored, as
@@ -1008,7 +1008,10 @@ Parity fixture: `tests/core/fixtures/settings_events_parity.json`.
 
 What Core's one SPOA listener answers from pfBlockerNG's IP lists (issue #4454), published as `settings/spoa`. It is **read-only**: the
 IP page saves it and tells Core (`SettingsChanged`), which rebuilds the lists' tree before it answers when the switch or the alias
-filter changed: no restart. Every Update's end reloads the tree too.
+filter changed: no restart. Any other read of the settings that finds them changed (the maintenance lane's, the one before an
+Update) rebuilds it too. That rebuild names the list files by the feeds of the Update that wrote them: a feeds change waits for
+its Update. An Update's end reads the lists again while they are on, or were on until then; with the lists off nothing is read.
+A tree the settings changed under while it was built is never served.
 
 | Field | Type, default | config.xml (PHP reader `pfb_core_spoa_settings()`) |
 |---|---|---|

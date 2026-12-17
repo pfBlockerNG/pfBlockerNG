@@ -5912,8 +5912,8 @@ function pfb_core_settings(?callable $interfaces = NULL): array {
 	$settings['maintenance'] = pfb_core_maintenance_settings();
 	$settings['pfbdns'] = pfb_core_pfbdns_settings();
 	$settings['crowdsec'] = pfb_core_crowdsec_settings();
-	$settings['spoa'] = pfb_core_spoa_settings();
 	$settings['events'] = pfb_core_events_settings();
+	$settings['spoa'] = pfb_core_spoa_settings();
 	return $settings;
 }
 
