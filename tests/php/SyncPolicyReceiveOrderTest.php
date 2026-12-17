@@ -164,6 +164,35 @@ final class SyncPolicyReceiveOrderTest extends TestCase
 		$this->assertSame([['SettingsChanged', ['pendingApply' => TRUE], ['pfB_DNS_LISTEN_VIP_v4']]], $pending);
 	}
 
+	// issue #4798: a received pfB-DNS switch takes over the Resolver when Core is told, which needs the Resolver hook named by then
+	public function testTheResolverHookIsNamedWhenCoreIsToldOfAReceivedPfbDnsSwitch(): void
+	{
+		$this->seedNode();
+		$this->receive(['pfblockernglistsv4' => ['config' => [0 => self::alpha('Alias_Native')]]]);
+		// Given a receive that turned pfB-DNS on over a running Resolver, in a request that never read the settings into $pfb
+		config_set_path('unbound/enable', '');
+		PfbConfig::write('gen/enable_cb', 'on');
+		PfbConfig::write('dns/pfb_dns', 'on');
+		unset($GLOBALS['pfb']['enable'], $GLOBALS['pfb']['pfb_dns'], $GLOBALS['pfb']['unbound_state']);
+		$this->assertSame('', config_get_path('unbound/python_script', ''), 'before: no hook');
+
+		$seen = [];
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use (&$seen): array {
+			$seen[] = [$method, $params, config_get_path('unbound/python_script')];
+			return ['status' => 200, 'body' => [], 'error' => NULL];
+		};
+		try {
+			// When the receive is done
+			pfblockerng_plugin_xmlrpc_recv_done(NULL);
+		} finally {
+			unset($GLOBALS['pfb_test_core_call']);
+		}
+
+		// Then the hook is named by the time Core is told
+		$pending = array_values(array_filter($seen, static fn (array $call): bool => $call[1] === ['pendingApply' => TRUE]));
+		$this->assertSame([['SettingsChanged', ['pendingApply' => TRUE], 'pfb_core']], $pending);
+	}
+
 	// M2: a suppressed manual sync returns before it announces itself.
 	public function testSuppressedManualSyncReturnsBeforeTheBanner(): void
 	{

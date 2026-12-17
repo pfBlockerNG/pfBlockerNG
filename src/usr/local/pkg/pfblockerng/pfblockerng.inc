@@ -14628,6 +14628,31 @@ function pfb_dns_proxy_listener_directive(string $code): ?array {
 	return NULL;
 }
 
+/**
+ * Name the Outpost's Resolver hook (issue #4303) in this process's copy of config.xml: pfSense's regeneration runs
+ * /var/unbound/<python_script>_include.inc with python off too, so while pfB-DNS serves in Unbound mode the script slot names it, and no
+ * regeneration gives Unbound the port pfB-DNS holds. Core is refused the port without it, so it is named before Core is told (issue
+ * #4798). An administrator's own script stays. Judged by $pfb (pfb_global()).
+ *
+ * @return bool TRUE iff the slot changed: the caller writes config.xml
+ */
+function pfb_dns_resolver_hook_set(): bool {
+	$hook = pfb_dns_proxy_unbound_serves() ? 'pfb_core' : '';
+	$stored = (string) config_get_path('unbound/python_script', '');
+	if (config_path_enabled('unbound', 'python') || $stored === $hook || !in_array($stored, ['', 'pfb_core'], TRUE)) {
+		return FALSE;
+	}
+	config_set_path('unbound/python_script', $hook);
+	return TRUE;
+}
+
+/** pfb_dns_resolver_hook_set(), written: for the Update and the HA receive (the DNS > General save has its own write). */
+function pfb_dns_resolver_hook_write(): void {
+	if (pfb_dns_resolver_hook_set()) {
+		pfb_dns_config_write_failed(write_config("pfBlockerNG: the Outpost's Resolver hook follows pfB-DNS"));
+	}
+}
+
 // Unbound python configuration file. issue #3770: Unbound never loads the DNSBL module (Core's pfB-DNS hosts it), and #4303 removed
 // the upstream observer: Unbound runs no pfBlockerNG python at all, and the script an earlier version stored ('pfb_unbound' or the
 // observer) is removed below. pfB-DNS moves the Resolver at runtime (pfb_core_unbound()), never in config.xml; the python_script slot
@@ -14657,19 +14682,11 @@ function pfb_unbound_python($mode) {
 		}
 	}
 
-	// The Outpost's Resolver hook (issue #4303): pfSense's regeneration runs /var/unbound/<python_script>_include.inc with python off too,
-	// so while pfB-DNS serves in Unbound mode config.xml names it, and no regeneration gives Unbound the port pfB-DNS holds. An admin's own
-	// script stays.
-	$hook = pfb_dns_proxy_unbound_serves() ? 'pfb_core' : '';
-	if ($hook === '') {
+	if (!pfb_dns_proxy_unbound_serves()) {
 		// a refused runtime move stands only while pfB-DNS wants Unbound mode
 		pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
 	}
-	$stored = (string) config_get_path('unbound/python_script', '');
-	if (!config_path_enabled('unbound', 'python') && $stored !== $hook && in_array($stored, ['', 'pfb_core'], TRUE)) {
-		config_set_path('unbound/python_script', $hook);
-		pfb_dns_config_write_failed(write_config('pfBlockerNG: ' . (($hook !== '') ? 'naming' : 'removing') . " the Outpost's Resolver hook"));
-	}
+	pfb_dns_resolver_hook_write();
 
 	if ($mode == 'enabled') {
 		// DNSBL on: pfB-DNS takes its settings and data from Core (#3977); the client metrics permission stays local
@@ -20522,7 +20539,8 @@ function pfblockerng_plugin_xmlrpc_recv_done($unused) {
 	$reason = pfb_quiet_hours_in_window(time(), (string) PfbConfig::read('gen/pfb_quiet_hours')) ? '' : 'outside the apply window';
 	pfb_sync_apply_record('waiting', $reason, $pfb['outpostdir'], TRUE);
 	pfb_mark_pending_changes();
-	pfb_dns_listen_vips_upkeep();	// issue #4798: the received Resolver VIPs are in place before Core serves the received settings
+	pfb_dns_listen_vips_upkeep();	// issue #4798: the received Resolver VIPs and the Resolver hook are in place before Core serves the received settings
+	pfb_dns_resolver_hook_write();
 	// issue #4599: Core reads the received settings and starts the apply inside the apply window, else once it opens. A Core that
 	// is not told now still finds the pending change at its next quarter hour.
 	pfb_core_settings_changed(force: TRUE, pending_apply: TRUE);

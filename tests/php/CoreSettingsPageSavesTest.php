@@ -367,6 +367,37 @@ final class CoreSettingsPageSavesTest extends TestCase
 		    'what Core serves is read after Core was told: ' . json_encode($methods));
 	}
 
+	/** @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>, 2: string, 3: string}> [stored, posted, the hook before, after] */
+	public static function resolverHooks(): array
+	{
+		return [
+			'pfB-DNS turned On'                => [['dns/pfb_dns' => ''], [], '', 'pfb_core'],
+			'pfB-DNS turned Off'               => [['dns/pfb_dns' => 'on'], ['pfb_dns' => NULL], 'pfb_core', ''],
+			'Standalone back to Unbound mode'  => [['dns/pfb_dns' => 'on', 'dns/pfb_dns_mode' => 'standalone'], [], '', 'pfb_core'],
+			'an administrator\'s script stays' => [['dns/pfb_dns' => ''], [], 'mine', 'mine'],
+		];
+	}
+
+	#[DataProvider('resolverHooks')]
+	public function testADnsGeneralSaveNamesTheResolverHookInItsOwnWriteBeforeCoreIsTold(array $stored, array $posted, string $before, string $after): void
+	{
+		// Given pfBlockerNG and the Resolver on, a running Core, and the Resolver's script slot as an earlier state left it
+		$socket = $this->core(self::accepting() + ['GetDNSStatus' => [200, ['instance' => str_repeat('a', 32), 'generation' => 1,
+			'outcome' => ['state' => 'serving', 'generation' => 1], 'status' => ['ready' => TRUE], 'dnsbl' => []]]]);
+		$case = ['core' => ['socket' => $socket], 'coreRuns' => TRUE, 'stored' => $stored, 'post' => $posted,
+			'config' => ['unbound/enable' => '', 'unbound/python_script' => $before, 'installedpackages/pfblockerng/config/0/enable_cb' => 'on']];
+
+		// When DNS > General is saved
+		$result = $this->save('DnsSaveWorker', 'plain', $case);
+
+		// Then config.xml names the hook the Outpost moves the Resolver with (issue #4798: Core takes over at the notice, not at an
+		// Update), in the save's one write, which the notice follows
+		$this->assertSame($before, $result['before']['unbound']['python_script'], 'before the save');
+		$this->assertSame([self::DNS_SAVE], $result['writes']);
+		$this->assertContains('SettingsChanged', $this->methods(), 'Core is told');
+		$this->assertSame($after, $result['disk']['unbound']['python_script']);
+	}
+
 	// ----- W2: DNS > DNSBL -----
 
 	public function testACoreRefusalBlocksTheDnsblSaveAndShowsTheError(): void

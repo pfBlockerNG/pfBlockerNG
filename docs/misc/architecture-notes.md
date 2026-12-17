@@ -318,7 +318,7 @@ takeover and runs the settings adapter's `unbound` op with action `move`. The ta
 held under an exclusive `flock` on `unbound.taken.lock` for as long as the takeover lasts, so a record a crash or a reboot left moves
 nothing) names the interfaces pfB-DNS serves (its plain DNS list and the lists of the TLS transports it serves), Unbound's backend port
 and the loopback address Unbound listens on for pfB-DNS. The Outpost stages its Resolver hook, `go/pfb_outpost/pfb_core_include.inc`,
-as `/var/unbound/pfb_core_include.inc`, and the apply names it as the Resolver's `python_script` (python off), so pfSense's
+as `/var/unbound/pfb_core_include.inc`, and the DNS > General save, the HA receive and the apply name it as the Resolver's `python_script` (python off), so pfSense's
 `services_unbound_configure()` `require_once`s it before every regeneration: the move's own, and pfSense's (boot, a Resolver or Access
 Lists save, an interface event, `rc.newwanip`/`rc.newwanipv6`, OpenVPN changes). While the takeover is live the hook, in that process's
 memory only, sets `active_interface` to pfB-DNS's interfaces and has pfSense's own `unbound_acls_config('/pfb')` write the grants for
@@ -681,7 +681,8 @@ lived in config.xml and Core was started by a boot hook that `unbound/python_scr
 
 **The Outpost's Resolver hook (issue #4303, owner 2026-12-05).** pfSense's `services_unbound_configure()` require_once's
 `/var/unbound/<python_script>_include.inc` before it writes `unbound.conf`, with python off too. While pfB-DNS serves in
-Unbound mode the apply names `pfb_core` there (`pfb_unbound_python()`), and the Outpost stages
+Unbound mode `pfb_dns_resolver_hook_set()` names `pfb_core` there (the DNS > General save in its own write, before Core is told,
+which would refuse the takeover without it; the HA receive; the apply's `pfb_unbound_python()`), and the Outpost stages
 `go/pfb_outpost/pfb_core_include.inc` (embedded in its binary) as `/var/unbound/pfb_core_include.inc`, naming its takeover
 record `/var/run/pfb_core/unbound.taken`. The record holds the takeover the move used (`{interfaces, port, loopback}`: the
 interfaces pfB-DNS serves, Unbound's backend port and its loopback address) for as long as the Outpost has Unbound moved; it

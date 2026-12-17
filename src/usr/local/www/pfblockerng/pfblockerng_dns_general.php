@@ -183,6 +183,10 @@ if ($_POST && isset($_POST['save'])) {
 				}
 				if (!$input_errors) {
 					// The page write goes first: a refused apply write re-reads config.xml, which would drop these unsaved settings.
+					// issue #4798: Core takes over when it is told below, and needs the Resolver hook named by then. Not pfb_global(): it reads
+					// config.xml again, which drops these unsaved settings
+					$pfb['pfb_dns'] = PfbConfig::read('dns/pfb_dns');
+					pfb_dns_resolver_hook_set();
 					$pfb_written = write_config('[pfBlockerNG] save DNS settings');
 					if ($pfb_written !== FALSE && $pfb_written !== -1) {
 						$pfb_applied = pfb_dns_listen_vips_apply();

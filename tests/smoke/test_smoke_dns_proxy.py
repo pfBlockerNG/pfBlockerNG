@@ -659,12 +659,13 @@ def _diagnostics(vm: SmokeVM) -> str:
 def _serve_saved_dns(vm: SmokeVM) -> None:
     """What the DNS > General save does once config.xml holds its settings (#4798): the Update has no pfB-DNS step.
 
-    The Resolver VIPs and advertisements, Core's rc script and the certificate file follow config.xml, and Core is told.
+    The Resolver VIPs, advertisements and hook, Core's rc script and the certificate file follow config.xml, and Core is
+    told.
     """
     _php_ok(
         vm,
         STATUS_BOOTSTRAP
-        + " pfb_dns_listen_vips_upkeep(); pfb_global();\n"
+        + " pfb_dns_listen_vips_upkeep(); pfb_dns_resolver_hook_write(); pfb_global();\n"
         + "if (pfb_dns_proxy_unbound_serves() || pfb_dns_proxy_standalone_serves())\n"
         + "{ pfb_dns_proxy_ensure_running(); }\n"
         + "else { pfb_core_service(); pfb_core_settings_changed(NULL, TRUE); }",
