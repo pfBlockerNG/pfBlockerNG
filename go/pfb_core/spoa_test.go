@@ -268,3 +268,12 @@ func TestTheSameSPOAAddressAgainKeepsHAProxysConnections(t *testing.T) {
 		t.Errorf("HAProxy's check after the same address came again = %+v, %v; want its ACK on the same connection", f, err)
 	}
 }
+
+// WHEN an Update ends or ReloadSPOA is asked while the lists are off THEN nothing is rebuilt: the generation stays where it
+// was, and GetSPOAStatus never shows a reload of lists nothing answers from.
+func TestSPOARefreshLeavesTheListsAloneWhileTheyAreOff(t *testing.T) {
+	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, nil)
+	if s := eng.refresh(); s != nil || eng.status().Generation != 0 {
+		t.Fatalf("refresh with the lists off = %+v, generation %d; want nothing rebuilt", s, eng.status().Generation)
+	}
+}

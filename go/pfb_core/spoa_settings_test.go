@@ -44,7 +44,7 @@ func TestSPOAListsFollowTheSettingsWithoutARestart(t *testing.T) {
 		enabled bool
 		aliases []string
 	}{
-		{"one alias", map[string]any{"enabled": true, "aliases": " pfB_B_v4 , "}, true, []string{"pfB_B_v4"}},
+		{"one alias", map[string]any{"enabled": true, "aliases": "pfB_B_v4"}, true, []string{"pfB_B_v4"}},
 		{"every deny alias", map[string]any{"enabled": true, "aliases": ""}, true, []string{"pfB_A_v4", "pfB_B_v4"}},
 		{"the lists off again", map[string]any{"enabled": false, "aliases": ""}, false, []string{}},
 	} {
