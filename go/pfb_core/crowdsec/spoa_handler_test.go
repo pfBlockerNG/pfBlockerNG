@@ -128,7 +128,7 @@ func TestSPOAHandlerAppSecPassthroughAndFailOpen(t *testing.T) {
 	st := newSPOAState(cfg, nil)
 	b := spoa.NewRadixBuilder[spoaDecision]()
 	b.Insert(netip.MustParsePrefix("198.51.100.1/32"), spoaDecision{Remediation: "ban", Origin: "crowdsec", Scenario: "local"}, false)
-	st.swap(b.Build())
+	st.swap(b.Build(), nil)
 
 	msg := spoa.Message{
 		Name: "pfb-check",

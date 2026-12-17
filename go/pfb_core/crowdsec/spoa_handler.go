@@ -26,7 +26,7 @@ const spoaVar = "crowdsec."
 
 // spoaState holds the atomically swapped decision radix tree, optional AppSec client, and SPOA metrics.
 type spoaState struct {
-	tree   atomic.Pointer[spoa.RadixTree[spoaDecision]]
+	trees  atomic.Pointer[spoaTrees]
 	appSec *appSecClient
 
 	lookups       atomic.Uint64
@@ -38,23 +38,42 @@ type spoaState struct {
 
 func newSPOAState(cfg *Config, log *slog.Logger) *spoaState {
 	st := &spoaState{}
-	st.tree.Store(spoa.NewRadixBuilder[spoaDecision]().Build())
+	st.swap(nil, nil)
 	if cfg != nil && cfg.AppSecURL != "" {
 		st.appSec = newAppSecClient(cfg.AppSecURL, cfg.APIKey, cfg.appSecTimeout, cfg.AppSecFailureAction, log)
 	}
 	return st
 }
 
-// swap replaces the active decision tree atomically without disrupting live SPOA connections.
-func (s *spoaState) swap(tree *spoa.RadixTree[spoaDecision]) {
-	if tree == nil {
-		tree = spoa.NewRadixBuilder[spoaDecision]().Build()
+// spoaTrees are the active bans and captchas, swapped together.
+type spoaTrees struct{ bans, captchas *spoa.RadixTree[spoaDecision] }
+
+// swap replaces the active decision trees (nil: empty) atomically without disrupting live SPOA connections.
+func (s *spoaState) swap(bans, captchas *spoa.RadixTree[spoaDecision]) {
+	empty := spoa.NewRadixBuilder[spoaDecision]().Build()
+	if bans == nil {
+		bans = empty
 	}
-	s.tree.Store(tree)
+	if captchas == nil {
+		captchas = empty
+	}
+	s.trees.Store(&spoaTrees{bans, captchas})
 }
 
 func (s *spoaState) counts() (v4, v6 int) {
-	return s.tree.Load().Counts()
+	t := s.trees.Load()
+	b4, b6 := t.bans.Counts()
+	c4, c6 := t.captchas.Counts()
+	return b4 + c4, b6 + c6
+}
+
+// lookup finds the client's decision: a ban first, then a captcha.
+func (s *spoaState) lookup(ip netip.Addr) (spoaDecision, bool) {
+	t := s.trees.Load()
+	if dec, ok := t.bans.Lookup(ip); ok {
+		return dec, true
+	}
+	return t.captchas.Lookup(ip)
 }
 
 // check answers one SPOA request for the client ip (invalid: the request named none) from the cached LAPI decisions, then, when
@@ -74,7 +93,7 @@ func (s *spoaState) decide(ctx context.Context, ip netip.Addr, msg spoa.Message,
 		return bypass, false
 	}
 
-	if dec, ok := s.tree.Load().Lookup(ip); ok {
+	if dec, ok := s.lookup(ip); ok {
 		actions := []spoa.Action{
 			spoa.SetTxnVar(spoaVar+"remediation", spoa.StringValue(dec.Remediation)),
 			spoa.SetTxnVar(spoaVar+"origin", spoa.StringValue(dec.Origin)),

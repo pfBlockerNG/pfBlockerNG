@@ -47,7 +47,7 @@ func (d *daemon) refreshSPOA() {
 	if d.spoa == nil {
 		return
 	}
-	d.spoa.swap(d.bans.buildSPOATree(d.cfg.APIKey))
+	d.spoa.swap(d.bans.buildSPOATrees(d.cfg.APIKey))
 }
 
 func (d *daemon) tables() [2]string { return [2]string{tableV4, tableV6} }
