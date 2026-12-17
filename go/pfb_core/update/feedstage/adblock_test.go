@@ -12,7 +12,7 @@ import (
 // rule, when the stage parses it in Lenient mode, then the path rule blocks nothing, the hostname and the rule stay, and the
 // same lines without the header (no Adblock rule left either) keep Lenient's host cut.
 func TestAnAdblockFeedIsParsedAsAdblock(t *testing.T) {
-	icann, err := feedparse.LoadICANNTLDs("../../../../src/usr/local/pkg/pfblockerng/dnsbl_psl")
+	icann, err := feedparse.LoadICANNTLDs("../../../../src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestAnAdblockFeedIsParsedAsAdblock(t *testing.T) {
 // it in Lenient mode, then the path line keeps Lenient's host cut and the hostname stays: the list is not parsed as Adblock.
 func TestACustomListIsAdblockOnlyByItsHeader(t *testing.T) {
 	stage, _, source := localStage(t)
-	icann, err := feedparse.LoadICANNTLDs("../../../../src/usr/local/pkg/pfblockerng/dnsbl_psl")
+	icann, err := feedparse.LoadICANNTLDs("../../../../src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl")
 	if err != nil {
 		t.Fatal(err)
 	}

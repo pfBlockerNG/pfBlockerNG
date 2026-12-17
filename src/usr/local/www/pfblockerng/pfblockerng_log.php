@@ -184,13 +184,13 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						),
 			'dnsbl_psl'	=> array('name'		=> 'DNSBL Public Suffix List',
 						'ext'		=> array('dnsbl_psl'),
-						'logdir'	=> '/usr/local/pkg/pfblockerng/',
+						'logdir'	=> PFB_CORE_DIR . '/share/',	// issue #4454: Core's install holds the PSL and SafeSearch
 						'download'	=> TRUE,
 						'clear'		=> FALSE
 						),
 			'dnsbl_safe'	=> array('name'		=> 'DNSBL SafeSearch',
 						'ext'		=> array('pfb_dnsbl*.conf'),
-						'logdir'	=> '/usr/local/pkg/pfblockerng/',
+						'logdir'	=> PFB_CORE_DIR . '/share/',
 						'download'	=> TRUE,
 						'clear'		=> FALSE
 						),

@@ -34,7 +34,7 @@ var dnsblHexRE = regexp.MustCompile(`^(?:[0-9a-f]{2})+$`)
 // corpusICANN is the ICANN TLD set of the shipped dnsbl_psl, which the retired PHP runner read too (pfb_psl_icann_tlds()). It is
 // read on first use, from the package folder: a helper process of this test binary runs elsewhere and never needs it.
 var corpusICANN = sync.OnceValue(func() *ICANNTLDs {
-	t, err := LoadICANNTLDs("../../../src/usr/local/pkg/pfblockerng/dnsbl_psl")
+	t, err := LoadICANNTLDs("../../../src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl")
 	if err != nil {
 		panic(err)
 	}

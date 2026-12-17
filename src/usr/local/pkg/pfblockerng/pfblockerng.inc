@@ -815,11 +815,6 @@ $pfb['unbound_py_vip']	= '/var/unbound/pfb_py_vip';		// issue #4053: retired VIP
 $pfb['unbound_py_top1m']= '/var/unbound/pfb_py_top1m.txt';	// issue #1542: retired TOP1M sidecar (#4449), removed with the raw set
 $pfb['unbound_py_rawdir']= '/var/unbound/pfb_py_raw';		// #1357: basename for immutable per-feed raw generations
 
-$pfb['dnsbl_safesearch']		= '/usr/local/pkg/pfblockerng/pfb_dnsbl.safesearch.conf';
-$pfb['dnsbl_youtube_restrict']		= '/usr/local/pkg/pfblockerng/pfb_dnsbl.youtube_restrict.conf';
-$pfb['dnsbl_youtube_restrictmoderate']	= '/usr/local/pkg/pfblockerng/pfb_dnsbl.youtube_restrictmoderate.conf';
-$pfb['dnsbl_doh']			= '/usr/local/pkg/pfblockerng/pfb_dnsbl.doh.conf';
-
 // tmp files
 $pfb['geoip_tmp']		= '/tmp/pfb_continent';
 
@@ -3493,7 +3488,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	    // issue #4450: Core logs in its own folder, and moves there the logs an earlier install kept in the package's
 	    'log-dir' => $pfb['corelogdir'], 'log-from' => $pfb['logdir'],
 	    // issue #4450: Core's ASN table is its own, started from the one the package ships
-	    'pkg-dir' => '/usr/local/pkg/pfblockerng', 'asn-table' => '/usr/local/share/pfb_core/pfblockerng_asn.txt',
+	    'asn-table' => '/usr/local/share/pfb_core/pfblockerng_asn.txt',
 	    'asn-table-seed' => '/usr/local/www/pfblockerng/pfblockerng_asn.txt'] as $flag => $path) {
 		$loopFlags .= " --{$flag} " . escapeshellarg($path);
 	}

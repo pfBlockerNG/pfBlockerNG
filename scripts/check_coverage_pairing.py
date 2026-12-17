@@ -47,7 +47,7 @@ _FIX_HINT = (
 _DATA_ONLY = frozenset(
     {
         # Public Suffix List snapshot; regenerated weekly by psl-refresh.yml.
-        "src/usr/local/pkg/pfblockerng/dnsbl_psl",
+        "src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl",
         # Vendored-asset digest manifest; guarded by its own webassets drift job.
         "src/usr/local/www/pfblockerng/vendor/codemirror/MANIFEST.sha256",
     }

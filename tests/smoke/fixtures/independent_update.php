@@ -38,13 +38,13 @@ function api(string $dir, string $method, array $body = []): array {
 	return [$status, is_string($text) ? json_decode($text, TRUE) : NULL];
 }
 function start_core(string $binary, string $dir): mixed {
-	foreach (['resources', 'db', 'geoip', 'pkg'] as $sub) {
+	foreach (['resources', 'db', 'geoip'] as $sub) {
 		@mkdir("$dir/$sub", 0700);
 	}
 	// The Core Updater loop runs the --update-cmd program as the Outpost apply, through the holder that keeps the Update lock
 	$core = proc_open([$binary, '--socket', "$dir/run/api.sock", '--state-dir', "$dir/state",
 		'--update-cmd', "$dir/update.sh", '--update-loop', '--resource-dir', "$dir/resources", '--db-dir', "$dir/db",
-		'--geoip-dir', "$dir/geoip", '--pkg-dir', "$dir/pkg", '--allow-uid', '0'],
+		'--geoip-dir', "$dir/geoip", '--allow-uid', '0'],
 		[0 => ['file', '/dev/null', 'r'], 1 => ['file', "$dir/core.log", 'a'], 2 => ['file', "$dir/core.log", 'a']], $pipes);
 	demand(is_resource($core), 'Core spawn failed');
 	until(static fn() => api($dir, 'GetVersion')[0] === 200, 'Core API readiness');

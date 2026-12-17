@@ -2566,7 +2566,7 @@ $tld_wildcard_text = 'Block listed domains and their subdomains. '
 		A Domain listed at its <strong>registrable domain</strong> is wildcard blocked (Block all sub-Domains).<br />
 		A Domain that is itself a <strong>public suffix</strong> is <strong>never</strong> wildcard blocked (blocking it would block every registrant under it).<br />
 		A Domain listed <strong>deeper</strong> than its registrable domain stays an exact block (only that specific name).<br />
-		The Public Suffix List authority can be found in <code>/usr/local/pkg/pfblockerng/dnsbl_psl</code><br /><br />
+		The Public Suffix List authority can be found in <code>/usr/local/pkg/pfblockerng/core/share/dnsbl_psl</code><br /><br />
 
 		To exclude a suffix or domain from wildcard expansion, add it to the <strong>TLD Exclusion List</strong>; explicitly listed names stay blocked.<br /><br />
 		<strong>Note:</strong>

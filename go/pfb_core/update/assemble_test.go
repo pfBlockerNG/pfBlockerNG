@@ -370,7 +370,7 @@ func (fx *loopFixture) reply(t *testing.T) {
 
 func (fx *loopFixture) loop() *Loop {
 	return &Loop{SettingsCmd: fx.adapter, ResourceDir: fx.store, FeedLocalDirs: []string{fx.src}, DBDir: fx.db,
-		GeoIPDir: fx.geoip, LogDir: fx.logs, PkgDir: fx.pkg, ASNTable: filepath.Join(fx.root, "pfblockerng_asn.txt")}
+		GeoIPDir: fx.geoip, LogDir: fx.logs, ShareDir: fx.pkg, ASNTable: filepath.Join(fx.root, "pfblockerng_asn.txt")}
 }
 
 func (fx *loopFixture) storeOf() *resources.Store { return resources.Open(fx.store) }

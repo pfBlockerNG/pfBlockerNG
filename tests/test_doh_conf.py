@@ -25,7 +25,7 @@ import re
 from pathlib import Path
 
 _ROOT = Path(__file__).parent.parent
-_CONF = _ROOT / "src" / "usr" / "local" / "pkg" / "pfblockerng" / "pfb_dnsbl.doh.conf"
+_CONF = _ROOT / "src" / "usr" / "local" / "pkg" / "pfblockerng" / "core" / "share" / "pfb_dnsbl.doh.conf"
 _DNSBL_PHP = _ROOT / "src" / "usr" / "local" / "www" / "pfblockerng" / "pfblockerng_dnsbl.php"
 
 _YANDEX_REAL_HOSTS = {

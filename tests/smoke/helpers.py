@@ -2637,7 +2637,7 @@ def restart_pfb_dns_if_hosting_dnsbl(vm: SmokeVM, *, timeout: float = 60.0) -> b
 
 # The package's SafeSearch list the Core Updater builds dnsbl/safesearch from while SafeSearch is on, and the copy
 # :func:`inject_safesearch_cname_entries` keeps of it for :func:`restore_safesearch_source`.
-SS_SOURCE = "/usr/local/pkg/pfblockerng/pfb_dnsbl.safesearch.conf"
+SS_SOURCE = "/usr/local/pkg/pfblockerng/core/share/pfb_dnsbl.safesearch.conf"
 SS_SOURCE_SAVED = f"{SS_SOURCE}.smoke-saved"
 
 
