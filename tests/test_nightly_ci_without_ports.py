@@ -99,7 +99,7 @@ def test_build_pkg_linux_builds_a_release_line_from_the_named_ports_checkout(tmp
 def test_nightly_snapshot_plans_rows_without_dependency_packages(tmp_path: Path) -> None:
     """The plan's rows carry no extra_pkgs, so each result's empty dep_artifacts matches its row; each BUILD row is
     planned once per architecture pfBlockerNG builds (#4322), ROUTE rows stay arch-less."""
-    run = _step(_workflow("nightly.yml"), "prepare", "Resolve pinned source, Ports, and live matrices")["run"]
+    run = _step(_workflow("nightly.yml"), "prepare", "Resolve pinned source and live matrices")["run"]
     lines = run.splitlines()
     strip = [line for line in lines if ".extra_pkgs = []" in line]
     payload = next(index for index, line in enumerate(lines) if line.strip().startswith("MATRIX_PAYLOAD="))
@@ -116,9 +116,9 @@ def test_nightly_snapshot_plans_rows_without_dependency_packages(tmp_path: Path)
         env=env,
         capture_output=True,
         text=True,
-        check=True,
     )
 
+    assert completed.returncode == 0, completed.stderr
     route = [{**row, "extra_pkgs": []} for row in rows]
     build = [{**row, "arch": arch} for row in route for arch in pfb_pkg.ARCH_TRIPLETS]
     assert [json.loads(line) for line in completed.stdout.splitlines()] == [build, route]

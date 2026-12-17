@@ -261,7 +261,10 @@ def validate_build_record(
         raise _record_error("record must be an object")
     _json_safe(record)
     keys = set(record)
-    missing = sorted((_RECORD_FIELDS - {"dependency_builder"}) - keys)
+    optional = {"dependency_builder"}
+    if record.get("channel") == "nightly":
+        optional.add("freebsd_ports_sha")  # built from packaging/, no ports tree (#4322)
+    missing = sorted((_RECORD_FIELDS - optional) - keys)
     unknown = sorted(keys - _RECORD_FIELDS)
     if missing or unknown:
         raise _record_error(f"exact fields required (missing={missing}, unknown={unknown})")
@@ -284,11 +287,12 @@ def validate_build_record(
         raise _record_error("matrix_row.py_flavor does not match py_flavor")
 
     source_sha = record["source_sha"]
-    ports_sha = record["freebsd_ports_sha"]
     if not isinstance(source_sha, str) or not _RECORD_SHA.fullmatch(source_sha):
         raise _record_error("source_sha must be lowercase 40- or 64-character hex")
-    if not isinstance(ports_sha, str) or not _RECORD_PORTS_SHA.fullmatch(ports_sha):
-        raise _record_error("freebsd_ports_sha must be lowercase 40-character hex")
+    if "freebsd_ports_sha" in record:
+        ports_sha = record["freebsd_ports_sha"]
+        if not isinstance(ports_sha, str) or not _RECORD_PORTS_SHA.fullmatch(ports_sha):
+            raise _record_error("freebsd_ports_sha must be lowercase 40-character hex")
     epoch = record["source_date_epoch"]
     if type(epoch) is not int or epoch < 0:
         raise _record_error("source_date_epoch must be a non-negative integer")

@@ -21,11 +21,12 @@ Stable, Testing, Edge may share release line. For prerelease tag: `Z == 0` selec
 
 Nightly independent of Stable, Testing, Edge. Every scheduled or manual invocation builds one snapshot. Use UTC `YYYYMMDDHHMMSS.<7-character source SHA>`. Failed runs stay failed; dispatch another when wanted. No counter, deduplication, or durable state exists. Identity include:
 
-- source SHA;
-- FreeBSD-ports SHA; and
+- source SHA; and
 - matrix/dependency digest.
 
-Ports recipe static: publication must not make routine version commit. Nightly have no target final, no PORTEPOCH. Timestamped Nightly versions intentionally outrank semantic releases; reverse movement = explicit repo-qualified downgrade, never inferred fallback.
+Nightly builds from `packaging/` and pins no FreeBSD-ports commit (#4322).
+
+Nightly `packaging/nightly/` static: publication must not make routine version commit. Nightly have no target final, no PORTEPOCH. Timestamped Nightly versions intentionally outrank semantic releases; reverse movement = explicit repo-qualified downgrade, never inferred fallback.
 
 ## Publication boundaries
 
@@ -43,7 +44,7 @@ Self-hosted catalog keep exact package identity, record channel metadata outside
 
 ### Cutting a new `release/X.Y` from `devel`
 
-Each line's CI builds with the ports recipe that tracks it, set by defaults in the branch's own files (#3825): `devel` says `nightly`, a release line says `edge`. A branch cut from `devel` inherits `nightly`, so its first commit switches every default to `edge`:
+Each line's CI builds the channel set by defaults in the branch's own files (#3825): `devel` says `nightly`, built from `packaging/nightly/` with no ports recipe (#4322); a release line says `edge`, built from its ports recipe. A branch cut from `devel` inherits `nightly`, so its first commit switches every default to `edge`:
 
 - `.github/workflows/build-pkg-linux.yml`: both `channel` input defaults.
 - `channel:` passed by `smoke.yml`, `ui-tests.yml`, `build-image.yml`; in `smoke-single.yml`, its call-only `channel` input default and the `build-pkg` job's `|| 'nightly'` dispatch fallback, but not the nightly-`.pkg` step's `== 'nightly'` comparison, which must keep building the nightly package (`pkg-tagged-ingest.yml` passes the tag's channel, #4315).

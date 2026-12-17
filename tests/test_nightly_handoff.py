@@ -11,7 +11,6 @@ import pytest
 from scripts import nightly_provenance as np
 
 SOURCE_SHA = "a" * 40
-PORTS_SHA = "b" * 40
 VERSION = f"20260814153045.{SOURCE_SHA[:7]}"
 DEPENDENCY_BUILDER = {
     "python": "3.11.15",
@@ -48,7 +47,6 @@ def _record(row: dict[str, object]) -> dict[str, object]:
     return np.make_build_record(
         pkg_version=VERSION,
         source_sha=SOURCE_SHA,
-        ports_sha=PORTS_SHA,
         matrix_row=row,
         source_date_epoch=1_800_000_000,
         dependency_builder=DEPENDENCY_BUILDER,
@@ -84,7 +82,6 @@ def _call_handoff(
         route_rows=route_rows or [_row(ci=True)],
         results=results,
         source_sha=SOURCE_SHA,
-        ports_sha=PORTS_SHA,
         tools_sha="e" * 40,
         matrix_sha="d" * 40,
         matrix_digest="c" * 64,
@@ -113,8 +110,27 @@ def test_handoff_accepts_complete_build_and_route_rows() -> None:
         separators=(",", ":"),
     ).encode()
     nested_digest = sha256(handoff_inputs).hexdigest()
-    expected_digest = sha256("\0".join((SOURCE_SHA, PORTS_SHA, nested_digest)).encode("ascii")).hexdigest()
+    # pfBlockerNG/pkg's publish_nightly.py recomputes these same bytes; Nightly names no ports commit (#4322).
+    expected_digest = sha256("\0".join((SOURCE_SHA, nested_digest)).encode("ascii")).hexdigest()
     assert handoff["input_digest"] == expected_digest
+    # The exact field set pfBlockerNG/pkg's publish_nightly.py accepts (_HANDOFF_FIELDS).
+    assert set(handoff) == {
+        "schema",
+        "kind",
+        "run_id",
+        "source_ref",
+        "pkg_version",
+        "input_digest",
+        "source_sha",
+        "tools_sha",
+        "matrix_sha",
+        "matrix_digest",
+        "source_date_epoch",
+        "dependency_builder",
+        "build_matrix",
+        "route_matrix",
+        "builds",
+    }
     assert handoff["source_date_epoch"] == 1_800_000_000
     assert handoff["dependency_builder"] == DEPENDENCY_BUILDER
     assert handoff["tools_sha"] == "e" * 40

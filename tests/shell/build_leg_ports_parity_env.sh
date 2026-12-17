@@ -76,8 +76,8 @@ Describe 'build-leg.sh real Ports parity'
     git clone -q --shared "$PFB_ROOT" "$source_checkout" || return 1
     git -C "$source_checkout" checkout -q "$source_sha" || return 1
     if [ "$PARITY_CHANNEL" = nightly ]; then
-      # Nightly reads packaging/nightly from the source; the record still carries a ports SHA.
-      ports_sha=0000000000000000000000000000000000000000
+      # Nightly reads packaging/nightly from the source; its record names no ports commit (#4322).
+      ports_sha=
       definition="${source_checkout}/packaging/nightly/package.json"
       set --
     else
@@ -188,7 +188,6 @@ record = {
     "native_recipe_identity": recipe_var("PORTNAME"),
     "emitted_identity": "pfSense-pkg-pfBlockerNG",
     "matrix_row": row,
-    "freebsd_ports_sha": ports_sha,
     "route": f"{channel}/{variant.lower()}-{parts[0]}.{parts[1]}",
     "source_date_epoch": 1780000000,
     "dependency_builder": {
@@ -202,6 +201,8 @@ record = {
     },
     "build_input_digest": "",
 }
+if channel != "nightly":
+    record["freebsd_ports_sha"] = ports_sha
 record["build_input_digest"] = build_input_digest(record)
 Path(path).write_text(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
 print(version)
