@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/netip"
 	"testing"
 	"time"
@@ -85,7 +84,7 @@ func TestTheLastBouncerAnswersTheSPOAWhileTheNextIsStarted(t *testing.T) {
 // bouncer off or refused, which empties the tables (#4805).
 func TestTheLastBouncerStopsAnsweringTheSPOA(t *testing.T) {
 	with := func(name string, v any) map[string]any {
-		values := maps.Clone(spoaBouncerOn("https://lapi.test/"))
+		values := spoaBouncerOn("https://lapi.test/")
 		values[name] = v
 		return values
 	}
@@ -121,14 +120,13 @@ func TestTheLastBouncerStopsAnsweringTheSPOA(t *testing.T) {
 				}
 				h.failStarts(true, tc.err)
 				h.set(tc.values, tc.enabled)
-				tries := 0
-				// a start of the settings before the change may still fail first
-				for e := ""; e != "flush"; {
-					if e = h.next(); e == tc.event && !h.answers() {
+				for range 20 { // a start of the settings before the change may still fail first
+					e := h.next()
+					if e == tc.event && !h.answers() {
 						return
 					}
-					if tries++; tries == 20 {
-						break
+					if e == "flush" {
+						break // the host waits now
 					}
 				}
 				t.Fatalf("the last bouncer still answers the SPOA after the change (%s)", tc.name)
