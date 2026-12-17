@@ -2,7 +2,7 @@
 	"schema": 1,
 	"contract": "update-command-version-2",
 	"about": [
-		"Issue #4037 (slice 8a): the version 2 request the Core Updater writes on the update command's stdin and the result lines the Outpost apply writes on fd 3 (docs/misc/core-api-protocol.md, 'Update command, version 2'). Not used in production yet: Core's worker writes version 1 until #4038.",
+		"Issue #4037 (slice 8a): the version 2 request the Core Updater writes on the update command's stdin and the result lines the Outpost apply writes on fd 3 (docs/misc/core-api-protocol.md, 'Update command, version 2'). Production Core writes version 2.",
 		"tests/php/CoreUpdateV2ContractTest.php runs every row against pfb_core_update_v2_request(), pfb_core_update_v2_alias() and pfb_core_update_v2_result(). #4038 runs the same file from Go when it writes the requests and reads the results: every accepted request must be one its request type writes or decodes, every result line one its reader parses with the same values, and no refused report may be a line it accepts.",
 		"A request row gives its stdin as 'request' (a JSON value, written as JSON) or as 'stdin': a string, or a list of parts joined in order, each a string or {repeat, times}: the string written times times, every '{i}' in it replaced by the repetition's index from 0.",
 		"A request row's verdict is 'accepted' (the normal form the validator returns), 'acceptedCounts' (the lengths of its lists, for a row too large to spell out) or 'refused' (the reason, word for word). A result row gives 'report' and either 'line', the exact bytes written, or 'refused'.",
@@ -1093,6 +1093,41 @@
 			}
 		},
 		{
+			"id": "issue-message-separators-trimmed",
+			"description": "Space separators other than the space (no-break space, ideographic space) are trimmed at both ends, and kept between words.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"issues": [
+					{
+						"resource": "r",
+						"stage": "parse",
+						"code": "c",
+						"message": "\u00a0\u3000a\u00a0b\u3000\u00a0"
+					}
+				]
+			},
+			"accepted": {
+				"trigger": "manual",
+				"scope": "both",
+				"pendingToken": null,
+				"pendingOutsideWindow": false,
+				"reload": false,
+				"lifecycle": null,
+				"resources": [],
+				"removed": [],
+				"dnsbl": null,
+				"issues": [
+					{
+						"resource": "r",
+						"stage": "parse",
+						"code": "c",
+						"message": "a\u00a0b"
+					}
+				]
+			}
+		},
+		{
 			"id": "issue-message-in-a-request-of-1-mib",
 			"description": "A request of exactly 1,048,576 bytes is accepted; its message of nearly 1 MiB of markup is cut to 1,024 bytes of text.",
 			"stdin": [
@@ -1209,6 +1244,23 @@
 			"stdin": "{\"version\":2,\"trigger\":\"apply\",\"trigger\":\"manual\"}",
 			"accepted": {
 				"trigger": "manual",
+				"scope": "both",
+				"pendingToken": null,
+				"pendingOutsideWindow": false,
+				"reload": false,
+				"lifecycle": null,
+				"resources": [],
+				"removed": [],
+				"dnsbl": null,
+				"issues": []
+			}
+		},
+		{
+			"id": "duplicate-key-number-out-of-range",
+			"description": "A number too large for a float reads as one (INF): the key's last value is read, as of any other key.",
+			"stdin": "{\"version\":2,\"trigger\":1e999,\"trigger\":\"apply\"}",
+			"accepted": {
+				"trigger": "apply",
 				"scope": "both",
 				"pendingToken": null,
 				"pendingOutsideWindow": false,
@@ -1379,6 +1431,12 @@
 			"refused": "the request has the unknown field \"force\""
 		},
 		{
+			"id": "unknown-field-number-out-of-range",
+			"description": "An unknown field whose value is a number too large for a float is refused as an unknown field.",
+			"stdin": "{\"version\":2,\"trigger\":\"manual\",\"x\":1e999999}",
+			"refused": "the request has the unknown field \"x\""
+		},
+		{
 			"id": "unknown-field-feeds",
 			"description": "feeds belongs to version 1.",
 			"request": {
@@ -1387,6 +1445,12 @@
 				"feeds": []
 			},
 			"refused": "the request has the unknown field \"feeds\""
+		},
+		{
+			"id": "unknown-field-repeated",
+			"description": "Of unknown fields, the first named is the one that appears first; a repeated one keeps its first place.",
+			"stdin": "{\"version\":2,\"trigger\":\"manual\",\"x\":1,\"y\":1,\"x\":2}",
+			"refused": "the request has the unknown field \"x\""
 		},
 		{
 			"id": "trigger-missing",
@@ -1474,6 +1538,23 @@
 				"trigger": "manual",
 				"pendingToken": "0123\n4567"
 			},
+			"accepted": {
+				"trigger": "manual",
+				"scope": "both",
+				"pendingToken": null,
+				"pendingOutsideWindow": false,
+				"reload": false,
+				"lifecycle": null,
+				"resources": [],
+				"removed": [],
+				"dnsbl": null,
+				"issues": []
+			}
+		},
+		{
+			"id": "token-number-out-of-range",
+			"description": "A token that is a number too large for a float. It is read as no token, as a token outside its rule is.",
+			"stdin": "{\"version\":2,\"trigger\":\"manual\",\"pendingToken\":1e999}",
 			"accepted": {
 				"trigger": "manual",
 				"scope": "both",
@@ -3260,6 +3341,12 @@
 					]
 				}
 			},
+			"refused": "dnsbl.groups[0].entries is not a non-negative integer"
+		},
+		{
+			"id": "dnsbl-group-entries-out-of-range",
+			"description": "Group entries of a number too large for a float.",
+			"stdin": "{\"version\":2,\"trigger\":\"manual\",\"dnsbl\":{\"generation\":\"1\",\"groups\":[{\"name\":\"Ads\",\"entries\":1e400,\"changed\":false}]}}",
 			"refused": "dnsbl.groups[0].entries is not a non-negative integer"
 		},
 		{

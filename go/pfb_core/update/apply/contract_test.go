@@ -293,10 +293,11 @@ func decodeAny(t *testing.T, raw []byte) any {
 // The accepted rows Core does not write, each with what Core writes instead or why it refuses: Core writes a subset of what
 // the validator accepts. A row joining or leaving this list is a change of what Core writes.
 var notWrittenByCore = map[string]string{
-	"generation-strings-kept":     "Core writes a generation as its decimal number",
-	"generation-of-20-characters": "Core writes a generation as its decimal number",
-	"scope-dnsbl-with-an-ip-set":  "a dnsbl scope lists DNSBLIP's sets alone",
-	"scope-ip-with-dnsbl":         "an ip scope carries no dnsbl object",
+	"generation-strings-kept":           "Core writes a generation as its decimal number",
+	"generation-of-20-characters":       "Core writes a generation as its decimal number",
+	"scope-dnsbl-with-an-ip-set":        "a dnsbl scope lists DNSBLIP's sets alone",
+	"scope-ip-with-dnsbl":               "an ip scope carries no dnsbl object",
+	"duplicate-key-number-out-of-range": "not a request Core's types hold",
 }
 
 // The accepted rows Core writes in another normal form than the row's: Core writes an issue's message as BoundedText, which the
@@ -306,6 +307,7 @@ var writtenOtherwise = map[string]struct{ reason, message string }{
 	"issue-message-cut-on-a-character": {"the apply keeps valid UTF-8 text; Core writes printable ASCII, each run of other bytes one space", "a"},
 	"issue-message-format-character": {"the apply removes a format character; Core writes it as a space (\\p{Cf} differs by Unicode version between PCRE and Go)",
 		"zero width"},
+	"issue-message-separators-trimmed": {"the apply keeps valid UTF-8 text; Core writes printable ASCII, each run of other bytes one space", "a b"},
 }
 
 // The rows Core writes byte for byte as the fixture holds them: the rows of #4038 that show what Core writes.
@@ -441,7 +443,7 @@ var issuesNormalisedByCore = []string{"over-1-mib", "ten-mib", "issues-4097", "i
 // token as the row holds it: the token is the platform's, and Core hands back what the settings read gave it. The apply reads
 // such a token as none and replaces it in the marker by a fresh mark (owner, 2026-11-23, #4263).
 var tokenHandedBackByCore = []string{"token-empty", "token-65", "token-line-break", "token-trailing-line-feed", "token-nul",
-	"token-space", "token-non-ascii", "token-number"}
+	"token-space", "token-non-ascii", "token-number", "token-number-out-of-range"}
 
 // WHEN Core is asked to write the request of each refused row THEN its writer refuses it, or its types cannot hold it, or the
 // row's fault is only in its issues and Core writes them in the normal form the apply accepts.
@@ -499,8 +501,8 @@ func TestTheTokenRowsAreReadAsNoToken(t *testing.T) {
 			continue
 		}
 		var m map[string]json.RawMessage
-		if err := json.Unmarshal(row.Request, &m); err != nil || m["pendingToken"] == nil {
-			t.Errorf("%s: not a request with a token: %s", id, row.Request)
+		if err := json.Unmarshal(input(t, row), &m); err != nil || m["pendingToken"] == nil {
+			t.Errorf("%s: not a request with a token: %s", id, input(t, row))
 			continue
 		}
 		delete(m, "pendingToken")

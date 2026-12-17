@@ -20,9 +20,9 @@ const (
 	Version    = 2       // the protocol version of the request and of each result line
 	MaxRequest = 1 << 20 // the bytes of a request the apply reads
 	MaxIDs     = 2048    // the ids of a request's resources and removed together, and of a result's applied, removed and failed
-	maxEntries = 4096    // the entries of any one list
-	maxMessage = 1024    // the bytes of an issue's message as the apply keeps it
-	maxField   = 256     // the bytes of an issue's resource and code
+	MaxEntries = 4096    // the entries of any one list
+	MaxMessage = 1024    // the bytes of an issue's message as the apply keeps it
+	MaxField   = 256     // the bytes of an issue's resource and code
 )
 
 // leftOut is the issue Core writes last when it leaves issues out to fit the request: n of them were.
@@ -94,9 +94,10 @@ type wireRequest struct {
 	Issues               []Issue         `json:"issues,omitempty"`
 }
 
-// pkgOps are the package operations a lifecycle names (hooks.PkgOps, the apply's pfb_resync_lifecycle_read()): a copy,
-// since importing hooks here would cycle through starscript and ipset, whose tests import this package.
-var pkgOps = []string{"install", "upgrade", "reinstall", "delete"}
+// PkgOps are the package operations a lifecycle names (hooks.PkgOps, the apply's pfb_resync_lifecycle_read()): a copy,
+// since importing hooks here would cycle through starscript and ipset, whose tests import this package. Each call returns a
+// fresh list, so no caller can change another's.
+func PkgOps() []string { return []string{"install", "upgrade", "reinstall", "delete"} }
 
 type wireLifecycle struct {
 	Lifecycle string `json:"lifecycle"`
@@ -194,12 +195,12 @@ func Encode(r Request) ([]byte, error) {
 	if len(out) > MaxRequest {
 		return nil, fmt.Errorf("the request is %d bytes without its issues, over the %d the apply reads", len(out), MaxRequest)
 	}
-	issues := make([]Issue, min(len(r.Issues), maxEntries)) // at most the first maxEntries are normalised: more never fit
+	issues := make([]Issue, min(len(r.Issues), MaxEntries)) // at most the first MaxEntries are normalised: more never fit
 	for i, is := range r.Issues[:len(issues)] {
 		issues[i] = Issue{Resource: field(is.Resource), Stage: is.Stage, Code: field(is.Code), Message: BoundedText(is.Message)}
 	}
 	w.Issues = issues
-	if out := w.mustEncode(); len(r.Issues) <= maxEntries && len(out) <= MaxRequest {
+	if out := w.mustEncode(); len(r.Issues) <= MaxEntries && len(out) <= MaxRequest {
 		return out, nil
 	}
 	// the first n issues and the count of the rest: the request grows with n, so the largest n that fits is found by bisection
@@ -207,7 +208,7 @@ func Encode(r Request) ([]byte, error) {
 		w.Issues = append(slices.Clip(issues[:n]), leftOut(len(r.Issues)-n))
 		return w.mustEncode()
 	}
-	if n := sort.Search(min(len(issues), maxEntries-1)+1, func(n int) bool { return len(with(n)) > MaxRequest }) - 1; n >= 0 {
+	if n := sort.Search(min(len(issues), MaxEntries-1)+1, func(n int) bool { return len(with(n)) > MaxRequest }) - 1; n >= 0 {
 		return with(n), nil
 	}
 	w.Issues = nil
@@ -239,9 +240,9 @@ func (w wireRequest) mustEncode() []byte {
 // form: a run of non-ASCII bytes becomes one space, where the apply itself would keep valid UTF-8; what it guarantees is that
 // the apply leaves the result unchanged. Each run of bytes outside printable ASCII is made one space, spaces trimmed at both ends, cut to 1024 bytes and trimmed again.
 func BoundedText(s string) string {
-	b := make([]byte, 0, min(len(s), maxMessage+1))
+	b := make([]byte, 0, min(len(s), MaxMessage+1))
 	run := false // within a run of other bytes, already one space
-	for i := 0; i < len(s) && len(b) <= maxMessage; i++ {
+	for i := 0; i < len(s) && len(b) <= MaxMessage; i++ {
 		switch c := s[i]; {
 		case len(b) == 0 && (c <= 0x20 || c > 0x7e): // trimmed at the start: the cut counts from the first character
 		case c >= 0x20 && c <= 0x7e:
@@ -250,7 +251,7 @@ func BoundedText(s string) string {
 			b, run = append(b, ' '), true
 		}
 	}
-	return strings.TrimRight(string(b[:min(len(b), maxMessage)]), " ")
+	return strings.TrimRight(string(b[:min(len(b), MaxMessage)]), " ")
 }
 
 // field is an issue's resource or code as the apply takes it: 1 to 256 printable ASCII characters.
@@ -258,7 +259,7 @@ func field(s string) string {
 	if s == "" {
 		return "unknown"
 	}
-	b := []byte(s[:min(len(s), maxField)])
+	b := []byte(s[:min(len(s), MaxField)])
 	for i, c := range b {
 		if c < 0x20 || c > 0x7e {
 			b[i] = '?'
@@ -289,15 +290,15 @@ func (r Request) check() error {
 		return errors.New("a dnsbl scope lists DNSBLIP's sets alone")
 	case r.Scope == "ip" && r.DNSBL != nil:
 		return errors.New("an ip scope carries no dnsbl object")
-	case r.Lifecycle != "" && (r.Lifecycle != "install" || r.PkgOp != "" && !slices.Contains(pkgOps, r.PkgOp)),
+	case r.Lifecycle != "" && (r.Lifecycle != "install" || r.PkgOp != "" && !slices.Contains(PkgOps(), r.PkgOp)),
 		r.Lifecycle == "" && r.PkgOp != "":
 		return fmt.Errorf("the lifecycle %q with pkgOp %q is not an install lifecycle", r.Lifecycle, r.PkgOp)
-	case len(r.Resources) > maxEntries || len(r.Removed) > maxEntries || len(r.Resources)+len(r.Removed) > MaxIDs:
+	case len(r.Resources) > MaxEntries || len(r.Removed) > MaxEntries || len(r.Resources)+len(r.Removed) > MaxIDs:
 		return fmt.Errorf("resources and removed hold more than %d ids together", MaxIDs)
 	}
 	seen := map[string]bool{}
 	claim := func(id string) error {
-		if !handled(id) {
+		if !Handled(id) {
 			return fmt.Errorf("%q is not an id the apply loads", id)
 		}
 		if seen[id] {
@@ -320,8 +321,8 @@ func (r Request) check() error {
 		}
 	}
 	if r.DNSBL != nil {
-		if len(r.DNSBL.Groups) > maxEntries {
-			return fmt.Errorf("the DNSBL holds more than %d groups", maxEntries)
+		if len(r.DNSBL.Groups) > MaxEntries {
+			return fmt.Errorf("the DNSBL holds more than %d groups", MaxEntries)
 		}
 		names := map[string]bool{}
 		for _, g := range r.DNSBL.Groups {
@@ -365,8 +366,8 @@ func (res Resource) check() error {
 	return nil
 }
 
-// handled reports whether id is one a request may name: the geo-catalog, or an id that maps to an alias.
-func handled(id string) bool {
+// Handled reports whether id is one a request may name: the geo-catalog, or an id that maps to an alias.
+func Handled(id string) bool {
 	_, ok := Alias(id)
 	return id == "geo-catalog" || ok
 }
