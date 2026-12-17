@@ -44,7 +44,6 @@ type server struct {
 	peerUID func(*net.UnixConn) (uint32, error)
 	nft     func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) // runs nft with args and stdin: its output
 	logf    func(string, ...any)
-	after   func(time.Duration) <-chan time.Time
 	waiting func()                                              // an operation found the set lock held and waits for it
 	watch   func(ctrl *net.UnixConn, cancel context.CancelFunc) // calls cancel once Core hangs up ctrl
 	ops     turn.Queue
@@ -55,7 +54,7 @@ type server struct {
 }
 
 func newServer(dir, table string, coreUID uint32, nft func(context.Context, []byte, ...string) ([]byte, error), logf func(string, ...any)) *server {
-	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, after: time.After, waiting: func() {}, watch: watchHangUp,
+	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, waiting: func() {}, watch: watchHangUp,
 		unheld: map[string][sha256.Size]byte{}}
 }
 
@@ -128,7 +127,9 @@ func (s *server) answer(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 		a = link.TablesAnswer{Err: err.Error()}
 	}
 	_ = ctrl.SetWriteDeadline(time.Now().Add(answerWait))
-	_ = link.WriteTables(ctrl, a)
+	if err := link.WriteTables(ctrl, a); err != nil {
+		s.logf("cannot answer the tables request %q: %v", j.Args, err)
+	}
 }
 
 // hungUp reports whether Core has closed its end of ctrl: a peek that does not wait then reads end of file. Core sends
@@ -321,8 +322,8 @@ func (s *server) runNft(ctx context.Context, stdin []byte, args ...string) ([]by
 	return s.nft(ctx, stdin, args...)
 }
 
-// members reads a list of the family's addresses and prefixes, one per line, each in the one spelling
-// netip.Prefix.Masked() gives it (a bare address for a host), every line ending in a newline. With patch, each line starts
+// members reads a list of the family's addresses and prefixes, one per line, each in its one spelling (a host as
+// netip.Addr.String() gives it, any other prefix as netip.Prefix.Masked().String() does), every line ending in a newline. With patch, each line starts
 // with + (add: the first slice) or - (delete: the second). Anything else refuses the whole list.
 func members(list []byte, fam string, patch bool) ([2][]string, error) {
 	var out [2][]string
@@ -409,7 +410,7 @@ func (s *server) lock(ctx context.Context) (unlock func(), err error) {
 		}
 		select {
 		case <-ctx.Done():
-		case <-s.after(lockPoll):
+		case <-time.After(lockPoll):
 		}
 	}
 }

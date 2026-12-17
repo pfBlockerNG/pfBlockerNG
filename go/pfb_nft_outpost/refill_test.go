@@ -31,7 +31,8 @@ func readAnswer(ctrl *net.UnixConn) (link.TablesAnswer, error) {
 		return link.TablesAnswer{}, err
 	}
 	var a link.TablesAnswer
-	return a, json.Unmarshal(body, &a)
+	err := json.Unmarshal(body, &a)
+	return a, err
 }
 
 // probe sends a job no Outpost knows on c and waits for its refusal: every request sent on c before it has been read, and

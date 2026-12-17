@@ -21,7 +21,7 @@ func BenchmarkRefillOfAMillion(b *testing.B) {
 	}
 	nftPath, err := exec.LookPath("nft")
 	if err != nil {
-		b.Skip(err)
+		b.Fatal(err) // bench_refill.sh asks for a measurement: a run without nft must not pass as one
 	}
 	if out, err := nftInput(nftPath, "table inet andaru {\n\tset pfB_B_v4 { type ipv4_addr; flags interval; auto-merge; }\n}\n"); err != nil {
 		b.Fatalf("%v: %s", err, out)
@@ -42,13 +42,13 @@ func BenchmarkRefillOfAMillion(b *testing.B) {
 			body []byte
 		}{{"empty-to-1M", body(0)}, {"1M-to-1M", body(1)}} {
 			start := time.Now()
-			if err := writeSet(dir, "pfB_B_v4", step.body); err != nil {
-				b.Fatal(err)
-			}
 			cmd := exec.Command(nftPath, "-f", "-")
 			cmd.Stdin = bytes.NewReader(script("inet andaru", "pfB_B_v4", step.body))
 			if out, err := cmd.CombinedOutput(); err != nil {
 				b.Fatalf("%s: %v: %s", step.name, err, out)
+			}
+			if err := writeSet(dir, "pfB_B_v4", step.body); err != nil {
+				b.Fatal(err)
 			}
 			b.ReportMetric(time.Since(start).Seconds(), step.name+"-s")
 			b.ReportMetric(float64(cmd.ProcessState.SysUsage().(*syscall.Rusage).Maxrss)/1024, step.name+"-nft-peak-MiB")

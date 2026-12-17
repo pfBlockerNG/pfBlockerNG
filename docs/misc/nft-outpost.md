@@ -28,8 +28,8 @@ Core calls the jobs it calls on pfSense; this Outpost carries out the ones it se
 `tables` requests run one at a time, in the order the Outpost reads them. Core sends a call only once the one before it
 was answered or abandoned, and an abandoned request never runs. Other jobs are answered at once.
 
-The CrowdSec bouncer's `tables` request (`go/pfb_core/crowdsec/tables.go`) takes the same operations, arguments and
-answers as on pfSense (`go/pfb_outpost/tables.go`). A family `v4` or `v6` names the set `crowdsec_v4` or `crowdsec_v6`,
+The operations it serves of the CrowdSec bouncer's `tables` request (`go/pfb_core/crowdsec/tables.go`) take the same
+arguments and answers as on pfSense (`go/pfb_outpost/tables.go`). A family `v4` or `v6` names the set `crowdsec_v4` or `crowdsec_v6`,
 the names the pfSense Outpost gives its pf tables and the platform declares.
 
 | Operation | What it does |
@@ -40,7 +40,7 @@ the names the pfSense Outpost gives its pf tables and the platform declares.
 | `replace <family> <size>` | Replaces the file with the list on fd 0, sorted and unique, and refills the set whole. |
 | `patch <family> <size>` | Deletes the list's `-` lines from the file and adds its `+` lines (a line both deleted and added stays, as on pfSense), then refills the set whole from the merged file. |
 
-Every change refills the set whole:
+Every change of a set's members (`flush`, `replace`, `patch`) refills the set whole:
 
 1. Each line of the list, and for `patch` each line kept from the file, is checked first (see the format below); one bad
    line refuses the whole request, and neither the file nor the set changes.
@@ -52,9 +52,9 @@ Every change refills the set whole:
    now), the Outpost writes the file atomically and answers success. Any other `nft` error is the answer, and the file
    keeps its old body.
 
-The file is written only after the refill, so after a failed refill it still holds the old body. `counts` then answers
-the old entries, which differ from what Core's bouncer holds, and Core's next reconcile replaces the set again: a refill
-Core started itself is repaired the same way.
+The file is written only after the refill, so after a failed refill it still holds the old body. Core marks the set
+dirty on the failed answer, or `counts` answers the old entries when they differ from what Core's bouncer holds, and
+Core's next reconcile replaces the set again.
 
 **Bounds.** A request runs at most 90 seconds from its turn, the wait for the lock included, which is under Core's own
 two-minute wait for it. Each `nft` run is bounded to one minute and killed when it overruns. When Core hangs up (it gave
@@ -83,8 +83,8 @@ Outpost holding only `CAP_NET_ADMIN` runs no administrator's script.
 - **Path:** `<set-dir>/<set>`, one per set the platform declares (`crowdsec_v4` and `crowdsec_v6` now, the `pfB_*`
   sets once the `apply` job runs here).
 - **Format:** one member per line, each line ending in a newline. A member is an address or prefix of the set's family
-  in the one spelling Go's `netip.Prefix.Masked()` gives it: a bare address for a host, `address/length` without host
-  bits otherwise. Members are unique and sorted in byte order, as in Core's canonical bodies. No ranges, comments, blank
+  in one spelling: a host as Go's `netip.Addr.String()` gives it (a bare address, never `/32` or `/128`), any other
+  prefix as `netip.Prefix.Masked().String()` gives it (`address/length` without host bits), as Core's bodies spell them. Members are unique and sorted in byte order, as in Core's canonical bodies. No ranges, comments, blank
   lines, zones or IPv4-mapped IPv6 addresses. An empty file is an empty set.
 - **Overlap:** lines may overlap, such as a `/24` and a host inside it. The platform declares each set with
   `flags interval; auto-merge`; nftables then merges overlapping and adjacent members within the one transaction. A set

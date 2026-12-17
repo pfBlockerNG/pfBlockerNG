@@ -87,8 +87,10 @@ func listening(t *testing.T, s *server) func() *net.UnixConn {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o660 {
-		t.Fatalf("the socket's mode = %v (%v); want 0660", fi.Mode().Perm(), err)
+	if fi, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	} else if fi.Mode().Perm() != 0o660 {
+		t.Fatalf("the socket's mode = %v; want 0660", fi.Mode().Perm())
 	}
 	go func() { _ = s.serve(ln) }()
 	return func() *net.UnixConn {
