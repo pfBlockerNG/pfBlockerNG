@@ -1,0 +1,99 @@
+//go:build linux
+
+// Command pfb_nft_outpost is the Outpost of a Linux platform that keeps pfBlockerNG's sets in an nftables table (#4765).
+// It serves Core's job link at a Unix socket and carries out the CrowdSec bouncer's tables operations on set files it keeps
+// for the platform to load the sets from, refilling each set whole after each change (docs/misc/nft-outpost.md).
+//
+//	pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--table "inet andaru"] [--nft /usr/sbin/nft]
+//
+//	--jobs-socket PATH  listen for Core here (an absolute path; the platform makes its folder)
+//	--core-uid UID      admit only connections from this user id: Core's
+//	--set-dir PATH      keep the set files and their lock here (an absolute path; the platform makes it)
+//	--table "FAMILY NAME"  the nftables table that holds the sets (default "inet andaru")
+//	--nft PATH          the nft program (default /usr/sbin/nft)
+//
+// It exits 2 on a usage error and 1 when it cannot listen or stops listening.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/peercred"
+)
+
+func main() { os.Exit(run(os.Args[1:], os.Stderr)) }
+
+func run(args []string, stderr io.Writer) int {
+	fl := flag.NewFlagSet("pfb_nft_outpost", flag.ContinueOnError)
+	fl.SetOutput(stderr)
+	socket := fl.String("jobs-socket", "", "listen for Core at this Unix socket (an absolute path)")
+	uid := fl.String("core-uid", "", "admit only connections from this user id")
+	dir := fl.String("set-dir", "", "keep the set files and their lock in this folder (an absolute path)")
+	table := fl.String("table", "inet andaru", "the nftables table that holds the sets")
+	nft := fl.String("nft", "/usr/sbin/nft", "the nft program (an absolute path)")
+	if err := fl.Parse(args); err != nil {
+		return 2
+	}
+	coreUID, err := strconv.ParseUint(*uid, 10, 32)
+	switch {
+	case fl.NArg() > 0:
+		err = fmt.Errorf("unexpected argument %q", fl.Arg(0))
+	case err != nil:
+		err = fmt.Errorf("--core-uid %q is no user id", *uid)
+	case !filepath.IsAbs(*socket) || !filepath.IsAbs(*dir) || !filepath.IsAbs(*nft):
+		err = errors.New("--jobs-socket, --set-dir and --nft take absolute paths")
+	case !tableName(*table):
+		err = fmt.Errorf("--table %q is no nftables family and table name", *table)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "pfb_nft_outpost:", err)
+		fmt.Fprintln(stderr, `pfb_nft_outpost: usage: pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--table "inet andaru"] [--nft /usr/sbin/nft]`)
+		return 2
+	}
+	logger := log.New(stderr, "pfb_nft_outpost: ", 0)
+	ln, err := listen(*socket)
+	if err != nil {
+		logger.Print(err)
+		return 1
+	}
+	s := newServer(*dir, *table, uint32(coreUID), runNft(*nft), logger.Printf)
+	s.peerUID = peercred.UID
+	logger.Print(s.serve(ln))
+	return 1
+}
+
+// tableName reports whether t is an nftables family and table name, two words of letters, digits and underscores: it is
+// written into nft's input as it is.
+func tableName(t string) bool {
+	family, name, ok := strings.Cut(t, " ")
+	word := func(w string) bool {
+		return w != "" && strings.Trim(w, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == ""
+	}
+	return ok && word(family) && word(name)
+}
+
+// listen listens for Core at path with mode 0660, first removing a socket an Outpost that died left there.
+func listen(path string) (*net.UnixListener, error) {
+	if fi, err := os.Lstat(path); err == nil && fi.Mode().Type() == fs.ModeSocket {
+		_ = os.Remove(path)
+	}
+	ln, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: path, Net: "unixpacket"})
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o660); err != nil {
+		_ = ln.Close()
+		return nil, err
+	}
+	return ln, nil
+}

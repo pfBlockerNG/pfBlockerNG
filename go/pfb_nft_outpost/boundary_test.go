@@ -1,0 +1,23 @@
+package main
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/boundary"
+)
+
+// The nftables Outpost holds CAP_NET_ADMIN: it links only the shared packages of go/go.mod it needs, and no module but
+// golang.org/x/sys.
+func TestTheNftOutpostLinksOnlyTheStandardLibraryAndXSys(t *testing.T) {
+	own := []string{boundary.OwnModule + "/pfb_nft_outpost", boundary.OwnModule + "/internal/link", boundary.OwnModule + "/internal/peercred",
+		boundary.OwnModule + "/internal/turn", boundary.OwnModule + "/internal/boundary"}
+	for goos, deps := range boundary.ListDeps(t, true) {
+		if !slices.Contains(deps, boundary.OwnModule+"\t"+boundary.OwnModule+"/pfb_nft_outpost") {
+			t.Fatalf("go list -deps (GOOS=%q) did not list pfb_nft_outpost: the rule checked nothing", goos)
+		}
+		for _, v := range boundary.Violations("the nftables Outpost", deps, own, []string{"golang.org/x/sys"}) {
+			t.Error(v)
+		}
+	}
+}

@@ -12,11 +12,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/hookfile"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/turn"
 )
 
 // pkgDir is the package folder every job's program is compiled against.
@@ -104,27 +104,13 @@ func ipHoleTarget(table, address string) bool {
 	return a.Is4() && strings.HasSuffix(name, "_v4") || a.Is6() && strings.HasSuffix(name, "_v6")
 }
 
-// turn queues work to run one at a time, in arrival order: last is the last one's, closed once it ends.
-type turn struct {
-	mu   sync.Mutex
-	last chan struct{}
-}
-
-// next queues one: it returns the turn to wait for (nil: none) and the one to close when it ends.
-func (q *turn) next() (after, done chan struct{}) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	after, q.last = q.last, make(chan struct{})
-	return after, q.last
-}
-
 // settingsTurn queues the settings jobs across every link, since none is ever killed: one Core gave up on would otherwise
 // overlap the next or finish after it.
-var settingsTurn turn
+var settingsTurn turn.Queue
 
 // ipHoleTurn queues the iphole jobs likewise: a punch Core gave up on, run after the restore that undoes it, would leave the
 // address out of its table with nothing to put it back.
-var ipHoleTurn turn
+var ipHoleTurn turn.Queue
 
 // serveJobs runs each job request on l, from the package folder dir and with core Core's program, until every holder of Core's end has closed it (a worker of an earlier Core may
 // still hold one), then closes l. A platform request is answered from src (nil: refused).
@@ -144,7 +130,7 @@ func serveJobs(l *net.UnixConn, dir, core string, lst *listeners, src *platformS
 			continue
 		}
 		if j.Name == link.Tables {
-			after, done := tablesTurn.next() // taken here, in arrival order
+			after, done := tablesTurn.Next() // taken here, in arrival order
 			go func() {
 				defer close(done)
 				if after != nil {
@@ -157,9 +143,9 @@ func serveJobs(l *net.UnixConn, dir, core string, lst *listeners, src *platformS
 		var after, done chan struct{}
 		switch j.Name { // taken here, in arrival order
 		case "settings":
-			after, done = settingsTurn.next()
+			after, done = settingsTurn.Next()
 		case "iphole":
-			after, done = ipHoleTurn.next()
+			after, done = ipHoleTurn.Next()
 		}
 		go func() {
 			defer ctrl.Close()

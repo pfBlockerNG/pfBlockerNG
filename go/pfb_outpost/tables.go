@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/turn"
 )
 
 // tableOf maps the address families Core names to the CrowdSec bouncer's tables, which the generated rules name
@@ -38,7 +39,7 @@ var pf = &pfTables{run: runPfctl("/sbin/pfctl", time.Minute), pfctl: "/sbin/pfct
 
 // tablesTurn queues the tables requests: one at a time, in arrival order, so a flush Core sends after it stopped the
 // bouncer never runs before a load the bouncer sent first.
-var tablesTurn turn
+var tablesTurn turn.Queue
 
 // requestWait bounds a request's pfctl runs, past Core's own wait; answerWait bounds writing its answer.
 const requestWait, answerWait = 3 * time.Minute, 10 * time.Second

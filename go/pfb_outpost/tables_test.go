@@ -463,23 +463,6 @@ func TestCoreAsksTheOutpostForItsTables(t *testing.T) {
 	assertTable(t, f, "crowdsec_v4", "192.0.2.1")
 }
 
-// Requests queue one at a time, in arrival order: each waits for the one before it to end.
-func TestATurnWaitsForTheOneBeforeIt(t *testing.T) {
-	var q turn
-	first, firstDone := q.next()
-	second, secondDone := q.next()
-	if first != nil || second != firstDone || secondDone == firstDone {
-		t.Fatalf("turns = %v, %v (first done %v); want the first free and the second after the first's end", first, second, firstDone)
-	}
-	select {
-	case <-second:
-		t.Fatal("the second turn is free while the first runs")
-	default:
-	}
-	close(firstDone)
-	<-second
-}
-
 func TestPreflightNeedsPfctlAndTheDevice(t *testing.T) {
 	dir := t.TempDir()
 	pfctlPath := filepath.Join(dir, "pfctl")
