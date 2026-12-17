@@ -29,7 +29,8 @@ window.onload = function() {
 			var scrollToEl = document.getElementById(elId);
 
 			// Open the collapsed windows first: they change how far the page can scroll.
-			$("[id$='customlist_panel-body']").add(document.getElementById(elId + '_panel-body')).removeClass('out').addClass('in');
+			$("[id$='customlist_panel-body']").add(document.getElementById(elId + '_panel-body')).removeClass('out').addClass('in')
+				.trigger('shown.bs.collapse');	// pfSense switches the heading's icon on this event
 
 			// A hash naming no element (bad/stale bookmark) must not crash onload (#714).
 			if (scrollToEl) {

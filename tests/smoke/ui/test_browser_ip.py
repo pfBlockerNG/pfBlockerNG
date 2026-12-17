@@ -22,6 +22,7 @@ without it installed does not hard-error.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -329,4 +330,5 @@ def test_the_crowdsec_page_links_to_the_open_spoa_section(
     heading = page.locator("#ip_spoa .panel-heading")
     expect(page.locator("#spoa_listen")).to_be_visible(timeout=JS_TIMEOUT_MS)
     expect(heading).to_be_in_viewport(timeout=JS_TIMEOUT_MS)
+    expect(heading.locator("i")).to_have_class(re.compile("fa-minus-circle"))
     _shot(page, screenshot_dir, "ip_spoa_from_crowdsec")

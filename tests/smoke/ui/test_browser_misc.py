@@ -465,13 +465,12 @@ def test_onload_survives_hash_with_no_matching_element(
 ) -> None:
     """A URL hash naming no element must not crash pfBlockerNG.js's window.onload (#714).
 
-    ``window.onload`` (pfBlockerNG.js:24-33) is wired to scroll to, and expand the
-    CustomList panel for, a bookmarked ``location.hash`` anchor (used by the widget's
+    ``window.onload`` (pfBlockerNG.js) is wired to scroll to, and expand the
+    section for, a bookmarked ``location.hash`` anchor (used by the widget's
     Suppression/Whitelist links). It called ``document.getElementById(elId)
     .scrollIntoView(true)`` unconditionally -- a hash the page does not recognise (a
     stale bookmark, a typo, user-supplied) makes ``getElementById`` return ``null``,
-    so ``null.scrollIntoView()`` threw and aborted onload before the CustomList panel
-    toggle ran.
+    so ``null.scrollIntoView()`` threw and aborted onload.
 
     Scenario:
       Given the IP page (which includes pfBlockerNG.js),
