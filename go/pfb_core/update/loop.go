@@ -26,14 +26,12 @@ import (
 // paths it needs, copied by the Core API from its flags into the worker's request (update.log.request), never its status. It holds no setting: the loop reads the
 // settings itself. A Command without one runs its program as before. Every path is absolute and clean, or empty.
 type Loop struct {
-	SettingsCmd   string   `json:"settingsCmd,omitempty"`  // the settings adapter; empty: SettingsFile
-	SettingsFile  string   `json:"settingsFile,omitempty"` // the platform's settings file (#4752); empty: settings.json in the state directory
-	ResourceDir   string   `json:"resourceDir,omitempty"`
-	ScriptDirs    []string `json:"scriptDirs,omitempty"`
-	RsyncBin      string   `json:"rsyncBin,omitempty"`
-	// Retired (#4454) and ignored: the last Update's record on a nightly from before then still carries it.
-	FeedLocalDirs []string `json:"feedLocalDirs,omitempty"`
-	MainLog       string   `json:"mainLog,omitempty"` // the package's main log the loop's lines are appended to; empty: none
+	SettingsCmd  string   `json:"settingsCmd,omitempty"`  // the settings adapter; empty: SettingsFile
+	SettingsFile string   `json:"settingsFile,omitempty"` // the platform's settings file (#4752); empty: settings.json in the state directory
+	ResourceDir  string   `json:"resourceDir,omitempty"`
+	ScriptDirs   []string `json:"scriptDirs,omitempty"`
+	RsyncBin     string   `json:"rsyncBin,omitempty"`
+	MainLog      string   `json:"mainLog,omitempty"` // the package's main log the loop's lines are appended to; empty: none
 	// The package's folders the stages work in: the database folder ($pfb['dbdir']: the class folders deny, permit, match
 	// and native, original for IP feeds and baselines, dnsbl for DNSBL feeds, the Blacklist providers), the GeoIP share
 	// ($pfb['geoipshare']), the country folder ($pfb['ccdir']; empty: cc in the share), the log folder ($pfb['logdir'];
