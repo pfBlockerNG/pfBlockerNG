@@ -45,7 +45,6 @@ final class CoreStatisticsWritesTest extends TestCase
 			'log' => "{$this->root}/pfblockerng.log",
 			'errlog' => "{$this->root}/error.log",
 			'metrics_lock' => "{$this->root}/metrics.lock",
-			'sqlite_timeout' => 2000,
 			'dnsbl' => PfbToggle::On,
 			'dnsbl_idn' => PfbIdnMode::Off,
 			'dnsbl_tld_allow' => PfbToggle::Off,

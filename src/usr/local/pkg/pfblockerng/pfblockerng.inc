@@ -16823,7 +16823,7 @@ function pfb_rule_interfaces(): array {
 	exec("{$pfb['pfctl']} -vvsr 2>&1", $rules);
 	$interfaces = array();
 	foreach ($rules as $rule) {
-		if (preg_match('/^@\S+ (?:block|pass|match) [^"<]*? on (\S+) [^"]*<pfB_/', $rule, $m) === 1) {
+		if (preg_match('/^@\S+ (?:block|pass|match)\b[^"<]*? on (\S+) [^"]*<pfB_/', $rule, $m) === 1) {
 			$interfaces[$m[1]] = TRUE;
 		}
 	}

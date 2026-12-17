@@ -149,10 +149,11 @@ final class PfbRemoveStatesTest extends TestCase
 			@8(0) pass out log quick on ovpns1 inet from any to <pfB_Test_v4> flags S/SA keep state label "x on y" ridentifier 1770000002
 			@9(0) match in log on vtnet0 inet from <pfB_Other_v4:1> to any ridentifier 1770000003
 			@10(0) block drop in log quick inet from <pfB_Floating_v4:1> to any label "USER_RULE on vtnet9" ridentifier 1770000004
-			@11(0) block drop in log quick on vtnet3 inet all label "USER_RULE" ridentifier 1770000005
+			@11(0) pass on em0 inet from any to <pfB_Test_v4:1> flags S/SA keep state label "USER_RULE: any direction" ridentifier 1770000006
+			@12(0) block drop in log quick on vtnet3 inet all label "USER_RULE" ridentifier 1770000005
 
 			RULES);
-		$this->assertSame(['vtnet0', 'ovpns1'], pfb_rule_interfaces());
+		$this->assertSame(['vtnet0', 'ovpns1', 'em0'], pfb_rule_interfaces());
 	}
 
 	/**

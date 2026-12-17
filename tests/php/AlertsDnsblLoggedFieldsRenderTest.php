@@ -60,7 +60,6 @@ final class AlertsDnsblLoggedFieldsRenderTest extends TestCase
 			'grep'            => '/usr/bin/grep',
 			'extdns'          => '203.0.113.53',
 			'errlog'          => "{$this->tmp}/error.log",
-			'sqlite_timeout'  => 2000,
 			// 'Unified' mode row-background colours.
 			'unidnsbl'      => '#f0f0f0',
 			'unidnsbl2'     => '#202020',
