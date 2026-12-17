@@ -1,0 +1,131 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"runtime"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+)
+
+// spoaOver is a SPOA engine over the lists under db and settings b holds, with SettingsChanged as Core serves it.
+func spoaOver(t *testing.T, db string, b *csBackend) (*spoaEngine, *settings.Store, func()) {
+	t.Helper()
+	st, err := settings.Load(b, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := newSPOAEngine(context.Background(), db, st, nil)
+	methods := map[string]method{"SettingsChanged": {call: func(ctx context.Context, _ []byte) (any, error) {
+		_, err := st.Reload(ctx)
+		return nil, err
+	}}}
+	eng.wrap(methods)
+	return eng, st, func() {
+		t.Helper()
+		if _, err := methods["SettingsChanged"].call(context.Background(), nil); err != nil {
+			t.Fatalf("SettingsChanged: %v", err)
+		}
+	}
+}
+
+func setSettings(b *csBackend, values map[string]map[string]any) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.values = values
+}
+
+// GIVEN SPOA lists off WHEN a read of the settings that is no SettingsChanged (the maintenance lane's, the one before an
+// Update) finds them turned on THEN SPOA answers from the lists: it follows the settings Core holds, whoever read them (#4454).
+func TestSPOAFollowsTheSettingsWhateverReadThem(t *testing.T) {
+	b := &csBackend{values: map[string]map[string]any{"spoa": {"enabled": false}}}
+	eng, st, _ := spoaOver(t, t.TempDir(), b)
+	eng.Reload()
+	setSettings(b, map[string]map[string]any{"spoa": {"enabled": true}})
+	if _, err := st.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return eng.status().Enabled })
+}
+
+// GIVEN a reload building the lists the settings turned on WHEN the settings turn them off again before it is done THEN the
+// tree it built is never served: nothing serves settings already replaced, not even until the next build (#4454).
+func TestASPOABuildTheSettingsOvertookIsNeverServed(t *testing.T) {
+	deny := filepath.Join(t.TempDir(), "deny")
+	if err := os.Mkdir(deny, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(deny, "A_v4.txt")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := &csBackend{values: map[string]map[string]any{"spoa": {"enabled": true}}}
+	eng, st, _ := spoaOver(t, filepath.Dir(deny), b)
+	done := make(chan struct{})
+	go func() { eng.Reload(); close(done) }()
+	// The reload is reading the list once the FIFO has a reader: only then does a non-blocking open for writing succeed
+	var w *os.File
+	var err error
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		if w, err = os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.ENXIO) || time.Now().After(deadline) {
+			t.Fatalf("the reload never read the list: %v", err)
+		}
+		runtime.Gosched()
+	}
+	defer w.Close()
+	setSettings(b, map[string]map[string]any{"spoa": {"enabled": false}})
+	if _, err := st.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString("198.51.100.0/24\n"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the reload never ended")
+	}
+	if s := eng.status(); s.Enabled || s.Generation != 0 {
+		t.Fatalf("status = %+v; want the lists off and no tree served since the start (generation 0)", s)
+	}
+}
+
+// GIVEN a feed of group G applied by the last Update WHEN the feed is disabled (applied by the next Update) and, before that
+// Update, the SPOA alias filter is set to G's alias THEN SPOA answers from G's lists as the firewall's alias holds them: the
+// files on disk are named by the feeds the Update that wrote them had, not by a feeds change still waiting (#4454).
+func TestASPOAFilterChangeNamesTheListsAsTheirUpdateDid(t *testing.T) {
+	db := t.TempDir()
+	if err := os.Mkdir(filepath.Join(db, "deny"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(db, "deny", "F_v4.txt"), []byte("198.51.100.0/24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	group := func(state string) map[string]any {
+		return map[string]any{"groups": []any{map[string]any{"name": "G", "action": "Deny_Inbound",
+			"feeds": []any{map[string]any{"header": "F", "state": state, "url": "https://example.org/f.txt"}}}}}
+	}
+	b := &csBackend{values: map[string]map[string]any{"spoa": {"enabled": true}, "feeds/ipv4": group("enabled")}}
+	eng, _, settingsChanged := spoaOver(t, db, b)
+	eng.Reload() // the Update's end
+	setSettings(b, map[string]map[string]any{"spoa": {"enabled": true, "aliases": "pfB_G_v4"}, "feeds/ipv4": group("disabled")})
+	settingsChanged()
+	acts, blocked, err := eng.Handle(context.Background(), []spoa.Message{{Name: "pfb-check",
+		Args: []spoa.KV{{Key: "src-ip", Value: spoa.IPValue(netip.MustParseAddr("198.51.100.7"))}}}})
+	v, _ := json.Marshal(actionVars(acts))
+	if err != nil || !blocked || actionVars(acts)["alias"].String != "pfB_G_v4" {
+		t.Fatalf("198.51.100.7 = blocked %t, %s, %v; want blocked by pfB_G_v4, as the applied alias holds it", blocked, v, err)
+	}
+}
