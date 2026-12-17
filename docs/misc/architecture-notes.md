@@ -255,7 +255,7 @@ and 4.0). What the build reads (Regex List, the PSL feed policies and private sw
 pfB-DNS through the next Update's snapshot. TLD Allow and its PSL private switch are read at query time, so the file carries the
 values the build used, and those are served, after a Core restart too, whatever the settings say meanwhile (issue #4806).
 A file an earlier release wrote does not carry them: the settings' values are served with it until the next Update, as that
-release did. With no file at all no Update has built one, and TLD Allow blocks nothing.
+release did. While no file has loaded (none yet, or a damaged one), TLD Allow blocks nothing.
 What the snapshot file leaves to Core's settings (IDN Blocking, noAAAA, the Group Policy bypass: `snapshot_file.go`) and the
 decision cache cap (`snapshot_host.go`) take effect when Core is told, before that Update.
 

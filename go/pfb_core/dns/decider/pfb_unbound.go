@@ -20,7 +20,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io/fs"
 	"math"
 	"math/bits"
 	"net/netip"
@@ -448,13 +447,11 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 	*pfb = *set
 	o.set = pfb
 
+	o.base.tldAllowBuilt = &fileTLDAllow{} // until a snapshot loads, no Update has applied TLD Allow (issue #4806)
 	if pfb.pythonEnable {
 		if lerr := m.loadBase(o); lerr != nil {
 			o.base.dnsblUnbuilt = "No DNSBL snapshot -- DNSBL not loaded: " + lerr.Error()
 			logInfo("[pfBlockerNG]: " + o.base.dnsblUnbuilt)
-			if errors.Is(lerr, fs.ErrNotExist) { // no Update has built one, so none has applied TLD Allow (issue #4806)
-				o.base.tldAllowBuilt = &fileTLDAllow{}
-			}
 		}
 		if len(o.base.dataDB) > 0 || len(o.base.zoneDB) > 0 || o.base.regexDB.len() > 0 || o.base.allowRegexDB.len() > 0 ||
 			o.base.userRegexDB.len() > 0 || o.base.userAllowRegexDB.len() > 0 {

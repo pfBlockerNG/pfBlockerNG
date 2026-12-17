@@ -982,13 +982,13 @@ def teardown_geoip_dataset(vm: SmokeVM, *, timeout: float = 60.0) -> None:
 
 
 def await_pfb_dns_settings(vm: SmokeVM, *, timeout: float = 60.0) -> None:
-    """Have pfB-DNS serve the settings config.xml holds now, and return once it does; raises if it does not.
+    """Tell Core the settings changed, as a page save does, and return once no Update runs and one has finished.
 
-    Core hosts pfB-DNS (#4303) and keeps no settings file for it: a page save tells Core (``SettingsChanged``), which
-    swaps the new settings into pfB-DNS before it answers, and the settings the DNSBL snapshot is built with (the regex
-    cap, TLD Wildcard) arrive with the snapshot of the Update the save starts, which Core loads before ``GetUpdate``
-    stops reporting it running. So: the page save's notice, run by hand, then no Update running
-    (:func:`wait_pfb_dns_swap` with no ``since``).
+    Core hosts pfB-DNS (#4303) and keeps no settings file for it. ``SettingsChanged`` answers at once; Core's worker
+    hands the settings to pfB-DNS later, and nothing here waits for that. The settings the DNSBL snapshot is built
+    with (the regex cap, TLD Wildcard, TLD Allow) reach pfB-DNS only with the next Update's snapshot, which Core loads
+    before ``GetUpdate`` stops reporting that Update running (:func:`wait_pfb_dns_swap` with no ``since``). A caller
+    that needs a setting pfB-DNS takes at once must wait for an answer that shows it.
     """
     tell_core_the_settings_changed(vm)
     wait_pfb_dns_swap(vm, since=None, timeout=timeout)
