@@ -1,0 +1,80 @@
+{
+  "schema": 1,
+  "projection": "spoa",
+  "defaults": {
+    "enabled": false,
+    "aliases": ""
+  },
+  "cases": [
+    {
+      "id": "defaults",
+      "description": "Nothing stored: SPOA answers from no list.",
+      "ip": {},
+      "spoa": {}
+    },
+    {
+      "id": "lists-on",
+      "description": "The IP page's SPOA switch on: SPOA answers from every deny list.",
+      "ip": {
+        "spoa_enable": "on",
+        "spoa_listen": "127.0.0.1:10095"
+      },
+      "spoa": {
+        "enabled": true
+      }
+    },
+    {
+      "id": "lists-on-with-aliases",
+      "description": "The switch on with an alias filter: SPOA answers from the aliases named.",
+      "ip": {
+        "spoa_enable": "on",
+        "spoa_aliases": "pfB_PRI1_v4,pfB_Spamhaus_v6"
+      },
+      "spoa": {
+        "enabled": true,
+        "aliases": "pfB_PRI1_v4,pfB_Spamhaus_v6"
+      }
+    },
+    {
+      "id": "aliases-with-whitespace",
+      "description": "Whitespace around an alias name is kept as stored; Core strips it.",
+      "ip": {
+        "spoa_enable": "on",
+        "spoa_aliases": " pfB_PRI1_v4 , pfB_Spamhaus_v6"
+      },
+      "spoa": {
+        "enabled": true,
+        "aliases": " pfB_PRI1_v4 , pfB_Spamhaus_v6"
+      }
+    },
+    {
+      "id": "refused-aliases-read-as-none",
+      "description": "An alias filter the IP page would refuse reads as none, so config.xml never holds Core's settings hostage.",
+      "ip": {
+        "spoa_enable": "on",
+        "spoa_aliases": "bad;alias"
+      },
+      "spoa": {
+        "enabled": true
+      }
+    }
+  ],
+  "refused": [
+    {
+      "id": "aliases-metacharacter",
+      "description": "A character no alias name holds.",
+      "spoa": {
+        "aliases": "pfB_A_v4;reboot"
+      },
+      "field": "aliases"
+    },
+    {
+      "id": "aliases-oversized",
+      "description": "An alias name longer than the IP page takes (64 characters).",
+      "spoa": {
+        "aliases": "pfB_A_v4,xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "field": "aliases"
+    }
+  ]
+}

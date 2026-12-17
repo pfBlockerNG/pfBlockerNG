@@ -2,8 +2,8 @@
 
 * Tier-A asserts the rendered SPOA checkbox, listen address input, aliases input, and generated HAProxy SPOE snippet.
 * Tier-B drives the real webConfigurator form (CSRF round trip) on the smoke VM to verify enabling, changing,
-  disabling, and rejecting invalid SPOA settings: pfb_core.sh's lists flags, and the listener Core serves (#4303: a new
-  address without a restart).
+  disabling, and rejecting invalid SPOA settings: whether Core answers from the lists (#4454) and the listener it serves
+  (#4303), each applied by the running Core without a restart.
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ if TYPE_CHECKING:
 
 PAGE = "/pfblockerng/pfblockerng_ip.php"
 IP_SECTION = "installedpackages/pfblockerngipsettings/config/0"
-CORE_RC = "/usr/local/etc/rc.d/pfb_core.sh"
 
 
 @pytest.fixture
@@ -43,6 +42,13 @@ def ip_spoa_state(smoke_vm: helpers.SmokeVM) -> Iterator[helpers.SmokeVM]:
             "pfb_core_service();\n"
             "if (function_exists('restart_service')) { restart_service('pfb_core'); }\n",
         )
+
+
+def _spoa_lists(vm: helpers.SmokeVM) -> bool:
+    """Whether the running Core's SPOA listener answers from pfBlockerNG's lists (GetSPOAStatus)."""
+    reply = helpers.core_calls(vm, [("GetSPOAStatus", None)])[0]
+    assert reply["status"] == 200, f"GetSPOAStatus answered {reply}"
+    return bool(reply["body"]["enabled"])
 
 
 def _save_ip(webui: WebUI, overrides: dict[str, str | list[str]]) -> str:
@@ -75,7 +81,9 @@ def test_ip_spoa_controls_and_snippet_render(webui: WebUI) -> None:
 @pytest.mark.ui_e2e
 def test_ip_spoa_save_updates_config_and_rc_script(webui: WebUI, ip_spoa_state: helpers.SmokeVM) -> None:
     vm = ip_spoa_state
-    # 1. Enable SPOA with a custom loopback port and alias filter: Core answers from the lists, on that address.
+    pid = helpers.pfb_core_pid(vm)
+    assert pid, "one pfb-core runs"
+    # 1. Enable SPOA with a custom loopback port and alias filter: the same Core answers from the lists, on that port.
     html = _save_ip(
         webui,
         {
@@ -85,9 +93,7 @@ def test_ip_spoa_save_updates_config_and_rc_script(webui: WebUI, ip_spoa_state: 
         },
     )
     assert "input-errors" not in html, "valid SPOA save returned input errors"
-    rc_on = vm.ssh("/bin/cat", CORE_RC)
-    assert rc_on.returncode == 0, rc_on.stderr
-    assert "--spoa-lists --spoa-aliases 'pfB_Test_v4'" in rc_on.stdout, rc_on.stdout
+    helpers.wait_until(lambda: _spoa_lists(vm), timeout=30.0, what="Core's SPOA answers from the lists")
     helpers.wait_until(
         lambda: helpers.pfb_core_listening(vm, "127.0.0.1:10095"),
         timeout=30.0,
@@ -98,9 +104,9 @@ def test_ip_spoa_save_updates_config_and_rc_script(webui: WebUI, ip_spoa_state: 
     reloaded = webui.get(PAGE).text
     assert "server pfb-core 127.0.0.1:10095 check" in reloaded, "snippet did not reflect updated spoa_listen"
 
+    assert helpers.pfb_core_pid(vm) == pid, "Core restarted to answer from the lists"
+
     # 3. #4303: a new address alone is served by the same Core, the old one no longer.
-    pid = helpers.pfb_core_pid(vm)
-    assert pid, "one pfb-core runs"
     html_moved = _save_ip(
         webui,
         {
@@ -118,7 +124,7 @@ def test_ip_spoa_save_updates_config_and_rc_script(webui: WebUI, ip_spoa_state: 
     assert not helpers.pfb_core_listening(vm, "127.0.0.1:10095"), "the old SPOA address is still served"
     assert helpers.pfb_core_pid(vm) == pid, "Core restarted for a new SPOA address"
 
-    # 4. Disable SPOA: Core answers from no list, and nothing listens.
+    # 4. Disable SPOA: the same Core answers from no list, and nothing listens.
     html_off = _save_ip(
         webui,
         {
@@ -128,9 +134,7 @@ def test_ip_spoa_save_updates_config_and_rc_script(webui: WebUI, ip_spoa_state: 
         },
     )
     assert "input-errors" not in html_off, "disabling SPOA returned input errors"
-    rc_off = vm.ssh("/bin/cat", CORE_RC)
-    assert rc_off.returncode == 0, rc_off.stderr
-    assert "--spoa-lists" not in rc_off.stdout, rc_off.stdout
+    helpers.wait_until(lambda: not _spoa_lists(vm), timeout=30.0, what="Core's SPOA answers from no list")
     helpers.wait_until(
         lambda: (
             not helpers.pfb_core_listening(vm, "127.0.0.1:10096")
@@ -139,6 +143,7 @@ def test_ip_spoa_save_updates_config_and_rc_script(webui: WebUI, ip_spoa_state: 
         timeout=30.0,
         what="nothing listens for SPOA",
     )
+    assert helpers.pfb_core_pid(vm) == pid, "Core restarted to stop answering from the lists"
 
 
 @pytest.mark.ui_e2e
