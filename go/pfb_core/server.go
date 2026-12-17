@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -75,7 +76,7 @@ func newError(code, message string, fields ...fieldError) *apiError {
 }
 
 // method is one API method. params is the request body, a JSON object; mutating methods carry a requestId in it and
-// run at most once per requestId (replay.go). Only the privileged uid is served.
+// run at most once per requestId (replay.go). Only the admitted uids are served.
 type method struct {
 	mutating bool
 	call     func(ctx context.Context, params []byte) (any, error)
@@ -116,7 +117,7 @@ func decodeParams(params []byte, v any) error {
 type options struct {
 	socket            string
 	ln                net.Listener // set: serve it instead of listening on socket (#4303: the Outpost's link)
-	allowUID          uint32       // the privileged caller's uid (root): the kernel's credential of the connecting process
+	allowUIDs         []uint32     // the privileged callers' uids (default root): the kernel's credential of the connecting process
 	maxBody           int64        // 0: defaultMaxBody
 	readHeaderTimeout time.Duration
 	readTimeout       time.Duration
@@ -264,11 +265,11 @@ func (s *server) write(w http.ResponseWriter, r response) {
 
 func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 	p, _ := r.Context().Value(peerKey{}).(peer)
-	if p.err != nil || p.uid != s.o.allowUID {
+	if p.err != nil || !slices.Contains(s.o.allowUIDs, p.uid) {
 		if p.err != nil {
 			s.o.logf("refused a caller whose credential cannot be read: %v", p.err)
 		} else {
-			s.o.logf("refused a caller of uid %d: it is not the privileged uid %d", p.uid, s.o.allowUID)
+			s.o.logf("refused a caller of uid %d: it is not one of the privileged uids %v", p.uid, s.o.allowUIDs)
 		}
 		s.write(w, errorResponse(newError(codeUnauthenticated, "the caller is not the local privileged process this API serves")))
 		return

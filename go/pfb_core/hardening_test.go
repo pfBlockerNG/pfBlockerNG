@@ -44,7 +44,7 @@ func TestACallerWhoseCredentialCannotBeReadIsRefused(t *testing.T) {
 	// Given the reader fails while reporting uid 0, which is also the allowed uid: a refusal must not depend on the uid
 	c := &counter{}
 	h := start(t, func(o *options) {
-		o.allowUID = 0
+		o.allowUIDs = []uint32{0}
 		o.peerUID = func(*net.UnixConn) (uint32, error) { return 0, errors.New("no credential") }
 	}, c)
 	wantError(t, h.post("/v1/GetVersion", `{}`), http.StatusUnauthorized, "unauthenticated")

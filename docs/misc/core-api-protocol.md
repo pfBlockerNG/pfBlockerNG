@@ -199,7 +199,7 @@ and `MetricsClientReconcile`) and `ClearFeedData` exist only in a Core started w
 (`pfb_py_dnsbl.sqlite` and `pfb_py_resolver.sqlite`) as Core-private files. With `--dns-stats-from`, Core first moves a 4.0
 install's databases, with their counters, from that folder into its own (#4449).
 
-Only the privileged uid is served ([Local authentication](#local-authentication)).
+Only the admitted uids are served ([Local authentication](#local-authentication)).
 
 ## Settings
 
@@ -2069,10 +2069,11 @@ Two fences, each enough on its own against an unprivileged user:
    existing directory is used only while it is a real directory (not a symlink) of Core's user with mode 0700 or 0750;
    anything else, a shared directory such as `/tmp` included, stops the start instead of being changed. Another
    user cannot even connect (`EACCES`).
-2. **Caller uid.** Every request is checked against the admitted uid. Any other caller gets `unauthenticated` and no
+2. **Caller uid.** Every request is checked against the admitted uids. Any other caller gets `unauthenticated` and no
    method runs.
 
-Flags: `--allow-uid UID` is the privileged caller (default 0, root: PHP on pfSense).
+Flags: `--allow-uid UID` is a privileged caller (default 0, root: PHP on pfSense). Repeat it to admit several uids
+(issue #4785: Andaru's engine and its Outpost); each admitted uid has the same rights.
 
 **A second local client: pfb-dns** (history). pfb-dns fetched `dnsbl/*` and its settings from Core over this API as a
 further local client (`--client-uid`, `--socket-group`), until issue #4303 moved it into Core's process.
@@ -2135,8 +2136,10 @@ system without that user starts Core with no client.*
   Core shares with pfB-DNS and the CrowdSec bouncer (#4303). `go/pfb_core/boundary_test.go` enforces this, on Core's imports and
   on the packages Core links (`go list -deps`), build-constrained files included, and fails on a violation. The CI Go gate (`test.yml` `go-quality`, `scripts/agent/run-gates.sh`) runs it.
 
-Log lines (stderr): `serving API v1 on <socket> for uid <uid>, clients [<uids>]` once it listens; `refused a caller of uid
-<uid>: ...` per refused request; `<Method> failed: ...` for an internal error; `stopped` after a clean stop.
+Log lines (stderr): `serving API v1 on <socket | the Outpost's link> for uids [<uids>]` once it listens (pfSense runs
+Core on the Outpost's link); per refused request, `refused a caller of uid <uid>: it is not one of the privileged uids
+[<uids>]`, or `refused a caller whose credential cannot be read: <error>`; `<Method> failed: ...` for an internal
+error; `stopped` after a clean stop.
 
 ## Calling from PHP
 

@@ -17,8 +17,9 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
-// startLinked runs Core on its end of a link (#4303: the Outpost's child, with no API socket) and returns the Outpost's end.
-func startLinked(t *testing.T, allowUID uint32) (*net.UnixConn, <-chan int, *syncBuffer) {
+// startLinked runs Core on its end of a link (#4303: the Outpost's child, with no API socket), with one --allow-uid per
+// given uid (none: no flag), and returns the Outpost's end.
+func startLinked(t *testing.T, allowUIDs ...uint32) (*net.UnixConn, <-chan int, *syncBuffer) {
 	t.Helper()
 	outpost, core, err := link.Pair()
 	if err != nil {
@@ -32,10 +33,11 @@ func startLinked(t *testing.T, allowUID uint32) (*net.UnixConn, <-chan int, *syn
 	dir := t.TempDir()
 	var stderr syncBuffer
 	code := make(chan int, 1)
-	go func() {
-		code <- run(context.Background(), []string{"--link-fd", strconv.Itoa(fd), "--state-dir", filepath.Join(dir, "state"),
-			"--allow-uid", strconv.FormatUint(uint64(allowUID), 10)}, &stderr)
-	}()
+	args := []string{"--link-fd", strconv.Itoa(fd), "--state-dir", filepath.Join(dir, "state")}
+	for _, uid := range allowUIDs {
+		args = append(args, "--allow-uid", strconv.FormatUint(uint64(uid), 10))
+	}
+	go func() { code <- run(context.Background(), args, &stderr) }()
 	waitFor(t, func() bool { return strings.Contains(stderr.String(), "serving API v1 on the Outpost's link") })
 	return outpost, code, &stderr
 }
@@ -74,6 +76,45 @@ func TestCoreOnTheLinkAdmitsByTheUIDTheOutpostHandedOver(t *testing.T) {
 	}
 	if status, body := callAs(t, outpost, 1); status != http.StatusUnauthorized {
 		t.Errorf("GetVersion as another uid = %d %s, want 401", status, body)
+	}
+	_ = outpost.Close()
+	if c := exitCode(t, code); c != 0 {
+		t.Errorf("run = %d after the link closed, want 0; stderr:\n%s", c, stderr.String())
+	}
+}
+
+func TestCoreAdmitsEveryUIDGivenByARepeatedAllowUID(t *testing.T) {
+	// Given two --allow-uid flags (#4785: Andaru's engine and its Outpost), each uid is admitted with the same rights
+	outpost, code, stderr := startLinked(t, 4242, 4343)
+	for _, uid := range []uint32{4242, 4343} {
+		if status, body := callAs(t, outpost, uid); status != http.StatusOK || !bytes.Contains(body, []byte(`"apiVersion":"v1"`)) {
+			t.Errorf("GetVersion as admitted uid %d = %d %s, want 200", uid, status, body)
+		}
+	}
+	// A uid in neither flag is refused, and the log names every admitted uid
+	if status, body := callAs(t, outpost, 1); status != http.StatusUnauthorized {
+		t.Errorf("GetVersion as uid 1 = %d %s, want 401", status, body)
+	}
+	_ = outpost.Close()
+	if c := exitCode(t, code); c != 0 {
+		t.Errorf("run = %d after the link closed, want 0; stderr:\n%s", c, stderr.String())
+	}
+	for _, line := range []string{"serving API v1 on the Outpost's link for uids [4242 4343]",
+		"refused a caller of uid 1: it is not one of the privileged uids [4242 4343]"} {
+		if !strings.Contains(stderr.String(), line) {
+			t.Errorf("stderr lacks %q:\n%s", line, stderr.String())
+		}
+	}
+}
+
+func TestCoreWithoutAllowUIDAdmitsRootOnly(t *testing.T) {
+	// Given no --allow-uid, uid 0 alone is admitted, as on pfSense
+	outpost, code, stderr := startLinked(t)
+	if status, body := callAs(t, outpost, 0); status != http.StatusOK {
+		t.Errorf("GetVersion as uid 0 = %d %s, want 200", status, body)
+	}
+	if status, body := callAs(t, outpost, 1); status != http.StatusUnauthorized {
+		t.Errorf("GetVersion as uid 1 = %d %s, want 401", status, body)
 	}
 	_ = outpost.Close()
 	if c := exitCode(t, code); c != 0 {

@@ -69,7 +69,7 @@ func start(t *testing.T, edit func(*options), c *counter) *harness {
 	if c != nil {
 		methods["TestIncrement"] = c.method()
 	}
-	o := options{socket: socket, allowUID: uint32(os.Getuid()), methods: methods, logf: t.Logf}
+	o := options{socket: socket, allowUIDs: []uint32{uint32(os.Getuid())}, methods: methods, logf: t.Logf}
 	if edit != nil {
 		edit(&o)
 	}
@@ -264,7 +264,7 @@ func TestUnauthenticatedCallerIsRefusedBeforeTheMethodRuns(t *testing.T) {
 	wantJSON(t, allowed.post("/v1/TestIncrement", `{"requestId":"a"}`), http.StatusOK, `{"count":1}`)
 
 	// When the kernel reports a caller uid that is not the allowed one, every method is refused and nothing runs
-	refused := start(t, func(o *options) { o.allowUID = uint32(os.Getuid()) + 1 }, c)
+	refused := start(t, func(o *options) { o.allowUIDs = []uint32{uint32(os.Getuid()) + 1} }, c)
 	wantError(t, refused.post("/v1/GetVersion", `{}`), http.StatusUnauthorized, "unauthenticated")
 	wantError(t, refused.post("/v1/TestIncrement", `{"requestId":"b"}`), http.StatusUnauthorized, "unauthenticated")
 	if n := c.runs.Load(); n != 1 {
