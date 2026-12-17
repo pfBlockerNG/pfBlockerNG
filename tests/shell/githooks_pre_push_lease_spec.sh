@@ -48,8 +48,10 @@ Describe 'pre-push agent lease-by-effect guard (issue #1307)'
   }
 
   cleanup() {
-    rm -rf "$base"
+    # ${base} goes last: a `When call` case may leave the shell inside it, and an `rm`
+    # that is an sh wrapper cannot start in a deleted directory (#4773).
     [ -z "${gpg_home:-}" ] || rm -rf "$gpg_home"
+    rm -rf "$base"
   }
 
   BeforeEach 'setup'
