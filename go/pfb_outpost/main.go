@@ -5,6 +5,7 @@
 //
 //	pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] [--unbound-conf PATH]
 //	            [--filter-log PATH] [--core-user NAME --core-state DIR [--core-folder DIR]...] [--feed-local-dir DIR]... -- CORE-ARGS...
+//	pfb-outpost --read-local-feed URL DIR...   (the localfeed job's reader, which the Outpost runs with Core's credential)
 //
 // --socket       the API's Unix socket: its folder is made 0700 and the socket 0600
 // --core         Core's program, run as `CORE --link-fd 3 --jobs-fd 4 CORE-ARGS...` with the API link as fd 3 and the job link as fd 4

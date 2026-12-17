@@ -348,7 +348,11 @@ func newLoopFixture(t *testing.T) *loopFixture {
 // serveHook runs the hook job j names from fx.hooks, and serves a local feed's file for the localfeed job (#4454), as the
 // Outpost does.
 func (fx *loopFixture) serveHook(j link.Job, _ *net.UnixConn, files []*os.File) link.Outcome {
-	if u, err := url.Parse(strings.Join(j.Args, "")); j.Name == "localfeed" && len(j.Args) == 1 && err == nil && u.Scheme == "file" {
+	if j.Name == "localfeed" && len(j.Args) == 1 {
+		u, err := url.Parse(j.Args[0])
+		if err != nil || u.Scheme != "file" {
+			return link.Outcome{Exit: 1}
+		}
 		cmd := exec.Command("cat", "--", u.Path) // the URL's decoded path, as the Outpost's reader opens
 		cmd.Stdout, cmd.Stderr = files[1], files[2]
 		if err := cmd.Run(); cmd.ProcessState == nil {

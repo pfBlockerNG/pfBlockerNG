@@ -99,11 +99,11 @@ func (f localFeeds) open(raw string) (*os.File, error) {
 	}) {
 		return nil, refused
 	}
-	file, err := os.Open(real)
+	file, err := os.OpenFile(real, os.O_RDONLY|syscall.O_NONBLOCK, 0) // a FIFO swapped in since the check does not wait
 	if err != nil {
 		return nil, refused
 	}
-	if info, err := file.Stat(); err != nil || !os.SameFile(info, checked) { // a leaf swapped since the check
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() || !os.SameFile(info, checked) { // a leaf swapped since the check
 		_ = file.Close()
 		return nil, refused
 	}

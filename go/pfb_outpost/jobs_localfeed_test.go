@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
@@ -115,18 +116,6 @@ func TestTheLocalFeedJobRefusesWhatIsNotARegularFileDirectlyInAnAllowedFolder(t 
 	}
 }
 
-// The job reads with Core's own credential: the driver never hands Core a file Core could not read itself.
-func TestTheLocalFeedJobReadsWithCoresCredential(t *testing.T) {
-	allowed := t.TempDir()
-	writeFeed(t, filepath.Join(allowed, "list.txt"), "192.0.2.1\n")
-	cred := &syscall.Credential{Uid: 1500, Gid: 1500, Groups: []uint32{1500}}
-	s, err := lookup(link.Job{Name: "localfeed", Args: []string{"file://" + filepath.Join(allowed, "list.txt")}}, t.TempDir(), "",
-		localFeeds{dirs: []string{allowed}, cred: cred})
-	if err != nil || s.cred != cred || s.hangup != killOwn {
-		t.Errorf("lookup = %+v, %v; want the job run with Core's credential and killed on Core's hangup", s, err)
-	}
-}
-
 // The credential reaches the read itself: one the Outpost cannot take (root's, for a test that is not root) fails the job
 // instead of serving the file with the Outpost's own rights.
 func TestTheLocalFeedJobsReadRunsWithTheCredentialItWasGiven(t *testing.T) {
@@ -153,8 +142,8 @@ func TestTheLocalFeedJobsLookupTouchesNoPath(t *testing.T) {
 	var specs []spec
 	for _, p := range []string{filepath.Join(allowed, "list.txt"), "/nonexistent/x/../../" + allowed + "/list.txt", "/nonexistent/list.txt"} {
 		s, err := lookup(link.Job{Name: "localfeed", Args: []string{"file://" + p}}, t.TempDir(), "", feeds)
-		if err != nil || s.cred != cred || s.hangup != killOwn {
-			t.Fatalf("%s: lookup = %+v, %v; want the reader, run with Core's credential", p, s, err)
+		if err != nil || s.cred != cred || s.hangup != killOwn || s.env == nil || len(s.env) > 0 {
+			t.Fatalf("%s: lookup = %+v, %v; want the reader, run with Core's credential and an empty environment", p, s, err)
 		}
 		specs = append(specs, s)
 	}
@@ -225,5 +214,29 @@ func TestTheLocalFeedReaderRefusesALeafSwappedAfterItsCheck(t *testing.T) {
 	var stdout, stderr strings.Builder
 	if code := readLocalFeed([]string{"file://" + feed, allowed}, &stdout, &stderr); code != 1 || stdout.String() != "" {
 		t.Errorf("exit %d, served %q (%s); want the swapped leaf refused", code, stdout.String(), stderr.String())
+	}
+}
+
+// A leaf swapped for a FIFO between the check and the open is refused at once rather than waited on (#4783 review round 3).
+func TestTheLocalFeedReaderRefusesAFIFOSwappedInAfterItsCheck(t *testing.T) {
+	allowed := t.TempDir()
+	feed := filepath.Join(allowed, "list.txt")
+	writeFeed(t, feed, "192.0.2.1\n")
+	checkLeaf = func(p string) (os.FileInfo, error) {
+		info, err := os.Lstat(p)
+		_ = os.Remove(p)
+		_ = syscall.Mkfifo(p, 0o644)
+		return info, err
+	}
+	t.Cleanup(func() { checkLeaf = os.Lstat })
+	done := make(chan int, 1)
+	go func() { done <- readLocalFeed([]string{"file://" + feed, allowed}, io.Discard, io.Discard) }()
+	select {
+	case code := <-done:
+		if code != 1 {
+			t.Errorf("exit %d, want the swapped leaf refused", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("STUCK: the reader waits on a FIFO swapped in after its check")
 	}
 }
