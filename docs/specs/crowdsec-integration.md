@@ -813,3 +813,14 @@ only; throttle stays out). It settles #4390 case 2 by enforcing captchas.
 - **Still out of scope:** CrowdSec's redirect remediation and AppSec's JavaScript challenge, per-host settings, custom page
   templates and the ban page's contact link, custom captcha providers, geo and country decisions, the connection-time
   (`crowdsec-tcp`) message, and a configurable cookie lifetime. A site that needs one runs CrowdSec's own bouncer as before.
+
+## Amendment 2026-12-17 — review of #4767: AppSec past the captcha, frame size, cookie header
+
+- **AppSec past the captcha.** As in CrowdSec's bouncer, a client whose `passed` cookie lets it through a captcha still
+  goes to AppSec, and AppSec's answer decides the request. The request that answers the captcha does not: HAProxy redirects
+  it, and it reaches no application. A client let through is not counted as blocked.
+- **Frame size.** Core's SPOA takes frames of up to 64 KiB, the size `tune.bufsize 65536` gives HAProxy's, so the headers
+  and a body of up to 51,200 bytes reach Core in one frame.
+- **Cookie header.** The frontend adds the captcha's `Set-Cookie` with `http-after-response add-header`, so the
+  application's own cookies on the same response are kept.
+- **Timeout.** The `processing` timeout covers AppSec's answer and then the provider's, one after the other.
