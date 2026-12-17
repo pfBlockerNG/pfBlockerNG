@@ -5,10 +5,12 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 
 /**
- * #3977 (owner, 2026-11-27): after the cutover the Alerts page reaches pfB-DNS through Core alone. Its whitelist, TLD
- * Exclusion and custom-list edits ask Core for an `apply` Update (pfb_apply_update_start()), and Lock and Unlock change Core's
- * set of temporary unlocks (pfb_dnsbl_unlock_toggle()). pfB-DNS takes either on its next poll of Core and clears its own
- * decision cache then; it answers every query before Unbound does, so the page flushes no resolver cache and reloads nothing.
+ * #3977 (owner, 2026-11-27): after the cutover the Alerts page reaches pfB-DNS through Core alone. Lock and Unlock change
+ * Core's set of temporary unlocks (pfb_dnsbl_unlock_toggle()) at once; pfB-DNS takes it on its next poll of Core and clears
+ * its own decision cache then; it answers every query before Unbound does, so the page flushes no resolver cache and
+ * reloads nothing. Issue #4706 (owner, 2026-12-17): its DNSBL Whitelist, TLD Exclusion and Custom_List edits are settings,
+ * so they take the save path of the field's own page (pfb_alerts_setting_saved(): marked pending, Core told) and the next
+ * Update applies them; none of those fields is a DNSBL build setting, so no save of them starts an Update.
  * The page dispatch is top-level with no callable seam, so the wiring is pinned on php_strip_whitespace() output.
  */
 final class AlertsCoreApplyWiringTest extends TestCase
@@ -37,11 +39,25 @@ final class AlertsCoreApplyWiringTest extends TestCase
 		}
 	}
 
-	public function testTheEditsStartAnApplyUpdate(): void
+	/** Issue #4706: each DNSBL settings edit takes its page's save path, says the next Update applies it, and starts no Update. */
+	public function testTheDnsblSettingEditsWaitForTheNextUpdate(): void
 	{
 		foreach ([['dnsbl_add', 'addwhitelistdom'], ['addwhitelistdom', 'entry_delete'], ['entry_delete', 'dnsbl_remove']] as [$post, $next]) {
-			$this->assertStringContainsString("pfb_apply_update_start('pfb_core_call')", $this->handler($post, $next), $post);
+			$region = $this->handler($post, $next);
+			$this->assertStringContainsString("pfb_alerts_setting_saved('pfb_core_call')", $region, $post);
+			$this->assertStringContainsString('PFB_ALERTS_NEXT_UPDATE', $region, $post);
+			$this->assertStringNotContainsString('pfb_apply_update_start(', $region, $post);
 		}
+	}
+
+	/** Issue #4706: a TLD Exclusion removal is a DNSBL settings change too; it used to be written without being marked pending. */
+	public function testATldExclusionRemovalIsMarkedAsAChange(): void
+	{
+		$region = $this->handler('entry_delete', 'dnsbl_remove');
+		$start = strpos($region, "case 'delete_exclusion':");
+		$this->assertNotFalse($start, 'the delete_exclusion case');
+		$case = substr($region, $start, strpos($region, "case 'delete_ip':", $start) - $start);
+		$this->assertStringContainsString('$dnsbl_py_changes = TRUE;', $case, 'a found TLD Exclusion entry marks the change');
 	}
 
 	public function testLockAndUnlockChangeCoresSet(): void
@@ -74,14 +90,14 @@ final class AlertsCoreApplyWiringTest extends TestCase
 		$this->assertStringContainsString('How long a Domain or IP Unlock lasts', self::$source);
 	}
 
-	/** #3977: a TLD Exclusion add changes the DNSBL data as a whitelist add does, so both reach the one apply Update. */
-	public function testTheTldExclusionAddStartsTheApplyUpdateToo(): void
+	/** Issue #4706: a TLD Exclusion add takes the same save path a whitelist add does, once, after its write. */
+	public function testTheTldExclusionAddTakesTheSavePathToo(): void
 	{
 		$region = $this->handler('addwhitelistdom', 'entry_delete');
 		$written = strpos($region, 'to DNSBL TLD Exclusion customlist.');
 		$this->assertNotFalse($written, 'the TLD Exclusion write');
-		$this->assertSame(1, substr_count($region, "pfb_apply_update_start('pfb_core_call')"), 'one apply Update for either branch');
-		$this->assertGreaterThan($written, strpos($region, "pfb_apply_update_start('pfb_core_call')"), 'the apply Update is asked for after the TLD Exclusion write too');
+		$this->assertSame(1, substr_count($region, "pfb_alerts_setting_saved('pfb_core_call')"), 'one save path for either branch');
+		$this->assertGreaterThan($written, strpos($region, "pfb_alerts_setting_saved('pfb_core_call')"), 'the save path follows the TLD Exclusion write too');
 	}
 
 	/** A page message rides the redirect's query string: it is encoded, or a '&', '#' or '+' in it cuts or changes it. */
