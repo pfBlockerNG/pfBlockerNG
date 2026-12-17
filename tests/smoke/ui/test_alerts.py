@@ -2955,13 +2955,13 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """issue #2670 (#3977): whitelisting an unlocked domain ends its temporary unlock.
+    """issue #2670 (#3977, #4706): whitelisting an unlocked domain ends its temporary unlock at the next Update.
 
     Given: Core holds a temporary unlock of a unique domain (Unlocked-panel state).
-    When: addwhitelistdom POSTs that same domain (the panel plus click).
-    Then: the domain is in the DNSBL whitelist, and the apply Update the add starts
-        publishes it and ends the temporary unlock the whitelist now covers (#1508), so
-        the domain leaves Core's unlocks and the Unlocked panel on the next GET.
+    When: addwhitelistdom POSTs that same domain (the panel plus click), and the next Update runs.
+    Then: the domain is in the DNSBL whitelist, and that Update publishes it and ends the
+        temporary unlock the whitelist now covers (#1508), so the domain leaves Core's
+        unlocks and the Unlocked panel on the next GET.
     """
     vm = smoke_vm
     domain = helpers.unique_domain("ui2670")
@@ -2981,8 +2981,6 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
         assert f"DNSBLWT|add|{domain}|{dnsbl_type}" in panel, (
             f"Precondition failed: Unlocked panel missing plus for {domain}: {panel!r}"
         )
-        update_before = helpers.core_update_view(vm)["update"]
-
         resp = _post_action(
             webui,
             {
@@ -2998,14 +2996,9 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
             f"{domain} not written to the DNSBL whitelist after addwhitelistdom"
         )
 
-        helpers.wait_until(
-            lambda: domain not in helpers.dnsbl_unlocks(vm),
-            timeout=300.0,
-            interval=1.0,
-            what=f"the apply Update ends the unlock of {domain} with its whitelist entry",
-        )
-        # its build publishes before the Update ends; Core refuses unlock writes until then
-        helpers.await_core_update_end(vm, before=update_before)
+        helpers.apply_update(vm)  # issue #4706: the add waits for the next Update, as a whitelist save does
+        held = helpers.dnsbl_unlocks(vm)
+        assert domain not in held, f"the next Update must end the unlock of {domain} with its entry: {held!r}"
 
         after = webui.get(ALERTS_PAGE)
         assert not looks_like_login_page(after.text), "alerts GET returned login form after whitelist (session lost)"
