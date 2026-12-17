@@ -270,7 +270,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 	{
 		// Given pfB-DNS stored On (its plain DNS interface the posted one), and the form as stored but for one setting only pfB-DNS serves
 		$socket = $this->core(self::accepting());
-		$case = ['core' => ['socket' => $socket], 'stored' => ['dns/pfb_dns' => 'on', 'dns/pfb_dns_interface' => 'lo0', 'dnsbl/pfb_py_reply' => ''] + $stored, 'post' => $posted];
+		$case = ['core' => ['socket' => $socket], 'stored' => $stored + ['dns/pfb_dns' => 'on', 'dns/pfb_dns_interface' => 'lo0', 'dnsbl/pfb_py_reply' => ''], 'post' => $posted];
 
 		// When DNS > General is saved
 		$result = $this->save('DnsSaveWorker', 'plain', $case);
@@ -281,6 +281,22 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertSame([], $this->updateStarts());
 		$this->assertFalse($result['pendingMarked']);
 		$this->assertFalse($result['returned'], 'the save ends in its redirect');
+	}
+
+	// The plain DNS interfaces are seeded from the Resolver in its order, and the form posts them in option order: the same set is no change.
+	public function testADnsGeneralSaveOfThePlainDnsInterfacesInAnotherOrderStartsNoUpdate(): void
+	{
+		$socket = $this->core(self::accepting());
+		$case = ['core' => ['socket' => $socket], 'interfaceOptions' => ['lan' => 'LAN', 'lo0' => 'Localhost'],
+			'stored' => ['dns/pfb_dns' => 'on', 'dns/pfb_dns_interface' => 'lo0,lan', 'dnsbl/pfb_py_reply' => ''],
+			'post' => ['pfb_dns_interface' => ['lan', 'lo0']]];
+
+		$result = $this->save('DnsSaveWorker', 'plain', $case);
+
+		$this->assertSame([self::DNS_SAVE], $result['writes'], 'before: the save was written: ' . json_encode($result['inputErrors']));
+		$this->assertSame('lan,lo0', $result['disk']['installedpackages']['pfblockerngdns']['config'][0]['pfb_dns_interface'], 'before: stored in the posted order');
+		$this->assertSame([], $this->updateStarts());
+		$this->assertFalse($result['pendingMarked']);
 	}
 
 	/**
@@ -371,7 +387,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 			'manual, scope all, DoH turned off'                     => [$all, ['pfb_dns_doh' => NULL], TRUE],
 			'manual, scope all, DoQ turned on'                      => [$all, ['pfb_dns_doq' => 'on'], TRUE],
 			'manual, scope all, DDR turned off'                     => [$all, ['pfb_dns_ddr' => NULL], TRUE],
-			'manual, scope all, only a node-local field changed'    => [$all, $cache, FALSE],
+			'manual, scope all, only a node-local field changed'    => [$all, ['pfb_py_reply' => 'on'], FALSE],	// sent by scope all, node-local
 			'manual, scope all, nothing changed'                    => [$all, [], FALSE],
 			'manual, scope lists, the IPv4 Resolver VIP changed'    => [['syncscope' => 'lists'] + $policy, $vip4, FALSE],
 			'manual, scope lists, the DoT port changed'             => [['syncscope' => 'lists'] + $policy, ['pfb_dns_dot_port' => '8853'], FALSE],

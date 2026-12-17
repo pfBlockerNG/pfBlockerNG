@@ -354,7 +354,10 @@ function pfb_general_apply_settings(?callable $read = NULL): array {
  * @return array<string, string> each setting's stored value, by key
  */
 function pfb_dns_update_settings(): array {
-	$values = ['dns/pfb_dns_interface' => serialize(pfb_dns_proxy_setting('pfb_dns_interface'))];	// as the Update reads it: seeded
+	// as the Update reads it (seeded), as a set: the seed keeps the Resolver's order, the form posts in option order
+	$interfaces = pfb_dns_proxy_tokens((string) pfb_dns_proxy_setting('pfb_dns_interface'));
+	sort($interfaces);
+	$values = ['dns/pfb_dns_interface' => serialize($interfaces)];
 	$sent = match (pfb_sync_manual_scope()) {
 		'policy' => PFB_DNS_POLICY_FIELDS,
 		'all'    => [...PFB_DNS_POLICY_FIELDS, ...PFB_DNS_SHARED_FIELDS],
@@ -8672,9 +8675,10 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 				}
 			}
 			foreach ($applied['degraded'] ?? [] as $row) {
-				// issue #4798: a save that turns pfB-DNS on is checked before the Update it starts builds the snapshot; that Update reports one
-				// that does not load (pfb_dnsbl_manifest_failure_notice())
-				if ($row['part'] !== 'dnsbl' || !str_starts_with($row['reason'], 'No DNSBL snapshot -- ')) {
+				// issue #4798: a save that turns pfB-DNS on is checked before the Update it starts builds the snapshot, so a snapshot not
+				// built yet (Go's ENOENT text) is that Update's to report; one that exists and does not load is a problem now
+				if ($row['part'] !== 'dnsbl' || !str_starts_with($row['reason'], 'No DNSBL snapshot -- ') ||
+				    !str_ends_with($row['reason'], ': no such file or directory')) {
 					$problems[] = pfb_dns_proxy_degraded_text($row);
 				}
 			}
@@ -8715,6 +8719,8 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
  * A call that started nothing leaves the gateway running whatever its status or backend say. The shared pfb_dns_proxy_confirm_started()
  * files the startup notice and returns marker readiness for it; a start this call made waits for serving readiness
  * (pfb_dns_proxy_confirm_ready()). Neither gives the Resolver back: only the admin's own switches do.
+ * While pfB-DNS serves, every call waits up to PFB_DNS_PROXY_APPLIED_WAIT (20 s) for Core to apply what it was told, and a start it
+ * makes up to PFB_DNS_PROXY_START_WAIT (60 s) more for readiness.
  *
  * @return bool TRUE iff pfB-DNS does not serve or the proxy is ready; FALSE while the proxy is not
  */

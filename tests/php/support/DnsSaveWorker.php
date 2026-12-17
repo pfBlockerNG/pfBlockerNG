@@ -13,7 +13,8 @@ declare(strict_types=1);
  * the button `save`: pfB-DNS On with DoT, DoH and DDR on and DoQ off, and the DNS General fields with DNS Reply Logging unticked. So
  * a plain save changes one setting of each part. The case (argv[3], JSON) shapes one save: `stored` maps a registry key to the value
  * config.xml holds before the save (`{"dns/pfb_dns": "on"}`), `post` maps a field to the value posted (a NULL removes the field, as
- * a browser omits an unticked box). The page's option lists are the ones a page load builds for this post.
+ * a browser omits an unticked box). The page's option lists are the ones a page load builds for this post; `interfaceOptions` replaces
+ * the plain DNS interface options (value => label).
  * `core.socket` is the Core API socket the page's validation and notice talk to (default: none listens, so Core is down); the result's
  * "settingsFailed" is the record of a failed notice to Core the save left (the reason), or NULL. `config` maps a config.xml path to the
  * value it holds before the save (`{"unbound/enable": ""}`), and `coreRuns` has Core's pidfile name a live process.
@@ -135,7 +136,7 @@ if (!empty($case['coreRuns'])) {
 // The page renders the stored preference before the save: a failed save re-displays what the form posted, not this.
 $pconfig['pfb_py_reply'] = PfbConfig::read('dnsbl/pfb_py_reply');
 // The page's option lists, as a page load builds them
-$options_dns_interface = ['lo0' => 'Localhost'];
+$options_dns_interface = $case['interfaceOptions'] ?? ['lo0' => 'Localhost'];
 $options_dns_cert = ['cert1' => 'Certificate'];
 $options_dns_listen_vip4 = $options_dns_listen_vip6 = ['none' => '', 'auto' => 'Create VIP automatically'];
 $options_dns_listen_interface = ['lo0' => 'Localhost'];

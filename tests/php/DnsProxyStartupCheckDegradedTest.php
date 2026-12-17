@@ -231,6 +231,30 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 		$this->assertSame([$this->problemText('DNSBL statistics are not recorded: boot timeout.')], $this->startupTexts(), 'another problem is still named');
 	}
 
+	/** @return array<string, array{string}> why Core could not load a snapshot that exists, as loadSnapshotFile() says it */
+	public static function unloadableSnapshots(): array
+	{
+		return [
+			'damaged'          => ['not a DNSBL snapshot'],
+			'another version'  => ['version 3, want 4'],
+			'cut short'        => ['truncated'],
+			'unreadable'       => ['open /usr/local/etc/pfb_core/dnsbl.snapshot: permission denied'],
+		];
+	}
+
+	/** issue #4798: only a snapshot not built yet is the Update's to report; one that exists and does not load is a problem now. */
+	#[DataProvider('unloadableSnapshots')]
+	public function testADnsblSnapshotThatExistsButDoesNotLoadIsStillAProblemOfTheStart(string $why): void
+	{
+		$reason = "No DNSBL snapshot -- DNSBL not loaded: DNSBL snapshot /usr/local/etc/pfb_core/dnsbl.snapshot: {$why}";
+		$this->box();
+		$this->degrade([['part' => 'dnsbl', 'reason' => $reason]]);
+
+		pfb_dns_proxy_startup_check(TRUE);
+
+		$this->assertSame([$this->problemText("DNSBL is not blocking: {$reason}.")], $this->startupTexts());
+	}
+
 	public function testAGatewayThatReportsNoDegradedFieldAddsNoProblem(): void
 	{
 		$this->box();
