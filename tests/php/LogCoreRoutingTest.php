@@ -108,7 +108,9 @@ final class LogCoreRoutingTest extends TestCase
 			"the driver's error log"  => ['/var/log/pfblockerng/error.log', 'load'],
 			"the driver's extras log" => ['/var/log/pfblockerng/extras.log', 'clear'],
 			'an alias file'           => ['/var/db/aliastables/pfB_Abuse_v4.txt', 'download'],
-			'the PSL'                 => ['/usr/local/pkg/pfblockerng/dnsbl_psl', 'load'],
+			// issue #4454: the PSL and the SafeSearch lists ship in Core's install, read-only to everyone
+			'the PSL'                 => ['/usr/local/pkg/pfblockerng/core/share/dnsbl_psl', 'load'],
+			'a SafeSearch list'       => ['/usr/local/pkg/pfblockerng/core/share/pfb_dnsbl.safesearch.conf', 'download'],
 		];
 	}
 

@@ -1470,6 +1470,16 @@ def test_dnsbl_idn_blocking_fields_render(webui: WebUI, php_error_log_guard: Php
         assert needle in body, f"DNSBL page is missing the IDN-mode marker {needle!r}"
 
 
+def test_dnsbl_wildcard_help_names_cores_psl(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
+    """The Wildcard Blocking help names the PSL where the package ships it: Core's install (issue #4454)."""
+    path = "/pfblockerng/pfblockerng_dnsbl.php"
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
+    assert result.ok, f"DNSBL render oracle failed: {result.detail}"
+    needle = "<code>/usr/local/pkg/pfblockerng/core/share/dnsbl_psl</code>"
+    assert needle in resp.text, f"DNSBL page help does not name {needle!r}"
+
+
 def test_dnsbl_control_fields_render(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
     """The DNSBL Control toggle + its deprecated legacy DNS-TXT sub-toggle (PFBL-03) render
     cleanly on the DNSBL page — so a regression that drops or breaks either field is caught

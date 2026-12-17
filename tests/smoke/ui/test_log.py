@@ -45,7 +45,7 @@ EVIL_PATH = "/etc/passwd"
 # capability flags, so package source must reject while dnsbl_psl still downloads.
 PKG_DIR = "/usr/local/pkg/pfblockerng"
 PKG_SOURCE = f"{PKG_DIR}/pfblockerng.inc"
-DNSBL_PSL_FILE = f"{PKG_DIR}/dnsbl_psl"
+DNSBL_PSL_FILE = f"{PKG_DIR}/core/share/dnsbl_psl"  # issue #4454: the PSL ships in Core's install
 
 
 def _csrf(webui: WebUI) -> str:
