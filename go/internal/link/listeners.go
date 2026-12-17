@@ -11,6 +11,8 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // The listener requests (#4303) are jobs that carry no data and no descriptors; the Outpost answers them with Bound instead of
@@ -85,6 +87,18 @@ func FD(f *os.File) (int, error) {
 		return -1, err
 	}
 	return fd, nil
+}
+
+// Dup is a copy of f that is close-on-exec from creation, so no program started meanwhile inherits it.
+func Dup(f *os.File) (*os.File, error) {
+	fd, err := FD(f)
+	if err == nil {
+		fd, err = unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), f.Name()), nil
 }
 
 // ReadBound reads the Outpost's answer to a listener request from its control channel, with the descriptors of its sockets.

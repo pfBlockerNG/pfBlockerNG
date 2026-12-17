@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"runtime"
 	"strconv"
 	"syscall"
 	"testing"
@@ -135,11 +136,9 @@ func TestIPv6TransportPortsBindIndependently(t *testing.T) {
 	}
 }
 
-// Scenario (#4303): pfB-DNS binds port 53 while Unbound still holds it on the wildcard address, so the port never goes
-// unanswered while the Resolver moves. Given a wildcard UDP socket on the port (Unbound's, which sets SO_REUSEADDR), when plain
-// DNS binds a specific address on that port, then it gets it.
-func TestPlainDNSBindsASpecificAddressBesideAWildcardHolder(t *testing.T) {
-	port := freePort(t)
+// reusingUDP is another program's UDP socket on host and port, with SO_REUSEADDR set.
+func reusingUDP(t *testing.T, host string, port int) net.PacketConn {
+	t.Helper()
 	lc := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
 		var serr error
 		if err := c.Control(func(fd uintptr) {
@@ -149,11 +148,39 @@ func TestPlainDNSBindsASpecificAddressBesideAWildcardHolder(t *testing.T) {
 		}
 		return serr
 	}}
-	wild, err := lc.ListenPacket(t.Context(), "udp4", net.JoinHostPort("0.0.0.0", strconv.Itoa(port)))
+	pc, err := lc.ListenPacket(t.Context(), "udp4", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer wild.Close()
+	return pc
+}
+
+// Scenario (#4740): on Linux two UDP sockets that both set SO_REUSEADDR share one address and port, and only the later one gets the
+// datagrams. Given a socket that holds an address with the option set, when ListenUDP asks for the same address, then it is refused.
+func TestOnLinuxAUDPAddressInUseIsRefusedWhateverItsHolderSet(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the sharing is Linux's; elsewhere the kernel refuses the same address itself")
+	}
+	holder := reusingUDP(t, "127.0.0.1", 0)
+	defer holder.Close()
+	udp, err := ListenUDP("127.0.0.1", holder.LocalAddr().(*net.UDPAddr).Port)
+	if err == nil {
+		_ = udp.Close()
+	}
+	if !errors.Is(err, syscall.EADDRINUSE) {
+		t.Fatalf("ListenUDP on an address in use: %v, want it refused as in use", err)
+	}
+}
+
+// Scenario (#4303): pfB-DNS binds port 53 while Unbound still holds it on the wildcard address, so the port never goes
+// unanswered while the Resolver moves. Given a wildcard UDP socket on the port (Unbound's, which sets SO_REUSEADDR), when plain
+// DNS binds a specific address on that port, then it gets it.
+func TestPlainDNSBindsASpecificAddressBesideAWildcardHolder(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip("Linux: ListenUDP sets no SO_REUSEADDR there, where it would share an address already in use (#4740)")
+	}
+	port := freePort(t)
+	defer reusingUDP(t, "0.0.0.0", port).Close()
 	udp, err := ListenUDP("127.0.0.1", port)
 	if err != nil {
 		t.Fatalf("plain DNS beside the wildcard holder: %v", err)

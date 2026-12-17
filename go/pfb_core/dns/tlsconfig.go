@@ -10,12 +10,12 @@ import (
 	"sync/atomic"
 )
 
-// What DoT, DoH and DoQ serve is one certificate chain and its private key. The Outpost reads the PEM file pfBlockerNG writes
-// (pfb_dns_proxy_certificate_export(), docs/misc/dns-gateway-transports.md) as root and hands its content with each answer to
-// the gateway's Up (#4303), so the key never has to be readable by the user Core runs as. A certificate that differs from the
-// last one handed replaces it for the handshakes that follow; one that does not parse, key included, is reported and the
-// previous certificate stays. A connection that is open keeps the certificate it was set up with. So a renewal needs no
-// restart and fails no handshake.
+// What DoT, DoH and DoQ serve is one certificate chain and its private key. With the Outpost, it reads the PEM file pfBlockerNG
+// writes (pfb_dns_proxy_certificate_export(), docs/misc/dns-gateway-transports.md) as root and hands its content with each answer
+// to the gateway's Up (#4303), so the key does not have to be readable by the user Core runs as. Without it (#4740) Core reads the
+// file --dns-tls-pem names itself, at each Up. A certificate that differs from the last one handed replaces it for the handshakes
+// that follow; one that does not parse, key included, is reported and the previous certificate stays. A connection that is open
+// keeps the certificate it was set up with. So a renewal needs no restart and fails no handshake.
 
 const defaultDoTPort = 853
 

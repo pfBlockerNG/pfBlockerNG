@@ -65,7 +65,7 @@ Outpost's (#4452).
 
 #### Listeners
 
-Core binds no listener of its own (issue #4303): the Outpost binds pfB-DNS's (plain DNS on its port and on 53, DoT, DoH, DoQ)
+On pfSense Core binds no listener of its own (issue #4303): the Outpost binds pfB-DNS's (plain DNS on its port and on 53, DoT, DoH, DoQ)
 and the one SPOA listener, as root, and hands Core the sockets (`go/pfb_outpost/listeners.go`, `go/internal/link/listeners.go`).
 Core asks with a request that carries no data, on the job link: `listeners-up` when pfB-DNS's gateway starts serving,
 `listeners-down` when it stops, and `listeners` at start and after `SettingsChanged`. The Outpost answers on the control
@@ -91,6 +91,28 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
   a `listeners-down`; one while the gateway already serves is not, as it serves on its sockets.
 - Core's SPOA listener swaps to the socket of a new address in place, without a restart; pfB-DNS's gateway restarts when the
   Outpost hands it other sockets than its start was handed.
+
+Without the link, a Core started with `--dns-host` binds pfB-DNS's listeners itself (issue #4740, `go/pfb_core/own_listeners.go`),
+so it needs the right to bind their ports. It binds the same plan, from the settings and from `dns_platform.json` in the state
+directory ([PlatformChanged](#platformchanged)), whatever the settings backend is. Core leaves the platform's own resolver alone, and
+it binds no SPOA listener.
+
+- **A missing `dns_platform.json`** is a document that cannot be read, as one that is malformed. pfB-DNS serves nothing until the first
+  good document, keeps the last good one after that, and reads again after 30 seconds. A platform that has nothing to say writes
+  `{"version": 1}`.
+- **The platform writes the `acls` section:** left out or `absent`, it allows every client that reaches the listeners.
+- **Sockets:** Core keeps the sockets while the gateway runs. A restart of the gateway closes them and binds them again.
+- **A refused listener** is listed with its reason while the others serve. Core tries it again whenever pfB-DNS is configured again: at
+  `SettingsChanged`, at `PlatformChanged`, when the settings Core holds change (as `SaveSettings` does), after an Update and after a
+  maintenance run. None of these follows an address, so a platform without an Outpost sends `PlatformChanged` when one becomes usable,
+  for example once IPv6 duplicate address detection has ended.
+- **With every plain DNS address refused** pfB-DNS does not start, its encrypted listeners included. Core tries again every 30
+  seconds.
+- **The certificate:** `--dns-tls-pem PATH` names the file (the chain, then the key, as PEM, at most 64 KiB) for DoT, DoH and DoQ,
+  read again whenever pfB-DNS is configured again, as above. Without the flag, or with a file that is empty or cannot be read when the
+  gateway starts or restarts, the encrypted listeners refuse every handshake until Core has a certificate. When the file is empty or
+  cannot be read while the gateway runs on, the previous certificate stays. Core logs the reason in each case. With the link the
+  Outpost binds, and the flag is ignored.
 
 ## Methods
 
@@ -146,8 +168,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 
 pfB-DNS's methods (`PlatformChanged`, `ClearDNSCache`, `GetDNSStatus`, `DNSBLDisable`, `DNSBLEnable`, `AddBypass`,
 `RemoveBypass`, `GetUpstreamState` and `CheckUpstreamServers`) exist only in a Core
-that hosts pfB-DNS: one started with pfB-DNS's files and an Outpost to bind its sockets (`go/pfb_core/main.go`). Any other Core
-answers them `not_found`.
+that hosts pfB-DNS: one started with `--dns-host` (`go/pfb_core/main.go`). Any other Core answers them `not_found`.
 
 The DNS statistics methods (`GetDNSBLStats`, `GetResolverStats`, `ValidateClientEpochs`, `ClearDNSCounters`, `SaveDNSBLStats`
 and `MetricsClientReconcile`) and `ClearFeedData` exist only in a Core started with `--db-dir`, whose folder holds the two databases

@@ -16,7 +16,9 @@ does not change the listener transport. Only UDP clients have the decider's UDP 
 ## Certificate
 
 DoT, DoH and DoQ serve the certificate selected on **DNS > General** (`dns/pfb_dns_sslcertref`): the certificate, the CAs after it nearest first, then its private key,
-as one PEM text. The gateway reads neither `config.xml` nor the certificate file: the Outpost hands it the file's content.
+as one PEM text. The gateway reads neither `config.xml` nor the certificate file: with the Outpost, as on pfSense, the Outpost hands it
+the file's content. On a platform without an Outpost (issue #4740) Core reads the file that `--dns-tls-pem` names itself
+([core-api-protocol.md](core-api-protocol.md)), and the two items below do not apply.
 
 - **The file** is `/var/etc/pfb_dns/tls.pem` (the Outpost's `--tls-pem` in Core's rc script). pfBlockerNG writes it
   (`pfb_dns_proxy_certificate_export()`, see `architecture-notes.md`): mode 0600 in a directory of mode 0700, both root's, outside
@@ -25,12 +27,12 @@ as one PEM text. The gateway reads neither `config.xml` nor the certificate file
   apply, at every cron tick (15 minutes) and at a start that finds no file. The DoT port is `--dot-port`, from
   `dns_shared/pfb_dns_dot_port` (853 by default). PKCS#8, PKCS#1 and SEC1 keys load; an encrypted key is refused (a daemon cannot be
   asked for a passphrase).
-- **The handover.** The Outpost runs as root and reads the file whenever it hands Core pfB-DNS's sockets (`listeners`,
+- **The handover, with the Outpost.** The Outpost runs as root and reads the file whenever it hands Core pfB-DNS's sockets (`listeners`,
   `listeners-up`; `go/pfb_outpost/listeners.go`) while DoT, DoH or DoQ is wanted, bound or refused (a refused port is not
   reported as a missing certificate): at Core's start and at every reconcile, which
   the apply's `SettingsChanged` and the cron tick's `PlatformChanged` make. The content (at most 64 KiB) goes in the reply's `cert`;
   a file that cannot be read goes as `certErr`, the reason, which the Outpost logs once per reason
-  (`TLS certificate not handed over: <reason>`). Core never opens the file, so the key is not readable by the user of
+  (`TLS certificate not handed over: <reason>`). Core does not open the file then, so the key is not readable by the user of
   a network-facing daemon (nor by Unbound's user, which is why the file is no longer in the chroot). A reconcile whose content is
   the one served changes nothing.
 

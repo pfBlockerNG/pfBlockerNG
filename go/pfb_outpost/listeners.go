@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
 	"net"
@@ -26,7 +25,6 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
-	"golang.org/x/sys/unix"
 )
 
 // listeners binds every pfB-DNS and SPOA listener (#4303) from config.xml and the live interface addresses, read through its own
@@ -366,12 +364,6 @@ func (l *listeners) loop() {
 	}
 }
 
-// want is one socket the settings ask for.
-type want struct {
-	kind, addr string // a socket's kind and address (link.Socket)
-	bind       func() (*os.File, error)
-}
-
 // run is one reconcile. With Core's gateway stopped, the DNS listeners go and Unbound comes back first: that needs no settings.
 // An Up decides the DNS listeners; any other run keeps them as they are and follows the SPOA address.
 func (l *listeners) run() {
@@ -409,8 +401,8 @@ func (l *listeners) run() {
 			// plain DNS is bound while Unbound still holds the port, so a query always finds a socket; what the kernel refuses
 			// while Unbound holds it is bound once Unbound is out of the way, below
 			for _, w := range l.wants(plan, "") {
-				if key := w.kind + " " + w.addr; (w.kind == "udp" || w.kind == "tcp") && l.held[key] == nil {
-					if f, err := w.bind(); err == nil {
+				if key := w.Key(); (w.Kind == "udp" || w.Kind == "tcp") && l.held[key] == nil {
+					if f, err := w.Open(); err == nil {
 						l.held[key] = f
 					}
 				}
@@ -442,23 +434,23 @@ func (l *listeners) run() {
 		}
 	}
 	for key, f := range l.held {
-		if (dns || isSPOA(key)) && !slices.ContainsFunc(wants, func(w want) bool { return w.kind+" "+w.addr == key }) {
+		if (dns || isSPOA(key)) && !slices.ContainsFunc(wants, func(w dnslisten.Bind) bool { return w.Key() == key }) {
 			l.drop(key, f)
 		}
 	}
 	for _, w := range wants {
-		key := w.kind + " " + w.addr
+		key := w.Key()
 		if _, ok := l.held[key]; ok {
 			continue
 		}
 		var f *os.File
 		err := unmoved
 		if err == nil || isSPOA(key) {
-			f, err = w.bind()
+			f, err = w.Open()
 		}
 		if err != nil {
-			if w.kind == "udp" || w.kind == "tcp" {
-				key = "udp+tcp " + w.addr
+			if w.Kind == "udp" || w.Kind == "tcp" {
+				key = "udp+tcp " + w.Addr
 			}
 			if _, logged := refused[key]; !logged {
 				l.logf("%v", err)
@@ -502,72 +494,15 @@ func (l *listeners) release() {
 }
 
 // wants are the sockets plan (nil: no DNS) and the SPOA address ask for, each with its bind.
-func (l *listeners) wants(plan *dnslisten.Plan, spoa string) []want {
-	var out []want
+func (l *listeners) wants(plan *dnslisten.Plan, spoa string) []dnslisten.Bind {
+	var out []dnslisten.Bind
 	if plan != nil {
-		for _, w := range plan.Wants() {
-			ap, err := dnslisten.BindAddr(w.Host, w.Port)
-			if err != nil {
-				l.logf("%v", err)
-				continue
-			}
-			addr := ap.String()
-			switch w.Kind {
-			case "udp+tcp":
-				// one bind makes both: they share the port, and are bound and closed together
-				var pair [2]*os.File
-				var pairErr error
-				bindPair := func(i int) func() (*os.File, error) {
-					return func() (*os.File, error) {
-						if pair[i] == nil && pairErr == nil {
-							tcp, udp, err := dnslisten.ListenPlain(w.Host, w.Port)
-							if pairErr = err; err == nil {
-								pair[0], pairErr = socketFile(tcp)
-								if pairErr != nil {
-									_ = udp.Close()
-								} else if pair[1], pairErr = socketFile(udp); pairErr != nil {
-									_ = pair[0].Close()
-									pair[0] = nil
-								}
-							}
-						}
-						return pair[i], pairErr
-					}
-				}
-				out = append(out, want{"tcp", addr, bindPair(0)}, want{"udp", addr, bindPair(1)})
-			case "doq":
-				out = append(out, want{w.Kind, addr, func() (*os.File, error) {
-					c, err := dnslisten.ListenUDP(w.Host, w.Port)
-					if err != nil {
-						return nil, err
-					}
-					return socketFile(c)
-				}})
-			default:
-				out = append(out, want{w.Kind, addr, func() (*os.File, error) {
-					ln, err := dnslisten.ListenTCP(w.Host, w.Port)
-					if err != nil {
-						return nil, err
-					}
-					return socketFile(ln)
-				}})
-			}
-		}
+		out = plan.Binds(l.logf)
 	}
 	if spoa != "" {
-		out = append(out, want{"spoa", spoa, func() (*os.File, error) { return l.bindSPOA(spoa) }})
+		out = append(out, dnslisten.Bind{Kind: "spoa", Addr: spoa, Open: func() (*os.File, error) { return l.bindSPOA(spoa) }})
 	}
 	return out
-}
-
-// socketFile is a bound socket as a file of its own; the socket itself is closed.
-func socketFile(c interface {
-	File() (*os.File, error)
-	Close() error
-}) (*os.File, error) {
-	f, err := c.File()
-	_ = c.Close()
-	return f, err
 }
 
 // bindSPOA binds the SPOA address: a loopback TCP address, or unix:PATH, an absolute clean path whose socket (an earlier one is
@@ -602,7 +537,7 @@ func (l *listeners) bindSPOA(spec string) (*os.File, error) {
 			_ = os.Remove(path)
 			return nil, fmt.Errorf("SPOA: %w", err)
 		}
-		return socketFile(ln)
+		return dnslisten.SocketFile(ln)
 	}
 	ap, err := netip.ParseAddrPort(spec)
 	if err != nil || !ap.Addr().IsLoopback() {
@@ -612,7 +547,7 @@ func (l *listeners) bindSPOA(spec string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("SPOA: %w", err)
 	}
-	return socketFile(ln)
+	return dnslisten.SocketFile(ln)
 }
 
 // bound is every socket held, each with a descriptor of its own for the answer, and the refusals.
@@ -627,7 +562,7 @@ func (l *listeners) bound() (link.Bound, []*os.File) {
 	}
 	slices.Sort(keys)
 	for _, key := range keys {
-		f, err := dup(l.held[key])
+		f, err := link.Dup(l.held[key])
 		if err != nil {
 			l.logf("cannot hand %s over: %v", key, err)
 			continue
@@ -651,43 +586,12 @@ func (l *listeners) bound() (link.Bound, []*os.File) {
 	return b, files
 }
 
-// maxPEM bounds the certificate file: a chain of a few certificates and a key are a few KiB.
-const maxPEM = 64 << 10
-
 // cert is the certificate file's content, read now, or why there is none.
 func (l *listeners) cert() ([]byte, string) {
 	if l.pem == "" {
 		return nil, "the Outpost was given no certificate file"
 	}
-	f, err := os.Open(l.pem)
-	if err != nil {
-		var pe *fs.PathError
-		if errors.As(err, &pe) {
-			err = pe.Err
-		}
-		return nil, fmt.Sprintf("%s: cannot read: %v", l.pem, err)
-	}
-	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, maxPEM+1))
-	switch {
-	case err != nil:
-		return nil, fmt.Sprintf("%s: cannot read: %v", l.pem, err)
-	case len(raw) > maxPEM:
-		return nil, fmt.Sprintf("%s: larger than %d bytes", l.pem, maxPEM)
-	}
-	return raw, ""
-}
-
-// dup is a copy of f that is close-on-exec from creation, so no program started meanwhile inherits it.
-func dup(f *os.File) (*os.File, error) {
-	fd, err := link.FD(f)
-	if err == nil {
-		fd, err = unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return os.NewFile(uintptr(fd), f.Name()), nil
+	return dnslisten.ReadPEM(l.pem)
 }
 
 // stop closes what the Outpost holds and gives Unbound back: the Outpost stops.
