@@ -199,7 +199,8 @@ function pfb_spoa_haproxy_snippet_fields(array $snippets): array {
 	$fields = [];
 	foreach ([
 		'spoe'             => [gettext('HAProxy SPOE file'), sprintf(gettext('Do this first: save as %s with <strong>Diagnostics &gt; Edit File</strong>, '
-		    . 'on each firewall of an HA pair, and again after restoring a configuration backup. Keep the empty last line, which HAProxy needs.'),
+		    . 'on each firewall of an HA pair, and again after restoring a configuration backup. Select the text with Ctrl+A (Command+A on macOS) in the field: '
+		    . 'it keeps the empty last line, which HAProxy needs.'),
 		    '<code>' . PFB_SPOA_HAPROXY_SPOE_FILE . '</code>')],
 		'haproxy_backend'  => [gettext('HAProxy backend'), gettext('Add at the end of <strong>Services &gt; HAProxy &gt; Settings &gt; '
 		    . 'Global Advanced pass thru &gt; Custom options</strong>, in place of any earlier be_pfb_spoa backend.')],

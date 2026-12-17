@@ -118,6 +118,7 @@ final class SpoaTest extends TestCase
 			$this->assertSame($snippets[$key], html_entity_decode($m[3], ENT_QUOTES, 'UTF-8'));
 			$this->assertSame('', $m[4], 'Ctrl+A in the field selects its text: no button, no script');
 		}
+		$this->assertStringContainsString('Ctrl+A', $fields[0], 'how to select the whole SPOE text, its empty last line included');
 	}
 
 	public function testHaproxySnippetFieldsEscapeTheirText(): void
