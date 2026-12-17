@@ -61,3 +61,50 @@ func TestAppSecChecksAClientThroughItsCaptcha(t *testing.T) {
 		t.Errorf("through the captcha, AppSec bans: remediation %q, AppSec asked %d times; want ban after one ask", v["remediation"].String, hits.Load())
 	}
 }
+
+// AppSec's blocked counter rises only for a request AppSec kept out (#4815): not for one let through on a solved captcha, whether
+// AppSec alone asked for the captcha or CrowdSec's lists did first, but still for a ban, a captcha served and a failure denied.
+func TestAppSecBlockedCountsOnlyRequestsKeptOut(t *testing.T) {
+	const noDecision, listCaptcha = "203.0.113.7", "192.0.2.50"
+	for _, c := range []struct {
+		name, ip      string
+		solved        bool
+		status        int
+		body, failure string
+		want          string
+		counted       uint64
+	}{
+		{"AppSec's captcha, not solved", noDecision, false, 403, `{"action":"captcha"}`, "passthrough", "captcha", 1},
+		{"AppSec's captcha, solved", noDecision, true, 403, `{"action":"captcha"}`, "passthrough", "allow", 0},
+		{"AppSec's captcha past the lists' captcha, solved", listCaptcha, true, 403, `{"action":"captcha"}`, "passthrough", "allow", 0},
+		{"AppSec's ban", noDecision, true, 403, `{"action":"ban"}`, "passthrough", "ban", 1},
+		{"AppSec's ban past the lists' captcha", listCaptcha, true, 403, `{"action":"ban"}`, "passthrough", "ban", 1},
+		{"AppSec allows", noDecision, true, 200, "", "deny", "allow", 0},
+		{"AppSec allows past the lists' captcha", listCaptcha, true, 200, "", "deny", "allow", 0},
+		{"a failure denied", noDecision, true, 500, "", "deny", "ban", 1},
+		{"a failure denied past the lists' captcha", listCaptcha, true, 500, "", "deny", "ban", 1},
+		{"a failure passed through", noDecision, true, 500, "", "passthrough", "allow", 0},
+		{"a failure passed through past the lists' captcha", listCaptcha, true, 500, "", "passthrough", "allow", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(c.status)
+				_, _ = w.Write([]byte(c.body))
+			}))
+			defer ts.Close()
+			h := newCaptchaHarness(t, filepath.Join(t.TempDir(), "captcha.key"))
+			cookie := ""
+			if c.solved {
+				cookie = cookiePair(h.ask(listCaptcha, "POST", "", "cf-turnstile-response=good", true)["captcha_cookie"].String)
+			}
+			h.d.spoa.appSec = newAppSecClient(ts.URL, "k", 5*time.Second, c.failure, slog.New(slog.DiscardHandler))
+
+			v := h.ask(c.ip, "GET", cookie, "", true)
+			st := h.d.statusSPOA()
+			if v["remediation"].String != c.want || st.AppSecLookups != 1 || st.AppSecBlocked != c.counted {
+				t.Errorf("remediation %q, AppSec asked %d times, counted blocked %d; want %q, 1 and %d",
+					v["remediation"].String, st.AppSecLookups, st.AppSecBlocked, c.want, c.counted)
+			}
+		})
+	}
+}

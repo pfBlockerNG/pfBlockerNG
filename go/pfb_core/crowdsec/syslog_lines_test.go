@@ -117,7 +117,7 @@ func TestEveryBouncerLineKeepsItsSyslogBytes(t *testing.T) {
 		{"usage posts", nil, true, func(h *harness, _ *appSecClient) { h.d.finishUsage(nil); h.d.finishUsage(leaky) }, []string{
 			"<31>level=debug msg=usage metrics sent",
 			"<28>level=warning msg=usage metrics not sent: " + hidden}},
-		{"an AppSec request that fails", nil, true, func(_ *harness, appSec *appSecClient) { _, _, _ = appSec.onFailure(leaky) }, []string{
+		{"an AppSec request that fails", nil, true, func(_ *harness, appSec *appSecClient) { _, _ = appSec.onFailure(leaky) }, []string{
 			"<28>level=warning msg=appsec evaluation failed (passthrough): " + hidden}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

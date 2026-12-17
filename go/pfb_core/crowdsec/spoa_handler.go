@@ -104,24 +104,30 @@ func (s *spoaState) check(ctx context.Context, ip netip.Addr, msg spoa.Message, 
 	appSec := ip.IsValid() && s.appSec != nil && hasAppSecArgs(msg)
 	r := parseHTTPRequest(msg)
 	decided := rem != "bypass"
+	appSecRem := "bypass"
 	switch {
 	case !decided && appSec && s.captcha != nil && s.captcha.pageAnswer(r):
 		// the answer to AppSec's captcha goes to the provider: verified, it is redirected; else the captcha is shown again
 		actions, rem = decisionVars(spoaDecision{Remediation: "captcha", Origin: "appsec"}), "captcha"
 	case !decided && appSec:
-		actions, rem = s.fromAppSec(ctx, ip, r)
+		actions, appSecRem = s.fromAppSec(ctx, ip, r)
+		rem = appSecRem
 	}
 	more, remediation, solved := s.remediate(ctx, ip, r, rem)
 	if remediation == "allow" && decided && rem == "captcha" && !solved && appSec { // the answered captcha is redirected: it reaches no application
-		if appActs, appRem := s.fromAppSec(ctx, ip, r); appRem != "bypass" {
+		var appActs []spoa.Action
+		if appActs, appSecRem = s.fromAppSec(ctx, ip, r); appSecRem != "bypass" {
 			var after []spoa.Action
-			after, remediation, _ = s.remediate(ctx, ip, r, appRem)
+			after, remediation, _ = s.remediate(ctx, ip, r, appSecRem)
 			actions, more = appActs, append(more, after...)
 		}
 	}
 	blocked := remediation != "allow"
 	if blocked {
 		s.blocked.Add(1)
+		if appSecRem != "bypass" {
+			s.appsecBlocked.Add(1)
+		}
 	}
 	return append(append(actions, more...), spoa.SetTxnVar("remediation", spoa.StringValue(remediation))), blocked
 }
@@ -163,12 +169,9 @@ func (s *spoaState) fromDecisions(ip netip.Addr) ([]spoa.Action, string) {
 // fromAppSec is AppSec's answer for the request as CrowdSec's variables, and its remediation ("bypass" for none).
 func (s *spoaState) fromAppSec(ctx context.Context, ip netip.Addr, r httpRequest) ([]spoa.Action, string) {
 	s.appsecLookups.Add(1)
-	dec, blocked, err := s.appSec.evaluate(ctx, ip, r)
+	dec, err := s.appSec.evaluate(ctx, ip, r)
 	if err != nil {
 		s.appsecErrors.Add(1)
-	}
-	if blocked {
-		s.appsecBlocked.Add(1)
 	}
 	return decisionVars(dec), dec.Remediation
 }
@@ -235,7 +238,7 @@ type appSecResponse struct {
 	Scenario   string `json:"scenario"`
 }
 
-func (c *appSecClient) evaluate(ctx context.Context, ip netip.Addr, r httpRequest) (spoaDecision, bool, error) {
+func (c *appSecClient) evaluate(ctx context.Context, ip netip.Addr, r httpRequest) (spoaDecision, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
@@ -273,7 +276,7 @@ func (c *appSecClient) evaluate(ctx context.Context, ip netip.Addr, r httpReques
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxAppSecBodyRead))
 
 	if resp.StatusCode == http.StatusOK {
-		return spoaDecision{Remediation: "bypass"}, false, nil
+		return spoaDecision{Remediation: "bypass"}, nil
 	}
 	if resp.StatusCode >= 500 {
 		return c.onFailure(&httpStatusError{code: resp.StatusCode})
@@ -289,17 +292,17 @@ func (c *appSecClient) evaluate(ctx context.Context, ip netip.Addr, r httpReques
 		if resp.StatusCode == http.StatusForbidden {
 			action = "ban"
 		} else {
-			return spoaDecision{Remediation: "bypass"}, false, nil
+			return spoaDecision{Remediation: "bypass"}, nil
 		}
 	}
 	if action == "bypass" {
-		return spoaDecision{Remediation: "bypass"}, false, nil
+		return spoaDecision{Remediation: "bypass"}, nil
 	}
 	return spoaDecision{
 		Remediation: action,
 		Origin:      "appsec",
 		Scenario:    parsed.Scenario,
-	}, true, nil
+	}, nil
 }
 
 type httpStatusError struct{ code int }
@@ -308,16 +311,16 @@ func (e *httpStatusError) Error() string {
 	return strings.TrimSpace("appsec returned HTTP " + strconv.Itoa(e.code) + " " + http.StatusText(e.code))
 }
 
-func (c *appSecClient) onFailure(err error) (spoaDecision, bool, error) {
+func (c *appSecClient) onFailure(err error) (spoaDecision, error) {
 	now := time.Now().UnixNano()
 	prev := c.lastErrLog.Load()
 	if c.log != nil && (prev == 0 || now-prev >= int64(appSecErrLogWindow)) && c.lastErrLog.CompareAndSwap(prev, now) {
 		logFiltered(c.log, c.apiKey, slog.LevelWarn, "appsec evaluation failed ({action}): {err}", "err", err, "action", c.failureAction)
 	}
 	if c.failureAction == "deny" {
-		return spoaDecision{Remediation: "ban", Origin: "appsec-error"}, true, err
+		return spoaDecision{Remediation: "ban", Origin: "appsec-error"}, err
 	}
-	return spoaDecision{Remediation: "bypass"}, false, err
+	return spoaDecision{Remediation: "bypass"}, err
 }
 
 // requestURI is the path and query of HAProxy's url, which HTTP/2 gives as the whole URL.

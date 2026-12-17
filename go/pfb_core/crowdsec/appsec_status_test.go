@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 )
 
 // TestAppSecStatusWithoutVerdictIsFailure pins how each AppSec HTTP status is read, as CrowdSec's own SPOA bouncer
@@ -65,10 +67,14 @@ func TestAppSecStatusWithoutVerdictIsFailure(t *testing.T) {
 					APIKey: "appsec-key", SPOA: true, AppSecURL: ts.URL,
 					appSecTimeout: 5 * time.Second, AppSecFailureAction: mode,
 				}, nil)
-				acts, rem := st.fromAppSec(context.Background(), netip.MustParseAddr("203.0.113.5"), httpRequest{method: "GET", url: "/"})
+				acts, _ := st.check(context.Background(), netip.MustParseAddr("203.0.113.5"), spoa.Message{Name: "pfb-check", Args: []spoa.KV{
+					{Key: "method", Value: spoa.StringValue("GET")},
+					{Key: "url", Value: spoa.StringValue("/")},
+				}}, false)
+				vars := actionMap(acts)
 				got := want{
-					remediation: rem,
-					origin:      actionMap(acts)["crowdsec.origin"].String,
+					remediation: vars["crowdsec.remediation"].String,
+					origin:      vars["crowdsec.origin"].String,
 					blocked:     st.appsecBlocked.Load() == 1,
 					errors:      st.appsecErrors.Load(),
 				}
@@ -87,7 +93,7 @@ func TestAppSecFailureNamesTheStatus(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(499) }))
 	defer ts.Close()
 	c := newAppSecClient(ts.URL, "appsec-key", 5*time.Second, "passthrough", nil)
-	_, _, err := c.evaluate(context.Background(), netip.MustParseAddr("203.0.113.5"), httpRequest{method: "GET", url: "/"})
+	_, err := c.evaluate(context.Background(), netip.MustParseAddr("203.0.113.5"), httpRequest{method: "GET", url: "/"})
 	if err == nil || !strings.Contains(err.Error(), "HTTP 499") {
 		t.Fatalf("AppSec 499: got error %v, want one naming HTTP 499", err)
 	}

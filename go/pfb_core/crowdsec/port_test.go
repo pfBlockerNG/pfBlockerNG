@@ -36,7 +36,7 @@ func leak(t *testing.T, p *port) *counted {
 	h := newHarness(t)
 	h.d.log = log
 	h.d.finishUsage(err)
-	_, _, _ = newAppSecClient("http://127.0.0.1:1/", testKey, time.Second, "passthrough", log).onFailure(err)
+	_, _ = newAppSecClient("http://127.0.0.1:1/", testKey, time.Second, "passthrough", log).onFailure(err)
 	Refused(err, testKey, p)
 	return err
 }
