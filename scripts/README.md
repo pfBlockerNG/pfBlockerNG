@@ -26,7 +26,7 @@ pinned source SHA. For prereleases, `Z == 0` selects Edge and `Z != 0` selects T
   Failed runs stay failed; rerun by dispatching another Nightly. No durable state or counter exists.
   Identity includes source SHA and matrix/dependency digest; Nightly pins no FreeBSD-ports SHA.
 
-Keep the release Ports recipes and Nightly's `packaging/nightly/` static: no routine version commit, no target final, and no PORTEPOCH.
+Keep Nightly's `packaging/nightly/` static: no routine version commit, no target final, and no PORTEPOCH.
 Timestamped Nightly versions intentionally outrank semantic releases; reverse movement requires an
 explicit repo-qualified downgrade. `scripts/release-version.sh` remains the parser; callers
 pass channel context, and the parser rejects any context that disagrees with the patch-zero

@@ -25,8 +25,9 @@ reviews:
   path_instructions:
     - path: ".github/workflows/**"
       instructions: >-
-        Fail closed on missing package artifacts. Upload and download
-        artifact actions must share one major. Do not invent undeclared
+        Fail closed on missing package artifacts. An artifact's upload
+        and download actions must sit on the same side of the v3/v4
+        artifact-backend break (#2725); their majors may differ. Do not invent undeclared
         workflow_call inputs.
     - path: "tests/**"
       instructions: >-

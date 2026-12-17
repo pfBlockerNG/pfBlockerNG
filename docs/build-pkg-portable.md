@@ -92,17 +92,18 @@ Pass `--build-record JSON|PATH` for a project build. The builder validates one
 normalized record carrying `channel`, `release_line`, `classification`,
 `source_tag`, `source_sha`, `canonical_package_version`, native and emitted
 identities, the complete row emitted by `read-version-matrix.sh --print-build`,
-FreeBSD-ports SHA (Stable, Testing, and Edge only: a Nightly record names none, issue #4322),
-route, `source_date_epoch`, the dependency-builder
+FreeBSD-ports SHA (required for Stable, Testing, and Edge; optional for Nightly, whose
+`packaging/` build does not read it, issue #4322), route, `source_date_epoch`, the dependency-builder
 Python/backend/zstd/uv-lock identity, and a deterministic build-input digest.
 It then emits exactly
-`pfSense-pkg-pfBlockerNG` regardless of the native recipe. The record's source
+`pfSense-pkg-pfBlockerNG` regardless of the native recipe. A tagged record's source
 channel must match its canonical tag: prereleases targeting `X.Y.0` are Edge;
-prereleases targeting `X.Y.Z` with `Z != 0` are Testing. The record's source
-tag/SHA and, for a ports-recipe build, its Ports SHA must resolve in clean Git checkouts with no hidden index
-flags or escaping tracked symlinks. Project mode therefore requires a
-`USE_GITHUB` recipe and `--local-src`; embedded recipes and remote-only source
-fetches remain native-only. `SOURCE_DATE_EPOCH` (when set) must equal the
+prereleases targeting `X.Y.Z` with `Z != 0` are Testing; a Nightly record has no tag.
+The record's source tag (when it has one) and SHA and, for a ports-recipe build, its
+Ports SHA must resolve in clean Git checkouts with no hidden index flags or escaping
+tracked symlinks. Project mode therefore requires `--local-src`, and a ports-recipe
+project build also requires a `USE_GITHUB` recipe; embedded recipes and remote-only
+source fetches remain native-only. `SOURCE_DATE_EPOCH` (when set) must equal the
 record. Nightly project versions must be explicitly validated
 `YYYYMMDDHHMMSS.<7-character source SHA>` values — never the static recipe version.
 
@@ -132,8 +133,9 @@ attested source snapshot, so the definition is always the one at the source comm
 
 The builder stages what the nightly recipe stages: the whole `src/` tree at 0644, the
 `executables` patterns at 0555 (a pattern that matches nothing fails the build), the `info.xml`
-`%%PKGNAME%%` and `%%PKGVERSION%%` substitutions and share-directory rename, and both pfb-core
-binaries. The manifest is `NO_ARCH`. Passing `--ports` (as `build-prev-pkg.sh` does for an older
+`%%PKGNAME%%` and `%%PKGVERSION%%` substitutions and share-directory rename, and the pfb-core
+binary of the `--abi` CPU. The manifest carries that concrete ABI and arch (one architecture per
+package, issue #4322), not `NO_ARCH`. Passing `--ports` (as `build-prev-pkg.sh` does for an older
 commit) keeps building nightly from the FreeBSD-ports recipe instead.
 
 ## Requirements

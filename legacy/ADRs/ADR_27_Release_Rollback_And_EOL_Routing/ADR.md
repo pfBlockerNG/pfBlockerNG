@@ -390,3 +390,12 @@ Nightly source identity is an explicit pinned pfBlockerNG SHA plus the FreeBSD-p
 matrix/dependency digest; no branch inference selects the source. Earlier `devel` statements
 remain historical descriptions of the compatibility publication path and do not define the
 issue #2140 authoring contract.
+
+## Amendment — 2026-12-17: Nightly pins no FreeBSD-ports SHA (issue #4322)
+
+The Nightly source-identity statements above that include a FreeBSD-ports SHA are superseded.
+Nightly builds from `packaging/nightly/` in the source tree (#4385), so its identity is the
+explicit pinned source SHA plus the matrix/dependency digest. The Nightly workflow takes no
+ports repository or ref, the Nightly build record omits `freebsd_ports_sha`, and the publisher
+handoff and its input digest carry no ports field (#4772, pfBlockerNG/pkg#56). Stable, Testing,
+and Edge records still carry the FreeBSD-ports SHA of their release-line recipe.
