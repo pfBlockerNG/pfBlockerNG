@@ -274,21 +274,27 @@ func (d *daemon) publishStatus() {
 		st.Dropped[ipTypes[f]] = d.dropped[f]
 	}
 	if d.spoa != nil {
-		v4, v6 := d.spoa.counts()
-		sp := &spoaStatus{
-			Enabled:       true,
-			AppSecEnabled: d.spoa.appSec != nil,
-			Lookups:       d.spoa.lookups.Load(),
-			Blocked:       d.spoa.blocked.Load(),
-			AppSecLookups: d.spoa.appsecLookups.Load(),
-			AppSecBlocked: d.spoa.appsecBlocked.Load(),
-			AppSecErrors:  d.spoa.appsecErrors.Load(),
-			EntriesV4:     v4,
-			EntriesV6:     v6,
-		}
-		st.SPOA = sp
+		st.SPOA = d.statusSPOA()
 	}
 	d.status.Store(st)
+}
+
+// statusSPOA is the SPOA part of the status; the bouncer answers the listener.
+func (d *daemon) statusSPOA() *spoaStatus {
+	v4, v6 := d.spoa.counts()
+	return &spoaStatus{
+		Enabled:       true,
+		AppSecEnabled: d.spoa.appSec != nil,
+		Lookups:       d.spoa.lookups.Load(),
+		Blocked:       d.spoa.blocked.Load(),
+		AppSecLookups: d.spoa.appsecLookups.Load(),
+		AppSecBlocked: d.spoa.appsecBlocked.Load(),
+		AppSecErrors:  d.spoa.appsecErrors.Load(),
+		CaptchaServed: d.spoa.captchaServed.Load(),
+		CaptchaSolved: d.spoa.captchaSolved.Load(),
+		EntriesV4:     v4,
+		EntriesV6:     v6,
+	}
 }
 
 func unixOrZero(t time.Time) int64 {

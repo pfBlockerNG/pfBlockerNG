@@ -26,14 +26,17 @@ const spoaVar = "crowdsec."
 
 // spoaState holds the atomically swapped decision radix tree, optional AppSec client, and SPOA metrics.
 type spoaState struct {
-	trees  atomic.Pointer[spoaTrees]
-	appSec *appSecClient
+	trees   atomic.Pointer[spoaTrees]
+	appSec  *appSecClient
+	captcha *captcha // nil: a captcha is answered ban
 
 	lookups       atomic.Uint64
 	blocked       atomic.Uint64
 	appsecLookups atomic.Uint64
 	appsecBlocked atomic.Uint64
 	appsecErrors  atomic.Uint64
+	captchaServed atomic.Uint64
+	captchaSolved atomic.Uint64
 }
 
 func newSPOAState(cfg *Config, log *slog.Logger) *spoaState {
@@ -41,6 +44,12 @@ func newSPOAState(cfg *Config, log *slog.Logger) *spoaState {
 	st.swap(nil, nil)
 	if cfg != nil && cfg.AppSecURL != "" {
 		st.appSec = newAppSecClient(cfg.AppSecURL, cfg.APIKey, cfg.appSecTimeout, cfg.AppSecFailureAction, log)
+	}
+	if cfg != nil {
+		var err error
+		if st.captcha, err = newCaptcha(cfg); err != nil && log != nil {
+			log.Warn("captcha off, a captcha is answered ban: the signing key: {err}", "err", err)
+		}
 	}
 	return st
 }
@@ -78,18 +87,39 @@ func (s *spoaState) lookup(ip netip.Addr) (spoaDecision, bool) {
 
 // check answers one SPOA request for the client ip (invalid: the request named none) from the cached LAPI decisions, then, when
 // the lists did not ban (listsBan) and none matched, from AppSec. It sets the request's one remediation (#4767): ban when the lists
-// or CrowdSec blocked, else allow. A captcha is answered ban: no provider serves it.
+// or CrowdSec banned, the captcha flow for a captcha (ban without a provider), else allow.
 func (s *spoaState) check(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool) {
 	actions, blocked := s.decide(ctx, ip, msg, !listsBan)
 	s.lookups.Add(1)
 	if blocked {
 		s.blocked.Add(1)
 	}
+	captchaDecision := actionMap(actions)[spoaVar+"remediation"].String == "captcha"
 	remediation := "allow"
-	if listsBan || blocked {
+	switch {
+	case listsBan || (blocked && !(captchaDecision && s.captcha != nil)):
 		remediation = "ban"
+	case captchaDecision:
+		more, rem, solved := s.captcha.answer(ctx, ip, parseHTTPRequest(msg))
+		actions, remediation = append(actions, more...), rem
+		if rem == "captcha" {
+			s.captchaServed.Add(1)
+		}
+		if solved {
+			s.captchaSolved.Add(1)
+		}
+	case s.captcha != nil:
+		actions = append(actions, s.captcha.clear(parseHTTPRequest(msg))...)
 	}
 	return append(actions, spoa.SetTxnVar("remediation", spoa.StringValue(remediation))), blocked
+}
+
+func actionMap(actions []spoa.Action) map[string]spoa.Value {
+	out := make(map[string]spoa.Value, len(actions))
+	for _, a := range actions {
+		out[a.Name] = a.Value
+	}
+	return out
 }
 
 func (s *spoaState) decide(ctx context.Context, ip netip.Addr, msg spoa.Message, appSec bool) ([]spoa.Action, bool) {

@@ -41,14 +41,6 @@ func TestConfigSPOAAndAppSecValidation(t *testing.T) {
 	}
 }
 
-func actionMap(actions []spoa.Action) map[string]spoa.Value {
-	out := make(map[string]spoa.Value, len(actions))
-	for _, a := range actions {
-		out[a.Name] = a.Value
-	}
-	return out
-}
-
 func TestSPOAHandlerLocalDecisionsAndLAPIOutageSurvival(t *testing.T) {
 	cfg := &Config{
 		APIURL:              "http://127.0.0.1:8080",

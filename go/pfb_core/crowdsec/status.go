@@ -13,6 +13,8 @@ type spoaStatus struct {
 	AppSecLookups uint64 `json:"appsec_lookups"`
 	AppSecBlocked uint64 `json:"appsec_blocked"`
 	AppSecErrors  uint64 `json:"appsec_errors"`
+	CaptchaServed uint64 `json:"captcha_served"`
+	CaptchaSolved uint64 `json:"captcha_solved"`
 	EntriesV4     int    `json:"entries_v4"`
 	EntriesV6     int    `json:"entries_v6"`
 }
