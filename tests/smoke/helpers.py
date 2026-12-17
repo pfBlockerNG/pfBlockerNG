@@ -1135,7 +1135,10 @@ def pfb_core_pid(vm: SmokeVM) -> str:
 
 def pfb_core_listening(vm: SmokeVM, listen: str) -> bool:
     """pfb-core holds a TCP listener on the loopback address ``listen`` (sockstat's own address column)."""
-    rows = [line.split() for line in vm.ssh("/usr/bin/sockstat", "-l", "-P", "tcp").stdout.splitlines()[1:]]
+    result = vm.ssh("/usr/bin/sockstat", "-l", "-P", "tcp")
+    if result.returncode != 0:
+        raise RuntimeError(f"sockstat failed: {result.stderr!r}")
+    rows = [line.split() for line in result.stdout.splitlines()[1:]]
     # USER COMMAND PID FD PROTO LOCAL FOREIGN
     return any(len(row) > 5 and row[1] == "pfb-core" and row[5] == listen for row in rows)
 

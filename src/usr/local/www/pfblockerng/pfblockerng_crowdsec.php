@@ -170,8 +170,8 @@ $section->addInput(new Form_Input(
 	'text',
 	$pconfig['appsec_url'] ?? '',
 	['placeholder' => 'http://192.0.2.10:7422']
-))->setHelp('Optional CrowdSec Security Engine AppSec endpoint for L7 WAF inspection of requests not already blocked locally. Leave blank for pure local IP/range remediation. '
-	. 'Used while <strong>HAProxy SPOA</strong> is enabled on the <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP page</a>, whose HAProxy SPOA section also has the HAProxy snippets. Copy them again after enabling or disabling CrowdSec, or changing a setting of this section.');
+))->setHelp('Optional CrowdSec Security Engine AppSec endpoint for L7 WAF inspection of requests not already blocked locally. It gets each request\'s method, host, URL and User-Agent, not its body or other headers. Leave blank for pure local IP/range remediation. '
+	. 'Used while CrowdSec is enabled and <strong>HAProxy SPOA</strong> is enabled on the <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP page</a>, whose HAProxy SPOA section also has the HAProxy snippets. Copy them again after enabling or disabling CrowdSec, or changing a setting of this section.');
 
 $section->addInput(new Form_Input(
 	'appsec_timeout',

@@ -334,8 +334,9 @@ Authorization = property of **write**, not call site (generalises
   - **`crowdsec/*`** (issue #4071, the Settings of IP > CrowdSec, section `installedpackages/pfblockerngcrowdsec/config/0`; spec
     `docs/specs/crowdsec-integration.md` D2): `enable`, `rules_all_interfaces`, `rules_log`, `rule_v4` and `rule_v6` are
     `PfbToggle` (defaults Off, On, Off, On, On); `lapi_url`, `api_key`, `log_level` (default `info`), `rules_interfaces`
-    (comma-joined interface names) and `rules_tag` are plain strings. Sync: `api_key`, `log_level` and the two interface
-    fields are `local`, the rest `policy`; the section is a settings section of `pfb_sync_policy_sections()` (allowlist) and
+    (comma-joined interface names), `rules_tag`, `appsec_url`, `appsec_timeout` (default `500ms`) and
+    `appsec_failure_action` (default `passthrough`) are plain strings. Sync: `api_key`, `log_level`, `appsec_timeout` and the
+    two interface fields are `local`, the rest `policy`; the section is a settings section of `pfb_sync_policy_sections()` (allowlist) and
     of no legacy scope. All new keys, no grandfather: absent keeps the bouncer off. The Settings page writes the section
     through `pfb_crowdsec_save()`; the key is never rendered back, and an empty key field keeps it.
   - **`enable_rep`/`enable_pdup`/`enable_dedup` → `PfbToggle`** (issue #1896, Reputation

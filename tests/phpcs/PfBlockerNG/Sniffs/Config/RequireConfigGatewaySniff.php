@@ -304,7 +304,7 @@ class RequireConfigGatewaySniff implements Sniff
 		'installedpackages/pfblockerngcrowdsec/config/0/rules_tag',
 		'installedpackages/pfblockerngcrowdsec/config/0/rule_v4',
 		'installedpackages/pfblockerngcrowdsec/config/0/rule_v6',
-		// issue #4309: HAProxy SPOA listener settings for pfb-core and pfb_crowdsec
+		// issue #4309: HAProxy SPOA listener settings for pfb-core
 		'installedpackages/pfblockerngipsettings/config/0/spoa_enable',
 		'installedpackages/pfblockerngipsettings/config/0/spoa_listen',
 		'installedpackages/pfblockerngipsettings/config/0/spoa_aliases',

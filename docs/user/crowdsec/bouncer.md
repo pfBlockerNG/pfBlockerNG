@@ -249,8 +249,13 @@ per firewall). The key never leaves the firewall it was entered on.
 With the **Sync** tab's scope set to **Policy and lists (local settings stay local)**, XMLRPC sync copies these
 CrowdSec settings to the peers:
 
-- synced: **CrowdSec** (Enable), **Remote LAPI URL**, **Log blocked packets**, **Tag**, **IPv4 rules**, **IPv6 rules**;
-- kept on each firewall: **Bouncer API key**, **Log level**, **All interfaces**, **Interface(s)**.
+- synced: **CrowdSec** (Enable), **Remote LAPI URL**, **Log blocked packets**, **Tag**, **IPv4 rules**, **IPv6 rules**,
+  **AppSec Engine URL**, **AppSec Failure Action**;
+- kept on each firewall: **Bouncer API key**, **Log level**, **All interfaces**, **Interface(s)**, **AppSec Timeout**, and the
+  **HAProxy SPOA** switch and listen address of the IP page.
+
+The HAProxy snippets are not synced either. After a change that the help of the AppSec settings names, copy them again on
+each firewall.
 
 The legacy scopes do not copy the CrowdSec settings. No banned address, table or rule is synced: each bouncer pulls its
 own decisions from the LAPI.

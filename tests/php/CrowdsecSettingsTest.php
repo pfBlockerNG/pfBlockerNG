@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
  * Issue #4071 -- the CrowdSec tab's Settings (docs/specs/crowdsec-integration.md, D2 and D4).
  *
  * Pinned here:
- *   - the ten settings are registered in their own section (alias `crowdsec`), with the spec's defaults and sync classes: the key,
+ *   - the settings are registered in their own section (alias `crowdsec`), with the spec's defaults and sync classes: the key,
  *     the interfaces and the log level are local, everything else is policy;
  *   - the save's validation (pfb_crowdsec_validate()): every rule of the D2 table, with hostile values for the URL, key, tag and
  *     interfaces; an empty key field keeps the stored key, and no message ever carries the key; the URL is sanitized once at
@@ -67,7 +67,7 @@ final class CrowdsecSettingsTest extends TestCase
 	{
 		$this->assertSame(self::SECTION, PFB_SECTIONS['crowdsec'] ?? NULL);
 		$registered = array_values(array_filter(array_keys(pfb_cfg_registry()), static fn (string $k): bool => str_starts_with($k, 'crowdsec/')));
-		$this->assertSame(array_column(iterator_to_array(self::fields()), 0), $registered, 'exactly the ten D2 settings, in the table order');
+		$this->assertSame(array_column(iterator_to_array(self::fields()), 0), $registered, 'exactly the D2 settings, in the table order');
 	}
 
 	#[DataProvider('fields')]

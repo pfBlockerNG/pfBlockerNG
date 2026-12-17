@@ -21,7 +21,7 @@
  */
 
 // The CrowdSec subtab's Status subtab (docs/specs/crowdsec-integration.md, D7): read-only. Everything but the tables, the lookup and the
-// log comes from the bouncer's status file; only the lookup talks to the LAPI. The bouncer key is never rendered.
+// log comes from the status Core answers; only the lookup talks to the LAPI. The bouncer key is never rendered.
 
 require_once('guiconfig.inc');
 require_once('globals.inc');

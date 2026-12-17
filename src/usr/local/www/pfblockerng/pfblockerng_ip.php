@@ -785,7 +785,8 @@ $section->addInput(new Form_Checkbox(
 	'on'
 ))->setHelp('Expose a local HAProxy SPOP (SPOA) listener in <code>pfb-core</code> evaluating client IPs against an in-memory radix tree of pfBlockerNG IP lists (hot-swapped on feed updates with zero HAProxy reload) and, while <strong>CrowdSec</strong> is enabled, against its decisions and AppSec. '
 	. 'Returns <code>txn.pfb.blocked</code>, <code>txn.pfb.alias</code>, <code>txn.pfb.feed</code>, and <code>txn.pfb.action</code>, '
-	. 'and CrowdSec\'s <code>txn.pfb.crowdsec.remediation</code>, <code>txn.pfb.crowdsec.origin</code>, and <code>txn.pfb.crowdsec.scenario</code>.');
+	. 'and CrowdSec\'s <code>txn.pfb.crowdsec.remediation</code>, <code>txn.pfb.crowdsec.origin</code>, and <code>txn.pfb.crowdsec.scenario</code>.<br />'
+	. 'Enable it before you add the snippets below to HAProxy, and take them out of HAProxy before you disable it: with the AppSec failure action <strong>Deny</strong>, HAProxy answers 403 to every request while nothing listens.');
 
 $section->addInput(new Form_Input(
 	'spoa_listen',
