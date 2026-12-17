@@ -54,7 +54,7 @@ final class ListScriptCreateTest extends TestCase
 	 * Scenario: the admin saves a script while the import runs.
 	 * Given a 4.0 ip_pre_mine.sh, and the admin saving that name in Core after the import listed Core's scripts,
 	 * When the import sends the 4.0 copy,
-	 * Then Core keeps the admin's body and the 4.0 file stays; the next run removes the file and still keeps the body.
+	 * Then Core keeps the admin's body and the 4.0 file stays; the next run keeps both too, as their contents differ.
 	 */
 	public function testTheImportNeverReplacesAScriptSavedWhileItRuns(): void
 	{
@@ -72,6 +72,6 @@ final class ListScriptCreateTest extends TestCase
 
 		pfb_list_scripts_import($this->core, NULL, [$this->dir]);
 		$this->assertSame(['ip_pre_mine.sh' => ["the admin's\n", FALSE]], $this->core->scripts);
-		$this->assertFileDoesNotExist("{$this->dir}/ip_pre_mine.sh");
+		$this->assertFileExists("{$this->dir}/ip_pre_mine.sh");
 	}
 }
