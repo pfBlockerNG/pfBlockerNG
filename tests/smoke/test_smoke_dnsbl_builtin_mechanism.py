@@ -391,11 +391,15 @@ def test_dnsbl_builtin_mechanism_tld_allow(deployed_vm: SmokeVM, client_vm: Smok
     ``.net`` name (not on the allow list) is blocked by the synthetic
     ``TLD_Allow`` entry, which — before #3291 — always answered the VIP regardless
     of the operator's configured mechanism.
+
+    Issue #4806: before phase 3 the selection is saved as ``net`` only. The ``.net`` name stays blocked until that
+    phase's Update applies the selection; from then on a ``.com`` name is the blocked one.
     """
     allow_domain = f"pfballow-{uuid.uuid4().hex}.net"
     inert_alias = "smoketldallowinert"
     inert_feed = h.write_local_feed(deployed_vm, "smoke_tld_allow_inert.txt", f"{h.unique_domain('tldallowinert')}\n")
     rows = [_Row("tld-allow", allow_domain)]
+    later_rows = [_Row("tld-allow", f"pfballow-{uuid.uuid4().hex}.com")]
 
     try:
         _write_tld_allow_config(
@@ -418,15 +422,22 @@ def test_dnsbl_builtin_mechanism_tld_allow(deployed_vm: SmokeVM, client_vm: Smok
         with _hermetic_probe():
             _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 2, "null")
 
+        h.config_set(deployed_vm, f"{h.CFG_DNSBL_SETTINGS}/tld_allow_gtld", "net")
+        h.await_pfb_dns_settings(deployed_vm)  # the page save's notice: Core holds the new selection
+        with _hermetic_probe():
+            _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 2, "null")
+            kept, answer = _probe_row(client_vm, deployed_vm, f"pfballow-{uuid.uuid4().hex}.com", "null")
+        assert not kept, f"a saved TLD Allow selection blocks .com before the Update that applies it: {answer}"
+
         _set_global_mechanism(deployed_vm, mode="default", mechanism="nxdomain_log")
         h.reload(deployed_vm, "updatednsbl")
         with _hermetic_probe():
-            _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 3, "nxdomain")
+            _assert_all_rows_match_phase(client_vm, deployed_vm, later_rows, 3, "nxdomain")
 
         _set_global_mechanism(deployed_vm, mode="default", mechanism="nodata_log")
         h.reload(deployed_vm, "updatednsbl")
         with _hermetic_probe():
-            _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 4, "nodata")
+            _assert_all_rows_match_phase(client_vm, deployed_vm, later_rows, 4, "nodata")
     finally:
         h.reset(deployed_vm)
 

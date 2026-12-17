@@ -289,3 +289,28 @@ func TestASnapshotThatDoesNotLoadStillServesTheUnlocksAndLocksCoreHoldsNow(t *te
 		t.Errorf("after the failed load, b.example, which the feed lists, answers %v; want blocked", answers(t, f, "b.example"))
 	}
 }
+
+// TLD Allow turns DNSBL on by itself, with no list (issue #4806), but not over a DNSBL Control "disable", which each new
+// generation keeps.
+func TestAControlDisableHoldsOverTLDAllowInEachGeneration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	dns, policy := tldAllowSaved(map[string]any{"control": true}, "com")
+	if err := WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1", PSL: []byte(tldAllowPSL)}, dns, policy); err != nil {
+		t.Fatalf("WriteSnapshot: %v", err)
+	}
+	f := openOn(t, path, dns, policy)
+	if !blockedBy(t, f, "example.org") {
+		t.Fatalf("before: example.org answers %v, want blocked", answers(t, f, "example.org"))
+	}
+	ctlApply(f.module, "python_control", "disable")
+	f.SetUnlocks(nil)
+	if !forwards(t, f, "example.org") {
+		t.Errorf("after an unlock change: example.org answers %v, want DNSBL still off", answers(t, f, "example.org"))
+	}
+	if err := f.Reload(nil); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	if !forwards(t, f, "example.org") {
+		t.Errorf("after an Update: example.org answers %v, want DNSBL still off", answers(t, f, "example.org"))
+	}
+}

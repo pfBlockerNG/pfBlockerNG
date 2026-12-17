@@ -213,6 +213,8 @@ type snapshot struct {
 	rejects          rejectTally
 	groupEpochs      map[[2]string]string
 	pslRules         pslRules
+	// tldAllowBuilt is the TLD Allow settings the snapshot file was built with, which compose serves; nil: the file does not say.
+	tldAllowBuilt *fileTLDAllow
 	// Python None marks hand-built legacy fixtures; runtime swaps always capture a tuple (empty included).
 	tldAllowRoots     []string
 	hasTldAllowRoots  bool
