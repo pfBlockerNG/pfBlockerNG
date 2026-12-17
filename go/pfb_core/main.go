@@ -1,21 +1,27 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
-//	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR)
+//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
+//	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap]
-//	pfb-core --check-settings
+//	pfb-core --check-settings [--current-settings PATH]
 //	pfb-core --mmdb-lookup country|asn DB IP
 //	pfb-core --move-earlier --state-dir DIR [CORE-FLAGS...]
 //
 //	--socket PATH       the API's Unix socket: its directory is made 0700 and the socket 0600, the server's user's alone
 //	--state-dir DIR     Core's own storage: core.lock, dnsbl.snapshot (what pfB-DNS serves) and, without
-//	                    --settings-backend-cmd, settings.json; --update-cmd adds
+//	                    --settings-backend-cmd or --settings-file, settings.json; --update-cmd adds
 //	                    schedule_state.json, update.log and Update receipts; --maintenance-cmd adds maintenance.log and its
 //	                    private receipts. The directory is made 0700 and is the server user's alone.
 //	--settings-backend-cmd PATH
 //	                    keep the settings in the program at PATH instead of settings.json: Core runs it once per read or
 //	                    write of the settings, a JSON request on its stdin and its JSON reply on stdout (settings.AdapterBackend)
+//	--settings-file PATH
+//	                    read the settings from the file at the absolute PATH, which the platform owns and writes (#4752), instead of
+//	                    settings.json, whose document it holds at the revision the platform gives it. Core never writes it, so it may
+//	                    be read-only for Core: InitializeSettings and SaveSettings are refused, and SettingsChanged reads it again. A
+//	                    file that is missing or cannot be read stops the start; later, Core keeps the settings it read last. Not
+//	                    with --settings-backend-cmd
 //	--update-cmd PATH   run the quarter-hour scheduler and serve the singleton Update (StartUpdate, GetUpdate, GetSchedule): Core
 //	                    launches an independent worker per Update; the worker runs PATH with request on stdin, stdout/stderr in
 //	                    update.log and its result on fd 3. Without it those methods answer unavailable. Stopping Core ends
@@ -24,7 +30,7 @@
 //	                    Needs --update-loop (#3977): the Outpost serves no version 1 request
 //	--update-loop       run each Update through the Core Updater loop (issue #4038), which runs the --update-cmd program
 //	                    once as the Outpost apply (version 2). The
-//	                    worker reads the settings itself and is given the path flags (--settings-backend-cmd, --resource-dir,
+//	                    worker reads the settings itself and is given the path flags (--settings-backend-cmd, --settings-file, --resource-dir,
 //	                    --feed-local-dir, --script-dir, --rsync-bin, --main-log, --db-dir,
 //	                    --geoip-dir, --cc-dir, --log-dir, --pkg-dir, --asn-table, --zoneinfo) and --user-agent in its request
 //	                    (update.log.request). Needs --update-cmd; an Update fails without --resource-dir, --db-dir,
@@ -76,6 +82,10 @@
 //	                    {"fieldErrors": [{"field": "dns.decisionCacheMax", "message": ...}...], "faults": [...]}: every
 //	                    setting at fault ("<projection>.<field>", or a projection id Core does not know), then the values
 //	                    a load would leave out
+//	--current-settings PATH
+//	                    with --check-settings: the settings in force, a file of the same document as stdin's (#4752). What the
+//	                    candidate adds or changes is then held to a save's rules: those for an added item (noAaaaList entries, IP
+//	                    groups), and a value a load would clean or convert passes only where they hold it too
 //	--mmdb-lookup country|asn
 //	                    print what the MaxMind database DB holds for the address IP and exit (#4322), for the filterlog daemon:
 //	                    country, the ISO code; asn, the ASN blob (geoip.ASN). An empty line when DB holds nothing for IP
@@ -122,8 +132,9 @@
 //
 // Exit status: 0 after a clean stop, 1 when it cannot serve (including settings it cannot read at start), 2 for a usage error.
 // With --check-regex: 0 when every pattern is served, 1 when one is not, 2 for a usage error or a list it cannot read.
-// With --check-settings: 0 when Core would load the document, 1 when not, 2 for a usage error, input that is not a
-// settings document (nothing on stdout) or a report it cannot write.
+// With --check-settings: 0 when Core would load the document and, with --current-settings, what it adds or changes passes a
+// save's rules; 1 when not; 2 for a usage error, input that is not a settings document (nothing on stdout),
+// --current-settings Core would not load, or a report it cannot write.
 // With --move-earlier: 0 once the moves ran (one that fails is logged and stays), 1 when a Core holds the state directory, 2
 // for a usage error.
 // With --mmdb-lookup: 0 once it printed the answer, 1 when DB cannot be read or looked up in, 2 for a usage error.
@@ -191,6 +202,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	jobsFD := fl.Int("jobs-fd", -1, "ask the Outpost for its jobs on this inherited fd")
 	stateDir := fl.String("state-dir", "", "Core's storage directory (required)")
 	backendCmd := fl.String("settings-backend-cmd", "", "keep the settings in this program instead of the state directory's file")
+	var settingsFile, currentSettings string
+	fl.Func("settings-file", "read the settings from this file, which the platform writes (an absolute path)", absolutePath(&settingsFile))
+	fl.Func("current-settings", "with --check-settings: the settings document in force (an absolute path)", absolutePath(&currentSettings))
 	var updateCmd, maintenanceCmd, metricsCmd, countersCmd string
 	fl.Func("update-cmd", "run the scheduler and the Updates through this program", programFlag(&updateCmd))
 	fl.Func("maintenance-cmd", "run independent quarter-hour maintenance through this program", programFlag(&maintenanceCmd))
@@ -255,14 +269,14 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return moveEarlierData(*stateDir, dbFrom, dbDir, statsFrom, logFrom, logDir, geoipFrom, geoipDir, stderr)
 	}
 	if *checkSettings {
-		if fl.NArg() != 0 || fl.NFlag() != 1 {
-			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --check-settings")
+		if fl.NArg() != 0 || fl.NFlag() != 1 && (fl.NFlag() != 2 || currentSettings == "") {
+			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --check-settings [--current-settings PATH]")
 			return 2
 		}
 		if ownSignals { // a stdout with no reader fails the report's write (exit 2) instead of ending the run
 			signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 		}
-		return checkSettingsDocument(os.Stdin, os.Stdout, stderr)
+		return checkSettingsDocument(os.Stdin, currentSettings, os.Stdout, stderr)
 	}
 	others := false // a flag of another mode, given with --check-regex or --regex-cap
 	fl.Visit(func(f *flag.Flag) { others = others || f.Name != "check-regex" && f.Name != "regex-cap" })
@@ -285,9 +299,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return checkRegexList(os.Stdin, *regexCap, stderr)
 	}
 	if runHooksWhen != "" {
-		if fl.NArg() != 0 || hookDir == "" || *stateDir == "" && *backendCmd == "" {
+		if fl.NArg() != 0 || hookDir == "" || *stateDir == "" && settingsFile == "" && *backendCmd == "" || settingsFile != "" && *backendCmd != "" {
 			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --run-hooks pre|post --hook-dir PATH "+
-				"(--settings-backend-cmd PATH | --state-dir DIR)")
+				"(--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)")
 			return 2
 		}
 		if ownSignals {
@@ -309,12 +323,16 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		// shortcut: a handler that runs later than the lag after the last hook's death (a starved box) leaves a group
 		// signal during that hook unseen, and the exit status is 0; upgrade if a caller ever needs that exact.
 		runner := hooks.Runner{Dir: hookDir, SignalLag: 250 * time.Millisecond}
-		return runHooks(ctx, runHooksWhen, *stateDir, *backendCmd, runner, os.Stdin, os.Stdout, stderr)
+		return runHooks(ctx, runHooksWhen, *stateDir, settingsFile, *backendCmd, runner, os.Stdin, os.Stdout, stderr)
 	}
 	var reason string
 	switch {
 	case hookDir != "":
 		reason = "--hook-dir needs --run-hooks"
+	case settingsFile != "" && *backendCmd != "":
+		reason = "--settings-file and --settings-backend-cmd exclude each other"
+	case currentSettings != "":
+		reason = "--current-settings needs --check-settings"
 	case updateCmd != "" && !*updateLoop && !programMode:
 		reason = "--update-cmd needs --update-loop"
 	case *updateLoop && updateCmd == "":
@@ -329,7 +347,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		for _, f := range []struct {
 			flag  string
 			paths []string
-		}{{"--resource-dir", []string{resourceDir}}, {"--feed-local-dir", feed.LocalDirs},
+		}{{"--settings-file", []string{settingsFile}}, {"--resource-dir", []string{resourceDir}}, {"--feed-local-dir", feed.LocalDirs},
 			{"--script-dir", feed.ScriptDirs}, {"--rsync-bin", []string{feed.RsyncBin}},
 			{"--main-log", []string{mainLog}}, {"--db-dir", []string{dbDir}},
 			{"--geoip-dir", []string{geoipDir}}, {"--cc-dir", []string{ccDir}}, {"--log-dir", []string{logDir}}, {"--pkg-dir", []string{pkgDir}},
@@ -345,7 +363,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if (*socket == "") == (*linkFD < 0) || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
 		return 2
 	}
 	if ownSignals {
@@ -385,7 +403,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if dbFrom != "" && dbDir != "" {
 		moveCoreDB(dbFrom, dbDir, logger.Printf) // before the resource store, the SPOA lists or an Update read it
 	}
-	drivers, kind := platformDrivers(*stateDir, *backendCmd, logger)
+	drivers, kind := platformDrivers(*stateDir, settingsFile, *backendCmd, logger)
 	store, err := settings.LoadOn(drivers, settings.Production())
 	if err != nil {
 		logger.Printf("cannot read the settings from the %s backend: %v", kind, err)
@@ -401,7 +419,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	lanes := newLaneSettings(store, logger.Printf)
 	var loop *update.Loop // nil: the switch is off and an Update runs the program
 	if *updateLoop {
-		loop = &update.Loop{SettingsCmd: *backendCmd, ResourceDir: resourceDir, FeedLocalDirs: feed.LocalDirs, ScriptDirs: feed.ScriptDirs,
+		loop = &update.Loop{SettingsCmd: *backendCmd, SettingsFile: settingsFile, ResourceDir: resourceDir, FeedLocalDirs: feed.LocalDirs, ScriptDirs: feed.ScriptDirs,
 			RsyncBin: feed.RsyncBin, MainLog: mainLog, DBDir: dbDir, GeoIPDir: geoipDir,
 			CCDir: ccDir, LogDir: logDir, PkgDir: pkgDir, ASNTable: asnTable, Zoneinfo: *zoneinfo, UserAgent: feed.UserAgent}
 	}
@@ -587,10 +605,13 @@ func coreMethods(stateDir string, store *settings.Store, resourceStore *resource
 }
 
 // platformDrivers is the set of drivers the flags select, and its kind: the adapter program cmd is pfSense's (its settings adapter
-// and its notices), else the state directory's settings.json, whose faults go to the log.
-func platformDrivers(stateDir, cmd string, logger *log.Logger) (settings.Platform, string) {
+// and its notices), else the platform's settings file, else the state directory's settings.json; the faults of both go to the log.
+func platformDrivers(stateDir, file, cmd string, logger *log.Logger) (settings.Platform, string) {
 	if cmd != "" {
 		return settings.Platform{Settings: &settings.AdapterBackend{Path: cmd}, Notifier: &settings.AdapterNotifier{Path: cmd}}, "adapter"
+	}
+	if file != "" {
+		return settings.Platform{Settings: &settings.PlatformFile{Path: file}, Notifier: logNotifier{logger}}, "platform file"
 	}
 	return settings.Platform{Settings: settings.NewFileBackend(stateDir), Notifier: logNotifier{logger}}, "file"
 }
@@ -701,27 +722,32 @@ func checkRegexList(list io.Reader, capped bool, stderr io.Writer) int {
 }
 
 // checkSettingsDocument is --check-settings (#4548): a dry run of Core's read of doc, a candidate settings document, that
-// changes nothing. It prints the JSON report (fieldErrors, faults) and answers 0 when Core would load doc, 1 when not, and 2
-// when doc is no settings document or the report cannot be written.
-func checkSettingsDocument(doc io.Reader, stdout, stderr io.Writer) int {
-	var projections map[string]map[string]json.RawMessage
-	dec := json.NewDecoder(doc)
-	err := dec.Decode(&projections)
-	if err == nil && projections == nil {
-		err = errors.New("null is not an object")
-	}
-	if err == nil {
-		if _, end := dec.Token(); end == nil {
-			err = errors.New("data after the document")
-		} else if !errors.Is(end, io.EOF) {
-			err = end
+// changes nothing. The file currentPath ("": none) holds the settings in force, which make the check hold what doc adds to a
+// save's rules (#4752). It prints the JSON report (fieldErrors, faults) and answers 0 when Core would take doc, 1 when not, and 2
+// when doc is no settings document, the settings in force cannot be used or the report cannot be written.
+func checkSettingsDocument(doc io.Reader, currentPath string, stdout, stderr io.Writer) int {
+	var current map[string]map[string]json.RawMessage
+	if currentPath != "" {
+		file, err := os.Open(currentPath)
+		if err == nil {
+			defer file.Close()
+			current, err = readSettingsDocument(file)
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "pfb-core: the current settings cannot be read: %v\n", err)
+			return 2
+		}
+		if errs, _ := settings.Check(settings.Production(), current, nil); errs != nil {
+			fmt.Fprintf(stderr, "pfb-core: the current settings are not valid: %s: %s\n", errs[0].Field, errs[0].Message)
+			return 2
 		}
 	}
+	projections, err := readSettingsDocument(doc)
 	if err != nil {
 		fmt.Fprintf(stderr, "pfb-core: the settings document cannot be read: %v\n", err)
 		return 2
 	}
-	errs, faults := settings.Check(settings.Production(), projections)
+	errs, faults := settings.Check(settings.Production(), projections, current)
 	report := struct {
 		FieldErrors []fieldError `json:"fieldErrors"`
 		Faults      []string     `json:"faults"`
@@ -737,4 +763,22 @@ func checkSettingsDocument(doc io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// readSettingsDocument reads doc to its end as one settings document, {projection: {field: value}}.
+func readSettingsDocument(doc io.Reader) (map[string]map[string]json.RawMessage, error) {
+	var projections map[string]map[string]json.RawMessage
+	dec := json.NewDecoder(doc)
+	if err := dec.Decode(&projections); err != nil {
+		return nil, err
+	}
+	if projections == nil {
+		return nil, errors.New("null is not an object")
+	}
+	if _, err := dec.Token(); err == nil {
+		return nil, errors.New("data after the document")
+	} else if !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	return projections, nil
 }

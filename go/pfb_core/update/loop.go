@@ -27,7 +27,8 @@ import (
 // paths it needs, copied by the Core API from its flags into the worker's request (update.log.request), never its status. It holds no setting: the loop reads the
 // settings itself. A Command without one runs its program as before. Every path is absolute and clean, or empty.
 type Loop struct {
-	SettingsCmd   string   `json:"settingsCmd,omitempty"` // the settings adapter; empty: settings.json in the state directory
+	SettingsCmd   string   `json:"settingsCmd,omitempty"`  // the settings adapter; empty: SettingsFile
+	SettingsFile  string   `json:"settingsFile,omitempty"` // the platform's settings file (#4752); empty: settings.json in the state directory
 	ResourceDir   string   `json:"resourceDir,omitempty"`
 	FeedLocalDirs []string `json:"feedLocalDirs,omitempty"`
 	ScriptDirs    []string `json:"scriptDirs,omitempty"`
@@ -80,7 +81,7 @@ func (l *Loop) validate() error {
 	if err := CheckProgram(l.SettingsCmd); l.SettingsCmd != "" && err != nil {
 		return fmt.Errorf("the loop's settings program %q %w", l.SettingsCmd, err)
 	}
-	for _, p := range []string{l.ResourceDir, l.RsyncBin, l.MainLog, l.DBDir, l.GeoIPDir,
+	for _, p := range []string{l.SettingsFile, l.ResourceDir, l.RsyncBin, l.MainLog, l.DBDir, l.GeoIPDir,
 		l.CCDir, l.LogDir, l.PkgDir, l.ASNTable, l.Zoneinfo} {
 		if err := CheckPath(p); p != "" && err != nil {
 			return fmt.Errorf("the loop path %q %w", p, err)
@@ -190,8 +191,11 @@ func (u *updater) run() error {
 // snapshot reads the settings once, under the lifetime lock the worker holds, and keeps them with the pending token.
 func (u *updater) snapshot() error {
 	var backend settings.Backend = settings.NewFileBackend(u.stateDir)
-	if u.loop.SettingsCmd != "" {
+	switch {
+	case u.loop.SettingsCmd != "":
 		backend = &settings.AdapterBackend{Path: u.loop.SettingsCmd, ReadTimeout: u.readTimeout}
+	case u.loop.SettingsFile != "":
+		backend = &settings.PlatformFile{Path: u.loop.SettingsFile}
 	}
 	st, err := settings.Load(backend, settings.Production())
 	if err != nil {
