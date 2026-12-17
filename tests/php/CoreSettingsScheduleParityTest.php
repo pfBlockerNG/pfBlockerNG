@@ -140,6 +140,7 @@ final class CoreSettingsScheduleParityTest extends TestCase
 			'extras' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_extras_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'], 'hooks' => ['rows' => []],
 			'pfbdns' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_pfbdns_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'],
 			'crowdsec' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_crowdsec_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'],
+			'spoa' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_spoa_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'],
 			'events' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_events_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults']];
 
 		$refusal = pfb_core_settings_request_refusal(['version' => 1, 'op' => 'write', 'expectedRevision' => 1, 'settings' => $settings], static fn(): array => []);

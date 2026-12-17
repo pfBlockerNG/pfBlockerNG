@@ -74,6 +74,21 @@ function pfb_spoa_aliases_valid(string $csv): bool {
 }
 
 /**
+ * Core's read-only `spoa` projection (#4454): whether its SPOA listener answers from pfBlockerNG's IP lists, and from which aliases. An
+ * alias filter the IP page would refuse reads as none, so that config.xml never holds Core's settings hostage.
+ * tests/core/fixtures/settings_spoa_parity.json.
+ *
+ * @return array{enabled: bool, aliases: string}
+ */
+function pfb_core_spoa_settings(): array {
+	$aliases = (string) PfbConfig::read('ip/spoa_aliases');
+	return [
+		'enabled' => PfbConfig::read('ip/spoa_enable') === PfbToggle::On,
+		'aliases' => pfb_spoa_aliases_valid($aliases) ? $aliases : '',
+	];
+}
+
+/**
  * Parse a validated Go duration string (50ms..30s) into milliseconds, or 500 on fallback.
  */
 function pfb_spoa_timeout_ms(string $dur): int {

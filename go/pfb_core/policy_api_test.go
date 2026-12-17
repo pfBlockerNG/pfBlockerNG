@@ -66,7 +66,7 @@ func TestGetSettingsSchemaListsTheProjectionsOfTheUpdateLoopInProtocolOrderWithT
 			}
 		}
 	}
-	if want := []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "schedule", "ingest", "policy/ip", "feeds/geoip", "policy/dnsbl", "extras", "hooks", "maintenance", "pfbdns", "crowdsec", "events"}; !slices.Equal(ids, want) {
+	if want := []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "schedule", "ingest", "policy/ip", "feeds/geoip", "policy/dnsbl", "extras", "hooks", "maintenance", "pfbdns", "crowdsec", "events", "spoa"}; !slices.Equal(ids, want) {
 		t.Errorf("projections = %v, want %v", ids, want)
 	}
 	if want := []string{"ingest.proxyPassword", "extras.maxmindKey", "extras.ipinfoToken", "extras.top1mToken", "crowdsec.apiKey"}; !slices.Equal(secrets, want) {
