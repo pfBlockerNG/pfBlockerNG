@@ -13,8 +13,16 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `ad2b8b95d`  crowdsec: keep the SPOA answering while the bouncer is started again  (#4824) — quota notice; reviewed in #4827; Leveret triaged
 - `94afbaca1`  core, www: keep the list scripts in Core, behind its API  (#4803) — two quota notices; Codex out of quota; Leveret triaged
 - `061b49605`  apply: read the version 2 request and write its result line in the nft Outpost  (#4796) — two quota notices; Codex clean
+- `1db720fc7`  crowdsec: refuse an unwritten settings save, and keep the captcha secret only for its provider  (#4823) — not asked; Leveret triaged
+- `6ceca77ed`  crowdsec: do not follow AppSec redirects, count AppSec's blocks by final remediation  (#4819) — not asked; Leveret triaged
+- `20f2a9da4`  ip: build the SPOA snippets from the saved listen address  (#4811) — two quota notices; Leveret triaged
+- `ed5586df0`  crowdsec: keep the SPOA decisions when the bouncer restarts on the same LAPI  (#4810) — not asked; reviewed in #4816; Codex clean; Leveret triaged
+- `3f9d9e8b7`  crowdsec: treat an AppSec 4xx answer without a verdict as a failure  (#4808) — quota notice; Codex clean; Leveret triaged
+- `835fe2bb0`  crowdsec: show a key or secret as stored when the save does not redirect  (#4807) — not asked; Codex clean
+- `3a607b2e2`  tests: leave the fixture before deleting it in the pre-push lease spec cleanup  (#4802) — quota notice; Codex clean
 - `59f82dd53`  nightly: drop the FreeBSD-ports ref from the snapshot workflow and provenance  (#4772) — two quota notices; Codex clean
 - `e76a8425a`  core, outpost, www: Core logs the firewall events, the PHP daemon is gone  (#4750) — no CodeRabbit review; Codex reviewed
 - `43111c28e`  core: read the settings from a file the platform owns, and check a change against them  (#4755) — two quota notices; Codex clean; Leveret triaged
