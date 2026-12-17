@@ -11414,6 +11414,41 @@ function pfb_pkg_op_tears_down(string $op): bool {
 }
 
 
+/**
+ * issue #4064: run the package's install step when pfSense skipped it. A pfSense upgrade defers install scripts to the next boot and
+ * there runs only those of packages from pfSense's own repository, so one from ours keeps the previous version's service scripts
+ * and settings. pfSense records the version in config.xml when the install step starts: one that differs from the installed
+ * package's was skipped. install_package_xml() runs the resync command too, so after TRUE the caller has nothing left to do.
+ */
+function pfb_install_step_rerun(): bool {
+	global $g, $pfb;
+
+	$packages = config_get_path('installedpackages/package', []);
+	$id = array_search('pfblockerng.xml', array_map(static fn($package) => $package['configurationfile'] ?? '', $packages), TRUE);
+	if ($id === FALSE) {
+		return FALSE;
+	}
+	$registered = $packages[$id]['version'] ?? '';
+	$installed = (read_package_config($packages[$id]['name'])['version'] ?? '') ?: $registered;
+	if ($installed === $registered) {
+		return FALSE;
+	}
+	pfb_logger("\nThe install step of pfBlockerNG {$installed} did not run during the upgrade; running it now.\n", 1);
+	try {
+		install_package_xml($packages[$id]['name']);
+		return TRUE;
+	} catch (Throwable $e) {
+		// Nothing in pfSense's boot-time package start catches this: the packages after this one would not start. The old entry
+		// goes back whole (pfSense has replaced it with info.xml's fields), so that the next resync tries again.
+		unset($g['pfblockerng_install'], $pfb['hook_lifecycle']);
+		config_set_path("installedpackages/package/{$id}", $packages[$id]);
+		write_config("pfBlockerNG: the install step of {$installed} failed and is tried again at the next package resync", FALSE, TRUE);
+		pfb_logger("\nThe install step of pfBlockerNG {$installed} failed: {$e->getMessage()}\n", 2);
+		return FALSE;
+	}
+}
+
+
 // Function to De-Install pfBlockerNG
 function pfblockerng_php_pre_deinstall_command(?callable $operation = NULL) {
 	require_once('config.inc');
