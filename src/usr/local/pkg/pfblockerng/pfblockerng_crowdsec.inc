@@ -41,6 +41,7 @@ const PFB_CROWDSEC_LOG_LEVELS = ['debug', 'info', 'warning', 'error'];
 const PFB_CROWDSEC_TAG_PATTERN = '/^[A-Za-z0-9_-]{1,63}$/D';
 // The bouncer key (D2): it travels in a request header, so no whitespace or control character
 const PFB_CROWDSEC_KEY_PATTERN = '/^[\x21-\x7e]{1,256}$/D';
+const PFB_CROWDSEC_SITE_KEY_PATTERN = '/^[A-Za-z0-9_-]{1,256}$/D';	// the captcha page holds it in an attribute as it is
 // The section's fields in the spec's order, and those the generated rules depend on (the enable and the rule settings)
 const PFB_CROWDSEC_FIELDS = ['enable', 'lapi_url', 'api_key', 'log_level', 'rules_all_interfaces', 'rules_interfaces', 'rules_log',
 	'rules_tag', 'rule_v4', 'rule_v6', 'appsec_url', 'appsec_timeout', 'appsec_failure_action', 'captcha_provider', 'captcha_site_key',
@@ -230,8 +231,8 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 	}
 	$values['captcha_provider'] = $provider;
 	$siteKey = $raw('captcha_site_key');
-	if ($siteKey === NULL || ($siteKey !== '' && !preg_match(PFB_CROWDSEC_KEY_PATTERN, $siteKey))) {
-		$errors[] = gettext('The captcha site key must be 1 to 256 printable ASCII characters, without spaces.');
+	if ($siteKey === NULL || ($siteKey !== '' && !preg_match(PFB_CROWDSEC_SITE_KEY_PATTERN, $siteKey))) {
+		$errors[] = gettext('The captcha site key must be 1 to 256 letters, digits, hyphens or underscores.');
 		$siteKey = '';
 	}
 	$values['captcha_site_key'] = $siteKey;

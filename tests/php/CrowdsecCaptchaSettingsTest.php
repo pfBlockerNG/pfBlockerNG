@@ -74,6 +74,7 @@ final class CrowdsecCaptchaSettingsTest extends TestCase
 		yield 'unknown provider'      => [['captcha_provider' => 'geetest', 'captcha_site_key' => 'k'], 'captcha provider'];
 		yield 'provider as an array'  => [['captcha_provider' => ['turnstile'], 'captcha_site_key' => 'k'], 'captcha provider'];
 		yield 'site key with a space' => [['captcha_provider' => 'turnstile', 'captcha_site_key' => 'a b'], 'site key'];
+		yield 'site key that ends the page\'s attribute' => [['captcha_provider' => 'turnstile', 'captcha_site_key' => '"><img/src=x>'], 'site key'];
 		yield 'secret with a space'   => [['captcha_provider' => 'turnstile', 'captcha_site_key' => 'k', 'captcha_secret' => 'top secret'], 'secret'];
 		yield 'secret with a newline' => [['captcha_provider' => 'turnstile', 'captcha_site_key' => 'k', 'captcha_secret' => "top\nsecret"], 'secret'];
 	}

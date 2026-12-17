@@ -135,7 +135,7 @@ final class SpoaTest extends TestCase
 			$this->assertStringContainsString('http-request send-spoe-group pfb pfb-check-body if { req.body_size -m int le 51200 } || !{ req.body_size -m found }', $s['haproxy_frontend'], $label);
 			$this->assertStringContainsString('http-request send-spoe-group pfb pfb-check if { req.body_size -m int gt 51200 }', $s['haproxy_frontend'], $label);
 			$this->assertSame($captcha, str_contains($s['haproxy_frontend'], "lf-file {$pages}captcha.html if { var(txn.pfb.remediation) -m str captcha } { req.hdr(Accept) -m sub text/html }"), $label);
-			$this->assertSame($captcha, str_contains($s['haproxy_frontend'], 'http-request redirect code 302 location %[url] if { var(txn.pfb.redirect) -m found }'), $label);
+			$this->assertSame($captcha, str_contains($s['haproxy_frontend'], 'http-request redirect code 302 location %[var(txn.pfb.redirect)] if { var(txn.pfb.redirect) -m found }'), $label);
 			$this->assertSame($captcha, str_contains($s['haproxy_frontend'], 'http-after-response add-header Set-Cookie %[var(txn.pfb.captcha_cookie)] if { var(txn.pfb.captcha_cookie) -m found }'), $label);
 			$this->assertStringNotContainsString('set-header Set-Cookie', $s['haproxy_frontend'], "{$label}: the application's own cookies are kept");
 			$this->assertSame(1, preg_match('/timeout processing (\d+)ms/', $s['spoe'], $processing), $label);

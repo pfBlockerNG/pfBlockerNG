@@ -119,7 +119,7 @@ func TestCaptchaFlowLikeCrowdSecsBouncer(t *testing.T) {
 
 	// The right answer: the provider is asked with the secret, the answer and the client, and the client is redirected with a passed cookie.
 	v = h.ask("192.0.2.50", "POST", cookiePair(pending), "cf-turnstile-response=good", true)
-	if v["remediation"].String != "allow" || v["redirect"].String != "1" || h.verified.Load() != 2 {
+	if v["remediation"].String != "allow" || v["redirect"].String != "/page?x=1" || h.verified.Load() != 2 {
 		t.Fatalf("right answer: %+v verified=%d; want allow and a redirect", v, h.verified.Load())
 	}
 	if asked, _ := h.asked.Load().(string); asked != "remoteip=192.0.2.50&response=good&secret=the-secret" {

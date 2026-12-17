@@ -824,3 +824,7 @@ only; throttle stays out). It settles #4390 case 2 by enforcing captchas.
 - **Cookie header.** The frontend adds the captcha's `Set-Cookie` with `http-after-response add-header`, so the
   application's own cookies on the same response are kept.
 - **Timeout.** The `processing` timeout covers AppSec's answer and then the provider's, one after the other.
+- **Redirect target.** Core sets `txn.pfb.redirect` to the solved request's path and query, or `/` when that would lead to
+  another host (`//host`, an absolute URL's path that starts so), and HAProxy redirects to it.
+- **Site key.** The captcha page holds the site key in an attribute as it is, so it is 1 to 256 letters, digits, hyphens or
+  underscores: the settings refuse any other, and Core turns the captcha off (answers `ban`) for one.

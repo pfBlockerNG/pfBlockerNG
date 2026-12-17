@@ -207,7 +207,7 @@ EOF;
 		$lines[] = 'http-request deny deny_status 403 if { var(txn.pfb.error) -m found }';
 	}
 	if ($captchaEnabled) {
-		$lines[] = 'http-request redirect code 302 location %[url] if { var(txn.pfb.redirect) -m found }';
+		$lines[] = 'http-request redirect code 302 location %[var(txn.pfb.redirect)] if { var(txn.pfb.redirect) -m found }';
 	}
 	$lines[] = "http-request return status 403 content-type \"text/html; charset=utf-8\" {$noCache} lf-file {$pages}ban.html if { var(txn.pfb.remediation) -m str ban } {$html}";
 	$lines[] = "http-request return status 403 content-type text/plain {$noCache} string \"Forbidden\\n\" if { var(txn.pfb.remediation) -m str ban }";

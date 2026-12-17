@@ -57,3 +57,36 @@ func TestAnAppSecCaptchaServesTheCaptcha(t *testing.T) {
 		t.Errorf("AppSec captcha: %+v; want the captcha page's variables", v)
 	}
 }
+
+// A solved captcha sends the client back to its path on the same site, never to another host (#4767).
+func TestASolvedCaptchaRedirectsOnlyWithinTheSite(t *testing.T) {
+	h := newCaptchaHarness(t, filepath.Join(t.TempDir(), "captcha.key"))
+	pending := cookiePair(h.ask("192.0.2.50", "GET", "", "", true)["captcha_cookie"].String)
+	for url, want := range map[string]string{
+		"/login?next=1":              "/login?next=1",
+		"https://example.com/a?b=1":  "/a?b=1",
+		"//evil.example/login":       "/",
+		"/\\evil.example/login":      "/",
+		"https://evil.example//x.io": "/",
+	} {
+		acts, _ := h.d.spoa.check(context.Background(), netip.MustParseAddr("192.0.2.50"), spoa.Message{Name: "pfb-check-body", Args: []spoa.KV{
+			{Key: "method", Value: spoa.StringValue("POST")},
+			{Key: "url", Value: spoa.StringValue(url)},
+			{Key: "headers", Value: spoa.BinaryValue([]byte("Host: example.com\r\nCookie: " + pending + "\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\n"))},
+			{Key: "body", Value: spoa.BinaryValue([]byte("cf-turnstile-response=good"))},
+		}}, false)
+		if got := actionMap(acts)["redirect"].String; got != want {
+			t.Errorf("solved at %q: redirect %q; want %q", url, got, want)
+		}
+	}
+}
+
+// A site key the captcha page cannot hold as an attribute turns the captcha off: a captcha decision is answered ban.
+func TestASiteKeyThePageCannotHoldTurnsTheCaptchaOff(t *testing.T) {
+	for _, key := range []string{`"><img/src=x>`, "a b", "100%"} {
+		cfg := Config{SPOA: true, CaptchaProvider: "turnstile", CaptchaSiteKey: key, CaptchaSecret: "s", CaptchaKeyFile: filepath.Join(t.TempDir(), "k")}
+		if st := newSPOAState(&cfg, slog.New(slog.DiscardHandler)); st.captcha != nil {
+			t.Errorf("site key %q: captcha set up", key)
+		}
+	}
+}

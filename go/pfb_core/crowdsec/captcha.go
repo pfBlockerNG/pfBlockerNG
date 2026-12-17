@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -49,10 +50,13 @@ type captcha struct {
 	now                func() time.Time
 }
 
+// captchaSiteKeyPattern is a site key as the providers issue it, which the captcha page holds in an attribute as it is.
+var captchaSiteKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
+
 // newCaptcha is the Config's captcha; nil (a captcha is answered ban) without a known provider, a site key, a secret or a signing key.
 func newCaptcha(cfg *Config) (*captcha, error) {
 	p, ok := captchaProviders[cfg.CaptchaProvider]
-	if !ok || cfg.CaptchaSiteKey == "" || cfg.CaptchaSecret == "" || cfg.CaptchaKeyFile == "" {
+	if !ok || !captchaSiteKeyPattern.MatchString(cfg.CaptchaSiteKey) || cfg.CaptchaSecret == "" || cfg.CaptchaKeyFile == "" {
 		return nil, nil
 	}
 	key, err := captchaSigningKey(cfg.CaptchaKeyFile)
@@ -146,7 +150,7 @@ func (c *captcha) answer(ctx context.Context, ip netip.Addr, r httpRequest) (act
 	}
 	if answer := r.formValue(c.key + "-response"); answer != "" && c.verify(ctx, ip, answer) {
 		tok.Passed, tok.Exp = true, c.now().Add(captchaPassedTTL).Unix()
-		return []spoa.Action{c.setCookie(r, c.sign(tok), captchaPassedTTL), spoa.SetTxnVar("redirect", spoa.StringValue("1"))}, "allow", true
+		return []spoa.Action{c.setCookie(r, c.sign(tok), captchaPassedTTL), spoa.SetTxnVar("redirect", spoa.StringValue(sitePath(r.url)))}, "allow", true
 	}
 	return append(actions,
 		spoa.SetTxnVar("captcha_site_key", spoa.StringValue(c.siteKey)),
@@ -233,4 +237,13 @@ func (r httpRequest) formValue(name string) string {
 		return ""
 	}
 	return form.Get(name)
+}
+
+// sitePath is the path and query of HAProxy's url, or / when it would lead to another host.
+func sitePath(raw string) string {
+	p := requestURI(raw)
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.HasPrefix(p, "/\\") {
+		return "/"
+	}
+	return p
 }
