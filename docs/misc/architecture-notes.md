@@ -251,7 +251,8 @@ manifest, no `ReportApplied` and no RAM-disk archive: the coreinput package, `--
 until P3) and the `pfb_dns_proxy` rc service and its `pfb_dns.sh` dispatcher are gone. While it hosts pfB-DNS, Core runs a
 GC before each load and sets a soft memory limit of half the box's RAM, so a swap's two generations do not take the box.
 The settings the snapshot is built with (Regex List, the PSL policies and include-private, TLD Wildcard, TLD Allow and the
-regex cap) reach pfB-DNS only through a new snapshot, so a DNSBL page save that changes one starts an apply Update.
+regex cap) reach pfB-DNS only through a new snapshot. A DNSBL page save marks them pending and the next Update builds it;
+the save starts no Update (issue #4706, owner 2026-12-17, as on 3.3 and 4.0).
 
 Boot (issue #4303): config.xml keeps the DNS Resolver on its Listen Port, so `rc.bootup` starts Unbound on 53 as pfSense
 always does, and the package stage starts Core, whose gateway takes 53 over at its first `ListenersUp` ("Boot: no DNS gap"
@@ -2082,9 +2083,12 @@ removal is targeted for a future **major** release (announced in its release not
 **Other entry points (#3977).** No entry point runs a PHP pass; each starts an Update through Core or runs Outpost apply code
 alone:
 
-- The General, CrowdSec and Alerts saves (the Alerts page's whitelist and custom-list edits) call `pfb_apply_update_start()`:
-  a `StartUpdate` of `apply`. When Core does not start it, the change is marked pending and the page says why; a `conflict`
-  says an Update is running and that a later one applies the change.
+- The General and CrowdSec saves call `pfb_apply_update_start()`: a `StartUpdate` of `apply`. When Core does not start it,
+  the change is marked pending and the page says why; a `conflict` says an Update is running and that a later one applies
+  the change.
+- The DNSBL page's save and the Alerts page's settings edits (suppressions, Permit entries, DNSBL Whitelist, TLD Exclusion
+  and Custom_List entries) start no Update: they mark the change pending and tell Core, and the next Update applies it
+  (issue #4706, owner 2026-12-17).
 - The Alerts page's temporary DNSBL unlocks are Core's (`GetTemporaryUnlocks`, `SetTemporaryUnlocks`); the page keeps no store
   of its own, and pfB-DNS takes a change on its next poll.
 - The Alerts page's temporary IP unlocks are Core's too (`GetTemporaryIPUnlocks`, `SetTemporaryIPUnlocks`, issue #1508): the
