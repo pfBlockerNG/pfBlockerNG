@@ -371,7 +371,7 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	if want := `{"version":1,"op":"write","expectedRevision":7,"settings":{"crowdsec":{"apiKey":"","appsecFailureAction":"passthrough","appsecTimeout":"500ms","appsecUrl":"","enabled":false,` +
+	if want := `{"version":1,"op":"write","expectedRevision":7,"settings":{"crowdsec":{"apiKey":"","appsecFailureAction":"passthrough","appsecTimeout":"500ms","appsecUrl":"","captchaProvider":"","captchaSecret":"","captchaSiteKey":"","enabled":false,` +
 		`"lapiUrl":"","logLevel":"info","spoa":false},"dns":` + allDnsFields +
 		`,"events":{"asn":false,"etHeader":"","rdns":false,"syslog":false}` +
 		`,"extras":{"ipinfoToken":"","maxmindAccount":"","maxmindCsvDisabled":false,"maxmindKey":"","maxmindLocale":"en","top1mProvider":"tranco","top1mToken":""}` +

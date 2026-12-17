@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -35,7 +36,9 @@ type crowdSecHost struct {
 	refused  func(err error, key string) // has the bouncer's own log say a start was refused
 	logf     func(string, ...any)
 	ctx      context.Context // Core's run
-	retry    time.Duration
+
+	captchaKeyFile string // the node's captcha cookie signing key, in Core's database folder (#4767)
+	retry          time.Duration
 
 	kick        chan struct{}
 	mu          sync.Mutex // guards running for the API's reads
@@ -68,6 +71,9 @@ func (h *crowdSecHost) wanted() *crowdsec.Config {
 		cfg.SPOA = true
 		if cfg.AppSecURL = str("appsecUrl"); cfg.AppSecURL != "" {
 			cfg.AppSecTimeout, cfg.AppSecFailureAction = str("appsecTimeout"), str("appsecFailureAction")
+		}
+		if cfg.CaptchaProvider = str("captchaProvider"); cfg.CaptchaProvider != "" {
+			cfg.CaptchaSiteKey, cfg.CaptchaSecret, cfg.CaptchaKeyFile = str("captchaSiteKey"), str("captchaSecret"), h.captchaKeyFile
 		}
 	}
 	return cfg
@@ -237,13 +243,14 @@ func (h *crowdSecHost) wrap(methods map[string]method) {
 
 // newCrowdSecHost is the bouncer in Core: it starts once Core's settings ask for it, its lines going to
 // the log port that openLog makes, at the level its settings name.
-func newCrowdSecHost(ctx context.Context, st *settings.Store, openLog func(slog.Leveler) slog.Handler, logf func(string, ...any)) *crowdSecHost {
+func newCrowdSecHost(ctx context.Context, st *settings.Store, dbDir string, openLog func(slog.Leveler) slog.Handler, logf func(string, ...any)) *crowdSecHost {
 	var level slog.LevelVar
 	port := openLog(&level)
 	h := &crowdSecHost{settings: st, logf: logf, ctx: ctx, retry: crowdSecRetry, kick: make(chan struct{}, 1), stopped: make(chan struct{}),
-		start:   func(cfg crowdsec.Config) (bouncer, error) { return crowdsec.Start(cfg, port, &level) },
-		refused: func(err error, key string) { crowdsec.Refused(err, key, port) },
-		flush:   crowdsec.Flush}
+		captchaKeyFile: filepath.Join(dbDir, "crowdsec_captcha.key"),
+		start:          func(cfg crowdsec.Config) (bouncer, error) { return crowdsec.Start(cfg, port, &level) },
+		refused:        func(err error, key string) { crowdsec.Refused(err, key, port) },
+		flush:          crowdsec.Flush}
 	h.tell()
 	go h.serve()
 	return h

@@ -43,7 +43,10 @@ const PFB_CROWDSEC_TAG_PATTERN = '/^[A-Za-z0-9_-]{1,63}$/D';
 const PFB_CROWDSEC_KEY_PATTERN = '/^[\x21-\x7e]{1,256}$/D';
 // The section's fields in the spec's order, and those the generated rules depend on (the enable and the rule settings)
 const PFB_CROWDSEC_FIELDS = ['enable', 'lapi_url', 'api_key', 'log_level', 'rules_all_interfaces', 'rules_interfaces', 'rules_log',
-	'rules_tag', 'rule_v4', 'rule_v6', 'appsec_url', 'appsec_timeout', 'appsec_failure_action'];
+	'rules_tag', 'rule_v4', 'rule_v6', 'appsec_url', 'appsec_timeout', 'appsec_failure_action', 'captcha_provider', 'captcha_site_key',
+	'captcha_secret'];
+// #4767: the captcha providers Core's SPOA serves, as CrowdSec's own HAProxy bouncer does
+const PFB_CROWDSEC_CAPTCHA_PROVIDERS = ['turnstile' => 'Cloudflare Turnstile', 'hcaptcha' => 'hCaptcha', 'recaptcha' => 'Google reCAPTCHA'];
 const PFB_CROWDSEC_RULE_FIELDS = ['enable', 'rules_all_interfaces', 'rules_interfaces', 'rules_log', 'rules_tag', 'rule_v4', 'rule_v6'];
 
 /**
@@ -80,6 +83,9 @@ function pfb_core_crowdsec_settings(): array {
 		'appsecUrl'           => $text('appsec_url', ''),
 		'appsecTimeout'       => $text('appsec_timeout', PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT),
 		'appsecFailureAction' => in_array($s['appsec_failure_action'], PFB_CROWDSEC_APPSEC_FAILURE_ACTIONS, TRUE) ? $s['appsec_failure_action'] : 'passthrough',
+		'captchaProvider'     => is_string($s['captcha_provider']) && isset(PFB_CROWDSEC_CAPTCHA_PROVIDERS[$s['captcha_provider']]) ? $s['captcha_provider'] : '',
+		'captchaSiteKey'      => $text('captcha_site_key', ''),
+		'captchaSecret'       => $text('captcha_secret', ''),
 	];
 }
 
@@ -126,14 +132,15 @@ function pfb_crowdsec_url_valid(string $url): bool {
 /**
  * Validate a Settings save (D2). The URL is sanitized once, here (pfb_sanitize_text(), issue #1723); the key and the tag are
  * checked as posted, so a control or format character or outer whitespace in either is refused, not stripped. A checkbox is on
- * only when posted as 'on'. An empty key field keeps $storedKey. No message names the key.
+ * only when posted as 'on'. An empty key field keeps $storedKey, and an empty captcha secret field $storedCaptchaSecret (#4767). No
+ * message names the key or the secret.
  *
  * @param array<string, mixed> $post the posted form
  * @param list<string> $interfaces this node's configured interfaces (get_configured_interface_with_descr() keys)
  * @return array{values: array<string, string>, errors: list<string>} the section's values to store (toggles 'on' or ''), and the
  *   input errors; values is to be stored only when errors is empty
  */
-function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces): array {
+function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces, string $storedCaptchaSecret = ''): array {
 	$errors = [];
 	// Narrower than the sanitize-at-ingestion rule: a stripped key or tag is a different value than the one typed, which D2 refuses
 	$raw = static fn (string $field): ?string => is_string($value = $post[$field] ?? '') ? $value : NULL;
@@ -209,6 +216,29 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 		$appsecAction = 'passthrough';
 	}
 	$values['appsec_failure_action'] = $appsecAction;
+
+	$provider = $post['captcha_provider'] ?? '';
+	if (!is_string($provider) || ($provider !== '' && !isset(PFB_CROWDSEC_CAPTCHA_PROVIDERS[$provider]))) {
+		$errors[] = gettext('The captcha provider must be Cloudflare Turnstile, hCaptcha or Google reCAPTCHA.');
+		$provider = '';
+	}
+	$values['captcha_provider'] = $provider;
+	$siteKey = $raw('captcha_site_key');
+	if ($siteKey === NULL || ($siteKey !== '' && !preg_match(PFB_CROWDSEC_KEY_PATTERN, $siteKey))) {
+		$errors[] = gettext('The captcha site key must be 1 to 256 printable ASCII characters, without spaces.');
+		$siteKey = '';
+	}
+	$values['captcha_site_key'] = $siteKey;
+	$secret = $raw('captcha_secret');
+	$values['captcha_secret'] = $storedCaptchaSecret;
+	if ($secret === NULL || ($secret !== '' && !preg_match(PFB_CROWDSEC_KEY_PATTERN, $secret))) {
+		$errors[] = gettext('The captcha secret must be 1 to 256 printable ASCII characters, without spaces.');
+	} elseif ($secret !== '') {
+		$values['captcha_secret'] = $secret;
+	}
+	if ($provider !== '' && $errors === [] && ($siteKey === '' || $values['captcha_secret'] === '')) {
+		$errors[] = gettext('Enter the captcha site key and secret to use a captcha provider.');
+	}
 
 	return ['values' => $values, 'errors' => $errors];
 }

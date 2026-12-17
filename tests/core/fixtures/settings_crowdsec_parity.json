@@ -9,7 +9,10 @@
     "spoa": false,
     "appsecUrl": "",
     "appsecTimeout": "500ms",
-    "appsecFailureAction": "passthrough"
+    "appsecFailureAction": "passthrough",
+    "captchaProvider": "",
+    "captchaSiteKey": "",
+    "captchaSecret": ""
   },
   "cases": [
     {
@@ -54,6 +57,18 @@
       "description": "A key the page would refuse (a space in it) reads as no key: the bouncer stays off.",
       "config": {"enable": "on", "api_key": "abc def"},
       "crowdsec": {"enabled": true}
+    },
+    {
+      "id": "captcha",
+      "description": "A captcha provider with its site key and this node's secret (#4767).",
+      "config": {"captcha_provider": "hcaptcha", "captcha_site_key": "10000000-ffff-ffff-ffff-000000000001", "captcha_secret": "0x0000000000000000000000000000000000000000"},
+      "crowdsec": {"captchaProvider": "hcaptcha", "captchaSiteKey": "10000000-ffff-ffff-ffff-000000000001", "captchaSecret": "0x0000000000000000000000000000000000000000"}
+    },
+    {
+      "id": "unknown-captcha-provider",
+      "description": "A captcha provider the page never stores reads as none.",
+      "config": {"captcha_provider": "geetest", "captcha_site_key": "k", "captcha_secret": "s"},
+      "crowdsec": {"captchaSiteKey": "k", "captchaSecret": "s"}
     }
   ],
   "refused": [
@@ -74,6 +89,12 @@
       "description": "An AppSec failure action outside the two.",
       "crowdsec": {"appsecFailureAction": "explode"},
       "field": "appsecFailureAction"
+    },
+    {
+      "id": "unknown-captcha-provider",
+      "description": "A captcha provider outside the three.",
+      "crowdsec": {"captchaProvider": "geetest"},
+      "field": "captchaProvider"
     }
   ]
 }

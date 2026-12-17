@@ -110,7 +110,7 @@ func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *cs
 		}
 	}
 	h.host = &crowdSecHost{settings: st, logf: logf, ctx: ctx, retry: time.Millisecond, kick: make(chan struct{}, 1),
-		stopped: make(chan struct{}),
+		stopped: make(chan struct{}), captchaKeyFile: "/db/crowdsec_captcha.key",
 		start: func(cfg crowdsec.Config) (bouncer, error) {
 			h.mu.Lock()
 			failing := h.failing

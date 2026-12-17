@@ -288,3 +288,37 @@ def test_the_ip_page_snippet_has_the_appsec_arguments_only_while_crowdsec_asks_a
         assert ("user-agent=req.hdr(User-Agent)" in html) is sent, (
             f"AppSec's arguments with CrowdSec {switch!r} and the URL {appsec_url!r}"
         )
+
+
+def test_the_captcha_settings_reach_core_and_the_secret_is_never_rendered(
+    webui: WebUI, crowdsec: helpers.SmokeVM
+) -> None:
+    """#4767: the HAProxy Captcha section stores the provider, the site key and the secret; Core holds them.
+
+    The page and Core's answer never carry the secret, an empty secret field keeps it, and a provider outside the
+    three is refused."""
+    vm = crowdsec
+    secret = f"smoke4767-{uuid.uuid4().hex}"
+
+    html = _save(
+        webui, {"captcha_provider": "turnstile", "captcha_site_key": "0x4AAAAAAAsmoke", "captcha_secret": secret}
+    )
+
+    assert secret not in html
+    held = _held(vm)
+    assert (held.get("captchaProvider"), held.get("captchaSiteKey")) == ("turnstile", "0x4AAAAAAAsmoke"), (
+        f"Core holds {held}"
+    )
+    assert secret not in json.dumps(held), "Core answers the captcha secret back"
+    page = webui.get(PAGE).text
+    assert secret not in page, "the page renders the stored secret"
+    assert "A secret is stored" in page
+
+    _save(webui, {"captcha_secret": ""})
+    assert helpers.config_get(vm, f"{SECTION}/captcha_secret") == secret, (
+        "an empty secret field keeps the stored secret"
+    )
+
+    html = _save(webui, {"captcha_provider": "geetest"})
+    assert "The captcha provider must be" in html
+    assert helpers.config_get(vm, f"{SECTION}/captcha_provider") == "turnstile", "a refused save stores nothing"
