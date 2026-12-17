@@ -5703,8 +5703,8 @@ function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir, float $t
  * that the settings moved, the apply record of a change that waits for the window, the DNSBL apply entry's reading and log
  * maintenance. It asks Core for no Update.
  *
- * Log maintenance (pfb_log_mgmt) is skipped while an Update runs (one Core reports in GetUpdate, or a pass in the process
- * table): pfb_log_mgmt() rewrites the same logs those append to.
+ * The Resolver VIP upkeep and log maintenance (pfb_log_mgmt) are skipped while an Update runs (one Core reports in GetUpdate, or a
+ * pass in the process table): the Update writes config.xml too, and pfb_log_mgmt() rewrites the same logs it appends to.
  *
  * $ps_lines is injectable for hermetic off-appliance tests; NULL preserves the appliance's host process-table scan.
  * $core_settings is the test seam of the notice to Core (NULL: pfb_core_settings_changed()), $core_call that of the calls to
@@ -5714,14 +5714,19 @@ function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settin
 {
 	global $pfb;
 
+	$core_call ??= 'pfb_core_call';
+	// An Update Core reports, or a pass in the process table (pfb_update_pass_running())
+	$update_running = ($core_call('GetUpdate', [])['body']['running'] ?? FALSE) === TRUE || pfb_update_pass_running($ps_lines);
+
 	// issue #3515: a renewed Resolver certificate reaches the running gateway between applies: the file is rewritten here, and
 	// pfB-DNS hands it over when Core wakes it after this run
 	pfb_dns_proxy_certificate_sync();
-	pfb_dns_listen_vips_upkeep();	// issue #4798: before Core is told below, so it reads the VIPs this run made
+	if (!$update_running) {
+		pfb_dns_listen_vips_upkeep();	// issue #4798: before Core is told below, so it reads the VIPs this run made; never beside an Update's config.xml writes
+	}
 
 	// issue #3924: tell Core when config.xml's settings (#3937: the feed groups too) moved past what it holds (a failed notice, a restore, an HA receive), also while a pass runs
 	($core_settings ?? 'pfb_core_settings_changed')();
-	$core_call ??= 'pfb_core_call';
 	// issue #4454: 4.0's list scripts the resync could not move (Core answered after its wait) go to Core now
 	pfb_list_scripts_import($core_call);
 
@@ -5741,9 +5746,9 @@ function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settin
 	}
 
 	// Scheduled log maintenance (issue #573). pfb_log_mgmt() self-gates by its configured per-log line/age caps, so most calls
-	// are a no-op. It is skipped when Core reports an Update running or a pass runs in the process table
-	// (pfb_update_pass_running()): both append to the log files pfb_log_mgmt()'s tail-to-temp-then-cat-over trim rewrites.
-	if (($core_call('GetUpdate', [])['body']['running'] ?? FALSE) !== TRUE && !pfb_update_pass_running($ps_lines)) {
+	// are a no-op. It is skipped while an Update runs: it appends to the log files pfb_log_mgmt()'s tail-to-temp-then-cat-over
+	// trim rewrites.
+	if (!$update_running) {
 		pfb_log_mgmt();
 	} else {
 		// issue #1769 B4: on the syslog surface; writing this to $pfb['log'] would grow the very file whose trim is deferred

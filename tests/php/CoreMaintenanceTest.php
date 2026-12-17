@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -79,14 +80,15 @@ final class CoreMaintenanceTest extends TestCase
 	}
 
 	/** A maintenance run against a stand-in for Core that records its calls; GetUpdate answers that no Update runs. */
-	private function maintain(): void
+	/** One maintenance run; $running is whether Core reports an Update running. */
+	private function maintain(bool $running = FALSE): void
 	{
 		pfblockerng_maintenance(
 			ps_lines: [],
 			core_settings: static fn (): ?string => NULL,
-			core_call: function (string $method, array $params = []): array {
+			core_call: function (string $method, array $params = []) use ($running): array {
 				$this->calls[] = $method;
-				return ['status' => 200, 'body' => ['running' => FALSE, 'update' => NULL, 'log' => '', 'next' => 0], 'error' => NULL];
+				return ['status' => 200, 'body' => ['running' => $running, 'update' => NULL, 'log' => '', 'next' => 0], 'error' => NULL];
 			}
 		);
 	}
@@ -98,7 +100,14 @@ final class CoreMaintenanceTest extends TestCase
 		$this->assertFalse(pfb_quiet_hours_in_window(time(), (string) PfbConfig::read('gen/pfb_quiet_hours')), 'fixture: now is outside the window');
 	}
 
-	public function testTheMaintenanceKeepsTheResolverVipsAsTheSettingsSayWithNoUpdate(): void
+	/** @return array<string, array{bool, list<string>}> whether Core reports an Update running, the VIP rows the run leaves */
+	public static function vipUpkeeps(): array
+	{
+		return ['no Update runs' => [FALSE, ['pfB_DNS_LISTEN_VIP_v4']], 'an Update runs: its write_config() is not raced' => [TRUE, []]];
+	}
+
+	#[DataProvider('vipUpkeeps')]
+	public function testTheMaintenanceKeepsTheResolverVipsAsTheSettingsSayWithNoUpdate(bool $running, array $vips): void
 	{
 		// Given Resolver addresses on with an automatic IPv4 VIP that no VIP row backs yet (an HA receive, a save whose VIP write
 		// failed, a DHCP server added since): issue #4798, the Update no longer applies them
@@ -119,12 +128,12 @@ final class CoreMaintenanceTest extends TestCase
 			$this->assertSame([], config_get_path('virtualip/vip', []), 'before: no VIP row');
 
 			// When the quarter-hour maintenance runs
-			$this->maintain();
+			$this->maintain($running);
 
-			// Then the automatic VIP exists, recorded as the package's
-			$this->assertSame(['pfB_DNS_LISTEN_VIP_v4'], array_column(config_get_path('virtualip/vip', []), 'descr'), 'the maintenance created the VIP');
+			// Then the automatic VIP exists, recorded as the package's, unless an Update runs: the next run makes it then
+			$this->assertSame($vips, array_column(config_get_path('virtualip/vip', []), 'descr'));
 			$this->assertSame(config_get_path('virtualip/vip/0/subnet'), json_decode((string) PfbConfig::read('gen/pfb_dns_listen_added'), TRUE)['vip4'][0] ?? NULL,
-			    'and recorded it as the package\'s');
+			    'what the package records is what exists');
 		} finally {
 			foreach ($saved as $name => [$existed, $value]) {
 				if ($existed) {
