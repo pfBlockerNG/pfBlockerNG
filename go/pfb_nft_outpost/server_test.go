@@ -414,6 +414,7 @@ func TestEverythingElseIsRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer ctrl.Close()
+		_ = ctrl.SetReadDeadline(time.Now().Add(readWait))
 		var o link.Outcome
 		if err := json.NewDecoder(ctrl).Decode(&o); err != nil {
 			t.Fatalf("the %s job's outcome: %v", j.Name, err)
@@ -491,7 +492,7 @@ func TestAReplaceWaitsForTheSetLock(t *testing.T) {
 		_, err := link.AskTables(ctx, c, []string{"replace", "v4"}, []byte("192.0.2.7\n"))
 		answered <- err
 	}()
-	<-waiting // the replace tried the lock and found it held
+	await(t, waiting, answered, "it tried the lock") // the replace tried the lock and found it held
 	if _, ok := fileOf(t, dir, "crowdsec_v4"); ok {
 		t.Fatal("the replace wrote the file while the platform held the lock")
 	}

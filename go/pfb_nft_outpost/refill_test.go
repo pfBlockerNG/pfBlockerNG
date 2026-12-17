@@ -16,12 +16,17 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
-// readAnswer reads a tables answer from its control channel: its length, then its JSON.
+// readWait fails a read of an answer that never comes; it decides no result.
+const readWait = time.Minute
+
+// readAnswer reads a tables answer from its control channel: its length, then its JSON. A read stuck for readWait fails.
 func readAnswer(ctrl *net.UnixConn) (link.TablesAnswer, error) {
+	_ = ctrl.SetReadDeadline(time.Now().Add(readWait))
 	var size [4]byte
 	if _, err := io.ReadFull(ctrl, size[:]); err != nil {
 		return link.TablesAnswer{}, err
@@ -44,9 +49,20 @@ func probe(t *testing.T, c *net.UnixConn) {
 		t.Fatal(err)
 	}
 	defer ctrl.Close()
+	_ = ctrl.SetReadDeadline(time.Now().Add(readWait))
 	var o link.Outcome
 	if err := json.NewDecoder(ctrl).Decode(&o); err != nil || o.Exit != 126 {
 		t.Fatalf("the probe job = %+v, %v; want it refused", o, err)
+	}
+}
+
+// await waits for a request's step, failing at once with the request's result when the request ends first.
+func await(t *testing.T, step <-chan struct{}, result <-chan error, what string) {
+	t.Helper()
+	select {
+	case <-step:
+	case err := <-result:
+		t.Fatalf("the request ended (%v) before %s", err, what)
 	}
 }
 
@@ -161,7 +177,7 @@ func TestAHangUpWhileWaitingForTheLockChangesNothing(t *testing.T) {
 		_, err := link.AskTables(ctx, c, []string{"replace", "v4"}, []byte("192.0.2.7\n"))
 		gone <- err
 	}()
-	<-waiting
+	await(t, waiting, gone, "it waited for the lock")
 	cancel() // Core gives up: AskTables closes the control channel
 	<-gone
 	if _, err := askFor(t, dial, []string{"counts"}, nil); err != nil { // runs only once the abandoned request ended
@@ -198,9 +214,18 @@ func TestAHangUpKillsARunningNftAndReleasesTheLock(t *testing.T) {
 		_, err := link.AskTables(ctx, c, []string{"replace", "v4"}, []byte("192.0.2.7\n"))
 		gone <- err
 	}()
-	if _, err := os.ReadFile(started); err != nil { // nft is running
-		t.Fatal(err)
-	}
+	running := make(chan struct{})
+	go func() {
+		if _, err := os.ReadFile(started); err == nil { // blocks until nft opens the fifo, or the cleanup does
+			close(running)
+		}
+	}()
+	t.Cleanup(func() { // a writer that does not wait: unblocks the read above when nft never ran
+		if f, err := os.OpenFile(started, os.O_RDWR, 0); err == nil {
+			_ = f.Close()
+		}
+	})
+	await(t, running, gone, "its nft ran")
 	cancel()
 	<-gone
 	if _, err := askFor(t, dial, []string{"counts"}, nil); err != nil { // runs only once the abandoned request ended
@@ -228,12 +253,12 @@ func TestARequestCoreHungUpBeforeItsTurnNeverRuns(t *testing.T) {
 		}
 	}
 	dial := listening(t, s)
-	first := make(chan error, 1)
+	first, firstConn := make(chan error, 1), dial()
 	go func() {
-		_, err := link.AskTables(context.Background(), dial(), []string{"replace", "v4"}, []byte("192.0.2.7\n"))
+		_, err := link.AskTables(context.Background(), firstConn, []string{"replace", "v4"}, []byte("192.0.2.7\n"))
 		first <- err
 	}()
-	<-inNft
+	await(t, inNft, first, "its nft ran")
 	c := dial()
 	body := "198.51.100.66\n"
 	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
@@ -293,7 +318,7 @@ func TestCountsSentDuringARefillRunsAfterIt(t *testing.T) {
 		_, err := link.AskTables(context.Background(), c, []string{"replace", "v4"}, []byte("192.0.2.7\n"))
 		replaced <- err
 	}()
-	<-inNft
+	await(t, inNft, replaced, "its nft ran")
 	ctrl, err := link.Start(c, link.Job{Name: link.Tables, Args: []string{"counts"}}, nil)
 	if err != nil {
 		t.Fatal(err)
