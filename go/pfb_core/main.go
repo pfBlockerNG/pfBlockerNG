@@ -1,7 +1,7 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
+//	pfb-core --socket PATH --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap]
 //	pfb-core --check-settings [--current-settings PATH]
@@ -96,7 +96,8 @@
 //	                    Outpost runs it as root before Core first runs as its own user, which cannot rename out of root's
 //	                    folders. Every other flag is ignored; no socket, nothing served. It holds the state directory's lock,
 //	                    so it moves nothing while a Core runs
-//	--allow-uid UID     the privileged caller's uid, read from the kernel's credential of each connection (default 0, root)
+//	--allow-uid UID     a privileged caller's uid, read from the kernel's credential of each connection (default 0, root);
+//	                    repeat it to admit several, each with the same rights (#4785)
 //	--dns-host          Core hosts pfB-DNS (#4448), serving what its settings and the platform document say (the Outpost's, or
 //	                    dns_platform.json in the state directory), ACL included, from <state-dir>/dnsbl.snapshot, on the sockets
 //	                    and with the certificate the Outpost hands it; without --jobs-fd Core binds the
@@ -247,10 +248,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		runHooksWhen = v
 		return nil
 	})
-	var allowUID uint32
-	fl.Func("allow-uid", "the privileged caller's uid (default 0)", func(v string) error {
+	var allowUIDs []uint32
+	fl.Func("allow-uid", "a privileged caller's uid, repeatable (default 0)", func(v string) error {
 		uid, err := strconv.ParseUint(v, 10, 32)
-		allowUID = uint32(uid)
+		allowUIDs = append(allowUIDs, uint32(uid))
 		return err
 	})
 	var spoaAliases string
@@ -360,7 +361,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if (*socket == "") == (*linkFD < 0) || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
 		return 2
 	}
 	if ownSignals {
@@ -543,7 +544,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if outpost != nil {
 		outpost.wrap(methods)
 	}
-	o := options{socket: *socket, ln: linkLn, allowUID: allowUID, methods: methods, logf: logger.Printf}
+	if allowUIDs == nil {
+		allowUIDs = []uint32{0}
+	}
+	o := options{socket: *socket, ln: linkLn, allowUIDs: allowUIDs, methods: methods, logf: logger.Printf}
 	where := *socket
 	if linkLn != nil {
 		where = "the Outpost's link"
@@ -555,7 +559,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	served := make(chan error, 1)
 	go func() { served <- srv.serve() }()
-	logger.Printf("serving API %s on %s for uid %d", apiVersion, where, allowUID)
+	logger.Printf("serving API %s on %s for uids %v", apiVersion, where, allowUIDs)
 	if host != nil {
 		defer host.stop()
 	}
