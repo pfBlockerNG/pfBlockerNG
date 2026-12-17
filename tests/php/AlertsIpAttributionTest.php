@@ -69,8 +69,8 @@ final class AlertsIpAttributionTest extends TestCase
 	public function testWhatCoreIsAskedAboutARow(array $over, array $ask, string $feed = 'Feed_v4', bool $geoip = FALSE): void
 	{
 		$got = pfb_ip_render_query(self::row($over));
-		$this->assertSame($ask + ['action' => 'block', 'list' => 'pfB_Deny_v4', 'feed' => 'Feed_v4', 'entry' => '192.0.2.0/24', 'address' => '192.0.2.11'],
-			$ask + $got['ask']);
+		$this->assertSame(array_replace(['action' => 'block', 'list' => 'pfB_Deny_v4', 'feed' => 'Feed_v4', 'entry' => '192.0.2.0/24',
+			'address' => '192.0.2.11'], $ask), $got['ask']);
 		$this->assertSame([$feed, $geoip, $ask['address'] ?? '192.0.2.11'], [$got['field15'], $got['pfb_geoip'], $got['host']]);
 		$this->assertSame('remote.example', $got['hostname'][isset($over[11]) ? 'dst' : 'src'], 'the name of the listed side');
 	}
