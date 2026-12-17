@@ -25,3 +25,22 @@ func TestTheCaptchaSettingsReachTheBouncerWithSPOA(t *testing.T) {
 		t.Fatalf("config = %+v; want %+v", b.cfg, want)
 	}
 }
+
+// A settings change hands the bouncer it stops to the start of the next, which keeps its SPOA decisions while the LAPI connection
+// is the same (#4792); a bouncer started while none ran is handed none.
+func TestASettingsChangeHandsTheStoppedBouncerToTheNext(t *testing.T) {
+	values := bouncerOn("https://lapi.test/")
+	values["spoa"] = true
+	h := newCSHarness(t, values, true)
+	h.next()
+	first := <-h.started
+	if first.prev != nil {
+		t.Fatalf("the first bouncer was handed %p; want none", first.prev)
+	}
+	values["captchaProvider"], values["captchaSiteKey"], values["captchaSecret"] = "turnstile", "site", "secret"
+	h.set(values, true)
+	h.next()
+	if second := <-h.started; second.prev != first {
+		t.Fatalf("after a captcha change the next bouncer was handed %p; want the one it replaced, %p", second.prev, first)
+	}
+}
