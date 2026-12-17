@@ -3,24 +3,27 @@
 `go/pfb_nft_outpost` is the Outpost of a Linux platform that keeps pfBlockerNG's sets in an nftables table (issue #4765,
 slice 5a of #4739). Core reaches it over the job link [over a socket](core-api-protocol.md#outpost-jobs). It
 replaces each set whole, and it keeps every set's members in a file, from which the platform fills the set whenever it
-loads its own ruleset. The set contents are pfBlockerNG's state, never the platform's configuration.
+loads its own ruleset. It serves the CrowdSec bouncer's `tables` operations and, with `--core-socket`, the `apply` job of
+an Update (issue #4829, slice 5c-2). The set contents are pfBlockerNG's state, never the platform's configuration.
 
 ## Flags
 
 ```text
-pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--table "inet andaru"] [--nft /usr/sbin/nft]
+pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket PATH] [--table "inet andaru"] [--nft /usr/sbin/nft]
 ```
 
 | Flag | Meaning |
 | ---- | ------- |
 | `--jobs-socket PATH` | The Unix `SOCK_SEQPACKET` socket the Outpost listens on, an absolute path. The platform makes its folder. The Outpost replaces a socket a previous run left there and sets the mode to `0660`. |
 | `--core-uid UID` | The only user id admitted. Any other connection is closed unanswered, judged by the kernel's credential of the peer (`SO_PEERCRED`). |
-| `--set-dir PATH` | The folder of the set files and their lock, an absolute path. The platform makes it, owned by the Outpost's user. |
+| `--set-dir PATH` | The folder of the set files, their lock and the apply's cursor file, an absolute path. The platform makes it, owned by the Outpost's user. |
+| `--core-socket PATH` | Core's API socket, an absolute path, from which the `apply` job fetches the sets. Without it the `apply` job is refused. Core must admit the Outpost's user id (`--allow-uid`) and let it reach the socket (`--socket-group`). |
 | `--table "FAMILY NAME"` | The nftables table that holds the sets. Default `inet andaru`. |
 | `--nft PATH` | The `nft` program, an absolute path. Default `/usr/sbin/nft`. |
 
 It exits 2 on a usage error and 1 when it cannot listen or stops listening. It needs `CAP_NET_ADMIN` for `nft` and
-nothing else; it links no module but the standard library and `golang.org/x/sys`.
+nothing else; it links no module but the standard library, `golang.org/x/sys` and `github.com/zeebo/xxh3` (the xxh128 of
+Core's resource digests, an approved module).
 
 ## Requests
 
@@ -74,17 +77,68 @@ Refused for now, each in the form Core reads its answer in:
 - `tables kill` and `tables counters`, with `refused: no tables operation is named ...`;
 - `iphole`, with an `Outcome` of exit 2 and an error starting with `refused:`: Core reads exit 2 as refused before
   any change, and runs no put-back;
-- `apply`, `settings`, `maintenance`, `metrics`, `counters` and any other program job, with an `Outcome` of exit 126
-  and an error starting with `refused:`;
+- `apply` without `--core-socket`, `settings`, `maintenance`, `metrics`, `counters` and any other program job, with an
+  `Outcome` of exit 126 and an error starting with `refused:`;
 - listener and platform requests, with an answer whose error starts with `refused:`.
 
 A `hook` job is skipped: `Outcome{Exit: 126, Skipped: "hooks do not run on this platform"}`, which Core logs. An
 Outpost holding only `CAP_NET_ADMIN` runs no administrator's script.
 
+## The apply job
+
+Core runs `--update-cmd outpost:apply` as on pfSense: the version 2 request on fd 0, the Update log on fds 1 and 2, the
+result line on fd 3, and the exit status 0 (applied), 75 (deferred), 2 (refused) or 1 (failed)
+([Update command, version 2](core-api-protocol.md#update-command-version-2)). The job takes no arguments and exactly those
+four descriptors. Apply jobs run one at a time, in a queue of their own, so the bouncer's `tables` requests never wait
+behind one; each refill takes the set lock as a `tables` refill does. Core's TERM stops the job: the step that runs fails
+and the result line is still written. A hang-up is ignored, as on pfSense. The steps follow `pfb_outpost_apply()`:
+
+1. The request is read with the apply's validator; a refused request exits 2 with its reason in the log and no line.
+   Core's issues go to the log only.
+2. Outside the apply window (`pendingOutsideWindow`) nothing is fetched or changed, and the line is `{"version":2}`. The
+   Outpost keeps no pending mark: the pending-changes flag stays pfBlockerNG's.
+3. A `dnsbl` Update acts on `ip-set/DNSBLIP/*` alone. The `geo-catalog` is reported applied without being fetched: nothing
+   on this platform reads it.
+4. Every set the request names is fetched from Core's API before any set changes: `GetResources`, at most 16 ids a call,
+   then `GetResourceBody` for a `full` body or a `delta`'s `add` and `remove` parts. A part is bounded by its line count
+   times 65 bytes, and every line must be a member of the set's family in its one spelling (the set-file format below), in
+   byte order. A delta is merged into the set file and the result must be the `entries` and xxh128 `digest` Core named;
+   one that is not is discarded and the full body fetched, and a part a publish pruned is asked for once more, as
+   `pfb_outpost_fetch()` does. A body that does not check fails its resource at the `fetch` stage.
+5. Core not serving (no answer, an answer cut short, or `unavailable`, unless an item says it before its generation is
+   known) defers the apply: exit 75, no line, and no set, file or cursor changed. A resource Core answers `not_found`
+   fails at the `apply` stage and keeps its file and cursor.
+6. Scope `ip` aside, the DNSBL statistics go to Core with `SaveDNSBLStats`: each group of the request's `dnsbl` as
+   `DNSBL_<name>`, its entries and the apply's time, `active` the same names, `configured` null and no built-in row (the
+   Outpost holds no settings; Core keeps the rows it has). Statistics that are not saved fail the apply (exit 1). There is
+   no Resolver to reload.
+7. Each removal refills its set empty (a set nft does not hold is fine), deletes its file and forgets its cursor.
+8. Each changed set is refilled whole from its new body, as a `tables` refill is; then its cursor advances. A refill that
+   fails fails its resource with `nft`'s reason, and the file and cursor keep the old body, so the next apply fetches the
+   change again. An unchanged set is applied without a refill.
+9. The result line reports the resources applied at the request's generation, the removals, the aliases refilled
+   (`changedAliases`), `ipChanged` (a set was refilled or removed), `dnsblChanged` (a DNSBL group changed; not for scope
+   `ip`) and every failure.
+
+**The reload.** On nftables a full refill of every set stands for pfSense's filter reload (owner, 2026-12-17). A request
+with `reload: true` sends no cursor, so every set is fetched whole and refilled, and the line says `reloadLaunched: true`
+when every set the request names was refilled, else `false`, which fails every resource the apply would report applied.
+Without `reload: true` the line has no `reloadLaunched`.
+
+**Not on this platform:** the expected-alias and table-limit checks (Andaru declares the sets and their rules, and no set
+has a size cap), the pending-changes marker and its settle, the due ledger, the install lifecycle record and hooks.
+pfBlockerNG switched off sends no resource and no removal, and the set files are left as they are.
+
+**The cursor file** `<set-dir>/.cursors.json` holds, per resource id, the generation, digest and entries of the body the
+set file holds: `{"schema":1,"resources":{"ip-set/Abuse/ipv4":{"generation":"42","digest":"<32 hex>","entries":2}}}`. It is
+written atomically, as a set file is. The Outpost sends a resource's cursor only while its set file's xxh128 is the
+cursor's digest; a file that is missing, larger than 1 MiB, not of schema 1, or that holds one entry that is not a cursor
+is no cursors, and every set is then fetched whole.
+
 ## Set files
 
-- **Path:** `<set-dir>/<set>`, one per set the platform declares (`crowdsec_v4` and `crowdsec_v6` now, the `pfB_*`
-  sets once the `apply` job runs here).
+- **Path:** `<set-dir>/<set>`, one per set the platform declares: `crowdsec_v4`, `crowdsec_v6`, and the `pfB_*` sets the
+  `apply` job loads, each named by its resource's alias (`ip-set/Abuse/ipv4` is `pfB_Abuse_v4`).
 - **Format:** one member per line, each line ending in a newline. A member is an address or prefix of the set's family
   in one spelling: a host as Go's `netip.Addr.String()` gives it (a bare address, never `/32` or `/128`), any other
   prefix as `netip.Prefix.Masked().String()` gives it (`address/length` without host bits), as Core's bodies spell them. Members are unique and sorted in byte order, as in Core's canonical bodies. No ranges, comments, blank
@@ -118,7 +172,7 @@ read-only, so the platform can take it the same way whoever created it.
 
 ## What the platform must do
 
-- Declare `crowdsec_v4` and `crowdsec_v6` (and, later, the `pfB_*` sets) with `flags interval; auto-merge`.
+- Declare `crowdsec_v4`, `crowdsec_v6` and the `pfB_*` sets with `flags interval; auto-merge`.
 - Fill each set from its file whenever it declares it or loads the table, under the lock. A missing or unreadable file
   fills the set empty.
 - `counts` reads the entries from the files, not from the kernel. A set changed outside this contract, such as one an
@@ -126,7 +180,7 @@ read-only, so the platform can take it the same way whoever created it.
 
 ## Tests and measurements
 
-The unit tests in `go/pfb_nft_outpost` run unprivileged, with a fake `nft`. `TestLiveNftables` runs the Outpost against
+The unit tests in `go/pfb_nft_outpost` run unprivileged, with a fake `nft` and, for the apply job, a fake Core API. `TestLiveNftables` runs the Outpost against
 the kernel's nftables in a network namespace of its own (the test binary runs itself again under `unshare -n`); it skips,
 saying why, without root, `nft`, `unshare`, or the right to make a network namespace.
 

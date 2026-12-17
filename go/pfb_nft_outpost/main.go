@@ -1,14 +1,17 @@
 //go:build linux
 
 // Command pfb_nft_outpost is the Outpost of a Linux platform that keeps pfBlockerNG's sets in an nftables table (#4765).
-// It serves Core's job link at a Unix socket and carries out the CrowdSec bouncer's tables operations on set files it keeps
-// for the platform to load the sets from, refilling each set whole after each change (docs/misc/nft-outpost.md).
+// It serves Core's job link at a Unix socket and carries out the CrowdSec bouncer's tables operations and the apply job of an
+// Update on set files it keeps for the platform to load the sets from, refilling each set whole after each change
+// (docs/misc/nft-outpost.md).
 //
-//	pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--table "inet andaru"] [--nft /usr/sbin/nft]
+//	pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket PATH] [--table "inet andaru"] [--nft /usr/sbin/nft]
 //
 //	--jobs-socket PATH  listen for Core here (an absolute path; the platform makes its folder)
 //	--core-uid UID      admit only connections from this user id: Core's
-//	--set-dir PATH      keep the set files and their lock here (an absolute path; the platform makes it)
+//	--set-dir PATH      keep the set files, their lock and the apply's cursors here (an absolute path; the platform makes it)
+//	--core-socket PATH  Core's API socket, which the apply job fetches the sets from (an absolute path; without it the
+//	                    apply job is refused)
 //	--table "FAMILY NAME"  the nftables table that holds the sets (default "inet andaru")
 //	--nft PATH          the nft program (default /usr/sbin/nft)
 //
@@ -41,6 +44,7 @@ func run(args []string, stderr io.Writer) int {
 	dir := fl.String("set-dir", "", "keep the set files and their lock in this folder (an absolute path)")
 	table := fl.String("table", "inet andaru", "the nftables table that holds the sets")
 	nft := fl.String("nft", "/usr/sbin/nft", "the nft program (an absolute path)")
+	core := fl.String("core-socket", "", "Core's API socket, which the apply job fetches the sets from (an absolute path)")
 	if err := fl.Parse(args); err != nil {
 		return 2
 	}
@@ -50,14 +54,14 @@ func run(args []string, stderr io.Writer) int {
 		err = fmt.Errorf("unexpected argument %q", fl.Arg(0))
 	case err != nil:
 		err = fmt.Errorf("--core-uid %q is no user id", *uid)
-	case !filepath.IsAbs(*socket) || !filepath.IsAbs(*dir) || !filepath.IsAbs(*nft):
-		err = errors.New("--jobs-socket, --set-dir and --nft take absolute paths")
+	case !filepath.IsAbs(*socket) || !filepath.IsAbs(*dir) || !filepath.IsAbs(*nft) || *core != "" && !filepath.IsAbs(*core):
+		err = errors.New("--jobs-socket, --set-dir, --core-socket and --nft take absolute paths")
 	case !tableName(*table):
 		err = fmt.Errorf("--table %q is no nftables family and table name", *table)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "pfb_nft_outpost:", err)
-		fmt.Fprintln(stderr, `pfb_nft_outpost: usage: pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--table "inet andaru"] [--nft /usr/sbin/nft]`)
+		fmt.Fprintln(stderr, `pfb_nft_outpost: usage: pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket PATH] [--table "inet andaru"] [--nft /usr/sbin/nft]`)
 		return 2
 	}
 	logger := log.New(stderr, "pfb_nft_outpost: ", 0)
@@ -68,6 +72,7 @@ func run(args []string, stderr io.Writer) int {
 	}
 	s := newServer(*dir, *table, uint32(coreUID), runNft(*nft), logger.Printf)
 	s.peerUID = peercred.UID
+	s.core = *core
 	logger.Print(s.serve(ln))
 	return 1
 }

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -49,6 +50,10 @@ type server struct {
 	waiting func()                                              // an operation found the set lock held and waits for it
 	watch   func(ctrl *net.UnixConn, cancel context.CancelFunc) // calls cancel once Core hangs up ctrl
 	ops     turn.Queue
+	core    string           // Core's API socket, which the apply job fetches the sets from; "": the apply job is refused
+	now     func() time.Time // the clock of the DNSBL statistics rows
+	applies turn.Queue       // apply jobs, one at a time; beside ops, so the CrowdSec bouncer's requests never wait on one
+	mu      sync.Mutex       // guards unheld: tables requests and an apply refill sets at once
 	// unheld is the sha256 of each set's body when the last refill of the set, in this run, found nft holding no such set:
 	// the file holds the body, and the platform fills the set from it when it declares it, so a refill with the same body
 	// is answered at once. Any other refill runs nft, since the kernel's set may have lost what the file holds.
@@ -57,7 +62,7 @@ type server struct {
 
 func newServer(dir, table string, coreUID uint32, nft func(context.Context, []byte, ...string) ([]byte, error), logf func(string, ...any)) *server {
 	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, waiting: func() {}, watch: watchHangUp,
-		unheld: map[string][sha256.Size]byte{}}
+		now: time.Now, unheld: map[string][sha256.Size]byte{}}
 }
 
 // runNft is the nft runner: the program at path, never through a shell, killed when ctx ends.
@@ -94,6 +99,19 @@ func (s *server) read(c *net.UnixConn) {
 		j, ctrl, files, err := link.ReadJob(c)
 		if err != nil {
 			return
+		}
+		if j.Name == applyJob && s.core != "" {
+			after, done := s.applies.Next()
+			go func() {
+				defer close(done)
+				defer ctrl.Close()
+				defer closeAll(files)
+				if after != nil {
+					<-after
+				}
+				s.answerApply(j, ctrl, files)
+			}()
+			continue
 		}
 		if j.Name != link.Tables {
 			go refuse(j, ctrl, files)
@@ -296,7 +314,10 @@ func (s *server) ensure(ctx context.Context, set string) error {
 // when it declares it.
 func (s *server) refill(ctx context.Context, set string, body []byte) error {
 	sum := sha256.Sum256(body)
-	if last, ok := s.unheld[set]; ok && last == sum {
+	s.mu.Lock()
+	last, ok := s.unheld[set]
+	s.mu.Unlock()
+	if ok && last == sum {
 		return nil
 	}
 	unlock, err := s.lock(ctx)
@@ -304,7 +325,9 @@ func (s *server) refill(ctx context.Context, set string, body []byte) error {
 		return err
 	}
 	defer unlock()
+	s.mu.Lock()
 	delete(s.unheld, set)
+	s.mu.Unlock()
 	out, err := s.runNft(ctx, script(s.table, set, body), "-f", "-")
 	unheld := err != nil && missing(out)
 	if err != nil && !unheld {
@@ -314,7 +337,9 @@ func (s *server) refill(ctx context.Context, set string, body []byte) error {
 		return err
 	}
 	if unheld {
+		s.mu.Lock()
 		s.unheld[set] = sum
+		s.mu.Unlock()
 	}
 	return nil
 }
