@@ -48,7 +48,7 @@ func newLAPIClient(cfg *Config) (*lapiClient, error) {
 	}, nil
 }
 
-// SameLAPI says whether both Configs ask the same LAPI address with the same key, however its URL is spelled.
+// SameLAPI says whether both Configs ask the same LAPI address with the same key; a trailing slash in its URL makes no difference.
 func SameLAPI(a, b *Config) bool {
 	ca, errA := newLAPIClient(a)
 	cb, errB := newLAPIClient(b)

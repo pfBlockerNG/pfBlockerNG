@@ -17,7 +17,7 @@ import (
 // crowdSecRetry is how long a bouncer that could not start, or stopped on a panic, waits before Core starts it again.
 const crowdSecRetry = 30 * time.Second
 
-// bouncer is a running CrowdSec bouncer (crowdsec.Bouncer; a fake in tests).
+// bouncer is a CrowdSec bouncer, running or stopped (crowdsec.Bouncer; a fake in tests).
 type bouncer interface {
 	Stop()
 	Done() <-chan struct{}

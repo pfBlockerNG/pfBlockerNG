@@ -195,3 +195,29 @@ func TestTheLastBouncerAnswersTheSPOAInTheWaitAfterAPanic(t *testing.T) {
 		t.Fatal("the last bouncer does not answer the SPOA in the wait after its panic")
 	}
 }
+
+// The last bouncer answers for the LAPI it ran with, not for one before it, and answers again once a change that could not start is
+// taken back (#4805).
+func TestTheLastBouncerAnswersForItsOwnLAPIOnly(t *testing.T) {
+	h := newCSHarness(t, spoaBouncerOn("https://first.test/"), true)
+	h.next()
+	<-h.started
+	h.set(spoaBouncerOn("https://lapi.test/"), true)
+	h.next()
+	<-h.started
+	h.failStarts(true, nil)
+	for _, tc := range []struct {
+		url  string
+		want bool
+	}{{"https://first.test/", false}, {"https://lapi.test/", true}} {
+		values := spoaBouncerOn(tc.url)
+		values["logLevel"] = "debug"
+		h.set(values, true)
+		// a start of the settings before the change may still fail first
+		for tries := 0; h.next() != "start failed" || h.answers() != tc.want; tries++ {
+			if tries == 20 {
+				t.Fatalf("the settings name %s: the last bouncer, of https://lapi.test/, answers %t; want %t", tc.url, !tc.want, tc.want)
+			}
+		}
+	}
+}

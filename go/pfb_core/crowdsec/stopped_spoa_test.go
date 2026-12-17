@@ -30,7 +30,7 @@ func TestAStoppedBouncerStillAnswersTheSPOA(t *testing.T) {
 			}))
 			t.Cleanup(provider.Close)
 			tables := newFakeTables()
-			b, err := start(Config{APIURL: newStubLAPI(t, ok(handoverBody)).srv.URL + "/", APIKey: testKey, SPOA: true, AppSecURL: appSec.URL,
+			b, err := start(Config{APIURL: newStubLAPI(t, ok(handoverBody)).srv.URL + "/", APIKey: testKey, SPOA: true, AppSecURL: appSec.URL, AppSecTimeout: "30s",
 				CaptchaProvider: "turnstile", CaptchaSiteKey: "site", CaptchaSecret: "secret", CaptchaKeyFile: filepath.Join(t.TempDir(), "captcha.key")},
 				textPort(io.Discard), new(slog.LevelVar), tables, nil)
 			if err != nil {

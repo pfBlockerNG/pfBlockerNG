@@ -464,7 +464,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			RsyncBin: feed.RsyncBin, MainLog: mainLog, DBDir: dbDir, GeoIPDir: geoipDir,
 			CCDir: ccDir, LogDir: logDir, ShareDir: share, ASNTable: asnTable, Zoneinfo: *zoneinfo, UserAgent: feed.UserAgent}
 	}
-	// The CrowdSec bouncer: it runs whenever the settings ask for it (#4303 slice C), and answers the SPOA listener while it does
+	// The CrowdSec bouncer: it runs whenever the settings ask for it (#4303 slice C), and the last one answers the SPOA listener
 	bouncerLog := func(level slog.Leveler) slog.Handler { return syslogport.CrowdSec(level, stderr) }
 	bouncerHost := newCrowdSecHost(ctx, store, dbDir, bouncerLog, logger.Printf)
 	// One SPOA listener (#4303 slice D), for pfBlockerNG's IP lists (settings/spoa, #4454) and CrowdSec, on the socket the Outpost binds

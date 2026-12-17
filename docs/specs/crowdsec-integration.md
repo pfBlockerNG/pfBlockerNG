@@ -848,7 +848,9 @@ This narrows "While no bouncer runs, the CrowdSec check sets nothing and fails o
 
 - **The last bouncer answers.** While Core starts the bouncer again, after a settings change, a failed start or a panic, its SPOA
   listener keeps answering from the bouncer that last ran: its decisions, and the AppSec and captcha settings it ran with. The
-  pf tables keep what they hold in the same time. The answers move to the new bouncer once it has started.
+  pf tables keep what they hold in the same time. The answers move to the new bouncer once it has started. For as long as the
+  starts fail, then, a change of the AppSec or captcha settings (AppSec turned off included) has no effect, and a decision that
+  ended at the LAPI stays enforced, as it does in the tables. Turning CrowdSec or the SPOA off ends the answers.
 - **When it does not.** The CrowdSec check sets nothing, as before, once the settings name another LAPI address or key, once SPOA
   is off, and once the bouncer is off or its settings are refused. A LAPI URL that differs only in its trailing slash is the same
   address.
