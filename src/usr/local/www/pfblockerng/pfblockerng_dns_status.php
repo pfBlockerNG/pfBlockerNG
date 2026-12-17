@@ -105,10 +105,10 @@ if ($pfb_cache_cleared !== NULL) {
 	    $pfb_cache_cleared ? 'success' : 'info', FALSE);
 }
 print pfb_dns_server_check_style();
-// issue #4410: Clear cache ends the pfB-DNS Status section; the 30 s refresh moves it into the refreshed one
+// issue #4410: Clear cache sits in the Cache row of pfB-DNS Status; the 30 s refresh moves it into the refreshed row
 print pfb_dns_status_panel(pfb_dns_status(), '<form method="post" id="pfb-dns-clear-cache" class="form-inline"><button type="submit" name="pfb_dns_clear_cache"'
-    . ' value="1" class="btn btn-warning btn-sm"><i class="fa-solid fa-trash-can icon-embed-btn" aria-hidden="true"></i>' . gettext('Clear cache')
-    . '</button> <span class="help-block">' . gettext('Empties the pfB-DNS reply cache now.') . '</span></form>');
+    . ' value="1" class="btn btn-warning btn-xs" title="' . htmlspecialchars(gettext('Empties the pfB-DNS reply cache now.'))
+    . '"><i class="fa-solid fa-trash-can icon-embed-btn" aria-hidden="true"></i>' . gettext('Clear cache') . '</button></form>');
 print pfb_dns_upstream_state_panel();
 $pfb_dns_on = PfbConfig::read('dns/pfb_dns') === PfbToggle::On;
 ?>
@@ -175,7 +175,8 @@ events.push(function() {
 			    ? new DOMParser().parseFromString(result.upstreams, 'text/html').querySelectorAll('#pfb-dns-upstreams') : [];
 			if (panels.length !== 1 || panels[0].querySelectorAll('#pfb-dns-status-overview').length !== 1 ||
 			    panels[0].querySelectorAll('#pfb-dns-status-service').length !== 1 ||
-			    panels[0].querySelectorAll('#pfb-dns-status-name').length !== 1) {
+			    panels[0].querySelectorAll('#pfb-dns-status-name').length !== 1 ||
+			    panels[0].querySelectorAll('#pfb-dns-status-cache').length !== 1) {
 				throw new Error('Missing status overview');
 			}
 			if (current === session) {
@@ -186,9 +187,9 @@ events.push(function() {
 				const clear = document.getElementById('pfb-dns-clear-cache');
 				const refocus = clear && clear.contains(document.activeElement) ? document.activeElement : null;
 				root.replaceChildren(...panels[0].childNodes);
-				const overview = root.querySelector('#pfb-dns-status-overview_panel-body');
-				if (clear && overview) {
-					overview.append(clear);	// Clear cache ends the refreshed section as it ended the first
+				const cacheCell = root.querySelector('#pfb-dns-status-cache td');
+				if (clear && cacheCell) {
+					cacheCell.append(' ', clear);	// Clear cache stays in the refreshed Cache row
 					if (refocus) {
 						refocus.focus();	// a keyboard user stays on Clear cache
 					}

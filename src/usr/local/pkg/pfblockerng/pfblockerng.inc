@@ -8181,6 +8181,14 @@ function pfb_dns_proxy_applied_status(): ?array {
 		}
 	}
 	$data->degraded = array_values($degraded);
+	if (property_exists($data, 'cache')) {
+		if (!$data->cache instanceof stdClass || !isset($data->cache->entries, $data->cache->max) ||
+		    !is_int($data->cache->entries) || !is_int($data->cache->max) ||
+		    $data->cache->entries < 0 || $data->cache->max < 0) {
+			return NULL;
+		}
+		$data->cache = ['entries' => $data->cache->entries, 'max' => $data->cache->max];
+	}
 	$seen = $locals = $names = [];
 	foreach ($data->listeners as $index => $row) {
 		if (!$row instanceof stdClass || !isset($row->kind, $row->address, $row->state, $row->reason) ||
@@ -13902,7 +13910,7 @@ function pfb_dns_status_service(?array $applied, bool $ready): string {
  *
  * `serving` is whether the gateway is ready: a switch that is on while it is not shows as a warning, not green.
  *
- * @return array{service:string,mode:string,transports:?array<string,array<string,mixed>>,active:bool,dnsbl:bool,serving?:bool,name:?string,ddr?:array,degraded?:list<array{part:string,reason:string}>}
+ * @return array{service:string,mode:string,transports:?array<string,array<string,mixed>>,active:bool,dnsbl:bool,serving?:bool,name:?string,cache:?array{entries:int,max:int},ddr?:array,degraded?:list<array{part:string,reason:string}>}
  */
 function pfb_dns_status(): array {
 	global $pfb;
@@ -13911,7 +13919,7 @@ function pfb_dns_status(): array {
 	$ready = pfb_dns_proxy_ready();
 	$service = pfb_dns_status_service($applied, $ready);
 	$dnsbl = pfb_dnsbl_active();
-	$off = ['active' => FALSE, 'dnsbl' => $dnsbl, 'name' => ''];
+	$off = ['active' => FALSE, 'dnsbl' => $dnsbl, 'name' => '', 'cache' => NULL];
 	if (!pfb_dns_proxy_unbound_serves() && !pfb_dns_proxy_standalone_serves()) {
 		if (($pfb['pfb_dns'] ?? NULL) !== PfbToggle::On) {
 			$mode = 'Off: the DNS Resolver serves clients itself';
@@ -13963,7 +13971,9 @@ function pfb_dns_status(): array {
 	$on = ($pfb['pfb_dns'] ?? NULL) === PfbToggle::On && ($pfb['enable'] ?? NULL) === PfbToggle::On;
 	// A valid applied snapshot names the gateway. Without one: NULL (Unavailable) where it is expected to run (on) or its child is alive, else ''.
 	return ['service' => $service, 'mode' => $mode, 'transports' => $transports, 'active' => $on, 'dnsbl' => $dnsbl, 'serving' => $ready,
-	    'name' => $applied['dns_name'] ?? (($on || pfb_dns_proxy_launched()) ? NULL : ''), 'ddr' => pfb_dns_ddr_status($applied), 'degraded' => $degraded];
+	    'name' => $applied['dns_name'] ?? (($on || pfb_dns_proxy_launched()) ? NULL : ''),
+	    'cache' => $applied['cache'] ?? NULL,
+	    'ddr' => pfb_dns_ddr_status($applied), 'degraded' => $degraded];
 }
 
 /**
@@ -14107,12 +14117,12 @@ function pfb_dns_ddr_status_panel(array $status): string {
  * notice; no transport section when the status claims no transport. Each section is the markup of an open COLLAPSIBLE Form_Section,
  * and a transport's table sits in a table-responsive container, so on a phone it scrolls inside its section instead of widening the
  * page. A state is an icon that carries its meaning in its hover title and, for screen readers, as text, so colour or shape never says
- * it alone; a refusal also shows its reason. Every value is escaped here, once. $overview_end ends the service section: DNS > Status's
- * Clear cache (issue #4410).
+ * it alone; a refusal also shows its reason. Every value is escaped here, once. $cache_action sits in the Cache row after the count:
+ * DNS > Status's Clear cache form (issue #4410).
  *
- * @param array{service:string,mode:string,transports:?array<string,array<string,mixed>>,degraded?:list<array{part:string,reason:string}>} $status
+ * @param array{service:string,mode:string,transports:?array<string,array<string,mixed>>,active?:bool,dnsbl?:bool,serving?:bool,name?:?string,cache?:?array{entries:int,max:int},ddr?:array,degraded?:list<array{part:string,reason:string}>} $status
  */
-function pfb_dns_status_panel(array $status, string $overview_end = ''): string {
+function pfb_dns_status_panel(array $status, string $cache_action = ''): string {
 	$section = static fn (string $id, string $title, string $body): string => "<div class=\"panel panel-default\" id=\"{$id}\"><div class=\"panel-heading\">"
 	    . "<h2 class=\"panel-title\">{$title}<span class=\"widget-heading-icon\"><a data-toggle=\"collapse\" href=\"#{$id}_panel-body\" aria-label=\"Toggle {$title}\"><i class=\"fa-solid fa-plus-circle\"></i></a></span></h2>"
 	    . "</div><div id=\"{$id}_panel-body\" class=\"panel-body collapse in\">{$body}</div></div>";
@@ -14125,10 +14135,14 @@ function pfb_dns_status_panel(array $status, string $overview_end = ''): string 
 	foreach ($status['degraded'] ?? [] as $row) {
 		$degraded .= '<tr id="pfb-dns-status-degraded-' . htmlspecialchars($row['part']) . '"><th>Degraded</th><td>' . htmlspecialchars(pfb_dns_proxy_degraded_text($row)) . '</td></tr>';
 	}
+	$cache = $status['cache'] ?? NULL;
+	$cache_text = is_array($cache)
+	    ? ($cache['max'] > 0 ? number_format($cache['entries']) . ' / ' . number_format($cache['max']) : 'Disabled')
+	    : (!empty($status['active']) ? 'Unavailable' : 'Not in use');
 	$html = $section('pfb-dns-status-overview', 'pfB-DNS Status', '<table class="table table-condensed"><tr id="pfb-dns-status-service"><th>Service</th><td>'
 	    . htmlspecialchars($status['service']) . '</td></tr>' . $degraded . $toggle('pfbdns', 'pfB-DNS', $status['active']) . $toggle('dnsbl', 'DNSBL', $status['dnsbl'])
-	    . '<tr id="pfb-dns-status-name"><th>DNS Name</th><td>' . htmlspecialchars($status['name'] === NULL ? 'Unavailable' : ($status['name'] === '' ? 'None' : $status['name'])) . '</td></tr></table>'
-	    . $overview_end);
+	    . '<tr id="pfb-dns-status-name"><th>DNS Name</th><td>' . htmlspecialchars($status['name'] === NULL ? 'Unavailable' : ($status['name'] === '' ? 'None' : $status['name'])) . '</td></tr>'
+	    . '<tr id="pfb-dns-status-cache"><th>Cache</th><td>' . htmlspecialchars($cache_text) . ($cache_action !== '' ? ' ' . $cache_action : '') . '</td></tr></table>');
 	foreach (['plain' => 'Plain DNS', 'dot' => 'DNS over TLS', 'doh' => 'DNS over HTTPS', 'doq' => 'DNS over QUIC'] as $key => $title) {
 		$transport = $status['transports'][$key] ?? NULL;
 		if ($transport === NULL) {
@@ -14265,7 +14279,8 @@ function pfb_dns_server_check_style(): string {
 	return '<style>.pfb-dns-check table{margin-bottom:0;font-size:90%}.pfb-dns-check td:nth-child(-n+3){white-space:nowrap}'
 	    . '.pfb-dns-check td:nth-child(4){text-align:center}.pfb-dns-check td:nth-child(5){overflow-wrap:anywhere}'
 	    . '.pfb-dns-upstreams-table td:nth-child(-n+3){white-space:nowrap}.pfb-dns-upstreams-table td:nth-child(4){overflow-wrap:anywhere}'
-	    . '.pfb-dns-row-check{margin-top:6px}.pfb-dns-servercheck-toolbar .btn{margin-right:8px}</style>';
+	    . '.pfb-dns-row-check{margin-top:6px}.pfb-dns-servercheck-toolbar .btn{margin-right:8px}'
+	    . '#pfb-dns-clear-cache{display:inline-block;margin-left:10px}</style>';
 }
 
 /**

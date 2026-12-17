@@ -148,6 +148,14 @@ func (r *Router) ClearCache() {
 	}
 }
 
+// CacheStats is the reply cache's occupancy and configured capacity; zero when caching is off or the router is nil.
+func (r *Router) CacheStats() CacheStats {
+	if r == nil || r.cache == nil {
+		return CacheStats{}
+	}
+	return r.cache.stats()
+}
+
 // Exchange answers wire: unbound asks Unbound (nil: it did not answer). nil is no answer at all (the caller answers SERVFAIL).
 func (r *Router) Exchange(ctx context.Context, wire []byte, unbound func(context.Context, []byte) []byte) []byte {
 	name := questionName(wire)

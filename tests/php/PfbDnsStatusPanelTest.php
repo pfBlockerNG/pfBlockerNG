@@ -294,7 +294,7 @@ final class PfbDnsStatusPanelTest extends TestCase
 		$panel = $this->panel($status);
 		$overview = "//div[@id='pfb-dns-status-overview']";
 
-		$this->assertSame(['Service', 'pfB-DNS', 'DNSBL', 'DNS Name'], array_map(
+		$this->assertSame(['Service', 'pfB-DNS', 'DNSBL', 'DNS Name', 'Cache'], array_map(
 		    static fn (DOMNode $th): string => $th->textContent, iterator_to_array($panel->query("{$overview}//tr/th"))));
 		$this->assertSame(1, $panel->query("{$overview}//tr[@id='pfb-dns-status-pfbdns']//i[contains(@class, 'fa-check-circle') and contains(@class, 'text-success')]")->length);
 		$this->assertSame('On', $panel->evaluate("string({$overview}//tr[@id='pfb-dns-status-pfbdns']//span[@class='sr-only'])"));
@@ -349,7 +349,7 @@ final class PfbDnsStatusPanelTest extends TestCase
 		$overview = "//div[@id='pfb-dns-status-overview']";
 
 		$this->assertSame(
-			['pfb-dns-status-service', 'pfb-dns-status-degraded-dnsbl', 'pfb-dns-status-degraded-tls_certificate', 'pfb-dns-status-degraded-statistics', 'pfb-dns-status-pfbdns', 'pfb-dns-status-dnsbl', 'pfb-dns-status-name'],
+			['pfb-dns-status-service', 'pfb-dns-status-degraded-dnsbl', 'pfb-dns-status-degraded-tls_certificate', 'pfb-dns-status-degraded-statistics', 'pfb-dns-status-pfbdns', 'pfb-dns-status-dnsbl', 'pfb-dns-status-name', 'pfb-dns-status-cache'],
 			array_map(static fn (DOMNode $row): string => $row->attributes->getNamedItem('id')->nodeValue ?? '', iterator_to_array($panel->query("{$overview}//tr")))
 		);
 		$this->assertSame('Degraded', $panel->evaluate("string({$overview}//tr[@id='pfb-dns-status-degraded-dnsbl']/th)"));
