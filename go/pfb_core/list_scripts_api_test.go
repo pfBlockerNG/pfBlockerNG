@@ -161,3 +161,14 @@ func TestAnUpdateFindsASavedScriptByItsBareName(t *testing.T) {
 		t.Errorf("lookup = %q, %t; want the built-in first", path, ok)
 	}
 }
+
+// An admin file under a built-in's name (left by hand in Core's state) is never listed: the built-in wins the lookup.
+func TestAnAdminScriptABuiltInShadowsIsNotListed(t *testing.T) {
+	r := newScriptRig(t)
+	r.write(t, filepath.Join(r.builtin, "ip_pre_AWS_EU.star"), "builtin\n")
+	r.write(t, filepath.Join(r.admin, "ip_pre_AWS_EU.star"), "shadowed\n")
+	want := listedScript{Name: "ip_pre_AWS_EU.star", Builtin: true}
+	if got := r.list(t); len(got) != 1 || got[0] != want {
+		t.Errorf("ListListScripts = %+v, want only %+v", got, want)
+	}
+}
