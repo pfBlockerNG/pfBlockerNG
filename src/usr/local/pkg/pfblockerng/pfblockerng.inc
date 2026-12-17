@@ -8564,7 +8564,7 @@ function pfb_dns_proxy_endpoint(mixed $value): ?string {
 }
 
 /**
- * After a pfB-DNS activation from pfb_dns_proxy_confirm_ready(), and on a no-start apply or tick from pfb_dns_proxy_confirm_started(),
+ * After a pfB-DNS activation from pfb_dns_proxy_confirm_ready(), and on a call that started nothing from pfb_dns_proxy_confirm_started(),
  * while the proxy is meant to serve: raise ONE notice, id `pfBlockerNG DNS Proxy startup`, that names every problem, or close that notice
  * when there is none. The notices `pfBlockerNG DNS Proxy` (the Resolver's) and `pfBlockerNG DNS Proxy certificate` are never closed or
  * replaced here. The problems, in this order, each one sentence that says what is not served and why:
