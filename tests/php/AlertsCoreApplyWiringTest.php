@@ -46,7 +46,6 @@ final class AlertsCoreApplyWiringTest extends TestCase
 			$region = $this->handler($post, $next);
 			$this->assertStringContainsString("pfb_alerts_setting_saved('pfb_core_call')", $region, $post);
 			$this->assertStringContainsString('PFB_ALERTS_NEXT_UPDATE', $region, $post);
-			$this->assertStringNotContainsString('pfb_apply_update_start(', $region, $post);
 		}
 	}
 

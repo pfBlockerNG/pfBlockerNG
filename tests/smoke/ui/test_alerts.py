@@ -76,13 +76,16 @@ NEXT_UPDATE = "It takes effect at the next Update."
 
 def _clear_pending(vm: helpers.SmokeVM) -> None:
     """Remove the pending-changes marker and fail loudly when it stays (the before-state of a settings change)."""
-    vm.ssh("/bin/rm", "-f", PENDING_MARKER)
+    removed = vm.ssh("/bin/rm", "-f", PENDING_MARKER)
+    assert removed.returncode == 0, f"removing {PENDING_MARKER} failed: rc={removed.returncode} {removed.stderr!r}"
     assert not _pending(vm), f"{PENDING_MARKER} still exists after its removal"
 
 
 def _pending(vm: helpers.SmokeVM) -> bool:
-    """Whether a settings change waits for an Update (the marker pfb_mark_pending_changes() writes)."""
-    return vm.ssh("/bin/sh", "-c", f"test -e {PENDING_MARKER}").returncode == 0
+    """Whether the marker pfb_mark_pending_changes() writes exists; a failed probe fails, never reads as absent."""
+    probe = vm.ssh("/bin/sh", "-c", f"test -e {PENDING_MARKER}")
+    assert probe.returncode in (0, 1), f"probing {PENDING_MARKER} failed: rc={probe.returncode} {probe.stderr!r}"
+    return probe.returncode == 0
 
 
 @pytest.fixture(autouse=True)
@@ -919,9 +922,9 @@ def test_delete_ip_v4_unsuppresses_broader_entry_for_the_next_update(
         assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after delete_ip"
         # ... and the page changed no table: the host is still not in it.
         matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
-        assert not matched, (
-            f"{target} matches pf table {table} after delete_ip -- the page changed the live table, "
-            f"which only the next Update may do; pfctl said: {raw!r}"
+        assert not matched and "0/1 addresses match" in raw, (
+            f"{target} is not a miss in pf table {table} after delete_ip -- the page changed or dropped the live "
+            f"table, which only the next Update may do; pfctl said: {raw!r}"
         )
     finally:
         helpers.php_eval(
@@ -1002,9 +1005,9 @@ def test_delete_ip_v6_unsuppresses_entry_for_the_next_update(
         assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after delete_ip"
         # ... and the page changed no table: the host is still not in it.
         matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
-        assert not matched, (
-            f"{target} matches pf table {table} after delete_ip -- the page changed the live table, "
-            f"which only the next Update may do; pfctl said: {raw!r}"
+        assert not matched and "0/1 addresses match" in raw, (
+            f"{target} is not a miss in pf table {table} after delete_ip -- the page changed or dropped the live "
+            f"table, which only the next Update may do; pfctl said: {raw!r}"
         )
     finally:
         helpers.php_eval(

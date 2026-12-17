@@ -10,7 +10,8 @@ use PHPUnit\Framework\TestCase;
  * (Regex List, the PSL feed policies, TLD Wildcard, TLD Allow, regexCap) included: issue #4303 had the page start one for those.
  * The Alerts page's whitelist edits wait for the next Update too, so the page's help no longer says they act at once.
  *
- * The page dispatch is top-level with no callable seam, so the wiring is pinned on php_strip_whitespace() output.
+ * CoreSettingsPageSavesTest pins that the save sends Core ValidateSettings and SettingsChanged and no StartUpdate. The page
+ * dispatch is top-level with no callable seam, so the wiring here is pinned on php_strip_whitespace() output.
  */
 final class DnsblBuildSettingsSaveTest extends TestCase
 {
@@ -33,13 +34,6 @@ final class DnsblBuildSettingsSaveTest extends TestCase
 	public function testASaveMarksThePendingChangeAndTellsCore(): void
 	{
 		$this->assertStringContainsString('pfb_core_settings_changed(NULL, TRUE);', self::savedBranch());
-	}
-
-	public function testASaveStartsNoUpdate(): void
-	{
-		$this->assertSame(0, substr_count(self::$source, 'pfb_apply_update_start('), 'the next Update applies a saved setting');
-		$this->assertSame(0, substr_count(self::$source, 'pfb_dnsbl_build_settings('), 'no setting is singled out for an Update on save');
-		$this->assertFalse(function_exists('pfb_dnsbl_build_settings'), 'nothing is left to call it');
 	}
 
 	public function testTheWhitelistHelpSaysTheAlertsAddWaitsForTheNextUpdate(): void

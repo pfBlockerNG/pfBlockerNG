@@ -83,3 +83,4 @@ def test_a_save_of_any_other_dnsbl_setting_starts_no_update(smoke_vm: SmokeVM, w
         assert after["update"] == before, f"a save of a setting Core swaps in started an Update: {after['update']}"
     finally:
         helpers.config_restore_state(vm, CACHE_MAX_CFG, state)
+        vm.ssh("/bin/rm", "-f", PENDING_MARKER)

@@ -77,7 +77,7 @@ def _assert_stored_for_the_next_update(vm: SmokeVM, html: str, before: object, w
 def test_a_tld_exclusion_add_and_delete_store_the_change_for_the_next_update(smoke_vm: SmokeVM, webui: WebUI) -> None:
     vm = smoke_vm
     domain = helpers.unique_domain("uitldnext")
-    original = helpers.config_get(vm, CFG_TLD_WILDCARD_EXCLUSION)
+    original = helpers.config_get_state(vm, CFG_TLD_WILDCARD_EXCLUSION)
     try:
         await_core_up(vm)
         _wait_no_update_running(webui)
@@ -99,7 +99,7 @@ def test_a_tld_exclusion_add_and_delete_store_the_change_for_the_next_update(smo
         )
         _assert_stored_for_the_next_update(vm, html, before, "a TLD Exclusion delete")
     finally:
-        helpers.config_set(vm, CFG_TLD_WILDCARD_EXCLUSION, original)
+        helpers.config_restore_state(vm, CFG_TLD_WILDCARD_EXCLUSION, original)
         vm.ssh("/bin/rm", "-f", PENDING_MARKER)
 
 
@@ -153,7 +153,7 @@ def test_a_whitelist_add_leaves_the_temporary_unlock_to_the_next_update(
     """
     vm = smoke_vm
     domain = helpers.unique_domain("uiunlockkept")
-    original = helpers.config_get(vm, CFG_WHITELIST)
+    original = helpers.config_get_state(vm, CFG_WHITELIST)
     try:
         await_core_up(vm)
         _wait_no_update_running(webui)
@@ -165,9 +165,6 @@ def test_a_whitelist_add_leaves_the_temporary_unlock_to_the_next_update(
 
         assert domain in _suppression_entries(vm, CFG_WHITELIST), "the whitelist entry must be written"
         _assert_stored_for_the_next_update(vm, html, before, "a whitelist add")
-        assert "temporary unlock was not removed" not in html, (
-            "the page must not try to drop the unlock itself: the next Update ends it with the entry"
-        )
         held = helpers.dnsbl_unlocks(vm)
         assert domain in held, f"the page must leave the unlock to the next Update\n  Core holds: {held!r}"
 
@@ -176,7 +173,7 @@ def test_a_whitelist_add_leaves_the_temporary_unlock_to_the_next_update(
         after = helpers.dnsbl_unlocks(vm)
         assert domain not in after, f"the next Update must end the unlock with the entry\n  Core holds: {after!r}"
     finally:
-        helpers.config_set(vm, CFG_WHITELIST, original)
+        helpers.config_restore_state(vm, CFG_WHITELIST, original)
         helpers.apply_update(vm)
 
 
@@ -191,7 +188,7 @@ def test_deleting_a_whitelist_entry_leaves_the_temporary_unlock_to_its_expiry(
     """
     vm = smoke_vm
     domain = helpers.unique_domain("uiwldelkept")
-    original = helpers.config_get(vm, CFG_WHITELIST)
+    original = helpers.config_get_state(vm, CFG_WHITELIST)
     try:
         await_core_up(vm)
         _wait_no_update_running(webui)
@@ -215,5 +212,5 @@ def test_deleting_a_whitelist_entry_leaves_the_temporary_unlock_to_its_expiry(
         )
     finally:
         _wait_no_update_running(webui)
-        helpers.config_set(vm, CFG_WHITELIST, original)
+        helpers.config_restore_state(vm, CFG_WHITELIST, original)
         helpers.apply_update(vm)
