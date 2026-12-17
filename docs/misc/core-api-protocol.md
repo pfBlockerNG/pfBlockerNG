@@ -1986,6 +1986,8 @@ started with `--log-dir` and `--db-dir`.
 | `etiprep` | `ET/` | every file | no |
 | `GeoIP` | `--cc-dir` (default `cc` in `--geoip-dir`) | `*txt` | no |
 | `category` | `folder`, one folder name in `--db-dir` | every file | no |
+| `psl` | Core's share, `share/` beside its `bin/` (#4454) | `dnsbl_psl` | no |
+| `safesearch` | Core's share | `pfb_dnsbl.doh.conf`, `pfb_dnsbl.safesearch.conf`, `pfb_dnsbl.youtube_restrict.conf`, `pfb_dnsbl.youtube_restrictmoderate.conf` | no |
 
 A name is one path element the type offers. Only a regular file is read: a link or anything else is `invalid_argument`, and
 a missing file `not_found`. `ListLogs` of a missing folder lists nothing. Clearing a file already gone succeeds. The driver's

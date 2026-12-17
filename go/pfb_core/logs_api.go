@@ -20,6 +20,7 @@ type logFiles struct {
 	asnTable             string // the ASN table the Update loop writes (--asn-table), which SearchASN reads
 	geoipDir             string // the GeoIP and the ASN databases, which GeoLookup reads
 	cleared              func() // told after a log was emptied; nil without an event log
+	shareDir             string // Core's share: the PSL and the SafeSearch lists it ships (#4454); "": neither type
 }
 
 // logType is one type of the Logs page: its folder and the files it offers, exact names or name suffixes.
@@ -59,6 +60,11 @@ func (l *logFiles) types() map[string]logType {
 		"matchgenlogs": list(db("match", "generated"), "txt"),
 		"nativelogs":   list(db("native"), "txt"),
 		"etiprep":      {dir: db("ET"), suffixes: []string{""}},
+	}
+	if l.shareDir != "" {
+		types["psl"] = logType{dir: l.shareDir, names: []string{"dnsbl_psl"}}
+		types["safesearch"] = logType{dir: l.shareDir, names: []string{"pfb_dnsbl.doh.conf", "pfb_dnsbl.safesearch.conf",
+			"pfb_dnsbl.youtube_restrict.conf", "pfb_dnsbl.youtube_restrictmoderate.conf"}}
 	}
 	if l.ccDir != "" { // no GeoIP folder: no GeoIP type, never a name read against the working directory
 		types["GeoIP"] = logType{dir: l.ccDir, suffixes: []string{"txt"}}

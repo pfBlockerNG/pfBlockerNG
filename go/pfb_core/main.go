@@ -420,14 +420,16 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		resourceStore = resources.Open(resourceDir)
 	}
 	lanes := newLaneSettings(store, logger.Printf)
+	// Core's share, the files it ships beside its binary (<core>/bin/pfb-core: <core>/share, #4454); "" when Core cannot
+	// find itself, and then an Update refuses to start and the Logs page offers none of them
+	var share string
+	if exe, err := os.Executable(); err != nil {
+		logger.Printf("cannot find Core's own install, so not its share: %v", err)
+	} else {
+		share = filepath.Join(filepath.Dir(filepath.Dir(exe)), "share")
+	}
 	var loop *update.Loop // nil: the switch is off and an Update runs the program
 	if *updateLoop {
-		exe, err := os.Executable()
-		if err != nil {
-			logger.Printf("cannot find Core's own install for the Update loop: %v", err)
-			return 1
-		}
-		share := filepath.Join(filepath.Dir(filepath.Dir(exe)), "share") // <core>/bin/pfb-core: <core>/share
 		loop = &update.Loop{SettingsCmd: *backendCmd, SettingsFile: settingsFile, ResourceDir: resourceDir, FeedLocalDirs: feed.LocalDirs, ScriptDirs: feed.ScriptDirs,
 			RsyncBin: feed.RsyncBin, MainLog: mainLog, DBDir: dbDir, GeoIPDir: geoipDir,
 			CCDir: ccDir, LogDir: logDir, ShareDir: share, ASNTable: asnTable, Zoneinfo: *zoneinfo, UserAgent: feed.UserAgent}
@@ -535,7 +537,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		clearStats = stats.counters(logger.Printf)
 	}
 	if logDir != "" && dbDir != "" {
-		files := &logFiles{logDir: logDir, dbDir: dbDir, ccDir: countriesDir, asnTable: asnTable, geoipDir: geoipDir}
+		files := &logFiles{logDir: logDir, dbDir: dbDir, ccDir: countriesDir, asnTable: asnTable, geoipDir: geoipDir, shareDir: share}
 		if events != nil {
 			files.cleared = events.Cleared
 		}

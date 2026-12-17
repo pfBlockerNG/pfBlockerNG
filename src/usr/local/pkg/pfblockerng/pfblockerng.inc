@@ -3136,7 +3136,7 @@ $pfb['dns_proxy_cert_legacy'] = '/var/unbound/pfb_dns_cert.pem';
 if (!defined('PFB_PACKAGE_XML')) {
 	define('PFB_PACKAGE_XML', '/usr/local/pkg/pfblockerng.xml');
 }
-// issue #3841: pfb-core, the Core API daemon (go/pfb_core), ships once per FreeBSD architecture (bin/<target>/pfb-core) and runs as the
+// issue #3841: pfb-core, the Core API daemon (go/pfb_core), ships as bin/pfb-core, built for the package's one architecture (#4322), with the files it ships in share/ beside it (#4454), and runs as the
 // supervised rc service pfb_core (pfb_core_service()); PHP calls it with pfb_core_call(). docs/misc/core-api-protocol.md is the contract.
 const PFB_CORE_DIR = '/usr/local/pkg/pfblockerng/core';
 const PFB_CORE_RCFILE = '/usr/local/etc/rc.d/pfb_core.sh';
