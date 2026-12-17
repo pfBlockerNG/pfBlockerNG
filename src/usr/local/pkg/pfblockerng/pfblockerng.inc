@@ -288,8 +288,8 @@ function pfb_update_start(string $scope, string $force, callable $call): string 
 }
 
 /**
- * A page save that changes what the Outpost applies (#3977, owner 2026-11-27: General, CrowdSec, the Alerts page's whitelist
- * and custom-list edits): ask Core for an `apply` Update. The change is marked pending first: the Update reads the mark's token
+ * A page save that changes what the Outpost applies (#3977, owner 2026-11-27: General, CrowdSec): ask Core for an `apply`
+ * Update. The change is marked pending first: the Update reads the mark's token
  * after its admission and its apply settles it, so an Update that never reaches the apply leaves the change for the next one.
  * NULL once Core started it; otherwise the line to show the person says that the next Update applies it. The call is bounded
  * by PFB_CORE_PAGE_TIMEOUT.

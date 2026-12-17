@@ -942,11 +942,10 @@ if (isset($_POST) && !empty($_POST)) {
 			$savemsg .= gettext(' Removed [ ') . "{$wl_base}" . gettext(' ] from the DNSBL Whitelist.');
 		}
 
-		// #3977: when the Custom_List grew or the domain left the whitelist, an apply Update rebuilds the edited custom
-		// list and republishes the DNSBL data; pfB-DNS takes it on its next poll of Core.
+		// Issue #4706: the Custom_List and the whitelist are settings; as their pages' saves do, the next Update applies them.
 		if ($cl_added || $wl_removed) {
-			$savemsg .= ' ' . (pfb_apply_update_start('pfb_core_call') ??
-			    gettext('It takes effect within about 10 seconds, when pfB-DNS next reads it from pfBlockerNG Core.'));
+			pfb_alerts_setting_saved('pfb_core_call');
+			$savemsg .= PFB_ALERTS_NEXT_UPDATE;
 		}
 
 		$return_page = pfb_filter($_POST['alert_view'], PFB_FILTER_HTML, 'alerts dnsbl_add');
@@ -970,6 +969,7 @@ if (isset($_POST) && !empty($_POST)) {
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
+		$dnsbl_changed = FALSE;
 		$descr = '';
 		if (isset($_POST['descr']) && !empty($_POST['descr'])) {
 			$descr = pfb_filter($_POST['descr'], PFB_FILTER_HTML, 'alerts addwhitelistdom');
@@ -1094,6 +1094,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$clists['dnsblwhitelist']['base64'] = pfb_text_area_encode($data);
 				PfbConfig::write('dnsbl/whitelist', $clists['dnsblwhitelist']['base64']);
 				write_config("pfBlockerNG: Added [ {$domain} ] to DNSBL Whitelist", FALSE);
+				$dnsbl_changed = TRUE;
 			}
 
 			// Issue #37: reconcile the two user stores. Whitelisting a domain is the
@@ -1132,6 +1133,7 @@ if (isset($_POST) && !empty($_POST)) {
 				// foreign structure: pfblockerngdnsbl/config/{row}/custom is a dynamic per-row key, not in registry
 				config_set_path("installedpackages/pfblockerngdnsbl/config/{$clists['dnsbl'][$lname]['base64_idx']}/custom", $clists['dnsbl'][$lname]['base64']);
 				write_config("pfBlockerNG: Removed [ {$domain} ] from DNSBL Group [ {$lname} ] customlist (whitelisted)", FALSE);
+				$dnsbl_changed = TRUE;
 			}
 			if (!empty($cl_changed)) {
 				$savemsg .= gettext(' Also removed from DNSBL Group customlist(s): ') . implode(', ', array_keys($cl_changed)) . '.';
@@ -1184,13 +1186,16 @@ if (isset($_POST) && !empty($_POST)) {
 				$clists['tld_wildcard_exclusion']['base64'] = pfb_text_area_encode($data);
 				PfbConfig::write('dnsbl/tld_wildcard_exclusion', $clists['tld_wildcard_exclusion']['base64']);
 				write_config("pfBlockerNG: Added [ {$domain} ] to DNSBL TLD Exclusion customlist.", FALSE);
+				$dnsbl_changed = TRUE;
 			}
 		}
 
-		// #3977: an apply Update republishes the DNSBL data with the whitelist or TLD Exclusion entry, and pfB-DNS takes it
-		// on its next poll of Core. The same build ends the temporary unlock of a domain the whitelist now covers (issue #1508).
-		$apply_error = pfb_apply_update_start('pfb_core_call');
-		$savemsg .= ' ' . ($apply_error ?? gettext('It takes effect within about 10 seconds, when pfB-DNS next reads it from pfBlockerNG Core.'));
+		// Issue #4706: the whitelist and the TLD Exclusion are settings; as their page's save does, the next Update applies
+		// them. That Update's build ends the temporary unlock of a domain the whitelist now covers (issue #1508).
+		if ($dnsbl_changed) {
+			pfb_alerts_setting_saved('pfb_core_call');
+			$savemsg .= PFB_ALERTS_NEXT_UPDATE;
+		}
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 		exit;
 	}
@@ -1293,6 +1298,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$savemsg = "The Domain [ {$entry} ] has been deleted from the {$type} customlist!";
 				if (isset($clists['tld_wildcard_exclusion']['data'][$entry])) {
 					unset($clists['tld_wildcard_exclusion']['data'][$entry]);
+					$dnsbl_py_changes = TRUE;
 				}
 				$data = '';
 				foreach ($clists['tld_wildcard_exclusion']['data'] as $line) {
@@ -1377,9 +1383,9 @@ if (isset($_POST) && !empty($_POST)) {
 		if ($pfb_found && !$config_flushed) {
 			write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
 			if ($dnsbl_py_changes) {
-				// #3977: an apply Update republishes the DNSBL data; pfB-DNS answers every query before Unbound does and
-				// clears its own decision cache when it loads it, so no resolver cache is flushed.
-				$savemsg .= ' ' . (pfb_apply_update_start('pfb_core_call') ?? gettext('It takes effect within about 10 seconds, when pfB-DNS next reads it from pfBlockerNG Core.'));
+				// Issue #4706: a DNSBL settings change, applied by the next Update as its page's save would be
+				pfb_alerts_setting_saved('pfb_core_call');
+				$savemsg .= PFB_ALERTS_NEXT_UPDATE;
 			}
 		}
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));

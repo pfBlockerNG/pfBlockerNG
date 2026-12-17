@@ -8287,12 +8287,13 @@ function pfb_alerts_ip_exempt(callable $call, string $ip, string $table): string
 	return $end['error'] === NULL || !$end['sent'] ? '' : " Its temporary unlock stays listed until it ends: pfBlockerNG Core did not end it ({$end['error']}).";
 }
 
-/** What the Alerts page says after storing a suppression or a Permit entry (issue #4706, #4770). */
+/** What the Alerts page says after storing a settings change: a suppression, a Permit entry or a DNSBL entry (issue #4706, #4770). */
 const PFB_ALERTS_NEXT_UPDATE = ' It takes effect at the next Update.';
 
 /**
- * The end of an Alerts change to a suppression or a Permit entry, which are settings (issue #4706, #4770): once config.xml holds
- * it, it is marked pending and Core told, as a settings page does, and the next Update applies it. No pf table changes before.
+ * The end of an Alerts change to a setting (issue #4706, #4770): a suppression, a Permit entry, or a DNSBL Whitelist, TLD Exclusion
+ * or Custom_List entry. Once config.xml holds it, it is marked pending and Core told, as the field's own page does on save, and the
+ * next Update applies it. No pf table and no DNSBL data changes before.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  */
