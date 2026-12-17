@@ -169,7 +169,7 @@ func (u *updater) workList() error {
 		}
 	}
 	if u.loop.ShareDir == "" {
-		return errors.New("the loop needs Core's share: its path is not set")
+		return errors.New("the loop needs Core's share, which Core could not find: see its start in the log")
 	}
 	if u.program == "" {
 		return errors.New("the loop needs the apply program (--update-cmd)")

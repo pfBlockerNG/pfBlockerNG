@@ -474,11 +474,22 @@ func TestTheLogsPageReadsTheShareCoreShipsReadOnly(t *testing.T) {
 			t.Errorf("ReadLog %s = %q, want %q", params, body, want)
 		}
 	}
-	if got, err := r.call(t, "ReadLog", `{"type":"safesearch","name":"other.conf"}`); apiCode(err) != codeInvalidArgument && apiCode(err) != codeNotFound {
+	if got, err := r.call(t, "ReadLog", `{"type":"safesearch","name":"other.conf"}`); apiCode(err) != codeInvalidArgument {
 		if b, ok := got.(*bodyStream); ok {
 			b.f.Close()
 		}
-		t.Errorf("ReadLog of another file in the share = %v, want it refused", err)
+		t.Errorf("ReadLog of another file in the share = %v, want invalid_argument", err)
+	}
+	got, err := r.call(t, "ListLogs", `{"type":"safesearch"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed struct {
+		Files []string `json:"files"`
+	}
+	asJSON(t, got, &listed)
+	if !slices.Equal(listed.Files, []string{"pfb_dnsbl.safesearch.conf"}) {
+		t.Errorf("ListLogs safesearch = %q, want the shipped list alone", listed.Files)
 	}
 	if _, err := r.call(t, "ClearLog", `{"requestId":"r1","type":"psl","name":"dnsbl_psl"}`); apiCode(err) != codeInvalidArgument {
 		t.Errorf("ClearLog of the PSL = %v, want invalid_argument", err)
@@ -486,5 +497,20 @@ func TestTheLogsPageReadsTheShareCoreShipsReadOnly(t *testing.T) {
 	// Without a share, as when Core cannot find its own install, neither type exists
 	if _, ok := (&logFiles{logDir: "/l", dbDir: "/d"}).types()["psl"]; ok {
 		t.Error("the psl type exists without a share")
+	}
+}
+
+// The safesearch type offers exactly the SafeSearch lists the package ships in Core's share.
+func TestTheSafeSearchTypeOffersTheListsTheShareShips(t *testing.T) {
+	shipped, err := filepath.Glob("../../src/usr/local/pkg/pfblockerng/core/share/pfb_dnsbl*.conf")
+	if err != nil || len(shipped) == 0 {
+		t.Fatalf("no SafeSearch list shipped: %v", err)
+	}
+	for i, p := range shipped {
+		shipped[i] = filepath.Base(p)
+	}
+	offered := slices.Sorted(slices.Values((&logFiles{shareDir: "/s"}).types()["safesearch"].names))
+	if !slices.Equal(offered, shipped) {
+		t.Errorf("safesearch offers %q, the share ships %q", offered, shipped)
 	}
 }

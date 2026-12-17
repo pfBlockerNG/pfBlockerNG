@@ -1989,7 +1989,7 @@ started with `--log-dir` and `--db-dir`.
 | `psl` | Core's share, `share/` beside its `bin/` (#4454) | `dnsbl_psl` | no |
 | `safesearch` | Core's share | `pfb_dnsbl.doh.conf`, `pfb_dnsbl.safesearch.conf`, `pfb_dnsbl.youtube_restrict.conf`, `pfb_dnsbl.youtube_restrictmoderate.conf` | no |
 
-A name is one path element the type offers. Only a regular file is read: a link or anything else is `invalid_argument`, and
+`psl` and `safesearch` exist only when Core finds its own install. A name is one path element the type offers. Only a regular file is read: a link or anything else is `invalid_argument`, and
 a missing file `not_found`. `ListLogs` of a missing folder lists nothing. Clearing a file already gone succeeds. The driver's
 own logs (`pfblockerng.log`, `error.log`, `extras.log`, `wizard.log`) and the alias files stay the driver's.
 

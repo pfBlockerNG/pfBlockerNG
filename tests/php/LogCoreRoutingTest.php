@@ -114,6 +114,15 @@ final class LogCoreRoutingTest extends TestCase
 		];
 	}
 
+	/** issue #1649, #4454: no type of the page offers the package's own folder, so its source is never loaded, downloaded or cleared. */
+	public function testThePackageSourceIsOfferedForNoAction(): void
+	{
+		$types = pfb_log_test_types(self::PFB);
+		foreach (['load', 'download', 'clear'] as $action) {
+			$this->assertFalse(pfb_validate_filepath('/usr/local/pkg/pfblockerng/pfblockerng.inc', $types, $action), $action);
+		}
+	}
+
 	#[DataProvider('driverFiles')]
 	public function testADriverFileStaysTheDrivers(string $path, string $action): void
 	{

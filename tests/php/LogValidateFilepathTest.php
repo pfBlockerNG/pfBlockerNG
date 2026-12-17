@@ -9,7 +9,7 @@ use PHPUnit\Framework\TestCase;
  *
  * The defect: the validator admitted any file whose dirname was ANY logtype's
  * logdir, ignoring each logtype's own 'ext' filename whitelist and its
- * 'clear'/'download' capability flags. '/usr/local/pkg/pfblockerng/' (Core's share since #4454) was a
+ * 'clear'/'download' capability flags. '/usr/local/pkg/pfblockerng/' (core/share/ since #4454) was a
  * whitelisted logdir (dnsbl_psl / dnsbl_safe, both clear => FALSE), so a holder
  * of the grantable WebCfg pfBlockerNG privilege could clear= (unlink) or
  * download= (read) package source such as pfblockerng.inc.
