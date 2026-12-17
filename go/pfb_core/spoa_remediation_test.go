@@ -41,7 +41,7 @@ func TestEveryRequestGetsOneRemediation(t *testing.T) {
 		return out
 	}
 
-	lists := newSPOAEngine(context.Background(), dbDir, nil, "", true, nil)
+	lists := newSPOAEngine(context.Background(), dbDir, listsOn(t), nil)
 	lists.Reload()
 	for ip, want := range map[string]string{"198.51.100.7": "ban", "203.0.113.1": "allow"} {
 		if got := remediations(ask(lists, ip)); len(got) != 1 || got[0] != want {
@@ -50,7 +50,7 @@ func TestEveryRequestGetsOneRemediation(t *testing.T) {
 	}
 
 	var told []bool
-	both := newSPOAEngine(context.Background(), dbDir, nil, "", true, nil)
+	both := newSPOAEngine(context.Background(), dbDir, listsOn(t), nil)
 	both.Reload()
 	both.crowdSec = func(_ context.Context, _ netip.Addr, _ spoa.Message, listsBan bool) ([]spoa.Action, bool) {
 		told = append(told, listsBan)

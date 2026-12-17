@@ -14,7 +14,7 @@ import (
 // The snippet gives HAProxy a 64 KiB buffer so a request body of up to 51,200 bytes reaches AppSec (#4767): Core takes frames
 // that large, so the check with the body is answered instead of the connection dropped.
 func TestCoreTakesTheRequestBodyFramesTheSnippetSends(t *testing.T) {
-	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, "", false, nil)
+	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, nil)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
