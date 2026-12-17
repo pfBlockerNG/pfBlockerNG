@@ -443,7 +443,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	var outpost *outpostListeners // nil without --jobs-fd: Core is handed no listener
 	if *jobsFD >= 0 {
 		outpost = newOutpostListeners(ctx, spoaEng, logger.Printf)
-		defer outpost.stop() // before spoaEng.close()
+		defer outpost.stop()        // before spoaEng.close()
+		store.Watch(outpost.follow) // the listener follows the settings Core holds, whoever read them (#4454); follow never blocks
 	}
 	onUpdateDone := []func(){func() {
 		if s := spoaEng.Reload(); s != nil && s.lists {
