@@ -95,6 +95,14 @@
         "aliases": " pfB_A_v4"
       },
       "field": "aliases"
+    },
+    {
+      "id": "aliases-oversized-only-name",
+      "description": "A lone alias name longer than the IP page takes (64 characters).",
+      "spoa": {
+        "aliases": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "field": "aliases"
     }
   ]
 }

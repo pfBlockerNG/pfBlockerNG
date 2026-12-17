@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"testing"
 	"time"
 
@@ -269,11 +272,75 @@ func TestTheSameSPOAAddressAgainKeepsHAProxysConnections(t *testing.T) {
 	}
 }
 
+// WHEN the settings turn the lists off while a reload that read them on is still building THEN that reload does not leave
+// them on: it builds again from what the settings say now (#4454).
+func TestASPOAReloadBuildsAgainWhenTheSettingsChangedMeanwhile(t *testing.T) {
+	deny := filepath.Join(t.TempDir(), "deny")
+	if err := os.Mkdir(deny, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(deny, "A_v4.txt")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := &csBackend{values: map[string]map[string]any{"spoa": {"enabled": true}}}
+	st, err := settings.Load(b, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := newSPOAEngine(context.Background(), filepath.Dir(deny), st, nil)
+	done := make(chan struct{})
+	go func() { eng.Reload(); close(done) }()
+	// The reload is reading the list once the FIFO has a reader: only then does a non-blocking open for writing succeed
+	var w *os.File
+	for deadline := time.Now().Add(10 * time.Second); ; runtime.Gosched() {
+		if w, err = os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.ENXIO) || time.Now().After(deadline) {
+			t.Fatalf("the reload never read the list: %v", err)
+		}
+	}
+	b.mu.Lock()
+	b.values["spoa"] = map[string]any{"enabled": false}
+	b.mu.Unlock()
+	if _, err := st.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString("198.51.100.0/24\n"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	<-done
+	if s := eng.status(); s.Enabled || s.EntriesV4 != 0 {
+		t.Fatalf("status = %+v after the settings turned the lists off; want them off and empty", s)
+	}
+}
+
 // WHEN an Update ends or ReloadSPOA is asked while the lists are off THEN nothing is rebuilt: the generation stays where it
 // was, and GetSPOAStatus never shows a reload of lists nothing answers from.
 func TestSPOARefreshLeavesTheListsAloneWhileTheyAreOff(t *testing.T) {
 	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, nil)
 	if s := eng.refresh(); s != nil || eng.status().Generation != 0 {
 		t.Fatalf("refresh with the lists off = %+v, generation %d; want nothing rebuilt", s, eng.status().Generation)
+	}
+	// Lists the settings turned off since the last build are rebuilt, empty
+	b := &csBackend{values: map[string]map[string]any{"spoa": {"enabled": true}}}
+	st, err := settings.Load(b, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng = newSPOAEngine(context.Background(), t.TempDir(), st, nil)
+	if s := eng.refresh(); s == nil || !s.lists {
+		t.Fatalf("refresh with the lists on = %+v; want them built", s)
+	}
+	b.mu.Lock()
+	b.values["spoa"] = map[string]any{"enabled": false}
+	b.mu.Unlock()
+	if _, err := st.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if s := eng.refresh(); s == nil || s.lists {
+		t.Fatalf("refresh once the settings turned the lists off = %+v; want them rebuilt off", s)
 	}
 }
