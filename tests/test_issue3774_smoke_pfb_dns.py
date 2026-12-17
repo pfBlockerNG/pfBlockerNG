@@ -473,7 +473,7 @@ def test_reload_fails_when_dnsbl_and_pfb_dns_are_on_but_the_proxy_is_not_serving
     after the readiness wait (so a still-starting Unbound is not misread as a dead proxy)."""
     events, _ = _arrange_reload(monkeypatch, serving=False)
 
-    with pytest.raises(RuntimeError, match=r"pfb_dns_proxy_serving_ready\(\).*expected True.*actual False") as caught:
+    with pytest.raises(RuntimeError, match=r"pfb_dns_proxy_await_ready\(\).*expected True.*actual False") as caught:
         helpers.reload(_Vm(events), "updatednsbl", data_path=data_path)  # type: ignore[arg-type]
 
     assert LOG_TAIL in str(caught.value), f"the failure does not carry the dns_proxy.log tail: {caught.value}"
@@ -521,7 +521,7 @@ def test_reload_reads_the_three_switches_and_the_serving_predicate_in_one_php_ev
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Given a reload When the readiness read is built Then ONE snippet reads enable_cb, pfb_dnsbl and pfb_dns and
-    asks the product's own pfb_dns_proxy_serving_ready() (the readiness the apply itself waits for)."""
+    asks the product's own pfb_dns_proxy_await_ready() (it waits: the Update has no pfB-DNS step, #4798)."""
     events, snippets = _arrange_reload(monkeypatch, serving=True)
 
     helpers.reload(_Vm(events), "update")  # type: ignore[arg-type]
@@ -533,7 +533,7 @@ def test_reload_reads_the_three_switches_and_the_serving_predicate_in_one_php_ev
         f"{helpers.CFG_DNSBL_SETTINGS}/pfb_dnsbl",
         PFB_DNS_PATH,
         "/usr/local/pkg/pfblockerng/pfblockerng.inc",
-        "pfb_dns_proxy_serving_ready()",
+        "pfb_dns_proxy_await_ready()",
     ]
     assert all(part in snippet for part in required), f"the readiness snippet lacks one of {required}:\n{snippet}"
 
@@ -550,7 +550,7 @@ def test_reload_requires_the_serving_proxy_exactly_when_enable_dnsbl_and_pfb_dns
 
     on = "$on = $s['enable_cb'] === 'on' && $s['dnsbl'] === 'on' && $s['pfb_dns'] === 'on';"
     assert on in snippets[0], f"the all-three-on conjunction is not exactly {on!r}:\n{snippets[0]}"
-    serving = "array('serving' => $on ? pfb_dns_proxy_serving_ready() : NULL)"
+    serving = "array('serving' => $on ? pfb_dns_proxy_await_ready() : NULL)"
     assert serving in snippets[0], f"the serving predicate is not asked exactly under $on {serving!r}:\n{snippets[0]}"
 
 
