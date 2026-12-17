@@ -134,7 +134,7 @@ func TestTheAnswerToAppSecsCaptchaGoesToTheProvider(t *testing.T) {
 			t.Fatalf("AppSec %s: GET %+v; want the captcha", post, v)
 		}
 		before, verified := hits.Load(), h.verified.Load()
-		v := h.ask("203.0.113.7", "POST", "", "cf-turnstile-response=good", true)
+		v := h.ask("203.0.113.7", "POST", "", "pfb_captcha_page=1&cf-turnstile-response=good", true)
 		if v["remediation"].String != "allow" || v["redirect"].String == "" || h.verified.Load() != verified+1 || hits.Load() != before {
 			t.Errorf("AppSec %s for the answer: %+v, provider asked %d, AppSec asked %d; want the provider's allow and redirect, AppSec not asked",
 				post, v, h.verified.Load()-verified, hits.Load()-before)
@@ -170,5 +170,32 @@ func TestAppSecPastACaptchaReplacesTheCaptchasVariables(t *testing.T) {
 	}
 	if m := actionMap(acts); m["remediation"].String != "ban" || len(scenarios) != 0 {
 		t.Errorf("AppSec ban past the captcha: remediation %q, scenarios %q; want ban and no captcha scenario", m["remediation"].String, scenarios)
+	}
+}
+
+// Only the captcha page's own form, from a client without a valid cookie, skips AppSec: an application's form that posts the same
+// provider's field, and any request of a client through its captcha, still go to AppSec.
+func TestOnlyTheCaptchaPagesAnswerSkipsAppSec(t *testing.T) {
+	var hits atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"action":"ban","http_status":403}`))
+	}))
+	defer ts.Close()
+	h := newCaptchaHarness(t, filepath.Join(t.TempDir(), "captcha.key"))
+	passed := h.ask("192.0.2.50", "POST", "", "cf-turnstile-response=good", true)["captcha_cookie"].String
+	h.d.spoa.appSec = newAppSecClient(ts.URL, "k", 500*time.Millisecond, "passthrough", slog.New(slog.DiscardHandler))
+
+	for name, c := range map[string]struct{ cookie, body string }{
+		"an application's form with the provider's field": {"", "user=a&cf-turnstile-response=good"},
+		"the page's form with a passed cookie":            {cookiePair(passed), "pfb_captcha_page=1&cf-turnstile-response=x"},
+	} {
+		before, verified := hits.Load(), h.verified.Load()
+		v := h.ask("203.0.113.7", "POST", c.cookie, c.body, true)
+		if v["remediation"].String != "ban" || hits.Load() != before+1 || h.verified.Load() != verified {
+			t.Errorf("%s: %+v, AppSec asked %d, provider asked %d; want AppSec's ban after one ask and no provider ask",
+				name, v, hits.Load()-before, h.verified.Load()-verified)
+		}
 	}
 }

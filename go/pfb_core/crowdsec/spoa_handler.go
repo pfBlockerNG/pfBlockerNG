@@ -104,7 +104,7 @@ func (s *spoaState) check(ctx context.Context, ip netip.Addr, msg spoa.Message, 
 	r := parseHTTPRequest(msg)
 	decided := rem != "bypass"
 	switch {
-	case !decided && appSec && s.captcha != nil && s.captcha.answered(r):
+	case !decided && appSec && s.captcha != nil && s.captcha.pageAnswer(r):
 		// the answer to AppSec's captcha goes to the provider: verified, it is redirected; else the captcha is shown again
 		actions, rem = decisionVars(spoaDecision{Remediation: "captcha", Origin: "appsec"}), "captcha"
 	case !decided && appSec:

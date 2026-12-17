@@ -138,7 +138,7 @@ func (c *captcha) answer(ctx context.Context, ip netip.Addr, r httpRequest) (act
 	if _, ok := c.parse(r.cookie()); ok {
 		return nil, "allow", false
 	}
-	if c.answered(r) && c.verify(ctx, ip, r.formValue(c.key+"-response")) {
+	if answer := r.formValue(c.key + "-response"); answer != "" && c.verify(ctx, ip, answer) {
 		tok := captchaToken{Exp: c.now().Add(captchaPassedTTL).Unix()}
 		return []spoa.Action{c.setCookie(r, c.sign(tok), captchaPassedTTL), spoa.SetTxnVar("redirect", spoa.StringValue(sitePath(r.url)))}, "allow", true
 	}
@@ -238,5 +238,9 @@ func sitePath(raw string) string {
 	return p
 }
 
-// answered says the request posts an answer to the captcha.
-func (c *captcha) answered(r httpRequest) bool { return r.formValue(c.key+"-response") != "" }
+// pageAnswer says the request is the captcha page's own form, answered, from a client without a valid cookie: the captcha flow can
+// only redirect it or show the captcha again, never let it through.
+func (c *captcha) pageAnswer(r httpRequest) bool {
+	_, passed := c.parse(r.cookie())
+	return !passed && r.formValue("pfb_captcha_page") == "1" && r.formValue(c.key+"-response") != ""
+}

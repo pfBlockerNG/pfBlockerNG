@@ -153,6 +153,7 @@ final class SpoaTest extends TestCase
 			$this->assertStringContainsString("%[var(txn.pfb.{$var})]", $captchaPage, "the captcha page reads txn.pfb.{$var}");
 		}
 		$this->assertMatchesRegularExpression('/<form method="post"[^>]*>/', $captchaPage, 'the answer is posted to the same URL');
+		$this->assertStringContainsString('<input type="hidden" name="pfb_captcha_page" value="1">', $captchaPage, 'Core tells its own form from an application\'s');
 	}
 
 	/**
