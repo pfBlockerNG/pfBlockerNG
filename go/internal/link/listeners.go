@@ -24,8 +24,7 @@ const (
 	ListenersDown = "listeners-down"
 )
 
-// Socket is one listener the Outpost bound: its kind (udp and tcp, plain DNS; dot, doh, doq; spoa) and its address, HOST:PORT
-// or unix:PATH.
+// Socket is one listener the Outpost bound: its kind (udp and tcp, plain DNS; dot, doh, doq; spoa) and its address, HOST:PORT.
 type Socket struct {
 	Kind string `json:"kind"`
 	Addr string `json:"addr"`

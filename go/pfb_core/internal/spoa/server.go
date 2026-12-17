@@ -22,7 +22,6 @@ type Handler func(ctx context.Context, msgs []Message) (actions []Action, blocke
 
 // ServerConfig configures a SPOP v2.0 server.
 type ServerConfig struct {
-	// Listen is either "127.0.0.1:<port>", "[::1]:<port>", or "unix:/abs/path/to/spoa.sock".
 	MaxFrameSize uint32 // default DefaultMaxFrame
 	ReadTimeout  time.Duration
 	WriteTimeout time.Duration

@@ -209,7 +209,7 @@ if ($_POST) {
 
 		$pfb_spoa_listen_post = $_POST['spoa_listen'] !== '' ? $_POST['spoa_listen'] : PFB_CORE_SPOA_DEFAULT_LISTEN;
 		if (!pfb_spoa_listen_valid($pfb_spoa_listen_post)) {
-			$input_errors[] = gettext('HAProxy SPOA Listen Address must be 127.0.0.1:<port>, [::1]:<port>, or unix:/abs/path.');
+			$input_errors[] = gettext('HAProxy SPOA Listen Address must be 127.0.0.1:<port> or [::1]:<port>.');
 		}
 		if (!pfb_spoa_aliases_valid($_POST['spoa_aliases'])) {
 			$input_errors[] = gettext('HAProxy SPOA Aliases must be empty or a comma-separated list of alias names (A-Z, a-z, 0-9, _, -).');
@@ -794,8 +794,8 @@ $section->addInput(new Form_Input(
 	'text',
 	$pconfig['spoa_listen'] ?: PFB_CORE_SPOA_DEFAULT_LISTEN,
 	['placeholder' => PFB_CORE_SPOA_DEFAULT_LISTEN]
-))->setHelp('Default: <strong>127.0.0.1:10090</strong> (works with pfSense HAProxy\'s default <code>/tmp/haproxy_chroot</code> chroot). '
-	. 'Accepts <code>127.0.0.1:&lt;port&gt;</code>, <code>[::1]:&lt;port&gt;</code>, or <code>unix:/abs/path/to/spoa.sock</code>.');
+))->setHelp('Default: <strong>127.0.0.1:10090</strong>. Accepts <code>127.0.0.1:&lt;port&gt;</code> or <code>[::1]:&lt;port&gt;</code>: '
+	. 'pfSense HAProxy runs in its <code>/tmp/haproxy_chroot</code> chroot, where a Unix socket elsewhere is out of its reach.');
 
 $section->addInput(new Form_Input(
 	'spoa_aliases',
