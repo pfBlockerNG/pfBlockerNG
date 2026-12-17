@@ -29,11 +29,11 @@ type Bouncer struct {
 }
 
 // Start checks cfg, creates both tables and starts the bouncer. Its lines go to the platform's log port, whose level it sets to cfg's.
-func Start(cfg Config, port slog.Handler, level *slog.LevelVar) (*Bouncer, error) {
-	return start(cfg, port, level, outpostTables{})
+func Start(cfg Config, port slog.Handler, level *slog.LevelVar, prev *Bouncer) (*Bouncer, error) {
+	return start(cfg, port, level, outpostTables{}, prev)
 }
 
-func start(cfg Config, port slog.Handler, level *slog.LevelVar, tables Tables) (*Bouncer, error) {
+func start(cfg Config, port slog.Handler, level *slog.LevelVar, tables Tables, prev *Bouncer) (*Bouncer, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrConfig, err)
 	}

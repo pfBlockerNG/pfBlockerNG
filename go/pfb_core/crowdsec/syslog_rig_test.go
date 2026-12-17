@@ -55,7 +55,7 @@ func (r *syslogRig) next() string {
 
 // start starts a bouncer that logs to the rig.
 func (r *syslogRig) start(cfg Config, tables Tables) (*Bouncer, error) {
-	return start(cfg, r.port, &r.level, tables)
+	return start(cfg, r.port, &r.level, tables, nil)
 }
 
 func (r *syslogRig) refused(err error, key string) { Refused(err, key, r.port) }

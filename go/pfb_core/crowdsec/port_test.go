@@ -51,7 +51,7 @@ func TestNoImplementationOfTheLogPortReceivesTheKey(t *testing.T) {
 	h.d.logUnused(applyResult{invalid: []string{"a", testKey, "c", "d"}})
 	var panicked error
 	func() { defer h.d.recovered(&panicked); panic(&counted{}) }()
-	b, err := start(Config{APIURL: "http://127.0.0.1:1/" + testKey, APIKey: testKey}, p, new(slog.LevelVar), newFakeTables())
+	b, err := start(Config{APIURL: "http://127.0.0.1:1/" + testKey, APIKey: testKey}, p, new(slog.LevelVar), newFakeTables(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
