@@ -129,3 +129,32 @@ func TestASPOAFilterChangeNamesTheListsAsTheirUpdateDid(t *testing.T) {
 		t.Fatalf("198.51.100.7 = blocked %t, %s, %v; want blocked by pfB_G_v4, as the applied alias holds it", blocked, v, err)
 	}
 }
+
+// GIVEN SPOA lists off WHEN the settings change only the alias filter THEN nothing is rebuilt: lists nothing answers from
+// are no reload, as at an Update's end (#4454).
+func TestASPOAFilterChangeWhileTheListsAreOffRebuildsNothing(t *testing.T) {
+	b := &csBackend{values: map[string]map[string]any{"spoa": {"enabled": false}}}
+	st, err := settings.Load(b, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, nil)
+	eng.store = st // no watcher: the call below is the only follow
+	setSettings(b, map[string]map[string]any{"spoa": {"enabled": false, "aliases": "pfB_A_v4"}})
+	if _, err := st.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if s := eng.follow(); s != nil || eng.status().Generation != 0 {
+		t.Fatalf("follow = %+v, generation %d; want nothing rebuilt while the lists stay off", s, eng.status().Generation)
+	}
+}
+
+// GIVEN a tree served from the lists WHEN an Update ends (or ReloadSPOA) once the settings turned them off THEN the tree is
+// rebuilt empty: lists on until now are read again, even off (#4454).
+func TestAnUpdateEndEmptiesListsTheSettingsTurnedOff(t *testing.T) {
+	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, nil) // no settings: the lists are off
+	eng.snap.Store(&spoaSnapshot{global: spoa.NewRadixBuilder[ipMatch]().Build(), lists: true})
+	if s := eng.Reload(); s == nil || s.lists || eng.status().Enabled {
+		t.Fatalf("Reload = %+v; want the lists rebuilt off", s)
+	}
+}
