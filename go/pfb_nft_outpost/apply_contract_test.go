@@ -183,7 +183,7 @@ func TestTheOutpostWritesEveryResultLineAsTheApplyDoes(t *testing.T) {
 	}
 }
 
-// WHEN a failure message holds invalid UTF-8 beside a line break THEN it is written as text: each invalid subpart "?" and the
+// WHEN a failure message holds invalid UTF-8 beside a line break THEN it is written as text: each invalid run "?" and the
 // line break a space (as testAFailureMessageOfInvalidUtf8BesideALineBreakIsWrittenAsText; the fixture is JSON, which holds no
 // such byte).
 func TestAFailureMessageOfInvalidUTF8IsWrittenAsText(t *testing.T) {

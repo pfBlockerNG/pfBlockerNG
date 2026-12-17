@@ -504,15 +504,16 @@ func integer(raw json.RawMessage) (int, bool) {
 	return n, err == nil
 }
 
-// phpText is a message as the apply keeps it (pfb_core_update_v2_message()): invalid UTF-8 made "?" (one per maximal invalid
-// subpart, as mb_scrub()), each run of control characters and line or paragraph separators one space, every other \p{C}
-// character removed and white space trimmed (pfb_sanitize_text()), cut to 1,024 bytes never inside a character, and trimmed
-// again. With escaped the bytes counted are the JSON escapes the result line writes. \p{C} is Go's Unicode tables' (Other, and
-// what no category assigns); PHP's PCRE may be of another Unicode version, so a character assigned in only one of them differs.
+// phpText is a message as the apply keeps it (pfb_core_update_v2_message()): invalid UTF-8 made "?", one per run of invalid
+// bytes (the contract does not say how many; mb_scrub() writes one per maximal invalid subpart), each run of control characters
+// and line or paragraph separators one space, every other \p{C} character removed and white space trimmed
+// (pfb_sanitize_text()), cut to 1,024 bytes never inside a character, and trimmed again. With escaped the bytes counted are the
+// JSON escapes the result line writes. \p{C} is Go's Unicode tables' (Other, and what no category assigns); PHP's PCRE may be
+// of another Unicode version, so a character assigned in only one of them differs.
 func phpText(s string, escaped bool) string {
 	var b strings.Builder
 	run := false
-	for _, r := range scrub(s) {
+	for _, r := range strings.ToValidUTF8(s, "?") {
 		if unicode.Is(unicode.Cc, r) || r == '\u2028' || r == '\u2029' {
 			if !run {
 				b.WriteByte(' ')
@@ -553,51 +554,6 @@ func sanitize(s string) string {
 		return r
 	}, s)
 	return strings.TrimFunc(s, func(r rune) bool { return unicode.Is(unicode.Z, r) })
-}
-
-// scrub is s with each maximal subpart of an invalid UTF-8 sequence made "?", as PHP's mb_scrub() with "?" makes it.
-func scrub(s string) string {
-	if utf8.ValidString(s) {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); {
-		if r, n := utf8.DecodeRuneInString(s[i:]); r != utf8.RuneError || n > 1 {
-			b.WriteString(s[i : i+n])
-			i += n
-			continue
-		}
-		b.WriteByte('?')
-		i += subpart(s[i:])
-	}
-	return b.String()
-}
-
-// subpart is the length of the maximal subpart of the invalid sequence s starts with: the lead byte and the continuation
-// bytes that could still begin a valid sequence after it (Unicode's "U+FFFD substitution of maximal subparts").
-func subpart(s string) int {
-	lo, hi, need := byte(0x80), byte(0xbf), 0
-	switch c := s[0]; {
-	case c >= 0xc2 && c <= 0xdf:
-		need = 1
-	case c == 0xe0:
-		lo, need = 0xa0, 2
-	case c == 0xed:
-		hi, need = 0x9f, 2
-	case c >= 0xe1 && c <= 0xef:
-		need = 2
-	case c == 0xf0:
-		lo, need = 0x90, 3
-	case c == 0xf4:
-		hi, need = 0x8f, 3
-	case c >= 0xf1 && c <= 0xf3:
-		need = 3
-	}
-	n := 1
-	for ; n <= need && n < len(s) && s[n] >= lo && s[n] <= hi; n++ {
-		lo, hi = 0x80, 0xbf
-	}
-	return n
 }
 
 // phpJSON is s as PHP's json_encode() writes a string: non-ASCII as \u escapes (lower-case, a surrogate pair beyond the BMP),
