@@ -755,7 +755,7 @@ Owner design of 2026-12-16 on #4337. What reaches syslog is unchanged: the bytes
 
 ## Amendment 2026-12-16 — Core logs the bouncer's drops (#4725)
 
-Supersedes the mechanism, not the result, of the 2026-11-21 amendment (#4164). The filterlog daemon is gone, and `pfb_filterrules()` serves Kill States only.
+Supersedes the mechanism, not the result, of the 2026-11-21 amendment (#4164). The filterlog daemon, `pfb_filterrules()` and `pfb_crowdsec_rule_table()` are gone; Kill States reads the pfB rules' interfaces with `pfb_rule_interfaces()`.
 The Outpost reads the filter log and the loaded ruleset (`go/pfb_outpost/filterlog.go`) and names the bouncer's rules by the same trackers
 and tables; Core attributes the drop and writes the rows (`go/pfb_core/eventlog`). The row, the direction and the timing stay as described there.
 

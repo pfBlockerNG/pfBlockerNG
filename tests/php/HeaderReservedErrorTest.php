@@ -53,18 +53,6 @@ final class HeaderReservedErrorTest extends TestCase
 		$this->assertNotSame('', pfb_header_reserved_error($header), "header={$header} must be reserved");
 	}
 
-	/** issue #1270: $pfb['continent_list'] omits pfB_PS -- proves the function
-	 * reads $pfb['continents'] (9 entries), never continent_list (8, no PS). */
-	public function testContinentListOmitsPfBPsButFunctionStillRejectsIt(): void
-	{
-		$this->assertArrayNotHasKey(
-			'pfB_PS',
-			$GLOBALS['pfb']['continent_list'] ?? [],
-			'fixture check: continent_list must omit pfB_PS for this test to be meaningful'
-		);
-		$this->assertNotSame('', pfb_header_reserved_error('pfB_PS'));
-	}
-
 	public static function notReservedProvider(): array
 	{
 		return [

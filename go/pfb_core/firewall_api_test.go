@@ -197,7 +197,7 @@ func TestFirewallEventsNeedsItsFolders(t *testing.T) {
 	}
 }
 
-// Scenario (#4723): Core without --firewall-events, takes no events, so the driver keeps them.
+// Scenario (#4723): Core without --firewall-events takes no events, so the driver keeps them.
 func TestACoreWithoutTheEventLogTakesNoFirewallEvents(t *testing.T) {
 	c := startCore(t, scratchDir(t))
 	c.initialize()

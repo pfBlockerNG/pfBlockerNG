@@ -8,8 +8,8 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 )
 
-// The filterlog daemon's GeoIP column (#4322): the country's ISO code, "" for an address the database does not hold or
-// a host that is not an address, so the daemon writes Unk.
+// The logs' GeoIP column (#4322): the country's ISO code, "" for an address the database does not hold or
+// a host that is not an address.
 func TestCountryIsTheISOCodeTheDatabaseHolds(t *testing.T) {
 	const db = "../dns/decider/testdata/GeoLite2-Country-Test.mmdb"
 	for ip, want := range map[string]string{"2.125.160.216": "GB", "2001:218::1": "JP", "10.0.0.1": "", "bogus": ""} {
@@ -19,10 +19,9 @@ func TestCountryIsTheISOCodeTheDatabaseHolds(t *testing.T) {
 	}
 }
 
-// The filterlog daemon's ASN blob (#4322) is what the former `pfblockerng.sh iptoasn` printed, byte for byte (its
-// mmdblookup pipeline run over asn-test.mmdb), so asncache rows, the syslog asn= value and the three ASN CSV columns stay
-// as they were; "" for an address the database does not hold or a host that is not an address, which the daemon reports
-// as Unknown.
+// The logs' ASN blob (#4322) is what the former `pfblockerng.sh iptoasn` printed, byte for byte (its
+// mmdblookup pipeline run over asn-test.mmdb), so the syslog asn= value and the three ASN CSV columns stay
+// as they were; "" for an address the database does not hold or a host that is not an address.
 func TestASNIsTheBlobIptoasnPrinted(t *testing.T) {
 	const db = "testdata/asn-test.mmdb"
 	for ip, want := range map[string]string{

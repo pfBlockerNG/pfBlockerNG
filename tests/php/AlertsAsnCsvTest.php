@@ -77,9 +77,8 @@ final class AlertsAsnCsvTest extends TestCase
 		] as $d) {
 			mkdir($d, 0777, TRUE);
 		}
-		// The reported host is present in its logged feed, so the render never
-		// is looked up as moved -- irrelevant to the
-		// ASN column under test, kept simple/deterministic.
+		// The reported host is present in its logged feed, so the render
+		// never shows it as moved: irrelevant to the ASN column under test.
 		file_put_contents("{$this->denydir}/DefaultFeed.txt", "192.0.2.11\n2001:db8:dead::5\n");
 
 		$GLOBALS['pfb'] = [

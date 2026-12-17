@@ -6,7 +6,6 @@
 package link
 
 import (
-	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -14,7 +13,6 @@ import (
 	"os"
 	"sync"
 	"syscall"
-	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -91,9 +89,8 @@ func Pair() (outpost *net.UnixConn, core *os.File, err error) {
 	return c.(*net.UnixConn), os.NewFile(uintptr(fds[1]), "link"), nil
 }
 
-// Dial makes a stream socketpair, hands one end to Core over the link with uid, and returns the other end. A link that is full,
-// as Core runs but takes no connection, holds it up to ctx's end.
-func Dial(ctx context.Context, l *net.UnixConn, uid uint32) (net.Conn, error) {
+// Dial makes a stream socketpair, hands one end to Core over the link with uid, and returns the other end.
+func Dial(l *net.UnixConn, uid uint32) (net.Conn, error) {
 	fds, err := socketpair(syscall.SOCK_STREAM)
 	if err != nil {
 		return nil, err
@@ -104,36 +101,10 @@ func Dial(ctx context.Context, l *net.UnixConn, uid uint32) (net.Conn, error) {
 	defer mine.Close()
 	var msg [4]byte
 	binary.LittleEndian.PutUint32(msg[:], uid)
-	if err := sendmsg(ctx, l, msg[:], syscall.UnixRights(int(theirs.Fd()))); err != nil {
+	if _, _, err := l.WriteMsgUnix(msg[:], syscall.UnixRights(int(theirs.Fd())), nil); err != nil {
 		return nil, fmt.Errorf("handing the connection to Core: %w", err)
 	}
 	return net.FileConn(mine)
-}
-
-// sendmsg sends one message, up to ctx's end. It tries again every 10 ms while l is full: l is everyone's, and a write deadline on
-// it would be too.
-func sendmsg(ctx context.Context, l *net.UnixConn, p, oob []byte) error {
-	raw, err := l.SyscallConn()
-	if err != nil {
-		return err
-	}
-	for {
-		var sent error
-		if err := raw.Write(func(fd uintptr) bool {
-			sent = unix.Sendmsg(int(fd), p, oob, nil, unix.MSG_DONTWAIT)
-			return true
-		}); err != nil {
-			return err
-		}
-		if sent != unix.EAGAIN && sent != unix.EINTR {
-			return sent
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
 }
 
 // Conn is a connection handed over the link, with the uid of the process that made it.

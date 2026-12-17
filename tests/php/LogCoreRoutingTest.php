@@ -415,7 +415,16 @@ final class LogCoreRoutingTest extends TestCase
 			return [pfb_core_log('/var/log/pfblockerng/core/' . bin2hex(random_bytes(4)) . '.log', $error), $error];
 		});
 		$this->assertSame('', $copy);
-		$this->assertSame($why === NULL ? NULL : "pfBlockerNG Core did not serve this log ({$why})", $error);
+		$this->assertSame($why === NULL ? NULL : "This log could not be read from pfBlockerNG Core ({$why})", $error);
 		$this->assertSame($before, glob(sys_get_temp_dir() . '/pfb-log-*'), 'no copy is left');
+	}
+
+	/** A full temporary folder is no fault of Core's, and writes no PHP notice for each try. */
+	public function testACopyThatFindsNoRoomIsToldAsThat(): void
+	{
+		[$result] = $this->serve([['status' => 200, 'type' => 'text/plain; charset=utf-8', 'body' => str_repeat("192.0.2.1\n", 4096)]],
+			static fn (): ?string => pfb_core_send_body('ReadLog', ['type' => 'corelogs', 'name' => 'ip_block.log', 'tail' => 0],
+				static function (): void {}, to: fopen('/dev/full', 'wb')));
+		$this->assertSame('no space for a temporary copy', $result);
 	}
 }

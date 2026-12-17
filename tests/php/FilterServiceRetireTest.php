@@ -54,7 +54,7 @@ final class FilterServiceRetireTest extends TestCase
 		file_put_contents($rc, "#!/bin/sh\n[ -e '{$this->root}/usr/bin/tail_pfb' ] && echo \"\$1\" > '{$this->root}/stopped'\n");
 		chmod($rc, 0755);
 		foreach (['usr/local/bin/php_pfb', 'usr/local/sbin/clog_pfb', 'usr/bin/tail_pfb', 'usr/bin/tail', 'outpost/ip_cache.sqlite',
-		    'outpost/ip_cache.sqlite-wal', 'outpost/ip_cache.sqlite-shm', 'outpost/asn_cache.sqlite'] as $file) {
+		    'outpost/ip_cache.sqlite-wal', 'outpost/ip_cache.sqlite.invalid', 'outpost/ip_cache.sqlite-shm', 'outpost/asn_cache.sqlite'] as $file) {
 			touch("{$this->root}/{$file}");
 		}
 		config_set_path('installedpackages/service', [['name' => 'pfb_core'], ['name' => 'pfb_filter'], ['name' => 'other']]);

@@ -159,7 +159,7 @@ func TestCoreStartsWithTheGeoIPOfTheOldShare(t *testing.T) {
 	}
 }
 
-// Review of #4450: before Core starts, the driver's GeoIP read lock (pfb_geoip_generation_read_lock()) can create its lock file
+// Review of #4450: an earlier build's driver could create its GeoIP lock file
 // in the empty country folder the package made in Core's share. A country folder that holds no list is still the package's
 // empty one: 4.0's moves over it.
 func TestCoreMovesItsCountryFolderOverOneHoldingOnlyItsLock(t *testing.T) {

@@ -3053,7 +3053,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		[13]	= IP Alias Name
 		[14]	= IP evaluated
 		[15]	= Feed Name
-		[16]	= gethostbyaddr resolved hostname
+		[16]	= resolved hostname
 		[17]	= Client Hostname
 		[18]	= ASN
 		[19]	= ASN Domain	(issue #1369)
@@ -4447,7 +4447,7 @@ if (!$alert_summary):
 			// non-filter/filter mode conditions. If any per-type filter-limit knob is 0
 			// (unlimited) its flag never sets and this still scans to EOF, exactly as before.
 			// issue #1369: every fgetcsv() call reading these logs (all 5 sites in this
-			// file) passes an explicit empty escape argument, matching the writer's
+			// file) passes an explicit empty escape argument, matching
 			// Core's CSV quoting -- a bare fgetcsv() defaults to a backslash
 			// escape char, which would mis-parse a literal backslash inside a quoted ASN
 			// domain/name field (RFC4180 has no escape char at all; PHP's default is a

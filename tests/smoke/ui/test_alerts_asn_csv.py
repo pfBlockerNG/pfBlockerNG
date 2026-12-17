@@ -103,7 +103,7 @@ def _seeded_ip_block_log(smoke_vm: SmokeVM) -> Iterator[None]:
     # NEW schema (23 raw fields incl. timestamp): ...,feed,rhost,chost,
     # asn,asn_domain,asn_name,dup -- the comma-bearing domain/name are
     # RFC4180-quoted (double-quote wrapping, no escape character), the
-    # exact bytes pfb_asn_csv_fields()/fputcsv() emit for these values.
+    # exact bytes Core writes for these values.
     new_row = (
         f"{ts},100,em0,WAN,block,4,6,TCP,"
         f"{NEW_SCHEMA_HOST},10.0.0.5,12345,443,"

@@ -41,7 +41,8 @@ func TestAnAddressIsNamedByTheListThatHoldsIt(t *testing.T) {
 		"cc/Europe_v4.txt":       {"198.51.0.0/16"},
 		"deny/pfB_Europe_v4.txt": {"198.51.0.0/16", "198.51.100.7", "198.51.99.9/32"},
 	})
-	x := loadIndex(dir, filepath.Join(dir, "cc"), t.Logf)
+	l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: t.Logf}}
+	x := l.index()
 	for _, c := range []struct {
 		what        string
 		action      firewall.Action
@@ -69,6 +70,11 @@ func TestAnAddressIsNamedByTheListThatHoldsIt(t *testing.T) {
 	} {
 		if feed, entry := x.attribute(c.action, c.list, "", netip.MustParseAddr(c.addr)); feed != c.feed || entry != c.entry {
 			t.Errorf("%s: %s %s is (%s, %s), want (%s, %s)", c.what, c.action, c.addr, feed, entry, c.feed, c.entry)
+		}
+		// What was just named is listed (#4725): a row Alerts shows before any list changed has not moved
+		logged := Logged{Action: c.action, List: c.list, Feed: c.feed, Entry: c.entry, Address: netip.MustParseAddr(c.addr)}
+		if got := l.Check(logged); c.feed != unknown && !got.Listed {
+			t.Errorf("%s: %+v is checked as %+v, want it listed", c.what, logged, got)
 		}
 	}
 }
@@ -106,6 +112,7 @@ func TestALoggedRowIsCheckedAgainstTheListsOfNow(t *testing.T) {
 		{"never attributed", firewall.Block, "pfB_X_v4", unknown, unknown, "192.0.2.1", Current{Feed: "N_v4", Entry: "192.0.2.1"}},
 		{"a country", firewall.Block, "pfB_Europe_v4", "GB_v4", "198.51.100.0/24", "198.51.100.8", Current{Listed: true}},
 		{"a country, not its continent", firewall.Block, "pfB_Europe_v4", "DE_v4", "198.51.100.0/24", "198.51.100.8", Current{Feed: "GB_v4", Entry: "198.51.100.0/24"}},
+		{"a continent's rule, another feed's address", firewall.Block, "pfB_Europe_v4", "Gone_v4", "192.0.2.1", "192.0.2.1", Current{Feed: "N_v4", Entry: "192.0.2.1"}},
 		{"an ET category", firewall.Block, "pfB_X_v4", "ET_IQRisk:ET_Bot", "192.0.2.20", "192.0.2.20", Current{Listed: true}},
 		{"another ET category", firewall.Block, "pfB_X_v4", "ET_IQRisk:ET_Gone", "192.0.2.20", "192.0.2.20", Current{Feed: "ET_Bot", Entry: "192.0.2.20"}},
 	} {

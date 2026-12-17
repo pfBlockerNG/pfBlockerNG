@@ -616,21 +616,6 @@ function pfb_crowdsec_tracker_ids(): array {
 }
 
 /**
- * The bouncer's table a `pfctl -vvsr` rule line drops on (#4164), or NULL: the line must carry one of its family's
- * PFB_CROWDSEC_TRACKERS and name that family's table (`<crowdsec_v4:N>`, or `<crowdsec_v4>` while a reload has killed it),
- * so a user's rule on the tables, or another rule carrying one of the trackers, stays someone else's.
- */
-function pfb_crowdsec_rule_table(string $tracker, string $line): ?string {
-	foreach (PFB_CROWDSEC_TRACKERS as $family => $ids) {
-		$table = PFB_CROWDSEC_TABLES[$family];
-		if (in_array((int) $tracker, $ids, TRUE) && preg_match("/ <{$table}[:>]/", $line) === 1) {
-			return $table;
-		}
-	}
-	return NULL;
-}
-
-/**
  * The name of the bouncer's rule a tracker identifies (D5): "CrowdSec IPv4", "CrowdSec IPv4 out", "CrowdSec IPv6" or "CrowdSec IPv6 out";
  * NULL for any other tracker.
  */

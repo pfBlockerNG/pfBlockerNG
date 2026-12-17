@@ -848,8 +848,6 @@ $pfb['continents'] = array (	'Top Spammers'		=> 'pfB_Top',
 				'Proxy and Satellite'	=> 'pfB_PS'
 				);
 
-$pfb['continent_list'] = array_flip(array('pfB_Africa', 'pfB_Antarctica', 'pfB_Asia', 'pfB_Europe', 'pfB_NAmerica', 'pfB_Oceania', 'pfB_SAmerica', 'pfB_Top'));
-
 // Base rule array
 $pfb['base_rule_reg'] = array('ipprotocol' => 'inet');
 
@@ -874,9 +872,6 @@ const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
  */
 const PFB_UNLOCK_DURATIONS = [60 => '1 minute', 300 => '5 minutes', 900 => '15 minutes', 3600 => '60 minutes', 86400 => '24 hours'];
 const PFB_UNLOCK_DURATION_DEFAULT = 300;
-
-
-
 
 // issue #2658: ceilings on how much one feed may pull down and how much it may
 // expand to. Real feeds are tens to low hundreds of MB, so both sit far above
@@ -1015,7 +1010,6 @@ define('PFB_FILTER_DOMAIN', 6);
 define('PFB_FILTER_HOSTNAME', 7);
 define('PFB_FILTER_IPV4', 8);
 define('PFB_FILTER_IP', 9);
-define('PFB_FILTER_ALPHA', 10);
 define('PFB_FILTER_ALNUM', 11);
 define('PFB_FILTER_NUM', 12);
 define('PFB_FILTER_CSV', 13);
@@ -1993,12 +1987,6 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 		case PFB_FILTER_IP:
 			// Validate any IP address v4/v6
 			if (is_ipaddr($input)) {
-				$result = htmlspecialchars($input);
-			}
-			break;
-		case PFB_FILTER_ALPHA:
-			// Validate input is alphabetic only
-			if (ctype_alpha($input)) {
 				$result = htmlspecialchars($input);
 			}
 			break;
@@ -3239,7 +3227,6 @@ function pfb_global() {
 	$pfb['maxmind_locale']	= PfbConfig::read('ip/maxmind_locale');	// MaxMind Localized Language setting
 	$pfb['asn_reporting']	= PfbConfig::read('ip/asn_reporting');	// ASN Reporting
 	$pfb['asn_token']	= PfbConfig::read('ip/asn_token');	// ASN Token (IPinfo)
-	$pfb['rdns']		= pfb_resolve_enabled();					// Reverse-DNS lookup for block-log entries (issue #336)
 
 	$pfb['maxmind_account']	= pfb_filter(PfbConfig::read('ip/maxmind_account'), PFB_FILTER_WORD, 'pfb_global')	?: '';		// Maxmind Account ID
 	$pfb['maxmind_key']	= pfb_filter(PfbConfig::read('ip/maxmind_key'), PFB_FILTER_WORD, 'maxmind_key')		?: '';		// Maxmind License Key (issue #924: log-safe reference -- a rejected key is never logged on this consumer path either)
@@ -3304,9 +3291,6 @@ function pfb_global() {
 
 	// Unbound chroot cmd
 	$pfb['chroot_cmd'] = PFB_UNBOUND_CONTROL_BIN . " -c {$g['unbound_chroot_path']}/unbound.conf";
-
-	// Define SQLite3 parameters
-	$pfb['sqlite_timeout']	= 100000;
 
 	// Max daily download failure threshold (default to '0' unlimited failures)
 	$pfb['skipfeed']	= $pfb['config']['skipfeed'] != '' ? $pfb['config']['skipfeed'] : 0;
@@ -3981,7 +3965,8 @@ function pfb_core_fetch_body(array $params, $file, int $max, ?string $socket = N
  * @param callable(?int): void $start
  * @param int $timeout seconds the reply may stall: a long body to a slow browser keeps going while it moves
  * @param ?resource $to
- * @return ?string NULL once the whole body was sent; otherwise the error envelope's code, or 'unreachable' when no whole reply came
+ * @return ?string NULL once the whole body was sent; otherwise the error envelope's code, 'unreachable' when no whole reply came, or that
+ *                 $to's disk is full
  */
 function pfb_core_send_body(string $method, array $params, callable $start, ?string $socket = NULL, int $timeout = 60, $to = NULL): ?string {
 	// TEST SEAM: a unit test answers Core in its own process, as pfb_core_call()'s
@@ -3997,6 +3982,7 @@ function pfb_core_send_body(string $method, array $params, callable $start, ?str
 	$text = FALSE;
 	$started = FALSE;
 	$error = '';
+	$full = FALSE;
 	curl_setopt_array($ch, [
 		CURLOPT_TIMEOUT         => 0,
 		CURLOPT_LOW_SPEED_LIMIT => 1,
@@ -4015,9 +4001,10 @@ function pfb_core_send_body(string $method, array $params, callable $start, ?str
 			}
 			return strlen($header);
 		},
-		CURLOPT_WRITEFUNCTION   => static function ($ch, string $data) use (&$started, &$error, $to): int {
+		CURLOPT_WRITEFUNCTION   => static function ($ch, string $data) use (&$started, &$error, &$full, $to): int {
 			if ($started && $to !== NULL) {
-				return (int) fwrite($to, $data);	// less than it was given, on a full disk, ends the transfer
+				$full = @fwrite($to, $data) !== strlen($data);
+				return $full ? 0 : strlen($data);	// 0 ends the transfer
 			} elseif ($started) {
 				echo $data;
 			} elseif (strlen($error) + strlen($data) <= 65536) {
@@ -4030,7 +4017,7 @@ function pfb_core_send_body(string $method, array $params, callable $start, ?str
 	]);
 	$done = curl_exec($ch) === TRUE;
 	if ($started) {
-		return $done ? NULL : 'unreachable';
+		return $done ? NULL : ($full ? 'no space for a temporary copy' : 'unreachable');
 	}
 	return $done ? pfb_core_error_code(json_decode($error, TRUE)) ?? 'malformed' : 'unreachable';
 }
@@ -8811,12 +8798,11 @@ function pfb_package_registration_restore(?string $xml_file = NULL): ?string {
  *    its disable pass would disable; the proxy's rc script bakes in whether DNSBL is on (--no-module), and that must be what
  *    config.xml says, not the removal's view.
  * 2. Register the menu entry and services again (pfb_package_registration_restore(): the rest cannot work without it).
- * 3. Write the rc scripts pfSense unlinked (the filter and DNSBL scripts too, whatever pfSense's own load of this file wrote).
+ * 3. Write Core's rc script, which pfSense unlinked.
  * 4. Write the DNSBL module's ini again from the stored settings when the proxy hosts the module, in 'enabled' mode: the
  *    removal's pass runs 'disabled', and nothing but a regenerated ini may carry that over.
  * 5. Start the proxy through its service, then wait for it (start_service() returns first): it keeps serving as it is when it
- *    survived. Start the DNSBL web server only when config.xml says they run (apply's own conditions)
- *    and they do not: pfSense stopped them, and which of them was running before is not recorded. With DNSBL on, give the
+ *    survived. Start Core when it does not run. With DNSBL on, give the
  *    running Core the client-IP permission config.xml stores (pfb_metrics_client_apply()).
  *
  * Registration failed: the rc scripts and the ini are still written, nothing is started (a start through a service nothing
@@ -13092,7 +13078,7 @@ function pfb_filter_service_retire(string $root = ''): void {
 	}
 	$files = [$rcfile, "{$root}/usr/local/bin/php_pfb", "{$root}/usr/local/sbin/clog_pfb", "{$root}/usr/bin/tail_pfb"];
 	foreach (['ip_cache.sqlite', 'asn_cache.sqlite'] as $cache) {
-		foreach (['', '-wal', '-shm'] as $suffix) {
+		foreach (['', '-wal', '-shm', '.invalid'] as $suffix) {
 			$files[] = "{$pfb['outpostdir']}/{$cache}{$suffix}";
 		}
 	}
@@ -15422,7 +15408,8 @@ function pfb_ip_render_key(array $ask): string {
 
 /**
  * Ask Core about many rows at once, each the 'ask' of pfb_ip_render_query(), and find the alias table of each entry that holds an
- * address now. pfb_ip_render_attribution() then asks nothing for them.
+ * address now. pfb_ip_render_attribution() then asks nothing for them. A damaged row, without an address, is not asked about: Core would
+ * refuse the others with it. Once Core gave no answer (the memo's key ''), it is asked nothing more: each call may wait for its whole timeout.
  *
  * @param list<array<string, string>> $asks
  */
@@ -15433,13 +15420,17 @@ function pfb_ip_prefetch(array $asks): void {
 	$new = array();
 	foreach ($asks as $ask) {
 		$key = pfb_ip_render_key($ask);
-		if (!array_key_exists($key, $memo)) {
+		if (!array_key_exists($key, $memo) && !isset($memo['']) && is_ipaddr($ask['address'])) {
 			$new[$key] = $ask;
 		}
 	}
 	$moved = array();
 	foreach (array_chunk($new, 2000, TRUE) as $rows) {	// a request well under Core's 1 MiB body limit
 		$reply = pfb_core_call('CheckListed', array('rows' => array_values($rows)), NULL, PFB_CORE_PAGE_TIMEOUT);
+		if ($reply['status'] == 0) {
+			$memo[''] = array();
+			break;
+		}
 		foreach (array_keys($rows) as $i => $key) {
 			$now = $reply['status'] == 200 ? ($reply['body']['rows'][$i] ?? NULL) : NULL;
 			$memo[$key] = is_array($now) ? array('listed' => !empty($now['listed']), 'feed' => (string) ($now['feed'] ?? ''),
@@ -15450,74 +15441,25 @@ function pfb_ip_prefetch(array $asks): void {
 		}
 	}
 
-	// '/dev/null' has grep name the file of each line, also when there is one alias table
-	$lines = pfb_ip_prefetch_grep_lines("/usr/bin/find {$pfb['aliasdir']} -name '*.txt' -type f | xargs {$pfb['grep']} -f", '/dev/null 2>&1',
-		array_values(array_unique(array_filter(array_map('pfb_ip_exact_entry_pattern', $moved)))));
-	foreach ($moved as $key => $entry) {
-		$line = pfb_ip_prefetch_last_match($lines ?? array(), $entry);
-		$memo[$key]['alias'] = $line === NULL ? '' : basename(explode(':', $line, 2)[0], '.txt');
+	$patterns = array_filter(array_map('pfb_ip_exact_entry_pattern', $moved));
+	$file = empty($patterns) ? FALSE : tempnam(sys_get_temp_dir(), 'pfb_ip_prefetch_');
+	if ($file === FALSE) {
+		return;
 	}
-}
-
-
-// Run one `grep -f <patternfile>` over the alias tables. Returns every matched line. The pattern-file path is
-// inserted between $cmd_prefix and $cmd_suffix verbatim (no sprintf/format-string parsing). Returns NULL —
-// distinct from a genuine empty-array no-match — when the pattern file could not be created or
-// fully written.
-function pfb_ip_prefetch_grep_lines(string $cmd_prefix, string $cmd_suffix, array $patterns): ?array {
-
 	$lines = array();
-	if (empty($patterns)) {
-		return $lines;
+	$data = implode("\n", $patterns) . "\n";
+	if (file_put_contents($file, $data) === strlen($data)) {	// a full disk writes a part of it
+		exec("/usr/bin/find {$pfb['aliasdir']} -name '*.txt' -type f -exec {$pfb['grep']} -H -f " . escapeshellarg($file) . ' {} + 2>&1', $lines);
 	}
-
-	$pattern_file = tempnam(sys_get_temp_dir(), 'pfb_ip_prefetch_');
-	if ($pattern_file === FALSE) {
-		return NULL;
+	unlink($file);
+	$alias = array();
+	foreach ($lines as $line) {	// file:entry
+		list($table, $entry) = array_pad(explode(':', $line, 2), 2, '');
+		$alias[$entry] = basename($table, '.txt');
 	}
-
-	try {
-		$data = implode("\n", $patterns) . "\n";
-		if (file_put_contents($pattern_file, $data) !== strlen($data)) {	// a full disk writes a part of it
-			return NULL;
-		}
-
-		$pattern_file_esc = escapeshellarg($pattern_file);
-		exec("{$cmd_prefix} {$pattern_file_esc} {$cmd_suffix}", $lines);
-	} finally {
-		@unlink($pattern_file);
+	foreach ($moved as $key => $entry) {
+		$memo[$key]['alias'] = $alias[$entry] ?? '';
 	}
-
-	return $lines;
-}
-
-
-// Attribute the LAST line in $lines (grep's original order is preserved regardless of pattern
-// order) that exactly equals $raw_entry — reproducing per-row exec()'s "last stdout line"
-// semantics from a batched multi-pattern grep pass whose output interleaves every candidate's
-// matches. A line belongs under either grep shape: unprefixed (single file matched, line IS
-// the content) or file-prefixed ("path:content", path always contains '/', so the substring
-// after the FIRST ':' is the content). The colon fallback requires the segment before ':' to
-// contain '/', else an unprefixed IPv6 line could be mistaken for path-prefixed output.
-function pfb_ip_prefetch_last_match(array $lines, string $raw_entry): ?string {
-	if (pfb_ip_exact_entry_pattern($raw_entry) === NULL) {
-		return NULL;
-	}
-
-	$match = NULL;
-	foreach ($lines as $line) {
-		if ($line === $raw_entry) {
-			$match = $line;
-			continue;
-		}
-		$colon_pos = strpos($line, ':');
-		if ($colon_pos !== FALSE &&
-		    strpos(substr($line, 0, $colon_pos), '/') !== FALSE &&
-		    substr($line, $colon_pos + 1) === $raw_entry) {
-			$match = $line;
-		}
-	}
-	return $match;
 }
 
 
@@ -16874,80 +16816,18 @@ function pfb_dnsbl_cache($mode) {
 }
 
 
-// Collect pfBlockerNG rule names and Tracker IDs
-function pfb_filterrules() {
+/** @return list<string> the interfaces of the loaded pfB rules */
+function pfb_rule_interfaces(): array {
 	global $pfb;
 
-	$rule_list		= array();
-	$rule_list['id']	= array();
-	$rule_list['other']	= array();
-	$rule_list['int']	= array();
-
-	exec("{$pfb['pfctl']} -vvsr 2>&1", $results);
-	if (!empty($results)) {
-		foreach ($results as $result) {
-			if (str_starts_with($result, '@')) {
-
-				$type = strstr(ltrim(strstr($result, ' ', FALSE), ' '), ' ', TRUE);
-				if (in_array($type, array('block', 'pass', 'match'))) {
-
-					// Since pfSense CE 2.6 and pfSense Plus 22.01, pf rules use an 'ridentifier' string
-					if (strrpos($result, 'ridentifier') !== FALSE) {
-						$id_begin_delim = 'ridentifier ';
-						$id_end_delim = ' ';
-					} elseif (strpos($result, '(') !== FALSE && strpos($result, ')') !== FALSE) {
-						$id_begin_delim = '(';
-						$id_end_delim = ')';
-					} else {
-						continue;
-					}
-
-					// Get the rule ID
-					$id_begin_offset	= strpos($result, $id_begin_delim) + strlen($id_begin_delim);
-					$id_end_offset		= strpos($result, $id_end_delim, $id_begin_offset);
-
-					if ($id_end_offset !== FALSE) {
-						$id_length = $id_end_offset - $id_begin_offset;
-					} else {
-						$id_length = strlen($result) - $id_begin_offset;
-					}
-					$id = substr($result, $id_begin_offset, $id_length);
-					if (!is_numeric($id)) {
-						continue;
-					}
-
-					// Add the rule to the list
-					if (strpos($result, ' <pfB_') !== FALSE) {
-						$descr = ltrim(stristr($result, '<pfb_', FALSE), '<');
-						$descr = strstr($descr, ':', TRUE);
-						$type  = strstr(ltrim(strstr($result, ' ', FALSE), ' '), ' ', TRUE);
-						if ($type == 'match') {
-							$type = 'unkn(%u)';
-						}
-
-						$rule_list['id'][]	= $id;
-						$rule_list[$id]		= array('name' => $descr, 'type' => $type);
-
-						$int = strstr(ltrim(strstr($result, ' on ', FALSE), ' on '), ' ', TRUE);
-						if (!empty($int)) {
-							 $rule_list['int'][$int] = '';
-						}
-					}
-					// The CrowdSec bouncer's rules (#4164), named by their table as a pfB rule by its alias; Kill States
-					// leaves their interfaces alone
-					elseif (($table = pfb_crowdsec_rule_table($id, $result)) !== NULL) {
-						$rule_list['id'][]	= $id;
-						$rule_list[$id]		= array('name' => $table, 'type' => $type);
-					}
-					else {
-						// All other non-pfBlockerNG Tracker IDs
-						$rule_list['other'][$id] = '';
-					}
-				}
-			}
+	exec("{$pfb['pfctl']} -vvsr 2>&1", $rules);
+	$interfaces = array();
+	foreach ($rules as $rule) {
+		if (preg_match('/^@\S+ (?:block|pass|match) [^"<]*? on (\S+) [^"]*<pfB_/', $rule, $m) === 1) {
+			$interfaces[$m[1]] = TRUE;
 		}
 	}
-	return $rule_list;
+	return array_keys($interfaces);
 }
 
 
@@ -16996,8 +16876,7 @@ function pfb_remove_states() {
 	$v6suppression = pfb_text_area_decode($pfb['ipconfig']['v6suppression'] ?? '', TRUE, FALSE);
 
 	// Collect Interface list that have pfB Rules assigned
-	$data		= pfb_filterrules();
-	$pfb_int	= $data['int'] ?: array();
+	$pfb_int = array_flip(pfb_rule_interfaces());
 
 	// Collect local IPs. $pfb_local is an IP-keyed set (isset() lookups) END-TO-END:
 	// pfb_collect_localip() already returns that shape, and plain lists are folded in
@@ -17521,8 +17400,7 @@ function pfb_rdns_seed_value(array $gconfig, array $ipconfig): ?string {
 
 
 // Read $path's modification time with the per-process stat cache CLEARED first, so a
-// long-lived process — and any caller — always sees the true
-// on-disk mtime rather than a value PHP cached on an earlier stat of the same path. Single
+// caller always sees the true on-disk mtime rather than a value PHP cached on an earlier stat of the same path. Single
 // choke point so no call site has to remember to clear the cache. Returns the mtime, or
 // FALSE if $path is absent.
 function pfb_file_mtime($path) {

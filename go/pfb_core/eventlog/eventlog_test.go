@@ -158,8 +158,7 @@ func column(rows []string, n int) []string {
 	return out
 }
 
-// Core writes the logs and the syslog lines that the PHP daemon writes for the same events: tests/php/FirewallEventsCorpusTest.php
-// holds the daemon to the same fixture.
+// Core writes the logs and the syslog lines that the PHP daemon, gone since #4725, was recorded writing for the same events.
 func TestTheCorpusMakesTheDaemonsRows(t *testing.T) {
 	raw, err := os.ReadFile("../../../tests/core/fixtures/firewall_events_corpus.json")
 	if err != nil {
@@ -602,4 +601,22 @@ func TestALogThatCannotBeWrittenIsSaidOnce(t *testing.T) {
 	if len(r.said()) != 1 || !strings.Contains(r.said()[0], "ip_block.log") {
 		t.Errorf("logged %q, want the log that cannot be written, once", r.said())
 	}
+}
+
+// The pages' checks and the writer read one index of the lists (#4725), while Updates publish new ones; -race sees them apart.
+func TestRowsAreCheckedWhileEventsAreWritten(t *testing.T) {
+	r := start(t, nil)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 50 {
+			r.ListsChanged()
+			r.Check(Logged{Action: firewall.Block, List: "pfB_X_v4", Feed: "A_v4", Entry: "192.0.2.1", Address: netip.MustParseAddr("192.0.2.1")})
+		}
+	}()
+	for n := range 50 {
+		r.Events([]firewall.Event{block(fmt.Sprintf("192.0.2.%d", n+1), 1)})
+	}
+	<-done
+	r.rows("ip_block.log", 50)
 }

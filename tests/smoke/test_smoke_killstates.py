@@ -21,7 +21,7 @@ Non-obvious facts this exercises (each cost a live investigation):
 * The pfB Deny_Outbound rule is FLOATING on the Outbound interfaces LAN and WAN, direction
   ``in`` (issue #3382): the client's forwarded traffic ENTERS LAN, so the LAN leg blocks it
   at ingress; WAN stays listed so the states the kill walk validates (its pfB-interface gate,
-  ``pfb_filterrules``) are the ones bound to WAN. A NON-floating LAN-interface pfB IP rule was
+  ``pfb_rule_interfaces``) are the ones bound to WAN. A NON-floating LAN-interface pfB IP rule was
   found to DROP the baked "Default allow LAN to any" rule on a second reload — cutting the
   client off entirely — while a floating one leaves the LAN ruleset alone, so the client stays
   connected across reloads. killstates kills states by the blocked IP regardless of interface.

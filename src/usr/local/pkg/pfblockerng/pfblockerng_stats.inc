@@ -126,7 +126,7 @@ function pfb_core_log(string $path, ?string &$error = NULL): string {
 			unlink($file);
 		}
 		$copies[$path] = $code === NULL ? [$file, NULL]
-			: ['', $code === 'not_found' ? NULL : "pfBlockerNG Core did not serve this log ({$code})"];
+			: ['', $code === 'not_found' ? NULL : "This log could not be read from pfBlockerNG Core ({$code})"];
 	}
 	[$file, $error] = $copies[$path];
 	return $file;

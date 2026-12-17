@@ -11,7 +11,7 @@ import (
 	"github.com/oschwald/maxminddb-golang/v2"
 )
 
-// Country ports the filterlog daemon's `mmdblookup -f <db> -i <ip> country iso_code` (#4322): the ISO code of the
+// Country is what `mmdblookup -f <db> -i <ip> country iso_code` prints (#4322): the ISO code of the
 // country the database holds for ip, "" when ip is not an address, the database holds no record for it, or the record
 // has no country code. The error is a database that cannot be read or looked up in.
 func Country(db, ip string) (string, error) {

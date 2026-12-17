@@ -28,7 +28,8 @@ Describe 'pfblockerng.sh pkgdb_retire (#4619)'
   # Files nothing writes at the top any more: the issue's list from the owner's firewall, and the rest of what the
   # removed PHP update pass, the Unbound Python module and the 4.0 driver wrote there.
   LEFTOVERS='ALL_4.txt ALL_6.txt top-1m.csv.zip.raw geoip.txt DNSBLIP_v4.txt.fp DNSBLIP_v6.txt.fp pfbdnsblsuppression.txt
-pfbsuppression.txt pfbsuppression_v6.txt ip_lists.xxhash128 asn_cache.sqlite ip_cache.sqlite
+pfbsuppression.txt pfbsuppression_v6.txt ip_lists.xxhash128 asn_cache.sqlite asn_cache.sqlite-wal asn_cache.sqlite-shm
+ip_cache.sqlite ip_cache.sqlite-wal ip_cache.sqlite-shm
 pfb_py_dnsbl.sqlite pfb_py_dnsbl.sqlite-wal pfb_py_dnsbl.sqlite-shm
 pfb_py_resolver.sqlite pfb_py_resolver.sqlite-wal pfb_py_resolver.sqlite-shm
 pfB_Deny_Aggregated_v4.lst pfB_Deny_Aggregated_v6.lst pfB_Permit_Aggregated_v4.lst pfB_Permit_Aggregated_v6.lst

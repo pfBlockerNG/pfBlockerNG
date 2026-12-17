@@ -4814,8 +4814,7 @@ function pfb_dnsbl_regex_upgrade_comment_out(
  * action-scoped) — the collision does not depend on which action/folder the
  * offending list itself routes to.
  *
- * The reserved set is read from $pfb['continents'] (its 9 VALUES) — never
- * $pfb['continent_list'], which is missing pfB_PS — so a future continent
+ * The reserved set is read from $pfb['continents'] (its 9 VALUES), so a future continent
  * addition is automatically covered.
  *
  * @param  string $header  Candidate Header value (already normalised by the

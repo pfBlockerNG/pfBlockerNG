@@ -150,8 +150,20 @@ final class AlertsIpAttributionTest extends TestCase
 	{
 		$this->status = 0;
 		$this->assertSame(['/24', '', '', ''], self::now(self::row()));
-		self::now(self::row());
-		$this->assertCount(1, $this->asked, 'and Core is not asked again for it');
+		self::now(self::row([7 => '192.0.2.12']));
+		$this->assertCount(1, $this->asked, 'and Core is not asked again: each call may wait for its whole timeout');
+	}
+
+	/** A damaged row, whose address Core would refuse together with every other row of the request. */
+	public function testARowWithoutAnAddressIsNotAskedAbout(): void
+	{
+		$this->answers['192.0.2.11'] = ['listed' => FALSE];
+		$rows = [self::row(), self::row([7 => '']), self::row([7 => '192.0.2'])];
+		pfb_ip_prefetch(array_map(static fn (array $row): array => pfb_ip_render_query($row)['ask'], $rows));
+		$this->assertSame(['192.0.2.11'], array_column($this->asked[0], 'address'));
+		$this->assertSame('Not listed!', self::now($rows[0])[1]);
+		$this->assertSame('', self::now($rows[1])[1], 'it shows what was logged');
+		$this->assertCount(1, $this->asked);
 	}
 
 	public function testACrowdsecDropIsNotLookedUp(): void

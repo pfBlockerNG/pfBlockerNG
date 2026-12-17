@@ -19,29 +19,31 @@ type Logged struct {
 // Current is what holds that address now: Listed, the same entry of the same feed; else the feed that does and its entry, both ""
 // when none does.
 type Current struct {
-	Listed      bool
-	Feed, Entry string
+	Listed bool   `json:"listed"`
+	Feed   string `json:"feed"`
+	Entry  string `json:"entry"`
 }
 
-// Check compares a row with the lists as they are published now.
+// Check compares a row with the lists as they are published now, in the order attribute looks: of what it just named, Listed is true.
 func (l *Log) Check(row Logged) Current {
 	x := l.index()
-	tables := []*table{x.classes[row.Action], x.native}
+	addresses := []*table{x.native, x.classes[row.Action]}
+	networks := []*table{x.classes[row.Action], x.native}
 	feed := row.Feed
 	if _, category, et := strings.Cut(row.Feed, ":"); et {
-		tables, feed = []*table{x.et}, category
+		addresses, networks, feed = []*table{x.et}, []*table{x.et}, category
 	} else if ofContinent(row.List) {
-		tables = []*table{x.country()}
+		networks = []*table{x.country()}
 	}
-	if slices.ContainsFunc(tables, func(t *table) bool { return t.has(feed, row.Entry) }) {
+	if slices.ContainsFunc(slices.Concat(addresses, networks), func(t *table) bool { return t.has(feed, row.Entry) }) {
 		return Current{Listed: true}
 	}
-	for _, t := range slices.Backward(tables) { // as attribute has it: a native list that holds the address itself comes first
+	for _, t := range addresses {
 		if name := t.exact(row.Address); name != "" {
 			return Current{Feed: name, Entry: row.Address.String()}
 		}
 	}
-	for _, t := range tables {
+	for _, t := range networks {
 		if name, network := t.network(row.Address); name != "" {
 			return Current{Feed: name, Entry: network.String()}
 		}

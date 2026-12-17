@@ -25,7 +25,6 @@ final class StatsGeneratedCsvCleanupTest extends TestCase
 		$script = '<?php function unlink_if_exists($file) { if (file_exists($file)) { unlink($file); } }'
 			. ' function rmdir_recursive($path) {}'
 			. ' $pfb = ' . var_export([
-				'asn_cache' => $dir . '/asn', 'ip_cache' => $dir . '/ip',
 				'dnsbl_cache' => $dir . '/dnsbl', 'dbdir' => $dir, 'outpostdir' => $dir,
 			], TRUE) . '; ' . $cleanup;
 		try {

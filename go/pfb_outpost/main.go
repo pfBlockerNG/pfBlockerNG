@@ -357,7 +357,7 @@ func (s *supervisor) proxy() http.Handler {
 				if l == nil {
 					return nil, errCoreDown
 				}
-				conn, err := link.Dial(ctx, l, c.uid)
+				conn, err := link.Dial(l, c.uid)
 				if err != nil {
 					return nil, err
 				}
@@ -407,9 +407,7 @@ func (s *supervisor) callCore(ctx context.Context, method string, body []byte) (
 		return 0, errCoreDown
 	}
 	c := http.Client{Transport: &http.Transport{DisableKeepAlives: true,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return link.Dial(ctx, l, uint32(os.Getuid()))
-		}}}
+		DialContext: func(context.Context, string, string) (net.Conn, error) { return link.Dial(l, uint32(os.Getuid())) }}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://pfb-core/v1/"+method, bytes.NewReader(body))
 	if err != nil {
 		return 0, err
