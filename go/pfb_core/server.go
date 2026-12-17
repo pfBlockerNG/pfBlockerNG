@@ -76,7 +76,7 @@ func newError(code, message string, fields ...fieldError) *apiError {
 }
 
 // method is one API method. params is the request body, a JSON object; mutating methods carry a requestId in it and
-// run at most once per requestId (replay.go). Only the privileged uid is served.
+// run at most once per requestId (replay.go). Only the admitted uids are served.
 type method struct {
 	mutating bool
 	call     func(ctx context.Context, params []byte) (any, error)

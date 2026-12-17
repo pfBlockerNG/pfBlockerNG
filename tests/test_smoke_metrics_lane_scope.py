@@ -20,7 +20,7 @@ from tests.smoke import test_smoke_metrics as metrics
 _STOPPED_CORE = """\
 pfb_outpost: 2026/12/10 22:26:54 serving the API on /var/run/pfb_core/api.sock
 pfb_core: 2026/12/10 22:26:54 settings: adapter revision 2147249526766322
-pfb_core: 2026/12/10 22:26:54 serving API v1 on the Outpost's link for uid 0
+pfb_core: 2026/12/10 22:26:54 serving API v1 on the Outpost's link for uids [0]
 pfb_core: 2026/12/10 22:27:00 the metrics lane skips its runs: the package is disabled or the export is off
 pfb_core: 2026/12/10 22:27:01 stopped
 pfb_outpost: 2026/12/10 22:27:01 stopped
@@ -28,7 +28,7 @@ pfb_outpost: 2026/12/10 22:27:01 stopped
 _RUNNING_CORE = """\
 pfb_outpost: 2026/12/10 22:27:07 serving the API on /var/run/pfb_core/api.sock
 pfb_core: 2026/12/10 22:27:08 settings: adapter revision 2506103624016835
-pfb_core: 2026/12/10 22:27:08 serving API v1 on the Outpost's link for uid 0
+pfb_core: 2026/12/10 22:27:08 serving API v1 on the Outpost's link for uids [0]
 """
 _SKIP = "pfb_core: 2026/12/10 22:28:00 the metrics lane skips its runs: the package is disabled or the export is off\n"
 _RUNS = "pfb_core: 2026/12/10 22:29:00 the metrics lane runs again: the package is enabled and the export is on\n"

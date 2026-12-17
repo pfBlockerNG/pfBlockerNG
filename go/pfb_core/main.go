@@ -96,8 +96,9 @@
 //	                    Outpost runs it as root before Core first runs as its own user, which cannot rename out of root's
 //	                    folders. Every other flag is ignored; no socket, nothing served. It holds the state directory's lock,
 //	                    so it moves nothing while a Core runs
-//	--allow-uid UID     a privileged caller's uid, read from the kernel's credential of each connection (default 0, root);
-//	                    repeat it to admit several, each with the same rights (#4785)
+//	--allow-uid UID     a privileged caller's uid (default 0, root), matched against the kernel's credential of each socket
+//	                    connection or, on the Outpost's link, the uid the Outpost hands over with each connection; repeat
+//	                    it to admit several, each with the same rights (#4785)
 //	--dns-host          Core hosts pfB-DNS (#4448), serving what its settings and the platform document say (the Outpost's, or
 //	                    dns_platform.json in the state directory), ACL included, from <state-dir>/dnsbl.snapshot, on the sockets
 //	                    and with the certificate the Outpost hands it; without --jobs-fd Core binds the
