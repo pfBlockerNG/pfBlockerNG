@@ -42,6 +42,7 @@ func TestAppSecStatusWithoutVerdictIsFailure(t *testing.T) {
 		{"500 is a failure", http.StatusInternalServerError, "", failOpen, failClosed},
 		{"502 is a failure", http.StatusBadGateway, "", failOpen, failClosed},
 		{"503 is a failure", http.StatusServiceUnavailable, "", failOpen, failClosed},
+		{"a 5xx carrying an action is still a failure", http.StatusInternalServerError, `{"action":"ban"}`, failOpen, failClosed},
 		{"a 4xx carrying an action keeps it", http.StatusTooManyRequests, `{"action":"captcha"}`,
 			want{remediation: "captcha", origin: "appsec", blocked: true}, want{remediation: "captcha", origin: "appsec", blocked: true}},
 		{"a 4xx carrying allow allows", http.StatusTooManyRequests, `{"action":"allow"}`, allow, allow},
