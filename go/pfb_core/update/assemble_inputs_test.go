@@ -119,7 +119,7 @@ func TestTheParseModeAndTheICANNTLDsReachTheDNSBLStage(t *testing.T) {
 		fx := newLoopFixture(t)
 		fx.settings["ingest"]["dnsblParseMode"] = mode
 		fx.reply(t)
-		touch(t, filepath.Join(fx.pkg, "dnsbl_psl"), "// ===BEGIN ICANN DOMAINS===\ncom\n*.np\n// ===END ICANN DOMAINS===\n")
+		touch(t, filepath.Join(fx.share, "dnsbl_psl"), "// ===BEGIN ICANN DOMAINS===\ncom\n*.np\n// ===END ICANN DOMAINS===\n")
 		u := fx.updater(t, manual())
 		if err := u.snapshot(); err != nil {
 			t.Fatal(err)
@@ -140,7 +140,7 @@ func TestTheParseModeAndTheICANNTLDsReachTheDNSBLStage(t *testing.T) {
 func TestAnUnreadablePSLIsLoggedWithItsError(t *testing.T) {
 	fx := newLoopFixture(t)
 	fx.reply(t)
-	os.Remove(filepath.Join(fx.pkg, "dnsbl_psl"))
+	os.Remove(filepath.Join(fx.share, "dnsbl_psl"))
 	u := fx.updater(t, manual())
 	if err := u.snapshot(); err != nil {
 		t.Fatal(err)

@@ -165,7 +165,7 @@ func (f *e2eFeeds) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // corpus README lists. A key the Loop does not know is left out.
 func e2eLoop(t *testing.T, root, self string) *Loop {
 	t.Helper()
-	pkg, err := filepath.Abs("../../../src/usr/local/pkg/pfblockerng/core/share")
+	share, err := filepath.Abs("../../../src/usr/local/pkg/pfblockerng/core/share")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func e2eLoop(t *testing.T, root, self string) *Loop {
 		"dbDir":         db,
 		"geoipShareDir": filepath.Join(root, "usr/local/share/pfb_core/geoip"),
 		"ccDir":         filepath.Join(root, "usr/local/share/pfb_core/geoip/cc"),
-		"shareDir":      pkg,
+		"shareDir":      share,
 	})
 	var loop Loop
 	if err := json.Unmarshal(paths, &loop); err != nil {

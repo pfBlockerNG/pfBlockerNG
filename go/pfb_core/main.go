@@ -427,9 +427,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			logger.Printf("cannot find Core's own install for the Update loop: %v", err)
 			return 1
 		}
+		share := filepath.Join(filepath.Dir(filepath.Dir(exe)), "share") // <core>/bin/pfb-core: <core>/share
 		loop = &update.Loop{SettingsCmd: *backendCmd, SettingsFile: settingsFile, ResourceDir: resourceDir, FeedLocalDirs: feed.LocalDirs, ScriptDirs: feed.ScriptDirs,
 			RsyncBin: feed.RsyncBin, MainLog: mainLog, DBDir: dbDir, GeoIPDir: geoipDir,
-			CCDir: ccDir, LogDir: logDir, ShareDir: filepath.Join(filepath.Dir(filepath.Dir(exe)), "share"), ASNTable: asnTable, Zoneinfo: *zoneinfo, UserAgent: feed.UserAgent}
+			CCDir: ccDir, LogDir: logDir, ShareDir: share, ASNTable: asnTable, Zoneinfo: *zoneinfo, UserAgent: feed.UserAgent}
 	}
 	// The CrowdSec bouncer: it runs whenever the settings ask for it (#4303 slice C), and answers the SPOA listener while it does
 	bouncerLog := func(level slog.Leveler) slog.Handler { return syslogport.CrowdSec(level, stderr) }

@@ -33,10 +33,11 @@ type Loop struct {
 	FeedLocalDirs []string `json:"feedLocalDirs,omitempty"`
 	ScriptDirs    []string `json:"scriptDirs,omitempty"`
 	RsyncBin      string   `json:"rsyncBin,omitempty"`
-	// Retired (#4322, #4452) and ignored: a receipt written before then still carries them, and one Core refuses blocks every
-	// later Update. ponytail: drop with the 4.0 migration.
+	// Retired (#4322, #4452, #4454) and ignored: a receipt written before then still carries them, and one Core refuses
+	// blocks every later Update. ponytail: drop with the 4.0 migration.
 	HookDir       string `json:"hookDir,omitempty"`
 	PythonWrapper string `json:"pythonWrapper,omitempty"`
+	PkgDir        string `json:"pkgDir,omitempty"`
 	MainLog       string `json:"mainLog,omitempty"` // the package's main log the loop's lines are appended to; empty: none
 	// The package's folders the stages work in: the database folder ($pfb['dbdir']: the class folders deny, permit, match
 	// and native, original for IP feeds and baselines, dnsbl for DNSBL feeds, the Blacklist providers), the GeoIP share

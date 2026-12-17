@@ -9,7 +9,7 @@ use PHPUnit\Framework\TestCase;
  *
  * The defect: the validator admitted any file whose dirname was ANY logtype's
  * logdir, ignoring each logtype's own 'ext' filename whitelist and its
- * 'clear'/'download' capability flags. '/usr/local/pkg/pfblockerng/' is a
+ * 'clear'/'download' capability flags. '/usr/local/pkg/pfblockerng/' (Core's share since #4454) was a
  * whitelisted logdir (dnsbl_psl / dnsbl_safe, both clear => FALSE), so a holder
  * of the grantable WebCfg pfBlockerNG privilege could clear= (unlink) or
  * download= (read) package source such as pfblockerng.inc.
@@ -63,13 +63,13 @@ final class LogValidateFilepathTest extends TestCase
 				'clear'    => FALSE,
 			],
 			'dnsbl_psl' => [
-				'logdir'   => '/usr/local/pkg/pfblockerng/',
+				'logdir'   => '/usr/local/pkg/pfblockerng/core/share/',
 				'ext'      => ['dnsbl_psl'],
 				'download' => TRUE,
 				'clear'    => FALSE,
 			],
 			'dnsbl_safe' => [
-				'logdir'   => '/usr/local/pkg/pfblockerng/',
+				'logdir'   => '/usr/local/pkg/pfblockerng/core/share/',
 				'ext'      => ['pfb_dnsbl*.conf'],
 				'download' => TRUE,
 				'clear'    => FALSE,
@@ -110,7 +110,7 @@ final class LogValidateFilepathTest extends TestCase
 	public function testDownloadOfPackageSourceUnderWhitelistedDirIsRejected(): void
 	{
 		$this->assertFalse(
-			pfb_validate_filepath('/usr/local/pkg/pfblockerng/pfblockerng.inc', $this->logtypes(), 'download'),
+			pfb_validate_filepath('/usr/local/pkg/pfblockerng/core/share/pfblockerng.inc', $this->logtypes(), 'download'),
 			'download of pfblockerng.inc must be rejected: it matches no pkg-dir logtype ext whitelist'
 		);
 	}
@@ -118,7 +118,7 @@ final class LogValidateFilepathTest extends TestCase
 	public function testClearOfPackageSourceUnderWhitelistedDirIsRejected(): void
 	{
 		$this->assertFalse(
-			pfb_validate_filepath('/usr/local/pkg/pfblockerng/pfblockerng.inc', $this->logtypes(), 'clear'),
+			pfb_validate_filepath('/usr/local/pkg/pfblockerng/core/share/pfblockerng.inc', $this->logtypes(), 'clear'),
 			'clear (unlink) of pfblockerng.inc must be rejected: no pkg-dir logtype allows it'
 		);
 	}
@@ -126,7 +126,7 @@ final class LogValidateFilepathTest extends TestCase
 	public function testLoadOfPackageSourceUnderWhitelistedDirIsRejected(): void
 	{
 		$this->assertFalse(
-			pfb_validate_filepath('/usr/local/pkg/pfblockerng/pfblockerng.inc', $this->logtypes(), 'load'),
+			pfb_validate_filepath('/usr/local/pkg/pfblockerng/core/share/pfblockerng.inc', $this->logtypes(), 'load'),
 			'ajax load of pfblockerng.inc must be rejected: it matches no pkg-dir logtype ext whitelist'
 		);
 	}
@@ -138,7 +138,7 @@ final class LogValidateFilepathTest extends TestCase
 		// The file itself IS the dnsbl_psl logtype's own file (download works,
 		// below) -- but that logtype carries clear => FALSE.
 		$this->assertFalse(
-			pfb_validate_filepath('/usr/local/pkg/pfblockerng/dnsbl_psl', $this->logtypes(), 'clear'),
+			pfb_validate_filepath('/usr/local/pkg/pfblockerng/core/share/dnsbl_psl', $this->logtypes(), 'clear'),
 			'clear of dnsbl_psl must be rejected: its logtype has clear => FALSE'
 		);
 	}
@@ -159,7 +159,7 @@ final class LogValidateFilepathTest extends TestCase
 	public function testDownloadOfDnsblPslFileIsAllowedByItsOwnLogtype(): void
 	{
 		$this->assertTrue(
-			pfb_validate_filepath('/usr/local/pkg/pfblockerng/dnsbl_psl', $this->logtypes(), 'download'),
+			pfb_validate_filepath('/usr/local/pkg/pfblockerng/core/share/dnsbl_psl', $this->logtypes(), 'download'),
 			'download of dnsbl_psl must pass: its own logtype matches and allows download'
 		);
 	}
@@ -216,7 +216,7 @@ final class LogValidateFilepathTest extends TestCase
 			'load must pass on etiprep despite clear => FALSE: load carries no flag'
 		);
 		$this->assertTrue(
-			pfb_validate_filepath('/usr/local/pkg/pfblockerng/dnsbl_psl', $this->logtypes(), 'load'),
+			pfb_validate_filepath('/usr/local/pkg/pfblockerng/core/share/dnsbl_psl', $this->logtypes(), 'load'),
 			'load must pass on dnsbl_psl despite clear => FALSE: load carries no flag'
 		);
 	}
@@ -224,7 +224,7 @@ final class LogValidateFilepathTest extends TestCase
 	public function testDownloadOfSafeSearchConfIsAllowedByItsGlobPattern(): void
 	{
 		$this->assertTrue(
-			pfb_validate_filepath('/usr/local/pkg/pfblockerng/pfb_dnsbl.conf', $this->logtypes(), 'download'),
+			pfb_validate_filepath('/usr/local/pkg/pfblockerng/core/share/pfb_dnsbl.conf', $this->logtypes(), 'download'),
 			'download of pfb_dnsbl.conf must pass: it matches dnsbl_safe\'s pfb_dnsbl*.conf pattern'
 		);
 	}

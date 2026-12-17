@@ -41,8 +41,9 @@ LOG_DIR = "/var/log/pfblockerng"
 # A path outside every logtype tuple; the handler must refuse it.
 EVIL_PATH = "/etc/passwd"
 
-# The validator binds the pkg-dir logtypes to exact extension patterns and their
-# capability flags, so package source must reject while dnsbl_psl still downloads.
+# Package source sits in no logtype's folder since the PSL moved into Core's
+# install (#4454), so it must reject while dnsbl_psl still downloads. The
+# per-logtype extension patterns are pinned by LogValidateFilepathTest.
 PKG_DIR = "/usr/local/pkg/pfblockerng"
 PKG_SOURCE = f"{PKG_DIR}/pfblockerng.inc"
 DNSBL_PSL_FILE = f"{PKG_DIR}/core/share/dnsbl_psl"  # issue #4454: the PSL ships in Core's install
