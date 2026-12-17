@@ -278,7 +278,7 @@ func (c *appSecClient) evaluate(ctx context.Context, ip netip.Addr, r httpReques
 	if resp.StatusCode == http.StatusOK {
 		return spoaDecision{Remediation: "bypass"}, nil
 	}
-	if resp.StatusCode < 400 || resp.StatusCode >= 500 { // a redirect or a server error, whatever its body says
+	if resp.StatusCode < 400 || resp.StatusCode >= 500 { // whatever the body says: only 200, 403 or a 4xx naming an action is an answer
 		return c.onFailure(&httpStatusError{code: resp.StatusCode})
 	}
 	var parsed appSecResponse
