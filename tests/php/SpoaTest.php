@@ -32,8 +32,8 @@ final class SpoaTest extends TestCase
 	}
 
 	/**
-	 * #4303 slice D: one agent (var-prefix pfb), one message, one backend and one SPOE file answer both checks; CrowdSec's
-	 * variables are txn.pfb.crowdsec.*, and pfBlockerNG's deny comes before CrowdSec's.
+	 * #4303 slice D: one agent (var-prefix pfb), one backend and one SPOE file answer both checks; CrowdSec's variables are
+	 * txn.pfb.crowdsec.*, and one remediation (#4767) carries the answer of both.
 	 */
 	public function testHaproxySnippetDeclaresOneAgentForBothChecks(): void
 	{
@@ -47,11 +47,7 @@ final class SpoaTest extends TestCase
 		$this->assertStringContainsString('server pfb-core 127.0.0.1:10090 check', $tcp['haproxy_backend']);
 		$this->assertSame(1, substr_count($tcp['haproxy_frontend'], 'filter spoe '), $tcp['haproxy_frontend']);
 		$this->assertSame(1, substr_count($tcp['haproxy_frontend'], 'send-spoe-group '), $tcp['haproxy_frontend']);
-		$pfbDeny = strpos($tcp['haproxy_frontend'], 'var(txn.pfb.blocked) -m bool');
-		$csDeny = strpos($tcp['haproxy_frontend'], 'var(txn.pfb.crowdsec.remediation) -m str ban');
-		$this->assertIsInt($pfbDeny, $tcp['haproxy_frontend']);
-		$this->assertIsInt($csDeny, $tcp['haproxy_frontend']);
-		$this->assertLessThan($csDeny, $pfbDeny, "pfBlockerNG's deny comes before CrowdSec's");
+		$this->assertSame(2, substr_count($tcp['haproxy_frontend'], 'var(txn.pfb.remediation) -m str ban'), 'the ban page and the plain answer');
 		$this->assertStringNotContainsString('txn.crowdsec.', implode("\n", $tcp));
 		$this->assertStringNotContainsString('var(txn.pfb.error)', $tcp['haproxy_frontend']);
 
@@ -89,13 +85,13 @@ final class SpoaTest extends TestCase
 	{
 		foreach ([pfb_spoa_haproxy_snippets(), pfb_spoa_haproxy_snippets('127.0.0.1:10090', TRUE, '2s', 'deny')] as $snippets) {
 			$this->assertSame(1, preg_match('/^spoe-agent .*\n(?:    .*\n)*/m', $snippets['spoe'], $agent), $snippets['spoe']);
-			$this->assertMatchesRegularExpression('/^    groups pfb-check$/m', $agent[0]);
+			$this->assertMatchesRegularExpression('/^    groups pfb-check(?: pfb-check-body)?$/m', $agent[0]);
 			$this->assertStringNotContainsString('messages ', $agent[0], 'a message without an event is served through its group only');
 			$this->assertStringContainsString("\nspoe-group pfb-check\n    messages pfb-check\n", $snippets['spoe']);
 			$this->assertStringEndsWith("\n", $snippets['spoe'], 'HAProxy refuses a file whose last line has no newline');
 
 			$active = preg_replace('/^#.*\n?/m', '', $snippets['haproxy_frontend']);
-			$this->assertStringContainsString("http-request send-spoe-group pfb pfb-check\n", (string) $active);
+			$this->assertStringContainsString('http-request send-spoe-group pfb pfb-check', (string) $active);
 			$this->assertDoesNotMatchRegularExpression('/ (?:if|unless) (?!\{ )/', (string) $active, 'a named ACL that nothing declares');
 		}
 	}
@@ -107,6 +103,94 @@ final class SpoaTest extends TestCase
 			"filter spoe engine pfb config /usr/local/etc/spoe-pfb.conf\n",
 			pfb_spoa_haproxy_snippets()['haproxy_frontend']
 		);
+	}
+
+	/**
+	 * #4767: the snippets answer like CrowdSec's own HAProxy bouncer: one remediation (txn.pfb.remediation) serves the ban page, the
+	 * captcha page with its cookie and redirect, or a plain answer to a client that does not ask for HTML. AppSec and the captcha
+	 * send the request's method, URL, version, headers and TLS flag, and its body up to 51,200 bytes.
+	 */
+	public function testHaproxySnippetsServeTheRemediationLikeCrowdSecsBouncer(): void
+	{
+		$pages = '/usr/local/pkg/pfblockerng/haproxy/';
+		$lists = pfb_spoa_haproxy_snippets('127.0.0.1:10090');
+		$this->assertStringContainsString("spoe-message pfb-check\n    args src-ip=src\n", $lists['spoe'], 'the lists alone need the address only');
+		$this->assertStringContainsString("lf-file {$pages}ban.html if { var(txn.pfb.remediation) -m str ban } { req.hdr(Accept) -m sub text/html }\n", $lists['haproxy_frontend']);
+		$this->assertStringContainsString('string "Forbidden\n" if { var(txn.pfb.remediation) -m str ban }', $lists['haproxy_frontend']);
+		foreach (['captcha', 'http-buffer-request', 'txn.pfb.blocked', 'pfb-check-body'] as $absent) {
+			$this->assertStringNotContainsString($absent, $lists['haproxy_frontend'] . $lists['spoe'], "lists only: no {$absent}");
+		}
+		$this->assertStringNotContainsString('tune.bufsize', $lists['haproxy_backend']);
+
+		$http = 'method=method url=url version=req.ver headers=req.hdrs ssl=ssl_fc';
+		foreach ([[TRUE, FALSE], [FALSE, TRUE], [TRUE, TRUE]] as [$appsec, $captcha]) {
+			$s = pfb_spoa_haproxy_snippets('127.0.0.1:10090', $appsec, '500ms', 'passthrough', $captcha);
+			$label = 'appsec=' . var_export($appsec, TRUE) . ' captcha=' . var_export($captcha, TRUE);
+			$this->assertMatchesRegularExpression('/^    groups pfb-check pfb-check-body$/m', $s['spoe'], $label);
+			$this->assertStringContainsString("spoe-message pfb-check\n    args src-ip=src {$http}\n", $s['spoe'], $label);
+			$this->assertStringContainsString("spoe-message pfb-check-body\n    args src-ip=src {$http} body=req.body\n", $s['spoe'], $label);
+			$this->assertStringContainsString("\nspoe-group pfb-check-body\n    messages pfb-check-body\n", $s['spoe'], $label);
+			$this->assertStringContainsString("tune.bufsize 65536\n", $s['haproxy_backend'], $label);
+			$this->assertStringContainsString("option http-buffer-request\n", $s['haproxy_frontend'], $label);
+			$this->assertStringContainsString('http-request send-spoe-group pfb pfb-check-body if { req.body_size -m int le 51200 } || !{ req.body_size -m found }', $s['haproxy_frontend'], $label);
+			$this->assertStringContainsString('http-request send-spoe-group pfb pfb-check if { req.body_size -m int gt 51200 }', $s['haproxy_frontend'], $label);
+			$this->assertSame($captcha, str_contains($s['haproxy_frontend'], "lf-file {$pages}captcha.html if { var(txn.pfb.remediation) -m str captcha } { req.hdr(Accept) -m sub text/html }"), $label);
+			$this->assertSame($captcha, str_contains($s['haproxy_frontend'], 'http-request redirect code 302 location %[var(txn.pfb.redirect)] if { var(txn.pfb.redirect) -m found }'), $label);
+			$this->assertSame($captcha, str_contains($s['haproxy_frontend'], 'http-after-response add-header Set-Cookie %[var(txn.pfb.captcha_cookie)] if { var(txn.pfb.captcha_cookie) -m found }'), $label);
+			$this->assertStringNotContainsString('set-header Set-Cookie', $s['haproxy_frontend'], "{$label}: the application's own cookies are kept");
+			$this->assertSame(1, preg_match('/timeout processing (\d+)ms/', $s['spoe'], $processing), $label);
+			$this->assertGreaterThanOrEqual($captcha ? 3250 : 750, (int) $processing[1], "{$label}: the check covers the provider's 3-second answer");
+
+			$active = (string) preg_replace('/^#.*\n?/m', '', $s['haproxy_frontend']);
+			$this->assertDoesNotMatchRegularExpression('/ (?:if|unless|\|\|) (?!!?\{ )/', $active, "{$label}: a named ACL that nothing declares");
+			$this->assertStringEndsWith("\n", $s['spoe'], $label);
+		}
+
+		$root = dirname(__DIR__, 2) . '/src';
+		$this->assertFileExists("{$root}{$pages}ban.html");
+		$captchaPage = (string) file_get_contents("{$root}{$pages}captcha.html");
+		foreach (['captcha_frontend_js', 'captcha_frontend_key', 'captcha_site_key'] as $var) {
+			$this->assertStringContainsString("%[var(txn.pfb.{$var})]", $captchaPage, "the captcha page reads txn.pfb.{$var}");
+		}
+		$this->assertMatchesRegularExpression('/<form method="post"[^>]*>/', $captchaPage, 'the answer is posted to the same URL');
+		$this->assertStringContainsString('<input type="hidden" name="pfb_captcha_page" value="1">', $captchaPage, 'Core tells its own form from an application\'s');
+	}
+
+	/**
+	 * HAProxy reads each page with lf-file as a log-format string (#4767): every per cent sign is either doubled or starts one of
+	 * Core's variables, or HAProxy refuses the whole configuration.
+	 */
+	public function testThePagesAreHaproxyLogFormat(): void
+	{
+		$root = dirname(__DIR__, 2) . '/src' . PFB_SPOA_HAPROXY_PAGES;
+		foreach (['ban.html', 'captcha.html'] as $page) {
+			$text = str_replace('%%', '', (string) file_get_contents($root . $page));
+			$stray = preg_replace('/%\[var\(txn\.pfb\.[a-z_]+\)\]/', '', $text);
+			$this->assertStringNotContainsString('%', (string) $stray, "{$page}: a per cent sign HAProxy cannot read");
+		}
+	}
+
+	/**
+	 * A frontend copied before the captcha provider was set has no captcha lines, while Core already answers captcha and redirect
+	 * (#4767): its last request rule refuses every remediation but allow, and a redirect, so such a request never reaches the backend.
+	 */
+	public function testTheFrontendRefusesWhatItDoesNotServe(): void
+	{
+		$last = 'http-request deny deny_status 403 if { var(txn.pfb.remediation) -m found } !{ var(txn.pfb.remediation) -m str allow } '
+		    . '|| { var(txn.pfb.redirect) -m found }';
+		foreach ([[FALSE, FALSE], [TRUE, FALSE], [FALSE, TRUE], [TRUE, TRUE]] as [$appsec, $captcha]) {
+			$s = pfb_spoa_haproxy_snippets('127.0.0.1:10090', $appsec, '200ms', 'passthrough', $captcha);
+			preg_match_all('/^http-request .*$/m', $s['haproxy_frontend'], $rules);
+			$this->assertSame($last, end($rules[0]), "AppSec {$appsec}, captcha {$captcha}");
+		}
+	}
+
+	/** AppSec answers first, then Core may ask the captcha provider: HAProxy waits for both (#4767). */
+	public function testTheCheckWaitsForAppSecThenTheCaptchaProvider(): void
+	{
+		$s = pfb_spoa_haproxy_snippets('127.0.0.1:10090', TRUE, '2s', 'passthrough', TRUE);
+		$this->assertSame(1, preg_match('/timeout processing (\d+)ms/', $s['spoe'], $processing));
+		$this->assertGreaterThan(2000 + PFB_SPOA_CAPTCHA_VERIFY_MS, (int) $processing[1]);
 	}
 
 	/** One read-only field per destination, each naming where its text goes; none is submitted on Save, and nothing follows it (#4763). */
@@ -195,5 +279,21 @@ final class SpoaTest extends TestCase
 		$this->assertSame(42, $st['spoa']['lookups']);
 		$this->assertSame(7, $st['spoa']['blocked']);
 		$this->assertSame(35, $st['spoa']['appsec_lookups']);
+	}
+
+	/** #4767: the captchas served and solved reach the status. */
+	public function testCaptchaCountersReachTheStatus(): void
+	{
+		$status = [
+			'version' => '0.1.0', 'start_time' => 1000, 'update_frequency_seconds' => 10, 'updated_at' => 1010, 'last_pull' => 1010,
+			'last_error_time' => 0, 'last_error' => '', 'lapi_requests' => 5, 'lapi_errors' => 0,
+			'banned'  => ['ipv4' => ['total' => 0, 'origins' => []], 'ipv6' => ['total' => 0, 'origins' => []]],
+			'dropped' => ['ipv4' => ['packets' => 0, 'bytes' => 0], 'ipv6' => ['packets' => 0, 'bytes' => 0]],
+			'spoa'    => ['enabled' => TRUE, 'appsec_enabled' => FALSE, 'lookups' => 9, 'blocked' => 4, 'captcha_served' => 6, 'captcha_solved' => 2],
+		];
+		$st = pfb_crowdsec_status(static fn (string $method, array $params): array
+			=> ['status' => 200, 'body' => ['running' => TRUE, 'status' => $status], 'error' => NULL]);
+		$this->assertIsArray($st);
+		$this->assertSame([6, 2], [$st['spoa']['captcha_served'], $st['spoa']['captcha_solved']]);
 	}
 }

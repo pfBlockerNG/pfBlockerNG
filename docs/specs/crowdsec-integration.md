@@ -813,3 +813,22 @@ only; throttle stays out). It settles #4390 case 2 by enforcing captchas.
 - **Still out of scope:** CrowdSec's redirect remediation and AppSec's JavaScript challenge, per-host settings, custom page
   templates and the ban page's contact link, custom captcha providers, geo and country decisions, the connection-time
   (`crowdsec-tcp`) message, and a configurable cookie lifetime. A site that needs one runs CrowdSec's own bouncer as before.
+
+## Amendment 2026-12-17 — review of #4767: AppSec past the captcha, frame size, cookie header
+
+- **AppSec past the captcha.** As in CrowdSec's bouncer, a client whose `passed` cookie lets it through a captcha still
+  goes to AppSec, and AppSec's answer decides the request. The request that answers the captcha does not: HAProxy redirects
+  it, and it reaches no application. A client let through is not counted as blocked.
+- **Frame size.** Core's SPOA takes frames of up to 64 KiB, the size `tune.bufsize 65536` gives HAProxy's, so the headers
+  and a body of up to 51,200 bytes reach Core in one frame.
+- **Cookie header.** The frontend adds the captcha's `Set-Cookie` with `http-after-response add-header`, so the
+  application's own cookies on the same response are kept.
+- **Timeout.** The `processing` timeout covers AppSec's answer and then the provider's, one after the other.
+- **Redirect target.** Core sets `txn.pfb.redirect` to the solved request's path and query, or `/` when that would lead to
+  another host (`//host`, an absolute URL's path that starts so), and HAProxy redirects to it.
+- **Site key.** The captcha page holds the site key in an attribute as it is, so it is 1 to 256 letters, digits, hyphens or
+  underscores: the settings refuse any other, and Core turns the captcha off (answers `ban`) for one.
+- **No pending cookie.** Owner decision of 2026-12-17: the captcha page sets no cookie, since a `pending` cookie decided
+  nothing (a posted answer is verified with or without it). Only a solved captcha sets `pfb_captcha`, holding its expiry
+  (24 hours) signed with the node-local key; any valid one lets the client through a captcha. This replaces the cookie's
+  status and id, and the 30-minute `pending` lifetime, of the amendment above.

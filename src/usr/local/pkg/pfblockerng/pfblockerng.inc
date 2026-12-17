@@ -11683,6 +11683,8 @@ function pfb_metrics_render(array $s): string {
 	$family('pfblockerng_crowdsec_spoa_appsec_lookups_total', 'HAProxy SPOA requests forwarded to CrowdSec AppSec.', $oneCsSpoa('appsec_lookups'));
 	$family('pfblockerng_crowdsec_spoa_appsec_blocked_total', 'HAProxy SPOA requests blocked by CrowdSec AppSec.', $oneCsSpoa('appsec_blocked'));
 	$family('pfblockerng_crowdsec_spoa_appsec_errors_total', 'CrowdSec AppSec evaluation errors or timeouts.', $oneCsSpoa('appsec_errors'));
+	$family('pfblockerng_crowdsec_spoa_captcha_served_total', 'HAProxy SPOA requests answered with the captcha page (#4767).', $oneCsSpoa('captcha_served'));
+	$family('pfblockerng_crowdsec_spoa_captcha_solved_total', 'Captchas solved through HAProxy SPOA (#4767).', $oneCsSpoa('captcha_solved'));
 
 	// Core's one listener, also while only CrowdSec uses it; the prefix count only with pfBlockerNG's lists on
 	$coreSpoa = is_array($s['spoa'] ?? NULL) ? $s['spoa'] : NULL;

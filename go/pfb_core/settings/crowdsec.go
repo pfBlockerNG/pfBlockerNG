@@ -16,5 +16,8 @@ func crowdSecProjection() Projection {
 		text("appsecUrl", ""),
 		text("appsecTimeout", "500ms"),
 		{Name: "appsecFailureAction", Type: TypeEnum, Default: "passthrough", Enum: []string{"passthrough", "deny"}},
+		{Name: "captchaProvider", Type: TypeEnum, Default: "", Enum: []string{"", "turnstile", "hcaptcha", "recaptcha"}},
+		text("captchaSiteKey", ""),
+		{Name: "captchaSecret", Type: TypeString, Default: "", Secret: true},
 	}}
 }

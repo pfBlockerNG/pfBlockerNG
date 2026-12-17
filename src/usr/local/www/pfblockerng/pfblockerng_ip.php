@@ -784,7 +784,7 @@ $section->addInput(new Form_Checkbox(
 	pfb_cfg_toggle_read($pconfig['spoa_enable'] ?? NULL) === PfbToggle::On,
 	'on'
 ))->setHelp('Expose a local HAProxy SPOP (SPOA) listener in <code>pfb-core</code> evaluating client IPs against an in-memory radix tree of pfBlockerNG IP lists (hot-swapped on feed updates with zero HAProxy reload) and, while <strong>CrowdSec</strong> is enabled, against its decisions and AppSec. '
-	. 'Returns <code>txn.pfb.blocked</code>, <code>txn.pfb.alias</code>, <code>txn.pfb.feed</code>, and <code>txn.pfb.action</code>, '
+	. 'Returns <code>txn.pfb.remediation</code> (ban, captcha or allow), which the frontend snippet serves, and <code>txn.pfb.blocked</code>, <code>txn.pfb.alias</code>, <code>txn.pfb.feed</code>, and <code>txn.pfb.action</code>, '
 	. 'and CrowdSec\'s <code>txn.pfb.crowdsec.remediation</code>, <code>txn.pfb.crowdsec.origin</code>, and <code>txn.pfb.crowdsec.scenario</code>.<br />'
 	. 'Enable it before you add the snippets below to HAProxy, and take them out of HAProxy before you disable it: with the AppSec failure action <strong>Deny</strong>, HAProxy answers 403 to every request while nothing listens.');
 
@@ -807,12 +807,14 @@ $section->addInput(new Form_Input(
 	. 'HAProxy may also pass an <code>alias</code> argument per message to narrow one frontend to a single alias.');
 
 $coreListen = ($pconfig['spoa_listen'] ?? '') !== '' ? (string) $pconfig['spoa_listen'] : PFB_CORE_SPOA_DEFAULT_LISTEN;
+$crowdsecOn = PfbConfig::read('crowdsec/enable') === PfbToggle::On;
 $spoaSnippets = pfb_spoa_haproxy_snippets(
 	$coreListen,
-	// AppSec's arguments only while CrowdSec answers the listener
-	PfbConfig::read('crowdsec/enable') === PfbToggle::On && (string) PfbConfig::read('crowdsec/appsec_url') !== '',
+	// AppSec's arguments and the captcha only while CrowdSec answers the listener
+	$crowdsecOn && (string) PfbConfig::read('crowdsec/appsec_url') !== '',
 	(string) PfbConfig::read('crowdsec/appsec_timeout') ?: PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT,
-	(string) PfbConfig::read('crowdsec/appsec_failure_action') ?: 'passthrough'
+	(string) PfbConfig::read('crowdsec/appsec_failure_action') ?: 'passthrough',
+	$crowdsecOn && pfb_crowdsec_captcha_configured()
 );
 foreach (pfb_spoa_haproxy_snippet_fields($spoaSnippets) as $title => $html) {
 	$section->addInput(new Form_StaticText($title, $html));

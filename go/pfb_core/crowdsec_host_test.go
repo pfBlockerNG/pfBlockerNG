@@ -63,8 +63,8 @@ func (f *fakeBouncer) Done() <-chan struct{} {
 	return f.done
 }
 func (f *fakeBouncer) FilterReloaded() { f.reloaded <- struct{}{} }
-func (f *fakeBouncer) CheckSPOA(_ context.Context, ip netip.Addr, _ spoa.Message, appSec bool) ([]spoa.Action, bool) {
-	return []spoa.Action{spoa.SetTxnVar("crowdsec.remediation", spoa.StringValue(fmt.Sprintf("%s %s %t", f.cfg.APIURL, ip, appSec)))}, true
+func (f *fakeBouncer) CheckSPOA(_ context.Context, ip netip.Addr, _ spoa.Message, listsBan bool) ([]spoa.Action, bool) {
+	return []spoa.Action{spoa.SetTxnVar("crowdsec.remediation", spoa.StringValue(fmt.Sprintf("%s %s %t", f.cfg.APIURL, ip, listsBan)))}, true
 }
 func (f *fakeBouncer) Status() *crowdsec.Status {
 	return &crowdsec.Status{LastError: f.cfg.APIURL}
@@ -110,7 +110,7 @@ func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *cs
 		}
 	}
 	h.host = &crowdSecHost{settings: st, logf: logf, ctx: ctx, retry: time.Millisecond, kick: make(chan struct{}, 1),
-		stopped: make(chan struct{}),
+		stopped: make(chan struct{}), captchaKeyFile: "/db/crowdsec_captcha.key",
 		start: func(cfg crowdsec.Config) (bouncer, error) {
 			h.mu.Lock()
 			failing := h.failing

@@ -32,16 +32,18 @@ pfb_global();
 $interfaces = get_configured_interface_with_descr();
 $settings = pfb_crowdsec_settings();
 $key_stored = $settings['api_key'] !== '';
+$captcha_secret_stored = $settings['captcha_secret'] !== '';
 
 $pconfig = array();
 foreach ($settings as $field => $value) {
 	$pconfig[$field] = $value instanceof PfbToggle ? $value->toStored() : $value;
 }
-unset($pconfig['api_key']);
+unset($pconfig['api_key'], $pconfig['captcha_secret']);
 
 $input_errors = array();
 if ($_POST && isset($_POST['save'])) {
-	$checked = pfb_crowdsec_validate($_POST, (string) $settings['api_key'], array_map('strval', array_keys($interfaces)));
+	$checked = pfb_crowdsec_validate($_POST, (string) $settings['api_key'], array_map('strval', array_keys($interfaces)),
+	    (string) $settings['captcha_secret'], (string) $settings['captcha_provider']);
 	$input_errors = $checked['errors'];
 	if (!$input_errors) {
 		pfb_crowdsec_save($checked['values']);
@@ -51,8 +53,8 @@ if ($_POST && isset($_POST['save'])) {
 			exit;
 		}
 	}
-	// Show what was posted again, for correction; never the key
-	$pconfig = array_diff_key($checked['values'], array('api_key' => ''));
+	// Show what was posted again, for correction; never the key or the captcha secret
+	$pconfig = array_diff_key($checked['values'], array('api_key' => '', 'captcha_secret' => ''));
 	$pconfig['rules_interfaces'] = implode(',', array_filter((array) ($_POST['rules_interfaces'] ?? array()), 'is_string'));
 }
 
@@ -170,7 +172,7 @@ $section->addInput(new Form_Input(
 	'text',
 	$pconfig['appsec_url'] ?? '',
 	['placeholder' => 'http://192.0.2.10:7422']
-))->setHelp('Optional CrowdSec Security Engine AppSec endpoint for L7 WAF inspection of requests not already blocked locally. It gets each request\'s method, host, URL and User-Agent, not its body or other headers. Leave blank for pure local IP/range remediation. '
+))->setHelp('Optional CrowdSec Security Engine AppSec endpoint for L7 WAF inspection of requests not already blocked locally. It gets each request\'s method, URL, HTTP version and headers, and its body up to 50 KiB, as CrowdSec\'s own HAProxy bouncer sends them. Leave blank for pure local IP/range remediation. '
 	. 'Used while CrowdSec is enabled and <strong>HAProxy SPOA</strong> is enabled on the <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP page</a>, whose HAProxy SPOA section also has the HAProxy snippets. Copy them again after enabling or disabling CrowdSec, or changing a setting of this section.');
 
 $section->addInput(new Form_Input(
@@ -188,6 +190,38 @@ $section->addInput(new Form_Select(
 	['passthrough' => gettext('Passthrough (fail-open, recommended)'), 'deny' => gettext('Deny (fail-closed)')]
 ))->setHelp('Action when the remote AppSec endpoint times out or is unreachable. <strong>Passthrough</strong> avoids 503 outages during Security Engine restarts.')
   ->setAttribute('style', 'width: auto');
+
+$form->add($section);
+
+// #4767: CrowdSec's captcha decisions, served through Core's SPOA as CrowdSec's own HAProxy bouncer serves them
+$section = new Form_Section('HAProxy Captcha');
+$section->addInput(new Form_Select(
+	'captcha_provider',
+	gettext('Captcha provider'),
+	$pconfig['captcha_provider'] ?? '',
+	['' => gettext('None (answer a captcha decision with a ban)')] + PFB_CROWDSEC_CAPTCHA_PROVIDERS
+))->setHelp('The service whose challenge a client under a CrowdSec captcha decision must solve. A solved challenge lets the client through '
+	. 'for 24 hours; a ban always wins. Captcha decisions never enter the firewall tables: the client has to reach HAProxy. '
+	. 'Used while <strong>HAProxy SPOA</strong> is enabled on the <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP page</a>. '
+	. 'After setting or clearing the provider, copy its three HAProxy snippets again, replace the SPOE file, the backend and the '
+	. 'frontend text in HAProxy with them, and apply HAProxy\'s configuration: only then does HAProxy serve the captcha.')
+  ->setAttribute('style', 'width: auto');
+
+$section->addInput(new Form_Input(
+	'captcha_site_key',
+	gettext('Captcha site key'),
+	'text',
+	$pconfig['captcha_site_key'] ?? ''
+))->setHelp('The public site key from the provider\'s dashboard.');
+
+$section->addInput(new Form_Input(
+	'captcha_secret',
+	gettext('Captcha secret'),
+	'password',
+	'',
+	['placeholder' => $captcha_secret_stored ? gettext('A secret is stored -- leave blank to keep it') : '', 'autocomplete' => 'new-password']
+))->setHelp('The provider\'s secret key, with which the firewall checks each answer. It is sent only to the provider, with each answer, and stays on this firewall: HA sync does not copy it. '
+	. ($captcha_secret_stored ? '<strong>A secret is stored.</strong> Leave blank on Save to keep it.' : 'No secret is stored.'));
 
 $form->add($section);
 

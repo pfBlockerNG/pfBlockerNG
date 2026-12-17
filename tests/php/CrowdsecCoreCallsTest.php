@@ -57,4 +57,20 @@ final class CrowdsecCoreCallsTest extends TestCase
 		$this->assertSame('no bouncer API key is stored on this node', pfb_crowdsec_off_reason());
 		$this->assertSame('', pfb_core_crowdsec_settings()['apiKey'], 'Core reads it as no key too');
 	}
+
+	/** The IP page sends the captcha snippet only with a provider, its site key and its secret all stored (#4767). */
+	public function testTheCaptchaIsConfiguredOnlyWithItsProviderAndBothKeys(): void
+	{
+		$all = ['captcha_provider' => 'turnstile', 'captcha_site_key' => 'site-key', 'captcha_secret' => 'secret'];
+		foreach ($all as $field => $value) {
+			config_set_path(self::SECTION . "/{$field}", $value);
+		}
+		$this->assertTrue(pfb_crowdsec_captcha_configured(), 'before-state: all three stored');
+
+		foreach (array_keys($all) as $missing) {
+			config_set_path(self::SECTION . "/{$missing}", '');
+			$this->assertFalse(pfb_crowdsec_captcha_configured(), "{$missing} missing");
+			config_set_path(self::SECTION . "/{$missing}", $all[$missing]);
+		}
+	}
 }

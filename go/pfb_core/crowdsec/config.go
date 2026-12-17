@@ -28,6 +28,10 @@ type Config struct {
 	AppSecURL           string
 	AppSecTimeout       string // "" is 500ms
 	AppSecFailureAction string // passthrough or deny; "" is passthrough
+	CaptchaProvider     string // turnstile, hcaptcha or recaptcha; "" (or a key missing): a captcha is answered ban
+	CaptchaSiteKey      string
+	CaptchaSecret       string
+	CaptchaKeyFile      string // the node's cookie signing key, made once
 
 	appSecTimeout time.Duration
 	level         slog.Level

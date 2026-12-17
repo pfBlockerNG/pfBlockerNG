@@ -311,6 +311,9 @@ class RequireConfigGatewaySniff implements Sniff
 		'installedpackages/pfblockerngcrowdsec/config/0/appsec_url',
 		'installedpackages/pfblockerngcrowdsec/config/0/appsec_timeout',
 		'installedpackages/pfblockerngcrowdsec/config/0/appsec_failure_action',
+		'installedpackages/pfblockerngcrowdsec/config/0/captcha_provider',
+		'installedpackages/pfblockerngcrowdsec/config/0/captcha_site_key',
+		'installedpackages/pfblockerngcrowdsec/config/0/captcha_secret',
 		// issue #3688: resolver VIP fields on package general config
 		'installedpackages/pfblockerng/config/0/pfb_dns_listen_vip',
 		'installedpackages/pfblockerng/config/0/pfb_dns_listen_vip_only',

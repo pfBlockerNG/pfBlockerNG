@@ -24,6 +24,11 @@
 const PFB_CORE_SPOA_DEFAULT_LISTEN = '127.0.0.1:10090';
 // Not under /var/etc/haproxy: pfSense's HAProxy package deletes that directory each time it writes its configuration (#4387).
 const PFB_SPOA_HAPROXY_SPOE_FILE = '/usr/local/etc/spoe-pfb.conf';
+// #4767: the ban and captcha pages the package ships, the largest body HAProxy sends with the request, and Core's limit on a
+// captcha provider's answer (go/pfb_core/crowdsec/captcha.go)
+const PFB_SPOA_HAPROXY_PAGES = '/usr/local/pkg/pfblockerng/haproxy/';
+const PFB_SPOA_HAPROXY_BODY_MAX = 51200;
+const PFB_SPOA_CAPTCHA_VERIFY_MS = 3000;
 const PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT = '500ms';
 const PFB_CROWDSEC_APPSEC_FAILURE_ACTIONS = ['passthrough', 'deny'];
 
@@ -118,8 +123,10 @@ function pfb_spoa_listen_address(): string {
 }
 
 /**
- * Build copyable HAProxy configuration snippets for Core's one SPOA listener (#4303): one agent (var-prefix pfb) and one message
- * answer pfBlockerNG's IP lists (txn.pfb.*) and CrowdSec (txn.pfb.crowdsec.*); pfBlockerNG's deny comes first.
+ * Build copyable HAProxy configuration snippets for Core's one SPOA listener (#4303): one agent (var-prefix pfb) answers pfBlockerNG's
+ * IP lists and CrowdSec with one remediation, txn.pfb.remediation (#4767), which the frontend serves as CrowdSec's own HAProxy bouncer
+ * does: the ban page, the captcha page with its cookie and redirect, or a plain answer to a client that does not ask for HTML. AppSec
+ * and the captcha need the request: its method, URL, version, headers and TLS flag, and its body up to PFB_SPOA_HAPROXY_BODY_MAX.
  *
  * @return array{spoe: string, haproxy_backend: string, haproxy_frontend: string}
  */
@@ -127,21 +134,31 @@ function pfb_spoa_haproxy_snippets(
 	string $listen = PFB_CORE_SPOA_DEFAULT_LISTEN,
 	bool $appsecEnabled = FALSE,
 	string $appsecTimeout = PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT,
-	string $appsecFailureAction = 'passthrough'
+	string $appsecFailureAction = 'passthrough',
+	bool $captchaEnabled = FALSE
 ): array {
 	$addr = pfb_spoa_haproxy_server_addr($listen);
-	$processing = $appsecEnabled ? (max(500, pfb_spoa_timeout_ms($appsecTimeout) + 250) . 'ms') : '100ms';
-	$args = 'args src-ip=src' . ($appsecEnabled ? ' method=method host=req.hdr(Host) uri=url version=req.ver user-agent=req.hdr(User-Agent)' : '');
+	$request = $appsecEnabled || $captchaEnabled;
+	$processingMs = 100;
+	if ($appsecEnabled) {
+		$processingMs = max(500, pfb_spoa_timeout_ms($appsecTimeout) + 250);
+	}
+	if ($captchaEnabled) {
+		$processingMs = max($processingMs, 250) + PFB_SPOA_CAPTCHA_VERIFY_MS;	// after AppSec's answer, Core waits up to 3 s for the provider's
+	}
+	$args = 'args src-ip=src' . ($request ? ' method=method url=url version=req.ver headers=req.hdrs ssl=ssl_fc' : '');
+	$groups = $request ? 'pfb-check pfb-check-body' : 'pfb-check';
+	$bodyMessage = $request ? "\nspoe-group pfb-check-body\n    messages pfb-check-body\n\nspoe-message pfb-check-body\n    {$args} body=req.body\n" : '';
 
 	$spoe = <<<EOF
 [pfb]
 spoe-agent pfb-agent
-    groups pfb-check
+    groups {$groups}
     option var-prefix pfb
     option set-on-error error
     timeout hello      100ms
     timeout idle       30s
-    timeout processing {$processing}
+    timeout processing {$processingMs}ms
     use-backend be_pfb_spoa
     log global
     option dontlog-normal
@@ -151,10 +168,11 @@ spoe-group pfb-check
 
 spoe-message pfb-check
     {$args}
-
+{$bodyMessage}
 EOF;	// the empty line ends the text with a newline: HAProxy refuses an SPOE file without one
 
-	$backend = <<<EOF
+	// An SPOE frame carries the headers and the body: HAProxy's default buffer is too small for them
+	$backend = ($request ? "tune.bufsize 65536\n\n" : '') . <<<EOF
 backend be_pfb_spoa
     mode tcp
     option spop-check
@@ -163,29 +181,49 @@ backend be_pfb_spoa
     server pfb-core {$addr} check
 EOF;
 
-	$failClosedLine = ($appsecEnabled && $appsecFailureAction === 'deny')
-		? "\nhttp-request deny deny_status 403 if { var(txn.pfb.error) -m found }"
-		: '';
-
 	// pfSense's HAProxy package writes the GUI's ACLs after "Advanced pass thru": this text may name only ACLs it declares
 	$spoeFile = PFB_SPOA_HAPROXY_SPOE_FILE;
-	$frontend = <<<EOF
-# Behind Cloudflare, check the client and not the proxy: put Cloudflare's ranges in the acl and uncomment both lines.
-# Every later rule of this frontend then sees the client as the source too.
-#acl pfb_cloudflare src 192.0.2.0/24 2001:db8::/32
-#http-request set-src req.hdr_ip(CF-Connecting-IP) if pfb_cloudflare
-
-# One exchange answers pfBlockerNG's IP lists and CrowdSec; pfBlockerNG's deny comes first:
-filter spoe engine pfb config {$spoeFile}
-http-request send-spoe-group pfb pfb-check
-http-request deny deny_status 403 if { var(txn.pfb.blocked) -m bool }
-http-request deny deny_status 403 if { var(txn.pfb.crowdsec.remediation) -m str ban }{$failClosedLine}
-EOF;
+	$pages = PFB_SPOA_HAPROXY_PAGES;
+	$bodyMax = PFB_SPOA_HAPROXY_BODY_MAX;
+	$html = '{ req.hdr(Accept) -m sub text/html }';
+	$noCache = 'hdr Cache-Control "no-cache, no-store"';
+	$lines = [
+		'# Behind Cloudflare, check the client and not the proxy: put Cloudflare\'s ranges in the acl and uncomment both lines.',
+		'# Every later rule of this frontend then sees the client as the source too.',
+		'#acl pfb_cloudflare src 192.0.2.0/24 2001:db8::/32',
+		'#http-request set-src req.hdr_ip(CF-Connecting-IP) if pfb_cloudflare',
+		'',
+		'# One exchange answers pfBlockerNG\'s IP lists and CrowdSec; txn.pfb.remediation is ' . ($captchaEnabled ? 'ban, captcha or allow:' : 'ban or allow:'),
+		"filter spoe engine pfb config {$spoeFile}",
+	];
+	if ($request) {
+		$lines[] = 'option http-buffer-request';
+		$lines[] = "http-request send-spoe-group pfb pfb-check-body if { req.body_size -m int le {$bodyMax} } || !{ req.body_size -m found }";
+		$lines[] = "http-request send-spoe-group pfb pfb-check if { req.body_size -m int gt {$bodyMax} }";
+	} else {
+		$lines[] = 'http-request send-spoe-group pfb pfb-check';
+	}
+	if ($appsecEnabled && $appsecFailureAction === 'deny') {
+		$lines[] = 'http-request deny deny_status 403 if { var(txn.pfb.error) -m found }';
+	}
+	if ($captchaEnabled) {
+		$lines[] = 'http-request redirect code 302 location %[var(txn.pfb.redirect)] if { var(txn.pfb.redirect) -m found }';
+	}
+	$lines[] = "http-request return status 403 content-type \"text/html; charset=utf-8\" {$noCache} lf-file {$pages}ban.html if { var(txn.pfb.remediation) -m str ban } {$html}";
+	$lines[] = "http-request return status 403 content-type text/plain {$noCache} string \"Forbidden\\n\" if { var(txn.pfb.remediation) -m str ban }";
+	if ($captchaEnabled) {
+		$lines[] = "http-request return status 200 content-type \"text/html; charset=utf-8\" {$noCache} lf-file {$pages}captcha.html if { var(txn.pfb.remediation) -m str captcha } {$html}";
+		$lines[] = "http-request return status 200 content-type text/plain {$noCache} string \"Captcha required\\n\" if { var(txn.pfb.remediation) -m str captcha }";
+		$lines[] = 'http-after-response add-header Set-Cookie %[var(txn.pfb.captcha_cookie)] if { var(txn.pfb.captcha_cookie) -m found }';
+	}
+	// A frontend copied before the captcha provider was set has no captcha lines while Core answers captcha and redirect: refuse them
+	$lines[] = 'http-request deny deny_status 403 if { var(txn.pfb.remediation) -m found } !{ var(txn.pfb.remediation) -m str allow } '
+	    . '|| { var(txn.pfb.redirect) -m found }';
 
 	return [
 		'spoe'             => $spoe,
 		'haproxy_backend'  => $backend,
-		'haproxy_frontend' => $frontend,
+		'haproxy_frontend' => implode("\n", $lines),
 	];
 }
 
@@ -204,7 +242,7 @@ function pfb_spoa_haproxy_snippet_fields(array $snippets): array {
 		    . 'it keeps the empty last line, which HAProxy needs.'),
 		    '<code>' . PFB_SPOA_HAPROXY_SPOE_FILE . '</code>')],
 		'haproxy_backend'  => [gettext('HAProxy backend'), gettext('Add at the end of <strong>Services &gt; HAProxy &gt; Settings &gt; '
-		    . 'Global Advanced pass thru &gt; Custom options</strong>, in place of any earlier be_pfb_spoa backend.')],
+		    . 'Global Advanced pass thru &gt; Custom options</strong>, in place of any earlier be_pfb_spoa backend and its tune.bufsize line.')],
 		'haproxy_frontend' => [gettext('HAProxy frontend'), gettext('Add to <strong>Services &gt; HAProxy &gt; Frontend &gt; Edit &gt; '
 		    . 'Advanced pass thru</strong> of each HTTP frontend to protect. For a shared frontend, add it to the primary frontend.')],
 	] as $key => [$title, $where]) {

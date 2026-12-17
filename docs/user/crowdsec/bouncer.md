@@ -20,8 +20,9 @@ Every 10 seconds it asks the engine's Local API (LAPI) for new and deleted decis
 `crowdsec_v4` and `crowdsec_v6`, equal to the engine's active bans. pfBlockerNG adds the firewall rules that drop
 traffic matching those tables.
 
-- It enforces decisions of type `ban` with scope `ip` or `range`. Other types (such as `captcha`) and other scopes
-  (such as `country` or `as`) are ignored.
+- It enforces decisions of type `ban` with scope `ip` or `range` in pf. Decisions of type `captcha` never reach pf: Core's
+  HAProxy SPOA serves them, with the captcha provider set under **HAProxy Captcha**, or answers them with a ban when no
+  provider is set. Other types and other scopes (such as `country` or `as`) are ignored.
 - It is a bouncer only. It does not parse logs, detect attacks, or run a LAPI. The CrowdSec Security Engine, with its
   LAPI, runs elsewhere: on another host, or on this firewall through the official CrowdSec package (see
   [Using the official package's LAPI on the same firewall](#using-the-official-packages-lapi-on-the-same-firewall)).
@@ -250,8 +251,8 @@ With the **Sync** tab's scope set to **Policy and lists (local settings stay loc
 CrowdSec settings to the peers:
 
 - synced: **CrowdSec** (Enable), **Remote LAPI URL**, **Log blocked packets**, **Tag**, **IPv4 rules**, **IPv6 rules**,
-  **AppSec Engine URL**, **AppSec Failure Action**;
-- kept on each firewall: **Bouncer API key**, **Log level**, **All interfaces**, **Interface(s)**, **AppSec Timeout**, and the
+  **AppSec Engine URL**, **AppSec Failure Action**, **Captcha provider**, **Captcha site key**;
+- kept on each firewall: **Bouncer API key**, **Captcha secret**, **Log level**, **All interfaces**, **Interface(s)**, **AppSec Timeout**, and the
   **HAProxy SPOA** switch and listen address of the IP page.
 
 The HAProxy snippets are not synced either. After a change that the help of the AppSec settings names, copy them again on

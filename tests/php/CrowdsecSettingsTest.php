@@ -61,6 +61,9 @@ final class CrowdsecSettingsTest extends TestCase
 		yield 'appsec_url'            => ['crowdsec/appsec_url', '', 'policy', FALSE];
 		yield 'appsec_timeout'        => ['crowdsec/appsec_timeout', '500ms', 'local', FALSE];
 		yield 'appsec_failure_action' => ['crowdsec/appsec_failure_action', 'passthrough', 'policy', FALSE];
+		yield 'captcha_provider'      => ['crowdsec/captcha_provider', '', 'policy', FALSE];
+		yield 'captcha_site_key'      => ['crowdsec/captcha_site_key', '', 'policy', FALSE];
+		yield 'captcha_secret'        => ['crowdsec/captcha_secret', '', 'local', FALSE];
 	}
 
 	public function testTheSectionHasItsOwnAlias(): void
@@ -90,6 +93,7 @@ final class CrowdsecSettingsTest extends TestCase
 		$this->assertSame([
 			'crowdsec/enable', 'crowdsec/lapi_url', 'crowdsec/rules_log', 'crowdsec/rules_tag',
 			'crowdsec/rule_v4', 'crowdsec/rule_v6', 'crowdsec/appsec_url', 'crowdsec/appsec_failure_action',
+			'crowdsec/captcha_provider', 'crowdsec/captcha_site_key',
 		], $policy);
 	}
 
@@ -136,6 +140,9 @@ final class CrowdsecSettingsTest extends TestCase
 			'appsec_url'            => '',
 			'appsec_timeout'        => '500ms',
 			'appsec_failure_action' => 'passthrough',
+			'captcha_provider'      => '',
+			'captcha_site_key'      => '',
+			'captcha_secret'        => '',
 		], $out['values']);
 	}
 

@@ -280,30 +280,22 @@ type spoaDecision struct {
 	Scenario    string
 }
 
-// buildSPOATree constructs an immutable radix tree of active captcha and ban decisions (ban wins over captcha on the same prefix).
-func (s *banSet) buildSPOATree(secret string) *spoa.RadixTree[spoaDecision] {
-	b := spoa.NewRadixBuilder[spoaDecision]()
+// buildSPOATrees constructs immutable radix trees of the active bans and captchas: a lookup tries the bans first, so a ban wins over
+// a captcha whatever the prefix lengths (#4767).
+func (s *banSet) buildSPOATrees(secret string) (bans, captchas *spoa.RadixTree[spoaDecision]) {
 	redact := func(origin string) string {
 		if secret != "" && strings.Contains(origin, secret) {
 			return "(hidden)"
 		}
 		return origin
 	}
-	for _, e := range s.captchas {
-		m := e.lowestMeta()
-		b.Insert(e.prefix, spoaDecision{
-			Remediation: "captcha",
-			Origin:      redact(m.origin),
-			Scenario:    m.scenario,
-		}, false)
+	build := func(entries map[string]*banEntry, remediation string) *spoa.RadixTree[spoaDecision] {
+		b := spoa.NewRadixBuilder[spoaDecision]()
+		for _, e := range entries {
+			m := e.lowestMeta()
+			b.Insert(e.prefix, spoaDecision{Remediation: remediation, Origin: redact(m.origin), Scenario: m.scenario}, true)
+		}
+		return b.Build()
 	}
-	for _, e := range s.entries {
-		m := e.lowestMeta()
-		b.Insert(e.prefix, spoaDecision{
-			Remediation: "ban",
-			Origin:      redact(m.origin),
-			Scenario:    m.scenario,
-		}, true)
-	}
-	return b.Build()
+	return build(s.entries, "ban"), build(s.captchas, "captcha")
 }

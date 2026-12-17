@@ -2618,6 +2618,28 @@ function pfb_cfg_registry(): array
 			'sync'          => 'policy',
 			'no_grandfather' => 'new key; absent reads passthrough (fail-open on AppSec outage)',
 		],
+		// issue #4767: captchas through Core's SPOA, as CrowdSec's own HAProxy bouncer serves them
+		'crowdsec/captcha_provider' => [
+			'default'       => '',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'policy',
+			'no_grandfather' => 'new key; absent reads \'\' = no provider, so a captcha decision is answered ban',
+		],
+		'crowdsec/captcha_site_key' => [
+			'default'       => '',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'policy',
+			'no_grandfather' => 'new key; absent reads \'\' = no site key, so a captcha decision is answered ban',
+		],
+		'crowdsec/captcha_secret' => [
+			'default'       => '',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads \'\' = no secret, so a captcha decision is answered ban; a credential, never synced',
+		],
 	];
 
 	foreach ([...PFB_DNS_POLICY_FIELDS, 'pfb_dns_dot_port6', 'pfb_dns_doh_port6', 'pfb_dns_doq_port6'] as $key) {
