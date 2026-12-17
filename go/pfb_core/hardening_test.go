@@ -73,7 +73,7 @@ func TestListenRefusesASocketDirectoryThatIsNotPrivate(t *testing.T) {
 	if err := os.Chmod(run, os.ModeSticky|0o777); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := listen(options{socket: filepath.Join(run, "api.sock"), methods: productionMethods(), logf: t.Logf}); err == nil {
+	if _, err := listen(options{socket: filepath.Join(run, "api.sock"), socketGID: -1, methods: productionMethods(), logf: t.Logf}); err == nil {
 		t.Fatal("listen took over a shared directory")
 	}
 	info, err := os.Lstat(run)
@@ -95,7 +95,7 @@ func TestListenRefusesASymlinkedSocketDirectory(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := listen(options{socket: filepath.Join(link, "api.sock"), methods: productionMethods(), logf: t.Logf}); err == nil {
+	if _, err := listen(options{socket: filepath.Join(link, "api.sock"), socketGID: -1, methods: productionMethods(), logf: t.Logf}); err == nil {
 		t.Fatal("listen accepted a symlink as the socket directory")
 	}
 }
@@ -111,7 +111,7 @@ func TestListenRefusesASocketDirectoryOwnedBySomeoneElse(t *testing.T) {
 	if err := os.Chown(run, 12345, -1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := listen(options{socket: filepath.Join(run, "api.sock"), methods: productionMethods(), logf: t.Logf}); err == nil {
+	if _, err := listen(options{socket: filepath.Join(run, "api.sock"), socketGID: -1, methods: productionMethods(), logf: t.Logf}); err == nil {
 		t.Fatal("listen used a directory another user owns")
 	}
 }

@@ -116,7 +116,7 @@ func decodeParams(params []byte, v any) error {
 
 type options struct {
 	socket            string
-	socketGID         string       // --socket-group's gid: the socket 0660 and its folder 0750, the group's ("": 0600 and 0700)
+	socketGID         int          // --socket-group's gid: the socket 0660 and its folder 0750, the group's (-1: 0600 and 0700)
 	ln                net.Listener // set: serve it instead of listening on socket (#4303: the Outpost's link)
 	allowUIDs         []uint32     // the privileged callers' uids (default root): the kernel's credential of the connecting process
 	maxBody           int64        // 0: defaultMaxBody

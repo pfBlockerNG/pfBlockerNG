@@ -101,7 +101,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		defer stop()
 	}
 	logger := log.New(stderr, "pfb_outpost: ", log.LstdFlags)
-	ln, err := unixsock.Listen(*socket, "")
+	ln, err := unixsock.Listen(*socket, -1)
 	if err != nil {
 		logger.Printf("cannot listen on %s: %v", *socket, err)
 		return 1
