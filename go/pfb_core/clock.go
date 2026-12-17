@@ -26,8 +26,9 @@ type lane struct {
 }
 
 // start runs own, then the program, with args unless the lane is off (empty path) or the previous run is still alive, which
-// skips the start. own runs only for a program that can start, so an Outpost Core cannot reach clears neither half. A failure
-// to start or a non-zero exit is logged once per outage, which a successful run ends.
+// skips the start. own runs only once Core has reached the Outpost, or found the program, so an Outpost Core cannot reach
+// clears neither half; one that dies after it accepted the request leaves Core's half cleared. A failure to start or a
+// non-zero exit is logged once per outage, which a successful run ends.
 func (l *lane) start(args ...string) {
 	if l.path == "" || !l.busy.CompareAndSwap(false, true) {
 		return

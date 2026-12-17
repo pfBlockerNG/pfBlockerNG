@@ -76,14 +76,16 @@ func Listen(t testing.TB, path string, serve func(j link.Job, ctrl *net.UnixConn
 }
 
 // Open is how many of the connections accepted some process still holds, or whose requests are still being answered: at 0,
-// the Outpost has seen and answered every request.
+// the Outpost has seen and answered every request. It waits for the handlers of requests still under way, so a test must not
+// wait for 0 while a job it holds is blocked.
 func (s *Server) Open() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.conns)
 }
 
-// Held is how many of the connections accepted some process still holds, whatever their jobs are doing.
+// Held is how many of the connections accepted some process still holds, whatever their jobs are doing. After Stop it counts
+// none: the read error Stop causes ends each.
 func (s *Server) Held() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()

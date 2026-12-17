@@ -371,7 +371,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 						errs = append(errs, fmt.Errorf("%w; %s", err, kept))
 						// some of its tables may have the address back: a Set that names it again punches it again (set)
 						if err := h.keepPunch([]update.IPHole{o}); err != nil {
-							return err
+							errs = append(errs, err)
 						}
 					} else if !ipHoleLater(err) { // its undo retries it: an Outpost away is not news at each try
 						h.logf("the put-back of an expired temporary IP unlock is left to its undo: %v", err)
