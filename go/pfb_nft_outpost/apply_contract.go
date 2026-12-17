@@ -313,7 +313,7 @@ func dnsbl(raw json.RawMessage) (*received, error) {
 // lifecycle is an install lifecycle as pfb_resync_lifecycle_read() reads it, with no other member.
 func lifecycle(raw json.RawMessage) (*recorded, bool) {
 	o, ok := fieldsOf(raw)
-	if !ok || len(o.keys) > 2 || slices.ContainsFunc(o.keys, func(k string) bool { return k != "lifecycle" && k != "pkgOp" }) {
+	if !ok || slices.ContainsFunc(o.keys, func(k string) bool { return k != "lifecycle" && k != "pkgOp" }) {
 		return nil, false
 	}
 	if l, ok := text(o.get("lifecycle")); !ok || l != "install" {
@@ -500,9 +500,6 @@ func boolean(raw json.RawMessage) (bool, bool) {
 // integer is raw as PHP's json_decode() reads an integer: a number without fraction or exponent that fits 64 bits (larger,
 // it reads a float).
 func integer(raw json.RawMessage) (int, bool) {
-	if c := raw[0]; c != '-' && (c < '0' || c > '9') || bytes.ContainsAny(raw, ".eE") {
-		return 0, false
-	}
 	n, err := strconv.Atoi(string(raw))
 	return n, err == nil
 }
@@ -546,8 +543,8 @@ func phpText(s string, escaped bool) string {
 	return sanitize(t)
 }
 
-// sanitize is pfb_sanitize_text() of valid UTF-8: every \p{C} character removed, then \p{Z} and tabs trimmed at both ends,
-// then PHP's trim().
+// sanitize is pfb_sanitize_text() of valid UTF-8: every \p{C} character removed, then \p{Z} trimmed at both ends (tabs and the
+// rest of PHP's trim() are \p{C}, already removed).
 func sanitize(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if !unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S, unicode.Z) { // \p{C}, unassigned included
@@ -555,8 +552,7 @@ func sanitize(s string) string {
 		}
 		return r
 	}, s)
-	s = strings.TrimFunc(s, func(r rune) bool { return unicode.Is(unicode.Z, r) || r == '\t' })
-	return strings.Trim(s, " \t\n\r\x00\x0b")
+	return strings.TrimFunc(s, func(r rune) bool { return unicode.Is(unicode.Z, r) })
 }
 
 // scrub is s with each maximal subpart of an invalid UTF-8 sequence made "?", as PHP's mb_scrub() with "?" makes it.
@@ -667,7 +663,6 @@ func writeResult(r report) ([]byte, error) { return writeLine(r, apply.MaxLine) 
 // writeLine is writeResult with a line of at most most bytes: no report within the contract's bounds reaches apply.MaxLine once
 // its failure messages are shortened, so its final check, a defence only, is tested with a smaller bound.
 func writeLine(r report, most int) ([]byte, error) {
-	handled := func(id string) bool { _, ok := apply.Alias(id); return id == "geo-catalog" || ok }
 	bound := func(field string, n, most int) error {
 		if n > most {
 			return fmt.Errorf("%s holds more than %d entries", field, most)
@@ -678,7 +673,7 @@ func writeLine(r report, most int) ([]byte, error) {
 		return nil, err
 	}
 	for _, a := range r.Applied {
-		if !handled(a.ID) || !isGeneration(a.Generation) {
+		if !apply.Handled(a.ID) || !isGeneration(a.Generation) {
 			return nil, errors.New("applied is not a map of resource id to generation")
 		}
 	}
@@ -687,7 +682,7 @@ func writeLine(r report, most int) ([]byte, error) {
 		ids         []string
 		most        int
 		valid       func(string) bool
-	}{{"removed", "resource ids", r.Removed, apply.MaxEntries, handled}, {"changedAliases", "alias names", r.ChangedAliases, apply.MaxIDs, aliasName.MatchString}} {
+	}{{"removed", "resource ids", r.Removed, apply.MaxEntries, apply.Handled}, {"changedAliases", "alias names", r.ChangedAliases, apply.MaxIDs, aliasName.MatchString}} {
 		if err := bound(l.field, len(l.ids), l.most); err != nil {
 			return nil, err
 		}
@@ -702,7 +697,7 @@ func writeLine(r report, most int) ([]byte, error) {
 	failed := make([]apply.Failure, len(r.Failed))
 	for i, f := range r.Failed {
 		switch {
-		case !handled(f.ID):
+		case !apply.Handled(f.ID):
 			return nil, fmt.Errorf("failed[%d].id is not a resource id", i)
 		case f.Stage != "fetch" && f.Stage != "apply":
 			return nil, fmt.Errorf("failed[%d].stage is not one of fetch, apply", i)

@@ -227,7 +227,7 @@ func (r *reader) add(raw []byte) error {
 	}
 	onLine := map[string]bool{}
 	claim := func(id string) bool {
-		if r.named[id] || onLine[id] || !handled(id) {
+		if r.named[id] || onLine[id] || !Handled(id) {
 			return false
 		}
 		onLine[id] = true

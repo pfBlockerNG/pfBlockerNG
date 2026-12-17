@@ -298,7 +298,7 @@ func (r Request) check() error {
 	}
 	seen := map[string]bool{}
 	claim := func(id string) error {
-		if !handled(id) {
+		if !Handled(id) {
 			return fmt.Errorf("%q is not an id the apply loads", id)
 		}
 		if seen[id] {
@@ -366,8 +366,8 @@ func (res Resource) check() error {
 	return nil
 }
 
-// handled reports whether id is one a request may name: the geo-catalog, or an id that maps to an alias.
-func handled(id string) bool {
+// Handled reports whether id is one a request may name: the geo-catalog, or an id that maps to an alias.
+func Handled(id string) bool {
 	_, ok := Alias(id)
 	return id == "geo-catalog" || ok
 }
