@@ -33,30 +33,15 @@ const PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT = '500ms';
 const PFB_CROWDSEC_APPSEC_FAILURE_ACTIONS = ['passthrough', 'deny'];
 
 /**
- * Validate a SPOA listen address: loopback TCP (127.0.0.1:<port> or [::1]:<port>, port 1..65535)
- * or a clean absolute Unix domain socket path (unix:/abs/path, no whitespace, control chars, or '..' segments).
+ * Validate a SPOA listen address: loopback TCP alone, 127.0.0.1:<port> or [::1]:<port>, port 1..65535. pfSense's HAProxy package
+ * runs HAProxy in /tmp/haproxy_chroot, out of reach of a Unix socket the Outpost binds elsewhere (#4776).
  */
 function pfb_spoa_listen_valid(string $listen): bool {
-	if ($listen === '' || strlen($listen) > 256 || preg_match('/[\x00-\x20\x7f]/', $listen)) {
+	if (!preg_match('/^(127\.0\.0\.1|\[::1\]):([0-9]{1,5})$/D', $listen, $m)) {
 		return FALSE;
 	}
-	if (str_starts_with($listen, 'unix:')) {
-		$path = substr($listen, 5);
-		if ($path === '' || $path[0] !== '/' || str_contains($path, '//') || str_ends_with($path, '/')) {
-			return FALSE;
-		}
-		foreach (explode('/', ltrim($path, '/')) as $seg) {
-			if ($seg === '' || $seg === '.' || $seg === '..') {
-				return FALSE;
-			}
-		}
-		return TRUE;
-	}
-	if (preg_match('/^(127\.0\.0\.1|\[::1\]):([0-9]{1,5})$/D', $listen, $m)) {
-		$port = (int) $m[2];
-		return $port >= 1 && $port <= 65535;
-	}
-	return FALSE;
+	$port = (int) $m[2];
+	return $port >= 1 && $port <= 65535;
 }
 
 /**
@@ -117,16 +102,6 @@ function pfb_spoa_timeout_valid(string $dur): bool {
 }
 
 /**
- * Format an HAProxy backend server address from a validated SPOA listen address.
- */
-function pfb_spoa_haproxy_server_addr(string $listen): string {
-	if (str_starts_with($listen, 'unix:')) {
-		return 'unix@' . substr($listen, 5);
-	}
-	return $listen;
-}
-
-/**
  * The address the Outpost binds Core's one SPOA listener on (#4303): ip/spoa_listen (the default when it is not valid) while
  * ip/spoa_enable is on, else '' for none. CrowdSec answers it too while it is enabled (#4749).
  */
@@ -153,7 +128,6 @@ function pfb_spoa_haproxy_snippets(
 	string $appsecFailureAction = 'passthrough',
 	bool $captchaEnabled = FALSE
 ): array {
-	$addr = pfb_spoa_haproxy_server_addr($listen);
 	$request = $appsecEnabled || $captchaEnabled;
 	$processingMs = 100;
 	if ($appsecEnabled) {
@@ -194,7 +168,7 @@ backend be_pfb_spoa
     option spop-check
     timeout connect 1s
     timeout server  35s
-    server pfb-core {$addr} check
+    server pfb-core {$listen} check
 EOF;
 
 	// pfSense's HAProxy package writes the GUI's ACLs after "Advanced pass thru": this text may name only ACLs it declares

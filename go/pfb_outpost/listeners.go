@@ -7,17 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
-	"net"
 	"net/netip"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -46,10 +42,9 @@ import (
 type listeners struct {
 	settings func(req []byte) ([]byte, error) // runs the settings job: one JSON request, its JSON reply
 	logf     func(string, ...any)
-	pem      string             // pfB-DNS's certificate file (the chain, then the key); "": none was given
-	taken    string             // the takeover record: it exists while the Outpost has Unbound stopped or moved, so that its successor gives it back
-	hook     string             // where the Resolver hook is staged (/var/unbound/pfb_core_include.inc); "": nowhere
-	group    func() (int, bool) // the gid a unix: SPOA socket belongs to (www), so HAProxy reaches it
+	pem      string // pfB-DNS's certificate file (the chain, then the key); "": none was given
+	taken    string // the takeover record: it exists while the Outpost has Unbound stopped or moved, so that its successor gives it back
+	hook     string // where the Resolver hook is staged (/var/unbound/pfb_core_include.inc); "": nowhere
 
 	mu       sync.Mutex // the state below
 	certWhy  string     // the last reason the file could not be handed over, logged once
@@ -72,7 +67,7 @@ type listeners struct {
 // newListeners runs the settings program in dir, keeps its own state in runDir and hands the certificate file pem.
 func newListeners(dir, runDir, pem string, logf func(string, ...any)) *listeners {
 	program := filepath.Join(dir, "pfb_core_settings.sh")
-	l := &listeners{logf: logf, pem: pem, held: map[string]*os.File{}, group: wwwGroup, taken: filepath.Join(runDir, "unbound.taken"),
+	l := &listeners{logf: logf, pem: pem, held: map[string]*os.File{}, taken: filepath.Join(runDir, "unbound.taken"),
 		settings: func(req []byte) ([]byte, error) { return runSettings(program, req) }}
 	_, err := os.Stat(l.taken)
 	l.tookOver = err == nil // a predecessor that died with Unbound stopped or moved
@@ -94,16 +89,6 @@ func runSettings(program string, req []byte) ([]byte, error) {
 		return nil, fmt.Errorf("%v: %s", err, strings.TrimSpace(errOut.String()))
 	}
 	return out.Bytes(), nil
-}
-
-// wwwGroup is the www group's id: HAProxy's, which reaches a unix: SPOA socket through its group.
-func wwwGroup() (int, bool) {
-	g, err := user.LookupGroup("www")
-	if err != nil {
-		return 0, false
-	}
-	gid, err := strconv.Atoi(g.Gid)
-	return gid, err == nil
 }
 
 // inputs are the settings job's listeners op: the pfbdns projection, pfB-DNS's and pfBlockerNG's switches, the SPOA address
@@ -505,43 +490,11 @@ func (l *listeners) wants(plan *dnslisten.Plan, spoa string) []dnslisten.Bind {
 	return out
 }
 
-// bindSPOA binds the SPOA address: a loopback TCP address, or unix:PATH, an absolute clean path whose socket (an earlier one is
-// replaced, anything else refused) is 0660 and belongs to the www group.
+// bindSPOA binds the SPOA address, a loopback TCP address: pfSense's HAProxy runs in a chroot, out of reach of a Unix socket (#4776).
 func (l *listeners) bindSPOA(spec string) (*os.File, error) {
-	if path, ok := strings.CutPrefix(spec, "unix:"); ok {
-		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-			return nil, fmt.Errorf("SPOA: %q is no clean absolute path", path)
-		}
-		if info, err := os.Lstat(path); err == nil {
-			if info.Mode()&fs.ModeSocket == 0 {
-				return nil, fmt.Errorf("SPOA: %s exists and is not a socket", path)
-			}
-			_ = os.Remove(path)
-		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return nil, fmt.Errorf("SPOA: %w", err)
-		}
-		ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-		if err != nil {
-			return nil, fmt.Errorf("SPOA: %w", err)
-		}
-		ln.SetUnlinkOnClose(false) // Core serves it after the Outpost's copy closes; the next bind replaces it
-		if gid, ok := l.group(); ok {
-			err = os.Chown(path, -1, gid)
-		}
-		if err == nil {
-			err = os.Chmod(path, 0o660)
-		}
-		if err != nil {
-			_ = ln.Close()
-			_ = os.Remove(path)
-			return nil, fmt.Errorf("SPOA: %w", err)
-		}
-		return dnslisten.SocketFile(ln)
-	}
 	ap, err := netip.ParseAddrPort(spec)
 	if err != nil || !ap.Addr().IsLoopback() {
-		return nil, fmt.Errorf("SPOA: %q is no loopback address and port, nor unix:PATH", spec)
+		return nil, fmt.Errorf("SPOA: %q is no loopback address and port", spec)
 	}
 	ln, err := dnslisten.ListenTCP(ap.Addr().String(), int(ap.Port()))
 	if err != nil {
@@ -605,11 +558,8 @@ func (l *listeners) stop() {
 	}
 }
 
-// drop closes the Outpost's copy of the socket key and forgets it; a unix: SPOA socket's path goes with it.
+// drop closes the Outpost's copy of the socket key and forgets it.
 func (l *listeners) drop(key string, f *os.File) {
 	_ = f.Close()
 	delete(l.held, key)
-	if path, ok := strings.CutPrefix(key, "spoa unix:"); ok {
-		_ = os.Remove(path)
-	}
 }

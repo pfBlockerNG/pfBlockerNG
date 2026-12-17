@@ -108,7 +108,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 
 - **What it binds** comes from the settings job's `listeners` op ("Settings backends"), never from Core: pfB-DNS's sockets
   (`dnslisten.PlanOf`, the plan Core derives too) only while pfB-DNS serves, from `listeners-up` until `listeners-down` or Core
-  exits; the SPOA address while HAProxy SPOA is on (a Unix socket is `0660`, group `www`).
+  exits; the SPOA address, loopback TCP, while HAProxy SPOA is on.
 - **Each request reconciles** before the answer: a socket still wanted is kept (the same socket, so clients queued on it are
   served), one no longer wanted is closed, a new one is bound. Only `listeners-up` decides pfB-DNS's sockets: the gateway
   restarts for a change it serves, and asks again; `listeners` follows the SPOA address and keeps pfB-DNS's as they are. A bind
