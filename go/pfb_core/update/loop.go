@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -30,9 +29,10 @@ type Loop struct {
 	SettingsCmd   string   `json:"settingsCmd,omitempty"`  // the settings adapter; empty: SettingsFile
 	SettingsFile  string   `json:"settingsFile,omitempty"` // the platform's settings file (#4752); empty: settings.json in the state directory
 	ResourceDir   string   `json:"resourceDir,omitempty"`
-	FeedLocalDirs []string `json:"feedLocalDirs,omitempty"`
 	ScriptDirs    []string `json:"scriptDirs,omitempty"`
 	RsyncBin      string   `json:"rsyncBin,omitempty"`
+	// Retired (#4454) and ignored: the last Update's record on a nightly from before then still carries it.
+	FeedLocalDirs []string `json:"feedLocalDirs,omitempty"`
 	MainLog       string   `json:"mainLog,omitempty"` // the package's main log the loop's lines are appended to; empty: none
 	// The package's folders the stages work in: the database folder ($pfb['dbdir']: the class folders deny, permit, match
 	// and native, original for IP feeds and baselines, dnsbl for DNSBL feeds, the Blacklist providers), the GeoIP share
@@ -83,7 +83,7 @@ func (l *Loop) validate() error {
 			return fmt.Errorf("the loop path %q %w", p, err)
 		}
 	}
-	for _, p := range slices.Concat(l.FeedLocalDirs, l.ScriptDirs) {
+	for _, p := range l.ScriptDirs {
 		if err := CheckPath(p); err != nil {
 			return fmt.Errorf("the loop path %q %w", p, err)
 		}

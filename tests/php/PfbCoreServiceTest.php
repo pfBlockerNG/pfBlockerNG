@@ -35,7 +35,7 @@ final class PfbCoreServiceTest extends TestCase
 {
 	use CoreRcSandboxTrait;
 
-	/** Issue #3975: the folders a file:// feed may sit directly in (pfb_filter()'s local-path rule), as Core's --feed-local-dir flags, without the trailing slash. */
+	/** Issue #3975, #4454: the folders a file:// feed may sit directly in, as the Outpost's --feed-local-dir flags, without the trailing slash. */
 	// issue #4450: an admin's file at the top of root's folder, and Core's lists in its subfolder
 	private const LOCAL_DIRS = ['/var/db/pfblockerng', '/var/db/pfblockerng/core', '/var/db/pfblockerng/core/deny', '/var/db/pfblockerng/core/permit',
 		'/var/db/pfblockerng/core/match', '/var/db/pfblockerng/core/match/generated', '/var/db/pfblockerng/core/native', '/var/db/pfblockerng/core/original', '/var/db/pfblockerng/core/dnsbl',
@@ -179,7 +179,9 @@ final class PfbCoreServiceTest extends TestCase
 			'--filter-log', '/var/log/filter.log',
 			// issue #4229: Core runs as its own account, which the Outpost hands Core's folders to: its state, database, log and share folders
 			'--core-user', '_pfblockerng', '--core-state', $GLOBALS['pfb']['core_state'], '--core-folder', $GLOBALS['pfb']['dbdir'],
-			'--core-folder', $GLOBALS['pfb']['corelogdir'], '--core-folder', $GLOBALS['pfb']['coreshare'], '--',
+			'--core-folder', $GLOBALS['pfb']['corelogdir'], '--core-folder', $GLOBALS['pfb']['coreshare'],
+			// issue #4454: the driver, not Core, holds the folders a local feed may sit in; its localfeed job serves Core the bytes
+			...$this->localDirFlags(), '--',
 			'--state-dir', $GLOBALS['pfb']['core_state'],
 			// issue #4303: each program is the Outpost's job of that name, never a path Core is given
 			'--settings-backend-cmd', 'outpost:settings',
@@ -406,7 +408,16 @@ final class PfbCoreServiceTest extends TestCase
 			'--update-loop', '--main-log', "{$pfb['logdir']}/core/pfblockerng.log"];
 	}
 
-	/** @param list<string> $dirs @return list<string> the flags of the feed phase (issue #3975) Core is started with */
+	/** @param list<string> $dirs @return list<string> the Outpost's flags for the folders a local feed may sit in (issue #4454) */
+	private function localDirFlags(array $dirs = self::LOCAL_DIRS): array
+	{
+		$flags = [];
+		foreach ($dirs as $dir) {
+			array_push($flags, '--feed-local-dir', $dir);
+		}
+		return $flags;
+	}
+
 	/**
 	 * issue #4303, #4448: Core hosts pfB-DNS, with its files, the last of Core's flags; what it serves comes from the settings and the platform.
 	 * Issue #4449: the DNS statistics are Core's, in --db-dir; Core moves the ones a 4.0 install kept in /var/unbound. @return list<string>
@@ -416,19 +427,17 @@ final class PfbCoreServiceTest extends TestCase
 		return ['--dns-host', '--firewall-events', '--dns-stats-from', '/var/unbound', '--dns-maxmind-db', '/usr/local/share/pfb_core/geoip/GeoLite2-Country.mmdb'];
 	}
 
-	private function feedFlags(array $dirs = self::LOCAL_DIRS, string $userAgent = self::USER_AGENT): array
+	/** @return list<string> the flags of the feed phase (issue #3975) Core is started with */
+	private function feedFlags(string $userAgent = self::USER_AGENT): array
 	{
 		$flags = [];
-		foreach ($dirs as $dir) {
-			array_push($flags, '--feed-local-dir', $dir);
-		}
 		foreach (self::SCRIPT_DIRS as $dir) {
 			array_push($flags, '--script-dir', $dir);
 		}
 		return [...$flags, '--rsync-bin', self::RSYNC, '--user-agent', $userAgent];
 	}
 
-	public function testStartTellsCoreTheFolderOfAFileFeedTheScriptFoldersRsyncAndTheUserAgentAndNamesTheDbdirByItsRealPath(): void
+	public function testStartTellsTheOutpostTheFoldersOfAFileFeedWithTheDbdirByItsRealPathAndCoreTheScriptFoldersRsyncAndTheUserAgent(): void
 	{
 		// Given the package's database folder is a link to the real folder (the rc script must name what realpath() resolves, as pfb_filter() compares)
 		$this->assertTrue(mkdir("{$this->dir}/real_db", 0700));
@@ -438,13 +447,21 @@ final class PfbCoreServiceTest extends TestCase
 		// When the service starts
 		[$status, $out] = $this->rc('start');
 
-		// Then Core is told the fixed folders, then the real database folder, the two script folders, rsync and the user agent
+		// Then the Outpost is told the fixed folders, then the real database folder, last before Core's arguments; Core is told no
+		// such folder (issue #4454), only the two script folders, rsync and the user agent
 		$this->assertSame(0, $status, $out);
 		$argv = $this->lines('daemon.argv');
-		$first = array_search('--feed-local-dir', $argv, TRUE);
-		$this->assertIsInt($first, 'the daemon was given no --feed-local-dir: ' . implode(' ', $argv));
-		$this->assertSame([...$this->feedFlags([...self::LOCAL_DIRS, (string) realpath("{$this->dir}/real_db")]), ...$this->dnsFlags()], array_slice($argv, $first),
-			'the feed flags: every value its own argument');
+		$split = array_search('--', $argv, TRUE);
+		$this->assertIsInt($split, 'the daemon was given no -- before Core\'s arguments: ' . implode(' ', $argv));
+		[$outpost, $core] = [array_slice($argv, 0, $split), array_slice($argv, $split + 1)];
+		$first = array_search('--feed-local-dir', $outpost, TRUE);
+		$this->assertIsInt($first, 'the Outpost was given no --feed-local-dir: ' . implode(' ', $argv));
+		$this->assertSame($this->localDirFlags([...self::LOCAL_DIRS, (string) realpath("{$this->dir}/real_db")]), array_slice($outpost, $first),
+			'the folder flags: every value its own argument');
+		$this->assertNotContains('--feed-local-dir', $core, 'Core was told a folder a local feed may sit in: ' . implode(' ', $core));
+		$first = array_search('--script-dir', $core, TRUE);
+		$this->assertIsInt($first, 'Core was given no --script-dir: ' . implode(' ', $core));
+		$this->assertSame([...$this->feedFlags(), ...$this->dnsFlags()], array_slice($core, $first), 'the feed flags: every value its own argument');
 	}
 
 	public function testTheUserAgentCoreIsToldHasNoLineBreak(): void

@@ -67,7 +67,7 @@ var ipHoleJob = func(op, table, address string) error {
 				err = exit
 			}
 		}
-		if reason := ipHoleJobReason(out.String()); reason != "" {
+		if reason := process.JobReason(out.String()); reason != "" {
 			err = fmt.Errorf("%w: %s", err, reason)
 		}
 		return fmt.Errorf("the Outpost's %s of %s in %s: %w", op, address, table, err)
@@ -79,12 +79,6 @@ var ipHoleJob = func(op, table, address string) error {
 // (#4759). Core keeps a Set that meets it and tries it again.
 func ipHoleLater(err error) bool {
 	return errors.Is(err, errIPHoleBusy) || errors.Is(err, process.ErrUnreachable)
-}
-
-// ipHoleJobReason is the job's own reason, its last line: pfSense's PHP may print notices before it.
-func ipHoleJobReason(out string) string {
-	out = strings.TrimSpace(out)
-	return out[strings.LastIndexByte(out, '\n')+1:]
 }
 
 // ipUnlockRequest is a Set: the whole set of unlocks the page wants, and the addresses whose unlock ends because a durable
