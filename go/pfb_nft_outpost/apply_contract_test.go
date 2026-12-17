@@ -89,7 +89,7 @@ func decodeAny(t *testing.T, raw []byte) any {
 }
 
 // WHEN the Outpost reads each request row THEN it accepts it in the row's normal form, or refuses it for the row's reason, word
-// for word.
+// for word, and reads nothing of it.
 func TestTheOutpostReadsEveryRequestAsTheApplyDoes(t *testing.T) {
 	rows, _ := readContract(t)
 	if len(rows) < 190 {
@@ -111,6 +111,9 @@ func TestTheOutpostReadsEveryRequestAsTheApplyDoes(t *testing.T) {
 			if row.Refused != nil {
 				if err == nil || err.Error() != *row.Refused {
 					t.Fatalf("refused for %v, the apply refuses it for %q", err, *row.Refused)
+				}
+				if !reflect.DeepEqual(got, accepted{}) {
+					t.Errorf("refused, yet read as %+v: a refused request is read as nothing", got)
 				}
 				return
 			}

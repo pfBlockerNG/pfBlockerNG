@@ -75,9 +75,14 @@ func isGeneration(g string) bool {
 }
 
 // decodeRequest reads stdin as the apply's validator does (pfb_core_update_v2_request()): the request in its normal form, or the
-// validator's reason, word for word, for refusing it. tests/core/fixtures/apply_contract_v2.json pins both sides.
-func decodeRequest(stdin []byte) (accepted, error) {
-	var a accepted
+// validator's reason, word for word, for refusing it, with a zero request. tests/core/fixtures/apply_contract_v2.json pins both
+// sides.
+func decodeRequest(stdin []byte) (a accepted, err error) {
+	defer func() {
+		if err != nil {
+			a = accepted{}
+		}
+	}()
 	if len(stdin) > apply.MaxRequest {
 		return a, fmt.Errorf("the request is over %d bytes", apply.MaxRequest)
 	}
@@ -95,7 +100,6 @@ func decodeRequest(stdin []byte) (accepted, error) {
 		"resources", "removed", "dnsbl", "issues"); err != nil {
 		return a, err
 	}
-	var err error
 	if a.Trigger, err = choose(req.get("trigger"), "trigger", []string{"scheduled", "manual", "apply", "retry"}, ""); err != nil {
 		return a, err
 	}
