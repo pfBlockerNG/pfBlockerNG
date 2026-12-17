@@ -1093,6 +1093,41 @@
 			}
 		},
 		{
+			"id": "issue-message-separators-trimmed",
+			"description": "Space separators other than the space (no-break space, ideographic space) are trimmed at both ends, and kept between words.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"issues": [
+					{
+						"resource": "r",
+						"stage": "parse",
+						"code": "c",
+						"message": "\u00a0\u3000a\u00a0b\u3000\u00a0"
+					}
+				]
+			},
+			"accepted": {
+				"trigger": "manual",
+				"scope": "both",
+				"pendingToken": null,
+				"pendingOutsideWindow": false,
+				"reload": false,
+				"lifecycle": null,
+				"resources": [],
+				"removed": [],
+				"dnsbl": null,
+				"issues": [
+					{
+						"resource": "r",
+						"stage": "parse",
+						"code": "c",
+						"message": "a\u00a0b"
+					}
+				]
+			}
+		},
+		{
 			"id": "issue-message-in-a-request-of-1-mib",
 			"description": "A request of exactly 1,048,576 bytes is accepted; its message of nearly 1 MiB of markup is cut to 1,024 bytes of text.",
 			"stdin": [
@@ -1410,6 +1445,12 @@
 				"feeds": []
 			},
 			"refused": "the request has the unknown field \"feeds\""
+		},
+		{
+			"id": "unknown-field-repeated",
+			"description": "Of unknown fields, the first named is the one that appears first; a repeated one keeps its first place.",
+			"stdin": "{\"version\":2,\"trigger\":\"manual\",\"x\":1,\"y\":1,\"x\":2}",
+			"refused": "the request has the unknown field \"x\""
 		},
 		{
 			"id": "trigger-missing",

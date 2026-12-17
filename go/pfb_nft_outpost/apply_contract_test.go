@@ -191,6 +191,20 @@ func TestAFailureMessageOfInvalidUTF8IsWrittenAsText(t *testing.T) {
 	}
 }
 
+// WHEN a line with its failure messages shortened is exactly at the bound THEN it is written; one byte over it THEN the report is
+// refused (no report within the contract's bounds reaches apply.MaxLine once shortened, so the bound is a smaller one here).
+func TestALineThatDoesNotFitEvenShortenedIsRefused(t *testing.T) {
+	r := report{Failed: []apply.Failure{{ID: "geo-catalog", Stage: "apply", Message: strings.Repeat("a", 40)}}}
+	want := `{"version":2,"failed":[{"id":"geo-catalog","stage":"apply","message":"left out to fit the result line"}]}` + "\n"
+	if line, err := writeLine(r, len(want)); err != nil || string(line) != want {
+		t.Errorf("at the bound: written as %q (%v), want %q", line, err, want)
+	}
+	refused := "the report does not fit one result line of " + strconv.Itoa(len(want)-1) + " bytes, even with its failure messages shortened"
+	if line, err := writeLine(r, len(want)-1); err == nil || err.Error() != refused {
+		t.Errorf("one byte over: written as %q (%v), want the refusal %q", line, err, refused)
+	}
+}
+
 // WHEN a request holds what PHP's json_decode() refuses, though Go's decoder takes it THEN the Outpost refuses it as the apply
 // does; and an unknown field is named as PHP's json_encode() writes it. The fixture holds none of these (checked with PHP 8.4).
 func TestTheOutpostReadsJSONAsPHPDoes(t *testing.T) {

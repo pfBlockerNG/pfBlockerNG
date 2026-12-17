@@ -306,6 +306,7 @@ var writtenOtherwise = map[string]struct{ reason, message string }{
 	"issue-message-cut-on-a-character": {"the apply keeps valid UTF-8 text; Core writes printable ASCII, each run of other bytes one space", "a"},
 	"issue-message-format-character": {"the apply removes a format character; Core writes it as a space (\\p{Cf} differs by Unicode version between PCRE and Go)",
 		"zero width"},
+	"issue-message-separators-trimmed": {"the apply keeps valid UTF-8 text; Core writes printable ASCII, each run of other bytes one space", "a b"},
 }
 
 // The rows Core writes byte for byte as the fixture holds them: the rows of #4038 that show what Core writes.

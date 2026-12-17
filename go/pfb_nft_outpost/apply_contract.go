@@ -658,7 +658,11 @@ var aliasName = regexp.MustCompile(`^pfB_[A-Za-z0-9_]{1,27}$`)
 // ASCII, the fields in a fixed order, each left out when it is empty or not said; each failure message as bounded text, counted
 // as escaped. When the line would be longer than apply.MaxLine every failure message longer than "left out to fit the result line"
 // becomes it. A report outside the contract, or one that does not fit even so, is refused with the apply's reason, word for word.
-func writeResult(r report) ([]byte, error) {
+func writeResult(r report) ([]byte, error) { return writeLine(r, apply.MaxLine) }
+
+// writeLine is writeResult with a line of at most most bytes: no report within the contract's bounds reaches apply.MaxLine once
+// its failure messages are shortened, so its final check, a defence only, is tested with a smaller bound.
+func writeLine(r report, most int) ([]byte, error) {
 	handled := func(id string) bool { _, ok := apply.Alias(id); return id == "geo-catalog" || ok }
 	bound := func(field string, n, most int) error {
 		if n > most {
@@ -718,7 +722,7 @@ func writeResult(r report) ([]byte, error) {
 		return nil, errors.New("changedAliases holds an alias more than once")
 	}
 	line := r.line(failed)
-	if len(line) > apply.MaxLine && len(failed) > 0 {
+	if len(line) > most && len(failed) > 0 {
 		for i, f := range failed {
 			if len(phpJSON(f.Message, false)) > len(phpJSON(shortened, false)) {
 				failed[i].Message = shortened
@@ -726,8 +730,8 @@ func writeResult(r report) ([]byte, error) {
 		}
 		line = r.line(failed)
 	}
-	if len(line) > apply.MaxLine {
-		return nil, fmt.Errorf("the report does not fit one result line of %d bytes, even with its failure messages shortened", apply.MaxLine)
+	if len(line) > most {
+		return nil, fmt.Errorf("the report does not fit one result line of %d bytes, even with its failure messages shortened", most)
 	}
 	return line, nil
 }
