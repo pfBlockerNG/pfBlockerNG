@@ -1,0 +1,162 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+)
+
+// checkAgainst runs --check-settings on candidate with current as the settings in force.
+func checkAgainst(t *testing.T, current, candidate string) (int, string, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "current.json")
+	if err := os.WriteFile(path, []byte(current), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return runCheckSettings(t, []string{"--check-settings", "--current-settings", path}, candidate)
+}
+
+// projectionsOf is document, {projection: {field: value}}, as a change set.
+func projectionsOf(t *testing.T, document string) map[string]map[string]json.RawMessage {
+	t.Helper()
+	var p map[string]map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(document), &p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// #4752: with the settings in force, the check gives the verdict SaveSettings gives for the same change over them: an item
+// the candidate adds is held to the rules for an added item, one that was there is not. Without them the check stays a load's.
+func TestCheckSettingsWithTheCurrentSettingsSaysWhatASaveWouldSay(t *testing.T) {
+	const (
+		oldDomain = `{"domain":"*.old.example"}` // a load takes it, a save does not add it
+		oldGroup  = `{"name":"DNSBLIP"}`
+	)
+	domains := func(items string) string { return `{"dns":{"noAaaaList":[` + items + `]}}` }
+	groups := func(items string) string { return `{"feeds/ipv4":{"groups":[` + items + `]}}` }
+	for _, tc := range []struct {
+		name, current, candidate string
+		want                     []string // the fields at fault
+		loads                    bool     // whether the check without the current settings passes it
+	}{
+		{"a good domain added", domains(``), domains(`{"domain":"a.example"}`), nil, true},
+		{"a bad domain added", domains(``), domains(`{"domain":"*.a.example"}`), []string{"dns.noAaaaList[0].domain"}, true},
+		{"a bad domain added to settings that hold none", `{}`, domains(`{"domain":"*.a.example"}`), []string{"dns.noAaaaList[0].domain"}, true},
+		{"a bad domain that was there", domains(oldDomain), domains(oldDomain), nil, true},
+		{"a bad domain added beside one that was there", domains(oldDomain), domains(oldDomain + `,{"domain":"*.a.example"}`),
+			[]string{"dns.noAaaaList[1].domain"}, true},
+		{"a good group added", groups(``), groups(`{"name":"mine"}`), nil, true},
+		{"a reserved group added", groups(``), groups(`{"name":"Top"}`), []string{"feeds/ipv4.groups[0].name"}, true},
+		{"a reserved group that was there, edited", groups(oldGroup), groups(`{"name":"DNSBLIP","action":"Deny_Both"}`), nil, true},
+		{"a reserved group added beside one that was there", groups(oldGroup), groups(oldGroup + `,{"name":"Top"}`),
+			[]string{"feeds/ipv4.groups[1].name"}, true},
+		{"a group added under a name a load would clean", groups(``), groups(`{"name":"a b"}`), []string{"feeds/ipv4.groups[0].name"}, true},
+		{"a group added with a header a load would clean", groups(``),
+			groups(`{"name":"mine","feeds":[{"header":"a b","url":"https://example.com/l"}]}`), []string{"feeds/ipv4.groups[0].feeds[0].header"}, true},
+		{"a group added under a name a load would leave out", groups(``), groups(`{"name":"!!!"}`), []string{"feeds/ipv4.groups[0].name"}, true},
+		{"a value no load takes", domains(``), `{"dns":{"decisionCacheMax":1.5}}`, []string{"dns.decisionCacheMax"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, tc.candidate); (code == 0) != tc.loads {
+				t.Errorf("without the current settings: exit %d, stdout %q, stderr %q; want it loaded: %t", code, stdout, stderr, tc.loads)
+			}
+
+			code, stdout, stderr := checkAgainst(t, tc.current, tc.candidate)
+			if code > 1 {
+				t.Fatalf("exit %d, stdout %q, stderr %q; want a verdict", code, stdout, stderr)
+			}
+			var checked []string
+			for _, f := range report(t, stdout).FieldErrors {
+				checked = append(checked, f.Field+": "+f.Message)
+			}
+
+			dir := t.TempDir()
+			values := map[string]any{}
+			for id, v := range projectionsOf(t, tc.current) {
+				values[id] = v
+			}
+			if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(settingsDocument(t, 1, values)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			st, err := settings.Open(dir, settings.Production())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = st.Save(t.Context(), 1, projectionsOf(t, tc.candidate))
+			var fields, saved []string
+			if err != nil {
+				refused, ok := err.(*settings.ValidationError)
+				if !ok {
+					t.Fatalf("Save = %v, want a verdict on the change", err)
+				}
+				for _, f := range refused.Fields {
+					fields, saved = append(fields, f.Field), append(saved, f.Field+": "+f.Message)
+				}
+			}
+			if !slices.Equal(fields, tc.want) {
+				t.Errorf("a save refuses %q, want %q", fields, tc.want)
+			}
+			if !slices.Equal(checked, saved) || (code == 0) != (saved == nil) {
+				t.Errorf("exit %d with %q, want what a save says: %q", code, checked, saved)
+			}
+		})
+	}
+}
+
+// #4752: a name the settings in force hold uncleaned, as a platform that owns them may keep it, is not an added one: the check
+// passes the document and reports what the load leaves out of it, as without the current settings.
+func TestCheckSettingsWithTheCurrentSettingsTakesTheNamesThatWereThere(t *testing.T) {
+	held := `{"feeds/ipv4":{"groups":[{"name":"a b"},{"name":"!!!"},{"name":"DNSBL IP","feeds":[{"header":"c d","url":"https://example.com/l"}]}]}}`
+	_, want, _ := runCheckSettings(t, []string{"--check-settings"}, held)
+	if len(report(t, want).Faults) != 1 {
+		t.Fatalf("the report without the current settings = %s, want the one fault of !!!", want)
+	}
+	code, stdout, stderr := checkAgainst(t, held, held)
+	if code != 0 || stdout != want {
+		t.Errorf("exit %d, stdout %q, stderr %q; want 0 and %q", code, stdout, stderr, want)
+	}
+	// the platform may store the clean name instead
+	if code, stdout, stderr := checkAgainst(t, held, `{"feeds/ipv4":{"groups":[{"name":"ab"},{"name":"DNSBLIP"}]}}`); code != 0 {
+		t.Errorf("the names cleaned: exit %d, stdout %q, stderr %q; want 0", code, stdout, stderr)
+	}
+}
+
+// #4752: a field the candidate leaves out is its default, as at a load, never the value in force.
+func TestCheckSettingsDoesNotFillTheCandidateFromTheCurrentSettings(t *testing.T) {
+	current := `{"feeds/ipv4":{"groups":[{"name":"g","feeds":[{"header":"h","url":"https://example.com/l"}]}]}}`
+	code, stdout, stderr := checkAgainst(t, current, `{"feeds/ipv4":{"groups":[{"name":"g","feeds":[{"header":"h"}]}]}}`)
+	if code != 1 || !strings.Contains(stdout, `"feeds/ipv4.groups[0].feeds[0].url"`) {
+		t.Errorf("exit %d, stdout %q, stderr %q; want 1: the feed has no url", code, stdout, stderr)
+	}
+}
+
+// #4752: without settings in force to compare with there is no verdict: exit 2, nothing on stdout, and the reason, which holds
+// no secret.
+func TestCheckSettingsRefusesCurrentSettingsItCannotUse(t *testing.T) {
+	const secret = `{"feeds/ipv4":{"groups":[{"name":"g","feeds":[{"header":"h","url":"https://example.com/l","credentials":"user:s3cret/"}]}]}}`
+	for _, current := range []string{``, `null`, `[]`, `{} {}`, secret, strings.TrimSuffix(secret, "}"), `{"nosuch":{}}`} {
+		code, stdout, stderr := checkAgainst(t, current, `{}`)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, "the current settings") || strings.Contains(stderr, "s3cret") {
+			t.Errorf("%q: exit %d, stdout %q, stderr %q; want 2 and the reason without the secret", current, code, stdout, stderr)
+		}
+	}
+	missing := filepath.Join(t.TempDir(), "missing.json")
+	for name, args := range map[string][]string{
+		"a missing file":            {"--check-settings", "--current-settings", missing},
+		"a relative path":           {"--check-settings", "--current-settings", "current.json"},
+		"without --check-settings":  coreArgs(scratchDir(t), "run", "--current-settings", missing),
+		"beside another mode's":     {"--check-settings", "--current-settings", missing, "--state-dir", t.TempDir()},
+		"beside the settings' file": {"--check-settings", "--settings-file", missing},
+	} {
+		code, stdout, stderr := runCheckSettings(t, args, `{}`)
+		if code != 2 || stdout != "" || strings.Contains(stderr, "not defined") {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want 2 and the reason", name, code, stdout, stderr)
+		}
+	}
+}

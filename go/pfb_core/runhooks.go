@@ -35,13 +35,13 @@ var hookFields = map[string]struct {
 }
 
 // runHooks is `pfb-core --run-hooks <pre|post>` (docs/misc/core-api-protocol.md "Hooks outside an Update"): the hooks
-// of when, read from the hooks projection alone through the adapter program backendCmd, else the file backend of
-// stateDir, run once by runner with the context read from stdin. It needs no Core API, takes no lock and publishes
+// of when, read from the hooks projection alone through the adapter program backendCmd, else from the platform's settingsFile,
+// else the file backend of stateDir, run once by runner with the context read from stdin. It needs no Core API, takes no lock and publishes
 // nothing. Every line and all hook output go to stderr, the main log; under the uninstall lifecycle stdout gets a copy,
 // the console of the package operation, of all but a refused context's line. The status is 0 once the hooks ran, whatever they did, or when the settings are
 // not initialized (no hooks); 2 for a context outside the vocabulary and 1 for settings that cannot be read, when nothing
 // runs; 1 when ctx ended while the context was still being read, or with an enabled hook unrun or cut short.
-func runHooks(ctx context.Context, when, stateDir, backendCmd string, runner hooks.Runner, stdin io.Reader,
+func runHooks(ctx context.Context, when, stateDir, settingsFile, backendCmd string, runner hooks.Runner, stdin io.Reader,
 	stdout, stderr io.Writer) int {
 	logger := log.New(stderr, "pfb_core: ", log.LstdFlags)
 	got := make(chan hookInput, 1)
@@ -68,7 +68,7 @@ func runHooks(ctx context.Context, when, stateDir, backendCmd string, runner hoo
 		runner.Log = io.MultiWriter(dropErrors{stderr}, dropErrors{stdout})
 	}
 	logger.SetOutput(runner.Log)
-	drivers, kind := platformDrivers(stateDir, backendCmd, logger)
+	drivers, kind := platformDrivers(stateDir, settingsFile, backendCmd, logger)
 	if kind == "file" {
 		if info, err := statStateDir(stateDir); err != nil || !info.IsDir() {
 			reason := "is not a directory"

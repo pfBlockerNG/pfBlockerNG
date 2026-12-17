@@ -1025,3 +1025,31 @@ func TestOneShotCopiesAnUnreadableSettingsLineToTheUninstallConsole(t *testing.T
 		}
 	}
 }
+
+// WHEN --settings-file names the platform's settings (#4752) THEN the hooks come from it, whatever settings.json the state
+// directory holds, and a file that is missing is an error, not an uninitialized Core.
+func TestOneShotReadsTheHooksFromThePlatformsSettingsFile(t *testing.T) {
+	root, flags := oneShotRoot(t) // state/settings.json lists the pre hook
+	for _, tc := range []struct {
+		name   string
+		rows   []map[string]any // nil: no file
+		status int
+		runs   int
+	}{
+		{"missing", nil, 1, 0},
+		{"no hook", []map[string]any{}, 0, 0},
+		{"the pre hook", []map[string]any{{"id": "0", "when": "pre", "script": "hook_pre_a.sh", "enabled": true, "timeout": 60}}, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(root, "platform")
+			if tc.rows != nil {
+				fileStore(t, dir, tc.rows)
+			}
+			got := oneShot(t, `{"trigger":"cron"}`, append([]string{"--run-hooks", "pre", "--state-dir", filepath.Join(root, "state"),
+				"--settings-file", filepath.Join(dir, "settings.json")}, flags[2:]...)...)
+			if runs := recordedRuns(t, root); got.status != tc.status || len(runs) != tc.runs {
+				t.Errorf("exit status %d and runs %+v, want %d and %d runs; stderr %s", got.status, runs, tc.status, tc.runs, clip(got.stderr))
+			}
+		})
+	}
+}

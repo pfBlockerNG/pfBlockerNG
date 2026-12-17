@@ -34,7 +34,7 @@ func TestRunHooksThroughTheAdapterNeverChecksTheStateDirectory(t *testing.T) {
 	t.Cleanup(func() { statStateDir = orig })
 	dir := t.TempDir()
 	var stderr bytes.Buffer
-	status := runHooks(context.Background(), "pre", filepath.Join(dir, "missing"), filepath.Join(dir, "no-backend"),
+	status := runHooks(context.Background(), "pre", filepath.Join(dir, "missing"), "", filepath.Join(dir, "no-backend"),
 		hooks.Runner{Dir: dir}, strings.NewReader("{}"), &bytes.Buffer{}, &stderr)
 	if stats != 0 || status != 1 || !strings.Contains(stderr.String(), "from the adapter backend") {
 		t.Errorf("state directory checks %d, status %d and stderr %q; want 0, 1 and the adapter's failure", stats, status,

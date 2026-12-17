@@ -96,7 +96,7 @@ func (s *Store) load(ctx context.Context, writeBack bool) error {
 	}
 	var r read
 	if stored.Initialized {
-		if r = readDocument(s.schema, stored.Projections); r.errs != nil {
+		if r = readDocument(s.schema, stored.Projections, nil); r.errs != nil {
 			return fmt.Errorf("the stored settings are not valid: %s: %s", r.errs[0].Field, r.errs[0].Message)
 		}
 		if r.unknown != nil {
@@ -132,12 +132,18 @@ type read struct {
 
 // readDocument reads projections, a backend's whole document, under schema: a projection or field it does not hold is its
 // default, a retired field is dropped, a legacy token read as its current value, and anything else schema does not know is an
-// error, as dropping a stored setting needs a migration. A load adds no item, so no list item is held to its Admit.
-func readDocument(schema Schema, projections map[string]map[string]json.RawMessage) read {
+// error, as dropping a stored setting needs a migration. A load adds no item, so no list item is held to its Admit. With
+// current, the settings in force as read (nil: a load), an item they do not hold is an added one: it is held to its Admit,
+// and a name or header they do not hold is not sanitised but validated as given, as by a save.
+func readDocument(schema Schema, projections map[string]map[string]json.RawMessage, current *read) read {
 	r := read{values: make(map[string]map[string]any, len(schema.Projections)), renamed: Renamed{}}
 	for _, p := range schema.Projections {
 		z := newSanitizer(p, projections[p.ID])
-		v, errs := applyAs(p, defaults(p), upgraded(p, projections[p.ID], z), p.ID, false)
+		base := defaults(p)
+		if current != nil {
+			base, z.strict, z.stored = current.values[p.ID], true, current.renamed[p.ID]
+		}
+		v, errs := applyAs(p, base, upgraded(p, projections[p.ID], z), p.ID, current != nil, true)
 		r.errs = append(r.errs, errs...)
 		r.values[p.ID] = v
 		if len(z.renamed) > 0 {
@@ -155,9 +161,15 @@ func readDocument(schema Schema, projections map[string]map[string]json.RawMessa
 
 // Check is a load's verdict on projections, a candidate for a backend's whole document, with no backend or Store (#4548):
 // every field at fault, then each projection schema does not know (none: a load accepts it), and the faults that load would
-// notify, the values it leaves out.
-func Check(schema Schema, projections map[string]map[string]json.RawMessage) ([]FieldError, []string) {
-	r := readDocument(schema, projections)
+// notify, the values it leaves out. With current, the document in force, which a load accepts (nil: none), an item projections
+// add to it is held to a save's rules too (#4752).
+func Check(schema Schema, projections, current map[string]map[string]json.RawMessage) ([]FieldError, []string) {
+	var inForce *read
+	if current != nil {
+		c := readDocument(schema, current, nil)
+		inForce = &c
+	}
+	r := readDocument(schema, projections, inForce)
 	for _, id := range r.unknown {
 		r.errs = append(r.errs, FieldError{Field: id, Message: "no such projection"})
 	}
@@ -185,6 +197,8 @@ type sanitizer struct {
 	renamed    map[string]map[string]string
 	taken      map[string]map[string]bool
 	faults     []string
+	strict     bool                         // a value stored does not name is an added one: it stays as given
+	stored     map[string]map[string]string // renamed of the settings in force
 }
 
 // newSanitizer holds every stored value that needs no sanitising: a value stripped to one of them is another's.
@@ -239,6 +253,9 @@ func (z *sanitizer) keep(fields []Field, item map[string]json.RawMessage) bool {
 		}
 		clean := sub.Sanitize(token)
 		if clean == token {
+			continue
+		}
+		if _, ok := z.stored[sub.Name][token]; z.strict && !ok {
 			continue
 		}
 		why := ""
@@ -490,11 +507,22 @@ func (s *Store) write(ctx context.Context, expected uint64, values map[string]ma
 	return revision, err
 }
 
+// refuseWrite is the refusal of a change of settings the platform owns, whatever the change holds.
+func (s *Store) refuseWrite() error {
+	if _, ok := s.backend.(*PlatformFile); ok {
+		return errPlatformOwns
+	}
+	return nil
+}
+
 // Initialize accepts the first settings: every projection is its defaults with the given values over them. An initialized
 // store, whatever its backend, refuses it.
 func (s *Store) Initialize(ctx context.Context, settings map[string]map[string]json.RawMessage) (Result, error) {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
+	if err := s.refuseWrite(); err != nil {
+		return Result{}, err
+	}
 	if s.initialized {
 		return Result{}, &ConflictError{Message: "the settings are already initialized"}
 	}
@@ -530,6 +558,9 @@ func (s *Store) Initialize(ctx context.Context, settings map[string]map[string]j
 func (s *Store) Save(ctx context.Context, expected uint64, changes map[string]map[string]json.RawMessage) (Result, error) {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
+	if err := s.refuseWrite(); err != nil {
+		return Result{}, err
+	}
 	if !s.initialized {
 		return Result{}, &ConflictError{Message: "the settings are not initialized yet"}
 	}
@@ -593,7 +624,7 @@ func (s *Store) Validate(changes map[string]map[string]json.RawMessage) error {
 			base = s.values[p.ID]
 		}
 		change, refused := changeFor(p, changes)
-		_, perr := applyAs(p, base, change, p.ID, false)
+		_, perr := applyAs(p, base, change, p.ID, false, false)
 		errs = append(errs, refused...)
 		errs = append(errs, perr...)
 	}
@@ -635,12 +666,16 @@ func defaults(p Projection) map[string]any {
 // Check sees the decoded value as {name: value} and refuses it with errors naming the field. An item a list gains (its key not in
 // base's list) must also pass the list field's Admit.
 func apply(p Projection, base map[string]any, given map[string]json.RawMessage, prefix string) (map[string]any, []FieldError) {
-	return applyAs(p, base, given, prefix, true)
+	return applyAs(p, base, given, prefix, true, false)
 }
 
-// applyAs is apply, with admit saying whether an item a list gains is held to its field's Admit.
-func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage, prefix string, admit bool) (map[string]any, []FieldError) {
+// applyAs is apply, with admit saying whether an item a list gains is held to its field's Admit, and whole whether given is
+// everything: what it leaves out is then the default, in list items too, and base only says which items a list does not gain.
+func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage, prefix string, admit, whole bool) (map[string]any, []FieldError) {
 	values := maps.Clone(base)
+	if whole {
+		values = defaults(p)
+	}
 	var errs []FieldError
 	for _, name := range slices.Sorted(maps.Keys(given)) {
 		i := slices.IndexFunc(p.Fields, func(f Field) bool { return f.Name == name })
@@ -650,7 +685,7 @@ func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage
 		}
 		f := p.Fields[i]
 		if f.Type == TypeList {
-			v, lerrs := decodeList(f, values[name].([]any), given[name], prefix+"."+name, admit)
+			v, lerrs := decodeList(f, base[name].([]any), given[name], prefix+"."+name, admit, whole)
 			errs = append(errs, lerrs...)
 			if lerrs == nil {
 				values[name] = v
@@ -681,10 +716,10 @@ func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage
 }
 
 // decodeList reads a list field over the current list: each item is the current item with the same key (else the item
-// fields' defaults) with the given fields over it, so a secret a client cannot read survives an edit that omits it. It is
-// validated, has a unique non-empty key and passes f.Check, and the whole list f.CheckList; when admit is set, an item whose key
-// current does not hold passes f.Admit too. JSON null is the default list.
-func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admit bool) ([]any, []FieldError) {
+// fields' defaults, as always when whole is set) with the given fields over it, so a secret a client cannot read survives an
+// edit that omits it. It is validated, has a unique non-empty key and passes f.Check, and the whole list f.CheckList; when
+// admit is set, an item whose key current does not hold passes f.Admit too. JSON null is the default list.
+func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admit, whole bool) ([]any, []FieldError) {
 	if string(bytes.TrimSpace(raw)) == "null" {
 		return f.Default.([]any), nil
 	}
@@ -710,7 +745,7 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 				base, held = current[i].(map[string]any), true
 			}
 		}
-		item, ierrs := applyAs(items, base, fields, at, admit)
+		item, ierrs := applyAs(items, base, fields, at, admit, whole)
 		if ierrs == nil && f.Check != nil {
 			for _, e := range f.Check(item) {
 				ierrs = append(ierrs, FieldError{Field: at + "." + e.Field, Message: e.Message})

@@ -46,14 +46,37 @@ type document struct {
 // Read returns the stored document; no file is an uninitialized backend, a file that does not read whole is an error, never
 // an uninitialized one.
 func (f *FileBackend) Read(_ context.Context) (Stored, error) {
-	raw, err := os.ReadFile(filepath.Join(f.dir, storeFile))
+	stored, err := readFile(filepath.Join(f.dir, storeFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		f.revision = 0
 		return Stored{}, nil
 	}
+	if err == nil {
+		f.revision = stored.Revision
+	}
+	return stored, err
+}
+
+// PlatformFile is the settings file at Path, which the platform owns and writes (#4752): Core only reads it. Its document is
+// storeFile's, at the revision the platform gives it. A missing file is an error: the platform has settings, Core cannot see them.
+type PlatformFile struct{ Path string }
+
+func (f *PlatformFile) Read(_ context.Context) (Stored, error) { return readFile(f.Path) }
+
+// Write refuses: a load keeps the values it sanitised, and Initialize and Save refuse before they validate (refuseWrite).
+func (f *PlatformFile) Write(context.Context, uint64, map[string]map[string]any, Renamed) (uint64, error) {
+	return 0, errPlatformOwns
+}
+
+var errPlatformOwns = &ConflictError{Message: "the platform owns the settings: Core reads them from its file and does not change them"}
+
+// readFile reads the document in path whole.
+func readFile(path string) (Stored, error) {
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return Stored{}, err
 	}
+	name := filepath.Base(path)
 	var stored struct {
 		Format      int    `json:"format"`
 		Revision    uint64 `json:"revision"`
@@ -65,19 +88,18 @@ func (f *FileBackend) Read(_ context.Context) (Stored, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&stored); err != nil {
-		return Stored{}, fmt.Errorf("%s: %w", storeFile, err)
+		return Stored{}, fmt.Errorf("%s: %w", name, err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return Stored{}, fmt.Errorf("%s: data after its document", storeFile)
+		return Stored{}, fmt.Errorf("%s: data after its document", name)
 	}
 	if stored.Format != 1 || stored.Revision == 0 {
-		return Stored{}, fmt.Errorf("%s: format %d, revision %d: not a store this Core reads", storeFile, stored.Format, stored.Revision)
+		return Stored{}, fmt.Errorf("%s: format %d, revision %d: not a store this Core reads", name, stored.Format, stored.Revision)
 	}
 	projections := make(map[string]map[string]json.RawMessage, len(stored.Projections))
 	for id, p := range stored.Projections {
 		projections[id] = p.Values
 	}
-	f.revision = stored.Revision
 	return Stored{Initialized: true, Revision: stored.Revision, Projections: projections}, nil
 }
 
