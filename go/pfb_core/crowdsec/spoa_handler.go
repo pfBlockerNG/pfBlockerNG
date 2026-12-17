@@ -278,6 +278,10 @@ func (c *appSecClient) evaluate(ctx context.Context, ip netip.Addr, r httpReques
 	var parsed appSecResponse
 	_ = json.Unmarshal(body, &parsed)
 	action := strings.ToLower(strings.TrimSpace(parsed.Action))
+	if action == "" && resp.StatusCode != http.StatusForbidden {
+		// no verdict (a 401 is a wrong or revoked key): a failure, as CrowdSec's own bouncer reads it (#4791)
+		return c.onFailure(&httpStatusError{code: resp.StatusCode})
+	}
 	if action == "" || action == "allow" {
 		if resp.StatusCode == http.StatusForbidden {
 			action = "ban"
