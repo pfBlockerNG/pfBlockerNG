@@ -1221,6 +1221,23 @@
 			}
 		},
 		{
+			"id": "duplicate-key-number-out-of-range",
+			"description": "A number too large for a float reads as one (INF): the key's last value is read, as of any other key.",
+			"stdin": "{\"version\":2,\"trigger\":1e999,\"trigger\":\"apply\"}",
+			"accepted": {
+				"trigger": "apply",
+				"scope": "both",
+				"pendingToken": null,
+				"pendingOutsideWindow": false,
+				"reload": false,
+				"lifecycle": null,
+				"resources": [],
+				"removed": [],
+				"dnsbl": null,
+				"issues": []
+			}
+		},
+		{
 			"id": "empty",
 			"description": "No input.",
 			"stdin": "",
@@ -1379,6 +1396,12 @@
 			"refused": "the request has the unknown field \"force\""
 		},
 		{
+			"id": "unknown-field-number-out-of-range",
+			"description": "An unknown field whose value is a number too large for a float is refused as an unknown field.",
+			"stdin": "{\"version\":2,\"trigger\":\"manual\",\"x\":1e999999}",
+			"refused": "the request has the unknown field \"x\""
+		},
+		{
 			"id": "unknown-field-feeds",
 			"description": "feeds belongs to version 1.",
 			"request": {
@@ -1474,6 +1497,23 @@
 				"trigger": "manual",
 				"pendingToken": "0123\n4567"
 			},
+			"accepted": {
+				"trigger": "manual",
+				"scope": "both",
+				"pendingToken": null,
+				"pendingOutsideWindow": false,
+				"reload": false,
+				"lifecycle": null,
+				"resources": [],
+				"removed": [],
+				"dnsbl": null,
+				"issues": []
+			}
+		},
+		{
+			"id": "token-number-out-of-range",
+			"description": "A token that is a number too large for a float. It is read as no token, as a token outside its rule is.",
+			"stdin": "{\"version\":2,\"trigger\":\"manual\",\"pendingToken\":1e999}",
 			"accepted": {
 				"trigger": "manual",
 				"scope": "both",
@@ -3260,6 +3300,12 @@
 					]
 				}
 			},
+			"refused": "dnsbl.groups[0].entries is not a non-negative integer"
+		},
+		{
+			"id": "dnsbl-group-entries-out-of-range",
+			"description": "Group entries of a number too large for a float.",
+			"stdin": "{\"version\":2,\"trigger\":\"manual\",\"dnsbl\":{\"generation\":\"1\",\"groups\":[{\"name\":\"Ads\",\"entries\":1e400,\"changed\":false}]}}",
 			"refused": "dnsbl.groups[0].entries is not a non-negative integer"
 		},
 		{

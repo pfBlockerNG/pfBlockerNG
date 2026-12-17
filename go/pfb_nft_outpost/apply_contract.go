@@ -419,6 +419,8 @@ func wellFormed(b []byte) bool {
 		return false
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
+	// A number too large for a float is read, as PHP reads it (INF), and refused for its field's own reason.
+	dec.UseNumber()
 	type level struct{ object, keyNext bool } // an open object or list; whether an object's next token is a key
 	var open []level
 	for {
