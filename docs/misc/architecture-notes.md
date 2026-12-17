@@ -276,7 +276,7 @@ projection: DNS > General's listener, transport, DDR, Mode, DNS servers, Transpo
 `maintenance`) and from the platform document the Outpost answers (issue #4448: interface and VIP addresses, the Resolver's state,
 port and backend port, the system's DNS servers, host and domain overrides, the Resolver's ACL, static mappings, and Kea's leases, which the Outpost reads). It applies a configuration in
 its own process, latest first (`dns.Gateway.Apply`: an unchanged one is a no-op, a start that fails is retried), on its start, on
-`SettingsChanged` (every DNS page save and apply, and the maintenance when config.xml moved) and on `PlatformChanged` (the Outpost's, once its
+`SettingsChanged` (every DNS page save, an apply that restarts the Resolver with DNSBL on, and the maintenance when config.xml moved) and on `PlatformChanged` (the Outpost's, once its
 document changed), and after each quarter-hour maintenance run (issue #4599, Core's own wake while it hosts pfB-DNS: the maintenance may have rewritten the gateway's certificate; the Outpost's own platform reads, every five minutes, tell Core of an address or a learned DNS server). pfB-DNS serves while pfBlockerNG and pfB-DNS are on and,
 in Unbound mode, the DNS Resolver is enabled (in Standalone mode, while a usable server is left to forward to; `dnslisten.PlanOf()`); `pfb_dns_proxy_launched()`
 mirrors that decision for Status. PHP keeps the runtime Resolver move (`pfb_core_unbound()`, which the Outpost runs), the startup notice and the status, and reads what pfB-DNS

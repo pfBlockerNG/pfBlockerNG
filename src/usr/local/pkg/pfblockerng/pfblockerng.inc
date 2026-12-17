@@ -8581,7 +8581,8 @@ function pfb_dns_proxy_endpoint(mixed $value): ?string {
  *      applied inventory reports (pfb_dns_proxy_applied_status()), with the reason it gave, plain DNS first, then DoT, DoH and DoQ. A
  *      gateway that gives no list (no socket, no answer in time, a reply that is not the list) cannot be judged: it gives no problem and
  *      closes nothing, and the log is never read for it;
- *   4. each part the gateway reports `degraded`, in its own order, as the status panel words it (pfb_dns_proxy_degraded_text());
+ *   4. each part the gateway reports `degraded`, in its own order, as the status panel words it (pfb_dns_proxy_degraded_text()), except a
+ *      DNSBL snapshot not loaded, which is the Update's to bring (issue #4798);
  *   5. each warning that building the command line gives now (a stored setting skipped, an interface that adds no listener), asked of
  *      pfb_dns_proxy_plain_listen() and pfb_dns_proxy_tls_warnings(), except an interface that is down or
  *      disabled: its link coming back restores its listeners, so there is nothing to correct (issue #3627; the service still logs it).
@@ -8659,7 +8660,11 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 				}
 			}
 			foreach ($applied['degraded'] ?? [] as $row) {
-				$problems[] = pfb_dns_proxy_degraded_text($row);
+				// issue #4798: a save that turns pfB-DNS on is checked before the Update it starts builds the snapshot; that Update reports one
+				// that does not load (pfb_dnsbl_manifest_failure_notice())
+				if ($row['part'] !== 'dnsbl' || !str_starts_with($row['reason'], 'No DNSBL snapshot -- ')) {
+					$problems[] = pfb_dns_proxy_degraded_text($row);
+				}
 			}
 		}
 	}

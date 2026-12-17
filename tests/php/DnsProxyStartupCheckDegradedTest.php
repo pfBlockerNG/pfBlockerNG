@@ -211,6 +211,26 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 		);
 	}
 
+	/**
+	 * issue #4798: a DNS > General save that turns pfB-DNS on checks it before the Update it starts builds the DNSBL snapshot, and no later
+	 * pass checks again: the missing snapshot is the Update's to bring and to report, not a problem of the start.
+	 */
+	public function testADnsblSnapshotTheUpdateHasYetToBuildIsNoProblemOfTheStart(): void
+	{
+		$missing = ['part' => 'dnsbl', 'reason' => 'No DNSBL snapshot -- DNSBL not loaded: DNSBL snapshot /usr/local/etc/pfb_core/dnsbl.snapshot: ' .
+		    'open /usr/local/etc/pfb_core/dnsbl.snapshot: no such file or directory'];
+		$this->box();
+		file_notice(self::ID, 'pfB-DNS started with problems: an earlier problem.', 'pfBlockerNG', '/pfblockerng/pfblockerng_dns_general.php', 2);
+
+		$this->degrade([$missing]);
+		pfb_dns_proxy_startup_check(TRUE);
+		$this->assertSame([], $this->startupTexts(), 'nothing else is wrong: the standing notice closes and none is filed');
+
+		$this->degrade([$missing, ['part' => 'statistics', 'reason' => 'boot timeout']]);
+		pfb_dns_proxy_startup_check(TRUE);
+		$this->assertSame([$this->problemText('DNSBL statistics are not recorded: boot timeout.')], $this->startupTexts(), 'another problem is still named');
+	}
+
 	public function testAGatewayThatReportsNoDegradedFieldAddsNoProblem(): void
 	{
 		$this->box();
