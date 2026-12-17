@@ -29,6 +29,7 @@ KEEP_CFG = "installedpackages/pfblockerng/config/0/pfb_keep"
 SKIPFEED_CFG = "installedpackages/pfblockerng/config/0/skipfeed"
 SYNC_MODE_CFG = "installedpackages/pfblockerngsync/config/0/varsynconchanges"
 SYNC_SCOPE_CFG = "installedpackages/pfblockerngsync/config/0/syncscope"
+SYNC_PEERS_CFG = "installedpackages/pfblockerngsync/config/0/row"
 TRIM_MARGIN_CFG = "installedpackages/pfblockerng/config/0/pfb_log_trim_margin_pct"
 
 
@@ -71,6 +72,9 @@ def test_with_manual_ha_sync_a_save_of_a_synced_field_starts_an_apply_update(smo
     When General is saved with only the download-failure threshold, a policy-synced field, changed
     Then Core runs an apply Update"""
     vm = smoke_vm
+    peers = helpers._php_read_scalar(vm, "", f"count((array) config_get_path('{SYNC_PEERS_CFG}', []))")
+    if peers != "0":
+        pytest.skip(f"the Sync page lists {peers} HA peer(s): the Update this test starts would sync to them")
     states = {path: helpers.config_get_state(vm, path) for path in (SYNC_MODE_CFG, SYNC_SCOPE_CFG, SKIPFEED_CFG)}
     try:
         helpers.config_set(vm, SYNC_MODE_CFG, "manual")
@@ -86,8 +90,10 @@ def test_with_manual_ha_sync_a_save_of_a_synced_field_starts_an_apply_update(smo
         assert view["update"]["trigger"] == "apply", f"the Update the save started: {view['update']}"
         helpers.await_core_update_end(vm, before=before)
     finally:
+        _last_update(vm)
         for path, state in states.items():
             helpers.config_restore_state(vm, path, state)
+        helpers.tell_core_the_settings_changed(vm)
 
 
 def test_a_general_save_of_any_other_field_starts_no_update(smoke_vm: SmokeVM, webui: WebUI) -> None:
@@ -107,4 +113,6 @@ def test_a_general_save_of_any_other_field_starts_no_update(smoke_vm: SmokeVM, w
         # Core may start a scheduled Update meanwhile; with nothing pending, only the save asks for an apply
         assert after == before or after["trigger"] != "apply", f"a save of another field started an Update: {after}"
     finally:
+        _last_update(vm)
         helpers.config_restore_state(vm, TRIM_MARGIN_CFG, state)
+        helpers.tell_core_the_settings_changed(vm)
