@@ -93,3 +93,27 @@ func TestAChangeOfTheLAPIConnectionStartsWithNoSPOADecisions(t *testing.T) {
 		})
 	}
 }
+
+// A settings change that turns the SPOA on or off starts the next bouncer too, with no decisions to take over from the old one or
+// none to answer with (#4792).
+func TestTurningTheSPOAOnOrOffStartsTheNextBouncer(t *testing.T) {
+	for name, on := range map[string]bool{"on": true, "off": false} {
+		t.Run(name, func(t *testing.T) {
+			cfg := Config{APIURL: newStubLAPI(t).srv.URL + "/", APIKey: testKey, SPOA: !on}
+			prev, err := start(cfg, textPort(io.Discard), new(slog.LevelVar), newFakeTables(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prev.Stop()
+			cfg.SPOA = on
+			next, err := start(cfg, textPort(io.Discard), new(slog.LevelVar), newFakeTables(), prev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(next.Stop)
+			if acts, _ := next.CheckSPOA(context.Background(), netip.MustParseAddr("198.51.100.10"), spoa.Message{Name: "pfb-check"}, false); (len(acts) > 0) != on {
+				t.Errorf("SPOA turned %s: the next bouncer answers %d actions", name, len(acts))
+			}
+		})
+	}
+}
