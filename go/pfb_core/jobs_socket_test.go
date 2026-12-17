@@ -413,17 +413,18 @@ func TestRequestsOverTheJobsSocketLeaveNoDescriptorOpen(t *testing.T) {
 		c.post("FilterReloaded", `{}`)
 		waitFor(t, func() bool { return o.asked("tables counts", "") > asked })
 	}
-	waitFor(t, func() bool { return outpost.Open() == 0 })
-	outpost.Stop()
-	for i := range rounds {
-		o.queued(c, fmt.Sprintf("192.0.2.%d", 50+i))
-	}
 	last := 0
 	defer func() {
 		if t.Failed() {
 			t.Logf("%d descriptors open, want at most the %d of before", last, before)
 		}
 	}()
+	waitFor(t, func() bool { last = open(); return outpost.Open() == 0 && last <= before })
+	outpost.Stop()
+	before-- // the fake Outpost's listener, which the count before held, is closed
+	for i := range rounds {
+		o.queued(c, fmt.Sprintf("192.0.2.%d", 50+i))
+	}
 	waitFor(t, func() bool { last = open(); return last <= before })
 }
 

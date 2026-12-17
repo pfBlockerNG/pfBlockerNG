@@ -71,7 +71,7 @@ messages, the jobs and their rules are the same, except for the [listeners](#lis
   Outpost it was connected to goes away, and its Update failed.
 - **While the Outpost is away,** or its backlog is full, a request fails at once with a reason that names the socket, and changes nothing.
   Core, its API and pfB-DNS go on serving. What Core does on a schedule it tries again at the next time. A
-  [temporary IP unlock](#settemporaryipunlocks) is queued and carried out once the Outpost can be reached. An Update a caller asked for
+  [temporary IP unlock](#settemporaryipunlocks) is queued and carried out once the Outpost can be reached, unless it has ended by then. An Update a caller asked for
   fails, with the reason in its log, which `GetUpdate` answers, and is the caller's to ask for again: a platform that asked for an
   `apply` Update and sees it end as failed has to ask again, since with `--settings-file` nothing else records that the apply is
   owed. With `--settings-backend-cmd outpost:settings` Core does not start without the Outpost.
@@ -1416,7 +1416,8 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   `ip-holes` resource before the Outpost's `iphole` job takes the address out of each live table and the table's alias
   file, so a Core that stops in between still puts it back. An unlock the set no longer names is put back by the `iphole`
   job into each table whose set still covers the address, then dropped; one whose put-back fails stays held, so its undo
-  puts the address back at its expiry, and the rest of the request is still carried out. A failed put-back of an unlock
+  puts the address back at its expiry, and the rest of the request is still carried out. While that request is kept for another
+  try, one that names the unlock again has it punched again, as some of its tables may have the address back. A failed put-back of an unlock
   that has already expired is left to its undo, which the ledger retries: it is logged, not reported in the reply. Which
   unlocks to punch is worked out under the gate, against the unlocks Core holds then, so a request sent while an earlier
   one is still putting the same address back still punches it. An address in `exempt` (a suppression or a permit now
@@ -1438,9 +1439,9 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   address back at once and drops the unlock; one the job refused before it acted (exit status 2) is dropped; one whose
   put-back fails too stays held, so its undo puts the address back at its expiry. The reply is then `unavailable` with the
   job's reason, and the request is not tried again. An Outpost at `--jobs-socket` that dies before it accepts a job's
-  connection ends that job as exit status 126, which Core cannot tell from a job that died halfway. When every punch failed so and the put-back finds the Outpost away or
-  busy, the request stays queued and is tried again; when the put-back fails for another reason, the unlock stays held without
-  a punch, and its address stays blocked until it is locked and unlocked again.
+  connection ends that job as exit status 126, which Core cannot tell from a job that died halfway. When every punch failed so and the put-back cannot reach the
+  Outpost, the request stays queued and is tried again; when the put-back fails for another reason, the unlock stays held without
+  a punch, and its address stays blocked until the next Update, which leaves it out, or until it is locked and unlocked again.
 - Every Update keeps each unexpired unlock out of every Deny set and its table's set (`ip-set/...` metadata `unlocked` names the
   addresses carved out), also a set that gets the address during the unlock, unless GeoIP or a Custom List of the set holds it. At `expires` the ledger's undo puts the address
   back, once, into each of those tables whose set still covers it, also one GeoIP or a Custom List holds it in by then; one that fails does not stop the others, and the undo is

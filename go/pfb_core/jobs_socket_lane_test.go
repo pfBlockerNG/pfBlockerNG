@@ -48,3 +48,23 @@ func TestTheMetricsLaneNamesTheSocketAndHoldsNoConnection(t *testing.T) {
 		t.Error("the lane counts the job that succeeded as failed")
 	}
 }
+
+// GIVEN the counters lane of a Core with --jobs-socket, and no Outpost (#4759)
+// WHEN a day's boundary comes
+// THEN Core clears nothing of its own half, and logs the failure: the next run clears both halves together.
+func TestALaneThatCannotReachTheOutpostClearsNothing(t *testing.T) {
+	o := newSocketOutpost(t)
+	process.SetSocket(o.path)
+	t.Cleanup(func() { process.SetSocket("") })
+	var log syncBuffer
+	cleared := 0
+	l := &lane{name: "counters", path: process.JobPrefix + "counters", logf: func(f string, a ...any) { fmt.Fprintf(&log, f+"\n", a...) },
+		own: func([]string) { cleared++ }}
+	l.start("clearip")
+	if cleared != 0 {
+		t.Errorf("Core cleared its half %d times without the Outpost, want never", cleared)
+	}
+	if !strings.Contains(log.String(), "the counters command outpost:counters failed") || !strings.Contains(log.String(), o.path) {
+		t.Errorf("the lane logged %q, want the failure with %s", log.String(), o.path)
+	}
+}

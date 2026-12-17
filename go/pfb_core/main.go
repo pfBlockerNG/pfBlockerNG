@@ -16,7 +16,8 @@
 //	--jobs-socket PATH  ask the Outpost for its jobs (a program setting outpost:<job>, the firewall's tables, IP unlocks) at the Unix
 //	                    SOCK_SEQPACKET socket at the absolute PATH, where it listens (#4759), instead of on an end of the link that
 //	                    Core inherits from it (--jobs-fd, as pfSense's Outpost starts Core). Core connects for each request, so the
-//	                    Outpost may start later or restart; a request while it is away fails. Core still binds its own DNS listeners.
+//	                    Outpost may start later or restart; a request while it is away fails, except a temporary IP unlock, which is
+//	                    queued until the Outpost can be reached. Core still binds its own DNS listeners.
 //	                    Only Core's and the Outpost's users may reach PATH's folder: who listens there is given the jobs and
 //	                    their data, and who can connect there can ask for them
 //	--settings-backend-cmd PATH

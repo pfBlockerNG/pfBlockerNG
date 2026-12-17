@@ -70,7 +70,7 @@ func Listen(t testing.TB, path string, serve func(j link.Job, ctrl *net.UnixConn
 	return s
 }
 
-// Open is how many of the connections accepted some process still holds.
+// Open is how many of the connections accepted some process still holds, or whose requests are still being answered.
 func (s *Server) Open() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -88,16 +88,19 @@ func (s *Server) Stop() {
 	}
 }
 
-// answer serves the requests that arrive on outpost until the last holder of the other end closed it. answering is one for all
-// the connections of an Outpost.
+// answer serves the requests that arrive on outpost until the last holder of the other end closed it, and returns once each
+// request it read is answered, so a test that saw it return has seen every request. answering is one for all the connections
+// of an Outpost.
 func answer(outpost *net.UnixConn, answering *sync.Mutex, serve func(j link.Job, ctrl *net.UnixConn, files []*os.File) link.Outcome,
 	listeners func(name string) (link.Bound, []*os.File)) {
+	var jobs sync.WaitGroup
+	defer jobs.Wait()
 	for {
 		j, ctrl, files, err := link.ReadJob(outpost)
 		if err != nil {
 			return
 		}
-		go func() {
+		jobs.Go(func() {
 			defer ctrl.Close()
 			switch j.Name {
 			case link.Listeners, link.ListenersUp, link.ListenersDown:
@@ -124,6 +127,6 @@ func answer(outpost *net.UnixConn, answering *sync.Mutex, serve func(j link.Job,
 				return
 			}
 			_ = json.NewEncoder(ctrl).Encode(o)
-		}()
+		})
 	}
 }

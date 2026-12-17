@@ -369,6 +369,10 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 				} else if err != nil { // as a failed punch's put-back: held, and the rest of the Set goes on
 					if o.Expires > now.Unix() {
 						errs = append(errs, fmt.Errorf("%w; %s", err, kept))
+						// some of its tables may have the address back: a Set that names it again punches it again (set)
+						if err := h.keepPunch([]update.IPHole{o}); err != nil {
+							return err
+						}
 					} else if !ipHoleLater(err) { // its undo retries it: an Outpost away is not news at each try
 						h.logf("the put-back of an expired temporary IP unlock is left to its undo: %v", err)
 					}
@@ -435,7 +439,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 				if err := drop(held[i]); err != nil {
 					errs = append(errs, err)
 				}
-			case ipHoleLater(back): // the Set is tried again, and punches the address once the Outpost can
+			case errors.Is(back, process.ErrUnreachable): // the Set is tried again, and punches the address once the Outpost can
 				err = fmt.Errorf("%w; %w", err, back)
 			default:
 				err = fmt.Errorf("%w; %s", err, kept)

@@ -301,3 +301,58 @@ func TestAnUnlockWhosePunchesAndPutBackMissTheOutpostIsTriedAgain(t *testing.T) 
 	ran(t, tables, 0, "punch", denyTables()...)
 	endsAt(t, clk, store, tables, end)
 }
+
+// GIVEN an Outpost on the inherited link (pfSense), whose punches of an unlock fail
+// WHEN its put-back finds the feed-pass lock busy (exit status 75)
+// THEN the Set fails and is not kept, as before the socket: only an Outpost Core cannot reach makes it wait.
+func TestAFailedPunchWhosePutBackIsBusyIsNotQueued(t *testing.T) {
+	clk := useWallClock(t, unlockTime)
+	store := tablesStore(t)
+	tables := &fakeTables{}
+	tables.seen = func(op, _, _ string) { // called under the lock that guards fail
+		if tables.fail = errors.New("the Outpost's job: exit status 1"); op == "restore" {
+			tables.fail = errIPHoleBusy
+		}
+	}
+	c := startUnlocksCore(t, clk, store, tables, t.TempDir())
+	if queued, err := c.set(ipUnlockRequest{Unlocks: []update.IPHole{hole("192.0.2.1", "pfB_Abuse_v4", unlockTime.Add(time.Hour))}}); queued || err == nil {
+		t.Fatalf("set = %v, %v; want it failed", queued, err)
+	}
+	if _, err := os.Stat(c.pending); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the failed Set is kept: %v", err)
+	}
+}
+
+// GIVEN a punched unlock, and an Outpost that puts the address back into one table and is away for another
+// WHEN the address is locked, and unlocked again before the Lock's retry
+// THEN the Outpost punches the address again where it was put back, and every table gets it back at the unlock's end.
+func TestAnUnlockAfterAHalfPutBackPunchesAgain(t *testing.T) {
+	clk := useWallClock(t, unlockTime)
+	store := tablesStore(t)
+	tables := &fakeTables{}
+	c := startUnlocksCore(t, clk, store, tables, t.TempDir())
+	first := hole("192.0.2.1", "pfB_Abuse_v4", unlockTime.Add(time.Hour))
+	if queued, err := c.set(ipUnlockRequest{Unlocks: []update.IPHole{first}}); err != nil || queued {
+		t.Fatalf("set = %v, %v; want it carried out", queued, err)
+	}
+	tables.mu.Lock()
+	tables.seen = func(op, table, _ string) { // called under the lock that guards fail
+		tables.fail = nil
+		if op == "restore" && table == "pfB_Spam_v4" {
+			tables.fail = errAway
+		}
+	}
+	tables.mu.Unlock()
+	c.queue()
+	ran(t, tables, 3, "restore", "pfB_Abuse_v4", "pfB_Deny_Aggregated_v4")
+
+	tables.mu.Lock()
+	tables.seen, tables.fail = nil, nil
+	tables.mu.Unlock()
+	end := unlockTime.Add(2 * time.Hour)
+	if queued, err := c.set(ipUnlockRequest{Unlocks: []update.IPHole{hole("192.0.2.1", "pfB_Abuse_v4", end)}}); err != nil || queued {
+		t.Fatalf("set = %v, %v; want it carried out", queued, err)
+	}
+	ran(t, tables, 5, "punch", denyTables()...)
+	endsAt(t, clk, store, tables, end)
+}
