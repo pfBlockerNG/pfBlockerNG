@@ -38,7 +38,7 @@ func (f *Fetcher) fetchDriver(ctx context.Context, src *source, req Request, dst
 	switch {
 	case w.over:
 		return transfer{reason: "local_too_large"}
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+	case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return transfer{reason: "local feed read timed out"}
 	case err != nil:
 		return transfer{reason: err.Error()}
