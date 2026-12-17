@@ -69,3 +69,20 @@ func TestWatchHearsTheValuesASaveReadsBack(t *testing.T) {
 		t.Errorf("the watcher was told while Core held %v in turn, want its last call once Core held 9000", seen)
 	}
 }
+
+// Issue #4454: the store tells every watcher, not only the last one set: Core's SPOA lists follow the settings it holds beside
+// pfB-DNS, whichever read moved them.
+func TestEveryWatcherHearsEachChange(t *testing.T) {
+	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(5000)}})
+	st := storeOver(t, b)
+	var first, second int
+	st.Watch(func() { first++ })
+	st.Watch(func() { second++ })
+	b.revision, b.values = 2, map[string]map[string]any{"dns": {"decisionCacheMax": int64(9000)}}
+	if _, err := st.Reload(t.Context()); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	if first != 1 || second != 1 {
+		t.Errorf("a reload that found revision 2 told the watchers %d and %d times, want once each", first, second)
+	}
+}
