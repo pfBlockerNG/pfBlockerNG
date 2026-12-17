@@ -92,6 +92,9 @@ test_ha_topology.py::test_wrong_password_and_unprivileged_user_are_rejected_with
 test_install_from_repo.py 19.24
 test_install_from_repo.py::test_cleanup_lets_the_next_deploy_register_the_services 13.67
 test_install_from_repo.py::test_install_from_repo_registers_canonical_package 5.57
+test_list_scripts_core.py 14.96
+test_list_scripts_core.py::test_an_upgraded_script_reference_runs_from_core 9.61
+test_list_scripts_core.py::test_cores_shipped_scripts_are_listed_as_built_in 5.35
 test_log_age_retention.py 9.53
 test_log_age_retention.py::test_age_cutoff_trims_expired_lines_host_path_extraslog 3.57
 test_log_age_retention.py::test_log_max_days_zero_leaves_only_line_count_trim 4.11
@@ -373,7 +376,7 @@ test_smoke_helpers.py::test_stub_records_queries 0.12
 test_smoke_helpers.py::test_stub_register_a_and_nxdomain 0.14
 test_smoke_helpers.py::test_stub_set_records_families_multi_and_nodata 0.12
 test_smoke_helpers.py::test_stub_unregistered_name_is_plain_sentinel 0.12
-test_smoke_hooks.py 81.03
+test_smoke_hooks.py 63.44
 test_smoke_hooks.py::test_hooks_changed_aliases_ip_and_dnsbl 5.12
 test_smoke_hooks.py::test_hooks_disabled_entry_not_run_then_enabled_runs 2.76
 test_smoke_hooks.py::test_hooks_failing_hook_does_not_abort_update 2.14
