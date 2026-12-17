@@ -44,3 +44,59 @@ func TestASettingsChangeHandsTheStoppedBouncerToTheNext(t *testing.T) {
 		t.Fatalf("after a captcha change the next bouncer was handed %p; want the one it replaced, %p", second.prev, first)
 	}
 }
+
+// The bouncer a settings change stopped is handed to the start that finally succeeds, after starts that failed, and a bouncer that
+// stopped on its own (a panic) is handed to the one started in its place (#4792).
+func TestTheLastBouncerIsHandedOnAfterAFailedStartOrAPanic(t *testing.T) {
+	values := bouncerOn("https://lapi.test/")
+	values["spoa"] = true
+	h := newCSHarness(t, values, true)
+	h.next()
+	first := <-h.started
+	h.mu.Lock()
+	h.failing = true
+	h.mu.Unlock()
+	values["captchaProvider"], values["captchaSiteKey"], values["captchaSecret"] = "turnstile", "site", "secret"
+	h.set(values, true)
+	if e := h.next(); e != "start failed" {
+		t.Fatalf("event = %q; want the failed start", e)
+	}
+	h.mu.Lock()
+	h.failing = false
+	h.mu.Unlock()
+	for e := h.next(); e != "start https://lapi.test/"; e = h.next() {
+		if e != "start failed" {
+			t.Fatalf("event = %q; want the failed start tried again until it succeeds", e)
+		}
+	}
+	second := <-h.started
+	if second.prev != first {
+		t.Fatalf("after a failed start the next bouncer was handed %p; want the one the settings change stopped, %p", second.prev, first)
+	}
+
+	second.once.Do(func() { close(second.done) })
+	if e := h.next(); e != "start https://lapi.test/" {
+		t.Fatalf("event = %q; want the bouncer started again", e)
+	}
+	if third := <-h.started; third.prev != second {
+		t.Fatalf("after a panic the next bouncer was handed %p; want the one that stopped, %p", third.prev, second)
+	}
+}
+
+// A bouncer turned off and on again is handed none: turning it off emptied its tables, and its SPOA starts as empty (#4792).
+func TestABouncerTurnedOffAndOnIsHandedNone(t *testing.T) {
+	values := bouncerOn("https://lapi.test/")
+	values["spoa"] = true
+	h := newCSHarness(t, values, true)
+	h.next()
+	<-h.started
+	h.set(map[string]any{}, true)
+	if e := h.next(); e != "flush" {
+		t.Fatalf("event = %q; want the tables emptied", e)
+	}
+	h.set(values, true)
+	h.next()
+	if b := <-h.started; b.prev != nil {
+		t.Fatalf("a bouncer turned off and on again was handed %p; want none", b.prev)
+	}
+}

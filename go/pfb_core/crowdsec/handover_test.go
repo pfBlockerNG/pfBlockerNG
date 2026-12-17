@@ -41,9 +41,9 @@ func handover(t *testing.T, next func(first Config) Config) *Bouncer {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(b1.Stop)
 	until(b1, "the first bouncer's first pull", func(st *Status) bool { return st.LastPull != 0 })
 	if rem := remediation(b1, "198.51.100.10"); rem != "ban" {
-		b1.Stop()
 		t.Fatalf("the first bouncer answers 198.51.100.10 with %q; want ban", rem)
 	}
 	b1.Stop()
