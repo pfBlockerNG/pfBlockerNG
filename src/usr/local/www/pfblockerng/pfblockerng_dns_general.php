@@ -209,7 +209,7 @@ if ($_POST && isset($_POST['save'])) {
 					pfb_core_service();
 					pfb_core_settings_changed(NULL, TRUE);
 				}
-				// A setting the Update builds from starts the apply Update now, as the General page's save does (#3977)
+				// A setting the Update builds from, or sends to the HA peers, starts the apply Update now, as the General page's save does (#3977)
 				$savemsg = pfb_dns_update_settings() !== $pfb_update_before ? pfb_apply_update_start('pfb_core_call') : NULL;
 				if ($pfb_applied && $savemsg === NULL) {
 					// issue #4410: with an encrypted server, the page a save returns to points to DNS > Status, which checks the servers
@@ -302,7 +302,7 @@ $section->addInput(new Form_Checkbox(
 ))->setHelp('<p><strong>pfB-DNS</strong> answers client DNS. '
 		. 'With DNSBL enabled, it answers blocked names locally and passes other queries to the DNS Resolver with the client address. '
 		. '<strong>DNSBL</strong> runs only through <strong>pfB-DNS</strong>: turning <strong>pfB-DNS</strong> off stops <strong>DNSBL</strong>; the <strong>DNSBL</strong> setting is kept.</p>'
-		. '<p>The settings on this page take effect when saved. A change of <strong>pfB-DNS</strong>, its <strong>Mode</strong>, its plain DNS interfaces or the <strong>Resolver addresses</strong> also starts an <strong>Update</strong>, which applies it to DNSBL and to the DNS redirect and DoT/DoQ block rules.</p>'
+		. '<p>The settings on this page take effect when saved. A change of <strong>pfB-DNS</strong>, its <strong>Mode</strong>, its plain DNS interfaces or the <strong>Resolver addresses</strong> also starts an <strong>Update</strong>, which applies it to DNSBL and to the DNS redirect and DoT/DoQ block rules. So does, while a manual XMLRPC sync sends it to other nodes, a change of the Resolver IPv4 VIP or, with the scope <strong>All settings</strong>, of a DoT, DoH or DoQ switch or port, the DoH Trusted Front Ends or DDR.</p>'
 		. '<div class="infoblock">'
 		. '<p><strong>DNS Resolver</strong></p>'
 		. '<p>In <strong>Unbound</strong> mode, <strong>pfB-DNS</strong> serves only while the DNS Resolver is enabled. While it serves, it takes the Resolver\'s <strong>Listen Port</strong>, including for the firewall\'s own DNS lookups, '

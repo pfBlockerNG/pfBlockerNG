@@ -592,7 +592,8 @@ local CSVs and only while they are there.*
 one applies them. A General save starts an `apply` Update only when it changes a setting the apply reads (the master enable,
 Keep Settings, the metrics export) or, while the apply sends them to the HA peers (manual mode, scope `policy` or `all`), a
 policy-synced one. A DNS > General save applies pfB-DNS itself and starts one only when it changes a setting something only the
-Update builds reads (`pfb_dns_update_settings()`).*
+Update builds reads or, while the apply sends them to the HA peers, a synced one (manual mode: the Resolver VIP settings with
+scope `policy` or `all`, the shared DoT, DoH, DoQ and DDR settings with scope `all`; `pfb_dns_update_settings()`).*
 
 ### 12. Defaults applied (the owner may override)
 

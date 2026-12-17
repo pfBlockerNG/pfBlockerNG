@@ -165,6 +165,9 @@ the result to pfSense. What changes for you:
 - **Saving DNS > General** applies the pfB-DNS settings at once. A change of the
   pfB-DNS switch, its Mode, its plain DNS interfaces or the Resolver addresses
   also asks Core for an Update, for DNSBL and the DNS redirect and block rules.
+  So does, while a manual XMLRPC sync sends it to other nodes, a change of the
+  Resolver IPv4 VIP or, with the scope "All settings", of a DoT, DoH or DoQ switch
+  or port, the DoH Trusted Front Ends or DDR.
 - **A DNSBL page save, and an Alerts suppression, Permit, DNSBL whitelist, TLD
   Exclusion or Custom List change** is stored and marked pending; the next
   Update applies it.

@@ -2285,7 +2285,8 @@ retry, and the scheduled-work switch holds back the failed feed's retry. Pinned 
 **Page saves and the package resync** (#3977). The General and CrowdSec saves send `StartUpdate` of `apply`
 (`pfb_apply_update_start()`), a General save only when it changes a setting the apply reads or, while the apply sends them to
 the HA peers, a policy-synced one (`pfb_general_apply_settings()`, issue #4800); the DNS > General save applies pfB-DNS itself
-and sends it only when it changes a setting something only the Update builds reads (`pfb_dns_update_settings()`, issue #4798);
+and sends it only when it changes a setting something only the Update builds reads or, while the apply sends them to the HA
+peers, a synced one (`pfb_dns_update_settings()`, issue #4798);
 the DNSBL page's save and the Alerts page's
 settings edits send `SettingsChanged` alone, after marking the change pending, and the next Update applies it (issue #4706);
 the package resync sends one `manual`

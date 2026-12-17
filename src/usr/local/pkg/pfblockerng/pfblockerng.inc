@@ -310,6 +310,11 @@ function pfb_apply_update_start(callable $call): ?string {
 	    gettext('. The next Update applies it.');
 }
 
+// The stored scope the apply's own HA sync sends under (pfblockerng_sync_on_changes()); NULL unless the sync mode is manual.
+function pfb_sync_manual_scope(): ?string {
+	return config_get_path('installedpackages/pfblockerngsync/config/0/varsynconchanges') === 'manual' ? pfb_sync_stored_scope() : NULL;
+}
+
 /**
  * The General settings the Update's Outpost apply reads (issue #4800): the master enable, Keep Settings (with pfBlockerNG off, the
  * apply's Resolver step keeps or deletes the DNSBL lists) and the metrics export (the apply sets it up or tears it down). Every other
@@ -323,8 +328,7 @@ function pfb_apply_update_start(callable $call): ?string {
 function pfb_general_apply_settings(?callable $read = NULL): array {
 	$read ??= PfbConfig::read(...);
 	$keys = ['gen/enable_cb', 'gen/pfb_keep', 'gen/pfb_metrics_export'];
-	$mode = config_get_path('installedpackages/pfblockerngsync/config/0/varsynconchanges');
-	if ($mode === 'manual' && in_array(pfb_sync_stored_scope(), ['policy', 'all'], TRUE)) {
+	if (in_array(pfb_sync_manual_scope(), ['policy', 'all'], TRUE)) {
 		foreach (pfb_cfg_registry() as $key => $entry) {
 			if (str_starts_with($key, 'gen/') && $entry['sync'] === 'policy') {
 				$keys[] = $key;
@@ -344,12 +348,20 @@ function pfb_general_apply_settings(?callable $read = NULL): array {
  * that, pfb_apply_dns()), and what the redirect rules' IPv6 target is chosen from (pfb_dns_redirect_target6(): the mode, the plain DNS
  * interfaces and the Resolver VIPs, IPv6 and VIP-only). Core's pfB-DNS serves every other one at the settings notice, so the save
  * that changes one of these starts the apply Update (pfb_apply_update_start()), as the General page's does.
+ * The page's synced settings count too while the apply sends them to the HA peers (owner, 2026-12-17), as on the General page: in manual
+ * mode the Resolver VIP ones with scope policy or all, and the shared DoT, DoH, DoQ and DDR ones with scope all.
  *
  * @return array<string, string> each setting's stored value, by key
  */
 function pfb_dns_update_settings(): array {
 	$values = ['dns/pfb_dns_interface' => serialize(pfb_dns_proxy_setting('pfb_dns_interface'))];	// as the Update reads it: seeded
-	foreach (['dns/pfb_dns', 'dns/pfb_dns_mode', 'gen/pfb_dns_listen_vip', 'gen/pfb_dns_listen_vip6', 'gen/pfb_dns_listen_vip_only'] as $key) {
+	$sent = match (pfb_sync_manual_scope()) {
+		'policy' => PFB_DNS_POLICY_FIELDS,
+		'all'    => [...PFB_DNS_POLICY_FIELDS, ...PFB_DNS_SHARED_FIELDS],
+		default  => [],
+	};
+	foreach (['dns/pfb_dns', 'dns/pfb_dns_mode', 'gen/pfb_dns_listen_vip', 'gen/pfb_dns_listen_vip6', 'gen/pfb_dns_listen_vip_only',
+	    ...array_map('pfb_dns_config_key', $sent)] as $key) {
 		$values[$key] = serialize(PfbConfig::read($key));
 	}
 	return $values;

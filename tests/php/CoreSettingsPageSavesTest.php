@@ -328,6 +328,60 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertFalse($result['returned'], 'the save ends in its redirect');
 	}
 
+	/**
+	 * GIVEN pfB-DNS On, the form as stored, and an HA sync the apply sends under a stored scope, or does not send (issue #4798) WHEN a
+	 * DNS > General save changes one field no Update input is built from THEN an Update starts only when the apply sends that field.
+	 *
+	 * @param array<string, string> $sync the stored Sync section
+	 * @param array<string, string|null> $posted
+	 */
+	#[DataProvider('dnsHaSyncSaves')]
+	public function testADnsGeneralSaveOfASettingSentToThePeersStartsTheApplyUpdateOnlyWhenTheApplySendsIt(array $sync, array $posted, bool $starts): void
+	{
+		$socket = $this->core(self::accepting());
+		// the settings as the worker's form posts them, so $posted is the only change
+		$stored = ['dns/pfb_dns' => 'on', 'dns/pfb_dns_interface' => 'lo0', 'dnsbl/pfb_py_reply' => '', 'gen/pfb_dns_listen_vip' => 'on',
+			'dns_shared/pfb_dns_dot' => 'on', 'dns_shared/pfb_dns_doh' => 'on', 'dns_shared/pfb_dns_doh_port' => '4443', 'dns_shared/pfb_dns_doq_port' => '8853',
+			'dns_shared/pfb_dns_ddr' => 'on'];
+		$case = ['core' => ['socket' => $socket], 'stored' => $stored, 'post' => $posted + ['pfb_dns_listen_vip' => 'on'],
+			'config' => ['installedpackages/pfblockerngsync/config/0' => $sync]];
+
+		$result = $this->save('DnsSaveWorker', 'plain', $case);
+
+		$this->assertContains(self::DNS_SAVE, $result['writes'], 'the save was written: ' . json_encode($result['inputErrors']));
+		$this->assertContains('SettingsChanged', $this->methods(), 'Core is told');
+		$this->assertSame($starts ? ['apply'] : [], array_column(array_column($this->updateStarts(), 'body'), 'trigger'));
+		$this->assertSame($starts, $result['pendingMarked'], 'the change waits for an Update only when one was asked for');
+		$this->assertFalse($result['returned'], 'the save ends in its redirect');
+	}
+
+	/** @return array<string, array{array<string, string>, array<string, string|null>, bool}> the Sync section, the POST, whether an Update starts */
+	public static function dnsHaSyncSaves(): array
+	{
+		$policy = ['varsynconchanges' => 'manual', 'syncscope' => 'policy'];
+		$all = ['syncscope' => 'all'] + $policy;
+		$vip4 = ['pfb_dns_listen_vip4' => 'auto'];	// synced policy
+		$cache = ['pfb_dns_cache_max' => '7200'];	// node-local
+		return [
+			'manual, scope policy, the IPv4 Resolver VIP changed'   => [$policy, $vip4, TRUE],
+			'manual, scope policy, only the DoT port changed'       => [$policy, ['pfb_dns_dot_port' => '8853'], FALSE],
+			'manual, scope policy, only a node-local field changed' => [$policy, $cache, FALSE],
+			'manual, scope all, the IPv4 Resolver VIP changed'      => [$all, $vip4, TRUE],
+			'manual, scope all, the DoT port changed'               => [$all, ['pfb_dns_dot_port' => '8853'], TRUE],
+			'manual, scope all, DoH turned off'                     => [$all, ['pfb_dns_doh' => NULL], TRUE],
+			'manual, scope all, DoQ turned on'                      => [$all, ['pfb_dns_doq' => 'on'], TRUE],
+			'manual, scope all, DDR turned off'                     => [$all, ['pfb_dns_ddr' => NULL], TRUE],
+			'manual, scope all, only a node-local field changed'    => [$all, $cache, FALSE],
+			'manual, scope all, nothing changed'                    => [$all, [], FALSE],
+			'manual, scope lists, the IPv4 Resolver VIP changed'    => [['syncscope' => 'lists'] + $policy, $vip4, FALSE],
+			'manual, scope lists, the DoT port changed'             => [['syncscope' => 'lists'] + $policy, ['pfb_dns_dot_port' => '8853'], FALSE],
+			'auto, the IPv4 Resolver VIP changed'                   => [['varsynconchanges' => 'auto'] + $all, $vip4, FALSE],
+			'auto, the DoT port changed'                            => [['varsynconchanges' => 'auto'] + $all, ['pfb_dns_dot_port' => '8853'], FALSE],
+			'sync disabled, the IPv4 Resolver VIP changed'          => [['varsynconchanges' => 'disabled'] + $all, $vip4, FALSE],
+			'sync never set up, the IPv4 Resolver VIP changed'      => [['syncscope' => 'policy'], $vip4, FALSE],
+		];
+	}
+
 	// As the General page (#3977): an Update already running keeps the change pending, and the page says so instead of redirecting.
 	public function testADnsGeneralSaveOfThePfbDnsSwitchDuringAnUpdateRendersWhyItWaits(): void
 	{
