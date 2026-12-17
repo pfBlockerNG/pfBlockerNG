@@ -4975,11 +4975,10 @@ function ip_suppression() {
 	}
 }
 
-// ADR-53: the "+" now carves the reported host out of WHICHEVER table
-// entry currently contains it, at any mask -- the /32-vs-/24 mask-choice
-// dialog this function used to show is no longer meaningful (the backend
-// never reads a chosen mask, see pfblockerng_alerts.php's addsuppress
-// handler), so it goes straight to ip_suppression() once suppression is
+// ADR-53: the "+" stores the reported host, and the next Update carves it out
+// of WHICHEVER table entry contains it, at any mask (issue #4770) -- the
+// /32-vs-/24 mask-choice dialog this function used to show is no longer
+// meaningful, so it goes straight to ip_suppression() once suppression is
 // confirmed enabled.
 function ip_suppression_type() {
 
