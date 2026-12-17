@@ -116,6 +116,7 @@ func decodeParams(params []byte, v any) error {
 
 type options struct {
 	socket            string
+	socketGID         string       // --socket-group's gid: the socket 0660 and its folder 0750, the group's ("": 0600 and 0700)
 	ln                net.Listener // set: serve it instead of listening on socket (#4303: the Outpost's link)
 	allowUIDs         []uint32     // the privileged callers' uids (default root): the kernel's credential of the connecting process
 	maxBody           int64        // 0: defaultMaxBody
@@ -144,7 +145,8 @@ type peer struct {
 }
 
 // listen makes the socket's directory private (0700, the server's own), replaces a socket an earlier server left, and listens
-// with the socket itself 0600: only the server's user can connect, and it is still checked by its kernel credential.
+// with the socket itself 0600: only the server's user can connect, and it is still checked by its kernel credential. With
+// --socket-group the group's members can connect too (0750, 0660), each checked by its uid the same way.
 func listen(o options) (*server, error) {
 	if o.maxBody == 0 {
 		o.maxBody = defaultMaxBody
@@ -169,7 +171,7 @@ func listen(o options) (*server, error) {
 	}
 	ln, err := o.ln, error(nil)
 	if ln == nil {
-		if ln, err = unixsock.Listen(o.socket); err != nil {
+		if ln, err = unixsock.Listen(o.socket, o.socketGID); err != nil {
 			return nil, err
 		}
 	}
