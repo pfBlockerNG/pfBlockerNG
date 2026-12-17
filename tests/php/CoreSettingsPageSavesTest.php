@@ -561,15 +561,16 @@ final class CoreSettingsPageSavesTest extends TestCase
 	}
 
 	/**
-	 * Issue #4800 (owner, 2026-12-17): the apply is what sends the General section to the HA peers, so with HA sync enabled a save that
-	 * changes a policy-synced field starts the apply Update too. Scenario: GIVEN the HA sync mode stored and the fields the apply reads
-	 * left as they are, WHEN the save changes one other field THEN an Update starts only when the sync is enabled and carries that field.
+	 * Issue #4800 (owner, 2026-12-17): a save that changes a policy-synced field starts the apply Update too when that apply sends the
+	 * General settings to the HA peers: manual mode, scope policy or all. In auto mode pfSense's own sync carries them without an Update,
+	 * and scope lists leaves them out. Scenario: GIVEN the Sync section stored and the fields the apply reads left as they are, WHEN the
+	 * save changes one other field THEN an Update starts only when the apply would send that field.
 	 *
 	 * @param array<string, string> $sync the stored Sync section
 	 * @param array<string, string> $post
 	 */
 	#[DataProvider('haSyncSaves')]
-	public function testAGeneralSaveOfASyncedFieldStartsTheApplyUpdateOnlyWhileHaSyncIsEnabled(array $sync, array $post, bool $starts): void
+	public function testAGeneralSaveOfASyncedFieldStartsTheApplyUpdateOnlyWhenTheApplySendsItToThePeers(array $sync, array $post, bool $starts): void
 	{
 		$socket = $this->core(self::accepting());
 		// the rest of the section as the worker's blank POST stores it, so $post is the only change
@@ -588,13 +589,19 @@ final class CoreSettingsPageSavesTest extends TestCase
 	/** @return array<string, array{array<string, string>, array<string, string>, bool}> the Sync section, the POST, whether an Update starts */
 	public static function haSyncSaves(): array
 	{
-		$on = ['varsynconchanges' => 'manual'];
+		$policy = ['varsynconchanges' => 'manual', 'syncscope' => 'policy'];
+		$skipfeed = ['skipfeed' => '2'];
+		$margin = ['pfb_log_trim_margin_pct' => '37'];
 		return [
-			'sync on, a synced field changed'          => [$on, ['skipfeed' => '2'], TRUE],
-			'sync on, only a node-local field changed' => [$on, ['pfb_log_trim_margin_pct' => '37'], FALSE],
-			'sync on, nothing changed'                 => [$on, [], FALSE],
-			'sync disabled, a synced field changed'    => [['varsynconchanges' => 'disabled'], ['skipfeed' => '2'], FALSE],
-			'sync never set up, a synced field changed' => [['syncscope' => 'policy'], ['skipfeed' => '2'], FALSE],
+			'manual, scope policy, a synced field changed'          => [$policy, $skipfeed, TRUE],
+			'manual, scope policy, only a node-local field changed' => [$policy, $margin, FALSE],
+			'manual, scope policy, nothing changed'                 => [$policy, [], FALSE],
+			'manual, scope all, a synced field changed'             => [['syncscope' => 'all'] + $policy, $skipfeed, TRUE],
+			'manual, scope all, only a node-local field changed'    => [['syncscope' => 'all'] + $policy, $margin, FALSE],
+			'manual, scope lists, a synced field changed'           => [['syncscope' => 'lists'] + $policy, $skipfeed, FALSE],
+			'auto, a synced field changed'                          => [['varsynconchanges' => 'auto'] + $policy, $skipfeed, FALSE],
+			'sync disabled, a synced field changed'                 => [['varsynconchanges' => 'disabled'] + $policy, $skipfeed, FALSE],
+			'sync never set up, a synced field changed'             => [['syncscope' => 'policy'], $skipfeed, FALSE],
 		];
 	}
 

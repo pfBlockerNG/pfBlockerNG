@@ -3,8 +3,8 @@
 The Update's Outpost apply reads the master enable, Keep Settings and the metrics export from the General page. A save
 that changes one of them starts an apply Update, so the change is applied without waiting for the next scheduled one. A
 save of any other General field starts none: Core takes it from the settings notice, a schedule or maintenance run
-reads it when it runs, or only the page uses it. With HA sync enabled, a save of a policy-synced field starts one too:
-the apply is what sends it to the peers.
+reads it when it runs, or only the page uses it. A save of a policy-synced field starts one too
+while the apply sends the General settings to the HA peers (manual mode, scope policy or all).
 
 The oracle is Core's own record of its Updates (``GetUpdate``), read on the box, never the HTTP body.
 """
@@ -28,6 +28,7 @@ GENERAL_PAGE = "/pfblockerng/pfblockerng_general.php"
 KEEP_CFG = "installedpackages/pfblockerng/config/0/pfb_keep"
 SKIPFEED_CFG = "installedpackages/pfblockerng/config/0/skipfeed"
 SYNC_MODE_CFG = "installedpackages/pfblockerngsync/config/0/varsynconchanges"
+SYNC_SCOPE_CFG = "installedpackages/pfblockerngsync/config/0/syncscope"
 TRIM_MARGIN_CFG = "installedpackages/pfblockerng/config/0/pfb_log_trim_margin_pct"
 
 
@@ -65,14 +66,15 @@ def test_a_general_save_of_a_field_the_apply_reads_starts_an_apply_update(smoke_
         helpers.apply_update(vm)  # the box has applied what config.xml holds again
 
 
-def test_with_ha_sync_enabled_a_save_of_a_synced_field_starts_an_apply_update(smoke_vm: SmokeVM, webui: WebUI) -> None:
-    """Given HA sync enabled (no peer listed) and no Update running
+def test_with_manual_ha_sync_a_save_of_a_synced_field_starts_an_apply_update(smoke_vm: SmokeVM, webui: WebUI) -> None:
+    """Given manual HA sync of scope policy (no peer listed) and no Update running
     When General is saved with only the download-failure threshold, a policy-synced field, changed
     Then Core runs an apply Update"""
     vm = smoke_vm
-    states = {path: helpers.config_get_state(vm, path) for path in (SYNC_MODE_CFG, SKIPFEED_CFG)}
+    states = {path: helpers.config_get_state(vm, path) for path in (SYNC_MODE_CFG, SYNC_SCOPE_CFG, SKIPFEED_CFG)}
     try:
         helpers.config_set(vm, SYNC_MODE_CFG, "manual")
+        helpers.config_set(vm, SYNC_SCOPE_CFG, "policy")
         helpers.config_set(vm, SKIPFEED_CFG, "3")
         before = _last_update(vm)
 

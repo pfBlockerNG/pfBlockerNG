@@ -9,7 +9,7 @@ use PHPUnit\Framework\TestCase;
  * (the apply adds or removes everything), Keep Settings (with pfBlockerNG off, the apply's Resolver step keeps or deletes the DNSBL
  * lists) and the metrics export (the apply sets up or tears down the export). Every other General field takes effect without an
  * Update: Core reads it through the settings notice, a schedule or maintenance run reads it when it runs, or only the page uses it.
- * With HA sync enabled the policy-synced fields count too (owner, 2026-12-17): the apply is what sends them to the peers.
+ * The policy-synced fields count too while the apply sends them to the HA peers (owner, 2026-12-17).
  */
 final class GeneralApplySettingsTest extends TestCase
 {
@@ -41,9 +41,9 @@ final class GeneralApplySettingsTest extends TestCase
 		$this->assertChangedBy(self::APPLY_KEYS, [...self::SYNCED_KEYS, ...self::OTHER_KEYS]);
 	}
 
-	public function testWithHaSyncEnabledThePolicySyncedFieldsChangeTheApplySettingsToo(): void
+	public function testWhileTheApplySendsThemToThePeersThePolicySyncedFieldsChangeTheApplySettingsToo(): void
 	{
-		$GLOBALS['config']['installedpackages']['pfblockerngsync']['config'][0]['varsynconchanges'] = 'manual';
+		$GLOBALS['config']['installedpackages']['pfblockerngsync']['config'][0] = ['varsynconchanges' => 'manual', 'syncscope' => 'policy'];
 		$this->assertChangedBy([...self::APPLY_KEYS, ...self::SYNCED_KEYS], self::OTHER_KEYS);
 	}
 
