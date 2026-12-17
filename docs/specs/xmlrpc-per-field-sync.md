@@ -307,7 +307,8 @@ The receiver's own `syncscope` is not consulted.
    policy keys come from the payload exactly. A present value is copied verbatim, `[]` becomes `''`,
    and a policy key absent from the payload is deleted. A payload leaf that the receiver classifies
    local, or in a settings section does not register, is ignored. The receiver's local and unknown
-   keys are kept exactly. Stored `''` therefore keeps its #2120 meaning on both nodes.
+   keys are kept exactly, except that a changed `captcha_provider` empties the receiver's `captcha_secret`, which belongs
+   to the old provider (#4813). Stored `''` therefore keeps its #2120 meaning on both nodes.
 4. **Row sections** (`pfblockernglistsv4`, `pfblockernglistsv6`, `pfblockerngdnsbl` `config`): rows
    take the payload's order. They are matched to receiver rows by `aliasname`, the identity the
    package's ledgers already use. A matched row keeps the receiver's local leaves and ignores any

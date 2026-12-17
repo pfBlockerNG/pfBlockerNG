@@ -341,6 +341,12 @@ def test_the_captcha_settings_reach_core_and_the_secret_is_never_rendered(
     assert "The captcha provider must be" in html
     assert helpers.config_get(vm, f"{SECTION}/captcha_provider") == "turnstile", "a refused save stores nothing"
 
+    # #4813: the page says a change of provider clears the secret, and it does
+    assert "changing the provider, here or by HA sync, clears it" in page
+    _save(webui, {"captcha_provider": "", "captcha_site_key": "", "captcha_secret": ""})
+    assert helpers.config_get(vm, f"{SECTION}/captcha_secret") == "", "another provider never gets the old one's secret"
+    assert "No secret is stored" in webui.get(PAGE).text
+
 
 def test_a_save_whose_apply_update_waits_shows_the_new_key_and_secret_as_stored(
     webui: WebUI, crowdsec: helpers.SmokeVM, held_update: tuple[str, str]

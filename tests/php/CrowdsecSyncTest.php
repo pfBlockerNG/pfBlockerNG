@@ -209,4 +209,89 @@ final class CrowdsecSyncTest extends TestCase
 
 		$this->assertSame(self::crowdsec('RECEIVER'), config_get_path(self::CROWDSEC));
 	}
+
+	// ---- #4813: the captcha secret belongs to the provider it was stored for ------------------------
+
+	private const CAPTCHA = ['captcha_provider' => 'turnstile', 'captcha_site_key' => 'RECEIVER-site', 'captcha_secret' => 'RECEIVER-SECRET'];
+
+	/**
+	 * Receive a policy payload whose CrowdSec section is the six older policy settings plus $captcha (NULL: no section at all), on a
+	 * receiver with $own captcha settings.
+	 */
+	private function receiveCaptcha(?array $captcha, array $own = self::CAPTCHA): void
+	{
+		$payload = $this->send('policy', 'auto');
+		if ($captcha === NULL) {
+			unset($payload['pfblockerngcrowdsec']);
+		} else {
+			$payload['pfblockerngcrowdsec']['config'][0] += $captcha;
+		}
+		$GLOBALS['config'] = self::node('RECEIVER', 'policy', 'auto', self::crowdsec('RECEIVER') + $own);
+		$GLOBALS['pfb']['enable'] = PfbToggle::On;
+		foreach (pfblockerng_plugin_xmlrpc_recv(['installedpackages' => $payload]) as $path => $value) {
+			config_set_path($path, $value);
+		}
+	}
+
+	/** @return iterable<string,array{array<string,mixed>,array<string,string>,string}> payload's captcha keys, receiver's own, provider after */
+	public static function providerChanges(): iterable
+	{
+		$own = static fn (string $provider): array => ['captcha_provider' => $provider] + self::CAPTCHA;
+		yield 'another provider'                           => [['captcha_provider' => 'hcaptcha', 'captcha_site_key' => 'SENDER-site'], self::CAPTCHA, 'hcaptcha'];
+		yield 'none'                                       => [['captcha_provider' => '', 'captcha_site_key' => ''], self::CAPTCHA, ''];
+		yield 'none, as an empty element'                  => [['captcha_provider' => [], 'captcha_site_key' => []], self::CAPTCHA, ''];
+		yield 'a sender that stores no provider'           => [[], self::CAPTCHA, ''];
+		yield 'a provider where the receiver had none'     => [['captcha_provider' => 'hcaptcha', 'captcha_site_key' => 'SENDER-site'], $own(''), 'hcaptcha'];
+	}
+
+	#[DataProvider('providerChanges')]
+	public function testAReceiveThatChangesTheProviderClearsTheSecretStoredForTheOldOne(array $captcha, array $own, string $provider): void
+	{
+		$this->receiveCaptcha($captcha, $own);
+
+		$this->assertSame($provider, config_get_path(self::CROWDSEC . '/captcha_provider', ''), 'the provider follows the sender');
+		$this->assertSame('', config_get_path(self::CROWDSEC . '/captcha_secret'), 'the old provider\'s secret is gone');
+		$this->assertFalse(pfb_crowdsec_captcha_configured(), 'so Core answers a captcha decision with a ban');
+		$this->assertSame('RECEIVER-bouncer-KEY-0123456789', config_get_path(self::CROWDSEC . '/api_key'), 'the bouncer key stays');
+	}
+
+	/** @return iterable<string,array{?array<string,mixed>,array<string,mixed>}> payload's captcha keys (NULL: no CrowdSec section), receiver's own */
+	public static function sameProvider(): iterable
+	{
+		$none = ['captcha_secret' => 'RECEIVER-SECRET'];
+		yield 'no CrowdSec section'                        => [NULL, self::CAPTCHA];
+		yield 'the same provider'                          => [['captcha_provider' => 'turnstile', 'captcha_site_key' => 'RECEIVER-site'], self::CAPTCHA];
+		yield 'the same provider, another site key'        => [['captcha_provider' => 'turnstile', 'captcha_site_key' => 'SENDER-site'], self::CAPTCHA];
+		yield 'the same provider, no site key'             => [['captcha_provider' => 'turnstile'], self::CAPTCHA];
+		yield 'no key sent, the receiver has none'         => [[], $none];
+		yield 'no key sent, the receiver\'s is empty'      => [[], ['captcha_provider' => ''] + $none];
+		yield 'an empty element, the receiver has none'    => [['captcha_provider' => []], $none];
+		yield 'empty, the receiver\'s is an empty element' => [['captcha_provider' => ''], ['captcha_provider' => []] + $none];
+	}
+
+	#[DataProvider('sameProvider')]
+	public function testAReceiveThatDoesNotChangeTheProviderKeepsTheSecret(?array $captcha, array $own): void
+	{
+		$this->receiveCaptcha($captcha, $own);
+
+		$this->assertSame('RECEIVER-SECRET', config_get_path(self::CROWDSEC . '/captcha_secret'));
+		if ($captcha !== NULL) {
+			$this->assertSame('SENDER_TAG', config_get_path(self::CROWDSEC . '/rules_tag'), 'vacuity guard: the payload was applied');
+		}
+	}
+
+	public function testARefusedPayloadKeepsTheSecret(): void
+	{
+		$this->receiveCaptcha(['captcha_provider' => ['nested' => 'hcaptcha']]);
+
+		$this->assertSame(self::crowdsec('RECEIVER') + self::CAPTCHA, config_get_path(self::CROWDSEC));
+	}
+
+	public function testAReceiverWithoutASecretGetsNone(): void
+	{
+		$this->receiveCaptcha(['captcha_provider' => 'hcaptcha', 'captcha_site_key' => 'SENDER-site'], []);
+
+		$this->assertSame('hcaptcha', config_get_path(self::CROWDSEC . '/captcha_provider'));
+		$this->assertNull(config_get_path(self::CROWDSEC . '/captcha_secret'), 'nothing is written for a secret that never was');
+	}
 }

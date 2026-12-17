@@ -832,3 +832,12 @@ only; throttle stays out). It settles #4390 case 2 by enforcing captchas.
   nothing (a posted answer is verified with or without it). Only a solved captcha sets `pfb_captcha`, holding its expiry
   (24 hours) signed with the node-local key; any valid one lets the client through a captcha. This replaces the cookie's
   status and id, and the 30-minute `pending` lifetime, of the amendment above.
+
+## Amendment 2026-12-17 — the captcha secret belongs to its provider (#4813)
+
+- **A changed provider clears the secret.** `crowdsec/captcha_secret` is kept only for the provider it was stored for. A
+  Settings save that changes the provider without a new secret clears the stored one, and the page says so.
+- **HA sync does the same.** The provider is policy and the secret is local. When a received policy changes the provider,
+  the receiver clears its own secret: it answers captcha decisions with `ban`, and its Settings page shows no stored secret,
+  until the new provider's secret is entered there. A payload that leaves the provider as it is never touches the secret. A
+  sender that stores no provider sets the receiver's to none, which is a change.

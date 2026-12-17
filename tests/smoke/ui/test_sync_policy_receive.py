@@ -95,6 +95,8 @@ FEED_NAME = f"{ALIAS}_feed.txt"
 FEED_ADDR = "198.51.100.89"  # RFC 5737 TEST-NET-2: unique to this module
 GATE_PATH = "installedpackages/pfblockerngsync/config/0/syncscope"
 V4_LISTS = "installedpackages/pfblockernglistsv4/config"
+CROWDSEC = "installedpackages/pfblockerngcrowdsec/config/0"
+CROWDSEC_PAGE = "/pfblockerng/pfblockerng_crowdsec.php"
 # Written once per pass by sync_package_pfblockerng(); with cron inhibited, nothing else prints it.
 APPLY_BANNER = "UPDATE PROCESS START"
 # Salvage cap for the receive-triggered apply (an update pass + filter reload), never an assertion.
@@ -382,6 +384,41 @@ def test_refused_payload_stores_nothing_and_applies_nothing(box: _Box) -> None:
     )
     assert in_flight == [], f"refused receive left an apply in flight: expected [], got {in_flight!r}"
     assert _apply_banners(vm) == banners_before, f"update passes after the refusal: expected {banners_before}"
+
+
+def test_a_received_captcha_provider_change_clears_this_nodes_secret(box: _Box, webui: WebUI) -> None:
+    """#4813: the captcha secret is node-local but belongs to its provider: a received change of provider clears it.
+
+    Given: Turnstile with its secret on this node
+    When:  a policy with Turnstile and another site key is received, then one with hCaptcha
+    Then:  the first keeps the secret; the second clears it, and the Settings page shows none stored
+    """
+    vm = box.vm
+    secret = f"smoke4813-{ALIAS}"
+    for name, value in (
+        ("captcha_provider", "turnstile"),
+        ("captcha_site_key", "own-site"),
+        ("captcha_secret", secret),
+    ):
+        helpers.config_set(vm, f"{CROWDSEC}/{name}", value)
+    payload = _changed_payload(box)
+    sent = payload["installedpackages"]["pfblockerngcrowdsec"]["config"][0]
+    assert sent == {"captcha_provider": "turnstile", "captcha_site_key": "own-site"}, f"the secret travels: {sent}"
+
+    sent["captcha_site_key"] = "primary-site"
+    _send(box, payload)
+    _settle(box)
+    assert helpers.config_get(vm, f"{CROWDSEC}/captcha_site_key") == "primary-site", "vacuity guard: received"
+    assert helpers.config_get(vm, f"{CROWDSEC}/captcha_secret") == secret, "the same provider keeps the secret"
+    assert "A secret is stored" in webui.get(CROWDSEC_PAGE).text
+
+    sent["captcha_provider"] = "hcaptcha"
+    _send(box, payload)
+    _settle(box)
+    assert helpers.config_get(vm, f"{CROWDSEC}/captcha_provider") == "hcaptcha", "vacuity guard: received"
+    assert helpers.config_get(vm, f"{CROWDSEC}/captcha_secret") == "", "the old provider's secret is cleared"
+    page = webui.get(CROWDSEC_PAGE).text
+    assert "No secret is stored" in page and "A secret is stored" not in page
 
 
 # The panels' oracle is the state the package itself wrote, read with its own readers; times are formatted guest-side.

@@ -339,7 +339,9 @@ Authorization = property of **write**, not call site (generalises
     default empty) are plain strings. Sync: `api_key`, `captcha_secret`, `log_level`, `appsec_timeout` and the
     two interface fields are `local`, the rest `policy`; the section is a settings section of `pfb_sync_policy_sections()` (allowlist) and
     of no legacy scope. All new keys, no grandfather: absent keeps the bouncer off. The Settings page writes the section
-    through `pfb_crowdsec_save()`; neither the key nor the captcha secret is rendered back, and an empty field keeps either.
+    through `pfb_crowdsec_save()`; neither the key nor the captcha secret is rendered back, and an empty field keeps either, the
+    secret only while the captcha provider stays the same. A received policy that changes the provider clears this node's
+    secret too (#4813).
   - **`enable_rep`/`enable_pdup`/`enable_dedup` → `PfbToggle`** (issue #1896, Reputation
     "Max"/"pMax"/"dMax" toggles): default Off. Section
     (`pfblockerngreputation/config/0`) also holds unregistered scalars (`p24_*_var`,

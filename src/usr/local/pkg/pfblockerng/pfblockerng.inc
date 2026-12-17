@@ -20257,6 +20257,12 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 		return array();
 	}
 
+	// #4813: the node-local captcha secret belongs to its provider: a received change of provider clears it, as a save does
+	$captcha = static fn (array $sections, string $field): mixed => array_get_path($sections, "pfblockerngcrowdsec/config/0/{$field}") ?: '';
+	if ($captcha($merged, 'captcha_provider') !== $captcha($current, 'captcha_provider') && $captcha($merged, 'captcha_secret') !== '') {
+		array_set_path($merged, 'pfblockerngcrowdsec/config/0/captcha_secret', '');
+	}
+
 	// Compare and digest the shape pfSense persists, so a reread empty container is no change.
 	$changed = array();
 	$settled = array();
