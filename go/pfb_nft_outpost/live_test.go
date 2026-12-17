@@ -56,7 +56,7 @@ func TestLiveNftables(t *testing.T) {
 			t.Skipf("the live nftables tests need a network namespace of their own, and unshare -n failed: %v: %s", err, out)
 		}
 		cmd := exec.Command(unshare, "-n", os.Args[0], "-test.run", "^TestLiveNftables$", "-test.v", "-test.count=1",
-			"-test.timeout=10m")
+			"-test.timeout=8m") // under the parent's 10m: a hung child panics first, so its goroutine dump reaches this log
 		cmd.Env = append(os.Environ(), netnsEnv+"=1")
 		out, err := cmd.CombinedOutput()
 		t.Logf("in its own network namespace:\n%s", out)

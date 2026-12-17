@@ -26,7 +26,7 @@ nothing else; it links no module but the standard library and `golang.org/x/sys`
 
 Core calls the jobs it calls on pfSense; this Outpost carries out the ones it serves on the set files and nftables.
 `tables` requests run one at a time, in the order the Outpost reads them. Core sends a call only once the one before it
-was answered or abandoned, and an abandoned request never runs. Other jobs are answered at once.
+was answered or abandoned, and a request abandoned before its turn never runs. Other jobs are answered at once.
 
 The operations it serves of the CrowdSec bouncer's `tables` request (`go/pfb_core/crowdsec/tables.go`) take the same
 arguments and answers as on pfSense (`go/pfb_outpost/tables.go`). A family `v4` or `v6` names the set `crowdsec_v4` or `crowdsec_v6`,
