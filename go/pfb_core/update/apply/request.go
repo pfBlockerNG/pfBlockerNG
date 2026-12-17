@@ -95,8 +95,9 @@ type wireRequest struct {
 }
 
 // PkgOps are the package operations a lifecycle names (hooks.PkgOps, the apply's pfb_resync_lifecycle_read()): a copy,
-// since importing hooks here would cycle through starscript and ipset, whose tests import this package.
-var PkgOps = []string{"install", "upgrade", "reinstall", "delete"}
+// since importing hooks here would cycle through starscript and ipset, whose tests import this package. Each call returns a
+// fresh list, so no caller can change another's.
+func PkgOps() []string { return []string{"install", "upgrade", "reinstall", "delete"} }
 
 type wireLifecycle struct {
 	Lifecycle string `json:"lifecycle"`
@@ -289,7 +290,7 @@ func (r Request) check() error {
 		return errors.New("a dnsbl scope lists DNSBLIP's sets alone")
 	case r.Scope == "ip" && r.DNSBL != nil:
 		return errors.New("an ip scope carries no dnsbl object")
-	case r.Lifecycle != "" && (r.Lifecycle != "install" || r.PkgOp != "" && !slices.Contains(PkgOps, r.PkgOp)),
+	case r.Lifecycle != "" && (r.Lifecycle != "install" || r.PkgOp != "" && !slices.Contains(PkgOps(), r.PkgOp)),
 		r.Lifecycle == "" && r.PkgOp != "":
 		return fmt.Errorf("the lifecycle %q with pkgOp %q is not an install lifecycle", r.Lifecycle, r.PkgOp)
 	case len(r.Resources) > MaxEntries || len(r.Removed) > MaxEntries || len(r.Resources)+len(r.Removed) > MaxIDs:

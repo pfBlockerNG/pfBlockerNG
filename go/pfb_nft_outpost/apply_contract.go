@@ -318,7 +318,7 @@ func lifecycle(raw json.RawMessage) (*recorded, bool) {
 	r := &recorded{Lifecycle: "install"}
 	if raw := o.get("pkgOp"); !isNull(raw) {
 		op, ok := text(raw)
-		if !ok || !slices.Contains(apply.PkgOps, op) {
+		if !ok || !slices.Contains(apply.PkgOps(), op) {
 			return nil, false
 		}
 		r.PkgOp = &op
