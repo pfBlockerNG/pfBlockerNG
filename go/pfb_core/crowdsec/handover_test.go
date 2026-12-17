@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,8 +75,16 @@ func TestASettingsChangeKeepingTheLAPIConnectionKeepsTheSPOADecisions(t *testing
 	})
 	for ip, want := range map[string]string{"198.51.100.10": "ban", "192.0.2.50": "captcha", "198.51.100.99": "bypass"} {
 		if got := remediation(b, ip); got != want {
-			t.Errorf("after a captcha-only change, before any pull of its own, the bouncer answers %s with %q; want %q", ip, got, want)
+			t.Errorf("after a captcha-only change, with its own first pull failed, the bouncer answers %s with %q; want %q", ip, got, want)
 		}
+	}
+}
+
+// The LAPI's URL saved without its trailing slash is the same LAPI: the bouncer asks it at the same address (#4792).
+func TestAnotherSpellingOfTheLAPIURLKeepsTheSPOADecisions(t *testing.T) {
+	b := handover(t, func(c Config) Config { c.APIURL = strings.TrimSuffix(c.APIURL, "/"); return c })
+	if got := remediation(b, "198.51.100.10"); got != "ban" {
+		t.Errorf("after the LAPI URL lost its trailing slash, the bouncer answers 198.51.100.10 with %q; want ban", got)
 	}
 }
 

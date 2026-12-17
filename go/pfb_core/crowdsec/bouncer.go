@@ -46,7 +46,7 @@ func start(cfg Config, port slog.Handler, level *slog.LevelVar, tables Tables, p
 		return nil, err
 	}
 	d := newDaemon(&cfg, log, tables, api, time.Now)
-	if prev != nil && prev.d.spoa != nil && d.spoa != nil && prev.d.cfg.APIURL == cfg.APIURL && prev.d.cfg.APIKey == cfg.APIKey {
+	if prev != nil && prev.d.spoa != nil && d.spoa != nil && prev.d.api.streamURL == api.streamURL && prev.d.api.key == api.key {
 		d.spoa.trees.Store(prev.d.spoa.trees.Load())
 	}
 	ctx, cancel := context.WithCancel(context.Background())

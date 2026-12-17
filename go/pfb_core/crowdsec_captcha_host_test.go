@@ -33,14 +33,18 @@ func TestASettingsChangeHandsTheStoppedBouncerToTheNext(t *testing.T) {
 	values := bouncerOn("https://lapi.test/")
 	values["spoa"] = true
 	h := newCSHarness(t, values, true)
-	h.next()
+	if e := h.next(); e != "start https://lapi.test/" {
+		t.Fatalf("event = %q; want a start", e)
+	}
 	first := <-h.started
 	if first.prev != nil {
 		t.Fatalf("the first bouncer was handed %p; want none", first.prev)
 	}
 	values["captchaProvider"], values["captchaSiteKey"], values["captchaSecret"] = "turnstile", "site", "secret"
 	h.set(values, true)
-	h.next()
+	if e := h.next(); e != "start https://lapi.test/" {
+		t.Fatalf("event = %q; want a start", e)
+	}
 	if second := <-h.started; second.prev != first {
 		t.Fatalf("after a captcha change the next bouncer was handed %p; want the one it replaced, %p", second.prev, first)
 	}
