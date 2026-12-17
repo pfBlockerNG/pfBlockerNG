@@ -65,6 +65,9 @@ var (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == readLocalFeedArg {
+		os.Exit(readLocalFeed(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	ownSignals = true
 	os.Exit(run(context.Background(), os.Args[1:], os.Stderr))
 }

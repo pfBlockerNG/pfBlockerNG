@@ -39,6 +39,8 @@ const outpostEnv = "PFB_OUTPOST_TEST_OUTPOST"
 func TestMain(m *testing.M) {
 	isCore := len(os.Args) > 1 && os.Args[1] == "--link-fd" // Core inherits the Outpost's environment
 	switch {
+	case len(os.Args) > 1 && os.Args[1] == readLocalFeedArg: // the localfeed job's reader: the Outpost's own program
+		os.Exit(readLocalFeed(os.Args[2:], os.Stdout, os.Stderr))
 	case os.Getenv(outpostEnv) == "1" && !isCore:
 		main()
 	case os.Getenv(fakeCoreEnv) == "starting":

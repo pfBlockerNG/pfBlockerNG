@@ -5,6 +5,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -62,8 +64,8 @@ func TestTheLocalFeedJobServesAFileDirectlyInAnAllowedFolder(t *testing.T) {
 }
 
 // A path outside the driver's folders, a symlink that leaves them, a file below one of them, anything that is no regular
-// file and a request that is no file:// URL are refused before anything runs, all with the same reason, so the refusal tells
-// Core nothing about root's files.
+// file and a URL that is no local file:// one are refused by the reader, all with the same reason, and a request that is not
+// one URL by the Outpost before anything runs.
 func TestTheLocalFeedJobRefusesWhatIsNotARegularFileDirectlyInAnAllowedFolder(t *testing.T) {
 	allowed, other := t.TempDir(), t.TempDir()
 	writeFeed(t, filepath.Join(other, "secret.txt"), "root's own\n")
@@ -78,17 +80,26 @@ func TestTheLocalFeedJobRefusesWhatIsNotARegularFileDirectlyInAnAllowedFolder(t 
 		t.Fatal(err)
 	}
 	c := servingFeeds(t, localFeeds{dirs: []string{allowed}})
+	for _, p := range []string{
+		"file://" + filepath.Join(other, "secret.txt"),
+		"file://" + filepath.Join(allowed, "escape.txt"),
+		"file://" + allowed + "/../" + filepath.Base(other) + "/secret.txt",
+		"file://" + filepath.Join(allowed, "sub", "deeper.txt"),
+		"file://" + filepath.Join(allowed, "sub"),
+		"file://" + filepath.Join(allowed, "fifo"),
+		"file://" + filepath.Join(allowed, "missing.txt"),
+		"file://otherhost" + filepath.Join(other, "secret.txt"),
+		filepath.Join(other, "secret.txt"),
+		"http://192.0.2.1/list.txt",
+	} {
+		ctrl, out := startOn(t, c, link.Job{Name: "localfeed", Args: []string{p}})
+		o := outcome(t, ctrl)
+		got, _ := io.ReadAll(out)
+		if want := p + " is not a regular file directly in a folder a local feed may sit in\n"; o.Exit != 1 || string(got) != want {
+			t.Errorf("%s: outcome %+v, wrote %q; want exit 1 and %q", p, o, got, want)
+		}
+	}
 	for _, j := range []link.Job{
-		{Name: "localfeed", Args: []string{"file://" + filepath.Join(other, "secret.txt")}},
-		{Name: "localfeed", Args: []string{"file://" + filepath.Join(allowed, "escape.txt")}},
-		{Name: "localfeed", Args: []string{"file://" + allowed + "/../" + filepath.Base(other) + "/secret.txt"}},
-		{Name: "localfeed", Args: []string{"file://" + filepath.Join(allowed, "sub", "deeper.txt")}},
-		{Name: "localfeed", Args: []string{"file://" + filepath.Join(allowed, "sub")}},
-		{Name: "localfeed", Args: []string{"file://" + filepath.Join(allowed, "fifo")}},
-		{Name: "localfeed", Args: []string{"file://" + filepath.Join(allowed, "missing.txt")}},
-		{Name: "localfeed", Args: []string{"file://otherhost" + filepath.Join(other, "secret.txt")}},
-		{Name: "localfeed", Args: []string{filepath.Join(other, "secret.txt")}},
-		{Name: "localfeed", Args: []string{"http://192.0.2.1/list.txt"}},
 		{Name: "localfeed"},
 		{Name: "localfeed", Args: []string{"file://" + filepath.Join(other, "secret.txt"), "extra"}},
 		{Name: "localfeed", Args: []string{"file://" + filepath.Join(other, "secret.txt")}, Env: []string{"PFB_X=1"}},
@@ -101,15 +112,6 @@ func TestTheLocalFeedJobRefusesWhatIsNotARegularFileDirectlyInAnAllowedFolder(t 
 		if got, _ := io.ReadAll(out); strings.Contains(string(got), "root's own") {
 			t.Errorf("%+v: served %q, want nothing", j, got)
 		}
-	}
-	// one reason for every path refused: no answer tells a missing file from one outside the folders
-	var reasons []string
-	for _, p := range []string{filepath.Join(other, "secret.txt"), filepath.Join(allowed, "missing.txt"), "/nonexistent/x"} {
-		ctrl, _ := startOn(t, c, link.Job{Name: "localfeed", Args: []string{"file://" + p}})
-		reasons = append(reasons, strings.ReplaceAll(outcome(t, ctrl).Err, p, "PATH"))
-	}
-	if reasons[0] != reasons[1] || reasons[1] != reasons[2] {
-		t.Errorf("refusals %q, want one reason for each", reasons)
 	}
 }
 
@@ -138,5 +140,90 @@ func TestTheLocalFeedJobsReadRunsWithTheCredentialItWasGiven(t *testing.T) {
 	o := outcome(t, ctrl)
 	if got, _ := io.ReadAll(out); o.Exit == 0 || strings.Contains(string(got), "192.0.2.1") {
 		t.Errorf("outcome %+v, served %q; want the job failed, not run with the Outpost's own rights", o, got)
+	}
+}
+
+// The Outpost, which runs as root, resolves no path of a localfeed request (#4783 review): its answer is the same whatever the
+// path names, so nothing it does as root depends on a file Core may not see. The reader, run with Core's credential, resolves it.
+func TestTheLocalFeedJobsLookupTouchesNoPath(t *testing.T) {
+	allowed := t.TempDir()
+	writeFeed(t, filepath.Join(allowed, "list.txt"), "192.0.2.1\n")
+	cred := &syscall.Credential{Uid: 1500, Gid: 1500, Groups: []uint32{1500}}
+	feeds := localFeeds{dirs: []string{allowed}, cred: cred}
+	var specs []spec
+	for _, p := range []string{filepath.Join(allowed, "list.txt"), "/nonexistent/x/../../" + allowed + "/list.txt", "/nonexistent/list.txt"} {
+		s, err := lookup(link.Job{Name: "localfeed", Args: []string{"file://" + p}}, t.TempDir(), "", feeds)
+		if err != nil || s.cred != cred || s.hangup != killOwn {
+			t.Fatalf("%s: lookup = %+v, %v; want the reader, run with Core's credential", p, s, err)
+		}
+		specs = append(specs, s)
+	}
+	for _, s := range specs[1:] {
+		if len(s.argv) != len(specs[0].argv) || s.argv[0] != specs[0].argv[0] || !slices.Equal(s.argv[3:], specs[0].argv[3:]) {
+			t.Errorf("lookup argv %q and %q differ beyond the URL: the Outpost looked at the path", specs[0].argv, s.argv)
+		}
+	}
+}
+
+// As root, a path through a folder only root may search tells Core nothing: a name that exists there and one that does not
+// are refused alike, as Core's own lookup would refuse both (#4783 review). The reader runs as the user sudo ran the test for.
+func TestTheLocalFeedJobRevealsNothingBehindAFolderCoreCannotSearch(t *testing.T) {
+	uid, err := strconv.Atoi(os.Getenv("SUDO_UID"))
+	if os.Geteuid() != 0 || err != nil || uid == 0 {
+		t.Skip("needs root, run through sudo by another user")
+	}
+	gid, _ := strconv.Atoi(os.Getenv("SUDO_GID"))
+	base, err := os.MkdirTemp("", "localfeed") // not t.TempDir(), whose own folder only root may search
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	allowed, private := filepath.Join(base, "jail"), filepath.Join(base, "private")
+	for _, d := range []string{allowed, filepath.Join(private, "exists")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(private, 0o700); err != nil { // root's: Core may not search it
+		t.Fatal(err)
+	}
+	writeFeed(t, filepath.Join(allowed, "list.txt"), "192.0.2.1\n")
+	c := servingFeeds(t, localFeeds{dirs: []string{allowed}, cred: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), NoSetGroups: true}})
+	serve := func(p string) (link.Outcome, string) {
+		ctrl, out := startOn(t, c, link.Job{Name: "localfeed", Args: []string{"file://" + p}})
+		o := outcome(t, ctrl)
+		got, _ := io.ReadAll(out)
+		return o, strings.ReplaceAll(string(got), p, "PATH")
+	}
+	if o, got := serve(filepath.Join(allowed, "list.txt")); o.Exit != 0 || got != "192.0.2.1\n" {
+		t.Fatalf("the feed itself: outcome %+v, served %q; want its bytes", o, got)
+	}
+	o1, got1 := serve(filepath.Join(private, "exists") + "/../../jail/list.txt")
+	o2, got2 := serve(filepath.Join(private, "missing") + "/../../jail/list.txt")
+	if o1 != o2 || got1 != got2 || o1.Exit == 0 {
+		t.Errorf("a name behind root's folder: %+v %q; a missing one: %+v %q; want both refused alike", o1, got1, o2, got2)
+	}
+}
+
+// The reader opens the file it checked (#4783 review): a leaf swapped between the check and the open, here for a symlink to a
+// file outside the folders, is refused rather than read.
+func TestTheLocalFeedReaderRefusesALeafSwappedAfterItsCheck(t *testing.T) {
+	allowed, other := t.TempDir(), t.TempDir()
+	feed := filepath.Join(allowed, "list.txt")
+	writeFeed(t, feed, "192.0.2.1\n")
+	writeFeed(t, filepath.Join(other, "outside.txt"), "outside\n")
+	checkLeaf = func(p string) (os.FileInfo, error) {
+		info, err := os.Lstat(p)
+		_ = os.Remove(p)
+		_ = os.Symlink(filepath.Join(other, "outside.txt"), p)
+		return info, err
+	}
+	t.Cleanup(func() { checkLeaf = os.Lstat })
+	var stdout, stderr strings.Builder
+	if code := readLocalFeed([]string{"file://" + feed, allowed}, &stdout, &stderr); code != 1 || stdout.String() != "" {
+		t.Errorf("exit %d, served %q (%s); want the swapped leaf refused", code, stdout.String(), stderr.String())
 	}
 }
