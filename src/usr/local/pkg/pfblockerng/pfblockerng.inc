@@ -2921,10 +2921,15 @@ function pfb_dns_listen_vips_apply(): bool {
  * The quarter-hour maintenance's share of the Resolver VIPs (issue #4798): apply them as config.xml says now (an HA receive, a save whose
  * VIP write failed, a DHCP server added since), while Resolver addresses are on or the package still records a VIP or an advertisement.
  * A config lock that stays taken or a refused write is logged; the next run tries again.
+ *
+ * @param ?callable(): bool $skip asked only when there is something to apply: TRUE leaves it to the next run (an Update writes config.xml)
  */
-function pfb_dns_listen_vips_upkeep(): void {
+function pfb_dns_listen_vips_upkeep(?callable $skip = NULL): void {
 	if (PfbConfig::read('gen/pfb_dns_listen_vip') !== PfbToggle::On && PfbConfig::read('gen/pfb_dns_listen_added') === ''
 	    && PfbConfig::read('gen/pfb_dns_listen_auto4') === '' && PfbConfig::read('gen/pfb_dns_listen_auto6') === '') {
+		return;
+	}
+	if ($skip !== NULL && $skip()) {
 		return;
 	}
 	$lock = pfb_dns_config_lock();

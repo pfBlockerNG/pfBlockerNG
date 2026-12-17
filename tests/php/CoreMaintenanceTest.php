@@ -79,8 +79,7 @@ final class CoreMaintenanceTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	/** A maintenance run against a stand-in for Core that records its calls; GetUpdate answers that no Update runs. */
-	/** One maintenance run; $running is whether Core reports an Update running. */
+	/** A maintenance run against a stand-in for Core that records its calls; $running is whether GetUpdate answers that an Update runs. */
 	private function maintain(bool $running = FALSE): void
 	{
 		pfblockerng_maintenance(
@@ -143,6 +142,29 @@ final class CoreMaintenanceTest extends TestCase
 				}
 			}
 		}
+	}
+
+	public function testAnUpdateThatStartsDuringTheMaintenanceDefersTheLogTrim(): void
+	{
+		// Given no Update as the run starts, and a log over its line cap
+		PfbConfig::writeSystem('gen/log_max_log', '3');
+		$this->assertNotFalse(file_put_contents("{$this->dir}/pfb.log", "l1\nl2\nl3\nl4\nl5\n"));
+		$running = FALSE;
+
+		// When Core starts an Update while the run tells it that the settings moved
+		pfblockerng_maintenance(
+			ps_lines: [],
+			core_settings: static function () use (&$running): ?string {
+				$running = TRUE;
+				return NULL;
+			},
+			core_call: static function () use (&$running): array {
+				return ['status' => 200, 'body' => ['running' => $running], 'error' => NULL];
+			}
+		);
+
+		// Then the log that Update writes is left alone
+		$this->assertSame("l1\nl2\nl3\nl4\nl5\n", file_get_contents("{$this->dir}/pfb.log"));
 	}
 
 	public function testAPendingChangeAndAFailedFeedAskCoreForNoUpdate(): void
