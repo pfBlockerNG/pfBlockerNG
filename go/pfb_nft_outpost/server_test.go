@@ -23,7 +23,7 @@ import (
 const coreUID = 1000
 
 // fakeNft records each refill script (nft -f -) and answers it with out and err; it answers each listing of a set
-// (nft -t list set <family> <table> <set>) with listed.
+// (nft -t list set <family> <table> <set>) with listed. before, when set, runs first, with nft's arguments.
 type fakeNft struct {
 	mu      sync.Mutex
 	scripts []string
@@ -31,9 +31,16 @@ type fakeNft struct {
 	out     string
 	err     error
 	listed  func(set string) ([]byte, error)
+	before  func(args []string)
 }
 
 func (f *fakeNft) run(stdin []byte, args ...string) ([]byte, error) {
+	f.mu.Lock()
+	before := f.before
+	f.mu.Unlock()
+	if before != nil {
+		before(args)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if slices.Equal(args, []string{"-f", "-"}) {
