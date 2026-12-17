@@ -182,12 +182,12 @@ func (c *captcha) verify(ctx context.Context, ip netip.Addr, answer string) bool
 	return resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out) == nil && out.Success
 }
 
-// httpRequest is what the bouncer reads of the request HAProxy sends: method, url, headers (req.hdrs), body, ssl.
+// httpRequest is what the bouncer reads of the request HAProxy sends: method, url, version, headers (req.hdrs), body, ssl.
 type httpRequest struct {
-	method, url string
-	header      http.Header
-	body        []byte
-	tls         bool
+	method, url, version string
+	header               http.Header
+	body                 []byte
+	tls                  bool
 }
 
 func parseHTTPRequest(msg spoa.Message) httpRequest {
@@ -197,7 +197,7 @@ func parseHTTPRequest(msg spoa.Message) httpRequest {
 		s, _ := v.AsString()
 		return s
 	}
-	r.method, r.url = str("method"), str("url")
+	r.method, r.url, r.version = str("method"), str("url"), str("version")
 	if raw := str("headers"); raw != "" {
 		h, err := textproto.NewReader(bufio.NewReader(strings.NewReader(raw + "\r\n"))).ReadMIMEHeader()
 		if err == nil || len(h) > 0 {

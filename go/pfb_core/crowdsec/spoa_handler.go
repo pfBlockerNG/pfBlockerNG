@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -139,7 +140,7 @@ func (s *spoaState) decide(ctx context.Context, ip netip.Addr, msg spoa.Message,
 
 	if appSec && s.appSec != nil && hasAppSecArgs(msg) {
 		s.appsecLookups.Add(1)
-		dec, blocked, err := s.appSec.evaluate(ctx, ip, msg)
+		dec, blocked, err := s.appSec.evaluate(ctx, ip, parseHTTPRequest(msg))
 		if err != nil {
 			s.appsecErrors.Add(1)
 		}
@@ -162,7 +163,7 @@ func (s *spoaState) decide(ctx context.Context, ip netip.Addr, msg spoa.Message,
 }
 
 func hasAppSecArgs(m spoa.Message) bool {
-	for _, k := range []string{"method", "uri", "host"} {
+	for _, k := range []string{"method", "url", "headers"} {
 		if _, ok := m.Arg(k); ok {
 			return true
 		}
@@ -210,59 +211,35 @@ type appSecResponse struct {
 	Scenario   string `json:"scenario"`
 }
 
-func (c *appSecClient) evaluate(ctx context.Context, ip netip.Addr, msg spoa.Message) (spoaDecision, bool, error) {
+func (c *appSecClient) evaluate(ctx context.Context, ip netip.Addr, r httpRequest) (spoaDecision, bool, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
-	var bodyReader io.Reader
+	var bodyReader io.Reader = http.NoBody
 	httpMethod := http.MethodGet
-	if bv, ok := msg.Arg("body"); ok {
-		var raw []byte
-		if bv.Type == spoa.DataTypeBinary {
-			raw = bv.Bytes
-		} else if bv.Type == spoa.DataTypeString {
-			raw = []byte(bv.String)
-		}
+	if raw := r.body; len(raw) > 0 {
 		if len(raw) > maxAppSecReqBody {
 			raw = raw[:maxAppSecReqBody]
 		}
-		if len(raw) > 0 {
-			bodyReader = bytes.NewReader(raw)
-			httpMethod = http.MethodPost
-		}
+		bodyReader = bytes.NewReader(raw)
+		httpMethod = http.MethodPost
 	}
 
 	req, err := http.NewRequestWithContext(reqCtx, httpMethod, c.endpoint, bodyReader)
 	if err != nil {
 		return c.onFailure(err)
 	}
+	// As CrowdSec's own HAProxy bouncer sends it: the client's headers, then AppSec's own over them (#4767)
+	if r.header != nil {
+		req.Header = r.header.Clone()
+	}
 	req.Header.Set("X-Crowdsec-Appsec-Api-Key", c.apiKey)
 	req.Header.Set("X-Crowdsec-Appsec-Ip", ip.String())
-	if v, ok := msg.Arg("host"); ok {
-		if s, ok := v.AsString(); ok && s != "" {
-			req.Header.Set("X-Crowdsec-Appsec-Host", sanitizeHeaderValue(s))
-		}
-	}
-	if v, ok := msg.Arg("uri"); ok {
-		if s, ok := v.AsString(); ok && s != "" {
-			req.Header.Set("X-Crowdsec-Appsec-Uri", sanitizeHeaderValue(s))
-		}
-	}
-	if v, ok := msg.Arg("method"); ok {
-		if s, ok := v.AsString(); ok && s != "" {
-			req.Header.Set("X-Crowdsec-Appsec-Verb", sanitizeHeaderValue(s))
-		}
-	}
-	if v, ok := msg.Arg("version"); ok {
-		if s, ok := v.AsString(); ok && s != "" {
-			req.Header.Set("X-Crowdsec-Appsec-Http-Version", sanitizeHeaderValue(s))
-		}
-	}
-	if v, ok := msg.Arg("user-agent"); ok {
-		if s, ok := v.AsString(); ok && s != "" {
-			req.Header.Set("X-Crowdsec-Appsec-User-Agent", sanitizeHeaderValue(s))
-		}
-	}
+	req.Header.Set("X-Crowdsec-Appsec-Host", sanitizeHeaderValue(r.header.Get("Host")))
+	req.Header.Set("X-Crowdsec-Appsec-Uri", sanitizeHeaderValue(requestURI(r.url)))
+	req.Header.Set("X-Crowdsec-Appsec-Verb", sanitizeHeaderValue(r.method))
+	req.Header.Set("X-Crowdsec-Appsec-Http-Version", appSecHTTPVersion(r.version))
+	req.Header.Set("X-Crowdsec-Appsec-User-Agent", sanitizeHeaderValue(r.header.Get("User-Agent")))
 
 	resp, err := c.client.Do(req)
 	if err != nil {
@@ -311,6 +288,29 @@ func (c *appSecClient) onFailure(err error) (spoaDecision, bool, error) {
 		return spoaDecision{Remediation: "ban", Origin: "appsec-error"}, true, err
 	}
 	return spoaDecision{Remediation: "bypass"}, false, err
+}
+
+// requestURI is the path and query of HAProxy's url, which HTTP/2 gives as the whole URL.
+func requestURI(raw string) string {
+	if strings.HasPrefix(raw, "/") {
+		return raw
+	}
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		return u.RequestURI()
+	}
+	return raw
+}
+
+// appSecHTTPVersion is HAProxy's req.ver ("1.1", "2.0") as AppSec reads it ("11", "20"); none is HTTP/1.1.
+func appSecHTTPVersion(raw string) string {
+	v := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(raw)), "HTTP/")
+	switch v {
+	case "":
+		return "11"
+	case "1", "2", "3":
+		return v + "0"
+	}
+	return strings.ReplaceAll(v, ".", "")
 }
 
 func sanitizeHeaderValue(s string) string {
