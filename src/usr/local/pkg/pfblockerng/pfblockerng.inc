@@ -1792,7 +1792,8 @@ function pfb_idn_to_ascii_wildcard(string $host): string {
 
 /**
  * The folders a file:// feed may sit directly in (issue #3975): the fixed ones, then the real path of the database folder when it
- * resolves. pfb_filter() holds a local feed's real path to them, and the Outpost is told the same folders by flag (issue #4454).
+ * resolves. pfb_core_service() tells the Outpost these folders by flag, and its localfeed job holds a local feed's real path to
+ * them (issue #4454).
  *
  * @return list<string> each with a trailing slash
  */
