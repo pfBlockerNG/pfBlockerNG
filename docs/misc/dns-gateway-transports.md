@@ -17,7 +17,7 @@ does not change the listener transport. Only UDP clients have the decider's UDP 
 
 DoT, DoH and DoQ serve the certificate selected on **DNS > General** (`dns/pfb_dns_sslcertref`): the certificate, the CAs after it nearest first, then its private key,
 as one PEM text. The gateway reads neither `config.xml` nor the certificate file: with the Outpost, as on pfSense, the Outpost hands it
-the file's content. On a platform without an Outpost (issue #4740) Core reads the file that `--dns-tls-pem` names itself
+the file's content. Where Core starts without `--jobs-fd` (issues #4740, #4759) it binds the sockets and reads the file that `--dns-tls-pem` names itself
 ([core-api-protocol.md](core-api-protocol.md)), and the two items below do not apply.
 
 - **The file** is `/var/etc/pfb_dns/tls.pem` (the Outpost's `--tls-pem` in Core's rc script). pfBlockerNG writes it

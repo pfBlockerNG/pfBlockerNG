@@ -31,6 +31,10 @@ const linkEnv = "OUTPOST_LINK_FD"
 // outpost is this process's end of the Outpost link: Core's own (SetLink), or the copy a pfb-core child got from WithLink.
 var outpost *os.File
 
+// jobsSocket, when set, is how Core reaches the Outpost instead (SetSocket): each request, and each pfb-core child, gets a
+// connection of its own to the Unix socket there, so an Outpost that restarts, or starts after Core, is found by the next one (#4759).
+var jobsSocket string
+
 func init() {
 	if v, ok := os.LookupEnv(linkEnv); ok {
 		_ = os.Unsetenv(linkEnv) // nothing this process starts inherits it unasked
@@ -44,11 +48,18 @@ func init() {
 	}
 }
 
+// ErrUnreachable is a request, or a command's start, that failed because nothing took a connection at the socket: the Outpost
+// was asked for nothing.
+var ErrUnreachable = errors.New("cannot reach the Outpost")
+
 // SetLink makes f this process's end of the Outpost link; nil is none, as Core without the Outpost.
 func SetLink(f *os.File) { outpost = f }
 
-// Linked is whether this process has the Outpost link.
-func Linked() bool { return outpost != nil }
+// SetSocket has this process connect to the Outpost's SOCK_SEQPACKET socket at path for each request; "" is none.
+func SetSocket(path string) { jobsSocket = path }
+
+// Linked is whether this process has the Outpost link: an end of it, or the socket to connect to, whether or not the Outpost listens.
+func Linked() bool { return outpost != nil || jobsSocket != "" }
 
 // Command is exec.Command for program, or for the stand-in of the Outpost job program names (JobPrefix). A caller sets the
 // command up as usual and calls WithLink once its Env and the ExtraFiles meant for the job are final.
@@ -83,17 +94,33 @@ func resolve(program string, args []string) (string, []string, error) {
 
 // WithLink hands this process's link to cmd when cmd runs this binary (a job's stand-in, an Update worker, the apply's holder), as its
 // last extra file. Any other program never gets it. A descriptor the caller appends after it stays with a stand-in: its job never
-// gets one.
-func WithLink(cmd *exec.Cmd) {
+// gets one. With a socket the link is a connection made for cmd; one that cannot be made is cmd's error, which it returns instead of
+// starting. The caller calls done once cmd started or will not: it closes this process's copy of that connection.
+func WithLink(cmd *exec.Cmd) (done func()) {
+	done = func() {}
 	self, err := os.Executable()
-	if outpost == nil || err != nil || cmd.Path != self {
-		return
+	if !Linked() || err != nil || cmd.Path != self {
+		return done
 	}
-	cmd.ExtraFiles = append(cmd.ExtraFiles, outpost)
+	end := outpost
+	if jobsSocket != "" {
+		c, err := conn()
+		if err == nil {
+			end, err = c.File()
+			_ = c.Close()
+		}
+		if err != nil {
+			cmd.Err = err
+			return done
+		}
+		done = func() { _ = end.Close() }
+	}
+	cmd.ExtraFiles = append(cmd.ExtraFiles, end)
 	if cmd.Env == nil {
 		cmd.Env = os.Environ()
 	}
 	cmd.Env = append(cmd.Env, linkEnv+"="+strconv.Itoa(2+len(cmd.ExtraFiles)))
+	return done
 }
 
 // standIn runs the job argv names on the Outpost with this process's descriptors below the link as the job's 0, 1, 2, 3...
@@ -204,8 +231,16 @@ func OnHangup(f func()) {
 	}()
 }
 
-// conn is a connection on this process's end of the Outpost link.
+// conn is a connection on this process's end of the Outpost link, or a new one to its socket. That never waits: connect(2) on a
+// non-blocking Unix socket fails at once when the Outpost does not listen or its backlog is full.
 func conn() (*net.UnixConn, error) {
+	if jobsSocket != "" {
+		c, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: jobsSocket, Net: "unixpacket"})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrUnreachable, err) // err names the socket
+		}
+		return c, nil
+	}
 	if outpost == nil {
 		return nil, errors.New("no Outpost link")
 	}

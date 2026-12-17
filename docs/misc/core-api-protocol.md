@@ -59,13 +59,34 @@ by its name.
   descriptors, and the request's JSON follows on the control channel, length first: FreeBSD caps a `SOCK_SEQPACKET`
   message at 8 KiB. A worker that outlives Core keeps its copy, which the Outpost serves until every copy is closed.
 
+**Over a socket** (issue #4759): where the Outpost is not Core's parent, Core starts with `--jobs-socket PATH` instead of `--jobs-fd`
+and connects to the Unix `SOCK_SEQPACKET` socket at the absolute `PATH`, on which the Outpost listens. pfSense does not use it. The
+messages, the jobs and their rules are the same, except for the [listeners](#listeners), which Core then binds itself.
+
+- **Connections:** Core makes one for each request, closes it as soon as the request is sent or answered, and leaves what the request
+  started running: the Outpost takes the end of a connection as no reason to stop a job. A stand-in gets a connection of its own. An
+  Update or maintenance worker gets one too, and keeps it for its life: it asks for its settings, its hooks and its apply on it, so the
+  Outpost reads requests from a connection until its end.
+- **An Outpost that starts after Core, or restarts,** is found by the next request. A worker does not move to it: it ends when the
+  Outpost it was connected to goes away, and its Update failed.
+- **While the Outpost is away,** or its backlog is full, a request fails at once with a reason that names the socket, and changes nothing.
+  Core, its API and pfB-DNS go on serving. What Core does on a schedule it tries again at the next time. A
+  [temporary IP unlock](#settemporaryipunlocks) is queued and carried out once the Outpost can be reached, unless it has ended by then. An Update a caller asked for
+  fails, with the reason in its log, which `GetUpdate` answers, and is the caller's to ask for again: a platform that asked for an
+  `apply` Update and sees it end as failed has to ask again, since with `--settings-file` nothing else records that the apply is
+  owed. With `--settings-backend-cmd outpost:settings` Core does not start without the Outpost.
+- **Who may reach the socket:** the platform must give access to the socket's folder to nobody but the Outpost's and Core's users. Whoever can
+  listen at `PATH` receives the jobs with their data (settings with their secrets, and the descriptors that go with them), and
+  decides what Core is told of them. Whoever can connect there can ask for every job. Core checks neither the folder nor who listens, and
+  the Outpost should accept only Core's user (the kernel's credential of the connection).
+
 Without the link a flag names the program itself: on other platforms, in tests, and for the lifecycle hooks PHP runs as root
 through `pfb-core --run-hooks` ("Hooks outside an Update"). An Update without the link runs no hook: the hook folder is the
 Outpost's (#4452).
 
 #### Listeners
 
-On pfSense Core binds no listener of its own (issue #4303): the Outpost binds pfB-DNS's (plain DNS on its port and on 53, DoT, DoH, DoQ)
+On pfSense, and wherever Core starts with `--jobs-fd`, Core binds no listener of its own (issue #4303): the Outpost binds pfB-DNS's (plain DNS on its port and on 53, DoT, DoH, DoQ)
 and the one SPOA listener, as root, and hands Core the sockets (`go/pfb_outpost/listeners.go`, `go/internal/link/listeners.go`).
 Core asks with a request that carries no data, on the job link: `listeners-up` when pfB-DNS's gateway starts serving,
 `listeners-down` when it stops, and `listeners` at start and after `SettingsChanged`. The Outpost answers on the control
@@ -92,10 +113,10 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 - Core's SPOA listener swaps to the socket of a new address in place, without a restart; pfB-DNS's gateway restarts when the
   Outpost hands it other sockets than its start was handed.
 
-Without the link, a Core started with `--dns-host` binds pfB-DNS's listeners itself (issue #4740, `go/pfb_core/own_listeners.go`),
+Without `--jobs-fd`, and so with `--jobs-socket` too, a Core started with `--dns-host` binds pfB-DNS's listeners itself (issue #4740, `go/pfb_core/own_listeners.go`),
 so it needs the right to bind their ports. It binds the same plan, from the settings and from `dns_platform.json` in the state
 directory ([PlatformChanged](#platformchanged)), whatever the settings backend is. Core leaves the platform's own resolver alone, and
-it binds no SPOA listener.
+it binds no SPOA listener. It asks no Outpost for the platform document.
 
 - **A missing `dns_platform.json`** is a document that cannot be read, as one that is malformed. pfB-DNS serves nothing until the first
   good document, keeps the last good one after that, and reads again after 30 seconds. A platform that has nothing to say writes
@@ -104,14 +125,14 @@ it binds no SPOA listener.
 - **Sockets:** Core keeps the sockets while the gateway runs. A restart of the gateway closes them and binds them again.
 - **A refused listener** is listed with its reason while the others serve. Core tries it again whenever pfB-DNS is configured again: at
   `SettingsChanged`, at `PlatformChanged`, when the settings Core holds change (as `SaveSettings` does), after an Update and after a
-  maintenance run. None of these follows an address, so a platform without an Outpost sends `PlatformChanged` when one becomes usable,
+  maintenance run. None of these follows an address, so a platform whose Core binds its own sockets sends `PlatformChanged` when one becomes usable,
   for example once IPv6 duplicate address detection has ended.
 - **With every plain DNS address refused** pfB-DNS does not start, its encrypted listeners included. Core tries again every 30
   seconds.
 - **The certificate:** `--dns-tls-pem PATH` names the file (the chain, then the key, as PEM, at most 64 KiB) for DoT, DoH and DoQ,
   read again whenever pfB-DNS is configured again, as above. Without the flag, or with a file that is empty or cannot be read when the
   gateway starts or restarts, the encrypted listeners refuse every handshake until Core has a certificate. When the file is empty or
-  cannot be read while the gateway runs on, the previous certificate stays. Core logs the reason in each case. With the link the
+  cannot be read while the gateway runs on, the previous certificate stays. Core logs the reason in each case. With `--jobs-fd` the
   Outpost binds, and the flag is ignored.
 
 ## Methods
@@ -140,7 +161,7 @@ it binds no SPOA listener.
 | `AddBypass` | `requestId`, `ip`, `seconds` (optional, 1 to 3600) | `{"applied": true, "live", "message"}`: pfB-DNS no longer blocks for the client `ip` |
 | `RemoveBypass` | `requestId`, `ip` | `{"applied": true, "live", "message"}`: pfB-DNS blocks for the client `ip` again |
 | `FilterReloaded` | none | `{}`: the CrowdSec bouncer refills its tables, which a filter reload empties |
-| `FirewallEvents` | `requestId`, `lost`, `events`: at least one | `{}`: Core took what pfBlockerNG's firewall rules logged ([FirewallEvents](#firewallevents)); `unavailable` in a Core started without `--firewall-events` or without an Outpost |
+| `FirewallEvents` | `requestId`, `lost`, `events`: at least one | `{}`: Core took what pfBlockerNG's firewall rules logged ([FirewallEvents](#firewallevents)); `unavailable` in a Core started without `--firewall-events` |
 | `CrowdSecStatus` | none | `{"running": bool, "status": {...} \| null}`: the CrowdSec bouncer's status, `null` while none runs |
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `force`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string |
@@ -148,7 +169,7 @@ it binds no SPOA listener.
 | `ResetFeedFailures` | `requestId` | `{}`: every feed's failed-download count for the day is reset ([ResetFeedFailures](#resetfeedfailures)); `unavailable` when the Updater's state cannot be read or written |
 | `SetTemporaryUnlocks` | `requestId`, `unlocks`: `[{"domain", "type", "expires", "lock"}]`, at most 4096 | `{}`: `dnsbl/manifest` republished with them as its `unlock` and `lock` rows ([SetTemporaryUnlocks](#settemporaryunlocks)); `conflict` while an Update runs, or for a non-empty set with no manifest; `unavailable` without `--resource-dir` |
 | `GetTemporaryUnlocks` | none | `{"unlocks": [{"domain", "type", "expires", "lock"}]}` (`lock` only on a lock): the manifest's unexpired `unlock` and `lock` rows, `[]` without a manifest; `unavailable` without `--resource-dir` |
-| `SetTemporaryIPUnlocks` | `requestId`, `unlocks`: `[{"address", "table", "expires"}]`, at most 4096; `exempt` (optional): `[address]` | `{}` once Core holds them, `{"queued": true}` while an Update runs, the Outpost is busy or its jobs outlast 3 s ([SetTemporaryIPUnlocks](#settemporaryipunlocks)); `conflict` for an address neither the table's set nor a Deny set holds, or one `table` holds through GeoIP or a Custom List; `unavailable` when the Outpost could not punch or restore an address, or without `--resource-dir` |
+| `SetTemporaryIPUnlocks` | `requestId`, `unlocks`: `[{"address", "table", "expires"}]`, at most 4096; `exempt` (optional): `[address]` | `{}` once Core holds them, `{"queued": true}` while an Update runs, the Outpost is busy or cannot be reached, or its jobs outlast 3 s ([SetTemporaryIPUnlocks](#settemporaryipunlocks)); `conflict` for an address neither the table's set nor a Deny set holds, or one `table` holds through GeoIP or a Custom List; `unavailable` when the Outpost could not punch or restore an address, or without `--resource-dir` |
 | `GetTemporaryIPUnlocks` | none | `{"unlocks": [{"address", "table", "expires"}], "queued", "denyTables": [table]}` (`queued` only while a Set waits): the unexpired temporary IP unlocks and the Deny tables each of them covers; `unavailable` without `--resource-dir` |
 | `GetUpstreamState` | none | `{"serving", "unbound", "fallbackActive", "routes": [{"route", "servers": [{"server", "addresses", "transport", "up", "downUntil", "lastError", "lastErrorAt"}]}]}`: pfB-DNS's upstreams as its forwarder holds them (`go/pfb_core/dns/forward`); `serving` `false`, `routes` `null`, while pfB-DNS serves nothing |
 | `CheckUpstreamServers` | `row` (optional): `{"transport", "host", "address"}` | `{"servers": [{"server", "host", "addresses": [{"address", "works", "transport", "rcode", "reason"}], "reason"}]}`: each server asked the root's NS as the forwarder asks it, within 8 s; without `row` the servers DNS > Status checks (issue #4410), with it that one server; a `row` that cannot be checked is `invalid_argument` (`row.<field>`), platform data that cannot be read is `internal` |
@@ -1275,7 +1296,7 @@ pull, which reconciles the tables too.
 
 Privileged; mutating. Issue #4723: the platform's driver hands Core the packets that pfBlockerNG's firewall rules logged. Core
 checks every event, and one it cannot use refuses the whole call (`invalid_argument`, naming `events[<index>]`). It then hands them in order to
-its [event log](#the-event-log), which takes them over without making the call wait. A Core started without `--firewall-events` or without an Outpost has none, and the
+its [event log](#the-event-log), which takes them over without making the call wait. It needs no link to an Outpost: any privileged caller may be the sender (issue #4759). A Core started without `--firewall-events` has none, and the
 method is `unavailable`. It must not answer that for a passing state: a repeat with the same `requestId` gets the same answer for as long as the replay cache holds it.
 `lost` is the number of events the driver dropped since the last call Core took; Core logs it.
 
@@ -1395,7 +1416,8 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   `ip-holes` resource before the Outpost's `iphole` job takes the address out of each live table and the table's alias
   file, so a Core that stops in between still puts it back. An unlock the set no longer names is put back by the `iphole`
   job into each table whose set still covers the address, then dropped; one whose put-back fails stays held, so its undo
-  puts the address back at its expiry, and the rest of the request is still carried out. A failed put-back of an unlock
+  puts the address back at its expiry, and the rest of the request is still carried out. While that request is kept for another
+  try, one that names the unlock again has it punched again, as some of its tables may have the address back. A failed put-back of an unlock
   that has already expired is left to its undo, which the ledger retries: it is logged, not reported in the reply. Which
   unlocks to punch is worked out under the gate, against the unlocks Core holds then, so a request sent while an earlier
   one is still putting the same address back still punches it. An address in `exempt` (a suppression or a permit now
@@ -1406,7 +1428,8 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   the gate, the reply is `{"queued": true}` and Core carries the request out as soon as the gate is given back; it is also
   retried with the ledger's backoff (5 s doubling to 1 min), for a worker an earlier Core left running, whose end this Core
   does not see. While another pass holds the feed-pass lock (job exit status 75) it is queued too, and retried with that
-  backoff. A kept request is carried out after a restart.
+  backoff, and so is one that finds no Outpost at `--jobs-socket`: that job changed nothing either. Core logs why
+  once for each request it queues so. A kept request is carried out after a restart.
 - A punch done once is done: the job exits 0 for an address already out of the table and its alias file, and puts the
   live table back as it was, entry for entry, when it cannot write the alias file. A table with no alias file has only its
   live table changed. A restore adds the address alone, beside what a punch left of its containing entry; that alias file
@@ -1415,7 +1438,10 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   When every punch fails, Core has the Outpost put the
   address back at once and drops the unlock; one the job refused before it acted (exit status 2) is dropped; one whose
   put-back fails too stays held, so its undo puts the address back at its expiry. The reply is then `unavailable` with the
-  job's reason, and the request is not tried again.
+  job's reason, and the request is not tried again. An Outpost at `--jobs-socket` that dies before it accepts a job's
+  connection ends that job as exit status 126, which Core cannot tell from a job that died halfway. When every punch failed so and the put-back cannot reach the
+  Outpost, the request stays queued and is tried again; when the put-back fails for another reason, the unlock stays held without
+  a punch, and its address stays blocked until the next Update, which leaves it out, or until it is locked and unlocked again.
 - Every Update keeps each unexpired unlock out of every Deny set and its table's set (`ip-set/...` metadata `unlocked` names the
   addresses carved out), also a set that gets the address during the unlock, unless GeoIP or a Custom List of the set holds it. At `expires` the ledger's undo puts the address
   back, once, into each of those tables whose set still covers it, also one GeoIP or a Custom List holds it in by then; one that fails does not stop the others, and the undo is

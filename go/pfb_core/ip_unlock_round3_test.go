@@ -21,17 +21,24 @@ import (
 // Scenario: a Set the Outpost keeps finding busy is tried again only with the backoff, though the worker's own Hold, given
 // back, wakes the worker (Gate.Released, as main wires it).
 //
-// GIVEN a gate whose release wakes Core's IP unlocks, and an Outpost that answers every punch busy
+// GIVEN a gate whose release wakes Core's IP unlocks, and an Outpost that answers every punch busy, or cannot be reached
 // WHEN the page unlocks 192.0.2.1 from pfB_Abuse_v4
 // THEN the Outpost is asked once, the Set is answered as queued, and nothing is left to wake the worker before its backoff
 // WHEN the backoff's wait ends
 // THEN the Outpost is asked a second time.
 func TestABusyIPUnlockIsTriedAgainOnlyAfterTheBackoff(t *testing.T) {
+	// issue #4759: an Outpost that cannot be reached is waited for alike
+	for name, fail := range map[string]error{"busy": fmt.Errorf("the Outpost's punch: %w", errIPHoleBusy), "unreachable": errAway} {
+		t.Run(name, func(t *testing.T) { triedAgainOnlyAfterTheBackoff(t, fail) })
+	}
+}
+
+func triedAgainOnlyAfterTheBackoff(t *testing.T, fail error) {
 	now := time.Unix(time.Now().Unix(), 0)
 	useWallClock(t, now)
 	store := holeStore(t)
 	var tries atomic.Int32
-	tables := &fakeTables{fail: fmt.Errorf("the Outpost's punch: %w", errIPHoleBusy), seen: func(string, string, string) { tries.Add(1) }}
+	tables := &fakeTables{fail: fail, seen: func(string, string, string) { tries.Add(1) }}
 	gate := update.New(filepath.Join(t.TempDir(), "update.log"), nil, nil)
 	t.Cleanup(gate.Stop)
 	h, _ := newHoles(t, store, gate, tables, t.TempDir())

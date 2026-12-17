@@ -26,17 +26,19 @@ type lane struct {
 }
 
 // start runs own, then the program, with args unless the lane is off (empty path) or the previous run is still alive, which
-// skips the start. A failure to start or a non-zero exit is logged once per outage, which a successful run ends.
+// skips the start. own runs only once Core has reached the Outpost, or found the program, so an Outpost Core cannot reach
+// clears neither half; one that dies after it accepted the request leaves Core's half cleared. A failure to start or a
+// non-zero exit is logged once per outage, which a successful run ends.
 func (l *lane) start(args ...string) {
 	if l.path == "" || !l.busy.CompareAndSwap(false, true) {
 		return
 	}
-	if l.own != nil {
-		l.own(args)
-	}
 	cmd := process.Command(l.path, args...) // an Outpost job (#4303) or the program itself
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	process.WithLink(cmd)
+	defer process.WithLink(cmd)()
+	if l.own != nil && cmd.Err == nil {
+		l.own(args)
+	}
 	if err := cmd.Start(); err != nil {
 		l.busy.Store(false)
 		l.report(err)

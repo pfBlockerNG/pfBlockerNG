@@ -59,7 +59,7 @@ var ipHoleJob = func(op, table, address string) error {
 	cmd := process.CommandContext(ctx, process.JobPrefix+"iphole", op, table, address)
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cmd.WaitDelay = ipHoleJobOutputWait
-	process.WithLink(cmd)
+	defer process.WithLink(cmd)()
 	if err := cmd.Run(); err != nil {
 		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 			err = map[int]error{75: errIPHoleBusy, 2: errIPHoleRefused}[exit.ExitCode()] // nil: as it failed
@@ -67,9 +67,18 @@ var ipHoleJob = func(op, table, address string) error {
 				err = exit
 			}
 		}
-		return fmt.Errorf("the Outpost's %s of %s in %s: %w: %s", op, address, table, err, ipHoleJobReason(out.String()))
+		if reason := ipHoleJobReason(out.String()); reason != "" {
+			err = fmt.Errorf("%w: %s", err, reason)
+		}
+		return fmt.Errorf("the Outpost's %s of %s in %s: %w", op, address, table, err)
 	}
 	return nil
+}
+
+// ipHoleLater is a job that changed nothing and a later try can carry out: the Outpost was busy, or could not be reached
+// (#4759). Core keeps a Set that meets it and tries it again.
+func ipHoleLater(err error) bool {
+	return errors.Is(err, errIPHoleBusy) || errors.Is(err, process.ErrUnreachable)
 }
 
 // ipHoleJobReason is the job's own reason, its last line: pfSense's PHP may print notices before it.
@@ -93,7 +102,7 @@ type ipUnlockRequest struct {
 // (update.HoleTables); each dropped one is put back by the Outpost where the set still holds the address, and removed. A Set the
 // gate refuses while an Update or another holder has it is tried again when the gate is given back (Gate.Released) and, for a
 // worker an earlier Core left running, whose end this Core does not see, with the ledger's backoff; one the Outpost finds busy,
-// with that backoff; one that fails otherwise, never.
+// or that cannot reach it, with that backoff; one that fails otherwise, never.
 type ipHoles struct {
 	store      *resources.Store
 	temp       *ledger
@@ -149,6 +158,7 @@ func (h *ipHoles) run(ctx context.Context) {
 	defer h.wg.Done()
 	var retry <-chan time.Time
 	wait := undoRetryMin
+	told := -1 // the Set whose unreachable Outpost is logged: once for each
 	for {
 		select {
 		case <-ctx.Done():
@@ -167,14 +177,20 @@ func (h *ipHoles) run(ctx context.Context) {
 		}
 		retry = nil
 		switch {
-		case errors.Is(err, errIPHoleBusy), errors.Is(err, update.ErrRecoveryRequired), errors.Is(err, update.ErrRunning):
-			if errors.Is(err, errIPHoleBusy) { // the worker's own Hold, given back, woke it (Gate.Released): only the backoff ends the wait
+		case ipHoleLater(err), errors.Is(err, update.ErrRecoveryRequired), errors.Is(err, update.ErrRunning):
+			// the worker's own Hold, given back, woke it (Gate.Released): only the backoff ends the wait. A Set that came during
+			// the try waits for it too, at most a minute, while the Outpost is busy or away anyway.
+			if ipHoleLater(err) {
 				select {
 				case <-h.wakeC:
 				default:
 				}
 			}
 			retry, wait = h.after(wait), min(2*wait, undoRetryMax) // asked before the Set answers: a clock moved after it ends it
+			if errors.Is(err, process.ErrUnreachable) && told != seq {
+				told = seq
+				h.logf("the temporary IP unlocks are kept until the Outpost can be reached: %v", err)
+			}
 		case errors.Is(err, update.ErrStopped): // Core is closing
 		default:
 			wait = undoRetryMin
@@ -193,7 +209,7 @@ func (h *ipHoles) run(ctx context.Context) {
 }
 
 // set checks req, keeps it and has the worker carry it out: queued is true when it is not carried out yet, because an
-// Update runs, the Outpost is busy or its jobs outlast the answer's wait. A Set Core refuses changes nothing, also not a
+// Update runs, the Outpost is busy or cannot be reached, or its jobs outlast the answer's wait. A Set Core refuses changes nothing, also not a
 // queued Set before it; one that fails later is not kept, and what was carried out of it is held.
 func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 	h.mu.Lock()
@@ -263,7 +279,7 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 	case <-time.After(h.answerWait):
 		return true, nil
 	}
-	if errors.Is(round.err, update.ErrRunning) || errors.Is(round.err, update.ErrStopped) || errors.Is(round.err, errIPHoleBusy) ||
+	if errors.Is(round.err, update.ErrRunning) || errors.Is(round.err, update.ErrStopped) || ipHoleLater(round.err) ||
 		errors.Is(round.err, update.ErrRecoveryRequired) {
 		return true, nil
 	}
@@ -351,10 +367,14 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 				if err := h.restore(ctx, o, open); errors.Is(err, update.ErrStopped) {
 					return err
 				} else if err != nil { // as a failed punch's put-back: held, and the rest of the Set goes on
-					if o.Expires <= now.Unix() {
-						h.logf("the put-back of an expired temporary IP unlock is left to its undo: %v", err)
-					} else {
+					if o.Expires > now.Unix() {
 						errs = append(errs, fmt.Errorf("%w; %s", err, kept))
+						// some of its tables may have the address back: a Set that names it again punches it again (set)
+						if err := h.keepPunch([]update.IPHole{o}); err != nil {
+							errs = append(errs, err)
+						}
+					} else if !ipHoleLater(err) { // its undo retries it: an Outpost away is not news at each try
+						h.logf("the put-back of an expired temporary IP unlock is left to its undo: %v", err)
 					}
 					continue
 				}
@@ -395,7 +415,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 				switch {
 				case err == nil:
 					done++
-				case errors.Is(err, errIPHoleBusy):
+				case ipHoleLater(err):
 					return err // tried again whole: a punch done once is done
 				default:
 					failed = append(failed, err)
@@ -419,6 +439,8 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 				if err := drop(held[i]); err != nil {
 					errs = append(errs, err)
 				}
+			case errors.Is(back, process.ErrUnreachable): // the Set is tried again, and punches the address once the Outpost can
+				err = fmt.Errorf("%w; %w", err, back)
 			default:
 				err = fmt.Errorf("%w; %s", err, kept)
 			}

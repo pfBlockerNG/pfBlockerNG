@@ -155,7 +155,7 @@ func (a *AdapterBackend) call(parent context.Context, timeout time.Duration, req
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = waitDelay
-	process.WithLink(cmd)
+	defer process.WithLink(cmd)()
 	err = cmd.Run()
 	if cmd.Process != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // whatever the adapter left behind dies with the call (ESRCH: nothing left)
