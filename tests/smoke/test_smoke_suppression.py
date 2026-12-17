@@ -8,10 +8,11 @@ Two independent mechanisms exist for the same set-subtraction invariant:
   (``iprange --except``, v4) and ``pfb_suppress_file_v6()`` (pure-PHP CIDR
   set-diff, v6), wired into the alias-build loop and driven by a config
   ``v4suppression``/``v6suppression`` entry + a reload.
-* The **Alerts "+" live punch** (``pfb_live_punch_plan()``,
-  ``tests/smoke/ui/test_alerts.py``'s ``test_addsuppress_*_carves_containing_range_*``
-  tests, ADR-53 Phase 8): a DIFFERENT code path that mutates the live pf table
-  directly from a single web click, independent of any reload.
+* The **live punch** of a temporary IP Unlock (``pfb_live_punch_plan()``,
+  ``tests/smoke/ui/test_alerts.py``'s ``test_ip_unlock_*`` tests): a DIFFERENT
+  code path that mutates the live pf table directly, independent of any reload.
+  The Alerts "+" no longer uses it: it stores the suppression for the next
+  Update, which this module's engine applies (issue #4770).
 
 This module covers the FIRST mechanism only -- config -> reload -> engine ->
 pf table -- so it does not duplicate Phase 8's UI e2e coverage.
