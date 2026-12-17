@@ -468,9 +468,9 @@ func (e *spoaEngine) status() spoaStatusResp {
 	return resp
 }
 
-// use serves SPOA on f, the Outpost's socket for addr (#4303), in place of the listener served until now; the same address keeps
-// it, and f is closed, or was refused because Core itself still holds addr (#4804). f nil for another address: no listener, refused
-// saying why the Outpost could not bind addr.
+// use serves SPOA on f, the Outpost's socket for addr (#4303), in place of the listener served until now. The address already
+// served keeps its listener: f is closed, or nil as the Outpost was refused addr because Core itself still holds it (#4804). f nil
+// for another address: no listener, refused saying why the Outpost could not bind addr.
 func (e *spoaEngine) use(addr string, f *os.File, refused string) {
 	e.srvMu.Lock()
 	defer e.srvMu.Unlock()
