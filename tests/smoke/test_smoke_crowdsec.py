@@ -936,14 +936,14 @@ def test_a_drop_by_the_bouncers_rule_shows_in_alerts(bouncer: SmokeVM, engine: S
     the feed and the matched entry Unknown,
     And the Alerts page shows it, linking the address to the Status subtab's lookup."""
     vm = bouncer
-    banned = "198.51.100.7"  # no other test's: Core logs a packet like the one before it as a repeat
+    seed, banned = "198.51.100.0/24", "198.51.100.7"  # no other test's: a packet like the one before it is a repeat
     lookup = f"{STATUS_PAGE}?lookup={banned}"
     _save(gui, {**_on_fields(engine), "rules_log": "on"})
     try:
         _await(
             lambda: _rules(vm), lambda r: len(r) == 4 and all(" log " in line for line in r), "the four logged rules"
         )
-        _await(lambda: _tables(vm), _holds(banned), f"{banned} banned again after the reload")
+        _await(lambda: _tables(vm), _holds(seed), f"{seed} banned again after the reload")
         assert h.event_reader_pid(vm), "the Outpost reads no filter log"
         # Earlier tests' drops of the address are in the logs already: start from empty ones
         for log in (h.IP_BLOCK_LOG, UNIFIED_LOG):
