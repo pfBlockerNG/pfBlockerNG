@@ -12151,7 +12151,7 @@ function pfb_metrics_publish(string $body, string $dir, float $lock_wait_s = 10.
 		if (!file_exists($pfb['metrics_enabled'])) {
 			// Never recreated here: a disable removes it under this lock, and recreating it would undo the disable.
 			if ($wanted) {
-				pfb_metrics_log_once($pfb['metrics_sentinel_missing'], "Metrics export: {$pfb['metrics_enabled']} is missing, so nothing is published; save the pfBlockerNG settings to restore it.\n");
+				pfb_metrics_log_once($pfb['metrics_sentinel_missing'], "Metrics export: {$pfb['metrics_enabled']} is missing, so nothing is published; use 'Run Now' on 'Update' to restore it.\n");
 			}
 			return FALSE;
 		}
