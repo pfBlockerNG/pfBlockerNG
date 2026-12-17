@@ -2,7 +2,7 @@
 	"schema": 1,
 	"contract": "update-command-version-2",
 	"about": [
-		"Issue #4037 (slice 8a): the version 2 request the Core Updater writes on the update command's stdin and the result lines the Outpost apply writes on fd 3 (docs/misc/core-api-protocol.md, 'Update command, version 2'). Not used in production yet: Core's worker writes version 1 until #4038.",
+		"Issue #4037 (slice 8a): the version 2 request the Core Updater writes on the update command's stdin and the result lines the Outpost apply writes on fd 3 (docs/misc/core-api-protocol.md, 'Update command, version 2'). Production Core writes version 2.",
 		"tests/php/CoreUpdateV2ContractTest.php runs every row against pfb_core_update_v2_request(), pfb_core_update_v2_alias() and pfb_core_update_v2_result(). #4038 runs the same file from Go when it writes the requests and reads the results: every accepted request must be one its request type writes or decodes, every result line one its reader parses with the same values, and no refused report may be a line it accepts.",
 		"A request row gives its stdin as 'request' (a JSON value, written as JSON) or as 'stdin': a string, or a list of parts joined in order, each a string or {repeat, times}: the string written times times, every '{i}' in it replaced by the repetition's index from 0.",
 		"A request row's verdict is 'accepted' (the normal form the validator returns), 'acceptedCounts' (the lengths of its lists, for a row too large to spell out) or 'refused' (the reason, word for word). A result row gives 'report' and either 'line', the exact bytes written, or 'refused'.",
