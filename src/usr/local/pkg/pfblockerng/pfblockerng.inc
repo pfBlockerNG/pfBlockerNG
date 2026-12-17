@@ -311,6 +311,23 @@ function pfb_apply_update_start(callable $call): ?string {
 }
 
 /**
+ * The General settings the Update's Outpost apply reads (issue #4800): the master enable, Keep Settings (with pfBlockerNG off, the
+ * apply's Resolver step keeps or deletes the DNSBL lists) and the metrics export (the apply sets it up or tears it down). Every other
+ * General setting takes effect without an Update, so only a save that changes one of these starts it (pfb_apply_update_start()).
+ *
+ * @param callable(string): mixed|null $read the config reader (NULL: PfbConfig::read())
+ * @return array<string, string> each setting's stored value, by key
+ */
+function pfb_general_apply_settings(?callable $read = NULL): array {
+	$read ??= PfbConfig::read(...);
+	$values = [];
+	foreach (['gen/enable_cb', 'gen/pfb_keep', 'gen/pfb_metrics_export'] as $key) {
+		$values[$key] = serialize($read($key));
+	}
+	return $values;
+}
+
+/**
  * The package's pfb-core in $coreDir (`bin/pfb-core`: each package is built for one architecture, #4322), or NULL when it is
  * not installed.
  */

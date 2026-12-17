@@ -229,6 +229,7 @@ if ($_POST) {
 			// request read: take the lock, read config.xml again, and put only this page's posted fields on top of it. $privacy_error carries a
 			// refusal of the lock too: either way nothing was saved.
 			$pfb_config_lock = pfb_dns_config_lock();
+			$pfb_apply_before = NULL;
 			$pfb_written = FALSE;
 			$pfb_core_errors = array();
 			$privacy_error = NULL;
@@ -237,6 +238,7 @@ if ($_POST) {
 			} else {
 				try {
 					$pfb['gconfig'] = PfbConfig::readSection('installedpackages/pfblockerng/config/0');
+					$pfb_apply_before = pfb_general_apply_settings();	// issue #4800: what the apply read, before this save writes
 
 					$pfb['gconfig']['enable_cb']			= pfb_filter($_POST['enable_cb'], PFB_FILTER_ON_OFF, 'general', '');
 					$pfb['gconfig']['pfb_keep']			= pfb_filter($_POST['pfb_keep'] ?? '', PFB_FILTER_ON_OFF, 'general') ?: '';
@@ -312,8 +314,12 @@ if ($_POST) {
 			if ($privacy_error !== NULL) {
 				$input_errors[] = $privacy_error . ' ' . gettext('No General settings were saved.');
 			} elseif (!$pfb_core_errors) {
-				// #3977 (owner, 2026-11-27): Core's apply Update runs the Outpost apply with the saved settings
-				$savemsg = pfb_apply_update_start('pfb_core_call');
+				// #3977 (owner, 2026-11-27): Core's apply Update runs the Outpost apply with the saved settings; issue #4800: only when
+				// the save changed one the apply reads, as the settings notice above already gave Core every other one
+				$savemsg = NULL;
+				if (pfb_general_apply_settings() !== $pfb_apply_before) {
+					$savemsg = pfb_apply_update_start('pfb_core_call');
+				}
 				// issue #4139: the CrowdSec bouncer follows the master enable at once; the apply never applies it. It reads the
 				// master enable the page loaded before the save, which the update pass's pfb_global() used to refresh (#3977)
 				pfb_global();
