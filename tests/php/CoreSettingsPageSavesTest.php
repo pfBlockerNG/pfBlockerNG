@@ -501,6 +501,63 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertStringContainsString('An Update is running', (string) $result['savemsg']);
 	}
 
+	/** Issue #4800: the General section before each save below; the fields the Update's Outpost apply reads, as stored. */
+	private const APPLY_READ_STORED = ['enable_cb' => 'on', 'pfb_keep' => 'on', 'pfb_metrics_export' => ''];
+
+	/**
+	 * Issue #4800: a General save starts the apply Update only when it changes a field the Update's Outpost apply reads (the master
+	 * enable, Keep Settings, the metrics export). Scenario: GIVEN those fields stored, WHEN the save changes one of them THEN one apply
+	 * Update is started and the change is marked pending.
+	 *
+	 * @param array<string, string> $stored
+	 * @param array<string, string> $post
+	 */
+	#[DataProvider('applyReadChanges')]
+	public function testAGeneralSaveThatChangesAFieldTheApplyReadsStartsTheApplyUpdate(array $stored, array $post): void
+	{
+		$socket = $this->core(self::accepting());
+
+		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => $stored, 'post' => $post]);
+
+		$this->assertSame([self::GENERAL_SAVE], $result['writes'], 'the save was written');
+		$starts = array_values(array_filter($this->requests(), static fn (array $r): bool => $r['method'] === 'StartUpdate'));
+		$this->assertCount(1, $starts, 'the change is applied by one Update');
+		$this->assertSame('apply', $starts[0]['body']['trigger']);
+		$this->assertTrue($result['pending'], 'the change is pending until that Update applies it');
+		$this->assertSame('Location: /pfblockerng/pfblockerng_general.php', $result['redirect']);
+	}
+
+	/** @return array<string, array{array<string, string>, array<string, string>}> the stored section, and a POST that changes one field the apply reads */
+	public static function applyReadChanges(): array
+	{
+		$asStored = self::APPLY_READ_STORED;
+		return [
+			'master enable turned off'  => [self::APPLY_READ_STORED, ['enable_cb' => ''] + $asStored],
+			'Keep Settings turned off'  => [self::APPLY_READ_STORED, ['pfb_keep' => ''] + $asStored],
+			'metrics export turned off' => [['pfb_metrics_export' => 'on'] + self::APPLY_READ_STORED, $asStored],
+		];
+	}
+
+	/**
+	 * Issue #4800: every other General field takes effect without an Update: Core reads it through the settings notice the save sends,
+	 * a schedule or maintenance run reads it when it runs, or only the page uses it. Scenario: GIVEN the fields the apply reads stored,
+	 * WHEN a save leaves them as they are and changes others THEN Core is told and no Update is started or left pending.
+	 */
+	public function testAGeneralSaveThatChangesOnlyFieldsTheApplyDoesNotReadStartsNoUpdate(): void
+	{
+		$socket = $this->core(self::accepting());
+		$post = self::APPLY_READ_STORED + ['log_syslog' => 'on', 'pfb_syntax_highlight' => '', 'skipfeed' => '2', 'log_max_log' => '1000',
+			'log_max_days_log' => '7', 'pfb_reentry_timeout' => '600', 'pfb_metrics_client_ip' => 'on'];
+
+		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => self::APPLY_READ_STORED, 'post' => $post]);
+
+		$this->assertSame([self::GENERAL_SAVE], $result['writes'], 'the save was written');
+		$this->assertContains('SettingsChanged', $this->methods(), 'Core is told of the saved settings');
+		$this->assertNotContains('StartUpdate', $this->methods(), 'no Update is started');
+		$this->assertFalse($result['pending'], 'nothing is left for an Update to apply');
+		$this->assertSame('Location: /pfblockerng/pfblockerng_general.php', $result['redirect']);
+	}
+
 	public function testAGeneralSaveKeepsWhatAnotherWriterChangedInAnotherSectionSinceThePageLoaded(): void
 	{
 		// Given the page loaded the IDN switch on, and the Core settings adapter then wrote it off under the config lock
