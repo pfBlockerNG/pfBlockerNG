@@ -135,15 +135,16 @@ func (h *crowdSecHost) apply() bool {
 	if h.running != nil && want != nil && *want == *h.cfg {
 		return true
 	}
-	if h.running != nil {
-		h.running.Stop()
+	prev := h.running // the next start keeps its SPOA decisions while the LAPI connection stays (#4792)
+	if prev != nil {
+		prev.Stop()
 		h.set(nil, nil)
 	}
 	if want == nil {
 		h.failed = "" // a refusal after the bouncer was off is logged again
 		return h.off()
 	}
-	b, err := h.start(*want, nil)
+	b, err := h.start(*want, prev)
 	if err != nil {
 		config := errors.Is(err, crowdsec.ErrConfig) // the same Config is refused again: the bouncer is off until it changes
 		if err.Error() != h.failed {

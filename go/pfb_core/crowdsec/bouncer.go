@@ -29,6 +29,8 @@ type Bouncer struct {
 }
 
 // Start checks cfg, creates both tables and starts the bouncer. Its lines go to the platform's log port, whose level it sets to cfg's.
+// prev, when set, is the stopped bouncer this one replaces: on the same LAPI connection, the SPOA answers from its decisions until
+// the first pull replaces them, as the tables keep what they hold (#4792).
 func Start(cfg Config, port slog.Handler, level *slog.LevelVar, prev *Bouncer) (*Bouncer, error) {
 	return start(cfg, port, level, outpostTables{}, prev)
 }
@@ -44,6 +46,9 @@ func start(cfg Config, port slog.Handler, level *slog.LevelVar, tables Tables, p
 		return nil, err
 	}
 	d := newDaemon(&cfg, log, tables, api, time.Now)
+	if prev != nil && prev.d.spoa != nil && d.spoa != nil && prev.d.cfg.APIURL == cfg.APIURL && prev.d.cfg.APIKey == cfg.APIKey {
+		d.spoa.trees.Store(prev.d.spoa.trees.Load())
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := d.setup(ctx); err != nil {
 		cancel()

@@ -46,6 +46,7 @@ func (b *csBackend) Write(context.Context, uint64, map[string]map[string]any, se
 // fakeBouncer records what the host does with it.
 type fakeBouncer struct {
 	cfg      crowdsec.Config
+	prev     bouncer // what the host handed its start
 	done     chan struct{}
 	once     sync.Once
 	reloaded chan struct{}
@@ -125,7 +126,7 @@ func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *cs
 				}
 				return nil, err
 			}
-			f := &fakeBouncer{cfg: cfg, done: make(chan struct{}), reloaded: make(chan struct{}, 1), stops: make(chan struct{}, 1),
+			f := &fakeBouncer{cfg: cfg, prev: prev, done: make(chan struct{}), reloaded: make(chan struct{}, 1), stops: make(chan struct{}, 1),
 				started: h.started}
 			emit("start " + cfg.APIURL)
 			return f, nil
