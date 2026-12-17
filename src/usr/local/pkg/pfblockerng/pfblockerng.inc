@@ -314,7 +314,8 @@ function pfb_apply_update_start(callable $call): ?string {
  * The General settings the Update's Outpost apply reads (issue #4800): the master enable, Keep Settings (with pfBlockerNG off, the
  * apply's Resolver step keeps or deletes the DNSBL lists) and the metrics export (the apply sets it up or tears it down). Every other
  * General setting takes effect without an Update, so only a save that changes one of these starts it (pfb_apply_update_start()).
- * With HA sync enabled the policy-synced settings count too (owner, 2026-12-17): the apply sends them to the Sync page's peers.
+ * The policy-synced settings count too while the apply sends them to the HA peers (owner, 2026-12-17): manual mode, scope policy or all.
+ * In auto mode pfSense's own HA sync sends them after write_config(), and scope lists leaves them out.
  *
  * @param callable(string): mixed|null $read the config reader (NULL: PfbConfig::read())
  * @return array<string, string> each setting's stored value, by key
@@ -322,7 +323,8 @@ function pfb_apply_update_start(callable $call): ?string {
 function pfb_general_apply_settings(?callable $read = NULL): array {
 	$read ??= PfbConfig::read(...);
 	$keys = ['gen/enable_cb', 'gen/pfb_keep', 'gen/pfb_metrics_export'];
-	if (pfb_sync_on_changes_enabled()) {
+	$mode = config_get_path('installedpackages/pfblockerngsync/config/0/varsynconchanges');
+	if ($mode === 'manual' && in_array(pfb_sync_stored_scope(), ['policy', 'all'], TRUE)) {
 		foreach (pfb_cfg_registry() as $key => $entry) {
 			if (str_starts_with($key, 'gen/') && $entry['sync'] === 'policy') {
 				$keys[] = $key;
@@ -18616,21 +18618,21 @@ function pfb_remove_config_settings() {
 }
 
 
-/** Whether HA (XMLRPC) sync is enabled; the installer stores syncscope alone, so a node whose sync page was never saved has no mode. */
-function pfb_sync_on_changes_enabled(): bool {
-	$mode = config_get_path('installedpackages/pfblockerngsync/config/0/varsynconchanges');
-	return !empty($mode) && $mode !== 'disabled';
-}
-
 /* Uses XMLRPC to synchronize the changes to a remote node */
 function pfblockerng_sync_on_changes() {
 	global $pfb;
 
-	if (!pfb_sync_on_changes_enabled()) {
+	// Create array of sync settings and exit if sync is disabled.
+	$pfb_sync = config_get_path('installedpackages/pfblockerngsync/config/0', []);
+	if (!empty($pfb_sync)) {
+		// the installer stores syncscope alone, so a node whose sync page was never saved has neither key
+		if (empty($pfb_sync['varsynconchanges']) || $pfb_sync['varsynconchanges'] == 'disabled') {
+			return;
+		}
+		$synctimeout = ($pfb_sync['varsynctimeout'] ?? '') ?: 150;
+	} else {
 		return;
 	}
-	$pfb_sync = config_get_path('installedpackages/pfblockerngsync/config/0', []);
-	$synctimeout = ($pfb_sync['varsynctimeout'] ?? '') ?: 150;
 
 	// A policy received from a peer is never echoed back while this node's policy still equals it.
 	if (pfb_sync_receive_suppressed()) {
