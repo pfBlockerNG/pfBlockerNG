@@ -13046,7 +13046,8 @@ function pfb_list_script_options(string $prefix, ?array $scripts, array $row): a
 /**
  * Issue #4454: 4.0 kept the admin's list scripts in $dirs; the package resync (and the quarter-hour maintenance, for a Core that
  * answered late) sends each to Core (SaveListScript) and removes it, with every copy 4.0 shadowed, so it moves once. A name Core
- * already keeps is never sent again: the copies are removed. A file Core does not take (no UTF-8, a built-in's name) stays, logged.
+ * already keeps is never sent again: the copies are removed. A file Core does not take (no UTF-8, a built-in's name) stays, logged
+ * by the resync (a $sleep given) and retried quietly by the maintenance.
  */
 function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL, array $dirs = PFB_LIST_SCRIPT_IMPORT_DIRS): void {
 	$call ??= 'pfb_core_call';
@@ -13065,16 +13066,18 @@ function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL
 	}
 	foreach ($files as $name => $paths) {
 		$failure = NULL;
+		$done = 'is already in pfBlockerNG Core: removed the 4.0 copy';
 		if (($kept[$name] ?? TRUE) === TRUE) {	// not yet one of the admin's in Core
 			$content = @file_get_contents($paths[0]);
 			$failure = is_string($content) && mb_check_encoding($content, 'UTF-8') ? pfb_list_script_save($call, $name, $content)
 			    : 'it cannot be read, or is not UTF-8';
+			$done = 'moved into pfBlockerNG Core';
 		}
 		$logged = str_replace(["\r", "\n"], ' ', $name);
 		if ($failure === NULL) {
 			array_map(static fn (string $path): bool => @unlink($path), $paths);
-			pfb_logger("\n[ pfB List Script ] moved '{$logged}' into pfBlockerNG Core\n", 1);
-		} else {
+			pfb_logger("\n[ pfB List Script ] '{$logged}' {$done}\n", 1);
+		} elseif ($sleep !== NULL) {	// the resync says so; the quarter-hour retry stays quiet
 			pfb_logger("\n[ pfB List Script ] '{$logged}' stays: pfBlockerNG Core did not take it ({$failure})\n", 2);
 		}
 	}
