@@ -99,11 +99,10 @@ final class SpoaTest extends TestCase
 		);
 	}
 
-	/** One read-only field with its own Copy button per destination, each naming where its text goes; none is submitted on Save. */
+	/** One read-only field per destination, each naming where its text goes; none is submitted on Save, and nothing follows it (#4763). */
 	public function testHaproxySnippetFieldsSeparateTheDestinations(): void
 	{
 		$snippets = pfb_spoa_haproxy_snippets('127.0.0.1:10090', TRUE, '2s', 'deny');
-		$titles = array_keys(pfb_spoa_haproxy_snippet_fields($snippets));
 		$fields = array_values(pfb_spoa_haproxy_snippet_fields($snippets));
 		$destinations = [
 			['spoe', '/usr/local/etc/spoe-pfb.conf'],
@@ -117,7 +116,7 @@ final class SpoaTest extends TestCase
 			$this->assertStringContainsString('readonly', $m[2]);
 			$this->assertStringNotContainsString('name=', $m[2]);
 			$this->assertSame($snippets[$key], html_entity_decode($m[3], ENT_QUOTES, 'UTF-8'));
-			$this->assertStringContainsString('<button type="button" title="' . $titles[$i] . '"', $m[4], 'tells the Copy buttons apart');
+			$this->assertSame('', $m[4], 'Ctrl+A in the field selects its text: no button, no script');
 		}
 	}
 

@@ -189,8 +189,8 @@ EOF;
 }
 
 /**
- * The snippets as read-only fields, one per place its text goes, each with a Copy button. The textareas have no name, so Save
- * does not submit them. execCommand, because navigator.clipboard is missing when the GUI is served over plain HTTP.
+ * The snippets as read-only fields, one per place its text goes: Ctrl+A in one selects its text alone. The textareas have no name,
+ * so Save does not submit them.
  *
  * @param array{spoe: string, haproxy_backend: string, haproxy_frontend: string} $snippets
  * @return array<string, string> field title => HTML
@@ -209,10 +209,7 @@ function pfb_spoa_haproxy_snippet_fields(array $snippets): array {
 		$fields[$title] = '<p>' . $where . '</p>'
 		    . '<textarea class="form-control pfb-spoa-snippet" style="font-family:monospace;" wrap="off" readonly rows="'
 		    . (substr_count($snippets[$key], "\n") + 2) . '" aria-label="' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '">'
-		    . htmlspecialchars($snippets[$key], ENT_QUOTES, 'UTF-8') . '</textarea>'
-		    . '<button type="button" title="' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '" class="btn btn-sm btn-info" onclick="this.previousElementSibling.select(); '
-		    . 'if (document.execCommand(\'copy\')) { this.textContent = this.dataset.copied; }" data-copied="'
-		    . htmlspecialchars(gettext('Copied'), ENT_QUOTES, 'UTF-8') . '">' . gettext('Copy') . '</button>';
+		    . htmlspecialchars($snippets[$key], ENT_QUOTES, 'UTF-8') . '</textarea>';
 	}
 	return $fields;
 }
