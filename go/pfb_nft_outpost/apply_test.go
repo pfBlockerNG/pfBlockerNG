@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -40,6 +41,11 @@ type fakeCore struct {
 	pruneOnce   map[string]bool                    // ids whose first GetResourceBody answers not_found, as a body a publish pruned
 	tamper      func(id, part, body string) string // changes a body as it is served
 	statsFail   bool
+	garbled     map[string]bool // ids whose GetResources item is of the wrong shape
+	cutShort    map[string]bool // ids whose GetResourceBody error reply ends before its Content-Length
+	notText     map[string]bool // ids whose delta parts come as application/octet-stream
+	hold        chan struct{}   // when set, a GetResources call is answered only once it is closed
+	held        chan struct{}   // closed when a call starts waiting on hold
 	calls       []coreCall
 }
 
@@ -81,6 +87,13 @@ func (c *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.mu.Lock()
+	hold, held := c.hold, c.held
+	c.mu.Unlock()
+	if hold != nil && method == "GetResources" {
+		close(held)
+		<-hold
+	}
+	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.calls = append(c.calls, coreCall{method, params})
 	text := func(k string) string {
@@ -99,6 +112,8 @@ func (c *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for id, cur := range asked {
 			p, ok := c.res[id]
 			switch {
+			case c.garbled[id]:
+				items[id] = map[string]any{"kind": "full", "generation": "1", "entries": "x"}
 			case c.unavailable[id]:
 				items[id] = map[string]any{"error": map[string]string{"code": "unavailable", "message": "unreadable"}}
 			case !ok:
@@ -121,6 +136,14 @@ func (c *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p, ok := c.res[id]
 		var body string
 		switch {
+		case c.cutShort[id]:
+			conn, buf, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_, _ = buf.WriteString("HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"error\"")
+				_ = buf.Flush()
+				_ = conn.Close()
+			}
+			return
 		case c.bodyDown[id]:
 			envelope(w, 503, "unavailable")
 			return
@@ -144,6 +167,9 @@ func (c *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			body = c.tamper(id, part, body)
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if c.notText[id] && part != "members" {
+			w.Header().Set("Content-Type", "application/octet-stream")
+		}
 		_, _ = w.Write([]byte(body))
 	case "SaveDNSBLStats":
 		if c.statsFail {
@@ -224,7 +250,8 @@ func (c *fakeCore) serve(t *testing.T) string {
 }
 
 func newFakeCore() *fakeCore {
-	return &fakeCore{res: map[string]published{}, unavailable: map[string]bool{}, bodyDown: map[string]bool{}, pruneOnce: map[string]bool{}}
+	return &fakeCore{res: map[string]published{}, unavailable: map[string]bool{}, bodyDown: map[string]bool{}, pruneOnce: map[string]bool{},
+		garbled: map[string]bool{}, cutShort: map[string]bool{}, notText: map[string]bool{}}
 }
 
 // newApplyRig makes the rig; setup, when not nil, runs before the Outpost serves, so nothing it sets races with it.
@@ -479,6 +506,16 @@ func TestAnApplySendsNoCursorForASetFileThatIsNotItsBody(t *testing.T) {
 		},
 		"unreadable cursor file": func(r *applyRig) {
 			_ = os.WriteFile(filepath.Join(r.dir, ".cursors.json"), []byte("{not json"), 0o600)
+		},
+		"a cursor file holding an entry that is no cursor": func(r *applyRig) {
+			raw, _ := os.ReadFile(filepath.Join(r.dir, ".cursors.json"))
+			raw = bytes.Replace(raw, []byte(`}}`), []byte(`},"ip-set/Bad/ipv4":{"generation":"x","digest":"","entries":-1}}`), 1)
+			_ = os.WriteFile(filepath.Join(r.dir, ".cursors.json"), raw, 0o600)
+		},
+		"a cursor file that is a symbolic link": func(r *applyRig) {
+			path := filepath.Join(r.dir, ".cursors.json")
+			_ = os.Rename(path, path+".real")
+			_ = os.Symlink(path+".real", path)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -842,5 +879,106 @@ func TestAnApplyStoppedByCoreStillWritesItsResult(t *testing.T) {
 	}
 	if _, ok := fileOf(t, r.dir, abuseSet); ok || r.cursor(t, abuse) != "" {
 		t.Error("a stopped refill left a set file or a cursor")
+	}
+}
+
+// Scenario: a reload owed, and a resource that fails before its refill. Given the request asks for the reload and Core no
+// longer has one of its sets, when every refill the apply tries succeeds, then the reload is launched and the other set is
+// applied: one failing resource does not hold the reload owed.
+func TestAReloadIsLaunchedWhenEveryRefillTriedSucceeded(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
+	a := r.apply(t, request("apply", []string{set(abuse, "42"), set("ip-set/Gone/ipv4", "3")}, `,"reload":true`))
+	wantExit(t, a, 1)
+	for _, want := range []string{`"applied":{"ip-set/Abuse/ipv4":"42"}`, `"reloadLaunched":true`, `{"id":"ip-set/Gone/ipv4","stage":"apply"`} {
+		if !strings.Contains(a.line, want) {
+			t.Errorf("the result line = %s; want %s in it", a.line, want)
+		}
+	}
+}
+
+// One item of the wrong shape fails its own resource only: the others of the same call are applied.
+func TestAGarbledItemFailsOnlyItsOwnResource(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.core.with(func(c *fakeCore) {
+		c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"}
+		c.res["ip-set/Bad/ipv4"] = published{gen: "1", body: "192.0.2.9\n"}
+		c.garbled["ip-set/Bad/ipv4"] = true
+	})
+	a := r.apply(t, request("scheduled", []string{set(abuse, "42"), set("ip-set/Bad/ipv4", "1")}, ""))
+	wantExit(t, a, 1)
+	if !strings.Contains(a.line, `"applied":{"ip-set/Abuse/ipv4":"42"}`) || !strings.Contains(a.line, `"failed":[{"id":"ip-set/Bad/ipv4","stage":"fetch"`) {
+		t.Fatalf("the result line = %s; want Abuse applied and Bad failed at fetch", a.line)
+	}
+}
+
+// An item Core cannot serve, before its generation is known, fails its resource at fetch: it does not defer the apply.
+func TestAnItemCoreCannotServeFailsWithoutDeferring(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.core.with(func(c *fakeCore) { c.unavailable[abuse] = true })
+	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	wantExit(t, a, 1)
+	if !strings.Contains(a.line, `"failed":[{"id":"ip-set/Abuse/ipv4","stage":"fetch"`) {
+		t.Fatalf("the result line = %s; want the resource failed at fetch", a.line)
+	}
+}
+
+// An error reply cut short is Core not serving: the apply defers, as for any reply that does not arrive whole.
+func TestAnErrorReplyCutShortDefersTheApply(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.core.with(func(c *fakeCore) {
+		c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"}
+		c.cutShort[abuse] = true
+	})
+	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	wantExit(t, a, 75)
+	if a.line != "" {
+		t.Fatalf("a deferred apply wrote %q", a.line)
+	}
+}
+
+// A delta part that is not plain text is discarded for the full body.
+func TestADeltaPartThatIsNotPlainTextFallsBackToTheFullBody(t *testing.T) {
+	r := newApplyRig(t, nil)
+	old, now := "192.0.2.1\n", "192.0.2.3\n"
+	r.write(t, abuse, abuseSet, "41", old)
+	r.core.with(func(c *fakeCore) {
+		c.res[abuse] = published{gen: "42", body: now, baseGen: "41", baseBody: old}
+		c.notText[abuse] = true
+	})
+	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	wantExit(t, a, 0)
+	if got := r.core.parts(); !slices.Contains(got, abuse+" members") {
+		t.Errorf("the parts fetched = %v; want the full body after the delta", got)
+	}
+	if got, _ := fileOf(t, r.dir, abuseSet); got != now {
+		t.Errorf("the set file = %q; want %q", got, now)
+	}
+}
+
+// Core's TERM while a Core API call runs stops the apply: the call fails its resource, and the line is still written,
+// not a deferral.
+func TestCoresTermDuringACallStillWritesTheLine(t *testing.T) {
+	hold, held := make(chan struct{}), make(chan struct{})
+	r := newApplyRig(t, func(r *applyRig) { r.core.hold, r.core.held = hold, held })
+	t.Cleanup(func() { close(hold) })
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
+	ctrl, wait := r.start(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	<-held
+	if _, err := ctrl.Write([]byte{link.Term}); err != nil {
+		t.Fatal(err)
+	}
+	a := wait()
+	wantExit(t, a, 1)
+	if !strings.Contains(a.line, `"failed":[{"id":"ip-set/Abuse/ipv4","stage":"fetch"`) {
+		t.Fatalf("the result line = %q; want the resource failed at fetch", a.line)
+	}
+}
+
+// A part bound that saturates (Core naming an absurd count) still reads the part.
+func TestASaturatedPartBoundStillReadsThePart(t *testing.T) {
+	b, err := read(strings.NewReader("192.0.2.1\n"), bound(1<<62))
+	if err != nil || string(b) != "192.0.2.1\n" {
+		t.Fatalf("read with a saturated bound = %q, %v; want the part", b, err)
 	}
 }
