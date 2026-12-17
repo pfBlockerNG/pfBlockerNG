@@ -253,9 +253,6 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		allowUID = uint32(uid)
 		return err
 	})
-	var spoaAliases string
-	spoaLists := fl.Bool("spoa-lists", false, "SPOA answers from pfBlockerNG's IP lists")
-	fl.StringVar(&spoaAliases, "spoa-aliases", "", "comma-separated IP aliases exposed via SPOA (empty: all deny aliases)")
 	checkRegex := fl.Bool("check-regex", false, "check the DNSBL regex list on stdin and exit")
 	regexCap := fl.Bool("regex-cap", false, "with --check-regex: the 200-character cap is on")
 	checkSettings := fl.Bool("check-settings", false, "check the candidate settings document on stdin and exit")
@@ -427,8 +424,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	// The CrowdSec bouncer: it runs whenever the settings ask for it (#4303 slice C), and answers the SPOA listener while it does
 	bouncerLog := func(level slog.Leveler) slog.Handler { return syslogport.CrowdSec(level, stderr) }
 	bouncerHost := newCrowdSecHost(ctx, store, bouncerLog, logger.Printf)
-	// One SPOA listener (#4303 slice D), for pfBlockerNG's IP lists (--spoa-lists) and CrowdSec, on the socket the Outpost binds
-	spoaEng := newSPOAEngine(ctx, dbDir, store, spoaAliases, *spoaLists, logger.Printf)
+	// One SPOA listener (#4303 slice D), for pfBlockerNG's IP lists (settings/spoa, #4454) and CrowdSec, on the socket the Outpost binds
+	spoaEng := newSPOAEngine(ctx, dbDir, store, logger.Printf)
 	spoaEng.crowdSec = bouncerHost.checkSPOA
 	spoaEng.Reload()
 	defer spoaEng.close()
@@ -438,12 +435,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		defer outpost.stop() // before spoaEng.close()
 	}
 	var onUpdateDone []func()
-	if *spoaLists {
-		onUpdateDone = append(onUpdateDone, func() {
-			s := spoaEng.Reload()
+	onUpdateDone = append(onUpdateDone, func() {
+		if s := spoaEng.Reload(); s.lists {
 			logger.Printf("spoa reloaded after update: gen %d (%d v4, %d v6 prefixes)", s.generation, s.entriesV4, s.entriesV6)
-		})
-	}
+		}
+	})
 	if statsFrom != "" && dbDir != "" {
 		moveDNSStats(statsFrom, dbDir, logger.Printf) // before the decider opens them
 	}
@@ -513,6 +509,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, temp, spoaEng)
 	maps.Copy(methods, ipUnlockMethods(holes))
+	spoaEng.wrap(methods)
 	if loop != nil {
 		maps.Copy(methods, feedCheckMethods(store, loop))
 	}
