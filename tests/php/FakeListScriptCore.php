@@ -34,7 +34,7 @@ final class FakeListScriptCore
 			case 'ReadListScript':
 				return $known === NULL ? self::error(404, 'not_found') : self::ok(['name' => $name, 'builtin' => $known[1], 'content' => $known[0]]);
 			case 'SaveListScript':
-				if ($known !== NULL && $known[1]) {
+				if ($known !== NULL && ($known[1] || ($params['create'] ?? FALSE) === TRUE)) {
 					return self::error(409, 'conflict');
 				}
 				$this->scripts[$name] = [(string) $params['content'], FALSE];
