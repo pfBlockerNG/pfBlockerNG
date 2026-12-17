@@ -41,8 +41,6 @@ final class PfbCoreServiceTest extends TestCase
 		'/var/db/pfblockerng/core/match', '/var/db/pfblockerng/core/match/generated', '/var/db/pfblockerng/core/native', '/var/db/pfblockerng/core/original', '/var/db/pfblockerng/core/dnsbl',
 		'/var/db/pfblockerng/core/dnsblorig', '/var/db/pfblockerng/core/ET', '/var/db/pfblockerng/core/ut1', '/var/db/pfblockerng/core/shallalist',
 		'/usr/local/www', '/usr/local/share/pfb_core/geoip', '/usr/local/share/pfb_core/geoip/cc'];
-	/** The list scripts' folders in search order, Core's --script-dir flags: a built-in wins over a same-named admin script. */
-	private const SCRIPT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts/builtin', '/usr/local/pkg/pfblockerng/list_scripts', '/usr/local/pkg/pfblockerng'];
 	private const RSYNC = '/usr/local/bin/rsync';
 	/** The cURL user agent the package sends, with the unique id of the doubled pfSense. */
 	private const USER_AGENT = 'pfSense/pfBlockerNG cURL download agent-phpunit-0000000000000000';
@@ -141,7 +139,7 @@ final class PfbCoreServiceTest extends TestCase
 		// The settings adapter and update scripts, which Core runs, the host's zone file, which it reads, and the feed phase's folders,
 		// scripts and rsync (issue #3975), which it is told, are the host paths an argument may name
 		$named = ['/usr/local/pkg/pfblockerng/pfb_core_settings.sh', '/usr/local/pkg/pfblockerng/pfb_core_update.sh', '/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh', '/usr/local/pkg/pfblockerng/pfb_core_metrics.sh', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh', '--zoneinfo /etc/localtime', self::RSYNC,
-			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS,
+			...self::LOCAL_DIRS,
 			// issue #4303: pfB-DNS's files, which Core is told; and the stop's Standalone check, which reads config.xml through pfSense's tool
 			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, $GLOBALS['pfb']['dns_proxy_cert'],
 			// issue #4725: pfSense's filter log, which the Outpost reads
@@ -430,14 +428,11 @@ final class PfbCoreServiceTest extends TestCase
 	/** @return list<string> the flags of the feed phase (issue #3975) Core is started with */
 	private function feedFlags(string $userAgent = self::USER_AGENT): array
 	{
-		$flags = [];
-		foreach (self::SCRIPT_DIRS as $dir) {
-			array_push($flags, '--script-dir', $dir);
-		}
-		return [...$flags, '--rsync-bin', self::RSYNC, '--user-agent', $userAgent];
+		// issue #4454: Core keeps the list scripts, so no flag names a folder of them
+		return ['--rsync-bin', self::RSYNC, '--user-agent', $userAgent];
 	}
 
-	public function testStartTellsTheOutpostTheFoldersOfAFileFeedWithTheDbdirByItsRealPathAndCoreTheScriptFoldersRsyncAndTheUserAgent(): void
+	public function testStartTellsTheOutpostTheFoldersOfAFileFeedWithTheDbdirByItsRealPathAndCoreRsyncAndTheUserAgentButNoScriptFolder(): void
 	{
 		// Given the package's database folder is a link to the real folder (the rc script must name what realpath() resolves, as the Outpost's localfeed job compares)
 		$this->assertTrue(mkdir("{$this->dir}/real_db", 0700));
@@ -448,7 +443,7 @@ final class PfbCoreServiceTest extends TestCase
 		[$status, $out] = $this->rc('start');
 
 		// Then the Outpost is told the fixed folders, then the real database folder, last before Core's arguments; Core is told no
-		// such folder (issue #4454), only the three script folders, rsync and the user agent
+		// such folder (issue #4454), nor a list-script folder, only rsync and the user agent
 		$this->assertSame(0, $status, $out);
 		$argv = $this->lines('daemon.argv');
 		$split = array_search('--', $argv, TRUE);
@@ -459,8 +454,9 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertSame($this->localDirFlags([...self::LOCAL_DIRS, (string) realpath("{$this->dir}/real_db")]), array_slice($outpost, $first),
 			'the folder flags: every value its own argument');
 		$this->assertNotContains('--feed-local-dir', $core, 'Core was told a folder a local feed may sit in: ' . implode(' ', $core));
-		$first = array_search('--script-dir', $core, TRUE);
-		$this->assertIsInt($first, 'Core was given no --script-dir: ' . implode(' ', $core));
+		$this->assertNotContains('--script-dir', $core, 'Core was told a list-script folder: ' . implode(' ', $core));
+		$first = array_search('--rsync-bin', $core, TRUE);
+		$this->assertIsInt($first, 'Core was given no --rsync-bin: ' . implode(' ', $core));
 		$this->assertSame([...$this->feedFlags(), ...$this->dnsFlags()], array_slice($core, $first), 'the feed flags: every value its own argument');
 	}
 
@@ -653,7 +649,7 @@ final class PfbCoreServiceTest extends TestCase
 		$text = (string) file_get_contents("{$this->dir}/rc/pfb_core.sh");
 		$named = ['/usr/local/pkg/pfblockerng/pfb_core_settings.sh', '/usr/local/pkg/pfblockerng/pfb_core_update.sh', '/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh',
 			'/usr/local/pkg/pfblockerng/pfb_core_metrics.sh', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh', '--zoneinfo /etc/localtime', '--filter-log /var/log/filter.log', self::RSYNC,
-			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS, '/usr/local/sbin/read_xml_tag.sh', '/usr/local/pkg/pfblockerng/pfblockerng.inc',
+			...self::LOCAL_DIRS, '/usr/local/sbin/read_xml_tag.sh', '/usr/local/pkg/pfblockerng/pfblockerng.inc',
 			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, '/etc/rc.packages',
 			'/usr/local/share/GeoIP', '/usr/local/share/pfb_core/pfblockerng_asn.txt'];
 		$this->sandboxArrange($text, $named, ['TERM_AFTER' => '2'], TRUE);

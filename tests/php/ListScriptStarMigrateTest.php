@@ -8,7 +8,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * Issue #4365: the shipped AWS region pre-scripts are Starlark now (ip_pre_AWS_*.star). A list that still names a shell
  * pre-script which no longer exists, while a .star script of the same name ships, is pointed at the .star script; a
- * script that still exists, or one with no .star counterpart, is left as it is.
+ * script that still exists, or one with no .star counterpart, is left as it is. Issue #4454: Core keeps the scripts, so whether
+ * one exists is what Core lists (FakeListScriptCore stands in for it).
  */
 #[CoversFunction('pfb_list_scripts_star_migrate')]
 #[CoversFunction('pfb_list_scripts_star_retire')]
@@ -19,20 +20,21 @@ final class ListScriptStarMigrateTest extends TestCase
 	private const V6 = 'installedpackages/pfblockernglistsv6/config';
 	private const DNSBL = 'installedpackages/pfblockerngdnsbl/config';
 
-	private string $dir = '';
+	private FakeListScriptCore $core;
 
 	protected function setUp(): void
 	{
-		$this->dir = sys_get_temp_dir() . '/pfb_star_migrate_' . getmypid() . '_' . bin2hex(random_bytes(4));
-		$this->assertTrue(mkdir($this->dir, 0700, TRUE));
-		foreach (['ip_pre_AWS_EU.star', 'ip_pre_AWS_US.star', 'ip_pre_custom.sh', 'dnsbl_pre_AWS_EU.star'] as $file) {
-			$this->assertNotFalse(file_put_contents("{$this->dir}/{$file}", "x\n"));
+		require_once __DIR__ . '/FakeListScriptCore.php';
+		$this->core = new FakeListScriptCore();
+		foreach (['ip_pre_AWS_EU.star' => TRUE, 'ip_pre_AWS_US.star' => TRUE, 'ip_pre_custom.sh' => FALSE, 'dnsbl_pre_AWS_EU.star' => TRUE] as $name => $builtin) {
+			$this->core->scripts[$name] = ["x\n", $builtin];
 		}
 	}
 
-	protected function tearDown(): void
+	/** Whether Core lists a script of that name. */
+	private function exists(): callable
 	{
-		exec('rm -rf ' . escapeshellarg($this->dir));
+		return fn (string $name): bool => isset($this->core->scripts[$name]);
 	}
 
 	public function testRetiredShellPreScriptsMoveToTheirStarlarkScripts(): void
@@ -48,7 +50,7 @@ final class ListScriptStarMigrateTest extends TestCase
 			self::DNSBL => [['aliasname' => 'dns', 'script_pre' => 'dnsbl_pre_AWS_EU.sh']],
 		];
 
-		$migrated = pfb_list_scripts_star_migrate($sections, [$this->dir]);
+		$migrated = pfb_list_scripts_star_migrate($sections, $this->exists());
 
 		$this->assertNotNull($migrated);
 		$this->assertSame(['ip_pre_AWS_EU.star', 'ip_pre_custom.sh', 'ip_pre_gone.sh', ''], array_column($migrated[self::V4], 'script_pre'));
@@ -57,14 +59,14 @@ final class ListScriptStarMigrateTest extends TestCase
 		$this->assertSame('aws_eu', $migrated[self::V4][0]['aliasname'], 'the rest of the row is untouched');
 
 		// A second run finds nothing left to move.
-		$this->assertNull(pfb_list_scripts_star_migrate($migrated, [$this->dir]));
+		$this->assertNull(pfb_list_scripts_star_migrate($migrated, $this->exists()));
 	}
 
 	public function testAShellScriptThatStillExistsIsKeptBesideItsStarlarkTwin(): void
 	{
-		$this->assertNotFalse(file_put_contents("{$this->dir}/ip_pre_AWS_EU.sh", "x\n"));
+		$this->core->scripts['ip_pre_AWS_EU.sh'] = ["x\n", FALSE];
 		$sections = [self::V4 => [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]];
-		$this->assertNull(pfb_list_scripts_star_migrate($sections, [$this->dir]));
+		$this->assertNull(pfb_list_scripts_star_migrate($sections, $this->exists()));
 	}
 
 	// Every apply rewrites the stored lists, so a restored backup or an HA sync from a primary that still names the shell
@@ -76,17 +78,20 @@ final class ListScriptStarMigrateTest extends TestCase
 		config_set_path(self::V4, [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
 		config_set_path(self::DNSBL, [['aliasname' => 'dns', 'script_pre' => 'dnsbl_pre_AWS_EU.sh']]);
 
-		pfb_list_scripts_star_retire([$this->dir]);
+		pfb_list_scripts_star_retire($this->core);
 
 		$this->assertSame('ip_pre_AWS_EU.star', config_get_path(self::V4 . '/0/script_pre'));
 		$this->assertSame('dnsbl_pre_AWS_EU.star', config_get_path(self::DNSBL . '/0/script_pre'));
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls']);
 		$this->assertNull(config_get_path(self::V6), 'a section the box never had is not created');
+		$this->assertSame(['ListListScripts'], $this->core->methods(), 'Core is asked once');
 
 		$GLOBALS['pfb_test_lock_events'] = [];
-		pfb_list_scripts_star_retire([$this->dir]);
+		$this->core->calls = [];
+		pfb_list_scripts_star_retire($this->core);
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'nothing left to move: no write');
 		$this->assertSame([], $GLOBALS['pfb_test_lock_events'], 'and no wait on the config lock');
+		$this->assertSame([], $this->core->calls, 'and no list names a shell script: Core is not asked');
 	}
 
 	// The rewrite reads config.xml afresh under the config lock the package's other writers hold (#3945), so a save that
@@ -102,7 +107,7 @@ final class ListScriptStarMigrateTest extends TestCase
 			$GLOBALS['config'] = $disk;
 		};
 		try {
-			pfb_list_scripts_star_retire([$this->dir]);
+			pfb_list_scripts_star_retire($this->core);
 		} finally {
 			unset($GLOBALS['pfb_test_config_read_hook']);
 		}
@@ -119,7 +124,7 @@ final class ListScriptStarMigrateTest extends TestCase
 	{
 		$xml = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng.xml');
 		$this->assertSame(1, preg_match('~<custom_php_resync_config_command>(.*?)</custom_php_resync_config_command>~s', $xml, $m));
-		$retire = strpos($m[1], 'pfb_list_scripts_star_retire();');
+		$retire = strpos($m[1], 'pfb_list_scripts_star_retire(');
 		$this->assertNotFalse($retire, 'the resync rewrites the lists');
 		$this->assertLessThan((int) strpos($m[1], 'if (platform_booting())'), $retire, 'before the boot and the Update branch');
 	}
@@ -136,5 +141,21 @@ final class ListScriptStarMigrateTest extends TestCase
 		$this->assertNotFalse($retire, 'the receive rewrites the lists');
 		$this->assertLessThan((int) strpos($body, 'pfb_core_settings_changed('), $retire, 'before Core is told and starts the Update');
 		$this->assertLessThan((int) strpos($body, 'if (!pfb_sync_receive_changed())'), $retire, 'whether or not the receive marked a change');
+	}
+
+	/** WHEN Core does not answer, even after the resync's wait THEN no list is rewritten: the next resync or receive moves it. */
+	public function testNothingIsRewrittenWhileCoreDoesNotAnswer(): void
+	{
+		$GLOBALS['config'] = [];
+		$GLOBALS['pfb_test_write_config_calls'] = [];
+		config_set_path(self::V4, [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
+		$this->core->down = TRUE;
+		$sleeps = 0;
+		pfb_list_scripts_star_retire($this->core, static function () use (&$sleeps): void {
+			$sleeps++;
+		});
+		$this->assertSame('ip_pre_AWS_EU.sh', config_get_path(self::V4 . '/0/script_pre'));
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+		$this->assertGreaterThan(0, $sleeps, 'the resync waits for a Core that is still starting');
 	}
 }

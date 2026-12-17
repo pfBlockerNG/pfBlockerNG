@@ -4,56 +4,61 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
-/** issue #4365: the Edit List Scripts page authors list scripts behind the Edit Hooks privilege gate. */
+/**
+ * issue #4365: the Edit List Scripts page authors list scripts behind the Edit Hooks privilege gate. Issue #4454: Core keeps the
+ * scripts, so the page lists, reads, saves and deletes them through Core's API (FakeListScriptCore stands in for it).
+ */
 final class EditListScriptsPageTest extends TestCase
 {
 	private const PAGE = 'usr/local/www/pfblockerng/pfblockerng_edit_list_scripts.php';
 
 	private string $dir = '';
+	private FakeListScriptCore $core;
 
 	protected function setUp(): void
 	{
 		require_once dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_list_script_edit.inc';
+		require_once __DIR__ . '/FakeListScriptCore.php';
 		$this->dir = sys_get_temp_dir() . '/pfb_list_scripts_' . bin2hex(random_bytes(6));
 		$this->assertTrue(mkdir($this->dir, 0755, TRUE));
+		$this->core = new FakeListScriptCore();
 		unset($GLOBALS['pfb_test_allowed_pages']);
 	}
 
 	protected function tearDown(): void
 	{
 		unset($GLOBALS['pfb_test_allowed_pages']);
-		foreach (glob($this->dir . '/{,.}*', GLOB_BRACE) ?: [] as $path) {
-			if (!in_array(basename($path), ['.', '..'], TRUE)) {
-				@unlink($path);
-			}
-		}
-		array_map('unlink', glob($this->dir . '/builtin/*') ?: []);
-		@rmdir($this->dir . '/builtin');
-		@rmdir($this->dir);
-		@unlink($this->dir . '_outside.star');
+		exec('rm -rf ' . escapeshellarg($this->dir));
 	}
 
 	private function request(array $post, array $get = []): array
 	{
-		return pfb_edit_list_scripts_request($post, $get, $this->dir);
+		return pfb_edit_list_scripts_request($post, $get, $this->core);
 	}
 
-	public function testADeniedRequestNeverReadsTheRequestOrTouchesAScript(): void
+	/** The scripts Core holds, name => content. */
+	private function stored(): array
 	{
-		file_put_contents($this->dir . '/ip_pre_mine.star', "before\n");
+		return array_map(static fn (array $script): string => $script[0], $this->core->scripts);
+	}
+
+	public function testADeniedRequestNeverReadsTheRequestOrAsksCore(): void
+	{
+		$this->core->scripts['ip_pre_mine.star'] = ["before\n", FALSE];
 		$probed = FALSE;
 		$probe = static function () use (&$probed): array {
 			$probed = TRUE;
 			return ['pfb_els_save' => '1', 'pfb_els_cur_group' => 'ip_pre', 'pfb_els_cur_script' => 'ip_pre_mine.star', 'pfb_els_content' => 'after'];
 		};
-		$state = pfb_edit_list_scripts_controller(FALSE, $probe, $probe, $this->dir);
+		$state = pfb_edit_list_scripts_controller(FALSE, $probe, $probe, $this->core);
 		$this->assertSame('/index.php', $state['redirect']);
 		$this->assertFalse($probed, 'a denied request must not invoke the POST/GET callbacks');
-		$this->assertSame("before\n", file_get_contents($this->dir . '/ip_pre_mine.star'));
+		$this->assertSame([], $this->core->calls, 'a denied request asks Core nothing');
 
 		$GLOBALS['pfb_test_allowed_pages'] = ['diag_command.php' => FALSE];
-		$this->assertFalse(pfb_list_script_delete('ip_pre_mine.star', 'ip_pre', $this->dir), 'the delete re-checks the privilege');
-		$this->assertFileExists($this->dir . '/ip_pre_mine.star');
+		$this->assertFalse(pfb_list_script_delete('ip_pre_mine.star', 'ip_pre', $this->core), 'the delete re-checks the privilege');
+		$this->assertSame(['ip_pre_mine.star' => "before\n"], $this->stored());
+		$this->assertNotContains('DeleteListScript', $this->core->methods());
 	}
 
 	/** The page is reachable only through page-all (no pfBlockerNG privilege matches it), as Edit Hooks. */
@@ -81,47 +86,42 @@ final class EditListScriptsPageTest extends TestCase
 
 	/**
 	 * Scenario: an admin creates a Starlark IP pre-script, saves it, and deletes it.
-	 * Given an empty list-script folder,
+	 * Given Core holds no list script,
 	 * When each step posts,
-	 * Then the file holds the transform template, then the sanitized content, then is gone, and each step redirects.
+	 * Then Core holds the transform template, then the sanitized content, then nothing, and each step redirects.
 	 */
-	public function testCreateSaveAndDeleteAStarlarkScript(): void
+	public function testCreateSaveAndDeleteAStarlarkScriptThroughCore(): void
 	{
-		$path = $this->dir . '/ip_pre_mine.star';
 		$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'ip_pre', 'pfb_els_new_core' => 'mine', 'pfb_els_new_lang' => 'star']);
 		$this->assertSame([], $state['errors']);
 		$this->assertSame('/pfblockerng/pfblockerng_edit_list_scripts.php?group=ip_pre&script=ip_pre_mine.star', $state['redirect']);
-		$this->assertStringContainsString('def transform(text, family):', (string) file_get_contents($path));
-		$this->assertSame(0644, fileperms($path) & 0777);
-		$this->assertSame(['ip_pre_mine.star' => 'ip_pre_mine.star'], pfb_list_scripts('ip_pre', $this->dir));
-		$this->assertSame([], pfb_list_scripts('ip_post', $this->dir), 'a script belongs to its own group only');
+		$this->assertStringContainsString('def transform(text, family):', $this->stored()['ip_pre_mine.star'] ?? '');
 
 		$loaded = $this->request([], ['group' => 'ip_pre', 'script' => 'ip_pre_mine.star']);
 		$this->assertSame(['ip_pre', 'ip_pre_mine.star'], [$loaded['sel_group'], $loaded['sel_script']]);
-		$this->assertSame(file_get_contents($path), $loaded['content']);
+		$this->assertSame($this->stored()['ip_pre_mine.star'], $loaded['content']);
+		$this->assertSame(['ip_pre_mine.star' => 'ip_pre_mine.star'], pfb_list_scripts('ip_pre', $loaded['scripts']));
+		$this->assertSame([], pfb_list_scripts('ip_post', $loaded['scripts']), 'a script belongs to its own group only');
 
 		$state = $this->request(['pfb_els_save' => '1', 'pfb_els_cur_group' => 'ip_pre', 'pfb_els_cur_script' => 'ip_pre_mine.star',
 			'pfb_els_content' => "def transform(text, family):  \r\n    return []\r\n"]);
 		$this->assertSame([], $state['errors']);
 		$this->assertSame('/pfblockerng/pfblockerng_edit_list_scripts.php?group=ip_pre&script=ip_pre_mine.star&saved=1', $state['redirect']);
-		$this->assertSame("def transform(text, family):\n    return []\n", file_get_contents($path));
-		$this->assertSame(0644, fileperms($path) & 0777);
+		$this->assertSame(['ip_pre_mine.star' => "def transform(text, family):\n    return []\n"], $this->stored());
 
 		$state = $this->request(['pfb_els_delete' => '1', 'pfb_els_del_group' => 'ip_pre', 'pfb_els_del_script' => 'ip_pre_mine.star']);
 		$this->assertSame('/pfblockerng/pfblockerng_edit_list_scripts.php?deleted=ip_pre_mine.star', $state['redirect']);
-		$this->assertFileDoesNotExist($path);
+		$this->assertSame([], $this->stored());
 	}
 
-	public function testShellAndPythonScriptsAreExecutableDeprecatedTemplates(): void
+	public function testShellAndPythonScriptsAreDeprecatedTemplates(): void
 	{
 		foreach (['sh' => '#!/bin/sh', 'py' => '#!/path/to/python3'] as $lang => $shebang) {
 			$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'dnsbl_post', 'pfb_els_new_core' => 'x', 'pfb_els_new_lang' => $lang]);
 			$this->assertSame([], $state['errors'], $lang);
-			$path = "{$this->dir}/dnsbl_post_x.{$lang}";
-			$lines = explode("\n", (string) file_get_contents($path));
+			$lines = explode("\n", $this->stored()["dnsbl_post_x.{$lang}"] ?? '');
 			$this->assertSame($shebang, $lines[0], $lang);
 			$this->assertStringStartsWith('# DEPRECATED: ', $lines[1], $lang);
-			$this->assertSame(0755, fileperms($path) & 0777, $lang);
 		}
 		$this->assertSame(['star' => 'Starlark', 'sh' => 'Shell (DEPRECATED)', 'py' => 'Python (DEPRECATED)'], pfb_edit_hooks_languages());
 		$this->assertSame('star', pfb_edit_list_scripts_default_state()['new_lang']);
@@ -142,7 +142,7 @@ final class EditListScriptsPageTest extends TestCase
 
 	public function testCreateRefusesABadNameAndAnExistingScript(): void
 	{
-		file_put_contents($this->dir . '/ip_pre_mine.star', "keep\n");
+		$this->core->scripts['ip_pre_mine.star'] = ["keep\n", FALSE];
 		foreach ([['ip_pre', 'mine', 'star'], ['ip_pre', '../x', 'star'], ['hook_pre', 'x', 'star'], ['ip_pre', 'x', 'php'],
 			['ip_pre', "x\n", 'sh']] as [$group, $core, $lang]) {
 			$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => $group, 'pfb_els_new_core' => $core,
@@ -151,76 +151,72 @@ final class EditListScriptsPageTest extends TestCase
 			$this->assertNull($state['redirect']);
 			$this->assertSame("typed\n", $state['content'], 'a failed create keeps the editor buffer');
 		}
-		$this->assertSame("keep\n", file_get_contents($this->dir . '/ip_pre_mine.star'));
-		$this->assertSame(['ip_pre_mine.star'], array_values(array_map('basename', glob($this->dir . '/*') ?: [])));
+		$this->assertSame(['ip_pre_mine.star' => "keep\n"], $this->stored());
+		$this->assertNotContains('SaveListScript', $this->core->methods());
 	}
 
-	/** A save, load or delete names only a script of its group in the folder; a symlink leading out is no script. */
-	public function testOnlyAListedScriptIsLoadedSavedOrDeleted(): void
+	/** A save, load or delete names only an admin script of its group that Core lists. */
+	public function testOnlyAListedScriptOfTheGroupIsLoadedSavedOrDeleted(): void
 	{
-		file_put_contents($this->dir . '_outside.star', "outside\n");
-		symlink($this->dir . '_outside.star', $this->dir . '/ip_pre_escape.star');
-		file_put_contents($this->dir . '/ip_pre_mine.star', "mine\n");
-		foreach ([['ip_pre', 'ip_pre_escape.star'], ['ip_post', 'ip_pre_mine.star'], ['ip_pre', '../ip_pre_mine.star']] as [$group, $script]) {
+		$this->core->scripts['ip_pre_mine.star'] = ["mine\n", FALSE];
+		foreach ([['ip_post', 'ip_pre_mine.star'], ['ip_pre', '../ip_pre_mine.star'], ['ip_pre', 'ip_pre_missing.star']] as [$group, $script]) {
 			$this->assertNotSame([], $this->request([], ['group' => $group, 'script' => $script])['errors'], $script);
 			$state = $this->request(['pfb_els_save' => '1', 'pfb_els_cur_group' => $group, 'pfb_els_cur_script' => $script, 'pfb_els_content' => 'x']);
 			$this->assertNotSame([], $state['errors'], $script);
-			$this->assertFalse(pfb_list_script_delete($script, $group, $this->dir), $script);
+			$this->assertFalse(pfb_list_script_delete($script, $group, $this->core), $script);
 		}
-		$this->assertSame("outside\n", file_get_contents($this->dir . '_outside.star'));
-		$this->assertSame("mine\n", file_get_contents($this->dir . '/ip_pre_mine.star'));
-		$this->assertTrue(is_link($this->dir . '/ip_pre_escape.star'));
-	}
-
-	/** Deleting an in-folder symlink removes the link the admin named, never the script it points at. */
-	public function testDeletingASymlinkKeepsItsTarget(): void
-	{
-		file_put_contents($this->dir . '/ip_pre_b.star', "b\n");
-		symlink($this->dir . '/ip_pre_b.star', $this->dir . '/ip_pre_a.star');
-		$this->assertTrue(pfb_list_script_delete('ip_pre_a.star', 'ip_pre', $this->dir));
-		$this->assertFalse(is_link($this->dir . '/ip_pre_a.star'));
-		$this->assertSame("b\n", file_get_contents($this->dir . '/ip_pre_b.star'));
-	}
-
-	/** A name holding a format or control character is offered by neither editor: Core's settings drop such a hook row. */
-	public function testANameWithAFormatCharacterIsNoScript(): void
-	{
-		foreach (["hook_pre_a\u{200B}.star", 'hook_pre_ok.star', "ip_pre_a\u{200B}.star", "ip_pre_b\u{7}.sh", 'ip_pre_ok.star'] as $name) {
-			file_put_contents("{$this->dir}/{$name}", "x\n");
-		}
-		$this->assertSame(['hook_pre_ok.star' => 'hook_pre_ok.star'], pfb_hook_scripts('pre', $this->dir));
-		$this->assertSame(['ip_pre_ok.star' => 'ip_pre_ok.star'], pfb_list_scripts('ip_pre', $this->dir));
+		$this->assertSame(['ip_pre_mine.star' => "mine\n"], $this->stored());
+		$this->assertSame([], array_diff($this->core->methods(), ['ListListScripts']), 'nothing but listing reached Core');
 	}
 
 	/**
-	 * Scenario: the scripts pfBlockerNG ships live in list_scripts/builtin/, which a package upgrade replaces.
-	 * Given a built-in ip_pre_AWS_EU.star,
+	 * Scenario: the scripts pfBlockerNG ships are Core's built-ins.
+	 * Given Core has a built-in ip_pre_AWS_EU.star,
 	 * When the editor lists, loads, saves, deletes or creates that name,
 	 * Then it never shows or touches the built-in, and refuses a new script the built-in would shadow.
 	 */
 	public function testTheEditorIgnoresBuiltinScriptsAndRefusesTheirNames(): void
 	{
-		$this->assertSame('/usr/local/pkg/pfblockerng/list_scripts', pfb_list_script_dir(), 'the editor writes the admin folder');
-		$this->assertTrue(mkdir($this->dir . '/builtin'));
-		file_put_contents($this->dir . '/builtin/ip_pre_AWS_EU.star', "shipped\n");
+		$this->core->scripts['ip_pre_AWS_EU.star'] = ["shipped\n", TRUE];
 
-		$this->assertSame([], pfb_list_scripts('ip_pre', $this->dir));
+		$listed = $this->request([]);
+		$this->assertSame([], pfb_list_scripts('ip_pre', $listed['scripts']));
 		$this->assertNotSame([], $this->request([], ['group' => 'ip_pre', 'script' => 'ip_pre_AWS_EU.star'])['errors']);
 		$this->assertNotSame([], $this->request(['pfb_els_save' => '1', 'pfb_els_cur_group' => 'ip_pre',
 			'pfb_els_cur_script' => 'ip_pre_AWS_EU.star', 'pfb_els_content' => "edited\n"])['errors']);
-		$this->assertFalse(pfb_list_script_delete('ip_pre_AWS_EU.star', 'ip_pre', $this->dir));
+		$this->assertFalse(pfb_list_script_delete('ip_pre_AWS_EU.star', 'ip_pre', $this->core));
 
 		$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'ip_pre', 'pfb_els_new_core' => 'AWS_EU',
 			'pfb_els_new_lang' => 'star']);
-		$this->assertNotSame([], $state['errors']);
+		$this->assertStringContainsString('built-in', implode(' ', $state['errors']));
 		$this->assertNull($state['redirect']);
-		$this->assertFileDoesNotExist($this->dir . '/ip_pre_AWS_EU.star');
-		$this->assertSame("shipped\n", file_get_contents($this->dir . '/builtin/ip_pre_AWS_EU.star'));
+		$this->assertSame(['ip_pre_AWS_EU.star' => "shipped\n"], $this->stored());
 
 		$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'ip_pre', 'pfb_els_new_core' => 'AWS_EU',
 			'pfb_els_new_lang' => 'sh']);
 		$this->assertSame([], $state['errors'], 'another name, even with the same core, is no built-in');
-		$this->assertFileExists($this->dir . '/ip_pre_AWS_EU.sh');
+		$this->assertArrayHasKey('ip_pre_AWS_EU.sh', $this->stored());
+	}
+
+	/** WHEN Core does not answer THEN the page says so and changes nothing. */
+	public function testACoreThatDoesNotAnswerIsReported(): void
+	{
+		$this->core->down = TRUE;
+		$state = $this->request([]);
+		$this->assertStringContainsString('pfBlockerNG Core', implode(' ', $state['errors']));
+		$this->assertSame([], pfb_list_scripts('ip_pre', $state['scripts']));
+		$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'ip_pre', 'pfb_els_new_core' => 'mine', 'pfb_els_new_lang' => 'star']);
+		$this->assertStringContainsString('pfBlockerNG Core', implode(' ', $state['errors']));
+		$this->assertNull($state['redirect']);
+	}
+
+	/** A hook name holding a format or control character is offered by no editor: Core's settings drop such a hook row. */
+	public function testAHookNameWithAFormatCharacterIsNoScript(): void
+	{
+		foreach (["hook_pre_a\u{200B}.star", 'hook_pre_ok.star'] as $name) {
+			file_put_contents("{$this->dir}/{$name}", "x\n");
+		}
+		$this->assertSame(['hook_pre_ok.star' => 'hook_pre_ok.star'], pfb_hook_scripts('pre', $this->dir));
 	}
 
 	public function testTheTabFollowsEditHooksOnTheUpdateRow(): void
