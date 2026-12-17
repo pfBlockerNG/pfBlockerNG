@@ -798,6 +798,16 @@ func TestAReceiptFromBeforeThePythonWrapperWentStillDecodes(t *testing.T) {
 	}
 }
 
+// WHEN the receipt an Update left before #4454 carries the retired loop.pkgDir THEN it still decodes, for the same reason.
+func TestAReceiptFromBeforeTheShareMovedStillDecodes(t *testing.T) {
+	t.Parallel()
+	old := `{"version":1,"nonce":"` + strings.Repeat("a", 64) + `","path":"/bin/true","request":{"trigger":"apply"},` +
+		`"startedAt":100,"loop":{"pkgDir":"/usr/local/pkg/pfblockerng"}}`
+	if _, err := decodeWorkerState(strings.NewReader(old)); err != nil {
+		t.Fatalf("a receipt written before #4454 is refused: %v", err)
+	}
+}
+
 // WHEN Core is given a loop with a path the worker would refuse THEN nothing is admitted: no receipt is written and
 // neither the program nor the adapter runs.
 func TestALoopWithABadPathIsRefusedBeforeAnyReceipt(t *testing.T) {
