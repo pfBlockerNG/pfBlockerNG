@@ -43,19 +43,23 @@ if ($_POST && isset($_POST['save'])) {
 	$checked = pfb_crowdsec_validate($_POST, (string) $settings['api_key'], array_map('strval', array_keys($interfaces)),
 	    (string) $settings['captcha_secret'], (string) $settings['captcha_provider']);
 	$input_errors = $checked['errors'];
-	if (!$input_errors) {
-		pfb_crowdsec_save($checked['values']);
-		$savemsg = pfb_apply_update_start('pfb_core_call');
-		if ($savemsg === NULL) {
-			header('Location: ' . PFB_CROWDSEC_PAGE);
-			exit;
+	if (!$input_errors && !pfb_crowdsec_save($checked['values'])) {
+		// #4812: $settings and $pconfig still hold what is stored, which the page then shows
+		$input_errors[] = gettext('CrowdSec: the configuration could not be written, so these settings were not saved.');
+	} else {
+		if (!$input_errors) {
+			$savemsg = pfb_apply_update_start('pfb_core_call');
+			if ($savemsg === NULL) {
+				header('Location: ' . PFB_CROWDSEC_PAGE);
+				exit;
+			}
+			// #4788: a save that does not redirect renders what it stored
+			$settings = pfb_crowdsec_settings();
 		}
-		// #4788: a save that does not redirect renders what it stored
-		$settings = pfb_crowdsec_settings();
+		// Show what was posted again, for correction; never the key or the captcha secret
+		$pconfig = array_diff_key($checked['values'], array('api_key' => '', 'captcha_secret' => ''));
+		$pconfig['rules_interfaces'] = implode(',', array_filter((array) ($_POST['rules_interfaces'] ?? array()), 'is_string'));
 	}
-	// Show what was posted again, for correction; never the key or the captcha secret
-	$pconfig = array_diff_key($checked['values'], array('api_key' => '', 'captcha_secret' => ''));
-	$pconfig['rules_interfaces'] = implode(',', array_filter((array) ($_POST['rules_interfaces'] ?? array()), 'is_string'));
 }
 $key_stored = $settings['api_key'] !== '';
 $captcha_secret_stored = $settings['captcha_secret'] !== '';

@@ -284,13 +284,17 @@ function pfb_crowdsec_rule_state(): array {
  * as the General save does.
  *
  * @param array<string, string> $values
+ * @return bool FALSE when pfSense did not write config.xml (#4812): nothing is applied, and the settings read as stored again
  */
-function pfb_crowdsec_save(array $values): void {
+function pfb_crowdsec_save(array $values): bool {
 	$section = PfbConfig::readSection(PFB_SECTIONS['crowdsec']);
 	$before = pfb_crowdsec_rule_state();
 	PfbConfig::writeSection(PFB_SECTIONS['crowdsec'], array_replace(is_array($section) ? $section : [], $values));
-	write_config('pfBlockerNG: save the CrowdSec settings');
+	if (pfb_dns_config_write_failed(write_config('pfBlockerNG: save the CrowdSec settings'))) {
+		return FALSE;
+	}
 	pfb_crowdsec_resync($before !== pfb_crowdsec_rule_state());
+	return TRUE;
 }
 
 /**

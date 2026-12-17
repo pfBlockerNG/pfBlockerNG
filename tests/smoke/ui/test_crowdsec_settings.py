@@ -24,6 +24,9 @@ import pytest
 
 from .. import helpers
 from ..test_smoke_core_api import await_core_up
+from .render_oracle import input_errors_block
+from .test_dns_readonly_save import _grant_readonly, _operator_ui, _write_state
+from .test_general_scoped_operator import _create_scoped_user, _delete_scoped_user
 from .test_update_core_progress import HELD_SALVAGE_S, held_update, package_enabled
 from .webui import looks_like_login_page, scrape_form_fields
 
@@ -368,3 +371,44 @@ def test_a_save_whose_apply_update_waits_shows_the_new_key_and_secret_as_stored(
     assert key not in html and secret not in html, "the page renders the key or the secret"
     assert "A key is stored" in html and "No key is stored" not in html, "the page says no key is stored"
     assert "A secret is stored" in html and "No secret is stored" not in html, "the page says no secret is stored"
+
+
+def test_a_read_only_users_save_is_refused_and_shows_the_stored_settings(
+    webui: WebUI, crowdsec: helpers.SmokeVM, deployed_vm: helpers.SmokeVM, webgui_protocol: str
+) -> None:
+    """#4812: pfSense refuses the write of a user with "Deny Config Write": an error, the stored settings, no Update."""
+    vm = crowdsec
+    key = f"smoke4812-{uuid.uuid4().hex}"
+    username, password = f"pfbro{uuid.uuid4().hex[:10]}", uuid.uuid4().hex
+    original_nextuid = helpers.config_get(vm, "system/nextuid")
+    created = False
+    try:
+        helpers.config_set(vm, f"{SECTION}/rules_tag", "stored4812")
+        await_core_up(vm)
+        _create_scoped_user(vm, username, password)
+        created = True
+        _grant_readonly(vm, username)
+        scoped = _operator_ui(deployed_vm, webgui_protocol, username, password)
+        before, held = _write_state(vm), _held(vm)
+        update = helpers.core_update_view(vm)
+
+        response = scoped.post(
+            PAGE,
+            {"enable": "on", "lapi_url": LAPI, "api_key": key, "rules_tag": "posted4812"},
+            allow_redirects=False,
+            timeout=120.0,
+        )
+
+        assert response.status_code == 200, f"a refused save must render, not redirect: {response.status_code}"
+        errors = input_errors_block(response.text)
+        assert errors and "the configuration could not be written" in errors, f"the page shows {errors!r}"
+        fields = scrape_form_fields(response.text)
+        assert (fields["rules_tag"], fields["lapi_url"]) == ("stored4812", ""), "the form shows the stored settings"
+        assert "No key is stored" in response.text and "A key is stored" not in response.text
+        assert _write_state(vm) == before, "the refused save changed config.xml or a pending/apply marker"
+        assert _held(vm) == held, "Core took settings that were never stored"
+        assert helpers.core_update_view(vm) == update, "the refused save started an Update"
+        assert not _running(vm), "the refused save started the bouncer"
+    finally:
+        if created:
+            _delete_scoped_user(vm, username, original_nextuid)
