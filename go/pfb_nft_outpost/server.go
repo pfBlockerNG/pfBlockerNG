@@ -117,6 +117,10 @@ func (s *server) read(c *net.UnixConn) {
 func (s *server) answer(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 	ctx, cancel := context.WithTimeout(context.Background(), requestWait)
 	defer cancel()
+	if hungUp(ctrl) { // Core gave up before this turn, and may have sent its next call since: run nothing
+		s.logf("tables %s: Core hung up before its turn; it did not run", strings.Join(j.Args, " "))
+		return
+	}
 	go s.watch(ctrl, cancel)
 	a, err := s.do(ctx, j, files)
 	if err != nil {
@@ -125,6 +129,23 @@ func (s *server) answer(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 	}
 	_ = ctrl.SetWriteDeadline(time.Now().Add(answerWait))
 	_ = link.WriteTables(ctrl, a)
+}
+
+// hungUp reports whether Core has closed its end of ctrl: a peek that does not wait then reads end of file. Core sends
+// nothing on ctrl, so data cannot hide the close.
+func hungUp(ctrl *net.UnixConn) bool {
+	raw, err := ctrl.SyscallConn()
+	if err != nil {
+		return false
+	}
+	n, rerr := -1, error(nil)
+	if err := raw.Read(func(fd uintptr) bool {
+		n, _, rerr = syscall.Recvfrom(int(fd), make([]byte, 1), syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
+		return true
+	}); err != nil {
+		return false
+	}
+	return n == 0 && rerr == nil
 }
 
 // watchHangUp calls cancel once a read of ctrl ends: Core sends nothing on it, so the read ends when Core hangs up, and at
