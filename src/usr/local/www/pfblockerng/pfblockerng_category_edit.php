@@ -323,16 +323,11 @@ include_once('head.inc');
 // Select field options
 
 // Collect pre/post processing scripts
-$options_script_pre = $options_script_post = array();
 $list_prefix = ($gtype == 'ipv4' || $gtype == 'ipv6') ? 'ip' : 'dnsbl';
-// issue #4454: the scripts Core keeps, its built-ins and the admin's; none when Core does not answer
-foreach (array_keys(pfb_list_scripts_core() ?? []) as $file) {
-	if (str_starts_with($file, "{$list_prefix}_pre_")) {
-		$options_script_pre[$file] = $file;
-	} elseif (str_starts_with($file, "{$list_prefix}_post_")) {
-		$options_script_post[$file] = $file;
-	}
-}
+// issue #4454: the scripts Core keeps, its built-ins and the admin's; the list's own while Core does not answer
+$pfb_script_row = PfbConfig::readSection("installedpackages/{$conf_type}/config")[$rowid] ?? [];
+['pre' => $options_script_pre, 'post' => $options_script_post] = pfb_list_script_options($list_prefix, pfb_list_scripts_core(),
+    is_array($pfb_script_row) ? $pfb_script_row : []);
 $options_script_pre		= array_merge(array('' => 'None'), $options_script_pre);
 $script_pre_settings = pfb_category_script_pre_render($list_prefix, $options_script_pre);
 

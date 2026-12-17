@@ -13002,7 +13002,8 @@ function pfb_list_scripts_core(?callable $call = NULL, ?callable $sleep = NULL):
 	$call ??= 'pfb_core_call';
 	for ($try = 1; ; $try++) {
 		$answer = $call('ListListScripts', [], NULL, PFB_CORE_PAGE_TIMEOUT);
-		if (pfb_update_core_failure($answer) === NULL) {
+		$failure = pfb_update_core_failure($answer);
+		if ($failure === NULL) {
 			$scripts = [];
 			foreach ((array) ($answer['body']['scripts'] ?? []) as $script) {
 				$scripts[(string) ($script['name'] ?? '')] = (bool) ($script['builtin'] ?? FALSE);
@@ -13010,16 +13011,42 @@ function pfb_list_scripts_core(?callable $call = NULL, ?callable $sleep = NULL):
 			return $scripts;
 		}
 		if ($sleep === NULL || $answer['status'] !== 0 || $try >= PFB_RESYNC_START_TRIES) {
-			pfb_logger("\n[ pfB List Script ] pfBlockerNG Core could not list the list scripts: " . pfb_update_core_failure($answer) . "\n", 1);
+			pfb_logger("\n[ pfB List Script ] pfBlockerNG Core could not list the list scripts: {$failure}\n", 1);
 			return NULL;
 		}
 		$sleep();
 	}
 }
 
+/** Issue #4454: Core saves list script $name; NULL, or why it did not. */
+function pfb_list_script_save(callable $call, string $name, string $content): ?string
+{
+	return pfb_update_core_failure($call('SaveListScript', ['requestId' => bin2hex(random_bytes(16)), 'name' => $name,
+		'content' => $content], NULL, PFB_CORE_PAGE_TIMEOUT));
+}
+
 /**
- * Issue #4454: 4.0 kept the admin's list scripts in $dirs; the package resync sends each to Core (SaveListScript) and removes the
- * file Core saved, so it moves once. A file Core does not take (no UTF-8, a built-in's name) stays, and is logged.
+ * Issue #4454: the pre- and post-scripts a list of kind $prefix (ip, dnsbl) may name, as select options: the ones Core lists
+ * ($scripts), or, while Core does not answer (NULL), the ones the list $row already names, so saving it keeps them.
+ */
+function pfb_list_script_options(string $prefix, ?array $scripts, array $row): array
+{
+	$names = $scripts === NULL ? [(string) ($row['script_pre'] ?? ''), (string) ($row['script_post'] ?? '')] : array_keys($scripts);
+	$options = ['pre' => [], 'post' => []];
+	foreach ($names as $name) {
+		foreach (['pre', 'post'] as $when) {
+			if (str_starts_with($name, "{$prefix}_{$when}_")) {
+				$options[$when][$name] = $name;
+			}
+		}
+	}
+	return $options;
+}
+
+/**
+ * Issue #4454: 4.0 kept the admin's list scripts in $dirs; the package resync (and the quarter-hour maintenance, for a Core that
+ * answered late) sends each to Core (SaveListScript) and removes it, with every copy 4.0 shadowed, so it moves once. A name Core
+ * already keeps is never sent again: the copies are removed. A file Core does not take (no UTF-8, a built-in's name) stays, logged.
  */
 function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL, array $dirs = PFB_LIST_SCRIPT_IMPORT_DIRS): void {
 	$call ??= 'pfb_core_call';
@@ -13027,27 +13054,28 @@ function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL
 	foreach ($dirs as $dir) {
 		foreach (glob("{$dir}/{ip,dnsbl}_{pre,post}_*.{sh,py,star}", GLOB_BRACE) ?: [] as $path) {
 			if (is_file($path)) {
-				$files[basename($path)] ??= $path;
+				$files[basename($path)][] = $path;	// the first is the one 4.0 ran
 			}
 		}
 	}
 	// nothing to send: Core is not even asked, so a boot never waits for it
-	if ($files === [] || pfb_list_scripts_core($call, $sleep) === NULL) {
+	$kept = $files === [] ? NULL : pfb_list_scripts_core($call, $sleep);
+	if ($kept === NULL) {
 		return;
 	}
-	foreach ($files as $name => $path) {
-		$content = @file_get_contents($path);
-		$failure = 'it cannot be read, or is not UTF-8';
-		if (is_string($content) && mb_check_encoding($content, 'UTF-8')) {
-			$failure = pfb_update_core_failure($call('SaveListScript', ['requestId' => bin2hex(random_bytes(16)), 'name' => $name,
-			    'content' => $content], NULL, PFB_CORE_PAGE_TIMEOUT));
+	foreach ($files as $name => $paths) {
+		$failure = NULL;
+		if (($kept[$name] ?? TRUE) === TRUE) {	// not yet one of the admin's in Core
+			$content = @file_get_contents($paths[0]);
+			$failure = is_string($content) && mb_check_encoding($content, 'UTF-8') ? pfb_list_script_save($call, $name, $content)
+			    : 'it cannot be read, or is not UTF-8';
 		}
 		$logged = str_replace(["\r", "\n"], ' ', $name);
 		if ($failure === NULL) {
-			@unlink($path);
+			array_map(static fn (string $path): bool => @unlink($path), $paths);
 			pfb_logger("\n[ pfB List Script ] moved '{$logged}' into pfBlockerNG Core\n", 1);
 		} else {
-			pfb_logger("\n[ pfB List Script ] '{$path}' stays: pfBlockerNG Core did not take it ({$failure})\n", 2);
+			pfb_logger("\n[ pfB List Script ] '{$logged}' stays: pfBlockerNG Core did not take it ({$failure})\n", 2);
 		}
 	}
 }

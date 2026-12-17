@@ -2004,14 +2004,17 @@ is answered `not_found`, as for any method Core does not have.
 Core keeps the list scripts a feed's `script_pre` and `script_post` name (issue #4454). The built-ins ship in Core's share
 (`list_scripts` beside `dnsbl_psl`) and are searched first; the admin's sit in `list_scripts` in `--state-dir`, which only the
 list-script methods change. No flag names a folder of them. A name is one file name, stripped of leading and trailing white
-space: `ip_pre_`, `ip_post_`, `dnsbl_pre_` or `dnsbl_post_`, then a name, then `.star`, `.sh` or `.py`, with no control or
+space: `ip_pre_`, `ip_post_`, `dnsbl_pre_` or `dnsbl_post_`, then the rest of the name (possibly empty, as 4.0's `ip_pre_*.sh` match allowed), then `.star`, `.sh` or `.py`, with no control or
 format character; anything else is `invalid_argument` (`name`). A feed stores the bare name, so a saved reference survives
 the move.
 
 On pfSense, the Edit List Scripts page calls these methods, and the IP and DNSBL list pages offer the names
-`ListListScripts` gives. The package resync sends the scripts 4.0 kept (`/usr/local/pkg/pfblockerng/list_scripts/`, then
-`/usr/local/pkg/pfblockerng/`) through `SaveListScript` and removes each one Core saved, so each moves once
-(`pfb_list_scripts_import()`, pinned by `ListScriptImportTest`).
+`ListListScripts` gives; while Core does not answer, a list page offers the scripts the list already names, so saving
+it keeps them. The package resync, and the quarter-hour maintenance for a Core that answered late, send the scripts 4.0 kept
+(`/usr/local/pkg/pfblockerng/list_scripts/`, then `/usr/local/pkg/pfblockerng/`) through `SaveListScript` and remove each
+one Core saved, with the copy 4.0 shadowed; a name Core already keeps is never sent again, so each moves once
+(`pfb_list_scripts_import()`, pinned by `ListScriptImportTest` and `ListScriptImportOnceTest`). Only the scripts move: a
+helper file a 4.0 script ran beside it does not.
 
 ## Logs
 

@@ -117,13 +117,6 @@ function pfb_edit_list_scripts_controller(bool $allowed, callable $post, callabl
 	return pfb_edit_list_scripts_request((array) $post(), (array) $get(), $call);
 }
 
-/** Saves $content as the list script $name in Core; NULL once saved, otherwise why not. */
-function pfb_list_script_save(callable $call, string $name, string $content): ?string
-{
-	return pfb_update_core_failure($call('SaveListScript', ['requestId' => bin2hex(random_bytes(16)), 'name' => $name,
-		'content' => $content], NULL, PFB_CORE_PAGE_TIMEOUT));
-}
-
 /** The Edit List Scripts request: load (GET), create, save or delete (POST); returns state plus a PRG redirect when done. */
 function pfb_edit_list_scripts_request(array $post, array $get, ?callable $call = NULL): array
 {
@@ -146,8 +139,10 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?callable $call 
 			$group = (string) $get['group'];
 			$script = (string) $get['script'];
 			$answer = pfb_list_script_valid($script, $group, $scripts) ? $call('ReadListScript', ['name' => $script], NULL, PFB_CORE_PAGE_TIMEOUT) : NULL;
-			if ($answer === NULL || pfb_update_core_failure($answer) !== NULL) {
+			if ($answer === NULL) {
 				$state['errors'][] = gettext('That script is not a list script of the selected group.');
+			} elseif (($failure = pfb_update_core_failure($answer)) !== NULL) {
+				$state['errors'][] = sprintf(gettext('pfBlockerNG Core could not read the list script: %s'), $failure);
 			} else {
 				$state['sel_group'] = $group;
 				$state['sel_script'] = $script;
@@ -165,7 +160,6 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?callable $call 
 		$core = (string) ($post['pfb_els_new_core'] ?? '');
 		$lang = (string) ($post['pfb_els_new_lang'] ?? '');
 		$name = pfb_list_script_compose_filename($group, $core, $lang);
-		$failure = NULL;
 		if ($name === NULL) {
 			$state['errors'][] = gettext('Invalid new-script fields: Name must be letters, digits, and underscores only, and Language must be Starlark, Shell or Python.');
 		} elseif ($scripts[$name] ?? FALSE) {

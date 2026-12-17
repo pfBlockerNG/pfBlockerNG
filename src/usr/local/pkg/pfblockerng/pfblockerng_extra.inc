@@ -5720,6 +5720,8 @@ function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settin
 	// issue #3924: tell Core when config.xml's settings (#3937: the feed groups too) moved past what it holds (a failed notice, a restore, an HA receive), also while a pass runs
 	($core_settings ?? 'pfb_core_settings_changed')();
 	$core_call ??= 'pfb_core_call';
+	// issue #4454: 4.0's list scripts the resync could not move (Core answered after its wait) go to Core now
+	pfb_list_scripts_import($core_call);
 
 	$dbdir = $pfb['outpostdir'];
 	// #3977: a recorded install lifecycle waits for an apply as a pending change does
