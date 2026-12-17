@@ -23,12 +23,16 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from .. import helpers
+from ..test_smoke_core_api import await_core_up
+from .test_update_core_progress import HELD_SALVAGE_S, held_update, package_enabled
 from .webui import looks_like_login_page, scrape_form_fields
 
 if TYPE_CHECKING:
     from .webui import WebUI
 
 pytestmark = pytest.mark.ui_e2e
+
+__all__ = ["held_update", "package_enabled"]  # fixtures this module uses, imported so pytest finds them
 
 PAGE = "/pfblockerng/pfblockerng_crowdsec.php"
 SECTION = "installedpackages/pfblockerngcrowdsec/config/0"
@@ -333,3 +337,34 @@ def test_the_captcha_settings_reach_core_and_the_secret_is_never_rendered(
     html = _save(webui, {"captcha_provider": "geetest"})
     assert "The captcha provider must be" in html
     assert helpers.config_get(vm, f"{SECTION}/captcha_provider") == "turnstile", "a refused save stores nothing"
+
+
+def test_a_save_whose_apply_update_waits_shows_the_new_key_and_secret_as_stored(
+    webui: WebUI, crowdsec: helpers.SmokeVM, held_update: tuple[str, str]
+) -> None:
+    """#4788: a save that does not redirect (an Update runs, so its apply Update waits) renders what it stored."""
+    vm = crowdsec
+    entered, _release = held_update
+    key = f"smoke4788-{uuid.uuid4().hex}"
+    secret = f"smoke4788-{uuid.uuid4().hex}"
+    await_core_up(vm)
+    start = helpers.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "dnsbl", "force": "none"})
+    assert start["status"] == 200, f"the held Update was not started: {start}"
+    helpers.wait_until(lambda: helpers.hook_marker_exists(vm, entered), timeout=HELD_SALVAGE_S, interval=1.0)
+
+    html = _save(
+        webui,
+        {
+            "api_key": key,
+            "captcha_provider": "turnstile",
+            "captcha_site_key": "0x4AAAAAAAsmoke",
+            "captcha_secret": secret,
+        },
+    )
+
+    assert "An Update is running" in html, "vacuity guard: the save did not redirect"
+    assert helpers.config_get(vm, f"{SECTION}/api_key") == key, "vacuity guard: the key was stored"
+    assert helpers.config_get(vm, f"{SECTION}/captcha_secret") == secret, "vacuity guard: the secret was stored"
+    assert key not in html and secret not in html, "the page renders the key or the secret"
+    assert "A key is stored" in html and "No key is stored" not in html, "the page says no key is stored"
+    assert "A secret is stored" in html and "No secret is stored" not in html, "the page says no secret is stored"
