@@ -792,7 +792,11 @@ $section->addInput(new Form_Input(
 ))->setHelp('Optional comma-separated list of IP alias or feed names (e.g. <code>pfB_PRI1_v4,pfB_PRI1_v6</code>). Leave blank to evaluate all active Deny lists. '
 	. 'HAProxy may also pass an <code>alias</code> argument per message to narrow one frontend to a single alias.');
 
-$coreListen = ($pconfig['spoa_listen'] ?? '') !== '' ? (string) $pconfig['spoa_listen'] : PFB_CORE_SPOA_DEFAULT_LISTEN;
+// #4777: the saved address, never a refused submission the form shows again
+$coreListen = (string) PfbConfig::read('ip/spoa_listen');
+if (!pfb_spoa_listen_valid($coreListen)) {
+	$coreListen = PFB_CORE_SPOA_DEFAULT_LISTEN;
+}
 $crowdsecOn = PfbConfig::read('crowdsec/enable') === PfbToggle::On;
 $spoaSnippets = pfb_spoa_haproxy_snippets(
 	$coreListen,
