@@ -200,8 +200,9 @@ func (e *spoaEngine) follow() *spoaSnapshot {
 	return s
 }
 
-// apply builds and publishes the tree the settings ask for (files: the lists under dbDir changed). A build that the settings
-// changed under is dropped, never served, and the settings are looked at again.
+// apply builds and publishes the tree the settings ask for (files: the lists under dbDir changed); lists off that were off
+// are left alone. A build that finds the settings changed under it is dropped and the settings are looked at again; a change
+// after that check is the next follow's.
 func (e *spoaEngine) apply(files bool) *spoaSnapshot {
 	e.reloadMu.Lock()
 	defer e.reloadMu.Unlock()
@@ -210,7 +211,7 @@ func (e *spoaEngine) apply(files bool) *spoaSnapshot {
 	}
 	for {
 		lists, aliases, filter := e.wantedLists()
-		if cur := e.snap.Load(); files && !lists && !cur.lists || !files && lists == cur.lists && filter == cur.filter {
+		if cur := e.snap.Load(); !lists && !cur.lists || !files && lists == cur.lists && filter == cur.filter {
 			return nil
 		}
 		snap := e.build(lists, aliases, filter)
