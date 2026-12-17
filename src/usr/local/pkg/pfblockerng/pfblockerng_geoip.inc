@@ -67,9 +67,11 @@ function pfb_geoip_refresh_navigation(string $output_root = '/usr/local/www/pfbl
 		$dns_reputation . $update_reputation,
 	];
 	// #4749: CrowdSec is an IP subtab, after Reputation; the row that ends the old layout bounds it.
-	$reputation = "\$tab_array[]\t= array(gettext('Reputation'),  TRUE,\t'/pfblockerng/pfblockerng_reputation.php');\n";
-	$legacy[] = $reputation . "display_top_tabs(";
-	$current[] = $reputation . "\$tab_array[]\t= array(gettext('CrowdSec'),\tFALSE,\t'/pfblockerng/pfblockerng_crowdsec.php');\ndisplay_top_tabs(";
+	foreach (['TRUE', 'true'] as $selected) {	// Stable 3.3.x wrote lowercase
+		$reputation = "\$tab_array[]\t= array(gettext('Reputation'),  {$selected},\t'/pfblockerng/pfblockerng_reputation.php');\n";
+		$legacy[] = $reputation . "display_top_tabs(";
+		$current[] = $reputation . "\$tab_array[]\t= array(gettext('CrowdSec'),\tFALSE,\t'/pfblockerng/pfblockerng_crowdsec.php');\ndisplay_top_tabs(";
+	}
 	$success = TRUE;
 	foreach (PFB_GEOIP_PAGES as $page) {
 		$path = "{$output_root}/pfblockerng_{$page}.php";

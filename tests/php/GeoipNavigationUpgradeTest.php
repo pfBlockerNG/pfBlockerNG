@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/PageStatementLoader.php';
@@ -117,20 +118,25 @@ final class GeoipNavigationUpgradeTest extends TestCase
 	}
 
 	/** #4749: a Reputation page written before CrowdSec moved under IP gets its subtab; the continent pages have no IP row. */
-	public function testTheReputationPageOnDiskGetsTheCrowdsecSubtab(): void
+	#[TestWith(['TRUE'])]
+	#[TestWith(['true'])] // Stable 3.3.x
+	public function testTheReputationPageOnDiskGetsTheCrowdsecSubtab(string $selected): void
 	{
 		$this->generateCurrentPages();
 		$page = "{$this->output}/pfblockerng_reputation.php";
 		$current = $this->read($page);
 		$row = "\$tab_array[]\t= array(gettext('CrowdSec'),\tFALSE,\t'/pfblockerng/pfblockerng_crowdsec.php');\n";
 		$this->assertSame(1, substr_count($current, $row), 'the generator writes the subtab');
-		$this->assertNotFalse(file_put_contents($page, str_replace($row, '', $current)));
+		$reputation = "\$tab_array[]\t= array(gettext('Reputation'),  %s,\t'/pfblockerng/pfblockerng_reputation.php');\n";
+		$expected = str_replace(sprintf($reputation, 'TRUE'), sprintf($reputation, $selected), $current, $matches);
+		$this->assertSame(1, $matches, 'the generator writes the Reputation row');
+		$this->assertNotFalse(file_put_contents($page, str_replace($row, '', $expected)));
 
 		$this->assertTrue($this->refresh($this->output));
-		$this->assertSame($current, $this->read($page));
+		$this->assertSame($expected, $this->read($page));
 
 		$this->assertTrue($this->refresh($this->output));
-		$this->assertSame($current, $this->read($page), 'a second run adds no second subtab');
+		$this->assertSame($expected, $this->read($page), 'a second run adds no second subtab');
 	}
 
 	public function testAtomicPublicationKeepsExistingReadersOnTheCompleteOriginalPage(): void

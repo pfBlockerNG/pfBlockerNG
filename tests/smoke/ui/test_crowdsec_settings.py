@@ -127,7 +127,9 @@ def test_the_form_offers_every_setting_and_never_renders_the_stored_key(
     # #4749: the SPOA switch and the HAProxy snippets are on the IP page alone
     assert 'name="spoa_enable"' not in html, "the CrowdSec page still has an SPOA switch"
     assert "spoe-agent" not in html, "the CrowdSec page still has the HAProxy snippets"
-    assert '<a href="/pfblockerng/pfblockerng_ip.php">IP page</a>' in html, "AppSec's help does not link the IP page"
+    assert '<a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP page</a>' in html, (
+        "AppSec's help does not link the IP page's SPOA section"
+    )
     assert re.search(r'<select[^>]*name="rules_interfaces\[\]"[^>]*multiple', html), "no interface multi-select"
     assert fields["log_level"] == "info", f"the log level defaults to info, got {fields['log_level']!r}"
     # A browser submits a checkbox only when it is checked: the D2 defaults
@@ -265,6 +267,7 @@ def test_a_crowdsec_save_leaves_the_spoa_listener_to_the_ip_page(webui: WebUI, c
         for switch in ("", "on"):
             helpers.config_set(vm, IP_SPOA_ENABLE, switch)
             _save(webui, {"enable": "on", "lapi_url": LAPI, "api_key": f"smoke4749-{uuid.uuid4().hex}"})
+            helpers.wait_until(lambda: _running(vm), timeout=30.0, what="Core runs the bouncer")
             _wait_for_spoa(vm, switch == "on")
     finally:
         helpers.config_restore_state(vm, IP_SPOA_ENABLE, state)
