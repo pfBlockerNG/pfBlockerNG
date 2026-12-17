@@ -509,6 +509,7 @@ func TestTheSafeSearchTypeOffersTheListsTheShareShips(t *testing.T) {
 	for i, p := range shipped {
 		shipped[i] = filepath.Base(p)
 	}
+	slices.Sort(shipped) // Glob's order is not part of its contract
 	offered := slices.Sorted(slices.Values((&logFiles{shareDir: "/s"}).types()["safesearch"].names))
 	if !slices.Equal(offered, shipped) {
 		t.Errorf("safesearch offers %q, the share ships %q", offered, shipped)

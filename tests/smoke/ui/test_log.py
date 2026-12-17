@@ -380,8 +380,8 @@ def test_download_streams_file_with_attachment_header(webui: WebUI, smoke_vm: he
         _rm(vm, target)
 
 
-def test_download_rejects_package_source_in_whitelisted_dir(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """Package source is rejected even though its directory has listed downloads."""
+def test_download_rejects_package_source(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Package source, in a folder no logtype owns, is never downloaded."""
     vm = smoke_vm
     before = _cat(vm, PKG_SOURCE)
     assert before, "could not read pfblockerng.inc before the rejected download"
@@ -397,8 +397,8 @@ def test_download_rejects_package_source_in_whitelisted_dir(webui: WebUI, smoke_
     assert _cat(vm, PKG_SOURCE) == before, "pfblockerng.inc changed after a rejected download (must be untouched)"
 
 
-def test_clear_rejects_package_source_in_whitelisted_dir(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
-    """Package source cannot be cleared by a logtype that does not list it."""
+def test_clear_rejects_package_source(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Package source, in a folder no logtype owns, is never cleared."""
     vm = smoke_vm
     before = _cat(vm, PKG_SOURCE)
     assert before, "could not read pfblockerng.inc before the rejected clear"

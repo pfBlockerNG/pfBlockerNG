@@ -111,7 +111,7 @@ final class LogValidateFilepathTest extends TestCase
 	{
 		$this->assertFalse(
 			pfb_validate_filepath('/usr/local/pkg/pfblockerng/core/share/pfblockerng.inc', $this->logtypes(), 'download'),
-			'download of pfblockerng.inc must be rejected: it matches no pkg-dir logtype ext whitelist'
+			'download of pfblockerng.inc must be rejected: it matches no share logtype ext whitelist'
 		);
 	}
 
@@ -119,7 +119,7 @@ final class LogValidateFilepathTest extends TestCase
 	{
 		$this->assertFalse(
 			pfb_validate_filepath('/usr/local/pkg/pfblockerng/core/share/pfblockerng.inc', $this->logtypes(), 'clear'),
-			'clear (unlink) of pfblockerng.inc must be rejected: no pkg-dir logtype allows it'
+			'clear (unlink) of pfblockerng.inc must be rejected: no share logtype allows it'
 		);
 	}
 
@@ -127,7 +127,7 @@ final class LogValidateFilepathTest extends TestCase
 	{
 		$this->assertFalse(
 			pfb_validate_filepath('/usr/local/pkg/pfblockerng/core/share/pfblockerng.inc', $this->logtypes(), 'load'),
-			'ajax load of pfblockerng.inc must be rejected: it matches no pkg-dir logtype ext whitelist'
+			'ajax load of pfblockerng.inc must be rejected: it matches no share logtype ext whitelist'
 		);
 	}
 
