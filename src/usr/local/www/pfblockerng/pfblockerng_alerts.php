@@ -2124,7 +2124,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 			. "DNSBL Feedname:&emsp;&nbsp;&nbsp;[ {$h_f8} ]\n\n";
 
 		$s_txt .= "Whitelist [ {$h_f2} ]\n\n"
-			. "Note:&emsp;This will immediately remove the blocked Domain\n"
+			. "Note:&emsp;The next Update removes the blocked Domain\n"
 			. "&emsp;&emsp;&emsp;&nbsp;and associated CNAMES from DNSBL.\n"
 			. "&emsp;&emsp;&emsp;&nbsp;(CNAMES: Define the external DNS server in 'Alert Settings' on 'Reports'\n"
 			. "&emsp;&emsp;&emsp;&nbsp;&nbsp;and ensure that the Resolver has access to the External DNS server.)\n\n"
@@ -2134,7 +2134,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 	}
 	else {
 		$s_txt = "Whitelist [ {$h_f2} ]\n\n"
-			. "Note:&emsp;This will immediately remove the blocked Domain\n"
+			. "Note:&emsp;The next Update removes the blocked Domain\n"
 			. "&emsp;&emsp;&emsp;&nbsp;and associated CNAMES from DNSBL.\n"
 			. "&emsp;&emsp;&emsp;&nbsp;(CNAMES: Define the external DNS server in 'Alert Settings' on 'Reports'\n"
 			. "&emsp;&emsp;&emsp;&nbsp;&nbsp;and ensure that the Resolver has access to the External DNS server.)\n\n"
@@ -2300,7 +2300,7 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 			. ' href="/pfblockerng/pfblockerng_threats.php?domain='
 			. $h_entry . '" title="Click for Threat source Domain Lookup for [ ' . $h_entry . ' ]"></a>';
 		$supp_txt = "Whitelist [ {$h_entry} ]\n\n"
-			. "Note:&emsp;This will immediately remove the blocked Domain\n"
+			. "Note:&emsp;The next Update removes the blocked Domain\n"
 			. "&emsp;&emsp;&emsp;&nbsp;and associated CNAMES from DNSBL.\n\n"
 			. "Whitelisting Options:\n\n"
 			. "1) Wildcard whitelist [ .{$h_entry} ]\n"
