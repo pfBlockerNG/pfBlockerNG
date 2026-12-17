@@ -37,6 +37,11 @@ func BenchmarkRefillOfAMillion(b *testing.B) {
 	}
 	dir := b.TempDir()
 	for range b.N {
+		b.StopTimer() // each iteration starts from an empty set, as its first step's name says
+		if out, err := nftInput(nftPath, "flush set inet andaru pfB_B_v4\n"); err != nil {
+			b.Fatalf("%v: %s", err, out)
+		}
+		b.StartTimer()
 		for _, step := range []struct {
 			name string
 			body []byte
