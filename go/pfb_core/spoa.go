@@ -42,7 +42,7 @@ type spoaEngine struct {
 	store    *settings.Store
 	aliases  map[string]bool // empty = all deny aliases
 	lists    bool
-	crowdSec func(ctx context.Context, ip netip.Addr, msg spoa.Message, appSec bool) ([]spoa.Action, bool) // nil: no CrowdSec
+	crowdSec func(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool) // nil: no CrowdSec
 	logf     func(string, ...any)
 
 	reloadMu sync.Mutex
@@ -280,7 +280,7 @@ func loadPrefixFile(path string, match ipMatch, builders ...*spoa.RadixBuilder[i
 	return sc.Err()
 }
 
-// Handle evaluates one SPOP NOTIFY frame: the lists' tree, then CrowdSec, whose AppSec step is skipped once the lists blocked.
+// Handle evaluates one SPOP NOTIFY frame: the lists' tree, then CrowdSec, told whether the lists banned (it then skips AppSec).
 func (e *spoaEngine) Handle(ctx context.Context, msgs []spoa.Message) ([]spoa.Action, bool, error) {
 	var msg spoa.Message
 	var ip netip.Addr
@@ -310,10 +310,20 @@ func (e *spoaEngine) Handle(ctx context.Context, msgs []spoa.Message) ([]spoa.Ac
 		actions, blocked = e.lookup(ip, aliasOverride)
 	}
 	if e.crowdSec != nil {
-		more, csBlocked := e.crowdSec(ctx, ip, msg, !blocked)
+		more, csBlocked := e.crowdSec(ctx, ip, msg, blocked)
 		actions, blocked = append(actions, more...), blocked || csBlocked
 	}
-	return actions, blocked, nil
+	// The request's one remediation (#4767): CrowdSec's, while a bouncer answers, else the lists'.
+	for _, a := range actions {
+		if a.Name == "remediation" {
+			return actions, blocked, nil
+		}
+	}
+	remediation := "allow"
+	if blocked {
+		remediation = "ban"
+	}
+	return append(actions, spoa.SetTxnVar("remediation", spoa.StringValue(remediation))), blocked, nil
 }
 
 // lookup answers from the lists' tree (the alias's alone when the request names one).

@@ -77,14 +77,19 @@ func (s *spoaState) lookup(ip netip.Addr) (spoaDecision, bool) {
 }
 
 // check answers one SPOA request for the client ip (invalid: the request named none) from the cached LAPI decisions, then, when
-// appSec is true and none matched, from AppSec.
-func (s *spoaState) check(ctx context.Context, ip netip.Addr, msg spoa.Message, appSec bool) ([]spoa.Action, bool) {
-	actions, blocked := s.decide(ctx, ip, msg, appSec)
+// the lists did not ban (listsBan) and none matched, from AppSec. It sets the request's one remediation (#4767): ban when the lists
+// or CrowdSec blocked, else allow. A captcha is answered ban: no provider serves it.
+func (s *spoaState) check(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool) {
+	actions, blocked := s.decide(ctx, ip, msg, !listsBan)
 	s.lookups.Add(1)
 	if blocked {
 		s.blocked.Add(1)
 	}
-	return actions, blocked
+	remediation := "allow"
+	if listsBan || blocked {
+		remediation = "ban"
+	}
+	return append(actions, spoa.SetTxnVar("remediation", spoa.StringValue(remediation))), blocked
 }
 
 func (s *spoaState) decide(ctx context.Context, ip netip.Addr, msg spoa.Message, appSec bool) ([]spoa.Action, bool) {

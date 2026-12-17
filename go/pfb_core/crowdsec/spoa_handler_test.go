@@ -87,7 +87,7 @@ func TestSPOAHandlerLocalDecisionsAndLAPIOutageSurvival(t *testing.T) {
 		{"198.51.100.99", "bypass", "", "", false},
 	}
 	for _, tc := range cases {
-		acts, blocked := d.spoa.check(context.Background(), netip.MustParseAddr(tc.ip), spoa.Message{Name: "pfb-check"}, true)
+		acts, blocked := d.spoa.check(context.Background(), netip.MustParseAddr(tc.ip), spoa.Message{Name: "pfb-check"}, false)
 		m := actionMap(acts)
 		if blocked != tc.wantBlocked || m["crowdsec.remediation"].String != tc.wantRem || m["crowdsec.origin"].String != tc.wantOrigin || m["crowdsec.scenario"].String != tc.wantScen {
 			t.Errorf("Handle(%s) = (blocked=%v, rem=%q, origin=%q, scen=%q), want (%v, %q, %q, %q)",
@@ -140,7 +140,7 @@ func TestSPOAHandlerAppSecPassthroughAndFailOpen(t *testing.T) {
 		},
 	}
 	check := func(ip string, appSec bool) ([]spoa.Action, bool) {
-		return st.check(context.Background(), netip.MustParseAddr(ip), msg, appSec)
+		return st.check(context.Background(), netip.MustParseAddr(ip), msg, !appSec)
 	}
 
 	// 1. Local ban short-circuits BEFORE AppSec (0 AppSec hits).
@@ -194,7 +194,7 @@ func TestSPOAHandlerAppSecPassthroughAndFailOpen(t *testing.T) {
 // Without the client's address CrowdSec answers bypass and asks nothing.
 func TestSPOACheckWithoutAnAddressBypasses(t *testing.T) {
 	st := newSPOAState(&Config{SPOA: true}, nil)
-	acts, blocked := st.check(context.Background(), netip.Addr{}, spoa.Message{}, true)
+	acts, blocked := st.check(context.Background(), netip.Addr{}, spoa.Message{}, false)
 	if blocked || actionMap(acts)["crowdsec.remediation"].String != "bypass" {
 		t.Fatalf("no address: blocked=%v acts=%+v; want bypass", blocked, acts)
 	}

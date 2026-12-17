@@ -21,7 +21,7 @@ type bouncer interface {
 	Stop()
 	Done() <-chan struct{}
 	FilterReloaded()
-	CheckSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, appSec bool) ([]spoa.Action, bool)
+	CheckSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool)
 	Status() *crowdsec.Status
 }
 
@@ -178,14 +178,14 @@ func (h *crowdSecHost) off() bool {
 }
 
 // checkSPOA is CrowdSec's answer to Core's SPOA listener (crowdsec.Bouncer.CheckSPOA); nothing while no bouncer runs.
-func (h *crowdSecHost) checkSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, appSec bool) ([]spoa.Action, bool) {
+func (h *crowdSecHost) checkSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool) {
 	h.mu.Lock()
 	running := h.running
 	h.mu.Unlock()
 	if running == nil {
 		return nil, false
 	}
-	return running.CheckSPOA(ctx, ip, msg, appSec)
+	return running.CheckSPOA(ctx, ip, msg, listsBan)
 }
 
 // status is the running bouncer's status; nil while none runs.

@@ -63,8 +63,8 @@ func (f *fakeBouncer) Done() <-chan struct{} {
 	return f.done
 }
 func (f *fakeBouncer) FilterReloaded() { f.reloaded <- struct{}{} }
-func (f *fakeBouncer) CheckSPOA(_ context.Context, ip netip.Addr, _ spoa.Message, appSec bool) ([]spoa.Action, bool) {
-	return []spoa.Action{spoa.SetTxnVar("crowdsec.remediation", spoa.StringValue(fmt.Sprintf("%s %s %t", f.cfg.APIURL, ip, appSec)))}, true
+func (f *fakeBouncer) CheckSPOA(_ context.Context, ip netip.Addr, _ spoa.Message, listsBan bool) ([]spoa.Action, bool) {
+	return []spoa.Action{spoa.SetTxnVar("crowdsec.remediation", spoa.StringValue(fmt.Sprintf("%s %s %t", f.cfg.APIURL, ip, listsBan)))}, true
 }
 func (f *fakeBouncer) Status() *crowdsec.Status {
 	return &crowdsec.Status{LastError: f.cfg.APIURL}
