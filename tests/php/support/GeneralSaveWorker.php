@@ -12,7 +12,7 @@ declare(strict_types=1);
  * argv: scenario (unused: there is one save), result file, case (JSON, optional): `core.socket` is the Core API socket the page's
  * dry run talks to (default: none listens, so Core is down), `post` maps a field to the value posted, `bouncer` (TRUE): the page
  * loaded with pfBlockerNG on and the CrowdSec bouncer applied (its rules mark in the sandbox, CrowdSec on with a key), `stored` the
- * General section config.xml holds before the save (on top of the bouncer's).
+ * General section config.xml holds before the save (on top of the bouncer's), `sync` its Sync section.
  * The result holds the input errors, whether control returned to render instead of exiting through the redirect, the message the
  * page renders ("savemsg"), the redirect target ("redirect", NULL for none), the write_config() descriptions ("writes") and whether
  * the bouncer's rules mark is there ("bouncerApplied") and whether the save left a change pending ("pending").
@@ -76,6 +76,9 @@ if (!empty($case['bouncer'])) {
 }
 foreach ($case['stored'] ?? [] as $key => $value) {
 	$GLOBALS['config']['installedpackages']['pfblockerng']['config'][0][$key] = $value;
+}
+if (isset($case['sync'])) {
+	$GLOBALS['config']['installedpackages']['pfblockerngsync']['config'][0] = $case['sync'];
 }
 
 // The page's own variables for the save: `$pfb` is the page's local copy (the schedule ledger in the sandbox), so the code runs in a

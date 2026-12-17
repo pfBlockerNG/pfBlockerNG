@@ -458,7 +458,8 @@ final class CoreSettingsPageSavesTest extends TestCase
 	{
 		$socket = $this->core(self::accepting());
 
-		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket]]);
+		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => self::APPLY_READ_STORED,
+			'post' => ['enable_cb' => ''] + self::APPLY_READ_STORED]);
 
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertSame([self::GENERAL_SAVE], $result['writes'], 'the save was written');
@@ -493,7 +494,8 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$script['StartUpdate'] = [409, ['error' => ['code' => 'conflict', 'message' => 'an Update is running']]];
 		$socket = $this->core($script);
 
-		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket]]);
+		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => self::APPLY_READ_STORED,
+			'post' => ['enable_cb' => ''] + self::APPLY_READ_STORED]);
 
 		$this->assertSame([self::GENERAL_SAVE], $result['writes'], 'the save was written');
 		$this->assertTrue($result['returned'], 'the page renders, rather than exiting through its redirect');
@@ -556,6 +558,44 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertNotContains('StartUpdate', $this->methods(), 'no Update is started');
 		$this->assertFalse($result['pending'], 'nothing is left for an Update to apply');
 		$this->assertSame('Location: /pfblockerng/pfblockerng_general.php', $result['redirect']);
+	}
+
+	/**
+	 * Issue #4800 (owner, 2026-12-17): the apply is what sends the General section to the HA peers, so with HA sync enabled a save that
+	 * changes a policy-synced field starts the apply Update too. Scenario: GIVEN the HA sync mode stored and the fields the apply reads
+	 * left as they are, WHEN the save changes one other field THEN an Update starts only when the sync is enabled and carries that field.
+	 *
+	 * @param array<string, string> $sync the stored Sync section
+	 * @param array<string, string> $post
+	 */
+	#[DataProvider('haSyncSaves')]
+	public function testAGeneralSaveOfASyncedFieldStartsTheApplyUpdateOnlyWhileHaSyncIsEnabled(array $sync, array $post, bool $starts): void
+	{
+		$socket = $this->core(self::accepting());
+		// the rest of the section as the worker's blank POST stores it, so $post is the only change
+		$stored = self::APPLY_READ_STORED + ['skipfeed' => '0', 'pfb_feed_internal_filter' => '', 'pfb_scheduled_feed_updates' => ''];
+
+		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => $stored, 'sync' => $sync,
+			'post' => $post + self::APPLY_READ_STORED]);
+
+		$this->assertSame([self::GENERAL_SAVE], $result['writes'], 'the save was written');
+		$triggers = array_column(array_column(array_filter($this->requests(), static fn (array $r): bool => $r['method'] === 'StartUpdate'), 'body'), 'trigger');
+		$this->assertSame($starts ? ['apply'] : [], $triggers);
+		$this->assertSame($starts, $result['pending'], 'the change waits for an Update only when one was asked for');
+		$this->assertSame('Location: /pfblockerng/pfblockerng_general.php', $result['redirect']);
+	}
+
+	/** @return array<string, array{array<string, string>, array<string, string>, bool}> the Sync section, the POST, whether an Update starts */
+	public static function haSyncSaves(): array
+	{
+		$on = ['varsynconchanges' => 'manual'];
+		return [
+			'sync on, a synced field changed'          => [$on, ['skipfeed' => '2'], TRUE],
+			'sync on, only a node-local field changed' => [$on, ['pfb_log_trim_margin_pct' => '37'], FALSE],
+			'sync on, nothing changed'                 => [$on, [], FALSE],
+			'sync disabled, a synced field changed'    => [['varsynconchanges' => 'disabled'], ['skipfeed' => '2'], FALSE],
+			'sync never set up, a synced field changed' => [['syncscope' => 'policy'], ['skipfeed' => '2'], FALSE],
+		];
 	}
 
 	public function testAGeneralSaveKeepsWhatAnotherWriterChangedInAnotherSectionSinceThePageLoaded(): void
