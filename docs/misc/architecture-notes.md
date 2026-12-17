@@ -2087,7 +2087,9 @@ alone, or stores a setting for the next Update:
 
 - The General and CrowdSec saves call `pfb_apply_update_start()`: a `StartUpdate` of `apply`. When Core does not start it,
   the change is marked pending and the page says why; a `conflict` says an Update is running and that a later one applies
-  the change.
+  the change. A General save does so only when it changes a setting the apply reads (the master enable, Keep Settings, the
+  metrics export) or, while the apply sends them to the HA peers (manual mode, scope `policy` or `all`), a policy-synced one
+  (`pfb_general_apply_settings()`, issue #4800).
 - The DNSBL page's save and the Alerts page's settings edits (suppressions, Permit entries, DNSBL Whitelist, TLD Exclusion
   and Custom_List entries) start no Update: they mark the change pending and tell Core, and the next Update applies what
   the IP and DNSBL builds read (issue #4706, owner 2026-12-17). Settings the snapshot file leaves to Core's settings take

@@ -238,7 +238,7 @@ if ($_POST) {
 			} else {
 				try {
 					$pfb['gconfig'] = PfbConfig::readSection('installedpackages/pfblockerng/config/0');
-					$pfb_apply_before = pfb_general_apply_settings();	// issue #4800: what the apply read, before this save writes
+					$pfb_apply_before = pfb_general_apply_settings();	// issue #4800: what the apply reads or syncs, before this save writes
 
 					$pfb['gconfig']['enable_cb']			= pfb_filter($_POST['enable_cb'], PFB_FILTER_ON_OFF, 'general', '');
 					$pfb['gconfig']['pfb_keep']			= pfb_filter($_POST['pfb_keep'] ?? '', PFB_FILTER_ON_OFF, 'general') ?: '';
@@ -315,7 +315,7 @@ if ($_POST) {
 				$input_errors[] = $privacy_error . ' ' . gettext('No General settings were saved.');
 			} elseif (!$pfb_core_errors) {
 				// #3977 (owner, 2026-11-27): Core's apply Update runs the Outpost apply with the saved settings; issue #4800: only when
-				// the save changed one the apply reads, as the settings notice above already gave Core every other one
+				// the save changed one the apply reads or sends to the HA peers; the settings notice above already gave Core the others
 				$savemsg = NULL;
 				if (pfb_general_apply_settings() !== $pfb_apply_before) {
 					$savemsg = pfb_apply_update_start('pfb_core_call');
