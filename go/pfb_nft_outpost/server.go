@@ -248,13 +248,13 @@ func (s *server) do(ctx context.Context, j link.Job, files []*os.File) (link.Tab
 	case "replace":
 		all, err := members(list, fam, false)
 		if err != nil {
-			return none, err
+			return none, fmt.Errorf("refused: %w", err)
 		}
 		return none, s.refill(ctx, set, body(all[0]))
 	}
 	change, err := members(list, fam, true)
 	if err != nil {
-		return none, err
+		return none, fmt.Errorf("refused: %w", err)
 	}
 	held, err := os.ReadFile(filepath.Join(s.dir, set)) // only this Outpost writes the file, one operation at a time
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -312,9 +312,15 @@ func (s *server) refill(ctx context.Context, set string, body []byte) error {
 	s.mu.Lock()
 	last, ok := s.unheld[set]
 	s.mu.Unlock()
-	if ok && last == sum {
+	if ok && last == sum && ctx.Err() == nil {
 		return nil
 	}
+	return s.load(ctx, set, body, true)
+}
+
+// load refills set whole from body under the set lock, nft holding no such set being fine, and writes its file. With
+// remember, a set nft does not hold is noted in unheld for refill.
+func (s *server) load(ctx context.Context, set string, body []byte, remember bool) error {
 	unlock, err := s.lock(ctx)
 	if err != nil {
 		return err
@@ -331,9 +337,9 @@ func (s *server) refill(ctx context.Context, set string, body []byte) error {
 	if err := writeSet(s.dir, set, body); err != nil {
 		return err
 	}
-	if unheld {
+	if unheld && remember {
 		s.mu.Lock()
-		s.unheld[set] = sum
+		s.unheld[set] = sha256.Sum256(body)
 		s.mu.Unlock()
 	}
 	return nil
@@ -354,7 +360,7 @@ func members(list []byte, fam string, patch bool) ([2][]string, error) {
 	for line := range strings.Lines(string(list)) {
 		value, ok := strings.CutSuffix(line, "\n")
 		if !ok {
-			return [2][]string{}, fmt.Errorf("refused: the line %s does not end in a newline", quote(value))
+			return [2][]string{}, fmt.Errorf("the line %s does not end in a newline", quote(value))
 		}
 		which := 0
 		if patch {
@@ -363,12 +369,12 @@ func members(list []byte, fam string, patch bool) ([2][]string, error) {
 			case "-":
 				which = 1
 			default:
-				return [2][]string{}, fmt.Errorf("refused: a patch line %s is neither + nor -", quote(value))
+				return [2][]string{}, fmt.Errorf("a patch line %s is neither + nor -", quote(value))
 			}
 			value = value[1:]
 		}
 		if !canonical(value, fam == "v6") {
-			return [2][]string{}, fmt.Errorf("refused: %s is no address or prefix of family %s in its canonical form", quote(value), fam)
+			return [2][]string{}, fmt.Errorf("%s is no address or prefix of family %s in its canonical form", quote(value), fam)
 		}
 		out[which] = append(out[which], value)
 	}

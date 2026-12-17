@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -177,7 +178,7 @@ func failure(method string, resp *http.Response) (string, error) {
 		Error struct{ Code string } `json:"error"`
 	}
 	_ = json.Unmarshal(b, &env)
-	err = fmt.Errorf("%s answered HTTP %d (%s)", method, resp.StatusCode, cmp.Or(env.Error.Code, "no error code"))
+	err = fmt.Errorf("%s answered HTTP %d (%q)", method, resp.StatusCode, cmp.Or(env.Error.Code, "no error code"))
 	if env.Error.Code == "unavailable" {
 		return env.Error.Code, unserved{err}
 	}
@@ -254,8 +255,8 @@ func (c *coreAPI) part(ctx context.Context, params map[string]string, most int64
 			}
 			return bodyError{err, code}
 		}
-		if t := resp.Header.Get("Content-Type"); t != "text/plain" && !strings.HasPrefix(t, "text/plain;") {
-			return bodyError{fmt.Errorf("GetResourceBody answered %q, not plain text", t), ""}
+		if t, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); t != "text/plain" {
+			return bodyError{fmt.Errorf("GetResourceBody answered %q, not plain text", resp.Header.Get("Content-Type")), ""}
 		}
 		if resp.ContentLength > most {
 			return bodyError{fmt.Errorf("GetResourceBody answered more than %d bytes, the bound of this part", most), ""}
@@ -386,6 +387,9 @@ func (c *coreAPI) fetch(ctx context.Context, l *load, it answer) error {
 		switch {
 		case errors.Is(err, errPruned) && !raced:
 			raced = true
+		case errors.Is(err, errPruned): // pruned again: Core no longer has the generation asked for
+			l.gone = true
+			return nil
 		case k == "delta" && (errors.Is(err, errVerify) || errors.As(err, &be) && be.code == ""):
 			l.sent, l.base = nil, nil
 		default:
@@ -400,36 +404,41 @@ func (c *coreAPI) fetch(ctx context.Context, l *load, it answer) error {
 }
 
 // body fetches the full body or the delta it describes and returns the set's new body, checked: every line a member of the
-// set's family in its one spelling, and the sorted body the count and digest GetResources named.
+// set's family in its one spelling, a full body in byte order as sent, and the body the count and digest GetResources named.
 func (c *coreAPI) body(ctx context.Context, l *load, it answer, k, fam string) ([]byte, error) {
-	get := func(part string, n int) ([]string, error) {
+	get := func(part string, n int) ([]byte, []string, error) {
 		p := map[string]string{"id": l.id, "generation": it.Generation, "part": part}
 		if k == "delta" {
 			p["from"] = it.From
 		}
 		b, err := c.part(ctx, p, bound(n))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		ms, err := members(b, fam, false)
 		if err != nil {
-			return nil, err
+			return nil, nil, fmt.Errorf("the %s part: %w", part, err)
 		}
-		return ms[0], nil
+		return b, ms[0], nil
 	}
 	var next []byte
 	if k == "full" {
-		ms, err := get("members", *it.Entries)
+		b, ms, err := get("members", *it.Entries)
 		if err != nil {
 			return nil, err
 		}
-		next = body(ms)
+		for i := 1; i < len(ms); i++ {
+			if ms[i-1] >= ms[i] {
+				return nil, errors.New("the body is not its members in byte order, each once")
+			}
+		}
+		next = b
 	} else {
-		add, err := get("add", *it.AddEntries)
+		_, add, err := get("add", *it.AddEntries)
 		if err != nil {
 			return nil, err
 		}
-		remove, err := get("remove", *it.RemoveEntries)
+		_, remove, err := get("remove", *it.RemoveEntries)
 		if err != nil {
 			return nil, err
 		}
@@ -554,6 +563,7 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 			err := callErr
 			if err == nil {
 				err = api.fetch(ctx, l, items[l.id])
+				l.base = nil
 			}
 			switch {
 			case errors.As(err, new(unserved)) && ctx.Err() == nil:
@@ -576,7 +586,12 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 	if req.Scope != "ip" {
 		changed := false
 		if req.DNSBL != nil {
-			if err := api.saveStats(ctx, req.DNSBL.Groups, s.now()); err != nil {
+			err := api.saveStats(ctx, req.DNSBL.Groups, s.now())
+			if errors.As(err, new(unserved)) && ctx.Err() == nil { // nothing has changed yet
+				logf("deferred: the Core API did not save the DNSBL statistics: %v", err)
+				return deferred
+			}
+			if err != nil {
 				logf("the DNSBL statistics are not saved: %v", err)
 				statsSaved = false
 			}
@@ -608,8 +623,9 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 	for _, l := range fetched {
 		if !l.unchanged {
 			rctx, cancel := context.WithTimeout(ctx, requestWait)
-			err := s.refill(rctx, l.alias, l.body)
+			err := s.load(rctx, l.alias, l.body, false)
 			cancel()
+			l.body = nil
 			if err != nil {
 				fail(l.id, "apply", err.Error())
 				refillFailed = true
@@ -630,7 +646,7 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 	rep.IPChanged = &ipChanged
 	// On nftables the full refill of every set stands for pfSense's filter reload (owner, 2026-12-17): it is launched when no
 	// refill tried failed and TERM did not stop the apply; else nothing is reported applied (core-api-protocol.md).
-	if req.Reload {
+	if req.Reload && req.Scope != "dnsbl" { // a dnsbl Update refills DNSBLIP's sets alone: the reload stays owed
 		launched := !refillFailed && ctx.Err() == nil
 		rep.ReloadLaunched = &launched
 		if !launched {
@@ -640,7 +656,7 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 			rep.Applied = nil
 		}
 	}
-	if !write() || len(rep.Failed) > 0 || !statsSaved {
+	if !write() || len(rep.Failed) > 0 || !statsSaved || rep.ReloadLaunched != nil && !*rep.ReloadLaunched {
 		return 1
 	}
 	return 0

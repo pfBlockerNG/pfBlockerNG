@@ -102,9 +102,12 @@ and the result line is still written. A hang-up is ignored, as on pfSense. The s
 4. Every set the request names is fetched from Core's API before any set changes: `GetResources`, at most 16 ids a call,
    then `GetResourceBody` for a `full` body or a `delta`'s `add` and `remove` parts. A part is bounded by its line count
    times 65 bytes, and every line must be a member of the set's family in its one spelling (the set-file format below).
-   The body, sorted (a delta merged into the set file first), must be the `entries` and xxh128 `digest` Core named; a delta
-   that is not is discarded and the full body fetched, and a part a publish pruned is asked for once more, as
-   `pfb_outpost_fetch()` does. A body that does not check fails its resource at the `fetch` stage.
+   A full body must come in byte order, each member once; a delta is merged into the set file. The body must then be the
+   `entries` and xxh128 `digest` Core named; a delta that is not is discarded and the full body fetched, and a part a
+   publish pruned is asked for once more, as `pfb_outpost_fetch()` does (pruned again, its resource fails at the `apply`
+   stage). A body that does not check fails its resource at the `fetch` stage. Every fetched body is held in memory until
+   the refills: a reload of many large sets needs their size in RAM (about 15 MB a million members), and a few times one
+   body's size while it is checked.
 5. Core not serving (no answer, an answer cut short, or an `unavailable` error reply) defers the apply: exit 75, no line,
    and no set, file or cursor changed. An item of `GetResources` that is `unavailable` or not an answer fails its own
    resource at the `fetch` stage. A resource Core answers `not_found` fails at the `apply` stage and keeps its file and
@@ -112,10 +115,12 @@ and the result line is still written. A hang-up is ignored, as on pfSense. The s
 6. Scope `ip` aside, the DNSBL statistics go to Core with `SaveDNSBLStats`: each group of the request's `dnsbl` as
    `DNSBL_<name>`, its entries and the apply's time, `active` the same names, `configured` null and no built-in row (the
    Outpost holds no settings). Core deletes no row, and marks every row not in `active` (the built-in IDN, TLD Allow and
-   Regex rows, and a group no longer sent) `disabled`. Statistics that are not saved fail the apply (exit 1). There is
-   no Resolver to reload.
-7. Each removal refills its set empty (a set nft does not hold is fine), deletes its file and forgets its cursor.
-8. Each changed set is refilled whole from its new body, as a `tables` refill is; then its cursor advances. A refill that
+   Regex rows, and a group no longer sent) `disabled`. Core not serving the call defers the apply, as no set has changed
+   yet; statistics that are not saved for another reason fail the apply (exit 1). There is no Resolver to reload.
+7. Each removal refills its set empty under the set lock (a set nft does not hold is fine), deletes its file and forgets
+   its cursor.
+8. Each changed set is refilled whole from its new body with nft, and its file written, even when nft held no such set
+   before; then its cursor advances. A refill that
    fails fails its resource with `nft`'s reason, and the file and cursor keep the old body, so the next apply fetches the
    change again. An unchanged set is applied without a refill.
 9. The result line reports the resources applied at the request's generation, the removals, the aliases refilled
@@ -124,9 +129,9 @@ and the result line is still written. A hang-up is ignored, as on pfSense. The s
 
 **The reload.** On nftables a full refill of every set stands for pfSense's filter reload (owner, 2026-12-17). A request
 with `reload: true` sends no cursor, so every set is fetched whole and refilled, and the line says `reloadLaunched: true`
-when no refill it tried failed and Core's TERM did not stop it, else `false`, which fails every resource the apply would
-report applied.
-Without `reload: true` the line has no `reloadLaunched`.
+when no refill it tried failed and Core's TERM did not stop it, else `false`, which fails the apply (exit 1) and every
+resource it would report applied. Without `reload: true`, and for a `dnsbl` Update (it refills DNSBLIP's sets alone, so
+the reload stays owed), the line has no `reloadLaunched`.
 
 **Not on this platform:** the expected-alias and table-limit checks (Andaru declares the sets and their rules, and no set
 has a size cap), the pending-changes marker and its settle, the due ledger, the install lifecycle record and hooks.
