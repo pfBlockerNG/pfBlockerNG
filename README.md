@@ -157,9 +157,11 @@ the result to pfSense. What changes for you:
 - **Hooks** keep the variables listed under [Update Hooks](#update-hooks),
   `PFB_TRIGGER` included, with the same values. Their output now
   appears in the Update log while they run.
-- **Saving General or CrowdSec** asks Core for an Update that applies it. If
-  one is already running, the page says so and the change stays pending until
-  a later Update applies it.
+- **Saving CrowdSec** asks Core for an Update that applies it, and so does
+  saving General when you change pfBlockerNG's enable, Keep Settings or the
+  metrics export, or a setting that a manual XMLRPC sync sends to other nodes.
+  Other General changes need no Update. If one is already running, the page
+  says so and the change stays pending until a later Update applies it.
 - **A DNSBL page save, and an Alerts suppression, Permit, DNSBL whitelist, TLD
   Exclusion or Custom List change** is stored and marked pending; the next
   Update applies it.
