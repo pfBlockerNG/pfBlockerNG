@@ -48,6 +48,13 @@ func newLAPIClient(cfg *Config) (*lapiClient, error) {
 	}, nil
 }
 
+// SameLAPI says whether both Configs ask the same LAPI address with the same key, however its URL is spelled.
+func SameLAPI(a, b *Config) bool {
+	ca, errA := newLAPIClient(a)
+	cb, errB := newLAPIClient(b)
+	return errA == nil && errB == nil && ca.streamURL == cb.streamURL && ca.key == cb.key
+}
+
 // pull fetches the decision stream: the full set when startup is true, else the changes since the last pull.
 func (c *lapiClient) pull(ctx context.Context, startup bool) (*streamResponse, error) {
 	q := url.Values{"scopes": {"ip,range"}}

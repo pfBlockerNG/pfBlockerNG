@@ -41,9 +41,10 @@ type crowdSecHost struct {
 	retry          time.Duration
 
 	kick        chan struct{}
-	mu          sync.Mutex // guards running for the API's reads
+	mu          sync.Mutex // guards running and answers for the API's reads
 	running     bouncer
-	cfg         *crowdsec.Config // what running runs with
+	answers     bouncer          // answers the SPOA: running, or last while it is started again (#4805); nil for none
+	cfg         *crowdsec.Config // what last runs or ran with
 	last        bouncer          // the last bouncer that ran, running or stopped, for the next start (#4792); nil once off empties the tables
 	flushed     bool             // the tables were emptied since the bouncer last ran
 	failed      string           // the last start's error, logged once while it repeats
@@ -111,7 +112,7 @@ func (h *crowdSecHost) serve() {
 		case <-died:
 			h.logf("CrowdSec: the bouncer stopped; it starts again in %s", h.retry)
 			h.running.Stop() // ends what it left running
-			h.set(nil, nil)
+			h.set(nil, h.last)
 			retry = time.After(h.retry)
 			continue
 		}
@@ -121,12 +122,11 @@ func (h *crowdSecHost) serve() {
 	}
 }
 
-// set records the running bouncer and its Config. Only the worker writes them; mu is for the API's reads of running.
-func (h *crowdSecHost) set(b bouncer, cfg *crowdsec.Config) {
+// set records the running bouncer and the one that answers the SPOA. Only the worker writes them; mu is for the API's reads.
+func (h *crowdSecHost) set(running, answers bouncer) {
 	h.mu.Lock()
-	h.running = b
+	h.running, h.answers = running, answers
 	h.mu.Unlock()
-	h.cfg = cfg
 }
 
 // apply brings the bouncer to what the settings ask for; false when it should run and could not start, or should not and its
@@ -138,6 +138,10 @@ func (h *crowdSecHost) apply() bool {
 	}
 	if h.running != nil {
 		h.running.Stop()
+	}
+	if want != nil && h.last != nil && want.SPOA && crowdsec.SameLAPI(want, h.cfg) {
+		h.set(nil, h.last) // its decisions are still the LAPI's, as the tables' are
+	} else {
 		h.set(nil, nil)
 	}
 	if want == nil {
@@ -163,8 +167,8 @@ func (h *crowdSecHost) apply() bool {
 		return false
 	}
 	h.failed, h.flushFailed = "", ""
-	h.set(b, want)
-	h.last = b
+	h.set(b, b)
+	h.last, h.cfg = b, want
 	h.flushed = false
 	return true
 }
@@ -172,6 +176,7 @@ func (h *crowdSecHost) apply() bool {
 // off empties the tables once while the bouncer is off; false when they could not be emptied (a failure logged once).
 func (h *crowdSecHost) off() bool {
 	h.last = nil // the next bouncer's SPOA starts empty, as its tables do
+	h.set(nil, nil)
 	if h.flushed {
 		return true
 	}
@@ -186,15 +191,16 @@ func (h *crowdSecHost) off() bool {
 	return true
 }
 
-// checkSPOA is CrowdSec's answer to Core's SPOA listener (crowdsec.Bouncer.CheckSPOA); nothing while no bouncer runs.
+// checkSPOA is CrowdSec's answer to Core's SPOA listener (crowdsec.Bouncer.CheckSPOA), from the last bouncer while it is
+// started again on the same LAPI connection; nothing while none answers.
 func (h *crowdSecHost) checkSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool) {
 	h.mu.Lock()
-	running := h.running
+	answers := h.answers
 	h.mu.Unlock()
-	if running == nil {
+	if answers == nil {
 		return nil, false
 	}
-	return running.CheckSPOA(ctx, ip, msg, listsBan)
+	return answers.CheckSPOA(ctx, ip, msg, listsBan)
 }
 
 // status is the running bouncer's status; nil while none runs.
