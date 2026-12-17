@@ -8058,8 +8058,8 @@ function pfb_pfctl_checked_op(string $pfctl, string $table, string $op, string $
 }
 
 /**
- * pfb_live_punch_run -- issue #1467 (CWE-362): orchestrates one Alerts "+" /
- * Unlock live punch (snapshot -> plan -> apply) under the feed-pass lock
+ * pfb_live_punch_run -- issue #1467 (CWE-362): orchestrates one temporary IP
+ * Unlock live punch (Core's iphole job) (snapshot -> plan -> apply) under the feed-pass lock
  * (pfblockerng.inc's pfb_feed_pass_acquire()/_release()), so a concurrent
  * ADR-40 replace can never interleave mid-punch -- a replace between our
  * adds and our delete would wipe the adds (restoring the canonical set) and
@@ -8313,8 +8313,6 @@ function pfb_alerts_setting_saved(callable $call): void
  */
 function pfb_alerts_ip_action($action, string $ip, string $table, string $descr, array $clists, callable $call, int $expires = 0): array
 {
-	global $pfb;
-
 	$result = ['redirect' => TRUE, 'savemsg' => ''];
 
 	if ($action === 'addsuppress') {

@@ -235,12 +235,16 @@ SH
 	{
 		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => []]]];
 
+		$GLOBALS['pfb_test_core_call'] = $this->core();
+
 		$result = pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
 
 		$this->assertEmpty(
 			$GLOBALS['pfb_test_write_config_calls'] ?? [],
 			'a missing Permit entry must NOT call write_config()'
 		);
+		$this->assertFalse(pfb_pending_changes(), 'a missing Permit entry changes no setting, so nothing is pending');
+		$this->assertSame([], $this->coreCalls, 'a missing Permit entry tells Core nothing');
 		$this->assertFalse($result['pfb_found']);
 		$this->assertStringContainsString('not found', $result['savemsg']);
 	}
@@ -254,7 +258,7 @@ SH
 	/** @var list<array{string, array}> the calls core() answered */
 	private array $coreCalls = [];
 
-	/** @var list<bool> whether a change was pending when each SettingsChanged reached the fake Core */
+	/** @var list<bool> whether a written change was pending when each SettingsChanged reached the fake Core */
 	private array $pendingAtNotice = [];
 
 	/**
@@ -266,8 +270,8 @@ SH
 	{
 		return function (string $method, array $params) use ($held, $set): array {
 			$this->coreCalls[] = [$method, $params];
-			if ($method === 'SettingsChanged') {
-				$this->pendingAtNotice[] = pfb_pending_changes();
+			if ($method === 'SettingsChanged') {	// Core reads config.xml then: it must hold the change, and the change be pending
+				$this->pendingAtNotice[] = pfb_pending_changes() && ($GLOBALS['pfb_test_write_config_calls'] ?? []) !== [];
 			}
 			if ($method === 'GetTemporaryIPUnlocks') {
 				return ['status' => 200, 'body' => ['unlocks' => $held], 'error' => NULL];
@@ -616,7 +620,7 @@ SH
 	{
 		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls'] ?? [], 'the change must be written to config.xml');
 		$this->assertTrue(pfb_pending_changes(), 'the change must be marked pending, as a settings page marks it');
-		$this->assertSame([TRUE], $this->pendingAtNotice, 'Core must be told once, after the change is marked pending');
+		$this->assertSame([TRUE], $this->pendingAtNotice, 'Core must be told once, after the change is written and marked pending');
 		$this->assertFileDoesNotExist($this->logPath, 'the page must run no pfctl: the next Update changes the table');
 		$this->assertStringContainsString('the next Update', $savemsg, 'the message must say when the change takes effect');
 	}
