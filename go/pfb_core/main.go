@@ -335,9 +335,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		runner := hooks.Runner{Dir: hookDir, SignalLag: 250 * time.Millisecond}
 		return runHooks(ctx, runHooksWhen, *stateDir, settingsFile, *backendCmd, runner, os.Stdin, os.Stdout, stderr)
 	}
-	socketGID, groupErr := -1, error(nil)
+	var socketGID *int // nil: no --socket-group
+	var groupErr error
 	if socketGroup != nil {
-		socketGID, groupErr = groupID(*socketGroup)
+		gid, err := groupID(*socketGroup)
+		socketGID, groupErr = &gid, err
 	}
 	var reason string
 	switch {
@@ -734,10 +736,15 @@ func moveEarlierData(stateDir, dbFrom, dbDir, statsFrom, logFrom, logDir, geoipF
 func groupID(v string) (int, error) {
 	if v != "" && strings.Trim(v, "0123456789") == "" {
 		gid, err := strconv.ParseUint(v, 10, 32)
-		if err == nil && gid == math.MaxUint32 {
-			err = errors.New("4294967295 is chown's \"no change\", not a group")
+		switch {
+		case err != nil:
+			return -1, err
+		case gid == math.MaxUint32:
+			return -1, errors.New("4294967295 is chown's \"no change\", not a group")
+		case gid > math.MaxInt:
+			return -1, errors.New("out of range for this build")
 		}
-		return int(gid), err
+		return int(gid), nil
 	}
 	g, err := user.LookupGroup(v)
 	if err != nil {

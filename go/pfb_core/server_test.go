@@ -69,7 +69,7 @@ func start(t *testing.T, edit func(*options), c *counter) *harness {
 	if c != nil {
 		methods["TestIncrement"] = c.method()
 	}
-	o := options{socket: socket, socketGID: -1, allowUIDs: []uint32{uint32(os.Getuid())}, methods: methods, logf: t.Logf}
+	o := options{socket: socket, allowUIDs: []uint32{uint32(os.Getuid())}, methods: methods, logf: t.Logf}
 	if edit != nil {
 		edit(&o)
 	}
@@ -375,7 +375,7 @@ func TestListenRefusesANonSocketAtThePath(t *testing.T) {
 	if err := os.WriteFile(path, []byte("keep me"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := listen(options{socket: path, socketGID: -1, methods: productionMethods(), logf: t.Logf}); err == nil {
+	if _, err := listen(options{socket: path, methods: productionMethods(), logf: t.Logf}); err == nil {
 		t.Fatal("listen replaced a regular file at the socket path")
 	}
 	if got, _ := os.ReadFile(path); string(got) != "keep me" {
