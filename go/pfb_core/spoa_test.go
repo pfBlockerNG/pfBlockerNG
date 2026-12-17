@@ -311,7 +311,11 @@ func TestASPOAReloadBuildsAgainWhenTheSettingsChangedMeanwhile(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.Close()
-	<-done
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the reload never ended")
+	}
 	if s := eng.status(); s.Enabled || s.EntriesV4 != 0 {
 		t.Fatalf("status = %+v after the settings turned the lists off; want them off and empty", s)
 	}
