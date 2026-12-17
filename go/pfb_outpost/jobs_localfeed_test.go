@@ -4,9 +4,9 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -14,6 +14,9 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
+
+// stagedTestEnv marks a test run from a copy of the test program that another account can execute.
+const stagedTestEnv = "PFB_OUTPOST_TEST_STAGED"
 
 // servingFeeds is serving, with feeds as what the localfeed job reads with.
 func servingFeeds(t *testing.T, feeds localFeeds) *net.UnixConn {
@@ -157,13 +160,30 @@ func TestTheLocalFeedJobsLookupTouchesNoPath(t *testing.T) {
 }
 
 // As root, a path through a folder only root may search tells Core nothing: a name that exists there and one that does not
-// are refused alike, as Core's own lookup would refuse both (#4783 review). The reader runs as the user sudo ran the test for.
+// are refused alike, as Core's own lookup would refuse both (#4783 review).
 func TestTheLocalFeedJobRevealsNothingBehindAFolderCoreCannotSearch(t *testing.T) {
-	uid, err := strconv.Atoi(os.Getenv("SUDO_UID"))
-	if os.Geteuid() != 0 || err != nil || uid == 0 {
-		t.Skip("needs root, run through sudo by another user")
+	_, uid, gid := coreAccount(t)
+	if os.Getenv(stagedTestEnv) == "" { // the reader is this program, and the go tool's own folder is root's alone: run a copy
+		dir, err := os.MkdirTemp("", "localfeed")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		self, err := os.ReadFile(os.Args[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		put(t, filepath.Join(dir, "outpost.test"), string(self), 0o755)
+		cmd := exec.Command(filepath.Join(dir, "outpost.test"), "-test.run=^"+t.Name()+"$", "-test.v")
+		cmd.Env = append(os.Environ(), stagedTestEnv+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()) {
+			t.Fatalf("the test in a copy Core's account can run: %v\n%s", err, out)
+		}
+		return
 	}
-	gid, _ := strconv.Atoi(os.Getenv("SUDO_GID"))
 	base, err := os.MkdirTemp("", "localfeed") // not t.TempDir(), whose own folder only root may search
 	if err != nil {
 		t.Fatal(err)
@@ -182,7 +202,7 @@ func TestTheLocalFeedJobRevealsNothingBehindAFolderCoreCannotSearch(t *testing.T
 		t.Fatal(err)
 	}
 	writeFeed(t, filepath.Join(allowed, "list.txt"), "192.0.2.1\n")
-	c := servingFeeds(t, localFeeds{dirs: []string{allowed}, cred: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), NoSetGroups: true}})
+	c := servingFeeds(t, localFeeds{dirs: []string{allowed}, cred: &syscall.Credential{Uid: uid, Gid: gid, NoSetGroups: true}})
 	serve := func(p string) (link.Outcome, string) {
 		ctrl, out := startOn(t, c, link.Job{Name: "localfeed", Args: []string{"file://" + p}})
 		o := outcome(t, ctrl)
