@@ -63,10 +63,12 @@ var (
 	generation   = regexp.MustCompile(`^[0-9]{1,20}$`)
 	groupName    = regexp.MustCompile(`^[A-Za-z0-9_]{1,128}$`)
 	pendingToken = regexp.MustCompile(`^[\x21-\x7e]{1,64}$`)
-	issueField   = regexp.MustCompile(`^[\x20-\x7e]{1,256}$`)
+	issueField   = regexp.MustCompile(fmt.Sprintf(`^[\x20-\x7e]{1,%d}$`, apply.MaxField))
+	fieldRule    = fmt.Sprintf("a string of 1 to %d printable ASCII characters", apply.MaxField)
 )
 
-// isResourceID is Core's grammar of a resource id (resources.ValidID), at most 128 bytes.
+// isResourceID is PHP's pfb_core_resource_id() grammar, at most 128 bytes: narrower than Core's resources.ValidID, which also
+// takes temporary-actions and ip-holes.
 func isResourceID(id string) bool { return len(id) <= 128 && resourceID.MatchString(id) }
 
 // isGeneration is a string of 1 to 20 ASCII decimal digits that fits 64 bits ("007" is one).
@@ -194,9 +196,9 @@ func decodeRequest(stdin []byte) (a accepted, err error) {
 			to         *string
 			valid      func(string) bool
 		}{
-			{"resource", "a string of 1 to 256 printable ASCII characters", &is.Resource, issueField.MatchString},
+			{"resource", fieldRule, &is.Resource, issueField.MatchString},
 			{"stage", "one of " + strings.Join(stages, ", "), &is.Stage, func(s string) bool { return slices.Contains(stages, s) }},
-			{"code", "a string of 1 to 256 printable ASCII characters", &is.Code, issueField.MatchString},
+			{"code", fieldRule, &is.Code, issueField.MatchString},
 			{"message", "a string", &is.Message, func(string) bool { return true }},
 		} {
 			s, ok := text(o.get(f.name))
@@ -342,7 +344,8 @@ func choose(raw json.RawMessage, field string, allowed []string, def string) (st
 	return v, nil
 }
 
-// list is a JSON list of at most apply.MaxEntries values, absent or null being empty; the bound is checked before any entry.
+// list is a JSON list of at most apply.MaxEntries values, absent or null being empty; the bound is checked once the list is split
+// into raw entries, before any entry is decoded.
 func list(field string, raw json.RawMessage) ([]json.RawMessage, error) {
 	if isNull(raw) {
 		return nil, nil
@@ -423,7 +426,8 @@ func wellFormed(b []byte) bool {
 		return false
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
-	// A number too large for a float is read, as PHP reads it (INF), and refused for its field's own reason.
+	// A number out of a float's range is no error here (PHP reads INF): a field that must be a string refuses it for that field's
+	// reason, and a field that is ignored, such as a pending token that is not a string, ignores it.
 	dec.UseNumber()
 	type level struct{ object, keyNext bool } // an open object or list; whether an object's next token is a key
 	var open []level
@@ -490,7 +494,10 @@ func isNull(raw json.RawMessage) bool { return string(raw) == "null" }
 // text is raw as a JSON string.
 func text(raw json.RawMessage) (string, bool) {
 	var s string
-	return s, raw[0] == '"' && json.Unmarshal(raw, &s) == nil
+	if raw[0] != '"' || json.Unmarshal(raw, &s) != nil {
+		return "", false
+	}
+	return s, true
 }
 
 func boolean(raw json.RawMessage) (bool, bool) {
@@ -504,12 +511,9 @@ func integer(raw json.RawMessage) (int, bool) {
 	return n, err == nil
 }
 
-// phpText is a message as the apply keeps it (pfb_core_update_v2_message()): invalid UTF-8 made "?", one per run of invalid
-// bytes (the contract does not say how many; mb_scrub() writes one per maximal invalid subpart), each run of control characters
-// and line or paragraph separators one space, every other \p{C} character removed and white space trimmed
-// (pfb_sanitize_text()), cut to 1,024 bytes never inside a character, and trimmed again. With escaped the bytes counted are the
-// JSON escapes the result line writes. \p{C} is Go's Unicode tables' (Other, and what no category assigns); PHP's PCRE may be
-// of another Unicode version, so a character assigned in only one of them differs.
+// phpText is a message as the apply keeps it (pfb_core_update_v2_message()): a "?" per run of invalid UTF-8 (mb_scrub(): one per
+// maximal invalid subpart; the contract leaves the count open), a space per run of Cc, U+2028, U+2029, sanitize, a cut to 1,024
+// bytes (escaped: as the result line escapes them) never inside a character, sanitize again. \p{C}: Go's Unicode, not PCRE's.
 func phpText(s string, escaped bool) string {
 	var b strings.Builder
 	run := false
@@ -610,10 +614,9 @@ const shortened = "left out to fit the result line"
 
 var aliasName = regexp.MustCompile(`^pfB_[A-Za-z0-9_]{1,27}$`)
 
-// writeResult is r as the apply writes its result line (pfb_core_update_v2_result()): {"version":2,...} and a newline, printable
-// ASCII, the fields in a fixed order, each left out when it is empty or not said; each failure message as bounded text, counted
-// as escaped. When the line would be longer than apply.MaxLine every failure message longer than "left out to fit the result line"
-// becomes it. A report outside the contract, or one that does not fit even so, is refused with the apply's reason, word for word.
+// writeResult is r as pfb_core_update_v2_result() writes it: {"version":2,...}, a newline, printable ASCII, fields in fixed
+// order, empty or unsaid ones left out; failure messages bounded and counted escaped, each longer than shortened becoming it if
+// the line passes apply.MaxLine. A report outside the contract, or not fitting even so, gets the apply's refusal, word for word.
 func writeResult(r report) ([]byte, error) { return writeLine(r, apply.MaxLine) }
 
 // writeLine is writeResult with a line of at most most bytes: no report within the contract's bounds reaches apply.MaxLine once
@@ -678,8 +681,9 @@ func writeLine(r report, most int) ([]byte, error) {
 	}
 	line := r.line(failed)
 	if len(line) > most && len(failed) > 0 {
+		short := len(phpJSON(shortened, false))
 		for i, f := range failed {
-			if len(phpJSON(f.Message, false)) > len(phpJSON(shortened, false)) {
+			if len(phpJSON(f.Message, false)) > short {
 				failed[i].Message = shortened
 			}
 		}

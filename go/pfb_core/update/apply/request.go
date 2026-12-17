@@ -22,7 +22,7 @@ const (
 	MaxIDs     = 2048    // the ids of a request's resources and removed together, and of a result's applied, removed and failed
 	MaxEntries = 4096    // the entries of any one list
 	MaxMessage = 1024    // the bytes of an issue's message as the apply keeps it
-	maxField   = 256     // the bytes of an issue's resource and code
+	MaxField   = 256     // the bytes of an issue's resource and code
 )
 
 // leftOut is the issue Core writes last when it leaves issues out to fit the request: n of them were.
@@ -259,7 +259,7 @@ func field(s string) string {
 	if s == "" {
 		return "unknown"
 	}
-	b := []byte(s[:min(len(s), maxField)])
+	b := []byte(s[:min(len(s), MaxField)])
 	for i, c := range b {
 		if c < 0x20 || c > 0x7e {
 			b[i] = '?'
