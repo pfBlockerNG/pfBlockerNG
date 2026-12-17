@@ -45,13 +45,13 @@ if ($_POST && isset($_POST['save'])) {
 	$input_errors = $checked['errors'];
 	if (!$input_errors) {
 		pfb_crowdsec_save($checked['values']);
-		// #4788: a save that does not redirect renders what it stored
-		$settings = pfb_crowdsec_settings();
 		$savemsg = pfb_apply_update_start('pfb_core_call');
 		if ($savemsg === NULL) {
 			header('Location: ' . PFB_CROWDSEC_PAGE);
 			exit;
 		}
+		// #4788: a save that does not redirect renders what it stored
+		$settings = pfb_crowdsec_settings();
 	}
 	// Show what was posted again, for correction; never the key or the captcha secret
 	$pconfig = array_diff_key($checked['values'], array('api_key' => '', 'captcha_secret' => ''));
