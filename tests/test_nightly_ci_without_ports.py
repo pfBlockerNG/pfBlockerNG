@@ -99,7 +99,7 @@ def test_build_pkg_linux_builds_a_release_line_from_the_named_ports_checkout(tmp
 def test_nightly_snapshot_plans_rows_without_dependency_packages(tmp_path: Path) -> None:
     """The plan's rows carry no extra_pkgs, so each result's empty dep_artifacts matches its row; each BUILD row is
     planned once per architecture pfBlockerNG builds (#4322), ROUTE rows stay arch-less."""
-    run = _step(_workflow("nightly.yml"), "prepare", "Resolve pinned source, Ports, and live matrices")["run"]
+    run = _step(_workflow("nightly.yml"), "prepare", "Resolve pinned source and live matrices")["run"]
     lines = run.splitlines()
     strip = [line for line in lines if ".extra_pkgs = []" in line]
     payload = next(index for index, line in enumerate(lines) if line.strip().startswith("MATRIX_PAYLOAD="))

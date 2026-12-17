@@ -24,7 +24,7 @@ pinned source SHA. For prereleases, `Z == 0` selects Edge and `Z != 0` selects T
 - Nightly is an independent untagged snapshot from a pinned source SHA with no GitHub Release or release
   notes. Every invocation builds version `YYYYMMDDHHMMSS.<7-character source SHA>` using UTC.
   Failed runs stay failed; rerun by dispatching another Nightly. No durable state or counter exists.
-  Identity includes source SHA, FreeBSD-ports SHA, and matrix/dependency digest.
+  Identity includes source SHA and matrix/dependency digest; Nightly pins no FreeBSD-ports commit.
 
 Keep the Ports recipe static: no routine version commit, no target final, and no PORTEPOCH.
 Timestamped Nightly versions intentionally outrank semantic releases; reverse movement requires an

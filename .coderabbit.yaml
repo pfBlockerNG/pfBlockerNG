@@ -27,8 +27,7 @@ reviews:
       instructions: >-
         Fail closed on missing package artifacts. Upload and download
         artifact actions must share one major. Do not invent undeclared
-        workflow_call inputs. Nightly BUILD must clone ports at the
-        prepare SHA, not PORTS_REF.
+        workflow_call inputs.
     - path: "tests/**"
       instructions: >-
         A negative assertion needs a fixture that can fail it. Do not

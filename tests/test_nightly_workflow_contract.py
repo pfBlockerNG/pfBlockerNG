@@ -1,6 +1,7 @@
 """Static contract for the branch-independent Nightly workflow."""
 
 import itertools
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -54,12 +55,6 @@ def test_nightly_workflow_exists_and_is_branch_independent() -> None:
     assert "::error::missing live BUILD/ROUTE matrix rows" in text
     assert 'nightly_provenance.py" handoff' in text
     assert '--pkg-version "$PKG_VERSION"' in text
-    assert "PORTS_REF_COUNT" in text
-    assert "PORTS_HEAD_SHA" in text
-    assert "PORTS_TAG_SHA" in text
-    assert "refs/tags/${PORTS_REF}^{}" in text
-    assert "LC_ALL=C sort -u" in text
-    assert "^[0-9a-f]{40}$" in text
     assert 'PKG_VERSION="$(sh "$TRUSTED_DIR/scripts/nightly-pkgversion.sh" "$SOURCE_SHA")"' in text
 
     forbidden = ("gh release", "git tag", "git push", "release notes", "PORTVERSION")
@@ -68,7 +63,7 @@ def test_nightly_workflow_exists_and_is_branch_independent() -> None:
 
 def test_matrix_gate_red_canary_guards_live_matrix_enforcement() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
-    start = text.index("      - name: Resolve pinned source, Ports, and live matrices")
+    start = text.index("      - name: Resolve pinned source and live matrices")
     end = text.index("\n      - name: Expose pinned plan", start)
     step = text[start:end]
 
@@ -103,16 +98,92 @@ def _build_and_verify_step(text: str) -> str:
     return text[start:end]
 
 
-def test_prepare_pins_the_ports_sha_the_nightly_provenance_records() -> None:
-    """issue #2406: prepare resolves PORTS_REF once to the SHA the build record and handoff carry."""
-    text = WORKFLOW.read_text(encoding="utf-8")
-    prepare_start = text.index("      - name: Resolve pinned source, Ports, and live matrices")
-    prepare_end = text.index("\n      - name: Expose pinned plan", prepare_start)
-    prepare = text[prepare_start:prepare_end]
-    assert prepare.count('git ls-remote "$PORTS_URL"') == 1
-    assert "refs/heads/${PORTS_REF}" in prepare
-    assert 'echo "ports_sha=$PORTS_SHA"' in prepare
-    assert '--ports-sha "$PORTS_SHA"' in _build_and_verify_step(text)
+def test_a_nightly_run_is_pinned_by_its_source_ref_alone() -> None:
+    """#4322: Nightly builds from packaging/, so a dispatch names only the source ref and the plan
+    pins no FreeBSD-ports commit; a retired ports fork cannot stop a run."""
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    # PyYAML reads the bare `on:` key as boolean True.
+    assert set(workflow[True]["workflow_dispatch"]["inputs"]) == {"source_ref"}
+    assert set(workflow["env"]) == {"NIGHTLY_SOURCE_REF", "SOURCE_REF"}
+    assert set(workflow["jobs"]["prepare"]["outputs"]) == {
+        "pkg_version",
+        "build_matrix",
+        "source_sha",
+        "tools_sha",
+        "matrix_sha",
+        "matrix_digest",
+        "source_date_epoch",
+        "live_downgrade_row",
+    }
+
+
+_ROW = {
+    "pfsense_version": "2.8.0",
+    "channel": "CE",
+    "freebsd_version": "15.0-RELEASE",
+    "freebsd_major": "15",
+    "php_version": "8.3",
+    "py_flavor": "py311",
+    "variant": "CE",
+    "status": "GA",
+    "extra_pkgs": [],
+    "arch": "amd64",
+}
+_SOURCE_SHA = "a" * 40
+_VERSION = f"20260814153045.{_SOURCE_SHA[:7]}"
+_DEPENDENCY_BUILDER = {
+    "python": "3.11.15",
+    "pip": "26.2.1",
+    "setuptools": "75.6.0",
+    "wheel": "0.45.1",
+    "zstandard": "0.25.0",
+    "uv": "0.12.6",
+    "uv_lock_sha256": "f" * 64,
+}
+
+
+def _run_step_command(step: dict, suffix: str, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """Run one command of a workflow step with that step's own env, the repository as TRUSTED_DIR."""
+    command = _continued_command_ending_with(step["run"], suffix)
+    step_env = {key: value for key, value in step.get("env", {}).items() if "${{" not in value}
+    full_env = os.environ | step_env | {"TRUSTED_DIR": str(Path(__file__).parents[1])} | env
+    return subprocess.run(["dash", "-c", command], cwd=cwd, env=full_env, capture_output=True, text=True)
+
+
+def test_the_build_and_handoff_steps_record_a_snapshot_without_a_ports_commit(tmp_path: Path) -> None:
+    """#4322: the build step's record command and the handoff step's command, as the workflow runs
+    them, succeed with no FreeBSD-ports input, and the record names no ports commit."""
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    build = next(step for step in workflow["jobs"]["build"]["steps"] if step.get("name") == "Build and verify package")
+    handoff = next(
+        step for step in workflow["jobs"]["handoff"]["steps"] if step.get("name") == "Create verified publisher handoff"
+    )
+    (tmp_path / "row.json").write_text(json.dumps(_ROW), encoding="utf-8")
+    (tmp_path / "dependency-builder.json").write_text(json.dumps(_DEPENDENCY_BUILDER), encoding="utf-8")
+    snapshot = {"PKG_VERSION": _VERSION, "SOURCE_SHA": _SOURCE_SHA, "SOURCE_DATE_EPOCH": "1800000000"}
+
+    recorded = _run_step_command(build, "--output build-record.json", tmp_path, snapshot)
+
+    assert recorded.returncode == 0, recorded.stdout + recorded.stderr
+    record = json.loads((tmp_path / "build-record.json").read_text(encoding="utf-8"))
+    assert "freebsd_ports_sha" not in record
+    leg = tmp_path / "results" / "nightly-result-15-php8.3-py311-amd64"
+    leg.mkdir(parents=True)
+    artifact = {"abi": "FreeBSD:15:amd64", "name": f"pfSense-pkg-pfBlockerNG-{_VERSION}.pkg", "sha256": "b" * 64}
+    result = {"matrix_row": _ROW, "record": record, "artifact": artifact, "dep_artifacts": []}
+    (leg / "result.json").write_text(json.dumps(result), encoding="utf-8")
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    (plan / "build-matrix.json").write_text(json.dumps([_ROW]), encoding="utf-8")
+    (plan / "route-matrix.json").write_text(json.dumps([_ROW]), encoding="utf-8")
+    (plan / "dependency-builder.json").write_text(json.dumps(_DEPENDENCY_BUILDER), encoding="utf-8")
+    pins = {"TOOLS_SHA": "e" * 40, "MATRIX_SHA": "d" * 40, "MATRIX_DIGEST": "c" * 64, "SOURCE_REF": "devel"}
+    run = {"GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"}
+
+    handed_off = _run_step_command(handoff, "--output nightly-handoff.json", tmp_path, snapshot | pins | run)
+
+    assert handed_off.returncode == 0, handed_off.stdout + handed_off.stderr
+    assert json.loads((tmp_path / "nightly-handoff.json").read_text(encoding="utf-8"))["builds"][0]["record"] == record
 
 
 def _continued_command_ending_with(script: str, suffix: str) -> str:
@@ -129,7 +200,7 @@ def test_prepare_executes_exact_pinned_toolchain_generation(tmp_path: Path) -> N
     step = next(
         item
         for item in workflow["jobs"]["prepare"]["steps"]
-        if item.get("name") == "Resolve pinned source, Ports, and live matrices"
+        if item.get("name") == "Resolve pinned source and live matrices"
     )
     command = _continued_command_ending_with(step["run"], "> plan/dependency-builder.json")
     trusted = tmp_path / "trusted"
@@ -167,9 +238,7 @@ def test_dependency_builder_toolchain_epoch_and_handoff_are_structurally_locked(
     handoff_steps = workflow["jobs"]["handoff"]["steps"]
 
     sync = next(step for step in build_steps if step.get("name") == "Sync the locked dependency-package toolchain")
-    prepare = next(
-        step for step in prepare_steps if step.get("name") == "Resolve pinned source, Ports, and live matrices"
-    )
+    prepare = next(step for step in prepare_steps if step.get("name") == "Resolve pinned source and live matrices")
     handoff = next(step for step in handoff_steps if step.get("name") == "Create verified publisher handoff")
 
     # uv is baked into the ci image (its UV_VERSION ARG is pinned by test_ci_tool_pins.py), not set up per run.

@@ -59,12 +59,6 @@ def _validate_sha(value: object, label: str) -> str:
     return value
 
 
-def _validate_ports_sha(value: object) -> str:
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
-        raise ProvenanceError("ports_sha must be lowercase 40-character hex")
-    return value
-
-
 def _validate_artifacts(value: object) -> list[dict[str, str]]:
     if not isinstance(value, list) or not value:
         raise ProvenanceError("artifacts must be a non-empty list")
@@ -134,7 +128,6 @@ def make_build_record(
     *,
     pkg_version: str,
     source_sha: str,
-    ports_sha: str,
     matrix_row: Mapping[str, object],
     source_date_epoch: int,
     dependency_builder: Mapping[str, object],
@@ -142,7 +135,6 @@ def make_build_record(
     """Create one digest-bound portable-builder record for a Nightly leg."""
     try:
         validate_nightly_version(pkg_version, source_sha=source_sha)
-        _validate_ports_sha(ports_sha)
         row = validate_build_matrix_row(dict(matrix_row))
     except (PkgError, TypeError, ValueError) as exc:
         raise ProvenanceError(str(exc)) from exc
@@ -160,7 +152,6 @@ def make_build_record(
         "native_recipe_identity": "pfSense-pkg-pfBlockerNG-nightly",
         "emitted_identity": "pfSense-pkg-pfBlockerNG",
         "matrix_row": row,
-        "freebsd_ports_sha": ports_sha,
         "route": f"nightly/{str(row['variant']).lower()}-{major_minor}",
         "source_date_epoch": source_date_epoch,
         "dependency_builder": validate_dependency_builder(dict(dependency_builder)),
@@ -180,7 +171,6 @@ def build_handoff(
     route_rows: Sequence[Mapping[str, object]],
     results: Sequence[Mapping[str, object]],
     source_sha: str,
-    ports_sha: str,
     tools_sha: str,
     matrix_sha: str,
     matrix_digest: str,
@@ -188,13 +178,10 @@ def build_handoff(
     source_date_epoch: int,
     run_id: str,
     source_ref: str = "",
-    ports_repo: str = "",
-    ports_ref: str = "",
 ) -> dict[str, object]:
     """Validate every matrix/build result and return publisher input."""
     try:
         validate_nightly_version(pkg_version, source_sha=source_sha)
-        _validate_ports_sha(ports_sha)
     except ValueError as exc:
         raise ProvenanceError(str(exc)) from exc
     if not _SHA.fullmatch(tools_sha):
@@ -216,11 +203,7 @@ def build_handoff(
         sort_keys=True,
         separators=(",", ":"),
     ).encode()
-    input_digest = combined_nightly_input_digest(
-        source_sha,
-        ports_sha,
-        hashlib.sha256(handoff_inputs).hexdigest(),
-    )
+    input_digest = combined_nightly_input_digest(source_sha, hashlib.sha256(handoff_inputs).hexdigest())
     if not build_rows or not route_rows:
         raise ProvenanceError("BUILD and ROUTE matrices must not be empty")
 
@@ -271,7 +254,6 @@ def build_handoff(
         if (
             record["canonical_package_version"] != pkg_version
             or record["source_sha"] != source_sha
-            or record["freebsd_ports_sha"] != ports_sha
             or record["dependency_builder"] != normalized_dependency_builder
             or record["source_date_epoch"] != source_date_epoch
         ):
@@ -309,12 +291,9 @@ def build_handoff(
         "kind": "nightly-handoff",
         "run_id": run_id,
         "source_ref": source_ref,
-        "ports_repo": ports_repo,
-        "ports_ref": ports_ref,
         "pkg_version": pkg_version,
         "input_digest": input_digest,
         "source_sha": source_sha,
-        "ports_sha": ports_sha,
         "tools_sha": tools_sha,
         "matrix_sha": matrix_sha,
         "matrix_digest": matrix_digest,
@@ -357,7 +336,6 @@ def _command_record(args: argparse.Namespace) -> int:
     record = make_build_record(
         pkg_version=args.pkg_version,
         source_sha=args.source_sha,
-        ports_sha=args.ports_sha,
         matrix_row=row_raw,
         source_date_epoch=args.source_date_epoch,
         dependency_builder=_read_json(Path(args.dependency_builder)),
@@ -384,7 +362,6 @@ def _command_handoff(args: argparse.Namespace) -> int:
         route_rows=route_rows,
         results=result_values,
         source_sha=args.source_sha,
-        ports_sha=args.ports_sha,
         tools_sha=args.tools_sha,
         matrix_sha=args.matrix_sha,
         matrix_digest=args.matrix_digest,
@@ -392,8 +369,6 @@ def _command_handoff(args: argparse.Namespace) -> int:
         source_date_epoch=args.source_date_epoch,
         run_id=args.run_id,
         source_ref=args.source_ref,
-        ports_repo=args.ports_repo,
-        ports_ref=args.ports_ref,
     )
     _write_json(Path(args.output), handoff)
     return 0
@@ -405,7 +380,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     record_parser = subparsers.add_parser("record")
     record_parser.add_argument("--pkg-version", required=True)
     record_parser.add_argument("--source-sha", required=True)
-    record_parser.add_argument("--ports-sha", required=True)
     record_parser.add_argument("--matrix-row", required=True)
     record_parser.add_argument("--source-date-epoch", required=True, type=int)
     record_parser.add_argument("--dependency-builder", required=True)
@@ -417,7 +391,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     handoff_parser.add_argument("--route-matrix", required=True)
     handoff_parser.add_argument("--results-dir", required=True)
     handoff_parser.add_argument("--source-sha", required=True)
-    handoff_parser.add_argument("--ports-sha", required=True)
     handoff_parser.add_argument("--tools-sha", required=True)
     handoff_parser.add_argument("--matrix-sha", required=True)
     handoff_parser.add_argument("--matrix-digest", required=True)
@@ -425,8 +398,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     handoff_parser.add_argument("--source-date-epoch", required=True, type=int)
     handoff_parser.add_argument("--run-id", required=True)
     handoff_parser.add_argument("--source-ref", default="")
-    handoff_parser.add_argument("--ports-repo", default="")
-    handoff_parser.add_argument("--ports-ref", default="")
     handoff_parser.add_argument("--output", required=True)
     handoff_parser.set_defaults(handler=_command_handoff)
     args = parser.parse_args(argv)

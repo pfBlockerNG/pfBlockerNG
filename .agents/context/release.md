@@ -21,9 +21,10 @@ Stable, Testing, Edge may share release line. For prerelease tag: `Z == 0` selec
 
 Nightly independent of Stable, Testing, Edge. Every scheduled or manual invocation builds one snapshot. Use UTC `YYYYMMDDHHMMSS.<7-character source SHA>`. Failed runs stay failed; dispatch another when wanted. No counter, deduplication, or durable state exists. Identity include:
 
-- source SHA;
-- FreeBSD-ports SHA; and
+- source SHA; and
 - matrix/dependency digest.
+
+Nightly builds from `packaging/` and pins no FreeBSD-ports commit (#4322).
 
 Ports recipe static: publication must not make routine version commit. Nightly have no target final, no PORTEPOCH. Timestamped Nightly versions intentionally outrank semantic releases; reverse movement = explicit repo-qualified downgrade, never inferred fallback.
 

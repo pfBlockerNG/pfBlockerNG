@@ -336,12 +336,11 @@ def validate_nightly_version(value: object, *, source_sha: str | None = None) ->
     return value
 
 
-def combined_nightly_input_digest(source_sha: str, ports_sha: str, input_digest: str) -> str:
+def combined_nightly_input_digest(source_sha: str, input_digest: str) -> str:
     """Return deterministic provenance digest for downstream build annotations."""
     _validate_source_sha(source_sha)
-    _validate_source_sha(ports_sha, name="ports_sha")
     _validate_digest(input_digest)
-    payload = "\0".join((source_sha, ports_sha, input_digest)).encode("ascii")
+    payload = "\0".join((source_sha, input_digest)).encode("ascii")
     return hashlib.sha256(payload).hexdigest()
 
 

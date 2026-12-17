@@ -38,7 +38,7 @@ Each tagged release emit one native `.pkg` source asset per build-role matrix ro
 
 Nightly is untagged and independent. Creates no GitHub Release or release notes. Every scheduled or manual invocation builds one snapshot. Version = preparation time in UTC, down to seconds, then the first seven characters of the source commit: `YYYYMMDDHHMMSS.<7-character source SHA>`. Failed runs remain failed; dispatch another run when wanted. No counter, deduplication, recovery ledger, or durable Nightly state exists.
 
-Nightly identity include source SHA, FreeBSD-ports SHA, matrix/dependency digest. Ports recipe stay static: no routine version commit, no target final, no PORTEPOCH. Reverse movement need explicit repo-qualified downgrade; no branch or suffix inference may select one.
+Nightly identity include source SHA, matrix/dependency digest; Nightly pin no FreeBSD-ports commit (#4322). Ports recipe stay static: no routine version commit, no target final, no PORTEPOCH. Reverse movement need explicit repo-qualified downgrade; no branch or suffix inference may select one.
 
 ## Package order
 
@@ -53,7 +53,7 @@ Edge and Nightly use exact package version emitted by their selected channel con
 ## Inputs and provenance
 
 Caller select source line before generation. Stable, Testing, Edge get their configured `release/X.Y`; Nightly get explicit pinned source SHA. Source identity immutable and exact.
-Every generated artifact record source SHA, FreeBSD-ports SHA, matrix/dependency digest. Immutable input digest also bind one trusted-tools commit SHA and one pinned `ci-metadata` commit SHA used for both BUILD and ROUTE rows.
+Every generated artifact record source SHA and matrix/dependency digest; Stable, Testing, Edge records also carry FreeBSD-ports SHA of their recipe. Immutable input digest also bind one trusted-tools commit SHA and one pinned `ci-metadata` commit SHA used for both BUILD and ROUTE rows.
 Missing, malformed, conflicting, or changed observations fail closed before mutation.
 
 Branch-independent workflow in `.github/workflows/nightly.yml` uses the same pinned-input path for scheduled and manual runs. Scheduled runs need repository variable `NIGHTLY_SOURCE_REF`; manual runs need `source_ref`. Workflow pins inputs, derives the version directly, builds, validates the same-run handoff, and publishes the catalogue. It stores no cross-run state and does not create a tag or Release or mutate the FreeBSD-ports tree.

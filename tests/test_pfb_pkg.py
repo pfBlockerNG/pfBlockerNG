@@ -158,6 +158,46 @@ def test_dependency_builder_requires_exact_well_formed_fields(malformed: dict[st
         pfb_pkg.validate_dependency_builder(malformed)
 
 
+def _nightly_record() -> dict:
+    record = _record(
+        channel="nightly",
+        release_line="nightly",
+        classification="nightly",
+        source_tag=None,
+        canonical_package_version=f"20260804120000.{'a' * 7}",
+        native_recipe_identity="pfSense-pkg-pfBlockerNG-nightly",
+    )
+    record.pop("freebsd_ports_sha")
+    record["build_input_digest"] = pfb_pkg.build_input_digest(record)
+    return record
+
+
+def test_nightly_build_record_names_no_ports_commit() -> None:
+    """Nightly builds from packaging/, so its record carries no FreeBSD-ports SHA (#4322)."""
+    record = _nightly_record()
+
+    assert pfb_pkg.validate_build_record(record) == record
+
+
+def test_release_build_record_still_requires_its_ports_commit() -> None:
+    """Stable, Testing and Edge build from their ports recipe and keep naming it."""
+    record = _record()
+    record.pop("freebsd_ports_sha")
+    record["build_input_digest"] = pfb_pkg.build_input_digest(record)
+
+    with pytest.raises(pfb_pkg.PkgError, match=r"missing=\['freebsd_ports_sha'\]"):
+        pfb_pkg.validate_build_record(record)
+
+
+def test_nightly_build_record_with_a_ports_commit_still_validates() -> None:
+    """Nightly packages built before #4322 removed the field stay readable."""
+    record = _nightly_record()
+    record["freebsd_ports_sha"] = "b" * 40
+    record["build_input_digest"] = pfb_pkg.build_input_digest(record)
+
+    assert pfb_pkg.validate_build_record(record) == record
+
+
 @pytest.mark.parametrize("ports_sha", ["B" * 40, "b" * 39, "b" * 41, "g" * 40, "b" * 64])
 def test_build_record_requires_exact_lowercase_40_hex_ports_sha(ports_sha: str) -> None:
     record = _record(freebsd_ports_sha=ports_sha)

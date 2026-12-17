@@ -9,8 +9,6 @@ from scripts import release_version as rv
 SOURCE_A = "a" * 40
 SOURCE_B = "b" * 64
 SOURCE_MIXED = ("0123abcdef" * 4)[:40]
-PORTS_A = "c" * 40
-PORTS_B = "d" * 64
 MATRIX_A = "e" * 64
 MATRIX_B = "f" * 64
 
@@ -48,12 +46,12 @@ def test_nightly_version_must_name_the_pinned_source() -> None:
 
 
 def test_combined_input_digest_is_deterministic_and_changes_for_any_component() -> None:
-    digest = rv.combined_nightly_input_digest(SOURCE_A, PORTS_A, MATRIX_A)
-    assert digest == rv.combined_nightly_input_digest(SOURCE_A, PORTS_A, MATRIX_A)
+    """Nightly names no FreeBSD-ports commit (#4322): the digest binds the source and the matrix inputs."""
+    digest = rv.combined_nightly_input_digest(SOURCE_A, MATRIX_A)
+    assert digest == rv.combined_nightly_input_digest(SOURCE_A, MATRIX_A)
     assert len(digest) == 64 and digest == digest.lower()
-    assert digest != rv.combined_nightly_input_digest(SOURCE_B, PORTS_A, MATRIX_A)
-    assert digest != rv.combined_nightly_input_digest(SOURCE_A, PORTS_B, MATRIX_A)
-    assert digest != rv.combined_nightly_input_digest(SOURCE_A, PORTS_A, MATRIX_B)
+    assert digest != rv.combined_nightly_input_digest(SOURCE_B, MATRIX_A)
+    assert digest != rv.combined_nightly_input_digest(SOURCE_A, MATRIX_B)
 
 
 def test_edge_snapshot_generation_is_removed() -> None:
