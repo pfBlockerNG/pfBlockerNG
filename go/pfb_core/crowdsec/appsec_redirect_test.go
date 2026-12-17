@@ -48,3 +48,22 @@ func TestAppSecRedirectIsAFailureAndIsNotFollowed(t *testing.T) {
 		})
 	}
 }
+
+// A redirect's own body is no verdict either (#4814): the failure action applies whatever action it names.
+func TestAppSecRedirectBodyIsNoVerdict(t *testing.T) {
+	for action, mode := range map[string]string{"allow": "deny", "ban": "passthrough"} {
+		t.Run(action, func(t *testing.T) {
+			appSec := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Location", "http://127.0.0.1:1/")
+				w.WriteHeader(http.StatusFound)
+				_, _ = w.Write([]byte(`{"action":"` + action + `"}`))
+			}))
+			defer appSec.Close()
+			c := newAppSecClient(appSec.URL, "appsec-key", 5*time.Second, mode, nil)
+			dec, err := c.evaluate(context.Background(), netip.MustParseAddr("203.0.113.5"), httpRequest{method: "GET", url: "/"})
+			if want := map[string]string{"deny": "ban", "passthrough": "bypass"}[mode]; err == nil || dec.Remediation != want {
+				t.Errorf("a 302 naming %q, failure action %s: remediation %q, error %v; want %q and an error", action, mode, dec.Remediation, err, want)
+			}
+		})
+	}
+}
