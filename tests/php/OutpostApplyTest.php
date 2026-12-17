@@ -674,6 +674,29 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame(['last_start' => 100, 'last_end' => 200], $r['passStatus'], 'the earlier Update\'s timing stands');
 	}
 
+	/**
+	 * Issue #4798: pfB-DNS is a service apart from the Update. An apply with pfB-DNS serving and Resolver addresses whose automatic VIP
+	 * no row backs runs no pfB-DNS step: no start check (pfb_dns_proxy_ensure_running()), and no Resolver VIP or advertisement write (the save, the HA receive and the
+	 * maintenance keep those).
+	 */
+	public function testTheApplyRunsNoPfbDnsServiceStep(): void
+	{
+		$gen = 'installedpackages/pfblockerng/config/0';
+		$apply = ['config' => ["{$gen}/enable_cb" => 'on', 'installedpackages/pfblockerngdns/config/0/pfb_dns' => 'on', 'unbound/enable' => '',
+			'unbound/python_script' => '', "{$gen}/pfb_dns_listen_vip" => 'on', "{$gen}/pfb_dns_listen_interface" => 'lan', "{$gen}/pfb_dns_listen_vip4" => 'auto',
+			"{$gen}/pfb_dns_listen_auto4" => '192.0.2.53'],
+			'apply' => ['request' => self::request([], ['scope' => 'dnsbl']), 'proxyRunning' => TRUE]];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertStringNotContainsString('pfB-DNS:', $r['log'], 'no start check');
+		$this->assertSame([], array_values(array_filter(array_map(static fn (mixed $call): string => is_array($call) ? (string) ($call[0] ?? $call['desc'] ?? '') : (string) $call,
+			$r['writeConfig']), static fn (string $desc): bool => str_contains($desc, 'auto-VIP') || str_contains($desc, 'listener advertisements'))),
+			'no Resolver VIP or advertisement write');
+		$this->assertSame([], array_values(array_filter(array_column($r['notices'], 'notice'), static fn (string $notice): bool => str_contains($notice, 'pfB-DNS'))),
+			'no startup notice: nothing judged what pfB-DNS serves');
+	}
+
 	/** The DNS step hands the DNS-redirect and DoT/DoQ writers its mode, in that order: with DNSBL off each removes its rows. */
 	public function testTheDnsStepHandsBothWritersItsModeInTodaysOrder(): void
 	{
