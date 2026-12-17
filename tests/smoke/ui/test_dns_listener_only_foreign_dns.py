@@ -46,6 +46,9 @@ def test_listener_only_mode_saves_without_rewriting_foreign_dhcp_or_ra_dns(
     core_hash = "hash('sha256', serialize([config_get_path('dhcpd', NULL), config_get_path('dhcpdv6', NULL)]))"
     try:
         _put(smoke_vm, "virtualip/vip", [*(originals["virtualip/vip"] or []), vip])
+        # _put() configures no interface, and the save serves the VIP: an address the box lacks is a real problem
+        alias = smoke_vm.ssh(f"ifconfig lo0 inet {vip['subnet']}/32 alias")
+        assert alias.returncode == 0, alias.stderr
         # The scope keeps the box's own pool: the saves that add the VIP regenerate the DHCP server, and pfSense files a
         # notice for an enabled scope without a valid pool
         lan = (originals["dhcpd"] or {}).get(helpers.IPV6_LOCAL_IFACE, {})
@@ -113,6 +116,7 @@ def test_listener_only_mode_saves_without_rewriting_foreign_dhcp_or_ra_dns(
         print(f"LISTENER_ONLY_OWN_DNS removed servers={actual}")
         assert actual == [own_address], "removing package VIPs removed an original DNS address"
     finally:
+        smoke_vm.ssh(f"ifconfig lo0 inet {vip['subnet']} -alias")
         for path, value in originals.items():
             _put(smoke_vm, path, value)
     left = {

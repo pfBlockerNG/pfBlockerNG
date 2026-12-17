@@ -33,7 +33,7 @@ from .test_smoke_dns_gateway import gateway_on as gateway_on
 from .test_smoke_dns_gateway import go_toolchain as go_toolchain
 from .test_smoke_dns_gateway import gw as gw
 from .test_smoke_dns_gateway import probe_binary as probe_binary
-from .test_smoke_dns_proxy import _php_ok, _set_proxy_toggle, _sh
+from .test_smoke_dns_proxy import _php_ok, _serve_saved_dns, _set_proxy_toggle, _sh
 
 if TYPE_CHECKING:
     from .conftest import _StubDnsServer
@@ -82,6 +82,7 @@ def _standalone(gw: Gateway, stub: _StubDnsServer) -> Iterator[None]:
     vm = gw.vm
     _set_mode(vm, "standalone")
     try:
+        _serve_saved_dns(vm)
         h.reload(vm, "updatednsbl", wait_unbound=False)
         h.wait_until(lambda: not _unbound_running(vm), timeout=90.0, interval=2.0, what="Core stops Unbound")
         h.wait_until(lambda: _answered_by_stub(gw, stub), timeout=90.0, interval=3.0, what="pfB-DNS forwards itself")
@@ -89,6 +90,7 @@ def _standalone(gw: Gateway, stub: _StubDnsServer) -> Iterator[None]:
     finally:
         _set_mode(vm, "unbound")
         _set_proxy_toggle(vm, True)
+        _serve_saved_dns(vm)
         h.reload(vm, "updatednsbl", wait_unbound=False)
         h.wait_until(lambda: _unbound_running(vm), timeout=120.0, interval=2.0, what="Unbound back in Unbound mode")
         h.wait_unbound_ready(vm)
@@ -133,6 +135,7 @@ def test_standalone_answers_with_unbound_stopped_and_turning_pfb_dns_off_brings_
         assert _answered_by_stub(gw, stub_dns), "pfB-DNS answers through the System server"
 
         _set_proxy_toggle(vm, False)
+        _serve_saved_dns(vm)
         h.reload(vm, "updatednsbl", wait_unbound=False)
         h.wait_until(lambda: _unbound_running(vm), timeout=120.0, interval=2.0, what="Unbound comes back")
         h.wait_unbound_ready(vm)
