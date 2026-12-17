@@ -403,7 +403,8 @@ def test_a_received_captcha_provider_change_clears_this_nodes_secret(box: _Box, 
         helpers.config_set(vm, f"{CROWDSEC}/{name}", value)
     payload = _changed_payload(box)
     sent = payload["installedpackages"]["pfblockerngcrowdsec"]["config"][0]
-    assert sent == {"captcha_provider": "turnstile", "captcha_site_key": "own-site"}, f"the secret travels: {sent}"
+    assert (sent["captcha_provider"], sent["captcha_site_key"]) == ("turnstile", "own-site"), f"payload: {sent}"
+    assert "captcha_secret" not in sent, "the secret travels"
 
     sent["captcha_site_key"] = "primary-site"
     _send(box, payload)

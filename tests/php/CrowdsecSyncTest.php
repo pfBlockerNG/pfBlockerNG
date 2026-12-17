@@ -236,12 +236,11 @@ final class CrowdsecSyncTest extends TestCase
 	/** @return iterable<string,array{array<string,mixed>,array<string,string>,string}> payload's captcha keys, receiver's own, provider after */
 	public static function providerChanges(): iterable
 	{
-		$own = static fn (string $provider): array => ['captcha_provider' => $provider] + self::CAPTCHA;
 		yield 'another provider'                           => [['captcha_provider' => 'hcaptcha', 'captcha_site_key' => 'SENDER-site'], self::CAPTCHA, 'hcaptcha'];
 		yield 'none'                                       => [['captcha_provider' => '', 'captcha_site_key' => ''], self::CAPTCHA, ''];
 		yield 'none, as an empty element'                  => [['captcha_provider' => [], 'captcha_site_key' => []], self::CAPTCHA, ''];
 		yield 'a sender that stores no provider'           => [[], self::CAPTCHA, ''];
-		yield 'a provider where the receiver had none'     => [['captcha_provider' => 'hcaptcha', 'captcha_site_key' => 'SENDER-site'], $own(''), 'hcaptcha'];
+		yield 'a provider where the receiver had none'     => [['captcha_provider' => 'hcaptcha', 'captcha_site_key' => 'SENDER-site'], ['captcha_provider' => ''] + self::CAPTCHA, 'hcaptcha'];
 	}
 
 	#[DataProvider('providerChanges')]
