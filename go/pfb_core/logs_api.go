@@ -19,6 +19,7 @@ type logFiles struct {
 	logDir, dbDir, ccDir string
 	asnTable             string // the ASN table the Update loop writes (--asn-table), which SearchASN reads
 	geoipDir             string // the GeoIP and the ASN databases, which GeoLookup reads
+	cleared              func() // told after a log was emptied; nil without an event log
 }
 
 // logType is one type of the Logs page: its folder and the files it offers, exact names or name suffixes.
@@ -281,6 +282,9 @@ func (l *logFiles) wrap(methods map[string]method) {
 			}
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return nil, newError(codeUnavailable, "the file cannot be emptied: "+err.Error())
+			}
+			if l.cleared != nil {
+				l.cleared()
 			}
 		} else if err := syscall.Unlink(path); err != nil && !errors.Is(err, fs.ErrNotExist) { // a file or a link, never a folder
 			return nil, newError(codeUnavailable, "the file cannot be removed: "+err.Error())

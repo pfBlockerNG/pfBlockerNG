@@ -8,8 +8,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 )
 
-// The logs' GeoIP column (#4322): the country's ISO code, "" for an address the database does not hold or
-// a host that is not an address.
+// The country's ISO code (#4322), "" for an address the database does not hold or a host that is not an address.
 func TestCountryIsTheISOCodeTheDatabaseHolds(t *testing.T) {
 	const db = "../dns/decider/testdata/GeoLite2-Country-Test.mmdb"
 	for ip, want := range map[string]string{"2.125.160.216": "GB", "2001:218::1": "JP", "10.0.0.1": "", "bogus": ""} {

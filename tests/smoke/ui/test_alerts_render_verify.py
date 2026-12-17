@@ -29,8 +29,9 @@ wire.
 Cherry-pick constraint: this module drives the page over HTTP and seeds
 fixtures only via raw file writes and generic ``config_get_path`` calls
 -- it never calls a PHP function PR #825 introduced (``pfb_dnsbl_prefetch``,
-``pfb_ip_render_query``, …), so it applies
-cleanly to a base commit that predates that PR.
+``pfb_ip_render_query``, …), so it applied
+cleanly to a base commit that predates that PR. Since issue #4725 it seeds the
+firewall logs in Core's folder, so it compares commits from that one on.
 
 Corrections vs. the original brief (verified against the CURRENT source,
 CLAUDE.md "follow the code"):
@@ -815,6 +816,7 @@ def render_diff_state(smoke_vm: helpers.SmokeVM, webui: WebUI) -> Iterator[dict[
 
         try:
             errors.extend(_restore_seeded_files(vm, seeded_backups))
+            helpers.reread_lists(vm)
         except Exception as exc:
             errors.append(f"restore seeded files raised unexpectedly: {exc}")
 

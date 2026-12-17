@@ -125,6 +125,16 @@ final class AlertsIpAttributionTest extends TestCase
 		$this->assertSame('pfB_New_v4', self::now(self::row())[3]);
 	}
 
+	/** Several alias tables can hold one entry, as an aggregate and a group do: the last by name is shown, in whatever order a folder has them. */
+	public function testOfTheAliasTablesWithTheEntryTheLastByNameIsShown(): void
+	{
+		foreach (['Z', 'M', 'A', 'Q', 'B', 'Y', 'C', 'K'] as $name) {
+			file_put_contents("{$this->dir}/pfB_{$name}_v4.txt", "192.0.2.0/25\n");
+		}
+		$this->answers['192.0.2.11'] = ['listed' => FALSE, 'feed' => 'New_Feed_v4', 'entry' => '192.0.2.0/25'];
+		$this->assertSame('pfB_Z_v4', self::now(self::row())[3]);
+	}
+
 	public function testThePagesRowsAreAskedAboutInOneCall(): void
 	{
 		$rows = [self::row(), self::row(), self::row([7 => '192.0.2.12']), self::row([3 => 'pass'])];

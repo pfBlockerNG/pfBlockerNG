@@ -59,6 +59,7 @@ def exact_ip_block_log(smoke_vm: SmokeVM) -> Iterator[None]:
         assert moved.returncode == 0, f"failed to back up {IP_BLOCK_LOG}: {moved.stderr!r}"
 
     try:
+        helpers.ensure_core_log(vm, IP_BLOCK_LOG)
         written = subprocess.run(
             vm.ssh_argv("tee", IP_BLOCK_LOG),
             input="".join(_ip_row(ip, hostname) for ip, hostname in CASES),

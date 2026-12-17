@@ -1181,8 +1181,8 @@ def test_pfb_dns_without_dnsbl_logs_replies_for_the_client_only_while_dns_reply_
     Given pfB-DNS on and DNSBL off and applied, and DNS Reply Logging switched on and applied,
     Then pfB-DNS applies no DNSBL module and reply logging; a LAN client's query for a name nobody asked before is
       answered by the upstream, and dns_reply.log gains one row (type reply, A, A, a TTL, the name, the CLIENT's
-      address, the upstream's answer) which Core copies into unified.log, the log Reports and Stats
-      read; dnsbl.log gains none;
+      address, the upstream's answer) which Core copies into unified.log, the log of the Unified
+      view; dnsbl.log gains none;
     When DNS Reply Logging is switched off and applied,
     Then pfB-DNS applies no reply logging, a second new name is answered the same way, and neither log has a row
       for it (checked after the answer and Unbound's own query log both name the query: the proxy had finished with it).

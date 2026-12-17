@@ -65,7 +65,7 @@ IP feature logs and `unified.log` used to embed ASN metadata as single pipe-deli
 
 ## Read path — the Alerts page
 
-Landing view defaults to **Unified** (`pfbpageload` default `'unified'`) with 200 entries (`pfbunicnt`); classic Alerts view renders four tables (DNSBL + Block + Permit + Match, 25 entries each); page auto-refreshes every 60 s (`alertrefresh` default on). Each table render does `tail -r <log> > <log>.rev` (full on-disk copy), then walks reversed file with `fgetcsv`, feeding each line to converter:
+Landing view defaults to **Unified** (`pfbpageload` default `'unified'`) with 200 entries (`pfbunicnt`); classic Alerts view renders four tables (DNSBL + Block + Permit + Match, 25 entries each); page auto-refreshes every 60 s (`alertrefresh` default on). Each table render copies the log from Core to a private temporary file, then walks it newest first (`tail -r` through a pipe) with `fgetcsv`, feeding each line to converter:
 
 - `convert_dnsbl_log()` — DNSBL rows. Renders row's own logged fields (group@6, feed@8) directly — no external lookup, no re-check. Also decides whitelist/exclusion/unlock icons (`dnsbl_whitelist_type()`).
 - `convert_dns_reply_log()` — DNS-reply rows. String work only; cheap.
@@ -98,8 +98,7 @@ A row Core cannot be asked about renders as it was logged.
 
 Page level:
 
-- one full `tail -r` log copy per table per load;
-- Unified loop reads reversed log to EOF even after all row limits filled (converters no-op, but `fgetcsv` still parses every remaining line);
+- one full log copy per log per load (`pfb_core_log()`);
 - DNSBL and DNS Reply Stats aggregate enabled categories, physical-line totals and hourly timeline buckets in one streaming pass through `pfb_dns_stats()` (#3754). Unquoted rows use direct field splitting; any quoted record is read by PHP's native CSV parser, including embedded newlines. Totals follow raw physical boundaries even if the final quoted record is truncated. Domain/type and domain/IP consumers preserve commas within domains. Counts are sorted after aggregation, and repeated hours are combined even when log rows are out of order. Aggregation counts records in bounded batches (at most 1024 records or 512 KiB of raw log) and merges per-value frequencies; results are unchanged (#3766).
 - Requested domain-suffix categories count each row at its deepest eligible selected depth, then propagate distinct bucket frequencies to shallower selected depths (#3759). This avoids repeated per-row suffix aggregation without caching domains or discarding history.
 - IP stat views retain their per-category `cut|sort|uniq|sed` pipelines. Their total is computed once with `pfb_count_lines()`, not once per category.

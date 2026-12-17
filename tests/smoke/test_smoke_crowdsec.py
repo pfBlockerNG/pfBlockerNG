@@ -946,6 +946,8 @@ def test_a_drop_by_the_bouncers_rule_shows_in_alerts(bouncer: SmokeVM, engine: S
         _await(lambda: _tables(vm), _holds(banned), f"{banned} banned again after the reload")
         assert h.event_reader_pid(vm), "the Outpost reads no filter log"
         # Earlier tests' drops of the address are in the logs already: start from empty ones
+        for log in (h.IP_BLOCK_LOG, UNIFIED_LOG):
+            h.ensure_core_log(vm, log)
         _sh(vm, f"true > {h.IP_BLOCK_LOG} && true > {UNIFIED_LOG}")
         assert lookup not in gui.get(ALERTS_PAGE).text, f"before-state: no Alerts row links {lookup}"
 
@@ -962,7 +964,7 @@ def test_a_drop_by_the_bouncers_rule_shows_in_alerts(bouncer: SmokeVM, engine: S
         got = {(r[1], r[4], r[5], r[9], r[12], r[14], r[15], r[16]) for r in rows}
         assert got == {("177400402", "block", "4", banned, "out", "crowdsec_v4", "Unknown", "CrowdSec")}, rows
 
-        # Core writes unified.log, which the Alerts page's default view reads, after ip_block.log
+        # Core writes unified.log, which the Alerts page's default view reads, at about the same time as ip_block.log
         deadline = time.monotonic() + 30.0
         page = gui.get(ALERTS_PAGE).text
         while lookup not in page and time.monotonic() < deadline:

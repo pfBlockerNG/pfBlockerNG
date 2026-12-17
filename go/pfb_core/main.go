@@ -527,7 +527,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		clearStats = stats.counters(logger.Printf)
 	}
 	if logDir != "" && dbDir != "" {
-		(&logFiles{logDir: logDir, dbDir: dbDir, ccDir: countriesDir, asnTable: asnTable, geoipDir: geoipDir}).wrap(methods)
+		files := &logFiles{logDir: logDir, dbDir: dbDir, ccDir: countriesDir, asnTable: asnTable, geoipDir: geoipDir}
+		if events != nil {
+			files.cleared = events.Cleared
+		}
+		files.wrap(methods)
 	}
 	bouncerHost.wrap(methods)
 	var consume func([]firewall.Event)

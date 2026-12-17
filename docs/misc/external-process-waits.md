@@ -66,7 +66,7 @@ use the post-update hook.
 
 Nothing signals the apply's process group any more (PR #4025, issue #4022), so a service that remains in that group is not killed
 by Core stop, crash or cancellation. This includes native Kea DHCPv4 and DHCPv6 (started by pfSense `mwexec_bg()`, which does not
-leave the group), the firewall reload and the filter-log pipeline. The detach status below still determines what a strict caller
+leave the group), and the firewall reload. The detach status below still determines what a strict caller
 would kill.
 
 The rows below are installed pfSense 2.8.1-RELEASE source and manual findings, plus the controlled native observations named after

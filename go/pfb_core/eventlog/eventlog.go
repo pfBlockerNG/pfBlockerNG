@@ -57,6 +57,7 @@ type Log struct {
 	named    chan struct{}                     // closed once the platform's names are there
 	nameOnce sync.Once
 	stale    atomic.Bool   // the lists may be others than those read last
+	gone     atomic.Bool   // the row written last may not be in its log
 	kick     chan struct{} // something is queued
 
 	mu     sync.Mutex // guards what is queued
@@ -151,6 +152,9 @@ func (l *Log) SetNames(known platform.Firewall) {
 // countries' and the ET IQRisk categories.
 func (l *Log) ListsChanged() { l.stale.Store(true) }
 
+// Cleared says that a log was emptied, so the row a repeat counts for may be gone.
+func (l *Log) Cleared() { l.gone.Store(true) }
+
 // Hold runs trim, which rewrites the logs, while nothing is appended to them.
 func (l *Log) Hold(trim func() error) error {
 	l.files.Lock()
@@ -216,10 +220,10 @@ func (l *Log) take() {
 }
 
 // event writes a's row, its host named name. A repeat gets the row of the event it repeats again, marked, and is no event of its own in the
-// unified log. A repeat whose event's row is not the last one, as that of an event that waited for its name came between, is written as
-// an event: whoever reads a log counts a repeat for the row above it.
+// unified log. A repeat whose event's row is not the last one, as that of an event that waited for its name came between or the log was cleared, is
+// written as an event: whoever reads a log counts a repeat for the row above it.
 func (l *Log) event(a arrival, name string) {
-	repeat, mark := l.last.of == a.first, ",+"
+	repeat, mark := !l.gone.Swap(false) && l.last.of == a.first, ",+"
 	if !repeat {
 		l.last = l.attribute(a.event, name)
 		l.last.of = a.first
@@ -297,6 +301,9 @@ func (l *Log) flush() {
 			err = errors.Join(err, f.Close())
 		}
 		l.report(log, err)
+		if err != nil {
+			l.gone.Store(true)
+		}
 	}
 	clear(l.out)
 }

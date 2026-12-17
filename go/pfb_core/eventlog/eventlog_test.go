@@ -603,6 +603,41 @@ func TestALogThatCannotBeWrittenIsSaidOnce(t *testing.T) {
 	}
 }
 
+// A repeat counts for the row above it, so it gets a row of its own once that row is not in the log: the log was cleared, or could not be
+// written (#4725).
+func TestARepeatOfARowThatIsNotThereIsARowOfItsOwn(t *testing.T) {
+	for name, lose := range map[string]func(*rig){
+		"cleared": func(r *rig) {
+			r.Events([]firewall.Event{block("192.0.2.1", 1)})
+			r.rows("ip_block.log", 1)
+			if err := r.Hold(func() error { return os.Truncate(filepath.Join(r.dir, "ip_block.log"), 0) }); err != nil {
+				r.t.Fatal(err)
+			}
+			r.Cleared()
+		},
+		"not written": func(r *rig) {
+			if err := os.Mkdir(filepath.Join(r.dir, "ip_block.log"), 0o755); err != nil {
+				r.t.Fatal(err)
+			}
+			r.Events([]firewall.Event{block("192.0.2.1", 1)})
+			r.rows(unifiedLog, 1)
+			if err := r.Hold(func() error { return os.Remove(filepath.Join(r.dir, "ip_block.log")) }); err != nil {
+				r.t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := start(t, nil)
+			lose(r)
+			r.Events([]firewall.Event{block("192.0.2.1", 1), block("192.0.2.1", 1)})
+			rows := r.rows("ip_block.log", 2)
+			if got := column(rows, 22); !slices.Equal(got, []string{"+", "-"}) || len(r.lines(unifiedLog)) != 2 {
+				t.Errorf("marks %q, unified %q: want the first repeat to be a row of its own in both logs", got, r.lines(unifiedLog))
+			}
+		})
+	}
+}
+
 // The pages' checks and the writer read one index of the lists (#4725), while Updates publish new ones; -race sees them apart.
 func TestRowsAreCheckedWhileEventsAreWritten(t *testing.T) {
 	r := start(t, nil)

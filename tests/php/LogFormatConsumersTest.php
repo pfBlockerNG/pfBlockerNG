@@ -71,7 +71,7 @@ final class LogFormatConsumersTest extends TestCase
 	public function testDayBucketCutFieldSelectionGroupsIsoLinesByDate(): void
 	{
 		$source = $this->codeSource(self::ALERTS_PHP);
-		$needle = "{\$pfb['grep']} -E '^[0-9]{4}-' | cut -d ' ' -f1 | uniq -c";
+		$needle = "{\$pfb['grep']} -E '^[0-9]{4}-' | cut -d ' ' -f1 | {\$su_cmd}";
 		$this->assertStringContainsString($needle, $source, "pfblockerng_alerts.php's day-bucket cut changed -- update this oracle");
 		$this->assertStringNotContainsString("cut -d ' ' -f1-2", $source, 'the OLD 3-token field selection must be gone');
 

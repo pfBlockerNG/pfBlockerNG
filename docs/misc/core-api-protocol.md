@@ -1321,7 +1321,7 @@ clients' names are platform facts and not part of an event.
 
 On pfSense the sender is the Outpost, started with `--filter-log <path>` (`go/pfb_outpost/filterlog.go`). The Outpost:
 
-- **Follows the log** from the end it has when the Outpost starts, looking every second. After a rotation it reads the old file on until
+- **Follows the log** from the end it has when the Outpost starts, looking every second, or as soon as a slower look or call ends. After a rotation it reads the old file on until
   syslogd has written to the new one. A log that appears later, or was emptied, is read from its start. It starts no `tail` or `clog`.
   Three cases lose lines without counting them: a log that is emptied and grows past its old length between two looks, one that is
   emptied before a look has read all of it, and a file that is rotated away a second time before it was looked at. If syslogd changes files

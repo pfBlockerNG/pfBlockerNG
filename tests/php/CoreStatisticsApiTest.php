@@ -45,7 +45,7 @@ final class CoreStatisticsApiTest extends TestCase
 	{
 		$GLOBALS['pfb'] = $this->prior;
 		$GLOBALS['config'] = [];
-		unset($GLOBALS['pfb_test_core_call'], $GLOBALS['pfb_test_config_read_hook']);
+		unset($GLOBALS['pfb_test_core_call'], $GLOBALS['pfb_test_core_body'], $GLOBALS['pfb_test_config_read_hook']);
 		rmdir_recursive($this->dir);
 		$this->sweepPlantedShims();
 	}

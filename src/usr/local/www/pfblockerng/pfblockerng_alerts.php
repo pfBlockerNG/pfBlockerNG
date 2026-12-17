@@ -1782,13 +1782,14 @@ if ($alert_summary) {
 		}
 	} else {
 		// #3773: a range window is copied once to a private temp file that every pipeline below reads;
-		// 'max' reads the whole log. A copy that fails for a log that exists (full /tmp) is logged,
+		// 'max' reads the whole log. A copy that fails for a log that exists (full /tmp) is logged and shown,
 		// then reads as an absent log; a valid empty window is not a failure.
 		$stats_log = pfb_core_log($alert_log, $log_error);
 		if ($stats_since !== NULL && $stats_log !== '') {
 			$window_log = pfb_stats_window_log($stats_log, $stats_since);
 			if ($window_log === NULL) {
 				pfb_logger("\npfblockerng_alerts: Stats time-window copy of [ {$alert_log} ] FAILED; this view shows no events\n", 2);
+				$log_error = gettext('The selected time range of this log could not be copied, so no events are shown');
 			}
 			$stats_log = $window_log ?? '';
 		}
@@ -1821,12 +1822,13 @@ if ($alert_summary) {
 						// ISO date/time has 1 space token (not the old 3-token
 						// 'M j H:i:s'); the day bucket is the date field alone.
 						// issue #1057: grep skips pre-ISO legacy lines (no digit-year prefix).
-						exec("{$lc_bytes}{$cut_cmd} {$stats_log} | {$pfb['grep']} -E '^[0-9]{4}-' | cut -d ' ' -f1 | uniq -c 2>&1", $stats);
+						// Sorted: a row that waited for its host's name comes after later ones (#4725).
+						exec("{$lc_bytes}{$cut_cmd} {$stats_log} | {$pfb['grep']} -E '^[0-9]{4}-' | cut -d ' ' -f1 | {$su_cmd} 2>&1", $stats);
 						$stats = array_reverse($stats);
 						break;
 					case 'ipchart':
 						$chart_rows = [];
-						exec("{$lc_bytes}{$cut_cmd} {$stats_log} | cut -d ':' -f1 | uniq -c | {$chart_cmd} 2>&1", $chart_rows);
+						exec("{$lc_bytes}{$cut_cmd} {$stats_log} | cut -d ':' -f1 | {$su_cmd} | {$chart_cmd} 2>&1", $chart_rows);
 						foreach ($chart_rows as $chart_row) {
 							$split = strrpos($chart_row, ',');
 							if ($split !== FALSE) {

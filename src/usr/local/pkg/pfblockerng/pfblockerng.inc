@@ -8799,13 +8799,11 @@ function pfb_package_registration_restore(?string $xml_file = NULL): ?string {
  *    config.xml says, not the removal's view.
  * 2. Register the menu entry and services again (pfb_package_registration_restore(): the rest cannot work without it).
  * 3. Write Core's rc script, which pfSense unlinked.
- * 4. Write the DNSBL module's ini again from the stored settings when the proxy hosts the module, in 'enabled' mode: the
- *    removal's pass runs 'disabled', and nothing but a regenerated ini may carry that over.
- * 5. Start the proxy through its service, then wait for it (start_service() returns first): it keeps serving as it is when it
+ * 4. Start the proxy through its service, then wait for it (start_service() returns first): it keeps serving as it is when it
  *    survived. Start Core when it does not run. With DNSBL on, give the
  *    running Core the client-IP permission config.xml stores (pfb_metrics_client_apply()).
  *
- * Registration failed: the rc scripts and the ini are still written, nothing is started (a start through a service nothing
+ * Registration failed: the rc scripts are still written, nothing is started (a start through a service nothing
  * registers does nothing, and a proxy started past it could never be stopped by a retry), and the operator gets the command.
  *
  * Never throws: an error out of the hook would end pkg's DEINSTALL script with a status other than the abort's, and pkg
@@ -15452,6 +15450,7 @@ function pfb_ip_prefetch(array $asks): void {
 		exec("/usr/bin/find {$pfb['aliasdir']} -name '*.txt' -type f -exec {$pfb['grep']} -H -f " . escapeshellarg($file) . ' {} + 2>&1', $lines);
 	}
 	unlink($file);
+	sort($lines);	// find has no order: of the tables with one entry, the last by name counts
 	$alias = array();
 	foreach ($lines as $line) {	// file:entry
 		list($table, $entry) = array_pad(explode(':', $line, 2), 2, '');

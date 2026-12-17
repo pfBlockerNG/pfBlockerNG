@@ -1,5 +1,5 @@
 {
- "description": "issue #4724: recorded filter.log lines, the events the Outpost makes of them (#4723) and pfB-DNS's rows; the log files and the syslog lines are what pfb_daemon_filterlog() wrote for them (tests/php/FirewallEventsCorpusTest.php runs it), and what Core writes (go/pfb_core/eventlog).",
+ "description": "issue #4724: recorded filter.log lines, the events the Outpost makes of them (#4723) and pfB-DNS's rows; the log files and the syslog lines are what pfb_daemon_filterlog() wrote for them before #4725 removed it, and what Core writes (go/pfb_core/eventlog).",
  "timezone": "Europe/Madrid",
  "etHeader": "IQRisk",
  "rules": [

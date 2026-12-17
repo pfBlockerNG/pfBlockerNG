@@ -210,6 +210,23 @@ func TestClearLogEmptiesALogAndRemovesAListFile(t *testing.T) {
 	}
 }
 
+// The events' writer is told of a cleared log (#4725), but not of a removed list or of a clear that was refused.
+func TestClearLogTellsTheWriterOfAClearedLog(t *testing.T) {
+	r := newLogRig(t)
+	told := 0
+	(&logFiles{logDir: r.logDir, dbDir: r.dbDir, cleared: func() { told++ }}).wrap(r.methods)
+	r.write(t, filepath.Join(r.logDir, "ip_block.log"), "row\n")
+	r.write(t, filepath.Join(r.dbDir, "deny", "a_v4.txt"), "192.0.2.1\n")
+	_, _ = r.call(t, "ClearLog", `{"requestId":"r1","type":"corelogs","name":"no.log"}`)
+	_, _ = r.call(t, "ClearLog", `{"requestId":"r2","type":"denylogs","name":"a_v4.txt"}`)
+	if told != 0 {
+		t.Errorf("told %d times of no cleared log", told)
+	}
+	if _, err := r.call(t, "ClearLog", `{"requestId":"r3","type":"corelogs","name":"ip_block.log"}`); err != nil || told != 1 {
+		t.Errorf("told %d times, %v; want once", told, err)
+	}
+}
+
 func TestEveryLogTypeNamesAFolderOfCore(t *testing.T) {
 	l := &logFiles{logDir: "/l", dbDir: "/d", ccDir: "/c"}
 	for id, ty := range l.types() {

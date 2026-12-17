@@ -2601,8 +2601,8 @@ def test_ipv6_alert_external_host_attribution(
         ``pfblockerng_alerts.php`` ``convert_ip_log()`` chooses the external host
         by direction: for ``dir == 'in'`` the host is the SRC IP (``$fields[7]``),
         for ``dir == 'out'`` it is the DST IP (``$fields[8]``).  Core
-        classifies local IPv6 (issue #361) so the
-        FOREIGN endpoint is always the host and the LOCAL endpoint is the client.
+        writes the direction by the side the rule's table matched, so the
+        listed endpoint is the host and the other one is the client.
 
         This test seeds a synthetic IPv6 row for BOTH directions (parametrized),
         keeping the foreign address (``2001:db8:dead:beef::1``) as the external

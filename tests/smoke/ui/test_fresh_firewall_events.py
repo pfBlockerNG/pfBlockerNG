@@ -19,7 +19,7 @@ from .webui import row_containing
 if TYPE_CHECKING:
     from .webui import WebUI
 
-pytestmark = pytest.mark.ui_render
+pytestmark = [pytest.mark.ui_render, pytest.mark.ui_e2e]  # it stores a feed: the e2e guard restores the configuration
 
 ALERTS_PAGE = "/pfblockerng/pfblockerng_alerts.php"
 NAME = "uifresh4"
@@ -85,6 +85,6 @@ def test_a_blocked_packet_shows_on_every_page_attributed_to_its_feed(webui: WebU
         assert BLOCKED in stats and f"{NAME}_v4" in stats, "Reports counts the host and its feed"
 
         code, shown = _decode_load_body(_post_load(webui, _csrf(webui), helpers.IP_BLOCK_LOG).text)
-        assert code == "0" and ",".join(row[:4]) in shown and BLOCKED in shown, f"Logs page: code={code!r}"
+        assert code == "0" and ",".join(row) in shown.replace('"', ""), f"Logs page: code={code!r}"
     finally:
         helpers.reset(vm)
