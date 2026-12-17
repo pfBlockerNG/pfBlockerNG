@@ -982,3 +982,21 @@ func TestASaturatedPartBoundStillReadsThePart(t *testing.T) {
 		t.Fatalf("read with a saturated bound = %q, %v; want the part", b, err)
 	}
 }
+
+// A reload Core's TERM stopped is not launched, though no refill failed: Core still owes it.
+func TestAReloadStoppedByCoresTermIsNotLaunched(t *testing.T) {
+	hold, held := make(chan struct{}), make(chan struct{})
+	r := newApplyRig(t, func(r *applyRig) { r.core.hold, r.core.held = hold, held })
+	t.Cleanup(func() { close(hold) })
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
+	ctrl, wait := r.start(t, request("scheduled", []string{set(abuse, "42")}, `,"reload":true`))
+	<-held
+	if _, err := ctrl.Write([]byte{link.Term}); err != nil {
+		t.Fatal(err)
+	}
+	a := wait()
+	wantExit(t, a, 1)
+	if !strings.Contains(a.line, `"reloadLaunched":false`) {
+		t.Fatalf("the result line = %q; want reloadLaunched false", a.line)
+	}
+}

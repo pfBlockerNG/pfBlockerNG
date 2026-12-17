@@ -629,9 +629,9 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 	}
 	rep.IPChanged = &ipChanged
 	// On nftables the full refill of every set stands for pfSense's filter reload (owner, 2026-12-17): it is launched when no
-	// refill tried failed, and when it was not, nothing is reported applied (docs/misc/core-api-protocol.md, reloadLaunched).
+	// refill tried failed and TERM did not stop the apply; else nothing is reported applied (core-api-protocol.md).
 	if req.Reload {
-		launched := !refillFailed
+		launched := !refillFailed && ctx.Err() == nil
 		rep.ReloadLaunched = &launched
 		if !launched {
 			for _, a := range rep.Applied {

@@ -111,7 +111,8 @@ and the result line is still written. A hang-up is ignored, as on pfSense. The s
    cursor.
 6. Scope `ip` aside, the DNSBL statistics go to Core with `SaveDNSBLStats`: each group of the request's `dnsbl` as
    `DNSBL_<name>`, its entries and the apply's time, `active` the same names, `configured` null and no built-in row (the
-   Outpost holds no settings). Core deletes no row, and marks the built-in rows (IDN, TLD Allow, Regex) `disabled`. Statistics that are not saved fail the apply (exit 1). There is
+   Outpost holds no settings). Core deletes no row, and marks every row not in `active` (the built-in IDN, TLD Allow and
+   Regex rows, and a group no longer sent) `disabled`. Statistics that are not saved fail the apply (exit 1). There is
    no Resolver to reload.
 7. Each removal refills its set empty (a set nft does not hold is fine), deletes its file and forgets its cursor.
 8. Each changed set is refilled whole from its new body, as a `tables` refill is; then its cursor advances. A refill that
@@ -123,7 +124,8 @@ and the result line is still written. A hang-up is ignored, as on pfSense. The s
 
 **The reload.** On nftables a full refill of every set stands for pfSense's filter reload (owner, 2026-12-17). A request
 with `reload: true` sends no cursor, so every set is fetched whole and refilled, and the line says `reloadLaunched: true`
-when no refill it tried failed, else `false`, which fails every resource the apply would report applied.
+when no refill it tried failed and Core's TERM did not stop it, else `false`, which fails every resource the apply would
+report applied.
 Without `reload: true` the line has no `reloadLaunched`.
 
 **Not on this platform:** the expected-alias and table-limit checks (Andaru declares the sets and their rules, and no set
