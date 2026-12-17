@@ -1191,7 +1191,8 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 
 		// Issue #4706: the whitelist and the TLD Exclusion are settings; as their page's save does, the next Update applies
-		// them. That Update's build ends the temporary unlock of a domain the whitelist now covers (issue #1508).
+		// them. That Update's build ends the temporary unlock of a domain the whitelist now covers (issue #1508), unless a
+		// temporary lock above the domain keeps the unlock in force.
 		if ($dnsbl_changed) {
 			pfb_alerts_setting_saved('pfb_core_call');
 			$savemsg .= PFB_ALERTS_NEXT_UPDATE;
@@ -1310,7 +1311,8 @@ if (isset($_POST) && !empty($_POST)) {
 			case 'delete_ip':
 				// Issue #4706: a suppression is a setting. Removing one stores the
 				// customlist, and the next Update puts the entry's coverage back into
-				// the table; the page changes no table itself.
+				// the table, but for what another stored entry still suppresses; the
+				// page changes no table itself.
 				$ip	= trim($entry, "'");
 				$is_v6	= strpos($ip, ':') !== FALSE;
 				$family	= $is_v6 ? 6 : 4;

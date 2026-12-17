@@ -436,3 +436,12 @@ Pinning tests: `tests/php/LiveTableSnapshotTest.php`, `tests/php/LivePunchPlanTe
 `tests/smoke/ui/test_alerts.py` double-punch (v4+v6) and not-blocked-honesty e2e (executed red
 on the pre-fix tree and green on the fix, plus the pre-existing carve/relock suite on the final
 tip). Sibling unchecked-exec sites outside the punch path are tracked in issue #1505.
+
+## Amendment 2 (2026-12-17, issues #4706/#4770, PR #4775): the Alerts Suppression "+" stores a setting for the next Update
+
+Owner decision (2026-12-17): suppressions and Permit entries are settings. The Alerts Suppression "+" no longer punches the
+live table. It stores the exact host in the IPv4/IPv6 Suppression customlist, marks the change pending and tells Core, and the
+next Update carves it out through the update-time engine (Core's IP build, `go/pfb_core/ipset`). Removing a suppression from
+the Alerts row likewise only stores the customlist; the next Update rebuilds the table. The live punch of §3 and Amendment 1
+remains, for a temporary IP Unlock alone (Core's `iphole` job). The Suppression "+" still ends Core's temporary unlock of the
+address as exempt, so an address unlocked before the save stays open until that Update applies the suppression.

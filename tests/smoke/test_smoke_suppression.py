@@ -4,10 +4,9 @@ proof.
 
 Two independent mechanisms exist for the same set-subtraction invariant:
 
-* The **update-time engine** (this module): ``pfblockerng.sh suppress()``
-  (``iprange --except``, v4) and ``pfb_suppress_file_v6()`` (pure-PHP CIDR
-  set-diff, v6), wired into the alias-build loop and driven by a config
-  ``v4suppression``/``v6suppression`` entry + a reload.
+* The **update-time engine** (this module): Core's IP build (``go/pfb_core/ipset``,
+  ``Suppress()`` per family), which the Update runs from a config
+  ``v4suppression``/``v6suppression`` entry.
 * The **live punch** of a temporary IP Unlock (``pfb_live_punch_plan()``,
   ``tests/smoke/ui/test_alerts.py``'s ``test_ip_unlock_*`` tests): a DIFFERENT
   code path that mutates the live pf table directly, independent of any reload.
@@ -215,7 +214,7 @@ def _carved_only(lines: list[str], bare_hosts: tuple[str, ...]) -> list[str]:
 
 
 def test_suppression_v4_carves_containing_range_spares_sibling(deployed_vm: SmokeVM) -> None:
-    """The persisted v4 engine (``suppress()``, ``iprange --except``) carves a
+    """The persisted v4 engine (Core's ``ipset.Suppress()``) carves a
     live-loaded /16 down to covering CIDRs -- ADR-53 §4.1's headline acceptance
     requirement, proven via the update-time path.
 
@@ -291,9 +290,8 @@ def test_suppression_v4_carves_containing_range_spares_sibling(deployed_vm: Smok
 
 
 def test_suppression_v6_carves_containing_range_spares_sibling(deployed_vm: SmokeVM) -> None:
-    """The persisted v6 engine (``pfb_suppress_file_v6()``, pure-PHP CIDR
-    set-diff) carves a live-loaded /64 down to covering CIDRs -- v6 had NO
-    carve mechanism at all before ADR-53.
+    """The persisted v6 engine (Core's ``ipset.Suppress()``) carves a live-loaded /64
+    down to covering CIDRs -- v6 had NO carve mechanism at all before ADR-53.
 
     A trivial companion v4 Deny alias is injected alongside the v6 target to
     exercise the mixed-family case (see the module docstring: this used to be a

@@ -250,9 +250,11 @@ degraded), and a swap that panics keeps the last good one. There is no poll, no 
 manifest, no `ReportApplied` and no RAM-disk archive: the coreinput package, `--core-socket`, `--user` (Core runs as root
 until P3) and the `pfb_dns_proxy` rc service and its `pfb_dns.sh` dispatcher are gone. While it hosts pfB-DNS, Core runs a
 GC before each load and sets a soft memory limit of half the box's RAM, so a swap's two generations do not take the box.
-The settings the snapshot is built with (Regex List, the PSL policies and include-private, TLD Wildcard, TLD Allow and the
-regex cap) reach pfB-DNS only through a new snapshot. A DNSBL page save marks them pending and the next Update builds it;
-the save starts no Update (issue #4706, owner 2026-12-17, as on 3.3 and 4.0).
+A DNSBL page save marks its settings pending and tells Core; it starts no Update (issue #4706, owner 2026-12-17, as on 3.3
+and 4.0). What the build reads (Regex List, the PSL feed policies, TLD Wildcard, the regex cap) reaches pfB-DNS through the
+next Update's snapshot. What the snapshot file leaves to Core's settings (TLD Allow, the PSL private switches, noAAAA, the
+Group Policy bypass: `snapshot_file.go`) and the decision cache cap (`snapshot_host.go`) take effect when Core is told,
+before that Update.
 
 Boot (issue #4303): config.xml keeps the DNS Resolver on its Listen Port, so `rc.bootup` starts Unbound on 53 as pfSense
 always does, and the package stage starts Core, whose gateway takes 53 over at its first `ListenersUp` ("Boot: no DNS gap"
@@ -2080,15 +2082,16 @@ Deprecation line: `DEPRECATED: pfblockerng verb '<verb>' — use explicit reques
 CLI's stderr and in the main log. **Removal timeline:** the verbs keep working through the current major series;
 removal is targeted for a future **major** release (announced in its release notes).
 
-**Other entry points (#3977).** No entry point runs a PHP pass; each starts an Update through Core or runs Outpost apply code
-alone:
+**Other entry points (#3977).** No entry point runs a PHP pass; each starts an Update through Core, runs Outpost apply code
+alone, or stores a setting for the next Update:
 
 - The General and CrowdSec saves call `pfb_apply_update_start()`: a `StartUpdate` of `apply`. When Core does not start it,
   the change is marked pending and the page says why; a `conflict` says an Update is running and that a later one applies
   the change.
 - The DNSBL page's save and the Alerts page's settings edits (suppressions, Permit entries, DNSBL Whitelist, TLD Exclusion
-  and Custom_List entries) start no Update: they mark the change pending and tell Core, and the next Update applies it
-  (issue #4706, owner 2026-12-17).
+  and Custom_List entries) start no Update: they mark the change pending and tell Core, and the next Update applies what
+  the IP and DNSBL builds read (issue #4706, owner 2026-12-17). Settings the snapshot file leaves to Core's settings take
+  effect when Core is told (see "Core hosts pfB-DNS").
 - The Alerts page's temporary DNSBL unlocks are Core's (`GetTemporaryUnlocks`, `SetTemporaryUnlocks`); the page keeps no store
   of its own, and pfB-DNS takes a change on its next poll.
 - The Alerts page's temporary IP unlocks are Core's too (`GetTemporaryIPUnlocks`, `SetTemporaryIPUnlocks`, issue #1508): the
@@ -2432,7 +2435,7 @@ coverage. Remaining unchecked `pfctl` exec sites outside the punch path: issue #
 matches the covering suppression entry prefix-aware via `pfb_ip_suppressed_match()`
 (`pfblockerng_extra.inc` — longest prefix wins; also drives the suppressed-row icon detection),
 removes exactly that entry (either family, any mask) from the stored customlist; the next Update
-rebuilds the canonical set with its coverage blocked again. The legacy 255-sibling-host revert loop is gone
+rebuilds the canonical set, which blocks that coverage again unless another stored entry still suppresses it. The legacy 255-sibling-host revert loop is gone
 (nothing produces exploded state any more; pre-ADR-53 leftovers self-heal on the next reload).
 The `entry_delete` gate validates `PFB_FILTER_IP` (both families), and the Alerts suppression
 icons render for any Block/non-GeoIP row — v6 and broader-than-`/24` v4 rows included; the

@@ -6,8 +6,9 @@
 //
 // A settings change applies what lives outside the snapshot (the decision cache's size, the client
 // metrics authority, the GeoIP reader) as a restart would, and, like a restart, keeps what control commands hold (Held).
-// A setting that changes the build (Regex List, PSL policies, TLD Wildcard, TLD Allow, regexCap) reaches the tables
-// only through the next Update's snapshot: the page that saves one starts that Update.
+// A setting the build reads (Regex List, the PSL feed policies, TLD Wildcard, regexCap) reaches the tables only through the next
+// Update's snapshot; the page that saves one marks it pending and starts no Update (issue #4706). What the snapshot file leaves to
+// the settings (TLD Allow, the PSL private switches) is composed from them at each settings change.
 package decider
 
 import (
