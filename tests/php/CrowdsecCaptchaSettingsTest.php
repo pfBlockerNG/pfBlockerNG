@@ -28,10 +28,10 @@ final class CrowdsecCaptchaSettingsTest extends TestCase
 		$GLOBALS['config'] = $this->savedConfig;
 	}
 
-	private static function validate(array $over, string $storedSecret = self::SECRET): array
+	private static function validate(array $over, string $storedSecret = self::SECRET, string $storedProvider = 'turnstile'): array
 	{
 		return pfb_crowdsec_validate(array_replace(['lapi_url' => 'http://10.0.0.5:8080', 'log_level' => 'info', 'rules_all_interfaces' => 'on'], $over),
-		    '', ['wan'], $storedSecret);
+		    '', ['wan'], $storedSecret, $storedProvider);
 	}
 
 	public function testTheCaptchaSettingsAreRegisteredWithTheirSyncClass(): void
@@ -53,6 +53,17 @@ final class CrowdsecCaptchaSettingsTest extends TestCase
 		$out = self::validate(['captcha_provider' => 'recaptcha', 'captcha_site_key' => 'k', 'captcha_secret' => 'new-secret']);
 		$this->assertSame([], $out['errors']);
 		$this->assertSame('new-secret', $out['values']['captcha_secret']);
+	}
+
+	public function testAnotherProviderNeedsItsOwnSecretAndNeverGetsTheStoredOne(): void
+	{
+		$out = self::validate(['captcha_provider' => 'hcaptcha', 'captcha_site_key' => 'k', 'captcha_secret' => '']);
+		$this->assertCount(1, $out['errors'], 'the stored secret is Turnstile\'s: hCaptcha needs its own');
+		$this->assertSame('', $out['values']['captcha_secret']);
+
+		$out = self::validate(['captcha_provider' => '', 'captcha_site_key' => '', 'captcha_secret' => '']);
+		$this->assertSame([], $out['errors']);
+		$this->assertSame('', $out['values']['captcha_secret'], 'clearing the provider drops its secret');
 	}
 
 	public function testNoProviderNeedsNoKeys(): void

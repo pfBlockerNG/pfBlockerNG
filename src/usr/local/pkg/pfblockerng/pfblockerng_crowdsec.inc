@@ -139,15 +139,16 @@ function pfb_crowdsec_url_valid(string $url): bool {
 /**
  * Validate a Settings save (D2). The URL is sanitized once, here (pfb_sanitize_text(), issue #1723); the key and the tag are
  * checked as posted, so a control or format character or outer whitespace in either is refused, not stripped. A checkbox is on
- * only when posted as 'on'. An empty key field keeps $storedKey, and an empty captcha secret field $storedCaptchaSecret (#4767). No
- * message names the key or the secret.
+ * only when posted as 'on'. An empty key field keeps $storedKey, and an empty captcha secret field $storedCaptchaSecret while the
+ * provider stays $storedCaptchaProvider: another provider never gets its secret (#4767). No message names the key or the secret.
  *
  * @param array<string, mixed> $post the posted form
  * @param list<string> $interfaces this node's configured interfaces (get_configured_interface_with_descr() keys)
  * @return array{values: array<string, string>, errors: list<string>} the section's values to store (toggles 'on' or ''), and the
  *   input errors; values is to be stored only when errors is empty
  */
-function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces, string $storedCaptchaSecret = ''): array {
+function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces, string $storedCaptchaSecret = '',
+    string $storedCaptchaProvider = ''): array {
 	$errors = [];
 	// Narrower than the sanitize-at-ingestion rule: a stripped key or tag is a different value than the one typed, which D2 refuses
 	$raw = static fn (string $field): ?string => is_string($value = $post[$field] ?? '') ? $value : NULL;
@@ -227,7 +228,7 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 	$provider = $post['captcha_provider'] ?? '';
 	if (!is_string($provider) || ($provider !== '' && !isset(PFB_CROWDSEC_CAPTCHA_PROVIDERS[$provider]))) {
 		$errors[] = gettext('The captcha provider must be Cloudflare Turnstile, hCaptcha or Google reCAPTCHA.');
-		$provider = '';
+		$provider = $storedCaptchaProvider;
 	}
 	$values['captcha_provider'] = $provider;
 	$siteKey = $raw('captcha_site_key');
@@ -237,7 +238,7 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 	}
 	$values['captcha_site_key'] = $siteKey;
 	$secret = $raw('captcha_secret');
-	$values['captcha_secret'] = $storedCaptchaSecret;
+	$values['captcha_secret'] = $provider === $storedCaptchaProvider ? $storedCaptchaSecret : '';
 	if ($secret === NULL || ($secret !== '' && !preg_match(PFB_CROWDSEC_KEY_PATTERN, $secret))) {
 		$errors[] = gettext('The captcha secret must be 1 to 256 printable ASCII characters, without spaces.');
 	} elseif ($secret !== '') {

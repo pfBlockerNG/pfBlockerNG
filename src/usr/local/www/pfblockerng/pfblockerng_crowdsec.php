@@ -43,7 +43,7 @@ unset($pconfig['api_key'], $pconfig['captcha_secret']);
 $input_errors = array();
 if ($_POST && isset($_POST['save'])) {
 	$checked = pfb_crowdsec_validate($_POST, (string) $settings['api_key'], array_map('strval', array_keys($interfaces)),
-	    (string) $settings['captcha_secret']);
+	    (string) $settings['captcha_secret'], (string) $settings['captcha_provider']);
 	$input_errors = $checked['errors'];
 	if (!$input_errors) {
 		pfb_crowdsec_save($checked['values']);
