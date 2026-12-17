@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
 	"slices"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
@@ -40,17 +43,37 @@ func TestAFlushSentDuringALoadRunsAfterIt(t *testing.T) {
 		replaced <- err
 	})
 	<-loading
-	load := tablesTurn.Last()
+	ctrl, err := link.Start(c, link.Job{Name: link.Tables, Args: []string{"flush", "v4"}}, nil) // sent now, behind the load
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ctrl.Close() })
 	asks.Go(func() {
-		_, err := link.AskTables(ctx, c, []string{"flush", "v4"}, nil)
+		var size [4]byte
+		_, err := io.ReadFull(ctrl, size[:])
+		body := make([]byte, binary.BigEndian.Uint32(size[:]))
+		if err == nil {
+			_, err = io.ReadFull(ctrl, body)
+		}
+		var a link.TablesAnswer
+		if err == nil {
+			err = json.Unmarshal(body, &a)
+		}
+		if err == nil && a.Err != "" {
+			err = errors.New(a.Err)
+		}
 		flushed <- err
 	})
-	queued := func() bool { return tablesTurn.Last() != load }
-	for deadline := time.Now().Add(time.Minute); !queued(); time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("STUCK: the Outpost did not queue the flush within a minute")
-		}
+	// a job no Outpost knows, answered at once: once it is, the flush sent before it on c has been read and queued
+	probe, err := link.Start(c, link.Job{Name: "nosuchjob"}, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	var o link.Outcome
+	if err := json.NewDecoder(probe).Decode(&o); err != nil || o.Exit != 126 {
+		t.Fatalf("the probe job = %+v, %v; want it refused", o, err)
+	}
+	_ = probe.Close()
 	select {
 	case err := <-flushed:
 		t.Fatalf("flush answered (%v) while the load before it was still in pfctl", err)

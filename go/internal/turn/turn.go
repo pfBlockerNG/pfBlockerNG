@@ -16,10 +16,3 @@ func (q *Queue) Next() (after, done chan struct{}) {
 	after, q.last = q.last, make(chan struct{})
 	return after, q.last
 }
-
-// Last is the channel of the one queued last (nil: none yet), so a caller can tell that another was queued since.
-func (q *Queue) Last() chan struct{} {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return q.last
-}
