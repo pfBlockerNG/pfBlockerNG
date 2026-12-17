@@ -493,8 +493,9 @@ func (a *Admission) Launch(ctx context.Context, c *Command, req Request, log *os
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, log, log
 	cmd.ExtraFiles = []*os.File{request, lock, log, result, readyW, release}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	process.WithLink(cmd) // the settings and the apply are Outpost jobs (#4303)
+	defer process.WithLink(cmd)() // the settings and the apply are Outpost jobs (#4303)
 	if err := cmd.Start(); err != nil {
+		fmt.Fprintf(log, "the worker could not start: %v\n", err) // the log is all that says why
 		return Result{}, err
 	}
 	done := make(chan error, 1)
@@ -649,7 +650,7 @@ func runNative(program string, lock, result, in, log *os.File, state *workerStat
 	}
 	hold := exec.Command(self, holdArg, program)
 	hold.ExtraFiles = []*os.File{lock, result, in, log, statusW}
-	process.WithLink(hold)
+	defer process.WithLink(hold)()
 	runErr := hold.Start()
 	statusW.Close()
 	if runErr != nil {
@@ -690,7 +691,7 @@ func runHold(program string) int {
 	cmd := process.Command(program) // the apply or maintenance job on the Outpost (#4303), or the program itself
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, log, log
 	cmd.ExtraFiles = []*os.File{result}
-	process.WithLink(cmd)
+	defer process.WithLink(cmd)()
 	err := process.RunIndependent(cmd)
 	rep := holdReport{}
 	if cmd.ProcessState != nil {

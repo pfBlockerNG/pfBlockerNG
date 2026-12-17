@@ -36,7 +36,7 @@ func (l *lane) start(args ...string) {
 	}
 	cmd := process.Command(l.path, args...) // an Outpost job (#4303) or the program itself
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	process.WithLink(cmd)
+	defer process.WithLink(cmd)()
 	if err := cmd.Start(); err != nil {
 		l.busy.Store(false)
 		l.report(err)

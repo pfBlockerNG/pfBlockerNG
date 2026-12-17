@@ -237,7 +237,7 @@ func (r Runner) exec(ctx context.Context, argv, env []string, timeout time.Durat
 					return process.Outcome{CommandErr: err}
 				}
 				defer report.Close()
-				process.WithLink(cmd)
+				defer process.WithLink(cmd)()
 				cmd.ExtraFiles = append(cmd.ExtraFiles, w) // right after the link, where the stand-in writes why a hook was skipped
 				if r.Hold != nil {
 					cmd.ExtraFiles = append(cmd.ExtraFiles, r.Hold)

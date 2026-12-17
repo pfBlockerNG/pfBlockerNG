@@ -59,7 +59,7 @@ var ipHoleJob = func(op, table, address string) error {
 	cmd := process.CommandContext(ctx, process.JobPrefix+"iphole", op, table, address)
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cmd.WaitDelay = ipHoleJobOutputWait
-	process.WithLink(cmd)
+	defer process.WithLink(cmd)()
 	if err := cmd.Run(); err != nil {
 		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 			err = map[int]error{75: errIPHoleBusy, 2: errIPHoleRefused}[exit.ExitCode()] // nil: as it failed
@@ -67,7 +67,11 @@ var ipHoleJob = func(op, table, address string) error {
 				err = exit
 			}
 		}
-		return fmt.Errorf("the Outpost's %s of %s in %s: %w: %s", op, address, table, err, ipHoleJobReason(out.String()))
+		reason := ipHoleJobReason(out.String())
+		if reason != "" {
+			reason = ": " + reason
+		}
+		return fmt.Errorf("the Outpost's %s of %s in %s: %w%s", op, address, table, err, reason)
 	}
 	return nil
 }
@@ -399,7 +403,7 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 					return err // tried again whole: a punch done once is done
 				default:
 					failed = append(failed, err)
-					refused = refused && errors.Is(err, errIPHoleRefused)
+					refused = refused && (errors.Is(err, errIPHoleRefused) || errors.Is(err, process.ErrUnreachable))
 				}
 			}
 			err = errors.Join(failed...)

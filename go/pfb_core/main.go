@@ -1,7 +1,7 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
+//	pfb-core --socket PATH --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap]
 //	pfb-core --check-settings [--current-settings PATH]
@@ -13,6 +13,12 @@
 //	                    --settings-backend-cmd or --settings-file, settings.json; --update-cmd adds
 //	                    schedule_state.json, update.log and Update receipts; --maintenance-cmd adds maintenance.log and its
 //	                    private receipts. The directory is made 0700 and is the server user's alone.
+//	--jobs-socket PATH  ask the Outpost for its jobs (a program setting outpost:<job>, the firewall's tables, IP unlocks) at the Unix
+//	                    SOCK_SEQPACKET socket at the absolute PATH, where it listens (#4759), instead of on an end of the link that
+//	                    Core inherits from it (--jobs-fd, as pfSense's Outpost starts Core). Core connects for each request, so the
+//	                    Outpost may start later or restart; a request while it is away fails. Core still binds its own DNS listeners.
+//	                    Only Core's and the Outpost's users may reach PATH's folder: who listens there is given the jobs and
+//	                    their data, and who can connect there can ask for them
 //	--settings-backend-cmd PATH
 //	                    keep the settings in the program at PATH instead of settings.json: Core runs it once per read or
 //	                    write of the settings, a JSON request on its stdin and its JSON reply on stdout (settings.AdapterBackend)
@@ -96,14 +102,14 @@
 //	--allow-uid UID     the privileged caller's uid, read from the kernel's credential of each connection (default 0, root)
 //	--dns-host          Core hosts pfB-DNS (#4448), serving what its settings and the platform document say (the Outpost's, or
 //	                    dns_platform.json in the state directory), ACL included, from <state-dir>/dnsbl.snapshot, on the sockets
-//	                    and with the certificate the Outpost hands it; without the Outpost (no --jobs-fd) Core binds the
+//	                    and with the certificate the Outpost hands it; without --jobs-fd Core binds the
 //	                    sockets itself (#4740), and leaves the platform's own resolver alone. Without it Core never serves DNS
 //	--dns-tls-pem PATH
 //	                    the certificate DoT, DoH and DoQ serve on the sockets Core binds itself: a PEM file, the chain, then
-//	                    the key, read again whenever pfB-DNS asks for its listeners. With the Outpost it is ignored
+//	                    the key, read again whenever pfB-DNS asks for its listeners. With --jobs-fd it is ignored
 //	--dns-maxmind-db PATH
 //	                    the GeoIP database pfB-DNS's DNS Reply Logging reads (#4303)
-//	--firewall-events   Core attributes the firewall events the Outpost sends it, and writes the block, permit, match and unified logs
+//	--firewall-events   Core attributes the firewall events its privileged caller sends (FirewallEvents), and writes the block, permit, match and unified logs
 //	                    in --log-dir (#4724). Needs --dns-host, whose reader of the platform
 //	                    document gives it the names, --log-dir, --db-dir and --geoip-dir; without it FirewallEvents is unavailable
 //	--dns-stats-from PATH
@@ -200,6 +206,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	socket := fl.String("socket", "", "the API's Unix socket (this or --link-fd)")
 	linkFD := fl.Int("link-fd", -1, "serve the connections the Outpost hands over on this inherited fd (this or --socket)")
 	jobsFD := fl.Int("jobs-fd", -1, "ask the Outpost for its jobs on this inherited fd")
+	var jobsSocket string
+	fl.Func("jobs-socket", "ask the Outpost for its jobs at this Unix socket (an absolute path)", absolutePath(&jobsSocket))
 	stateDir := fl.String("state-dir", "", "Core's storage directory (required)")
 	backendCmd := fl.String("settings-backend-cmd", "", "keep the settings in this program instead of the state directory's file")
 	var settingsFile, currentSettings string
@@ -215,7 +223,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	feed := addFeedFlags(fl)
 	dnsHost := fl.Bool("dns-host", false, "host pfB-DNS, as the settings and the platform document say")
 	var dnsPaths dns.Paths
-	firewallLogs := fl.Bool("firewall-events", false, "attribute the firewall events the Outpost sends, and write their logs")
+	firewallLogs := fl.Bool("firewall-events", false, "attribute the firewall events FirewallEvents is given, and write their logs")
 	var dnsPEM, statsFrom string
 	fl.Func("dns-tls-pem", "the certificate of the DNS listeners Core binds itself (an absolute path)", absolutePath(&dnsPEM))
 	fl.Func("dns-maxmind-db", "pfB-DNS's GeoIP database (an absolute path)", absolutePath(&dnsPaths.MaxmindDB))
@@ -329,6 +337,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	switch {
 	case hookDir != "":
 		reason = "--hook-dir needs --run-hooks"
+	case jobsSocket != "" && *jobsFD >= 0:
+		reason = "--jobs-socket and --jobs-fd exclude each other"
 	case settingsFile != "" && *backendCmd != "":
 		reason = "--settings-file and --settings-backend-cmd exclude each other"
 	case currentSettings != "":
@@ -363,7 +373,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if (*socket == "") == (*linkFD < 0) || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
 		return 2
 	}
 	if ownSignals {
@@ -389,6 +399,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		jobs := os.NewFile(uintptr(*jobsFD), "jobs")
 		process.SetLink(jobs)
 		defer func() { process.SetLink(nil); _ = jobs.Close() }()
+	}
+	if jobsSocket != "" {
+		process.SetSocket(jobsSocket)
+		defer process.SetSocket("")
 	}
 	if err := unixsock.PrivateDir(*stateDir, 0o700); err != nil {
 		logger.Printf("cannot use the state directory %s: %v", *stateDir, err)
@@ -431,8 +445,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	spoaEng.crowdSec = bouncerHost.checkSPOA
 	spoaEng.Reload()
 	defer spoaEng.close()
-	var outpost *outpostListeners // nil without the Outpost's link: Core is handed no listener
-	if process.Linked() {
+	var outpost *outpostListeners // nil without --jobs-fd: Core is handed no listener
+	if *jobsFD >= 0 {
 		outpost = newOutpostListeners(ctx, spoaEng, logger.Printf)
 		defer outpost.stop() // before spoaEng.close()
 	}
@@ -460,8 +474,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if countriesDir == "" && geoipDir != "" {
 		countriesDir = filepath.Join(geoipDir, "cc")
 	}
-	var events *eventlog.Log // nil without --firewall-events, or an Outpost to send them
-	if *firewallLogs && outpost != nil {
+	var events *eventlog.Log // nil without --firewall-events
+	if *firewallLogs {
 		// not ctx: it ends with Stop, once nothing sends it events any more
 		events = eventlog.Start(context.WithoutCancel(ctx), eventLogConfig(logDir, dbDir, geoipDir, countriesDir, zone, store, logger.Printf))
 		defer events.Stop()
@@ -469,7 +483,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		onUpdateDone = append(onUpdateDone, events.ListsChanged)
 	}
 	// pfB-DNS: what it serves comes from the settings and the platform document (#4303, #4448), on the sockets the Outpost binds, or
-	// without the Outpost on Core's own (#4740); Core without --dns-host never serves it
+	// without --jobs-fd on Core's own (#4740); Core without --dns-host never serves it
 	var host *pfbDNS
 	if *dnsHost {
 		dnsPaths.LogDir, dnsPaths.StatsDir = logDir, dbDir
