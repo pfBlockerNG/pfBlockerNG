@@ -82,11 +82,11 @@ final class SpoaTest extends TestCase
 		$this->assertStringNotContainsString('txn.crowdsec.', implode("\n", $tcp));
 		$this->assertStringNotContainsString('var(txn.pfb.error)', $tcp['haproxy_frontend']);
 
-		$unixAppSec = pfb_spoa_haproxy_snippets('[::1]:10091', TRUE, '2s', 'deny');
-		$this->assertStringContainsString('server pfb-core [::1]:10091 check', $unixAppSec['haproxy_backend']);
-		$this->assertStringContainsString('args src-ip=src method=method', $unixAppSec['spoe']);
-		$this->assertStringContainsString('timeout processing 2250ms', $unixAppSec['spoe']);
-		$this->assertStringContainsString('var(txn.pfb.error) -m found', $unixAppSec['haproxy_frontend']);
+		$v6AppSec = pfb_spoa_haproxy_snippets('[::1]:10091', TRUE, '2s', 'deny');
+		$this->assertStringContainsString('server pfb-core [::1]:10091 check', $v6AppSec['haproxy_backend']);
+		$this->assertStringContainsString('args src-ip=src method=method', $v6AppSec['spoe']);
+		$this->assertStringContainsString('timeout processing 2250ms', $v6AppSec['spoe']);
+		$this->assertStringContainsString('var(txn.pfb.error) -m found', $v6AppSec['haproxy_frontend']);
 		$this->assertStringContainsString("    option dontlog-normal\n", $tcp['spoe'], 'one log line per request otherwise');
 	}
 
