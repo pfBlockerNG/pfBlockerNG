@@ -210,7 +210,8 @@ Core's native settings (issue #3842). Core holds them in memory, loaded from a [
 - **Conflicts** (`conflict`):
   - `InitializeSettings` on an initialized Core (always, on the adapter backend), or whose write the backend refuses as a
     conflict (Core then reads the backend again);
-  - `InitializeSettings` and `SaveSettings` with `--settings-file`, whatever they hold: the platform owns the settings;
+  - `InitializeSettings` and `SaveSettings` with `--settings-file`, for any well-formed request, whatever its
+    revision and values: the platform owns the settings (without `expectedRevision`, `SaveSettings` is `invalid_argument` first);
   - `SaveSettings` before initialization;
   - `SaveSettings` whose `expectedRevision` is not the current revision (a field error names `expectedRevision`), as
     Core holds it or as the backend finds it when it writes (Core then reads the backend again, so the next
@@ -239,8 +240,8 @@ Core's native settings (issue #3842). Core holds them in memory, loaded from a [
 
 `settings.Backend` (`go/pfb_core/settings/backend.go`) reads the projections with a revision and writes a whole new
 configuration against an expected revision. Core reads it at start (a failed read stops the start; the Outpost starts
-Core again) and on `SettingsChanged`, and writes through it on `InitializeSettings` and `SaveSettings`. Values flow only
-from the backend into Core's memory.
+Core again) and on `SettingsChanged`, and writes through it on `InitializeSettings` and `SaveSettings`, except
+through the platform file, which Core never writes: it refuses both. Values flow only from the backend into Core's memory.
 
 | Deployment | Flag | Backend |
 |---|---|---|
@@ -424,7 +425,8 @@ pfb-core --check-settings [--current-settings PATH] < document
   checked, where `SaveSettings` refuses both by name.
   One more case differs: when an added entry takes the name or header that a stored one is cleaned to, `SaveSettings` refuses the
   added entry, while the check leaves the stored one out and names it in `faults`, so a platform shows `faults` as well as
-  `fieldErrors` before it stores the candidate. A field the candidate leaves out is still its default, never the value in force.
+  `fieldErrors` before it stores the candidate. An entry a load leaves out is only named in `faults`: what else it holds is not
+  validated. A field the candidate leaves out is still its default, never the value in force.
 - **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "..."}], "faults": [...]}`,
   both lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it; the
   projections in schema order, each one's fields by name, then each projection Core does not know,
@@ -920,8 +922,9 @@ layer relays these calls from its authenticated pages; Core is never exposed to 
   [the Core Updater loop](#the-core-updater-loop)).
 - **Fresh facts at the start.** Before each Update's program runs, Core reads its settings backend again, as `SettingsChanged`
   does (issue #3975): the interface addresses and the proxy of [`settings/ingest`](#projection-ingest) change outside Core, and
-  the Outpost's maintenance run that tells Core is up to 15 minutes away. A failed read keeps the values in memory, is logged once per
-  outage, and the Update runs on them.
+  the Outpost's maintenance run that tells Core is up to 15 minutes away. A failed read keeps the values in Core's memory, is logged
+  once per outage, and the Update still starts. The [Core Updater loop](#the-core-updater-loop)'s worker reads the backend itself,
+  so that Update fails when its own read fails too.
 - **Restarts.** `schedule_state.json` retains settled outcomes and pending occurrences. Each admitted Update has an independent worker
   holding the private `update.log.lock` flock and `update.log.request`, `.result` and `.status` receipts. Stopping or losing Core
   stops scheduling and API observation, not that worker; its log continues and its result file remains until the next admission
@@ -1726,7 +1729,8 @@ pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --s
   that projection is read: another projection holding a value Core refuses, or
   one Core does not know, does not stop the run, although the daemon refuses to start on it. A state directory without
   `settings.json` is an uninitialized Core, which the daemon serves: one line is logged, no hook runs, and the status is 0.
-  A `--state-dir` that does not exist or is not a directory is not one: one line, which quotes the path and gives the reason,
+  When the settings are read from it (neither `--settings-backend-cmd` nor `--settings-file`), a `--state-dir` that does not
+  exist or is not a directory is not one: one line, which quotes the path and gives the reason,
   is logged, no hook runs, and the status is 1.
   `--hook-dir` is the absolute folder the hook files are vetted in and run from. A `.sh` or `.py` hook runs through the
   interpreter its own `#!` line names; one whose `#!` names an absolute path to nothing is logged with that path and skipped

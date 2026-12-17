@@ -132,8 +132,9 @@
 //
 // Exit status: 0 after a clean stop, 1 when it cannot serve (including settings it cannot read at start), 2 for a usage error.
 // With --check-regex: 0 when every pattern is served, 1 when one is not, 2 for a usage error or a list it cannot read.
-// With --check-settings: 0 when Core would load the document, 1 when not, 2 for a usage error, input that is not a
-// settings document (nothing on stdout), --current-settings Core would not load, or a report it cannot write.
+// With --check-settings: 0 when Core would load the document and, with --current-settings, what it adds or changes passes a
+// save's rules; 1 when not; 2 for a usage error, input that is not a settings document (nothing on stdout),
+// --current-settings Core would not load, or a report it cannot write.
 // With --move-earlier: 0 once the moves ran (one that fails is logged and stays), 1 when a Core holds the state directory, 2
 // for a usage error.
 // With --mmdb-lookup: 0 once it printed the answer, 1 when DB cannot be read or looked up in, 2 for a usage error.

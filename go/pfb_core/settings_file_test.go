@@ -40,8 +40,8 @@ func wantNoSettingsIn(t *testing.T, dir string) {
 	}
 }
 
-// WHEN the platform replaces the file THEN Core keeps serving what it read until SettingsChanged, and then serves the new
-// document at the revision the platform gave it, a lower one too: a rollback.
+// WHEN the platform replaces the file THEN Core keeps serving what it read until SettingsChanged (or the start of an Update,
+// which reads the file again too), and then serves the new document at the revision the platform gave it, a lower one too: a rollback.
 func TestCoreServesThePlatformsSettingsFileAndReadsItAgainAtSettingsChanged(t *testing.T) {
 	file := filepath.Join(scratchDir(t), "pfblockerng.json")
 	replaceFile(t, file, settingsDocument(t, 5, map[string]any{"dns": map[string]any{"decisionCacheMax": 5000}}), 0o600)
@@ -207,6 +207,11 @@ func TestTheUpdateLoopReadsThePlatformsSettingsFile(t *testing.T) {
 		t.Helper()
 		wantJSON(t, c.post("StartUpdate", `{"requestId":"`+id+`","trigger":"manual"}`), http.StatusOK, `{}`)
 		var end updateView
+		defer func() { // runs when a wait below gives up too
+			if t.Failed() {
+				t.Logf("want an Update that logs settings revision %s; the last log seen:\n%s", revision, end.Log)
+			}
+		}()
 		waitFor(t, func() bool { // the transcript tells this Update from the one before
 			end = c.waitFinished("manual")
 			return strings.Contains(end.Log, "settings revision "+revision+"\n") || end.Update.Result != "success"
