@@ -45,7 +45,8 @@ type server struct {
 	nft     func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) // runs nft with args and stdin: its output
 	logf    func(string, ...any)
 	after   func(time.Duration) <-chan time.Time
-	waiting func() // an operation found the set lock held and waits for it
+	waiting func()                                              // an operation found the set lock held and waits for it
+	watch   func(ctrl *net.UnixConn, cancel context.CancelFunc) // calls cancel once Core hangs up ctrl
 	ops     turn.Queue
 	// unheld is the sha256 of each set's body when the last refill of the set, in this run, found nft holding no such set:
 	// the file holds the body, and the platform fills the set from it when it declares it, so a refill with the same body
@@ -54,7 +55,7 @@ type server struct {
 }
 
 func newServer(dir, table string, coreUID uint32, nft func(context.Context, []byte, ...string) ([]byte, error), logf func(string, ...any)) *server {
-	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, after: time.After, waiting: func() {},
+	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, after: time.After, waiting: func() {}, watch: watchHangUp,
 		unheld: map[string][sha256.Size]byte{}}
 }
 
@@ -116,10 +117,7 @@ func (s *server) read(c *net.UnixConn) {
 func (s *server) answer(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 	ctx, cancel := context.WithTimeout(context.Background(), requestWait)
 	defer cancel()
-	go func() {
-		_, _ = ctrl.Read(make([]byte, 1)) // ends at the latest when the caller's Close does
-		cancel()
-	}()
+	go s.watch(ctrl, cancel)
 	a, err := s.do(ctx, j, files)
 	if err != nil {
 		s.logf("tables %s: %v", strings.Join(j.Args, " "), err)
@@ -127,6 +125,13 @@ func (s *server) answer(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 	}
 	_ = ctrl.SetWriteDeadline(time.Now().Add(answerWait))
 	_ = link.WriteTables(ctrl, a)
+}
+
+// watchHangUp calls cancel once a read of ctrl ends: Core sends nothing on it, so the read ends when Core hangs up, and at
+// the latest when the request's own Close does.
+func watchHangUp(ctrl *net.UnixConn, cancel context.CancelFunc) {
+	_, _ = ctrl.Read(make([]byte, 1))
+	cancel()
 }
 
 // refuse answers a request this Outpost does not serve, in the form its kind is answered in. A hook is skipped: an Outpost

@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -209,6 +210,66 @@ func TestAHangUpKillsARunningNftAndReleasesTheLock(t *testing.T) {
 	}
 	if _, ok := fileOf(t, dir, "crowdsec_v4"); ok {
 		t.Fatal("the abandoned refill wrote the file")
+	}
+}
+
+// A request Core hung up before its turn never runs, whether or not the hang-up was noticed while it waited: Core sends its
+// next call (the flush after the bouncer stops) only once it closed the one before, and the flush must stay the last word.
+func TestARequestCoreHungUpBeforeItsTurnNeverRuns(t *testing.T) {
+	dir := t.TempDir()
+	s, nft := newTestServer(t, dir)
+	s.watch = func(*net.UnixConn, context.CancelFunc) {} // the hang-up is not noticed while the request runs
+	inNft, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	nft.before = func(args []string) {
+		if args[0] == "-f" {
+			once.Do(func() { close(inNft); <-release })
+		}
+	}
+	dial := listening(t, s)
+	first := make(chan error, 1)
+	go func() {
+		_, err := link.AskTables(context.Background(), dial(), []string{"replace", "v4"}, []byte("192.0.2.7\n"))
+		first <- err
+	}()
+	<-inNft
+	c := dial()
+	body := "198.51.100.66\n"
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, mine := os.NewFile(uintptr(fds[0]), "list"), os.NewFile(uintptr(fds[1]), "list")
+	if _, err := mine.WriteString(body); err != nil {
+		t.Fatal(err)
+	}
+	_ = mine.Close()
+	abandoned, err := link.Start(c, link.Job{Name: link.Tables, Args: []string{"replace", "v4", strconv.Itoa(len(body))}}, []*os.File{list})
+	_ = list.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = abandoned.Close() // Core gives up on the replace before its turn
+	ctrl, err := link.Start(c, link.Job{Name: link.Tables, Args: []string{"counts"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctrl.Close()
+	probe(t, c) // the abandoned replace and counts are read and queued
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatalf("replace = %v", err)
+	}
+	if a, err := readAnswer(ctrl); err != nil || a.Err != "" { // runs only once the abandoned request ended
+		t.Fatalf("counts = %+v, %v", a, err)
+	}
+	for _, script := range nft.ran() {
+		if strings.Contains(script, "198.51.100.66") {
+			t.Fatalf("nft ran the replace Core hung up before its turn: %q", script)
+		}
+	}
+	if got, _ := fileOf(t, dir, "crowdsec_v4"); got != "192.0.2.7\n" {
+		t.Fatalf("the file = %q; want the first replace's body", got)
 	}
 }
 
