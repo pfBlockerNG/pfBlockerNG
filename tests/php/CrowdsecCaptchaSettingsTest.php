@@ -85,7 +85,8 @@ final class CrowdsecCaptchaSettingsTest extends TestCase
 		$out = self::validate($over);
 		$this->assertCount(1, $out['errors'], implode(' | ', $out['errors']));
 		$this->assertStringContainsStringIgnoringCase($named, $out['errors'][0]);
-		$this->assertStringNotContainsString('top', $out['errors'][0], 'the message never carries the secret');
+		$this->assertStringNotContainsString('top', $out['errors'][0], 'the message never carries the posted secret');
+		$this->assertStringNotContainsString(self::SECRET, $out['errors'][0], 'nor the stored one');
 		$this->assertSame(self::SECRET, $out['values']['captcha_secret'], 'a refused secret leaves the stored one');
 	}
 }

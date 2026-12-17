@@ -109,3 +109,66 @@ func TestAClientThroughAppSecsCaptchaIsAskedOfAppSecOnce(t *testing.T) {
 		t.Errorf("through AppSec's captcha: remediation %q, AppSec asked %d times; want allow after one ask", v["remediation"].String, hits.Load()-before)
 	}
 }
+
+// The answer to a captcha goes to the provider, not to AppSec, whichever answer AppSec would give the POST: it never reaches the
+// application either way, as it is redirected or shown the captcha again.
+func TestTheAnswerToAppSecsCaptchaGoesToTheProvider(t *testing.T) {
+	for _, post := range []string{"bypass", "ban"} {
+		var hits atomic.Int32
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			if r.Method == http.MethodGet {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"action":"captcha","http_status":403}`))
+				return
+			}
+			if post == "ban" {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"action":"ban","http_status":403}`))
+			}
+		}))
+		h := newCaptchaHarness(t, filepath.Join(t.TempDir(), "captcha.key"))
+		h.d.spoa.appSec = newAppSecClient(ts.URL, "k", 500*time.Millisecond, "passthrough", slog.New(slog.DiscardHandler))
+
+		if v := h.ask("203.0.113.7", "GET", "", "", true); v["remediation"].String != "captcha" {
+			t.Fatalf("AppSec %s: GET %+v; want the captcha", post, v)
+		}
+		before, verified := hits.Load(), h.verified.Load()
+		v := h.ask("203.0.113.7", "POST", "", "cf-turnstile-response=good", true)
+		if v["remediation"].String != "allow" || v["redirect"].String == "" || h.verified.Load() != verified+1 || hits.Load() != before {
+			t.Errorf("AppSec %s for the answer: %+v, provider asked %d, AppSec asked %d; want the provider's allow and redirect, AppSec not asked",
+				post, v, h.verified.Load()-verified, hits.Load()-before)
+		}
+		ts.Close()
+	}
+}
+
+// When AppSec decides a request past a LAPI captcha, CrowdSec's variables are AppSec's alone, not mixed with the captcha's.
+func TestAppSecPastACaptchaReplacesTheCaptchasVariables(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"action":"ban","http_status":403}`))
+	}))
+	defer ts.Close()
+	h := newCaptchaHarness(t, filepath.Join(t.TempDir(), "captcha.key"))
+	_ = h.d.finishPull(context.Background(), false, &streamResponse{New: []decision{
+		{ID: 3, Origin: "crowdsec", Type: "captcha", Scope: "ip", Value: "192.0.2.60", Scenario: "crowdsecurity/http-probing"},
+	}}, nil)
+	h.d.spoa.appSec = newAppSecClient(ts.URL, "k", 500*time.Millisecond, "passthrough", slog.New(slog.DiscardHandler))
+
+	passed := h.ask("192.0.2.60", "POST", "", "cf-turnstile-response=good", true)["captcha_cookie"].String
+	acts, _ := h.d.spoa.check(context.Background(), netip.MustParseAddr("192.0.2.60"), spoa.Message{Name: "pfb-check", Args: []spoa.KV{
+		{Key: "method", Value: spoa.StringValue("GET")},
+		{Key: "url", Value: spoa.StringValue("/")},
+		{Key: "headers", Value: spoa.BinaryValue([]byte("Host: example.com\r\nCookie: " + cookiePair(passed) + "\r\n\r\n"))},
+	}}, false)
+	var scenarios []string
+	for _, a := range acts {
+		if a.Name == "crowdsec.scenario" {
+			scenarios = append(scenarios, a.Value.String)
+		}
+	}
+	if m := actionMap(acts); m["remediation"].String != "ban" || len(scenarios) != 0 {
+		t.Errorf("AppSec ban past the captcha: remediation %q, scenarios %q; want ban and no captcha scenario", m["remediation"].String, scenarios)
+	}
+}

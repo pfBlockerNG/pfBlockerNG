@@ -202,7 +202,8 @@ $section->addInput(new Form_Select(
 	['' => gettext('None (answer a captcha decision with a ban)')] + PFB_CROWDSEC_CAPTCHA_PROVIDERS
 ))->setHelp('The service whose challenge a client under a CrowdSec captcha decision must solve. A solved challenge lets the client through '
 	. 'for 24 hours; a ban always wins. Captcha decisions never enter the firewall tables: the client has to reach HAProxy. '
-	. 'Used while <strong>HAProxy SPOA</strong> is enabled on the <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP page</a>.')
+	. 'Used while <strong>HAProxy SPOA</strong> is enabled on the <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP page</a>. '
+	. 'Copy its HAProxy snippets again after setting or clearing the provider: only then does HAProxy serve the captcha.')
   ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Input(

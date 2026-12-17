@@ -103,7 +103,11 @@ func (s *spoaState) check(ctx context.Context, ip netip.Addr, msg spoa.Message, 
 	appSec := ip.IsValid() && s.appSec != nil && hasAppSecArgs(msg)
 	r := parseHTTPRequest(msg)
 	decided := rem != "bypass"
-	if !decided && appSec {
+	switch {
+	case !decided && appSec && s.captcha != nil && s.captcha.answered(r):
+		// the answer to AppSec's captcha goes to the provider: verified, it is redirected; else the captcha is shown again
+		actions, rem = decisionVars(spoaDecision{Remediation: "captcha", Origin: "appsec"}), "captcha"
+	case !decided && appSec:
 		actions, rem = s.fromAppSec(ctx, ip, r)
 	}
 	more, remediation, solved := s.remediate(ctx, ip, r, rem)
@@ -111,7 +115,7 @@ func (s *spoaState) check(ctx context.Context, ip netip.Addr, msg spoa.Message, 
 		if appActs, appRem := s.fromAppSec(ctx, ip, r); appRem != "bypass" {
 			var after []spoa.Action
 			after, remediation, _ = s.remediate(ctx, ip, r, appRem)
-			actions, more = append(actions, appActs...), append(more, after...)
+			actions, more = appActs, append(more, after...)
 		}
 	}
 	blocked := remediation != "allow"
