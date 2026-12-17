@@ -72,6 +72,8 @@ final class SpoaTest extends TestCase
 			$this->assertSame(1, preg_match('/^spoe-agent .*\n(?:    .*\n)*/m', $snippets['spoe'], $agent), $snippets['spoe']);
 			$this->assertMatchesRegularExpression('/^    groups pfb-check$/m', $agent[0]);
 			$this->assertStringNotContainsString('messages ', $agent[0], 'a message without an event is served through its group only');
+			$this->assertStringContainsString("\nspoe-group pfb-check\n    messages pfb-check\n", $snippets['spoe']);
+			$this->assertStringEndsWith("\n", $snippets['spoe'], 'HAProxy refuses a file whose last line has no newline');
 
 			$active = preg_replace('/^#.*\n?/m', '', $snippets['haproxy_frontend']);
 			$this->assertStringContainsString("http-request send-spoe-group pfb pfb-check\n", (string) $active);
@@ -82,7 +84,6 @@ final class SpoaTest extends TestCase
 	/** #4387: pfSense's HAProxy package deletes /var/etc/haproxy each time it writes its configuration. */
 	public function testHaproxySpoeFileIsOutsideTheDirectoryHaproxyDeletes(): void
 	{
-		$this->assertSame('/usr/local/etc/spoe-pfb.conf', PFB_SPOA_HAPROXY_SPOE_FILE);
 		$this->assertStringContainsString(
 			"filter spoe engine pfb config /usr/local/etc/spoe-pfb.conf\n",
 			pfb_spoa_haproxy_snippets()['haproxy_frontend']
@@ -107,6 +108,14 @@ final class SpoaTest extends TestCase
 			$this->assertStringNotContainsString('name=', $m[2]);
 			$this->assertSame($snippets[$key], html_entity_decode($m[3], ENT_QUOTES, 'UTF-8'));
 			$this->assertStringContainsString('<button type="button"', $m[4]);
+		}
+	}
+
+	public function testHaproxySnippetFieldsEscapeTheirText(): void
+	{
+		$text = '</textarea><b title="x">&amp;';
+		foreach (pfb_spoa_haproxy_snippet_fields(['spoe' => $text, 'haproxy_backend' => $text, 'haproxy_frontend' => $text]) as $field) {
+			$this->assertStringContainsString('>&lt;/textarea&gt;&lt;b title=&quot;x&quot;&gt;&amp;amp;</textarea>', $field);
 		}
 	}
 

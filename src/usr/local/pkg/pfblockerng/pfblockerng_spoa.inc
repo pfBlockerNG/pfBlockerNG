@@ -159,7 +159,8 @@ spoe-group pfb-check
 
 spoe-message pfb-check
     {$args}
-EOF;
+
+EOF;	// the empty line ends the text with a newline: HAProxy refuses an SPOE file without one
 
 	$backend = <<<EOF
 backend be_pfb_spoa
@@ -204,10 +205,10 @@ EOF;
 function pfb_spoa_haproxy_snippet_fields(array $snippets): array {
 	$fields = [];
 	foreach ([
-		'spoe'             => [gettext('HAProxy SPOE file'), sprintf(gettext('Save as %s, with <strong>Diagnostics &gt; Edit File</strong> '
-		    . 'or the <strong>Filer</strong> package (Filer also keeps it in the configuration backup). Do this first.'),
+		'spoe'             => [gettext('HAProxy SPOE file'), sprintf(gettext('Do this first: save as %s with <strong>Diagnostics &gt; Edit File</strong>, '
+		    . 'on each firewall of an HA pair. Keep the empty last line, which HAProxy needs.'),
 		    '<code>' . PFB_SPOA_HAPROXY_SPOE_FILE . '</code>')],
-		'haproxy_backend'  => [gettext('HAProxy backend'), gettext('Add to <strong>Services &gt; HAProxy &gt; Settings &gt; '
+		'haproxy_backend'  => [gettext('HAProxy backend'), gettext('Add at the end of <strong>Services &gt; HAProxy &gt; Settings &gt; '
 		    . 'Global Advanced pass thru &gt; Custom options</strong>.')],
 		'haproxy_frontend' => [gettext('HAProxy frontend'), gettext('Add to <strong>Services &gt; HAProxy &gt; Frontend &gt; Edit &gt; '
 		    . 'Advanced pass thru</strong> of each HTTP frontend to protect.')],
