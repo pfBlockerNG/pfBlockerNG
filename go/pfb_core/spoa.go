@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -32,21 +33,22 @@ type spoaSnapshot struct {
 	aliases    []string
 	entriesV4  int
 	entriesV6  int
+	lists      bool   // the settings had the lists on: the tree is theirs
+	filter     string // the settings' alias filter the tree was built with, as wantedLists keys it
 }
 
 // spoaEngine is Core's one HAProxy SPOA listener's handler (#4303): it answers from pfBlockerNG's IP lists (hot-swapped on
-// updates) while lists is on, and from CrowdSec while crowdSec is set and answers.
+// updates and settings changes) while settings/spoa has them on (#4454), and from CrowdSec while crowdSec is set and answers.
 type spoaEngine struct {
 	ctx      context.Context // what the listener serves under: Core's run
 	dbDir    string
-	store    *settings.Store
-	aliases  map[string]bool // empty = all deny aliases
-	lists    bool
+	store    *settings.Store                                                                                 // nil: the lists stay off
 	crowdSec func(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool) // nil: no CrowdSec
 	logf     func(string, ...any)
 
 	reloadMu sync.Mutex
 	gen      uint64
+	catalog  map[string]feedMeta // the feed catalog the lists under dbDir were last read with
 	snap     atomic.Pointer[spoaSnapshot]
 
 	srvMu   sync.Mutex
@@ -63,22 +65,14 @@ type spoaEngine struct {
 // spoaMaxFrame takes the frames of the snippet's tune.bufsize 65536, which carry a request body of up to 51,200 bytes (#4767).
 const spoaMaxFrame = 65536
 
-func newSPOAEngine(ctx context.Context, dbDir string, store *settings.Store, aliasesCSV string, lists bool, logf func(string, ...any)) *spoaEngine {
+func newSPOAEngine(ctx context.Context, dbDir string, store *settings.Store, logf func(string, ...any)) *spoaEngine {
 	if logf == nil {
 		logf = func(string, ...any) {}
-	}
-	aliasFilter := map[string]bool{}
-	for part := range strings.SplitSeq(aliasesCSV, ",") {
-		if t := strings.TrimSpace(part); t != "" {
-			aliasFilter[t] = true
-		}
 	}
 	e := &spoaEngine{
 		ctx:     ctx,
 		dbDir:   dbDir,
 		store:   store,
-		aliases: aliasFilter,
-		lists:   lists,
 		logf:    logf,
 		byAlias: map[string]uint64{},
 		byFeed:  map[string]uint64{},
@@ -87,6 +81,9 @@ func newSPOAEngine(ctx context.Context, dbDir string, store *settings.Store, ali
 		global:  spoa.NewRadixBuilder[ipMatch]().Build(),
 		byAlias: map[string]*spoa.RadixTree[ipMatch]{},
 	})
+	if store != nil { // the lists follow the settings Core holds, whoever read them (#4454); a watcher must not block
+		store.Watch(func() { go e.follow() })
+	}
 	return e
 }
 
@@ -153,6 +150,27 @@ func (e *spoaEngine) feedCatalog() map[string]feedMeta {
 	return out
 }
 
+// wantedLists is what settings/spoa asks for: whether the lists are answered from, and the alias filter (empty: every deny
+// alias); filter is the set's key, sorted.
+func (e *spoaEngine) wantedLists() (lists bool, aliases map[string]bool, filter string) {
+	aliases = map[string]bool{}
+	if e.store == nil {
+		return false, aliases, ""
+	}
+	values, err := e.store.GetClear("spoa")
+	if err != nil {
+		return false, aliases, ""
+	}
+	lists, _ = values["enabled"].(bool)
+	csv, _ := values["aliases"].(string)
+	for name := range strings.SplitSeq(csv, ",") {
+		if name != "" {
+			aliases[name] = true
+		}
+	}
+	return lists, aliases, strings.Join(slices.Sorted(maps.Keys(aliases)), ",")
+}
+
 func actionClass(action string) string {
 	switch {
 	case strings.HasPrefix(action, "Deny_"), action == "Alias_Deny":
@@ -168,21 +186,56 @@ func actionClass(action string) string {
 	}
 }
 
-// Reload scans configured IP list files under dbDir, builds a fresh immutable radix tree, and swaps it atomically.
-func (e *spoaEngine) Reload() *spoaSnapshot {
+// Reload reads the lists under dbDir again, as at startup, after an Update or on ReloadSPOA, with the feed catalog the
+// settings hold now, and publishes their tree; nil: the lists are off and were off until now, and nothing was rebuilt.
+func (e *spoaEngine) Reload() *spoaSnapshot { return e.apply(true) }
+
+// follow publishes the tree the settings ask for once they changed the lists' switch or alias filter (#4454), with the feed
+// catalog the lists were last read with: a feeds change waits for the Update that applies it; nil: nothing was rebuilt.
+func (e *spoaEngine) follow() *spoaSnapshot {
+	s := e.apply(false)
+	if s != nil {
+		e.logf("spoa follows the settings: lists %t, %d aliases, gen %d (%d v4, %d v6 prefixes)", s.lists, len(s.aliases), s.generation, s.entriesV4, s.entriesV6)
+	}
+	return s
+}
+
+// apply builds and publishes the tree the settings ask for (files: the lists under dbDir changed); lists off that were off
+// are left alone. A build that finds the settings changed under it is dropped and the settings are looked at again; a change
+// after that check is the next follow's.
+func (e *spoaEngine) apply(files bool) *spoaSnapshot {
 	e.reloadMu.Lock()
 	defer e.reloadMu.Unlock()
+	if files || e.catalog == nil {
+		e.catalog = e.feedCatalog()
+	}
+	for {
+		lists, aliases, filter := e.wantedLists()
+		if cur := e.snap.Load(); !lists && !cur.lists || !files && lists == cur.lists && filter == cur.filter {
+			return nil
+		}
+		snap := e.build(lists, aliases, filter)
+		if now, _, f := e.wantedLists(); now == lists && f == filter {
+			e.gen++
+			snap.generation = e.gen
+			e.snap.Store(snap)
+			return snap
+		}
+	}
+}
 
-	catalog := e.feedCatalog()
+// build makes the snapshot of the lists asked for; apply holds reloadMu.
+func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *spoaSnapshot {
+	catalog := e.catalog
 	globalBuilder := spoa.NewRadixBuilder[ipMatch]()
 	aliasBuilders := map[string]*spoa.RadixBuilder[ipMatch]{}
 
 	classes := []string{"deny"}
-	if len(e.aliases) > 0 {
+	if len(aliases) > 0 {
 		classes = []string{"deny", "permit", "match", "native"}
 	}
 
-	if e.lists && e.dbDir != "" { // without the lists the tree stays empty
+	if lists && e.dbDir != "" { // without the lists the tree stays empty
 		for _, class := range classes {
 			dir := filepath.Join(e.dbDir, class)
 			entries, err := os.ReadDir(dir)
@@ -206,7 +259,7 @@ func (e *spoaEngine) Reload() *spoaSnapshot {
 					}
 					meta = feedMeta{alias: alias, feed: stem, action: class}
 				}
-				if len(e.aliases) > 0 && !e.aliases[meta.alias] && !e.aliases[meta.feed] && !e.aliases[stem] {
+				if len(aliases) > 0 && !aliases[meta.alias] && !aliases[meta.feed] && !aliases[stem] {
 					continue
 				}
 				ab := aliasBuilders[meta.alias]
@@ -231,18 +284,16 @@ func (e *spoaEngine) Reload() *spoaSnapshot {
 	}
 	slices.Sort(aliasNames)
 	v4, v6 := globalTree.Counts()
-	e.gen++
-	snap := &spoaSnapshot{
-		global:     globalTree,
-		byAlias:    byAlias,
-		generation: e.gen,
-		loadedAt:   time.Now().UTC(),
-		aliases:    aliasNames,
-		entriesV4:  v4,
-		entriesV6:  v6,
+	return &spoaSnapshot{
+		global:    globalTree,
+		byAlias:   byAlias,
+		loadedAt:  time.Now().UTC(),
+		aliases:   aliasNames,
+		entriesV4: v4,
+		entriesV6: v6,
+		lists:     lists,
+		filter:    filter,
 	}
-	e.snap.Store(snap)
-	return snap
 }
 
 func loadPrefixFile(path string, match ipMatch, builders ...*spoa.RadixBuilder[ipMatch]) error {
@@ -309,8 +360,8 @@ func (e *spoaEngine) Handle(ctx context.Context, msgs []spoa.Message) ([]spoa.Ac
 	}
 	var actions []spoa.Action
 	blocked := false
-	if e.lists {
-		actions, blocked = e.lookup(ip, aliasOverride)
+	if snap := e.snap.Load(); snap.lists {
+		actions, blocked = e.lookup(snap, ip, aliasOverride)
 	}
 	if e.crowdSec != nil {
 		more, csBlocked := e.crowdSec(ctx, ip, msg, blocked)
@@ -330,12 +381,11 @@ func (e *spoaEngine) Handle(ctx context.Context, msgs []spoa.Message) ([]spoa.Ac
 }
 
 // lookup answers from the lists' tree (the alias's alone when the request names one).
-func (e *spoaEngine) lookup(ip netip.Addr, aliasOverride string) ([]spoa.Action, bool) {
+func (e *spoaEngine) lookup(snap *spoaSnapshot, ip netip.Addr, aliasOverride string) ([]spoa.Action, bool) {
 	if !ip.IsValid() {
 		return []spoa.Action{spoa.SetTxnVar("blocked", spoa.BoolValue(false))}, false
 	}
 
-	snap := e.snap.Load()
 	tree := snap.global
 	if aliasOverride != "" {
 		tree = snap.byAlias[aliasOverride]
@@ -388,7 +438,7 @@ func (e *spoaEngine) status() spoaStatusResp {
 		loadedAt = snap.loadedAt.Unix()
 	}
 	resp := spoaStatusResp{
-		Enabled:    e.lists,
+		Enabled:    snap.lists,
 		Listen:     listen,
 		Generation: snap.generation,
 		LoadedAt:   loadedAt,
@@ -460,7 +510,7 @@ func (e *spoaEngine) use(addr string, f *os.File, refused string) {
 	}()
 	e.listen, e.srv, e.stopSrv = addr, srv, func() { cancel(); <-done }
 	snap := e.snap.Load()
-	e.logf("serving SPOA on %s (lists %t: %d v4, %d v6 prefixes across %d aliases)", addr, e.lists, snap.entriesV4, snap.entriesV6, len(snap.aliases))
+	e.logf("serving SPOA on %s (lists %t: %d v4, %d v6 prefixes across %d aliases)", addr, snap.lists, snap.entriesV4, snap.entriesV6, len(snap.aliases))
 }
 
 // close stops the SPOA listener: Core exits.
@@ -493,11 +543,26 @@ func spoaMethods(e *spoaEngine) map[string]method {
 			if err := decodeParams(params, &p); err != nil {
 				return nil, err
 			}
-			if e == nil || !e.lists {
+			if e == nil {
 				return e.status(), nil
 			}
 			e.Reload()
 			return e.status(), nil
 		}},
 	}
+}
+
+// wrap has SettingsChanged answer once settings/spoa is applied (#4454): a change of the lists' switch or alias filter
+// rebuilds the tree before it answers, any other change leaves it as it is.
+func (e *spoaEngine) wrap(methods map[string]method) {
+	m := methods["SettingsChanged"]
+	call := m.call
+	m.call = func(ctx context.Context, params []byte) (any, error) {
+		res, err := call(ctx, params)
+		if err == nil {
+			e.follow()
+		}
+		return res, err
+	}
+	methods["SettingsChanged"] = m
 }

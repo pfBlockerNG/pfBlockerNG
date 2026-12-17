@@ -33,3 +33,19 @@ func TestSettingsChangedAnswersAtOnceWhileTheOutpostIsSlowAndTheSPOAListenerFoll
 	release()
 	waitFor(t, func() bool { return spoaListen(t, c) == second })
 }
+
+// Scenario (#4454): the SPOA listener follows the settings Core holds, whoever read them. A change that reaches Core by another
+// way than SettingsChanged (here a save; on the appliance also the maintenance lane's read or the one before an Update, after a
+// SettingsChanged that failed) has Core ask the Outpost for the listener again: the next notice finds equal revisions and skips it.
+func TestTheSPOAListenerFollowsASettingsChangeNoSettingsChangedBrought(t *testing.T) {
+	first, second := "127.0.0.1:"+strconv.Itoa(freeDNSPort(t)), "127.0.0.1:"+strconv.Itoa(freeDNSPort(t))
+	o := &fakeOutpost{t: t, spoa: first}
+	c := startCore(t, scratchDir(t), "--jobs-fd", o.jobs())
+	waitFor(t, func() bool { return spoaListen(t, c) == first })
+
+	o.setSPOA(second, "")
+	if r := c.post("InitializeSettings", `{"requestId":"i","settings":{"dns":{"idnMode":"on"}}}`); r.status != http.StatusOK {
+		t.Fatalf("InitializeSettings = %d %s", r.status, r.body)
+	}
+	waitFor(t, func() bool { return spoaListen(t, c) == second })
+}

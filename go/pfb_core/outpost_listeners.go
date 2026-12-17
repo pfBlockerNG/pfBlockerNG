@@ -124,7 +124,8 @@ func (o *outpostListeners) ask(ctx context.Context, name string) (dns.Handed, er
 const listenersWait = time.Minute
 
 // wrap has SettingsChanged, once it succeeded, have the SPOA listener follow the settings (the Outpost binds what they name now)
-// after it answered: SettingsChanged answers at once, whatever the Outpost is doing.
+// after it answered: SettingsChanged answers at once, whatever the Outpost is doing. A notice that finds the settings unchanged
+// asks too, so a forced one retries what the Outpost bound; a change any other read brings follows through store.Watch (#4454).
 func (o *outpostListeners) wrap(methods map[string]method) {
 	m := methods["SettingsChanged"]
 	call := m.call

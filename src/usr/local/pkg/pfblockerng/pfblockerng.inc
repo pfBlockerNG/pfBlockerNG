@@ -3493,16 +3493,6 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 		$loopFlags .= " --{$flag} " . escapeshellarg($path);
 	}
 	$loopFlags .= ' --update-loop --main-log ' . escapeshellarg("{$pfb['corelogdir']}/pfblockerng.log");
-	// issue #4309, #4303: what Core's one HAProxy SPOP (SPOA) listener answers from pfBlockerNG's IP lists; the Outpost binds the
-	// listener itself (the settings adapter's listeners op, pfb_spoa_listen_address())
-	$spoaFlags = '';
-	if (PfbConfig::read('ip/spoa_enable') === PfbToggle::On) {
-		$spoaFlags .= ' --spoa-lists';
-		$spoaAliases = (string) PfbConfig::read('ip/spoa_aliases');
-		if ($spoaAliases !== '' && pfb_spoa_aliases_valid($spoaAliases)) {
-			$spoaFlags .= ' --spoa-aliases ' . escapeshellarg($spoaAliases);
-		}
-	}
 	$binary = escapeshellarg("{$coreDir}/bin/pfb-outpost");
 	$coreBinary = escapeshellarg("{$coreDir}/bin/pfb-core");
 	$lockfile = escapeshellarg($pfb['core_lockfile']);
@@ -3530,7 +3520,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	}
 	$account = PFB_CORE_USER;
 	$id = PFB_CORE_ID;
-	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} --unbound-conf {$unboundConf} --filter-log /var/log/filter.log{$coreUser} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
+	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} --unbound-conf {$unboundConf} --filter-log /var/log/filter.log{$coreUser} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$dnsFlags}";
 	$quiet = PFB_CORE_RC_QUIET;
 	$launch = "\t{$daemon}{$quiet}\n";
 	$tls = pfb_dns_proxy_certificate_wanted();
@@ -5918,6 +5908,7 @@ function pfb_core_settings(?callable $interfaces = NULL): array {
 	$settings['pfbdns'] = pfb_core_pfbdns_settings();
 	$settings['crowdsec'] = pfb_core_crowdsec_settings();
 	$settings['events'] = pfb_core_events_settings();
+	$settings['spoa'] = pfb_core_spoa_settings();
 	return $settings;
 }
 
@@ -6783,10 +6774,10 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		return pfb_core_settings_refusal('invalid_argument', 'expectedRevision must be a non-negative integer', [['field' => 'expectedRevision', 'message' => 'must be a non-negative integer']]);
 	}
 	$settings = $request['settings'];
-	$projections = ['dns', ...array_keys(PFB_CORE_FEED_SECTIONS), 'schedule', 'ingest', ...array_keys(pfb_core_table_projections()), 'feeds/geoip', 'hooks', 'maintenance', 'pfbdns', 'crowdsec', 'events'];
+	$projections = ['dns', ...array_keys(PFB_CORE_FEED_SECTIONS), 'schedule', 'ingest', ...array_keys(pfb_core_table_projections()), 'feeds/geoip', 'hooks', 'maintenance', 'pfbdns', 'crowdsec', 'spoa', 'events'];
 	if (!is_array($settings) || count($settings) !== count($projections) || array_diff($projections, array_keys($settings)) !== [] || !is_array($settings['dns'])
 	    || !is_array($settings['ingest']) || !is_array($settings['maintenance']) || !is_array($settings['hooks']) || !is_array($settings['pfbdns'])
-	    || !is_array($settings['crowdsec']) || !is_array($settings['events'])) {
+	    || !is_array($settings['crowdsec']) || !is_array($settings['spoa']) || !is_array($settings['events'])) {
 		return pfb_core_settings_refusal('invalid_argument', 'settings must hold exactly ' . implode(', ', $projections));
 	}
 	$dns = $settings['dns'];
@@ -6941,7 +6932,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 			return $refusal;
 		}
 		// issue #3975: Core holds a read-only projection as it read it, and the revision just matched, so a difference is a write of it
-		foreach (['ingest', 'maintenance', 'hooks', 'pfbdns', 'crowdsec', 'events'] as $id) {
+		foreach (['ingest', 'maintenance', 'hooks', 'pfbdns', 'crowdsec', 'spoa', 'events'] as $id) {
 			$readOnly = pfb_core_ingest_faults($request['settings'][$id], $now[$id], $id);
 			if ($readOnly !== []) {
 				return pfb_core_settings_refusal('invalid_argument', "{$id} is read-only: config.xml and the platform own it", $readOnly);

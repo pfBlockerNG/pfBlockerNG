@@ -77,12 +77,12 @@ func TestTheSettingsMethodsRefuseAChangeToIngestAndAnInitializeThatNamesIt(t *te
 func TestGetSettingsSchemaPublishesIngestMaintenanceAndHooksAsReadOnly(t *testing.T) {
 	h := startSettings(t)
 	got := h.post("/v1/GetSettingsSchema", `{}`)
-	for _, id := range []string{"ingest", "maintenance", "hooks", "pfbdns", "crowdsec", "events"} {
+	for _, id := range []string{"ingest", "maintenance", "hooks", "pfbdns", "crowdsec", "events", "spoa"} {
 		if got.status != http.StatusOK || !bytes.Contains(got.body, []byte(`"id":"`+id+`","readOnly":true,"fields":[`)) {
 			t.Errorf("GetSettingsSchema = %d %s, want settings/%s published readOnly", got.status, got.body, id)
 		}
 	}
-	if bytes.Count(got.body, []byte(`"readOnly"`)) != 6 {
-		t.Errorf("GetSettingsSchema publishes readOnly %d times, want only for ingest, maintenance, hooks, pfbdns, crowdsec and events", bytes.Count(got.body, []byte(`"readOnly"`)))
+	if bytes.Count(got.body, []byte(`"readOnly"`)) != 7 {
+		t.Errorf("GetSettingsSchema publishes readOnly %d times, want only for ingest, maintenance, hooks, pfbdns, crowdsec, events and spoa", bytes.Count(got.body, []byte(`"readOnly"`)))
 	}
 }

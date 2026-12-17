@@ -10,7 +10,18 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
+
+// listsOn is settings that have SPOA answer from every deny list.
+func listsOn(t *testing.T) *settings.Store {
+	t.Helper()
+	st, err := settings.Load(&csBackend{values: map[string]map[string]any{"spoa": {"enabled": true}}}, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
 
 func actionVars(actions []spoa.Action) map[string]spoa.Value {
 	out := make(map[string]spoa.Value, len(actions))
@@ -33,7 +44,7 @@ func TestSPOAEngineLoadLookupHotSwapAndAliasOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	eng := newSPOAEngine(context.Background(), dbDir, nil, "", true, nil)
+	eng := newSPOAEngine(context.Background(), dbDir, listsOn(t), nil)
 	snap := eng.Reload()
 	if snap.generation != 1 || snap.entriesV4 != 2 || snap.entriesV6 != 1 {
 		t.Fatalf("initial Reload = gen %d v4=%d v6=%d, want gen 1 v4=2 v6=1", snap.generation, snap.entriesV4, snap.entriesV6)
@@ -148,7 +159,7 @@ func TestOneSPOAHandlerAnswersForEachEnabledCheck(t *testing.T) {
 		return actionVars(acts), blocked
 	}
 
-	both := newSPOAEngine(context.Background(), dbDir, nil, "", true, nil)
+	both := newSPOAEngine(context.Background(), dbDir, listsOn(t), nil)
 	both.Reload()
 	both.crowdSec = crowdSec
 
@@ -171,7 +182,7 @@ func TestOneSPOAHandlerAnswersForEachEnabledCheck(t *testing.T) {
 	}
 
 	// Scenario: pfB's lists off: its tree is not looked at and none of its variables are set.
-	csOnly := newSPOAEngine(context.Background(), dbDir, nil, "", false, nil)
+	csOnly := newSPOAEngine(context.Background(), dbDir, nil, nil)
 	csOnly.Reload()
 	csOnly.crowdSec = crowdSec
 	v, blocked = ask(csOnly, "198.51.100.7")
@@ -180,7 +191,7 @@ func TestOneSPOAHandlerAnswersForEachEnabledCheck(t *testing.T) {
 	}
 
 	// Scenario: CrowdSec off: only pfB's variables.
-	listsOnly := newSPOAEngine(context.Background(), dbDir, nil, "", true, nil)
+	listsOnly := newSPOAEngine(context.Background(), dbDir, listsOn(t), nil)
 	listsOnly.Reload()
 	v, blocked = ask(listsOnly, "198.51.100.7")
 	if _, set := v["crowdsec.remediation"]; set || !blocked || !v["blocked"].Bool {
@@ -190,7 +201,7 @@ func TestOneSPOAHandlerAnswersForEachEnabledCheck(t *testing.T) {
 
 // Without pfBlockerNG's lists the listener still runs for CrowdSec: its status names it, and says the lists are off.
 func TestSPOAStatusReportsTheListenerWithoutTheLists(t *testing.T) {
-	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, "", false, nil)
+	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, nil)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -214,7 +225,7 @@ func TestSPOAStatusReportsTheListenerWithoutTheLists(t *testing.T) {
 
 // Each refresh hands Core the Outpost's socket again: the same address keeps the server it has, and HAProxy its connections.
 func TestTheSameSPOAAddressAgainKeepsHAProxysConnections(t *testing.T) {
-	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, "", false, nil)
+	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, nil)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -256,4 +267,30 @@ func TestTheSameSPOAAddressAgainKeepsHAProxysConnections(t *testing.T) {
 	if f, err := spoa.ReadFrame(c, 16384); err != nil || f.Type != spoa.FrameTypeAck || f.StreamID != 1 {
 		t.Errorf("HAProxy's check after the same address came again = %+v, %v; want its ACK on the same connection", f, err)
 	}
+}
+
+// WHEN an Update ends or ReloadSPOA is asked while the lists are off THEN nothing is rebuilt: the generation stays where it
+// was, and GetSPOAStatus never shows a reload of lists nothing answers from.
+func TestSPOARefreshLeavesTheListsAloneWhileTheyAreOff(t *testing.T) {
+	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, nil)
+	if s := eng.Reload(); s != nil || eng.status().Generation != 0 {
+		t.Fatalf("refresh with the lists off = %+v, generation %d; want nothing rebuilt", s, eng.status().Generation)
+	}
+	// Lists the settings turned off since the last build are rebuilt, empty
+	b := &csBackend{values: map[string]map[string]any{"spoa": {"enabled": true}}}
+	st, err := settings.Load(b, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng = newSPOAEngine(context.Background(), t.TempDir(), st, nil)
+	if s := eng.Reload(); s == nil || !s.lists {
+		t.Fatalf("refresh with the lists on = %+v; want them built", s)
+	}
+	b.mu.Lock()
+	b.values["spoa"] = map[string]any{"enabled": false}
+	b.mu.Unlock()
+	if _, err := st.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return !eng.status().Enabled }) // the settings read turned them off, no Update needed
 }
