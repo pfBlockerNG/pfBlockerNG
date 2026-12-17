@@ -20,7 +20,7 @@ func TestABouncerPublishesAStatusAsSoonAsItStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	b, err := start(Config{APIURL: "http://" + ln.Addr().String() + "/", APIKey: testKey}, textPort(io.Discard), new(slog.LevelVar), newFakeTables())
+	b, err := start(Config{APIURL: "http://" + ln.Addr().String() + "/", APIKey: testKey}, textPort(io.Discard), new(slog.LevelVar), newFakeTables(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestABouncerPublishesAStatusAsSoonAsItStarts(t *testing.T) {
 func TestARefusedStartIsLogged(t *testing.T) {
 	noPf := newFakeTables()
 	noPf.failOn = func(tablesCall) error { return errors.New("/dev/pf does not exist: pf is not available") }
-	_, err := start(Config{APIURL: "https://lapi.test/", APIKey: testKey}, textPort(io.Discard), new(slog.LevelVar), noPf)
+	_, err := start(Config{APIURL: "https://lapi.test/", APIKey: testKey}, textPort(io.Discard), new(slog.LevelVar), noPf, nil)
 	if err == nil || errors.Is(err, ErrConfig) {
 		t.Fatalf("start with tables it cannot create = %v; want an error that is no ErrConfig", err)
 	}
@@ -45,7 +45,7 @@ func TestARefusedStartIsLogged(t *testing.T) {
 	if !strings.Contains(out.String(), "level=error msg=not started: ") || !strings.Contains(out.String(), "pf is not available") {
 		t.Fatalf("log = %q; want the refusal and its reason", out.String())
 	}
-	if _, err := start(Config{APIURL: "ftp://lapi.test/", APIKey: testKey}, textPort(io.Discard), new(slog.LevelVar), newFakeTables()); !errors.Is(err, ErrConfig) {
+	if _, err := start(Config{APIURL: "ftp://lapi.test/", APIKey: testKey}, textPort(io.Discard), new(slog.LevelVar), newFakeTables(), nil); !errors.Is(err, ErrConfig) {
 		t.Fatalf("start with an ftp:// URL = %v; want ErrConfig", err)
 	}
 }

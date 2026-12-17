@@ -31,7 +31,7 @@ type bouncer interface {
 // enforced; only turning the bouncer off empties them.
 type crowdSecHost struct {
 	settings *settings.Store
-	start    func(crowdsec.Config) (bouncer, error)
+	start    func(cfg crowdsec.Config, prev bouncer) (bouncer, error)
 	flush    func() error                // empties both tables
 	refused  func(err error, key string) // has the bouncer's own log say a start was refused
 	logf     func(string, ...any)
@@ -143,7 +143,7 @@ func (h *crowdSecHost) apply() bool {
 		h.failed = "" // a refusal after the bouncer was off is logged again
 		return h.off()
 	}
-	b, err := h.start(*want)
+	b, err := h.start(*want, nil)
 	if err != nil {
 		config := errors.Is(err, crowdsec.ErrConfig) // the same Config is refused again: the bouncer is off until it changes
 		if err.Error() != h.failed {
@@ -248,9 +248,12 @@ func newCrowdSecHost(ctx context.Context, st *settings.Store, dbDir string, open
 	port := openLog(&level)
 	h := &crowdSecHost{settings: st, logf: logf, ctx: ctx, retry: crowdSecRetry, kick: make(chan struct{}, 1), stopped: make(chan struct{}),
 		captchaKeyFile: filepath.Join(dbDir, "crowdsec_captcha.key"),
-		start:          func(cfg crowdsec.Config) (bouncer, error) { return crowdsec.Start(cfg, port, &level) },
-		refused:        func(err error, key string) { crowdsec.Refused(err, key, port) },
-		flush:          crowdsec.Flush}
+		start: func(cfg crowdsec.Config, prev bouncer) (bouncer, error) {
+			p, _ := prev.(*crowdsec.Bouncer)
+			return crowdsec.Start(cfg, port, &level, p)
+		},
+		refused: func(err error, key string) { crowdsec.Refused(err, key, port) },
+		flush:   crowdsec.Flush}
 	h.tell()
 	go h.serve()
 	return h

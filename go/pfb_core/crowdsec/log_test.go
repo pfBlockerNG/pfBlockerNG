@@ -23,7 +23,7 @@ func TestParseLogLevelAcceptsOnlyTheSettingsValues(t *testing.T) {
 // A start sets the log's level to its Config's: the bouncer's log level setting is its own.
 func TestAStartSetsTheLogsLevel(t *testing.T) {
 	var level slog.LevelVar
-	b, err := start(Config{APIURL: newStubLAPI(t).srv.URL + "/", APIKey: testKey, LogLevel: "warning"}, slog.DiscardHandler, &level, newFakeTables())
+	b, err := start(Config{APIURL: newStubLAPI(t).srv.URL + "/", APIKey: testKey, LogLevel: "warning"}, slog.DiscardHandler, &level, newFakeTables(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
