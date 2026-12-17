@@ -52,6 +52,7 @@ func TestTheLocalFeedJobServesAFileDirectlyInAnAllowedFolder(t *testing.T) {
 	if err := os.Symlink(allowed, filepath.Join(other, "via")); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv(readerSentinelEnv, "1") // the reader, run with an empty environment, never sees it
 	c := servingFeeds(t, localFeeds{dirs: []string{filepath.Join(other, "via")}})
 	for _, u := range []string{"file://" + filepath.Join(allowed, "list.txt"), "file://localhost" + filepath.Join(allowed, "alias.txt")} {
 		ctrl, out := startOn(t, c, link.Job{Name: "localfeed", Args: []string{u}})
