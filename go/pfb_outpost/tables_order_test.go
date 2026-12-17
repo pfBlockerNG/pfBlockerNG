@@ -40,14 +40,12 @@ func TestAFlushSentDuringALoadRunsAfterIt(t *testing.T) {
 		replaced <- err
 	})
 	<-loading
-	tablesTurn.mu.Lock()
-	load := tablesTurn.last
-	tablesTurn.mu.Unlock()
+	load := tablesTurn.Last()
 	asks.Go(func() {
 		_, err := link.AskTables(ctx, c, []string{"flush", "v4"}, nil)
 		flushed <- err
 	})
-	queued := func() bool { tablesTurn.mu.Lock(); defer tablesTurn.mu.Unlock(); return tablesTurn.last != load }
+	queued := func() bool { return tablesTurn.Last() != load }
 	for deadline := time.Now().Add(time.Minute); !queued(); time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("STUCK: the Outpost did not queue the flush within a minute")
