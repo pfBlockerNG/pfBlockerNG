@@ -26,6 +26,8 @@ final class CoreSettingsPageSavesTest extends TestCase
 
 	private const DNS_PAGE = 'src/usr/local/www/pfblockerng/pfblockerng_dns_general.php';
 	private const DNS_SAVE = '[pfBlockerNG] save DNS settings';
+	/** issue #4798: what the 'plain' post leaves of the settings the Update builds from, so that a save of the others starts no Update */
+	private const UPDATE_INPUTS_KEPT = ['dns/pfb_dns' => 'on', 'dns/pfb_dns_interface' => 'lo0'];
 	private const DNSBL_SAVE = '[pfBlockerNG] save DNSBL settings';
 	private const GENERAL_SAVE = '[pfBlockerNG] save General settings';
 
@@ -175,7 +177,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 	{
 		$socket = $this->core(self::accepting());
 
-		$result = $this->save('DnsSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => ['dnsbl/pfb_py_reply' => $stored], 'post' => ['pfb_py_reply' => $posted]]);
+		$result = $this->save('DnsSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => ['dnsbl/pfb_py_reply' => $stored] + self::UPDATE_INPUTS_KEPT, 'post' => ['pfb_py_reply' => $posted]]);
 
 		$this->assertSame($stored, $result['before']['installedpackages']['pfblockerngdnsblsettings']['config'][0]['pfb_py_reply'], 'before the save config.xml holds the other value');
 		$this->assertSame([], $result['inputErrors']);
@@ -192,7 +194,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 	{
 		$socket = $this->core(self::accepting());
 
-		$this->save('DnsSaveWorker', 'plain', ['core' => ['socket' => $socket]]);
+		$this->save('DnsSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => self::UPDATE_INPUTS_KEPT]);
 
 		$this->assertSame(['ValidateSettings', 'SettingsChanged'], $this->methods(), 'an unforced notice would call GetSettings first');
 	}
@@ -216,7 +218,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 
 	public function testACoreThatDoesNotAnswerNeverBlocksTheDnsGeneralSaveAndLeavesTheFailure(): void
 	{
-		$result = $this->save('DnsSaveWorker', 'plain', []);
+		$result = $this->save('DnsSaveWorker', 'plain', ['stored' => self::UPDATE_INPUTS_KEPT]);
 
 		$this->assertSame([self::DNS_SAVE], $result['writes']);
 		$this->assertSame([], $result['inputErrors']);
@@ -225,20 +227,123 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertStringContainsString('did not answer', $result['settingsFailed']);
 	}
 
+	/** @return list<array{method: string, body: array}> the StartUpdate requests the stand-in got */
+	private function updateStarts(): array
+	{
+		return array_values(array_filter($this->requests(), static fn (array $request): bool => $request['method'] === 'StartUpdate'));
+	}
+
 	public function testADnsGeneralSaveTakesEffectWhenSavedWithCoresRcScriptRewrittenAndNothingLeftToTheUpdate(): void
 	{
-		// Given a Core that accepts the settings (issue #4798: pfB-DNS is a service, apart from the Update)
+		// Given a Core that accepts the settings, and pfB-DNS stored On (issue #4798: pfB-DNS is a service, apart from the Update)
 		$socket = $this->core(self::accepting());
 
-		// When DNS > General is saved
-		$result = $this->save('DnsSaveWorker', 'plain', ['core' => ['socket' => $socket]]);
+		// When DNS > General is saved with pfB-DNS left On and other settings changed
+		$result = $this->save('DnsSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => ['dns/pfb_dns' => 'on', 'dns/pfb_dns_interface' => 'lo0']]);
 
-		// Then the save rewrote Core's rc script itself, told Core, and left no pending change for an Update to apply
+		// Then the save rewrote Core's rc script itself, told Core, and started no Update nor left one pending
 		$this->assertSame([self::DNS_SAVE], $result['writes'], 'before: the save was written');
 		$this->assertContains('pfb_core.sh', $result['rcfiles'], 'the rc script (and the certificate file with it) follows the save');
 		$this->assertContains('SettingsChanged', $this->methods(), 'Core is told');
-		$this->assertFalse($result['pendingMarked'], 'a DNS-only save makes no Update run');
+		$this->assertSame([], $this->updateStarts(), 'a save that changes only what pfB-DNS serves starts no Update');
+		$this->assertFalse($result['pendingMarked'], 'a save that changes only what pfB-DNS serves leaves no Update pending');
 		$this->assertFalse($result['returned'], 'the save ends in its redirect');
+	}
+
+	/**
+	 * Settings of DNS > General that only Core's pfB-DNS serves, each changed alone with pfB-DNS left On.
+	 *
+	 * @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>}> [stored, posted]
+	 */
+	public static function servedOnlyChanges(): array
+	{
+		return [
+			'DNS Reply Logging'  => [['dnsbl/pfb_py_reply' => 'on'], ['pfb_py_reply' => NULL]],
+			'cache maximum TTL'  => [[], ['pfb_dns_cache_max' => '7200']],
+			'DoT port'           => [[], ['pfb_dns_dot_port' => '8853']],
+			'forwarding transport' => [[], ['pfb_dns_transport' => 'dot']],
+		];
+	}
+
+	#[DataProvider('servedOnlyChanges')]
+	public function testADnsGeneralSaveOfASettingOnlyPfbDnsServesStartsNoUpdate(array $stored, array $posted): void
+	{
+		// Given pfB-DNS stored On (its plain DNS interface the posted one), and the form as stored but for one setting only pfB-DNS serves
+		$socket = $this->core(self::accepting());
+		$case = ['core' => ['socket' => $socket], 'stored' => ['dns/pfb_dns' => 'on', 'dns/pfb_dns_interface' => 'lo0', 'dnsbl/pfb_py_reply' => ''] + $stored, 'post' => $posted];
+
+		// When DNS > General is saved
+		$result = $this->save('DnsSaveWorker', 'plain', $case);
+
+		// Then Core is told, and no Update is started or left pending
+		$this->assertSame([self::DNS_SAVE], $result['writes'], 'before: the save was written: ' . json_encode($result['inputErrors']));
+		$this->assertContains('SettingsChanged', $this->methods(), 'Core is told');
+		$this->assertSame([], $this->updateStarts());
+		$this->assertFalse($result['pendingMarked']);
+		$this->assertFalse($result['returned'], 'the save ends in its redirect');
+	}
+
+	/**
+	 * Settings of DNS > General that something only the Update builds reads, each changed alone (issue #4798): the pfB-DNS switch
+	 * (DNSBL, the Unbound integration, the DNS-redirect NAT rules and the DoT/DoQ block rules follow it), and what the redirect
+	 * rules' IPv6 target is chosen from (pfb_dns_redirect_target6(): the mode, the plain DNS interfaces and the Resolver VIPs).
+	 *
+	 * @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>}> [stored, posted]
+	 */
+	public static function updateInputChanges(): array
+	{
+		return [
+			'pfB-DNS turned On'          => [['dns/pfb_dns' => ''], []],
+			'pfB-DNS turned Off'         => [[], ['pfb_dns' => NULL]],
+			'mode'                       => [['dns/pfb_dns_mode' => 'standalone'], []],
+			'plain DNS interfaces'       => [['dns/pfb_dns_interface' => 'lan'], []],
+			'Resolver addresses'         => [[], ['pfb_dns_listen_vip' => 'on', 'pfb_dns_listen_vip4' => 'auto']],
+			'Resolver IPv6 address'      => [['gen/pfb_dns_listen_vip' => 'on'], ['pfb_dns_listen_vip' => 'on', 'pfb_dns_listen_vip6' => 'auto']],
+			'VIP-only mode'              => [['gen/pfb_dns_listen_vip' => 'on', 'gen/pfb_dns_listen_vip4' => 'auto'],
+			    ['pfb_dns_listen_vip' => 'on', 'pfb_dns_listen_vip4' => 'auto', 'pfb_dns_listen_vip_only' => 'on']],
+		];
+	}
+
+	#[DataProvider('updateInputChanges')]
+	public function testADnsGeneralSaveOfASettingTheUpdateBuildsFromStartsTheApplyUpdate(array $stored, array $posted): void
+	{
+		// Given pfB-DNS stored On unless the case says otherwise, and the form as stored but for one setting the Update reads
+		$socket = $this->core(self::accepting());
+		$case = ['core' => ['socket' => $socket], 'stored' => $stored + ['dns/pfb_dns' => 'on', 'dns/pfb_dns_interface' => 'lo0', 'dnsbl/pfb_py_reply' => ''], 'post' => $posted];
+
+		// When DNS > General is saved
+		$result = $this->save('DnsSaveWorker', 'plain', $case);
+
+		// Then the save serves the change at once and starts the apply Update, as the General page's save does
+		$this->assertSame([self::DNS_SAVE], array_values(array_filter($result['writes'], static fn (string $write): bool => $write === self::DNS_SAVE)),
+		    'before: the save was written: ' . json_encode($result['inputErrors']));
+		$methods = $this->methods();
+		$this->assertContains('SettingsChanged', $methods, 'Core is told');
+		$starts = $this->updateStarts();
+		$this->assertCount(1, $starts, 'one apply Update: ' . json_encode($methods));
+		$this->assertSame('apply', $starts[0]['body']['trigger'] ?? NULL);
+		$this->assertGreaterThan(array_search('SettingsChanged', $methods, TRUE), array_search('StartUpdate', $methods, TRUE), 'served before the Update starts');
+		$this->assertTrue($result['pendingMarked'], 'marked pending, as pfb_apply_update_start() marks it for the General page');
+		$this->assertNull($result['savemsg']);
+		$this->assertFalse($result['returned'], 'the save ends in its redirect');
+	}
+
+	// As the General page (#3977): an Update already running keeps the change pending, and the page says so instead of redirecting.
+	public function testADnsGeneralSaveOfThePfbDnsSwitchDuringAnUpdateRendersWhyItWaits(): void
+	{
+		$script = self::accepting();
+		$script['StartUpdate'] = [409, ['error' => ['code' => 'conflict', 'message' => 'an Update is running']]];
+		$socket = $this->core($script);
+
+		$result = $this->save('DnsSaveWorker', 'plain', ['core' => ['socket' => $socket]]);
+
+		$this->assertSame('', $result['before']['installedpackages']['pfblockerngdns']['config'][0]['pfb_dns'], 'before: pfB-DNS was Off');
+		$this->assertSame([self::DNS_SAVE], $result['writes'], 'the save was written');
+		$this->assertContains('StartUpdate', $this->methods());
+		$this->assertTrue($result['pendingMarked'], 'the change stays pending for the quarter-hour check');
+		$this->assertTrue($result['returned'], 'the page renders, rather than exiting through its redirect');
+		$this->assertSame([], $result['headers']);
+		$this->assertStringContainsString('An Update is running', (string) $result['savemsg']);
 	}
 
 	public function testADnsGeneralSaveThatTurnsPfbDnsOnJudgesWhatCoreServesAfterTellingIt(): void
@@ -260,7 +365,6 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertNotFalse($told, 'Core is told: ' . json_encode($methods));
 		$this->assertNotSame([], array_filter(array_keys($methods, 'GetDNSStatus', TRUE), static fn (int $at): bool => $at > $told),
 		    'what Core serves is read after Core was told: ' . json_encode($methods));
-		$this->assertFalse($result['pendingMarked']);
 	}
 
 	// ----- W2: DNS > DNSBL -----
@@ -716,6 +820,15 @@ final class CoreSettingsPageSavesTest extends TestCase
 			. 'They are saved in the pfSense configuration; the next scheduled maintenance run tells Core again.',
 			'warning',
 		]], $boxes);
+	}
+
+	public function testDnsGeneralShowsWhyTheApplyUpdateWaitsEscapedInAWarningBox(): void
+	{
+		$GLOBALS['pfb_test_info_boxes'] = [];
+		pfb_test_page_eval(pfb_test_page_region(self::DNS_PAGE, "if (is_file(\$pfb['core_settings_failed'])) {", 'pfb_print_pending_changes_box();'),
+		    ['pfb' => $GLOBALS['pfb'], 'savemsg' => 'An Update is running: <b>"wait"</b> & see']);
+
+		$this->assertContains(['An Update is running: &lt;b&gt;&quot;wait&quot;&lt;/b&gt; &amp; see', 'warning'], $GLOBALS['pfb_test_info_boxes']);
 	}
 
 	public function testDnsGeneralShowsNoNoticeWhenThereIsNoFailure(): void

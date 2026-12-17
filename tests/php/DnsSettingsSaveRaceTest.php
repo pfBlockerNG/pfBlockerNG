@@ -161,7 +161,7 @@ final class DnsSettingsSaveRaceTest extends TestCase
 		$this->assertSame('on', self::at($result['disk'], self::GEN . '/pfb_dns_listen_vip'), 'and the posted Resolver addresses');
 		// and the one error says the settings are saved and the advertisement is retried, so the operator is not told to save again
 		$this->assertSame([self::APPLY_ERROR], $result['inputErrors'], 'one error: saved, but the advertisement is retried');
-		$this->assertFalse($result['pendingMarked'], 'no Update is pending: the quarter-hour maintenance retries the advertisement (issue #4798)');
+		$this->assertTrue($result['pendingMarked'], 'the Resolver addresses turned on start the apply Update, which Core (down) leaves pending (issue #4798)');
 		$this->assertTrue($result['returned'], 'the page renders its error instead of redirecting');
 		$this->assertSame(0, $result['unboundCalls'], 'Unbound is not regenerated for an advertisement that was not written');
 	}

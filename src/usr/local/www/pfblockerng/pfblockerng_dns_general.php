@@ -155,6 +155,7 @@ if ($_POST && isset($_POST['save'])) {
 			$input_errors[] = gettext('DNS: another save of the pfSense configuration is in progress, so these settings were not saved. Save again in a moment.');
 		} else {
 			try {
+				$pfb_update_before = pfb_dns_update_settings();	// issue #4798: what the Update built with, before this save writes
 				// The pfB-DNS enable goes into memory first: the VIP-only check judges the configuration this save leaves.
 				foreach (pfb_dns_proxy_listeners_stored($_POST) as $pfb_dns_key => $pfb_dns_value) {
 					PfbConfig::write(pfb_dns_config_key($pfb_dns_key), $pfb_dns_value);
@@ -204,13 +205,17 @@ if ($_POST && isset($_POST['save'])) {
 					pfb_core_service();
 					pfb_core_settings_changed(NULL, TRUE);
 				}
-				if ($pfb_applied) {
+				// A setting the Update builds from starts the apply Update now, as the General page's save does (#3977)
+				$savemsg = pfb_dns_update_settings() !== $pfb_update_before ? pfb_apply_update_start('pfb_core_call') : NULL;
+				if ($pfb_applied && $savemsg === NULL) {
 					// issue #4410: with an encrypted server, the page a save returns to points to DNS > Status, which checks the servers
 					$pfb_dns_encrypted = array_diff(array_merge([$_POST['pfb_dns_transport']], array_column($pfb_dns_rows, 'transport')), ['normal']) !== [];
 					header('Location: /pfblockerng/pfblockerng_dns_general.php' . ($pfb_dns_encrypted ? '?checkservers=1' : ''));
 					exit;
 				}
-				$input_errors[] = gettext('DNS settings saved, but the Resolver VIP/advertisement could not be written; the quarter-hour maintenance or the next save retries it.');
+				if (!$pfb_applied) {
+					$input_errors[] = gettext('DNS settings saved, but the Resolver VIP/advertisement could not be written; the quarter-hour maintenance or the next save retries it.');
+				}
 			} elseif (!$input_errors) {
 				$input_errors[] = gettext('DNS: the configuration could not be written, so these settings were not saved. Save again in a moment.');
 			}
@@ -268,6 +273,10 @@ if (($_GET['checkservers'] ?? '') === '1') {
 if (is_file($pfb['core_settings_failed'])) {
 	print_info_box(sprintf(gettext('pfBlockerNG Core has not read the saved settings yet: %s. They are saved in the pfSense configuration; the next scheduled maintenance run tells Core again.'), htmlspecialchars((string) file_get_contents($pfb['core_settings_failed']))), 'warning', FALSE);
 }
+// #3977: a save whose apply Update Core did not start says why (the change stays pending)
+if (!empty($savemsg)) {
+	print_info_box(htmlspecialchars($savemsg), 'warning');
+}
 pfb_print_pending_changes_box();
 foreach (pfb_dns_proxy_ddr_warnings() as $pfb_ddr_warning) {
 	print_info_box($pfb_ddr_warning, 'warning', FALSE);
@@ -289,7 +298,7 @@ $section->addInput(new Form_Checkbox(
 ))->setHelp('<p><strong>pfB-DNS</strong> answers client DNS. '
 		. 'With DNSBL enabled, it answers blocked names locally and passes other queries to the DNS Resolver with the client address. '
 		. '<strong>DNSBL</strong> runs only through <strong>pfB-DNS</strong>: turning <strong>pfB-DNS</strong> off stops <strong>DNSBL</strong>; the <strong>DNSBL</strong> setting is kept.</p>'
-		. '<p>The settings on this page take effect when saved; they need no <strong>Update</strong>.</p>'
+		. '<p>The settings on this page take effect when saved. A change of <strong>pfB-DNS</strong>, its <strong>Mode</strong>, its plain DNS interfaces or the <strong>Resolver addresses</strong> also starts an <strong>Update</strong>, which applies it to DNSBL and to the DNS redirect and DoT/DoQ block rules.</p>'
 		. '<div class="infoblock">'
 		. '<p><strong>DNS Resolver</strong></p>'
 		. '<p>In <strong>Unbound</strong> mode, <strong>pfB-DNS</strong> serves only while the DNS Resolver is enabled. While it serves, it takes the Resolver\'s <strong>Listen Port</strong>, including for the firewall\'s own DNS lookups, '

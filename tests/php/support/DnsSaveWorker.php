@@ -30,7 +30,8 @@ declare(strict_types=1);
  * again when the save fails), the reply-logging preference it would show ("reply"), the write_config() descriptions ("writes"),
  * how often Unbound was regenerated ("unboundCalls"), the posted form ("posted") and whether the save marked pending changes
  * ("pendingMarked") or returned to render instead of exiting via redirect ("returned"), and the headers the save sent ("headers"):
- * the CLI keeps none, so the region's header() calls are recorded instead; "rcfiles" lists the rc scripts the save wrote.
+ * the CLI keeps none, so the region's header() calls are recorded instead; "rcfiles" lists the rc scripts the save wrote, and
+ * "savemsg" is the message the page renders when the apply Update a save starts was not started (NULL for none).
  */
 
 $workerArgv = $argv;
@@ -62,6 +63,7 @@ register_shutdown_function(static function () use ($resultFile, &$disk, &$before
 		'posted'        => $handedPost,
 		'headers'       => $GLOBALS['pfb_test_headers'] ?? [],
 		'rcfiles'       => array_keys($GLOBALS['pfb_test_rcfile_writes'] ?? []),
+		'savemsg'       => $GLOBALS['savemsg'] ?? NULL,
 	], JSON_THROW_ON_ERROR));
 });
 

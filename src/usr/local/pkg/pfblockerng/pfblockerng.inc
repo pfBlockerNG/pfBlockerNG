@@ -288,8 +288,8 @@ function pfb_update_start(string $scope, string $force, callable $call): string 
 }
 
 /**
- * A page save that changes what the Outpost applies (#3977, owner 2026-11-27: General, CrowdSec): ask Core for an `apply`
- * Update. The change is marked pending first: the Update reads the mark's token after its admission and its apply settles it,
+ * A page save that changes what the Outpost applies (#3977, owner 2026-11-27: General, CrowdSec; #4798: DNS > General): ask Core
+ * for an `apply` Update. The change is marked pending first: the Update reads the mark's token after its admission and its apply settles it,
  * so an Update that never reaches the apply leaves the change for the next one.
  * NULL once Core started it; otherwise the line to show the person says that the next Update applies it. The call is bounded
  * by PFB_CORE_PAGE_TIMEOUT.
@@ -334,6 +334,23 @@ function pfb_general_apply_settings(?callable $read = NULL): array {
 	$values = [];
 	foreach ($keys as $key) {
 		$values[$key] = serialize($read($key));
+	}
+	return $values;
+}
+
+/**
+ * The DNS > General settings something only the Update builds reads (issue #4798): the pfB-DNS switch (DNSBL is active only with it,
+ * pfb_dnsbl_active() and Core's DNSBLSet, and the apply's Unbound integration, DNS-redirect NAT rules and DoT/DoQ block rules follow
+ * that, pfb_apply_dns()), and what the redirect rules' IPv6 target is chosen from (pfb_dns_redirect_target6(): the mode, the plain DNS
+ * interfaces and the Resolver VIPs, IPv6 and VIP-only). Core's pfB-DNS serves every other one at the settings notice, so the save
+ * that changes one of these starts the apply Update (pfb_apply_update_start()), as the General page's does.
+ *
+ * @return array<string, string> each setting's stored value, by key
+ */
+function pfb_dns_update_settings(): array {
+	$values = ['dns/pfb_dns_interface' => serialize(pfb_dns_proxy_setting('pfb_dns_interface'))];	// as the Update reads it: seeded
+	foreach (['dns/pfb_dns', 'dns/pfb_dns_mode', 'gen/pfb_dns_listen_vip', 'gen/pfb_dns_listen_vip6', 'gen/pfb_dns_listen_vip_only'] as $key) {
+		$values[$key] = serialize(PfbConfig::read($key));
 	}
 	return $values;
 }

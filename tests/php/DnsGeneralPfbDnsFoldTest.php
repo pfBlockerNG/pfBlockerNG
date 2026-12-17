@@ -252,11 +252,12 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		$this->assertSame('', self::at($result['before'], self::path('dns/pfb_dns')), 'before: pfB-DNS is Off');
 		$this->assertSame('on', self::at($result['before'], self::path('dnsbl/pfb_py_reply')), 'before: DNS Reply Logging is On');
 
-		// Then the save went through its redirect with no error, in one write
+		// Then the save went through with no error, in one write; the pfB-DNS switch starts the apply Update (issue #4798), which
+		// Core (down here) leaves pending, so the page renders why
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertSame([self::SAVE], $result['writes'], 'one write_config() for both parts');
-		$this->assertFalse($result['pendingMarked'], 'takes effect when saved: no Update is pending (issue #4798)');
-		$this->assertFalse($result['returned'], 'ends through the redirect');
+		$this->assertTrue($result['pendingMarked'], 'the switch leaves the apply Update pending');
+		$this->assertStringContainsString('did not start the Update', (string) $result['savemsg']);
 		$this->assertFalse($result['lockHeld'], 'the config lock is released');
 
 		// And the keys written are the enable and the canonical listener settings, then the preference and the Resolver address settings, each as the registry places them
@@ -374,7 +375,9 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 			'pfb_dns_server_host-0' => 'dns.quad9.net', 'pfb_dns_server_address-0' => '', 'pfb_dns_server_descr-0' => ''];
 		foreach (['no encrypted server' => [[], ''], 'an encrypted System transport' => [['pfb_dns_transport' => 'doh'], '?checkservers=1'],
 		    'an encrypted custom row' => [$row, '?checkservers=1']] as $case => [$post, $query]) {
-			$result = $this->runSave(['post' => $post]);
+			// pfB-DNS stored On, so that only Core's serve changes and the save ends through its redirect (issue #4798)
+			$result = $this->runSave(['stored' => ['dns/pfb_dns' => 'on', 'dns/pfb_dns_interface' => 'lo0', 'dns/pfb_dns_mode' => $post['pfb_dns_mode'] ?? 'unbound'],
+			    'post' => $post]);
 
 			// Then each is saved, and the page it returns to points to DNS > Status's server check only with an encrypted server (issue #4410)
 			$this->assertSame([], $result['inputErrors'], $case);
@@ -467,7 +470,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		// Then the save is accepted: the pfB-DNS enable it writes first is what the VIP-only check judges
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertContains(self::SAVE, $result['writes']);
-		$this->assertFalse($result['returned'], 'ends through the redirect');
+		$this->assertStringContainsString('did not start the Update', (string) $result['savemsg'], 'the switch starts the apply Update (issue #4798); Core is down');
 		$this->assertSame('on', self::at($result['disk'], self::path('dns/pfb_dns')), 'pfB-DNS is stored On');
 		$this->assertSame('on', self::at($result['disk'], self::path('gen/pfb_dns_listen_vip_only')), 'VIP-only mode is stored On');
 	}
@@ -484,7 +487,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		// Then the save is accepted: VIP-only mode stays stored (inactive) while pfB-DNS is Off
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertContains(self::SAVE, $result['writes']);
-		$this->assertFalse($result['returned'], 'ends through the redirect');
+		$this->assertStringContainsString('did not start the Update', (string) $result['savemsg'], 'the switch starts the apply Update (issue #4798); Core is down');
 		$this->assertSame('', self::at($result['disk'], self::path('dns/pfb_dns')), 'pfB-DNS is stored Off');
 		$this->assertSame('on', self::at($result['disk'], self::path('gen/pfb_dns_listen_vip_only')), 'VIP-only mode stays stored On');
 	}
