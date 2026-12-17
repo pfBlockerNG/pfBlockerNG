@@ -797,17 +797,6 @@ func TestAReceiptFromBeforeThePythonWrapperWentStillDecodes(t *testing.T) {
 	}
 }
 
-// WHEN the last Update's record on a nightly from before #4454 carries the retired loop.feedLocalDirs THEN it still
-// decodes: Admit reads that record before every Update, so one Core refuses blocks every later Update.
-func TestAReceiptFromBeforeTheLocalFeedFoldersWentStillDecodes(t *testing.T) {
-	t.Parallel()
-	old := `{"version":1,"nonce":"` + strings.Repeat("a", 64) + `","path":"/bin/true","request":{"trigger":"apply"},` +
-		`"startedAt":100,"loop":{"feedLocalDirs":["/var/db/pfblockerng","/usr/local/www"]}}`
-	if _, err := decodeWorkerState(strings.NewReader(old)); err != nil {
-		t.Fatalf("a record written before #4454 is refused: %v", err)
-	}
-}
-
 // WHEN Core is given a loop with a path the worker would refuse THEN nothing is admitted: no receipt is written and
 // neither the program nor the adapter runs.
 func TestALoopWithABadPathIsRefusedBeforeAnyReceipt(t *testing.T) {

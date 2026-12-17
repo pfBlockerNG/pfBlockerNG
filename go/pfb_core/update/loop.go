@@ -35,9 +35,7 @@ type Loop struct {
 	// later Update. ponytail: drop with the 4.0 migration.
 	HookDir       string `json:"hookDir,omitempty"`
 	PythonWrapper string `json:"pythonWrapper,omitempty"`
-	// Retired (#4454) and ignored likewise: the last Update's record on a nightly from before then still carries it.
-	FeedLocalDirs []string `json:"feedLocalDirs,omitempty"`
-	MainLog       string   `json:"mainLog,omitempty"` // the package's main log the loop's lines are appended to; empty: none
+	MainLog       string `json:"mainLog,omitempty"` // the package's main log the loop's lines are appended to; empty: none
 	// The package's folders the stages work in: the database folder ($pfb['dbdir']: the class folders deny, permit, match
 	// and native, original for IP feeds and baselines, dnsbl for DNSBL feeds, the Blacklist providers), the GeoIP share
 	// ($pfb['geoipshare']), the country folder ($pfb['ccdir']; empty: cc in the share), the log folder ($pfb['logdir'];
