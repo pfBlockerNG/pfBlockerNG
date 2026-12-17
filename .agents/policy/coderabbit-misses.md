@@ -13,6 +13,8 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `59f82dd53`  nightly: drop the FreeBSD-ports ref from the snapshot workflow and provenance  (#4772) — two quota notices; Codex clean
+- `e76a8425a`  core, outpost, www: Core logs the firewall events, the PHP daemon is gone  (#4750) — no CodeRabbit review; Codex reviewed
 - `43111c28e`  core: read the settings from a file the platform owns, and check a change against them  (#4755) — two quota notices; Codex clean; Leveret triaged
 - `7f705e8fb`  dnsbl: report a slow pfB-DNS start as still starting, not as not serving  (#4678) — two quota notices; Codex clean at `ed4f865`
 - `f87cf14a0`  dnsbl (4.0): block a listed name for every query type  (#4645) — finished review at `73d13d647`; test-only head after
