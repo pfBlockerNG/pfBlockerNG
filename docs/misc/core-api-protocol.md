@@ -1013,7 +1013,7 @@ filter changed: no restart. Every Update's end reloads the tree too.
 | Field | Type, default | config.xml (PHP reader `pfb_core_spoa_settings()`) |
 |---|---|---|
 | `enabled` | bool, `false` | IP `spoa_enable` is `on` (the one SPOA switch, which CrowdSec's `spoa` reads too, #4749) |
-| `aliases` | string, `""` | IP `spoa_aliases`, a comma-separated filter of alias or feed names (empty: every deny alias); one the IP page would refuse reads as `""`. Core refuses a name over 64 characters or a character no name holds, naming `spoa.aliases`, and strips the whitespace around each name |
+| `aliases` | string, `""` | IP `spoa_aliases`, a comma-separated filter of alias or feed names (empty: every deny alias); the adapter strips the whitespace around each name, and one the IP page would refuse reads as `""`. Core refuses a name over 64 characters, an empty name, whitespace or a character no name holds, naming `spoa.aliases` |
 
 Parity fixture: `tests/core/fixtures/settings_spoa_parity.json`.
 

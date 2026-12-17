@@ -434,12 +434,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		outpost = newOutpostListeners(ctx, spoaEng, logger.Printf)
 		defer outpost.stop() // before spoaEng.close()
 	}
-	var onUpdateDone []func()
-	onUpdateDone = append(onUpdateDone, func() {
-		if s := spoaEng.Reload(); s.lists {
+	onUpdateDone := []func(){func() {
+		if s := spoaEng.refresh(); s != nil && s.lists {
 			logger.Printf("spoa reloaded after update: gen %d (%d v4, %d v6 prefixes)", s.generation, s.entriesV4, s.entriesV6)
 		}
-	})
+	}}
 	if statsFrom != "" && dbDir != "" {
 		moveDNSStats(statsFrom, dbDir, logger.Printf) // before the decider opens them
 	}
