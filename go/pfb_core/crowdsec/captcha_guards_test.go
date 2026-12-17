@@ -62,7 +62,6 @@ func TestAnAppSecCaptchaServesTheCaptcha(t *testing.T) {
 // A solved captcha sends the client back to its path on the same site, never to another host (#4767).
 func TestASolvedCaptchaRedirectsOnlyWithinTheSite(t *testing.T) {
 	h := newCaptchaHarness(t, filepath.Join(t.TempDir(), "captcha.key"))
-	pending := cookiePair(h.ask("192.0.2.50", "GET", "", "", true)["captcha_cookie"].String)
 	for url, want := range map[string]string{
 		"/login?next=1":              "/login?next=1",
 		"https://example.com/a?b=1":  "/a?b=1",
@@ -73,7 +72,7 @@ func TestASolvedCaptchaRedirectsOnlyWithinTheSite(t *testing.T) {
 		acts, _ := h.d.spoa.check(context.Background(), netip.MustParseAddr("192.0.2.50"), spoa.Message{Name: "pfb-check-body", Args: []spoa.KV{
 			{Key: "method", Value: spoa.StringValue("POST")},
 			{Key: "url", Value: spoa.StringValue(url)},
-			{Key: "headers", Value: spoa.BinaryValue([]byte("Host: example.com\r\nCookie: " + pending + "\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\n"))},
+			{Key: "headers", Value: spoa.BinaryValue([]byte("Host: example.com\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\n"))},
 			{Key: "body", Value: spoa.BinaryValue([]byte("cf-turnstile-response=good"))},
 		}}, false)
 		if got := actionMap(acts)["redirect"].String; got != want {
@@ -104,8 +103,7 @@ func TestAClientThroughAppSecsCaptchaIsAskedOfAppSecOnce(t *testing.T) {
 	h := newCaptchaHarness(t, filepath.Join(t.TempDir(), "captcha.key"))
 	h.d.spoa.appSec = newAppSecClient(ts.URL, "k", 500*time.Millisecond, "passthrough", slog.New(slog.DiscardHandler))
 
-	pending := h.ask("203.0.113.7", "GET", "", "", true)["captcha_cookie"].String
-	passed := h.ask("203.0.113.7", "POST", cookiePair(pending), "cf-turnstile-response=good", true)["captcha_cookie"].String
+	passed := h.ask("203.0.113.7", "POST", "", "cf-turnstile-response=good", true)["captcha_cookie"].String
 	before := hits.Load()
 	if v := h.ask("203.0.113.7", "GET", cookiePair(passed), "", true); v["remediation"].String != "allow" || hits.Load()-before != 1 {
 		t.Errorf("through AppSec's captcha: remediation %q, AppSec asked %d times; want allow after one ask", v["remediation"].String, hits.Load()-before)

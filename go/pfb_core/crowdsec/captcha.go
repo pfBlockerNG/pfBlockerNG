@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -25,11 +24,10 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 )
 
-// The captcha flow of CrowdSec's HAProxy SPOA bouncer (#4767): a pending cookie with the page, the provider's answer posted to the same
-// URL and verified here, then a passed cookie and a redirect.
+// The captcha flow of CrowdSec's HAProxy SPOA bouncer (#4767): the page, the provider's answer posted to the same URL and verified here,
+// then a signed cookie and a redirect.
 const (
 	captchaCookie        = "pfb_captcha"
-	captchaPendingTTL    = 30 * time.Minute
 	captchaPassedTTL     = 24 * time.Hour
 	captchaVerifyTimeout = 3 * time.Second
 	captchaKeySize       = 32
@@ -96,10 +94,9 @@ func captchaSigningKey(path string) ([]byte, error) {
 	return key, nil
 }
 
+// captchaToken is a solved captcha: only a client that solved one holds a cookie.
 type captchaToken struct {
-	ID     string `json:"id"`
-	Passed bool   `json:"passed"`
-	Exp    int64  `json:"exp"`
+	Exp int64 `json:"exp"`
 }
 
 func (c *captcha) mac(payload string) string {
@@ -138,25 +135,18 @@ func (c *captcha) setCookie(r httpRequest, value string, maxAge time.Duration) s
 
 // answer runs the flow for a client under a captcha: allow with a valid passed cookie or a verified answer, else the captcha.
 func (c *captcha) answer(ctx context.Context, ip netip.Addr, r httpRequest) (actions []spoa.Action, remediation string, solved bool) {
-	tok, ok := c.parse(r.cookie())
-	if ok && tok.Passed {
+	if _, ok := c.parse(r.cookie()); ok {
 		return nil, "allow", false
 	}
-	if !ok {
-		id := make([]byte, 16)
-		_, _ = rand.Read(id)
-		tok = captchaToken{ID: hex.EncodeToString(id), Exp: c.now().Add(captchaPendingTTL).Unix()}
-		actions = append(actions, c.setCookie(r, c.sign(tok), captchaPendingTTL))
-	}
 	if answer := r.formValue(c.key + "-response"); answer != "" && c.verify(ctx, ip, answer) {
-		tok.Passed, tok.Exp = true, c.now().Add(captchaPassedTTL).Unix()
+		tok := captchaToken{Exp: c.now().Add(captchaPassedTTL).Unix()}
 		return []spoa.Action{c.setCookie(r, c.sign(tok), captchaPassedTTL), spoa.SetTxnVar("redirect", spoa.StringValue(sitePath(r.url)))}, "allow", true
 	}
-	return append(actions,
+	return []spoa.Action{
 		spoa.SetTxnVar("captcha_site_key", spoa.StringValue(c.siteKey)),
 		spoa.SetTxnVar("captcha_frontend_js", spoa.StringValue(c.js)),
 		spoa.SetTxnVar("captcha_frontend_key", spoa.StringValue(c.key)),
-	), "captcha", false
+	}, "captcha", false
 }
 
 // clear deletes the cookie of a client that no captcha covers.

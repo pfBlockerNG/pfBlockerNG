@@ -828,3 +828,7 @@ only; throttle stays out). It settles #4390 case 2 by enforcing captchas.
   another host (`//host`, an absolute URL's path that starts so), and HAProxy redirects to it.
 - **Site key.** The captcha page holds the site key in an attribute as it is, so it is 1 to 256 letters, digits, hyphens or
   underscores: the settings refuse any other, and Core turns the captcha off (answers `ban`) for one.
+- **No pending cookie.** Owner decision of 2026-12-17: the captcha page sets no cookie, since a `pending` cookie decided
+  nothing (a posted answer is verified with or without it). Only a solved captcha sets `pfb_captcha`, holding its expiry
+  (24 hours) signed with the node-local key; any valid one lets the client through a captcha. This replaces the cookie's
+  status and id, and the 30-minute `pending` lifetime, of the amendment above.

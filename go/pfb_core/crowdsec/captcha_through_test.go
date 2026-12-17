@@ -33,8 +33,7 @@ func TestAClientThroughItsCaptchaIsNotCountedBlocked(t *testing.T) {
 	if _, blocked := get(""); !blocked || h.d.spoa.blocked.Load() != 1 {
 		t.Fatalf("captcha served: blocked %v, counted %d; want blocked and counted once", blocked, h.d.spoa.blocked.Load())
 	}
-	pending := h.ask("192.0.2.50", "GET", "", "", true)["captcha_cookie"].String
-	passed := h.ask("192.0.2.50", "POST", cookiePair(pending), "cf-turnstile-response=good", true)["captcha_cookie"].String
+	passed := h.ask("192.0.2.50", "POST", "", "cf-turnstile-response=good", true)["captcha_cookie"].String
 	counted := h.d.spoa.blocked.Load()
 
 	if _, blocked := get(cookiePair(passed)); blocked || h.d.spoa.blocked.Load() != counted {
@@ -54,8 +53,7 @@ func TestAppSecChecksAClientThroughItsCaptcha(t *testing.T) {
 	h := newCaptchaHarness(t, filepath.Join(t.TempDir(), "captcha.key"))
 	h.d.spoa.appSec = newAppSecClient(ts.URL, "k", 500*time.Millisecond, "passthrough", slog.New(slog.DiscardHandler))
 
-	pending := h.ask("192.0.2.50", "GET", "", "", true)["captcha_cookie"].String
-	passed := h.ask("192.0.2.50", "POST", cookiePair(pending), "cf-turnstile-response=good", true)["captcha_cookie"].String
+	passed := h.ask("192.0.2.50", "POST", "", "cf-turnstile-response=good", true)["captcha_cookie"].String
 	if hits.Load() != 0 {
 		t.Fatalf("AppSec asked %d times under the captcha; want none", hits.Load())
 	}

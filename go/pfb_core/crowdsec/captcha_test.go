@@ -82,43 +82,32 @@ func cookiePair(setCookie string) string { return strings.SplitN(setCookie, ";",
 func TestCaptchaFlowLikeCrowdSecsBouncer(t *testing.T) {
 	h := newCaptchaHarness(t, filepath.Join(t.TempDir(), "captcha.key"))
 
-	// A client under a captcha gets the page's variables and a pending cookie.
+	// A client under a captcha gets the page's variables, and no cookie until it solves the captcha.
 	v := h.ask("192.0.2.50", "GET", "", "", true)
 	if v["remediation"].String != "captcha" || v["captcha_site_key"].String != "the-site-key" ||
 		v["captcha_frontend_js"].String != "https://challenges.cloudflare.com/turnstile/v0/api.js" || v["captcha_frontend_key"].String != "cf-turnstile" {
 		t.Fatalf("first visit: %+v; want the captcha and the page's variables", v)
 	}
-	pending := v["captcha_cookie"].String
-	for _, attr := range []string{"pfb_captcha=", "Path=/", "HttpOnly", "SameSite=Lax", "Secure", "Max-Age=1800"} {
-		if !strings.Contains(pending, attr) {
-			t.Fatalf("pending cookie %q lacks %q", pending, attr)
-		}
+	if _, set := v["captcha_cookie"]; set {
+		t.Fatalf("first visit: cookie %q; want none before a solved captcha", v["captcha_cookie"].String)
 	}
 	if _, set := v["redirect"]; set {
 		t.Fatal("redirect set before a solved captcha")
 	}
-	if plain := h.ask("192.0.2.50", "GET", "", "", false)["captcha_cookie"].String; strings.Contains(plain, "Secure") {
-		t.Fatalf("cookie %q is Secure on plain HTTP", plain)
-	}
-
-	// The pending cookie alone does not pass, and a tampered one is a new pending one.
-	if v = h.ask("192.0.2.50", "GET", cookiePair(pending), "", true); v["remediation"].String != "captcha" {
-		t.Fatalf("pending cookie: %+v; want the captcha", v)
-	}
-	if v = h.ask("192.0.2.50", "GET", cookiePair(pending)+"x", "", true); v["remediation"].String != "captcha" || v["captcha_cookie"].String == "" {
-		t.Fatalf("tampered cookie: %+v; want the captcha and a new cookie", v)
-	}
 
 	// A wrong answer is checked with the provider and refused.
-	if v = h.ask("192.0.2.50", "POST", cookiePair(pending), "cf-turnstile-response=bad", true); v["remediation"].String != "captcha" || h.verified.Load() != 1 {
+	if v = h.ask("192.0.2.50", "POST", "", "cf-turnstile-response=bad", true); v["remediation"].String != "captcha" || h.verified.Load() != 1 {
 		t.Fatalf("wrong answer: %+v verified=%d; want the captcha after one check", v, h.verified.Load())
 	}
 	if _, set := v["redirect"]; set {
 		t.Fatal("redirect set after a wrong answer")
 	}
+	if _, set := v["captcha_cookie"]; set {
+		t.Fatal("cookie set after a wrong answer")
+	}
 
 	// The right answer: the provider is asked with the secret, the answer and the client, and the client is redirected with a passed cookie.
-	v = h.ask("192.0.2.50", "POST", cookiePair(pending), "cf-turnstile-response=good", true)
+	v = h.ask("192.0.2.50", "POST", "", "cf-turnstile-response=good", true)
 	if v["remediation"].String != "allow" || v["redirect"].String != "/page?x=1" || h.verified.Load() != 2 {
 		t.Fatalf("right answer: %+v verified=%d; want allow and a redirect", v, h.verified.Load())
 	}
@@ -126,8 +115,16 @@ func TestCaptchaFlowLikeCrowdSecsBouncer(t *testing.T) {
 		t.Fatalf("provider asked %q", asked)
 	}
 	passed := v["captcha_cookie"].String
-	if !strings.Contains(passed, "Max-Age=86400") {
-		t.Fatalf("passed cookie %q; want 24 hours", passed)
+	for _, attr := range []string{"pfb_captcha=", "Path=/", "HttpOnly", "SameSite=Lax", "Secure", "Max-Age=86400"} {
+		if !strings.Contains(passed, attr) {
+			t.Fatalf("passed cookie %q lacks %q", passed, attr)
+		}
+	}
+	if plain := h.ask("192.0.2.50", "POST", "", "cf-turnstile-response=good", false)["captcha_cookie"].String; plain == "" || strings.Contains(plain, "Secure") {
+		t.Fatalf("cookie %q on plain HTTP; want one, not Secure", plain)
+	}
+	if v = h.ask("192.0.2.50", "GET", cookiePair(passed)+"x", "", true); v["remediation"].String != "captcha" {
+		t.Fatalf("tampered cookie: %+v; want the captcha", v)
 	}
 
 	// The passed cookie lets the client through, without a new cookie, until it expires.
@@ -149,8 +146,8 @@ func TestCaptchaFlowLikeCrowdSecsBouncer(t *testing.T) {
 	if v = h.ask("192.0.2.50", "GET", cookiePair(passed), "", true); v["remediation"].String != "captcha" {
 		t.Fatalf("expired passed cookie: %+v; want the captcha", v)
 	}
-	if st := h.d.statusSPOA(); st.CaptchaServed == 0 || st.CaptchaSolved != 1 {
-		t.Fatalf("status served=%d solved=%d; want some served and one solved", st.CaptchaServed, st.CaptchaSolved)
+	if st := h.d.statusSPOA(); st.CaptchaServed == 0 || st.CaptchaSolved != 2 {
+		t.Fatalf("status served=%d solved=%d; want some served and two solved", st.CaptchaServed, st.CaptchaSolved)
 	}
 }
 
@@ -162,8 +159,7 @@ func TestCaptchaSigningKeyIsNodeLocalAndKept(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o600 || info.Size() < 32 {
 		t.Fatalf("key file: %v %v; want 0600 and at least 32 bytes", info, err)
 	}
-	pending := first.ask("192.0.2.50", "GET", "", "", true)["captcha_cookie"].String
-	passed := first.ask("192.0.2.50", "POST", cookiePair(pending), "cf-turnstile-response=good", true)["captcha_cookie"].String
+	passed := first.ask("192.0.2.50", "POST", "", "cf-turnstile-response=good", true)["captcha_cookie"].String
 
 	second := newCaptchaHarness(t, keyFile)
 	if v := second.ask("192.0.2.50", "GET", cookiePair(passed), "", true); v["remediation"].String != "allow" {
