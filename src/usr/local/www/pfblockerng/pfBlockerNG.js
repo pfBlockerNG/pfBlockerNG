@@ -19,19 +19,20 @@
  * limitations under the License.
  */
 
-// Called by widget (Suppression/Whitelist href links) and CustomList anchors
+// Called by widget (Suppression/Whitelist href links), CustomList anchors and links to a section
 // Scroll to page anchor and open collapsed window
 window.onload = function() {
 	if (location.hash) {
 		var elId = location.hash.replace('#','');
 		var scrollToEl = document.getElementById(elId);
+
+		// Open the collapsed windows first: they change how far the page can scroll.
+		$("[id$='customlist_panel-body']").add(document.getElementById(elId + '_panel-body')).removeClass('out').addClass('in');
+
 		// A hash naming no element (bad/stale bookmark) must not crash onload (#714).
 		if (scrollToEl) {
 			scrollToEl.scrollIntoView(true);
 		}
-
-		// Toggle Collapsible window
-		$("[id$='customlist_panel-body']").removeClass('out').addClass('in');
 	}
 }
 

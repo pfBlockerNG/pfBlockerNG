@@ -265,7 +265,8 @@ def test_a_crowdsec_save_leaves_the_spoa_listener_to_the_ip_page(webui: WebUI, c
     helpers.set_package_enabled(vm, True)
     state = helpers.config_get_state(vm, IP_SPOA_ENABLE)
     try:
-        for switch in ("", "on"):
+        # On first: the listener must then be seen to close while CrowdSec stays enabled
+        for switch in ("on", ""):
             helpers.config_set(vm, IP_SPOA_ENABLE, switch)
             _save(webui, {"enable": "on", "lapi_url": LAPI, "api_key": f"smoke4749-{uuid.uuid4().hex}"})
             helpers.wait_until(lambda: _running(vm), timeout=30.0, what="Core runs the bouncer")
@@ -274,13 +275,16 @@ def test_a_crowdsec_save_leaves_the_spoa_listener_to_the_ip_page(webui: WebUI, c
         helpers.config_restore_state(vm, IP_SPOA_ENABLE, state)
 
 
-def test_the_ip_page_snippet_has_the_appsec_arguments_only_while_crowdsec_is_enabled(
+def test_the_ip_page_snippet_has_the_appsec_arguments_only_while_crowdsec_asks_appsec(
     webui: WebUI, crowdsec: helpers.SmokeVM
 ) -> None:
     vm = crowdsec
-    helpers.config_set(vm, f"{SECTION}/appsec_url", "http://192.0.2.10:7422")
-    for switch, sent in (("on", True), ("", False)):
+    url = "http://192.0.2.10:7422"
+    for switch, appsec_url, sent in (("on", url, True), ("", url, False), ("on", "", False)):
         helpers.config_set(vm, f"{SECTION}/enable", switch)
+        helpers.config_set(vm, f"{SECTION}/appsec_url", appsec_url)
         html = webui.get(IP_PAGE).text
         assert "spoe-agent pfb-agent" in html, "vacuity guard: the IP page has no snippet"
-        assert ("user-agent=req.hdr(User-Agent)" in html) is sent, f"AppSec's arguments with CrowdSec {switch!r}"
+        assert ("user-agent=req.hdr(User-Agent)" in html) is sent, (
+            f"AppSec's arguments with CrowdSec {switch!r} and the URL {appsec_url!r}"
+        )

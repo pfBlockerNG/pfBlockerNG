@@ -314,3 +314,19 @@ def test_spoa_snippet_copy_buttons_copy_only_their_field(
         assert copied == field.input_value(), f"snippet {index}: copied {copied!r}"
         assert copied.startswith(first_line), f"snippet {index}: {copied!r}"
     _shot(page, screenshot_dir, "ip_spoa_snippets")
+
+
+def test_the_crowdsec_page_links_to_the_open_spoa_section(
+    browser_page: Page,
+    webui: WebUI,
+    screenshot_dir: Path,
+) -> None:
+    """The CrowdSec page's "IP page" link shows the HAProxy SPOA section, open, though it starts closed (#4749)."""
+    page = browser_page
+    _open(page, webui, "/pfblockerng/pfblockerng_crowdsec.php")
+    page.get_by_role("link", name="IP page").click()
+
+    heading = page.locator("#ip_spoa .panel-heading")
+    expect(page.locator("#spoa_listen")).to_be_visible(timeout=JS_TIMEOUT_MS)
+    expect(heading).to_be_in_viewport(timeout=JS_TIMEOUT_MS)
+    _shot(page, screenshot_dir, "ip_spoa_from_crowdsec")
