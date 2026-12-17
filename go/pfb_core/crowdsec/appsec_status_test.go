@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,6 +33,8 @@ func TestAppSecStatusWithoutVerdictIsFailure(t *testing.T) {
 	}{
 		{"200 allows", http.StatusOK, "", allow, allow},
 		{"403 bans", http.StatusForbidden, "", ban, ban},
+		{"204 is a failure", http.StatusNoContent, "", failOpen, failClosed},
+		{"302 without a Location is a failure", http.StatusFound, "", failOpen, failClosed},
 		{"400 is a failure", http.StatusBadRequest, "", failOpen, failClosed},
 		{"401 (wrong or revoked key) is a failure", http.StatusUnauthorized, `{"message":"invalid api key"}`, failOpen, failClosed},
 		{"404 is a failure", http.StatusNotFound, "", failOpen, failClosed},
@@ -40,6 +43,9 @@ func TestAppSecStatusWithoutVerdictIsFailure(t *testing.T) {
 		{"502 is a failure", http.StatusBadGateway, "", failOpen, failClosed},
 		{"503 is a failure", http.StatusServiceUnavailable, "", failOpen, failClosed},
 		{"a 4xx carrying an action keeps it", http.StatusTooManyRequests, `{"action":"captcha"}`,
+			want{remediation: "captcha", origin: "appsec", blocked: true}, want{remediation: "captcha", origin: "appsec", blocked: true}},
+		{"a 4xx carrying allow allows", http.StatusTooManyRequests, `{"action":"allow"}`, allow, allow},
+		{"a 403 carrying an action keeps it", http.StatusForbidden, `{"action":"captcha"}`,
 			want{remediation: "captcha", origin: "appsec", blocked: true}, want{remediation: "captcha", origin: "appsec", blocked: true}},
 	}
 	for _, tc := range cases {
@@ -70,5 +76,17 @@ func TestAppSecStatusWithoutVerdictIsFailure(t *testing.T) {
 			})
 		}
 		ts.Close()
+	}
+}
+
+// TestAppSecFailureNamesTheStatus pins that the logged AppSec failure names the status number, which a status
+// without a standard text (a proxy's 499) would otherwise lose.
+func TestAppSecFailureNamesTheStatus(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(499) }))
+	defer ts.Close()
+	c := newAppSecClient(ts.URL, "appsec-key", 5*time.Second, "passthrough", nil)
+	_, _, err := c.evaluate(context.Background(), netip.MustParseAddr("203.0.113.5"), httpRequest{method: "GET", url: "/"})
+	if err == nil || !strings.Contains(err.Error(), "HTTP 499") {
+		t.Fatalf("AppSec 499: got error %v, want one naming HTTP 499", err)
 	}
 }

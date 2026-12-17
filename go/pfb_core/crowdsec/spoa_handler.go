@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -301,7 +302,9 @@ func (c *appSecClient) evaluate(ctx context.Context, ip netip.Addr, r httpReques
 
 type httpStatusError struct{ code int }
 
-func (e *httpStatusError) Error() string { return "appsec returned HTTP " + http.StatusText(e.code) }
+func (e *httpStatusError) Error() string {
+	return strings.TrimSpace("appsec returned HTTP " + strconv.Itoa(e.code) + " " + http.StatusText(e.code))
+}
 
 func (c *appSecClient) onFailure(err error) (spoaDecision, bool, error) {
 	now := time.Now().UnixNano()
