@@ -2273,7 +2273,8 @@ Core does not hold a php-fpm worker. Pinned by `UpdateViewResponseTest`, `Update
 
 The quarter-hour maintenance (`pfblockerng_maintenance()`, the `core_maintenance` verb; issue #4599 retired the tick and its
 `tick`, `cron-tick` and `ss_refresh` verbs) keeps the Outpost's own duties and asks Core for no Update: the gateway's
-certificate file, the unforced settings notice, the apply record `waiting` for a change that waits outside the apply window,
+certificate file, pfB-DNS's Resolver VIPs and advertisements unless an Update runs (issue #4798), the unforced settings notice, the
+move of 4.0's list scripts into Core when the resync could not make it (issue #4454), the apply record `waiting` for a change that waits outside the apply window,
 the DNSBL apply entry's reading, and log maintenance unless Core reports an Update running or a pass runs. Core's scheduler
 starts what the tick asked for: at a quarter hour with nothing else due, an `apply` for a change that waits (the adapter's
 `platform.pendingApply`) inside the apply window, and a `retry` for a `*.fail` marker of an enabled feed, in the folder Core's
@@ -2283,7 +2284,9 @@ retry, and the scheduled-work switch holds back the failed feed's retry. Pinned 
 
 **Page saves and the package resync** (#3977). The General and CrowdSec saves send `StartUpdate` of `apply`
 (`pfb_apply_update_start()`), a General save only when it changes a setting the apply reads or, while the apply sends them to
-the HA peers, a policy-synced one (`pfb_general_apply_settings()`, issue #4800); the DNSBL page's save and the Alerts page's
+the HA peers, a policy-synced one (`pfb_general_apply_settings()`, issue #4800); the DNS > General save applies pfB-DNS itself
+and sends it only when it changes a setting something only the Update builds reads (`pfb_dns_update_settings()`, issue #4798);
+the DNSBL page's save and the Alerts page's
 settings edits send `SettingsChanged` alone, after marking the change pending, and the next Update applies it (issue #4706);
 the package resync sends one `manual`
 `StartUpdate` (an `apply` while the master switch is off, issue #4563), with `lifecycle: install` and its `pkgOp` after an install or upgrade (`pfb_resync_update_start()`, which asks a
