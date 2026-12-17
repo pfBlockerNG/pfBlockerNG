@@ -439,7 +439,7 @@ final class PfbCoreServiceTest extends TestCase
 
 	public function testStartTellsTheOutpostTheFoldersOfAFileFeedWithTheDbdirByItsRealPathAndCoreTheScriptFoldersRsyncAndTheUserAgent(): void
 	{
-		// Given the package's database folder is a link to the real folder (the rc script must name what realpath() resolves, as pfb_filter() compares)
+		// Given the package's database folder is a link to the real folder (the rc script must name what realpath() resolves, as the Outpost's localfeed job compares)
 		$this->assertTrue(mkdir("{$this->dir}/real_db", 0700));
 		$this->assertTrue(symlink("{$this->dir}/real_db", "{$this->dir}/dbdir"));
 		$this->arrangeInstalled();
@@ -448,7 +448,7 @@ final class PfbCoreServiceTest extends TestCase
 		[$status, $out] = $this->rc('start');
 
 		// Then the Outpost is told the fixed folders, then the real database folder, last before Core's arguments; Core is told no
-		// such folder (issue #4454), only the two script folders, rsync and the user agent
+		// such folder (issue #4454), only the three script folders, rsync and the user agent
 		$this->assertSame(0, $status, $out);
 		$argv = $this->lines('daemon.argv');
 		$split = array_search('--', $argv, TRUE);
