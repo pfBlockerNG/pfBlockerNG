@@ -415,15 +415,18 @@ pfb-core --check-settings [--current-settings PATH] < document
   to the rules for an entry a write adds to `noAaaaList` or for an IP group a write adds. It checks the settings, not the transport: the adapter's 32 MiB cap
   on a whole reply is not applied.
 - **Against the settings in force** (issue #4752). `--current-settings` names a file (an absolute path) that holds the settings
-  in force, a document of the same shape as the candidate (not the settings file's, which wraps each projection in `values`). An entry the candidate adds to them is then held to the rules a
-  write applies: those for an entry added to `noAaaaList` and for an added IP group, and a group name or a feed header they do not
-  hold is validated as given instead of sanitised. So an added entry gets the verdict and the field errors `SaveSettings`
-  gives. An entry that was already there is checked as at a load. A field the candidate leaves out is still its default, never the
-  value in force.
+  in force, a document of the same shape as the candidate (not the settings file's, which wraps each projection in `values`). What the candidate adds or changes is then held to
+  the rules of a write. An added list entry must pass the rules for one (`noAaaaList`, IP groups). A value a load would
+  clean or convert (a group name, a feed header, a legacy token, an integer outside its range) is accepted only where the
+  settings in force hold the same value in the same place: the same field, and for a list entry the entry stored under the same
+  key, each of which stands for one entry. Anywhere else it is validated as given. So an added or changed value gets the verdict and
+  the field errors `SaveSettings` gives it, except that a retired field is still dropped and a read-only projection still
+  checked, where `SaveSettings` refuses both by name. A field the candidate leaves out is still its default, never the value in force.
 - **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "..."}], "faults": [...]}`,
   both lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it; the
   projections in schema order, each one's fields by name, then each projection Core does not know,
-  `"message": "no such projection"`), and the values a load would leave out (the faults it notifies), whatever the verdict.
+  `"message": "no such projection"`), and the values a load would leave out (the faults it notifies), whatever the verdict. With
+  `--current-settings`, a name refused as a field error is not left out, so it is not a fault too.
 - **Exit status.** 0 when Core would load the document, and with `--current-settings` a write would take what it adds; 1 when
   not; 2 for a usage error (any other flag or an argument), input that is not such an object (nothing on stdout, the reason on
   stderr; nothing is read past the refused value), settings in force that cannot be read or that Core would not load (likewise),

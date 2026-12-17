@@ -774,6 +774,7 @@ func TestAWorkerStateWithAHostileLoopIsRefused(t *testing.T) {
 		{"relative folder in a list", encode(&Loop{FeedLocalDirs: []string{"/a", "b"}})},
 		{"control character", encode(&Loop{MainLog: "/var/log/x\n.log"})},
 		{"relative settings program", encode(&Loop{SettingsCmd: "adapter.sh"})},
+		{"relative settings file", encode(&Loop{SettingsFile: "settings.json"})},
 		{"empty feed folder", encode(&Loop{FeedLocalDirs: []string{"/a", ""}})},
 		{"empty script folder", encode(&Loop{ScriptDirs: []string{""}})},
 	} {

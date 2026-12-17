@@ -47,14 +47,11 @@ type document struct {
 // an uninitialized one.
 func (f *FileBackend) Read(_ context.Context) (Stored, error) {
 	stored, err := readFile(filepath.Join(f.dir, storeFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		f.revision = 0
-		return Stored{}, nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Stored{}, err
 	}
-	if err == nil {
-		f.revision = stored.Revision
-	}
-	return stored, err
+	f.revision = stored.Revision
+	return stored, nil
 }
 
 // PlatformFile is the settings file at Path, which the platform owns and writes (#4752): Core only reads it. Its document is

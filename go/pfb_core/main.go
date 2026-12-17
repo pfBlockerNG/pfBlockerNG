@@ -84,8 +84,8 @@
 //	                    a load would leave out
 //	--current-settings PATH
 //	                    with --check-settings: the settings in force, a file of the same document as stdin's (#4752). What the
-//	                    candidate adds to them is then held to the rules for an added item too (noAaaaList entries, IP groups), as
-//	                    SaveSettings holds it, and a group name or feed header they do not hold is checked as given, not cleaned
+//	                    candidate adds or changes is then held to a save's rules: those for an added item (noAaaaList entries, IP
+//	                    groups), and a value a load would clean or convert passes only where they hold it too
 //	--mmdb-lookup country|asn
 //	                    print what the MaxMind database DB holds for the address IP and exit (#4322), for the filterlog daemon:
 //	                    country, the ISO code; asn, the ASN blob (geoip.ASN). An empty line when DB holds nothing for IP

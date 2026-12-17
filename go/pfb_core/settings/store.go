@@ -96,7 +96,7 @@ func (s *Store) load(ctx context.Context, writeBack bool) error {
 	}
 	var r read
 	if stored.Initialized {
-		if r = readDocument(s.schema, stored.Projections, nil); r.errs != nil {
+		if r = readDocument(s.schema, stored.Projections, stored.Projections, nil); r.errs != nil {
 			return fmt.Errorf("the stored settings are not valid: %s: %s", r.errs[0].Field, r.errs[0].Message)
 		}
 		if r.unknown != nil {
@@ -132,18 +132,18 @@ type read struct {
 
 // readDocument reads projections, a backend's whole document, under schema: a projection or field it does not hold is its
 // default, a retired field is dropped, a legacy token read as its current value, and anything else schema does not know is an
-// error, as dropping a stored setting needs a migration. A load adds no item, so no list item is held to its Admit. With
-// current, the settings in force as read (nil: a load), an item they do not hold is an added one: it is held to its Admit,
-// and a name or header they do not hold is not sanitised but validated as given, as by a save.
-func readDocument(schema Schema, projections map[string]map[string]json.RawMessage, current *read) read {
+// error, as dropping a stored setting needs a migration. A value is sanitised or converted only
+// where stored, the document in force, holds it in the same place. A load gives projections themselves as stored, and no
+// inForce: it adds no item, so no list item is held to its Admit. With inForce, what a load makes of stored, an added one is.
+func readDocument(schema Schema, projections, stored map[string]map[string]json.RawMessage, inForce map[string]map[string]any) read {
 	r := read{values: make(map[string]map[string]any, len(schema.Projections)), renamed: Renamed{}}
 	for _, p := range schema.Projections {
 		z := newSanitizer(p, projections[p.ID])
 		base := defaults(p)
-		if current != nil {
-			base, z.strict, z.stored = current.values[p.ID], true, current.renamed[p.ID]
+		if inForce != nil {
+			base = inForce[p.ID]
 		}
-		v, errs := applyAs(p, base, upgraded(p, projections[p.ID], z), p.ID, current != nil, true)
+		v, errs := applyAs(p, base, upgraded(p, projections[p.ID], stored[p.ID], z), p.ID, inForce != nil, true)
 		r.errs = append(r.errs, errs...)
 		r.values[p.ID] = v
 		if len(z.renamed) > 0 {
@@ -161,15 +161,14 @@ func readDocument(schema Schema, projections map[string]map[string]json.RawMessa
 
 // Check is a load's verdict on projections, a candidate for a backend's whole document, with no backend or Store (#4548):
 // every field at fault, then each projection schema does not know (none: a load accepts it), and the faults that load would
-// notify, the values it leaves out. With current, the document in force, which a load accepts (nil: none), an item projections
-// add to it is held to a save's rules too (#4752).
+// notify, the values it leaves out. With current, the document in force, which a load accepts (nil: none), what projections
+// add to it or change in it is held to a save's rules (#4752).
 func Check(schema Schema, projections, current map[string]map[string]json.RawMessage) ([]FieldError, []string) {
-	var inForce *read
+	stored, inForce := projections, map[string]map[string]any(nil)
 	if current != nil {
-		c := readDocument(schema, current, nil)
-		inForce = &c
+		stored, inForce = current, readDocument(schema, current, current, nil).values
 	}
-	r := readDocument(schema, projections, inForce)
+	r := readDocument(schema, projections, stored, inForce)
 	for _, id := range r.unknown {
 		r.errs = append(r.errs, FieldError{Field: id, Message: "no such projection"})
 	}
@@ -197,8 +196,6 @@ type sanitizer struct {
 	renamed    map[string]map[string]string
 	taken      map[string]map[string]bool
 	faults     []string
-	strict     bool                         // a value stored does not name is an added one: it stays as given
-	stored     map[string]map[string]string // renamed of the settings in force
 }
 
 // newSanitizer holds every stored value that needs no sanitising: a value stripped to one of them is another's.
@@ -244,18 +241,16 @@ func (z *sanitizer) rename(field, stored, clean string) {
 }
 
 // keep is item's Sanitize fields stripped, or false when one strips to a value that cannot be a setting (empty, reserved or
-// another's): the item is left out, and named with no clean value, so the backend leaves the stored one as it is.
-func (z *sanitizer) keep(fields []Field, item map[string]json.RawMessage) bool {
+// another's): the item is left out, and named with no clean value, so the backend leaves the stored one as it is. A value
+// stored, the same item as stored, does not hold stays as given.
+func (z *sanitizer) keep(fields []Field, item, stored map[string]json.RawMessage) bool {
 	for _, sub := range fields {
 		var token string
 		if sub.Sanitize == nil || json.Unmarshal(item[sub.Name], &token) != nil {
 			continue
 		}
 		clean := sub.Sanitize(token)
-		if clean == token {
-			continue
-		}
-		if _, ok := z.stored[sub.Name][token]; z.strict && !ok {
+		if clean == token || !holds(stored[sub.Name], token) {
 			continue
 		}
 		why := ""
@@ -281,37 +276,54 @@ func (z *sanitizer) keep(fields []Field, item map[string]json.RawMessage) bool {
 
 // upgraded is what a load validates of a projection's stored values: its retired fields dropped, each legacy token, in list
 // items too, read as its current value, each OutOfRangeDefault integer outside its range read as the default, and each
-// Sanitize field stripped (z). The API never applies it.
-func upgraded(p Projection, given map[string]json.RawMessage, z *sanitizer) map[string]json.RawMessage {
+// Sanitize field stripped (z), each only where stored holds the same value (readDocument). The API never applies it.
+func upgraded(p Projection, given, stored map[string]json.RawMessage, z *sanitizer) map[string]json.RawMessage {
 	out := maps.Clone(given)
 	for _, name := range p.Retired {
 		delete(out, name)
 	}
 	for _, f := range p.Fields {
 		if raw, ok := out[f.Name]; ok {
-			out[f.Name] = upgradedValue(f, raw, z)
+			out[f.Name] = upgradedValue(f, raw, stored[f.Name], z)
 		}
 	}
 	return out
 }
 
-func upgradedValue(f Field, raw json.RawMessage, z *sanitizer) json.RawMessage {
+// holds reports whether stored is the value v.
+func holds[T comparable](stored json.RawMessage, v T) bool {
+	var s *T // nil for null
+	return json.Unmarshal(stored, &s) == nil && s != nil && *s == v
+}
+
+func upgradedValue(f Field, raw, stored json.RawMessage, z *sanitizer) json.RawMessage {
 	if f.Type == TypeList {
 		var items []map[string]json.RawMessage
 		if json.Unmarshal(raw, &items) != nil {
 			return raw // not a list of items: apply refuses it as stored
 		}
+		inForce := map[string][]map[string]json.RawMessage{} // stored's items by key, each the place of one item
+		key := func(item map[string]json.RawMessage) (k string) { _ = json.Unmarshal(item[f.Key], &k); return k }
+		var held []map[string]json.RawMessage
+		_ = json.Unmarshal(stored, &held) // no list: it holds none
+		for _, item := range held {
+			inForce[key(item)] = append(inForce[key(item)], item)
+		}
 		kept := make([]map[string]json.RawMessage, 0, len(items))
 		changed := false
 		for _, item := range items {
 			before := maps.Clone(item)
-			if !z.keep(f.Items, item) {
+			var was map[string]json.RawMessage
+			if k := key(item); len(inForce[k]) > 0 {
+				was, inForce[k] = inForce[k][0], inForce[k][1:]
+			}
+			if !z.keep(f.Items, item, was) {
 				changed = true
 				continue
 			}
 			for _, sub := range f.Items {
 				if v, ok := item[sub.Name]; ok {
-					if u := upgradedValue(sub, v, z); !bytes.Equal(u, v) {
+					if u := upgradedValue(sub, v, was[sub.Name], z); !bytes.Equal(u, v) {
 						item[sub.Name] = u
 					}
 				}
@@ -328,13 +340,13 @@ func upgradedValue(f Field, raw json.RawMessage, z *sanitizer) json.RawMessage {
 		return raw
 	}
 	var n int64
-	if f.OutOfRangeDefault && f.Min != nil && f.Max != nil && json.Unmarshal(raw, &n) == nil && (n < *f.Min || n > *f.Max) {
+	if f.OutOfRangeDefault && f.Min != nil && f.Max != nil && json.Unmarshal(raw, &n) == nil && (n < *f.Min || n > *f.Max) && holds(stored, n) {
 		b, _ := json.Marshal(f.Default)
 		return b
 	}
 	var token string
 	if len(f.Legacy) > 0 && json.Unmarshal(raw, &token) == nil {
-		if current, ok := f.Legacy[token]; ok {
+		if current, ok := f.Legacy[token]; ok && holds(stored, token) {
 			b, _ := json.Marshal(current)
 			return b
 		}
