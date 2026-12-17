@@ -2086,12 +2086,22 @@ Two fences, each enough on its own against an unprivileged user:
 1. **File permissions.** Core creates the socket's directory mode 0700 and the socket 0600, both its own (root's). An
    existing directory is used only while it is a real directory (not a symlink) of Core's user with mode 0700 or 0750;
    anything else, a shared directory such as `/tmp` included, stops the start instead of being changed. Another
-   user cannot even connect (`EACCES`).
+   user cannot even connect (`EACCES`). With `--socket-group` (below), that group's members can too.
 2. **Caller uid.** Every request is checked against the admitted uids. Any other caller gets `unauthenticated` and no
    method runs.
 
 Flags: `--allow-uid UID` is a privileged caller (default 0, root: PHP on pfSense). Repeat it to admit several uids
 (issue #4785: Andaru's engine and its Outpost); each admitted uid has the same rights.
+`--socket-group GROUP` (a group name or number, issue #4797) lets that group's members reach the socket: Core makes
+the socket mode 0660 and its directory 0750, both the group's, so an admitted uid that runs as another user can
+connect. The group is in addition to the owner, who keeps its own access, and the caller uid check still decides who
+is served: a member whose uid is not admitted gets `unauthenticated`. A number is taken as a gid as it is, with no
+group record needed; a name must resolve. A client also needs search permission on every directory above the
+socket's, which Core does not change. The socket's directory belongs to that one Core: share it with no other
+server's socket, and it may not be the state directory or inside it (that refusal is a usage error). Giving the
+files to the group needs root, `CAP_CHOWN`, or membership of the group (Linux's rule); without it the start stops,
+leaving the directory 0700 and no socket. A group the host does not know is a usage error. Without the flag
+(pfSense passes none) the socket stays 0600 and its directory 0700.
 
 **A second local client: pfb-dns** (history). pfb-dns fetched `dnsbl/*` and its settings from Core over this API as a
 further local client (`--client-uid`, `--socket-group`), until issue #4303 moved it into Core's process.

@@ -1,13 +1,14 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
+//	pfb-core --socket PATH [--socket-group GROUP] --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap]
 //	pfb-core --check-settings [--current-settings PATH]
 //	pfb-core --move-earlier --state-dir DIR [CORE-FLAGS...]
 //
 //	--socket PATH       the API's Unix socket: its directory is made 0700 and the socket 0600, the server's user's alone
+//	                    (without --socket-group)
 //	--state-dir DIR     Core's own storage: core.lock, dnsbl.snapshot (what pfB-DNS serves) and, without
 //	                    --settings-backend-cmd or --settings-file, settings.json; --update-cmd adds
 //	                    schedule_state.json, update.log and Update receipts; --maintenance-cmd adds maintenance.log and its
@@ -101,6 +102,13 @@
 //	--allow-uid UID     a privileged caller's uid (default 0, root), matched against the kernel's credential of each socket
 //	                    connection or, on the Outpost's link, the uid the Outpost hands over with each connection; repeat
 //	                    it to admit several, each with the same rights (#4785)
+//	--socket-group GROUP
+//	                    a group (name or number) whose members may connect to --socket, besides its owner: the socket is
+//	                    then 0660 and its directory 0750, both the group's, and --allow-uid still decides who is served
+//	                    (#4797). A number needs no group record; a name the host does not know is a usage error. Clients
+//	                    need search permission on every directory above the socket's. The socket's directory is this
+//	                    Core's alone (no other server's socket) and may not be --state-dir or inside it. Giving the files
+//	                    to GROUP needs root, CAP_CHOWN or membership of GROUP
 //	--dns-host          Core hosts pfB-DNS (#4448), serving what its settings and the platform document say (the Outpost's, or
 //	                    dns_platform.json in the state directory), ACL included, from <state-dir>/dnsbl.snapshot, on the sockets
 //	                    and with the certificate the Outpost hands it; without --jobs-fd Core binds the
@@ -163,9 +171,11 @@ import (
 	"log"
 	"log/slog"
 	"maps"
+	"math"
 	"net"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -256,6 +266,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		allowUIDs = append(allowUIDs, uint32(uid))
 		return err
 	})
+	var socketGroup *string // resolved only when Core serves, so the one-shots never look it up
+	fl.Func("socket-group", "a group whose members may connect to --socket (name or number)", func(v string) error {
+		socketGroup = &v
+		return nil
+	})
 	checkRegex := fl.Bool("check-regex", false, "check the DNSBL regex list on stdin and exit")
 	regexCap := fl.Bool("regex-cap", false, "with --check-regex: the 200-character cap is on")
 	checkSettings := fl.Bool("check-settings", false, "check the candidate settings document on stdin and exit")
@@ -320,10 +335,22 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		runner := hooks.Runner{Dir: hookDir, SignalLag: 250 * time.Millisecond}
 		return runHooks(ctx, runHooksWhen, *stateDir, settingsFile, *backendCmd, runner, os.Stdin, os.Stdout, stderr)
 	}
+	var socketGID *int // nil: no --socket-group
+	var groupErr error
+	if socketGroup != nil {
+		gid, err := groupID(*socketGroup)
+		socketGID, groupErr = &gid, err
+	}
 	var reason string
 	switch {
 	case hookDir != "":
 		reason = "--hook-dir needs --run-hooks"
+	case socketGroup != nil && *socket == "":
+		reason = "--socket-group needs --socket"
+	case groupErr != nil:
+		reason = fmt.Sprintf("--socket-group %q: %v", *socketGroup, groupErr)
+	case socketGroup != nil && *stateDir != "" && dirWithin(filepath.Dir(*socket), *stateDir):
+		reason = "--socket-group needs a --socket outside --state-dir: the group would reach Core's state"
 	case jobsSocket != "" && *jobsFD >= 0:
 		reason = "--jobs-socket and --jobs-fd exclude each other"
 	case settingsFile != "" && *backendCmd != "":
@@ -360,7 +387,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if (*socket == "") == (*linkFD < 0) || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH [--socket-group GROUP] | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
 		return 2
 	}
 	if ownSignals {
@@ -554,7 +581,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if allowUIDs == nil {
 		allowUIDs = []uint32{0}
 	}
-	o := options{socket: *socket, ln: linkLn, allowUIDs: allowUIDs, methods: methods, logf: logger.Printf}
+	o := options{socket: *socket, socketGID: socketGID, ln: linkLn, allowUIDs: allowUIDs, methods: methods, logf: logger.Printf}
 	where := *socket
 	if linkLn != nil {
 		where = "the Outpost's link"
@@ -703,6 +730,35 @@ func moveEarlierData(stateDir, dbFrom, dbDir, statsFrom, logFrom, logDir, geoipF
 		}
 	}
 	return 0
+}
+
+// groupID is --socket-group's gid: a number as it is (chown takes any gid, recorded or not), else the gid of the named group.
+func groupID(v string) (int, error) {
+	if v != "" && strings.Trim(v, "0123456789") == "" {
+		gid, err := strconv.ParseUint(v, 10, 32)
+		switch {
+		case err != nil:
+			return -1, err
+		case gid == math.MaxUint32:
+			return -1, errors.New("4294967295 is chown's \"no change\", not a group")
+		case gid > math.MaxInt:
+			return -1, errors.New("out of range for this build")
+		}
+		return int(gid), nil
+	}
+	g, err := user.LookupGroup(v)
+	if err != nil {
+		return -1, err
+	}
+	return strconv.Atoi(g.Gid)
+}
+
+// dirWithin reports whether dir is base or inside it, both made absolute and clean.
+func dirWithin(dir, base string) bool {
+	dir, _ = filepath.Abs(dir)
+	base, _ = filepath.Abs(base)
+	rel, err := filepath.Rel(base, dir)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func main() {
