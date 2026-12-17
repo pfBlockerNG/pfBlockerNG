@@ -199,3 +199,28 @@ func TestOnlyTheCaptchaPagesAnswerSkipsAppSec(t *testing.T) {
 		}
 	}
 }
+
+// A provider that cannot be reached, answers other than 200 or answers no JSON verifies nothing: the captcha is served again (#4767).
+func TestAProviderFailureNeverPassesTheCaptcha(t *testing.T) {
+	for name, handler := range map[string]http.HandlerFunc{
+		"not 200": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"success":true}`))
+		},
+		"bad JSON":    func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"success":true`)) },
+		"unreachable": nil,
+	} {
+		h := newCaptchaHarness(t, filepath.Join(t.TempDir(), "captcha.key"))
+		if handler == nil {
+			h.d.spoa.captcha.verifyURL = "http://127.0.0.1:1/verify"
+		} else {
+			ts := httptest.NewServer(handler)
+			h.d.spoa.captcha.verifyURL = ts.URL
+			defer ts.Close()
+		}
+		v := h.ask("192.0.2.50", "POST", "", "pfb_captcha_page=1&cf-turnstile-response=good", true)
+		if v["remediation"].String != "captcha" || v["captcha_cookie"].String != "" || v["redirect"].String != "" {
+			t.Errorf("provider %s: %+v; want the captcha again, no cookie and no redirect", name, v)
+		}
+	}
+}
