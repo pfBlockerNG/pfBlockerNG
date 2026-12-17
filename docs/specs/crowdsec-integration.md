@@ -770,3 +770,46 @@ Owner decision of 2026-12-17. This replaces D2's place for the tab, and the swit
   migrates, and a stored leftover is ignored. The `crowdsec` projection's `spoa` is now `ip/spoa_enable`.
 - **One section.** The IP page's **HAProxy SPOA** section holds the switch, the listen address, the aliases and the HAProxy
   snippets. AppSec's settings stay on CrowdSec's Settings page.
+
+## Amendment 2026-12-17 — Core's SPOA answers like CrowdSec's own HAProxy bouncer (#4767)
+
+Owner decisions of 2026-12-17: pfBlockerNG's bouncer is the only CrowdSec bouncer a pfSense site needs, so the LAPI needs no
+second, HAProxy-only bouncer. Captcha uses Cloudflare Turnstile, hCaptcha and Google reCAPTCHA. This reverses two items of
+**Out of scope**: "a HAProxy, AppSec or captcha bouncer of pfBlockerNG's own" and "decision types other than `ban`" (captcha
+only; throttle stays out). It settles #4390 case 2 by enforcing captchas.
+
+- **One remediation.** Core's SPOA sets `txn.pfb.remediation` to `ban`, `captcha` or `allow` for every request. A hit in a
+  pfBlockerNG IP list is `ban`. A CrowdSec decision keeps the LAPI's type. AppSec's answer counts like a decision. A `ban`
+  wins over a `captcha` that covers the same client, whatever the prefix lengths. The variables of the amendment of
+  2026-12-02 stay.
+- **The pf tables stay ban-only.** A captcha decision is answered only through SPOA and never enters `crowdsec_v4` or
+  `crowdsec_v6`: a client that must solve a captcha has to reach HAProxy. A test keeps it so.
+- **Captcha settings** (CrowdSec's Settings page): `crowdsec/captcha_provider` (empty, `turnstile`, `hcaptcha` or
+  `recaptcha`; default empty; policy), `crowdsec/captcha_site_key` (policy) and `crowdsec/captcha_secret` (a credential:
+  local, never echoed, an empty field on save keeps it). Without a provider, or with a key missing, a captcha decision is
+  answered `ban`, as CrowdSec's bouncer does for a host without a captcha.
+- **Captcha flow**, as CrowdSec's bouncer: a client under a captcha gets the captcha page and a `pending` cookie. The page
+  posts the provider's answer to the same URL. Core verifies it with the provider (3-second limit) and, when the provider
+  accepts it, sets a `passed` cookie and `txn.pfb.redirect`, and HAProxy redirects the client to the URL with a GET. A valid
+  `passed` cookie makes a captcha `allow`; it never lifts a `ban`. A client with a cookie and no captcha decision gets the
+  cookie cleared.
+- **The cookie** is `pfb_captcha`: an expiry, a status and an id, signed with HMAC-SHA256. `pending` lasts 30 minutes and
+  `passed` 24 hours. It is `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure` on TLS. It is not bound to the client address,
+  as CrowdSec's is not. The signing key is node-local: Core generates it once and keeps it in its database directory,
+  mode `0600`. Each node of an HA pair signs its own, so a client that fails over solves the captcha again. A restored
+  backup on new hardware does the same once.
+- **Pages.** The package ships `ban.html` and `captcha.html` under `/usr/local/pkg/pfblockerng/haproxy/`. HAProxy serves
+  them with `http-request return ... lf-file`, so they survive a configuration restore without a step of their own. The
+  captcha page reads `txn.pfb.captcha_frontend_js`, `txn.pfb.captcha_frontend_key` and `txn.pfb.captcha_site_key`. A client
+  that does not accept HTML gets a short plain-text answer instead.
+- **AppSec with the request body.** While AppSec is configured, the message carries the method, URL, HTTP version, all
+  request headers (`req.hdrs`) and the TLS flag, and the body when it is at most 51,200 bytes (a second message without the
+  body otherwise), as CrowdSec's bouncer sends them. The frontend needs `option http-buffer-request`, and the global section
+  `tune.bufsize 65536`. A captcha submission is read from the same body.
+- **Snippets.** The generated SPOE file, global text and frontend text carry the above. The frontend serves the pages, the
+  plain-text answers, the redirect and the `Set-Cookie`. The listen address, the fail-closed rule and the `processing`
+  timeout keep their rules; the timeout covers the captcha check while a provider is set.
+- **Status.** `CrowdSecStatus`'s `spoa` adds `captcha_served` and `captcha_solved`.
+- **Still out of scope:** CrowdSec's redirect remediation and AppSec's JavaScript challenge, per-host settings, custom page
+  templates and the ban page's contact link, custom captcha providers, geo and country decisions, the connection-time
+  (`crowdsec-tcp`) message, and a configurable cookie lifetime. A site that needs one runs CrowdSec's own bouncer as before.
