@@ -495,8 +495,11 @@ func (a *Admission) Launch(ctx context.Context, c *Command, req Request, log *os
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	defer process.WithLink(cmd)() // the settings and the apply are Outpost jobs (#4303)
 	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(log, "the worker could not start: %v\n", err) // the log is all that says why
-		return Result{}, err
+		fmt.Fprintf(log, "the worker could not start: %v\n", err)
+		// the receipt says why too, so the recovery that settles this Update does not record an interrupted worker
+		finished := max(time.Now().Unix(), state.StartedAt)
+		state.FinishedAt, state.Failure = &finished, fmt.Sprintf("the worker could not start: %v", err)
+		return Result{}, errors.Join(err, writeWorkerState(log.Name()+".status", state))
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()

@@ -178,7 +178,9 @@ func (h *ipHoles) run(ctx context.Context) {
 		retry = nil
 		switch {
 		case ipHoleLater(err), errors.Is(err, update.ErrRecoveryRequired), errors.Is(err, update.ErrRunning):
-			if errors.Is(err, errIPHoleBusy) { // the worker's own Hold, given back, woke it (Gate.Released): only the backoff ends the wait
+			// the worker's own Hold, given back, woke it (Gate.Released): only the backoff ends the wait. A Set that came during
+			// the try waits for it too, at most a minute, while the Outpost is busy or away anyway.
+			if ipHoleLater(err) {
 				select {
 				case <-h.wakeC:
 				default:
