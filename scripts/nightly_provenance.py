@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -90,8 +91,7 @@ def _build_key(row: Mapping[str, object]) -> tuple[str, str, str, str]:
 def _validate_dep_artifacts(value: object, *, leg_abi: str, canonical_name: str) -> list[dict[str, str]]:
     """Validate one BUILD leg's extra_pkgs dependency .pkgs (issue #2146 S1).
 
-    Unlike _validate_artifacts (the canonical per-leg artifact, unique ABI
-    ACROSS the whole handoff), a leg may ship zero or more dependency
+    Unlike _validate_artifacts (the leg's one canonical artifact), a leg may ship zero or more dependency
     packages, all sharing that SAME leg's own ABI (its architecture's, #4322) -- uniqueness here
     is per (abi, name) WITHIN this one leg only, never across the handoff (a
     different leg/major may legitimately carry a dep .pkg of the same name).
@@ -326,7 +326,13 @@ def _read_json(path: Path, *, default: object | None = None) -> object:
 
 
 def _write_json(path: Path, value: object) -> None:
-    path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    """Replace ``path`` only once the new JSON is fully written, so a failed write keeps the old file."""
+    temp = path.with_name(f".{path.name}.tmp")
+    try:
+        temp.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def _command_record(args: argparse.Namespace) -> int:

@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import os
+import resource
+import signal
+import subprocess
+import sys
 from hashlib import sha256
 from pathlib import Path
 from typing import cast
@@ -80,6 +86,49 @@ def test_duplicate_json_keys_fail_closed(tmp_path: Path) -> None:
 
     with pytest.raises(np.ProvenanceError, match="duplicate JSON key"):
         np._read_json(path)
+
+
+def test_a_failed_output_write_keeps_the_previous_file(tmp_path: Path) -> None:
+    """A record command whose write fails part-way (here at a file-size limit) exits 1 and leaves
+    the file it was asked to replace as it was, with no partial or temporary file beside it."""
+    (tmp_path / "row.json").write_text(json.dumps(_row()), encoding="utf-8")
+    (tmp_path / "builder.json").write_text(json.dumps(DEPENDENCY_BUILDER), encoding="utf-8")
+    output = tmp_path / "build-record.json"
+    previous = '{"previous": true}\n'
+    output.write_text(previous, encoding="utf-8")
+
+    def limit_file_size() -> None:
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (64, 64))
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(Path(np.__file__)),
+            "record",
+            "--pkg-version",
+            VERSION,
+            "--source-sha",
+            SOURCE_SHA,
+            "--matrix-row",
+            str(tmp_path / "row.json"),
+            "--source-date-epoch",
+            "1800000000",
+            "--dependency-builder",
+            str(tmp_path / "builder.json"),
+            "--output",
+            str(output),
+        ],  # fmt: skip
+        env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"},
+        preexec_fn=limit_file_size,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert completed.returncode == 1, completed.stdout + completed.stderr
+    assert output.read_text(encoding="utf-8") == previous
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["build-record.json", "builder.json", "row.json"]
 
 
 def test_validate_dep_artifacts_accepts_empty_list() -> None:
