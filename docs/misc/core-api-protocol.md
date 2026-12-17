@@ -2014,9 +2014,11 @@ does not have them yet. The page's Create and the import below pass `create`, so
 Core was asked for its list. The package resync, and the quarter-hour maintenance for a Core that answered late, send the
 scripts 4.0 kept (`/usr/local/pkg/pfblockerng/list_scripts/`, then `/usr/local/pkg/pfblockerng/`) through
 `SaveListScript` and remove each one Core saved, with the copy 4.0 shadowed; a name Core already keeps is never sent
-again, so each moves once. A name the admin saved while the import ran is a `conflict`: the 4.0 file stays, and the next
-run removes it (`pfb_list_scripts_import()`, pinned by `ListScriptImportTest`, `ListScriptImportOnceTest` and
-`ListScriptCreateTest`). Only the scripts move: a helper file a 4.0 script ran beside it does not.
+again, so each moves once, and its 4.0 file is removed only when `ReadListScript` gives the same content. Otherwise the
+file stays, and the resync logs its path. A name the admin saved while the import ran is a `conflict`, and the 4.0 file
+stays for the next run to compare (`pfb_list_scripts_import()`, pinned by `ListScriptImportTest`,
+`ListScriptImportOnceTest`, `ListScriptImportKeepTest` and `ListScriptCreateTest`). Only the scripts move: a
+helper file a 4.0 script ran beside it does not.
 
 ## Logs
 

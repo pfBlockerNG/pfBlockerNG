@@ -13046,8 +13046,9 @@ function pfb_list_script_options(string $prefix, ?array $scripts, array $row): a
 /**
  * Issue #4454: 4.0 kept the admin's list scripts in $dirs; the package resync (and the quarter-hour maintenance, for a Core that
  * answered late) sends each to Core (SaveListScript) and removes it, with every copy 4.0 shadowed, so it moves once. A name Core
- * already keeps is never sent again: the copies are removed; one saved meanwhile is a conflict, left to the next run. A file Core
- * does not take (no UTF-8, a built-in's name) stays, logged by the resync (a $sleep given) and retried quietly by the maintenance.
+ * already keeps is never sent again: the files go only when Core's copy has the content of the one 4.0 ran; one saved meanwhile is
+ * a conflict, left to the next run. A file with other content, or one Core does not take (no UTF-8, a built-in's name), stays,
+ * logged by the resync (a $sleep given) and retried quietly by the maintenance.
  */
 function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL, array $dirs = PFB_LIST_SCRIPT_IMPORT_DIRS): void {
 	$call ??= 'pfb_core_call';
@@ -13065,10 +13066,13 @@ function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL
 		return;
 	}
 	foreach ($files as $name => $paths) {
-		$failure = NULL;
-		$done = 'is already in pfBlockerNG Core: removed the 4.0 copy';
-		if (($kept[$name] ?? TRUE) === TRUE) {	// not yet one of the admin's in Core
-			$content = @file_get_contents($paths[0]);
+		$content = @file_get_contents($paths[0]);
+		if (($kept[$name] ?? TRUE) === FALSE) {	// Core already keeps an admin script of that name; a failed read is no match
+			$answer = $call('ReadListScript', ['name' => $name], NULL, PFB_CORE_PAGE_TIMEOUT);
+			$failure = is_string($content) && ($answer['body']['content'] ?? NULL) === $content ? NULL
+			    : "the name is taken there with different content; kept the 4.0 file " . str_replace(["\r", "\n"], ' ', $paths[0]);
+			$done = 'is already in pfBlockerNG Core: removed the 4.0 copy';
+		} else {
 			$failure = is_string($content) && mb_check_encoding($content, 'UTF-8') ? pfb_update_core_failure(pfb_list_script_save($call, $name, $content, TRUE))
 			    : 'it cannot be read, or is not UTF-8';
 			$done = 'moved into pfBlockerNG Core';
