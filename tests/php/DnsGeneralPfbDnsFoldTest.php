@@ -214,7 +214,6 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 			'/pfb_validate_dns_listen_vip_only_post\(\$pconfig\)/',
 			"/write_config\\('/",
 			'/pfb_dns_listen_vips_apply\(\)/',	// only after the page's own write: a refused apply write re-reads config.xml
-			'/pfb_mark_pending_changes\(\)/',
 			'/\}\s*finally\s*\{\s*unlock\(\$pfb_config_lock\);/',	// the lock is held through the apply
 			"/header\\('Location: \\/pfblockerng\\/pfblockerng_dns_general\\.php' \\. /",
 		], 'the handler');
@@ -256,7 +255,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		// Then the save went through its redirect with no error, in one write
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertSame([self::SAVE], $result['writes'], 'one write_config() for both parts');
-		$this->assertTrue($result['pendingMarked'], 'applies on the next Update');
+		$this->assertFalse($result['pendingMarked'], 'takes effect when saved: no Update is pending (issue #4798)');
 		$this->assertFalse($result['returned'], 'ends through the redirect');
 		$this->assertFalse($result['lockHeld'], 'the config lock is released');
 

@@ -5699,7 +5699,7 @@ function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir, float $t
  *
  * Core decides and starts every Update: its scheduler starts the apply of a pending change inside the apply window and the
  * retry of a failed feed, and wakes pfB-DNS to read the platform again. The maintenance keeps what only the Outpost does: the
- * gateway's certificate file, the notice to Core that the settings moved, the apply record of a change that waits for the
+ * gateway's certificate file, pfB-DNS's Resolver VIPs and advertisements (pfb_dns_listen_vips_upkeep()), the notice to Core that the settings moved, the apply record of a change that waits for the
  * window, the DNSBL apply entry's reading and log maintenance. It asks Core for no Update.
  *
  * Log maintenance (pfb_log_mgmt) is skipped while an Update runs (one Core reports in GetUpdate, or a pass in the process
@@ -5716,6 +5716,7 @@ function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settin
 	// issue #3515: a renewed Resolver certificate reaches the running gateway between applies: the file is rewritten here, and
 	// pfB-DNS hands it over when Core wakes it after this run
 	pfb_dns_proxy_certificate_sync();
+	pfb_dns_listen_vips_upkeep();	// issue #4798: before Core is told below, so it reads the VIPs this run made
 
 	// issue #3924: tell Core when config.xml's settings (#3937: the feed groups too) moved past what it holds (a failed notice, a restore, an HA receive), also while a pass runs
 	($core_settings ?? 'pfb_core_settings_changed')();
@@ -6223,11 +6224,10 @@ function pfb_outpost_report($out, array $report): bool
  * dispatcher lock, then the feed-pass lock as the apply lock), and write its result line to $out. Returns the exit status: 0
  * when everything was applied; PFB_EXIT_LOCKED with no result line when a lock is held, the Core API does not serve a resource
  * or, for a scheduled request, the cron-disable sentinel stops scheduled work; 1 when a resource failed, the filter reload was
- * not launched, the DNS listener advertisements or the DNSBL accounting failed or the line could not be written. With pendingOutsideWindow, the changes are
+ * not launched, the DNSBL accounting failed or the line could not be written. With pendingOutsideWindow, the changes are
  * marked pending and nothing is applied. The apply trigger clears the due-ledger flag first. A failed apply (exit 1, an apply
  * that throws included) marks nothing pending and sets no due flag: Core saw the failure and owes the apply (issue #4598). A
- * deferral (exit 75) adds no pending mark, except that pfb_apply_enter() marks pending when the DNS configuration lock is
- * unavailable. Core retries a deferred scheduled or retry Update at its next quarter hour (a deferred Update records nothing, so
+ * deferral (exit 75) adds no pending mark. Core retries a deferred scheduled or retry Update at its next quarter hour (a deferred Update records nothing, so
  * its occurrences stay pending), and does not retry a manual one or the apply trigger: a deferral sets the due flag for a manual
  * Update, and for the apply trigger only when it cleared the flag, so Core's quarter hour starts the apply (issue #4599). The
  * install lifecycle record the request carries is dropped only once the apply succeeded (pfb_resync_lifecycle_carried()).
@@ -6260,7 +6260,6 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 			: "\n Outpost apply failed: the apply lock could not be acquired.\n", 1);
 		return $contended ? PFB_EXIT_LOCKED : 1;
 	}
-	$held = TRUE;
 	$status = 1;	// what an apply that throws ends with
 	$cleared = FALSE;	// the apply trigger found the due flag set and cleared it
 	// the metrics export's update-pass timing, for an Update with feed work (the update pass skipped a settings save's), with
@@ -6292,12 +6291,7 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 			}
 			$cleared = $was;
 		}
-		$absorb = $listen_failed = FALSE;
-		if (!pfb_apply_enter($owner, $dispatch_owner, $absorb, $listen_failed)) {
-			$held = FALSE;	// pfb_apply_enter() released the locks it owned
-			return $status = PFB_EXIT_LOCKED;
-		}
-		return $status = pfb_outpost_apply_run($request, $out, $socket, $absorb, $started, $seams, $listen_failed);
+		return $status = pfb_outpost_apply_run($request, $out, $socket, pfb_apply_enter(), $started, $seams);
 	} finally {
 		if ($timed) {
 			pfb_pass_status_record('last_end', time());
@@ -6312,21 +6306,19 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 		if ($status === PFB_EXIT_LOCKED && ($request['trigger'] === 'manual' || $cleared)) {
 			pfb_due_ledger_set_pending('cron', $pfb['outpostdir']);
 		}
-		if ($held) {
-			// the delta parts and batch files go once the tables have read them: the folder is renamed aside, then removed, so
-			// no apply works in a folder part removed (a folder a stopped apply left aside goes first)
-			$work = "{$pfb['outpostdir']}/" . PFB_OUTPOST_WORK_DIR;
-			if (is_dir("{$work}.old")) {
-				rmdir_recursive("{$work}.old");
-			}
-			if (is_dir($work) && @rename($work, "{$work}.old")) {
-				rmdir_recursive("{$work}.old");
-			}
+		// the delta parts and batch files go once the tables have read them: the folder is renamed aside, then removed, so
+		// no apply works in a folder part removed (a folder a stopped apply left aside goes first)
+		$work = "{$pfb['outpostdir']}/" . PFB_OUTPOST_WORK_DIR;
+		if (is_dir("{$work}.old")) {
+			rmdir_recursive("{$work}.old");
 		}
-		if ($held && $owner) {
+		if (is_dir($work) && @rename($work, "{$work}.old")) {
+			rmdir_recursive("{$work}.old");
+		}
+		if ($owner) {
 			pfb_feed_pass_release();
 		}
-		if ($held && $dispatch_owner) {
+		if ($dispatch_owner) {
 			pfb_schedule_dispatch_release();
 		}
 	}
@@ -6340,9 +6332,8 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
  * ones, and the steps run in the update pass's order.
  *
  * @param array<string, callable> $seams see pfb_outpost_apply()
- * @param bool $listen_failed pfb_apply_enter() could not write the DNS listener advertisements: the apply fails
  */
-function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $absorb, int $started, array $seams = [], bool $listen_failed = FALSE): int
+function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $absorb, int $started, array $seams = []): int
 {
 	global $pfb;
 	$pfb['filter_configure'] = FALSE;
@@ -6501,7 +6492,6 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		if (!empty($pfb['dnsbl_accounting_failed']) || ($hasBody && @file_get_contents("{$pfb['dnsbl_file']}.reload") === 'accounting')) {
 			$accounting = FALSE;
 		}
-		pfb_apply_dns_proxy();
 		$report['dnsblChanged'] = $reload || $update || $python || in_array(TRUE, array_column($request['dnsbl']['groups'] ?? [], 'changed'), TRUE);
 	}
 
@@ -6626,10 +6616,9 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		$reload_unknown => 'firewall reload not confirmed; pending changes kept',
 		$failed !== [] => 'a resource was not applied; pending changes kept',
 		$untracked !== [] => 'a table outside the request was not applied; pending changes kept',
-		$listen_failed => 'the DNS listener advertisements could not be written; pending changes kept',
 		default        => NULL,
 	}, $request['trigger'] === 'apply' || $request['trigger'] === 'manual' && $request['scope'] === 'both');
-	return !$settled || !$written || $failed !== [] || $untracked !== [] || $listen_failed || $reload_unknown || !$accounting ? 1 : 0;
+	return !$settled || !$written || $failed !== [] || $untracked !== [] || $reload_unknown || !$accounting ? 1 : 0;
 }
 
 /**

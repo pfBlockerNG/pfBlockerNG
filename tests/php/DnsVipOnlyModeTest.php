@@ -212,21 +212,6 @@ final class DnsVipOnlyModeTest extends TestCase
 		$this->assertSame([self::VIP4], pfb_dns_proxy_listen(), 'the VIP-only listener set is the VIP');
 	}
 
-	public function testTheUpdateAppliesTheListenerVipsBeforeAnyStepThatBuildsOrStartsThePfbDnsListeners(): void
-	{
-		// The Update's listener apply (gated on the Resolver addresses setting) runs first, so a save that left the VIP to the Update
-		// never lets the proxy's rc script or Core read an empty VIP-only listener set (issue #4303: the Resolver step moves nothing).
-		$source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc');
-		$offsets = [];
-		foreach (['if (!pfb_dns_listen_vips_apply()) {', 'if (!pfb_dns_proxy_ensure_running()) {'] as $call) {
-			$this->assertSame(1, substr_count($source, $call), "{$call} appears once in the Update");
-			$offsets[] = strpos($source, $call);
-		}
-		$sorted = $offsets;
-		sort($sorted);
-		$this->assertSame($sorted, $offsets, 'the listener apply, then the rc script and proxy start');
-	}
-
 	public function testDefaultOffRoundtripAndPolicyProjection(): void
 	{
 		$key = 'gen/pfb_dns_listen_vip_only';

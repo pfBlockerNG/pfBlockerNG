@@ -52,45 +52,12 @@ function pfb_filter_reload_exec(): int {
 }
 
 /**
- * The apply's entry, under the held feed-pass lock; sets $pfb_sync_absorb. FALSE when the DNS configuration lock is
- * unavailable: the changes are then already marked pending and each lock whose owner flag is TRUE already released,
- * so the caller returns at once and must not release those locks again. A caller that passes $pfb_listen_failed as FALSE
- * gets it set when the DNS listener advertisements cannot be written, instead of the changes marked pending (issue #4599:
- * the Outpost apply fails, and Core owes it).
+ * The apply's entry, under the held feed-pass lock. Returns whether the pass absorbs a received policy. pfB-DNS's Resolver VIPs and
+ * advertisements are no step of it (issue #4798): the DNS > General save and the quarter-hour maintenance apply them.
  */
-function pfb_apply_enter(bool $pfb_feed_pass_owner, bool $pfb_dispatch_owner, ?bool &$pfb_sync_absorb, ?bool &$pfb_listen_failed = NULL): bool {
+function pfb_apply_enter(): bool {
 	// issue #3674: a pass that starts suppressed applies a received policy; its own writes into synced sections stay unsent.
 	$pfb_sync_absorb = pfb_sync_receive_suppressed();
-
-	if (PfbConfig::read('gen/pfb_dns_listen_vip') === PfbToggle::On
-	    || PfbConfig::read('gen/pfb_dns_listen_added') !== ''
-	    || PfbConfig::read('gen/pfb_dns_listen_auto4') !== ''
-	    || PfbConfig::read('gen/pfb_dns_listen_auto6') !== '') {
-		$pfb_listen_lock = pfb_dns_config_lock();
-		if ($pfb_listen_lock === NULL) {
-			pfb_logger("\n sync aborted: DNS configuration lock unavailable; pending changes retained.\n", 1);
-			pfb_mark_pending_changes();
-			if ($pfb_feed_pass_owner) {
-				pfb_feed_pass_release();
-			}
-			if ($pfb_dispatch_owner) {
-				pfb_schedule_dispatch_release();
-			}
-			return FALSE;
-		}
-		try {
-			if (!pfb_dns_listen_vips_apply()) {
-				if ($pfb_listen_failed !== NULL) {
-					$pfb_listen_failed = TRUE;
-				} else {
-					pfb_mark_pending_changes();
-				}
-				pfb_logger("\n DNS listener advertisements could not be written.\n", 2);
-			}
-		} finally {
-			unlock($pfb_listen_lock);
-		}
-	}
 
 	// issue #3288: opportunistically bring a legacy/still-fresh DNSBL policy
 	// state up to date under the held feed-pass lock, before this pass
@@ -101,7 +68,7 @@ function pfb_apply_enter(bool $pfb_feed_pass_owner, bool $pfb_dispatch_owner, ?b
 		pfb_global();
 	}
 
-	return TRUE;
+	return $pfb_sync_absorb;
 }
 
 /**
@@ -417,10 +384,7 @@ function pfb_outpost_boot(): bool {
 		pfb_logger("\n Boot: the apply lock is unavailable; nothing was done.\n", 1);
 		return FALSE;
 	}
-	$absorb = FALSE;
-	if (!pfb_apply_enter($owner, $dispatch_owner, $absorb)) {
-		return FALSE;	// pfb_apply_enter() released the locks it owned
-	}
+	$absorb = pfb_apply_enter();
 	try {
 		pfb_syslog_logging_register();
 		pfb_dnsbl_webserver_retire();	// issue #4053: the block-page web server, NAT and auto-VIP an older version left
@@ -474,10 +438,7 @@ function pfb_outpost_disable_pass_run(): bool {
 		pfb_logger("\n Disable pass: the apply lock is unavailable; nothing was removed.\n", 1);
 		return FALSE;
 	}
-	$absorb = FALSE;
-	if (!pfb_apply_enter($owner, $dispatch_owner, $absorb)) {
-		return FALSE;	// pfb_apply_enter() released the locks it owned
-	}
+	$absorb = pfb_apply_enter();
 	try {
 		pfb_runlog_begin();
 		$pfb['filter_configure'] = $pfb['domain_clear'] = FALSE;
@@ -498,7 +459,6 @@ function pfb_outpost_disable_pass_run(): bool {
 			pfb_update_unbound($mode, $update, $python);
 		}
 		unlink_if_exists("{$pfb['dnsbl_file']}.reload");
-		pfb_apply_dns_proxy();
 
 		pfb_teardown_aggregate_aliases();
 		['changedAliases' => $alias_lists] = pfb_apply_objects($new_aliases, $new_aliases_list, [], $absorb);
@@ -796,16 +756,6 @@ function pfb_apply_dot_block(string $mode): void {
 		write_config('pfBlockerNG: saving DoT/DoQ block rule changes');
 		// The block rule changed — force a pf reload so it loads.
 		$pfb['filter_configure'] = TRUE;
-	}
-}
-
-/** The apply's last DNS step: the DNS proxy runs. Shared by the update pass and the version 2 apply. */
-function pfb_apply_dns_proxy(): void {
-	// issue #3515: pfB-DNS serves with DNSBL on or off ($mode only says whether DNSBL is): bring up a proxy that died since
-	// the last pass, and restart one whose rc script changed. A reload above has already restarted a proxy that hosts the module.
-	// A proxy that does not become ready is reported (its startup notice) and left running.
-	if (!pfb_dns_proxy_ensure_running()) {
-		pfb_logger("\npfB-DNS: the DNS proxy did not become ready; see the notices", 2);
 	}
 }
 

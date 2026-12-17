@@ -30,7 +30,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 
 	private const ID = 'pfBlockerNG DNS Proxy startup';
 	private const HEAD = 'pfB-DNS started with problems: ';
-	private const TAIL = ' Correct the settings on "DNS" > "General" or the cause named, then use "Run Now" on "Update".';
+	private const TAIL = ' Correct the settings on "DNS" > "General" or the cause named, then save "DNS" > "General" again.';
 
 	private const DOT_ON = ['pfb_dns_dot' => 'on', 'pfb_dns_dot_interface' => 'lan', 'pfb_dns_dot_port' => '853'];
 	private const PLAIN = ['udp+tcp 192.0.2.1:53', 'udp+tcp 127.0.0.1:53', 'udp+tcp [::1]:53'];

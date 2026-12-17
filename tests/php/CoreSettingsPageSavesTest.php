@@ -225,6 +225,44 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertStringContainsString('did not answer', $result['settingsFailed']);
 	}
 
+	public function testADnsGeneralSaveTakesEffectWhenSavedWithCoresRcScriptRewrittenAndNothingLeftToTheUpdate(): void
+	{
+		// Given a Core that accepts the settings (issue #4798: pfB-DNS is a service, apart from the Update)
+		$socket = $this->core(self::accepting());
+
+		// When DNS > General is saved
+		$result = $this->save('DnsSaveWorker', 'plain', ['core' => ['socket' => $socket]]);
+
+		// Then the save rewrote Core's rc script itself, told Core, and left no pending change for an Update to apply
+		$this->assertSame([self::DNS_SAVE], $result['writes'], 'before: the save was written');
+		$this->assertContains('pfb_core.sh', $result['rcfiles'], 'the rc script (and the certificate file with it) follows the save');
+		$this->assertContains('SettingsChanged', $this->methods(), 'Core is told');
+		$this->assertFalse($result['pendingMarked'], 'a DNS-only save makes no Update run');
+		$this->assertFalse($result['returned'], 'the save ends in its redirect');
+	}
+
+	public function testADnsGeneralSaveThatTurnsPfbDnsOnJudgesWhatCoreServesAfterTellingIt(): void
+	{
+		// Given pfB-DNS stored Off with pfBlockerNG and the Resolver on, a running Core that serves the gateway once told
+		$socket = $this->core(self::accepting() + ['GetDNSStatus' => [200, ['instance' => str_repeat('a', 32), 'generation' => 1,
+			'outcome' => ['state' => 'serving', 'generation' => 1], 'status' => ['ready' => TRUE], 'dnsbl' => []]]]);
+		$case = ['core' => ['socket' => $socket], 'coreRuns' => TRUE,
+			'config' => ['unbound/enable' => '', 'installedpackages/pfblockerng/config/0/enable_cb' => 'on']];
+
+		// When DNS > General is saved with pfB-DNS ticked
+		$result = $this->save('DnsSaveWorker', 'plain', $case);
+
+		// Then the save tells Core, then reads what it serves (the startup notice's check), judging by the saved toggle
+		$this->assertSame('', $result['before']['installedpackages']['pfblockerngdns']['config'][0]['pfb_dns'], 'before: pfB-DNS was Off');
+		$this->assertSame([self::DNS_SAVE], $result['writes']);
+		$methods = $this->methods();
+		$told = array_search('SettingsChanged', $methods, TRUE);
+		$this->assertNotFalse($told, 'Core is told: ' . json_encode($methods));
+		$this->assertNotSame([], array_filter(array_keys($methods, 'GetDNSStatus', TRUE), static fn (int $at): bool => $at > $told),
+		    'what Core serves is read after Core was told: ' . json_encode($methods));
+		$this->assertFalse($result['pendingMarked']);
+	}
+
 	// ----- W2: DNS > DNSBL -----
 
 	public function testACoreRefusalBlocksTheDnsblSaveAndShowsTheError(): void

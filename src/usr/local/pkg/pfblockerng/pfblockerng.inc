@@ -2784,7 +2784,7 @@ function pfb_dns_listen_auto_vips(): array {
 	return $auto;
 }
 
-/** Save and policy apply share the VIP lifecycle and append-only DNS-list ownership. @return bool FALSE iff config.xml did not take the VIP or the advertisement write */
+/** The DNS > General save and the maintenance share the VIP lifecycle and append-only DNS-list ownership. @return bool FALSE iff config.xml did not take the VIP or the advertisement write */
 function pfb_dns_listen_vips_apply(): bool {
 	$before = array_column(config_get_path('virtualip/vip', []), 'subnet');
 	if (!pfb_manage_dns_listen_vip('enabled')) {
@@ -2898,6 +2898,32 @@ function pfb_dns_listen_vips_apply(): bool {
 		}
 	}
 	return TRUE;
+}
+
+/**
+ * The quarter-hour maintenance's share of the Resolver VIPs (issue #4798): apply them as config.xml says now (an HA receive, a save whose
+ * VIP write failed, a DHCP server added since), while Resolver addresses are on or the package still records a VIP or an advertisement.
+ * A config lock that stays taken or a refused write is logged; the next run tries again.
+ */
+function pfb_dns_listen_vips_upkeep(): void {
+	if (PfbConfig::read('gen/pfb_dns_listen_vip') !== PfbToggle::On && PfbConfig::read('gen/pfb_dns_listen_added') === ''
+	    && PfbConfig::read('gen/pfb_dns_listen_auto4') === '' && PfbConfig::read('gen/pfb_dns_listen_auto6') === '') {
+		return;
+	}
+	$lock = pfb_dns_config_lock();
+	if ($lock === NULL) {
+		pfb_logger("
+DNS listener VIP: the configuration lock is taken; the next maintenance run applies the Resolver addresses", 1);
+		return;
+	}
+	try {
+		if (!pfb_dns_listen_vips_apply()) {
+			pfb_logger("
+DNS listener VIP: the Resolver VIP or its advertisements could not be written; the next maintenance run tries again", 2);
+		}
+	} finally {
+		unlock($lock);
+	}
 }
 
 /** Uninstall removes recorded listener advertisements. It does not create a VIP. */
@@ -7027,7 +7053,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		if (pfb_dns_config_write_failed($written)) {
 			return pfb_core_settings_refusal('unavailable', 'pfSense refused the configuration write');
 		}
-		pfb_mark_pending_changes();	// applies on the next Update, as the DNSBL and DNS General saves
+		pfb_mark_pending_changes();	// the DNSBL fields apply on the next Update, as the DNSBL save's
 		return ['version' => 1, 'revision' => pfb_core_settings_revision(pfb_core_settings($interfaces))];
 	} finally {
 		unlock($lock);
@@ -8637,14 +8663,14 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 		$closeRows(TRUE);
 		pfb_dns_proxy_notify($id, 'pfB-DNS started with problems: ' .
 		    implode(' ', array_map(static fn (string $problem): string => rtrim($problem, '.') . '.', $problems)) .
-		    ' Correct the settings on "DNS" > "General" or the cause named, then use "Run Now" on "Update".', '/pfblockerng/pfblockerng_dns_general.php');
+		    ' Correct the settings on "DNS" > "General" or the cause named, then save "DNS" > "General" again.', '/pfblockerng/pfblockerng_dns_general.php');
 	} elseif ($judged) {
 		pfb_core_dns_notice('', $id);
 	}
 }
 
 /**
- * The apply's last DNS step (issue #4303): Core's rc script is written (its pfB-DNS files only), and Core is told to serve pfB-DNS as
+ * pfB-DNS's service step at a DNS > General save (issue #4798; issue #4303): Core's rc script is written (its pfB-DNS files only), and Core is told to serve pfB-DNS as
  * config.xml says now (pfb_dns_proxy_reconfigure()); Core reconfigures it in its own process, so nothing is restarted from here.
  * The Outpost moves the Resolver (Unbound mode) or stops Unbound (Standalone, issue #4298) when the gateway takes over.
  *

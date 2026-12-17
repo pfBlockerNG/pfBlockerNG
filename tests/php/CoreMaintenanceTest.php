@@ -98,6 +98,44 @@ final class CoreMaintenanceTest extends TestCase
 		$this->assertFalse(pfb_quiet_hours_in_window(time(), (string) PfbConfig::read('gen/pfb_quiet_hours')), 'fixture: now is outside the window');
 	}
 
+	public function testTheMaintenanceKeepsTheResolverVipsAsTheSettingsSayWithNoUpdate(): void
+	{
+		// Given Resolver addresses on with an automatic IPv4 VIP that no VIP row backs yet (an HA receive, a save whose VIP write
+		// failed, a DHCP server added since): issue #4798, the Update no longer applies them
+		$doubles = ['pfb_test_vip_list', 'pfb_test_configured_subnets', 'pfb_test_interface_ip', 'pfb_test_configured_ipv6', 'pfb_test_interfaces',
+			'pfb_test_interface_info', 'pfb_test_write_config_calls', 'pfb_test_unbound_configure_calls', 'pfb_test_dhcpd_configure_calls'];
+		$saved = [];
+		foreach ($doubles as $name) {
+			$saved[$name] = [array_key_exists($name, $GLOBALS), $GLOBALS[$name] ?? NULL];
+		}
+		try {
+			$GLOBALS['pfb_test_vip_list'] = $GLOBALS['pfb_test_configured_subnets'] = $GLOBALS['pfb_test_write_config_calls'] = [];
+			$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1', 'lo0' => '127.0.0.1'];
+			$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8::1', 'lo0' => '::1'];
+			$GLOBALS['pfb_test_interfaces'] = ['lan' => 'LAN'];
+			$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
+			PfbConfig::write('gen/pfb_dns_listen_vip', 'on');
+			PfbConfig::write('gen/pfb_dns_listen_vip4', 'auto');
+			$this->assertSame([], config_get_path('virtualip/vip', []), 'before: no VIP row');
+
+			// When the quarter-hour maintenance runs
+			$this->maintain();
+
+			// Then the automatic VIP exists, recorded as the package's
+			$this->assertSame(['pfB_DNS_LISTEN_VIP_v4'], array_column(config_get_path('virtualip/vip', []), 'descr'), 'the maintenance created the VIP');
+			$this->assertSame(config_get_path('virtualip/vip/0/subnet'), json_decode((string) PfbConfig::read('gen/pfb_dns_listen_added'), TRUE)['vip4'][0] ?? NULL,
+			    'and recorded it as the package\'s');
+		} finally {
+			foreach ($saved as $name => [$existed, $value]) {
+				if ($existed) {
+					$GLOBALS[$name] = $value;
+				} else {
+					unset($GLOBALS[$name]);
+				}
+			}
+		}
+	}
+
 	public function testAPendingChangeAndAFailedFeedAskCoreForNoUpdate(): void
 	{
 		pfb_mark_pending_changes();

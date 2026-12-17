@@ -415,7 +415,7 @@ without starting while the `unbound` section exists and is not enabled, for the 
 Resolver restarts as before, pinned by
 `DnsProxyMovedResolverTest::testADnsblReloadWithPfbDnsOffRestartsAnEnabledResolverAndLeavesADisabledOneStopped`.
 
-The one **Save DNS settings** save on **DNS > General** (issue #3856) writes the pfB-DNS leaves (the toggle, the twelve listener settings, the DNS Name and the DDR settings), the DNS Reply Logging preference in the DNSBL section and the Resolver address settings, in one `write_config()`; only after that write succeeds does it run `pfb_dns_listen_vips_apply()` (Resolver VIPs and their advertisements) under the same lock, so config.xml always holds what the page reports: an apply write that fails leaves the settings saved and pending, and the next Update or save retries it. That save, the DNSBL page's save, the wizard's reset and the registration a removal's recovery writes each read-modify-write config.xml from the copy their own process read at start (`write_config()`
+The one **Save DNS settings** save on **DNS > General** (issue #3856) writes the pfB-DNS leaves (the toggle, the twelve listener settings, the DNS Name and the DDR settings), the DNS Reply Logging preference in the DNSBL section and the Resolver address settings, in one `write_config()`; only after that write succeeds does it run `pfb_dns_listen_vips_apply()` (Resolver VIPs and their advertisements) under the same lock, so config.xml always holds what the page reports: an apply write that fails leaves the settings saved, and the quarter-hour maintenance (`pfb_dns_listen_vips_upkeep()`) or the next save retries it. pfB-DNS is a service apart from the Update (issue #4798): after the write, outside the lock, the save re-reads `pfb_global()` and runs `pfb_dns_proxy_ensure_running()` while pfB-DNS serves (rc script, certificate file, Core told, its reconfigure awaited and the startup notice filed), else writes the rc script (`pfb_core_service()`) and tells Core; it marks no pending change. That save, the DNSBL page's save, the wizard's reset and the registration a removal's recovery writes each read-modify-write config.xml from the copy their own process read at start (`write_config()`
 writes that whole copy back). They therefore hold one named lock, `pfb_dns_config_lock()` (pfSense `try_lock()`,
 bounded at 10 s), from a fresh `config_read_file()` under it through `write_config()`. A lock that stays taken, or a fresh read that fails, fails the save with an input error. A write that config.xml does not take (pfSense's `write_config()` answers FALSE when it refuses one and -1 when it did not write) makes `pfb_dns_config_write_failed()` read the process's copy of config.xml again from the file, so nothing that reads it takes the change for made. The wizard's reset keeps the lock while it removes and rebuilds the package config and through `write_config()` (issue #3558), so a pfB-DNS enable another save makes meanwhile waits for it instead of being overwritten; the package files are deleted only after the lock is released. A lock the reset cannot take refuses the Finish, which stays on the Finalize step (Step 4 of 4), with its Finish and Skip buttons. The DNSBL page's save replaces its whole section and writes the whole config.xml copy
 its request read, so it takes the same lock before reading its section, applies the posted fields to the section read under
@@ -515,9 +515,9 @@ Lifecycle: the package removal does not touch the Resolver (issue #4303): config
 pfSense's own half of the removal has already run when the hook starts, and persisted: `delete_package_xml()` stops the registered service (Core, which hosts pfB-DNS and the CrowdSec bouncer), unlinks its rc script, deletes its registration and the package's menu entry, and writes config.xml, and only then loads the package's include and evaluates the hook (pfSense master `9363ac5b`, `pkg-utils.inc` 1002-1097, and RELENG_2_7_2 `ec956d34` 993-1090; the pinned lines and a probe of a real pkg 2.1.0 delete are in the issue-3515 handoff). At the abort the proxy is therefore stopped, nothing is registered that could start it (`start_service()` and `stop_service()` act only on a registered service whose rc script exists), and a retry would find no registered service to stop, so the proxy would survive its stop and the removal would abort again for ever. `pfb_package_removal_recover()` puts that back, from what config.xml stores and without an apply: it drops the removal's masks (`$pfb['install']`, `save` and the lifecycle context) and re-reads `pfb_global()`, so Core is given the stored DNSBL state and not the uninstall's; `pfb_package_registration_restore()` appends the menu entry and the service from the installed `pfblockerng.xml` (`install_package_xml()`'s own append-and-dedupe over config.xml read afresh under the DNS config lock, `write_config()` as pfSense writes its half: other packages' entries are untouched, nothing is registered twice); the rc script is written again; Core is told to serve pfB-DNS (`pfb_dns_proxy_reconfigure()`) and waited for to be READY (`pfb_dns_proxy_await_ready()`, outside the config lock) while pfB-DNS serves (`pfb_dns_proxy_unbound_serves()` or Standalone), and Core is started when it is not running. The TOP1M teardown removes the DNSBL manifest and raw lists a restarted proxy loads its blocklists from, so it runs after the abort check and an aborted removal keeps them. Registration that cannot be written (config locked or unreadable) starts nothing, because a start through an unregistered service does nothing and a proxy started past it could never be stopped by a retry; the rc script is still written, and the notice names the failed step and the rc script's `start` command. The recovery never throws (a status other than 3 lets pkg delete the files) and never claims success it did not observe. What the removal's disable pass changed beyond that (an auto-created DNSBL VIP, the DNS-redirect and DoT/DoQ block rules, pf rules and tables) is not re-applied. The removal stops when config.xml does not take the write that removes Unbound's python settings (an earlier version's observer or DNSBL module). The order inside the disable pass matters: `pfb_unbound_python()` makes that write first, then `pfb_unbound_dnsbl()` patches unbound.conf and stages or tears down the scripts (`pfblockerng.sh dnsbl_cache stage|teardown`) by the script Unbound is given, all before the hook's second `pfb_dns_proxy_deinstall()` reads the outcome. A refused write therefore keeps the settings stored, schedules no unmount of the python libraries and sets `$pfb['python_removal_failed']`, and `pfb_unbound_dnsbl()` takes the script config.xml still names as the one Unbound is given: unbound.conf keeps loading it and its files stay staged, where a pass that treated it as removed would have torn them down before the removal stopped. `pfb_dns_proxy_deinstall()` then returns FALSE, before the TOP1M teardown and the hook's own `dnsbl_cache teardown` (the one the abort skips), and the notice says config.xml could not be written (`DnsProxyUninstallAbortTest`, `DnsProxyModuleGatingTest`). Known limit: the removal's last write (`remove package config sections on deinstall`, which persists the Keep Settings off wipe) is not checked, because the hook can no longer abort there (see Known limits). The operator removes the package again once config.xml can be written;
 `pfb_reload_unbound()`'s restart path tells Core to reconfigure pfB-DNS after Unbound's restart and waits for READY
 (`pfb_dns_proxy_restart()`, see "Readiness" below); the apply ledger reads the result. The zero-downtime swap never restarts
-pfB-DNS. Every apply calls `pfb_dns_proxy_ensure_running()` after its reload branch, DNSBL on or off: it writes Core's rc script
-and tells Core to serve pfB-DNS as config.xml says now (`pfb_dns_proxy_reconfigure()`; Core applies it in its own process, so nothing
-is restarted from here), confirming only a start it made (see "Package upgrades and restarts" below). The installer regenerates Core's rc script and restarts Core on the new binary (see below).
+pfB-DNS. The apply runs no pfB-DNS service step (issue #4798): the DNS > General save calls `pfb_dns_proxy_ensure_running()`, which
+writes Core's rc script and tells Core to serve pfB-DNS as config.xml says now (`pfb_dns_proxy_reconfigure()`; Core applies it in its own
+process, so nothing is restarted from here), confirming only a start it made (see "Package upgrades and restarts" below). The installer regenerates Core's rc script and restarts Core on the new binary (see below).
 Before that it registers the package's services and writes config.xml when it added one (`pfb_package_services_register()`,
 issue #3562): an upgrade runs the install command after `delete_package_xml()` deleted them and before
 `install_package_xml()` adds them back. `start_service()`/`stop_service()` act only on a registered service, so a
@@ -540,7 +540,7 @@ a missing or malformed status fails closed): what an
 activation waits for and what the status panel's Service reads as Running. The apply's change gate uses the
 gateway-level READY alone.
 
-The apply's `pfb_dns_proxy_ensure_running()` uses one guard, `pfb_dns_proxy_confirm_started()`: a start made
+The save's `pfb_dns_proxy_ensure_running()` uses one guard, `pfb_dns_proxy_confirm_started()`: a start made
 by that pass is an activation to confirm. Otherwise startup diagnostics run, and nothing else, for failed status
 reads or a missing Resolver backend, regardless of which read fails (owner decisions,
 2026-11-11; issues #3845 and #3848): no pass gives the Resolver back.
@@ -1984,11 +1984,11 @@ Every Update is Core's (issue #3941, #3977): `StartUpdate` takes a `{trigger, sc
 - **`force`** ∈ `none` | `download` | `parse` | `both` — what Core re-does whatever ADR-42's detector says.
 
 **The apply functions (#4037).** The parts of the Outpost that touch pfSense are functions of their own in
-`pfblockerng_apply.inc`: `pfb_apply_enter()` (the HA receive-suppression flag, the DNS listener VIPs under the DNS
-configuration lock, the DNSBL policy upgrade; FALSE when that lock is unavailable), `pfb_apply_settings()` (the RAM-disk
+`pfblockerng_apply.inc`: `pfb_apply_enter()` (the HA receive-suppression flag and the DNSBL policy upgrade; the DNS listener VIPs are
+the save's and the maintenance's, issue #4798), `pfb_apply_settings()` (the RAM-disk
 registrations, the table entries limit, the rule options, tracker ids, the auto rule suffix and the rule interfaces),
 `pfb_apply_dns()` (the Resolver integration, the retired block-page objects, then `pfb_apply_dns_redirect()` and
-`pfb_apply_dot_block()`), `pfb_apply_dns_proxy()`, `pfb_apply_objects()` (alias and rule writes, the pfctl table updates,
+`pfb_apply_dot_block()`), `pfb_apply_objects()` (alias and rule writes, the pfctl table updates,
 the saved settings, the filter reload, kill states, the XMLRPC sync and the metrics export; it returns the changed
 aliases, whether an IP unlock forced a re-block and whether the reload launch failed) and `pfb_apply_settle()` (the
 pending mark, the due-ledger flag and the apply record). The v2 apply calls them; so do the boot branch
@@ -2005,7 +2005,7 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    with `pendingOutsideWindow`, it marks the changes pending, sets the
    due-ledger flag, writes `{"version":2}` and exits 0; the `apply` trigger clears the due-ledger flag and restores it, with the pending mark, when the apply does
    not succeed, an apply that throws included, and after a deferral only when it cleared the flag;
-2. runs `pfb_apply_enter()` (DNS configuration lock unavailable: exit 75, every lock it took released), then
+2. runs `pfb_apply_enter()`, then
    `pfb_apply_settings()`;
 3. walks config.xml for the aliases it expects (`pfb_outpost_expected_aliases()`:
    continents, IP groups with DNSBLIP, aggregates, with their alias objects and rule templates as the apply builds
@@ -2026,8 +2026,7 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    it, and a notice the first time; `pfb_outpost_issues.json` in the database folder remembers what it opened, so a
    later request without the issue closes it); unless the scope is `ip`: writes the statistics rows of
    `request.dnsbl` (`dnsbl_save_stats()`), runs `pfb_apply_dns()`, `pfb_update_unbound()` when that changed the
-   Resolver's configuration (no RAM-disk archive: only pfB-DNS's stop writes it, #3977), and
-   `pfb_apply_dns_proxy()`. The reload decision is `pfb_dnsbl_reload_needed()`: it also runs for an `accounting` retry
+   Resolver's configuration (no RAM-disk archive: only pfB-DNS's stop writes it, #3977). The reload decision is `pfb_dnsbl_reload_needed()`: it also runs for an `accounting` retry
    once this apply's statistics were written, and never after a failed statistics step. Temporary DNSBL unlocks are
    Core's (`unlock_api.go`; they ride the manifest's `unlock` rows), so the apply neither reads nor re-locks them. A
    reload failure of `pfb_reload_unbound()` is not observed. The `accounting` retry marker is cleared once DNSBL
@@ -2050,10 +2049,9 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    tables pushed successfully, of the request's aliases), `ipChanged`, `dnsblChanged` (DNS steps run, or the Resolver
    reloaded), `reloadLaunched` (a reload was needed) and `failed`; settles the request's `pendingToken` unless something
    failed (a reload not launched, a failed resource or a result line that was not written is the apply record's reason;
-   issue #4598: a failure marks nothing pending and sets no due flag, Core owes the apply); exits 0, or 1 when a resource failed, the reload was not launched, the DNS listener advertisements (issue #4599) or the
+   issue #4598: a failure marks nothing pending and sets no due flag, Core owes the apply); exits 0, or 1 when a resource failed, the reload was not launched, the
    DNSBL statistics could not be written, the line was not written or the settlement could not clear the due flag (a due ledger that cannot be
-   read is not clear). A deferral (exit 75: a lock is held or Core does not serve) adds no pending mark,
-   except that `pfb_apply_enter()` marks pending when the DNS configuration lock is unavailable. Core retries a deferred
+   read is not clear). A deferral (exit 75: a lock is held or Core does not serve) adds no pending mark. Core retries a deferred
    `scheduled` or `retry` Update on its next tick (a deferred Update records nothing, so its occurrences stay pending), and
    does not retry a `manual` one or the `apply` trigger: a deferral after the locks are held sets the due flag for a
    `manual` Update, and for the `apply` trigger only when it cleared the flag. A non-zero exit other than 75 sets the pending mark and the due flag again.
