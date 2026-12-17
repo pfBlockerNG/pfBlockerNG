@@ -127,10 +127,10 @@ func (o *socketOutpost) punched(c *runningCore, address string) {
 	waitFor(o.t, func() bool { return o.asked("iphole punch pfB_Abuse_v4 "+address+":", "") == 1 })
 }
 
-// refused has Core try to unlock address without an Outpost, and waits until Core logged that it failed, naming the socket.
-func (o *socketOutpost) refused(c *runningCore, address string) {
+// queued has Core try to unlock address without an Outpost, which queues it, and waits until Core logged why, naming the socket.
+func (o *socketOutpost) queued(c *runningCore, address string) {
 	o.t.Helper()
-	o.unlock(c, address)
+	wantJSON(o.t, o.unlock(c, address), http.StatusOK, `{"queued": true}`)
 	waitFor(o.t, func() bool {
 		return slices.ContainsFunc(strings.Split(c.stderr.String(), "\n"), func(line string) bool {
 			return strings.Contains(line, "punch of "+address+" in pfB_Abuse_v4") && strings.Contains(line, o.path)
@@ -220,19 +220,21 @@ func TestAnUpdateWithoutItsOutpostFailsNamingTheSocket(t *testing.T) {
 
 // GIVEN Core with --jobs-socket, started before its Outpost
 // WHEN an address is unlocked while no Outpost listens, before the first one came and after it went away
-// THEN the unlock fails with a reason that names the socket, and Core serves its API
-// WHEN an Outpost listens, the first time and again
-// THEN the same Core has it punch that address, which it does not hold unlocked after the failure.
+// THEN the unlock is queued, Core's log names the socket, and Core serves its API
+// WHEN an Outpost listens, the first time and again, and the next try comes
+// THEN the same Core has it punch that address, without another request.
 func TestAnIPUnlockFindsTheOutpostThatListensAtTheTime(t *testing.T) {
+	clk := useWallClock(t, time.Unix(1_900_000_000, 0))
 	o := newSocketOutpost(t)
 	c := startCore(t, scratchDir(t), append([]string{"--jobs-socket", o.path}, abuseStore(t)...)...)
 	for round := range 2 {
 		address := fmt.Sprintf("192.0.2.%d", 10+round)
-		o.refused(c, address)
+		o.queued(c, address)
 		wantJSON(t, c.post("GetVersion", `{}`), http.StatusOK, versionReply)
 
 		outpost := o.listen()
-		o.punched(c, address)
+		clk.set(clk.Now().Add(undoRetryMax)) // Core logs the reason once the wait for the next try runs
+		waitFor(t, func() bool { return o.asked("iphole punch pfB_Abuse_v4 "+address+":", "") == 1 })
 		outpost.Stop()
 	}
 }
@@ -318,7 +320,7 @@ func TestWithTheJobsSocketPfbDNSServesOnCoresOwnSockets(t *testing.T) {
 func TestWithoutItsOutpostCoreServesDNSAndItsAPI(t *testing.T) {
 	o := newSocketOutpost(t)
 	h, _ := startOwnCore(t, nil, append([]string{"--jobs-socket", o.path}, abuseStore(t)...)...)
-	o.refused(h.runningCore, "192.0.2.1")
+	o.queued(h.runningCore, "192.0.2.1")
 	if !h.blocked("blocked.example") || !h.forwarded("free.example") {
 		t.Error("pfB-DNS does not serve")
 	}
@@ -414,7 +416,7 @@ func TestRequestsOverTheJobsSocketLeaveNoDescriptorOpen(t *testing.T) {
 	waitFor(t, func() bool { return outpost.Open() == 0 })
 	outpost.Stop()
 	for i := range rounds {
-		o.refused(c, fmt.Sprintf("192.0.2.%d", 50+i))
+		o.queued(c, fmt.Sprintf("192.0.2.%d", 50+i))
 	}
 	last := 0
 	defer func() {
@@ -423,4 +425,44 @@ func TestRequestsOverTheJobsSocketLeaveNoDescriptorOpen(t *testing.T) {
 		}
 	}()
 	waitFor(t, func() bool { last = open(); return last <= before })
+}
+
+// GIVEN Core with --jobs-socket, and its settings and Updates behind the Outpost
+// WHEN it reads its settings and runs Updates many times
+// THEN it holds no connection and no descriptor more than before. No collection runs, which could close a forgotten one.
+func TestUpdatesAndSettingsOverTheJobsSocketLeaveNoDescriptorOpen(t *testing.T) {
+	holdQuarters(t)
+	o := newSocketOutpost(t)
+	o.settings = readReply(t, 5, nil)
+	outpost := o.listen()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	flags, _ := loopFlags(t)
+	c := startCore(t, scratchDir(t), append([]string{"--jobs-socket", o.path, "--settings-backend-cmd", "outpost:settings",
+		"--update-cmd", "outpost:apply", "--update-loop"}, flags...)...)
+	open := func() int {
+		ents, err := os.ReadDir("/dev/fd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(ents)
+	}
+	round := func(i int) {
+		t.Helper()
+		asked := o.asked("settings", "")
+		if got := c.post("SettingsChanged", `{}`); got.status != http.StatusOK {
+			t.Fatalf("SettingsChanged = %d %s", got.status, got.body)
+		}
+		waitFor(t, func() bool { return o.asked("settings", "") > asked })
+		wantJSON(t, c.post("StartUpdate", fmt.Sprintf(`{"requestId":"u%d","trigger":"manual"}`, i)), http.StatusOK, `{}`)
+		if end := c.waitFinished("manual"); end.Update.Result != "success" {
+			t.Fatalf("the Update = %+v, want a success", end)
+		}
+		waitFor(t, func() bool { return outpost.Open() == 0 })
+	}
+	round(0)
+	before := open()
+	for i := range 3 {
+		round(i + 1)
+	}
+	waitFor(t, func() bool { return open() <= before })
 }
