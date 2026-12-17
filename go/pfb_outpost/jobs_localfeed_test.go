@@ -80,6 +80,7 @@ func TestTheLocalFeedJobRefusesWhatIsNotARegularFileDirectlyInAnAllowedFolder(t 
 	if err := syscall.Mkfifo(filepath.Join(allowed, "fifo"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	writeFeed(t, filepath.Join(allowed, "list.txt"), "192.0.2.1\n") // the URL cases name a feed the reader would serve
 	c := servingFeeds(t, localFeeds{dirs: []string{allowed}})
 	for _, p := range []string{
 		"file://" + filepath.Join(other, "secret.txt"),
@@ -89,9 +90,9 @@ func TestTheLocalFeedJobRefusesWhatIsNotARegularFileDirectlyInAnAllowedFolder(t 
 		"file://" + filepath.Join(allowed, "sub"),
 		"file://" + filepath.Join(allowed, "fifo"),
 		"file://" + filepath.Join(allowed, "missing.txt"),
-		"file://otherhost" + filepath.Join(other, "secret.txt"),
-		filepath.Join(other, "secret.txt"),
-		"http://192.0.2.1/list.txt",
+		"file://otherhost" + filepath.Join(allowed, "list.txt"),
+		filepath.Join(allowed, "list.txt"),
+		"http://192.0.2.1" + filepath.Join(allowed, "list.txt"),
 	} {
 		ctrl, out := startOn(t, c, link.Job{Name: "localfeed", Args: []string{p}})
 		o := outcome(t, ctrl)
@@ -206,8 +207,12 @@ func TestTheLocalFeedReaderRefusesALeafSwappedAfterItsCheck(t *testing.T) {
 	writeFeed(t, filepath.Join(other, "outside.txt"), "outside\n")
 	checkLeaf = func(p string) (os.FileInfo, error) {
 		info, err := os.Lstat(p)
-		_ = os.Remove(p)
-		_ = os.Symlink(filepath.Join(other, "outside.txt"), p)
+		if err := os.Remove(p); err != nil {
+			t.Error(err)
+		}
+		if err := os.Symlink(filepath.Join(other, "outside.txt"), p); err != nil {
+			t.Error(err)
+		}
 		return info, err
 	}
 	t.Cleanup(func() { checkLeaf = os.Lstat })
@@ -224,8 +229,12 @@ func TestTheLocalFeedReaderRefusesAFIFOSwappedInAfterItsCheck(t *testing.T) {
 	writeFeed(t, feed, "192.0.2.1\n")
 	checkLeaf = func(p string) (os.FileInfo, error) {
 		info, err := os.Lstat(p)
-		_ = os.Remove(p)
-		_ = syscall.Mkfifo(p, 0o644)
+		if err := os.Remove(p); err != nil {
+			t.Error(err)
+		}
+		if err := syscall.Mkfifo(p, 0o644); err != nil {
+			t.Error(err)
+		}
 		return info, err
 	}
 	t.Cleanup(func() { checkLeaf = os.Lstat })
