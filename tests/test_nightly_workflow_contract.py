@@ -1,5 +1,7 @@
 """Static contract for the branch-independent Nightly workflow."""
 
+from __future__ import annotations
+
 import itertools
 import json
 import os
@@ -92,13 +94,7 @@ def test_nightly_failure_alert_watches_snapshot_workflow() -> None:
     assert '- "Nightly snapshot"' in text
 
 
-def _build_and_verify_step(text: str) -> str:
-    start = text.index("      - name: Build and verify package")
-    end = text.index("\n      - name: Upload verified build", start)
-    return text[start:end]
-
-
-def test_a_nightly_run_is_pinned_by_its_source_ref_alone() -> None:
+def test_a_nightly_dispatch_names_only_its_source_ref_and_no_ports_input() -> None:
     """#4322: Nightly builds from packaging/, so a dispatch names only the source ref and the plan
     pins no FreeBSD-ports commit; a retired ports fork cannot stop a run."""
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
@@ -143,10 +139,9 @@ _DEPENDENCY_BUILDER = {
 
 
 def _run_step_command(step: dict, suffix: str, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    """Run one command of a workflow step with that step's own env, the repository as TRUSTED_DIR."""
+    """Run one command of a workflow step with the given env, the repository as TRUSTED_DIR."""
     command = _continued_command_ending_with(step["run"], suffix)
-    step_env = {key: value for key, value in step.get("env", {}).items() if "${{" not in value}
-    full_env = os.environ | step_env | {"TRUSTED_DIR": str(Path(__file__).parents[1])} | env
+    full_env = os.environ | {"TRUSTED_DIR": str(Path(__file__).parents[1])} | env
     return subprocess.run(["dash", "-c", command], cwd=cwd, env=full_env, capture_output=True, text=True)
 
 
@@ -188,7 +183,8 @@ def test_the_build_and_handoff_steps_record_a_snapshot_without_a_ports_commit(tm
 
 def _continued_command_ending_with(script: str, suffix: str) -> str:
     lines = script.splitlines()
-    end = next(index for index, line in enumerate(lines) if suffix in line)
+    end = next((index for index, line in enumerate(lines) if suffix in line), None)
+    assert end is not None, f"no line of the step contains {suffix!r}"
     start = end
     while start > 0 and lines[start - 1].rstrip().endswith("\\"):
         start -= 1

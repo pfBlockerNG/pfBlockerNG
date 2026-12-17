@@ -116,9 +116,9 @@ def test_nightly_snapshot_plans_rows_without_dependency_packages(tmp_path: Path)
         env=env,
         capture_output=True,
         text=True,
-        check=True,
     )
 
+    assert completed.returncode == 0, completed.stderr
     route = [{**row, "extra_pkgs": []} for row in rows]
     build = [{**row, "arch": arch} for row in route for arch in pfb_pkg.ARCH_TRIPLETS]
     assert [json.loads(line) for line in completed.stdout.splitlines()] == [build, route]
