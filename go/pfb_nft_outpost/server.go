@@ -24,8 +24,10 @@ import (
 )
 
 const (
-	// requestWait bounds a request from its turn on, lock wait included: under Core's own wait for it (tablesWait, 2 min),
-	// so a request Core gave up on ends soon after. Core's hang-up ends it once noticed.
+	// requestWait bounds a request from its turn on, lock wait included. When it kills nft, the wait for nft's output
+	// (reapWait) can come on top, so the request answers within 100 s, and its write (answerWait) ends within 110 s: under
+	// Core's own wait for it (tablesWait, 2 min), so a request Core gave up on ends soon after. Core's hang-up ends it
+	// once noticed.
 	requestWait = 90 * time.Second
 	nftWait     = time.Minute            // bounds each nft run, as pfctl's on pfSense
 	answerWait  = 10 * time.Second       // bounds writing the answer

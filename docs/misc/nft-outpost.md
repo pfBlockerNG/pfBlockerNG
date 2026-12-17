@@ -56,12 +56,13 @@ The file is written only after the refill, so after a failed refill it still hol
 dirty on the failed answer, or `counts` answers the old entries when they differ from what Core's bouncer holds, and
 Core's next reconcile replaces the set again.
 
-**Bounds.** A request runs at most 90 seconds from its turn, the wait for the lock included, which is under Core's own
-two-minute wait for it. Each `nft` run is bounded to one minute and killed when it overruns. When Core hangs up (it gave
-up, or the bouncer stopped) before a request's turn, the request never runs: the Outpost checks for the hang-up when the
-turn comes. A hang-up while the request runs is noticed asynchronously: the request ends soon after, and its `nft` is
-killed, but it may still take the lock and its `nft` run may still start in between. The answer's write is bounded to 10
-seconds.
+**Bounds.** A request runs at most 90 seconds from its turn, the wait for the lock included. When that bound kills its
+`nft`, the wait for `nft`'s output (at most 10 seconds) can come on top, so the request answers within 100 seconds,
+under Core's own two-minute wait for it. Each `nft` run is bounded to one minute and killed when it overruns. When Core
+hangs up (it gave up, or the bouncer stopped) before a request's turn, the request never runs: the Outpost checks for
+the hang-up when the turn comes. A hang-up while the request runs is noticed asynchronously: the request ends soon
+after, and its `nft` is killed, but it may still take the lock and its `nft` run may still start in between. The
+answer's write is bounded to 10 seconds.
 
 A killed `nft`, by a hang-up or by its bound, may already have committed its batch. The set then holds the new body and
 the file the old one, until Core's next reconcile replaces the set again or the platform's next load fills it from the
