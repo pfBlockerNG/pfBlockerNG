@@ -4,7 +4,7 @@
 // uid, so Core's own admission stays as it was.
 //
 //	pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] [--unbound-conf PATH]
-//	            [--filter-log PATH] [--core-user NAME --core-state DIR [--core-folder DIR]...] -- CORE-ARGS...
+//	            [--filter-log PATH] [--core-user NAME --core-state DIR [--core-folder DIR]...] [--feed-local-dir DIR]... -- CORE-ARGS...
 //
 // --socket       the API's Unix socket: its folder is made 0700 and the socket 0600
 // --core         Core's program, run as `CORE --link-fd 3 --jobs-fd 4 CORE-ARGS...` with the API link as fd 3 and the job link as fd 4
@@ -17,6 +17,8 @@
 // --core-user    the account Core runs as, with its own group alone (#4229); without it Core runs as the Outpost does. Before
 // each start Core's folders, --core-state (0700) and each --core-folder (0755), are made and handed to it (coreuser.go); a
 // start that cannot be prepared, the account missing or root's, starts no Core and counts as an exit
+// --feed-local-dir a folder a local (file://) feed may sit directly in (#4454): the localfeed job serves Core such a feed's
+// bytes, read with Core's own credential; Core holds no such folder
 //
 // Core that exits is started again 5 s later, as daemon(8) -R 5 did, until it has exited 5 times within 10 minutes: then safe
 // mode (#4451) starts it no more, until the driver's reset removes the crash file and restarts the Outpost. In safe mode
@@ -68,7 +70,7 @@ func main() {
 }
 
 const usage = "pfb-outpost: usage: pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] [--unbound-conf PATH] " +
-	"[--filter-log PATH] [--core-user NAME --core-state DIR [--core-folder DIR]...] -- CORE-ARGS..."
+	"[--filter-log PATH] [--core-user NAME --core-state DIR [--core-folder DIR]...] [--feed-local-dir DIR]... -- CORE-ARGS..."
 
 func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl := flag.NewFlagSet("pfb-outpost", flag.ContinueOnError)
@@ -85,6 +87,14 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	var coreFolders []string
 	fl.Func("core-folder", "a folder of Core's, handed to --core-user (repeatable)", func(v string) error {
 		coreFolders = append(coreFolders, v)
+		return nil
+	})
+	var feedDirs []string
+	fl.Func("feed-local-dir", "a folder a local feed may sit directly in (repeatable)", func(v string) error {
+		if !filepath.IsAbs(v) {
+			return errors.New("not an absolute path")
+		}
+		feedDirs = append(feedDirs, v)
 		return nil
 	})
 	// Core's flags follow a "--": the Outpost never reads them as its own
@@ -106,7 +116,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		logger.Printf("cannot listen on %s: %v", *socket, err)
 		return 1
 	}
-	s := &supervisor{core: *core, args: coreArgs, pidfile: *pidfile, crashFile: *crashFile, logf: logger.Printf, listeners: newListeners(pkgDir, filepath.Dir(*socket), *pem, logger.Printf)}
+	s := &supervisor{core: *core, args: coreArgs, feedDirs: feedDirs, pidfile: *pidfile, crashFile: *crashFile, logf: logger.Printf, listeners: newListeners(pkgDir, filepath.Dir(*socket), *pem, logger.Printf)}
 	if *coreUserName != "" {
 		s.user = &coreUser{name: *coreUserName, state: *coreState, folders: coreFolders}
 	}
@@ -174,6 +184,7 @@ type supervisor struct {
 	platform  *platformSource // nil: none, as in a test
 	user      *coreUser       // nil: Core runs as the Outpost
 	firewall  *filterReader   // nil: no filter log is read
+	feedDirs  []string        // the folders a local feed may sit directly in
 
 	link atomic.Pointer[net.UnixConn] // nil while no Core runs
 
@@ -272,7 +283,7 @@ func (s *supervisor) once(ctx context.Context) string {
 	s.jobs[jobs] = true
 	s.jobsMu.Unlock()
 	go func() {
-		serveJobs(jobs, pkgDir, s.core, s.listeners, s.platform, s.logf)
+		serveJobs(jobs, pkgDir, s.core, localFeeds{dirs: s.feedDirs, cred: cred}, s.listeners, s.platform, s.logf)
 		s.jobsMu.Lock()
 		delete(s.jobs, jobs)
 		s.jobsMu.Unlock()

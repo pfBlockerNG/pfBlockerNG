@@ -759,7 +759,7 @@ func TestAWorkerStateWithAHostileLoopIsRefused(t *testing.T) {
 		}
 		return string(b)
 	}
-	valid := encode(&Loop{SettingsCmd: "/usr/local/bin/adapter", ResourceDir: "/var/db/store", FeedLocalDirs: []string{"/a", "/b"},
+	valid := encode(&Loop{SettingsCmd: "/usr/local/bin/adapter", ResourceDir: "/var/db/store",
 		ScriptDirs: []string{"/s"}, RsyncBin: "/usr/bin/rsync", MainLog: "/var/log/x.log"})
 	if _, err := decodeWorkerState(strings.NewReader(valid)); err != nil {
 		t.Fatalf("a valid loop is refused: %v", err)
@@ -772,11 +772,10 @@ func TestAWorkerStateWithAHostileLoopIsRefused(t *testing.T) {
 		{"relative path", encode(&Loop{ResourceDir: "store"})},
 		{"path climbing out", encode(&Loop{ResourceDir: "/var/db/../../etc"})},
 		{"unclean path", encode(&Loop{DBDir: "/h/"})},
-		{"relative folder in a list", encode(&Loop{FeedLocalDirs: []string{"/a", "b"}})},
+		{"relative folder in a list", encode(&Loop{ScriptDirs: []string{"/a", "b"}})},
 		{"control character", encode(&Loop{MainLog: "/var/log/x\n.log"})},
 		{"relative settings program", encode(&Loop{SettingsCmd: "adapter.sh"})},
 		{"relative settings file", encode(&Loop{SettingsFile: "settings.json"})},
-		{"empty feed folder", encode(&Loop{FeedLocalDirs: []string{"/a", ""}})},
 		{"empty script folder", encode(&Loop{ScriptDirs: []string{""}})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -795,6 +794,17 @@ func TestAReceiptFromBeforeThePythonWrapperWentStillDecodes(t *testing.T) {
 		`"startedAt":100,"loop":{"hookDir":"/h","pythonWrapper":"/usr/local/pkg/pfblockerng/pfb_python.sh"}}`
 	if _, err := decodeWorkerState(strings.NewReader(old)); err != nil {
 		t.Fatalf("a receipt written before #4322 is refused: %v", err)
+	}
+}
+
+// WHEN the last Update's record on a nightly from before #4454 carries the retired loop.feedLocalDirs THEN it still
+// decodes: Admit reads that record before every Update, so one Core refuses blocks every later Update.
+func TestAReceiptFromBeforeTheLocalFeedFoldersWentStillDecodes(t *testing.T) {
+	t.Parallel()
+	old := `{"version":1,"nonce":"` + strings.Repeat("a", 64) + `","path":"/bin/true","request":{"trigger":"apply"},` +
+		`"startedAt":100,"loop":{"feedLocalDirs":["/var/db/pfblockerng","/usr/local/www"]}}`
+	if _, err := decodeWorkerState(strings.NewReader(old)); err != nil {
+		t.Fatalf("a record written before #4454 is refused: %v", err)
 	}
 }
 

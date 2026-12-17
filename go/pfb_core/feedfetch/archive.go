@@ -132,10 +132,12 @@ func openZip(f *os.File) (*zip.Reader, error) {
 type capWriter struct {
 	w    io.Writer
 	left int64 // bytes it may still write
+	over bool  // a write was refused: a writer that only sees its own error, such as a program on a pipe, cannot tell why
 }
 
 func (c *capWriter) Write(p []byte) (int, error) {
 	if int64(len(p)) > c.left {
+		c.over = true
 		return 0, errCeiling
 	}
 	c.left -= int64(len(p))

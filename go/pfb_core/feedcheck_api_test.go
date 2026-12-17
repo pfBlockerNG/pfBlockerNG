@@ -14,8 +14,8 @@ import (
 // CheckFeedURL (issue #4510): the feed edit page asks Core whether a feed URL is one Core's download accepts, by the
 // download's own gate and the settings' feed-host policy, so no PHP resolves a feed host. Literal addresses only: no DNS.
 
-// startFeedCheck serves CheckFeedURL over a store whose ingest projection holds ingest, with local the one local folder.
-func startFeedCheck(t *testing.T, ingest string) (h *harness, local string) {
+// startFeedCheck serves CheckFeedURL over a store whose ingest projection holds ingest.
+func startFeedCheck(t *testing.T, ingest string) *harness {
 	t.Helper()
 	dir := t.TempDir()
 	doc := `{"format":1,"revision":1,"projections":{"ingest":{"values":` + ingest + `}}}`
@@ -26,13 +26,12 @@ func startFeedCheck(t *testing.T, ingest string) (h *harness, local string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local = t.TempDir()
-	loop := &update.Loop{FeedLocalDirs: []string{local}, DBDir: t.TempDir(), GeoIPDir: t.TempDir()}
+	loop := &update.Loop{DBDir: t.TempDir(), GeoIPDir: t.TempDir()}
 	return start(t, func(o *options) {
 		for name, m := range feedCheckMethods(st, loop) {
 			o.methods[name] = m
 		}
-	}, nil), local
+	}, nil)
 }
 
 type feedCheck struct {
@@ -57,11 +56,7 @@ func checkFeed(t *testing.T, h *harness, url string, rsync bool) feedCheck {
 const feedCheckIngest = `{"feedHostAllowlist":[{"cidr":"10.1.0.0/16"}],"selfAddresses":[{"address":"192.168.1.1"}]}`
 
 func TestCheckFeedURLAnswersTheDownloadGateOverTheSettingsPolicy(t *testing.T) {
-	h, local := startFeedCheck(t, feedCheckIngest)
-	inLocal := filepath.Join(local, "list.txt")
-	if err := os.WriteFile(inLocal, []byte("192.0.2.1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	h := startFeedCheck(t, feedCheckIngest)
 	for _, c := range []struct {
 		url    string
 		rsync  bool
@@ -76,8 +71,7 @@ func TestCheckFeedURLAnswersTheDownloadGateOverTheSettingsPolicy(t *testing.T) {
 		{url: "http://[fd00::1]/list.txt", reason: "feed host is a bracketed IPv6 literal"},
 		{url: "http://2130706433/list.txt", reason: "feed host is a non-canonical IP literal"},
 		{url: "gopher://8.8.8.8/list.txt"},
-		{url: "file://" + inLocal, want: true},
-		{url: "file:///etc/passwd"},
+		{url: "file:///etc/passwd"}, // no Outpost to serve a local feed (TestCheckFeedURLAsksTheOutpostWhetherItServesALocalFeed)
 		{url: "8.8.8.8::module/list.txt", rsync: true, want: true},
 		{url: "8.8.8.8::module/list.txt"}, // rsync is the feed's format, not its URL
 		{url: "https://8.8.8.8/list.txt", rsync: true},
@@ -98,7 +92,7 @@ func TestCheckFeedURLAnswersTheDownloadGateOverTheSettingsPolicy(t *testing.T) {
 }
 
 func TestCheckFeedURLLetsAnInternalHostThroughWhenTheFeedHostFilterIsOff(t *testing.T) {
-	h, _ := startFeedCheck(t, `{"feedHostFilter":false}`)
+	h := startFeedCheck(t, `{"feedHostFilter":false}`)
 	if got := checkFeed(t, h, "http://10.2.0.5/list.txt", false); !got.Allowed {
 		t.Errorf("filter off: CheckFeedURL refused an internal host: %q", got.Reason)
 	}
@@ -108,7 +102,7 @@ func TestCheckFeedURLLetsAnInternalHostThroughWhenTheFeedHostFilterIsOff(t *test
 }
 
 func TestCheckFeedURLRefusesParamsWithoutAURL(t *testing.T) {
-	h, _ := startFeedCheck(t, feedCheckIngest)
+	h := startFeedCheck(t, feedCheckIngest)
 	wantError(t, h.post("/v1/CheckFeedURL", `{}`), http.StatusBadRequest, codeInvalidArgument, "url")
 	wantError(t, h.post("/v1/CheckFeedURL", `{"url":"https://8.8.8.8/x","other":1}`), http.StatusBadRequest, codeInvalidArgument, "other")
 }

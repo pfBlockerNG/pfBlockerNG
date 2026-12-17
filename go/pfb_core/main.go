@@ -1,7 +1,7 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
+//	pfb-core --socket PATH --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap]
 //	pfb-core --check-settings [--current-settings PATH]
@@ -37,7 +37,7 @@
 //	--update-loop       run each Update through the Core Updater loop (issue #4038), which runs the --update-cmd program
 //	                    once as the Outpost apply (version 2). The
 //	                    worker reads the settings itself and is given the path flags (--settings-backend-cmd, --settings-file, --resource-dir,
-//	                    --feed-local-dir, --script-dir, --rsync-bin, --main-log, --db-dir,
+//	                    --script-dir, --rsync-bin, --main-log, --db-dir,
 //	                    --geoip-dir, --cc-dir, --log-dir, --pkg-dir, --asn-table, --zoneinfo) and --user-agent in its request
 //	                    (update.log.request). Needs --update-cmd; an Update fails without --resource-dir, --db-dir,
 //	                    --geoip-dir and --pkg-dir
@@ -69,8 +69,6 @@
 //	--resource-dir PATH the resource store's absolute directory, which the Core Updater writes and GetResources reads: bodies of IP
 //	                    sets, aggregates, the geo catalog and DNSBL scopes, never settings. Without it GetResources answers
 //	                    unavailable. A directory that does not exist is not an error: every resource is then not_found
-//	--feed-local-dir PATH
-//	                    an absolute folder a file:// feed may sit directly in; repeatable (issue #3975, the feed phase)
 //	--script-dir PATH   an absolute folder a group's pre and post scripts are looked up in; repeatable, searched in the order given
 //	--rsync-bin PATH    the absolute path of the rsync program a rsync feed is transferred with
 //	--user-agent STRING what feed hosts are told Core is: no control character
@@ -346,8 +344,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		for _, f := range []struct {
 			flag  string
 			paths []string
-		}{{"--settings-file", []string{settingsFile}}, {"--resource-dir", []string{resourceDir}}, {"--feed-local-dir", feed.LocalDirs},
-			{"--script-dir", feed.ScriptDirs}, {"--rsync-bin", []string{feed.RsyncBin}},
+		}{{"--settings-file", []string{settingsFile}}, {"--resource-dir", []string{resourceDir}}, {"--script-dir", feed.ScriptDirs}, {"--rsync-bin", []string{feed.RsyncBin}},
 			{"--main-log", []string{mainLog}}, {"--db-dir", []string{dbDir}},
 			{"--geoip-dir", []string{geoipDir}}, {"--cc-dir", []string{ccDir}}, {"--log-dir", []string{logDir}}, {"--pkg-dir", []string{pkgDir}},
 			{"--asn-table", []string{asnTable}}, {"--zoneinfo", []string{*zoneinfo}}} {
@@ -362,7 +359,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if (*socket == "") == (*linkFD < 0) || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
 		return 2
 	}
 	if ownSignals {
@@ -414,7 +411,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	snap, _ := store.Get(nil) // no ids to refuse: it cannot fail
 	logger.Printf("settings: %s revision %d", kind, snap.Revision)
-	logger.Printf("feed phase: %d local folders, %d script folders, rsync %q, user agent set %t", len(feed.LocalDirs), len(feed.ScriptDirs), feed.RsyncBin, feed.UserAgent != "")
+	logger.Printf("feed phase: %d script folders, rsync %q, user agent set %t", len(feed.ScriptDirs), feed.RsyncBin, feed.UserAgent != "")
 	var resourceStore *resources.Store // nil without --resource-dir
 	if resourceDir != "" {
 		resourceStore = resources.Open(resourceDir)
@@ -422,7 +419,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	lanes := newLaneSettings(store, logger.Printf)
 	var loop *update.Loop // nil: the switch is off and an Update runs the program
 	if *updateLoop {
-		loop = &update.Loop{SettingsCmd: *backendCmd, SettingsFile: settingsFile, ResourceDir: resourceDir, FeedLocalDirs: feed.LocalDirs, ScriptDirs: feed.ScriptDirs,
+		loop = &update.Loop{SettingsCmd: *backendCmd, SettingsFile: settingsFile, ResourceDir: resourceDir, ScriptDirs: feed.ScriptDirs,
 			RsyncBin: feed.RsyncBin, MainLog: mainLog, DBDir: dbDir, GeoIPDir: geoipDir,
 			CCDir: ccDir, LogDir: logDir, PkgDir: pkgDir, ASNTable: asnTable, Zoneinfo: *zoneinfo, UserAgent: feed.UserAgent}
 	}

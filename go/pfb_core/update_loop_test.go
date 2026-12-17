@@ -40,11 +40,10 @@ func loopFlags(t *testing.T) (flags []string, paths map[string]any) {
 			t.Fatal(err)
 		}
 	}
-	flags = []string{"--resource-dir", p("store"), "--feed-local-dir", p("feeds1"), "--feed-local-dir", p("feeds2"),
-		"--script-dir", p("scripts"), "--rsync-bin", p("rsync"),
+	flags = []string{"--resource-dir", p("store"), "--script-dir", p("scripts"), "--rsync-bin", p("rsync"),
 		"--db-dir", p("db"), "--geoip-dir", p("GeoIP"), "--log-dir", p("log"), "--pkg-dir", p("pkg"), "--asn-table", p("asn.txt"),
 		"--main-log", p("main.log")}
-	paths = map[string]any{"resourceDir": p("store"), "feedLocalDirs": []any{p("feeds1"), p("feeds2")}, "scriptDirs": []any{p("scripts")},
+	paths = map[string]any{"resourceDir": p("store"), "scriptDirs": []any{p("scripts")},
 		"rsyncBin": p("rsync"), "mainLog": p("main.log"), "dbDir": p("db"),
 		"geoipShareDir": p("GeoIP"), "logDir": p("log"), "pkgDir": p("pkg"), "asnTable": p("asn.txt")}
 	return flags, paths

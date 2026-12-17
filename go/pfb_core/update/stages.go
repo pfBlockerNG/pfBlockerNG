@@ -1,6 +1,7 @@
 package update
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -253,8 +254,10 @@ func (u *updater) lineWriter() io.Writer {
 // and the feed edit page's check with it (issue #4510). The country folder holds the lists geoip-format feeds read as local
 // files; a Blacklist provider's folder is a local folder its categories are read from.
 func (l *Loop) FeedPolicy(ingest, schedule map[string]any) feedfetch.Policy {
-	p := feedfetch.Policy{NoFilter: !flag(ingest, "feedHostFilter"),
-		LocalDirs: append(slices.Clone(l.FeedLocalDirs), l.ccDir())}
+	p := feedfetch.Policy{NoFilter: !flag(ingest, "feedHostFilter"), LocalDirs: []string{l.ccDir()}}
+	if process.Linked() {
+		p.Local = localFeed
+	}
 	for _, r := range rows(schedule["categoryProviders"]) {
 		if id := str(r, "id"); id != "" && !strings.ContainsAny(id, "/.") {
 			p.LocalDirs = append(p.LocalDirs, filepath.Join(l.DBDir, id))
@@ -273,6 +276,22 @@ func (l *Loop) FeedPolicy(ingest, schedule map[string]any) feedfetch.Policy {
 		}
 	}
 	return p
+}
+
+// localFeed has the Outpost's localfeed job write the bytes of the local feed url names to w (#4454): the driver holds the
+// folders a local feed may sit in and reads it with Core's own rights. The error is the job's own reason when it gave one.
+func localFeed(ctx context.Context, url string, w io.Writer) error {
+	var stderr bytes.Buffer
+	cmd := process.CommandContext(ctx, process.JobPrefix+"localfeed", url)
+	cmd.Stdout, cmd.Stderr = w, &stderr
+	defer process.WithLink(cmd)()
+	if err := cmd.Run(); err != nil {
+		if reason := process.JobReason(stderr.String()); reason != "" {
+			return errors.New(reason)
+		}
+		return fmt.Errorf("the Outpost's localfeed job: %w", err)
+	}
+	return nil
 }
 
 // fetcher is the transfer configuration of the snapshot: the feed-host policy, the proxy and ET IQRisk (carried from

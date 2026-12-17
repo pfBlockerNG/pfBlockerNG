@@ -182,6 +182,13 @@ func standIn(argv []string) int {
 	return o.Exit
 }
 
+// JobReason is a job's own reason in what it wrote: its last line, since the stand-in's line or pfSense's PHP notices may come
+// before it.
+func JobReason(out string) string {
+	out = strings.TrimSpace(out)
+	return out[strings.LastIndexByte(out, '\n')+1:]
+}
+
 // Listeners asks the Outpost for the listener request name (link.Listeners, link.ListenersUp or link.ListenersDown, #4303)
 // and returns its answer and the sockets it hands over, waiting until deadline at the latest (zero: no deadline).
 func Listeners(ctx context.Context, name string) (link.Bound, []*os.File, error) {

@@ -2,6 +2,7 @@ package feedfetch
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/netip"
 	"net/url"
@@ -21,6 +22,7 @@ const (
 	kindRemote     sourceKind = iota // http(s) and ftp through the vetted, pinned transfer
 	kindSelfHosted                   // an http URL on the host itself, at the web root
 	kindLocal                        // a file directly in one of Policy.LocalDirs
+	kindDriver                       // any other file:// source, read through Policy.Local
 	kindRsync
 )
 
@@ -300,6 +302,12 @@ func (p Policy) Check(ctx context.Context, url string, rsync bool) string {
 	if src == nil && reason == "" {
 		return "not a feed source Core can download"
 	}
+	if src != nil && src.kind == kindDriver { // only the driver knows whether it serves a local feed: its first bytes say it does
+		w := &capWriter{w: io.Discard, left: 1}
+		if err := p.Local(ctx, src.path, w); err != nil && !w.over {
+			return err.Error()
+		}
+	}
 	return reason
 }
 
@@ -382,24 +390,24 @@ func (f *Fetcher) entry(ctx context.Context, req Request) (*source, string) {
 	return src, ""
 }
 
-// localSource admits a file sitting directly in one of the local directories, symlinks resolved.
+// localSource admits a file sitting directly in one of Core's own local directories, symlinks resolved, and hands any other
+// file:// source to the driver (Policy.Local), which decides whether it serves it.
 func (f *Fetcher) localSource(raw string) (*source, string) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Host != "" && u.Host != "localhost") {
 		return nil, ""
 	}
-	real, err := filepath.EvalSymlinks(u.Path)
-	if err != nil {
-		return nil, ""
-	}
-	info, err := os.Stat(real)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, ""
-	}
-	for _, d := range f.LocalDirs {
-		if rd, err := filepath.EvalSymlinks(d); err == nil && filepath.Dir(real) == rd {
-			return &source{kind: kindLocal, path: real, file: info}, ""
+	if real, err := filepath.EvalSymlinks(u.Path); err == nil {
+		if info, err := os.Stat(real); err == nil && info.Mode().IsRegular() {
+			for _, d := range f.LocalDirs {
+				if rd, err := filepath.EvalSymlinks(d); err == nil && filepath.Dir(real) == rd {
+					return &source{kind: kindLocal, path: real, file: info}, ""
+				}
+			}
 		}
+	}
+	if f.Local != nil {
+		return &source{kind: kindDriver, path: raw}, ""
 	}
 	return nil, ""
 }

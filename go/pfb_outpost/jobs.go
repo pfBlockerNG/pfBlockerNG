@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,13 +38,45 @@ const (
 type spec struct {
 	argv   []string
 	hangup hangup
-	env    []string // nil: the Outpost's own
+	env    []string            // nil: the Outpost's own
+	cred   *syscall.Credential // nil: the Outpost's own
 	// skipped, when set, is why the hook job does not run its hook (link.Outcome.Skipped); the rest is then unset.
 	skipped string
 }
 
-// lookup maps a request to its job in the package folder dir, with core Core's program, or says why it is refused.
-func lookup(j link.Job, dir, core string) (spec, error) {
+// localFeeds is what the localfeed job reads with (#4454): the folders a local feed may sit directly in, and the credential
+// Core runs with (nil: the Outpost's own, as Core then runs).
+type localFeeds struct {
+	dirs []string
+	cred *syscall.Credential
+}
+
+// file is the file a local feed's URL names, symlinks resolved, when it is a regular file directly in one of the folders
+// (#3975); every refusal reads alike, so it tells Core nothing about a file it may not have.
+func (f localFeeds) file(raw string) (string, error) {
+	refused := fmt.Errorf("%s is not a regular file directly in a folder a local feed may sit in", raw)
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "file" || u.Host != "" && u.Host != "localhost" {
+		return "", refused
+	}
+	real, err := filepath.EvalSymlinks(u.Path)
+	if err != nil {
+		return "", refused
+	}
+	if info, err := os.Stat(real); err != nil || !info.Mode().IsRegular() {
+		return "", refused
+	}
+	for _, d := range f.dirs {
+		if rd, err := filepath.EvalSymlinks(d); err == nil && filepath.Dir(real) == rd {
+			return real, nil
+		}
+	}
+	return "", refused
+}
+
+// lookup maps a request to its job in the package folder dir, with core Core's program and feeds what the localfeed job
+// reads with, or says why it is refused.
+func lookup(j link.Job, dir, core string, feeds localFeeds) (spec, error) {
 	program := func(name string) string { return filepath.Join(dir, name) }
 	noData := func(s spec) (spec, error) {
 		if len(j.Args) > 0 || len(j.Env) > 0 {
@@ -70,6 +103,15 @@ func lookup(j link.Job, dir, core string) (spec, error) {
 			return spec{}, errors.New("the iphole job takes punch or restore, a pfBlockerNG table and an address of its family")
 		}
 		return spec{argv: append([]string{program("pfb_core_iphole.sh")}, j.Args...)}, nil
+	case "localfeed": // #4454: a local feed's bytes, read with Core's own rights, so Core gets no file it could not read itself
+		if len(j.Args) != 1 || len(j.Env) > 0 {
+			return spec{}, errors.New("the localfeed job takes one file:// URL")
+		}
+		path, err := feeds.file(j.Args[0])
+		if err != nil {
+			return spec{}, err
+		}
+		return spec{argv: []string{"/bin/cat", "--", path}, hangup: killOwn, cred: feeds.cred}, nil
 	case "hook":
 		if len(j.Args) != 2 || j.Args[0] != "pre" && j.Args[0] != "post" {
 			return spec{}, errors.New("the hook job takes pre or post and one hook name")
@@ -112,9 +154,10 @@ var settingsTurn turn.Queue
 // address out of its table with nothing to put it back.
 var ipHoleTurn turn.Queue
 
-// serveJobs runs each job request on l, from the package folder dir and with core Core's program, until every holder of Core's end has closed it (a worker of an earlier Core may
+// serveJobs runs each job request on l, from the package folder dir, with core Core's program and feeds what the localfeed job
+// reads with, until every holder of Core's end has closed it (a worker of an earlier Core may
 // still hold one), then closes l. A platform request is answered from src (nil: refused).
-func serveJobs(l *net.UnixConn, dir, core string, lst *listeners, src *platformSource, logf func(string, ...any)) {
+func serveJobs(l *net.UnixConn, dir, core string, feeds localFeeds, lst *listeners, src *platformSource, logf func(string, ...any)) {
 	defer l.Close()
 	for {
 		j, ctrl, files, err := link.ReadJob(l)
@@ -152,7 +195,7 @@ func serveJobs(l *net.UnixConn, dir, core string, lst *listeners, src *platformS
 			if after != nil {
 				<-after
 			}
-			o := runJob(j, dir, core, ctrl, files)
+			o := runJob(j, dir, core, feeds, ctrl, files)
 			if done != nil {
 				close(done)
 			}
@@ -191,13 +234,13 @@ func closeAll(files []*os.File) {
 
 // runJob runs j with files as its fds 0, 1, 2, 3... and waits for its own process. TERM read on ctrl goes to that
 // process; a hangup on ctrl is answered by the job's policy.
-func runJob(j link.Job, dir, core string, ctrl *net.UnixConn, files []*os.File) link.Outcome {
+func runJob(j link.Job, dir, core string, feeds localFeeds, ctrl *net.UnixConn, files []*os.File) link.Outcome {
 	defer func() {
 		for _, f := range files {
 			_ = f.Close()
 		}
 	}()
-	s, err := lookup(j, dir, core)
+	s, err := lookup(j, dir, core, feeds)
 	if err == nil && len(files) < 3 {
 		err = errors.New("the request has no stdin, stdout and stderr")
 	}
@@ -212,7 +255,7 @@ func runJob(j link.Job, dir, core string, ctrl *net.UnixConn, files []*os.File) 
 		cmd.Env = s.env
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = files[0], files[1], files[2]
 		cmd.ExtraFiles = files[3:]
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Credential: s.cred}
 		return cmd, cmd.Start()
 	}
 	cmd, err := start(s.argv)
