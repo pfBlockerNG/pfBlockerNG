@@ -1397,6 +1397,8 @@ after every pull and every pull interval: `version`, `start_time`, `update_frequ
 `last_error_time` (Unix seconds, `0` for never), `last_error`, `lapi_requests`, `lapi_errors`, `banned.{ipv4,ipv6}.{total,origins}`,
 `dropped.{ipv4,ipv6}.{packets,bytes}` and, with SPOA on, `spoa`. It never holds the key. `running` is `false` and `status` `null`
 while no bouncer runs (it is off, could not start, or has not published yet). The CrowdSec Status page and the metrics export read it.
+A bouncer that is being started again is not running, though the last one still answers the SPOA listener (issue #4805). `GetSPOAStatus`
+counts those answers; `spoa`'s counters start at zero with the next bouncer.
 
 ### GetTemporaryUnlocks
 

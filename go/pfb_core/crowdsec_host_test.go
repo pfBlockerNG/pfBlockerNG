@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -50,6 +51,7 @@ type fakeBouncer struct {
 	done     chan struct{}
 	once     sync.Once
 	reloaded chan struct{}
+	asked    atomic.Int32 // how often the host asked its CheckSPOA
 	stops    chan struct{}
 	watched  sync.Once
 	started  chan<- *fakeBouncer // gets the bouncer at the host's first Done, which comes after the host recorded it as running
@@ -65,6 +67,7 @@ func (f *fakeBouncer) Done() <-chan struct{} {
 }
 func (f *fakeBouncer) FilterReloaded() { f.reloaded <- struct{}{} }
 func (f *fakeBouncer) CheckSPOA(_ context.Context, ip netip.Addr, _ spoa.Message, listsBan bool) ([]spoa.Action, bool) {
+	f.asked.Add(1)
 	return []spoa.Action{spoa.SetTxnVar("crowdsec.remediation", spoa.StringValue(fmt.Sprintf("%s %s %t", f.cfg.APIURL, ip, listsBan)))}, true
 }
 func (f *fakeBouncer) Status() *crowdsec.Status {
@@ -91,6 +94,12 @@ type csHarness struct {
 
 func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *csHarness {
 	t.Helper()
+	return newCSHarnessRetrying(t, crowdsecValues, enabled, time.Millisecond)
+}
+
+// newCSHarnessRetrying is newCSHarness with the host's wait before it tries again.
+func newCSHarnessRetrying(t *testing.T, crowdsecValues map[string]any, enabled bool, retry time.Duration) *csHarness {
+	t.Helper()
 	b := &csBackend{values: map[string]map[string]any{"crowdsec": crowdsecValues, "maintenance": {"enabled": enabled}}}
 	st, err := settings.Load(b, settings.Production())
 	if err != nil {
@@ -110,7 +119,7 @@ func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *cs
 		case <-ctx.Done():
 		}
 	}
-	h.host = &crowdSecHost{settings: st, logf: logf, ctx: ctx, retry: time.Millisecond, kick: make(chan struct{}, 1),
+	h.host = &crowdSecHost{settings: st, logf: logf, ctx: ctx, retry: retry, kick: make(chan struct{}, 1),
 		stopped: make(chan struct{}), captchaKeyFile: "/db/crowdsec_captcha.key",
 		start: func(cfg crowdsec.Config, prev bouncer) (bouncer, error) {
 			h.mu.Lock()

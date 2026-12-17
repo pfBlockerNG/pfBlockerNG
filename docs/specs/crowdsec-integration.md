@@ -832,3 +832,15 @@ only; throttle stays out). It settles #4390 case 2 by enforcing captchas.
   nothing (a posted answer is verified with or without it). Only a solved captcha sets `pfb_captcha`, holding its expiry
   (24 hours) signed with the node-local key; any valid one lets the client through a captcha. This replaces the cookie's
   status and id, and the 30-minute `pending` lifetime, of the amendment above.
+
+## Amendment 2026-12-17 — the SPOA while the bouncer is started again (#4805)
+
+This narrows "While no bouncer runs, the CrowdSec check sets nothing and fails open" of the amendment of 2026-12-02.
+
+- **The last bouncer answers.** While Core starts the bouncer again, after a settings change, a failed start or a panic, its SPOA
+  listener keeps answering from the bouncer that last ran: its decisions, and the AppSec and captcha settings it ran with. The
+  pf tables keep what they hold in the same time. The answers move to the new bouncer once it has started.
+- **When it does not.** The CrowdSec check sets nothing, as before, once the settings name another LAPI address or key, once SPOA
+  is off, and once the bouncer is off or its settings are refused. A LAPI URL that differs only in its trailing slash is the same
+  address.
+- **Status.** `CrowdSecStatus` says that no bouncer runs. `GetSPOAStatus` counts the answers.
