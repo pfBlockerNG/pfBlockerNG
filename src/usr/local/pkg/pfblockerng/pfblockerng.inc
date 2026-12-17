@@ -311,24 +311,6 @@ function pfb_apply_update_start(callable $call): ?string {
 }
 
 /**
- * The DNSBL settings the Update worker builds the snapshot with (issue #4303): Regex List, the PSL feed policies and include-private,
- * TLD Wildcard, TLD Allow and regexCap. Core's pfB-DNS swaps every other DNS setting in at the settings notice; a change of one of these
- * reaches it only through an Update's new snapshot, so the page that saves one starts that Update (pfb_apply_update_start()).
- *
- * @param callable(string): mixed|null $read the config reader (NULL: PfbConfig::read())
- * @return array<string, string> each setting's stored value, by key
- */
-function pfb_dnsbl_build_settings(?callable $read = NULL): array {
-	$read ??= PfbConfig::read(...);
-	$values = [];
-	foreach (['dnsbl/pfb_regex', 'dnsbl/pfb_regex_list', 'dnsbl/pfb_psl_include_private', 'dnsbl/pfb_psl_feed_private_policy',
-	    'dnsbl/pfb_psl_feed_icann_policy', 'dnsbl/tld_wildcard', 'dnsbl/tld_allow', 'dnsbl/pfb_regex_cap'] as $key) {
-		$values[$key] = serialize($read($key));
-	}
-	return $values;
-}
-
-/**
  * The package's pfb-core in $coreDir (`bin/pfb-core`: each package is built for one architecture, #4322), or NULL when it is
  * not installed.
  */

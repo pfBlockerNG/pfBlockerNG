@@ -767,7 +767,6 @@ if ($_POST) {
 		if (!$input_errors) {
 			// The fresh read replaced the config the validation above read: take the section from it again.
 			$pfb['dconfig'] = PfbConfig::readSection('installedpackages/pfblockerngdnsblsettings/config/0');
-			$pfb_build_before = pfb_dnsbl_build_settings();	// issue #4303: what the snapshot was built with, before this save writes
 
 			// issue #3288: facade runs BEFORE persisting the submitted policy choice.
 			// Refresh $pfb['dconfig'] if it changed -- the pre-facade snapshot would
@@ -893,10 +892,6 @@ if ($_POST) {
 			if ($pfb_written !== FALSE && $pfb_written !== -1) {
 				pfb_mark_pending_changes();	// applies on the next Update, not on save
 				pfb_core_settings_changed(NULL, TRUE);	// outside the lock (a slow Core must not hold it); a failure never undoes the save
-				// issue #4303: a setting the DNSBL snapshot is built with reaches pfB-DNS only through an Update's new snapshot
-				if (pfb_dnsbl_build_settings() !== $pfb_build_before) {
-					pfb_apply_update_start('pfb_core_call');
-				}
 				header('Location: /pfblockerng/pfblockerng_dnsbl.php');
 				exit;
 			}
@@ -3127,7 +3122,7 @@ $whitelist_text = 'Regex entries are not allowed.
 				Prefix a domain with "." to allow all its subdomains, for example <code>.example.com</code>.<br />
 				You may use "<strong>#</strong>" after any domain name to add comments, for example <code>example.com # Whitelist example.com</code>.<br />
 
-				Use the <strong>+</strong> Whitelist icon on <strong>Reports</strong> &gt; <strong>Alerts</strong> to remove a domain, and its CNAMEs, from DNSBL immediately.<br />
+				Use the <strong>+</strong> Whitelist icon on <strong>Reports</strong> &gt; <strong>Alerts</strong> to remove a domain, and its CNAMEs, from DNSBL at the next Update.<br />
 				When adding a domain manually, check for associated CNAMEs, for example with <code>drill @8.8.8.8 example.com</code>.
 			</div>';
 
