@@ -304,6 +304,7 @@ def test_spoa_snippet_select_all_selects_only_its_field(
     for index, first_line in enumerate(("[pfb]", "backend be_pfb_spoa", "# ")):
         field = fields.nth(index)
         expect(field).not_to_be_editable()
+        expect(field.locator("xpath=following-sibling::*")).to_have_count(0)  # no Copy button (#4763)
         field.click()
         field.press("ControlOrMeta+a")
         selected = field.evaluate("f => f.value.substring(f.selectionStart, f.selectionEnd)")
