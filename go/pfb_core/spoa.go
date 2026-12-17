@@ -469,12 +469,15 @@ func (e *spoaEngine) status() spoaStatusResp {
 }
 
 // use serves SPOA on f, the Outpost's socket for addr (#4303), in place of the listener served until now; the same address keeps
-// it, and f is closed. f nil: no listener, refused saying why the Outpost could not bind addr.
+// it, and f is closed, or was refused because Core itself still holds addr (#4804). f nil for another address: no listener, refused
+// saying why the Outpost could not bind addr.
 func (e *spoaEngine) use(addr string, f *os.File, refused string) {
 	e.srvMu.Lock()
 	defer e.srvMu.Unlock()
-	if f != nil && e.srv != nil && addr == e.listen {
-		_ = f.Close()
+	if e.srv != nil && addr == e.listen {
+		if f != nil {
+			_ = f.Close()
+		}
 		return
 	}
 	e.stop()

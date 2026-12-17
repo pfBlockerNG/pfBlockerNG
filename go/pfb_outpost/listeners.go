@@ -485,6 +485,9 @@ func (l *listeners) wants(plan *dnslisten.Plan, spoa string) []dnslisten.Bind {
 		out = plan.Binds(l.logf)
 	}
 	if spoa != "" {
+		if ap, err := netip.ParseAddrPort(spoa); err == nil {
+			spoa = ap.String() // a port with leading zeros is the same address (#4804)
+		}
 		out = append(out, dnslisten.Bind{Kind: "spoa", Addr: spoa, Open: func() (*os.File, error) { return l.bindSPOA(spoa) }})
 	}
 	return out

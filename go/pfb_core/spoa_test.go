@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -266,6 +269,55 @@ func TestTheSameSPOAAddressAgainKeepsHAProxysConnections(t *testing.T) {
 	}
 	if f, err := spoa.ReadFrame(c, 16384); err != nil || f.Type != spoa.FrameTypeAck || f.StreamID != 1 {
 		t.Errorf("HAProxy's check after the same address came again = %+v, %v; want its ACK on the same connection", f, err)
+	}
+}
+
+// Scenario (#4804): the Outpost cannot bind the address Core serves, as Core itself holds it (the address went to another and back,
+// and the Outpost's answer in between came too late). Core keeps its listener. An address another program holds is reported once
+// and leaves no listener: the old address is no longer the one set.
+func TestARefusalOfTheSPOAAddressCoreServesKeepsItsListener(t *testing.T) {
+	var logged []string
+	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, func(format string, a ...any) {
+		if line := fmt.Sprintf(format, a...); strings.HasPrefix(line, "cannot listen") {
+			logged = append(logged, line)
+		}
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, _ := ln.(*net.TCPListener).File()
+	_ = ln.Close()
+	addr := ln.Addr().String()
+	eng.use(addr, f, "")
+	defer eng.close()
+	_, err = net.Listen("tcp", addr)
+	if err == nil {
+		t.Fatalf("a second bind of %s succeeded while Core serves it", addr)
+	}
+
+	eng.use(addr, nil, err.Error())
+
+	if got := eng.status().Listen; got != addr || !spoaAnswers(addr) {
+		t.Fatalf("after the refusal of %s the status names %q, want Core's listener still named and answering", addr, got)
+	}
+	if len(logged) != 0 {
+		t.Errorf("logged %q while Core serves the address, want no refusal", logged)
+	}
+
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	taken := other.Addr().String()
+	eng.use(taken, nil, "address already in use")
+	eng.use(taken, nil, "address already in use")
+	if got := eng.status().Listen; got != "" || spoaAnswers(addr) {
+		t.Errorf("with %s held by another program the status names %q, want no listener", taken, got)
+	}
+	if want := []string{"cannot listen for SPOA on " + taken + ": address already in use"}; !slices.Equal(logged, want) {
+		t.Errorf("logged %q, want %q", logged, want)
 	}
 }
 

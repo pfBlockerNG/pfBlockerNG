@@ -349,6 +349,31 @@ func TestTheSPOAListenerFollowsItsSetting(t *testing.T) {
 	}
 }
 
+// Scenario (#4804): the SPOA port saved again with leading zeros is the address already held. Given Core serves on its copy of the
+// socket, then the Outpost keeps the socket and hands it over again under the same address, and refuses nothing.
+func TestTheSPOAPortWithLeadingZerosIsTheSameAddress(t *testing.T) {
+	port := freePort(t)
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	p := &fakePlatform{mode: "unbound", port: freePort(t), spoa: addr}
+	l := newTestListeners(t, p)
+	b, files, _ := l.ask(link.Listeners)
+	defer func() { // Core's copy, open while the Outpost is asked again
+		for _, f := range files {
+			_ = f.Close()
+		}
+	}()
+	if len(b.Sockets) != 1 || b.Sockets[0].Addr != addr {
+		t.Fatalf("SPOA on %s: sockets %v, refused %v; want its socket", addr, b.Sockets, b.Refused)
+	}
+	p.mu.Lock()
+	p.spoa = fmt.Sprintf("127.0.0.1:0%d", port)
+	p.mu.Unlock()
+	again, copies, _ := l.ask(link.Listeners)
+	if got := held(t, again, copies); !slices.Equal(got, []string{"spoa " + addr}) || len(again.Refused) != 0 {
+		t.Errorf("SPOA on %s: sockets %v, refused %v; want %s kept", p.spoa, got, again.Refused, addr)
+	}
+}
+
 // Scenario (#4776, #4413): HAProxy reaches Core's SPOA listener on loopback TCP alone. Given a unix: SPOA address, then the Outpost
 // binds nothing, removes nothing at its path, and says why.
 func TestTheOutpostRefusesAUnixSPOAAddress(t *testing.T) {
