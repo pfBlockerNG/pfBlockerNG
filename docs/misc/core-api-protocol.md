@@ -123,7 +123,8 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
   `listeners-up` that started pfB-DNS serving, whose answer Core never received (it exited, or gave up waiting), is undone as
   a `listeners-down`; one while the gateway already serves is not, as it serves on its sockets.
 - Core's SPOA listener swaps to the socket of a new address in place, without a restart; pfB-DNS's gateway restarts when the
-  Outpost hands it other sockets than its start was handed.
+  Outpost hands it other sockets than its start was handed. When the Outpost is refused the address Core's SPOA listener
+  serves, because Core itself still holds it, Core keeps that listener and logs nothing (issue #4804).
 
 Without `--jobs-fd`, and so with `--jobs-socket` too, a Core started with `--dns-host` binds pfB-DNS's listeners itself (issue #4740, `go/pfb_core/own_listeners.go`),
 so it needs the right to bind their ports. It binds the same plan, from the settings and from `dns_platform.json` in the state
