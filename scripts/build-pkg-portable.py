@@ -2242,7 +2242,7 @@ def run_packaging_build(args: argparse.Namespace) -> Build:
     """Build the nightly package from the source's packaging/nightly definition, with no FreeBSD-ports tree.
 
     It stages what the nightly recipe stages: src/ at 0644, the definition's executables at 0555, the
-    recipe's info.xml substitutions and share-dir rename, and both pfb-core binaries. Dependencies are
+    recipe's info.xml substitutions and share-dir rename, and the --abi CPU's pfb-core binary. Dependencies are
     named by package and origin only; pkg resolves their versions at install time.
     """
     if not args.local_src:
