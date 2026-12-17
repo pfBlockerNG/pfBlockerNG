@@ -124,7 +124,7 @@ front-end tests · tests document intent.
 pfBlockerNG/
 ├── src/                   # Production code — mirrors the pfSense filesystem; releases ship ONLY src/
 │   └── usr/local/
-│       ├── pkg/pfblockerng/   # pfblockerng.inc/.sh, list_scripts/, installers
+│       ├── pkg/pfblockerng/   # pfblockerng.inc/.sh, core/share/, installers
 │       ├── share/             # info.xml
 │       └── www/               # Web UI (PHP pages, JS, widgets, wizards)
 ├── tests/                 # pytest; php/ (PHPUnit); smoke/ (+ui/); phpcs/; shell/; js/

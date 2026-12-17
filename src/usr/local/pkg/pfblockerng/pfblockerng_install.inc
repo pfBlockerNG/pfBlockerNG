@@ -150,30 +150,12 @@ pfb_dnsbl_webserver_retire();
 // *** [ UPGRADE previous settings ] ***
 update_status("Upgrading previous settings:\n");
 
-// Relocate user-supplied list pre/post scripts into list_scripts/, the admins'
-// folder (the shipped scripts install in list_scripts/builtin/); move any *_pre_*/*_post_* (.sh/.py) a previous version
-// left at the package root, UNLESS a same-named file already exists in list_scripts/.
-// Config stores only the basename, so the relocation needs no config change.
-update_status(" Relocating custom list scripts to list_scripts/...");
-$pfb_pkgdir  = '/usr/local/pkg/pfblockerng';
-$pfb_listdir = "{$pfb_pkgdir}/list_scripts";
-if (!is_dir($pfb_listdir)) {
-	@mkdir($pfb_listdir, 0755, TRUE);
-}
-$pfb_moved = 0;
-foreach (glob("{$pfb_pkgdir}/{ip,dnsbl}_{pre,post}_*.{sh,py}", GLOB_BRACE) ?: [] as $pfb_oldscript) {
-	$pfb_dest = "{$pfb_listdir}/" . basename($pfb_oldscript);
-	if (!file_exists($pfb_dest) && @rename($pfb_oldscript, $pfb_dest)) {
-		@chmod($pfb_dest, 0755);
-		$pfb_moved++;
-	}
-}
-update_status(($pfb_moved > 0 ? " moved {$pfb_moved} ... done.\n" : " none ... done.\n"));
+// issue #4454: the admin's list scripts move into Core at the resync that follows (pfb_list_scripts_import()).
 
 // ADR-12 update hooks live in their own dir (PFB_HOOK_SCRIPT_DIR = hooks/), separate
-// from list_scripts/. No files ship there (hooks are admin-authored), so create the
+// from the list scripts. No files ship there (hooks are admin-authored), so create the
 // empty dir here for the picker to scan and admins to drop scripts into.
-$pfb_hookdir = "{$pfb_pkgdir}/hooks";
+$pfb_hookdir = '/usr/local/pkg/pfblockerng/hooks';
 if (!is_dir($pfb_hookdir)) {
 	@mkdir($pfb_hookdir, 0755, TRUE);
 }

@@ -96,8 +96,11 @@
 		if (pfb_install_step_rerun()) {
 			return;
 		}
+		// issue #4454: 4.0's admin list scripts move into Core, once; a Core still starting is waited for, as for the Update
+		$pfb_resync_tick = static function (): void { usleep(PFB_RESYNC_START_TICK_US); };
+		pfb_list_scripts_import('pfb_core_call', $pfb_resync_tick);
 		// issue #4365: lists that name the retired AWS shell pre-scripts move to their .star scripts first
-		pfb_list_scripts_star_retire();
+		pfb_list_scripts_star_retire('pfb_core_call', $pfb_resync_tick);
 		if (platform_booting()) {
 			// #3977: the boot branch is Outpost work with no Update: it fetches and parses nothing
 			pfb_outpost_boot();

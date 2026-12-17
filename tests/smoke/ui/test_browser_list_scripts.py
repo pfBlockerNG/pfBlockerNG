@@ -175,7 +175,7 @@ def test_a_hook_is_deleted_from_the_keyboard(browser_page: Page, webui: WebUI) -
 
 
 def test_built_in_list_scripts_are_offered_to_lists_but_not_edited(browser_page: Page, webui: WebUI) -> None:
-    """The AWS region pre-scripts ship in list_scripts/builtin/.
+    """The AWS region pre-scripts ship as Core's built-ins (issue #4454).
 
     The IP list editor offers them; Edit List Scripts neither lists them nor creates a script a built-in would shadow.
     """
