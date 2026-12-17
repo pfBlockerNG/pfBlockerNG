@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -154,6 +155,7 @@ func (c *coreAPI) call(ctx context.Context, method string, params any, read func
 
 // read reads at most most bytes of r; more is an error. A read that fails is Core not serving.
 func read(r io.Reader, most int64) ([]byte, error) {
+	most = min(most, math.MaxInt64-1) // the one byte past it tells a longer reply
 	b, err := io.ReadAll(io.LimitReader(r, most+1))
 	switch {
 	case err != nil:
@@ -175,18 +177,11 @@ func failure(method string, resp *http.Response) (string, error) {
 		Error struct{ Code string } `json:"error"`
 	}
 	_ = json.Unmarshal(b, &env)
-	err = fmt.Errorf("%s answered HTTP %d (%s)", method, resp.StatusCode, cmpOr(env.Error.Code, "no error code"))
+	err = fmt.Errorf("%s answered HTTP %d (%s)", method, resp.StatusCode, cmp.Or(env.Error.Code, "no error code"))
 	if env.Error.Code == "unavailable" {
 		return env.Error.Code, unserved{err}
 	}
 	return env.Error.Code, err
-}
-
-func cmpOr(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
 }
 
 // answer is one resource of a GetResources reply (docs/misc/core-api-protocol.md "Resources").
@@ -233,11 +228,12 @@ func (c *coreAPI) resources(ctx context.Context, sent map[string]*cursor) (map[s
 	if err != nil {
 		return nil, err
 	}
+	// an item missing, or of the wrong shape, is the zero answer: its own resource fails as no answer to its cursor
 	items := map[string]answer{}
 	for id := range sent {
 		var it answer
-		if raw, ok := reply.Resources[id]; !ok || json.Unmarshal(raw, &it) != nil {
-			return nil, fmt.Errorf("GetResources did not answer one item for %s", id)
+		if json.Unmarshal(reply.Resources[id], &it) != nil {
+			it = answer{}
 		}
 		items[id] = it
 	}
@@ -253,7 +249,7 @@ func (c *coreAPI) part(ctx context.Context, params map[string]string, most int64
 			switch {
 			case code == "not_found":
 				return errPruned
-			case code == "unavailable":
+			case errors.As(err, new(unserved)): // unavailable, or a reply cut short
 				return err
 			}
 			return bodyError{err, code}
@@ -275,7 +271,7 @@ func (c *coreAPI) part(ctx context.Context, params map[string]string, most int64
 
 // saveStats is the Update's DNSBL statistics step (SaveDNSBLStats): each group Core published as DNSBL_<name>, its count
 // and now. The Outpost holds no settings, so it sends configured null (Core deletes no group's row) and none of the
-// built-in rows (IDN, TLD Allow, Regex), which Core keeps as they are.
+// built-in rows (IDN, TLD Allow, Regex): Core keeps their rows and counts, marked disabled.
 func (c *coreAPI) saveStats(ctx context.Context, groups []apply.Group, now time.Time) error {
 	type row struct {
 		Name      string `json:"name"`
@@ -357,8 +353,10 @@ var errVerify = errors.New("the new body is not the one GetResources described")
 // gone. A pruned part is asked for again once, and a delta that does not fit is discarded for the full body (as
 // pfb_outpost_fetch() does). An unserved error defers the apply; any other fails the resource.
 func (c *coreAPI) fetch(ctx context.Context, l *load, it answer) error {
-	v6 := strings.HasSuffix(l.alias, "_v6")
-	fam := map[bool]string{false: "v4", true: "v6"}[v6]
+	fam := "v4"
+	if strings.HasSuffix(l.alias, "_v6") {
+		fam = "v6"
+	}
 	raced := false
 	for {
 		if it.Error != nil {
@@ -376,7 +374,7 @@ func (c *coreAPI) fetch(ctx context.Context, l *load, it answer) error {
 			return errors.New("the item is not an answer to the cursor sent")
 		}
 		if k == "unchanged" {
-			l.unchanged = true
+			l.unchanged, l.next = true, *l.sent
 			return nil
 		}
 		body, err := c.body(ctx, l, it, k, fam)
@@ -402,52 +400,42 @@ func (c *coreAPI) fetch(ctx context.Context, l *load, it answer) error {
 }
 
 // body fetches the full body or the delta it describes and returns the set's new body, checked: every line a member of the
-// set's family in its one spelling, in byte order, the count and digest GetResources named.
+// set's family in its one spelling, and the sorted body the count and digest GetResources named.
 func (c *coreAPI) body(ctx context.Context, l *load, it answer, k, fam string) ([]byte, error) {
-	get := func(part string, n int) ([]string, bool, error) {
+	get := func(part string, n int) ([]string, error) {
 		p := map[string]string{"id": l.id, "generation": it.Generation, "part": part}
 		if k == "delta" {
 			p["from"] = it.From
 		}
 		b, err := c.part(ctx, p, bound(n))
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		ms, err := members(b, fam, false)
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
-		ordered := len(ms[0]) == n
-		for i := 1; ordered && i < len(ms[0]); i++ {
-			ordered = ms[0][i-1] < ms[0][i]
-		}
-		return ms[0], ordered, nil
+		return ms[0], nil
 	}
 	var next []byte
 	if k == "full" {
-		ms, ordered, err := get("members", *it.Entries)
+		ms, err := get("members", *it.Entries)
 		if err != nil {
 			return nil, err
-		}
-		if !ordered {
-			return nil, errors.New("the body is not its entries in byte order, each once")
 		}
 		next = body(ms)
 	} else {
-		add, addOK, err := get("add", *it.AddEntries)
+		add, err := get("add", *it.AddEntries)
 		if err != nil {
 			return nil, err
 		}
-		remove, removeOK, err := get("remove", *it.RemoveEntries)
+		remove, err := get("remove", *it.RemoveEntries)
 		if err != nil {
 			return nil, err
 		}
 		gone := map[string]bool{}
 		for _, m := range remove {
 			gone[m] = true
-		}
-		if !addOK || !removeOK || slices.ContainsFunc(add, func(m string) bool { return gone[m] }) {
-			return nil, errVerify
 		}
 		kept := slices.DeleteFunc(strings.Split(strings.TrimSuffix(string(l.base), "\n"), "\n"), func(m string) bool { return m == "" || gone[m] })
 		next = body(append(kept, add...))
@@ -519,11 +507,14 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 	}
 	if req.PendingOutsideWindow {
 		logf("outside the apply window: the changes stay pending")
-		return map[bool]int{true: 0, false: 1}[write()]
+		if !write() {
+			return 1
+		}
+		return 0
 	}
 	if req.Scope == "dnsbl" { // a dnsbl Update acts on DNSBLIP's sets alone (issue #4564)
-		dnsblip := func(it item) bool { return !strings.HasPrefix(it.ID, apply.DNSBLIPPrefix) }
-		req.Resources, req.Removed = slices.DeleteFunc(req.Resources, dnsblip), slices.DeleteFunc(req.Removed, dnsblip)
+		notDNSBLIP := func(it item) bool { return !strings.HasPrefix(it.ID, apply.DNSBLIPPrefix) }
+		req.Resources, req.Removed = slices.DeleteFunc(req.Resources, notDNSBLIP), slices.DeleteFunc(req.Removed, notDNSBLIP)
 	}
 	fail := func(id, stage, msg string) {
 		rep.Failed = append(rep.Failed, apply.Failure{ID: id, Stage: stage, Message: msg})
@@ -552,40 +543,29 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 		}
 		loads = append(loads, l)
 	}
-	defer1 := func(id string, err error) bool {
-		if errors.As(err, new(unserved)) && ctx.Err() == nil {
-			logf("deferred: the Core API did not serve %s: %v", id, err)
-			return true
-		}
-		return false
-	}
 	var fetched []*load
 	for chunk := range slices.Chunk(loads, perCall) {
 		sent := map[string]*cursor{}
 		for _, l := range chunk {
 			sent[l.id] = l.sent
 		}
-		items, err := api.resources(ctx, sent)
+		items, callErr := api.resources(ctx, sent)
 		for _, l := range chunk {
+			err := callErr
 			if err == nil {
-				err := api.fetch(ctx, l, items[l.id])
-				if defer1(l.id, err) {
-					return deferred
-				}
-				switch {
-				case err != nil:
-					fail(l.id, "fetch", err.Error())
-				case l.gone:
-					fail(l.id, "apply", "Core no longer has the resource: it stays pending")
-				default:
-					fetched = append(fetched, l)
-				}
-				continue
+				err = api.fetch(ctx, l, items[l.id])
 			}
-			if defer1(l.id, err) {
+			switch {
+			case errors.As(err, new(unserved)) && ctx.Err() == nil:
+				logf("deferred: the Core API did not serve %s: %v", l.id, err)
 				return deferred
+			case err != nil:
+				fail(l.id, "fetch", err.Error())
+			case l.gone:
+				fail(l.id, "apply", "Core no longer has the resource: it stays pending")
+			default:
+				fetched = append(fetched, l)
 			}
-			fail(l.id, "fetch", err.Error())
 		}
 	}
 	if ctx.Err() != nil {
@@ -624,7 +604,7 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 		rep.Removed = append(rep.Removed, gone.ID)
 	}
 
-	refilled := 0
+	refillFailed := false
 	for _, l := range fetched {
 		if !l.unchanged {
 			rctx, cancel := context.WithTimeout(ctx, requestWait)
@@ -632,6 +612,7 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 			cancel()
 			if err != nil {
 				fail(l.id, "apply", err.Error())
+				refillFailed = true
 				continue
 			}
 			rep.ChangedAliases = append(rep.ChangedAliases, l.alias)
@@ -642,16 +623,15 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 				continue
 			}
 		}
-		refilled++
-		if generationCmp(cmpOr(l.next.Generation, l.sent.generation()), l.asked) == 0 {
+		if generationCmp(l.next.Generation, l.asked) == 0 {
 			rep.Applied = append(rep.Applied, appliedAt{l.id, l.asked})
 		}
 	}
 	rep.IPChanged = &ipChanged
-	// On nftables the full refill of every set stands for pfSense's filter reload (owner, 2026-12-17): it is launched when
-	// every set was refilled, and when it was not, nothing is reported applied (docs/misc/core-api-protocol.md, reloadLaunched).
+	// On nftables the full refill of every set stands for pfSense's filter reload (owner, 2026-12-17): it is launched when no
+	// refill tried failed, and when it was not, nothing is reported applied (docs/misc/core-api-protocol.md, reloadLaunched).
 	if req.Reload {
-		launched := refilled == len(loads)
+		launched := !refillFailed
 		rep.ReloadLaunched = &launched
 		if !launched {
 			for _, a := range rep.Applied {
@@ -666,17 +646,11 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 	return 0
 }
 
-// generation is c's generation, "" for no cursor.
-func (c *cursor) generation() string {
-	if c == nil {
-		return ""
-	}
-	return c.Generation
-}
-
 // remove takes a set Core no longer publishes away: it refills the set empty (a set nft does not hold is fine) and deletes
 // its file.
 func (s *server) remove(ctx context.Context, set string) error {
+	ctx, cancel := context.WithTimeout(ctx, requestWait)
+	defer cancel()
 	unlock, err := s.lock(ctx)
 	if err != nil {
 		return err

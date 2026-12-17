@@ -100,34 +100,29 @@ func (s *server) read(c *net.UnixConn) {
 		if err != nil {
 			return
 		}
-		if j.Name == applyJob && s.core != "" {
-			after, done := s.applies.Next()
-			go func() {
-				defer close(done)
-				defer ctrl.Close()
-				defer closeAll(files)
-				if after != nil {
-					<-after
-				}
-				s.answerApply(j, ctrl, files)
-			}()
-			continue
-		}
-		if j.Name != link.Tables {
+		switch {
+		case j.Name == applyJob && s.core != "":
+			inTurn(&s.applies, func() { s.answerApply(j, ctrl, files) }, ctrl, files)
+		case j.Name == link.Tables:
+			inTurn(&s.ops, func() { s.answer(j, ctrl, files) }, ctrl, files)
+		default:
 			go refuse(j, ctrl, files)
-			continue
 		}
-		after, done := s.ops.Next() // taken here, in arrival order
-		go func() {
-			defer close(done)
-			defer ctrl.Close()
-			defer closeAll(files)
-			if after != nil {
-				<-after
-			}
-			s.answer(j, ctrl, files)
-		}()
 	}
+}
+
+// inTurn runs run once every job q took before it is done, its turn taken now, in arrival order.
+func inTurn(q *turn.Queue, run func(), ctrl *net.UnixConn, files []*os.File) {
+	after, done := q.Next()
+	go func() {
+		defer close(done)
+		defer ctrl.Close()
+		defer closeAll(files)
+		if after != nil {
+			<-after
+		}
+		run()
+	}()
 }
 
 // answer runs one tables request and answers it on its control channel. Core sends nothing more on that channel, so a read
