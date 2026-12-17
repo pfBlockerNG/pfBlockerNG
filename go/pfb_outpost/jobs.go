@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/netip"
@@ -51,27 +52,62 @@ type localFeeds struct {
 	cred *syscall.Credential
 }
 
-// file is the file a local feed's URL names, symlinks resolved, when it is a regular file directly in one of the folders
-// (#3975); every refusal reads alike, so it tells Core nothing about a file it may not have.
-func (f localFeeds) file(raw string) (string, error) {
+// readLocalFeedArg makes the Outpost the localfeed job's reader (#4454): `pfb-outpost --read-local-feed URL DIR...`, run
+// with Core's credential, so that resolving the path, as reading the file, uses only Core's rights and tells Core nothing
+// about a file it could not see itself.
+const readLocalFeedArg = "--read-local-feed"
+
+// readLocalFeed is the reader: it writes the bytes of the file the local feed URL args[0] names to stdout, when it is a
+// regular file directly in one of the folders args[1:] (#3975), and otherwise says why on stderr and exits 1.
+func readLocalFeed(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "usage: pfb-outpost "+readLocalFeedArg+" URL DIR...")
+		return 2
+	}
+	f, err := localFeeds{dirs: args[1:]}.open(args[0])
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer f.Close()
+	if _, err := io.Copy(stdout, f); err != nil {
+		fmt.Fprintln(stderr, "the local feed could not be read:", err)
+		return 1
+	}
+	return 0
+}
+
+// checkLeaf is os.Lstat; a test seam, to swap the leaf between the check and the open.
+var checkLeaf = os.Lstat
+
+// open opens the file a local feed's URL names, symlinks resolved, when it is a regular file directly in one of the folders;
+// the file opened is the file checked. Every refusal reads alike.
+func (f localFeeds) open(raw string) (*os.File, error) {
 	refused := fmt.Errorf("%s is not a regular file directly in a folder a local feed may sit in", raw)
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "file" || u.Host != "" && u.Host != "localhost" {
-		return "", refused
+		return nil, refused
 	}
 	real, err := filepath.EvalSymlinks(u.Path)
 	if err != nil {
-		return "", refused
+		return nil, refused
 	}
-	if info, err := os.Stat(real); err != nil || !info.Mode().IsRegular() {
-		return "", refused
+	checked, err := checkLeaf(real) // before the open, which would wait on a FIFO
+	if err != nil || !checked.Mode().IsRegular() || !slices.ContainsFunc(f.dirs, func(d string) bool {
+		rd, err := filepath.EvalSymlinks(d)
+		return err == nil && filepath.Dir(real) == rd
+	}) {
+		return nil, refused
 	}
-	for _, d := range f.dirs {
-		if rd, err := filepath.EvalSymlinks(d); err == nil && filepath.Dir(real) == rd {
-			return real, nil
-		}
+	file, err := os.Open(real)
+	if err != nil {
+		return nil, refused
 	}
-	return "", refused
+	if info, err := file.Stat(); err != nil || !os.SameFile(info, checked) { // a leaf swapped since the check
+		_ = file.Close()
+		return nil, refused
+	}
+	return file, nil
 }
 
 // lookup maps a request to its job in the package folder dir, with core Core's program and feeds what the localfeed job
@@ -103,15 +139,17 @@ func lookup(j link.Job, dir, core string, feeds localFeeds) (spec, error) {
 			return spec{}, errors.New("the iphole job takes punch or restore, a pfBlockerNG table and an address of its family")
 		}
 		return spec{argv: append([]string{program("pfb_core_iphole.sh")}, j.Args...)}, nil
-	case "localfeed": // #4454: a local feed's bytes, read with Core's own rights, so Core gets no file it could not read itself
+	case "localfeed": // #4454: a local feed's bytes, found and read with Core's own rights, so Core learns nothing it could not itself
 		if len(j.Args) != 1 || len(j.Env) > 0 {
 			return spec{}, errors.New("the localfeed job takes one file:// URL")
 		}
-		path, err := feeds.file(j.Args[0])
+		self, err := os.Executable()
 		if err != nil {
 			return spec{}, err
 		}
-		return spec{argv: []string{"/bin/cat", "--", path}, hangup: killOwn, cred: feeds.cred}, nil
+		// the Outpost looks at no path: the reader, with Core's rights and an empty environment, resolves it
+		return spec{argv: append([]string{self, readLocalFeedArg, j.Args[0]}, feeds.dirs...), hangup: killOwn, env: []string{},
+			cred: feeds.cred}, nil
 	case "hook":
 		if len(j.Args) != 2 || j.Args[0] != "pre" && j.Args[0] != "post" {
 			return spec{}, errors.New("the hook job takes pre or post and one hook name")
