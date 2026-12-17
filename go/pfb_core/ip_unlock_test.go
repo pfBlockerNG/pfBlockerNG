@@ -345,6 +345,9 @@ func TestAnIPUnlockWhoseUndoFailsIsRetried(t *testing.T) {
 	if _, err := h.set(ipUnlockRequest{Unlocks: []update.IPHole{hole("192.0.2.1", "pfB_Abuse_v4", exp)}}); err != nil {
 		t.Fatal(err)
 	}
+	if got := tables.did(); !slices.Equal(got, []string{"punch pfB_Abuse_v4 192.0.2.1"}) {
+		t.Fatalf("the Set asked the Outpost for %v, want the punch", got)
+	}
 	tried := make(chan struct{}, 8)
 	tables.mu.Lock()
 	tables.fail = errors.New("pfctl: refused")
@@ -361,7 +364,9 @@ func TestAnIPUnlockWhoseUndoFailsIsRetried(t *testing.T) {
 		t.Errorf("after the failed undo Core holds %v, want the unlock kept", got)
 	}
 	tables.failWith(nil)
-	clk.set(exp.Add(undoRetryMin))
+	retryAt := exp.Add(undoRetryMin)
+	waitFor(t, func() bool { return clk.waitsFor(retryAt) }) // the retry is armed (#4766)
+	clk.set(retryAt)
 	waitFor(t, func() bool { return slices.Contains(tables.did(), "restore pfB_Abuse_v4 192.0.2.1") })
 	waitFor(t, func() bool { return len(storedHoles(t, store)) == 0 && len(ledgerHolds(t, l)) == 0 })
 }

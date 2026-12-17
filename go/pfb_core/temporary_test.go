@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -49,6 +50,13 @@ func (c *wallClock) After(d time.Duration) <-chan time.Time {
 	w := wallWait{c.now.Add(d), make(chan time.Time, 1)}
 	c.waits = append(c.waits, w)
 	return w.ch
+}
+
+// waitsFor says whether a wait ends at at: the sign that whoever asked for it is armed.
+func (c *wallClock) waitsFor(at time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.ContainsFunc(c.waits, func(w wallWait) bool { return w.at.Equal(at) })
 }
 
 // set moves the clock to at and fires every wait that ends by then.
