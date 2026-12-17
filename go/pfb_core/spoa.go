@@ -179,12 +179,22 @@ func actionClass(action string) string {
 	}
 }
 
-// Reload scans configured IP list files under dbDir, builds a fresh immutable radix tree, and swaps it atomically.
+// Reload scans configured IP list files under dbDir, builds a fresh immutable radix tree, and swaps it atomically. Settings
+// that changed while it built are built again: SettingsChanged compared them with the snapshot before this one (#4454).
 func (e *spoaEngine) Reload() *spoaSnapshot {
 	e.reloadMu.Lock()
 	defer e.reloadMu.Unlock()
+	for {
+		lists, aliases, filter := e.wantedLists()
+		snap := e.build(lists, aliases, filter)
+		if now, _, f := e.wantedLists(); now == lists && f == filter {
+			return snap
+		}
+	}
+}
 
-	lists, aliases, filter := e.wantedLists()
+// build makes and publishes the snapshot of the lists asked for; Reload holds reloadMu.
+func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *spoaSnapshot {
 	catalog := e.feedCatalog()
 	globalBuilder := spoa.NewRadixBuilder[ipMatch]()
 	aliasBuilders := map[string]*spoa.RadixBuilder[ipMatch]{}
