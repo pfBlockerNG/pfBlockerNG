@@ -391,7 +391,7 @@ function pfb_crowdsec_status(?callable $call = NULL): ?array {
 			'enabled'        => (bool) $get($spoaRaw, 'enabled'),
 			'appsec_enabled' => (bool) $get($spoaRaw, 'appsec_enabled'),
 		];
-		foreach (['lookups', 'blocked', 'appsec_lookups', 'appsec_blocked', 'appsec_errors', 'entries_v4', 'entries_v6'] as $sf) {
+		foreach (['lookups', 'blocked', 'appsec_lookups', 'appsec_blocked', 'appsec_errors', 'captcha_served', 'captcha_solved', 'entries_v4', 'entries_v6'] as $sf) {
 			$spoa[$sf] = $count($get($spoaRaw, $sf)) ?? 0;
 		}
 		$status['spoa'] = $spoa;

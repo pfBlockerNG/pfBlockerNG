@@ -241,4 +241,20 @@ final class SpoaTest extends TestCase
 		$this->assertSame(7, $st['spoa']['blocked']);
 		$this->assertSame(35, $st['spoa']['appsec_lookups']);
 	}
+
+	/** #4767: the captchas served and solved reach the status. */
+	public function testCaptchaCountersReachTheStatus(): void
+	{
+		$status = [
+			'version' => '0.1.0', 'start_time' => 1000, 'update_frequency_seconds' => 10, 'updated_at' => 1010, 'last_pull' => 1010,
+			'last_error_time' => 0, 'last_error' => '', 'lapi_requests' => 5, 'lapi_errors' => 0,
+			'banned'  => ['ipv4' => ['total' => 0, 'origins' => []], 'ipv6' => ['total' => 0, 'origins' => []]],
+			'dropped' => ['ipv4' => ['packets' => 0, 'bytes' => 0], 'ipv6' => ['packets' => 0, 'bytes' => 0]],
+			'spoa'    => ['enabled' => TRUE, 'appsec_enabled' => FALSE, 'lookups' => 9, 'blocked' => 4, 'captcha_served' => 6, 'captcha_solved' => 2],
+		];
+		$st = pfb_crowdsec_status(static fn (string $method, array $params): array
+			=> ['status' => 200, 'body' => ['running' => TRUE, 'status' => $status], 'error' => NULL]);
+		$this->assertIsArray($st);
+		$this->assertSame([6, 2], [$st['spoa']['captcha_served'], $st['spoa']['captcha_solved']]);
+	}
 }

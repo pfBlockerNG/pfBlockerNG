@@ -163,6 +163,19 @@ final class CrowdsecMetricsSourceTest extends TestCase
 		$this->assertOtherSourcesIntact($snapshot, $prom);
 	}
 
+	/** #4767: the captchas Core's SPOA served and saw solved, as counters. */
+	public function testTheCaptchaCountersAreExported(): void
+	{
+		$this->writeStatus(json_encode($this->statusDoc(4, ['spoa' => ['enabled' => TRUE, 'appsec_enabled' => FALSE, 'captcha_served' => 6,
+		    'captcha_solved' => 2]])));
+
+		[, $prom] = $this->collect();
+
+		$this->assertMatchesRegularExpression('/^# TYPE pfblockerng_crowdsec_spoa_captcha_served_total counter$/m', $prom);
+		$this->assertMatchesRegularExpression('/^pfblockerng_crowdsec_spoa_captcha_served_total 6$/m', $prom);
+		$this->assertMatchesRegularExpression('/^pfblockerng_crowdsec_spoa_captcha_solved_total 2$/m', $prom);
+	}
+
 	public function testAStatusJustInsideThreeUpdateIntervalsIsFreshAndJustOutsideIsStale(): void
 	{
 		// 3 x 10 s: 25 s old is fresh, 31 s old is stale (a margin either side: the clock may tick between write and read)
