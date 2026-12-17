@@ -1307,6 +1307,7 @@ final class MetricsWriteTest extends TestCase
 		$this->assertFalse(pfb_metrics_write($dir));
 
 		$this->assertSame(1, $this->logCount(self::NO_SENTINEL), 'the cron runs every minute: one line per outage, not per run');
+		$this->assertSame(1, $this->logCount("use 'Run Now' on 'Update' to restore it"), 'an Update restores it; an unchanged General save starts none (issue #4800)');
 		$this->assertFileDoesNotExist($this->sentinel(), 'recreating it here would undo a disable');
 		$this->assertFileDoesNotExist("{$dir}/pfblockerng.prom");
 

@@ -55,8 +55,8 @@ node_exporter package serves. pfBlockerNG opens no listener of its own.
 Receiving labels do not depend on it. Enabling client labels exposes identities to configured scrapers and increases
 series counts, especially with changing IPv6 privacy addresses. Logs keep their existing client fields and retention.
 
-Enabling collection takes effect through the existing settings apply/reload lifecycle. General Save runs that
-lifecycle automatically, so new traffic may acquire client labels as soon as the successful Save returns.
+Enabling collection takes effect at General Save itself, which starts no Update for it (issue #4800), so new traffic
+may acquire client labels as soon as the successful Save returns. What Save could not enable, the next Update applies.
 An explicit disable is
 reconciled at Save time: each counter database coalesces client dimensions while retaining listener, owner and
 aggregate totals, then rotates its privacy epoch before the setting is persisted. A required transition failure
@@ -111,7 +111,7 @@ the existing explicit statistics clear remains the reset mechanism, with no arbi
   option are both on in the configuration the process loaded at start logs once per
   outage (marker `pfb_metrics_sentinel_missing`, cleared by the next successful publish
   or a disable) and publishes nothing. It never recreates the sentinel, because that
-  would undo a disable; the next sync pass or settings save does.
+  would undo a disable; the next Update that applies does.
 - A publish that finds the sentinel present while the loaded configuration turns the
   export off (the option off, or the master enable off) publishes nothing, removes the
   stale sentinel under the lock and logs that once. A sync pass that returned before it

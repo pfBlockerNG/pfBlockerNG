@@ -458,7 +458,8 @@ final class CoreSettingsPageSavesTest extends TestCase
 	{
 		$socket = $this->core(self::accepting());
 
-		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket]]);
+		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => self::APPLY_READ_STORED,
+			'post' => ['enable_cb' => ''] + self::APPLY_READ_STORED]);
 
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertSame([self::GENERAL_SAVE], $result['writes'], 'the save was written');
@@ -493,12 +494,115 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$script['StartUpdate'] = [409, ['error' => ['code' => 'conflict', 'message' => 'an Update is running']]];
 		$socket = $this->core($script);
 
-		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket]]);
+		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => self::APPLY_READ_STORED,
+			'post' => ['enable_cb' => ''] + self::APPLY_READ_STORED]);
 
 		$this->assertSame([self::GENERAL_SAVE], $result['writes'], 'the save was written');
 		$this->assertTrue($result['returned'], 'the page renders, rather than exiting through its redirect');
 		$this->assertNull($result['redirect']);
 		$this->assertStringContainsString('An Update is running', (string) $result['savemsg']);
+	}
+
+	/** Issue #4800: the General section before each save below; the fields the Update's Outpost apply reads, as stored. */
+	private const APPLY_READ_STORED = ['enable_cb' => 'on', 'pfb_keep' => 'on', 'pfb_metrics_export' => ''];
+
+	/**
+	 * Issue #4800: a General save starts the apply Update only when it changes a field the Update's Outpost apply reads (the master
+	 * enable, Keep Settings, the metrics export). Scenario: GIVEN those fields stored, WHEN the save changes one of them THEN one apply
+	 * Update is started and the change is marked pending.
+	 *
+	 * @param array<string, string> $stored
+	 * @param array<string, string> $post
+	 */
+	#[DataProvider('applyReadChanges')]
+	public function testAGeneralSaveThatChangesAFieldTheApplyReadsStartsTheApplyUpdate(array $stored, array $post): void
+	{
+		$socket = $this->core(self::accepting());
+
+		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => $stored, 'post' => $post]);
+
+		$this->assertSame([self::GENERAL_SAVE], $result['writes'], 'the save was written');
+		$starts = array_values(array_filter($this->requests(), static fn (array $r): bool => $r['method'] === 'StartUpdate'));
+		$this->assertCount(1, $starts, 'the change is applied by one Update');
+		$this->assertSame('apply', $starts[0]['body']['trigger']);
+		$this->assertTrue($result['pending'], 'the change is pending until that Update applies it');
+		$this->assertSame('Location: /pfblockerng/pfblockerng_general.php', $result['redirect']);
+	}
+
+	/** @return array<string, array{array<string, string>, array<string, string>}> the stored section, and a POST that changes one field the apply reads */
+	public static function applyReadChanges(): array
+	{
+		$asStored = self::APPLY_READ_STORED;
+		return [
+			'master enable turned off'  => [self::APPLY_READ_STORED, ['enable_cb' => ''] + $asStored],
+			'Keep Settings turned off'  => [self::APPLY_READ_STORED, ['pfb_keep' => ''] + $asStored],
+			'metrics export turned off' => [['pfb_metrics_export' => 'on'] + self::APPLY_READ_STORED, $asStored],
+		];
+	}
+
+	/**
+	 * Issue #4800: every other General field takes effect without an Update: Core reads it through the settings notice the save sends,
+	 * a schedule or maintenance run reads it when it runs, or only the page uses it. Scenario: GIVEN the fields the apply reads stored,
+	 * WHEN a save leaves them as they are and changes others THEN Core is told and no Update is started or left pending.
+	 */
+	public function testAGeneralSaveThatChangesOnlyFieldsTheApplyDoesNotReadStartsNoUpdate(): void
+	{
+		$socket = $this->core(self::accepting());
+		$post = self::APPLY_READ_STORED + ['log_syslog' => 'on', 'pfb_syntax_highlight' => '', 'skipfeed' => '2', 'log_max_log' => '1000',
+			'log_max_days_log' => '7', 'pfb_reentry_timeout' => '600', 'pfb_metrics_client_ip' => 'on'];
+
+		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => self::APPLY_READ_STORED, 'post' => $post]);
+
+		$this->assertSame([self::GENERAL_SAVE], $result['writes'], 'the save was written');
+		$this->assertContains('SettingsChanged', $this->methods(), 'Core is told of the saved settings');
+		$this->assertNotContains('StartUpdate', $this->methods(), 'no Update is started');
+		$this->assertFalse($result['pending'], 'nothing is left for an Update to apply');
+		$this->assertSame('Location: /pfblockerng/pfblockerng_general.php', $result['redirect']);
+	}
+
+	/**
+	 * Issue #4800 (owner, 2026-12-17): a save that changes a policy-synced field starts the apply Update too when that apply sends the
+	 * General settings to the HA peers: manual mode, scope policy or all. In auto mode pfSense's own sync carries them without an Update,
+	 * and scope lists leaves them out. Scenario: GIVEN the Sync section stored and the fields the apply reads left as they are, WHEN the
+	 * save changes one other field THEN an Update starts only when the apply would send that field.
+	 *
+	 * @param array<string, string> $sync the stored Sync section
+	 * @param array<string, string> $post
+	 */
+	#[DataProvider('haSyncSaves')]
+	public function testAGeneralSaveOfASyncedFieldStartsTheApplyUpdateOnlyWhenTheApplySendsItToThePeers(array $sync, array $post, bool $starts): void
+	{
+		$socket = $this->core(self::accepting());
+		// the rest of the section as the worker's blank POST stores it, so $post is the only change
+		$stored = self::APPLY_READ_STORED + ['skipfeed' => '0', 'pfb_feed_internal_filter' => '', 'pfb_scheduled_feed_updates' => ''];
+
+		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => $stored, 'sync' => $sync,
+			'post' => $post + self::APPLY_READ_STORED]);
+
+		$this->assertSame([self::GENERAL_SAVE], $result['writes'], 'the save was written');
+		$triggers = array_column(array_column(array_filter($this->requests(), static fn (array $r): bool => $r['method'] === 'StartUpdate'), 'body'), 'trigger');
+		$this->assertSame($starts ? ['apply'] : [], $triggers);
+		$this->assertSame($starts, $result['pending'], 'the change waits for an Update only when one was asked for');
+		$this->assertSame('Location: /pfblockerng/pfblockerng_general.php', $result['redirect']);
+	}
+
+	/** @return array<string, array{array<string, string>, array<string, string>, bool}> the Sync section, the POST, whether an Update starts */
+	public static function haSyncSaves(): array
+	{
+		$policy = ['varsynconchanges' => 'manual', 'syncscope' => 'policy'];
+		$skipfeed = ['skipfeed' => '2'];
+		$margin = ['pfb_log_trim_margin_pct' => '37'];
+		return [
+			'manual, scope policy, a synced field changed'          => [$policy, $skipfeed, TRUE],
+			'manual, scope policy, only a node-local field changed' => [$policy, $margin, FALSE],
+			'manual, scope policy, nothing changed'                 => [$policy, [], FALSE],
+			'manual, scope all, a synced field changed'             => [['syncscope' => 'all'] + $policy, $skipfeed, TRUE],
+			'manual, scope all, only a node-local field changed'    => [['syncscope' => 'all'] + $policy, $margin, FALSE],
+			'manual, scope lists, a synced field changed'           => [['syncscope' => 'lists'] + $policy, $skipfeed, FALSE],
+			'auto, a synced field changed'                          => [['varsynconchanges' => 'auto'] + $policy, $skipfeed, FALSE],
+			'sync disabled, a synced field changed'                 => [['varsynconchanges' => 'disabled'] + $policy, $skipfeed, FALSE],
+			'sync never set up, a synced field changed'             => [['syncscope' => 'policy'], $skipfeed, FALSE],
+		];
 	}
 
 	public function testAGeneralSaveKeepsWhatAnotherWriterChangedInAnotherSectionSinceThePageLoaded(): void

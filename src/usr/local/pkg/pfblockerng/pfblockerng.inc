@@ -311,6 +311,34 @@ function pfb_apply_update_start(callable $call): ?string {
 }
 
 /**
+ * The General settings the Update's Outpost apply reads (issue #4800): the master enable, Keep Settings (with pfBlockerNG off, the
+ * apply's Resolver step keeps or deletes the DNSBL lists) and the metrics export (the apply sets it up or tears it down). Every other
+ * General setting takes effect without an Update, so only a save that changes one of these starts it (pfb_apply_update_start()).
+ * The policy-synced settings count too while the apply sends them to the HA peers (owner, 2026-12-17): manual mode, scope policy or all.
+ * In auto mode pfSense's own HA sync sends them after write_config(), and scope lists leaves them out.
+ *
+ * @param callable(string): mixed|null $read the config reader (NULL: PfbConfig::read())
+ * @return array<string, string> each setting's stored value, by key
+ */
+function pfb_general_apply_settings(?callable $read = NULL): array {
+	$read ??= PfbConfig::read(...);
+	$keys = ['gen/enable_cb', 'gen/pfb_keep', 'gen/pfb_metrics_export'];
+	$mode = config_get_path('installedpackages/pfblockerngsync/config/0/varsynconchanges');
+	if ($mode === 'manual' && in_array(pfb_sync_stored_scope(), ['policy', 'all'], TRUE)) {
+		foreach (pfb_cfg_registry() as $key => $entry) {
+			if (str_starts_with($key, 'gen/') && $entry['sync'] === 'policy') {
+				$keys[] = $key;
+			}
+		}
+	}
+	$values = [];
+	foreach ($keys as $key) {
+		$values[$key] = serialize($read($key));
+	}
+	return $values;
+}
+
+/**
  * The package's pfb-core in $coreDir (`bin/pfb-core`: each package is built for one architecture, #4322), or NULL when it is
  * not installed.
  */
@@ -12118,7 +12146,7 @@ function pfb_metrics_publish(string $body, string $dir, float $lock_wait_s = 10.
 		if (!file_exists($pfb['metrics_enabled'])) {
 			// Never recreated here: a disable removes it under this lock, and recreating it would undo the disable.
 			if ($wanted) {
-				pfb_metrics_log_once($pfb['metrics_sentinel_missing'], "Metrics export: {$pfb['metrics_enabled']} is missing, so nothing is published; save the pfBlockerNG settings to restore it.\n");
+				pfb_metrics_log_once($pfb['metrics_sentinel_missing'], "Metrics export: {$pfb['metrics_enabled']} is missing, so nothing is published; use 'Run Now' on 'Update' to restore it.\n");
 			}
 			return FALSE;
 		}

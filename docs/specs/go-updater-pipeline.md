@@ -588,6 +588,11 @@ only saves the setting: the Core Updater records the locale it converted the cou
 at the next scheduled or manual Update when the configured one differs (an `apply` Update runs no Extras stage), from the
 local CSVs and only while they are there.*
 
+*Amendment 2026-12-17 (issues #4706 and #4800): the Alerts page's whitelist and custom-list edits start no Update; the next
+one applies them. A General save starts an `apply` Update only when it changes a setting the apply reads (the master enable,
+Keep Settings, the metrics export) or, while the apply sends them to the HA peers (manual mode, scope `policy` or `all`), a
+policy-synced one.*
+
 ### 12. Defaults applied (the owner may override)
 
 1. **Encoding of large bodies.** JSON, one resource per call, member lists as arrays. A measurement on a lab box is an
