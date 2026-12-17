@@ -2396,7 +2396,14 @@ fix reaches all of them with zero consumer-side changes. Killstates' suppression
 prefix-aware via `pfb_ip_suppressed()` (both families), replacing the old exact-IP hashmap +
 `subnetv4_expand` host-materialisation.
 
-**Alerts "+" live punch — a SEPARATE mechanism, not this engine.** `pfb_live_punch_run()`
+**Alerts suppressions and Permit entries are settings (issue #4706, #4770; owner, 2026-12-17).** The
+Alerts "+" (`addsuppress`), the Permit add (`ip_white`) and their removals (`delete_ip`,
+`delete_ipwhitelist`) store the customlist, mark the change pending and tell Core
+(`pfb_alerts_setting_saved()`), as a settings page does; the next Update applies them through the
+update-time engines above. The page changes no pf table for them and takes no feed-pass lock. Only the
+temporary IP Unlock and Lock act live, below.
+
+**The live punch — a SEPARATE mechanism, not this engine.** `pfb_live_punch_run()`
 (`pfblockerng_extra.inc`) mutates the LIVE pf table directly, independent of any reload — the
 update-time engines above never run for it. Since issue #1508 a temporary IP Unlock reaches it only
 through Core's `iphole` Outpost job (`pfb_ip_hole_run()`), which carves the alias file (the
@@ -2411,7 +2418,7 @@ sequence is serialized under the issue-#1175 feed-pass lock so a concurrent ADR-
 interleave. Core refuses an Unlock of a host that neither the alert's built set nor a Deny set holds through a feed (`Covers`, `Kept`); an
 unlock whose every punch fails is put back and dropped, unless the put-back fails too; that one, and one whose punch worked in
 some tables only, Core keeps until its undo; one sent while an Update runs is queued by Core (issue #1508). Covered by `tests/smoke/ui/test_alerts.py`'s
-`test_addsuppress_{v4,v6}_carves_containing_range_and_spares_sibling`, the
+`test_ip_unlock_{v4,v6}_carves_containing_range_relock_restores_and_spares_sibling`, the
 `test_ip_unlock_double_punch_{v4,v6}_second_punch_keeps_first_carved` pair, and
 `test_ip_unlock_not_currently_blocked_records_nothing`; the update-time proof lives
 in `tests/smoke/test_smoke_suppression.py` and is a genuinely different code path, not duplicate
@@ -2420,9 +2427,8 @@ coverage. Remaining unchecked `pfctl` exec sites outside the punch path: issue #
 **Alerts un-suppress + row icons (issue #422 follow-up).** The trash-can revert (`delete_ip`)
 matches the covering suppression entry prefix-aware via `pfb_ip_suppressed_match()`
 (`pfblockerng_extra.inc` — longest prefix wins; also drives the suppressed-row icon detection),
-removes exactly that entry (either family, any mask) and `pfctl -T add`s it back — the union of
-the re-added entry with any covering CIDRs a live punch left behind equals the original coverage,
-and the next reload rebuilds the canonical set. The legacy 255-sibling-host revert loop is gone
+removes exactly that entry (either family, any mask) from the stored customlist; the next Update
+rebuilds the canonical set with its coverage blocked again. The legacy 255-sibling-host revert loop is gone
 (nothing produces exploded state any more; pre-ADR-53 leftovers self-heal on the next reload).
 The `entry_delete` gate validates `PFB_FILTER_IP` (both families), and the Alerts suppression
 icons render for any Block/non-GeoIP row — v6 and broader-than-`/24` v4 rows included; the
@@ -2437,7 +2443,7 @@ punch's v6 subtraction, incl. the `/64 − /128 = 64` vector),
 `tests/php/AlertsLivePunchApplyTest.php`, `tests/php/LivePunchRunTest.php`. Live-VM (ADR-04, dispatch-only):
 `tests/smoke/test_smoke_suppression.py` (this section's headline acceptance proof — both families,
 before-state asserted first, plus the whole-token/mask-agnostic upgrade-parity scenarios) and the
-Alerts "+" Tier B e2e above. Per CLAUDE.md "ADR acceptance", ADR-53 moves to Accepted on the green
+IP Unlock Tier B e2e above. Per CLAUDE.md "ADR acceptance", ADR-53 moves to Accepted on the green
 CE+Plus live-VM fan-out of those cases.
 
 ## Firewall-alias resolution — config reads, not pfSense alias helpers

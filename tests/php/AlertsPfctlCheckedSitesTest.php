@@ -2,37 +2,28 @@
 
 declare(strict_types=1);
 
-require_once __DIR__ . '/support/FailingFlockStream.php';
-
 use PHPUnit\Framework\TestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
- * issue #1505: four `pfctl -T add/delete` exec() calls in
- * pfblockerng_alerts.php ignored the exec status outright -- a failed
- * mutation still got the config/store write and a success savemsg (fail-open
- * unblocking, or store/table drift): delete_ip's re-add, delete_ipwhitelist's
- * delete, ip_remove=lock's re-add, and ip_white's add. The fix routes each
- * through pfb_pfctl_checked_op() (pfblockerng_extra.inc, built on the
- * fail-closed pfb_live_punch_apply()) and gates every store write + the
- * success savemsg on the outcome.
+ * The Alerts page's IP actions run no pfctl. A suppression or a Permit entry
+ * is a setting (issue #4706, #4770): adding or removing one stores the
+ * customlist for the next Update. An Unlock or a Lock asks Core (issue
+ * #1508), which has the Outpost change the table.
  *
  * delete_ip/delete_ipwhitelist remain top-level page code and keep their
  * source-evaluated oracle coverage. Alerts IP mutations use the package seam
  * directly so store/config ordering and explicit redirect results are tested
  * without executing page headers or exits.
  *
- * Uses the same injectable pfctl shim pattern as AlertsLivePunchApplyTest
- * (writeShim() + PFB_TEST_LOG argv log + PFB_TEST_RULES scripted per-op
- * failures) since pfb_pfctl_checked_op() ultimately execs through the same
- * `pfctl -t <table> -T <op> <entry>` shape.
+ * $pfb['pfctl'] is a shim that logs each call to PFB_TEST_LOG (the same shape
+ * as AlertsLivePunchApplyTest::writeShim()), so a test proves no pfctl ran.
  */
 final class AlertsPfctlCheckedSitesTest extends TestCase
 {
 	private string $tmp;
 	private string $shim;
 	private string $logPath;
-	private string $rulesPath;
 
 	/**
 	 * issue #1666: setUp() below overrides every $pfb['pfctl']/['aliasdir']/
@@ -110,16 +101,14 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 		mkdir("{$this->tmp}/db", 0777, TRUE);
 
 		$this->logPath   = "{$this->tmp}/calls.log";
-		$this->rulesPath = "{$this->tmp}/rules.tsv";
 		putenv("PFB_TEST_LOG={$this->logPath}");
-		putenv("PFB_TEST_RULES={$this->rulesPath}");
 		$this->shim = $this->writeShim();
 
 		// issue #1666: save every $pfb key this test overrides below, before
 		// overriding them, so tearDown() can restore them once $this->tmp (which
 		// most of them point inside) is deleted.
 		foreach (['pfctl', 'aliasdir', 'dbdir', 'outpostdir', 'permitdir', 'dnsbl_unlock', 'supptxt',
-			  'supptxt_v6', 'ipconfig', 'logdir', 'log', 'errlog'] as $k) {
+			  'supptxt_v6', 'ipconfig', 'logdir', 'log', 'errlog', 'pending_marker', 'core_settings_failed'] as $k) {
 			$this->hadPfb[$k]   = array_key_exists($k, $GLOBALS['pfb'] ?? []);
 			$this->savedPfb[$k] = $GLOBALS['pfb'][$k] ?? NULL;
 		}
@@ -135,6 +124,8 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 		$pfb['supptxt']    = "{$this->tmp}/pfbsuppression.txt";
 		$pfb['supptxt_v6'] = "{$this->tmp}/pfbsuppression_v6.txt";
 		$pfb['ipconfig']   = ['v4suppression' => '', 'v6suppression' => ''];
+		$pfb['pending_marker']       = "{$this->tmp}/pending";
+		$pfb['core_settings_failed'] = "{$this->tmp}/core_settings_failed";
 
 		// pfb_logger() (called on a scripted pfctl failure) needs a writable log dir --
 		// same seeding as AlertsLivePunchApplyTest/AliasDeltaApplyTest.
@@ -152,11 +143,11 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 	protected function tearDown(): void
 	{
 		putenv('PFB_TEST_LOG');
-		putenv('PFB_TEST_RULES');
 		putenv('PFB_TEST_SHOW_ENTRY');
 		rmdir_recursive($this->tmp);
 		unset($GLOBALS['pfb_test_write_config_calls']);
 		unset($GLOBALS['pfb_test_write_config_hook']);
+		unset($GLOBALS['pfb_test_core_call']);
 
 		// issue #1666: restore every $pfb key overridden in setUp() -- otherwise
 		// every later test class inherits $pfb['log'] etc. pointing at the tree
@@ -203,16 +194,6 @@ fi
 if [ "$op" = "show" ] && [ -n "$PFB_TEST_SHOW_ENTRY" ]; then
 	printf '%s\n' "$PFB_TEST_SHOW_ENTRY"
 fi
-if [ -f "$PFB_TEST_RULES" ]; then
-	while IFS='|' read -r r_op r_entry r_rc r_err; do
-		if [ "$r_op" = "$op" ] && [ "$r_entry" = "$entry" ]; then
-			if [ -n "$r_err" ]; then
-				printf '%s\n' "$r_err" >&2
-			fi
-			exit "$r_rc"
-		fi
-	done < "$PFB_TEST_RULES"
-fi
 if [ "$op" = "add" ]; then
 	printf '1/1 addresses added.\n'
 else
@@ -223,12 +204,6 @@ SH
 		);
 		chmod($shim, 0755);
 		return $shim;
-	}
-
-	/** Script the shim to fail a specific op+entry call. */
-	private function scriptFailure(string $op, string $entry, int $rc = 1, string $err = 'pfctl: forced failure'): void
-	{
-		file_put_contents($this->rulesPath, "{$op}|{$entry}|{$rc}|{$err}\n", FILE_APPEND);
 	}
 
 	/** Seed table's aliasdir mirror with $content. @return string its path */
@@ -252,164 +227,6 @@ SH
 		}
 	}
 
-	/**
-	 * The non-contended sibling of withFeedPassContention(): the lock cannot be
-	 * ACQUIRED at all rather than being held by someone else. Issue #3012 -- the
-	 * two states must not produce the same operator message, so every row that
-	 * asserts 'mid-update' needs a partner asserting it is absent.
-	 */
-	private function withFeedPassLockError(callable $action): mixed
-	{
-		$this->assertTrue(stream_wrapper_register('pfbalertslockerr', PfbFailingFlockStream::class));
-		$dbdir = $GLOBALS['pfb']['dbdir'];
-		try {
-			$GLOBALS['pfb']['dbdir'] = 'pfbalertslockerr://state';
-			$GLOBALS['pfb']['outpostdir'] = 'pfbalertslockerr://state';
-			return $action();
-		} finally {
-			$GLOBALS['pfb']['dbdir'] = $dbdir;
-			$GLOBALS['pfb']['outpostdir'] = $dbdir;
-			stream_wrapper_unregister('pfbalertslockerr');
-		}
-	}
-
-	private function feedPassLockIsHeld(): bool
-	{
-		$probe = fopen("{$GLOBALS['pfb']['dbdir']}/pfb_feed_pass.lock", 'c');
-		$this->assertNotFalse($probe, 'test probe: failed to open the feed-pass lock');
-		$acquired = flock($probe, LOCK_EX | LOCK_NB);
-		if ($acquired) {
-			flock($probe, LOCK_UN);
-		}
-		fclose($probe);
-		return !$acquired;
-	}
-
-	private function withWriteConfigLockProbe(callable $action): mixed
-	{
-		$writeSeen = FALSE;
-		$GLOBALS['pfb_test_write_config_hook'] = function () use (&$writeSeen): void {
-			$writeSeen = TRUE;
-			$this->assertTrue(
-				$this->feedPassLockIsHeld(),
-				'the feed-pass lock must still be held when write_config() commits the durable change'
-			);
-		};
-		try {
-			$result = $action();
-		} finally {
-			unset($GLOBALS['pfb_test_write_config_hook']);
-		}
-		$this->assertTrue($writeSeen, 'the successful mutation must reach write_config()');
-		$this->assertFalse($this->feedPassLockIsHeld(), 'the mutation must release its feed-pass lock after the commit');
-		return $result;
-	}
-
-	// =====================================================================
-	// delete_ip
-	// =====================================================================
-
-	public function testDeleteIpV4FailureKeepsSuppressionEntryAndSkipsWrite(): void
-	{
-		$this->scriptFailure('add', '198.51.100.5');
-		$clists = ['ipsuppression' => ['data' => ['198.51.100.5' => "198.51.100.5\r\n"]]];
-
-		$result = pfb_alerts_oracle_delete_ip("'198.51.100.5'", "'pfB_Deny_v4'", $clists);
-
-		$this->assertFalse($result['pfb_found'], 'a failed re-add must not report success ($pfb_found)');
-		$this->assertStringContainsString('failed', $result['savemsg'], 'savemsg must name the failure');
-		$this->assertArrayHasKey(
-			'198.51.100.5',
-			$clists['ipsuppression']['data'],
-			'a failed re-add must KEEP the suppression customlist entry'
-		);
-	}
-
-	/**
-	 * Issue #3012: the www/ half. This row is the non-contended partner of the
-	 * 'busy' row below -- same dispatch, same oracle, opposite lock state. It is
-	 * the hermetic half testing.md requires alongside the live tier, and it fails
-	 * if either message is wrong or if the two states collapse to one wording.
-	 */
-	public function testDeleteIpLockErrorSaysSoRatherThanClaimingMidUpdate(): void
-	{
-		$clists = ['ipsuppression' => ['data' => ['198.51.100.5' => "198.51.100.5\r\n"]]];
-
-		$result = $this->withFeedPassLockError(
-			function () use (&$clists): array {
-				return pfb_alerts_oracle_delete_ip("'198.51.100.5'", "'pfB_Deny_v4'", $clists);
-			}
-		);
-
-		$this->assertFalse($result['pfb_found']);
-		$this->assertStringContainsString('could not be acquired', $result['savemsg'],
-			'an acquisition error must say the lock could not be acquired');
-		$this->assertStringNotContainsString('mid-update', $result['savemsg'],
-			'an acquisition error must NOT tell the operator to wait for a run that is not happening');
-		$this->assertArrayHasKey('198.51.100.5', $clists['ipsuppression']['data'],
-			'a refused mutation must keep the customlist entry');
-		$this->assertFileDoesNotExist($this->logPath, 'a refused mutation must not call pfctl');
-	}
-
-	public function testDeleteIpBusyKeepsSuppressionEntryAndSkipsPfctlAndWrites(): void
-	{
-		$clists = ['ipsuppression' => ['data' => ['198.51.100.5' => "198.51.100.5\r\n"]]];
-
-		$result = $this->withFeedPassContention(
-			function () use (&$clists): array {
-				return pfb_alerts_oracle_delete_ip("'198.51.100.5'", "'pfB_Deny_v4'", $clists);
-			}
-		);
-
-		$this->assertFalse($result['pfb_found']);
-		$this->assertStringContainsString('mid-update', $result['savemsg']);
-		$this->assertArrayHasKey('198.51.100.5', $clists['ipsuppression']['data']);
-		$this->assertFileDoesNotExist($this->logPath, 'a busy mutation must not call pfctl');
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [], 'a busy mutation must not persist config');
-	}
-
-	public function testDeleteIpV4SuccessRemovesEntryAndWrites(): void
-	{
-		$clists = ['ipsuppression' => ['data' => ['198.51.100.5' => "198.51.100.5\r\n"]]];
-
-		$result = $this->withWriteConfigLockProbe(
-			function () use (&$clists): array {
-				return pfb_alerts_oracle_delete_ip("'198.51.100.5'", "'pfB_Deny_v4'", $clists);
-			}
-		);
-
-		$this->assertTrue($result['pfb_found']);
-		$this->assertStringContainsString('Removed', $result['savemsg']);
-		$this->assertArrayNotHasKey('198.51.100.5', $clists['ipsuppression']['data']);
-		$this->assertSame(
-			['add', 'pfB_Deny_v4', '198.51.100.5'],
-			$this->lastLogRow(),
-			'the re-add must reach pfctl as -t pfB_Deny_v4 -T add 198.51.100.5'
-		);
-	}
-
-	public function testDeleteIpV6FailureKeepsSuppressionEntryAndSkipsWrite(): void
-	{
-		$this->scriptFailure('add', '2001:db8::5');
-		$clists = ['ipsuppression_v6' => ['data' => ['2001:db8::5' => "2001:db8::5\r\n"]]];
-
-		$result = pfb_alerts_oracle_delete_ip("'2001:db8::5'", "'pfB_Deny_v6'", $clists);
-
-		$this->assertFalse($result['pfb_found']);
-		$this->assertStringContainsString('failed', $result['savemsg']);
-		$this->assertArrayHasKey('2001:db8::5', $clists['ipsuppression_v6']['data']);
-	}
-
-	public function testDeleteIpV6SuccessRemovesEntryAndWrites(): void
-	{
-		$clists = ['ipsuppression_v6' => ['data' => ['2001:db8::5' => "2001:db8::5\r\n"]]];
-
-		$result = pfb_alerts_oracle_delete_ip("'2001:db8::5'", "'pfB_Deny_v6'", $clists);
-
-		$this->assertTrue($result['pfb_found']);
-		$this->assertArrayNotHasKey('2001:db8::5', $clists['ipsuppression_v6']['data']);
-	}
-
 	// =====================================================================
 	// delete_ipwhitelist
 	// =====================================================================
@@ -428,101 +245,6 @@ SH
 		$this->assertStringContainsString('not found', $result['savemsg']);
 	}
 
-	public function testDeleteIpWhitelistV4FailureKeepsEntryAndSkipsWrite(): void
-	{
-		$this->scriptFailure('delete', '198.51.100.9');
-		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
-
-		$result = pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
-
-		$this->assertFalse($result['pfb_found'], 'a failed delete must not report success ($pfb_found)');
-		$this->assertStringContainsString('failed', $result['savemsg']);
-		$this->assertArrayHasKey(
-			'198.51.100.9',
-			$clists['ipwhitelist4']['pfB_Permit_v4']['data'],
-			'a failed delete must KEEP the Permit customlist entry'
-		);
-	}
-
-	public function testDeleteIpWhitelistLockErrorKeepsEntryAndSkipsPfctlAndWrites(): void
-	{
-		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
-
-		$result = $this->withFeedPassLockError(
-			function () use (&$clists): array {
-				return pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
-			}
-		);
-
-		$this->assertFalse($result['pfb_found']);
-		$this->assertStringContainsString('feed-pass lock could not be acquired', $result['savemsg']);
-		$this->assertStringNotContainsString('mid-update', $result['savemsg']);
-		$this->assertArrayHasKey('198.51.100.9', $clists['ipwhitelist4']['pfB_Permit_v4']['data']);
-		$this->assertFileDoesNotExist($this->logPath, 'an acquisition error must not call pfctl');
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [],
-			'an acquisition error must not persist config');
-	}
-
-	public function testDeleteIpWhitelistBusyKeepsEntryAndSkipsPfctlAndWrites(): void
-	{
-		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
-
-		$result = $this->withFeedPassContention(
-			function () use (&$clists): array {
-				return pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
-			}
-		);
-
-		$this->assertFalse($result['pfb_found']);
-		$this->assertStringContainsString('mid-update', $result['savemsg']);
-		$this->assertArrayHasKey('198.51.100.9', $clists['ipwhitelist4']['pfB_Permit_v4']['data']);
-		$this->assertFileDoesNotExist($this->logPath, 'a busy mutation must not call pfctl');
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [], 'a busy mutation must not persist config');
-	}
-
-	public function testDeleteIpWhitelistV4SuccessRemovesEntryAndWrites(): void
-	{
-		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
-
-		$result = $this->withWriteConfigLockProbe(
-			function () use (&$clists): array {
-				return pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
-			}
-		);
-
-		$this->assertTrue($result['pfb_found']);
-		$this->assertStringContainsString('deleted', $result['savemsg']);
-		$this->assertArrayNotHasKey('198.51.100.9', $clists['ipwhitelist4']['pfB_Permit_v4']['data']);
-		$this->assertSame(
-			['delete', 'pfB_Permit_v4', '198.51.100.9'],
-			$this->lastLogRow(),
-			'the delete must reach pfctl as -t pfB_Permit_v4 -T delete 198.51.100.9'
-		);
-		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls'] ?? []);
-	}
-
-	public function testDeleteIpWhitelistV6FailureKeepsEntryAndSkipsWrite(): void
-	{
-		$this->scriptFailure('delete', '2001:db8::9');
-		$clists = ['ipwhitelist6' => ['pfB_Permit_v6' => ['base64_idx' => 0, 'data' => ['2001:db8::9' => "2001:db8::9\r\n"]]]];
-
-		$result = pfb_alerts_oracle_delete_ipwhitelist("'2001:db8::9'", "'pfB_Permit_v6'", $clists);
-
-		$this->assertFalse($result['pfb_found']);
-		$this->assertStringContainsString('failed', $result['savemsg']);
-		$this->assertArrayHasKey('2001:db8::9', $clists['ipwhitelist6']['pfB_Permit_v6']['data']);
-	}
-
-	public function testDeleteIpWhitelistV6SuccessRemovesEntryAndWrites(): void
-	{
-		$clists = ['ipwhitelist6' => ['pfB_Permit_v6' => ['base64_idx' => 0, 'data' => ['2001:db8::9' => "2001:db8::9\r\n"]]]];
-
-		$result = pfb_alerts_oracle_delete_ipwhitelist("'2001:db8::9'", "'pfB_Permit_v6'", $clists);
-
-		$this->assertTrue($result['pfb_found']);
-		$this->assertArrayNotHasKey('2001:db8::9', $clists['ipwhitelist6']['pfB_Permit_v6']['data']);
-	}
-
 	// =====================================================================
 	// ip_remove == 'unlock' | 'lock' -- issue #1508: Core holds the temporary
 	// IP unlocks and has the Outpost punch or restore the table; the page
@@ -531,6 +253,9 @@ SH
 
 	/** @var list<array{string, array}> the calls core() answered */
 	private array $coreCalls = [];
+
+	/** @var list<bool> whether a change was pending when each SettingsChanged reached the fake Core */
+	private array $pendingAtNotice = [];
 
 	/**
 	 * A fake pfb_core_call() whose Core holds $held and answers a Set with $set (default: taken); calls are recorded in coreCalls.
@@ -541,6 +266,9 @@ SH
 	{
 		return function (string $method, array $params) use ($held, $set): array {
 			$this->coreCalls[] = [$method, $params];
+			if ($method === 'SettingsChanged') {
+				$this->pendingAtNotice[] = pfb_pending_changes();
+			}
 			if ($method === 'GetTemporaryIPUnlocks') {
 				return ['status' => 200, 'body' => ['unlocks' => $held], 'error' => NULL];
 			}
@@ -663,165 +391,6 @@ SH
 	// ip_white
 	// =====================================================================
 
-	public function testIpWhiteV4FailureSkipsAllWrites(): void
-	{
-		$this->scriptFailure('add', '198.51.100.30');
-		$clists = ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['base64_idx' => 0, 'data' => []]]];
-		$mirror = $this->seedMirror('pfB_Whitelist_v4', "198.51.100.1\n");
-
-		$result = pfb_alerts_ip_action('ip_white', '198.51.100.30', 'pfB_Whitelist_v4', '', $clists, $this->core());
-
-		$this->assertStringContainsString('failed', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertSame("198.51.100.1\n", file_get_contents($mirror), 'a failed add must NOT touch the aliasdir mirror');
-		$this->assertArrayNotHasKey(
-			'installedpackages',
-			$GLOBALS['config'] ?? [],
-			'a failed add must NOT call config_set_path()'
-		);
-		$this->assertEmpty(
-			$GLOBALS['pfb_test_write_config_calls'] ?? [],
-			'a failed add must NOT call write_config()'
-		);
-		$this->assertFileDoesNotExist(
-			"{$GLOBALS['pfb']['permitdir']}/Whitelist_custom_v4.update",
-			'a failed add must NOT touch the cron/update flag file'
-		);
-	}
-
-	public function testIpWhiteLockErrorSkipsPfctlAndAllDurableWrites(): void
-	{
-		$table = 'pfB_Whitelist_v4';
-		$clists = ['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]];
-
-		$mirror = $this->seedMirror($table, "198.51.100.1\n");
-		$result = $this->withFeedPassLockError(
-			fn (): array => pfb_alerts_ip_action('ip_white', '198.51.100.30', $table, '', $clists, $this->core())
-		);
-
-		$this->assertStringContainsString('feed-pass lock could not be acquired', $result['savemsg']);
-		$this->assertStringNotContainsString('mid-update', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertFileDoesNotExist($this->logPath, 'an acquisition error must not call pfctl');
-		$this->assertSame("198.51.100.1\n", file_get_contents($mirror));
-		$this->assertArrayNotHasKey('installedpackages', $GLOBALS['config'] ?? []);
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
-		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['permitdir']}/Whitelist_custom_v4.update");
-	}
-
-	public function testIpWhiteBusySkipsPfctlAndAllDurableWrites(): void
-	{
-		$table = 'pfB_Whitelist_v4';
-		$clists = ['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]];
-
-		$mirror = $this->seedMirror($table, "198.51.100.1\n");
-		$result = $this->withFeedPassContention(
-			fn (): array => pfb_alerts_ip_action('ip_white', '198.51.100.30', $table, '', $clists, $this->core())
-		);
-
-		$this->assertStringContainsString('mid-update', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertFileDoesNotExist($this->logPath, 'a busy whitelist add must not call pfctl');
-		$this->assertSame("198.51.100.1\n", file_get_contents($mirror));
-		$this->assertArrayNotHasKey('installedpackages', $GLOBALS['config'] ?? []);
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
-		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['permitdir']}/Whitelist_custom_v4.update");
-	}
-
-	/**
-	 * Issue #4200: the alias file is the table's last-applied mirror, which pfSense reloads the table from and ADR-40 diffs
-	 * against. A successful add must keep every entry already there and add the new one, in canonical form, never replace
-	 * the file with the one address.
-	 */
-	public function testIpWhiteV4SuccessAddsTheIpToTheMirrorAndKeepsItsEntries(): void
-	{
-		$mirror = "{$GLOBALS['pfb']['aliasdir']}/pfB_Whitelist_v4.txt";
-		file_put_contents($mirror, "198.51.100.3\n198.51.100.1\n198.51.100.2\n");
-		$clists = ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['base64_idx' => 0, 'data' => []]]];
-
-		$result = $this->withWriteConfigLockProbe(
-			function () use (&$clists): array {
-				return pfb_alerts_ip_action('ip_white', '198.51.100.31', 'pfB_Whitelist_v4', '', $clists, $this->core());
-			}
-		);
-
-		$this->assertStringContainsString('added', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertSame(
-			"198.51.100.1\n198.51.100.2\n198.51.100.3\n198.51.100.31\n",
-			file_get_contents($mirror),
-			'the mirror must keep its entries and gain the added IP, sorted and deduplicated'
-		);
-		$this->assertStringNotContainsString('could not be updated', $result['savemsg'], 'a written mirror raises no warning');
-		// config_set_path() persistence is observable through the global config on success.
-		$this->assertArrayHasKey('installedpackages', $GLOBALS['config'] ?? [], 'the success path must persist via config_set_path()');
-		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls'] ?? []);
-		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['permitdir']}/Whitelist_custom_v4.update", 'issue #4450: Core rebuilds the custom list from the settings; no flag in its folder');
-	}
-
-	/** Issue #4200: an IP the mirror already holds is not written twice. */
-	public function testIpWhiteOfAnIpTheMirrorAlreadyHoldsKeepsOneCopy(): void
-	{
-		$mirror = "{$GLOBALS['pfb']['aliasdir']}/pfB_Whitelist_v4.txt";
-		file_put_contents($mirror, "198.51.100.1\n198.51.100.31\n");
-		$clists = ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['base64_idx' => 0, 'data' => []]]];
-
-		$result = pfb_alerts_ip_action('ip_white', '198.51.100.31', 'pfB_Whitelist_v4', '', $clists, $this->core());
-
-		$this->assertStringContainsString('added', $result['savemsg']);
-		$this->assertSame("198.51.100.1\n198.51.100.31\n", file_get_contents($mirror));
-	}
-
-	/**
-	 * Issue #4200: the alias URL serves the mirror itself (pfblockerng.php), so a missing mirror is an empty set. The add
-	 * writes a mirror holding the IP, so that a filter reload before the next update pass keeps it in the table.
-	 */
-	public function testIpWhiteWithoutAMirrorWritesOneHoldingTheIp(): void
-	{
-		$mirror = "{$GLOBALS['pfb']['aliasdir']}/pfB_Whitelist_v4.txt";
-		$clists = ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['base64_idx' => 0, 'data' => []]]];
-		$this->assertFileDoesNotExist($mirror, 'test setup: no mirror before the add');
-
-		$result = pfb_alerts_ip_action('ip_white', '198.51.100.31', 'pfB_Whitelist_v4', '', $clists, $this->core());
-
-		$this->assertStringContainsString('added', $result['savemsg']);
-		$this->assertSame("198.51.100.31\n", file_get_contents($mirror));
-	}
-
-	public function testIpWhiteV6FailureSkipsAllWrites(): void
-	{
-		$this->scriptFailure('add', '2001:db8::30');
-		$clists = ['ipwhitelist6' => ['pfB_Whitelist_v6' => ['base64_idx' => 0, 'data' => []]]];
-		$mirror = $this->seedMirror('pfB_Whitelist_v6', "2001:db8::1\n");
-
-		$result = pfb_alerts_ip_action('ip_white', '2001:db8::30', 'pfB_Whitelist_v6', '', $clists, $this->core());
-
-		$this->assertStringContainsString('failed', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertSame("2001:db8::1\n", file_get_contents($mirror));
-		$this->assertEmpty($GLOBALS['pfb_test_write_config_calls'] ?? []);
-	}
-
-	public function testIpWhiteV6SuccessAddsTheIpToTheMirrorAndWrites(): void
-	{
-		$mirror = "{$GLOBALS['pfb']['aliasdir']}/pfB_Whitelist_v6.txt";
-		file_put_contents($mirror, "2001:db8::1\n");
-		$clists = ['ipwhitelist6' => ['pfB_Whitelist_v6' => ['base64_idx' => 0, 'data' => []]]];
-
-		$result = pfb_alerts_ip_action('ip_white', '2001:db8::31', 'pfB_Whitelist_v6', '', $clists, $this->core());
-
-		$this->assertStringContainsString('added', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertSame("2001:db8::1\n2001:db8::31\n", file_get_contents($mirror), 'issue #4200: the v6 mirror keeps its entry');
-		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls'] ?? []);
-		// issue #1723: pfb_text_area_encode() normalizes the trailing CRLF to LF.
-		$this->assertSame(
-			base64_encode("2001:db8::31\n"),
-			$GLOBALS['config']['installedpackages']['pfblockernglistsv6']['config'][0]['custom']
-		);
-		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['permitdir']}/Whitelist_custom_v6.update", 'issue #4450: Core rebuilds the custom list from the settings; no flag in its folder');
-	}
-
 	public function testIpWhiteDescriptionRejectsMissingNestedDataShape(): void
 	{
 		$table = 'pfB_Hostile_v4';
@@ -839,48 +408,6 @@ SH
 		$this->assertFileDoesNotExist($update_path, 'missing alias metadata must not touch the update flag');
 	}
 
-	public function testIpWhiteAliasPersistenceFailureKeepsConfigWriteAndSuccessMessage(): void
-	{
-		$table = 'pfB_Whitelist_v4';
-		$alias_path = "{$GLOBALS['pfb']['aliasdir']}/{$table}.txt";
-		$this->assertTrue(mkdir($alias_path), 'setup: alias-file failure target must be a directory');
-
-		$result = pfb_alerts_ip_action(
-			'ip_white',
-			'198.51.100.34',
-			$table,
-			'',
-			['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]],
-			$this->core()
-		);
-
-		$this->assertStringContainsString('added', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		$this->assertSame(['add', $table, '198.51.100.34'], $this->lastLogRow());
-		// issue #1723: pfb_text_area_encode() normalizes the trailing CRLF to LF.
-		$this->assertSame(
-			base64_encode("198.51.100.34\n"),
-			$GLOBALS['config']['installedpackages']['pfblockernglistsv4']['config'][0]['custom']
-		);
-		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls'] ?? []);
-		$this->assertDirectoryExists($alias_path, 'alias-file persistence failure must leave the target directory untouched');
-	}
-
-	/**
-	 * Issue #4200: when the mirror cannot be written, the kernel table holds the IP and the mirror does not, so a filter reload
-	 * before the next update pass would drop it. The add still succeeds, and the message says the mirror was not updated.
-	 */
-	public function testIpWhiteWhoseMirrorCannotBeWrittenSaysSo(): void
-	{
-		$table = 'pfB_Whitelist_v4';
-		$this->assertTrue(mkdir("{$GLOBALS['pfb']['aliasdir']}/{$table}.txt"), 'setup: a folder in the mirror\'s place makes its write fail');
-
-		$result = pfb_alerts_ip_action('ip_white', '198.51.100.34', $table, '', ['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]], $this->core());
-
-		$this->assertStringContainsString('added', $result['savemsg']);
-		$this->assertStringContainsString("alias file [ {$table}.txt ] could not be updated", $result['savemsg']);
-	}
-
 	public function testIpWhiteDuplicateSkipsPfctlAndRedirect(): void
 	{
 		$clists = ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.32' => "198.51.100.32\r\n"]]]];
@@ -892,104 +419,6 @@ SH
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
 		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['aliasdir']}/pfB_Whitelist_v4.txt");
 		$this->assertSame('', (string) @file_get_contents($this->logPath));
-	}
-
-	public function testAddSuppressNotBlockedPersistsExactV4Host(): void
-	{
-		$clists = ['ipsuppression' => ['data' => []]];
-
-		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.40', 'pfB_Deny_v4', 'note', $clists, $this->core());
-
-		$this->assertStringContainsString('Not currently blocked', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		// issue #1723: pfb_text_area_encode() normalizes the trailing CRLF to LF.
-		$this->assertSame("198.51.100.40/32 # note\n", base64_decode(PfbConfig::read('ip/v4suppression')));
-		$this->assertFileDoesNotExist("{$this->tmp}/pfbsuppression.txt", 'issue #4450: Core takes the suppression list from the settings; no file is written');
-	}
-
-	public function testAddSuppressNotBlockedPersistsExactV6Host(): void
-	{
-		$clists = ['ipsuppression_v6' => ['data' => []]];
-
-		$result = pfb_alerts_ip_action('addsuppress', '2001:db8::40', 'pfB_Deny_v6', '', $clists, $this->core());
-
-		$this->assertStringContainsString('Not currently blocked', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		// issue #1723: pfb_text_area_encode() normalizes the trailing CRLF to LF.
-		$this->assertSame("2001:db8::40/128\n", base64_decode(PfbConfig::read('ip/v6suppression')));
-		$this->assertFileDoesNotExist("{$this->tmp}/pfbsuppression_v6.txt", 'issue #4450: Core takes the suppression list from the settings; no file is written');
-	}
-
-	public function testAddSuppressAppliedPersistsAfterLivePunch(): void
-	{
-		putenv('PFB_TEST_SHOW_ENTRY=198.51.100.42');
-		$clists = ['ipsuppression' => ['data' => []]];
-
-		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.42', 'pfB_Deny_v4', '', $clists, $this->core());
-
-		$this->assertStringContainsString('Removed 1 entry, added 0 covering CIDRs', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		// issue #1723: pfb_text_area_encode() normalizes the trailing CRLF to LF.
-		$this->assertSame("198.51.100.42/32\n", base64_decode(PfbConfig::read('ip/v4suppression')));
-	}
-
-	public function testAddSuppressFailedStillPersistsStandingSuppression(): void
-	{
-		$this->scriptFailure('show', '');
-		$clists = ['ipsuppression' => ['data' => []]];
-
-		$result = pfb_alerts_ip_action('addsuppress', '198.51.100.43', 'pfB_Deny_v4', '', $clists, $this->core());
-
-		$this->assertStringContainsString('Live punch failed', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		// issue #1723: pfb_text_area_encode() normalizes the trailing CRLF to LF.
-		$this->assertSame("198.51.100.43/32\n", base64_decode(PfbConfig::read('ip/v4suppression')));
-	}
-
-	public function testAddSuppressLockErrorPersistsDurableSuppressionAndExplainsDeferredLiveWork(): void
-	{
-		$result = $this->withFeedPassLockError(
-			fn (): array => pfb_alerts_ip_action(
-				'addsuppress',
-				'198.51.100.44',
-				'pfB_Deny_v4',
-				'',
-				['ipsuppression' => ['data' => []]],
-				$this->core()
-			)
-		);
-
-		$this->assertSame(
-			'Host IP address 198.51.100.44 was added to the IPv4 Suppression customlist, '
-			. 'but live suppression was deferred because the feed-pass lock could not be acquired; '
-			. 'see the pfBlockerNG log. It will apply at the next reload.',
-			$result['savemsg']
-		);
-		$this->assertStringNotContainsString('mid-update', $result['savemsg']);
-		$this->assertSame("198.51.100.44/32\n", base64_decode(PfbConfig::read('ip/v4suppression')),
-			'the durable suppression-list add must succeed even though the live punch was refused');
-		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls'] ?? []);
-		$this->assertFileDoesNotExist("{$this->tmp}/pfbsuppression.txt", 'issue #4450: Core takes the suppression list from the settings; no file is written');
-		$this->assertFileDoesNotExist($this->logPath, 'an acquisition error must not call pfctl');
-	}
-
-	public function testAddSuppressBusyStillPersistsStandingSuppression(): void
-	{
-		$lock = fopen("{$GLOBALS['pfb']['dbdir']}/pfb_feed_pass.lock", 'c');
-		$this->assertNotFalse($lock);
-		$this->assertTrue(flock($lock, LOCK_EX | LOCK_NB));
-		try {
-			$clists = ['ipsuppression' => ['data' => []]];
-			$result = pfb_alerts_ip_action('addsuppress', '198.51.100.44', 'pfB_Deny_v4', '', $clists, $this->core());
-		} finally {
-			flock($lock, LOCK_UN);
-			fclose($lock);
-		}
-
-		$this->assertStringContainsString('update/reload pass', $result['savemsg']);
-		$this->assertTrue($result['redirect']);
-		// issue #1723: pfb_text_area_encode() normalizes the trailing CRLF to LF.
-		$this->assertSame("198.51.100.44/32\n", base64_decode(PfbConfig::read('ip/v4suppression')));
 	}
 
 	public function testAddSuppressExactDuplicateSkipsConfigRefresh(): void
@@ -1041,7 +470,7 @@ SH
 
 		$result = pfb_alerts_ip_action('addsuppress', $ip, 'pfB_Deny_v4', 'note', ['ipsuppression' => ['data' => []]], $this->core($held));
 
-		$this->assertStringContainsString('Not currently blocked', $result['savemsg']);
+		$this->assertStringContainsString('was added to the IPv4 Suppression customlist', $result['savemsg']);
 		$this->assertSame([$held[1]], $this->sets()[0]['unlocks'] ?? NULL);
 		$this->assertSame([$ip], $this->sets()[0]['exempt'] ?? NULL);
 	}
@@ -1130,19 +559,6 @@ SH
 		$this->assertSame([$ip], $this->sets()[0]['exempt'] ?? NULL);
 	}
 
-	public function testIpWhiteFailureLeavesCoresUnlock(): void
-	{
-		$ip = '198.51.100.30';
-		$table = 'pfB_Whitelist_v4';
-		$this->scriptFailure('add', $ip);
-
-		$result = pfb_alerts_ip_action('ip_white', $ip, $table, '', ['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]],
-			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]));
-
-		$this->assertStringContainsString('failed', $result['savemsg']);
-		$this->assertSame([], $this->sets(), 'a failed permit add must not end the unlock');
-	}
-
 	public function testAlertsPageDispatchKeepsFiltersNavigationAndStrictIpActions(): void
 	{
 		// Top-level POST dispatch has no off-appliance callable seam; this retained
@@ -1175,12 +591,108 @@ SH
 		$this->assertStringContainsString('exit;', $remove);
 	}
 
-	/** @return string[] the last [op, table, entry] row the shim logged. */
-	private function lastLogRow(): array
+	// =====================================================================
+	// issue #4706, #4770 (owner, 2026-12-17): a suppression and a Permit entry
+	// are settings. Adding or removing one from the Alerts page stores the
+	// customlist, marks the change pending and tells Core, as every settings
+	// page does; the next Update applies it. The page changes no pf table and
+	// takes no feed-pass lock, so another pass holding it changes nothing.
+	// =====================================================================
+
+	/** @return array<string, array{string, bool}> family address, and whether another pass holds the feed-pass lock */
+	public static function settingsChangeProvider(): array
 	{
-		$content = trim((string) @file_get_contents($this->logPath));
-		$this->assertNotSame('', $content, 'the shim must have logged at least one call');
-		$lines = explode("\n", $content);
-		return explode('|', end($lines), 3);
+		return ['IPv4, the feed-pass lock free' => ['198.51.100.5', FALSE], 'IPv6, another pass holds the feed-pass lock' => ['2001:db8::5', TRUE]];
 	}
+
+	/** Runs $action, under another pass's feed-pass lock when $busy. */
+	private function maybeBusy(bool $busy, callable $action): mixed
+	{
+		return $busy ? $this->withFeedPassContention($action) : $action();
+	}
+
+	/** The change is pending, Core heard of it once it was, no pfctl ran, and the message says the next Update applies it. */
+	private function assertStoredForTheNextUpdate(string $savemsg): void
+	{
+		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls'] ?? [], 'the change must be written to config.xml');
+		$this->assertTrue(pfb_pending_changes(), 'the change must be marked pending, as a settings page marks it');
+		$this->assertSame([TRUE], $this->pendingAtNotice, 'Core must be told once, after the change is marked pending');
+		$this->assertFileDoesNotExist($this->logPath, 'the page must run no pfctl: the next Update changes the table');
+		$this->assertStringContainsString('the next Update', $savemsg, 'the message must say when the change takes effect');
+	}
+
+	#[DataProvider('settingsChangeProvider')]
+	public function testRemovingASuppressionStoresTheChangeForTheNextUpdateAndChangesNoTable(string $ip, bool $busy): void
+	{
+		$v6 = str_contains($ip, ':');
+		$key = $v6 ? 'ipsuppression_v6' : 'ipsuppression';
+		$covering = $v6 ? '2001:db8::/64' : '198.51.100.0/28';
+		$other = $v6 ? '2001:db8:1::1/128' : '192.0.2.1/32';
+		$clists = [$key => ['data' => [$covering => "{$covering}\r\n", $other => "{$other}\r\n"]]];
+		$GLOBALS['pfb_test_core_call'] = $this->core();
+		$this->assertFalse(pfb_pending_changes(), 'test setup: nothing pending before the removal');
+
+		$result = $this->maybeBusy($busy, function () use ($ip, $v6, &$clists): array {
+			return pfb_alerts_oracle_delete_ip("'{$ip}'", $v6 ? "'pfB_Deny_v6'" : "'pfB_Deny_v4'", $clists);
+		});
+
+		$this->assertTrue($result['pfb_found'], $result['savemsg']);
+		$this->assertSame("{$other}\n", base64_decode(PfbConfig::read($v6 ? 'ip/v6suppression' : 'ip/v4suppression')),
+			'the covering entry must leave the stored customlist, and the other entry stay');
+		$this->assertStringContainsString($covering, $result['savemsg']);
+		$this->assertStoredForTheNextUpdate($result['savemsg']);
+	}
+
+	#[DataProvider('settingsChangeProvider')]
+	public function testRemovingAPermitEntryStoresTheChangeForTheNextUpdateAndChangesNoTable(string $ip, bool $busy): void
+	{
+		$v = str_contains($ip, ':') ? '6' : '4';
+		$table = "pfB_Permit_v{$v}";
+		$other = $v === '6' ? '2001:db8:1::1' : '192.0.2.1';
+		$clists = ["ipwhitelist{$v}" => [$table => ['base64_idx' => 0, 'data' => [$ip => "{$ip}\r\n", $other => "{$other}\r\n"]]]];
+		$mirror = $this->seedMirror($table, "{$ip}\n{$other}\n");
+		$GLOBALS['pfb_test_core_call'] = $this->core();
+
+		$result = $this->maybeBusy($busy, function () use ($ip, $table, &$clists): array {
+			return pfb_alerts_oracle_delete_ipwhitelist("'{$ip}'", "'{$table}'", $clists);
+		});
+
+		$this->assertTrue($result['pfb_found'], $result['savemsg']);
+		$this->assertSame(base64_encode("{$other}\n"), $GLOBALS['config']['installedpackages']["pfblockernglistsv{$v}"]['config'][0]['custom'] ?? NULL,
+			'the entry must leave the stored customlist, and the other entry stay');
+		$this->assertSame("{$ip}\n{$other}\n", file_get_contents($mirror), 'the alias file is the next Update\'s to change');
+		$this->assertStoredForTheNextUpdate($result['savemsg']);
+	}
+
+	#[DataProvider('settingsChangeProvider')]
+	public function testSuppressingAnAddressStoresTheEntryForTheNextUpdateAndChangesNoTable(string $ip, bool $busy): void
+	{
+		$v6 = str_contains($ip, ':');
+		putenv("PFB_TEST_SHOW_ENTRY={$ip}");	// the live table blocks it: only the next Update may carve it out
+		$clists = [$v6 ? 'ipsuppression_v6' : 'ipsuppression' => ['data' => []]];
+
+		$result = $this->maybeBusy($busy, fn (): array => pfb_alerts_ip_action('addsuppress', $ip, $v6 ? 'pfB_Deny_v6' : 'pfB_Deny_v4', 'note', $clists, $this->core()));
+
+		$this->assertTrue($result['redirect']);
+		$this->assertSame($ip . ($v6 ? '/128' : '/32') . " # note\n", base64_decode(PfbConfig::read($v6 ? 'ip/v6suppression' : 'ip/v4suppression')));
+		$this->assertStoredForTheNextUpdate($result['savemsg']);
+	}
+
+	#[DataProvider('settingsChangeProvider')]
+	public function testPermittingAnAddressStoresTheEntryForTheNextUpdateAndChangesNoTable(string $ip, bool $busy): void
+	{
+		$v = str_contains($ip, ':') ? '6' : '4';
+		$table = "pfB_Whitelist_v{$v}";
+		$other = $v === '6' ? '2001:db8:1::1' : '192.0.2.1';
+		$mirror = $this->seedMirror($table, "{$other}\n");
+		$clists = ["ipwhitelist{$v}" => [$table => ['base64_idx' => 0, 'data' => []]]];
+
+		$result = $this->maybeBusy($busy, fn (): array => pfb_alerts_ip_action('ip_white', $ip, $table, '', $clists, $this->core()));
+
+		$this->assertTrue($result['redirect']);
+		$this->assertSame(base64_encode("{$ip}\n"), $GLOBALS['config']['installedpackages']["pfblockernglistsv{$v}"]['config'][0]['custom'] ?? NULL);
+		$this->assertSame("{$other}\n", file_get_contents($mirror), 'the alias file is the next Update\'s to change');
+		$this->assertStoredForTheNextUpdate($result['savemsg']);
+	}
+
 }
