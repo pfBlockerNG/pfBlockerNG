@@ -83,6 +83,6 @@ func TestGetSettingsSchemaPublishesIngestMaintenanceAndHooksAsReadOnly(t *testin
 		}
 	}
 	if bytes.Count(got.body, []byte(`"readOnly"`)) != 7 {
-		t.Errorf("GetSettingsSchema publishes readOnly %d times, want only for ingest, maintenance, hooks, pfbdns, crowdsec and events", bytes.Count(got.body, []byte(`"readOnly"`)))
+		t.Errorf("GetSettingsSchema publishes readOnly %d times, want only for ingest, maintenance, hooks, pfbdns, crowdsec, events and spoa", bytes.Count(got.body, []byte(`"readOnly"`)))
 	}
 }
