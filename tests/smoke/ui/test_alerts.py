@@ -68,6 +68,22 @@ CFG_IPV4_LISTS = "installedpackages/pfblockernglistsv4/config"
 # CIDR) -- see _ip_unlock_hosts() below. Named in assertion messages.
 IP_UNLOCK_STORE = "Core's temporary IP unlocks"
 
+# Issue #4706, #4770: a suppression or a Permit entry is a setting. The Alerts page stores it, marks it pending (the
+# marker below, which the pending-changes banner reads) and says the next Update applies it; it changes no pf table.
+PENDING_MARKER = "/usr/local/etc/pfb_pending_changes"
+NEXT_UPDATE = "It takes effect at the next Update."
+
+
+def _clear_pending(vm: helpers.SmokeVM) -> None:
+    """Remove the pending-changes marker and fail loudly when it stays (the before-state of a settings change)."""
+    vm.ssh("/bin/rm", "-f", PENDING_MARKER)
+    assert not _pending(vm), f"{PENDING_MARKER} still exists after its removal"
+
+
+def _pending(vm: helpers.SmokeVM) -> bool:
+    """Whether a settings change waits for an Update (the marker pfb_mark_pending_changes() writes)."""
+    return vm.ssh("/bin/sh", "-c", f"test -e {PENDING_MARKER}").returncode == 0
+
 
 @pytest.fixture(autouse=True)
 def _drop_ip_unlocks(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
@@ -471,21 +487,16 @@ def test_addwhitelistdom_exclude_writes_tld_exclusion_and_entry_delete_removes_i
 
 
 # --------------------------------------------------------------------------- #
-# addsuppress (alerts.php addsuppress branch): carve a host (v4 or v6, ANY
-# containing mask) out of whichever live pf table entry blocks it, and add the
-# EXACT host to the correct-family Suppression customlist (ADR-53 §2.1 fork 3 --
-# full rework). Validator: a valid IP (either family) + a non-empty table word,
-# else it exits with a savemsg and writes NOTHING. The retired mechanism only
-# understood a bare host or an EXACT /24 network and refused every other
-# containing mask ("blocked by a CIDR other than /24"); it also had no v6 path
-# at all and wrote the CHOSEN mask's network line (not the exact host) into the
-# customlist.
+# addsuppress (alerts.php addsuppress branch): add the EXACT host (v4 or v6) to
+# the correct-family Suppression customlist. A suppression is a setting (issue
+# #4770): the page changes no pf table, and the next Update carves the host out
+# of whichever entry blocks it (tests/smoke/test_smoke_suppression.py covers
+# that carve). Validator: a valid IP (either family) + a non-empty table word,
+# else it exits with a savemsg and writes NOTHING.
 #
 # We cover: an invalid-IP REJECT (config unchanged); a valid IP with NO live
-# table match, which still writes the exact host (the customlist add is a
-# standing exemption for FUTURE loads, not contingent on today's live snapshot
-# -- ADR-53 §2.1); and, as the headline multi-step scenario, a REAL containing-
-# range carve for both families below.
+# table match, which still writes the exact host; and, for both families, a host
+# a containing range blocks, which the page stores and leaves blocked.
 # --------------------------------------------------------------------------- #
 
 
@@ -604,31 +615,27 @@ def test_alerts_invalid_actions_leave_state_unchanged_and_addsuppress_writes_exa
         helpers.reset(vm)
 
 
-def test_addsuppress_v4_carves_containing_range_and_spares_sibling(
+def test_addsuppress_v4_stores_the_host_for_the_next_update_and_leaves_the_table(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """The "+" carves a host out of a containing /16 (ADR-53 §2.1 fork 3, headline case).
+    """The "+" stores the host's suppression for the next Update and changes no pf table (issue #4770).
 
-    True multi-step transition (CLAUDE.md before/after rule): a local IPv4 feed
-    lists an RFC 2544 benchmarking ``/16`` (``198.18.0.0/16`` -- the retired
-    mechanism could only ever express an exact ``/24`` or a bare host, so this
-    mask was UNSUPPRESSIBLE before this phase) plus a separate sibling entry
-    outside it.
+    True multi-step transition (before/after rule): a local IPv4 feed lists an
+    RFC 2544 benchmarking ``/16`` (``198.18.0.0/16``) plus a separate sibling
+    entry outside it.
 
     * SETUP: inject the feed as a Deny alias; a force IP update settles it.
     * BEFORE: the target host AND the sibling both match the live pf table
       (``pfctl -T test``); the target's exact-host entry is absent from
-      ``v4suppression``.
+      ``v4suppression``; nothing is pending.
     * WHEN: the "+" (``addsuppress``) is driven for the target host only.
-    * THEN: the target no longer matches the table (the containing ``/16`` was
-      carved into covering CIDRs and re-added minus the hole -- never a
-      254-host explosion, never the old refusal); the sibling -- a distinct
-      feed entry entirely outside the hole -- still matches; ``v4suppression``
-      gained the EXACT ``ip/32`` host line.
+    * THEN: ``v4suppression`` gained the EXACT ``ip/32`` host line, the change
+      is pending, and the page says the next Update applies it; the live table
+      still blocks the target and the sibling.
 
-    Teardown drops the injected list + derived pf state (``helpers.reset``) and
-    restores ``v4suppression`` to its original value.
+    Teardown drops the injected list + derived pf state (``helpers.reset``),
+    the pending marker, and restores ``v4suppression`` to its original value.
     """
     vm = smoke_vm
     target = "198.18.5.9"  # inside 198.18.0.0/16
@@ -656,28 +663,25 @@ def test_addsuppress_v4_carves_containing_range_and_spares_sibling(
             f"{host_entry} already in v4suppression before the test"
         )
 
+        _clear_pending(vm)
+
         # WHEN: drive the "+" for the target host against the containing-/16 table.
         resp = _post_action(webui, {"addsuppress": "true", "ip": target, "table": table})
         assert not looks_like_login_page(resp.text), "addsuppress POST returned the login form (session lost)"
 
-        # THEN: the target no longer matches (carved out of the /16); the
-        # sibling -- a separate feed entry entirely outside the hole -- is untouched.
-        matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
-        assert not matched, (
-            f"{target} still matches pf table {table} after addsuppress -- the live punch did not take "
-            f"effect; pfctl said: {raw!r}"
-        )
-        matched, raw = helpers.pfctl_table_test_raw(vm, table, sibling)
-        assert matched, (
-            f"{sibling} no longer matches pf table {table} after addsuppress -- an unrelated entry was "
-            f"punched; pfctl said: {raw!r}"
-        )
-
-        # THEN: v4suppression gained the EXACT host -- never a 254-host
-        # explosion or the retired {ip}/24 shape, any containing mask.
+        # THEN: v4suppression gained the EXACT host, pending for the next Update ...
         assert host_entry in _suppression_entries(vm, CFG_V4SUPPRESSION), (
             f"{host_entry} not written to v4suppression after addsuppress"
         )
+        assert _pending(vm), f"addsuppress did not mark the change pending ({PENDING_MARKER} absent)"
+        assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after addsuppress"
+        # ... and the page changed no table: both addresses still match it.
+        for address in (target, sibling):
+            matched, raw = helpers.pfctl_table_test_raw(vm, table, address)
+            assert matched, (
+                f"{address} no longer matches pf table {table} after addsuppress -- the page changed the "
+                f"live table, which only the next Update may do; pfctl said: {raw!r}"
+            )
     finally:
         helpers.php_eval(
             vm,
@@ -685,22 +689,22 @@ def test_addsuppress_v4_carves_containing_range_and_spares_sibling(
             "write_config('pfBlockerNG smoke: restore v4suppression');\n"
             "echo 'OK';",
         )
+        vm.ssh("/bin/rm", "-f", PENDING_MARKER)
         helpers.reset(vm)
 
 
-def test_addsuppress_v6_carves_containing_range_and_spares_sibling(
+def test_addsuppress_v6_stores_the_host_for_the_next_update_and_leaves_the_table(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """The "+" carves a v6 host out of a containing /64 -- v6 was NEVER punchable before.
+    """The "+" stores a v6 host's suppression for the next Update and changes no pf table (issue #4770).
 
     Same multi-step shape as the v4 case above, over the ``v6suppression``
     node: an RFC 3849 documentation ``/64`` (``2001:db8:18:1::/64``) feed plus a
-    sibling entry in a SEPARATE ``/64``. Before Phase 8, ``v6suppression`` had
-    no live-punch path at all (the retired mechanism was v4-only). BEFORE both
-    addresses match the live table; the "+" carves ONLY the target out (the
-    sibling, a distinct feed entry, is untouched); ``v6suppression`` gains the
-    exact ``ip/128`` host line. Teardown mirrors the v4 case.
+    sibling entry in a SEPARATE ``/64``. BEFORE both addresses match the live
+    table and nothing is pending; the "+" stores the exact ``ip/128`` host line
+    in ``v6suppression``, marks it pending and says the next Update applies it,
+    while both addresses still match the table. Teardown mirrors the v4 case.
     """
     vm = smoke_vm
     target = "2001:db8:18:1::42"  # inside 2001:db8:18:1::/64
@@ -726,22 +730,22 @@ def test_addsuppress_v6_carves_containing_range_and_spares_sibling(
             f"{host_entry} already in v6suppression before the test"
         )
 
+        _clear_pending(vm)
+
         resp = _post_action(webui, {"addsuppress": "true", "ip": target, "table": table})
         assert not looks_like_login_page(resp.text), "addsuppress POST returned the login form (session lost)"
 
-        matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
-        assert not matched, (
-            f"{target} still matches pf table {table} after addsuppress -- the live punch did not take "
-            f"effect; pfctl said: {raw!r}"
-        )
-        matched, raw = helpers.pfctl_table_test_raw(vm, table, sibling)
-        assert matched, (
-            f"{sibling} no longer matches pf table {table} after addsuppress -- an unrelated entry was "
-            f"punched; pfctl said: {raw!r}"
-        )
         assert host_entry in _suppression_entries(vm, CFG_V6SUPPRESSION), (
             f"{host_entry} not written to v6suppression after addsuppress"
         )
+        assert _pending(vm), f"addsuppress did not mark the change pending ({PENDING_MARKER} absent)"
+        assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after addsuppress"
+        for address in (target, sibling):
+            matched, raw = helpers.pfctl_table_test_raw(vm, table, address)
+            assert matched, (
+                f"{address} no longer matches pf table {table} after addsuppress -- the page changed the "
+                f"live table, which only the next Update may do; pfctl said: {raw!r}"
+            )
     finally:
         helpers.php_eval(
             vm,
@@ -749,6 +753,7 @@ def test_addsuppress_v6_carves_containing_range_and_spares_sibling(
             "write_config('pfBlockerNG smoke: restore v6suppression');\n"
             "echo 'OK';",
         )
+        vm.ssh("/bin/rm", "-f", PENDING_MARKER)
         helpers.reset(vm)
 
 
@@ -766,8 +771,7 @@ def test_addsuppress_v4_already_covered_by_broader_entry_skips_duplicate(
     exact-match-only dedup would miss it): clicking "+" must (1) leave
     v4suppression WITHOUT a new exact host_line for the target -- only the
     pre-existing broader entry remains; (2) surface the "already covered by an
-    existing ... Suppression entry" savemsg; (3) still perform the live
-    pf-table punch (unconditional, unaffected by this dedup check).
+    existing ... Suppression entry" savemsg.
     """
     vm = smoke_vm
     target = "198.18.9.20"  # inside the broader /20 below
@@ -795,8 +799,7 @@ def test_addsuppress_v4_already_covered_by_broader_entry_skips_duplicate(
         )
 
         # BEFORE: the target still matches the live table (the broader
-        # suppression entry is config-only until this point -- no reload ran
-        # since it was seeded).
+        # suppression entry is config-only: no Update ran since it was seeded).
         members = helpers.pfctl_table_members(vm, table)
         assert members, f"pf table {table} never populated after the settling update"
         matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
@@ -832,24 +835,22 @@ def test_addsuppress_v4_already_covered_by_broader_entry_skips_duplicate(
 
 
 # --------------------------------------------------------------------------- #
-# entry_delete=delete_ip (alerts.php:1330 -- issue #422, ADR-53 parity follow-up):
-# un-suppress a customlist entry and restore the live block. Before this fix the
-# handler only recognised an exact '/32' customlist key or a containing '/24' --
-# any OTHER mask (e.g. a manually-added /28) made the lookup miss entirely (the
-# handler replied "not found", touching neither the customlist nor the pf table),
-# and the entry_delete VALIDATION GATE itself was PFB_FILTER_IPV4, so an IPv6
-# domain was rejected before ever reaching the handler. pfb_ip_suppressed_match()
-# (longest-prefix, any mask, either family) fixes both: it resolves the ALERTED
-# HOST to its covering customlist entry, removes that entry, and re-adds it to
-# the live pf table -- restoring exactly the coverage it had carved out.
+# entry_delete=delete_ip (issue #422): un-suppress a customlist entry. Before
+# #422 the handler only recognised an exact '/32' customlist key or a containing
+# '/24' -- any OTHER mask (e.g. a manually-added /28) made the lookup miss -- and
+# the entry_delete VALIDATION GATE was PFB_FILTER_IPV4, so an IPv6 domain was
+# rejected. pfb_ip_suppressed_match() (longest-prefix, any mask, either family)
+# resolves the ALERTED HOST to its covering customlist entry and removes it. A
+# suppression is a setting (issue #4706): the next Update restores the block, and
+# the page changes no pf table itself.
 # --------------------------------------------------------------------------- #
 
 
-def test_delete_ip_v4_unsuppresses_broader_entry_and_restores_block(
+def test_delete_ip_v4_unsuppresses_broader_entry_for_the_next_update(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """entry_delete=delete_ip un-suppresses a BROADER (/28) v4 entry, restoring the block.
+    """entry_delete=delete_ip removes a BROADER (/28) v4 entry; the next Update restores the block.
 
     Before #422 the handler only understood an exact '/32' or a containing '/24'
     customlist key -- a manually-added /28 (or any other mask) made the lookup
@@ -862,8 +863,9 @@ def test_delete_ip_v4_unsuppresses_broader_entry_and_restores_block(
     '198.51.100.0/28' covering the host that will be "deleted".
     When: entry_delete=delete_ip is posted for the ALERTED HOST (not the
     customlist entry itself -- the handler must resolve host -> covering /28).
-    Then: the /28 entry is gone from v4suppression, and the host now matches the
-    pf table (the removed entry was re-added, restoring the block it carved out).
+    Then: the /28 entry is gone from v4suppression, the change is pending and
+    the page says the next Update applies it; the host still does not match the
+    pf table, which only the next Update changes.
     """
     vm = smoke_vm
     target = "198.51.100.5"  # inside the /28 hole below (RFC 5737 TEST-NET-2)
@@ -901,22 +903,25 @@ def test_delete_ip_v4_unsuppresses_broader_entry_and_restores_block(
             f"{target} unexpectedly matches pf table {table} before the un-suppress; pfctl said: {raw!r}"
         )
 
+        _clear_pending(vm)
+
         # WHEN: entry_delete=delete_ip for the ALERTED HOST -- the handler must
         # resolve host -> covering /28 itself via pfb_ip_suppressed_match().
         resp = _post_action(webui, {"entry_delete": "delete_ip", "domain": target, "table": table})
         assert not looks_like_login_page(resp.text), "delete_ip POST returned the login form (session lost)"
 
-        # THEN: the /28 entry is gone from v4suppression ...
+        # THEN: the /28 entry is gone from v4suppression, pending for the next Update ...
         entries = _suppression_entries(vm, CFG_V4SUPPRESSION)
         assert supp_entry not in entries, (
             f"{supp_entry} still present in v4suppression after entry_delete=delete_ip; entries={entries}"
         )
-        # ... and the host now matches the pf table again -- the removed entry
-        # was re-added, restoring exactly the block it had carved out.
+        assert _pending(vm), f"delete_ip did not mark the change pending ({PENDING_MARKER} absent)"
+        assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after delete_ip"
+        # ... and the page changed no table: the host is still not in it.
         matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
-        assert matched, (
-            f"{target} does not match pf table {table} after un-suppressing the covering /28 -- "
-            f"the block was not restored; pfctl said: {raw!r}"
+        assert not matched, (
+            f"{target} matches pf table {table} after delete_ip -- the page changed the live table, "
+            f"which only the next Update may do; pfctl said: {raw!r}"
         )
     finally:
         helpers.php_eval(
@@ -925,26 +930,26 @@ def test_delete_ip_v4_unsuppresses_broader_entry_and_restores_block(
             "write_config('pfBlockerNG smoke: restore v4suppression');\n"
             "echo 'OK';",
         )
+        vm.ssh("/bin/rm", "-f", PENDING_MARKER)
         helpers.reset(vm)
 
 
-def test_delete_ip_v6_unsuppresses_entry_and_restores_block(
+def test_delete_ip_v6_unsuppresses_entry_for_the_next_update(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """entry_delete=delete_ip un-suppresses a v6 entry -- IPv6 was REJECTED before #422.
+    """entry_delete=delete_ip removes a v6 entry -- IPv6 was REJECTED before #422.
 
     Before #422 the entry_delete VALIDATION GATE was PFB_FILTER_IPV4, so ANY IPv6
     domain was rejected outright (a savemsg, no config write) before ever reaching
-    the delete_ip handler -- there was no v6 branch at all. The gate is now
-    PFB_FILTER_IP (both families), and the handler routes an IPv6 host through
-    v6suppression + ``pfctl -t <table> -T add``.
+    the delete_ip handler. The gate is now PFB_FILTER_IP (both families).
 
     Given: a live Deny v6 pf table, plus a manually-seeded v6suppression entry
     '2001:db8:aa::/64' covering the host that will be "deleted".
     When: entry_delete=delete_ip is posted for the host.
-    Then: the /64 entry is gone from v6suppression, and the host now matches the
-    pf table again (the block is restored).
+    Then: the /64 entry is gone from v6suppression, the change is pending and the
+    page says the next Update applies it; the host still does not match the pf
+    table.
     """
     vm = smoke_vm
     target = "2001:db8:aa::5"  # inside the suppressed /64 (RFC 3849)
@@ -983,19 +988,23 @@ def test_delete_ip_v6_unsuppresses_entry_and_restores_block(
         # WHEN: entry_delete=delete_ip for the IPv6 host -- REJECTED outright
         # before #422 (PFB_FILTER_IPV4 gate), so this POST alone is part of the
         # regression this test pins.
+        _clear_pending(vm)
+
         resp = _post_action(webui, {"entry_delete": "delete_ip", "domain": target, "table": table})
         assert not looks_like_login_page(resp.text), "delete_ip POST returned the login form (session lost)"
 
-        # THEN: the /64 entry is gone from v6suppression ...
+        # THEN: the /64 entry is gone from v6suppression, pending for the next Update ...
         entries = _suppression_entries(vm, CFG_V6SUPPRESSION)
         assert supp_entry not in entries, (
             f"{supp_entry} still present in v6suppression after entry_delete=delete_ip; entries={entries}"
         )
-        # ... and the host now matches the pf table again.
+        assert _pending(vm), f"delete_ip did not mark the change pending ({PENDING_MARKER} absent)"
+        assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after delete_ip"
+        # ... and the page changed no table: the host is still not in it.
         matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
-        assert matched, (
-            f"{target} does not match pf table {table} after un-suppressing the covering /64 -- "
-            f"the block was not restored; pfctl said: {raw!r}"
+        assert not matched, (
+            f"{target} matches pf table {table} after delete_ip -- the page changed the live table, "
+            f"which only the next Update may do; pfctl said: {raw!r}"
         )
     finally:
         helpers.php_eval(
@@ -1004,37 +1013,40 @@ def test_delete_ip_v6_unsuppresses_entry_and_restores_block(
             "write_config('pfBlockerNG smoke: restore v6suppression');\n"
             "echo 'OK';",
         )
+        vm.ssh("/bin/rm", "-f", PENDING_MARKER)
         helpers.reset(vm)
 
 
 # --------------------------------------------------------------------------- #
-# entry_delete=delete_ipwhitelist: failed or missing Permit deletes must not
-# mutate persisted state.
+# ip_white and entry_delete=delete_ipwhitelist: a Permit entry is a setting
+# (issue #4706, #4770). Adding or removing one stores the alias's customlist for
+# the next Update; the page changes no pf table. A missing entry writes nothing.
 # --------------------------------------------------------------------------- #
 
 
-def test_delete_ipwhitelist_noop_paths_skip_config_write(
+def test_permit_add_and_delete_store_the_change_for_the_next_update_and_change_no_table(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """Failed and missing Permit deletes must not persist a config change.
+    """Adding and removing a Permit entry store the customlist for the next Update and change no pf table.
 
-    Scenario: fail-closed store/table consistency for entry_delete=delete_ipwhitelist.
+    Scenario: a Permit entry is a setting (issue #4706, #4770).
 
-    Given: a Permit v4 alias (``Wl1505``) whose only customlist host is
-    ``192.0.2.150``, and NO update/reload has ever run for it -- so its pf
-    table ``pfB_Wl1505_v4`` genuinely does not exist on the box, and
-    ``pfctl -t pfB_Wl1505_v4 -T delete`` fails with "Table does not exist"
-    (the non-kill-op failure class ``pfb_pfctl_op_failed()`` documents).
-    When: ``entry_delete=delete_ipwhitelist`` is posted for that host.
-    Then: (1) the failure savemsg is surfaced, (2) the alias's customlist
-    STILL holds the host -- the config write never ran, and (3) deleting a
-    different host absent from the customlist leaves the raw config.xml
-    unchanged.
+    Given: a Permit v4 alias (``Wl4706``) whose only customlist host is
+    ``192.0.2.150``, and NO Update has ever run for it -- so its pf table
+    ``pfB_Wl4706_v4`` does not exist on the box -- and nothing pending.
+    When: ``ip_white`` adds ``192.0.2.152`` to it.
+    Then: the customlist holds both hosts, the change is pending, the page says
+    the next Update applies it, and the table still does not exist.
+    When: ``entry_delete=delete_ipwhitelist`` removes ``192.0.2.150``.
+    Then: the customlist holds only ``192.0.2.152``, the change is pending, the
+    page says so, and the table still does not exist.
+    Finally: deleting a host absent from the customlist leaves config.xml unchanged.
     """
     vm = smoke_vm
     host = "192.0.2.150"  # RFC 5737 TEST-NET-1 -- unused elsewhere in this module
-    aliasname = "Wl1505"
+    added = "192.0.2.152"
+    aliasname = "Wl4706"
     table = f"pfB_{aliasname}_v4"
 
     rowid = _free_list_rowid(vm, CFG_IPV4_LISTS)
@@ -1050,39 +1062,46 @@ def test_delete_ipwhitelist_noop_paths_skip_config_write(
         setup_result = helpers.php_eval(
             vm,
             f"config_set_path({helpers._php_str(base)}, {helpers._php_kv_array(permit_row)});\n"
-            "write_config('pfBlockerNG smoke: seed #1505 delete_ipwhitelist pfctl-failure Permit alias');\n"
+            "write_config('pfBlockerNG smoke: seed #4706 Permit alias');\n"
             "echo 'OK';",
         )
         assert setup_result.returncode == 0 and "OK" in setup_result.stdout, (
             f"Failed to seed the Permit alias row: rc={setup_result.returncode}, stdout={setup_result.stdout!r}"
         )
 
-        # GIVEN: the seeded customlist already holds the host ...
+        # GIVEN: the seeded customlist holds the host, the table was never built, and nothing is pending.
         entries = _suppression_entries(vm, custom_path)
-        assert host in entries, f"{host} not present in the seeded {table} customlist before the delete POST: {entries}"
-        # ... and the pf table genuinely does not exist (no update/reload ever ran for it).
+        assert entries == {host}, f"the seeded {table} customlist is not {{{host}}} before the add: {entries}"
         tables = helpers.pfctl_tables(vm)
-        assert table not in tables, f"{table} unexpectedly already exists on the box before the delete POST: {tables}"
+        assert table not in tables, f"{table} unexpectedly already exists on the box before the add: {tables}"
+        _clear_pending(vm)
 
-        # WHEN: entry_delete=delete_ipwhitelist for the host -- the checked
-        # pfctl delete must fail against the never-built table.
+        # WHEN: ip_white adds a second host.
+        resp = _post_action(webui, {"ip_white": "true", "ip": added, "table": table})
+        assert not looks_like_login_page(resp.text), "ip_white POST returned the login form (session lost)"
+
+        # THEN: stored and pending for the next Update; no table was made or changed.
+        entries = _suppression_entries(vm, custom_path)
+        assert entries == {host, added}, f"the {table} customlist is not {{{host}, {added}}} after ip_white: {entries}"
+        assert _pending(vm), f"ip_white did not mark the change pending ({PENDING_MARKER} absent)"
+        assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after ip_white"
+        tables = helpers.pfctl_tables(vm)
+        assert table not in tables, f"ip_white changed pf: {table} exists after the add: {tables}"
+        _clear_pending(vm)
+
+        # WHEN: entry_delete=delete_ipwhitelist removes the first host.
         resp = _post_action(webui, {"entry_delete": "delete_ipwhitelist", "domain": host, "table": table})
         assert not looks_like_login_page(resp.text), "delete_ipwhitelist POST returned the login form (session lost)"
 
-        # THEN (1): the failure savemsg is surfaced (pfblockerng_alerts.php:1430).
-        for marker in ("failed [", "customlist entry was kept"):
-            assert marker in resp.text, (
-                f"expected the pfctl-failure savemsg fragment {marker!r} after a failed delete_ipwhitelist POST; "
-                f"response body did not contain it"
-            )
+        # THEN: stored and pending for the next Update; still no table.
+        entries = _suppression_entries(vm, custom_path)
+        assert entries == {added}, f"the {table} customlist is not {{{added}}} after delete_ipwhitelist: {entries}"
+        assert _pending(vm), f"delete_ipwhitelist did not mark the change pending ({PENDING_MARKER} absent)"
+        assert NEXT_UPDATE in resp.text, f"the page did not say {NEXT_UPDATE!r} after delete_ipwhitelist"
+        tables = helpers.pfctl_tables(vm)
+        assert table not in tables, f"delete_ipwhitelist changed pf: {table} exists after the delete: {tables}"
 
-        # THEN (2): the customlist entry was KEPT -- no config_set_path ran.
-        entries_after = _suppression_entries(vm, custom_path)
-        assert host in entries_after, (
-            f"{host} was dropped from the {table} customlist despite the pfctl delete failing; entries={entries_after}"
-        )
-
-        # THEN (3): a missing entry is also a no-op -- no write_config revision.
+        # FINALLY: a missing entry is a no-op -- no write_config revision.
         missing_host = "192.0.2.151"
         config_before = _config_sha256(vm)
         resp = _post_action(webui, {"entry_delete": "delete_ipwhitelist", "domain": missing_host, "table": table})
@@ -1092,6 +1111,7 @@ def test_delete_ipwhitelist_noop_paths_skip_config_write(
         assert config_after == config_before, "missing Permit entry unexpectedly created a config.xml revision"
     finally:
         _del_list_row(vm, CFG_IPV4_LISTS, rowid)
+        vm.ssh("/bin/rm", "-f", PENDING_MARKER)
 
 
 # --------------------------------------------------------------------------- #
