@@ -1123,7 +1123,7 @@ def test_delete_ipwhitelist_has_core_take_the_entry_out_of_the_table_and_its_ali
         out = helpers.php_eval(vm, f"echo @file_get_contents({helpers._php_str(alias_file)});").stdout
         return {line.strip() for line in out.splitlines() if line.strip()}
 
-    helpers.inject(vm, spec)
+    helpers.inject_ip_lists(vm, [spec])  # inject() writes no Custom List
     helpers.reload(vm, "updateip")
     helpers.apply_filter_sync(vm)
     try:
