@@ -792,7 +792,7 @@ $section->addInput(new Form_Input(
 	'text',
 	$pconfig['spoa_listen'] ?: PFB_CORE_SPOA_DEFAULT_LISTEN,
 	['placeholder' => PFB_CORE_SPOA_DEFAULT_LISTEN]
-))->setHelp('Default: <strong>127.0.0.1:10090</strong> (works with pfSense HAProxy\'s default <code>/var/empty</code> chroot). '
+))->setHelp('Default: <strong>127.0.0.1:10090</strong> (works with pfSense HAProxy\'s default <code>/tmp/haproxy_chroot</code> chroot). '
 	. 'Accepts <code>127.0.0.1:&lt;port&gt;</code>, <code>[::1]:&lt;port&gt;</code>, or <code>unix:/abs/path/to/spoa.sock</code>.');
 
 $section->addInput(new Form_Input(
@@ -813,13 +813,9 @@ $spoaSnippets = pfb_spoa_haproxy_snippets(
 	(string) PfbConfig::read('crowdsec/appsec_timeout') ?: PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT,
 	(string) PfbConfig::read('crowdsec/appsec_failure_action') ?: 'passthrough'
 );
-$section->addInput(new Form_StaticText(
-	gettext('HAProxy SPOE Snippet'),
-	'<p>Copy into HAProxy\'s SPOE engine config (<code>/var/etc/haproxy/spoe-pfb.conf</code>) and frontend/backend settings:</p>'
-	. '<pre style="max-height:240px;overflow:auto;">'
-	. htmlspecialchars($spoaSnippets['spoe'] . "\n\n" . $spoaSnippets['haproxy_backend'] . "\n\n" . $spoaSnippets['haproxy_frontend'], ENT_QUOTES, 'UTF-8')
-	. '</pre>'
-));
+foreach (pfb_spoa_haproxy_snippet_fields($spoaSnippets) as $title => $html) {
+	$section->addInput(new Form_StaticText($title, $html));
+}
 $form->add($section);
 
 print_callout('<p>Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. If an <strong>Automatic Apply Window</strong> is set on <strong>General</strong>, changes wait for that window. To apply them now, open <strong>Update</strong> and use <strong>Run Now</strong>.</p>');

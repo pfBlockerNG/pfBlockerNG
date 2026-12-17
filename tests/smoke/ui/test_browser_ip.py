@@ -286,3 +286,31 @@ def test_delta_batch_hidden_when_apply_mode_is_replace(
     mode.select_option("delta")
     page.evaluate("$('#pfb_alias_delta_mode').trigger('change')")
     expect(batch).to_be_visible(timeout=JS_TIMEOUT_MS)
+
+
+def test_spoa_snippet_copy_buttons_copy_only_their_field(
+    browser_page: Page,
+    webui: WebUI,
+    screenshot_dir: Path,
+) -> None:
+    """Each HAProxy snippet's Copy button copies that field's text alone (#4387)."""
+    page = browser_page
+    _open(page, webui, IP_PAGE)
+    _expand_section(page, "ip_spoa")
+
+    fields = page.locator("textarea.pfb-spoa-snippet")
+    expect(fields).to_have_count(3, timeout=JS_TIMEOUT_MS)
+    page.evaluate(
+        "document.addEventListener('copy', () => { window.pfbCopied = document.activeElement.value.substring("
+        "document.activeElement.selectionStart, document.activeElement.selectionEnd); })"
+    )
+    for index, first_line in enumerate(("[pfb]", "backend be_pfb_spoa", "# ")):
+        field = fields.nth(index)
+        button = field.locator("xpath=following-sibling::button")
+        expect(button).to_have_text("Copy")
+        button.click()
+        expect(button).to_have_text("Copied")
+        copied = page.evaluate("window.pfbCopied")
+        assert copied == field.input_value(), f"snippet {index}: copied {copied!r}"
+        assert copied.startswith(first_line), f"snippet {index}: {copied!r}"
+    _shot(page, screenshot_dir, "ip_spoa_snippets")

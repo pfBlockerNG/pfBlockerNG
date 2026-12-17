@@ -22,6 +22,8 @@
 // HAProxy SPOP (SPOA) helpers: listen-address validation, AppSec duration validation, and HAProxy snippet generation (#4309).
 
 const PFB_CORE_SPOA_DEFAULT_LISTEN = '127.0.0.1:10090';
+// Not under /var/etc/haproxy: pfSense's HAProxy package deletes that directory each time it writes its configuration (#4387).
+const PFB_SPOA_HAPROXY_SPOE_FILE = '/usr/local/etc/spoe-pfb.conf';
 const PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT = '500ms';
 const PFB_CROWDSEC_APPSEC_FAILURE_ACTIONS = ['passthrough', 'deny'];
 
@@ -143,7 +145,7 @@ function pfb_spoa_haproxy_snippets(
 	$spoe = <<<EOF
 [pfb]
 spoe-agent pfb-agent
-    messages pfb-check
+    groups pfb-check
     option var-prefix pfb
     option set-on-error error
     timeout hello      100ms
@@ -171,13 +173,16 @@ EOF;
 		? "\nhttp-request deny deny_status 403 if { var(txn.pfb.error) -m found }"
 		: '';
 
+	// pfSense's HAProxy package writes the GUI's ACLs after "Advanced pass thru": this text may name only ACLs it declares
+	$spoeFile = PFB_SPOA_HAPROXY_SPOE_FILE;
 	$frontend = <<<EOF
-# Attach the SPOE engine in your frontend:
-filter spoe engine pfb config /var/etc/haproxy/spoe-pfb.conf
+# Behind Cloudflare, check the client and not the proxy: put Cloudflare's ranges in the acl and uncomment both lines.
+#acl pfb_cloudflare src 192.0.2.0/24 2001:db8::/32
+#http-request set-src req.hdr_ip(CF-Connecting-IP) if pfb_cloudflare
 
 # One exchange answers pfBlockerNG's IP lists and CrowdSec; pfBlockerNG's deny comes first:
-http-request set-src req.hdr_ip(CF-Connecting-IP) if from_cloudflare
-http-request send-spoe-group pfb pfb-check if !from_trusted_subnets
+filter spoe engine pfb config {$spoeFile}
+http-request send-spoe-group pfb pfb-check
 http-request deny deny_status 403 if { var(txn.pfb.blocked) -m bool }
 http-request deny deny_status 403 if { var(txn.pfb.crowdsec.remediation) -m str ban }{$failClosedLine}
 EOF;
@@ -187,4 +192,33 @@ EOF;
 		'haproxy_backend'  => $backend,
 		'haproxy_frontend' => $frontend,
 	];
+}
+
+/**
+ * The snippets as read-only fields, one per place its text goes, each with a Copy button. The textareas have no name, so Save
+ * does not submit them. execCommand, because navigator.clipboard is missing when the GUI is served over plain HTTP.
+ *
+ * @param array{spoe: string, haproxy_backend: string, haproxy_frontend: string} $snippets
+ * @return array<string, string> field title => HTML
+ */
+function pfb_spoa_haproxy_snippet_fields(array $snippets): array {
+	$fields = [];
+	foreach ([
+		'spoe'             => [gettext('HAProxy SPOE file'), sprintf(gettext('Save as %s, with <strong>Diagnostics &gt; Edit File</strong> '
+		    . 'or the <strong>Filer</strong> package (Filer also keeps it in the configuration backup). Do this first.'),
+		    '<code>' . PFB_SPOA_HAPROXY_SPOE_FILE . '</code>')],
+		'haproxy_backend'  => [gettext('HAProxy backend'), gettext('Add to <strong>Services &gt; HAProxy &gt; Settings &gt; '
+		    . 'Global Advanced pass thru &gt; Custom options</strong>.')],
+		'haproxy_frontend' => [gettext('HAProxy frontend'), gettext('Add to <strong>Services &gt; HAProxy &gt; Frontend &gt; Edit &gt; '
+		    . 'Advanced pass thru</strong> of each HTTP frontend to protect.')],
+	] as $key => [$title, $where]) {
+		$fields[$title] = '<p>' . $where . '</p>'
+		    . '<textarea class="form-control pfb-spoa-snippet" style="font-family:monospace;" wrap="off" readonly rows="'
+		    . (substr_count($snippets[$key], "\n") + 2) . '" aria-label="' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '">'
+		    . htmlspecialchars($snippets[$key], ENT_QUOTES, 'UTF-8') . '</textarea>'
+		    . '<button type="button" class="btn btn-sm btn-info" onclick="this.previousElementSibling.select(); '
+		    . 'if (document.execCommand(\'copy\')) { this.textContent = this.dataset.copied; }" data-copied="'
+		    . htmlspecialchars(gettext('Copied'), ENT_QUOTES, 'UTF-8') . '">' . gettext('Copy') . '</button>';
+	}
+	return $fields;
 }

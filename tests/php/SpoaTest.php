@@ -62,6 +62,54 @@ final class SpoaTest extends TestCase
 		$this->assertStringContainsString('var(txn.pfb.error) -m found', $unixAppSec['haproxy_frontend']);
 	}
 
+	/**
+	 * #4387: HAProxy refused the generated text: send-spoe-group needs the agent to list the group, and every named ACL must be
+	 * declared in the pasted text itself (pfSense's HAProxy package writes the GUI's ACLs after "Advanced pass thru").
+	 */
+	public function testHaproxySnippetNamesOnlyWhatItDeclares(): void
+	{
+		foreach ([pfb_spoa_haproxy_snippets(), pfb_spoa_haproxy_snippets('127.0.0.1:10090', TRUE, '2s', 'deny')] as $snippets) {
+			$this->assertSame(1, preg_match('/^spoe-agent .*\n(?:    .*\n)*/m', $snippets['spoe'], $agent), $snippets['spoe']);
+			$this->assertMatchesRegularExpression('/^    groups pfb-check$/m', $agent[0]);
+			$this->assertStringNotContainsString('messages ', $agent[0], 'a message without an event is served through its group only');
+
+			$active = preg_replace('/^#.*\n?/m', '', $snippets['haproxy_frontend']);
+			$this->assertStringContainsString("http-request send-spoe-group pfb pfb-check\n", (string) $active);
+			$this->assertDoesNotMatchRegularExpression('/ (?:if|unless) (?!\{ )/', (string) $active, 'a named ACL that nothing declares');
+		}
+	}
+
+	/** #4387: pfSense's HAProxy package deletes /var/etc/haproxy each time it writes its configuration. */
+	public function testHaproxySpoeFileIsOutsideTheDirectoryHaproxyDeletes(): void
+	{
+		$this->assertSame('/usr/local/etc/spoe-pfb.conf', PFB_SPOA_HAPROXY_SPOE_FILE);
+		$this->assertStringContainsString(
+			"filter spoe engine pfb config /usr/local/etc/spoe-pfb.conf\n",
+			pfb_spoa_haproxy_snippets()['haproxy_frontend']
+		);
+	}
+
+	/** One read-only field with its own Copy button per destination, each naming where its text goes; none is submitted on Save. */
+	public function testHaproxySnippetFieldsSeparateTheDestinations(): void
+	{
+		$snippets = pfb_spoa_haproxy_snippets('127.0.0.1:10090', TRUE, '2s', 'deny');
+		$fields = array_values(pfb_spoa_haproxy_snippet_fields($snippets));
+		$destinations = [
+			['spoe', '/usr/local/etc/spoe-pfb.conf'],
+			['haproxy_backend', 'Global Advanced pass thru'],
+			['haproxy_frontend', 'Frontend'],
+		];
+		$this->assertCount(count($destinations), $fields);
+		foreach ($destinations as $i => [$key, $where]) {
+			$this->assertSame(1, preg_match('~^(.*?)<textarea ([^>]*)>(.*)</textarea>(.*)$~s', $fields[$i], $m), $fields[$i]);
+			$this->assertStringContainsString($where, $m[1]);
+			$this->assertStringContainsString('readonly', $m[2]);
+			$this->assertStringNotContainsString('name=', $m[2]);
+			$this->assertSame($snippets[$key], html_entity_decode($m[3], ENT_QUOTES, 'UTF-8'));
+			$this->assertStringContainsString('<button type="button"', $m[4]);
+		}
+	}
+
 	public function testCrowdsecValidateKeepsSpoaAndAppsec(): void
 	{
 		$post = [

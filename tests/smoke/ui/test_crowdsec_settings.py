@@ -129,6 +129,9 @@ def test_the_form_offers_every_setting_and_never_renders_the_stored_key(
     assert html.count("spoe-agent ") == 1 and "spoe-agent pfb-agent" in html, "the page renders the one SPOE agent"
     assert f"server pfb-core {_spoa_listen(crowdsec)} check" in html, "the snippet names the IP page's listen address"
     assert "var(txn.pfb.crowdsec.remediation) -m str ban" in html, "CrowdSec's variables are txn.pfb.crowdsec.*"
+    # #4387: one field per destination, and no path in the directory the HAProxy package deletes
+    assert html.count('class="form-control pfb-spoa-snippet"') == 3, "expected three separate HAProxy snippet fields"
+    assert "/var/etc/haproxy" not in html, "the SPOE file is in the directory the HAProxy package deletes"
     assert re.search(r'<select[^>]*name="rules_interfaces\[\]"[^>]*multiple', html), "no interface multi-select"
     assert fields["log_level"] == "info", f"the log level defaults to info, got {fields['log_level']!r}"
     # A browser submits a checkbox only when it is checked: the D2 defaults

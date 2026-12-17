@@ -205,13 +205,9 @@ $snippets = pfb_spoa_haproxy_snippets(
 	($pconfig['appsec_timeout'] ?? '') !== '' ? (string) $pconfig['appsec_timeout'] : PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT,
 	($pconfig['appsec_failure_action'] ?? '') !== '' ? (string) $pconfig['appsec_failure_action'] : 'passthrough'
 );
-$section->addInput(new Form_StaticText(
-	gettext('HAProxy SPOE Snippet'),
-	'<p>Copy into HAProxy\'s SPOE engine config (<code>/var/etc/haproxy/spoe-pfb.conf</code>) and frontend/backend settings:</p>'
-	. '<pre style="max-height:240px;overflow:auto;">'
-	. htmlspecialchars($snippets['spoe'] . "\n\n" . $snippets['haproxy_backend'] . "\n\n" . $snippets['haproxy_frontend'], ENT_QUOTES, 'UTF-8')
-	. '</pre>'
-));
+foreach (pfb_spoa_haproxy_snippet_fields($snippets) as $title => $html) {
+	$section->addInput(new Form_StaticText($title, $html));
+}
 $form->add($section);
 
 print($form);

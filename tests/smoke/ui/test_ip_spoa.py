@@ -66,6 +66,10 @@ def test_ip_spoa_controls_and_snippet_render(webui: WebUI) -> None:
     # #4303 slice D: one agent answers pfBlockerNG's lists and CrowdSec, CrowdSec's variables under txn.pfb
     assert html.count("spoe-agent ") == 1 and "spoe-agent pfb-agent" in html, "missing the one SPOE agent"
     assert "var(txn.pfb.crowdsec.remediation) -m str ban" in html, "missing CrowdSec's deny in the frontend snippet"
+    # #4387: one field per destination, and no path in the directory the HAProxy package deletes
+    assert html.count('class="form-control pfb-spoa-snippet"') == 3, "expected three separate HAProxy snippet fields"
+    assert "/usr/local/etc/spoe-pfb.conf" in html, "missing the SPOE file's path"
+    assert "/var/etc/haproxy" not in html, "the SPOE file is in the directory the HAProxy package deletes"
 
 
 @pytest.mark.ui_e2e
