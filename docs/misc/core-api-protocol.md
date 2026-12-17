@@ -421,7 +421,10 @@ pfb-core --check-settings [--current-settings PATH] < document
   settings in force hold the same value in the same place: the same field, and for a list entry the entry stored under the same
   key, each of which stands for one entry. Anywhere else it is validated as given. So an added or changed value gets the verdict and
   the field errors `SaveSettings` gives it, except that a retired field is still dropped and a read-only projection still
-  checked, where `SaveSettings` refuses both by name. A field the candidate leaves out is still its default, never the value in force.
+  checked, where `SaveSettings` refuses both by name.
+  One more case differs: when an added entry takes the name or header that a stored one is cleaned to, `SaveSettings` refuses the
+  added entry, while the check leaves the stored one out and names it in `faults`, so a platform shows `faults` as well as
+  `fieldErrors` before it stores the candidate. A field the candidate leaves out is still its default, never the value in force.
 - **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "..."}], "faults": [...]}`,
   both lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it; the
   projections in schema order, each one's fields by name, then each projection Core does not know,
