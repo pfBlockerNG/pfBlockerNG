@@ -20,10 +20,11 @@
  * limitations under the License.
  */
 
-// issue #4365: the Edit List Scripts page's file operations, included by pfblockerng_edit_list_scripts.php ONLY, as
+// issue #4365: the Edit List Scripts page's script operations, included by pfblockerng_edit_list_scripts.php ONLY, as
 // pfblockerng_hook_edit.inc is by Edit Hooks (containment: tests/php/HookEditFileContainmentTest.php). A list script
 // runs in every Update, so authoring one is the same root-equivalent trust class as a hook: the page and the delete
-// both require isAllowedPage('diag_command.php').
+// both require isAllowedPage('diag_command.php'). Issue #4454: Core keeps the scripts; every operation is a Core call
+// ($call, pfb_core_call() on the box), and the built-ins Core ships are never shown or changed here.
 
 /** The list-script groups the editor offers: the file-name prefix and its label. */
 function pfb_list_script_groups(): array
@@ -32,22 +33,22 @@ function pfb_list_script_groups(): array
 		'dnsbl_post' => gettext('DNSBL Post')];
 }
 
-/** The folder the editor writes: the admin list-script folder, searched after the package's builtin/ folder. */
-function pfb_list_script_dir(): string
+/** The admin's scripts of $group among $scripts (pfb_list_scripts_core(): name => built-in), name => name. */
+function pfb_list_scripts(string $group, array $scripts): array
 {
-	return PFB_LIST_SCRIPT_DIRS[1];
+	$out = [];
+	foreach ($scripts as $name => $builtin) {
+		if (!$builtin && array_key_exists($group, pfb_list_script_groups()) && str_starts_with((string) $name, "{$group}_")) {
+			$out[(string) $name] = (string) $name;
+		}
+	}
+	return $out;
 }
 
-/** The scripts of $group (pfb_list_script_groups()) in $dir, as pfb_hook_scripts() lists hooks. */
-function pfb_list_scripts(string $group, ?string $dir = null): array
+/** TRUE when $script is a bare name pfb_list_scripts($group, $scripts) lists. */
+function pfb_list_script_valid(string $script, string $group, array $scripts): bool
 {
-	return array_key_exists($group, pfb_list_script_groups()) ? pfb_script_files($group, $dir ?? pfb_list_script_dir()) : [];
-}
-
-/** TRUE when $script is a bare name pfb_list_scripts($group, $dir) lists. */
-function pfb_list_script_valid(string $script, string $group, ?string $dir = null): bool
-{
-	return $script !== '' && basename($script) === $script && array_key_exists($script, pfb_list_scripts($group, $dir));
+	return $script !== '' && array_key_exists($script, pfb_list_scripts($group, $scripts));
 }
 
 /** The new script name <group>_<core>.<lang>, or NULL for a group, core ([A-Za-z0-9_]{1,200}) or language outside the set. */
@@ -58,12 +59,6 @@ function pfb_list_script_compose_filename(string $group, string $core, string $l
 		return NULL;
 	}
 	return "{$group}_{$core}.{$lang}";
-}
-
-/** A list script's mode: a Starlark script is read by Core, a shell or Python one executed. */
-function pfb_list_script_mode(string $script): int
-{
-	return str_ends_with($script, '.star') ? 0644 : 0755;
 }
 
 /** Template for a new list script of $group in $lang (star, sh or py). */
@@ -108,38 +103,32 @@ function pfb_edit_list_scripts_default_state(?string $redirect = NULL): array
 	return [
 		'errors' => [], 'sel_group' => '', 'sel_script' => '', 'content' => '',
 		'new_core' => '', 'new_lang' => 'star', 'new_group' => '', 'notice' => NULL,
-		'redirect' => $redirect,
+		'redirect' => $redirect, 'scripts' => [],
 	];
 }
 
 /** Check access before invoking the request callbacks or touching request data. */
-function pfb_edit_list_scripts_controller(bool $allowed, callable $post, callable $get, ?string $dir = null): array
+function pfb_edit_list_scripts_controller(bool $allowed, callable $post, callable $get, ?callable $call = NULL): array
 {
 	$redirect = pfb_edit_hooks_access($allowed);
 	if ($redirect !== NULL) {
 		return pfb_edit_list_scripts_default_state($redirect);
 	}
-	return pfb_edit_list_scripts_request((array) $post(), (array) $get(), $dir);
-}
-
-/** Writes $content to $path through a temporary file renamed over it, with the script's mode. */
-function pfb_list_script_write(string $path, string $content): bool
-{
-	$tmp = @tempnam(dirname($path), '.pfbels_');
-	$ok = $tmp !== FALSE && @file_put_contents($tmp, $content) === strlen($content) &&
-		@chmod($tmp, pfb_list_script_mode($path)) && @rename($tmp, $path);
-	if (!$ok && $tmp !== FALSE) {
-		@unlink($tmp);
-	}
-	return $ok;
+	return pfb_edit_list_scripts_request((array) $post(), (array) $get(), $call);
 }
 
 /** The Edit List Scripts request: load (GET), create, save or delete (POST); returns state plus a PRG redirect when done. */
-function pfb_edit_list_scripts_request(array $post, array $get, ?string $dir = null): array
+function pfb_edit_list_scripts_request(array $post, array $get, ?callable $call = NULL): array
 {
+	$call ??= 'pfb_core_call';
 	$page = '/pfblockerng/pfblockerng_edit_list_scripts.php?';
-	$dir ??= pfb_list_script_dir();
 	$state = pfb_edit_list_scripts_default_state();
+	$scripts = pfb_list_scripts_core($call);
+	if ($scripts === NULL) {
+		$state['errors'][] = gettext('pfBlockerNG Core could not list the list scripts -- check that it is running, then reload the page.');
+		$scripts = [];
+	}
+	$state['scripts'] = $scripts;
 	if (!$post) {
 		if (isset($get['saved'])) {
 			$state['notice'] = gettext('List script saved.');
@@ -149,16 +138,15 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?string $dir = n
 		if (isset($get['group'], $get['script'])) {
 			$group = (string) $get['group'];
 			$script = (string) $get['script'];
-			$path = pfb_list_script_valid($script, $group, $dir) ? pfb_hook_editor_path($script, $dir) : NULL;
-			$body = ($path !== NULL) ? @file_get_contents($path) : FALSE;
-			if ($body === FALSE) {
+			$answer = pfb_list_script_valid($script, $group, $scripts) ? $call('ReadListScript', ['name' => $script], NULL, PFB_CORE_PAGE_TIMEOUT) : NULL;
+			if ($answer === NULL) {
 				$state['errors'][] = gettext('That script is not a list script of the selected group.');
-			} elseif (!mb_check_encoding($body, 'UTF-8')) {
-				$state['errors'][] = gettext('The selected list script is not valid UTF-8 -- fix it on disk before editing it here.');
+			} elseif (($failure = pfb_update_core_failure($answer)) !== NULL) {
+				$state['errors'][] = sprintf(gettext('pfBlockerNG Core could not read the list script: %s'), $failure);
 			} else {
 				$state['sel_group'] = $group;
 				$state['sel_script'] = $script;
-				$state['content'] = $body;
+				$state['content'] = (string) ($answer['body']['content'] ?? '');
 			}
 		}
 		return $state;
@@ -172,16 +160,16 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?string $dir = n
 		$core = (string) ($post['pfb_els_new_core'] ?? '');
 		$lang = (string) ($post['pfb_els_new_lang'] ?? '');
 		$name = pfb_list_script_compose_filename($group, $core, $lang);
-		$path = ($name !== NULL) ? pfb_hook_editor_path($name, $dir) : NULL;
-		if ($path === NULL) {
+		if ($name === NULL) {
 			$state['errors'][] = gettext('Invalid new-script fields: Name must be letters, digits, and underscores only, and Language must be Starlark, Shell or Python.');
-		} elseif (file_exists("{$dir}/builtin/{$name}")) {
+		} elseif ($scripts[$name] ?? FALSE) {
 			$state['errors'][] = gettext('A built-in list script has that name, and it would take precedence -- pick a different Name.');
-		} elseif (($handle = @fopen($path, 'x')) === FALSE) {
-			$state['errors'][] = gettext('A list script with that name already exists, or the list-script folder is not writable -- pick a different Name.');
-		} elseif (!@fclose($handle) || !pfb_list_script_write($path, pfb_list_script_template($group, $lang))) {
-			@unlink($path);
-			$state['errors'][] = gettext('Failed to write the list script -- check that the list-script folder is writable.');
+		} elseif (array_key_exists($name, $scripts)) {
+			$state['errors'][] = gettext('A list script with that name already exists -- pick a different Name.');
+		} elseif (($failure = pfb_update_core_failure($answer = pfb_list_script_save($call, $name, pfb_list_script_template($group, $lang), TRUE))) !== NULL) {
+			$state['errors'][] = ($answer['body']['error']['code'] ?? NULL) === 'conflict'
+				? gettext('A list script with that name already exists -- pick a different Name.')
+				: sprintf(gettext('pfBlockerNG Core could not create the list script: %s'), $failure);
 		} else {
 			$state['redirect'] = $page . http_build_query(['group' => $group, 'script' => $name]);
 			return $state;
@@ -191,18 +179,16 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?string $dir = n
 		$state['new_lang'] = pfb_hook_editor_lang_for('', $lang);
 	} elseif (($post['pfb_els_delete'] ?? '') !== '') {
 		$script = (string) ($post['pfb_els_del_script'] ?? '');
-		if (pfb_list_script_delete($script, (string) ($post['pfb_els_del_group'] ?? ''), $dir)) {
+		if (pfb_list_script_delete($script, (string) ($post['pfb_els_del_group'] ?? ''), $call, $scripts)) {
 			$state['redirect'] = $page . http_build_query(['deleted' => $script]);
 			return $state;
 		}
 		$state['errors'][] = gettext('That list script could not be deleted -- reload the page and try again.');
 	} elseif (isset($post['pfb_els_save'])) {
-		$path = pfb_list_script_valid($state['sel_script'], $state['sel_group'], $dir)
-			? pfb_hook_editor_path($state['sel_script'], $dir) : NULL;
-		if ($path === NULL) {
+		if (!pfb_list_script_valid($state['sel_script'], $state['sel_group'], $scripts)) {
 			$state['errors'][] = gettext('Select a valid, existing list script before saving (load it from the picker above first).');
-		} elseif (!pfb_list_script_write($path, $state['content'])) {
-			$state['errors'][] = gettext('Failed to save the list script -- check that the list-script folder is writable.');
+		} elseif (($failure = pfb_update_core_failure(pfb_list_script_save($call, $state['sel_script'], $state['content'], FALSE))) !== NULL) {
+			$state['errors'][] = sprintf(gettext('pfBlockerNG Core could not save the list script: %s'), $failure);
 		} else {
 			$state['redirect'] = $page . http_build_query(['group' => $state['sel_group'], 'script' => $state['sel_script'], 'saved' => '1']);
 			return $state;
@@ -211,18 +197,23 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?string $dir = n
 	return $state;
 }
 
-/** Removes the list script $script of $group: only one pfb_list_scripts() lists, and only for a full administrator. */
-function pfb_list_script_delete(string $script, string $group, ?string $dir = null): bool
+/**
+ * Removes the admin's list script $script of $group from Core: only one pfb_list_scripts() lists ($scripts: Core's list, asked
+ * when NULL), and only for a full administrator.
+ */
+function pfb_list_script_delete(string $script, string $group, ?callable $call = NULL, ?array $scripts = NULL): bool
 {
 	if (function_exists('isAllowedPage') && !isAllowedPage('diag_command.php')) {
 		return FALSE;
 	}
-	if (!pfb_list_script_valid($script, $group, $dir)) {
+	$call ??= 'pfb_core_call';
+	if (!pfb_list_script_valid($script, $group, $scripts ?? pfb_list_scripts_core($call) ?? [])) {
 		return FALSE;
 	}
-	// the directory entry the admin named, never what a symlink in the folder resolves to
-	$removed = @unlink(realpath($dir ?? pfb_list_script_dir()) . '/' . $script);
+	$failure = pfb_update_core_failure($call('DeleteListScript', ['requestId' => bin2hex(random_bytes(16)), 'name' => $script], NULL,
+		PFB_CORE_PAGE_TIMEOUT));
 	$logged = str_replace(["\r", "\n"], ' ', $script);
-	pfb_logger($removed ? "[ pfB List Script ] deleted '{$logged}'\n" : "[ pfB List Script ] failed to delete '{$logged}'\n", $removed ? 1 : 2);
-	return $removed;
+	pfb_logger($failure === NULL ? "[ pfB List Script ] deleted '{$logged}'\n" : "[ pfB List Script ] failed to delete '{$logged}': {$failure}\n",
+		$failure === NULL ? 1 : 2);
+	return $failure === NULL;
 }

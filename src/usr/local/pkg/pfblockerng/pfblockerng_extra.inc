@@ -630,8 +630,8 @@ function pfb_category_script_pre_settings(string $listPrefix, array $options): a
 		. '(UTF-8, control characters stripped, lines right-trimmed). A Starlark script (<code>.star</code>) runs '
 		. 'inside pfBlockerNG Core: its <code>transform(text, family)</code> returns the list of rows to keep. A shell '
 		. 'or Python script (deprecated) receives a staged copy of the text and rewrites it in place.<br />'
-		. 'Script location: <code>/usr/local/pkg/pfblockerng/list_scripts/</code> (the scripts pfBlockerNG ships, such as the '
-		. 'AWS region scripts, are in its <code>builtin/</code> folder), named <code>ip_pre_*.star</code>, '
+		. 'pfBlockerNG Core keeps the scripts, the ones pfBlockerNG ships (such as the AWS region scripts) among them, named '
+		. '<code>ip_pre_*.star</code>, '
 		. '<code>ip_pre_*.sh</code>, <code>ip_pre_*.py</code>, <code>dnsbl_pre_*.star</code>, <code>dnsbl_pre_*.sh</code> '
 		. 'or <code>dnsbl_pre_*.py</code>.';
 	if ($listPrefix === 'dnsbl') {
@@ -5720,6 +5720,8 @@ function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settin
 	// issue #3924: tell Core when config.xml's settings (#3937: the feed groups too) moved past what it holds (a failed notice, a restore, an HA receive), also while a pass runs
 	($core_settings ?? 'pfb_core_settings_changed')();
 	$core_call ??= 'pfb_core_call';
+	// issue #4454: 4.0's list scripts the resync could not move (Core answered after its wait) go to Core now
+	pfb_list_scripts_import($core_call);
 
 	$dbdir = $pfb['outpostdir'];
 	// #3977: a recorded install lifecycle waits for an apply as a pending change does

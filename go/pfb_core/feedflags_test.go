@@ -6,13 +6,11 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
 
-// The feed phase's flags (issue #3975): Core is told the folders a file:// feed may sit in, the folders of the list scripts, the
-// rsync program and the user agent, as it is told every path: by a flag. Core refuses what it could not use safely at start.
+// The feed phase's flags (issue #3975): Core is told the rsync program and the user agent, as it is told every path: by a flag. Core refuses what it could not use safely at start.
 
 func parseFeedFlags(args ...string) (*feedFlags, string, error) {
 	var out bytes.Buffer
@@ -23,14 +21,10 @@ func parseFeedFlags(args ...string) (*feedFlags, string, error) {
 	return ff, out.String(), err
 }
 
-func TestTheFeedFlagsAreTakenAsGivenRepeatedOnesInOrder(t *testing.T) {
-	ff, out, err := parseFeedFlags(
-		"--script-dir", "/scripts/first", "--script-dir", "/scripts/second", "--rsync-bin", "/tools/rsync", "--user-agent", "an agent/1.0 (with spaces)")
+func TestTheFeedFlagsAreTakenAsGiven(t *testing.T) {
+	ff, out, err := parseFeedFlags("--rsync-bin", "/tools/rsync", "--user-agent", "an agent/1.0 (with spaces)")
 	if err != nil {
 		t.Fatalf("parse: %v\n%s", err, out)
-	}
-	if !slices.Equal(ff.ScriptDirs, []string{"/scripts/first", "/scripts/second"}) {
-		t.Errorf("script dirs %q, want them in the order given", ff.ScriptDirs)
 	}
 	if ff.RsyncBin != "/tools/rsync" || ff.UserAgent != "an agent/1.0 (with spaces)" {
 		t.Errorf("rsync %q, user agent %q, want them as given", ff.RsyncBin, ff.UserAgent)
@@ -39,24 +33,13 @@ func TestTheFeedFlagsAreTakenAsGivenRepeatedOnesInOrder(t *testing.T) {
 
 func TestTheFeedFlagsWithNoneGivenAreEmpty(t *testing.T) {
 	ff, out, err := parseFeedFlags()
-	if err != nil || len(ff.ScriptDirs) != 0 || ff.RsyncBin != "" || ff.UserAgent != "" {
+	if err != nil || ff.RsyncBin != "" || ff.UserAgent != "" {
 		t.Errorf("no flags gave %+v, %v %s, want nothing set", ff, err, out)
 	}
 }
 
-// A folder is compared with the folder of a file's real path: a trailing slash or a dot segment must not make it match nothing.
-func TestAFeedFolderIsCleaned(t *testing.T) {
-	ff, out, err := parseFeedFlags("--script-dir", "/scripts/", "--script-dir", "/data//two/./sub/..")
-	if err != nil {
-		t.Fatalf("parse: %v\n%s", err, out)
-	}
-	if !slices.Equal(ff.ScriptDirs, []string{"/scripts", "/data/two"}) {
-		t.Errorf("script dirs %q, want them cleaned", ff.ScriptDirs)
-	}
-}
-
 func TestAFeedPathThatIsNotAbsoluteIsRefusedNamingTheFlag(t *testing.T) {
-	for _, flagName := range []string{"script-dir", "rsync-bin"} {
+	for _, flagName := range []string{"rsync-bin"} {
 		for _, value := range []string{"relative/dir", "./here", "../up", "", "~/home", "rsync"} {
 			ff, out, err := parseFeedFlags("--"+flagName, value)
 			if err == nil {
@@ -91,9 +74,8 @@ func TestAUserAgentWithAControlCharacterIsRefusedAndOtherTextIsNot(t *testing.T)
 // run refuses a bad feed flag as a usage error before it touches the state directory.
 func TestRunRefusesABadFeedFlagWithAUsageErrorBeforeItStarts(t *testing.T) {
 	for name, extra := range map[string][]string{
-		"a relative script folder": {"--script-dir", "scripts"},
-		"a relative rsync":         {"--rsync-bin", "rsync"},
-		"a user agent with CR LF":  {"--user-agent", "agent\r\nX-Evil: 1"},
+		"a relative rsync":        {"--rsync-bin", "rsync"},
+		"a user agent with CR LF": {"--user-agent", "agent\r\nX-Evil: 1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			stopped, cancel := context.WithCancel(context.Background())
@@ -119,8 +101,7 @@ func TestRunServesWithTheFeedFlagsGiven(t *testing.T) {
 	cancel()
 	dir := scratchDir(t)
 	var stderr bytes.Buffer
-	args := coreArgs(dir, "run", "--script-dir", "/scripts/a", "--script-dir", "/scripts/b",
-		"--rsync-bin", "/tools/rsync", "--user-agent", "an agent/1.0")
+	args := coreArgs(dir, "run", "--rsync-bin", "/tools/rsync", "--user-agent", "an agent/1.0")
 	if code := run(stopped, args, &stderr); code != 0 {
 		t.Errorf("run with the feed flags = %d, want 0; stderr %q", code, stderr.String())
 	}
@@ -134,7 +115,7 @@ func TestUsageNamesTheFeedFlags(t *testing.T) {
 	if code := run(context.Background(), nil, &stderr); code != 2 {
 		t.Fatalf("run without flags = %d, want 2", code)
 	}
-	for _, want := range []string{"--script-dir PATH", "--rsync-bin PATH", "--user-agent STRING"} {
+	for _, want := range []string{"--rsync-bin PATH", "--user-agent STRING"} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("the usage text does not name %s: %q", want, stderr.String())
 		}

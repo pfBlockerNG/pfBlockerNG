@@ -1001,19 +1001,18 @@ define('PFB_FILTER_ON_OFF', 21);
 define('PFB_FILTER_TOKEN', 22);
 
 
-// issue #3975: where a file:// feed may sit (directly in one of these), where a group's pre and post scripts are looked up (first hit
-// wins) and the rsync a rsync feed is transferred with: pfb_filter(), Core's list-script lookup and pfb_rsync_transfer_cmd() read them,
-// and the pfb-core rc script (pfb_core_service()) tells the same values by flag: the local feed folders to the Outpost (issue #4454),
-// the rest to Core.
+// issue #3975: where a file:// feed may sit (directly in one of these) and the rsync a rsync feed is transferred with: pfb_filter() and
+// pfb_rsync_transfer_cmd() read them, and the pfb-core rc script (pfb_core_service()) tells the same values by flag: the local feed
+// folders to the Outpost (issue #4454), rsync to Core.
 const PFB_FEED_LOCAL_DIRS = [
 	'/var/db/pfblockerng/', '/var/db/pfblockerng/core/', '/var/db/pfblockerng/core/deny/', '/var/db/pfblockerng/core/permit/',
 	'/var/db/pfblockerng/core/match/', '/var/db/pfblockerng/core/match/generated/', '/var/db/pfblockerng/core/native/', '/var/db/pfblockerng/core/original/', '/var/db/pfblockerng/core/dnsbl/',
 	'/var/db/pfblockerng/core/dnsblorig/', '/var/db/pfblockerng/core/ET/', '/var/db/pfblockerng/core/ut1/', '/var/db/pfblockerng/core/shallalist/',
 	'/usr/local/www/', '/usr/local/share/pfb_core/geoip/', '/usr/local/share/pfb_core/geoip/cc/',
 ];
-// The package's own list scripts ship in list_scripts/builtin/, searched first so a built-in wins over a same-named admin script.
-const PFB_LIST_SCRIPT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts/builtin', '/usr/local/pkg/pfblockerng/list_scripts',
-	'/usr/local/pkg/pfblockerng'];
+// issue #4454: Core keeps the list scripts; these are the folders 4.0 kept the admin's in, which pfb_list_scripts_import() empties
+// into Core, the first winning a name both hold.
+const PFB_LIST_SCRIPT_IMPORT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts', '/usr/local/pkg/pfblockerng'];
 const PFB_RSYNC_BIN = '/usr/local/bin/rsync';
 
 // Machine-detectable markers (the VIP 'descr') stamped on DNSBL sinkhole VIPs that
@@ -3423,8 +3422,8 @@ const PFB_CORE_RC_QUIET = ' </dev/null >/dev/null 2>&1';
  * storage in $pfb['core_state'], its settings read and written through the Outpost's settings job (which runs PFB_CORE_SETTINGS_CMD; issue #3924: the start
  * pushes nothing) and its Updates applied by the apply job (issue #3941), its quarter-hour maintenance by the maintenance job, its every-minute
  * metrics export by the metrics job and its counter clearing at each local day change by the counters job (issue #3996; issue #4303: each a
- * program the Outpost runs as root, Core naming the job only). Core is also told, by flag, what its feed phase needs of this machine (issue #3975): the
- * list scripts' folders (PFB_LIST_SCRIPT_DIRS), rsync and the cURL user agent. The Outpost is told the folders a file:// feed may sit in
+ * program the Outpost runs as root, Core naming the job only). Core is also told, by flag, what its feed phase needs of this machine (issue #3975):
+ * rsync and the cURL user agent. The Outpost is told the folders a file:// feed may sit in
  * (pfb_feed_local_dirs(), issue #4454), and serves Core such a feed's bytes.
  * A daemon(8) that fails, or no supervisor named by its pidfile within 5 s, fails the start; the start returns once the supervisor is
  * confirmed, not once the API socket listens (a caller that needs the API handles pfb_core_call()'s status 0). No executable pfb-outpost or
@@ -3453,11 +3452,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$countersCmd = escapeshellarg('outpost:counters');
 	// issue #3975: what Core's feed phase reads of this machine, each value one quoted argument; the user agent is the one cURL sends, without the
 	// line break a unique id may end with (Core refuses a user agent that holds one, and would not start)
-	$feedFlags = '';
-	foreach (PFB_LIST_SCRIPT_DIRS as $folder) {
-		$feedFlags .= ' --script-dir ' . escapeshellarg($folder);
-	}
-	$feedFlags .= ' --rsync-bin ' . escapeshellarg($pfb['rsync_bin'] ?? PFB_RSYNC_BIN);
+	$feedFlags = ' --rsync-bin ' . escapeshellarg($pfb['rsync_bin'] ?? PFB_RSYNC_BIN);
 	$feedFlags .= ' --user-agent ' . escapeshellarg(trim((string) $pfb['curl_defaults'][CURLOPT_USERAGENT]));
 	// issue #4038: the Core Updater loop's folders; #3977: with its switch on, an Update is the loop, which runs --update-cmd once as
 	// the Outpost apply, and its lines also go to the package log (--main-log)
@@ -12981,10 +12976,102 @@ function dnsbl_save_stats(): bool {
 }
 
 
-// Issue #4365: a list whose pre-script is a .sh file that no longer exists in $dirs, while a .star script of the same name
+/**
+ * Issue #4454: the list scripts Core keeps, name => built-in, or NULL when Core did not answer. With $sleep, a Core that is not
+ * answering yet (still starting) is asked again, PFB_RESYNC_START_TRIES times in all, as the package resync asks for its Update.
+ */
+function pfb_list_scripts_core(?callable $call = NULL, ?callable $sleep = NULL): ?array {
+	$call ??= 'pfb_core_call';
+	for ($try = 1; ; $try++) {
+		$answer = $call('ListListScripts', [], NULL, PFB_CORE_PAGE_TIMEOUT);
+		$failure = pfb_update_core_failure($answer);
+		if ($failure === NULL) {
+			$scripts = [];
+			foreach ((array) ($answer['body']['scripts'] ?? []) as $script) {
+				$scripts[(string) ($script['name'] ?? '')] = (bool) ($script['builtin'] ?? FALSE);
+			}
+			return $scripts;
+		}
+		if ($sleep === NULL || $answer['status'] !== 0 || $try >= PFB_RESYNC_START_TRIES) {
+			pfb_logger("\n[ pfB List Script ] pfBlockerNG Core could not list the list scripts: {$failure}\n", 1);
+			return NULL;
+		}
+		$sleep();
+	}
+}
+
+/** Issue #4454: Core's answer to saving list script $name; with $create, a conflict when the admin already has that name. */
+function pfb_list_script_save(callable $call, string $name, string $content, bool $create): array
+{
+	return $call('SaveListScript', ['requestId' => bin2hex(random_bytes(16)), 'name' => $name, 'content' => $content,
+		'create' => $create], NULL, PFB_CORE_PAGE_TIMEOUT);
+}
+
+/**
+ * Issue #4454: the pre- and post-scripts a list of kind $prefix (ip, dnsbl) may name, as select options: the ones Core lists
+ * ($scripts; NULL: it did not answer) and the ones the list $row already names, so saving it keeps them.
+ */
+function pfb_list_script_options(string $prefix, ?array $scripts, array $row): array
+{
+	$names = [...array_keys($scripts ?? []), (string) ($row['script_pre'] ?? ''), (string) ($row['script_post'] ?? '')];
+	$options = ['pre' => [], 'post' => []];
+	foreach ($names as $name) {
+		foreach (['pre', 'post'] as $when) {
+			if (str_starts_with($name, "{$prefix}_{$when}_")) {
+				$options[$when][$name] = $name;
+			}
+		}
+	}
+	return $options;
+}
+
+/**
+ * Issue #4454: 4.0 kept the admin's list scripts in $dirs; the package resync (and the quarter-hour maintenance, for a Core that
+ * answered late) sends each to Core (SaveListScript) and removes it, with every copy 4.0 shadowed, so it moves once. A name Core
+ * already keeps is never sent again: the files go only when Core's copy has the content of the one 4.0 ran; one saved meanwhile is
+ * a conflict, left to the next run. A file with other content, or one Core does not take (no UTF-8, a built-in's name), stays,
+ * logged by the resync (a $sleep given) and retried quietly by the maintenance.
+ */
+function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL, array $dirs = PFB_LIST_SCRIPT_IMPORT_DIRS): void {
+	$call ??= 'pfb_core_call';
+	$files = [];
+	foreach ($dirs as $dir) {
+		foreach (glob("{$dir}/{ip,dnsbl}_{pre,post}_*.{sh,py,star}", GLOB_BRACE) ?: [] as $path) {
+			if (is_file($path)) {
+				$files[basename($path)][] = $path;	// the first is the one 4.0 ran
+			}
+		}
+	}
+	// nothing to send: Core is not even asked, so a boot never waits for it
+	$kept = $files === [] ? NULL : pfb_list_scripts_core($call, $sleep);
+	if ($kept === NULL) {
+		return;
+	}
+	foreach ($files as $name => $paths) {
+		$content = @file_get_contents($paths[0]);
+		if (($kept[$name] ?? TRUE) === FALSE) {	// Core already keeps an admin script of that name; a failed read is no match
+			$answer = $call('ReadListScript', ['name' => $name], NULL, PFB_CORE_PAGE_TIMEOUT);
+			$failure = is_string($content) && ($answer['body']['content'] ?? NULL) === $content ? NULL
+			    : "the name is taken there with different content; kept the 4.0 file " . str_replace(["\r", "\n"], ' ', $paths[0]);
+			$done = 'is already in pfBlockerNG Core: removed the 4.0 copy';
+		} else {
+			$failure = is_string($content) && mb_check_encoding($content, 'UTF-8') ? pfb_update_core_failure(pfb_list_script_save($call, $name, $content, TRUE))
+			    : 'it cannot be read, or is not UTF-8';
+			$done = 'moved into pfBlockerNG Core';
+		}
+		$logged = str_replace(["\r", "\n"], ' ', $name);
+		if ($failure === NULL) {
+			array_map(static fn (string $path): bool => @unlink($path), $paths);
+			pfb_logger("\n[ pfB List Script ] '{$logged}' {$done}\n", 1);
+		} elseif ($sleep !== NULL) {	// the resync says so; the quarter-hour retry stays quiet
+			pfb_logger("\n[ pfB List Script ] '{$logged}' stays: pfBlockerNG Core did not take it ({$failure})\n", 2);
+		}
+	}
+}
+
+// Issue #4365: a list whose pre-script is a .sh file that no longer exists ($exists, by name), while a .star script of the same name
 // does (the shipped AWS region scripts), is pointed at the .star script. NULL: no change.
-function pfb_list_scripts_star_migrate(array $sections, array $dirs = PFB_LIST_SCRIPT_DIRS): ?array {
-	$exists = static fn (string $name): bool => array_filter($dirs, static fn ($dir) => is_file("{$dir}/{$name}")) !== [];
+function pfb_list_scripts_star_migrate(array $sections, callable $exists): ?array {
 	$changed = FALSE;
 	foreach ($sections as $section => $rows) {
 		foreach (is_array($rows) ? $rows : [] as $id => $row) {
@@ -13000,8 +13087,10 @@ function pfb_list_scripts_star_migrate(array $sections, array $dirs = PFB_LIST_S
 
 // Issue #4365: pfb_list_scripts_star_migrate() on the stored lists, run by every package resync (pfblockerng.xml) and every
 // HA receive (pfblockerng_plugin_xmlrpc_recv_done()) so that an upgrade, a restored backup or a primary naming the retired
-// shell scripts is moved before its Update. Only a section that changed is written back.
-function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_DIRS): void {
+// shell scripts is moved before its Update. Only a section that changed is written back. Issue #4454: what exists is what Core
+// lists, asked (through $call, with $sleep as pfb_list_scripts_core()) only when a list names a shell pre-script; a Core that
+// does not answer moves nothing.
+function pfb_list_scripts_star_retire(?callable $call = NULL, ?callable $sleep = NULL): void {
 	$read = static function (): array {
 		$sections = [];
 		foreach (['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config',
@@ -13010,8 +13099,13 @@ function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_DIRS): void 
 		}
 		return $sections;
 	};
+	$scripts = NULL;
+	$exists = static function (string $name) use (&$scripts, $call, $sleep): bool {
+		$scripts ??= pfb_list_scripts_core($call, $sleep) ?? [];
+		return isset($scripts[$name]);
+	};
 	// Nothing to move in this process's copy: no wait on the lock
-	if (pfb_list_scripts_star_migrate($read(), $dirs) === NULL) {
+	if (pfb_list_scripts_star_migrate($read(), $exists) === NULL) {
 		return;
 	}
 	// #3945: read afresh under the lock the package's other config writers hold, so no save that landed meanwhile is lost;
@@ -13022,7 +13116,7 @@ function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_DIRS): void 
 	}
 	try {
 		$sections = $read();
-		$migrated = pfb_list_scripts_star_migrate($sections, $dirs);
+		$migrated = pfb_list_scripts_star_migrate($sections, $exists);
 		if ($migrated === NULL) {
 			return;
 		}

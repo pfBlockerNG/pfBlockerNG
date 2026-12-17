@@ -19,7 +19,7 @@ import (
 // failure to Errors too; a nil writer discards.
 type PostScript struct {
 	Name                    string   // the list's script_post: a file name, looked up in Dirs as pfb_resolve_list_script() does
-	Dirs                    []string // the list-script folders, in search order (--script-dir)
+	Dirs                    []string // the list-script folders, in search order
 	Header                  string   // the feed's header, in the log lines
 	Log, Errors, Transcript io.Writer
 }

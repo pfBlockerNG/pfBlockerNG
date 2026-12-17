@@ -30,7 +30,7 @@ EXECUTABLES = (
 )
 DATA = (
     "/usr/local/pkg/pfblockerng/pfblockerng.inc",
-    "/usr/local/pkg/pfblockerng/list_scripts/ip_pre_AWS_EU.star",
+    "/usr/local/pkg/pfblockerng/core/share/list_scripts/ip_pre_AWS_EU.star",
     "/usr/local/www/pfblockerng/pfblockerng.php",
     "/etc/inc/priv/pfblockerng.priv.inc",
 )
@@ -151,7 +151,7 @@ def test_an_aarch64_nightly_carries_the_aarch64_abi_and_binary(tmp_path: Path) -
 
     full, _compact, tf = _read_pkg(out / f"{NIGHTLY}-{version}.pkg")
     assert (full["abi"], full["arch"]) == ("FreeBSD:15:aarch64", "freebsd:15:aarch64:64")
-    assert sorted(path for path in full["files"] if "/core/" in path) == [CORE_BINARY, OUTPOST_BINARY]
+    assert sorted(path for path in full["files"] if "/core/bin/" in path) == [CORE_BINARY, OUTPOST_BINARY]
     assert _elf_machine(_extract(tf, CORE_BINARY)) == ELF_MACHINES["aarch64"]
     assert _elf_machine(_extract(tf, OUTPOST_BINARY)) == ELF_MACHINES["aarch64"]
 

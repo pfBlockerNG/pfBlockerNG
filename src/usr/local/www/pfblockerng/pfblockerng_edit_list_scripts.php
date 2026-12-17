@@ -23,7 +23,7 @@
 // issue #4365: authors the list pre- and post-scripts the IP and DNSBL list editors pick from. It mirrors Edit Hooks
 // (pfblockerng_edit_hooks.php) and its gate: deliberately absent from src/etc/inc/priv/pfblockerng.priv.inc, so only a
 // full administrator reaches it, and the controller below re-checks isAllowedPage('diag_command.php') before it reads
-// any request data. Pinned by EditListScriptsPageTest.
+// any request data. Issue #4454: the scripts are Core's, read and written through its API. Pinned by EditListScriptsPageTest.
 
 require_once('guiconfig.inc');
 require_once('globals.inc');
@@ -95,14 +95,13 @@ $form = new Form(FALSE);
 $section = new Form_Section('Load an Existing List Script');
 $section->addInput(new Form_StaticText(
 	'About',
-	'<small>' . sprintf(gettext('Use the pencil to load a script into the editor, or the trash can to delete it. Scripts '
-		. 'live in <code>%s</code>; a list picks its pre- or post-script on its own edit page. The scripts pfBlockerNG '
-		. 'ships are built-in: they live in <code>builtin/</code>, which this page does not show.'), pfb_list_script_dir())
-	. '</small>'
+	'<small>' . gettext('Use the pencil to load a script into the editor, or the trash can to delete it. pfBlockerNG Core '
+		. 'keeps the scripts; a list picks its pre- or post-script on its own edit page. The scripts pfBlockerNG ships are '
+		. 'built-in, which this page does not show.') . '</small>'
 ));
 foreach ($pfb_els_groups as $pfb_els_group => $pfb_els_group_label) {
 	$pfb_els_rows = '';
-	foreach (pfb_list_scripts($pfb_els_group) as $pfb_els_name) {
+	foreach (pfb_list_scripts($pfb_els_group, $pfb_els_state['scripts']) as $pfb_els_name) {
 		$pfb_els_href = '/pfblockerng/pfblockerng_edit_list_scripts.php?' .
 			http_build_query(array('group' => $pfb_els_group, 'script' => $pfb_els_name));
 		$pfb_els_active = ($pfb_els_state['sel_group'] === $pfb_els_group && $pfb_els_state['sel_script'] === $pfb_els_name);

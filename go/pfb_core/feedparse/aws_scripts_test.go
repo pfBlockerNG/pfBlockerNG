@@ -9,12 +9,9 @@ import (
 	"testing"
 )
 
-// shippedScripts is the package's built-in list-script folder, where the AWS region pre-scripts ship; adminScripts is the
-// folder searched after it, as the package's --script-dir flags order them.
-const (
-	shippedScripts = "../../../src/usr/local/pkg/pfblockerng/list_scripts/builtin"
-	adminScripts   = "../../../src/usr/local/pkg/pfblockerng/list_scripts"
-)
+// shippedScripts is Core's built-in list-script folder (its share's list_scripts, #4454), where the AWS region pre-scripts
+// ship, searched before the admin's.
+const shippedScripts = "../../../src/usr/local/pkg/pfblockerng/core/share/list_scripts"
 
 // runShippedStar runs the shipped pre-script name on a copy of feed and returns the result, the staged rows and the log.
 func runShippedStar(t *testing.T, name, feed, family string) (PreScriptResult, string, string) {
@@ -25,7 +22,7 @@ func runShippedStar(t *testing.T, name, feed, family string) (PreScriptResult, s
 		t.Fatal(err)
 	}
 	var log strings.Builder
-	r := RunStarPreScript(context.Background(), filepath.Join(shippedScripts, name), []string{shippedScripts, adminScripts}, norm, staged, &log, family)
+	r := RunStarPreScript(context.Background(), filepath.Join(shippedScripts, name), []string{shippedScripts, t.TempDir()}, norm, staged, &log, family)
 	rows := ""
 	if r.OK {
 		rows = readText(t, staged)
