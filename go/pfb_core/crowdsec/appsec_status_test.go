@@ -46,6 +46,7 @@ func TestAppSecStatusWithoutVerdictIsFailure(t *testing.T) {
 		{"a 4xx carrying an action keeps it", http.StatusTooManyRequests, `{"action":"captcha"}`,
 			want{remediation: "captcha", origin: "appsec", blocked: true}, want{remediation: "captcha", origin: "appsec", blocked: true}},
 		{"a 4xx carrying allow allows", http.StatusTooManyRequests, `{"action":"allow"}`, allow, allow},
+		{"a 403 carrying allow still bans", http.StatusForbidden, `{"action":"allow"}`, ban, ban},
 		{"a 403 carrying an action keeps it", http.StatusForbidden, `{"action":"captcha"}`,
 			want{remediation: "captcha", origin: "appsec", blocked: true}, want{remediation: "captcha", origin: "appsec", blocked: true}},
 	}
