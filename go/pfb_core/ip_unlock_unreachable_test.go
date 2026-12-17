@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -39,7 +40,7 @@ func startUnlocksCore(t *testing.T, clk *wallClock, store *resources.Store, tabl
 	t.Helper()
 	c := &unlocksCore{t: t, armed: make(chan struct{}, 64)}
 	c.ipHoles = newIPHoles(store, filepath.Join(dir, "ip-unlocks.pending"), func(f string, a ...any) { fmt.Fprintf(&c.log, f+"\n", a...) })
-	c.job = tables.job
+	c.job, c.answerWait = tables.job, watchdog // a Set is answered once its round ends, however slow the runner
 	c.after = func(d time.Duration) <-chan time.Time {
 		end := clk.After(d)
 		c.armed <- struct{}{}
@@ -269,4 +270,34 @@ func TestALockWhileTheOutpostIsAwayIsCarriedOutWhenItIsBack(t *testing.T) {
 	}
 	tables.failWith(nil)
 	endsAt(t, clk, store, tables, clk.Now().Add(undoRetryMax))
+}
+
+// GIVEN an Outpost that restarts while it punches each table of an unlock (its jobs end as exit status 126)
+// WHEN it is away for the put-back
+// THEN the Set is kept, and the unlock held
+// WHEN the Outpost is there again
+// THEN every table is punched, and gets the address back at the unlock's end.
+func TestAnUnlockWhosePunchesAndPutBackMissTheOutpostIsTriedAgain(t *testing.T) {
+	clk := useWallClock(t, unlockTime)
+	store := tablesStore(t)
+	died := errors.New("the Outpost's job: exit status 126: the Outpost gave no outcome: EOF")
+	tables := &fakeTables{}
+	tables.seen = func(op, _, _ string) { // called under the lock that guards fail
+		if tables.fail = died; op == "restore" {
+			tables.fail = errAway
+		}
+	}
+	c := startUnlocksCore(t, clk, store, tables, t.TempDir())
+	end := unlockTime.Add(time.Hour)
+	c.queue(hole("192.0.2.1", "pfB_Abuse_v4", end))
+	if got := storedHoles(t, store); len(got) != 1 {
+		t.Errorf("Core holds %v while the Outpost is away, want the unlock", got)
+	}
+	tables.mu.Lock()
+	tables.seen, tables.fail = nil, nil
+	tables.mu.Unlock()
+	clk.set(clk.Now().Add(undoRetryMax))
+	waitRuns(t, tables, 3)
+	ran(t, tables, 0, "punch", denyTables()...)
+	endsAt(t, clk, store, tables, end)
 }

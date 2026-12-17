@@ -178,7 +178,7 @@ func (h *ipHoles) run(ctx context.Context) {
 		retry = nil
 		switch {
 		case ipHoleLater(err), errors.Is(err, update.ErrRecoveryRequired), errors.Is(err, update.ErrRunning):
-			if ipHoleLater(err) { // the worker's own Hold, given back, woke it (Gate.Released): only the backoff ends the wait
+			if errors.Is(err, errIPHoleBusy) { // the worker's own Hold, given back, woke it (Gate.Released): only the backoff ends the wait
 				select {
 				case <-h.wakeC:
 				default:
@@ -365,10 +365,10 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 				if err := h.restore(ctx, o, open); errors.Is(err, update.ErrStopped) {
 					return err
 				} else if err != nil { // as a failed punch's put-back: held, and the rest of the Set goes on
-					if o.Expires <= now.Unix() {
-						h.logf("the put-back of an expired temporary IP unlock is left to its undo: %v", err)
-					} else {
+					if o.Expires > now.Unix() {
 						errs = append(errs, fmt.Errorf("%w; %s", err, kept))
+					} else if !ipHoleLater(err) { // its undo retries it: an Outpost away is not news at each try
+						h.logf("the put-back of an expired temporary IP unlock is left to its undo: %v", err)
 					}
 					continue
 				}
@@ -433,6 +433,8 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 				if err := drop(held[i]); err != nil {
 					errs = append(errs, err)
 				}
+			case ipHoleLater(back): // the Set is tried again, and punches the address once the Outpost can
+				err = fmt.Errorf("%w; %w", err, back)
 			default:
 				err = fmt.Errorf("%w; %s", err, kept)
 			}

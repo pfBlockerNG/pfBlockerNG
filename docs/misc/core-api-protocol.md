@@ -1438,8 +1438,9 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   address back at once and drops the unlock; one the job refused before it acted (exit status 2) is dropped; one whose
   put-back fails too stays held, so its undo puts the address back at its expiry. The reply is then `unavailable` with the
   job's reason, and the request is not tried again. An Outpost at `--jobs-socket` that dies before it accepts a job's
-  connection ends that job as exit status 126, which Core cannot tell from a job that died halfway: when the put-back fails too, as it does while that Outpost is
-  away, the unlock stays held, and its address stays blocked until it is locked and unlocked again.
+  connection ends that job as exit status 126, which Core cannot tell from a job that died halfway. When every punch failed so and the put-back finds the Outpost away or
+  busy, the request stays queued and is tried again; when the put-back fails for another reason, the unlock stays held without
+  a punch, and its address stays blocked until it is locked and unlocked again.
 - Every Update keeps each unexpired unlock out of every Deny set and its table's set (`ip-set/...` metadata `unlocked` names the
   addresses carved out), also a set that gets the address during the unlock, unless GeoIP or a Custom List of the set holds it. At `expires` the ledger's undo puts the address
   back, once, into each of those tables whose set still covers it, also one GeoIP or a Custom List holds it in by then; one that fails does not stop the others, and the undo is
