@@ -910,7 +910,7 @@ const PFB_SECTIONS = [
 	'dns'    => 'installedpackages/pfblockerngdns/config/0',
 	// issue #3649: shared transport settings.
 	'dns_shared' => 'installedpackages/pfblockerngdnssettings/config/0',
-	// issue #4071: the CrowdSec tab's Settings (docs/specs/crowdsec-integration.md, D2); a settings section of pfb_sync_policy_sections()
+	// issue #4071: the Settings of IP > CrowdSec (docs/specs/crowdsec-integration.md, D2); a settings section of pfb_sync_policy_sections()
 	'crowdsec' => 'installedpackages/pfblockerngcrowdsec/config/0',
 ];
 

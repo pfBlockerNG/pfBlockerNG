@@ -107,7 +107,7 @@ func wwwGroup() (int, bool) {
 }
 
 // inputs are the settings job's listeners op: the pfbdns projection, pfB-DNS's and pfBlockerNG's switches, the SPOA address
-// ("" when no SPOA check is on) and the platform's DNS data.
+// ("" while SPOA is off) and the platform's DNS data.
 type inputs struct {
 	PfbDNS  dnslisten.Settings `json:"pfbdns"`
 	On      bool               `json:"pfbDns"`

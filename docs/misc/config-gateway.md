@@ -331,7 +331,7 @@ Authorization = property of **write**, not call site (generalises
     Package downgrade remains unsupported: an older package cannot consume the new shared section,
     but retains its own snapshot and node-local settings. Restore the pre-upgrade configuration
     backup or reinstall the current package; never copy another node's snapshot or erase one to downgrade.
-  - **`crowdsec/*`** (issue #4071, the CrowdSec tab's Settings, section `installedpackages/pfblockerngcrowdsec/config/0`; spec
+  - **`crowdsec/*`** (issue #4071, the Settings of IP > CrowdSec, section `installedpackages/pfblockerngcrowdsec/config/0`; spec
     `docs/specs/crowdsec-integration.md` D2): `enable`, `rules_all_interfaces`, `rules_log`, `rule_v4` and `rule_v6` are
     `PfbToggle` (defaults Off, On, Off, On, On); `lapi_url`, `api_key`, `log_level` (default `info`), `rules_interfaces`
     (comma-joined interface names) and `rules_tag` are plain strings. Sync: `api_key`, `log_level` and the two interface

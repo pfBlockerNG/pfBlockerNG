@@ -34,6 +34,7 @@ PAGE = "/pfblockerng/pfblockerng_crowdsec.php"
 SECTION = "installedpackages/pfblockerngcrowdsec/config/0"
 MASTER = f"{helpers.CFG_GLOBAL}/enable_cb"
 GENERAL = "/pfblockerng/pfblockerng_general.php"
+IP_PAGE = "/pfblockerng/pfblockerng_ip.php"
 PENDING = "/usr/local/etc/pfb_pending_changes"
 IP_SPOA_LISTEN = "installedpackages/pfblockerngipsettings/config/0/spoa_listen"
 IP_SPOA_ENABLE = "installedpackages/pfblockerngipsettings/config/0/spoa_enable"
@@ -271,4 +272,15 @@ def test_a_crowdsec_save_leaves_the_spoa_listener_to_the_ip_page(webui: WebUI, c
             _wait_for_spoa(vm, switch == "on")
     finally:
         helpers.config_restore_state(vm, IP_SPOA_ENABLE, state)
-        helpers.php_eval(vm, _apply_php())
+
+
+def test_the_ip_page_snippet_has_the_appsec_arguments_only_while_crowdsec_is_enabled(
+    webui: WebUI, crowdsec: helpers.SmokeVM
+) -> None:
+    vm = crowdsec
+    helpers.config_set(vm, f"{SECTION}/appsec_url", "http://192.0.2.10:7422")
+    for switch, sent in (("on", True), ("", False)):
+        helpers.config_set(vm, f"{SECTION}/enable", switch)
+        html = webui.get(IP_PAGE).text
+        assert "spoe-agent pfb-agent" in html, "vacuity guard: the IP page has no snippet"
+        assert ("user-agent=req.hdr(User-Agent)" in html) is sent, f"AppSec's arguments with CrowdSec {switch!r}"

@@ -8,8 +8,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * issue #4303: the settings adapter's `listeners` op, what the Outpost binds for Core without reading the whole settings: pfB-DNS's
- * own settings, its switch and pfBlockerNG's, the DNS platform data, and the address of Core's one SPOA listener while pfBlockerNG's
- * or CrowdSec's SPOA is on ('' for none).
+ * own settings, its switch and pfBlockerNG's, the DNS platform data, and the address of Core's one SPOA listener while
+ * ip/spoa_enable is on ('' for none).
  */
 #[CoversFunction('pfb_core_settings_backend')]
 #[CoversFunction('pfb_core_settings_request_refusal')]
