@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `94afbaca1`  core, www: keep the list scripts in Core, behind its API  (#4803) — two quota notices; Codex out of quota; Leveret triaged
 - `061b49605`  apply: read the version 2 request and write its result line in the nft Outpost  (#4796) — two quota notices; Codex clean
 - `59f82dd53`  nightly: drop the FreeBSD-ports ref from the snapshot workflow and provenance  (#4772) — two quota notices; Codex clean
 - `e76a8425a`  core, outpost, www: Core logs the firewall events, the PHP daemon is gone  (#4750) — no CodeRabbit review; Codex reviewed
