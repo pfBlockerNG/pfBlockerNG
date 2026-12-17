@@ -37,6 +37,7 @@ Describe 'canonical package identity (issue #3277)'
 cmd=""
 for arg in "$@"; do cmd="$arg"; done
 printf 'ssh: %s\n' "$*" >> "$IDENT_LOG"
+case "$*" in *'pkg query %v pfSense-pkg-pfBlockerNG'*) [ -z "${IDENT_VERSION:-}" ] || echo "$IDENT_VERSION" ;; esac
 case "$cmd" in
     *"pkg config ABI"*) printf 'FreeBSD:15:amd64\n' ;;
     *"-sqlite3"*)       printf 'py311-sqlite3\n' ;;
@@ -108,6 +109,15 @@ STUBEOF
       The result of function calls should not include 'pfBlockerNG-devel'
       The result of function info_xml should include '<name>pfBlockerNG</name>'
       The result of function info_xml should not include '<name>pfSense-pkg-'
+    End
+
+    # issue #4064: a version other than the registered one makes the next package resync run the install step
+    It 'keeps the installed version'
+      When run env IDENT_VERSION=4.0.0.b9 sh "${FAKE_ROOT}/scripts/deploy.sh" root@target
+      The status should equal 0
+      The stdout should include 'Done. pfBlockerNG'
+      The result of function info_xml should include '<version>4.0.0.b9</version>'
+      The result of function calls should include '--exclude=/share/pfSense-pkg-pfBlockerNG/ '
     End
 
     It 'rejects --channel: the package name is not a channel any more'

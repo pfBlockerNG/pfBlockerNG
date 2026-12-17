@@ -102,6 +102,10 @@
 	<custom_php_resync_config_command>
 		<![CDATA[
 		global $pfb;
+		// issue #4064: a pfSense upgrade can skip the install step; it runs here then, and this command with it
+		if (pfb_install_step_rerun()) {
+			return;
+		}
 		$pfb['save'] = TRUE;
 		sync_package_pfblockerng(array('scope' => 'both', 'force' => FALSE, 'trigger' => 'manual'));
 		// issue #3216: the pass mirrors its progress to the pkg output and can end mid-line
