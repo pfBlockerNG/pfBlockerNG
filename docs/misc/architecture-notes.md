@@ -250,8 +250,11 @@ degraded), and a swap that panics keeps the last good one. There is no poll, no 
 manifest, no `ReportApplied` and no RAM-disk archive: the coreinput package, `--core-socket`, `--user` (Core runs as root
 until P3) and the `pfb_dns_proxy` rc service and its `pfb_dns.sh` dispatcher are gone. While it hosts pfB-DNS, Core runs a
 GC before each load and sets a soft memory limit of half the box's RAM, so a swap's two generations do not take the box.
-The settings the snapshot is built with (Regex List, the PSL policies and include-private, TLD Wildcard, TLD Allow and the
-regex cap) reach pfB-DNS only through a new snapshot, so a DNSBL page save that changes one starts an apply Update.
+A DNSBL page save marks its settings pending and tells Core; it starts no Update (issue #4706, owner 2026-12-17, as on 3.3
+and 4.0). What the build reads (Regex List, the PSL feed policies, TLD Wildcard, the regex cap) reaches pfB-DNS through the
+next Update's snapshot. What the snapshot file leaves to Core's settings (TLD Allow, the PSL private switches, noAAAA, the
+Group Policy bypass: `snapshot_file.go`) and the decision cache cap (`snapshot_host.go`) take effect when Core is told,
+before that Update.
 
 Boot (issue #4303): config.xml keeps the DNS Resolver on its Listen Port, so `rc.bootup` starts Unbound on 53 as pfSense
 always does, and the package stage starts Core, whose gateway takes 53 over at its first `ListenersUp` ("Boot: no DNS gap"
@@ -2079,12 +2082,16 @@ Deprecation line: `DEPRECATED: pfblockerng verb '<verb>' — use explicit reques
 CLI's stderr and in the main log. **Removal timeline:** the verbs keep working through the current major series;
 removal is targeted for a future **major** release (announced in its release notes).
 
-**Other entry points (#3977).** No entry point runs a PHP pass; each starts an Update through Core or runs Outpost apply code
-alone:
+**Other entry points (#3977).** No entry point runs a PHP pass; each starts an Update through Core, runs Outpost apply code
+alone, or stores a setting for the next Update:
 
-- The General, CrowdSec and Alerts saves (the Alerts page's whitelist and custom-list edits) call `pfb_apply_update_start()`:
-  a `StartUpdate` of `apply`. When Core does not start it, the change is marked pending and the page says why; a `conflict`
-  says an Update is running and that a later one applies the change.
+- The General and CrowdSec saves call `pfb_apply_update_start()`: a `StartUpdate` of `apply`. When Core does not start it,
+  the change is marked pending and the page says why; a `conflict` says an Update is running and that a later one applies
+  the change.
+- The DNSBL page's save and the Alerts page's settings edits (suppressions, Permit entries, DNSBL Whitelist, TLD Exclusion
+  and Custom_List entries) start no Update: they mark the change pending and tell Core, and the next Update applies what
+  the IP and DNSBL builds read (issue #4706, owner 2026-12-17). Settings the snapshot file leaves to Core's settings take
+  effect when Core is told (see "Core hosts pfB-DNS").
 - The Alerts page's temporary DNSBL unlocks are Core's (`GetTemporaryUnlocks`, `SetTemporaryUnlocks`); the page keeps no store
   of its own, and pfB-DNS takes a change on its next poll.
 - The Alerts page's temporary IP unlocks are Core's too (`GetTemporaryIPUnlocks`, `SetTemporaryIPUnlocks`, issue #1508): the
@@ -2396,7 +2403,14 @@ fix reaches all of them with zero consumer-side changes. Killstates' suppression
 prefix-aware via `pfb_ip_suppressed()` (both families), replacing the old exact-IP hashmap +
 `subnetv4_expand` host-materialisation.
 
-**Alerts "+" live punch — a SEPARATE mechanism, not this engine.** `pfb_live_punch_run()`
+**Alerts suppressions and Permit entries are settings (issue #4706, #4770; owner, 2026-12-17).** The
+Alerts "+" (`addsuppress`), the Permit add (`ip_white`) and their removals (`delete_ip`,
+`delete_ipwhitelist`) store the customlist, mark the change pending and tell Core
+(`pfb_alerts_setting_saved()`), as a settings page does; the next Update applies them through the
+update-time engines above. The page changes no pf table for them and takes no feed-pass lock. Only the
+temporary IP Unlock and Lock act live, below.
+
+**The live punch — a SEPARATE mechanism, not this engine.** `pfb_live_punch_run()`
 (`pfblockerng_extra.inc`) mutates the LIVE pf table directly, independent of any reload — the
 update-time engines above never run for it. Since issue #1508 a temporary IP Unlock reaches it only
 through Core's `iphole` Outpost job (`pfb_ip_hole_run()`), which carves the alias file (the
@@ -2411,7 +2425,7 @@ sequence is serialized under the issue-#1175 feed-pass lock so a concurrent ADR-
 interleave. Core refuses an Unlock of a host that neither the alert's built set nor a Deny set holds through a feed (`Covers`, `Kept`); an
 unlock whose every punch fails is put back and dropped, unless the put-back fails too; that one, and one whose punch worked in
 some tables only, Core keeps until its undo; one sent while an Update runs is queued by Core (issue #1508). Covered by `tests/smoke/ui/test_alerts.py`'s
-`test_addsuppress_{v4,v6}_carves_containing_range_and_spares_sibling`, the
+`test_ip_unlock_{v4,v6}_carves_containing_range_relock_restores_and_spares_sibling`, the
 `test_ip_unlock_double_punch_{v4,v6}_second_punch_keeps_first_carved` pair, and
 `test_ip_unlock_not_currently_blocked_records_nothing`; the update-time proof lives
 in `tests/smoke/test_smoke_suppression.py` and is a genuinely different code path, not duplicate
@@ -2420,9 +2434,8 @@ coverage. Remaining unchecked `pfctl` exec sites outside the punch path: issue #
 **Alerts un-suppress + row icons (issue #422 follow-up).** The trash-can revert (`delete_ip`)
 matches the covering suppression entry prefix-aware via `pfb_ip_suppressed_match()`
 (`pfblockerng_extra.inc` — longest prefix wins; also drives the suppressed-row icon detection),
-removes exactly that entry (either family, any mask) and `pfctl -T add`s it back — the union of
-the re-added entry with any covering CIDRs a live punch left behind equals the original coverage,
-and the next reload rebuilds the canonical set. The legacy 255-sibling-host revert loop is gone
+removes exactly that entry (either family, any mask) from the stored customlist; the next Update
+rebuilds the canonical set, which blocks that coverage again unless another stored entry still suppresses it. The legacy 255-sibling-host revert loop is gone
 (nothing produces exploded state any more; pre-ADR-53 leftovers self-heal on the next reload).
 The `entry_delete` gate validates `PFB_FILTER_IP` (both families), and the Alerts suppression
 icons render for any Block/non-GeoIP row — v6 and broader-than-`/24` v4 rows included; the
@@ -2437,7 +2450,7 @@ punch's v6 subtraction, incl. the `/64 − /128 = 64` vector),
 `tests/php/AlertsLivePunchApplyTest.php`, `tests/php/LivePunchRunTest.php`. Live-VM (ADR-04, dispatch-only):
 `tests/smoke/test_smoke_suppression.py` (this section's headline acceptance proof — both families,
 before-state asserted first, plus the whole-token/mask-agnostic upgrade-parity scenarios) and the
-Alerts "+" Tier B e2e above. Per CLAUDE.md "ADR acceptance", ADR-53 moves to Accepted on the green
+IP Unlock Tier B e2e above. Per CLAUDE.md "ADR acceptance", ADR-53 moves to Accepted on the green
 CE+Plus live-VM fan-out of those cases.
 
 ## Firewall-alias resolution — config reads, not pfSense alias helpers

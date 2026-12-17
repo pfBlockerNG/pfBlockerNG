@@ -942,11 +942,10 @@ if (isset($_POST) && !empty($_POST)) {
 			$savemsg .= gettext(' Removed [ ') . "{$wl_base}" . gettext(' ] from the DNSBL Whitelist.');
 		}
 
-		// #3977: when the Custom_List grew or the domain left the whitelist, an apply Update rebuilds the edited custom
-		// list and republishes the DNSBL data; pfB-DNS takes it on its next poll of Core.
+		// Issue #4706: the Custom_List and the whitelist are settings; as their pages' saves do, the next Update applies them.
 		if ($cl_added || $wl_removed) {
-			$savemsg .= ' ' . (pfb_apply_update_start('pfb_core_call') ??
-			    gettext('It takes effect within about 10 seconds, when pfB-DNS next reads it from pfBlockerNG Core.'));
+			pfb_alerts_setting_saved('pfb_core_call');
+			$savemsg .= PFB_ALERTS_NEXT_UPDATE;
 		}
 
 		$return_page = pfb_filter($_POST['alert_view'], PFB_FILTER_HTML, 'alerts dnsbl_add');
@@ -970,6 +969,7 @@ if (isset($_POST) && !empty($_POST)) {
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
+		$dnsbl_changed = FALSE;
 		$descr = '';
 		if (isset($_POST['descr']) && !empty($_POST['descr'])) {
 			$descr = pfb_filter($_POST['descr'], PFB_FILTER_HTML, 'alerts addwhitelistdom');
@@ -1073,12 +1073,12 @@ if (isset($_POST) && !empty($_POST)) {
 						$whitelist .= "\r\n";
 					}
 				}
-				$savemsg = gettext('Removed - Domain|CNAME(s) | ') . "{$removed}";
+				$savemsg = gettext('Added Domain|CNAME(s) | ') . "{$removed}";
 			}
 			else {
-				$savemsg = gettext('Removed Domain: [ ') . "{$domain}" . ' ]';
+				$savemsg = gettext('Added Domain: [ ') . "{$domain}" . ' ]';
 			}
-			$savemsg .= gettext(" from DNSBL. You may need to flush your OS/Browser DNS Cache!");
+			$savemsg .= gettext(" to the DNSBL Whitelist. You may need to flush your OS/Browser DNS Cache!");
 
 			// Save changes. Exact apex already listed must not skip a
 			// leading-dot wildcard write — TLD/zone children stay blocked
@@ -1094,6 +1094,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$clists['dnsblwhitelist']['base64'] = pfb_text_area_encode($data);
 				PfbConfig::write('dnsbl/whitelist', $clists['dnsblwhitelist']['base64']);
 				write_config("pfBlockerNG: Added [ {$domain} ] to DNSBL Whitelist", FALSE);
+				$dnsbl_changed = TRUE;
 			}
 
 			// Issue #37: reconcile the two user stores. Whitelisting a domain is the
@@ -1132,6 +1133,7 @@ if (isset($_POST) && !empty($_POST)) {
 				// foreign structure: pfblockerngdnsbl/config/{row}/custom is a dynamic per-row key, not in registry
 				config_set_path("installedpackages/pfblockerngdnsbl/config/{$clists['dnsbl'][$lname]['base64_idx']}/custom", $clists['dnsbl'][$lname]['base64']);
 				write_config("pfBlockerNG: Removed [ {$domain} ] from DNSBL Group [ {$lname} ] customlist (whitelisted)", FALSE);
+				$dnsbl_changed = TRUE;
 			}
 			if (!empty($cl_changed)) {
 				$savemsg .= gettext(' Also removed from DNSBL Group customlist(s): ') . implode(', ', array_keys($cl_changed)) . '.';
@@ -1184,13 +1186,17 @@ if (isset($_POST) && !empty($_POST)) {
 				$clists['tld_wildcard_exclusion']['base64'] = pfb_text_area_encode($data);
 				PfbConfig::write('dnsbl/tld_wildcard_exclusion', $clists['tld_wildcard_exclusion']['base64']);
 				write_config("pfBlockerNG: Added [ {$domain} ] to DNSBL TLD Exclusion customlist.", FALSE);
+				$dnsbl_changed = TRUE;
 			}
 		}
 
-		// #3977: an apply Update republishes the DNSBL data with the whitelist or TLD Exclusion entry, and pfB-DNS takes it
-		// on its next poll of Core. The same build ends the temporary unlock of a domain the whitelist now covers (issue #1508).
-		$apply_error = pfb_apply_update_start('pfb_core_call');
-		$savemsg .= ' ' . ($apply_error ?? gettext('It takes effect within about 10 seconds, when pfB-DNS next reads it from pfBlockerNG Core.'));
+		// Issue #4706: the whitelist and the TLD Exclusion are settings; as their page's save does, the next Update applies
+		// them. That Update's build ends the temporary unlock of a domain the whitelist now covers (issue #1508), unless a
+		// temporary lock above the domain keeps the unlock in force.
+		if ($dnsbl_changed) {
+			pfb_alerts_setting_saved('pfb_core_call');
+			$savemsg .= PFB_ALERTS_NEXT_UPDATE;
+		}
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 		exit;
 	}
@@ -1293,6 +1299,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$savemsg = "The Domain [ {$entry} ] has been deleted from the {$type} customlist!";
 				if (isset($clists['tld_wildcard_exclusion']['data'][$entry])) {
 					unset($clists['tld_wildcard_exclusion']['data'][$entry]);
+					$dnsbl_py_changes = TRUE;
 				}
 				$data = '';
 				foreach ($clists['tld_wildcard_exclusion']['data'] as $line) {
@@ -1302,14 +1309,10 @@ if (isset($_POST) && !empty($_POST)) {
 				PfbConfig::write('dnsbl/tld_wildcard_exclusion', $clists['tld_wildcard_exclusion']['base64']);
 				break;
 			case 'delete_ip':
-				// ADR-53 un-suppress rework (#422): the old flow only understood an
-				// exact '/32' or a containing '/24' customlist entry and "healed" a
-				// legacy exploded /24 block by re-adding up to 254 sibling hosts.
-				// ADR-53 tables hold covering CIDRs, not sibling explosions, so that
-				// loop no longer applies -- re-adding the removed suppression entry
-				// itself restores exactly the coverage it carved out, any mask,
-				// either family; any pre-ADR-53 exploded state self-heals on the
-				// next reload (the persisted engines rebuild the canonical set).
+				// Issue #4706: a suppression is a setting. Removing one stores the
+				// customlist, and the next Update puts the entry's coverage back into
+				// the table, but for what another stored entry still suppresses; the
+				// page changes no table itself.
 				$ip	= trim($entry, "'");
 				$is_v6	= strpos($ip, ':') !== FALSE;
 				$family	= $is_v6 ? 6 : 4;
@@ -1323,42 +1326,19 @@ if (isset($_POST) && !empty($_POST)) {
 				// the old /32-before-/24 precedence.
 				$match = pfb_ip_suppressed_match($ip, array_keys($clists[$supp_key]['data']));
 				if ($match !== NULL) {
-					$was_held = isset($GLOBALS['pfb_feed_pass_lock']) && is_resource($GLOBALS['pfb_feed_pass_lock']);
-					$pfb_contended = FALSE;
-					if (!pfb_feed_pass_acquire($pfb_contended)) {
-						$pfb_found = FALSE;
-						$savemsg = $pfb_contended
-							? "Table [ {$table} ] is mid-update -- please retry removing [ {$match} ] from the {$type} customlist once the current run finishes."
-							: "Table [ {$table} ] could not be updated: the feed-pass lock could not be acquired -- see the pfBlockerNG log. Retrying will not clear this.";
-						break;
+					unset($clists[$supp_key]['data'][$match]);
+
+					$data = '';
+					foreach ($clists[$supp_key]['data'] as $line) {
+						$data .= "{$line}";
 					}
+					$clists[$supp_key]['base64'] = pfb_text_area_encode($data);
+					PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
+					write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
+					$config_flushed = TRUE;
+					pfb_alerts_setting_saved('pfb_core_call');
 
-					try {
-						// issue #1505: check the re-add before touching the customlist --
-						// a failed re-add must leave the suppression entry in place.
-						$apply = pfb_pfctl_checked_op($pfb['pfctl'], trim($table, "'"), 'add', $match);
-						if ($apply['ok']) {
-							unset($clists[$supp_key]['data'][$match]);
-
-							$data = '';
-							foreach ($clists[$supp_key]['data'] as $line) {
-								$data .= "{$line}";
-							}
-							$clists[$supp_key]['base64'] = pfb_text_area_encode($data);
-							PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
-							write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
-							$config_flushed = TRUE;
-
-							$savemsg = "Removed [ {$match} ] from {$type} customlist and re-added it back into the aliastable [ {$table} ]";
-						} else {
-							$pfb_found = FALSE;
-							$savemsg = "The re-add of [ {$match} ] into aliastable [ {$table} ] failed [ {$apply['fail']} ] -- the {$type} customlist entry was kept; see the pfBlockerNG log.";
-						}
-					} finally {
-						if (!$was_held) {
-							pfb_feed_pass_release();
-						}
-					}
+					$savemsg = "Removed [ {$match} ] from {$type} customlist." . PFB_ALERTS_NEXT_UPDATE;
 				}
 				else {
 					$pfb_found = FALSE;
@@ -1376,43 +1356,20 @@ if (isset($_POST) && !empty($_POST)) {
 				$ix	= ip_explode(trim($entry, "'"));	// Explode IP into evaluation strings
 
 				if (isset($clists['ipwhitelist' . $vtype][$table_2]['data'][$ix[0]])) {
-					$was_held = isset($GLOBALS['pfb_feed_pass_lock']) && is_resource($GLOBALS['pfb_feed_pass_lock']);
-					$pfb_contended = FALSE;
-					if (!pfb_feed_pass_acquire($pfb_contended)) {
-						$pfb_found = FALSE;
-						$savemsg = $pfb_contended
-							? "Table [ {$table} ] is mid-update -- please retry deleting [ {$entry} ] from the {$type} customlist once the current run finishes."
-							: "Table [ {$table} ] could not be updated: the feed-pass lock could not be acquired -- see the pfBlockerNG log. Retrying will not clear this.";
-						break;
+					unset($clists['ipwhitelist' . $vtype][$table_2]['data'][$ix[0]]);
+
+					$data = '';
+					foreach ($clists['ipwhitelist' . $vtype][$table_2]['data'] as $line) {
+						$data .= "{$line}";
 					}
 
-					try {
-						// issue #1505: check the delete before touching the customlist --
-						// a failed delete must leave the Permit entry in place.
-						$apply = pfb_pfctl_checked_op($pfb['pfctl'], $table_2, 'delete', trim($entry, "'"));
-						if ($apply['ok']) {
-							unset($clists['ipwhitelist' . $vtype][$table_2]['data'][$ix[0]]);
-
-							$data = '';
-							foreach ($clists['ipwhitelist' . $vtype][$table_2]['data'] as $line) {
-								$data .= "{$line}";
-							}
-
-							$clists['ipwhitelist' . $vtype][$table_2]['base64'] = pfb_text_area_encode($data);
-							// foreign structure: pfblockernglistsv4/v6/config/{row}/custom is a dynamic per-row key, not in registry
-							config_set_path("installedpackages/pfblockernglistsv{$vtype}/config/{$clists['ipwhitelist' . $vtype][$table_2]['base64_idx']}/custom", $clists['ipwhitelist' . $vtype][$table_2]['base64']);
-							write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
-							$config_flushed = TRUE;
-							$savemsg = "The IP [ {$entry} ] has been deleted from the [ {$table} ] Permit Alias customlist.";
-						} else {
-							$pfb_found = FALSE;
-							$savemsg = "The delete of [ {$entry} ] from aliastable [ {$table} ] failed [ {$apply['fail']} ] -- the {$type} customlist entry was kept; see the pfBlockerNG log.";
-						}
-					} finally {
-						if (!$was_held) {
-							pfb_feed_pass_release();
-						}
-					}
+					$clists['ipwhitelist' . $vtype][$table_2]['base64'] = pfb_text_area_encode($data);
+					// foreign structure: pfblockernglistsv4/v6/config/{row}/custom is a dynamic per-row key, not in registry
+					config_set_path("installedpackages/pfblockernglistsv{$vtype}/config/{$clists['ipwhitelist' . $vtype][$table_2]['base64_idx']}/custom", $clists['ipwhitelist' . $vtype][$table_2]['base64']);
+					write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
+					$config_flushed = TRUE;
+					pfb_alerts_setting_saved('pfb_core_call');
+					$savemsg = "The IP [ {$entry} ] has been deleted from the [ {$table} ] Permit Alias customlist." . PFB_ALERTS_NEXT_UPDATE;
 				}
 				else {
 					$pfb_found = FALSE;
@@ -1428,9 +1385,9 @@ if (isset($_POST) && !empty($_POST)) {
 		if ($pfb_found && !$config_flushed) {
 			write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
 			if ($dnsbl_py_changes) {
-				// #3977: an apply Update republishes the DNSBL data; pfB-DNS answers every query before Unbound does and
-				// clears its own decision cache when it loads it, so no resolver cache is flushed.
-				$savemsg .= ' ' . (pfb_apply_update_start('pfb_core_call') ?? gettext('It takes effect within about 10 seconds, when pfB-DNS next reads it from pfBlockerNG Core.'));
+				// Issue #4706: a DNSBL settings change, applied by the next Update as its page's save would be
+				pfb_alerts_setting_saved('pfb_core_call');
+				$savemsg .= PFB_ALERTS_NEXT_UPDATE;
 			}
 		}
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
@@ -2169,7 +2126,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 			. "DNSBL Feedname:&emsp;&nbsp;&nbsp;[ {$h_f8} ]\n\n";
 
 		$s_txt .= "Whitelist [ {$h_f2} ]\n\n"
-			. "Note:&emsp;This will immediately remove the blocked Domain\n"
+			. "Note:&emsp;The next Update removes the blocked Domain\n"
 			. "&emsp;&emsp;&emsp;&nbsp;and associated CNAMES from DNSBL.\n"
 			. "&emsp;&emsp;&emsp;&nbsp;(CNAMES: Define the external DNS server in 'Alert Settings' on 'Reports'\n"
 			. "&emsp;&emsp;&emsp;&nbsp;&nbsp;and ensure that the Resolver has access to the External DNS server.)\n\n"
@@ -2179,7 +2136,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 	}
 	else {
 		$s_txt = "Whitelist [ {$h_f2} ]\n\n"
-			. "Note:&emsp;This will immediately remove the blocked Domain\n"
+			. "Note:&emsp;The next Update removes the blocked Domain\n"
 			. "&emsp;&emsp;&emsp;&nbsp;and associated CNAMES from DNSBL.\n"
 			. "&emsp;&emsp;&emsp;&nbsp;(CNAMES: Define the external DNS server in 'Alert Settings' on 'Reports'\n"
 			. "&emsp;&emsp;&emsp;&nbsp;&nbsp;and ensure that the Resolver has access to the External DNS server.)\n\n"
@@ -2345,7 +2302,7 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 			. ' href="/pfblockerng/pfblockerng_threats.php?domain='
 			. $h_entry . '" title="Click for Threat source Domain Lookup for [ ' . $h_entry . ' ]"></a>';
 		$supp_txt = "Whitelist [ {$h_entry} ]\n\n"
-			. "Note:&emsp;This will immediately remove the blocked Domain\n"
+			. "Note:&emsp;The next Update removes the blocked Domain\n"
 			. "&emsp;&emsp;&emsp;&nbsp;and associated CNAMES from DNSBL.\n\n"
 			. "Whitelisting Options:\n\n"
 			. "1) Wildcard whitelist [ .{$h_entry} ]\n"
@@ -3209,9 +3166,9 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 						. pfb_hsc(!empty($feed_new) ? $feed_new : $fields[15]) . " ]\n\n"
 
 						. "Whitelisting Options:\n\n"
-						. "1) Suppress the IP. This will immediately remove the IP\n"
-						. "&emsp;and keep the IP suppressed until it's removed from the customlist\n\n"
-						. "2) Whitelist the IP to an existing 'Permit' Alias customlist. Ensure that this\n"
+						. "1) Suppress the IP. The next Update removes the IP from the table\n"
+						. "&emsp;and keeps it suppressed until it's removed from the customlist\n\n"
+						. "2) Whitelist the IP to an existing 'Permit' Alias customlist, which the next Update applies. Ensure that this\n"
 						. "&emsp;Permit Alias/Rule is above the Block/Reject rules (Rule Order option)\n\n"
 						. "&emsp;If no 'Whitelist' is found, a default 'Whitelist' will be created.\n"
 						. "&emsp;A forced IP reload is required to add the associated Firewall Permit Rule: use 'Run Now' on 'Update' with 'Run Scope' set to 'IP' and 'Force' set to 'Parse'.\n\n"
@@ -5026,11 +4983,10 @@ function ip_suppression() {
 	}
 }
 
-// ADR-53: the "+" now carves the reported host out of WHICHEVER table
-// entry currently contains it, at any mask -- the /32-vs-/24 mask-choice
-// dialog this function used to show is no longer meaningful (the backend
-// never reads a chosen mask, see pfblockerng_alerts.php's addsuppress
-// handler), so it goes straight to ip_suppression() once suppression is
+// ADR-53: the "+" stores the reported host, and the next Update carves it out
+// of WHICHEVER table entry contains it, at any mask (issue #4770) -- the
+// /32-vs-/24 mask-choice dialog this function used to show is no longer
+// meaningful, so it goes straight to ip_suppression() once suppression is
 // confirmed enabled.
 function ip_suppression_type() {
 

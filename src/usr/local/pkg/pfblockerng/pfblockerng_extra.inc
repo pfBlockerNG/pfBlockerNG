@@ -7681,7 +7681,7 @@ function pfb_ip_suppressed(string $ip, array $entries): bool
  * returns the MOST SPECIFIC (longest-prefix) covering entry instead of a
  * bool (issue #422, follow-up to ADR-53). Feeds two Alerts surfaces
  * that need to act on the actual customlist line, not just a yes/no: the
- * un-suppress ('delete_ip') handler (which entry to remove + re-add) and the
+ * un-suppress ('delete_ip') handler (which entry to remove) and the
  * suppressed-row icon detection in the Alerts render loop.
  *
  * Skip/strip rules are identical to the pre-#422 pfb_ip_suppressed() (that
@@ -8032,9 +8032,8 @@ function pfb_live_punch_apply(string $pfctl, string $table, array $plan): array 
 
 /**
  * pfb_pfctl_checked_op -- issue #1505: fail-closed single-entry `pfctl -T
- * add|delete` for the four Alerts page mutation sites (delete_ip,
- * delete_ipwhitelist, ip_remove=lock, ip_white) that used to ignore exec()'s
- * status outright. Builds a one-entry plan and runs it through the SAME
+ * add|delete`, which used to ignore exec()'s status outright (now Core's
+ * iphole job restore). Builds a one-entry plan and runs it through the SAME
  * fail-closed executor pfb_live_punch_apply() -- never pfb_pfctl_table_op():
  * see that function's docblock (ADR-61 ledger).
  *
@@ -8059,8 +8058,8 @@ function pfb_pfctl_checked_op(string $pfctl, string $table, string $op, string $
 }
 
 /**
- * pfb_live_punch_run -- issue #1467 (CWE-362): orchestrates one Alerts "+" /
- * Unlock live punch (snapshot -> plan -> apply) under the feed-pass lock
+ * pfb_live_punch_run -- issue #1467 (CWE-362): orchestrates one temporary IP
+ * Unlock live punch (Core's iphole job) (snapshot -> plan -> apply) under the feed-pass lock
  * (pfblockerng.inc's pfb_feed_pass_acquire()/_release()), so a concurrent
  * ADR-40 replace can never interleave mid-punch -- a replace between our
  * adds and our delete would wipe the adds (restoring the canonical set) and
@@ -8288,45 +8287,38 @@ function pfb_alerts_ip_exempt(callable $call, string $ip, string $table): string
 	return $end['error'] === NULL || !$end['sent'] ? '' : " Its temporary unlock stays listed until it ends: pfBlockerNG Core did not end it ({$end['error']}).";
 }
 
+/** What the Alerts page says after storing a settings change: a suppression, a Permit entry or a DNSBL entry (issue #4706, #4770). */
+const PFB_ALERTS_NEXT_UPDATE = ' It takes effect at the next Update.';
+
+/**
+ * The end of an Alerts change to a setting (issue #4706, #4770): a suppression, a Permit entry, or a DNSBL Whitelist, TLD Exclusion
+ * or Custom_List entry. Once config.xml holds it, it is marked pending and Core told, as the field's own page does on save, and the
+ * next Update applies it. No pf table and no DNSBL data changes before.
+ *
+ * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
+ */
+function pfb_alerts_setting_saved(callable $call): void
+{
+	pfb_mark_pending_changes();
+	pfb_core_settings_changed($call, TRUE);	// a failure never undoes the save
+}
+
 /**
  * Apply an Alerts IP mutation after the page has filtered its inputs. Issue #1508: Core holds the temporary IP unlocks and is
  * their only writer, so an Unlock (until $expires, Unix seconds) and a Lock only ask Core ($call, pfb_core_call()), which has the
- * Outpost punch or restore the live table and its alias file; a Suppress and a Whitelist end the address's unlock as exempt.
+ * Outpost punch or restore the live table and its alias file. A Suppress and a Whitelist store their customlist entry for the next
+ * Update (pfb_alerts_setting_saved()) and end the address's unlock as exempt.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  * @return array{redirect: bool, savemsg: string}
  */
 function pfb_alerts_ip_action($action, string $ip, string $table, string $descr, array $clists, callable $call, int $expires = 0): array
 {
-	global $pfb;
-
 	$result = ['redirect' => TRUE, 'savemsg' => ''];
 
 	if ($action === 'addsuppress') {
 		$is_v6  = strpos($ip, ':') !== FALSE;
 		$family = $is_v6 ? 6 : 4;
-		$apply  = pfb_live_punch_run($pfb['pfctl'], $pfb['aliasdir'], $pfb['outpostdir'], $table, $ip);
-
-		switch ($apply['status']) {
-			case 'applied':
-				$savemsg2 = ' : Removed ' . $apply['del_cnt'] . ' entr' . ($apply['del_cnt'] == 1 ? 'y' : 'ies')
-					. ', added ' . $apply['add_cnt'] . ' covering CIDR' . ($apply['add_cnt'] == 1 ? '' : 's');
-				break;
-			case 'not_blocked':
-				$savemsg2 = " : Not currently blocked by Table [ {$table} ]";
-				break;
-			case 'busy':
-				$savemsg2 = ' : An update/reload pass is currently in progress, suppression will apply at the next reload';
-				break;
-			case 'lock_error':
-				$savemsg2 = "Host IP address {$ip} was added to the IPv{$family} Suppression customlist, "
-					. 'but live suppression was deferred because the feed-pass lock could not be acquired; '
-					. 'see the pfBlockerNG log. It will apply at the next reload.';
-				break;
-			default:
-				$savemsg2 = " : Live punch failed [ {$apply['fail']} ], suppression will still apply at the next reload";
-				break;
-		}
 
 		$supp_key       = $is_v6 ? 'ipsuppression_v6' : 'ipsuppression';
 		$cfg_key_path   = $is_v6 ? 'ip/v6suppression' : 'ip/v4suppression';	// issue #1931: gateway key
@@ -8342,9 +8334,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 			if (!empty($descr)) {
 				$supp_dat .= " # {$descr}";
 			}
-			$result['savemsg'] = $apply['status'] === 'lock_error'
-				? gettext($savemsg2)
-				: gettext("Host IP address {$ip}") . gettext($savemsg2) . gettext(" and added to the IPv{$family} Suppression customlist.");
+			$result['savemsg'] = gettext("Host IP address {$ip} was added to the IPv{$family} Suppression customlist.") . PFB_ALERTS_NEXT_UPDATE;
 			$data = '';
 			foreach ($supp_data as $line) {
 				$data .= "{$line}";
@@ -8353,6 +8343,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 			$clists[$supp_key]['base64'] = pfb_text_area_encode($data);
 			PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
 			write_config("pfBlockerNG: Added {$ip} to the IPv{$family} Suppression customlist", FALSE);
+			pfb_alerts_setting_saved($call);
 		}
 		// issue #2670: durable suppress replaces the temporary unlock
 		$result['savemsg'] .= pfb_alerts_ip_exempt($call, $ip, $table);
@@ -8405,51 +8396,22 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 			return $result;
 		}
 
-		$was_held = isset($GLOBALS['pfb_feed_pass_lock']) && is_resource($GLOBALS['pfb_feed_pass_lock']);
-		$contended = FALSE;
-		if (!pfb_feed_pass_acquire($contended)) {
-			$result['savemsg'] = $contended
-				? "Table [ {$table} ] is mid-update -- please retry adding [ {$ip} ] to the Permit Alias once the current run finishes."
-				: "The add of [ {$ip} ] to table [ {$table} ] could not start: the feed-pass lock could not be "
-					. "acquired -- see the pfBlockerNG log. Retrying will not clear this.";
-			return $result;
+		$whitelist_string = !empty($descr) ? "{$ip} # {$descr}\r\n" : "{$ip}\r\n";
+		$custom = '';
+		foreach ($data as $line) {
+			$custom .= "{$line}";
 		}
-
-		try {
-			$apply = pfb_pfctl_checked_op($pfb['pfctl'], $table, 'add', $ip);
-			if (!$apply['ok']) {
-				$result['savemsg'] = "The add of [ {$ip} ] to aliastable [ {$table} ] failed [ {$apply['fail']} ] -- see the pfBlockerNG log.";
-				return $result;
-			}
-
-			// issue #4200: the alias file is the table's last-applied mirror, which the alias URL serves to a filter reload. Add the
-			// IP to it: a missing mirror is an empty set, and one that exists but cannot be read is left for the next update pass.
-			$mirror = "{$pfb['aliasdir']}/{$table}.txt";
-			$applied = file_exists($mirror) ? @file_get_contents($mirror) : '';
-			$mirrored = $applied !== FALSE && pfb_write_canonical_alias($mirror, pfb_canonical_alias_set("{$applied}\n{$ip}"));
-			$whitelist_string = !empty($descr) ? "{$ip} # {$descr}\r\n" : "{$ip}\r\n";
-			$custom = '';
-			foreach ($data as $line) {
-				$custom .= "{$line}";
-			}
-			$custom .= $whitelist_string;
-			$clists[$list_key][$table]['base64'] = pfb_text_area_encode($custom);
-			$base64_idx = $metadata['base64_idx'];
-			// foreign structure: pfblockernglistsv4/v6/config/{row}/custom is a dynamic per-row key, not a registered config field
-			config_set_path("installedpackages/pfblockernglistsv{$vtype}/config/{$base64_idx}/custom", $clists[$list_key][$table]['base64']);
-			write_config("pfBlockerNG: Added [ {$ip} ] to [ {$table} ] Whitelist", FALSE);
-			$result['savemsg'] = "The IP [ {$ip} ] has been added to the [ {$table} ] Permit Alias customlist.";
-			if (!$mirrored) {
-				$result['savemsg'] .= " Its alias file [ {$table}.txt ] could not be updated: run an Update (Run Scope: IP) before a filter reload drops the IP.";
-			}
-			// issue #2670: durable permit replaces the temporary unlock
-			$result['savemsg'] .= pfb_alerts_ip_exempt($call, $ip, $table);
-			return $result;
-		} finally {
-			if (!$was_held) {
-				pfb_feed_pass_release();
-			}
-		}
+		$custom .= $whitelist_string;
+		$clists[$list_key][$table]['base64'] = pfb_text_area_encode($custom);
+		$base64_idx = $metadata['base64_idx'];
+		// foreign structure: pfblockernglistsv4/v6/config/{row}/custom is a dynamic per-row key, not a registered config field
+		config_set_path("installedpackages/pfblockernglistsv{$vtype}/config/{$base64_idx}/custom", $clists[$list_key][$table]['base64']);
+		write_config("pfBlockerNG: Added [ {$ip} ] to [ {$table} ] Whitelist", FALSE);
+		pfb_alerts_setting_saved($call);
+		$result['savemsg'] = "The IP [ {$ip} ] has been added to the [ {$table} ] Permit Alias customlist." . PFB_ALERTS_NEXT_UPDATE;
+		// issue #2670: durable permit replaces the temporary unlock
+		$result['savemsg'] .= pfb_alerts_ip_exempt($call, $ip, $table);
+		return $result;
 	}
 
 	$result['savemsg'] = gettext('Cannot Lock/Unlock - Invalid action.');

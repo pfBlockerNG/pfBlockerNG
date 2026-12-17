@@ -2251,8 +2251,9 @@ feed stages keep it in (`original` for IP feeds, `dnsbl` for DNSBL feeds), whate
 retry, and the scheduled-work switch holds back the failed feed's retry. Pinned by `CoreMaintenanceTest`,
 `MaintenanceLogTest` and the Go scheduler tests.
 
-**Page saves and the package resync** (#3977). The General, CrowdSec and Alerts saves (the Alerts page's whitelist and
-custom-list edits) send `StartUpdate` of `apply` (`pfb_apply_update_start()`); the package resync sends one `manual`
+**Page saves and the package resync** (#3977). The General and CrowdSec saves send `StartUpdate` of `apply`
+(`pfb_apply_update_start()`); the DNSBL page's save and the Alerts page's settings edits send `SettingsChanged` alone, after
+marking the change pending, and the next Update applies it (issue #4706); the package resync sends one `manual`
 `StartUpdate` (an `apply` while the master switch is off, issue #4563), with `lifecycle: install` and its `pkgOp` after an install or upgrade (`pfb_resync_update_start()`, which asks a
 Core that is not answering yet, still starting or answering `conflict` again for about 5 s). Neither waits for the Update. Each
 marks the change pending before it asks, so an admitted Update that ends before its apply leaves it for the next one; when Core

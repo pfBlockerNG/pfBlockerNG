@@ -288,9 +288,9 @@ function pfb_update_start(string $scope, string $force, callable $call): string 
 }
 
 /**
- * A page save that changes what the Outpost applies (#3977, owner 2026-11-27: General, CrowdSec, the Alerts page's whitelist
- * and custom-list edits): ask Core for an `apply` Update. The change is marked pending first: the Update reads the mark's token
- * after its admission and its apply settles it, so an Update that never reaches the apply leaves the change for the next one.
+ * A page save that changes what the Outpost applies (#3977, owner 2026-11-27: General, CrowdSec): ask Core for an `apply`
+ * Update. The change is marked pending first: the Update reads the mark's token after its admission and its apply settles it,
+ * so an Update that never reaches the apply leaves the change for the next one.
  * NULL once Core started it; otherwise the line to show the person says that the next Update applies it. The call is bounded
  * by PFB_CORE_PAGE_TIMEOUT.
  *
@@ -308,24 +308,6 @@ function pfb_apply_update_start(callable $call): ?string {
 	}
 	return gettext('The change is saved, but pfBlockerNG Core did not start the Update that applies it: ') . $failure .
 	    gettext('. The next Update applies it.');
-}
-
-/**
- * The DNSBL settings the Update worker builds the snapshot with (issue #4303): Regex List, the PSL feed policies and include-private,
- * TLD Wildcard, TLD Allow and regexCap. Core's pfB-DNS swaps every other DNS setting in at the settings notice; a change of one of these
- * reaches it only through an Update's new snapshot, so the page that saves one starts that Update (pfb_apply_update_start()).
- *
- * @param callable(string): mixed|null $read the config reader (NULL: PfbConfig::read())
- * @return array<string, string> each setting's stored value, by key
- */
-function pfb_dnsbl_build_settings(?callable $read = NULL): array {
-	$read ??= PfbConfig::read(...);
-	$values = [];
-	foreach (['dnsbl/pfb_regex', 'dnsbl/pfb_regex_list', 'dnsbl/pfb_psl_include_private', 'dnsbl/pfb_psl_feed_private_policy',
-	    'dnsbl/pfb_psl_feed_icann_policy', 'dnsbl/tld_wildcard', 'dnsbl/tld_allow', 'dnsbl/pfb_regex_cap'] as $key) {
-		$values[$key] = serialize($read($key));
-	}
-	return $values;
 }
 
 /**

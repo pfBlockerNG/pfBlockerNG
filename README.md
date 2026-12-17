@@ -157,9 +157,12 @@ the result to pfSense. What changes for you:
 - **Hooks** keep the variables listed under [Update Hooks](#update-hooks),
   `PFB_TRIGGER` included, with the same values. Their output now
   appears in the Update log while they run.
-- **Saving General, CrowdSec or an Alerts whitelist or custom-list change**
-  asks Core for an Update that applies it. If one is already running, the page
-  says so and the change stays pending until a later Update applies it.
+- **Saving General or CrowdSec** asks Core for an Update that applies it. If
+  one is already running, the page says so and the change stays pending until
+  a later Update applies it.
+- **A DNSBL page save, and an Alerts suppression, Permit, DNSBL whitelist, TLD
+  Exclusion or Custom List change** is stored and marked pending; the next
+  Update applies it.
 - **Temporary DNSBL unlocks** from the Alerts page are held by Core and take
   effect within about 10 seconds, when pfB-DNS next reads them.
 - **Removed command-line verbs:** `pfblockerng.php dc`, `dcc`, `bu`, `al`,
