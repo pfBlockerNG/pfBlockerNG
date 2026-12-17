@@ -477,11 +477,14 @@ jobs:
         # builds its test binary, and the runner runs it as root with its own nft. The canary leads: a skipped run must fail the check.
         run: |
           $CI_RUN bash -ec 'cd go && CGO_ENABLED=0 go test -c -o ../nft-live.test ./pfb_nft_outpost'
+          set -o pipefail
           passed() { grep -q '^--- PASS: TestLiveNftables ' "$1"; }
           printf -- '--- SKIP: TestLiveNftables (0.00s)\n' > "$RUNNER_TEMP/canary.log"
           if passed "$RUNNER_TEMP/canary.log"; then echo "red canary failed: a skipped live run passed the check"; exit 1; fi
-          set -o pipefail
-          sudo ./nft-live.test -test.run '^TestLiveNftables$' -test.v -test.count=1 2>&1 | tee nft-live.log
+          if (printf -- '--- PASS: TestLiveNftables (0.00s)\n'; exit 7) | tee "$RUNNER_TEMP/canary2.log" && passed "$RUNNER_TEMP/canary2.log"; then
+            echo "red canary failed: a failing run that printed PASS passed the check"; exit 1
+          fi
+          sudo ./nft-live.test -test.run '^TestLiveNftables$' -test.v -test.count=1 -test.timeout=10m 2>&1 | tee nft-live.log
           passed nft-live.log
 
   shell-tests:

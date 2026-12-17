@@ -55,7 +55,8 @@ func TestLiveNftables(t *testing.T) {
 		if out, err := exec.Command(unshare, "-n", "true").CombinedOutput(); err != nil {
 			t.Skipf("the live nftables tests need a network namespace of their own, and unshare -n failed: %v: %s", err, out)
 		}
-		cmd := exec.Command(unshare, "-n", os.Args[0], "-test.run", "^TestLiveNftables$", "-test.v", "-test.count=1")
+		cmd := exec.Command(unshare, "-n", os.Args[0], "-test.run", "^TestLiveNftables$", "-test.v", "-test.count=1",
+			"-test.timeout=10m")
 		cmd.Env = append(os.Environ(), netnsEnv+"=1")
 		out, err := cmd.CombinedOutput()
 		t.Logf("in its own network namespace:\n%s", out)
@@ -175,7 +176,11 @@ func TestLiveNftables(t *testing.T) {
 		}()
 	}
 	replaceAsync("203.0.113.6\n")
-	<-waiting
+	select {
+	case <-waiting:
+	case err := <-replaced:
+		t.Fatalf("the replace ended (%v) before it was waiting for the lock", err)
+	}
 	load()
 	kernelIs("crowdsec_v4", "203.0.113.5") // the load, still holding the lock, committed the last replace answered
 	_ = lock.Close()
@@ -186,7 +191,11 @@ func TestLiveNftables(t *testing.T) {
 	// The replace takes the lock first: the load waits until the replace's nft returns, then reads the new file.
 	gated.Store(true)
 	replaceAsync("203.0.113.7\n")
-	<-inNft
+	select {
+	case <-inNft:
+	case err := <-replaced:
+		t.Fatalf("the replace ended (%v) before it was in nft", err)
+	}
 	gated.Store(false)
 	lock, err = os.OpenFile(filepath.Join(dir, "lock"), os.O_RDONLY, 0)
 	if err != nil {
