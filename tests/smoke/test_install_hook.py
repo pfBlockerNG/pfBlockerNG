@@ -53,6 +53,28 @@ require_once "config.inc";
 $v = config_get_path("installedpackages/pfblockerngipsettings/config/0/suppression", "__ABSENT__");
 echo "SUPPRESSION=" . (is_scalar($v) ? (string)$v : "__NONSCALAR__") . "\n";
 '
+# issue #4064: what a pfSense upgrade leaves when it skips our install step is the previous version's registration and
+# service scripts. The resync pfSense runs at boot must bring both up to the installed version.
+RC=/usr/local/etc/rc.d/pfb_filter.sh
+echo "# previous version" > "$RC"
+SHORT=${NAME#pfSense-pkg-}
+cat > /tmp/pfb-rerun.php <<'EOF'
+<?php
+require_once "config.inc";
+require_once "pkg-utils.inc";
+$version = "installedpackages/package/" . get_package_id($argv[1]) . "/version";
+if ($argv[2] === "skip") {
+	config_set_path($version, "previous");
+	write_config("smoke: an install step that pfSense skipped", false);
+	sync_package($argv[1]);
+} else {
+	$now = config_get_path($version);
+	echo "RERUN_VERSION=" . ($now === read_package_config($argv[1])["version"] ? "installed" : $now) . "\n";
+}
+EOF
+php -f /tmp/pfb-rerun.php "$SHORT" skip
+php -f /tmp/pfb-rerun.php "$SHORT" show
+if [ -x "$RC" ] && grep -q php_pfb "$RC"; then echo "RERUN_RC=installed"; else echo "RERUN_RC=previous"; fi
 # Leave the VM clean for the repo-install module (which expects the pkg ABSENT).
 env ASSUME_ALWAYS_YES=yes pkg delete -y "$NAME" >/dev/null 2>&1 || true
 """
@@ -133,3 +155,5 @@ def test_install_hook_succeeds(smoke_vm: SmokeVM) -> None:
     assert supp != "", (
         f"fresh install planted ip/suppression as empty (General->IP copy fired on schedule-seeded General):\n{out}"
     )
+    assert "RERUN_VERSION=installed" in out, f"the resync did not run a skipped install step:\n{out}"
+    assert "RERUN_RC=installed" in out, f"a skipped install step left the previous service script:\n{out}"
