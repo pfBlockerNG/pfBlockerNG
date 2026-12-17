@@ -40,12 +40,17 @@ type fakeCore struct {
 	bodyDown    map[string]bool                    // ids whose GetResourceBody answers unavailable (503)
 	pruneOnce   map[string]bool                    // ids whose first GetResourceBody answers not_found, as a body a publish pruned
 	tamper      func(id, part, body string) string // changes a body as it is served
-	statsFail   bool
-	garbled     map[string]bool // ids whose GetResources item is of the wrong shape
-	cutShort    map[string]bool // ids whose GetResourceBody error reply ends before its Content-Length
-	notText     map[string]bool // ids whose delta parts come as application/octet-stream
-	hold        chan struct{}   // when set, a GetResources call is answered only once it is closed
-	held        chan struct{}   // closed when a call starts waiting on hold
+	statsCode   string                             // when set, SaveDNSBLStats answers this error code (503 for unavailable, 500 for another)
+	pruneAlways map[string]bool                    // ids whose every GetResourceBody answers not_found
+	bodyCode    map[string]string                  // ids whose GetResourceBody answers this error code (400)
+	textType    string                             // when set, the Content-Type of every part served
+	announce    map[string]bool                    // ids whose part is announced far longer than it is and then cut short
+	chunked     map[string]bool                    // ids whose part is streamed with no Content-Length
+	garbled     map[string]bool                    // ids whose GetResources item is of the wrong shape
+	cutShort    map[string]bool                    // ids whose GetResourceBody error reply ends before its Content-Length
+	notText     map[string]bool                    // ids whose delta parts come as application/octet-stream
+	hold        chan struct{}                      // when set, a GetResources call is answered only once it is closed
+	held        chan struct{}                      // closed when a call starts waiting on hold
 	calls       []coreCall
 }
 
@@ -76,7 +81,7 @@ func diff(a, b string) string {
 func envelope(w http.ResponseWriter, status int, code string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	fmt.Fprintf(w, `{"error":{"code":%q,"message":"the fake Core says %s"}}`, code, code)
+	fmt.Fprintf(w, `{"error":{"code":%q,"message":%q}}`, code, "the fake Core says "+code)
 }
 
 func (c *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -147,6 +152,20 @@ func (c *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case c.bodyDown[id]:
 			envelope(w, 503, "unavailable")
 			return
+		case c.bodyCode[id] != "":
+			envelope(w, 400, c.bodyCode[id])
+			return
+		case c.pruneAlways[id]:
+			envelope(w, 404, "not_found")
+			return
+		case c.announce[id]:
+			conn, buf, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 100000\r\n\r\n192.0.2.1\n")
+				_ = buf.Flush()
+				_ = conn.Close()
+			}
+			return
 		case c.pruneOnce[id]:
 			delete(c.pruneOnce, id)
 			envelope(w, 404, "not_found")
@@ -170,10 +189,17 @@ func (c *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if c.notText[id] && part != "members" {
 			w.Header().Set("Content-Type", "application/octet-stream")
 		}
+		if c.textType != "" {
+			w.Header().Set("Content-Type", c.textType)
+		}
+		if c.chunked[id] {
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+		}
 		_, _ = w.Write([]byte(body))
 	case "SaveDNSBLStats":
-		if c.statsFail {
-			envelope(w, 503, "unavailable")
+		if c.statsCode != "" {
+			envelope(w, map[bool]int{true: 503, false: 500}[c.statsCode == "unavailable"], c.statsCode)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -251,7 +277,8 @@ func (c *fakeCore) serve(t *testing.T) string {
 
 func newFakeCore() *fakeCore {
 	return &fakeCore{res: map[string]published{}, unavailable: map[string]bool{}, bodyDown: map[string]bool{}, pruneOnce: map[string]bool{},
-		garbled: map[string]bool{}, cutShort: map[string]bool{}, notText: map[string]bool{}}
+		garbled: map[string]bool{}, cutShort: map[string]bool{}, notText: map[string]bool{}, pruneAlways: map[string]bool{},
+		bodyCode: map[string]string{}, announce: map[string]bool{}, chunked: map[string]bool{}}
 }
 
 // newApplyRig makes the rig; setup, when not nil, runs before the Outpost serves, so nothing it sets races with it.
@@ -647,28 +674,30 @@ func TestAnApplyFailsASetNftRefuses(t *testing.T) {
 }
 
 // A body with a line that is not a member of the set's family in its one spelling fails the resource at the fetch stage,
-// and nothing changes. So does one out of byte order, or one that is not the digest Core named.
+// and nothing changes. So does one out of byte order or with a line twice, or one that is not the digest Core named.
 func TestAnApplyFailsABodyThatIsNotCanonical(t *testing.T) {
-	for name, body := range map[string]string{
-		"host bits":       "10.0.0.1/8\n",
-		"another family":  "2001:db8::1\n",
-		"out of order":    "192.0.2.2\n192.0.2.1\n",
-		"another digest":  "192.0.2.1\n",
-		"no last newline": "192.0.2.1",
+	// each case: what Core publishes (its count and digest), and the bytes it sends
+	for name, c := range map[string]struct{ published, wire string }{
+		"host bits":       {"10.0.0.1/8\n", "10.0.0.1/8\n"},
+		"another family":  {"2001:db8::1\n", "2001:db8::1\n"},
+		"out of order":    {"192.0.2.1\n192.0.2.2\n", "192.0.2.2\n192.0.2.1\n"},
+		"duplicated":      {"192.0.2.1\n192.0.2.2\n", "192.0.2.1\n192.0.2.1\n192.0.2.2\n"},
+		"another digest":  {"192.0.2.5\n", "192.0.2.1\n"},
+		"no last newline": {"192.0.2.1", "192.0.2.1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newApplyRig(t, nil)
-			r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.5\n"} })
-			r.core.with(func(c *fakeCore) {
-				c.tamper = func(_, _, _ string) string { return body }
-				if name != "another digest" {
-					c.res[abuse] = published{gen: "42", body: body} // the digest and count Core names fit the body sent
-				}
+			r.core.with(func(fc *fakeCore) {
+				fc.res[abuse] = published{gen: "42", body: c.published}
+				fc.tamper = func(_, _, _ string) string { return c.wire }
 			})
 			a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
 			wantExit(t, a, 1)
 			if !strings.Contains(a.line, `"failed":[{"id":"ip-set/Abuse/ipv4","stage":"fetch"`) || len(r.nft.ran()) != 0 {
 				t.Fatalf("the result line = %s, nft ran %q; want the resource failed at fetch, no refill", a.line, r.nft.ran())
+			}
+			if strings.Contains(a.line, "refused") {
+				t.Errorf("the result line = %s; a body from Core is not a refused request", a.line)
 			}
 			if _, ok := fileOf(t, r.dir, abuseSet); ok || r.cursor(t, abuse) != "" {
 				t.Error("a refused body left a set file or a cursor")
@@ -742,7 +771,7 @@ func TestAnApplySavesTheDNSBLStatistics(t *testing.T) {
 func TestAnApplyFailsWhenTheStatisticsAreNotSavedAndSavesNoneForAnIPUpdate(t *testing.T) {
 	dnsbl := `,"dnsbl":{"generation":"88","groups":[{"name":"Ads","entries":1,"changed":false}]}`
 	r := newApplyRig(t, nil)
-	r.core.with(func(c *fakeCore) { c.statsFail = true })
+	r.core.with(func(c *fakeCore) { c.statsCode = "internal" })
 	wantExit(t, r.apply(t, request("scheduled", nil, dnsbl)), 1)
 
 	r = newApplyRig(t, nil)
@@ -998,5 +1027,322 @@ func TestAReloadStoppedByCoresTermIsNotLaunched(t *testing.T) {
 	wantExit(t, a, 1)
 	if !strings.Contains(a.line, `"reloadLaunched":false`) {
 		t.Fatalf("the result line = %q; want reloadLaunched false", a.line)
+	}
+}
+
+// missingSet is nft's answer to a refill of a set it does not hold.
+const missingSet = "/dev/stdin:1:23-30: Error: No such file or directory\n"
+
+// An apply refills every changed set with nft and writes its file, even when an earlier refill found nft holding no such
+// set: the set file is rewritten, and a reload runs nft again.
+func TestAnApplyAlwaysRefillsAndWritesASetNftDidNotHold(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.nft.mu.Lock()
+	r.nft.out, r.nft.err = missingSet, errors.New("exit status 1")
+	r.nft.mu.Unlock()
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
+	wantExit(t, r.apply(t, request("scheduled", []string{set(abuse, "42")}, "")), 0)
+	if err := os.Remove(filepath.Join(r.dir, abuseSet)); err != nil {
+		t.Fatal(err)
+	}
+	wantExit(t, r.apply(t, request("scheduled", []string{set(abuse, "42")}, "")), 0)
+	if got, _ := fileOf(t, r.dir, abuseSet); got != "192.0.2.1\n" {
+		t.Errorf("the set file = %q; want it written again", got)
+	}
+	wantExit(t, r.apply(t, request("scheduled", []string{set(abuse, "42")}, `,"reload":true`)), 0)
+	if got := len(r.nft.ran()); got != 3 {
+		t.Errorf("nft ran %d times; want every apply to refill the set", got)
+	}
+}
+
+// A reload Core's TERM stopped is not launched, and the apply fails though it had nothing to report.
+func TestAReloadNotLaunchedFailsTheApply(t *testing.T) {
+	r := newApplyRig(t, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var log, out bytes.Buffer
+	exit := r.s.apply(ctx, strings.NewReader(request("manual", nil, `,"scope":"ip","reload":true`)), &log, &out)
+	if exit != 1 || out.String() != `{"version":2,"ipChanged":false,"reloadLaunched":false}`+"\n" {
+		t.Fatalf("the apply = %d, %q; want exit 1 and the reload not launched", exit, out.String())
+	}
+}
+
+// A part's Content-Type is matched as RFC 9110 says: its type and parameters case-insensitively.
+func TestAPartOfAnyCaseOfPlainTextIsRead(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.core.with(func(c *fakeCore) {
+		c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"}
+		c.textType = "Text/Plain; Charset=UTF-8"
+	})
+	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	wantExit(t, a, 0)
+}
+
+// A dnsbl Update refills only DNSBLIP's sets, so it does not launch the reload Core owes: the line leaves it unsaid.
+func TestADNSBLApplyLeavesTheReloadOwed(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.core.with(func(c *fakeCore) { c.res["ip-set/DNSBLIP/ipv4"] = published{gen: "9", body: "10.10.10.1\n"} })
+	a := r.apply(t, request("manual", []string{set("ip-set/DNSBLIP/ipv4", "9")}, `,"scope":"dnsbl","reload":true`))
+	wantExit(t, a, 0)
+	wantLine(t, a, `{"version":2,"applied":{"ip-set/DNSBLIP/ipv4":"9"},"changedAliases":["pfB_DNSBLIP_v4"],"ipChanged":true,"dnsblChanged":false}`)
+}
+
+// Core no longer serving when the statistics are saved defers the apply: no set has changed yet.
+func TestAnUnservedStatisticsCallDefersTheApply(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.core.with(func(c *fakeCore) {
+		c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"}
+		c.statsCode = "unavailable"
+	})
+	dnsbl := `,"dnsbl":{"generation":"88","groups":[{"name":"Ads","entries":1,"changed":false}]}`
+	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, dnsbl))
+	wantExit(t, a, deferred)
+	if a.line != "" || len(r.nft.ran()) != 0 {
+		t.Fatalf("the line = %q, nft ran %q; want no line and no refill", a.line, r.nft.ran())
+	}
+	if _, ok := fileOf(t, r.dir, abuseSet); ok {
+		t.Error("a deferred apply wrote a set file")
+	}
+}
+
+// Core's error code goes to the Update log quoted: a code that holds a newline cannot add a line of its own.
+func TestCoresErrorCodeIsLoggedQuoted(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.core.with(func(c *fakeCore) {
+		c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"}
+		c.bodyCode[abuse] = "bad\nforged line"
+	})
+	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	wantExit(t, a, 1)
+	if !strings.Contains(a.log, `("bad\nforged line")`) || strings.Contains(a.log, "\nforged line") {
+		t.Errorf("the Update log = %q; want Core's code quoted", a.log)
+	}
+}
+
+// A body pruned again after the one retry fails its resource at the apply stage, as one Core no longer has: never a loop.
+func TestABodyPrunedTwiceIsAskedForOnceMoreOnly(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.core.with(func(c *fakeCore) {
+		c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"}
+		c.pruneAlways[abuse] = true
+	})
+	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	wantExit(t, a, 1)
+	if !strings.Contains(a.line, `"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply"`) || len(r.core.parts()) != 2 {
+		t.Fatalf("the result line = %s, parts asked %q; want the resource failed at apply after two asks", a.line, r.core.parts())
+	}
+}
+
+// Core hanging up the control channel does not stop the apply: it runs to its end, as on pfSense.
+func TestAnApplyRunsToItsEndWhenCoreHangsUp(t *testing.T) {
+	hold, held := make(chan struct{}), make(chan struct{})
+	r := newApplyRig(t, func(r *applyRig) { r.core.hold, r.core.held = hold, held })
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
+	ctrl, _ := r.start(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	<-held
+	_ = ctrl.Close()
+	r.core.with(func(c *fakeCore) { c.hold = nil })
+	close(hold)
+	// the next apply runs only once the first has ended
+	wantExit(t, r.apply(t, request("manual", nil, `,"scope":"ip"`)), 0)
+	if got, _ := fileOf(t, r.dir, abuseSet); got != "192.0.2.1\n" {
+		t.Errorf("the set file = %q; want the apply Core hung up on to have run to its end", got)
+	}
+}
+
+// A tables request never waits behind an apply, and both may run at once.
+func TestATablesRequestDoesNotWaitForAnApply(t *testing.T) {
+	hold, held := make(chan struct{}), make(chan struct{})
+	r := newApplyRig(t, func(r *applyRig) { r.core.hold, r.core.held = hold, held })
+	t.Cleanup(func() { close(hold) })
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
+	_, wait := r.start(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	<-held
+	if err := ask(t, r.dial, []string{"replace", "v4"}, []byte("192.0.2.7\n")); err != nil {
+		t.Fatalf("a replace during an apply = %v", err)
+	}
+	r.core.with(func(c *fakeCore) { c.hold = nil })
+	hold <- struct{}{} // the held call goes on; Cleanup closes hold
+	wantExit(t, wait(), 0)
+}
+
+// An apply and tables requests run together, each under the set lock (run with -race).
+func TestAnApplyAndTablesRequestsRunTogether(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.nft.mu.Lock()
+	r.nft.out, r.nft.err = missingSet, errors.New("exit status 1")
+	r.nft.mu.Unlock()
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
+	_, wait := r.start(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	for range 3 {
+		if err := ask(t, r.dial, []string{"replace", "v4"}, []byte("192.0.2.7\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantExit(t, wait(), 0)
+}
+
+// Without --core-socket an apply job is refused, as on any Outpost that does not run it.
+func TestAnApplyIsRefusedWithoutCoresSocket(t *testing.T) {
+	s, _ := newTestServer(t, t.TempDir())
+	_, wait := startApply(t, listening(t, s), request("scheduled", nil, ""))
+	if a := wait(); a.outcome.Exit != 126 || a.line != "" {
+		t.Fatalf("the outcome = %+v, line %q; want refused with 126 and no line", a.outcome, a.line)
+	}
+}
+
+// An apply job with data or an environment is refused.
+func TestAnApplyJobWithDataIsRefused(t *testing.T) {
+	r := newApplyRig(t, nil)
+	for _, j := range []link.Job{{Name: "apply", Args: []string{"x"}}, {Name: "apply", Env: []string{"PFB_X=1"}}} {
+		in, log, result := tempFile(t, "stdin", request("scheduled", nil, "")), tempFile(t, "log", ""), tempFile(t, "result", "")
+		ctrl, err := link.Start(r.dial(), j, []*os.File{in, log, log, result})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = ctrl.SetReadDeadline(time.Now().Add(readWait)) // fails a stuck job only
+		var o link.Outcome
+		if err := json.NewDecoder(ctrl).Decode(&o); err != nil || o.Exit != 126 {
+			t.Errorf("the job %+v = %+v, %v; want refused with 126", j, o, err)
+		}
+		_ = ctrl.Close()
+	}
+}
+
+// A part longer than its bound fails its resource, whether Core announces the length and breaks off or streams it.
+func TestAPartOverItsBoundFails(t *testing.T) {
+	for name, spoil := range map[string]func(c *fakeCore){
+		"announced": func(c *fakeCore) { c.announce[abuse] = true },
+		"streamed": func(c *fakeCore) {
+			c.chunked[abuse] = true
+			c.tamper = func(_, _, _ string) string { return strings.Repeat("192.0.2.1\n", 10) }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newApplyRig(t, nil)
+			r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
+			r.core.with(spoil)
+			a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
+			wantExit(t, a, 1)
+			if !strings.Contains(a.line, `"stage":"fetch","message":"GetResourceBody answered more than 65 bytes`) {
+				t.Fatalf("the result line = %s; want the resource failed at fetch over its bound", a.line)
+			}
+		})
+	}
+}
+
+// kind takes an answer only when it fits the cursor sent (PHP's pfb_outpost_reply_kind()).
+func TestKindTakesOnlyAnAnswerThatFitsTheCursorSent(t *testing.T) {
+	n := func(v int) *int { return &v }
+	sent := &cursor{Generation: "41", Digest: xxh128("192.0.2.1\n"), Entries: 1}
+	delta := func(gen, from string) answer {
+		return answer{Kind: "delta", Generation: gen, From: from, Digest: xxh128(""), Entries: n(0), AddEntries: n(0),
+			RemoveEntries: n(1), Metadata: json.RawMessage("{}")}
+	}
+	for name, c := range map[string]struct {
+		it   answer
+		sent *cursor
+		want string
+	}{
+		"unchanged at the cursor's": {answer{Kind: "unchanged", Generation: "041"}, sent, "unchanged"},
+		"unchanged at another":      {answer{Kind: "unchanged", Generation: "42"}, sent, ""},
+		"unchanged with no cursor":  {answer{Kind: "unchanged", Generation: "41"}, nil, ""},
+		"a delta from the cursor":   {delta("42", "41"), sent, "delta"},
+		"a delta from another":      {delta("42", "40"), sent, ""},
+		"a delta not later":         {delta("41", "41"), sent, ""},
+		"a delta with no cursor":    {delta("42", "41"), nil, ""},
+		"no generation":             {answer{Kind: "unchanged"}, sent, ""},
+	} {
+		if got := kind(c.it, c.sent); got != c.want {
+			t.Errorf("%s: kind = %q; want %q", name, got, c.want)
+		}
+	}
+}
+
+// A removal nft refuses fails its resource and keeps its file; one of a set nft does not hold is done.
+func TestAnApplyReportsARemovalNftRefuses(t *testing.T) {
+	for name, c := range map[string]struct {
+		out  string
+		exit int
+	}{"refused": {"Error: Could not process rule: Device or resource busy\n", 1}, "not held": {missingSet, 0}} {
+		t.Run(name, func(t *testing.T) {
+			r := newApplyRig(t, nil)
+			r.write(t, "ip-set/Old/ipv4", "pfB_Old_v4", "5", "192.0.2.1\n")
+			r.nft.mu.Lock()
+			r.nft.out, r.nft.err = c.out, errors.New("exit status 1")
+			r.nft.mu.Unlock()
+			a := r.apply(t, request("scheduled", nil, `,"removed":["ip-set/Old/ipv4"]`))
+			wantExit(t, a, c.exit)
+			_, kept := fileOf(t, r.dir, "pfB_Old_v4")
+			if failed := strings.Contains(a.line, `"failed":[{"id":"ip-set/Old/ipv4","stage":"apply"`); failed != (c.exit == 1) || kept != (c.exit == 1) {
+				t.Errorf("the result line = %s, file kept %v; want failed and kept only when nft refuses", a.line, kept)
+			}
+		})
+	}
+}
+
+// A cursor that cannot be written fails its resource: the next apply then fetches the set again.
+func TestAnApplyReportsACursorItCannotWrite(t *testing.T) {
+	r := newApplyRig(t, nil)
+	if err := os.Mkdir(filepath.Join(r.dir, ".cursors.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
+	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	wantExit(t, a, 1)
+	if !strings.Contains(a.line, `"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply"`) || strings.Contains(a.line, `"applied"`) {
+		t.Fatalf("the result line = %s; want the resource failed, not applied", a.line)
+	}
+}
+
+// A removal waits for the set lock: while the platform holds it, nft does not run.
+func TestARemovalWaitsForTheSetLock(t *testing.T) {
+	waiting := make(chan struct{}, 1)
+	r := newApplyRig(t, func(r *applyRig) {
+		r.s.waiting = func() {
+			select {
+			case waiting <- struct{}{}:
+			default:
+			}
+		}
+	})
+	r.write(t, "ip-set/Old/ipv4", "pfB_Old_v4", "5", "192.0.2.1\n")
+	lock := holdLock(t, r.dir)
+	_, wait := r.start(t, request("scheduled", nil, `,"removed":["ip-set/Old/ipv4"]`))
+	select {
+	case <-waiting:
+	case <-time.After(readWait): // fails a removal that never waits only
+		t.Fatal("the removal did not wait for the set lock")
+	}
+	if got := r.nft.ran(); len(got) != 0 {
+		t.Fatalf("nft ran %q while the platform held the lock", got)
+	}
+	_ = lock.Close()
+	wantExit(t, wait(), 0)
+	if got := r.nft.ran(); len(got) != 1 {
+		t.Errorf("nft ran %q; want the set flushed once the lock was free", got)
+	}
+}
+
+// A dnsbl Update removes DNSBLIP's sets alone.
+func TestADNSBLApplyRemovesOnlyDNSBLIPsSets(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.write(t, abuse, abuseSet, "41", "192.0.2.1\n")
+	a := r.apply(t, request("manual", nil, `,"scope":"dnsbl","removed":["ip-set/Abuse/ipv4"]`))
+	wantExit(t, a, 0)
+	if got, ok := fileOf(t, r.dir, abuseSet); !ok || got != "192.0.2.1\n" || strings.Contains(a.line, `"removed"`) {
+		t.Errorf("the set file = %q (%v), line %s; want the set kept and nothing removed", got, ok, a.line)
+	}
+}
+
+// An IPv6 set takes IPv6 members.
+func TestAnApplyLoadsAnIPv6Set(t *testing.T) {
+	r := newApplyRig(t, nil)
+	const id = "ip-set/Abuse/ipv6"
+	r.core.with(func(c *fakeCore) { c.res[id] = published{gen: "7", body: "2001:db8::1\n"} })
+	a := r.apply(t, request("scheduled", []string{set(id, "7")}, ""))
+	wantExit(t, a, 0)
+	if got, _ := fileOf(t, r.dir, "pfB_Abuse_v6"); got != "2001:db8::1\n" {
+		t.Errorf("the set file = %q; want the IPv6 body", got)
 	}
 }
