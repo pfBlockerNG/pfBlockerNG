@@ -20,7 +20,7 @@
  * limitations under the License.
  */
 
-// The CrowdSec tab's Settings subtab (docs/specs/crowdsec-integration.md, D2-D4). The bouncer key is never rendered back.
+// The CrowdSec subtab's Settings subtab (docs/specs/crowdsec-integration.md, D2-D4). The bouncer key is never rendered back.
 
 require_once('guiconfig.inc');
 require_once('globals.inc');
@@ -56,8 +56,8 @@ if ($_POST && isset($_POST['save'])) {
 	$pconfig['rules_interfaces'] = implode(',', array_filter((array) ($_POST['rules_interfaces'] ?? array()), 'is_string'));
 }
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('CrowdSec'), gettext('Settings'));
-$pglinks = array('', '/pfblockerng/pfblockerng_general.php', PFB_CROWDSEC_PAGE, '@self');
+$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('IP'), gettext('CrowdSec'), gettext('Settings'));
+$pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_ip.php', PFB_CROWDSEC_PAGE, '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
 
@@ -163,24 +163,15 @@ $section->addInput(new Form_Checkbox(
 ));
 $form->add($section);
 
-$section = new Form_Section('HAProxy SPOA');
-$section->addInput(new Form_Checkbox(
-	'spoa_enable',
-	gettext('HAProxy SPOA'),
-	gettext('Enable'),
-	($pconfig['spoa_enable'] ?? '') === 'on',
-	'on'
-))->setHelp('Answer HAProxy SPOA lookups from the cached CrowdSec LAPI decisions, with no fail-closed 503 outages during remote LAPI restarts, '
-	. 'on the listener set on the <strong>IP</strong> tab (<strong>HAProxy SPOA Listener</strong>). '
-	. 'Returns <code>txn.pfb.crowdsec.remediation</code>, <code>txn.pfb.crowdsec.origin</code>, and <code>txn.pfb.crowdsec.scenario</code>.');
-
+$section = new Form_Section('HAProxy AppSec');
 $section->addInput(new Form_Input(
 	'appsec_url',
 	gettext('AppSec Engine URL (optional)'),
 	'text',
 	$pconfig['appsec_url'] ?? '',
 	['placeholder' => 'http://192.0.2.10:7422']
-))->setHelp('Optional CrowdSec Security Engine AppSec endpoint for L7 WAF inspection of requests not already blocked locally. Leave blank for pure local IP/range remediation.');
+))->setHelp('Optional CrowdSec Security Engine AppSec endpoint for L7 WAF inspection of requests not already blocked locally. Leave blank for pure local IP/range remediation. '
+	. 'Used while <strong>HAProxy SPOA</strong> is enabled on the <a href="/pfblockerng/pfblockerng_ip.php">IP page</a>, whose HAProxy SPOA section also has the HAProxy snippets.');
 
 $section->addInput(new Form_Input(
 	'appsec_timeout',
@@ -198,16 +189,6 @@ $section->addInput(new Form_Select(
 ))->setHelp('Action when the remote AppSec endpoint times out or is unreachable. <strong>Passthrough</strong> avoids 503 outages during Security Engine restarts.')
   ->setAttribute('style', 'width: auto');
 
-$coreListen = (string) PfbConfig::read('ip/spoa_listen');
-$snippets = pfb_spoa_haproxy_snippets(
-	$coreListen !== '' ? $coreListen : PFB_CORE_SPOA_DEFAULT_LISTEN,
-	($pconfig['spoa_enable'] ?? '') === 'on' && ($pconfig['appsec_url'] ?? '') !== '',
-	($pconfig['appsec_timeout'] ?? '') !== '' ? (string) $pconfig['appsec_timeout'] : PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT,
-	($pconfig['appsec_failure_action'] ?? '') !== '' ? (string) $pconfig['appsec_failure_action'] : 'passthrough'
-);
-foreach (pfb_spoa_haproxy_snippet_fields($snippets) as $title => $html) {
-	$section->addInput(new Form_StaticText($title, $html));
-}
 $form->add($section);
 
 print($form);

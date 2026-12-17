@@ -388,6 +388,7 @@ $tab_array[]	= array(gettext('IPv4'),	FALSE,	'/pfblockerng/pfblockerng_category.
 $tab_array[]	= array(gettext('IPv6'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=ipv6');
 $tab_array[]	= array(gettext('GeoIP'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=geoip');
 $tab_array[]	= array(gettext('Reputation'),	FALSE,	'/pfblockerng/pfblockerng_reputation.php');
+$tab_array[]	= array(gettext('CrowdSec'),	FALSE,	'/pfblockerng/pfblockerng_crowdsec.php');
 display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
 
@@ -775,16 +776,16 @@ $section->addInput(new Form_Input(
 
 $form->add($section);
 
-$section = new Form_Section('HAProxy SPOA Listener', 'ip_spoa', COLLAPSIBLE|SEC_CLOSED);
+$section = new Form_Section('HAProxy SPOA', 'ip_spoa', COLLAPSIBLE|SEC_CLOSED);
 $section->addInput(new Form_Checkbox(
 	'spoa_enable',
 	gettext('HAProxy SPOA'),
 	gettext('Enable'),
 	pfb_cfg_toggle_read($pconfig['spoa_enable'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('Expose a local HAProxy SPOP (SPOA) listener in <code>pfb-core</code> evaluating client IPs against an in-memory radix tree of pfBlockerNG IP lists (hot-swapped on feed updates with zero HAProxy reload). '
-	. 'Returns <code>txn.pfb.blocked</code>, <code>txn.pfb.alias</code>, <code>txn.pfb.feed</code>, and <code>txn.pfb.action</code>. '
-	. 'The same listener answers for CrowdSec while its SPOA is on (<strong>CrowdSec</strong> tab).');
+))->setHelp('Expose a local HAProxy SPOP (SPOA) listener in <code>pfb-core</code> evaluating client IPs against an in-memory radix tree of pfBlockerNG IP lists (hot-swapped on feed updates with zero HAProxy reload) and, while <strong>CrowdSec</strong> is enabled, against its decisions and AppSec. '
+	. 'Returns <code>txn.pfb.blocked</code>, <code>txn.pfb.alias</code>, <code>txn.pfb.feed</code>, and <code>txn.pfb.action</code>, '
+	. 'and CrowdSec\'s <code>txn.pfb.crowdsec.remediation</code>, <code>txn.pfb.crowdsec.origin</code>, and <code>txn.pfb.crowdsec.scenario</code>.');
 
 $section->addInput(new Form_Input(
 	'spoa_listen',
@@ -808,8 +809,7 @@ $coreListen = ($pconfig['spoa_listen'] ?? '') !== '' ? (string) $pconfig['spoa_l
 $spoaSnippets = pfb_spoa_haproxy_snippets(
 	$coreListen,
 	// AppSec's arguments only while CrowdSec answers the listener
-	PfbConfig::read('crowdsec/enable') === PfbToggle::On && PfbConfig::read('crowdsec/spoa_enable') === PfbToggle::On
-	    && (string) PfbConfig::read('crowdsec/appsec_url') !== '',
+	PfbConfig::read('crowdsec/enable') === PfbToggle::On && (string) PfbConfig::read('crowdsec/appsec_url') !== '',
 	(string) PfbConfig::read('crowdsec/appsec_timeout') ?: PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT,
 	(string) PfbConfig::read('crowdsec/appsec_failure_action') ?: 'passthrough'
 );

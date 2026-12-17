@@ -38,22 +38,21 @@ final class CoreSettingsListenersOpTest extends TestCase
 		return pfb_core_settings_backend($request, "{$this->dir}/node_exporter", static fn(): array => []);
 	}
 
-	/** @return iterable<string, array{0: string, 1: string, 2: string, 3: string, 4: string}> */
+	/** @return iterable<string, array{0: string, 1: string, 2: string, 3: string}> */
 	public static function spoaSettings(): iterable
 	{
-		yield 'both off: none'                         => ['', 'on', '', '127.0.0.1:10095', ''];
-		yield 'pfBlockerNG lists: its address'         => ['on', '', '', '127.0.0.1:10095', '127.0.0.1:10095'];
-		yield 'CrowdSec alone: its address'            => ['', 'on', 'on', 'unix:/var/run/pfb_spoa.sock', 'unix:/var/run/pfb_spoa.sock'];
-		yield 'CrowdSec SPOA with CrowdSec off: none'  => ['', '', 'on', '127.0.0.1:10095', ''];
-		yield 'both: one address'                      => ['on', 'on', 'on', '[::1]:10095', '[::1]:10095'];
-		yield 'an address that is not valid: default'  => ['on', '', '', '0.0.0.0:10095', PFB_CORE_SPOA_DEFAULT_LISTEN];
+		yield 'off: none'                              => ['', '', '127.0.0.1:10095', ''];
+		yield 'off with CrowdSec on: none'             => ['', 'on', '127.0.0.1:10095', ''];
+		yield 'on: its address'                        => ['on', '', 'unix:/var/run/pfb_spoa.sock', 'unix:/var/run/pfb_spoa.sock'];
+		yield 'on with CrowdSec on: the same address'  => ['on', 'on', '[::1]:10095', '[::1]:10095'];
+		yield 'an address that is not valid: default'  => ['on', '', '0.0.0.0:10095', PFB_CORE_SPOA_DEFAULT_LISTEN];
 	}
 
 	#[DataProvider('spoaSettings')]
-	public function testTheSpoaAddressIsSetWhileEitherCheckIsOn(string $ipSpoa, string $crowdsec, string $crowdsecSpoa, string $listen, string $want): void
+	public function testTheSpoaAddressFollowsTheOneSwitch(string $ipSpoa, string $crowdsec, string $listen, string $want): void
 	{
 		$GLOBALS['config']['installedpackages']['pfblockerngipsettings']['config'][0] = ['spoa_enable' => $ipSpoa, 'spoa_listen' => $listen];
-		$GLOBALS['config']['installedpackages']['pfblockerngcrowdsec']['config'][0] = ['enable' => $crowdsec, 'spoa_enable' => $crowdsecSpoa];
+		$GLOBALS['config']['installedpackages']['pfblockerngcrowdsec']['config'][0] = ['enable' => $crowdsec, 'spoa_enable' => 'on'];	// #4749: the retired switch, left over, is ignored
 
 		$reply = $this->listeners();
 

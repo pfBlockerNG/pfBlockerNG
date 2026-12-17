@@ -302,10 +302,9 @@ final class CrowdsecMetricsSourceTest extends TestCase
 	}
 
 	/**
-	 * #4303 slice D: with CrowdSec's SPOA alone on, Core's one listener runs without pfBlockerNG's lists: its lookups and protocol
-	 * errors are still exported, and no lists' prefix count.
+	 * #4749: Core's one listener is a metrics source while ip/spoa_enable is on, and never for CrowdSec's retired own switch.
 	 */
-	public function testTheListenerIsExportedWhileOnlyCrowdsecUsesIt(): void
+	public function testTheListenerIsExportedWhileItsOneSwitchIsOn(): void
 	{
 		config_set_path(self::SECTION . '/spoa_enable', 'on');
 		$GLOBALS['pfb_test_core_call'] = static fn (string $method, array $params): array => $method === 'GetSPOAStatus'
@@ -313,9 +312,13 @@ final class CrowdsecMetricsSourceTest extends TestCase
 				'entriesV4' => 0, 'entriesV6' => 0, 'aliases' => [], 'byAlias' => [], 'byFeed' => []], 'error' => NULL]
 			: ['status' => 0, 'body' => NULL, 'error' => 'no Core here'];
 
+		[$snapshot] = $this->collect();
+		$this->assertArrayNotHasKey('spoa', $snapshot['source_up'], 'the retired switch turns nothing on');
+
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/spoa_enable', 'on');
 		[$snapshot, $prom] = $this->collect();
 
-		$this->assertTrue($snapshot['source_up']['spoa'] ?? NULL, 'the listener is a source while CrowdSec uses it');
+		$this->assertTrue($snapshot['source_up']['spoa'] ?? NULL, 'the listener is a source while its switch is on');
 		$this->assertStringContainsString("\npfblockerng_spoa_lookups_total 9\n", $prom);
 		$this->assertStringContainsString("\npfblockerng_spoa_errors_total 2\n", $prom);
 		$this->assertStringNotContainsString('pfblockerng_spoa_entries{', $prom, 'no lists, no prefix count');

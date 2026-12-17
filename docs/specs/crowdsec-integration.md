@@ -752,3 +752,15 @@ Owner design of 2026-12-16 on #4337. What reaches syslog is unchanged: the bytes
 - **The API key.** Core replaces the key before it calls the port, in the fields that may repeat it: the LAPI's and AppSec's
   errors, the reason for a refused start, refused ban values, the LAPI URL and a panic's value. It does so only for a line the port takes. As before, a key
   shorter than 8 characters is not replaced.
+
+## Amendment 2026-12-17 — CrowdSec under IP, and one SPOA switch (#4749)
+
+Owner decision of 2026-12-17. This replaces D2's place for the tab, and the switch of the amendment of 2026-12-02.
+
+- **Navigation.** CrowdSec is the last subtab of **IP**, and no longer a tab of the top row. Its Settings and Status pages keep
+  their URLs and form a third row.
+- **One switch.** `ip/spoa_enable` alone turns Core's SPOA listener on. While it is on, the listener answers from pfBlockerNG's
+  lists and, while CrowdSec is enabled, from the bouncer. `crowdsec/spoa_enable` is gone; it was on no release tag, so nothing
+  migrates, and a stored leftover is ignored. The `crowdsec` projection's `spoa` is now `ip/spoa_enable`.
+- **One section.** The IP page's **HAProxy SPOA** section holds the switch, the listen address, the aliases and the HAProxy
+  snippets. AppSec's settings stay on CrowdSec's Settings page.

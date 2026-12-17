@@ -2581,7 +2581,7 @@ function pfb_cfg_registry(): array
 			'read_adapter'  => 'pfb_cfg_toggle_read',
 			'write_adapter' => 'pfb_cfg_toggle_write',
 			'sync'          => 'local',
-			'no_grandfather' => 'new key; absent reads Off = the SPOA listener does not answer from the IP lists',
+			'no_grandfather' => 'new key; absent reads Off = no SPOA listener',
 		],
 		'ip/spoa_listen' => [
 			'default'       => '127.0.0.1:10090',
@@ -2596,13 +2596,6 @@ function pfb_cfg_registry(): array
 			'write_adapter' => NULL,
 			'sync'          => 'policy',
 			'no_grandfather' => 'new key; absent reads \'\' = all active Deny aliases',
-		],
-		'crowdsec/spoa_enable' => [
-			'default'       => '',
-			'read_adapter'  => 'pfb_cfg_toggle_read',
-			'write_adapter' => 'pfb_cfg_toggle_write',
-			'sync'          => 'local',
-			'no_grandfather' => 'new key; absent reads Off = CrowdSec does not answer the SPOA listener',
 		],
 		'crowdsec/appsec_url' => [
 			'default'       => '',

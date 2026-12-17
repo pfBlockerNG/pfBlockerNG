@@ -116,6 +116,23 @@ final class GeoipNavigationUpgradeTest extends TestCase
 		}
 	}
 
+	/** #4749: a Reputation page written before CrowdSec moved under IP gets its subtab; the continent pages have no IP row. */
+	public function testTheReputationPageOnDiskGetsTheCrowdsecSubtab(): void
+	{
+		$this->generateCurrentPages();
+		$page = "{$this->output}/pfblockerng_reputation.php";
+		$current = $this->read($page);
+		$row = "\$tab_array[]\t= array(gettext('CrowdSec'),\tFALSE,\t'/pfblockerng/pfblockerng_crowdsec.php');\n";
+		$this->assertSame(1, substr_count($current, $row), 'the generator writes the subtab');
+		$this->assertNotFalse(file_put_contents($page, str_replace($row, '', $current)));
+
+		$this->assertTrue($this->refresh($this->output));
+		$this->assertSame($current, $this->read($page));
+
+		$this->assertTrue($this->refresh($this->output));
+		$this->assertSame($current, $this->read($page), 'a second run adds no second subtab');
+	}
+
 	public function testAtomicPublicationKeepsExistingReadersOnTheCompleteOriginalPage(): void
 	{
 		$this->generateCurrentPages();

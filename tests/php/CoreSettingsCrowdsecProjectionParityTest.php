@@ -53,6 +53,10 @@ final class CoreSettingsCrowdsecProjectionParityTest extends TestCase
 			config_set_path(PFB_SECTIONS['crowdsec'] . "/{$key}", $value);
 		}
 
+		foreach ($case['ip'] ?? [] as $key => $value) {
+			config_set_path(PFB_SECTIONS['ip'] . "/{$key}", $value);
+		}
+
 		$this->assertSame(array_replace(self::fixture()['defaults'], $case['crowdsec']), pfb_core_crowdsec_settings(), $case['description']);
 	}
 }

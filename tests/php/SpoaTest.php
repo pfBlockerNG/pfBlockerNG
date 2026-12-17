@@ -129,7 +129,7 @@ final class SpoaTest extends TestCase
 		}
 	}
 
-	public function testCrowdsecValidateKeepsSpoaAndAppsec(): void
+	public function testCrowdsecValidateKeepsAppsec(): void
 	{
 		$post = [
 			'enable'                => 'on',
@@ -142,14 +142,12 @@ final class SpoaTest extends TestCase
 			'rules_tag'             => '',
 			'rule_v4'               => 'on',
 			'rule_v6'               => 'on',
-			'spoa_enable'           => 'on',
 			'appsec_url'            => 'http://192.0.2.10:7422',
 			'appsec_timeout'        => '750ms',
 			'appsec_failure_action' => 'passthrough',
 		];
 		$res = pfb_crowdsec_validate($post, '', ['wan', 'lan']);
 		$this->assertSame([], $res['errors']);
-		$this->assertSame('on', $res['values']['spoa_enable']);
 		$this->assertSame('http://192.0.2.10:7422', $res['values']['appsec_url']);
 		$this->assertSame('750ms', $res['values']['appsec_timeout']);
 		$this->assertSame('passthrough', $res['values']['appsec_failure_action']);

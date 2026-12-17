@@ -21,6 +21,7 @@ type crowdSecProjectionFixture struct {
 	Cases      []struct {
 		ID          string          `json:"id"`
 		Description string          `json:"description"`
+		IP          json.RawMessage `json:"ip"` // the IP page's, which PHP alone reads
 		Config      json.RawMessage `json:"config"`
 		CrowdSec    map[string]any  `json:"crowdsec"`
 	} `json:"cases"`

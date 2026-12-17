@@ -12,8 +12,8 @@ use PHPUnit\Framework\TestCase;
  *   - the installer applies it once the package's services are registered;
  *   - removal kills both of its tables (Core, which stops with the package, keeps them) and removes its rules mark;
  *   - the Settings page is covered by the package's page privilege;
- *   - both CrowdSec pages print the same two tab rows (pfb_crowdsec_display_tabs()): pfBlockerNG's top row with the CrowdSec tab
- *     selected, the pending-changes box, and the Settings/Status subtabs with the page's own selected.
+ *   - both CrowdSec pages print the same tab rows (pfb_crowdsec_display_tabs()): pfBlockerNG's top row with IP selected, the IP row
+ *     with CrowdSec selected (#4749), the Settings/Status row with the page's own selected, and the pending-changes box.
  *
  * The pass and the installer cannot run off-appliance, so their wiring is read from source; the teardown runs for real.
  */
@@ -89,16 +89,30 @@ final class CrowdsecWiringTest extends TestCase
 		return array_column($tabs, 2);
 	}
 
-	public function testEveryTopRowGetsTheCrowdsecTabAfterSyncWhetherOrNotItShowsSoftware(): void
+	/** #4749: CrowdSec is a subtab of IP, so the top rows' shared tail adds Software alone. */
+	public function testNoTopRowGetsACrowdsecTab(): void
 	{
-		$this->assertSame(['/pfblockerng/pfblockerng_sync.php', '/pfblockerng/pfblockerng_crowdsec.php', '/pfblockerng/pfblockerng_software.php'],
-			self::tail(TRUE, TRUE));
-		$this->assertSame(['/pfblockerng/pfblockerng_sync.php', '/pfblockerng/pfblockerng_crowdsec.php'], self::tail(FALSE, TRUE));
-		$this->assertSame(['/pfblockerng/pfblockerng_sync.php', '/pfblockerng/pfblockerng_crowdsec.php'], self::tail(TRUE, FALSE));
+		$this->assertSame(['/pfblockerng/pfblockerng_sync.php', '/pfblockerng/pfblockerng_software.php'], self::tail(TRUE, TRUE));
+		$this->assertSame(['/pfblockerng/pfblockerng_sync.php'], self::tail(FALSE, TRUE));
+		$this->assertSame(['/pfblockerng/pfblockerng_sync.php'], self::tail(TRUE, FALSE));
+	}
 
-		$tabs = [];
-		pfb_software_add_tab($tabs, FALSE, FALSE);
-		$this->assertSame([['CrowdSec', FALSE, '/pfblockerng/pfblockerng_crowdsec.php']], $tabs, 'never the selected tab: its own page selects it');
+	/** #4749: the GeoIP pages on disk get theirs from pfb_geoip_refresh_navigation() (GeoipNavigationUpgradeTest). */
+	public function testEveryIpSubtabRowEndsWithCrowdsec(): void
+	{
+		$files = array_merge(glob(__DIR__ . '/../../src/usr/local/www/pfblockerng/*.php') ?: [],
+		    [self::PKG . '/pfblockerng/pfblockerng_geoip.inc', self::PKG . '/pfblockerng/pfblockerng_crowdsec.inc']);
+		$rows = 0;
+		foreach ($files as $file) {
+			$text = (string) file_get_contents($file);
+			$found = preg_match_all("~\\\$tab_array\\[\\]\\s*=\\s*array\\(gettext\\('Reputation'\\).*\\n(.*)~", $text, $m);
+			$rows += (int) $found;
+			foreach ($m[1] as $next) {
+				$this->assertMatchesRegularExpression("~array\\(gettext\\('CrowdSec'\\),\\s*(FALSE|TRUE),\\s*('/pfblockerng/pfblockerng_crowdsec\\.php'|PFB_CROWDSEC_PAGE)\\)~",
+					$next, basename($file) . ': CrowdSec follows Reputation');
+			}
+		}
+		$this->assertSame(5, $rows, 'IP, the category pages, the editor, Reputation, and the CrowdSec pages themselves');
 	}
 
 	public function testEveryPageWithATopRowAddsTheSharedTail(): void
@@ -116,8 +130,6 @@ final class CrowdsecWiringTest extends TestCase
 			}
 			$checked++;
 			$this->assertSame($rows, substr_count($text, 'pfb_software_add_tab($tab_array'), basename($file) . ': every top row ends with the shared tail');
-			$this->assertSame(0, preg_match("~\\\$tab_array\\[\\]\\s*=\\s*array\\(gettext\\('CrowdSec'\\)~", $text),
-				basename($file) . ': the tab comes from the tail, never a copy');
 		}
 		$this->assertGreaterThanOrEqual(17, $checked, 'vacuity guard: the package pages were read');
 	}
@@ -132,7 +144,7 @@ final class CrowdsecWiringTest extends TestCase
 	}
 
 	#[DataProvider('tabRows')]
-	public function testBothPagesPrintTheTopRowThePendingBoxAndTheirSubtabsInThatOrder(string $page, string $subtab, string $view, bool $pending): void
+	public function testBothPagesPrintTheTopRowTheIpRowTheirSubtabsAndThePendingBoxInThatOrder(string $page, string $subtab, string $view, bool $pending): void
 	{
 		$GLOBALS['pfb']['config_global'] = $view === '' ? [] : ['pfbpageload' => $view];
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dir}/pfb_pending_changes";
@@ -145,15 +157,18 @@ final class CrowdsecWiringTest extends TestCase
 
 		pfb_crowdsec_display_tabs($page);
 
-		$top = [['General', FALSE, '/pfblockerng/pfblockerng_general.php'], ['IP', FALSE, '/pfblockerng/pfblockerng_ip.php'],
+		$top = [['General', FALSE, '/pfblockerng/pfblockerng_general.php'], ['IP', TRUE, '/pfblockerng/pfblockerng_ip.php'],
 			['DNS', FALSE, '/pfblockerng/pfblockerng_dns_general.php'], ['Update', FALSE, '/pfblockerng/pfblockerng_update.php'],
 			['Reports', FALSE, '/pfblockerng/pfblockerng_alerts.php' . ($view === '' ? '' : "?view={$view}")],
 			['Feeds', FALSE, '/pfblockerng/pfblockerng_feeds.php'], ['Logs', FALSE, '/pfblockerng/pfblockerng_log.php'],
-			['Sync', FALSE, '/pfblockerng/pfblockerng_sync.php'], ['CrowdSec', TRUE, '/pfblockerng/pfblockerng_crowdsec.php']];
+			['Sync', FALSE, '/pfblockerng/pfblockerng_sync.php']];
+		$ip = [['IPv4', FALSE, '/pfblockerng/pfblockerng_category.php?type=ipv4'], ['IPv6', FALSE, '/pfblockerng/pfblockerng_category.php?type=ipv6'],
+			['GeoIP', FALSE, '/pfblockerng/pfblockerng_category.php?type=geoip'], ['Reputation', FALSE, '/pfblockerng/pfblockerng_reputation.php'],
+			['CrowdSec', TRUE, '/pfblockerng/pfblockerng_crowdsec.php']];
 		$sub = [['Settings', $subtab === 'Settings', '/pfblockerng/pfblockerng_crowdsec.php'],
 			['Status', $subtab === 'Status', '/pfblockerng/pfblockerng_crowdsec_status.php']];
-		// Each row with the number of info boxes shown before it: the pending-changes box sits between the rows
-		$this->assertSame([[$top, 0], [$sub, $pending ? 1 : 0]], $GLOBALS['pfb_test_top_tabs']);
+		// Each row with the number of info boxes shown before it: the pending-changes box follows the rows, as on the other IP pages
+		$this->assertSame([[$top, 0], [$ip, 0], [$sub, 0]], $GLOBALS['pfb_test_top_tabs']);
 		$this->assertCount($pending ? 1 : 0, $GLOBALS['pfb_test_info_boxes']);
 	}
 

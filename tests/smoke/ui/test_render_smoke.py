@@ -199,9 +199,9 @@ PAGE_TABLE: tuple[Page, ...] = (
     Page("alerts_dnsbl_stat", "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_stat", ("DNSBL Block Stats",)),
     Page("log", "/pfblockerng/pfblockerng_log.php", ("Log/File Browser selections",)),
     Page("sync", "/pfblockerng/pfblockerng_sync.php", ("XMLRPC Sync Settings",)),
-    # issue #4071: the CrowdSec tab's Settings subtab
+    # issue #4071: CrowdSec's Settings page
     Page("crowdsec", "/pfblockerng/pfblockerng_crowdsec.php", ("CrowdSec Bouncer", "cscli bouncers add")),
-    # issue #4073: its Status subtab
+    # issue #4073: its Status page
     Page("crowdsec_status", "/pfblockerng/pfblockerng_crowdsec_status.php", ("Bouncer Service", "Decision Lookup")),
     Page("safesearch", "/pfblockerng/pfblockerng_safesearch.php", ("SafeSearch settings", "DNSBL SafeSearch")),
     Page(

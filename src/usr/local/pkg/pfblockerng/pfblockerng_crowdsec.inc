@@ -43,7 +43,7 @@ const PFB_CROWDSEC_TAG_PATTERN = '/^[A-Za-z0-9_-]{1,63}$/D';
 const PFB_CROWDSEC_KEY_PATTERN = '/^[\x21-\x7e]{1,256}$/D';
 // The section's fields in the spec's order, and those the generated rules depend on (the enable and the rule settings)
 const PFB_CROWDSEC_FIELDS = ['enable', 'lapi_url', 'api_key', 'log_level', 'rules_all_interfaces', 'rules_interfaces', 'rules_log',
-	'rules_tag', 'rule_v4', 'rule_v6', 'spoa_enable', 'appsec_url', 'appsec_timeout', 'appsec_failure_action'];
+	'rules_tag', 'rule_v4', 'rule_v6', 'appsec_url', 'appsec_timeout', 'appsec_failure_action'];
 const PFB_CROWDSEC_RULE_FIELDS = ['enable', 'rules_all_interfaces', 'rules_interfaces', 'rules_log', 'rules_tag', 'rule_v4', 'rule_v6'];
 
 /**
@@ -76,7 +76,7 @@ function pfb_core_crowdsec_settings(): array {
 		'lapiUrl'             => $text('lapi_url', ''),
 		'apiKey'              => $key,
 		'logLevel'            => in_array($s['log_level'], PFB_CROWDSEC_LOG_LEVELS, TRUE) ? $s['log_level'] : 'info',
-		'spoa'                => $s['spoa_enable'] === PfbToggle::On,
+		'spoa'                => PfbConfig::read('ip/spoa_enable') === PfbToggle::On,	// #4749: one switch for the one listener
 		'appsecUrl'           => $text('appsec_url', ''),
 		'appsecTimeout'       => $text('appsec_timeout', PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT),
 		'appsecFailureAction' => in_array($s['appsec_failure_action'], PFB_CROWDSEC_APPSEC_FAILURE_ACTIONS, TRUE) ? $s['appsec_failure_action'] : 'passthrough',
@@ -186,8 +186,6 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 	$values['rule_v4'] = $toggle('rule_v4');
 	$values['rule_v6'] = $toggle('rule_v6');
 
-	$values['spoa_enable'] = $toggle('spoa_enable');
-
 	$appsecUrl = is_string($post['appsec_url'] ?? '') ? pfb_sanitize_text($post['appsec_url'] ?? '') : NULL;
 	if ($appsecUrl === NULL || ($appsecUrl !== '' && !pfb_crowdsec_url_valid($appsecUrl))) {
 		$errors[] = gettext('The AppSec URL must be an http:// or https:// URL with a host, without credentials, query or fragment.');
@@ -217,8 +215,7 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 
 /**
  * Apply the "should run" decision (D4, #4303): Core runs the bouncer from its settings, so this tells Core they changed (a Core that does
- * not run reads them when it starts); the notice also has the Outpost bind or close Core's SPOA listener as crowdsec/spoa_enable asks. Called by pfb_crowdsec_resync() (every trigger, the Settings save included), never by the update
- * pass.
+ * not run reads them when it starts). Called by pfb_crowdsec_resync() (every trigger, the Settings save included), never by the update pass.
  *
  * @return bool TRUE when the bouncer was turned on or off (PFB_CROWDSEC_RULES_MARK appeared or went): its rules change, so the caller
  *   reloads the filter
@@ -273,15 +270,15 @@ function pfb_crowdsec_resync(bool $rulesChanged = FALSE): void {
 }
 
 /**
- * Print the CrowdSec pages' tab rows: pfBlockerNG's top row with the CrowdSec tab selected, the pending-changes box, and the
- * subtab row with $page (PFB_CROWDSEC_PAGE or PFB_CROWDSEC_STATUS_PAGE) selected.
+ * Print the CrowdSec pages' tab rows: pfBlockerNG's top row with IP selected, the IP row with CrowdSec selected (#4749), the row with
+ * $page (PFB_CROWDSEC_PAGE or PFB_CROWDSEC_STATUS_PAGE) selected, and the pending-changes box.
  */
 function pfb_crowdsec_display_tabs(string $page): void {
 	$get_req = pfb_alerts_default_page();
 
 	$tab_array	= array();
 	$tab_array[]	= array(gettext('General'),	FALSE,	'/pfblockerng/pfblockerng_general.php');
-	$tab_array[]	= array(gettext('IP'),		FALSE,	'/pfblockerng/pfblockerng_ip.php');
+	$tab_array[]	= array(gettext('IP'),		TRUE,	'/pfblockerng/pfblockerng_ip.php');
 	$tab_array[]	= array(gettext('DNS'),		FALSE,	'/pfblockerng/pfblockerng_dns_general.php');
 	$tab_array[]	= array(gettext('Update'),	FALSE,	'/pfblockerng/pfblockerng_update.php');
 	$tab_array[]	= array(gettext('Reports'),	FALSE,	"/pfblockerng/pfblockerng_alerts.php{$get_req}");
@@ -289,18 +286,22 @@ function pfb_crowdsec_display_tabs(string $page): void {
 	$tab_array[]	= array(gettext('Logs'),	FALSE,	'/pfblockerng/pfblockerng_log.php');
 	$tab_array[]	= array(gettext('Sync'),	FALSE,	'/pfblockerng/pfblockerng_sync.php');
 	pfb_software_add_tab($tab_array);
-	foreach ($tab_array as &$tab) {
-		$tab[1] = ($tab[2] === PFB_CROWDSEC_PAGE);
-	}
-	unset($tab);
 	display_top_tabs($tab_array, TRUE);
-	pfb_print_pending_changes_box();
+
+	$tab_array	= array();
+	$tab_array[]	= array(gettext('IPv4'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=ipv4');
+	$tab_array[]	= array(gettext('IPv6'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=ipv6');
+	$tab_array[]	= array(gettext('GeoIP'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=geoip');
+	$tab_array[]	= array(gettext('Reputation'),	FALSE,	'/pfblockerng/pfblockerng_reputation.php');
+	$tab_array[]	= array(gettext('CrowdSec'),	TRUE,	PFB_CROWDSEC_PAGE);
+	display_top_tabs($tab_array, TRUE);
 
 	$tab_array = array(
 		array(gettext('Settings'), $page === PFB_CROWDSEC_PAGE, PFB_CROWDSEC_PAGE),
 		array(gettext('Status'), $page === PFB_CROWDSEC_STATUS_PAGE, PFB_CROWDSEC_STATUS_PAGE),
 	);
 	display_top_tabs($tab_array, TRUE);
+	pfb_print_pending_changes_box();
 }
 
 /**

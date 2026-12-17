@@ -11256,8 +11256,6 @@ function pfb_print_pending_changes_box(bool $on_update_page = FALSE): void {
  * display_top_tabs(); $active marks it the current tab.
  */
 function pfb_software_add_tab(array &$tab_array, bool $active = FALSE, ?bool $provenance_ok = null): void {
-	// issue #4071: every top row ends with this call, the generated GeoIP pages too, so the CrowdSec tab is added here, after Sync
-	$tab_array[] = array(gettext('CrowdSec'), FALSE, PFB_CROWDSEC_PAGE);
 	$provenance_ok = $provenance_ok ?? pfb_software_provenance_ok();
 	if ($provenance_ok && isAllowedPage('pkg_mgr_installed.php')) {
 		$tab_array[] = array(gettext('Software'), $active, '/pfblockerng/pfblockerng_software.php');
@@ -12237,7 +12235,7 @@ function pfb_metrics_collect(?callable $core_call = NULL): array {
 	}
 
 	$spoa = NULL;
-	if (pfb_spoa_listener_wanted() && function_exists('pfb_core_call')) {
+	if (PfbConfig::read('ip/spoa_enable') === PfbToggle::On && function_exists('pfb_core_call')) {
 		$spoa = $guard('spoa', function () use (&$up): ?array {
 			$reply = pfb_core_call('GetSPOAStatus', array());
 			$ok = ($reply['status'] ?? 0) === 200 && is_array($reply['body'] ?? NULL) && is_string($reply['body']['listen'] ?? NULL)

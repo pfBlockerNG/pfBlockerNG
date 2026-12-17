@@ -41,9 +41,9 @@ EDIT_LIST_SCRIPTS = "/pfblockerng/pfblockerng_edit_list_scripts.php"
 FEEDS = "/pfblockerng/pfblockerng_feeds.php"
 LOG = "/pfblockerng/pfblockerng_log.php"
 SYNC = "/pfblockerng/pfblockerng_sync.php"
-# issue #4071: the CrowdSec tab, after Sync on every top row; its Settings subtab is its landing page.
+# issue #4749: CrowdSec, the last IP subtab; its Settings page is its landing page.
 CROWDSEC = "/pfblockerng/pfblockerng_crowdsec.php"
-# issue #4073: the CrowdSec tab's Status subtab, beside Settings on the second row.
+# issue #4073: its Status page, beside Settings on the third row.
 CROWDSEC_STATUS = "/pfblockerng/pfblockerng_crowdsec_status.php"
 SOFTWARE = "/pfblockerng/pfblockerng_software.php"
 WIZARD = "/wizard.php?xml=pfblockerng_wizard.xml"
@@ -176,7 +176,6 @@ def _top_tabs(reports: str, *, wizard: bool, software: bool = False) -> list[tup
         ("Feeds", FEEDS),
         ("Logs", LOG),
         ("Sync", SYNC),
-        ("CrowdSec", CROWDSEC),
     ]
     if software:
         tabs.append(("Software", SOFTWARE))
@@ -254,6 +253,7 @@ _IP_SUBTABS = (
     ("IPv6", CATEGORY_IPV6),
     ("GeoIP", CATEGORY_GEOIP),
     ("Reputation", REPUTATION),
+    ("CrowdSec", CROWDSEC),
 )
 # (page, its second row, the one tab that row highlights; None when it highlights none)
 _SUBTAB_CASES: tuple[tuple[str, tuple[tuple[str, str], ...], str | None], ...] = (
@@ -275,8 +275,6 @@ _SUBTAB_CASES: tuple[tuple[str, tuple[tuple[str, str], ...], str | None], ...] =
     (EDITOR_IPV4, _IP_SUBTABS, "IPv4"),
     (EDITOR_IPV6, _IP_SUBTABS, "IPv6"),
     (REPUTATION, _IP_SUBTABS, "Reputation"),
-    (CROWDSEC, _CROWDSEC_SUBTABS, "Settings"),
-    (CROWDSEC_STATUS, _CROWDSEC_SUBTABS, "Status"),
 )
 # The DNS-family pages: each prints the six-tab DNS row.
 _DNS_FAMILY_PAGES = tuple(path for path, subtabs, _ in _SUBTAB_CASES if subtabs is _DNS_SUBTABS)
@@ -297,8 +295,6 @@ _CRUMB_CASES: tuple[tuple[str, str, Crumb], ...] = (
     (CATEGORY_GEOIP, "GeoIP", _IP_PARENT),
     (EDITOR_IPV4, "IPv4", _IP_PARENT),
     (EDITOR_IPV6, "IPv6", _IP_PARENT),
-    (CROWDSEC, "Settings", Crumb("CrowdSec", CROWDSEC)),
-    (CROWDSEC_STATUS, "Status", Crumb("CrowdSec", CROWDSEC)),
 )
 
 _EDITOR_CASES = ((EDITOR_IPV4, "ipv4"), (EDITOR_IPV6, "ipv6"), (GROUP_EDITOR, "dnsbl"))
@@ -340,11 +336,11 @@ def test_top_row_offers_one_dns_tab_where_dnsbl_and_pfb_dns_were(path: str, webu
         EDITOR_IPV4,
         EDITOR_IPV6,
         REPUTATION,
+        CROWDSEC,
+        CROWDSEC_STATUS,
         *_CONTINENT_PAGES,
     }:
         assert active == ["IP"], f"{path}: IP must be the sole active tab, got {active}"
-    elif path in {CROWDSEC, CROWDSEC_STATUS}:
-        assert active == ["CrowdSec"], f"{path}: CrowdSec must be the sole active tab, got {active}"
     else:
         assert "DNS" not in active, f"{path}: the DNS tab must not be selected off the DNS family"
 
@@ -358,6 +354,18 @@ def test_second_row_lists_the_family_subtabs_with_the_page_active(
     pairs = [(tab.label, tab.href) for tab in row]
     assert pairs == list(subtabs), f"{path}: second row is {pairs}"
     assert [tab.label for tab in row if tab.active] == ([active] if active else []), f"{path}: wrong sub-tab active"
+
+
+@pytest.mark.parametrize(("path", "active"), [(CROWDSEC, "Settings"), (CROWDSEC_STATUS, "Status")])
+def test_crowdsec_pages_sit_under_ip_with_their_own_third_row(path: str, active: str, webui: WebUI) -> None:
+    """The CrowdSec pages print the IP row with CrowdSec selected, then Settings and Status (#4749)."""
+    chrome = _chrome(webui, path)
+    assert len(chrome.rows) == 3, f"{path} renders {len(chrome.rows)} tab row(s)"
+    for row, tabs, selected in ((chrome.rows[1], _IP_SUBTABS, "CrowdSec"), (chrome.rows[2], _CROWDSEC_SUBTABS, active)):
+        assert [(tab.label, tab.href) for tab in row] == list(tabs), f"{path}: row is {row}"
+        assert [tab.label for tab in row if tab.active] == [selected], f"{path}: wrong tab active in {row}"
+    assert [crumb.label for crumb in chrome.crumbs] == ["Firewall", "pfBlockerNG", "IP", "CrowdSec", active]
+    assert chrome.crumbs[2:4] == [Crumb("IP", IP), Crumb("CrowdSec", CROWDSEC)]
 
 
 @pytest.mark.parametrize("path", _DNS_FAMILY_PAGES)

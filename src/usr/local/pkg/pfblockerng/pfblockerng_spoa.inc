@@ -106,20 +106,11 @@ function pfb_spoa_haproxy_server_addr(string $listen): string {
 }
 
 /**
- * Does Core run its one SPOA listener (#4303): while pfBlockerNG's SPOA (ip/spoa_enable) or CrowdSec's (crowdsec/enable and
- * crowdsec/spoa_enable) is on.
- */
-function pfb_spoa_listener_wanted(): bool {
-	return PfbConfig::read('ip/spoa_enable') === PfbToggle::On
-	    || (PfbConfig::read('crowdsec/enable') === PfbToggle::On && PfbConfig::read('crowdsec/spoa_enable') === PfbToggle::On);
-}
-
-/**
- * The address the Outpost binds Core's one SPOA listener on (#4303): ip/spoa_listen (the default when it is not valid) while the
- * listener is wanted, else '' for none.
+ * The address the Outpost binds Core's one SPOA listener on (#4303): ip/spoa_listen (the default when it is not valid) while
+ * ip/spoa_enable is on, else '' for none. CrowdSec answers it too while it is enabled (#4749).
  */
 function pfb_spoa_listen_address(): string {
-	if (!pfb_spoa_listener_wanted()) {
+	if (PfbConfig::read('ip/spoa_enable') !== PfbToggle::On) {
 		return '';
 	}
 	$listen = (string) PfbConfig::read('ip/spoa_listen');

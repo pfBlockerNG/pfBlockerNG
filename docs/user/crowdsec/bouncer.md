@@ -2,7 +2,7 @@
 
 pfBlockerNG can act as a CrowdSec firewall bouncer: it pulls the bans of a CrowdSec Security Engine and drops traffic
 from and to the banned addresses on pfSense. The bouncer is part of pfBlockerNG and is configured under
-**Firewall > pfBlockerNG > CrowdSec**. It needs no CrowdSec package on pfSense.
+**Firewall > pfBlockerNG > IP > CrowdSec**. It needs no CrowdSec package on pfSense.
 
 This guide lives in `docs/user/crowdsec/` because it is operator documentation. The
 [design specification](../../specs/crowdsec-integration.md) records the decisions behind the bouncer and how they were
@@ -56,7 +56,7 @@ bouncer left off.
 
 ## Setting up the bouncer
 
-Open **Firewall > pfBlockerNG > CrowdSec > Settings**.
+Open **Firewall > pfBlockerNG > IP > CrowdSec > Settings**.
 
 ### CrowdSec Bouncer
 
@@ -132,7 +132,7 @@ The rules drop packets silently (`block drop`) and use `quick`, so no later rule
 
 ### Status subtab
 
-**Firewall > pfBlockerNG > CrowdSec > Status** shows the bouncer's state. The page is read-only; it reads everything when
+**Firewall > pfBlockerNG > IP > CrowdSec > Status** shows the bouncer's state. The page is read-only; it reads everything when
 it loads.
 
 - **Bouncer Service**: **Running**, **Stopped**, or **Not running** with the reason (`pfBlockerNG is disabled`,

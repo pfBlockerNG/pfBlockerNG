@@ -26,9 +26,16 @@
     },
     {
       "id": "spoa-appsec",
-      "description": "SPOA on, with AppSec, its timeout and deny on failure.",
-      "config": {"spoa_enable": "on", "appsec_url": "http://10.0.0.5:7422", "appsec_timeout": "750ms", "appsec_failure_action": "deny"},
+      "description": "SPOA on (the IP page's one switch, #4749), with AppSec, its timeout and deny on failure.",
+      "ip": {"spoa_enable": "on"},
+      "config": {"appsec_url": "http://10.0.0.5:7422", "appsec_timeout": "750ms", "appsec_failure_action": "deny"},
       "crowdsec": {"spoa": true, "appsecUrl": "http://10.0.0.5:7422", "appsecTimeout": "750ms", "appsecFailureAction": "deny"}
+    },
+    {
+      "id": "retired-spoa-switch",
+      "description": "CrowdSec's own SPOA switch, left over from before #4749, turns nothing on.",
+      "config": {"spoa_enable": "on"},
+      "crowdsec": {}
     },
     {
       "id": "empty-defaults",

@@ -20,7 +20,7 @@
  * limitations under the License.
  */
 
-// The CrowdSec tab's Status subtab (docs/specs/crowdsec-integration.md, D7): read-only. Everything but the tables, the lookup and the
+// The CrowdSec subtab's Status subtab (docs/specs/crowdsec-integration.md, D7): read-only. Everything but the tables, the lookup and the
 // log comes from the bouncer's status file; only the lookup talks to the LAPI. The bouncer key is never rendered.
 
 require_once('guiconfig.inc');
@@ -50,8 +50,8 @@ $panel = static function (string $title, string $body): void {
 	    . "<div class=\"panel-body\">{$body}</div></div>\n");
 };
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('CrowdSec'), gettext('Status'));
-$pglinks = array('', '/pfblockerng/pfblockerng_general.php', PFB_CROWDSEC_PAGE, '@self');
+$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('IP'), gettext('CrowdSec'), gettext('Status'));
+$pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_ip.php', PFB_CROWDSEC_PAGE, '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
 
