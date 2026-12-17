@@ -759,7 +759,7 @@ func TestAWorkerStateWithAHostileLoopIsRefused(t *testing.T) {
 		}
 		return string(b)
 	}
-	valid := encode(&Loop{SettingsCmd: "/usr/local/bin/adapter", ResourceDir: "/var/db/store", FeedLocalDirs: []string{"/a", "/b"},
+	valid := encode(&Loop{SettingsCmd: "/usr/local/bin/adapter", ResourceDir: "/var/db/store",
 		ScriptDirs: []string{"/s"}, RsyncBin: "/usr/bin/rsync", MainLog: "/var/log/x.log"})
 	if _, err := decodeWorkerState(strings.NewReader(valid)); err != nil {
 		t.Fatalf("a valid loop is refused: %v", err)
@@ -772,11 +772,10 @@ func TestAWorkerStateWithAHostileLoopIsRefused(t *testing.T) {
 		{"relative path", encode(&Loop{ResourceDir: "store"})},
 		{"path climbing out", encode(&Loop{ResourceDir: "/var/db/../../etc"})},
 		{"unclean path", encode(&Loop{DBDir: "/h/"})},
-		{"relative folder in a list", encode(&Loop{FeedLocalDirs: []string{"/a", "b"}})},
+		{"relative folder in a list", encode(&Loop{ScriptDirs: []string{"/a", "b"}})},
 		{"control character", encode(&Loop{MainLog: "/var/log/x\n.log"})},
 		{"relative settings program", encode(&Loop{SettingsCmd: "adapter.sh"})},
 		{"relative settings file", encode(&Loop{SettingsFile: "settings.json"})},
-		{"empty feed folder", encode(&Loop{FeedLocalDirs: []string{"/a", ""}})},
 		{"empty script folder", encode(&Loop{ScriptDirs: []string{""}})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

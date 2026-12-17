@@ -24,6 +24,28 @@ func fetchFile(src *source, req Request, dst string) transfer {
 	return copyLocal(in, -1, req.maxBytes(), dst)
 }
 
+// fetchDriver has the driver write a local feed's bytes to dst (#4454), under the ceiling and the request's timeout.
+func (f *Fetcher) fetchDriver(ctx context.Context, src *source, req Request, dst string) transfer {
+	ctx, cancel := context.WithTimeout(ctx, req.timeout())
+	defer cancel()
+	out, err := os.Create(dst)
+	if err != nil {
+		return transfer{reason: "local feed could not be saved"}
+	}
+	defer out.Close()
+	w := &capWriter{w: out, left: req.maxBytes()}
+	err = f.Local(ctx, src.path, w)
+	switch {
+	case w.over:
+		return transfer{reason: "local_too_large"}
+	case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return transfer{reason: "local feed read timed out"}
+	case err != nil:
+		return transfer{reason: err.Error()}
+	}
+	return transfer{status: 200}
+}
+
 // fetchSelfHosted reads a URL served by the host itself (issues #3362, #3368): no proxy, dialled at the address it was
 // classified self at, no redirect (a 3xx is refused on its status), only 200/221/226, the request's timeout over the
 // whole read, the ceiling, and a body shorter than its Content-Length refused.

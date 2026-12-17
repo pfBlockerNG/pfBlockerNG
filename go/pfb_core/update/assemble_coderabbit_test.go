@@ -14,7 +14,7 @@ import (
 )
 
 // Major r4671035959: a geoip-format feed reads its country list from the country folder, which the transfer takes as a
-// local folder of its own, whatever --feed-local-dir lists.
+// local folder of its own (FeedPolicy), never through the Outpost's localfeed job.
 func TestAGeoIPFormatFeedBuildsFromTheCountryFolder(t *testing.T) {
 	fx := newLoopFixture(t)
 	mkdirs(t, filepath.Join(fx.geoip, "cc"))

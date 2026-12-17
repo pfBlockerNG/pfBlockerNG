@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -344,8 +345,21 @@ func newLoopFixture(t *testing.T) *loopFixture {
 	return fx
 }
 
-// serveHook runs the hook job j names from fx.hooks, as the Outpost does.
+// serveHook runs the hook job j names from fx.hooks, and serves a local feed's file for the localfeed job (#4454), as the
+// Outpost does.
 func (fx *loopFixture) serveHook(j link.Job, _ *net.UnixConn, files []*os.File) link.Outcome {
+	if j.Name == "localfeed" && len(j.Args) == 1 {
+		u, err := url.Parse(j.Args[0])
+		if err != nil || u.Scheme != "file" {
+			return link.Outcome{Exit: 1}
+		}
+		cmd := exec.Command("cat", "--", u.Path) // the URL's decoded path, as the Outpost's reader opens
+		cmd.Stdout, cmd.Stderr = files[1], files[2]
+		if err := cmd.Run(); cmd.ProcessState == nil {
+			return link.Outcome{Exit: 126, Err: err.Error()}
+		}
+		return link.Outcome{Exit: cmd.ProcessState.ExitCode()}
+	}
 	if j.Name != "hook" || len(j.Args) == 0 {
 		return link.Outcome{Exit: 126, Err: "refused: not the hook job"}
 	}
@@ -369,7 +383,7 @@ func (fx *loopFixture) reply(t *testing.T) {
 }
 
 func (fx *loopFixture) loop() *Loop {
-	return &Loop{SettingsCmd: fx.adapter, ResourceDir: fx.store, FeedLocalDirs: []string{fx.src}, DBDir: fx.db,
+	return &Loop{SettingsCmd: fx.adapter, ResourceDir: fx.store, DBDir: fx.db,
 		GeoIPDir: fx.geoip, LogDir: fx.logs, ShareDir: fx.share, ASNTable: filepath.Join(fx.root, "pfblockerng_asn.txt")}
 }
 

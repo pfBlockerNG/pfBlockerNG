@@ -1021,7 +1021,8 @@ define('PFB_FILTER_TOKEN', 22);
 
 // issue #3975: where a file:// feed may sit (directly in one of these), where a group's pre and post scripts are looked up (first hit
 // wins) and the rsync a rsync feed is transferred with: pfb_filter(), Core's list-script lookup and pfb_rsync_transfer_cmd() read them,
-// and the pfb-core rc script (pfb_core_service()) tells Core the same values by flag.
+// and the pfb-core rc script (pfb_core_service()) tells the same values by flag: the local feed folders to the Outpost (issue #4454),
+// the rest to Core.
 const PFB_FEED_LOCAL_DIRS = [
 	'/var/db/pfblockerng/', '/var/db/pfblockerng/core/', '/var/db/pfblockerng/core/deny/', '/var/db/pfblockerng/core/permit/',
 	'/var/db/pfblockerng/core/match/', '/var/db/pfblockerng/core/match/generated/', '/var/db/pfblockerng/core/native/', '/var/db/pfblockerng/core/original/', '/var/db/pfblockerng/core/dnsbl/',
@@ -1786,7 +1787,8 @@ function pfb_idn_to_ascii_wildcard(string $host): string {
 
 /**
  * The folders a file:// feed may sit directly in (issue #3975): the fixed ones, then the real path of the database folder when it
- * resolves. pfb_filter() holds a local feed's real path to them, and Core is told the same folders by flag.
+ * resolves. pfb_core_service() tells the Outpost these folders by flag, and its localfeed job holds a local feed's real path to
+ * them (issue #4454).
  *
  * @return list<string> each with a trailing slash
  */
@@ -3439,8 +3441,9 @@ const PFB_CORE_RC_QUIET = ' </dev/null >/dev/null 2>&1';
  * storage in $pfb['core_state'], its settings read and written through the Outpost's settings job (which runs PFB_CORE_SETTINGS_CMD; issue #3924: the start
  * pushes nothing) and its Updates applied by the apply job (issue #3941), its quarter-hour maintenance by the maintenance job, its every-minute
  * metrics export by the metrics job and its counter clearing at each local day change by the counters job (issue #3996; issue #4303: each a
- * program the Outpost runs as root, Core naming the job only). Core is also told, by flag, what its feed phase needs of this machine (issue #3975): the folders
- * a file:// feed may sit in (pfb_feed_local_dirs()), the list scripts' folders (PFB_LIST_SCRIPT_DIRS), rsync and the cURL user agent.
+ * program the Outpost runs as root, Core naming the job only). Core is also told, by flag, what its feed phase needs of this machine (issue #3975): the
+ * list scripts' folders (PFB_LIST_SCRIPT_DIRS), rsync and the cURL user agent. The Outpost is told the folders a file:// feed may sit in
+ * (pfb_feed_local_dirs(), issue #4454), and serves Core such a feed's bytes.
  * A daemon(8) that fails, or no supervisor named by its pidfile within 5 s, fails the start; the start returns once the supervisor is
  * confirmed, not once the API socket listens (a caller that needs the API handles pfb_core_call()'s status 0). No executable pfb-outpost or
  * pfb-core for this machine starts nothing and is not a failure (a package built without it); an unknown machine fails. Stop: TERM to the
@@ -3469,9 +3472,6 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	// issue #3975: what Core's feed phase reads of this machine, each value one quoted argument; the user agent is the one cURL sends, without the
 	// line break a unique id may end with (Core refuses a user agent that holds one, and would not start)
 	$feedFlags = '';
-	foreach (pfb_feed_local_dirs() as $folder) {
-		$feedFlags .= ' --feed-local-dir ' . escapeshellarg(rtrim($folder, '/'));
-	}
 	foreach (PFB_LIST_SCRIPT_DIRS as $folder) {
 		$feedFlags .= ' --script-dir ' . escapeshellarg($folder);
 	}
@@ -3518,9 +3518,14 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	foreach (array($pfb['dbdir'], $pfb['corelogdir'], $pfb['coreshare']) as $folder) {
 		$coreUser .= ' --core-folder ' . escapeshellarg($folder);
 	}
+	// issue #4454: the driver, not Core, holds the folders a file:// feed may sit in; the Outpost's localfeed job serves Core the bytes
+	$feedDirs = '';
+	foreach (pfb_feed_local_dirs() as $folder) {
+		$feedDirs .= ' --feed-local-dir ' . escapeshellarg(rtrim($folder, '/'));
+	}
 	$account = PFB_CORE_USER;
 	$id = PFB_CORE_ID;
-	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} --unbound-conf {$unboundConf} --filter-log /var/log/filter.log{$coreUser} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$dnsFlags}";
+	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} --unbound-conf {$unboundConf} --filter-log /var/log/filter.log{$coreUser}{$feedDirs} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$dnsFlags}";
 	$quiet = PFB_CORE_RC_QUIET;
 	$launch = "\t{$daemon}{$quiet}\n";
 	$tls = pfb_dns_proxy_certificate_wanted();

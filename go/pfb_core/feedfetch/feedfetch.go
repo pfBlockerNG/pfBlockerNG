@@ -24,6 +24,7 @@ import (
 	"context"
 	"crypto/x509"
 	"fmt"
+	"io"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -52,8 +53,11 @@ type Policy struct {
 	NoFilter  bool                                                         // turns the feed-host internal-address filter off (on by default, as in PHP)
 	Allow     []netip.Prefix                                               // internal-address exemptions (an IP is a full-length prefix)
 	Self      []netip.Addr                                                 // the host's own addresses; 127.0.0.1 and ::1 always are
-	LocalDirs []string                                                     // a file:// source must sit directly in one of these
+	LocalDirs []string                                                     // Core's own folders a file:// source may sit directly in
 	Resolve   func(ctx context.Context, host string) ([]netip.Addr, error) // vetting resolver; nil is the system resolver
+	// Local is the driver's port for any other file:// source (#4454): it writes the bytes of the feed url names to w, or says
+	// why not. The driver, not Core, holds which folders a local feed may sit in. Nil: such a source is refused.
+	Local func(ctx context.Context, url string, w io.Writer) error
 }
 
 // Fetcher holds what is shared by every feed of a run.
@@ -324,6 +328,15 @@ func (f *Fetcher) Probe(ctx context.Context, feed Feed, req Request) Result {
 		return Result{OK: true, Decision: Changed}
 	case kindLocal:
 		return Result{OK: true, Decision: localDecision(src.path, feed)}
+	case kindDriver:
+		// As a local file Core reads itself, and no body kept: the ingest reads the feed again, so it publishes the bytes the
+		// file holds then (an apply outside the window comes later), and alone fails a feed refused or too large, counted.
+		part := feed.path(".probe.part")
+		defer os.Remove(part)
+		if t := f.fetchDriver(ctx, src, req, part); t.reason != "" {
+			return Result{OK: true, Decision: Changed}
+		}
+		return Result{OK: true, Decision: localDecision(part, feed)}
 	}
 	if src.ftp != nil && f.Proxy == nil {
 		return f.probeFTP(ctx, feed, req, src)
@@ -420,6 +433,8 @@ func (f *Fetcher) fetch(ctx context.Context, src *source, req Request, dst strin
 		return f.fetchRsync(ctx, src, req, dst)
 	case kindLocal:
 		return fetchFile(src, req, dst)
+	case kindDriver:
+		return f.fetchDriver(ctx, src, req, dst)
 	case kindSelfHosted:
 		return fetchSelfHosted(ctx, src, req, dst)
 	}

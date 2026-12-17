@@ -36,9 +36,18 @@ const fakeCoreEnv = "PFB_OUTPOST_TEST_FAKE_CORE"
 // never reaches its link, as Core still loading settings or booting pfB-DNS.
 const outpostEnv = "PFB_OUTPOST_TEST_OUTPOST"
 
+// readerSentinelEnv, set in the test process, must not reach the localfeed job's reader.
+const readerSentinelEnv = "PFB_OUTPOST_TEST_READER_SENTINEL"
+
 func TestMain(m *testing.M) {
 	isCore := len(os.Args) > 1 && os.Args[1] == "--link-fd" // Core inherits the Outpost's environment
 	switch {
+	case len(os.Args) > 1 && os.Args[1] == readLocalFeedArg: // the localfeed job's reader: the Outpost's own program
+		if os.Getenv(readerSentinelEnv) != "" { // the reader runs with an empty environment, never the Outpost's
+			fmt.Fprintln(os.Stderr, "the reader inherited the Outpost's environment")
+			os.Exit(3)
+		}
+		main()
 	case os.Getenv(outpostEnv) == "1" && !isCore:
 		main()
 	case os.Getenv(fakeCoreEnv) == "starting":
