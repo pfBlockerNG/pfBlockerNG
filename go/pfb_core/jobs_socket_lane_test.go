@@ -38,7 +38,7 @@ func TestTheMetricsLaneNamesTheSocketAndHoldsNoConnection(t *testing.T) {
 	}, nil)
 	l.start()
 	waitClosed(t, asked, "the metrics job's start")
-	waitFor(t, func() bool { return outpost.Open() == 0 })
+	waitFor(t, func() bool { return outpost.Held() == 0 })
 	if !l.busy.Load() {
 		t.Error("the lane is free while its job runs")
 	}

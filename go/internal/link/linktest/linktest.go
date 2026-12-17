@@ -23,7 +23,7 @@ func Outpost(t testing.TB, serve func(j link.Job, ctrl *net.UnixConn, files []*o
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = core.Close(); _ = outpost.Close() })
-	go answer(outpost, new(sync.Mutex), serve, listeners)
+	go answer(outpost, new(sync.Mutex), serve, listeners, func() {})
 	return core
 }
 
@@ -31,7 +31,8 @@ func Outpost(t testing.TB, serve func(j link.Job, ctrl *net.UnixConn, files []*o
 type Server struct {
 	ln      *net.UnixListener
 	mu      sync.Mutex
-	conns   map[*net.UnixConn]bool
+	conns   map[*net.UnixConn]bool // every connection until its requests are answered
+	held    map[*net.UnixConn]bool // every connection until the last holder of Core's end closed it
 	stopped bool
 }
 
@@ -43,7 +44,7 @@ func Listen(t testing.TB, path string, serve func(j link.Job, ctrl *net.UnixConn
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{ln: ln, conns: map[*net.UnixConn]bool{}}
+	s := &Server{ln: ln, conns: map[*net.UnixConn]bool{}, held: map[*net.UnixConn]bool{}}
 	t.Cleanup(s.Stop)
 	var answering sync.Mutex
 	go func() {
@@ -56,10 +57,14 @@ func Listen(t testing.TB, path string, serve func(j link.Job, ctrl *net.UnixConn
 			if s.stopped {
 				_ = c.Close()
 			}
-			s.conns[c] = true
+			s.conns[c], s.held[c] = true, true
 			s.mu.Unlock()
 			go func() {
-				answer(c, &answering, serve, listeners)
+				answer(c, &answering, serve, listeners, func() {
+					s.mu.Lock()
+					delete(s.held, c)
+					s.mu.Unlock()
+				})
 				_ = c.Close()
 				s.mu.Lock()
 				delete(s.conns, c)
@@ -70,11 +75,19 @@ func Listen(t testing.TB, path string, serve func(j link.Job, ctrl *net.UnixConn
 	return s
 }
 
-// Open is how many of the connections accepted some process still holds, or whose requests are still being answered.
+// Open is how many of the connections accepted some process still holds, or whose requests are still being answered: at 0,
+// the Outpost has seen and answered every request.
 func (s *Server) Open() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.conns)
+}
+
+// Held is how many of the connections accepted some process still holds, whatever their jobs are doing.
+func (s *Server) Held() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.held)
 }
 
 // Stop is the Outpost going away: its socket and its end of every connection close; a job under way goes on.
@@ -89,15 +102,16 @@ func (s *Server) Stop() {
 }
 
 // answer serves the requests that arrive on outpost until the last holder of the other end closed it, and returns once each
-// request it read is answered, so a test that saw it return has seen every request. answering is one for all the connections
-// of an Outpost.
+// request it read is answered, so a test that saw it return has seen every request. closed runs once that other end is
+// closed. answering is one for all the connections of an Outpost.
 func answer(outpost *net.UnixConn, answering *sync.Mutex, serve func(j link.Job, ctrl *net.UnixConn, files []*os.File) link.Outcome,
-	listeners func(name string) (link.Bound, []*os.File)) {
+	listeners func(name string) (link.Bound, []*os.File), closed func()) {
 	var jobs sync.WaitGroup
 	defer jobs.Wait()
 	for {
 		j, ctrl, files, err := link.ReadJob(outpost)
 		if err != nil {
+			closed()
 			return
 		}
 		jobs.Go(func() {
