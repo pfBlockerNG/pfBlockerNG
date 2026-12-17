@@ -35,7 +35,7 @@ prerelease patch rule. Use a pinned source SHA for every channel.
   manual invocation builds `YYYYMMDDHHMMSS.<7-character source SHA>` using UTC. Failed runs stay
   failed; dispatch another when wanted. No counter, deduplication, or durable state exists.
 - Nightly identity includes source SHA and matrix/dependency digest.
-  Keep the Ports recipe static: no routine version commit, no target final, and no
+  Keep the release Ports recipes and Nightly's `packaging/nightly/` static: no routine version commit, no target final, and no
   PORTEPOCH. Timestamped Nightly versions intentionally outrank semantic releases; a reverse
   movement requires an explicit repo-qualified downgrade.
 

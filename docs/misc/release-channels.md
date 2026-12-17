@@ -38,7 +38,7 @@ Each tagged release emit one native `.pkg` source asset per build-role matrix ro
 
 Nightly is untagged and independent. Creates no GitHub Release or release notes. Every scheduled or manual invocation builds one snapshot. Version = preparation time in UTC, down to seconds, then the first seven characters of the source commit: `YYYYMMDDHHMMSS.<7-character source SHA>`. Failed runs remain failed; dispatch another run when wanted. No counter, deduplication, recovery ledger, or durable Nightly state exists.
 
-Nightly identity include source SHA, matrix/dependency digest; Nightly pin no FreeBSD-ports commit (#4322). Ports recipe stay static: no routine version commit, no target final, no PORTEPOCH. Reverse movement need explicit repo-qualified downgrade; no branch or suffix inference may select one.
+Nightly identity include source SHA, matrix/dependency digest; Nightly pin no FreeBSD-ports commit (#4322). Release Ports recipes and Nightly `packaging/nightly/` stay static: no routine version commit, no target final, no PORTEPOCH. Reverse movement need explicit repo-qualified downgrade; no branch or suffix inference may select one.
 
 ## Package order
 

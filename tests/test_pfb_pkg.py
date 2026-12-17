@@ -190,7 +190,7 @@ def test_release_build_record_still_requires_its_ports_commit() -> None:
 
 
 def test_nightly_build_record_with_a_ports_commit_still_validates() -> None:
-    """Nightly packages built before #4322 removed the field stay readable."""
+    """For Nightly the field is optional, not forbidden: packages built before #4322 still carry it."""
     record = _nightly_record()
     record["freebsd_ports_sha"] = "b" * 40
     record["build_input_digest"] = pfb_pkg.build_input_digest(record)

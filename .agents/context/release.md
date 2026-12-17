@@ -26,7 +26,7 @@ Nightly independent of Stable, Testing, Edge. Every scheduled or manual invocati
 
 Nightly builds from `packaging/` and pins no FreeBSD-ports commit (#4322).
 
-Ports recipe static: publication must not make routine version commit. Nightly have no target final, no PORTEPOCH. Timestamped Nightly versions intentionally outrank semantic releases; reverse movement = explicit repo-qualified downgrade, never inferred fallback.
+Release Ports recipes and Nightly `packaging/nightly/` static: publication must not make routine version commit. Nightly have no target final, no PORTEPOCH. Timestamped Nightly versions intentionally outrank semantic releases; reverse movement = explicit repo-qualified downgrade, never inferred fallback.
 
 ## Publication boundaries
 

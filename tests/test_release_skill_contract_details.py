@@ -76,7 +76,7 @@ def test_scripts_readme_documents_shared_identity_and_provenance() -> None:
         "pfSense-pkg-pfBlockerNG",
         "tag and trailer must agree",
         "immutable",
-        "FreeBSD-ports SHA",
+        "Nightly pins no FreeBSD-ports SHA",
         "matrix/dependency digest",
         "no routine version commit",
         "no target final",

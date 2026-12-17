@@ -99,7 +99,7 @@ It then emits exactly
 `pfSense-pkg-pfBlockerNG` regardless of the native recipe. The record's source
 channel must match its canonical tag: prereleases targeting `X.Y.0` are Edge;
 prereleases targeting `X.Y.Z` with `Z != 0` are Testing. The record's source
-tag/SHA and any Ports SHA must resolve in clean Git checkouts with no hidden index
+tag/SHA and, for a ports-recipe build, its Ports SHA must resolve in clean Git checkouts with no hidden index
 flags or escaping tracked symlinks. Project mode therefore requires a
 `USE_GITHUB` recipe and `--local-src`; embedded recipes and remote-only source
 fetches remain native-only. `SOURCE_DATE_EPOCH` (when set) must equal the
