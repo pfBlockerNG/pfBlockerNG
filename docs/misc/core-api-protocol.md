@@ -1011,7 +1011,7 @@ IP page saves it and tells Core (`SettingsChanged`), which rebuilds the lists' t
 filter changed: no restart. Any other read of the settings that finds them changed (the maintenance lane's, the one before an
 Update) rebuilds it too. That rebuild names the list files by the feeds of the Update that wrote them: a feeds change waits for
 its Update. An Update's end reads the lists again while they are on, or were on until then; with the lists off nothing is read.
-A tree the settings changed under while it was built is never served.
+A build that finds the settings changed while it ran is dropped, not served.
 
 | Field | Type, default | config.xml (PHP reader `pfb_core_spoa_settings()`) |
 |---|---|---|
