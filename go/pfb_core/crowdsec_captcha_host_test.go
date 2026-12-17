@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/crowdsec"
@@ -83,20 +84,38 @@ func TestTheLastBouncerIsHandedOnAfterAFailedStartOrAPanic(t *testing.T) {
 	}
 }
 
-// A bouncer turned off and on again is handed none: turning it off emptied its tables, and its SPOA starts as empty (#4792).
-func TestABouncerTurnedOffAndOnIsHandedNone(t *testing.T) {
-	values := bouncerOn("https://lapi.test/")
-	values["spoa"] = true
-	h := newCSHarness(t, values, true)
-	h.next()
-	<-h.started
-	h.set(map[string]any{}, true)
-	if e := h.next(); e != "flush" {
-		t.Fatalf("event = %q; want the tables emptied", e)
-	}
-	h.set(values, true)
-	h.next()
-	if b := <-h.started; b.prev != nil {
-		t.Fatalf("a bouncer turned off and on again was handed %p; want none", b.prev)
+// A bouncer started after the settings turned the bouncer off, or were refused, is handed none: either emptied the tables, and the
+// SPOA starts as empty (#4792).
+func TestABouncerStartedAfterTheTablesWereEmptiedIsHandedNone(t *testing.T) {
+	for name, refused := range map[string]bool{"turned off": false, "settings refused": true} {
+		t.Run(name, func(t *testing.T) {
+			values := bouncerOn("https://lapi.test/")
+			values["spoa"] = true
+			h := newCSHarness(t, values, true)
+			h.next()
+			<-h.started
+			if refused {
+				h.mu.Lock()
+				h.failing, h.failWith = true, fmt.Errorf("%w: api_url", crowdsec.ErrConfig)
+				h.mu.Unlock()
+				h.set(bouncerOn("https://bad.test/"), true)
+				if e := h.next(); e != "start failed" {
+					t.Fatalf("event = %q; want the start refused", e)
+				}
+			} else {
+				h.set(map[string]any{}, true)
+			}
+			if e := h.next(); e != "flush" {
+				t.Fatalf("event = %q; want the tables emptied", e)
+			}
+			h.mu.Lock()
+			h.failing = false
+			h.mu.Unlock()
+			h.set(values, true)
+			h.next()
+			if b := <-h.started; b.prev != nil {
+				t.Fatalf("the next bouncer was handed %p; want none", b.prev)
+			}
+		})
 	}
 }

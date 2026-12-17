@@ -44,7 +44,7 @@ type crowdSecHost struct {
 	mu          sync.Mutex // guards running for the API's reads
 	running     bouncer
 	cfg         *crowdsec.Config // what running runs with
-	last        bouncer          // the last bouncer that ran, running or stopped, until turning off: the next start's prev (#4792)
+	last        bouncer          // the last bouncer that ran, running or stopped, for the next start (#4792); nil once off empties the tables
 	flushed     bool             // the tables were emptied since the bouncer last ran
 	failed      string           // the last start's error, logged once while it repeats
 	flushFailed string           // the last flush's error, logged once while it repeats
@@ -171,7 +171,7 @@ func (h *crowdSecHost) apply() bool {
 
 // off empties the tables once while the bouncer is off; false when they could not be emptied (a failure logged once).
 func (h *crowdSecHost) off() bool {
-	h.last = nil // the SPOA starts as empty as the tables
+	h.last = nil // the next bouncer's SPOA starts empty, as its tables do
 	if h.flushed {
 		return true
 	}
