@@ -330,6 +330,8 @@ test_smoke_download_loop.py 26.47
 test_smoke_download_loop.py::test_709_invert_v4_list_members_reach_pf_table 6.18
 test_smoke_download_loop.py::test_710_dnsblip_auto_rule_keeps_configured_invert 4.56
 test_smoke_download_loop.py::test_712_dnsbl_source_interface_used_on_download 15.73
+test_smoke_feed_keep_last_good.py 80.50
+test_smoke_feed_keep_last_good.py::test_failed_feed_keeps_last_good_list_past_threshold 78.89
 test_smoke_feed_literal_host.py 15.89
 test_smoke_feed_literal_host.py::test_feed_literal_host_refused_then_canonical_loads 15.89
 test_smoke_feeds.py 540.75

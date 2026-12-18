@@ -83,8 +83,11 @@ final class AliasCntGrepCountGuardTest extends TestCase
 		$end = strrpos($source, 'pfb_feed_pass_release();');
 		$this->assertNotFalse($end);
 		$sync = substr($source, $start, $end + strlen('pfb_feed_pass_release();') - $start);
+		// A staged list kept after a failed download counts like verbatim reuse: its second call site.
+		$sites = ['pfb_dnsbl_alias_count_verbatim' => 2];
 		foreach (self::aliasSeams() as [$seam]) {
-			$this->assertSame(1, substr_count($sync, "{$seam}("), "sync pass must dispatch {$seam} exactly once");
+			$expected = $sites[$seam] ?? 1;
+			$this->assertSame($expected, substr_count($sync, "{$seam}("), "sync pass must dispatch {$seam} {$expected} time(s)");
 		}
 	}
 }
