@@ -153,7 +153,7 @@ func upperProtocol(next uint8, b []byte) (uint8, []byte) {
 	}
 }
 
-// protocolNames are the names IANA gives, in small letters; Core and the reports know icmp, icmpv6 and tcp by them.
+// protocolNames are IANA's names in small letters, but for icmpv6 and ospf. Core and the reports know icmp, icmpv6 and tcp by them.
 var protocolNames = map[uint8]string{0: "hopopt", 1: "icmp", 2: "igmp", 4: "ipv4", 6: "tcp", 17: "udp", 33: "dccp", 41: "ipv6", 43: "ipv6-route",
 	44: "ipv6-frag", 47: "gre", 50: "esp", 51: "ah", 58: "icmpv6", 59: "ipv6-nonxt", 60: "ipv6-opts", 88: "eigrp", 89: "ospf",
 	103: "pim", 112: "vrrp", 132: "sctp", 136: "udplite"}

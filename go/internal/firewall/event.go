@@ -23,7 +23,7 @@ type Event struct {
 	Destination netip.Addr `json:"destination"`
 	Ports       *Ports     `json:"ports,omitempty"`    // nil: the protocol has none, or the packet did not show them
 	TCPFlags    string     `json:"tcpFlags,omitempty"` // the flags' letters, as SA
-	Detail      []string   `json:"detail,omitempty"`   // without ports: the firewall's first two words on the packet, as an ICMP type and id
+	Detail      []string   `json:"detail,omitempty"`   // without ports: the firewall's first two words on the packet, as an ICMP type and its id or its code
 }
 
 // Rule is the rule that logged the packet.

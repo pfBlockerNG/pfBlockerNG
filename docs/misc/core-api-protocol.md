@@ -1370,7 +1370,7 @@ An event (`go/internal/firewall`) names no file and no log format:
 | `source`, `destination` | the addresses, both of one family |
 | `ports` | `source` and `destination`; left out when the log shows none |
 | `tcpFlags` | TCP only: the flags' letters, as `SA` |
-| `detail` | without ports only: the log's two fields after the addresses, as an ICMP type and its id; left out when both are empty |
+| `detail` | without ports only: the log's two fields after the addresses, as an ICMP type and its id or its code; left out when both are empty |
 
 Every text is printable ASCII without spaces, commas and double quotes, at most 64 characters. An interface's name, the box's own networks and its
 clients' names are platform facts and not part of an event.

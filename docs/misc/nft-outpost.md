@@ -212,18 +212,20 @@ packet of each prefix with the reason, for at most 100 prefixes in a run.
 - **Interface and direction:** the interface the packet came in on, with `in`; for a packet the box itself sends, the one it
   leaves by, with `out`. A forwarded packet is therefore always `in`, also when the rule is about where it goes. Names are looked up by index and kept for
   10 seconds. An interface that is gone keeps its last name, or is named by its index, as `if7`.
-- **Protocol:** the IP protocol after IPv6 extension headers, by its IANA name in small letters (`tcp`, `udp`, `icmp`,
-  `icmpv6`), or its number when the Outpost has no name for it.
+- **Protocol:** the IP protocol after IPv6 extension headers, by its IANA name in small letters (`tcp`, `udp`, `icmp`), but
+  `icmpv6` for ICMPv6, which Core's reports know, and `ospf` for OSPF; or its number when the Outpost has no name for it.
 - **Ports and TCP flags:** ports for TCP, UDP, UDP-Lite, SCTP and DCCP; flags in pf's letters and order, `FSRPAUEC`.
 - **Detail:** `request` or `reply` and the id of an ICMP or ICMPv6 echo; `type<N>` and `code<N>` of any other ICMP message.
 
 The kernel copies at most 256 bytes of each packet. A packet that does not show its ports there, such as a later fragment or
-one cut short, makes an event without them. One that does not show its addresses makes none.
+one cut short, makes an event without them. An IPv6 packet whose extension headers run past those bytes has the last header they name as its
+protocol, such as `ipv6-opts`. A packet that does not show its addresses makes no event.
 
 ### What is lost, and when
 
 The Outpost sends at most 500 events a call, as soon as that many wait, and what waits each second. Reading never waits for
-Core. Core learns of these losses in `lost`:
+Core. Core learns of these losses in `lost`, which goes with the next
+event: `FirewallEvents` takes no call without one, so a loss waits until a later packet makes an event.
 
 - **In the kernel:** packets the group's socket had no room for, because they came faster than the Outpost read them. The gaps in the kernel's sequence numbers count
   them, so a loss is known once a later packet of the group arrives. Every packet of the group counts, also one whose
@@ -231,7 +233,7 @@ Core. Core learns of these losses in `lost`:
 - **In the queue:** while Core is down or slow the newest 10000 events are kept beside the call under way, and the older ones dropped.
 - **In a call** that Core answers with an error other than `unavailable`, since a repeat would get the same answer.
 
-Not counted: packets logged while no reader holds the group (the Outpost does not run, or tries again to bind it), and what
+Not counted: packets refused because of their prefix or their event ([The prefix](#the-prefix)), packets logged while no reader holds the group (the Outpost does not run, or tries again to bind it), and what
 the Outpost holds when it stops.
 
 A group that cannot be read, because another process holds it or the Outpost lacks the right, is logged once until that
