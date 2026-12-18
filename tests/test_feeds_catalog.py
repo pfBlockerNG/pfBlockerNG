@@ -13,6 +13,8 @@ Pins that:
   stays in Firebog_Advertising (issue #3533).
 - Q-Feeds ships as keyed feeds in PRI1, PRI1_6 and Malicious, each once, with
   the _API_KEY_ placeholder and its registration link (issue #3595).
+- OffSeq Mirage ships once in PRI3, its 7-day list as the feed and its top-10k
+  list as the one alternate (issue #3923).
 """
 
 from __future__ import annotations
@@ -57,6 +59,15 @@ QFEEDS_ENTRIES = (
         "https://api.qfeeds.com/api?feed_type=malware_domains&api_token=_API_KEY_",
         "QFeeds_Malware_Domains",
     ),
+)
+
+# OffSeq Mirage (issue #3923): keyless daily lists, the 7-day list with the top-10k list as its alternate.
+MIRAGE_URL = "https://feeds.offseq.com/mirage-feed/latest/ipv4-7d-cidr32.txt"
+MIRAGE_ALT_URL = "https://feeds.offseq.com/mirage-feed/latest/ipv4-top10k-cidr32.txt"
+MIRAGE_INFO = (
+    "IPv4 addresses seen attacking the OffSeq Mirage honeypots in the last 7 days. "
+    "The alternate is the 10,000 highest-confidence addresses. "
+    "Rebuilt once a day; the feed answers conditional requests, so hourly checks between rebuilds are cheap. CC BY 4.0"
 )
 
 
@@ -225,3 +236,39 @@ def test_qfeeds_ships_no_feed_url_beyond_its_matrix() -> None:
     """
     count = _FEEDS_JSON.read_text(encoding="utf-8").count("api.qfeeds.com")
     assert count == len(QFEEDS_ENTRIES), f"expected {len(QFEEDS_ENTRIES)} Q-Feeds API URLs, found {count}"
+
+
+def test_offseq_mirage_is_offered_once_in_pri3(catalog: dict) -> None:  # type: ignore[type-arg]
+    """OffSeq Mirage is a selectable keyless feed in ipv4/PRI3 with one alternate (issue #3923)."""
+    homes = {
+        (sec, name): feed
+        for sec in ("ipv4", "ipv6", "dnsbl")
+        for name, grp in catalog.get(sec, {}).items()
+        for feed in grp.get("feeds", [])
+        if feed.get("header") == "OffSeq_Mirage"
+    }
+    assert list(homes) == [("ipv4", "PRI3")], f"OffSeq_Mirage must ship once, in ipv4/PRI3 — got {list(homes)}"
+    feed = homes["ipv4", "PRI3"]
+    assert feed == {
+        "feed": "OffSeq Mirage",
+        "website": "https://feeds.offseq.com/",
+        "contact": "https://offseq.com/en/contact/",
+        "url": MIRAGE_URL,
+        "info": MIRAGE_INFO,
+        "delist": "https://feeds.offseq.com/removal",
+        "header": "OffSeq_Mirage",
+        "alternate": [{"url": MIRAGE_ALT_URL, "header": "OffSeq_Mirage_Top10k"}],
+    }, f"OffSeq_Mirage entry differs from the issue #3923 row — got {feed}"
+    headers = [h.lower() for h in _all_headers(catalog)]
+    for header in ("offseq_mirage", "offseq_mirage_top10k"):
+        assert headers.count(header) == 1, f"{header} must appear once in the catalog — got {headers.count(header)}"
+    pri3 = [f.get("feed", "").lower() for f in catalog["ipv4"]["PRI3"]["feeds"]]
+    assert pri3.index("nothink") < pri3.index("offseq mirage") < pri3.index("stop forum spam"), (
+        f"OffSeq Mirage must sit in its alphabetical slot in PRI3 — got {pri3}"
+    )
+
+
+def test_offseq_mirage_ships_no_feed_url_beyond_its_two_lists() -> None:
+    """Only the 7-day and top-10k lists reference the Mirage feed host (issue #3923)."""
+    text = _FEEDS_JSON.read_text(encoding="utf-8")
+    assert text.count("feeds.offseq.com/mirage-feed/") == 2, "expected exactly two Mirage list URLs"
