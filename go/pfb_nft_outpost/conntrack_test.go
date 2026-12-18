@@ -94,6 +94,8 @@ var entries = map[string]struct {
 		connection{2, four("198.51.100.7", "192.0.2.1", "192.0.2.1", "198.51.100.7"), tcp4o, be16(7), be32(13)}},
 	"a zone of one direction": {entryOf(2, join(tcp4o, attribute(ctaTupleZone, be16(7)...)), tcp4r, 14),
 		connection{2, four("198.51.100.7", "192.0.2.1", "192.0.2.1", "198.51.100.7"), join(tcp4o, attribute(ctaTupleZone, be16(7)...)), nil, be32(14)}},
+	"two original tuples": {entryOf(2, tcp4o, tcp4r, 18, nested(ctaTupleOrig, snatOrig)), // the addresses are of the tuple that the deletion names
+		connection{2, four("10.0.0.9", "203.0.113.4", "192.0.2.1", "198.51.100.7"), snatOrig, nil, be32(18)}},
 	"nesting without its flag": {join([]byte{2, 0, 0, 0}, attribute(ctaTupleOrig, flat("198.51.100.7", "192.0.2.1")...),
 		attribute(ctaTupleReply, flat("192.0.2.1", "198.51.100.7")...), attribute(ctaID, be32(15)...)),
 		connection{2, four("198.51.100.7", "192.0.2.1", "192.0.2.1", "198.51.100.7"), flat("198.51.100.7", "192.0.2.1"), nil, be32(15)}},
@@ -356,6 +358,9 @@ func TestAKillEndsTheConnectionsOfTheListedAddresses(t *testing.T) {
 		}
 		t.Log(c.name)
 		k.deletedAre(c.want...)
+		if k.dumps != 1 {
+			t.Errorf("%s: the table was read %d times, want once for the whole list", c.name, k.dumps)
+		}
 	}
 }
 
@@ -449,6 +454,7 @@ func TestAnIncompleteDumpIsReadAgain(t *testing.T) {
 		},
 	}
 	for name, answer := range incomplete {
+		t.Log(name)
 		dial, k := killRig(t, v4, v6)
 		k.dump = func(n int, seq uint32) []datagram {
 			if n < 3 {
@@ -525,23 +531,27 @@ func TestAFailedDeletionDoesNotStopTheOthers(t *testing.T) {
 	v4, dnat, v6 := entryOf(2, tcp4o, tcp4r, 1), entryOf(2, tcp4o, dnatReply, 2), entryOf(10, tcp6o, tcp6r, 3)
 	const list = "198.51.100.7\n2001:db8:77::7\n"
 	for _, c := range []struct {
-		refused unix.Errno
-		want    []string // what the error says; none: no error
-	}{{unix.ENOENT, nil}, {unix.EPERM, []string{"1 of 3", unix.EPERM.Error()}}} {
+		v4, dnat unix.Errno // the kernel's answers
+		want     []string   // what the error says; none: no error
+	}{{unix.ENOENT, 0, nil}, {unix.EPERM, 0, []string{"1 of 3", unix.EPERM.Error()}}, {unix.EPERM, unix.EBUSY, []string{"2 of 3", unix.EPERM.Error()}}} {
+		t.Logf("deletions answered with %v and %v", c.v4, c.dnat)
 		dial, k := killRig(t, v4, dnat, v6)
 		k.refuse = func(body []byte) unix.Errno {
-			if bytes.Equal(body, v4) {
-				return c.refused
+			switch {
+			case bytes.Equal(body, v4):
+				return c.v4
+			case bytes.Equal(body, dnat):
+				return c.dnat
 			}
 			return 0
 		}
 		err := kill(t, dial, list)
 		if (err != nil) != (c.want != nil) {
-			t.Errorf("a deletion answered with %v: kill = %v", c.refused, err)
+			t.Errorf("kill = %v; want it to say %q", err, c.want)
 		}
 		for _, part := range c.want {
 			if err != nil && !strings.Contains(err.Error(), part) {
-				t.Errorf("a deletion answered with %v: kill = %v; want it to say %q", c.refused, err, part)
+				t.Errorf("kill = %v; want it to say %q", err, part)
 			}
 		}
 		k.deletedAre(v4, dnat, v6)
@@ -581,6 +591,7 @@ func TestAKillCutShortIsNoSuccess(t *testing.T) {
 func TestAHangUpEndsAKill(t *testing.T) {
 	v4, v6 := entryOf(2, tcp4o, tcp4r, 1), entryOf(10, tcp6o, tcp6r, 2)
 	for silent, want := range map[uint16][][]byte{ctMsgGet: nil, ctMsgDelete: {nil}} { // the deletion not answered
+		t.Logf("a request of kind %d is not answered", silent)
 		dial, k := killRig(t, v4, v6)
 		k.silent = silent
 		ctx, cancel := context.WithCancel(t.Context())
@@ -593,7 +604,7 @@ func TestAHangUpEndsAKill(t *testing.T) {
 		await(t, k.asked, gone, "it asked the kernel")
 		cancel() // Core gives up: AskTables closes the control channel
 		take(t, gone, "the end of Core's wait")
-		if _, err := askFor(t, dial, []string{"counts"}, nil); err != nil { // runs only once the abandoned kill ended
+		if _, err := askFor(t, dial, []string{"counts"}, nil); err != nil { // queued behind the abandoned kill
 			t.Fatalf("counts = %v", err)
 		}
 		k.deletedAre(want...)
