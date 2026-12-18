@@ -24,9 +24,12 @@
 #
 # THE CONF: for each pfBlockerNG pkg-repo conf file that EXISTS, it detects this
 # box's pfSense edition/version and overwrites the conf with the canonical body —
-# a fully-resolved catalog URL for the box's variant (ADR-17 / ADR-20) plus a
-# marker comment. Re-deriving the conf from scratch is strictly simpler — and
-# never wrong — than diffing and patching one in place.
+# the fully-resolved catalog URLs for the box's variant (ADR-17 / ADR-20) plus a
+# marker comment. It lists two repositories (issue #4836): the catalogue for every
+# CPU and the one for this box's. The publisher fills one and leaves the other
+# empty, so a package that moves from one to the other is an ordinary upgrade.
+# Re-deriving the conf from scratch is strictly simpler — and never wrong — than
+# diffing and patching one in place.
 #
 # The one thing it does NOT re-derive is the catalog BASE. With no environment
 # (which is every boot) the base is read back out of the conf's own url, so only
@@ -47,14 +50,14 @@
 # HARD RULE: every path ends in `exit 0`. This hook MUST NEVER wedge boot.
 #
 # Detection: unified versions use pfsense; older versions use plus when
-# /etc/product_label contains 'Plus', otherwise ce. The version is major.minor of /etc/version, with any dash suffix (e.g.
+# /etc/product_label contains 'Plus', otherwise ce. The version is major.minor
+# of /etc/version, with any dash suffix (e.g.
 # "-BETA"/"-RC") stripped FIRST. This MIRRORS catalog_name_from_version() in
 # scripts/build-repo-portable.py exactly, including that strip: a live box's
 # /etc/version can carry a pre-release suffix the matrix's version never does
 # (issue #1786), and the producers strip it identically so a pre-release box and
-# the publisher agree on one catalog dir (issue #1965). Arch-less since issue #1806 (NO_ARCH) — the catalog
-# no longer has a per-arch leaf, so detection no longer calls `pkg` (it used to
-# read `pkg config abi` only to derive that leaf); only the restore step does.
+# the publisher agree on one catalog dir (issue #1965). The architecture comes
+# from `uname -p`; only the restore step calls `pkg`.
 #
 # The emitted conf body is BYTE-IDENTICAL to `build-repo.sh --print-conf` and
 # `build-repo-portable.py --print-conf` (pinned by tests/test_repo_conf_generators.py).
@@ -84,12 +87,12 @@ _pfb_verb="${1:-onestart}"
 # via env for tests.
 #
 # One path per channel repository (issue #2148). The four channel repos each own
-# a <channel>/<varver>/ catalogue serving the ONE canonical package. A box
-# subscribes to exactly ONE of these — the orphan guard in _regen_one() is what
-# keeps regeneration from re-enabling a channel the user switched away from. The
-# legacy shared release repo (pfblockerng.conf, pre-#2148) is retired by the
-# installers and never regenerated — a leftover is left byte-unchanged
-# (issue #2416).
+# a <channel>/<varver>/ catalogue and one per architecture below it, all serving the
+# ONE canonical package. A box subscribes to exactly ONE channel — the orphan guard
+# in _regen_one() is what keeps regeneration from re-enabling a channel the user
+# switched away from. The legacy shared release repo (pfblockerng.conf, pre-#2148)
+# is retired by the installers and never regenerated — a leftover is left
+# byte-unchanged (issue #2416).
 : "${PFB_STABLE_CONF:=/usr/local/etc/pkg/repos/pfblockerng-stable.conf}"
 : "${PFB_TESTING_CONF:=/usr/local/etc/pkg/repos/pfblockerng-testing.conf}"
 : "${PFB_EDGE_CONF:=/usr/local/etc/pkg/repos/pfblockerng-edge.conf}"
@@ -134,10 +137,9 @@ _is_unified_version() {
         { [ "${_uv_major}" = 26 ] && [ "${_uv_minor}" -ge 10 ] 2>/dev/null; }
 }
 
-# Detect this box's catalog subtree "<varver>" (e.g. "ce-2.8") — arch-less
-# since issue #1806 (NO_ARCH). Returns 1 (no output) if the version can't be
-# resolved — the caller then leaves the existing conf untouched rather than
-# writing a malformed URL.
+# Detect this box's catalog subtree "<varver>" (e.g. "ce-2.8"). Returns 1 (no
+# output) if the version can't be resolved — the caller then leaves the existing
+# conf untouched rather than writing a malformed URL.
 _detect_catalog() {
     # Version: major.minor of /etc/version, pre-release suffix stripped first
     # (e.g. "2.8.1" -> "2.8"; "26.07-BETA" -> "26.07"; issue #1786: a dash
@@ -155,14 +157,22 @@ _detect_catalog() {
     else
         _dc_edition='ce'
     fi
-    printf '%s-%s\n' "${_dc_edition}" "${_dc_mm}"
+    printf '%s-%s' "${_dc_edition}" "${_dc_mm}"
+}
+
+# This box's architecture when it has catalogues of its own (#4322), as `uname -p`
+# names it; nothing for any other.
+_detect_arch() {
+    _da_arch="${PFB_MACHINE:-$(/usr/bin/uname -p)}"
+    case "${_da_arch}" in amd64 | aarch64) printf '%s' "${_da_arch}" ;; esac
 }
 
 # Recover the catalog base a conf was last generated from. $1 = conf path,
-# $2 = channel word. The canonical url is "<base>/<channel>/<varver>", so the
-# base is what is left after stripping the two trailing segments — and the
-# channel segment MUST equal this conf's own channel, which is what makes the
-# url recognisably one this hook wrote.
+# $2 = channel word. The conf's first url is "<base>/<channel>/<varver>", with an
+# "/<arch>" leaf on a Nightly conf from before issue #4836, so the base is what is
+# left after stripping the trailing segments — and the channel segment MUST equal
+# this conf's own channel, which is what makes the url recognisably one this hook
+# wrote.
 #
 # WHY (issue #2459): at boot there is no environment, so composing the url from
 # a hardcoded default rewrote every conf to the primary Pages site — a fork
@@ -194,6 +204,11 @@ _base_from_conf() {
     # One trailing slash is still our shape — a conf frozen as foreign over it
     # would sit on a stale varver forever after an OS upgrade.
     _bc_url="${_bc_url%/}"
+    if [ "${_bc_channel}" = 'nightly' ]; then
+        case "${_bc_url##*/}" in
+            amd64 | aarch64) _bc_url="${_bc_url%/*}" ;;
+        esac
+    fi
     _bc_head="${_bc_url%/*}"
     [ "${_bc_head}" != "${_bc_url}" ] || return 2
     # The trailing segment must be shaped like the varver _detect_catalog()
@@ -317,7 +332,21 @@ _conf_signature_lines() {
     fi
 }
 
-# Emit the canonical conf body. $1 = channel word, $2 = repo name, $3 = url.
+# Emit one repository of the conf. $1 = repo name, $2 = url.
+_emit_repo() {
+    cat <<EOF
+$1: {
+  url: "$2",
+  mirror_type: none,
+$(_conf_signature_lines "$2")
+  priority: ${CONF_PRIORITY},
+  enabled: yes
+}
+EOF
+}
+
+# Emit the canonical conf body. $1 = channel word, $2 = repo name, $3 = url,
+# $4 = architecture (empty: no repository for it).
 # Kept byte-identical to the *_print_conf generators (drift-pinned by tests).
 _emit_conf() {
     _ec_channel="$1"
@@ -327,18 +356,14 @@ _emit_conf() {
 # Generated at boot by pfblockerng_repo_generate (ADR-39) — do not edit; re-run install.sh --channel ${_ec_channel} to change.
 # pfBlockerNG (${_ec_channel} channel) — self-hosted pkg repository (ADR-17).
 $(_conf_trust_comment "${_ec_url}")
-# The URL is fully resolved for this box's edition/version (ADR-39; arch-less/NO_ARCH,
-# issue #1806); the boot rc.d hook updates it on a pfSense OS upgrade.
+# The catalogue for every CPU and the one for this box's (issue #4836): one holds the
+# packages, the other is empty. The URLs are fully resolved for this box's edition/version
+# (ADR-39); the boot rc.d hook updates them on a pfSense OS upgrade.
 # priority ${CONF_PRIORITY} sits above the base Netgate \`pfSense\` repo so cross-repo
 # resolution (pkg install/upgrade, GUI Install) selects the pfBlockerNG build.
-${_ec_repo}: {
-  url: "${_ec_url}",
-  mirror_type: none,
-$(_conf_signature_lines "${_ec_url}")
-  priority: ${CONF_PRIORITY},
-  enabled: yes
-}
 EOF
+    _emit_repo "${_ec_repo}" "${_ec_url}"
+    [ -z "$4" ] || _emit_repo "${_ec_repo}-arch" "${_ec_url}/$4"
 }
 
 # Regenerate one conf IF it exists (orphan guard: an absent conf stays absent —
@@ -379,7 +404,7 @@ _regen_one() {
     # it 0600; chmod =rw, with no who, gives it the mode the umask gives a new file.
     # It already exists, so >| writes into it even with set -C on.
     _ro_tmp="$(mktemp "${_ro_conf}.XXXXXX" 2>/dev/null)" || _ro_tmp=''
-    if [ -n "${_ro_tmp}" ] && _emit_conf "${_ro_channel}" "${_ro_repo}" "${_ro_url}" >| "${_ro_tmp}" 2>/dev/null \
+    if [ -n "${_ro_tmp}" ] && _emit_conf "${_ro_channel}" "${_ro_repo}" "${_ro_url}" "$(_detect_arch)" >| "${_ro_tmp}" 2>/dev/null \
         && chmod '=rw' "${_ro_tmp}" 2>/dev/null && mv "${_ro_tmp}" "${_ro_conf}" 2>/dev/null; then
         printf '[%s] INFO: regenerated %s -> %s\n' "${name}" "${_ro_conf}" "${_ro_url}" >&2
         _REGEN_CATALOG="${_ro_catalog}"
@@ -422,6 +447,10 @@ RESTORE_PKG='pfSense-pkg-pfBlockerNG'
 _restore_package() {
     _rp_repo="pfblockerng-$1"
     _rp_catalog="$2"
+    # The repositories the conf lists (issue #4836). Each gets a pkg call of its own:
+    # pkg 1.x uses only the last of several -r.
+    _rp_repos="${_rp_repo}"
+    [ -z "$(_detect_arch)" ] || _rp_repos="${_rp_repos} ${_rp_repo}-arch"
     _rp_from="$("${PFB_PKG_BIN}" query '%R' "${RESTORE_PKG}" 2>/dev/null)"
     if [ -z "${_rp_from}" ]; then
         _restore_log "${RESTORE_PKG} is not installed — nothing to restore"
@@ -434,24 +463,32 @@ _restore_package() {
     fi
     _rp_built="$("${PFB_PKG_BIN}" query '%At %Av' "${RESTORE_PKG}" 2>/dev/null |
         sed -n 's/^pfb_build_record .*"route"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+    # Nightly builds once per runtime tuple and serves that build to every catalogue
+    # sharing it (issue #2926), so its route may name another catalogue: there the
+    # repository alone decides.
+    [ "$1" != 'nightly' ] || _rp_built=''
     # The route is "<channel>/<varver>"; only the catalogue half has to match. A
     # Stable release is copied unchanged into the Testing and Edge catalogues
     # (issue #2251), so its channel half names the slower channel. A build with no
     # record (an older or hand-built one) from our repository is left alone: the
     # repository is the only signal it carries.
-    if [ "${_rp_from}" = "${_rp_repo}" ] && { [ -z "${_rp_built}" ] || [ "${_rp_built#*/}" = "${_rp_catalog}" ]; }; then
-        _restore_log "${RESTORE_PKG} is installed from ${_rp_repo} for ${_rp_catalog} — nothing to restore"
+    if [ "${_rp_from%-arch}" = "${_rp_repo}" ] && { [ -z "${_rp_built}" ] || [ "${_rp_built#*/}" = "${_rp_catalog}" ]; }; then
+        _restore_log "${RESTORE_PKG} is installed from ${_rp_from} for ${_rp_catalog} — nothing to restore"
         return 0
     fi
     _restore_log "${RESTORE_PKG} is installed from ${_rp_from} (route ${_rp_built:-none}); this box's catalogue is ${_rp_catalog} in ${_rp_repo} — restoring"
-    if ! "${PFB_TIMEOUT_BIN}" -k 10 300 "${PFB_PKG_BIN}" update -r "${_rp_repo}"; then
-        _restore_log "pkg update -r ${_rp_repo} failed — not restoring"
-        return 0
-    fi
-    # The newest build the catalogue offers, by pkg's own comparator: catalogue
+    for _rp_r in ${_rp_repos}; do
+        if ! "${PFB_TIMEOUT_BIN}" -k 10 300 "${PFB_PKG_BIN}" update -r "${_rp_r}"; then
+            _restore_log "pkg update -r ${_rp_r} failed — not restoring"
+            return 0
+        fi
+    done
+    # The newest build the catalogues offer, by pkg's own comparator: catalogue
     # order is not version order (issue #2393).
     _rp_offered=''
-    for _rp_v in $("${PFB_PKG_BIN}" rquery -r "${_rp_repo}" '%v' "${RESTORE_PKG}" 2>/dev/null); do
+    for _rp_v in $(for _rp_r in ${_rp_repos}; do
+        "${PFB_PKG_BIN}" rquery -r "${_rp_r}" '%v' "${RESTORE_PKG}" 2>/dev/null
+    done); do
         if [ -z "${_rp_offered}" ] ||
             [ "$("${PFB_PKG_BIN}" version -t "${_rp_v}" "${_rp_offered}" 2>/dev/null)" = '>' ]; then
             _rp_offered="${_rp_v}"
@@ -472,8 +509,8 @@ _restore_package() {
         return 0
     fi
     _rp_now="$("${PFB_PKG_BIN}" query '%R' "${RESTORE_PKG}" 2>/dev/null)"
-    if [ "${_rp_now}" = "${_rp_repo}" ]; then
-        _restore_log "restored ${RESTORE_PKG}-${_rp_offered} from ${_rp_repo}"
+    if [ "${_rp_now%-arch}" = "${_rp_repo}" ]; then
+        _restore_log "restored ${RESTORE_PKG}-${_rp_offered} from ${_rp_now}"
     else
         _restore_log "installed ${RESTORE_PKG}-${_rp_offered}, but it still reports repository ${_rp_now:-unknown}"
     fi
@@ -512,7 +549,7 @@ _restore_spawn() {
     # script's output would wait for the repair after all.
     (
         exec </dev/null >>"${PFB_REPAIR_LOG}" 2>&1
-        _restore_package "${_rs_channel}" "${_REGEN_CATALOG%%/*}"
+        _restore_package "${_rs_channel}" "${_REGEN_CATALOG}"
     ) &
     # Tests only: wait for the repair to finish.
     [ "${PFB_REPAIR_WAIT:-0}" != 1 ] || wait

@@ -51,6 +51,7 @@ def test_the_conf_names_the_on_box_fingerprint_directory() -> None:
 
 
 @pytest.mark.parametrize("channel", ["stable", "testing", "edge", "nightly"])
+@pytest.mark.parametrize("machine", ["amd64", "aarch64", "armv7"])
 @pytest.mark.parametrize(
     ("version", "label", "prior", "catalog"),
     [
@@ -60,10 +61,11 @@ def test_the_conf_names_the_on_box_fingerprint_directory() -> None:
     ],
 )
 def test_the_hook_regenerates_every_channel_conf(
-    tmp_path: Path, channel: str, version: str, label: str, prior: str, catalog: str
+    tmp_path: Path, channel: str, version: str, label: str, prior: str, catalog: str, machine: str
 ) -> None:
     """End to end on this line's own copy: a staged box with one channel conf gets that
-    conf rewritten, the trusted fingerprint installed, and exit 0.
+    conf rewritten, the trusted fingerprint installed, and exit 0. The conf lists the
+    general catalogue and, where there is one, the architecture's (issue #4836).
     """
     box = tmp_path / "box"
     repos = box / "repos"
@@ -83,6 +85,7 @@ def test_the_hook_regenerates_every_channel_conf(
         f"PFB_{channel.upper()}_CONF": str(conf),
         "PFB_PRODUCT_LABEL": str(box / "product_label"),
         "PFB_VERSION_FILE": str(box / "version"),
+        "PFB_MACHINE": machine,
         "PFB_FINGERPRINT_DIR": str(box / "fingerprints" / "pfblockerng"),
         "PFB_RESTORE_HOOK": str(box / "pfblockerng_repo_restore.sh"),
     }
@@ -90,8 +93,11 @@ def test_the_hook_regenerates_every_channel_conf(
     assert proc.returncode == 0, proc.stderr
 
     written = conf.read_text(encoding="utf-8")
-    assert f"pfblockerng-{channel}: {{" in written, written
-    assert f'url: "http://pkg.pfblockerng.com/{channel}/{catalog}"' in written, written
+    base = f"http://pkg.pfblockerng.com/{channel}/{catalog}"
+    expected = [(f"pfblockerng-{channel}", base)]
+    if machine != "armv7":
+        expected.append((f"pfblockerng-{channel}-arch", f"{base}/{machine}"))
+    assert re.findall(r'^(\S+): \{\n  url: "([^"]+)"', written, re.MULTILINE) == expected, written
     assert f'url: "http://pkg.pfblockerng.com/{channel}/{prior}"' not in written, written
     assert "signature_type: fingerprints," in written, written
     trusted = box / "fingerprints" / "pfblockerng" / "trusted" / "pkg.pfblockerng.com"

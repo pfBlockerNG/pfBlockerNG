@@ -316,9 +316,13 @@ function pfb_pkg_installed_version(string $pkgname): string {
  * gate keys on); '' when absent/failed. Fed to pfb_software_is_our_build().
  *
  * The recorded repo is the single authoritative signal: under one-repository-at-a-time
- * subscription the recorded repo is the ONLY repo the package can upgrade within, so it is
+ * subscription the recorded channel is the ONLY one the package can upgrade within, so it is
  * also the repo pfb_software_update_check() reads latest from and (via
  * pfb_channel_from_repo_name()) the channel it reports.
+ *
+ * A channel is two repositories, 'pfblockerng-<channel>' and 'pfblockerng-<channel>-arch'
+ * (issue #4836). Which of them served the package is the publisher's business, so both
+ * read as the first.
  */
 function pfb_pkg_installed_repo(string $pkgname): string {
 	if ($pkgname === '') {
@@ -327,7 +331,8 @@ function pfb_pkg_installed_repo(string $pkgname): string {
 	$out = array();
 	$ret = -1;
 	pfb_pkg_exec(escapeshellarg(PFB_PKG_BIN) . " query '%R' " . escapeshellarg($pkgname) . ' 2>/dev/null', $out, $ret);
-	return ($ret === 0 && isset($out[0])) ? trim($out[0]) : '';
+	$repo = ($ret === 0 && isset($out[0])) ? trim($out[0]) : '';
+	return preg_replace('/^(pfblockerng-(?:stable|testing|edge|nightly))-arch$/D', '$1', $repo);
 }
 
 function pfb_pkg_newest_version(array $versions): string {
@@ -346,15 +351,15 @@ function pfb_pkg_newest_version(array $versions): string {
 
 /*
  * The pfBlockerNG repo's latest version of $pkgname: `pkg update -r <repo>` (best-effort refresh of
- * just that repo's catalog DB) then `pkg rquery -r <repo> '%v' <pkgname>`. Reads ONLY that repo
- * ($reponame) — never -r pfSense / get_pkg_info (ADR-19 §2 "Read latest"). Returns ''
- * (the caller then serves cache) when:
+ * just that repo's catalog DB) then `pkg rquery -r <repo> '%v' <pkgname>`, for each of the channel's
+ * repositories ($reponame, and its -arch when the conf in $confdir lists it) — never -r pfSense /
+ * get_pkg_info (ADR-19 §2 "Read latest"). Returns '' (the caller then serves cache) when:
  *   - $pkgname/$reponame is empty;
  *   - the pkg subsystem is locked (is_subsystem_dirty('pkg')) — never fight a base update;
  *   - DNS is unavailable (get_dnsavailable()) — never stall on a network read;
  *   - the rquery yields nothing (repo/conf absent).
  */
-function pfb_pkg_latest(string $pkgname, string $reponame): string {
+function pfb_pkg_latest(string $pkgname, string $reponame, string $confdir = '/usr/local/etc/pkg/repos'): string {
 	if ($pkgname === '' || $reponame === '') {
 		return '';
 	}
@@ -365,16 +370,33 @@ function pfb_pkg_latest(string $pkgname, string $reponame): string {
 		return '';
 	}
 	$bin = escapeshellarg(PFB_PKG_BIN);
-	$repo = escapeshellarg($reponame);
 	// Bound both networked pkg calls with timeout(1) (same idiom as the hook runner) so a
 	// hung mirror can never stall the cron pass or the page's forced "Check now".
 	$tmo = '/usr/bin/timeout -s TERM -k 5 60 ';
-	// Best-effort catalog refresh of the pfBlockerNG repo only; ignore failures (stale DB still reads).
-	pfb_pkg_exec("{$tmo}{$bin} update -f -r {$repo} 2>/dev/null");
-	$out = array();
-	$ret = -1;
-	pfb_pkg_exec("{$tmo}{$bin} rquery -r {$repo} '%v' " . escapeshellarg($pkgname) . ' 2>/dev/null', $out, $ret);
-	return ($ret === 0 && $out !== []) ? pfb_pkg_newest_version($out) : '';
+	// Each repository gets its own two calls: pkg 1.x uses only the last of several -r (issue
+	// #4836), and the package may be in one of them only. The refresh is best-effort (a stale DB
+	// still reads), but one that timeout(1) ended (124, or 137 after its KILL) ends the read: both
+	// catalogues are on one host, and "Check now" has to answer within pfSense's 180 s limit.
+	$names = [$reponame];
+	$conf = (string) @file_get_contents("{$confdir}/{$reponame}.conf");
+	if (preg_match('/^' . preg_quote($reponame, '/') . '-arch:/m', $conf) === 1) {
+		$names[] = "{$reponame}-arch";
+	}
+	$versions = array();
+	foreach ($names as $name) {
+		$repo = escapeshellarg($name);
+		$out = array();
+		$ret = -1;
+		pfb_pkg_exec("{$tmo}{$bin} update -f -r {$repo} 2>/dev/null", $out, $ret);
+		if ($ret >= 124) {
+			break;
+		}
+		pfb_pkg_exec("{$tmo}{$bin} rquery -r {$repo} '%v' " . escapeshellarg($pkgname) . ' 2>/dev/null', $out, $ret);
+		if ($ret === 0) {
+			$versions = array_merge($versions, $out);
+		}
+	}
+	return pfb_pkg_newest_version($versions);
 }
 
 /*
