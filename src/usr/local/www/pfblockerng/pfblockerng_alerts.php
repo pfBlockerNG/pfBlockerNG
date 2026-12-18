@@ -1073,18 +1073,20 @@ if (isset($_POST) && !empty($_POST)) {
 
 			foreach ($cname_list as $key => $cname) {
 
-				// Remove invalid CNAMES
-				$cname = pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom');
-				if (empty($cname)) {
+				// Stored whitelist keys are lower case, so a target is compared, checked, named and written in lower
+				// case. The list feeds the unlock step below, so it holds the lower-case form too.
+				$cname = strtolower($cname);
+				$cname_list[$key] = $cname;
+
+				// An invalid CNAME is never written and keeps its temporary unlocks. One that is still name text (a
+				// single label, or a name with no punycode form) takes the suffix check below, so the page names it as
+				// refused or not checked; anything else is left out.
+				$valid = !empty(pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom'));
+				if (!$valid && !pfb_alerts_cname_is_name_text($cname)) {
 					unset($cname_list[$key]);
 					continue;
 				}
-
-				// Stored whitelist keys are lower case; the target keeps the case the zone owner gave it. The list
-				// feeds the unlock step below, so it holds the lower-case form too.
-				$cname = strtolower($cname);
-				$cname_list[$key] = $cname;
-				if (isset($wl_seen[$cname]) || isset($wl_seen[".{$cname}"])) {
+				if ($valid && (isset($wl_seen[$cname]) || isset($wl_seen[".{$cname}"]))) {
 					continue;
 				}
 
@@ -1101,6 +1103,10 @@ if (isset($_POST) && !empty($_POST)) {
 						$wl_refused[] = $cname;
 					}
 					unset($cname_list[$key]);	// not whitelisted, so its temporary unlocks stay
+					continue;
+				}
+				if (!$valid) {
+					unset($cname_list[$key]);
 					continue;
 				}
 
@@ -1212,9 +1218,11 @@ if (isset($_POST) && !empty($_POST)) {
 			$ex_unchecked	= array();
 			foreach ($cname_list as $key => $cname) {
 
-				// Remove invalid CNAMES
-				$cname = pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom');
-				if (empty($cname)) {
+				// An invalid CNAME is never written and keeps its temporary unlocks. One that is still name text (a
+				// single label, or a name with no punycode form) takes the suffix check below, so the page names it as
+				// refused or not checked; anything else is left out.
+				$valid = !empty(pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom'));
+				if (!$valid && !pfb_alerts_cname_is_name_text($cname)) {
 					unset($cname_list[$key]);
 					continue;
 				}
@@ -1228,6 +1236,10 @@ if (isset($_POST) && !empty($_POST)) {
 					} else {
 						$ex_refused[] = $cname;
 					}
+					unset($cname_list[$key]);
+					continue;
+				}
+				if (!$valid) {
 					unset($cname_list[$key]);
 					continue;
 				}

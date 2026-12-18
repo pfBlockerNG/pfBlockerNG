@@ -9353,6 +9353,17 @@ function pfb_alerts_exact_is_suffix(string $name, ?string $psl_file = NULL, ?boo
 }
 
 /**
+ * Whether $target, a CNAME target that PFB_FILTER_DOMAIN rejects, is still name text: ASCII letters, digits, '_', '-' and
+ * '.', and valid UTF-8 letters, marks, numbers and symbols (plus the two joiners). Such a target still takes
+ * pfb_alerts_exact_is_suffix(), so the Alerts page can name it: a single label is a whole public suffix, and a name with no
+ * punycode form cannot be checked. Anything else is not a name; it is left out of the page.
+ */
+function pfb_alerts_cname_is_name_text(string $target): bool
+{
+	return preg_match('/^(?:[a-zA-Z0-9_.\-]|[^\x00-\x7F\p{C}\p{Z}]|[\x{200C}\x{200D}])+$/u', $target) === 1;
+}
+
+/**
  * The name the Alerts whitelist stores for posted $domain: $domain without a leading 'www.'.
  */
 function pfb_alerts_whitelist_name(string $domain): string
