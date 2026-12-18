@@ -7707,21 +7707,40 @@ function pfblockerng_tick(
 				try {
 					// Another tick may have completed while this one waited for the lock.
 					if (pfb_due_ledger_is_due('apply_reconcile', 900, $now, $seed, 0, $dbdir)) {
-						if ($apply_reconcile !== NULL) {
-							$apply_reconcile();
-						} else {
-							foreach (pfb_sync_status_list_open($dbdir) as $entry) {
-								if ($entry['stage'] !== 'apply') {
-									continue;
+						// A running feed pass rewrites the mirrors the IP retry replays: with an open IP apply entry, skip and stay
+						// due while one runs (pfb_feed_pass_begin() logs the skip). One ledger read serves the lock and the loop.
+						$open_entries = pfb_sync_status_list_open($dbdir);
+						$has_ip_apply = FALSE;
+						foreach ($open_entries as $entry) {
+							if ($entry['facility'] === 'ip' && $entry['stage'] === 'apply') {
+								$has_ip_apply = TRUE;
+								break;
+							}
+						}
+						$feed_owner = !isset($GLOBALS['pfb_feed_pass_lock']) || !is_resource($GLOBALS['pfb_feed_pass_lock']);
+						if (!$has_ip_apply || pfb_feed_pass_begin('apply-reconcile')) {
+							try {
+								if ($apply_reconcile !== NULL) {
+									$apply_reconcile();
+								} else {
+									foreach ($open_entries as $entry) {
+										if ($entry['stage'] !== 'apply') {
+											continue;
+										}
+										if ($entry['facility'] === 'ip') {
+											pfb_ip_apply_retry($entry['item']);
+										} elseif ($entry['facility'] === 'dnsbl') {
+											pfb_dnsbl_apply_retry();
+										}
+									}
 								}
-								if ($entry['facility'] === 'ip') {
-									pfb_ip_apply_retry($entry['item']);
-								} elseif ($entry['facility'] === 'dnsbl') {
-									pfb_dnsbl_apply_retry();
+								pfb_due_ledger_mark_ran_anchored('apply_reconcile', 900, $now, $seed, 0, $dbdir);
+							} finally {
+								if ($has_ip_apply && $feed_owner) {
+									pfb_feed_pass_release();
 								}
 							}
 						}
-						pfb_due_ledger_mark_ran_anchored('apply_reconcile', 900, $now, $seed, 0, $dbdir);
 					}
 				} catch (Throwable $e) {
 					pfb_logger("\nTick: apply reconciliation failed: {$e->getMessage()}", 2);
@@ -9332,7 +9351,11 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 				return $result;
 			}
 
-			@file_put_contents("{$pfb['aliasdir']}/{$table}.txt", "\n{$ip}", LOCK_EX);
+			// issue #4200: the alias file is the table's last-applied mirror, which the alias URL serves to a filter reload. Add the
+			// IP to it: a missing mirror is an empty set, and one that exists but cannot be read is left for the next update pass.
+			$mirror = "{$pfb['aliasdir']}/{$table}.txt";
+			$applied = file_exists($mirror) ? @file_get_contents($mirror) : '';
+			$mirrored = $applied !== FALSE && pfb_write_canonical_alias($mirror, pfb_canonical_alias_set("{$applied}\n{$ip}"));
 			$whitelist_string = !empty($descr) ? "{$ip} # {$descr}\r\n" : "{$ip}\r\n";
 			$custom = '';
 			foreach ($data as $line) {
@@ -9347,6 +9370,9 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 			$aname = substr(substr($table, 4), 0, -3);
 			touch("{$pfb['permitdir']}/{$aname}_custom_v{$vtype}.update");
 			$result['savemsg'] = "The IP [ {$ip} ] has been added to the [ {$table} ] Permit Alias customlist.";
+			if (!$mirrored) {
+				$result['savemsg'] .= " Its alias file [ {$table}.txt ] could not be updated: run an Update (Run Scope: IP) before a filter reload drops the IP.";
+			}
 			// issue #2670: durable permit replaces the temporary unlock row
 			pfb_unlock('lock', 'ip', $ip_unlock, $ip, $table);
 			return $result;
