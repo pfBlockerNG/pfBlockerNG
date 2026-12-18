@@ -146,7 +146,7 @@ func (l *nflog) read(ctx context.Context) error {
 
 // messages takes a datagram's messages: packets, and the kernel's answer to the bind, which is the error when it refused.
 func (l *nflog) messages(b []byte, next *uint32) error {
-	for len(b) >= unix.SizeofNlMsghdr {
+	for len(b) > 0 {
 		m, rest, ok := nextMessage(b)
 		if !ok {
 			return nil

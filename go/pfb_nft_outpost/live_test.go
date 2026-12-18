@@ -268,6 +268,7 @@ func TestLiveNftables(t *testing.T) {
 	countsAre(map[string]link.TableCount{"v4": {N: 1, Exists: false}, "v6": {N: 0, Exists: false}})
 
 	liveEvents(t, nftPath)
+	liveKill(t, nftPath, s, dial)
 }
 
 // nftInput runs nft -f - on script.

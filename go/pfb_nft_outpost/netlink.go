@@ -73,8 +73,11 @@ type netlinkMessage struct {
 	body        []byte
 }
 
-// nextMessage cuts the first message off b, which holds a header at least. ok: the message is whole.
+// nextMessage cuts the first message off b. ok: the message is whole.
 func nextMessage(b []byte) (m netlinkMessage, rest []byte, ok bool) {
+	if len(b) < unix.SizeofNlMsghdr {
+		return m, nil, false
+	}
 	size := int(int32(binary.NativeEndian.Uint32(b)))
 	if size < unix.SizeofNlMsghdr || size > len(b) {
 		return m, nil, false
