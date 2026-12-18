@@ -275,10 +275,19 @@ if ($_POST) {
 			$pfb['gconfig']['pfb_metrics_export']	= $metrics_export_posted ?: '';
 			$pfb['gconfig']['pfb_metrics_client_ip'] = pfb_filter($_POST['pfb_metrics_client_ip'] ?? '', PFB_FILTER_ON_OFF, 'general') ?: '';
 
-			$privacy_error = pfb_metrics_client_save(pfb_cfg_toggle_read($pfb['gconfig']['pfb_metrics_client_ip']), static function () use (&$pfb): void {
-				PfbConfig::writeSection('installedpackages/pfblockerng/config/0', $pfb['gconfig']);
+			$pfb_section_refused = FALSE;
+			$privacy_error = pfb_metrics_client_save(pfb_cfg_toggle_read($pfb['gconfig']['pfb_metrics_client_ip']), static function () use (&$pfb, &$pfb_section_refused): void {
+				try {
+					PfbConfig::writeSection('installedpackages/pfblockerng/config/0', $pfb['gconfig']);
+				} catch (InvalidArgumentException $e) {
+					$pfb_section_refused = TRUE;	// a refused value: nothing written
+					return;
+				}
 				write_config('[pfBlockerNG] save General settings');
 			});
+			if ($pfb_section_refused) {
+				$privacy_error = gettext('Invalid value submitted.');
+			}
 			if ($privacy_error !== NULL) {
 				$input_errors[] = $privacy_error . ' ' . gettext('No General settings were saved.');
 			} else {

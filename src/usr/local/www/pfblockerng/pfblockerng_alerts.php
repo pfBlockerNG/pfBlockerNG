@@ -659,7 +659,14 @@ if (isset($_POST) && !empty($_POST)) {
 			$pageview = 'alert';
 		}
 
-		PfbConfig::writeSection('installedpackages/pfblockerngglobal', $pfb['aglobal']);
+		try {
+			PfbConfig::writeSection('installedpackages/pfblockerngglobal', $pfb['aglobal']);
+		} catch (InvalidArgumentException $e) {
+			// This page reports errors through the savemsg redirect; nothing is saved.
+			$savemsg = gettext('Invalid value submitted; settings were not saved.');
+			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg) . "&view={$pageview}");
+			exit;
+		}
 		write_config('pfBlockerNG: Update ALERT tab settings.', FALSE);
 		header("Location: /pfblockerng/pfblockerng_alerts.php?view={$pageview}");
 		exit;

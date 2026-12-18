@@ -66,7 +66,14 @@ if (isset($_POST['save'])) {
 		$pfb['bconfig']['safesearch_enable']	= $_POST['safesearch_enable']				?: 'Disable';
 		$pfb['bconfig']['safesearch_youtube']	= $_POST['safesearch_youtube']				?: 'Disable';
 
-		PfbConfig::writeSection('installedpackages/pfblockerngsafesearch', $pfb['bconfig']);
+		try {
+			PfbConfig::writeSection('installedpackages/pfblockerngsafesearch', $pfb['bconfig']);
+		} catch (InvalidArgumentException $e) {
+			$input_errors[] = gettext('Invalid value submitted; settings were not saved.');
+		}
+	}
+
+	if (!$input_errors) {
 		$msg = 'Saved SafeSearch configuration';
 		write_config("[ pfBlockerNG ] {$msg}");
 		pfb_mark_pending_changes();	// applies on the next Update, not on save

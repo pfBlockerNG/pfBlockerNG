@@ -159,7 +159,14 @@ if ($_POST) {
 			$pfb['sconfig']['syncscope']		= $_POST['syncscope'];
 			unset($pfb['sconfig']['syncinterfaces']);
 
-			PfbConfig::writeSection('installedpackages/pfblockerngsync/config/0', $pfb['sconfig']);
+			try {
+				PfbConfig::writeSection('installedpackages/pfblockerngsync/config/0', $pfb['sconfig']);
+			} catch (InvalidArgumentException $e) {
+				$input_errors[] = gettext('Invalid value submitted; settings were not saved.');
+			}
+		}
+
+		if (!$input_errors) {
 			write_config('[pfBlockerNG] save XMLRPC sync settings');
 			// Saving the Sync page is the deliberate role flip: this node may send its policy again (#3452).
 			pfb_sync_receive_accepted_clear($pfb['dbdir']);
