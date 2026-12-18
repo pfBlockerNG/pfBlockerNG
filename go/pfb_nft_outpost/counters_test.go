@@ -107,7 +107,7 @@ func TestTheCountersOfTheTableAreAnsweredPerFamilyAndPerSet(t *testing.T) {
 func TestSetCountersTakesEveryAliasOfCores(t *testing.T) {
 	var printed []string
 	want := map[string]link.RuleCounters{}
-	for _, id := range []string{"ip-set/Abuse/ipv4", "ip-set/DNSBLIP/ipv6", "ip-set/a/ipv4", "ip-set/_/ipv6", "ip-set/" + strings.Repeat("a", 24) + "/ipv4",
+	for _, id := range []string{"ip-set/Abuse2/ipv4", "ip-set/DNSBLIP/ipv6", "ip-set/a/ipv4", "ip-set/_/ipv6", "ip-set/" + strings.Repeat("a", 24) + "/ipv4",
 		"ip-aggregate/deny/ipv4", "ip-aggregate/permit/ipv6", "ip-aggregate/match/ipv4", "ip-aggregate/native/ipv6"} {
 		alias, ok := apply.Alias(id)
 		if !ok {
