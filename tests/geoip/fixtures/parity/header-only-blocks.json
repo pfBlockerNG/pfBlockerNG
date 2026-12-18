@@ -13,6 +13,15 @@
 			"cc/US_v4.txt": "",
 			"log/maxmind_ver": "MaxMind GeoLite2 Date/Time Stamp\nLast-Modified: 2026-11-17 08:30:00\n"
 		},
+		"tree": "64bad5f6420aab2d8a778ee473674d2222c23f16526953d9b0a8d287c2335364",
+		"catalog": "f890d875c8a64e3f642bd18e049e04dd90883d6f24f17f13d38b031de27c710d"
+	},
+	"old_expect": {
+		"ok": true,
+		"files": {
+			"cc/US_v4.txt": "",
+			"log/maxmind_ver": "MaxMind GeoLite2 Date/Time Stamp\nLast-Modified: 2026-11-17 08:30:00\n"
+		},
 		"tree": "7866e5eaa8412037f5dd7bd3843c514d11e2a91e4c9704921963c57ae55df6c9",
 		"catalog": "7d7949a16af571f79dfae5b06d46cab5c28a813dde575ebf318fefb75ac76962"
 	}

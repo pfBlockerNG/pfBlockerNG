@@ -13,6 +13,15 @@
 			"cc/KR_v4.txt": "7.0.0.0/8\n",
 			"cc/GB_v4.txt": "2.0.0.0/8\n"
 		},
+		"tree": "795a148bb2e69e28a9742260437b04e77827201448b11f57abf56d26744a0728",
+		"catalog": "acebeb9691c2e5572208bd6f7739db0220753de20ebf9ea62c3dcf786c26fa56"
+	},
+	"old_expect": {
+		"ok": true,
+		"files": {
+			"cc/KR_v4.txt": "7.0.0.0/8\n",
+			"cc/GB_v4.txt": "2.0.0.0/8\n"
+		},
 		"tree": "d8c111753bca7704225da3a61a92c0b25b7239f551e4bd769fcb047df99d1eed",
 		"catalog": "323856773bfe5d686fe97904193d2b061ef956d5b913238f6741fe1218f4259a"
 	}

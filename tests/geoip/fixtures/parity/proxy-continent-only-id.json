@@ -16,8 +16,8 @@
 			"cc/A1_A1_v4.txt": null,
 			"cc/A2_A2_v4.txt": null
 		},
-		"tree": "7a6f6f29ab75083fc4fe5833b20d6b5b075d135ef356c6b69f79f301ac1a47af",
-		"catalog": "c6ebbf362093a506e3b4791fb3f65197f7527d16ad4582233f90ba71af5a5bb5"
+		"tree": "ef902511b84fbbb0118d17cd636243a37ecb8b0abd94cc8cd9d063169eae5d06",
+		"catalog": "c2d7ec50c0ff73bedf1e9ac4e05448eda9902e3f169bc8a3a286edd3f65c3b78"
 	},
 	"old_expect": {
 		"ok": true,

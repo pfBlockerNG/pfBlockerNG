@@ -1,6 +1,6 @@
 {
 	"schema": 1,
-	"description": "A geoname_id listed twice in the Locations file: the later row wins.",
+	"description": "A geoname_id listed twice in the Locations file: the later row wins. Core lists the country once in its continent file, where the retired PHP listed it under each geoname_id.",
 	"share_mtime": "2026-11-17T08:30:00Z",
 	"share": {
 		"GeoLite2-Country-Locations-en.csv": "geoname_id,locale_code,continent_code,continent_name,country_iso_code,country_name,is_in_european_union\n6252001,en,NA,\"North America\",US,\"United States\",0\n1814991,en,AS,Asia,CN,China,0\n2921044,en,EU,Europe,DE,Germany,1\n6252001,en,NA,\"North America\",CA,Canada,0\n",
@@ -8,6 +8,15 @@
 		"GeoLite2-Country-Blocks-IPv6.csv": "network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,is_anycast\n2600::/12,6252001,6252001,,0,0,\n"
 	},
 	"expect": {
+		"ok": true,
+		"files": {
+			"cc/US_v4.txt": null,
+			"cc/CA_v4.txt": "3.0.0.0/15\n"
+		},
+		"tree": "cc566283a8a301939b4b829b5ad121d4f1aa8a818a1681a80d2363512472710f",
+		"catalog": "350881e1acaab0e4bed5a5b98fc49decd3a22528afaa3a71b537d68dc60f2305"
+	},
+	"old_expect": {
 		"ok": true,
 		"files": {
 			"cc/US_v4.txt": null,

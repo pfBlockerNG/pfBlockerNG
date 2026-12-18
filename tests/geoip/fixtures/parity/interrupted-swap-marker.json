@@ -15,6 +15,14 @@
 		"files": {
 			"cc/.pfb_generation_swapping": null
 		},
+		"tree": "367194008114000d648026c2e0421ea626602c93594048a58001044770417368",
+		"catalog": "01f23c9231145b89084a29fe52609de65e82c6dcada89a36a3cf33c0d6677461"
+	},
+	"old_expect": {
+		"ok": true,
+		"files": {
+			"cc/.pfb_generation_swapping": null
+		},
 		"tree": "5249b30c17c902684eb810696ebd3879e6d579fd208ed51105e82c3a049dc158",
 		"catalog": "5ba17f527f6a98761d2a9dfb8216966ebb1b55df7eabccf7de2ab1185fa45f40"
 	}

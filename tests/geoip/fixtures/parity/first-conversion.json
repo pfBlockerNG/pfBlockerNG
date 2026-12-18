@@ -17,8 +17,8 @@
 			"log/maxmind_ver": "MaxMind GeoLite2 Date/Time Stamp\nLast-Modified: 2026-11-17 08:30:00\nDuplicate Represented IP4 Networks: 2\n",
 			"cc/A2_DE_v4.txt": "9.9.9.0/24\n"
 		},
-		"tree": "8ff32639e5c9e7c7be741e429691cf645d54620d47078c757026061d41f30ac8",
-		"catalog": "fd747a8ddc5fa205e888c00c41fee2edf14b295b2f840276eca1a3049c096361"
+		"tree": "331e4f6d64d23e1976c941f99ebe8f342d746f0c6345877b6a3a35d6128625b2",
+		"catalog": "0b3337431a354f16474bb15f1c5f02ddcf1873074ab449c743442c3a77228132"
 	},
 	"old_expect": {
 		"ok": true,
