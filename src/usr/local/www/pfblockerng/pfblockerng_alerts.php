@@ -1091,8 +1091,9 @@ if (isset($_POST) && !empty($_POST)) {
 				}
 
 				// An entry for a whole public suffix does nothing useful in either form, and one that cannot be checked
-				// is not written either: refuse it and say so.
-				$covers = pfb_alerts_wildcard_covers_suffix($cname);
+				// is not written either: refuse it and say so. The target is written as an exact entry, so only the name
+				// itself counts, not the suffixes below it.
+				$covers = pfb_psl_is_public_suffix($cname);
 				if ($covers !== FALSE) {
 					$why = $covers === NULL ? 'the Public Suffix List cannot be read' : 'it is a whole public suffix';
 					pfb_logger("\npfblockerng_alerts: CNAME [ {$cname} ] for [ {$domain} ] not whitelisted: {$why}\n", 2);
@@ -1207,7 +1208,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$exclude_string = "{$domain}";
 			}
 
-			// Process CNAME(s). An exclusion entry turns wildcard blocking off for its whole zone, so a target that is a
+			// Process CNAME(s). An exclusion entry turns wildcard blocking off for its whole zone, so a target that is itself a
 			// whole public suffix, or one that cannot be checked, is not written: it keeps its temporary unlocks and is named.
 			$ex_refused	= array();
 			$ex_unchecked	= array();
@@ -1220,7 +1221,7 @@ if (isset($_POST) && !empty($_POST)) {
 					continue;
 				}
 
-				$covers = pfb_alerts_wildcard_covers_suffix($cname);
+				$covers = pfb_psl_is_public_suffix($cname);
 				if ($covers !== FALSE) {
 					$why = $covers === NULL ? 'the Public Suffix List cannot be read' : 'it is a whole public suffix';
 					pfb_logger("\npfblockerng_alerts: CNAME [ {$cname} ] for [ {$domain} ] not excluded: {$why}\n", 2);
