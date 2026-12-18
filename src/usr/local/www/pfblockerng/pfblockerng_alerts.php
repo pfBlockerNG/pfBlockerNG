@@ -1091,7 +1091,7 @@ if (isset($_POST) && !empty($_POST)) {
 				// An entry for a whole public suffix does nothing useful in either form, and one that cannot be checked
 				// is not written either: refuse it and say so. The target is written as an exact entry, so only the name
 				// itself counts, not the suffixes below it.
-				$covers = pfb_psl_is_public_suffix($cname);
+				$covers = pfb_alerts_exact_is_suffix($cname);
 				if ($covers !== FALSE) {
 					$why = $covers === NULL ? 'the Public Suffix List cannot be read' : 'it is a whole public suffix';
 					pfb_logger("\npfblockerng_alerts: CNAME [ {$cname} ] for [ {$domain} ] not whitelisted: {$why}\n", 2);
@@ -1219,7 +1219,7 @@ if (isset($_POST) && !empty($_POST)) {
 					continue;
 				}
 
-				$covers = pfb_psl_is_public_suffix($cname);
+				$covers = pfb_alerts_exact_is_suffix($cname);
 				if ($covers !== FALSE) {
 					$why = $covers === NULL ? 'the Public Suffix List cannot be read' : 'it is a whole public suffix';
 					pfb_logger("\npfblockerng_alerts: CNAME [ {$cname} ] for [ {$domain} ] not excluded: {$why}\n", 2);
