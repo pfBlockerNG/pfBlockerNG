@@ -154,9 +154,9 @@ as `pfb_ip_hole_run()` does on pfSense. It needs no `--core-socket`.
 - `restore` adds the address alone, beside what a punch left of its member.
 
 Both work on the set's file, refill the nftables set whole from the new body and then write the file, all under one hold of
-the set lock. Both always run `nft`, also when the file already holds the wanted body, and are done once they hold, so Core
-may send either again. The set's cursor is left alone: the file no longer matches it, so the next apply fetches the full
-body and replaces the set.
+the set lock. Where the set has a file, both always run `nft`, also when the file already holds the wanted body. They are done
+once they hold, so Core may send either again. The set's cursor is left alone: the file no longer matches it, so the next
+apply fetches the full body and replaces the set.
 
 | Exit | Meaning |
 | ---- | ------- |
@@ -169,14 +169,10 @@ When the `punch` of one table fails and that of another succeeded, Core keeps th
 (it expires, or is locked). Until then a set whose file could not be written stays punched in nftables while its file holds
 the old body, so a load by the platform blocks the address again.
 
-One punch leaves a file the Outpost does not read: that of an address in `::fffe:0:0/96`, which is unassigned, out of a member
-that also covers the IPv4-mapped `::ffff:0:0/96`, such as `::/0`. The `restore` then fails with 1, so the unlock outlasts its
-expiry until the next apply replaces the file.
-
 Jobs run one at a time, in arrival order, so a `restore` never runs before the `punch` it undoes. A hang-up does not stop
 one. An apply fetches its bodies before it refills, and would undo a punch made in between: a job that comes while an apply
-runs therefore ends with 75, and an apply that starts while a job runs waits for it, also when Core's TERM comes, before it
-reads its cursors or fetches anything.
+runs therefore ends with 75, and an apply that starts while a job runs waits for it before it reads its cursors or fetches
+anything.
 
 ## Set files
 
