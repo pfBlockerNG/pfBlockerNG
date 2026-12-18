@@ -115,11 +115,14 @@ jobs:
             echo "::notice::${RELEASE_TAG}: release/3.3 carries no live smoke corpus; the live Pages install gate is skipped"
           fi
           echo "live_gate=${LIVE_GATE}" >> "$GITHUB_OUTPUT"
+          echo "release_line=${release_line}" >> "$GITHUB_OUTPUT"
 
       # A skipped gate needs no matrix: a matrix failure must not discard a release/3.3 stage.
       - id: ci
         if: steps.line.outputs.live_gate == 'true'
         uses: ./.github/actions/read-version-matrix
+        with:
+          line: ${{ steps.line.outputs.release_line }}
 
       - name: Build live-install matrix from exact staged targets
         id: build

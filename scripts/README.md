@@ -66,6 +66,13 @@ supported set — no hardcoded version list. The reader also has a `--print-test
 prints both to stdout (mirroring `--print-build` / `--print-ci`), and a `--print-route` mode
 for the ROUTE matrix (see below).
 
+A top-level `last_line` object in the file names the last release line that supports a
+version, for example `{"<pfsense_version>": "X.Y"}`. `--line <devel|release/X.Y>` (the
+action's `line` input, default `devel`) leaves out the versions that line no longer supports
+(issue #4840). The workflows that run from `devel` for a release line (`release.yml` with its
+suites, `pkg-tagged-ingest.yml`) pass that line. A version absent from `last_line` is
+supported by every line.
+
 ### Schema
 
 ```text

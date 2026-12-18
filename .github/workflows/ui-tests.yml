@@ -67,6 +67,11 @@ name: UI tests fan-out (all CI legs, live pfSense VM)
 on:
   workflow_call:
     inputs:
+      release_line:
+        description: "Release line whose supported versions to run on (release/X.Y, issue #4840). Blank (default) = devel."
+        required: false
+        type: string
+        default: ""
       image_ref:
         description: "Full GHCR image ref override (blank = compose from the SMOKE_IMAGE_REPO/NAME/TAG vars; `version` sets the tag)."
         required: false
@@ -242,6 +247,8 @@ jobs:
       - name: Read CI matrix from ci-metadata
         id: matrix
         uses: ./.github/actions/read-version-matrix
+        with:
+          line: ${{ inputs.release_line || 'devel' }}
 
       - name: Build the matrix include + the nightly guard
         id: gen

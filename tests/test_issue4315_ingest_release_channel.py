@@ -56,11 +56,15 @@ def test_ingest_gate_runs_from_the_released_tree_with_the_release_channel() -> N
 
 
 @pytest.mark.parametrize(
-    ("tag", "channel", "live_gate"),
-    [("v3.3.15", "stable", "false"), ("v4.0.0.b6", "edge", "true"), ("v4.0.0", "stable", "true")],
+    ("tag", "channel", "live_gate", "release_line"),
+    [
+        ("v3.3.15", "stable", "false", "release/3.3"),
+        ("v4.0.0.b6", "edge", "true", "release/4.0"),
+        ("v4.0.0", "stable", "true", "release/4.0"),
+    ],
 )
 def test_ingest_skips_the_gate_only_for_the_release_3_3_bridge(
-    tag: str, channel: str, live_gate: str, tmp_path: Path
+    tag: str, channel: str, live_gate: str, release_line: str, tmp_path: Path
 ) -> None:
     """Scenario: a tag reaches the ingest.
 
@@ -71,7 +75,7 @@ def test_ingest_skips_the_gate_only_for_the_release_3_3_bridge(
     proc, output = _decide_live_gate(tag, channel, tmp_path)
 
     assert proc.returncode == 0, proc.stderr
-    assert output == f"live_gate={live_gate}\n", output
+    assert output == f"live_gate={live_gate}\nrelease_line={release_line}\n", output
     assert ("::notice::" in proc.stdout) == (live_gate == "false"), proc.stdout
 
 

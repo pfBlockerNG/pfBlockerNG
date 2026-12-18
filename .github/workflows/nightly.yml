@@ -92,9 +92,9 @@ jobs:
           git -C "$TRUSTED_DIR" fetch origin ci-metadata
           MATRIX_SHA="$(git -C "$TRUSTED_DIR" rev-parse FETCH_HEAD)"
           BUILD_MATRIX="$(cd "$TRUSTED_DIR" && sh scripts/read-version-matrix.sh \
-            --ref "$MATRIX_SHA" --print-build)"
+            --ref "$MATRIX_SHA" --line devel --print-build)"
           ROUTE_MATRIX="$(cd "$TRUSTED_DIR" && sh scripts/read-version-matrix.sh \
-            --ref "$MATRIX_SHA" --print-route)"
+            --ref "$MATRIX_SHA" --line devel --print-route)"
           if ! matrix_gate "$BUILD_MATRIX" "$ROUTE_MATRIX"; then
             echo "::error::missing live BUILD/ROUTE matrix rows"
             exit 1
@@ -141,7 +141,7 @@ jobs:
         run: |
           set -eu
           CI_MATRIX="$(cd "$TRUSTED_DIR" && sh scripts/read-version-matrix.sh \
-            --ref "$MATRIX_SHA" --print-ci)"
+            --ref "$MATRIX_SHA" --line devel --print-ci)"
           ROW="$(printf '%s\n' "$CI_MATRIX" | jq -c \
             '[.[] | select(.channel == "CE")] | sort_by(.pfsense_version | split("-")[0] | split(".") | map(tonumber)) | .[0] // null')"
           [ "$ROW" != null ] || { echo "::error::no ci:true CE row for the live downgrade" >&2; exit 1; }

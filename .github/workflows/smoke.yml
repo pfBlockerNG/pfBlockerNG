@@ -115,6 +115,11 @@ on:
   # that wants the full suite passes scope=full explicitly.
   workflow_call:
     inputs:
+      release_line:
+        description: "Release line whose supported versions to run on (release/X.Y, issue #4840). Blank (default) = devel."
+        required: false
+        type: string
+        default: ""
       scope:
         description: "impacted | full. Blank on a call = impacted (issue #906); pass full explicitly for the whole fan-out."
         required: false
@@ -201,6 +206,8 @@ jobs:
       - name: Read CI matrix from ci-metadata
         id: read
         uses: ./.github/actions/read-version-matrix
+        with:
+          line: ${{ inputs.release_line || 'devel' }}
 
       # Resolve the run scope, the leg set, and the effective -k. Default for a
       # bare DISPATCH is `impacted` (min CE leg + only the tests changed vs

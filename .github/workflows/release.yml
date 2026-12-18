@@ -460,6 +460,7 @@ jobs:
       # so without this the scope ladder resolves `impacted` — min-CE leg only —
       # not the full pre-release fan-out this job exists for.
       scope: full
+      release_line: ${{ github.event.inputs.source }}
       # Consume the EXACT per-leg artifacts build-pkgs-portable just built
       # (issue #1662) instead of building its own.
       pkg_artifact_prefix: pfBlockerNG-relpkg
@@ -492,6 +493,7 @@ jobs:
       packages: write
     with:
       scope: full
+      release_line: ${{ github.event.inputs.source }}
       pkg_artifact_prefix: pfBlockerNG-relpkg
       # Same pinned-source rule as ui-suite above (issue #1859).
       checkout_ref: ${{ needs.prepare-release.outputs.sha }}
@@ -631,8 +633,9 @@ jobs:
               *) echo "::error::resolved release identity is not a 40- or 64-character Git SHA"; exit 1 ;;
             esac
           done
-          ROUTE_MATRIX=$(git show "${CI_METADATA_SHA}:supported-versions.json" \
-            | jq -ce '.versions | select(type == "array")')
+          ROUTE_MATRIX=$(sh scripts/read-version-matrix.sh --ref "$CI_METADATA_SHA" \
+            --line "$INPUT_SOURCE" --print-route)
+          ROUTE_MATRIX=$(printf '%s' "$ROUTE_MATRIX" | jq -ce .)
           if [ "$INPUT_SOURCE" = "release/3.3" ]; then
             ROUTE_MATRIX=$(printf '%s' "$ROUTE_MATRIX" | jq -ce 'map(.extra_pkgs = [])')
           fi
@@ -740,6 +743,7 @@ jobs:
         uses: ./.github/actions/read-version-matrix
         with:
           ref: ${{ steps.pins.outputs.ci_metadata_sha }}
+          line: ${{ github.event.inputs.source }}
 
   # ── 1d. Resolve build stamp ──────────────────────────────────────────────
   # Checks out the SAME ref as build-pkgs-portable so that `created` (epoch of the
