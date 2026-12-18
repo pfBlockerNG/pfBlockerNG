@@ -124,6 +124,16 @@ final class SoftwareUpdateNoticeTextTest extends TestCase
 		);
 	}
 
+	public function testAHandEditedConfMayPutAnotherKeyBeforeTheUrl(): void
+	{
+		file_put_contents(
+			$this->dir . '/pfblockerng-stable.conf',
+			"pfblockerng-stable: {\n  enabled: yes,\n}\n" . "pfblockerng-stable-arch: {\n  enabled: yes,\n  url: \"http://pkg.pfblockerng.com/stable/ce-2.8/amd64\",\n}\n"
+		);
+
+		$this->assertSame(['pfblockerng-stable-arch' => 'http://pkg.pfblockerng.com/stable/ce-2.8/amd64'], pfb_software_repo_urls('pfblockerng-stable', $this->dir));
+	}
+
 	/** A conf from before issue #4836, or of a machine without its own catalogue. */
 	public function testAConfWithOneRepositoryYieldsOne(): void
 	{

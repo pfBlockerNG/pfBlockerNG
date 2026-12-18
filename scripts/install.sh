@@ -890,7 +890,7 @@ pfb_channel_install() {
     _hook_tmp=""
 
     # 11. Done.
-    printf '==> Done — %s-%s installed from %s (%s channel).\n' "${CANONICAL_PKG}" "${OFFERED}" "${REPO_NAME}" "${PFB_CHANNEL}"
+    printf '==> Done — %s-%s installed from %s (%s channel).\n' "${CANONICAL_PKG}" "${OFFERED}" "${_final_repo}" "${PFB_CHANNEL}"
 }
 
 pfb_channel_install "$@"

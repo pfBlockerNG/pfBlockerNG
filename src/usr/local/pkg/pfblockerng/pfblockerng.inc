@@ -10419,8 +10419,8 @@ function pfb_pkg_read_ok(int $refresh_ret, int $rquery_ret, string $latest): boo
  * $read_ok reports the OUTCOME to the caller, which an empty return alone cannot (issue
  * #2674 — a failing check was indistinguishable from a successful one):
  *   TRUE   the catalogue was refreshed and named a version;
- *   FALSE  the read was attempted and FAILED (either pkg call exited non-zero, or the
- *          catalogue named nothing) — the caller records that;
+ *   FALSE  the read was attempted and FAILED (a refresh or every query exited non-zero,
+ *          or no catalogue named a version) — the caller records that;
  *   NULL   no read was attempted, because a guard above deliberately deferred it. A
  *          deferral is not a failure: turning "pkg is busy" or "no DNS yet" into a failed
  *          check is exactly the scary page #2674 asks us not to produce.
@@ -10550,7 +10550,7 @@ function pfb_software_repo_urls(string $repo, string $dir = '/usr/local/etc/pkg/
 		return [];
 	}
 	$body = (string) @file_get_contents("{$dir}/{$repo}.conf");
-	preg_match_all('/^(' . $repo . '(?:-arch)?):\s*\{\s*url:\s*"([^"]*)"/m', $body, $m);
+	preg_match_all('/^(' . $repo . '(?:-arch)?):\s*\{[^}]*?\burl:\s*"([^"]*)"/m', $body, $m);
 	return array_combine($m[1], $m[2]);
 }
 

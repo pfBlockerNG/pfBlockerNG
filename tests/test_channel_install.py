@@ -769,6 +769,7 @@ def test_a_package_that_moved_to_the_architecture_catalogue_is_reinstalled_from_
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert _mutating_lines(_pkg_log(root).read_text()) == [f"install -y -f {_CANONICAL}-4.0.0"]
         assert _installed(root, _CANONICAL) == ("4.0.0", "pfblockerng-stable-arch")
+        assert "installed from pfblockerng-stable-arch (stable channel)" in proc.stdout
 
 
 def test_a_machine_without_its_own_catalogue_uses_the_general_one() -> None:
