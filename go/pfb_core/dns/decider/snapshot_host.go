@@ -6,9 +6,10 @@
 //
 // A settings change applies what lives outside the snapshot (the decision cache's size, the client
 // metrics authority, the GeoIP reader) as a restart would, and, like a restart, keeps what control commands hold (Held).
-// A setting the build reads (Regex List, the PSL policies and private switches, TLD Wildcard, TLD Allow, regexCap) takes effect only
-// through the next Update's snapshot; the page that saves one marks it pending and starts no Update (issues #4706, #4806). What the
-// snapshot file leaves to the settings (IDN Blocking, noAAAA, the Group Policy bypass) is composed from them at each settings change.
+// A setting the build reads or records (Regex List, the PSL policies and private switches, TLD Wildcard, TLD Allow, IDN Blocking,
+// CNAME Validation, regexCap) takes effect only through the next Update's snapshot; the page that saves one marks it pending and
+// starts no Update (issues #4706, #4806, #4828). What the snapshot file leaves to the settings (noAAAA, the Group Policy bypass) is
+// composed from them at each settings change.
 package decider
 
 import (
@@ -59,10 +60,10 @@ func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, statsDi
 }
 
 // compose is the generation of base under the overlay's settings, unlocks and locks: base's tables shared, whiteDB copied only to
-// widen it with the unlocks, keyed as whitelist entries are (ADR-06); the locks go to lockDB. TLD Allow is as base was built with
-// it, whatever the settings say (issue #4806). With carry (a load or an unlock, not a settings change) the
-// generation keeps what control commands changed at runtime: the live settings, and the noAAAA and Group Policy tables
-// rebuildAndSwap carries, as a reload did.
+// widen it with the unlocks, keyed as whitelist entries are (ADR-06); the locks go to lockDB. The settings base records
+// (recordSettings) are served as it was built with them, and those it lacks as the overlay has them. With
+// carry (a load or an unlock, not a settings change) the generation keeps what control commands changed at runtime: the live
+// settings, and the noAAAA and Group Policy tables rebuildAndSwap carries, as a reload did.
 func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 	next := *o.base
 	next.gen = snapshotGen.Add(1)
@@ -93,11 +94,13 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 	if live := m.snapshot.Load(); carry && live != nil {
 		set = *live.settings
 	}
-	if built := o.base.tldAllowBuilt; built != nil {
-		set.tldAllow, set.tldAllowList, set.pslAllowPrivate = built.On, built.TLDs, built.AllowPrivate
-		if built.On {
-			set.pythonBlacklist = true // TLD Allow blocks without a list; a held "disable" still wins (Held.putOn)
-		}
+	next.recordSettings(o.set)
+	tld, idn := next.tldAllowBuilt, next.idnCnameBuilt
+	set.tldAllow, set.tldAllowList, set.pslAllowPrivate = tld.On, tld.TLDs, tld.AllowPrivate
+	set.idnMode, set.pythonIdnBlockMalicious, set.pythonIdnEscalateSuspicious = idn.IDN, idn.BlockMalicious, idn.EscalateSuspicious
+	set.pythonCname = idn.Cname
+	if tld.On && len(tld.TLDs) > 0 || idn.IDN != IdnModeOff {
+		set.pythonBlacklist = true // neither needs a blocklist, TLD Allow only a TLD selection; a held "disable" still wins (Held.putOn)
 	}
 	next.settings, next.carryRuntime, next.freshSafeSearch = &set, carry, true
 	next.noAAAADB, next.gpListDB, next.gpNetDB, next.gpConfigured = o.tables.noAAAADB, o.tables.gpListDB, o.tables.gpNetDB, o.tables.gpListDB

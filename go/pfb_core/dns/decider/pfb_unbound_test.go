@@ -53,7 +53,7 @@ func modMain(t *testing.T, lines ...string) *pfbUnbound {
 }
 
 // modRead is the settings dir's pfb_unbound.ini gives, as the settings layer reads them before compose() serves them: what a
-// generation serves of TLD Allow comes from its snapshot (issue #4806), so a test of the ini's keys reads them here.
+// generation serves of TLD Allow and IDN Blocking comes from its snapshot (issues #4806, #4828), so a test of the ini's keys reads them here.
 func modRead(t *testing.T, dir string) pfbSettings {
 	t.Helper()
 	config := newConfigParser()
@@ -173,11 +173,11 @@ func TestInitStandardIdnModeTruthTable(t *testing.T) {
 		{"all", true, IdnModeOff}, {"bogus", true, IdnModeOff}, {"", true, IdnModeOff}, {"", false, IdnModeOff},
 		{"CONFUSABLE", true, IdnModeConfusable}, {"ON", true, IdnModeAll}, {"Off", true, IdnModeOff},
 	} {
-		lines := []string{"python_enable = false", "python_idn = on"}
+		ini := "[MAIN]\npython_enable = false\npython_idn = on\n"
 		if tc.present {
-			lines = append(lines, "idn_mode = "+tc.iniValue)
+			ini += "idn_mode = " + tc.iniValue + "\n"
 		}
-		if got := modMain(t, lines...).pfb.idnMode; got != tc.want {
+		if got := modRead(t, modIniDir(t, ini)).idnMode; got != tc.want {
 			t.Errorf("idn_mode=%q (present=%v): idnMode = %q, want %q", tc.iniValue, tc.present, got, tc.want)
 		}
 	}
