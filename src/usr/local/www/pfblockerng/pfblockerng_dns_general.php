@@ -260,7 +260,7 @@ $tab_array[] = array(gettext('Feeds'), FALSE, '/pfblockerng/pfblockerng_feeds.ph
 $tab_array[] = array(gettext('Logs'), FALSE, '/pfblockerng/pfblockerng_log.php');
 $tab_array[] = array(gettext('Sync'), FALSE, '/pfblockerng/pfblockerng_sync.php');
 pfb_software_add_tab($tab_array);
-$tab_array[] = array(gettext('Wizard'), FALSE, '/wizard.php?xml=pfblockerng_wizard.xml');
+pfb_wizard_add_tab($tab_array);
 display_top_tabs($tab_array, TRUE);
 $tab_array = array();
 $tab_array[] = array(gettext('General'), TRUE, '/pfblockerng/pfblockerng_dns_general.php');
