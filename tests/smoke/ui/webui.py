@@ -230,6 +230,22 @@ def scrape_form_fields(page_html: str) -> dict[str, str | list[str]]:
     return fields
 
 
+def selected_options(page_html: str, name: str) -> list[str]:
+    """Every ``selected`` option value of the ``<select name=...>``, as a browser submits it.
+
+    A multi-select with nothing selected submits nothing (``[]``), unlike
+    :func:`scrape_form_fields`, which falls back to the first option.
+    """
+    for body, inner in _SELECT_RE.findall(page_html):
+        if _attrs(body).get("name") == name:
+            return [
+                _attrs(opt_body).get("value", "")
+                for opt_body, _label in _OPTION_RE.findall(inner)
+                if _has_flag(opt_body, "selected")
+            ]
+    raise AssertionError(f"no <select name={name!r}> in the page")
+
+
 # --------------------------------------------------------------------------- #
 # Row isolation -- locate the single <tr>...</tr> block around a marker
 # --------------------------------------------------------------------------- #

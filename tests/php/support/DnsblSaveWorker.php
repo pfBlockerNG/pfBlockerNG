@@ -67,6 +67,7 @@ register_shutdown_function(static function () use ($resultFile, &$disk, &$before
 
 require_once $repo . '/tests/php/bootstrap.php';
 require_once $repo . '/tests/php/SyncPrereqSeedTrait.php';
+require_once $repo . '/tests/php/PageStatementLoader.php';
 
 final class DnsblSaveWorkerSeeder
 {
@@ -168,6 +169,8 @@ foreach ($case['post'] ?? [] as $field => $value) {
 	$_POST[$field] = $value;
 }
 $pfb_posted_policy = pfb_dnsbl_policy_from_post($_POST, $local_tld, $default_tlds);	// the page's validation computes it once; the save reuses it
+// The page's own top-level init (no multi-select refused): its save block reads it on every input-error path.
+eval(pfb_test_page_statement('src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php', '/^\$refused_select\s*=/m'));
 
 if ($scenario === 'pfb_dns_off') {
 	config_set_path("{$dns}/pfb_dns", '');
