@@ -47,7 +47,8 @@ final class TickApplyReconciliationTest extends TestCase
 		mkdir($this->dir, 0755, TRUE);
 
 		foreach (['dbdir', 'schedule_state_dir', 'aliasdir', 'dnsbldir', 'pfctl', 'php', 'log', 'errlog', 'runlog', 'extraslog',
-			  'dnsbl_file', 'dnsbl_python_unmount', 'pending_marker'] as $k) {
+			  'dnsbl_file', 'dnsbl_python_unmount', 'pending_marker', 'unbound_py_count', 'unbound_py_sources', 'unbound_py_regex_count', 'unbound_py_resident_count',
+			  'unbound_py_conf'] as $k) {
 			$this->saved[$k] = array_key_exists($k, $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb'][$k] : FALSE;
 		}
 
@@ -62,6 +63,15 @@ final class TickApplyReconciliationTest extends TestCase
 		$GLOBALS['pfb']['extraslog']  = "{$this->dir}/extras.log";
 		$GLOBALS['pfb']['dnsbl_file'] = "{$this->dir}/dnsbl_file";
 		unset($GLOBALS['pfb']['dnsbl_python_unmount']);
+		// The DNSBL retry takes the swap's RAM gate first; these published lists fit it. Every file
+		// the gate reads is in the temp tree, so a host's own /var/unbound is never read.
+		$GLOBALS['pfb']['unbound_py_count'] = "{$this->dir}/pfb_py_count";
+		$GLOBALS['pfb']['unbound_py_sources'] = "{$this->dir}/pfb_py_sources.json";
+		$GLOBALS['pfb']['unbound_py_regex_count'] = "{$this->dir}/pfb_py_regex_count";
+		$GLOBALS['pfb']['unbound_py_resident_count'] = "{$this->dir}/pfb_py_resident_count";
+		$GLOBALS['pfb']['unbound_py_conf'] = "{$this->dir}/pfb_unbound.ini";
+		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "10\n");
+		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], '{"version":1,"config":{},"feeds":[]}');
 
 		$GLOBALS['pfb_test_process_running'] = ['unbound' => TRUE];
 		$GLOBALS['config'] = [];

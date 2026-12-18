@@ -32,7 +32,7 @@ final class DnsblSwapFitsRamIncomingTest extends TestCase
 	{
 		$this->dir = sys_get_temp_dir() . '/pfb_swap_fits_ram_' . getmypid() . '_' . uniqid();
 		mkdir($this->dir, 0777, TRUE);
-		foreach (['unbound_py_count', 'unbound_py_regex_count', 'unbound_py_sources'] as $key) {
+		foreach (['unbound_py_count', 'unbound_py_regex_count', 'unbound_py_resident_count', 'unbound_py_sources', 'unbound_py_conf'] as $key) {
 			$this->savedPfb[$key] = [array_key_exists($key, $GLOBALS['pfb'] ?? []), $GLOBALS['pfb'][$key] ?? NULL];
 		}
 		$this->savedUsermem = [
@@ -42,6 +42,8 @@ final class DnsblSwapFitsRamIncomingTest extends TestCase
 		$GLOBALS['pfb']['unbound_py_count'] = "{$this->dir}/pfb_py_count";
 		$GLOBALS['pfb']['unbound_py_regex_count'] = "{$this->dir}/pfb_py_regex_count";
 		$GLOBALS['pfb']['unbound_py_sources'] = "{$this->dir}/pfb_py_sources.json";
+		$GLOBALS['pfb']['unbound_py_resident_count'] = "{$this->dir}/pfb_py_resident_count";
+		$GLOBALS['pfb']['unbound_py_conf'] = "{$this->dir}/pfb_unbound.ini";
 	}
 
 	protected function tearDown(): void
