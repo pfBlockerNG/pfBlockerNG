@@ -403,6 +403,39 @@ final class GeoipCsvRowValidationTest extends TestCase
 	}
 
 	/**
+	 * Scenario: a conversion died during its swap, after it wrote the swap sentinel.
+	 *   Given  a half-published country folder holding the swap sentinel
+	 *   And    the dead conversion's backup of the last good generation and its staged generation
+	 *   When   the next conversion fails
+	 *   Then   the backup still holds the last good generation, while the sentinel
+	 *          still keeps readers away from the half-published folder
+	 *   And    the dead conversion's staged generation is still removed.
+	 */
+	public function testABackupNamedByAnInterruptedSwapIsKeptWhenTheRetryFails(): void
+	{
+		$backup = "{$this->ccdir}.old.4242.0badc0de";
+		$staged = "{$this->ccdir}.new.4242.0badc0de";
+		$this->assertTrue(mkdir("{$backup}/countries", 0755, TRUE));
+		$this->assertTrue(mkdir($staged, 0755, TRUE));
+		$this->assertTrue(mkdir($this->ccdir, 0755, TRUE));
+		$this->assertNotFalse(file_put_contents("{$backup}/countries/Top_Spammers_v4.info", "last good\n"));
+		$this->assertNotFalse(file_put_contents("{$backup}/geoip_isos", "last good\n"));
+		$this->assertNotFalse(file_put_contents("{$staged}/Asia_v4.txt", "dead\n"));
+		$this->assertNotFalse(file_put_contents("{$this->ccdir}/Top_Spammers_v4.info", "half published\n"));
+		$this->assertNotFalse(file_put_contents("{$this->ccdir}/.pfb_generation_swapping", '4242.0badc0de'));
+		$locations = [['2077456', 'en', 'OC', 'Oceania', 'AU', 'Australia', '0']];
+
+		$this->assertFalse($this->convert($locations, $this->goodBlocks4(), $this->goodBlocks6()),
+			'a generation without the Top Spammers files must not be published');
+
+		$this->assertSame("last good\n", (string) @file_get_contents("{$backup}/countries/Top_Spammers_v4.info"),
+			'the backup of an interrupted swap is the only last good copy and must stay');
+		$this->assertSame("last good\n", (string) @file_get_contents("{$backup}/geoip_isos"));
+		$this->assertFileExists("{$this->ccdir}/.pfb_generation_swapping");
+		$this->assertFileDoesNotExist($staged, basename($staged) . ' was left by a dead conversion and must be removed');
+	}
+
+	/**
 	 * Scenario: a dead conversion also left generations beside the output root.
 	 *   Given  a staged and a backup generation beside the page folder
 	 *   And    an unrelated entry whose name only starts like one
