@@ -2618,13 +2618,14 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// issue #4272: a custom list is the user's own; only an explicit Adblock header makes it Adblock.
 								$abp_feed = $custom ? pfb_dnsbl_feed_has_abp_header($pfb_parse_path) : pfb_dnsbl_feed_is_abp($pfb_parse_path);
 								$abp_regex_budget = PFB_ABP_REGEX_IP4_MAX_EXPANSIONS;
+								$feed_oversize = 0;	// lines over PFB_FEED_MAX_LINE_BYTES, skipped
 
 								// Parse downloaded file for Domain names
 								$pfb_parse_ok = FALSE;	// both files opened and every row written
 								if (($fhandle = @fopen($pfb_parse_path, 'r')) !== FALSE) {
 									if (($dhandle = @fopen("{$pfbfolder}/{$header}.bk", 'w')) !== FALSE) {
 										$pfb_parse_ok = TRUE;
-										while (($line = @fgets($fhandle)) !== FALSE) {
+										while (($line = pfb_feed_fgets($fhandle, $feed_oversize)) !== FALSE) {
 
 											// issue #1004: incremented every iteration, regardless of outcome
 											$dnsbl_lineno++;
@@ -2918,6 +2919,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								if ($fhandle) {
 									@fclose($fhandle);
 								}
+								if ($feed_oversize > 0) {
+									pfb_logger("\n[ {$header} ] {$feed_oversize} line(s) over " . PFB_FEED_MAX_LINE_BYTES . " bytes skipped\n", 2);
+								}
 								// issue #1926: the staged pre-script copy is transient -- parsed above.
 								pfb_list_script_cleanup_staged($pfb_parse_path, $pfb_staged_path, "{$file_dwn}.pre");
 
@@ -2932,19 +2936,28 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// when none -- lenient never increments the counter).
 								pfb_dnsbl_scheme_skip_warn($pfb_scheme_skipped, $header);
 
+								// A feed that fills the IP row cap keeps its previous IP files: neither
+								// a truncated list nor an emptied one replaces them.
+								$ip_over_cap = pfb_dnsbl_ip_rows_over_cap($domain_data_ip, $domain_data_ip6);
+								if ($ip_over_cap) {
+									pfb_logger("\n[ {$header} ] IP rows (duplicates included) reached the " . PFB_DNSBL_IP_MAX_ROWS . " row limit -- keeping the previous IP files\n", 2);
+								}
+
 								// Save any IPs found in domain feed (the previous files go when it carried none).
 								// A build that did not finish touches neither file, and a short write fails it.
-								$pfb_parse_ok = pfb_dnsbl_save_feed_ips($pfb_parse_ok, "{$pfbfolder}/{$header}", $domain_data_ip, $domain_data_ip6);
+								$pfb_parse_ok = pfb_dnsbl_save_feed_ip_files($pfb_parse_ok, $ip_over_cap, "{$pfbfolder}/{$header}", $domain_data_ip, $domain_data_ip6);
 								if ($pfb_parse_ok) {
 									// issue #1261: display/log-gate only -- NULL (read failure) -> 0.
-									if (!empty($domain_data_ip)) {
+									if (!$ip_over_cap && !empty($domain_data_ip)) {
 										$ip_decision = pfb_dnsbl_ipv4_count_decision("{$pfbfolder}/{$header}_v4.ip");
 										$ip_cnt = $ip_decision['count'];
 									}
-									if (!empty($domain_data_ip6)) {
+									if (!$ip_over_cap && !empty($domain_data_ip6)) {
 										$ip6_decision = pfb_dnsbl_ipv6_count_decision("{$pfbfolder}/{$header}_v6.ip");
 										$ip_cnt6 = $ip6_decision['count'];
 									}
+									// The collected rows are not needed past the save.
+									$domain_data_ip = $domain_data_ip6 = array();
 								}
 								else {
 									// The list is not built whole: keep the last good one, serve it, and retry next pass.
@@ -4407,8 +4420,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								$pfb_staged_path = $pfb_pre['path'];
 							}
 
+								$feed_oversize = 0;
 								if (($fhandle = @fopen($pfb_parse_path, 'r')) !== FALSE) {
-									while (($line = @fgets($fhandle)) !== FALSE) {
+									while (($line = pfb_feed_fgets($fhandle, $feed_oversize)) !== FALSE) {
 										$replayed_line = pfb_ip_parse_line_replay($line, [
 											'vtype'         => $list['vtype'],
 											'pftype'        => $pftype,
@@ -4434,6 +4448,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							}
 							if ($fhandle) {
 								@fclose($fhandle);
+							}
+							if ($feed_oversize > 0) {
+								pfb_logger("\n[ {$header} ] {$feed_oversize} line(s) over " . PFB_FEED_MAX_LINE_BYTES . " bytes skipped\n", 2);
 							}
 
 							// One summary line per feed with the final count (mirrors the DNSBL

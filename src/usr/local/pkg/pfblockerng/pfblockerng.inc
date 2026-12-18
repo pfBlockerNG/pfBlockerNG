@@ -1415,6 +1415,47 @@ function pfb_utf16_bom_encoding(string $head): ?string {
 	return NULL;
 }
 
+// Longest feed line the parse loops will hold. Matches the Go reader's line cap. A line over it is
+// skipped whole (never truncated into a different name) and counted; the feed goes on.
+define('PFB_FEED_MAX_LINE_BYTES', 1048576);
+// Most IP rows one DNSBL feed may collect. A feed that reaches it keeps its previous IP files.
+define('PFB_DNSBL_IP_MAX_ROWS', 1000000);
+
+// fgets() for a feed line of any length: at most $max bytes of a line are returned
+// (the full line when it fits, newline included). A longer line is read in small pieces and
+// dropped; "\n" is returned in its place so the caller's loop carries on, and $oversize counts it.
+function pfb_feed_fgets($handle, ?int &$oversize = NULL, int $max = PFB_FEED_MAX_LINE_BYTES): string|false {
+	$max  = max(0, $max);
+	$line = '';
+	$len  = 0;
+	// Each read is limited so the line can never grow past $max bytes plus its newline.
+	while ($len <= $max) {
+		$piece = @fgets($handle, min(8192, $max - $len + 2));
+		if ($piece === FALSE) {
+			return $line === '' ? FALSE : $line;
+		}
+		$line .= $piece;
+		$len  += strlen($piece);
+		if (str_ends_with($piece, "\n")) {
+			return $line;
+		}
+	}
+	// Over $max bytes and still no newline: drop the rest of the line without holding it.
+	while (($piece = @fgets($handle, 8192)) !== FALSE && !str_ends_with($piece, "\n")) {
+	}
+	return pfb_feed_fgets_skip($oversize);
+}
+
+function pfb_feed_fgets_skip(?int &$oversize): string {
+	$oversize = ($oversize ?? 0) + 1;
+	return "\n";
+}
+
+// True once a feed has collected PFB_DNSBL_IP_MAX_ROWS (or $cap) IPv4 and IPv6 rows together.
+function pfb_dnsbl_ip_rows_over_cap(array $domain_data_ip, array $domain_data_ip6, int $cap = PFB_DNSBL_IP_MAX_ROWS): bool {
+	return count($domain_data_ip) + count($domain_data_ip6) >= $cap;
+}
+
 // issue #946: decode a UTF-16/UTF-32-BOM-prefixed sample to UTF-8 for pfb_text_sanity()'s
 // benefit. No BOM match -> returned unchanged. Fail-open: a conversion failure returns the
 // ORIGINAL sample unchanged, never throws -- the sanity scan then sees the same bytes it did
@@ -1435,15 +1476,14 @@ function pfb_utf16_sample_to_utf8(string $sample): string {
 }
 
 // issue #946: transcode a UTF-16/UTF-32-BOM-prefixed FILE to UTF-8 in place, atomically. Reads
-// only the first 4 bytes to sniff the BOM (feeds can be tens of MB; a full read risks the PHP
-// memory limit) — the full read happens only on an actual BOM match. Returns FALSE (untouched)
-// on an unreadable path, no BOM match, or a failed mb_convert_encoding() (fail-open in every
-// case). Returns TRUE after a same-filesystem rename() with the original mtime/permission bits
-// restored (tempnam() creates 0600 files, so the mode must be carried over explicitly).
-//
-// ponytail: whole-file read/rewrite for the BOM-matched case only; switch to streaming if
-// BOM-marked feeds stop being rare/small.
-function pfb_utf16_transcode_file(string $path): bool {
+// only the first 4 bytes to sniff the BOM; the conversion itself runs in $slice-byte slices
+// (rounded down to a multiple of 4, so a UTF-32 unit never splits), so a feed that expands to
+// hundreds of MB never sits in memory as one string. A UTF-16 surrogate pair that straddles a
+// slice edge is carried into the next slice. Returns FALSE (untouched) on an unreadable path, no
+// BOM match, or a failed mb_convert_encoding() (fail-open in every case). Returns TRUE after a
+// same-filesystem rename() with the original mtime/permission bits restored (tempnam() creates
+// 0600 files, so the mode must be carried over explicitly).
+function pfb_utf16_transcode_file(string $path, int $slice = 1048576): bool {
 	if (!@is_readable($path)) {
 		return FALSE;
 	}
@@ -1457,25 +1497,67 @@ function pfb_utf16_transcode_file(string $path): bool {
 		return FALSE;
 	}
 
-	$content = @file_get_contents($path);
-	if ($content === FALSE) {
-		return FALSE;
-	}
-
 	$bom_len = ($enc === 'UTF-32LE' || $enc === 'UTF-32BE') ? 4 : 2;
-	$converted = @mb_convert_encoding(substr($content, $bom_len), 'UTF-8', $enc);
-	if ($converted === FALSE) {
-		pfb_logger("\npfb_utf16_transcode_file: mb_convert_encoding failed for [{$path}] ({$enc}) -- leaving file untouched", 2);
+	$slice   = max(4, intdiv($slice, 4) * 4);
+	$utf16   = $bom_len === 2;
+	$little  = str_ends_with($enc, 'LE');
+
+	$in = @fopen($path, 'rb');
+	if ($in === FALSE) {
 		return FALSE;
 	}
-
 	$mtime = @filemtime($path);
 	$perms = @fileperms($path);
 	$tmp = @tempnam(dirname($path), 'pfb_u16_');
-	if ($tmp === FALSE || @file_put_contents($tmp, $converted) === FALSE) {
+	$out = ($tmp === FALSE) ? FALSE : @fopen($tmp, 'wb');
+	if ($out === FALSE) {
+		fclose($in);
 		if ($tmp !== FALSE) {
 			@unlink($tmp);
 		}
+		return FALSE;
+	}
+
+	$ok    = (fseek($in, $bom_len) === 0);
+	$carry = '';
+	while ($ok) {
+		$data = fread($in, $slice);
+		if ($data === FALSE) {
+			$ok = FALSE;
+			break;
+		}
+		$eof   = ($data === '' || feof($in));
+		$data  = $carry . $data;
+		$carry = '';
+		if ($data === '') {
+			break;
+		}
+		$n = strlen($data);
+		if ($utf16 && !$eof && $n % 2 === 0) {
+			$unit = $little ? (ord($data[$n - 1]) << 8 | ord($data[$n - 2])) : (ord($data[$n - 2]) << 8 | ord($data[$n - 1]));
+			if ($unit >= 0xD800 && $unit <= 0xDBFF) {
+				$carry = substr($data, -2);
+				$data  = substr($data, 0, -2);
+			}
+		}
+		$converted = @mb_convert_encoding($data, 'UTF-8', $enc);
+		if ($converted === FALSE) {
+			pfb_logger("\npfb_utf16_transcode_file: mb_convert_encoding failed for [{$path}] ({$enc}) -- leaving file untouched", 2);
+			$ok = FALSE;
+			break;
+		}
+		if (@fwrite($out, $converted) !== strlen($converted)) {
+			$ok = FALSE;
+			break;
+		}
+		if ($eof) {
+			break;
+		}
+	}
+	fclose($in);
+	$ok = (@fclose($out) !== FALSE) && $ok;
+	if (!$ok) {
+		@unlink($tmp);
 		return FALSE;
 	}
 	if ($perms !== FALSE) {
@@ -2824,6 +2906,15 @@ function pfb_dnsbl_save_feed_ips(bool $parse_ok, string $base, array $v4, array 
 	return TRUE;
 }
 
+// The IP save of a domain feed: a feed that filled the IP row cap keeps both previous files ($over_cap,
+// from pfb_dnsbl_ip_rows_over_cap()); otherwise each file is rewritten, or removed when its family is empty.
+function pfb_dnsbl_save_feed_ip_files(bool $parse_ok, bool $over_cap, string $base, array $v4, array $v6): bool {
+	if ($over_cap) {
+		return $parse_ok;
+	}
+	return pfb_dnsbl_save_feed_ips($parse_ok, $base, $v4, $v6);
+}
+
 // A DNSBL build that did not finish (a file that would not open, a full disk) keeps the last
 // good list and asks for the rebuild: the '.update' marker stays (the next scheduled check reads it,
 // see pfb_update_check()), and the downloaded copy loses its hash and validators, so a conditional
@@ -3105,7 +3196,7 @@ function pfb_dnsbl_staging_first_line(string $path): string {
 	if ($fh === FALSE) {
 		return '';
 	}
-	while (($line = fgets($fh)) !== FALSE) {
+	while (($line = pfb_feed_fgets($fh)) !== FALSE) {
 		$line = rtrim($line, "\r\n");
 		if ($line !== '') {
 			fclose($fh);
@@ -3161,7 +3252,7 @@ function pfb_dnsbl_feed_is_abp(string $path): bool {
 		return FALSE;
 	}
 	$abp = FALSE;
-	while (!$abp && ($line = fgets($fh)) !== FALSE) {
+	while (!$abp && ($line = pfb_feed_fgets($fh)) !== FALSE) {
 		$line = pfb_dnsbl_scrub_line(pfb_dnsbl_strip_bom($line));
 		$abp = !str_starts_with($line, '#') &&
 		    (pfb_dnsbl_is_abp_rule_line($line) || preg_match('/^[A-Za-z0-9._,~*-]+\$@?\$/', $line) === 1);
@@ -15295,7 +15386,10 @@ function pfb_dnsbl_hash_line_classify(string $line): array {
 // $candidate_value at two sites; a distinct CSV column at the pon-feed CSV site).
 // $pfb['updateip']/$ipcount and any 'continue' differ per call site and stay there;
 // this returns TRUE iff an IP was appended.
-function pfb_dnsbl_collect_feed_ip(string $guard_value, string $candidate_value, bool $custom, array &$domain_data_ip, array &$domain_data_ip6): bool {
+function pfb_dnsbl_collect_feed_ip(string $guard_value, string $candidate_value, bool $custom, array &$domain_data_ip, array &$domain_data_ip6, int $cap = PFB_DNSBL_IP_MAX_ROWS): bool {
+	if (pfb_dnsbl_ip_rows_over_cap($domain_data_ip, $domain_data_ip6, $cap)) {
+		return FALSE;
+	}
 	$is_cidr = str_contains($candidate_value, '/');
 	// IPv4-mapped IPv6 is collected as its IPv4 address; a mapped CIDR /96../128 is the IPv4
 	// range of the remaining bits, while a shorter prefix spans more than IPv4 and stays v6.
@@ -19589,7 +19683,7 @@ function pfb_top1m_candidate_valid(string $path, array $provider): bool
 	}
 	$pending_header = !empty($provider['header']);
 	$valid = FALSE;
-	while (($line = @fgets($handle)) !== FALSE) {
+	while (($line = pfb_feed_fgets($handle)) !== FALSE) {
 		if ($pending_header) {
 			$pending_header = FALSE;
 			continue;
@@ -19672,7 +19766,8 @@ function pfblockerng_top1m(?array $provider_override = NULL, array $stream_ops=a
 			// matters.
 			$top1m_pending_header = $top1m_header;
 
-			while (($line = @fgets($handle)) !== FALSE) {
+			$top1m_oversize = 0;
+			while (($line = pfb_feed_fgets($handle, $top1m_oversize)) !== FALSE) {
 
 				if ($top1m_pending_header) {
 					$top1m_pending_header = FALSE;
@@ -19732,6 +19827,10 @@ function pfblockerng_top1m(?array $provider_override = NULL, array $stream_ops=a
 			}
 			@fclose($pfb_output);
 			@fclose($handle);
+
+			if ($top1m_oversize > 0) {
+				pfb_logger("\n  TOP1M: skipped {$top1m_oversize} line(s) over " . PFB_FEED_MAX_LINE_BYTES . " bytes.\n", 2);
+			}
 
 			if ($write_failed) {
 				unlink_if_exists($tmp_file);
