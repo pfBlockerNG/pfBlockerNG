@@ -6,13 +6,14 @@ boot-time `rc.d` generator hook (`pfblockerng_repo_generate.sh`) regenerates it 
 on the box. They MUST never disagree on ANY load-bearing field.
 
 ADR-39 rework: the conf URL is now a DIRECT, fully-resolved GitHub Pages URL
-(no Cloudflare Worker, no ``${ABI}`` token). Arch-less since issue #1806
-(NO_ARCH — all three pfSense-pkg-pfBlockerNG ports are NO_ARCH, so one varver
-serves every arch of its FreeBSD major):
+(no Cloudflare Worker, no ``${ABI}`` token). Every channel lists two catalogues per
+varver (issue #4836), one for every CPU and one for the box's own, named as
+``uname -p`` names it:
 
     https://pkg.pfblockerng.com/<channel>/<varver>
+    https://pkg.pfblockerng.com/<channel>/<varver>/<arch>
 
-The ``<varver>`` segment is resolved by the boot-time ``rc.d`` generator hook
+The ``<varver>`` and ``<arch>`` segments are resolved by the boot-time ``rc.d`` generator hook
 (``pfblockerng_repo_generate.sh``), whose detection is folded in (ADR-39): edition =
 "/etc/product_label contains 'Plus'", version = major.minor of /etc/version.  The
 hook regenerates each EXISTING channel conf every boot, so the URL self-corrects
@@ -23,7 +24,7 @@ byte-unchanged if a leftover survives.
 Tests below pin:
 
 * **byte-identity** across both remaining producers — the two ``--print-conf``
-  generators AND the hook (per channel, ``--catalog-path ce-2.8`` so the URL is
+  generators AND the hook (per channel, ``--catalog-path ce-2.8/amd64``, so the URLs are
   deterministic);
 * **resolved URL shape** for representative ``<varver>`` values;
 * **no ``${ABI}``** in any generated conf;
@@ -210,7 +211,7 @@ def _run_hook(
     ``channel`` selects which conf the hook regenerates: we stage only that one so
     the orphan guard leaves every other channel absent. The hook runs the *_start
     path directly off-box (no /etc/rc.subr present). No `pkg` stub needed — the
-    hook is arch-less (issue #1806) and no longer calls `pkg` at all.
+    hook no longer calls `pkg` at all.
     """
     repos = os.path.join(root, "repos")
     os.makedirs(repos, exist_ok=True)
@@ -231,6 +232,7 @@ def _run_hook(
         **_hook_conf_env(repos),
         "PFB_PRODUCT_LABEL": label,
         "PFB_VERSION_FILE": ver,
+        "PFB_MACHINE": "amd64",  # what `uname -p` answers on the box (#4322)
         # Staged, like every other on-box path this harness overrides: without it the
         # hook writes the HOST's real /usr/local/etc/pkg/fingerprints — silent only
         # where that path happens not to be writable.
@@ -247,11 +249,11 @@ def _run_hook(
 @pytest.mark.parametrize(
     ("label", "version", "channel", "old_catalog", "new_catalog"),
     [
-        ("Netgate pfSense", "26.10-BETA", "edge", "ce-2.9", "pfsense-26.10"),
-        ("Netgate pfSense Plus", "26.10-BETA", "stable", "plus-26.07", "pfsense-26.10"),
-        ("Netgate pfSense Plus", "26.10.b.20261203.0444", "nightly", "plus-26.07", "pfsense-26.10"),
-        ("Netgate pfSense", "27.01-RELEASE", "testing", "pfsense-26.10", "pfsense-27.01"),
-        ("Netgate pfSense Plus", "26.07.2-RELEASE", "stable", "plus-26.03", "plus-26.07"),
+        ("Netgate pfSense", "26.10-BETA", "edge", "ce-2.9", "pfsense-26.10/amd64"),
+        ("Netgate pfSense Plus", "26.10-BETA", "stable", "plus-26.07", "pfsense-26.10/amd64"),
+        ("Netgate pfSense Plus", "26.10.b.20261203.0444", "nightly", "plus-26.07/amd64", "pfsense-26.10/amd64"),
+        ("Netgate pfSense", "27.01-RELEASE", "testing", "pfsense-26.10", "pfsense-27.01/amd64"),
+        ("Netgate pfSense Plus", "26.07.2-RELEASE", "stable", "plus-26.03", "plus-26.07/amd64"),
         ("Netgate pfSense Plus", "26.07.2-RELEASE", "stable", "pfsense-26.07", "pfsense-26.07"),
     ],
 )
@@ -286,7 +288,7 @@ def test_hook_matches_print_conf_for_a_base_that_is_not_the_project_host(base: s
     """
     with tempfile.TemporaryDirectory() as root:
         hook_conf = _run_hook(root, edition_label="pfSense", version="2.8.1", channel="stable", base_url=base)
-    print_conf = _print_conf_portable(_CE_28, base, channel="stable")
+    print_conf = _print_conf_portable(f"{_CE_28}/amd64", base, channel="stable")
     assert hook_conf == print_conf, (
         f"hook vs --print-conf drift for {base}:\nhook:\n{hook_conf}\nprint-conf:\n{print_conf}"
     )
@@ -297,7 +299,7 @@ def test_hook_output_byte_identical_to_print_conf_nightly_plus() -> None:
     """The hook's nightly conf for a Plus 26.03 box matches --print-conf --channel nightly."""
     with tempfile.TemporaryDirectory() as root:
         hook_conf = _run_hook(root, edition_label="pfSense Plus", version="26.03.1", channel="nightly")
-    print_conf = _print_conf_portable(_PLUS_2603, _PAGES_BASE, channel="nightly")
+    print_conf = _print_conf_portable(f"{_PLUS_2603}/amd64", _PAGES_BASE, channel="nightly")
     assert hook_conf == print_conf, (
         f"hook nightly vs --print-conf drift:\nhook:\n{hook_conf}\nprint-conf:\n{print_conf}"
     )
@@ -314,10 +316,40 @@ def test_hook_regenerates_every_channel_byte_identical_to_print_conf(channel: st
     """
     with tempfile.TemporaryDirectory() as root:
         hook_conf = _run_hook(root, edition_label="pfSense", version="2.8.1", channel=channel)
-    print_conf = _print_conf_sh(_BUILD_REPO, _CE_28, _PAGES_BASE, "--channel", channel)
+    print_conf = _print_conf_sh(_BUILD_REPO, f"{_CE_28}/amd64", _PAGES_BASE, "--channel", channel)
     assert hook_conf == print_conf, (
         f"hook {channel} vs --print-conf drift:\nhook:\n{hook_conf}\nprint-conf:\n{print_conf}"
     )
+
+
+def _repositories(conf: str) -> list[tuple[str, str]]:
+    """Each repository a conf declares, in order, with its url."""
+    return re.findall(r'^([a-z-]+): \{\n  url: "([^"]*)",$', conf, re.MULTILINE)
+
+
+@pytest.mark.parametrize("base", [_PAGES_BASE, "file:///srv/pfb-catalog"])
+@pytest.mark.parametrize("channel", _CHANNELS)
+def test_every_channel_lists_the_general_and_the_architecture_catalogue(channel: str, base: str) -> None:
+    """Issue #4836: a box lists both catalogues, so a package that moves from one to the other is
+    an ordinary upgrade. Both carry the same trust, priority and state: pkg ranks repositories by
+    priority before version, so a difference would pin a box to one of them."""
+    with tempfile.TemporaryDirectory() as root:
+        conf = _run_hook(root, edition_label="pfSense", version="2.8.1", channel=channel, base_url=base)
+    assert _repositories(conf) == [
+        (f"pfblockerng-{channel}", f"{base}/{channel}/ce-2.8"),
+        (f"pfblockerng-{channel}-arch", f"{base}/{channel}/ce-2.8/amd64"),
+    ]
+    general, arch = re.findall(r'  url: "[^"]*",\n(.*?)\n\}', conf, re.DOTALL)
+    assert general == arch
+
+
+@pytest.mark.parametrize("channel", _CHANNELS)
+def test_the_next_boot_rewrites_the_same_conf(channel: str) -> None:
+    """The base is read back out of the conf the hook itself wrote, two repositories included."""
+    base = "https://fork.example.org/pkg"
+    with tempfile.TemporaryDirectory() as root:
+        first = _run_hook(root, edition_label="pfSense", version="2.8.1", channel=channel, base_url=base)
+        assert _run_hook(root, edition_label="pfSense", version="2.8.1", channel=channel, existing_conf=first) == first
 
 
 @pytest.mark.parametrize("channel", _CHANNELS)
@@ -393,8 +425,8 @@ def test_print_conf_requires_catalog_path(argv: list[str], needle: str) -> None:
 @pytest.mark.parametrize("channel", _CHANNELS)
 def test_four_channel_conf_byte_identical_across_both_generators(channel: str) -> None:
     """The <channel> conf from build-repo.sh == build-repo-portable.py."""
-    build = _print_conf_sh(_BUILD_REPO, _CE_28, _PAGES_BASE, "--channel", channel)
-    portable = _print_conf_portable(_CE_28, _PAGES_BASE, channel=channel)
+    build = _print_conf_sh(_BUILD_REPO, f"{_CE_28}/amd64", _PAGES_BASE, "--channel", channel)
+    portable = _print_conf_portable(f"{_CE_28}/amd64", _PAGES_BASE, channel=channel)
 
     assert build, f"build-repo.sh --channel {channel} produced empty output"
     assert portable, f"build-repo-portable.py --channel {channel} produced empty output"
@@ -443,8 +475,8 @@ def test_file_base_stays_unsigned_and_byte_identical(channel: str) -> None:
     is fine.
     """
     base = "file:///srv/pfb-catalog"
-    build = _print_conf_sh(_BUILD_REPO, _CE_28, base, "--channel", channel)
-    portable = _print_conf_portable(_CE_28, base, channel=channel)
+    build = _print_conf_sh(_BUILD_REPO, f"{_CE_28}/amd64", base, "--channel", channel)
+    portable = _print_conf_portable(f"{_CE_28}/amd64", base, channel=channel)
 
     assert build == portable, f"file:// drift ({channel}):\nbuild:\n{build}\nportable:\n{portable}"
     assert _field(build, "signature_type") == "none"

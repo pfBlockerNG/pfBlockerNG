@@ -63,7 +63,7 @@ EOF
     unset _mps_path
 }
 
-# Stand up a stubbed box in dir $1: product_label=$2, version=$3.
+# Stand up a stubbed box in dir $1: product_label=$2, version=$3, machine=$4 (default amd64).
 # Exports every PFB_* override the hook reads — ALL FIVE conf paths, because an
 # override the spec omits falls back to its /usr/local/etc/pkg/repos/ default and
 # the hook would then regenerate the REAL box's conf mid-suite. A logging `pkg`
@@ -90,18 +90,20 @@ _make_box() {
     # Staged like every other on-box path: an unstaged run would write the HOST's
     # real fingerprint store (issue #2675).
     PFB_FINGERPRINT_DIR="${_mb_dir}/fingerprints/pfblockerng"
+    # What `uname -p` answers on the box: each catalogue is per architecture (#4322).
+    PFB_MACHINE="${4:-amd64}"
     # The hook's restore copy (#4586), staged for the same reason.
     PFB_RESTORE_HOOK="${_mb_dir}/pfblockerng_repo_restore.sh"
     PATH="${_mb_dir}/bin:${PATH}"
     export PFB_RELEASE_CONF PFB_STABLE_CONF PFB_TESTING_CONF PFB_EDGE_CONF \
            PFB_NIGHTLY_CONF PFB_PRODUCT_LABEL PFB_VERSION_FILE PFB_FINGERPRINT_DIR \
-           PFB_RESTORE_HOOK PKG_STUB_LOG PATH
+           PFB_MACHINE PFB_RESTORE_HOOK PKG_STUB_LOG PATH
 }
 
 _unset_box() {
     unset PFB_RELEASE_CONF PFB_STABLE_CONF PFB_TESTING_CONF PFB_EDGE_CONF \
           PFB_NIGHTLY_CONF PFB_PRODUCT_LABEL PFB_VERSION_FILE PFB_FINGERPRINT_DIR \
-          PFB_RESTORE_HOOK PKG_STUB_LOG
+          PFB_MACHINE PFB_RESTORE_HOOK PKG_STUB_LOG
 }
 
 # How many conf files the box currently carries — the single-subscription oracle.
@@ -318,7 +320,7 @@ Describe 'generate hook — regenerate nightly conf (Plus)'
       When run sh "${HOOK}" onestart
       The status should be success
       The stderr should include "regenerated"
-      The contents of file "${PFB_NIGHTLY_CONF}" should include 'url: "http://pkg.pfblockerng.com/nightly/plus-26.03"'
+      The contents of file "${PFB_NIGHTLY_CONF}" should include 'url: "http://pkg.pfblockerng.com/nightly/plus-26.03/amd64"'
       The contents of file "${PFB_NIGHTLY_CONF}" should include "pfblockerng-nightly: {"
       The contents of file "${PFB_NIGHTLY_CONF}" should include "nightly channel"
       The path "${PFB_RELEASE_CONF}" should not be exist
@@ -944,5 +946,122 @@ Describe 'generate hook — a fingerprint store it cannot write gates the rewrit
       # FIRST and gates it. Move that call after the regeneration and this example goes
       # red -- a box would be holding a signature-requiring conf and no key.
       The contents of file "${PFB_STABLE_CONF}" should equal '# stub pending'
+    End
+End
+
+# ── Per-architecture catalogues (#4322, #4836): <base>/<channel>/<varver>/<arch> ──
+
+Describe 'generate hook — an aarch64 box points at the aarch64 catalogue'
+    setup() {
+        _a64_dir="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/gen_aarch64.XXXXXX")"
+        _make_box "${_a64_dir}" "pfSense" "2.8.1" "aarch64"
+        printf '# stub pending\n' > "${PFB_NIGHTLY_CONF}"
+    }
+    cleanup() { rm -rf "${_a64_dir}"; _unset_box; }
+    Before 'setup'
+    After  'cleanup'
+
+    It 'writes the aarch64 leaf of its varver, exit 0'
+      When run sh "${HOOK}" onestart
+      The status should be success
+      The stderr should include "regenerated"
+      The contents of file "${PFB_NIGHTLY_CONF}" should include 'url: "http://pkg.pfblockerng.com/nightly/ce-2.8"'
+      The contents of file "${PFB_NIGHTLY_CONF}" should include 'url: "http://pkg.pfblockerng.com/nightly/ce-2.8/aarch64"'
+    End
+End
+
+Describe 'generate hook — a Nightly conf keeps its base and arch across an OS upgrade'
+    setup() {
+        _pa_dir="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/gen_perarch.XXXXXX")"
+        _make_box "${_pa_dir}" "pfSense" "2.8.1"
+        cat > "${PFB_NIGHTLY_CONF}" <<'PERARCH'
+# Generated at boot by pfblockerng_repo_generate (ADR-39)
+pfblockerng-nightly: {
+  url: "https://fork.example.org/pkg/nightly/ce-2.7/amd64",
+  enabled: yes
+}
+PERARCH
+    }
+    cleanup() { rm -rf "${_pa_dir}"; _unset_box; }
+    Before 'setup'
+    After  'cleanup'
+
+    It 'moves only the varver, exit 0'
+      When run sh "${HOOK}" onestart
+      The status should be success
+      The stderr should include "regenerated"
+      The contents of file "${PFB_NIGHTLY_CONF}" should include 'url: "https://fork.example.org/pkg/nightly/ce-2.8"'
+      The contents of file "${PFB_NIGHTLY_CONF}" should include 'url: "https://fork.example.org/pkg/nightly/ce-2.8/amd64"'
+      The contents of file "${PFB_NIGHTLY_CONF}" should not include "ce-2.7"
+    End
+End
+
+Describe 'generate hook — a machine without its own catalogue keeps the general one (#4836)'
+    setup() {
+        _um_dir="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/gen_unknownarch.XXXXXX")"
+        _make_box "${_um_dir}" "pfSense" "2.8.1" "armv7"
+    }
+    cleanup() { rm -rf "${_um_dir}"; _unset_box; }
+    Before 'setup'
+    After  'cleanup'
+
+    # A repository whose catalogue does not exist fails every pkg install, so it is not listed.
+    Parameters
+      stable
+      testing
+      edge
+      nightly
+    End
+
+    It "lists only the $1 catalogue for every CPU, exit 0"
+      _um_conf="${_um_dir}/repos/pfblockerng-$1.conf"
+      printf '# stub pending\n' > "${_um_conf}"
+      When run sh "${HOOK}" onestart
+      The status should be success
+      The stderr should include "regenerated"
+      The contents of file "${_um_conf}" should include "url: \"http://pkg.pfblockerng.com/$1/ce-2.8\""
+      The contents of file "${_um_conf}" should not include "pfblockerng-$1-arch"
+      The contents of file "${_um_conf}" should not include "armv7"
+    End
+End
+
+Describe 'generate hook — an arch leaf on a release channel is not our url'
+    setup() {
+        _rl_dir="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/gen_releaseleaf.XXXXXX")"
+        _make_box "${_rl_dir}" "pfSense" "2.8.1"
+        cat > "${PFB_STABLE_CONF}" <<'RELEASELEAF'
+pfblockerng-stable: {
+  url: "file:///x/stable/ce-2.7/amd64",
+  enabled: yes
+}
+RELEASELEAF
+    }
+    cleanup() { rm -rf "${_rl_dir}"; _unset_box; }
+    Before 'setup'
+    After  'cleanup'
+
+    It 'warns and leaves the conf unchanged, exit 0'
+      When run sh "${HOOK}" onestart
+      The status should be success
+      The stderr should include "WARNING"
+      The stderr should include "expected <base>/stable/<varver>)"
+      The contents of file "${PFB_STABLE_CONF}" should include 'url: "file:///x/stable/ce-2.7/amd64"'
+    End
+End
+
+Describe 'generate hook — a foreign Nightly url names the expected shape'
+    setup() {
+        _fn_dir="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/gen_foreignnightly.XXXXXX")"
+        _make_box "${_fn_dir}" "pfSense" "2.8.1"
+        printf 'pfblockerng-nightly: {\n  url: "https://example.org/mine",\n  enabled: yes\n}\n' > "${PFB_NIGHTLY_CONF}"
+    }
+    cleanup() { rm -rf "${_fn_dir}"; _unset_box; }
+    Before 'setup'
+    After  'cleanup'
+
+    It 'warns with <varver>, exit 0'
+      When run sh "${HOOK}" onestart
+      The status should be success
+      The stderr should include "expected <base>/nightly/<varver>)"
     End
 End

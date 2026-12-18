@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -224,6 +225,72 @@ final class SoftwareFailedCheckStateTest extends TestCase
 			'the untouched default double, never a real pkg(8), must be what actually received the query');
 	}
 
+	/** @return array<string, array{array<string, int>, array<string, string>, string, bool}> */
+	public static function twoCatalogueProvider(): array
+	{
+		$general = 'pfblockerng-nightly';
+		$arch = 'pfblockerng-nightly-arch';
+		return [
+			'only the architecture catalogue has it' => [[], [$arch => '2.0'], '2.0', TRUE],
+			'only the general catalogue has it'      => [[], [$general => '1.0'], '1.0', TRUE],
+			'both have it: the newest'               => [[], [$general => '1.0', $arch => '2.0'], '2.0', TRUE],
+			'neither has it'                         => [[], [], '', FALSE],
+			'the first refresh fails'                => [[$general => 1], [$arch => '2.0'], '2.0', FALSE],
+			'the second refresh fails'               => [[$arch => 1], [$general => '1.0'], '1.0', FALSE],
+			// timeout(1) exits 124: the page waits for all of it, so a dead mirror gets one wait.
+			'the first refresh times out'            => [[$general => 124], [$arch => '2.0'], '', FALSE],
+			'the second refresh times out'           => [[$arch => 124], [$general => '1.0'], '1.0', FALSE],
+		];
+	}
+
+	/**
+	 * Issue #4836: the version may be in either catalogue of the channel. pkg 1.x uses only the
+	 * last of several -r, so each is refreshed and read by a call of its own; the double refuses
+	 * a call that names two.
+	 */
+	#[DataProvider('twoCatalogueProvider')]
+	public function testPkgLatestReadsBothCataloguesOfTheChannel(array $refreshRc, array $offers, string $expected, bool $ok): void
+	{
+		$conf = '';
+		foreach (['pfblockerng-nightly', 'pfblockerng-nightly-arch'] as $repo) {
+			$conf .= "{$repo}: {\n  url: \"file:///x/{$repo}\",\n}\n";
+		}
+		$this->assertPkgLatest($conf, $refreshRc, $offers, $expected, $ok);
+	}
+
+	/** A hand-edited conf may put another key before the url; the general catalogue is read all the same. */
+	public function testPkgLatestReadsTheGeneralCatalogueOfAHandEditedConf(): void
+	{
+		$conf = "pfblockerng-nightly: {\n  enabled: yes,\n  url: \"file:///x/a\",\n}\n"
+			. "pfblockerng-nightly-arch: {\n  url: \"file:///x/b\",\n}\n";
+		$this->assertPkgLatest($conf, [], ['pfblockerng-nightly' => '1.0'], '1.0', TRUE);
+	}
+
+	private function assertPkgLatest(string $conf, array $refreshRc, array $offers, string $expected, bool $ok): void
+	{
+		file_put_contents("{$this->dbdir}/pfblockerng-nightly.conf", $conf);
+		$script = "#!/bin/sh\ncase \"\$*\" in\n*' -r '*' -r '*) exit 9 ;;\n";
+		foreach ($refreshRc as $repo => $rc) {
+			$script .= "\"update -f -r {$repo}\") exit {$rc} ;;\n";
+		}
+		$script .= "update*) exit 0 ;;\n";
+		foreach ($offers as $repo => $version) {
+			$script .= "\"rquery -r {$repo} \"*) echo {$version}; exit 0 ;;\n";
+		}
+		$double = (string) file_get_contents(PFB_PKG_BIN);
+		file_put_contents(PFB_PKG_BIN, $script . "esac\nexit 1\n");
+		try {
+			$readOk = NULL;
+			$latest = pfb_pkg_latest(self::NAME, self::REPO, $readOk, $this->dbdir);
+		} finally {
+			file_put_contents(PFB_PKG_BIN, $double);
+			unlink("{$this->dbdir}/pfblockerng-nightly.conf");
+		}
+
+		$this->assertSame($expected, $latest);
+		$this->assertSame($ok, $readOk, 'one stale catalogue makes the answer unverified');
+	}
+
 	/**
 	 * The benign side, which #2379 established and #2674 must not turn into a scary page:
 	 * a deliberate deferral is NOT a failed attempt. pkg locked (never fight a base update),
@@ -262,11 +329,10 @@ final class SoftwareFailedCheckStateTest extends TestCase
 		$this->assertNotFalse($start, 'pfb_pkg_latest must exist');
 		$body = substr($src, $start, (int) strpos($src, "\n}\n", $start) - $start);
 
-		// The rc variable is pinned; the output buffer is not, because the two calls may
-		// legitimately share one (pfb_pkg_exec() clears it at entry) and its name is not
-		// the thing that has to hold.
+		// The output buffer is not pinned, because the two calls may legitimately share one
+		// (pfb_pkg_exec() clears it at entry) and its name is not the thing that has to hold.
 		$this->assertMatchesRegularExpression(
-			'/update -f -r \{\$repo\} 2>\/dev\/null",\s*\$\w+,\s*\$refresh_ret\)/',
+			'/update -f -r \{\$repo\} 2>\/dev\/null",\s*\$\w+,\s*\$rc\);\s*\$refresh_ret = /',
 			$body,
 			'the catalogue refresh must capture its return value, not discard it'
 		);

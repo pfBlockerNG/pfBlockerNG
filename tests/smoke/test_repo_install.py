@@ -1521,6 +1521,7 @@ def test_install_from_live_pages_url(repo_vm: SmokeVM) -> None:
             f"dest {dest_channel!r} is slower than primary {expected_channel!r}"
         )
         expected_origin = channel_repo_name(dest_channel)
+        # This conf lists only the general catalogue.
         origin = pkg_repo_origin_of(repo_vm, CANONICAL_PKG_NAME)
         assert origin == expected_origin, f"installed from {origin!r}, expected selected repo {expected_origin!r}"
         assert_live_package(repo_vm, CANONICAL_PKG_NAME, expected_version, expected_source_sha, expected_channel)
@@ -1581,7 +1582,7 @@ def test_live_nightly_downgrade_requires_selected_semantic_repo(repo_vm: SmokeVM
 
     varver = _box_real_varver(repo_vm)
     poll_catalog_served(semantic_url, varver)
-    poll_catalog_served(nightly_url, varver)
+    poll_catalog_served(nightly_url, _box_catalog(repo_vm))
     prior_hosts = pin_pages_hosts(repo_vm, host)
     try:
         reset_channel_subscription(repo_vm)
@@ -1599,7 +1600,7 @@ def test_live_nightly_downgrade_requires_selected_semantic_repo(repo_vm: SmokeVM
             expected_nightly_source,
             "nightly",
         )
-        assert pkg_repo_origin_of(repo_vm, CANONICAL_PKG_NAME) == channel_repo_name("nightly")
+        assert pkg_repo_origin_of(repo_vm, CANONICAL_PKG_NAME) == f"{channel_repo_name('nightly')}-arch"
 
         # WHEN (1): the semantic channel's conf ALSO becomes present — a hand-written
         # conf, no install.sh run, so the nightly install is untouched at this
@@ -1648,7 +1649,9 @@ def test_live_nightly_downgrade_requires_selected_semantic_repo(repo_vm: SmokeVM
         assert ordering == "<", (
             f"expected a real downgrade from Nightly {nightly_version!r}, got {semantic_version!r} ({ordering!r})"
         )
-        assert pkg_repo_origin_of(repo_vm, CANONICAL_PKG_NAME) == channel_repo_name(semantic_channel)
+        # Either catalogue of the channel: which one holds the packages is the publisher's choice.
+        origin = pkg_repo_origin_of(repo_vm, CANONICAL_PKG_NAME)
+        assert origin is not None and origin.removesuffix("-arch") == channel_repo_name(semantic_channel), origin
         assert installed_pfblockerng_names(repo_vm) == [CANONICAL_PKG_NAME]
     finally:
         reset_channel_subscription(repo_vm)
@@ -1681,6 +1684,14 @@ EOL_REPO_ROOT = "/tmp/pfb_eol_repo"
 # --------------------------------------------------------------------------- #
 
 
+_EMIT_EMPTY_CATALOGUE = """
+import importlib, pathlib, sys
+script, root = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+sys.path.insert(0, str(script.parent))
+importlib.import_module(script.stem)._emit_catalog_from_paths(root / sys.argv[3], [], root=root)
+"""
+
+
 def build_repo_via_portable_named(
     vm: SmokeVM,
     pkg_files: list[Path],
@@ -1704,22 +1715,10 @@ def build_repo_via_portable_named(
     for pkg in pkg_files:
         (in_dir / pkg.name).write_bytes(pkg.read_bytes())
 
-    proc = subprocess.run(
-        [
-            sys.executable,
-            str(BUILD_REPO_PORTABLE),
-            "--in",
-            str(in_dir),
-            "--out",
-            str(out_dir),
-            "--catalog-name",
-            catalog_name,
-        ],
-        capture_output=True,
-        text=True,
-        timeout=180.0,
-        check=False,
-    )
+    command = [str(BUILD_REPO_PORTABLE), "--in", str(in_dir), "--out", str(out_dir), "--catalog-name", catalog_name]
+    if not pkg_files:  # the CLI takes an empty folder for a mistake
+        command = ["-c", _EMIT_EMPTY_CATALOGUE, str(BUILD_REPO_PORTABLE), str(out_dir), catalog_name]
+    proc = subprocess.run([sys.executable, *command], capture_output=True, text=True, timeout=180.0, check=False)
     if proc.returncode != 0:
         raise RuntimeError(
             f"build-repo-portable.py --catalog-name {catalog_name} failed: "
@@ -2290,6 +2289,14 @@ def _box_real_varver(vm: SmokeVM) -> str:
     return f"{product}-{'.'.join(parts)}"
 
 
+def _box_catalog(vm: SmokeVM) -> str:
+    """The box's catalogue path, ``<varver>/<arch>``, as the boot hook resolves it: one catalogue per architecture
+    (#4322), named as the box's own ``uname -p`` names it."""
+    arch = _ssh_check(vm, "/usr/bin/uname", "-p").stdout.strip()
+    assert arch in ("amd64", "aarch64"), f"no catalogue for this box's architecture {arch!r}"
+    return f"{_box_real_varver(vm)}/{arch}"
+
+
 def _read_conf_url_on_guest(vm: SmokeVM, conf_path: str) -> str:
     """Read the ``url:`` value from a conf file on the guest; returns the bare URL string."""
     # POSIX class [[:space:]] — NOT GNU \s: BSD grep -E (FreeBSD/pfSense) treats \s as a
@@ -2425,14 +2432,9 @@ def test_generate_hook_rewrites_stale_varver_and_resolves(repo_vm: SmokeVM, tmp_
         # 1. Build the real catalog on the guest under stable/<real_varver>/ — the
         #    PRODUCTION layout (build_repo_matrix, arch-less — issue #1806) that the
         #    hook's regenerated conf resolves to.
-        shipped_dir = build_repo_via_portable_named(
-            repo_vm,
-            [Path(pkg), *_smoke_dep_pkg_paths()],
-            tmp_path,
-            catalog_name=f"stable/{real_varver}",
-            guest_root=catalog_base,
+        ship_channel_catalogues(
+            repo_vm, [Path(pkg), *_smoke_dep_pkg_paths()], tmp_path, channel="stable", guest_root=catalog_base
         )
-        assert shipped_dir == guest_real_dir, f"catalog shipped to {shipped_dir!r}, expected {guest_real_dir!r}"
         assert _ssh_check(repo_vm, "/bin/test", "-d", guest_real_dir).returncode == 0, (
             f"real catalog dir {guest_real_dir} not created on guest"
         )
@@ -2586,8 +2588,24 @@ CHANNEL_CONTAINED_BUILDS: dict[str, tuple[str, ...]] = {"edge": ("stable",)}
 
 
 def channel_repo_name(channel: str) -> str:
-    """The pkg repository name a channel's conf declares (the ``%R`` a install reports)."""
+    """The channel's repository for every CPU. The one for the box's CPU has ``-arch`` after it (#4836)."""
     return f"pfblockerng-{channel}"
+
+
+def ship_channel_catalogues(
+    vm: SmokeVM, packages: list[Path], tmp_path: Path, *, channel: str, guest_root: str, per_arch: bool = False
+) -> None:
+    """Serve both catalogues the channel's conf lists (#4836): ``packages`` in the general one, or in the
+    architecture's with ``per_arch``. The other one is empty, as the publisher leaves it."""
+    catalog = _box_catalog(vm)
+    # The general folder first: shipping it clears it, and the architecture's lies inside.
+    for name, served in (
+        (_box_real_varver(vm), [] if per_arch else packages),
+        (catalog, packages if per_arch else []),
+    ):
+        build_repo_via_portable_named(
+            vm, served, tmp_path / name.replace("/", "_"), catalog_name=f"{channel}/{name}", guest_root=guest_root
+        )
 
 
 def channel_conf_name(channel: str) -> str:
@@ -2867,7 +2885,7 @@ class ChannelCatalogs(NamedTuple):
     """What the four-channel cases need to know about the catalogues staged on the guest."""
 
     root: str
-    """Guest catalogue root; ``<root>/<channel>/<varver>/`` is what the hook resolves."""
+    """Guest catalogue root; ``<root>/<channel>/<varver>/`` and its ``<arch>/`` are what the hook resolves."""
     varver: str
     """The box's own ``<varver>`` the catalogues are published under."""
     versions: dict[str, str]
@@ -2909,7 +2927,7 @@ def channel_catalogs(repo_vm: SmokeVM, tmp_path_factory: pytest.TempPathFactory)
     src = Path(pkg)
     forge_dir = tmp_path_factory.mktemp("channel_forge")
     base_version = read_compact_version(src)
-    real_varver = _box_real_varver(repo_vm)
+    varver = _box_real_varver(repo_vm)
     dep_pkgs = _smoke_dep_pkg_paths()
 
     canonical_src = rename_pkg(src, CANONICAL_PKG_NAME, forge_dir / "canonical")
@@ -2928,23 +2946,24 @@ def channel_catalogs(repo_vm: SmokeVM, tmp_path_factory: pytest.TempPathFactory)
             # Each catalogue carries its own build plus everything its slower channels
             # still hold — the containment that makes an in-repo rollback possible.
             staged = [builds[channel], *(builds[slower] for slower in CHANNEL_CONTAINED_BUILDS.get(channel, ()))]
-            build_repo_via_portable_named(
+            ship_channel_catalogues(
                 repo_vm,
                 [*staged, *dep_pkgs],
                 tmp_path_factory.mktemp(f"catalog_{channel}"),
-                catalog_name=f"{channel}/{real_varver}",
+                channel=channel,
                 guest_root=CHANNEL_REPO_ROOT,
+                per_arch=channel == "nightly",
             )
         build_repo_via_portable_named(
             repo_vm,
             [legacy_build, *dep_pkgs],
             tmp_path_factory.mktemp("catalog_release"),
-            catalog_name=f"release/{real_varver}",
+            catalog_name=f"release/{varver}",
             guest_root=CHANNEL_REPO_ROOT,
         )
         yield ChannelCatalogs(
             root=CHANNEL_REPO_ROOT,
-            varver=real_varver,
+            varver=varver,
             versions=versions,
             legacy_version=legacy_version,
             edge_rollback_version=edge_rollback_version,
@@ -2964,6 +2983,57 @@ def channel_catalogs(repo_vm: SmokeVM, tmp_path_factory: pytest.TempPathFactory)
 # --------------------------------------------------------------------------- #
 # The four-channel cases
 # --------------------------------------------------------------------------- #
+
+
+@pytest.mark.timeout(1800)  # two forged builds, four catalogues, install.sh and an upgrade.
+@pytest.mark.parametrize(("channel", "from_arch"), [("stable", False), ("nightly", True)])
+def test_an_upgrade_follows_the_package_into_the_other_catalogue(
+    repo_vm: SmokeVM, tmp_path: Path, channel: str, from_arch: bool
+) -> None:
+    """Issue #4836: builds move between the channel's two catalogues without a bridge version.
+
+    Given a box that installed a build from one catalogue of its channel,
+    When the next build is published only in the other, the first is empty and an ordinary
+      ``pkg upgrade`` runs,
+    Then the box has the new build, from the other repository, and its conf is unchanged.
+    """
+    general, arch = channel_repo_name(channel), f"{channel_repo_name(channel)}-arch"
+    before, after = (arch, general) if from_arch else (general, arch)
+    pkg = os.environ.get("SMOKE_PKG")
+    assert pkg and Path(pkg).is_file(), "SMOKE_PKG not set / not a file"  # repo_vm already gated this
+    root = f"{GUEST_SPIKE_DIR}/arch_switch"
+    src = rename_pkg(Path(pkg), CANONICAL_PKG_NAME, tmp_path / "canonical")
+    old, new = (f"{read_compact_version(src)}{revision}" for revision in ("_1", "_2"))
+    builds = {version: reversion_pkg(src, version, tmp_path / f"build{version}") for version in (old, new)}
+    deps = _smoke_dep_pkg_paths()
+    reset_channel_subscription(repo_vm)
+    try:
+        ship_channel_catalogues(
+            repo_vm, [builds[old], *deps], tmp_path / "before", channel=channel, guest_root=root, per_arch=from_arch
+        )
+        installer = run_channel_installer(repo_vm, channel, f"file://{root}", tmp_path)
+        assert installer.returncode == 0, f"stdout:\n{installer.stdout}\nstderr:\n{installer.stderr}"
+        assert pkg_installed_version_of(repo_vm, CANONICAL_PKG_NAME) == old
+        assert pkg_repo_origin_of(repo_vm, CANONICAL_PKG_NAME) == before
+        conf_path = f"{PKG_REPOS_DIR}/{channel_conf_name(channel)}"
+        conf = _ssh_check(repo_vm, "/bin/cat", conf_path).stdout
+
+        ship_channel_catalogues(
+            repo_vm, [builds[new], *deps], tmp_path / "after", channel=channel, guest_root=root, per_arch=not from_arch
+        )
+        pkg_update(repo_vm)
+        upgrade = _pkg_retry(
+            repo_vm, "env", "ASSUME_ALWAYS_YES=yes", "pkg", "upgrade", "-y", CANONICAL_PKG_NAME, timeout=600.0
+        )
+
+        assert upgrade.returncode == 0, f"stdout:\n{upgrade.stdout}\nstderr:\n{upgrade.stderr}"
+        assert pkg_installed_version_of(repo_vm, CANONICAL_PKG_NAME) == new, upgrade.stdout
+        assert pkg_repo_origin_of(repo_vm, CANONICAL_PKG_NAME) == after
+        assert _ssh_check(repo_vm, "/bin/cat", conf_path).stdout == conf
+    finally:
+        reset_channel_subscription(repo_vm)
+        repo_vm.ssh("/bin/rm", "-rf", root, timeout=60.0)
+        repo_vm.ssh("/bin/rm", "-f", GUEST_HOOK_PATH, GUEST_RESTORE_PATH, timeout=60.0)
 
 
 @pytest.mark.timeout(1800)  # bootstrap + install the newer build + a forced in-repo downgrade.

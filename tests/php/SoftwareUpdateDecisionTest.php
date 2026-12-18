@@ -20,6 +20,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_channel_from_build_record')]
 #[CoversFunction('pfb_channel_recognized')]
 #[CoversFunction('pfb_channel_for_install')]
+#[CoversFunction('pfb_pkg_installed_repo')]
 #[CoversFunction('pfb_pkg_is_our_name')]
 #[CoversFunction('pfb_pkg_newest_version')]
 #[CoversFunction('pfb_software_cache_matches_install')]
@@ -92,6 +93,35 @@ final class SoftwareUpdateDecisionTest extends TestCase
 	public function testChannelFromRepoName(?string $repo, ?string $expected): void
 	{
 		$this->assertSame($expected, pfb_channel_from_repo_name($repo));
+	}
+
+	public static function installedRepoProvider(): array
+	{
+		return [
+			'general catalogue'             => ['pfblockerng-stable', 'pfblockerng-stable'],
+			'architecture catalogue'        => ['pfblockerng-stable-arch', 'pfblockerng-stable'],
+			'Nightly architecture'          => ['pfblockerng-nightly-arch', 'pfblockerng-nightly'],
+			'legacy shared repo'            => ['pfblockerng', 'pfblockerng'],
+			'not one of our names'          => ['pfblockerng-arch', 'pfblockerng-arch'],
+			'another vendor with the suffix' => ['other-stable-arch', 'other-stable-arch'],
+		];
+	}
+
+	/**
+	 * Issue #4836: a channel has two repositories, and which one served the package changes
+	 * nothing for the box. Everything that keys on the repository (our build, the channel,
+	 * the cache) sees the channel's name.
+	 */
+	#[DataProvider('installedRepoProvider')]
+	public function testInstalledRepoIsTheChannelRepoWhicheverCatalogueServedThePackage(string $reported, string $expected): void
+	{
+		$double = (string) file_get_contents(PFB_PKG_BIN);
+		file_put_contents(PFB_PKG_BIN, "#!/bin/sh\necho " . escapeshellarg($reported) . "\n");
+		try {
+			$this->assertSame($expected, pfb_pkg_installed_repo('pfSense-pkg-pfBlockerNG'));
+		} finally {
+			file_put_contents(PFB_PKG_BIN, $double);
+		}
 	}
 
 	/*

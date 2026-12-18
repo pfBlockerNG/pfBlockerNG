@@ -53,6 +53,7 @@ def _live_pages_cleanup_case(
     monkeypatch.setenv(repo.LIVE_EXPECTED_VERSION_ENV, "4.0.0.a21")
     monkeypatch.setenv(repo.LIVE_EXPECTED_CHANNEL_ENV, "edge")
     monkeypatch.setattr(repo, "_box_real_varver", lambda _vm: "ce-current")
+    monkeypatch.setattr(repo, "_box_catalog", lambda _vm: "ce-current/amd64")
     monkeypatch.setattr(repo, "poll_catalog_served", lambda *_args: None)
     monkeypatch.setattr(repo, "pin_pages_hosts", lambda *_args: "prior")
     monkeypatch.setattr(repo, "restore_pages_hosts", lambda *_args: events.append("restore-hosts"))
@@ -168,6 +169,7 @@ def test_live_nightly_downgrade_expands_boolean_live_urls(monkeypatch: MonkeyPat
     monkeypatch.setenv(repo.NIGHTLY_EXPECTED_SOURCE_SHA_ENV, "b" * 40)
     monkeypatch.setenv(repo.NIGHTLY_EXPECTED_VERSION_ENV, "20260810_2")
     monkeypatch.setattr(repo, "_box_real_varver", lambda _vm: "ce-current")
+    monkeypatch.setattr(repo, "_box_catalog", lambda _vm: "ce-current/amd64")
     monkeypatch.setattr(repo, "poll_catalog_served", stop_after_urls)
 
     with pytest.raises(RuntimeError, match="stop after URL expansion"):
@@ -196,6 +198,7 @@ def test_live_pages_install_targets_canonical_package(monkeypatch: MonkeyPatch) 
     monkeypatch.setenv("SMOKE_REPO_EXPECTED_VERSION", expected_version)
     monkeypatch.setenv("SMOKE_REPO_EXPECTED_CHANNEL", "edge")
     monkeypatch.setattr(repo, "_box_real_varver", lambda _vm: "ce-current")
+    monkeypatch.setattr(repo, "_box_catalog", lambda _vm: "ce-current/amd64")
     monkeypatch.setattr(repo, "poll_catalog_served", lambda *_args: None)
     monkeypatch.setattr(repo, "pin_pages_hosts", lambda *_args: "prior")
     monkeypatch.setattr(repo, "restore_pages_hosts", lambda *_args: None)
@@ -271,6 +274,7 @@ def test_live_pages_cleanup_deletes_both_names_after_install_failure(monkeypatch
     monkeypatch.setenv(repo.LIVE_EXPECTED_VERSION_ENV, "4.0.0.a21")
     monkeypatch.setenv(repo.LIVE_EXPECTED_CHANNEL_ENV, "edge")
     monkeypatch.setattr(repo, "_box_real_varver", lambda _vm: "ce-current")
+    monkeypatch.setattr(repo, "_box_catalog", lambda _vm: "ce-current/amd64")
     monkeypatch.setattr(repo, "poll_catalog_served", lambda *_args: None)
     monkeypatch.setattr(repo, "pin_pages_hosts", lambda *_args: "prior")
     monkeypatch.setattr(repo, "restore_pages_hosts", lambda *_args: None)
@@ -385,6 +389,7 @@ def test_live_pages_nonzero_deletes_cannot_hide_remaining_packages(monkeypatch: 
     monkeypatch.setenv(repo.LIVE_EXPECTED_VERSION_ENV, "4.0.0.a21")
     monkeypatch.setenv(repo.LIVE_EXPECTED_CHANNEL_ENV, "edge")
     monkeypatch.setattr(repo, "_box_real_varver", lambda _vm: "ce-current")
+    monkeypatch.setattr(repo, "_box_catalog", lambda _vm: "ce-current/amd64")
     monkeypatch.setattr(repo, "poll_catalog_served", lambda *_args: None)
     monkeypatch.setattr(repo, "pin_pages_hosts", lambda *_args: "prior")
     monkeypatch.setattr(repo, "restore_pages_hosts", lambda *_args: events.append("restore-hosts"))
@@ -465,6 +470,7 @@ def test_live_pages_record_channel_is_tag_primary(
     monkeypatch.setenv("SMOKE_REPO_EXPECTED_VERSION", version)
     monkeypatch.setenv("SMOKE_REPO_EXPECTED_CHANNEL", primary)
     monkeypatch.setattr(repo, "_box_real_varver", lambda _vm: "ce-current")
+    monkeypatch.setattr(repo, "_box_catalog", lambda _vm: "ce-current/amd64")
     monkeypatch.setattr(repo, "poll_catalog_served", lambda *_args: None)
     monkeypatch.setattr(repo, "pin_pages_hosts", lambda *_args: "prior")
     monkeypatch.setattr(repo, "restore_pages_hosts", lambda *_args: None)
@@ -509,6 +515,7 @@ def test_live_pages_rejects_dest_faster_than_primary(monkeypatch: MonkeyPatch) -
     monkeypatch.setenv("SMOKE_REPO_EXPECTED_VERSION", "4.0.1.a1")
     monkeypatch.setenv("SMOKE_REPO_EXPECTED_CHANNEL", "edge")
     monkeypatch.setattr(repo, "_box_real_varver", lambda _vm: "ce-current")
+    monkeypatch.setattr(repo, "_box_catalog", lambda _vm: "ce-current/amd64")
     monkeypatch.setattr(repo, "poll_catalog_served", lambda *_args: None)
     monkeypatch.setattr(repo, "pin_pages_hosts", lambda *_args: "prior")
     monkeypatch.setattr(repo, "restore_pages_hosts", lambda *_args: None)
@@ -541,6 +548,7 @@ def test_live_pages_rejects_nightly_dest(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setenv("SMOKE_REPO_EXPECTED_VERSION", "4.0.0")
     monkeypatch.setenv("SMOKE_REPO_EXPECTED_CHANNEL", "stable")
     monkeypatch.setattr(repo, "_box_real_varver", lambda _vm: "ce-current")
+    monkeypatch.setattr(repo, "_box_catalog", lambda _vm: "ce-current/amd64")
     monkeypatch.setattr(repo, "poll_catalog_served", lambda *_args: None)
     monkeypatch.setattr(repo, "pin_pages_hosts", lambda *_args: "prior")
     monkeypatch.setattr(repo, "restore_pages_hosts", lambda *_args: None)
@@ -554,7 +562,7 @@ def test_live_pages_rejects_nightly_dest(monkeypatch: MonkeyPatch) -> None:
         "pkg_install_from_repo",
         lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0, "", ""),
     )
-    monkeypatch.setattr(repo, "pkg_repo_origin_of", lambda *_a, **_k: repo.channel_repo_name("nightly"))
+    monkeypatch.setattr(repo, "pkg_repo_origin_of", lambda *_a, **_k: "pfblockerng-nightly-arch")
     monkeypatch.setattr(repo, "assert_live_package", lambda *_a, **_k: "4.0.0")
 
     with pytest.raises(AssertionError, match="cannot be nightly"):
@@ -600,7 +608,7 @@ def test_live_nightly_install_targets_canonical_package(monkeypatch: MonkeyPatch
     monkeypatch.setattr(nightly, "_live_nightly_url", lambda: "https://example.test/pkg/nightly")
     monkeypatch.setenv("SMOKE_NIGHTLY_EXPECTED_SOURCE_SHA", expected_source)
     monkeypatch.setenv("SMOKE_NIGHTLY_EXPECTED_VERSION", expected_version)
-    monkeypatch.setattr(nightly, "_box_real_varver", lambda _vm: "ce-current")
+    monkeypatch.setattr(nightly, "_box_catalog", lambda _vm: "ce-current/amd64")
     monkeypatch.setattr(nightly, "poll_catalog_served", lambda *_args: None)
     monkeypatch.setattr(nightly, "_ensure_egress_open", lambda: None)
     monkeypatch.setattr(nightly, "pin_pages_hosts", lambda *_args: "prior")
@@ -625,7 +633,7 @@ def test_live_nightly_install_targets_canonical_package(monkeypatch: MonkeyPatch
 
     def fake_query(_vm: object, _fmt: str, name: str, **_kwargs: object) -> str:
         seen["query"] = name
-        return nightly.NIGHTLY_REPO
+        return f"{nightly.NIGHTLY_REPO}-arch"
 
     def fake_assert(_vm: object, pkg_name: str, version: str, source_sha: str, channel: str) -> str:
         assertions.append((pkg_name, version, source_sha, channel))
@@ -671,6 +679,7 @@ def test_live_nightly_downgrade_rejects_failed_ordinary_upgrade(monkeypatch: Mon
     monkeypatch.setenv("SMOKE_NIGHTLY_EXPECTED_SOURCE_SHA", "b" * 40)
     monkeypatch.setenv("SMOKE_NIGHTLY_EXPECTED_VERSION", "20260810_2")
     monkeypatch.setattr(repo, "_box_real_varver", lambda _vm: "ce-current")
+    monkeypatch.setattr(repo, "_box_catalog", lambda _vm: "ce-current/amd64")
     monkeypatch.setattr(repo, "poll_catalog_served", lambda *_args: None)
     monkeypatch.setattr(repo, "pin_pages_hosts", lambda *_args: "prior")
     monkeypatch.setattr(repo, "restore_pages_hosts", lambda *_args: None)
@@ -678,7 +687,7 @@ def test_live_nightly_downgrade_rejects_failed_ordinary_upgrade(monkeypatch: Mon
     monkeypatch.setattr(repo, "run_channel_installer", fake_run_channel_installer)
     monkeypatch.setattr(repo, "write_live_repo_conf", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(repo, "assert_live_package", lambda _vm, _name, version, *_args: version)
-    monkeypatch.setattr(repo, "pkg_repo_origin_of", lambda *_args: repo.channel_repo_name("nightly"))
+    monkeypatch.setattr(repo, "pkg_repo_origin_of", lambda *_args: "pfblockerng-nightly-arch")
     monkeypatch.setattr(
         repo,
         "_pkg_retry",
@@ -715,6 +724,7 @@ def test_live_nightly_downgrade_checks_both_provenances(monkeypatch: MonkeyPatch
     monkeypatch.setenv("SMOKE_NIGHTLY_EXPECTED_SOURCE_SHA", "b" * 40)
     monkeypatch.setenv("SMOKE_NIGHTLY_EXPECTED_VERSION", "20260810_2")
     monkeypatch.setattr(repo, "_box_real_varver", lambda _vm: "ce-current")
+    monkeypatch.setattr(repo, "_box_catalog", lambda _vm: "ce-current/amd64")
     monkeypatch.setattr(repo, "poll_catalog_served", lambda *_args: None)
     monkeypatch.setattr(repo, "pin_pages_hosts", lambda *_args: "prior")
     monkeypatch.setattr(repo, "restore_pages_hosts", lambda *_args: None)
@@ -723,7 +733,7 @@ def test_live_nightly_downgrade_checks_both_provenances(monkeypatch: MonkeyPatch
     monkeypatch.setattr(repo, "write_live_repo_conf", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(repo, "assert_live_package", fake_assert)
     monkeypatch.setattr(repo, "pkg_installed_version_of", lambda *_args: "20260810_2")
-    origins = iter([repo.channel_repo_name("nightly"), repo.channel_repo_name("stable")])
+    origins = iter(["pfblockerng-nightly-arch", repo.channel_repo_name("stable")])
     monkeypatch.setattr(repo, "pkg_repo_origin_of", lambda *_args: next(origins))
     monkeypatch.setattr(
         repo,
