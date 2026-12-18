@@ -611,6 +611,25 @@ func (s *Store) ids(prefix string, removed bool) ([]string, error) {
 	return ids, nil
 }
 
+// Entries is how many members each id under prefix holds, the ids marked removed left out, from the index alone. It is a reader:
+// it writes nothing, and an index that cannot be read is an error; a store that does not exist holds none.
+func (s *Store) Entries(prefix string) (map[string]int, error) {
+	entries := map[string]int{}
+	idx, err := s.load()
+	if errors.Is(err, fs.ErrNotExist) {
+		return entries, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for id, e := range idx.Resources {
+		if e != nil && !e.Removed && strings.HasPrefix(id, prefix) {
+			entries[id] = e.Current.Entries
+		}
+	}
+	return entries, nil
+}
+
 func (s *Store) writerEntry(id string) (*entry, *index, error) {
 	if !ValidID(id) {
 		return nil, nil, fmt.Errorf("%w: %q", ErrInvalidID, id)

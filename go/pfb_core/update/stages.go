@@ -45,7 +45,7 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 // (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
 // apply's DNSBLIP sets beside the others), whether an apply is owed since one failed and a firewall reload since one could
 // not be launched (issue #4598: Core owns apply retries), and each feed's failed downloads on the day FailuresDay (local
-// date), which the retry cap ingest.skipFeedLimit is compared with. It holds no setting.
+// date), which the retry cap ingest.skipFeedLimit is compared with, and the Record the metrics read. It holds no setting.
 const updaterStateName = "updater.json"
 
 type updaterState struct {
@@ -56,6 +56,7 @@ type updaterState struct {
 	ReloadOwed       bool              `json:"reloadOwed,omitempty"`
 	FailuresDay      string            `json:"failuresDay,omitempty"`
 	Failures         map[string]int    `json:"failures,omitempty"` // feed name -> failed downloads on FailuresDay
+	Record
 }
 
 // readUpdaterState is the Updater's state in dir; a missing or unreadable one is empty: a change no Update built left its
@@ -187,6 +188,7 @@ func (u *updater) workList() error {
 	}
 	u.state = readUpdaterState(u.stateDir)
 	u.pending = u.state.PendingFeeds
+	u.begin()
 	u.geoMarker = exists(u.db("geoip.update"))
 	u.store = resources.Open(u.loop.ResourceDir)
 	logs := map[string]*io.Writer{"error.log": &u.errors, "extras.log": &u.extrasLog, "ip_parsed_error.log": &u.ipParseLog,
@@ -942,6 +944,9 @@ func (u *updater) applyStage() error {
 	}
 	res, err := apply.ReadResult(result, req)
 	unreadable := err != nil && !errors.Is(err, apply.ErrCut)
+	if !req.PendingOutsideWindow { // saved below, at the settle, or as the Update ends
+		u.state.Open = openFailures(u.issues, res.Failed)
+	}
 	// a failed apply whose result is not whole may have needed a firewall reload it did not launch (ErrCut's lower bounds)
 	blind := exit == apply.Failed && (err != nil || emptyFile(result))
 	// issue #4598: an apply that failed, or whose result cannot be read, is owed until one succeeds, with the firewall reload
