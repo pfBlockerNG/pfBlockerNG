@@ -358,34 +358,11 @@ include_once('head.inc');
 
 // Select field options
 
-// Collect pre/post processing scripts
-$options_script_pre = $options_script_post = array();
-$indexdir = '/usr/local/pkg/pfblockerng/';
+// Collect pre/post processing scripts: the same listing pfb_resolve_list_script() accepts
+// (list_scripts/, plus the legacy package root during the upgrade transition).
 $list_prefix = ($gtype == 'ipv4' || $gtype == 'ipv6') ? 'ip' : 'dnsbl';
-if (is_dir("{$indexdir}")) {
-
-	// List scripts live under list_scripts/; also scan the legacy package root so
-	// a not-yet-migrated custom script still appears during the upgrade transition.
-	$script_dirs = array("{$indexdir}list_scripts", rtrim($indexdir, '/'));
-
-	foreach ($script_dirs as $script_dir) {
-		$list = glob("{$script_dir}/{$list_prefix}_pre_*.{sh,py}", GLOB_BRACE);
-		if (!empty($list)) {
-			foreach ($list as $line) {
-				$file = pathinfo($line, PATHINFO_BASENAME);
-				$options_script_pre[$file] = $file;
-			}
-		}
-
-		$list = glob("{$script_dir}/{$list_prefix}_post_*.{sh,py}", GLOB_BRACE);
-		if (!empty($list)) {
-			foreach ($list as $line) {
-				$file = pathinfo($line, PATHINFO_BASENAME);
-				$options_script_post[$file] = $file;
-			}
-		}
-	}
-}
+$options_script_pre	= pfb_list_scripts($list_prefix, 'pre');
+$options_script_post	= pfb_list_scripts($list_prefix, 'post');
 $options_script_pre		= array_merge(array('' => 'None'), $options_script_pre);
 $script_pre_settings = pfb_category_script_pre_render($list_prefix, $options_script_pre);
 

@@ -33,7 +33,8 @@ function log_error(string $error): void {}
  * @param string $category   Category label (e.g. 'General', 'Packages').
  * @param string $url        Optional URL to link from the notice.
  * @param int    $priority   Notice severity: 0 = informational, 1 = warning, 2 = error.
- * @param bool   $local_only Suppress HA/XMLRPC sync of this notice.
+ * @param bool   $local_only Raise the GUI notice only: when false, the notice is also sent through notify_all_remote()
+ *                           to the configured notification channels (SMTP, Telegram, Pushover, Slack).
  */
 function file_notice(
     string $id,
