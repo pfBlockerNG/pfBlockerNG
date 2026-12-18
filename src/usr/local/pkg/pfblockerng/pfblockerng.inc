@@ -2762,7 +2762,7 @@ function pfb_dnsbl_cidr(string $line): string|false|null {
 // `if (!$lite)` branch. Order is load-bearing: scheme-less '<IP>/<digits>' (a CIDR, never a
 // host) handled first -> userinfo cut -> empty-scheme IP anchor ('://<ip>[:port][^]') -> authority
 // cut (strict mode keeps a numeric host's authority alone) -> scheme strip -> '/'/'#'/'?' truncation ->
-// ';'-truncation -> trailing-port strip -> IPv6-unbracket LAST. A valid CIDR is returned
+// ';' handling -> trailing-port strip -> IPv6-unbracket LAST. A valid CIDR is returned
 // whole (padded octets unpadded, mask canonicalised) for the IP sanitizers; a bad mask or
 // a non-canonical numeric network is a reject. Strict mode (issue #4272) also rejects a domain
 // that had userinfo or that anything but one trailing '/' followed -- with $allow_port, a ':<port>'
@@ -2839,9 +2839,14 @@ function pfb_dnsbl_extract_host(string $line, bool $strict, string $header, stri
 		$line = strstr($line, '?', TRUE);
 	}
 
-	// issue #1237: parse_url()'s scheme-less host:port heuristic (no '//' authority needed)
-	// mis-picked 'host;param:digits' as a hostname, keeping the ';param' remainder in it.
+	// issue #1237: a ';' without a scheme separator is a column or parameter marker ('host;param:80',
+	// 'name;date;tag'): the name in front of it is the row's host. In a row that carried '://' it sits
+	// inside the URL's host, so cutting at it would stage a name the row does not list: a parse error.
 	if (strpos($line, ';') !== FALSE) {
+		if ($pos !== FALSE) {
+			pfb_parse_fail_log($header, $token, $oline, $parse_err, $dnsbl_lineno);
+			return FALSE;
+		}
 		$line = strstr($line, ';', TRUE);
 	}
 
@@ -14778,12 +14783,14 @@ function pfb_strip_trailing_port($line) {
 }
 
 
-// A '://' separates a scheme only when nothing before it is path, query or fragment: the
-// first '://' of a line whose prefix holds none of '/', '?', '#'. FALSE = no scheme separator
+// A '://' separates a scheme only when nothing before it is path, query, fragment, a dotted host,
+// a port, an IPv6 bracket, userinfo or a parameter: the first '://' of a line whose prefix holds
+// none of '/', '?', '#', '.', ':', '[', ']', ';', '@', '=' ('host.example://x' is a host with a
+// stray port separator, not a scheme). FALSE = no scheme separator
 // (an embedded URL such as '?u=http://x' is data of the path/query, not this line's scheme).
 function pfb_dnsbl_scheme_pos(string $line): int|false {
-	$pos = strpos($line, '://');
-	return ($pos !== FALSE && strcspn($line, '/?#') > $pos) ? $pos : FALSE;
+	$pos = strcspn($line, '/?#.:[];@=');
+	return substr($line, $pos, 3) === '://' ? $pos : FALSE;
 }
 
 
@@ -14794,7 +14801,8 @@ function pfb_dnsbl_scheme_pos(string $line): int|false {
 // remainder is FALSE in strict and returned as-is in lenient. $strict === FALSE (lenient, the
 // migrated/legacy default): strip through the separator (permissive: '123://evil.com',
 // mid-token schemes accepted). $strict === TRUE: the text before '://' must match the RFC 3986
-// scheme grammar; a single trailing '/' is normalised away, any other '/' is a real path ->
+// scheme grammar without its '.' (a dotted prefix is a host with a stray separator, never a scheme,
+// and pfb_dnsbl_scheme_pos() already refuses it); a single trailing '/' is normalised away, any other '/' is a real path ->
 // FALSE. FALSE tells the caller to skip + log the line (ADR §2.3/§2.4).
 function pfb_dnsbl_strip_scheme(string $line, bool $strict = FALSE): string|false {
 	$pos = pfb_dnsbl_scheme_pos($line);
@@ -14811,7 +14819,7 @@ function pfb_dnsbl_strip_scheme(string $line, bool $strict = FALSE): string|fals
 		return $strict ? FALSE : $remainder;
 	}
 	if ($strict) {
-		if (!preg_match('/^[a-zA-Z][a-zA-Z0-9+\-.]*$/', substr($line, 0, $pos))) {
+		if (!preg_match('/^[a-zA-Z][a-zA-Z0-9+\-]*$/', substr($line, 0, $pos))) {
 			return FALSE;
 		}
 		// A single trailing '/' is the root path -- normalise it away.
@@ -14824,6 +14832,37 @@ function pfb_dnsbl_strip_scheme(string $line, bool $strict = FALSE): string|fals
 		}
 	}
 	return $remainder;
+}
+
+
+// Hosts-format feed row ('0.0.0.0 ads.example.com'): the text before the first blank is the sink
+// address and is dropped. A blank that comes after a '/', '?' or '#' is inside a URL, not between
+// an address and a name: the row is malformed and is refused (FALSE), never read as its text after
+// the blank.
+function pfb_dnsbl_hosts_prefix_strip(string $line): string|false {
+	$blank = strpos($line, ' ');
+	if ($blank === FALSE) {
+		return $line;
+	}
+	if (strcspn($line, '/?#') < $blank) {
+		return FALSE;
+	}
+	// A dotted or colon-bearing first word is a sink address or nothing: a host name there means
+	// the row is not hosts format, and the text after the blank is not what the row names.
+	$first = substr($line, 0, $blank);
+	if (strpbrk($first, '.:') !== FALSE && !pfb_dnsbl_is_sink_address($first)) {
+		return FALSE;
+	}
+	return trim(substr($line, $blank));
+}
+
+
+// A hosts-format sink address in any spelling the IP-feed rules read: a canonical or zero-padded
+// dotted quad, a short, hex or octal numeric host, an IPv6 literal, each with an optional ':<port>'.
+function pfb_dnsbl_is_sink_address(string $word): bool {
+	$candidate = pfb_strip_trailing_port($word);
+	return is_ipaddrv4($candidate) || is_ipaddrv6($candidate) || pfb_ipv4_unpad($candidate) !== NULL ||
+		(pfb_ipv4_numeric_host($candidate)['ip'] ?? NULL) !== NULL;
 }
 
 
@@ -15109,18 +15148,10 @@ function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, b
 	switch ($csv_type) {
 		case 'pt':
 			if ($csv_count == 8) {
-				if (strpos($csvline[1], ' ') !== FALSE) {
-					$line = str_replace(' ', '', $csvline[1]);
-				} else {
-					$line = $csvline[1];
-				}
+				// The URL field stays as the row lists it: a blank inside it is refused later, never
+				// collapsed into another name.
+				$line = $csvline[1];
 				$csv_found = TRUE;
-			}
-			break;
-		case 'bbc':
-			if ($csv_count == 4) {
-				$line		= $csvline[0];
-				$csv_found	= TRUE;
 			}
 			break;
 		case 'h3x':
@@ -15164,19 +15195,22 @@ function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, b
 		default:
 
 			// Parse Phishtank Feed
-			if (strpos($line, 'phish_id,url,'
-					. 'phish_detail_url') !== FALSE) {
+			if (array_map('trim', $csvline) === array('phish_id', 'url', 'phish_detail_url', 'submission_time',
+					'verified', 'verification_time', 'online', 'target')) {
 				$csv_type = 'pt';
 				return $result('skip');
 			}
 
-			// Parse Bambenek Consulting Feed (issue #1118: guard $csvline[3] -- the
-			// otx/et header lines that reach this sniff are only 3 columns).
-			elseif (strpos($csvline[3] ?? '', 'osint.'
-				. 'bambenekconsulting.com') !== FALSE) {
-				$csv_type	= 'bbc';
-				$line		= $csvline[0];
-				$csv_found	= TRUE;
+			// Parse Bambenek Consulting Feed (issue #1118: guard $csvline[3] -- the otx/et header
+			// lines that reach this sniff are only 3 columns). The feed has no header: each row is
+			// recognised on its own and leaves csv_type empty, so one stray row cannot switch the
+			// format for the rest of the feed; the CSV mode stays on, so in a Bambenek feed a stray row
+			// (two columns, or a description cut at ' #') costs only itself, and in a plain feed a stray first
+			// row costs itself and the row after it.
+			elseif ($csv_count == 4 && preg_match('~^(?:https?://)?[^/?#:\s]+$~iD', $csvline[0]) === 1
+					&& preg_match('~^(?:https?://)?osint\.bambenekconsulting\.com(?::[0-9]+)?(?:[/?#]|$)~iD', $csvline[3]) === 1) {
+				$line = $csvline[0];
+				return $result('use');
 			}
 
 			// Parse Alienvault OTX pulse Feed
@@ -15186,8 +15220,9 @@ function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, b
 				return $result('skip');
 			}
 
-			// Parse Ponomocup Feed
-			elseif (strpos($csvline[0], 'timestamp') !== FALSE) {
+			// Parse Ponomocup Feed. The header is unverified: the feed's source could not be fetched, so this
+			// is the shape the earlier code accepted (nine columns, a 'timestamp' first column).
+			elseif ($csv_count == 9 && strtolower(trim($csvline[0])) === 'timestamp') {
 				$csv_type	= 'pon';
 				return $result('skip');
 			}
@@ -19318,7 +19353,7 @@ function pfb_top1m_parse_source_row(string $line, array $provider): ?string
 		return NULL;
 	}
 	$domain = strtolower($csvline[$domain_col] ?? '');
-	if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9.-]*\.(?:[A-Za-z]{2,}|[Xx][Nn]--[A-Za-z0-9][A-Za-z0-9-]+)$/D', $domain)) {
+	if (str_contains($domain, '..') || !preg_match('/^[A-Za-z0-9][A-Za-z0-9.-]*\.(?:[A-Za-z]{2,}|[Xx][Nn]--[A-Za-z0-9][A-Za-z0-9-]+)$/D', $domain)) {
 		return NULL;
 	}
 	return $domain;
