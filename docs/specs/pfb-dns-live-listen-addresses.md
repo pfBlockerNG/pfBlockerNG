@@ -207,6 +207,10 @@ It compares `pfb_dns_proxy_command_listeners()` (what the rc script asks for) wi
 > automatic restore of the Resolver (owner decision): `pfb_dns_proxy_confirm_started()` no longer takes a deferral argument, a
 > start or restart that does not serve is reported by the startup check and left running, and only the admin turning pfB-DNS off,
 > disabling pfBlockerNG, removing the package or running the setup wizard's reset gives the Resolver back.
+>
+> **Amendment 2026-12-18 (#4707).** `$since` is gone from D5(d) and from the amendments above: no caller passes a gateway log
+> offset to `pfb_dns_proxy_confirm_ready()` or `pfb_dns_proxy_confirm_started()`, because the startup check takes a failed
+> start's reason from the outcome in Core's `GetDNSStatus`, not from the log.
 
 ## Acceptance criteria
 
