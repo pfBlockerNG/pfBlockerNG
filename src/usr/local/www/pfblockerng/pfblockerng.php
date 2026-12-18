@@ -720,8 +720,11 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 	$live_geoip_isos = $pfb['geoip_isos'];
 	// A conversion that died (timeout, kill, reboot) leaves its generations and work folder
 	// behind. The dispatcher lock serializes conversions, so none of these belongs to a live one.
+	// A conversion that died during its swap leaves the swap sentinel; its backups are then the
+	// only last good copy, so they stay until a swap completes.
+	$kinds = is_file("{$live_ccdir}/.pfb_generation_swapping") ? 'new|work' : 'new|old|work';
 	foreach (array_filter(array($live_ccdir, $live_geoip_isos, $output_root)) as $base) {
-		$pattern = '/^' . preg_quote(basename($base), '/') . '\.(new|old|work)\.\d+\.[0-9a-f]{8}$/D';
+		$pattern = '/^' . preg_quote(basename($base), '/') . "\\.({$kinds})\\.\\d+\\.[0-9a-f]{8}$/D";
 		foreach (preg_grep($pattern, @scandir(dirname($base)) ?: array()) as $entry) {
 			$stale = dirname($base) . "/{$entry}";
 			is_dir($stale) && !is_link($stale) ? rmdir_recursive($stale) : unlink_if_exists($stale);
