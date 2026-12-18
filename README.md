@@ -206,6 +206,12 @@ returns `{"status", "output"}`, and `http.get(url, headers = {}, timeout = 30)`
 and `http.post(url, body, headers = {}, timeout = 30)`, which return
 `{"status", "body"}`. Shell (`.sh`) and Python (`.py`) hooks are deprecated:
 they need a `#!` line and the execute bit, and pfBlockerNG provides no Python.
+Every Starlark script, a hook or a list pre or post script, runs in a child that is stopped once it
+holds more than a quarter of the box's physical memory, at most 2 GiB (a sampled threshold, checked
+every few milliseconds, so one large allocation can pass it before the child stops); a list script
+reads at most 128 MiB of input, and `json.decode()` refuses a document of more than 2,000,000 arrays
+and objects or 20,000,000 values (and one nested more than 100 levels). That refusal is an error even when `json.decode()` is given a
+`default=`: the default stands only for text that is not valid JSON.
 
 A shell or Python hook receives what changed in environment variables:
 
