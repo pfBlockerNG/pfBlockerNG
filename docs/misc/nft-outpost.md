@@ -207,7 +207,7 @@ packet of each prefix with the reason, for at most 100 prefixes in a run.
 
 ### The event
 
-- **Time:** the kernel's time of the packet. The kernel gives none for most packets the box itself sends; those get the time they are read,
+- **Time:** the kernel's time of the packet. The kernel gives none in the output and postrouting hooks; those packets get the time they are read,
   which is up to about a second later, as the kernel collects packets before it hands them over.
 - **Interface and direction:** the interface the packet came in on, with `in`; for a packet the box itself sends, the one it
   leaves by, with `out`. A forwarded packet is therefore always `in`, also when the rule is about where it goes. Names are looked up by index and kept for
@@ -240,7 +240,9 @@ changes and tried again each second. The jobs go on.
 ### What the platform must give
 
 - A group that only pfBlockerNG's rules log to and no other process reads: the kernel gives a group to one reader.
-- Rules with the prefix above. Leave out `snaplen`, or set it to at least 256: a smaller one cuts the headers.
+- Rules with the prefix above, in chains of an `ip`, `ip6` or `inet` table. Chains of other families can hand over a frame
+  that does not start at the IP header. Leave out `snaplen`, or set it to at least 256: a smaller one cuts the headers.
+- Interface names of printable ASCII without commas and double quotes. The packets of any other interface make no event.
 - `CAP_NET_ADMIN`, `AF_NETLINK` sockets in the unit's sandbox, and the kernel module `nfnetlink_log`.
 - Core started with `--firewall-events`. Without it Core answers `unavailable`, and the Outpost keeps the newest events and tries again.
 
