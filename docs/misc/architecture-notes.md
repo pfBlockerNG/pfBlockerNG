@@ -1397,7 +1397,8 @@ repositories, `pfblockerng-<channel>` (`<channel>/<varver>/`) and `pfblockerng-<
 (`<channel>/<varver>/<arch>/`), with the same priority. The publisher puts a channel's packages in one
 and keeps the other empty. When a channel starts being built per architecture, the next build appears in
 the second catalogue and reaches a box as an ordinary upgrade, with no bridge version. Both catalogues
-must be published, because pkg installs nothing while a listed one is missing; the one a package left must
+must be published, by a fork or staging site too, because pkg installs nothing while a listed one is
+missing; `notes.json` sits beside the architecture's catalogue in every case. The one a package left must
 hold no copy of it, because pkg stays on the repository an installed package came from while that
 repository still offers it.
 
@@ -1481,7 +1482,8 @@ step below, run by the unowned copy at boot, calls `pkg`. Key properties:
   another repository than `pfblockerng-<channel>`, or its `pfb_build_record` route names
   another catalogue (only the catalogue half is compared, since a slower channel may serve a
   faster channel's build; Nightly skips the route, because one Nightly build serves every
-  catalogue sharing its runtime tuple, #2926), it runs `pkg update -r pfblockerng-<channel>` and a forced,
+  catalogue sharing its runtime tuple, #2926), it runs `pkg update -r` for each repository of the
+  conf (one call each: pkg 1.x uses only the last of several `-r`) and a forced,
   version-qualified install of that repository's newest build. A build added from a file
   (`pkg add`, which pkg reports as `unknown-repository`) is left alone. The install takes no
   `-r`, which would confine the dependencies to our repository (#3484); the exact version

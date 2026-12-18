@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -907,6 +908,41 @@ final class SoftwareUpdateCheckTest extends TestCase
 
 		$this->assertSame(1, $calls, 'tick 2: de-duped, so no second fetch');
 		$this->assertCount(1, $GLOBALS['pfb_test_file_notices'], 'tick 2: still one notice');
+	}
+
+	public static function notesCatalogueProvider(): array
+	{
+		$general = "pfblockerng-edge: {\n  url: \"http://pkg.pfblockerng.com/edge/ce-2.8\",\n}\n";
+		$arch = "pfblockerng-edge-arch: {\n  url: \"http://pkg.pfblockerng.com/edge/ce-2.8/amd64\",\n}\n";
+		return [
+			'both catalogues'      => [$general . $arch, 'https://pkg.pfblockerng.com/edge/ce-2.8/amd64/notes.json'],
+			'the general one only' => [$general, 'https://pkg.pfblockerng.com/edge/ce-2.8/notes.json'],
+		];
+	}
+
+	/** Issue #4836: the publisher keeps the notes beside the architecture's catalogue, whichever one has the package. */
+	#[DataProvider('notesCatalogueProvider')]
+	public function testNotesComeFromTheLastCatalogueOfTheConf(string $conf, string $expected): void
+	{
+		$this->setCheck('on');
+		$confdir = sys_get_temp_dir() . '/pfb_4836_' . uniqid('', TRUE);
+		mkdir($confdir);
+		file_put_contents("{$confdir}/pfblockerng-edge.conf", $conf);
+		$urls = [];
+		$io = ['installed_repo' => 'pfblockerng-edge', 'confdir' => $confdir] + $this->ourBuildIo('3.2.0_1', '3.2.0_9') + [
+			'fetch_notes' => function (string $url) use (&$urls): ?string {
+				$urls[] = $url;
+				return NULL;
+			},
+		];
+		try {
+			pfb_software_update_check(false, $io);
+		} finally {
+			unlink("{$confdir}/pfblockerng-edge.conf");
+			rmdir($confdir);
+		}
+
+		$this->assertSame([$expected], $urls);
 	}
 
 	/**

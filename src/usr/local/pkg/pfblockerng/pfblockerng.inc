@@ -10408,8 +10408,9 @@ function pfb_pkg_read_ok(int $refresh_ret, int $rquery_ret, string $latest): boo
  * The pfBlockerNG repo's latest version of $pkgname: `pkg update -f -r <repo>` (forced
  * refresh of just that repo's catalog DB) then `pkg rquery -r <repo> '%v' <pkgname>`.
  * Reads ONLY the channel's repositories ($reponame, and its -arch when the conf lists it) —
- * never -r pfSense / get_pkg_info (ADR-19 §2 "Read latest"). Picks the newest rquery line with pkg_version_compare(); $out[0] is catalog
- * order, not newest (issue #2379). Returns '' (the caller then serves cache) when:
+ * never -r pfSense / get_pkg_info (ADR-19 §2 "Read latest"). Picks the newest rquery line
+ * with pkg_version_compare(); $out[0] is catalog order, not newest (issue #2379). Returns ''
+ * (the caller then serves cache) when:
  *   - $pkgname/$reponame is empty;
  *   - the pkg subsystem is locked (is_subsystem_dirty('pkg')) — never fight a base update;
  *   - DNS is unavailable (get_dnsavailable()) — never stall on a network read;
@@ -10447,19 +10448,24 @@ function pfb_pkg_latest(string $pkgname, string $reponame, ?bool &$read_ok = nul
 	// -f is required: Pages/file:// catalogs can keep an unchanged mtime/etag (issue #2379).
 	// Each repository the conf lists gets its own two calls: pkg 1.x uses only the last of
 	// several -r (issue #4836). The package may be in one of them only, so one answering
-	// rquery is enough, while any failed refresh leaves the answer unverified.
+	// rquery is enough, while any failed refresh leaves the answer unverified. A refresh that
+	// timeout(1) ended (124, or 137 after its KILL) ends the read: both catalogues are on one
+	// host, and "Check now" has to answer within pfSense's 180 s web server limit.
 	// pfb_pkg_exec() clears its $out at entry, so the two calls share one buffer; only the
 	// two return codes have to be kept apart.
 	$refresh_ret = 0;
 	$ret = -1;
 	$versions = array();
-	$names = array_keys(pfb_software_repo_urls($reponame, $confdir)) ?: [$reponame];
-	foreach ($names as $name) {
+	$names = array_keys(pfb_software_repo_urls($reponame, $confdir));
+	foreach (array_unique([$reponame, ...$names]) as $name) {
 		$repo = escapeshellarg($name);
 		$out = array();
 		$rc = -1;
 		pfb_pkg_exec("{$tmo}{$bin} update -f -r {$repo} 2>/dev/null", $out, $rc);
-		$refresh_ret = ($refresh_ret === 0) ? $rc : $refresh_ret;
+		$refresh_ret = $refresh_ret ?: $rc;
+		if ($rc >= 124) {
+			break;
+		}
 		pfb_pkg_exec("{$tmo}{$bin} rquery -r {$repo} '%v' " . escapeshellarg($pkgname) . ' 2>/dev/null', $out, $rc);
 		if ($rc === 0) {
 			$ret = 0;
@@ -10670,26 +10676,11 @@ function pfb_software_notice_text(string $latest, ?string $channel, ?string $not
 }
 
 /*
- * The notice for $latest, with the notes of whichever of the channel's catalogues has them:
- * the version offered may come from either one (issue #4836), and its notes sit beside it.
- */
-function pfb_software_notice(string $latest, ?string $channel, array $repo_urls, callable $fetch): string {
-	foreach ($repo_urls ?: [''] as $url) {
-		$notes = $fetch(pfb_software_notes_url($url));
-		$text = pfb_software_notice_text($latest, $channel, is_string($notes) ? $notes : null);
-		if (str_contains($text, "\n")) {
-			break;
-		}
-	}
-	return $text;
-}
-
-/*
  * The cron-driven software-update check (ADR-19 §2 "Background check").
  *
  * Order is deliberate:
  *   1. Resolve installed name + version. These can be injected for unit tests via
- *      $io ['installed_name','installed','installed_repo','latest','notes','fetch_notes'];
+ *      $io ['installed_name','installed','installed_repo','latest','notes','fetch_notes','confdir'];
  *      absent keys fall through to the live pfb_pkg_*() shellout.
  *   2. PROVENANCE GATE FIRST: gate on pfb_software_provenance_ok() — the SAME predicate
  *      that decides whether the Software PAGE is displayable (our-repo install, honouring
@@ -10847,13 +10838,18 @@ function pfb_software_update_check(bool $force = FALSE, ?array $io = null, ?bool
 
 	if (pfb_should_notify($installed, $latest, $last_notified, $enabled)) {
 		if (array_key_exists('notes', $io)) {
-			$notice = pfb_software_notice_text($latest, $channel, is_string($io['notes']) ? $io['notes'] : null);
+			$notes = is_string($io['notes']) ? $io['notes'] : null;
 		} elseif ($io === array() || isset($io['fetch_notes'])) {
-			$notice = pfb_software_notice($latest, $channel, pfb_software_repo_urls($repo), $io['fetch_notes'] ?? 'pfb_software_fetch_notes');
+			// The last catalogue of the conf: the publisher keeps the notes beside the architecture's
+			// whichever of the two has the package (issue #4836).
+			$urls = pfb_software_repo_urls($repo, $io['confdir'] ?? '/usr/local/etc/pkg/repos');
+			$fetch = $io['fetch_notes'] ?? 'pfb_software_fetch_notes';
+			$fetched = $fetch(pfb_software_notes_url(end($urls) ?: ''));
+			$notes = is_string($fetched) ? $fetched : null;
 		} else {
-			$notice = pfb_software_notice_text($latest, $channel, null);
+			$notes = null;
 		}
-		file_notice('pfBlockerNG', $notice, 'pfBlockerNG', '/pfblockerng/pfblockerng_software.php', 1);
+		file_notice('pfBlockerNG', pfb_software_notice_text($latest, $channel, $notes), 'pfBlockerNG', '/pfblockerng/pfblockerng_software.php', 1);
 		$cache['last_notified'] = $latest;
 	}
 

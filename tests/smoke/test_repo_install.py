@@ -1692,6 +1692,14 @@ EOL_REPO_ROOT = "/tmp/pfb_eol_repo"
 # --------------------------------------------------------------------------- #
 
 
+_EMIT_EMPTY_CATALOGUE = """
+import importlib, pathlib, sys
+script, root = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+sys.path.insert(0, str(script.parent))
+importlib.import_module(script.stem)._emit_catalog_from_paths(root / sys.argv[3], [], root=root)
+"""
+
+
 def build_repo_via_portable_named(
     vm: SmokeVM,
     pkg_files: list[Path],
@@ -1715,22 +1723,10 @@ def build_repo_via_portable_named(
     for pkg in pkg_files:
         (in_dir / pkg.name).write_bytes(pkg.read_bytes())
 
-    proc = subprocess.run(
-        [
-            sys.executable,
-            str(BUILD_REPO_PORTABLE),
-            "--in",
-            str(in_dir),
-            "--out",
-            str(out_dir),
-            "--catalog-name",
-            catalog_name,
-        ],
-        capture_output=True,
-        text=True,
-        timeout=180.0,
-        check=False,
-    )
+    command = [str(BUILD_REPO_PORTABLE), "--in", str(in_dir), "--out", str(out_dir), "--catalog-name", catalog_name]
+    if not pkg_files:  # the CLI takes an empty folder for a mistake
+        command = ["-c", _EMIT_EMPTY_CATALOGUE, str(BUILD_REPO_PORTABLE), str(out_dir), catalog_name]
+    proc = subprocess.run([sys.executable, *command], capture_output=True, text=True, timeout=180.0, check=False)
     if proc.returncode != 0:
         raise RuntimeError(
             f"build-repo-portable.py --catalog-name {catalog_name} failed: "
@@ -2610,14 +2606,12 @@ def ship_channel_catalogues(
     vm: SmokeVM, packages: list[Path], tmp_path: Path, *, channel: str, guest_root: str, per_arch: bool = False
 ) -> None:
     """Serve both catalogues the channel's conf lists (#4836): ``packages`` in the general one, or in the
-    architecture's with ``per_arch``. The generator refuses an empty folder, so the other catalogue holds the same
-    build under a name nothing installs."""
-    filler = rename_pkg(packages[0], "pfb-smoke-other-package", tmp_path / "filler")
+    architecture's with ``per_arch``. The other one is empty, as the publisher leaves it."""
     catalog = _box_catalog(vm)
     # The general folder first: shipping it clears it, and the architecture's lies inside.
     for name, served in (
-        (_box_real_varver(vm), [filler] if per_arch else packages),
-        (catalog, packages if per_arch else [filler]),
+        (_box_real_varver(vm), [] if per_arch else packages),
+        (catalog, packages if per_arch else []),
     ):
         build_repo_via_portable_named(
             vm, served, tmp_path / name.replace("/", "_"), catalog_name=f"{channel}/{name}", guest_root=guest_root
@@ -3002,14 +2996,19 @@ def channel_catalogs(repo_vm: SmokeVM, tmp_path_factory: pytest.TempPathFactory)
 
 
 @pytest.mark.timeout(1800)  # two forged builds, four catalogues, install.sh and an upgrade.
-def test_an_upgrade_follows_the_package_into_the_architecture_catalogue(repo_vm: SmokeVM, tmp_path: Path) -> None:
-    """Issue #4836: builds move from the general catalogue to the architecture's without a bridge version.
+@pytest.mark.parametrize(("channel", "from_arch"), [("stable", False), ("nightly", True)])
+def test_an_upgrade_follows_the_package_into_the_other_catalogue(
+    repo_vm: SmokeVM, tmp_path: Path, channel: str, from_arch: bool
+) -> None:
+    """Issue #4836: builds move between the channel's two catalogues without a bridge version.
 
-    Given a box on Stable that installed a build from the general catalogue,
-    When the next build is published only in the architecture's catalogue and an ordinary
+    Given a box that installed a build from one catalogue of its channel,
+    When the next build is published only in the other, the first is empty and an ordinary
       ``pkg upgrade`` runs,
-    Then the box has the new build, from the architecture's repository, and its conf is unchanged.
+    Then the box has the new build, from the other repository, and its conf is unchanged.
     """
+    general, arch = channel_repo_name(channel), f"{channel_repo_name(channel)}-arch"
+    before, after = (arch, general) if from_arch else (general, arch)
     pkg = os.environ.get("SMOKE_PKG")
     assert pkg and Path(pkg).is_file(), "SMOKE_PKG not set / not a file"  # repo_vm already gated this
     root = f"{GUEST_SPIKE_DIR}/arch_switch"
@@ -3019,16 +3018,18 @@ def test_an_upgrade_follows_the_package_into_the_architecture_catalogue(repo_vm:
     deps = _smoke_dep_pkg_paths()
     reset_channel_subscription(repo_vm)
     try:
-        ship_channel_catalogues(repo_vm, [builds[old], *deps], tmp_path / "before", channel="stable", guest_root=root)
-        installer = run_channel_installer(repo_vm, "stable", f"file://{root}", tmp_path)
+        ship_channel_catalogues(
+            repo_vm, [builds[old], *deps], tmp_path / "before", channel=channel, guest_root=root, per_arch=from_arch
+        )
+        installer = run_channel_installer(repo_vm, channel, f"file://{root}", tmp_path)
         assert installer.returncode == 0, f"stdout:\n{installer.stdout}\nstderr:\n{installer.stderr}"
         assert pkg_installed_version_of(repo_vm, CANONICAL_PKG_NAME) == old
-        assert pkg_repo_origin_of(repo_vm, CANONICAL_PKG_NAME) == "pfblockerng-stable"
-        conf_path = f"{PKG_REPOS_DIR}/{channel_conf_name('stable')}"
+        assert pkg_repo_origin_of(repo_vm, CANONICAL_PKG_NAME) == before
+        conf_path = f"{PKG_REPOS_DIR}/{channel_conf_name(channel)}"
         conf = _ssh_check(repo_vm, "/bin/cat", conf_path).stdout
 
         ship_channel_catalogues(
-            repo_vm, [builds[new], *deps], tmp_path / "after", channel="stable", guest_root=root, per_arch=True
+            repo_vm, [builds[new], *deps], tmp_path / "after", channel=channel, guest_root=root, per_arch=not from_arch
         )
         pkg_update(repo_vm)
         upgrade = _pkg_retry(
@@ -3037,7 +3038,7 @@ def test_an_upgrade_follows_the_package_into_the_architecture_catalogue(repo_vm:
 
         assert upgrade.returncode == 0, f"stdout:\n{upgrade.stdout}\nstderr:\n{upgrade.stderr}"
         assert pkg_installed_version_of(repo_vm, CANONICAL_PKG_NAME) == new, upgrade.stdout
-        assert pkg_repo_origin_of(repo_vm, CANONICAL_PKG_NAME) == "pfblockerng-stable-arch"
+        assert pkg_repo_origin_of(repo_vm, CANONICAL_PKG_NAME) == after
         assert _ssh_check(repo_vm, "/bin/cat", conf_path).stdout == conf
     finally:
         reset_channel_subscription(repo_vm)

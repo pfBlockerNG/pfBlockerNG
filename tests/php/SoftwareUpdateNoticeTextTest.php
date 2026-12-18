@@ -18,7 +18,6 @@ use PHPUnit\Framework\TestCase;
  * line as a literal.
  */
 #[CoversFunction('pfb_software_repo_urls')]
-#[CoversFunction('pfb_software_notice')]
 #[CoversFunction('pfb_software_notes_url')]
 #[CoversFunction('pfb_software_notice_text')]
 final class SoftwareUpdateNoticeTextTest extends TestCase
@@ -131,42 +130,6 @@ final class SoftwareUpdateNoticeTextTest extends TestCase
 		file_put_contents($this->dir . '/pfblockerng-stable.conf', self::confBody('pfblockerng-stable', 'http://pkg.pfblockerng.com/stable/ce-2.8'));
 
 		$this->assertSame(['pfblockerng-stable' => 'http://pkg.pfblockerng.com/stable/ce-2.8'], pfb_software_repo_urls('pfblockerng-stable', $this->dir));
-	}
-
-	public static function noticeCatalogueProvider(): array
-	{
-		$notes = self::json(self::releaseDoc());
-		$older = self::json(self::releaseDoc(['version' => '3.3.13']));
-		$general = 'https://pkg.pfblockerng.com/stable/ce-2.8/notes.json';
-		$arch = 'https://pkg.pfblockerng.com/stable/ce-2.8/amd64/notes.json';
-		return [
-			'notes in the general catalogue'                     => [[$general => $notes], [$general], true],
-			'notes in the architecture catalogue'                => [[$arch => $notes], [$general, $arch], true],
-			'the general catalogue still has the previous notes' => [[$general => $older, $arch => $notes], [$general, $arch], true],
-			'no notes for this version'                          => [[$general => $older], [$general, $arch], false],
-		];
-	}
-
-	/** Issue #4836: the version offered may come from either catalogue, and its notes sit beside it. */
-	#[DataProvider('noticeCatalogueProvider')]
-	public function testNoticeUsesTheNotesOfTheCatalogueThatHasThem(array $published, array $fetched, bool $enriched): void
-	{
-		$calls = [];
-		$fetch = function (string $url) use (&$calls, $published): ?string {
-			$calls[] = $url;
-			return $published[$url] ?? null;
-		};
-
-		$text = pfb_software_notice('3.3.14', 'stable', [
-			'pfblockerng-stable'      => 'http://pkg.pfblockerng.com/stable/ce-2.8',
-			'pfblockerng-stable-arch' => 'http://pkg.pfblockerng.com/stable/ce-2.8/amd64',
-		], $fetch);
-
-		$this->assertSame($fetched, $calls);
-		$this->assertSame(
-			$enriched ? implode("\n", [self::BASE, "What's new:", '- Fixed DNSBL reload', self::RELEASE_LINK]) : self::BASE,
-			$text
-		);
 	}
 
 	public function testTraversalRepoNameNeverReadsOutsideTheReposDir(): void

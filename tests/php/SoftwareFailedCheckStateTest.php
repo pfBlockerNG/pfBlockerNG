@@ -229,7 +229,7 @@ final class SoftwareFailedCheckStateTest extends TestCase
 			'the untouched default double, never a real pkg(8), must be what actually received the query');
 	}
 
-	/** @return array<string, array{list<string>, array<string, string>, string, bool}> */
+	/** @return array<string, array{array<string, int>, array<string, string>, string, bool}> */
 	public static function twoCatalogueProvider(): array
 	{
 		$general = 'pfblockerng-nightly';
@@ -239,8 +239,11 @@ final class SoftwareFailedCheckStateTest extends TestCase
 			'only the general catalogue has it'      => [[], [$general => '1.0'], '1.0', TRUE],
 			'both have it: the newest'               => [[], [$general => '1.0', $arch => '2.0'], '2.0', TRUE],
 			'neither has it'                         => [[], [], '', FALSE],
-			'the first refresh fails'                => [[$general], [$arch => '2.0'], '2.0', FALSE],
-			'the second refresh fails'               => [[$arch], [$general => '1.0'], '1.0', FALSE],
+			'the first refresh fails'                => [[$general => 1], [$arch => '2.0'], '2.0', FALSE],
+			'the second refresh fails'               => [[$arch => 1], [$general => '1.0'], '1.0', FALSE],
+			// timeout(1) exits 124: the page waits for all of it, so a dead mirror gets one wait.
+			'the first refresh times out'            => [[$general => 124], [$arch => '2.0'], '', FALSE],
+			'the second refresh times out'           => [[$arch => 124], [$general => '1.0'], '1.0', FALSE],
 		];
 	}
 
@@ -250,16 +253,29 @@ final class SoftwareFailedCheckStateTest extends TestCase
 	 * a call that names two.
 	 */
 	#[DataProvider('twoCatalogueProvider')]
-	public function testPkgLatestReadsBothCataloguesOfTheChannel(array $unreachable, array $offers, string $expected, bool $ok): void
+	public function testPkgLatestReadsBothCataloguesOfTheChannel(array $refreshRc, array $offers, string $expected, bool $ok): void
 	{
 		$conf = '';
 		foreach (['pfblockerng-nightly', 'pfblockerng-nightly-arch'] as $repo) {
 			$conf .= "{$repo}: {\n  url: \"file:///x/{$repo}\",\n}\n";
 		}
+		$this->assertPkgLatest($conf, $refreshRc, $offers, $expected, $ok);
+	}
+
+	/** A hand-edited conf may put another key before the url; the general catalogue is read all the same. */
+	public function testPkgLatestReadsTheGeneralCatalogueOfAHandEditedConf(): void
+	{
+		$conf = "pfblockerng-nightly: {\n  enabled: yes,\n  url: \"file:///x/a\",\n}\n"
+			. "pfblockerng-nightly-arch: {\n  url: \"file:///x/b\",\n}\n";
+		$this->assertPkgLatest($conf, [], ['pfblockerng-nightly' => '1.0'], '1.0', TRUE);
+	}
+
+	private function assertPkgLatest(string $conf, array $refreshRc, array $offers, string $expected, bool $ok): void
+	{
 		file_put_contents("{$this->dbdir}/pfblockerng-nightly.conf", $conf);
 		$script = "#!/bin/sh\ncase \"\$*\" in\n*' -r '*' -r '*) exit 9 ;;\n";
-		foreach ($unreachable as $repo) {
-			$script .= "\"update -f -r {$repo}\") exit 1 ;;\n";
+		foreach ($refreshRc as $repo => $rc) {
+			$script .= "\"update -f -r {$repo}\") exit {$rc} ;;\n";
 		}
 		$script .= "update*) exit 0 ;;\n";
 		foreach ($offers as $repo => $version) {

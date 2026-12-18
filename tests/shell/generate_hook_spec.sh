@@ -1049,7 +1049,7 @@ RELEASELEAF
     End
 End
 
-Describe 'generate hook — a foreign Nightly url names the Nightly shape'
+Describe 'generate hook — a foreign Nightly url names the expected shape'
     setup() {
         _fn_dir="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/gen_foreignnightly.XXXXXX")"
         _make_box "${_fn_dir}" "pfSense" "2.8.1"

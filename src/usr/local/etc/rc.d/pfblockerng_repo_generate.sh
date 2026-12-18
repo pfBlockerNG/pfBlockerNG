@@ -56,9 +56,8 @@
 # scripts/build-repo-portable.py exactly, including that strip: a live box's
 # /etc/version can carry a pre-release suffix the matrix's version never does
 # (issue #1786), and the producers strip it identically so a pre-release box and
-# the publisher agree on one catalog dir (issue #1965). Arch-less since issue #1806 (NO_ARCH) — the catalog
-# no longer has a per-arch leaf, so detection no longer calls `pkg` (it used to
-# read `pkg config abi` only to derive that leaf); only the restore step does.
+# the publisher agree on one catalog dir (issue #1965). The architecture comes
+# from `uname -p`; only the restore step calls `pkg`.
 #
 # The emitted conf body is BYTE-IDENTICAL to `build-repo.sh --print-conf` and
 # `build-repo-portable.py --print-conf` (pinned by tests/test_repo_conf_generators.py).
@@ -550,7 +549,7 @@ _restore_spawn() {
     # script's output would wait for the repair after all.
     (
         exec </dev/null >>"${PFB_REPAIR_LOG}" 2>&1
-        _restore_package "${_rs_channel}" "${_REGEN_CATALOG%%/*}"
+        _restore_package "${_rs_channel}" "${_REGEN_CATALOG}"
     ) &
     # Tests only: wait for the repair to finish.
     [ "${PFB_REPAIR_WAIT:-0}" != 1 ] || wait

@@ -576,9 +576,10 @@ pfb_channel_install() {
     # ANYWHERE in the candidate: extraction and validation are ONE operation. The
     # candidate must carry one url key, or two on a box whose architecture has a
     # catalogue of its own (issue #4836), and each line must be canonically formed —
-    # `url: "<value>",` and nothing else — or the run stops before the probe. Otherwise a quote or newline smuggled through PFB_BASE_URL makes the
-    # probe fetch a truncated/foreign URL, and a commented or extra url line could
-    # satisfy a grep-anywhere check while the real value points elsewhere.
+    # `url: "<value>",` and nothing else — or the run stops before the probe.
+    # Otherwise a quote or newline smuggled through PFB_BASE_URL makes the probe fetch
+    # a truncated/foreign URL, and a commented or extra url line could satisfy a
+    # grep-anywhere check while the real value points elsewhere.
     _url_keys="$(grep -c '^[[:space:]]*url[[:space:]]*:' "${_candidate}" 2>/dev/null || true)"
     case "${_url_keys}" in '' | *[!0-9]*) _url_keys=0 ;; esac
     _urls="$(sed -n 's/^[[:space:]]*url:[[:space:]]*"\([^"]*\)",[[:space:]]*$/\1/p' "${_candidate}" 2>/dev/null)"
@@ -600,18 +601,14 @@ pfb_channel_install() {
     esac
     # The value must be plain catalogue coordinates: no control characters (a
     # double quote is already impossible in the extracted value) and exactly the
-    # <varver> path segment after the channel. The second url, when there is one, is
-    # the first plus an architecture.
+    # <varver> path segment after the channel. The hook builds the second url, when
+    # there is one, from the same value.
     if printf '%s' "${_catalog_url}" | grep -q '[[:cntrl:]]'; then
         die 4 "the candidate conf's url value carries control characters — refusing to probe or activate"
     fi
     _catalog_leaf="${_catalog_url#"${PFB_BASE_URL%/}/${PFB_CHANNEL}/"}"
     case "${_catalog_leaf}" in
         '' | */*) die 4 "the candidate conf's url value is not <base>/<channel>/<varver> ('${_catalog_url}') — refusing to probe or activate" ;;
-    esac
-    case "${_arch_url}" in
-        '' | "${_catalog_url}/amd64" | "${_catalog_url}/aarch64") ;;
-        *) die 4 "the candidate conf's second url value is not ${_catalog_url}/<arch> ('${_arch_url}') — refusing to probe or activate" ;;
     esac
     # The URL must be byte-identical to what pkg(8) reads back out of the activated
     # conf: UCL — pkg's conf grammar — expands `$IDENT`/`${...}` references and a
@@ -623,9 +620,10 @@ pfb_channel_install() {
     fi
     # 3b. Probe the catalogues BEFORE activating anything (issue #2926): every URL the
     #    candidate names must actually serve a catalogue, so <url>/meta.conf has to
-    #    answer — pkg installs nothing while one listed catalogue is missing. timeout(1) owns the hard wall-clock cap; fetch's `-T` remains the
-    #    per-operation stall cap. The body is discarded, and `-A` prevents the
-    #    redirected-not-found behavior that option exists to reject.
+    #    answer — pkg installs nothing while one listed catalogue is missing. timeout(1)
+    #    owns the hard wall-clock cap; fetch's `-T` remains the per-operation stall cap.
+    #    The body is discarded, and `-A` prevents the redirected-not-found behavior that
+    #    option exists to reject.
     #    On failure NOTHING is activated: no pkg call is made, a fresh box keeps no
     #    conf, and an existing conf — never touched by this run — survives
     #    byte-identical.
