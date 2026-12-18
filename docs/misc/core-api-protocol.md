@@ -487,8 +487,10 @@ pfb-core --check-settings [--current-settings PATH] < document
   when nothing can fill it yet (no country data, no DNSBL build, an empty list). When two groups take one id, it is named once, for
   the set Core builds itself, else for the first group; until that set has its data, an Update may publish the configured
   group under the id, with that group's action. So a platform that declares its sets from this list must always pass
-  `--current-settings`, a file holding `{}` while it has no settings in force: the rules of a write refuse a group under such a
-  name. CrowdSec's sets are not named. A document that does not pass has `"sets": []`.
+  `--current-settings`, a file holding `{}` while it has no settings in force: the rules of a write refuse to add a group
+  under such a name. With every document it puts in force, an imported or restored one included, checked against the one before it,
+  from `{}` on, no such group can be in force. A group already in force is accepted, so a platform that took its first
+  settings without this check has no such guarantee. CrowdSec's sets are not named. A document that does not pass has `"sets": []`.
 - **Exit status.** 0 when Core would load the document, and with `--current-settings` a write would take what it adds; 1 when
   not; 2 for a usage error (any other flag or an argument), input that is not such an object (nothing on stdout, the reason on
   stderr; nothing is read past the refused value), settings in force that cannot be read or that Core would not load (likewise),

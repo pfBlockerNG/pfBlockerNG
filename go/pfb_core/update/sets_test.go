@@ -83,7 +83,7 @@ func (fx *loopFixture) everySetKind(t *testing.T) {
 		case "pfB_Europe": // no IPv6 country
 			g["action"], g["listClass"], g["countriesV4"] = "Alias_Match", "match", codes([]string{"FR"})
 		case "pfB_Asia":
-			g["listClass"], g["countriesV4"] = "deny", codes([]string{"JP"}) // Disabled
+			g["action"], g["listClass"], g["countriesV4"] = "Disabled", "deny", codes([]string{"JP"})
 		case "pfB_Oceania":
 			g["action"], g["countriesV4"] = "Deny_Both", codes([]string{"AU"}) // of no list class
 		}
@@ -147,6 +147,9 @@ func TestAnUpdateWithoutDataPublishesOnlySetsNamed(t *testing.T) {
 				published = append(published, id(s))
 				// a group that takes the id of a set whose data is not there yet stands in for it, with its own action
 				standsIn := id(s) == "ip-set/Africa/ipv4" || id(s) == "ip-set/DNSBLIP/ipv4" && tc.scope == "ip"
+				if want := id(s) + " permit [egress ingress]"; standsIn && s != want {
+					t.Errorf("the Update publishes %q for the group that stands in, want %q", s, want)
+				}
 				if !slices.Contains(ids, id(s)) || !standsIn && !slices.Contains(named, s) {
 					t.Errorf("the Update publishes %q, which is not named:\n%s", s, strings.Join(named, "\n"))
 				}

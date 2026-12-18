@@ -117,7 +117,8 @@ func TestCheckSettingsNamesOnlyTheSetsAnUpdatePublishes(t *testing.T) {
 		{"DNSBLIP with pfB-DNS off", `{` + strings.Replace(dnsblipOn, `"pfbDnsEnabled":true`, `"pfbDnsEnabled":false`, 1) + `}`, nil},
 		{"a continent with countries in one family", `{` + geoipDocument(map[string]string{"Asia": `"action":"Alias_Native","listClass":"native","countriesV6":[{"code":"JP"}]`}) + `}`,
 			[]string{"ip-set/Asia/ipv6 alias_only"}},
-		{"a Disabled continent, and one of no list class", `{` + geoipDocument(map[string]string{"Asia": `"listClass":"deny","countriesV4":[{"code":"JP"}]`,
+		{"a Disabled continent, one without an action and one of no list class", `{` + geoipDocument(map[string]string{
+			"Asia": `"action":"Disabled","listClass":"deny","countriesV4":[{"code":"JP"}]`, "Europe": `"listClass":"deny","countriesV4":[{"code":"FR"}]`,
 			"Africa": `"action":"Deny_Both","countriesV4":[{"code":"ZA"}]`}) + `}`, nil},
 		{"a name a load cleans", groups(ipGroupWith("a b-c", "Deny_Both", "deny")), []string{"ip-set/abc/ipv4 deny"}},
 		{"a name a load leaves out", groups(ipGroupWith("!!!", "Deny_Both", "deny"), ipGroupWith("B", "Deny_Both", "deny")), []string{"ip-set/B/ipv4 deny"}},

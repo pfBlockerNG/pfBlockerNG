@@ -161,9 +161,9 @@ func readDocument(schema Schema, projections, stored map[string]map[string]json.
 
 // Check is a load's verdict on projections, a candidate for a backend's whole document, with no backend or Store (#4548):
 // every field at fault, then each projection schema does not know (none: a load accepts it), and the faults that load would
-// notify, the values it leaves out. The values are what that load would hold, secrets in clear, when no field is at fault
-// (#4839). With current, the document in force, which a load accepts (nil: none), what projections add to it or change in it
-// is held to a save's rules (#4752).
+// notify, the values it leaves out. The values are read whatever the verdict, secrets in clear, and are what that load
+// would hold only when no field is at fault (#4839). With current, the document in force, which a load accepts (nil: none),
+// what projections add to it or change in it is held to a save's rules (#4752).
 func Check(schema Schema, projections, current map[string]map[string]json.RawMessage) (errs []FieldError, faults []string,
 	values map[string]map[string]any) {
 	stored, inForce := projections, map[string]map[string]any(nil)
