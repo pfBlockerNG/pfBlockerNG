@@ -266,6 +266,8 @@ func TestLiveNftables(t *testing.T) {
 	nftRun(t, nftPath, "delete table inet andaru\n")
 	change("replace", "v4", "203.0.113.8\n", "203.0.113.8\n")
 	countsAre(map[string]link.TableCount{"v4": {N: 1, Exists: false}, "v6": {N: 0, Exists: false}})
+
+	liveEvents(t, nftPath)
 }
 
 // nftInput runs nft -f - on script.
