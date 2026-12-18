@@ -8342,8 +8342,9 @@ function pfb_psl_suffix_rules(?string $psl_file = NULL, ?bool $include_private =
 			}
 		}
 		if (empty($found['ICANN'])) {
+			$why = $lines === FALSE ? 'cannot read the Public Suffix List' : 'the Public Suffix List has no ICANN section';
 			pfb_logger("
-[pfb_psl_suffix_rules] cannot read the Public Suffix List [ {$psl_file} ]
+[pfb_psl_suffix_rules] {$why} [ {$psl_file} ]
 ", 2);
 			$sections[$psl_file] = NULL;
 		} else {
@@ -8358,9 +8359,25 @@ function pfb_psl_suffix_rules(?string $psl_file = NULL, ?bool $include_private =
 }
 
 /**
+ * $name as the Public Suffix List spells its rules: no trailing dot, lower case, and a Unicode name in punycode (converted as
+ * PFB_FILTER_DOMAIN validates). NULL when the name has no punycode form.
+ */
+function pfb_psl_rule_name(string $name): ?string
+{
+	$name = rtrim($name, '.');
+	if (preg_match('/[^\x00-\x7F]/', $name)) {
+		$name = idn_to_ascii($name, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+		if ($name === FALSE || $name === '') {
+			return NULL;
+		}
+	}
+	return strtolower($name);
+}
+
+/**
  * Whether $name is a public suffix under pfb_psl_suffix_rules() (same $psl_file and $include_private): an exact rule names
  * it, or a wildcard rule ('*.' + its parent) covers it and no exception rule ('!' + name) lifts it. NULL when the list
- * cannot be read.
+ * cannot be read or $name has no punycode form (pfb_psl_rule_name()): a name that cannot be checked is never "not a suffix".
  */
 function pfb_psl_is_public_suffix(string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): ?bool
 {
@@ -8369,15 +8386,11 @@ function pfb_psl_is_public_suffix(string $name, ?string $psl_file = NULL, ?bool 
 		return NULL;
 	}
 
-	$name = rtrim($name, '.');
-	if (preg_match('/[^\x00-\x7F]/', $name)) {
-		// The list holds IDN rules in punycode: convert as PFB_FILTER_DOMAIN validates.
-		$name = idn_to_ascii($name, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
-		if ($name === FALSE || $name === '') {
-			return FALSE;
-		}
+	$name = pfb_psl_rule_name($name);
+	if ($name === NULL) {
+		pfb_logger("\n[pfb_psl_is_public_suffix] a name with no punycode form cannot be checked\n", 2);
+		return NULL;
 	}
-	$name = strtolower($name);
 	if (isset($set[$name])) {
 		return TRUE;
 	}
@@ -8387,15 +8400,21 @@ function pfb_psl_is_public_suffix(string $name, ?string $psl_file = NULL, ?bool 
 
 /**
  * Whether a wildcard whitelist entry for $name ('.' + $name, which covers the name and everything under it) would cover
- * a whole public suffix: TRUE when $name has no dot or is a public suffix (pfb_psl_is_public_suffix()), NULL when it has a
- * dot and the list cannot be read.
+ * a whole public suffix: TRUE when $name has no dot, is a public suffix (pfb_psl_is_public_suffix()), or is the parent of
+ * a wildcard rule ('*.' + $name: every name one label under it is a public suffix); NULL when it has a dot and cannot be
+ * checked (the list cannot be read, or the name has no punycode form).
  */
 function pfb_alerts_wildcard_covers_suffix(string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): ?bool
 {
 	if (!str_contains(rtrim($name, '.'), '.')) {
 		return TRUE;
 	}
-	return pfb_psl_is_public_suffix($name, $psl_file, $include_private);
+	$suffix = pfb_psl_is_public_suffix($name, $psl_file, $include_private);
+	if ($suffix !== FALSE) {
+		return $suffix;
+	}
+	$set = pfb_psl_suffix_rules($psl_file, $include_private);
+	return isset($set['*.' . pfb_psl_rule_name($name)]);
 }
 
 /**
