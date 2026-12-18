@@ -43,9 +43,16 @@ $options_syncscope		= [ 'policy' => 'Policy and lists (local settings stay local
 // defined on every request path. Initialise it once.
 $input_errors = array();
 
+// Saving the targets and scope needs core's HA Sync privilege, as pfSense requires for its own XMLRPC
+// sync targets. isAllowedPage() honours admin and page-all (see pfblockerng_software.php).
+$pfb_sync_may_save = isAllowedPage('system_hasync.php');
+
 // Validate input fields and save
 if ($_POST) {
-	if (isset($_POST['save'])) {
+	if (!$pfb_sync_may_save) {
+		$input_errors[] = gettext('Saving the Sync settings requires the System: High Availability Sync privilege.');
+	}
+	elseif (isset($_POST['save'])) {
 
 		// Validate varsynctimeout. Default 150 and max at 5000
 		$_POST['varsynctimeout'] = min(5000, pfb_filter($_POST['varsynctimeout'], PFB_FILTER_NUM, 'Sync', 150));
@@ -201,6 +208,13 @@ pfb_software_add_tab($tab_array);
 display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
 
+// A viewer refused core's HA Sync privilege can open this page but not save it; say so before a
+// Save is refused, and name the privilege an administrator grants to restore it.
+if (!$pfb_sync_may_save) {
+	print_info_box(gettext('<p><strong>These settings cannot be saved with your current privileges.</strong></p>'
+		. '<p>Saving the Sync page requires the <strong>WebCfg - System: High Availability Sync</strong> privilege. An administrator can grant it under <strong>System &gt; User Manager</strong>.</p>'), 'warning');
+}
+
 // foreign key: hasync/synchronizerules is a pfSense core key, not in registry
 if (pfblockerng_sync_dnsblip_mismatch($pconfig['syncscope'], $pconfig['varsynconchanges'], PfbConfig::read('gen/enable_cb'),
 	PfbConfig::read('dnsbl/pfb_dnsbl'), PfbConfig::read('dnsbl/action'), config_get_path('hasync/synchronizerules'))) {
@@ -345,7 +359,7 @@ foreach ($rowdata as $r_id => $row) {
 		'varsyncpassword-' . $r_id,
 		NULL,
 		'password',
-		$row['varsyncpassword'],
+		$pfb_sync_may_save ? $row['varsyncpassword'] : '',
 		[ 'placeholder' => 'Target password' ]
 	))->setHelp(($numrows == $rowcounter) ? 'Target Password' : NULL)
 	  ->setWidth(2);
