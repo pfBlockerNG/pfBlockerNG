@@ -8,11 +8,11 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The Alerts whitelist dialog's Exclude choice adds the named domain and its CNAME targets to the TLD Exclusion
- * customlist. An exclusion entry turns TLD-wildcard blocking off for the name and every name under it, so it takes the
- * same public-suffix check as a wildcard whitelist entry (pfb_alerts_wildcard_covers_suffix()):
- * - a named domain that is, or would cover, a whole public suffix is refused and nothing is written; so is every named
- *   domain while the Public Suffix List cannot be read (it cannot be checked);
- * - a CNAME target that is, or would cover, a whole public suffix is not written; it is logged and the page names it.
+ * customlist. An exclusion entry for a public suffix turns TLD-wildcard blocking off for every name under it; for any
+ * other name it acts on that name only. So each entry takes the exact-entry check (pfb_alerts_exact_is_suffix()):
+ * - a named domain that is itself a whole public suffix is refused and nothing is written; so is every named domain
+ *   while the Public Suffix List cannot be read (it cannot be checked);
+ * - a CNAME target that is itself a whole public suffix is not written; it is logged and the page names it.
  *   The named domain and the other targets are still written, one entry per line.
  * The PRIVATE section of the list counts only while pfb_psl_include_private is on.
  *
@@ -20,12 +20,13 @@ use PHPUnit\Framework\TestCase;
  * with $dnsbl_exclude TRUE and a drill fixture that answers with a fixed CNAME chain; its redirect exit returns instead.
  */
 #[CoversFunction('pfb_alerts_exclude_refusal')]
+#[CoversFunction('pfb_alerts_exact_is_suffix')]
 final class AlertsTldExclusionSuffixTest extends TestCase
 {
 	private const ALERTS_PHP = __DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_alerts.php';
 	private const PSL = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl';
 
-	private const COVERS = 'Cannot add [ %s ] to the TLD Exclusion customlist: it would cover a whole public suffix.';
+	private const COVERS = 'Cannot add [ %s ] to the TLD Exclusion customlist: it is a whole public suffix.';
 
 	private const UNREADABLE = 'Cannot add [ %s ] to the TLD Exclusion customlist: the Public Suffix List cannot be read, '
 		. 'so it cannot be checked.';
@@ -143,19 +144,20 @@ final class AlertsTldExclusionSuffixTest extends TestCase
 		$this->assertStringContainsString('CNAME [ co.uk ] for [ x.example.com ] not excluded: it is a whole public suffix', $run['log']);
 	}
 
-	public function testATargetOnTheParentOfAWildcardRuleIsNotExcluded(): void
+	public function testATargetOnTheParentOfAWildcardRuleIsExcluded(): void
 	{
 		$run = $this->exclude('x.example.com', FALSE, ['kawasaki.jp.', 'cdn.example.net.']);
 
-		$this->assertSame(['x.example.com', 'cdn.example.net # CNAME for (x.example.com)'], $run['stored']);
-		$this->assertStringContainsString('Not excluded, a whole public suffix: [ kawasaki.jp ].', $run['message']);
+		$this->assertSame(['x.example.com', 'kawasaki.jp # CNAME for (x.example.com)', 'cdn.example.net # CNAME for (x.example.com)'],
+			$run['stored']);
+		$this->assertStringNotContainsString('Not excluded', $run['message']);
 	}
 
 	public function testAPrivateSectionTargetCountsWhileThatSectionIsOn(): void
 	{
 		$on = $this->exclude('x.example.com', FALSE, ['s3.amazonaws.com.', 'compute.amazonaws.com.']);
-		$this->assertSame(['x.example.com'], $on['stored']);
-		$this->assertStringContainsString('Not excluded, a whole public suffix: [ s3.amazonaws.com | compute.amazonaws.com ].', $on['message']);
+		$this->assertSame(['x.example.com', 'compute.amazonaws.com # CNAME for (x.example.com)'], $on['stored']);
+		$this->assertStringContainsString('Not excluded, a whole public suffix: [ s3.amazonaws.com ].', $on['message']);
 
 		$off = $this->exclude('x.example.com', FALSE, ['s3.amazonaws.com.', 'compute.amazonaws.com.'], self::PSL, PfbToggle::Off);
 		$this->assertSame(['x.example.com', 's3.amazonaws.com # CNAME for (x.example.com)',
@@ -170,7 +172,7 @@ final class AlertsTldExclusionSuffixTest extends TestCase
 			'ICANN suffix'             => ['co.uk', FALSE],
 			'www. of a suffix'         => ['www.co.uk', FALSE],
 			'TLD'                      => ['www.com', FALSE],
-			'parent of a * rule'       => ['kawasaki.jp', FALSE],
+			'child of a * rule'        => ['x.kawasaki.jp', FALSE],
 			'PRIVATE suffix'           => ['github.io', FALSE],
 			'suffix, wildcard checked' => ['co.uk', TRUE],
 		];
