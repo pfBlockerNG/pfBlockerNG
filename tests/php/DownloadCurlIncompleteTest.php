@@ -61,9 +61,12 @@ final class DownloadCurlIncompleteTest extends TestCase
 			}
 		}
 		$GLOBALS['config'] = [];
+		// The fixture listens on loopback: the allowlist admits it (the firewall's own
+		// address gets no exemption on the cURL path).
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_feed_internal_allowlist', base64_encode('127.0.0.1'));
 		$GLOBALS['pfb_test_configured_ips'] = [];
-		// Loopback first (the pinned connection address, admitted by the self-IP
-		// carve-out) plus a public address so the host is not classified self-hosted.
+		// Loopback first (the pinned connection address, admitted by the
+		// allowlist) plus a public address so the host is not classified self-hosted.
 		$GLOBALS['pfb_test_resolve_map'] = [
 			'incomplete-feed.example.' => [
 				['type' => 'A', 'data' => '127.0.0.1'],

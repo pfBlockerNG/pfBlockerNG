@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
  * in its remote-feed mode ($escape = FALSE) and the pre-fetch host guard
  * pfb_feed_host_allowed(): with the feed-host filter ENABLED (the default), for the
  * SAME resolved-host set the two MUST return the SAME accept/reject verdict, across
- * every host class they share — self, non-self internal (not allowlisted), internal
+ * every host class they share — non-self internal (not allowlisted), internal
  * allowlisted, and public. Both read the same resolver / configured-IP / allowlist
  * doubles ($GLOBALS['pfb_test_resolve_map'] + $GLOBALS['pfb_test_configured_ips'] +
  * the base64 allowlist config), so a single seeded host drives both — any divergence
@@ -76,11 +76,9 @@ final class FeedFilterParityTest extends TestCase
 	 * filter ENABLED. Each entry is [host, resolved-records, configured-self-ips,
 	 * allowlist-literal, expected-shared-verdict].
 	 *
-	 * The self case uses a root path ('/') because the validator's self-host allowance
-	 * is path-restricted to the firewall root; the guard accepts self regardless of
-	 * path, so the root path is the URL on which the two are comparable — and both
-	 * accept it. Every other class never reaches the validator's self-branch, so it
-	 * routes straight through the guard and the path is irrelevant.
+	 * A self-hosted URL (every answer is the firewall, at the root) is not a shared
+	 * class: the validator accepts it on its self-hosted branch and it is fetched as a
+	 * local file, so the guard is never consulted for it (see the mixed-set test).
 	 */
 	public static function parityHostProvider(): array
 	{
@@ -89,11 +87,6 @@ final class FeedFilterParityTest extends TestCase
 			'public host accepted by both' => [
 				'feed.parity.public', [['type' => 'A', 'data' => '203.0.113.20']],
 				[], '', '/list.txt', true,
-			],
-			// Self-hosted host (resolves to the firewall's own address): both accept.
-			'self host accepted by both' => [
-				'feed.parity.self', [['type' => 'A', 'data' => '192.168.10.5']],
-				['192.168.10.5'], '', '/', true,
 			],
 			// Non-self internal host, NOT allowlisted: both reject (the gap Phase 2 closes).
 			'internal non-allowlisted host rejected by both' => [
@@ -119,7 +112,7 @@ final class FeedFilterParityTest extends TestCase
 
 	/**
 	 * With the feed-host filter ENABLED (default), the validator and the guard reach
-	 * the SAME verdict for the same host — across self, public, internal-rejected, and
+	 * the SAME verdict for the same host — across public, internal-rejected, mixed, and
 	 * internal-allowlisted. Any future divergence between the two code paths fails here.
 	 */
 	#[DataProvider('parityHostProvider')]
@@ -192,10 +185,12 @@ final class FeedFilterParityTest extends TestCase
 		$GLOBALS['pfb_test_configured_ips'] = ['192.168.10.5'];
 		$rootUrl = 'https://mixed.parity/';
 
-		// Given a host that resolves ONLY to the firewall itself: both accept at root.
+		// Given a host that resolves ONLY to the firewall itself: the validator accepts it
+		// at root on its self-hosted branch; the guard, which only remote sources reach,
+		// gives the firewall's own address no exemption.
 		$GLOBALS['pfb_test_resolve_map']['mixed.parity.'] = [['type' => 'A', 'data' => '192.168.10.5']];
-		$this->assertTrue($this->guardVerdict('mixed.parity'), 'guard accepts a purely self-hosted host');
 		$this->assertTrue($this->validatorVerdict($rootUrl), 'validator accepts a purely self-hosted host at root');
+		$this->assertFalse($this->guardVerdict('mixed.parity'), 'the guard grants no self exemption');
 
 		// When the same host ALSO resolves to a foreign internal address (self listed
 		// first, so the old first-match short-circuit would have wrongly accepted it).

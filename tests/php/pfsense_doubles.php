@@ -328,10 +328,12 @@ if (!function_exists('resolve_host_addresses')) {
 	// guard by seeding $GLOBALS['pfb_test_resolve_map'] (host => records | false).
 	// A host absent from the map keeps the original fail-fast, so an unrelated path
 	// reaching this double still surfaces as a missing double, not a silent [].
+	// A Closure entry is called on each lookup, so a test can change the answer between
+	// one resolution and the next (a host whose answer changes).
 	function resolve_host_addresses($host, $records = [], $dnscache = false) {
 		$map = $GLOBALS['pfb_test_resolve_map'] ?? null;
 		if (is_array($map) && array_key_exists($host, $map)) {
-			$result = $map[$host];
+			$result = $map[$host] instanceof Closure ? ($map[$host])() : $map[$host];
 			return $result === false ? [] : $result;
 		}
 		throw new LogicException(__FUNCTION__ . '() double not implemented — add a real one before testing this path (host: ' . (string) $host . ')');

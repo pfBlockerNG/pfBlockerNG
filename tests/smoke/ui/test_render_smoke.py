@@ -1905,6 +1905,26 @@ def test_general_private_address_label_renders(webui: WebUI, php_error_log_guard
     )
 
 
+def test_general_private_address_help_states_the_self_rule(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
+    """The Block Private-Address Exceptions help states the current rule: a feed URL at the
+    web root of a host that resolves only to the firewall needs no entry, any other host resolving to one of its
+    addresses does, and so does an rsync feed on the firewall; '#' starts a comment. The retired "except this
+    firewall itself" wording, which promised every firewall address an exemption, must be gone."""
+    path = "/pfblockerng/pfblockerng_general.php"
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, ("General Settings",))
+    assert result.ok, f"General render oracle failed: {result.detail}"
+    body = resp.text
+    assert "one per line; # starts a comment" in body, "help text does not name the comment syntax"
+    assert "at the web root of a host that resolves only to this firewall needs no entry" in body, (
+        "help text does not state the self rule"
+    )
+    assert "and so does an rsync feed on this firewall" in body, (
+        "help text does not say that an rsync feed on the firewall needs an entry"
+    )
+    assert "except this firewall itself" not in body, "help text still promises a blanket firewall exemption"
+
+
 def _require_node_exporter_absent(smoke_vm: SmokeVM) -> None:
     """Absence is the smoke VM's default and is asserted, not assumed: a VM that has the package
     fails the precondition instead of being checked against the wrong state."""

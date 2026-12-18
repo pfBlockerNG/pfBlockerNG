@@ -105,9 +105,12 @@ final class DownloadRejectValidatorClearTest extends TestCase
 		unset($GLOBALS['pfb']['runlog'], $GLOBALS['pfb']['runlog_active']);
 
 		$GLOBALS['config'] = [];
+		// The fixture listens on loopback: the allowlist admits it (the firewall's own
+		// address gets no exemption on the cURL path).
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_feed_internal_allowlist', base64_encode('127.0.0.1'));
 		$GLOBALS['pfb_test_configured_ips'] = [];
 		// Loopback FIRST — pfb_feed_host_allowed() pins the first vetted candidate, and the
-		// self-IP carve-out admits it — plus a public address so the host is not classified
+		// allowlist admits it — plus a public address so the host is not classified
 		// self-hosted (which would route the fetch through the stream wrapper instead).
 		$GLOBALS['pfb_test_resolve_map'] = [
 			self::FEED_HOST . '.' => [

@@ -72,6 +72,8 @@ final class FeedHostAllowedTest extends TestCase
 			'cgnat 100.64/10'    => ['100.64.0.1', '100.64.0.0/10'],
 			'this-network 0/8'   => ['0.0.0.0', '0.0.0.0/8'],
 			'loopback v6'        => ['::1', '::1/128'],
+			'unspecified v6'     => ['::', '::/128'],		// reaches the box itself, as 0.0.0.0 does
+			'unspecified v6, long' => ['0:0:0:0:0:0:0:0', '::/128'],
 			'link-local v6'      => ['fe80::1', 'fe80::/10'],
 			'ula v6'             => ['fd00::1', 'fc00::/7'],
 			'v4-mapped private'  => ['::ffff:10.0.0.1', '10.0.0.0/8'],	// unwrap then v4 check
@@ -306,53 +308,15 @@ final class FeedHostAllowedTest extends TestCase
 		$this->assertSame('203.0.113.20', $pinned);
 	}
 
-	// --- Self-host exemption: a feed served by the box itself -------------------
+	// --- The firewall's own address gets no exemption in the guard -------------
 	//
-	// The firewall's own LAN address is RFC1918, but a self-hosted feed
-	// (http://127.0.0.1/…, http://[::1]/…, http://<box-IP>/…) is a long-supported
-	// pfBlockerNG case. A resolved candidate that is the box itself is allowed even
-	// with an empty allowlist; the same RFC1918 IP NOT configured on the box is
-	// rejected — proving self-ownership, not the address shape, is the cause.
+	// A self-hosted feed URL (every answer is the box, web root) is accepted by
+	// PFB_FILTER_URL before this guard runs; an address that reaches the guard comes
+	// from DNS or a redirect. FeedHostRemoteSelfTest pins that refusal.
 
-	public function testSelfConfiguredInternalIpFlipsRejectedHostToAllowed(): void
+	public function testMixedBoxAndForeignInternalSetIsRejected(): void
 	{
-		// Given a host resolving to an RFC1918 address
-		$GLOBALS['pfb_test_resolve_map']['selfhost.example.'] = [
-			['type' => 'A', 'data' => '192.168.1.1'],
-		];
-
-		// When that IP is NOT configured on the box -> rejected (before-state).
-		[$allowedOff, $reasonOff, $pinnedOff] = $this->guard('selfhost.example');
-		$this->assertFalse($allowedOff);
-		$this->assertSame('feed host resolves to a non-permitted address', $reasonOff);
-		$this->assertSame('', $pinnedOff);
-
-		// When the SAME IP is the box's own configured address -> allowed, pinning it.
-		$GLOBALS['pfb_test_configured_ips'] = ['192.168.1.1'];
-		[$allowedOn, $reasonOn, $pinnedOn] = $this->guard('selfhost.example');
-		$this->assertTrue($allowedOn);
-		$this->assertSame('', $reasonOn);
-		$this->assertSame('192.168.1.1', $pinnedOn);
-	}
-
-	public function testLoopbackLiteralHostsAreAllowed(): void
-	{
-		// 127.0.0.1 / ::1 as bare host literals are self (loopback) -> allowed, with
-		// no box-configured IPs seeded (loopback is recognised unconditionally).
-		[$allowed4, , $pinned4] = $this->guard('127.0.0.1');
-		$this->assertTrue($allowed4);
-		$this->assertSame('127.0.0.1', $pinned4);
-
-		[$allowed6, , $pinned6] = $this->guard('::1');
-		$this->assertTrue($allowed6);
-		$this->assertSame('::1', $pinned6);
-	}
-
-	public function testSelfExemptionDoesNotBlanketAllowAMixedSet(): void
-	{
-		// A host resolving to [box-self, foreign-internal-not-self-not-allowlisted]
-		// still REJECTS on the foreign-internal address: the self-exemption is
-		// per-candidate, never a blanket allow once one candidate is self.
+		// A host resolving to [box-self, foreign-internal-not-allowlisted] is rejected.
 		$GLOBALS['pfb_test_resolve_map']['mixedself.example.'] = [
 			['type' => 'A', 'data' => '192.168.1.1'],	// the box itself
 			['type' => 'A', 'data' => '10.0.0.5'],		// foreign internal
@@ -362,21 +326,6 @@ final class FeedHostAllowedTest extends TestCase
 		[$allowed, $reason] = $this->guard('mixedself.example');
 		$this->assertFalse($allowed);
 		$this->assertSame('feed host resolves to a non-permitted address', $reason);
-	}
-
-	public function testHostResolvingOnlyToBoxSelfIsAllowed(): void
-	{
-		// The complement of the mixed-set case: a host resolving ONLY to the box's own
-		// (RFC1918) address is allowed and pins that address.
-		$GLOBALS['pfb_test_resolve_map']['onlyself.example.'] = [
-			['type' => 'A', 'data' => '192.168.1.1'],
-		];
-		$GLOBALS['pfb_test_configured_ips'] = ['192.168.1.1'];
-
-		[$allowed, $reason, $pinned] = $this->guard('onlyself.example');
-		$this->assertTrue($allowed);
-		$this->assertSame('', $reason);
-		$this->assertSame('192.168.1.1', $pinned);
 	}
 
 	public function testPublicForeignHostRejectedWhenAllCandidatesNonSelfInternal(): void

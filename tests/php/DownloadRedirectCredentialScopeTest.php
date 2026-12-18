@@ -21,7 +21,7 @@ require_once __DIR__ . '/support/HttpFixtureReadiness.php';
  *
  * Exercised through the REAL pfb_download() against TWO local `php -S` fixture
  * servers on distinct hostnames (both resolved to 127.0.0.1 through the
- * $GLOBALS['pfb_test_resolve_map'] hook and admitted by the self-IP carve-out;
+ * $GLOBALS['pfb_test_resolve_map'] hook and admitted by the loopback allowlist entry;
  * each map entry also lists a public address so the host is not classified
  * self-hosted, which would take the localfile path instead of the cURL loop
  * under test). Every request's PHP_AUTH_USER/PHP_AUTH_PW pair is recorded by
@@ -55,9 +55,12 @@ final class DownloadRedirectCredentialScopeTest extends TestCase
 		$this->workdir = $workdir;
 
 		$GLOBALS['config'] = [];
+		// The fixture listens on loopback: the allowlist admits it (the firewall's own
+		// address gets no exemption on the cURL path).
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_feed_internal_allowlist', base64_encode('127.0.0.1'));
 		$GLOBALS['pfb_test_configured_ips'] = [];
 		// Loopback FIRST (it becomes the pinned connection address, admitted by
-		// the self-IP carve-out) plus a public address so neither host is
+		// the allowlist) plus a public address so neither host is
 		// classified self-hosted.
 		$GLOBALS['pfb_test_resolve_map'] = [
 			self::ORIGIN_HOST . '.' => [
