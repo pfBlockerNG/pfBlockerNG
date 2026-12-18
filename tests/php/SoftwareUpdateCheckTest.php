@@ -724,7 +724,7 @@ final class SoftwareUpdateCheckTest extends TestCase
 		$this->assertNotFalse($start, 'pfb_pkg_latest() is missing');
 		$end = strpos($src, "\nfunction ", $start + 1);
 		$body = $end === false ? substr($src, $start) : substr($src, $start, $end - $start);
-		$this->assertStringContainsString('update -f -r', $body, 'Software catalog reads must force-refresh');
+		$this->assertStringContainsString('update -f {$repos}', $body, 'Software catalog reads must force-refresh');
 		$this->assertStringContainsString('pfb_pkg_newest_version($out)', $body, 'rquery lines must go through the newest-version picker');
 		$this->assertStringNotContainsString('$out[0]', $body, 'pfb_pkg_latest must not return the first rquery line');
 	}

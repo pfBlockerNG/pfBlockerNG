@@ -270,7 +270,7 @@ final class SoftwareFailedCheckStateTest extends TestCase
 		// legitimately share one (pfb_pkg_exec() clears it at entry) and its name is not
 		// the thing that has to hold.
 		$this->assertMatchesRegularExpression(
-			'/update -f -r \{\$repo\} 2>\/dev\/null",\s*\$\w+,\s*\$refresh_ret\)/',
+			'/update -f \{\$repos\} 2>\/dev\/null",\s*\$\w+,\s*\$refresh_ret\)/',
 			$body,
 			'the catalogue refresh must capture its return value, not discard it'
 		);

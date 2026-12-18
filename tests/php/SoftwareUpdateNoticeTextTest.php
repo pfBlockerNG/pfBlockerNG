@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * pfBlockerNG #3816 — the builders behind the enriched "update available" notice:
- * pfb_software_repo_url() reads the install's repo conf, pfb_software_notes_url() maps that
+ * pfb_software_repo_urls() reads the install's repo conf, pfb_software_notes_url() maps that
  * catalogue URL to its notes.json, pfb_software_notice_text() builds the notice body from it.
  * Strings in, text out (the conf reader takes a temp directory): no curl, no file_notice, no pkg IO.
  *
@@ -17,7 +17,9 @@ use PHPUnit\Framework\TestCase;
  * leaves the one-line notice byte-identical to today's, so every fallback asserts the base
  * line as a literal.
  */
-#[CoversFunction('pfb_software_repo_url')]
+#[CoversFunction('pfb_software_repo_urls')]
+#[CoversFunction('pfb_software_repo_options')]
+#[CoversFunction('pfb_software_notice')]
 #[CoversFunction('pfb_software_notes_url')]
 #[CoversFunction('pfb_software_notice_text')]
 final class SoftwareUpdateNoticeTextTest extends TestCase
@@ -107,14 +109,68 @@ final class SoftwareUpdateNoticeTextTest extends TestCase
 			file_put_contents($this->dir . '/' . $file, $body);
 		}
 
-		$this->assertSame('', pfb_software_repo_url($repo, $this->dir));
+		$this->assertSame([], pfb_software_repo_urls($repo, $this->dir));
+		$this->assertSame("-r '{$repo}'", pfb_software_repo_options($repo, $this->dir), 'pkg still reads the installed repository');
 	}
 
-	public function testRepoUrlIsTheUrlFromTheChannelConf(): void
+	public function testRepoUrlsAreTheRepositoriesOfTheChannelConf(): void
 	{
-		file_put_contents($this->dir . '/pfblockerng-nightly.conf', self::confBody('pfblockerng-nightly', 'http://pkg.pfblockerng.com/nightly/plus-26.07'));
+		$general = 'http://pkg.pfblockerng.com/nightly/plus-26.07';
+		file_put_contents(
+			$this->dir . '/pfblockerng-nightly.conf',
+			self::confBody('pfblockerng-nightly', $general) . self::confBody('pfblockerng-nightly-arch', "{$general}/amd64")
+		);
 
-		$this->assertSame('http://pkg.pfblockerng.com/nightly/plus-26.07', pfb_software_repo_url('pfblockerng-nightly', $this->dir));
+		$this->assertSame(
+			['pfblockerng-nightly' => $general, 'pfblockerng-nightly-arch' => "{$general}/amd64"],
+			pfb_software_repo_urls('pfblockerng-nightly', $this->dir)
+		);
+		$this->assertSame("-r 'pfblockerng-nightly' -r 'pfblockerng-nightly-arch'", pfb_software_repo_options('pfblockerng-nightly', $this->dir));
+	}
+
+	/** A conf from before issue #4836, or of a machine without its own catalogue. */
+	public function testAConfWithOneRepositoryYieldsOne(): void
+	{
+		file_put_contents($this->dir . '/pfblockerng-stable.conf', self::confBody('pfblockerng-stable', 'http://pkg.pfblockerng.com/stable/ce-2.8'));
+
+		$this->assertSame(['pfblockerng-stable' => 'http://pkg.pfblockerng.com/stable/ce-2.8'], pfb_software_repo_urls('pfblockerng-stable', $this->dir));
+		$this->assertSame("-r 'pfblockerng-stable'", pfb_software_repo_options('pfblockerng-stable', $this->dir));
+	}
+
+	public static function noticeCatalogueProvider(): array
+	{
+		$notes = self::json(self::releaseDoc());
+		$older = self::json(self::releaseDoc(['version' => '3.3.13']));
+		$general = 'https://pkg.pfblockerng.com/stable/ce-2.8/notes.json';
+		$arch = 'https://pkg.pfblockerng.com/stable/ce-2.8/amd64/notes.json';
+		return [
+			'notes in the general catalogue'                     => [[$general => $notes], [$general], true],
+			'notes in the architecture catalogue'                => [[$arch => $notes], [$general, $arch], true],
+			'the general catalogue still has the previous notes' => [[$general => $older, $arch => $notes], [$general, $arch], true],
+			'no notes for this version'                          => [[$general => $older], [$general, $arch], false],
+		];
+	}
+
+	/** Issue #4836: the version offered may come from either catalogue, and its notes sit beside it. */
+	#[DataProvider('noticeCatalogueProvider')]
+	public function testNoticeUsesTheNotesOfTheCatalogueThatHasThem(array $published, array $fetched, bool $enriched): void
+	{
+		$calls = [];
+		$fetch = function (string $url) use (&$calls, $published): ?string {
+			$calls[] = $url;
+			return $published[$url] ?? null;
+		};
+
+		$text = pfb_software_notice('3.3.14', 'stable', [
+			'pfblockerng-stable'      => 'http://pkg.pfblockerng.com/stable/ce-2.8',
+			'pfblockerng-stable-arch' => 'http://pkg.pfblockerng.com/stable/ce-2.8/amd64',
+		], $fetch);
+
+		$this->assertSame($fetched, $calls);
+		$this->assertSame(
+			$enriched ? implode("\n", [self::BASE, "What's new:", '- Fixed DNSBL reload', self::RELEASE_LINK]) : self::BASE,
+			$text
+		);
 	}
 
 	public function testTraversalRepoNameNeverReadsOutsideTheReposDir(): void
@@ -123,7 +179,7 @@ final class SoftwareUpdateNoticeTextTest extends TestCase
 		mkdir($this->dir . '/pfblockerng-nightly');
 		file_put_contents($this->dir . '/x.conf', self::confBody('pfblockerng-nightly', 'http://pkg.pfblockerng.com/nightly/plus-26.07'));
 
-		$this->assertSame('', pfb_software_repo_url('pfblockerng-nightly/../x', $this->dir));
+		$this->assertSame([], pfb_software_repo_urls('pfblockerng-nightly/../x', $this->dir));
 	}
 
 	public static function notesUrlProvider(): array
@@ -132,6 +188,8 @@ final class SoftwareUpdateNoticeTextTest extends TestCase
 			'stable with trailing slash' => ['https://pkg.pfblockerng.com/stable/ce-2.8/', 'https://pkg.pfblockerng.com/stable/ce-2.8/notes.json'],
 			'testing'                  => ['https://pkg.pfblockerng.com/testing/ce-2.8', 'https://pkg.pfblockerng.com/testing/ce-2.8/notes.json'],
 			'edge'                     => ['http://pkg.pfblockerng.com/edge/plus-26.07', 'https://pkg.pfblockerng.com/edge/plus-26.07/notes.json'],
+			'nightly'                  => ['http://pkg.pfblockerng.com/nightly/ce-2.8', 'https://pkg.pfblockerng.com/nightly/ce-2.8/notes.json'],
+			'stable amd64 catalogue'   => ['http://pkg.pfblockerng.com/stable/ce-2.8/amd64', 'https://pkg.pfblockerng.com/stable/ce-2.8/amd64/notes.json'],
 			'nightly amd64 catalogue'  => ['http://pkg.pfblockerng.com/nightly/ce-2.8/amd64', 'https://pkg.pfblockerng.com/nightly/ce-2.8/amd64/notes.json'],
 			'nightly aarch64 catalogue' => ['https://pkg.pfblockerng.com/nightly/plus-26.07/aarch64/', 'https://pkg.pfblockerng.com/nightly/plus-26.07/aarch64/notes.json'],
 		];
@@ -156,8 +214,6 @@ final class SoftwareUpdateNoticeTextTest extends TestCase
 			'single-dot varver'      => ['http://pkg.pfblockerng.com/nightly/.'],
 			'extra path segment'     => ['http://pkg.pfblockerng.com/nightly/a/b'],
 			'unknown architecture'   => ['http://pkg.pfblockerng.com/nightly/ce-2.8/armv7'],
-			'release arch leaf'      => ['https://pkg.pfblockerng.com/stable/ce-2.8/amd64'],
-			'nightly without arch'   => ['https://pkg.pfblockerng.com/nightly/ce-2.8'],
 			'upper-case channel'     => ['http://pkg.pfblockerng.com/Nightly/x'],
 			'trailing newline'       => ["http://pkg.pfblockerng.com/nightly/x\n"],
 		];
