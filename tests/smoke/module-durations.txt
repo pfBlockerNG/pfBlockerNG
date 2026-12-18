@@ -194,6 +194,7 @@ test_smoke_apply_on_change.py::test_apply_inside_window_dispatches 1.68
 test_smoke_apply_on_change.py::test_apply_no_window_dispatches_immediately 5.80
 test_smoke_apply_on_change.py::test_apply_outside_window_defers 1.99
 test_smoke_apply_on_change.py::test_apply_pending_cleared_by_window_open 5.98
+test_smoke_asn_table.py 3.00
 test_smoke_autorule_immutable.py 101.54
 test_smoke_autorule_immutable.py::test_force_update_is_idempotent 2.28
 test_smoke_autorule_immutable.py::test_order0_pfb_block_before_user_pass 1.47

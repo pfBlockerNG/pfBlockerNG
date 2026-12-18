@@ -1956,8 +1956,40 @@ iptoasn() {
 asn_table() {
 
 	if [ -f "${pathasncsv}" ]; then
-		tail -n +2 "${pathasncsv}" | cut -d ',' -f3-4 | cut -c 3- | sort -nu | tr -d '"' | sed -e 's/,/ [ /g' -e 's/$/ ]/g' -e 's/^/AS/' > "${pathasntable}"
-		echo "ASN Lookup Table has been updated [ ${now} ]" >> "${extraslog}"
+		# Read the asn and name columns as CSV fields: a quoted name may hold a comma or run over lines
+		# (joined with a space). A quote opens a field only at its start; inside it, "" is a quote and a
+		# quote before a comma or the line end closes it. Any other quote inside it, or a field still open
+		# at the end of the file, means a bad file, and so is one with no rows: keep the previous table
+		# and say so.
+		asntmp="${pathasntable}.tmp.$$"
+		if awk '
+			NR == 1 { next }
+			{ sub(/\r$/, "") }
+			!open && index($0, "\"") == 0 { split($0, f, ","); if (f[3] != "") print substr(f[3], 3) "," f[4]; next }
+			{
+				if (!open) { split("", f); k = 1; v = ""; st = 1 } else { v = v " " }
+				for (i = 1; i <= length($0); i++) {
+					c = substr($0, i, 1); d = substr($0, i + 1, 1); was = st; st = 0
+					if (open && c == "\"" && d == "\"") { v = v c; i++ }
+					else if (open && c == "\"" && (d == "," || i == length($0))) open = 0
+					else if (open && c == "\"") bad = 1
+					else if (!open && c == ",") { f[k++] = v; v = ""; st = 1 }
+					else if (!open && c == "\"" && was) open = 1
+					else v = v c
+				}
+				if (!open) { f[k] = v; if (f[3] != "") print substr(f[3], 3) "," f[4] }
+			}
+			END { exit (open || bad ? 1 : 0) }' "${pathasncsv}" > "${asntmp}" && [ -s "${asntmp}" ] &&
+			LC_ALL=C sort -nu "${asntmp}" > "${asntmp}.sorted" && tr -d '"' < "${asntmp}.sorted" > "${asntmp}.plain" &&
+			sed -e 's/,/ [ /' -e 's/$/ ]/' -e 's/^/AS/' "${asntmp}.plain" > "${asntmp}.out"; then
+			mv -f "${asntmp}.out" "${pathasntable}"
+			echo "ASN Lookup Table has been updated [ ${now} ]" >> "${extraslog}"
+			rm -f "${asntmp}" "${asntmp}.sorted" "${asntmp}.plain"
+		else
+			rm -f "${asntmp}" "${asntmp}.sorted" "${asntmp}.plain" "${asntmp}.out"
+			echo "ASN Lookup Table not updated, ${pathasncsv} could not be read as CSV [ ${now} ]" | tee -a "${errorlog}"
+			return 1
+		fi
 	fi
 }
 
