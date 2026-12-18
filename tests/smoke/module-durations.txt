@@ -205,6 +205,7 @@ test_smoke_autorule_immutable.py::test_pfb_permit_precedes_user_block_every_orde
 test_smoke_autorule_immutable.py::test_pfb_permit_precedes_user_block_every_order[order_3] 19.95
 test_smoke_autorule_immutable.py::test_pfb_permit_precedes_user_block_every_order[order_4] 19.97
 test_smoke_autorule_immutable.py::test_user_rules_preserved_after_force_update 9.03
+test_smoke_aws_prescript.py 60.00
 test_smoke_boot.py 2.51
 test_smoke_boot.py::test_control_name_resolves 2.32
 test_smoke_boot.py::test_pfctl_ruleset_nonempty 0.19
