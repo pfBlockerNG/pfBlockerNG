@@ -3,13 +3,17 @@
 package main
 
 import (
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
@@ -61,14 +65,18 @@ func TestAPunchedPrefixCoversExactlyTheRest(t *testing.T) {
 }
 
 // The platform holding the set lock for the whole bound of a request makes the job busy, exit 75, with nothing changed. The
-// clock is the bubble's: it moves once the job sleeps.
+// clock is the bubble's: it moves once the job sleeps, so the time the job waited is exactly its bound.
 func TestAnIPHoleJobThatCannotHaveTheSetLockInTimeIsBusy(t *testing.T) {
 	dir := t.TempDir()
 	putSet(t, dir, "pfB_Abuse_v4", "192.0.2.7\n")
 	holdLock(t, dir)
 	s, nft := newTestServer(t, dir)
 	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
 		exit, err := s.ipHole(link.Job{Args: []string{"punch", "pfB_Abuse_v4", "192.0.2.7"}}, 3)
+		if waited := time.Since(start); waited != requestWait {
+			t.Errorf("the punch waited %v on the bubble's clock; want the request's bound, %v", waited, requestWait)
+		}
 		if exit != 75 || err == nil || !strings.Contains(err.Error(), "the set lock") {
 			t.Errorf("the punch = %d, %v; want exit 75 naming the set lock", exit, err)
 		}
@@ -93,5 +101,85 @@ func TestAnIPHoleJobThatCannotReadItsFilesFails(t *testing.T) {
 		if got := nft.ran(); len(got) > 0 {
 			t.Errorf("the punch with a folder as %s ran nft: %q", inTheWay, got)
 		}
+	}
+}
+
+// The platform takes the set lock before it reads the files and loads the table: an iphole job holds it while its nft runs, so
+// no load commits the old file over the refill.
+func TestAnIPHoleJobHoldsTheSetLockWhileItsNftRuns(t *testing.T) {
+	for _, op := range []string{"punch", "restore"} {
+		dir := t.TempDir()
+		putSet(t, dir, "pfB_Abuse_v4", "192.0.2.6/31\n")
+		s, nft := newTestServer(t, dir)
+		taken := make(chan error, 1)
+		nft.before = func([]string) {
+			f, err := os.Open(filepath.Join(dir, "lock"))
+			if err == nil {
+				err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+				_ = f.Close()
+			}
+			taken <- err
+		}
+		if o := hole(t, listening(t, s), op, "pfB_Abuse_v4", "192.0.2.7"); o != (link.Outcome{}) {
+			t.Fatalf("%s = %+v; want exit 0", op, o)
+		}
+		if err := <-taken; err != syscall.EWOULDBLOCK {
+			t.Errorf("the platform's lock attempt during the %s's nft = %v; want %v", op, err, syscall.EWOULDBLOCK)
+		}
+	}
+}
+
+// heldPunch serves a set of two addresses with a punch of the first under way in nft, until the test calls release.
+func heldPunch(t *testing.T) (dir string, dial func() *net.UnixConn, punch *net.UnixConn, release func()) {
+	t.Helper()
+	dir = t.TempDir()
+	putSet(t, dir, "pfB_Abuse_v4", "192.0.2.6\n192.0.2.7\n")
+	s, nft := newTestServer(t, dir)
+	inNft, released := make(chan struct{}), make(chan struct{})
+	first := true
+	nft.before = func(args []string) {
+		if args[0] == "-f" && first { // refills run one at a time, under the set lock
+			first = false
+			close(inNft)
+			<-released
+		}
+	}
+	release = sync.OnceFunc(func() { close(released) })
+	t.Cleanup(release)
+	dial = listening(t, s)
+	punch = startHole(t, dial(), 3, link.Job{Args: []string{"punch", "pfB_Abuse_v4", "192.0.2.6"}})
+	select {
+	case <-inNft:
+	case <-time.After(readWait): // fails a stuck job only
+		t.Fatal("STUCK: the punch did not reach nft")
+	}
+	return dir, dial, punch, release
+}
+
+// A hang-up never stops an iphole job, so a punch Core gave up on before its turn runs too, in its place in the order.
+func TestAPunchAbandonedInTheQueueStillRuns(t *testing.T) {
+	dir, dial, _, release := heldPunch(t)
+	c := dial()
+	queued := startHole(t, c, 3, link.Job{Args: []string{"punch", "pfB_Abuse_v4", "192.0.2.7"}})
+	probe(t, c) // it has its turn now
+	_ = queued.Close()
+	release()
+	if o := hole(t, dial, "restore", "pfB_Abuse_v4", "198.51.100.7"); o != (link.Outcome{}) { // runs once both punches ended
+		t.Fatalf("restore = %+v; want exit 0", o)
+	}
+	if got, _ := fileOf(t, dir, "pfB_Abuse_v4"); got != "198.51.100.7\n" {
+		t.Fatalf("the file = %q; want neither punched address", got)
+	}
+}
+
+// The iphole jobs have a queue of their own: the CrowdSec bouncer's requests do not wait behind one.
+func TestATablesRequestDoesNotWaitForAnIPHoleJob(t *testing.T) {
+	_, dial, punch, release := heldPunch(t)
+	if _, err := askFor(t, dial, []string{"counts"}, nil); err != nil {
+		t.Fatalf("counts while a punch runs = %v", err)
+	}
+	release()
+	if o := holeEnd(t, punch); o != (link.Outcome{}) {
+		t.Fatalf("the punch = %+v; want exit 0", o)
 	}
 }
