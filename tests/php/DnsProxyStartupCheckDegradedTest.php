@@ -57,7 +57,6 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 			'logdir' => $this->dir,
 			'log' => "{$this->dir}/pfb.log",
 			'errlog' => "{$this->dir}/pfb.err",
-			'dns_proxy_log' => "{$this->dir}/dns_proxy.log",
 			'dns_proxy_cert' => "{$this->dir}/etc/pfb_dns/tls.pem",
 			'dns_proxy_cert_legacy' => "{$this->dir}/chroot/pfb_dns_cert.pem",
 		]);

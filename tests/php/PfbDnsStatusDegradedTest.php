@@ -14,7 +14,7 @@ use PHPUnit\Framework\TestCase;
  * issue #3848 -- pfB-DNS never fails to start, so the status says exactly what is lost. The Service line is `Running` only while the
  * gateway's applied status is readable and Unbound runs; with the gateway ready and Unbound not, it says why (the Resolver is disabled,
  * or Unbound is not running, issue #4352); a gateway that is running and
- * not ready says the error its latest start ended with, else `Starting`; a gateway that is not running is `Stopped`. Every part the
+ * not ready says the error Core reports its start failed with (issue #4707), else `Starting`; a gateway that is not running is `Stopped`. Every part the
  * gateway reports `degraded` is a row of the panel under Service and a line of the widget's hover; DNSBL not blocking changes the mode;
  * no usable certificate turns every listening DoT, DoH and DoQ row into not served.
  *
@@ -24,7 +24,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_dns_status')]
 #[CoversFunction('pfb_dns_status_panel')]
 #[CoversFunction('pfb_dns_proxy_backend_problem')]
-#[CoversFunction('pfb_dns_proxy_start_error')]
+#[CoversFunction('pfb_dns_status_service')]
 final class PfbDnsStatusDegradedTest extends TestCase
 {
 	use DnsProxyReadySeedTrait;
@@ -66,7 +66,6 @@ final class PfbDnsStatusDegradedTest extends TestCase
 			'enable' => PfbToggle::On, 'dnsbl' => PfbToggle::On, 'pfb_dns' => PfbToggle::On, 'unbound_state' => PfbToggle::On,
 			'dns_proxy_pidfile' => "{$this->dir}/pfb_dns_proxy.pid",
 			'logdir' => $this->dir, 'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err",
-			'dns_proxy_log' => "{$this->dir}/dns_proxy.log",
 			'dns_proxy_cert' => "{$this->dir}/etc/pfb_dns/tls.pem",
 			'dns_proxy_cert_legacy' => "{$this->dir}/chroot/pfb_dns_cert.pem",
 		]);
@@ -125,12 +124,6 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		if (!$resolverEnabled) {
 			config_del_path('unbound/enable');
 		}
-	}
-
-	/** @param list<string> $lines the gateway's log, one line each */
-	private function log(array $lines): void
-	{
-		file_put_contents($GLOBALS['pfb']['dns_proxy_log'], implode("\n", $lines) . "\n");
 	}
 
 	/** The gateway reports these parts degraded. @param list<array{part:string,reason:string}> $degraded */
@@ -198,73 +191,46 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		$this->assertStringStartsWith("{$service}: ", pfb_dns_widget_status($status)[0]['title']);
 	}
 
-	/** @return array<string,array{list<string>,string}> the gateway's log while it is running and not ready, and the Service line */
-	public static function logsOfAGatewayThatIsNotReady(): array
+	/** @return array<string,array{array<string,string>,string}> what Core reports of a gateway that is running and not ready, and the Service line */
+	public static function outcomesOfAGatewayThatIsNotReady(): array
 	{
 		return [
-			'the latest start ended with a fatal error' => [
-				['starting pid 4100', 'pfb_dns_gateway: old failure', 'starting pid 4242', 'listening udp+tcp 127.0.0.1:53', 'pfb_dns_gateway: decider: python_enable is off'],
-				'Not serving: decider: python_enable is off',
-			],
-			'the fatal error is followed by supervisor lines' => [
-				['starting pid 4242', 'pfb_dns_gateway: cannot start: boom', 'pfb_dns_proxy: restarting in 5 s'],
-				'Not serving: cannot start: boom',
-			],
-			'the last of several fatal lines of the latest start' => [
-				['starting pid 4242', 'pfb_dns_gateway: first', 'pfb_dns_gateway: second'],
-				'Not serving: second',
-			],
-			'the latest start has logged no fatal error yet' => [
-				['starting pid 4242', 'listening udp+tcp 127.0.0.1:53'],
-				'Starting',
-			],
-			'a fatal error only of an earlier start' => [
-				['starting pid 4100', 'pfb_dns_gateway: old failure', 'starting pid 4242'],
-				'Starting',
-			],
-			'a fatal error with no start line before it' => [
-				['pfb_dns_gateway: ancient failure'],
-				'Starting',
-			],
-			'no log' => [[], 'Starting'],
+			'the start failed' => [['state' => 'failed', 'error' => 'decider: python_enable is off'], 'Not serving: decider: python_enable is off'],
+			'the start failed with no error' => [['state' => 'failed'], 'Starting'],
+			'the start runs' => [['state' => 'starting'], 'Starting'],
+			'the retry of a failed start runs' => [['state' => 'starting', 'error' => 'decider: python_enable is off'], 'Starting'],
+			'Core does not answer' => [['state' => 'down'], 'Starting'],
 		];
 	}
 
-	/** @param list<string> $lines */
-	#[DataProvider('logsOfAGatewayThatIsNotReady')]
-	public function testARunningGatewayThatIsNotReadySaysTheErrorItsLatestStartEndedWithElseStarting(array $lines, string $service): void
+	/** @param array<string,string> $outcome */
+	#[DataProvider('outcomesOfAGatewayThatIsNotReady')]
+	public function testARunningGatewayThatIsNotReadySaysTheErrorItsStartFailedWithElseStarting(array $outcome, string $service): void
 	{
-		// Given a gateway that lives and never serves, and its log
+		// Given a gateway that lives and does not serve, as Core reports it
 		$this->box();
 		$this->seedProxy('4242', FALSE);
-		if ($lines !== []) {
-			$this->log($lines);
-		}
+		pfb_test_dns_set($outcome);
 
-		// Then the Service line is what the latest start says
-		// #4303: Core runs it but serves nothing, so the apply would start it again; Status still names the latest start's error
+		// Then the Service line is what Core says of the start
 		$this->assertTrue(pfb_dns_proxy_launched(), 'the gateway was launched');
-		$this->assertFalse(pfb_dns_proxy_running(), 'Core serves no gateway');
 		$this->assertFalse(pfb_dns_proxy_ready(), 'and is not ready');
 		$this->assertSame($service, pfb_dns_status()['service']);
 	}
 
-	public function testAGatewayThatIsNotRunningIsStoppedWhateverItsLogSays(): void
+	public function testAGatewayThatIsNotRunningIsStopped(): void
 	{
-		// Given a gateway that is not running, and a log whose latest start ended with a fatal error
 		$this->box([], FALSE);
-		$this->log(['starting pid 4242', 'pfb_dns_gateway: cannot start: boom']);
 
-		// Then it is Stopped, not Not serving
 		$this->assertFalse(pfb_dns_proxy_running());
 		$this->assertSame('Stopped', pfb_dns_status()['service']);
 	}
 
-	public function testTheFatalErrorOfTheLatestStartIsEscapedOnceInThePanel(): void
+	public function testTheErrorOfAFailedStartIsEscapedOnceInThePanel(): void
 	{
 		$this->box();
 		$this->seedProxy('4242', FALSE);
-		$this->log(['starting pid 4242', 'pfb_dns_gateway: <b>boom</b> & "quoted"']);
+		pfb_test_dns_set(['error' => '<b>boom</b> & "quoted"']);
 
 		$panel = $this->panel();
 

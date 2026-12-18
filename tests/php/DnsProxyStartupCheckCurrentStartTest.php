@@ -11,18 +11,15 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issues #3538, #3625 -- the startup check judges the gateway as it is NOW, never the log of an older start.
+ * issues #3538, #3625 -- the startup check judges the gateway as it is NOW, never an older start.
  *
  * A ready gateway is asked which listeners it serves (its applied status): what it lists at the moment of the check is what
  * is judged, so a listener it took or dropped live (issue #3599) counts at once, and a gateway that gives no list judges nothing: no
- * problem is filed and nothing is closed. A caller that starts or restarts the proxy passes the log's size from before the start
- * ($since); it only bounds the gateway error that a start that never became ready is blamed for, so an older start's error is never
- * quoted. Nothing waits for a log line.
+ * problem is filed and nothing is closed.
  *
  * Every wait here is the production loop on the virtual clock (PfbFlockClockFixture): no test sleeps.
  */
 #[CoversFunction('pfb_dns_proxy_startup_check')]
-#[CoversFunction('pfb_dns_proxy_log_size')]
 #[CoversFunction('pfb_dns_proxy_confirm_ready')]
 #[CoversFunction('pfb_dns_proxy_restart')]
 #[CoversFunction('pfb_dns_proxy_ensure_running')]
@@ -61,7 +58,6 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 			'logdir' => $this->dir,
 			'log' => "{$this->dir}/pfb.log",
 			'errlog' => "{$this->dir}/pfb.err",
-			'dns_proxy_log' => "{$this->dir}/dns_proxy.log",
 			'dns_proxy_cert' => "{$this->dir}/etc/pfb_dns/tls.pem",
 			'dns_proxy_cert_legacy' => "{$this->dir}/chroot/pfb_dns_cert.pem",
 		]);
@@ -132,31 +128,6 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 		$this->gatewayServes([...self::PLAIN, ...self::DOT_LOOPBACK], ['dot 192.0.2.1:853' => 'bind: address already in use']);
 	}
 
-	/** @param string|list<string> ...$lines */
-	private function lines(string|array ...$lines): string
-	{
-		return implode("\n", array_merge(...array_map(static fn (string|array $part): array => (array) $part, $lines))) . "\n";
-	}
-
-	/** @param string|list<string> ...$lines */
-	private function log(string|array ...$lines): void
-	{
-		file_put_contents($GLOBALS['pfb']['dns_proxy_log'], $this->lines(...$lines));
-	}
-
-	/** @param string|list<string> ...$lines */
-	private function appendLog(string|array ...$lines): void
-	{
-		file_put_contents($GLOBALS['pfb']['dns_proxy_log'], $this->lines(...$lines), FILE_APPEND);
-	}
-
-	/** The log's size now: what a caller takes before it starts the proxy. */
-	private function logSize(): int
-	{
-		clearstatcache();
-		return (int) filesize($GLOBALS['pfb']['dns_proxy_log']);
-	}
-
 	/** @return list<array{string,string}> the (id, text) of each notice standing, in queue order */
 	private function standing(): array
 	{
@@ -223,29 +194,22 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 		$this->assertSame([], $this->startupTexts());
 	}
 
-	public function testACheckWithASizeJudgesTheGatewaysListAtOnceAndNeverWaitsForALogLine(): void
+	public function testACheckJudgesTheGatewaysListAtOnce(): void
 	{
-		// Given a size taken before a start (the log is empty) and a gateway that lacks DoT on lan
+		// Given a gateway that lacks DoT on lan
 		$this->box();
 		$this->gatewayRefusesDotOnLan();
 		[$clock, $namespace] = $this->onVirtualClock(['pfb_dns_proxy_startup_check']);
 
 		// When the check judges that start
-		($namespace . '\\pfb_dns_proxy_startup_check')(TRUE, 0);
+		($namespace . '\\pfb_dns_proxy_startup_check')(TRUE);
 
 		// Then it judged at once, with nothing waited for
 		$this->assertSame([], $clock->sleeps);
 		$this->assertSame([$this->problemText(self::DOT_MISSING)], $this->startupTexts());
 	}
 
-	/** @return array<string,array{?int}> the size a check is given: none, or one taken before a start */
-	public static function sizesOfACheck(): array
-	{
-		return ['no size (the cron tick, an apply that restarted nothing)' => [NULL], 'a size taken before a start' => [0]];
-	}
-
-	#[DataProvider('sizesOfACheck')]
-	public function testAListThatIsNotKnownIsNeverWaitedForAndJudgesNothing(?int $since): void
+	public function testAListThatIsNotKnownIsNeverWaitedForAndJudgesNothing(): void
 	{
 		// Given a standing notice and no Core to ask
 		$this->box();
@@ -254,73 +218,27 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 		$before = $this->standing();
 		[$clock, $namespace] = $this->onVirtualClock(['pfb_dns_proxy_startup_check']);
 
-		($namespace . '\\pfb_dns_proxy_startup_check')(TRUE, $since);
+		($namespace . '\\pfb_dns_proxy_startup_check')(TRUE);
 
 		// Then nothing was waited for and nothing was judged: the standing notice stays
 		$this->assertSame([], $clock->sleeps);
 		$this->assertSame($before, $this->standing());
 	}
 
-	/** @return array<string,array{list<string>,list<string>,int,string}> log before $since, appended after it, how far past the log's end $since is, the quote */
-	public static function notReadyStarts(): array
-	{
-		return [
-			'an old error and nothing from this start' => [['pfb_dns_gateway: old error'], [], 0, ''],
-			'an old error, then this start\'s own' => [['pfb_dns_gateway: old error'], ['pfb_dns_gateway: this start'], 0, ' (last gateway error: pfb_dns_gateway: this start)'],
-			'an old error, then lines of this start that are no error' => [['pfb_dns_gateway: old error'], ['listening udp+tcp 127.0.0.1:53'], 0, ''],
-			'a log rotated since the size was taken' => [['pfb_dns_gateway: rotated'], [], 4096, ' (last gateway error: pfb_dns_gateway: rotated)'],
-		];
-	}
-
-	/**
-	 * @param list<string> $before
-	 * @param list<string> $after
-	 */
-	#[DataProvider('notReadyStarts')]
-	public function testAStartThatNeverBecameReadyQuotesOnlyTheGatewayErrorTheCurrentStartLogged(array $before, array $after, int $past, string $quote): void
-	{
-		// Given an error logged before the size was taken, and what the start itself logged after it (a rotation: shorter than the size)
-		$this->box();
-		$this->log($before);
-		$since = $this->logSize() + $past;
-		if ($after !== []) {
-			$this->appendLog($after);
-		}
-
-		// When the check judges that start as not ready (a wait here would be a defect: nothing is started)
-		pfb_dns_proxy_startup_check(FALSE, $since);
-
-		// Then an error of an older start is not blamed on this one
-		$this->assertSame(
-			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s' . $quote . '.')],
-			$this->startupTexts()
-		);
-	}
-
 	// -----------------------------------------------------------------------
-	// Wiring: the size is taken before the start, and passed on
+	// Wiring: a start is judged once it is made
 	// -----------------------------------------------------------------------
-
-	public function testTheLogSizeIsTheBytesTheLogHoldsNowAndZeroWithoutALog(): void
-	{
-		$path = $GLOBALS['pfb']['dns_proxy_log'];
-		$this->assertSame(0, pfb_dns_proxy_log_size(), 'no log yet');
-		$this->log('abc');
-		$this->assertSame(4, pfb_dns_proxy_log_size());
-		exec('printf de >> ' . escapeshellarg($path)); // another process, as daemon(8) is
-		$this->assertSame(6, pfb_dns_proxy_log_size(), 'the size now, not the one read before');
-	}
 
 	public function testTheConfirmationJudgesTheStartByTheGatewaysListAtOnce(): void
 	{
-		// Given a proxy that is ready, a size from before its start, and a gateway that lacks DoT on lan
+		// Given a proxy that is ready, and a gateway that lacks DoT on lan
 		$this->box();
 		$this->proxyServes();
 		$this->seedRunningGateway();
 		$this->gatewayRefusesDotOnLan();
 		[$clock, $namespace] = $this->onVirtualClock(['pfb_dns_proxy_confirm_ready']);
 
-		$ready = ($namespace . '\\pfb_dns_proxy_confirm_ready')(0);
+		$ready = ($namespace . '\\pfb_dns_proxy_confirm_ready')();
 
 		// Then it is ready, nothing was waited for, and the refused listener is a notice
 		$this->assertTrue($ready);
@@ -386,7 +304,7 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 		$this->assertSame([$this->problemText(self::DOT_MISSING)], $this->startupTexts());
 	}
 
-	public function testAnApplyThatActedOnNothingStartsNothingAndWaitsForNoLine(): void
+	public function testAnApplyThatActedOnNothingStartsNothingAndWaitsForNothing(): void
 	{
 		// Given a live proxy whose script is unchanged, and no gateway answering on the control socket
 		$this->box();
@@ -396,7 +314,7 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 
 		$ready = ($namespace . '\\pfb_dns_proxy_ensure_running')();
 
-		// Then nothing was started, and no start's line was waited for
+		// Then nothing was started, and nothing was waited for
 		$this->assertTrue($ready);
 		$this->assertSame([], $GLOBALS['pfb_test_service_calls']);
 		$this->assertSame([], $clock->sleeps);

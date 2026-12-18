@@ -131,7 +131,6 @@ trait DnsProxyReadySeedTrait
 	{
 		pfb_test_dns_reset();
 		@unlink($this->proxyPidfile());
-		@unlink($GLOBALS['pfb']['dns_proxy_log']);	// a start an earlier test logged would read as a gateway still booting
 		unset($GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()], $GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE]);
 		file_put_contents($GLOBALS['pfb_test_ps_output'], '');
 	}

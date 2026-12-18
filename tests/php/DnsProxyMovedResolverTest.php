@@ -329,44 +329,22 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertNotContains('PlatformChanged', $this->tickCoreCalls);
 	}
 
-	/** @return array<string,array{string,string,int,string}> the gateway lines an older start logged, the lines this start logged after the size was taken, the quote its notice carries */
-	public static function gatewayErrorsAroundTheStart(): array
+	public function testAFailedConfirmationQuotesTheErrorCoreReportsAndLeavesTheProxyRunning(): void
 	{
-		return [
-			'an error of an older start and none from this start' => [['pfb_dns_gateway: old error'], ['listening udp+tcp 127.0.0.1:53'], ''],
-			'an error of an older start and this start\'s own' => [['pfb_dns_gateway: old error'], ['pfb_dns_gateway: this start'], ' (last gateway error: pfb_dns_gateway: this start)'],
-		];
-	}
-
-	#[DataProvider('gatewayErrorsAroundTheStart')]
-	public function testAFailedConfirmationQuotesOnlyTheGatewayErrorOfItsOwnStartAndLeavesTheProxyRunning(array $before, array $after, string $quote): void
-	{
-		// Given a log with an error of an older start, the size taken, and what this start logged after it
+		// Given a start Core reports failed (issue #4707)
 		$this->activate(TRUE);
 		$this->proxyLivesButNeverServes();
-		$log = $GLOBALS['pfb']['dns_proxy_log'];
-		try {
-			file_put_contents($log, implode("\n", $before) . "\n");
-			$since = pfb_dns_proxy_log_size();
-			file_put_contents($log, implode("\n", $after) . "\n", FILE_APPEND);
+		pfb_test_dns_set(['error' => 'no address could be bound']);
 
-			// When the confirmation of this start finds the proxy not ready
-			$ready = pfb_dns_proxy_confirm_ready($since);
-		} finally {
-			@unlink($log);
-		}
+		// When the confirmation of this start finds the proxy not ready
+		$ready = pfb_dns_proxy_confirm_ready();
 
-		// Then the proxy is left running, and the startup notice names only this start's own gateway error
+		// Then the proxy is left running, and the startup notice names Core's error
 		$this->assertFalse($ready);
 		$this->assertSame([], array_values(array_intersect($this->proxyCalls, ['stop_service', 'rc stop'])), 'the proxy is not stopped');
 		$startup = array_values(array_filter($this->notices(), static fn (array $notice): bool => $notice['id'] === 'pfBlockerNG DNS Proxy startup'));
 		$this->assertCount(1, $startup, 'one startup notice');
-		$this->assertStringNotContainsString('old error', $startup[0]['notice'], 'an older start\'s error is never blamed on this one');
-		if ($quote === '') {
-			$this->assertStringNotContainsString('last gateway error', $startup[0]['notice']);
-		} else {
-			$this->assertStringContainsString($quote, $startup[0]['notice']);
-		}
+		$this->assertStringContainsString(' (last gateway error: no address could be bound)', $startup[0]['notice']);
 	}
 
 	public function testAFailedStartReportsListenerWarnings(): void

@@ -282,7 +282,10 @@ func (g *Gateway) step(want *Config, gen uint64) error {
 		return nil
 	}
 	g.cancel = cancel
-	g.outcome.State, g.outcome.Error = "starting", "" // its generation stays the last one a step ended for
+	g.outcome.State = "starting" // its generation stays the last one a step ended for
+	if g.asked != g.outcome.Generation {
+		g.outcome.Error = "" // a newer reconfigure; the retry of a failed start keeps its error until it serves (#4707)
+	}
 	g.mu.Unlock()
 	opts := g.source()
 	srv, err := start(g.config(want, opts, ctx.Done()), g.logf)
@@ -516,8 +519,9 @@ func (g *Gateway) ClearCache() bool {
 	return true
 }
 
-// Outcome is pfB-DNS's state (#4459): starting, serving, stopped, or failed with Error. Generation is the latest reconfigure
-// generation a step ended for (Core's, as asked when the step began): a start in progress keeps the one before.
+// Outcome is pfB-DNS's state (#4459): starting, serving, stopped, or failed with Error, which a start for the same generation (a
+// retry) keeps until it serves (#4707). Generation is the latest reconfigure generation a step ended for (Core's, as asked when the
+// step began): a start in progress keeps the one before.
 type Outcome struct {
 	State      string `json:"state"`
 	Generation uint64 `json:"generation"`

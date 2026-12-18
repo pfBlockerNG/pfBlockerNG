@@ -71,7 +71,6 @@ final class PfbDnsStatusTest extends TestCase
 			'enable' => PfbToggle::On, 'dnsbl' => PfbToggle::On, 'pfb_dns' => PfbToggle::Off, 'unbound_state' => PfbToggle::On,
 			'dns_proxy_pidfile' => "{$this->dir}/pfb_dns_proxy.pid",
 			'logdir' => $this->dir, 'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err",
-			'dns_proxy_log' => "{$this->dir}/dns_proxy.log",
 			'dns_proxy_cert' => "{$this->dir}/etc/pfb_dns/tls.pem",
 			'dns_proxy_cert_legacy' => "{$this->dir}/chroot/pfb_dns_cert.pem",
 		]);
@@ -146,16 +145,6 @@ final class PfbDnsStatusTest extends TestCase
 	private function everything(): array
 	{
 		return [...self::PLAIN, ...self::DOT, ...self::DOH, ...self::DOQ];
-	}
-
-	/**
-	 * The gateway's log: these lines, each ended by a newline. An argument is one line, or a list of them.
-	 *
-	 * @param string|list<string> ...$lines
-	 */
-	private function log(string|array ...$lines): void
-	{
-		file_put_contents($GLOBALS['pfb']['dns_proxy_log'], implode("\n", array_merge(...array_map(static fn (string|array $part): array => (array) $part, $lines))) . "\n");
 	}
 
 	/** @return array<string,array<string,mixed>> the four transports of the status; none while the status claims none */
@@ -559,31 +548,6 @@ final class PfbDnsStatusTest extends TestCase
 
 		// A gateway that is not ready serves nothing, whatever the switches say: the page must not show them green
 		$this->assertFalse(pfb_dns_status()['serving']);
-	}
-
-	/** @return array<string,array{bool}> issue #3550: a start the log's last 64 KiB cannot hold whole */
-	public static function startsTheLogWindowCannotHold(): array
-	{
-		return ['a start more than 64 KiB back' => [FALSE], 'a window that cuts inside the start' => [TRUE]];
-	}
-
-	#[DataProvider('startsTheLogWindowCannotHold')]
-	public function testAGatewayThatListsEveryListenerShowsEveryRowListeningWhateverTheLogHoldsOfItsStart(bool $cutsInside): void
-	{
-		// Given a log of a start that its last 64 KiB cannot hold whole (more than 64 KiB of chatter after it, or in the middle of it)
-		// and a gateway that lists every listener
-		$this->box(self::DOT_ON);
-		$start = ['starting pid 4242', ...array_map(static fn (string $at): string => "listening {$at}", [...self::PLAIN, ...self::DOT]), 'ready upstream 127.0.0.1:5353 pid 4242'];
-		$chatter = array_fill(0, 900, 'pfb_dns_proxy warning: no reply from Unbound for 1.2.0.192.in-addr.arpa. PTR');
-		$this->log($cutsInside ? [...array_slice($start, 0, 3), ...$chatter, ...array_slice($start, 3)] : [...$start, ...$chatter]);
-		$window = pfb_dns_proxy_log_lines();
-		$this->assertGreaterThan(65536, pfb_dns_proxy_log_size(), 'before: the log is longer than its window');
-		$this->assertNotContains('starting pid 4242', $window, 'before: the start\'s first line is outside the window');
-		$this->assertSame($cutsInside, in_array(end($start), $window, TRUE), 'before: the ready line is inside the window only when the cut is inside the start');
-		$this->gatewayServes([...self::PLAIN, ...self::DOT]);
-
-		// Then every row of plain DNS and DoT is listening
-		$this->assertSame(['plain' => self::served('53'), 'dot' => self::served('853'), 'doh' => self::OFF, 'doq' => self::OFF], $this->transports());
 	}
 
 	public function testATransportThatIsOnButHasNoListenerInCoresListSaysSo(): void

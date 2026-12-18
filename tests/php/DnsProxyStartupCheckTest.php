@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
  * After every start (an apply, the boot start) and on the cron tick while the proxy is meant to serve,
  * pfb_dns_proxy_startup_check() raises ONE notice, id `pfBlockerNG DNS Proxy startup`, naming every problem, and a check that
  * finds none closes the standing notice of that id. Three kinds of problem, in this order: the proxy never became ready (with the
- * gateway's last error from its log); a listener Core asked for that the running gateway could not bind, as the gateway itself
+ * gateway's last error, as Core reports it, issue #4707); a listener Core asked for that the running gateway could not bind, as the gateway itself
  * lists them on its control socket (issue #3625; issue #4303: Core derives the listeners from its settings), with the reason it gave;
  * and a setting skipped, or an interface that adds no listener. A gateway that gives no list judges nothing: no
  * listener problem, and nothing closed. The notices `pfBlockerNG DNS Proxy` (the Resolver's) and `pfBlockerNG DNS Proxy certificate` are
@@ -25,13 +25,11 @@ use PHPUnit\Framework\TestCase;
  * pfSense's close_notice($id) removes ONE row per call (the one keyed $id, else the oldest row of that id), and file_notice()
  * appends a row for every changed text, so "closed" here means every row of the id, which the double mirrors.
  *
- * The gateway is what the fake Core reports (GetDNSStatus, support/CoreHostsDns.php); the log is a real file in the shape the
- * gateway writes, read only for the error of a start that never became ready; no test waits: an explicit $ready, or the production
- * wait on the virtual clock.
+ * The gateway is what the fake Core reports (GetDNSStatus, support/CoreHostsDns.php); no test waits: an explicit $ready, or the
+ * production wait on the virtual clock.
  */
 #[CoversFunction('pfb_dns_proxy_startup_check')]
 #[CoversFunction('pfb_dns_proxy_plain_listen')]
-#[CoversFunction('pfb_dns_proxy_log_lines')]
 #[CoversFunction('pfb_dns_proxy_confirm_ready')]
 final class DnsProxyStartupCheckTest extends TestCase
 {
@@ -74,7 +72,6 @@ final class DnsProxyStartupCheckTest extends TestCase
 			'logdir' => $this->dir,
 			'log' => "{$this->dir}/pfb.log",
 			'errlog' => "{$this->dir}/pfb.err",
-			'dns_proxy_log' => "{$this->dir}/dns_proxy.log",
 			'dns_proxy_cert' => "{$this->dir}/etc/pfb_dns/tls.pem",
 			'dns_proxy_cert_legacy' => "{$this->dir}/chroot/pfb_dns_cert.pem",
 			// pfB-DNS off unless a test serves it in Unbound mode (box())
@@ -142,14 +139,10 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->seedRunningGateway();
 	}
 
-	/**
-	 * The gateway's log: these lines, each ended by a newline. An argument is one line, or a list of them.
-	 *
-	 * @param string|list<string> ...$lines
-	 */
-	private function log(string|array ...$lines): void
+	/** Core reports that pfB-DNS's start failed, with this error (none: no error given). */
+	private function startFailed(?string $error = NULL): void
 	{
-		file_put_contents($GLOBALS['pfb']['dns_proxy_log'], implode("\n", array_merge(...array_map(static fn (string|array $part): array => (array) $part, $lines))) . "\n");
+		pfb_test_dns_set(['state' => 'failed', 'error' => $error]);
 	}
 
 	/** The gateway lists every listener of the default box with DoT on: plain DNS and DoT, on lan and loopback. */
@@ -201,7 +194,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		// Given a refused Resolver move whose notice stands, and the start it made the gateway fail
 		$this->box();
 		$this->fileOther(PFB_DNS_MOVE_NOTICE, 'pfB-DNS: the DNS Resolver cannot be moved');
-		$this->log('pfb_dns_gateway: no address could be bound: the DNS Resolver cannot be moved');
+		$this->startFailed('no address could be bound: the DNS Resolver cannot be moved');
 
 		// When the check runs after that start, which never became ready
 		pfb_dns_proxy_startup_check(FALSE);
@@ -210,20 +203,20 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertSame([PFB_DNS_MOVE_NOTICE], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
 	}
 
-	public function testAStartThatNeverBecameReadyIsFiledWithTheLastGatewayErrorOfTheLog(): void
+	public function testAStartThatNeverBecameReadyIsFiledWithTheErrorCoreReports(): void
 	{
-		// Given a box serving in Unbound mode and a log with two gateway errors
+		// Given a box serving in Unbound mode whose start Core reports failed (issue #4707)
 		$this->box();
-		$this->log('pfb_dns_gateway: first error', 'cannot listen on 192.0.2.1:53: bind: address already in use', 'pfb_dns_gateway: cannot start: second error');
+		$this->startFailed('cannot start: no address could be bound');
 
 		// When the check runs after a start that never became ready
 		pfb_dns_proxy_startup_check(FALSE);
 
-		// Then one notice names the failure and quotes the LAST gateway error only
+		// Then one notice names the failure and quotes Core's error
 		$this->assertSame([self::ID], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
 		$notice = $GLOBALS['pfb_test_file_notices'][0];
 		$this->assertSame(
-			$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: pfb_dns_gateway: cannot start: second error).'),
+			$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: cannot start: no address could be bound).'),
 			$notice['notice']
 		);
 		$this->assertSame(self::URL, $notice['url']);
@@ -242,34 +235,17 @@ final class DnsProxyStartupCheckTest extends TestCase
 		    'It serves once the start completes; a start that fails is reported here.';
 	}
 
-	public function testAStartCoreStillReportsStartingWithNoGatewayErrorIsAWarningNotAProblem(): void
+	public function testAStartCoreStillReportsStartingWithNoErrorIsAWarningNotAProblem(): void
 	{
-		// Given a box serving in Unbound mode whose start Core still reports `starting`, and a log with no gateway error
+		// Given a box serving in Unbound mode whose start Core still reports `starting`, with no error
 		$this->box();
 		pfb_test_dns_set(['state' => 'starting']);
-		$this->log('listening udp+tcp 127.0.0.1:53');
 
 		// When the check runs after the wait ran out
 		pfb_dns_proxy_startup_check(FALSE);
 
 		// Then the one startup notice says pfB-DNS is still starting, not that it is not serving
 		$this->assertSame([self::stillStartingText()], $this->startupTexts());
-	}
-
-	public function testAStartingCoreWhoseStartLoggedAGatewayErrorIsStillAProblem(): void
-	{
-		// Given a start Core reports `starting` again after one that failed (its retry), so the log holds that failure
-		$this->box();
-		pfb_test_dns_set(['state' => 'starting']);
-		$this->log('starting pid 4242', 'pfb_dns_gateway: decider did not boot within 5m0s');
-
-		pfb_dns_proxy_startup_check(FALSE);
-
-		// Then it is not called slow: the failure is the problem it names
-		$this->assertSame(
-			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: pfb_dns_gateway: decider did not boot within 5m0s).')],
-			$this->startupTexts()
-		);
 	}
 
 	public function testTheStillStartingWarningIsClosedOnceTheProxyServesEveryListener(): void
@@ -291,33 +267,17 @@ final class DnsProxyStartupCheckTest extends TestCase
 
 	public function testARetryAfterAFailureOfThisStartIsStillAProblemNotASlowStart(): void
 	{
-		// Given this start failed and Core retries it (a new `starting pid`, outcome `starting` again): it may be stuck, not slow
+		// Given this start failed and Core retries it: the outcome is `starting` again and keeps the error, as it may be stuck, not slow
 		$this->box();
-		pfb_test_dns_set(['state' => 'starting']);
-		$this->log('starting pid 4242', 'pfb_dns_gateway: no address could be bound', 'starting pid 4242');
+		pfb_test_dns_set(['state' => 'starting', 'error' => 'no address could be bound']);
 
 		pfb_dns_proxy_startup_check(FALSE);
 
 		// Then the failure stays the problem it names
 		$this->assertSame(
-			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: pfb_dns_gateway: no address could be bound).')],
+			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: no address could be bound).')],
 			$this->startupTexts()
 		);
-	}
-
-	public function testAnErrorOfAnEarlierStartThatLaterServedDoesNotMakeASlowStartAFailure(): void
-	{
-		// Given an old failure, a later start that served (its `ready upstream` line), and the start Core runs now
-		$this->box();
-		pfb_test_dns_set(['state' => 'starting']);
-		$this->log('starting pid 4242', 'pfb_dns_gateway: no address could be bound', 'starting pid 4242',
-		    'ready upstream 127.0.0.1:5353 pid 4242', 'starting pid 4242');
-
-		// When a check with no start of its own (an apply's Core restart) reads the whole tail
-		pfb_dns_proxy_startup_check(FALSE);
-
-		// Then the old failure is not blamed: the start is still starting
-		$this->assertSame([self::stillStartingText()], $this->startupTexts());
 	}
 
 	public function testAFailureThatFollowsTheStillStartingWarningReplacesIt(): void
@@ -329,13 +289,12 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertSame([self::stillStartingText()], $this->startupTexts());
 
 		// When a later check finds that start failed
-		pfb_test_dns_set(['state' => 'failed']);
-		$this->log('starting pid 4242', 'pfb_dns_gateway: decider did not boot within 5m0s');
+		$this->startFailed('decider did not boot within 5m0s');
 		pfb_dns_proxy_startup_check(FALSE);
 
 		// Then the failure stands alone: no row still says the start is in progress
 		$this->assertSame(
-			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: pfb_dns_gateway: decider did not boot within 5m0s).')],
+			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: decider did not boot within 5m0s).')],
 			$this->startupTexts()
 		);
 	}
@@ -355,29 +314,6 @@ final class DnsProxyStartupCheckTest extends TestCase
 
 		// Then the move's notice is the one that stands: no row still says the start is in progress
 		$this->assertSame([PFB_DNS_MOVE_NOTICE], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
-	}
-
-	public function testAnErrorLoggedWhileCoreStillReportsStartingIsSeen(): void
-	{
-		// Given a start that fails while the check asks Core: Core logs the error before it publishes `failed`
-		$this->box();
-		pfb_test_dns_set(['state' => 'starting']);
-		$log = $GLOBALS['pfb']['dns_proxy_log'];
-		$this->log('starting pid 4242');
-		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use ($log): array {
-			if ($method === 'GetDNSStatus') {
-				file_put_contents($log, "pfb_dns_gateway: no address could be bound\n", FILE_APPEND);
-			}
-			return pfb_test_core_default_call($method, $params);
-		};
-
-		pfb_dns_proxy_startup_check(FALSE);
-
-		// Then the error the start logged is the problem named, not a slow start
-		$this->assertSame(
-			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: pfb_dns_gateway: no address could be bound).')],
-			$this->startupTexts()
-		);
 	}
 
 	public function testAReadyProxyClosesTheStillStartingWarningEvenWhenItsListenerListIsUnknown(): void
@@ -417,14 +353,13 @@ final class DnsProxyStartupCheckTest extends TestCase
 	{
 		// Given the problem notice an earlier failed start left
 		$this->box();
-		pfb_test_dns_set(['state' => 'failed']);
-		$this->log('starting pid 4242', 'pfb_dns_gateway: no address could be bound');
+		$this->startFailed('no address could be bound');
 		pfb_dns_proxy_startup_check(FALSE);
 		$this->assertCount(1, $this->startupTexts());
 
 		// When the admin corrects it and the next start is slow
-		pfb_test_dns_set(['state' => 'starting']);
-		pfb_dns_proxy_startup_check(FALSE, (int) filesize($GLOBALS['pfb']['dns_proxy_log']));
+		pfb_test_dns_set(['state' => 'starting', 'error' => NULL]);
+		pfb_dns_proxy_startup_check(FALSE);
 
 		// Then the one row says the start is in progress
 		$this->assertSame([self::stillStartingText()], $this->startupTexts());
@@ -498,27 +433,17 @@ final class DnsProxyStartupCheckTest extends TestCase
 		);
 	}
 
-	/** @return array<string,array{?string}> a log that says nothing about a gateway error: none, empty, unreadable (a directory), or only other lines */
-	public static function logsWithoutAGatewayError(): array
+	/** @return array<string,array{string}> what Core reports of a start that is not ready, with no error to quote */
+	public static function statesWithoutAnError(): array
 	{
-		return [
-			'no log file' => [NULL],
-			'an empty log' => [''],
-			'a log that is a directory' => ['<dir>'],
-			'only other lines' => ["cannot listen on 192.0.2.1:53: bind: address already in use\nlistening udp+tcp 127.0.0.1:53\n"],
-		];
+		return ['a failed start with no error' => ['failed'], 'Core does not answer' => ['down']];
 	}
 
-	#[DataProvider('logsWithoutAGatewayError')]
-	public function testANotReadyStartWithNoGatewayErrorInTheLogQuotesNone(?string $content): void
+	#[DataProvider('statesWithoutAnError')]
+	public function testANotReadyStartWithNoErrorFromCoreQuotesNone(string $state): void
 	{
 		$this->box();
-		$path = $GLOBALS['pfb']['dns_proxy_log'];
-		if ($content === '<dir>') {
-			mkdir($path);
-		} elseif ($content !== NULL) {
-			file_put_contents($path, $content);
-		}
+		pfb_test_dns_set(['state' => $state]);
 
 		pfb_dns_proxy_startup_check(FALSE);
 
@@ -530,17 +455,17 @@ final class DnsProxyStartupCheckTest extends TestCase
 
 	public function testANotReadyStartDoesNotCompareListenersButStillReportsTheWarnings(): void
 	{
-		// Given a gateway that serves nothing (a probe of it would name every listener), a last log error, and a selected interface with no address
+		// Given a gateway that serves nothing (a probe of it would name every listener), an error, and a selected interface with no address
 		$this->box(['pfb_dns_interface' => 'lan,opt1'], ['lan' => '192.0.2.1', 'opt1' => NULL]);
 		$this->gatewayServes([]);
-		$this->log('pfb_dns_gateway: gone');
+		$this->startFailed('gone');
 
 		pfb_dns_proxy_startup_check(FALSE);
 
 		// Then the not-ready sentence, then the warning; no "is not served on" (nothing to compare)
 		$this->assertSame(
 			[$this->problemText(
-				'pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: pfb_dns_gateway: gone).',
+				'pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: gone).',
 				'plain DNS interface opt1 has no usable address; it adds no listener.'
 			)],
 			$this->startupTexts()
@@ -550,12 +475,12 @@ final class DnsProxyStartupCheckTest extends TestCase
 	public function testANotReadyStartOutsideUnboundModeStillNamesTheFailure(): void
 	{
 		// Given pfB-DNS not serving in Unbound mode (pfB-DNS off)
-		$this->log('pfb_dns_gateway: bind failed');
+		$this->startFailed('bind failed');
 
 		pfb_dns_proxy_startup_check(FALSE);
 
 		$this->assertSame(
-			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: pfb_dns_gateway: bind failed).')],
+			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: bind failed).')],
 			$this->startupTexts()
 		);
 	}
@@ -563,51 +488,11 @@ final class DnsProxyStartupCheckTest extends TestCase
 	public function testAHostileGatewayErrorIsQuotedVerbatimAndRaisesNothing(): void
 	{
 		$this->box();
-		$this->log('pfb_dns_gateway: <script>alert(1)</script>');
+		$this->startFailed('<script>alert(1)</script>');
 
 		pfb_dns_proxy_startup_check(FALSE);
 
-		$this->assertStringContainsString('(last gateway error: pfb_dns_gateway: <script>alert(1)</script>).', $this->startupTexts()[0], 'file_notice() encodes it itself: never pre-escape');
-	}
-
-	/** @return array<string,array{list<string>,list<string>,?int,string}> log before the size is taken, lines appended after it, how far past the log's end the size is (NULL: no size is taken), and the error quoted */
-	public static function logWindowsOfANotReadyStart(): array
-	{
-		// 70,000 bytes of another writer's lines: more than the 64 KiB the log is read within
-		$chatter = array_fill(0, 700, str_repeat('f', 99));
-		return [
-			'an error older than the last 64 KiB of the log' => [['pfb_dns_gateway: too old', ...$chatter], [], NULL, ''],
-			'an error inside the last 64 KiB of the log' => [[...$chatter, 'pfb_dns_gateway: recent'], [], NULL, 'pfb_dns_gateway: recent'],
-			'an error of the start, after the size taken before it' => [['pfb_dns_gateway: before the start'], ['pfb_dns_gateway: of the start'], 0, 'pfb_dns_gateway: of the start'],
-			'a log rotated to less than the size taken before the start' => [['pfb_dns_gateway: rotated'], [], 4096, 'pfb_dns_gateway: rotated'],
-			// 65,516 bytes follow the error line's tail, so the read (from one byte before the window) starts exactly at `pfb_dns_gateway:`
-			'an error line the 64 KiB window starts inside of' => [[str_repeat('f', 10) . 'pfb_dns_gateway: cut', ...array_fill(0, 655, str_repeat('f', 99)), str_repeat('f', 15)], [], NULL, ''],
-		];
-	}
-
-	/**
-	 * @param list<string> $before
-	 * @param list<string> $after
-	 */
-	#[DataProvider('logWindowsOfANotReadyStart')]
-	public function testANotReadyStartQuotesOnlyAGatewayErrorInsideTheWindowItIsJudgedBy(array $before, array $after, ?int $past, string $quote): void
-	{
-		// Given a box serving in Unbound mode, a log of $before, and the size taken after it by the caller that made the start (none: a tick that made no start)
-		$this->box();
-		$this->log($before);
-		$since = ($past === NULL) ? NULL : pfb_dns_proxy_log_size() + $past;
-		if ($after !== []) {
-			file_put_contents($GLOBALS['pfb']['dns_proxy_log'], implode("\n", $after) . "\n", FILE_APPEND);
-		}
-
-		// When the check judges the start as not ready
-		pfb_dns_proxy_startup_check(FALSE, $since);
-
-		// Then only an error inside the last 64 KiB, and after the size when one was taken, is quoted
-		$this->assertSame(
-			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s' . ($quote === '' ? '' : " (last gateway error: {$quote})") . '.')],
-			$this->startupTexts()
-		);
+		$this->assertStringContainsString('(last gateway error: <script>alert(1)</script>).', $this->startupTexts()[0], 'file_notice() encodes it itself: never pre-escape');
 	}
 
 	// -----------------------------------------------------------------------
@@ -892,35 +777,6 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertSame([$this->problemText('plain DNS interface opt1 has no usable address; it adds no listener.')], $this->startupTexts());
 	}
 
-	/** @return array<string,array{bool}> issue #3550: a start the log's last 64 KiB cannot hold whole */
-	public static function startsTheLogWindowCannotHold(): array
-	{
-		return ['a start more than 64 KiB back' => [FALSE], 'a window that cuts inside the start' => [TRUE]];
-	}
-
-	#[DataProvider('startsTheLogWindowCannotHold')]
-	public function testAGatewayThatListsEveryListenerIsNotJudgedByWhatTheLogHoldsOfItsStart(bool $cutsInside): void
-	{
-		// Given a standing notice, a log of a start that its last 64 KiB cannot hold whole (more than 64 KiB of chatter after it,
-		// or in the middle of it), and a gateway that lists every listener
-		$this->box(self::DOT_ON);
-		$this->fileOther(self::ID, 'pfB-DNS started with problems: DoT is not served on 192.0.2.1:853: old.');
-		$start = ['starting pid 4242', ...array_map(static fn (string $at): string => "listening {$at}", [...self::PLAIN, ...self::DOT]), 'ready upstream 127.0.0.1:5353 pid 4242'];
-		$chatter = array_fill(0, 900, 'pfb_dns_proxy warning: no reply from Unbound for 1.2.0.192.in-addr.arpa. PTR');
-		$this->log($cutsInside ? [...array_slice($start, 0, 3), ...$chatter, ...array_slice($start, 3)] : [...$start, ...$chatter]);
-		$window = pfb_dns_proxy_log_lines();
-		$this->assertGreaterThan(65536, pfb_dns_proxy_log_size(), 'before: the log is longer than its window');
-		$this->assertNotContains('starting pid 4242', $window, 'before: the start\'s first line is outside the window');
-		$this->assertSame($cutsInside, in_array(end($start), $window, TRUE), 'before: the ready line is inside the window only when the cut is inside the start');
-		$this->gatewayServesEverything();
-
-		// When the cron tick checks it (no start was made: no size)
-		pfb_dns_proxy_startup_check(TRUE);
-
-		// Then no problem is filed and the standing notice is closed
-		$this->assertSame([], $this->standing());
-	}
-
 	// -----------------------------------------------------------------------
 	// Rows 10, 13 -- the notice follows the starts
 	// -----------------------------------------------------------------------
@@ -1082,7 +938,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		// Lives and never publishes its marker: not ready, whatever applied identity the box seeded
 		$this->proxyLivesButNeverServes();
 		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
-		$this->log('pfb_dns_gateway: cannot start: boom');
+		$this->startFailed('cannot start: boom');
 		[$clock, $confirm] = $this->clockedConfirm();
 
 		// When the activation confirms it

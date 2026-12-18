@@ -557,10 +557,9 @@ $pfb_core_was_safe = pfb_core_safe_mode_reset(FALSE);
 update_status("Starting the Core API service...");
 if (pfb_dns_proxy_unbound_serves()) {
 	// Core itself, through its rc script: the Core that kept pfB-DNS serving runs the old binary
-	$pfb_since = pfb_dns_proxy_log_size();
 	pfb_core_service();
 	mwexec(PFB_DNS_PROXY_RCFILE . ' restart');
-	if (!pfb_dns_proxy_confirm_ready($pfb_since)) {
+	if (!pfb_dns_proxy_confirm_ready()) {
 		update_status(" the DNS proxy did not become ready (see the notices);");
 	}
 } else {
