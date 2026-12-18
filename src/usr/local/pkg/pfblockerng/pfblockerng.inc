@@ -304,7 +304,7 @@ function pfb_apply_update_start(callable $call): ?string {
 		return NULL;
 	}
 	if (($answer['body']['error']['code'] ?? NULL) === 'conflict') {
-		return gettext('The change is saved. An Update is already running; another one applies the change within 15 minutes after it ends.');
+		return gettext('The change is saved. An Update is already running; the next one applies the change.');
 	}
 	return gettext('The change is saved, but the Update that applies it did not start: ') . $failure .
 	    gettext('. The next Update applies it.');

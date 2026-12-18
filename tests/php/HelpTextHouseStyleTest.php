@@ -91,6 +91,11 @@ final class HelpTextHouseStyleTest extends TestCase
 		$this->assertStringContainsString('<code>transform(text, family)</code> returns the lines to keep', $block);
 	}
 
+	public function testThePostProcessScriptHelpSaysWhatAStarlarkScriptReturns(): void
+	{
+		$this->assertStringContainsString('returns its rows', self::helpWith('pfblockerng_category_edit.php', 'Script that runs after a feed is parsed'));
+	}
+
 	/** The help of $page that contains $needle. */
 	private static function helpWith(string $page, string $needle): string
 	{
