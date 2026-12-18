@@ -404,4 +404,93 @@ PHP;
 		$this->assertFalse(is_link("{$this->workdir}/feed.raw"), 'the scratch path must no longer hold the link');
 		$this->assertTrue($result->success, 'a complete body must download; log was: ' . $this->logText());
 	}
+
+	/**
+	 * Scenario: a directory sits at the scratch path of the fetch.
+	 *   Given  a non-empty directory at {feed}.raw
+	 *   When   the feed is fetched over cURL
+	 *   Then   the fetch succeeds and the scratch path holds no directory, so one
+	 *          leftover entry cannot block the download for good.
+	 */
+	public function testADirectoryAtTheScratchPathIsReplacedSoTheFetchSucceeds(): void
+	{
+		$this->assertTrue(mkdir("{$this->workdir}/feed.raw/inner", 0755, TRUE));
+		$this->assertNotFalse(file_put_contents("{$this->workdir}/feed.raw/inner/leftover", "leftover\n"));
+
+		$result = $this->fetch('/full');
+
+		$this->assertTrue($result->success, 'a complete body must download; log was: ' . $this->logText());
+		$this->assertFalse(is_dir("{$this->workdir}/feed.raw"), 'the scratch path must no longer hold the directory');
+	}
+
+	/** @return array<string,array{0:string}> */
+	public static function requestTypesWithoutAChangeCheck(): array
+	{
+		return array('GeoIP' => array('geoip'), 'ASN' => array('asn'));
+	}
+
+	/**
+	 * Scenario: a change-check body sits beside a download that never runs a change check.
+	 *   Given  a file at {feed}.md5.raw
+	 *   When   a GeoIP or ASN download of that feed runs
+	 *   Then   the body is asked of the server, never taken from that file.
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('requestTypesWithoutAChangeCheck')]
+	public function testADownloadTypeWithoutAChangeCheckNeverReusesAChangeCheckBody(string $type): void
+	{
+		$this->assertNotFalse(file_put_contents("{$this->workdir}/feed.md5.raw", "leftover body\n"));
+		$dbdir = $GLOBALS['pfb']['dbdir'] ?? NULL;
+		$GLOBALS['pfb']['dbdir'] = $this->workdir;	// the update marker of a finished download lands here
+
+		try {
+			pfb_download(new PfbDownloadRequest(
+				listUrl: "http://incomplete-feed.example:{$this->port}/full",
+				downloadPath: "{$this->workdir}/feed",
+				flex: FALSE,
+				header: "{$this->workdir}/published",
+				format: '',
+				logType: 1,
+				versionType: '',
+				timeout: 30,
+				type: $type,
+				username: '',
+				password: '',
+				sourceInterface: FALSE,
+				extraHeaders: array(),
+			));
+		} finally {
+			$GLOBALS['pfb']['dbdir'] = $dbdir;
+		}
+
+		$this->assertSame(1, $this->requestCount('/full'),
+			"a {$type} download must fetch its body from the server; log was: " . $this->logText());
+	}
+
+	/**
+	 * Scenario: the feed ingest that follows a change check publishes the body that check fetched.
+	 *   Given  {feed}.md5.raw holds a body that differs from the server's, in an allowed folder (dbdir)
+	 *   When   the feed ingest runs
+	 *   Then   it succeeds without asking the server, and the published .orig is that reused body.
+	 */
+	public function testTheFeedIngestStillTakesTheChangeCheckBodyBranch(): void
+	{
+		$reused = "198.51.100.7\n";
+		$this->assertNotSame(self::FULL_BODY . "\n", $reused, 'premise: the reused body differs from the server body');
+		$this->assertNotFalse(file_put_contents("{$this->workdir}/feed.md5.raw", $reused));
+		$dbdir = $GLOBALS['pfb']['dbdir'] ?? NULL;
+		$GLOBALS['pfb']['dbdir'] = $this->workdir;	// the local-path filter accepts only an allowed folder
+
+		try {
+			$result = $this->fetch('/full');
+		} finally {
+			$GLOBALS['pfb']['dbdir'] = $dbdir;
+		}
+
+		$this->assertStringContainsString('( change check )', $this->logText(),
+			'the feed ingest must still offer the change-check body for reuse');
+		$this->assertTrue($result->success, 'the reused body must be published; log was: ' . $this->logText());
+		$this->assertSame(0, $this->requestCount('/full'), 'the ingest must not ask the server again');
+		$this->assertSame($reused, (string) @file_get_contents("{$this->workdir}/feed.orig"),
+			'the published .orig must be the reused change-check body');
+	}
 }

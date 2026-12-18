@@ -70,8 +70,8 @@ final class GeoipZipPublicationTest extends TestCase
 	public function testGeoipZipDirectoryPublishesAllMembersWithoutTop1mArtifacts(): void
 	{
 		$archive = $this->zipFixture([
-			'geoip/one.dat' => "one\n",
-			'geoip/two.dat' => "two\n",
+			'GeoLite2-Country-CSV_20260801/GeoLite2-Country-Blocks-IPv4.csv' => "one\n",
+			'GeoLite2-Country-CSV_20260801/GeoLite2-Country-Locations-en.csv' => "two\n",
 		]);
 		exec(escapeshellarg(pfb_test_tar()) . ' -tf ' . escapeshellarg($archive) . ' >/dev/null 2>&1', $output, $status);
 		if ($status !== 0) {
@@ -84,8 +84,8 @@ final class GeoipZipPublicationTest extends TestCase
 
 		$result = $this->downloadGeoip($archive, $base, $target);
 		$this->assertTrue($result->success);
-		$this->assertSame("one\n", file_get_contents("{$target}/one.dat"));
-		$this->assertSame("two\n", file_get_contents("{$target}/two.dat"));
+		$this->assertSame("one\n", file_get_contents("{$target}/GeoLite2-Country-Blocks-IPv4.csv"));
+		$this->assertSame("two\n", file_get_contents("{$target}/GeoLite2-Country-Locations-en.csv"));
 		$this->assertSame("old\n", file_get_contents("{$target}/old.dat"));
 		$this->assertFileDoesNotExist("{$base}.raw");
 		$this->assertFileDoesNotExist("{$base}.orig");
@@ -94,6 +94,82 @@ final class GeoipZipPublicationTest extends TestCase
 		$this->assertFileDoesNotExist("{$base}.source");
 		$this->assertFileDoesNotExist($GLOBALS['pfb']['dbdir'] . '/top-1m.update');
 		$this->assertSame([], glob("{$this->dir}/.pfbtop1m_*") ?: []);
+	}
+
+	/**
+	 * Scenario: the CSV archive as MaxMind documents it.
+	 *   Given  a zip holding every member of the GeoLite2 Country CSV layout
+	 *   When   the GeoIP zip arm publishes it
+	 *   Then   every member reaches the share, so no real archive is refused.
+	 */
+	public function testEveryMemberOfTheGeoLite2CountryCsvLayoutIsPublished(): void
+	{
+		$names = ['COPYRIGHT.txt', 'LICENSE.txt', 'GeoLite2-Country-Blocks-IPv4.csv', 'GeoLite2-Country-Blocks-IPv6.csv'];
+		foreach (['de', 'en', 'es', 'fr', 'ja', 'pt-BR', 'ru', 'zh-CN'] as $locale) {
+			$names[] = "GeoLite2-Country-Locations-{$locale}.csv";
+		}
+		$members = [];
+		foreach ($names as $name) {
+			$members["GeoLite2-Country-CSV_20260801/{$name}"] = "{$name}\n";
+		}
+		$archive = $this->zipArchiveOrSkip($members);
+		$target = "{$this->dir}/geoip-share";
+		$this->assertTrue(mkdir($target));
+
+		$result = $this->downloadGeoip($archive, "{$this->dir}/geoip-feed", $target);
+
+		$this->assertTrue($result->success, 'a real-shaped CSV archive must publish');
+		foreach ($names as $name) {
+			$this->assertSame("{$name}\n", @file_get_contents("{$target}/{$name}"), "{$name} must be published");
+		}
+	}
+
+	/** @return array<string,array{0:string}> */
+	public static function foreignMemberNames(): array
+	{
+		return [
+			'the IPinfo ASN table' => ['asn.csv'],
+			'the change-check body of another download' => ['asn.csv.gz.md5.raw'],
+			'the scratch file of another download' => ['asn.csv.gz.raw'],
+			'a file MaxMind does not ship' => ['GeoLite2-Country-Locations-xx.csv'],
+		];
+	}
+
+	/**
+	 * Scenario: the CSV archive carries a plain file under a foreign name.
+	 *   Given  a share holding the IPinfo ASN table
+	 *   And    a zip holding a MaxMind CSV file plus a member under that name
+	 *   When   the GeoIP zip arm publishes it
+	 *   Then   the download fails, the ASN table is untouched and nothing new appears.
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('foreignMemberNames')]
+	public function testAGeoipZipMemberUnderAForeignNameRefusesThePublication(string $name): void
+	{
+		$archive = $this->zipArchiveOrSkip([
+			'GeoLite2-Country-CSV_20260801/GeoLite2-Country-Locations-en.csv' => "fresh\n",
+			"GeoLite2-Country-CSV_20260801/{$name}" => "unexpected\n",
+		]);
+		$target = "{$this->dir}/geoip-share";
+		$this->assertTrue(mkdir($target));
+		$this->assertNotFalse(file_put_contents("{$target}/asn.csv", "last-good-asn-table\n"));
+
+		$result = $this->downloadGeoip($archive, "{$this->dir}/geoip-feed", $target);
+
+		$this->assertFalse($result->success, "a member named {$name} must refuse the publication");
+		$this->assertSame("last-good-asn-table\n", file_get_contents("{$target}/asn.csv"));
+		$this->assertSame(['asn.csv'], array_values(array_diff(scandir($target), ['.', '..'])),
+			'a refused publication must add nothing to the share');
+	}
+
+	/** @param array<string,string> $entries */
+	private function zipArchiveOrSkip(array $entries): string
+	{
+		$archive = $this->zipFixture($entries);
+		exec(escapeshellarg(pfb_test_tar()) . ' -tf ' . escapeshellarg($archive) . ' >/dev/null 2>&1', $output, $status);
+		if ($status !== 0) {
+			$this->markTestSkipped('the archiver cannot read ZIP on this host; pfSense uses bsdtar');
+		}
+		return $archive;
 	}
 
 	/** @param array<string,string> $entries */
