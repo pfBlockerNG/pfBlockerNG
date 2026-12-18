@@ -255,16 +255,19 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
  * Apply the "should run" decision (D4, #4303): Core runs the bouncer from its settings, so this tells Core they changed (a Core that does
  * not run reads them when it starts). Called by pfb_crowdsec_resync() (every trigger, the Settings save included), never by the update pass.
  *
+ * @param bool $tellCore FALSE from the installer (#4386): the Core it has just started reads the settings itself and does not listen yet
  * @return bool TRUE when the bouncer was turned on or off (PFB_CROWDSEC_RULES_MARK appeared or went): its rules change, so the caller
  *   reloads the filter
  */
-function pfb_crowdsec_apply(): bool {
+function pfb_crowdsec_apply(bool $tellCore = TRUE): bool {
 	global $pfb;
 
 	$mark = $pfb['crowdsec_rules_mark'] ?? PFB_CROWDSEC_RULES_MARK;
 	$was = is_file($mark);
 	$on = pfb_crowdsec_should_run();
-	pfb_core_settings_changed(NULL, TRUE);
+	if ($tellCore) {
+		pfb_core_settings_changed(NULL, TRUE);
+	}
 	if ($on && !$was) {
 		@touch($mark);
 	} elseif (!$on && $was) {
@@ -301,11 +304,11 @@ function pfb_crowdsec_save(array $values): bool {
  * Apply the bouncer for a trigger outside its Settings (D4): the master enable's save, the wizard, an XMLRPC receive that changed
  * the master enable or the CrowdSec section, and the installer. Writes the rule hook's registration when it is missing, applies the
  * decision, and reloads the filter when the rules changed: the bouncer was turned on or off, or the hook was registered while it
- * should run, or the caller says a rule setting changed ($rulesChanged, the Settings save).
+ * should run, or the caller says a rule setting changed ($rulesChanged, the Settings save). $tellCore is pfb_crowdsec_apply()'s.
  */
-function pfb_crowdsec_resync(bool $rulesChanged = FALSE): void {
+function pfb_crowdsec_resync(bool $rulesChanged = FALSE, bool $tellCore = TRUE): void {
 	$registered = pfb_crowdsec_register_rule_hook();
-	$turned = pfb_crowdsec_apply();
+	$turned = pfb_crowdsec_apply($tellCore);
 	if ($turned || $rulesChanged || ($registered && pfb_crowdsec_should_run())) {
 		filter_configure();
 	}

@@ -572,7 +572,7 @@ update_status(" done.\n");
 // issue #4071, #4139: the CrowdSec bouncer runs only while it should (pfBlockerNG on, CrowdSec on, a key on this node), and the update
 // pass never applies it: the installer does, and writes the rule hook's registration that pfSense's own install loses
 update_status("Applying the CrowdSec bouncer service...");
-pfb_crowdsec_resync();
+pfb_crowdsec_resync(tellCore: FALSE);
 update_status(" done.\n");
 
 // Upgrade EasyList to new Format
