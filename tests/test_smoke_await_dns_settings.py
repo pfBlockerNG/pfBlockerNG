@@ -84,3 +84,27 @@ def test_raises_with_the_last_status_when_the_generation_is_never_applied(monkey
     _arrange(monkeypatch, _status(6))
     with pytest.raises(RuntimeError, match="stuck/environment.*generation 7.*'generation': 6"):
         h.await_pfb_dns_settings(VM, timeout=0.01)
+
+
+def test_the_snapshot_wait_sends_a_second_notice_once_the_first_is_served(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+    told = iter([7, 8])
+    statuses = iter([_status(6), _status(7), _status(7), _status(8)])
+
+    def tell(_vm: Any) -> tuple[int, str]:
+        generation = next(told)
+        events.append(f"notice {generation}")
+        return generation, "a" * 32
+
+    def read(_vm: Any) -> dict[str, Any]:
+        status = next(statuses)
+        events.append(f"served {status['generation']}")
+        return status
+
+    monkeypatch.setattr(h, "tell_core_the_settings_changed", tell)
+    monkeypatch.setattr(h, "dns_status", read)
+    monkeypatch.setattr(h.time, "sleep", lambda _s: None)
+
+    h.await_pfb_dns_snapshot(VM)
+
+    assert events == ["notice 7", "served 6", "served 7", "notice 8", "served 7", "served 8"]

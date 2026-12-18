@@ -223,3 +223,31 @@ func TestTheGenerationOfSettingsTheDeciderRefusesIsNotReported(t *testing.T) {
 	close(read.proceed)
 	waitFor(t, func() bool { return r.status().Generation >= taken })
 }
+
+// Scenario (#4842): given a settings notice that came while the platform document could not be read, when the document can be read and
+// pfB-DNS serves, then the notice's generation is reported, though the notice itself is long handled. PlatformChanged asks for the
+// document as its retry does: for nothing else.
+func TestTheGenerationOfANoticeBeforeTheFirstPlatformDocumentIsReportedOncePfbDNSServes(t *testing.T) {
+	dir := scratchDir(t)
+	state := filepath.Join(dir, "state")
+	writeSnapshot(t, filepath.Join(state, "dnsbl.snapshot"), blockingSet("blocked.example"))
+	storeOwnSettings(t, state, 1, nil)
+	h := &dnsHost{dir: dir, runningCore: startCore(t, dir, dnsPaths(t, dir)...)}
+	generation := h.told()
+	reads := func() int { return strings.Count(h.stderr.String(), noPlatformLog) }
+	for range 2 { // the first failed read may belong to work taken before the notice; the second comes after the notice was taken
+		before := reads()
+		wantJSON(t, h.post("PlatformChanged", `{}`), 200, `{}`)
+		waitFor(t, func() bool { return reads() > before })
+	}
+	if st := h.dnsStatus(); st.Generation != 0 || st.Outcome.State != "stopped" {
+		t.Fatalf("without a platform document: generation %d, outcome %+v; want nothing applied and nothing served", st.Generation, st.Outcome)
+	}
+
+	storeOwnPlatform(t, state, freeDNSPort(t), fakeResolver(t))
+	wantJSON(t, h.post("PlatformChanged", `{}`), 200, `{}`)
+	waitFor(t, h.ready)
+	if got := h.dnsStatus().Generation; got < generation {
+		t.Errorf("pfB-DNS serves, but reports generation %d applied, want generation %d of the earlier notice", got, generation)
+	}
+}

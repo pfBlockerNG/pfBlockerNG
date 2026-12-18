@@ -1016,7 +1016,8 @@ def await_pfb_dns_snapshot(vm: SmokeVM) -> None:
     """Return once pfB-DNS has loaded the DNSBL snapshot of the Update that ended before this call.
 
     Core's worker takes that load before a notice sent now, or together with it, and then loads after it applied the
-    notice. It takes a second notice only once the load is done.
+    notice. It takes a second notice only once the load is done. This does not cover an Update that ends while
+    pfB-DNS is starting, as the load is then queued again.
     """
     await_pfb_dns_settings(vm)
     await_pfb_dns_settings(vm)
