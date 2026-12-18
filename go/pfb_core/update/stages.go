@@ -557,6 +557,7 @@ func (u *updater) runFeeds(kinds ...string) error {
 		if !slices.Contains(kinds, item.Feed.Kind) {
 			continue
 		}
+		u.noteRefusedScripts(item.Feed)
 		if item.Stopped != "" {
 			// a stopped category keeps its provider's marker; a stopped geoip-format feed keeps the MaxMind marker
 			if item.Marker != "" {
@@ -598,6 +599,28 @@ func (u *updater) runFeeds(kinds ...string) error {
 // not a cancelled one, nor a feed that fails at another stage.
 func failedTransfer(r feedstage.Result) bool {
 	return r.Disposition == "failed" && r.Stage == "fetch" && r.Reason != "cancelled"
+}
+
+// noteRefusedScripts files a list_script_refused issue for each stored list script of f's group that the run skips, once
+// per Update for each kind, group, slot and script: the apply raises a notice and a notification from it (owner decision).
+func (u *updater) noteRefusedScripts(f feedstage.Feed) {
+	for _, slot := range u.stages[f.Kind].RefusedListScripts(f) {
+		name := f.PreScript
+		if slot == "post" {
+			name = f.PostScript
+		}
+		key := refusedScript{kind: f.Kind, group: f.Group, slot: slot, name: name}
+		if u.refusedScripts[key] {
+			continue
+		}
+		if u.refusedScripts == nil {
+			u.refusedScripts = map[refusedScript]bool{}
+		}
+		u.refusedScripts[key] = true
+		u.issues = append(u.issues, apply.Issue{Resource: u.issueResource(f), Stage: "script", Code: "list_script_refused",
+			Message: fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; it was skipped",
+				f.Group, slot, name)})
+	}
 }
 
 // issueResource is what a feed's issue names: an IP feed's group set, as the ADR-61 ledger names the table today

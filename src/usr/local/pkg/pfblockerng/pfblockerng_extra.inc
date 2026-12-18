@@ -6480,6 +6480,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 	}
 
 	pfb_outpost_issues($request['issues']);
+	pfb_outpost_list_script_notices($request['issues']);
 	$report = [];
 	$accounting = TRUE;
 	if ($request['scope'] !== 'ip') {
@@ -6766,8 +6767,9 @@ function pfb_outpost_repair_pending_marker(): array
 
 /**
  * File Core's issues: each one an ADR-61 ledger entry of its stage, `core` for Core's stage `apply` (facility dnsbl for a DNSBL
- * feed or resource, else ip, item its resource) and, the first time it appears, a notice. An entry this apply opened that the request no longer names is
- * closed. The messages are already bounded text (pfb_core_update_v2_message()).
+ * feed or resource, else ip, item its resource), which holds every issue of that stage, and, the first time an issue's code
+ * appears for it, a notice. An entry this apply opened that the request no longer names is closed. The messages are already
+ * bounded text (pfb_core_update_v2_message()).
  *
  * @param list<array{resource: string, stage: string, code: string, message: string}> $issues
  */
@@ -6778,23 +6780,33 @@ function pfb_outpost_issues(array $issues): void
 	$before = is_file($path) && !is_link($path) ? json_decode((string) @file_get_contents($path, FALSE, NULL, 0, 4194304), TRUE) : NULL;
 	$before = is_array($before) ? $before : [];
 	$now = [];
+	$open = [];	// each status entry the request names: facility|stage|resource => [facility, resource, stage, messages]
 	foreach ($issues as $issue) {
 		// a Blacklist category's feed (feed/blacklist:<provider>:<category>) is a DNSBL feed
 		$facility = str_starts_with($issue['resource'], 'dnsbl/') || str_starts_with($issue['resource'], 'feed/dnsbl:')
 			|| str_starts_with($issue['resource'], 'feed/blacklist:') ? 'dnsbl' : 'ip';
 		// an open ip or dnsbl apply entry is a table's or the Resolver's, which an apply closes: Core's is neither
 		$stage = $issue['stage'] === 'apply' ? 'core' : $issue['stage'];
-		$key = "{$facility}|{$stage}|{$issue['resource']}";
-		pfb_sync_status_open($facility, $issue['resource'], $stage, "{$issue['code']}: {$issue['message']}", $pfb['outpostdir']);
-		if (!isset($before[$key]) && !isset($now[$key])) {
+		// one status entry per stage of a resource holds each of its issues; each issue code has its own notice
+		$entry = "{$facility}|{$stage}|{$issue['resource']}";
+		$open[$entry] ??= [$facility, $issue['resource'], $stage, []];
+		$open[$entry][3][] = "{$issue['code']}: {$issue['message']}";
+		$key = "{$entry}|{$issue['code']}";
+		// a refused list script has its own notice, raised for every Update by pfb_outpost_list_script_notices()
+		if (!isset($before[$key]) && !isset($now[$key]) && $issue['code'] !== 'list_script_refused') {
 			file_notice('pfBlockerNG', "pfBlockerNG Update [ {$issue['resource']} ] {$issue['stage']} {$issue['code']}: {$issue['message']}",
 				'pfBlockerNG', '/pfblockerng/pfblockerng_log.php', 2);
 		}
 		$now[$key] = [$facility, $issue['resource'], $stage];
 	}
+	foreach ($open as [$facility, $item, $stage, $messages]) {
+		pfb_sync_status_open($facility, $item, $stage, implode('; ', array_unique($messages)), $pfb['outpostdir']);
+	}
+	// an entry is closed once no issue the request names holds it (an earlier ledger's keys carry no issue code)
 	foreach ($before as $key => $entry) {
 		if (!isset($now[$key]) && is_array($entry) && count($entry) === 3 && array_is_list($entry)
-			&& in_array($entry[0], ['ip', 'dnsbl'], TRUE) && is_string($entry[1]) && is_string($entry[2])) {
+			&& in_array($entry[0], ['ip', 'dnsbl'], TRUE) && is_string($entry[1]) && is_string($entry[2])
+			&& !isset($open["{$entry[0]}|{$entry[2]}|{$entry[1]}"])) {
 			pfb_sync_status_close($entry[0], $entry[1], $entry[2], $pfb['outpostdir']);
 		}
 	}
@@ -6802,6 +6814,31 @@ function pfb_outpost_issues(array $issues): void
 	if ($json === FALSE || @file_put_contents("{$path}.tmp", $json, LOCK_EX) === FALSE || !@rename("{$path}.tmp", $path)) {
 		@unlink("{$path}.tmp");
 		pfb_logger("\n Outpost apply: {$path} cannot be written; the issues filed are not remembered.\n", 2);
+	}
+}
+
+/**
+ * Raises a notice for each list script Core's Update skipped as one the Groups editor does not offer for its group type and
+ * slot (issue code list_script_refused), linked to that type's Groups tab. The notice is not local-only, so pfSense's
+ * file_notice() also sends it through the box's notification channels. Core names each group and script once per Update,
+ * and the apply calls this once per Update it runs, past every deferral, so the user hears of it once per Update (owner
+ * decision), not once per feed.
+ *
+ * @param list<array{resource: string, stage: string, code: string, message: string}> $issues
+ */
+function pfb_outpost_list_script_notices(array $issues): void
+{
+	foreach ($issues as $issue) {
+		if (($issue['code'] ?? '') !== 'list_script_refused') {
+			continue;
+		}
+		// Core names a feed by its group's set (ip-set/<group>/<family>) or by its id (feed/[custom:]<kind>:<name>), as the
+		// widget reads them
+		$resource = (string) ($issue['resource'] ?? '');
+		$type = preg_match('#^ip-set/\w+/(ipv4|ipv6)$#D', $resource, $m) || preg_match('#^feed/(?:custom:)?(ipv4|ipv6|dnsbl):#', $resource, $m)
+			? $m[1] : 'ipv4';
+		file_notice('pfBlockerNG List Script', "pfBlockerNG: group {$issue['message']}. Choose a script in the group's settings.",
+			'pfBlockerNG', "/pfblockerng/pfblockerng_category.php?type={$type}", 2);
 	}
 }
 

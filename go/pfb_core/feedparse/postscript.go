@@ -129,7 +129,7 @@ func (p PostScript) vet() (string, bool) {
 	if path, ok := ResolveListScript(p.Name, p.Dirs); ok || p.Name == "" || p.Name == "0" {
 		return path, ok
 	}
-	p.sinks().Line(true, "\n[ %s ] post-script '%s' is not a file in the list-script folders; skipping\n", p.Header, p.Name)
+	p.sinks().Line(true, "\n[ %s ] post-script '%s' is not a list script of this group type and slot, or its file no longer exists; skipping\n", p.Header, p.Name)
 	return "", false
 }
 
