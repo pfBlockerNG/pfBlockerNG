@@ -1207,33 +1207,48 @@ if (isset($_POST) && !empty($_POST)) {
 				$exclude_string = "{$domain}";
 			}
 
-			// Process CNAME(s)
-			if (!empty($cname_list)) {
-				$exclude_string .= "\r\n";
-				$cnt = (count($cname_list) -1);
+			// Process CNAME(s). An exclusion entry turns wildcard blocking off for its whole zone, so a target that is a
+			// whole public suffix, or one that cannot be checked, is not written: it keeps its temporary unlocks and is named.
+			$ex_refused	= array();
+			$ex_unchecked	= array();
+			foreach ($cname_list as $key => $cname) {
 
-				foreach ($cname_list as $key => $cname) {
-
-					// Remove invalid CNAMES
-					$cname = pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom');
-					if (empty($cname)) {
-						unset($cname_list[$key]);
-						continue;
-					}
-
-					$excluded	.= "{$cname} | ";
-					$exclude_string .= "{$cname} # CNAME for ({$domain})";
-
-					if ($cnt != $key) {
-						$exclude_string .= "\r\n";
-					}
+				// Remove invalid CNAMES
+				$cname = pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom');
+				if (empty($cname)) {
+					unset($cname_list[$key]);
+					continue;
 				}
+
+				$covers = pfb_alerts_wildcard_covers_suffix($cname);
+				if ($covers !== FALSE) {
+					$why = $covers === NULL ? 'the Public Suffix List cannot be read' : 'it is a whole public suffix';
+					pfb_logger("\npfblockerng_alerts: CNAME [ {$cname} ] for [ {$domain} ] not excluded: {$why}\n", 2);
+					if ($covers === NULL) {
+						$ex_unchecked[] = $cname;
+					} else {
+						$ex_refused[] = $cname;
+					}
+					unset($cname_list[$key]);
+					continue;
+				}
+
+				$excluded	.= "{$cname} | ";
+				$exclude_string .= "\r\n{$cname} # CNAME for ({$domain})";
+			}
+			if (!empty($cname_list)) {
 				$savemsg = gettext('Added Domain|CNAME(s) | ') . "{$excluded} ]";
 			}
 			else {
 				$savemsg = gettext('Added Domain [ ') . "{$domain} ]";
 			}
 			$savemsg .= gettext(" to the TLD Exclusion customlist.");
+			if (!empty($ex_refused)) {
+				$savemsg .= gettext(' Not excluded, a whole public suffix: [ ') . implode(' | ', $ex_refused) . ' ].';
+			}
+			if (!empty($ex_unchecked)) {
+				$savemsg .= gettext(' Not excluded, the Public Suffix List cannot be read: [ ') . implode(' | ', $ex_unchecked) . ' ].';
+			}
 
 			if (!isset($clists['tld_wildcard_exclusion']['data'][$domain])) {
 				$data = '';
