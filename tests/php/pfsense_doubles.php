@@ -780,6 +780,19 @@ if (!function_exists('file_notice')) {
 			'priority'   => $priority,
 			'local_only' => $local_only,
 		);
+		// pfSense's notices.inc: a notice that is not local-only is also sent through notify_all_remote()
+		if (!$local_only) {
+			notify_all_remote($notice);
+		}
+	}
+}
+
+// notify_all_remote() (pfSense notices.inc) sends a message through the box's configured notification
+// channels (SMTP, Telegram, Pushover, Slack, ...); the double appends it to
+// $GLOBALS['pfb_test_remote_notifications'] so a test can count what was sent.
+if (!function_exists('notify_all_remote')) {
+	function notify_all_remote($msg) {
+		$GLOBALS['pfb_test_remote_notifications'][] = $msg;
 	}
 }
 

@@ -65,9 +65,17 @@ func matrixStage(root string, sc matrixScenario) (*Stage, Feed) {
 		feed.ID, feed.Custom, feed.CustomText, feed.Source = "custom:ipv4:Feed_v4", true, string(text), ""
 	}
 	if sc.Variant == "post" {
-		feed.PostScript = "post.sh"
+		feed.PostScript = matrixPostScript(sc)
 	}
 	return stage, feed
+}
+
+// matrixPostScript is the post variant's script, named as the Groups editor's picker offers it for the scenario's kind.
+func matrixPostScript(sc matrixScenario) string {
+	if sc.Kind == "dnsbl" {
+		return "dnsbl_post_test.sh"
+	}
+	return "ip_post_test.sh"
 }
 
 // postWitness is the file the post variant's script writes once it ran, beside the folders of root, outside the feed folder.
@@ -83,7 +91,7 @@ func matrixRoot(t *testing.T, sc matrixScenario) string {
 		}
 	}
 	if sc.Variant == "post" {
-		killScript(t, root, "post.sh", `printf '10.9.9.9\n' > "$1"; : > '`+postWitness(root)+`'`)
+		killScript(t, root, matrixPostScript(sc), `printf '10.9.9.9\n' > "$1"; : > '`+postWitness(root)+`'`)
 	}
 	old, changed := sc.contents()
 	writeFile(t, filepath.Join(root, "db", "feed.txt"), old)

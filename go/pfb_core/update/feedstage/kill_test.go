@@ -56,11 +56,11 @@ func killChildAt(root, boundary string) {
 		os.Exit(3) // the parent went away without the KILL
 	}
 	stage, feed := killStage(root)
-	if regularExists(filepath.Join(root, "scripts", "pre.sh")) {
-		feed.PreScript = "pre.sh"
+	if regularExists(filepath.Join(root, "scripts", "ip_pre_test.sh")) {
+		feed.PreScript = "ip_pre_test.sh"
 	}
-	if regularExists(filepath.Join(root, "scripts", "post.sh")) {
-		feed.PostScript = "post.sh"
+	if regularExists(filepath.Join(root, "scripts", "ip_post_test.sh")) {
+		feed.PostScript = "ip_post_test.sh"
 	}
 	run(stage, feed, "none")
 	os.Exit(2) // the boundary was never reached
@@ -116,7 +116,7 @@ func TestKillAfterAFailedRunIsDiscardedLeavesNoStaleReuse(t *testing.T) {
 	dir := filepath.Join(root, "orig")
 	baseline := publishedState(t, dir)
 	writeFile(t, filepath.Join(root, "db", "feed.txt"), "198.51.100.2\n")
-	killScript(t, root, "pre.sh", "exit 1")
+	killScript(t, root, "ip_pre_test.sh", "exit 1")
 	killAt(t, "TestKillAfterAFailedRunIsDiscardedLeavesNoStaleReuse", root, "discarded")
 	if got := publishedState(t, dir); !reflect.DeepEqual(got, baseline) {
 		t.Fatalf("at the KILL the feed folder is\n %q\nwant the baseline byte for byte\n %q", got, baseline)
@@ -125,7 +125,7 @@ func TestKillAfterAFailedRunIsDiscardedLeavesNoStaleReuse(t *testing.T) {
 		t.Fatalf("Recover: %v", err)
 	}
 	runLeftovers(t, dir, "after Recover")
-	if err := os.Remove(filepath.Join(root, "scripts", "pre.sh")); err != nil {
+	if err := os.Remove(filepath.Join(root, "scripts", "ip_pre_test.sh")); err != nil {
 		t.Fatal(err)
 	}
 	stage, feed := killStage(root)

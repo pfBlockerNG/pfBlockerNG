@@ -11,13 +11,13 @@ import (
 // list scripts left reads whole and holds no content. A copy the post-script deleted, or one that cannot be read, keeps
 // the last list, whatever the pre-script left.
 
-// writePostScript installs the list script post.sh in the stage's script folder and names it the feed's post-script.
+// writePostScript installs the list script ip_post_test.sh in the stage's script folder and names it the feed's post-script.
 func writePostScript(t *testing.T, stage *Stage, feed *Feed, body string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "post.sh"), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "ip_post_test.sh"), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	feed.PostScript = "post.sh"
+	feed.PostScript = "ip_post_test.sh"
 }
 
 // Scenario: a pre-script leaves only a comment and the post-script removes its copy.

@@ -264,7 +264,7 @@ func TestCustomListRunsOnManualAndApply(t *testing.T) {
 			continue
 		}
 		custom := plan.Items[1]
-		want := feedstage.Feed{ID: "custom:ipv4:G4", Kind: "ipv4", Name: "G4_custom_v4", State: "enabled", Format: "auto",
+		want := feedstage.Feed{ID: "custom:ipv4:G4", Kind: "ipv4", Name: "G4_custom_v4", Group: "G4", State: "enabled", Format: "auto",
 			Custom: true, CustomText: "198.51.100.7\n", WhoisConvert: true}
 		if custom.Feed != want || custom.Change.Force != c.req.Force {
 			t.Fatalf("%+v: custom item %+v, want feed %+v with force %s", c.req, custom, want, c.req.Force)
@@ -280,7 +280,7 @@ func TestFeedResolvedFromTheSettings(t *testing.T) {
 	row := f.group["feeds"].([]any)[0].(map[string]any)
 	row["state"], row["format"], row["credentials"] = "flex", "regex", "user:p%40ss"
 	got := onlyItem(t, build(t, f.input(Input{Trigger: "manual", Scope: "ip", Force: "parse"}))).Feed
-	want := feedstage.Feed{ID: "ipv4:A_v4", Kind: "ipv4", Name: "A_v4", State: "flex", Format: "regex",
+	want := feedstage.Feed{ID: "ipv4:A_v4", Kind: "ipv4", Name: "A_v4", Group: "G4", State: "flex", Format: "regex",
 		Source: "https://feed.example/list", Username: "user", Password: "p@ss", BindAddress: netip.MustParseAddr("192.0.2.7"),
 		PreScript: "pre.sh", PostScript: "post.sh", SuppressionCIDR: 20}
 	if got != want {

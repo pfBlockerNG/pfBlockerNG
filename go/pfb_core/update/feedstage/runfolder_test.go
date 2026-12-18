@@ -128,10 +128,10 @@ func TestRunNeverPublishesAStrayScriptFile(t *testing.T) {
 	writeFile(t, filepath.Join(root, "db", "feed.txt"), "198.51.100.2\n")
 	// Each script writes its witness, outside the feed folder, once its stray files exist.
 	witnesses := t.TempDir()
-	killScript(t, root, "pre.sh", `printf 'x\n' > "$1.foo"; printf 'x\n' > "$(dirname "$1")/Feed_v4.foo"; : > '`+witnesses+`/pre'`)
-	killScript(t, root, "post.sh", `printf 'x\n' > "$1.bar"; printf 'x\n' > "$(dirname "$1")/Feed_v4.bar"; : > '`+witnesses+`/post'`)
+	killScript(t, root, "ip_pre_test.sh", `printf 'x\n' > "$1.foo"; printf 'x\n' > "$(dirname "$1")/Feed_v4.foo"; : > '`+witnesses+`/pre'`)
+	killScript(t, root, "ip_post_test.sh", `printf 'x\n' > "$1.bar"; printf 'x\n' > "$(dirname "$1")/Feed_v4.bar"; : > '`+witnesses+`/post'`)
 	stage, feed := killStage(root)
-	feed.PreScript, feed.PostScript = "pre.sh", "post.sh"
+	feed.PreScript, feed.PostScript = "ip_pre_test.sh", "ip_post_test.sh"
 	if r := run(stage, feed, "none"); r.Disposition != "changed" {
 		t.Fatalf("the run = %+v, want the change published", r)
 	}

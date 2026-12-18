@@ -63,11 +63,11 @@ func TestTheNoPrefixesLineNamesWhyTheLastListStays(t *testing.T) {
 		}},
 		{"post-script leaves no address", "the last list stays, as the run left no address in it",
 			func(t *testing.T, stage *Stage, feed *Feed) {
-				post := filepath.Join(stage.Paths.ScriptDirs[0], "post.sh")
+				post := filepath.Join(stage.Paths.ScriptDirs[0], "ip_post_test.sh")
 				if err := os.WriteFile(post, []byte("#!/bin/sh\nrm -f \"$1\"\n"), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				feed.PostScript = "post.sh"
+				feed.PostScript = "ip_post_test.sh"
 			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

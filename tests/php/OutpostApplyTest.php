@@ -1045,6 +1045,43 @@ final class OutpostApplyTest extends TestCase
 		$this->assertStringNotContainsString('feed/ipv4:Foo_v4', $r['syncStatus']['pfb_sync_status.json'] ?? '');
 	}
 
+	private const REFUSED = ['resource' => self::ABUSE, 'stage' => 'script', 'code' => 'list_script_refused',
+		'message' => "[ Abuse ] pre-script 'pfblockerng.sh' is not a list script of this group type and slot, or its file no longer exists; it was skipped"];
+
+	/** The refused-list-script notices an apply raised, and the notifications sent for them. */
+	private static function listScriptNotices(array $r): array
+	{
+		$named = static fn (string $text): bool => str_contains($text, "pre-script 'pfblockerng.sh'");
+		return [array_values(array_filter($r['notices'], static fn (array $n): bool => $named($n['notice']))),
+			array_values(array_filter($r['remote'], $named))];
+	}
+
+	/**
+	 * Owner decision: a refused list script is raised once per Update. WHEN the apply defers (a lock is held, Core does not
+	 * answer) THEN it raises no notice and sends no notification: Core runs the Update again, and that run raises them.
+	 */
+	#[DataProvider('deferrals')]
+	public function testADeferredApplyRaisesNoRefusedListScriptNotice(array $apply): void
+	{
+		$r = $this->applyOnce(self::at([self::ABUSE => ['1', self::OLD]]) + ['apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => 'scheduled', 'issues' => [self::REFUSED]])] + $apply]);
+
+		$this->assertSame(PFB_EXIT_LOCKED, $r['exit'], $r['log']);
+		$this->assertSame([[], []], self::listScriptNotices($r));
+	}
+
+	/** WHEN the apply runs its Update THEN it raises one notice for a refused list script, sent once through the notification channels. */
+	public function testAnAppliedUpdateRaisesOneRefusedListScriptNoticeSentOnce(): void
+	{
+		$r = $this->applyOnce(['apply' => ['request' => self::request([], ['issues' => [self::REFUSED]])]]);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		[$notices, $sent] = self::listScriptNotices($r);
+		$this->assertCount(1, $notices);
+		$this->assertSame('/pfblockerng/pfblockerng_category.php?type=ipv4', $notices[0]['url']);
+		$this->assertSame([$notices[0]['notice']], $sent);
+	}
+
 	/** Core's issue of stage apply is filed where the tick's reconciler, which re-applies every open ip and dnsbl apply entry, does not act. */
 	public function testCoresApplyIssueIsNoEntryTheTickReconcilerActsOn(): void
 	{

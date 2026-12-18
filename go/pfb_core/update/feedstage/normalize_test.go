@@ -17,7 +17,7 @@ func TestFailureAfterNormalizeLeavesNoStaleReuse(t *testing.T) {
 	orig, parsed := filepath.Join(root, "orig", "Feed_v4.orig"), filepath.Join(root, "orig", "Feed_v4.parsed.ip")
 
 	writeFile(t, source, "198.51.100.2\n")
-	if err := os.WriteFile(filepath.Join(root, "scripts", "post.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "scripts", "ip_post_test.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	saved := step
@@ -30,7 +30,7 @@ func TestFailureAfterNormalizeLeavesNoStaleReuse(t *testing.T) {
 		}
 	}
 	scripted := feed
-	scripted.PostScript = "post.sh"
+	scripted.PostScript = "ip_post_test.sh"
 	if r := run(stage, scripted, "none"); r.Disposition != "failed" || r.Stage != "publish" {
 		t.Fatalf("the run whose publication fails = %+v, want failed at publish", r)
 	}

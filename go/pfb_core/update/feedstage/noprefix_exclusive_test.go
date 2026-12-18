@@ -12,13 +12,13 @@ import (
 // PR #4481 review (issue #4473): only a batch whose every resolved entry is an AS with no prefix of the family publishes
 // its list empty; a batch that also resolved prefixes, or failed, keeps today's rules.
 
-// writePreScript installs the list script pre.sh in the stage's script folder and names it the feed's pre-script.
+// writePreScript installs the list script ip_pre_test.sh in the stage's script folder and names it the feed's pre-script.
 func writePreScript(t *testing.T, stage *Stage, feed *Feed, body string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "pre.sh"), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "ip_pre_test.sh"), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	feed.PreScript = "pre.sh"
+	feed.PreScript = "ip_pre_test.sh"
 }
 
 // Scenario: a populated AS beside an AS with no prefix of the family, and a pre-script that leaves a comment only.

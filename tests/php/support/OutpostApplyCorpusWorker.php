@@ -535,6 +535,7 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 		// 0: the stand-in served its whole script; NULL: nothing listened
 		'coreServed'   => $served,
 		'notices'      => $GLOBALS['pfb_test_file_notices'],
+		'remote'       => $GLOBALS['pfb_test_remote_notifications'],
 		// the DNSBL statistics rows Core acknowledged, groupname => entries (NULL: none), and the GeoIP pages in the web folder
 		'dnsblStats'   => $stats,
 		'geoPages'     => $pages,
@@ -620,6 +621,7 @@ foreach ($sc['steps'] as $step) {
 	$GLOBALS['pfb_test_write_config_calls']      = [];
 	$GLOBALS['pfb_test_service_calls']           = [];
 	$GLOBALS['pfb_test_file_notices']            = [];
+	$GLOBALS['pfb_test_remote_notifications']    = [];
 	$GLOBALS['pfb_test_lock_events']             = [];
 	$GLOBALS['pfb_test_unbound_configure_calls'] = [];
 	$GLOBALS['pfb_test_xmlrpc_calls']            = [];

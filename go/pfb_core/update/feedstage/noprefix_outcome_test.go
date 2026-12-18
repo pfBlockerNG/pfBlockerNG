@@ -38,10 +38,10 @@ func noPrefixScriptStage(t *testing.T) (*Stage, Feed, *bytes.Buffer, string) {
 // the update log says the AS has no IPv4 prefix and that the last list stays, never that nothing of it is in the list.
 func TestAnOnlyNoPrefixBatchWhosePostScriptKeepsTheLastListSaysSo(t *testing.T) {
 	stage, feed, log, list := noPrefixScriptStage(t)
-	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "post.sh"), []byte("#!/bin/sh\nrm -f \"$1\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "ip_post_test.sh"), []byte("#!/bin/sh\nrm -f \"$1\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	feed.PostScript = "post.sh"
+	feed.PostScript = "ip_post_test.sh"
 	got := stage.Run(context.Background(), feed, Change{Force: "none"})
 	if got.Disposition != "empty" || got.PostScriptFailed {
 		t.Fatalf("the run = %+v, want empty with the post-script succeeded", got)
