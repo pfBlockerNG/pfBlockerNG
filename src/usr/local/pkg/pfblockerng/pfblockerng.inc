@@ -1777,6 +1777,22 @@ function pfb_text_sanity(string $sample): ?string {
 	return 'below_min_content';
 }
 
+// Longest name handed to ICU. A valid DNS name is at most 253 bytes; the cap sits well above
+// that so a legal row converts exactly as before. idn_to_ascii() normalisation grows faster than
+// its input, so one feed row of a few hundred KB would otherwise hold the update pass
+// for minutes.
+define('PFB_IDN_MAX_BYTES', 1024);
+
+// idn_to_ascii() with the input bounded: an input longer than PFB_IDN_MAX_BYTES gets the native
+// failure value without reaching ICU. Every caller that sees feed, network or admin text goes
+// through here.
+function pfb_idn_to_ascii(string $domain, int $flags = IDNA_DEFAULT, int $variant = INTL_IDNA_VARIANT_UTS46): string|false {
+	if (strlen($domain) > PFB_IDN_MAX_BYTES) {
+		return FALSE;
+	}
+	return idn_to_ascii($domain, $flags, $variant);
+}
+
 // Punycode-convert a domain, preserving a leading '.' wildcard marker; returns '' when the
 // conversion fails. idn_to_ascii() rejects a leading dot, so strip exactly ONE and re-prefix
 // it (issue #1730/#1740: ltrim() would promote an invalid '..host' row to the wildcard form).
@@ -1790,7 +1806,7 @@ function pfb_idn_to_ascii_wildcard(string $host): string {
 	if (pfb_is_blank($host)) {
 		return '';
 	}
-	$ascii = idn_to_ascii($host);
+	$ascii = pfb_idn_to_ascii($host);
 	if (empty($ascii)) {
 		return '';
 	}
@@ -2141,7 +2157,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			// nontransitional CONTEXTJ validation rejects forbidden joiner placements.
 			$candidate = $input;
 			if (preg_match('/[^\x00-\x7F]/', $input)) {
-				$candidate = idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+				$candidate = pfb_idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 				$candidate = empty($candidate) ? FALSE : $candidate;
 			}
 			if (($candidate !== FALSE) && preg_match("/^[a-zA-Z0-9_\.\-]+$/", $candidate)) {
@@ -2165,7 +2181,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 				if (pfb_is_blank($host)) {
 					$candidate = FALSE;
 				} else {
-					$ascii = idn_to_ascii($host, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+					$ascii = pfb_idn_to_ascii($host, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 					$candidate = empty($ascii) ? FALSE : ($wildcard ? ".{$ascii}" : $ascii);
 				}
 			}
@@ -2193,7 +2209,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			// placement and returning the joiner-bearing original.
 			$candidate = $input;
 			if (preg_match('/[^\x00-\x7F]/', $input)) {
-				$candidate = idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+				$candidate = pfb_idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 				$candidate = empty($candidate) ? FALSE : $candidate;
 			}
 			if (($candidate !== FALSE) && is_hostname($candidate)) {
@@ -3100,7 +3116,7 @@ function pfb_psl_icann_tlds(): array {
 		}
 		if ($icann && !str_starts_with($entry, '//')) {
 			$tld = substr(strrchr('.' . $entry, '.'), 1);
-			$tlds[strtolower(idn_to_ascii($tld, IDNA_NONTRANSITIONAL_TO_ASCII) ?: $tld)] = TRUE;
+			$tlds[strtolower(pfb_idn_to_ascii($tld, IDNA_NONTRANSITIONAL_TO_ASCII) ?: $tld)] = TRUE;
 		}
 	}
 	if ($tlds === []) {
@@ -3134,7 +3150,7 @@ function pfb_dnsbl_feed_is_abp(string $path): bool {
 // A real hostname, lower-case ASCII: every label letters, digits and inner hyphens, and an ICANN TLD.
 function pfb_dnsbl_abp_feed_host(string $token): ?string {
 	$token = rtrim($token, '.');
-	$host = strtolower(idn_to_ascii($token, IDNA_NONTRANSITIONAL_TO_ASCII) ?: $token);
+	$host = strtolower(pfb_idn_to_ascii($token, IDNA_NONTRANSITIONAL_TO_ASCII) ?: $token);
 	if (strlen($host) > 253 || !preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)$/D', $host, $m)) {
 		return NULL;
 	}
@@ -8223,6 +8239,57 @@ function pfb_geoip_generation_publication_unlock($lock): void {
 		@flock($lock, LOCK_UN);
 		@fclose($lock);
 	}
+}
+
+/**
+ * Rewrite a comma-separated ZIP member in place, as `sed 's/,[[:space:]]/; /g' | tr ',' '\n'`
+ * did: a comma followed by a blank becomes "; ", every other comma a newline. The file is read
+ * in $chunk-byte slices (a comma at a slice end waits for its next byte), so one huge line is
+ * never held whole. The output is the same length as the input, so the rewrite goes back over
+ * the bytes it has already read and needs no second copy; on failure $path may be partly
+ * rewritten and the caller discards it.
+ */
+function pfb_zip_comma_rewrite(string $path, int $chunk = 1048576): bool {
+	$fh = @fopen($path, 'r+b');
+	if ($fh === FALSE) {
+		return FALSE;
+	}
+	$map      = array(', ' => '; ', ",\t" => '; ', ",\r" => '; ', ",\f" => '; ', ",\x0B" => '; ', ',' => "\n");
+	$ok       = TRUE;
+	$carry    = '';
+	$read_off = 0;
+	$writ_off = 0;
+	while (TRUE) {
+		if (fseek($fh, $read_off) !== 0) {
+			$ok = FALSE;
+			break;
+		}
+		$data = fread($fh, max(1, $chunk));
+		if ($data === FALSE) {
+			$ok = FALSE;
+			break;
+		}
+		if ($data === '') {
+			break;
+		}
+		$read_off += strlen($data);
+		$data  = $carry . $data;
+		$carry = '';
+		if (str_ends_with($data, ',')) {
+			$carry = ',';
+			$data  = substr($data, 0, -1);
+		}
+		$data = strtr($data, $map);
+		if (fseek($fh, $writ_off) !== 0 || fwrite($fh, $data) !== strlen($data)) {
+			$ok = FALSE;
+			break;
+		}
+		$writ_off += strlen($data);
+	}
+	if ($ok && $carry !== '') {
+		$ok = fseek($fh, $writ_off) === 0 && fwrite($fh, "\n") === 1;
+	}
+	return (fclose($fh) !== FALSE) && $ok;
 }
 
 function pfb_download_extraction_succeeded(int $retval): bool {
@@ -21550,7 +21617,7 @@ function pfb_feed_host_literal_reason(string $host, string &$mapped_host = ''): 
 	}
 	$ascii_host = $host;
 	if (preg_match('/[^\x00-\x7F]/', $host) === 1) {
-		$ascii_host = idn_to_ascii($host, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46);
+		$ascii_host = pfb_idn_to_ascii($host, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46);
 		if ($ascii_host === FALSE) {
 			return 'feed host is not a valid IDN name';
 		}
@@ -23246,9 +23313,6 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			} else {
 				pfb_logger('.', 1);
 				// Process ZIP file (SFS and hpHosts workaround)
-				// pipefail so a tar extraction failure is not masked by the trailing
-				// tr (issue #819); this exec runs on the appliance only -- FreeBSD sh
-				// supports `set -o pipefail`.
 				// ADR-46: stdout extraction (-xOf) -- member names never reach the
 				// filesystem, so no member-name guard is needed on this path.
 				$retval = pfb_download_initial_retval();
@@ -23259,9 +23323,14 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 				if (!pfb_stage_publish($orig_download,
 				    static function (string $staged) use ($file_dwn_esc, $list_url, $tar_bin,
 				        &$output, &$retval, &$reject_detail, &$inner_rejected, &$pfb_sanity): int {
-					exec(pfb_extract_cmd("set -o pipefail; {$tar_bin} -xOf {$file_dwn_esc} | /usr/bin/sed 's/,[[:space:]]/; /g' | /usr/bin/tr ',' '\n' > " . escapeshellarg($staged)), $output, $retval);
+					exec(pfb_extract_cmd("{$tar_bin} -xOf {$file_dwn_esc} > " . escapeshellarg($staged)), $output, $retval);
 					if ($retval !== 0) {
 						return $retval;
+					}
+					// The comma rewrite runs over bounded chunks of the capped extraction: a
+					// line-buffering filter would hold one whole line of the member in memory.
+					if (!pfb_zip_comma_rewrite($staged)) {
+						return pfb_download_initial_retval();
 					}
 					// issue #2169: the inner-content gate unlinks whatever it probes, so
 					// probe the staged copy -- a rejection must not reach the publication.
@@ -23278,7 +23347,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					} elseif ($inner_rejected) {
 						pfb_validate_log($header, 'inner', 'inner_mime_not_allowed', pfb_reject_detail_summary($reject_detail));
 					} else {
-						pfb_logger("\n[pfb_download] zip publish failed (tar exit {$retval})" . pfb_extract_cap_note($retval), 2);
+						pfb_logger("\n[pfb_download] zip " . pfb_stage_publish_failure_note($retval), 2);
 					}
 					unlink_if_exists($file_download);
 					return PfbDownloadResult::failure();
@@ -25988,7 +26057,7 @@ function pfb_daemon_filterlog() {
 													if (!ctype_print($asn_element_ex[1])) {
 														$asn_element_ex[1] = mb_convert_encoding($asn_element_ex[1], 'UTF-8',
 															mb_detect_encoding($asn_element_ex[1], 'UTF-8, ASCII, ISO-8859-1'));
-														$asn_element_ex[1] = idn_to_ascii($asn_element_ex[1]);
+														$asn_element_ex[1] = pfb_idn_to_ascii($asn_element_ex[1]);
 													}
 													$asn_final .= "{$asn_element_ex[0]}:{$asn_element_ex[1]}|";
 												}
@@ -28056,7 +28125,7 @@ function pfblockerng_sync_on_changes() {
 					// as before. An ASCII target (the common case) is untouched.
 					$sync_to_ip_display = $sync_to_ip;
 					if (preg_match('/[^\x00-\x7F]/', (string) $sync_to_ip)) {
-						$sync_to_ip_ascii = idn_to_ascii((string) $sync_to_ip);
+						$sync_to_ip_ascii = pfb_idn_to_ascii((string) $sync_to_ip);
 						if (!empty($sync_to_ip_ascii)) {
 							$sync_to_ip = $sync_to_ip_ascii;
 						}
