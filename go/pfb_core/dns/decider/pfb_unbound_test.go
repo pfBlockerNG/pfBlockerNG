@@ -52,6 +52,21 @@ func modMain(t *testing.T, lines ...string) *pfbUnbound {
 	return modMust(t, modIniDir(t, "[MAIN]\n"+strings.Join(lines, "\n")+"\n"))
 }
 
+// modRead is the settings dir's pfb_unbound.ini gives, as the settings layer reads them before compose() serves them: what a
+// generation serves of TLD Allow comes from its snapshot (issue #4806), so a test of the ini's keys reads them here.
+func modRead(t *testing.T, dir string) pfbSettings {
+	t.Helper()
+	config := newConfigParser()
+	if err := config.read(filepath.Join(dir, "pfb_unbound.ini")); err != nil {
+		t.Fatal(err)
+	}
+	set := newModuleSettings(dir)
+	if err := (&pfbUnbound{readFile: os.ReadFile}).loadIniSettings(config, &set, newSnapshot()); err != nil {
+		t.Fatalf("loadIniSettings: %v", err)
+	}
+	return set
+}
+
 // modDefaults is what init_standard sets before any ini key is read, typed out from pfb_unbound.py lines
 // 1643-1840 (zero values are the Python False / "" / 0 defaults).
 func modDefaults(dir string) pfbSettings {
@@ -243,13 +258,13 @@ func TestInitStandardReadsEveryMainBoolean(t *testing.T) {
 		if !flipped.def {
 			value = "on"
 		}
-		m := modMain(t, flipped.key+" = "+value)
+		set := modRead(t, modIniDir(t, "[MAIN]\n"+flipped.key+" = "+value+"\n"))
 		for _, k := range modBoolKeys {
 			want := k.def
 			if k.key == flipped.key {
 				want = !k.def
 			}
-			if got := k.get(&m.pfb); got != want {
+			if got := k.get(&set); got != want {
 				t.Errorf("%s = %s: setting %s = %v, want %v", flipped.key, value, k.key, got, want)
 			}
 		}
@@ -261,7 +276,7 @@ func TestInitStandardReadsStringIntAndFloatKeys(t *testing.T) {
 	want := modDefaults(dir)
 	want.decisiondbMax = 500
 	want.tldAllowList = []string{"com", "net"}
-	modDiff(t, "string, int and float keys", modMust(t, dir).pfb, want)
+	modDiff(t, "string, int and float keys", modRead(t, dir), want)
 
 	// 0 parses as itself; the cache bounds it at the default (issue #4607).
 	m := modMain(t, "decisiondb_max = 0")

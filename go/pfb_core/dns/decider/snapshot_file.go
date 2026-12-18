@@ -8,9 +8,9 @@
 // written sorted, so one input gives the same bytes. A file whose magic, version, stream or digest does not read is refused
 // whole, so the caller keeps the generation it serves. A regex is stored as its text and compiled again on load.
 //
-// The file holds the DNSBL tables and SafeSearch, not what the settings decide at query time (the TLD Allow roots, the PSL
-// switches, noAAAA, the Group Policy bypass, statistics), which the loader leaves at newSnapshot's defaults and the module
-// composes from Core's settings (snapshot_host.go).
+// The file holds the DNSBL tables, SafeSearch and the TLD Allow settings the build used (fileTLDAllow), not what the settings
+// decide at query time (IDN Blocking, noAAAA, the Group Policy bypass, statistics), which the loader leaves at newSnapshot's
+// defaults and the module composes from Core's settings (snapshot_host.go).
 package decider
 
 import (
@@ -55,6 +55,15 @@ type snapshotHeader struct {
 	Regex                                        [4][]fileRegex // block, allow, user block, user allow
 	Rejects                                      []fileReject
 	PSL                                          [6][]string // icann exact, wildcard, exception; private exact, wildcard, exception
+	// TLDAllow reads as nil from a file written without it. Those files keep the same version, as with fileBlock's Regex.
+	TLDAllow *fileTLDAllow
+}
+
+// fileTLDAllow is the settings a query reads that wait for the next Update (issue #4806), as the build had them.
+type fileTLDAllow struct {
+	On           bool
+	TLDs         []string
+	AllowPrivate bool // pslAllowPrivate
 }
 
 // fileBlock is a blockEntry; Fallback and Apex are 1 + the index of an earlier fileBlock, 0 for none.
@@ -140,6 +149,7 @@ func snapshotFromSet(set dnsbl.Set, settings *pfbSettings, userRegex *regexDB) (
 		return nil, err
 	}
 	s := composeSnapshot(build, userRegex)
+	s.tldAllowBuilt = &fileTLDAllow{On: settings.tldAllow, TLDs: settings.tldAllowList, AllowPrivate: settings.pslAllowPrivate}
 	s.safeSearchDB, s.freshSafeSearch = nil, true
 	if set.SafeSearch != nil {
 		s.safeSearchDB = make(map[string]safeSearchEntry, len(set.SafeSearch))
@@ -303,7 +313,8 @@ func encodeSnapshot(out io.Writer, s *snapshot) error {
 	ssHosts := slices.Sorted(maps.Keys(s.safeSearchDB))
 
 	hdr := snapshotHeader{Blocks: len(blocks), Data: len(dataKeys), Zone: len(zoneKeys), White: len(whiteKeys), Top1m: len(top1mNames),
-		SafeSearch: len(ssHosts), HasSafeSearch: s.safeSearchDB != nil, ImportantRules: s.importantRules, BuiltinLogFlag: s.builtinLogFlag}
+		SafeSearch: len(ssHosts), HasSafeSearch: s.safeSearchDB != nil, ImportantRules: s.importantRules, BuiltinLogFlag: s.builtinLogFlag,
+		TLDAllow: s.tldAllowBuilt}
 	hdr.FeedGroups = make([][2]string, len(s.feedGroupIndexDB))
 	for i, fg := range s.feedGroupIndexDB {
 		if i < 0 || i >= len(hdr.FeedGroups) {
@@ -444,7 +455,7 @@ func decodeSnapshot(path string) (*snapshot, error) {
 		}
 	}
 	s := newSnapshot()
-	s.importantRules, s.builtinLogFlag = hdr.ImportantRules, hdr.BuiltinLogFlag
+	s.importantRules, s.builtinLogFlag, s.tldAllowBuilt = hdr.ImportantRules, hdr.BuiltinLogFlag, hdr.TLDAllow
 	s.carryRuntime, s.freshSafeSearch = true, true
 	top1m := map[string]struct{}{} // filled below; the payloads share it
 	blocks := make([]*blockEntry, 0, min(hdr.Blocks, snapshotChunk))

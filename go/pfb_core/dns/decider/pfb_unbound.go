@@ -447,6 +447,7 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 	*pfb = *set
 	o.set = pfb
 
+	o.base.tldAllowBuilt = &fileTLDAllow{} // until a snapshot loads, no Update has applied TLD Allow (issue #4806)
 	if pfb.pythonEnable {
 		if lerr := m.loadBase(o); lerr != nil {
 			o.base.dnsblUnbuilt = "No DNSBL snapshot -- DNSBL not loaded: " + lerr.Error()

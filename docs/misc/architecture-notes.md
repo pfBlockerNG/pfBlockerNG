@@ -251,10 +251,13 @@ manifest, no `ReportApplied` and no RAM-disk archive: the coreinput package, `--
 until P3) and the `pfb_dns_proxy` rc service and its `pfb_dns.sh` dispatcher are gone. While it hosts pfB-DNS, Core runs a
 GC before each load and sets a soft memory limit of half the box's RAM, so a swap's two generations do not take the box.
 A DNSBL page save marks its settings pending and tells Core; it starts no Update (issue #4706, owner 2026-12-17, as on 3.3
-and 4.0). What the build reads (Regex List, the PSL feed policies, TLD Wildcard, the regex cap) reaches pfB-DNS through the
-next Update's snapshot. What the snapshot file leaves to Core's settings (TLD Allow, the PSL private switches, noAAAA, the
-Group Policy bypass: `snapshot_file.go`) and the decision cache cap (`snapshot_host.go`) take effect when Core is told,
-before that Update.
+and 4.0). What the build reads (Regex List, the PSL feed policies and private switches, TLD Wildcard, TLD Allow, the regex cap) reaches
+pfB-DNS through the next Update's snapshot. TLD Allow and its PSL private switch are read at query time, so the file carries the
+values the build used, and those are served, after a Core restart too, whatever the settings say meanwhile (issue #4806).
+A file an earlier release wrote does not carry them: the settings' values are served with it until the next Update, as that
+release did. While no file has loaded (none yet, or a damaged one), TLD Allow blocks nothing.
+What the snapshot file leaves to Core's settings (IDN Blocking, noAAAA, the Group Policy bypass: `snapshot_file.go`) and the
+decision cache cap (`snapshot_host.go`) take effect when Core is told, before that Update.
 
 Boot (issue #4303): config.xml keeps the DNS Resolver on its Listen Port, so `rc.bootup` starts Unbound on 53 as pfSense
 always does, and the package stage starts Core, whose gateway takes 53 over at its first `ListenersUp` ("Boot: no DNS gap"

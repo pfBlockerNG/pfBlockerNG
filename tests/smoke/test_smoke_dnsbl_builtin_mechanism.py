@@ -272,6 +272,32 @@ def _set_global_mechanism(vm: SmokeVM, *, mode: str, mechanism: str, timeout: fl
         raise RuntimeError(f"_set_global_mechanism failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
 
 
+def _save_tld_selection(vm: SmokeVM, tld: str, timeout: float = 60.0) -> None:
+    """Save ``tld`` as TLD Allow's only TLD, tell Core as a page save does, and return once pfB-DNS took that save.
+
+    Core answers ``SettingsChanged`` before its worker hands the settings to pfB-DNS, and no Update runs to wait for.
+    The same save puts a fresh name on the noAAAA list, which pfB-DNS applies at once: once its AAAA answer goes empty,
+    pfB-DNS holds every setting of the save, the TLD selection included.
+    """
+    marker = h.unique_domain("tldallowsaved")
+    before = h.dns_probe(vm, marker, "AAAA")
+    assert before.records, f"before-state: {marker} AAAA must carry the stub's record, got {before}"
+    snippet = (
+        f"$s = config_get_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, array());\n"
+        f"$s['tld_allow_gtld'] = {h._php_str(tld)};\n"
+        "$s['pfb_noaaaa'] = 'on';\n"
+        f"$s['pfb_noaaaa_list'] = {h._php_str(h._b64_textarea([marker]))};\n"
+        f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, $s);\n"
+        "write_config('pfBlockerNG smoke: issue-4806 TLD Allow selection saved');\n"
+        "echo 'OK';"
+    )
+    result = h.php_eval(vm, snippet, timeout=timeout)
+    if result.returncode != 0 or "OK" not in result.stdout:
+        raise RuntimeError(f"_save_tld_selection failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
+    h.tell_core_the_settings_changed(vm)
+    h.dns_probe_until(vm, marker, lambda a: a.rcode == "NOERROR" and not a.records, "AAAA", timeout=timeout)
+
+
 def _tld_label(prefix: str) -> str:
     """A synthetic, unique top-level label. Not RFC 6761 (``test``/``example``/
     ``invalid``/``localhost``/``onion``/``home.arpa``) and not a real registered
@@ -391,11 +417,15 @@ def test_dnsbl_builtin_mechanism_tld_allow(deployed_vm: SmokeVM, client_vm: Smok
     ``.net`` name (not on the allow list) is blocked by the synthetic
     ``TLD_Allow`` entry, which — before #3291 — always answered the VIP regardless
     of the operator's configured mechanism.
+
+    Issue #4806: before phase 3 the selection is saved as ``net`` only. The ``.net`` name stays blocked until that
+    phase's Update applies the selection; from then on a ``.com`` name is the blocked one.
     """
     allow_domain = f"pfballow-{uuid.uuid4().hex}.net"
     inert_alias = "smoketldallowinert"
     inert_feed = h.write_local_feed(deployed_vm, "smoke_tld_allow_inert.txt", f"{h.unique_domain('tldallowinert')}\n")
     rows = [_Row("tld-allow", allow_domain)]
+    later_rows = [_Row("tld-allow", f"pfballow-{uuid.uuid4().hex}.com")]
 
     try:
         _write_tld_allow_config(
@@ -418,15 +448,21 @@ def test_dnsbl_builtin_mechanism_tld_allow(deployed_vm: SmokeVM, client_vm: Smok
         with _hermetic_probe():
             _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 2, "null")
 
+        _save_tld_selection(deployed_vm, "net")
+        with _hermetic_probe():
+            _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 2, "null")
+            kept, answer = _probe_row(client_vm, deployed_vm, f"pfballow-{uuid.uuid4().hex}.com", "null")
+        assert not kept, f"a saved TLD Allow selection blocks .com before the Update that applies it: {answer}"
+
         _set_global_mechanism(deployed_vm, mode="default", mechanism="nxdomain_log")
         h.reload(deployed_vm, "updatednsbl")
         with _hermetic_probe():
-            _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 3, "nxdomain")
+            _assert_all_rows_match_phase(client_vm, deployed_vm, later_rows, 3, "nxdomain")
 
         _set_global_mechanism(deployed_vm, mode="default", mechanism="nodata_log")
         h.reload(deployed_vm, "updatednsbl")
         with _hermetic_probe():
-            _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 4, "nodata")
+            _assert_all_rows_match_phase(client_vm, deployed_vm, later_rows, 4, "nodata")
     finally:
         h.reset(deployed_vm)
 

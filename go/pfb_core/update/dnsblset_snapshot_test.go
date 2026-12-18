@@ -84,3 +84,35 @@ func TestTheDNSBLBuildWritesTheSnapshotFile(t *testing.T) {
 		t.Errorf("DNSBL is off, yet the build wrote a snapshot file: %v", err)
 	}
 }
+
+// Issue #4806: an Update whose only change is the TLD Allow selection publishes the same DNSBL set, yet writes a new snapshot, which
+// is how the saved selection takes effect.
+func TestAnUpdateThatChangesOnlyTheTLDAllowSelectionWritesANewSnapshot(t *testing.T) {
+	t.Parallel()
+	s := dnsblTree(t)
+	s.Snapshot = filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	staged(t, s, "Ads", "ads.example")
+	build := func(tld string) (DNSBLOut, []byte) {
+		t.Helper()
+		settings := snapshotSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Ads", "enabled", "deny"))})
+		settings["policy/dnsbl"]["tldAllow"] = true
+		settings["policy/dnsbl"]["tldAllowGtld"] = []any{map[string]any{"tld": tld}}
+		out, err := s.Build(context.Background(), DNSBLInput{Settings: settings})
+		if err != nil || len(out.Issues) != 0 {
+			t.Fatalf("Build = %+v, %v", out.Issues, err)
+		}
+		b, err := os.ReadFile(s.Snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, b
+	}
+	_, com := build("com")
+	out, org := build("org")
+	if out.Changed {
+		t.Error("before-state: the selection alone changed the published set")
+	}
+	if bytes.Equal(com, org) {
+		t.Error("the snapshot written for another TLD Allow selection is the one before")
+	}
+}
