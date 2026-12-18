@@ -159,8 +159,10 @@ jobs:
         # the matrix's lowest PHP, the floor a diagnostic has to clear; the php-* jobs cover
         # every other version. The selection shares pytest's container: each $CI_RUN is a new one.
         run: |
-          $CI_RUN sh -ec 'update-alternatives --set php "/usr/bin/php${{ fromJSON(needs.read-matrix.outputs.php_versions)[0] }}"
-          exec uv run pytest --junitxml=/tmp/pytest-junit.xml'
+          $CI_RUN sh -ec '
+          update-alternatives --set php "/usr/bin/php${{ fromJSON(needs.read-matrix.outputs.php_versions)[0] }}"
+          uv run pytest --junitxml=/tmp/pytest-junit.xml
+          '
 
       - name: Skip allowlist
         # Issue #2359: nothing failed when the SET of skipped tests grew (#2356

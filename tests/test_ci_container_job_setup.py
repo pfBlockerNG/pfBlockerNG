@@ -2,8 +2,8 @@
 
 The image cannot prevent two failure modes:
 
-- A PHP matrix leg that never selects its version runs the image default (the lowest supported
-  PHP), so the 8.4 and 8.5 legs report green for a version they never ran.
+- A PHP matrix leg that never selects its version runs the image's fixed default, so the
+  other legs report green for a version they never ran.
 - The runner creates the workspace directory as its own uid, while the job runs as root. The PHP
   suite and the portable builder's ``--build-record`` probe drop every ``GIT_*`` variable and
   the system/global git config, so no ``safe.directory`` reaches them, and git refuses a
