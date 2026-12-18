@@ -6,34 +6,40 @@ declare(strict_types=1);
  * Child process for DnsblSettingsSaveRaceTest: executes the DNSBL page's real POST save (the code that follows the
  * page's validation, extracted from the shipped pfblockerng_dnsbl.php by its tokens) over the PHPUnit doubles, with
  * another request's writes interleaved at the instant the save re-reads config.xml. The page cannot be included whole:
- * its validation reads files under /usr/local/www on the appliance. argv: scenario name, result file.
+ * its validation reads files under /usr/local/www on the appliance. argv: scenario name, result file, case (JSON, optional): `post`
+ * maps a field to the value posted over the worker's defaults.
  *
  * Scenarios: `interleave` (a pfB-DNS save of Off and a Resolver move land on disk after this request started),
  * `lock_taken` (another process holds the config lock), `read_fails` (the fresh read fails), `write_throws` (exception),
  * `write_refused` (write_config answers FALSE), `write_failed` (file write fails: -1).
- * The result holds disk config, lock events, input errors, pending marker presence, whether control returned to render
- * instead of exiting through the redirect, and the submitted port rendered after a failure.
+ * The result holds disk config, the config before the save, lock events, input errors, pending marker presence, whether control
+ * returned to render instead of exiting through the redirect, the submitted port rendered after a failure and the write_config()
+ * descriptions ("writes").
  */
 
 $workerArgv = $argv;
 $scenario = (string) $workerArgv[1];
 $resultFile = (string) $workerArgv[2];
+$case = json_decode((string) ($workerArgv[3] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
 $repo = dirname(__DIR__, 3);
 $page = $repo . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php';
 $disk = NULL;
+$before = NULL;
 $input_errors = [];
 $returned = FALSE;
 $pconfig = [];
 
-register_shutdown_function(static function () use ($resultFile, &$disk, &$input_errors, &$returned, &$pconfig): void {
+register_shutdown_function(static function () use ($resultFile, &$disk, &$before, &$input_errors, &$returned, &$pconfig): void {
 	file_put_contents($resultFile, json_encode([
 		'disk'        => $disk,
+		'before'      => $before,
 		'events'      => $GLOBALS['pfb_test_lock_events'] ?? [],
 		'lockHeld'    => !empty($GLOBALS['pfb_test_lock_held']),
 		'inputErrors' => $input_errors,
 		'pendingMarked' => is_file($GLOBALS['pfb']['pending_marker'] ?? ''),
 		'returned'      => $returned,
 		'postedPort'    => $pconfig['pfb_dnsport'] ?? NULL,
+		'writes'        => $GLOBALS['pfb_test_write_config_calls'] ?? [],
 	], JSON_THROW_ON_ERROR));
 });
 
@@ -137,9 +143,12 @@ $_POST['tld_wildcard'] = 'on';
 $_POST['tld_wildcard_blacklist'] = 'zip';
 $_POST['pfb_py_cache_max'] = '10000';
 $_POST['top1m_count'] = '1000';
+foreach ($case['post'] ?? [] as $field => $value) {
+	$_POST[$field] = $value;
+}
 $pfb_posted_policy = pfb_dnsbl_policy_from_post($_POST, $local_tld, $default_tlds);	// the page's validation computes it once; the save reuses it
 
-$disk = $GLOBALS['config'];
+$disk = $before = $GLOBALS['config'];
 if ($scenario === 'interleave') {
 	$disk = $other;
 	$GLOBALS['pfb_test_config_read_hook'] = static function () use ($other): void {
