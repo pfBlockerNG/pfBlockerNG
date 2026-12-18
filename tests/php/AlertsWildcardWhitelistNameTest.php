@@ -27,8 +27,7 @@ final class AlertsWildcardWhitelistNameTest extends TestCase
 
 	private const COVERS = 'Cannot Wildcard Whitelist [ %s ]: it would cover a whole public suffix.';
 
-	private const UNREADABLE = 'Cannot Wildcard Whitelist [ %s ]: the Public Suffix List cannot be read, so it cannot be checked. '
-		. 'An exact whitelist still works.';
+	private const UNREADABLE = 'Cannot Wildcard Whitelist [ %s ]: the Public Suffix List cannot be read, so it cannot be checked.';
 
 	/** @return array<string, array{string, string}> posted domain, name stored */
 	public static function storedNames(): array

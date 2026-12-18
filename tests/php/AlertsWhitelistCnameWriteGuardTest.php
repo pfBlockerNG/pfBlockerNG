@@ -361,13 +361,16 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 	 * When   a domain with a CNAME target is whitelisted (exact form)
 	 * Then   the domain is written; the target, which cannot be checked, is written in neither form and the page says why
 	 */
-	public function testAnUncheckedCnameTargetIsRefusedWhileTheListCannotBeRead(): void
+	public function testTheNamedDomainIsRefusedBeforeItsTargetsWhileTheListCannotBeRead(): void
 	{
+		$GLOBALS['pfb'] = ['log' => "{$this->tmp}/pfblockerng.log", 'errlog' => "{$this->tmp}/pfblockerng.errlog"];
 		$missing = "{$this->tmp}/no_such_list";
-		$run = $this->whitelist('r.example.com', FALSE, ['edge.example.net'], [], $missing);
+		$this->assertSame('Cannot Whitelist [ r.example.com ]: the Public Suffix List cannot be read, so it cannot be checked.',
+			pfb_alerts_exact_refusal('r.example.com', 'r.example.com', $missing, TRUE));
 
-		$this->assertSame(['r.example.com', 'www.r.example.com'], $run['stored']);
-		$this->assertStringContainsString('Added to the DNSBL Whitelist: [ r.example.com ].', $run['message']);
-		$this->assertStringContainsString('Not whitelisted, the Public Suffix List cannot be read: [ edge.example.net ].', $run['message']);
+		$source = (string) file_get_contents(self::ALERTS_PHP);
+		$check = strpos($source, '$refusal = pfb_alerts_exact_refusal($posted_domain, $domain);');
+		$this->assertNotFalse($check, 'the exact entry is checked');
+		$this->assertNotFalse(strpos($source, "\t\t\t\$wl_added\t= array();", $check), 'before any target is looked at');
 	}
 }
