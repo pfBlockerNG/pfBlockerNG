@@ -352,7 +352,7 @@ func (s *server) counters(ctx context.Context) (map[string]link.RuleCounters, er
 	if err := json.Unmarshal(out, &doc); err != nil {
 		return nil, fmt.Errorf("nft's list of the counters does not read: %w", err)
 	}
-	if len(doc.Nftables) == 0 { // nft's own version is always in it
+	if len(doc.Nftables) == 0 { // a whole list has at least nft's own version
 		return nil, errors.New("nft's list of the counters does not read: it is empty")
 	}
 	all := map[string]link.RuleCounters{}

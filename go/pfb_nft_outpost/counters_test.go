@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
@@ -94,8 +93,8 @@ func TestTheCountersOfTheTableAreAnsweredPerFamilyAndPerSet(t *testing.T) {
 			nft.mu.Lock()
 			defer nft.mu.Unlock()
 			list := []string{"-j", "list", "counters", "table", "inet", "andaru"}
-			if !reflect.DeepEqual(nft.lists, [][]string{list, list}) || len(nft.scripts) > 0 || !slices.Equal(nft.bounds, []bool{true, true}) {
-				t.Errorf("nft ran %q and the scripts %q, bounded %v; want %q once for each operation, with a deadline", nft.lists, nft.scripts, nft.bounds, list)
+			if !reflect.DeepEqual(nft.lists, [][]string{list, list}) || len(nft.scripts) > 0 {
+				t.Errorf("nft ran %q and the scripts %q; want %q once for each operation", nft.lists, nft.scripts, list)
 			}
 			if entries, err := os.ReadDir(dir); err != nil || len(entries) > 0 {
 				t.Errorf("reading the counters left %v in the set folder (%v)", entries, err)
@@ -121,6 +120,17 @@ func TestSetCountersTakesEveryAliasOfCores(t *testing.T) {
 	nft.listed = func(string) ([]byte, error) { return []byte(nftCounters(printed...)), nil }
 	if a, err := askFor(t, listening(t, s), []string{"set-counters"}, nil); err != nil || !reflect.DeepEqual(a.SetCounters, want) {
 		t.Errorf("set-counters = %+v, %v; want %+v", a, err, want)
+	}
+}
+
+// The nft run that reads the counters has a bound of its own: it has a deadline when its request, here without one, gives none.
+func TestTheReadOfTheCountersIsBounded(t *testing.T) {
+	for _, op := range []string{"counters", "set-counters"} {
+		s, nft := newTestServer(t, t.TempDir())
+		nft.listed = func(string) ([]byte, error) { return []byte(nftCounters()), nil }
+		if _, err := s.do(context.Background(), link.Job{Args: []string{op}}, nil); err != nil || len(nft.bounds) != 1 || !nft.bounds[0] {
+			t.Errorf("%s = %v, its nft runs bounded: %v; want one run, with a deadline", op, err, nft.bounds)
+		}
 	}
 }
 
