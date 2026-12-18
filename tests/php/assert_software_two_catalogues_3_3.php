@@ -84,6 +84,8 @@ check($latest(["{$general}.conf" => $conf($general, 'stable/ce-2.8'), "{$general
 check($latest(["{$general}.versions" => "3.3.20\n"]) === ['3.3.20', [$general]], 'no conf reads the named repository');
 check($latest(["{$general}.conf" => $two, "{$general}.update" => '1', "{$general}.versions" => "3.3.20\n"]) === ['3.3.20', $both], 'a failed refresh still reads');
 check($latest(["{$general}.conf" => $two, "{$general}.update" => '124', "{$general}-arch.versions" => "3.3.21\n"]) === ['', [$general]], 'a refresh that timed out ends the read');
+// Half an answer would replace a newer version that the cache already holds. 137: timeout(1) had to send KILL.
+check($latest(["{$general}.conf" => $two, "{$general}.versions" => "3.3.20\n", "{$general}-arch.update" => '137']) === ['', $both], "a timed-out architecture's catalogue leaves no answer");
 
 foreach (["{$general}-arch" => $general, $general => $general, 'pfblockerng-testing-arch' => 'pfblockerng-testing',
 	'pfblockerng-edge-arch' => 'pfblockerng-edge', 'pfblockerng-nightly-arch' => 'pfblockerng-nightly', 'pfSense' => 'pfSense', 'other-arch' => 'other-arch'] as $recorded => $expected) {

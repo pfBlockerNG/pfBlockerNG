@@ -357,6 +357,7 @@ function pfb_pkg_newest_version(array $versions): string {
  *   - $pkgname/$reponame is empty;
  *   - the pkg subsystem is locked (is_subsystem_dirty('pkg')) — never fight a base update;
  *   - DNS is unavailable (get_dnsavailable()) — never stall on a network read;
+ *   - a refresh timed out;
  *   - the rquery yields nothing (repo/conf absent).
  */
 function pfb_pkg_latest(string $pkgname, string $reponame, string $confdir = '/usr/local/etc/pkg/repos'): string {
@@ -375,8 +376,8 @@ function pfb_pkg_latest(string $pkgname, string $reponame, string $confdir = '/u
 	$tmo = '/usr/bin/timeout -s TERM -k 5 60 ';
 	// Each repository gets its own two calls: pkg 1.x uses only the last of several -r (issue
 	// #4836), and the package may be in one of them only. The refresh is best-effort (a stale DB
-	// still reads), but one that timeout(1) ended (124, or 137 after its KILL) ends the read: both
-	// catalogues are on one host, and "Check now" has to answer within pfSense's 180 s limit.
+	// still reads), but one that timeout(1) ended (124, or 137 after its KILL) ends the read with no
+	// answer: both catalogues are on one host, and "Check now" has to answer within pfSense's 180 s limit.
 	$names = [$reponame];
 	$conf = (string) @file_get_contents("{$confdir}/{$reponame}.conf");
 	if (preg_match('/^' . preg_quote($reponame, '/') . '-arch:/m', $conf) === 1) {
@@ -389,7 +390,7 @@ function pfb_pkg_latest(string $pkgname, string $reponame, string $confdir = '/u
 		$ret = -1;
 		pfb_pkg_exec("{$tmo}{$bin} update -f -r {$repo} 2>/dev/null", $out, $ret);
 		if ($ret >= 124) {
-			break;
+			return '';
 		}
 		pfb_pkg_exec("{$tmo}{$bin} rquery -r {$repo} '%v' " . escapeshellarg($pkgname) . ' 2>/dev/null', $out, $ret);
 		if ($ret === 0) {
@@ -517,9 +518,9 @@ function pfb_software_update_check(bool $force = FALSE, ?array $io = null): arra
 
 	// The INSTALLED REPOSITORY is authoritative — never a channel->repo mapping. All four
 	// catalogues publish the ONE canonical identity 'pfSense-pkg-pfBlockerNG', and a box
-	// subscribes to exactly one project repo at a time (all at priority 100, so pkg would not
-	// order across them anyway), which makes the recorded '%R' both the only repo this
-	// install can upgrade within and the channel it is on. Correct for legacy 'pfblockerng'
+	// subscribes to exactly one channel at a time (all at priority 100, so pkg would not
+	// order across them anyway), which makes the recorded '%R' both the only channel this
+	// install can upgrade within and the one it is on. Correct for legacy 'pfblockerng'
 	// installs too: that is exactly where their upgrades come from.
 	$repo = array_key_exists('installed_repo', $io)
 		? (string) $io['installed_repo']
