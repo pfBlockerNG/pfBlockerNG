@@ -35,7 +35,7 @@ func normalizeReviewStream(t *testing.T, out *os.File, input []byte, maxRead int
 	if maxRead > 0 {
 		in = reviewReadLimit{r: in, max: maxRead}
 	}
-	if err := normalizeStream(in, out); err != nil {
+	if _, err := normalizeStream(in, out); err != nil {
 		t.Fatal(err)
 	}
 	info, err := out.Stat()

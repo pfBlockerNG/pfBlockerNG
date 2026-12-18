@@ -16,6 +16,9 @@ import (
 type NormResult struct {
 	Path                string
 	Changed, Normalized bool
+	// The lines a rebuild's NUL rule dropped, of the lines it read, and the lines it kept that hold more than CR (nulRule); all
+	// 0 when it dropped none.
+	DroppedNUL, Lines, Kept int64
 }
 
 // openNormSource opens the .orig that NormalizeFile streams; tests replace it to inject read errors.
@@ -23,7 +26,8 @@ var openNormSource = func(path string) (io.ReadCloser, error) { return os.Open(p
 
 // NormalizeFile is the storage half of the former PHP pfb_feed_normalize() for the feed name in dir, with the same conversion rules as Normalize:
 // the downloaded <name>.orig becomes <name>.norm, rebuilt only when <name>.norm is missing or <name>.norm.src.xxhash128 names
-// another .orig. The .norm is written to <name>.norm.tmp beside its target and renamed into place; calls in one dir run one at a
+// another .orig (a .norm cached before the NUL rule keeps its NUL-stripped lines until its download changes). The .norm is written
+// to <name>.norm.tmp beside its target and renamed into place; calls in one dir run one at a
 // time under a nonblocking flock on the dir. Contention returns the raw .orig without touching the cache or temporary.
 //
 // The .orig is hashed and converted through bounded streams. The .norm and the sidecar are 0644, as the old path writes them, for a
@@ -72,7 +76,7 @@ func NormalizeFile(dir, name string) NormResult {
 		return fallback
 	}
 	sourceHash := xxh3.New128()
-	normErr := normalizeStream(io.TeeReader(source, sourceHash), tmp)
+	nul, normErr := normalizeStream(io.TeeReader(source, sourceHash), tmp)
 	sourceErr := source.Close()
 	if normErr != nil || sourceErr != nil {
 		tmp.Close()
@@ -112,5 +116,9 @@ func NormalizeFile(dir, name string) NormResult {
 	if err := os.WriteFile(sidecar, []byte(srcDigest), 0o644); err != nil {
 		return fallback
 	}
-	return NormResult{Path: norm, Changed: changed, Normalized: true}
+	result := NormResult{Path: norm, Changed: changed, Normalized: true}
+	if nul.dropped > 0 {
+		result.DroppedNUL, result.Lines, result.Kept = nul.dropped, nul.lines, nul.kept
+	}
+	return result
 }

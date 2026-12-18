@@ -13,7 +13,8 @@ import (
 var lf = []byte{'\n'}
 
 // Normalize returns the .norm bytes of a downloaded feed's .orig bytes: the former PHP pfb_feed_normalize_generate() followed by the
-// trailing-newline guarantee. Owner rule (#3906): no charset detection, so every encoding except a BOM-marked UTF-16 is
+// trailing-newline guarantee, except that a line holding a NUL is dropped, not kept with the NUL stripped (nulRule, which also
+// keeps end-of-file NUL padding). Owner rule (#3906): no charset detection, so every encoding except a BOM-marked UTF-16 is
 // used as it is; a UTF-16 BOM never opens valid UTF-8, so the old iconv validity gate reduces to the BOM test.
 func Normalize(orig []byte) []byte {
 	text := orig
@@ -21,14 +22,18 @@ func Normalize(orig []byte) []byte {
 		text = decodeUTF16(orig)
 	}
 	out := make([]byte, 0, len(text)+1)
+	var nul nulRule
 	for len(text) > 0 {
 		line, rest, terminated := bytes.Cut(text, lf)
-		out = sedLine(out, line)
-		if terminated {
-			out = append(out, '\n')
+		if nul.keep(bytes.IndexByte(line, 0) >= 0, len(bytes.Trim(line, "\x00\r")) == 0, terminated) {
+			out = sedLine(out, line)
+			if terminated {
+				out = append(out, '\n')
+			}
 		}
 		text = rest
 	}
+	out = append(out, bytes.Repeat(lf, int(nul.pendingNUL))...)
 	if len(out) > 0 && out[len(out)-1] != '\n' {
 		out = append(out, '\n')
 	}
@@ -180,8 +185,37 @@ type normalizeOutput interface {
 	Seek(int64, int) (int64, error)
 }
 
-// normalizeStream mirrors Normalize without holding either the source or result in memory.
-func normalizeStream(src io.Reader, out normalizeOutput) error {
+// nulRule drops a feed line that holds a NUL (owner rule, 2026-12-11; list fields drop such a row too). A trailing run of
+// lines that hold only NUL and CR is end-of-file padding: those lines normalize to empty lines as before and are not
+// counted, so a NUL line that only such lines follow is decided at the end. dropped counts the lines dropped, lines every
+// line read but the padding, and kept the lines kept that hold more than CR.
+type nulRule struct {
+	dropped, lines, kept int64
+	pending, pendingNUL  int64 // the open run of NUL/CR-only lines; its terminated lines that hold a NUL, which are not emitted yet
+}
+
+// keep reports whether a line is emitted now. A NUL/CR-only line that holds a NUL waits for the end of the run it is in.
+func (n *nulRule) keep(hasNUL, onlyNULCR, terminated bool) bool {
+	if onlyNULCR {
+		n.pending++
+		if hasNUL && terminated {
+			n.pendingNUL++
+		}
+		return !hasNUL
+	}
+	n.lines += n.pending + 1
+	n.dropped += n.pendingNUL
+	n.pending, n.pendingNUL = 0, 0
+	if hasNUL {
+		n.dropped++
+	} else {
+		n.kept++
+	}
+	return !hasNUL
+}
+
+// normalizeStream mirrors Normalize without holding either the source or result in memory, and reports what the NUL rule dropped.
+func normalizeStream(src io.Reader, out normalizeOutput) (nulRule, error) {
 	in := newNormalizeInput(src)
 	w := bufio.NewWriterSize(out, 64<<10)
 	var output [64 << 10]byte
@@ -217,27 +251,38 @@ func normalizeStream(src io.Reader, out normalizeOutput) error {
 		}
 		return nil
 	}
+	// truncateTo drops what was written after the first size bytes.
+	truncateTo := func(size int64) error {
+		drop := written - size
+		if drop == 0 {
+			return nil
+		}
+		written = size
+		if drop <= int64(outputLen) {
+			outputLen -= int(drop)
+			return nil
+		}
+		if err := flushOutput(); err != nil {
+			return err
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+		if err := out.Truncate(written); err != nil {
+			return err
+		}
+		if _, err := out.Seek(0, io.SeekEnd); err != nil {
+			return err
+		}
+		w.Reset(out)
+		return nil
+	}
 	trimTail := func() error {
 		if tail == 0 {
 			return nil
 		}
-		written -= tail
-		if tail <= int64(outputLen) {
-			outputLen -= int(tail)
-		} else {
-			if err := flushOutput(); err != nil {
-				return err
-			}
-			if err := w.Flush(); err != nil {
-				return err
-			}
-			if err := out.Truncate(written); err != nil {
-				return err
-			}
-			if _, err := out.Seek(0, io.SeekEnd); err != nil {
-				return err
-			}
-			w.Reset(out)
+		if err := truncateTo(written - tail); err != nil {
+			return err
 		}
 		tail = 0
 		if tailStartValid {
@@ -246,22 +291,46 @@ func normalizeStream(src io.Reader, out normalizeOutput) error {
 		tailStartValid = false
 		return nil
 	}
+	var nul nulRule
+	lineStart, lineOpen, lineNUL, lineOnlyNULCR := int64(0), false, false, true
+	endLine := func(terminated bool) error {
+		if err := trimTail(); err != nil {
+			return err
+		}
+		if nul.keep(lineNUL, lineOnlyNULCR, terminated) {
+			if terminated {
+				if err := write([]byte{'\n'}); err != nil {
+					return err
+				}
+			}
+		} else {
+			if err := truncateTo(lineStart); err != nil {
+				return err
+			}
+			lastByte = '\n' // a line starts after a newline or at the start
+		}
+		lineStart, lineOpen, lineNUL, lineOnlyNULCR = written, false, false, true
+		return nil
+	}
 	for {
 		r, raw, size, err := in.next()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return err
+			return nul, err
 		}
 		if r == '\n' {
-			if err := trimTail(); err != nil {
-				return err
-			}
-			if err := write([]byte{'\n'}); err != nil {
-				return err
+			if err := endLine(true); err != nil {
+				return nul, err
 			}
 			continue
+		}
+		lineOpen = true
+		lineOnlyNULCR = lineOnlyNULCR && (r == 0 || r == '\r')
+		lineNUL = lineNUL || r == 0
+		if lineNUL {
+			continue // the line is dropped: nothing more of it is written
 		}
 		if unicode.IsSpace(r) && r != 0x85 {
 			if kept(r) {
@@ -270,7 +339,7 @@ func normalizeStream(src io.Reader, out normalizeOutput) error {
 					tailStartValid = written > 0
 				}
 				if err := write(raw[:size]); err != nil {
-					return err
+					return nul, err
 				}
 				tail += int64(size)
 			}
@@ -279,28 +348,35 @@ func normalizeStream(src io.Reader, out normalizeOutput) error {
 		tail, tailStartValid = 0, false
 		if kept(r) {
 			if err := write(raw[:size]); err != nil {
-				return err
+				return nul, err
 			}
 		}
 	}
-	if err := trimTail(); err != nil {
-		return err
+	if lineOpen {
+		if err := endLine(false); err != nil {
+			return nul, err
+		}
+	}
+	for range nul.pendingNUL {
+		if err := write(lf); err != nil {
+			return nul, err
+		}
 	}
 	if err := flushOutput(); err != nil {
-		return err
+		return nul, err
 	}
 	if err := w.Flush(); err != nil {
-		return err
+		return nul, err
 	}
 	if written > 0 && lastByte != '\n' {
 		if err := write([]byte{'\n'}); err != nil {
-			return err
+			return nul, err
 		}
 		if err := flushOutput(); err != nil {
-			return err
+			return nul, err
 		}
 	}
-	return w.Flush()
+	return nul, w.Flush()
 }
 
 // kept is what the sed expression leaves alone: a tab or a [:print:] character. These are the appliance's C.UTF-8 classes,

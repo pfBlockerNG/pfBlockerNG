@@ -583,6 +583,17 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 	if ctx.Err() != nil {
 		return failedFeed(f.ID, "normalize", "cancelled")
 	}
+	// A list whose every line but blank ones holds a NUL is refused, never published empty: it is text the normalizer does not
+	// decode, such as UTF-16 without a byte-order mark, so the last list stays. A comment line or a line of blanks counts as
+	// kept, so a list holding one is not refused here: it ends as empty, the published file stays (also behind a pre-script), and the drops are logged.
+	if norm.DroppedNUL > 0 && norm.Kept == 0 {
+		s.sinks().Line(true, "\n[ %s ] refused: every one of its %d lines holds a NUL (for example UTF-16 without a byte-order mark); the last list stays\n",
+			f.Name, norm.DroppedNUL)
+		return failedFeed(f.ID, "normalize", "nul_in_every_line")
+	}
+	if norm.DroppedNUL > 0 {
+		s.sinks().Line(true, "\n[ %s ] dropped %d of %d lines holding a NUL\n", f.Name, norm.DroppedNUL, norm.Lines)
+	}
 	// The input the lists will stand for: the normalized download, when no script takes part (issue #1960: a configured
 	// script runs every pass, so a feed with one is never reused), with every setting the parse reads, so that a changed
 	// setting parses an unchanged download once again. Today's reuse has no settings term: a deliberate improvement, which
@@ -654,7 +665,7 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 	if f.Kind == "dnsbl" {
 		result = s.parseDNSBL(ctx, f, feed, input, script, source, disposition, result, sink)
 	} else {
-		result = s.parseIP(ctx, f, feed, input, probePath, script, source, disposition, whoisNoPrefixes, result, sink)
+		result = s.parseIP(ctx, f, feed, input, probePath, script, source, disposition, whoisNoPrefixes, norm.DroppedNUL > 0, result, sink)
 	}
 	return result
 }
@@ -691,7 +702,7 @@ func (s *Stage) dnsblConfig(f Feed) feedparse.DNSBLConfig {
 }
 
 func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input io.Reader, probePath string,
-	post feedparse.PostScript, source, disposition string, whoisNoPrefixes bool, result Result, sink feedparse.Sink) Result {
+	post feedparse.PostScript, source, disposition string, whoisNoPrefixes, nulDropped bool, result Result, sink feedparse.Sink) Result {
 	cfg := s.ipConfig(f)
 	list := &lazyFile{path: feedPath(feed, ".parsed.ip")}
 	// The empty check reads the file after the post-script, so the parse counts no content here.
@@ -742,7 +753,8 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 				(postProbe == "" || postProbe == probePath || noContent(postProbe, feedparse.CountContent(postProbe))) {
 				parsed.Placeholder = feedparse.PlaceholderEmpty
 			}
-		} else {
+		} else if !nulDropped {
+			// A list that lost lines holding a NUL and has no entry left keeps its last list, as it does without a script.
 			// The placeholder rule is ParseIPFeed's: asked again with the content of what the post-script left.
 			again, _ := feedparse.ParseIPFeed(strings.NewReader(""), cfg, "", content, io.Discard, feedparse.Sink{})
 			parsed.Placeholder = again.Placeholder
