@@ -46,6 +46,7 @@ type server struct {
 	coreUID uint32 // the one user id admitted
 	peerUID func(*net.UnixConn) (uint32, error)
 	nft     func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) // runs nft with args and stdin: its output
+	flows   func() (netfilter, error)                                               // opens a socket to the kernel's connection tracking table
 	logf    func(string, ...any)
 	waiting func()                                              // an operation found the set lock, or an apply the pass, held and waits for it
 	watch   func(ctrl *net.UnixConn, cancel context.CancelFunc) // calls cancel once Core hangs up ctrl
@@ -64,7 +65,7 @@ type server struct {
 
 func newServer(dir, table string, coreUID uint32, nft func(context.Context, []byte, ...string) ([]byte, error), logf func(string, ...any)) *server {
 	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, waiting: func() {}, watch: watchHangUp,
-		now: time.Now, pass: make(chan struct{}, 1), unheld: map[string][sha256.Size]byte{}}
+		flows: func() (netfilter, error) { return openNetfilter() }, now: time.Now, pass: make(chan struct{}, 1), unheld: map[string][sha256.Size]byte{}}
 }
 
 // runNft is the nft runner: the program at path, never through a shell, killed when ctx ends.
@@ -209,8 +210,8 @@ var tableOf = map[string]string{"v4": "crowdsec_v4", "v6": "crowdsec_v6"}
 var families = []string{"v4", "v6"}
 
 // operations are the tables operations served and their arguments, as the pfSense Outpost takes them: f a family, l the
-// size of the list that is the request's fd 0. kill and counters are not served yet.
-var operations = map[string]string{"counts": "", "ensure": "f", "flush": "f", "replace": "fl", "patch": "fl"}
+// size of the list that is the request's fd 0. counters is not served yet.
+var operations = map[string]string{"counts": "", "ensure": "f", "flush": "f", "replace": "fl", "patch": "fl", "kill": "l"}
 
 // do runs one tables request: Args are its operation, then a family where it takes one, then the size of its list (fd 0)
 // where it takes one. Anything else is refused.
@@ -255,6 +256,15 @@ func (s *server) do(ctx context.Context, j link.Job, files []*os.File) (link.Tab
 			return none, fmt.Errorf("refused: %w", err)
 		}
 		return none, s.refill(ctx, set, body(all[0]))
+	case "kill":
+		listed, err := addresses(list)
+		if err != nil {
+			return none, fmt.Errorf("refused: %w", err)
+		}
+		if len(listed) == 0 {
+			return none, nil
+		}
+		return none, endConnections(ctx, s.flows, listed)
 	}
 	change, err := members(list, fam, true)
 	if err != nil {
@@ -386,6 +396,20 @@ func members(list []byte, fam string, patch bool) ([2][]string, error) {
 			return [2][]string{}, fmt.Errorf("%s is no address or prefix of family %s in its canonical form", quote(value), fam)
 		}
 		out[which] = append(out[which], value)
+	}
+	return out, nil
+}
+
+// addresses reads a kill list, as the pfSense Outpost does: one address per line, in any spelling. Anything else refuses the whole list.
+func addresses(list []byte) (map[netip.Addr]bool, error) {
+	out := map[netip.Addr]bool{}
+	for line := range strings.Lines(string(list)) {
+		value := strings.TrimSuffix(line, "\n")
+		a, err := netip.ParseAddr(value)
+		if err != nil || a.Zone() != "" {
+			return nil, fmt.Errorf("%s is no address", quote(value))
+		}
+		out[a.Unmap()] = true
 	}
 	return out, nil
 }

@@ -23,8 +23,8 @@ pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket 
 | `--table "FAMILY NAME"` | The nftables table that holds the sets. Default `inet andaru`. |
 | `--nft PATH` | The `nft` program, an absolute path. Default `/usr/sbin/nft`. |
 
-It exits 2 on a usage error and 1 when it cannot listen or stops listening. It needs `CAP_NET_ADMIN` for `nft` and
-the NFLOG group, and nothing else; it links no module but the standard library, `golang.org/x/sys` and `github.com/zeebo/xxh3` (the xxh128 of
+It exits 2 on a usage error and 1 when it cannot listen or stops listening. It needs `CAP_NET_ADMIN` for `nft`,
+the NFLOG group and the connection tracking table, and nothing else; it links no module but the standard library, `golang.org/x/sys` and `github.com/zeebo/xxh3` (the xxh128 of
 Core's resource digests, an approved module).
 
 ## Requests
@@ -35,7 +35,7 @@ was answered or abandoned, and a request abandoned before its turn never runs. A
 run in a queue of their own (below). Other jobs are answered at once.
 
 The operations it serves of the CrowdSec bouncer's `tables` request (`go/pfb_core/crowdsec/tables.go`) take the same
-arguments and answers as on pfSense (`go/pfb_outpost/tables.go`). A family `v4` or `v6` names the set `crowdsec_v4` or `crowdsec_v6`,
+arguments and answer in the same form as on pfSense (`go/pfb_outpost/tables.go`); the text of a failure is this Outpost's own. A family `v4` or `v6` names the set `crowdsec_v4` or `crowdsec_v6`,
 the names the pfSense Outpost gives its pf tables and the platform declares.
 
 | Operation | What it does |
@@ -45,6 +45,7 @@ the names the pfSense Outpost gives its pf tables and the platform declares.
 | `flush <family>` | Empties the file and refills the set empty. |
 | `replace <family> <size>` | Replaces the file with the list on fd 0, sorted and unique, and refills the set whole. |
 | `patch <family> <size>` | Deletes the list's `-` lines from the file and adds its `+` lines (a line both deleted and added stays, as on pfSense), then refills the set whole from the merged file. |
+| `kill <size>` | Ends the connections that the addresses of the list on fd 0 have ([Ending connections](#ending-connections)). It changes no set and no file. |
 
 Every change of a set's members (`flush`, `replace`, `patch`) refills the set whole:
 
@@ -77,13 +78,38 @@ request it gave up on changed; when the bouncer stopped, the flush Core sends ne
 
 Refused for now, each in the form Core reads its answer in:
 
-- `tables kill` and `tables counters`, with `refused: no tables operation is named ...`;
+- `tables counters`, with `refused: no tables operation is named ...`;
 - `apply` without `--core-socket`, `settings`, `maintenance`, `metrics`, `counters` and any other program job, with an
   `Outcome` of exit 126 and an error starting with `refused:`;
 - listener and platform requests, with an answer whose error starts with `refused:`.
 
 A `hook` job is skipped: `Outcome{Exit: 126, Skipped: "hooks do not run on this platform"}`, which Core logs. An
 Outpost holding only `CAP_NET_ADMIN` runs no administrator's script.
+
+## Ending connections
+
+A rule that accepts the packets of open connections lets a connection outlive the listing of its address. `tables kill` deletes the
+connection's entry in the kernel's connection tracking table, so that its next packet is a new connection's and meets the rules that block
+the address. Those rules are the platform's.
+
+- **The list** has one address a line, IPv4 and IPv6 mixed, in any spelling; an IPv4-mapped IPv6 address is the IPv4 one. Every line is
+  checked before the kernel is asked anything, and one bad line (a prefix, a zone, an empty line) refuses the whole request. An empty list is done at once.
+- **What is ended:** the Outpost reads the table once over netlink (ctnetlink) and deletes each entry that has a listed address as the source or
+  the destination of its original or its reply direction. The reply direction holds the far end of a redirected connection.
+- **Only the entry that was seen:** the deletion names the entry's original tuple, its zone and its id. An entry that is gone by then is no
+  error, and a newer connection with the same tuple stays. The kernel makes the id from the tuple and the entry's place in memory, so a newer
+  connection can in rare cases have the old one's id; it then ends too, and it has the same listed address.
+- **An incomplete read** ends nothing: the kernel marks its answer as interrupted, its buffer ran over, or a message does not read whole or an
+  entry does not show its addresses and id. The table is read up to three times, and then the request fails.
+- **What a complete read can miss:** the table changes while it is read, and Linux 6.12 does not mark the answer for that. A connection made meanwhile, or
+  an entry that a resize of the table moves, can be left out. Such a connection goes on until it ends by itself or its address is banned anew.
+- **A deletion that fails** does not stop the others. The answer says how many connections were not ended, and the kernel's reason for the first,
+  unless the request is cut short (Bounds).
+- **Bounds:** as for the other operations, but that it takes no set lock and runs no program. A hang-up, or the end of the request's 90 seconds, ends it
+  at once; the connections ended by then stay ended. At the end of its time the answer says only that, without a count.
+
+The kernel needs the modules `nf_conntrack` and `nf_conntrack_netlink`. It loads the second by itself on the first request when it may load
+modules; without it the request fails with `invalid argument`.
 
 ## The apply job
 
@@ -295,8 +321,10 @@ read-only, so the platform can take it the same way whoever created it.
 ## Tests and measurements
 
 The unit tests in `go/pfb_nft_outpost` run unprivileged, with a fake `nft` and, for the apply job, a fake Core API. `TestLiveNftables` runs the Outpost against
-the kernel's nftables and NFLOG in a network namespace of its own (the test binary runs itself again under `unshare -n`); it skips,
+the kernel's nftables, NFLOG and connection tracking in a network namespace of its own (the test binary runs itself again under `unshare -n`); it skips,
 saying why, without root, `nft`, `unshare`, or the right to make a network namespace.
 
 `go/pfb_nft_outpost/bench_refill.sh` measures one refill of a 1,000,000-address set and `nft`'s peak memory. It is no
 gate.
+
+Ending 10,000 connections out of a table of 200,000 took 0.33 s (Linux 6.12, amd64, 6 CPUs), of which reading the table took about 0.28 s.

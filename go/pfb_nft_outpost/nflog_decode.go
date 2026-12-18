@@ -35,10 +35,6 @@ const (
 	nfulnlCfgCmdBind = 1
 	nfulnlCopyPacket = 2
 	nfulnlCfgFSeq    = 1
-
-	sizeofNfgenmsg = 4
-	sizeofNlattr   = 4
-	nlaTypeMask    = 0x3fff // linux/netlink.h
 )
 
 // logged is what a message of the group says of one packet.
@@ -53,13 +49,8 @@ type logged struct {
 
 // readLogged reads a message's attributes, as far as they are whole.
 func readLogged(b []byte) (l logged) {
-	for len(b) >= sizeofNlattr {
-		size := int(binary.NativeEndian.Uint16(b))
-		if size < sizeofNlattr || size > len(b) {
-			break
-		}
-		value := b[sizeofNlattr:size]
-		switch kind := binary.NativeEndian.Uint16(b[2:]) & nlaTypeMask; {
+	for kind, value := range attributes(b) {
+		switch {
 		case kind == nfulaPrefix:
 			text, _, _ := bytes.Cut(value, []byte{0})
 			l.prefix = string(text)
@@ -76,13 +67,9 @@ func readLogged(b []byte) (l logged) {
 		case kind == nfulaSeq && len(value) >= 4:
 			l.seq, l.numbered = binary.BigEndian.Uint32(value), true
 		}
-		b = b[min(len(b), aligned(size)):]
 	}
 	return l
 }
-
-// aligned is n rounded up to netlink's alignment.
-func aligned(n int) int { return (n + unix.NLMSG_ALIGNTO - 1) &^ (unix.NLMSG_ALIGNTO - 1) }
 
 // ruleEvent starts the event of a packet that a rule with this prefix logged: `pfB <action> <list> <side> <id>`.
 func ruleEvent(prefix string) (firewall.Event, error) {

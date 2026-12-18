@@ -72,7 +72,7 @@ by its name.
 **Over a socket** (issue #4759): where the Outpost is not Core's parent, Core starts with `--jobs-socket PATH` instead of `--jobs-fd`
 and connects to the Unix `SOCK_SEQPACKET` socket at the absolute `PATH`, on which the Outpost listens. pfSense does not use it. The
 messages, the jobs and their rules are the same, except for the [listeners](#listeners), which Core then binds itself. On a Linux
-platform with nftables the Outpost is `go/pfb_nft_outpost`, which serves the CrowdSec `tables` operations but `kill` and
+platform with nftables the Outpost is `go/pfb_nft_outpost`, which serves the CrowdSec `tables` operations but
 `counters` for now, the `iphole` job, and the `apply` job, which it carries out on its set files with this API's `GetResources`,
 `GetResourceBody` and `SaveDNSBLStats` ([its flags, the requests it serves and the set-file contract](nft-outpost.md)).
 
