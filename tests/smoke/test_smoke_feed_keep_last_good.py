@@ -77,7 +77,8 @@ def test_failed_feed_keeps_last_good_list_past_threshold(deployed_vm: SmokeVM) -
         )
         assert gone.returncode == 0, gone.stderr
         _update(vm)  # failure 3: past the threshold
-        failed = vm.ssh(f"grep -c 'Invalid URL.*{h.PFB_DBDIR}/{FEED}' {ERRLOG}").stdout.strip()
+        # The log keeps only the last path segment of a feed URL (pfb_redact_url()).
+        failed = vm.ssh(f"grep -c 'Invalid URL.*/…/{FEED}' {ERRLOG}").stdout.strip()
         assert failed not in ("", "0"), "the pass must attempt and fail the download"
         assert vm.ssh(f"test ! -e {FAIL_MARKER}").returncode == 0, "past the threshold no retry marker is left"
         # The staged list is what tells the fix from earlier versions: their remove script deleted it.

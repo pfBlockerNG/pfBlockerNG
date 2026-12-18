@@ -19,6 +19,7 @@ require_once __DIR__ . '/support/HttpFixtureReadiness.php';
 final class DownloadLocalFileRedirectTest extends TestCase
 {
 	private const REASON = 'local feed answered with ';
+	private const KEY    = 'K3Y0FTHESUBSCR1BER';
 
 	/** @var array<int,resource> */
 	private array $servers = [];
@@ -138,7 +139,7 @@ if ($uri === '/boom') {
 	echo 'BOOM';
 	return;
 }
-if ($uri === '/missing') {
+if ($uri === '/missing' || str_starts_with($uri, '/keyed-')) {
 	http_response_code(404);
 	echo 'NOTFOUND';
 	return;
@@ -278,6 +279,50 @@ PHP;
 		$log = (string) @file_get_contents($GLOBALS['pfb']['log']);
 		$this->assertStringNotContainsString(self::REASON, $log, $msg);
 		$this->assertStringContainsString("HTTP/1.1 {$code}", $log, $msg);
+	}
+
+	/**
+	 * A local feed that cannot be opened is logged with its URL as pfb_redact_url() renders it and
+	 * a short reason. PHP's own error text names the whole URL, so it is not logged.
+	 */
+	public function testAFailedOpenLogsTheRedactedUrlAndTheReason(): void
+	{
+		$port   = $this->startFixtures();
+		$result = $this->fetch("http://127.0.0.1:{$port}/keyed-feed.php?key=" . self::KEY);
+		$msg    = $this->failureMessage($result);
+
+		$this->assertFalse($result->success, $msg);
+		$log = (string) @file_get_contents($GLOBALS['pfb']['log']);
+		$this->assertStringContainsString(
+			"[ LocalFeed ] local feed could not be opened [ http://127.0.0.1:{$port}/keyed-feed.php?[redacted] ]: ",
+			$log,
+			$msg
+		);
+		$this->assertStringContainsString('HTTP/1.1 404', $log, 'the reason is kept: ' . $msg);
+		$this->assertStringNotContainsString(self::KEY, $log, 'the key never reaches the log: ' . $msg);
+	}
+
+	/** A refused connection is logged the same way: the redacted URL and the reason, no key. */
+	public function testARefusedConnectionLogsTheRedactedUrlAndTheReason(): void
+	{
+		$this->makeWorkdir();
+		$probe = stream_socket_server('tcp://127.0.0.1:0');
+		$this->assertNotFalse($probe);
+		$name = (string) stream_socket_get_name($probe, FALSE);
+		$port = (int) substr($name, strrpos($name, ':') + 1);
+		fclose($probe);	// the port is now closed: the connection is refused
+
+		$result = $this->fetch("http://127.0.0.1:{$port}/feed.php?key=" . self::KEY);
+		$msg    = $this->failureMessage($result);
+
+		$this->assertFalse($result->success, $msg);
+		$log = (string) @file_get_contents($GLOBALS['pfb']['log']);
+		$this->assertStringContainsString(
+			"[ LocalFeed ] local feed could not be opened [ http://127.0.0.1:{$port}/feed.php?[redacted] ]: Connection refused",
+			$log,
+			$msg
+		);
+		$this->assertStringNotContainsString(self::KEY, $log, 'the key never reaches the log: ' . $msg);
 	}
 
 	/**

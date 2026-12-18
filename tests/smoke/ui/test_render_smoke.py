@@ -939,6 +939,25 @@ def test_general_page_renders_log_trim_margin_field(webui: WebUI, php_error_log_
         assert needle in body, f"Log Settings intro wording {needle!r} regressed by the #1109 edit"
 
 
+def test_general_private_address_help_states_the_proxy_limit(
+    webui: WebUI, php_error_log_guard: PhpErrorLogGuard
+) -> None:  # noqa: ARG001
+    """With a system proxy, feed downloads go through it: Block Private-Address still checks each feed host name, but
+    the proxy resolves the name itself, so the address it connects to is not checked. The setting's help says so, and
+    no longer says that every download is refused."""
+    path = "/pfblockerng/pfblockerng_general.php"
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, ("General Settings",))
+    assert result.ok, f"General render oracle failed: {result.detail}"
+    assert (
+        "Through a system proxy, each feed host name is still checked, but the proxy resolves it itself, "
+        "so the address it connects to is not." in resp.text
+    ), "Block Private-Address help does not state what it checks through a proxy, and what it does not"
+    assert "every download is refused" not in resp.text, (
+        "Block Private-Address help still says proxied downloads are refused"
+    )
+
+
 def test_general_page_renders_nested_pass_timeout_field(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:  # noqa: ARG001
     """issue #2851: the General page gains an Advanced Settings section carrying the one
     global ``pfb_reentry_timeout`` ("Database download timeout") control.
