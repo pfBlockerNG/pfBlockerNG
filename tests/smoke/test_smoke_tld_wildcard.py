@@ -56,8 +56,8 @@ def tld_vm(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer) -> I
     )
     h.inject(smoke_vm, spec)
     h.reload(smoke_vm, "update")
-    # No await_pfb_dns_snapshot guard here (unlike sibling DNSBL control
-    # fixtures): the ini key is BRAND-NEW (#1255) -- a hard guard would abort setup
+    # No await_pfb_dns_snapshot guard here (unlike the control_vm fixture of
+    # test_smoke_dnsbl_control.py): the ini key is BRAND-NEW (#1255) -- a hard guard would abort setup
     # on pre-fix code, masking the test's own (deferred) red discriminator.
     h.assert_link_health(client_vm, smoke_vm, control_name=h.unique_domain())
     try:

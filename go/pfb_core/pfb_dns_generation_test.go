@@ -133,6 +133,7 @@ func (r *generationRig) noticed(changes map[string]map[string]json.RawMessage) (
 	earlier := r.platform.stop()
 	r.dns.platformChanged()
 	<-earlier.reached
+	defer close(earlier.proceed) // on a failure too, as the cleanup waits for the worker
 	held, err := r.store.Get(nil)
 	if err != nil {
 		r.t.Fatal(err)
@@ -151,9 +152,7 @@ func (r *generationRig) noticed(changes map[string]map[string]json.RawMessage) (
 	if err != nil || json.Unmarshal(b, &answer) != nil || answer.DNSGeneration == 0 {
 		r.t.Fatalf("SettingsChanged = %s (%v), want a dnsGeneration", b, err)
 	}
-	next := r.platform.stop()
-	close(earlier.proceed)
-	return answer.DNSGeneration, next
+	return answer.DNSGeneration, r.platform.stop()
 }
 
 // holdDecider keeps the serving decider inside a load of its snapshot until the returned function is called: it takes no settings
