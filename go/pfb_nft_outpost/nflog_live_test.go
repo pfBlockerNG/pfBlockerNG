@@ -51,6 +51,12 @@ func liveEvents(t *testing.T, nftPath string) {
 			}
 		}
 	}
+	// A packet whose ports lie past 200 bytes of IPv6 destination options: the kernel copies the headers whole.
+	const extended = "1770002001"
+	fmt.Fprintf(&rules[0], "\t\tmeta nfproto ipv6 udp dport 2001 log group 5 prefix \"pfB block pfB_Live_v6 source %s\" drop\n", extended)
+	want[extended] = firewall.Event{Rule: firewall.Rule{ID: extended, List: "pfB_Live_v6", Side: firewall.Source}, Action: firewall.Block,
+		Interface: "lo", Direction: firewall.Out, Protocol: firewall.Protocol{Number: unix.IPPROTO_UDP, Name: "udp"},
+		Source: netip.IPv6Loopback(), Destination: netip.IPv6Loopback(), Ports: &firewall.Ports{Destination: 2001}}
 	nftRun(t, nftPath, "table inet events {\n\tchain output {\n\t\ttype filter hook output priority 0;\n"+rules[0].String()+
 		"\t\tudp dport 2000 log group 6 prefix \""+blockPrefix+"\"\n\t}\n\tchain input {\n\t\ttype filter hook input priority 0;\n"+rules[1].String()+"\t}\n}\n")
 
@@ -58,21 +64,31 @@ func liveEvents(t *testing.T, nftPath string) {
 	calls := make(chan eventsCall, 1000)
 	l := newNflog(5, takenBy(t, calls), t.Logf)
 	bound := make(chan struct{})
+	var reader unix.Sockaddr
 	l.open = func(group uint16) (source, error) {
 		src, err := openGroup(group) // the kernel binds the group before the send of the request returns
+		if err == nil {
+			err = src.(groupSocket).raw.Control(func(fd uintptr) { reader, _ = unix.Getsockname(int(fd)) })
+		}
 		close(bound)
 		return src, err
 	}
 	stop := l.start()
 	take(t, bound, "the bind")
+	// Another process's message reaches the reader before any packet's, so its event would come with or before theirs.
+	spoof(t, reader, packetMessage(0, "pfB block pfB_Spoofed_v4 source 1", join(ip4(6, 0), tcp(2))))
 
 	// A second reader of the group is told why it gets nothing.
 	if err := newNflog(5, nil, t.Logf).read(t.Context()); err == nil || !strings.Contains(err.Error(), "another reader holds the group") {
 		t.Errorf("a second reader of the group: %v; want that another reader holds it", err)
 	}
 
-	for _, e := range want {
-		knock(t, e)
+	for id, e := range want {
+		options := ""
+		if id == extended {
+			options = "\x00\x18" + strings.Repeat("\x00", 198) // 8 bytes, and 24 times 8 more, of padding
+		}
+		knock(t, e, options)
 	}
 	got := map[string]firewall.Event{}
 	for len(got) < len(want) {
@@ -81,6 +97,10 @@ func liveEvents(t *testing.T, nftPath string) {
 			t.Errorf("%d events were lost, want none", c.Lost)
 		}
 		for _, e := range c.Events {
+			if _, known := want[e.Rule.ID]; !known {
+				t.Errorf("the event %+v is of no rule: another process than the kernel sent it", e)
+				continue
+			}
 			if e.Time.Before(began.Add(-time.Minute)) || e.Time.After(time.Now().Add(time.Minute)) { // the kernel's clock, not a duration
 				t.Errorf("the event's time is %v, want the packet's", e.Time)
 			}
@@ -178,8 +198,21 @@ func withoutPointers(s string) string {
 	return before + after
 }
 
-// knock sends the packet that e's rule logs. Nothing has to answer: a TCP connection is given up once its first packet is out.
-func knock(t *testing.T, e firewall.Event) {
+// spoof sends message to the netlink socket at to, as any process with CAP_NET_ADMIN can.
+func spoof(t *testing.T, to unix.Sockaddr, message []byte) {
+	t.Helper()
+	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_NETFILTER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	if err := unix.Sendto(fd, message, 0, to); err != nil {
+		t.Fatalf("a message to the reader's socket %+v: %v", to, err)
+	}
+}
+
+// knock sends the packet that e's rule logs, with these IPv6 destination options. Nothing has to answer: a TCP connection is given up once its first packet is out.
+func knock(t *testing.T, e firewall.Event, options string) {
 	t.Helper()
 	to := netip.AddrPortFrom(e.Destination, e.Ports.Destination)
 	domain, address := unix.AF_INET, unix.Sockaddr(&unix.SockaddrInet4{Port: int(to.Port()), Addr: [4]byte{127, 0, 0, 1}})
@@ -195,6 +228,11 @@ func knock(t *testing.T, e firewall.Event) {
 		t.Fatal(err)
 	}
 	defer unix.Close(fd)
+	if options != "" {
+		if err := unix.SetsockoptString(fd, unix.IPPROTO_IPV6, unix.IPV6_DSTOPTS, options); err != nil {
+			t.Fatalf("the destination options: %v", err)
+		}
+	}
 	if err := unix.Connect(fd, address); err != nil && err != unix.EINPROGRESS && err != unix.ECONNREFUSED {
 		t.Fatalf("connect to %v: %v", to, err)
 	}

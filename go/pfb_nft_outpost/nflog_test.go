@@ -321,6 +321,34 @@ func TestABusyGroupIsTriedAgain(t *testing.T) {
 	})
 }
 
+// A bind the kernel refuses for another reason is logged with that reason, and tried again.
+func TestABindRefusedForAnotherReasonIsTriedAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newNflogRig(t)
+		r.read(datagram{b: ackMessage(int32(unix.EINVAL))})
+		give(t, r.retry, readTime, "a retry")
+		r.packet(0)
+		if c := r.call(); len(c.Events) != 1 {
+			t.Errorf("Core got %d events after the second bind, want 1", len(c.Events))
+		}
+		if got := r.logs(); len(got) != 1 || !strings.Contains(got[0], unix.EINVAL.Error()) {
+			t.Errorf("logged %q, want the kernel's reason once", got)
+		}
+	})
+}
+
+// A message that says it is longer than its datagram is not read: what follows the datagram in the buffer is of an earlier one.
+func TestAMessageLongerThanItsDatagramIsNotRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newNflogRig(t)
+		r.packet(0)
+		r.read(datagram{b: packetMessage(1, blockPrefix, join(ip4(6, 0), tcp(2)))[:24]}) // the buffer still holds the rest of the first
+		if c := r.call(); len(c.Events) != 1 || c.Lost != 0 {
+			t.Errorf("Core got %d events and %d lost, want the whole message's alone", len(c.Events), c.Lost)
+		}
+	})
+}
+
 // Scenario: Core does not answer. Packets are read on into the queue, the oldest are dropped past its bound, and Core learns how many.
 func TestReadingGoesOnWhileCoreIsSlow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
