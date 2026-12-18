@@ -392,7 +392,10 @@ func TestEverythingElseIsRefused(t *testing.T) {
 		args []string
 		list []byte
 	}{
-		{[]string{"counters"}, nil},
+		{[]string{"counters", "v4"}, nil},
+		{[]string{"counters"}, []byte("192.0.2.7\n")},
+		{[]string{"set-counters", "pfB_Abuse_v4"}, nil},
+		{[]string{"set-counters"}, []byte("pfB_Abuse_v4\n")},
 		{[]string{"fill", "pfB_Abuse_v4"}, []byte("192.0.2.7\n")},
 		{[]string{"drop", "pfB_Abuse_v4"}, nil},
 		{[]string{"replace", "v5"}, []byte("192.0.2.7\n")},

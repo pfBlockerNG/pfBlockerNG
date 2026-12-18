@@ -36,12 +36,14 @@ type RuleCounters struct {
 }
 
 // TablesAnswer is the Outpost's answer to a tables request, keyed by address family ("v4", "v6"); Err is a refused or
-// failed request. Ended is how many connections a kill-listed ended, a failed one too.
+// failed request. Ended is how many connections a kill-listed ended, a failed one too. SetCounters is a set-counters's answer,
+// keyed by set name.
 type TablesAnswer struct {
-	Err      string                  `json:"err,omitempty"`
-	Counts   map[string]TableCount   `json:"counts,omitempty"`
-	Counters map[string]RuleCounters `json:"counters,omitempty"`
-	Ended    int                     `json:"ended,omitempty"`
+	Err         string                  `json:"err,omitempty"`
+	Counts      map[string]TableCount   `json:"counts,omitempty"`
+	Counters    map[string]RuleCounters `json:"counters,omitempty"`
+	Ended       int                     `json:"ended,omitempty"`
+	SetCounters map[string]RuleCounters `json:"setCounters,omitempty"`
 }
 
 // WriteTables answers a tables request on its control channel: a's JSON, length first.

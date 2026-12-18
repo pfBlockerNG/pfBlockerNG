@@ -9,12 +9,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -211,8 +214,9 @@ var tableOf = map[string]string{"v4": "crowdsec_v4", "v6": "crowdsec_v6"}
 var families = []string{"v4", "v6"}
 
 // operations are the tables operations served and their arguments, as the pfSense Outpost takes them: f a family, l the
-// size of the list that is the request's fd 0. counters is not served yet, and kill-listed is this Outpost's alone.
-var operations = map[string]string{"counts": "", "ensure": "f", "flush": "f", "replace": "fl", "patch": "fl", "kill": "l", "kill-listed": "l"}
+// size of the list that is the request's fd 0. set-counters and kill-listed are this Outpost's alone.
+var operations = map[string]string{"counts": "", "counters": "", "set-counters": "", "ensure": "f", "flush": "f", "replace": "fl", "patch": "fl",
+	"kill": "l", "kill-listed": "l"}
 
 // do runs one tables request: Args are its operation, then a family where it takes one, then the size of its list (fd 0)
 // where it takes one. Anything else is refused.
@@ -247,6 +251,20 @@ func (s *server) do(ctx context.Context, j link.Job, files []*os.File) (link.Tab
 	switch op {
 	case "counts":
 		return s.counts(ctx)
+	case "counters":
+		all, err := s.counters(ctx)
+		if err != nil {
+			return none, err
+		}
+		a := link.TablesAnswer{Counters: map[string]link.RuleCounters{}}
+		for _, f := range families { // a missing counter is zero, as a family without a rule is on pfSense
+			a.Counters[f] = all[tableOf[f]]
+		}
+		return a, nil
+	case "set-counters":
+		all, err := s.counters(ctx)
+		maps.DeleteFunc(all, func(name string, _ link.RuleCounters) bool { return !setName.MatchString(name) })
+		return link.TablesAnswer{SetCounters: all}, err
 	case "ensure":
 		return none, s.ensure(ctx, set)
 	case "flush":
@@ -307,6 +325,58 @@ func (s *server) counts(ctx context.Context) (link.TablesAnswer, error) {
 		a.Counts[f] = link.TableCount{N: bytes.Count(held, []byte("\n")), Exists: err == nil}
 	}
 	return a, nil
+}
+
+// setName matches the names that apply.Alias gives pfBlockerNG's sets.
+var setName = regexp.MustCompile(`^pfB_[A-Za-z0-9_]{1,24}_v[46]$`)
+
+// counters is every named counter of the table, by name: none when nft holds no such table. Output that does not read whole
+// is an error, never a counter of zero.
+func (s *server) counters(ctx context.Context) (map[string]link.RuleCounters, error) {
+	out, err := s.runNft(ctx, nil, append([]string{"-j", "list", "counters", "table"}, strings.Fields(s.table)...)...)
+	if err != nil {
+		if missing(out) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("nft: %v: %s", err, bytes.TrimSpace(out))
+	}
+	var doc struct {
+		Nftables []struct {
+			Counter *struct {
+				Name    string          `json:"name"`
+				Packets json.RawMessage `json:"packets"`
+				Bytes   json.RawMessage `json:"bytes"`
+			} `json:"counter"`
+		} `json:"nftables"`
+	}
+	if err := json.Unmarshal(out, &doc); err != nil {
+		return nil, fmt.Errorf("nft's list of the counters does not read: %w", err)
+	}
+	if len(doc.Nftables) == 0 { // nft's own version is always in it
+		return nil, errors.New("nft's list of the counters does not read: it is empty")
+	}
+	all := map[string]link.RuleCounters{}
+	for _, o := range doc.Nftables {
+		if o.Counter == nil {
+			continue
+		}
+		packets, perr := counterValue(o.Counter.Packets)
+		octets, berr := counterValue(o.Counter.Bytes)
+		if perr != nil || berr != nil || o.Counter.Name == "" {
+			return nil, fmt.Errorf("nft's counter %s does not read: packets %s, bytes %s", quote(o.Counter.Name),
+				quote(string(o.Counter.Packets)), quote(string(o.Counter.Bytes)))
+		}
+		all[o.Counter.Name] = link.RuleCounters{Packets: packets, Bytes: octets}
+	}
+	return all, nil
+}
+
+// counterValue is a counter's number in nft's JSON, which prints the unsigned 64 bits as a signed number (nft 1.1.3).
+func counterValue(raw json.RawMessage) (uint64, error) {
+	if n, err := strconv.ParseInt(string(raw), 10, 64); err == nil {
+		return uint64(n), nil
+	}
+	return strconv.ParseUint(string(raw), 10, 64)
 }
 
 // ensure makes set's file, empty, when there is none; the platform declares the set and fills it from the file.
