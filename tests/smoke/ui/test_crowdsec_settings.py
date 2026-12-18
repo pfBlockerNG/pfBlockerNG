@@ -135,7 +135,7 @@ def test_the_form_offers_every_setting_and_never_renders_the_stored_key(
     # #4749: the SPOA switch and the HAProxy snippets are on the IP page alone
     assert 'name="spoa_enable"' not in html, "the CrowdSec page still has an SPOA switch"
     assert "spoe-agent" not in html, "the CrowdSec page still has the HAProxy snippets"
-    assert '<a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP page</a>' in html, (
+    assert '<a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP &gt; General</a>' in html, (
         "AppSec's help does not link the IP page's SPOA section"
     )
     assert re.search(r'<select[^>]*name="rules_interfaces\[\]"[^>]*multiple', html), "no interface multi-select"
@@ -148,9 +148,10 @@ def test_the_form_offers_every_setting_and_never_renders_the_stored_key(
     assert key not in html, "the stored bouncer key was rendered into the page"
     assert "cscli bouncers add" in html, "the page tells the operator how to get a key"
     assert "Remote Logging" in html, "the page says where pfSense's own logs go"
-    # #4158: each line at its level's severity, and pfSense keeps only what its own System Logs level lets through
-    assert "its own syslog severity" in html, "the log level help says each line has its level's severity"
-    assert "System Logs &gt; Settings</strong>' log level" in html, "the log level help points at pfSense's level"
+    # #4158: pfSense keeps only what its own System Logs level lets through
+    assert "at or above the log level in <strong>Status &gt; System Logs &gt; Settings</strong>" in html, (
+        "the log level help points at pfSense's level"
+    )
     assert "A key is stored" in html, "the page says that a key is stored, without showing it"
 
 

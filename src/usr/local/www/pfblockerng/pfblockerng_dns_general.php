@@ -340,7 +340,7 @@ $section->addInput(new Form_Select(
 ))->setAttribute('style', 'width: auto')
   ->setAttribute('size', count($options_dns_interface) ?: '1')
   ->setAttribute('aria-label', gettext('DNS Interface(s)'))
-  ->setHelp('Interfaces and VIPs that serve plain DNS, on the DNS Resolver\'s <strong>Listen Port</strong>. At least one entry is required.'
+  ->setHelp('Interfaces and VIPs that serve plain DNS, on the DNS Resolver\'s <strong>Listen Port</strong>; at least one is required.'
 		. '<div class="infoblock"><ul>'
 		. '<li><strong>Localhost</strong>: loopback only.</li>'
 		. '<li><strong>All</strong>: every firewall address except link-local ones.</li>'

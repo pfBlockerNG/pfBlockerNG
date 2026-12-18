@@ -516,7 +516,7 @@ def test_general_client_metrics_default_and_privacy_help(smoke_vm: helpers.Smoke
         assert render.ok, render.detail
         assert 'name="pfb_metrics_client_ip"' in response.text, "client metrics checkbox missing"
         assert "pfb_metrics_client_ip" not in scrape_form_fields(response.text), "client metrics must default off"
-        for text in ("configured scrapers", "IPv6 privacy addresses", "Apply/reload", "Save"):
+        for text in ("Anyone who can read the metrics", "IPv6 privacy addresses", "Saving applies the change"):
             assert text in response.text, f"missing client privacy help: {text}"
     finally:
         helpers.config_restore_state(smoke_vm, key, original)

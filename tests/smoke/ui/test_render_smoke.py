@@ -247,7 +247,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "category_edit_dnsbl",
         "/pfblockerng/pfblockerng_category_edit.php?type=dnsbl",
         (
-            "A DNSBL pre-process script must not remove",
+            "The script must not remove lines with IP addresses or Adblock rules",
             "Override Default Schedule",
             "schedule_override",
             "schedule_weekday",
@@ -2580,7 +2580,7 @@ def test_pfb_dns_page_renders_its_interface_dot_certificate_doh_and_doq_settings
     ):
         assert needle in block, f"the listener help is missing {needle!r}"
     assert "experimental" not in html.lower(), "DNS General still calls a setting experimental"
-    assert block.count("At least one entry is required.") == len(_DNS_INTERFACE_LISTS), "every interface list says so"
+    assert block.count("; at least one is required.") == len(_DNS_INTERFACE_LISTS), "every interface list says so"
     for stale in ("Requires the DNS Resolver", "None selected"):
         assert stale not in block, f"the listener help still says {stale!r}"
     assert "pfb_dns_gateway" not in html, "the page still names the retired binary pfb_dns_gateway"
@@ -2604,9 +2604,10 @@ def test_pfb_dns_enable_help_describes_the_runtime_takeover(
         "In Unbound mode, pfB-DNS serves only while the DNS Resolver is enabled.",
         "The Resolver's saved settings are never changed: whenever pfB-DNS does not serve, the Resolver keeps its "
         "port.",
-        "pfB-DNS does not serve, and a notice says why, while the Resolver's Listen Port is 5353 or 5354",
-        "While the Resolver is not running, pfB-DNS forwards to the fallback DNS servers (see Mode) and a notice "
-        "says so.",
+        "pfB-DNS does not serve, and a notice says why, while the Resolver has one of these.",
+        "Listen Port 5353 or 5354.",
+        "While the Resolver is not running in Unbound mode, pfB-DNS forwards to the fallback DNS servers (see Mode) "
+        "and a notice says so.",
     ):
         assert sentence in text, f"the pfB-DNS enable help is missing: {sentence!r}"
     for retired in (

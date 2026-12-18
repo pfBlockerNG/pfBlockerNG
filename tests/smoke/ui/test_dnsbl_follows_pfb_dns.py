@@ -181,19 +181,19 @@ def test_help_lists_the_pfb_dns_enable_under_sync_scope_not_as_node_local(webui:
     dns_items = _list_items(webui.get(DNS_PAGE).text)
     sync_items = _list_items(webui.get(SYNC_PAGE).text)
 
-    followers = [item for item in dns_items if "enable switch" in item]
+    followers = [item for item in dns_items if "pfB-DNS switch" in item]
     assert followers and all("follow Sync Scope" in item for item in followers), (
-        f"DNS General must list the pfB-DNS enable switch among the settings that follow Sync Scope; items: {followers}"
+        f"DNS General must list the pfB-DNS switch among the settings that follow Sync Scope; items: {followers}"
     )
     local = [item for item in dns_items if item.startswith("DNS Name")]
-    assert local and all("enable switch" not in item for item in local), (
-        f"DNS General's node-local list must not name the pfB-DNS enable switch; items: {local}"
+    assert local and all("pfB-DNS switch" not in item for item in local), (
+        f"DNS General's node-local list must not name the pfB-DNS switch; items: {local}"
     )
 
-    assert any(item.startswith("Policy and lists") and "pfB-DNS enable switch" in item for item in sync_items), (
-        "the Sync page must list the pfB-DNS enable switch under the Policy and lists scope"
+    assert any(item.startswith("Policy and lists") and "pfB-DNS switch" in item for item in sync_items), (
+        "the Sync page must list the pfB-DNS switch under the Policy and lists scope"
     )
     always_local = [item for item in sync_items if item.startswith("DNS Name")]
-    assert always_local and all("enable switch" not in item for item in always_local), (
-        f"the Sync page's every-scope local list must not name the enable switch; items: {always_local}"
+    assert always_local and all("pfB-DNS switch" not in item for item in always_local), (
+        f"the Sync page's every-scope local list must not name the pfB-DNS switch; items: {always_local}"
     )
