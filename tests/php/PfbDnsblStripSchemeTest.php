@@ -80,10 +80,10 @@ final class PfbDnsblStripSchemeTest extends TestCase
 
 	public function testMidTokenValidSchemeCurrentBehavior(): void
 	{
-		// 'evil.com' is an RFC 3986-valid scheme ('.' is allowed), so the first '://'
-		// match extracts 'junk'. This behaviour does NOT change in Phase 2 (the scheme is
-		// valid); pfb_filter() downstream rejects 'junk' (no '.'). Documents the edge case.
-		$this->assertSame('junk', pfb_dnsbl_strip_scheme('evil.com://junk'));
+		// A dotted host before '://' is a host with a stray separator, not a scheme: the row is
+		// left whole, so the text after it is never staged as the row's name.
+		$this->assertSame('other.com://junk', pfb_dnsbl_strip_scheme('other.com://junk'));
+		$this->assertSame('junk', pfb_dnsbl_strip_scheme('otherscheme://junk'));
 	}
 
 	// ------------------------------------------------------------------

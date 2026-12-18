@@ -66,12 +66,12 @@ final class PfbDnsblCsvExtractTest extends TestCase
 
 	// -- pt (Phishtank): 8 columns, col-1, space-stripped -----------------------------
 
-	public function testPtWithEightColumnsAndSpaceInColumnOneStripsSpaces(): void
+	public function testPtWithEightColumnsAndSpaceInColumnOneKeepsTheUrlAsListed(): void
 	{
-		$csvline = ['1', 'http://evil example.com', 'detail', '', '', '', '', ''];
+		$csvline = ['1', 'http://other example.com', 'detail', '', '', '', '', ''];
 		$r = $this->extract('raw', $csvline, 'pt', TRUE);
 		$this->assertSame('use', $r['action']);
-		$this->assertSame('http://evilexample.com', $r['line']);
+		$this->assertSame('http://other example.com', $r['line']);
 	}
 
 	public function testPtWithEightColumnsAndNoSpaceInColumnOneUsesAsIs(): void
@@ -94,16 +94,16 @@ final class PfbDnsblCsvExtractTest extends TestCase
 
 	public function testBbcWithFourColumnsExtractsColumnZero(): void
 	{
-		$csvline = ['bbc-malicious.example.com', 'x', 'y', 'z'];
-		$r = $this->extract('raw', $csvline, 'bbc', TRUE);
+		$csvline = ['bbc-listed.example.com', 'x', 'y', 'osint.bambenekconsulting.com'];
+		$r = $this->extract('raw', $csvline, '', TRUE);
 		$this->assertSame('use', $r['action']);
-		$this->assertSame('bbc-malicious.example.com', $r['line']);
+		$this->assertSame('bbc-listed.example.com', $r['line']);
 	}
 
 	public function testBbcWithWrongColumnCountFails(): void
 	{
 		$csvline = ['bbc-malicious.example.com', 'x']; // 2 cols, not 4
-		$r = $this->extract('raw-bbc', $csvline, 'bbc', TRUE);
+		$r = $this->extract('raw-bbc', $csvline, '', TRUE);
 		$this->assertSame('skip', $r['action']);
 		$this->assertStringContainsString('raw-bbc', (string) file_get_contents($this->parseErr));
 	}
@@ -113,9 +113,9 @@ final class PfbDnsblCsvExtractTest extends TestCase
 	// re-split it.
 	public function testBbcColumnWithEmbeddedCommaFromQuotedFieldSurvivesIntact(): void
 	{
-		$csvline = str_getcsv('"sub,domain.example.com",x,y,z', ',', '"', '"');
+		$csvline = str_getcsv('"sub,domain.example.com",x,y,osint.bambenekconsulting.com', ',', '"', '"');
 		$this->assertCount(4, $csvline, 'sanity: str_getcsv must merge the quoted comma into ONE field');
-		$r = $this->extract('raw', $csvline, 'bbc', TRUE);
+		$r = $this->extract('raw', $csvline, '', TRUE);
 		$this->assertSame('use', $r['action']);
 		$this->assertSame('sub,domain.example.com', $r['line']);
 	}
@@ -279,7 +279,8 @@ final class PfbDnsblCsvExtractTest extends TestCase
 		$csvline = str_getcsv($line, ',', '"', '"');
 		$r = $this->extract($line, $csvline, '', TRUE);
 		$this->assertSame('use', $r['action']);
-		$this->assertSame('bbc', $r['csv_type']);
+		$this->assertSame('', $r['csv_type'], 'a row is recognised on its own and never selects the format for the feed');
+		$this->assertTrue($r['csv_parser'], 'the CSV mode stays on for the next row');
 		$this->assertSame('bbc-detected.example.com', $r['line']);
 	}
 
