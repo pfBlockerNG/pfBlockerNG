@@ -66,7 +66,7 @@ _RELOAD_SCRIPT_BACKUP = "/etc/rc.filter_configure_sync.pfbsmoke_orig"
 # unconditional re-block of every active alias (issue #519's mechanism), which is the
 # simplest deterministic way to reach filter_configure=TRUE without depending on any
 # feed actually changing content.
-_IP_UNLOCK_PATH = "/tmp/ip_unlock"
+_IP_UNLOCK_PATH = "/var/db/pfblockerng/ip_unlock"
 
 # pfb_pending_changes_marker() default (pfblockerng.inc) — touched ONLY on a launch
 # failure now (never by a healthy or merely-stalled detached reload).
@@ -117,7 +117,7 @@ def _settle_alias(vm: SmokeVM, aliasname: str, inert_ip: str) -> h.IpCase:
 
 
 def _write_ip_unlock(vm: SmokeVM, inert_ip: str, alias: str) -> None:
-    """Write ``/tmp/ip_unlock`` with a valid ``ip,table`` row (pfb_unlock() format,
+    """Write ``/var/db/pfblockerng/ip_unlock`` with a valid ``ip,table`` row (pfb_unlock() format,
     issue #519's forced-re-block trigger — matches
     ``test_hooks_ip_changed_unlock_forced``'s construction)."""
     content = f"{inert_ip},{alias}\n"

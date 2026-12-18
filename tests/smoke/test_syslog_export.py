@@ -925,7 +925,8 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
         # Unlock-only re-block widens alias reloads, but must not invalidate attribution.
         unlock = h.php_eval(
             vm,
-            f"file_put_contents('/tmp/ip_unlock', {h._php_str(TEST_IP_BLOCK_DST + ',' + alias + chr(10))}); echo 'OK';",
+            "file_put_contents('/var/db/pfblockerng/ip_unlock', "
+            f"{h._php_str(TEST_IP_BLOCK_DST + ',' + alias + chr(10))}); echo 'OK';",
         )
         assert unlock.returncode == 0 and "OK" in unlock.stdout, (
             f"failed to create unlock fixture: rc={unlock.returncode} {unlock.stderr!r} {unlock.stdout!r}"
@@ -1018,7 +1019,7 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
         )
     finally:
         h.clear_update_hooks(vm)
-        vm.ssh("/bin/rm", "-f", "/tmp/ip_unlock", timeout=30)
+        vm.ssh("/bin/rm", "-f", "/var/db/pfblockerng/ip_unlock", timeout=30)
         h.write_local_feed(vm, "pfb_syslog_ip.txt", f"{TEST_IP_BLOCK_RANGE}\n")
         h.inject(
             vm,

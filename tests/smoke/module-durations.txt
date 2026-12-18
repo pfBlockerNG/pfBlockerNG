@@ -481,6 +481,8 @@ test_smoke_isolation.py::test_inject_ip_lists_resets_untouched_family 1.60
 test_smoke_isolation.py::test_inject_resets_untouched_family 1.63
 test_smoke_isolation.py::test_reset_pfb_baseline_clears_geoip_dataset 6.94
 test_smoke_isolation.py::test_reset_pfb_baseline_clears_injected_config 6.55
+test_smoke_install_sweep.py 30.00
+test_smoke_install_sweep.py::test_upgrade_sweeps_the_old_tmp_work_files_and_keeps_pending_unlocks_re_blockable 30.00
 test_smoke_killstates.py 30.52
 test_smoke_killstates.py::test_killstates_off_preserves_state_bypassing_new_block 10.15
 test_smoke_killstates.py::test_killstates_on_clears_state_so_block_takes_effect 6.03
