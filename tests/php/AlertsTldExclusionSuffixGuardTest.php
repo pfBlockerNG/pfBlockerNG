@@ -6,11 +6,12 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Adding a domain from the Alerts tab to the TLD Exclusion customlist ('Exclude') follows the wildcard whitelist's
- * public-suffix rule for the named domain: it is refused when a counted public suffix lies at or under it, or when it
- * cannot be checked because the Public Suffix List cannot be read, and nothing is written. A CNAME target is an exact
- * entry: it is not written only when it is itself a public suffix, or cannot be checked; it then keeps its temporary
- * unlock and is named on the page, while the named domain and the other targets are written.
+ * Adding a domain from the Alerts tab to the TLD Exclusion customlist ('Exclude') writes exact entries: an exclusion
+ * entry acts only on the name itself (as a public suffix, a TLD or the one domain), so the named domain is refused only
+ * when it is itself a counted public suffix (or has no dot), or cannot be checked because the Public Suffix List cannot
+ * be read, and nothing is written then. A name with suffixes below it (amazonaws.com, kawasaki.jp) is written. A CNAME
+ * target takes the same rule: it is not written only when it is itself a public suffix, or cannot be checked; it then
+ * keeps its temporary unlock and is named on the page, while the named domain and the other targets are written.
  *
  * The wildcard check counts every suffix below the name: an exact rule ('s3.amazonaws.com' under 'amazonaws.com'), the
  * children of a '*.' rule (each '*.kawasaki.jp' suffix under 'kawasaki.jp'), but not an exception rule's name. It treats
@@ -242,16 +243,14 @@ final class AlertsTldExclusionSuffixGuardTest extends TestCase
 			'ICANN suffix'               => ['co.uk', 'co.uk', NULL],
 			'www. form of a suffix'      => ['www.co.uk', 'www.co.uk', NULL],
 			'PRIVATE suffix, setting on' => ['github.io', 'github.io', PfbToggle::On],
-			'parent of a * rule'         => ['kawasaki.jp', 'kawasaki.jp', NULL],
+			'PRIVATE deep, setting on'   => ['s3.amazonaws.com', 's3.amazonaws.com', PfbToggle::On],
 			'name under a * rule'        => ['x.ck', 'x.ck', NULL],
-			'PRIVATE suffix below, on'   => ['amazonaws.com', 'amazonaws.com', PfbToggle::On],
-			'ICANN suffix below, off'    => ['www.hedmark.no', 'www.hedmark.no', PfbToggle::Off],
 		];
 	}
 
 	/**
 	 * Given  an empty exclusion list
-	 * When   a domain that is, or lies above, a counted public suffix is excluded
+	 * When   a domain that is itself a counted public suffix is excluded
 	 * Then   the post is refused with a message naming it, nothing is written, and no temporary unlock is dropped
 	 */
 	#[DataProvider('publicSuffixDomains')]
@@ -277,17 +276,30 @@ final class AlertsTldExclusionSuffixGuardTest extends TestCase
 		$this->assertSame(['github.io'], $run['stored']);
 	}
 
-	/**
-	 * Given  the DNSBL setting pfb_psl_include_private is off
-	 * When   amazonaws.com (above s3.amazonaws.com, a PRIVATE-section suffix, with no ICANN suffix below it) is excluded
-	 * Then   it is written
-	 */
-	public function testANameAbovePrivateSuffixesIsExcludedWhileThatSectionIsOff(): void
+	/** @return array<string, array{string, string, PfbToggle}> posted domain, name written, PRIVATE setting */
+	public static function domainsAboveASuffix(): array
 	{
-		$run = $this->exclude('amazonaws.com', [], [], self::PSL, PfbToggle::Off);
+		return [
+			'PRIVATE suffix below, on'  => ['amazonaws.com', 'amazonaws.com', PfbToggle::On],
+			'PRIVATE suffix below, off' => ['amazonaws.com', 'amazonaws.com', PfbToggle::Off],
+			'ICANN suffix below'        => ['www.hedmark.no', 'hedmark.no', PfbToggle::Off],
+			'parent of a * rule'        => ['kawasaki.jp', 'kawasaki.jp', PfbToggle::On],
+		];
+	}
+
+	/**
+	 * Given  an empty exclusion list
+	 * When   a domain that is not itself a public suffix, though suffixes lie below it, is excluded
+	 * Then   it is written as the exact entry it is
+	 */
+	#[DataProvider('domainsAboveASuffix')]
+	public function testAnExcludeEntryAboveASuffixIsWritten(string $posted, string $written, PfbToggle $includePrivate): void
+	{
+		$run = $this->exclude($posted, [], [], self::PSL, $includePrivate);
 
 		$this->assertFalse($run['refused']);
-		$this->assertSame(['amazonaws.com'], $run['stored']);
+		$this->assertSame([$written], $run['stored']);
+		$this->assertSame('', pfb_alerts_exclude_refusal($posted, $written, self::PSL, $includePrivate === PfbToggle::On));
 	}
 
 	/**
@@ -343,8 +355,9 @@ final class AlertsTldExclusionSuffixGuardTest extends TestCase
 		$this->assertSame(sprintf(self::WILDCARD_COVERS, 'www.amazonaws.com'),
 			pfb_alerts_wildcard_refusal('www.amazonaws.com', 'amazonaws.com', self::PSL, TRUE));
 		$this->assertSame('', pfb_alerts_wildcard_refusal('www.amazonaws.com', 'amazonaws.com', self::PSL, FALSE));
-		$this->assertSame(sprintf(self::EXCLUDE_COVERS, 'amazonaws.com'),
-			pfb_alerts_exclude_refusal('amazonaws.com', 'amazonaws.com', self::PSL, TRUE));
+		$this->assertSame(sprintf(self::EXCLUDE_COVERS, 's3.amazonaws.com'),
+			pfb_alerts_exclude_refusal('s3.amazonaws.com', 's3.amazonaws.com', self::PSL, TRUE));
+		$this->assertSame(sprintf(self::EXCLUDE_COVERS, 'co.uk'), pfb_alerts_exclude_refusal('co.uk', 'co.uk', self::PSL, FALSE));
 	}
 
 	/**
