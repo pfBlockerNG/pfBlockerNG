@@ -78,8 +78,8 @@ func TestAnExtrasMemberPastTheCeilingKeepsWhatWasPublished(t *testing.T) {
 		{"top1m tar member", "top1m", "tranco-list.eu", "top-1m.csv.tar", "top-1m.csv", "top-1m.csv",
 			list, tarNamed(t, "top-1m.csv", list), "top1m extraction failed (tar exit 153)" + past, "top-1m.csv.tar.raw"},
 		{"geoip zip of several members", "geoip", "download.maxmind.com", "GeoLite2-Country-CSV.zip",
-			"GeoLite2-Country-CSV", "GeoLite2-Country-CSV/blocks.csv", list,
-			zipMembersNamed(t, "GeoLite2-Country-CSV_1/blocks.csv", list, "GeoLite2-Country-CSV_1/LICENSE.txt", []byte("l\n")),
+			"GeoLite2-Country-CSV", "GeoLite2-Country-CSV/GeoLite2-Country-Blocks-IPv4.csv", list,
+			zipMembersNamed(t, "GeoLite2-Country-CSV_1/GeoLite2-Country-Blocks-IPv4.csv", list, "GeoLite2-Country-CSV_1/LICENSE.txt", []byte("l\n")),
 			"geoip zip extraction failed (tar exit 153)" + past, "GeoLite2-Country-CSV.zip.raw"},
 	} {
 		port, _ := extrasPort(t, tc.body, time.Time{})

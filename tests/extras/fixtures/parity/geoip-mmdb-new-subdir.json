@@ -1,6 +1,6 @@
 {
 	"schema": 1,
-	"description": "A member directory with no live counterpart is published as it is.",
+	"description": "A member directory is refused, even with no live counterpart: only plain files under MaxMind's names reach the share.",
 	"hosts": {
 		"download.maxmind.com": [
 			"127.0.0.1",
@@ -39,12 +39,13 @@
 				}
 			],
 			"expect": {
-				"ok": true,
+				"ok": false,
+				"maxmind_error": true,
 				"files": {
 					"share/GeoLite2-Country.mmdb": {
-						"b64": "AE5FVy1DT1VOVFJZLU1NREIAq83vTWF4TWluZC5jb20="
+						"b64": "AE9MRC1DT1VOVFJZLU1NREIAq83vTWF4TWluZC5jb20="
 					},
-					"share/extra/notes.txt": "n\n"
+					"share/extra/notes.txt": null
 				},
 				"requests": [
 					{
