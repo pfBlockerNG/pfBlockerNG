@@ -18207,13 +18207,64 @@ function pfb_rule_is_pfb_owned(mixed $rule): bool {
 		&& !str_starts_with($descr, PFB_DOT_BLOCK_DESCR_PFX);
 }
 
+// Place each per-interface DoT/DoQ block rule (pfB_DoT_Block_<iface>) on its interface per the IP
+// "Firewall 'Auto' Rule Order" ($order) and float mode ($float), like the other pfB block rules: with
+// float mode off, order_1 / order_2 (pfSense Pass/Match before pfB_Block/Reject) put it just below the last pass rule on
+// its interface; with float mode on (pfB's block rules are then floating and beat every interface pass),
+// and for every other order (an empty or unknown one included), it goes above the first non-pfB rule
+// there. Only non-floating rules on the same interface anchor it; with none it goes last. The floating
+// DoT rule and every other rule keep their relative order. Used by the DoT sync and by
+// pfb_build_autorule_list(), so neither undoes the other.
+//
+// PURE -- no I/O, no globals, no side effects.
+function pfb_dot_rule_placed(array $rules, ?string $order, PfbToggle $float = PfbToggle::Off): array {
+	$dot = $rest = [];
+	foreach ($rules as $rule) {
+		if (is_array($rule) && str_starts_with($rule['descr'] ?? '', PFB_DOT_BLOCK_DESCR_PFX) && ($rule['floating'] ?? '') !== 'yes') {
+			$dot[] = $rule;
+		} else {
+			$rest[] = $rule;
+		}
+	}
+
+	$pass_first = ($float !== PfbToggle::On) && in_array($order, ['order_1', 'order_2'], TRUE);
+	foreach ($dot as $dot_rule) {
+		$iface = $dot_rule['interface'] ?? '';
+		$after_pass = $first_user = $last = NULL;
+		foreach ($rest as $i => $rule) {
+			if (!is_array($rule) || ($rule['floating'] ?? '') === 'yes' || ($rule['interface'] ?? '') !== $iface) {
+				continue;
+			}
+			$last = $i;
+			if (($rule['type'] ?? '') === 'pass' || isset($rule['associated-rule-id'])) {
+				$after_pass = $i + 1;
+			}
+			if ($first_user === NULL && !pfb_rule_is_pfb_owned($rule)) {
+				$first_user = $i;
+			}
+		}
+		if ($pass_first && $after_pass !== NULL) {
+			$at = $after_pass;
+		} elseif ($first_user !== NULL) {
+			$at = $first_user;
+		} elseif ($last !== NULL) {
+			$at = $last + 1;
+		} else {
+			$at = count($rest);
+		}
+		array_splice($rest, $at, 0, [$dot_rule]);
+	}
+	return $rest;
+}
+
 /**
  * pfb_build_autorule_list() — pure emission helper of the Outpost apply's rule writes (pfb_apply_objects()).
  *
  * Reconciles the firewall auto-rules by a STABLE bucket reorder: every surviving rule is sorted
  * into one of four buckets — pfB pass/match, pfB block/reject, user pass/match, user block/reject
  * — and the buckets are concatenated in the sequence the `pass_order` setting dictates. Whole
- * buckets move; nothing INSIDE a bucket is reordered, and no user rule is ever duplicated,
+ * buckets move; nothing INSIDE a bucket is reordered (except the per-interface DoT/DoQ block rule,
+ * which pfb_dot_rule_placed() places after the concatenation), and no user rule is ever duplicated,
  * dropped, or content-mutated (the one exception is the legacy `_v4` alias-suffix upgrade). pfB
  * rules are regenerated from $pfb_generated; user rules pass through verbatim.
  *
@@ -18437,7 +18488,8 @@ function pfb_build_autorule_list(
 		$iface_seq = $apply($order, $ppermit, $pdeny, $user_pm, $user_br);
 	}
 
-	return array_values(array_merge($float_seq, $iface_seq));
+	// The per-interface DoT/DoQ block rule rides in a user bucket above; place it per pass_order and float mode.
+	return pfb_dot_rule_placed(array_values(array_merge($float_seq, $iface_seq)), $order, $float);
 }
 
 require_once __DIR__ . '/pfblockerng_apply.inc';
