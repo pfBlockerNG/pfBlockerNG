@@ -177,8 +177,50 @@ final class DnsblSelectOptionDefaultsTest extends TestCase
 		foreach ([['dns.google', ['x']], ['bogus', ['x']]] as $value) {
 			$result = self::validateDohSelects(['save' => '1', 'safesearch_doh' => 'Enable', 'safesearch_doh_list' => $value]);
 			$this->assertSame([], $result['diagnostics']);
-			$this->assertSame(['DNSBL: the safesearch_doh_list selection is invalid!'], $result['input_errors']);
+			$this->assertSame(['DNSBL: the safesearch_doh_list selection is invalid!', self::DOH_NEEDS_A_LIST], $result['input_errors']);
 			$this->assertSame('', $result['post']['safesearch_doh_list']);
 		}
+	}
+
+	private const DOH_NEEDS_A_LIST = 'Warning: With DoH/DoT/DoQ Blocking enabled, you must select at least one List';
+	private const DOH_UNKNOWN_ENTRY = 'Warning: With DoH/DoT/DoQ Blocking enabled, the List held an unknown entry; select at least one valid List';
+
+	/**
+	 * Scenario: DoH blocking is enabled with a List that holds no known entry.
+	 * Given safesearch_doh=Enable and a List of unknown names only, or one unknown name among known ones,
+	 * When the page cleans the List (an unknown entry clears it to ''),
+	 * Then the save is refused with an error that says the List held an unknown entry, instead of storing
+	 * DoH enabled with an empty List (the check used to run before the cleanup).
+	 */
+	public function testDohEnabledWithNoValidListLeftIsRefused(): void
+	{
+		foreach ([['bogus'], 'bogus', ['dns.google', 'bogus']] as $value) {
+			$result = self::validateDohSelects(['save' => '1', 'safesearch_doh' => 'Enable', 'safesearch_doh_list' => $value]);
+			$label = json_encode($value);
+			$this->assertSame([], $result['diagnostics'], $label);
+			$this->assertSame('', $result['post']['safesearch_doh_list'], $label);
+			$this->assertSame([self::DOH_UNKNOWN_ENTRY], $result['input_errors'], $label);
+		}
+	}
+
+	/** Control: an absent or empty List held no unknown entry, so the plain "select at least one List" error stays. */
+	public function testDohEnabledWithNoListKeepsThePlainError(): void
+	{
+		foreach ([['save' => '1', 'safesearch_doh' => 'Enable'], ['save' => '1', 'safesearch_doh' => 'Enable', 'safesearch_doh_list' => '']] as $post) {
+			$result = self::validateDohSelects($post);
+			$this->assertSame([self::DOH_NEEDS_A_LIST], $result['input_errors'], json_encode($post));
+		}
+	}
+
+	/** Controls: a known List with DoH enabled saves; an unknown List with DoH disabled is cleared without an error. */
+	public function testDohListCleanupWithoutTheEnableError(): void
+	{
+		$result = self::validateDohSelects(['save' => '1', 'safesearch_doh' => 'Enable', 'safesearch_doh_list' => ['dns.google', 'cloudflare-dns.com']]);
+		$this->assertSame([], $result['input_errors']);
+		$this->assertSame(['dns.google', 'cloudflare-dns.com'], $result['post']['safesearch_doh_list']);
+
+		$result = self::validateDohSelects(['save' => '1', 'safesearch_doh' => 'Disable', 'safesearch_doh_list' => ['bogus']]);
+		$this->assertSame([], $result['input_errors']);
+		$this->assertSame('', $result['post']['safesearch_doh_list']);
 	}
 }
