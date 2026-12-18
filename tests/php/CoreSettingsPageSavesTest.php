@@ -437,6 +437,24 @@ final class CoreSettingsPageSavesTest extends TestCase
 		    'what Core serves is read after Core was told: ' . json_encode($methods));
 	}
 
+	// The page read the runtime settings at load; another request turned pfBlockerNG off before this save's fresh read, which it writes.
+	public function testADnsGeneralSaveJudgesWhetherPfbDnsServesByTheConfigurationItWrote(): void
+	{
+		$socket = $this->core(self::accepting() + ['GetDNSStatus' => [200, ['instance' => str_repeat('a', 32), 'generation' => 1,
+			'outcome' => ['state' => 'serving', 'generation' => 1], 'status' => ['ready' => TRUE], 'dnsbl' => []]]]);
+		$case = ['core' => ['socket' => $socket], 'coreRuns' => TRUE, 'stored' => ['dns/pfb_dns' => 'on', 'dns/pfb_dns_interface' => 'lo0'],
+			'config' => ['unbound/enable' => '', 'installedpackages/pfblockerng/config/0/enable_cb' => 'on'],
+			'other' => ['installedpackages/pfblockerng/config/0/enable_cb' => '']];
+
+		$result = $this->save('DnsSaveWorker', 'interleave', $case);
+
+		$this->assertSame([self::DNS_SAVE], $result['writes'], 'before: the save was written: ' . json_encode($result['inputErrors']));
+		$this->assertSame('', $result['disk']['installedpackages']['pfblockerng']['config'][0]['enable_cb'], 'before: the save kept pfBlockerNG off');
+		$methods = $this->methods();
+		$this->assertContains('SettingsChanged', $methods, 'Core is told');
+		$this->assertNotContains('GetDNSStatus', $methods, 'pfB-DNS does not serve with pfBlockerNG off: nothing waits for it to: ' . json_encode($methods));
+	}
+
 	/** @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>, 2: string, 3: string}> [stored, posted, the hook before, after] */
 	public static function resolverHooks(): array
 	{

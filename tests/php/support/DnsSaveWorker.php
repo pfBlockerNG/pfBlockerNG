@@ -15,6 +15,7 @@ declare(strict_types=1);
  * config.xml holds before the save (`{"dns/pfb_dns": "on"}`), `post` maps a field to the value posted (a NULL removes the field, as
  * a browser omits an unticked box). The page's option lists are the ones a page load builds for this post; `interfaceOptions` replaces
  * the plain DNS interface options (value => label).
+ * `other` maps a config.xml path to the value the interleaved writer of `interleave` (and of the other scenarios that use it) leaves.
  * `core.socket` is the Core API socket the page's validation and notice talk to (default: none listens, so Core is down); the result's
  * "settingsFailed" is the record of a failed notice to Core the save left (the reason), or NULL. `config` maps a config.xml path to the
  * value it holds before the save (`{"unbound/enable": ""}`), and `coreRuns` has Core's pidfile name a live process.
@@ -120,6 +121,9 @@ if ($scenario === 'dnsbl_on') {
 // What the other requests wrote after this one started: a Resolver save (another interface).
 $other = $GLOBALS['config'];
 $other['unbound']['active_interface'] = 'lo0';
+foreach ($case['other'] ?? [] as $path => $value) {
+	array_set_path($other, $path, $value);
+}
 global $pfb;
 pfb_global();
 $tmp = $GLOBALS['pfb_test_tmp'];

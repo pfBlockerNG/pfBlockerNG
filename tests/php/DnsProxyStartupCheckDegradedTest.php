@@ -255,6 +255,28 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 		$this->assertSame([$this->problemText("DNSBL is not blocking: {$reason}.")], $this->startupTexts());
 	}
 
+	/** @return array<string, array{array{part: string, reason: string}, string}> a missing file named by another row, and what the notice says */
+	public static function otherMissingFiles(): array
+	{
+		$enoent = 'open /var/db/pfblockerng/dnsbl_stats.sqlite: no such file or directory';
+		return [
+			'another part'   => [['part' => 'statistics', 'reason' => "No DNSBL snapshot -- {$enoent}"], "DNSBL statistics are not recorded: No DNSBL snapshot -- {$enoent}."],
+			'another reason' => [['part' => 'dnsbl', 'reason' => "No DNSBL settings from Core -- {$enoent}"], "DNSBL is not blocking: No DNSBL settings from Core -- {$enoent}."],
+		];
+	}
+
+	/** issue #4798: only the dnsbl row of a snapshot not built yet is left to the Update; any other missing file is a problem now. */
+	#[DataProvider('otherMissingFiles')]
+	public function testAMissingFileThatIsNotTheUnbuiltSnapshotIsStillAProblemOfTheStart(array $row, string $text): void
+	{
+		$this->box();
+		$this->degrade([$row]);
+
+		pfb_dns_proxy_startup_check(TRUE);
+
+		$this->assertSame([$this->problemText($text)], $this->startupTexts());
+	}
+
 	public function testAGatewayThatReportsNoDegradedFieldAddsNoProblem(): void
 	{
 		$this->box();
