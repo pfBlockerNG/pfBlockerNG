@@ -1163,7 +1163,7 @@ General-page `pfb_agg_types` render is covered by the ADR-14 Tier-A gate (next s
 **Reload gate (ADR-40 Phase 3).** Alias tables are reloaded iff their **final membership set**
 changed — not iff a member feed was re-fetched. On each pass `pfb_alias_set_different()` compares
 the freshly computed canonical set (post-suppression, post-dedup, `LC_ALL=C sort -u`) against the
-last-applied mirror `/var/db/aliastables/pfB_<Alias>_v{4,6}.txt`. Only aliases whose set
+last-applied mirror `/var/db/aliastables/pfB_<Alias>_v{4,6}.txt` (the update pass's canonical write, its GeoIP copies and the Alerts Permit add publish through `pfb_stage_publish()`, a staged file in the mirror's directory renamed into place, so a reader never sees a partial set; a canonical mirror that could not be written does not queue its alias for reload, while a failed GeoIP copy still queues a full replace from the mirror that remains and drops its `.orig` baseline so the next pass publishes again; GeoIP data not saved whole into the deny folder (a short write) is not copied, nor replaced by the "no unique IPs" placeholder, so the mirror keeps the last good set, and its baseline is dropped the same way; the boot archive restore and pfSense's own urltable rewrite still write in place). Only aliases whose set
 actually changed enter `$pfb_alias_lists` and trigger a reload. `PFB_CHANGED_IP_ALIASES` is
 driven by this content-diff set — signal-only, no forced `filter_configure()` (same precedent
 as #517/#519's ip_unlock path, which applies a real `-T replace` and signals the change without
@@ -2583,7 +2583,10 @@ zero-jitter **900-second** interval, placed after conditional SafeSearch handlin
 log-maintenance tail. It takes `pfb_apply_reconcile.lock`, rechecks due-ness under the bounded
 exclusive lock, runs one reconciliation scan, and marks the anchored next slot only after that
 scan completes. It never sets `$dispatched`, so it does not interact with the log-trim race
-guard. A lock/open failure or thrown scan remains due for the next scheduled attempt. The scan handles every
+guard. A lock/open failure or thrown scan remains due for the next scheduled attempt. The scan
+also takes the feed-pass lock non-blocking (`pfb_feed_pass_begin('apply-reconcile')`) when an open
+IP apply entry exists, because a running pass rewrites the mirrors the IP retry replays; while a
+pass runs the scan is skipped without marking the slot ran, so it stays due for the next tick. The scan handles every
 open `stage=apply` entry:
 
 - **IP:** re-applies the already-persisted mirror directly — `pfb_pfctl_table_op($item,
