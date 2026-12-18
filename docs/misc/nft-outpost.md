@@ -210,8 +210,9 @@ packet of each prefix with the reason, for at most 100 prefixes in a run.
 - **Time:** the kernel's time of the packet. The kernel gives none in the output and postrouting hooks; those packets get the time they are read,
   which is up to about a second later, as the kernel collects packets before it hands them over.
 - **Interface and direction:** the interface the packet came in on, with `in`; for a packet the box itself sends, the one it
-  leaves by, with `out`. A forwarded packet is therefore always `in`, also when the rule is about where it goes. Names are looked up by index and kept for
-  10 seconds. An interface that is gone keeps its last name, or is named by its index, as `if7`.
+  leaves by, with `out`. A forwarded packet is therefore `in`, also when the rule is about where it goes, but for one case: a routed IPv4 multicast
+  packet logged at postrouting has no input interface there and is reported as `out`. Log it in the forward hook to get its input interface.
+  Names are looked up by index and kept for 10 seconds. An interface that is gone keeps its last name, or is named by its index, as `if7`.
 - **Protocol:** the IP protocol after IPv6 extension headers, by its IANA name in small letters (`tcp`, `udp`, `icmp`), but
   `icmpv6` for ICMPv6, which Core's reports know, and `ospf` for OSPF; or its number when the Outpost has no name for it.
 - **Ports and TCP flags:** ports for TCP, UDP, UDP-Lite, SCTP and DCCP; flags in pf's letters and order, `FSRPAUEC`.
