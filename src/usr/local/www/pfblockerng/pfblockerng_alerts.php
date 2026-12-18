@@ -1021,10 +1021,10 @@ if (isset($_POST) && !empty($_POST)) {
 			@unlink($cname_lookup_raw_file);
 		}
 
-		// Remove 'www.' prefix; a wildcard whitelist entry must name more than a public suffix
+		// Remove 'www.' prefix; a wildcard whitelist entry or a TLD Exclusion entry must name more than a public suffix
 		$posted_domain = $domain;
 		$domain = pfb_alerts_whitelist_name(strtolower($domain));	// lower case, as the stored whitelist keys are
-		$refusal = ($wildcard && !$dnsbl_exclude) ? pfb_alerts_wildcard_refusal($posted_domain, $domain) : '';
+		$refusal = $dnsbl_exclude ? pfb_alerts_exclude_refusal($posted_domain, $domain) : ($wildcard ? pfb_alerts_wildcard_refusal($posted_domain, $domain) : '');
 		if ($refusal !== '') {
 			$savemsg = $refusal;
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
@@ -1173,40 +1173,51 @@ if (isset($_POST) && !empty($_POST)) {
 
 		// Save Domain/CNAME(s) to the TLD Exclusion customlist
 		else {
-			$excluded = "{$domain} | ";
-			if (!empty($descr)) {
-				$exclude_string = "{$domain} # {$descr}";
-			} else {
-				$exclude_string = "{$domain}";
-			}
+			$excluded	= "{$domain} | ";
+			$exclude_lines	= array(!empty($descr) ? "{$domain} # {$descr}" : "{$domain}");
+			$ex_refused	= array();
+			$ex_unchecked	= array();
 
-			// Process CNAME(s)
-			if (!empty($cname_list)) {
-				$exclude_string .= "\r\n";
-				$cnt = (count($cname_list) -1);
+			foreach ($cname_list as $cname) {
 
-				foreach ($cname_list as $key => $cname) {
-
-					// Remove invalid CNAMES
-					$cname = pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom');
-					if (empty($cname)) {
-						unset($cname_list[$key]);
-						continue;
-					}
-
-					$excluded	.= "{$cname} | ";
-					$exclude_string .= "{$cname} # CNAME for ({$domain})";
-
-					if ($cnt != $key) {
-						$exclude_string .= "\r\n";
-					}
+				// Remove invalid CNAMES
+				$cname = pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom');
+				if (empty($cname)) {
+					continue;
 				}
+
+				// An exclusion entry covers the name and everything under it: a target that is or would cover a whole
+				// public suffix, or one that cannot be checked, is not written; say so.
+				$covers = pfb_alerts_wildcard_covers_suffix($cname);
+				if ($covers !== FALSE) {
+					$why = $covers === NULL ? 'the Public Suffix List cannot be read' : 'it is a whole public suffix';
+					pfb_logger("\npfblockerng_alerts: CNAME [ {$cname} ] for [ {$domain} ] not excluded: {$why}\n", 2);
+					if ($covers === NULL) {
+						$ex_unchecked[] = $cname;
+					} else {
+						$ex_refused[] = $cname;
+					}
+					continue;
+				}
+
+				$excluded	.= "{$cname} | ";
+				$exclude_lines[] = "{$cname} # CNAME for ({$domain})";
+			}
+			$exclude_string = implode("\r\n", $exclude_lines);
+
+			if (count($exclude_lines) > 1) {
 				$savemsg = gettext('Added Domain|CNAME(s) | ') . "{$excluded} ]";
 			}
 			else {
 				$savemsg = gettext('Added Domain [ ') . "{$domain} ]";
 			}
 			$savemsg .= gettext(" to the TLD Exclusion customlist.");
+			if (!empty($ex_refused)) {
+				$savemsg .= ' ' . gettext('Not excluded, a whole public suffix: [ ') . implode(' | ', $ex_refused) . ' ].';
+			}
+			if (!empty($ex_unchecked)) {
+				$savemsg .= ' ' . gettext('Not excluded, the Public Suffix List cannot be read: [ ') . implode(' | ', $ex_unchecked) . ' ].';
+			}
 
 			if (!isset($clists['tld_wildcard_exclusion']['data'][$domain])) {
 				$data = '';

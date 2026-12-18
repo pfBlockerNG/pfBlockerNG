@@ -8444,6 +8444,25 @@ function pfb_alerts_wildcard_refusal(string $posted, string $name, ?string $psl_
 }
 
 /**
+ * Why the Alerts TLD Exclusion choice refuses $name (posted as $posted), or '' when it takes it. An exclusion entry turns
+ * TLD-wildcard blocking off for the name and every name under it, as a wildcard whitelist entry covers them, so it takes the
+ * same check (pfb_alerts_wildcard_covers_suffix()): a name that is or would cover a whole public suffix is refused, and so
+ * is every name while it cannot be checked.
+ */
+function pfb_alerts_exclude_refusal(string $posted, string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): string
+{
+	$covers = pfb_alerts_wildcard_covers_suffix($name, $psl_file, $include_private);
+	if ($covers === TRUE) {
+		return sprintf(gettext('Cannot add [ %s ] to the TLD Exclusion customlist: it would cover a whole public suffix.'), $posted);
+	}
+	if ($covers === NULL) {
+		return sprintf(gettext('Cannot add [ %s ] to the TLD Exclusion customlist: the Public Suffix List cannot be read, '
+			. 'so it cannot be checked.'), $posted);
+	}
+	return '';
+}
+
+/**
  * Whether Reports/Alerts addwhitelistdom must append to the DNSBL whitelist.
  *
  * Decode keys are the line host: exact "example.com" vs wildcard ".example.com".
