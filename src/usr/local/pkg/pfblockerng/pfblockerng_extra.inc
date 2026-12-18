@@ -9202,27 +9202,58 @@ function pfb_alerts_unlock_post_domain($value, string $mode, string $context): s
 }
 
 /**
- * Whether $name is a public suffix under the shipped Public Suffix List authority ($psl_file, default $pfb['dnsbl_psl'];
- * ICANN and PRIVATE sections): an exact rule names it, or a wildcard rule ('*.' + its parent) covers it and no exception
- * rule ('!' + name) lifts it. An unreadable authority names nothing (logged).
+ * The public-suffix rules of the shipped Public Suffix List ($psl_file, default $pfb['dnsbl_psl']), as a set of
+ * its rule lines: the ICANN section, and the PRIVATE section when $include_private (default: the DNSBL setting
+ * pfb_psl_include_private). NULL when the list cannot be read or has no ICANN section (logged), so a caller can refuse.
+ *
+ * @return array<string, int>|null
  */
-function pfb_psl_is_public_suffix(string $name, ?string $psl_file = NULL): bool
+function pfb_psl_suffix_rules(?string $psl_file = NULL, ?bool $include_private = NULL): ?array
 {
-	static $rules = [];
+	static $sections = [];
 	$psl_file ??= (string) ($GLOBALS['pfb']['dnsbl_psl'] ?? '');
-	if (!isset($rules[$psl_file])) {
+	$include_private ??= PfbConfig::read('dnsbl/pfb_psl_include_private') === PfbToggle::On;
+	if (!array_key_exists($psl_file, $sections)) {
 		$lines = @file($psl_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-		if ($lines === FALSE) {
-			pfb_logger("\n[pfb_psl_is_public_suffix] cannot read the Public Suffix List authority [ {$psl_file} ]\n", 2);
-			$lines = [];
+		$found = array('ICANN' => array(), 'PRIVATE' => array());
+		$section = '';
+		foreach ($lines ?: array() as $line) {
+			$line = trim($line);
+			if (preg_match('#^// ===(BEGIN|END) (ICANN|PRIVATE) DOMAINS===$#', $line, $m)) {
+				$section = $m[1] === 'BEGIN' ? $m[2] : '';
+			} elseif ($section !== '' && $line !== '' && !str_starts_with($line, '//')) {
+				$found[$section][] = $line;
+			}
 		}
-		$rules[$psl_file] = array_flip(array_map('trim', $lines));
+		if (empty($found['ICANN'])) {
+			pfb_logger("\n[pfb_psl_suffix_rules] cannot read the Public Suffix List [ {$psl_file} ]\n", 2);
+			$sections[$psl_file] = NULL;
+		} else {
+			$sections[$psl_file] = array('ICANN' => array_flip($found['ICANN']),
+				'ALL' => array_flip(array_merge($found['ICANN'], $found['PRIVATE'])));
+		}
 	}
-	$set = $rules[$psl_file];
+	if ($sections[$psl_file] === NULL) {
+		return NULL;
+	}
+	return $sections[$psl_file][$include_private ? 'ALL' : 'ICANN'];
+}
+
+/**
+ * Whether $name is a public suffix under pfb_psl_suffix_rules() (same $psl_file and $include_private): an exact rule names
+ * it, or a wildcard rule ('*.' + its parent) covers it and no exception rule ('!' + name) lifts it. NULL when the list
+ * cannot be read.
+ */
+function pfb_psl_is_public_suffix(string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): ?bool
+{
+	$set = pfb_psl_suffix_rules($psl_file, $include_private);
+	if ($set === NULL) {
+		return NULL;
+	}
 
 	$name = rtrim($name, '.');
 	if (preg_match('/[^\x00-\x7F]/', $name)) {
-		// The authority lists IDN rules in punycode: convert as PFB_FILTER_DOMAIN validates.
+		// The list holds IDN rules in punycode: convert as PFB_FILTER_DOMAIN validates.
 		$name = idn_to_ascii($name, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 		if ($name === FALSE || $name === '') {
 			return FALSE;
@@ -9238,27 +9269,41 @@ function pfb_psl_is_public_suffix(string $name, ?string $psl_file = NULL): bool
 
 /**
  * Whether a wildcard whitelist entry for $name ('.' + $name, which covers the name and everything under it) would cover
- * a whole public suffix: $name has no dot or is a public suffix (pfb_psl_is_public_suffix()).
+ * a whole public suffix: TRUE when $name has no dot or is a public suffix (pfb_psl_is_public_suffix()), NULL when it has a
+ * dot and the list cannot be read.
  */
-function pfb_alerts_wildcard_covers_suffix(string $name, ?string $psl_file = NULL): bool
+function pfb_alerts_wildcard_covers_suffix(string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): ?bool
 {
-	return !str_contains(rtrim($name, '.'), '.') || pfb_psl_is_public_suffix($name, $psl_file);
+	if (!str_contains(rtrim($name, '.'), '.')) {
+		return TRUE;
+	}
+	return pfb_psl_is_public_suffix($name, $psl_file, $include_private);
 }
 
 /**
- * The name the Alerts whitelist stores for posted $domain: $domain without a leading 'www.'. For a wildcard entry, ''
- * (refused) when that name would cover a whole public suffix (pfb_alerts_wildcard_covers_suffix()), so a posted
- * 'www.com' or 'co.uk' never becomes '.com' or '.co.uk'.
+ * The name the Alerts whitelist stores for posted $domain: $domain without a leading 'www.'.
  */
-function pfb_alerts_whitelist_name(string $domain, bool $wildcard, ?string $psl_file = NULL): string
+function pfb_alerts_whitelist_name(string $domain): string
 {
-	if (str_starts_with($domain, 'www.')) {
-		$domain = substr($domain, 4);
+	return str_starts_with($domain, 'www.') ? substr($domain, 4) : $domain;
+}
+
+/**
+ * Why the Alerts whitelist refuses a wildcard entry for $name (posted as $posted), or '' when it takes it. A posted
+ * 'www.com' or 'co.uk' never becomes '.com' or '.co.uk' (pfb_alerts_wildcard_covers_suffix()); when the list cannot be
+ * read, the name cannot be checked and the wildcard is refused too.
+ */
+function pfb_alerts_wildcard_refusal(string $posted, string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): string
+{
+	$covers = pfb_alerts_wildcard_covers_suffix($name, $psl_file, $include_private);
+	if ($covers === TRUE) {
+		return sprintf(gettext('Cannot Wildcard Whitelist [ %s ]: it would cover a whole public suffix.'), $posted);
 	}
-	if ($wildcard && pfb_alerts_wildcard_covers_suffix($domain, $psl_file)) {
-		return '';
+	if ($covers === NULL) {
+		return sprintf(gettext('Cannot Wildcard Whitelist [ %s ]: the Public Suffix List cannot be read, so it cannot be checked. '
+			. 'An exact whitelist still works.'), $posted);
 	}
-	return $domain;
+	return '';
 }
 
 /**

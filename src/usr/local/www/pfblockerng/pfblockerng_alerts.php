@@ -1034,9 +1034,10 @@ if (isset($_POST) && !empty($_POST)) {
 
 		// Remove 'www.' prefix; a wildcard whitelist entry must name more than a public suffix
 		$posted_domain = $domain;
-		$domain = pfb_alerts_whitelist_name($domain, $wildcard && !$dnsbl_exclude);
-		if ($domain === '') {
-			$savemsg = sprintf(gettext('Cannot Wildcard Whitelist [ %s ]: it would cover a whole public suffix.'), $posted_domain);
+		$domain = pfb_alerts_whitelist_name($domain);
+		$refusal = ($wildcard && !$dnsbl_exclude) ? pfb_alerts_wildcard_refusal($posted_domain, $domain) : '';
+		if ($refusal !== '') {
+			$savemsg = $refusal;
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
@@ -1077,9 +1078,9 @@ if (isset($_POST) && !empty($_POST)) {
 						continue;
 					}
 
-					// A wildcard entry for the CNAME target must not cover a whole public suffix
-					if ($wildcard && pfb_alerts_wildcard_covers_suffix($cname)) {
-						pfb_logger("\npfblockerng_alerts: CNAME [ {$cname} ] for [ {$domain} ] not wildcard whitelisted: it would cover a whole public suffix\n", 2);
+					// A wildcard entry for the CNAME target must not cover a whole public suffix, nor go unchecked
+					if ($wildcard && pfb_alerts_wildcard_covers_suffix($cname) !== FALSE) {
+						pfb_logger("\npfblockerng_alerts: CNAME [ {$cname} ] for [ {$domain} ] not wildcard whitelisted: it would cover a whole public suffix, or the list cannot be read\n", 2);
 						unset($cname_list[$key]);
 						continue;
 					}
@@ -2097,10 +2098,12 @@ function pfb_hsc($value) {
 
 // The status message of an Alerts whitelist or Lock/Unlock POST that cannot act: when a domain was posted but refused
 // ($domain is '' after the operand gate), it names the posted value and why; otherwise $missing. The value goes in as
-// posted: the message reaches the page through the savemsg redirect, which escapes it once when it shows it.
+// posted, cut to its first 255 characters so a long post keeps the redirect short: the message reaches the page through
+// the savemsg redirect, which escapes it once when it shows it.
 function pfb_alerts_domain_error(string $verb, mixed $posted, string $domain, string $missing): string {
 	if ($domain === '' && is_string($posted) && trim($posted) !== '') {
-		return sprintf(gettext('Cannot %1$s [ %2$s ]: not a single host name'), $verb, $posted);
+		$shown = mb_strlen($posted, 'UTF-8') > 255 ? pfb_truncate($posted, 255) . '...' : $posted;
+		return sprintf(gettext('Cannot %1$s [ %2$s ]: not a single host name'), $verb, $shown);
 	}
 	return $missing;
 }
