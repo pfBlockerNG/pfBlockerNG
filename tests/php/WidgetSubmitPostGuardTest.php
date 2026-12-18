@@ -206,17 +206,23 @@ final class WidgetSubmitPostGuardTest extends TestCase
 			$this->assertSame('1', $low['state'][$key] ?? NULL, "{$key} lower bound 1 must be accepted");
 		}
 
-		// the floor: zero is a whole number, and still refused
+		// the floor: zero is a whole number, and still refused; the stored value stays exactly as it was
+		$seed = ['widget-maxfails' => '7', 'widget-maxheight' => '450'];
 		foreach (['0', '00'] as $zero) {
-			$floor = $this->runWidget(['pfb_submit' => 'save', 'pfb_maxfails' => $zero, 'pfb_maxheight' => $zero]);
-			foreach (['widget-maxfails', 'widget-maxheight'] as $key) {
-				$this->assertArrayNotHasKey($key, $floor['config'], "{$key} lower bound 1: " . json_encode($zero) . ' must be refused');
+			$floor = $this->runWidget(['pfb_submit' => 'save', 'pfb_maxfails' => $zero, 'pfb_maxheight' => $zero], $seed);
+			$this->assertSame(0, $floor['status'], $floor['stderr']);
+			foreach ($seed as $key => $kept) {
+				$this->assertSame($kept, $floor['state'][$key] ?? NULL, "{$key} lower bound 1: " . json_encode($zero) . ' must be refused and keep its value');
+				$this->assertSame($kept, $floor['config'][$key] ?? NULL, "{$key} lower bound 1: " . json_encode($zero) . ' must be refused and keep its config value');
 			}
 		}
 
-		$high = $this->runWidget(['pfb_submit' => 'save', 'pfb_maxfails' => '100', 'pfb_maxheight' => '10000']);
-		foreach (['widget-maxfails', 'widget-maxheight'] as $key) {
-			$this->assertArrayNotHasKey($key, $high['state'], "{$key} upper bound must stay exclusive");
+		// the ceiling is exclusive: refused, and the stored value stays exactly as it was
+		$high = $this->runWidget(['pfb_submit' => 'save', 'pfb_maxfails' => '100', 'pfb_maxheight' => '10000'], $seed);
+		$this->assertSame(0, $high['status'], $high['stderr']);
+		foreach ($seed as $key => $kept) {
+			$this->assertSame($kept, $high['state'][$key] ?? NULL, "{$key} upper bound must stay exclusive and keep its value");
+			$this->assertSame($kept, $high['config'][$key] ?? NULL, "{$key} upper bound must stay exclusive and keep its config value");
 		}
 
 		$arr = $this->runWidget(['pfb_submit' => 'save', 'pfb_maxfails' => ['15'], 'pfb_maxheight' => ['150']]);
