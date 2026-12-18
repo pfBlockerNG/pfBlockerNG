@@ -118,13 +118,16 @@ if ($_POST) {
 			// foreign key: pfblockerngglobal/widget-* are dashboard widget keys, not in registry
 			config_set_path('installedpackages/pfblockerngglobal/widget-cleardnsbl', $pfb['wglobal']['widget-cleardnsbl']);
 		}
-		if (is_numeric($_POST['pfb_maxfails'] ?? '') && $_POST['pfb_maxfails'] < 100) {
-			$pfb['wglobal']['widget-maxfails']	= $_POST['pfb_maxfails'];
+		// Whole numbers in range only, stored as the parsed integer: never the POST string
+		$pfb_maxfails = $_POST['pfb_maxfails'] ?? NULL;
+		if (is_string($pfb_maxfails) && ctype_digit($pfb_maxfails) && $pfb_maxfails > 0 && $pfb_maxfails < 100) {
+			$pfb['wglobal']['widget-maxfails']	= (string) (int) $pfb_maxfails;
 			// foreign key: pfblockerngglobal/widget-* are dashboard widget keys, not in registry
 			config_set_path('installedpackages/pfblockerngglobal/widget-maxfails', $pfb['wglobal']['widget-maxfails']);
 		}
-		if (is_numeric($_POST['pfb_maxheight'] ?? '') && $_POST['pfb_maxheight'] < 10000) {
-			$pfb['wglobal']['widget-maxheight']	= $_POST['pfb_maxheight'];
+		$pfb_maxheight = $_POST['pfb_maxheight'] ?? NULL;
+		if (is_string($pfb_maxheight) && ctype_digit($pfb_maxheight) && $pfb_maxheight > 0 && $pfb_maxheight < 10000) {
+			$pfb['wglobal']['widget-maxheight']	= (string) (int) $pfb_maxheight;
 			// foreign key: pfblockerngglobal/widget-* are dashboard widget keys, not in registry
 			config_set_path('installedpackages/pfblockerngglobal/widget-maxheight', $pfb['wglobal']['widget-maxheight']);
 		}
