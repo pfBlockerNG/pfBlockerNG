@@ -133,6 +133,56 @@ final class XmlrpcSyncIdnTargetTest extends TestCase
 		);
 	}
 
+	// --- the dialled name is the name the save path validated ----------------
+	//
+	// PFB_FILTER_HOSTNAME validates a Unicode target with nontransitional UTS46 plus
+	// CONTEXTJ. The sync must convert with the same rules, or a saved name with a
+	// deviation character (ß, final ς) is dialled as a different, folded domain, and a
+	// joiner the save rules forbid is silently dropped. Transitional folding depends on
+	// the ICU build: ICU 72 folds under a flag-less idn_to_ascii(), ICU 76 does not.
+
+	public function testEszettTargetIsDialledAsTheSavedNameNotItsFoldedForm(): void
+	{
+		$this->seedSyncConfig('faß.example');
+		pfblockerng_sync_on_changes();
+
+		$this->assertSame(
+			'xn--fa-hia.example',
+			$GLOBALS['pfb_test_xmlrpc_connection']['ip'] ?? null,
+			"'faß.example' must be dialled as its own punycode form, never as the folded 'fass.example'"
+		);
+	}
+
+	public function testFinalSigmaTargetIsDialledAsTheSavedNameNotItsFoldedForm(): void
+	{
+		$this->seedSyncConfig('βόλος.example');
+		pfblockerng_sync_on_changes();
+
+		$this->assertSame(
+			'xn--nxasmm1c.example',
+			$GLOBALS['pfb_test_xmlrpc_connection']['ip'] ?? null,
+			"'βόλος.example' must keep its final sigma, never be dialled as the folded 'xn--nxasmq6b.example'"
+		);
+	}
+
+	public function testStoredTargetTheSaveRulesRejectIsNeverDialled(): void
+	{
+		// A legacy row saved before the save path checked joiners: ZWJ between two
+		// Latin letters is a placement CONTEXTJ forbids.
+		$target = "a\u{200D}b.example";
+		$this->assertSame('', pfb_filter($target, PFB_FILTER_HOSTNAME, 'Sync'), 'precondition: the save path rejects this target');
+
+		$this->seedSyncConfig($target);
+		pfblockerng_sync_on_changes();
+
+		$this->assertArrayNotHasKey(
+			'pfb_test_xmlrpc_connection',
+			$GLOBALS,
+			'a stored target the save rules reject must fail the host check, not be dialled under a converted name: '
+			. var_export($GLOBALS['pfb_test_xmlrpc_connection'] ?? null, TRUE)
+		);
+	}
+
 	// --- before-state pins: green both sides of the fix ---------------------
 
 	public function testPlainAsciiHostnameTargetUnchanged(): void

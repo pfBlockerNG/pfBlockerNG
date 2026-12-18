@@ -54,19 +54,19 @@ send exactly the fields under test) so each branch is exercised in isolation.
 
 from __future__ import annotations
 
+import uuid
 from typing import TYPE_CHECKING
 
 import pytest
 
 from .. import helpers
+from .test_general_scoped_operator import _create_scoped_user, _delete_scoped_user
 from .test_sync_dnsblip_warning import GUARD_CONFIG, WARNING_MARKER
 from .test_toggle_registry_default_render import _select_selected_values
-from .webui import extract_csrf_token, looks_like_login_page
+from .webui import WebUI, extract_csrf_token, looks_like_login_page
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-
-    from .webui import WebUI
 
 pytestmark = pytest.mark.ui_e2e
 
@@ -636,3 +636,149 @@ def test_sync_bad_username_rejected_config_unchanged(webui: WebUI, smoke_vm: hel
         )
     finally:
         _seed_sync(vm)
+
+
+# --------------------------------------------------------------------------- #
+# Save gate -- a user holding only the pfBlockerNG privilege may view, not save.
+# --------------------------------------------------------------------------- #
+
+SYNC_SAVE_REFUSED = "Saving the Sync settings requires the System: High Availability Sync privilege."
+# The notice a refused viewer sees on a plain GET names the privilege an administrator grants to recover.
+# The label is core's own (priv.defs.inc), pinned against the box in test_sync_save_notice_names_core_privilege_label.
+SYNC_SAVE_NOTICE = "WebCfg - System: High Availability Sync"
+
+
+def _scoped_webui(deployed_vm: helpers.SmokeVM, webgui_protocol: str, username: str, password: str) -> WebUI:
+    """A logged-in session for a user created by :func:`_create_scoped_user`."""
+    https = webgui_protocol == "https"
+    session = WebUI(
+        host=deployed_vm.host,
+        port=deployed_vm.web_port,
+        username=username,
+        password=password,
+        scheme="https" if https else "http",
+        verify=not https,
+    )
+    session.login()
+    return session
+
+
+def test_sync_save_notice_names_core_privilege_label(smoke_vm: helpers.SmokeVM) -> None:
+    """The label the Sync page tells an administrator to grant is the one core's User Manager lists.
+
+    The page's notice and :data:`SYNC_SAVE_NOTICE` are literals, so a page-only assertion would pass
+    whatever they said. This reads ``page-system-hasync``'s name from the box's own ``priv.defs.inc``.
+    """
+    open_, close = "<<<PRIVOPEN>>>", "<<<PRIVCLOSE>>>"
+    snippet = (
+        "global $priv_list; require_once('priv.defs.inc'); "
+        f"echo '{open_}' . ($priv_list['page-system-hasync']['name'] ?? 'ABSENT') . '{close}';"
+    )
+    result = helpers.php_eval(smoke_vm, snippet)
+    out = result.stdout
+    start, end = out.find(open_), out.find(close)
+    assert result.returncode == 0 and start != -1 and end != -1, f"no delimited label in pfSsh.php output: {out!r}"
+    label = out[start + len(open_) : end]
+    assert label == SYNC_SAVE_NOTICE, (
+        f"core's label for page-system-hasync is {label!r}, the page names {SYNC_SAVE_NOTICE!r}"
+    )
+
+
+def test_sync_save_needs_the_ha_sync_privilege(
+    smoke_vm: helpers.SmokeVM,
+    deployed_vm: helpers.SmokeVM,
+    webgui_protocol: str,
+    webui: WebUI,
+) -> None:
+    """Only a user who also holds core's HA Sync privilege can repoint a target or read its password.
+
+    Given an administrator's stored target:
+
+    * a webConfigurator user holding only ``page-firewall-pfblockerng`` opens the Sync page and
+      the stored password is not in it; that user's Save repointing the target at another host
+      with scope ``all`` is refused with the page's input error, and config.xml keeps the
+      administrator's row and scope, and the page shows a notice naming the "WebCfg - System: High Availability Sync"
+      privilege to grant (an administrator's render carries no such notice);
+    * a user who also holds ``page-system-hasync`` makes the same Save, and it is stored, so the
+      gate matches core's real privilege pattern rather than locking delegated users out.
+    """
+    vm = smoke_vm
+    secret = f"pfb{uuid.uuid4().hex}"
+    stored_host = helpers.unique_domain("syncpeer").split(".")[0] + ".example-sync.com"
+    other_host = helpers.unique_domain("syncother").split(".")[0] + ".example-sync.com"
+    users = {name: uuid.uuid4().hex for name in (f"pfbop{uuid.uuid4().hex[:10]}", f"pfbha{uuid.uuid4().hex[:10]}")}
+    page_only, with_hasync = users
+    orig_nextuid = helpers.config_get(vm, "system/nextuid")
+    created: list[str] = []
+    repoint = {
+        "varsynconchanges": "manual",
+        "varsynctimeout": "150",
+        "syncscope": "all",
+        "varsyncprotocol-0": "https",
+        "varsyncipaddress-0": other_host,
+        "varsyncport-0": "443",
+        "varsyncusername-0": "syncer",
+        "varsyncpassword-0": secret,
+        "varsyncdestinenable-0": "on",
+    }
+    _seed_sync(vm)
+    try:
+        _seed_row(
+            vm,
+            0,
+            {
+                "varsyncprotocol": "https",
+                "varsyncipaddress": stored_host,
+                "varsyncport": "443",
+                "varsyncusername": "syncer",
+                "varsyncpassword": secret,
+                "varsyncdestinenable": "on",
+            },
+        )
+        # Before: the administrator's render carries the stored value, so its absence below is not vacuous.
+        admin_page = webui.get(SYNC_PAGE).text
+        assert secret in admin_page, "setup: the admin render of the seeded target lacks its password"
+        assert SYNC_SAVE_NOTICE not in admin_page, "the admin render must not carry the save-privilege notice"
+
+        # Recorded before the call: a half-made user (config written, OS account not) is still removed.
+        created.append(page_only)
+        _create_scoped_user(vm, page_only, users[page_only])
+        scoped = _scoped_webui(deployed_vm, webgui_protocol, page_only, users[page_only])
+
+        page = scoped.get(SYNC_PAGE)
+        assert page.status_code == 200, f"scoped operator GET {SYNC_PAGE} -> HTTP {page.status_code}"
+        assert stored_host in page.text, "the scoped operator's render must still list the stored target"
+        assert secret not in page.text, "the scoped operator's render must not carry the stored target password"
+        assert SYNC_SAVE_NOTICE in page.text, "the scoped operator's render must name the privilege that lets them save"
+
+        body = _post_sync(scoped, repoint)
+        assert SYNC_SAVE_REFUSED in body, "the refused save must show the privilege input error"
+        assert helpers.config_get(vm, _row_path(0, "varsyncipaddress")) == stored_host, (
+            f"the scoped operator's save repointed the target: "
+            f"{helpers.config_get(vm, _row_path(0, 'varsyncipaddress'))!r} (expected {stored_host!r})"
+        )
+        assert helpers.config_get(vm, CFG_SYNC_SCOPE) == "policy", (
+            f"the scoped operator's save changed the scope: {helpers.config_get(vm, CFG_SYNC_SCOPE)!r}"
+        )
+        assert helpers.config_get(vm, _row_path(0, "varsyncpassword")) == secret, "the stored password changed"
+
+        created.append(with_hasync)
+        _create_scoped_user(vm, with_hasync, users[with_hasync], extra_privs=("page-system-hasync",))
+        allowed = _scoped_webui(deployed_vm, webgui_protocol, with_hasync, users[with_hasync])
+
+        assert SYNC_SAVE_NOTICE not in allowed.get(SYNC_PAGE).text, (
+            "a user holding the HA Sync privilege gets no notice"
+        )
+        body = _post_sync(allowed, repoint)
+        assert SYNC_SAVE_REFUSED not in body, "a user holding the HA Sync privilege must be able to save"
+        assert helpers.config_get(vm, _row_path(0, "varsyncipaddress")) == other_host, (
+            f"the HA Sync user's save did not store the target: "
+            f"{helpers.config_get(vm, _row_path(0, 'varsyncipaddress'))!r} (expected {other_host!r})"
+        )
+        assert helpers.config_get(vm, CFG_SYNC_SCOPE) == "all", (
+            f"the HA Sync user's save did not store the scope: {helpers.config_get(vm, CFG_SYNC_SCOPE)!r}"
+        )
+    finally:
+        _seed_sync(vm)
+        for name in reversed(created):
+            _delete_scoped_user(vm, name, orig_nextuid)
