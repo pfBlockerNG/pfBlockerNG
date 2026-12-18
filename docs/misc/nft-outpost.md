@@ -41,6 +41,8 @@ the names the pfSense Outpost gives its pf tables and the platform declares.
 | Operation | What it does |
 | --------- | ------------ |
 | `counts` | Answers, per family, the entries of the set's file (0 without one) and whether nft holds the set (`nft -t list set`). A listing that fails for another reason than a missing set or table is an error. |
+| `counters` | Answers the packets and bytes of the named counters `crowdsec_v4` and `crowdsec_v6`, per family, a missing one as 0 ([Counters](#counters)). |
+| `set-counters` | Answers the packets and bytes of the named counter of each `pfB_` set, by the set's name ([Counters](#counters)). Only this Outpost serves it. |
 | `ensure <family>` | Makes the set's file, empty, when there is none; it keeps an existing one and runs no `nft`. |
 | `flush <family>` | Empties the file and refills the set empty. |
 | `replace <family> <size>` | Replaces the file with the list on fd 0, sorted and unique, and refills the set whole. |
@@ -79,13 +81,36 @@ request it gave up on changed; when the bouncer stopped, the flush Core sends ne
 
 Refused for now, each in the form Core reads its answer in:
 
-- `tables counters`, with `refused: no tables operation is named ...`;
 - `apply` without `--core-socket`, `settings`, `maintenance`, `metrics`, `counters` and any other program job, with an
   `Outcome` of exit 126 and an error starting with `refused:`;
 - listener and platform requests, with an answer whose error starts with `refused:`.
 
 A `hook` job is skipped: `Outcome{Exit: 126, Skipped: "hooks do not run on this platform"}`, which Core logs. An
 Outpost holding only `CAP_NET_ADMIN` runs no administrator's script.
+
+## Counters
+
+`tables counters` and `tables set-counters` read the nftables counters that the platform's rules count the blocked packets in (issue #4943,
+slice 5h-1). The platform declares them: for each set, one named counter with the set's name in the same table, which the rule that blocks by the set
+refers to.
+
+```text
+counter pfB_Abuse_v4 { }
+ip saddr @pfB_Abuse_v4 counter name "pfB_Abuse_v4" drop
+```
+
+- **One read:** each request runs `nft -j list counters table inet andaru` once and lists no set, so its cost grows with
+  the number of counters, not with the sets' entries. It takes no set lock and changes nothing: no counter is reset.
+- **`counters`** answers as on pfSense, in `counters`: both families, each with the packets and bytes of `crowdsec_v4` or `crowdsec_v6`. A
+  missing counter is 0, as a family without a rule is on pfSense.
+- **`set-counters`** answers in `setCounters` the counter of every set that Core can name: `pfB_`, 1 to 24 letters, digits or underscores, then
+  `_v4` or `_v6`, the aggregates included. A set without a counter is left out, and so is `setCounters` when there is none. The CrowdSec sets are in `counters` alone.
+- **Any other counter** of the table is left out.
+- **No table** is no counter: the platform's filter is not loaded.
+- **A failure is an error, never a 0:** `nft` that fails for another reason, and output that does not read whole.
+- **Values** are unsigned 64-bit numbers. `nft` 1.1.3 prints one of 2^63 or more as a negative number, which the Outpost turns back.
+- **Resets:** a counter keeps its value when a set is refilled, and when the platform declares the table again over the existing one. It starts
+  again from the value that the platform declares, 0, when the platform deletes the table and declares it again. Whoever reads the counters takes a lower value for a reset, as Core's CrowdSec bouncer does.
 
 ## Ending connections
 
@@ -357,6 +382,7 @@ read-only, so the platform can take it the same way whoever created it.
 ## What the platform must do
 
 - Declare `crowdsec_v4`, `crowdsec_v6` and the `pfB_*` sets with `flags interval; auto-merge`.
+- Declare a named counter with the name of each of these sets, and refer to it in the rule that blocks by the set ([Counters](#counters)).
 - Fill each set from its file whenever it declares it or loads the table, under the lock. A missing or unreadable file
   fills the set empty.
 - `counts` reads the entries from the files, not from the kernel. A set changed outside this contract, such as one an
