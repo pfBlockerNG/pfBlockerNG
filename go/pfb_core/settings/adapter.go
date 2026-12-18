@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -102,7 +104,7 @@ func (a *AdapterBackend) Read(ctx context.Context) (Stored, error) {
 
 func (a *AdapterBackend) Write(ctx context.Context, expected uint64, values map[string]map[string]any, renamed Renamed) (uint64, error) {
 	r, err := a.call(ctx, cmp.Or(a.WriteTimeout, writeTimeout),
-		request{Version: protocolVersion, Op: "write", ExpectedRevision: &expected, Settings: values, Renamed: renamed})
+		request{Version: protocolVersion, Op: "write", ExpectedRevision: &expected, Settings: withoutKillOptions(values), Renamed: renamed})
 	if err == nil && r.Revision == 0 {
 		err = backendErr("the reply has no revision")
 	}
@@ -110,6 +112,36 @@ func (a *AdapterBackend) Write(ctx context.Context, expected uint64, values map[
 		return 0, err
 	}
 	return r.Revision, nil
+}
+
+// withoutKillOptions is values without the Kill States options that are at their defaults: pfSense's adapter has neither, and
+// refuses a write that names a field it does not know. One that is set goes out, so its refusal tells that pfSense has none.
+func withoutKillOptions(values map[string]map[string]any) map[string]map[string]any {
+	out := maps.Clone(values)
+	if p := out["policy/ip"]; p["killStates"] == false {
+		out["policy/ip"] = without(p, "killStates")
+	}
+	for _, id := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/geoip"} {
+		groups, ok := out[id]["groups"].([]any)
+		if !ok {
+			continue
+		}
+		kept := slices.Clone(groups)
+		for i, g := range kept {
+			if group, _ := g.(map[string]any); group["statesRemoval"] == true {
+				kept[i] = without(group, "statesRemoval")
+			}
+		}
+		out[id] = maps.Clone(out[id])
+		out[id]["groups"] = kept
+	}
+	return out
+}
+
+func without(m map[string]any, key string) map[string]any {
+	m = maps.Clone(m)
+	delete(m, key)
+	return m
 }
 
 // AdapterNotifier is the pfSense notification driver: the same adapter program as AdapterBackend, asked to notify, files the

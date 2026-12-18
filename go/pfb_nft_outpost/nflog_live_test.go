@@ -257,7 +257,7 @@ func knock(t *testing.T, e firewall.Event, options string) {
 	}
 }
 
-func loopbackUp(t *testing.T) {
+func loopbackUp(t testing.TB) {
 	t.Helper()
 	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {

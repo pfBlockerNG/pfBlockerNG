@@ -46,6 +46,7 @@ the names the pfSense Outpost gives its pf tables and the platform declares.
 | `replace <family> <size>` | Replaces the file with the list on fd 0, sorted and unique, and refills the set whole. |
 | `patch <family> <size>` | Deletes the list's `-` lines from the file and adds its `+` lines (a line both deleted and added stays, as on pfSense), then refills the set whole from the merged file. |
 | `kill <size>` | Ends the connections that the addresses of the list on fd 0 have ([Ending connections](#ending-connections)). It changes no set and no file. |
+| `kill-listed <size>` | Ends the connections of the addresses in the sets that the list on fd 0 names ([Kill States after an Update](#kill-states-after-an-update)). It changes no set and no file. Only this Outpost serves it. |
 
 Every change of a set's members (`flush`, `replace`, `patch`) refills the set whole:
 
@@ -110,6 +111,49 @@ the address. Those rules are the platform's.
 
 The kernel needs the modules `nf_conntrack` and `nf_conntrack_netlink`. It loads the second by itself on the first request when it may load
 modules; without it the request fails with `invalid argument`.
+
+## Kill States after an Update
+
+With `killStates` of [`policy/ip`](core-api-protocol.md#projection-policyip) on, Core asks for `tables kill-listed` after each Update whose apply loaded
+sets (issue #4931). It ends every open connection of a listed address, also one that the direction of the list's rule let
+through. Each line of the list on fd 0 is one of:
+
+- `set <id>`, a firewall set by its resource id, such as `set ip-set/Abuse/ipv4`;
+- `exempt <address or prefix>`, whose addresses end no connection.
+
+Any other line refuses the whole request before the kernel is asked anything.
+
+- **Which sets Core names:** the `ip-set` resources with a Deny action that the apply was asked to load and whose list has `statesRemoval` on. A
+  set of a Permit, Match or Alias action and an aggregate are never among them. An Update of the DNSBL side alone names DNSBLIP's sets at most.
+  DNSBLIP has no `statesRemoval`, as on pfSense: with a Deny action its loaded sets are always among them.
+- **Which addresses count as listed:** those in the sets' files, so what was loaded last, without the addresses a temporary unlock took out. The
+  direction of the list's rule does not matter.
+- **What is exempt:** the networks of the host's own interfaces, which the Outpost reads itself (of an interface with a prefix length of 0, the address
+  alone), and what Core names: the unspecified, private, shared (`100.64.0.0/10`), loopback, link-local, multicast and reserved ranges, the suppression
+  lists, and the custom list of each Permit group as the last Update parsed it. A GeoIP list of the administrator's own country also lists the LAN's
+  public IPv6 addresses, whose connections to unlisted addresses therefore go on. The cost: a listed host in the WAN's own network keeps its connections.
+- **What is ended:** the Outpost reads the connection tracking table for the four addresses of each entry and tests each address once. When some are
+  listed and not exempt, it ends their connections as `kill` does, whatever the other addresses of each are. That reads the table a second time, so a
+  connection that such an address made meanwhile ends too. An incomplete read and the bounds are those of `kill`.
+- **The answer** has the number of connections ended, `ended`, also beside an error. A set whose file is missing or does not read is
+  named in the error, and the other sets are still tested.
+- **Its queue** is that of the other `tables` requests, so a request of the CrowdSec bouncer waits for it.
+
+Core writes the number, or the failure, to the Update's log. Beside a failure it writes the number of the Outpost's answer, or that the number is not
+known when no answer came. A failure does not fail the Update, and the next Update that loads sets tests them
+all again. An Update whose apply was deferred, failed or only recorded pending work asks for nothing, nor does one while pfBlockerNG is off.
+
+How it differs from pfSense's Kill States (`pfb_remove_states()`):
+
+- It tests all four addresses of a connection, on every interface. pfSense tests one address of each state, on the interfaces that have pfBlockerNG rules.
+- It follows a list's action, not the firewall's rules: an alias that an administrator's own rule blocks is not tested.
+- The DNS servers of the system are not exempt: nothing names them to Core or to this Outpost. Put a listed one that is in use on a suppression list.
+- The network of every interface is exempt, also that of an IPv4 WAN whose address comes from DHCP. pfSense exempts the static IPv4 networks and all IPv6
+  ones.
+- Aliases, port forward targets, the sources of 1:1 NAT and networks behind another router of the LAN are not exempt beyond the ranges above: a
+  listed public address in one of them ends its connections. Such networks belong on a suppression list.
+- In a Permit custom list, an IPv6 entry without a prefix length exempts that one address (on pfSense, the whole /32 around it), and the last entry
+  is exempt like the others (on pfSense it is lost).
 
 ## The apply job
 
@@ -324,7 +368,9 @@ The unit tests in `go/pfb_nft_outpost` run unprivileged, with a fake `nft` and, 
 the kernel's nftables, NFLOG and connection tracking in a network namespace of its own (the test binary runs itself again under `unshare -n`); it skips,
 saying why, without root, `nft`, `unshare`, or the right to make a network namespace.
 
-`go/pfb_nft_outpost/bench_refill.sh` measures one refill of a 1,000,000-address set and `nft`'s peak memory. It is no
-gate.
+`go/pfb_nft_outpost/bench_refill.sh` measures one refill of a 1,000,000-address set and `nft`'s peak memory, and one `kill-listed` of such a set
+against 200,000 connections. It is no gate.
 
 Ending 10,000 connections out of a table of 200,000 took 0.33 s (Linux 6.12, amd64, 6 CPUs), of which reading the table took about 0.28 s.
+On the same host a `kill-listed` of a 1,000,000-address set against 200,000 connections, 2,000 of which it ended, took 0.9 to 1.1 s, and the process
+peaked at about 49 MiB.

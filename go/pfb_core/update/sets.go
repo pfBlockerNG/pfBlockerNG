@@ -16,6 +16,8 @@ type FirewallSet struct {
 	Action    string   `json:"action"`
 	Direction []string `json:"direction,omitempty"`
 	class     string   // the list class
+	// keepsStates: its list has States Removal off, so Kill States leaves it out
+	keepsStates bool
 }
 
 // firewallSet is the set published as id; an id without an alias (apply.Alias) has no name.
@@ -70,7 +72,9 @@ func claimIDs(groups []ipGroup) (claims []claim, held map[string]bool) {
 			}
 			id, ok := apply.SetID(g.group, g.family)
 			byLoop, taken := builtBy[id]
-			claims = append(claims, claim{i, firewallSet(id, g.family, g.class, g.action), ok, taken, byLoop})
+			set := firewallSet(id, g.family, g.class, g.action)
+			set.keepsStates = g.keepsStates
+			claims = append(claims, claim{i, set, ok, taken, byLoop})
 			if ok && !taken {
 				builtBy[id] = generated
 			}

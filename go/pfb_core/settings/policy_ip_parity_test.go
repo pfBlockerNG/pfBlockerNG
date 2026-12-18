@@ -88,7 +88,7 @@ func TestTheProductionSchemaListsPolicyIpWritableAfterIngestWithTheFixturesField
 	for _, f := range p.Fields {
 		names = append(names, f.Name)
 	}
-	want := []string{"dedup", "aggregate", "max", "maxLimit", "pMax", "pMaxLimit", "dMax", "dMaxLimit", "countryWhitelistAction", "countryBlacklistAction",
+	want := []string{"dedup", "aggregate", "killStates", "max", "maxLimit", "pMax", "pMaxLimit", "dMax", "dMaxLimit", "countryWhitelistAction", "countryBlacklistAction",
 		"countryWhitelist", "etBlock", "etMatch", "suppressionV4", "suppressionV6", "aggregates"}
 	if !slices.Equal(names, want) {
 		t.Errorf("policy/ip fields = %v, want %v", names, want)
@@ -100,7 +100,7 @@ func TestTheFixturesDefaultsAreThePolicyIpProjectionsDefaults(t *testing.T) {
 	for _, f := range productionPolicyIP(t).Fields {
 		have[f.Name] = f.Default
 	}
-	if want := loadPolicyIPFixture(t).Defaults; jsonOf(t, have) != jsonOf(t, want) {
+	if want := loadPolicyIPFixture(t).Defaults; jsonOf(t, adapterFields("policy/ip", have)) != jsonOf(t, want) {
 		t.Errorf("the schema's defaults\n %s\n the fixture's defaults\n %s", jsonOf(t, have), jsonOf(t, want))
 	}
 }
@@ -118,7 +118,7 @@ func TestThePolicyIpProjectionAcceptsAndReadsBackWhatTheAdapterReadsOnEveryFixtu
 			if err != nil {
 				t.Fatal(err)
 			}
-			if jsonOf(t, got) != jsonOf(t, want) {
+			if jsonOf(t, adapterFields("policy/ip", got)) != jsonOf(t, want) {
 				t.Errorf("%s\nread  %s\nwant  %s", c.Description, jsonOf(t, got), jsonOf(t, want))
 			}
 		})

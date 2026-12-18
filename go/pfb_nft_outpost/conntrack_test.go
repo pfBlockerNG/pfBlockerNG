@@ -490,7 +490,7 @@ func TestADatagramCutAnywhereEndsNothing(t *testing.T) {
 		k.dump = func(_ int, seq uint32) []datagram {
 			return []datagram{{b: whole(seq)[:n]}, {b: doneWith(seq, 0, 0)}}
 		}
-		if err := endConnections(t.Context(), k.open, listed); err == nil || !strings.Contains(err.Error(), "incomplete") {
+		if _, err := endConnections(t.Context(), k.open, listed); err == nil || !strings.Contains(err.Error(), "incomplete") {
 			t.Errorf("cut after %d bytes: %v; want the dump incomplete", n, err)
 		}
 		k.deletedAre()
@@ -579,7 +579,7 @@ func TestAKillCutShortIsNoSuccess(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	k.refuse = func([]byte) unix.Errno { cancel(); return 0 }
-	err := endConnections(ctx, k.open, map[netip.Addr]bool{netip.MustParseAddr("198.51.100.7"): true, netip.MustParseAddr("2001:db8:77::7"): true})
+	_, err := endConnections(ctx, k.open, map[netip.Addr]bool{netip.MustParseAddr("198.51.100.7"): true, netip.MustParseAddr("2001:db8:77::7"): true})
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("the kill = %v, want it to say that its time ended", err)
 	}

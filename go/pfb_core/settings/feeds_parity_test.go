@@ -112,7 +112,7 @@ func TestTheFeedProjectionsMatchTodaysPhpOnEveryFixtureCase(t *testing.T) {
 			if !c.Valid || c.Source != "stored" {
 				return
 			}
-			groups, _ := projection(t, get(t, st, c.Projection), c.Projection).Value["groups"].([]any)
+			groups, _ := adapterFields(c.Projection, projection(t, get(t, st, c.Projection), c.Projection).Value)["groups"].([]any)
 			if len(groups) != 1 {
 				t.Fatalf("%s: read %d groups, want 1", c.Projection, len(groups))
 			}

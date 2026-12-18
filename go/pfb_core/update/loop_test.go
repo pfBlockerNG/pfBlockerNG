@@ -165,7 +165,7 @@ func (fx *loopFixture) command() *Command {
 // finishes and has no boundary of its own), then the end of the loop.
 var wantBoundaries = []string{"snapshot", "work-list", "extras", "change-detection", "apply-window", "pre-hook", "dnsbl",
 	"dnsblip", "publish-dnsbl", "geoip-sets", "ip", "recompute", "suppression", "uber", "publish-ip", "apply", "post-hook",
-	"settle", "end"}
+	"settle", "kill-states", "end"}
 
 // WHEN the loop takes its snapshot THEN it reads the adapter once, holds that revision's settings and, for a walk of every
 // feed alone (an apply Update, or a manual Update of both scopes), keeps the pending token as the adapter wrote it, in

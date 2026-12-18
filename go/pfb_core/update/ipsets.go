@@ -84,6 +84,7 @@ type ipList struct {
 type ipGroup struct {
 	group, family, class, action string
 	generated                    bool // a continent or DNSBLIP: its id wins over a configured group's
+	keepsStates                  bool // States Removal is off
 	lists                        []ipList
 }
 
@@ -400,7 +401,7 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 
 // generatedGroup is the group of a set the loop builds itself, without its list.
 func generatedGroup(g GeoSet) ipGroup {
-	return ipGroup{group: g.Group, family: g.Family, class: g.ListClass, action: g.Action, generated: true}
+	return ipGroup{group: g.Group, family: g.Family, class: g.ListClass, action: g.Action, generated: true, keepsStates: g.KeepsStates}
 }
 
 // configuredGroups are the groups of feeds/<family> that build a set, in config order, each with its lists by name: its feed
@@ -410,7 +411,8 @@ func configuredGroups(settings map[string]map[string]any, family string) []ipGro
 	var out []ipGroup
 	suffix := "_" + short(family)
 	for _, group := range rows(settings["feeds/"+family]["groups"]) {
-		g := ipGroup{group: str(group, "name"), family: family, class: str(group, "listClass"), action: str(group, "action")}
+		g := ipGroup{group: str(group, "name"), family: family, class: str(group, "listClass"), action: str(group, "action"),
+			keepsStates: group["statesRemoval"] == false}
 		if g.action == "" || g.action == "Disabled" || !slices.Contains(classes, g.class) {
 			continue
 		}

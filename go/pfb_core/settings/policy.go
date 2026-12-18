@@ -21,6 +21,7 @@ func policyIPProjection() Projection {
 	return Projection{ID: "policy/ip", Fields: []Field{
 		{Name: "dedup", Type: TypeBool, Default: false},
 		{Name: "aggregate", Type: TypeBool, Default: false},
+		{Name: "killStates", Type: TypeBool, Default: false}, // an Update that loaded its sets ends the connections of listed addresses
 		{Name: "max", Type: TypeBool, Default: false},
 		limit("maxLimit"),
 		{Name: "pMax", Type: TypeBool, Default: false},

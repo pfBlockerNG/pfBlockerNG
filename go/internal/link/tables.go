@@ -12,8 +12,9 @@ import (
 	"time"
 )
 
-// Tables is the CrowdSec bouncer's request for the platform's firewall tables (#4303): Args name the operation and its data,
-// a list of addresses travels as the request's fd 0, and the Outpost answers with TablesAnswer instead of an Outcome.
+// Tables is the request for the platform's firewall tables, of the CrowdSec bouncer (#4303) and of an Update's Kill States (#4931):
+// Args name the operation and its data, a list travels as the request's fd 0, and the Outpost answers with TablesAnswer instead of
+// an Outcome.
 const Tables = "tables"
 
 // MaxTableList caps a request's address list: the LAPI body cap the bouncer reads its bans under (crowdsec/lapi.go).
@@ -35,11 +36,12 @@ type RuleCounters struct {
 }
 
 // TablesAnswer is the Outpost's answer to a tables request, keyed by address family ("v4", "v6"); Err is a refused or
-// failed request.
+// failed request. Ended is how many connections a kill-listed ended, a failed one too.
 type TablesAnswer struct {
 	Err      string                  `json:"err,omitempty"`
 	Counts   map[string]TableCount   `json:"counts,omitempty"`
 	Counters map[string]RuleCounters `json:"counters,omitempty"`
+	Ended    int                     `json:"ended,omitempty"`
 }
 
 // WriteTables answers a tables request on its control channel: a's JSON, length first.

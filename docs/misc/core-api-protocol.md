@@ -73,7 +73,7 @@ by its name.
 and connects to the Unix `SOCK_SEQPACKET` socket at the absolute `PATH`, on which the Outpost listens. pfSense does not use it. The
 messages, the jobs and their rules are the same, except for the [listeners](#listeners), which Core then binds itself. On a Linux
 platform with nftables the Outpost is `go/pfb_nft_outpost`, which serves the CrowdSec `tables` operations but
-`counters` for now, the `iphole` job, and the `apply` job, which it carries out on its set files with this API's `GetResources`,
+`counters` for now, the `kill-listed` operation of an Update's Kill States, the `iphole` job, and the `apply` job, which it carries out on its set files with this API's `GetResources`,
 `GetResourceBody` and `SaveDNSBLStats` ([its flags, the requests it serves and the set-file contract](nft-outpost.md)).
 
 - **Connections:** Core makes one for each request, closes it as soon as the request is sent or answered, and leaves what the request
@@ -579,6 +579,7 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 | `suppressionCidr` (IPv4) | int 0 to 32 (0: off), `0` |
 | `whoisConvert` (IP) | bool, `false` |
 | `listClass` (IP, derived) | enum `none` `deny` `permit` `match` `native`, `none` |
+| `statesRemoval` (IP) | bool, `true`: States Removal, the list's part in [`killStates`](#projection-policyip); pfSense's adapter has none |
 | `feeds` | list keyed by `header`, `[]` |
 
 | Feed field | Type, default |
@@ -759,6 +760,7 @@ the write validation and the merge, and Core's schema (`go/pfb_core/settings/pol
 |---|---|---|
 | `dedup` | bool, `false` | ip `enable_dup` is `on`, any case (`$pfb['dup']`) |
 | `aggregate` | bool, `false` | ip `enable_agg` (`$pfb['agg']`) |
+| `killStates` | bool, `false` | none: pfSense's adapter has no such field |
 | `max` | bool, `false` | Reputation `enable_rep` (`$pfb['rep']`) |
 | `maxLimit` | int 0 to 50 (0: none), `0` | Reputation `p24_max_var`: plain decimal digits 1 to 50 as typed, else 0 |
 | `pMax` | bool, `false` | Reputation `enable_pdup` (`$pfb['prep']`) |
@@ -773,6 +775,10 @@ the write validation and the merge, and Core's schema (`go/pfb_core/settings/pol
 | `suppressionV6` | list keyed by `cidr`, `[]`; item `{cidr: string}` | ip `v6suppression` (base64 text area) |
 | `aggregates` (derived) | list keyed by `class`, `[]`; item `{class: string}`, `deny` `permit` `match` `native` | General `pfb_agg_types` (CSV), the Uber aggregate selection (ADR-11) as `pfb_global()` reads it (`pfb_agg_types()`): each type once, in `PFB_AGGREGATE_TYPES` order, lower-cased |
 
+- **Kill States** (issue #4931). With `killStates` on, Core ends the open connections of listed addresses after each Update that loaded sets, but for
+  the lists whose `statesRemoval` is off ([how, and the differences from pfSense](nft-outpost.md#kill-states-after-an-update)). pfSense does this in its
+  own apply and from its own configuration, so its adapter answers neither field, which then have their defaults. It refuses a field it does not know,
+  so Core's write leaves out each of the two that is at its default, and a write that sets one is refused whole with nothing changed.
 - **Limits.** A value that is no plain decimal 1 to 50 (`abc`, `-5`, `1e1`, `8.5`, `51`, `5,10`, `05`, a leading space, an array)
   reads as 0. Today's PHP passes on as typed to the shell script any value of the characters `[a-zA-Z0-9,_-]` (`abc`, `-5`,
   `1e1`, `51`, `05`, `5,10`) and treats `8.5`, a leading space, an empty value, `0` and an array as unset (`x`); Core reads a
@@ -818,6 +824,7 @@ projects the defaults.
 | `name` (key) | enum of the nine | |
 | `action` | enum of the IP group actions (see above), `Disabled` | `action`; one the apply pass skips (not an IP action, an array, missing) reads `Disabled` |
 | `listClass` (derived) | enum `none` `deny` `permit` `match` `native`, `none` | from `action`, `autoaddrnot_in` and `autoaddrnot_out`, as for an IP group |
+| `statesRemoval` | bool, `true` | none, as for an IP group |
 | `countriesV4`, `countriesV6` | list keyed by `code`, `[]`; item `{code: string}` matching `(A[12]_)?[A-Z][A-Z0-9](_rep)?` | `countries4`, `countries6`: a CSV of the codes the page stores (`US`, `US_rep`, `A1`, `A2`, `A1_US_rep`) |
 
 - **Country lists.** Today's PHP splits the CSV on `,` and names a file `{ccdir}/{token}_v4.txt` after each token with no check.
@@ -1652,6 +1659,8 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   day `failuresDay`). The Blacklist providers' `.update` markers and `geoip.update` are consumed only
   once the settle succeeded, `geoip.update` only when no geoip-format feed failed or was out of scope. The first loop run
   moves the PHP pass's DNSBL downloads from `dnsblorig` into `dnsbl` under `dbDir` (`update/dnsblorig.go`).
+  The last stage, after the settle, is Kill States (`killStates` of [`policy/ip`](#projection-policyip)): it asks the Outpost to end the
+  connections of listed addresses, waits for at most two minutes under the Update lock, and fails no Update.
 - **Lock.** In loop mode the worker itself holds the Update lock, and no process it starts inherits it, with two exceptions on
   purpose: the apply's holder (`--update-hold`) while the apply runs, and each hook's stand-in ("Outpost jobs"), which keeps it
   until the hook's own process exits, so a worker killed during a hook admits no next Update while the hook still runs. The

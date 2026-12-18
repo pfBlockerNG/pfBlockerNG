@@ -106,7 +106,7 @@ func TestTheProductionSchemaListsFeedsGeoipWritableAfterPolicyIpWithTheFixturesF
 	for _, f := range p.Fields[0].Items {
 		names = append(names, f.Name)
 	}
-	if want := []string{"name", "action", "listClass", "countriesV4", "countriesV6"}; !slices.Equal(names, want) {
+	if want := []string{"name", "action", "listClass", "statesRemoval", "countriesV4", "countriesV6"}; !slices.Equal(names, want) {
 		t.Errorf("a continent group's fields = %v, want %v", names, want)
 	}
 }
@@ -117,7 +117,7 @@ func TestTheFixturesDefaultsAreTheFeedsGeoipProjectionsDefaults(t *testing.T) {
 	for _, f := range productionFeedsGeoip(t).Fields {
 		have[f.Name] = f.Default
 	}
-	if want := map[string]any{"groups": doc.valueOver(nil)["groups"]}; jsonOf(t, have) != jsonOf(t, want) {
+	if want := map[string]any{"groups": doc.valueOver(nil)["groups"]}; jsonOf(t, adapterFields("feeds/geoip", have)) != jsonOf(t, want) {
 		t.Errorf("the schema's defaults\n %s\n the fixture's defaults\n %s", jsonOf(t, have), jsonOf(t, want))
 	}
 }
@@ -135,7 +135,7 @@ func TestTheFeedsGeoipProjectionAcceptsAndReadsBackWhatTheAdapterReadsOnEveryFix
 			if err != nil {
 				t.Fatal(err)
 			}
-			if jsonOf(t, got) != jsonOf(t, want) {
+			if jsonOf(t, adapterFields("feeds/geoip", got)) != jsonOf(t, want) {
 				t.Errorf("%s\nread  %s\nwant  %s", c.Description, jsonOf(t, got), jsonOf(t, want))
 			}
 		})
