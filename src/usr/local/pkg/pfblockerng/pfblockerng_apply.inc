@@ -3308,6 +3308,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				}		// valid feeds:[] manifest + empty rawdir
 				unlink_if_exists($pfb['unbound_py_count']);
 				unlink_if_exists($pfb['unbound_py_regex_count']);		// ADR-07
+				unlink_if_exists($pfb['unbound_py_resident_count']);
 			}
 		}
 		else {

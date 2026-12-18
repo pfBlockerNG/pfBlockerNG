@@ -877,18 +877,72 @@ def _build_swap_snapshot() -> Snapshot | None:
         psl_feed_private_policy=str(pfb.get("psl_feed_private_policy", "honor")),
         psl_feed_icann_policy=str(pfb.get("psl_feed_icann_policy", "honor")),
         builtin_log_flag=build_result.builtin_log_flag,
+        top1m_count=build_result.top1m_count,
     )
+
+
+def _psl_rule_count(rules: PslRules) -> int:
+    """How many PSL rules ``rules`` holds, both sections and every syntax."""
+    return (
+        len(rules.icann_exact)
+        + len(rules.icann_wildcard)
+        + len(rules.icann_exception)
+        + len(rules.private_exact)
+        + len(rules.private_wildcard)
+        + len(rules.private_exception)
+    )
+
+
+def _snapshot_resident_entries(snap: Snapshot) -> int:
+    """The entries ``snap`` keeps resident beside its feed lists -- the whitelist (user
+    whitelist and unlock), the HSTS list, the PSL rules and the TOP1M names. The module emits it as
+    ``pfb_py_resident_count`` for PHP's pre-flip gate."""
+    return len(snap.white_db) + len(snap.hsts_db) + _psl_rule_count(snap.psl_rules) + snap.top1m_count
+
+
+def _psl_authority_enabled() -> bool:
+    """Does the build read the PSL authority? Any PSL gate on: TLD Wildcard, TLD Allow, or a feed
+    PSL policy other than ``honor``."""
+    return bool(
+        pfb.get("python_tld_wildcard", False)
+        or pfb.get("tld_allow", False)
+        or str(pfb.get("psl_feed_private_policy", "honor")) != "honor"
+        or str(pfb.get("psl_feed_icann_policy", "honor")) != "honor"
+    )
+
+
+def _reload_resident_files() -> list[str]:
+    """The shipped files the next build reads besides the manifest -- the HSTS list while HSTS is
+    on and the file is there (the build skips a missing one), and the PSL authority while the build
+    reads it (``_psl_authority_enabled``). PHP's ``pfb_unbound_py_resident_files()`` reads the same
+    switches from the ini."""
+    files = []
+    hsts = pfb.get("pfb_py_hsts", "")
+    if pfb.get("python_hsts") and hsts and os.path.isfile(hsts):
+        files.append(hsts)
+    if _psl_authority_enabled():
+        files.append(pfb.get("pfb_py_psl", ""))
+    return files
+
+
+def _reload_abp_line_is_built(line: str) -> bool:
+    """Is ``line`` (stripped) charged as an ABP rule? Any captured line (``_dnsbl_is_abp_rule_line``)
+    except element hiding, which ``parse_abp()`` drops. A rule whose ``$`` options the build drops
+    is still charged as one: an over-charge of 508 B a line, against a parser twin. Mirrored by
+    PHP's ``pfb_unbound_py_abp_line_is_built()``."""
+    return _dnsbl_is_abp_rule_line(line) and not any(marker in line for marker in _DNSBL_ELEMENT_HIDING_MARKERS)
 
 
 def _reload_incoming_bytes(manifest_path: str) -> int | None:
     """What the next build reads, charged as PHP's ``pfb_unbound_py_incoming_bytes()`` charges
-    it: every raw file the manifest names (each file once) and the TOP1M sidecar when it is on,
-    each at its line charges or its size in bytes, whichever is larger. A line is charged
-    ``RELOAD_BYTES_PER_ABP_LINE`` when it is an ABP rule line, else ``RELOAD_BYTES_PER_ENTRY``;
-    an unterminated last line is a line, and a line longer than ``RELOAD_LINE_CLASSIFY_BYTES``
-    is not classified. An inline TOP1M list costs ``RELOAD_BYTES_PER_ENTRY`` per name. ``None``
-    when the manifest or a file cannot be read; the build then fails closed on the same
-    manifest.
+    it: every raw file the manifest names (each file once), the TOP1M sidecar when it is on and
+    the HSTS and PSL files (``_reload_resident_files``), each at its line charges or its size in
+    bytes, whichever is larger; plus the manifest's whitelist and unlock entries. A line is charged
+    ``RELOAD_BYTES_PER_ABP_LINE`` when ``_reload_abp_line_is_built`` says it is charged as an ABP
+    rule, else ``RELOAD_BYTES_PER_ENTRY``; an unterminated last line is
+    a line, and a line longer than ``RELOAD_LINE_CLASSIFY_BYTES`` is not classified. An inline
+    TOP1M list costs ``RELOAD_BYTES_PER_ENTRY`` per name. ``None`` when the manifest or a file
+    cannot be read; the build then fails closed on the same manifest.
 
     Known limit: a name listed by several feeds is charged once per file, though the build keeps
     it once, so overlapping feeds are over-charged. The swap gate may over-charge, since its
@@ -900,6 +954,7 @@ def _reload_incoming_bytes(manifest_path: str) -> int | None:
         base_dir = os.path.dirname(os.path.abspath(manifest_path))
         _dnsbl_validate_manifest_raws(manifest, base_dir)
         paths = {os.path.join(base_dir, row["raw"]) for row in manifest["feeds"]}
+        paths.update(_reload_resident_files())
         config = manifest["config"]
         charged = 0
         if config.get("top1m_enabled") is True:
@@ -907,6 +962,10 @@ def _reload_incoming_bytes(manifest_path: str) -> int | None:
                 charged += len(config["top1m_list"]) * RELOAD_BYTES_PER_ENTRY
             else:
                 paths.add(os.path.join(base_dir, "pfb_py_top1m.txt"))
+        # The validator above holds both to lists of strings when present.
+        charged += (
+            len(config.get("user_whitelist") or ()) + len(config.get("user_unlock") or ())
+        ) * RELOAD_BYTES_PER_ENTRY
         for path in paths:
             lines = size = 0
             at_start = True
@@ -915,7 +974,7 @@ def _reload_incoming_bytes(manifest_path: str) -> int | None:
                     size += len(piece)
                     if at_start:
                         whole = piece.endswith(b"\n") or len(piece) < RELOAD_LINE_CLASSIFY_BYTES
-                        abp = whole and _dnsbl_is_abp_rule_line(piece.strip().decode("utf-8", "replace"))
+                        abp = whole and _reload_abp_line_is_built(piece.strip().decode("utf-8", "replace"))
                         lines += RELOAD_BYTES_PER_ABP_LINE if abp else RELOAD_BYTES_PER_ENTRY
                     at_start = piece.endswith(b"\n")
             charged += max(lines, size)
@@ -927,9 +986,9 @@ def _reload_incoming_bytes(manifest_path: str) -> int | None:
 def _reload_run_swap(builder: Callable[[], Snapshot | None]) -> bool:
     """Run ONE RAM-gated rebuild_and_swap() for the watcher (off the query threads).
 
-    Projects the build's transient as the live snapshot plus the lists about to be built
-    (the live set again when the manifest cannot be read), the projection PHP's
-    pre-flip gate uses, and consults the RAM gate FIRST; if the box cannot fit it, DECLINE
+    Projects the build's transient as the live snapshot (its feed lists, regex and resident maps)
+    plus the lists about to be built (the live set again when the manifest cannot be read), the
+    projection PHP's pre-flip gate uses, and consults the RAM gate FIRST; if the box cannot fit it, DECLINE
     fail-closed -- the old snapshot stays live. Otherwise delegate to the fail-closed
     rebuild_and_swap (default emit_counts=True so the UI counts refresh without a restart).
 
@@ -937,7 +996,7 @@ def _reload_run_swap(builder: Callable[[], Snapshot | None]) -> bool:
     the applied-generation marker); ``False`` on a RAM decline OR a failed/empty build
     (the marker is NOT advanced; PHP's wait ends with the swap still in flight)."""
     snap = _snapshot
-    entry_count = snap.counts + snap.regex_count if snap is not None else 0
+    entry_count = snap.counts + snap.regex_count + _snapshot_resident_entries(snap) if snap is not None else 0
     incoming = _reload_incoming_bytes(pfb.get("pfb_py_sources", ""))
     if incoming is None:
         incoming = entry_count * RELOAD_BYTES_PER_ENTRY
@@ -1828,6 +1887,8 @@ def init_standard(id: int, env: module_env) -> bool:
     pfb["pfb_py_count"] = "pfb_py_count"
     # ADR-07: admitted feed + user regex count consumed by sync_package_pfblockerng().
     pfb["pfb_py_regex_count"] = "pfb_py_regex_count"
+    # The resident maps' entry total (whitelist, HSTS, PSL, TOP1M) for PHP's RAM gate.
+    pfb["pfb_py_resident_count"] = "pfb_py_resident_count"
     # ADR-48 (issue #789): the per-entry reject tally artifact (BuildResult.rejects,
     # a JSON array of nonzero-total {feed, group, shape, wire_cap} rows) -- PHP reads
     # it after a DNSBL run and emits the canonical stage=entries line. Chroot-relative
@@ -2091,6 +2152,7 @@ def init_standard(id: int, env: module_env) -> bool:
             # the loud ledger entry opened below signals the failure instead.
             dnsbl_built = False
             psl_rules = PslRules()
+            top1m_count = 0
             builtin_log_flag = "0"
             build_result = dnsbl_build_from_manifest(pfb["pfb_py_sources"])
             if build_result is not None:
@@ -2101,6 +2163,7 @@ def init_standard(id: int, env: module_env) -> bool:
                 feedGroupIndexDB = build_result.feed_group_index_db
                 whiteDB = build_result.white_db
                 psl_rules = build_result.psl_rules
+                top1m_count = build_result.top1m_count
                 builtin_log_flag = build_result.builtin_log_flag
 
                 # ADR-07: load the feed block-regex into regexDB and the @@/re/ allow-regex
@@ -2150,6 +2213,11 @@ def init_standard(id: int, env: module_env) -> bool:
             dnsbl_emit_count(
                 pfb["pfb_py_regex_count"],
                 len(regexDB) + len(allowRegexDB) + len(userRegexDB) + len(userAllowRegexDB),
+            )
+            # And the resident maps' entry total, for PHP's pre-flip RAM gate.
+            dnsbl_emit_count(
+                pfb["pfb_py_resident_count"],
+                len(whiteDB) + len(hstsDB) + _psl_rule_count(psl_rules) + top1m_count,
             )
 
             # Validate SQLite3 database connections. A False validate (issue #900)
@@ -2229,6 +2297,7 @@ def init_standard(id: int, env: module_env) -> bool:
             counts=len(dataDB) + len(zoneDB),
             regex_count=len(regexDB) + len(allowRegexDB) + len(userRegexDB) + len(userAllowRegexDB),
             psl_rules=psl_rules,
+            top1m_count=top1m_count,
             tld_allow_roots=_selected_tld_roots(pfb.get("tld_allow_list", ())),
             psl_include_private=bool(pfb.get("psl_include_private", True)),
             psl_allow_private=bool(pfb.get("psl_allow_private", False)),
@@ -4692,6 +4761,8 @@ class BuildResult:
     # issue #3291: the effective global DNSBL mechanism's Python logging flag for
     # built-in blocks (TLD Allow/IDN/regex); issue #3539: "0" (Null Blocking, logged) is the fail-safe.
     builtin_log_flag: str = "0"
+    # The TOP1M names the build keeps resident: an entry of a Group that ticks TOP1M Whitelist holds them.
+    top1m_count: int = 0
 
 
 # issue #1074: every built Snapshot gets a unique, monotonically-advancing generation
@@ -4771,6 +4842,8 @@ class Snapshot:
     # issue #3291: the effective global DNSBL mechanism's Python logging flag for
     # built-in blocks (TLD Allow/IDN/regex); issue #3539: "0" (Null Blocking, logged) is the fail-safe.
     builtin_log_flag: str = "0"
+    # The TOP1M names this snapshot keeps resident (BuildResult.top1m_count).
+    top1m_count: int = 0
     # issue #1074: identity of this snapshot for decisionDB memo stamping; auto-assigned,
     # never passed by builders.
     gen: int = field(default_factory=lambda: next(_snapshot_gen))
@@ -6169,7 +6242,13 @@ def build(
         prior = zone_db.get(key)
         zone_top1m[key] = prior if prior is not None and key not in zone_top1m else zone_top1m.get(key)
 
+    # Whether an entry holds the TOP1M names (a filtered zone key, or a '.host^' apex payload that
+    # carries its filter): only then do they stay resident once the build returns.
+    top1m_held = False
+
     def apex_writer(key: str) -> dict[str, Any] | None:
+        nonlocal top1m_held
+
         # The payload that blocks zone ``key`` itself before the next write, carrying its TOP1M
         # filter (the end-of-build pass below marks only the key's last writer), or None.
         def blocker(entry: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -6181,6 +6260,7 @@ def build(
         # the '.host^' that holds it.
         if writer is None or key not in zone_top1m or writer is not zone_db.get(key):
             return writer
+        top1m_held = True
         return {**writer, "top1m": top1m, "top1m_fallback": blocker(zone_top1m[key])}
 
     def index_for(feed: str, group: str) -> int:
@@ -6482,6 +6562,7 @@ def build(
         rejects=rejects,
         psl_rules=psl_rules,
         builtin_log_flag=builtin_log_flag,
+        top1m_count=len(top1m) if top1m_held or zone_top1m else 0,
     )
 
 
@@ -6736,15 +6817,7 @@ def _dnsbl_config_from_manifest(manifest: dict[str, Any], base_dir: str) -> dict
     private_policy = str(pfb.get("psl_feed_private_policy", "honor"))
     icann_policy = str(pfb.get("psl_feed_icann_policy", "honor"))
     psl_path = pfb.get("pfb_py_psl", "")
-    psl_rules = _load_psl_authority(
-        psl_path,
-        enabled=bool(
-            pfb.get("python_tld_wildcard", False)
-            or pfb.get("tld_allow", False)
-            or private_policy != "honor"
-            or icann_policy != "honor"
-        ),
-    )
+    psl_rules = _load_psl_authority(psl_path, enabled=_psl_authority_enabled())
 
     # ADR-07: the static-cap flag reaches build() via the ini-derived pfb setting
     # (the cap setting lives in pfb_unbound.ini MAIN, not the manifest); a manifest
@@ -6995,6 +7068,11 @@ def rebuild_and_swap(build_snapshot: Callable[[], Snapshot | None], *, emit_coun
     if emit_counts:
         dnsbl_emit_count(pfb["pfb_py_count"], new_snapshot.counts)
         dnsbl_emit_count(pfb["pfb_py_regex_count"], new_snapshot.regex_count)
+        # The resident maps, for PHP's pre-flip RAM gate. ``.get()``: unit tests
+        # build a bare ``pfb`` without this key.
+        resident_count_path = pfb.get("pfb_py_resident_count")
+        if resident_count_path:
+            dnsbl_emit_count(resident_count_path, _snapshot_resident_entries(new_snapshot))
         # ADR-48 (issue #789): re-emit the reject-stats artifact from the new
         # snapshot on a no-restart swap too, exactly like the UI counts above.
         # ``.get()`` (not a bare index): unit tests build a bare ``pfb`` dict

@@ -319,6 +319,7 @@ $pfb['unbound_py_count']= '/var/unbound/pfb_py_count';
 $pfb['unbound_py_module_src']= array('/usr/local/pkg/pfblockerng/pfb_unbound.py', '/usr/local/pkg/pfblockerng/pfb_dnsbl_regex_rules.py');	// issue #3125: SHIPPED code pair, in this order -- see pfb_unbound_py_module_fingerprint()
 $pfb['unbound_py_module_applied']= '/var/unbound/pfb_py_module.applied';	// issue #3125: python-written fingerprint of the staged pair at init
 $pfb['unbound_py_regex_count']= '/var/unbound/pfb_py_regex_count';	// ADR-07: Python-emitted admitted feed+user regex total for the DNSBL_Regex alias
+$pfb['unbound_py_resident_count']= '/var/unbound/pfb_py_resident_count';	// Python-emitted entry total of the resident maps (whitelist, HSTS, PSL, TOP1M) for the reload RAM gate
 $pfb['unbound_py_reject_stats']= '/var/unbound/pfb_py_reject_stats.json';	// ADR-48: Python-emitted per-entry reject tally (issue #789), read by pfb_emit_entry_reject_stats()
 $pfb['unbound_py_sources']= '/var/unbound/pfb_py_sources.json';	// ADR-06: per-feed manifest consumed by pfb_unbound.py init
 $pfb['unbound_py_vip']	= '/var/unbound/pfb_py_vip';		// issue #3539: '1' or '0' -- whether the published manifest's generation answers with the VIP
@@ -378,6 +379,10 @@ const PFB_UNBOUND_PY_BYTES_PER_ENTRY = 320;
 const PFB_UNBOUND_PY_BYTES_PER_ABP_LINE = 828;
 const PFB_UNBOUND_PY_RAM_HEADROOM_BYTES = 64 * 1024 * 1024;
 const PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES = 65536;
+
+// ABP element-hiding (cosmetic) markers, AdGuard's extended ones included (issue #4272); twin of
+// pfb_unbound.py's _DNSBL_ELEMENT_HIDING_MARKERS.
+const PFB_DNSBL_ELEMENT_HIDING_MARKERS = array('##', '#@#', '#?#', '#%#', '#$#', '#$?#', '#@$?#', '#@?#', '#@%#', '#@$#');
 
 
 // issue #2658: ceilings on how much one feed may pull down and how much it may
@@ -2678,7 +2683,7 @@ function pfb_resolve_list_script($name, $dirs = null) {
    Includes unbound_py_hsts: the shipped HSTS preload list re-staged by dnsbl_cache_stage()
    via cp -f between the two fingerprint snapshots, so a package update that ships a new
    list is detected (old chroot copy vs freshly staged copy differ) and triggers a reload.
-   Excluded: unbound_py_count / unbound_py_regex_count (Python-emitted outputs —
+   Excluded: unbound_py_count / unbound_py_regex_count / unbound_py_resident_count (Python-emitted outputs —
    including them makes every pass look changed), unbound_py_ss (has its own
    md5 gate via $safesearch_update; double-gating would suppress SafeSearch restarts), and
    unbound_py_data/unbound_py_zone (ADR-65: retired writer targets, never written again).
@@ -15651,7 +15656,7 @@ function pfb_dnsbl_is_abp_rule_line(string $line): bool {
 		$first = FALSE;
 		$marker_len = 0;
 		// issue #4272: AdGuard's extended markers ('#$?#', '#@$?#', '#@?#', '#@%#', '#@$#') are cosmetic too.
-		foreach (array('##', '#@#', '#?#', '#%#', '#$#', '#$?#', '#@$?#', '#@?#', '#@%#', '#@$#') as $eh_marker) {
+		foreach (PFB_DNSBL_ELEMENT_HIDING_MARKERS as $eh_marker) {
 			$pos = strpos($line, $eh_marker);
 			if ($pos !== FALSE && ($first === FALSE || $pos < $first)) {
 				$first = $pos;
@@ -16025,7 +16030,7 @@ function pfb_unbound_py_teardown_raw_set(): bool {
 		// issue #2607: every Python-emitted artifact describes the generation this manifest
 		// defines and is rewritten only for a build that produced a snapshot, so each one
 		// left behind is read back as live by the update log, the RAM gate or the alias count.
-		foreach (array('unbound_py_count', 'unbound_py_regex_count', 'unbound_py_reject_stats', 'unbound_py_vip') as $emitted) {
+		foreach (array('unbound_py_count', 'unbound_py_regex_count', 'unbound_py_resident_count', 'unbound_py_reject_stats', 'unbound_py_vip') as $emitted) {
 			if (!empty($pfb[$emitted])) {
 				unlink_if_exists($pfb[$emitted]);
 			}
@@ -16353,26 +16358,74 @@ function pfb_unbound_py_write_control($cmd, $ip = '', $duration = '', $wait_time
 }
 
 
-// What the next build reads, charged as pfb_unbound.py's _reload_incoming_bytes()
-// charges it: every raw file the published manifest names (each file once) and the TOP1M
-// sidecar when it is on, each at its line charges or its size in bytes, whichever is larger.
-// A line is charged PFB_UNBOUND_PY_BYTES_PER_ABP_LINE when pfb_dnsbl_is_abp_rule_line() says it
-// is an ABP rule, else PFB_UNBOUND_PY_BYTES_PER_ENTRY; an unterminated last line is a line, and a
+// Is $line (stripped) charged as an ABP rule? Any captured line (pfb_dnsbl_is_abp_rule_line())
+// except element hiding, which the module's parse_abp() drops. A rule whose '$' options the build
+// drops is still charged as one: an over-charge of 508 B a line, against a parser twin. Twin of
+// pfb_unbound.py's _reload_abp_line_is_built().
+function pfb_unbound_py_abp_line_is_built(string $line): bool {
+	if (!pfb_dnsbl_is_abp_rule_line($line)) {
+		return FALSE;
+	}
+	foreach (PFB_DNSBL_ELEMENT_HIDING_MARKERS as $eh_marker) {
+		if (str_contains($line, $eh_marker)) {
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+
+
+// The shipped files the next build reads besides the manifest -- the HSTS list
+// while HSTS is on and the file is there (the module skips a missing one), and the PSL authority
+// while any PSL gate is on -- read from the module's own ini, as it reads them. Twin of
+// pfb_unbound.py's _reload_resident_files().
+function pfb_unbound_py_resident_files(): array {
+	global $pfb;
+
+	$conf = (string) ($pfb['unbound_py_conf'] ?? '');
+	$ini = ($conf === '') ? FALSE : @parse_ini_file($conf, TRUE, INI_SCANNER_RAW);
+	$main = (is_array($ini) && is_array($ini['MAIN'] ?? NULL)) ? $ini['MAIN'] : array();
+	$on = static function (string $key) use ($main): bool {
+		return in_array(strtolower(trim((string) ($main[$key] ?? ''))), array('1', 'yes', 'true', 'on'), TRUE);
+	};
+	$policy = static function (string $key) use ($main): bool {
+		return in_array(strtolower(trim((string) ($main[$key] ?? ''))), array('ignore', 'apex'), TRUE);
+	};
+
+	$files = array();
+	$hsts = (string) ($pfb['unbound_py_hsts'] ?? '');
+	if ($on('python_hsts') && $hsts !== '' && is_file($hsts)) {
+		$files[] = $hsts;
+	}
+	if ($on('python_tld_wildcard') || $on('tld_allow') || $policy('psl_feed_private_policy') || $policy('psl_feed_icann_policy')) {
+		$files[] = (string) ($pfb['unbound_py_psl'] ?? '');
+	}
+	return $files;
+}
+
+
+// What the next build reads, charged as pfb_unbound.py's _reload_incoming_bytes() charges it:
+// every raw file the published manifest names (each file once), the TOP1M sidecar when it is on
+// and the HSTS and PSL files (pfb_unbound_py_resident_files()), each at its line charges or its size in
+// bytes, whichever is larger; plus the manifest's whitelist and unlock entries. A line is charged
+// PFB_UNBOUND_PY_BYTES_PER_ABP_LINE when pfb_unbound_py_abp_line_is_built() says it is charged as an
+// ABP rule, else PFB_UNBOUND_PY_BYTES_PER_ENTRY; an unterminated last line is a line, and a
 // line over PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES is not classified (its bytes are in the file size).
 // A retired inline TOP1M list (an older manifest) is charged per name instead of the sidecar. NULL
-// when the manifest or a file cannot be read.
+// when the manifest or a file cannot be read (an unset path, '', is one that cannot be read).
 // Known limit: a name listed by several feeds is charged once per file, though the build keeps it
 // once, so overlapping feeds are over-charged (four feeds of the same names cost four times one).
 // The swap gate may over-charge, since its decline only sends the update to the restart, which
 // still loads the lists; a check that REFUSES an update must not use this figure.
 function pfb_unbound_py_incoming_bytes(string $manifest_path): ?int {
-	$json = @file_get_contents($manifest_path);
+	$json = ($manifest_path === '') ? FALSE : @file_get_contents($manifest_path);
 	$manifest = ($json === FALSE) ? NULL : json_decode($json, TRUE);
 	if (!is_array($manifest) || !is_array($manifest['feeds'] ?? NULL)) {
 		return NULL;
 	}
 
-	$paths = pfb_unbound_py_manifest_raw_paths($manifest_path);
+	$paths = array_values(array_unique(array_merge(pfb_unbound_py_manifest_raw_paths($manifest_path),
+		pfb_unbound_py_resident_files())));
 	$charged = 0;
 	$config = is_array($manifest['config'] ?? NULL) ? $manifest['config'] : [];
 	if (($config['top1m_enabled'] ?? FALSE) === TRUE) {
@@ -16382,10 +16435,15 @@ function pfb_unbound_py_incoming_bytes(string $manifest_path): ?int {
 			$paths[] = dirname($manifest_path) . '/pfb_py_top1m.txt';
 		}
 	}
+	foreach (array('user_whitelist', 'user_unlock') as $key) {
+		if (is_array($config[$key] ?? NULL) && array_is_list($config[$key])) {
+			$charged += count($config[$key]) * PFB_UNBOUND_PY_BYTES_PER_ENTRY;
+		}
+	}
 
 	$classify = PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES;
 	foreach ($paths as $path) {
-		$fh = @fopen($path, 'rb');
+		$fh = ($path === '') ? FALSE : @fopen($path, 'rb');
 		if ($fh === FALSE) {
 			return NULL;
 		}
@@ -16396,7 +16454,7 @@ function pfb_unbound_py_incoming_bytes(string $manifest_path): ?int {
 			$ends = str_ends_with($piece, "\n");
 			if ($at_start) {
 				// trim() set = Python's bytes.strip(): the module classifies the same text.
-				$abp = ($ends || strlen($piece) < $classify) && pfb_dnsbl_is_abp_rule_line(trim($piece, " \t\n\r\x0B\x0C"));
+				$abp = ($ends || strlen($piece) < $classify) && pfb_unbound_py_abp_line_is_built(trim($piece, " \t\n\r\x0B\x0C"));
 				$lines += $abp ? PFB_UNBOUND_PY_BYTES_PER_ABP_LINE : PFB_UNBOUND_PY_BYTES_PER_ENTRY;
 			}
 			$at_start = $ends;
@@ -16415,8 +16473,9 @@ function pfb_unbound_py_incoming_bytes(string $manifest_path): ?int {
 // ADR-10: PRIMARY RAM gate for the zero-downtime swap (the Python watcher re-checks it as a
 // safety net). The background rebuild holds the live matcher structures and the new ones
 // resident at once; on a constrained box that bust would OOM mid-swap. Mirrors the Python
-// projection: loaded_entries * PFB_UNBOUND_PY_BYTES_PER_ENTRY for the live set, plus the new lists as
-// pfb_unbound_py_incoming_bytes() charges them, plus PFB_UNBOUND_PY_RAM_HEADROOM_BYTES, measured
+// projection: loaded_entries * PFB_UNBOUND_PY_BYTES_PER_ENTRY for the live set (feed lists, regex and resident
+// maps), plus the new lists as pfb_unbound_py_incoming_bytes() charges them, plus
+// PFB_UNBOUND_PY_RAM_HEADROOM_BYTES, measured
 // against hw.usermem. New lists it cannot measure are charged as the live set again, as the
 // module does: its build fails closed on them and keeps the live set, where a restart would
 // come up on nothing. Returns TRUE when the projected build FITS (zero-downtime allowed);
@@ -16437,10 +16496,14 @@ function pfb_unbound_py_swap_fits_ram() {
 	}
 	$entries = (int) $loaded;
 
-	// The module's live set also holds the admitted regex rules (a second emitted count; absent = 0).
-	$regex = trim((string) @file_get_contents((string) ($pfb['unbound_py_regex_count'] ?? '')));
-	if (ctype_digit($regex)) {
-		$entries += (int) $regex;
+	// The module's live set also holds the admitted regex rules and the resident maps (whitelist,
+	// HSTS, PSL, TOP1M), two more emitted counts (absent or unset = 0).
+	foreach (array('unbound_py_regex_count', 'unbound_py_resident_count') as $emitted) {
+		$file = (string) ($pfb[$emitted] ?? '');
+		$extra = ($file === '') ? '' : trim((string) @file_get_contents($file));
+		if (ctype_digit($extra)) {
+			$entries += (int) $extra;
+		}
 	}
 
 	$incoming = pfb_unbound_py_incoming_bytes((string) ($pfb['unbound_py_sources'] ?? ''));
@@ -19315,6 +19378,7 @@ function pfb_dnsbl_apply_ledger_update(): bool {
 	$converged = pfb_dnsbl_converged();
 	if ($converged) {
 		pfb_sync_status_close('dnsbl', 'dnsbl', 'apply', $pfb['dbdir']);
+		unlink_if_exists("{$pfb['dbdir']}/pfb_dnsbl_retry.ramdecline");	// the tick retry's decline record
 	} else {
 		// issue #3515: in proxy mode the module host is the DNS proxy, not Unbound
 		$host = pfb_dns_proxy_hosts_module() ? 'the DNS proxy is' : 'Unbound';
@@ -19331,6 +19395,12 @@ function pfb_dnsbl_apply_ledger_update(): bool {
 // re-publishes the reload sentinel (one atomic file write, no wait_applied poll,
 // no restart), and only when a live python-mode watcher could actually consume
 // it; otherwise nothing safe/cheap is left to try, so the entry just stays open.
+// The re-publish asks the watcher for an in-process build, so it first takes the zero-downtime
+// swap's RAM gate (pfb_unbound_py_swap_fits_ram(), hw.usermem): the module's own backstop only
+// checks total physical RAM. A decline leaves the sentinel alone and is logged once per published
+// generation: pfb_dnsbl_retry.ramdecline beside the ledger holds the last one logged, outside the
+// module's directory (archived and watched), and goes once the lists are re-published or the
+// apply converges.
 function pfb_dnsbl_apply_retry(): void {
 	global $pfb;
 
@@ -19339,7 +19409,18 @@ function pfb_dnsbl_apply_retry(): void {
 	    && pfb_unbound_py_host_running()
 	    && empty($pfb['dnsbl_python_unmount'])
 	    && !file_exists("{$pfb['dnsbldir']}/unbound.tmp")) {
-		pfb_unbound_py_flip_sentinel();
+		$declined = "{$pfb['dbdir']}/pfb_dnsbl_retry.ramdecline";
+		if (pfb_unbound_py_swap_fits_ram()) {
+			unlink_if_exists($declined);
+			pfb_unbound_py_flip_sentinel();
+		} else {
+			$gen = (string) pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload");
+			if (trim((string) @file_get_contents($declined)) !== $gen) {
+				pfb_logger("\nADR-61: DNSBL apply retry skipped -- the RAM gate says the new lists do not fit beside the"
+					. " live set or could not be measured; previous lists serving", 2);
+				@file_put_contents($declined, "{$gen}\n");
+			}
+		}
 	}
 
 	pfb_dnsbl_apply_ledger_update();
