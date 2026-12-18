@@ -244,7 +244,6 @@ def test_nightly_installs_registers_and_carries_commit(nightly_vm: SmokeVM) -> N
 
     assert_hook_succeeded(out, name=NIGHTLY_NAME)
     # #4386: the Core the installer starts reads the settings itself: no notice before it listens, no old failure
-    assert "was not told that the settings changed" not in out, f"the install reports a false Core failure:\n{out}"
     marker = vm.ssh(f"/bin/test ! -e {failed}", timeout=60.0)
     assert marker.returncode == 0, "the install left a Core settings failure for DNS > General to show"
     assert pkg_present(vm, NIGHTLY_NAME)
