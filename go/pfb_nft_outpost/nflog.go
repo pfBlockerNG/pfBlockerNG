@@ -144,7 +144,6 @@ func (l *nflog) read(ctx context.Context) error {
 		n, kernel, err := src.Read(b)
 		switch {
 		case errors.Is(err, unix.ENOBUFS): // the buffer ran over: the next number says how many packets were lost
-		case errors.Is(err, unix.EINTR):
 		case err != nil:
 			return err
 		case kernel:
