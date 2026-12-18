@@ -8719,8 +8719,10 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
  * A call that started nothing leaves the gateway running whatever its status or backend say. The shared pfb_dns_proxy_confirm_started()
  * files the startup notice and returns marker readiness for it; a start this call made waits for serving readiness
  * (pfb_dns_proxy_confirm_ready()). Neither gives the Resolver back: only the admin's own switches do.
- * While pfB-DNS serves, every call waits up to PFB_DNS_PROXY_APPLIED_WAIT (20 s) for Core to apply what it was told, and a start it
- * makes up to PFB_DNS_PROXY_START_WAIT (60 s) more for readiness.
+ * While pfB-DNS serves, every call tells Core (pfb_core_call(): up to 30 s for a Core that takes the call and does not answer), then
+ * waits up to PFB_DNS_PROXY_APPLIED_WAIT (20 s) for Core to apply it; a start it makes waits up to PFB_DNS_PROXY_START_WAIT (60 s) more
+ * for readiness. Each status read takes up to PFB_DNS_STATUS_TIMEOUT (3 s), so a wait can end that much after its deadline, and the
+ * startup check's own reads add up to 3 s each: about a minute in all for a save that starts nothing, about two for a start.
  *
  * @return bool TRUE iff pfB-DNS does not serve or the proxy is ready; FALSE while the proxy is not
  */

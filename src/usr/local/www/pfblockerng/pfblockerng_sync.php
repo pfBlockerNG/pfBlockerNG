@@ -248,7 +248,7 @@ $section->addInput(new Form_Select(
 		. '<li><strong>DNS Name</strong> and <strong>SSL/TLS Certificate</strong>.</li>'
 		. '<li>Transport interface selections and <strong>Advertise DoH on port 443</strong>.</li>'
 		. '<li><strong>Automatic VIP interface</strong> and local ownership records.</li>'
-		. '</ul><p>Received shared settings apply at the receiver\'s next update, or with <strong>Run Now</strong> on <strong>Update</strong>. The <strong>pfB-DNS</strong> switch and the Resolver VIP settings are served when they are received; DNSBL and the DNS redirect rules follow them in the Update the receiver then starts, inside its apply window.</p>'
+		. '</ul><p>With <strong>Policy and lists</strong>, the receiver serves received pfB-DNS settings at once; DNSBL and the DNS redirect rules follow in the Update it then starts, inside its apply window. With a legacy scope, it serves them within a quarter hour, and what the Update builds from them waits for its next Update or <strong>Run Now</strong> on <strong>Update</strong>.</p>'
 		. '<p>Set the sender\'s DoT choices first: absent DoT fields clear the receiver\'s stored choices.</p>'
 		. '<p>Hook entries are copied only with <strong>All settings (legacy)</strong>; script files and Sync settings are not copied. Automatic HA sync carries only the Sync mode marker.</p>'
 		. '<p><strong>Note:</strong> If <strong>System &gt; High Availability Sync</strong> also copies firewall rules, enable matching DNSBL IP settings on both nodes. Otherwise the peer skips <code>pfB_DNSBLIP_v4</code> and <code>pfB_DNSBLIP_v6</code> rules as "Unresolvable alias".</p>');

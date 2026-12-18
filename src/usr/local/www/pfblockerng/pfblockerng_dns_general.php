@@ -314,7 +314,7 @@ $section->addInput(new Form_Checkbox(
 		. '<p>Unset DNS, DoT, DoH and DoQ interfaces, the DoT setting and port, and the certificate are taken from the DNS Resolver once, the first time this page loads or <strong>pfB-DNS</strong> is turned on; '
 		. 'later Resolver changes do not change them. Explicit DoT choices received through <strong>Sync</strong> are kept.</p>'
 		. '<p><strong>Sync:</strong></p><ul>'
-		. '<li>The <strong>pfB-DNS</strong> enable switch, <strong>Resolver addresses</strong> and <strong>VIP-only mode</strong> follow <strong>Sync Scope</strong>. The receiver serves them when it receives them, and applies them to DNSBL and the DNS redirect rules in the Update it then starts.</li>'
+		. '<li>The <strong>pfB-DNS</strong> enable switch, <strong>Resolver addresses</strong> and <strong>VIP-only mode</strong> follow <strong>Sync Scope</strong>. The help of <strong>Sync Scope</strong> says when the receiver applies them.</li>'
 		. '<li><strong>DNS Name</strong>, <strong>SSL/TLS Certificate</strong> and transport interface selections stay local.</li>'
 		. '</ul><p>See <strong>Sync</strong> for the settings included in each scope.</p>'
 		. '<p>Default: <strong>Disabled</strong></p>'
