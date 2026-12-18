@@ -161,9 +161,17 @@ body and replaces the set.
 | Exit | Meaning |
 | ---- | ------- |
 | 0 | Done. Also when nft holds no such set (the file is written, and the platform fills the set from it) and when the set has no file: then nothing changes, and the next apply fetches the set whole. |
-| 1 | It failed, as the error says: the set's file does not read, `nft` failed (the file keeps its old body), or the file could not be written after the refill. Core then sends the `restore`, which refills the set from the file. |
+| 1 | It failed, as the error says: the set's file does not read, `nft` failed (the file keeps its old body), or the file could not be written after the refill. Core sends the `restore`, which refills the set from the file, at once only when the unlock punched no table; else when the unlock ends (below). |
 | 2 | Refused before any change: anything but `punch` or `restore`, a pfBlockerNG table (`pfB_<name>_v4` or `_v6`) and a plain address of its family, with exactly three descriptors and no environment. |
 | 75 | Nothing changed, and Core tries again later: an apply runs, or the set lock could not be had within the request's 90 seconds. |
+
+When the `punch` of one table fails and that of another succeeded, Core keeps the unlock, and sends the `restore` when it ends
+(it expires, or is locked). Until then a set whose file could not be written stays punched in nftables while its file holds
+the old body, so a load by the platform blocks the address again.
+
+One punch leaves a file the Outpost does not read: that of an address in `::fffe:0:0/96`, which is unassigned, out of a member
+that also covers the IPv4-mapped `::ffff:0:0/96`, such as `::/0`. The `restore` then fails with 1, so the unlock outlasts its
+expiry until the next apply replaces the file.
 
 Jobs run one at a time, in arrival order, so a `restore` never runs before the `punch` it undoes. A hang-up does not stop
 one. An apply fetches its bodies before it refills, and would undo a punch made in between: a job that comes while an apply

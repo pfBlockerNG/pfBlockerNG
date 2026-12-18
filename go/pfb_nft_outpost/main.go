@@ -1,9 +1,9 @@
 //go:build linux
 
 // Command pfb_nft_outpost is the Outpost of a Linux platform that keeps pfBlockerNG's sets in an nftables table (#4765).
-// It serves Core's job link at a Unix socket and carries out the CrowdSec bouncer's tables operations and the apply job of an
-// Update on set files it keeps for the platform to load the sets from, refilling each set whole after each change
-// (docs/misc/nft-outpost.md).
+// It serves Core's job link at a Unix socket and carries out the CrowdSec bouncer's tables operations, the iphole job of a
+// temporary IP unlock and the apply job of an Update on set files it keeps for the platform to load the sets from, refilling
+// each set whole after each change (docs/misc/nft-outpost.md).
 //
 //	pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket PATH] [--table "inet andaru"] [--nft /usr/sbin/nft]
 //
