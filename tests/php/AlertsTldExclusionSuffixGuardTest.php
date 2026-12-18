@@ -9,7 +9,8 @@ use PHPUnit\Framework\TestCase;
  * Adding a domain from the Alerts tab to the TLD Exclusion customlist ('Exclude') follows the same public-suffix rule as
  * the whitelist. An exclusion entry turns wildcard blocking off for its whole zone, so a named domain that is a whole
  * public suffix, or one that cannot be checked because the Public Suffix List cannot be read, is refused and nothing is
- * written.
+ * written. A CNAME target that is a whole public suffix, or one that cannot be checked, is not written, keeps its
+ * temporary unlock, and is named on the page; the named domain and the other targets are written.
  *
  * The suffix check also counts a name whose children a '*.' rule makes public suffixes (a wildcard entry for
  * 'kawasaki.jp' covers each '*.kawasaki.jp' suffix), treats a name it cannot convert to its punycode form as one it
@@ -145,6 +146,65 @@ final class AlertsTldExclusionSuffixGuardTest extends TestCase
 			'cdn.example.org # CNAME for (example.co.uk)'], $run['stored']);
 		$this->assertStringContainsString('example.co.uk | edge.example.net | cdn.example.org |', $run['message']);
 		$this->assertSame(['example.co.uk', 'edge.example.net', 'cdn.example.org'], $run['unlock']);
+	}
+
+	/** @return array<string, array{string, ?PfbToggle}> */
+	public static function publicSuffixTargets(): array
+	{
+		return [
+			'ICANN suffix'                  => ['co.uk', NULL],
+			'PRIVATE suffix, setting on'    => ['github.io', PfbToggle::On],
+			'parent of a * rule'            => ['kawasaki.jp', NULL],
+			'name under a * rule'           => ['x.ck', NULL],
+		];
+	}
+
+	/**
+	 * Given  an empty exclusion list, and a domain whose CNAME chain passes through a public suffix
+	 * When   the domain is excluded
+	 * Then   the public-suffix target is not written, keeps its temporary unlock and is named on the page; the domain and
+	 *        the ordinary target after it are written
+	 */
+	#[DataProvider('publicSuffixTargets')]
+	public function testAPublicSuffixCnameTargetIsNotExcluded(string $suffix, ?PfbToggle $includePrivate): void
+	{
+		$run = $this->exclude('t.example.com', [$suffix, 'edge.example.net'], [], self::PSL, $includePrivate);
+
+		$this->assertFalse($run['refused']);
+		$this->assertSame(['t.example.com', 'edge.example.net # CNAME for (t.example.com)'], $run['stored']);
+		$this->assertStringContainsString("Not excluded, a whole public suffix: [ {$suffix} ].", $run['message']);
+		$this->assertContains('edge.example.net', $run['unlock'], 'the excluded target\'s unlock row is dropped');
+		$this->assertNotContains($suffix, $run['unlock'], 'a refused target must not drop its unlock row');
+	}
+
+	/**
+	 * Given  the DNSBL setting pfb_psl_include_private is off, and a domain whose CNAME chain passes through github.io
+	 *        (a PRIVATE-section suffix) and co.uk
+	 * When   the domain is excluded
+	 * Then   github.io is written; co.uk, an ICANN-section suffix, is still refused
+	 */
+	public function testAPrivateSectionTargetIsExcludedWhileThatSectionIsOff(): void
+	{
+		$run = $this->exclude('q.example.com', ['github.io', 'co.uk'], [], self::PSL, PfbToggle::Off);
+
+		$this->assertSame(['q.example.com', 'github.io # CNAME for (q.example.com)'], $run['stored']);
+		$this->assertStringContainsString('Not excluded, a whole public suffix: [ co.uk ].', $run['message']);
+	}
+
+	/**
+	 * Given  a chain whose only targets are public suffixes
+	 * When   the domain is excluded
+	 * Then   only the domain is written, with no blank line after it
+	 */
+	public function testOnlyTheDomainIsWrittenWhenEveryTargetIsRefused(): void
+	{
+		$run = $this->exclude('s.example.com', ['co.uk', 'github.io'], ['old.example.net'], self::PSL, PfbToggle::On);
+
+		$this->assertSame(1, $run['writes']);
+		$this->assertSame(['old.example.net', 's.example.com'], $run['stored']);
+		$this->assertSame("old.example.net\ns.example.com\n", base64_decode((string) PfbConfig::read('dnsbl/tld_wildcard_exclusion')));
+		$this->assertStringContainsString('Not excluded, a whole public suffix: [ co.uk | github.io ].', $run['message']);
+		$this->assertSame(['s.example.com'], $run['unlock']);
 	}
 
 	/** @return array<string, array{string, string, ?PfbToggle}> posted domain, name refused, PRIVATE setting */
