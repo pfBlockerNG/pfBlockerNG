@@ -56,7 +56,7 @@ final class PfbFeedNormalizeTest extends TestCase
 	private static function platformSedStrips(string $probe_in, string $expected): bool
 	{
 		$out = shell_exec('printf %s ' . escapeshellarg($probe_in) .
-			" | LC_ALL=C.UTF-8 /usr/bin/sed -E 's/[^[:print:]\t]+|[[:space:]]+\$//g'");
+			" | LC_ALL=C.UTF-8 /usr/bin/sed -E -e 's/[^[:print:]\t]+//g' -e 's/[[:space:]]*\$//'");
 		return $out === $expected;
 	}
 
@@ -95,6 +95,82 @@ final class PfbFeedNormalizeTest extends TestCase
 		$orig = $this->writeOrig("a\x00b\x07c   \nkeep\n");
 		$res  = pfb_feed_normalize($orig, self::NO_CONVERTER);
 		$this->assertSame("abc\nkeep\n", file_get_contents($res['path']));
+	}
+
+	public function testBlanksAheadOfATrailingControlCharacterAreTrimmed(): void
+	{
+		// The strip runs first, so whitespace that is trailing only once the
+		// control characters are gone is trimmed too.
+		$orig = $this->writeOrig("abc  \x1b\nabc \x1b \nkeep\n");
+		$res  = pfb_feed_normalize($orig, self::NO_CONVERTER);
+		$this->assertSame("abc\nabc\nkeep\n", file_get_contents($res['path']));
+	}
+
+	public function testTheStripRunsAsTwoLinearSedCommandsNeverOneAlternation(): void
+	{
+		// The feed chooses the run length. One 'strip+|space+$' alternation retries the trim from every
+		// blank of a run that ends in a non-printable: quadratic, and a 2 MB line (2 KB as gzip) holds the
+		// pass locks for hours. Linearity is proven by structure: the timeout seam records the sed
+		// command it wraps, and the strip must be two separate expressions with no alternation in either.
+		$log  = "{$this->dir}/argv.log";
+		$wrap = "{$this->dir}/record-argv.sh";
+		file_put_contents($wrap, "#!/bin/sh\nfor a in \"\$@\"; do printf 'ARG:%s\\n' \"\$a\" >> " . escapeshellarg($log) . "; done\nexec \"\$@\"\n");
+		chmod($wrap, 0755);
+		$run  = str_repeat(' ', 40000);
+		$orig = $this->writeOrig("8.8.4.1\n{$run}\x1b\n{$run}x\n{$run}x \n{$run}\n8.8.4.2\n");
+		$GLOBALS['pfb']['normalize_tmo'] = $wrap;
+		try {
+			$res = pfb_feed_normalize($orig, self::NO_CONVERTER);
+		} finally {
+			unset($GLOBALS['pfb']['normalize_tmo']);
+		}
+		$this->assertTrue($res['normalized']);
+		$this->assertSame("8.8.4.1\n\n{$run}x\n{$run}x\n\n8.8.4.2\n", file_get_contents($res['path']));
+		$args = array_map(static fn (string $l): string => substr($l, 4), preg_split('/\n(?=ARG:)/', rtrim((string) file_get_contents($log), "\n")));
+		$at   = array_search('/usr/bin/sed', $args, TRUE);
+		$this->assertNotFalse($at, 'the strip must run through the recorded sed');
+		$exprs = array();
+		for ($k = $at + 1; $k < count($args) - 1; $k++) {
+			if ($args[$k] === '-e') {
+				$exprs[] = $args[$k + 1];
+			}
+		}
+		$this->assertCount(2, $exprs, 'the strip and the trim are two separate sed commands');
+		foreach ($exprs as $e) {
+			$this->assertStringNotContainsString('|', $e, 'an alternation retries the trim from every blank of a run');
+		}
+	}
+
+	public function testALineOverTheCapNeverReachesTheStrip(): void
+	{
+		// A valid UTF-8 feed that is one huge line used to be held whole by sed. Lines over 1 MiB go before
+		// the strip, for valid feeds too; a line of exactly the cap stays.
+		$cap  = str_repeat('c', 1 << 20);
+		$long = str_repeat('x', (1 << 20) + 1);
+		$orig = $this->writeOrig("first.example.com\n{$long}\n{$cap}\nlast.example.com  \n{$long}");
+		global $pfb;
+		$saved = array($pfb['log'] ?? NULL, $pfb['errlog'] ?? NULL);
+		$pfb['log'] = "{$this->dir}/pfblockerng.log";
+		$pfb['errlog'] = "{$this->dir}/error.log";
+		try {
+			$res = pfb_feed_normalize($orig, self::NO_CONVERTER);
+		} finally {
+			[$pfb['log'], $pfb['errlog']] = $saved;
+		}
+		$this->assertTrue($res['normalized']);
+		$this->assertSame("first.example.com\n{$cap}\nlast.example.com\n", file_get_contents($res['path']));
+		$this->assertSame([], array_values(array_filter(scandir($this->dir) ?: [], static fn (string $f): bool => str_ends_with($f, '.cap'))), 'the capped copy (a dotfile) is removed');
+		$this->assertStringContainsString('dropped 2 line(s) over 1048576 bytes', (string) file_get_contents("{$this->dir}/error.log"), 'the drop is logged once');
+	}
+
+	public function testTheLineCapCountsWhatItDrops(): void
+	{
+		$src = $this->writeOrig("a\n" . str_repeat('y', (1 << 20) + 1) . "\nb\n" . str_repeat('z', (1 << 20) + 9) . "\nc\n");
+		$this->assertSame(2, pfb_feed_drop_long_lines($src));
+		$dst = "{$this->dir}/capped";
+		$this->assertSame(2, pfb_feed_drop_long_lines($src, $dst));
+		$this->assertSame("a\nb\nc\n", file_get_contents($dst));
+		$this->assertSame(0, pfb_feed_drop_long_lines($this->writeOrig("a\nb\n", 'ok')));
 	}
 
 	public function testTrailingNewlineGuaranteeIsReapplied(): void
