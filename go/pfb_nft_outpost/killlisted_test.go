@@ -118,18 +118,43 @@ func TestAKillListedTestsTheEdgesOfEachRange(t *testing.T) {
 	k.deletedAre(want...)
 }
 
-// An exempt address, or one of the platform's own, ends no connection; one that also has a listed address that is not exempt ends.
+// An exempt address ends no connection; one that also has a listed address that is not exempt ends.
 func TestAKillListedLeavesOutExemptAddresses(t *testing.T) {
-	host, net4, own4 := between("198.51.100.7", "192.0.2.50", 1), between("198.51.100.64", "192.0.2.50", 2), between("203.0.113.1", "192.0.2.50", 3)
-	net6, own6 := between("2001:db8:7::9", "2001:db8:ffff::50", 4), between("2001:db8:8::1", "2001:db8:ffff::50", 5)
-	both, neighbour, neighbour6 := between("198.51.100.7", "198.51.100.8", 6), between("203.0.113.2", "192.0.2.50", 7), between("2001:db8:8::2", "2001:db8:ffff::50", 8)
-	_, dial, k := listedRig(t, map[string]string{"pfB_Abuse_v4": "198.51.100.0/24\n203.0.113.0/24\n", "pfB_Abuse_v6": "2001:db8::/33\n"},
-		[]string{"203.0.113.1/24", "2001:db8:8::1/64"}, host, net4, own4, net6, own6, both, neighbour, neighbour6)
+	host, net4, net6 := between("198.51.100.7", "192.0.2.50", 1), between("198.51.100.64", "192.0.2.50", 2), between("2001:db8:7::9", "2001:db8:ffff::50", 3)
+	both := between("198.51.100.7", "198.51.100.8", 4)
+	_, dial, k := listedRig(t, map[string]string{"pfB_Abuse_v4": "198.51.100.0/24\n", "pfB_Abuse_v6": "2001:db8::/33\n"}, nil, host, net4, net6, both)
 	n, err := killListed(t, dial, "exempt 198.51.100.7\nexempt 198.51.100.64/26\nexempt 2001:DB8:7::/48\n"+setAbuse+"set ip-set/Abuse/ipv6\n")
-	if err != nil || n != 3 {
-		t.Errorf("kill-listed = %d, %v; want 3 ended", n, err)
+	if err != nil || n != 1 {
+		t.Errorf("kill-listed = %d, %v; want 1 ended", n, err)
 	}
-	k.deletedAre(both, neighbour, neighbour6) // the mask of an own address exempts no neighbour
+	k.deletedAre(both)
+}
+
+// A list that covers the networks of the platform's own interfaces, as a GeoIP one of its country does, ends no connection of a host
+// there for that host's address, but does for a listed far end.
+func TestAKillListedLeavesOutTheNetworksOfTheOwnInterfaces(t *testing.T) {
+	const far4, far6, listed4, listed6 = "192.0.2.50", "2001:db8:ffff::50", "198.51.100.7", "2001:db8:7::7" // the first two in no set
+	var table, want [][]byte
+	for i, c := range []struct {
+		from, to string
+		ends     bool
+	}{
+		{"2001:db8:8::1", far6, false}, {"2001:db8:8::9", far6, false}, {"2001:db8:8:0:ffff:ffff:ffff:ffff", far6, false}, {"2001:db8:8::9", listed6, true},
+		{"2001:db8:8:1::", far6, true}, {"203.0.113.1", far4, false}, {"203.0.113.127", far4, false}, {"203.0.113.9", listed4, true}, {"203.0.113.128", far4, true},
+		{"198.51.100.1", far4, false}, {"198.51.100.2", far4, true}, {"2001:db8:9::1", far6, false}, {"2001:db8:9::2", far6, true}, // a mask of 0 bits: the address alone
+	} {
+		e := between(c.from, c.to, uint32(i+1))
+		table = append(table, e)
+		if c.ends {
+			want = append(want, e)
+		}
+	}
+	_, dial, k := listedRig(t, map[string]string{"pfB_Abuse_v4": "198.51.100.0/24\n203.0.113.0/24\n", "pfB_Abuse_v6": "2001:db8::/33\n"},
+		[]string{"203.0.113.1/25", "2001:db8:8::1/64", "198.51.100.1/0", "2001:db8:9::1/0"}, table...)
+	if n, err := killListed(t, dial, setAbuse+"set ip-set/Abuse/ipv6\n"); err != nil || n != len(want) {
+		t.Errorf("kill-listed = %d, %v; want %d ended", n, err, len(want))
+	}
+	k.deletedAre(want...)
 }
 
 // An address that a temporary unlock took out of its set keeps its connections, and the rest of its range does not.

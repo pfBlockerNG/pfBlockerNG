@@ -47,7 +47,7 @@ type server struct {
 	peerUID func(*net.UnixConn) (uint32, error)
 	nft     func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) // runs nft with args and stdin: its output
 	flows   func() (netfilter, error)                                               // opens a socket to the kernel's connection tracking table
-	own     func() ([]net.Addr, error)                                              // the addresses of the platform's own interfaces
+	own     func() ([]net.Addr, error)                                              // the addresses of the platform's own interfaces, with their masks
 	logf    func(string, ...any)
 	waiting func()                                              // an operation found the set lock, or an apply the pass, held and waits for it
 	watch   func(ctrl *net.UnixConn, cancel context.CancelFunc) // calls cancel once Core hangs up ctrl

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 
@@ -141,35 +142,95 @@ func liveKill(t *testing.T, nftPath string, s *server, dial func() *net.UnixConn
 	}
 }
 
-// liveKillListed ends the connections of the addresses in a set file, after liveKill and with its rules: the listed one's end, and those of
-// an exempt, an unlisted and the host's own listed address go on.
+// liveKillListed ends the connections of the addresses in set files, after liveKill and with its rules. The host has an interface in each
+// listed LAN, and plays the LAN's hosts and the far ends too: their networks are local to it, though no interface has them.
 func liveKillListed(t *testing.T, s *server, dial func() *net.UnixConn) {
 	t.Helper()
+	for _, n := range []string{"192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8:1::/64", "2001:db8:2::/64", "2001:db8:3::/64"} {
+		localNetwork(t, n)
+	}
+	for _, n := range []string{"192.0.2.1/24", "2001:db8:1::1/64"} {
+		p := netip.MustParsePrefix(n)
+		routeRequest(t, unix.RTM_NEWADDR, join([]byte{familyOf(p.Addr()), byte(p.Bits()), unix.IFA_F_NODAD, 0}, binary.NativeEndian.AppendUint32(nil, 1),
+			attribute(unix.IFA_LOCAL, p.Addr().AsSlice()...), attribute(unix.IFA_ADDRESS, p.Addr().AsSlice()...)))
+	}
 	port := echoServer(t)
-	conns := map[string]net.Conn{}
-	for _, from := range []string{"127.0.1.1", "127.0.1.2", "127.0.2.1"} {
-		c, err := dialFrom(from, "127.0.0.1", port)
+	conns := []struct {
+		name, from, to string
+		ends           bool
+		net.Conn
+	}{
+		{"a LAN host, over IPv6", "2001:db8:1::9", "2001:db8:3::9", false, nil},
+		{"a LAN host to a listed address, over IPv6", "2001:db8:1::10", "2001:db8:2::7", true, nil},
+		{"a LAN host", "192.0.2.9", "203.0.113.9", false, nil},
+		{"a LAN host to a listed address", "192.0.2.10", "198.51.100.7", true, nil},
+		{"the host itself", "192.0.2.1", "203.0.113.9", false, nil},
+		{"an exempt address", "203.0.113.10", "198.51.100.8", false, nil},
+		{"an unlisted address", "203.0.113.11", "203.0.113.9", false, nil},
+	}
+	for i := range conns {
+		c, err := dialFrom(conns[i].from, conns[i].to, port)
 		if err != nil {
-			t.Fatalf("a connection from %s: %v", from, err)
+			t.Fatalf("the connection of %s: %v", conns[i].name, err)
 		}
 		defer c.Close()
 		if err := answered(c); err != nil {
-			t.Fatalf("the connection from %s before the request: %v", from, err)
+			t.Fatalf("the connection of %s before the request: %v", conns[i].name, err)
 		}
-		conns[from] = c
+		conns[i].Conn = c
 	}
-	if err := ask(t, dial, []string{"replace", "v4"}, []byte("127.0.1.1\n")); err != nil { // resets what comes of an ended connection
+	for family, from := range map[string]string{"v4": "192.0.2.10\n", "v6": "2001:db8:1::10\n"} { // resets what comes of an ended connection
+		if err := ask(t, dial, []string{"replace", family}, []byte(from)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	putSet(t, s.dir, "pfB_Live_v4", "192.0.2.0/24\n198.51.100.0/24\n")
+	putSet(t, s.dir, "pfB_Live_v6", "2001:db8:1::/64\n2001:db8:2::/64\n")
+	if n, err := killListed(t, dial, "set ip-set/Live/ipv4\nset ip-set/Live/ipv6\nexempt 198.51.100.8\n"); err != nil || n != 2 {
+		t.Errorf("kill-listed = %d, %v; want the 2 connections to listed addresses ended", n, err)
+	}
+	for _, c := range conns {
+		err := answered(c)
+		if reset := errors.Is(err, unix.ECONNRESET) || errors.Is(err, unix.EPIPE); reset != c.ends || err != nil && !reset {
+			t.Errorf("after the request the connection of %s: %v; want it reset: %v", c.name, err, c.ends)
+		}
+	}
+}
+
+// localNetwork makes the addresses of network the host's, without an interface that has them.
+func localNetwork(t testing.TB, network string) {
+	t.Helper()
+	p := netip.MustParsePrefix(network)
+	routeRequest(t, unix.RTM_NEWROUTE, join([]byte{familyOf(p.Addr()), byte(p.Bits()), 0, 0, unix.RT_TABLE_LOCAL, unix.RTPROT_BOOT, unix.RT_SCOPE_HOST, unix.RTN_LOCAL}, make([]byte, 4),
+		attribute(unix.RTA_DST, p.Addr().AsSlice()...), attribute(unix.RTA_OIF, binary.NativeEndian.AppendUint32(nil, 1)...)))
+}
+
+func familyOf(a netip.Addr) byte {
+	if a.Is6() {
+		return unix.AF_INET6
+	}
+	return unix.AF_INET
+}
+
+// routeRequest has the kernel make the route or the interface address of body.
+func routeRequest(t testing.TB, kind uint16, body []byte) {
+	t.Helper()
+	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
+	if err != nil {
 		t.Fatal(err)
 	}
-	putSet(t, s.dir, "pfB_Live_v4", "127.0.0.1\n127.0.1.0/24\n")
-	if n, err := killListed(t, dial, "set ip-set/Live/ipv4\nexempt 127.0.1.2\n"); err != nil || n != 1 {
-		t.Errorf("kill-listed = %d, %v; want the one connection of 127.0.1.1 ended", n, err)
+	defer unix.Close(fd)
+	if err := unix.Sendto(fd, answerTo(1, kind, unix.NLM_F_REQUEST|unix.NLM_F_ACK|unix.NLM_F_CREATE, body), 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
+		t.Fatal(err)
 	}
-	for from, c := range conns {
-		err := answered(c)
-		if reset := errors.Is(err, unix.ECONNRESET) || errors.Is(err, unix.EPIPE); reset != (from == "127.0.1.1") || err != nil && !reset {
-			t.Errorf("after the request the connection from %s: %v; want that of 127.0.1.1 alone reset", from, err)
-		}
+	b := make([]byte, 4096)
+	n, _, err := unix.Recvfrom(fd, b, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, _ := nextMessage(b[:n])
+	if errno, ok := m.errno(); !ok || errno != 0 {
+		t.Fatalf("the route request %d of % x: %v", kind, body, errno)
 	}
 }
 
@@ -219,7 +280,13 @@ func echoServer(t *testing.T) int {
 }
 
 func dialFrom(from, to string, port int) (net.Conn, error) {
-	d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}, KeepAlive: -1}
+	d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}, KeepAlive: -1, Control: func(network, _ string, c syscall.RawConn) (err error) {
+		if network == "tcp6" { // from an address that is local without an interface that has it
+			cerr := c.Control(func(fd uintptr) { err = unix.SetsockoptInt(int(fd), unix.SOL_IPV6, unix.IPV6_FREEBIND, 1) })
+			err = errors.Join(cerr, err)
+		}
+		return err
+	}}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute) // fails a stuck dial only
 	defer cancel()
 	return d.DialContext(ctx, "tcp", net.JoinHostPort(to, fmt.Sprint(port)))

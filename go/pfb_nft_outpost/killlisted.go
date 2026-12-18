@@ -18,8 +18,8 @@ import (
 )
 
 // killListed ends the connections that have an address in one of the request's sets, as their files hold them: what was loaded last,
-// without the addresses unlocked since. An address that the request or the platform's own interfaces exempt ends none. A set that
-// cannot be read does not stop the others.
+// without the addresses unlocked since. An address that the request exempts, or that is in a network of the platform's own interfaces,
+// ends none. A set that cannot be read does not stop the others.
 func (s *server) killListed(ctx context.Context, request []byte) (ended int, err error) {
 	sets, exempt, err := killRequest(request)
 	if err != nil {
@@ -30,12 +30,16 @@ func (s *server) killListed(ctx context.Context, request []byte) (ended int, err
 	}
 	own, err := s.own()
 	if err != nil {
-		return 0, fmt.Errorf("cannot read the platform's own addresses: %w", err)
+		return 0, fmt.Errorf("cannot read the networks of the platform's interfaces: %w", err)
 	}
 	for _, a := range own {
 		if n, ok := a.(*net.IPNet); ok {
 			ip, _ := netip.AddrFromSlice(n.IP)
-			exempt = append(exempt, hostPrefix(ip))
+			p := hostPrefix(ip)
+			if bits, _ := n.Mask.Size(); bits > 0 { // a mask of 0 would exempt every address
+				p = netip.PrefixFrom(p.Addr(), bits).Masked()
+			}
+			exempt = append(exempt, p)
 		}
 	}
 

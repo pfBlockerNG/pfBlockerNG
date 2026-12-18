@@ -76,6 +76,7 @@ func BenchmarkKillListedOfAMillion(b *testing.B) {
 		b.Fatal(err)
 	}
 	loopbackUp(b)
+	localNetwork(b, "12.0.0.0/8")
 	if out, err := nftInput(nftPath, "table inet bench {\n\tchain out { type filter hook output priority 0; ct state new accept; }\n}\n"); err != nil { // has the namespace track connections
 		b.Fatalf("%v: %s", err, out)
 	}
@@ -86,7 +87,7 @@ func BenchmarkKillListedOfAMillion(b *testing.B) {
 	}
 	defer socket.Close()
 	for i := range connections {
-		if _, err := socket.WriteToUDP([]byte("x"), &net.UDPAddr{IP: net.IPv4(127, 1+byte(i>>16), byte(i>>8), byte(i)), Port: 7009}); err != nil {
+		if _, err := socket.WriteToUDP([]byte("x"), &net.UDPAddr{IP: net.IPv4(12, byte(i>>16), byte(i>>8), byte(i)), Port: 7009}); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -101,7 +102,7 @@ func BenchmarkKillListedOfAMillion(b *testing.B) {
 		fmt.Fprintf(w, "%d.%d.%d.%d\n", byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
 	}
 	for i := range ended {
-		fmt.Fprintf(w, "127.1.%d.%d\n", byte(i>>8), byte(i))
+		fmt.Fprintf(w, "12.0.%d.%d\n", byte(i>>8), byte(i))
 	}
 	if err := w.Flush(); err != nil {
 		b.Fatal(err)

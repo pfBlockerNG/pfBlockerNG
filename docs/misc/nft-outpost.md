@@ -126,9 +126,10 @@ Any other line refuses the whole request before the kernel is asked anything. A 
   set of a Permit, Match or Alias action and an aggregate are never among them. An Update of the DNSBL side alone names DNSBLIP's sets at most.
 - **Which addresses count as listed:** those in the sets' files, so what was loaded last, without the addresses a temporary unlock took out. The
   direction of the list's rule does not matter.
-- **What is exempt:** the addresses of the host's own interfaces, which the Outpost reads itself, and what Core names: the unspecified, private,
-  shared (`100.64.0.0/10`), loopback, link-local, multicast and reserved ranges, the suppression lists, and the custom list of each Permit group as the
-  last Update parsed it.
+- **What is exempt:** the networks of the host's own interfaces, which the Outpost reads itself (of an interface with a prefix length of 0, the address
+  alone), and what Core names: the unspecified, private, shared (`100.64.0.0/10`), loopback, link-local, multicast and reserved ranges, the suppression
+  lists, and the custom list of each Permit group as the last Update parsed it. A GeoIP list of the administrator's own country also lists the LAN's
+  public IPv6 addresses, whose connections to unlisted addresses therefore go on. The cost: a listed host in the WAN's own network keeps its connections.
 - **What is ended:** the Outpost reads the connection tracking table once and tests the four addresses of each entry, as `kill` does. A connection
   ends when one of them is listed and not exempt, whatever the others are. The deletion, an incomplete read and the bounds are those of `kill`.
 - **The answer** has the number of connections ended, `ended`, also beside an error. A set whose file is missing or does not read is
@@ -143,7 +144,10 @@ How it differs from pfSense's Kill States (`pfb_remove_states()`):
 - It tests all four addresses of a connection, on every interface. pfSense tests one address of each state, on the interfaces that have pfBlockerNG rules.
 - It follows a list's action, not the firewall's rules: an alias that an administrator's own rule blocks is not tested.
 - The DNS servers of the system are not exempt: nothing names them to Core or to this Outpost. Put a listed one that is in use on a suppression list.
-- The host's networks, aliases and port forward targets are not exempt beyond the ranges above: a listed public address in one of them ends its connections.
+- The network of every interface is exempt, also that of an IPv4 WAN whose address comes from DHCP. pfSense exempts the static IPv4 networks and all IPv6
+  ones.
+- Aliases, port forward targets and networks behind another router of the LAN are not exempt beyond the ranges above: a listed public address in one
+  of them ends its connections. Such networks belong on a suppression list.
 - In a Permit custom list, an IPv6 entry without a prefix length exempts that one address (on pfSense, the whole /32 around it), and the last entry
   is exempt like the others (on pfSense it is lost).
 
@@ -364,5 +368,5 @@ saying why, without root, `nft`, `unshare`, or the right to make a network names
 against 200,000 connections. It is no gate.
 
 Ending 10,000 connections out of a table of 200,000 took 0.33 s (Linux 6.12, amd64, 6 CPUs), of which reading the table took about 0.28 s.
-On the same host a `kill-listed` of a 1,000,000-address set against 200,000 connections, 2,000 of which it ended, took 0.8 to 0.9 s, and the process
-peaked at about 165 MiB.
+On the same host a `kill-listed` of a 1,000,000-address set against 200,000 connections, 2,000 of which it ended, took 0.7 to 1.0 s, and the process
+peaked at about 170 MiB.
