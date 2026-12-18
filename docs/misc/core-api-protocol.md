@@ -468,11 +468,29 @@ pfb-core --check-settings [--current-settings PATH] < document
   added entry, while the check leaves the stored one out and names it in `faults`, so a platform shows `faults` as well as
   `fieldErrors` before it stores the candidate. An entry a load leaves out is only named in `faults`: what else it holds is not
   validated. A field the candidate leaves out is still its default, never the value in force.
-- **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "..."}], "faults": [...]}`,
-  both lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it; the
+- **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "..."}], "faults": [...], "sets": [...]}`,
+  all three lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it; the
   projections in schema order, each one's fields by name, then each projection Core does not know,
   `"message": "no such projection"`), and the values a load would leave out (the faults it notifies), whatever the verdict. With
   `--current-settings`, a name refused as a field error is not left out, so it is not a fault too.
+- **Firewall sets** (issue #4839). `sets` names every firewall set an Update of the document publishes, so that a platform that owns
+  its firewall table can declare them before the first Update fills them: the GeoIP continents, the IP groups, DNSBLIP and the
+  selected aggregates, in `resource` order.
+
+  ```json
+  {"name": "pfB_Abuse_v4", "family": "ipv4", "resource": "ip-set/Abuse/ipv4", "action": "deny", "direction": ["ingress"]}
+  ```
+
+  `name` is the alias the apply loads, `resource` the id in Core's store, and `action` and `direction` are what the
+  [apply's request](#update-command-version-2) carries for it (`direction` is left out when there is none). The Update chooses
+  its sets with the same code, from the settings a load gives: names cleaned, the entries in `faults` left out. A set is named even
+  when nothing can fill it yet (no country data, no DNSBL build, an empty list). When two groups take one id, it is named once, for
+  the set Core builds itself, else for the first group; until that set has its data, an Update may publish the configured
+  group under the id, with that group's action. So a platform that declares its sets from this list must always pass
+  `--current-settings`, a file holding `{}` while it has no settings in force: the rules of a write refuse to add a group
+  under such a name. With every document it puts in force, an imported or restored one included, checked against the one before it,
+  from `{}` on, no such group can be in force. A group already in force is accepted, so a platform that took its first
+  settings without this check has no such guarantee. CrowdSec's sets are not named. A document that does not pass has `"sets": []`.
 - **Exit status.** 0 when Core would load the document, and with `--current-settings` a write would take what it adds; 1 when
   not; 2 for a usage error (any other flag or an argument), input that is not such an object (nothing on stdout, the reason on
   stderr; nothing is read past the refused value), settings in force that cannot be read or that Core would not load (likewise),

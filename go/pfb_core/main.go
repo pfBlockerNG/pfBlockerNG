@@ -88,9 +88,10 @@
 //	--check-settings    check the candidate settings document on stdin, {projection: {field: value}} as a settings backend
 //	                    holds it (#4548), as Core checks the settings it reads, and exit: nothing is read from or written to
 //	                    a backend, no socket, no lock, nothing published or applied. Prints one JSON object on stdout,
-//	                    {"fieldErrors": [{"field": "dns.decisionCacheMax", "message": ...}...], "faults": [...]}: every
-//	                    setting at fault ("<projection>.<field>", or a projection id Core does not know), then the values
-//	                    a load would leave out
+//	                    {"fieldErrors": [{"field": "dns.decisionCacheMax", "message": ...}...], "faults": [...], "sets": [...]}:
+//	                    every setting at fault ("<projection>.<field>", or a projection id Core does not know), then the
+//	                    values a load would leave out, then the firewall sets an Update of the settings publishes (#4839):
+//	                    none when a setting is at fault
 //	--current-settings PATH
 //	                    with --check-settings: the settings in force, a file of the same document as stdin's (#4752). What the
 //	                    candidate adds or changes is then held to a save's rules: those for an added item (noAaaaList entries, IP
@@ -787,8 +788,9 @@ func checkRegexList(list io.Reader, capped bool, stderr io.Writer) int {
 
 // checkSettingsDocument is --check-settings (#4548): a dry run of Core's read of doc, a candidate settings document, that
 // changes nothing. The file currentPath ("": none) holds the settings in force, which make the check hold what doc adds to a
-// save's rules (#4752). It prints the JSON report (fieldErrors, faults) and answers 0 when Core would take doc, 1 when not, and 2
-// when doc is no settings document, the settings in force cannot be used or the report cannot be written.
+// save's rules (#4752). It prints the JSON report (fieldErrors, faults, and the firewall sets doc needs, #4839) and answers 0
+// when Core would take doc, 1 when not, and 2 when doc is no settings document, the settings in force cannot be used or the
+// report cannot be written.
 func checkSettingsDocument(doc io.Reader, currentPath string, stdout, stderr io.Writer) int {
 	var current map[string]map[string]json.RawMessage
 	if currentPath != "" {
@@ -801,7 +803,7 @@ func checkSettingsDocument(doc io.Reader, currentPath string, stdout, stderr io.
 			fmt.Fprintf(stderr, "pfb-core: the current settings cannot be read: %v\n", err)
 			return 2
 		}
-		if errs, _ := settings.Check(settings.Production(), current, nil); errs != nil {
+		if errs, _, _ := settings.Check(settings.Production(), current, nil); errs != nil {
 			fmt.Fprintf(stderr, "pfb-core: the current settings are not valid: %s: %s\n", errs[0].Field, errs[0].Message)
 			return 2
 		}
@@ -811,11 +813,15 @@ func checkSettingsDocument(doc io.Reader, currentPath string, stdout, stderr io.
 		fmt.Fprintf(stderr, "pfb-core: the settings document cannot be read: %v\n", err)
 		return 2
 	}
-	errs, faults := settings.Check(settings.Production(), projections, current)
+	errs, faults, values := settings.Check(settings.Production(), projections, current)
 	report := struct {
-		FieldErrors []fieldError `json:"fieldErrors"`
-		Faults      []string     `json:"faults"`
-	}{[]fieldError{}, append([]string{}, faults...)}
+		FieldErrors []fieldError         `json:"fieldErrors"`
+		Faults      []string             `json:"faults"`
+		Sets        []update.FirewallSet `json:"sets"`
+	}{[]fieldError{}, append([]string{}, faults...), []update.FirewallSet{}}
+	if errs == nil {
+		report.Sets = update.Sets(values)
+	}
 	for _, f := range errs {
 		report.FieldErrors = append(report.FieldErrors, fieldError{Field: f.Field, Message: f.Message})
 	}

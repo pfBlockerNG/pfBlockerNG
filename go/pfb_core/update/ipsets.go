@@ -218,73 +218,54 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		meta    map[string]any
 	}
 	var pubs []pub
-	builtBy := map[string]bool{} // each id a group holds, and whether a set the loop builds holds it
-	for _, generated := range []bool{true, false} {
-		for i, g := range groups {
-			if g.generated != generated {
-				continue
+	publish := func(set FirewallSet, built, kept []string) error {
+		meta := map[string]any{"action": set.Action, "listClass": set.class}
+		if set.Direction != nil {
+			meta["direction"] = set.Direction
+		}
+		body, err := punched(built, set.Family, set.Resource, in.Holes, kept, meta)
+		if err == nil {
+			pubs = append(pubs, pub{set.Resource, members(&out, set.Resource, set.Family, body), meta})
+		}
+		return err
+	}
+	claims, heldIDs := claimIDs(groups)
+	for _, c := range claims {
+		g := groups[c.group]
+		switch {
+		case in.DNSBLIPOnly && !g.generated && !c.byLoop:
+			// published by no dnsbl Update, nor removed, as it holds its id: a group stored as DNSBLIP keeps its set (#4593)
+		case !c.ok:
+			out.Issues = append(out.Issues, apply.Issue{Resource: "ip-set/" + g.group + "/" + g.family, Stage: "apply",
+				Code: "set_unpublishable", Message: "the group's name maps to no alias the Outpost can load"})
+		case c.taken:
+			msg := "another group of this family takes this id; the group is not published"
+			if c.byLoop {
+				msg = "a set the Core Updater builds itself takes this id; the group is not published"
 			}
-			id, ok := apply.SetID(g.group, g.family)
-			byLoop, taken := builtBy[id]
-			if in.DNSBLIPOnly && !generated && !byLoop {
-				builtBy[id] = false // published by no dnsbl Update, nor removed: a group stored as DNSBLIP keeps its set (#4593)
-				continue
-			}
-			switch {
-			case !ok:
-				out.Issues = append(out.Issues, apply.Issue{Resource: "ip-set/" + g.group + "/" + g.family, Stage: "apply",
-					Code: "set_unpublishable", Message: "the group's name maps to no alias the Outpost can load"})
-				continue
-			case taken:
-				msg := "another group of this family takes this id; the group is not published"
-				if byLoop {
-					msg = "a set the Core Updater builds itself takes this id; the group is not published"
-				}
-				out.Issues = append(out.Issues, apply.Issue{Resource: id, Stage: "apply", Code: "set_id_taken", Message: msg})
-				continue
-			}
-			builtBy[id] = generated
-			action, direction := actionOf(g.action)
-			meta := map[string]any{"action": action, "listClass": g.class}
-			if direction != nil {
-				meta["direction"] = direction
-			}
-			body, err := punched(bodies[i], g.family, id, in.Holes, s.kept(g), meta)
-			if err != nil {
+			out.Issues = append(out.Issues, apply.Issue{Resource: c.set.Resource, Stage: "apply", Code: "set_id_taken", Message: msg})
+		default:
+			if err := publish(c.set, bodies[c.group], s.kept(g)); err != nil {
 				return out, err
 			}
-			pubs = append(pubs, pub{id, members(&out, id, g.family, body), meta})
 		}
 	}
-	var aggregates []string
 	if !in.DNSBLIPOnly {
-		for _, r := range rows(policy["aggregates"]) {
-			aggregates = append(aggregates, str(r, "class"))
-		}
-	}
-	for _, c := range classes {
-		if !slices.Contains(aggregates, c) {
-			continue
-		}
-		for _, family := range []string{"ipv4", "ipv6"} {
+		for _, set := range aggregateSets(policy) {
 			var lists []ipset.Feed
-			for name, text := range final[c] {
+			for name, text := range final[set.class] {
 				lists = append(lists, ipset.Feed{Name: name, Text: text})
 			}
 			var kept []string
 			for _, g := range groups {
-				if g.class == c && g.family == family {
+				if g.class == set.class && g.family == set.Family {
 					kept = append(kept, s.kept(g)...)
 				}
 			}
-			u := ipset.Union(ipset.Family(short(family)), cfg.Agg, "", lists)
-			id := "ip-aggregate/" + c + "/" + family
-			meta := map[string]any{"action": "alias_only", "listClass": c}
-			body, err := punched(u.Aggregate, family, id, in.Holes, kept, meta)
-			if err != nil {
+			u := ipset.Union(ipset.Family(short(set.Family)), cfg.Agg, "", lists)
+			if err := publish(set, u.Aggregate, kept); err != nil {
 				return out, err
 			}
-			pubs = append(pubs, pub{id, members(&out, id, family, body), meta})
 		}
 	}
 
@@ -317,7 +298,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			return out, err
 		}
 		for _, id := range current {
-			if _, held := builtBy[id]; !held && !published[id] { // an aggregate is published, held by no group
+			if _, held := heldIDs[id]; !held && !published[id] { // an aggregate is published, held by no group
 				if err := s.Store.Remove(id); err != nil {
 					return out, err
 				}
@@ -343,7 +324,6 @@ func (s IPSets) kept(g ipGroup) []string {
 
 // groups are the sets of the snapshot, IPv4 then IPv6: per family the continents in the package's order, then the
 // groups in config order (each group's feed rows, then its custom list), then DNSBLIP, as today's pass registers them.
-// A group that is Disabled, has no list class or has neither a feed row nor a custom list builds no set.
 func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 	var out []ipGroup
 	// the lists of the sets the loop builds, supplied or not: no feed may take one's name
@@ -355,7 +335,6 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 		generatedName[g.Alias] = true
 	}
 	for _, kind := range []string{"ipv4", "ipv6"} {
-		suffix := "_" + short(kind)
 		geoGroup := func(g GeoSet, dnsblip bool) error {
 			text, err := readList(g.Path)
 			if err != nil {
@@ -371,8 +350,9 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 			if agg && kind == "ipv4" && (!dnsblip || g.ListClass != "deny") {
 				text = lines(ipset.CIDRAggregate(text))
 			}
-			out = append(out, ipGroup{g.Group, kind, g.ListClass, g.Action, true,
-				[]ipList{{name: g.Alias, text: text, geo: !dnsblip, changed: g.Changed, dnsblip: dnsblip}}})
+			group := generatedGroup(g)
+			group.lists = []ipList{{name: g.Alias, text: text, geo: !dnsblip, changed: g.Changed, dnsblip: dnsblip}}
+			out = append(out, group)
 			return nil
 		}
 		for _, g := range in.GeoSets {
@@ -382,34 +362,19 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 				}
 			}
 		}
-		for _, group := range rows(in.Settings["feeds/"+kind]["groups"]) {
-			g := ipGroup{group: str(group, "name"), family: kind, class: str(group, "listClass"), action: str(group, "action")}
-			if g.action == "" || g.action == "Disabled" || !slices.Contains(classes, g.class) {
-				continue
-			}
-			var names []string
-			for _, row := range rows(group["feeds"]) {
-				if str(row, "state") != "disabled" && str(row, "url") != "" {
-					names = append(names, str(row, "header")+suffix)
-				}
-			}
-			custom := str(group, "customList") != ""
-			if custom {
-				names = append(names, g.group+"_custom"+suffix)
-			}
+		for _, g := range configuredGroups(in.Settings, kind) {
+			named := g.lists
+			g.lists = nil
 			if in.DNSBLIPOnly { // no list of it is read: it holds its id alone (issue #4564)
-				if len(names) > 0 {
-					out = append(out, g)
-				}
-				continue
+				named = nil
 			}
-			for j, name := range names {
-				if generatedName[name] {
-					res.Issues = append(res.Issues, apply.Issue{Resource: "feed/" + kind + ":" + name, Stage: "apply", Code: "list_name_taken",
+			for _, l := range named {
+				if generatedName[l.name] {
+					res.Issues = append(res.Issues, apply.Issue{Resource: "feed/" + kind + ":" + l.name, Stage: "apply", Code: "list_name_taken",
 						Message: "a set the Core Updater builds itself owns this list's name; the feed is left out of its group"})
 					continue
 				}
-				text, err := readList(filepath.Join(s.FeedDirs[kind], name+".parsed.ip"))
+				text, err := readList(filepath.Join(s.FeedDirs[kind], l.name+".parsed.ip"))
 				if err != nil {
 					return nil, err
 				}
@@ -417,11 +382,10 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 				if agg && kind == "ipv4" && g.class != "deny" {
 					text = lines(ipset.CIDRAggregate(text))
 				}
-				g.lists = append(g.lists, ipList{name: name, text: text, changed: in.Changed[name], custom: custom && j == len(names)-1})
+				l.text, l.changed = text, in.Changed[l.name]
+				g.lists = append(g.lists, l)
 			}
-			if len(names) > 0 {
-				out = append(out, g)
-			}
+			out = append(out, g)
 		}
 		for _, g := range in.DNSBLIP {
 			if g.Family == kind && slices.Contains(classes, g.ListClass) {
@@ -432,6 +396,37 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 		}
 	}
 	return out, nil
+}
+
+// generatedGroup is the group of a set the loop builds itself, without its list.
+func generatedGroup(g GeoSet) ipGroup {
+	return ipGroup{group: g.Group, family: g.Family, class: g.ListClass, action: g.Action, generated: true}
+}
+
+// configuredGroups are the groups of feeds/<family> that build a set, in config order, each with its lists by name: its feed
+// rows, then its custom list. A group that is Disabled, has no list class or has neither a feed row nor a custom list
+// builds no set.
+func configuredGroups(settings map[string]map[string]any, family string) []ipGroup {
+	var out []ipGroup
+	suffix := "_" + short(family)
+	for _, group := range rows(settings["feeds/"+family]["groups"]) {
+		g := ipGroup{group: str(group, "name"), family: family, class: str(group, "listClass"), action: str(group, "action")}
+		if g.action == "" || g.action == "Disabled" || !slices.Contains(classes, g.class) {
+			continue
+		}
+		for _, row := range rows(group["feeds"]) {
+			if str(row, "state") != "disabled" && str(row, "url") != "" {
+				g.lists = append(g.lists, ipList{name: str(row, "header") + suffix})
+			}
+		}
+		if str(group, "customList") != "" {
+			g.lists = append(g.lists, ipList{name: g.group + "_custom" + suffix, custom: true})
+		}
+		if len(g.lists) > 0 {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // prune deletes each list of a class folder that no list of that class names now, as today's orphan prune does

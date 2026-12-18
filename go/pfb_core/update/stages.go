@@ -155,11 +155,6 @@ func (u *updater) openLog(name string) (io.Writer, error) {
 	return f, nil
 }
 
-// dnsblActive is whether DNSBL is active, as pfb_dnsbl_active() decides and DNSBLSet.Build reads it.
-func (u *updater) dnsblActive() bool {
-	return settingBool(u.snap["policy/dnsbl"], "enabled") && settingBool(u.snap["dns"], "pfbDnsEnabled")
-}
-
 // workList is stage 3: the paths, the snapshot's projections, the Updater's state and the stages the work runs on. The
 // decision itself is stage 6's, which probes: it needs the Extras of stage 5 first.
 func (u *updater) workList() error {
@@ -444,7 +439,7 @@ func (u *updater) changeDetection() error {
 		ExtrasChanged: u.extrasOut.Changed, PendingApply: u.settings.PendingApply(), ApplyOwed: u.state.ApplyOwed,
 		SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
 		GeoIPChanged: u.geoMarker || u.extrasOut.GeoIPChanged, BlacklistDir: u.loop.DBDir,
-		ManifestMissing: u.dnsblActive() && errors.Is(manifestErr, resources.ErrNotFound)})
+		ManifestMissing: dnsblActive(u.snap) && errors.Is(manifestErr, resources.ErrNotFound)})
 	if err != nil {
 		return err
 	}

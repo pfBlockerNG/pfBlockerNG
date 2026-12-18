@@ -82,12 +82,12 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		return out, err
 	}
 	policy := in.Settings["policy/dnsbl"]
-	enabled := settingBool(policy, "enabled") && settingBool(in.Settings["dns"], "pfbDnsEnabled")
+	enabled := dnsblActive(in.Settings)
 	feeds := dnsblFeeds(in.Settings)
 	var lists []dnsblipList
 	if enabled {
 		var err error
-		if lists, err = s.dnsblipLists(feeds, settingText(policy, "dnsblIpAction")); err != nil {
+		if lists, err = s.dnsblipLists(feeds, dnsblipSets(in.Settings)); err != nil {
 			return out, err
 		}
 	}
@@ -412,17 +412,11 @@ func (s DNSBLSet) cleanup(feeds []dnsbl.Feed) ([]string, error) {
 
 // dnsblipLists reads DNSBLIP's lists (pfblockerng_apply.inc, "Collect all DNSBL IP feeds"): each family's side lists of
 // the configured feeds concatenated in the order of today's <feed>_<v4|v6>.ip names, empty when there is none (no
-// placeholder, owner 2026-11-23), in the class folder of DNSBLIP's action; none with the action Disabled.
-func (s DNSBLSet) dnsblipLists(feeds []dnsbl.Feed, action string) ([]dnsblipList, error) {
-	class := dnsblipClass(action)
-	if class == "" {
-		return nil, nil
-	}
+// placeholder, owner 2026-11-23), in ListDir; one for each of sets, DNSBLIP's.
+func (s DNSBLSet) dnsblipLists(feeds []dnsbl.Feed, sets []GeoSet) ([]dnsblipList, error) {
 	var lists []dnsblipList
-	for _, fam := range []struct {
-		family string
-		v      ipset.Family
-	}{{"ipv4", ipset.V4}, {"ipv6", ipset.V6}} {
+	for _, set := range sets {
+		v := ipset.Family(short(set.Family))
 		var files []ipset.Feed
 		read := map[string]bool{}
 		for _, f := range feeds {
@@ -430,7 +424,7 @@ func (s DNSBLSet) dnsblipLists(feeds []dnsbl.Feed, action string) ([]dnsblipList
 				continue
 			}
 			read[f.Name] = true
-			b, err := os.ReadFile(filepath.Join(s.FeedDir, f.Name+".parsed."+string(fam.v)+".ip"))
+			b, err := os.ReadFile(filepath.Join(s.FeedDir, f.Name+".parsed."+string(v)+".ip"))
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
@@ -438,17 +432,17 @@ func (s DNSBLSet) dnsblipLists(feeds []dnsbl.Feed, action string) ([]dnsblipList
 				return nil, err
 			}
 			text := string(b)
-			if fam.v == ipset.V6 {
+			if v == ipset.V6 {
 				text = withoutUnspecified(text)
 			}
-			files = append(files, ipset.Feed{Name: f.Name + "_" + string(fam.v), Text: text})
+			files = append(files, ipset.Feed{Name: f.Name + "_" + string(v), Text: text})
 		}
 		var body []byte
 		if len(files) > 0 {
-			body = []byte(ipset.DNSBLIP(fam.v, "", files).Content)
+			body = []byte(ipset.DNSBLIP(v, "", files).Content)
 		}
-		lists = append(lists, dnsblipList{GeoSet{Alias: "DNSBLIP_" + string(fam.v), Group: "DNSBLIP", Family: fam.family,
-			Action: action, ListClass: class, Path: filepath.Join(s.ListDir, "DNSBLIP_"+string(fam.v)+".txt")}, body})
+		set.Path = filepath.Join(s.ListDir, set.Alias+".txt")
+		lists = append(lists, dnsblipList{set, body})
 	}
 	return lists, nil
 }
@@ -473,23 +467,36 @@ func dnsblipClass(action string) string {
 	return map[string]string{"Deny": "deny", "Permit": "permit", "Match": "match", "Native": "native"}[verb]
 }
 
+// dnsblActive is whether DNSBL is active, as pfb_dnsbl_active() decides.
+func dnsblActive(settings map[string]map[string]any) bool {
+	return settingBool(settings["policy/dnsbl"], "enabled") && settingBool(settings["dns"], "pfbDnsEnabled")
+}
+
+// dnsblipSets are DNSBLIP's sets, IPv4 then IPv6, without their lists; none while DNSBL is not active or DNSBLIP's action is
+// Disabled.
+func dnsblipSets(settings map[string]map[string]any) []GeoSet {
+	action := settingText(settings["policy/dnsbl"], "dnsblIpAction")
+	class := dnsblipClass(action)
+	if !dnsblActive(settings) || class == "" {
+		return nil
+	}
+	var sets []GeoSet
+	for _, v := range []ipset.Family{ipset.V4, ipset.V6} {
+		sets = append(sets, GeoSet{Alias: "DNSBLIP_" + string(v), Group: "DNSBLIP", Family: "ip" + string(v), Action: action, ListClass: class})
+	}
+	return sets
+}
+
 // standingDNSBLIP is DNSBLIP's sets as the last DNSBL build wrote their lists in listDir, for an Update that builds no
 // DNSBL (an ip scope): unchanged; none while DNSBL is not active or DNSBLIP's action is Disabled, and none of a family
 // whose list no build wrote.
 func standingDNSBLIP(settings map[string]map[string]any, listDir string) []GeoSet {
-	policy := settings["policy/dnsbl"]
-	action := settingText(policy, "dnsblIpAction")
-	class := dnsblipClass(action)
 	sets := []GeoSet{}
-	if !settingBool(policy, "enabled") || !settingBool(settings["dns"], "pfbDnsEnabled") || class == "" {
-		return sets
-	}
-	for _, v := range []ipset.Family{ipset.V4, ipset.V6} {
-		if _, err := os.Stat(filepath.Join(listDir, "DNSBLIP_"+string(v)+".txt")); errors.Is(err, fs.ErrNotExist) {
-			continue
+	for _, s := range dnsblipSets(settings) {
+		s.Path = filepath.Join(listDir, s.Alias+".txt")
+		if _, err := os.Stat(s.Path); !errors.Is(err, fs.ErrNotExist) {
+			sets = append(sets, s)
 		}
-		sets = append(sets, GeoSet{Alias: "DNSBLIP_" + string(v), Group: "DNSBLIP", Family: "ip" + string(v), Action: action,
-			ListClass: class, Path: filepath.Join(listDir, "DNSBLIP_"+string(v)+".txt")})
 	}
 	return sets
 }

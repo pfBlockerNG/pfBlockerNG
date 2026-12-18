@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -78,51 +79,65 @@ func (g GeoSets) Build(ctx context.Context, geoip map[string]any) ([]GeoSet, err
 	if !g.Enabled {
 		return nil, nil
 	}
+	var sets []GeoSet
+	var errs []error
+	for _, c := range continentSets(geoip) {
+		if err := ctx.Err(); err != nil {
+			return sets, errors.Join(append(errs, err)...)
+		}
+		if len(sets) == 0 {
+			if _, err := os.Stat(filepath.Join(g.CCDir, ".geoip_isos")); err != nil {
+				return nil, ErrNoCountryData
+			}
+		}
+		s := c.GeoSet
+		s.Path = filepath.Join(g.Folders[s.ListClass], s.Alias+".txt")
+		changed, err := g.build(s, c.isos, "_"+short(s.Family))
+		s.Changed = changed
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", s.Alias, err))
+		}
+		sets = append(sets, s)
+	}
+	return sets, errors.Join(errs...)
+}
+
+// continentSet is a continent set geoip selects, without its list, and its country codes.
+type continentSet struct {
+	GeoSet
+	isos []string
+}
+
+// continentSets are the sets geoip selects, in Build's order: those of a continent with an action and a list class, for each
+// family it has a country of.
+func continentSets(geoip map[string]any) []continentSet {
 	byName := map[string]map[string]any{}
 	for _, group := range rows(geoip["groups"]) {
-		if name, _ := group["name"].(string); byName[name] == nil {
+		if name := str(group, "name"); byName[name] == nil {
 			byName[name] = group
 		}
 	}
-	var sets []GeoSet
-	var errs []error
+	var sets []continentSet
 	for _, name := range continents {
 		group := byName[name]
-		action, _ := group["action"].(string)
-		class, _ := group["listClass"].(string)
-		folder := g.Folders[class]
-		if action == "" || action == "Disabled" || folder == "" {
+		action, class := str(group, "action"), str(group, "listClass")
+		if action == "" || action == "Disabled" || !slices.Contains(classes, class) {
 			continue
 		}
 		for _, fam := range [...]struct{ field, suffix, family string }{{"countriesV4", "_v4", "ipv4"}, {"countriesV6", "_v6", "ipv6"}} {
 			var isos []string
 			for _, c := range rows(group[fam.field]) {
-				if code, _ := c["code"].(string); code != "" {
+				if code := str(c, "code"); code != "" {
 					isos = append(isos, code)
 				}
 			}
-			if len(isos) == 0 {
-				continue
+			if len(isos) > 0 {
+				sets = append(sets, continentSet{GeoSet{Alias: name + fam.suffix, Group: strings.TrimPrefix(name, "pfB_"), Family: fam.family,
+					Action: action, ListClass: class}, isos})
 			}
-			if err := ctx.Err(); err != nil {
-				return sets, errors.Join(append(errs, err)...)
-			}
-			if len(sets) == 0 {
-				if _, err := os.Stat(filepath.Join(g.CCDir, ".geoip_isos")); err != nil {
-					return nil, ErrNoCountryData
-				}
-			}
-			s := GeoSet{Alias: name + fam.suffix, Group: strings.TrimPrefix(name, "pfB_"), Family: fam.family, Action: action,
-				ListClass: class, Path: filepath.Join(folder, name+fam.suffix+".txt")}
-			changed, err := g.build(s, isos, fam.suffix)
-			s.Changed = changed
-			if err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", s.Alias, err))
-			}
-			sets = append(sets, s)
 		}
 	}
-	return sets, errors.Join(errs...)
+	return sets
 }
 
 // build publishes one set when it differs from its baseline or its list: the list and the baseline are staged beside
