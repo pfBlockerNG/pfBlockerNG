@@ -9692,6 +9692,10 @@ function pfb_pkg_installed_version(string $pkgname): string {
  * subscription the recorded repo is the ONLY repo the package can upgrade within, so it is
  * also the repo pfb_software_update_check() reads latest from and (via
  * pfb_channel_from_repo_name()) the channel it reports.
+ *
+ * A channel is two repositories, 'pfblockerng-<channel>' and 'pfblockerng-<channel>-arch'
+ * (issue #4836). Which of them served the package is the publisher's business, so both
+ * read as the first.
  */
 function pfb_pkg_installed_repo(string $pkgname): string {
 	if ($pkgname === '') {
@@ -9700,7 +9704,8 @@ function pfb_pkg_installed_repo(string $pkgname): string {
 	$out = array();
 	$ret = -1;
 	pfb_pkg_exec(escapeshellarg(PFB_PKG_BIN) . " query '%R' " . escapeshellarg($pkgname) . ' 2>/dev/null', $out, $ret);
-	return ($ret === 0 && isset($out[0])) ? trim($out[0]) : '';
+	$repo = ($ret === 0 && isset($out[0])) ? trim($out[0]) : '';
+	return preg_replace('/^(pfblockerng-(?:stable|testing|edge|nightly))-arch$/D', '$1', $repo);
 }
 
 /*
@@ -9768,9 +9773,10 @@ function pfb_pkg_read_ok(int $refresh_ret, int $rquery_ret, string $latest): boo
 /*
  * The pfBlockerNG repo's latest version of $pkgname: `pkg update -f -r <repo>` (forced
  * refresh of just that repo's catalog DB) then `pkg rquery -r <repo> '%v' <pkgname>`.
- * Reads ONLY that repo ($reponame) — never -r pfSense / get_pkg_info (ADR-19 §2 "Read
- * latest"). Picks the newest rquery line with pkg_version_compare(); $out[0] is catalog
- * order, not newest (issue #2379). Returns '' (the caller then serves cache) when:
+ * Reads ONLY the channel's repositories ($reponame, and its -arch when the conf lists it) —
+ * never -r pfSense / get_pkg_info (ADR-19 §2 "Read latest"). Picks the newest rquery line
+ * with pkg_version_compare(); $out[0] is catalog order, not newest (issue #2379). Returns ''
+ * (the caller then serves cache) when:
  *   - $pkgname/$reponame is empty;
  *   - the pkg subsystem is locked (is_subsystem_dirty('pkg')) — never fight a base update;
  *   - DNS is unavailable (get_dnsavailable()) — never stall on a network read;
@@ -9779,13 +9785,13 @@ function pfb_pkg_read_ok(int $refresh_ret, int $rquery_ret, string $latest): boo
  * $read_ok reports the OUTCOME to the caller, which an empty return alone cannot (issue
  * #2674 — a failing check was indistinguishable from a successful one):
  *   TRUE   the catalogue was refreshed and named a version;
- *   FALSE  the read was attempted and FAILED (either pkg call exited non-zero, or the
- *          catalogue named nothing) — the caller records that;
+ *   FALSE  the read was attempted and FAILED (a refresh or every query exited non-zero,
+ *          or no catalogue named a version) — the caller records that;
  *   NULL   no read was attempted, because a guard above deliberately deferred it. A
  *          deferral is not a failure: turning "pkg is busy" or "no DNS yet" into a failed
  *          check is exactly the scary page #2674 asks us not to produce.
  */
-function pfb_pkg_latest(string $pkgname, string $reponame, ?bool &$read_ok = null): string {
+function pfb_pkg_latest(string $pkgname, string $reponame, ?bool &$read_ok = null, string $confdir = '/usr/local/etc/pkg/repos'): string {
 	$read_ok = null;
 	if ($pkgname === '' || $reponame === '') {
 		return '';
@@ -9797,7 +9803,6 @@ function pfb_pkg_latest(string $pkgname, string $reponame, ?bool &$read_ok = nul
 		return '';
 	}
 	$bin = escapeshellarg(PFB_PKG_BIN);
-	$repo = escapeshellarg($reponame);
 	// Bound both networked pkg calls with timeout(1) (same idiom as the hook runner) so a
 	// hung mirror can never stall the cron pass or the page's forced "Check now".
 	$tmo = '/usr/bin/timeout -s TERM -k 5 60 ';
@@ -9807,14 +9812,33 @@ function pfb_pkg_latest(string $pkgname, string $reponame, ?bool &$read_ok = nul
 	// answer from a stale one (issue #2674). stderr stays redirected on both calls: what is
 	// observable is a state, never a pkg diagnostic on the page.
 	// -f is required: Pages/file:// catalogs can keep an unchanged mtime/etag (issue #2379).
+	// Each repository the conf lists gets its own two calls: pkg 1.x uses only the last of
+	// several -r (issue #4836). The package may be in one of them only, so one answering
+	// rquery is enough, while any failed refresh leaves the answer unverified. A refresh that
+	// timeout(1) ended (124, or 137 after its KILL) ends the read: both catalogues are on one
+	// host, and "Check now" has to answer within pfSense's 180 s web server limit.
 	// pfb_pkg_exec() clears its $out at entry, so the two calls share one buffer; only the
 	// two return codes have to be kept apart.
-	$out = array();
-	$refresh_ret = -1;
-	pfb_pkg_exec("{$tmo}{$bin} update -f -r {$repo} 2>/dev/null", $out, $refresh_ret);
+	$refresh_ret = 0;
 	$ret = -1;
-	pfb_pkg_exec("{$tmo}{$bin} rquery -r {$repo} '%v' " . escapeshellarg($pkgname) . ' 2>/dev/null', $out, $ret);
-	$latest = ($ret === 0) ? pfb_pkg_newest_version($out) : '';
+	$versions = array();
+	$names = array_keys(pfb_software_repo_urls($reponame, $confdir));
+	foreach (array_unique([$reponame, ...$names]) as $name) {
+		$repo = escapeshellarg($name);
+		$out = array();
+		$rc = -1;
+		pfb_pkg_exec("{$tmo}{$bin} update -f -r {$repo} 2>/dev/null", $out, $rc);
+		$refresh_ret = $refresh_ret ?: $rc;
+		if ($rc >= 124) {
+			break;
+		}
+		pfb_pkg_exec("{$tmo}{$bin} rquery -r {$repo} '%v' " . escapeshellarg($pkgname) . ' 2>/dev/null', $out, $rc);
+		if ($rc === 0) {
+			$ret = 0;
+			$versions = array_merge($versions, $out);
+		}
+	}
+	$latest = pfb_pkg_newest_version($versions);
 	$read_ok = pfb_pkg_read_ok($refresh_ret, $ret, $latest);
 	return $latest;
 }
@@ -9883,28 +9907,28 @@ function pfb_software_write_cache(array $cache): void {
 }
 
 /*
- * The catalogue URL a box's repo conf points at, read from <dir>/<repo>.conf (the file
- * pfblockerng_repo_generate.sh writes). '' unless $repo is one of our four channel repos AND
- * the conf carries a url line. $dir is injectable so tests can point it at a temp directory.
+ * The repositories a channel's conf lists, name => catalogue URL, read from <dir>/<repo>.conf
+ * (the file pfblockerng_repo_generate.sh writes): the general one, then the architecture's on
+ * a box that has one (issue #4836). [] unless $repo is one of our four channel repos AND the
+ * conf has that shape. $dir is injectable so tests can point it at a temp directory.
  */
-function pfb_software_repo_url(string $repo, string $dir = '/usr/local/etc/pkg/repos'): string {
+function pfb_software_repo_urls(string $repo, string $dir = '/usr/local/etc/pkg/repos'): array {
 	if (preg_match('/^pfblockerng-(?:stable|testing|edge|nightly)$/D', $repo) !== 1) {
-		return '';
+		return [];
 	}
-	$body = @file_get_contents("{$dir}/{$repo}.conf");
-	if (!is_string($body) || preg_match('/^\s*url:\s*"([^"]*)"/m', $body, $m) !== 1) {
-		return '';
-	}
-	return $m[1];
+	$body = (string) @file_get_contents("{$dir}/{$repo}.conf");
+	preg_match_all('/^(' . $repo . '(?:-arch)?):\s*\{[^}]*?\burl:\s*"([^"]*)"/m', $body, $m);
+	return array_combine($m[1], $m[2]);
 }
 
 /*
  * The https notes.json beside a catalogue, from its http(s) repo URL. Only the published
- * pkg.pfblockerng.com/<channel>/<varver> shape maps: staging prefixes, file:// and other hosts
- * publish no notes we trust, and '.'/'..' are not a varver.
+ * pkg.pfblockerng.com/<channel>/<varver>[/<arch>] shape maps: staging prefixes, file:// and
+ * other hosts publish no notes we trust, and '.'/'..' are not a varver.
  */
 function pfb_software_notes_url(string $repo_url): string {
-	if (preg_match('#^https?://pkg\.pfblockerng\.com/((?:stable|testing|edge|nightly)/([A-Za-z0-9._-]+))/?$#D', $repo_url, $m) !== 1 || in_array($m[2], ['.', '..'], TRUE)) {
+	if (preg_match('#^https?://pkg\.pfblockerng\.com/((?:stable|testing|edge|nightly)/([A-Za-z0-9._-]+)(?:/(?:amd64|aarch64))?)/?$#D', $repo_url, $m) !== 1
+		|| in_array($m[2], ['.', '..'], TRUE)) {
 		return '';
 	}
 	return "https://pkg.pfblockerng.com/{$m[1]}/notes.json";
@@ -10023,7 +10047,7 @@ function pfb_software_notice_text(string $latest, ?string $channel, ?string $not
  *
  * Order is deliberate:
  *   1. Resolve installed name + version. These can be injected for unit tests via
- *      $io ['installed_name','installed','installed_repo','latest','notes','fetch_notes'];
+ *      $io ['installed_name','installed','installed_repo','latest','notes','fetch_notes','confdir'];
  *      absent keys fall through to the live pfb_pkg_*() shellout.
  *   2. PROVENANCE GATE FIRST: gate on pfb_software_provenance_ok() — the SAME predicate
  *      that decides whether the Software PAGE is displayable (our-repo install, honouring
@@ -10183,8 +10207,11 @@ function pfb_software_update_check(bool $force = FALSE, ?array $io = null, ?bool
 		if (array_key_exists('notes', $io)) {
 			$notes = is_string($io['notes']) ? $io['notes'] : null;
 		} elseif ($io === array() || isset($io['fetch_notes'])) {
+			// The last catalogue of the conf: the publisher keeps the notes beside the architecture's
+			// whichever of the two has the package (issue #4836).
+			$urls = pfb_software_repo_urls($repo, $io['confdir'] ?? '/usr/local/etc/pkg/repos');
 			$fetch = $io['fetch_notes'] ?? 'pfb_software_fetch_notes';
-			$fetched = $fetch(pfb_software_notes_url(pfb_software_repo_url($repo)));
+			$fetched = $fetch(pfb_software_notes_url(end($urls) ?: ''));
 			$notes = is_string($fetched) ? $fetched : null;
 		} else {
 			$notes = null;

@@ -1758,6 +1758,16 @@ nothing about how the catalog is *keyed* or *served*: the CI matrix and ROUTE ma
 per version, and every served catalog path is still `<channel>/<varver>/`, never
 `<channel>/<freebsd_major>/`.
 
+**2026-12-18 update (issue #4836): a box lists both catalogues of its channel.** The conf has two
+repositories, `pfblockerng-<channel>` (`<channel>/<varver>/`) and `pfblockerng-<channel>-arch`
+(`<channel>/<varver>/<arch>/`), with the same priority. The publisher puts a channel's packages in one
+and keeps the other empty. When a channel starts being built per architecture, the next build appears in
+the second catalogue and reaches a box as an ordinary upgrade, with no bridge version. Both catalogues
+must be published, by a fork or staging site too, because pkg installs nothing while a listed one is
+missing; `notes.json` sits beside the architecture's catalogue in every case. The one a package left must
+hold no copy of it, because pkg stays on the repository an installed package came from while that
+repository still offers it.
+
 **Why (the trap).** A box's own `${ABI}` (`pkg config abi`) carries only the FreeBSD major (+ its
 own concrete arch, irrelevant to our NO_ARCH package). It is **NOT in 1:1 correspondence** with a
 pfSense version or its package-build inputs (the `php<XY>` / `py3<XY>` flavors). Multiple pfSense
@@ -1829,8 +1839,9 @@ strictly simpler than diffing and patching one in place, and never wrong. Key pr
   producers strip it identically so a pre-release box and the publisher agree on one catalog
   dir (issue #1965); there is **no** separate `/lib` detection helper (it is
   folded into the one self-contained hook file). **issue #1806:** the catalog is arch-less, so
-  the hook no longer calls `pkg config abi` at all (it used to read the arch leaf; there is no
-  arch leaf to read any more) — one fewer moving part, and it no longer needs `pkg` on the PATH.
+  the hook never calls `pkg config abi` and needs no `pkg` on the PATH. The conf also lists the
+  catalogue for the box's architecture (#4836), named as `uname -p` names it; any architecture but
+  `amd64` and `aarch64` has none, so its conf lists one repository.
 - **Byte-identical output:** the conf body the hook writes is byte-for-byte identical to
   `build-repo.sh --print-conf` and `build-repo-portable.py --print-conf` (drift-pinned by
   `tests/test_repo_conf_generators.py` across the three producers).
@@ -1924,7 +1935,8 @@ Full design: ADR-39.
   Netgate's 0, though a box enables only one project channel repo at a time (issue #2251).
   Both `--print-conf` producers take `--channel <stable|testing|edge|nightly>` (repo
   `pfblockerng-<channel>`, conf `pfblockerng-<channel>.conf`, URL
-  `<base>/<channel>/<varver>`, issue #2147). Live bootstrap (`install.sh --channel <ch>`,
+  `<base>/<channel>/<varver>`, issue #2147; `--catalog-path <varver>/<arch>` adds the
+  architecture's repository, #4836). Live bootstrap (`install.sh --channel <ch>`,
   below) covers all four channels plus the legacy default (`pfblockerng.conf`, the old
   bundled release repo, pre-#2148, retired and left untouched — issue #2416), and enforces
   single-repository subscription by retiring every other project conf; the rc.d hook
@@ -1936,7 +1948,7 @@ Full design: ADR-39.
   `pfb_channel_install()`, parameterized by `--channel` — the SOLE client entry point —
   folds what were once two separate operations — moving the SUBSCRIPTION and moving the
   INSTALLED PACKAGE — into one idempotent run, check-then-act at every step: install/refresh the
-  boot hook; resolve THIS channel's conf through it; `pkg update -f -r <repo>`; pick the
+  boot hook; resolve THIS channel's conf through it; `pkg update -f -r <repo>` for each repository it lists; pick the
   OFFERED version by reducing `pkg rquery`'s offerings pairwise through `pkg version -t`
   (never catalogue order, issue #2393 residual — the same comparator `pkg install`
   itself uses); only once that target is proven reachable, retire every OTHER project
@@ -1958,8 +1970,8 @@ Full design: ADR-39.
   `pfb_software_is_our_build()` accepts all five project repos, so a stable/testing/edge
   subscriber keeps the Software tab, the priv `match[]` line, and the update notice.
   The update notice adds a short "What's new" list (issue #3816): when it fires for a new
-  version, the box fetches `https://pkg.pfblockerng.com/<channel>/<varver>/notes.json`
-  (published beside the catalogue by pfBlockerNG/pkg) over verified HTTPS, once per version.
+  version, the box fetches `https://pkg.pfblockerng.com/<channel>/<varver>/<arch>/notes.json`
+  (no `<arch>` where the conf lists only the general catalogue; published by pfBlockerNG/pkg) over verified HTTPS, once per version.
   It uses the file only when its `version` equals the announced one, keeps the text
   printable ASCII (the GUI, e-mail and Telegram show notices as plain text) and rebuilds the
   release or compare link itself. Anything else falls back to the one-line notice.

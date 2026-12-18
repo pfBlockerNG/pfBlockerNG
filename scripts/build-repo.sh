@@ -24,7 +24,7 @@
 #   --out DIR         output root; the catalog is created at release/<varver>/
 #   --varver NAME     catalog key, e.g. ce-2.8 / plus-26.03 (ADR-20; required with --in)
 #   --print-conf      print the client repo-conf template to stdout and exit
-#   --catalog-path P  <varver> path the printed conf's url resolves to
+#   --catalog-path P  <varver>, or <varver>/<arch> to list that architecture's catalogue too
 #   --base-url URL    base URL for --print-conf (default: the ADR Pages base)
 #   --channel CH      catalogue channel for --print-conf: stable|testing|edge|nightly
 #                     (default: the legacy release channel, repo `pfblockerng`)
@@ -98,14 +98,27 @@ _conf_signature_lines() {
     fi
 }
 
+# One repository of the conf. $1 = repo name, $2 = url.
+_conf_repo() {
+    cat <<EOF
+$1: {
+  url: "$2",
+  mirror_type: none,
+$(_conf_signature_lines "$2")
+  priority: ${CONF_PRIORITY},
+  enabled: yes
+}
+EOF
+}
+
 print_conf() {
     # $1 = fully-resolved URL (no trailing slash). $2 = channel (default "release").
     # The URL is a STATIC, directly-resolved string for the box's edition/version —
-    # no ${ABI} token (ADR-39), arch-less since issue #1806 (NO_ARCH). Supply
-    # --catalog-path <varver> (e.g. "ce-2.8") so the test can pin the exact
-
-    # resolved conf; the url is then base/<channel>/<varver>.
-    base="$1"
+    # no ${ABI} token (ADR-39): base/<channel>/<varver>, plus /<arch> for a box whose
+    # architecture has catalogues of its own. That box lists both (issue #4836).
+    url="$1"
+    arch=''
+    case "${url##*/}" in amd64 | aarch64) arch="${url##*/}"; url="${url%/*}" ;; esac
     channel="${2:-release}"
     repo="$(_conf_repo_name "${channel}")"
     # install.sh --channel rejects "release" (issue #2384) — the legacy release
@@ -113,23 +126,18 @@ print_conf() {
     # channel install.sh refuses.
     channel_hint="${channel}"
     [ "${channel}" = "release" ] && channel_hint='<channel>'
-    url="${base}"
     cat <<EOF
 # Generated at boot by pfblockerng_repo_generate (ADR-39) — do not edit; re-run install.sh --channel ${channel_hint} to change.
 # pfBlockerNG (${channel} channel) — self-hosted pkg repository (ADR-17).
 $(_conf_trust_comment "${url}")
-# The URL is fully resolved for this box's edition/version (ADR-39; arch-less/NO_ARCH,
-# issue #1806); the boot rc.d hook updates it on a pfSense OS upgrade.
+# The catalogue for every CPU and the one for this box's (issue #4836): one holds the
+# packages, the other is empty. The URLs are fully resolved for this box's edition/version
+# (ADR-39); the boot rc.d hook updates them on a pfSense OS upgrade.
 # priority ${CONF_PRIORITY} sits above the base Netgate \`pfSense\` repo so cross-repo
 # resolution (pkg install/upgrade, GUI Install) selects the pfBlockerNG build.
-${repo}: {
-  url: "${url}",
-  mirror_type: none,
-$(_conf_signature_lines "${url}")
-  priority: ${CONF_PRIORITY},
-  enabled: yes
-}
 EOF
+    _conf_repo "${repo}" "${url}"
+    [ -z "${arch}" ] || _conf_repo "${repo}-arch" "${url}/${arch}"
 }
 
 # ── Arg parsing ────────────────────────────────────────────────────────────────
