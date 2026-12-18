@@ -9,8 +9,9 @@
 # two answering the same question. A MISSING tool is a gate FAILURE, not a skip -- a
 # skipped gate reads greener than a failed one; --allow-missing downgrades that
 # deliberately for an incomplete workstation.
-# The Go gate (go/**) needs `go` on PATH or in /usr/local/go/bin and FAILS without it even
-# under --allow-missing: a gate that could skip would let go/** ship unbuilt.
+# The Go gate (go/**) needs `go` and `govulncheck` on PATH or in /usr/local/go/bin and FAILS
+# without either even under --allow-missing: a gate that could skip would let go/** ship unbuilt
+# or unscanned. scripts/go_toolchain.py installs both.
 #
 # Usage: run-gates.sh [--worktree PATH] [--diff BASE] [--plan] [--allow-missing] [--gate-timeout SECONDS]
 #   --worktree       repo checkout to run in (default: cwd's repo root)
@@ -142,8 +143,9 @@ gates_for() {
 	# issue #3513: go/** holds the Go gateway module; gate_command() resolves the toolchain.
 	# shortcut: deleting the whole module fails the `cd`; upgrade when a diff may do that.
 	# gofmt's own status is tested (a missing gofmt prints nothing); -race needs cgo and a C compiler.
+	# govulncheck-scan.sh scans both FreeBSD builds and exits 3 on a vulnerability either reaches.
 	if printf '%s\n' "$suite_files" | LC_ALL=C grep -q '^go/'; then
-		out="${out}cd go/pfb_dns_gateway && gofmt_out=\$(gofmt -l .) && test -z \"\$gofmt_out\" && go vet ./... && go test -race -count=1 ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null . && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null .${nl}"
+		out="${out}cd go/pfb_dns_gateway && gofmt_out=\$(gofmt -l .) && test -z \"\$gofmt_out\" && go vet ./... && go test -race -count=1 ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null . && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null . && sh ../../scripts/govulncheck-scan.sh${nl}"
 	fi
 	# issue #3425: ShellSpec's repository-wide guards scan more than *.sh (truncate_survival:
 	# every file under src/ scripts/ tests/; parity_guard: workflow YAML; agent_config_parity:
@@ -186,8 +188,8 @@ gate_command() {
 		printf '%s' 'shellspec --shell $(command -v dash || command -v sh) -o junit --reportdir "$PFB_SKIP_REPORT_DIR/shellspec" || exit $?; python3 scripts/check_skip_allowlist.py --suite shellspec --allowlist tests/skip-allowlist.txt tests/fixtures/skip-allowlist-canary.xml && :; canary_status=$?; [ "$canary_status" -eq 1 ] || { echo "red canary failed: an unlisted skip did not fail the gate (checker exit $canary_status, expected 1)"; exit 1; }; python3 scripts/check_skip_allowlist.py --suite shellspec --allowlist tests/skip-allowlist.txt "$PFB_SKIP_REPORT_DIR/shellspec/results_junit.xml"'
 		;;
 	'cd go/pfb_dns_gateway && '*)
-		# issue #3513: go from PATH, else $go_fallback; neither FAILS the gate, even under --allow-missing.
-		printf '%s' 'PATH="$PATH:'"$go_fallback"'"; command -v go >/dev/null 2>&1 || { echo "TOOL-MISSING: go (not on PATH, not in '"$go_fallback"')"; exit 1; }; '"$1"
+		# issue #3513: go and govulncheck from PATH, else $go_fallback; a missing one FAILS the gate, even under --allow-missing.
+		printf '%s' 'PATH="$PATH:'"$go_fallback"'"; command -v go >/dev/null 2>&1 || { echo "TOOL-MISSING: go (not on PATH, not in '"$go_fallback"')"; exit 1; }; command -v govulncheck >/dev/null 2>&1 || { echo "TOOL-MISSING: govulncheck (not on PATH, not in '"$go_fallback"')"; exit 1; }; '"$1"
 		;;
 	*) printf '%s' "$1" ;;
 	esac

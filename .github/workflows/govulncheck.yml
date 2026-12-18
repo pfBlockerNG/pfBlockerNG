@@ -1,0 +1,71 @@
+name: Go vulnerability scan
+
+# govulncheck over the FreeBSD builds the package ships (scripts/govulncheck-scan.sh): it fails when the
+# code reaches a symbol the Go vulnerability database lists. It runs nightly, and on a pull request only
+# when the pull request touches go/, the scan itself, or the ci image the scan runs in (its Go judges the
+# standard library, and it pins govulncheck). It is not part of test.yml, which runs on every pull
+# request: an advisory published overnight would turn every open pull request red with nothing in it
+# changed. GitHub fires a schedule only from the default branch's copy of a workflow, so devel's nightly
+# starts this file on release/4.0 (`gh workflow run govulncheck.yml --ref release/4.0`), which then scans
+# with this line's own image, Go and folder. That nightly job waits for the run it started
+# (`gh run watch --exit-status`) and fails with it, so a failed scan here turns devel's scheduled run red
+# and devel's nightly alert files it. This line's nightly-failure-alert.yml does not watch this workflow:
+# GitHub starts no workflow_run workflow for a run started with github.token.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'go/**'
+      - 'scripts/govulncheck-scan.sh'
+      - 'tests/fixtures/govulndb-canary/**'
+      - '.github/workflows/govulncheck.yml'
+      - '.github/docker/Dockerfile'
+      - '.github/workflows/ci-image.yml'
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci-image:
+    # The scan runs in the ci image, which bakes the pinned Go and govulncheck (#3852).
+    uses: ./.github/workflows/ci-image.yml
+    permissions:
+      contents: read
+      packages: write
+
+  scan:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    needs: ci-image
+    timeout-minutes: 30
+    container:
+      image: ${{ needs.ci-image.outputs.ci }}
+      options: --init
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Scan the FreeBSD builds (red canary first)
+        # The canary leads (testing.md red canary): a module whose vulnerable call exists only in its
+        # FreeBSD build must make the same script exit 3 against the committed offline database, so a
+        # scan of the host's build, a crash or a missing scanner cannot pass for a working one.
+        env:
+          SCAN: |
+            canary="$(mktemp -d)"
+            printf 'module canary\n\ngo 1.27.5\n' > "$canary/go.mod"
+            printf 'package main\n\nfunc main() { run() }\n' > "$canary/main.go"
+            printf '//go:build !freebsd\n\npackage main\n\nfunc run() {}\n' > "$canary/run_other.go"
+            printf '//go:build freebsd\n\npackage main\n\nimport "strings"\n\nfunc run() { println(strings.Repeat("x", 2)) }\n' > "$canary/run_freebsd.go"
+            (VULNDB="file://$PWD/tests/fixtures/govulndb-canary"; export VULNDB; root=$PWD; cd "$canary" && sh "$root/scripts/govulncheck-scan.sh") && canary_status=0 || canary_status=$?
+            rm -rf "$canary"
+            [ "$canary_status" -eq 3 ] || { echo "red canary failed: a module whose FreeBSD build calls a symbol the fixture database marks vulnerable left the scan with exit $canary_status, expected govulncheck's 3"; exit 1; }
+            cd go/pfb_dns_gateway && sh ../../scripts/govulncheck-scan.sh
+        run: bash -ec "$SCAN"

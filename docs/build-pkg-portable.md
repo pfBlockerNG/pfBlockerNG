@@ -335,7 +335,7 @@ marker is ever published, and the activation's readiness wait rolls pfB-DNS back
   the binaries from this script (the transitional path for channels whose ports have not
   adopted the recipe).
 - **Parity with `make package`.** The port compiles with the Go of its own `USES=go`
-  (the fork's `lang/go126`), the builder with the toolchain pinned in
+  (the fork's `lang/go127`, go1.27.5 or newer), the builder with the toolchain pinned in
   [`scripts/go_toolchain.py`](../scripts/go_toolchain.py). Byte parity between the two is
   **not required**; what both share is the source, the build flags, the vendored modules
   (`files/modules.txt`) and the ELF and ABI checks above.
@@ -358,7 +358,8 @@ marker is ever published, and the activation's readiness wait rolls pfB-DNS back
 A FreeBSD-ports recipe that builds pfB-DNS itself (nightly now; edge once its release
 line carries `go/`) has these parts:
 
-- `USES=go:1.27+,modules,no_targets`, `NO_ARCH_IGNORE=pfb-dns` (`qa.sh` flags every
+- `USES=go:1.27+,modules,no_targets` (the module's `go 1.27.5` refuses an older Go, one without every
+  reachable standard-library fix), `NO_ARCH_IGNORE=pfb-dns` (`qa.sh` flags every
   FreeBSD ELF in a `NO_ARCH` package otherwise) and an empty `STRIP=` (Go linked the
   binaries stripped already; `INSTALL_PROGRAM` must not rewrite the bytes `do-build` checked).
 - `GH_TUPLE`: one entry per module the gateway vendors, each unpacked to
