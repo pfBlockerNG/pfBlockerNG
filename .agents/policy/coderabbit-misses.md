@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `d3415497e`  pkg (4.0): list the general and the architecture catalogue in every channel's conf  (#4866) — not asked; backport of #4856; Leveret triaged
 - `3ef74a8ba`  install: send no settings notice to the Core the installer has just started  (#4857) — two quota notices; Codex out of quota; Leveret triaged
 - `91f0361cb`  pkg: list the general and the architecture catalogue in every channel's conf  (#4856) — two quota notices; Codex out of quota; Leveret triaged
 - `5bee030a4`  dns: report a settings generation applied only once its DNSBL settings are served  (#4848) — Fair Usage quota, two notices
