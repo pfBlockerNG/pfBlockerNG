@@ -12,9 +12,9 @@ use PHPUnit\Framework\TestCase;
  * shipped Public Suffix List (dnsbl_psl) has a public suffix: a posted 'www.com' or 'www.co.uk' never becomes '.com' or
  * '.co.uk', and '.amazonaws.com' is refused while s3.amazonaws.com (PRIVATE section) counts.
  * The ICANN section always counts; the PRIVATE section counts only while the DNSBL setting pfb_psl_include_private is on.
- * When the list cannot be read, every wildcard entry with a dot is refused and the message says why (the exact form still
- * works). A Unicode name is looked up by its punycode form, as the list holds it. The exact form keeps storing the single
- * name it was given.
+ * When the list cannot be read, every wildcard entry with a dot is refused and the message says why (the exact form is
+ * refused then too, AlertsExactWhitelistSuffixTest). A Unicode name is looked up by its punycode form, as the list holds
+ * it. The exact form keeps storing the single name it was given.
  *
  * The page dispatch is top-level with no callable seam, so the handler wiring is pinned on php_strip_whitespace() output.
  */
@@ -28,8 +28,7 @@ final class AlertsWildcardWhitelistNameTest extends TestCase
 
 	private const COVERS = 'Cannot Wildcard Whitelist [ %s ]: it would cover a whole public suffix.';
 
-	private const UNREADABLE = 'Cannot Wildcard Whitelist [ %s ]: the Public Suffix List cannot be read, so it cannot be checked. '
-		. 'An exact whitelist still works.';
+	private const UNREADABLE = 'Cannot Wildcard Whitelist [ %s ]: the Public Suffix List cannot be read, so it cannot be checked.';
 
 	/** @return array<string, array{string, string}> posted domain, name stored */
 	public static function storedNames(): array
@@ -196,7 +195,8 @@ final class AlertsWildcardWhitelistNameTest extends TestCase
 		$this->assertNotFalse($end, 'entry_delete follows addwhitelistdom');
 		$region = substr($source, $start, $end - $start);
 
-		$check = strpos($region, '$refusal = ($wildcard && !$dnsbl_exclude) ? pfb_alerts_wildcard_refusal($posted_domain, $domain) : \'\';');
+		$check = strpos($region, '$refusal = $dnsbl_exclude ? pfb_alerts_exclude_refusal($posted_domain, $domain) '
+			. ': ($wildcard ? pfb_alerts_wildcard_refusal($posted_domain, $domain) : pfb_alerts_exact_refusal($posted_domain, $domain));');
 		$refuse = strpos($region, 'if ($refusal !== \'\') {');
 		$store = strpos($region, 'if (!$dnsbl_exclude) {');
 		$this->assertNotFalse($check, 'addwhitelistdom checks the name it stores');

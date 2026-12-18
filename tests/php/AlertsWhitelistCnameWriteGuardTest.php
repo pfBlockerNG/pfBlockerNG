@@ -69,6 +69,9 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 		$end = strpos($source, "\t\t\t\$cl_changed = array();", $start);
 		$this->assertNotFalse($end, 'anchor: the Custom_List reconcile after the save');
 		$block = substr($source, $start, $end - $start);
+		// The early refusal leaves the page; here it returns what it would have left with.
+		$this->assertStringContainsString("\t\t\texit;", $block, 'anchor: the early refusal exit');
+		$block = str_replace("\t\t\texit;", "\t\t\treturn [\$savemsg, array(), \$domain];", $block);
 		$function = 'pfb_alerts_test_wl_guard_' . bin2hex(random_bytes(4));
 		eval("function {$function}(string \$domain, bool \$wildcard, array \$clists): array { global \$pfb, \$g; "
 			. '$dnsbl_exclude = FALSE; $descr = \'\'; $savemsg = \'\'; '
@@ -405,17 +408,17 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 	/**
 	 * Given  the Public Suffix List cannot be read
 	 * When   a domain with a CNAME target is whitelisted (exact form)
-	 * Then   the domain is written; the target, which cannot be checked, is written in neither form, keeps its temporary
-	 *        unlock, and the page says why
+	 * Then   the post is refused before anything is written, since the domain cannot be checked either; the page says
+	 *        why, and no temporary unlock is dropped
 	 */
-	public function testAnUncheckedCnameTargetIsRefusedWhileTheListCannotBeRead(): void
+	public function testNothingIsWrittenWhileTheListCannotBeRead(): void
 	{
 		$missing = "{$this->tmp}/no_such_list";
 		$run = $this->whitelist('r.example.com', FALSE, ['edge.example.net'], [], $missing);
 
-		$this->assertSame(['r.example.com', 'www.r.example.com'], $run['stored']);
-		$this->assertStringContainsString('Added to the DNSBL Whitelist: [ r.example.com ].', $run['message']);
-		$this->assertStringContainsString('Not whitelisted, the Public Suffix List cannot be read: [ edge.example.net ].', $run['message']);
+		$this->assertSame(0, $run['writes']);
+		$this->assertSame('Cannot Whitelist [ r.example.com ]: the Public Suffix List cannot be read, so it cannot be checked.',
+			$run['message']);
 		$this->assertNotContains('edge.example.net', $run['unlock'], 'a target that was not written must not drop its unlock row');
 	}
 }
