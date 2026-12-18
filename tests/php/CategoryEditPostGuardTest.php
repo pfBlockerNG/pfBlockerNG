@@ -1063,4 +1063,81 @@ final class CategoryEditPostGuardTest extends TestCase
 			'the stored header must equal the sanitized+PFB_FILTER_HTML value regardless of which loop sanitized it'
 		);
 	}
+
+	/** @return iterable<string,array{0:string,1:string,2:string,3:array<string,string>}> */
+	public static function foreignRowFieldProvider(): iterable
+	{
+		yield 'unknown column'       => ['dnsbl', 'pfblockerngdnsbl', 'notes-0', []];
+		yield 'non-numeric row'      => ['dnsbl', 'pfblockerngdnsbl', 'header-x', []];
+		yield 'empty row'            => ['dnsbl', 'pfblockerngdnsbl', 'header-', []];
+		yield 'extra segment'        => ['dnsbl', 'pfblockerngdnsbl', 'header-0-x', []];
+		yield 'slash in row'         => ['dnsbl', 'pfblockerngdnsbl', 'header-0/z', []];
+		yield 'prefixed column'      => ['dnsbl', 'pfblockerngdnsbl', 'xheader-0', []];
+		yield 'tab in row'           => ['dnsbl', 'pfblockerngdnsbl', "header-0\t1", []];
+		yield 'trailing newline'     => ['dnsbl', 'pfblockerngdnsbl', "header-0\n", []];
+		yield 'leading-zero row'     => ['dnsbl', 'pfblockerngdnsbl', 'header-00', []];
+		yield 'action on ip group'   => ['ipv4', 'pfblockernglistsv4', 'action-0', ['suppression_cidr' => 'Disabled']];
+	}
+
+	/**
+	 * A dashed field that is not one of the rendered source-row columns on a
+	 * numeric row is dropped with an input error and never reaches the config.
+	 *
+	 * @param array<string,string> $extra
+	 */
+	#[DataProvider('foreignRowFieldProvider')]
+	public function testForeignRowFieldIsDroppedAndNotStored(string $gtype, string $conf_type, string $foreign, array $extra): void
+	{
+		$GLOBALS['config'] = [];
+		$legal = ['format' => 'auto', 'state' => 'Enabled', 'url' => 'http://192.0.2.1/feed', 'header' => 'hdr'];
+		$_POST = [
+			'aliasname' => 'validname',
+			'format-0'  => $legal['format'],
+			'state-0'   => $legal['state'],
+			'url-0'     => $legal['url'],
+			'header-0'  => $legal['header'],
+		] + $extra;
+		$_POST[$foreign] = 'x';
+
+		$errors = pfb_category_oracle_aliasname_region($gtype);
+		$this->assertArrayNotHasKey($foreign, $_POST);
+		$this->assertCount(1, $errors);
+		$this->assertStringContainsString(htmlspecialchars($foreign), $errors[0]);
+
+		pfb_category_oracle_persist_rowhelper_loop($conf_type, 0);
+		$this->assertSame(
+			['row' => [0 => $legal]],
+			config_get_path("installedpackages/{$conf_type}/config/0")
+		);
+	}
+
+	/** @return iterable<string,array{0:string,1:string,2:int}> */
+	public static function renderedRowProvider(): iterable
+	{
+		yield 'dnsbl row 0'  => ['dnsbl', 'pfblockerngdnsbl', 0];
+		yield 'dnsbl row 12' => ['dnsbl', 'pfblockerngdnsbl', 12];
+		yield 'ipv4 row 0'   => ['ipv4', 'pfblockernglistsv4', 0];
+	}
+
+	/** Every column the form renders for a row is stored unchanged and raises no error. */
+	#[DataProvider('renderedRowProvider')]
+	public function testRenderedRowColumnsAreStoredUnchanged(string $gtype, string $conf_type, int $n): void
+	{
+		$GLOBALS['config'] = [];
+		$row = ['format' => 'auto', 'state' => 'Enabled', 'url' => 'http://192.0.2.1/feed', 'header' => 'hdr'];
+		if ($gtype == 'dnsbl') {
+			$row['action'] = 'unbound';
+		}
+		$_POST = ['aliasname' => 'validname', 'suppression_cidr' => 'Disabled'];
+		foreach ($row as $col => $val) {
+			$_POST["{$col}-{$n}"] = $val;
+		}
+
+		$this->assertSame([], pfb_category_oracle_aliasname_region($gtype));
+		pfb_category_oracle_persist_rowhelper_loop($conf_type, 0);
+		$this->assertSame(
+			['row' => [$n => $row]],
+			config_get_path("installedpackages/{$conf_type}/config/0")
+		);
+	}
 }
