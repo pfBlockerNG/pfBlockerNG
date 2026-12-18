@@ -191,8 +191,11 @@ func (h *pfbDNS) tell(set func(*wants)) {
 
 // serve is the worker: one change at a time, each coalesced with those that came meanwhile, until Core's run ends or stop. The
 // platform document is read at the start and whenever the driver says it changed (PlatformChanged): the driver refreshes it.
+// The settings go to the decider before the gateway is asked for their generation, so that a generation reported applied has both
+// served (#4842); the snapshot goes last, as its load must not delay a listener change.
 func (h *pfbDNS) serve() {
 	defer close(h.done)
+	var taken uint64 // the latest reconfigure generation whose settings the decider took: one it refused is never reported applied
 	for {
 		select {
 		case <-h.ctx.Done():
@@ -206,12 +209,17 @@ func (h *pfbDNS) serve() {
 		want, asked := h.want, h.asked
 		h.want = wants{}
 		h.mu.Unlock()
+		if (want.settings || want.reload) && h.serveSettings() {
+			taken = asked
+		}
 		if want.config {
-			h.configure(asked)
+			h.configure(taken)
 		} else if want.leases {
 			h.serveLeases()
 		}
-		h.apply(want.settings || want.reload, want.unlocks || want.reload, want.reload)
+		if want.unlocks || want.reload {
+			h.serveData(want.reload)
+		}
 	}
 }
 
@@ -374,22 +382,22 @@ func (h *pfbDNS) inputs() dnsInputs {
 	return dnsInputs{pfbdns: h.projection("pfbdns"), pfbDNS: pfbDNSOn, replyLogging: replyLog, dnsbl: dnsbl, enabled: enabled}
 }
 
-// apply serves the settings Core holds (the DNSBL Control state held takes them while nothing serves), and after an Update the
-// snapshot it wrote (only a new file: a load holds a second generation) with the unexpired unlocks an Update keeps; or the
-// unlocks alone. The next boot reads them all.
-func (h *pfbDNS) apply(changed, unlocks, reload bool) {
+// serveSettings serves the settings Core holds (the DNSBL Control state held takes them while nothing serves, and the next boot reads
+// them); false when the decider refuses them.
+func (h *pfbDNS) serveSettings() bool {
+	_, err := h.gateway.SetSettings(h.dnsSettings())
+	if err != nil {
+		h.log.Printf("the settings are not served, the ones served stay: %v", err)
+	}
+	return err == nil
+}
+
+// serveData serves, after an Update (reload), the snapshot it wrote (only a new file: a load holds a second generation) with the
+// unexpired unlocks an Update keeps; or the unlocks alone. The next boot reads them all.
+func (h *pfbDNS) serveData(reload bool) {
 	h.mu.Lock()
 	served := h.served
 	h.mu.Unlock()
-	if changed {
-		dnsValues, policy := h.dnsSettings()
-		if _, err := h.gateway.SetSettings(dnsValues, policy); err != nil {
-			h.log.Printf("the settings are not served, the ones served stay: %v", err)
-		}
-	}
-	if !unlocks {
-		return
-	}
 	held := h.unlocks()
 	if snapshot, _ := os.Stat(h.snapshot); reload && snapshot != nil && (served.snapshot == nil || !os.SameFile(snapshot, served.snapshot) ||
 		snapshot.ModTime() != served.snapshot.ModTime() || snapshot.Size() != served.snapshot.Size()) {
@@ -482,8 +490,8 @@ func (h *pfbDNS) platformChanged() {
 // wrap has SettingsChanged and SetTemporaryUnlocks tell pfB-DNS what they changed, once they succeeded, and adds pfB-DNS's own
 // methods: PlatformChanged (the platform document changed: read it again, #4448), ClearDNSCache, GetUpstreamState and
 // CheckUpstreamServers. SettingsChanged still answers at once, adding the reconfigure generation it started (dnsGeneration): the
-// gateway's status reports it applied once the gateway serves what it made, which an apply waits for before it judges the gateway
-// (#4303).
+// gateway's status reports it applied once pfB-DNS serves what it made, the DNSBL settings included (#4842), which an apply waits for
+// before it judges the gateway (#4303).
 func (h *pfbDNS) wrap(methods map[string]method) {
 	changed := methods["SettingsChanged"]
 	reload := changed.call

@@ -1247,7 +1247,7 @@ panel, the DNSBL counts and the decider's status ledger. No file and no socket o
 | Field | Meaning |
 | --- | --- |
 | `instance` | This Core's run: 32 lower-case hex digits, new at every start of Core. A caller that sees another instance talks to a Core that started meanwhile and serves the settings it read at its start |
-| `generation` | The latest reconfigure generation (`SettingsChanged`'s `dnsGeneration`) pfB-DNS applied: a step for it ended serving it, or stopped for settings that serve no DNS |
+| `generation` | The latest reconfigure generation (`SettingsChanged`'s `dnsGeneration`) pfB-DNS applied: a step for it ended serving it, or stopped for settings that serve no DNS. It covers the listeners, the forwarding and the DNSBL settings of that notice (#4842), but not the DNSBL snapshot of an Update, nor a setting that waits for one ([Projection `dns`](#projection-dns)). A notice whose DNSBL settings the decider refuses is never reported here; a later one it takes is |
 | `outcome.state` | `starting` (the server is being replaced or a start runs), `serving`, `stopped` (pfB-DNS serves nothing, also from the moment a stop withdraws the server) or `failed` (the latest start failed; it is tried again after 30 s) |
 | `outcome.generation` | The latest reconfigure generation a step ended for, as Core had asked when the step began; a start in progress keeps the one before |
 | `outcome.error` | Why the latest start failed, as one line: with `failed`, and with `starting` while that start is retried. Absent in every other case, and once newer settings or another configuration are asked for |
