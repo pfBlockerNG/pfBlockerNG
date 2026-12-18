@@ -9178,6 +9178,90 @@ function pfb_alerts_unlock_drop(string $type, array $store, array $tokens): arra
 }
 
 /**
+ * The domain an Alerts whitelist or Lock/Unlock POST acts on: $value when PFB_FILTER_DOMAIN accepts it, otherwise ''. Also ''
+ * for a leading '.' (the filter's wildcard form, which admits a bare public suffix such as '.com'; the wildcard whitelist
+ * has its own flag) or a leading '-' (no host name starts with one).
+ */
+function pfb_alerts_post_domain($value, string $context): string
+{
+	$domain = (string) pfb_filter($value, PFB_FILTER_DOMAIN, $context);
+	return ($domain === '' || $domain[0] === '.' || $domain[0] === '-') ? '' : $domain;
+}
+
+/**
+ * The domain a DNSBL Lock/Unlock POST acts on, by direction ($mode from pfb_dnsbl_unlock_action()). Adding to the set of
+ * temporary unlocks ('unlock') takes the pfb_alerts_post_domain() gate. Removing ('lock') takes any domain
+ * PFB_FILTER_DOMAIN accepts, so an entry already in the set stays removable whatever its leading character.
+ */
+function pfb_alerts_unlock_post_domain($value, string $mode, string $context): string
+{
+	if ($mode === 'lock') {
+		return (string) pfb_filter($value, PFB_FILTER_DOMAIN, $context);
+	}
+	return pfb_alerts_post_domain($value, $context);
+}
+
+/**
+ * Whether $name is a public suffix under the shipped Public Suffix List authority ($psl_file, default $pfb['dnsbl_psl'];
+ * ICANN and PRIVATE sections): an exact rule names it, or a wildcard rule ('*.' + its parent) covers it and no exception
+ * rule ('!' + name) lifts it. An unreadable authority names nothing (logged).
+ */
+function pfb_psl_is_public_suffix(string $name, ?string $psl_file = NULL): bool
+{
+	static $rules = [];
+	$psl_file ??= (string) ($GLOBALS['pfb']['dnsbl_psl'] ?? '');
+	if (!isset($rules[$psl_file])) {
+		$lines = @file($psl_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+		if ($lines === FALSE) {
+			pfb_logger("\n[pfb_psl_is_public_suffix] cannot read the Public Suffix List authority [ {$psl_file} ]\n", 2);
+			$lines = [];
+		}
+		$rules[$psl_file] = array_flip(array_map('trim', $lines));
+	}
+	$set = $rules[$psl_file];
+
+	$name = rtrim($name, '.');
+	if (preg_match('/[^\x00-\x7F]/', $name)) {
+		// The authority lists IDN rules in punycode: convert as PFB_FILTER_DOMAIN validates.
+		$name = idn_to_ascii($name, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+		if ($name === FALSE || $name === '') {
+			return FALSE;
+		}
+	}
+	$name = strtolower($name);
+	if (isset($set[$name])) {
+		return TRUE;
+	}
+	$dot = strpos($name, '.');
+	return $dot !== FALSE && isset($set['*' . substr($name, $dot)]) && !isset($set["!{$name}"]);
+}
+
+/**
+ * Whether a wildcard whitelist entry for $name ('.' + $name, which covers the name and everything under it) would cover
+ * a whole public suffix: $name has no dot or is a public suffix (pfb_psl_is_public_suffix()).
+ */
+function pfb_alerts_wildcard_covers_suffix(string $name, ?string $psl_file = NULL): bool
+{
+	return !str_contains(rtrim($name, '.'), '.') || pfb_psl_is_public_suffix($name, $psl_file);
+}
+
+/**
+ * The name the Alerts whitelist stores for posted $domain: $domain without a leading 'www.'. For a wildcard entry, ''
+ * (refused) when that name would cover a whole public suffix (pfb_alerts_wildcard_covers_suffix()), so a posted
+ * 'www.com' or 'co.uk' never becomes '.com' or '.co.uk'.
+ */
+function pfb_alerts_whitelist_name(string $domain, bool $wildcard, ?string $psl_file = NULL): string
+{
+	if (str_starts_with($domain, 'www.')) {
+		$domain = substr($domain, 4);
+	}
+	if ($wildcard && pfb_alerts_wildcard_covers_suffix($domain, $psl_file)) {
+		return '';
+	}
+	return $domain;
+}
+
+/**
  * Whether Reports/Alerts addwhitelistdom must append to the DNSBL whitelist.
  *
  * Decode keys are the line host: exact "example.com" vs wildcard ".example.com".
