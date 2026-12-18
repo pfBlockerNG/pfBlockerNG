@@ -3350,7 +3350,16 @@ $section->addInput(new Form_Checkbox(
 	'on'
 ))->setHelp('Default: <strong>off</strong> (one rule per selected interface). When enabled, one floating rule covers all selected interfaces instead of one rule each.'
 		. '<div class="infoblock">A single floating rule (direction <strong>in</strong>, quick) is created over all selected interfaces. '
-		. 'The action, interface selection, and exception alias all apply unchanged.</div>');
+		. 'The action, interface selection, and exception alias all apply unchanged.</div>'
+		. '<div class="infoblock">Rule order matters: rules are first-match. Per-interface rules follow the IP setting '
+		. '<strong>Firewall \'Auto\' Rule Order</strong> (IP tab). With IP <strong>Floating Rules</strong> off, the two orders that list '
+		. 'pfSense Pass/Match before pfB_Block/Reject (the second and third formats) leave pfSense pass rules above the DoT/DoQ block; '
+		. 'the other three orders, and any order with IP <strong>Floating Rules</strong> on, put the DoT/DoQ block above the pfSense '
+		. 'user pass rules on that interface '
+		. '(a pfBlockerNG Permit rule there still comes first). '
+		. 'Floating and interface-group pass rules are evaluated before interface-tab rules. '
+		. 'To exempt hosts, use the exception alias; manual reordering is reset on Update. '
+		. 'A floating rule is not affected by interface rule order.</div>');
 
 
 $section->add(pfb_form_subhdr('DNS over HTTPS/TLS/QUIC'));
