@@ -1062,15 +1062,17 @@ if (isset($_POST) && !empty($_POST)) {
 
 			foreach ($cname_list as $cname) {
 
-				// Remove invalid CNAMES
-				$cname = pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom');
-				if (empty($cname)) {
+				// Stored whitelist keys are lower case, so a target is compared, checked, named and written in lower case.
+				$cname = strtolower($cname);
+
+				// An invalid CNAME is never written. One that is still name text (a single label, or a name with no
+				// punycode form) takes the suffix check below, so the page names it as refused or not checked;
+				// anything else is left out.
+				$valid = !empty(pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom'));
+				if (!$valid && !pfb_alerts_cname_is_name_text($cname)) {
 					continue;
 				}
-
-				// Stored whitelist keys are lower case; the target keeps the case the zone owner gave it.
-				$cname = strtolower($cname);
-				if (isset($wl_seen[$cname]) || isset($wl_seen[".{$cname}"])) {
+				if ($valid && (isset($wl_seen[$cname]) || isset($wl_seen[".{$cname}"]))) {
 					continue;
 				}
 
@@ -1086,6 +1088,9 @@ if (isset($_POST) && !empty($_POST)) {
 					} else {
 						$wl_refused[] = $cname;
 					}
+					continue;
+				}
+				if (!$valid) {
 					continue;
 				}
 
@@ -1183,9 +1188,11 @@ if (isset($_POST) && !empty($_POST)) {
 
 			foreach ($cname_list as $cname) {
 
-				// Remove invalid CNAMES
-				$cname = pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom');
-				if (empty($cname)) {
+				// An invalid CNAME is never written. One that is still name text (a single label, or a name with no
+				// punycode form) takes the suffix check below, so the page names it as refused or not checked;
+				// anything else is left out.
+				$valid = !empty(pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom'));
+				if (!$valid && !pfb_alerts_cname_is_name_text($cname)) {
 					continue;
 				}
 
@@ -1200,6 +1207,9 @@ if (isset($_POST) && !empty($_POST)) {
 					} else {
 						$ex_refused[] = $cname;
 					}
+					continue;
+				}
+				if (!$valid) {
 					continue;
 				}
 
