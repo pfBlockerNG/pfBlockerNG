@@ -184,7 +184,8 @@ func TestAHangUpEndsTheReadOfTheCounters(t *testing.T) {
 }
 
 // liveCounters counts real packets in the platform's counters: part of TestLiveNftables, in its network namespace, the
-// loopback interface up. The rules are on the output path, where a dropped packet fails its send: the count is then done.
+// loopback interface up. The rules are on the output path, where a dropped packet fails its send: the count is then done. They
+// match the test's own packets alone: the earlier parts' connections to listed addresses still retransmit and reset.
 func liveCounters(t *testing.T, nftPath string, s *server, dial func() *net.UnixConn) {
 	t.Helper()
 	nftRun(t, nftPath, `table inet andaru
@@ -200,9 +201,9 @@ table inet andaru {
 	counter others { packets 0 bytes 0; }
 	chain blocked {
 		type filter hook output priority 0;
-		ip saddr @crowdsec_v4 counter name "crowdsec_v4" drop
-		ip6 saddr @crowdsec_v6 counter name "crowdsec_v6" drop
-		ip saddr @pfB_Abuse_v4 counter name "pfB_Abuse_v4" drop
+		ip saddr @crowdsec_v4 udp dport 7009 counter name "crowdsec_v4" drop
+		ip6 saddr @crowdsec_v6 udp dport 7009 counter name "crowdsec_v6" drop
+		ip saddr @pfB_Abuse_v4 udp dport 7009 counter name "pfB_Abuse_v4" drop
 		counter name "others"
 	}
 }
