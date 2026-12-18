@@ -78,8 +78,13 @@ final class TickApplyReconciliationTest extends TestCase
 		}
 	}
 
+	/** @var resource|null raw feed-pass lock handle standing in for a running pass in another process */
+	private $passHold = NULL;
+
 	protected function tearDown(): void
 	{
+		$this->releasePassHold();
+		pfb_feed_pass_release();
 		foreach ($this->saved as $k => $prev) {
 			if ($prev === FALSE) {
 				unset($GLOBALS['pfb'][$k]);
@@ -241,6 +246,23 @@ final class TickApplyReconciliationTest extends TestCase
 		file_put_contents("{$this->dir}/unbound.conf", $body);
 	}
 
+	private function holdFeedPassLock(): void
+	{
+		$h = fopen("{$this->dir}/pfb_feed_pass.lock", 'c');
+		$this->assertNotFalse($h);
+		$this->assertTrue(flock($h, LOCK_EX | LOCK_NB), 'test must obtain the feed-pass lock first');
+		$this->passHold = $h;
+	}
+
+	private function releasePassHold(): void
+	{
+		if ($this->passHold !== NULL) {
+			@flock($this->passHold, LOCK_UN);
+			fclose($this->passHold);
+			$this->passHold = NULL;
+		}
+	}
+
 	private function tick(): void
 	{
 		pfb_global();
@@ -294,6 +316,164 @@ final class TickApplyReconciliationTest extends TestCase
 		$this->assertSame('pfB_Test_v4', $open[0]['item']);
 		$this->assertSame('apply', $open[0]['stage']);
 		$this->assertApplyReservation();
+	}
+
+	/**
+	 * Scenario (apply retry vs a running pass): a pass is mid-write on the mirror (a prefix is
+	 * on disk) and holds the feed-pass lock. The tick must not replay the half-written mirror
+	 * into the live table; after the pass finishes, the table must converge on the full set.
+	 * Stateful mock pfctl: replace = copy the file, add = append.
+	 */
+	public function testApplyRetryNeverLoadsAMirrorAPassIsRewriting(): void
+	{
+		$state  = "{$this->dir}/pf_state";
+		$mock   = "{$this->dir}/pfctl_state_mock.sh";
+		file_put_contents($mock, <<<'SH'
+#!/bin/sh
+STATE="$1"; shift
+table=""; action=""; infile=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -t) table="$2"; shift 2 ;;
+        -T) action="$2"; shift 2 ;;
+        -f) infile="$2"; shift 2 ;;
+        *)  shift ;;
+    esac
+done
+case "$action" in
+    replace) cp -f "$infile" "$STATE" ;;
+    add)     cat "$infile" >> "$STATE" ;;
+esac
+exit 0
+SH
+		);
+		chmod($mock, 0755);
+		$bin = "{$mock} {$state}";
+		$GLOBALS['pfb']['pfctl'] = $bin;
+
+		$prev100 = [];
+		for ($i = 1; $i <= 100; $i++) {
+			$prev100[] = sprintf('10.0.%d.%d', intdiv($i, 250), $i % 250);
+		}
+		sort($prev100, SORT_STRING);
+		$d101 = array_merge($prev100, ['192.0.2.1']);
+		sort($d101, SORT_STRING);
+		$mirror = "{$this->dir}/pfB_Race_v4.txt";
+
+		pfb_write_canonical_alias($mirror, $prev100);
+		copy($mirror, $state);
+		pfb_sync_status_open('ip', 'pfB_Race_v4', 'apply', 'seed', $this->dir);
+
+		// Pass mid-write: only a prefix of the mirror is on disk, and the pass holds the lock.
+		file_put_contents($mirror, implode("\n", array_slice($d101, 0, 10)) . "\n");
+		$this->holdFeedPassLock();
+		$this->tick();
+
+		// Pass finishes: complete mirror, release, delta against the previous 100.
+		pfb_write_canonical_alias($mirror, $d101);
+		$this->releasePassHold();
+		pfb_apply_alias_delta($bin, 'pfB_Race_v4', $mirror, $d101, $prev100, 'auto', 512, FALSE);
+		$this->tick();
+
+		$live = array_values(array_filter(explode("\n", (string) file_get_contents($state)), 'strlen'));
+		sort($live, SORT_STRING);
+		$this->assertSame($d101, $live, 'the live table must hold the full set the finished pass wrote');
+		$this->assertCount(0, pfb_sync_status_list_open($this->dir, 'ip'), 'no apply entry may stay open');
+	}
+
+	/** A running pass owns the mirrors: the tick skips the retry and keeps the slot due. */
+	public function testTickDefersIpApplyRetryWhileAnotherProcessHoldsTheFeedPassLock(): void
+	{
+		$counter = tempnam(sys_get_temp_dir(), 'pfb_pfctl_calls_');
+		$this->tmpfiles[] = $counter;
+		@unlink($counter);
+		file_put_contents("{$this->dir}/pfB_Test_v4.txt", "10.0.0.1\n");
+		$GLOBALS['pfb']['pfctl'] = $this->mockPfctlCounting(1, 'pfctl: EINVAL', $counter);
+		pfb_pfctl_table_op('pfB_Test_v4', 'replace', '-f ' . escapeshellarg("{$this->dir}/pfB_Test_v4.txt"));
+		$calls = $this->callCount($counter);
+
+		$this->holdFeedPassLock();
+		$this->tick();
+		$this->assertSame($calls, $this->callCount($counter), 'no pfctl call while another process holds the lock');
+		$this->assertCount(1, pfb_sync_status_list_open($this->dir, 'ip'), 'the entry stays open');
+		$this->assertNull(pfb_due_ledger_read_entry('apply_reconcile', $this->dir), 'the slot stays due');
+
+		$this->releasePassHold();
+		$GLOBALS['pfb']['pfctl'] = $this->mockPfctlCounting(0, '', $counter);
+		$this->tick();
+		$this->assertGreaterThan($calls, $this->callCount($counter), 'the next tick retries');
+		$this->assertCount(0, pfb_sync_status_list_open($this->dir, 'ip'));
+		$this->assertApplyReservation();
+	}
+
+	/** Nothing to retry: a long pass holding the lock must not make every tick log a skip line. */
+	public function testTickLogsNoSkipLineWithAnEmptyLedgerWhileAPassHoldsTheLock(): void
+	{
+		$this->holdFeedPassLock();
+		$this->tick();
+		$this->assertStringNotContainsString('skipped', (string) @file_get_contents("{$this->dir}/pfblockerng.log"),
+			'no open apply entry means no feed-pass lock attempt and no skip line');
+	}
+
+	/** The tick drops the feed-pass lock it took for the retry (an open IP apply entry makes it take it). */
+	public function testTickReleasesTheFeedPassLockAfterTheRetry(): void
+	{
+		$counter = tempnam(sys_get_temp_dir(), 'pfb_pfctl_calls_');
+		$this->tmpfiles[] = $counter;
+		@unlink($counter);
+		file_put_contents("{$this->dir}/pfB_Test_v4.txt", "10.0.0.1\n");
+		$GLOBALS['pfb']['pfctl'] = $this->mockPfctlCounting(1, 'pfctl: EINVAL', $counter);
+		pfb_pfctl_table_op('pfB_Test_v4', 'replace', '-f ' . escapeshellarg("{$this->dir}/pfB_Test_v4.txt"));
+		$this->assertCount(1, pfb_sync_status_list_open($this->dir, 'ip'), 'seed: an open IP apply entry');
+		$calls = $this->callCount($counter);
+
+		$this->tick();
+
+		$this->assertGreaterThan($calls, $this->callCount($counter), 'the retry ran, so the lock was taken');
+		$h = fopen("{$this->dir}/pfb_feed_pass.lock", 'c');
+		$this->assertNotFalse($h);
+		$this->assertTrue(flock($h, LOCK_EX | LOCK_NB), 'the lock is free after the tick');
+		fclose($h);
+		$this->assertFalse(isset($GLOBALS['pfb_feed_pass_lock']));
+	}
+
+	/** A DNSBL-only open entry never touches the alias mirrors: retried even while a pass holds the lock. */
+	public function testTickRetriesDnsblOnlyEntryWhileAnotherProcessHoldsTheFeedPassLock(): void
+	{
+		$GLOBALS['config']['unbound'] = ['python' => 'on', 'python_script' => 'pfb_unbound'];
+		$this->writeUnboundConf(TRUE);
+		$this->writeSentinel(5);
+		$this->writeApplied(3);
+		pfb_dnsbl_apply_ledger_update();
+		$this->assertCount(1, pfb_sync_status_list_open($this->dir, 'dnsbl'));
+		$this->assertCount(0, pfb_sync_status_list_open($this->dir, 'ip'));
+
+		$this->holdFeedPassLock();
+		$this->tick();
+
+		$this->assertGreaterThan(5, (int) trim((string) file_get_contents("{$this->dir}/pfb_py_reload")),
+			'the DNSBL retry re-flips the sentinel without the feed-pass lock');
+		$this->assertStringNotContainsString('skipped', (string) @file_get_contents("{$this->dir}/pfblockerng.log"));
+		$this->assertApplyReservation();
+	}
+
+	/** An outer hold in this process is not released by the tick, even when an open IP apply entry makes it take the lock. */
+	public function testTickKeepsAnOuterFeedPassHold(): void
+	{
+		$counter = tempnam(sys_get_temp_dir(), 'pfb_pfctl_calls_');
+		$this->tmpfiles[] = $counter;
+		@unlink($counter);
+		file_put_contents("{$this->dir}/pfB_Test_v4.txt", "10.0.0.1\n");
+		$GLOBALS['pfb']['pfctl'] = $this->mockPfctlCounting(1, 'pfctl: EINVAL', $counter);
+		pfb_pfctl_table_op('pfB_Test_v4', 'replace', '-f ' . escapeshellarg("{$this->dir}/pfB_Test_v4.txt"));
+		$this->assertCount(1, pfb_sync_status_list_open($this->dir, 'ip'), 'seed: an open IP apply entry');
+		$calls = $this->callCount($counter);
+
+		$this->assertTrue(pfb_feed_pass_acquire());
+		$this->tick();
+
+		$this->assertGreaterThan($calls, $this->callCount($counter), 'the retry ran under the outer hold');
+		$this->assertTrue(isset($GLOBALS['pfb_feed_pass_lock']) && is_resource($GLOBALS['pfb_feed_pass_lock']), 'the outer hold is kept');
 	}
 
 	/**
