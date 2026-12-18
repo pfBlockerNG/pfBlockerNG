@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"os"
 	"slices"
 	"testing"
 	"time"
@@ -19,10 +18,20 @@ import (
 )
 
 // The platform's part: the sets, a rule that lets open connections go on, and the rules that block the listed addresses, whose
-// reset tells the client at once. The zones and the redirected destination are for the entries that are harder to name.
+// reset tells the client at once. The zones and the redirected destination are for the entries that are harder to name, and the timeout lets
+// the entries of UDP packets outlast a slow run.
 const killTable = `table inet andaru {
 	set crowdsec_v4 { type ipv4_addr; flags interval; auto-merge; }
 	set crowdsec_v6 { type ipv6_addr; flags interval; auto-merge; }
+	ct timeout lasting {
+		protocol udp;
+		l3proto ip;
+		policy = { unreplied : 600, replied : 600 }
+	}
+	chain keep {
+		type filter hook output priority 0;
+		udp dport 7007-7009 ct timeout set "lasting"
+	}
 	chain zones {
 		type filter hook output priority raw;
 		udp dport 7007 ct zone set 7
@@ -45,6 +54,7 @@ const killTable = `table inet andaru {
 // liveKill ends real connections over the loopback interface: part of TestLiveNftables, in its network namespace.
 func liveKill(t *testing.T, nftPath string, s *server, dial func() *net.UnixConn) {
 	t.Helper()
+	loopbackUp(t)
 	nftRun(t, nftPath, killTable)
 	port := echoServer(t)
 	open := func(from, to string) net.Conn {
@@ -90,9 +100,6 @@ func liveKill(t *testing.T, nftPath string, s *server, dial func() *net.UnixConn
 	state("after the kill of ::1 and 127.0.0.6", "IPv6", "redirected")
 
 	// Entries in a zone are named with it; and a second kill of an address with no entries left is no error.
-	if err := os.WriteFile("/proc/sys/net/netfilter/nf_conntrack_udp_timeout", []byte("600"), 0); err != nil { // the entries must outlast a slow run
-		t.Fatal(err)
-	}
 	for _, p := range []int{7007, 7008, 7009} {
 		datagramTo(t, "127.0.0.7", 7000, p)
 	}
