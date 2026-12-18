@@ -267,6 +267,22 @@ func TestABurstOverTheBoundIsSentWhileItIsRead(t *testing.T) {
 	}
 }
 
+// A whole call goes to Core at once: the line after it may have pfctl run, which can take a minute.
+func TestAWholeCallDoesNotWaitForTheNextLine(t *testing.T) {
+	r := newReaderRig(t)
+	sent, read := 0, r.reader.rules.pfctl
+	r.reader.rules.pfctl = func(ctx context.Context, args ...string) ([]byte, error) {
+		sent = len(r.took(0))
+		return read(ctx, args...)
+	}
+	r.block(1, eventsend.Batch)
+	r.write("Dec 16 09:40:01 pfSense filterlog[1]: " + strings.Replace(blockedTCP, "177400401", "4242", 1) + "\n") // has pfctl run
+	r.reader.step(t.Context())
+	if sent != eventsend.Batch {
+		t.Errorf("Core had %d events when pfctl ran for the last line, want %d", sent, eventsend.Batch)
+	}
+}
+
 // A call Core answers with a refusal or a failure does not hold up the ones after it, since Core gives a repeat the same answer: its
 // events count as lost, and so do the lost ones it told of.
 func TestACallCoreFailsIsCountedAndPassed(t *testing.T) {

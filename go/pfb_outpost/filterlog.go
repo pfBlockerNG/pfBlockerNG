@@ -57,10 +57,12 @@ func (r *filterReader) step(ctx context.Context) {
 		if !ok {
 			return
 		}
-		if r.queue.Len() >= eventsend.Batch && sendErr == nil { // before e is queued: Core may take what a full queue would drop
+		if r.queue.Len() >= eventsend.Queued && sendErr == nil { // before e is queued: Core may take what a full queue would drop
 			sendErr = r.queue.Flush(ctx)
 		}
-		r.queue.Add(e)
+		if r.queue.Add(e) >= eventsend.Batch && sendErr == nil { // before the next line, which may have pfctl run
+			sendErr = r.queue.Flush(ctx)
+		}
 	})
 	if sendErr == nil {
 		sendErr = r.queue.Flush(ctx)
