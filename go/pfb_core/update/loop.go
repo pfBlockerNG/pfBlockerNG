@@ -111,7 +111,7 @@ var stages = []struct {
 	{"dnsbl", (*updater).dnsblStage}, {"dnsblip", nil}, {"publish-dnsbl", (*updater).publishDNSBLStage},
 	{"geoip-sets", (*updater).geoSets}, {"ip", (*updater).ipStage}, {"recompute", nil}, {"suppression", nil}, {"uber", nil},
 	{"publish-ip", (*updater).publishIP}, {"apply", (*updater).applyStage}, {"post-hook", (*updater).postHook},
-	{"settle", (*updater).settle},
+	{"settle", (*updater).settle}, {"kill-states", (*updater).killStates},
 }
 
 // updater is one run of the loop. The snapshot and its token stay in memory: nothing of them is written anywhere.

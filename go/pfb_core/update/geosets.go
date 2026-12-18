@@ -48,6 +48,8 @@ type GeoSet struct {
 	ListClass string // deny, permit, match or native
 	Path      string // the list
 	Changed   bool   // the set was rebuilt and published this Update
+	// KeepsStates: the continent has States Removal off
+	KeepsStates bool
 }
 
 // ErrNoCountryData: the country folder holds no ISO list, so no conversion has published country lists (today's pass
@@ -133,7 +135,7 @@ func continentSets(geoip map[string]any) []continentSet {
 			}
 			if len(isos) > 0 {
 				sets = append(sets, continentSet{GeoSet{Alias: name + fam.suffix, Group: strings.TrimPrefix(name, "pfB_"), Family: fam.family,
-					Action: action, ListClass: class}, isos})
+					Action: action, ListClass: class, KeepsStates: group["statesRemoval"] == false}, isos})
 			}
 		}
 	}
