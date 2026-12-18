@@ -99,8 +99,8 @@ counter pfB_Abuse_v4 { }
 ip saddr @pfB_Abuse_v4 counter name "pfB_Abuse_v4" drop
 ```
 
-- **One read:** each request runs `nft -j list counters table inet andaru` once and lists no set, so its cost does not grow with the sets. It
-  takes no set lock and changes nothing: no counter is reset.
+- **One read:** each request runs `nft -j list counters table inet andaru` once and lists no set, so its cost grows with
+  the number of counters, not with the sets' entries. It takes no set lock and changes nothing: no counter is reset.
 - **`counters`** answers as on pfSense, in `counters`: both families, each with the packets and bytes of `crowdsec_v4` or `crowdsec_v6`. A
   missing counter is 0, as a family without a rule is on pfSense.
 - **`set-counters`** answers in `setCounters` the counter of every set that Core can name: `pfB_`, 1 to 24 letters, digits or underscores, then
@@ -109,8 +109,8 @@ ip saddr @pfB_Abuse_v4 counter name "pfB_Abuse_v4" drop
 - **No table** is no counter: the platform's filter is not loaded.
 - **A failure is an error, never a 0:** `nft` that fails for another reason, and output that does not read whole.
 - **Values** are unsigned 64-bit numbers. `nft` 1.1.3 prints one of 2^63 or more as a negative number, which the Outpost turns back.
-- **Resets:** a counter keeps its value when a set is refilled, and starts again from the value that the platform declares, 0, when it loads
-  its table again. Whoever reads the counters takes a lower value for a reset, as Core's CrowdSec bouncer does.
+- **Resets:** a counter keeps its value when a set is refilled, and when the platform declares the table again over the existing one. It starts
+  again from the value that the platform declares, 0, when the platform deletes the table and declares it again. Whoever reads the counters takes a lower value for a reset, as Core's CrowdSec bouncer does.
 
 ## Ending connections
 
