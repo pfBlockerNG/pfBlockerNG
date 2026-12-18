@@ -192,7 +192,8 @@ final class AlertsWildcardWhitelistNameTest extends TestCase
 		$this->assertNotFalse($end, 'entry_delete follows addwhitelistdom');
 		$region = substr($source, $start, $end - $start);
 
-		$check = strpos($region, '$refusal = ($wildcard && !$dnsbl_exclude) ? pfb_alerts_wildcard_refusal($posted_domain, $domain) : \'\';');
+		$check = strpos($region, '$refusal = $dnsbl_exclude ? pfb_alerts_exclude_refusal($posted_domain, $domain) '
+			. ': ($wildcard ? pfb_alerts_wildcard_refusal($posted_domain, $domain) : \'\');');
 		$refuse = strpos($region, 'if ($refusal !== \'\') {');
 		$store = strpos($region, 'if (!$dnsbl_exclude) {');
 		$this->assertNotFalse($check, 'addwhitelistdom checks the name it stores');
