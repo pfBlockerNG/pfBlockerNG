@@ -171,7 +171,7 @@ final class DownloadExtractionExitCodeTest extends TestCase
 		$this->assertNotFalse($end);
 		$scope = substr(self::$source, $blacklist, $end - $blacklist);
 		$this->assertMatchesRegularExpression('/exec\(pfb_extract_cmd\(".*tar.* -xf .*\\$output, \\$retval\);/', $scope);
-		$this->assertStringContainsString('pfb_archive_unsafe_member', $scope);
+		$this->assertStringContainsString('pfb_blacklist_unsafe_member', $scope);
 		$this->assertStringContainsString(
 			'pfb_blacklist_tar_finalize_staged($staged, $filename, $retval)',
 			$scope
@@ -266,7 +266,7 @@ final class DownloadExtractionExitCodeTest extends TestCase
 		$this->assertMatchesRegularExpression('/.*tar.* -xf/', $scope);
 		// issue #2632 smoke: downloadPath may end in .tar, not .tar.gz; WORD rejects a leftover dot.
 		$this->assertStringContainsString("basename(basename(\"{\$file_esc}\", '.tar.gz'), '.tar')", $scope);
-		$this->assertStringContainsString('pfb_archive_unsafe_member', $scope);
+		$this->assertStringContainsString('pfb_blacklist_unsafe_member', $scope);
 		$reject = strpos($scope, "pfb_validate_log(\$header, 'extract', 'blacklist_not_archive', \$file_type);");
 		$tar = strpos($scope, "if (\$file_type == 'application/x-tar') {");
 		$this->assertNotFalse($reject);
