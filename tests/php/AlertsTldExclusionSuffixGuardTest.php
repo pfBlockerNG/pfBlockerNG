@@ -207,6 +207,19 @@ final class AlertsTldExclusionSuffixGuardTest extends TestCase
 	}
 
 	/**
+	 * Given  an empty exclusion list, and a domain whose CNAME chain passes through a one-label name
+	 * When   the domain is excluded
+	 * Then   the one-label target is not written and keeps its temporary unlock; the domain and the next target are
+	 */
+	public function testAOneLabelCnameTargetIsNotExcluded(): void
+	{
+		$run = $this->exclude('l.example.com', ['lan', 'edge.example.net'], []);
+
+		$this->assertSame(['l.example.com', 'edge.example.net # CNAME for (l.example.com)'], $run['stored']);
+		$this->assertNotContains('lan', $run['unlock']);
+	}
+
+	/**
 	 * Given  the DNSBL setting pfb_psl_include_private is off, and a domain whose CNAME chain passes through github.io
 	 *        (a PRIVATE-section suffix) and co.uk
 	 * When   the domain is excluded

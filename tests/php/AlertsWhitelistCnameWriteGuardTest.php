@@ -284,6 +284,45 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 		$this->assertStringContainsString('Added to the DNSBL Whitelist: [ ' . $domain[0] . ' | edge.example.net ].', $run['message']);
 	}
 
+	/** @return array<string, array{string}> */
+	public static function oneLabelTargets(): array
+	{
+		return [
+			'listed TLD'        => ['com'],
+			'unlisted label'    => ['lan'],
+			'localhost'         => ['localhost'],
+		];
+	}
+
+	/**
+	 * Given  an empty whitelist, and a domain whose CNAME chain passes through a one-label name (a top-level label under
+	 *        the list's default rule)
+	 * When   the domain is whitelisted
+	 * Then   the one-label target is not written and keeps its temporary unlock; the domain and the target after it are
+	 *        written
+	 */
+	#[DataProvider('oneLabelTargets')]
+	public function testAOneLabelCnameTargetIsNotWritten(string $label): void
+	{
+		$run = $this->whitelist('o.example.com', FALSE, [$label, 'edge.example.net'], []);
+
+		$this->assertSame(['o.example.com', 'www.o.example.com', 'edge.example.net # CNAME for (o.example.com)'], $run['stored']);
+		$this->assertNotContains($label, $run['unlock']);
+	}
+
+	/**
+	 * Given  the whitelist and TLD Exclusion CNAME loops
+	 * When   each checks a target
+	 * Then   both take the exact-entry check (no dot, or itself a public suffix), the same one as the named entry
+	 */
+	public function testBothCnameLoopsTakeTheExactEntryCheck(): void
+	{
+		$source = (string) file_get_contents(self::ALERTS_PHP);
+		$this->assertSame(2, substr_count($source, '$covers = pfb_alerts_exact_is_suffix($cname);'));
+		$this->assertStringNotContainsString('pfb_psl_is_public_suffix($cname)', $source);
+		$this->assertStringNotContainsString('pfb_alerts_wildcard_covers_suffix($cname)', $source);
+	}
+
 	/** @return array<string, array{bool, string, PfbToggle}> */
 	public static function targetsAboveASuffix(): array
 	{
