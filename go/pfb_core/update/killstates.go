@@ -10,8 +10,10 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
-// killWait bounds the wait for the Outpost, as the CrowdSec bouncer's tablesWait does: the Update lock is held meanwhile.
-var killWait = 2 * time.Minute
+// killContext bounds the wait for the Outpost, as the CrowdSec bouncer's tablesWait does: the Update lock is held meanwhile.
+var killContext = func() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 2*time.Minute)
+}
 
 // killExempt are the ranges whose addresses end no connection: unspecified, private, shared (CGNAT), loopback, link-local, multicast
 // and reserved.
@@ -44,7 +46,7 @@ func (u *updater) killStates() error {
 		for _, e := range exempt {
 			request.WriteString("exempt " + e + "\n")
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), killWait)
+		ctx, cancel := killContext()
 		defer cancel()
 		a, aerr := process.Tables(ctx, []string{"kill-listed"}, []byte(request.String()))
 		ended, err = a.Ended, aerr

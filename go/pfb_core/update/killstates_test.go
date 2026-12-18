@@ -1,6 +1,7 @@
 package update
 
 import (
+	"context"
 	"net"
 	"os"
 	"path/filepath"
@@ -20,7 +21,7 @@ type killer struct {
 	mu       sync.Mutex
 	requests [][]string
 	answer   link.TablesAnswer
-	hung     chan struct{} // when set, no request is answered, and it is closed once Core hangs up
+	hang     func() // when set, no request is answered: it is called once the list is read, and then Core must hang up
 }
 
 // killStates switches Kill States on in fx's settings and has fx's Outpost serve kill-listed.
@@ -44,9 +45,9 @@ func (fx *loopFixture) killStates(t *testing.T) *killer {
 			t.Errorf("the list: %v", err)
 		}
 		k.requests = append(k.requests, slices.Collect(strings.Lines(string(list))))
-		if k.hung != nil {
+		if k.hang != nil {
+			k.hang()
 			_, _ = ctrl.Read(make([]byte, 1))
-			close(k.hung)
 			return link.Outcome{}
 		}
 		_ = link.WriteTables(ctrl, k.answer)
@@ -114,6 +115,9 @@ func TestAnUpdateAsksForTheConnectionsOfItsDenySets(t *testing.T) {
 	fx.settings["feeds/ipv6"]["groups"] = append(fx.settings["feeds/ipv6"]["groups"].([]any),
 		map[string]any{"name": "Good", "action": "Permit_Outbound", "listClass": "permit", "updateFrequency": "01hour", "customList": "2606:4700:9::/48\n2606:4700::3"},
 		map[string]any{"name": "Closed", "action": "Deny_Both", "listClass": "deny", "updateFrequency": "01hour", "customList": "2606:4700::4", "statesRemoval": false})
+	touch(t, filepath.Join(fx.src, "P.txt"), "93.184.223.1\n")
+	fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any), map[string]any{"name": "Mixed", "action": "Permit_Both", "listClass": "permit",
+		"updateFrequency": "01hour", "customList": "93.184.223.2", "feeds": []any{map[string]any{"header": "P", "state": "enabled", "format": "auto", "url": "file://" + filepath.Join(fx.src, "P.txt")}}})
 	fx.settings["policy/ip"]["suppressionV4"] = []any{map[string]any{"cidr": "93.184.216.0/24"}}
 	fx.settings["policy/ip"]["suppressionV6"] = []any{map[string]any{"cidr": "2606:4700:8::/48"}}
 	k := fx.killStates(t)
@@ -126,12 +130,15 @@ func TestAnUpdateAsksForTheConnectionsOfItsDenySets(t *testing.T) {
 			t.Errorf("the apply was not asked to load %s: that its States Removal is off shows nothing", id)
 		}
 	}
+	if got := storeMembers(t, fx.storeOf(), "ip-set/Mixed/ipv4"); !slices.Equal(got, []string{"93.184.223.1", "93.184.223.2"}) {
+		t.Errorf("the Permit set of a feed and a custom list holds %q: that the feed's address is not exempt shows nothing", got)
+	}
 	sets := []string{"ip-set/Abuse/ipv4", "ip-set/Africa/ipv4", "ip-set/Africa/ipv6", "ip-set/By_Deny_Both/ipv4", "ip-set/By_Deny_Inbound/ipv4",
 		"ip-set/DNSBLIP/ipv4", "ip-set/DNSBLIP/ipv6", "ip-set/Six/ipv6", "ip-set/toclean/ipv4"}
 	if got := k.sent("set"); len(got) != 1 || !slices.Equal(got[0], sets) {
 		t.Errorf("the sets asked for = %q, want once %q", got, sets)
 	}
-	exempt := append([]string{"93.184.216.0/24", "2606:4700:8::/48", "93.184.218.5", "93.184.218.6", "93.184.218.7", "93.184.219.3", "93.184.219.4",
+	exempt := append([]string{"93.184.216.0/24", "2606:4700:8::/48", "93.184.218.5", "93.184.218.6", "93.184.218.7", "93.184.219.3", "93.184.219.4", "93.184.223.2",
 		"2606:4700:9::/48", "2606:4700::3"}, "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
 		"192.168.0.0/16", "224.0.0.0/3", "::/128", "::1/128", "fc00::/7", "fe80::/10", "ff00::/8")
 	slices.Sort(exempt)
@@ -140,6 +147,26 @@ func TestAnUpdateAsksForTheConnectionsOfItsDenySets(t *testing.T) {
 	}
 	if log := fx.logged(t); !strings.Contains(log, "Kill States: ended 3 connections of listed addresses\n") {
 		t.Errorf("the log does not tell that 3 connections ended:\n%s", log)
+	}
+}
+
+// #4931: a row of a Permit list that the apply would not load is not exempt, and does not spoil the request.
+func TestOnlyWhatThePermitSetHoldsIsExempt(t *testing.T) {
+	fx := newLoopFixture(t)
+	fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any), map[string]any{"name": "Good", "action": "Permit_Both",
+		"listClass": "permit", "updateFrequency": "01hour", "customList": "93.184.218.9"})
+	k := fx.killStates(t)
+	u := fx.updater(t, manual())
+	if err := u.run(); err != nil {
+		t.Fatal(err)
+	}
+	touch(t, filepath.Join(fx.db, "original", "Good_custom_v4.parsed.ip"), "0.0.0.0/0\nexample.org\n2001:db8::1\n93.184.218.9\n")
+	if err := u.killStates(); err != nil {
+		t.Fatal(err)
+	}
+	want := slices.Sorted(slices.Values(append([]string{"93.184.218.9"}, killExempt...)))
+	if got := k.sent("exempt"); len(got) != 2 || !slices.Equal(got[1], want) {
+		t.Errorf("exempt = %q, want %q the second time", got, want)
 	}
 }
 
@@ -239,10 +266,11 @@ func TestAFailedKillStatesIsLoggedAndFailsNoUpdate(t *testing.T) {
 			"Kill States failed, ended 2 connections of listed addresses: cannot test the set pfB_A_v4; nor pfB_B_v4\n"},
 		"no Outpost": {func(*testing.T, *loopFixture, *killer) { process.SetLink(nil) }, "Kill States failed, ended 0 connections of listed addresses: "},
 		"it does not answer": {func(t *testing.T, _ *loopFixture, k *killer) {
-			k.hung = make(chan struct{})
-			old := killWait
-			killWait = time.Millisecond
-			t.Cleanup(func() { killWait = old })
+			ctx, cancel := context.WithCancel(t.Context())
+			k.hang = cancel
+			old := killContext
+			killContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+			t.Cleanup(func() { killContext = old })
 		}, "Kill States failed, ended 0 connections of listed addresses: "},
 		"a custom list that does not read": {func(t *testing.T, fx *loopFixture, _ *killer) {
 			fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any), map[string]any{"name": "Good", "action": "Permit_Both",
@@ -259,18 +287,18 @@ func TestAFailedKillStatesIsLoggedAndFailsNoUpdate(t *testing.T) {
 			}
 			tc.setup(t, fx, k)
 			u.snap["feeds/ipv4"] = fx.settings["feeds/ipv4"]
-			if err := u.killStates(); err != nil {
-				t.Errorf("the stage = %v, want no failure of the Update", err)
+			done := make(chan error, 1)
+			go func() { done <- u.killStates() }()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("the stage = %v, want no failure of the Update", err)
+				}
+			case <-time.After(time.Minute):
+				t.Fatal("STUCK: Core did not give up on the Outpost")
 			}
 			if log := fx.logged(t); !strings.Contains(log, tc.want) {
 				t.Errorf("the log lacks %q:\n%s", tc.want, log)
-			}
-			if k.hung != nil {
-				select {
-				case <-k.hung:
-				case <-time.After(time.Minute):
-					t.Fatal("STUCK: Core did not hang up on an Outpost that does not answer")
-				}
 			}
 		})
 	}
