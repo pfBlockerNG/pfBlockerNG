@@ -97,13 +97,18 @@ final class CrowdsecWiringTest extends TestCase
 		$this->assertSame(['/pfblockerng/pfblockerng_sync.php'], self::tail(TRUE, FALSE));
 	}
 
+	/** @return list<string> the sources that may hold an IP subtab row */
+	private static function ipRowFiles(): array
+	{
+		return array_merge(glob(__DIR__ . '/../../src/usr/local/www/pfblockerng/*.php') ?: [],
+		    [self::PKG . '/pfblockerng/pfblockerng_geoip.inc', self::PKG . '/pfblockerng/pfblockerng_crowdsec.inc']);
+	}
+
 	/** #4749: the GeoIP pages on disk get theirs from pfb_geoip_refresh_navigation() (GeoipNavigationUpgradeTest). */
 	public function testEveryIpSubtabRowEndsWithCrowdsec(): void
 	{
-		$files = array_merge(glob(__DIR__ . '/../../src/usr/local/www/pfblockerng/*.php') ?: [],
-		    [self::PKG . '/pfblockerng/pfblockerng_geoip.inc', self::PKG . '/pfblockerng/pfblockerng_crowdsec.inc']);
 		$rows = 0;
-		foreach ($files as $file) {
+		foreach (self::ipRowFiles() as $file) {
 			$text = (string) file_get_contents($file);
 			$found = preg_match_all("~\\\$tab_array\\[\\]\\s*=\\s*array\\(gettext\\('Reputation'\\).*\\n(.*)~", $text, $m);
 			$rows += (int) $found;
@@ -118,10 +123,8 @@ final class CrowdsecWiringTest extends TestCase
 	/** #4853: IP > General, the page the IP tab opens, is the first subtab of every IP row, and selected on its own page only. */
 	public function testEveryIpSubtabRowStartsWithGeneral(): void
 	{
-		$files = array_merge(glob(__DIR__ . '/../../src/usr/local/www/pfblockerng/*.php') ?: [],
-		    [self::PKG . '/pfblockerng/pfblockerng_geoip.inc', self::PKG . '/pfblockerng/pfblockerng_crowdsec.inc']);
 		$rows = 0;
-		foreach ($files as $file) {
+		foreach (self::ipRowFiles() as $file) {
 			$text = (string) file_get_contents($file);
 			$rows += (int) preg_match_all("~(.*)\\n\\s*\\\$tab_array\\[\\]\\s*=\\s*array\\(gettext\\('IPv4'\\).*pfblockerng_category~", $text, $m);
 			$selected = basename($file) === 'pfblockerng_ip.php' ? 'TRUE' : 'FALSE';
@@ -137,10 +140,8 @@ final class CrowdsecWiringTest extends TestCase
 	{
 		// The GeoIP pages are generated from pfblockerng_geoip.inc's templates, and the ones on disk already call the tail
 		// and the CrowdSec pages' shared helper holds their row
-		$files = array_merge(glob(__DIR__ . '/../../src/usr/local/www/pfblockerng/*.php') ?: [],
-		    [self::PKG . '/pfblockerng/pfblockerng_geoip.inc', self::PKG . '/pfblockerng/pfblockerng_crowdsec.inc']);
 		$checked = 0;
-		foreach ($files as $file) {
+		foreach (self::ipRowFiles() as $file) {
 			$text = (string) file_get_contents($file);
 			$rows = preg_match_all("~\\\$tab_array\\[\\]\\s*=\\s*array\\(gettext\\('Sync'\\)~", $text);
 			if ($rows === 0) {
