@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/pfBlockerNG/pfBlockerNG/ci-metadata/supported-versions.schema.json",
+  "_comment": "This file is only a version matrix: data that says which pfSense versions are supported right now and what each one runs on. Any version in it (pfSense, FreeBSD, PHP, Python) can be added, changed or removed at any time. Every change to pfBlockerNG must assume that: read versions from this file at runtime, never hardcode one, and never treat what the matrix holds today as a guarantee. See AGENTS.md on this branch.",
   "description": "pfBlockerNG supported pfSense version matrix. Edit this file to add/drop a version; all CI/build workflows read it at runtime. See LIFECYCLE below.",
   "lifecycle_policy": {
     "add": "Add an entry when a new pfSense beta or GA lands (curated — a human edits this file). Set status='beta' until the release is GA.",
