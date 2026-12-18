@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * The Alerts whitelist also writes each CNAME target the lookup returns. In the wildcard form every target is written as
  * '.' + target, which covers the target and everything under it, so a target that is a public suffix (under the shipped
- * Public Suffix List authority) is skipped and logged, like the posted name itself; the other targets and the main
+ * Public Suffix List; its PRIVATE section only while pfb_psl_include_private is on) is skipped and logged, like the posted name itself; the other targets and the main
  * entry are still written. The exact form writes every target as the single name it is.
  *
  * The whitelist block is cut out of the addwhitelistdom handler (from the CNAME lookup to the save) and run with a drill
@@ -97,6 +97,26 @@ final class AlertsWildcardWhitelistCnameTest extends TestCase
 		$this->assertSame(['x.example.com', 'cdn.example.net'], $run['domains'], 'only the written names are reconciled');
 		$this->assertStringContainsString('co.uk', $run['log'], 'the skipped target is logged');
 		$this->assertStringContainsString('s3.amazonaws.com', $run['log'], 'the skipped target is logged');
+	}
+
+	public function testWildcardKeepsAPrivateSectionTargetWhileThatSectionIsOff(): void
+	{
+		$hadConfig = array_key_exists('config', $GLOBALS);
+		$savedConfig = $GLOBALS['config'] ?? NULL;
+		$GLOBALS['config'] = [];
+		try {
+			PfbConfig::write('dnsbl/pfb_psl_include_private', PfbToggle::Off);
+			$run = $this->whitelistFor('x.example.com', TRUE, ['co.uk.', 's3.amazonaws.com.']);
+		} finally {
+			if ($hadConfig) {
+				$GLOBALS['config'] = $savedConfig;
+			} else {
+				unset($GLOBALS['config']);
+			}
+		}
+
+		$this->assertSame(".x.example.com\r\n.s3.amazonaws.com # CNAME for (x.example.com)", $run['whitelist']);
+		$this->assertStringContainsString('co.uk', $run['log'], 'the ICANN suffix is still skipped');
 	}
 
 	public function testWildcardWithOnlyASuffixTargetWritesTheMainEntryAlone(): void

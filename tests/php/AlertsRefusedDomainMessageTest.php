@@ -9,8 +9,9 @@ use PHPUnit\Framework\TestCase;
 /**
  * When the Alerts whitelist or Lock/Unlock POST refuses a posted domain (a leading '.' or '-', or any other shape that is
  * not one host name), the status message names the refused value and why, instead of reporting a missing value. An
- * empty post still reports the value as missing. The message carries the value as posted: it reaches the page through
- * the savemsg redirect, and the page escapes it once when it shows it.
+ * empty post still reports the value as missing. The message carries the value as posted, cut to its first 255 characters
+ * (then '...') so a long post keeps the redirect short: it reaches the page through the savemsg redirect, and the page
+ * escapes it once when it shows it.
  *
  * The page dispatch is top-level with no callable seam, so the handler wiring is pinned on php_strip_whitespace() output.
  */
@@ -38,6 +39,9 @@ final class AlertsRefusedDomainMessageTest extends TestCase
 			'blank post'             => ['Whitelist', '  ', self::MISSING],
 			'no post'                => ['Whitelist', NULL, self::MISSING],
 			'array post'             => ['Whitelist', ['x.example.com'], self::MISSING],
+			'255 characters kept'    => ['Whitelist', str_repeat('b', 255), 'Cannot Whitelist [ ' . str_repeat('b', 255) . ' ]: not a single host name'],
+			'longer value cut'       => ['Whitelist', str_repeat('a', 100000), 'Cannot Whitelist [ ' . str_repeat('a', 255) . '... ]: not a single host name'],
+			'cut by characters'      => ['Lock/Unlock', str_repeat('é', 300), 'Cannot Lock/Unlock [ ' . str_repeat('é', 255) . '... ]: not a single host name'],
 		];
 	}
 
