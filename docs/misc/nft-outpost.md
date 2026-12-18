@@ -29,7 +29,8 @@ Core's resource digests, an approved module).
 
 Core calls the jobs it calls on pfSense; this Outpost carries out the ones it serves on the set files and nftables.
 `tables` requests run one at a time, in the order the Outpost reads them. Core sends a call only once the one before it
-was answered or abandoned, and a request abandoned before its turn never runs. Other jobs are answered at once.
+was answered or abandoned, and a request abandoned before its turn never runs. Apply jobs run in a queue of their own
+(below). Other jobs are answered at once.
 
 The operations it serves of the CrowdSec bouncer's `tables` request (`go/pfb_core/crowdsec/tables.go`) take the same
 arguments and answers as on pfSense (`go/pfb_outpost/tables.go`). A family `v4` or `v6` names the set `crowdsec_v4` or `crowdsec_v6`,
@@ -89,8 +90,9 @@ Outpost holding only `CAP_NET_ADMIN` runs no administrator's script.
 Core runs `--update-cmd outpost:apply` as on pfSense: the version 2 request on fd 0, the Update log on fds 1 and 2, the
 result line on fd 3, and the exit status 0 (applied), 75 (deferred), 2 (refused) or 1 (failed)
 ([Update command, version 2](core-api-protocol.md#update-command-version-2)). The job takes no arguments and exactly those
-four descriptors. Apply jobs run one at a time, in a queue of their own, so the bouncer's `tables` requests never wait
-behind one; each refill takes the set lock as a `tables` refill does. Core's TERM stops the job: the step that runs fails
+four descriptors. Apply jobs run one at a time, in a queue of their own, so the bouncer's `tables` requests never queue
+behind one. Each refill and removal takes the set lock, as a `tables` refill does, so a `tables` request may wait for the
+one set an apply is refilling. Core's TERM stops the job: the step that runs fails
 and the result line is still written. A hang-up is ignored, as on pfSense. The steps follow `pfb_outpost_apply()`:
 
 1. The request is read with the apply's validator; a refused request exits 2 with its reason in the log and no line.
@@ -106,8 +108,9 @@ and the result line is still written. A hang-up is ignored, as on pfSense. The s
    `entries` and xxh128 `digest` Core named; a delta that is not is discarded and the full body fetched, and a part a
    publish pruned is asked for once more, as `pfb_outpost_fetch()` does (pruned again, its resource fails at the `apply`
    stage). A body that does not check fails its resource at the `fetch` stage. Every fetched body is held in memory until
-   the refills: a reload of many large sets needs their size in RAM (about 15 MB a million members), and a few times one
-   body's size while it is checked.
+   the refills: a reload of many large sets needs their size in RAM (a line is about 16 bytes for an IPv4 member and up to
+   44 for an IPv6 one, so about 16 MB to 44 MB a million members), and a few times one body's size while it is checked.
+   Set files are read for their cursors one `GetResources` call at a time.
 5. Core not serving (no answer, an answer cut short, or an `unavailable` error reply) defers the apply: exit 75, no line,
    and no set, file or cursor changed. An item of `GetResources` that is `unavailable` or not an answer fails its own
    resource at the `fetch` stage. A resource Core answers `not_found` fails at the `apply` stage and keeps its file and
@@ -117,8 +120,8 @@ and the result line is still written. A hang-up is ignored, as on pfSense. The s
    Outpost holds no settings). Core deletes no row, and marks every row not in `active` (the built-in IDN, TLD Allow and
    Regex rows, and a group no longer sent) `disabled`. Core not serving the call defers the apply, as no set has changed
    yet; statistics that are not saved for another reason fail the apply (exit 1). There is no Resolver to reload.
-7. Each removal refills its set empty under the set lock (a set nft does not hold is fine), deletes its file and forgets
-   its cursor.
+7. Each removal refills its set empty under the set lock (a set nft does not hold is fine), deletes its file, syncs the
+   set folder, and forgets its cursor. A removal with no set (the `geo-catalog`) is only reported.
 8. Each changed set is refilled whole from its new body with nft, and its file written, even when nft held no such set
    before; then its cursor advances. A refill that
    fails fails its resource with `nft`'s reason, and the file and cursor keep the old body, so the next apply fetches the
@@ -129,7 +132,7 @@ and the result line is still written. A hang-up is ignored, as on pfSense. The s
 
 **The reload.** On nftables a full refill of every set stands for pfSense's filter reload (owner, 2026-12-17). A request
 with `reload: true` sends no cursor, so every set is fetched whole and refilled, and the line says `reloadLaunched: true`
-when no refill it tried failed and Core's TERM did not stop it, else `false`, which fails the apply (exit 1) and every
+when no refill or removal it tried failed and Core's TERM did not stop it, else `false`, which fails the apply (exit 1) and every
 resource it would report applied. Without `reload: true`, and for a `dnsbl` Update (it refills DNSBLIP's sets alone, so
 the reload stays owed), the line has no `reloadLaunched`.
 

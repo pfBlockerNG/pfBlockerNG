@@ -178,6 +178,8 @@ func refuse(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 	closeAll(files)
 	why := "refused: the " + j.Name + " job does not run on this platform"
 	switch j.Name {
+	case applyJob:
+		_ = json.NewEncoder(ctrl).Encode(link.Outcome{Exit: 126, Err: "refused: the apply job runs only when the Outpost is started with --core-socket"})
 	case "hook":
 		_ = json.NewEncoder(ctrl).Encode(link.Outcome{Exit: 126, Skipped: "hooks do not run on this platform"})
 	case link.Listeners, link.ListenersUp, link.ListenersDown:
@@ -466,6 +468,11 @@ func writeSet(dir, set string, body []byte) error {
 		_ = os.Remove(tmp)
 		return err
 	}
+	return syncDir(dir)
+}
+
+// syncDir makes the entries of dir durable.
+func syncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err

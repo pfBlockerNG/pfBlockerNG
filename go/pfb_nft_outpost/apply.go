@@ -39,7 +39,7 @@ const (
 	maxCursors  = 1 << 20          // the largest cursor file read, as PHP's PFB_OUTPOST_CURSOR_MAX
 	callWait    = 30 * time.Second // bounds each Core API call, body included, as PHP's
 	perCall     = 16               // the resources of one GetResources call
-	memberLine  = 65               // the longest line of an IP member: 64 bytes and its newline
+	memberLine  = 65               // the protocol's bound of a member line; the longest canonical one is 44 bytes with its newline
 	maxReply    = 1 << 20          // a GetResources or SaveDNSBLStats reply, which carries no body
 	maxEnvelope = 64 << 10         // an error envelope
 	deferred    = 75               // the apply's exit status when Core did not serve: Core tries the Update again
@@ -544,18 +544,23 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 			continue
 		}
 		l := &load{id: r.ID, alias: r.Alias, asked: r.Generation}
-		// a reload refills every set from its full body: no cursor is sent
-		if c, ok := cursors[r.ID]; ok && !req.Reload {
-			if base, err := os.ReadFile(filepath.Join(s.dir, r.Alias)); err == nil && digestOf(base) == c.Digest {
-				l.sent, l.base = &c, base
-			}
+		if c, ok := cursors[r.ID]; ok && !req.Reload { // a reload refills every set from its full body: no cursor is sent
+			l.sent = &c
 		}
 		loads = append(loads, l)
 	}
 	var fetched []*load
 	for chunk := range slices.Chunk(loads, perCall) {
+		// a cursor is sent only for the set file it describes; the files of one call alone are held
 		sent := map[string]*cursor{}
 		for _, l := range chunk {
+			if l.sent != nil {
+				if base, err := os.ReadFile(filepath.Join(s.dir, l.alias)); err == nil && digestOf(base) == l.sent.Digest {
+					l.base = base
+				} else {
+					l.sent = nil
+				}
+			}
 			sent[l.id] = l.sent
 		}
 		items, callErr := api.resources(ctx, sent)
@@ -563,8 +568,8 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 			err := callErr
 			if err == nil {
 				err = api.fetch(ctx, l, items[l.id])
-				l.base = nil
 			}
+			l.base = nil
 			switch {
 			case errors.As(err, new(unserved)) && ctx.Err() == nil:
 				logf("deferred: the Core API did not serve %s: %v", l.id, err)
@@ -600,11 +605,12 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 		rep.DNSBLChanged = &changed
 	}
 
-	ipChanged := false
+	ipChanged, setFailed := false, false
 	for _, gone := range req.Removed {
 		if gone.Alias != "" {
 			if err := s.remove(ctx, gone.Alias); err != nil {
 				fail(gone.ID, "apply", err.Error())
+				setFailed = true
 				continue
 			}
 			ipChanged = true
@@ -619,7 +625,6 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 		rep.Removed = append(rep.Removed, gone.ID)
 	}
 
-	refillFailed := false
 	for _, l := range fetched {
 		if !l.unchanged {
 			rctx, cancel := context.WithTimeout(ctx, requestWait)
@@ -628,7 +633,7 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 			l.body = nil
 			if err != nil {
 				fail(l.id, "apply", err.Error())
-				refillFailed = true
+				setFailed = true
 				continue
 			}
 			rep.ChangedAliases = append(rep.ChangedAliases, l.alias)
@@ -645,9 +650,9 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 	}
 	rep.IPChanged = &ipChanged
 	// On nftables the full refill of every set stands for pfSense's filter reload (owner, 2026-12-17): it is launched when no
-	// refill tried failed and TERM did not stop the apply; else nothing is reported applied (core-api-protocol.md).
+	// refill or removal tried failed and TERM did not stop the apply; else nothing is reported applied (core-api-protocol.md).
 	if req.Reload && req.Scope != "dnsbl" { // a dnsbl Update refills DNSBLIP's sets alone: the reload stays owed
-		launched := !refillFailed && ctx.Err() == nil
+		launched := !setFailed && ctx.Err() == nil
 		rep.ReloadLaunched = &launched
 		if !launched {
 			for _, a := range rep.Applied {
@@ -681,5 +686,5 @@ func (s *server) remove(ctx context.Context, set string) error {
 	if err := os.Remove(filepath.Join(s.dir, set)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return nil
+	return syncDir(s.dir) // the removal is reported only once it is durable
 }
