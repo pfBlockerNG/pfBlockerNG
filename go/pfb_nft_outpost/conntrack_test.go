@@ -438,6 +438,9 @@ func TestAnIncompleteDumpIsReadAgain(t *testing.T) {
 		"a full buffer": func(seq uint32) []datagram {
 			return []datagram{{b: dumped(seq, v4)}, {err: unix.ENOBUFS}, {b: doneWith(seq, 0, 0)}}
 		},
+		"an end without its error number": func(seq uint32) []datagram {
+			return []datagram{{b: dumped(seq, v4)}, {b: answerTo(seq, unix.NLMSG_DONE, unix.NLM_F_MULTI, nil)}}
+		},
 		"an entry without its id": func(seq uint32) []datagram {
 			return []datagram{{b: dumped(seq, v4, noID)}, {b: doneWith(seq, 0, 0)}}
 		},
@@ -448,7 +451,7 @@ func TestAnIncompleteDumpIsReadAgain(t *testing.T) {
 	for name, answer := range incomplete {
 		dial, k := killRig(t, v4, v6)
 		k.dump = func(n int, seq uint32) []datagram {
-			if n < dumpTries {
+			if n < 3 {
 				return answer(seq)
 			}
 			return []datagram{{b: dumped(seq, v4, v6)}, {b: doneWith(seq, 0, 0)}}
@@ -465,8 +468,8 @@ func TestAnIncompleteDumpIsReadAgain(t *testing.T) {
 		}
 		k.deletedAre()
 		k.mu.Lock()
-		if k.dumps != dumpTries {
-			t.Errorf("%s each time: %d dumps, want %d", name, k.dumps, dumpTries)
+		if k.dumps != 3 {
+			t.Errorf("%s each time: %d dumps, want 3", name, k.dumps)
 		}
 		k.mu.Unlock()
 	}
@@ -555,6 +558,20 @@ func TestOnlyTheKernelsAnswersToTheRequestCount(t *testing.T) {
 	}
 	if err := kill(t, dial, "198.51.100.7\n2001:db8:77::7\n"); err != nil {
 		t.Errorf("kill = %v", err)
+	}
+	k.deletedAre(v4)
+}
+
+// A kill whose time ends between two deletions fails: the connections left are not answered as ended.
+func TestAKillCutShortIsNoSuccess(t *testing.T) {
+	v4, v6 := entryOf(2, tcp4o, tcp4r, 1), entryOf(10, tcp6o, tcp6r, 2)
+	k := &fakeKernel{t: t, table: [][]byte{v4, v6}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	k.refuse = func([]byte) unix.Errno { cancel(); return 0 }
+	err := endConnections(ctx, k.open, map[netip.Addr]bool{netip.MustParseAddr("198.51.100.7"): true, netip.MustParseAddr("2001:db8:77::7"): true})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("the kill = %v, want it to say that its time ended", err)
 	}
 	k.deletedAre(v4)
 }
