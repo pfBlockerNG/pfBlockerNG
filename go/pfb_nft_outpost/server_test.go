@@ -527,6 +527,10 @@ func TestUsageErrorsExit2AndAFailedListenExits1(t *testing.T) {
 		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--table", "andaru"},
 		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--nft", "nft"},
 		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--core-socket", "api.sock"},
+		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--log-group", "5"}, // needs --core-socket
+		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--core-socket", dir + "/api.sock", "--log-group", "65536"},
+		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--core-socket", dir + "/api.sock", "--log-group", "-1"},
+		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--core-socket", dir + "/api.sock", "--log-group", "five"},
 		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "extra"},
 		{"--bogus"},
 	} {
@@ -543,6 +547,12 @@ func TestUsageErrorsExit2AndAFailedListenExits1(t *testing.T) {
 	stderr.Reset()
 	if got := run([]string{"--jobs-socket", dir + "/none/j", "--core-uid", "1000", "--set-dir", dir, "--core-socket", dir + "/api.sock"}, &stderr); got != 1 {
 		t.Errorf("run with --core-socket and no socket folder = %d; want 1 (stderr %q)", got, stderr.String())
+	}
+	for _, group := range []string{"0", "65535"} {
+		stderr.Reset()
+		if got := run([]string{"--jobs-socket", dir + "/none/j", "--core-uid", "1000", "--set-dir", dir, "--core-socket", dir + "/api.sock", "--log-group", group}, &stderr); got != 1 {
+			t.Errorf("run with --log-group %s and no socket folder = %d; want 1 (stderr %q)", group, got, stderr.String())
+		}
 	}
 }
 
