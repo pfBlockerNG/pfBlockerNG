@@ -9282,9 +9282,49 @@ function pfb_psl_is_public_suffix(string $name, ?string $psl_file = NULL, ?bool 
 }
 
 /**
- * Whether a wildcard whitelist entry for $name ('.' + $name, which covers the name and everything under it) would cover
- * a whole public suffix: TRUE when $name has no dot, is a public suffix (pfb_psl_is_public_suffix()), or is the parent
- * of a wildcard rule ('*.' + $name), whose every child is a public suffix. NULL when it has a dot and cannot be checked.
+ * The names with a public suffix under pfb_psl_suffix_rules() (same $psl_file and $include_private) at or below them, as
+ * a set: each exact rule's name and every name above it, and each wildcard rule's parent ('*.' + parent, whose every
+ * child is a public suffix) and every name above that. An exception rule ('!' + name) adds none. NULL when the list
+ * cannot be read. Built once per list and section choice.
+ *
+ * @return array<string, bool>|null
+ */
+function pfb_psl_suffix_ancestors(?string $psl_file = NULL, ?bool $include_private = NULL): ?array
+{
+	static $sets = [];
+	$psl_file ??= (string) ($GLOBALS['pfb']['dnsbl_psl'] ?? '');
+	$include_private ??= PfbConfig::read('dnsbl/pfb_psl_include_private') === PfbToggle::On;
+	$rules = pfb_psl_suffix_rules($psl_file, $include_private);
+	if ($rules === NULL) {
+		return NULL;
+	}
+	$key = ($include_private ? 'ALL:' : 'ICANN:') . $psl_file;
+	if (!isset($sets[$key])) {
+		$names = array();
+		foreach ($rules as $rule => $unused) {
+			$rule = (string) $rule;
+			if ($rule === '' || $rule[0] === '!') {
+				continue;
+			}
+			$name = str_starts_with($rule, '*.') ? substr($rule, 2) : $rule;
+			// A name already in the set has every name above it there too.
+			while ($name !== '' && !isset($names[$name])) {
+				$names[$name] = TRUE;
+				$dot = strpos($name, '.');
+				$name = $dot === FALSE ? '' : substr($name, $dot + 1);
+			}
+		}
+		$sets[$key] = $names;
+	}
+	return $sets[$key];
+}
+
+/**
+ * Whether a wildcard entry for $name ('.' + $name, which covers the name and everything under it) would cover a whole
+ * public suffix: TRUE when $name has no dot, is a public suffix (pfb_psl_is_public_suffix()), or has any counted public
+ * suffix below it (pfb_psl_suffix_ancestors(): an exact rule such as 's3.amazonaws.com' under 'amazonaws.com', or the
+ * children of a wildcard rule such as '*.kawasaki.jp' under 'kawasaki.jp'). NULL when it has a dot and cannot be checked.
+ * An exact entry takes pfb_psl_is_public_suffix() instead: only the name itself counts there.
  */
 function pfb_alerts_wildcard_covers_suffix(string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): ?bool
 {
@@ -9295,7 +9335,7 @@ function pfb_alerts_wildcard_covers_suffix(string $name, ?string $psl_file = NUL
 	if ($suffix !== FALSE) {
 		return $suffix;
 	}
-	return isset(pfb_psl_suffix_rules($psl_file, $include_private)['*.' . pfb_psl_rule_name($name)]);
+	return isset(pfb_psl_suffix_ancestors($psl_file, $include_private)[pfb_psl_rule_name($name)]);
 }
 
 /**
@@ -9327,7 +9367,8 @@ function pfb_alerts_wildcard_refusal(string $posted, string $name, ?string $psl_
 /**
  * Why the Alerts page refuses to add $name (posted as $posted) to the TLD Exclusion customlist, or '' when it takes it.
  * An exclusion entry turns wildcard blocking off for its whole zone, so it takes the wildcard whitelist's rule
- * (pfb_alerts_wildcard_covers_suffix()): a whole public suffix is refused, and so is a name that cannot be checked.
+ * (pfb_alerts_wildcard_covers_suffix()): a name that is, or lies above, a public suffix is refused, and so is a name
+ * that cannot be checked.
  */
 function pfb_alerts_exclude_refusal(string $posted, string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): string
 {
