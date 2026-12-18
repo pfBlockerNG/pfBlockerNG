@@ -65,14 +65,15 @@ final class HelpTextHouseStyleTest extends TestCase
 	{
 		// Given the sections every scope sends
 		$help = self::helpWith('pfblockerng_sync.php', 'Policy and lists (local settings stay local)');
-		foreach (['pfblockerngreputation', 'pfblockerngeurope', 'pfblockerngblacklist', 'pfblockerngsafesearch'] as $section) {
+		foreach (['pfblockerngreputation', 'pfblockerngeurope', 'pfblockerngblacklist', 'pfblockerngsafesearch', 'pfblockerngglobal'] as $section) {
 			$this->assertContains($section, pfb_sync_legacy_sections(FALSE));
 			$this->assertContains($section, pfb_sync_policy_sections());
 		}
+		$this->assertSame(['feed_'], pfb_sync_local_paths()['policy_only']['pfblockerngglobal'], 'the policy scope sends the Feeds choices of that section');
 
 		// Then the help names them once, as what every scope copies, not as an addition of one scope
 		$this->assertSame(1, preg_match('~<p>Every scope copies:</p><ul>(.*?)</ul>~s', $help, $every));
-		foreach (['GeoIP', 'Reputation', 'DNSBL Category', 'DNSBL SafeSearch'] as $name) {
+		foreach (['GeoIP', 'Reputation', 'DNSBL Category', 'DNSBL SafeSearch', 'Feeds'] as $name) {
 			$this->assertStringContainsString("<strong>{$name}</strong>", $every[1]);
 			$this->assertSame(1, substr_count($help, "<strong>{$name}</strong>"), $name);
 		}
@@ -94,6 +95,13 @@ final class HelpTextHouseStyleTest extends TestCase
 	public function testThePostProcessScriptHelpSaysWhatAStarlarkScriptReturns(): void
 	{
 		$this->assertStringContainsString('returns its rows', self::helpWith('pfblockerng_category_edit.php', 'Script that runs after a feed is parsed'));
+	}
+
+	public function testTheDnsHelpSaysWhatReplyLoggingNeedsAndNamesNoResolverThatStandaloneModeDoesNotUse(): void
+	{
+		$page = 'pfblockerng_dns_general.php';
+		$this->assertStringContainsString('Works only while <strong>pfB-DNS</strong> is enabled, with or without <strong>DNSBL</strong>', self::helpWith($page, 'Log the DNS replies'));
+		$this->assertStringNotContainsString('<strong>DNS Resolver</strong> answers', self::helpWith($page, 'discover this firewall'));
 	}
 
 	/** The help of $page that contains $needle. */

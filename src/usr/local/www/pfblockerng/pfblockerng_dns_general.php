@@ -323,7 +323,13 @@ $section->addInput(new Form_Checkbox(
 		. '<li>An <code>interface:</code>, <code>port:</code> or <code>include:</code> line in its <strong>Custom options</strong>.</li>'
 		. '<li>An unclosed quote in its <strong>Custom options</strong>.</li>'
 		. '</ul>'
-		. '<p>Unset DNS, DoT, DoH and DoQ interfaces, the DoT setting and port, and the certificate are copied from the DNS Resolver once, when this page first loads or <strong>pfB-DNS</strong> is turned on. Later Resolver changes do not change them, and DoT choices already received through <strong>Sync</strong> are kept.</p>'
+		. '<p>When this page first loads or <strong>pfB-DNS</strong> is turned on, these settings are copied once from the DNS Resolver if they are unset:</p>'
+		. '<ul>'
+		. '<li>The DNS, DoT, DoH and DoQ interfaces.</li>'
+		. '<li>The DoT setting and port. Choices already received through <strong>Sync</strong> are kept.</li>'
+		. '<li>The certificate.</li>'
+		. '</ul>'
+		. '<p>Later Resolver changes do not change them.</p>'
 		. '<p><strong>High availability</strong></p>'
 		. '<ul>'
 		. '<li>Save the same setting on both nodes: where <strong>Sync Scope</strong> includes it, the primary\'s setting replaces the secondary\'s at the next sync.</li>'
@@ -643,7 +649,7 @@ $section->addInput(new Form_Checkbox(
 		. '<li>Enable the <strong>DoT</strong>, <strong>DoH</strong> or <strong>DoQ</strong> services clients should discover.</li>'
 		. '<li>Only running encrypted listeners on the queried DNS address are advertised.</li>'
 		. '<li>Clients verifying <strong>DDR</strong> require an endpoint certificate covering the queried IP address.</li>'
-		. '</ul><p>When disabled, the <strong>DNS Resolver</strong> answers these discovery queries.</p></div>');
+		. '</ul><p>When disabled, these discovery queries are handled like any other query.</p></div>');
 
 // issue #3694: where DDR advertises DoH on port 443, chosen among the DoH interfaces of the form (and the Resolver VIPs the operator chose)
 $options_ddr_doh_443 = pfb_dns_proxy_ddr_doh_443_options($pconfig['pfb_dns_doh_interface'] ?? array());
@@ -673,7 +679,7 @@ $section->addInput(new Form_Checkbox(
 	pfb_dnsbl_toggle_enabled($pconfig['pfb_py_reply'] ?? NULL),
 	'on'
 ))->setHelp('Log the DNS replies clients get, for <strong>Reports &gt; DNS Reply</strong>. Default: <strong>Enabled</strong>.<p><strong>Privacy:</strong> the log lists the names each client looked up. Disable it where that must not be recorded.</p>'
-		. '<div class="infoblock"><p>Blocked names are in the DNSBL log instead. Each entry holds:</p>'
+		. '<div class="infoblock"><p>Works only while <strong>pfB-DNS</strong> is enabled, with or without <strong>DNSBL</strong>. Names DNSBL blocks are in the DNSBL log instead. Each entry holds:</p>'
 		. '<ul>'
 		. '<li>The client and the name it asked for.</li>'
 		. '<li>The reply type, TTL and answer.</li>'
@@ -732,7 +738,7 @@ $section->addInput(new Form_Checkbox(
 		. '<li>' . gettext('<strong>DNS Name</strong> resolves to the selected VIP address pair.') . '</li>'
 		. '<li>' . gettext('Missing VIPs do not restore ordinary interface listeners.') . '</li>'
 		. '</ul><p>' . gettext('Manually configured DNS port forwards may temporarily redirect queries from old firewall DNS addresses to the <strong>Resolver VIPs</strong>. For a permanent transition, update client DNS settings and DHCP/RA advertisements, then remove the temporary rules.') . '</p>'
-		. '<p>' . gettext('This setting does not restrict standalone <strong>DNS Resolver</strong> listeners.') . '</p></div>');
+		. '<p>' . gettext('This setting does not restrict the <strong>DNS Resolver</strong> while <strong>pfB-DNS</strong> is disabled.') . '</p></div>');
 $form->add($section);
 print pfb_dns_server_check_style();
 print ($form);

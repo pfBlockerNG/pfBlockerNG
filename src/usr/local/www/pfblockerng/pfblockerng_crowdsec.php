@@ -176,7 +176,7 @@ $section->addInput(new Form_Input(
 	'text',
 	$pconfig['appsec_url'] ?? '',
 	['placeholder' => 'http://192.0.2.10:7422']
-))->setHelp('CrowdSec AppSec endpoint that inspects the HTTP requests the IP lists do not block. Blank: check IP addresses only.'
+))->setHelp('CrowdSec AppSec endpoint that inspects the HTTP requests not already blocked by IP address. Blank: check IP addresses only.'
 		. '<div class="infoblock"><p>Used while CrowdSec and the <strong>HAProxy SPOA</strong> section of <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP &gt; General</a> are enabled. The engine gets, for each request:</p>'
 		. '<ul>'
 		. '<li>Its method, URL and HTTP version.</li>'
