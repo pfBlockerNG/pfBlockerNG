@@ -24,6 +24,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 )
 
 // Conversion is the former PHP pfblockerng_uc_countries() as the extra:dcc Extra runs it, without the pages.
@@ -61,6 +63,22 @@ var errFatal = errors.New("today's conversion dies here with a PHP Error")
 
 var errMalformed = errors.New("malformed row")
 
+// logValueMax is how much of a value read from the download the log holds.
+const logValueMax = 64
+
+// maxISOCodes is how many distinct country codes a Locations file may name, and maxISOLen how long one may be, before the
+// conversion is refused: each code is a file in every continent and a line of the catalog, so what a file can name is
+// bounded here, not by its size. MaxMind's has about 250 codes of two letters.
+const (
+	maxISOCodes = 1024
+	maxISOLen   = 32
+)
+
+var errTooMany = errors.New("too many country codes")
+
+// maxFailedLogged is how many countries without a continent file the log names; it counts the rest.
+const maxFailedLogged = 20
+
 // malformed refuses a row the continent files could not carry: split() reads them line by line, so a field written into
 // them that spans lines forges headers, and a network that is not one breaks the list it lands in (#4127). The
 // conversion stops and the previous generation stays; today's PHP writes the row as it was read.
@@ -73,7 +91,8 @@ func (c Conversion) malformed(path string) error {
 type country struct {
 	id, continent, name, continentEn string
 	iso                              []string
-	isoText                          *string // a Top Spammers entry's ISO, a string where a country has a list
+	isoText                          *string         // a Top Spammers entry's ISO, a string where a country has a list
+	listed                           map[string]bool // the entries of iso, for addISOOnce; nil until it is first asked
 }
 
 func (c *country) firstISO() string {
@@ -110,7 +129,14 @@ func (cs *countries) addISO(key, iso string) {
 		cs.set(key, c)
 	}
 	c.iso = append(c.iso, iso)
+	if c.listed != nil {
+		c.listed[iso] = true
+	}
 }
+
+// costProbe reports the work of a scan the conversion bounds: what it scanned (kind) and how much (n). It does nothing
+// outside the tests that pin those bounds.
+var costProbe = func(kind string, n int) {}
 
 // addISOOnce adds iso unless the entry already lists it.
 func (cs *countries) addISOOnce(key, iso string) error {
@@ -118,7 +144,14 @@ func (cs *countries) addISOOnce(key, iso string) error {
 		if c.isoText != nil {
 			return errFatal
 		}
-		if slices.Contains(c.iso, iso) {
+		if c.listed == nil {
+			costProbe("iso-scan", len(c.iso))
+			c.listed = make(map[string]bool, len(c.iso))
+			for _, have := range c.iso {
+				c.listed[have] = true
+			}
+		}
+		if c.listed[iso] {
 			return nil
 		}
 	}
@@ -215,7 +248,8 @@ var continentFile = strings.NewReplacer(" ", "_", `"`, "")
 // .geo_catalog), and whether every required file is there.
 func (c Conversion) build(ctx context.Context, locations, maxmindVer string) (stage, bool, error) {
 	cs := &countries{byKey: map[string]*country{}}
-	english := map[string]string{}
+	var english map[string]string // the English continent names by continent code, read once when a row needs them
+	isoCodes := map[string]bool{}
 	read, err := eachRow(ctx, locations, func(cc []string) error {
 		if field(cc, 0) == "geoname_id" {
 			return nil
@@ -229,6 +263,17 @@ func (c Conversion) build(ctx context.Context, locations, maxmindVer string) (st
 		if slices.ContainsFunc(cc[:6], func(f string) bool { return strings.ContainsAny(f, "\r\n") || !utf8.ValidString(f) }) {
 			return c.malformed(locations)
 		}
+		if len(cc[4]) > maxISOLen {
+			return c.malformed(locations)
+		}
+		if !isoCodes[cc[4]] {
+			if len(isoCodes) >= maxISOCodes {
+				c.log(" [ MAXMIND UPDATE FAIL, more than %d country codes in %s, using previous Country code database ]\n",
+					maxISOCodes, filepath.Base(locations))
+				return errTooMany
+			}
+			isoCodes[cc[4]] = true
+		}
 		entry := &country{id: cc[0], continent: cc[3], name: cc[5], iso: []string{cc[4]}}
 		continentEn := cc[3]
 		if cc[1] != "en" {
@@ -239,11 +284,10 @@ func (c Conversion) build(ctx context.Context, locations, maxmindVer string) (st
 				// corpus row needs one.
 				return errFatal
 			}
-			v, seen := english[cc[2]]
-			if !seen {
-				v = c.englishContinent(locations, cc[2])
-				english[cc[2]] = v
+			if english == nil {
+				english = c.englishContinents(locations)
 			}
+			v := english[cc[2]]
 			continentEn = v
 		}
 		entry.continentEn = continentFile.Replace(continentEn)
@@ -296,6 +340,7 @@ func (c Conversion) build(ctx context.Context, locations, maxmindVer string) (st
 	// ksort(SORT_NATURAL), stable since PHP 8.0.
 	slices.SortStableFunc(cs.keys, natCompare)
 
+	failedFiles := 0           // countries without a continent file, over both families
 	tmp := map[string][]byte{} // $pfb['ccdir_tmp']: each ISO's networks, "<iso>_v<type>"
 	stamp := c.Now.Format(time.DateTime)
 	for _, family := range []string{"4", "6"} {
@@ -401,7 +446,10 @@ func (c Conversion) build(ctx context.Context, locations, maxmindVer string) (st
 		if dup != 0 {
 			appendFile(maxmindVer, fmt.Sprintf("Duplicate Represented IP%s Networks: %d\n", family, dup))
 		}
-		c.continents(cs, s, tmp, family, stamp)
+		c.continents(cs, s, tmp, family, stamp, &failedFiles)
+	}
+	if failedFiles > maxFailedLogged {
+		c.log("\n %d more countries without a Continent file not listed", failedFiles-maxFailedLogged)
 	}
 
 	if ctx.Err() != nil {
@@ -424,7 +472,10 @@ func (c Conversion) build(ctx context.Context, locations, maxmindVer string) (st
 }
 
 // continents writes one family's continent files and Top Spammers from the countries, in their order.
-func (c Conversion) continents(cs *countries, s stage, tmp map[string][]byte, family, stamp string) {
+func (c Conversion) continents(cs *countries, s stage, tmp map[string][]byte, family, stamp string, failed *int) {
+	// "<continent file>\x00<iso>" is set once written: a country the Locations file lists under many geoname ids, or a
+	// placeholder the Blocks file names again, is written once.
+	written := map[string]bool{}
 	for _, key := range cs.keys {
 		g := cs.byKey[key]
 		if strings.Contains(key, "A000") {
@@ -447,8 +498,10 @@ func (c Conversion) continents(cs *countries, s stage, tmp map[string][]byte, fa
 			s.append(name, []byte(entry))
 			continue
 		}
-		if empty(g.continentEn) || !word(g.continentEn) {
-			c.log("\n Failed to create Continent file: %s", g.continent)
+		if !slices.Contains(continentStems, g.continentEn) {
+			if *failed++; *failed <= maxFailedLogged {
+				c.log("\n Failed to create Continent file: %s", output.OneLine(g.continent, logValueMax))
+			}
 			continue
 		}
 		name := g.continentEn + "_v" + family + ".txt"
@@ -465,9 +518,11 @@ func (c Conversion) continents(cs *countries, s stage, tmp map[string][]byte, fa
 			geoID = " [" + g.id + "]"
 		}
 		for _, iso := range g.iso {
-			if !word(iso) {
+			seenKey := name + "\x00" + iso
+			if !word(iso) || written[seenKey] {
 				continue
 			}
+			written[seenKey] = true
 			networks, ok := tmp[iso+"_v"+family]
 			if !ok {
 				s.append(name, []byte("# Country: "+g.name+geoID+"\n# ISO Code: "+iso+"\n# Total Networks: NA\n"))
@@ -477,7 +532,7 @@ func (c Conversion) continents(cs *countries, s stage, tmp map[string][]byte, fa
 				countLines(networks))))
 			s.append(name, networks)
 		}
-		g.iso = g.iso[:1] // the represented ISOs are listed once, with IPv4
+		g.iso, g.listed = g.iso[:1], nil // the represented ISOs are listed once, with IPv4
 	}
 }
 
@@ -499,6 +554,7 @@ var splitFiles = []struct{ cont, file string }{
 // continent's own file could cut its pass short there. Only a forged header can name one.
 func (c Conversion) split(s stage) []byte {
 	pages := map[string]page{}
+	counted := map[string]int{} // the lines of each list Top Spammers names, counted once
 	var reputation []option
 	var carried [2][]option // a family's options of a continent whose name is empty, which the next continent lists
 	byKey := func(a, b option) int { return strings.Compare(a.sortKey(), b.sortKey()) }
@@ -531,7 +587,13 @@ func (c Conversion) split(s stage) []byte {
 					if !strings.HasPrefix(line, "#") {
 						if word(isocode) {
 							if sf.cont == "Top Spammers" {
-								total = countLines(s[list])
+								n, ok := counted[list]
+								if !ok {
+									costProbe("top-spammers-count", len(s[list]))
+									n = countLines(s[list])
+									counted[list] = n
+								}
+								total = n
 							} else {
 								total++
 								if !empty(line) {
@@ -673,33 +735,28 @@ func JSONMember(row any) string {
 	return line.String()
 }
 
-// englishContinent is the continent's English name as `grep -m1 ",en,<code>" <English Locations> | cut -d, -f4`
-// returns it to exec(): the fourth comma-separated field of the first line holding the text, the whole line when it
-// has no comma, its trailing white space stripped; "" when no line holds it or the file cannot be read.
-// shortcut: the code is matched as text, not as grep's basic regular expression, and a file grep would call binary is
-// read as text; MaxMind's codes are two letters.
-func (c Conversion) englishContinent(locations, code string) string {
+// englishContinents is the continent names `grep -m1 ",en,<code>" <English Locations> | cut -d, -f4` returns to exec(),
+// by continent code: the fourth comma-separated field of the first line holding ",en,<code>", its trailing white space
+// stripped. The file is read once for all the codes; a code with no line, or an English file that cannot be read, has none.
+// shortcut: the code is matched as the third comma-separated field, not as text in grep's basic regular expression, and
+// a file grep would call binary is read as text; MaxMind's codes are two letters.
+func (c Conversion) englishContinents(locations string) map[string]string {
+	names := map[string]string{}
 	path := strings.ReplaceAll(locations, "Locations-"+c.Locale, "Locations-en")
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return ""
+		return names
 	}
-	needle := ",en," + code
 	for _, line := range strings.Split(string(b), "\n") {
-		if !strings.Contains(line, needle) {
+		fields := strings.SplitN(line, ",", 5)
+		if len(fields) < 4 || fields[1] != "en" {
 			continue
 		}
-		fields := strings.Split(line, ",")
-		out := ""
-		switch {
-		case len(fields) == 1:
-			out = line
-		case len(fields) >= 4:
-			out = fields[3]
+		if _, seen := names[fields[2]]; !seen {
+			names[fields[2]] = strings.TrimRight(fields[3], " \t\n\v\f\r")
 		}
-		return strings.TrimRight(out, " \t\n\v\f\r")
 	}
-	return ""
+	return names
 }
 
 func appendFile(path, s string) {

@@ -19,8 +19,8 @@
 			"cc/A1_US_v4.txt": "11.0.0.0/8\n12.0.0.0/8\n",
 			"cc/A2_DE_v4.txt": "14.0.0.0/8\n"
 		},
-		"tree": "11e0b1648f0280db2f9dbf8087c706ac32798a8e4eb0357d501f73e9e66f1402",
-		"catalog": "6be408a2dcdc3e583035b0b5bfa834c063969e0a784cb43f0862c2d41ff97e91"
+		"tree": "ce6217e4019a638d337011b5a181470c0a6da3c836988a12d14a2b144f17be2d",
+		"catalog": "6c7a475216c673325090c00164a6fef0961304298bf5030980a8edc724e24d1f"
 	},
 	"old_expect": {
 		"ok": true,

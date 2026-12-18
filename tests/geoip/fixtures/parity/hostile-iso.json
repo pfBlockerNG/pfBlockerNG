@@ -15,6 +15,17 @@
 			"x_v4.txt": null,
 			"cc/A/B_v4.txt": null
 		},
+		"tree": "24e455965038e39b21672f0a0f4d052b8ffca1bc45c2d4b60b25fb96a1fa7a36",
+		"catalog": "e0759165074cae2202dfb6a67dd9fb653c67046bca829164973746a7d736dbdb"
+	},
+	"old_expect": {
+		"ok": true,
+		"files": {
+			"cc/ABC_v4.txt": "10.5.0.0/16\n",
+			"cc/a1_v4.txt": "10.6.0.0/16\n",
+			"x_v4.txt": null,
+			"cc/A/B_v4.txt": null
+		},
 		"tree": "693182518112eb40f5efc6cae8e25743f446c9482f2592aae40aa29df53d0c0b",
 		"catalog": "d83f1961d467244a9488d1c1b5645c17fa714a42d73a5b7616959016312f9a60"
 	}

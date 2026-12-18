@@ -13,6 +13,15 @@
 			"cc/US_v4.txt": "3.0.0.0/15\n3.0.0.0/15\n",
 			"cc/DE_v4.txt": "3.0.0.0/15\n"
 		},
+		"tree": "154b048c00a221f1d954234d7c322489ccd505ab18f7b26c38d4468405b54081",
+		"catalog": "8041a24ccc5783b3cade8393c4ffb055fff97d1cd6db5e95e564f78b143c7b92"
+	},
+	"old_expect": {
+		"ok": true,
+		"files": {
+			"cc/US_v4.txt": "3.0.0.0/15\n3.0.0.0/15\n",
+			"cc/DE_v4.txt": "3.0.0.0/15\n"
+		},
 		"tree": "d3faa219246547c414976709c1361183431f243c5e5ec4f5e8d029a8dde23e09",
 		"catalog": "ba3e73ff7b21b1bf6511750720f085e0ec369ebc9da70243807981e5ad774667"
 	}

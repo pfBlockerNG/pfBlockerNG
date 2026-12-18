@@ -12,6 +12,12 @@
 	"expect": {
 		"ok": true,
 		"files": {},
+		"tree": "7c10efa0ef422b07bd8cd9f102d6511ea8cb58923a1fe811d947bb98cb59b60e",
+		"catalog": "ca33ec6185e67d414347fcda790ef30afd2ad6a72dfe0b19ac0e9fe5050f0c3a"
+	},
+	"old_expect": {
+		"ok": true,
+		"files": {},
 		"tree": "28e3a8a07c1869cbc36466140449960d001d1a89df3b9ab1464a4cbbb06ea53c",
 		"catalog": "31772755bdea82e6007bdd9454ca9a873cdf9bacc4bb8c78db84a4567fcd1dad"
 	}

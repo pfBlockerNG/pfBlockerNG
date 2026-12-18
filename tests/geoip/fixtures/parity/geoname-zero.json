@@ -13,6 +13,15 @@
 			"cc/ZZ_v4.txt": null,
 			"cc/US_rep_v4.txt": "17.1.0.0/16\n"
 		},
+		"tree": "6573cb31f7d609c02590a7e36ba531d1615645956cf5a715e35643587f1d5e56",
+		"catalog": "28ae36e4137dc131b9737a109325633428f70ed56841b5f21d432f39f5e26ce1"
+	},
+	"old_expect": {
+		"ok": true,
+		"files": {
+			"cc/ZZ_v4.txt": null,
+			"cc/US_rep_v4.txt": "17.1.0.0/16\n"
+		},
 		"tree": "32cd37f783218035ceb518a9362f51ffcf5414c71dc0f70e191279a751d0b9f2",
 		"catalog": "de2dee5c952298750ec98d8c4b1018cd1ba07838288f4318fc618e63809b3af0"
 	}
