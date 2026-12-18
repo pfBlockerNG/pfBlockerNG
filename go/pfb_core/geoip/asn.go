@@ -1,10 +1,10 @@
 package geoip
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/csv"
 	"errors"
 	"io"
 	"maps"
@@ -18,20 +18,26 @@ import (
 // ASNTable ports the former `pfblockerng.sh asn_table`: IPinfo's asn.csv becomes pfblockerng_asn.txt, the AS choices the IP page's ASN
 // field offers, one "AS<number> [ <name> ]" line per AS number.
 type ASNTable struct {
-	CSV   string    // asn.csv ($pathasncsv)
-	Table string    // pfblockerng_asn.txt ($pathasntable)
-	Now   time.Time // the Extras log line's time
-	Log   io.Writer // the Extras log
+	CSV    string    // asn.csv ($pathasncsv)
+	Table  string    // pfblockerng_asn.txt ($pathasntable)
+	Now    time.Time // the Extras log line's time
+	Log    io.Writer // the Extras log
+	ErrLog io.Writer // the error log: a file that cannot be read as CSV is reported here
 }
 
 // Run converts asn.csv when it is a file, and publishes the table whole: false leaves the previous table in place, where
-// today's shell truncates it first. It is today's pipeline over every line after the first,
+// today's shell truncates it first. It is release/4.0's asn_table over every record after the first: the asn and name columns
+// of each record read as CSV, then
 //
-//	cut -d ',' -f3-4 | cut -c 3- | sort -nu | tr -d '"' | sed -e 's/,/ [ /g' -e 's/$/ ]/g' -e 's/^/AS/'
+//	sort -nu | tr -d '"' | sed -e 's/,/ [ /' -e 's/$/ ]/' -e 's/^/AS/'
 //
-// read byte by byte, as the C locale reads it: the first two bytes come off, not the first two characters, and a number
-// has no thousands separator. The table is a new file of mode 0644 renamed over the path, where the shell's > keeps the
-// old file's mode and writes through a symbolic link.
+// read byte by byte, as the C locale reads it: the first two bytes of the asn field come off, not the first two characters,
+// and a number has no thousands separator. The table is a new file of mode 0644 renamed over the path, where the shell's >
+// keeps the old file's mode and writes through a symbolic link.
+//
+// The read is strict CSV: a quote opens a field only at its start, and inside it "" is a quote. Any other quote, a field still
+// open at the end of the file, or a read error is a bad file: the previous table stays and the failure is logged. IPinfo's
+// CSV writer never emits a bare quote. A file that gives no row at all is a bad download too: the previous table stays.
 func (a ASNTable) Run(ctx context.Context) bool {
 	if info, err := os.Stat(a.CSV); err != nil || !info.Mode().IsRegular() {
 		return false
@@ -42,31 +48,37 @@ func (a ASNTable) Run(ctx context.Context) bool {
 	}
 	defer f.Close()
 	first := map[sortNumber][]byte{} // sort -nu keeps the first line of each value, in file order
-	r := bufio.NewReader(f)
+	r := csv.NewReader(f)
+	r.FieldsPerRecord, r.ReuseRecord = -1, true
 	for n := 0; ; n++ {
 		if n%4096 == 0 && ctx.Err() != nil {
 			return false
 		}
-		line, err := r.ReadBytes('\n')
-		if err != nil && err != io.EOF {
-			return false
-		}
-		if len(line) == 0 {
+		rec, err := r.Read()
+		if err == io.EOF {
 			break
 		}
-		if n > 0 {
-			row := asnRow(bytes.TrimSuffix(line, []byte("\n")))
-			key := readNumber(row)
-			if _, seen := first[key]; !seen { // an empty row is a line like any other
-				first[key] = row
-			}
+		if err != nil {
+			a.logUnreadable()
+			return false
 		}
+		if n == 0 || len(rec) < 3 || len(rec[2]) == 0 {
+			continue
+		}
+		row := asnRow(rec)
+		if key := readNumber(row); first[key] == nil {
+			first[key] = row
+		}
+	}
+	if len(first) == 0 { // no row gives a line: an empty or header-only file is a bad download, not an empty table
+		a.logUnreadable()
+		return false
 	}
 	keys := slices.SortedFunc(maps.Keys(first), sortNumber.cmp)
 	var out bytes.Buffer
 	for _, k := range keys {
 		out.WriteString("AS")
-		out.Write(bytes.ReplaceAll(bytes.ReplaceAll(first[k], []byte(`"`), nil), []byte(","), []byte(" [ ")))
+		out.Write(bytes.Replace(bytes.ReplaceAll(first[k], []byte(`"`), nil), []byte(","), []byte(" [ "), 1))
 		out.WriteString(" ]\n")
 	}
 	if !a.publish(ctx, out.Bytes()) {
@@ -76,6 +88,13 @@ func (a ASNTable) Run(ctx context.Context) bool {
 		io.WriteString(a.Log, "ASN Lookup Table has been updated [ "+a.Now.Format(time.DateTime)+" ]\n")
 	}
 	return true
+}
+
+// logUnreadable reports a file that cannot be used to the error log, as release/4.0's asn_table does.
+func (a ASNTable) logUnreadable() {
+	if a.ErrLog != nil {
+		io.WriteString(a.ErrLog, "ASN Lookup Table not updated, "+a.CSV+" could not be read as CSV [ "+a.Now.Format(time.DateTime)+" ]\n")
+	}
 }
 
 // publish writes the table beside the live one and renames it over it.
@@ -96,20 +115,14 @@ func (a ASNTable) publish(ctx context.Context, body []byte) bool {
 	return true
 }
 
-// asnRow is `cut -d ',' -f3-4 | cut -c 3-`: a line holding no comma passes whole, one of fewer than three fields is
-// empty, and so is a result of two bytes or fewer.
-func asnRow(line []byte) []byte {
-	if bytes.IndexByte(line, ',') >= 0 {
-		fields := bytes.SplitN(line, []byte(","), 5)
-		if len(fields) < 3 {
-			return nil
-		}
-		line = bytes.Join(fields[2:min(4, len(fields))], []byte(","))
+// asnRow is the table row of a record: the asn field (the third) without its first two bytes, a comma, and the name (the
+// fourth, empty when the record has none). A quoted field over several lines is joined with a space.
+func asnRow(rec []string) []byte {
+	asn, name := strings.ReplaceAll(rec[2], "\n", " "), ""
+	if len(rec) > 3 {
+		name = strings.ReplaceAll(rec[3], "\n", " ")
 	}
-	if len(line) <= 2 {
-		return nil
-	}
-	return line[2:]
+	return []byte(asn[min(2, len(asn)):] + "," + name)
 }
 
 // sortNumber is the value `sort -n` reads at the start of a line: blanks, a minus sign, digits, then a point and digits.
