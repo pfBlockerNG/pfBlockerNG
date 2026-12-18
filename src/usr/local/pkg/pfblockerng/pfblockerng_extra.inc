@@ -8478,7 +8478,7 @@ function pfb_alerts_whitelist_name(string $domain): string
 /**
  * Why the Alerts whitelist refuses a wildcard entry for $name (posted as $posted), or '' when it takes it. A posted
  * 'www.com' or 'co.uk' never becomes '.com' or '.co.uk' (pfb_alerts_wildcard_covers_suffix()); when the list cannot be
- * read, the name cannot be checked and the wildcard is refused too.
+ * read, the name cannot be checked and the wildcard is refused too (as an exact entry is: pfb_alerts_exact_refusal()).
  */
 function pfb_alerts_wildcard_refusal(string $posted, string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): string
 {
@@ -8487,8 +8487,25 @@ function pfb_alerts_wildcard_refusal(string $posted, string $name, ?string $psl_
 		return sprintf(gettext('Cannot Wildcard Whitelist [ %s ]: it would cover a whole public suffix.'), $posted);
 	}
 	if ($covers === NULL) {
-		return sprintf(gettext('Cannot Wildcard Whitelist [ %s ]: the Public Suffix List cannot be read, so it cannot be checked. '
-			. 'An exact whitelist still works.'), $posted);
+		return sprintf(gettext('Cannot Wildcard Whitelist [ %s ]: the Public Suffix List cannot be read, so it cannot be checked.'),
+			$posted);
+	}
+	return '';
+}
+
+/**
+ * Why the Alerts whitelist refuses an exact entry for $name (posted as $posted), or '' when it takes it. An exact entry acts
+ * on the name only, so it is refused when the name is itself a whole public suffix (no dot, or pfb_psl_is_public_suffix())
+ * and when it cannot be checked; a name with public suffixes below it is taken.
+ */
+function pfb_alerts_exact_refusal(string $posted, string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): string
+{
+	$suffix = str_contains(rtrim($name, '.'), '.') ? pfb_psl_is_public_suffix($name, $psl_file, $include_private) : TRUE;
+	if ($suffix === TRUE) {
+		return sprintf(gettext('Cannot Whitelist [ %s ]: it is a whole public suffix.'), $posted);
+	}
+	if ($suffix === NULL) {
+		return sprintf(gettext('Cannot Whitelist [ %s ]: the Public Suffix List cannot be read, so it cannot be checked.'), $posted);
 	}
 	return '';
 }
