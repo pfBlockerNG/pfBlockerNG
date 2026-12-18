@@ -255,7 +255,7 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
  * Apply the "should run" decision (D4, #4303): Core runs the bouncer from its settings, so this tells Core they changed (a Core that does
  * not run reads them when it starts). Called by pfb_crowdsec_resync() (every trigger, the Settings save included), never by the update pass.
  *
- * @param bool $tellCore FALSE from the installer (#4386): the Core it has just started reads the settings itself and does not listen yet
+ * @param bool $tellCore FALSE from the installer (#4386): the Core it has just started reads the settings itself
  * @return bool TRUE when the bouncer was turned on or off (PFB_CROWDSEC_RULES_MARK appeared or went): its rules change, so the caller
  *   reloads the filter
  */

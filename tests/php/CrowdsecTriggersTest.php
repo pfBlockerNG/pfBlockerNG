@@ -54,7 +54,7 @@ final class CrowdsecTriggersTest extends TestCase
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb'] = [
 			'dbdir'           => $this->dir, 'outpostdir' => $this->dir,
-			'log'             => "{$this->dir}/pfblockerng.log",
+			'log'             => "{$this->dir}/pfblockerng.log", 'errlog' => "{$this->dir}/error.log", 'runlog' => "{$this->dir}/run.log",
 			'pending_marker'  => "{$this->dir}/pfb_pending_changes",
 			'crowdsec_rules_mark'  => "{$this->dir}/crowdsec_rules.on",
 			'core_settings_failed' => "{$this->dir}/core_settings_failed",

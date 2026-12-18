@@ -555,6 +555,8 @@ unset($pfb_retired);
 // issue #4451: an upgrade resets Core's crash-loop safe mode: the new Core gets its full budget
 $pfb_core_was_safe = pfb_core_safe_mode_reset(FALSE);
 update_status("Starting the Core API service...");
+// issue #4386: a starting Core reads the settings itself, so a failure to tell the one before it no longer holds
+unlink_if_exists($pfb['core_settings_failed']);
 if (pfb_dns_proxy_unbound_serves()) {
 	// Core itself, through its rc script: the Core that kept pfB-DNS serving runs the old binary
 	pfb_core_service();

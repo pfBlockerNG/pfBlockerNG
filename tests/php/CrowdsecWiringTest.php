@@ -58,7 +58,10 @@ final class CrowdsecWiringTest extends TestCase
 		$this->assertNotFalse($call, 'install and upgrade apply the decision');
 		$this->assertGreaterThan($register, $call);
 		$this->assertNotFalse($restart);
-		$this->assertGreaterThan($restart, $call, '#4386: Core needs no notice because it was started after the last settings change');
+		$this->assertGreaterThan($restart, $call, '#4386: the Core just started reads the settings itself');
+		$stale = strpos($install, "unlink_if_exists(\$pfb['core_settings_failed']);");
+		$this->assertNotFalse($stale, 'a failure from before the upgrade is not shown after it');
+		$this->assertLessThan($restart, $stale);
 	}
 
 	public function testRemovalTearsTheBouncerDown(): void
