@@ -1,0 +1,8 @@
+{
+    "description": "A quoted name still open at the end of the file is a bad file: the previous table stays and nothing is logged.",
+    "csv": "start_ip,end_ip,asn,name,domain\na,b,AS64512,One,d\na,b,AS64513,\"Open\nname,x\n",
+    "expect": {
+        "table": "AS0 [ previous ]\n",
+        "log": ""
+    }
+}

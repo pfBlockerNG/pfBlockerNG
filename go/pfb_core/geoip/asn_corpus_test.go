@@ -1,8 +1,10 @@
 package geoip_test
 
 // The ASN table corpus (#4034 slice 5c): JSON scenarios in tests/geoip/fixtures/asn that `pfblockerng.sh asn_table`
-// passed under LC_ALL=C (the shell function is retired since #3977) and this package passes. A scenario
-// (unknown keys are refused):
+// passed under LC_ALL=C (the shell function is retired since #3977) and this package passes. The table reads the asn
+// and name columns as CSV fields, so a quoted name may hold a comma or run over lines; the expected tables are what
+// release/4.0's asn_table, which reads them so, prints under LC_ALL=C. The one difference: a quote inside an unquoted
+// field is a bad file here, where release/4.0 and 3.3 read it as text. A scenario (unknown keys are refused):
 //
 //	description  what the scenario pins.
 //	csv          asn.csv: content (see corpusContent), null when there is none, or {"dir": true} for a folder of that

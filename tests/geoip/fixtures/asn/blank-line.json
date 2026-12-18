@@ -1,8 +1,8 @@
 {
-    "description": "A blank line is a line with no number.",
+    "description": "A blank line has no AS field and adds no line.",
     "csv": "start_ip,end_ip,asn,name,domain\n\na,b,AS2,Two,t\n",
     "expect": {
-        "table": "AS ]\nAS2 [ Two ]\n",
+        "table": "AS2 [ Two ]\n",
         "log": "ASN Lookup Table has been updated [ {now} ]\n"
     }
 }

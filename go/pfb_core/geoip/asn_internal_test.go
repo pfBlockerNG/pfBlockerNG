@@ -77,3 +77,49 @@ func TestAFIFONamedAsnCSVIsNotRead(t *testing.T) {
 	a.Log = &log
 	assertPreviousTable(t, a, a.Run(context.Background()), log.String())
 }
+
+// A file that cannot be read as CSV is logged to the error log, as release/4.0's asn_table does; a good file adds nothing to it.
+func TestAnUnreadableFileIsLoggedToTheErrorLog(t *testing.T) {
+	a := asnRoot(t)
+	var errlog strings.Builder
+	a.ErrLog = &errlog
+	os.WriteFile(a.CSV, []byte("start_ip,end_ip,asn,name,domain\n1.0.0.0,1.0.0.255,AS1,\"Open,x\n"), 0o644)
+	if a.Run(context.Background()) {
+		t.Error("Run = true, want false")
+	}
+	if want := "ASN Lookup Table not updated, " + a.CSV + " could not be read as CSV ["; !strings.HasPrefix(errlog.String(), want) {
+		t.Errorf("error log = %q, want it to start %q", errlog.String(), want)
+	}
+	errlog.Reset()
+	os.WriteFile(a.CSV, []byte("start_ip,end_ip,asn,name,domain\n1.0.0.0,1.0.0.255,AS1,One,c\n"), 0o644)
+	if !a.Run(context.Background()) || errlog.Len() != 0 {
+		t.Errorf("a good file: Run false or error log %q not empty", errlog.String())
+	}
+}
+
+// A file that gives no row is logged to the error log too, so the previous table staying is never silent.
+func TestAFileWithNoRowIsLoggedToTheErrorLog(t *testing.T) {
+	a := asnRoot(t)
+	var errlog strings.Builder
+	a.ErrLog = &errlog
+	os.WriteFile(a.CSV, []byte("start_ip,end_ip,asn,name,domain\n"), 0o644)
+	if a.Run(context.Background()) {
+		t.Error("Run = true, want false")
+	}
+	if want := "ASN Lookup Table not updated, " + a.CSV + " could not be read as CSV ["; !strings.HasPrefix(errlog.String(), want) {
+		t.Errorf("error log = %q, want it to start %q", errlog.String(), want)
+	}
+}
+
+// A stray quote is a bad file even when a later quoted name would close it: it is logged, and the previous table stays.
+func TestABadQuoteIsLoggedToTheErrorLog(t *testing.T) {
+	a := asnRoot(t)
+	var errlog, log strings.Builder
+	a.ErrLog, a.Log = &errlog, &log
+	os.WriteFile(a.CSV, []byte("start_ip,end_ip,asn,name,domain\na,b,AS1,One,d\na,b,AS100,\"Bad Co\" ,b.com\na,b,AS5,Five,d\n"+
+		"a,b,AS7,\"Seven, Inc\",d\na,b,AS8,Eight,d\n"), 0o644)
+	assertPreviousTable(t, a, a.Run(context.Background()), log.String())
+	if want := "ASN Lookup Table not updated, " + a.CSV + " could not be read as CSV ["; !strings.HasPrefix(errlog.String(), want) {
+		t.Errorf("error log = %q, want it to start %q", errlog.String(), want)
+	}
+}

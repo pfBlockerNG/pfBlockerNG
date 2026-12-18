@@ -1,0 +1,8 @@
+{
+    "description": "A file ending in a blank line is a good file: the blank line adds no line and the read still ends cleanly.",
+    "csv": "start_ip,end_ip,asn,name,domain\na,b,AS1,One,d\n\n",
+    "expect": {
+        "table": "AS1 [ One ]\n",
+        "log": "ASN Lookup Table has been updated [ {now} ]\n"
+    }
+}

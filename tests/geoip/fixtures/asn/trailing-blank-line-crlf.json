@@ -1,0 +1,8 @@
+{
+    "description": "The same over CRLF line ends.",
+    "csv": "start_ip,end_ip,asn,name,domain\r\na,b,AS1,One,d\r\n\r\n",
+    "expect": {
+        "table": "AS1 [ One ]\n",
+        "log": "ASN Lookup Table has been updated [ {now} ]\n"
+    }
+}

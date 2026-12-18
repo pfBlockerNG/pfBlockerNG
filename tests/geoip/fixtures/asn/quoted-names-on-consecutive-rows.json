@@ -1,0 +1,8 @@
+{
+    "description": "Each record is read on its own: a quoted name on one row and on the next give a line each.",
+    "csv": "start_ip,end_ip,asn,name,domain\na,b,AS64514,\"One, Inc\",d\na,b,AS64515,\"Two, Inc\",d\n",
+    "expect": {
+        "table": "AS64514 [ One, Inc ]\nAS64515 [ Two, Inc ]\n",
+        "log": "ASN Lookup Table has been updated [ {now} ]\n"
+    }
+}

@@ -1,0 +1,8 @@
+{
+    "description": "A quote that is not at the start of a field is a bad file: IPinfo's CSV writer never emits one, so the previous table stays.",
+    "csv": "start_ip,end_ip,asn,name,domain\n203.0.113.0,203.0.113.63,AS64506,Joe \"Q\" Net,example.com\n203.0.113.64,203.0.113.127,AS64507,NextNet,example.com\n",
+    "expect": {
+        "table": "AS0 [ previous ]\n",
+        "log": ""
+    }
+}

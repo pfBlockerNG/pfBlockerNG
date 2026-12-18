@@ -1,0 +1,8 @@
+{
+    "description": "Several blank lines after a quoted name that closes are still a clean end.",
+    "csv": "start_ip,end_ip,asn,name,domain\na,b,AS2,\"Two, Inc\",d\n\n\n\n",
+    "expect": {
+        "table": "AS2 [ Two, Inc ]\n",
+        "log": "ASN Lookup Table has been updated [ {now} ]\n"
+    }
+}

@@ -1,0 +1,8 @@
+{
+    "description": "A quoted AS field that runs over two lines is joined with a space, as a name is, and sorts by the number it starts with.",
+    "csv": "start_ip,end_ip,asn,name,domain\na,b,\"AS6\n4522\",Name,d\na,b,AS64523,After,d\n",
+    "expect": {
+        "table": "AS6 4522 [ Name ]\nAS64523 [ After ]\n",
+        "log": "ASN Lookup Table has been updated [ {now} ]\n"
+    }
+}

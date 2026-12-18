@@ -1,0 +1,8 @@
+{
+    "description": "A quoted name whose continuation line reads like a row is joined to its name and adds no line.",
+    "csv": "start_ip,end_ip,asn,name,domain\n198.51.100.0,198.51.100.63,AS64501,\"Example\n64500,Continuation, Ltd\",example.org\n203.0.113.0,203.0.113.63,AS64502,PlainNet,example.net\n",
+    "expect": {
+        "table": "AS64501 [ Example 64500,Continuation, Ltd ]\nAS64502 [ PlainNet ]\n",
+        "log": "ASN Lookup Table has been updated [ {now} ]\n"
+    }
+}
