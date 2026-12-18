@@ -209,6 +209,9 @@ unlink_if_exists('/usr/local/sbin/clog_pfb');
 unlink_if_exists('/usr/bin/tail_pfb');
 link('/usr/bin/tail', '/usr/bin/tail_pfb');
 
+// Former root work files in /tmp (GeoIP, Kill States, Alerts unlock stores, debug log).
+pfb_sweep_legacy_tmp();
+
 // Remove cache databases
 unlink_if_exists("{$pfb['asn_cache']}");
 unlink_if_exists("{$pfb['ip_cache']}");
@@ -227,6 +230,9 @@ unlink_if_exists('/var/unbound/pfb_py_tld.txt');
 if (@fileowner('/var/unbound/pfb_py_count') === 0) {
 	@lchown('/var/unbound/pfb_py_count', 'unbound');
 }
+
+// Former DNSBL debug copies of feeds that yielded no domains.
+unlink_if_exists('/tmp/Error_*.orig');
 
 update_status(" done.\nStarting Firewall filter Service...");
 start_service('pfb_filter');

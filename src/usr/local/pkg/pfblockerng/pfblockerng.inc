@@ -232,7 +232,6 @@ $pfb['dnsdir']		= "{$pfb['dbdir']}/dnsbl";
 $pfb['dnsorigdir']	= "{$pfb['dbdir']}/dnsblorig";
 $pfb['geoipshare']	= '/usr/local/share/GeoIP';
 $pfb['ccdir']		= '/usr/local/share/GeoIP/cc';
-$pfb['ccdir_tmp']	= '/tmp/geoip_cc';
 $pfb['dnsbl_tmp']	= '/tmp/dnsbl_tmp';
 $pfb['dnsbl_tmpdir']	= '/tmp/DNSBL_TMP';
 
@@ -269,6 +268,7 @@ $pfb['unilog']		= "{$pfb['logdir']}/unified.log";
 $pfb['errlog']		= "{$pfb['logdir']}/error.log";
 $pfb['pyerrlog']	= "{$pfb['logdir']}/py_error.log";
 $pfb['extraslog']	= "{$pfb['logdir']}/extras.log";
+$pfb['debuglog']	= "{$pfb['logdir']}/debug.log";
 $pfb['dnsbl_parse_err']	= "{$pfb['logdir']}/dnsbl_parsed_error.log";
 $pfb['ip_parse_err']	= "{$pfb['logdir']}/ip_parsed_error.log";
 
@@ -332,8 +332,8 @@ $pfb['dnsbl_youtube_restrictmoderate']	= '/usr/local/pkg/pfblockerng/pfb_dnsbl.y
 $pfb['dnsbl_doh']			= '/usr/local/pkg/pfblockerng/pfb_dnsbl.doh.conf';
 
 // tmp files
-$pfb['geoip_tmp']		= '/tmp/pfb_continent';
-$pfb['ip_unlock']		= '/tmp/ip_unlock';
+$pfb['geoip_tmp']		= "{$pfb['dbdir']}/pfb_continent";
+$pfb['ip_unlock']		= "{$pfb['dbdir']}/ip_unlock";
 
 $pfb['dnsbl_tld_remove']	= '/tmp/dnsbl_tld_remove';
 $pfb['dnsbl_add']		= '/tmp/dnsbl_add';
@@ -342,8 +342,7 @@ $pfb['dnsbl_add_data']		= '/tmp/dnsbl_add_data';
 $pfb['dnsbl_remove']		= '/tmp/dnsbl_remove';
 $pfb['dnsbl_remove_zone']	= '/tmp/dnsbl_remove_zone';
 $pfb['dnsbl_remove_data']	= '/tmp/dnsbl_remove_data';
-$pfb['dnsbl_unlock']		= '/tmp/dnsbl_unlock';
-$pfb['states_tmp']		= '/tmp/pfb_states';
+$pfb['dnsbl_unlock']		= "{$pfb['dbdir']}/dnsbl_unlock";
 
 // Unbound files and folders
 $pfb['dnsbl_file']	= '/var/unbound/pfb_dnsbl';	// Filename Extension not referenced
@@ -8501,6 +8500,49 @@ function pfb_extract_temp_root(): string {
 	return $tmp !== '' ? $tmp : '/tmp';
 }
 
+/**
+ * Removes the root work files earlier versions kept under fixed names in /tmp, where names may already exist. A name is
+ * removed itself, never through a link; the old country directory only when this user owns it and
+ * no one else can write to it.
+ *
+ * An unlock store still pending in /tmp moves to its new place. Its rows are carried over only from a regular file of
+ * $root's (root, the running user, by default) with no other name (pfb_ip_unlock_store_rows()). Any other store is not
+ * read: it leaves the re-block marker beside the new store ("{store}.reblock"), so the next Update blocks again whatever
+ * it held. The old store goes only once the new file is written; when it cannot be, the old store stays and is logged.
+ */
+function pfb_sweep_legacy_tmp(string $tmp = '/tmp', ?int $root = NULL): void {
+	global $pfb;
+	$kept = array();
+	foreach (array('ip_unlock', 'dnsbl_unlock') as $store) {
+		$old = "{$tmp}/{$store}";
+		if (!isset($pfb[$store]) || @lstat($old) === FALSE) {
+			continue;
+		}
+		$rows = pfb_ip_unlock_store_rows($old, $root);
+		$moved = $rows === array() ? pfb_ip_unlock_keep("{$pfb[$store]}.reblock", array())
+		    : pfb_ip_unlock_keep($pfb[$store], array_values(array_unique(array_merge(pfb_ip_unlock_store_rows($pfb[$store]), $rows))));
+		if (!$moved) {
+			$kept[] = $store;
+			pfb_logger("\nThe pending unlocks in {$old} could not be moved to {$pfb[$store]}; the old file is kept for the next install.\n", 2);
+		}
+	}
+	foreach (array('ip_unlock', 'dnsbl_unlock', 'dnsbl_unlock.data', 'pfb_debug', 'pfb_continent', 'pfb_states') as $name) {
+		if (!in_array($name, $kept, TRUE)) {
+			@unlink("{$tmp}/{$name}");
+		}
+	}
+	$dir = "{$tmp}/geoip_cc";
+	$stat = @lstat($dir);
+	if ($stat === FALSE) {
+		return;
+	}
+	if (is_link($dir) || !is_dir($dir)) {
+		@unlink($dir);
+	} elseif ($stat['uid'] === posix_geteuid() && ($stat['mode'] & 0022) === 0) {
+		rmdir_recursive($dir);
+	}
+}
+
 function pfb_download_initial_retval(): int {
 	return 1;
 }
@@ -9200,7 +9242,7 @@ function pfb_logger($log, $logtype) {
 
 		// Print to debugger
 		case 5:
-			@file_put_contents("/tmp/pfb_debug", pfb_logger_format_for_target('/tmp/pfb_debug', $log, $lead, $now), FILE_APPEND);
+			@file_put_contents("{$pfb['debuglog']}", pfb_logger_format_for_target($pfb['debuglog'], $log, $lead, $now), FILE_APPEND);
 			break;
 
 		// Print to Error log
@@ -12409,7 +12451,9 @@ function pfb_metrics_publish(string $body, string $dir, float $lock_wait_s = 10.
 	if ($lock === FALSE) {
 		return FALSE;
 	}
+	$cwd = getcwd() ?: '/';
 	try {
+		$policy_refused = FALSE;
 		if (preg_match('/[{,]client_ip="/', $body) === 1) {
 			$valid = config_read_file(FALSE, FALSE) === TRUE
 			    && PfbConfig::read('gen/pfb_metrics_client_ip') === PfbToggle::On
@@ -12430,36 +12474,50 @@ function pfb_metrics_publish(string $body, string $dir, float $lock_wait_s = 10.
 					}
 				}
 			}
-			if (!$valid) {
-				unlink_if_exists("{$dir}/pfblockerng.prom");
+			$policy_refused = !$valid;
+		}
+		if (!$policy_refused) {
+			$wanted = $pfb['enable'] === PfbToggle::On && PfbConfig::read('gen/pfb_metrics_export') === PfbToggle::On;
+			if (!file_exists($pfb['metrics_enabled'])) {
+				// Never recreated here: a disable removes it under this lock, and recreating it would undo the disable.
+				if ($wanted) {
+					pfb_metrics_log_once($pfb['metrics_sentinel_missing'], "Metrics export: {$pfb['metrics_enabled']} is missing, so nothing is published; save the pfBlockerNG settings to restore it.\n");
+				}
+				return FALSE;
+			}
+			if (!$wanted) {
+				// Removed, so this logs once and not on every run until the sync that was cut short comes back to finish the disable.
+				unlink_if_exists($pfb['metrics_enabled']);
+				pfb_logger("Metrics export: the settings turn it off, so the leftover enabled marker {$pfb['metrics_enabled']} was removed and nothing is published.\n", 2);
 				return FALSE;
 			}
 		}
-		$wanted = $pfb['enable'] === PfbToggle::On && PfbConfig::read('gen/pfb_metrics_export') === PfbToggle::On;
-		if (!file_exists($pfb['metrics_enabled'])) {
-			// Never recreated here: a disable removes it under this lock, and recreating it would undo the disable.
-			if ($wanted) {
-				pfb_metrics_log_once($pfb['metrics_sentinel_missing'], "Metrics export: {$pfb['metrics_enabled']} is missing, so nothing is published; save the pfBlockerNG settings to restore it.\n");
-			}
+		// $dir's owner can swap it for a link at any time: only the file operations below run inside the real directory
+		// at that path (the include path starts with the working directory), by relative names.
+		$parent = realpath(dirname($dir));
+		if ($parent === FALSE || !@chdir($dir) || getcwd() !== rtrim($parent, '/') . '/' . basename($dir)) {
 			return FALSE;
 		}
-		if (!$wanted) {
-			// Removed, so this logs once and not on every run until the sync that was cut short comes back to finish the disable.
-			unlink_if_exists($pfb['metrics_enabled']);
-			pfb_logger("Metrics export: the settings turn it off, so the leftover enabled marker {$pfb['metrics_enabled']} was removed and nothing is published.\n", 2);
+		if ($policy_refused) {
+			unlink_if_exists('pfblockerng.prom');
 			return FALSE;
 		}
-		// A run killed between tempnam() and rename() leaves its temp file behind; the lock is held, so only an old one is stale.
-		foreach (glob("{$dir}/.pfbmetrics_*") ?: array() as $stale) {
+		// A run killed between create and rename() leaves its temp file behind; the lock is held, so only an old one is stale.
+		foreach (glob('.pfbmetrics_*') ?: array() as $stale) {
 			if (time() - (int) @filemtime($stale) > 300) {
 				@unlink($stale);
 			}
 		}
-		$tmp = @tempnam($dir, '.pfbmetrics_');
-		if ($tmp === FALSE) {
+		// Exclusive create (never through an existing name or link) with the final mode, written through this one handle.
+		$tmp = '.pfbmetrics_' . bin2hex(random_bytes(6));
+		$umask = umask(0022);
+		$handle = @fopen($tmp, 'x');
+		umask($umask);
+		if ($handle === FALSE) {
 			return FALSE;
 		}
-		if (@file_put_contents($tmp, $body) === FALSE || !@chmod($tmp, 0644) || !@rename($tmp, "{$dir}/pfblockerng.prom")) {
+		$written = @fwrite($handle, $body);
+		if (!@fclose($handle) || $written !== strlen($body) || !@rename($tmp, 'pfblockerng.prom')) {
 			@unlink($tmp);
 			return FALSE;
 		}
@@ -12467,6 +12525,7 @@ function pfb_metrics_publish(string $body, string $dir, float $lock_wait_s = 10.
 		@unlink($pfb['metrics_sentinel_missing']);
 		return TRUE;
 	} finally {
+		@chdir($cwd);
 		fclose($lock);
 	}
 }
@@ -14873,7 +14932,7 @@ function pfb_dnsbl_whitelist_lines() {
 // ADR-06 (#51): collect the TEMPORARY per-alert DNSBL unlock store ($pfb['dnsbl_unlock'], CSV
 // "domain,type" rows toggled by the alerts Lock/Unlock icon) as domains for the Python build
 // manifest (config.user_unlock), merged into whiteDB as band-6 user allows. Deliberately
-// temporary: lives in /tmp, deleted by a full update/Force/Cron, so a FULL build emits an EMPTY
+// temporary: deleted by a full update/Force/Cron, so a FULL build emits an EMPTY
 // user_unlock and re-locks every unlock (documented in the alerts icon tooltip); only the
 // incremental alerts path feeds the live store into the manifest. PFBL-01: the store is a plain
 // file re-read here, so this reader is its own trust boundary — each domain re-validates via
@@ -19724,7 +19783,7 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 	// Marker file(s) to instruct Unbound to be reloaded
 	if ($pfb['reuse_dnsbl'] == 'on' ||
 	    file_exists("{$pfb['dnsbl_file']}.reload") ||
-	    file_exists("{$pfb['dnsbl_unlock']}")) {
+	    pfb_unlock_pending($pfb['dnsbl_unlock'])) {
 
 		$pfbupdate = TRUE;
 		if (@file_get_contents("{$pfb['dnsbl_file']}.reload") !== 'accounting') {
@@ -19737,9 +19796,10 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 		// deleting the store alone leaves a STALE allow -- the domain keeps resolving
 		// while the UI shows it locked. Drop the store, then recompute user_unlock
 		// from it (now empty) so the reload below re-reads a cleared whiteDB.
-		$pfb_had_unlock = file_exists("{$pfb['dnsbl_unlock']}");
+		$pfb_had_unlock = pfb_unlock_pending($pfb['dnsbl_unlock']);
 		unlink_if_exists("{$pfb['dnsbl_unlock']}");
 		unlink_if_exists("{$pfb['dnsbl_unlock']}.data");
+		unlink_if_exists("{$pfb['dnsbl_unlock']}.reblock");
 		if ($pfb_had_unlock) {
 			pfb_unbound_python_sources_unlock();
 		}
@@ -24939,15 +24999,13 @@ function pfb_remove_states() {
 		}
 	}
 
-	// Collect firewall states and save to temp file
-	exec("{$pfb['pfctl']} -s state > {$pfb['states_tmp']} 2>&1");
-
 	$state_count = $all_states = 0;
 	$states		= array();
 	$states[4]	= array();
 	$states[6]	= array();
 
-	if (($s_handle = @fopen("{$pfb['states_tmp']}", 'r')) !== FALSE) {
+	// Read the state table straight from pfctl: no dump file at a fixed name.
+	if (($s_handle = @popen("{$pfb['pfctl']} -s state 2>&1", 'r')) !== FALSE) {
 		while (($sline = @fgets($s_handle)) !== FALSE) {
 
 			$all_states++;
@@ -25053,9 +25111,8 @@ function pfb_remove_states() {
 	}
 
 	if ($s_handle) {
-		@fclose($s_handle);
+		@pclose($s_handle);
 	}
-	unlink_if_exists("{$pfb['states_tmp']}");
 	unset($pfb_local, $pfb_localsub, $custom_supp);
 
 	$pfbfound = FALSE;
@@ -27691,6 +27748,16 @@ function pfBlockerNG_clearsqlite($mode, $totalqueries = 0) {
 		}
 	}
 	return TRUE;
+}
+
+
+/**
+ * Whether an unlock waits for the next Update to block it again: its store ($pfb['ip_unlock'] or $pfb['dnsbl_unlock']), or the
+ * re-block marker an upgrade leaves beside it when it could not carry an old store's rows over (pfb_sweep_legacy_tmp()).
+ * The marker is a file of its own: pfb_unlock() removes an empty store, and the marker must outlive that.
+ */
+function pfb_unlock_pending(string $store): bool {
+	return file_exists($store) || file_exists("{$store}.reblock");
 }
 
 

@@ -9230,6 +9230,60 @@ function pfb_alerts_whitelist_unlock_tokens(string $posted, string $stripped, bo
 }
 
 /**
+ * Keep $rows in $keep: written whole beside it (tempnam(): mode 0600) and renamed over it, so whatever is at that name is
+ * replaced, never written through. Its folder is made when missing, and used only when it is $root's (the running user by default) and
+ * no one else can write to it.
+ *
+ * @param list<string> $rows
+ */
+function pfb_ip_unlock_keep(string $keep, array $rows, ?int $root = NULL): bool
+{
+	$dir = dirname($keep);
+	if (@lstat($dir) === FALSE) {
+		@mkdir($dir, 0755, TRUE);
+	}
+	$seen = @lstat($dir);
+	if ($seen === FALSE || ($seen['mode'] & 0170000) !== 0040000 || $seen['uid'] !== ($root ?? posix_geteuid()) ||
+	    ($seen['mode'] & 0022) !== 0) {
+		return FALSE;
+	}
+	$tmp = @tempnam($dir, '.ip_unlock.');
+	if ($tmp === FALSE) {
+		return FALSE;
+	}
+	$payload = implode("\n", $rows) . "\n";
+	if (@file_put_contents($tmp, $payload) !== strlen($payload) || !@rename($tmp, $keep)) {
+		@unlink($tmp);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+/**
+ * The rows of an unlock store at $path, read only when it is a regular file of $root's (the running user by default) with no other
+ * name, checked on the file opened (a link is never followed); none otherwise.
+ *
+ * @return list<string>
+ */
+function pfb_ip_unlock_store_rows(string $path, ?int $root = NULL): array
+{
+	$root ??= posix_geteuid();
+	$seen = @lstat($path);
+	if ($seen === FALSE || ($seen['mode'] & 0170000) !== 0100000 || $seen['uid'] !== $root) {
+		return [];
+	}
+	$fh = @fopen($path, 'rb');
+	if ($fh === FALSE) {
+		return [];
+	}
+	$opened = fstat($fh);
+	$body = ($opened !== FALSE && $opened['dev'] === $seen['dev'] && $opened['ino'] === $seen['ino'] && $opened['nlink'] === 1)
+	    ? (string) stream_get_contents($fh) : '';
+	fclose($fh);
+	return array_values(array_filter(array_map('trim', explode("\n", $body)), static fn (string $row): bool => $row !== ''));
+}
+
+/**
  * Apply an Alerts IP mutation after the page has filtered its inputs.
  *
  * @return array{redirect: bool, savemsg: string}
