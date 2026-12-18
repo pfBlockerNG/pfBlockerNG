@@ -2,10 +2,12 @@ package update
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
@@ -40,7 +42,7 @@ func (u *updater) killStates() error {
 	if request.Len() == 0 {
 		return nil
 	}
-	ended := 0
+	ended := "ended 0 connections of listed addresses" // what the log says, here for a failure before the Outpost is asked
 	exempt, err := u.killExemptions()
 	if err == nil {
 		for _, e := range exempt {
@@ -48,14 +50,18 @@ func (u *updater) killStates() error {
 		}
 		ctx, cancel := killContext()
 		defer cancel()
-		a, aerr := process.Tables(ctx, []string{"kill-listed"}, []byte(request.String()))
-		ended, err = a.Ended, aerr
+		var a link.TablesAnswer
+		a, err = process.Tables(ctx, []string{"kill-listed"}, []byte(request.String()))
+		ended = fmt.Sprintf("ended %d connections of listed addresses", a.Ended)
+		if err != nil && a.Err == "" { // no answer came: the Outpost may have ended some
+			ended = "the number of connections ended is not known"
+		}
 	}
 	if err != nil {
-		u.sinks.Line(true, "Core Updater: Kill States failed, ended %d connections of listed addresses: %s\n", ended, oneLine(err))
+		u.sinks.Line(true, "Core Updater: Kill States failed, %s: %s\n", ended, oneLine(err))
 		return nil
 	}
-	u.sinks.Line(false, "Core Updater: Kill States: ended %d connections of listed addresses\n", ended)
+	u.sinks.Line(false, "Core Updater: Kill States: %s\n", ended)
 	return nil
 }
 

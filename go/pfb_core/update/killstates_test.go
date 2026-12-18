@@ -254,7 +254,8 @@ func TestTheRetryOfAFailedApplyAsksForConnections(t *testing.T) {
 	}
 }
 
-// #4931: WHEN the connections cannot be ended THEN the log says why and how many ended, and the Update has succeeded all the same.
+// #4931: WHEN the connections cannot be ended THEN the log and the error log say why and how many ended, or that no answer told it, and
+// the Update has succeeded all the same.
 func TestAFailedKillStatesIsLoggedAndFailsNoUpdate(t *testing.T) {
 	for name, tc := range map[string]struct {
 		setup func(t *testing.T, fx *loopFixture, k *killer)
@@ -264,14 +265,16 @@ func TestAFailedKillStatesIsLoggedAndFailsNoUpdate(t *testing.T) {
 			k.answer = link.TablesAnswer{Err: "cannot test the set pfB_A_v4\nnor pfB_B_v4", Ended: 2}
 		},
 			"Kill States failed, ended 2 connections of listed addresses: cannot test the set pfB_A_v4; nor pfB_B_v4\n"},
-		"no Outpost": {func(*testing.T, *loopFixture, *killer) { process.SetLink(nil) }, "Kill States failed, ended 0 connections of listed addresses: "},
+		"the Outpost refuses": {func(_ *testing.T, _ *loopFixture, k *killer) { k.answer = link.TablesAnswer{Err: "refused: a line"} },
+			"Kill States failed, ended 0 connections of listed addresses: refused: a line\n"},
+		"no Outpost": {func(*testing.T, *loopFixture, *killer) { process.SetLink(nil) }, "Kill States failed, the number of connections ended is not known: "},
 		"it does not answer": {func(t *testing.T, _ *loopFixture, k *killer) {
 			ctx, cancel := context.WithCancel(t.Context())
 			k.hang = cancel
 			old := killContext
 			killContext = func() (context.Context, context.CancelFunc) { return ctx, cancel }
 			t.Cleanup(func() { killContext = old })
-		}, "Kill States failed, ended 0 connections of listed addresses: "},
+		}, "Kill States failed, the number of connections ended is not known: "},
 		"a custom list that does not read": {func(t *testing.T, fx *loopFixture, _ *killer) {
 			fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any), map[string]any{"name": "Good", "action": "Permit_Both",
 				"listClass": "permit", "updateFrequency": "01hour", "customList": "93.184.218.9"})
@@ -287,6 +290,8 @@ func TestAFailedKillStatesIsLoggedAndFailsNoUpdate(t *testing.T) {
 			}
 			tc.setup(t, fx, k)
 			u.snap["feeds/ipv4"] = fx.settings["feeds/ipv4"]
+			var errorLog strings.Builder
+			u.sinks.Errors = &errorLog
 			done := make(chan error, 1)
 			go func() { done <- u.killStates() }()
 			select {
@@ -299,6 +304,9 @@ func TestAFailedKillStatesIsLoggedAndFailsNoUpdate(t *testing.T) {
 			}
 			if log := fx.logged(t); !strings.Contains(log, tc.want) {
 				t.Errorf("the log lacks %q:\n%s", tc.want, log)
+			}
+			if got := errorLog.String(); !strings.Contains(got, tc.want) {
+				t.Errorf("the error log lacks %q:\n%s", tc.want, got)
 			}
 		})
 	}
