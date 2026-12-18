@@ -48,7 +48,7 @@ func TestNormalizeStreamReturnsReadErrorsFromPeeks(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer out.Close()
-			if err := normalizeStream(&stepReader{steps: append([]readStep(nil), c.steps...)}, out); !errors.Is(err, errRead) {
+			if _, err := normalizeStream(&stepReader{steps: append([]readStep(nil), c.steps...)}, out); !errors.Is(err, errRead) {
 				t.Errorf("normalizeStream error = %v, want the read error %v", err, errRead)
 			}
 		})

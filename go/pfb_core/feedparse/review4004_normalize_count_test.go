@@ -37,7 +37,7 @@ func TestNormalizeStreamSmallTrailingWhitespaceDoesNotTrimFilePerLine(t *testing
 	}
 	defer file.Close()
 	out := &normalizeCountingOutput{File: file}
-	if err := normalizeStream(bytes.NewReader(input.Bytes()), out); err != nil {
+	if _, err := normalizeStream(bytes.NewReader(input.Bytes()), out); err != nil {
 		t.Fatal(err)
 	}
 	if out.truncates != 0 {
