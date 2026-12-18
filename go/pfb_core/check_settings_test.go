@@ -22,7 +22,8 @@ type checkSettingsReport struct {
 		Field   string `json:"field"`
 		Message string `json:"message"`
 	} `json:"fieldErrors"`
-	Faults []string `json:"faults"`
+	Faults []string          `json:"faults"`
+	Sets   []json.RawMessage `json:"sets"`
 }
 
 // runCheckSettings runs pfb-core with args and doc on stdin, and answers its exit status, stdout and stderr. Its context is
@@ -60,13 +61,13 @@ func runCheckSettings(t *testing.T, args []string, doc string) (int, string, str
 	return code, string(stdout), stderr.String()
 }
 
-// report reads --check-settings' stdout, which must be exactly one JSON object whose two lists are never null.
+// report reads --check-settings' stdout, which must be exactly one JSON object whose three lists are never null.
 func report(t *testing.T, stdout string) checkSettingsReport {
 	t.Helper()
 	var r checkSettingsReport
 	dec := json.NewDecoder(strings.NewReader(stdout))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil || r.FieldErrors == nil || r.Faults == nil {
+	if err := dec.Decode(&r); err != nil || r.FieldErrors == nil || r.Faults == nil || r.Sets == nil {
 		t.Fatalf("stdout is not the report (%v): %q", err, stdout)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
@@ -86,11 +87,11 @@ func TestCheckSettingsAcceptsADocumentCoreWouldLoad(t *testing.T) {
 		`{"dns":{"decisionCacheMax":null}}`,
 		`{"dns":{"decisionCacheMax":7000},"ingest":{"skipFeedLimit":3},"policy/dnsbl":{"logging":"enabled"}}`,
 		`{"ingest":{"sinkholeV4":"10.10.10.1"}}`,
-		`{"feeds/ipv4":{"groups":[{"name":"a-b"}]}}`,
+		`{"feeds/ipv4":{"groups":[{"name":"a-b"}]}}`, // a group without an action needs no set
 		`{"dns":{"noAaaaList":[{"domain":"*.example.com"}]}}`,
 	} {
 		code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, doc)
-		if code != 0 || stdout != `{"fieldErrors":[],"faults":[]}`+"\n" {
+		if code != 0 || stdout != `{"fieldErrors":[],"faults":[],"sets":[]}`+"\n" {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q; want 0 and the empty report", doc, code, stdout, stderr)
 		}
 	}

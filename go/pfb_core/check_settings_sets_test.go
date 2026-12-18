@@ -1,0 +1,177 @@
+package main
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// geoipDocument is the feeds/geoip projection: every continent, each Disabled unless set holds its other fields.
+func geoipDocument(set map[string]string) string {
+	var groups []string
+	for _, c := range []string{"Top", "Africa", "Antarctica", "Asia", "Europe", "NAmerica", "Oceania", "SAmerica", "PS"} {
+		fields := `{"name":"pfB_` + c + `"`
+		if f := set[c]; f != "" {
+			fields += "," + f
+		}
+		groups = append(groups, fields+"}")
+	}
+	return `"feeds/geoip":{"groups":[` + strings.Join(groups, ",") + `]}`
+}
+
+// ipGroupWith is an IP group with a custom list.
+func ipGroupWith(name, action, class string) string {
+	return fmt.Sprintf(`{"name":%q,"action":%q,"listClass":%q,"customList":"192.0.2.1"}`, name, action, class)
+}
+
+const dnsblipOn = `"dns":{"pfbDnsEnabled":true},"policy/dnsbl":{"enabled":true,"dnsblIpAction":"Deny_Both"}`
+
+// setsOf is the sets --check-settings names for doc, which must pass, each as its JSON.
+func setsOf(t *testing.T, doc string) []string {
+	t.Helper()
+	code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, doc)
+	if code != 0 {
+		t.Fatalf("%s: exit %d, stdout %q, stderr %q; want 0", doc, code, stdout, stderr)
+	}
+	sets := []string{}
+	for _, s := range report(t, stdout).Sets {
+		sets = append(sets, string(s))
+	}
+	return sets
+}
+
+// #4839: the report names every firewall set the document needs, in resource order, though no data fills any of them: a
+// continent, an IPv4 and an IPv6 group, DNSBLIP and an aggregate. The settings in force do not change the list.
+func TestCheckSettingsNamesTheFirewallSets(t *testing.T) {
+	doc := `{` + geoipDocument(map[string]string{"Africa": `"action":"Permit_Inbound","listClass":"permit","countriesV4":[{"code":"ZA"}],"countriesV6":[{"code":"ZA"}]`}) + `,` +
+		dnsblipOn + `,
+		"policy/ip":{"aggregates":[{"class":"match"},{"class":"deny"}]},
+		"feeds/ipv4":{"groups":[{"name":"Zeta","action":"Deny_Inbound","listClass":"deny","feeds":[{"header":"Z","url":"https://example.org/z"}]},` +
+		ipGroupWith("Abuse", "Deny_Inbound", "deny") + `]},
+		"feeds/ipv6":{"groups":[{"name":"Six","action":"Match_Outbound","listClass":"match","customList":"2001:db8::1"}]}}`
+	want := []string{
+		`{"name":"pfB_Deny_Aggregated_v4","family":"ipv4","resource":"ip-aggregate/deny/ipv4","action":"alias_only"}`,
+		`{"name":"pfB_Deny_Aggregated_v6","family":"ipv6","resource":"ip-aggregate/deny/ipv6","action":"alias_only"}`,
+		`{"name":"pfB_Match_Aggregated_v4","family":"ipv4","resource":"ip-aggregate/match/ipv4","action":"alias_only"}`,
+		`{"name":"pfB_Match_Aggregated_v6","family":"ipv6","resource":"ip-aggregate/match/ipv6","action":"alias_only"}`,
+		`{"name":"pfB_Abuse_v4","family":"ipv4","resource":"ip-set/Abuse/ipv4","action":"deny","direction":["ingress"]}`,
+		`{"name":"pfB_Africa_v4","family":"ipv4","resource":"ip-set/Africa/ipv4","action":"permit","direction":["ingress"]}`,
+		`{"name":"pfB_Africa_v6","family":"ipv6","resource":"ip-set/Africa/ipv6","action":"permit","direction":["ingress"]}`,
+		`{"name":"pfB_DNSBLIP_v4","family":"ipv4","resource":"ip-set/DNSBLIP/ipv4","action":"deny","direction":["egress","ingress"]}`,
+		`{"name":"pfB_DNSBLIP_v6","family":"ipv6","resource":"ip-set/DNSBLIP/ipv6","action":"deny","direction":["egress","ingress"]}`,
+		`{"name":"pfB_Six_v6","family":"ipv6","resource":"ip-set/Six/ipv6","action":"match","direction":["egress"]}`,
+		`{"name":"pfB_Zeta_v4","family":"ipv4","resource":"ip-set/Zeta/ipv4","action":"deny","direction":["ingress"]}`,
+	}
+	if got := setsOf(t, doc); !slices.Equal(got, want) {
+		t.Errorf("sets:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	_, alone, _ := runCheckSettings(t, []string{"--check-settings"}, doc)
+	for _, current := range []string{doc, `{}`} {
+		if code, stdout, stderr := checkAgainst(t, current, doc); code != 0 || stdout != alone {
+			t.Errorf("with settings in force: exit %d, stdout %q, stderr %q; want 0 and the report without them", code, stdout, stderr)
+		}
+	}
+}
+
+// #4839: each action carries the action and the direction the apply's request gives it; an Alias_* action is alias_only,
+// without a direction, whatever its list class.
+func TestCheckSettingsNamesEachActionAndDirection(t *testing.T) {
+	for action, want := range map[string]string{
+		"Deny_Inbound": `"deny","direction":["ingress"]`, "Deny_Outbound": `"deny","direction":["egress"]`, "Deny_Both": `"deny","direction":["egress","ingress"]`,
+		"Permit_Inbound": `"permit","direction":["ingress"]`, "Permit_Outbound": `"permit","direction":["egress"]`, "Permit_Both": `"permit","direction":["egress","ingress"]`,
+		"Match_Inbound": `"match","direction":["ingress"]`, "Match_Outbound": `"match","direction":["egress"]`, "Match_Both": `"match","direction":["egress","ingress"]`,
+		"Alias_Deny": `"alias_only"`, "Alias_Permit": `"alias_only"`, "Alias_Match": `"alias_only"`, "Alias_Native": `"alias_only"`,
+	} {
+		_, class, _ := strings.Cut(strings.ToLower(action), "alias_")
+		if class == "" {
+			class, _, _ = strings.Cut(strings.ToLower(action), "_")
+		}
+		got := setsOf(t, `{"feeds/ipv4":{"groups":[`+ipGroupWith("A", action, class)+`]}}`)
+		if w := []string{`{"name":"pfB_A_v4","family":"ipv4","resource":"ip-set/A/ipv4","action":` + want + `}`}; !slices.Equal(got, w) {
+			t.Errorf("%s: sets %q, want %q", action, got, w)
+		}
+	}
+}
+
+// #4839: what an Update publishes no set for is not named; a name a load cleans is named clean, an entry it leaves out (a
+// fault) is not named, and an id two groups take is named once, for the set Core builds itself.
+func TestCheckSettingsNamesOnlyTheSetsAnUpdatePublishes(t *testing.T) {
+	feeds := func(state string) string {
+		return `{"feeds/ipv4":{"groups":[{"name":"A","action":"Deny_Both","listClass":"deny","feeds":[{"header":"F","state":"` + state + `","url":"https://example.org/f"}]}]}}`
+	}
+	groups := func(g ...string) string { return `{"feeds/ipv4":{"groups":[` + strings.Join(g, ",") + `]}}` }
+	for _, tc := range []struct {
+		name, doc string
+		want      []string // each set's resource and action
+	}{
+		{"a Disabled group", groups(ipGroupWith("A", "Disabled", "deny")), nil},
+		{"a group of no list class", groups(ipGroupWith("A", "Deny_Both", "none")), nil},
+		{"a group whose only feed is disabled", feeds("disabled"), nil},
+		{"a group whose only feed is enabled", feeds("enabled"), []string{"ip-set/A/ipv4 deny"}},
+		{"a group without a feed or a custom list", groups(`{"name":"A","action":"Deny_Both","listClass":"deny"}`), nil},
+		{"a name no alias can hold", groups(ipGroupWith("Deny_Aggregated", "Deny_Both", "deny")), nil},
+		{"DNSBLIP", `{` + dnsblipOn + `}`, []string{"ip-set/DNSBLIP/ipv4 deny", "ip-set/DNSBLIP/ipv6 deny"}},
+		{"DNSBLIP Disabled", `{` + strings.Replace(dnsblipOn, "Deny_Both", "Disabled", 1) + `}`, nil},
+		{"DNSBLIP with DNSBL off", `{` + strings.Replace(dnsblipOn, `"enabled":true`, `"enabled":false`, 1) + `}`, nil},
+		{"DNSBLIP with pfB-DNS off", `{` + strings.Replace(dnsblipOn, `"pfbDnsEnabled":true`, `"pfbDnsEnabled":false`, 1) + `}`, nil},
+		{"a continent with countries in one family", `{` + geoipDocument(map[string]string{"Asia": `"action":"Alias_Native","listClass":"native","countriesV6":[{"code":"JP"}]`}) + `}`,
+			[]string{"ip-set/Asia/ipv6 alias_only"}},
+		{"a Disabled continent, and one of no list class", `{` + geoipDocument(map[string]string{"Asia": `"listClass":"deny","countriesV4":[{"code":"JP"}]`,
+			"Africa": `"action":"Deny_Both","countriesV4":[{"code":"ZA"}]`}) + `}`, nil},
+		{"a name a load cleans", groups(ipGroupWith("a b-c", "Deny_Both", "deny")), []string{"ip-set/abc/ipv4 deny"}},
+		{"a name a load leaves out", groups(ipGroupWith("!!!", "Deny_Both", "deny"), ipGroupWith("B", "Deny_Both", "deny")), []string{"ip-set/B/ipv4 deny"}},
+		{"a continent's id a group takes too", `{` + geoipDocument(map[string]string{"Asia": `"action":"Permit_Both","listClass":"permit","countriesV4":[{"code":"JP"}]`}) + `,` +
+			groups(ipGroupWith("Asia", "Deny_Both", "deny"))[1:], []string{"ip-set/Asia/ipv4 permit"}},
+		{"DNSBLIP's id a group takes too", `{` + dnsblipOn + `,` + groups(ipGroupWith("DNSBLIP", "Permit_Both", "permit"))[1:],
+			[]string{"ip-set/DNSBLIP/ipv4 deny", "ip-set/DNSBLIP/ipv6 deny"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			for _, s := range setsOf(t, tc.doc) {
+				_, rest, _ := strings.Cut(s, `"resource":"`)
+				parts := strings.Split(rest, `"`)
+				got = append(got, parts[0]+" "+parts[4])
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("sets %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// #4839: a document that does not pass names no set, though its groups alone would, with the settings in force too.
+func TestCheckSettingsNamesNoSetOfARefusedDocument(t *testing.T) {
+	held := `{"feeds/ipv4":{"groups":[` + ipGroupWith("A", "Deny_Both", "deny") + `]}}`
+	if got := setsOf(t, held); len(got) != 1 {
+		t.Fatalf("before: sets %q, want the group's", got)
+	}
+	refused := strings.TrimSuffix(held, "}") + `,"dns":{"decisionCacheMax":1.5}}`
+	code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, refused)
+	if code != 1 || !strings.HasSuffix(stdout, `"sets":[]}`+"\n") {
+		t.Errorf("exit %d, stdout %q, stderr %q; want 1 and no set", code, stdout, stderr)
+	}
+	if code, stdout, stderr = checkAgainst(t, held, refused); code != 1 || !strings.HasSuffix(stdout, `"sets":[]}`+"\n") {
+		t.Errorf("with settings in force: exit %d, stdout %q, stderr %q; want 1 and no set", code, stdout, stderr)
+	}
+}
+
+// #4839: with settings in force, {} before there are any, no group gets in under a name whose set Core builds itself, which
+// an Update without that set's data would publish with the group's own action: the document is refused and names no set.
+func TestCheckSettingsRefusesAGroupUnderTheNameOfASetCoreBuilds(t *testing.T) {
+	for _, name := range []string{"Top", "Africa", "Antarctica", "Asia", "Europe", "NAmerica", "Oceania", "SAmerica", "PS", "DNSBLIP"} {
+		for _, family := range []string{"ipv4", "ipv6"} {
+			for _, given := range []string{name, name[:1] + "-" + name[1:]} { // as it is, and as a load would clean to it
+				doc := `{"feeds/` + family + `":{"groups":[` + ipGroupWith(given, "Permit_Both", "permit") + `]}}`
+				if got := setsOf(t, doc); len(got) != 1 || !strings.Contains(got[0], `"resource":"ip-set/`+name+`/`+family+`"`) {
+					t.Errorf("%s %s without settings in force: sets %q, want the group's, as a load takes it", family, given, got)
+				}
+				code, stdout, stderr := checkAgainst(t, `{}`, doc)
+				r := report(t, stdout)
+				if code != 1 || len(r.FieldErrors) != 1 || r.FieldErrors[0].Field != "feeds/"+family+".groups[0].name" || len(r.Sets) != 0 {
+					t.Errorf("%s %s over {}: exit %d, stdout %q, stderr %q; want 1, its name at fault and no set", family, given, code, stdout, stderr)
+				}
+			}
+		}
+	}
+}
