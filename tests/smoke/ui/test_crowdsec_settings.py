@@ -372,7 +372,7 @@ def test_a_save_whose_apply_update_waits_shows_the_new_key_and_secret_as_stored(
         },
     )
 
-    assert "An Update is running" in html, "vacuity guard: the save did not redirect"
+    assert "An Update is already running" in html, "vacuity guard: the save did not redirect"
     assert helpers.config_get(vm, f"{SECTION}/api_key") == key, "vacuity guard: the key was stored"
     assert helpers.config_get(vm, f"{SECTION}/captcha_secret") == secret, "vacuity guard: the secret was stored"
     assert key not in html and secret not in html, "the page renders the key or the secret"
