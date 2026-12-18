@@ -436,4 +436,41 @@ test
 		$this->assertStringContainsString("the Public Suffix List [ {$fixture} ] has no ICANN section", $text);
 		$this->assertStringNotContainsString('cannot read', $text);
 	}
+
+	/**
+	 * Given  an empty exclusion list, and a domain whose CNAME chain passes through a name with no punycode form, a valid
+	 *        target, and a single label
+	 * When   the domain is excluded
+	 * Then   neither of the two invalid targets is written and both keep their temporary unlocks; the page names the
+	 *        single label as a whole public suffix and the other as a name that cannot be checked, as it names any other
+	 *        refused target; the valid target is written
+	 */
+	public function testAnInvalidCnameTargetTheSuffixCheckRefusesIsNamed(): void
+	{
+		$noPunycode = "a\u{200D}b.com";
+		$this->assertFalse(idn_to_ascii($noPunycode, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII), 'fixture: conversion fails');
+
+		$run = $this->exclude('n.example.com', [$noPunycode, 'edge.example.net', 'com'], []);
+
+		$this->assertSame(['n.example.com', 'edge.example.net # CNAME for (n.example.com)'], $run['stored']);
+		$this->assertStringContainsString('Not excluded, a whole public suffix: [ com ].', $run['message']);
+		$this->assertStringContainsString("Not excluded, the Public Suffix List cannot be read: [ {$noPunycode} ].", $run['message']);
+		$this->assertNotContains('com', $run['unlock']);
+		$this->assertNotContains($noPunycode, $run['unlock']);
+	}
+
+	/**
+	 * Given  a domain whose CNAME chain passes through a single "label" that is not name text, then a valid target
+	 * When   the domain is excluded
+	 * Then   that target is neither written nor named, and keeps its temporary unlock; the valid target is written
+	 */
+	public function testATargetThatIsNotNameTextIsLeftOutUnnamed(): void
+	{
+		$run = $this->exclude('n.example.com', ['bad&savemsg=x', 'edge.example.net'], []);
+
+		$this->assertSame(['n.example.com', 'edge.example.net # CNAME for (n.example.com)'], $run['stored']);
+		$this->assertStringNotContainsString('savemsg', $run['message']);
+		$this->assertStringNotContainsString('Not ', $run['message']);
+		$this->assertNotContains('bad&savemsg=x', $run['unlock']);
+	}
 }

@@ -460,4 +460,51 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 			$run['message']);
 		$this->assertNotContains('edge.example.net', $run['unlock'], 'a target that was not written must not drop its unlock row');
 	}
+
+	/**
+	 * Given  an empty whitelist, and a domain whose CNAME chain passes through a name with no punycode form, a valid
+	 *        target, and a single label
+	 * When   the domain is whitelisted, in either form
+	 * Then   neither of the two invalid targets is written and both keep their temporary unlocks; the page names the
+	 *        single label as a whole public suffix and the other as a name that cannot be checked, as it names any other
+	 *        refused target; the valid target is written
+	 */
+	#[DataProvider('bothForms')]
+	public function testAnInvalidCnameTargetTheSuffixCheckRefusesIsNamed(bool $wildcard): void
+	{
+		$noPunycode = "a\u{200D}b.com";
+		$this->assertFalse(idn_to_ascii($noPunycode, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII), 'fixture: conversion fails');
+
+		$run = $this->whitelist('n.example.com', $wildcard, [$noPunycode, 'edge.example.net', 'com'], []);
+
+		$named = $wildcard ? ['.n.example.com'] : ['n.example.com', 'www.n.example.com'];
+		$this->assertSame(array_merge($named, ['edge.example.net # CNAME for (n.example.com)']), $run['stored']);
+		$this->assertStringContainsString('Not whitelisted, a whole public suffix: [ com ].', $run['message']);
+		$this->assertStringContainsString("Not whitelisted, the Public Suffix List cannot be read: [ {$noPunycode} ].", $run['message']);
+		$this->assertNotContains('com', $run['unlock']);
+		$this->assertNotContains($noPunycode, $run['unlock']);
+	}
+
+	/**
+	 * Given  a domain whose CNAME chain passes through a single "label" that is not name text, then a valid target
+	 * When   the domain is whitelisted, in either form
+	 * Then   that target is neither written nor named, and keeps its temporary unlock; the valid target is written
+	 */
+	#[DataProvider('bothForms')]
+	public function testATargetThatIsNotNameTextIsLeftOutUnnamed(bool $wildcard): void
+	{
+		$run = $this->whitelist('n.example.com', $wildcard, ['bad&savemsg=x', 'edge.example.net'], []);
+
+		$named = $wildcard ? ['.n.example.com'] : ['n.example.com', 'www.n.example.com'];
+		$this->assertSame(array_merge($named, ['edge.example.net # CNAME for (n.example.com)']), $run['stored']);
+		$this->assertStringNotContainsString('savemsg', $run['message']);
+		$this->assertStringNotContainsString('Not ', $run['message']);
+		$this->assertNotContains('bad&savemsg=x', $run['unlock']);
+	}
+
+	/** @return array<string, array{bool}> wildcard option */
+	public static function bothForms(): array
+	{
+		return ['exact' => [FALSE], 'wildcard' => [TRUE]];
+	}
 }
