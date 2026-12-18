@@ -639,9 +639,11 @@ if (isset($_POST) && !empty($_POST)) {
 		$pfb['aglobal']['pfbdnsblstat']		= implode(',', (array)$_POST['pfbdnsblstat'])		?: '';
 		$pfb['aglobal']['pfbdnsblreplystat']	= implode(',', (array)$_POST['pfbdnsblreplystat'])	?: '';
 
+		// Canonical integers only: the parsed value is stored, never the POST string
 		foreach ($aglobal_array as $type => $value) {
-			if (ctype_digit($_POST[$type] ?? '') && $_POST[$type] <= 5000) {
-				$pfb['aglobal'][$type] = $_POST[$type];
+			$posted = $_POST[$type] ?? '';
+			if (is_string($posted) && ctype_digit($posted) && $posted <= 5000) {
+				$pfb['aglobal'][$type] = (string) (int) $posted;
 			} else {
 				$pfb['aglobal'][$type] = $value;
 			}
