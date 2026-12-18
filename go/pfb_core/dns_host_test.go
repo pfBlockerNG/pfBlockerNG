@@ -237,6 +237,13 @@ func lastListener(t *testing.T, c *runningCore) string {
 // ask sends one query for name of type qtype and returns the addresses the answer holds.
 func (h *dnsHost) ask(name string, qtype dnsmessage.Type) []netip.Addr {
 	h.t.Helper()
+	_, addrs := h.askRCode(name, qtype)
+	return addrs
+}
+
+// askRCode is ask with the answer's rcode.
+func (h *dnsHost) askRCode(name string, qtype dnsmessage.Type) (dnsmessage.RCode, []netip.Addr) {
+	h.t.Helper()
 	q := dnsmessage.Message{Header: dnsmessage.Header{ID: 0x4303, RecursionDesired: true},
 		Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(name + "."), Type: qtype, Class: dnsmessage.ClassINET}}}
 	wire, err := q.Pack()
@@ -270,7 +277,7 @@ func (h *dnsHost) ask(name string, qtype dnsmessage.Type) []netip.Addr {
 			out = append(out, netip.AddrFrom16(b.AAAA))
 		}
 	}
-	return out
+	return reply.RCode, out
 }
 
 // forwarded is whether the answer for name came from the fake Unbound: what a name the DNSBL does not block gets.
@@ -401,6 +408,9 @@ func TestAnUpdateServesTheSettingsCoreReadForItWithoutASettingsChanged(t *testin
 	wantJSON(t, h.post("StartUpdate", `{"requestId":"u1","trigger":"manual"}`), 200, `{}`)
 	h.waitFinished("manual")
 
-	// Then pfB-DNS serves it: the name has no AAAA
-	waitFor(t, func() bool { return len(h.ask("v6.example", dnsmessage.TypeAAAA)) == 0 })
+	// Then pfB-DNS serves it: the name has no AAAA, and that is no failure
+	waitFor(t, func() bool {
+		rcode, addrs := h.askRCode("v6.example", dnsmessage.TypeAAAA)
+		return rcode == dnsmessage.RCodeSuccess && len(addrs) == 0
+	})
 }

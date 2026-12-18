@@ -100,7 +100,7 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 	set.idnMode, set.pythonIdnBlockMalicious, set.pythonIdnEscalateSuspicious = idn.IDN, idn.BlockMalicious, idn.EscalateSuspicious
 	set.pythonCname = idn.Cname
 	if tld.On && len(tld.TLDs) > 0 || idn.IDN != IdnModeOff {
-		set.pythonBlacklist = true // both block without a list; a held "disable" still wins (Held.putOn)
+		set.pythonBlacklist = true // neither needs a blocklist, TLD Allow only a TLD selection; a held "disable" still wins (Held.putOn)
 	}
 	next.settings, next.carryRuntime, next.freshSafeSearch = &set, carry, true
 	next.noAAAADB, next.gpListDB, next.gpNetDB, next.gpConfigured = o.tables.noAAAADB, o.tables.gpListDB, o.tables.gpNetDB, o.tables.gpListDB

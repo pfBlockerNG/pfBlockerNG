@@ -446,7 +446,8 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 	}
 	*pfb = *set
 
-	// Until a snapshot loads, no Update has applied what the file records, so the defaults, all off, are served (issues #4806, #4828).
+	// Until a snapshot loads, no Update has applied what the file records, so the defaults are served (issues #4806, #4828): all off
+	// but pythonIdnBlockMalicious, which has no effect while IDN Blocking is off.
 	defaults := newModuleSettings("")
 	o.base.recordSettings(&defaults)
 	if pfb.pythonEnable {

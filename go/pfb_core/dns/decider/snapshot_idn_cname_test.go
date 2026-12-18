@@ -211,7 +211,9 @@ func TestAControlDisableHoldsOverIDNBlockingInEachGeneration(t *testing.T) {
 			t.Errorf("after %s: %s answers %v, want DNSBL still off", when, idnMalicious, answers(t, f, idnMalicious))
 		}
 	}
-	ctlApply(f.module, "python_control", "disable")
+	if ok, msg := ctlApply(f.module, "python_control", "disable"); !ok {
+		t.Fatalf("the disable command was refused: %s", msg)
+	}
 	saveSettings(t, f, dns, policy)
 	off("a save")
 	f.SetUnlocks(nil)
