@@ -13,7 +13,7 @@ final class DnsListenVipTest extends TestCase
 
 	protected function setUp(): void
 	{
-		foreach (['config', 'pfb', 'pfb_test_vip_list', 'pfb_test_configured_subnets', 'pfb_test_interface_ip', 'pfb_test_configured_ipv6', 'pfb_test_interface_info', 'pfb_test_write_config_calls', 'pfb_test_vip_bring_down_calls', 'pfb_test_ipalias_configure_calls'] as $name) {
+		foreach (['config', 'pfb', 'pfb_test_vip_list', 'pfb_test_configured_subnets', 'pfb_test_interface_ip', 'pfb_test_configured_ipv6', 'pfb_test_interface_info', 'pfb_test_write_config_calls', 'pfb_test_vip_bring_down_calls', 'pfb_test_ipalias_configure_calls', 'pfb_test_write_config_result', 'pfb_test_write_config_hook', 'pfb_test_config_read_calls', 'pfb_test_vip_live_calls'] as $name) {
 			$this->saved[$name] = [array_key_exists($name, $GLOBALS), $GLOBALS[$name] ?? NULL];
 		}
 		$GLOBALS['config'] = [];
@@ -25,6 +25,7 @@ final class DnsListenVipTest extends TestCase
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 		$GLOBALS['pfb_test_vip_bring_down_calls'] = [];
 		$GLOBALS['pfb_test_ipalias_configure_calls'] = [];
+		unset($GLOBALS['pfb_test_write_config_result'], $GLOBALS['pfb_test_write_config_hook']);
 		PfbConfig::write('dns/pfb_dns_interface', 'lan');
 		config_set_path('unbound/active_interface', 'lan');
 	}
@@ -295,5 +296,101 @@ final class DnsListenVipTest extends TestCase
 	{
 		$this->assertSame(['172.16.53.1', '192.168.53.1', '10.53.53.1'], pfb_dnsbl_vip_candidates(AF_INET));
 		$this->assertSame(['fd00:53:53:53:53:53:53:1'], pfb_dnsbl_vip_candidates(AF_INET6));
+	}
+
+	/** An owned auto VIP on lo0, created by a successful apply; the live-call records start empty after it. */
+	private function ownedAutoVip(): array
+	{
+		$this->put('pfb_dns_listen_vip', 'on');
+		$this->put('pfb_dns_listen_vip6', 'auto');
+		$this->apply();
+		$vip = config_get_path('virtualip/vip/0');
+		$this->assertSame([self::V6, 'lo0'], [$vip['subnet'] ?? NULL, $vip['interface'] ?? NULL], 'setup: the owned VIP exists on lo0');
+		$GLOBALS['pfb_test_vip_bring_down_calls'] = [];
+		$GLOBALS['pfb_test_ipalias_configure_calls'] = [];
+		return $vip;
+	}
+
+	/** @return array<string, array{0: mixed}> write_config()'s two refusals */
+	public static function refusedWrites(): array
+	{
+		return ['refused by a rule' => [FALSE], 'config.xml not written' => [-1]];
+	}
+
+	/**
+	 * Given an owned listener VIP, When the option is turned off but config.xml refuses the write
+	 * (a "Deny Config Write" user, or -1 for an unwritable file), Then the VIP stays on the interface --
+	 * the live state keeps matching what config.xml and DHCP still name -- and this process's config
+	 * copy is read back from config.xml, so no later write in the same request stores the removal.
+	 */
+	#[DataProvider('refusedWrites')]
+	public function testARefusedWriteLeavesTheVipUpWhenTheOptionIsTurnedOff(mixed $refused): void
+	{
+		$this->ownedAutoVip();
+		$this->put('pfb_dns_listen_vip', '');
+		$GLOBALS['pfb_test_config_read_calls'] = [];
+		$GLOBALS['pfb_test_write_config_result'] = $refused;
+		$this->assertFalse(pfb_manage_dnsbl_vip('enabled', TRUE), 'a refused write is reported');
+		$this->assertSame([], $GLOBALS['pfb_test_vip_bring_down_calls'], 'no VIP is taken off the interface for a write config.xml did not take');
+		$this->assertContains([FALSE, FALSE], $GLOBALS['pfb_test_config_read_calls'], 'the unwritten change is dropped by re-reading config.xml');
+	}
+
+	/**
+	 * Given an owned listener VIP, When the option is turned off and config.xml refuses the VIP write,
+	 * Then the apply reports FALSE and writes no advertisement: the DHCP and Resolver lists keep naming
+	 * the VIP that is still up.
+	 */
+	public function testTheApplyReportsARefusedVipWriteAndWritesNoAdvertisement(): void
+	{
+		$this->ownedAutoVip();
+		$this->put('pfb_dns_listen_vip', '');
+		$GLOBALS['pfb_test_write_config_calls'] = [];
+		$GLOBALS['pfb_test_write_config_result'] = FALSE;
+		$this->assertFalse(pfb_dns_listen_vips_apply(), 'the refused VIP write is reported');
+		$this->assertSame(['pfBlockerNG: saving DNSBL auto-VIP changes'], $GLOBALS['pfb_test_write_config_calls'],
+			'no advertisement write follows the refused VIP write');
+		$this->assertSame([], $GLOBALS['pfb_test_vip_bring_down_calls'], 'the VIP stays on its interface');
+	}
+
+	/** Same for an interface move: the VIP is neither taken off its interface nor configured on the new one. */
+	public function testARefusedWriteLeavesTheVipOnItsInterfaceWhenTheInterfaceChanges(): void
+	{
+		$this->ownedAutoVip();
+		$this->put('pfb_dns_listen_interface', 'lan');
+		$GLOBALS['pfb_test_write_config_result'] = FALSE;
+		$this->assertFalse(pfb_manage_dnsbl_vip('enabled', TRUE));
+		$this->assertSame([], $GLOBALS['pfb_test_vip_bring_down_calls'], 'the VIP stays on its old interface');
+		$this->assertSame([], $GLOBALS['pfb_test_ipalias_configure_calls'], 'nothing is brought up');
+	}
+
+	/**
+	 * When config.xml takes the write, the VIP leaves the interface only after it -- and an interface
+	 * move still takes the old alias down before configuring the new one.
+	 */
+	public function testAVipLeavesItsInterfaceOnlyAfterTheWriteTookIt(): void
+	{
+		$vip = $this->ownedAutoVip();
+		$downAtWrite = [];
+		$GLOBALS['pfb_test_write_config_hook'] = static function () use (&$downAtWrite): void {
+			$downAtWrite[] = count($GLOBALS['pfb_test_vip_bring_down_calls']);
+		};
+
+		$this->put('pfb_dns_listen_interface', 'lan');
+		$GLOBALS['pfb_test_vip_live_calls'] = [];
+		$this->assertTrue(pfb_manage_dnsbl_vip('enabled', TRUE));
+		$this->assertSame([0], $downAtWrite, 'nothing was taken down before config.xml took the move');
+		$this->assertSame([['down', 'lo0'], ['up', 'lan']],
+			array_map(static fn (array $call): array => [$call[0], $call[1]['interface']], $GLOBALS['pfb_test_vip_live_calls']),
+			'the old alias goes down before the new one comes up');
+		$this->assertSame([$vip], $GLOBALS['pfb_test_vip_bring_down_calls'], 'the alias leaves its old interface after the write');
+		$this->assertSame(['lan'], array_column($GLOBALS['pfb_test_ipalias_configure_calls'], 'interface'), 'then comes up on the new one');
+
+		$GLOBALS['pfb_test_vip_bring_down_calls'] = [];
+		$downAtWrite = [];
+		$this->put('pfb_dns_listen_vip', '');
+		$this->assertTrue(pfb_manage_dnsbl_vip('enabled', TRUE));
+		$this->assertSame([0], $downAtWrite, 'nothing was taken down before config.xml took the removal');
+		$this->assertSame([self::V6], array_column($GLOBALS['pfb_test_vip_bring_down_calls'], 'subnet'), 'the removed VIP leaves the interface after the write');
+		$this->assertSame([], config_get_path('virtualip/vip'));
 	}
 }

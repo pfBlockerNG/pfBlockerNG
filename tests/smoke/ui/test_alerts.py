@@ -33,18 +33,19 @@ from __future__ import annotations
 import base64
 import subprocess
 import time
+import uuid
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from .. import helpers
 from .conftest import UI_CONFIG_SNAPSHOT
-from .webui import extract_csrf_token, looks_like_login_page, row_containing
+from .test_general_scoped_operator import _create_scoped_user, _delete_scoped_user
+from .webui import WebUI, extract_csrf_token, looks_like_login_page, row_containing
 
 if TYPE_CHECKING:
     import requests
 
-    from .webui import WebUI
 
 pytestmark = pytest.mark.ui_e2e
 
@@ -742,6 +743,82 @@ def test_addsuppress_v4_carves_containing_range_and_spares_sibling(
             f"{host_entry} not written to v4suppression after addsuppress"
         )
     finally:
+        helpers.php_eval(
+            vm,
+            f"config_set_path('{CFG_V4SUPPRESSION}', '{original}');\n"
+            "write_config('pfBlockerNG smoke: restore v4suppression');\n"
+            "echo 'OK';",
+        )
+        helpers.reset(vm)
+
+
+def test_deny_config_write_operator_suppress_leaves_the_host_blocked(
+    smoke_vm: helpers.SmokeVM,
+    deployed_vm: helpers.SmokeVM,
+    webgui_protocol: str,
+) -> None:
+    """A Suppress that config.xml refuses changes no live table.
+
+    * GIVEN: a Deny table whose ``/16`` blocks the target host, and a webConfigurator
+      user holding the pfBlockerNG privilege plus "User - Config: Deny Config Write"
+      (``user-config-readonly``), so pfSense's ``write_config()`` refuses their saves.
+    * WHEN: that user drives the "+" (``addsuppress``) for the host.
+    * THEN: the page says the host was not suppressed (proof the handler ran, so the
+      checks below are not vacuous), the host still matches the live table, and
+      ``v4suppression`` holds no entry for it.
+
+    Failability: punching the table before the checked write leaves the host
+    unmatched -> the live-table assertion fails; dropping the write check restores
+    the success message -> the message assertion fails.
+    """
+    vm = smoke_vm
+    target = "198.18.7.9"
+    host_entry = f"{target}/32"
+    username = f"pfbro{uuid.uuid4().hex[:10]}"
+    password = uuid.uuid4().hex
+
+    feed_url = helpers.write_local_feed(vm, "ui_punch_ro.txt", "198.18.0.0/16\n")
+    spec = helpers.IpCase(aliasname="uipunchro", feed_url=feed_url, header="uipunchro")
+    table = spec.alias
+    original = helpers.config_get(vm, CFG_V4SUPPRESSION)
+    orig_nextuid = helpers.config_get(vm, "system/nextuid")
+
+    helpers.inject(vm, spec)
+    helpers.reload(vm, "updateip")
+    helpers.apply_filter_sync(vm)
+    user_created = False
+    try:
+        matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
+        assert matched, f"{target} expected to match pf table {table} before the refused suppress; pfctl said: {raw!r}"
+        assert host_entry not in _suppression_entries(vm, CFG_V4SUPPRESSION), f"{host_entry} already suppressed"
+
+        _create_scoped_user(vm, username, password, ("page-firewall-pfblockerng", "user-config-readonly"))
+        user_created = True
+        https = webgui_protocol == "https"
+        scoped = WebUI(
+            host=deployed_vm.host,
+            port=deployed_vm.web_port,
+            username=username,
+            password=password,
+            scheme="https" if https else "http",
+            verify=not https,
+        )
+        scoped.login()
+
+        resp = _post_action(scoped, {"addsuppress": "true", "ip": target, "table": table})
+        assert "was not suppressed" in resp.text, (
+            "the refused Suppress did not report that nothing was suppressed (did the handler run?)"
+        )
+        matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
+        assert matched, (
+            f"{target} no longer matches pf table {table} although config.xml refused the Suppress; pfctl said: {raw!r}"
+        )
+        assert host_entry not in _suppression_entries(vm, CFG_V4SUPPRESSION), (
+            f"{host_entry} reached v4suppression although the write was refused"
+        )
+    finally:
+        if user_created:
+            _delete_scoped_user(vm, username, orig_nextuid)
         helpers.php_eval(
             vm,
             f"config_set_path('{CFG_V4SUPPRESSION}', '{original}');\n"

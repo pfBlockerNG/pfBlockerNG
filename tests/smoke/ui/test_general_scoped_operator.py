@@ -45,10 +45,14 @@ writing the assertions below (never guessed): ``/etc/inc/auth.inc``
 ``system/user`` config.xml block (the password field is ``<bcrypt-hash>``, not
 ``<password>``). A user created this way and logged in over the real CSRF form
 was independently confirmed to authenticate and to be denied a core admin page
-(``system_usermanager.php``) with the framework's "No page assigned" refusal,
-and allowed onto every page ``page-firewall-pfblockerng`` matches (e.g.
-``wizard.php?xml=pfblockerng_wizard.xml``) -- i.e. the priv-routing mechanism
-:func:`_create_scoped_user` relies on is real, not assumed.
+(``system_usermanager.php``), and allowed onto every page ``page-firewall-pfblockerng``
+matches -- i.e. the priv-routing mechanism :func:`_create_scoped_user` relies on is
+real, not assumed. Core's ``wizard.php`` is deliberately NOT among those pages: it is
+not package-scoped, so ``page-firewall-pfblockerng`` does not list it and a scoped
+operator reaches the pfBlockerNG wizard only through core's own
+"WebCfg - Wizard Subsystem" privilege (pinned below by
+:func:`test_scoped_operator_has_no_wizard_route` and
+:func:`test_wizard_subsystem_holder_keeps_the_wizard_route`).
 """
 
 from __future__ import annotations
@@ -69,12 +73,30 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_e2e
 
 GENERAL_PAGE = "/pfblockerng/pfblockerng_general.php"
+DNS_GENERAL_PAGE = "/pfblockerng/pfblockerng_dns_general.php"
+DNS_PAGE = "/pfblockerng/pfblockerng_dns.php"
+WIZARD_URL = "/wizard.php?xml=pfblockerng_wizard.xml"
+# Markers only these pages render (test_render_smoke.py's "dns-general" and "dns" entries).
+DNS_GENERAL_MARKERS = ("DNS Reply Logging", "Resolver addresses")
+DNS_MARKERS = ("pfB-DNS Settings", "pfB-DNS Status")
 SOFTWARE_PAGE = "/pfblockerng/pfblockerng_software.php"
 GENERAL_MARKERS = ("General Settings",)
+# Every page that carries the Wizard tab.
+WIZARD_TAB_PAGES = (
+    (GENERAL_PAGE, GENERAL_MARKERS),
+    (DNS_GENERAL_PAGE, DNS_GENERAL_MARKERS),
+    (DNS_PAGE, DNS_MARKERS),
+)
 # Mirrors test_render_smoke.py's _SOFTWARE_PANEL_MARKER: the page's positive-render
 # marker, used here to confirm the provenance sentinel is really ON before trusting
 # that the scoped operator's refusal is the PRIVILEGE gate, not the provenance gate.
 SOFTWARE_PANEL_MARKER = "pfb-software-panel"
+# Core's privilege that grants wizard.php, and its exact label in the User Manager
+# (pfSense /etc/inc/priv.defs.inc); the remedy the docstrings above name.
+WIZARD_PRIV = "page-pfsensewizardsubsystem"
+WIZARD_PRIV_LABEL = "WebCfg - Wizard Subsystem"
+# The first step's title in pfblockerng_wizard.xml: core's wizard.php rendered OUR wizard.
+WIZARD_MARKERS = ("pfBlockerNG Setup",)
 GENERAL_SAVE_TIMEOUT = 300.0
 
 GEN_CFG_SECTION = "installedpackages/pfblockerng/config/0"
@@ -419,6 +441,155 @@ def test_scoped_operator_general_save_pass_through_and_software_refused(
         # putting the box's config back the way it was.
         helpers.config_restore_state(vm, SOFTWARE_CHECK_CFG, orig_software_state)
         helpers.config_restore_state(vm, MARGIN_CFG, orig_margin_state)
+        if user_created:
+            _delete_scoped_user(vm, username, orig_nextuid)
+
+
+@pytest.mark.ui_render
+def test_admin_general_and_dns_pages_offer_the_wizard_tab(webui: WebUI) -> None:
+    """An administrator keeps the Wizard tab on every page that carries it.
+
+    Failability: a gate that refused the admin (e.g. testing a privilege instead of
+    ``isAllowedPage()``, which short-circuits for uid 0) drops the tab -> the href check fails.
+    """
+    for page, markers in WIZARD_TAB_PAGES:
+        resp = webui.get(page)
+        render = evaluate_render(page, resp.status_code, resp.text, markers)
+        assert render.ok, f"admin GET {page} failed the render oracle: {render.detail}"
+        assert WIZARD_URL in resp.text, f"admin {page} lost its Wizard tab ({WIZARD_URL} not linked)"
+
+
+def test_scoped_operator_has_no_wizard_route(
+    smoke_vm: helpers.SmokeVM,
+    deployed_vm: helpers.SmokeVM,
+    webgui_protocol: str,
+) -> None:
+    """A pfBlockerNG-only operator is neither linked to nor let into core's wizard.php.
+
+    Scenario:
+      Given a webConfigurator user holding ONLY ``page-firewall-pfblockerng``,
+      When they open General, DNS General and pfB-DNS,
+      Then each renders without any link to ``wizard.php`` (no dead-end Wizard tab),
+      And requesting core's ``wizard.php`` (query variants included) is refused by the
+        framework's page gate: a 302 to one of the user's own pages, never into it.
+
+    Failability:
+      * putting a ``wizard.php`` entry back in ``page-firewall-pfblockerng`` makes the
+        wizard GETs answer 200 -> the status assertion fails;
+      * an ungated Wizard tab puts ``wizard.php`` back into the page body -> the link
+        assertion fails.
+    """
+    vm = smoke_vm
+    username = f"pfbop{uuid.uuid4().hex[:10]}"
+    password = uuid.uuid4().hex
+    orig_nextuid = helpers.config_get(vm, "system/nextuid")
+    user_created = False
+    try:
+        _create_scoped_user(vm, username, password)
+        user_created = True
+        https = webgui_protocol == "https"
+        scoped = WebUI(
+            host=deployed_vm.host,
+            port=deployed_vm.web_port,
+            username=username,
+            password=password,
+            scheme="https" if https else "http",
+            verify=not https,
+        )
+        scoped.login()
+
+        for page, markers in WIZARD_TAB_PAGES:
+            resp = scoped.get(page)
+            render = evaluate_render(page, resp.status_code, resp.text, markers)
+            assert render.ok, f"scoped operator GET {page} failed the render oracle: {render.detail}"
+            assert "wizard.php" not in resp.text, f"scoped operator's {page} still links core's wizard.php"
+
+        for url in (WIZARD_URL, f"{WIZARD_URL}&xml=setup_wizard.xml"):
+            resp = scoped.get(url, allow_redirects=False)
+            location = resp.headers.get("Location", "")
+            assert resp.status_code == 302, (
+                f"scoped operator GET {url} -> HTTP {resp.status_code} (expected the framework's 302 refusal)"
+            )
+            assert "wizard.php" not in location, f"scoped operator GET {url} was sent into the wizard: {location!r}"
+    finally:
+        if user_created:
+            _delete_scoped_user(vm, username, orig_nextuid)
+
+
+_WIZARD_PRIV_PROBE_PHP = """
+include('/etc/inc/priv.defs.inc');
+$wizard_priv = $priv_list[__PRIV__] ?? array();
+echo 'PFBS1:LABEL:' . ($wizard_priv['name'] ?? '') . "\\n";
+echo 'PFBS1:MATCH:' . json_encode($wizard_priv['match'] ?? array()) . "\\n";
+"""
+
+
+def test_wizard_subsystem_holder_keeps_the_wizard_route(
+    smoke_vm: helpers.SmokeVM,
+    deployed_vm: helpers.SmokeVM,
+    webgui_protocol: str,
+) -> None:
+    """An operator also granted core's "WebCfg - Wizard Subsystem" keeps the Wizard tab and the wizard.
+
+    Scenario:
+      Given the box's own priv.defs.inc names ``page-pfsensewizardsubsystem``
+        "WebCfg - Wizard Subsystem" and matches ``wizard.php*``,
+      And a webConfigurator user holding ``page-firewall-pfblockerng`` plus that privilege,
+      When they open General, DNS General and pfB-DNS,
+      Then each page links the pfBlockerNG wizard (the Wizard tab is offered),
+      And core's ``wizard.php?xml=pfblockerng_wizard.xml`` answers 200 with the wizard's
+        first step, not a redirect.
+
+    Failability:
+      * a core release that renames the privilege or narrows its match fails the label or
+        match assertion, so the remedy named in the docstrings and the release note is wrong;
+      * a Wizard gate stricter than ``isAllowedPage()`` (for example admin-only) drops the
+        tab for this user -> the link assertion fails;
+      * core refusing this user the wizard (a 302 back to their own pages) fails the
+        status assertion.
+    """
+    vm = smoke_vm
+    probe = helpers.php_eval(vm, _WIZARD_PRIV_PROBE_PHP.replace("__PRIV__", helpers._php_str(WIZARD_PRIV)))
+    assert probe.returncode == 0, f"priv.defs.inc probe failed: rc={probe.returncode} stderr={probe.stderr!r}"
+    label = _extract_sentinel(probe.stdout, "PFBS1:LABEL:")
+    assert label == WIZARD_PRIV_LABEL, (
+        f"core's {WIZARD_PRIV} label on this box is {label!r}, expected {WIZARD_PRIV_LABEL!r}"
+    )
+    match = _extract_sentinel(probe.stdout, "PFBS1:MATCH:")
+    assert match == '["wizard.php*"]', f"core's {WIZARD_PRIV} match list on this box is {match}"
+
+    username = f"pfbop{uuid.uuid4().hex[:10]}"
+    password = uuid.uuid4().hex
+    orig_nextuid = helpers.config_get(vm, "system/nextuid")
+    user_created = False
+    try:
+        _create_scoped_user(vm, username, password, extra_privs=(WIZARD_PRIV,))
+        user_created = True
+        https = webgui_protocol == "https"
+        operator = WebUI(
+            host=deployed_vm.host,
+            port=deployed_vm.web_port,
+            username=username,
+            password=password,
+            scheme="https" if https else "http",
+            verify=not https,
+        )
+        operator.login()
+
+        for page, markers in WIZARD_TAB_PAGES:
+            resp = operator.get(page)
+            render = evaluate_render(page, resp.status_code, resp.text, markers)
+            assert render.ok, f"wizard-privileged operator GET {page} failed the render oracle: {render.detail}"
+            assert WIZARD_URL in resp.text, f"wizard-privileged operator's {page} has no Wizard tab ({WIZARD_URL})"
+
+        resp = operator.get(WIZARD_URL, allow_redirects=False)
+        assert resp.status_code == 200, (
+            f"wizard-privileged operator GET {WIZARD_URL} -> HTTP {resp.status_code} "
+            f"(Location {resp.headers.get('Location', '')!r}); expected the wizard's first step"
+        )
+        render = evaluate_render(WIZARD_URL, resp.status_code, resp.text, WIZARD_MARKERS)
+        assert render.ok, f"wizard-privileged operator GET {WIZARD_URL} failed the render oracle: {render.detail}"
+    finally:
         if user_created:
             _delete_scoped_user(vm, username, orig_nextuid)
 

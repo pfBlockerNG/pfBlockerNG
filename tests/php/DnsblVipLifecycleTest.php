@@ -73,7 +73,8 @@ final class DnsblVipLifecycleTest extends TestCase
 		unset(
 			$GLOBALS['pfb_test_file_notices'], $GLOBALS['pfb_test_logger_calls'], $GLOBALS['pfb_test_write_config_calls'],
 			$GLOBALS['pfb_test_service_calls'], $GLOBALS['pfb_test_service_running'], $GLOBALS['pfb_test_vip_list'],
-			$GLOBALS['pfb_test_vip_bring_down_calls'], $GLOBALS['pfb_test_ipalias_configure_calls']
+			$GLOBALS['pfb_test_vip_bring_down_calls'], $GLOBALS['pfb_test_ipalias_configure_calls'],
+			$GLOBALS['pfb_test_write_config_result'], $GLOBALS['pfb_test_write_config_hook']
 		);
 	}
 
@@ -240,6 +241,87 @@ final class DnsblVipLifecycleTest extends TestCase
 		$this->assertEmpty(config_get_path(self::DNSBL . '/pfb_dnsvip4'));
 		$this->assertEmpty(config_get_path(self::DNSBL . '/pfb_dnsvip6'));
 		$this->assertContains(self::VIP_WRITE, $GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	/** @return array<string, array{0: mixed}> write_config()'s two refusals */
+	public static function refusedWrites(): array
+	{
+		return ['refused by a rule' => [FALSE], 'config.xml not written' => [-1]];
+	}
+
+	/** @return list<array<string,mixed>> the package's v4 and v6 sinkhole VIPs */
+	private static function bothMarkedVips(): array
+	{
+		return [self::markedVip('v4', 'auto4', '172.16.53.1'), self::markedVip('v6', 'auto6', 'fd00:53:53:53:53:53:53:1')];
+	}
+
+	/**
+	 * Given the package's sinkhole VIPs and no block answering with them any more, When config.xml refuses the
+	 * removal write ("Deny Config Write", or -1 for an unwritable file), Then the manager reports it and both VIPs
+	 * stay on their interface, as config.xml still names them.
+	 */
+	#[DataProvider('refusedWrites')]
+	public function testARefusedWriteKeepsTheSinkholeVipsUp(mixed $refused): void
+	{
+		$this->seedAutoVip(FALSE, self::bothMarkedVips(), '_vipauto4', '_vipauto6');
+		$GLOBALS['pfb_test_write_config_result'] = $refused;
+		pfb_global();
+
+		$this->assertFalse(pfb_manage_dnsbl_vip('enabled'), 'the refused write is reported');
+		$this->assertSame(1, $this->vipWrites(), 'the removal write was attempted');
+		$this->assertSame([], $GLOBALS['pfb_test_vip_bring_down_calls'], 'no VIP leaves its interface for a write config.xml did not take');
+	}
+
+	/** Under demand with no VIP yet, a refused write brings no new sinkhole VIP up. */
+	public function testARefusedWriteBringsNoSinkholeVipUp(): void
+	{
+		$this->seedAutoVip(TRUE, []);
+		$GLOBALS['pfb_test_write_config_result'] = FALSE;
+		pfb_global();
+
+		$this->assertFalse(pfb_manage_dnsbl_vip('enabled'), 'the refused write is reported');
+		$this->assertSame([], $GLOBALS['pfb_test_ipalias_configure_calls'], 'nothing is brought up');
+	}
+
+	/** A removal config.xml took takes the sinkhole VIPs off their interface only after the write. */
+	public function testSinkholeVipsLeaveTheirInterfaceOnlyAfterTheWriteTookTheRemoval(): void
+	{
+		$this->seedAutoVip(FALSE, self::bothMarkedVips(), '_vipauto4', '_vipauto6');
+		$downAtWrite = [];
+		$GLOBALS['pfb_test_write_config_hook'] = static function () use (&$downAtWrite): void {
+			$downAtWrite[] = count($GLOBALS['pfb_test_vip_bring_down_calls']);
+		};
+		pfb_global();
+
+		$this->assertTrue(pfb_manage_dnsbl_vip('enabled'), 'the removal was written');
+		$this->assertSame([0], $downAtWrite, 'nothing was taken down before config.xml took the removal');
+		$this->assertSame(['auto4', 'auto6'], array_column($GLOBALS['pfb_test_vip_bring_down_calls'], 'uniqid'), 'both VIPs leave their interface after the write');
+	}
+
+	/**
+	 * Given a DNSBL apply whose sinkhole VIP removal config.xml refuses, Then the VIP stays up and the change stays
+	 * pending, so the next apply retries it.
+	 */
+	public function testARefusedSinkholeVipWriteDuringTheDnsblApplyStaysPending(): void
+	{
+		$this->seedAutoVip(FALSE, [self::markedVip('v4', 'auto4', '172.16.53.1')], '_vipauto4');
+		$marker = "{$this->dir}/pending";
+		$GLOBALS['pfb']['pending_marker'] = $marker;
+		$GLOBALS['pfb_test_write_config_result'] = FALSE;
+		$this->assertFileDoesNotExist($marker, 'before: nothing is pending');
+
+		pfb_create_dnsbl('enabled');
+
+		$this->assertSame([], $GLOBALS['pfb_test_vip_bring_down_calls'], 'the VIP stays on its interface');
+		$this->assertFileExists($marker, 'the refused VIP change stays pending for the next apply');
+	}
+
+	/** The update pass checks the sinkhole VIP write the same way: a refused write leaves the change pending. */
+	public function testTheUpdatePassKeepsARefusedSinkholeVipWritePending(): void
+	{
+		$apply = php_strip_whitespace(__DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc');
+		$this->assertSame(1, preg_match('~if \(!\$pfb_dnsbl_vip_hold\) \{ if \(!pfb_manage_dnsbl_vip\(\$mode\)\) \{ pfb_mark_pending_changes\(\);~', $apply),
+			'the update pass marks a refused sinkhole VIP write pending');
 	}
 
 	public function testNoDemandNeverDeletesAnUnmarkedVipAtTheStoredAddress(): void

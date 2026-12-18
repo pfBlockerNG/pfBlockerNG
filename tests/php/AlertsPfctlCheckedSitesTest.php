@@ -194,7 +194,7 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 		putenv('PFB_TEST_SHOW_ENTRY');
 		rmdir_recursive($this->tmp);
 		unset($GLOBALS['pfb_test_write_config_calls']);
-		unset($GLOBALS['pfb_test_write_config_hook']);
+		unset($GLOBALS['pfb_test_write_config_hook'], $GLOBALS['pfb_test_write_config_result']);
 
 		// issue #1666: restore every $pfb key overridden in setUp() -- otherwise
 		// every later test class inherits $pfb['log'] etc. pointing at the tree
@@ -1478,6 +1478,154 @@ SH
 		$this->assertStringNotContainsString('pfb_unlock(', $remove);
 		$this->assertStringContainsString('header(', $remove);
 		$this->assertStringContainsString('exit;', $remove);
+	}
+
+	// =====================================================================
+	// A refused or failed config write changes no live table
+	// =====================================================================
+
+	/** @return array<string, array{0: mixed}> write_config()'s two refusals */
+	public static function refusedWrites(): array
+	{
+		return ['refused by a rule' => [FALSE], 'config.xml not written' => [-1]];
+	}
+
+	/** @return list<array{0: string, 1: string, 2: string}> every [op, table, entry] row the shim logged, in order */
+	private function logRows(): array
+	{
+		$content = trim((string) @file_get_contents($this->logPath));
+		return $content === '' ? [] : array_map(static fn (string $line): array => explode('|', $line, 3), explode("\n", $content));
+	}
+
+	/**
+	 * Given a blocked host and an Unlock row for it, When Suppress is posted but config.xml refuses the
+	 * write ("Deny Config Write", or -1), Then the Deny table, the suppression file and the Unlock row
+	 * stay as they were, and the page says the host was not suppressed.
+	 */
+	#[DataProvider('refusedWrites')]
+	public function testAddSuppressRefusedWriteLeavesTheTableTheFileAndTheUnlockRowAlone(mixed $refused): void
+	{
+		$ip = '198.51.100.46';
+		$table = 'pfB_Deny_v4';
+		putenv("PFB_TEST_SHOW_ENTRY={$ip}");
+		file_put_contents($GLOBALS['pfb']['ip_unlock'], "{$ip},{$table}\n");
+		$GLOBALS['pfb_test_write_config_result'] = $refused;
+
+		$result = pfb_alerts_ip_action('addsuppress', $ip, $table, '', ['ipsuppression' => ['data' => []]], [$ip => $table]);
+
+		$this->assertStringContainsString('was not suppressed', $result['savemsg']);
+		$this->assertSame([], $this->logRows(), 'a refused write must not touch the live table');
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['supptxt'], 'a refused write must not refresh the suppression file');
+		$this->assertSame("{$ip},{$table}\n", file_get_contents($GLOBALS['pfb']['ip_unlock']), 'the Unlock row stays');
+	}
+
+	/**
+	 * Given a host not in the Permit customlist, When it is whitelisted but config.xml refuses the write,
+	 * Then the live add is undone, the alias file and update flag are untouched, and the page says so.
+	 */
+	#[DataProvider('refusedWrites')]
+	public function testIpWhiteRefusedWriteUndoesTheTableAddAndLeavesTheAliasFile(mixed $refused): void
+	{
+		$table = 'pfB_Whitelist_v4';
+		$GLOBALS['pfb_test_write_config_result'] = $refused;
+
+		$result = pfb_alerts_ip_action('ip_white', '198.51.100.35', $table, '', ['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]], []);
+
+		$this->assertStringContainsString('was not added', $result['savemsg']);
+		$this->assertSame([['add', $table, '198.51.100.35'], ['delete', $table, '198.51.100.35']], $this->logRows(),
+			'the live add is put back once config.xml refused to record it');
+		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['aliasdir']}/{$table}.txt", 'the alias file is written only after a successful write');
+		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['permitdir']}/Whitelist_custom_v4.update");
+	}
+
+	/**
+	 * Given a host the Permit table already held (pfctl tallies the add as 0/1), When the write is refused,
+	 * Then the undo leaves the table alone -- deleting would drop an entry that was there before.
+	 */
+	public function testIpWhiteRefusedWriteKeepsAnEntryTheTableAlreadyHeld(): void
+	{
+		$table = 'pfB_Whitelist_v4';
+		$this->scriptFailure('add', '198.51.100.36', 0, '0/1 addresses added.');
+		$GLOBALS['pfb_test_write_config_result'] = FALSE;
+
+		$result = pfb_alerts_ip_action('ip_white', '198.51.100.36', $table, '', ['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]], []);
+
+		$this->assertStringContainsString('was not added', $result['savemsg']);
+		$this->assertSame([['add', $table, '198.51.100.36']], $this->logRows(), 'no delete for an add that changed nothing');
+	}
+
+	/**
+	 * Given a suppression entry, When it is deleted but config.xml refuses the write, Then the re-add into
+	 * the Deny table is undone, the entry and the suppression file stay, and nothing is reported done.
+	 */
+	#[DataProvider('refusedWrites')]
+	public function testDeleteIpRefusedWriteKeepsTheSuppressionAndUndoesTheReAdd(mixed $refused): void
+	{
+		$GLOBALS['pfb_test_write_config_result'] = $refused;
+		$clists = ['ipsuppression' => ['data' => ['198.51.100.5' => "198.51.100.5\r\n"]]];
+		file_put_contents($GLOBALS['pfb']['supptxt'], "198.51.100.5\n");
+
+		$result = pfb_alerts_oracle_delete_ip("'198.51.100.5'", "'pfB_Deny_v4'", $clists);
+
+		$this->assertFalse($result['pfb_found']);
+		$this->assertStringContainsString('could not be saved', $result['savemsg']);
+		$this->assertArrayHasKey('198.51.100.5', $clists['ipsuppression']['data'], 'the suppression entry is kept');
+		$this->assertSame([['add', 'pfB_Deny_v4', '198.51.100.5'], ['delete', 'pfB_Deny_v4', '198.51.100.5']], $this->logRows());
+		$this->assertSame("198.51.100.5\n", file_get_contents($GLOBALS['pfb']['supptxt']), 'the suppression file is refreshed only after a successful write');
+	}
+
+	/**
+	 * Given a Permit customlist entry, When it is deleted but config.xml refuses the write, Then the live
+	 * delete is undone, the entry stays and the update flag is untouched.
+	 */
+	#[DataProvider('refusedWrites')]
+	public function testDeleteIpWhitelistRefusedWriteKeepsTheEntryAndUndoesTheDelete(mixed $refused): void
+	{
+		$GLOBALS['pfb_test_write_config_result'] = $refused;
+		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
+
+		$result = pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
+
+		$this->assertFalse($result['pfb_found']);
+		$this->assertStringContainsString('could not be saved', $result['savemsg']);
+		$this->assertArrayHasKey('198.51.100.9', $clists['ipwhitelist4']['pfB_Permit_v4']['data'], 'the Permit entry is kept');
+		$this->assertSame([['delete', 'pfB_Permit_v4', '198.51.100.9'], ['add', 'pfB_Permit_v4', '198.51.100.9']], $this->logRows());
+		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['permitdir']}/Permit_custom_v4.update");
+	}
+
+	/**
+	 * Given a Permit entry the live table no longer held (pfctl tallies the delete as 0/1), When the
+	 * write is refused, Then the undo adds nothing: an add would permit a host the table did not permit.
+	 */
+	public function testDeleteIpWhitelistRefusedWriteAddsNothingForADeleteThatChangedNothing(): void
+	{
+		$this->scriptFailure('delete', '198.51.100.9', 0, '0/1 addresses deleted.');
+		$GLOBALS['pfb_test_write_config_result'] = FALSE;
+		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
+
+		$result = pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
+
+		$this->assertFalse($result['pfb_found']);
+		$this->assertSame([['delete', 'pfB_Permit_v4', '198.51.100.9']], $this->logRows(), 'no add for a delete that changed nothing');
+	}
+
+	/**
+	 * Given a refused write whose undo also fails, When the page answers, Then it says the table could
+	 * not be put back and names the remedy: an update pass compares the alias file only and would not
+	 * see the difference, so only a Force Reload restores the table.
+	 */
+	public function testIpWhiteRefusedWriteWithAFailedUndoNamesTheForceReload(): void
+	{
+		$table = 'pfB_Whitelist_v4';
+		$this->scriptFailure('delete', '198.51.100.37');
+		$GLOBALS['pfb_test_write_config_result'] = FALSE;
+
+		$result = pfb_alerts_ip_action('ip_white', '198.51.100.37', $table, '', ['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]], []);
+
+		$this->assertStringContainsString('could not be put back', $result['savemsg']);
+		$this->assertStringContainsString('Force Reload', $result['savemsg']);
+		$this->assertSame([['add', $table, '198.51.100.37'], ['delete', $table, '198.51.100.37']], $this->logRows());
+		$this->assertFalse($this->feedPassLockIsHeld(), 'the lock is released after a failed undo');
 	}
 
 	/** @return string[] the last [op, table, entry] row the shim logged. */
