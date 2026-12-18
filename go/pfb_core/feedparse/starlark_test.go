@@ -172,11 +172,12 @@ func readText(t *testing.T, path string) string {
 }
 
 // A script runs in its own process (#4365), so a builtin that cannot be interrupted (a huge json.decode) is killed at the
-// limit, its memory going with it, instead of holding the daemon past the limit until it returns.
+// limit, its memory going with it, instead of holding the daemon past the limit until it returns. The document is the most
+// json.decode takes (two million items; one of ten million is refused at once).
 func TestStarPreScriptBuiltinIsKilledAtTheLimit(t *testing.T) {
-	slow := "def transform(text, family):\n    return json.decode(\"[\" + \"1,\" * 10000000 + \"1]\")\n"
+	slow := "def transform(text, family):\n    return json.decode(\"[\" + \"1,\" * 1999999 + \"1]\")\n"
 	old := preScriptTimeout
-	preScriptTimeout = 100 * time.Millisecond
+	preScriptTimeout = 30 * time.Millisecond
 	t.Cleanup(func() { preScriptTimeout = old })
 
 	dir, norm, staged := starFixture(t, "x\n", map[string]string{"ip_pre_slow.star": slow})

@@ -5,7 +5,8 @@ there: the strict runner (``internal/process``: a pre-script's attached descenda
 the leader keeps its TERM grace, and Core's death cleans the transient group), the feed pre-script cases built on
 it, the hooks' survivor runner (only the hook's own process is signalled; a child it started outlives it), and the
 Update's apply program hosted independently (its exit status, its result descriptor, and a child it leaves running), and
-the Outpost's jobs. One case is of a socket, not a process: a UDP bind beside a wildcard holder.
+the Outpost's jobs, and the Starlark child's input, JSON and memory ceilings. One case is of a socket, not a process:
+a UDP bind beside a wildcard holder.
 
 DESELECTED from the default ``python -m pytest``. Run it on the pool::
 
@@ -98,6 +99,18 @@ CASES: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
     # issue #4740: a UDP bind of one address beside a wildcard holder of the port; the test skips itself on Linux.
     "dnslisten": ("../internal/dnslisten", ("TestPlainDNSBindsASpecificAddressBesideAWildcardHolder",)),
+    # The Starlark child's ceilings (input 128 MiB, json.decode's bounds, 2 GiB of memory). A data-segment limit did
+    # not stop a Go child on FreeBSD, so the child ends itself, and the box says whether that holds. The 2 GiB ceiling
+    # is not tried there (a 4.8 GB script would take the box's memory); the mechanism is, at 384 MiB, a step at a time.
+    "starscript-ceilings": (
+        "./feedparse",
+        (
+            "TestTheChildStopsAScriptThatGrowsPastItsMemoryCeilingAStepAtATime",
+            "TestAScriptsInputOverTheCeilingIsRefused",
+            "TestJSONDecodeRefusesMoreContainersAndItemsThanARealDocumentHas",
+            "TestA20MiBFeedOfAddressesRunsUnderTheDefaultCeilings",
+        ),
+    ),
     # FreeBSD /dev/fd paths do not report descriptor types; this case checks the actual files.
     "fstat": ("./update", ("TestTheProgramReceivesFourRegularFilesByFstatAndReportsItsResult",)),
 }
