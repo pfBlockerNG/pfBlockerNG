@@ -104,6 +104,65 @@ function pfb_geoip_refresh_navigation(string $output_root = '/usr/local/www/pfbl
 	return $success;
 }
 
+// Escape text for a double-quoted PHP string literal in a generated page.
+function pfb_geoip_php_dq(string $s): string {
+	return addcslashes($s, '\\"$');
+}
+
+// One drop-down entry as sort key + PHP source: the key ends at the first pipe, so pipes are
+// dropped from the name; the name and ISO code are escaped for the literal they land in.
+function pfb_geoip_option_entry(string $country, string $isocode, int $total): string {
+	$country = pfb_geoip_php_dq(str_replace('|', '', $country));
+	$isocode = pfb_geoip_php_dq($isocode);
+	return "{$country}|\"{$isocode}\" => \"{$country} {$isocode} ({$total})\"";
+}
+
+// One GeoLite2 Locations row as ['id', 'continent', 'continent_en', 'iso', 'name'], or NULL when
+// a field is empty or has the wrong shape. The English continent comes from the fixed code map,
+// never from the file, so it is safe to use as a file name; the two names are stored on one line.
+function pfb_geoip_location_row(array $cc): ?array {
+	static $continents = array(
+		'AF' => 'Africa', 'AN' => 'Antarctica', 'AS' => 'Asia', 'EU' => 'Europe',
+		'NA' => 'North_America', 'OC' => 'Oceania', 'SA' => 'South_America'
+	);
+	for ($i = 0; $i < 6; $i++) {
+		if (empty($cc[$i])) {
+			return NULL;
+		}
+	}
+	if (!preg_match('/^[0-9]+\z/', $cc[0]) || !isset($continents[$cc[2]]) || !preg_match('/^[A-Z]{2}\z/', $cc[4])) {
+		return NULL;
+	}
+	$continent = trim(preg_replace('/[\x00-\x1F\x7F]/', ' ', $cc[3]));
+	$name = trim(preg_replace('/[\x00-\x1F\x7F]/', ' ', $cc[5]));
+	if ($continent === '' || $name === '') {
+		return NULL;
+	}
+	return array('id' => $cc[0], 'continent' => $continent, 'continent_en' => $continents[$cc[2]],
+		'iso' => $cc[4], 'name' => $name);
+}
+
+// A GeoLite2 Blocks row is usable when it has all six columns, a network that is an address of the
+// file's family ($type '4' or '6'), and only digits (or nothing) in the three geoname id columns.
+function pfb_geoip_block_row_ok(array $cc, string $type): bool {
+	if (count($cc) < 6) {
+		return FALSE;
+	}
+	// Real rows are always address/prefix: no bare address, no trailing whitespace or line break.
+	if (!preg_match('~\A[0-9A-Fa-f:.]+/[0-9]{1,3}\z~', $cc[0])) {
+		return FALSE;
+	}
+	if (!($type == '4' ? validate_ipv4($cc[0]) : validate_ipv6($cc[0]))) {
+		return FALSE;
+	}
+	foreach (array(1, 2, 3) as $i) {
+		if (!preg_match('/^[0-9]*\z/', $cc[$i])) {
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+
 // Function to process Continent txt files and create Country ISO files and to Generate GUI PHP files.
 function pfblockerng_get_countries($output_root = '/usr/local/www/pfblockerng') {
 	global $g, $pfb;
@@ -133,7 +192,11 @@ function pfblockerng_get_countries($output_root = '/usr/local/www/pfblockerng') 
 	$roptions4 = array();
 
 	foreach ($geoip_files as $cont => $file) {
-		$continent = $continent_en = '';
+		// The page name is the fixed continent key, never text read back from a data file.
+		$continent = '';
+		$continent_en = str_replace(' ', '_', $cont);
+		// A continent skipped for lack of a header must not hand its entries to the next page.
+		$coptions4 = $coptions6 = array();
 
 		// issue #1507: $ftotal4/$ftotal6 are assigned only when a continent has
 		// data -- reset per continent so a data-less one renders 0, not the
@@ -177,13 +240,13 @@ function pfblockerng_get_countries($output_root = '/usr/local/www/pfblockerng') 
 					$line = trim($line);
 					if (str_starts_with($line, '#')) {
 						if ($pfb['complete']) {
-							if (file_exists("{$pfb['ccdir']}/{$isocode}_v{$type}.txt")) {
+							if (!empty(pfb_filter($isocode, PFB_FILTER_WORD, 'php')) && file_exists("{$pfb['ccdir']}/{$isocode}_v{$type}.txt")) {
 
-								${'coptions' . $type}[] = "{$country}|\"{$isocode}\" => \"{$country} {$isocode} ({$total})\"";
+								${'coptions' . $type}[] = pfb_geoip_option_entry($country, $isocode, $total);
 
 								// Only collect IPv4 for Reputation Tab
 								if ($type == '4' && strpos($isocode, '_rep') === FALSE) {
-									$roptions4[] = "{$country}|\"{$isocode}\" => \"{$country} {$isocode} ({$total})\"";
+									$roptions4[] = pfb_geoip_option_entry($country, $isocode, $total);
 								}
 							}
 
@@ -192,26 +255,23 @@ function pfblockerng_get_countries($output_root = '/usr/local/www/pfblockerng') 
 							$pfb['complete'] = FALSE;
 						}
 
-						if (strpos($line, 'Continent IPv') !== FALSE) {
+						if (str_starts_with($line, '# Continent IPv')) {
 							$continent = trim(str_replace(':', '', strstr($line, ':', FALSE)));
 						}
-						if (strpos($line, 'Continent en:') !== FALSE) {
-							$continent_en = trim(str_replace(':', '', strstr($line, ':', FALSE)));
+						if (str_starts_with($line, '# Country: ')) {
+							$country = substr($line, strlen('# Country: '));
 						}
-						if (strpos($line, 'Country: ') !== FALSE) {
-							$country = str_replace('# Country: ', '', $line);
-						}
-						if (strpos($line, 'ISO Code: ') !== FALSE) {
-							$isocode = str_replace('# ISO Code: ', '', $line);
+						if (str_starts_with($line, '# ISO Code: ')) {
+							$isocode = substr($line, strlen('# ISO Code: '));
 
 							// Remove previous ISO file
-							if ($cont != 'Top Spammers') {
+							if ($cont != 'Top Spammers' && !empty(pfb_filter($isocode, PFB_FILTER_WORD, 'php'))) {
 								unlink_if_exists("{$pfb['ccdir']}/{$isocode}_v{$type}.txt");
 							}
 						}
 
 						// Create placeholder for null ISO Data or 'undefined ISO Represented'
-						if (strpos($line, 'Total Networks: 0') !== FALSE || strpos($line, 'Total Networks: NA') !== FALSE) {
+						if (str_starts_with($line, '# Total Networks: 0') || str_starts_with($line, '# Total Networks: NA')) {
 							if (!empty(pfb_filter($isocode, PFB_FILTER_WORD, 'php'))) {
 									$output_ok = @file_put_contents("{$pfb['ccdir']}/{$isocode}_v{$type}.txt", '', LOCK_EX) !== FALSE
 										&& $output_ok;
@@ -241,16 +301,16 @@ function pfblockerng_get_countries($output_root = '/usr/local/www/pfblockerng') 
 					if ($linenum == $lastline) {
 						if (!empty(pfb_filter($isocode, PFB_FILTER_WORD, 'php'))) {
 							// Create placeholder for null ISO Data or 'undefined ISO Represented'
-							if (strpos($line, 'Total Networks: 0') !== FALSE || strpos($line, 'Total Networks: NA') !== FALSE) {
+							if (str_starts_with($line, '# Total Networks: 0') || str_starts_with($line, '# Total Networks: NA')) {
 								$output_ok = @file_put_contents("{$pfb['ccdir']}/{$isocode}_v{$type}.txt", '', LOCK_EX) !== FALSE
 									&& $output_ok;
 							}
 
 							if (file_exists("{$pfb['ccdir']}/{$isocode}_v{$type}.txt")) {
-								${'coptions' . $type}[] = "{$country}|\"{$isocode}\" => \"{$country} {$isocode} ({$total})\"";
+								${'coptions' . $type}[] = pfb_geoip_option_entry($country, $isocode, $total);
 
 								if ($type == '4' && strpos($isocode, '_rep') === FALSE) {
-									$roptions4[] = "{$country}|\"{$isocode}\" => \"{$country} {$isocode} ({$total})\"";
+									$roptions4[] = pfb_geoip_option_entry($country, $isocode, $total);
 								}
 							}
 						}
@@ -306,6 +366,8 @@ function pfblockerng_get_countries($output_root = '/usr/local/www/pfblockerng') 
 		$options4 ??= ''; // @phpstan-ignore nullCoalesce.variable (dynamic ${'options4'} unset at the previous continent's tail is invisible to PHPStan)
 		$options6 ??= ''; // @phpstan-ignore nullCoalesce.variable (dynamic ${'options6'} unset at the previous continent's tail is invisible to PHPStan)
 
+		$continent_dq = pfb_geoip_php_dq($continent);
+
 		// #3066: this body must start at the "/*" -- prepending ANY line to it
 		// (observed with tree-sitter-php 0.24.1, the grammar code-graph extraction
 		// parses with) makes the grammar emit ERROR nodes here and drop the rest of
@@ -340,7 +402,7 @@ require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
 global \$pfb;
 pfb_global();
 
-\$continent			= "{$continent}";	// Continent name (Locale specific)
+\$continent			= "{$continent_dq}";	// Continent name (Locale specific)
 \$continent_en			= "{$continent_en}";	// Continent name (English)
 \$options_countries4		= array({$options4});
 \$options_countries6		= array({$options6});
@@ -814,7 +876,7 @@ events.push(function() {
 
 EOF;
 		// Update each Continent PHP file.
-		if (!empty(pfb_filter($continent_en, PFB_FILTER_WORD, 'php'))) {
+		if (!pfb_is_empty($continent)) {
 			$output_ok = @file_put_contents(
 				"{$output_root}/pfblockerng_{$continent_en}.php", $php_data, LOCK_EX
 			) !== FALSE && $output_ok;

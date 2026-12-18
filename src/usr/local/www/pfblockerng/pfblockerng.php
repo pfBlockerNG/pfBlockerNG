@@ -761,6 +761,7 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 			'IT', 'KR', 'PL', 'ES', 'VN', 'AR', 'CO', 'TW', 'MX', 'CL') );
 
 	// Read GeoLite2 database and create array by geoname_ids
+	$skipped_rows = 0;
 	if (($handle = @fopen("{$maxmind_cont}", 'r')) !== FALSE) {
 		while (($cc = @fgetcsv($handle)) !== FALSE) {
 
@@ -772,24 +773,20 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 				geoname_id,locale_code,continent_code,continent_name,country_iso_code,country_name
 				49518,en,AF,Africa,RW,Rwanda	*/
 
-			if (!empty($cc[0]) && !empty($cc[1]) && !empty($cc[2]) && !empty($cc[3]) && !empty($cc[4]) && !empty($cc[5])) {
-				$pfb_geoip['country'][$cc[0]] = array('id' => $cc[0], 'continent' => $cc[3], 'name' => $cc[5], 'iso' => array("{$cc[4]}"));
-
-				// Collect English Continent name for filenames only
-				if ($cc[1] != 'en') {
-					$geoip_en	= escapeshellarg(str_replace("Locations-{$pfb['maxmind_locale']}", 'Locations-en', $maxmind_cont));
-					$cc_2		= escapeshellarg(",en,{$cc[2]}");
-					$continent_en	= exec("{$pfb['grep']} -m1 {$cc_2} {$geoip_en} | {$pfb['cut']} -d',' -f4");
-				} else {
-					$continent_en	= "{$cc[3]}";
+			// Rows without an ISO code are skipped silently (MaxMind's continent-only rows);
+			// any other row that is incomplete or fails the shape checks is skipped and counted.
+			if (!empty($cc[4])) {
+				$row = pfb_geoip_location_row($cc);
+				if ($row === NULL) {
+					$skipped_rows++;
+					continue;
 				}
-				$continent_en = str_replace(array(' ', '"'), array('_', ''), $continent_en);
-				$pfb_geoip['country'][$cc[0]]['continent_en'] = "{$continent_en}";
+				$pfb_geoip['country'][$row['id']] = array('iso' => array($row['iso'])) + $row;
 
 				// Collect data for TOP 20 tab
-				if (isset($top_20[$cc[4]])) {
-					$top20 = 'A' . str_pad($top_20[$cc[4]], 5, '0', STR_PAD_LEFT);
-					$pfb_geoip['country'][$top20] = array('name' => $cc[5], 'iso' => $cc[4], 'id' => $cc[0]);
+				if (isset($top_20[$row['iso']])) {
+					$top20 = 'A' . str_pad($top_20[$row['iso']], 5, '0', STR_PAD_LEFT);
+					$pfb_geoip['country'][$top20] = array('name' => $row['name'], 'iso' => $row['iso'], 'id' => $row['id']);
 				}
 			}
 		}
@@ -799,6 +796,9 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 		}
 		if ($handle) {
 			@fclose($handle);
+		}
+		if ($skipped_rows > 0) {
+			pfb_logger(" Skipped {$skipped_rows} invalid rows in " . basename($maxmind_cont) . "\n", 4);
 		}
 	}
 	else {
@@ -1108,6 +1108,7 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 		$geoip_dup = 0;		// Count of Geoname_ids which have both a different 'Registered and Represented' geoname_id
 
 		$maxmind_cc = "{$pfb['geoipshare']}/GeoLite2-Country-Blocks-IPv{$type}.csv";
+		$skipped_rows = 0;
 		if (($handle = @fopen("{$maxmind_cc}", 'r')) !== FALSE) {
 			while (($cc = @fgetcsv($handle)) !== FALSE) {
 
@@ -1116,6 +1117,11 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 					1.0.0.0/24,2077456,2077456,,0,0		*/
 
 				if ($cc[0] == 'network') {
+					continue;
+				}
+
+				if (!pfb_geoip_block_row_ok($cc, (string) $type)) {
+					$skipped_rows++;
 					continue;
 				}
 
@@ -1206,6 +1212,10 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 				if (!empty($iso) && !empty($cc[0]) && !empty(pfb_filter($iso, PFB_FILTER_WORD, 'php'))) {
 					@file_put_contents("{$pfb['ccdir_tmp']}/{$iso}_v{$type}.txt", "{$cc[0]}\n", FILE_APPEND | LOCK_EX);
 				}
+			}
+
+			if ($skipped_rows > 0) {
+				pfb_logger(" Skipped {$skipped_rows} invalid rows in " . basename($maxmind_cc) . "\n", 4);
 			}
 
 			// For IPv4 - Add A1 & A2 placeholders for any Countries that MaxMind has not listed any data

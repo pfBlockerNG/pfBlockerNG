@@ -8476,7 +8476,7 @@ function pfb_geoip_extract_tar_to_share(
 	    static function (string $staged) use ($file_dwn_esc, $tar_bin, &$output, &$retval): int {
 		exec(pfb_extract_cmd("{$tar_bin} -xf {$file_dwn_esc} " . PFB_TAR_EXTRACT_FLAGS . " --strip=1 -C " . escapeshellarg($staged) . " >/dev/null 2>&1"), $output, $retval);
 		return $retval;
-	})) {
+	}, TRUE)) {
 		unlink_if_exists($file_download);
 		pfb_logger("\n[pfb_download] geoip " . pfb_stage_publish_failure_note($retval), 2);
 		return PfbDownloadResult::failure();
@@ -8679,7 +8679,7 @@ function pfb_stage_publish_dir(string $target, callable $extract): bool {
  *
  * @param callable(string):int $extract
  */
-function pfb_stage_publish_dir_merge(string $target, callable $extract): bool {
+function pfb_stage_publish_dir_merge(string $target, callable $extract, bool $files_only = FALSE): bool {
 	if (!is_dir($target) || is_link($target)) {
 		return FALSE;
 	}
@@ -8699,8 +8699,9 @@ function pfb_stage_publish_dir_merge(string $target, callable $extract): bool {
 		return FALSE;
 	}
 	$published = pfb_download_extraction_succeeded((int) $extract($staged)) &&
-		pfb_stage_publish_dir_merge_swap($staged, $target);
-	rmdir_recursive($staged);
+		pfb_stage_publish_dir_merge_swap($staged, $target, $files_only);
+	// Removes any entry type, so a refused tree holding a pipe is still cleaned up.
+	pfb_stage_publish_dir_remove($staged);
 	return $published;
 }
 
@@ -8712,12 +8713,26 @@ function pfb_stage_publish_dir_merge(string $target, callable $extract): bool {
  * That refusal is also what stops a feed member named like $pfb['ccdir'] from
  * taking the published country-code generation with it.
  */
-function pfb_stage_publish_dir_merge_swap(string $staged, string $target): bool {
+function pfb_stage_publish_dir_merge_swap(string $staged, string $target, bool $files_only = FALSE): bool {
 	$entries = @scandir($staged);
 	if ($entries === FALSE) {
 		return FALSE;
 	}
 	$entries = array_values(array_diff($entries, array('.', '..')));
+	// Only plain files and directories are published: a link or special file in
+	// the staged tree refuses the whole publication before anything moves. With
+	// $files_only (the GeoIP arms) a directory member is refused too.
+	try {
+		foreach (new RecursiveIteratorIterator(
+			new RecursiveDirectoryIterator($staged, FilesystemIterator::SKIP_DOTS),
+			RecursiveIteratorIterator::SELF_FIRST) as $member) {
+			if ($member->isLink() || (!$member->isFile() && !$member->isDir()) || ($files_only && $member->isDir())) {
+				return FALSE;
+			}
+		}
+	} catch (UnexpectedValueException) {
+		return FALSE;
+	}
 	foreach ($entries as $entry) {
 		$live = "{$target}/{$entry}";
 		$live_exists = file_exists($live) || is_link($live);
@@ -22465,6 +22480,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 				return PfbDownloadResult::failure();
 			}
 
+			unlink_if_exists("{$file_download}");	// a link left at the scratch path is replaced, never written through
 			if (($fhandle = @fopen("{$file_download}", 'w')) !== FALSE) {
 				if (!($ch = curl_init("{$list_download}"))) {
 					$log = "\nFailed to create cURL resource... Exiting...\n";
@@ -23136,7 +23152,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					    static function (string $staged) use ($file_dwn_esc, $tar_bin, &$output, &$retval): int {
 						exec(pfb_extract_cmd("{$tar_bin} -xf {$file_dwn_esc} " . PFB_TAR_EXTRACT_FLAGS . " --strip=1 -C " . escapeshellarg($staged) . " >/dev/null 2>&1"), $output, $retval);
 						return $retval;
-					})) {
+					}, TRUE)) {
 						pfb_logger("\n[pfb_download] {$type} zip " . pfb_stage_publish_failure_note($retval), 2);
 						unlink_if_exists($file_download);
 						return PfbDownloadResult::failure();
