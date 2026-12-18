@@ -2,6 +2,10 @@
 
 Issue: [#3522](https://github.com/pfBlockerNG/pfBlockerNG/issues/3522)
 
+This file describes pfSense's export. Core's `GetMetrics` (issue #4974, [core-api-protocol.md](../misc/core-api-protocol.md#getmetrics))
+is a second source of the same series, for a platform without the PHP job. See [Core's GetMetrics](#cores-getmetrics) for the
+differences.
+
 ## Goal
 
 Operators who run Prometheus can graph and alert on pfBlockerNG: block rates, table
@@ -220,6 +224,19 @@ Semantics operators rely on:
 - A DNSBL group with more than one row in `pfb_py_dnsbl.sqlite` yields one sample per
   family: the last row wins. A repeated label set makes the whole file invalid, and
   summing would double count `entries`.
+
+### Core's GetMetrics
+
+`pfb_metrics_render()` and Core's renderer (`go/pfb_core/metrics`) run one fixture, `tests/core/fixtures/metrics_render.json`: a family,
+a label or a HELP text changes in both, with the fixture. Core's sources are in
+[core-api-protocol.md](../misc/core-api-protocol.md#getmetrics). The data differ from pfSense's in these points:
+
+- `pfblockerng_ip_table_entries` counts what Core published. pfSense reads the loaded tables, so the two differ until an apply ran.
+- `pfblockerng_ip_rule_packets_total` has no CrowdSec table; `fw_bouncer_dropped_packets` counts those.
+- `pfblockerng_feed_last_success_timestamp_seconds` leaves out feeds that are disabled, renamed or removed.
+- `pfblockerng_feed_failing` also has `stage="fetch"`, a resource the apply could not read. It has no `dnsbl` entry of pfSense's own apply.
+- The update times count an Update that found nothing due. pfSense counts an Update only when its apply runs.
+- A client grant that changed while the answer was made leaves the client labels out. pfSense's job publishes nothing then.
 
 ### Error handling
 
