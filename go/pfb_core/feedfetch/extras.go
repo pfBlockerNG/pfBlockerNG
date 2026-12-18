@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 )
 
 // The Extras (#3978): the translation of the former PHP pfblockerng_download_extras() and the Extras branches of the former PHP pfb_download(), held
@@ -229,11 +231,17 @@ var extrasExtraction = map[string]string{
 	"blacklist":  "blacklist extraction failed (tar exit %d)",
 }
 
-// extractRefused is the refusal for an extraction err ended, found in detail: a database the row cannot take, a member
-// that leaves its folder, a TOP1M archive that is not one list, else the former PHP pfb_download()'s text for what was extracted (an
-// Extra's name in extrasExtraction, or a MIME type). A Blacklist archive with no category reads as PHP's: tar exit 0.
+// maxMemberDetail bounds a refused member name in the log detail.
+const maxMemberDetail = 128
+
+// extractRefused is the refusal for an extraction err ended, found in detail: a GeoIP member MaxMind does not ship (which
+// names itself), a database the row cannot take, a member that leaves its folder, a TOP1M archive that is not one list,
+// else the former PHP pfb_download()'s text for what was extracted (an Extra's name in extrasExtraction, or a MIME type). A Blacklist archive with no category reads as PHP's: tar exit 0.
 func extractRefused(what string, err error, detail string) Result {
+	var foreign foreignMember
 	switch {
+	case errors.As(err, &foreign):
+		return refused("member", "foreign_member", output.OneLine(string(foreign), maxMemberDetail))
 	case errors.Is(err, errNotADatabase):
 		return refused("structural", "not_a_maxmind_db", detail)
 	case errors.Is(err, errNoDatabase):

@@ -17,7 +17,7 @@ import (
 // and its members are published into the share by mergeIntoDir (pfb_geoip_extract_tar_to_share); a zip of more than one
 // member does the same inside target (pfb_stage_publish_dir_merge), which only the CSV row, whose target is the share,
 // accepts. A zip of one member is published whole over target. Every member name is checked before
-// anything is written (ADR-46). Any other accepted body is renamed over target. On a database row a body, or the
+// anything is written (ADR-46), and only plain files under MaxMind's names reach the share (maxMindMembers). Any other accepted body is renamed over target. On a database row a body, or the
 // archive's member of that name, must be a MaxMind DB (owner, #4058).
 func (f *Fetcher) publishGeoIP(ctx context.Context, mime, raw, share, target string) Result {
 	switch mime {
@@ -27,7 +27,7 @@ func (f *Fetcher) publishGeoIP(ctx context.Context, mime, raw, share, target str
 			return *r
 		}
 		return published(archiveMerge(raw), share, "geoip", filepath.Base(raw), func(dir string) error {
-			return checkedDatabases(dir, target, f.extractTarStripped(ctx, mime, raw, dir))
+			return checkedDatabases(dir, target, maxMindMembers(dir, databaseMemberNames, f.extractTarStripped(ctx, mime, raw, dir)))
 		})
 	case mimeZip:
 		names, ok := zipNames(raw)
@@ -36,7 +36,7 @@ func (f *Fetcher) publishGeoIP(ctx context.Context, mime, raw, share, target str
 				return *r
 			}
 			return published(archiveMerge(raw), target, "geoip zip", filepath.Base(raw), func(dir string) error {
-				return checkedDatabases(dir, target, f.extractZipStripped(ctx, raw, dir))
+				return checkedDatabases(dir, target, maxMindMembers(dir, csvMemberNames, f.extractZipStripped(ctx, raw, dir)))
 			})
 		}
 		// tar -xOf of the zip: every member's bytes, published whole over target (a directory refuses it).
@@ -418,6 +418,52 @@ func entryLink(target, to, name string) bool {
 	}
 	_, ours := generationOf(link, gen)
 	return ours
+}
+
+// databaseMemberNames and csvMemberNames are the names MaxMind ships at the top of each GeoLite2 Country archive once its
+// dated folder is stripped: the database tar.gz and the CSV zip. Each download takes only its own names, so a CSV in the
+// database archive (or the database in the CSV one) cannot replace a file the other download owns. README.txt is listed
+// although neither archive ships it today. A listed name may be missing; no other name may be present.
+var (
+	databaseMemberNames = memberNames("COPYRIGHT.txt", "LICENSE.txt", "README.txt", "GeoLite2-Country.mmdb")
+	csvMemberNames      = memberNames("COPYRIGHT.txt", "LICENSE.txt", "README.txt",
+		"GeoLite2-Country-Blocks-IPv4.csv", "GeoLite2-Country-Blocks-IPv6.csv",
+		"GeoLite2-Country-Locations-de.csv", "GeoLite2-Country-Locations-en.csv",
+		"GeoLite2-Country-Locations-es.csv", "GeoLite2-Country-Locations-fr.csv",
+		"GeoLite2-Country-Locations-ja.csv", "GeoLite2-Country-Locations-pt-BR.csv",
+		"GeoLite2-Country-Locations-ru.csv", "GeoLite2-Country-Locations-zh-CN.csv")
+)
+
+func memberNames(names ...string) map[string]bool {
+	set := make(map[string]bool, len(names))
+	for _, n := range names {
+		set[n] = true
+	}
+	return set
+}
+
+// foreignMember is an extracted top-level entry that is not a plain file under a name its archive allows.
+type foreignMember string
+
+func (m foreignMember) Error() string { return "archive member MaxMind does not ship: " + string(m) }
+
+// maxMindMembers refuses an extraction (err already nil) whose top level holds anything but plain files under MaxMind's
+// names. The share also holds IPinfo's ASN files and other downloads' scratch and change-check files, so a foreign
+// name, or a folder at any name, would replace or block them.
+func maxMindMembers(dir string, allowed map[string]bool, err error) error {
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !allowed[e.Name()] {
+			return foreignMember(e.Name())
+		}
+	}
+	return nil
 }
 
 // checkedDatabases refuses an extraction (err already nil) that holds a database file without the MaxMind DB marker, or,
