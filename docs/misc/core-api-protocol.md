@@ -482,7 +482,8 @@ pfb-core --check-settings [--current-settings PATH] < document
 
 The DNSBL resolver settings pfB-DNS serves. Issue #4303: pfB-DNS runs in Core's process, so it reads this projection and
 `policy/dnsbl` from Core's settings at start and takes a change at `SettingsChanged` or once an Update is done, as one new
-generation over the DNSBL snapshot it serves (after the reply, which never waits for the gateway; settings that did not change
+generation over the DNSBL snapshot it serves, except that what the snapshot records (TLD Allow, `pslAllowPrivate`, the `idn*`
+fields, `cnameValidation`) takes effect with the next Update's snapshot (after the reply, which never waits for the gateway; settings that did not change
 keep what DNSBL control commands changed at runtime); nothing writes `pfb_unbound.ini`. The field list with registry keys is on [#3842](https://github.com/pfBlockerNG/pfBlockerNG/issues/3842#issuecomment-6834529521).
 
 | Field | Type, default |

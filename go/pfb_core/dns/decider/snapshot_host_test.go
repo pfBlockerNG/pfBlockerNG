@@ -39,7 +39,7 @@ func writeBlocking(t *testing.T, path string, names ...string) {
 	}
 }
 
-// answers is the A addresses f answers name with; a forwarded query gets forwardedA.
+// answers is the A addresses f answers name with; a forwarded query gets forwardedA, for alias.com through a CNAME to ads.org.
 func answers(t *testing.T, f *Frontend, name string) []netip.Addr {
 	t.Helper()
 	q := dnsmessage.Message{Header: dnsmessage.Header{ID: 1, RecursionDesired: true},
@@ -56,6 +56,11 @@ func answers(t *testing.T, f *Frontend, name string) []netip.Addr {
 		m.Response = true
 		m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: m.Questions[0].Name, Type: dnsmessage.TypeA,
 			Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.AResource{A: forwardedA.As4()}}}
+		if target := dnsmessage.MustNewName("ads.org."); m.Questions[0].Name.String() == "alias.com." {
+			m.Answers[0].Header.Name = target
+			m.Answers = append([]dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: m.Questions[0].Name, Type: dnsmessage.TypeCNAME,
+				Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.CNAMEResource{CNAME: target}}}, m.Answers...)
+		}
 		b, _ := m.Pack()
 		return b
 	}

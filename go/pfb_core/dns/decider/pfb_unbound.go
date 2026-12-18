@@ -445,9 +445,10 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 		warnIfLegacyControlEnabled(set.pythonControlLegacy)
 	}
 	*pfb = *set
-	o.set = pfb
 
-	o.base.tldAllowBuilt = &fileTLDAllow{} // until a snapshot loads, no Update has applied TLD Allow (issue #4806)
+	// Until a snapshot loads, no Update has applied what the file records, so the defaults, all off, are served (issues #4806, #4828).
+	defaults := newModuleSettings("")
+	o.base.recordSettings(&defaults)
 	if pfb.pythonEnable {
 		if lerr := m.loadBase(o); lerr != nil {
 			o.base.dnsblUnbuilt = "No DNSBL snapshot -- DNSBL not loaded: " + lerr.Error()
@@ -481,6 +482,8 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 	// operate(). The group epochs are read from the DNSBL database when it is composed (_db_group_epochs): the counter
 	// authority a query takes from its snapshot.
 	m.decisionDB = newLruCache[*decision](intOf(pfb.decisiondbMax))
+	saved := *pfb // what the settings say, apart from m.pfb, which gets what is served below
+	o.set = &saved
 	m.rebuildAndSwap(func() (*snapshot, error) { return m.compose(o, false), nil })
 	m.pfb = *m.snapshot.Load().settings
 	m.dbCapturePrivacyEpochs()

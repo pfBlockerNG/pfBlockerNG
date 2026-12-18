@@ -46,7 +46,7 @@ import pytest
 from tests.test_issue3222_soa_wire import rr_has_type
 
 from . import helpers as h
-from .conftest import SmokeVM
+from .conftest import SmokeVM, _StubDnsServer
 from .test_smoke_dnsbl_policy_default_override import _group_php, _hermetic_probe
 from .test_smoke_matrix import _header_counts, _raw_dig, _raw_drill
 from .test_smoke_matrix import deployed_vm as deployed_vm
@@ -272,28 +272,29 @@ def _set_global_mechanism(vm: SmokeVM, *, mode: str, mechanism: str, timeout: fl
         raise RuntimeError(f"_set_global_mechanism failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
 
 
-def _save_tld_selection(vm: SmokeVM, tld: str, timeout: float = 60.0) -> None:
-    """Save ``tld`` as TLD Allow's only TLD, tell Core as a page save does, and return once pfB-DNS took that save.
+def _save_without_update(vm: SmokeVM, settings: dict[str, str], timeout: float = 60.0) -> None:
+    """Save the DNSBL ``settings``, tell Core as a page save does, and return once pfB-DNS took that save.
 
     Core answers ``SettingsChanged`` before its worker hands the settings to pfB-DNS, and no Update runs to wait for.
     The same save puts a fresh name on the noAAAA list, which pfB-DNS applies at once: once its AAAA answer goes empty,
-    pfB-DNS holds every setting of the save, the TLD selection included.
+    pfB-DNS holds every setting of the save.
     """
-    marker = h.unique_domain("tldallowsaved")
+    marker = h.unique_domain("saved")
     before = h.dns_probe(vm, marker, "AAAA")
     assert before.records, f"before-state: {marker} AAAA must carry the stub's record, got {before}"
+    assignments = "".join(f"$s[{h._php_str(key)}] = {h._php_str(value)};\n" for key, value in settings.items())
     snippet = (
         f"$s = config_get_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, array());\n"
-        f"$s['tld_allow_gtld'] = {h._php_str(tld)};\n"
+        f"{assignments}"
         "$s['pfb_noaaaa'] = 'on';\n"
         f"$s['pfb_noaaaa_list'] = {h._php_str(h._b64_textarea([marker]))};\n"
         f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, $s);\n"
-        "write_config('pfBlockerNG smoke: issue-4806 TLD Allow selection saved');\n"
+        "write_config('pfBlockerNG smoke: DNSBL settings saved without an Update');\n"
         "echo 'OK';"
     )
     result = h.php_eval(vm, snippet, timeout=timeout)
     if result.returncode != 0 or "OK" not in result.stdout:
-        raise RuntimeError(f"_save_tld_selection failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
+        raise RuntimeError(f"_save_without_update failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
     h.tell_core_the_settings_changed(vm)
     h.dns_probe_until(vm, marker, lambda a: a.rcode == "NOERROR" and not a.records, "AAAA", timeout=timeout)
 
@@ -448,7 +449,7 @@ def test_dnsbl_builtin_mechanism_tld_allow(deployed_vm: SmokeVM, client_vm: Smok
         with _hermetic_probe():
             _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 2, "null")
 
-        _save_tld_selection(deployed_vm, "net")
+        _save_without_update(deployed_vm, {"tld_allow_gtld": "net"})
         with _hermetic_probe():
             _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 2, "null")
             kept, answer = _probe_row(client_vm, deployed_vm, f"pfballow-{uuid.uuid4().hex}.com", "null")
@@ -474,8 +475,10 @@ def test_dnsbl_builtin_mechanism_tld_allow(deployed_vm: SmokeVM, client_vm: Smok
 
 
 @pytest.mark.smoke
-@pytest.mark.timeout(300)  # 4 restart-class updatednsbl reloads + 1 row x 4 phases, collected + asserted once each.
-def test_dnsbl_builtin_mechanism_confusable_idn(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
+@pytest.mark.timeout(375)  # 5 restart-class updatednsbl reloads + 1 row x 5 phases, collected + asserted once each.
+def test_dnsbl_builtin_mechanism_confusable_idn(
+    deployed_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer
+) -> None:
     """Issue #3291: the Confusable-IDN homoglyph BLOCK also tracks the shared
     mechanism — a distinct code path from All-IDN's blunt "every xn-- blocks"
     gate (``idn_mode_decision``): Confusable runs the TR39 analyzer
@@ -483,11 +486,15 @@ def test_dnsbl_builtin_mechanism_confusable_idn(deployed_vm: SmokeVM, client_vm:
     per-label severity is malicious (or escalated), attributing to
     ``IDN_FEED_MALICIOUS``/``IDN_GROUP_MALICIOUS`` rather than the blunt "IDN"
     feed/group All-IDN uses.
+
+    Issue #4828: last, IDN Blocking is saved off and CNAME Validation on. The homoglyph stays blocked and a name whose
+    CNAME target the feed lists still resolves, until the next Update applies both.
     """
     inert_alias = "smokeconfusableinert"
-    inert_feed = h.write_local_feed(
-        deployed_vm, "smoke_confusable_inert.txt", f"{h.unique_domain('confusableinert')}\n"
-    )
+    listed = h.unique_domain("confusableinert")
+    cname_row = _Row("cname", h.unique_domain("confusablecname"))
+    stub_dns.register_cname(cname_row.domain, listed)
+    inert_feed = h.write_local_feed(deployed_vm, "smoke_confusable_inert.txt", f"{listed}\n")
     rows = [_Row("confusable-idn", CONFUSABLE_MALICIOUS_DOMAIN)]
 
     try:
@@ -525,5 +532,24 @@ def test_dnsbl_builtin_mechanism_confusable_idn(deployed_vm: SmokeVM, client_vm:
         h.flush_unbound_name(deployed_vm, CONFUSABLE_MALICIOUS_DOMAIN)
         with _hermetic_probe():
             _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 4, "nodata")
+
+        def resolves(domain: str) -> None:
+            answer = h.dns_probe_client(client_vm, domain, "A")
+            assert answer.rcode == "NOERROR" and answer.records and not h.is_null_ip(answer), (
+                f"{domain} must resolve, got {answer}"
+            )
+
+        _save_without_update(deployed_vm, {"pfb_idn": "off", "pfb_cname": "on"})
+        h.flush_unbound_cache(deployed_vm)
+        with _hermetic_probe():
+            _assert_all_rows_match_phase(client_vm, deployed_vm, rows, 4, "nodata")
+            resolves(cname_row.domain)
+
+        h.reload(deployed_vm, "updatednsbl")
+        h.flush_unbound_cache(deployed_vm)
+        with _hermetic_probe():
+            _assert_all_rows_match_phase(client_vm, deployed_vm, [cname_row], 5, "nodata")
+            resolves(CONFUSABLE_MALICIOUS_DOMAIN)
     finally:
+        stub_dns.clear_cname()
         h.reset(deployed_vm)
