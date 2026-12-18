@@ -412,6 +412,18 @@ define('PFB_EXTRACT_SIGXFSZ_EXIT', 153);
 // never on a -xO call whose output the shell redirect owns.
 define('PFB_TAR_EXTRACT_FLAGS', '--no-same-owner --no-same-permissions --numeric-owner --no-xattrs --no-acls --no-fflags');
 
+// The only member names the GeoIP arms publish into geoipshare, which also holds the
+// IPinfo ASN files and every Extras download's scratch files: MaxMind's documented
+// GeoLite2 Country layout (tar.gz after --strip=1, and the CSV zip).
+const PFB_GEOIP_MEMBER_NAMES = array(
+	'COPYRIGHT.txt', 'LICENSE.txt', 'README.txt', 'GeoLite2-Country.mmdb',
+	'GeoLite2-Country-Blocks-IPv4.csv', 'GeoLite2-Country-Blocks-IPv6.csv',
+	'GeoLite2-Country-Locations-de.csv', 'GeoLite2-Country-Locations-en.csv',
+	'GeoLite2-Country-Locations-es.csv', 'GeoLite2-Country-Locations-fr.csv',
+	'GeoLite2-Country-Locations-ja.csv', 'GeoLite2-Country-Locations-pt-BR.csv',
+	'GeoLite2-Country-Locations-ru.csv', 'GeoLite2-Country-Locations-zh-CN.csv',
+);
+
 // Default cURL options
 $pfb['curl_defaults'] = array(  CURLOPT_USERAGENT	=> 'pfSense/pfBlockerNG cURL download agent-' . system_get_uniqueid(),
 				CURLOPT_SSL_CIPHER_LIST	=> 'TLSv1.3, TLSv1.2',
@@ -1328,9 +1340,9 @@ function pfb_archive_member_names(string $file, string $canonical_type): ?array 
 // (directory escape), a path component over 255 bytes (FreeBSD NAME_MAX), or a total
 // name over 1024 bytes (PATH_MAX) -- names above the filesystem limits cannot extract
 // anyway, so the caps reject nothing legitimate. Known limit: the check is NAME-only,
-// so a symlink member pointing outside -C plus a write-through entry is invisible to
-// it; libarchive's own "Cannot extract through symlink" default covers that vector.
-// Pure: no I/O.
+// so it never sees a link member. libarchive refuses to write through a link only
+// within one extraction; in the GeoIP arms a link member itself is stopped by the
+// staged publication, which refuses links. Pure: no I/O.
 function pfb_archive_unsafe_member(?array $names): ?string {
 	if ($names === NULL) {
 		return 'unlistable-archive';
@@ -8575,7 +8587,7 @@ function pfb_geoip_extract_tar_to_share(
 	    static function (string $staged) use ($file_dwn_esc, $tar_bin, &$output, &$retval): int {
 		exec(pfb_extract_cmd("{$tar_bin} -xf {$file_dwn_esc} " . PFB_TAR_EXTRACT_FLAGS . " --strip=1 -C " . escapeshellarg($staged) . " >/dev/null 2>&1"), $output, $retval);
 		return $retval;
-	}, TRUE)) {
+	}, TRUE, PFB_GEOIP_MEMBER_NAMES)) {
 		unlink_if_exists($file_download);
 		pfb_logger("\n[pfb_download] geoip " . pfb_stage_publish_failure_note($retval), 2);
 		return PfbDownloadResult::failure();
@@ -8778,7 +8790,7 @@ function pfb_stage_publish_dir(string $target, callable $extract): bool {
  *
  * @param callable(string):int $extract
  */
-function pfb_stage_publish_dir_merge(string $target, callable $extract, bool $files_only = FALSE): bool {
+function pfb_stage_publish_dir_merge(string $target, callable $extract, bool $files_only = FALSE, ?array $names = NULL): bool {
 	if (!is_dir($target) || is_link($target)) {
 		return FALSE;
 	}
@@ -8798,7 +8810,7 @@ function pfb_stage_publish_dir_merge(string $target, callable $extract, bool $fi
 		return FALSE;
 	}
 	$published = pfb_download_extraction_succeeded((int) $extract($staged)) &&
-		pfb_stage_publish_dir_merge_swap($staged, $target, $files_only);
+		pfb_stage_publish_dir_merge_swap($staged, $target, $files_only, $names);
 	// Removes any entry type, so a refused tree holding a pipe is still cleaned up.
 	pfb_stage_publish_dir_remove($staged);
 	return $published;
@@ -8812,7 +8824,7 @@ function pfb_stage_publish_dir_merge(string $target, callable $extract, bool $fi
  * That refusal is also what stops a feed member named like $pfb['ccdir'] from
  * taking the published country-code generation with it.
  */
-function pfb_stage_publish_dir_merge_swap(string $staged, string $target, bool $files_only = FALSE): bool {
+function pfb_stage_publish_dir_merge_swap(string $staged, string $target, bool $files_only = FALSE, ?array $names = NULL): bool {
 	$entries = @scandir($staged);
 	if ($entries === FALSE) {
 		return FALSE;
@@ -8833,6 +8845,12 @@ function pfb_stage_publish_dir_merge_swap(string $staged, string $target, bool $
 		return FALSE;
 	}
 	foreach ($entries as $entry) {
+		// With $names, a top-level entry under any other name refuses the publication.
+		if ($names !== NULL && !in_array($entry, $names, TRUE)) {
+			// Quoted as named, control bytes masked: trimming could make it read as a listed name.
+			pfb_logger("\n[pfb_download] publication refused member '" . preg_replace('/[\x00-\x1F\x7F]/', '?', $entry) . "'", 2);
+			return FALSE;
+		}
 		$live = "{$target}/{$entry}";
 		$live_exists = file_exists($live) || is_link($live);
 		if ((is_dir($live) && !is_link($live)) ||
@@ -22422,9 +22440,10 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 
 	$md5_download	= trim(escapeshellarg("{$file_dwn}.md5.raw"), "'");
 
-	// If the change-detection probe already downloaded the body, re-utilize instead of downloading twice
+	// If the change-detection probe already downloaded the body, re-utilize instead of downloading twice.
+	// Only feed ingests and TOP1M run a probe; any other type always fetches its own body.
 	// Issue #4304: the MIME gates below take $list_url, not this path, so their host exceptions still see the feed host.
-	if (file_exists("{$md5_download}")) {
+	if (($type === '' || $type === 'top1m') && file_exists("{$md5_download}")) {
 		$list_download = "{$md5_download}";
 		pfb_logger(' ( change check ) ', 1);
 	}
@@ -22669,7 +22688,11 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 				return PfbDownloadResult::failure();
 			}
 
-			unlink_if_exists("{$file_download}");	// a link left at the scratch path is replaced, never written through
+			// Whatever sits at the scratch path is replaced, never written through or left to block the fetch.
+			if (is_dir($file_download) && !is_link($file_download)) {
+				pfb_stage_publish_dir_remove($file_download);
+			}
+			unlink_if_exists("{$file_download}");
 			if (($fhandle = @fopen("{$file_download}", 'w')) !== FALSE) {
 				if (!($ch = curl_init("{$list_download}"))) {
 					$log = "\nFailed to create cURL resource... Exiting...\n";
@@ -23341,7 +23364,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					    static function (string $staged) use ($file_dwn_esc, $tar_bin, &$output, &$retval): int {
 						exec(pfb_extract_cmd("{$tar_bin} -xf {$file_dwn_esc} " . PFB_TAR_EXTRACT_FLAGS . " --strip=1 -C " . escapeshellarg($staged) . " >/dev/null 2>&1"), $output, $retval);
 						return $retval;
-					}, TRUE)) {
+					}, TRUE, PFB_GEOIP_MEMBER_NAMES)) {
 						pfb_logger("\n[pfb_download] {$type} zip " . pfb_stage_publish_failure_note($retval), 2);
 						unlink_if_exists($file_download);
 						return PfbDownloadResult::failure();
