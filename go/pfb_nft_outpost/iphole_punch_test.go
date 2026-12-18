@@ -129,6 +129,16 @@ func TestAnIPHoleJobHoldsTheSetLockWhileItsNftRuns(t *testing.T) {
 	}
 }
 
+// reachNft waits until a job is in nft: it holds its turn, the pass and the set lock from then on.
+func reachNft(t *testing.T, inNft <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-inNft:
+	case <-time.After(readWait): // fails a stuck job only
+		t.Fatal("STUCK: the job did not reach nft")
+	}
+}
+
 // heldPunch serves a set of two addresses with a punch of the first under way in nft, until the test calls release.
 func heldPunch(t *testing.T) (dir string, dial func() *net.UnixConn, punch *net.UnixConn, release func()) {
 	t.Helper()
@@ -148,11 +158,7 @@ func heldPunch(t *testing.T) (dir string, dial func() *net.UnixConn, punch *net.
 	t.Cleanup(release)
 	dial = listening(t, s)
 	punch = startHole(t, dial(), 3, link.Job{Args: []string{"punch", "pfB_Abuse_v4", "192.0.2.6"}})
-	select {
-	case <-inNft:
-	case <-time.After(readWait): // fails a stuck job only
-		t.Fatal("STUCK: the punch did not reach nft")
-	}
+	reachNft(t, inNft)
 	return dir, dial, punch, release
 }
 
@@ -210,6 +216,7 @@ func TestCoresTermStopsAnApplyThatWaitsForAnIPHoleJob(t *testing.T) {
 	putSet(t, r.dir, abuseSet, "192.0.2.6\n192.0.2.7\n")
 	putSet(t, r.dir, "pfB_Gone_v4", "203.0.113.5\n")
 	punch := startHole(t, r.dial(), 3, link.Job{Args: []string{"punch", abuseSet, "192.0.2.7"}})
+	reachNft(t, inNft) // the punch holds the pass before the apply asks for it
 	run := r.start(t, request("scheduled", []string{set(abuse, "2")}, `,"removed":["ip-set/Gone/ipv4"]`))
 	run.reach(t, waiting)
 	if _, err := run.ctrl.Write([]byte{link.Term}); err != nil {
