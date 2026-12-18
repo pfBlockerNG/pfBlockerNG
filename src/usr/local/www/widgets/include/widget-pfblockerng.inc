@@ -40,4 +40,22 @@ function pfb_widget_post_allowed(array $server): bool {
 	return in_array($server['HTTP_SEC_FETCH_SITE'], array('same-origin', 'none'), TRUE);
 }
 
+// One line of plain text for the widget's poll payload, which is split on '||' and on newlines: a
+// value from a setting or a file can hold neither. Strips the separator character and line breaks.
+function pfb_widget_text($value): string {
+	return str_replace(array('|', "\r", "\n"), '', (string) $value);
+}
+
+// The same text encoded for an HTML attribute or element. ENT_SUBSTITUTE keeps one invalid byte
+// from blanking the whole value.
+function pfb_widget_attr($value): string {
+	return htmlspecialchars(pfb_widget_text($value), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+// The status line the DNSBL icon carries while DNSBL answers with the VIP: plain text, encoded
+// where it is printed.
+function pfb_widget_dnsbl_active_message($vip, $port, $port_ssl): string {
+	return pfb_widget_text("DNSBL is Active on vip: {$vip} ports: {$port} & {$port_ssl}");
+}
+
 ?>

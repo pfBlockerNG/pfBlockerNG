@@ -143,8 +143,8 @@ function pfb_wizard_group_rows(array $info): array {
 function pfb_wizard_dnsbl_section(bool $auto, $vip4, $vip6, $port, $port_ssl): array {
 	$registry = pfb_cfg_registry();
 	return pfb_wizard_dnsvip_settings($auto, $vip4, $vip6)
-		+ array('pfb_dnsport' => $port ?: $registry['dnsbl/pfb_dnsport']['default'],
-			'pfb_dnsport_ssl' => $port_ssl ?: $registry['dnsbl/pfb_dnsport_ssl']['default'], 'pfb_dnsbl' => 'on',
+		+ array('pfb_dnsport' => (is_string($port) && is_port($port)) ? $port : $registry['dnsbl/pfb_dnsport']['default'],
+			'pfb_dnsport_ssl' => (is_string($port_ssl) && is_port($port_ssl)) ? $port_ssl : $registry['dnsbl/pfb_dnsport_ssl']['default'], 'pfb_dnsbl' => 'on',
 			'global_log_mode' => $registry['dnsbl/global_log_mode']['default'], 'global_log' => $registry['dnsbl/global_log']['default']);
 }
 
@@ -163,8 +163,28 @@ function step3_submitphpaction() {
 
 	pfb_wizard_skip_check();
 
+	// issue #3539: the setup the wizard writes answers no block with the VIP, so it needs no VIP and no ports; a port given
+	// must still be valid. The check runs before the Back button leaves too: wizard.php has already stored the step's bound
+	// fields, so a value that is not a port would otherwise be kept and written at Finish. wizard.php writes nothing when
+	// there are input errors; clearing a refused value only keeps it out of the form shown again.
 	if ($_POST) {
-		if ($_POST['back'] == 'Back') {
+		$pfb_port_bad = FALSE;
+		foreach (array('pfb_dnsport', 'pfb_dnsport_ssl') as $pfb_port_field) {
+			$pfb_port = $_POST[$pfb_port_field] ?? '';
+			if ($pfb_port !== '' && !(is_string($pfb_port) && is_port($pfb_port))) {
+				$pfb_port_bad = TRUE;
+				config_del_path("pfblockerng_wizard/step3/{$pfb_port_field}");
+			}
+		}
+		if ($pfb_port_bad) {
+			$input_errors[] = 'DNSBL Ports: A valid port must be defined.';
+		}
+		if ($input_errors) {
+			$stepid = 2;
+			return;
+		}
+
+		if (($_POST['back'] ?? '') == 'Back') {
 			$stepid = 0;
 			return;
 		}
@@ -181,19 +201,6 @@ function step3_submitphpaction() {
 		if ($_POST['pfb_dnsvip6'] == 'none') {
 			$_POST['pfb_dnsvip6'] = '';
 		}
-	}
-
-	// issue #3539: the setup the wizard writes answers no block with the VIP, so it needs no VIP and no ports; a port given
-	// must still be valid.
-	foreach (array($_POST['pfb_dnsport'] ?? '', $_POST['pfb_dnsport_ssl'] ?? '') as $pfb_port) {
-		if ($pfb_port !== '' && !is_port($pfb_port)) {
-			$input_errors[] = 'DNSBL Ports: A valid port must be defined.';
-			break;
-		}
-	}
-
-	if ($input_errors) {
-		$stepid = 2;
 	}
 }
 

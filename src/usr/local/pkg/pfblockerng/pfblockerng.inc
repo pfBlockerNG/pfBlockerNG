@@ -1339,6 +1339,25 @@ function pfb_archive_unsafe_member(?array $names): ?string {
 	return NULL;
 }
 
+// The first Blacklist archive member unsafe to extract, or NULL. On top of the checks above, a
+// name holding a glob character ('*', '?', '[') or a backslash, or a path part that starts with
+// '.', is refused: pfSense's rmdir_recursive() globs every path it walks, a staged folder named
+// '.*' also matches '..', the folder beside the stage, and bsdtar drops a backslash when it
+// extracts, so '\.x' would come out as '.x'. A './' prefix is refused too, so an archive packed
+// from '.' is refused as a whole (and logged); no real Blacklist archive names a member that way.
+function pfb_blacklist_unsafe_member(?array $names): ?string {
+	$unsafe = pfb_archive_unsafe_member($names);
+	if ($unsafe !== NULL) {
+		return $unsafe;
+	}
+	foreach ($names as $name) {
+		if (is_string($name) && (strpbrk($name, '*?[\\') !== FALSE || preg_match('#(^|/)\.#', $name))) {
+			return $name;
+		}
+	}
+	return NULL;
+}
+
 // ADR-48 (issue #789): reads the Python-emitted per-entry reject tally
 // artifact (pfb_py_reject_stats.json -- build()'s normalise() domain-shape rejects
 // and #753 wire-cap rejects, bucketed shape/wire_cap, per feed/group; issue #2371
@@ -8374,6 +8393,7 @@ function pfb_blacklist_tar_finalize_staged(string $staged, string $filename, int
 	if (!pfb_download_extraction_succeeded($retval)) {
 		return $retval;
 	}
+	$kept = 0;
 	$list = glob("{$staged}/{$filename}*");
 	if (!is_array($list)) {
 		$list = array();
@@ -8383,9 +8403,23 @@ function pfb_blacklist_tar_finalize_staged(string $staged, string $filename, int
 		return pfb_download_initial_retval();
 	}
 	foreach ($list as $verify) {
-		if (strpos(basename($verify), '-') !== FALSE) {
-			rename($verify, dirname($verify) . '/' . str_replace('-', '_', basename($verify)));
+		// The category part of each name comes from the archive and the Log Browser lists the files,
+		// so keep only "{$filename}_<category>" with a category of letters, digits, '_' and '.' (a
+		// dash becomes '_'). The prefix is checked on the name as extracted.
+		$entry = basename($verify);
+		$category = str_replace('-', '_', substr($entry, strlen($filename) + 1));
+		if (!str_starts_with($entry, "{$filename}_") || !preg_match('/^[A-Za-z0-9_.]+$/D', $category)) {
+			@unlink($verify);
+			continue;
 		}
+		if ("{$filename}_{$category}" !== $entry && !rename($verify, "{$staged}/{$filename}_{$category}")) {
+			@unlink($verify);
+			continue;
+		}
+		$kept++;
+	}
+	if ($kept === 0) {
+		return pfb_download_initial_retval();
 	}
 	return $retval;
 }
@@ -8587,20 +8621,20 @@ function pfb_stage_publish_dir(string $target, callable $extract): bool {
 		return FALSE;
 	}
 	if (!pfb_download_extraction_succeeded((int) $extract($staged))) {
-		rmdir_recursive($staged);
+		pfb_stage_publish_dir_remove($staged);
 		return FALSE;
 	}
 	// rename() cannot replace a non-empty directory, so the previous publication moves
 	// aside first and is restored if the swap does not complete.
 	$backup = NULL;
 	if (is_link($target) || (file_exists($target) && !is_dir($target))) {
-		rmdir_recursive($staged);
+		pfb_stage_publish_dir_remove($staged);
 		return FALSE;
 	}
 	if (is_dir($target)) {
 		$backup = dirname($target) . '/.pfbstagebak2_' . basename($target);
 		if (file_exists($backup) || is_link($backup) || !@rename($target, $backup)) {
-			rmdir_recursive($staged);
+			pfb_stage_publish_dir_remove($staged);
 			return FALSE;
 		}
 	}
@@ -8608,7 +8642,7 @@ function pfb_stage_publish_dir(string $target, callable $extract): bool {
 		if ($backup !== NULL) {
 			pfb_stage_publish_dir_recover(dirname($target));
 		}
-		rmdir_recursive($staged);
+		pfb_stage_publish_dir_remove($staged);
 		return FALSE;
 	}
 	if ($backup !== NULL && !pfb_stage_publish_dir_remove($backup)) {
@@ -22958,7 +22992,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					// ADR-46: disk-writing extraction of a THIRD-PARTY archive (member
 					// names feed on-disk filenames) -- reject hostile member names first
 					// (a NULL member list = unlistable archive rejects too, fail-closed).
-					$unsafe_member = pfb_archive_unsafe_member(pfb_archive_member_names($file_dwn, $file_type));
+					$unsafe_member = pfb_blacklist_unsafe_member(pfb_archive_member_names($file_dwn, $file_type));
 					if ($unsafe_member !== NULL) {
 						pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);
 						unlink_if_exists($file_dwn);
@@ -23525,7 +23559,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 						pfb_logger("\n Invalid filename [{$filename}]", 1);
 						return PfbDownloadResult::failure();
 					}
-					$unsafe_member = pfb_archive_unsafe_member(pfb_archive_member_names($file_dwn, $file_type));
+					$unsafe_member = pfb_blacklist_unsafe_member(pfb_archive_member_names($file_dwn, $file_type));
 					if ($unsafe_member !== NULL) {
 						pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);
 						unlink_if_exists($file_dwn);
