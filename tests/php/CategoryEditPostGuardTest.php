@@ -1140,4 +1140,56 @@ final class CategoryEditPostGuardTest extends TestCase
 			config_get_path("installedpackages/{$conf_type}/config/0")
 		);
 	}
+
+	/** @return iterable<string,array{0:string,1:array<string,string>}> */
+	public static function stateLessRowProvider(): iterable
+	{
+		yield 'url only'           => ['dnsbl', ['url-1' => 'http://192.0.2.1/<b>']];
+		yield 'header only'        => ['dnsbl', ['header-1' => 'bad header!']];
+		yield 'format only'        => ['dnsbl', ['format-1' => 'auto']];
+		yield 'action only'        => ['dnsbl', ['action-1' => 'Permit']];
+		yield 'every other column' => ['ipv4', ['format-1' => 'auto', 'url-1' => 'http://192.0.2.1/<b>', 'header-1' => 'bad header!']];
+	}
+
+	/**
+	 * Scenario: a source row is posted without its State field.
+	 * Given row 0 posted whole and row 1 posted with other columns but no state-1,
+	 * When the save is checked,
+	 * Then the save carries one input error naming row 1, so row 1 never skips the per-row checks.
+	 *
+	 * @param array<string,string> $stateless
+	 */
+	#[DataProvider('stateLessRowProvider')]
+	public function testRowPostedWithoutStateIsRefused(string $gtype, array $stateless): void
+	{
+		$_POST = [
+			'aliasname'        => 'validname',
+			'suppression_cidr' => 'Disabled',
+			'format-0'         => 'auto',
+			'state-0'          => 'Enabled',
+			'url-0'            => 'http://192.0.2.1/feed',
+			'header-0'         => 'hdr',
+		] + $stateless;
+
+		$errors = pfb_category_oracle_aliasname_region($gtype);
+		$this->assertCount(1, $errors, 'one error per state-less row: ' . json_encode($errors));
+		$this->assertStringContainsString('without its State field: 1', $errors[0]);
+	}
+
+	/** Rows that each post their State field pass, whatever their numbers. */
+	public function testRowsPostedWithStateAreAccepted(): void
+	{
+		$_POST = ['aliasname' => 'validname'];
+		foreach ([3, 10] as $n) {
+			$_POST += [
+				"format-{$n}" => 'auto',
+				"state-{$n}"  => 'Disabled',
+				"url-{$n}"    => 'http://192.0.2.1/feed',
+				"header-{$n}" => "hdr{$n}",
+				"action-{$n}" => 'Deny',
+			];
+		}
+
+		$this->assertSame([], pfb_category_oracle_aliasname_region('dnsbl'));
+	}
 }

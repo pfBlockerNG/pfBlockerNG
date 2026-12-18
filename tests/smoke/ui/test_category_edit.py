@@ -354,6 +354,39 @@ def test_dnsbl_foreign_row_field_rejected_leaves_config_unchanged(
         _del_rowid(vm, CFG_DNSBL, rowid)
 
 
+def test_dnsbl_row_without_state_rejected_leaves_config_unchanged(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """A source row posted without its State field aborts the save; nothing is stored.
+
+    Transition: seed a known-good alias, then POST the same alias with a second row
+    that carries a URL and a header but no ``state-1``, and a different description.
+    The page names the row, and neither the description nor row 1 reaches config.xml.
+    """
+    vm = smoke_vm
+    rowid = _free_rowid(vm, CFG_DNSBL)
+    base = f"{CFG_DNSBL}/{rowid}"
+    try:
+        _post_form(webui, _dnsbl_payload(rowid, "smokecatstate"))
+        assert helpers.config_get(vm, f"{base}/description") == "smoke category-edit"
+
+        _post_form(
+            webui,
+            _dnsbl_payload(
+                rowid,
+                "smokecatstate",
+                description="changed",
+                **{"format-1": "auto", "url-1": "http://192.0.2.1/<b>", "header-1": "bad header!"},
+            ),
+            expect_rejection="Source row submitted without its State field: 1",
+        )
+        assert helpers.config_get(vm, f"{base}/description") == "smoke category-edit", "a rejected save changed config"
+        assert helpers.config_get(vm, f"{base}/row/1/url") == "", "the state-less row was stored"
+    finally:
+        _del_rowid(vm, CFG_DNSBL, rowid)
+
+
 def test_dnsbl_disabled_row_reserved_header_rejected_leaves_config_unchanged(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
