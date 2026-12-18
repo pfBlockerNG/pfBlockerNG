@@ -64,6 +64,7 @@ var packets = map[string]struct {
 	"tcp after options":    {join(ip4(6, 0, 7, 7, 4, 0, 0, 0, 0, 0), tcp(0x02)), 6, "tcp", testPort, "S", nil, 28},
 	"udp":                  {join(ip4(17, 0), udp), 17, "udp", testPort, "", nil, 20},
 	"sctp":                 {join(ip4(132, 0), udp), 132, "sctp", testPort, "", nil, 20},
+	"udp-lite":             {join(ip4(136, 0), udp), 136, "udplite", testPort, "", nil, 20},
 	"a first fragment":     {join(ip4(17, 0x2000), udp), 17, "udp", testPort, "", nil, 20},
 	"a later fragment":     {join(ip4(17, 0x2001), udp), 17, "udp", nil, "", nil, 20},
 	"the last fragment":    {join(ip4(6, 0x00b9), tcp(0x02)), 6, "tcp", nil, "", nil, 20},
@@ -153,6 +154,7 @@ func TestReadPacketOfAMalformedOne(t *testing.T) {
 		"of another version":                   {append([]byte{0x50}, make([]byte, 59)...), false, 0},
 		"an IPv4 header shorter than its own":  {headerLength(4), true, 6},
 		"an IPv4 header longer than the bytes": {headerLength(15), true, 6},
+		"an extension header of 7 bytes":       {join(ip6(60), []byte{6, 0, 0, 0, 0, 0, 0}), true, 60},
 		"an extension header past the bytes":   {join(ip6(0), []byte{6, 255, 0, 0, 0, 0, 0, 0}, tcp(0x02)), true, 6},
 	} {
 		var e firewall.Event

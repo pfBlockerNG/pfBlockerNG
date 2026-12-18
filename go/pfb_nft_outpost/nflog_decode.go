@@ -126,8 +126,8 @@ func readPacket(e *firewall.Event, b []byte) {
 }
 
 // upperProtocol follows an IPv6 packet's extension headers, the ones the kernel follows (ipv6_ext_hdr), to the protocol they
-// carry and its header, nil when the packet does not show it. A packet cut before an extension header names its next one has that
-// extension header's own number.
+// carry and its header, nil when the packet does not show it. A packet that shows less than the first 8 bytes of an extension
+// header has that header's own number.
 func upperProtocol(next uint8, b []byte) (uint8, []byte) {
 	for {
 		var size int
