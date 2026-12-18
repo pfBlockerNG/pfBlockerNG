@@ -223,4 +223,52 @@ final class AlertsExactSuffixTargetTest extends TestCase
 		$this->assertStringContainsString('Not excluded, a whole public suffix: [ s3.amazonaws.com ].', $run['message']);
 		$this->assertStringNotContainsString('CNAME [ kawasaki.jp ]', $run['log']);
 	}
+
+	/** @return array<string, array{bool, bool}> Exclude choice, wildcard option */
+	public static function dialogChoices(): array
+	{
+		return [
+			'exact whitelist'    => [FALSE, FALSE],
+			'wildcard whitelist' => [FALSE, TRUE],
+			'TLD Exclusion'      => [TRUE, FALSE],
+		];
+	}
+
+	/**
+	 * Given  a domain whose CNAME chain passes through a name with no punycode form, a valid target, and a single label
+	 * When   the domain is whitelisted (either form) or excluded
+	 * Then   neither of the two invalid targets is written; the page names the single label as a whole public suffix and
+	 *        the other as a name that cannot be checked, as it names any other refused target; the valid one is written
+	 */
+	#[DataProvider('dialogChoices')]
+	public function testAnInvalidCnameTargetTheSuffixCheckRefusesIsNamed(bool $exclude, bool $wildcard): void
+	{
+		$noPunycode = "a\u{200D}b.com";
+		$this->assertFalse(idn_to_ascii($noPunycode, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII), 'fixture: conversion fails');
+
+		$run = $this->post('x.example.com', $exclude, $wildcard, ["{$noPunycode}.", 'cdn.example.net.', 'com.'], PfbToggle::On);
+
+		$named = $exclude ? ['x.example.com'] : ($wildcard ? ['.x.example.com'] : ['x.example.com', 'www.x.example.com']);
+		$this->assertSame(array_merge($named, ['cdn.example.net # CNAME for (x.example.com)']), $run['stored']);
+		$not = $exclude ? 'Not excluded' : 'Not whitelisted';
+		$this->assertStringContainsString("{$not}, a whole public suffix: [ com ].", $run['message']);
+		$this->assertStringContainsString("{$not}, the Public Suffix List cannot be read: [ {$noPunycode} ].", $run['message']);
+		$this->assertStringContainsString('CNAME [ com ] for [ x.example.com ]', $run['log']);
+	}
+
+	/**
+	 * Given  a domain whose CNAME chain passes through a single "label" that is not name text, then a valid target
+	 * When   the domain is whitelisted (either form) or excluded
+	 * Then   that target is neither written nor named; the valid one is written
+	 */
+	#[DataProvider('dialogChoices')]
+	public function testATargetThatIsNotNameTextIsLeftOutUnnamed(bool $exclude, bool $wildcard): void
+	{
+		$run = $this->post('x.example.com', $exclude, $wildcard, ['bad&savemsg=x.', 'cdn.example.net.'], PfbToggle::On);
+
+		$named = $exclude ? ['x.example.com'] : ($wildcard ? ['.x.example.com'] : ['x.example.com', 'www.x.example.com']);
+		$this->assertSame(array_merge($named, ['cdn.example.net # CNAME for (x.example.com)']), $run['stored']);
+		$this->assertStringNotContainsString('savemsg', $run['message']);
+		$this->assertStringNotContainsString('Not ', $run['message']);
+	}
 }
