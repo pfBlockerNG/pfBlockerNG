@@ -52,10 +52,13 @@ final class CrowdsecWiringTest extends TestCase
 	{
 		$install = self::source('pfblockerng/pfblockerng_install.inc');
 		$register = strpos($install, 'pfb_package_services_register(');
-		$call = strpos($install, 'pfb_crowdsec_resync();');
+		$restart = strpos($install, "restart_service('pfb_core')");
+		$call = strpos($install, 'pfb_crowdsec_resync(tellCore: FALSE);');
 		$this->assertNotFalse($register);
 		$this->assertNotFalse($call, 'install and upgrade apply the decision');
 		$this->assertGreaterThan($register, $call);
+		$this->assertNotFalse($restart);
+		$this->assertGreaterThan($restart, $call, '#4386: Core needs no notice because it was started after the last settings change');
 	}
 
 	public function testRemovalTearsTheBouncerDown(): void

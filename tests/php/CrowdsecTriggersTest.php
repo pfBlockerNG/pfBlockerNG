@@ -163,7 +163,7 @@ final class CrowdsecTriggersTest extends TestCase
 	{
 		yield 'General save (master enable)' => ['www/pfblockerng/pfblockerng_general.php', 'pfb_crowdsec_resync();', "pfb_apply_update_start('pfb_core_call');"];
 		yield 'wizard (every setting reset)' => ['www/wizards/pfblockerng_wizard.inc', 'pfb_crowdsec_resync();', "write_config('pfBlockerNG: Default Wizard configuration saved');"];
-		yield 'installer'                    => ['pkg/pfblockerng/pfblockerng_install.inc', 'pfb_crowdsec_resync();', "update_status(\"Applying the CrowdSec bouncer service...\");"];
+		yield 'installer'                    => ['pkg/pfblockerng/pfblockerng_install.inc', 'pfb_crowdsec_resync(tellCore: FALSE);', "update_status(\"Applying the CrowdSec bouncer service...\");"];
 	}
 
 	#[DataProvider('sourceTriggers')]
@@ -277,6 +277,24 @@ final class CrowdsecTriggersTest extends TestCase
 		$this->assertSame('pfb_crowdsec_rules', config_get_path('installedpackages/package/0/filter_rule_function'));
 		$this->assertTrue($this->bouncerApplied());
 		$this->assertSame(1, $GLOBALS['pfb_test_filter_configure_calls'], 'one reload for the new rules');
+	}
+
+	/** #4386: the installer runs this right after it restarted Core, which reads the settings as it starts and does not listen yet. */
+	public function testTheInstallersResyncAppliesTheRulesWithoutANoticeToTheStartingCore(): void
+	{
+		$GLOBALS['config'] = self::node('on', 'on');
+		$GLOBALS['config']['installedpackages']['package'] = [['configurationfile' => 'pfblockerng.xml']];
+		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
+			$this->core[] = $method;
+			return ['status' => 0, 'body' => NULL, 'error' => 'the Core API did not answer'];
+		};
+
+		pfb_crowdsec_resync(tellCore: FALSE);
+
+		$this->assertSame([], $this->core, 'no call to a Core that does not listen yet');
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['core_settings_failed'], 'DNS > General has no failure to show');
+		$this->assertTrue($this->bouncerApplied());
+		$this->assertSame(1, $GLOBALS['pfb_test_filter_configure_calls'], 'its rules are loaded all the same');
 	}
 
 	public function testTheResyncOfAnUnchangedBouncerNeitherReloadsNorWrites(): void
