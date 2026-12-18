@@ -70,10 +70,10 @@ final class DnsblAbpRegexIp4CidrsTest extends TestCase
 	/**
 	 * Run the extracted ABP region over one (already scrubbed) feed line.
 	 *
-	 * @return array{rows: list<array{0: string, 1: string}>, ip4: list<string>, ip6: list<string>, ipcount: int, updateip: mixed, warnings: list<string>}
+	 * @return array{rows: list<array{0: string, 1: string}>, ip4: list<string>, ip6: list<string>, ipcount: int, updateip: mixed, warnings: list<string>, budget: int, log: string}
 	 */
 	private function runRegion(string $feedLine, bool $custom = TRUE, PfbToggle $supp = PfbToggle::Off,
-		string $dnsblIp = 'Deny_Both'): array
+		string $dnsblIp = 'Deny_Both', int $budget = PFB_ABP_REGEX_IP4_MAX_EXPANSIONS): array
 	{
 		$pfb = [
 			'dnsbl_parse_mode' => PfbDnsblParseMode::Lenient,
@@ -81,7 +81,9 @@ final class DnsblAbpRegexIp4CidrsTest extends TestCase
 			'dnsbl_ip'        => $dnsblIp,
 			'supp'            => $supp,
 			'log'             => $this->mainLog,
+			'errlog'          => '/dev/null',
 		];
+		file_put_contents($this->mainLog, '');
 		$GLOBALS['pfb'] = $pfb;
 		$line = $feedLine;
 		$oline = $feedLine;
@@ -98,6 +100,7 @@ final class DnsblAbpRegexIp4CidrsTest extends TestCase
 		});
 		try {
 			$abp_feed = FALSE;
+			$abp_regex_budget = $budget;
 		eval(self::$abpRegion);
 		} finally {
 			restore_error_handler();
@@ -115,6 +118,8 @@ final class DnsblAbpRegexIp4CidrsTest extends TestCase
 			'ipcount'  => $ipcount,
 			'updateip' => $pfb['updateip'] ?? FALSE,
 			'warnings' => $warnings,
+			'budget'   => $abp_regex_budget,
+			'log'      => (string) file_get_contents($this->mainLog),
 		];
 	}
 
@@ -156,12 +161,20 @@ final class DnsblAbpRegexIp4CidrsTest extends TestCase
 		return array_values(array_filter(explode("\n", (string) file_get_contents($this->mainLog)), static fn(string $l): bool => $l !== ''));
 	}
 
-	/** An eligible rule that is exactly $bytes long: '/^5\.8\.44\.' + a /24 tail + '()' padding + '$/'. */
+	/**
+	 * An eligible rule that is exactly $bytes long: '/^5\.8\.44\.' + a /24 tail + '()' padding + '$/'. The
+	 * padding is spread over the four octets, since the step limit applies to each octet's pattern alone.
+	 */
 	private static function paddedRule(int $bytes): string
 	{
 		$head = '/^5\.8\.44\.';
 		$tail = (($bytes - strlen($head . '\d+$/')) % 2 === 0) ? '\d+' : '[12]?\d?\d';
-		return $head . $tail . str_repeat('()', intdiv($bytes - strlen($head . $tail . '$/'), 2)) . '$/';
+		$pairs = intdiv($bytes - strlen($head . $tail . '$/'), 2);
+		$pad = [];
+		for ($i = 0; $i < 4; $i++) {
+			$pad[$i] = str_repeat('()', intdiv($pairs, 4) + ($i < $pairs % 4 ? 1 : 0));
+		}
+		return '/^5' . $pad[0] . '\.8' . $pad[1] . '\.44' . $pad[2] . '\.' . $tail . $pad[3] . '$/';
 	}
 
 	/** The part 'matches 0..255 under the default backtrack limit, but exceeds 10000 steps' (see the cost test). */
@@ -538,6 +551,23 @@ final class DnsblAbpRegexIp4CidrsTest extends TestCase
 		$out = $this->runRegion($line, dnsblIp: 'Disabled');
 		$this->assertSame([[], [], 0, FALSE], [$out['ip4'], $out['ip6'], $out['ipcount'], $out['updateip']]);
 		$this->assertSame([['a', $line]], $out['rows']);
+	}
+
+	public function testParseLoopSaysOnceWhenTheFeedRunsOutOfExpansions(): void
+	{
+		$first = $this->runRegion('/^5\.8\.44\.\d+$/', budget: 1);
+		$this->assertSame(0, $first['budget']);
+		$this->assertSame(1, substr_count($first['log'], 'IPv4 regex rule limit (1000) reached'), 'the spending rule that empties the budget says so');
+		$this->assertSame(['5.8.44.0/24'], $first['ip4']);
+
+		$second = $this->runRegion('/^5\.9\.44\.\d+$/', budget: 0);
+		$this->assertSame([], $second['ip4'], 'an exhausted feed adds no more rule addresses');
+		$this->assertSame('', $second['log'], 'and does not repeat the message');
+		$this->assertSame([['a', '/^5\.9\.44\.\d+$/']], $second['rows'], 'the line still reaches the list');
+
+		$plenty = $this->runRegion('/^5\.8\.44\.\d+$/', budget: 5);
+		$this->assertSame(4, $plenty['budget']);
+		$this->assertSame('', $plenty['log']);
 	}
 
 	public function testParseLoopStillTreatsAnAnchorAsAnIpAndNotAsARegex(): void

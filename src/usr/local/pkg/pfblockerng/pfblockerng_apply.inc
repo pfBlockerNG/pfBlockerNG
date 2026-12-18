@@ -2617,6 +2617,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								$dnsbl_lineno = 0;		// issue #1004: per-line counter for the parse-error detail sink
 								// issue #4272: a custom list is the user's own; only an explicit Adblock header makes it Adblock.
 								$abp_feed = $custom ? pfb_dnsbl_feed_has_abp_header($pfb_parse_path) : pfb_dnsbl_feed_is_abp($pfb_parse_path);
+								$abp_regex_budget = PFB_ABP_REGEX_IP4_MAX_EXPANSIONS;
 
 								// Parse downloaded file for Domain names
 								$pfb_parse_ok = FALSE;	// both files opened and every row written
@@ -2665,7 +2666,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 													continue;
 												}
 												// issue #3434: an IPv4-shaped regex rule also feeds its CIDRs to the IP table; the line still goes to Python.
-												foreach (pfb_dnsbl_abp_regex_ip4_cidrs($line, $header) as $abp_cidr) {
+												$abp_regex_before = $abp_regex_budget;
+												$abp_cidrs = pfb_dnsbl_abp_regex_ip4_cidrs($line, $header, $abp_regex_budget);
+												if ($abp_regex_before > 0 && $abp_regex_budget === 0) {
+													pfb_logger("\n[ {$header} ] IPv4 regex rule limit (" . PFB_ABP_REGEX_IP4_MAX_EXPANSIONS . ") reached; any further rule adds no addresses\n", 2);
+												}
+												foreach ($abp_cidrs as $abp_cidr) {
 													if (pfb_dnsbl_collect_feed_ip(explode('/', $abp_cidr, 2)[0], $abp_cidr, $custom, $domain_data_ip, $domain_data_ip6)) {
 														$pfb['updateip'] = TRUE;
 														$ipcount++;

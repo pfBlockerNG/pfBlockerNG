@@ -385,6 +385,10 @@ define('PFB_DOWNLOAD_MAX_BYTES', 2147483648);
 // The limit is RLIMIT_FSIZE, which the kernel applies per file.
 define('PFB_EXTRACT_MAX_BLOCKS', 4194304);
 
+// Most IPv4-regex expansions one feed may spend. A refused rule still costs four pattern runs over
+// the 256 octet values, so a feed of nothing but such rules is bounded here.
+define('PFB_ABP_REGEX_IP4_MAX_EXPANSIONS', 1000);
+
 // Exit status a shell reports for a child killed by SIGXFSZ (128 + 25) -- what a
 // writer hitting the ceiling above produces.
 define('PFB_EXTRACT_SIGXFSZ_EXIT', 153);
@@ -14824,8 +14828,10 @@ function pfb_dnsbl_abp_extract_ip($line) {
 
 // issue #3434: '/^A\.B\.C\.D$/' regex rule with one pattern per octet -> the exact merged CIDRs it matches, else [].
 // Parts use only digits, ?*+{},()|-, \d and digit-only [] classes, so the four 0..255 value sets compose exactly; max /16, 256 CIDRs.
-function pfb_dnsbl_abp_regex_ip4_cidrs(string $line, string $header): array {
-	if (strlen($line) > 514 || !str_starts_with($line, '/') || !str_ends_with($line, '$/')) {
+// $budget: expansions left for this feed (by reference); NULL is unlimited. A rule that passes the
+// static checks spends one; an exhausted feed adds no more rule addresses (the line still reaches Python).
+function pfb_dnsbl_abp_regex_ip4_cidrs(string $line, string $header, ?int &$budget = NULL): array {
+	if (strlen($line) > 514 || !str_starts_with($line, '/') || !str_ends_with($line, '$/') || ($budget !== NULL && $budget <= 0)) {
 		return [];
 	}
 	$limit = ini_set('pcre.backtrack_limit', '10000');
@@ -14896,49 +14902,48 @@ function pfb_dnsbl_abp_regex_ip4_cidrs(string $line, string $header): array {
 			throw $GLOBALS['pfb_test_abp_regex_fault'];
 		}
 
+		if ($budget !== NULL) {
+			$budget--;
+		}
+
 		$sets = [];
 		foreach ($parts as $part) {
-			$hits = preg_grep('/^(?:' . $part . ')$/', range(0, 255));
+			// Feed text runs here: no JIT (depending on the PCRE version it may not enforce pcre.backtrack_limit)
+			// and a step limit that applies to each of the 256 subjects, so one pattern costs at most 256 x 200.
+			$hits = preg_grep('/(*NO_JIT)(*LIMIT_MATCH=200)^(?:' . $part . ')$/', range(0, 255));
 			if ($hits === FALSE || $hits === [] || preg_last_error() !== PREG_NO_ERROR) {
 				return [];
 			}
 			$sets[] = array_keys($hits);
 		}
 
-		$runs = [];
-		foreach ($sets[3] as $d) {
-			$last = count($runs) - 1;
-			if ($last >= 0 && $runs[$last][1] + 1 === $d) {
-				$runs[$last][1] = $d;
-			} else {
-				$runs[] = [$d, $d];
-			}
-		}
-		if (count($sets[0]) * count($sets[1]) * count($sets[2]) * count($runs) > 65536) {
-			return [];
-		}
-		$merged = [];
-		foreach ($sets[0] as $a) {
-			foreach ($sets[1] as $b) {
-				foreach ($sets[2] as $c) {
-					$base = ($a << 24) | ($b << 16) | ($c << 8);
-					foreach ($runs as [$start, $end]) {
-						$last = count($merged) - 1;
-						if ($last >= 0 && $merged[$last][1] + 1 === $base + $start) {
-							$merged[$last][1] = $base + $end;
-						} else {
-							$merged[] = [$base + $start, $base + $end];
-						}
-						if (count($merged) > 256) {
-							return [];
-						}
+		// Build the matched addresses octet by octet from the last one: each step lays the inner ranges
+		// at every value of its octet and joins neighbours. A step is refused as soon as it holds more
+		// than 256 ranges, so a refused rule never walks the product of its four sets.
+		$ranges = [[0, 0]];
+		foreach ([3 => 0, 2 => 8, 1 => 16, 0 => 24] as $octet => $shift) {
+			$next = [];
+			foreach ($sets[$octet] as $v) {
+				$offset = $v << $shift;
+				foreach ($ranges as [$start, $end]) {
+					$start += $offset;
+					$end   += $offset;
+					$last   = count($next) - 1;
+					if ($last >= 0 && $next[$last][1] + 1 === $start) {
+						$next[$last][1] = $end;
+					} else {
+						$next[] = [$start, $end];
+					}
+					if (count($next) > 256) {
+						return [];
 					}
 				}
 			}
+			$ranges = $next;
 		}
 
 		$cidrs = [];
-		foreach ($merged as [$start, $end]) {
+		foreach ($ranges as [$start, $end]) {
 			foreach (ip_range_to_subnet_array(long2ip($start), long2ip($end)) as $cidr) {
 				if (count($cidrs) >= 256 || (int) substr($cidr, strpos($cidr, '/') + 1) < 16) {
 					return [];
