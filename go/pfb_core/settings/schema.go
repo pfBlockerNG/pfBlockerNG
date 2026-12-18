@@ -213,7 +213,7 @@ func feeds(kind string) Projection {
 		group = append(group, Field{Name: "suppressionCidr", Type: TypeInt, Default: int64(0), Min: new(int64(0)), Max: new(int64(32))}) // 0: Disabled
 	}
 	if ip {
-		group = append(group, Field{Name: "whoisConvert", Type: TypeBool, Default: false}, listClass())
+		group = append(group, Field{Name: "whoisConvert", Type: TypeBool, Default: false}, listClass(), statesRemoval())
 	}
 	group = append(group, Field{Name: "feeds", Type: TypeList, Default: []any{}, Key: "header", Items: feed, Check: checkFeed})
 	groups := Field{Name: "groups", Type: TypeList, Default: []any{}, Key: "name", Items: group, Check: checkGroup, CheckList: uniqueHeaders}

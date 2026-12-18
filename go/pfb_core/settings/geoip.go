@@ -14,6 +14,11 @@ func listClass() Field {
 	return Field{Name: "listClass", Type: TypeEnum, Default: "none", Enum: []string{"none", "deny", "permit", "match", "native"}}
 }
 
+// statesRemoval is an IP group's or a GeoIP continent's part in Kill States (policy/ip's killStates): off leaves its list out.
+func statesRemoval() Field {
+	return Field{Name: "statesRemoval", Type: TypeBool, Default: true}
+}
+
 // feedsGeoipProjection is settings/feeds/geoip (issue #4031): the action and the countries of each GeoIP continent, as the Outpost reads
 // them from its configuration. tests/core/fixtures/settings_feeds_geoip_parity.json is the parity fixture.
 func feedsGeoipProjection() Projection {
@@ -23,13 +28,14 @@ func feedsGeoipProjection() Projection {
 	}
 	defaults := make([]any, 0, len(geoipContinents))
 	for _, name := range geoipContinents {
-		defaults = append(defaults, map[string]any{"name": name, "action": "Disabled", "listClass": "none", "countriesV4": []any{}, "countriesV6": []any{}})
+		defaults = append(defaults, map[string]any{"name": name, "action": "Disabled", "listClass": "none", "statesRemoval": true, "countriesV4": []any{}, "countriesV6": []any{}})
 	}
 	return Projection{ID: "feeds/geoip", Fields: []Field{{Name: "groups", Type: TypeList, Default: defaults, Key: "name", CheckList: eachContinent,
 		Items: []Field{
 			{Name: "name", Type: TypeEnum, Default: "", Enum: geoipContinents},
 			{Name: "action", Type: TypeEnum, Default: "Disabled", Enum: ipActions},
 			listClass(),
+			statesRemoval(),
 			countries("countriesV4"),
 			countries("countriesV6"),
 		}}}}
