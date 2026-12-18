@@ -223,12 +223,9 @@ unlink_if_exists('/usr/local/www/pfblockerng/chart_stats.csv');
 unlink_if_exists('/var/unbound/pfb_py_tld.txt');
 
 // issue #4843: 3.x wrote this file as root, and the Python module, which runs as unbound, cannot
-// write its count over it. lchown(): unbound could plant a link in its folder. The archive that a
-// RAM-disk /var is restored from at boot holds the file as root's too: the next pass writes a missing one.
+// write its count over it. lchown(): unbound could plant a link in its folder.
 if (@fileowner('/var/unbound/pfb_py_count') === 0) {
 	@lchown('/var/unbound/pfb_py_count', 'unbound');
-	unlink_if_exists("{$pfb['dnsblarchive']}.zst");
-	unlink_if_exists("{$pfb['dnsblarchive']}.bz2");
 }
 
 update_status(" done.\nStarting Firewall filter Service...");

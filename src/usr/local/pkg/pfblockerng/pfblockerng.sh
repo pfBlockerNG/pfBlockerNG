@@ -472,6 +472,8 @@ dnsbl_cache() {
 			;;
 		restore)
 			pfb_archive_extract "${dnsblarchive}"
+			# issue #4843: an archive from before the installer corrected the owner holds the count as root's.
+			chown -hf unbound "${pfbchroot}/pfb_py_count"
 			dnsbl_cache_stage
 			;;
 	esac
