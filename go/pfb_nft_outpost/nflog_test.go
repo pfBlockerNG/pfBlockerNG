@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -519,8 +520,10 @@ func TestEventsAreSentToCoresSocket(t *testing.T) {
 	}
 	status, got := http.StatusOK, []string{}
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b := make([]byte, r.ContentLength)
-		_, _ = r.Body.Read(b)
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("the request's body: %v", err)
+		}
 		got = append(got, r.Method+" "+r.URL.Path+" "+string(b))
 		w.WriteHeader(status)
 	}))

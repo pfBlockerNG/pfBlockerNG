@@ -62,19 +62,21 @@ func liveEvents(t *testing.T, nftPath string) {
 
 	began := time.Now()
 	calls := make(chan eventsCall, 1000)
-	l := newNflog(5, takenBy(t, calls), t.Logf)
-	bound := make(chan struct{})
+	l := newNflog(5, takenBy(t, calls), t.Errorf) // it has nothing to log: a refused bind fails the test with its reason
+	bound := make(chan error, 1)
 	var reader unix.Sockaddr
 	l.open = func(group uint16) (source, error) {
 		src, err := openGroup(group) // the kernel binds the group before the send of the request returns
 		if err == nil {
 			err = src.(groupSocket).raw.Control(func(fd uintptr) { reader, _ = unix.Getsockname(int(fd)) })
 		}
-		close(bound)
+		firstOutcome(bound, err)
 		return src, err
 	}
 	stop := l.start()
-	take(t, bound, "the bind")
+	if err := take(t, bound, "the bind"); err != nil {
+		t.Fatalf("the group cannot be opened: %v", err)
+	}
 	// Another process's message reaches the reader before any packet's, so its event would come with or before theirs.
 	spoof(t, reader, packetMessage(0, "pfB block pfB_Spoofed_v4 source 1", join(ip4(6, 0), tcp(2))))
 
@@ -106,9 +108,11 @@ func liveEvents(t *testing.T, nftPath string) {
 			}
 			if e.Ports == nil || e.Ports.Source == 0 {
 				t.Errorf("the event %+v has no source port", e)
-			} else {
-				e.Ports.Source = 0
 			}
+			if e.Ports == nil {
+				e.Ports = &firewall.Ports{} // for the comparison below
+			}
+			e.Ports.Source = 0
 			e.Time = time.Time{}
 			got[e.Rule.ID] = e
 		}
@@ -124,18 +128,20 @@ func liveEvents(t *testing.T, nftPath string) {
 	const burst = 3000
 	release := make(chan struct{})
 	calls = make(chan eventsCall, 1000)
-	held := newNflog(6, takenBy(t, calls), t.Logf)
-	bound = make(chan struct{})
+	held := newNflog(6, takenBy(t, calls), t.Errorf)
+	bound = make(chan error, 1)
 	held.open = func(group uint16) (source, error) {
 		src, err := openGroup(group)
 		if err == nil {
 			err = src.(groupSocket).raw.Control(func(fd uintptr) { _ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RCVBUF, 1) })
 		}
-		close(bound)
+		firstOutcome(bound, err)
 		return heldSource{src, release}, err
 	}
 	stop = held.start()
-	take(t, bound, "the bind")
+	if err := take(t, bound, "the bind"); err != nil {
+		t.Fatalf("the group cannot be opened: %v", err)
+	}
 	port2000, err := net.ListenPacket("udp", "127.0.0.1:2000") // an open port: a closed one's refusal would come back on a later write
 	if err != nil {
 		t.Fatal(err)
@@ -166,6 +172,14 @@ func liveEvents(t *testing.T, nftPath string) {
 		t.Errorf("%d events and %d lost of %d packets, want some of each and every packet accounted for", events, lost, sent)
 	}
 	t.Logf("a reader held back: %d events and %d lost of %d packets", events, lost, sent)
+}
+
+// firstOutcome gives the first outcome of an open to bound. Nobody waits for that of a later try.
+func firstOutcome(bound chan<- error, err error) {
+	select {
+	case bound <- err:
+	default:
+	}
 }
 
 // heldSource is a source whose reads wait for release.

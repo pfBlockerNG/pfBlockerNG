@@ -177,7 +177,7 @@ func TestTheQueueStaysBoundedWhileTheLogIsRead(t *testing.T) {
 	if held != eventsend.Queued {
 		t.Errorf("the queue held %d events at the end of the log, want %d", held, eventsend.Queued)
 	}
-	if len(r.calls) != 1 { // each may wait filterWait
+	if len(r.calls) != 1 { // each may wait as long as one call may take
 		t.Errorf("the step called a Core that is down %d times, want once", len(r.calls))
 	}
 }
