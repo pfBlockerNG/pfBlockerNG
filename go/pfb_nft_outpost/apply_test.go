@@ -4,11 +4,13 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -49,8 +51,9 @@ type fakeCore struct {
 	garbled     map[string]bool                    // ids whose GetResources item is of the wrong shape
 	cutShort    map[string]bool                    // ids whose GetResourceBody error reply ends before its Content-Length
 	notText     map[string]bool                    // ids whose delta parts come as application/octet-stream
-	hold        chan struct{}                      // when set, a GetResources call is answered only once it is closed
-	held        chan struct{}                      // closed when a call starts waiting on hold
+	hold        chan struct{}                      // when set, a call of holdOn (GetResources when empty) waits for it to close
+	holdOn      string
+	held        chan struct{} // closed when a call starts waiting on hold
 	calls       []coreCall
 }
 
@@ -67,11 +70,15 @@ func xxh128(body string) string {
 
 func lines(body string) int { return strings.Count(body, "\n") }
 
-// diff is the lines of a not in b.
+// diff is the lines of a not in b, each compared whole.
 func diff(a, b string) string {
+	in := map[string]bool{}
+	for l := range strings.Lines(b) {
+		in[l] = true
+	}
 	var out strings.Builder
 	for l := range strings.Lines(a) {
-		if !strings.Contains("\n"+b, "\n"+l) {
+		if !in[l] {
 			out.WriteString(l)
 		}
 	}
@@ -92,9 +99,9 @@ func (c *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.mu.Lock()
-	hold, held := c.hold, c.held
+	hold, held, on := c.hold, c.held, cmp.Or(c.holdOn, "GetResources")
 	c.mu.Unlock()
-	if hold != nil && method == "GetResources" {
+	if hold != nil && method == on {
 		close(held)
 		<-hold
 	}
@@ -359,6 +366,7 @@ func cursorJSON(gen, body string) string {
 // applied is one apply job's end: its outcome, its result file and what it wrote to the Update log.
 type applied struct {
 	outcome   link.Outcome
+	err       error // the outcome did not read
 	line, log string
 }
 
@@ -378,15 +386,21 @@ func tempFile(t *testing.T, name, content string) *os.File {
 	return f
 }
 
+// running is an apply job under way: its control channel, and its end once it comes.
+type running struct {
+	ctrl *net.UnixConn
+	end  chan applied
+}
+
 // start sends the apply job with request as its stdin, as Core's stand-in does: fds 0 the request, 1 and 2 the Update log,
-// 3 the result file. It returns the control channel and a function that waits for the outcome.
-func (r *applyRig) start(t *testing.T, request string) (*net.UnixConn, func() applied) {
+// 3 the result file. Its outcome is read as soon as it comes, so a test waiting for a step sees an apply that ended first.
+func (r *applyRig) start(t *testing.T, request string) *running {
 	t.Helper()
 	return startApply(t, r.dial, request)
 }
 
 // startApply is applyRig.start on the Outpost dial reaches.
-func startApply(t *testing.T, dial func() *net.UnixConn, request string) (*net.UnixConn, func() applied) {
+func startApply(t *testing.T, dial func() *net.UnixConn, request string) *running {
 	t.Helper()
 	in, log, result := tempFile(t, "stdin", request), tempFile(t, "update.log", ""), tempFile(t, "result", "")
 	ctrl, err := link.Start(dial(), link.Job{Name: "apply"}, []*os.File{in, log, log, result})
@@ -394,24 +408,48 @@ func startApply(t *testing.T, dial func() *net.UnixConn, request string) (*net.U
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ctrl.Close() })
-	return ctrl, func() applied {
-		t.Helper()
-		_ = ctrl.SetReadDeadline(time.Now().Add(readWait)) // fails a stuck apply only
+	run := &running{ctrl, make(chan applied, 1)}
+	go func() {
 		var a applied
-		if err := json.NewDecoder(ctrl).Decode(&a.outcome); err != nil {
-			t.Fatalf("STUCK or broken: the apply's outcome: %v", err)
-		}
+		a.err = json.NewDecoder(ctrl).Decode(&a.outcome)
 		line, _ := os.ReadFile(result.Name())
 		logged, _ := os.ReadFile(log.Name())
 		a.line, a.log = string(line), string(logged)
+		run.end <- a
+	}()
+	return run
+}
+
+// wait is the apply's end.
+func (run *running) wait(t *testing.T) applied {
+	t.Helper()
+	select {
+	case a := <-run.end:
+		if a.err != nil {
+			t.Fatalf("the apply's outcome: %v", a.err)
+		}
 		return a
+	case <-time.After(readWait): // fails a stuck apply only
+		t.Fatal("STUCK: the apply did not end")
+	}
+	return applied{}
+}
+
+// reach waits for step, failing at once with the apply's outcome when the apply ends first.
+func (run *running) reach(t *testing.T, step <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-step:
+	case a := <-run.end:
+		t.Fatalf("the apply ended before the step the test waits for: %+v, %v\nresult: %s\nlog:\n%s", a.outcome, a.err, a.line, a.log)
+	case <-time.After(readWait): // fails a stuck apply only
+		t.Fatal("STUCK: the apply did not reach the step the test waits for")
 	}
 }
 
 func (r *applyRig) apply(t *testing.T, request string) applied {
 	t.Helper()
-	_, wait := r.start(t, request)
-	return wait()
+	return r.start(t, request).wait(t)
 }
 
 func wantExit(t *testing.T, a applied, exit int) {
@@ -541,8 +579,12 @@ func TestAnApplySendsNoCursorForASetFileThatIsNotItsBody(t *testing.T) {
 		},
 		"a cursor file that is a symbolic link": func(r *applyRig) {
 			path := filepath.Join(r.dir, ".cursors.json")
-			_ = os.Rename(path, path+".real")
-			_ = os.Symlink(path+".real", path)
+			if err := os.Rename(path, path+".real"); err != nil {
+				panic(err)
+			}
+			if err := os.Symlink(path+".real", path); err != nil {
+				panic(err)
+			}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -683,7 +725,10 @@ func TestAnApplyFailsABodyThatIsNotCanonical(t *testing.T) {
 		"out of order":    {"192.0.2.1\n192.0.2.2\n", "192.0.2.2\n192.0.2.1\n"},
 		"duplicated":      {"192.0.2.1\n192.0.2.2\n", "192.0.2.1\n192.0.2.1\n192.0.2.2\n"},
 		"another digest":  {"192.0.2.5\n", "192.0.2.1\n"},
-		"no last newline": {"192.0.2.1", "192.0.2.1"},
+		"no last newline": {"192.0.2.1\n", "192.0.2.1"},
+		// the count and digest Core names fit these bytes: only the order check refuses them
+		"out of order, as named": {"192.0.2.2\n192.0.2.1\n", "192.0.2.2\n192.0.2.1\n"},
+		"duplicated, as named":   {"192.0.2.1\n192.0.2.1\n", "192.0.2.1\n192.0.2.1\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newApplyRig(t, nil)
@@ -698,6 +743,10 @@ func TestAnApplyFailsABodyThatIsNotCanonical(t *testing.T) {
 			}
 			if strings.Contains(a.line, "refused") {
 				t.Errorf("the result line = %s; a body from Core is not a refused request", a.line)
+			}
+			if want := map[string]string{"no last newline": "does not end in a newline", "out of order, as named": "byte order",
+				"duplicated, as named": "byte order"}[name]; !strings.Contains(a.line, want) {
+				t.Errorf("the result line = %s; want it to say %q", a.line, want)
 			}
 			if _, ok := fileOf(t, r.dir, abuseSet); ok || r.cursor(t, abuse) != "" {
 				t.Error("a refused body left a set file or a cursor")
@@ -896,12 +945,12 @@ func TestAnApplyStoppedByCoreStillWritesItsResult(t *testing.T) {
 		}
 	})
 	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
-	ctrl, wait := r.start(t, request("scheduled", []string{set(abuse, "42")}, ""))
-	<-inNft
-	if _, err := ctrl.Write([]byte{link.Term}); err != nil {
+	run := r.start(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	run.reach(t, inNft)
+	if _, err := run.ctrl.Write([]byte{link.Term}); err != nil {
 		t.Fatal(err)
 	}
-	a := wait()
+	a := run.wait(t)
 	wantExit(t, a, 1)
 	if !strings.Contains(a.line, `"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply"`) {
 		t.Fatalf("the result line = %q; want the resource failed", a.line)
@@ -990,14 +1039,15 @@ func TestADeltaPartThatIsNotPlainTextFallsBackToTheFullBody(t *testing.T) {
 func TestCoresTermDuringACallStillWritesTheLine(t *testing.T) {
 	hold, held := make(chan struct{}), make(chan struct{})
 	r := newApplyRig(t, func(r *applyRig) { r.core.hold, r.core.held = hold, held })
-	t.Cleanup(func() { close(hold) })
+	release := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(release)
 	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
-	ctrl, wait := r.start(t, request("scheduled", []string{set(abuse, "42")}, ""))
-	<-held
-	if _, err := ctrl.Write([]byte{link.Term}); err != nil {
+	run := r.start(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	run.reach(t, held)
+	if _, err := run.ctrl.Write([]byte{link.Term}); err != nil {
 		t.Fatal(err)
 	}
-	a := wait()
+	a := run.wait(t)
 	wantExit(t, a, 1)
 	if !strings.Contains(a.line, `"failed":[{"id":"ip-set/Abuse/ipv4","stage":"fetch"`) {
 		t.Fatalf("the result line = %q; want the resource failed at fetch", a.line)
@@ -1016,14 +1066,15 @@ func TestASaturatedPartBoundStillReadsThePart(t *testing.T) {
 func TestAReloadStoppedByCoresTermIsNotLaunched(t *testing.T) {
 	hold, held := make(chan struct{}), make(chan struct{})
 	r := newApplyRig(t, func(r *applyRig) { r.core.hold, r.core.held = hold, held })
-	t.Cleanup(func() { close(hold) })
+	release := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(release)
 	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
-	ctrl, wait := r.start(t, request("scheduled", []string{set(abuse, "42")}, `,"reload":true`))
-	<-held
-	if _, err := ctrl.Write([]byte{link.Term}); err != nil {
+	run := r.start(t, request("scheduled", []string{set(abuse, "42")}, `,"reload":true`))
+	run.reach(t, held)
+	if _, err := run.ctrl.Write([]byte{link.Term}); err != nil {
 		t.Fatal(err)
 	}
-	a := wait()
+	a := run.wait(t)
 	wantExit(t, a, 1)
 	if !strings.Contains(a.line, `"reloadLaunched":false`) {
 		t.Fatalf("the result line = %q; want reloadLaunched false", a.line)
@@ -1138,9 +1189,9 @@ func TestAnApplyRunsToItsEndWhenCoreHangsUp(t *testing.T) {
 	hold, held := make(chan struct{}), make(chan struct{})
 	r := newApplyRig(t, func(r *applyRig) { r.core.hold, r.core.held = hold, held })
 	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
-	ctrl, _ := r.start(t, request("scheduled", []string{set(abuse, "42")}, ""))
-	<-held
-	_ = ctrl.Close()
+	run := r.start(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	run.reach(t, held)
+	_ = run.ctrl.Close()
 	r.core.with(func(c *fakeCore) { c.hold = nil })
 	close(hold)
 	// the next apply runs only once the first has ended
@@ -1154,40 +1205,63 @@ func TestAnApplyRunsToItsEndWhenCoreHangsUp(t *testing.T) {
 func TestATablesRequestDoesNotWaitForAnApply(t *testing.T) {
 	hold, held := make(chan struct{}), make(chan struct{})
 	r := newApplyRig(t, func(r *applyRig) { r.core.hold, r.core.held = hold, held })
-	t.Cleanup(func() { close(hold) })
+	release := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(release)
 	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
-	_, wait := r.start(t, request("scheduled", []string{set(abuse, "42")}, ""))
-	<-held
+	run := r.start(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	run.reach(t, held)
 	if err := ask(t, r.dial, []string{"replace", "v4"}, []byte("192.0.2.7\n")); err != nil {
 		t.Fatalf("a replace during an apply = %v", err)
 	}
 	r.core.with(func(c *fakeCore) { c.hold = nil })
-	hold <- struct{}{} // the held call goes on; Cleanup closes hold
-	wantExit(t, wait(), 0)
+	release()
+	wantExit(t, run.wait(t), 0)
 }
 
-// An apply and tables requests run together, each under the set lock (run with -race).
-func TestAnApplyAndTablesRequestsRunTogether(t *testing.T) {
-	r := newApplyRig(t, nil)
+// A tables request that comes while an apply refills a set waits for the set lock, then runs (run with -race).
+func TestATablesRequestWaitsForTheSetAnApplyRefills(t *testing.T) {
+	inNft, goOn, waiting := make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
+	r := newApplyRig(t, func(r *applyRig) {
+		r.s.waiting = func() {
+			select {
+			case waiting <- struct{}{}:
+			default:
+			}
+		}
+		r.nft.before = func(args []string) {
+			select {
+			case <-inNft: // the tables refill
+			default:
+				close(inNft)
+				<-goOn
+			}
+		}
+	})
 	r.nft.mu.Lock()
 	r.nft.out, r.nft.err = missingSet, errors.New("exit status 1")
 	r.nft.mu.Unlock()
 	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
-	_, wait := r.start(t, request("scheduled", []string{set(abuse, "42")}, ""))
-	for range 3 {
-		if err := ask(t, r.dial, []string{"replace", "v4"}, []byte("192.0.2.7\n")); err != nil {
-			t.Fatal(err)
-		}
+	run := r.start(t, request("scheduled", []string{set(abuse, "42")}, ""))
+	run.reach(t, inNft)
+	asked := make(chan error, 1)
+	go func() { asked <- ask(t, r.dial, []string{"replace", "v4"}, []byte("192.0.2.7\n")) }()
+	run.reach(t, waiting)
+	close(goOn)
+	wantExit(t, run.wait(t), 0)
+	if err := <-asked; err != nil {
+		t.Fatalf("the replace after the apply's refill = %v", err)
 	}
-	wantExit(t, wait(), 0)
+	if got := len(r.nft.ran()); got != 2 {
+		t.Errorf("nft ran %d times; want the apply's refill, then the replace", got)
+	}
 }
 
-// Without --core-socket an apply job is refused, as on any Outpost that does not run it.
+// Without --core-socket an apply job is refused, and the refusal names the flag.
 func TestAnApplyIsRefusedWithoutCoresSocket(t *testing.T) {
 	s, _ := newTestServer(t, t.TempDir())
-	_, wait := startApply(t, listening(t, s), request("scheduled", nil, ""))
-	if a := wait(); a.outcome.Exit != 126 || a.line != "" {
-		t.Fatalf("the outcome = %+v, line %q; want refused with 126 and no line", a.outcome, a.line)
+	run := startApply(t, listening(t, s), request("scheduled", nil, ""))
+	if a := run.wait(t); a.outcome.Exit != 126 || !strings.Contains(a.outcome.Err, "--core-socket") || a.line != "" {
+		t.Fatalf("the outcome = %+v, line %q; want refused with 126 for want of --core-socket, and no line", a.outcome, a.line)
 	}
 }
 
@@ -1308,17 +1382,13 @@ func TestARemovalWaitsForTheSetLock(t *testing.T) {
 	})
 	r.write(t, "ip-set/Old/ipv4", "pfB_Old_v4", "5", "192.0.2.1\n")
 	lock := holdLock(t, r.dir)
-	_, wait := r.start(t, request("scheduled", nil, `,"removed":["ip-set/Old/ipv4"]`))
-	select {
-	case <-waiting:
-	case <-time.After(readWait): // fails a removal that never waits only
-		t.Fatal("the removal did not wait for the set lock")
-	}
+	run := r.start(t, request("scheduled", nil, `,"removed":["ip-set/Old/ipv4"]`))
+	run.reach(t, waiting)
 	if got := r.nft.ran(); len(got) != 0 {
 		t.Fatalf("nft ran %q while the platform held the lock", got)
 	}
 	_ = lock.Close()
-	wantExit(t, wait(), 0)
+	wantExit(t, run.wait(t), 0)
 	if got := r.nft.ran(); len(got) != 1 {
 		t.Errorf("nft ran %q; want the set flushed once the lock was free", got)
 	}
@@ -1345,4 +1415,81 @@ func TestAnApplyLoadsAnIPv6Set(t *testing.T) {
 	if got, _ := fileOf(t, r.dir, "pfB_Abuse_v6"); got != "2001:db8::1\n" {
 		t.Errorf("the set file = %q; want the IPv6 body", got)
 	}
+}
+
+// A reload whose removal nft refuses is not launched, as one whose refill nft refuses.
+func TestAReloadWithAFailedRemovalIsNotLaunched(t *testing.T) {
+	r := newApplyRig(t, nil)
+	r.write(t, "ip-set/Old/ipv4", "pfB_Old_v4", "5", "192.0.2.1\n")
+	r.nft.mu.Lock()
+	r.nft.out, r.nft.err = "Error: Could not process rule: Device or resource busy\n", errors.New("exit status 1")
+	r.nft.mu.Unlock()
+	a := r.apply(t, request("scheduled", nil, `,"reload":true,"removed":["ip-set/Old/ipv4"]`))
+	wantExit(t, a, 1)
+	if !strings.Contains(a.line, `"reloadLaunched":false`) {
+		t.Fatalf("the result line = %s; want the reload not launched", a.line)
+	}
+}
+
+// dnsblChanged says whether any group changed: false when none did, true when every one did.
+func TestDNSBLChangedSaysWhetherAnyGroupChanged(t *testing.T) {
+	for want, groups := range map[string]string{
+		"false": `{"name":"Ads","entries":1,"changed":false},{"name":"Malware","entries":0,"changed":false}`,
+		"true":  `{"name":"Ads","entries":1,"changed":true},{"name":"Malware","entries":0,"changed":true}`,
+	} {
+		r := newApplyRig(t, nil)
+		a := r.apply(t, request("scheduled", nil, `,"dnsbl":{"generation":"88","groups":[`+groups+`]}`))
+		wantExit(t, a, 0)
+		wantLine(t, a, `{"version":2,"ipChanged":false,"dnsblChanged":`+want+`}`)
+	}
+}
+
+// Core's TERM while the statistics are saved stops the apply: the statistics fail it, and the line is still written.
+func TestCoresTermDuringTheStatisticsStillWritesTheLine(t *testing.T) {
+	hold, held := make(chan struct{}), make(chan struct{})
+	r := newApplyRig(t, func(r *applyRig) { r.core.hold, r.core.held, r.core.holdOn = hold, held, "SaveDNSBLStats" })
+	release := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(release)
+	run := r.start(t, request("scheduled", nil, `,"dnsbl":{"generation":"88","groups":[{"name":"Ads","entries":1,"changed":true}]}`))
+	run.reach(t, held)
+	if _, err := run.ctrl.Write([]byte{link.Term}); err != nil {
+		t.Fatal(err)
+	}
+	a := run.wait(t)
+	wantExit(t, a, 1)
+	wantLine(t, a, `{"version":2,"ipChanged":false,"dnsblChanged":true}`)
+}
+
+// A removal with no set (the geo-catalog) is reported removed, and nft does not run.
+func TestARemovalWithNoSetRunsNoNft(t *testing.T) {
+	r := newApplyRig(t, nil)
+	a := r.apply(t, request("scheduled", nil, `,"removed":["geo-catalog"]`))
+	wantExit(t, a, 0)
+	wantLine(t, a, `{"version":2,"removed":["geo-catalog"],"ipChanged":false,"dnsblChanged":false}`)
+	if got := r.nft.ran(); len(got) != 0 {
+		t.Errorf("nft ran %q; want none", got)
+	}
+}
+
+// The Outpost started with --core-socket serves the apply job.
+func TestTheOutpostStartedWithCoresSocketServesTheApplyJob(t *testing.T) {
+	sockDir, err := os.MkdirTemp("", "nft") // short: a socket path is at most 107 bytes
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	jobs := filepath.Join(sockDir, "jobs")
+	go run([]string{"--jobs-socket", jobs, "--core-uid", strconv.Itoa(os.Getuid()), "--set-dir", t.TempDir(),
+		"--core-socket", newFakeCore().serve(t)}, io.Discard)
+	var c *net.UnixConn
+	for watchdog := time.Now().Add(readWait); c == nil; { // waits for the socket; the watchdog fails a stuck start only
+		if c, err = net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: jobs, Net: "unixpacket"}); err != nil {
+			if time.Now().After(watchdog) {
+				t.Fatalf("the Outpost does not listen: %v", err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	run := startApply(t, func() *net.UnixConn { return c }, request("manual", nil, `,"scope":"ip"`))
+	wantExit(t, run.wait(t), 0)
 }
