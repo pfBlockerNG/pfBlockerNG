@@ -65,7 +65,7 @@ if ($_POST && isset($_POST['save'])) {
 		} else {
 			try {
 				$input_errors = pfb_validate_dns_listen_vip_only_post($pconfig);
-				$pfb_written = FALSE;
+				$pfb_written = $pfb_applied = FALSE;
 				if (!$input_errors) {
 					PfbConfig::write('dnsbl/pfb_py_reply', $pconfig['pfb_py_reply']);
 					PfbConfig::write('gen/pfb_dns_listen_vip', $pconfig['pfb_dns_listen_vip']);
@@ -73,18 +73,25 @@ if ($_POST && isset($_POST['save'])) {
 					PfbConfig::write('gen/pfb_dns_listen_vip4', $pconfig['pfb_dns_listen_vip4'] === 'none' ? '' : $pconfig['pfb_dns_listen_vip4']);
 					PfbConfig::write('gen/pfb_dns_listen_vip6', $pconfig['pfb_dns_listen_vip6'] === 'none' ? '' : $pconfig['pfb_dns_listen_vip6']);
 					PfbConfig::write('gen/pfb_dns_listen_interface', $pconfig['pfb_dns_listen_interface']);
-					// A refused advertisement write re-read config.xml: the page write would hide it behind a success.
-					$pfb_written = pfb_dns_listen_vips_apply() ? write_config('[pfBlockerNG] save DNS General settings') : FALSE;
+					// The page write goes first: the Resolver VIP and advertisements change only once config.xml holds the settings,
+					// and a refused apply write re-reads config.xml, which would drop these unsaved settings.
+					$pfb_written = write_config('[pfBlockerNG] save DNS General settings');
+					if ($pfb_written !== FALSE && $pfb_written !== -1) {
+						$pfb_applied = pfb_dns_listen_vips_apply();
+						pfb_mark_pending_changes();
+					}
 				}
 			} finally {
 				unlock($pfb_config_lock);
 			}
+			// A written save whose Resolver VIP or advertisement write failed stays saved and pending: the next Update or save retries it.
 			if ($pfb_written !== FALSE && $pfb_written !== -1) {
-				pfb_mark_pending_changes();
-				header('Location: /pfblockerng/pfblockerng_dns_general.php');
-				exit;
-			}
-			if (!$input_errors) {
+				if ($pfb_applied) {
+					header('Location: /pfblockerng/pfblockerng_dns_general.php');
+					exit;
+				}
+				$input_errors[] = gettext('DNS General settings saved, but the Resolver VIP/advertisement could not be written; it is retried at the next Update or save.');
+			} elseif (!$input_errors) {
 				$input_errors[] = gettext('DNS General: the configuration could not be written, so these settings were not saved. Save again in a moment.');
 			}
 		}
@@ -109,7 +116,7 @@ $tab_array[] = array(gettext('Feeds'), FALSE, '/pfblockerng/pfblockerng_feeds.ph
 $tab_array[] = array(gettext('Logs'), FALSE, '/pfblockerng/pfblockerng_log.php');
 $tab_array[] = array(gettext('Sync'), FALSE, '/pfblockerng/pfblockerng_sync.php');
 pfb_software_add_tab($tab_array);
-$tab_array[] = array(gettext('Wizard'), FALSE, '/wizard.php?xml=pfblockerng_wizard.xml');
+pfb_wizard_add_tab($tab_array);
 display_top_tabs($tab_array, TRUE);
 $tab_array = array();
 $tab_array[] = array(gettext('General'), TRUE, '/pfblockerng/pfblockerng_dns_general.php');

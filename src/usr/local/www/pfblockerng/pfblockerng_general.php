@@ -352,9 +352,9 @@ if ($schedule_cache_failed) {
 		'warning');
 }
 
-// Load Wizard on new installations only
-if ($pfb_wizard) {
-	header('Location: /wizard.php?xml=pfblockerng_wizard.xml');
+// Load Wizard on new installations only, and only for a user who may open it (else General renders)
+if ($pfb_wizard && pfb_wizard_allowed()) {
+	header('Location: ' . PFB_WIZARD_URL);
 	exit;
 }
 else {
@@ -371,7 +371,7 @@ else {
 	$tab_array[]	= array(gettext('Logs'),	FALSE,	'/pfblockerng/pfblockerng_log.php');
 	$tab_array[]	= array(gettext('Sync'),	FALSE,	'/pfblockerng/pfblockerng_sync.php');
 	pfb_software_add_tab($tab_array);
-	$tab_array[]	= array(gettext('Wizard'),	FALSE,	'/wizard.php?xml=pfblockerng_wizard.xml');
+	pfb_wizard_add_tab($tab_array);
 	display_top_tabs($tab_array, TRUE);
 	pfb_print_pending_changes_box();
 }

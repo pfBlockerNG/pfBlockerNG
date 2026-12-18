@@ -9019,13 +9019,15 @@ function pfb_live_punch_plan(string $ip, iterable $table_entries): array
  * @param  string $pfctl Absolute path to the pfctl binary ($pfb['pfctl']).
  * @param  string $table The pf table name (caller-validated).
  * @param  array{delete: string[], add: string[]} $plan pfb_live_punch_plan()'s output.
- * @return array{ok: bool, fail: ?string} ok=TRUE iff every op succeeded (or the
- *         plan was empty, zero execs); 'fail' names the first failing op as
- *         "<op> <entry>", NULL when ok.
+ * @return array{ok: bool, fail: ?string, noop: list<string>} ok=TRUE iff every op
+ *         succeeded (or the plan was empty, zero execs); 'fail' names the first
+ *         failing op as "<op> <entry>", NULL when ok; 'noop' lists the entries
+ *         pfctl tallied as changing nothing ("0/1 addresses added.").
  */
 function pfb_live_punch_apply(string $pfctl, string $table, array $plan): array {
 	$table_esc = escapeshellarg($table);
 	$applied   = [];
+	$noop      = [];
 
 	foreach ($plan['add'] as $entry) {
 		$out = [];
@@ -9036,9 +9038,12 @@ function pfb_live_punch_apply(string $pfctl, string $table, array $plan): array 
 				exec("{$pfctl} -t {$table_esc} -T delete " . escapeshellarg($rollback_entry) . ' 2>&1');
 			}
 			pfb_logger('[pfb_live_punch_apply] ' . pfb_pfctl_error_message($table, 'add', $rc, implode(' ', $out)) . " entry={$entry}\n", 2);
-			return ['ok' => FALSE, 'fail' => "add {$entry}"];
+			return ['ok' => FALSE, 'fail' => "add {$entry}", 'noop' => $noop];
 		}
 		$applied[] = $entry;
+		if (preg_match('~\b0/\d+ addresses added~', implode(' ', $out))) {
+			$noop[] = $entry;
+		}
 	}
 
 	foreach ($plan['delete'] as $entry) {
@@ -9047,11 +9052,14 @@ function pfb_live_punch_apply(string $pfctl, string $table, array $plan): array 
 		exec("{$pfctl} -t {$table_esc} -T delete " . escapeshellarg($entry) . ' 2>&1', $out, $rc);
 		if (pfb_pfctl_op_failed('delete', $rc, implode(' ', $out))) {
 			pfb_logger('[pfb_live_punch_apply] ' . pfb_pfctl_error_message($table, 'delete', $rc, implode(' ', $out)) . " entry={$entry}\n", 2);
-			return ['ok' => FALSE, 'fail' => "delete {$entry}"];
+			return ['ok' => FALSE, 'fail' => "delete {$entry}", 'noop' => $noop];
+		}
+		if (preg_match('~\b0/\d+ addresses deleted~', implode(' ', $out))) {
+			$noop[] = $entry;
 		}
 	}
 
-	return ['ok' => TRUE, 'fail' => NULL];
+	return ['ok' => TRUE, 'fail' => NULL, 'noop' => $noop];
 }
 
 /**
@@ -9069,7 +9077,7 @@ function pfb_live_punch_apply(string $pfctl, string $table, array $plan): array 
  * @param  string $table The pf table name (caller-validated, unescaped).
  * @param  string $op    'add' or 'delete' -- a fixed caller literal.
  * @param  string $entry The single table entry to add/delete.
- * @return array{ok: bool, fail: ?string} see pfb_live_punch_apply().
+ * @return array{ok: bool, fail: ?string, noop: list<string>} see pfb_live_punch_apply().
  * @throws InvalidArgumentException on an $op outside add|delete -- a plan keyed
  *         by any other verb would silently succeed with zero execs.
  */
@@ -9080,6 +9088,29 @@ function pfb_pfctl_checked_op(string $pfctl, string $table, string $op, string $
 	$plan = ['delete' => [], 'add' => []];
 	$plan[$op][] = $entry;
 	return pfb_live_punch_apply($pfctl, $table, $plan);
+}
+
+/**
+ * Put back a pfb_pfctl_checked_op() whose config.xml write was refused or failed, so the live
+ * table matches what is stored again. The caller still holds the feed-pass lock it held for the
+ * op. An op pfctl tallied as changing nothing is left alone: the table already held that state.
+ *
+ * @param  array{ok: bool, fail: ?string, noop?: list<string>} $done the op's own answer
+ * @return bool TRUE when the table is as it was before the op
+ */
+function pfb_pfctl_checked_undo(string $pfctl, string $table, string $op, string $entry, array $done): bool {
+	if (in_array($entry, $done['noop'] ?? [], TRUE)) {
+		return TRUE;
+	}
+	return pfb_pfctl_checked_op($pfctl, $table, $op === 'add' ? 'delete' : 'add', $entry)['ok'];
+}
+
+/** The page's answer when config.xml did not take an Alerts change: what was not done, and what the live table holds. */
+function pfb_alerts_write_refused_msg(string $what, string $table, bool $restored): string {
+	return "{$what}: the configuration could not be saved. "
+		. ($restored ? "Table [ {$table} ] was left as it was."
+			: "Table [ {$table} ] could not be put back and differs from the configuration; "
+				. 'run Update > Force Reload (IP) to restore it, and see the pfBlockerNG log.');
 }
 
 /**
@@ -9640,6 +9671,34 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 	if ($action === 'addsuppress') {
 		$is_v6  = strpos($ip, ':') !== FALSE;
 		$family = $is_v6 ? 6 : 4;
+
+		$supp_key       = $is_v6 ? 'ipsuppression_v6' : 'ipsuppression';
+		$cfg_key        = $is_v6 ? 'v6suppression' : 'v4suppression';	// bare -- blob index
+		$cfg_key_path   = $is_v6 ? 'ip/v6suppression' : 'ip/v4suppression';	// issue #1931: gateway key
+		$host_line      = $is_v6 ? "{$ip}/128" : "{$ip}/32";
+		$supp_data      = isset($clists[$supp_key]['data']) && is_array($clists[$supp_key]['data'])
+			? $clists[$supp_key]['data'] : [];
+		$stored = isset($supp_data[$host_line]) ? 'exists' : (pfb_ip_suppressed($ip, array_keys($supp_data)) ? 'covered' : 'new');
+
+		// Store first: the live table changes only once config.xml holds the suppression.
+		if ($stored === 'new') {
+			$supp_dat = $host_line;
+			if (!empty($descr)) {
+				$supp_dat .= " # {$descr}";
+			}
+			$data = '';
+			foreach ($supp_data as $line) {
+				$data .= "{$line}";
+			}
+			$data .= "{$supp_dat}\r\n";
+			$clists[$supp_key]['base64'] = pfb_text_area_encode($data);
+			PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
+			if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Added {$ip} to the IPv{$family} Suppression customlist", FALSE))) {
+				$result['savemsg'] = pfb_alerts_write_refused_msg("Host IP address {$ip} was not suppressed", $table, TRUE);
+				return $result;
+			}
+		}
+
 		$apply  = pfb_live_punch_run($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $table, $ip);
 
 		switch ($apply['status']) {
@@ -9663,38 +9722,17 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 				break;
 		}
 
-		$supp_key       = $is_v6 ? 'ipsuppression_v6' : 'ipsuppression';
-		$cfg_key        = $is_v6 ? 'v6suppression' : 'v4suppression';	// bare -- blob index
-		$cfg_key_path   = $is_v6 ? 'ip/v6suppression' : 'ip/v4suppression';	// issue #1931: gateway key
-		$host_line      = $is_v6 ? "{$ip}/128" : "{$ip}/32";
-		$supp_data      = isset($clists[$supp_key]['data']) && is_array($clists[$supp_key]['data'])
-			? $clists[$supp_key]['data'] : [];
-		$refresh_suppfile = FALSE;
-		if (isset($supp_data[$host_line])) {
+		if ($stored === 'exists') {
 			$result['savemsg'] = gettext("Host IP address {$ip} already exists in the IPv{$family} Suppression customlist.");
-		} elseif (pfb_ip_suppressed($ip, array_keys($supp_data))) {
+		} elseif ($stored === 'covered') {
 			$result['savemsg'] = gettext("Host IP address {$ip} is already covered by an existing IPv{$family} Suppression entry.");
-			$refresh_suppfile = TRUE;
 		} else {
-			$supp_dat = $host_line;
-			if (!empty($descr)) {
-				$supp_dat .= " # {$descr}";
-			}
 			$result['savemsg'] = $apply['status'] === 'lock_error'
 				? gettext($savemsg2)
 				: gettext("Host IP address {$ip}") . gettext($savemsg2) . gettext(" and added to the IPv{$family} Suppression customlist.");
-			$data = '';
-			foreach ($supp_data as $line) {
-				$data .= "{$line}";
-			}
-			$data .= "{$supp_dat}\r\n";
-			$clists[$supp_key]['base64'] = pfb_text_area_encode($data);
-			PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
-			write_config("pfBlockerNG: Added {$ip} to the IPv{$family} Suppression customlist", FALSE);
-			$refresh_suppfile = TRUE;
 		}
 
-		if ($refresh_suppfile) {
+		if ($stored !== 'exists') {
 			$pfb['ipconfig'][$cfg_key] = $clists[$supp_key]['base64'] ?? '';
 			pfb_create_suppression_file();
 		}
@@ -9787,11 +9825,6 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 				return $result;
 			}
 
-			// issue #4200: the alias file is the table's last-applied mirror, which the alias URL serves to a filter reload. Add the
-			// IP to it: a missing mirror is an empty set, and one that exists but cannot be read is left for the next update pass.
-			$mirror = "{$pfb['aliasdir']}/{$table}.txt";
-			$applied = file_exists($mirror) ? @file_get_contents($mirror) : '';
-			$mirrored = $applied !== FALSE && pfb_write_canonical_alias($mirror, pfb_canonical_alias_set("{$applied}\n{$ip}"));
 			$whitelist_string = !empty($descr) ? "{$ip} # {$descr}\r\n" : "{$ip}\r\n";
 			$custom = '';
 			foreach ($data as $line) {
@@ -9802,7 +9835,16 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 			$base64_idx = $metadata['base64_idx'];
 			// foreign structure: pfblockernglistsv4/v6/config/{row}/custom is a dynamic per-row key, not a registered config field
 			config_set_path("installedpackages/pfblockernglistsv{$vtype}/config/{$base64_idx}/custom", $clists[$list_key][$table]['base64']);
-			write_config("pfBlockerNG: Added [ {$ip} ] to [ {$table} ] Whitelist", FALSE);
+			if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Added [ {$ip} ] to [ {$table} ] Whitelist", FALSE))) {
+				$restored = pfb_pfctl_checked_undo($pfb['pfctl'], $table, 'add', $ip, $apply);
+				$result['savemsg'] = pfb_alerts_write_refused_msg("The IP [ {$ip} ] was not added to the [ {$table} ] Permit Alias customlist", $table, $restored);
+				return $result;
+			}
+			// issue #4200: the alias file is the table's last-applied mirror, which the alias URL serves to a filter reload. Add the
+			// IP to it: a missing mirror is an empty set, and one that exists but cannot be read is left for the next update pass.
+			$mirror = "{$pfb['aliasdir']}/{$table}.txt";
+			$applied = file_exists($mirror) ? @file_get_contents($mirror) : '';
+			$mirrored = $applied !== FALSE && pfb_write_canonical_alias($mirror, pfb_canonical_alias_set("{$applied}\n{$ip}"));
 			$aname = substr(substr($table, 4), 0, -3);
 			touch("{$pfb['permitdir']}/{$aname}_custom_v{$vtype}.update");
 			$result['savemsg'] = "The IP [ {$ip} ] has been added to the [ {$table} ] Permit Alias customlist.";
