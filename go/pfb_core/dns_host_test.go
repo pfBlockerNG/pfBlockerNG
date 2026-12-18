@@ -383,24 +383,24 @@ func TestATemporaryUnlockAndASettingsChangeEachSwapAGenerationWithoutAnUpdate(t 
 
 // issue #4303: Core reads its settings again before each Update, whatever changed config.xml (a page that tells it, a restore, an HA
 // sync, a script): pfB-DNS serves them once that Update is done, as pfb-dns did from the ini each Update wrote, not only on a
-// SettingsChanged. The VM case: IDN Blocking set to Confusable, then an Update, left the homoglyph answered upstream.
+// SettingsChanged. noAAAA stands for them: pfB-DNS takes it from the settings, not from the snapshot, which the fake Update does
+// not write.
 func TestAnUpdateServesTheSettingsCoreReadForItWithoutASettingsChanged(t *testing.T) {
 	holdQuarters(t)
 	f := newFakeUpdate(t)
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
 	h := startDNSCore(t, dir, nil, "--update-cmd", f.path)
-	const homoglyph = "xn--pple-43d.com" // аpple: Cyrillic U+0430 among Latin, a confusable the IDN analyzer blocks
-	if !h.forwarded(homoglyph) {
-		t.Fatalf("with IDN Blocking off the homoglyph is not forwarded: %v", h.ask(homoglyph, dnsmessage.TypeA))
+	if got := h.ask("v6.example", dnsmessage.TypeAAAA); len(got) != 1 || got[0] != upstreamAAAA {
+		t.Fatalf("with noAAAA off the AAAA of v6.example = %v, want the forwarded [%v]", got, upstreamAAAA)
 	}
 
-	// Given IDN Blocking set to Confusable in the settings backend, told to nobody, when an Update runs and is done
-	h.adapter.reply(dnsReadReply(t, 2, map[string]any{"idnMode": "confusable"}, nil))
+	// Given a noAAAA list in the settings backend, told to nobody, when an Update runs and is done
+	h.adapter.reply(dnsReadReply(t, 2, map[string]any{"noAaaa": true, "noAaaaList": []any{map[string]any{"domain": "v6.example"}}}, nil))
 	f.release()
 	wantJSON(t, h.post("StartUpdate", `{"requestId":"u1","trigger":"manual"}`), 200, `{}`)
 	h.waitFinished("manual")
 
-	// Then pfB-DNS serves it: the homoglyph is blocked
-	waitFor(t, func() bool { return h.blocked(homoglyph) })
+	// Then pfB-DNS serves it: the name has no AAAA
+	waitFor(t, func() bool { return len(h.ask("v6.example", dnsmessage.TypeAAAA)) == 0 })
 }
