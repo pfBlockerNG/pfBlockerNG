@@ -1006,7 +1006,7 @@ CHECK
   shellspec_gate='shellspec --shell $(command -v dash || command -v sh)'
   reentry_gate='uv run --locked python scripts/check_reentry_bounds.py --self-test && uv run --locked python scripts/check_reentry_bounds.py'
   # shellcheck disable=SC2016 # the literal $( ) is the pinned command text
-  go_gate='cd go/pfb_dns_gateway && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && go test -race -count=1 ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null . && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null .'
+  go_gate='cd go/pfb_dns_gateway && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && go test -race -count=1 ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null . && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null . && sh ../../scripts/govulncheck-scan.sh'
 
   It 'plans ShellSpec for a committed deletion of a config only ShellSpec reads'
     seed .agents/model-tiers.conf
@@ -1153,15 +1153,15 @@ Describe 'run-gates.sh run_gate() TOOL-MISSING path for a GENERIC gate'
   End
 End
 
-# issue #3513: a diff touching go/** runs the Go gate -- gofmt, vet, tests and both FreeBSD
-# cross-builds -- ahead of ShellSpec, selected by path like every other bucket.
+# issue #3513: a diff touching go/** runs the Go gate -- gofmt, vet, tests, both FreeBSD
+# cross-builds and the reachable-vulnerability scan of both -- ahead of ShellSpec, selected by path like every other bucket.
 Describe 'run-gates.sh Go gate selection'
   # shellcheck disable=SC2034 # consumed by the Included script's source-only guard
   AGENT_SOURCE_ONLY=1
   Include scripts/agent/run-gates.sh
 
   # shellcheck disable=SC2016 # the literal $( ) is the pinned command text
-  go_gate='cd go/pfb_dns_gateway && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && go test -race -count=1 ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null . && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null .'
+  go_gate='cd go/pfb_dns_gateway && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && go test -race -count=1 ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null . && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null . && sh ../../scripts/govulncheck-scan.sh'
   # shellcheck disable=SC2016 # the literal $( ) is the pinned command text
   shellspec_gate='shellspec --shell $(command -v dash || command -v sh)'
 
@@ -1238,7 +1238,8 @@ Describe 'run-gates.sh Go gate toolchain resolution'
   setup() {
     workdir=$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/gogate.XXXXXX")
     worktree=$workdir
-    mkdir -p "$workdir/go/pfb_dns_gateway" "$workdir/reports" "$workdir/path_bin" "$workdir/fallback_bin" "$workdir/bare_bin"
+    mkdir -p "$workdir/go/pfb_dns_gateway" "$workdir/scripts" "$workdir/reports" "$workdir/path_bin" "$workdir/fallback_bin" "$workdir/bare_bin"
+    cp scripts/govulncheck-scan.sh "$workdir/scripts/"
     skip_report_dir=$workdir/reports
     gate_timeout=60 allow_missing=0 overall=0
     calls=$workdir/calls
@@ -1247,16 +1248,19 @@ Describe 'run-gates.sh Go gate toolchain resolution'
     bare_path=$workdir/bare_bin
     go_fallback=$workdir/fallback_bin
     go_gate=$(printf 'go/pfb_dns_gateway/acl.go\n' | gates_for | sed -n 1p)
+    unset VULNDB
   }
   cleanup() { rm -rf "$workdir"; }
   Before 'setup'
   After 'cleanup'
 
-  # stub_toolchain DIR LABEL [GOFMT_OUTPUT] [FAIL_SUBCOMMAND]
+  # stub_toolchain DIR LABEL [GOFMT_OUTPUT] [FAIL_SUBCOMMAND]: FAIL_SUBCOMMAND govulncheck makes the scan of the arm64
+  # build report a reachable vulnerability (its exit 3).
   stub_toolchain() {
     printf '#!/bin/sh\nprintf "gofmt[%s] %%s\\n" "$*" >> "%s"\nprintf "%%s" "%s"\n' "$2" "$calls" "${3-}" > "$1/gofmt"
     printf '#!/bin/sh\nprintf "go[%s] %%s|%%s|%%s|%%s\\n" "$*" "${CGO_ENABLED-}" "${GOOS-}" "${GOARCH-}" >> "%s"\n[ "$1" != "%s" ]\n' "$2" "$calls" "${4-none}" > "$1/go"
-    chmod +x "$1/gofmt" "$1/go"
+    printf '#!/bin/sh\nprintf "govulncheck[%s] %%s|%%s|%%s|%%s\\n" "$*" "${CGO_ENABLED-}" "${GOOS-}" "${GOARCH-}" >> "%s"\n[ "%s:$GOARCH" != govulncheck:arm64 ] || exit 3\n' "$2" "$calls" "${4-none}" > "$1/govulncheck"
+    chmod +x "$1/gofmt" "$1/go" "$1/govulncheck"
   }
   # Run the gate with PATH narrowed in a subshell; report the verdict variable the runner sets.
   run_go_gate() {
@@ -1296,7 +1300,32 @@ Describe 'run-gates.sh Go gate toolchain resolution'
 go[fallback] vet ./...|||
 go[fallback] test -race -count=1 ./...|||
 go[fallback] build -o /dev/null .|0|freebsd|amd64
-go[fallback] build -o /dev/null .|0|freebsd|arm64'
+go[fallback] build -o /dev/null .|0|freebsd|arm64
+govulncheck[fallback] -db https://vuln.go.dev ./...|0|freebsd|amd64
+govulncheck[fallback] -db https://vuln.go.dev ./...|0|freebsd|arm64'
+  End
+
+  # The scan ends the gate, for the FreeBSD builds the package ships: a vulnerable call that only the arm64 build
+  # reaches fails it, and a missing scanner fails it too (never a skip).
+  It 'fails when the scan of a FreeBSD build reports a reachable vulnerability'
+    stub_toolchain "$go_fallback" fallback '' govulncheck
+    When call run_go_gate "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include "GATE FAIL: $go_gate"
+    The output should include 'overall=1'
+    The contents of file "$calls" should include 'govulncheck[fallback] -db https://vuln.go.dev ./...|0|freebsd|arm64'
+  End
+
+  It 'fails (never skips) the gate when go resolves but govulncheck is absent'
+    stub_toolchain "$go_fallback" fallback
+    rm "$go_fallback/govulncheck"
+    When call run_go_gate "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include 'TOOL-MISSING: govulncheck'
+    The output should include "GATE FAIL: $go_gate"
+    The output should not include 'GATE SKIP'
+    The output should include 'overall=1'
+    Assert [ ! -e "$calls" ]
   End
 
   It 'prefers go on PATH over the fallback directory'
