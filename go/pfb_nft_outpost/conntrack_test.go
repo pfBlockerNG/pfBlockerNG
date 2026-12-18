@@ -190,6 +190,7 @@ type fakeKernel struct {
 	table   [][]byte
 	openErr error
 	opened  int
+	sockets []*fakeGroup
 	dumps   int
 	deleted [][]byte
 	// dump, when set, answers the nth dump, from 1, in place of the table. It gets the request's number.
@@ -237,7 +238,8 @@ func (k *fakeKernel) open() (netfilter, error) {
 	if k.openErr != nil {
 		return nil, k.openErr
 	}
-	return kernelSocket{&fakeGroup{in: make(chan datagram, 100), closed: make(chan struct{})}, k}, nil
+	k.sockets = append(k.sockets, &fakeGroup{in: make(chan datagram, 100), closed: make(chan struct{})})
+	return kernelSocket{k.sockets[len(k.sockets)-1], k}, nil
 }
 
 func (s kernelSocket) Write(b []byte) (int, error) {
@@ -309,13 +311,21 @@ func kill(t *testing.T, dial func() *net.UnixConn, list string) error {
 	return ask(t, dial, []string{"kill"}, []byte(list))
 }
 
-// deletedAre fails unless exactly the entries want, in the table's order, were asked to be deleted.
+// deletedAre fails unless exactly the entries want, in the table's order, were asked to be deleted, and every socket is closed: the
+// kill has ended.
 func (k *fakeKernel) deletedAre(want ...[]byte) {
 	k.t.Helper()
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if !slices.EqualFunc(k.deleted, want, bytes.Equal) {
 		k.t.Errorf("deleted %x, want %x", k.deleted, want)
+	}
+	for i, s := range k.sockets {
+		select {
+		case <-s.closed:
+		default:
+			k.t.Errorf("socket %d of %d is left open", i+1, len(k.sockets))
+		}
 	}
 }
 
