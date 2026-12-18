@@ -408,6 +408,22 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     The output should equal '-hf unbound 26813'
   End
 
+  # FreeBSD's chown reports a missing file even with -f, which would print an error at every such boot.
+  restore_without_count() (
+    setup_sandbox
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chown() {
+      case "$3" in */pfb_py_count) echo 'CHOWN-ON-MISSING-COUNT' ;; esac
+    }
+    dnsbl_cache restore
+    cleanup_sandbox
+  )
+
+  It 'restore leaves a missing count alone (issue #4843)'
+    When call restore_without_count
+    The output should equal ''
+  End
+
   It 'restore with no archive still stages the shipped files (first boot / no prior save)'
     setup_sandbox
     # No save() ran, so no archive exists — restore must still stage the shipped files.
