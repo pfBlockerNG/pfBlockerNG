@@ -320,7 +320,7 @@ func TestASnapshotThatDidNotLoadAtAStartIsTriedAgainAtTheNextUpdatesEnd(t *testi
 }
 
 // Scenario (#4944): given a pfB-DNS start whose read of the snapshot failed, when an Update that wrote none ends before pfB-DNS serves,
-// then the file is tried again once it does.
+// then GetDNSStatus says loading until then, and the file is tried again once it does.
 func TestAnUpdateEndingDuringAStartThatDidNotLoadTheSnapshotHasItTriedAgain(t *testing.T) {
 	r := newGenerationRig(t, settings.Production())
 	readable := r.unreadable()
@@ -329,6 +329,7 @@ func TestAnUpdateEndingDuringAStartThatDidNotLoadTheSnapshotHasItTriedAgain(t *t
 	<-boot.reached
 	readable()
 	ended := r.updateHandled()
+	r.wantSnapshot("during the start", `"loading"`)
 	close(ended.proceed)
 	close(boot.proceed)
 
