@@ -113,7 +113,7 @@
 			$pfb_resync_error = pfb_resync_update_start('pfb_core_call', $pfb_resync_tick,
 			    $pfb_install ? 'install' : NULL, $pfb_install ? pfb_pkg_operation() : '');
 			if ($pfb_resync_error !== NULL) {
-				update_status("pfBlockerNG Core did not start the Update ({$pfb_resync_error}); the changes are pending for the next one.\n");
+				update_status("The pfBlockerNG service did not start the Update ({$pfb_resync_error}); the changes are pending for the next one.\n");
 				pfb_logger("\nPackage resync: pfBlockerNG Core did not start the Update: {$pfb_resync_error}; the changes are pending\n", 1);
 			}
 		}

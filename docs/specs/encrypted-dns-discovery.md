@@ -358,7 +358,7 @@ DDR needs that SAN (RFC 9462 §4.2). Addresses are compared as parsed addresses,
 
 - #3694: one more warning does not depend on those. A DNS Name set, DoT, DoH or DoQ on and a certificate selected whose `dNSName` SANs do
   not cover the name (the name itself, ASCII case-insensitive, or `*.<parent>` for a name of exactly one label under `<parent>`; an
-  `iPAddress` SAN never does): `DNS Name: the selected SSL/TLS Certificate has no DNS name (dNSName) SAN for <name>; clients that connect
+  `iPAddress` SAN never does): `DNS Name: the selected SSL/TLS Certificate has no DNS name SAN for <name>; clients that connect
   by that name will not accept it.` With no name there is no such warning and no notice.
 
 - Never warned (not public): 127.0.0.0/8, ::1/128, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10,

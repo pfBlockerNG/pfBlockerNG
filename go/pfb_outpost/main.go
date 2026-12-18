@@ -227,8 +227,8 @@ func (s *supervisor) run(ctx context.Context) {
 // safe is safe mode until ctx ends. The job links close, so a worker that outlived its Core runs no job and stops; Unbound is
 // given back until it holds its port, as a failed start is otherwise tried again only by the next Core's exit.
 func (s *supervisor) safe(ctx context.Context, c crashes) {
-	text := fmt.Sprintf("pfBlockerNG Core exited %d times within %d minutes and is no longer started (safe mode since %s); its last exit: %s. "+
-		"The DNS Resolver answers DNS, and Core starts no new firewall, settings or hook change. Reset safe mode in Firewall > pfBlockerNG > General.",
+	text := fmt.Sprintf("The pfBlockerNG service stopped %d times within %d minutes and is no longer started (safe mode since %s). Last exit: %s. "+
+		"The DNS Resolver answers DNS, and no firewall, settings or hook change starts. Reset safe mode in Firewall > pfBlockerNG > General.",
 		len(c.Exits), int(crashWindow.Minutes()), time.Unix(c.Safe, 0).Format(time.DateTime), c.Last)
 	s.jobsMu.Lock()
 	for l := range s.jobs {

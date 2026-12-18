@@ -323,13 +323,12 @@ $section->addInput(new Form_Checkbox(
 		. '<li>An <code>interface:</code>, <code>port:</code> or <code>include:</code> line in its <strong>Custom options</strong>.</li>'
 		. '<li>An unclosed quote in its <strong>Custom options</strong>.</li>'
 		. '</ul>'
-		. '<p>Unset DNS, DoT, DoH and DoQ interfaces, the DoT setting and port, and the certificate are copied from the DNS Resolver once, when this page first loads or <strong>pfB-DNS</strong> is turned on. Later Resolver changes do not change them.</p>'
+		. '<p>Unset DNS, DoT, DoH and DoQ interfaces, the DoT setting and port, and the certificate are copied from the DNS Resolver once, when this page first loads or <strong>pfB-DNS</strong> is turned on. Later Resolver changes do not change them, and DoT choices already received through <strong>Sync</strong> are kept.</p>'
 		. '<p><strong>High availability</strong></p>'
 		. '<ul>'
 		. '<li>Save the same setting on both nodes: where <strong>Sync Scope</strong> includes it, the primary\'s setting replaces the secondary\'s at the next sync.</li>'
 		. '<li>The <strong>pfB-DNS</strong> switch, <strong>Resolver addresses</strong> and <strong>VIP-only mode</strong> follow <strong>Sync Scope</strong>. Its help says when the receiver applies them.</li>'
 		. '<li><strong>DNS Name</strong>, <strong>SSL/TLS Certificate</strong> and the interface selections stay local.</li>'
-		. '<li>DoT choices received through <strong>Sync</strong> are kept.</li>'
 		. '</ul></div>');
 
 $section->addInput(new Form_Select(
@@ -644,8 +643,7 @@ $section->addInput(new Form_Checkbox(
 		. '<li>Enable the <strong>DoT</strong>, <strong>DoH</strong> or <strong>DoQ</strong> services clients should discover.</li>'
 		. '<li>Only running encrypted listeners on the queried DNS address are advertised.</li>'
 		. '<li>Clients verifying <strong>DDR</strong> require an endpoint certificate covering the queried IP address.</li>'
-		. '</ul><p>When disabled, the <strong>DNS Resolver</strong> answers these discovery queries.</p>'
-		. '</div>');
+		. '</ul><p>When disabled, the <strong>DNS Resolver</strong> answers these discovery queries.</p></div>');
 
 // issue #3694: where DDR advertises DoH on port 443, chosen among the DoH interfaces of the form (and the Resolver VIPs the operator chose)
 $options_ddr_doh_443 = pfb_dns_proxy_ddr_doh_443_options($pconfig['pfb_dns_doh_interface'] ?? array());

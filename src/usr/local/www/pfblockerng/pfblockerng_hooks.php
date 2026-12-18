@@ -228,7 +228,7 @@ $section->addInput(new Form_StaticText(
 
 $section->addInput(new Form_StaticText(
 	'Script source',
-	'<small>'
+	'<div class="small">'
 	. '<p>' . sprintf(gettext('A hook runs a script file from <code>%1$s</code>, never a command typed here. Create it on the '
 		. '<strong>Edit Hooks</strong> tab (full administrators only) or from a shell. The <strong>Script</strong> list shows '
 		. 'only files that match the selected <strong>When</strong>.'), PFB_HOOK_SCRIPT_DIR) . '</p>'
@@ -239,7 +239,7 @@ $section->addInput(new Form_StaticText(
 		. 'needs a <code>#!</code> line and the execute bit, and runs through the interpreter that line names. pfBlockerNG does '
 		. 'not provide a Python for hooks.') . '</li>'
 	. '</ul>'
-	. '</small>'
+	. '</div>'
 ));
 
 $section->addInput(new Form_StaticText(

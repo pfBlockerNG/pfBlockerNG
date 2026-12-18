@@ -1679,7 +1679,7 @@ $section->addInput(new Form_Select(
 	'Post-process Script',
 	$pconfig['script_post'],
 	$options_script_post
-))->sethelp('Script that runs after a feed is parsed, for example to report on it. It cannot change the list. Default: <strong>None</strong>.'
+))->sethelp('Script that runs after a feed is parsed, for example to report on it. It cannot add or remove entries. Default: <strong>None</strong>.'
 	. pfb_category_script_help('post', 'The script gets a copy of the downloaded feed, which is discarded afterwards.', 'gets the text of that copy', 'runs on that copy'))
   ->setAttribute('style', 'width: auto')
   ->setAttribute('size', $options_script_post_cnt);

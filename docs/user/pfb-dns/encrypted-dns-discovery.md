@@ -349,7 +349,7 @@ DDR and documents global and interface DDR switches in `netsh dnsclient`; the de
 
 One non-blocking warning concerns the name; it does not depend on the address warning below.
 
-> DNS Name: the selected SSL/TLS Certificate has no DNS name (dNSName) SAN for NAME; clients that connect by that name will
+> DNS Name: the selected SSL/TLS Certificate has no DNS name SAN for NAME; clients that connect by that name will
 > not accept it.
 
 appears when a name is set, DoT, DoH or DoQ is on, a certificate is selected and none of its `dNSName` SANs is the name or a
@@ -363,7 +363,7 @@ With DDR on, a **DNS Name** set and an **SSL/TLS Certificate** selected, the pag
 from that certificate's `iPAddress` SANs. The message names the address and transports:
 
 > DDR: DoT on ADDRESS will not be used by clients that verify DDR, because the selected SSL/TLS Certificate has no IP
-> address (iPAddress) SAN for it.
+> address SAN for it.
 
 This is a non-blocking warning, not certificate validation: it does **not** check CA trust, expiry, or DNR ADNs.
 It does not warn for loopback, RFC 1918, CGNAT, link-local, ULA, documentation, benchmarking, deprecated site-local or

@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversNothing;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
@@ -18,12 +17,6 @@ final class HelpTextHouseStyleTest extends TestCase
 
 	/** A help longer than this belongs in the info block: two ordinary sentences fit. A warning paragraph does not count. */
 	private const VISIBLE_MAX = 220;
-
-	/** @return array<string, array{string}> */
-	public static function pages(): array
-	{
-		return ['DNS General' => ['pfblockerng_dns_general.php'], 'CrowdSec' => ['pfblockerng_crowdsec.php'], 'IP' => ['pfblockerng_ip.php']];
-	}
 
 	/** The pages whose whole help follows the length rule; the IP page still has older, longer help. */
 	#[TestWith(['pfblockerng_dns_general.php'])]
@@ -41,7 +34,9 @@ final class HelpTextHouseStyleTest extends TestCase
 		$this->assertSame([], $long);
 	}
 
-	#[DataProvider('pages')]
+	#[TestWith(['pfblockerng_dns_general.php'])]
+	#[TestWith(['pfblockerng_crowdsec.php'])]
+	#[TestWith(['pfblockerng_ip.php'])]
 	public function testHelpNamesNoInternals(string $page): void
 	{
 		foreach (self::helps($page) as $line => $html) {
@@ -51,19 +46,55 @@ final class HelpTextHouseStyleTest extends TestCase
 
 	public function testTheAppSecHelpNamesTheStatusHaproxyAnswers(): void
 	{
-		$help = implode("\n", array_filter(self::helps('pfblockerng_crowdsec.php'), static fn (string $h): bool => str_contains($h, 'AppSec does not answer')));
+		$help = self::helpWith('pfblockerng_crowdsec.php', 'AppSec does not answer');
 		$this->assertStringContainsString('<code>403</code>', $help);
 		$this->assertStringNotContainsString('503', implode("\n", self::helps('pfblockerng_crowdsec.php')));
 	}
 
 	public function testTheSpoaHelpListsItsVariables(): void
 	{
-		$help = implode("\n", array_filter(self::helps('pfblockerng_ip.php'), static fn (string $h): bool => str_contains($h, 'txn.pfb.remediation')));
+		$help = self::helpWith('pfblockerng_ip.php', 'txn.pfb.remediation');
 		[$visible, $block] = explode('<div class="infoblock">', $help) + [1 => ''];
 		$this->assertStringContainsString('Warning:', $visible, 'the warning to read before enabling is visible');
 		foreach (['remediation', 'blocked', 'alias', 'feed', 'action', 'crowdsec.remediation', 'crowdsec.origin', 'crowdsec.scenario'] as $variable) {
 			$this->assertMatchesRegularExpression('~<li>(?:(?!</li>).)*<code>txn\.pfb\.' . preg_quote($variable, '~') . '</code>~s', $block);
 		}
+	}
+
+	public function testTheSyncScopeHelpSaysWhatEveryScopeCopies(): void
+	{
+		// Given the sections every scope sends
+		$help = self::helpWith('pfblockerng_sync.php', 'Policy and lists (local settings stay local)');
+		foreach (['pfblockerngreputation', 'pfblockerngeurope', 'pfblockerngblacklist', 'pfblockerngsafesearch'] as $section) {
+			$this->assertContains($section, pfb_sync_legacy_sections(FALSE));
+			$this->assertContains($section, pfb_sync_policy_sections());
+		}
+
+		// Then the help names them once, as what every scope copies, not as an addition of one scope
+		$this->assertSame(1, preg_match('~<p>Every scope copies:</p><ul>(.*?)</ul>~s', $help, $every));
+		foreach (['GeoIP', 'Reputation', 'DNSBL Category', 'DNSBL SafeSearch'] as $name) {
+			$this->assertStringContainsString("<strong>{$name}</strong>", $every[1]);
+			$this->assertSame(1, substr_count($help, "<strong>{$name}</strong>"), $name);
+		}
+
+		// And the DoT warning names the only scope that sends the DoT settings
+		$this->assertNotContains('pfblockerngdnssettings', pfb_sync_policy_sections());
+		$this->assertMatchesRegularExpression('~Warning:</strong></span> With <strong>All settings \(legacy\)</strong>, [^<]*DoT~', $help);
+	}
+
+	#[TestWith(['dnsbl', 1])]
+	#[TestWith(['ip', 0])]
+	public function testThePreProcessScriptHelpWarnsOnlyAboutDnsblGroups(string $listPrefix, int $warnings): void
+	{
+		[$visible, $block] = explode('<div class="infoblock">', pfb_category_script_pre_settings($listPrefix, [])['help']) + [1 => ''];
+		$this->assertSame($warnings, substr_count($visible, 'must not remove lines with IP addresses or Adblock rules'));
+		$this->assertStringContainsString('<code>transform(text, family)</code> returns the lines to keep', $block);
+	}
+
+	/** The help of $page that contains $needle. */
+	private static function helpWith(string $page, string $needle): string
+	{
+		return implode("\n", array_filter(self::helps($page), static fn (string $h): bool => str_contains($h, $needle)));
 	}
 
 	/** @return array<int, string> line of each setHelp() call => its string literals, joined */

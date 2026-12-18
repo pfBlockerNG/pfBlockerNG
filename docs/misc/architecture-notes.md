@@ -408,7 +408,7 @@ Core forwards to (`dnsConfigOf()`) and the ports `pfb_dns_proxy_listen_port_conf
 P or P+1 refuses the move (above). Nothing checks which process holds P or P+1, and
 the pair is never moved (owner decision, 2026-12-01, #4298): Unbound binds its port or fails, and the gateway forwards to P while Unbound runs
 (`pfb_dns_proxy_upstream_ready()`: its pidfile names a live process). When Unbound is not running pfB-DNS forwards to the fallback servers itself (#4298, Core's own
-notice), and the Service line and the startup notice say `Unbound is not running, so pfB-DNS forwards to the fallback DNS servers`. Pinned by `DnsProxyBackendPortTest`
+notice), and the Service line and the startup notice say `the DNS Resolver is not running, so pfB-DNS forwards to the fallback DNS servers`. Pinned by `DnsProxyBackendPortTest`
 and `DnsProxyReadinessTest`.
 
 A Resolver the admin disables in Services > DNS Resolver ends Unbound mode: Core's plan needs the Resolver enabled, so the gateway
@@ -570,7 +570,7 @@ fails to start, and the Outpost gives Unbound its port back only when the gatewa
 or the Resolver disabled, the package removed).
 `pfb_dns_proxy_confirm_ready()` runs `pfb_dns_proxy_startup_check()` with the gateway-level readiness and returns FALSE: the stored
 enable, `unbound.conf` and Unbound are untouched, config.xml is not written, and the proxy keeps
-running (or its supervisor keeps starting it). The operator gets the startup notice ("pfB-DNS is not serving: the DNS proxy did not
+running (or its supervisor keeps starting it). The operator gets the startup notice ("pfB-DNS is not serving: it did not
 become ready within N s", with the error Core reports; a start Core still reports `starting` with no error gets "pfB-DNS is
 still starting" instead, issue #4671) and the Service line says why the proxy does not serve (see "Service line and
 degraded parts"). A gateway that is ready with a backend that does not serve is checked too: the notice names the backend and why. A cause

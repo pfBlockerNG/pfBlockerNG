@@ -15,7 +15,7 @@ measured on a pfSense deployment that runs the nightly package.
 
 ## What the bouncer does and does not do
 
-The bouncer runs inside pfBlockerNG Core, the service **pfBlockerNG Core API** (`pfb_core`).
+The bouncer runs inside pfBlockerNG Core, listed as **pfBlockerNG service** (`pfb_core`) under **Status > Services**.
 Every 10 seconds it asks the engine's Local API (LAPI) for new and deleted decisions, and keeps two pf tables,
 `crowdsec_v4` and `crowdsec_v6`, equal to the engine's active bans. pfBlockerNG adds the firewall rules that drop
 traffic matching those tables.
@@ -345,13 +345,13 @@ Status subtab's log shows only what pfSense keeps (see [Logs](#logs)); errors ar
 | **Not running: pfBlockerNG is disabled** | Enable pfBlockerNG on the General tab. |
 | **Not running: CrowdSec is disabled** | Enable **CrowdSec** on the Settings subtab. On an HA peer, the enable may have been synced off. |
 | **Not running: no bouncer API key is stored on this node** | Enter this firewall's own key. Keys are never synced. |
-| **Stopped** | The **Log** panel (`not started: ...`) names the reason, for example a URL the bouncer refuses. Core tries again every 30 seconds; after a refused URL it waits for the Settings to change, and the tables are emptied meanwhile. If Core itself is not running, start **pfBlockerNG Core API** under **Status > Services**. |
+| **Stopped** | The **Log** panel (`not started: ...`) names the reason, for example a URL the bouncer refuses. Core tries again every 30 seconds; after a refused URL it waits for the Settings to change, and the tables are emptied meanwhile. If Core itself is not running, start **pfBlockerNG service** (`pfb_core`) under **Status > Services**. |
 | Last error `GET /v1/decisions/stream: HTTP 403 Forbidden: {"message":"access forbidden"}` (in the log, after `LAPI pull failed:`) | The LAPI does not accept the key: it was mistyped, or the bouncer was deleted on the engine. Create a new key with `cscli bouncers add` and save it. |
 | Last error with `connection refused`, `no such host`, `i/o timeout` or `Client.Timeout exceeded` | pfSense cannot reach the LAPI. Check the URL, that the LAPI listens on an address pfSense can reach, and the firewalls between them. |
 | Last error with `x509:` or `tls:` | The LAPI's certificate is not trusted by pfSense, or does not match the host name in the URL. |
 | Last error `HTTP 404` | The URL points at the wrong service or path. Use the LAPI's base URL, for example `http://192.0.2.10:8080`, without `/v1/...`. |
 | Last error `HTTP 301` or `HTTP 302` | The URL redirects. The bouncer does not follow redirects; use the address the redirect points to. |
-| **(stale)** next to **Status published** | The bouncer is stuck. Restart **pfBlockerNG Core API** under **Status > Services** (its tables stay enforced meanwhile) and check the log. |
+| **(stale)** next to **Last updated** | The bouncer is stuck. Restart **pfBlockerNG service** (`pfb_core`) under **Status > Services** (its tables stay enforced meanwhile) and check the log. |
 | **The table does not exist** | The bouncer is not running, or has not finished starting. |
 | Tables are filled, but traffic passes | Check that the rules exist (`pfctl -sr \| grep CrowdSec`), that the right interfaces are selected, and that the address family's rules are enabled. |
 | The log shows only warnings and errors | pfSense's system log level filters the rest; see [Logs](#logs). |
