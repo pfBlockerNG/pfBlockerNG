@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -44,6 +45,10 @@ use PHPUnit\Framework\TestCase;
  *   H — config round-trip: pfb_alias_delta_mode / pfb_alias_delta_batch.
  *   I — force_replace=TRUE: always replace (boot/enable-disable path).
  *   J — off-by-one detection: a deliberate off-by-one in delta set is caught.
+ *   L — pf keys a table entry by network and prefix, not by text: the delta never
+ *       deletes an entry the desired set still lists under another spelling.
+ *   M — a pending delete plus a zero-padded prefix length in either set forces a full replace: pf may
+ *       read the padding differently from us, a replace is right whichever way it does.
  */
 #[CoversFunction('pfb_alias_delta_batch_clamp')]
 #[CoversFunction('pfb_alias_delta_batch_resolve')]
@@ -100,6 +105,9 @@ done
 count=0
 if [ -n "$infile" ] && [ -f "$infile" ]; then
     count=$(wc -l < "$infile")
+    while IFS= read -r line; do
+        printf '%s\t%s\n' "$action" "$line" >> "$LOG.entries"
+    done < "$infile"
 fi
 printf '%s\t%s\t%s\n' "$action" "$table" "$count" >> "$LOG"
 SH
@@ -137,6 +145,29 @@ SH
 			$calls[] = ['action' => $action, 'table' => $table, 'count' => (int) $count];
 		}
 		return $calls;
+	}
+
+	/** Every entry line pfctl was handed for $action (-T add / -T delete ...), in call order. */
+	private function pfctl_entries(string $action): array
+	{
+		$file = $this->pfctl_call_log . '.entries';
+		if (!file_exists($file)) {
+			return [];
+		}
+		$entries = [];
+		foreach (array_filter(explode("\n", file_get_contents($file) ?: '')) as $line) {
+			[$act, $entry] = explode("\t", $line, 2);
+			if ($act === $action) {
+				$entries[] = $entry;
+			}
+		}
+		return $entries;
+	}
+
+	/** Entry lines carried by every -T delete -f payload, in call order. */
+	private function pfctl_deleted_entries(): array
+	{
+		return $this->pfctl_entries('delete');
 	}
 
 	/** Write a canonical-format aliasdir file and return its path. */
@@ -893,5 +924,366 @@ SH
 			. "expected: {$expected_dels} delete entries (last\\desired)\n"
 			. "actual:   {$del_entries} delete entries\n"
 			. "calls: " . json_encode($calls));
+	}
+
+	// -----------------------------------------------------------------------
+	// Scenario L — pf keys a table entry by network and prefix, not by text
+	//
+	// pfctl masks host bits and reads a bare address as /32 (/128 for v6), so
+	// two spellings in the last-applied set can be ONE table entry.  The delta
+	// must never delete an entry that the desired set still lists under another
+	// spelling; an entry no spelling of which is desired is still deleted.
+	// -----------------------------------------------------------------------
+
+	/** @return string[] 99 distinct host entries of the family, none colliding with the L fixtures. */
+	private function respellBase(string $family): array
+	{
+		return array_map(
+			fn(int $i): string => $family === 'v6' ? '2001:db8:ffff::' . dechex($i) : "10.0.0.{$i}",
+			range(1, 99)
+		);
+	}
+
+	/** @param string[] $entries */
+	private function canonicalSet(array $entries): array
+	{
+		return pfb_canonical_alias_set(implode("\n", $entries));
+	}
+
+	/**
+	 * Spelling pairs that name one pf table entry: [family, kept, withdrawn].
+	 * (pfctl on pfSense CE 2.8.1 stores a v4 /024 as /24.)
+	 *
+	 * @return array<string, array{string, string, string, string}> [family, kept, withdrawn, mode]
+	 */
+	public static function respelledEntryProvider(): array
+	{
+		$rows = [
+			'v4 host bits in the last octet'        => ['v4', '192.0.2.0/25', '192.0.2.9/25'],
+			'v4 host bits below the last octet'     => ['v4', '192.0.0.0/19', '192.0.16.1/19'],
+			'v4 custom /0 with host bits'           => ['v4', '192.0.2.1/0', '198.51.100.1/0'],
+			'v4 bare kept, /32 withdrawn'           => ['v4', '203.0.113.5', '203.0.113.5/32'],
+			'v4 /32 kept, bare withdrawn'           => ['v4', '203.0.113.5/32', '203.0.113.5'],
+			'v6 bare kept, /128 withdrawn'          => ['v6', '2001:db8::1', '2001:db8::1/128'],
+			'v6 /128 kept, bare withdrawn'          => ['v6', '2001:db8::1/128', '2001:db8::1'],
+			'v6 host bits'                          => ['v6', '2001:db8::/32', '2001:db8::1/32'],
+		];
+
+		$out = [];
+		foreach ($rows as $name => $row) {
+			foreach (['auto', 'delta'] as $mode) {
+				$out["{$name}, {$mode}"] = [...$row, $mode];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Scenario L1 — a spelling dropped from the last set never takes its table entry with it.
+	 *
+	 * Given the last set lists an entry under two spellings and the desired set keeps one.
+	 * When the delta is applied.
+	 * Then the delete payload holds neither the dropped spelling (pf would remove the
+	 *   shared entry) nor the kept one.
+	 */
+	#[DataProvider('respelledEntryProvider')]
+	public function testWithdrawnSpellingOfAStillListedEntryIsNotDeleted(string $family, string $kept, string $withdrawn, string $mode): void
+	{
+		$base    = $this->respellBase($family);
+		$last    = $this->canonicalSet(array_merge($base, [$kept, $withdrawn]));
+		$desired = $this->canonicalSet(array_merge($base, [$kept]));
+		$table   = "pfB_RespellKept_{$family}";
+
+		$this->assertNotSame($desired, $last, 'before: last set still lists the withdrawn spelling');
+		$this->assertFileDoesNotExist($this->pfctl_call_log, 'before: no pfctl calls yet');
+
+		$used_delta = pfb_apply_alias_delta(
+			$this->pfctl(), $table, $this->write_alias_file($table, $desired),
+			$desired, $last, $mode, 256
+		);
+
+		$this->assertTrue($used_delta, 'expected: delta path (1 change in 101); actual: replace path');
+		$deleted = $this->pfctl_deleted_entries();
+		$this->assertNotContains($withdrawn, $deleted,
+			"expected: '{$withdrawn}' NOT deleted (the desired set still lists '{$kept}', the same pf entry)\n"
+			. 'actual delete payload: ' . json_encode($deleted));
+		$this->assertNotContains($kept, $deleted,
+			"expected: kept spelling '{$kept}' never deleted\nactual delete payload: " . json_encode($deleted));
+	}
+
+	/**
+	 * Scenario L2 — a feed that respells its own entry keeps the entry.
+	 *
+	 * Given the last set lists an entry as W and the desired set lists the same entry as K.
+	 * When the delta is applied.
+	 * Then no delete is issued (the add of K is a no-op for pf, the delete of W would
+	 *   remove the entry), and the add of K is still sent.
+	 */
+	#[DataProvider('respelledEntryProvider')]
+	public function testFeedRespellingItsOwnEntryKeepsIt(string $family, string $kept, string $withdrawn, string $mode): void
+	{
+		$base    = $this->respellBase($family);
+		$last    = $this->canonicalSet(array_merge($base, [$withdrawn]));
+		$desired = $this->canonicalSet(array_merge($base, [$kept]));
+		$table   = "pfB_RespellOwn_{$family}";
+
+		$this->assertNotSame($desired, $last, 'before: the text of the two sets differs');
+		$this->assertFileDoesNotExist($this->pfctl_call_log, 'before: no pfctl calls yet');
+
+		$used_delta = pfb_apply_alias_delta(
+			$this->pfctl(), $table, $this->write_alias_file($table, $desired),
+			$desired, $last, $mode, 256
+		);
+
+		$this->assertTrue($used_delta, 'expected: delta path (2 changes in 100); actual: replace path');
+		$this->assertSame([], $this->pfctl_deleted_entries(),
+			"expected: no delete ('{$withdrawn}' is the same pf entry as '{$kept}')\n"
+			. 'actual delete payload: ' . json_encode($this->pfctl_deleted_entries()));
+		$this->assertSame([$kept], $this->pfctl_entries('add'),
+			'expected: adds are not filtered, only the respelled entry is added');
+	}
+
+	/**
+	 * Scenario L3 (pin) — an entry no spelling of which is desired is deleted in full.
+	 *
+	 * Given the last set lists one entry as two spellings and the desired set lists neither.
+	 * When the delta is applied.
+	 * Then both spellings go out in ONE delete payload, and the entry the desired set still
+	 *   lists is not touched.
+	 */
+	public function testEntryNoLongerListedInAnySpellingIsDeletedOnce(): void
+	{
+		$base    = $this->respellBase('v4');
+		$last    = $this->canonicalSet(array_merge($base, ['198.51.100.0/24', '198.51.100.7/24', '192.0.2.0/24']));
+		$desired = $this->canonicalSet(array_merge($base, ['192.0.2.0/24']));
+		$table   = 'pfB_RespellGone_v4';
+
+		$this->assertNotSame($desired, $last, 'before: last set still lists the withdrawn entry');
+
+		$used_delta = pfb_apply_alias_delta(
+			$this->pfctl(), $table, $this->write_alias_file($table, $desired),
+			$desired, $last, 'auto', 256
+		);
+
+		$this->assertTrue($used_delta, 'expected: delta path (2 changes in 102); actual: replace path');
+		$delete_calls = array_values(array_filter($this->pfctl_calls(), fn($c) => $c['action'] === 'delete'));
+		$this->assertCount(1, $delete_calls, 'expected: one delete call; actual: ' . json_encode($delete_calls));
+		$this->assertSame(['198.51.100.0/24', '198.51.100.7/24'], $this->pfctl_deleted_entries(),
+			'expected: both spellings of the withdrawn entry, in last-set order, and nothing else; actual: '
+			. json_encode($this->pfctl_deleted_entries()));
+	}
+
+	/**
+	 * @return array<string, array{string[], string[], string[]}> [extra last lines, extra desired lines, expected deletes]
+	 */
+	public static function textComparedLineProvider(): array
+	{
+		return [
+			'hostname'                              => [['example.com'], [], ['example.com']],
+			'v4 mask above 32 is not a prefix'      => [['192.0.2.1/33'], [], ['192.0.2.1/33']],
+			'v6 mask above 128 is not a prefix'     => [['2001:db8::1/129'], [], ['2001:db8::1/129']],
+			'mask that is not digits'               => [['192.0.2.1/x'], [], ['192.0.2.1/x']],
+			'mask above 32 beside the bare host'    => [['192.0.2.1/33'], ['192.0.2.1'], ['192.0.2.1/33']],
+			'same hostname in another case'         => [['Example.com'], ['example.com'], ['Example.com']],
+		];
+	}
+
+	/**
+	 * Scenario L4 (pin) — lines that are not a pf table entry keep the plain text comparison.
+	 *
+	 * Given a line in the last set that is not an address with a valid prefix.
+	 * When it is absent from the desired set as text.
+	 * Then it is deleted, even when the desired set lists a similar-looking entry.
+	 *
+	 * @param string[] $last_extra
+	 * @param string[] $desired_extra
+	 * @param string[] $expected_deletes
+	 */
+	#[DataProvider('textComparedLineProvider')]
+	public function testNonAddressLineIsStillComparedAsText(array $last_extra, array $desired_extra, array $expected_deletes): void
+	{
+		$base    = $this->respellBase('v4');
+		$last    = $this->canonicalSet(array_merge($base, $last_extra));
+		$desired = $this->canonicalSet(array_merge($base, $desired_extra));
+		$table   = 'pfB_TextCompare_v4';
+
+		$this->assertNotSame($desired, $last, 'before: the text of the two sets differs');
+
+		$used_delta = pfb_apply_alias_delta(
+			$this->pfctl(), $table, $this->write_alias_file($table, $desired),
+			$desired, $last, 'auto', 256
+		);
+
+		$this->assertTrue($used_delta, 'expected: delta path (at most 2 changes in 100); actual: replace path');
+		$this->assertSame($expected_deletes, $this->pfctl_deleted_entries(),
+			'expected delete payload: ' . json_encode($expected_deletes)
+			. "\nactual delete payload:   " . json_encode($this->pfctl_deleted_entries()));
+	}
+
+	/**
+	 * Scenario L5 — a respelling does not count toward the Auto replace fallback.
+	 *
+	 * Given 21 entries, one of them respelled.  Counting the respelling as an add plus a
+	 *   delete gives churn 2/21, over the 5% threshold; counting the add alone gives 1/21,
+	 *   under it.
+	 * When mode is auto.
+	 * Then the delta path is taken, the add is sent and no delete is.
+	 *
+	 * 21 entries, because 1 change in 20 sits exactly on the threshold.
+	 */
+	public function testSpellingOnlyChangeDoesNotCountTowardReplaceFallback(): void
+	{
+		$base    = array_slice($this->respellBase('v4'), 0, 20);
+		$last    = $this->canonicalSet(array_merge($base, ['192.0.2.9/25']));
+		$desired = $this->canonicalSet(array_merge($base, ['192.0.2.0/25']));
+		$table   = 'pfB_RespellChurn_v4';
+
+		$this->assertNotSame($desired, $last, 'before: the text of the two sets differs');
+		$delta_marker   = " Updating [ {$table} ]: delta +1/-0";
+		$replace_marker = " Updating [ {$table} ]: replace";
+		$delta_before   = $this->countLogMarker($delta_marker);
+		$replace_before = $this->countLogMarker($replace_marker);
+
+		$used_delta = pfb_apply_alias_delta(
+			$this->pfctl(), $table, $this->write_alias_file($table, $desired),
+			$desired, $last, 'auto', 256
+		);
+
+		$this->assertTrue($used_delta,
+			'expected: delta path (1 effective change in 21 = 4.8% < 5%); actual: replace path (respelling counted as churn)');
+		$this->assertSame($replace_before, $this->countLogMarker($replace_marker), 'expected: no replace log line');
+		$this->assertSame($delta_before + 1, $this->countLogMarker($delta_marker),
+			"expected: one '{$delta_marker}' log line");
+		$this->assertSame(['192.0.2.0/25'], $this->pfctl_entries('add'), 'expected: only the respelled entry is added');
+		$this->assertSame([], $this->pfctl_deleted_entries(), 'expected: nothing deleted');
+	}
+
+	// -----------------------------------------------------------------------
+	// Scenario M — a pending delete plus a zero-padded prefix length in either set forces replace
+	//
+	// An alias file written before the sanitizers stopped padding can still hold
+	// /024 or /032 as a last-applied line.  pf may read that padding as octal
+	// (CE 2.8.1 stores /032 as /26) or as decimal (CE 2.9), so the delta cannot
+	// know which table entry the delete would hit.  A replace makes the table
+	// equal to the file either way.
+	// -----------------------------------------------------------------------
+
+	/**
+	 * @return array<string, array{string, string[], string[], string}> [family, extra last lines, extra desired lines, mode]
+	 */
+	public static function paddedDeleteProvider(): array
+	{
+		return [
+			'v6 /032 respelled as /32'          => ['v6', ['2001:db8::/032'], ['2001:db8::/32'], 'auto'],
+			'v4 /024 respelled as /24'          => ['v4', ['198.51.100.0/024'], ['198.51.100.0/24'], 'auto'],
+			'v4 /00 withdrawn outright'         => ['v4', ['203.0.113.0/00'], [], 'auto'],
+			'v6 /032 respelled, mode delta'     => ['v6', ['2001:db8::/032'], ['2001:db8::/32'], 'delta'],
+			'v4 /024 kept, /24 withdrawn'       => ['v4', ['198.51.100.0/024', '198.51.100.0/24'], ['198.51.100.0/024'], 'auto'],
+			'v6 /032 kept, /26 image withdrawn' => ['v6', ['2001:db8::/032', '2001:d80::/26'], ['2001:db8::/032'], 'auto'],
+			'v6 /032 kept, /32 withdrawn'       => ['v6', ['2001:db8::/032', '2001:db8::/32'], ['2001:db8::/032'], 'auto'],
+			'v6 /032 kept, /26 withdrawn, delta' => ['v6', ['2001:db8::/032', '2001:d80::/26'], ['2001:db8::/032'], 'delta'],
+		];
+	}
+
+	/**
+	 * Scenario M1 — a padded line in the delete set takes the replace path.
+	 *
+	 * Given the last set holds a zero-padded prefix length that the desired set respells
+	 *   or drops, with a change small enough for the delta path.
+	 * When the delta is applied.
+	 * Then the table is replaced from the file: one replace call, no add and no delete.
+	 *
+	 * @param string[] $last_extra
+	 * @param string[] $desired_extra
+	 */
+	#[DataProvider('paddedDeleteProvider')]
+	public function testPaddedPrefixInDeleteSetForcesReplace(string $family, array $last_extra, array $desired_extra, string $mode): void
+	{
+		$base    = $this->respellBase($family);
+		$last    = $this->canonicalSet(array_merge($base, $last_extra));
+		$desired = $this->canonicalSet(array_merge($base, $desired_extra));
+		$table   = "pfB_PaddedLast_{$family}";
+
+		$this->assertNotSame($desired, $last, 'before: the text of the two sets differs');
+		$this->assertFileDoesNotExist($this->pfctl_call_log, 'before: no pfctl calls yet');
+		$replace_marker = " Updating [ {$table} ]: replace";
+		$replace_before = $this->countLogMarker($replace_marker);
+
+		$used_delta = pfb_apply_alias_delta(
+			$this->pfctl(), $table, $this->write_alias_file($table, $desired),
+			$desired, $last, $mode, 256
+		);
+
+		$this->assertFalse($used_delta, 'expected: replace path (padded prefix in the delete set); actual: delta path');
+		$this->assertSame([['action' => 'replace', 'table' => $table, 'count' => count($desired)]], $this->pfctl_calls(),
+			'expected: exactly one replace call carrying the whole desired file; actual calls: ' . json_encode($this->pfctl_calls()));
+		$this->assertSame([], $this->pfctl_deleted_entries(), 'expected: no -T delete payload');
+		$this->assertSame($replace_before + 1, $this->countLogMarker($replace_marker), "expected: one '{$replace_marker}' log line");
+	}
+
+	/**
+	 * Scenario M3 (pin) — a padded line in the desired set alone does not replace.
+	 *
+	 * Given an add-only pass whose added line carries a padded prefix length.
+	 * When the delta is applied.
+	 * Then the delta path adds it and nothing is replaced or deleted.
+	 */
+	public function testPaddedPrefixInDesiredSetWithoutDeletesKeepsDeltaPath(): void
+	{
+		$base    = $this->respellBase('v6');
+		$last    = $this->canonicalSet($base);
+		$desired = $this->canonicalSet(array_merge($base, ['2001:db8::/032']));
+		$table   = 'pfB_PaddedAddOnly_v6';
+
+		$used_delta = pfb_apply_alias_delta(
+			$this->pfctl(), $table, $this->write_alias_file($table, $desired),
+			$desired, $last, 'auto', 256
+		);
+
+		$this->assertTrue($used_delta, 'expected: delta path (add-only); actual: replace path');
+		$this->assertSame(['2001:db8::/032'], $this->pfctl_entries('add'), 'expected: the padded line is added');
+		$this->assertSame([], $this->pfctl_deleted_entries(), 'expected: no delete');
+	}
+
+	/**
+	 * @return array<string, array{string, string}> [family, withdrawn line]
+	 */
+	public static function unpaddedDeleteProvider(): array
+	{
+		return [
+			'custom v4 /0'  => ['v4', '192.0.2.1/0'],
+			'v4 /10'        => ['v4', '10.0.0.0/10'],
+			'v6 /100'       => ['v6', '2001:db8::/100'],
+			'v6 bare host'  => ['v6', '2001:db8::7'],
+		];
+	}
+
+	/**
+	 * Scenario M2 (pin) — a prefix length with no padding keeps the delta path.
+	 *
+	 * Given the last set holds a line whose prefix length is /0, or has a zero inside it
+	 *   (/10, /100), or none, and the desired set drops it.
+	 * When the delta is applied.
+	 * Then the delta path deletes exactly that line and nothing is replaced.
+	 */
+	#[DataProvider('unpaddedDeleteProvider')]
+	public function testUnpaddedPrefixInDeleteSetKeepsDeltaPath(string $family, string $withdrawn): void
+	{
+		$base    = $this->respellBase($family);
+		$last    = $this->canonicalSet(array_merge($base, [$withdrawn]));
+		$desired = $this->canonicalSet($base);
+		$table   = "pfB_UnpaddedLast_{$family}";
+
+		$this->assertNotSame($desired, $last, 'before: last set still lists the withdrawn line');
+
+		$used_delta = pfb_apply_alias_delta(
+			$this->pfctl(), $table, $this->write_alias_file($table, $desired),
+			$desired, $last, 'auto', 256
+		);
+
+		$this->assertTrue($used_delta, 'expected: delta path (1 change in 100); actual: replace path');
+		$this->assertSame([$withdrawn], $this->pfctl_deleted_entries(),
+			'expected: only the withdrawn line is deleted; actual: ' . json_encode($this->pfctl_deleted_entries()));
+		$this->assertSame([], array_filter($this->pfctl_calls(), fn($c) => $c['action'] === 'replace'), 'expected: no replace call');
 	}
 }

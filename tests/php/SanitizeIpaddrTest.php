@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -298,5 +299,66 @@ final class SanitizeIpaddrTest extends TestCase
 	{
 		$GLOBALS['pfb']['supp'] = PfbToggle::On;
 		$this->assertNull(sanitize_ipaddr('192.0.2.0/24', false, 28));
+	}
+
+	// --- Zero-padded masks are written without the padding --------------------
+
+	/** @return array<string, array{string, bool, string}> */
+	public static function paddedMaskProvider(): array
+	{
+		return [
+			'/024 is /24'                     => ['192.0.2.0/024', false, '192.0.2.0/24'],
+			'/08 is /8'                       => ['10.0.0.0/08', false, '10.0.0.0/8'],
+			'/09 is /9'                       => ['10.0.0.0/09', false, '10.0.0.0/9'],
+			'/0016 is /16'                    => ['172.16.0.0/0016', false, '172.16.0.0/16'],
+			'padded /24 still zeroes octet 4' => ['192.0.2.7/024', false, '192.0.2.0/24'],
+			'custom list /00 is /0'           => ['10.0.0.0/00', true, '10.0.0.0/0'],
+		];
+	}
+
+	/**
+	 * Given a padded mask, When the line is sanitised, Then the mask comes back without leading
+	 * zeros, so the alias file carries one spelling of the prefix length.
+	 */
+	#[DataProvider('paddedMaskProvider')]
+	public function testZeroPaddedMaskIsWrittenWithoutLeadingZeros(string $line, bool $custom, string $expected): void
+	{
+		$this->assertSame($expected, sanitize_ipaddr($line, $custom, 'Disabled'));
+	}
+
+	// The /32 strip already compares the mask as a number, so a padded /032 is a bare host today.
+	public function testZeroPaddedSlash32IsStrippedToABareHost(): void
+	{
+		$this->assertSame('192.0.2.5', sanitize_ipaddr('192.0.2.5/032', false, 'Disabled'));
+	}
+
+	// A mask with more than three significant digits is never canonicalised: it stays out of range.
+	public function testFourSignificantDigitMaskStaysRejected(): void
+	{
+		$this->assertNull(sanitize_ipaddr('1.2.3.4/1234', false, 'Disabled'));
+		$this->assertNull(sanitize_ipaddr('1.2.3.4/0033', false, 'Disabled'));
+	}
+
+	/** @return array<string, array{string, bool}> */
+	public static function longPaddedMaskProvider(): array
+	{
+		$overflow = '0' . str_repeat('9', 400);	// (int) of this is 0, not a number over 32
+		return [
+			'/01234'                             => ['1.2.3.4/01234', false],
+			'overflowing mask'                   => ["1.2.3.4/{$overflow}", true],
+		];
+	}
+
+	/**
+	 * Given a padded mask with more than three significant digits, When the line is sanitised,
+	 * Then it is not rewritten to the number (int) makes of it: a run long enough to overflow
+	 * (int) to 0 must not become /0.
+	 */
+	#[DataProvider('longPaddedMaskProvider')]
+	public function testPaddedMaskWithMoreThanThreeSignificantDigitsIsNotRewritten(string $line, bool $custom): void
+	{
+		// Rejecting or leaving it alone are both fine; only a rewrite to /0 is wrong.
+		$result = sanitize_ipaddr($line, $custom, 'Disabled');
+		$this->assertStringEndsNotWith('/0', (string) $result, 'expected: the mask is not rewritten to /0');
 	}
 }
