@@ -2650,6 +2650,34 @@ function pfb_dnsbl_webpage(): string
 	return config_get_path('installedpackages/pfblockerngdnsblsettings/config/0/dnsbl_webpage', 'dnsbl_default.php') ?: 'dnsbl_default.php';
 }
 
+// DNSBL block page the settings save accepts: a non-empty file that file(1) calls text/html.
+// The picker and the save both use this, so they cannot disagree. Probes quietly (no log line),
+// because the picker runs it on every page render.
+function pfb_dnsbl_webpage_accepts(string $path): bool
+{
+	if (!file_exists($path) || @filesize($path) <= 0) {
+		return FALSE;
+	}
+	exec('/usr/bin/file -b --mime-type ' . escapeshellarg($path) . ' 2>&1', $output, $retval);
+	return $retval == 0 && ($output[0] ?? '') === 'text/html';
+}
+
+// DNSBL block-page picker options: the *.php/*.html pages the save accepts,
+// excluding index.php and dnsbl_active.php (substring match).
+function pfb_dnsbl_webpage_options(string $dir = '/usr/local/www/pfblockerng/www'): array
+{
+	$options = [];
+	foreach (glob("{$dir}/*.{php,html}", GLOB_BRACE) ?: [] as $path) {
+		$file = basename($path);
+		if (strpos($file, 'index.php') !== FALSE || strpos($file, 'dnsbl_active.php') !== FALSE ||
+		    !pfb_dnsbl_webpage_accepts($path)) {
+			continue;
+		}
+		$options[$file] = $file;
+	}
+	return $options;
+}
+
 /**
  * PfbConfig — the centralized gateway for registered config.xml keys.
  *
