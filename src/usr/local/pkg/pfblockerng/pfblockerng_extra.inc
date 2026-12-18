@@ -9366,13 +9366,13 @@ function pfb_alerts_wildcard_refusal(string $posted, string $name, ?string $psl_
 
 /**
  * Why the Alerts page refuses to add $name (posted as $posted) to the TLD Exclusion customlist, or '' when it takes it.
- * An exclusion entry turns wildcard blocking off for its whole zone, so it takes the wildcard whitelist's rule
- * (pfb_alerts_wildcard_covers_suffix()): a name that is, or lies above, a public suffix is refused, and so is a name
- * that cannot be checked.
+ * An exclusion entry acts only on the name itself (as a public suffix, a TLD or the one domain), but for a public suffix
+ * it turns wildcard blocking off for every zone under it: a name that is itself a public suffix (pfb_psl_is_public_suffix())
+ * or has no dot is refused, and so is a name that cannot be checked. A name with suffixes below it is taken.
  */
 function pfb_alerts_exclude_refusal(string $posted, string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): string
 {
-	$covers = pfb_alerts_wildcard_covers_suffix($name, $psl_file, $include_private);
+	$covers = str_contains(rtrim($name, '.'), '.') ? pfb_psl_is_public_suffix($name, $psl_file, $include_private) : TRUE;
 	if ($covers === TRUE) {
 		return sprintf(gettext('Cannot add [ %s ] to the TLD Exclusion customlist: it is a whole public suffix.'), $posted);
 	}
