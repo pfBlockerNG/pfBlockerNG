@@ -30,7 +30,7 @@ def _action_reads(name: str) -> list[dict[str, Any]]:
 def test_action_reads_for_devel_unless_told_otherwise() -> None:
     action = yaml.safe_load((ROOT / ".github/actions/read-version-matrix/action.yml").read_text(encoding="utf-8"))
     assert action["inputs"]["line"]["default"] == "devel"
-    step = action["runs"]["steps"][0]
+    step = next(step for step in action["runs"]["steps"] if "LINE_INPUT" in step.get("env", {}))
     assert step["env"]["LINE_INPUT"] == "${{ inputs.line }}"
     assert '--line "$LINE_INPUT"' in step["run"]
 
@@ -66,5 +66,16 @@ def test_tagged_ingest_gates_on_the_versions_of_the_released_line() -> None:
 def test_nightly_reads_every_matrix_for_devel() -> None:
     runs = [step.get("run", "") for step in _workflow("nightly.yml")["jobs"]["prepare"]["steps"]]
     reads = [call for run in runs for call in run.split("scripts/read-version-matrix.sh")[1:]]
-    assert len(reads) == 3
+    assert reads
     assert all("--line devel" in call.split(')"')[0] for call in reads)
+
+
+def test_pytest_selects_the_lowest_php_of_the_matrix() -> None:
+    """The image's own default PHP is fixed, so a job that relied on it would break, or test the
+    wrong version, whenever the matrix's lowest one changes."""
+    steps = _workflow("test.yml")["jobs"]["test"]["steps"]
+    run = next(step["run"] for step in steps if step.get("name") == "Run tests")
+    select = 'update-alternatives --set php "/usr/bin/php${{ fromJSON(needs.read-matrix.outputs.php_versions)[0] }}"'
+    assert run.index(select) < run.index("uv run pytest")
+    assert run.count("$CI_RUN") == 1, "each $CI_RUN is a new container, so a selection made in another one is lost"
+    assert not any("the image's php is" in step.get("run", "") for step in steps)

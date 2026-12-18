@@ -729,10 +729,13 @@ def test_unknown_line_fails_closed(tmp_path: Path, line: str) -> None:
     assert proc.stdout == ""
 
 
-def test_malformed_last_line_fails_closed(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "last_line", [{"2.8": "release/4.0"}, {"2.80": "4.0"}], ids=["malformed-line", "unknown-version"]
+)
+def test_invalid_last_line_fails_closed(tmp_path: Path, last_line: dict[str, str]) -> None:
     proc = subprocess.run(
         ["sh", str(_SCRIPT), "--ref", "ci-metadata", "--line", "devel", "--print-route"],
-        cwd=_make_matrix_ref(tmp_path, [_ce_entry()], last_line={"2.8": "release/4.0"}),
+        cwd=_make_matrix_ref(tmp_path, [_ce_entry()], last_line=last_line),
         capture_output=True,
         text=True,
         env=_clean_git_env(),

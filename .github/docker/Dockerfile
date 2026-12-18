@@ -57,7 +57,7 @@ RUN apt-get update \
 # PHP 8.3/8.4/8.5 side by side from sury (Debian ships one). The signing key is pinned by
 # SHA-256: an unverified key would make the whole PHP toolchain trust whatever the URL serves.
 # A job picks its leg with `update-alternatives --set php /usr/bin/php<ver>`; an unbaked
-# version makes that fail rather than fall back. Default is the lowest supported version.
+# version makes that fail rather than fall back. The default serves jobs that need no specific one.
 ARG SURY_ARCHIVE_SHA256=b486fd5488185c4c46467960fa69c53d5085fec492cf76b9eaf3db33561c9d7c
 RUN set -eu; \
     curl -fsSLo /tmp/sury.gpg https://packages.sury.org/php/apt.gpg; \

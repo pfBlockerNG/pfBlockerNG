@@ -633,9 +633,9 @@ jobs:
               *) echo "::error::resolved release identity is not a 40- or 64-character Git SHA"; exit 1 ;;
             esac
           done
+          # jq -ce: one line for the step output, and a failed read (empty) fails the step.
           ROUTE_MATRIX=$(sh scripts/read-version-matrix.sh --ref "$CI_METADATA_SHA" \
-            --line "$INPUT_SOURCE" --print-route)
-          ROUTE_MATRIX=$(printf '%s' "$ROUTE_MATRIX" | jq -ce .)
+            --line "$INPUT_SOURCE" --print-route | jq -ce .)
           if [ "$INPUT_SOURCE" = "release/3.3" ]; then
             ROUTE_MATRIX=$(printf '%s' "$ROUTE_MATRIX" | jq -ce 'map(.extra_pkgs = [])')
           fi

@@ -172,12 +172,13 @@ if [ "$LINE_SET" -eq 1 ]; then
   RAW_JSON="$(printf '%s' "$RAW_JSON" | jq -c --arg line "$LINE" '
     def parts: split(".") | map(tonumber);
     (.last_line // {}) as $last
-    | if ($last | type == "object" and all(.[]; type == "string" and test("^[0-9]+[.][0-9]+$"))) then . else error("last_line") end
+    | if ($last | type == "object" and all(.[]; type == "string" and test("^[0-9]+[.][0-9]+$")))
+        and (($last | keys) - [.versions[].pfsense_version] == []) then . else error("last_line") end
     | .versions |= map(select(
         $last[.pfsense_version] as $end
         | $end == null or ($line != "devel" and ($line | ltrimstr("release/") | parts) <= ($end | parts))
       ))' 2>/dev/null)" || {
-    printf '::error::invalid last_line in %s (expected {"<pfsense_version>": "X.Y"})\n' "$MATRIX_FILE" >&2
+    printf '::error::invalid last_line in %s (expected {"<pfsense_version>": "X.Y"}, naming only versions in the file)\n' "$MATRIX_FILE" >&2
     exit 1
   }
 fi

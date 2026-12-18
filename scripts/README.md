@@ -71,7 +71,8 @@ version, for example `{"<pfsense_version>": "X.Y"}`. `--line <devel|release/X.Y>
 action's `line` input, default `devel`) leaves out the versions that line no longer supports
 (issue #4840). The workflows that run from `devel` for a release line (`release.yml` with its
 suites, `pkg-tagged-ingest.yml`) pass that line. A version absent from `last_line` is
-supported by every line.
+supported by every line. Without `--line` the script returns every version; the smoke
+topology tests rely on that, since they serve every release line.
 
 ### Schema
 
@@ -149,7 +150,9 @@ default.
   reconcile run builds and publishes the image; the reconcile also PRs the beta→GA
   status flip when it sees a final build). The matrix is the desired state; the box is
   the source of truth.
-- **Drop** an entry when it should be fully removed (no catalog served). For an EOL version
+- **End support on later release lines only**: name the last line that supports the version in
+  `last_line` and keep its entry, which the older lines still read.
+- **Drop** an entry, and its `last_line` key, when no release line supports it and it should be fully removed (no catalog served). For an EOL version
   that still has users, set `role: "route-only"` only when its last tag has a post-#1806
   wildcard-ABI `.pkg`; otherwise it is unservable and must be dropped. Drop also when you
   intentionally want a clean 404 (no route).

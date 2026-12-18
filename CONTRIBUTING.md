@@ -42,7 +42,7 @@ the same versions. What the image pins today:
 | Tool | Version | Used by |
 | --- | --- | --- |
 | Python | 3.11 (default, `.python-version`) and 3.12; packages from `uv.lock` | pytest, mypy, Ruff, the policy checkers |
-| PHP | 8.3, 8.4 **and** 8.5 (from the supported-version matrix) | `php -l`, PHPStan, PHPCS, PHPUnit |
+| PHP | 8.3, 8.4 **and** 8.5, side by side; each job selects from the supported-version matrix | `php -l`, PHPStan, PHPCS, PHPUnit |
 | ShellCheck | v0.11.0 | shell lint |
 | shellspec | 0.28.1 | the shell suite (run under `dash`) |
 | actionlint | 1.7.12 | workflow lint |
@@ -512,8 +512,8 @@ each workflow manually.
 
 **Step 1 — Update the supported-version matrix.**
 Edit `supported-versions.json` on the `ci-metadata` orphan branch via a PR against
-`ci-metadata`. Add a new entry (or update `status: "beta"` → `"GA"`; or drop the
-oldest CE entry when the newest goes GA). Schema and lifecycle policy:
+`ci-metadata`. Add a new entry (or update `status: "beta"` → `"GA"`; or
+end a version's support). Schema and lifecycle policy:
 [`scripts/README.md`](scripts/README.md#supported-version-matrix).
 
 **Step 2 — Refresh the CI smoke image.**
