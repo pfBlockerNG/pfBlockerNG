@@ -159,6 +159,80 @@ final class WidgetSubmitPostGuardTest extends TestCase
 		], $result['config']);
 	}
 
+	/** The stored value is the parsed integer, never the (possibly zero-padded) POST string. */
+	public function testNumericSettingsStoreTheCanonicalInteger(): void
+	{
+		$result = $this->runWidget([
+			'pfb_submit' => 'save',
+			'pfb_maxfails' => '020',
+			'pfb_maxheight' => str_repeat('0', 4096) . '2500',
+		]);
+		$this->assertSame(0, $result['status'], $result['stderr']);
+		foreach (['widget-maxfails' => '20', 'widget-maxheight' => '2500'] as $key => $want) {
+			$this->assertSame($want, $result['state'][$key] ?? NULL, "{$key} must hold the parsed integer");
+			$this->assertSame($want, $result['config'][$key] ?? NULL, "{$key} must be written to config as the parsed integer");
+		}
+	}
+
+	/** @return array<string, array{string}> every value is below 100, so both settings are exercised */
+	public static function nonIntegerForms(): array
+	{
+		$rows = ['0.0', '.5', '-1', '-0', '+5', '1e1', '15.5', ' 15', "15\n"];
+		return array_combine(array_map('json_encode', $rows), array_map(static fn (string $v): array => [$v], $rows));
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('nonIntegerForms')]
+	public function testNumericSettingsRejectNonIntegerForms(string $value): void
+	{
+		$seed = ['widget-maxfails' => '7', 'widget-maxheight' => '450'];
+		$result = $this->runWidget(['pfb_submit' => 'save', 'pfb_maxfails' => $value, 'pfb_maxheight' => $value], $seed);
+		$this->assertSame(0, $result['status'], $result['stderr']);
+		foreach ($seed as $key => $kept) {
+			$this->assertSame($kept, $result['state'][$key] ?? NULL, "{$key} must reject " . json_encode($value) . ' and keep its value');
+			$this->assertSame($kept, $result['config'][$key] ?? NULL, "{$key} must reject " . json_encode($value) . ' and keep its config value');
+		}
+	}
+
+	/** CONTROL (green before the change): the accepted range and the array rejection must not move. */
+	public function testNumericSettingsKeepTodaysBoundsAndRejectArrays(): void
+	{
+		$ok = $this->runWidget(['pfb_submit' => 'save', 'pfb_maxfails' => '99', 'pfb_maxheight' => '9999']);
+		$this->assertSame(0, $ok['status'], $ok['stderr']);
+		$this->assertSame('99', $ok['state']['widget-maxfails'] ?? NULL);
+		$this->assertSame('9999', $ok['state']['widget-maxheight'] ?? NULL);
+
+		$low = $this->runWidget(['pfb_submit' => 'save', 'pfb_maxfails' => '1', 'pfb_maxheight' => '1']);
+		foreach (['widget-maxfails', 'widget-maxheight'] as $key) {
+			$this->assertSame('1', $low['state'][$key] ?? NULL, "{$key} lower bound 1 must be accepted");
+		}
+
+		// the floor: zero is a whole number, and still refused; the stored value stays exactly as it was
+		$seed = ['widget-maxfails' => '7', 'widget-maxheight' => '450'];
+		foreach (['0', '00'] as $zero) {
+			$floor = $this->runWidget(['pfb_submit' => 'save', 'pfb_maxfails' => $zero, 'pfb_maxheight' => $zero], $seed);
+			$this->assertSame(0, $floor['status'], $floor['stderr']);
+			foreach ($seed as $key => $kept) {
+				$this->assertSame($kept, $floor['state'][$key] ?? NULL, "{$key} lower bound 1: " . json_encode($zero) . ' must be refused and keep its value');
+				$this->assertSame($kept, $floor['config'][$key] ?? NULL, "{$key} lower bound 1: " . json_encode($zero) . ' must be refused and keep its config value');
+			}
+		}
+
+		// the ceiling is exclusive: refused, and the stored value stays exactly as it was
+		$high = $this->runWidget(['pfb_submit' => 'save', 'pfb_maxfails' => '100', 'pfb_maxheight' => '10000'], $seed);
+		$this->assertSame(0, $high['status'], $high['stderr']);
+		foreach ($seed as $key => $kept) {
+			$this->assertSame($kept, $high['state'][$key] ?? NULL, "{$key} upper bound must stay exclusive and keep its value");
+			$this->assertSame($kept, $high['config'][$key] ?? NULL, "{$key} upper bound must stay exclusive and keep its config value");
+		}
+
+		$arr = $this->runWidget(['pfb_submit' => 'save', 'pfb_maxfails' => ['15'], 'pfb_maxheight' => ['150']]);
+		$this->assertSame(0, $arr['status'], $arr['stderr']);
+		$this->assertStringNotContainsString('ctype_digit', $arr['stderr']);
+		foreach (['widget-maxfails', 'widget-maxheight'] as $key) {
+			$this->assertArrayNotHasKey($key, $arr['state'], "{$key} must reject an array");
+		}
+	}
+
 	/**
 	 * Issue #2846 — the shim's shutdown hook is load-bearing only where the page exits.
 	 *
