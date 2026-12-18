@@ -2202,3 +2202,23 @@ if (!class_exists('Form_Input', FALSE)) {
 		}
 	}
 }
+
+/*
+ * phpsession_begin / phpsession_end: pfSense's session helpers (etc/inc/phpsessionmanager.inc).
+ * The double keeps one stored session per browser in $GLOBALS['pfb_test_sessions'], keyed by
+ * $GLOBALS['pfb_test_session_browser'], the browser of the current request. begin() loads that
+ * browser's stored session into $_SESSION; end(TRUE) stores $_SESSION back; end() without a write
+ * stores nothing, as pfSense's does. A change made without begin() and end(TRUE) is not kept.
+ */
+if (!function_exists('phpsession_begin')) {
+	function phpsession_begin(): void {
+		$_SESSION = $GLOBALS['pfb_test_sessions'][$GLOBALS['pfb_test_session_browser'] ?? ''] ?? array();
+	}
+}
+if (!function_exists('phpsession_end')) {
+	function phpsession_end(bool $write = false): void {
+		if ($write) {
+			$GLOBALS['pfb_test_sessions'][$GLOBALS['pfb_test_session_browser'] ?? ''] = $_SESSION ?? array();
+		}
+	}
+}
