@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/eventsend"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 )
 
@@ -94,7 +95,7 @@ func TestEventsReachCoreInOrderAndInBoundedCalls(t *testing.T) {
 	if len(r.calls) != 0 {
 		t.Fatalf("a line of another rule was sent: %+v", r.calls)
 	}
-	n := 2*filterBatch + 7
+	n := 2*eventsend.Batch + 7
 	r.block(1, n)
 	r.reader.step(t.Context())
 	if got := r.took(0); !slices.Equal(got, count(1, n)) {
@@ -102,7 +103,7 @@ func TestEventsReachCoreInOrderAndInBoundedCalls(t *testing.T) {
 	}
 	ids := map[string]bool{}
 	for _, c := range r.calls {
-		if len(c.Events) > filterBatch || c.Lost != 0 || ids[c.RequestID] {
+		if len(c.Events) > eventsend.Batch || c.Lost != 0 || ids[c.RequestID] {
 			t.Errorf("call %q has %d events and %d lost", c.RequestID, len(c.Events), c.Lost)
 		}
 		ids[c.RequestID] = true
@@ -141,13 +142,13 @@ func TestEventsWaitForCore(t *testing.T) {
 	}
 }
 
-// Scenario (#4723): while Core is down the newest filterQueued events are kept, and Core learns how many were lost.
+// Scenario (#4723): while Core is down the newest eventsend.Queued events are kept, and Core learns how many were lost.
 func TestEventsOverTheBoundAreCounted(t *testing.T) {
 	r := newReaderRig(t)
 	r.answer = func(coreCall) (int, error) { return 0, errDown }
 	r.block(1, 10)
 	r.reader.step(t.Context()) // these wait as the unanswered call
-	r.block(11, filterQueued+25)
+	r.block(11, eventsend.Queued+25)
 	r.reader.step(t.Context())
 	r.answer = nil
 	before := len(r.calls)
@@ -156,7 +157,7 @@ func TestEventsOverTheBoundAreCounted(t *testing.T) {
 	for _, c := range r.calls[before:] {
 		lost += c.Lost
 	}
-	if want := append(count(1, 10), count(36, filterQueued)...); !slices.Equal(r.took(before), want) || lost != 25 {
+	if want := append(count(1, 10), count(36, eventsend.Queued)...); !slices.Equal(r.took(before), want) || lost != 25 {
 		t.Errorf("Core got %d events and %d lost, want %d and 25", len(r.took(before)), lost, len(want))
 	}
 }
@@ -167,16 +168,16 @@ func TestTheQueueStaysBoundedWhileTheLogIsRead(t *testing.T) {
 	r.answer = func(coreCall) (int, error) { return 0, errDown }
 	held, read := 0, r.reader.rules.pfctl
 	r.reader.rules.pfctl = func(ctx context.Context, args ...string) ([]byte, error) {
-		held = max(held, len(r.reader.queue))
+		held = max(held, r.reader.queue.Len())
 		return read(ctx, args...)
 	}
-	r.block(1, 2*filterQueued)
+	r.block(1, 2*eventsend.Queued)
 	r.write("Dec 16 09:40:01 pfSense filterlog[1]: " + strings.Replace(blockedTCP, "177400401", "4242", 1) + "\n") // has pfctl run at the end
 	r.reader.step(t.Context())
-	if held != filterQueued {
-		t.Errorf("the queue held %d events at the end of the log, want %d", held, filterQueued)
+	if held != eventsend.Queued {
+		t.Errorf("the queue held %d events at the end of the log, want %d", held, eventsend.Queued)
 	}
-	if len(r.calls) != 1 { // each may wait filterWait
+	if len(r.calls) != 1 { // each may wait as long as one call may take
 		t.Errorf("the step called a Core that is down %d times, want once", len(r.calls))
 	}
 }
@@ -185,14 +186,14 @@ func TestTheQueueStaysBoundedWhileTheLogIsRead(t *testing.T) {
 func TestAFullQueueLosesNothingOnceCoreIsBack(t *testing.T) {
 	r := newReaderRig(t)
 	r.answer = func(coreCall) (int, error) { return 0, errDown }
-	r.block(1, filterBatch+filterQueued)
+	r.block(1, eventsend.Batch+eventsend.Queued)
 	r.reader.step(t.Context())
 	r.answer = nil
 	before := len(r.calls)
-	r.block(filterBatch+filterQueued+1, 200)
+	r.block(eventsend.Batch+eventsend.Queued+1, 200)
 	r.reader.step(t.Context())
-	if got := r.took(before); !slices.Equal(got, count(1, filterBatch+filterQueued+200)) {
-		t.Errorf("Core got %d events, want %d in order", len(got), filterBatch+filterQueued+200)
+	if got := r.took(before); !slices.Equal(got, count(1, eventsend.Batch+eventsend.Queued+200)) {
+		t.Errorf("Core got %d events, want %d in order", len(got), eventsend.Batch+eventsend.Queued+200)
 	}
 }
 
@@ -202,7 +203,7 @@ func TestAFailedCallAddsToWhatWasLost(t *testing.T) {
 	r.answer = func(coreCall) (int, error) { return 0, errDown }
 	r.block(1, 10)
 	r.reader.step(t.Context())
-	r.block(11, filterQueued+25)
+	r.block(11, eventsend.Queued+25)
 	r.reader.step(t.Context())
 	r.answer = func(c coreCall) (int, error) {
 		if c.Events[0].Ports.Source == 1 {
@@ -259,10 +260,26 @@ func TestAFailureIsLoggedOnce(t *testing.T) {
 // A burst larger than the bound is no loss while Core takes the events.
 func TestABurstOverTheBoundIsSentWhileItIsRead(t *testing.T) {
 	r := newReaderRig(t)
-	r.block(1, filterQueued+filterBatch)
+	r.block(1, eventsend.Queued+eventsend.Batch)
 	r.reader.step(t.Context())
-	if got := r.took(0); !slices.Equal(got, count(1, filterQueued+filterBatch)) {
-		t.Errorf("Core got %d events, want %d", len(got), filterQueued+filterBatch)
+	if got := r.took(0); !slices.Equal(got, count(1, eventsend.Queued+eventsend.Batch)) {
+		t.Errorf("Core got %d events, want %d", len(got), eventsend.Queued+eventsend.Batch)
+	}
+}
+
+// A whole call goes to Core at once: the line after it may have pfctl run, which can take a minute.
+func TestAWholeCallDoesNotWaitForTheNextLine(t *testing.T) {
+	r := newReaderRig(t)
+	sent, read := 0, r.reader.rules.pfctl
+	r.reader.rules.pfctl = func(ctx context.Context, args ...string) ([]byte, error) {
+		sent = len(r.took(0))
+		return read(ctx, args...)
+	}
+	r.block(1, eventsend.Batch)
+	r.write("Dec 16 09:40:01 pfSense filterlog[1]: " + strings.Replace(blockedTCP, "177400401", "4242", 1) + "\n") // has pfctl run
+	r.reader.step(t.Context())
+	if sent != eventsend.Batch {
+		t.Errorf("Core had %d events when pfctl ran for the last line, want %d", sent, eventsend.Batch)
 	}
 }
 
@@ -272,18 +289,18 @@ func TestACallCoreFailsIsCountedAndPassed(t *testing.T) {
 	for _, status := range []int{http.StatusBadRequest, http.StatusNotFound, http.StatusInternalServerError} {
 		r := newReaderRig(t)
 		r.answer = func(c coreCall) (int, error) {
-			if c.Events[0].Ports.Source <= filterBatch+1 {
+			if c.Events[0].Ports.Source <= eventsend.Batch+1 {
 				return status, nil
 			}
 			return http.StatusOK, nil
 		}
-		r.block(1, 2*filterBatch+2)
+		r.block(1, 2*eventsend.Batch+2)
 		r.reader.step(t.Context())
 		if len(r.calls) != 3 {
 			t.Fatalf("%d: %d calls, want 3", status, len(r.calls))
 		}
-		if c := r.calls[2]; c.Lost != 2*filterBatch || len(c.Events) != 2 {
-			t.Errorf("%d: the last call has %d events and %d lost, want 2 and %d", status, len(c.Events), c.Lost, 2*filterBatch)
+		if c := r.calls[2]; c.Lost != 2*eventsend.Batch || len(c.Events) != 2 {
+			t.Errorf("%d: the last call has %d events and %d lost, want 2 and %d", status, len(c.Events), c.Lost, 2*eventsend.Batch)
 		}
 	}
 }
