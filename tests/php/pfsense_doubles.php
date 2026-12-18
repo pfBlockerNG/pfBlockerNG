@@ -1329,10 +1329,16 @@ if (!function_exists('alias_get_type')) {
 
 if (!function_exists('print_info_box')) {
 	// pfSense guiconfig.inc: print an alert box. Off-appliance, record [message, class] in
-	// $GLOBALS['pfb_test_info_boxes'] (when a test seeds it) so a page region's boxes can be asserted.
+	// $GLOBALS['pfb_test_info_boxes'] (when a test seeds it) so a page region's boxes can be asserted;
+	// with $GLOBALS['pfb_test_info_boxes_echo'] set, also print the box (class prefixed with 'alert-'
+	// as pfSense does) so its place in the page output can be asserted.
 	function print_info_box($msg, $class = 'alert-warning', $btnname = 'close') {
 		if (isset($GLOBALS['pfb_test_info_boxes'])) {
 			$GLOBALS['pfb_test_info_boxes'][] = [$msg, $class];
+		}
+		if (!empty($GLOBALS['pfb_test_info_boxes_echo'])) {
+			$class = str_starts_with($class, 'alert-') ? $class : "alert-{$class}";
+			echo "<div class=\"alert {$class}\" role=\"alert\">{$msg}</div>";
 		}
 	}
 }

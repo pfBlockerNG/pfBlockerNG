@@ -522,7 +522,7 @@ function loadFile() {
 	$("#fileStatus").html("<?=gettext("Loading file, please wait"); ?> ...");
 	$("#fileStatusBox").show(250);
 	$("#filePathBox").show(250);
-	$("#fbTarget").html("");
+	$("#fbTarget").text("");
 	var ajaxRequest
 
 	ajaxRequest = $.ajax({
@@ -545,8 +545,9 @@ function loadComplete(req) {
 	if (values.shift() == "0") {
 		var fileinfo = values.shift();
 		var fileContent = window.atob(values[0]);
-		$("#fileStatus").html(fileinfo);
-		$("#fbTarget").html($("#logFile").val());
+		// Text, not markup: the path comes from the file list, which a feed provider can name.
+		$("#fileStatus").text(fileinfo);
+		$("#fbTarget").text($("#logFile").val());
 		$("#fileRefreshBtn").show();
 		$("#fileContent").prop("disabled", false);
 		$("#fileContent").val(fileContent);
@@ -555,8 +556,8 @@ function loadComplete(req) {
 		var endofpage = document.getElementById("endofpage")
 		endofpage.scrollIntoView();
 	} else {
-		$("#fileStatus").html(fileText);
-		$("#fbTarget").html("");
+		$("#fileStatus").text(fileText);
+		$("#fbTarget").text("");
 		$("#fileRefreshBtn").hide();
 		$("#fileContent").val("");
 		$("#fileContent").prop("disabled", true);

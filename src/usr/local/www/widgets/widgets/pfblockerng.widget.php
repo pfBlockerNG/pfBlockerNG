@@ -59,6 +59,9 @@ $pfb['wglobal'] = PfbConfig::readSection('installedpackages/pfblockerngglobal');
 foreach ($wglobal_array as $type => $value) {
 	$pfb[$type] = $pfb['wglobal']['widget-' . "{$type}"] ?: $value;
 }
+// Numbers, printed into the page as they are read.
+$pfb['maxfails']	= (int) $pfb['maxfails'];
+$pfb['maxheight']	= (int) $pfb['maxheight'];
 
 if ($_GET) {
 
@@ -70,6 +73,9 @@ if ($_GET) {
 
 	// Called by Ajax to update widget contents
 	elseif ($_GET['getNewWidget']) {
+		// Lines of plain text for the poller; never a page a browser may read as HTML.
+		header('Content-Type: text/plain; charset=UTF-8');
+		header('X-Content-Type-Options: nosniff');
 		$pfb_table = pfBlockerNG_get_header('js');
 		pfb_widget_table_call($pfb_table, 'js');
 		return;
@@ -569,7 +575,7 @@ function pfBlockerNG_get_header($mode='') {
 			// issue #3539: the VIP and ports are only meaningful while a block answers with the VIP.
 			$dnsbl_msg	= empty($pfb['dnsbl_vip_demand'])
 				? 'DNSBL is Active.'
-				: "DNSBL is Active on vip: {$pfb['dnsbl_vip4']} ports: {$pfb['dnsbl_port']} & {$pfb['dnsbl_port_ssl']}";
+				: pfb_widget_dnsbl_active_message($pfb['dnsbl_vip4'], $pfb['dnsbl_port'], $pfb['dnsbl_port_ssl']);
 		}
 	} else {
 		$dnsbl_status		= 'fa-solid fa-times-circle text-danger';
@@ -845,13 +851,13 @@ function pfBlockerNG_get_header($mode='') {
 
 			// Print IP widget statistics
 			if ($key == 0 && $col == 0) {
-				print("<tr>\n{$tab5}<td {$tdl} title=\"{$pfb_msg}\"><i class=\"PFBSTATUS {$pfb_status}\">"
+				print("<tr>\n{$tab5}<td {$tdl} title=\"" . pfb_widget_attr($pfb_msg) . "\"><i class=\"PFBSTATUS {$pfb_status}\">"
 					. "</i>&nbsp;&nbsp;<strong>IP</strong></td>\n");
 			}
 
 			// Print DNSBL widget statistics
 			elseif ($key == 1 && $col == 0) {
-				print("\n{$tab4}<tr>\n{$tab5}<td {$tdl} title=\"{$dnsbl_msg}\"><i class=\"DNSBLSTATUS {$dnsbl_status}\">"
+				print("\n{$tab4}<tr>\n{$tab5}<td {$tdl} title=\"" . pfb_widget_attr($dnsbl_msg) . "\"><i class=\"DNSBLSTATUS {$dnsbl_status}\">"
 					. "</i>&nbsp;&nbsp;<strong>DNSBL</strong></td>\n");
 			}
 

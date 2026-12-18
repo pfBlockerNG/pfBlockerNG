@@ -3240,3 +3240,40 @@ def test_wizard_dnsbl_step_needs_no_vip_or_ports(webui: WebUI, smoke_vm: helpers
         )
     finally:
         helpers.restore_pfb_config_baseline(vm, snapshot_path=WIZARD_CONFIG_BACKUP)
+
+
+def test_wizard_dnsbl_step_back_checks_the_ports_too(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """The DNSBL step's Back button refuses a value that is not a port, like Next does.
+
+    wizard.php stores the posted fields before the step's own check runs; Back used to leave ahead of
+    that check, so a bad port was kept and later written into the DNSBL settings.
+    """
+    vm = smoke_vm
+    _guest_ok(vm, "/bin/cp", "/conf/config.xml", WIZARD_CONFIG_BACKUP)
+    fields = {
+        "pfb_dnsvip_auto": "",
+        "pfb_dnsvip4": "none",
+        "pfb_dnsvip6": "none",
+        "pfb_dnsport": "",
+        "pfb_dnsport_ssl": "",
+    }
+    try:
+        resp = webui.post(
+            WIZARD_DNSBL_STEP,
+            {**fields, "pfb_dnsport": '"><img src=x title=t>'},
+            submit=("back", "Back"),
+            timeout=SAVE_TIMEOUT,
+        )
+        assert not looks_like_login_page(resp.text), "DNSBL step Back returned the login form (session lost)"
+        assert "DNSBL Ports: A valid port must be defined." in resp.text, "Back must refuse a value that is not a port"
+        assert '"><img src=x' not in resp.text, "the refused value must not be echoed back as markup"
+
+        resp = webui.post(
+            WIZARD_DNSBL_STEP,
+            {**fields, "pfb_dnsport": "8081", "pfb_dnsport_ssl": "8443"},
+            submit=("back", "Back"),
+            timeout=SAVE_TIMEOUT,
+        )
+        assert "DNSBL Ports: A valid port must be defined." not in resp.text, "Back must still leave with valid ports"
+    finally:
+        helpers.restore_pfb_config_baseline(vm, snapshot_path=WIZARD_CONFIG_BACKUP)

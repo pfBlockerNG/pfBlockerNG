@@ -382,10 +382,13 @@ if (!$stats_data && isset($_REQUEST)) {
 	// Re-enable any Alert 'filter settings' on page refresh
 	if (isset($_REQUEST['refresh'])) {
 		$refresharr = json_decode(urldecode($_REQUEST['refresh']), TRUE);
-		if (isset($refresharr)) {
+		if (is_array($refresharr)) {
 			foreach ($refresharr as $id => $row) {
+				if (!isset($filterfieldsarray[$id]) || !is_array($row)) {
+					continue;
+				}
 				foreach ($row as $key => $type) {
-					if (is_int($key)) {
+					if (is_int($key) && array_key_exists($key, $filterfieldsarray[$id]) && is_scalar($type)) {
 						$filterfieldsarray[$id][$key] = pfb_filter($type, PFB_FILTER_HTML, 'alerts filter');
 					}
 				}
@@ -2121,7 +2124,20 @@ function pfb_stat_hostname_cell($resolved) {
 }
 
 // Function to Filter Alerts report on user defined input
+//
+// The pattern comes from the request URL and runs against every row, so one match is bounded
+// (pcre.backtrack_limit at the configured value or 50,000, whichever is smaller, and 50,000 when the
+// configured value is 0 or less; restored on return) and a pattern whose match could not finish is remembered and not run again: from then
+// on it filters nothing, so it hides no row and a negated one excludes none. Each row check that
+// ignores such a pattern is counted in $pfb_filter_ignored, so the table can be drawn again with
+// the whole filter off ($pfb_filter_off: every row passes) and say why.
 function pfb_match_filter_field($flent, $fields) {
+	global $pfb_filter_ignored, $pfb_filter_off;
+	static $gave_up = array();
+
+	if (!empty($pfb_filter_off)) {
+		return TRUE;
+	}
 
 	if (isset($fields)) {
 		foreach ($fields as $key => $field) {
@@ -2147,14 +2163,31 @@ function pfb_match_filter_field($flent, $fields) {
 				$field_regex = str_replace('AS', '', $field_regex);
 			}
 
+			if (isset($gave_up[$field_regex])) {
+				$pfb_filter_ignored = ($pfb_filter_ignored ?? 0) + 1;
+				continue;
+			}
+			$prev_limit = ini_get('pcre.backtrack_limit');
+			// A limit <= 0 in php.ini is no bound (-1) or gives up on every match (0): use 50,000 then.
+			$cfg_limit = (int) $prev_limit;
+			ini_set('pcre.backtrack_limit', (string) ($cfg_limit > 0 ? min($cfg_limit, 50000) : 50000));
+			$result = @preg_match("/{$field_regex}/i", (string) ($flent[$key] ?? ''));
+			$error = preg_last_error();
+			ini_set('pcre.backtrack_limit', (string) $prev_limit);
+			// Only a runtime limit gives up; a compile failure falls through and matches no row.
+			if ($result === FALSE && $error !== PREG_INTERNAL_ERROR) {
+				$gave_up[$field_regex] = TRUE;
+				$pfb_filter_ignored = ($pfb_filter_ignored ?? 0) + 1;
+				continue;
+			}
+			$matched = ($result === 1);
+
 			if ($not_filter) {
-				if (@preg_match("/{$field_regex}/i", $flent[$key])) {
+				if ($matched) {
 					return FALSE;
 				}
-			} else {
-				if (!@preg_match("/{$field_regex}/i", $flent[$key])) {
-					return FALSE;
-				}
+			} elseif (!$matched) {
+				return FALSE;
 			}
 		}
 	}
@@ -4421,7 +4454,26 @@ if (!$alert_summary):
 			continue;
 		}
 
+		$filter_ignored_before = $pfb_filter_ignored ?? 0;
+
+		// The log is read newest first and each row is filtered as it is read, so when the matcher ignores a
+		// filter pattern (it gave up on it), the rows read before were already filtered. With a filter set, the
+		// first draw goes into a buffer and, when a pattern was ignored, is discarded; a warning box says why, and
+		// the table is drawn once more from the same counters, duplicate counts and limits with the whole filter
+		// off: the matcher is not run, so nothing can give up and no row is hidden (the Unified table keeps its
+		// log-type selection, which is not a pattern). The redraw is final, so it streams like an unfiltered
+		// table; the buffer holds only the filtered first draw, about 1.6 KB of HTML per row shown.
+		// See docs/misc/alerts-reports-pipeline.md "Filter give-up redraw".
+		$table_state = array($counter, $dup, $rtype ?? NULL);
+		for ($table_draw = 1; $table_draw <= 2; $table_draw++):
+		list($counter, $dup, $rtype) = $table_state;
 		$ipfilterlimit = $dnsblfilterlimit = $dnsfilterlimit = FALSE;
+		$pfb_filter_off = ($table_draw === 2);
+		if ($table_draw === 2) {
+			print_info_box(gettext('A filter pattern was too costly to evaluate, so the filter is ignored for this table.'), 'warning');
+		} elseif ($pfb['filterlogentries']) {
+			ob_start();
+		}
 		?>
 
 <div class="panel panel-default" style="width: 100%;">
@@ -4868,6 +4920,15 @@ if (!$alert_summary):
 </div>
 </div>
 	<?php
+		if ($table_draw === 1 && $pfb['filterlogentries']) {
+			if (($pfb_filter_ignored ?? 0) > $filter_ignored_before) {
+				ob_end_clean();
+				continue;
+			}
+			ob_end_flush();
+		}
+		break;
+		endfor;
 		endforeach;	// End - Create four output windows ('Deny', 'DNSBL', 'Permit' and 'Match') or DNS Reply or Unified Log
 	?>
 

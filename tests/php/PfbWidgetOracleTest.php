@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
+// The icon-decision block builds the DNSBL status line with the widget include's helper.
+require_once __DIR__ . '/../../src/usr/local/www/widgets/include/widget-pfblockerng.inc';
+
 /**
  * ADR-61 Phase 6 — golden oracles for the LEDGER-DRIVEN dashboard-widget icon/
  * report logic, superseding Phase 1's frozen-old-behavior pins (scaffolding,
