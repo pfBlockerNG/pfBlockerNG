@@ -112,6 +112,31 @@ def test_one_post_with_a_changed_pfb_dns_field_and_a_changed_reply_logging_saves
         assert "save DNS settings" in last, f"expected the one save's write to be the last, got {last!r}"
 
 
+def _pending_marker(vm: SmokeVM) -> object:
+    """The pending-changes marker's bytes (False when there is none): every pending mark writes a fresh token."""
+    return json.loads(
+        helpers._php_read_scalar(vm, "", "json_encode(@file_get_contents('/usr/local/etc/pfb_pending_changes'))")
+    )
+
+
+def test_a_saved_dns_general_change_takes_effect_with_no_update_left_pending(webui: WebUI, smoke_vm: SmokeVM) -> None:
+    """Given both parts stored, When one post changes the reply logging, Then the save is written and leaves the
+    pending-changes marker as it was: pfB-DNS's settings take effect when saved, not at an Update (issue #4798).
+    """
+    vm = smoke_vm
+    with _both_parts_seeded(vm):
+        marker = _pending_marker(vm)
+        before = _stored(vm, [REPLY_LOGGING])
+        assert before == {REPLY_LOGGING: "on"}, f"before-state: expected reply logging On, got {before}"
+
+        saved = webui.post(DNS_GENERAL_PAGE, {"pfb_py_reply": ""}, timeout=SAVE_TIMEOUT)
+
+        assert _errors_text(saved.text) == NO_INPUT_ERRORS, f"the save was refused: {_errors_text(saved.text)}"
+        assert _stored(vm, [REPLY_LOGGING]) == {REPLY_LOGGING: ""}, "the save did not write the reply logging"
+        after = _pending_marker(vm)
+        assert after == marker, f"the save marked an Update pending: marker {marker!r} became {after!r}"
+
+
 @pytest.mark.parametrize(
     ("invalid", "valid_change"),
     [

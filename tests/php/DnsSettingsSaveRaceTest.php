@@ -30,7 +30,7 @@ final class DnsSettingsSaveRaceTest extends TestCase
 	private const GEN = 'installedpackages/pfblockerng/config/0';
 	private const ADVERT = 'pfBlockerNG: saving DNS listener advertisements';
 	private const AUTO_VIP = 'pfBlockerNG: saving DNSBL auto-VIP changes';
-	private const APPLY_ERROR = 'DNS settings saved, but the Resolver VIP/advertisement could not be written; it is retried at the next Update or save.';
+	private const APPLY_ERROR = 'DNS settings saved, but the Resolver VIP/advertisement could not be written; the quarter-hour maintenance or the next save retries it.';
 
 	/** @return array{disk:array,before:array,events:list<list<string>>,lockHeld:bool,inputErrors:list<string>} */
 	private function runScenario(string $scenario): array
@@ -150,7 +150,7 @@ final class DnsSettingsSaveRaceTest extends TestCase
 		return ['refused (FALSE)' => ['page_write_refused_with_vip'], 'not written (-1)' => ['page_write_failed_with_vip']];
 	}
 
-	public function testAListenerAdvertisementWriteThatFailsAfterThePageWriteKeepsTheSavedSettingsMarksPendingAndNamesTheRetry(): void
+	public function testAListenerAdvertisementWriteThatFailsAfterThePageWriteKeepsTheSavedSettingsAndNamesTheRetry(): void
 	{
 		// Given a save that selects a listener VIP whose advertisement write_config answers FALSE while the page's own write succeeds
 		$result = $this->runScenario('advert_write_fails');
@@ -161,7 +161,7 @@ final class DnsSettingsSaveRaceTest extends TestCase
 		$this->assertSame('on', self::at($result['disk'], self::GEN . '/pfb_dns_listen_vip'), 'and the posted Resolver addresses');
 		// and the one error says the settings are saved and the advertisement is retried, so the operator is not told to save again
 		$this->assertSame([self::APPLY_ERROR], $result['inputErrors'], 'one error: saved, but the advertisement is retried');
-		$this->assertTrue($result['pendingMarked'], 'the pending change stays marked: the next Update retries the advertisement');
+		$this->assertTrue($result['pendingMarked'], 'the Resolver addresses turned on start the apply Update, which Core (down) leaves pending (issue #4798)');
 		$this->assertTrue($result['returned'], 'the page renders its error instead of redirecting');
 		$this->assertSame(0, $result['unboundCalls'], 'Unbound is not regenerated for an advertisement that was not written');
 	}

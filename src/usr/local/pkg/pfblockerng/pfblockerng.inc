@@ -288,8 +288,8 @@ function pfb_update_start(string $scope, string $force, callable $call): string 
 }
 
 /**
- * A page save that changes what the Outpost applies (#3977, owner 2026-11-27: General, CrowdSec): ask Core for an `apply`
- * Update. The change is marked pending first: the Update reads the mark's token after its admission and its apply settles it,
+ * A page save that changes what the Outpost applies (#3977, owner 2026-11-27: General, CrowdSec; #4798: DNS > General): ask Core
+ * for an `apply` Update. The change is marked pending first: the Update reads the mark's token after its admission and its apply settles it,
  * so an Update that never reaches the apply leaves the change for the next one.
  * NULL once Core started it; otherwise the line to show the person says that the next Update applies it. The call is bounded
  * by PFB_CORE_PAGE_TIMEOUT.
@@ -310,6 +310,11 @@ function pfb_apply_update_start(callable $call): ?string {
 	    gettext('. The next Update applies it.');
 }
 
+// The stored scope the apply's own HA sync sends under (pfblockerng_sync_on_changes()); NULL unless the sync mode is manual.
+function pfb_sync_manual_scope(): ?string {
+	return config_get_path('installedpackages/pfblockerngsync/config/0/varsynconchanges') === 'manual' ? pfb_sync_stored_scope() : NULL;
+}
+
 /**
  * The General settings the Update's Outpost apply reads (issue #4800): the master enable, Keep Settings (with pfBlockerNG off, the
  * apply's Resolver step keeps or deletes the DNSBL lists) and the metrics export (the apply sets it up or tears it down). Every other
@@ -323,8 +328,7 @@ function pfb_apply_update_start(callable $call): ?string {
 function pfb_general_apply_settings(?callable $read = NULL): array {
 	$read ??= PfbConfig::read(...);
 	$keys = ['gen/enable_cb', 'gen/pfb_keep', 'gen/pfb_metrics_export'];
-	$mode = config_get_path('installedpackages/pfblockerngsync/config/0/varsynconchanges');
-	if ($mode === 'manual' && in_array(pfb_sync_stored_scope(), ['policy', 'all'], TRUE)) {
+	if (in_array(pfb_sync_manual_scope(), ['policy', 'all'], TRUE)) {
 		foreach (pfb_cfg_registry() as $key => $entry) {
 			if (str_starts_with($key, 'gen/') && $entry['sync'] === 'policy') {
 				$keys[] = $key;
@@ -334,6 +338,34 @@ function pfb_general_apply_settings(?callable $read = NULL): array {
 	$values = [];
 	foreach ($keys as $key) {
 		$values[$key] = serialize($read($key));
+	}
+	return $values;
+}
+
+/**
+ * The DNS > General settings something only the Update builds reads (issue #4798): the pfB-DNS switch (DNSBL is active only with it,
+ * pfb_dnsbl_active() and Core's DNSBLSet, and the apply's Unbound integration, DNS-redirect NAT rules and DoT/DoQ block rules follow
+ * that, pfb_apply_dns()), and what the redirect rules' IPv6 target is chosen from (pfb_dns_redirect_target6(): the mode, the plain DNS
+ * interfaces and the Resolver VIPs, IPv6 and VIP-only). Core's pfB-DNS serves every other one at the settings notice, so the save
+ * that changes one of these starts the apply Update (pfb_apply_update_start()), as the General page's does.
+ * The page's synced settings count too while the apply sends them to the HA peers (owner, 2026-12-17), as on the General page: in manual
+ * mode the Resolver VIP ones with scope policy or all, and the shared DoT, DoH, DoQ and DDR ones with scope all.
+ *
+ * @return array<string, string> each setting's stored value, by key
+ */
+function pfb_dns_update_settings(): array {
+	// as the Update reads it (seeded), as a set: the seed keeps the Resolver's order, the form posts in option order
+	$interfaces = pfb_dns_proxy_tokens((string) pfb_dns_proxy_setting('pfb_dns_interface'));
+	sort($interfaces);
+	$values = ['dns/pfb_dns_interface' => serialize($interfaces)];
+	$sent = match (pfb_sync_manual_scope()) {
+		'policy' => PFB_DNS_POLICY_FIELDS,
+		'all'    => [...PFB_DNS_POLICY_FIELDS, ...PFB_DNS_SHARED_FIELDS],
+		default  => [],
+	};
+	foreach (['dns/pfb_dns', 'dns/pfb_dns_mode', 'gen/pfb_dns_listen_vip', 'gen/pfb_dns_listen_vip6', 'gen/pfb_dns_listen_vip_only',
+	    ...array_map('pfb_dns_config_key', $sent)] as $key) {
+		$values[$key] = serialize(PfbConfig::read($key));
 	}
 	return $values;
 }
@@ -2784,7 +2816,7 @@ function pfb_dns_listen_auto_vips(): array {
 	return $auto;
 }
 
-/** Save and policy apply share the VIP lifecycle and append-only DNS-list ownership. @return bool FALSE iff config.xml did not take the VIP or the advertisement write */
+/** The DNS > General save and the maintenance share the VIP lifecycle and append-only DNS-list ownership. @return bool FALSE iff config.xml did not take the VIP or the advertisement write */
 function pfb_dns_listen_vips_apply(): bool {
 	$before = array_column(config_get_path('virtualip/vip', []), 'subnet');
 	if (!pfb_manage_dns_listen_vip('enabled')) {
@@ -2898,6 +2930,35 @@ function pfb_dns_listen_vips_apply(): bool {
 		}
 	}
 	return TRUE;
+}
+
+/**
+ * The quarter-hour maintenance's share of the Resolver VIPs (issue #4798): apply them as config.xml says now (an HA receive, a save whose
+ * VIP write failed, a DHCP server added since), while Resolver addresses are on or the package still records a VIP or an advertisement.
+ * A config lock that stays taken or a refused write is logged; the next run tries again.
+ *
+ * @param ?callable(): bool $skip asked only when there is something to apply: TRUE leaves it to the next run (an Update writes config.xml)
+ */
+function pfb_dns_listen_vips_upkeep(?callable $skip = NULL): void {
+	if (PfbConfig::read('gen/pfb_dns_listen_vip') !== PfbToggle::On && PfbConfig::read('gen/pfb_dns_listen_added') === ''
+	    && PfbConfig::read('gen/pfb_dns_listen_auto4') === '' && PfbConfig::read('gen/pfb_dns_listen_auto6') === '') {
+		return;
+	}
+	if ($skip !== NULL && $skip()) {
+		return;
+	}
+	$lock = pfb_dns_config_lock();
+	if ($lock === NULL) {
+		pfb_logger("\nDNS listener VIP: the configuration lock is taken; the next maintenance run applies the Resolver addresses", 1);
+		return;
+	}
+	try {
+		if (!pfb_dns_listen_vips_apply()) {
+			pfb_logger("\nDNS listener VIP: the Resolver VIP or its advertisements could not be written; the next maintenance run tries again", 2);
+		}
+	} finally {
+		unlock($lock);
+	}
 }
 
 /** Uninstall removes recorded listener advertisements. It does not create a VIP. */
@@ -7027,7 +7088,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		if (pfb_dns_config_write_failed($written)) {
 			return pfb_core_settings_refusal('unavailable', 'pfSense refused the configuration write');
 		}
-		pfb_mark_pending_changes();	// applies on the next Update, as the DNSBL and DNS General saves
+		pfb_mark_pending_changes();	// the DNSBL fields apply on the next Update, as the DNSBL save's
 		return ['version' => 1, 'revision' => pfb_core_settings_revision(pfb_core_settings($interfaces))];
 	} finally {
 		unlock($lock);
@@ -8523,7 +8584,7 @@ function pfb_dns_proxy_endpoint(mixed $value): ?string {
 }
 
 /**
- * After a pfB-DNS activation from pfb_dns_proxy_confirm_ready(), and on a no-start apply or tick from pfb_dns_proxy_confirm_started(),
+ * After a pfB-DNS activation from pfb_dns_proxy_confirm_ready(), and on a call that started nothing from pfb_dns_proxy_confirm_started(),
  * while the proxy is meant to serve: raise ONE notice, id `pfBlockerNG DNS Proxy startup`, that names every problem, or close that notice
  * when there is none. The notices `pfBlockerNG DNS Proxy` (the Resolver's) and `pfBlockerNG DNS Proxy certificate` are never closed or
  * replaced here. The problems, in this order, each one sentence that says what is not served and why:
@@ -8535,7 +8596,8 @@ function pfb_dns_proxy_endpoint(mixed $value): ?string {
  *      applied inventory reports (pfb_dns_proxy_applied_status()), with the reason it gave, plain DNS first, then DoT, DoH and DoQ. A
  *      gateway that gives no list (no socket, no answer in time, a reply that is not the list) cannot be judged: it gives no problem and
  *      closes nothing, and the log is never read for it;
- *   4. each part the gateway reports `degraded`, in its own order, as the status panel words it (pfb_dns_proxy_degraded_text());
+ *   4. each part the gateway reports `degraded`, in its own order, as the status panel words it (pfb_dns_proxy_degraded_text()), except a
+ *      DNSBL snapshot not loaded, which is the Update's to bring (issue #4798);
  *   5. each warning that building the command line gives now (a stored setting skipped, an interface that adds no listener), asked of
  *      pfb_dns_proxy_plain_listen() and pfb_dns_proxy_tls_warnings(), except an interface that is down or
  *      disabled: its link coming back restores its listeners, so there is nothing to correct (issue #3627; the service still logs it).
@@ -8613,7 +8675,12 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 				}
 			}
 			foreach ($applied['degraded'] ?? [] as $row) {
-				$problems[] = pfb_dns_proxy_degraded_text($row);
+				// issue #4798: a save that turns pfB-DNS on is checked before the Update it starts builds the snapshot, so a snapshot not
+				// built yet (Go's ENOENT text) is that Update's to report; one that exists and does not load is a problem now
+				if ($row['part'] !== 'dnsbl' || !str_starts_with($row['reason'], 'No DNSBL snapshot -- ') ||
+				    !str_ends_with($row['reason'], ': no such file or directory')) {
+					$problems[] = pfb_dns_proxy_degraded_text($row);
+				}
 			}
 		}
 	}
@@ -8637,20 +8704,25 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 		$closeRows(TRUE);
 		pfb_dns_proxy_notify($id, 'pfB-DNS started with problems: ' .
 		    implode(' ', array_map(static fn (string $problem): string => rtrim($problem, '.') . '.', $problems)) .
-		    ' Correct the settings on "DNS" > "General" or the cause named, then use "Run Now" on "Update".', '/pfblockerng/pfblockerng_dns_general.php');
+		    ' Correct the settings on "DNS" > "General" or the cause named, then save "DNS" > "General" again.', '/pfblockerng/pfblockerng_dns_general.php');
 	} elseif ($judged) {
 		pfb_core_dns_notice('', $id);
 	}
 }
 
 /**
- * The apply's last DNS step (issue #4303): Core's rc script is written (its pfB-DNS files only), and Core is told to serve pfB-DNS as
- * config.xml says now (pfb_dns_proxy_reconfigure()); Core reconfigures it in its own process, so nothing is restarted from here.
+ * pfB-DNS's service step at a DNS > General save (issues #4798, #4303): Core's rc script is written (its pfB-DNS files only), and
+ * Core is told to serve pfB-DNS as config.xml says now (pfb_dns_proxy_reconfigure()); Core reconfigures it in its own process, so
+ * nothing is restarted from here.
  * The Outpost moves the Resolver (Unbound mode) or stops Unbound (Standalone, issue #4298) when the gateway takes over.
  *
- * A pass that started nothing leaves the gateway running whatever its status or backend say. The shared pfb_dns_proxy_confirm_started()
- * files the startup notice and returns marker readiness for it; a start this pass made waits for serving readiness
+ * A call that started nothing leaves the gateway running whatever its status or backend say. The shared pfb_dns_proxy_confirm_started()
+ * files the startup notice and returns marker readiness for it; a start this call made waits for serving readiness
  * (pfb_dns_proxy_confirm_ready()). Neither gives the Resolver back: only the admin's own switches do.
+ * While pfB-DNS serves, every call tells Core (pfb_core_call(): up to 30 s for a Core that takes the call and does not answer), then
+ * waits up to PFB_DNS_PROXY_APPLIED_WAIT (20 s) for Core to apply it; a start it makes waits up to PFB_DNS_PROXY_START_WAIT (60 s) more
+ * for readiness. Each status read takes up to PFB_DNS_STATUS_TIMEOUT (3 s), so a wait can end that much after its deadline, and the
+ * startup check's own reads add up to 3 s each: about a minute in all for a save that starts nothing, about two for a start.
  *
  * @return bool TRUE iff pfB-DNS does not serve or the proxy is ready; FALSE while the proxy is not
  */
@@ -14581,6 +14653,31 @@ function pfb_dns_proxy_listener_directive(string $code): ?array {
 	return NULL;
 }
 
+/**
+ * Name the Outpost's Resolver hook (issue #4303) in this process's copy of config.xml: pfSense's regeneration runs
+ * /var/unbound/<python_script>_include.inc with python off too, so while pfB-DNS serves in Unbound mode the script slot names it, and no
+ * regeneration gives Unbound the port pfB-DNS holds. Core is refused the port without it, so it is named before Core is told (issue
+ * #4798). An administrator's own script stays. Judged by $pfb (pfb_global()).
+ *
+ * @return bool TRUE iff the slot changed: the caller writes config.xml
+ */
+function pfb_dns_resolver_hook_set(): bool {
+	$hook = pfb_dns_proxy_unbound_serves() ? 'pfb_core' : '';
+	$stored = (string) config_get_path('unbound/python_script', '');
+	if (config_path_enabled('unbound', 'python') || $stored === $hook || !in_array($stored, ['', 'pfb_core'], TRUE)) {
+		return FALSE;
+	}
+	config_set_path('unbound/python_script', $hook);
+	return TRUE;
+}
+
+/** pfb_dns_resolver_hook_set(), written: for the Update and the HA receive (the DNS > General save has its own write). */
+function pfb_dns_resolver_hook_write(): void {
+	if (pfb_dns_resolver_hook_set()) {
+		pfb_dns_config_write_failed(write_config("pfBlockerNG: the Outpost's Resolver hook follows pfB-DNS"));
+	}
+}
+
 // Unbound python configuration file. issue #3770: Unbound never loads the DNSBL module (Core's pfB-DNS hosts it), and #4303 removed
 // the upstream observer: Unbound runs no pfBlockerNG python at all, and the script an earlier version stored ('pfb_unbound' or the
 // observer) is removed below. pfB-DNS moves the Resolver at runtime (pfb_core_unbound()), never in config.xml; the python_script slot
@@ -14610,19 +14707,11 @@ function pfb_unbound_python($mode) {
 		}
 	}
 
-	// The Outpost's Resolver hook (issue #4303): pfSense's regeneration runs /var/unbound/<python_script>_include.inc with python off too,
-	// so while pfB-DNS serves in Unbound mode config.xml names it, and no regeneration gives Unbound the port pfB-DNS holds. An admin's own
-	// script stays.
-	$hook = pfb_dns_proxy_unbound_serves() ? 'pfb_core' : '';
-	if ($hook === '') {
+	if (!pfb_dns_proxy_unbound_serves()) {
 		// a refused runtime move stands only while pfB-DNS wants Unbound mode
 		pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
 	}
-	$stored = (string) config_get_path('unbound/python_script', '');
-	if (!config_path_enabled('unbound', 'python') && $stored !== $hook && in_array($stored, ['', 'pfb_core'], TRUE)) {
-		config_set_path('unbound/python_script', $hook);
-		pfb_dns_config_write_failed(write_config('pfBlockerNG: ' . (($hook !== '') ? 'naming' : 'removing') . " the Outpost's Resolver hook"));
-	}
+	pfb_dns_resolver_hook_write();
 
 	if ($mode == 'enabled') {
 		// DNSBL on: pfB-DNS takes its settings and data from Core (#3977); the client metrics permission stays local
@@ -20475,6 +20564,8 @@ function pfblockerng_plugin_xmlrpc_recv_done($unused) {
 	$reason = pfb_quiet_hours_in_window(time(), (string) PfbConfig::read('gen/pfb_quiet_hours')) ? '' : 'outside the apply window';
 	pfb_sync_apply_record('waiting', $reason, $pfb['outpostdir'], TRUE);
 	pfb_mark_pending_changes();
+	pfb_dns_listen_vips_upkeep();	// issue #4798: the received Resolver VIPs and the Resolver hook are in place before Core serves the received settings
+	pfb_dns_resolver_hook_write();
 	// issue #4599: Core reads the received settings and starts the apply inside the apply window, else once it opens. A Core that
 	// is not told now still finds the pending change at its next quarter hour.
 	pfb_core_settings_changed(force: TRUE, pending_apply: TRUE);

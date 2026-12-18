@@ -58,6 +58,7 @@ from .pkg_identity import branch_pkg_name
 from .test_smoke_dns_proxy import (
     LISTENER_LISTS,
     MOVED_KEYS,
+    _apply,
     _listeners,
     _php_ok,
     _require_payload,
@@ -1434,7 +1435,7 @@ def _pfb_dns_on_with_resolver_vip6(vm: SmokeVM, domain: str, lan6: str, *, lan_l
             "Resolver addresses",
         )
         _set_proxy_toggle(vm, True)
-        h.reload(vm, "updatednsbl")
+        _apply(vm)
         vip6 = h.config_get(vm, f"{h.CFG_GLOBAL}/pfb_dns_listen_auto6")
         try:
             vip = ipaddress.IPv6Address(vip6)
@@ -1470,7 +1471,7 @@ def _pfb_dns_on_with_resolver_vip6(vm: SmokeVM, domain: str, lan6: str, *, lan_l
                 "Resolver addresses off",
             )
             _set_proxy_toggle(vm, False)
-            h.reload(vm, "updatednsbl")
+            _apply(vm)
             h.apply_filter_sync(vm)
         finally:
             for path in restored:

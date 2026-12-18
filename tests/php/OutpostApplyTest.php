@@ -674,18 +674,27 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame(['last_start' => 100, 'last_end' => 200], $r['passStatus'], 'the earlier Update\'s timing stands');
 	}
 
-	/** The apply ends its DNS step with the DNS proxy's start check, which reports a proxy that cannot start. */
-	public function testTheApplyRunsTheDnsProxyStartCheck(): void
+	/**
+	 * Issue #4798: pfB-DNS is a service apart from the Update. An apply with pfB-DNS serving and Resolver addresses whose automatic VIP
+	 * no row backs runs no pfB-DNS step: no start check (pfb_dns_proxy_ensure_running()), and no Resolver VIP or advertisement write (the save, the HA receive and the
+	 * maintenance keep those).
+	 */
+	public function testTheApplyRunsNoPfbDnsServiceStep(): void
 	{
-		// pfB-DNS on in Unbound mode with the Resolver enabled (issue #4303: it serves by these switches), and a proxy that never
-		// becomes ready
-		$owned = ['config' => ['installedpackages/pfblockerngdns/config/0/pfb_dns' => 'on', 'unbound/enable' => '', 'unbound/python_script' => '']];
-		$apply = $owned + ['apply' => ['request' => self::request([], ['scope' => 'dnsbl'])]];
+		$gen = 'installedpackages/pfblockerng/config/0';
+		$apply = ['config' => ["{$gen}/enable_cb" => 'on', 'installedpackages/pfblockerngdns/config/0/pfb_dns' => 'on', 'unbound/enable' => '',
+			'unbound/python_script' => '', "{$gen}/pfb_dns_listen_vip" => 'on', "{$gen}/pfb_dns_listen_interface" => 'lan', "{$gen}/pfb_dns_listen_vip4" => 'auto',
+			"{$gen}/pfb_dns_listen_auto4" => '192.0.2.53'],
+			'apply' => ['request' => self::request([], ['scope' => 'dnsbl']), 'proxyRunning' => TRUE]];
 		$r = $this->applyOnce($apply);
 
 		$this->assertSame(0, $r['exit'], $r['log']);
-		$this->assertStringContainsString('pfB-DNS: the DNS proxy did not become ready; see the notices', $r['log']);
-		$this->assertStringNotContainsString('python mounts', $r['log'], 'nothing tried to mount a host folder');
+		$this->assertStringNotContainsString('pfB-DNS:', $r['log'], 'no start check');
+		$this->assertSame([], array_values(array_filter(array_map(static fn (mixed $call): string => is_array($call) ? (string) ($call[0] ?? $call['desc'] ?? '') : (string) $call,
+			$r['writeConfig']), static fn (string $desc): bool => str_contains($desc, 'auto-VIP') || str_contains($desc, 'listener advertisements'))),
+			'no Resolver VIP or advertisement write');
+		$this->assertSame([], array_values(array_filter(array_column($r['notices'], 'notice'), static fn (string $notice): bool => str_contains($notice, 'pfB-DNS'))),
+			'no startup notice: nothing judged what pfB-DNS serves');
 	}
 
 	/** The DNS step hands the DNS-redirect and DoT/DoQ writers its mode, in that order: with DNSBL off each removes its rows. */
@@ -1078,22 +1087,12 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame(['feed/ipv4:Foo_v4'], array_keys($ledger['ip'] ?? []), 'the ip entries: ' . json_encode($ledger));
 	}
 
-	/** @return array<string, array{array<string, mixed>}> a lock another process holds */
-	public static function locksHeldElsewhere(): array
-	{
-		return [
-			'the scheduler dispatcher lock' => [['apply' => ['dispatchLockHeld' => TRUE]]],
-			'the DNS configuration lock'    => [['dnsConfigLockHeld' => TRUE, 'config' => ['installedpackages/pfblockerng/config/0/pfb_dns_listen_vip' => 'on']]],
-		];
-	}
-
-	/** WHEN a lock the update pass takes is held elsewhere THEN the apply defers with no result line and leaves no lock of its own held. */
-	#[DataProvider('locksHeldElsewhere')]
-	public function testALockThePassTakesDefersTheApply(array $step): void
+	/** WHEN the scheduler dispatcher lock is held elsewhere THEN the apply defers with no result line and leaves no lock of its own held. */
+	public function testADispatcherLockHeldElsewhereDefersTheApply(): void
 	{
 		// nothing listens for Core: the fetch count, not a Core that waits for a request, shows that nothing was asked
-		$apply = array_replace_recursive(self::at([self::ABUSE => ['2', self::OLD]]) + ['apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)])]], $step);
+		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'dispatchLockHeld' => TRUE]];
 		$r = $this->applyOnce($apply);
 
 		$this->assertSame(PFB_EXIT_LOCKED, $r['exit'], $r['log']);
@@ -1145,27 +1144,6 @@ final class OutpostApplyTest extends TestCase
 
 		$this->assertSame(1, $r['exit'], $r['log']);
 		$this->assertSame(['outcome' => 'failed', 'reason' => 'a resource was not applied; pending changes kept'], $r['applyRecord']);
-	}
-
-	/**
-	 * #4599: WHEN the DNS listener advertisements cannot be written THEN the apply fails (exit 1) and marks nothing pending:
-	 * Core owes the failed apply and retries it, with no tick left to run a pending mark.
-	 */
-	public function testAFailedListenerAdvertisementFailsTheApply(): void
-	{
-		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['openRecord' => TRUE, 'config' => [
-			'installedpackages/pfblockerng/config/0/pfb_dns_listen_vip'       => 'on',
-			'installedpackages/pfblockerng/config/0/pfb_dns_listen_interface' => 'lan',
-			'installedpackages/pfblockerng/config/0/pfb_dns_listen_vip4'      => 'none',
-			'installedpackages/pfblockerng/config/0/pfb_dns_listen_auto4'     => '192.0.2.53',
-		], 'writeConfigFail' => ['pfBlockerNG: saving DNSBL auto-VIP changes'], 'apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['scope' => 'both']), 'core' => [self::unchanged(self::ABUSE, '2')]]];
-		$r = $this->applyOnce($apply);
-
-		$this->assertContains('pfBlockerNG: saving DNSBL auto-VIP changes', $r['writeConfig'], 'before: the advertisement write was refused');
-		$this->assertSame(1, $r['exit'], $r['log']);
-		$this->assertFalse($r['pending'], 'nothing is marked pending');
-		$this->assertSame(['outcome' => 'failed', 'reason' => 'the DNS listener advertisements could not be written; pending changes kept'], $r['applyRecord']);
 	}
 
 	/** A body over the table entries limit fails its resource and never reaches the mirror, which keeps the generation it holds. */

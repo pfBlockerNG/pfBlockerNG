@@ -178,7 +178,7 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 	private function problemText(string ...$sentences): string
 	{
 		return 'pfB-DNS started with problems: ' . implode(' ', $sentences) .
-			' Correct the settings on "DNS" > "General" or the cause named, then use "Run Now" on "Update".';
+			' Correct the settings on "DNS" > "General" or the cause named, then save "DNS" > "General" again.';
 	}
 
 	private function fileStandingNotice(): void

@@ -588,10 +588,12 @@ only saves the setting: the Core Updater records the locale it converted the cou
 at the next scheduled or manual Update when the configured one differs (an `apply` Update runs no Extras stage), from the
 local CSVs and only while they are there.*
 
-*Amendment 2026-12-17 (issues #4706 and #4800): the Alerts page's whitelist and custom-list edits start no Update; the next
+*Amendment 2026-12-17 (issues #4706, #4798 and #4800): the Alerts page's whitelist and custom-list edits start no Update; the next
 one applies them. A General save starts an `apply` Update only when it changes a setting the apply reads (the master enable,
 Keep Settings, the metrics export) or, while the apply sends them to the HA peers (manual mode, scope `policy` or `all`), a
-policy-synced one.*
+policy-synced one. A DNS > General save applies pfB-DNS itself and starts one only when it changes a setting something only the
+Update builds reads or, while the apply sends them to the HA peers, a synced one (manual mode: the Resolver VIP settings with
+scope `policy` or `all`, the shared DoT, DoH, DoQ and DDR settings with scope `all`; `pfb_dns_update_settings()`).*
 
 ### 12. Defaults applied (the owner may override)
 

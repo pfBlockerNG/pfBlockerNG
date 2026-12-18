@@ -100,9 +100,10 @@ final class DnsblSaveWithPfbDnsOffTest extends TestCase
 		// and the DNSBL enable is exactly what it was: a save of pfB-DNS never moves it
 		$this->assertSame('on', self::at($result['disk'], self::DNSBL . '/pfb_dnsbl'), 'DNSBL stays On');
 
-		// and it applies on the next Update, through the redirect, with the lock released
+		// and the switch starts the apply Update (issue #4798); Core is down, so it stays pending and the page says why
 		$this->assertTrue($result['pendingMarked'], 'marked pending');
-		$this->assertFalse($result['returned'], 'ends through the redirect');
+		$this->assertTrue($result['returned'], 'renders why, rather than exiting through the redirect');
+		$this->assertStringContainsString('did not start the Update', (string) $result['savemsg']);
 		$this->assertFalse($result['lockHeld'], 'the config lock is released');
 	}
 }

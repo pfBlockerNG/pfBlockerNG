@@ -3487,13 +3487,12 @@ RELOAD_RETRY_INTERVAL = 5.0
 
 
 def _require_pfb_dns_serving(vm: SmokeVM) -> None:
-    """Raise when DNSBL and pfB-DNS are both on (package enabled) but pfB-DNS is not serving: one read, no poll.
+    """Raise when DNSBL and pfB-DNS are both on (package enabled) but pfB-DNS does not come to serve.
     When it serves, wait until it serves the DNSBL data Core publishes now (:func:`wait_pfb_dns_swap`).
 
     #3770 makes DNSBL run only through pfB-DNS, so a DNSBL apply that leaves the proxy not serving turns every later
-    block probe into a timeout. The apply itself waits until Core's gateway applied the reconfigure generation its
-    SettingsChanged named (#4303), a restart included, and then for the proxy (``pfb_dns_proxy_serving_ready()``), so
-    one look suffices.
+    block probe into a timeout. The Update has no pfB-DNS step (#4798) and Core takes a config.xml write over on its
+    own, so the one read is the product's own bounded wait (``pfb_dns_proxy_await_ready()``, 60 s).
     """
     import json
 
@@ -3505,12 +3504,14 @@ def _require_pfb_dns_serving(vm: SmokeVM) -> None:
         "if ($on) { require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc'); }"
     )
     state = json.loads(
-        _php_read_scalar(vm, pre, "json_encode($s + array('serving' => $on ? pfb_dns_proxy_serving_ready() : NULL))")
+        _php_read_scalar(
+            vm, pre, "json_encode($s + array('serving' => $on ? pfb_dns_proxy_await_ready() : NULL))", timeout=90.0
+        )
     )
     if all(state[key] == "on" for key in ("enable_cb", "dnsbl", "pfb_dns")) and state["serving"] is not True:
         tail = vm.ssh(f"tail -n 40 {PFB_DNS_PROXY_LOG} 2>&1").stdout
         raise RuntimeError(
-            "reload: DNSBL and pfB-DNS are on, pfb_dns_proxy_serving_ready(): "
+            "reload: DNSBL and pfB-DNS are on, pfb_dns_proxy_await_ready(): "
             f"expected True, actual {state['serving']}\n"
             f"last 40 lines of {PFB_DNS_PROXY_LOG}:\n{tail}"
         )
@@ -3554,7 +3555,7 @@ def reload(
     it must wait on the pfB-DNS swap regardless.
 
     Once the readiness wait returns, DNSBL and pfB-DNS both on (package enabled) must mean a serving proxy
-    (``pfb_dns_proxy_serving_ready()``, what the apply itself waits for): one check, no poll, ``RuntimeError`` with the
+    (``pfb_dns_proxy_await_ready()``, the product's bounded wait): ``RuntimeError`` with the
     last lines of the proxy log otherwise. ``wait_unbound=False`` on the default path skips it; ``data_path=True``
     always checks, as it always waits for the swap.
 

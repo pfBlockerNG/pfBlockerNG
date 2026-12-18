@@ -155,6 +155,7 @@ if ($_POST && isset($_POST['save'])) {
 			$input_errors[] = gettext('DNS: another save of the pfSense configuration is in progress, so these settings were not saved. Save again in a moment.');
 		} else {
 			try {
+				$pfb_update_before = pfb_dns_update_settings();	// issue #4798: what the Update built with, before this save writes
 				// The pfB-DNS enable goes into memory first: the VIP-only check judges the configuration this save leaves.
 				foreach (pfb_dns_proxy_listeners_stored($_POST) as $pfb_dns_key => $pfb_dns_value) {
 					PfbConfig::write(pfb_dns_config_key($pfb_dns_key), $pfb_dns_value);
@@ -182,10 +183,13 @@ if ($_POST && isset($_POST['save'])) {
 				}
 				if (!$input_errors) {
 					// The page write goes first: a refused apply write re-reads config.xml, which would drop these unsaved settings.
+					// issue #4798: Core takes over when it is told below, and needs the Resolver hook named by then. Not pfb_global(): it reads
+					// config.xml again, which drops these unsaved settings
+					$pfb['pfb_dns'] = PfbConfig::read('dns/pfb_dns');
+					pfb_dns_resolver_hook_set();
 					$pfb_written = write_config('[pfBlockerNG] save DNS settings');
 					if ($pfb_written !== FALSE && $pfb_written !== -1) {
 						$pfb_applied = pfb_dns_listen_vips_apply();
-						pfb_mark_pending_changes();	// applies on the next Update, not on save
 					}
 				}
 			} finally {
@@ -193,16 +197,29 @@ if ($_POST && isset($_POST['save'])) {
 			}
 			// pfSense's write_config() answers FALSE when it refuses the write and -1 when config.xml was not written: nothing was
 			// saved, so the save is an input error and the form comes back as submitted. A written save whose Resolver VIP or
-			// advertisement write failed stays saved and pending: the next Update or save retries the apply.
+			// advertisement write failed stays saved: the quarter-hour maintenance or the next save retries the apply.
 			if ($pfb_written !== FALSE && $pfb_written !== -1) {
-				pfb_core_settings_changed(NULL, TRUE);	// outside the lock (a slow Core must not hold it); a failure never undoes the save
-				if ($pfb_applied) {
+				// issue #4798: pfB-DNS is a service apart from the Update, so its settings take effect now: Core's rc script and certificate
+				// file follow them (no restart) and Core is told, judged by the saved settings. Outside the lock (a slow Core must not hold
+				// it); a failure never undoes the save, and the maintenance tells Core again.
+				pfb_global();
+				if (pfb_dns_proxy_unbound_serves() || pfb_dns_proxy_standalone_serves()) {
+					pfb_dns_proxy_ensure_running();	// also waits for Core's reconfigure and files the startup notice
+				} else {
+					pfb_core_service();
+					pfb_core_settings_changed(NULL, TRUE);
+				}
+				// A setting the Update builds from, or sends to the HA peers, starts the apply Update now, as the General page's save does (#3977)
+				$savemsg = pfb_dns_update_settings() !== $pfb_update_before ? pfb_apply_update_start('pfb_core_call') : NULL;
+				if ($pfb_applied && $savemsg === NULL) {
 					// issue #4410: with an encrypted server, the page a save returns to points to DNS > Status, which checks the servers
 					$pfb_dns_encrypted = array_diff(array_merge([$_POST['pfb_dns_transport']], array_column($pfb_dns_rows, 'transport')), ['normal']) !== [];
 					header('Location: /pfblockerng/pfblockerng_dns_general.php' . ($pfb_dns_encrypted ? '?checkservers=1' : ''));
 					exit;
 				}
-				$input_errors[] = gettext('DNS settings saved, but the Resolver VIP/advertisement could not be written; it is retried at the next Update or save.');
+				if (!$pfb_applied) {
+					$input_errors[] = gettext('DNS settings saved, but the Resolver VIP/advertisement could not be written; the quarter-hour maintenance or the next save retries it.');
+				}
 			} elseif (!$input_errors) {
 				$input_errors[] = gettext('DNS: the configuration could not be written, so these settings were not saved. Save again in a moment.');
 			}
@@ -260,6 +277,10 @@ if (($_GET['checkservers'] ?? '') === '1') {
 if (is_file($pfb['core_settings_failed'])) {
 	print_info_box(sprintf(gettext('pfBlockerNG Core has not read the saved settings yet: %s. They are saved in the pfSense configuration; the next scheduled maintenance run tells Core again.'), htmlspecialchars((string) file_get_contents($pfb['core_settings_failed']))), 'warning', FALSE);
 }
+// #3977: a save whose apply Update Core did not start says why (the change stays pending)
+if (!empty($savemsg)) {
+	print_info_box(htmlspecialchars($savemsg), 'warning');
+}
 pfb_print_pending_changes_box();
 foreach (pfb_dns_proxy_ddr_warnings() as $pfb_ddr_warning) {
 	print_info_box($pfb_ddr_warning, 'warning', FALSE);
@@ -281,6 +302,7 @@ $section->addInput(new Form_Checkbox(
 ))->setHelp('<p><strong>pfB-DNS</strong> answers client DNS. '
 		. 'With DNSBL enabled, it answers blocked names locally and passes other queries to the DNS Resolver with the client address. '
 		. '<strong>DNSBL</strong> runs only through <strong>pfB-DNS</strong>: turning <strong>pfB-DNS</strong> off stops <strong>DNSBL</strong>; the <strong>DNSBL</strong> setting is kept.</p>'
+		. '<p>The settings on this page take effect when saved. A change of <strong>pfB-DNS</strong>, its <strong>Mode</strong>, its plain DNS interfaces or the <strong>Resolver addresses</strong> also starts an <strong>Update</strong>, which applies it to DNSBL and to the DNS redirect and DoT/DoQ block rules. With a manual XMLRPC sync, so does a change of the <strong>IPv4 VIP</strong> (scope <strong>Policy</strong> or <strong>All settings</strong>) or of the DoT, DoH, DoQ and DDR settings (scope <strong>All settings</strong>).</p>'
 		. '<div class="infoblock">'
 		. '<p><strong>DNS Resolver</strong></p>'
 		. '<p>In <strong>Unbound</strong> mode, <strong>pfB-DNS</strong> serves only while the DNS Resolver is enabled. While it serves, it takes the Resolver\'s <strong>Listen Port</strong>, including for the firewall\'s own DNS lookups, '
@@ -292,7 +314,7 @@ $section->addInput(new Form_Checkbox(
 		. '<p>Unset DNS, DoT, DoH and DoQ interfaces, the DoT setting and port, and the certificate are taken from the DNS Resolver once, the first time this page loads or <strong>pfB-DNS</strong> is turned on; '
 		. 'later Resolver changes do not change them. Explicit DoT choices received through <strong>Sync</strong> are kept.</p>'
 		. '<p><strong>Sync:</strong></p><ul>'
-		. '<li>The <strong>pfB-DNS</strong> enable switch, <strong>Resolver addresses</strong> and <strong>VIP-only mode</strong> follow <strong>Sync Scope</strong>. The receiver applies a received enable at its next update.</li>'
+		. '<li>The <strong>pfB-DNS</strong> enable switch, <strong>Resolver addresses</strong> and <strong>VIP-only mode</strong> follow <strong>Sync Scope</strong>. The help of <strong>Sync Scope</strong> says when the receiver applies them.</li>'
 		. '<li><strong>DNS Name</strong>, <strong>SSL/TLS Certificate</strong> and transport interface selections stay local.</li>'
 		. '</ul><p>See <strong>Sync</strong> for the settings included in each scope.</p>'
 		. '<p>Default: <strong>Disabled</strong></p>'

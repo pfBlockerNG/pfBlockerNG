@@ -162,6 +162,11 @@ the result to pfSense. What changes for you:
   metrics export, or a setting that a manual XMLRPC sync sends to other nodes.
   Other General changes need no Update. If one is already running, the page
   says so and the change stays pending until a later Update applies it.
+- **Saving DNS > General** applies the pfB-DNS settings at once. A change of the
+  pfB-DNS switch, its Mode, its plain DNS interfaces or the Resolver addresses
+  also asks Core for an Update, for DNSBL and the DNS redirect and block rules.
+  With a manual XMLRPC sync, so does a change of the IPv4 VIP (scope "Policy" or
+  "All settings") or of the DoT, DoH, DoQ and DDR settings (scope "All settings").
 - **A DNSBL page save, and an Alerts suppression, Permit, DNSBL whitelist, TLD
   Exclusion or Custom List change** is stored and marked pending; the next
   Update applies it.

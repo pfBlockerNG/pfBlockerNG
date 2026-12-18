@@ -64,7 +64,7 @@ What it proves, in file order:
   (pfB-DNS is off, so is DNSBL);
 * a part that cannot start never takes port 53 down (issue #3848): an unusable TLS certificate with DoT on, restarted
   the way the package restarts the gateway: pfB-DNS keeps answering on 53 (an allowed name is forwarded), the status
-  says Running and lists DoT not served, the startup notice names it and Unbound still runs moved; an Update puts the
+  says Running and lists DoT not served, the startup notice names it and Unbound still runs moved; a save puts the
   certificate back.
 * issue #3566, staying up across updates: a package upgrade and the update pass after it restart neither the
   gateway nor its supervisor and no query for a listed name goes unanswered; a changed gateway binary restarts the
@@ -656,8 +656,26 @@ def _diagnostics(vm: SmokeVM) -> str:
     )
 
 
+def _serve_saved_dns(vm: SmokeVM) -> None:
+    """What the DNS > General save does once config.xml holds its settings (#4798): the Update has no pfB-DNS step.
+
+    The Resolver VIPs, advertisements and hook, Core's rc script and the certificate file follow config.xml, and Core is
+    told.
+    """
+    _php_ok(
+        vm,
+        STATUS_BOOTSTRAP
+        + " pfb_dns_listen_vips_upkeep(); pfb_dns_resolver_hook_write(); pfb_global();\n"
+        + "if (pfb_dns_proxy_unbound_serves() || pfb_dns_proxy_standalone_serves())\n"
+        + "{ pfb_dns_proxy_ensure_running(); }\n"
+        + "else { pfb_core_service(); pfb_core_settings_changed(NULL, TRUE); }",
+        "pfB-DNS's service step",
+    )
+
+
 def _apply(vm: SmokeVM) -> None:
-    """The DNSBL apply the Settings page triggers on save: pfb_trigger scope=dnsbl, then wait for Unbound."""
+    """A DNS > General save's apply: pfB-DNS's service step, then the Update (scope=dnsbl); then wait for Unbound."""
+    _serve_saved_dns(vm)
     h.reload(vm, "updatednsbl")
 
 
@@ -2315,11 +2333,11 @@ def test_an_unusable_tls_certificate_leaves_pfb_dns_answering_with_dot_not_serve
 
     Given pfB-DNS on with DoT, a DoT query for a listed name blocked, and /var/etc/pfb_dns/tls.pem overwritten with
       non-empty garbage (the rc start rewrites it only when missing),
-    When the gateway is restarted the way the package does and the start is confirmed (without an Update's certificate
+    When the gateway is restarted the way the package does and the start is confirmed (without a save's certificate
       sync, which would rewrite the file from config.xml and hand it to the gateway: the garbage would be gone),
     Then port 53 on the box forwards an allowed name; pfb_dns_status() says Running with a `tls_certificate` degraded
       row and every DoT row not served; the startup notice names the certificate; Unbound still runs moved.
-      An Update writes the certificate again, the Outpost hands it over, and DoT blocks the listed name again.
+      A save writes the certificate again, the Outpost hands it over, and DoT blocks the listed name again.
     """
     vm, client, names = rig.vm, rig.client, rig.names
     allowed = h.unique_domain("degraded-tls")
@@ -2344,10 +2362,10 @@ def test_an_unusable_tls_certificate_leaves_pfb_dns_answering_with_dot_not_serve
         assert rows and states == {"not_served"}, f"DoT rows: expected only 'not_served', got {states}: {transports}"
     finally:
         try:
-            _apply(vm)  # a normal Update writes the certificate again; its reconcile hands it to the running gateway
+            _apply(vm)  # a save writes the certificate again; its reconcile hands it to the running gateway
             _wait_proxy_serves(rig)
             h.wait_until(lambda: h.is_null_ip(_query(client, names.blocked, dot=True)[0]), timeout=120.0, interval=3.0)
             after = _degraded(_dns_status(vm))
-            assert "tls_certificate" not in after, f"after the Update: expected no tls_certificate row, got {after}"
+            assert "tls_certificate" not in after, f"after the save: expected no tls_certificate row, got {after}"
         finally:
             _close_startup_notices(vm)
