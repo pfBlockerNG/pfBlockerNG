@@ -691,18 +691,18 @@ final class UnboundPythonSourcesTest extends TestCase
 
 	public function testUnlockLinesSkipAndLogNonDomainStoreRow(): void
 	{
-		// Given a store carrying one non-domain row among valid ones, and an empty log
+		// Given a store carrying one non-domain row among valid ones, and an empty error log
 		file_put_contents("{$this->tmp}/dnsbl_unlock",
 			"evil.com,python\nbad;row.com,python\nfoo.org,python\n");
-		$this->assertSame('', $this->logContents(), 'log must start empty');
+		$this->assertSame('', $this->errorLogContents(), 'error log must start empty');
 
 		// When the store is read back for the manifest
 		$lines = pfb_dnsbl_unlock_lines();
 
-		// Then the failing row is skipped and logged; the valid rows survive
+		// Then the store reader skips the failing row and logs it; the valid rows survive
 		$this->assertSame(['evil.com', 'foo.org'], $lines);
-		$log = $this->logContents();
-		$this->assertStringContainsString('pfb_dnsbl_unlock_lines', $log);
-		$this->assertStringContainsString('failed validation', $log);
+		$log = $this->errorLogContents();
+		$this->assertStringContainsString('| pfb_unlock', $log);
+		$this->assertStringContainsString('Failed validation [ bad;row.com ]', $log);
 	}
 }
