@@ -81,16 +81,6 @@ func BenchmarkKillListedOfAMillion(b *testing.B) {
 		b.Fatalf("%v: %s", err, out)
 	}
 	const connections, ended = 200_000, 2_000
-	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		b.Fatal(err)
-	}
-	defer socket.Close()
-	for i := range connections {
-		if _, err := socket.WriteToUDP([]byte("x"), &net.UDPAddr{IP: net.IPv4(12, byte(i>>16), byte(i>>8), byte(i)), Port: 7009}); err != nil {
-			b.Fatal(err)
-		}
-	}
 	s := newServer(b.TempDir(), "inet andaru", 0, nil, b.Logf)
 	f, err := os.Create(filepath.Join(s.dir, "pfB_B_v4"))
 	if err != nil {
@@ -108,6 +98,17 @@ func BenchmarkKillListedOfAMillion(b *testing.B) {
 		b.Fatal(err)
 	}
 	_ = f.Close()
+	// after the set file: the kernel drops an entry of UDP without a reply after 30 s
+	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer socket.Close()
+	for i := range connections {
+		if _, err := socket.WriteToUDP([]byte("x"), &net.UDPAddr{IP: net.IPv4(12, byte(i>>16), byte(i>>8), byte(i)), Port: 7009}); err != nil {
+			b.Fatal(err)
+		}
+	}
 	peak := func() float64 {
 		var u syscall.Rusage
 		_ = syscall.Getrusage(syscall.RUSAGE_SELF, &u)
