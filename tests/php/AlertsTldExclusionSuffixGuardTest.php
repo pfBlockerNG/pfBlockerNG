@@ -8,9 +8,9 @@ use PHPUnit\Framework\TestCase;
 /**
  * Adding a domain from the Alerts tab to the TLD Exclusion customlist ('Exclude') follows the wildcard whitelist's
  * public-suffix rule for the named domain: it is refused when a counted public suffix lies at or under it, or when it
- * cannot be checked because the Public Suffix List cannot be read, and nothing is written. A CNAME target that is a whole
- * public suffix, or one that cannot be checked, is not written, keeps its temporary unlock, and is named on the page;
- * the named domain and the other targets are written.
+ * cannot be checked because the Public Suffix List cannot be read, and nothing is written. A CNAME target is an exact
+ * entry: it is not written only when it is itself a public suffix, or cannot be checked; it then keeps its temporary
+ * unlock and is named on the page, while the named domain and the other targets are written.
  *
  * The wildcard check counts every suffix below the name: an exact rule ('s3.amazonaws.com' under 'amazonaws.com'), the
  * children of a '*.' rule (each '*.kawasaki.jp' suffix under 'kawasaki.jp'), but not an exception rule's name. It treats
@@ -155,9 +155,36 @@ final class AlertsTldExclusionSuffixGuardTest extends TestCase
 		return [
 			'ICANN suffix'                  => ['co.uk', NULL],
 			'PRIVATE suffix, setting on'    => ['github.io', PfbToggle::On],
-			'parent of a * rule'            => ['kawasaki.jp', NULL],
 			'name under a * rule'           => ['x.ck', NULL],
 		];
+	}
+
+	/** @return array<string, array{string, ?PfbToggle}> */
+	public static function namesAboveASuffix(): array
+	{
+		return [
+			'parent of a * rule'                     => ['kawasaki.jp', NULL],
+			'PRIVATE suffix below, setting on'       => ['amazonaws.com', PfbToggle::On],
+			'ICANN suffix below'                     => ['hedmark.no', PfbToggle::Off],
+			'* rule exception'                       => ['www.ck', NULL],
+		];
+	}
+
+	/**
+	 * Given  an empty exclusion list, and a domain whose CNAME chain passes through a name that is not itself a public
+	 *        suffix, though suffixes lie below it (or it is an exception rule's name)
+	 * When   the domain is excluded
+	 * Then   the target is written as the exact entry it is, and its temporary unlock is dropped
+	 */
+	#[DataProvider('namesAboveASuffix')]
+	public function testACnameTargetAboveASuffixIsExcluded(string $target, ?PfbToggle $includePrivate): void
+	{
+		$run = $this->exclude('u.example.com', [$target], [], self::PSL, $includePrivate);
+
+		$this->assertFalse($run['refused']);
+		$this->assertSame(['u.example.com', "{$target} # CNAME for (u.example.com)"], $run['stored']);
+		$this->assertStringNotContainsString('Not excluded', $run['message']);
+		$this->assertContains($target, $run['unlock']);
 	}
 
 	/**

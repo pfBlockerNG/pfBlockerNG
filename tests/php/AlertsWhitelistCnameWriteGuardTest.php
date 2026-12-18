@@ -9,8 +9,9 @@ use PHPUnit\Framework\TestCase;
  * Whitelisting a domain from the Alerts tab writes each entry the stored whitelist is missing: the named domain and
  * each CNAME target are compared with the stored entries one by one. A domain that is already whitelisted does not stop
  * a new CNAME target from being written, nothing already listed is written twice, and the message says what was
- * written and what was already there. A CNAME target that is a whole public suffix, or one that cannot be checked because
- * the Public Suffix List cannot be read, is written in neither form and named as not whitelisted.
+ * written and what was already there. A CNAME target is an exact entry: when it is itself a whole public suffix, or cannot
+ * be checked because the Public Suffix List cannot be read, it is written in neither form and named as not whitelisted;
+ * a target that only lies above public suffixes (such as the parent of a '*.' rule) is written.
  *
  * The whitelist block is cut out of the addwhitelistdom handler (the CNAME lookup through the whitelist save) and run
  * with a drill fixture that answers with a fixed CNAME chain, over a stored whitelist the test seeds.
@@ -278,6 +279,36 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 		$this->assertSame([...$domain, 'edge.example.net # CNAME for (p.example.com)'], $run['stored']);
 		$this->assertStringContainsString("Not whitelisted, a whole public suffix: [ {$suffix} ].", $run['message']);
 		$this->assertStringContainsString('Added to the DNSBL Whitelist: [ ' . $domain[0] . ' | edge.example.net ].', $run['message']);
+	}
+
+	/** @return array<string, array{bool, string, PfbToggle}> */
+	public static function targetsAboveASuffix(): array
+	{
+		return [
+			'exact form, parent of a * rule'       => [FALSE, 'kawasaki.jp', PfbToggle::Off],
+			'wildcard form, parent of a * rule'    => [TRUE, 'kawasaki.jp', PfbToggle::On],
+			'exact form, PRIVATE suffix below'     => [FALSE, 'amazonaws.com', PfbToggle::On],
+			'wildcard form, PRIVATE suffix below'  => [TRUE, 'amazonaws.com', PfbToggle::On],
+			'exact form, ICANN suffix below'       => [FALSE, 'hedmark.no', PfbToggle::Off],
+		];
+	}
+
+	/**
+	 * Given  an empty whitelist, and a domain whose CNAME chain passes through a name that is not itself a public suffix,
+	 *        though suffixes lie below it (kawasaki.jp, the parent of '*.kawasaki.jp'; amazonaws.com, above
+	 *        s3.amazonaws.com while the PRIVATE section counts; hedmark.no, above os.hedmark.no)
+	 * When   the domain is whitelisted, with or without the wildcard option
+	 * Then   the target is written as the single exact name it is, and its temporary unlock is dropped
+	 */
+	#[DataProvider('targetsAboveASuffix')]
+	public function testACnameTargetAboveASuffixIsWrittenExactly(bool $wildcard, string $target, PfbToggle $includePrivate): void
+	{
+		$run = $this->whitelist('k.example.com', $wildcard, [$target], [], self::PSL, $includePrivate);
+
+		$domain = $wildcard ? ['.k.example.com'] : ['k.example.com', 'www.k.example.com'];
+		$this->assertSame([...$domain, "{$target} # CNAME for (k.example.com)"], $run['stored']);
+		$this->assertStringNotContainsString('Not whitelisted', $run['message']);
+		$this->assertContains($target, $run['unlock']);
 	}
 
 	/** @return array<string, array{string}> */
