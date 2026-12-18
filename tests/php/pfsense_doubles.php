@@ -255,8 +255,12 @@ if (!function_exists('safe_mkdir')) {
 if (!function_exists('rmdir_recursive')) {
 	// pfSense util.inc: delete a tree. Faithful — used to reset the raw dir.
 	function rmdir_recursive($path) {
-		if (!is_dir($path) || is_link($path)) {
+		if (is_link($path) || is_file($path)) {
 			return @unlink($path);
+		}
+		if (!is_dir($path)) {
+			// Like pfSense's rmdir_recursive(): a FIFO or socket is left in place.
+			return FALSE;
 		}
 		foreach (scandir($path) ?: [] as $entry) {
 			if ($entry === '.' || $entry === '..') {
