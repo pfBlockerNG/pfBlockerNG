@@ -47,6 +47,7 @@ type server struct {
 	peerUID func(*net.UnixConn) (uint32, error)
 	nft     func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) // runs nft with args and stdin: its output
 	flows   func() (netfilter, error)                                               // opens a socket to the kernel's connection tracking table
+	own     func() ([]net.Addr, error)                                              // the addresses of the platform's own interfaces
 	logf    func(string, ...any)
 	waiting func()                                              // an operation found the set lock, or an apply the pass, held and waits for it
 	watch   func(ctrl *net.UnixConn, cancel context.CancelFunc) // calls cancel once Core hangs up ctrl
@@ -65,7 +66,7 @@ type server struct {
 
 func newServer(dir, table string, coreUID uint32, nft func(context.Context, []byte, ...string) ([]byte, error), logf func(string, ...any)) *server {
 	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, waiting: func() {}, watch: watchHangUp,
-		flows: func() (netfilter, error) { return openNetfilter() }, now: time.Now, pass: make(chan struct{}, 1), unheld: map[string][sha256.Size]byte{}}
+		flows: func() (netfilter, error) { return openNetfilter() }, own: net.InterfaceAddrs, now: time.Now, pass: make(chan struct{}, 1), unheld: map[string][sha256.Size]byte{}}
 }
 
 // runNft is the nft runner: the program at path, never through a shell, killed when ctx ends.
@@ -144,7 +145,7 @@ func (s *server) answer(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 	a, err := s.do(ctx, j, files)
 	if err != nil {
 		s.logf("tables %s: %v", strings.Join(j.Args, " "), err)
-		a = link.TablesAnswer{Err: err.Error()}
+		a = link.TablesAnswer{Err: err.Error(), Ended: a.Ended}
 	}
 	_ = ctrl.SetWriteDeadline(time.Now().Add(answerWait))
 	if err := link.WriteTables(ctrl, a); err != nil {
@@ -210,8 +211,8 @@ var tableOf = map[string]string{"v4": "crowdsec_v4", "v6": "crowdsec_v6"}
 var families = []string{"v4", "v6"}
 
 // operations are the tables operations served and their arguments, as the pfSense Outpost takes them: f a family, l the
-// size of the list that is the request's fd 0. counters is not served yet.
-var operations = map[string]string{"counts": "", "ensure": "f", "flush": "f", "replace": "fl", "patch": "fl", "kill": "l"}
+// size of the list that is the request's fd 0. counters is not served yet, and kill-listed is this Outpost's alone.
+var operations = map[string]string{"counts": "", "ensure": "f", "flush": "f", "replace": "fl", "patch": "fl", "kill": "l", "kill-listed": "l"}
 
 // do runs one tables request: Args are its operation, then a family where it takes one, then the size of its list (fd 0)
 // where it takes one. Anything else is refused.
@@ -265,6 +266,9 @@ func (s *server) do(ctx context.Context, j link.Job, files []*os.File) (link.Tab
 			return none, nil
 		}
 		return none, endConnections(ctx, s.flows, listed)
+	case "kill-listed":
+		ended, err := s.killListed(ctx, list)
+		return link.TablesAnswer{Ended: ended}, err
 	}
 	change, err := members(list, fam, true)
 	if err != nil {

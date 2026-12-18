@@ -269,6 +269,7 @@ func TestLiveNftables(t *testing.T) {
 
 	liveEvents(t, nftPath)
 	liveKill(t, nftPath, s, dial)
+	liveKillListed(t, s, dial)
 }
 
 // nftInput runs nft -f - on script.

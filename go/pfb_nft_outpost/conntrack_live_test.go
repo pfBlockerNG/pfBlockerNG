@@ -141,6 +141,38 @@ func liveKill(t *testing.T, nftPath string, s *server, dial func() *net.UnixConn
 	}
 }
 
+// liveKillListed ends the connections of the addresses in a set file, after liveKill and with its rules: the listed one's end, and those of
+// an exempt, an unlisted and the host's own listed address go on.
+func liveKillListed(t *testing.T, s *server, dial func() *net.UnixConn) {
+	t.Helper()
+	port := echoServer(t)
+	conns := map[string]net.Conn{}
+	for _, from := range []string{"127.0.1.1", "127.0.1.2", "127.0.2.1"} {
+		c, err := dialFrom(from, "127.0.0.1", port)
+		if err != nil {
+			t.Fatalf("a connection from %s: %v", from, err)
+		}
+		defer c.Close()
+		if err := answered(c); err != nil {
+			t.Fatalf("the connection from %s before the request: %v", from, err)
+		}
+		conns[from] = c
+	}
+	if err := ask(t, dial, []string{"replace", "v4"}, []byte("127.0.1.1\n")); err != nil { // resets what comes of an ended connection
+		t.Fatal(err)
+	}
+	putSet(t, s.dir, "pfB_Live_v4", "127.0.0.1\n127.0.1.0/24\n")
+	if n, err := killListed(t, dial, "set ip-set/Live/ipv4\nexempt 127.0.1.2\n"); err != nil || n != 1 {
+		t.Errorf("kill-listed = %d, %v; want the one connection of 127.0.1.1 ended", n, err)
+	}
+	for from, c := range conns {
+		err := answered(c)
+		if reset := errors.Is(err, unix.ECONNRESET) || errors.Is(err, unix.EPIPE); reset != (from == "127.0.1.1") || err != nil && !reset {
+			t.Errorf("after the request the connection from %s: %v; want that of 127.0.1.1 alone reset", from, err)
+		}
+	}
+}
+
 // beforeDeletion runs run once, before the first deletion is sent.
 type beforeDeletion struct {
 	netfilter
@@ -158,7 +190,7 @@ func (c *beforeDeletion) Write(b []byte) (int, error) {
 // connectionsOf is the deletion of each entry of address: its tuple, zone and id.
 func connectionsOf(t *testing.T, s *server, address string) [][]byte {
 	t.Helper()
-	found, err := dumpConnections(t.Context(), s.flows, map[netip.Addr]bool{netip.MustParseAddr(address): true})
+	found, err := dumpConnections(t.Context(), s.flows, ofListed(map[netip.Addr]bool{netip.MustParseAddr(address): true}))
 	if err != nil {
 		t.Fatal(err)
 	}
