@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -207,5 +208,35 @@ final class MetricsRenderTest extends TestCase
 		PROM;
 
 		$this->assertSame($expected . "\n", $out);
+	}
+
+	/**
+	 * Scenario (#4974): the same data makes the same text here and in Core's GetMetrics, whose renderer (go/pfb_core/metrics) runs
+	 * the same fixture.
+	 *
+	 * @param array<string,mixed> $given
+	 * @param list<string> $want
+	 */
+	#[DataProvider('sharedCases')]
+	public function testSharedFixture_RendersTheTextOfCoresMethod(array $given, array $want): void
+	{
+		$this->assertSame(implode("\n", $want) . "\n", pfb_metrics_render($given));
+	}
+
+	/** @return iterable<string, array{array<string,mixed>, list<string>}> */
+	public static function sharedCases(): iterable
+	{
+		$fixture = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/metrics_render.json'), TRUE, 32, JSON_THROW_ON_ERROR);
+		foreach ($fixture['cases'] as $case) {
+			$given = $case['given'];
+			foreach (['dnsbl_groups', 'dnsbl_totals', 'dnsbl_detail'] as $list) {
+				foreach ($given[$list] ?? [] as $i => $row) {
+					// the characters that stand for raw bytes
+					$given[$list][$i]['group'] = preg_replace_callback('/[\x{E080}-\x{E0FF}]/u',
+						static fn (array $m): string => chr(mb_ord($m[0], 'UTF-8') & 0xFF), $row['group']);
+				}
+			}
+			yield $case['name'] => [$given, $case['want']];
+		}
 	}
 }
