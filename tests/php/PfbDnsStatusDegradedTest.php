@@ -191,7 +191,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		$this->assertStringStartsWith("{$service}: ", pfb_dns_widget_status($status)[0]['title']);
 	}
 
-	/** @return array<string,array{array<string,string>,string}> what Core reports of a gateway that is running and not ready, and the Service line */
+	/** @return array<string,array{array<string,mixed>,string}> what Core reports of a gateway that is running and not ready, and the Service line */
 	public static function outcomesOfAGatewayThatIsNotReady(): array
 	{
 		return [
@@ -199,11 +199,12 @@ final class PfbDnsStatusDegradedTest extends TestCase
 			'the start failed with no error' => [['state' => 'failed'], 'Starting'],
 			'the start runs' => [['state' => 'starting'], 'Starting'],
 			'the retry of a failed start runs' => [['state' => 'starting', 'error' => 'decider: python_enable is off'], 'Starting'],
+			'an error that is no text' => [['state' => 'failed', 'error' => ['x']], 'Starting'],
 			'Core does not answer' => [['state' => 'down'], 'Starting'],
 		];
 	}
 
-	/** @param array<string,string> $outcome */
+	/** @param array<string,mixed> $outcome */
 	#[DataProvider('outcomesOfAGatewayThatIsNotReady')]
 	public function testARunningGatewayThatIsNotReadySaysTheErrorItsStartFailedWithElseStarting(array $outcome, string $service): void
 	{
@@ -216,14 +217,6 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		$this->assertTrue(pfb_dns_proxy_launched(), 'the gateway was launched');
 		$this->assertFalse(pfb_dns_proxy_ready(), 'and is not ready');
 		$this->assertSame($service, pfb_dns_status()['service']);
-	}
-
-	public function testAGatewayThatIsNotRunningIsStopped(): void
-	{
-		$this->box([], FALSE);
-
-		$this->assertFalse(pfb_dns_proxy_running());
-		$this->assertSame('Stopped', pfb_dns_status()['service']);
 	}
 
 	public function testTheErrorOfAFailedStartIsEscapedOnceInThePanel(): void

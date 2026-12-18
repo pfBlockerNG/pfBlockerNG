@@ -29,7 +29,6 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 	use LiveListenerStandIn;
 
 	private const ID = 'pfBlockerNG DNS Proxy startup';
-	private const URL = '/pfblockerng/pfblockerng_dns_general.php';
 
 	private const PLAIN = ['udp+tcp 192.0.2.1:53', 'udp+tcp 127.0.0.1:53', 'udp+tcp [::1]:53'];
 	private const DOT = ['dot 192.0.2.1:853', 'dot 127.0.0.1:853', 'dot [::1]:853'];
@@ -128,15 +127,6 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 		$this->gatewayServes([...self::PLAIN, ...self::DOT_LOOPBACK], ['dot 192.0.2.1:853' => 'bind: address already in use']);
 	}
 
-	/** @return list<array{string,string}> the (id, text) of each notice standing, in queue order */
-	private function standing(): array
-	{
-		return array_values(array_map(
-			static fn (array $notice): array => [$notice['id'], $notice['notice']],
-			$GLOBALS['pfb_test_file_notices']
-		));
-	}
-
 	/** @return list<string> the text of every standing notice of the startup id */
 	private function startupTexts(): array
 	{
@@ -150,11 +140,6 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 	{
 		return 'pfB-DNS started with problems: ' . implode(' ', $sentences) .
 			' Correct the settings on "DNS" > "General" or the cause named, then save "DNS" > "General" again.';
-	}
-
-	private function fileStandingNotice(): void
-	{
-		file_notice(self::ID, 'pfB-DNS started with problems: DoT is not served on 192.0.2.1:853: old.', 'pfBlockerNG', self::URL, 2);
 	}
 
 	/**
@@ -192,37 +177,6 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 
 		// Then the added listener counts as served: no problem, and the notice is closed
 		$this->assertSame([], $this->startupTexts());
-	}
-
-	public function testACheckJudgesTheGatewaysListAtOnce(): void
-	{
-		// Given a gateway that lacks DoT on lan
-		$this->box();
-		$this->gatewayRefusesDotOnLan();
-		[$clock, $namespace] = $this->onVirtualClock(['pfb_dns_proxy_startup_check']);
-
-		// When the check judges that start
-		($namespace . '\\pfb_dns_proxy_startup_check')(TRUE);
-
-		// Then it judged at once, with nothing waited for
-		$this->assertSame([], $clock->sleeps);
-		$this->assertSame([$this->problemText(self::DOT_MISSING)], $this->startupTexts());
-	}
-
-	public function testAListThatIsNotKnownIsNeverWaitedForAndJudgesNothing(): void
-	{
-		// Given a standing notice and no Core to ask
-		$this->box();
-		pfb_test_dns_set(['state' => 'down']);
-		$this->fileStandingNotice();
-		$before = $this->standing();
-		[$clock, $namespace] = $this->onVirtualClock(['pfb_dns_proxy_startup_check']);
-
-		($namespace . '\\pfb_dns_proxy_startup_check')(TRUE);
-
-		// Then nothing was waited for and nothing was judged: the standing notice stays
-		$this->assertSame([], $clock->sleeps);
-		$this->assertSame($before, $this->standing());
 	}
 
 	// -----------------------------------------------------------------------

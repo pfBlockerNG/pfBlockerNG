@@ -3156,7 +3156,7 @@ const PFB_DNS_PROXY_MARKER = '# pfBlockerNG DNS proxy';
 const PFB_DNS_PROXY_MARKER_END = '# end pfBlockerNG DNS proxy';
 // The notice a refused runtime move files (pfb_core_unbound()); a move made, Unbound stopped for Standalone, or an apply with pfB-DNS out of Unbound mode closes it.
 const PFB_DNS_MOVE_NOTICE = 'pfBlockerNG DNS Resolver move';
-// issue #4303: Core hosts pfB-DNS, so the gateway's pid is Core's (daemon(8) -p of pfb_core) and its lines are in Core's log.
+// issue #4303: Core hosts pfB-DNS, so the gateway's pid is Core's (daemon(8) -p of pfb_core).
 const PFB_DNS_PROXY_PIDFILE = '/var/run/pfb_core.pid';
 // The GeoIP country database DNS Reply Logging reads (the gateway's --maxmind-db)
 const PFB_DNS_PROXY_MAXMIND_DB = '/usr/local/share/pfb_core/geoip/GeoLite2-Country.mmdb';

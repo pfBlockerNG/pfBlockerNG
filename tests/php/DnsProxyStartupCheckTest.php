@@ -139,8 +139,8 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->seedRunningGateway();
 	}
 
-	/** Core reports that pfB-DNS's start failed, with this error (none: no error given). */
-	private function startFailed(?string $error = NULL): void
+	/** Core reports that pfB-DNS's start failed, with this error. */
+	private function startFailed(string $error): void
 	{
 		pfb_test_dns_set(['state' => 'failed', 'error' => $error]);
 	}
@@ -738,7 +738,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// Rows 9, 10 -- a gateway that gives no list judges nothing; the log is not what a listener is judged by
+	// Rows 9, 10 -- a gateway that gives no list judges nothing
 	// -----------------------------------------------------------------------
 
 	/** @return array<string,array{array<string,mixed>}> what the fake Core is made to answer (pfb_test_dns_set()) when it gives no list */
@@ -838,7 +838,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 	#[DataProvider('readyWhileNothingIsMeantToServe')]
 	public function testOutsideUnboundModeWithNoFailureNothingIsFiledOrClosed(bool $ready): void
 	{
-		// Given pfB-DNS not serving in Unbound mode, a standing notice and a healthy log: only the early return keeps the notice (a check that went on would close it)
+		// Given pfB-DNS not serving in Unbound mode, a standing notice and a healthy gateway: only the early return keeps the notice (a check that went on would close it)
 		$this->fileOther(self::ID, 'pfB-DNS started with problems: old.');
 		$before = $this->standing();
 		$this->gatewayServesEverything();

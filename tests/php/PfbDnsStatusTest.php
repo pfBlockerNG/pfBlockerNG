@@ -23,8 +23,7 @@ use PHPUnit\Framework\TestCase;
  * socket as served (state `listening`), then every address it could not bind (`not_listening`, with the reason it gave). With no list
  * (stopped, starting, or no answer) the status claims no transport. An address sits under the pfSense description of the interface that
  * carries it. The startup check asks the same gateway the same way, so the panel and the notice never disagree. The gateway is what the
- * fake Core reports (GetDNSStatus, support/CoreHostsDns.php); the log is read for nothing here, and a real file only where a test shows
- * the status ignores it.
+ * fake Core reports (GetDNSStatus, support/CoreHostsDns.php).
  */
 #[CoversFunction('pfb_dns_status')]
 #[CoversFunction('pfb_dns_status_rows')]
