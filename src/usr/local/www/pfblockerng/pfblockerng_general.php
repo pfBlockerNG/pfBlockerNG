@@ -428,9 +428,10 @@ $section->addInput(new Form_Textarea(
 ))->setAttribute('rows', '1')
   ->setAttribute('data-pfb-autogrow-max', '5')
   ->setWidth(8)
-  ->setHelp('IP addresses or CIDR ranges (one per line) that are exempt from the '
+  ->setHelp('IP addresses or CIDR ranges (one per line; # starts a comment) that are exempt from the '
 		. 'internal-address check &mdash; e.g. an internal mirror. '
-		. 'Leave empty to block every internal/private feed host except this firewall itself.'
+		. 'A feed URL at the web root of a host that resolves only to this firewall needs no entry; any other host that resolves '
+		. 'to one of its addresses does, and so does an rsync feed on this firewall.'
 );
 
 // issue #1669 slice C: the client-side editor for the list and script fields. Label and

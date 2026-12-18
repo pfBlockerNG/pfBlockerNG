@@ -34,6 +34,8 @@ function pfb_update_check($header, $list_url, $pfbfolder, $pfborig, $pflex, $for
 	}
 
 	// Re-evaluate URL
+	$entry_detail	= NULL;
+	$url_route	= '';
 	if ($format == 'whois' || $format == 'asn') {
 
 		if (strpos($list_url, ' ') !== FALSE) {
@@ -70,12 +72,14 @@ function pfb_update_check($header, $list_url, $pfbfolder, $pfborig, $pflex, $for
 			return NULL;
 		}
 	}
-	elseif (!pfb_filter($list_url, PFB_FILTER_URL, 'php')) {
+	elseif (!pfb_filter($list_url, PFB_FILTER_URL, 'php', '', FALSE, $entry_detail, $url_route)) {
 		// Issue #811: in the update flow this reject fires BEFORE any download is
 		// scheduled, so pfb_download()'s entry/fetch gates never run — land the
 		// header-scoped feed-host skip line here too (no-op unless the guard is
 		// why vetting failed). The line below stays for non-guard rejects.
-		pfb_log_feed_host_reject($list_url, $header, 1);
+		if ($url_route !== 'self') {
+			pfb_log_feed_host_reject($list_url, $header, 1);
+		}
 		pfb_logger("\n Invalid URL. Terminating Download! [ " . pfb_redact_url($list_url) . " ]\n", 1);
 		return NULL;
 	}
@@ -126,12 +130,9 @@ function pfb_update_check($header, $list_url, $pfbfolder, $pfborig, $pflex, $for
 			return PfbScheduleTerminalResult::Success;
 		}
 
-		// Determine if URL is a pfSense localfile
-		$localfile = FALSE;
-		if (pfb_filter($list_download, PFB_FILTER_URL, 'php', '', TRUE)) {
-			$localfile = TRUE;
-		}
-
+		// A pfSense localfile: the route entry vetting found, not a later lookup's answer. A
+		// GeoIP list is a path on the firewall, vetted here.
+		$localfile = ($format == 'geoip') ? pfb_filter($list_download, PFB_FILTER_URL, 'php', '', TRUE) : ($url_route === 'local');
 		if ($localfile) {
 			// ADR-42: local-file change detection delegated to pfb_local_feed_changed()
 			// (pfblockerng.inc) -- content-hash (xxh128) gate, mtime removed; pinned by
@@ -166,6 +167,7 @@ function pfb_update_check($header, $list_url, $pfbfolder, $pfborig, $pflex, $for
 				password: '',
 				sourceInterface: $srcint,
 				extraHeaders: array(),
+				entryRoute: $url_route,
 			));
 
 			if (!$probe_result->success || $probe_result->responseMeta === NULL) {
