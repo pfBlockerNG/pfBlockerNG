@@ -21,6 +21,7 @@ join. The watcher does NOT auto-run during the normal suite -- it is gated on
 
 from __future__ import annotations
 
+import json
 import sys
 import threading
 import time
@@ -79,6 +80,13 @@ class _RaisingStderr:
         raise OSError(text)
 
 
+# The build cost the gate charges per line: a plain line 320 B (the 4.0 decider measured
+# 294-302 B traced and 305-313 B of RSS per plain entry), an ABP rule line 828 B. Literal here so
+# a change to either charge has to change these tests too (pfblockerng.inc mirrors both).
+_PLAIN_LINE_BYTES = 320
+_ABP_LINE_BYTES = 828
+
+
 # --------------------------------------------------------------------------- #
 # RAM gate -- fits / declines / unknown-RAM (every branch)
 # --------------------------------------------------------------------------- #
@@ -86,7 +94,7 @@ class _RaisingStderr:
 
 class TestRamGate:
     def test_gate_ok_when_ram_fits(self) -> None:
-        # 1000 entries -> projected 2 * 1000 * 276 + 64 MiB headroom. Plenty of RAM.
+        # 1000 entries -> projected 2 * 1000 * 320 + 64 MiB headroom. Plenty of RAM.
         assert P._reload_ram_gate_ok(1000, total_ram=lambda: 4 * 1024 * 1024 * 1024) is True
 
     def test_gate_declines_when_ram_insufficient(self) -> None:
@@ -100,7 +108,7 @@ class TestRamGate:
     def test_gate_boundary(self) -> None:
         # Exactly projected + headroom fits; one byte short declines.
         entries = 10
-        projected = 2 * entries * P.RELOAD_BYTES_PER_ENTRY + P.RELOAD_RAM_HEADROOM_BYTES
+        projected = 2 * entries * _PLAIN_LINE_BYTES + P.RELOAD_RAM_HEADROOM_BYTES
         assert P._reload_ram_gate_ok(entries, total_ram=lambda: projected) is True
         assert P._reload_ram_gate_ok(entries, total_ram=lambda: projected - 1) is False
 
@@ -187,6 +195,130 @@ class TestRunSwap:
         assert P._snapshot is old  # BEFORE.
         assert P._reload_run_swap(lambda: None) is False  # build failed -> no swap reported.
         assert P._snapshot is old  # AFTER: build failed -> old kept.
+
+
+# Total RAM that holds exactly 4000 entries (the live set plus the new lists) and the headroom.
+_RAM_FOR_4000 = P.RELOAD_RAM_HEADROOM_BYTES + 4000 * _PLAIN_LINE_BYTES
+# Total RAM that holds one live entry plus 1333 ABP rule lines and the headroom.
+_RAM_FOR_1333_ABP = P.RELOAD_RAM_HEADROOM_BYTES + _PLAIN_LINE_BYTES + 1333 * _ABP_LINE_BYTES
+
+
+def _publish_lists(tmp_path: Any, feeds: dict[str, int], *, rows: list[str] | None = None, top1m: int = 0) -> str:
+    """Publish a manifest naming ``rows`` (default: each feed once) whose raw files hold the given line counts."""
+    for raw, lines in feeds.items():
+        (tmp_path / raw).write_text("".join("n{}.example.com\n".format(i) for i in range(lines)), encoding="utf-8")
+    config: dict[str, Any] = {}
+    if top1m:
+        config["top1m_enabled"] = True
+        (tmp_path / "pfb_py_top1m.txt").write_text(
+            "".join("{},t{}.example.com\n".format(i + 1, i) for i in range(top1m)), encoding="utf-8"
+        )
+    manifest = {
+        "version": 1,
+        "config": config,
+        "feeds": [
+            {"raw": raw, "feed": "F{}".format(i), "group": "G", "log_flag": "1"}
+            for i, raw in enumerate(rows if rows is not None else list(feeds))
+        ],
+    }
+    path = tmp_path / "pfb_py_sources.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    return str(path)
+
+
+class TestRunSwapSizesTheIncomingLists:
+    """The reload's RAM gate projects the live set plus the lists about to be built."""
+
+    def _swap(
+        self, monkeypatch: Any, manifest: str, live: int, *, regex: int = 0, ram: int = _RAM_FOR_4000
+    ) -> tuple[bool, int]:
+        _no_emit(monkeypatch)
+        monkeypatch.setattr(P, "_reload_total_ram_bytes", lambda: ram)
+        P.pfb["pfb_py_sources"] = manifest
+        old = P._snapshot = _snapshot(tag="old.example.com", counts=live, regex_count=regex)
+        built = {"n": 0}
+
+        def _builder() -> P.Snapshot:
+            built["n"] += 1
+            return _snapshot(tag="new.example.com")
+
+        swapped = P._reload_run_swap(_builder)
+        assert (P._snapshot is not old) == swapped, (
+            f"swap reported {swapped}, snapshot replaced {P._snapshot is not old}"
+        )
+        return swapped, built["n"]
+
+    def test_incoming_lists_that_fit_beside_the_live_set_are_built(self, tmp_path: Any, monkeypatch: Any) -> None:
+        manifest = _publish_lists(tmp_path, {"a.txt": 2000})
+        assert self._swap(monkeypatch, manifest, live=2000) == (True, 1)
+
+    def test_incoming_lists_too_big_for_ram_are_declined_while_the_live_set_is_small(
+        self, tmp_path: Any, monkeypatch: Any
+    ) -> None:
+        manifest = _publish_lists(tmp_path, {"big.txt": 4000})
+        assert self._swap(monkeypatch, manifest, live=1) == (False, 0)
+
+    def test_a_small_update_is_declined_while_the_live_set_fills_ram(self, tmp_path: Any, monkeypatch: Any) -> None:
+        # The live set stays resident while the new one is built.
+        manifest = _publish_lists(tmp_path, {"a.txt": 2000})
+        assert self._swap(monkeypatch, manifest, live=1_000_000) == (False, 0)
+
+    def test_a_plain_line_is_charged_above_its_measured_cost(self, tmp_path: Any, monkeypatch: Any) -> None:
+        # 4000 lines at the old 276 B fit RAM for 3450 lines at 320 B; at 320 B they do not.
+        manifest = _publish_lists(tmp_path, {"a.txt": 2000})
+        ram = P.RELOAD_RAM_HEADROOM_BYTES + 4000 * 276
+        assert self._swap(monkeypatch, manifest, live=2000, ram=ram) == (False, 0)
+        assert self._swap(monkeypatch, manifest, live=2000, ram=_RAM_FOR_4000) == (True, 1)
+
+    def test_the_live_regex_count_is_part_of_the_live_set(self, tmp_path: Any, monkeypatch: Any) -> None:
+        manifest = _publish_lists(tmp_path, {"a.txt": 2000})
+        assert self._swap(monkeypatch, manifest, live=1999, regex=2) == (False, 0)
+
+    def test_every_raw_file_is_counted(self, tmp_path: Any, monkeypatch: Any) -> None:
+        manifest = _publish_lists(tmp_path, {"a.txt": 1500, "b.txt": 501})
+        assert self._swap(monkeypatch, manifest, live=2000) == (False, 0)
+
+    def test_a_raw_file_named_by_two_rows_is_counted_once(self, tmp_path: Any, monkeypatch: Any) -> None:
+        manifest = _publish_lists(tmp_path, {"shared.txt": 1500}, rows=["shared.txt", "shared.txt"])
+        assert self._swap(monkeypatch, manifest, live=2500) == (True, 1)
+
+    def test_the_top1m_list_is_counted_when_it_is_on(self, tmp_path: Any, monkeypatch: Any) -> None:
+        manifest = _publish_lists(tmp_path, {"a.txt": 1500}, top1m=501)
+        assert self._swap(monkeypatch, manifest, live=2000) == (False, 0)
+
+    def test_an_unterminated_last_line_is_a_line(self, tmp_path: Any, monkeypatch: Any) -> None:
+        manifest = _publish_lists(tmp_path, {"a.txt": 2000})
+        with open(tmp_path / "a.txt", "a", encoding="utf-8") as raw:
+            raw.write("last.example.com")
+        assert self._swap(monkeypatch, manifest, live=2000) == (False, 0)
+
+    def test_a_line_longer_than_its_row_charge_is_charged_its_bytes(self, tmp_path: Any, monkeypatch: Any) -> None:
+        manifest = _publish_lists(tmp_path, {"a.txt": 0})
+        (tmp_path / "a.txt").write_bytes(b"||" + b"a" * (3999 * _PLAIN_LINE_BYTES) + b"\n")
+        assert self._swap(monkeypatch, manifest, live=1) == (False, 0)
+
+    def test_an_abp_rule_line_is_charged_the_abp_line_cost(self, tmp_path: Any, monkeypatch: Any) -> None:
+        manifest = _publish_lists(tmp_path, {"abp.txt": 0})
+        rules = "".join("||n{}.example.com^\n".format(i) for i in range(1333))
+        (tmp_path / "abp.txt").write_text(rules, encoding="utf-8")
+        assert self._swap(monkeypatch, manifest, live=1, ram=_RAM_FOR_1333_ABP) == (True, 1)
+        (tmp_path / "abp.txt").write_text(rules + "||last.example.com^\n", encoding="utf-8")
+        assert self._swap(monkeypatch, manifest, live=1, ram=_RAM_FOR_1333_ABP) == (False, 0)
+
+    def test_a_subdomain_mask_rule_line_is_classified_without_its_line_end(
+        self, tmp_path: Any, monkeypatch: Any
+    ) -> None:
+        # '.host^' is an ABP rule only as the whole stripped line, as the build reads it.
+        manifest = _publish_lists(tmp_path, {"abp.txt": 0})
+        rules = "".join(".n{}.example.com^\n".format(i) for i in range(1334))
+        (tmp_path / "abp.txt").write_text(rules, encoding="utf-8")
+        assert self._swap(monkeypatch, manifest, live=1, ram=_RAM_FOR_1333_ABP) == (False, 0)
+
+    def test_an_unreadable_manifest_keeps_the_live_basis(self, tmp_path: Any, monkeypatch: Any) -> None:
+        # The build fails closed on the same manifest; until then the gate charges the live set twice.
+        missing = str(tmp_path / "pfb_py_sources.json")
+        assert self._swap(monkeypatch, missing, live=2001) == (False, 0)
+        assert self._swap(monkeypatch, missing, live=2000) == (True, 1)
 
 
 # --------------------------------------------------------------------------- #

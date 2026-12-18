@@ -47,7 +47,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_sync_status_dnsbl_writers_' . getmypid() . '_' . uniqid();
 		mkdir($this->dir, 0777, TRUE);
 
-		foreach (['dnsbldir', 'dbdir', 'dnsbl_file', 'unbound_py_count', 'chroot_cmd',
+		foreach (['dnsbldir', 'dbdir', 'dnsbl_file', 'unbound_py_count', 'unbound_py_sources', 'chroot_cmd',
 			  'dnsbl_python_unmount', 'log', 'errlog', 'php'] as $k) {
 			$this->savedPfb[$k] = array_key_exists($k, $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb'][$k] : false;
 		}
@@ -107,6 +107,13 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 			@unlink($file);
 		}
 		@rmdir($this->dir);
+	}
+
+	/** The swap's RAM gate sizes the published lists, so a swap needs a readable manifest. */
+	private function publishEmptyManifest(): void
+	{
+		$GLOBALS['pfb']['unbound_py_sources'] = "{$this->dir}/pfb_py_sources.json";
+		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], '{"feeds":[]}');
 	}
 
 	private function writeSentinel(int $gen): void
@@ -622,6 +629,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 		$GLOBALS['pfb']['dnsbl_file']            = "{$this->dir}/dnsbl_file";
 		$GLOBALS['pfb']['unbound_py_count']      = "{$this->dir}/unbound_py_count";
 		file_put_contents($GLOBALS['pfb']['unbound_py_count'], '10');
+		$this->publishEmptyManifest();
 		$GLOBALS['pfb']['chroot_cmd']            = '/bin/echo';
 		$GLOBALS['pfb']['dnsbl_python_unmount']  = FALSE;
 		$GLOBALS['config']['unbound']            = ['python' => 'on', 'python_script' => 'pfb_unbound'];
@@ -674,6 +682,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 		$GLOBALS['pfb']['dnsbl_file']            = "{$this->dir}/dnsbl_file";
 		$GLOBALS['pfb']['unbound_py_count']      = "{$this->dir}/unbound_py_count";
 		file_put_contents($GLOBALS['pfb']['unbound_py_count'], '10');
+		$this->publishEmptyManifest();
 		$GLOBALS['pfb']['chroot_cmd']            = '/bin/echo';
 		$GLOBALS['pfb']['dnsbl_python_unmount']  = FALSE;
 		$GLOBALS['g']['varrun_path']             = $this->dir;
@@ -717,6 +726,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 		$GLOBALS['pfb']['dnsbl_file']            = "{$this->dir}/dnsbl_file";
 		$GLOBALS['pfb']['unbound_py_count']      = "{$this->dir}/unbound_py_count";
 		file_put_contents($GLOBALS['pfb']['unbound_py_count'], '10');
+		$this->publishEmptyManifest();
 		$GLOBALS['pfb']['chroot_cmd']            = '/bin/echo';
 		$GLOBALS['pfb']['dnsbl_python_unmount']  = FALSE;
 		$GLOBALS['g']['varrun_path']             = $this->dir;
@@ -755,6 +765,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 		$GLOBALS['pfb']['dnsbl_python_unmount']  = FALSE;
 		$GLOBALS['config']['unbound']            = ['python' => 'on', 'python_script' => 'pfb_unbound'];
 		file_put_contents($GLOBALS['pfb']['unbound_py_count'], '10');
+		$this->publishEmptyManifest();
 		$this->writeApplied(1);
 
 		$commands = "{$this->dir}/control-commands.log";
