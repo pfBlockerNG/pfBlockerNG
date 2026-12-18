@@ -1,7 +1,9 @@
 """issue #999 -- Tier-B coverage for the dashboard widget's "Clear Failed Downloads" icon.
 
 ``pfBlockerNG_clearfailed()`` (widget.php's ``pfblockerngack`` POST handler) closes
-every open PHP-owned sync-status ledger entry; the pre-existing (untouched)
+every open PHP-owned sync-status ledger entry except stage ``apply`` (an open ``ip`` apply
+entry makes the next apply replace its table from its mirror, and the quarter-hour maintenance
+reads the DNSBL apply again only while ``dnsbl/dnsbl/apply`` is open); the pre-existing (untouched)
 ``sed -i 's/FAIL/Fail/g' error.log`` call still runs alongside it, feeding the
 separate ``pfb_failures()`` skip-download-threshold mechanism. This module proves
 BOTH survive the single POST handler, end to end over real HTTP against the ledger
@@ -96,7 +98,9 @@ def _dismiss(webui: WebUI, headers: dict[str, str] | None = None) -> None:
     payload = scrape_form_fields(page.text)
     payload["pfblockerngack"] = "1"
     send_headers = {"Sec-Fetch-Site": "same-origin", **(headers or {})}
-    resp = webui.session.post(webui.url(WIDGET_PAGE), data=payload, headers=send_headers, timeout=30)
+    resp = webui.session.post(
+        webui.url(WIDGET_PAGE), data=payload, headers=send_headers, verify=webui._verify, timeout=30
+    )
     assert resp.status_code == 200, f"POST {WIDGET_PAGE} pfblockerngack=1 -> HTTP {resp.status_code} (expected 200)"
     assert not looks_like_login_page(resp.text), "dismiss POST bounced to the login page -- session not authenticated"
 
@@ -184,9 +188,9 @@ def test_dismiss_closes_multiple_entries_across_facilities_in_one_post(
     vm = smoke_vm
     ip_item = f"SmokeMulti_{uuid.uuid4().hex[:8]}_v4"
     ip_message = f"smoke: synthetic ip download failure {uuid.uuid4().hex[:8]}"
-    dnsbl_message = f"smoke: synthetic dnsbl apply failure {uuid.uuid4().hex[:8]}"
+    dnsbl_message = f"smoke: synthetic dnsbl download failure {uuid.uuid4().hex[:8]}"
     _ledger_open(vm, "ip", ip_item, "download", ip_message)
-    _ledger_open(vm, "dnsbl", "dnsbl", "apply", dnsbl_message)
+    _ledger_open(vm, "dnsbl", "DNSBL_SmokeMulti", "download", dnsbl_message)
 
     before = _get_failed_body(webui)
     assert ip_message in before, "seeded ip entry's message missing before dismiss"
@@ -203,7 +207,7 @@ def test_dismiss_closes_multiple_entries_across_facilities_in_one_post(
     assert "dnsbl" not in raw or dnsbl_message not in raw, "dismiss POST left the dnsbl message in the raw ledger file"
 
     _ledger_close(vm, "ip", ip_item, "download")
-    _ledger_close(vm, "dnsbl", "dnsbl", "apply")
+    _ledger_close(vm, "dnsbl", "DNSBL_SmokeMulti", "download")
 
 
 def test_dismiss_leaves_a_tables_apply_entry_open(
@@ -314,6 +318,42 @@ def test_dismiss_cross_site_post_does_not_clear_ledger(
     assert item in raw, f"cross-site POST removed {item!r} from the raw ledger file"
 
     _ledger_close(vm, "ip", item, "download")
+
+
+def test_dismiss_leaves_the_dnsbl_apply_entry_open(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+    clean_ledger: None,
+    php_error_log_guard: PhpErrorLogGuard,  # noqa: ARG001
+) -> None:
+    """A dismiss closes a download entry but leaves the ``dnsbl/dnsbl/apply`` entry open.
+
+    The quarter-hour maintenance (``pfblockerng_maintenance()``) reads the DNSBL apply again only while that entry
+    is open, so a click before the DNSBL apply converges must not close it. Checked in the AJAX list and in the raw
+    ledger file.
+    """
+    vm = smoke_vm
+    tag = uuid.uuid4().hex[:8]
+    dnsbl_apply = f"smoke: synthetic dnsbl apply failure {tag}"
+    download = f"smoke: synthetic download failure {tag}"
+    _ledger_open(vm, "dnsbl", "dnsbl", "apply", dnsbl_apply)
+    _ledger_open(vm, "ip", f"SmokeDnsblKeep_{tag}_v4", "download", download)
+    try:
+        before = _get_failed_body(webui)
+        missing = [m for m in (dnsbl_apply, download) if m not in before]
+        assert not missing, f"seeded entries missing from ?getNewFailed=1 before dismiss: {missing}"
+
+        _dismiss(webui)
+
+        after = _get_failed_body(webui)
+        assert download not in after, "dismiss POST left the download entry listed"
+        assert dnsbl_apply in after, "dismiss POST closed the dnsbl apply entry"
+
+        raw = helpers.read_log_file(vm, f"{_LEDGER_DIR}/pfb_sync_status.json")
+        assert dnsbl_apply in raw, f"dismiss POST removed the dnsbl apply entry from the ledger: {raw}"
+    finally:
+        _ledger_close(vm, "ip", f"SmokeDnsblKeep_{tag}_v4", "download")
+        _ledger_close(vm, "dnsbl", "dnsbl", "apply")
 
 
 _CORE_UPDATER_STATE = "/usr/local/etc/pfb_core/updater.json"

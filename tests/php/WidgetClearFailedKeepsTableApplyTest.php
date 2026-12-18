@@ -11,7 +11,8 @@ use PHPUnit\Framework\TestCase;
  * leave that entry open: closing it would send the next apply a delta onto a table that may be wrong. Only an operation that
  * succeeds closes it. Every other entry is still cleared.
  *
- * The widget carries top-level page execution, so its pfBlockerNG_clearfailed() is eval-extracted, as PfbWidgetOracleTest does.
+ * The widget carries top-level page execution, so its pfBlockerNG_clearfailed() and the pfBlockerNG_dismissable() rule it calls
+ * are eval-extracted, as PfbWidgetOracleTest does.
  */
 final class WidgetClearFailedKeepsTableApplyTest extends TestCase
 {
@@ -19,10 +20,13 @@ final class WidgetClearFailedKeepsTableApplyTest extends TestCase
 
 	public static function setUpBeforeClass(): void
 	{
-		if (!function_exists('pfBlockerNG_clearfailed')) {
-			$src = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/widgets/widgets/pfblockerng.widget.php');
-			if (!preg_match('/function\s+pfBlockerNG_clearfailed\s*\([^)]*\).*?\n\}/s', $src, $m)) {
-				throw new RuntimeException('test bootstrap: pfBlockerNG_clearfailed() not found in widget source');
+		$src = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/widgets/widgets/pfblockerng.widget.php');
+		foreach (['pfBlockerNG_dismissable', 'pfBlockerNG_clearfailed'] as $fn) {
+			if (function_exists($fn)) {
+				continue;
+			}
+			if (!preg_match("/function\\s+{$fn}\\s*\\([^)]*\\).*?\\n\\}/s", $src, $m)) {
+				throw new RuntimeException("test bootstrap: {$fn}() not found in widget source");
 			}
 			eval($m[0]);
 		}

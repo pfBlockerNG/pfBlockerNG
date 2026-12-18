@@ -35,12 +35,17 @@ use PHPUnit\Framework\TestCase;
  *                     crash; an empty ledger falls back to the MaxMind version
  *                     line exactly as today; issue #4471: each item form Core
  *                     files names its feed or set, linking the group that holds
- *                     it, else shows the item itself as an escaped plain label.
+ *                     it, else shows the item itself as an escaped plain label;
+ *                     the "Clear Failed Downloads" icon renders only when a listed
+ *                     entry is one the click closes (an apply-only or decider-only
+ *                     list renders without it), once, whatever row it is on.
  *   (d) pfBlockerNG_clearfailed() — issue #999: the "Clear Failed Downloads"
  *                     icon closes every open PHP-owned ledger entry (facility
- *                     'ip' and 'dnsbl' alike, single or multiple), never
- *                     touches the Python-owned ledger, and is a safe no-op on
- *                     an empty or corrupt ledger.
+ *                     'ip' and 'dnsbl' alike, single or multiple) except stage
+ *                     'apply' (an open ip apply entry makes the next apply replace
+ *                     its table; the quarter-hour maintenance reads the DNSBL apply
+ *                     while its entry is open), never touches the decider's ledger,
+ *                     and is a safe no-op on an empty or corrupt ledger.
  */
 final class PfbWidgetOracleTest extends TestCase
 {
@@ -72,16 +77,17 @@ final class PfbWidgetOracleTest extends TestCase
 			);
 		}
 
-		if (!function_exists('pfBlockerNG_get_failed')) {
-			if (!preg_match('/function\s+pfBlockerNG_get_failed\s*\([^)]*\).*?\n\}/s', $src, $m)) {
-				throw new RuntimeException('test bootstrap: pfBlockerNG_get_failed() not found in widget source');
+		// The two entry points must exist; a helper they share is taken when the source defines one, so a missing
+		// helper fails the test that reaches it, by name, rather than the whole class.
+		foreach (['pfBlockerNG_get_failed' => TRUE, 'pfBlockerNG_clearfailed' => TRUE, 'pfBlockerNG_dismissable' => FALSE] as $fn => $required) {
+			if (function_exists($fn)) {
+				continue;
 			}
-			eval($m[0]);
-		}
-
-		if (!function_exists('pfBlockerNG_clearfailed')) {
-			if (!preg_match('/function\s+pfBlockerNG_clearfailed\s*\([^)]*\).*?\n\}/s', $src, $m)) {
-				throw new RuntimeException('test bootstrap: pfBlockerNG_clearfailed() not found in widget source');
+			if (!preg_match("/function\\s+{$fn}\\s*\\([^)]*\\).*?\\n\\}/s", $src, $m)) {
+				if ($required) {
+					throw new RuntimeException("test bootstrap: {$fn}() not found in widget source");
+				}
+				continue;
 			}
 			eval($m[0]);
 		}
@@ -771,7 +777,67 @@ final class PfbWidgetOracleTest extends TestCase
 		pfBlockerNG_get_failed();
 		$html = (string) ob_get_clean();
 
-		$this->assertStringContainsString('<li>' . htmlspecialchars($message) . '&emsp;', $html, "{$item} must show its message with no label");
+		$this->assertStringContainsString('<li>' . htmlspecialchars($message) . '</li>', $html, "{$item} must show its message with no label");
+	}
+
+	private function renderFailed(): string
+	{
+		$pfb = $this->basePfb();
+		$pfb['maxfails'] = 3;
+		$GLOBALS['pfb'] = $pfb;
+		$GLOBALS['config'] = ['installedpackages' => []];
+
+		ob_start();
+		pfBlockerNG_get_failed();
+		return (string) ob_get_clean();
+	}
+
+	public function testGetFailedApplyOnlyListRendersWithoutTheClearIcon(): void
+	{
+		pfb_sync_status_open('ip', 'pfB_Example_v4', 'apply', 'ip apply failure msg', $this->dir);
+		pfb_sync_status_open('dnsbl', 'dnsbl', 'apply', 'dnsbl apply failure msg', $this->dir);
+
+		$html = $this->renderFailed();
+
+		$this->assertStringContainsString('ip apply failure msg', $html, 'the ip apply entry must still be listed');
+		$this->assertStringContainsString('dnsbl apply failure msg', $html, 'the dnsbl apply entry must still be listed');
+		$this->assertSame(0, substr_count($html, 'pfblockerngackicon'), "the click leaves apply entries open, so no icon:\n{$html}");
+	}
+
+	public function testGetFailedDeciderOnlyListRendersWithoutTheClearIcon(): void
+	{
+		$this->writePyStatusFile([
+			['facility' => 'dnsbl', 'item' => 'pfb_py_zone.txt', 'stage' => 'parse', 'message' => 'Failed to load: pfb_py_zone.txt: boom', 'first_seen' => 1, 'last_seen' => 1],
+		]);
+
+		$html = $this->renderFailed();
+
+		$this->assertStringContainsString('pfb_py_zone.txt', $html, "the decider's entry must still be listed");
+		$this->assertSame(0, substr_count($html, 'pfblockerngackicon'), "the click never closes the decider's ledger, so no icon:\n{$html}");
+	}
+
+	/** @return array<string, array{string, string, string}> */
+	public static function dismissableEntryProvider(): array
+	{
+		return [
+			'an ip download failure'   => ['ip', 'pfB_Example_v4', 'download'],
+			'a DNSBL script failure'   => ['dnsbl', 'DNSBL_Example', 'script'],
+			'the dedup check'          => ['ip', 'dedup', 'dedup'],
+			"a Core issue (stage core)" => ['ip', 'ip-set/Example/ipv4', 'core'],
+		];
+	}
+
+	#[DataProvider('dismissableEntryProvider')]
+	public function testGetFailedShowsTheClearIconOnceForAClosableEntryEvenBelowAnApplyRow(string $facility, string $item, string $stage): void
+	{
+		// Given the newest row is an apply entry the click cannot close, and an older row is one it can
+		pfb_sync_status_open('ip', 'pfB_Other_v4', 'apply', 'ip apply failure msg', $this->dir, fn (): int => 200);
+		pfb_sync_status_open($facility, $item, $stage, 'closable failure msg', $this->dir, fn (): int => 100);
+
+		$html = $this->renderFailed();
+
+		$this->assertLessThan(strpos($html, 'closable failure msg'), strpos($html, 'ip apply failure msg'), 'the apply row must be listed first');
+		$this->assertSame(1, substr_count($html, 'pfblockerngackicon'), "one closable entry is listed, so the icon shows once:\n{$html}");
 	}
 
 	// -----------------------------------------------------------------------
@@ -790,7 +856,7 @@ final class PfbWidgetOracleTest extends TestCase
 
 	public function testClearfailedClosesASingleOpenDnsblEntry(): void
 	{
-		pfb_sync_status_open('dnsbl', 'dnsbl', 'apply', 'DNSBL apply not converged', $this->dir);
+		pfb_sync_status_open('dnsbl', 'DNSBL_Example', 'download', 'DNSBL download failed', $this->dir);
 		$this->assertNotEmpty(pfb_sync_status_list_open($this->dir), 'before-state: the dnsbl entry must be open');
 
 		pfBlockerNG_clearfailed($this->dir);
@@ -802,7 +868,7 @@ final class PfbWidgetOracleTest extends TestCase
 	{
 		pfb_sync_status_open('ip', 'Example_v4', 'download', 'the download failed', $this->dir);
 		pfb_sync_status_open('ip', 'dedup', 'dedup', 'Database Sanity check [ FAILED ]', $this->dir);
-		pfb_sync_status_open('dnsbl', 'dnsbl', 'apply', 'DNSBL apply not converged', $this->dir);
+		pfb_sync_status_open('dnsbl', 'feed/dnsbl:Example', 'parse', 'rows_left_out: 2 rows are left out', $this->dir);
 		$this->assertCount(3, pfb_sync_status_list_open($this->dir), 'before-state: all three entries must be open');
 
 		pfBlockerNG_clearfailed($this->dir);
@@ -811,6 +877,25 @@ final class PfbWidgetOracleTest extends TestCase
 			[],
 			pfb_sync_status_list_open($this->dir),
 			'every entry across both facilities must be closed, no partial-clear / key-collision left behind'
+		);
+	}
+
+	public function testClearfailedLeavesTheDnsblApplyEntryOpen(): void
+	{
+		// Given the DNSBL apply entry open beside a download entry
+		pfb_sync_status_open('ip', 'Example_v4', 'download', 'the download failed', $this->dir);
+		pfb_sync_status_open('dnsbl', 'dnsbl', 'apply', 'DNSBL apply not converged', $this->dir);
+		$this->assertCount(2, pfb_sync_status_list_open($this->dir), 'before-state: both entries must be open');
+
+		// When the icon is clicked
+		pfBlockerNG_clearfailed($this->dir);
+
+		// Then the DNSBL apply entry stays: the quarter-hour maintenance (pfblockerng_maintenance()) reads the DNSBL
+		// apply again only while it is open. The download entry goes.
+		$this->assertSame(
+			[['dnsbl', 'dnsbl', 'apply']],
+			array_map(fn (array $e): array => [$e['facility'], $e['item'], $e['stage']], pfb_sync_status_list_open($this->dir)),
+			'Clear Failed must close the download entry and leave the DNSBL apply entry open'
 		);
 	}
 
