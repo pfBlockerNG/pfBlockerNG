@@ -9339,6 +9339,20 @@ function pfb_alerts_wildcard_covers_suffix(string $name, ?string $psl_file = NUL
 }
 
 /**
+ * Whether an exact entry for $name (the single name it is: an exact whitelist entry, a CNAME target, or a TLD Exclusion
+ * entry) would be for a whole public suffix: TRUE when $name has no dot (a top-level label) or is a public suffix
+ * (pfb_psl_is_public_suffix()). A suffix below the name does not count: the entry does not cover it. NULL when it has a
+ * dot and cannot be checked.
+ */
+function pfb_alerts_exact_is_suffix(string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): ?bool
+{
+	if (!str_contains(rtrim($name, '.'), '.')) {
+		return TRUE;
+	}
+	return pfb_psl_is_public_suffix($name, $psl_file, $include_private);
+}
+
+/**
  * The name the Alerts whitelist stores for posted $domain: $domain without a leading 'www.'.
  */
 function pfb_alerts_whitelist_name(string $domain): string
@@ -9358,8 +9372,25 @@ function pfb_alerts_wildcard_refusal(string $posted, string $name, ?string $psl_
 		return sprintf(gettext('Cannot Wildcard Whitelist [ %s ]: it would cover a whole public suffix.'), $posted);
 	}
 	if ($covers === NULL) {
-		return sprintf(gettext('Cannot Wildcard Whitelist [ %s ]: the Public Suffix List cannot be read, so it cannot be checked. '
-			. 'An exact whitelist still works.'), $posted);
+		return sprintf(gettext('Cannot Wildcard Whitelist [ %s ]: the Public Suffix List cannot be read, so it cannot be checked.'),
+			$posted);
+	}
+	return '';
+}
+
+/**
+ * Why the Alerts whitelist refuses an exact entry for $name (posted as $posted), or '' when it takes it. The entry is the
+ * single name it is (pfb_alerts_exact_is_suffix()): a name that is itself a whole public suffix is refused, and so is
+ * every name while it cannot be checked. A name with public suffixes below it is taken.
+ */
+function pfb_alerts_exact_refusal(string $posted, string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): string
+{
+	$suffix = pfb_alerts_exact_is_suffix($name, $psl_file, $include_private);
+	if ($suffix === TRUE) {
+		return sprintf(gettext('Cannot Whitelist [ %s ]: it is a whole public suffix.'), $posted);
+	}
+	if ($suffix === NULL) {
+		return sprintf(gettext('Cannot Whitelist [ %s ]: the Public Suffix List cannot be read, so it cannot be checked.'), $posted);
 	}
 	return '';
 }
@@ -9367,12 +9398,12 @@ function pfb_alerts_wildcard_refusal(string $posted, string $name, ?string $psl_
 /**
  * Why the Alerts page refuses to add $name (posted as $posted) to the TLD Exclusion customlist, or '' when it takes it.
  * An exclusion entry acts only on the name itself (as a public suffix, a TLD or the one domain), but for a public suffix
- * it turns wildcard blocking off for every zone under it: a name that is itself a public suffix (pfb_psl_is_public_suffix())
- * or has no dot is refused, and so is a name that cannot be checked. A name with suffixes below it is taken.
+ * it turns wildcard blocking off for every zone under it: a name that is itself a public suffix (pfb_alerts_exact_is_suffix())
+ * is refused, and so is a name that cannot be checked. A name with suffixes below it is taken.
  */
 function pfb_alerts_exclude_refusal(string $posted, string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): string
 {
-	$covers = str_contains(rtrim($name, '.'), '.') ? pfb_psl_is_public_suffix($name, $psl_file, $include_private) : TRUE;
+	$covers = pfb_alerts_exact_is_suffix($name, $psl_file, $include_private);
 	if ($covers === TRUE) {
 		return sprintf(gettext('Cannot add [ %s ] to the TLD Exclusion customlist: it is a whole public suffix.'), $posted);
 	}

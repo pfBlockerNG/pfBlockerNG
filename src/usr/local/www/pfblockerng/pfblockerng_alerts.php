@@ -1034,13 +1034,11 @@ if (isset($_POST) && !empty($_POST)) {
 			@unlink($cname_lookup_raw_file);
 		}
 
-		// Remove 'www.' prefix; a wildcard whitelist entry or a TLD Exclusion entry must name more than a public suffix
+		// Remove 'www.' prefix; no entry may be for a whole public suffix, and a wildcard entry may not cover one
 		$posted_domain = $domain;
 		$domain = pfb_alerts_whitelist_name(strtolower($domain));	// lower case, as the stored whitelist keys are
-		$refusal = ($wildcard && !$dnsbl_exclude) ? pfb_alerts_wildcard_refusal($posted_domain, $domain) : '';
-		if ($dnsbl_exclude) {
-			$refusal = pfb_alerts_exclude_refusal($posted_domain, $domain);
-		}
+		$refusal = $dnsbl_exclude ? pfb_alerts_exclude_refusal($posted_domain, $domain)
+			: ($wildcard ? pfb_alerts_wildcard_refusal($posted_domain, $domain) : pfb_alerts_exact_refusal($posted_domain, $domain));
 		if ($refusal !== '') {
 			$savemsg = $refusal;
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
