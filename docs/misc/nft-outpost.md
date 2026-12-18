@@ -35,7 +35,7 @@ was answered or abandoned, and a request abandoned before its turn never runs. A
 run in a queue of their own (below). Other jobs are answered at once.
 
 The operations it serves of the CrowdSec bouncer's `tables` request (`go/pfb_core/crowdsec/tables.go`) take the same
-arguments and answers as on pfSense (`go/pfb_outpost/tables.go`). A family `v4` or `v6` names the set `crowdsec_v4` or `crowdsec_v6`,
+arguments and answer in the same form as on pfSense (`go/pfb_outpost/tables.go`); the text of a failure is this Outpost's own. A family `v4` or `v6` names the set `crowdsec_v4` or `crowdsec_v6`,
 the names the pfSense Outpost gives its pf tables and the platform declares.
 
 | Operation | What it does |
@@ -103,9 +103,10 @@ the address. Those rules are the platform's.
   entry does not show its addresses and id. The table is read up to three times, and then the request fails.
 - **What a complete read can miss:** the table changes while it is read, and Linux 6.12 does not mark the answer for that. A connection made meanwhile, or
   an entry that a resize of the table moves, can be left out. Such a connection goes on until it ends by itself or its address is banned anew.
-- **A deletion that fails** does not stop the others. The answer says how many connections were not ended, and the kernel's reason for the first.
+- **A deletion that fails** does not stop the others. The answer says how many connections were not ended, and the kernel's reason for the first,
+  unless the request is cut short (Bounds).
 - **Bounds:** as for the other operations, but that it takes no set lock and runs no program. A hang-up, or the end of the request's 90 seconds, ends it
-  at once; the connections ended by then stay ended.
+  at once; the connections ended by then stay ended. At the end of its time the answer says only that, without a count.
 
 The kernel needs the modules `nf_conntrack` and `nf_conntrack_netlink`. It loads the second by itself on the first request when it may load
 modules; without it the request fails with `invalid argument`.
