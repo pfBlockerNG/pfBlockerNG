@@ -33,6 +33,8 @@ use PHPUnit\Framework\TestCase;
  *       enforcement is retained: exception, section unmodified.
 	 *   L - deletion subtlety: stored ABSENT and incoming NULL are the same no-op state;
 	 *       deleting an explicit value remains an authorization event.
+ *   M - the Sync scope carries the Sync page's own gate (core's HA Sync page): a
+ *       change refused there throws and leaves the section unmodified; allowed, it stores.
  */
 final class CfgWriteAuthorizationTest extends TestCase
 {
@@ -403,6 +405,49 @@ final class CfgWriteAuthorizationTest extends TestCase
 			'a REAL change to a privilege-gated field must still refuse the whole section '
 			. 'write -- enforcement is retained, the delta-aware gate only skips unchanged values'
 		);
+	}
+
+	// -----------------------------------------------------------------------
+	// M - sync/syncscope is gated on core's HA Sync page, like the Sync page Save.
+	// -----------------------------------------------------------------------
+
+	public function testSyncScopeChangeRefusedWithoutHaSyncPrivilegeLeavesSectionUnmodified(): void
+	{
+		$section  = 'installedpackages/pfblockerngsync/config/0';
+		$baseline = ['syncscope' => 'policy', 'varsynconchanges' => 'manual'];
+		config_set_path($section, $baseline);
+
+		$GLOBALS['pfb_test_allowed_pages'] = [
+			'pfblockerng/pfblockerng_general.php' => true,
+			'system_hasync.php'                   => false,
+		];
+
+		$data              = PfbConfig::readSection($section);
+		$data['syncscope'] = 'all';
+
+		try {
+			PfbConfig::writeSection($section, $data);
+			$this->fail('expected RuntimeException, none thrown');
+		} catch (RuntimeException $e) {
+			$this->assertStringContainsString("requires page privilege 'system_hasync.php'", $e->getMessage());
+		}
+
+		$this->assertSame($baseline, config_get_path($section), 'a refused scope change must leave the Sync section unmodified');
+	}
+
+	public function testSyncScopeChangeStoredWithHaSyncPrivilege(): void
+	{
+		$section = 'installedpackages/pfblockerngsync/config/0';
+		config_set_path($section, ['syncscope' => 'policy']);
+
+		$GLOBALS['pfb_test_allowed_pages'] = [
+			'pfblockerng/pfblockerng_general.php' => false,
+			'system_hasync.php'                   => true,
+		];
+
+		PfbConfig::write('sync/syncscope', 'all');
+
+		$this->assertSame('all', config_get_path($section . '/syncscope'));
 	}
 
 	// -----------------------------------------------------------------------
