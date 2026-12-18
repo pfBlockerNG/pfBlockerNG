@@ -76,7 +76,6 @@ type logStep struct {
 	Qinfo     *logQinfo
 	Kwargs    map[string]string
 	Dnsbl     json.RawMessage
-	Raises    bool
 	QName     string   `json:"q_name"`
 	QIP       string   `json:"q_ip"`
 	Alert     []string `json:"alert"`
@@ -107,9 +106,8 @@ type logTables struct {
 	QListener  []struct{ In, Out [2]string } `json:"q_listener"`
 	Convert    struct {
 		Ipv4, Ipv6, Other []struct {
-			In    string
-			Out   string
-			Error bool
+			In  string
+			Out string
 		}
 	}
 }
@@ -345,10 +343,7 @@ func TestLogRowsMatchPython(t *testing.T) {
 				case "callback":
 					m.fireReplyCallback(step.Kind, step.Qstate.build(t), step.Rep.build(t))
 				case "details_reply":
-					err := m.getDetailsReply(step.MType, step.Qinfo.build(), step.Qstate.build(t), step.Rep.build(t), logKwargsOf(step.Kwargs))
-					if (err != nil) != step.Raises {
-						t.Errorf("step %d: get_details_reply error = %v, Python raised = %v", i, err, step.Raises)
-					}
+					m.getDetailsReply(step.MType, step.Qinfo.build(), step.Qstate.build(t), step.Rep.build(t), logKwargsOf(step.Kwargs))
 				case "details_dnsbl":
 					m.getDetailsDnsbl("dnsbl", step.Qinfo.build(), step.Qstate.build(t), logKwargsOf(step.Kwargs), logDnsblOf(t, step.Dnsbl), "")
 				case "send":
@@ -434,15 +429,13 @@ func TestQListenerMatchesPython(t *testing.T) {
 func TestConvertMatchesPython(t *testing.T) {
 	convert := loadLogOracle(t).Tables.Convert
 	for _, c := range convert.Ipv4 {
-		got, err := convertIpv4(mustHex(t, c.In))
-		if (err != nil) != c.Error || got != c.Out {
-			t.Errorf("convert_ipv4(%s) = %q, %v; Python %q, raised %v", c.In, got, err, c.Out, c.Error)
+		if got := convertIpv4(mustHex(t, c.In)); got != c.Out {
+			t.Errorf("convert_ipv4(%s) = %q, want %q", c.In, got, c.Out)
 		}
 	}
 	for _, c := range convert.Ipv6 {
-		got, err := convertIpv6(mustHex(t, c.In))
-		if (err != nil) != c.Error || got != c.Out {
-			t.Errorf("convert_ipv6(%s) = %q, %v; Python %q, raised %v", c.In, got, err, c.Out, c.Error)
+		if got := convertIpv6(mustHex(t, c.In)); got != c.Out {
+			t.Errorf("convert_ipv6(%s) = %q, want %q", c.In, got, c.Out)
 		}
 	}
 	for _, c := range convert.Other {

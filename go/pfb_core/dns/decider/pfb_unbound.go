@@ -1351,17 +1351,11 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 			}
 		}
 
-		// Log entry. A record too short for its type is the IndexError Python lets out of operate(): a module error.
-		var replyErr error
+		// Log entry
 		if qstateValid && qstate.returnMsg != nil {
-			replyErr = m.getDetailsReply("reply", nil, qstate, qstate.returnMsg.rep, &logKwargs{pfbAddr: &qIP})
+			m.getDetailsReply("reply", nil, qstate, qstate.returnMsg.rep, &logKwargs{pfbAddr: &qIP})
 		} else {
-			replyErr = m.getDetailsReply("reply", nil, qstate, nil, nil)
-		}
-		if replyErr != nil {
-			logErr("[pfBlockerNG]: get_details_reply: " + replyErr.Error())
-			qstate.extState[id] = MODULE_ERROR
-			return true
+			m.getDetailsReply("reply", nil, qstate, nil, nil)
 		}
 
 		qstate.extState[id] = MODULE_FINISHED

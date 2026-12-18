@@ -74,9 +74,7 @@ func (f *Frontend) replyRow(query *dnswire.Message, clientIP string, reply []byt
 		rcode = 0
 	}
 	qstate.returnMsg, qstate.returnRcode = message, rcode
-	if err := m.getDetailsReply("reply", nil, qstate, message.rep, &logKwargs{pfbAddr: &clientIP, listenerIP: listenerIP, listenerInterface: listenerInterface}); err != nil {
-		return err
-	}
+	m.getDetailsReply("reply", nil, qstate, message.rep, &logKwargs{pfbAddr: &clientIP, listenerIP: listenerIP, listenerInterface: listenerInterface})
 	if rcode == RCODE_SERVFAIL {
 		m.fireReplyCallback("reply_servfail", qstate, message.rep)
 	}
