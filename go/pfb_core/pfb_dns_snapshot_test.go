@@ -175,8 +175,8 @@ func TestAnUpdateEndingWhilePfbDNSStartsIsReportedLoadingUntilItsSnapshotIsServe
 	}
 }
 
-// Scenario (#4850): given an Update that ended while pfB-DNS starts, when the worker then handles a change of the unlocks alone, then
-// GetDNSStatus still says loading: that pass served no snapshot.
+// Scenario (#4850): given an Update that ended while pfB-DNS starts, when the worker then handles a change of the unlocks with no
+// Update, then GetDNSStatus still says loading: that pass served no snapshot.
 func TestAnUnlockChangeWhilePfbDNSStartsKeepsTheSnapshotReportedLoading(t *testing.T) {
 	r := newGenerationRig(t, settings.Production())
 	boot := r.log.stopAt(snapshotLoaded)

@@ -4845,8 +4845,8 @@ def wait_pfb_dns_swap(vm: SmokeVM, *, since: str | None, timeout: float = 60.0, 
     as it was. Done when no Update runs, the last one finished is not ``since`` (any finished one, for ``None``) AND
     ``GetDNSStatus``'s ``snapshot`` says that its load is over (issue #4850): Core only queues that load when the Update
     ends. With pfB-DNS off or serving without the DNSBL there is none to wait for. A snapshot that did not load raises
-    at once, with the decider's reason. One guest process asks both, ``GetUpdate`` first: the status is then read after
-    the end it is to cover.
+    at once, with the decider's ledger, which is empty when only the log has the reason. One guest process asks both,
+    ``GetUpdate`` first: the status is then read after the end it is to cover.
     """
     deadline = time.monotonic() + timeout
     last: Any = None
