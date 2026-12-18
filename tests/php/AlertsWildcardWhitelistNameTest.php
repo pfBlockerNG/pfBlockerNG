@@ -8,8 +8,9 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The Alerts whitelist stores the posted domain without a leading 'www.'. A wildcard entry ('.' + name) covers that name
- * and everything under it, so the wildcard form is refused for a stored name with no dot or one the shipped Public Suffix
- * List (dnsbl_psl) names a public suffix: a posted 'www.com' or 'www.co.uk' never becomes '.com' or '.co.uk'.
+ * and everything under it, so the wildcard form is refused for a stored name with no dot, or one at or under which the
+ * shipped Public Suffix List (dnsbl_psl) has a public suffix: a posted 'www.com' or 'www.co.uk' never becomes '.com' or
+ * '.co.uk', and '.amazonaws.com' is refused while s3.amazonaws.com (PRIVATE section) counts.
  * The ICANN section always counts; the PRIVATE section counts only while the DNSBL setting pfb_psl_include_private is on.
  * When the list cannot be read, every wildcard entry with a dot is refused and the message says why (the exact form still
  * works). A Unicode name is looked up by its punycode form, as the list holds it. The exact form keeps storing the single
@@ -70,6 +71,11 @@ final class AlertsWildcardWhitelistNameTest extends TestCase
 			'sub-domain'                  => ['sub.example.co.uk', TRUE, FALSE],
 			'registrable domain'          => ['example.co.uk', TRUE, FALSE],
 			'* rule exception'            => ['a.www.ck', TRUE, FALSE],
+			'PRIVATE suffix below, on'    => ['amazonaws.com', TRUE, TRUE],
+			'PRIVATE suffix below, off'   => ['www.amazonaws.com', FALSE, FALSE],
+			'ICANN suffix below, off'     => ['hedmark.no', FALSE, TRUE],
+			'* rule below, off'           => ['www.kawasaki.jp', FALSE, TRUE],
+			'* rule exception, nothing below' => ['city.kawasaki.jp', FALSE, FALSE],
 		];
 	}
 

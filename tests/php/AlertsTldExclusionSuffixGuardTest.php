@@ -6,15 +6,16 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Adding a domain from the Alerts tab to the TLD Exclusion customlist ('Exclude') follows the same public-suffix rule as
- * the whitelist. An exclusion entry turns wildcard blocking off for its whole zone, so a named domain that is a whole
- * public suffix, or one that cannot be checked because the Public Suffix List cannot be read, is refused and nothing is
- * written. A CNAME target that is a whole public suffix, or one that cannot be checked, is not written, keeps its
- * temporary unlock, and is named on the page; the named domain and the other targets are written.
+ * Adding a domain from the Alerts tab to the TLD Exclusion customlist ('Exclude') follows the wildcard whitelist's
+ * public-suffix rule for the named domain: it is refused when a counted public suffix lies at or under it, or when it
+ * cannot be checked because the Public Suffix List cannot be read, and nothing is written. A CNAME target that is a whole
+ * public suffix, or one that cannot be checked, is not written, keeps its temporary unlock, and is named on the page;
+ * the named domain and the other targets are written.
  *
- * The suffix check also counts a name whose children a '*.' rule makes public suffixes (a wildcard entry for
- * 'kawasaki.jp' covers each '*.kawasaki.jp' suffix), treats a name it cannot convert to its punycode form as one it
- * cannot check, and says in the log whether the list could not be read or was read with no ICANN section.
+ * The wildcard check counts every suffix below the name: an exact rule ('s3.amazonaws.com' under 'amazonaws.com'), the
+ * children of a '*.' rule (each '*.kawasaki.jp' suffix under 'kawasaki.jp'), but not an exception rule's name. It treats
+ * a name it cannot convert to its punycode form as one it cannot check, and says in the log whether the list could not
+ * be read or was read with no ICANN section.
  *
  * The addwhitelistdom block (the CNAME lookup through the TLD Exclusion save) is cut out of the handler and run with a
  * drill fixture that answers with a fixed CNAME chain, over a stored exclusion list the test seeds.
@@ -216,12 +217,14 @@ final class AlertsTldExclusionSuffixGuardTest extends TestCase
 			'PRIVATE suffix, setting on' => ['github.io', 'github.io', PfbToggle::On],
 			'parent of a * rule'         => ['kawasaki.jp', 'kawasaki.jp', NULL],
 			'name under a * rule'        => ['x.ck', 'x.ck', NULL],
+			'PRIVATE suffix below, on'   => ['amazonaws.com', 'amazonaws.com', PfbToggle::On],
+			'ICANN suffix below, off'    => ['www.hedmark.no', 'www.hedmark.no', PfbToggle::Off],
 		];
 	}
 
 	/**
 	 * Given  an empty exclusion list
-	 * When   a domain that is itself a whole public suffix is excluded
+	 * When   a domain that is, or lies above, a counted public suffix is excluded
 	 * Then   the post is refused with a message naming it, nothing is written, and no temporary unlock is dropped
 	 */
 	#[DataProvider('publicSuffixDomains')]
@@ -245,6 +248,19 @@ final class AlertsTldExclusionSuffixGuardTest extends TestCase
 
 		$this->assertFalse($run['refused']);
 		$this->assertSame(['github.io'], $run['stored']);
+	}
+
+	/**
+	 * Given  the DNSBL setting pfb_psl_include_private is off
+	 * When   amazonaws.com (above s3.amazonaws.com, a PRIVATE-section suffix, with no ICANN suffix below it) is excluded
+	 * Then   it is written
+	 */
+	public function testANameAbovePrivateSuffixesIsExcludedWhileThatSectionIsOff(): void
+	{
+		$run = $this->exclude('amazonaws.com', [], [], self::PSL, PfbToggle::Off);
+
+		$this->assertFalse($run['refused']);
+		$this->assertSame(['amazonaws.com'], $run['stored']);
 	}
 
 	/**
@@ -279,6 +295,55 @@ final class AlertsTldExclusionSuffixGuardTest extends TestCase
 
 		$this->assertSame(sprintf(self::WILDCARD_COVERS, 'www.kawasaki.jp'),
 			pfb_alerts_wildcard_refusal('www.kawasaki.jp', 'kawasaki.jp', self::PSL, FALSE));
+	}
+
+	/**
+	 * Given  the shipped list
+	 * When   the wildcard form of a name that is not itself a public suffix is checked
+	 * Then   it covers a suffix when any counted rule lies below it: s3.amazonaws.com under amazonaws.com while the PRIVATE
+	 *        section counts (not while it is off), os.hedmark.no under hedmark.no in the ICANN section
+	 */
+	public function testAWildcardCoversASuffixAnywhereBelowIt(): void
+	{
+		$this->assertFalse(pfb_psl_is_public_suffix('amazonaws.com', self::PSL, TRUE), 'fixture: not itself a suffix');
+		$this->assertTrue(pfb_alerts_wildcard_covers_suffix('amazonaws.com', self::PSL, TRUE), 'PRIVATE, setting on');
+		$this->assertFalse(pfb_alerts_wildcard_covers_suffix('amazonaws.com', self::PSL, FALSE), 'PRIVATE, setting off');
+		$this->assertFalse(pfb_psl_is_public_suffix('hedmark.no', self::PSL, FALSE), 'fixture: not itself a suffix');
+		$this->assertTrue(pfb_alerts_wildcard_covers_suffix('hedmark.no', self::PSL, FALSE), 'ICANN, two labels below');
+		$this->assertTrue(pfb_alerts_wildcard_covers_suffix('Hedmark.NO.', self::PSL, FALSE), 'case and trailing dot');
+		$this->assertFalse(pfb_alerts_wildcard_covers_suffix('example.hedmark.no', self::PSL, FALSE), 'a sibling of the rule');
+
+		$this->assertSame(sprintf(self::WILDCARD_COVERS, 'www.amazonaws.com'),
+			pfb_alerts_wildcard_refusal('www.amazonaws.com', 'amazonaws.com', self::PSL, TRUE));
+		$this->assertSame('', pfb_alerts_wildcard_refusal('www.amazonaws.com', 'amazonaws.com', self::PSL, FALSE));
+		$this->assertSame(sprintf(self::EXCLUDE_COVERS, 'amazonaws.com'),
+			pfb_alerts_exclude_refusal('amazonaws.com', 'amazonaws.com', self::PSL, TRUE));
+	}
+
+	/**
+	 * Given  a list whose ICANN section holds a '*.' rule with an exception, and an exception rule with no '*.' rule
+	 * When   the wildcard form of each name around them is checked
+	 * Then   the exception rule's name, and the names above a lone exception, cover no suffix; the '*.' rule's parent and
+	 *        its other children do
+	 */
+	public function testAnExceptionRuleAddsNoSuffix(): void
+	{
+		$fixture = "{$this->tmp}/psl_exceptions";
+		file_put_contents($fixture, "// ===BEGIN ICANN DOMAINS===
+test
+*.p.test
+!e.p.test
+!q.r.test
+"
+			. "// ===END ICANN DOMAINS===
+");
+
+		$this->assertTrue(pfb_alerts_wildcard_covers_suffix('p.test', $fixture, FALSE), 'parent of the * rule');
+		$this->assertTrue(pfb_alerts_wildcard_covers_suffix('o.p.test', $fixture, FALSE), 'a child the * rule names');
+		$this->assertFalse(pfb_alerts_wildcard_covers_suffix('e.p.test', $fixture, FALSE), 'the exception');
+		$this->assertFalse(pfb_alerts_wildcard_covers_suffix('x.e.p.test', $fixture, FALSE), 'under the exception');
+		$this->assertFalse(pfb_alerts_wildcard_covers_suffix('r.test', $fixture, FALSE), 'above a lone exception');
+		$this->assertFalse(pfb_alerts_wildcard_covers_suffix('q.r.test', $fixture, FALSE), 'a lone exception');
 	}
 
 	/**
