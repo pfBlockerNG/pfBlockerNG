@@ -154,6 +154,7 @@ func TestAnEntryThatMissesAPartIsNotWhole(t *testing.T) {
 		"a short id":                    join(head, orig, reply, attribute(ctaID, 0, 7)),
 		"an empty tuple":                join(head, nested(ctaTupleOrig), reply, id),
 		"a tuple without addresses":     join(head, nested(ctaTupleOrig, ports(6, 1, 2)), reply, id),
+		"a second tuple, empty":         join(head, orig, nested(ctaTupleOrig), reply, id), // the deletion would name the second
 		"one address":                   join(head, nested(ctaTupleOrig, nested(ctaTupleIP, attribute(ctaIPv4Src, 192, 0, 2, 1))), reply, id),
 		"a short address":               join(head, nested(ctaTupleOrig, nested(ctaTupleIP, attribute(ctaIPv4Src, 192, 0, 2), attribute(ctaIPv4Dst, 192, 0, 2, 1))), reply, id),
 		"an attribute longer than left": join(head, orig, reply, id[:6]),
@@ -412,10 +413,11 @@ func TestAKillWhoseListIsNotItsSizeIsRefused(t *testing.T) {
 	}
 }
 
-// A dump the kernel calls inconsistent, one its buffer ran over in, and a cut one are read again on a new socket. Only a complete
+// A dump the kernel calls inconsistent, one its buffer ran over in, and one that does not read whole are read again on a new socket. Only a complete
 // one ends connections, each once.
 func TestAnIncompleteDumpIsReadAgain(t *testing.T) {
 	v4, v6 := entryOf(2, tcp4o, tcp4r, 1), entryOf(10, tcp6o, tcp6r, 2)
+	noID := join([]byte{2, 0, 0, 0}, nested(ctaTupleOrig, tcp4o), nested(ctaTupleReply, tcp4r))
 	incomplete := map[string]func(seq uint32) []datagram{
 		"an interrupted entry": func(seq uint32) []datagram {
 			return []datagram{{b: join(dumped(seq, v4), answerTo(seq, entryKind, unix.NLM_F_MULTI|unix.NLM_F_DUMP_INTR, v6))}, {b: doneWith(seq, 0, 0)}}
@@ -425,6 +427,9 @@ func TestAnIncompleteDumpIsReadAgain(t *testing.T) {
 		},
 		"a full buffer": func(seq uint32) []datagram {
 			return []datagram{{b: dumped(seq, v4)}, {err: unix.ENOBUFS}, {b: doneWith(seq, 0, 0)}}
+		},
+		"an entry without its id": func(seq uint32) []datagram {
+			return []datagram{{b: dumped(seq, v4, noID)}, {b: doneWith(seq, 0, 0)}}
 		},
 		"a cut message": func(seq uint32) []datagram {
 			return []datagram{{b: dumped(seq, v4, v6)[:200]}, {b: doneWith(seq, 0, 0)}}
@@ -528,20 +533,6 @@ func TestAFailedDeletionDoesNotStopTheOthers(t *testing.T) {
 		}
 		k.deletedAre(v4, dnat, v6)
 	}
-}
-
-// An entry that does not read is never deleted, and the answer says so; the others are.
-func TestAnEntryThatDoesNotReadIsNamedAndTheOthersEnd(t *testing.T) {
-	v4, v6 := entryOf(2, tcp4o, tcp4r, 1), entryOf(10, tcp6o, tcp6r, 2)
-	noID := join([]byte{2, 0, 0, 0}, nested(ctaTupleOrig, tcp4o), nested(ctaTupleReply, tcp4r))
-	dial, k := killRig(t, v4, v6)
-	k.dump = func(_ int, seq uint32) []datagram {
-		return []datagram{{b: dumped(seq, noID, v4)}, {b: doneWith(seq, 0, 0)}}
-	}
-	if err := kill(t, dial, "198.51.100.7\n"); err == nil || !strings.Contains(err.Error(), "did not read: 1") {
-		t.Errorf("kill = %v; want it to say that one entry did not read", err)
-	}
-	k.deletedAre(v4)
 }
 
 // Another process's messages, and answers to another request, neither end connections nor end the dump.

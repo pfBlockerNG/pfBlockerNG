@@ -151,7 +151,7 @@ func (c *beforeDeletion) Write(b []byte) (int, error) {
 // connectionsOf is the deletion of each entry of address: its tuple, zone and id.
 func connectionsOf(t *testing.T, s *server, address string) [][]byte {
 	t.Helper()
-	found, _, err := dumpConnections(t.Context(), s.flows, map[netip.Addr]bool{netip.MustParseAddr(address): true})
+	found, err := dumpConnections(t.Context(), s.flows, map[netip.Addr]bool{netip.MustParseAddr(address): true})
 	if err != nil {
 		t.Fatal(err)
 	}
