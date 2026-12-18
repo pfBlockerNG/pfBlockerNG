@@ -10,9 +10,8 @@ domain -- only the literally-listed name blocks; an unlisted sub-domain resolves
 normally.
 
 The toggle applies after the NEXT NORMAL Update (``reload(vm, "update")`` -- scope=both
-force=false trigger=cron), NOT a Force Reload: since the cutover (#3977) pfB-DNS takes
-Core's settings on its next poll, writes them as its cache ini and swaps in a snapshot
-built from them, with no restart (``h.reload`` waits for that swap).
+force=false trigger=cron), NOT a Force Reload: the Update builds a snapshot with the
+setting, and Core's pfB-DNS swaps it in with no restart (``h.reload`` waits for that swap).
 
 Probed via a real LAN client (``dns_probe_client``, mirrors ``test_smoke_dnsbl_control.py``):
 a not-blocked sub-domain must RESOLVE to a KNOWN, observable answer, not just "not
