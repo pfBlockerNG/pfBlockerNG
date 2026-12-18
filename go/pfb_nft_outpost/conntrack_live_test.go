@@ -120,7 +120,7 @@ func liveKill(t *testing.T, nftPath string, s *server, dial func() *net.UnixConn
 	address := map[netip.Addr]bool{netip.MustParseAddr("127.0.0.7"): true}
 	replace := func() {
 		for i := range 1000 { // the kernel makes the id from the entry's place in memory, which the newer one may get again
-			if err := endConnections(t.Context(), s.flows, address); err != nil {
+			if _, err := endConnections(t.Context(), s.flows, address); err != nil {
 				t.Fatal(err)
 			}
 			datagramTo(t, "127.0.0.8", 8000+i, 7009) // takes the place the old entry left
@@ -131,7 +131,7 @@ func liveKill(t *testing.T, nftPath string, s *server, dial func() *net.UnixConn
 		}
 		t.Fatal("the kernel gave the newer entry the old one's id 1000 times")
 	}
-	if err := endConnections(t.Context(), func() (netfilter, error) {
+	if _, err := endConnections(t.Context(), func() (netfilter, error) {
 		c, err := s.flows()
 		return &beforeDeletion{c, &replace}, err
 	}, address); err != nil {
@@ -251,7 +251,7 @@ func (c *beforeDeletion) Write(b []byte) (int, error) {
 // connectionsOf is the deletion of each entry of address: its tuple, zone and id.
 func connectionsOf(t *testing.T, s *server, address string) [][]byte {
 	t.Helper()
-	found, err := dumpConnections(t.Context(), s.flows, ofListed(map[netip.Addr]bool{netip.MustParseAddr(address): true}))
+	found, err := dumpConnections(t.Context(), s.flows, func(a netip.Addr) bool { return a.String() == address })
 	if err != nil {
 		t.Fatal(err)
 	}

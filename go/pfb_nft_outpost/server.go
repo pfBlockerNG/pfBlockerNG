@@ -265,7 +265,8 @@ func (s *server) do(ctx context.Context, j link.Job, files []*os.File) (link.Tab
 		if len(listed) == 0 {
 			return none, nil
 		}
-		return none, endConnections(ctx, s.flows, listed)
+		_, err = endConnections(ctx, s.flows, listed)
+		return none, err
 	case "kill-listed":
 		ended, err := s.killListed(ctx, list)
 		return link.TablesAnswer{Ended: ended}, err

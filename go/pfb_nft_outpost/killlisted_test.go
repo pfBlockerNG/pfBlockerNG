@@ -85,13 +85,13 @@ func TestAKillListedEndsTheConnectionsOfTheSetsAddresses(t *testing.T) {
 		}
 		t.Log(name)
 		k.deletedAre(c.want...)
-		if k.dumps > 1 {
-			t.Errorf("%s: the table was read %d times, want once at most", name, k.dumps)
+		if want := 1 + min(len(c.want), 1); k.dumps != want { // a second time only when a connection is to end
+			t.Errorf("%s: the table was read %d times, want %d", name, k.dumps, want)
 		}
 	}
 }
 
-// The edges of the ranges of a set file, in any order and overlapping, are in it; their neighbours are not.
+// The edges of the ranges of a set file, in any order, overlapping or named by an address inside, are in it; their neighbours are not.
 func TestAKillListedTestsTheEdgesOfEachRange(t *testing.T) {
 	far := map[bool]string{false: "192.0.2.50", true: "2001:db8:ffff::50"} // by family, in no set
 	var table, want [][]byte
@@ -110,7 +110,7 @@ func TestAKillListedTestsTheEdgesOfEachRange(t *testing.T) {
 			want = append(want, e)
 		}
 	}
-	_, dial, k := listedRig(t, map[string]string{"pfB_Abuse_v4": "255.255.255.255\n203.0.113.9\n198.51.100.128/25\n198.51.100.0/24\n",
+	_, dial, k := listedRig(t, map[string]string{"pfB_Abuse_v4": "255.255.255.255\n203.0.113.9\n198.51.100.128/25\n198.51.100.200/24\n",
 		"pfB_Abuse_v6": "2001:db8:1::/48\n::1:0"}, nil, table...) // the last line without its end
 	if n, err := killListed(t, dial, setAbuse+"set ip-set/Abuse/ipv6\n"); err != nil || n != len(want) {
 		t.Errorf("kill-listed = %d, %v; want %d ended", n, err, len(want))
@@ -118,12 +118,12 @@ func TestAKillListedTestsTheEdgesOfEachRange(t *testing.T) {
 	k.deletedAre(want...)
 }
 
-// An exempt address ends no connection; one that also has a listed address that is not exempt ends.
+// An exempt address, or one in a range that an address inside names, ends no connection; one that also has a listed address that is not exempt ends.
 func TestAKillListedLeavesOutExemptAddresses(t *testing.T) {
 	host, net4, net6 := between("198.51.100.7", "192.0.2.50", 1), between("198.51.100.64", "192.0.2.50", 2), between("2001:db8:7::9", "2001:db8:ffff::50", 3)
 	both := between("198.51.100.7", "198.51.100.8", 4)
 	_, dial, k := listedRig(t, map[string]string{"pfB_Abuse_v4": "198.51.100.0/24\n", "pfB_Abuse_v6": "2001:db8::/33\n"}, nil, host, net4, net6, both)
-	n, err := killListed(t, dial, "exempt 198.51.100.7\nexempt 198.51.100.64/26\nexempt 2001:DB8:7::/48\n"+setAbuse+"set ip-set/Abuse/ipv6\n")
+	n, err := killListed(t, dial, "exempt 198.51.100.7\nexempt 198.51.100.100/26\nexempt 2001:DB8:7::/48\n"+setAbuse+"set ip-set/Abuse/ipv6\n")
 	if err != nil || n != 1 {
 		t.Errorf("kill-listed = %d, %v; want 1 ended", n, err)
 	}
@@ -242,21 +242,24 @@ func TestAKillListedThatFailsTellsWhatItEnded(t *testing.T) {
 	k.deletedAre(first, second, gone)
 }
 
-// An incomplete dump is read again, whole: what it gave is not kept.
+// An incomplete read is done again, the first as the second, and a connection that an address to end made between the two ends too.
 func TestAKillListedReadsAnIncompleteTableAgain(t *testing.T) {
-	e := between("198.51.100.7", "192.0.2.50", 1)
-	_, dial, k := listedRig(t, map[string]string{"pfB_Abuse_v4": "198.51.100.7\n"}, nil, e)
+	first, later := between("198.51.100.7", "192.0.2.50", 1), between("198.51.100.7", "192.0.2.51", 2)
+	_, dial, k := listedRig(t, map[string]string{"pfB_Abuse_v4": "198.51.100.7\n"}, nil, first, later)
 	k.dump = func(n int, seq uint32) []datagram {
-		flags := uint16(0)
-		if n == 1 {
+		flags, entries := uint16(0), [][]byte{first}
+		if n%2 == 1 {
 			flags = unix.NLM_F_DUMP_INTR
 		}
-		return []datagram{{b: dumped(seq, e)}, {b: doneWith(seq, flags, 0)}}
+		if n > 2 {
+			entries = append(entries, later)
+		}
+		return []datagram{{b: dumped(seq, entries...)}, {b: doneWith(seq, flags, 0)}}
 	}
-	if n, err := killListed(t, dial, setAbuse); err != nil || n != 1 {
-		t.Errorf("kill-listed = %d, %v; want 1 ended", n, err)
+	if n, err := killListed(t, dial, setAbuse); err != nil || n != 2 || k.dumps != 4 {
+		t.Errorf("kill-listed = %d, %v after %d reads; want 2 ended after 4", n, err, k.dumps)
 	}
-	k.deletedAre(e)
+	k.deletedAre(first, later)
 }
 
 // Core's hang-up ends a kill-listed at each step that can take long, and the next request runs.

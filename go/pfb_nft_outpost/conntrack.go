@@ -180,61 +180,42 @@ func (c *conntrack) ask(request []byte, entry func(body []byte) error) error {
 	}
 }
 
-// dumpConnections reads the table once and returns what pick keeps of each entry. The rest is not held: the table can hold hundreds
-// of thousands.
-func dumpConnections[T any](ctx context.Context, open func() (netfilter, error), pick func(connection) (T, bool)) (kept []T, err error) {
+// dumpConnections reads the table once and returns the deletion of each entry that has an address in listed, which is asked about every
+// address until one is. It keeps nothing of the others: the table can hold hundreds of thousands.
+func dumpConnections(ctx context.Context, open func() (netfilter, error), listed func(netip.Addr) bool) (deletions [][]byte, err error) {
 	err = withConntrack(ctx, open, func(c *conntrack) error {
 		return c.ask(netfilterRequest(unix.NFNL_SUBSYS_CTNETLINK<<8|ctMsgGet, unix.NLM_F_DUMP, unix.AF_UNSPEC, 0), func(body []byte) error {
 			found := readConnection(body)
 			if !found.whole() {
 				return errIncomplete
 			}
-			if k, ok := pick(found); ok {
-				kept = append(kept, k)
+			if slices.ContainsFunc(found.addresses[:], listed) {
+				deletions = append(deletions, found.deletion())
 			}
 			return nil
 		})
 	})
-	return kept, err
+	return deletions, err
 }
 
-// readConnections is dumpConnections, read again when the dump is incomplete.
-func readConnections[T any](ctx context.Context, open func() (netfilter, error), pick func(connection) (T, bool)) ([]T, error) {
-	kept, err := dumpConnections(ctx, open, pick)
+// readConnections is dumpConnections, done again when the kernel's answer is incomplete.
+func readConnections(ctx context.Context, open func() (netfilter, error), listed func(netip.Addr) bool) ([][]byte, error) {
+	deletions, err := dumpConnections(ctx, open, listed)
 	for try := 1; err == errIncomplete && try < dumpTries; try++ {
-		kept, err = dumpConnections(ctx, open, pick)
+		deletions, err = dumpConnections(ctx, open, listed)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("cannot read the connection tracking table: %w", err)
 	}
-	return kept, nil
+	return deletions, nil
 }
 
-// ofListed picks the deletion of each entry that has a listed address.
-func ofListed(listed map[netip.Addr]bool) func(connection) ([]byte, bool) {
-	return func(c connection) ([]byte, bool) {
-		if !slices.ContainsFunc(c.addresses[:], func(a netip.Addr) bool { return listed[a] }) {
-			return nil, false
-		}
-		return c.deletion(), true
-	}
-}
-
-// endConnections deletes the entries that have a listed address.
-func endConnections(ctx context.Context, open func() (netfilter, error), listed map[netip.Addr]bool) error {
-	deletions, err := readConnections(ctx, open, ofListed(listed))
-	if err != nil {
-		return err
-	}
-	_, err = deleteConnections(ctx, open, deletions)
-	return err
-}
-
-// deleteConnections sends deletions and returns how many entries they ended. One that is gone is no error, and one that the kernel
-// does not delete does not stop the others.
-func deleteConnections(ctx context.Context, open func() (netfilter, error), deletions [][]byte) (ended int, err error) {
-	if len(deletions) == 0 {
-		return 0, nil
+// endConnections deletes the entries that have a listed address and returns how many it ended. One that is gone is no error, and one
+// that the kernel does not delete does not stop the others.
+func endConnections(ctx context.Context, open func() (netfilter, error), listed map[netip.Addr]bool) (ended int, err error) {
+	deletions, err := readConnections(ctx, open, func(a netip.Addr) bool { return listed[a] })
+	if err != nil || len(deletions) == 0 {
+		return 0, err
 	}
 	err = withConntrack(ctx, open, func(c *conntrack) error {
 		failed, first := 0, error(nil)

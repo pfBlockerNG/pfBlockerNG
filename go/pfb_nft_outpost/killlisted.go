@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -25,9 +26,6 @@ func (s *server) killListed(ctx context.Context, request []byte) (ended int, err
 	if err != nil {
 		return 0, fmt.Errorf("refused: %w", err)
 	}
-	if len(sets) == 0 {
-		return 0, nil
-	}
 	own, err := s.own()
 	if err != nil {
 		return 0, fmt.Errorf("cannot read the networks of the platform's interfaces: %w", err)
@@ -43,20 +41,11 @@ func (s *server) killListed(ctx context.Context, request []byte) (ended int, err
 		}
 	}
 
-	type entry struct {
-		deletion  []byte
-		addresses [4]netip.Addr
-	}
-	entries, err := readConnections(ctx, s.flows, func(c connection) (entry, bool) { return entry{c.deletion(), c.addresses}, true })
-	if err != nil {
+	seen := map[netip.Addr]bool{} // each address that has a connection; a read done again only adds to it
+	if _, err := readConnections(ctx, s.flows, func(a netip.Addr) bool { seen[a] = true; return false }); err != nil {
 		return 0, err
 	}
-	var open []netip.Addr // each address that has a connection, once, in order
-	for _, e := range entries {
-		open = append(open, e.addresses[:]...)
-	}
-	slices.SortFunc(open, netip.Addr.Compare)
-	open = slices.Compact(open)
+	open := slices.SortedFunc(maps.Keys(seen), netip.Addr.Compare)
 	listed, exempted := make([]bool, len(open)), make([]bool, len(open))
 	mark := func(in []bool, p netip.Prefix) {
 		for i, _ := slices.BinarySearchFunc(open, p.Addr(), netip.Addr.Compare); i < len(open) && p.Contains(open[i]); i++ {
@@ -78,13 +67,9 @@ func (s *server) killListed(ctx context.Context, request []byte) (ended int, err
 			end[a] = true
 		}
 	}
-	var deletions [][]byte
-	for _, e := range entries {
-		if slices.ContainsFunc(e.addresses[:], func(a netip.Addr) bool { return end[a] }) {
-			deletions = append(deletions, e.deletion)
-		}
+	if len(end) > 0 {
+		ended, err = endConnections(ctx, s.flows, end)
 	}
-	ended, err = deleteConnections(ctx, s.flows, deletions)
 	return ended, errors.Join(append(failed, err)...)
 }
 
