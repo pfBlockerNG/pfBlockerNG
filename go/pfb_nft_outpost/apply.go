@@ -479,7 +479,12 @@ func (s *server) answerApply(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 			}
 		}
 	}()
+	if !s.pass.TryLock() { // an iphole job runs, within its own bound
+		s.waiting()
+		s.pass.Lock()
+	}
 	exit := s.apply(ctx, files[0], files[2], files[3])
+	s.pass.Unlock() // before the answer: Core may send an iphole job as soon as it has it
 	_ = ctrl.SetWriteDeadline(time.Now().Add(answerWait))
 	if err := json.NewEncoder(ctrl).Encode(link.Outcome{Exit: exit}); err != nil {
 		s.logf("cannot answer the apply job: %v", err)
