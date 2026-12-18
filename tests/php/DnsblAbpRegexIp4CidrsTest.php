@@ -40,7 +40,7 @@ final class DnsblAbpRegexIp4CidrsTest extends TestCase
 		}
 		if (!preg_match(
 			'/(\t+if \(\$pfb\[\'dnsbl_ip\'\] != \'Disabled\'[^\n]*\) \{\n\t+\$abp_ip = pfb_dnsbl_abp_extract_ip\(\$line\);' .
-			'.*?PfbDnsblRowKind::Abp, \$line\);\n\t+@fwrite\(\$dhandle, \$domain_data\);\n\t+continue;\n\t+\})/s',
+			'.*?PfbDnsblRowKind::Abp, \$line\);\n\t+if \(!pfb_dnsbl_concat_write_ok\(@fwrite\(\$dhandle, \$domain_data\), \$domain_data\)\) \{\n\t+\$pfb_parse_ok = FALSE;\n\t+break;\n\t+\}\n\t+continue;\n\t+\})/s',
 			$src,
 			$abp
 		)) {

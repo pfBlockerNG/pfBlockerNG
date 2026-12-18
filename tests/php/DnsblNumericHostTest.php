@@ -39,19 +39,19 @@ final class DnsblNumericHostTest extends TestCase
 		if ($src === FALSE) {
 			throw new RuntimeException('test bootstrap: failed to read pfblockerng_apply.inc');
 		}
-		if (!preg_match('/(\t+\$lite = FALSE;\n.*?@fwrite\(\$dhandle, \$domain_data\);)/s', $src, $plain)) {
+		if (!preg_match('/(\t+\$lite = FALSE;\n.*?@fwrite\(\$dhandle, \$domain_data\)[^\n]*\n[^\n]*\n[^\n]*\n\t+\})/s', $src, $plain)) {
 			throw new RuntimeException('test bootstrap: DNSBL plain-line region not found');
 		}
 		if (!preg_match(
 			'/(\t+if \(\$pfb\[\'dnsbl_ip\'\] != \'Disabled\'[^\n]*\) \{\n\t+\$abp_ip = pfb_dnsbl_abp_extract_ip\(\$line\);' .
-			'.*?PfbDnsblRowKind::Abp, \$line\);\n\t+@fwrite\(\$dhandle, \$domain_data\);\n\t+continue;\n\t+\})/s',
+			'.*?PfbDnsblRowKind::Abp, \$line\);\n\t+if \(!pfb_dnsbl_concat_write_ok\(@fwrite\(\$dhandle, \$domain_data\), \$domain_data\)\) \{\n\t+\$pfb_parse_ok = FALSE;\n\t+break;\n\t+\}\n\t+continue;\n\t+\})/s',
 			$src,
 			$abp
 		)) {
 			throw new RuntimeException('test bootstrap: DNSBL ABP-anchor region not found');
 		}
 		// The hosts-line space split runs before the plain region; start there to reach it.
-		if (!preg_match('/(\t+\/\/ Typical Host Feed format.*?@fwrite\(\$dhandle, \$domain_data\);)/s', $src, $hosts)) {
+		if (!preg_match('/(\t+\/\/ Typical Host Feed format.*?@fwrite\(\$dhandle, \$domain_data\)[^\n]*\n[^\n]*\n[^\n]*\n\t+\})/s', $src, $hosts)) {
 			throw new RuntimeException('test bootstrap: DNSBL hosts-line region not found');
 		}
 		self::$hostsRegion = "\$rev_format = FALSE;\nforeach ([0] as \$pfb_test_iter) {\n{$hosts[1]}\n}\n";
