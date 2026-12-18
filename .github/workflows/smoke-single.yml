@@ -937,7 +937,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: smoke-shard-status-${{ inputs.image_name }}-${{ inputs.pfsense_version }}-s${{ inputs.shard }}
+          name: smoke-shard-status-${{ inputs.image_name }}-${{ inputs.pfsense_version }}-s${{ inputs.shard }}${{ (inputs.concurrency_key || 'non-live') != 'non-live' && format('-{0}', inputs.concurrency_key) || '' }}
           path: smoke-diag/shard-selection-status
           if-no-files-found: ignore
           retention-days: 1
@@ -964,7 +964,8 @@ jobs:
           # wart where every leg of a fan-out run uploaded the SAME bare
           # "smoke-diagnostics" name (a green nightly produced N artifacts all
           # named identically; only the run UI's per-job grouping told them apart).
-          name: smoke-diagnostics-${{ inputs.image_name }}-${{ inputs.pfsense_version }}-s${{ inputs.shard }}
+          # A live gate adds its concurrency_key: two of them may run on one matrix row (#4840).
+          name: smoke-diagnostics-${{ inputs.image_name }}-${{ inputs.pfsense_version }}-s${{ inputs.shard }}${{ (inputs.concurrency_key || 'non-live') != 'non-live' && format('-{0}', inputs.concurrency_key) || '' }}
           path: |
             **/vm*.log
             **/screen-*.png
