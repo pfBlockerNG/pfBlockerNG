@@ -2,11 +2,11 @@
 # Feed the DISJOINT shard logs of ONE leg-version (CE shards of one dispatch); a Plus leg or a repeat log double-counts.
 # Regenerate: scripts/module-durations.sh <log>... > tests/smoke/module-durations.txt
 test_core_independent_update.py 165.66
-test_core_process_lifetime.py 91.45
+test_core_process_lifetime.py 86.20
 test_core_process_lifetime.py::test_core_process_lifetime_on_freebsd[fstat] 62.87
 test_core_process_lifetime.py::test_core_process_lifetime_on_freebsd[prescript] 8.31
 test_core_process_lifetime.py::test_core_process_lifetime_on_freebsd[runner] 5.09
-test_core_process_lifetime.py::test_core_process_lifetime_on_freebsd[starscript-ceilings] 10.00
+test_core_process_lifetime.py::test_core_process_lifetime_on_freebsd[starscript-ceilings] 4.75
 test_core_process_lifetime.py::test_core_process_lifetime_on_freebsd[update] 5.18
 test_core_scheduled_maintenance.py 0.01
 test_core_scheduled_maintenance.py::test_core_scheduled_maintenance_applies_and_retries 0.01
