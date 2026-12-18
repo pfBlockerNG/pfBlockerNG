@@ -1616,7 +1616,7 @@ Full design: ADR-39.
   `pfb_channel_install()`, parameterized by `--channel` — the SOLE client entry point —
   folds what were once two separate operations — moving the SUBSCRIPTION and moving the
   INSTALLED PACKAGE — into one idempotent run, check-then-act at every step: install/refresh the
-  boot hook; resolve THIS channel's conf through it; `pkg update -f -r <repo>`; pick the
+  boot hook; resolve THIS channel's conf through it; `pkg update -f -r <repo>` for each repository it lists; pick the
   OFFERED version by reducing `pkg rquery`'s offerings pairwise through `pkg version -t`
   (never catalogue order, issue #2393 residual — the same comparator `pkg install`
   itself uses); only once that target is proven reachable, retire every OTHER project
@@ -1638,8 +1638,8 @@ Full design: ADR-39.
   `pfb_software_is_our_build()` accepts all five project repos, so a stable/testing/edge
   subscriber keeps the Software tab, the priv `match[]` line, and the update notice.
   The update notice adds a short "What's new" list (issue #3816): when it fires for a new
-  version, the box fetches `https://pkg.pfblockerng.com/<channel>/<varver>/notes.json`
-  (published beside the catalogue by pfBlockerNG/pkg) over verified HTTPS, once per version.
+  version, the box fetches `https://pkg.pfblockerng.com/<channel>/<varver>/<arch>/notes.json`
+  (no `<arch>` where the conf lists only the general catalogue; published by pfBlockerNG/pkg) over verified HTTPS, once per version.
   It uses the file only when its `version` equals the announced one, keeps the text
   printable ASCII (the GUI, e-mail and Telegram show notices as plain text) and rebuilds the
   release or compare link itself. Anything else falls back to the one-line notice.
