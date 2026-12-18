@@ -949,7 +949,7 @@ Describe 'generate hook — a fingerprint store it cannot write gates the rewrit
     End
 End
 
-# ── Per-architecture catalogues (#4322): <base>/<channel>/<varver>/<arch> ───────
+# ── Per-architecture catalogues (#4322, #4836): <base>/<channel>/<varver>/<arch> ──
 
 Describe 'generate hook — an aarch64 box points at the aarch64 catalogue'
     setup() {
@@ -965,6 +965,7 @@ Describe 'generate hook — an aarch64 box points at the aarch64 catalogue'
       When run sh "${HOOK}" onestart
       The status should be success
       The stderr should include "regenerated"
+      The contents of file "${PFB_NIGHTLY_CONF}" should include 'url: "http://pkg.pfblockerng.com/nightly/ce-2.8"'
       The contents of file "${PFB_NIGHTLY_CONF}" should include 'url: "http://pkg.pfblockerng.com/nightly/ce-2.8/aarch64"'
     End
 End
@@ -989,45 +990,38 @@ PERARCH
       When run sh "${HOOK}" onestart
       The status should be success
       The stderr should include "regenerated"
+      The contents of file "${PFB_NIGHTLY_CONF}" should include 'url: "https://fork.example.org/pkg/nightly/ce-2.8"'
       The contents of file "${PFB_NIGHTLY_CONF}" should include 'url: "https://fork.example.org/pkg/nightly/ce-2.8/amd64"'
       The contents of file "${PFB_NIGHTLY_CONF}" should not include "ce-2.7"
     End
 End
 
-Describe 'generate hook — a machine with no Nightly catalogue leaves its Nightly conf alone'
+Describe 'generate hook — a machine without its own catalogue keeps the general one (#4836)'
     setup() {
         _um_dir="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/gen_unknownarch.XXXXXX")"
         _make_box "${_um_dir}" "pfSense" "2.8.1" "armv7"
-        printf '# stub pending\n' > "${PFB_NIGHTLY_CONF}"
     }
     cleanup() { rm -rf "${_um_dir}"; _unset_box; }
     Before 'setup'
     After  'cleanup'
 
-    It 'warns and writes nothing, exit 0'
-      When run sh "${HOOK}" onestart
-      The status should be success
-      The stderr should include "WARNING"
-      The stderr should not include "regenerated"
-      The contents of file "${PFB_NIGHTLY_CONF}" should equal '# stub pending'
+    # A repository whose catalogue does not exist fails every pkg install, so it is not listed.
+    Parameters
+      stable
+      testing
+      edge
+      nightly
     End
-End
 
-Describe 'generate hook — a release channel needs no architecture'
-    setup() {
-        _ra_dir="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/gen_releasearch.XXXXXX")"
-        _make_box "${_ra_dir}" "pfSense" "2.8.1" "armv7"
-        printf '# stub pending\n' > "${PFB_STABLE_CONF}"
-    }
-    cleanup() { rm -rf "${_ra_dir}"; _unset_box; }
-    Before 'setup'
-    After  'cleanup'
-
-    It 'points any machine at the arch-less varver catalogue, exit 0'
+    It "lists only the $1 catalogue for every CPU, exit 0"
+      _um_conf="${_um_dir}/repos/pfblockerng-$1.conf"
+      printf '# stub pending\n' > "${_um_conf}"
       When run sh "${HOOK}" onestart
       The status should be success
       The stderr should include "regenerated"
-      The contents of file "${PFB_STABLE_CONF}" should include 'url: "http://pkg.pfblockerng.com/stable/ce-2.8"'
+      The contents of file "${_um_conf}" should include "url: \"http://pkg.pfblockerng.com/$1/ce-2.8\""
+      The contents of file "${_um_conf}" should not include "pfblockerng-$1-arch"
+      The contents of file "${_um_conf}" should not include "armv7"
     End
 End
 
@@ -1065,9 +1059,9 @@ Describe 'generate hook — a foreign Nightly url names the Nightly shape'
     Before 'setup'
     After  'cleanup'
 
-    It 'warns with <varver>/<arch>, exit 0'
+    It 'warns with <varver>, exit 0'
       When run sh "${HOOK}" onestart
       The status should be success
-      The stderr should include "expected <base>/nightly/<varver>/<arch>)"
+      The stderr should include "expected <base>/nightly/<varver>)"
     End
 End
