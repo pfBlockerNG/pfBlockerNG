@@ -23,7 +23,7 @@ import (
 const (
 	eventsEvery  = time.Second      // how often waiting events are sent, and a group that cannot be read is tried again
 	copied       = 256              // the bytes of a packet the kernel copies: its headers, IPv6 extension headers included
-	receiveQueue = 8 << 20          // the socket's buffer, about 20000 packets
+	receiveQueue = 8 << 20          // the socket's buffer, room for a burst of tens of thousands of packets
 	nameKept     = 10 * time.Second // how long an interface's name stands before it is looked up again
 	maxRefused   = 100              // the prefixes without events that are logged
 )
