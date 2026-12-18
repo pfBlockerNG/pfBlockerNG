@@ -4,12 +4,13 @@
 slice 5a of #4739). Core reaches it over the job link [over a socket](core-api-protocol.md#outpost-jobs). It
 replaces each set whole, and it keeps every set's members in a file, from which the platform fills the set whenever it
 loads its own ruleset. It serves the CrowdSec bouncer's `tables` operations, the `iphole` job of a temporary IP unlock
-(issue #4835, slice 5d) and, with `--core-socket`, the `apply` job of an Update (issue #4829, slice 5c-2). The set contents are pfBlockerNG's state, never the platform's configuration.
+(issue #4835, slice 5d) and, with `--core-socket`, the `apply` job of an Update (issue #4829, slice 5c-2). With `--log-group`
+it also sends Core the packets that pfBlockerNG's rules log ([Firewall events](#firewall-events), issue #4854, slice 5f). The set contents are pfBlockerNG's state, never the platform's configuration.
 
 ## Flags
 
 ```text
-pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket PATH] [--table "inet andaru"] [--nft /usr/sbin/nft]
+pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket PATH] [--log-group N] [--table "inet andaru"] [--nft /usr/sbin/nft]
 ```
 
 | Flag | Meaning |
@@ -18,11 +19,12 @@ pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket 
 | `--core-uid UID` | The only user id admitted. Any other connection is closed unanswered, judged by the kernel's credential of the peer (`SO_PEERCRED`). |
 | `--set-dir PATH` | The folder of the set files, their lock and the apply's cursor file, an absolute path. The platform makes it, owned by the Outpost's user. |
 | `--core-socket PATH` | Core's API socket, an absolute path, from which the `apply` job fetches the sets. Without it the `apply` job is refused. Core must admit the Outpost's user id (`--allow-uid`) and let it reach the socket (`--socket-group`). |
+| `--log-group N` | The NFLOG group, 0 to 65535, whose packets are sent to Core as [firewall events](#firewall-events). It needs `--core-socket`. Without it nothing is read. |
 | `--table "FAMILY NAME"` | The nftables table that holds the sets. Default `inet andaru`. |
 | `--nft PATH` | The `nft` program, an absolute path. Default `/usr/sbin/nft`. |
 
 It exits 2 on a usage error and 1 when it cannot listen or stops listening. It needs `CAP_NET_ADMIN` for `nft` and
-nothing else; it links no module but the standard library, `golang.org/x/sys` and `github.com/zeebo/xxh3` (the xxh128 of
+the NFLOG group, and nothing else; it links no module but the standard library, `golang.org/x/sys` and `github.com/zeebo/xxh3` (the xxh128 of
 Core's resource digests, an approved module).
 
 ## Requests
@@ -174,6 +176,74 @@ one. An apply fetches its bodies before it refills, and would undo a punch made 
 runs therefore ends with 75, and an apply that starts while a job runs waits for it before it reads its cursors or fetches
 anything.
 
+## Firewall events
+
+With `--log-group N` the Outpost reads the kernel's NFLOG group `N` over netlink and sends each packet that one of
+pfBlockerNG's rules logged to Core with [FirewallEvents](core-api-protocol.md#firewallevents). It never reads the ruleset:
+the log prefix says what the rule is.
+
+### The prefix
+
+`pfB <action> <list> <side> <id>`, with one space between the words and none around them:
+
+| Word | Value |
+| ---- | ----- |
+| `action` | `block`, `permit` or `match`: what the rule does |
+| `list` | the name of the set the rule matches, as `pfB_Abuse_v4` |
+| `side` | `source` or `destination`: the packet's address that the set is matched against |
+| `id` | the platform's lasting name of the rule, the same after each load of the ruleset |
+
+`list` and `id` are printable ASCII without spaces, commas and double quotes, at most 64 characters each. The kernel keeps
+127 bytes of a prefix, so the whole prefix must fit in them. One rule for each action, here with group 5:
+
+```text
+iifname "eth0" ip saddr @pfB_Abuse_v4 log group 5 prefix "pfB block pfB_Abuse_v4 source 1770001234" drop
+oifname "eth0" ip daddr @pfB_Office_v4 log group 5 prefix "pfB permit pfB_Office_v4 destination 1770001235" accept
+iifname "eth0" ip6 saddr @pfB_Watch_v6 log group 5 prefix "pfB match pfB_Watch_v6 source 1770001236"
+```
+
+A packet whose prefix is not of this form, or whose event Core would refuse, makes no event. The Outpost logs the first such
+packet of each prefix with the reason, for at most 100 prefixes in a run.
+
+### The event
+
+- **Time:** the kernel's time of the packet. The kernel gives none for most packets the box itself sends; those get the time they are read,
+  which is up to about a second later, as the kernel collects packets before it hands them over.
+- **Interface and direction:** the interface the packet came in on, with `in`; for a packet the box itself sends, the one it
+  leaves by, with `out`. A forwarded packet is therefore always `in`, also when the rule is about where it goes. Names are looked up by index and kept for
+  10 seconds. An interface that is gone keeps its last name, or is named by its index, as `if7`.
+- **Protocol:** the IP protocol after IPv6 extension headers, by its IANA name in small letters (`tcp`, `udp`, `icmp`,
+  `icmpv6`), or its number when the Outpost has no name for it.
+- **Ports and TCP flags:** ports for TCP, UDP, UDP-Lite, SCTP and DCCP; flags in pf's letters and order, `FSRPAUEC`.
+- **Detail:** `request` or `reply` and the id of an ICMP or ICMPv6 echo; `type<N>` and `code<N>` of any other ICMP message.
+
+The kernel copies at most 256 bytes of each packet. A packet that does not show its ports there, such as a later fragment or
+one cut short, makes an event without them. One that does not show its addresses makes none.
+
+### What is lost, and when
+
+The Outpost sends at most 500 events a call, as soon as that many wait, and what waits each second. Reading never waits for
+Core. Core learns of these losses in `lost`:
+
+- **In the kernel:** packets the group's socket had no room for, because they came faster than the Outpost read them. The gaps in the kernel's sequence numbers count
+  them, so a loss is known once a later packet of the group arrives. Every packet of the group counts, also one whose
+  prefix makes no event.
+- **In the queue:** while Core is down or slow the newest 10000 events are kept beside the call under way, and the older ones dropped.
+- **In a call** that Core answers with an error other than `unavailable`, since a repeat would get the same answer.
+
+Not counted: packets logged while no reader holds the group (the Outpost does not run, or tries again to bind it), and what
+the Outpost holds when it stops.
+
+A group that cannot be read, because another process holds it or the Outpost lacks the right, is logged once until that
+changes and tried again each second. The jobs go on.
+
+### What the platform must give
+
+- A group that only pfBlockerNG's rules log to and no other process reads: the kernel gives a group to one reader.
+- Rules with the prefix above. Leave out `snaplen`, or set it to at least 256: a smaller one cuts the headers.
+- `CAP_NET_ADMIN`, `AF_NETLINK` sockets in the unit's sandbox, and the kernel module `nfnetlink_log`.
+- Core started with `--firewall-events`. Without it Core answers `unavailable`, and the Outpost keeps the newest events and tries again.
+
 ## Set files
 
 - **Path:** `<set-dir>/<set>`, one per set the platform declares: `crowdsec_v4`, `crowdsec_v6`, and the `pfB_*` sets the
@@ -220,7 +290,7 @@ read-only, so the platform can take it the same way whoever created it.
 ## Tests and measurements
 
 The unit tests in `go/pfb_nft_outpost` run unprivileged, with a fake `nft` and, for the apply job, a fake Core API. `TestLiveNftables` runs the Outpost against
-the kernel's nftables in a network namespace of its own (the test binary runs itself again under `unshare -n`); it skips,
+the kernel's nftables and NFLOG in a network namespace of its own (the test binary runs itself again under `unshare -n`); it skips,
 saying why, without root, `nft`, `unshare`, or the right to make a network namespace.
 
 `go/pfb_nft_outpost/bench_refill.sh` measures one refill of a 1,000,000-address set and `nft`'s peak memory. It is no

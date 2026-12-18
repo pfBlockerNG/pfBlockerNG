@@ -1361,12 +1361,12 @@ An event (`go/internal/firewall`) names no file and no log format:
 
 | Field | Value |
 |---|---|
-| `time` | RFC 3339; the log's own time of the packet, or the time the line was read if that one is unreadable |
-| `rule` | `id`, the rule's lasting number; `list`, the address list it matches (`pfB_<name>_v4` or `_v6`, or the CrowdSec bouncer's `crowdsec_v4` or `crowdsec_v6`); `side`, the packet's address the list is matched against, `source` or `destination` |
+| `time` | RFC 3339; the log's own time of the packet, or the time it was read if the log has none that can be read |
+| `rule` | `id`, the platform's lasting number or name of the rule; `list`, the address list it matches (`pfB_<name>_v4` or `_v6`, or the CrowdSec bouncer's `crowdsec_v4` or `crowdsec_v6`); `side`, the packet's address the list is matched against, `source` or `destination` |
 | `action` | `block`, `permit` or `match` |
 | `interface` | the platform's device name, as `em0` |
 | `direction` | `in` or `out`, as the interface saw the packet |
-| `protocol` | `number`, and `name` as the firewall writes it (pfSense: `tcp` for IPv4, `TCP` for IPv6) |
+| `protocol` | `number`, and `name` as the firewall writes it (pfSense: `tcp` for IPv4, `TCP` for IPv6; nftables: `tcp` for both) |
 | `source`, `destination` | the addresses, both of one family |
 | `ports` | `source` and `destination`; left out when the log shows none |
 | `tcpFlags` | TCP only: the flags' letters, as `SA` |
@@ -1375,7 +1375,11 @@ An event (`go/internal/firewall`) names no file and no log format:
 Every text is printable ASCII without spaces, commas and double quotes, at most 64 characters. An interface's name, the box's own networks and its
 clients' names are platform facts and not part of an event.
 
-On pfSense the sender is the Outpost, started with `--filter-log <path>` (`go/pfb_outpost/filterlog.go`). The Outpost:
+The sender is the platform's Outpost. Both Outposts queue, batch and repeat in the same way (`go/internal/eventsend`; **Sends** and
+**While Core is down or slow** below). The [nftables Outpost](nft-outpost.md#firewall-events), started with `--log-group <N>`, reads the
+packets its platform's rules log to an NFLOG group, learns the rule from the log prefix, and counts the kernel's losses in `lost` too.
+
+On pfSense the Outpost is started with `--filter-log <path>` (`go/pfb_outpost/filterlog.go`). It:
 
 - **Follows the log** from the end it has when the Outpost starts, looking every second, or as soon as a slower look or call ends. After a rotation it reads the old file on until
   syslogd has written to the new one. A log that appears later, or was emptied, is read from its start. It starts no `tail` or `clog`.
