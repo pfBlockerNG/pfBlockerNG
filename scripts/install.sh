@@ -574,18 +574,20 @@ pfb_channel_install() {
     fi
     # The marker alone is not enough — and neither is the expected prefix appearing
     # ANYWHERE in the candidate: extraction and validation are ONE operation. The
-    # candidate must carry EXACTLY ONE url key, and that line must be canonically
-    # formed — `url: "<value>",` and nothing else — or the run stops before the
-    # probe. Otherwise a quote or newline smuggled through PFB_BASE_URL makes the
+    # candidate must carry one url key, or two on a box whose architecture has a
+    # catalogue of its own (issue #4836), and each line must be canonically formed —
+    # `url: "<value>",` and nothing else — or the run stops before the probe. Otherwise a quote or newline smuggled through PFB_BASE_URL makes the
     # probe fetch a truncated/foreign URL, and a commented or extra url line could
     # satisfy a grep-anywhere check while the real value points elsewhere.
     _url_keys="$(grep -c '^[[:space:]]*url[[:space:]]*:' "${_candidate}" 2>/dev/null || true)"
     case "${_url_keys}" in '' | *[!0-9]*) _url_keys=0 ;; esac
-    _url_wellformed="$(sed -n 's/^[[:space:]]*url:[[:space:]]*"\([^"]*\)",[[:space:]]*$/\1/p' "${_candidate}" 2>/dev/null | grep -c . || true)"
+    _urls="$(sed -n 's/^[[:space:]]*url:[[:space:]]*"\([^"]*\)",[[:space:]]*$/\1/p' "${_candidate}" 2>/dev/null)"
+    _url_wellformed="$(printf '%s\n' "${_urls}" | grep -c . || true)"
     case "${_url_wellformed}" in '' | *[!0-9]*) _url_wellformed=0 ;; esac
-    _catalog_url="$(sed -n 's/^[[:space:]]*url:[[:space:]]*"\([^"]*\)",[[:space:]]*$/\1/p' "${_candidate}" 2>/dev/null | head -n 1)"
-    [ "${_url_keys}" -eq 1 ] && [ "${_url_wellformed}" -eq 1 ] || {
-        die 4 "$(printf 'the candidate conf does not carry exactly one canonical quoted url key (found %s url key line(s), %s well-formed) — refusing to probe or activate' \
+    _catalog_url="$(printf '%s\n' "${_urls}" | sed -n 1p)"
+    _arch_url="$(printf '%s\n' "${_urls}" | sed -n 2p)"
+    { [ "${_url_keys}" -eq 1 ] || [ "${_url_keys}" -eq 2 ]; } && [ "${_url_wellformed}" -eq "${_url_keys}" ] || {
+        die 4 "$(printf 'the candidate conf does not carry one or two canonical quoted url keys (found %s url key line(s), %s well-formed) — refusing to probe or activate' \
             "${_url_keys}" "${_url_wellformed}")"
     }
     # The extracted VALUE itself must be the URL this run drove the hook to write —
@@ -598,21 +600,19 @@ pfb_channel_install() {
     esac
     # The value must be plain catalogue coordinates: no control characters (a
     # double quote is already impossible in the extracted value) and exactly the
-    # <varver> path segment after the channel, plus /<arch> on Nightly (one Nightly
-    # catalogue per architecture, #4322).
+    # <varver> path segment after the channel. The second url, when there is one, is
+    # the first plus an architecture.
     if printf '%s' "${_catalog_url}" | grep -q '[[:cntrl:]]'; then
         die 4 "the candidate conf's url value carries control characters — refusing to probe or activate"
     fi
     _catalog_leaf="${_catalog_url#"${PFB_BASE_URL%/}/${PFB_CHANNEL}/"}"
-    case "${PFB_CHANNEL}:${_catalog_leaf}" in
-        nightly:?*/?*) case "${_catalog_leaf}" in */*/*) _catalog_leaf='' ;; esac ;;
-        nightly:* | *:*/* | *:) _catalog_leaf='' ;;
+    case "${_catalog_leaf}" in
+        '' | */*) die 4 "the candidate conf's url value is not <base>/<channel>/<varver> ('${_catalog_url}') — refusing to probe or activate" ;;
     esac
-    if [ -z "${_catalog_leaf}" ]; then
-        _catalog_shape='<varver>'
-        [ "${PFB_CHANNEL}" != 'nightly' ] || _catalog_shape='<varver>/<arch>'
-        die 4 "the candidate conf's url value is not <base>/<channel>/${_catalog_shape} ('${_catalog_url}') — refusing to probe or activate"
-    fi
+    case "${_arch_url}" in
+        '' | "${_catalog_url}/amd64" | "${_catalog_url}/aarch64") ;;
+        *) die 4 "the candidate conf's second url value is not ${_catalog_url}/<arch> ('${_arch_url}') — refusing to probe or activate" ;;
+    esac
     # The URL must be byte-identical to what pkg(8) reads back out of the activated
     # conf: UCL — pkg's conf grammar — expands `$IDENT`/`${...}` references and a
     # backslash escapes the next character, so a url value carrying either would
@@ -621,19 +621,22 @@ pfb_channel_install() {
     if printf '%s' "${_catalog_url}" | grep -Eq '\\|\$[[:alnum:]_{]'; then
         die 4 "the candidate conf's url value carries UCL-transforming syntax (a backslash or a \$IDENT/\${...} reference) — the probe would not fetch what pkg resolves; refusing to probe or activate"
     fi
-    # 3b. Probe the catalogue BEFORE activating anything (issue #2926): the URL the
+    # 3b. Probe the catalogues BEFORE activating anything (issue #2926): every URL the
     #    candidate names must actually serve a catalogue, so <url>/meta.conf has to
-    #    answer. timeout(1) owns the hard wall-clock cap; fetch's `-T` remains the
+    #    answer — pkg installs nothing while one listed catalogue is missing. timeout(1) owns the hard wall-clock cap; fetch's `-T` remains the
     #    per-operation stall cap. The body is discarded, and `-A` prevents the
     #    redirected-not-found behavior that option exists to reject.
     #    On failure NOTHING is activated: no pkg call is made, a fresh box keeps no
     #    conf, and an existing conf — never touched by this run — survives
     #    byte-identical.
-    printf '==> Probing %s/meta.conf\n' "${_catalog_url%/}"
-    if ! "${TIMEOUT_BIN}" -k 5 30 "${FETCH_BIN}" -q -A -o /dev/null -T 30 "${_catalog_url%/}/meta.conf" </dev/null; then
-        die 4 "$(printf '%s/meta.conf is unreachable — not activating the %s repository conf. Inspect the catalogue: %s' \
-            "${_catalog_url%/}" "${REPO_NAME}" "${_catalog_url%/}/meta.conf")"
-    fi
+    for _probe_url in "${_catalog_url}" "${_arch_url}"; do
+        [ -n "${_probe_url}" ] || continue
+        printf '==> Probing %s/meta.conf\n' "${_probe_url}"
+        if ! "${TIMEOUT_BIN}" -k 5 30 "${FETCH_BIN}" -q -A -o /dev/null -T 30 "${_probe_url}/meta.conf" </dev/null; then
+            die 4 "$(printf '%s/meta.conf is unreachable — not activating the %s repository conf. Inspect the catalogue: %s' \
+                "${_probe_url}" "${REPO_NAME}" "${_probe_url}/meta.conf")"
+        fi
+    done
 
     # 3c. Activation, only after the probe proved the catalogue. A pre-existing conf
     #    is replaced by the freshly generated bytes (exactly what the hook's old
@@ -732,19 +735,23 @@ pfb_channel_install() {
     printf '==> Conf resolved:\n'
     sed -n 's/^[[:space:]]*url:[[:space:]]*/    url: /p' "${CONF_PATH}"
 
-    # 4. Refresh THIS repo's catalog only (a stale/unpublished peer must not veto the
-    #    switch — issue #2384).
-    printf '==> pkg update -f -r %s (refreshing the pfBlockerNG catalog)\n' "${REPO_NAME}"
-    _pkg update -f -r "${REPO_NAME}" || {
+    # 4. Refresh THIS channel's catalogs only (a stale/unpublished peer must not veto
+    #    the switch — issue #2384).
+    _repos="-r ${REPO_NAME}"
+    [ -z "${_arch_url}" ] || _repos="${_repos} -r ${REPO_NAME}-arch"
+    printf '==> pkg update -f %s (refreshing the pfBlockerNG catalog)\n' "${_repos}"
+    # shellcheck disable=SC2086  # the repository options
+    _pkg update -f ${_repos} || {
         _remove_created_conf
-        pfb_pkg_die 4 "$(printf '%s update -f -r %s failed — the catalog was not refreshed. Repo '\''%s'\'' is unreachable or serving an unreadable catalog. Inspect with: %s -d update -r %s' \
-            "${PKG_BIN}" "${REPO_NAME}" "${REPO_NAME}" "${PKG_BIN}" "${REPO_NAME}")"
+        pfb_pkg_die 4 "$(printf '%s update -f %s failed — the catalog was not refreshed. Repo '\''%s'\'' is unreachable or serving an unreadable catalog. Inspect with: %s -d update %s' \
+            "${PKG_BIN}" "${_repos}" "${REPO_NAME}" "${PKG_BIN}" "${_repos}")"
     }
 
     # 5. Pick the newest offered version with the SAME comparator pkg install itself
     #    resolves by (issue #2393) — rquery order is catalogue order, not version order.
     OFFERED=""
-    for _offered in $(_pkg rquery -r "${REPO_NAME}" '%v' "${CANONICAL_PKG}" 2>/dev/null || true); do
+    # shellcheck disable=SC2086  # the repository options
+    for _offered in $(_pkg rquery ${_repos} '%v' "${CANONICAL_PKG}" 2>/dev/null || true); do
         if [ -z "${OFFERED}" ]; then
             OFFERED="${_offered}"
             continue
@@ -806,9 +813,9 @@ pfb_channel_install() {
     _canon_ver="$(_pkg query '%v' "${CANONICAL_PKG}" 2>/dev/null || true)"
     _canon_repo="$(_pkg query '%R' "${CANONICAL_PKG}" 2>/dev/null || true)"
 
-    if [ -n "${_canon_ver}" ] && [ "${_canon_repo}" = "${REPO_NAME}" ] && [ "${_canon_ver}" = "${OFFERED}" ]; then
+    if [ -n "${_canon_ver}" ] && [ "${_canon_repo%-arch}" = "${REPO_NAME}" ] && [ "${_canon_ver}" = "${OFFERED}" ]; then
         # 9b. Already converged — no pkg mutation.
-        printf '==> Already up to date: %s-%s (repo %s) — nothing to do.\n' "${CANONICAL_PKG}" "${_canon_ver}" "${REPO_NAME}"
+        printf '==> Already up to date: %s-%s (repo %s) — nothing to do.\n' "${CANONICAL_PKG}" "${_canon_ver}" "${_canon_repo}"
     elif [ -n "${_canon_ver}" ]; then
         # 9c. Canonical installed from another repo, or another version of this repo —
         #     a forced reinstall (ordinary `pkg upgrade` refuses a same-or-older version;
@@ -844,7 +851,7 @@ pfb_channel_install() {
         die 6 "$(printf 'expected exactly %s installed, found:\n%s' "${CANONICAL_PKG}" "${_final_names:-(none)}")"
 
     _final_repo="$(_pkg query '%R' "${CANONICAL_PKG}" 2>/dev/null || true)"
-    [ "${_final_repo}" = "${REPO_NAME}" ] ||
+    [ "${_final_repo%-arch}" = "${REPO_NAME}" ] ||
         die 6 "${CANONICAL_PKG} reports repo '${_final_repo:-unknown}', expected '${REPO_NAME}'"
 
     _final_ver="$(_pkg query '%v' "${CANONICAL_PKG}" 2>/dev/null || true)"
