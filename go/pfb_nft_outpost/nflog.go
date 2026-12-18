@@ -10,8 +10,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -21,19 +19,11 @@ import (
 )
 
 const (
-	eventsEvery  = time.Second      // how often waiting events are sent, and a group that cannot be read is tried again
-	copied       = 256              // the bytes of a packet the kernel copies: room for its headers, with about 200 bytes of IPv6 extension headers
-	receiveQueue = 8 << 20          // the socket's buffer, room for a burst of tens of thousands of packets
-	nameKept     = 10 * time.Second // how long an interface's name stands before it is looked up again
-	maxRefused   = 100              // the prefixes without events that are logged
+	eventsEvery = time.Second      // how often waiting events are sent, and a group that cannot be read is tried again
+	copied      = 256              // the bytes of a packet the kernel copies: room for its headers, with about 200 bytes of IPv6 extension headers
+	nameKept    = 10 * time.Second // how long an interface's name stands before it is looked up again
+	maxRefused  = 100              // the prefixes without events that are logged
 )
-
-// source gives out the messages of one NFLOG group.
-type source interface {
-	// Read reads one datagram of messages; kernel: the kernel sent it.
-	Read(b []byte) (n int, kernel bool, err error)
-	Close() error // ends a Read too
-}
 
 // nflog sends the packets that pfBlockerNG's rules log to an NFLOG group to Core as firewall events (#4854). One goroutine reads
 // the group into the queue and another empties it, so reading never waits for Core.
@@ -157,14 +147,15 @@ func (l *nflog) read(ctx context.Context) error {
 // messages takes a datagram's messages: packets, and the kernel's answer to the bind, which is the error when it refused.
 func (l *nflog) messages(b []byte, next *uint32) error {
 	for len(b) >= unix.SizeofNlMsghdr {
-		size := int(int32(binary.NativeEndian.Uint32(b)))
-		if size < unix.SizeofNlMsghdr || size > len(b) {
+		m, rest, ok := nextMessage(b)
+		if !ok {
 			return nil
 		}
-		body := b[unix.SizeofNlMsghdr:size]
-		switch kind := binary.NativeEndian.Uint16(b[4:]); {
-		case kind == unix.NLMSG_ERROR && len(body) >= 4:
-			switch errno := unix.Errno(-int32(binary.NativeEndian.Uint32(body))); errno {
+		b = rest
+		errno, answered := m.errno()
+		switch {
+		case m.kind == unix.NLMSG_ERROR && answered:
+			switch errno {
 			case 0:
 				l.reading.Outcome(nil)
 			case unix.EPERM: // the kernel has the one answer for both
@@ -172,8 +163,8 @@ func (l *nflog) messages(b []byte, next *uint32) error {
 			default:
 				return errno
 			}
-		case kind == unix.NFNL_SUBSYS_ULOG<<8|nfulnlMsgPacket && len(body) >= sizeofNfgenmsg:
-			p := readLogged(body[sizeofNfgenmsg:])
+		case m.kind == unix.NFNL_SUBSYS_ULOG<<8|nfulnlMsgPacket && len(m.body) >= sizeofNfgenmsg:
+			p := readLogged(m.body[sizeofNfgenmsg:])
 			if p.numbered {
 				if gap := p.seq - *next; gap < 1<<31 { // numbers wrap; one that went back tells of no loss
 					l.queue.Lose(int(gap))
@@ -182,7 +173,6 @@ func (l *nflog) messages(b []byte, next *uint32) error {
 			}
 			l.packet(p)
 		}
-		b = b[min(len(b), aligned(size)):]
 	}
 	return nil
 }
@@ -254,61 +244,23 @@ func interfaceName(index int) (string, error) {
 	return i.Name, nil
 }
 
-// groupSocket is the netlink socket an NFLOG group is bound to.
-type groupSocket struct {
-	*os.File
-	raw syscall.RawConn
-}
-
 // openGroup asks the kernel for the packets of group. The kernel's answer comes with the packets (messages).
 func openGroup(group uint16) (source, error) {
-	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, unix.NETLINK_NETFILTER)
+	s, err := openNetfilter()
 	if err != nil {
-		return nil, fmt.Errorf("a netlink socket: %w", err)
-	}
-	f := os.NewFile(uintptr(fd), "nflog")
-	if unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUFFORCE, receiveQueue) != nil {
-		_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, receiveQueue) // a container's root may not pass rmem_max
-	}
-	raw, err := f.SyscallConn()
-	if err == nil {
-		err = unix.Sendto(fd, bindMessage(group), 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK})
-	}
-	if err != nil {
-		_ = f.Close()
 		return nil, err
 	}
-	return groupSocket{f, raw}, nil
-}
-
-func (s groupSocket) Read(b []byte) (n int, kernel bool, err error) {
-	waited := s.raw.Read(func(fd uintptr) bool {
-		var from unix.Sockaddr
-		n, from, err = unix.Recvfrom(int(fd), b, 0)
-		sender, ok := from.(*unix.SockaddrNetlink)
-		kernel = ok && sender.Pid == 0
-		return err != unix.EAGAIN
-	})
-	if waited != nil {
-		return 0, false, waited
+	if _, err := s.Write(bindMessage(group)); err != nil {
+		_ = s.Close()
+		return nil, err
 	}
-	return n, kernel, err
+	return s, nil
 }
 
 // bindMessage binds group to the socket that sends it, with packets copied up to copied bytes and numbered.
 func bindMessage(group uint16) []byte {
-	attribute := func(b []byte, kind uint16, value ...byte) []byte {
-		b = binary.NativeEndian.AppendUint16(b, uint16(sizeofNlattr+len(value)))
-		b = append(binary.NativeEndian.AppendUint16(b, kind), value...)
-		return append(b, make([]byte, aligned(len(b))-len(b))...)
-	}
-	b := make([]byte, unix.SizeofNlMsghdr, 64)
-	b = binary.BigEndian.AppendUint16(append(b, unix.AF_UNSPEC, unix.NFNETLINK_V0), group)
-	b = attribute(b, nfulaCfgCmd, nfulnlCfgCmdBind)
-	b = attribute(b, nfulaCfgMode, append(binary.BigEndian.AppendUint32(nil, copied), nfulnlCopyPacket, 0)...)
-	b = attribute(b, nfulaCfgFlags, 0, nfulnlCfgFSeq)
-	binary.NativeEndian.PutUint32(b, uint32(len(b)))
-	binary.NativeEndian.PutUint16(b[4:], unix.NFNL_SUBSYS_ULOG<<8|nfulnlMsgConfig)
-	binary.NativeEndian.PutUint16(b[6:], unix.NLM_F_REQUEST|unix.NLM_F_ACK)
-	return b
+	b := netfilterRequest(unix.NFNL_SUBSYS_ULOG<<8|nfulnlMsgConfig, unix.NLM_F_ACK, unix.AF_UNSPEC, group)
+	b = appendAttribute(b, nfulaCfgCmd, nfulnlCfgCmdBind)
+	b = appendAttribute(b, nfulaCfgMode, append(binary.BigEndian.AppendUint32(nil, copied), nfulnlCopyPacket, 0)...)
+	return appendAttribute(b, nfulaCfgFlags, 0, nfulnlCfgFSeq)
 }

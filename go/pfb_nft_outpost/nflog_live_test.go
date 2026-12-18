@@ -68,7 +68,7 @@ func liveEvents(t *testing.T, nftPath string) {
 	l.open = func(group uint16) (source, error) {
 		src, err := openGroup(group) // the kernel binds the group before the send of the request returns
 		if err == nil {
-			err = src.(groupSocket).raw.Control(func(fd uintptr) { reader, _ = unix.Getsockname(int(fd)) })
+			err = src.(netfilterSocket).raw.Control(func(fd uintptr) { reader, _ = unix.Getsockname(int(fd)) })
 		}
 		firstOutcome(bound, err)
 		return src, err
@@ -133,7 +133,7 @@ func liveEvents(t *testing.T, nftPath string) {
 	held.open = func(group uint16) (source, error) {
 		src, err := openGroup(group)
 		if err == nil {
-			err = src.(groupSocket).raw.Control(func(fd uintptr) { _ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RCVBUF, 1) })
+			err = src.(netfilterSocket).raw.Control(func(fd uintptr) { _ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RCVBUF, 1) })
 		}
 		firstOutcome(bound, err)
 		return heldSource{src, release}, err
