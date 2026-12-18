@@ -167,7 +167,8 @@ body and replaces the set.
 
 Jobs run one at a time, in arrival order, so a `restore` never runs before the `punch` it undoes. A hang-up does not stop
 one. An apply fetches its bodies before it refills, and would undo a punch made in between: a job that comes while an apply
-runs therefore ends with 75, and an apply that starts while a job runs waits for it before it reads or fetches anything.
+runs therefore ends with 75, and an apply that starts while a job runs waits for it, also when Core's TERM comes, before it
+reads its cursors or fetches anything.
 
 ## Set files
 
