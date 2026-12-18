@@ -485,6 +485,17 @@ if ($_POST && isset($_POST['save'])) {
 		}
 	}
 
+	// Rowhelper field names become config path segments in the persist loop.
+	// Keep only the columns this tab renders, on a canonical numeric row.
+	$pfb_row_columns = ($gtype == 'dnsbl') ? 'format|state|url|header|action' : 'format|state|url|header';
+	foreach (array_keys($_POST) as $pfb_post_key) {
+		if (str_contains((string) $pfb_post_key, '-') &&
+		    !preg_match('/^(?:' . $pfb_row_columns . ')-(?:0|[1-9]\d*)$/D', (string) $pfb_post_key)) {
+			$input_errors[] = gettext('Invalid field submitted:') . ' ' . htmlspecialchars((string) $pfb_post_key);
+			unset($_POST[$pfb_post_key]);
+		}
+	}
+
 	// issue #1723: sanitize at ingestion -- first step, before any evaluation
 	// (trims stray whitespace that would otherwise false-trip the \W reject
 	// below; strips control chars).
