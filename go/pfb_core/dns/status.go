@@ -92,11 +92,9 @@ func (c *statusView) status() (*AppliedStatus, error) {
 		Listeners: []statusListener{}, NameAnswers: map[string]statusNameAnswers{},
 		DDR: c.ddr != nil, Advertisements: map[string]statusAdvertisement{}, Degraded: c.degraded(),
 	}
-	if c.g != nil {
-		if r := c.g.router.Load(); r != nil {
-			cs := r.CacheStats()
-			s.Cache = &cs
-		}
+	if r := c.g.router.Load(); r != nil {
+		cs := r.CacheStats()
+		s.Cache = &cs
 	}
 	locals := map[netip.Addr]struct{}{}
 	if c.names != nil {

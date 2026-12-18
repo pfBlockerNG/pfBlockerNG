@@ -136,11 +136,35 @@ final class PfbDnsStatusCacheRowTest extends TestCase
 		}
 	}
 
-	public function testDnsStatusPageRefreshMovesClearCacheIntoCacheRow(): void
+	public function testPfbDnsStatusForwardsAppliedCacheStats(): void
 	{
-		$page = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dns_status.php');
+		$savedConfig = $GLOBALS['config'] ?? NULL;
+		try {
+			$GLOBALS['pfb']['enable'] = PfbToggle::On;
+			$GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
+			$GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
+			$GLOBALS['pfb']['dnsbl'] = PfbToggle::Off;
+			$GLOBALS['config']['installedpackages']['pfblockerngdns']['config'][0]['pfb_dns_mode'] = 'unbound';
+			$GLOBALS['pfb_test_core_call'] = static fn (): array => [
+				'status' => 200,
+				'body'   => [
+					'instance'   => str_repeat('a', 32),
+					'generation' => 1,
+					'outcome'    => ['state' => 'serving', 'generation' => 1],
+					'status'     => self::baseAppliedPayload() + ['cache' => ['entries' => 17, 'max' => 10000]],
+					'dnsbl'      => NULL,
+				],
+				'error'  => NULL,
+			];
 
-		$this->assertStringContainsString("#pfb-dns-status-cache td", $page, 'AJAX refresh must move #pfb-dns-clear-cache into #pfb-dns-status-cache td');
-		$this->assertStringContainsString("#pfb-dns-status-cache", $page, 'AJAX refresh validates the Cache row');
+			$status = pfb_dns_status();
+			$this->assertSame(['entries' => 17, 'max' => 10000], $status['cache']);
+		} finally {
+			if ($savedConfig === NULL) {
+				unset($GLOBALS['config']);
+			} else {
+				$GLOBALS['config'] = $savedConfig;
+			}
+		}
 	}
 }

@@ -14136,9 +14136,11 @@ function pfb_dns_status_panel(array $status, string $cache_action = ''): string 
 		$degraded .= '<tr id="pfb-dns-status-degraded-' . htmlspecialchars($row['part']) . '"><th>Degraded</th><td>' . htmlspecialchars(pfb_dns_proxy_degraded_text($row)) . '</td></tr>';
 	}
 	$cache = $status['cache'] ?? NULL;
-	$cache_text = is_array($cache)
-	    ? ($cache['max'] > 0 ? number_format($cache['entries']) . ' / ' . number_format($cache['max']) : 'Disabled')
-	    : (!empty($status['active']) ? 'Unavailable' : 'Not in use');
+	if (is_array($cache)) {
+		$cache_text = $cache['max'] > 0 ? number_format($cache['entries']) . ' / ' . number_format($cache['max']) : 'Disabled';
+	} else {
+		$cache_text = !empty($status['active']) ? 'Unavailable' : 'Not in use';
+	}
 	$html = $section('pfb-dns-status-overview', 'pfB-DNS Status', '<table class="table table-condensed"><tr id="pfb-dns-status-service"><th>Service</th><td>'
 	    . htmlspecialchars($status['service']) . '</td></tr>' . $degraded . $toggle('pfbdns', 'pfB-DNS', $status['active']) . $toggle('dnsbl', 'DNSBL', $status['dnsbl'])
 	    . '<tr id="pfb-dns-status-name"><th>DNS Name</th><td>' . htmlspecialchars($status['name'] === NULL ? 'Unavailable' : ($status['name'] === '' ? 'None' : $status['name'])) . '</td></tr>'
