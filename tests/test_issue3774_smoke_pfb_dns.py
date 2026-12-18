@@ -731,17 +731,35 @@ def test_restoring_the_safesearch_list_puts_the_saved_copy_back_and_safesearch_a
     ], events
 
 
-def _update_views(monkeypatch: pytest.MonkeyPatch, views: list[dict[str, object]]) -> list[dict[str, object]]:
-    """Serve ``views`` as Core's successive ``GetUpdate`` bodies (the last one repeats); returns the ones served."""
+def _serve_core(
+    monkeypatch: pytest.MonkeyPatch, replies: list[tuple[dict[str, object], dict[str, object] | None]]
+) -> list[dict[str, object]]:
+    """Answer each guest process that asks ``GetUpdate`` with the next of ``replies``, ``GetDNSStatus`` (``None``: 503)
+    with the same one (the last repeats); returns the ``GetUpdate`` bodies served."""
     served: list[dict[str, object]] = []
+    dns: dict[str, object] | None = None
 
-    def view(_vm: object, after: str | None = None) -> dict[str, object]:
-        served.append(views[min(len(served), len(views) - 1)])
-        return served[-1]
+    def core_calls(_vm: object, calls: list[tuple[str, object]], **_kw: object) -> list[dict[str, object]]:
+        nonlocal dns
+        out: list[dict[str, object]] = []
+        for method, _params in calls:
+            if method == "GetUpdate":
+                view, dns = replies[min(len(served), len(replies) - 1)]
+                served.append(view)
+                out.append({"status": 200, "body": view, "error": None})
+            else:
+                assert method == "GetDNSStatus", method
+                assert served, "GetDNSStatus was read before GetUpdate: its answer can be older than the Update's end"
+                out.append({"status": 503 if dns is None else 200, "body": dns, "error": None})
+        return out
 
-    monkeypatch.setattr(helpers, "core_update_view", view)
+    monkeypatch.setattr(helpers, "core_calls", core_calls)
     monkeypatch.setattr(helpers.time, "sleep", lambda _s: None)
     return served
+
+
+def _dns(snapshot: str | None, state: str = "serving", ledger: list[dict[str, str]] | None = None) -> dict[str, object]:
+    return {"outcome": {"state": state}, "snapshot": snapshot, "dnsbl": {"ledger": ledger or []}}
 
 
 OLD_UPDATE = {"trigger": "manual", "startedAt": 1, "finishedAt": 2, "result": "success"}
@@ -752,14 +770,15 @@ NEW_DONE = {**NEW_RUNNING, "finishedAt": 4, "result": "success"}
 def test_the_swap_wait_returns_once_core_finished_an_update_other_than_the_one_captured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Core's pfB-DNS loads the snapshot before GetUpdate stops reporting its Update running (#4303)."""
-    served = _update_views(
+    """The snapshot served before the new Update ends is the old one, so its ``served`` ends no wait."""
+    old: tuple[dict[str, object], dict[str, object]] = ({"running": False, "update": OLD_UPDATE}, _dns("served"))
+    served = _serve_core(
         monkeypatch,
         [
-            {"running": False, "update": OLD_UPDATE},
-            {"running": False, "update": OLD_UPDATE},
-            {"running": True, "update": NEW_RUNNING},
-            {"running": False, "update": NEW_DONE},
+            old,
+            old,
+            ({"running": True, "update": NEW_RUNNING}, _dns("served")),
+            ({"running": False, "update": NEW_DONE}, _dns("served")),
         ],
     )
     since = helpers.pfb_dns_applied(object())  # type: ignore[arg-type]
@@ -770,12 +789,55 @@ def test_the_swap_wait_returns_once_core_finished_an_update_other_than_the_one_c
     assert len(served) == 4
 
 
+@pytest.mark.parametrize(
+    "pending",
+    [_dns("loading"), _dns("loading", "starting"), _dns(None, "starting"), None],
+    ids=["load pending", "load pending in a start", "starting", "no status"],
+)
+def test_the_swap_wait_outlasts_the_end_of_the_update_until_its_snapshot_is_served(
+    monkeypatch: pytest.MonkeyPatch, pending: dict[str, object] | None
+) -> None:
+    """Core reports the Update finished while pfB-DNS still has to load its snapshot (#4850)."""
+    done: dict[str, object] = {"running": False, "update": NEW_DONE}
+    served = _serve_core(monkeypatch, [(done, pending), (done, pending), (done, _dns("served"))])
+
+    helpers.wait_pfb_dns_swap(object(), since=None, timeout=30.0)  # type: ignore[arg-type]
+
+    assert len(served) == 3, f"returned after {len(served)} reads, want 3: the third is the first that shows it served"
+
+
+def test_the_swap_wait_returns_when_pfb_dns_serves_no_dnsbl(monkeypatch: pytest.MonkeyPatch) -> None:
+    served = _serve_core(monkeypatch, [({"running": False, "update": NEW_DONE}, _dns(None, "stopped"))])
+
+    helpers.wait_pfb_dns_swap(object(), since=None, timeout=30.0)  # type: ignore[arg-type]
+
+    assert len(served) == 1
+
+
+def test_the_swap_wait_raises_at_once_with_the_reason_when_the_snapshot_did_not_load(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ledger = [{"facility": "dnsbl", "stage": "parse", "message": "version 1, want 9"}]
+    served = _serve_core(monkeypatch, [({"running": False, "update": NEW_DONE}, _dns("failed", ledger=ledger))])
+
+    with pytest.raises(RuntimeError, match="did not load.*version 1, want 9"):
+        helpers.wait_pfb_dns_swap(object(), since=None, timeout=30.0)  # type: ignore[arg-type]
+
+    assert len(served) == 1
+
+
 def test_the_swap_wait_without_a_capture_takes_any_finished_update_and_times_out_on_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _update_views(monkeypatch, [{"running": False, "update": OLD_UPDATE}])
+    _serve_core(monkeypatch, [({"running": False, "update": OLD_UPDATE}, _dns("served"))])
     helpers.wait_pfb_dns_swap(object(), since=None, timeout=30.0)  # type: ignore[arg-type]
 
-    _update_views(monkeypatch, [{"running": True, "update": NEW_RUNNING}])
+    _serve_core(monkeypatch, [({"running": True, "update": NEW_RUNNING}, _dns("served"))])
     with pytest.raises(RuntimeError, match="finished no Update"):
+        helpers.wait_pfb_dns_swap(object(), since=None, timeout=0.01)  # type: ignore[arg-type]
+
+
+def test_the_swap_wait_times_out_naming_the_load_that_never_ended(monkeypatch: pytest.MonkeyPatch) -> None:
+    _serve_core(monkeypatch, [({"running": False, "update": NEW_DONE}, _dns("loading"))])
+    with pytest.raises(RuntimeError, match="timed out.*snapshot.*loading"):
         helpers.wait_pfb_dns_swap(object(), since=None, timeout=0.01)  # type: ignore[arg-type]

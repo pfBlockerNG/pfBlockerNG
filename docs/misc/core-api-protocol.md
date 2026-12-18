@@ -163,7 +163,7 @@ it binds no SPOA listener. It asks no Outpost for the platform document.
 | `SettingsChanged` | optional `pendingApply` (issue #4599) | what `GetSettings` answers: Core read its backend again, and pfB-DNS and the CrowdSec bouncer are configured again |
 | `PlatformChanged` | none | `{}`: Core reads the platform document again, configures pfB-DNS with it and names the [event log](#the-event-log)'s interfaces and clients by it |
 | `ClearDNSCache` | `requestId` | `{"cleared": bool}`: pfB-DNS's reply cache is emptied; `false` while pfB-DNS serves nothing |
-| `GetDNSStatus` | none | `{"instance", "generation", "outcome": {"state", "generation", "error"}, "status", "dnsbl"}`: pfB-DNS's state, its applied status and what the decider loaded ([GetDNSStatus](#getdnsstatus)) |
+| `GetDNSStatus` | none | `{"instance", "generation", "outcome": {"state", "generation", "error"}, "status", "dnsbl", "snapshot"}`: pfB-DNS's state, its applied status, what the decider loaded and whether that is the last Update's snapshot ([GetDNSStatus](#getdnsstatus)) |
 | `GetDNSBLStats` | `detail` (optional boolean) | `{"groups", "totals", "owners", "detail", "clientEpoch"}`: the DNSBL statistics; `totals`, `owners` and `detail` only with `detail` ([DNS statistics](#dns-statistics)) |
 | `GetResolverStats` | `detail` (optional boolean) | `{"resolver", "detail", "lastClear": {"ip", "dnsbl"}, "clientEpoch"}`: the Resolver's query counts and the last clears; `detail` only with `detail` |
 | `ValidateClientEpochs` | `epochs`: `{"dnsbl" \| "resolver": epoch}` | `{"valid": bool}`: whether every named database still grants client addresses under that epoch |
@@ -1248,12 +1248,13 @@ panel, the DNSBL counts and the decider's status ledger. No file and no socket o
 | Field | Meaning |
 | --- | --- |
 | `instance` | This Core's run: 32 lower-case hex digits, new at every start of Core. A caller that sees another instance talks to a Core that started meanwhile and serves the settings it read at its start |
-| `generation` | The latest reconfigure generation (`SettingsChanged`'s `dnsGeneration`) pfB-DNS applied: a step for it ended serving it, or stopped for settings that serve no DNS. It covers the listeners, the forwarding and the DNSBL settings of that notice (#4842), but not the DNSBL snapshot of an Update, nor a setting that waits for one ([Projection `dns`](#projection-dns)). A notice whose DNSBL settings the decider refuses is never reported here; a later one it takes is |
+| `generation` | The latest reconfigure generation (`SettingsChanged`'s `dnsGeneration`) pfB-DNS applied: a step for it ended serving it, or stopped for settings that serve no DNS. It covers the listeners, the forwarding and the DNSBL settings of that notice (#4842), but not the DNSBL snapshot of an Update (`snapshot`), nor a setting that waits for one ([Projection `dns`](#projection-dns)). A notice whose DNSBL settings the decider refuses is never reported here; a later one it takes is |
 | `outcome.state` | `starting` (the server is being replaced or a start runs), `serving`, `stopped` (pfB-DNS serves nothing, also from the moment a stop withdraws the server) or `failed` (the latest start failed; it is tried again after 30 s) |
 | `outcome.generation` | The latest reconfigure generation a step ended for, as Core had asked when the step began; a start in progress keeps the one before |
 | `outcome.error` | Why the latest start failed, as one line: with `failed`, and with `starting` while that start is retried. Absent in every other case, and once newer settings or another configuration are asked for |
 | `status` | The applied status while a server serves (also in the moment between a start's end and its `serving` outcome), `null` otherwise: `version` (1), `pid` (Core's), `ready`, `upstream` (omitted when not numeric), `no_module`, `reply_log`, `dns_name`, `listeners` (`kind`, `address`, `state` `listening` or `refused`, `reason`), `name_answers`, `ddr`, `advertisements`, `degraded` (`part`, `reason`), `cache` (`entries`, `max`, omitted when no router) ([dns-gateway-transports.md](dns-gateway-transports.md), "Applied status") |
 | `dnsbl` | What the decider loaded, `null` while nothing serves or pfB-DNS serves without the DNSBL module: `entries` (the loaded entry total), `regex` (the regex patterns loaded), `rejects` (per feed and group, the entries the snapshot's build refused: `feed`, `group`, `shape`, `wire_cap`, and `suffix_drop` and `suffix_demote` when nonzero; only rows with a nonzero bucket) and `ledger` (the open status-ledger entries: `facility`, `item`, `stage`, `message`, `first_seen`, `last_seen`, Unix seconds) |
+| `snapshot` | Whether pfB-DNS serves the DNSBL snapshot file the latest Update left (#4850): `loading` (an Update ended and the file has not gone to the decider yet: queued, being loaded, or waiting for a start), `served`, `failed` (the latest load, at a start or after an Update, did not succeed: the generation served before stays, or no DNSBL after a start; the reason is in `dnsbl.ledger`, and the next snapshot that loads ends it) or `null` (none is loading, and pfB-DNS serves nothing or serves without the DNSBL module). It is `loading` from before `GetUpdate` reports that Update finished, so a caller that saw that and then reads `served` has its lists. An Update that wrote no new file ends as it was before. After a restart of Core it says what the start loaded. A build that fails or that the memory gate refuses writes no file either: the Update's log says so, and `served` is then the earlier file |
 
 An apply that told Core (`SettingsChanged`) waits until the `instance` its answer named reports that generation or a newer one, a
 `stopped` or `failed` outcome for it or a newer one, or another `instance` answers.
@@ -2030,7 +2031,7 @@ of the three, `from` is missing with `add` or `remove`, or present with `members
 
 Removed by issue #4303. Its one reporter was pfb-dns's Core input, which fetched the `dnsbl/*` resources over this API.
 pfB-DNS now runs in Core's process and serves the DNSBL snapshot the Update worker writes (`<state>/dnsbl.snapshot`),
-loaded at start and when an Update is done, so nothing reports what it serves and Core keeps no `applied.json`. A call
+loaded at start and when an Update is done (`GetDNSStatus`'s `snapshot` says when), so nothing reports what it serves and Core keeps no `applied.json`. A call
 is answered `not_found`, as for any method Core does not have.
 
 ## List scripts

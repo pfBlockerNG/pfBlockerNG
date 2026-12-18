@@ -65,8 +65,6 @@ def deployed_vm(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer)
     h.assert_link_health(client_vm, smoke_vm, control_name=h.unique_domain())
     smoke_vm._pfb_replylog_seed = seed  # type: ignore[attr-defined]
     try:
-        # pfB-DNS serves DNS Reply Logging, a setting it takes from Core, and the seed the Update added
-        h.await_pfb_dns_snapshot(smoke_vm)
         yield smoke_vm, client_vm
     finally:
         h.unblock_egress()

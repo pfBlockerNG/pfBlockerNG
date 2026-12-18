@@ -190,7 +190,9 @@ func (f *Frontend) Reload(unlocks []dnsbl.Unlock) error {
 	runtime.GC() // the last load's garbage goes before this one holds a second generation beside the one served
 	err := m.loadBase(o)
 	o.unlocks = unlocks
-	if !m.swap(o, true) {
+	swapped := m.swap(o, true)
+	m.snapshotServed.Store(err == nil && swapped)
+	if !swapped {
 		return errors.New("the decider is closing")
 	}
 	return err
@@ -283,6 +285,8 @@ type DNSBLStatus struct {
 	Regex   int           `json:"regex"`
 	Rejects []RejectRow   `json:"rejects"`
 	Ledger  []LedgerEntry `json:"ledger"`
+	// SnapshotServed is whether the latest load of the snapshot file, at Open or by Reload, is served (GetDNSStatus's snapshot, #4850).
+	SnapshotServed bool `json:"-"`
 }
 
 // ErrNoModule is a decider booted without the DNSBL module: it has no DNSBL to report or control.
@@ -295,5 +299,6 @@ func (f *Frontend) DNSBL() *DNSBLStatus {
 		return nil
 	}
 	s := m.snapshot.Load()
-	return &DNSBLStatus{Entries: s.counts, Regex: s.regexCount, Rejects: rejectRows(s.rejects), Ledger: m.pfbPyStatusEntries()}
+	return &DNSBLStatus{Entries: s.counts, Regex: s.regexCount, Rejects: rejectRows(s.rejects), Ledger: m.pfbPyStatusEntries(),
+		SnapshotServed: m.snapshotServed.Load()}
 }

@@ -70,6 +70,8 @@ type pfbDNS struct {
 	kick chan struct{} // the worker (serve) has something to do
 	mu   sync.Mutex
 	want struct{ config, leases, settings, unlocks, reload bool } // what the worker is to do
+	// an Update ended, and the snapshot it left has not gone to a serving decider, nor need one (#4850): set by reload, ended by the worker
+	loading bool
 	// the unlocks and snapshot the serving decider was given: set only once a boot serves (booted), and by each change told to it since
 	served struct {
 		unlocks  []dnsbl.Unlock
@@ -217,9 +219,12 @@ func (h *pfbDNS) serve() {
 		} else if want.leases {
 			h.serveLeases()
 		}
-		if want.unlocks || want.reload {
-			h.serveData(want.reload)
+		served := (want.unlocks || want.reload) && h.serveData(want.reload) && want.reload
+		h.mu.Lock()
+		if !h.want.reload && (served || h.gateway.Off()) { // off, the next boot reads the file
+			h.loading = false
 		}
+		h.mu.Unlock()
 	}
 }
 
@@ -393,31 +398,51 @@ func (h *pfbDNS) serveSettings() bool {
 }
 
 // serveData serves, after an Update (reload), the snapshot it wrote (only a new file: a load holds a second generation) with the
-// unexpired unlocks an Update keeps; or the unlocks alone. The next boot reads them all.
-func (h *pfbDNS) serveData(reload bool) {
+// unexpired unlocks an Update keeps; or the unlocks alone. The next boot reads them all. False when nothing served to take a new
+// snapshot: booted has the worker look again.
+func (h *pfbDNS) serveData(reload bool) bool {
 	h.mu.Lock()
 	served := h.served
 	h.mu.Unlock()
 	held := h.unlocks()
 	if snapshot, _ := os.Stat(h.snapshot); reload && snapshot != nil && (served.snapshot == nil || !os.SameFile(snapshot, served.snapshot) ||
 		snapshot.ModTime() != served.snapshot.ModTime() || snapshot.Size() != served.snapshot.Size()) {
-		if h.gateway.Reload(held) {
-			h.mu.Lock()
-			h.served.unlocks, h.served.snapshot = held, snapshot
-			h.mu.Unlock()
+		if !h.gateway.Reload(held) {
+			return false
 		}
-		return
+		h.mu.Lock()
+		h.served.unlocks, h.served.snapshot = held, snapshot
+		h.mu.Unlock()
+		return true
 	}
 	if !slices.Equal(held, served.unlocks) && h.gateway.SetUnlocks(held) {
 		h.mu.Lock()
 		h.served.unlocks = held
 		h.mu.Unlock()
 	}
+	return true
 }
 
 // reload serves what an Update leaves: the settings Core read again for it, whatever changed config.xml (a restore, an HA sync, a
-// script; not only a page that sent SettingsChanged), and the snapshot it wrote.
-func (h *pfbDNS) reload() { h.tell(func(w *wants) { w.config, w.reload = true, true }) }
+// script; not only a page that sent SettingsChanged), and the snapshot it wrote. It runs before GetUpdate reports the Update finished,
+// so whoever saw that never reads an older snapshotState (#4850).
+func (h *pfbDNS) reload() {
+	h.tell(func(w *wants) { w.config, w.reload, h.loading = true, true, true })
+}
+
+// snapshotState is GetDNSStatus's snapshot (#4850), for the status st read after loading: what became of the snapshot the last Update
+// left. Nil while nothing serves the DNSBL.
+func snapshotState(loading bool, st dns.Status) any {
+	switch {
+	case loading:
+		return "loading"
+	case st.DNSBL == nil:
+		return nil
+	case st.DNSBL.SnapshotServed:
+		return "served"
+	}
+	return "failed"
+}
 
 // noticeAtStop is how long a dismissal may still take once pfB-DNS stops: a stuck platform holds the stop no longer. The
 // Outpost's KILL 4 s after TERM ends whatever runs past it.
@@ -591,6 +616,9 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		if err := decodeParams(params, &struct{}{}); err != nil {
 			return nil, err
 		}
+		h.mu.Lock()
+		loading := h.loading // before the status, which is then no older than the load's end
+		h.mu.Unlock()
 		st, err := h.gateway.Status()
 		if err != nil {
 			return nil, err
@@ -598,7 +626,8 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		return struct {
 			Instance string `json:"instance"`
 			dns.Status
-		}{h.instance, st}, nil
+			Snapshot any `json:"snapshot"`
+		}{h.instance, st, snapshotState(loading, st)}, nil
 	}}
 	methods["DNSBLDisable"] = h.dnsblControl("disable")
 	methods["DNSBLEnable"] = h.dnsblControl("enable")

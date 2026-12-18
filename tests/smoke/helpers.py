@@ -990,7 +990,7 @@ def await_pfb_dns_settings(vm: SmokeVM, *, timeout: float = 60.0) -> None:
     Core named no generation, and as ``stuck/environment`` once ``timeout`` is spent.
 
     The generation covers no DNSBL snapshot, nor the settings a snapshot is built with (the regex cap, TLD Wildcard, TLD
-    Allow), which reach pfB-DNS with an Update's: :func:`await_pfb_dns_snapshot`.
+    Allow), which reach pfB-DNS with an Update's: :func:`wait_pfb_dns_swap`.
     """
     generation, instance = tell_core_the_settings_changed(vm)
     if generation is None:
@@ -1010,17 +1010,6 @@ def await_pfb_dns_settings(vm: SmokeVM, *, timeout: float = 60.0) -> None:
                 f"(instance {instance}) within {timeout:.0f}s; last GetDNSStatus: {status}"
             )
         time.sleep(0.5)
-
-
-def await_pfb_dns_snapshot(vm: SmokeVM) -> None:
-    """Return once pfB-DNS has loaded the DNSBL snapshot of the Update that ended before this call.
-
-    Core's worker takes that load before a notice sent now, or together with it, and then loads after it applied the
-    notice. It takes a second notice only once the load is done. This does not cover an Update that ends while
-    pfB-DNS is starting, as the load is then queued again.
-    """
-    await_pfb_dns_settings(vm)
-    await_pfb_dns_settings(vm)
 
 
 # pfb_unbound.py loads SafeSearch redirect entries from this chroot-relative CSV
@@ -3557,7 +3546,7 @@ def _require_pfb_dns_serving(vm: SmokeVM) -> None:
             f"last 40 lines of {PFB_DNS_PROXY_LOG}:\n{tail}"
         )
     if state["serving"] is True:
-        # Core's pfB-DNS loads the Update's snapshot when the Update is done: the first probe after the reload sees it.
+        # The first probe after the reload sees the Update's data.
         wait_pfb_dns_swap(vm, since=None)
 
 
@@ -3583,10 +3572,10 @@ def reload(
 
     * ``data_path=False`` (default): treat this as a RESTART-class reload and wait on ``wait_unbound_ready`` (poll
       ``unbound-control status``).
-    * ``data_path=True``: a pure DNSBL-DATA update. Core's pfB-DNS loads the new snapshot when the Update is done
+    * ``data_path=True``: a pure DNSBL-DATA update. Core's pfB-DNS loads the new snapshot once the Update is done
       and swaps it in with NO restart. We capture :func:`pfb_dns_applied` BEFORE the verb runs and afterwards wait on
       :func:`wait_pfb_dns_swap`. Use this only when the update changes the DNSBL data; it RAISES if pfB-DNS never
-      reports the new generation.
+      serves the new snapshot.
 
     ``wait_unbound=False`` (only honoured on the default ``data_path=False`` path) SKIPS the
     ``wait_unbound_ready`` poll. Pass it from a test that asserts only pf-level state (NAT/
@@ -4746,9 +4735,9 @@ def wait_no_active_pfb_task(vm: SmokeVM, *, timeout: float = 90.0, delay: float 
 # --------------------------------------------------------------------------- #
 # No-restart DNSBL data updates — readiness + invariants
 # --------------------------------------------------------------------------- #
-# A data update never restarts a DNS host: Core's pfB-DNS loads the Update's snapshot when the Update is done. So a
-# no-restart data update needs two primitives: (1) wait for Core to finish the Update (wait_pfb_dns_swap), and (2) poll
-# the decision until it flips within a bounded window. The host pids are the hard
+# A data update never restarts a DNS host: Core's pfB-DNS loads the Update's snapshot once the Update is done. So a
+# no-restart data update needs two primitives: (1) wait until pfB-DNS serves that snapshot (wait_pfb_dns_swap), and
+# (2) poll the decision until it flips within a bounded window. The host pids are the hard
 # no-restart proof: UNCHANGED across a data update, CHANGED across a config one.
 
 UNBOUND_PID_FILE = "/var/run/unbound.pid"
@@ -4841,7 +4830,6 @@ def count_log_marker(vm: SmokeVM, path: str, marker: str, *, timeout: float = 30
 def pfb_dns_applied(vm: SmokeVM, *, timeout: float = 30.0) -> str:
     """The last Update Core ran (``GetUpdate``'s ``update``, as JSON), or '' when it ran none.
 
-    Core's pfB-DNS loads the DNSBL snapshot that Update wrote before ``GetUpdate`` stops reporting it running.
     Capture it BEFORE a data update and pass it as ``since`` to :func:`wait_pfb_dns_swap`.
     """
     del timeout  # the Core call has its own
@@ -4854,21 +4842,34 @@ def wait_pfb_dns_swap(vm: SmokeVM, *, since: str | None, timeout: float = 60.0, 
     """Block until Core's pfB-DNS serves the snapshot of Core's last Update: no restart, Core reloads it in place.
 
     ``since`` is :func:`pfb_dns_applied` captured BEFORE the trigger, or ``None`` when the trigger may leave the data
-    as it was. Done when no Update runs AND the last one finished is not ``since`` (any finished one, for ``None``):
-    Core reloads the snapshot when an Update is done, before ``GetUpdate`` stops reporting it running.
+    as it was. Done when no Update runs, the last one finished is not ``since`` (any finished one, for ``None``) AND
+    ``GetDNSStatus``'s ``snapshot`` says that its load is over (issue #4850): Core only queues that load when the Update
+    ends. With pfB-DNS off or serving without the DNSBL there is none to wait for. A snapshot that did not load raises
+    at once, with the decider's reason. One guest process asks both, ``GetUpdate`` first: the status is then read after
+    the end it is to cover.
     """
     deadline = time.monotonic() + timeout
     last: Any = None
+    status: Any = None
     while time.monotonic() < deadline:
-        last = core_update_view(vm)
+        told, dns = core_calls(vm, [("GetUpdate", None), ("GetDNSStatus", None)])
+        if told["status"] != 200:
+            raise RuntimeError(f"GetUpdate did not answer 200: {told}")
+        last, status = told["body"], dns["body"] if dns["status"] == 200 else None
         update = last.get("update")
-        if not last.get("running") and update and update.get("finishedAt") is not None:
-            if json.dumps(update, sort_keys=True) != since:
+        ended = not last.get("running") and update and update.get("finishedAt") is not None
+        if ended and json.dumps(update, sort_keys=True) != since and status is not None:
+            if status["snapshot"] == "failed":
+                ledger = (status["dnsbl"] or {}).get("ledger")
+                raise RuntimeError(f"pfB-DNS did not load the snapshot of the last Update: {ledger}")
+            if status["snapshot"] != "loading" and status["outcome"]["state"] != "starting":
                 return
         time.sleep(interval)
     raise RuntimeError(
-        f"wait_pfb_dns_swap timed out after {timeout}s: Core finished no Update after {since!r}; "
-        f"last GetUpdate: running={(last or {}).get('running')} update={(last or {}).get('update')}"
+        f"wait_pfb_dns_swap timed out after {timeout}s: Core finished no Update after {since!r}, or pfB-DNS does not "
+        f"serve its snapshot; last GetUpdate: running={(last or {}).get('running')} "
+        f"update={(last or {}).get('update')}; last GetDNSStatus: snapshot={(status or {}).get('snapshot')} "
+        f"outcome={(status or {}).get('outcome')}"
     )
 
 
