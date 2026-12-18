@@ -99,8 +99,10 @@ the address. Those rules are the platform's.
 - **Only the entry that was seen:** the deletion names the entry's original tuple, its zone and its id. An entry that is gone by then is no
   error, and a newer connection with the same tuple stays. The kernel makes the id from the tuple and the entry's place in memory, so a newer
   connection can in rare cases have the old one's id; it then ends too, and it has the same listed address.
-- **An incomplete read** (the kernel says that the table changed under it, its buffer ran over, or an entry does not show its addresses and id) ends nothing. The table is read up to
-  three times, and then the request fails.
+- **An incomplete read** ends nothing: the kernel marks its answer as interrupted, its buffer ran over, or a message does not read whole or an
+  entry does not show its addresses and id. The table is read up to three times, and then the request fails.
+- **What a complete read can miss:** the table changes while it is read, and Linux 6.12 does not mark the answer for that. A connection made meanwhile, or
+  an entry that a resize of the table moves, can be left out. Such a connection goes on until it ends by itself or its address is banned anew.
 - **A deletion that fails** does not stop the others. The answer says how many connections were not ended, and the kernel's reason for the first.
 - **Bounds:** as for the other operations, but that it takes no set lock and runs no program. A hang-up, or the end of the request's 90 seconds, ends it
   at once; the connections ended by then stay ended.
