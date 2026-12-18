@@ -1001,7 +1001,12 @@ if ($_POST) {
 			// dnsbl_dot_block*). Those leaf writes MUST therefore follow the section write — done
 			// before it they are silently clobbered before write_config() flushes, so enabling DNS
 			// Redirect or DoT/DoQ Block never persists. (safesearch_doh* target a different section.)
-			PfbConfig::writeSection('installedpackages/pfblockerngdnsblsettings/config/0', $pfb['dconfig']);
+			$pfb_section_refused = FALSE;
+			try {
+				PfbConfig::writeSection('installedpackages/pfblockerngdnsblsettings/config/0', $pfb['dconfig']);
+			} catch (InvalidArgumentException $e) {
+				$pfb_section_refused = TRUE;	// nothing written; the leaf writes below stay in memory, never flushed
+			}
 			PfbConfig::write('dnsbl/pfb_psl_include_private', $psl_include_private);
 			PfbConfig::write('dnsbl/pfb_psl_allow_private', $psl_allow_private);
 			PfbConfig::write('dnsbl/pfb_psl_feed_private_policy', $psl_feed_private_policy);
@@ -1023,17 +1028,23 @@ if ($_POST) {
 			PfbConfig::write('dnsbl/dnsbl_dot_block_action', pfb_dot_block_action($dot_block_action_raw));
 			PfbConfig::write('dnsbl/dnsbl_dot_block_floating', pfb_filter($_POST['dnsbl_dot_block_floating'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '');
 
+			$pfb_written = FALSE;
 			try {
-				$pfb_written = write_config('[pfBlockerNG] save DNSBL settings');
+				if (!$pfb_section_refused) {
+					$pfb_written = write_config('[pfBlockerNG] save DNSBL settings');
+				}
 			} finally {
 				unlock($pfb_config_lock);
 			}
-			if ($pfb_written !== FALSE && $pfb_written !== -1) {
+			if ($pfb_section_refused) {
+				$input_errors[] = gettext('Invalid value submitted; settings were not saved.');
+			} elseif ($pfb_written !== FALSE && $pfb_written !== -1) {
 				pfb_mark_pending_changes();	// applies on the next Update, not on save
 				header('Location: /pfblockerng/pfblockerng_dnsbl.php');
 				exit;
+			} else {
+				$input_errors[] = 'DNSBL: the configuration could not be written, so these settings were not saved. Save again in a moment.';
 			}
-			$input_errors[] = 'DNSBL: the configuration could not be written, so these settings were not saved. Save again in a moment.';
 		}
 		if ($input_errors) {
 			$pconfig = $_POST;	// Restore $_POST data on input errors

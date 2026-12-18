@@ -325,7 +325,14 @@ if ($_POST) {
 			$_pfb_batch_raw = trim((string) ($_POST['pfb_alias_delta_batch'] ?? ''));
 			PfbConfig::write('gen/pfb_alias_delta_batch', (string) pfb_alias_delta_batch_resolve($_pfb_batch_raw));
 
-			PfbConfig::writeSection('installedpackages/pfblockerngipsettings/config/0', $pfb['iconfig']);
+			try {
+				PfbConfig::writeSection('installedpackages/pfblockerngipsettings/config/0', $pfb['iconfig']);
+			} catch (InvalidArgumentException $e) {
+				$input_errors[] = gettext('Invalid value submitted; settings were not saved.');
+			}
+		}
+
+		if (!$input_errors) {
 			write_config('[pfBlockerNG] save IP settings');
 			pfb_mark_pending_changes();	// applies on the next Update, not on save
 			if (!empty($savemsg)) {

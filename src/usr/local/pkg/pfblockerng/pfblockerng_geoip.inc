@@ -1044,7 +1044,14 @@ if ($_POST) {
 			// Set flag to update ET IQRisk on the next update pass
 			$pfb['repconfig']['et_update']	= 'enabled';
 
-			PfbConfig::writeSection('installedpackages/pfblockerngreputation/config/0', $pfb['repconfig']);
+			try {
+				PfbConfig::writeSection('installedpackages/pfblockerngreputation/config/0', $pfb['repconfig']);
+			} catch (InvalidArgumentException $e) {
+				$input_errors[] = gettext('Invalid value submitted; settings were not saved.');
+			}
+		}
+
+		if (!$input_errors) {
 			write_config('[pfBlockerNG] save Reputation settings');
 			pfb_mark_pending_changes();	// applies on the next Update, not on save
 			header('Location: /pfblockerng/pfblockerng_reputation.php');
