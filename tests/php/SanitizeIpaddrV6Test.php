@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -363,5 +364,69 @@ final class SanitizeIpaddrV6Test extends TestCase
 	public function testZoneIdSuffixDropped(): void
 	{
 		$this->assertNull(self::sanitize('fe80::1%igb0', false, supp: 'off'));
+	}
+
+	// --- Zero-padded masks are written without the padding --------------------
+
+	/**
+	 * pfctl on pfSense CE 2.8.1 rejects /048 as an invalid netmask, which fails the whole table load.
+	 *
+	 * @return array<string, array{string, bool, string}>
+	 */
+	public static function paddedMaskProvider(): array
+	{
+		return [
+			'/032 is /32'           => ['2001:db8::/032', false, '2001:db8::/32'],
+			'/064 is /64'           => ['2001:db8:1::/064', false, '2001:db8:1::/64'],
+			'/048 is /48'           => ['2001:db8::/048', false, '2001:db8::/48'],
+			'/08 is /8'             => ['2001:db8::1/08', false, '2001:db8::1/8'],
+			'/09 is /9'             => ['2001:db8::1/09', false, '2001:db8::1/9'],
+			'custom list /000 is /0' => ['2001:db8::/000', true, '2001:db8::/0'],
+		];
+	}
+
+	/**
+	 * Given a padded mask, When the line is sanitised, Then the mask comes back without leading
+	 * zeros, so the alias file carries one spelling of the prefix length.
+	 */
+	#[DataProvider('paddedMaskProvider')]
+	public function testZeroPaddedMaskIsWrittenWithoutLeadingZeros(string $line, bool $custom, string $expected): void
+	{
+		$this->assertSame($expected, self::sanitize($line, $custom));
+	}
+
+	// A padded /128 is the same line as the unpadded one (no /128 strip exists in this sanitizer).
+	public function testZeroPaddedSlash128MatchesTheUnpaddedMask(): void
+	{
+		$unpadded = self::sanitize('2001:db8::1/128', false);
+		$this->assertSame('2001:db8::1/128', $unpadded);
+		$this->assertSame($unpadded, self::sanitize('2001:db8::1/0128', false));
+	}
+
+	// A mask with more than three significant digits is never canonicalised: it is not rewritten to /0.
+	public function testFourSignificantDigitMaskIsNotRewrittenToZero(): void
+	{
+		$this->assertStringEndsNotWith('/0', (string) self::sanitize('2001:db8::1/1234', false));
+	}
+
+	/** @return array<string, array{string, bool}> */
+	public static function longPaddedMaskProvider(): array
+	{
+		$overflow = '0' . str_repeat('9', 400);	// (int) of this is 0, not a number over 128
+		return [
+			'/01234'                             => ['2001:db8::1/01234', false],
+			'overflowing mask'                   => ["2001:db8::1/{$overflow}", true],
+		];
+	}
+
+	/**
+	 * Given a padded mask with more than three significant digits, When the line is sanitised,
+	 * Then the mask is not rewritten to the number (int) makes of it: a run long enough to
+	 * overflow (int) to 0 must not become /0.
+	 */
+	#[DataProvider('longPaddedMaskProvider')]
+	public function testPaddedMaskWithMoreThanThreeSignificantDigitsIsNotRewritten(string $line, bool $custom): void
+	{
+		$this->assertStringEndsNotWith('/0', (string) self::sanitize($line, $custom), 'expected: the mask is not rewritten to /0');
 	}
 }

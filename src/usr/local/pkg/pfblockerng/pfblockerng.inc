@@ -368,15 +368,6 @@ $pfb['base_rule_reg'] = array('ipprotocol' => 'inet');
 // Floating rules, base rule array
 $pfb['base_rule_float'] = array('quick' => 'yes', 'floating' => 'yes', 'ipprotocol' => 'inet');
 
-// Define Arrays for managing the IP mastefile
-foreach (array('existing', 'actual') as $pftype) {
-	$pfb[$pftype]['match']	= array();
-	$pfb[$pftype]['permit']	= array();
-	$pfb[$pftype]['deny']	= array();
-	$pfb[$pftype]['native']	= array();
-	$pfb[$pftype]['dnsbl']	= array();
-}
-
 // Canonical action types supported by aggregate aliases; Native intentionally has no firewall rule.
 const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
 
@@ -13293,6 +13284,41 @@ function pfb_alias_delta_batch_resolve(string $raw): int {
 }
 
 /**
+ * The pf table entry a line names, as one comparable string: the masked network and the prefix
+ * length, so a bare address and its /32 (/128), or two addresses of one prefix, share a key.
+ * pf keys an entry this way: observed on pfSense CE 2.8.1, and pfctl set_ipmask masks the host bits.
+ *
+ * A line that is not an address with a valid prefix (no inet_pton parse, a mask that is not all
+ * digits or exceeds the family maximum, a NUL byte) is returned unchanged and keeps the plain
+ * text comparison. The helper reads a mask as decimal whatever its zero padding.
+ *
+ * @param string $entry One alias-table line.
+ * @return string Key, or $entry itself when it is not an address line.
+ */
+function pfb_pf_table_key(string $entry): string {
+	if (str_contains($entry, "\0")) {
+		return $entry;
+	}
+	$slash = strpos($entry, '/');
+	$bin   = @inet_pton($slash === FALSE ? $entry : substr($entry, 0, $slash));
+	if ($bin === FALSE) {
+		return $entry;
+	}
+	$len  = strlen($bin);
+	$bits = $len * 8;
+	if ($slash !== FALSE) {
+		$mask = substr($entry, $slash + 1);
+		$sig  = ltrim($mask, '0');	// a long digit run must not reach the (int) cast: it overflows to 0
+		if (!ctype_digit($mask) || strlen($sig) > 3 || (int) $sig > $bits) {
+			return $entry;
+		}
+		$bits = (int) $sig;
+	}
+	// Whole mask bytes, then the partial byte (a NUL on a byte edge, as str_pad would add); `&` stops at the shorter side.
+	return inet_ntop($bin & str_pad(str_repeat("\xff", $bits >> 3) . chr((0xFF << (8 - ($bits & 7))) & 0xFF), $len, "\0")) . '/' . $bits;
+}
+
+/**
  * Apply an alias-table change via forward delta (-T add / -T delete) or full replace.
  *
  * Decision (when $force_replace is FALSE):
@@ -13300,9 +13326,11 @@ function pfb_alias_delta_batch_resolve(string $raw): int {
  *   - 'delta' / 'auto' → compute add/del sets; if churn_ratio < threshold (auto) OR
  *     mode is 'delta', apply delta in batches of $batch_size.  Fall back to -T replace
  *     when churn_ratio >= threshold and mode is 'auto' (large-churn escape hatch).
+ *   - a pending delete plus a zero-padded prefix length (/024) in the delete or desired set forces -T replace in either mode.
  *
  * ADR-40 contract items satisfied:
  *   (1) End-state == replace: after delta apply, table membership equals $desired_set.
+ *       A delete is dropped when the desired set still lists its pf entry (pfb_pf_table_key()).
  *   (5) Empty-table: full replace handles initial population (mirrors the content-addressed gate).
  *   (8) Idempotence: identical $desired_set and $last_set → empty delta → zero pfctl calls.
  *
@@ -13345,11 +13373,31 @@ function pfb_apply_alias_delta(
 	$add_set = array_values(array_diff($desired_set, $last_set));
 	$del_set = array_values(array_diff($last_set, $desired_set));
 
+	// pf may read a zero-padded prefix length (/024) differently from us (octal on CE 2.8.1), so a delete of one can hit the wrong
+	// entry; a replace makes the table equal to the file whatever the reading. Checked before the key filter drops the line.
+	// A padded line kept in the desired set matters just as much once something is deleted (the delete can hit its stored image).
+	$padded = $del_set && (preg_grep('~/0\d+$~D', $del_set) !== [] || preg_grep('~/0\d+$~D', $desired_set) !== []);
+
+	// pf keys by network and prefix (pfb_pf_table_key): drop a delete the desired set still names; O(deletes) memory, order kept.
+	if ($del_set && !$padded) {
+		$del_keys = array_map('pfb_pf_table_key', $del_set);
+		$gone     = array_fill_keys($del_keys, TRUE);
+		foreach ($desired_set as $entry) {
+			unset($gone[pfb_pf_table_key($entry)]);
+		}
+		foreach ($del_keys as $i => $key) {
+			if (!isset($gone[$key])) {
+				unset($del_set[$i]);
+			}
+		}
+		$del_set = array_values($del_set);
+	}
+
 	$churn      = count($add_set) + count($del_set);
 	$table_size = max(count($desired_set), count($last_set));
 
-	// Churn-ratio fallback: auto mode with large churn → replace.
-	if ($mode === 'auto' && $table_size > 0 && ($churn / $table_size) >= PFB_DELTA_CHURN_THRESHOLD) {
+	// Churn-ratio fallback: auto mode with large churn, or a pending delete with a padded prefix → replace.
+	if ($padded || ($mode === 'auto' && $table_size > 0 && ($churn / $table_size) >= PFB_DELTA_CHURN_THRESHOLD)) {
 		pfb_logger(" Updating [ {$table} ]: replace\n", 1);
 		pfb_pfctl_table_op($table, 'replace', "-f {$table_file_esc}", $pfctl_bin);
 		return FALSE;
@@ -19523,6 +19571,10 @@ function pfb_sanitize_ipaddr($ipaddr, $custom, $pfbcidr, PfbToggle $supp): array
 	if ($mask !== '' && (!ctype_digit($mask) || (int)$mask > 32)) {
 		return ['address' => NULL, 'messages' => $messages];
 	}
+	// A padded mask (/024) is written as the number it names (/24); a longer digit run is left alone.
+	if ($mask !== '' && strlen(ltrim($mask, '0')) <= 3) {
+		$mask = (string) (int) $mask;
+	}
 
 	// An explicit /0 covers the entire IPv4 space and is never honored from a
 	// downloaded feed: clamp to a single host so the address itself stays
@@ -19648,6 +19700,11 @@ function pfb_sanitize_ipaddr_v6($ipaddr, $custom, $pfbcidr, PfbToggle $supp): ar
 	$bin = inet_pton($s_ip);
 	if ($bin === FALSE) {
 		return ['address' => NULL, 'messages' => $messages];
+	}
+
+	// A padded mask (/032) is written as the number it names (/32); a longer digit run is left alone.
+	if ($mask !== '' && ctype_digit($mask) && strlen(ltrim($mask, '0')) <= 3) {
+		$mask = (string) (int) $mask;
 	}
 
 	// An explicit /0 covers the entire IPv6 space and is never honored from a

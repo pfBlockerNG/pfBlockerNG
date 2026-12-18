@@ -1175,8 +1175,13 @@ firewall *rule* changes.
 diff as `pfctl -t <t> -T add -f <adds>` then `-T delete -f <dels>` (lock-hold O(churn) rather
 than O(table)), falling back to atomic `pfctl -T replace` when the churn ratio ≥
 `PFB_DELTA_CHURN_THRESHOLD` (0.05), when `pfb_alias_delta_mode='replace'` is forced, or on the
-boot/enable-disable path. In all cases the **end-state invariant** holds: `pfctl -t <t> -T show`
-membership is the canonical desired set — identical to what a full replace would load.
+boot/enable-disable path, or, in every mode, when a delete is pending and a zero-padded prefix
+length (`/024`, `/032`) sits in the delete or the desired set (pf may read the padding as octal, so the
+delete could hit the wrong entry). In all cases the **end-state invariant** holds: the networks `pfctl -t <t> -T show` holds are
+the canonical desired set's, as after a full replace; a respelled entry may keep its previous text until a replace.
+Both IP sanitizers write a zero-padded prefix length without the padding. pf keys
+an entry by network and prefix, so the delta compares deletes by `pfb_pf_table_key()` and never
+deletes an entry that the desired set still lists under another spelling.
 
 **Config fields** (both registered in `PfbConfig` / `pfb_cfg_registry()`; IP Settings page):
 
