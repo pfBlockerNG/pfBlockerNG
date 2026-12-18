@@ -826,6 +826,23 @@ def test_the_swap_wait_raises_at_once_with_the_reason_when_the_snapshot_did_not_
     assert len(served) == 1
 
 
+def test_the_swap_wait_takes_no_notice_of_a_failed_snapshot_from_before_the_update_ended(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """While the Update runs, ``failed`` is about the load before it."""
+    served = _serve_core(
+        monkeypatch,
+        [
+            ({"running": True, "update": NEW_RUNNING}, _dns("failed")),
+            ({"running": False, "update": NEW_DONE}, _dns("served")),
+        ],
+    )
+
+    helpers.wait_pfb_dns_swap(object(), since=None, timeout=30.0)  # type: ignore[arg-type]
+
+    assert len(served) == 2
+
+
 def test_the_swap_wait_without_a_capture_takes_any_finished_update_and_times_out_on_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -49,8 +49,15 @@ func (r *generationRig) updateEnds(names ...string) {
 // updateHandled is updateEnds, and returns once the worker's pass for it is over: the worker then waits at the stop returned.
 func (r *generationRig) updateHandled(names ...string) *stop {
 	r.t.Helper()
+	return r.handled(func() { r.updateEnds(names...) })
+}
+
+// handled does tell, which asks the worker for a read of the platform among other work, and returns once the worker's pass for it is
+// over: the worker then waits at the stop returned.
+func (r *generationRig) handled(tell func()) *stop {
+	r.t.Helper()
 	pass := r.platform.stop()
-	r.updateEnds(names...)
+	tell()
 	<-pass.reached
 	after := r.platform.stop()
 	close(pass.proceed)
@@ -166,6 +173,23 @@ func TestAnUpdateEndingWhilePfbDNSStartsIsReportedLoadingUntilItsSnapshotIsServe
 	if !r.blocked("later.example") {
 		t.Error("the snapshot is reported served, but later.example is not blocked")
 	}
+}
+
+// Scenario (#4850): given an Update that ended while pfB-DNS starts, when the worker then handles a change of the unlocks alone, then
+// GetDNSStatus still says loading: that pass served no snapshot.
+func TestAnUnlockChangeWhilePfbDNSStartsKeepsTheSnapshotReportedLoading(t *testing.T) {
+	r := newGenerationRig(t, settings.Production())
+	boot := r.log.stopAt(snapshotLoaded)
+	defer close(boot.proceed)
+	r.moved()
+	<-boot.reached
+	ended := r.updateHandled("later.example")
+	unlocked := r.handled(func() {
+		r.dns.tell(func(w *wants) { w.config, w.unlocks = true, true })
+		close(ended.proceed)
+	})
+	defer close(unlocked.proceed)
+	r.wantSnapshot("after the unlocks", `"loading"`)
 }
 
 // Scenario (#4850): given an Update whose snapshot does not load, then GetDNSStatus says failed, after a restart of pfB-DNS and an
