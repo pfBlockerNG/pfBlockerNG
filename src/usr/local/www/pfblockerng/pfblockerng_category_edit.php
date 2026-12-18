@@ -496,6 +496,16 @@ if ($_POST && isset($_POST['save'])) {
 		}
 	}
 
+	// The source-row checks below run once per state-N field: refuse a row posted without one.
+	$pfb_stateless_rows = array();
+	foreach (array_keys($_POST) as $pfb_post_key) {
+		$pfb_row_id = explode('-', (string) $pfb_post_key, 2)[1] ?? NULL;
+		if ($pfb_row_id !== NULL && !isset($_POST["state-{$pfb_row_id}"]) && !isset($pfb_stateless_rows[$pfb_row_id])) {
+			$pfb_stateless_rows[$pfb_row_id] = TRUE;
+			$input_errors[] = gettext('Source row submitted without its State field:') . ' ' . htmlspecialchars((string) $pfb_row_id);
+		}
+	}
+
 	// issue #1723: sanitize at ingestion -- first step, before any evaluation
 	// (trims stray whitespace that would otherwise false-trip the \W reject
 	// below; strips control chars).
