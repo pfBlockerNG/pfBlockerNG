@@ -95,7 +95,8 @@ def test_pytest_run_keeps_the_matrix_interpreter_selected_at_sync() -> None:
     workflow = yaml.safe_load((ROOT / ".github/workflows/test.yml").read_text(encoding="utf-8"))
     job = workflow["jobs"]["test"]
     run_tests = next(step for step in job["steps"] if step.get("name") == "Run tests")
-    assert run_tests["run"].startswith("$CI_RUN uv run pytest ")
+    assert run_tests["run"].startswith("$CI_RUN ")
+    assert "uv run pytest " in run_tests["run"]
     assert job["env"]["UV_PYTHON"] == "${{ matrix.python-version }}"
     assert " -e UV_PYTHON " in job["env"]["CI_RUN"]
     assert not {"CI_RUN", "UV_PYTHON"} & run_tests.get("env", {}).keys()

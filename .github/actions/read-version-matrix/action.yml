@@ -28,6 +28,13 @@ inputs:
       input all entries are returned (backward-compatible).
     required: false
     default: ""
+  line:
+    description: >
+      Release line to read the matrix for: 'devel' (default) or 'release/X.Y'.
+      Versions that line no longer supports are left out (issue #4840). A
+      workflow that runs from devel for a release line must pass that line.
+    required: false
+    default: "devel"
 
 outputs:
   release_matrix:
@@ -86,6 +93,7 @@ runs:
         MATRIX_REF: ${{ inputs.ref }}
         MATRIX_FILE: ${{ inputs.matrix_file }}
         VARIANT_INPUT: ${{ inputs.variant }}
+        LINE_INPUT: ${{ inputs.line }}
       run: |
         VARIANT_ARG=""
         if [ -n "$VARIANT_INPUT" ]; then
@@ -95,5 +103,6 @@ runs:
         sh "$GITHUB_WORKSPACE/scripts/read-version-matrix.sh" \
           --ref "$MATRIX_REF" \
           --file "$MATRIX_FILE" \
+          --line "$LINE_INPUT" \
           $VARIANT_ARG \
           --github-output

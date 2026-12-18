@@ -6,7 +6,7 @@
 #   read-version-matrix.sh [--ref <git-ref>] [--file <path>] [--github-output]
 #                          [--print-build | --print-ci | --print-test | --print-all
 #                           | --print-route]
-#                          [--variant CE|Plus|pfSense]
+#                          [--variant CE|Plus|pfSense] [--line devel|release/X.Y]
 #
 # Options:
 #   --ref <git-ref>      Git ref to read from (default: origin/ci-metadata).
@@ -35,6 +35,12 @@
 #                        matching entries — during a transition window there may
 #                        be multiple CE or Plus entries simultaneously. Without
 #                        this flag all entries are returned (backward-compatible).
+#   --line devel|release/X.Y
+#                        Leave out the versions this line no longer supports: those
+#                        whose last release line in the file's top-level `last_line`
+#                        object ({"<pfsense_version>": "X.Y"}) is older than this one
+#                        (issue #4840). `devel` is newer than every release line.
+#                        Without this flag every version is returned.
 #
 # Outputs:
 #   BUILD matrix     — role=build entries (absent role treated as build; back-compat),
@@ -99,6 +105,8 @@ DO_PRINT_CI=0
 DO_PRINT_TEST=0
 DO_PRINT_ROUTE=0
 VARIANT_FILTER=""
+LINE=""
+LINE_SET=0
 
 # ── Argument parsing ───────────────────────────────────────────────────────────
 while [ $# -gt 0 ]; do
@@ -106,6 +114,7 @@ while [ $# -gt 0 ]; do
     --ref)       MATRIX_REF="${2?--ref requires an argument}";  shift 2 ;;
     --file)      MATRIX_FILE="${2?--file requires an argument}"; shift 2 ;;
     --variant)   VARIANT_FILTER="${2?--variant requires an argument}"; shift 2 ;;
+    --line)      LINE="${2?--line requires an argument}"; LINE_SET=1; shift 2 ;;
     --github-output) DO_GITHUB_OUTPUT=1; shift ;;
     --print-build)   DO_PRINT_BUILD=1;   shift ;;
     --print-ci)      DO_PRINT_CI=1;      shift ;;
@@ -152,6 +161,26 @@ RAW_JSON="$(git show "${MATRIX_REF}:${MATRIX_FILE}" 2>/dev/null)" || {
 if ! printf '%s' "$RAW_JSON" | jq -e '.versions | type == "array"' >/dev/null 2>&1; then
   printf '::error::%s does not contain a valid "versions" array\n' "$MATRIX_FILE" >&2
   exit 1
+fi
+
+# ── Release line: leave out the versions it no longer supports (issue #4840) ──
+if [ "$LINE_SET" -eq 1 ]; then
+  if ! printf '%s' "$LINE" | jq -Rse 'test("^(devel|release/[0-9]+[.][0-9]+)$")' >/dev/null; then
+    printf '::error::--line must be devel or release/X.Y, got "%s"\n' "$LINE" >&2
+    exit 1
+  fi
+  RAW_JSON="$(printf '%s' "$RAW_JSON" | jq -c --arg line "$LINE" '
+    def parts: split(".") | map(tonumber);
+    (.last_line // {}) as $last
+    | if ($last | type == "object" and all(.[]; type == "string" and test("^[0-9]+[.][0-9]+$")))
+        and (($last | keys) - [.versions[].pfsense_version] == []) then . else error("last_line") end
+    | .versions |= map(select(
+        $last[.pfsense_version] as $end
+        | $end == null or ($line != "devel" and ($line | ltrimstr("release/") | parts) <= ($end | parts))
+      ))' 2>/dev/null)" || {
+    printf '::error::invalid last_line in %s (expected {"<pfsense_version>": "X.Y"}, naming only versions in the file)\n' "$MATRIX_FILE" >&2
+    exit 1
+  }
 fi
 
 # ── Route matrix: ALL entries with a live catalog (build ∪ route-only) ───────

@@ -190,11 +190,11 @@ def test_issue_2387_pin_step_executes_against_exact_ci_metadata_sha(
         '{"versions":[{"pfsense_version":"2.8","channel":"CE",'
         '"freebsd_version":"15.0-RELEASE","freebsd_major":"15",'
         '"php_version":"8.3","py_flavor":"py311","variant":"CE",'
-        '"status":"active","extra_pkgs":["textproc/py-charset-normalizer"]},'
+        '"status":"active","ci":true,"extra_pkgs":["textproc/py-charset-normalizer"]},'
         '{"pfsense_version":"2.9","channel":"CE",'
         '"freebsd_version":"16.0-RELEASE","freebsd_major":"16",'
         '"php_version":"8.3","py_flavor":"py311","variant":"CE",'
-        '"status":"active","extra_pkgs":["textproc/py-charset-normalizer"]}]}\n',
+        '"status":"active","ci":true,"extra_pkgs":["textproc/py-charset-normalizer"]}]}\n',
         encoding="utf-8",
     )
     fake_git = fake_bin / "git"

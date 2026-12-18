@@ -134,22 +134,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Require the lowest supported PHP
-        # Not a PHP job, but part of the unit suite shells out to `php` — the ADR-45
-        # archive cases, the DNSBL CSV quoting oracle, the landing generator and the
-        # portable builders all cross-check real PHP behaviour, and they FAIL rather
-        # than skip when the binary is absent. The lowest supported version is the
-        # floor a diagnostic has to clear; the PHP-version matrix that catches
-        # divergence between 8.3 and 8.5 lives in the php-* jobs, so paying for a
-        # second full 5500-test leg here would buy nothing those already cover.
-        # The image's default php is its lowest baked version; this fails loudly when the
-        # matrix floor moves past it.
-        env:
-          LOWEST_PHP: ${{ fromJSON(needs.read-matrix.outputs.php_versions)[0] }}
-        run: |
-          got="$($CI_RUN php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')"
-          [ "$got" = "$LOWEST_PHP" ] || { echo "the image's php is $got, the lowest supported is $LOWEST_PHP"; exit 1; }
-
       - name: Cache the uv downloads
         uses: actions/cache@v6
         with:
@@ -171,7 +155,14 @@ jobs:
         # testpaths and addopts are configured in pyproject.toml. --junitxml feeds
         # the skip-allowlist gate below (issue #2359) -- additive only, never
         # changes what runs or this step's own pass/fail verdict.
-        run: $CI_RUN uv run pytest --junitxml=/tmp/pytest-junit.xml
+        # Part of the unit suite shells out to `php` and fails when it is absent. It runs on
+        # the matrix's lowest PHP, the floor a diagnostic has to clear; the php-* jobs cover
+        # every other version. The selection shares pytest's container: each $CI_RUN is a new one.
+        run: |
+          $CI_RUN sh -ec '
+          update-alternatives --set php "/usr/bin/php${{ fromJSON(needs.read-matrix.outputs.php_versions)[0] }}"
+          uv run pytest --junitxml=/tmp/pytest-junit.xml
+          '
 
       - name: Skip allowlist
         # Issue #2359: nothing failed when the SET of skipped tests grew (#2356
@@ -612,7 +603,7 @@ jobs:
       fail-fast: false
       matrix:
         # Matrix-derived (supported-only) — the distinct php_version values across
-        # all supported-versions.json entries (CE + Plus). Today: ["8.3","8.5"].
+        # all supported-versions.json entries (CE + Plus).
         php-version: ${{ fromJSON(needs.read-matrix.outputs.php_versions) }}
 
     steps:
@@ -642,7 +633,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Matrix-derived (supported-only) — see php-syntax. Today: ["8.3","8.5"].
+        # Matrix-derived (supported-only) — see php-syntax.
         php-version: ${{ fromJSON(needs.read-matrix.outputs.php_versions) }}
 
     steps:
@@ -701,7 +692,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Matrix-derived (supported-only) — see php-syntax. Today: ["8.3","8.5"].
+        # Matrix-derived (supported-only) — see php-syntax.
         php-version: ${{ fromJSON(needs.read-matrix.outputs.php_versions) }}
 
     steps:

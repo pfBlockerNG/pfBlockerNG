@@ -125,7 +125,13 @@ def _route_only_entry(**overrides: Any) -> dict[str, Any]:
     return entry
 
 
-def _make_matrix_ref(tmp_path: Path, versions: list[dict[str, Any]], *, ref: str = "ci-metadata") -> Path:
+def _make_matrix_ref(
+    tmp_path: Path,
+    versions: list[dict[str, Any]],
+    *,
+    ref: str = "ci-metadata",
+    last_line: dict[str, str] | None = None,
+) -> Path:
     """Create a git repo in tmp_path with supported-versions.json committed on `ref`.
 
     Returns the repo path. The script reads via `git show <ref>:<file>` relative to
@@ -152,10 +158,12 @@ def _make_matrix_ref(tmp_path: Path, versions: list[dict[str, Any]], *, ref: str
     _git("config", "commit.gpgsign", "false")
     _git("config", "tag.gpgsign", "false")
 
-    matrix = {
+    matrix: dict[str, Any] = {
         "description": "synthetic test matrix",
         "versions": versions,
     }
+    if last_line is not None:
+        matrix["last_line"] = last_line
     (repo / "supported-versions.json").write_text(json.dumps(matrix, indent=2) + "\n")
     _git("add", "supported-versions.json")
     _git("commit", "-q", "-m", "matrix")
@@ -653,3 +661,84 @@ def test_test_matrices_sort_versions_numerically(tmp_path: Path) -> None:
 
     assert php_versions == ["8.2", "8.10"], f"php_versions must be version-ordered; got {php_versions!r}"
     assert python_versions == ["3.9", "3.11"], f"python_versions must be version-ordered; got {python_versions!r}"
+
+
+# --------------------------------------------------------------------------- #
+# last_line / --line (issue #4840): a version some release lines still support
+# and later ones do not.
+# --------------------------------------------------------------------------- #
+def _last_line_repo(tmp_path: Path) -> Path:
+    return _make_matrix_ref(
+        tmp_path,
+        [_ce_entry(pfsense_version="2.8"), _ce_entry(pfsense_version="2.9", php_version="8.5"), _plus_entry()],
+        last_line={"2.8": "4.9", "26.03": "4.9"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (None, ["2.8", "2.9", "26.03"]),
+        ("devel", ["2.9"]),
+        ("release/3.3", ["2.8", "2.9", "26.03"]),
+        ("release/4.9", ["2.8", "2.9", "26.03"]),
+        ("release/4.10", ["2.9"]),  # a string comparison would put 4.10 before 4.9
+        ("release/5.0", ["2.9"]),
+    ],
+)
+def test_line_leaves_out_the_versions_it_no_longer_supports(
+    tmp_path: Path, line: str | None, expected: list[str]
+) -> None:
+    repo = _last_line_repo(tmp_path)
+    args = [] if line is None else ["--line", line]
+
+    rows = json.loads(_run(repo, "--ref", "ci-metadata", "--print-route", *args).stdout)
+
+    assert [row["pfsense_version"] for row in rows] == expected
+    assert all("last_line" not in row for row in rows)
+
+
+def test_line_applies_to_every_matrix(tmp_path: Path) -> None:
+    repo = _last_line_repo(tmp_path)
+
+    def read(mode: str) -> str:
+        return _run(repo, "--ref", "ci-metadata", "--line", "devel", mode).stdout
+
+    assert [row["pfsense_version"] for row in json.loads(read("--print-build"))] == ["2.9"]
+    assert [row["pfsense_version"] for row in json.loads(read("--print-ci"))] == ["2.9"]
+    assert "8.3" not in read("--print-test")
+
+
+def test_line_without_a_last_line_list_keeps_every_version(tmp_path: Path) -> None:
+    repo = _make_matrix_ref(tmp_path, [_ce_entry()])
+    rows = json.loads(_run(repo, "--ref", "ci-metadata", "--line", "devel", "--print-route").stdout)
+    assert [row["pfsense_version"] for row in rows] == ["2.8"]
+
+
+@pytest.mark.parametrize("line", ["", "main", "5.0", "release/5", "release/5.x", "release/5.0.1"])
+def test_unknown_line_fails_closed(tmp_path: Path, line: str) -> None:
+    proc = subprocess.run(
+        ["sh", str(_SCRIPT), "--ref", "ci-metadata", "--line", line, "--print-route"],
+        cwd=_last_line_repo(tmp_path),
+        capture_output=True,
+        text=True,
+        env=_clean_git_env(),
+    )
+    assert proc.returncode != 0
+    assert "::error::--line must be devel or release/X.Y" in proc.stderr
+    assert proc.stdout == ""
+
+
+@pytest.mark.parametrize(
+    "last_line", [{"2.8": "release/4.0"}, {"2.80": "4.0"}], ids=["malformed-line", "unknown-version"]
+)
+def test_invalid_last_line_fails_closed(tmp_path: Path, last_line: dict[str, str]) -> None:
+    proc = subprocess.run(
+        ["sh", str(_SCRIPT), "--ref", "ci-metadata", "--line", "devel", "--print-route"],
+        cwd=_make_matrix_ref(tmp_path, [_ce_entry()], last_line=last_line),
+        capture_output=True,
+        text=True,
+        env=_clean_git_env(),
+    )
+    assert proc.returncode != 0
+    assert "::error::invalid last_line" in proc.stderr
