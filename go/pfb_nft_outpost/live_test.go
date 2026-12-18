@@ -218,6 +218,30 @@ func TestLiveNftables(t *testing.T) {
 	kernelIs("crowdsec_v4", "203.0.113.7")
 	_ = lock.Close()
 
+	// The apply job loads the pfB_ set Core publishes into the kernel, from its full body and then from a delta.
+	core := newFakeCore()
+	applying := newServer(dir, "inet andaru", uint32(os.Getuid()), real, t.Logf)
+	applying.peerUID = peercred.UID
+	applying.core = core.serve(t)
+	applyDial := listening(t, applying)
+	nftRun(t, nftPath, "add set inet andaru pfB_Abuse_v4 { type ipv4_addr; flags interval; auto-merge; }\n")
+	first, second := "10.0.0.0/25\n10.0.0.128/25\n192.0.2.7\n", "10.0.0.0/25\n192.0.2.7\n198.51.100.0/24\n"
+	for _, step := range []published{{gen: "1", body: first}, {gen: "2", body: second, baseGen: "1", baseBody: first}} {
+		core.with(func(c *fakeCore) { c.res["ip-set/Abuse/ipv4"] = step })
+		run := startApply(t, applyDial, `{"version":2,"trigger":"scheduled","resources":[{"id":"ip-set/Abuse/ipv4","generation":"`+
+			step.gen+`","action":"deny","direction":["ingress"],"entries":3}]}`)
+		if a := run.wait(t); a.outcome != (link.Outcome{}) || !strings.Contains(a.line, `"applied":{"ip-set/Abuse/ipv4":"`+step.gen+`"}`) {
+			t.Fatalf("the apply of generation %s = %+v, %q; log:\n%s", step.gen, a.outcome, a.line, a.log)
+		}
+		if got, _ := fileOf(t, dir, "pfB_Abuse_v4"); got != step.body {
+			t.Fatalf("the file of pfB_Abuse_v4 = %q; want %q", got, step.body)
+		}
+	}
+	if got := core.parts(); !slices.Equal(got, []string{"ip-set/Abuse/ipv4 members", "ip-set/Abuse/ipv4 add", "ip-set/Abuse/ipv4 remove"}) {
+		t.Fatalf("the parts fetched = %v; want the full body, then the delta", got)
+	}
+	kernelIs("pfB_Abuse_v4", "10.0.0.0/25", "192.0.2.7", "198.51.100.0/24")
+
 	// No table at all, as under a factory or deny-all filter: a replace ends well and keeps the file; neither set exists.
 	nftRun(t, nftPath, "delete table inet andaru\n")
 	change("replace", "v4", "203.0.113.8\n", "203.0.113.8\n")

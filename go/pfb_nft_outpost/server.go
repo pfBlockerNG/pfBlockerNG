@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -49,6 +50,10 @@ type server struct {
 	waiting func()                                              // an operation found the set lock held and waits for it
 	watch   func(ctrl *net.UnixConn, cancel context.CancelFunc) // calls cancel once Core hangs up ctrl
 	ops     turn.Queue
+	core    string           // Core's API socket, which the apply job fetches the sets from; "": the apply job is refused
+	now     func() time.Time // the clock of the DNSBL statistics rows
+	applies turn.Queue       // apply jobs, one at a time; beside ops, so the CrowdSec bouncer's requests never wait on one
+	mu      sync.Mutex       // guards unheld: tables requests and an apply refill sets at once
 	// unheld is the sha256 of each set's body when the last refill of the set, in this run, found nft holding no such set:
 	// the file holds the body, and the platform fills the set from it when it declares it, so a refill with the same body
 	// is answered at once. Any other refill runs nft, since the kernel's set may have lost what the file holds.
@@ -57,7 +62,7 @@ type server struct {
 
 func newServer(dir, table string, coreUID uint32, nft func(context.Context, []byte, ...string) ([]byte, error), logf func(string, ...any)) *server {
 	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, waiting: func() {}, watch: watchHangUp,
-		unheld: map[string][sha256.Size]byte{}}
+		now: time.Now, unheld: map[string][sha256.Size]byte{}}
 }
 
 // runNft is the nft runner: the program at path, never through a shell, killed when ctx ends.
@@ -95,21 +100,29 @@ func (s *server) read(c *net.UnixConn) {
 		if err != nil {
 			return
 		}
-		if j.Name != link.Tables {
+		switch {
+		case j.Name == applyJob && s.core != "":
+			inTurn(&s.applies, func() { s.answerApply(j, ctrl, files) }, ctrl, files)
+		case j.Name == link.Tables:
+			inTurn(&s.ops, func() { s.answer(j, ctrl, files) }, ctrl, files)
+		default:
 			go refuse(j, ctrl, files)
-			continue
 		}
-		after, done := s.ops.Next() // taken here, in arrival order
-		go func() {
-			defer close(done)
-			defer ctrl.Close()
-			defer closeAll(files)
-			if after != nil {
-				<-after
-			}
-			s.answer(j, ctrl, files)
-		}()
 	}
+}
+
+// inTurn runs run once every job q took before it is done, its turn taken now, in arrival order.
+func inTurn(q *turn.Queue, run func(), ctrl *net.UnixConn, files []*os.File) {
+	after, done := q.Next()
+	go func() {
+		defer close(done)
+		defer ctrl.Close()
+		defer closeAll(files)
+		if after != nil {
+			<-after
+		}
+		run()
+	}()
 }
 
 // answer runs one tables request and answers it on its control channel. Core sends nothing more on that channel, so a read
@@ -165,6 +178,8 @@ func refuse(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 	closeAll(files)
 	why := "refused: the " + j.Name + " job does not run on this platform"
 	switch j.Name {
+	case applyJob:
+		_ = json.NewEncoder(ctrl).Encode(link.Outcome{Exit: 126, Err: "refused: the apply job runs only when the Outpost is started with --core-socket"})
 	case "hook":
 		_ = json.NewEncoder(ctrl).Encode(link.Outcome{Exit: 126, Skipped: "hooks do not run on this platform"})
 	case link.Listeners, link.ListenersUp, link.ListenersDown:
@@ -235,13 +250,13 @@ func (s *server) do(ctx context.Context, j link.Job, files []*os.File) (link.Tab
 	case "replace":
 		all, err := members(list, fam, false)
 		if err != nil {
-			return none, err
+			return none, fmt.Errorf("refused: %w", err)
 		}
 		return none, s.refill(ctx, set, body(all[0]))
 	}
 	change, err := members(list, fam, true)
 	if err != nil {
-		return none, err
+		return none, fmt.Errorf("refused: %w", err)
 	}
 	held, err := os.ReadFile(filepath.Join(s.dir, set)) // only this Outpost writes the file, one operation at a time
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -296,15 +311,26 @@ func (s *server) ensure(ctx context.Context, set string) error {
 // when it declares it.
 func (s *server) refill(ctx context.Context, set string, body []byte) error {
 	sum := sha256.Sum256(body)
-	if last, ok := s.unheld[set]; ok && last == sum {
+	s.mu.Lock()
+	last, ok := s.unheld[set]
+	s.mu.Unlock()
+	if ok && last == sum && ctx.Err() == nil {
 		return nil
 	}
+	return s.load(ctx, set, body, true)
+}
+
+// load refills set whole from body under the set lock, nft holding no such set being fine, and writes its file. With
+// remember, a set nft does not hold is noted in unheld for refill.
+func (s *server) load(ctx context.Context, set string, body []byte, remember bool) error {
 	unlock, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	s.mu.Lock()
 	delete(s.unheld, set)
+	s.mu.Unlock()
 	out, err := s.runNft(ctx, script(s.table, set, body), "-f", "-")
 	unheld := err != nil && missing(out)
 	if err != nil && !unheld {
@@ -313,8 +339,10 @@ func (s *server) refill(ctx context.Context, set string, body []byte) error {
 	if err := writeSet(s.dir, set, body); err != nil {
 		return err
 	}
-	if unheld {
-		s.unheld[set] = sum
+	if unheld && remember {
+		s.mu.Lock()
+		s.unheld[set] = sha256.Sum256(body)
+		s.mu.Unlock()
 	}
 	return nil
 }
@@ -334,7 +362,7 @@ func members(list []byte, fam string, patch bool) ([2][]string, error) {
 	for line := range strings.Lines(string(list)) {
 		value, ok := strings.CutSuffix(line, "\n")
 		if !ok {
-			return [2][]string{}, fmt.Errorf("refused: the line %s does not end in a newline", quote(value))
+			return [2][]string{}, fmt.Errorf("the line %s does not end in a newline", quote(value))
 		}
 		which := 0
 		if patch {
@@ -343,12 +371,12 @@ func members(list []byte, fam string, patch bool) ([2][]string, error) {
 			case "-":
 				which = 1
 			default:
-				return [2][]string{}, fmt.Errorf("refused: a patch line %s is neither + nor -", quote(value))
+				return [2][]string{}, fmt.Errorf("a patch line %s is neither + nor -", quote(value))
 			}
 			value = value[1:]
 		}
 		if !canonical(value, fam == "v6") {
-			return [2][]string{}, fmt.Errorf("refused: %s is no address or prefix of family %s in its canonical form", quote(value), fam)
+			return [2][]string{}, fmt.Errorf("%s is no address or prefix of family %s in its canonical form", quote(value), fam)
 		}
 		out[which] = append(out[which], value)
 	}
@@ -440,6 +468,11 @@ func writeSet(dir, set string, body []byte) error {
 		_ = os.Remove(tmp)
 		return err
 	}
+	return syncDir(dir)
+}
+
+// syncDir makes the entries of dir durable.
+func syncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err
