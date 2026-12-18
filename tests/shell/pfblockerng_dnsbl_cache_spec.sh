@@ -385,6 +385,29 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     cleanup_sandbox
   End
 
+  # issue #4843: an archive saved by an earlier build holds the count as root's, and the Python module
+  # (user unbound) cannot write a root-owned file. Only root may change an owner, so chown is a double.
+  restore_count_owner() (
+    setup_sandbox
+    mkdir -p "${pfbchroot}"
+    echo '26813' > "${pfbchroot}/pfb_py_count"
+    dc save
+    rm -rf "${pfbchroot}"
+    # shellcheck disable=SC2329  # invoked indirectly by dnsbl_cache
+    chown() {
+      if [ "$3" = "${pfbchroot}/pfb_py_count" ]; then
+        printf '%s %s %s\n' "$1" "$2" "$(cat "$3")"
+      fi
+    }
+    dnsbl_cache restore
+    cleanup_sandbox
+  )
+
+  It 'restore gives unbound the count from the archive, without following a link (issue #4843)'
+    When call restore_count_owner
+    The output should equal '-hf unbound 26813'
+  End
+
   It 'restore with no archive still stages the shipped files (first boot / no prior save)'
     setup_sandbox
     # No save() ran, so no archive exists — restore must still stage the shipped files.
