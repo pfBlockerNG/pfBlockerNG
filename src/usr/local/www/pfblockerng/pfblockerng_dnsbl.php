@@ -204,23 +204,7 @@ $options_pfb_dnsbl_parse_mode	= [	'strict'	=> 'Strict',
 					'ports'		=> 'Allow Ports',
 					'lenient'	=> 'Lenient'];
 
-$options_dnsbl_webpage = array();
-$indexdir = '/usr/local/www/pfblockerng/www';
-if (is_dir("{$indexdir}")) {
-	$list = glob("{$indexdir}/*.{php,html}", GLOB_BRACE);
-	if (!empty($list)) {
-		foreach ($list as $line) {
-			if (strpos($line, 'index.php') !== FALSE || strpos($line, 'dnsbl_active.php') !== FALSE) {
-				continue;
-			} else {
-				$file = basename($line);
-				if (@filesize("/usr/local/www/pfblockerng/www/{$file}") > 0) {
-					$options_dnsbl_webpage = array_merge($options_dnsbl_webpage, array($file => $file));
-				}
-			}
-		}
-	}
-}
+$options_dnsbl_webpage = pfb_dnsbl_webpage_options();
 $options_dnsbl_webpage_cnt = count($options_dnsbl_webpage) ?: '1';
 
 $options_top1m_source		= [ 'tranco' => 'Tranco TOP1M', 'cisco' => 'Cisco Umbrella TOP1M',
@@ -625,9 +609,7 @@ if ($_POST) {
 		$dnsbl_webpage		= FALSE;
 		// issue #1723: already sanitized by the ingestion prologue above -- plain read.
 		$dnsbl_webpage_file	= pfb_filter(basename($_POST['dnsbl_webpage'] ?? ''), PFB_FILTER_WORD_DOT, 'dnsbl', 'dnsbl_default.php');
-		if (file_exists("/usr/local/www/pfblockerng/www/{$dnsbl_webpage_file}") &&
-		    @filesize("/usr/local/www/pfblockerng/www/{$dnsbl_webpage_file}") > 0 &&
-		    pfb_filter(array("/usr/local/www/pfblockerng/www/{$dnsbl_webpage_file}", 'text/html'), PFB_FILTER_FILE_MIME_COMPARE, 'dnsbl')) {
+		if (pfb_dnsbl_webpage_accepts("/usr/local/www/pfblockerng/www/{$dnsbl_webpage_file}")) {
 
 			// Check if DNSBL Webpage has been changed.
 			if ($dnsbl_webpage_file != $pfb['dconfig']['dnsbl_webpage']) {
@@ -3034,7 +3016,9 @@ $section->addInput(new Form_Select(
 	$pconfig['dnsbl_webpage'],
 	$options_dnsbl_webpage
 ))->sethelp('Default: <code>dnsbl_default.php</code><br />Select the <strong>Blocked Webpage</strong>.<br /><br />'
-	. 'Custom block web pages can be added to <code>/usr/local/www/pfblockerng/www/</code>.')
+	. 'Custom block web pages can be added to <code>/usr/local/www/pfblockerng/www/</code>. '
+	. 'Only HTML pages are listed, as <code>file</code> reports them: a page that is empty, or one that is not HTML, such as PHP code starting with <code>&lt;?php</code>, is not offered, '
+	. 'and a selected page that is no longer listed is replaced by the default page on the next save.')
   ->setAttribute('style', 'width: auto')
   ->setAttribute('size', $options_dnsbl_webpage_cnt);
 $form->add($section);
