@@ -55,7 +55,7 @@ final class AlertsCnameLookupTimeoutTest extends TestCase
 		$this->assertStringContainsString(escapeshellarg($run['drill_path']), $pipeline, 'pipeline must carry the escaped injected drill fixture path');
 		$this->assertStringContainsString(escapeshellarg('example.com'), $pipeline, 'pipeline must carry the escaped domain argument');
 		$this->assertStringContainsString(escapeshellarg('@127.0.0.1'), $pipeline, 'pipeline must carry the escaped resolver argument');
-		$this->assertStringContainsString("/usr/bin/awk '/CNAME/ {sub(\"[.]\$\", \"\", \$5); print \$5;}'", $pipeline, 'pipeline must retain the CNAME awk transform');
+		$this->assertStringContainsString("/usr/bin/awk '/^;; ANSWER SECTION:/ {a = 1; next} /^;;/ || /^\$/ {a = 0} a && \$4 == \"CNAME\" {print \$1, \$5}'", $pipeline, 'pipeline must retain the ANSWER-section CNAME awk transform');
 		$this->assertNotContains('--foreground', $argv, 'pipeline timeout must retain FreeBSD default reaper mode');
 		$this->assertNotContains('-f', $argv, 'pipeline timeout must retain FreeBSD default reaper mode');
 		$this->assertStringContainsString('CNAME lookup TIMED OUT', $run['log']);
@@ -134,7 +134,7 @@ final class AlertsCnameLookupTimeoutTest extends TestCase
 
 		$drill = $this->fixture('drill fixture.sh',
 			"printf '%s\\n' --START-- \"\$\$\" >> " . escapeshellarg($marker) . "\n"
-			. "printf '%b\\n' 'partial.example.com.\\t300\\tIN\\tCNAME\\talias.example.com.'\n"
+			. "printf '%b\\n' ';; ANSWER SECTION:' 'example.com.\\t300\\tIN\\tCNAME\\talias.example.com.'\n"
 			. "printf '%s\\n' --PARTIAL-WRITTEN-- >> " . escapeshellarg($marker) . "\n"
 			// '1<>' opens read-write, so announcing partial output can never block the
 			// drill on the shim that reads it.

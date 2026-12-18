@@ -27,6 +27,6 @@ final class SettingsNextUpdateWordingTest extends TestCase
 	{
 		$source = self::source('pfblockerng_alerts.php');
 		$this->assertSame(0, substr_count($source, " from DNSBL. You may need to flush"), 'the domain is not removed from DNSBL before the Update');
-		$this->assertSame(1, substr_count($source, " to the DNSBL Whitelist. You may need to flush"), 'the message says what was stored');
+		$this->assertSame(1, substr_count($source, "gettext('Added to the DNSBL Whitelist: [ ')"), 'the message says what was stored');
 	}
 }
