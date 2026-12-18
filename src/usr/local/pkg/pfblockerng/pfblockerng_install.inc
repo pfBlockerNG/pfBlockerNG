@@ -222,8 +222,8 @@ unlink_if_exists('/usr/local/www/pfblockerng/chart_stats.csv');
 // basename matches the pfb_py_* cache-save glob -- remove it once here.
 unlink_if_exists('/var/unbound/pfb_py_tld.txt');
 
-// issue #4843: 3.x wrote the loaded-entry count as root, and the Python module, which runs as
-// unbound, cannot write a root-owned file. lchown(): unbound could plant a link in its folder.
+// issue #4843: 3.x wrote this file as root, and the Python module, which runs as unbound, cannot
+// write its count over it. lchown(): unbound could plant a link in its folder.
 if (file_exists('/var/unbound/pfb_py_count')) {
 	@lchown('/var/unbound/pfb_py_count', 'unbound');
 }
