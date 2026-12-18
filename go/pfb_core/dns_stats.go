@@ -267,6 +267,22 @@ func (s *dnsStats) readResolver(ctx context.Context, detail bool) (st resolverSt
 	return st, err
 }
 
+// epochsValid is whether every database named, dnsbl or resolver, still grants client addresses under its epoch.
+func (s *dnsStats) epochsValid(ctx context.Context, epochs map[string]string) (bool, error) {
+	valid := true
+	for name, epoch := range epochs {
+		var granted string // "" while the database does not exist: it grants nothing
+		if err := statsTx(ctx, map[string]string{"dnsbl": s.dnsbl, "resolver": s.resolver}[name], "ro", statsBusy, func(c *sql.Conn) (err error) {
+			granted, err = statsClientEpoch(ctx, c)
+			return err
+		}); err != nil {
+			return false, err
+		}
+		valid = valid && granted != "" && granted == epoch
+	}
+	return valid, nil
+}
+
 // clear clears the DNSBL counters (the per-group counters, totals and details, and the Resolver's query counts) and stamps the
 // clears it made. Only the statistics: pf's and the Resolver's own counters are the platform's.
 func (s *dnsStats) clear(ctx context.Context, ip, dnsbl bool) error {
@@ -362,23 +378,15 @@ func (s *dnsStats) wrap(methods map[string]method) {
 		if len(p.Epochs) == 0 {
 			return nil, newError(codeInvalidArgument, "no epoch to validate", fieldError{Field: "epochs", Message: "required"})
 		}
-		paths := map[string]string{"dnsbl": s.dnsbl, "resolver": s.resolver}
 		for name := range p.Epochs {
-			if paths[name] == "" {
+			if name != "dnsbl" && name != "resolver" {
 				return nil, newError(codeInvalidArgument, "the request names an unknown database",
 					fieldError{Field: "epochs." + name, Message: "must be dnsbl or resolver"})
 			}
 		}
-		valid := true
-		for name, epoch := range p.Epochs {
-			var granted string // "" while the database does not exist: it grants nothing
-			if err := statsTx(ctx, paths[name], "ro", statsBusy, func(c *sql.Conn) (err error) {
-				granted, err = statsClientEpoch(ctx, c)
-				return err
-			}); err != nil {
-				return nil, newError(codeUnavailable, "the client epochs cannot be read: "+err.Error())
-			}
-			valid = valid && granted != "" && granted == epoch
+		valid, err := s.epochsValid(ctx, p.Epochs)
+		if err != nil {
+			return nil, newError(codeUnavailable, "the client epochs cannot be read: "+err.Error())
 		}
 		return struct {
 			Valid bool `json:"valid"`

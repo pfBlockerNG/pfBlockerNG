@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -223,10 +224,14 @@ func (s *server) shutdown(ctx context.Context) error {
 // response is one complete answer, kept as bytes so that a replay sends exactly what the first request got; or, from a
 // read-only method, a body streamed from a file (never replayed).
 type response struct {
-	status int
-	body   []byte
-	stream *bodyStream
+	status      int
+	body        []byte
+	contentType string // "": body is JSON
+	stream      *bodyStream
 }
+
+// textResult is the result of a read-only method that answers text of its own media type in place of JSON.
+type textResult struct{ contentType, text string }
 
 // errorResponse is the envelope of e; a code outside the table is answered as internal (an incomplete status is never sent).
 func errorResponse(e *apiError) response {
@@ -262,11 +267,13 @@ func (s *server) write(w http.ResponseWriter, r response) {
 			}
 		}
 	}
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", cmp.Or(r.contentType, "application/json"))
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(r.status)
 	_, _ = w.Write(r.body) // shared by every replay: never appended to
-	_, _ = w.Write([]byte{'\n'})
+	if r.contentType == "" {
+		_, _ = w.Write([]byte{'\n'})
+	}
 }
 
 func (s *server) handle(w http.ResponseWriter, r *http.Request) {
@@ -385,6 +392,9 @@ func (s *server) call(ctx context.Context, name string, m method, params []byte)
 	result, err := m.call(ctx, params)
 	if b, ok := result.(*bodyStream); ok && err == nil {
 		return response{status: http.StatusOK, stream: b}
+	}
+	if t, ok := result.(textResult); ok && err == nil {
+		return response{status: http.StatusOK, body: []byte(t.text), contentType: t.contentType}
 	}
 	var e *apiError
 	switch {
