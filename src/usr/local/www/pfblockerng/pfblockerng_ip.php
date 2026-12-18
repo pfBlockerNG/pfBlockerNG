@@ -292,9 +292,14 @@ if ($_POST) {
 			if ($pfb_asn_token_post !== '') {
 				$pfb['iconfig']['asn_token'] = $pfb_asn_token_post;
 			}
-			$pfb['iconfig']['inbound_interface']	= implode(',', (array)$_POST['inbound_interface'])		?: '';
+			// Keep only the interfaces the selects offer: the rule builder writes these names into
+			// the interface field of every pfB_ rule.
+			$pfb_if_offered = array_map('strval', array_keys($options_inbound_interface));
+			foreach (array('inbound_interface', 'outbound_interface') as $pfb_if_field) {
+				$pfb['iconfig'][$pfb_if_field] = implode(',', array_intersect(
+					array_filter((array) ($_POST[$pfb_if_field] ?? array()), 'is_string'), $pfb_if_offered));
+			}
 			$pfb['iconfig']['inbound_deny_action']	= $_POST['inbound_deny_action']					?: '';
-			$pfb['iconfig']['outbound_interface']	= implode(',', (array)$_POST['outbound_interface'])		?: '';
 			$pfb['iconfig']['outbound_deny_action']	= $_POST['outbound_deny_action']				?: '';
 			$pfb['iconfig']['enable_float']		= pfb_filter($_POST['enable_float'] ?? '', PFB_FILTER_ON_OFF, 'ip') ?: '';
 			$pfb['iconfig']['fw_self_outbound']	= $pfb_fw_self_post;
