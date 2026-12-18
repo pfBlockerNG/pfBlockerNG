@@ -12927,7 +12927,7 @@ function pfb_ip_recompute_write_snapshot(string $src, string $header, string $sn
 }
 
 // Drop a header's recompute snapshot (+ aggcount sidecar + #3158 checksum stamp)
-// on removal/download-failure -- else a stale snapshot would outlive the live
+// on removal -- else a stale snapshot would outlive the live
 // deny-file removal ('remove x x x' call sites) and feed the next recompute
 // pass phantom content.
 function pfb_ip_recompute_forget_header(string $header, string $snapdir, string $origdir): void {

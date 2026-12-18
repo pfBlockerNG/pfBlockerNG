@@ -89,7 +89,7 @@ function pfb_update_check($header, $list_url, $pfbfolder, $pfborig, $pflex, $for
 	if ($pfb['skipfeed'] != 0) {
 		// Determine if previous download fails have exceeded threshold.
 		if (($pfb['failed'][$header] ?? 0) >= $pfb['skipfeed']) {
-			$log = "  Max daily download failure attempts exceeded. Clear widget 'failed downloads' to reset.\n\n";
+			$log = "  Max daily download failure attempts exceeded. The last good list, if any, stays in use. Clear widget 'failed downloads' to reset.\n\n";
 			pfb_logger("{$log}", 1);
 			unlink_if_exists("{$pfbfolder}/{$header}.fail");
 			return PfbScheduleTerminalResult::RetryCapReached;
