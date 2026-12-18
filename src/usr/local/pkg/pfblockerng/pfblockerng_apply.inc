@@ -1380,6 +1380,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	$pfb['reserved_header_skips'] = [];	// #3453: this pass's facts; reset here, as pfb_global() also runs mid-pass
 
+	// One process can run several passes: each pass takes its own inventory and builds its own rule templates.
+	$pfb['existing'] = $pfb['actual'] = array_fill_keys(array('match', 'permit', 'deny', 'native', 'dnsbl'), array());
+	foreach (array('permit_inbound', 'permit_outbound', 'deny_inbound', 'deny_outbound', 'match_inbound',
+	    'match_outbound', 'permit_self', 'deny_self', 'match_self') as $pfb_template) { $pfb[$pfb_template] = array(); }
+
 	if ($pfb['sync_master']) {
 
 		// Find all enabled Continents lists
