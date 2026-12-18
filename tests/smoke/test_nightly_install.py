@@ -363,7 +363,7 @@ def test_install_from_live_nightly_url(smoke_vm: SmokeVM) -> None:
     When ``pkg update`` reads the live nightly catalog and ``pkg install -y`` runs
       (NO ``-r``, NO ``-f``),
     Then the install comes from our nightly repo (``pkg query %R`` ==
-      ``pfblockerng-nightly``) with deps resolved and the .pkg checksum validated —
+      ``pfblockerng-nightly-arch``) with deps resolved and the .pkg checksum validated —
       the deployed nightly Pages catalogue is real + installable over HTTP.
     """
     base_url = _live_nightly_url()
@@ -427,7 +427,7 @@ def test_install_from_live_nightly_url(smoke_vm: SmokeVM) -> None:
         # THEN: installed from our nightly repo, deps resolved, checksum validated.
         assert "Missing dependency" not in out, f"deps did not resolve from the live nightly catalog:\n{out}"
         origin = pkg_q(smoke_vm, "%R", CANONICAL_PKG_NAME)
-        assert origin == NIGHTLY_REPO, f"installed from {origin!r}, expected our nightly repo {NIGHTLY_REPO!r}"
+        assert origin == f"{NIGHTLY_REPO}-arch", f"installed from {origin!r}, expected {NIGHTLY_REPO}-arch"
         assert_live_package(smoke_vm, CANONICAL_PKG_NAME, expected_version, expected_source_sha, "nightly")
     finally:
         pkg_delete(smoke_vm, CANONICAL_PKG_NAME)

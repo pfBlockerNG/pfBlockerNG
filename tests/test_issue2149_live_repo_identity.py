@@ -562,7 +562,7 @@ def test_live_pages_rejects_nightly_dest(monkeypatch: MonkeyPatch) -> None:
         "pkg_install_from_repo",
         lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0, "", ""),
     )
-    monkeypatch.setattr(repo, "pkg_repo_origin_of", lambda *_a, **_k: repo.channel_repo_name("nightly"))
+    monkeypatch.setattr(repo, "pkg_repo_origin_of", lambda *_a, **_k: "pfblockerng-nightly-arch")
     monkeypatch.setattr(repo, "assert_live_package", lambda *_a, **_k: "4.0.0")
 
     with pytest.raises(AssertionError, match="cannot be nightly"):
@@ -633,7 +633,7 @@ def test_live_nightly_install_targets_canonical_package(monkeypatch: MonkeyPatch
 
     def fake_query(_vm: object, _fmt: str, name: str, **_kwargs: object) -> str:
         seen["query"] = name
-        return nightly.NIGHTLY_REPO
+        return f"{nightly.NIGHTLY_REPO}-arch"
 
     def fake_assert(_vm: object, pkg_name: str, version: str, source_sha: str, channel: str) -> str:
         assertions.append((pkg_name, version, source_sha, channel))
@@ -687,7 +687,7 @@ def test_live_nightly_downgrade_rejects_failed_ordinary_upgrade(monkeypatch: Mon
     monkeypatch.setattr(repo, "run_channel_installer", fake_run_channel_installer)
     monkeypatch.setattr(repo, "write_live_repo_conf", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(repo, "assert_live_package", lambda _vm, _name, version, *_args: version)
-    monkeypatch.setattr(repo, "pkg_repo_origin_of", lambda *_args: repo.channel_repo_name("nightly"))
+    monkeypatch.setattr(repo, "pkg_repo_origin_of", lambda *_args: "pfblockerng-nightly-arch")
     monkeypatch.setattr(
         repo,
         "_pkg_retry",
@@ -733,7 +733,7 @@ def test_live_nightly_downgrade_checks_both_provenances(monkeypatch: MonkeyPatch
     monkeypatch.setattr(repo, "write_live_repo_conf", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(repo, "assert_live_package", fake_assert)
     monkeypatch.setattr(repo, "pkg_installed_version_of", lambda *_args: "20260810_2")
-    origins = iter([repo.channel_repo_name("nightly"), repo.channel_repo_name("stable")])
+    origins = iter(["pfblockerng-nightly-arch", repo.channel_repo_name("stable")])
     monkeypatch.setattr(repo, "pkg_repo_origin_of", lambda *_args: next(origins))
     monkeypatch.setattr(
         repo,

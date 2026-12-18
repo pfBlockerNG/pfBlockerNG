@@ -278,10 +278,15 @@ def test_a_package_netgate_replaced_is_reinstalled_from_the_box_catalogue(
 
     assert proc.returncode == 0, proc.stderr
     assert _url(box, channel) == f"{_BASE}/{channel}/pfsense-26.10"
-    assert box.mutations() == [f"update -r pfblockerng-{channel}", f"install -y -f {_PKG}-3.3.12"]
+    assert box.mutations() == [
+        f"update -r pfblockerng-{channel}",
+        f"update -r pfblockerng-{channel}-arch",
+        f"install -y -f {_PKG}-3.3.12",
+    ]
     update_urls = (box.root / "pkg" / "update_urls").read_text()
     assert f"{_BASE}/{channel}/pfsense-26.10" in update_urls and "plus-26.07" not in update_urls, update_urls
     assert f"rquery -r pfblockerng-{channel} %v {_PKG}" in box.pkg_calls()
+    assert f"rquery -r pfblockerng-{channel}-arch %v {_PKG}" in box.pkg_calls()
     assert box.installed_repo() == f"pfblockerng-{channel}"
     log = box.log.read_text()
     assert "installed from pfSense" in log, log
@@ -309,20 +314,40 @@ def test_a_build_for_another_catalogue_is_reinstalled(box: Box, restore: Path) -
     proc = box.run(restore, "start", STUB_INSTALLS_FROM="pfblockerng-stable")
 
     assert proc.returncode == 0, proc.stderr
-    assert box.mutations() == ["update -r pfblockerng-stable", f"install -y -f {_PKG}-3.3.12"]
+    assert box.mutations() == [
+        "update -r pfblockerng-stable",
+        "update -r pfblockerng-stable-arch",
+        f"install -y -f {_PKG}-3.3.12",
+    ]
     assert "route stable/plus-26.07" in box.log.read_text()
 
 
+@pytest.mark.parametrize("repo", ["pfblockerng-stable", "pfblockerng-stable-arch"])
 @pytest.mark.parametrize("route", ["stable/pfsense-26.10", None], ids=["matching-route", "no-build-record"])
-def test_a_build_from_the_box_catalogue_is_left_alone(box: Box, restore: Path, route: str | None) -> None:
+def test_a_build_from_the_box_catalogue_is_left_alone(box: Box, restore: Path, route: str | None, repo: str) -> None:
+    """Either of the channel's two catalogues, the general one and the architecture's
+    (issue #4836), is the box's own."""
     box.subscribe("stable", "plus-26.07")
-    box.install("pfblockerng-stable", route=route)
+    box.install(repo, route=route)
 
     proc = box.run(restore, "start")
 
     assert proc.returncode == 0, proc.stderr
     assert box.mutations() == []
     assert "nothing to restore" in box.log.read_text()
+
+
+def test_a_machine_without_its_own_catalogue_restores_from_the_general_one(box: Box, restore: Path) -> None:
+    """Its conf lists no architecture repository, and pkg refuses a name it does not know."""
+    box.subscribe("stable", "plus-26.07")
+    box.install("pfSense")
+    box.offer("3.3.12")
+
+    proc = box.run(restore, "start", PFB_MACHINE="armv7", STUB_INSTALLS_FROM="pfblockerng-stable")
+
+    assert proc.returncode == 0, proc.stderr
+    assert box.mutations() == ["update -r pfblockerng-stable", f"install -y -f {_PKG}-3.3.12"]
+    assert f"rquery -r pfblockerng-stable %v {_PKG}" in box.pkg_calls()
 
 
 @pytest.mark.parametrize("channel", ["testing", "edge"])
@@ -338,20 +363,25 @@ def test_a_slower_channel_build_this_catalogue_serves_is_left_alone(box: Box, re
     assert box.mutations() == [], "a build of this box's own catalogue must never be reinstalled"
 
 
-def test_a_nightly_package_netgate_replaced_is_reinstalled_from_the_per_arch_catalogue(box: Box, restore: Path) -> None:
+def test_a_nightly_package_netgate_replaced_is_reinstalled_from_the_box_catalogues(box: Box, restore: Path) -> None:
     """Scenario (the issue's box): a Nightly subscriber on nightly/plus-26.07/amd64 upgraded to
-    26.10 with Netgate's package. The conf moves to the 26.10 catalogue for its architecture,
-    and our build is reinstalled from it."""
+    26.10 with Netgate's package. The conf moves to the 26.10 catalogues, and our build is
+    reinstalled from the one for the box's architecture, where Nightly's packages are."""
     box.subscribe("nightly", "plus-26.07/amd64")
     box.install("pfSense")
     box.offer("26.12.11.1")
 
-    proc = box.run(restore, "start", STUB_INSTALLS_FROM="pfblockerng-nightly")
+    proc = box.run(restore, "start", STUB_INSTALLS_FROM="pfblockerng-nightly-arch")
 
     assert proc.returncode == 0, proc.stderr
-    assert _url(box, "nightly") == f"{_BASE}/nightly/pfsense-26.10/amd64"
-    assert box.mutations() == ["update -r pfblockerng-nightly", f"install -y -f {_PKG}-26.12.11.1"]
-    assert box.installed_repo() == "pfblockerng-nightly"
+    assert _url(box, "nightly") == f"{_BASE}/nightly/pfsense-26.10"
+    assert box.mutations() == [
+        "update -r pfblockerng-nightly",
+        "update -r pfblockerng-nightly-arch",
+        f"install -y -f {_PKG}-26.12.11.1",
+    ]
+    assert box.installed_repo() == "pfblockerng-nightly-arch"
+    assert f"restored {_PKG}-26.12.11.1 from pfblockerng-nightly-arch" in box.log.read_text()
 
 
 def test_a_nightly_build_from_the_box_catalogue_is_left_alone(box: Box, restore: Path) -> None:
@@ -461,17 +491,17 @@ def test_the_check_runs_once_per_boot(box: Box, restore: Path) -> None:
     box.offer("3.3.12")
     first = box.run(restore, "start", STUB_INSTALLS_FROM="pfSense")
     assert first.returncode == 0, first.stderr
-    assert len(box.mutations()) == 2
+    assert len(box.mutations()) == 3
 
     again = box.run(restore, "start", STUB_INSTALLS_FROM="pfSense")
     assert again.returncode == 0, again.stderr
-    assert len(box.mutations()) == 2, "a second run in the same boot must not check again"
+    assert len(box.mutations()) == 3, "a second run in the same boot must not check again"
 
     # pfSense empties /var/run at every boot, which takes the marker with it.
     (box.root / "run" / "pfblockerng_repo_restore.boot").unlink()
     next_boot = box.run(restore, "start", STUB_INSTALLS_FROM="pfSense")
     assert next_boot.returncode == 0, next_boot.stderr
-    assert len(box.mutations()) == 4, "the next boot checks again"
+    assert len(box.mutations()) == 6, "the next boot checks again"
 
 
 def test_a_failed_update_is_logged_and_installs_nothing(box: Box, restore: Path) -> None:
@@ -578,11 +608,13 @@ def test_the_restore_runs_in_the_background_and_never_holds_up_boot(box: Box, re
     )
 
     assert proc.returncode == 0, proc.stderr
-    assert _fifo(Path(f"{gate}.in").read_text) == "entered\n"
-    assert box.mutations() == ["update -r pfblockerng-stable"], "the update must still be blocked"
-    _fifo(lambda: str(gate.write_text("go\n")))
+    updates = ["update -r pfblockerng-stable", "update -r pfblockerng-stable-arch"]
+    for entered in (updates[:1], updates):
+        assert _fifo(Path(f"{gate}.in").read_text) == "entered\n"
+        assert box.mutations() == entered, "the update must still be blocked"
+        _fifo(lambda: str(gate.write_text("go\n")))
     assert _fifo(done.read_text) == "done\n"
-    assert box.mutations() == ["update -r pfblockerng-stable", f"install -y -f {_PKG}-3.3.12"]
+    assert box.mutations() == [*updates, f"install -y -f {_PKG}-3.3.12"]
 
 
 # ── A released package hook beside the restore script ─────────────────────────

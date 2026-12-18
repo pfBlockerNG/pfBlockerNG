@@ -95,7 +95,7 @@ _priority() {
         return 0
     fi
     _p="$(sed -n 's/^[[:space:]]*priority:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
-        "${ROOT}/usr/local/etc/pkg/repos/$1.conf" 2>/dev/null | head -n1)"
+        "${ROOT}/usr/local/etc/pkg/repos/${1%-arch}.conf" 2>/dev/null | head -n1)"
     printf '%s\n' "${_p:-0}"
 }
 
@@ -143,6 +143,7 @@ version)
     exit 0
     ;;
 rquery)
+    # pkg 1.x reads one repository per call, whatever number of -r it gets (#4836).
     _repo="$3"
     [ -f "${CATALOG}/${_repo}" ] && cat "${CATALOG}/${_repo}"
     exit 0
@@ -305,7 +306,8 @@ exit 0
 # The fake fetch(1): one line per call in fetch-invocations.log —
 # ``pkg-log-bytes=<size of the pkg log at call time> <URL argument>`` — so a
 # test can assert the EXACT probed URL and prove the probe ran before the first pkg
-# call (size 0). Succeeds unless ``PFB_STUB_FETCH_FAIL=1``.
+# call (size 0). Succeeds unless ``PFB_STUB_FETCH_FAIL=1`` or the URL is
+# ``PFB_STUB_FETCH_FAIL_URL``.
 _FETCH_STUB = r"""#!/bin/sh
 # fake fetch(1) stub for tests/test_channel_install.py — see module docstring.
 ROOT="${PFB_TEST_ROOT}"
@@ -324,6 +326,7 @@ done
 printf '%s\n' "$*" >> "${ARGV_LOG}"
 printf 'pkg-log-bytes=%s %s\n' "${_pkg_log_bytes}" "${_url}" >> "${LOG}"
 [ -n "${PFB_STUB_FETCH_FAIL:-}" ] && exit 1
+[ "${_url}" = "${PFB_STUB_FETCH_FAIL_URL:-}" ] && exit 1
 exit 0
 """
 
@@ -342,6 +345,15 @@ exec "$@"
 
 def _repo_name(channel: str) -> str:
     return f"pfblockerng-{channel}"
+
+
+def _arch_repo_name(channel: str) -> str:
+    return f"pfblockerng-{channel}-arch"
+
+
+# The two catalogues a Stable box on CE 2.8 and amd64 lists, in the conf's order (#4836).
+_STABLE_META_URLS = (f"{_BASE_URL}/stable/ce-2.8/meta.conf", f"{_BASE_URL}/stable/ce-2.8/amd64/meta.conf")
+_STABLE_PROBES = [f"pkg-log-bytes=0 {url}" for url in _STABLE_META_URLS]
 
 
 def _conf_name(channel: str) -> str:
@@ -538,6 +550,7 @@ def _prepare_install(
     args: tuple[str, ...] = (),
     channel_style: str = "space",
     catalog: tuple[str, ...] = ("4.0.0",),
+    arch_catalog: tuple[str, ...] = (),
     info_paths: tuple[str, ...] = (_DEFAULT_PAYLOAD_PATH,),
     create_info_paths: bool = True,
     update_fails: bool = False,
@@ -560,6 +573,7 @@ def _prepare_install(
     timeout_bin = _write_timeout_stub(root)
     _seed_box(root)
     _seed_catalog(root, _repo_name(channel), catalog)
+    _seed_catalog(root, _arch_repo_name(channel), arch_catalog)
 
     manifest = _seed_info_manifest(root, info_paths) if info_paths else None
     if create_info_paths:
@@ -601,6 +615,7 @@ def _run_install(
     args: tuple[str, ...] = (),
     channel_style: str = "space",
     catalog: tuple[str, ...] = ("4.0.0",),
+    arch_catalog: tuple[str, ...] = (),
     info_paths: tuple[str, ...] = (_DEFAULT_PAYLOAD_PATH,),
     create_info_paths: bool = True,
     update_fails: bool = False,
@@ -619,6 +634,7 @@ def _run_install(
         args=args,
         channel_style=channel_style,
         catalog=catalog,
+        arch_catalog=arch_catalog,
         info_paths=info_paths,
         create_info_paths=create_info_paths,
         update_fails=update_fails,
@@ -714,14 +730,71 @@ def test_fresh_box_bootstraps_hook_conf_and_installs(channel: str) -> None:
 
         conf = _conf_path(root, channel).read_text()
         assert "Generated at boot by pfblockerng_repo_generate" in conf
-        leaf = "ce-2.8/amd64" if channel == "nightly" else "ce-2.8"  # one Nightly catalogue per architecture (#4322)
-        assert f'url: "{_BASE_URL}/{channel}/{leaf}"' in conf
+        assert re.findall(r'url: "([^"]*)"', conf) == [
+            f"{_BASE_URL}/{channel}/ce-2.8",
+            f"{_BASE_URL}/{channel}/ce-2.8/amd64",
+        ]
 
         log = _pkg_log(root).read_text()
-        assert re.search(rf"(?m)^update -f -r {re.escape(_repo_name(channel))}$", log), log
+        updates = [ln for ln in log.splitlines() if ln.startswith("update")]
+        assert updates == [f"update -f -r {_repo_name(channel)}", f"update -f -r {_arch_repo_name(channel)}"], log
         installs = [ln for ln in log.splitlines() if ln.startswith("install")]
         assert installs == [f"install -y {_CANONICAL}"], installs
         assert _mutating_lines(log) == installs, "a fresh box must delete nothing"
+
+
+@pytest.mark.parametrize("channel", _CHANNELS)
+def test_a_build_only_the_architecture_catalogue_offers_is_installed(channel: str) -> None:
+    """#4836: the packages may be in either catalogue. A second run on that box is a no-op."""
+    with tempfile.TemporaryDirectory() as root:
+        proc = _run_install(root, channel, catalog=(), arch_catalog=("4.0.0",))
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert _installed(root, _CANONICAL) == ("4.0.0", _arch_repo_name(channel))
+
+        again = _run_install(root, channel, catalog=(), arch_catalog=("4.0.0",))
+
+        assert again.returncode == 0, again.stdout + again.stderr
+        assert "Already up to date" in again.stdout
+        assert len(_mutating_lines(_pkg_log(root).read_text())) == 1, "only the first run may install"
+
+
+def test_a_package_that_moved_to_the_architecture_catalogue_is_reinstalled_from_it() -> None:
+    """#4836: the box has the last build of the general catalogue, which is empty now."""
+    with tempfile.TemporaryDirectory() as root:
+        _seed_installed(root, _CANONICAL, "3.9.0", "pfblockerng-stable")
+
+        proc = _run_install(root, "stable", catalog=(), arch_catalog=("4.0.0",))
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert _mutating_lines(_pkg_log(root).read_text()) == [f"install -y -f {_CANONICAL}-4.0.0"]
+        assert _installed(root, _CANONICAL) == ("4.0.0", "pfblockerng-stable-arch")
+        assert "installed from pfblockerng-stable-arch (stable channel)" in proc.stdout
+
+
+def test_a_machine_without_its_own_catalogue_uses_the_general_one() -> None:
+    """#4836: no catalogue is published for other architectures, and pkg installs nothing
+    while a listed one is missing, so such a box lists, probes and refreshes one."""
+    with tempfile.TemporaryDirectory() as root:
+        proc = _run_install(root, "stable", extra_env={"PFB_MACHINE": "armv7"})
+
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert _fetch_log(root).read_text().splitlines() == _STABLE_PROBES[:1]
+        assert "update -f -r pfblockerng-stable" in _pkg_log(root).read_text().splitlines()
+        assert _installed(root, _CANONICAL) == ("4.0.0", "pfblockerng-stable")
+
+
+def test_a_missing_architecture_catalogue_is_refused_before_activation() -> None:
+    """#4836: pkg refuses every install while one listed catalogue is missing, so both
+    must answer before the conf lands."""
+    with tempfile.TemporaryDirectory() as root:
+        proc = _run_install(root, "stable", extra_env={"PFB_STUB_FETCH_FAIL_URL": _STABLE_META_URLS[1]})
+
+        assert proc.returncode == 4, proc.stdout + proc.stderr
+        assert f"{_STABLE_META_URLS[1]} is unreachable" in proc.stderr, proc.stderr
+        assert _fetch_log(root).read_text().splitlines() == _STABLE_PROBES
+        assert not _conf_path(root, "stable").exists()
+        assert _pkg_log(root).read_text() == ""
 
 
 def test_fresh_box_gets_the_restore_copy_under_the_install_root() -> None:
@@ -2430,7 +2503,7 @@ def test_failed_hook_publication_keeps_the_live_conf(existing: bool) -> None:
         proc = _run_install(root, channel)
 
         assert proc.returncode == 1, proc.stdout + proc.stderr
-        assert _fetch_log(root).read_text() == f"pkg-log-bytes=0 {_BASE_URL}/stable/ce-2.8/meta.conf\n"
+        assert _fetch_log(root).read_text().splitlines() == _STABLE_PROBES
         assert _pkg_log(root).read_text() == ""
         if existing:
             assert conf.read_text() == original
@@ -2516,7 +2589,7 @@ def test_failed_publication_preserves_conf_and_hook(
         cksum.chmod(0o755)
         proc = _run_isolated_installer(["sh", "-c", 'export PFB_TEST_INSTALL_PID=$$; exec "$@"', "sh", *argv], env)
 
-        assert _fetch_log(root).read_text() == f"pkg-log-bytes=0 {_BASE_URL}/stable/ce-2.8/meta.conf\n"
+        assert _fetch_log(root).read_text().splitlines() == _STABLE_PROBES
         assert _pkg_log(root).read_text() == ""
         assert hook.read_bytes() == old_hook
         assert stat.S_IMODE(hook.stat().st_mode) == old_mode
@@ -2748,7 +2821,7 @@ def test_overlapping_installer_exits_before_probing() -> None:
                     assert not _fetch_log(root).exists()
                     assert _pkg_log(root).read_text() == ""
                 finally:
-                    proceed.write(b"finish\n")
+                    proceed.write(b"finish\n" * len(_STABLE_PROBES))
                     first_result = _finish_isolated_installer(first)
                 assert first_result.returncode == 0, first_result.stdout + first_result.stderr
         assert not Path(root, "var", "run", "pfblockerng-install.lock").exists()
@@ -2799,15 +2872,15 @@ def test_failed_probe_keeps_a_pre_existing_conf_byte_identical() -> None:
 
 
 def test_probe_requests_the_exact_generated_catalog_url_before_any_pkg_call() -> None:
-    """fetch receives ``<base>/<channel>/<varver>/<arch>/meta.conf`` — the catalogue URL the
-    hook generated, exactly one canonical URL — and the probe lands BEFORE the first
+    """fetch receives ``<base>/<channel>/<varver>/meta.conf`` and its ``<arch>`` sibling — the
+    catalogue URLs the hook generated — and the probes land BEFORE the first
     pkg call: the stub records the pkg log's size at fetch time, and it must be 0."""
     with tempfile.TemporaryDirectory() as root:
         proc = _run_install(root, "stable")
 
         assert proc.returncode == 0, proc.stdout + proc.stderr
-        assert _fetch_log(root).read_text().splitlines() == [f"pkg-log-bytes=0 {_BASE_URL}/stable/ce-2.8/meta.conf"], (
-            "exactly one probe of the generated catalogue's meta.conf, before any pkg call"
+        assert _fetch_log(root).read_text().splitlines() == _STABLE_PROBES, (
+            "exactly one probe of each generated catalogue's meta.conf, before any pkg call"
         )
         assert stat.S_IMODE(_conf_path(root, "stable").stat().st_mode) == 0o644, (
             "the activated repository conf must remain world-readable"
@@ -2882,14 +2955,12 @@ def test_probe_argv_carries_the_no_redirect_flag_and_failed_pkg_keeps_inherited_
 
         assert proc.returncode == 4, proc.stdout + proc.stderr
         assert _fetch_argv_log(root).read_text().splitlines() == [
-            f"-q -A -o /dev/null -T 30 {_BASE_URL}/stable/ce-2.8/meta.conf"
+            f"-q -A -o /dev/null -T 30 {url}" for url in _STABLE_META_URLS
         ], "the probe must carry exactly the no-redirect flag (-A) with its bounded flags"
         assert _timeout_log(root).read_text().splitlines() == [
-            f"-k 5 30 {Path(root) / 'bin' / 'fetch'} -q -A -o /dev/null -T 30 {_BASE_URL}/stable/ce-2.8/meta.conf"
+            f"-k 5 30 {Path(root) / 'bin' / 'fetch'} -q -A -o /dev/null -T 30 {url}" for url in _STABLE_META_URLS
         ], "timeout(1) must own a hard 30-second wall-clock budget around fetch"
-        assert _fetch_log(root).read_text() == (f"pkg-log-bytes=0 {_BASE_URL}/stable/ce-2.8/meta.conf\n"), (
-            "the probe still lands before any pkg call"
-        )
+        assert _fetch_log(root).read_text().splitlines() == _STABLE_PROBES, "the probe still lands before any pkg call"
         assert conf.exists(), "an inherited conf must not be removed on a post-activation failure"
         assert _pkg_log(root).read_text() != "", "pkg ran (the update failed) after the probe passed"
 
@@ -3096,7 +3167,7 @@ def test_a_repo_outranking_pfblockerng_fails_the_post_install_repo_proof() -> No
 
 @pytest.mark.parametrize("channel", ["stable", "nightly"])
 def test_a_catalogue_leaf_of_the_wrong_shape_is_refused_before_any_fetch(channel: str) -> None:
-    """#4322: after the channel comes exactly <varver>, plus /<arch> on Nightly. A version
+    """After the channel comes exactly <varver>. A version
     file carrying a slash makes the hook emit one segment too many; nothing is fetched."""
     with tempfile.TemporaryDirectory() as root:
         argv, env = _prepare_install(root, channel)

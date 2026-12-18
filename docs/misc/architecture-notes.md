@@ -1392,6 +1392,16 @@ catalogue, `nightly/<varver>/<arch>/` (`<arch>` as `uname -p` names it: `amd64`,
 pkg refuses a whole catalogue holding another CPU's package. The tagged channels stay NO_ARCH and
 arch-less until they are built the same way. The varver keying below is unchanged.
 
+**2026-12-18 update (issue #4836): a box lists both catalogues of its channel.** The conf has two
+repositories, `pfblockerng-<channel>` (`<channel>/<varver>/`) and `pfblockerng-<channel>-arch`
+(`<channel>/<varver>/<arch>/`), with the same priority. The publisher puts a channel's packages in one
+and keeps the other empty. When a channel starts being built per architecture, the next build appears in
+the second catalogue and reaches a box as an ordinary upgrade, with no bridge version. Both catalogues
+must be published, by a fork or staging site too, because pkg installs nothing while a listed one is
+missing; `notes.json` sits beside the architecture's catalogue in every case. The one a package left must
+hold no copy of it, because pkg stays on the repository an installed package came from while that
+repository still offers it.
+
 **Why (the trap).** A box's own `${ABI}` (`pkg config abi`) carries only the FreeBSD major (+ its
 own concrete arch, irrelevant to our NO_ARCH package). It is **NOT in 1:1 correspondence** with a
 pfSense version or its package-build inputs (the `php<XY>` / `py3<XY>` flavors). Multiple pfSense
@@ -1472,7 +1482,8 @@ step below, run by the unowned copy at boot, calls `pkg`. Key properties:
   another repository than `pfblockerng-<channel>`, or its `pfb_build_record` route names
   another catalogue (only the catalogue half is compared, since a slower channel may serve a
   faster channel's build; Nightly skips the route, because one Nightly build serves every
-  catalogue sharing its runtime tuple, #2926), it runs `pkg update -r pfblockerng-<channel>` and a forced,
+  catalogue sharing its runtime tuple, #2926), it runs `pkg update -r` for each repository of the
+  conf (one call each: pkg 1.x uses only the last of several `-r`) and a forced,
   version-qualified install of that repository's newest build. A build added from a file
   (`pkg add`, which pkg reports as `unknown-repository`) is left alone. The install takes no
   `-r`, which would confine the dependencies to our repository (#3484); the exact version
@@ -1496,9 +1507,9 @@ step below, run by the unowned copy at boot, calls `pkg`. Key properties:
   producers strip it identically so a pre-release box and the publisher agree on one catalog
   dir (issue #1965); there is **no** separate `/lib` detection helper (it is
   folded into the one self-contained hook file). **issue #1806:** release catalogues are arch-less, so
-  the hook never calls `pkg config abi` and needs no `pkg` on the PATH. Nightly publishes one
-  catalogue per architecture (#4322): its conf ends in `/<arch>`, named as `uname -p` names it
-  (`amd64` or `aarch64`).
+  the hook never calls `pkg config abi` and needs no `pkg` on the PATH. The conf also lists the
+  catalogue for the box's architecture (#4836), named as `uname -p` names it; any architecture but
+  `amd64` and `aarch64` has none, so its conf lists one repository.
 - **Byte-identical output:** the conf body the hook writes is byte-for-byte identical to
   `build-repo.sh --print-conf` and `build-repo-portable.py --print-conf` (drift-pinned by
   `tests/test_repo_conf_generators.py` across the three producers).
@@ -1592,7 +1603,8 @@ Full design: ADR-39.
   Netgate's 0, though a box enables only one project channel repo at a time (issue #2251).
   Both `--print-conf` producers take `--channel <stable|testing|edge|nightly>` (repo
   `pfblockerng-<channel>`, conf `pfblockerng-<channel>.conf`, URL
-  `<base>/<channel>/<varver>`, issue #2147). Live bootstrap (`install.sh --channel <ch>`,
+  `<base>/<channel>/<varver>`, issue #2147; `--catalog-path <varver>/<arch>` adds the
+  architecture's repository, #4836). Live bootstrap (`install.sh --channel <ch>`,
   below) covers all four channels plus the legacy default (`pfblockerng.conf`, the old
   bundled release repo, pre-#2148, retired and left untouched — issue #2416), and enforces
   single-repository subscription by retiring every other project conf; the rc.d hook

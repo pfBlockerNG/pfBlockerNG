@@ -1597,12 +1597,16 @@ def print_conf(resolved_url: str, *, channel: str = "release") -> None:
     """Emit the repo-conf stanza for ``channel`` (default: the legacy release channel).
 
     ``resolved_url`` is the fully-resolved URL for the box's edition/version
-    (ADR-39; arch-less since issue #1806 — the catalog is NO_ARCH):
-    ``<base>/<channel>/<varver>`` — no ``${ABI}`` token.
-    Supply ``--catalog-path <varver>`` so tests can pin the exact bytes.
+    (ADR-39): ``<base>/<channel>/<varver>`` — no ``${ABI}`` token — plus ``/<arch>``
+    for a box whose architecture has catalogues of its own. That box lists both
+    (issue #4836).
     """
     url = resolved_url.rstrip("/")
     repo_name = _CHANNEL_REPO_NAMES[channel]
+    repos = [(repo_name, url)]
+    parent, _, leaf = url.rpartition("/")
+    if leaf in {"amd64", "aarch64"}:
+        repos = [(repo_name, parent), (f"{repo_name}-arch", url)]
     # install.sh --channel rejects "release" (issue #2384) — the legacy release
     # default's hint keeps a literal <channel> placeholder instead of naming a
     # channel install.sh refuses.
@@ -1612,15 +1616,19 @@ def print_conf(resolved_url: str, *, channel: str = "release") -> None:
         f" re-run install.sh --channel {channel_hint} to change.\n"
         f"# pfBlockerNG ({channel} channel) — self-hosted pkg repository (ADR-17).\n"
         + _conf_trust_comment(url)
-        + "# The URL is fully resolved for this box's edition/version (ADR-39) and, on Nightly,\n"
-        "# its architecture (issue #4322); the boot rc.d hook updates it on a pfSense OS upgrade.\n"
+        + "# The catalogue for every CPU and the one for this box's (issue #4836): one holds the\n"
+        "# packages, the other is empty. The URLs are fully resolved for this box's edition/version\n"
+        "# (ADR-39); the boot rc.d hook updates them on a pfSense OS upgrade.\n"
         f"# priority {CONF_PRIORITY} sits above the base Netgate `pfSense` repo so cross-repo\n"
         "# resolution (pkg install/upgrade, GUI Install) selects the pfBlockerNG build.\n"
-        f"{repo_name}: {{\n"
-        f'  url: "{url}",\n'
-        "  mirror_type: none,\n" + _conf_signature_lines(url) + f"  priority: {CONF_PRIORITY},\n"
-        "  enabled: yes\n"
-        "}\n"
+        + "".join(
+            f"{name}: {{\n"
+            f'  url: "{repo_url}",\n'
+            "  mirror_type: none,\n" + _conf_signature_lines(repo_url) + f"  priority: {CONF_PRIORITY},\n"
+            "  enabled: yes\n"
+            "}\n"
+            for name, repo_url in repos
+        )
     )
 
 
@@ -1667,8 +1675,8 @@ def main(argv: list[str]) -> int:
         default="",
         dest="catalog_path",
         help=(
-            "catalog subtree for --print-conf, a bare '<varver>' (e.g. 'ce-2.8', "
-            "'plus-26.03') — the catalog is arch-less (NO_ARCH; issue #1806). "
+            "catalog subtree for --print-conf: '<varver>' (e.g. 'ce-2.8', 'plus-26.03') "
+            "or '<varver>/<arch>', which also lists that architecture's catalogue. "
             "The emitted URL is <base-url>/<channel>/<catalog-path>; a base URL already "
             "ending in a channel is accepted as that selected channel root. "
             "Required for byte-identical output across all four generators."
