@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,6 +65,50 @@ func (r *generationRig) handled(tell func()) *stop {
 	r.dns.platformChanged()
 	<-after.reached
 	return after
+}
+
+// unreadable has reads of the snapshot file, a new one of names if there are any, fail until the function returned is called. It stays
+// the same file to os.Stat, as with a read error that passes; a file mode would not stop root's reads. The worker is stopped while the
+// file changes, so that it never looks at one half changed.
+func (r *generationRig) unreadable(names ...string) (readable func()) {
+	r.t.Helper()
+	idle := r.handled(r.dns.platformChanged)
+	defer close(idle.proceed)
+	if len(names) > 0 {
+		writeSnapshot(r.t, r.file(), blockingSet(names...))
+	}
+	info, err := os.Stat(r.file())
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	good, err := os.ReadFile(r.file())
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	write := func(b []byte) {
+		r.t.Helper()
+		if err := os.WriteFile(r.file(), b, 0o600); err != nil {
+			r.t.Fatal(err)
+		}
+		if err := os.Chtimes(r.file(), info.ModTime(), info.ModTime()); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+	write(make([]byte, len(good)))
+	return func() {
+		r.t.Helper()
+		idle := r.handled(r.dns.platformChanged)
+		defer close(idle.proceed)
+		write(good)
+	}
+}
+
+// wantLoads compares the loads of a snapshot since the rig began, and the failed ones, with those wanted.
+func (r *generationRig) wantLoads(when string, loaded, failed int) {
+	r.t.Helper()
+	if l, f := r.loads(); l != loaded || f != failed {
+		r.t.Errorf("%s: %d loads and %d failed ones, want %d and %d", when, l, f, loaded, failed)
+	}
 }
 
 func (r *generationRig) file() string { return filepath.Join(r.state, "dnsbl.snapshot") }
@@ -214,6 +259,86 @@ func TestASnapshotThatDoesNotLoadIsReportedFailed(t *testing.T) {
 	r.updateEnds("later.example")
 	r.resolved()
 	r.wantSnapshot("the next snapshot", `"served"`)
+}
+
+// Scenario (#4944): given a snapshot that did not load after its Update, when a later Update ends that wrote none, then the file is
+// tried again, once: it stays failed while it cannot be read, and is served once it can. Nothing but an Update's end tries it.
+func TestASnapshotThatDidNotLoadIsTriedAgainAtTheNextUpdatesEnd(t *testing.T) {
+	r := newGenerationRig(t, settings.Production())
+	readable := r.unreadable("later.example")
+	r.updateEnds()
+	r.resolved()
+	r.wantSnapshot("its Update", `"failed"`)
+	r.wantLoads("its Update", 1, 1)
+
+	r.updateEnds()
+	r.resolved()
+	r.wantSnapshot("an Update while it cannot be read", `"failed"`)
+	r.wantLoads("an Update while it cannot be read", 1, 2)
+	if !r.blocked("blocked.example") {
+		t.Error("the earlier snapshot is not served any more")
+	}
+
+	readable()
+	close(r.handled(func() { r.dns.tell(func(w *wants) { w.config, w.settings, w.unlocks = true, true, true }) }).proceed)
+	r.wantSnapshot("readable, with no Update", `"failed"`)
+	r.wantLoads("readable, with no Update", 1, 2)
+
+	r.updateEnds()
+	r.resolved()
+	r.wantSnapshot("an Update once it can be read", `"served"`)
+	if !r.blocked("later.example") {
+		t.Error("later.example is not blocked: the snapshot is not served")
+	}
+
+	r.updateEnds()
+	r.resolved()
+	r.wantLoads("an Update after it was served", 2, 2)
+}
+
+// Scenario (#4944): given a pfB-DNS start whose read of the snapshot failed, when pfB-DNS serves, then the file is not tried again until
+// an Update ends, which serves it though it wrote none.
+func TestASnapshotThatDidNotLoadAtAStartIsTriedAgainAtTheNextUpdatesEnd(t *testing.T) {
+	r := newGenerationRig(t, settings.Production())
+	readable := r.unreadable()
+	r.serving(r.moved())
+	readable()
+	close(r.handled(r.dns.platformChanged).proceed) // after what the start told the worker to do
+	r.wantSnapshot("the start", `"failed"`)
+	r.wantLoads("the start", 1, 1)
+	if r.blocked("blocked.example") {
+		t.Error("blocked.example is blocked after the start: the snapshot did load")
+	}
+
+	r.updateEnds()
+	r.resolved()
+	r.wantSnapshot("the next Update", `"served"`)
+	r.wantLoads("the next Update", 2, 1)
+	if !r.blocked("blocked.example") {
+		t.Error("blocked.example is not blocked: the snapshot is not served")
+	}
+}
+
+// Scenario (#4944): given a pfB-DNS start whose read of the snapshot failed, when an Update that wrote none ends before pfB-DNS serves,
+// then the file is tried again once it does.
+func TestAnUpdateEndingDuringAStartThatDidNotLoadTheSnapshotHasItTriedAgain(t *testing.T) {
+	r := newGenerationRig(t, settings.Production())
+	readable := r.unreadable()
+	boot := r.log.stopAt("DNSBL snapshot not loaded")
+	addr := r.moved()
+	<-boot.reached
+	readable()
+	ended := r.updateHandled()
+	close(ended.proceed)
+	close(boot.proceed)
+
+	r.serving(addr)
+	r.resolved()
+	r.wantSnapshot("after the start", `"served"`)
+	r.wantLoads("after the start", 2, 1)
+	if !r.blocked("blocked.example") {
+		t.Error("blocked.example is not blocked: the snapshot is not served")
+	}
 }
 
 // Scenario (#4850): given an Update that wrote no new snapshot, then GetDNSStatus says served once the worker handled its end, and

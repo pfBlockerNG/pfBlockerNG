@@ -397,16 +397,16 @@ func (h *pfbDNS) serveSettings() bool {
 	return err == nil
 }
 
-// serveData serves, after an Update (reload), the snapshot it wrote (only a new file: a load holds a second generation) with the
-// unexpired unlocks an Update keeps; or the unlocks alone. The next boot reads them all. False when nothing served to take a new
-// snapshot: booted has the worker look again.
+// serveData serves, after an Update (reload), the snapshot it wrote (only a new file, or one that did not load: a load holds a second
+// generation) with the unexpired unlocks an Update keeps; or the unlocks alone. The next boot reads them all. False when nothing
+// served to take the snapshot: booted has the worker look again.
 func (h *pfbDNS) serveData(reload bool) bool {
 	h.mu.Lock()
-	served := h.served
+	served, ended := h.served, h.loading // a reload that booted asked for, with no Update's end, tries no file again
 	h.mu.Unlock()
 	held := h.unlocks()
 	if snapshot, _ := os.Stat(h.snapshot); reload && snapshot != nil && (served.snapshot == nil || !os.SameFile(snapshot, served.snapshot) ||
-		snapshot.ModTime() != served.snapshot.ModTime() || snapshot.Size() != served.snapshot.Size()) {
+		snapshot.ModTime() != served.snapshot.ModTime() || snapshot.Size() != served.snapshot.Size() || ended && !h.snapshotServed()) {
 		if !h.gateway.Reload(held) {
 			return false
 		}
@@ -421,6 +421,12 @@ func (h *pfbDNS) serveData(reload bool) bool {
 		h.mu.Unlock()
 	}
 	return true
+}
+
+// snapshotServed is whether the serving decider's latest load of the snapshot file succeeded (#4944); false while none serves.
+func (h *pfbDNS) snapshotServed() bool {
+	st, err := h.gateway.Status()
+	return err == nil && st.DNSBL != nil && st.DNSBL.SnapshotServed
 }
 
 // reload serves what an Update leaves: the settings Core read again for it, whatever changed config.xml (a restore, an HA sync, a
