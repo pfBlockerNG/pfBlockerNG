@@ -9330,6 +9330,42 @@ function pfb_alerts_whitelist_needs_write(array $data, string $domain, bool $wil
 }
 
 /**
+ * The associated CNAMEs of $qname for the Alerts whitelist: the targets of the CNAME chain that starts at $qname,
+ * in chain order. $records are the ANSWER-section CNAME records as "owner target" lines. A record is taken only
+ * when its owner is $qname or the previous target (names compare without case or trailing dot), and a name met
+ * again ends the chain, so records for other owners never become whitelist entries.
+ *
+ * @param array<int, string> $records
+ * @return list<string>
+ */
+function pfb_alerts_cname_chain(array $records, string $qname): array
+{
+	$next = array();
+	foreach ($records as $record) {
+		$fields = preg_split('/\s+/', trim((string) $record));
+		if (count($fields) !== 2) {
+			continue;
+		}
+		$owner = strtolower(rtrim($fields[0], '.'));
+		$next[$owner] ??= rtrim($fields[1], '.');
+	}
+
+	$chain = array();
+	$name  = strtolower(rtrim($qname, '.'));
+	$seen  = array($name => TRUE);
+	while (isset($next[$name])) {
+		$target = $next[$name];
+		$name   = strtolower($target);
+		if (isset($seen[$name])) {
+			break;
+		}
+		$seen[$name] = TRUE;
+		$chain[]     = $target;
+	}
+	return $chain;
+}
+
+/**
  * Unlock-store tokens that match what addwhitelistdom actually wrote.
  *
  * For every written token, also drop www.<token> — the whitelist matcher
