@@ -1000,7 +1000,8 @@ if (isset($_POST) && !empty($_POST)) {
 			$cname_lookup_raw_file = "{$cname_lookup_prefix}_raw";
 			// '--': a domain that starts with '-' is looked up as a name, never read as a drill option.
 			$cname_lookup_pipeline = "{$drill_esc} -- {$domain_esc} {$ext_dns} > " . escapeshellarg($cname_lookup_raw_file) .
-				" 2>&1 && /usr/bin/awk '/CNAME/ {sub(\"[.]\$\", \"\", \$5); print \$5;}' " . escapeshellarg($cname_lookup_raw_file);
+				" 2>&1 && /usr/bin/awk '/^;; ANSWER SECTION:/ {a = 1; next} /^;;/ || /^\$/ {a = 0} a && \$4 == \"CNAME\" {print \$1, \$5}' " .
+				escapeshellarg($cname_lookup_raw_file);
 			$cname_lookup_cmd = "{$timeout_esc} -s TERM -k {$cname_lookup_kill_grace} {$cname_lookup_timeout} /bin/sh -c " .
 				escapeshellarg($cname_lookup_pipeline) . ' > ' . escapeshellarg($cname_lookup_file) . " 2>&1 < /dev/null";
 			$cname_lookup_output = array();
@@ -1013,7 +1014,8 @@ if (isset($_POST) && !empty($_POST)) {
 			} elseif (!is_file($cname_lookup_file)) {
 				pfb_logger("\npfblockerng_alerts: CNAME lookup FAILED (capture missing); discarding output\n", 2);
 			} else {
-				$cname_list = file($cname_lookup_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: array();
+				// The associated CNAMEs are the answer's chain from the looked-up name, not every CNAME record.
+				$cname_list = pfb_alerts_cname_chain(file($cname_lookup_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: array(), $domain);
 			}
 			@unlink($cname_lookup_file);
 			@unlink($cname_lookup_raw_file);
@@ -1021,7 +1023,7 @@ if (isset($_POST) && !empty($_POST)) {
 
 		// Remove 'www.' prefix; a wildcard whitelist entry must name more than a public suffix
 		$posted_domain = $domain;
-		$domain = pfb_alerts_whitelist_name($domain);
+		$domain = pfb_alerts_whitelist_name(strtolower($domain));	// lower case, as the stored whitelist keys are
 		$refusal = ($wildcard && !$dnsbl_exclude) ? pfb_alerts_wildcard_refusal($posted_domain, $domain) : '';
 		if ($refusal !== '') {
 			$savemsg = $refusal;
@@ -1032,66 +1034,89 @@ if (isset($_POST) && !empty($_POST)) {
 		// Whitelist Domain/CNAME(s)
 		if (!$dnsbl_exclude) {
 
-			// Issue #37: collect the canonical domains being whitelisted so the same
-			// set can be stripped from any user DNSBL Group Custom_List below --
-			// reconcile the two user stores instead of only out-ranking at query time.
-			$wl_domains = array($domain);
+			// Each entry is compared with the stored whitelist on its own: the named domain and each CNAME target is
+			// written when it is missing, so a whitelisted domain whose CNAME changed still gets its new targets.
+			// $wl_seen holds the named domain's entries, so a target that repeats one (as with www.x.com CNAME x.com)
+			// is not written or named twice. Targets cannot repeat each other: the chain stops at a name met again.
+			$whitelist	= '';
+			$wl_added	= array();
+			$wl_listed	= array();
+			$wl_refused	= array();
+			$wl_unchecked	= array();
+			$wl_seen	= $wildcard ? array(".{$domain}" => TRUE) : array($domain => TRUE, "www.{$domain}" => TRUE);
 
-			if (!empty($descr)) {
+			if (pfb_alerts_whitelist_needs_write($clists['dnsblwhitelist']['data'], $domain, $wildcard)) {
+				$comment = !empty($descr) ? " # {$descr}" : '';
 				if ($wildcard) {
-					$whitelist = ".{$domain} # {$descr}";
+					$whitelist = ".{$domain}{$comment}";
 				} else {
-					$whitelist = "{$domain} # {$descr}\r\nwww.{$domain} # {$descr}";
+					$whitelist = "{$domain}{$comment}\r\nwww.{$domain}{$comment}";
 				}
+				$wl_added[] = $wildcard ? ".{$domain}" : $domain;
 			} else {
-				if ($wildcard) {
-					$whitelist = ".{$domain}";
+				$wl_listed[] = $wildcard ? ".{$domain}" : $domain;
+			}
+
+			foreach ($cname_list as $cname) {
+
+				// Remove invalid CNAMES
+				$cname = pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom');
+				if (empty($cname)) {
+					continue;
+				}
+
+				// Stored whitelist keys are lower case; the target keeps the case the zone owner gave it.
+				$cname = strtolower($cname);
+				if (isset($wl_seen[$cname]) || isset($wl_seen[".{$cname}"])) {
+					continue;
+				}
+
+				// An entry for a whole public suffix does nothing useful in either form, and one that cannot be checked
+				// is not written either: refuse it and say so. With no entry for it, the next Update keeps its
+				// temporary unlock.
+				$covers = pfb_alerts_wildcard_covers_suffix($cname);
+				if ($covers !== FALSE) {
+					$why = $covers === NULL ? 'the Public Suffix List cannot be read' : 'it is a whole public suffix';
+					pfb_logger("\npfblockerng_alerts: CNAME [ {$cname} ] for [ {$domain} ] not whitelisted: {$why}\n", 2);
+					if ($covers === NULL) {
+						$wl_unchecked[] = $cname;
+					} else {
+						$wl_refused[] = $cname;
+					}
+					continue;
+				}
+
+				// The wildcard option covers the named domain only: a CNAME target is the single name it is.
+				if (pfb_alerts_whitelist_needs_write($clists['dnsblwhitelist']['data'], $cname, FALSE)) {
+					$whitelist .= ($whitelist !== '' ? "\r\n" : '') . "{$cname} # CNAME for ({$domain})";
+					$wl_added[] = $cname;
 				} else {
-					$whitelist = "{$domain}\r\nwww.{$domain}";
+					$wl_listed[] = $cname;
 				}
 			}
 
-			// Remove 'Domain and CNAME(s)' from Unbound Resolver pfb_dnsbl.conf file
-			if (!empty($cname_list)) {
-				$removed	= "{$domain} | ";
-				$cname_lines	= array();
-
-				foreach ($cname_list as $key => $cname) {
-
-					// Remove invalid CNAMES
-					$cname = pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom');
-					if (empty($cname)) {
-						unset($cname_list[$key]);
-						continue;
-					}
-
-					// A wildcard entry for the CNAME target must not cover a whole public suffix, nor go unchecked
-					if ($wildcard && pfb_alerts_wildcard_covers_suffix($cname) !== FALSE) {
-						pfb_logger("\npfblockerng_alerts: CNAME [ {$cname} ] for [ {$domain} ] not wildcard whitelisted: it would cover a whole public suffix, or the list cannot be read\n", 2);
-						unset($cname_list[$key]);
-						continue;
-					}
-
-					$removed .= "{$cname} | ";
-
-					$wl_domains[] = $cname;
-
-					$cname_lines[] = ($wildcard ? '.' : '') . "{$cname} # CNAME for ({$domain})";
-				}
-				if (!empty($cname_lines)) {
-					$whitelist .= "\r\n" . implode("\r\n", $cname_lines);
-				}
-				$savemsg = gettext('Added Domain|CNAME(s) | ') . "{$removed}";
+			$savemsg = '';
+			if (!empty($wl_added)) {
+				$savemsg = gettext('Added to the DNSBL Whitelist: [ ') . implode(' | ', $wl_added) . ' ].';
 			}
-			else {
-				$savemsg = gettext('Added Domain: [ ') . "{$domain}" . ' ]';
+			if (!empty($wl_listed)) {
+				$savemsg .= ($savemsg !== '' ? ' ' : '') . gettext('Already whitelisted: [ ') . implode(' | ', $wl_listed) . ' ].';
 			}
-			$savemsg .= gettext(" to the DNSBL Whitelist. You may need to flush your OS/Browser DNS Cache!");
+			if (!empty($wl_refused)) {
+				$savemsg .= ($savemsg !== '' ? ' ' : '') . gettext('Not whitelisted, a whole public suffix: [ ') . implode(' | ', $wl_refused) . ' ].';
+			}
+			if (!empty($wl_unchecked)) {
+				$savemsg .= ($savemsg !== '' ? ' ' : '') . gettext('Not whitelisted, the Public Suffix List cannot be read: [ ')
+					. implode(' | ', $wl_unchecked) . ' ].';
+			}
+			if (!empty($wl_added)) {
+				$savemsg .= gettext(' You may need to flush your OS/Browser DNS Cache!');
+			}
 
 			// Save changes. Exact apex already listed must not skip a
 			// leading-dot wildcard write — TLD/zone children stay blocked
 			// until ".{$domain}" exists.
-			if (pfb_alerts_whitelist_needs_write($clists['dnsblwhitelist']['data'], $domain, $wildcard)) {
+			if ($whitelist !== '') {
 				$data = '';
 				if (isset($clists['dnsblwhitelist']) && is_array($clists['dnsblwhitelist']['data'])) {
 					foreach ($clists['dnsblwhitelist']['data'] as $line) {
@@ -1101,7 +1126,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$data .= "{$whitelist}\r\n";
 				$clists['dnsblwhitelist']['base64'] = pfb_text_area_encode($data);
 				PfbConfig::write('dnsbl/whitelist', $clists['dnsblwhitelist']['base64']);
-				write_config("pfBlockerNG: Added [ {$domain} ] to DNSBL Whitelist", FALSE);
+				write_config('pfBlockerNG: Added [ ' . implode(' | ', $wl_added) . ' ] to DNSBL Whitelist', FALSE);
 				$dnsbl_changed = TRUE;
 			}
 
@@ -1114,20 +1139,18 @@ if (isset($_POST) && !empty($_POST)) {
 			// DNSBL structures from the manifest raws, never those legacy CSVs.
 			$cl_changed = array();
 			if (isset($clists['dnsbl']) && is_array($clists['dnsbl'])) {
-				foreach ($wl_domains as $wl_dom) {
-					$variants = array($wl_dom, "www.{$wl_dom}");
-					if ($wildcard) {
-						$variants[] = ".{$wl_dom}";
+				$variants = array($domain, "www.{$domain}");
+				if ($wildcard) {
+					$variants[] = ".{$domain}";
+				}
+				foreach ($clists['dnsbl'] as $lname => $linfo) {
+					if (!is_array($linfo) || !isset($linfo['data']) || !is_array($linfo['data'])) {
+						continue;	// skip the 'options' helper key
 					}
-					foreach ($clists['dnsbl'] as $lname => $linfo) {
-						if (!is_array($linfo) || !isset($linfo['data']) || !is_array($linfo['data'])) {
-							continue;	// skip the 'options' helper key
-						}
-						foreach ($variants as $variant) {
-							if (isset($clists['dnsbl'][$lname]['data'][$variant])) {
-								unset($clists['dnsbl'][$lname]['data'][$variant]);
-								$cl_changed[$lname] = TRUE;
-							}
+					foreach ($variants as $variant) {
+						if (isset($clists['dnsbl'][$lname]['data'][$variant])) {
+							unset($clists['dnsbl'][$lname]['data'][$variant]);
+							$cl_changed[$lname] = TRUE;
 						}
 					}
 				}
