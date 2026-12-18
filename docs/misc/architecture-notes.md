@@ -242,8 +242,9 @@ issues #3848 and #3895; `DnsProxyReloadRestartTest`).
 process (`go/pfb_core/pfb_dns.go`). The decider boots from `<state>/dnsbl.snapshot`, the file the Update worker writes, and
 from Core's `dns` and `policy/dnsbl` projections; the temporary unlocks Core holds and those settings are an overlay composed
 on the loaded snapshot and swapped in as one generation (`decider/snapshot_host.go`). Core loads the file again when an
-Update is done, before `GetUpdate` stops reporting the Update running, with the settings Core read again for that Update
-(a change no page announced, such as a restore or an HA sync, is served then); `SettingsChanged` and `SetTemporaryUnlocks`
+Update is done, with the settings Core read again for that Update
+(a change no page announced, such as a restore or an HA sync, is served then). That load is queued before `GetUpdate` stops
+reporting the Update running and can end after it; `GetDNSStatus`'s `snapshot` says when it is over (issue #4850). `SettingsChanged` and `SetTemporaryUnlocks`
 swap a new generation with no load, and so does any other read that moves the settings to a new revision, such as the
 quarter-hour maintenance's (issue #4623). A missing, damaged or other-version file keeps the generation served (at start: `dnsbl` reported
 degraded), and a swap that panics keeps the last good one. There is no poll, no cache folder, no `pfb_unbound.ini`, no

@@ -198,6 +198,13 @@ func (g *Gateway) Serving() bool {
 	return g.srv != nil
 }
 
+// Off is whether the gateway is asked to serve nothing.
+func (g *Gateway) Off() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.want == nil
+}
+
 // run is the Gateway's goroutine: each wake-up makes the latest Config so.
 func (g *Gateway) run() {
 	defer close(g.done)

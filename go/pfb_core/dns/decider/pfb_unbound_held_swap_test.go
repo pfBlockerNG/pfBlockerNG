@@ -76,3 +76,18 @@ func TestAReloadAsACommandRunsOutDoesNotKeepIt(t *testing.T) {
 		})
 	}
 }
+
+// Scenario (#4850): a snapshot that loads but is not swapped in is not reported served.
+// Given a decider that serves its snapshot,
+// When it loads the file again while it closes, which refuses the swap,
+// Then Reload says so, and the status does not call the snapshot served.
+func TestASnapshotWhoseSwapIsRefusedIsNotReportedServed(t *testing.T) {
+	f, _ := controlFrontend(t)
+	if !f.DNSBL().SnapshotServed {
+		t.Fatal("the snapshot loaded at the start is not reported served")
+	}
+	f.module.retired.Store(true)
+	if err := f.Reload(nil); err == nil || f.DNSBL().SnapshotServed {
+		t.Errorf("Reload = %v, served %t; want an error and not served", err, f.DNSBL().SnapshotServed)
+	}
+}

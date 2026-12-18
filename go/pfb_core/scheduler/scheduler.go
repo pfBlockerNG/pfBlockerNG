@@ -58,7 +58,9 @@ type Config struct {
 	// FeedFailed reports that a feed m schedules (an enabled entry) has the fail marker its feed stage left after a failed
 	// download (nil: never; issue #4599). It is called without the scheduler's lock, as Model is.
 	FeedFailed func(m schedule.Model) bool
-	// Recorded (may be nil) runs once a recovery has recorded an Update's result, outside the scheduler's locks.
+	// Recorded (may be nil) runs once a recovery has recorded an Update's result, and before its receipt is settled: GetUpdate reports
+	// the Update's end, and another recovery returns, only once it has returned (issue #4850). The recovery holds the receipt's lifetime
+	// lock meanwhile, so Recorded must neither recover nor start an Update. It runs again when the settling fails.
 	Recorded func()
 	// ApplyOwed (may be nil: never) reports that an apply failed and none has succeeded since, or that a change waits for an
 	// apply (issue #4599), inside the apply window and with scheduled work on (issue #4598: Core owns apply retries). It is called without the scheduler's lock, as Model is.
@@ -331,19 +333,16 @@ func (s *Scheduler) Recover() error {
 		return nil
 	}
 	s.recovering.Lock()
-	recorded := false
-	err := update.Recover(s.cfg.LogPath, func(at int64, reserved map[string]int64, res update.Result, runErr error) error {
+	defer s.recovering.Unlock()
+	return update.Recover(s.cfg.LogPath, func(at int64, reserved map[string]int64, res update.Result, runErr error) error {
 		if err := s.reconcile(at, reserved, res, runErr); err != nil {
 			return err
 		}
-		recorded = true
+		if s.cfg.Recorded != nil {
+			s.cfg.Recorded()
+		}
 		return nil
 	})
-	s.recovering.Unlock()
-	if recorded && s.cfg.Recorded != nil {
-		s.cfg.Recorded()
-	}
-	return err
 }
 
 func (s *Scheduler) reconcile(at int64, reserved map[string]int64, res update.Result, runErr error) error {

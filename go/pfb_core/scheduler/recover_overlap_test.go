@@ -4,10 +4,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/schedule"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
 
 // WHEN two recoveries of one finished receipt overlap (a poll records it while the Update's own done callback, a Start or a
@@ -48,6 +50,46 @@ func TestOverlappingRecoveriesOfOneReceiptBothSucceed(t *testing.T) {
 	}
 	finished, completed := int64(50), occ10
 	wantItem(t, f.items(), feedA, schedule.Item{LastSuccessfulCheck: &finished, LastCompletedOccurrence: &completed, CompletionOutcome: schedule.Success})
+}
+
+// WHEN a recovery (a tick's, a Start's) has recorded the result of an Update and runs what follows it (Recorded) THEN another one, or
+// the Update's own done callback, which the gate reports the Update's end after, returns only once that is over (issue #4850).
+func TestARecoveryThatOverlapsTheRecordedStepsWaitsForThem(t *testing.T) {
+	for name, overlap := range map[string]func(*Scheduler) error{
+		"Recover": (*Scheduler).Recover,
+		"Done": func(s *Scheduler) error {
+			s.Done(update.Request{Trigger: "scheduled"}, update.Result{}, nil)
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, allEntries(), stateText(map[string]string{feedA: pending(occ10)}))
+			f.s.cfg.LogPath = filepath.Join(t.TempDir(), "update.log")
+			writeReceipt(t, f.s.cfg.LogPath, receipt(occ10))
+			reached, proceed := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(proceed) })
+			defer release()
+			runs := 0
+			f.s.cfg.Recorded = func() { runs++; close(reached); <-proceed }
+
+			results := make(chan error, 2)
+			go func() { results <- f.s.Recover() }()
+			<-reached
+			go func() { results <- overlap(f.s) }()
+			awaitStack(t, results, release, "the overlapping "+name+" to wait for its turn", func(g string) bool {
+				return strings.Contains(g, "(*Scheduler).Recover(") && strings.Contains(g, "sync.(*Mutex).Lock")
+			})
+			release()
+			for range 2 {
+				if err := <-results; err != nil {
+					t.Errorf("an overlapping recovery = %v, want nil", err)
+				}
+			}
+			if runs != 1 {
+				t.Errorf("Recorded ran %d times, want once", runs)
+			}
+		})
+	}
 }
 
 // awaitStack returns once some goroutine's stack satisfies match. A recovery that returns first fails the test: while the

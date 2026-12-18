@@ -1,0 +1,279 @@
+package main
+
+import (
+	"encoding/json"
+	"net"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+)
+
+// snapshotLoaded begins the line the decider logs while it loads a snapshot, before it serves it.
+const snapshotLoaded = "DNSBL snapshot loaded from "
+
+// snapshotState is GetDNSStatus's snapshot as the JSON of the answer has it; "" when the answer has no such field.
+func (r *generationRig) snapshotState() string {
+	r.t.Helper()
+	res, err := r.methods["GetDNSStatus"].call(r.t.Context(), []byte(`{}`))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	b, err := json.Marshal(res)
+	var answer struct {
+		Snapshot json.RawMessage `json:"snapshot"`
+	}
+	if err != nil || json.Unmarshal(b, &answer) != nil {
+		r.t.Fatalf("GetDNSStatus = %s (%v), want an object", b, err)
+	}
+	return string(answer.Snapshot)
+}
+
+func (r *generationRig) wantSnapshot(when, want string) {
+	r.t.Helper()
+	if got := r.snapshotState(); got != want {
+		r.t.Errorf("%s: snapshot = %s, want %s", when, got, want)
+	}
+}
+
+// updateEnds has an Update end that left a snapshot of names; with no names it wrote no new one.
+func (r *generationRig) updateEnds(names ...string) {
+	r.t.Helper()
+	if len(names) > 0 {
+		writeSnapshot(r.t, r.file(), blockingSet(names...))
+	}
+	r.dns.reload()
+}
+
+// updateHandled is updateEnds, and returns once the worker's pass for it is over: the worker then waits at the stop returned.
+func (r *generationRig) updateHandled(names ...string) *stop {
+	r.t.Helper()
+	return r.handled(func() { r.updateEnds(names...) })
+}
+
+// handled does tell, which asks the worker for a read of the platform among other work, and returns once the worker's pass for it is
+// over: the worker then waits at the stop returned.
+func (r *generationRig) handled(tell func()) *stop {
+	r.t.Helper()
+	pass := r.platform.stop()
+	tell()
+	<-pass.reached
+	after := r.platform.stop()
+	close(pass.proceed)
+	r.dns.platformChanged()
+	<-after.reached
+	return after
+}
+
+func (r *generationRig) file() string { return filepath.Join(r.state, "dnsbl.snapshot") }
+
+// resolved waits until the worker has handled the last Update's end, whatever came of it.
+func (r *generationRig) resolved() {
+	r.t.Helper()
+	waitFor(r.t, func() bool { return r.snapshotState() != `"loading"` })
+}
+
+// moved has pfB-DNS restart on another port, and returns the address.
+func (r *generationRig) moved() string {
+	r.t.Helper()
+	port := freeDNSPort(r.t)
+	storeOwnPlatform(r.t, r.state, port, fakeResolver(r.t))
+	r.dns.platformChanged()
+	return loopbackAddr(port)
+}
+
+// serving waits until pfB-DNS serves on addr.
+func (r *generationRig) serving(addr string) {
+	r.t.Helper()
+	waitFor(r.t, func() bool {
+		return strings.Contains(r.log.String(), "listening udp+tcp "+addr) && r.status().Outcome.State == "serving"
+	})
+	r.addr = addr
+}
+
+// Scenario (#4850): given an Update that has ended, when its snapshot's load is still queued for the worker, then taken by it, then
+// running, GetDNSStatus says loading, and served only once queries are answered from that snapshot.
+func TestTheSnapshotIsReportedLoadingFromTheEndOfItsUpdateUntilItIsServed(t *testing.T) {
+	r := newGenerationRig(t, settings.Production())
+	r.wantSnapshot("before the Update", `"served"`)
+
+	earlier := r.platform.stop()
+	r.dns.platformChanged()
+	<-earlier.reached
+	r.updateEnds("later.example")
+	r.wantSnapshot("queued", `"loading"`)
+	if r.blocked("later.example") {
+		t.Error("queued: later.example is blocked, so the load is not pending")
+	}
+
+	taken := r.platform.stop()
+	close(earlier.proceed)
+	<-taken.reached
+	r.wantSnapshot("taken by the worker", `"loading"`)
+
+	load := r.log.stopAt(snapshotLoaded)
+	close(taken.proceed)
+	<-load.reached
+	r.wantSnapshot("during the load", `"loading"`)
+	close(load.proceed)
+
+	r.resolved()
+	r.wantSnapshot("after the load", `"served"`)
+	if !r.blocked("later.example") {
+		t.Error("the snapshot is reported served, but later.example is not blocked")
+	}
+}
+
+// Scenario (#4850): given a second Update that ends while the first one's snapshot loads, when that load ends, then GetDNSStatus still
+// says loading until the second one's is served.
+func TestAnUpdateEndingDuringALoadKeepsTheSnapshotReportedLoading(t *testing.T) {
+	r := newGenerationRig(t, settings.Production())
+	first := r.log.stopAt(snapshotLoaded)
+	r.updateEnds("first.example")
+	<-first.reached
+	r.updateEnds("second.example")
+	next := r.platform.stop()
+	close(first.proceed)
+	<-next.reached // the worker handles the second Update's end: the first one's load is over
+	r.wantSnapshot("between the loads", `"loading"`)
+	close(next.proceed)
+
+	r.resolved()
+	r.wantSnapshot("after both", `"served"`)
+	if !r.blocked("second.example") {
+		t.Error("the snapshot is reported served, but second.example is not blocked")
+	}
+}
+
+// Scenario (#4850): given a pfB-DNS start that has read the snapshot file, when an Update ends with a new one, then GetDNSStatus says
+// loading though the worker could hand it to no decider, also once pfB-DNS serves the older one, until the new one is served.
+func TestAnUpdateEndingWhilePfbDNSStartsIsReportedLoadingUntilItsSnapshotIsServed(t *testing.T) {
+	r := newGenerationRig(t, settings.Production())
+	boot := r.log.stopAt(snapshotLoaded)
+	addr := r.moved()
+	<-boot.reached
+
+	after := r.updateHandled("later.example")
+	r.wantSnapshot("during the start", `"loading"`)
+	close(after.proceed)
+
+	load := r.log.stopAt(snapshotLoaded)
+	close(boot.proceed)
+	<-load.reached
+	r.serving(addr)
+	if r.blocked("later.example") {
+		t.Error("the start read the new snapshot: it tests nothing")
+	}
+	r.wantSnapshot("started with the older snapshot", `"loading"`)
+	close(load.proceed)
+
+	r.resolved()
+	r.wantSnapshot("after the load", `"served"`)
+	if !r.blocked("later.example") {
+		t.Error("the snapshot is reported served, but later.example is not blocked")
+	}
+}
+
+// Scenario (#4850): given an Update that ended while pfB-DNS starts, when the worker then handles a change of the unlocks with no
+// Update, then GetDNSStatus still says loading: that pass served no snapshot.
+func TestAnUnlockChangeWhilePfbDNSStartsKeepsTheSnapshotReportedLoading(t *testing.T) {
+	r := newGenerationRig(t, settings.Production())
+	boot := r.log.stopAt(snapshotLoaded)
+	defer close(boot.proceed)
+	r.moved()
+	<-boot.reached
+	ended := r.updateHandled("later.example")
+	unlocked := r.handled(func() {
+		r.dns.tell(func(w *wants) { w.config, w.unlocks = true, true })
+		close(ended.proceed)
+	})
+	defer close(unlocked.proceed)
+	r.wantSnapshot("after the unlocks", `"loading"`)
+}
+
+// Scenario (#4850): given an Update whose snapshot does not load, then GetDNSStatus says failed, after a restart of pfB-DNS and an
+// Update that wrote no new one too, until a snapshot loads.
+func TestASnapshotThatDoesNotLoadIsReportedFailed(t *testing.T) {
+	r := newGenerationRig(t, settings.Production())
+	replaceFile(t, r.file(), "not a snapshot", 0o600)
+	r.updateEnds()
+	r.resolved()
+	r.wantSnapshot("a damaged snapshot", `"failed"`)
+	if !r.blocked("blocked.example") {
+		t.Error("the earlier snapshot is not served any more")
+	}
+
+	r.updateEnds()
+	r.resolved()
+	r.wantSnapshot("the next Update, which wrote none", `"failed"`)
+
+	r.serving(r.moved())
+	r.wantSnapshot("a start from the damaged snapshot", `"failed"`)
+
+	r.updateEnds("later.example")
+	r.resolved()
+	r.wantSnapshot("the next snapshot", `"served"`)
+}
+
+// Scenario (#4850): given an Update that wrote no new snapshot, then GetDNSStatus says served once the worker handled its end, and
+// nothing is loaded.
+func TestAnUpdateWithoutANewSnapshotIsReportedServed(t *testing.T) {
+	r := newGenerationRig(t, settings.Production())
+	loads := strings.Count(r.log.String(), snapshotLoaded)
+	taken := r.platform.stop()
+	r.updateEnds()
+	<-taken.reached
+	r.wantSnapshot("before the worker looked", `"loading"`)
+	close(taken.proceed)
+
+	r.resolved()
+	r.wantSnapshot("after it", `"served"`)
+	if got := strings.Count(r.log.String(), snapshotLoaded); got != loads {
+		t.Errorf("%d loads, want the %d before the Update", got, loads)
+	}
+}
+
+// Scenario (#4850): GetDNSStatus's snapshot is null while pfB-DNS serves nothing, or serves without the DNSBL; an Update that ends then
+// stays loading only while pfB-DNS is to serve, also when it is turned off with that load outstanding.
+func TestTheSnapshotIsNullWithoutPfbDNSOrItsDNSBL(t *testing.T) {
+	off := map[string]map[string]json.RawMessage{"dns": {"pfbDnsEnabled": json.RawMessage(`false`)}}
+	noDNSBL := map[string]map[string]json.RawMessage{"policy/dnsbl": {"enabled": json.RawMessage(`false`)}}
+	for _, c := range []struct {
+		name, state string
+		changes     map[string]map[string]json.RawMessage
+	}{{"pfB-DNS off", "stopped", off}, {"DNSBL off", "serving", noDNSBL}} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newGenerationRig(t, settings.Production())
+			generation, read := r.noticed(c.changes)
+			close(read.proceed)
+			waitFor(t, func() bool { return r.status().Generation >= generation })
+			if got := r.status().Outcome.State; got != c.state {
+				t.Fatalf("outcome %s, want %s", got, c.state)
+			}
+			r.wantSnapshot("before the Update", `null`)
+			r.updateEnds("later.example")
+			r.resolved()
+			r.wantSnapshot("after it", `null`)
+		})
+	}
+	t.Run("turned off after a failed start", func(t *testing.T) {
+		r := newGenerationRig(t, settings.Production())
+		taken, err := net.ListenPacket("udp", ":0") // every address, IPv4 and IPv6
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer taken.Close()
+		storeOwnPlatform(t, r.state, taken.LocalAddr().(*net.UDPAddr).Port, fakeResolver(t))
+		r.dns.platformChanged()
+		waitFor(t, func() bool { return r.status().Outcome.State == "failed" })
+		after := r.updateHandled("later.example")
+		r.wantSnapshot("a start that failed and is tried again", `"loading"`)
+		close(after.proceed)
+
+		_, read := r.noticed(off)
+		close(read.proceed)
+		r.resolved()
+		r.wantSnapshot("turned off", `null`)
+	})
+}

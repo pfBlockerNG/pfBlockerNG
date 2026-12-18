@@ -135,7 +135,8 @@ type pfbUnbound struct {
 	// statsDir is the folder of the statistics databases (Core's, #4449); maxmindDB the GeoIP country database DNS Reply Logging reads ("": none).
 	statsDir, maxmindDB string
 	// overlay is what each generation is composed from (snapshot_host.go).
-	overlay overlay
+	overlay        overlay
+	snapshotServed atomic.Bool // DNSBLStatus.SnapshotServed
 
 	// logs is the log writer (pfb["log_listener"]), nil when none runs: rows are then appended directly. logDir is the
 	// directory it writes. logSink, when set, takes every row instead (Python's tests replace pfb_log).
@@ -451,7 +452,9 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 	defaults := newModuleSettings("")
 	o.base.recordSettings(&defaults)
 	if pfb.pythonEnable {
-		if lerr := m.loadBase(o); lerr != nil {
+		lerr := m.loadBase(o)
+		m.snapshotServed.Store(lerr == nil)
+		if lerr != nil {
 			o.base.dnsblUnbuilt = "No DNSBL snapshot -- DNSBL not loaded: " + lerr.Error()
 			logInfo("[pfBlockerNG]: " + o.base.dnsblUnbuilt)
 		}
