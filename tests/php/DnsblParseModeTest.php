@@ -213,6 +213,7 @@ final class DnsblParseModeTest extends TestCase
 		$dnsbl_lineno = 1;
 		$pfb_scheme_skipped = 0;
 		$abp_feed = $abpFeed;
+		$abp_regex_budget = PFB_ABP_REGEX_IP4_MAX_EXPANSIONS;
 		$domain_data_ip = [];
 		$domain_data_ip6 = [];
 		$ipcount = 0;

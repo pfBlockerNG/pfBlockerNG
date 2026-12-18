@@ -109,6 +109,7 @@ final class DnsblNumericHostTest extends TestCase
 		$dnsbl_skip = [];
 		$dhandle = fopen('php://memory', 'w+');
 		$abp_feed = FALSE;
+		$abp_regex_budget = PFB_ABP_REGEX_IP4_MAX_EXPANSIONS;
 		eval($region);
 		rewind($dhandle);
 		$rows = [];
