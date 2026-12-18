@@ -239,7 +239,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 
 		// Then no failure is on record and the status shows a working proxy
 		pfb_global();
-		$this->assertSame('On, with DNSBL: the proxy answers DNSBL blocks and forwards everything else', pfb_dns_status()['mode']);
+		$this->assertSame('On, with DNSBL: pfB-DNS answers blocked names and forwards everything else', pfb_dns_status()['mode']);
 		$this->assertSame('on', $this->toggleStored());
 	}
 
@@ -321,7 +321,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertTrue(pfb_dns_proxy_running());
 		$this->assertTrue(pfb_dns_proxy_ready());
 		$this->assertFalse(pfb_dns_proxy_serving_ready());
-		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers', pfb_dns_status()['service']);
+		$this->assertSame('Resolver backend not answering: the DNS Resolver is not running, so pfB-DNS forwards to the fallback DNS servers', pfb_dns_status()['service']);
 		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($this->notices(), 'id'));
 
 		// ... and the maintenance leaves the fallback to Core, which notices it itself (issue #4298) and has pfB-DNS read the
@@ -344,7 +344,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertSame([], array_values(array_intersect($this->proxyCalls, ['stop_service', 'rc stop'])), 'the proxy is not stopped');
 		$startup = array_values(array_filter($this->notices(), static fn (array $notice): bool => $notice['id'] === 'pfBlockerNG DNS Proxy startup'));
 		$this->assertCount(1, $startup, 'one startup notice');
-		$this->assertStringContainsString(' (last gateway error: no address could be bound)', $startup[0]['notice']);
+		$this->assertStringContainsString(' (last error: no address could be bound)', $startup[0]['notice']);
 	}
 
 	public function testAFailedStartReportsListenerWarnings(): void

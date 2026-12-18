@@ -19,7 +19,7 @@ final class PfbDnsWidgetStatusTest extends TestCase
 	private const GREEN = 'fa-solid fa-check-circle text-success';
 	private const YELLOW = 'fa-solid fa-exclamation-circle text-warning';
 	private const RED = 'fa-solid fa-times-circle text-danger';
-	private const MODE = 'On, with DNSBL: the proxy answers DNSBL blocks and forwards everything else';
+	private const MODE = 'On, with DNSBL: pfB-DNS answers blocked names and forwards everything else';
 	private const NOTICE = 'On, but the service has no listener for it: see the notices, or run an Update';
 	private const ANCHORS = ['PFBDNSSTATUS_service', 'PFBDNSSTATUS_plain', 'PFBDNSSTATUS_dot', 'PFBDNSSTATUS_doh', 'PFBDNSSTATUS_doq'];
 
@@ -293,7 +293,7 @@ final class PfbDnsWidgetStatusTest extends TestCase
 		$this->assertCell(self::cells($healthy), 'PFBDNSSTATUS_service', self::GREEN, 'Running: ' . self::MODE);
 
 		// When parts are degraded (the mode already says DNSBL does not block)
-		$mode = in_array('dnsbl', array_column($degraded, 'part'), TRUE) ? 'On, with DNSBL: DNSBL is not blocking: boot timeout; the proxy forwards every query' : self::MODE;
+		$mode = in_array('dnsbl', array_column($degraded, 'part'), TRUE) ? 'On, with DNSBL: DNSBL is not blocking: boot timeout; pfB-DNS forwards every query' : self::MODE;
 		$status = ['degraded' => $degraded, 'mode' => $mode] + $healthy;
 
 		// Then the service cell is yellow, and its title names every part once

@@ -134,7 +134,7 @@ final class PfbDnsDdrCollectionTest extends TestCase
 	public function testStoppedServiceDoesNotTurnIntoAnEmptySuccessfulQuery(): void
 	{
 		$status = pfb_dns_ddr_status();
-		$this->assertStringContainsString('Applied pfB-DNS status unavailable', $status['notice']);
+		$this->assertStringContainsString('The pfB-DNS status is not available', $status['notice']);
 		$this->assertSame([], $status['rows']);
 		$this->assertNull($status['queried']);
 	}

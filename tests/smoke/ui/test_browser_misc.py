@@ -786,7 +786,7 @@ def test_update_poller_reports_a_core_error_and_stops(browser_page: Page, webui:
     """
     page = browser_page
     core = _FakeCore()
-    core.error = "the Core API did not answer: Failed to connect"
+    core.error = "the pfBlockerNG service did not answer: Could not connect to server"
 
     _follow_with(page, webui, core)
     _wait_for_status(page, core.error)

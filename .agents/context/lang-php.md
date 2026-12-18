@@ -5,7 +5,11 @@ Scope: writing or changing PHP (`*.php`/`*.inc`). Load when: any touched PHP fil
 - Indent **tabs** (`.editorconfig`); target PHP 8.3 (pfSense CE 2.8).
 - pfSense-injected functions declared in `stubs/pfsense/` — no `require_once` pfSense files in tests.
 - No `die()`/`exit()` in library code; return or throw.
-- Web UI help text: brief yet clear — match neighbouring help texts' wording/length/style.
+- Web UI help text (`tests/php/HelpTextHouseStyleTest.php` pins the first two rules on DNS > General and CrowdSec):
+  - Visible help: one or two short sentences, saying what the setting does, its default, and any warning to read before using it. Everything longer goes in `<div class="infoblock">`.
+  - No internals the administrator cannot act on: sockets, chroots, data structures, internal paths, which process does the work, raw library errors. Logs keep those.
+  - More than two enumerated items: a list (`<ul>`, or `<ol>` for steps), never prose.
+  - `<strong>` for UI names, `<code>` for literals; match neighbouring wording.
 
 ## Resolving pfSense-provided PHP functions from upstream
 

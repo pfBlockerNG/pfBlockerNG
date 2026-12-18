@@ -432,7 +432,7 @@ final class LogCoreRoutingTest extends TestCase
 			return [pfb_core_log('/var/log/pfblockerng/core/' . bin2hex(random_bytes(4)) . '.log', $error), $error];
 		});
 		$this->assertSame('', $copy);
-		$this->assertSame($why === NULL ? NULL : "This log could not be read from pfBlockerNG Core ({$why})", $error);
+		$this->assertSame($why === NULL ? NULL : "This log could not be read ({$why})", $error);
 		$this->assertSame($before, glob(sys_get_temp_dir() . '/pfb-log-*'), 'no copy is left');
 	}
 

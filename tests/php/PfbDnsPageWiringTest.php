@@ -77,8 +77,9 @@ final class PfbDnsPageWiringTest extends TestCase
 		$page = self::src(self::PAGE);
 
 		$this->assertStringContainsString('The Resolver\\\'s saved settings are never changed: whenever <strong>pfB-DNS</strong> does not serve, the Resolver keeps its port.', $page);
-		$this->assertStringContainsString('<strong>pfB-DNS</strong> does not serve, and a notice says why, while the Resolver\\\'s <strong>Listen Port</strong> is <code>5353</code> or <code>5354</code>', $page);
-		$this->assertStringContainsString('While the Resolver is not running, <strong>pfB-DNS</strong> forwards to the fallback DNS servers (see <strong>Mode</strong>) and a notice says so.', $page);
+		$this->assertStringContainsString('<strong>pfB-DNS</strong> does not serve, and a notice says why, while the Resolver has one of these.', $page);
+		$this->assertStringContainsString('<li><strong>Listen Port</strong> <code>5353</code> or <code>5354</code>.</li>', $page);
+		$this->assertStringContainsString('While the Resolver is not running in <strong>Unbound</strong> mode, <strong>pfB-DNS</strong> forwards to the fallback DNS servers (see <strong>Mode</strong>) and a notice says so.', $page);
 		foreach (['restores the saved Resolver settings', 'with the Resolver still moved', 'running without a backend', 'Saved Resolver settings', '<strong>Resolver changes</strong>',
 			'apply it on the secondary before the primary', 'receives the moved Resolver', 'Network Interfaces</strong> becomes'] as $retired) {
 			$this->assertStringNotContainsString($retired, $page, "the retired sentence is gone: {$retired}");

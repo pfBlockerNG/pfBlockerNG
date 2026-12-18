@@ -42,7 +42,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 	private const DOH = ['doh 192.0.2.1:443', 'doh 127.0.0.1:443', 'doh [::1]:443'];
 	private const DOQ = ['doq 192.0.2.1:8853', 'doq 127.0.0.1:8853', 'doq [::1]:8853'];
 
-	private const MODE_WITH_DNSBL = 'On, with DNSBL: the proxy answers DNSBL blocks and forwards everything else';
+	private const MODE_WITH_DNSBL = 'On, with DNSBL: pfB-DNS answers blocked names and forwards everything else';
 
 	private const GLOBALS = [
 		'pfb', 'config', 'pfb_test_file_notices', 'pfb_test_valid_pids', 'pfb_test_rcfile_dir', 'pfb_test_rcfile_writes', 'pfb_test_rcfiles',
@@ -165,7 +165,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 	{
 		return [
 			'the Resolver is disabled' => ['disabled', 'Resolver backend not answering: the DNS Resolver is disabled'],
-			'Unbound is not running' => ['dead', 'Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers'],
+			'Unbound is not running' => ['dead', 'Resolver backend not answering: the DNS Resolver is not running, so pfB-DNS forwards to the fallback DNS servers'],
 		];
 	}
 
@@ -334,7 +334,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		// When DNSBL is degraded, the mode says it does not block, and why, and that the proxy only forwards
 		$this->degrade([['part' => 'dnsbl', 'reason' => 'the module did not boot in time']]);
 		$this->assertSame(
-			'On, with DNSBL: DNSBL is not blocking: the module did not boot in time; the proxy forwards every query',
+			'On, with DNSBL: DNSBL is not blocking: the module did not boot in time; pfB-DNS forwards every query',
 			pfb_dns_status()['mode']
 		);
 	}

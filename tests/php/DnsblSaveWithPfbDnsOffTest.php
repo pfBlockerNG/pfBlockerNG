@@ -103,7 +103,7 @@ final class DnsblSaveWithPfbDnsOffTest extends TestCase
 		// and the switch starts the apply Update (issue #4798); Core is down, so it stays pending and the page says why
 		$this->assertTrue($result['pendingMarked'], 'marked pending');
 		$this->assertTrue($result['returned'], 'renders why, rather than exiting through the redirect');
-		$this->assertStringContainsString('did not start the Update', (string) $result['savemsg']);
+		$this->assertStringContainsString('the Update that applies it did not start', (string) $result['savemsg']);
 		$this->assertFalse($result['lockHeld'], 'the config lock is released');
 	}
 }

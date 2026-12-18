@@ -624,7 +624,7 @@ function pfBlockerNG_get_header($mode='') {
 			$stats[$key][$type] = 0;
 			if ($type == 'DNSBL') {
 				if (!empty($pfb['dnsbl_core_down'])) {
-					$stats[$key][$type] = "<span title=\"*** Core did not serve the DNSBL statistics; check that pfBlockerNG's Core service is running ***\">Unknown</span>";
+					$stats[$key][$type] = "<span title=\"The pfBlockerNG service did not give the DNSBL statistics: check pfb_core in Status &gt; Services.\">Unknown</span>";
 				} elseif (isset($pfb['dnsbl_missing'])) {
 					$stats[$key][$type] = "<span title=\"*** The DNSBL statistics database is missing; use 'Run Now' on 'Update' with 'Run Scope' set to 'DNSBL' and 'Force' set to 'Parse' to recover! ***\">Unknown</span>";
 				} else {

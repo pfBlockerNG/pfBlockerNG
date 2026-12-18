@@ -415,7 +415,7 @@ def test_a_core_that_does_not_answer_shows_the_bouncer_stopped_with_no_status(
         helpers.wait_core_api(vm)
 
     assert _text(_by_id(page, "cs-service")) == "Stopped", "should run, but Core answers no status"
-    assert "No status: pfBlockerNG Core runs no bouncer" in _text(_by_id(page, "cs-status-missing"))
+    assert "No status: the bouncer is not running" in _text(_by_id(page, "cs-status-missing"))
     assert _rows(page, "cs-banned") == [] and _rows(page, "cs-dropped") == []
 
 

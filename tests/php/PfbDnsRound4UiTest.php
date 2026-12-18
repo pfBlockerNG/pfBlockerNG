@@ -55,14 +55,14 @@ final class PfbDnsRound4UiTest extends TestCase
 
 		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => 'dns.example', 'address' => '']);
 
-		$this->assertSame(['pfBlockerNG Core refused the row: the row cannot be checked: must be a DNS hostname'], $check['errors']);
+		$this->assertSame(['This server is not valid: the row cannot be checked: must be a DNS hostname'], $check['errors']);
 	}
 
 	public function testARowsFallbackSpeaksOfOneServerAndCarriesNoPageId(): void
 	{
 		$html = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => 'dns.example', 'address' => ''])['html'];
 
-		$this->assertStringContainsString('pfBlockerNG Core did not answer, so the server was not checked.', $html);
+		$this->assertStringContainsString('The server was not checked: the pfBlockerNG service did not answer.', $html);
 		$this->assertStringNotContainsString('id="', $html, 'a row repeats no page id');
 	}
 
@@ -111,7 +111,7 @@ final class PfbDnsRound4UiTest extends TestCase
 
 		$down = pfb_dns_server_check_answer(TRUE);
 		$this->assertFalse($down['ok'], 'Core did not answer: nothing was checked');
-		$this->assertStringContainsString('pfBlockerNG Core did not answer, so the servers were not checked.', $down['html']);
+		$this->assertStringContainsString('The servers were not checked: the pfBlockerNG service did not answer.', $down['html']);
 
 		$GLOBALS['pfb_test_core_call'] = static fn (): array => ['status' => 200, 'body' => ['servers' => []], 'error' => NULL];
 		$up = pfb_dns_server_check_answer(TRUE);

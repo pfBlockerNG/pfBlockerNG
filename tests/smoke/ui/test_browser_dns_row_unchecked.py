@@ -55,7 +55,7 @@ def test_a_row_check_core_did_not_answer_keeps_the_previous_result_beside_the_wa
     check.locator("#kept").wait_for(timeout=JS_TIMEOUT_MS)
 
     page.unroute(ROW_CHECK)
-    down = '<div class="alert alert-warning">pfBlockerNG Core did not answer, so the server was not checked.</div>'
+    down = '<div class="alert alert-warning">The server was not checked: the pfBlockerNG service did not answer.</div>'
     page.route(ROW_CHECK, lambda route: _answer(route, ok=False, errors=[], html=down))
     page.locator("#pfb_dns_server_address-0").fill("192.0.2.10")
     check.locator(".alert-warning").wait_for(timeout=JS_TIMEOUT_MS)

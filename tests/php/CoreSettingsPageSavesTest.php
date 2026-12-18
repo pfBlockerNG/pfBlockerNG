@@ -146,7 +146,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 
 	private static function refusedMessage(string $field): string
 	{
-		return "pfBlockerNG Core refused the DNS settings: dns.{$field}: refused by the stand-in";
+		return "DNS settings: {$field}: refused by the stand-in";
 	}
 
 	// ----- W1: DNS > General -----
@@ -413,7 +413,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertTrue($result['pendingMarked'], 'the change stays pending for the quarter-hour check');
 		$this->assertTrue($result['returned'], 'the page renders, rather than exiting through its redirect');
 		$this->assertSame([], $result['headers']);
-		$this->assertStringContainsString('An Update is running', (string) $result['savemsg']);
+		$this->assertStringContainsString('An Update is already running', (string) $result['savemsg']);
 	}
 
 	public function testADnsGeneralSaveThatTurnsPfbDnsOnJudgesWhatCoreServesAfterTellingIt(): void
@@ -761,7 +761,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertSame([self::GENERAL_SAVE], $result['writes'], 'the save was written');
 		$this->assertTrue($result['returned'], 'the page renders, rather than exiting through its redirect');
 		$this->assertNull($result['redirect']);
-		$this->assertStringContainsString('An Update is running', (string) $result['savemsg']);
+		$this->assertStringContainsString('An Update is already running', (string) $result['savemsg']);
 	}
 
 	/** Issue #4800: the General section before each save below; the fields the Update's Outpost apply reads, as stored. */
@@ -932,11 +932,11 @@ final class CoreSettingsPageSavesTest extends TestCase
 	{
 		file_put_contents($GLOBALS['pfb']['core_settings_failed'], 'the Core API did not answer: <b>"refused"</b> & more');
 
-		$boxes = array_values(array_filter($this->dnsGeneralBoxes(), static fn (array $box): bool => str_contains($box[0], 'has not read the saved settings yet')));
+		$boxes = array_values(array_filter($this->dnsGeneralBoxes(), static fn (array $box): bool => str_contains($box[0], 'saved settings are not in use yet')));
 
 		$this->assertSame([[
-			'pfBlockerNG Core has not read the saved settings yet: the Core API did not answer: &lt;b&gt;&quot;refused&quot;&lt;/b&gt; &amp; more. '
-			. 'They are saved in the pfSense configuration; the next scheduled maintenance run tells Core again.',
+			'The saved settings are not in use yet: the Core API did not answer: &lt;b&gt;&quot;refused&quot;&lt;/b&gt; &amp; more. '
+			. 'pfBlockerNG tries again within 15 minutes. If this message stays, check <strong>pfb_core</strong> in <strong>Status &gt; Services</strong>.',
 			'warning',
 		]], $boxes);
 	}
@@ -952,7 +952,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 
 	public function testDnsGeneralShowsNoNoticeWhenThereIsNoFailure(): void
 	{
-		$boxes = array_filter($this->dnsGeneralBoxes(), static fn (array $box): bool => str_contains($box[0], 'has not read the saved settings yet'));
+		$boxes = array_filter($this->dnsGeneralBoxes(), static fn (array $box): bool => str_contains($box[0], 'saved settings are not in use yet'));
 
 		$this->assertSame([], array_values($boxes));
 	}

@@ -127,13 +127,13 @@ def test_dnsbl_shows_disabled_while_pfb_dns_is_off(webui: WebUI, smoke_vm: helpe
 
 
 def test_dnsbl_page_note_says_dnsbl_runs_in_pfb_dns(webui: WebUI) -> None:
-    """When the DNSBL page renders, Then its note says DNSBL runs in pfB-DNS in front of the Resolver."""
+    """When the DNSBL page renders, Then its note says DNSBL needs pfB-DNS, and the Resolver in Unbound mode only."""
     body = webui.get(DNSBL_PAGE).text
 
     assert (
-        "DNSBL runs in pfB-DNS, in front of the DNS Resolver (Unbound), so both must be used as the DNS service."
-        in body
-    ), "the DNSBL note must say DNSBL runs in pfB-DNS in front of the Resolver"
+        "DNSBL runs only while pfB-DNS serves DNS (DNS > General). "
+        "In Unbound mode, the DNS Resolver must be enabled too."
+    ) in _plain_text(body), "the DNSBL note must say what DNSBL needs in each mode"
     assert "DNSBL requires the DNS Resolver (Unbound) to be used as the DNS service." not in body, (
         "the old note, which names the Resolver alone, is still rendered"
     )
@@ -153,10 +153,10 @@ def test_pfb_dns_help_says_dnsbl_stops_with_it(webui: WebUI) -> None:
     """When DNS General renders, Then the pfB-DNS help names its parent switch; turning it off is never refused."""
     text = _plain_text(webui.get(DNS_PAGE).text)
 
-    assert "DNSBL runs only through pfB-DNS: turning pfB-DNS off stops DNSBL; the DNSBL setting is kept." in text, (
+    assert "Turning pfB-DNS off stops DNSBL and keeps its setting." in text, (
         "the pfB-DNS enable help must say that turning it off stops DNSBL and keeps the DNSBL setting"
     )
-    assert "Turning the option off is never refused." in text, "turning pfB-DNS off is never refused"
+    assert "Turning pfB-DNS off is never refused." in text, "turning pfB-DNS off is never refused"
     for retired in (
         "Adding such a conflict later turns pfB-DNS off",
         "Adding such a conflict later restores the Resolver",

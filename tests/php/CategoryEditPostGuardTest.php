@@ -1097,7 +1097,7 @@ final class CategoryEditPostGuardTest extends TestCase
 			'format-0'  => 'auto',
 		], ['allowed' => FALSE, 'reason' => 'feed host resolves to a non-permitted address'], $errors);
 		$this->assertSame([['CheckFeedURL', ['url' => 'http://intranet.example.com/list.txt', 'rsync' => FALSE]]], $calls);
-		$this->assertContains('DNSBL Source Definitions, Line 1: pfBlockerNG Core refused the source: feed host resolves to a non-permitted address', $errors);
+		$this->assertContains('DNSBL Source Definitions, Line 1: the source is not allowed: feed host resolves to a non-permitted address', $errors);
 	}
 
 	public function testAnEnabledSourceCoreAllowsRaisesNoSourceError(): void

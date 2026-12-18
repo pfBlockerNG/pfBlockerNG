@@ -50,7 +50,7 @@ final class PfbDnsStatusCacheRowTest extends TestCase
 		$form = '<form method="post" id="pfb-dns-clear-cache" class="form-inline"><button type="submit" name="pfb_dns_clear_cache" value="1" class="btn btn-warning btn-xs">Clear cache</button></form>';
 		$html = pfb_dns_status_panel([
 			'service'    => 'Running',
-			'mode'       => 'On, without DNSBL: the proxy forwards every query',
+			'mode'       => 'On, without DNSBL: pfB-DNS forwards every query',
 			'transports' => NULL,
 			'active'     => TRUE,
 			'dnsbl'      => FALSE,

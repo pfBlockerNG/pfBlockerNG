@@ -27,7 +27,7 @@ pytestmark = pytest.mark.ui_render
 
 PAGE = "/pfblockerng/pfblockerng_general.php"
 CRASH_FILE = "/var/run/pfb_core.crashes"
-BOX = "pfBlockerNG Core is in safe mode since"
+BOX = "The pfBlockerNG service is in safe mode since"
 LAST = "exit status 3 <b>"
 
 

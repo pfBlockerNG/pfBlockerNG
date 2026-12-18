@@ -608,10 +608,11 @@ def test_a_core_file_is_opened_by_core_never_by_the_page(webui: WebUI, smoke_vm:
         _rm(vm, CORE_LINK_TARGET)
 
 
-CORE_FAILED = "pfBlockerNG Core could not"
-CLEAR_FAILED = f"{CORE_FAILED} clear the file, or did not confirm it:"
-DOWNLOAD_FAILED = f"{CORE_FAILED} send the file:"
+CORE_FAILED = "the pfBlockerNG service did not"
+CLEAR_FAILED = f"could not be cleared: {CORE_FAILED} confirm it."
+DOWNLOAD_FAILED = f"could not be downloaded: {CORE_FAILED} send it."
 CORE_STOPPED_FILE = "/var/db/pfblockerng/core/deny/pfb_ui_core_stopped.txt"
+CORE_STOPPED_NAME = CORE_STOPPED_FILE.rsplit("/", 1)[-1]
 CORE_STOPPED_LINE = "192.0.2.9\n"
 
 
@@ -652,7 +653,7 @@ def test_a_clear_core_cannot_do_says_so_and_leaves_the_file(webui: WebUI, smoke_
         assert resp.status_code == 200, f"clear POST answered HTTP {resp.status_code}"
         assert not looks_like_login_page(resp.text), "clear POST returned the login form (session lost)"
         assert CLEAR_FAILED in resp.text, "the page did not say the clear failed"
-        assert f"{CLEAR_FAILED} {CORE_STOPPED_FILE}" in resp.text, "the notice does not name the file"
+        assert f"{CORE_STOPPED_NAME} {CLEAR_FAILED}" in resp.text, "the notice does not name the file"
         assert _cat(vm, CORE_STOPPED_FILE) == CORE_STOPPED_LINE, "the file changed although Core did not clear it"
 
 
@@ -672,11 +673,11 @@ def test_a_download_core_cannot_serve_says_so(webui: WebUI, smoke_vm: helpers.Sm
         assert _disposition(resp) != "attachment", "an attachment was sent without Core"
         assert CORE_STOPPED_LINE.strip() not in resp.text, "the file's contents reached the page without Core"
         assert DOWNLOAD_FAILED in resp.text, "the page did not say the download failed"
-        assert f"{DOWNLOAD_FAILED} {CORE_STOPPED_FILE}" in resp.text, "the notice does not name the file"
+        assert f"{CORE_STOPPED_NAME} {DOWNLOAD_FAILED}" in resp.text, "the notice does not name the file"
         assert _cat(vm, CORE_STOPPED_FILE) == CORE_STOPPED_LINE, "the file was not there to withhold"
 
 
-LIST_FAILED = f"{CORE_FAILED} list the files of this type."
+LIST_FAILED = f"The files of this type could not be listed: {CORE_FAILED} answer."
 
 
 @pytest.mark.ui_render

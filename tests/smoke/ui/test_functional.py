@@ -2241,7 +2241,8 @@ WIZARD_CONFIG_BACKUP = "/root/pfb_wizard_finish_config.xml"
 WIZARD_MASTERFILE_BACKUP = "/root/pfb_wizard_finish_masterfile.bak"
 WIZARD_FEEDS_BACKUP = "/root/pfb_wizard_finish_feeds.json.bak"
 LOCKED_REFUSAL = (
-    "pfBlockerNG: config.xml was locked by another save or could not be read, so pfBlockerNG was not reset. "
+    "pfBlockerNG: the pfSense configuration was locked by another save or could not be read, "
+    "so pfBlockerNG was not reset. "
     "Once the other save has finished, click Finish again."
 )
 FEEDS_REFUSAL = "Feeds database missing"

@@ -203,7 +203,7 @@ PHP;
 		$run = $this->runWidget([], [], ['GetResolverStats' => self::resolverStats()]);
 
 		$this->assertContains(['GetDNSBLStats', []], $run['calls']);
-		$this->assertStringContainsString('Core did not serve the DNSBL statistics', $run['stdout']);
+		$this->assertStringContainsString('The pfBlockerNG service did not give the DNSBL statistics', $run['stdout']);
 		$this->assertStringNotContainsString("is missing; use 'Run Now'", $run['stdout']);
 	}
 

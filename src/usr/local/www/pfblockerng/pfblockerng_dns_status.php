@@ -69,7 +69,7 @@ if ($_POST && isset($_POST['pfb_dns_clear_cache'])) {
 	$pfb_reply = pfb_core_call('ClearDNSCache', ['requestId' => bin2hex(random_bytes(16))], NULL, 5);
 	$pfb_cache_cleared = ($pfb_reply['status'] === 200) ? (($pfb_reply['body']['cleared'] ?? FALSE) === TRUE) : NULL;
 	if ($pfb_reply['status'] !== 200) {
-		$input_errors[] = gettext('pfB-DNS: the reply cache could not be cleared: pfBlockerNG Core did not answer.');
+		$input_errors[] = gettext('The pfB-DNS reply cache could not be cleared: the pfBlockerNG service did not answer.');
 	}
 }
 
@@ -123,7 +123,7 @@ $pfb_dns_on = PfbConfig::read('dns/pfb_dns') === PfbToggle::On;
 			<span class="pfb-dns-servercheck-busy text-muted"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> <?=gettext('Checking…')?></span>
 			<span id="pfb-dns-servercheck-at" class="text-muted"></span>
 		</p>
-		<p class="help-block"><?=gettext('Asks each server in use the root\'s name servers the way pfB-DNS asks it, its certificate verified: one row per address.')?></p>
+		<p class="help-block"><?=gettext('Sends a test query to each server in use, with its own transport and certificate check. One row per address.')?></p>
 		<div id="pfb-dns-servercheck-body" role="status" aria-live="polite" aria-busy="true">
 			<div class="pfb-dns-servercheck-error"></div>
 			<div class="pfb-dns-servercheck-result"></div>
@@ -280,7 +280,7 @@ events.push(function() {
 
 	function failed(xhr, status) {
 		if (status !== 'abort') {
-			warn($('<div class="alert alert-warning"></div>').text('The servers could not be checked: pfBlockerNG Core or the page did not answer.'
+			warn($('<div class="alert alert-warning"></div>').text('The servers could not be checked: the firewall did not answer.'
 			    + (result.children().length ? ' The previous result is kept.' : '')));
 		}
 	}

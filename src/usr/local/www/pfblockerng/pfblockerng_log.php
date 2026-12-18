@@ -446,7 +446,7 @@ if (isset($pconfig['logFile']) && !empty($pconfig['logFile']) && (isset($pconfig
 	if ($pconfig['clear']) {
 		if ($pfb_core_target !== NULL) {
 			if (!pfb_log_core_clear($pfb_core_target)) {
-				$pfb_core_failed = sprintf(gettext('pfBlockerNG Core could not clear the file, or did not confirm it: %s'), $s_logfile);
+				$pfb_core_failed = sprintf(gettext('%s could not be cleared: the pfBlockerNG service did not confirm it.'), basename($s_logfile));
 			}
 		} else {
 			unlink_if_exists($s_logfile);
@@ -459,7 +459,7 @@ if (isset($pconfig['logFile']) && !empty($pconfig['logFile']) && (isset($pconfig
 		if (pfb_log_core_download($pfb_core_target, $s_logfile)) {
 			exit;
 		}
-		$pfb_core_failed = sprintf(gettext('pfBlockerNG Core could not send the file: %s'), $s_logfile);
+		$pfb_core_failed = sprintf(gettext('%s could not be downloaded: the pfBlockerNG service did not send it.'), basename($s_logfile));
 	}
 
 	// Download log
@@ -537,7 +537,7 @@ if (isset($pfb_sel['logs'])) {
 	$logs = pfb_log_core_list($pfb_sel);
 	if ($logs === NULL) {
 		$logs = array();
-		print_info_box(gettext('pfBlockerNG Core could not list the files of this type.'), 'danger');
+		print_info_box(gettext('The files of this type could not be listed: the pfBlockerNG service did not answer.'), 'danger');
 	}
 } else {
 	$logs = getlogs($pfb_sel['logdir'], $pfb_sel['ext']);

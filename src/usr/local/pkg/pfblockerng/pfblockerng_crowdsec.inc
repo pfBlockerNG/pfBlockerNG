@@ -203,7 +203,7 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 
 	$appsecUrl = is_string($post['appsec_url'] ?? '') ? pfb_sanitize_text($post['appsec_url'] ?? '') : NULL;
 	if ($appsecUrl === NULL || ($appsecUrl !== '' && !pfb_crowdsec_url_valid($appsecUrl))) {
-		$errors[] = gettext('The AppSec URL must be an http:// or https:// URL with a host, without credentials, query or fragment.');
+		$errors[] = gettext('The AppSec Engine URL must be an http:// or https:// URL with a host, without credentials, query or fragment.');
 		$appsecUrl = '';
 	}
 	$values['appsec_url'] = $appsecUrl;
@@ -213,14 +213,14 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 		$appsecTimeout = PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT;
 	}
 	if ($appsecTimeout === NULL || !pfb_spoa_timeout_valid($appsecTimeout)) {
-		$errors[] = gettext('The AppSec timeout must be between 50ms and 30s (e.g. 500ms or 2s).');
+		$errors[] = gettext('The AppSec Timeout must be between 50ms and 30s, for example 500ms or 2s.');
 		$appsecTimeout = PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT;
 	}
 	$values['appsec_timeout'] = $appsecTimeout;
 
 	$appsecAction = $post['appsec_failure_action'] ?? 'passthrough';
 	if (!is_string($appsecAction) || !in_array($appsecAction, PFB_CROWDSEC_APPSEC_FAILURE_ACTIONS, TRUE)) {
-		$errors[] = gettext('The AppSec failure action must be passthrough or deny.');
+		$errors[] = gettext('The AppSec Failure Action must be Passthrough or Deny.');
 		$appsecAction = 'passthrough';
 	}
 	$values['appsec_failure_action'] = $appsecAction;

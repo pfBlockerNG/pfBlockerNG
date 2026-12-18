@@ -221,7 +221,7 @@ $section->addInput(new Form_StaticText(
 	'<small>'
 	. gettext('Update Hooks run a script once per update: a <strong>Pre</strong> hook at the start, before any feed '
 		. 'is processed, and a <strong>Post</strong> hook at the end, after all IP and DNSBL reloads. They are not the '
-		. 'per-feed <code>ip_pre_*.sh</code> list scripts, which transform one downloaded feed. Intended for follow-up '
+		. 'per-feed <code>ip_pre_*.star</code> list scripts, which transform one downloaded feed. Intended for follow-up '
 		. 'actions such as reloading another service.')
 	. '</small>'
 ));
@@ -229,14 +229,16 @@ $section->addInput(new Form_StaticText(
 $section->addInput(new Form_StaticText(
 	'Script source',
 	'<small>'
-	. sprintf(gettext('A hook runs a script file from <code>%1$s</code>, never a command typed here. Name it '
-		. '<code>hook_pre_NAME.star</code> or <code>hook_post_NAME.star</code> for a Starlark script, which '
-		. 'pfBlockerNG Core runs itself: its <code>hook(ctx)</code> gets the values below as <code>ctx</code>, in lower '
-		. 'case without <code>PFB_</code>. Shell and Python hooks (<code>.sh</code>, <code>.py</code>) are deprecated. '
-		. 'Create a hook on the <strong>Edit Hooks</strong> tab (full administrators only) or from a shell. The '
-		. '<strong>Script</strong> list shows only files that match the selected <strong>When</strong>. A shell or '
-		. 'Python hook needs a <code>#!</code> line and the execute bit, and runs through the interpreter its '
-		. '<code>#!</code> line names; pfBlockerNG does not provide a Python for hooks.'), PFB_HOOK_SCRIPT_DIR)
+	. '<p>' . sprintf(gettext('A hook runs a script file from <code>%1$s</code>, never a command typed here. Create it on the '
+		. '<strong>Edit Hooks</strong> tab (full administrators only) or from a shell. The <strong>Script</strong> list shows '
+		. 'only files that match the selected <strong>When</strong>.'), PFB_HOOK_SCRIPT_DIR) . '</p>'
+	. '<ul>'
+	. '<li>' . gettext('<strong>Starlark</strong>: name it <code>hook_pre_NAME.star</code> or <code>hook_post_NAME.star</code>. Its '
+		. '<code>hook(ctx)</code> gets the values below as <code>ctx</code>, in lower case without <code>PFB_</code>.') . '</li>'
+	. '<li>' . gettext('<strong>Shell</strong> and <strong>Python</strong> (<code>.sh</code>, <code>.py</code>), deprecated: the file '
+		. 'needs a <code>#!</code> line and the execute bit, and runs through the interpreter that line names. pfBlockerNG does '
+		. 'not provide a Python for hooks.') . '</li>'
+	. '</ul>'
 	. '</small>'
 ));
 

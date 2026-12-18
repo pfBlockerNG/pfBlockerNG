@@ -87,8 +87,8 @@ $section->addInput(new Form_Checkbox(
 	gettext('Enable'),
 	$pconfig['enable'] === 'on',
 	'on'
-))->setHelp('Drop the addresses a remote CrowdSec Security Engine bans, on every selected interface, in both directions. '
-	. 'The bouncer runs only while pfBlockerNG is enabled and this firewall has its own key.');
+))->setHelp('Block the addresses a remote CrowdSec Security Engine bans, on the selected interfaces, in both directions. Default: <strong>Disabled</strong>.'
+		. '<div class="infoblock">Runs only while pfBlockerNG is enabled and this firewall has its own <strong>Bouncer API key</strong>.</div>');
 
 $section->addInput(new Form_Input(
 	'lapi_url',
@@ -103,7 +103,7 @@ $section->addInput(new Form_Input(
 	gettext('Bouncer API key'),
 	'password',
 	'',
-	['placeholder' => $key_stored ? gettext('A key is stored -- leave blank to keep it') : '', 'autocomplete' => 'new-password']
+	['placeholder' => $key_stored ? gettext('A key is stored: leave blank to keep it') : '', 'autocomplete' => 'new-password']
 ))->setHelp('On the engine, register this firewall with <code>cscli bouncers add &lt;name&gt;</code> and paste the key it prints. '
 	. 'Each firewall needs its own key, which never leaves it. '
 	. ($key_stored ? '<strong>A key is stored.</strong> Leave blank on Save to keep it.' : 'No key is stored.'));
@@ -113,10 +113,9 @@ $section->addInput(new Form_Select(
 	gettext('Log level'),
 	$pconfig['log_level'],
 	array_combine(PFB_CROWDSEC_LOG_LEVELS, PFB_CROWDSEC_LOG_LEVELS)
-))->setHelp('The bouncer logs to the system log, tagged <code>pfb_crowdsec</code>, each line at its own syslog severity. pfSense keeps '
-	. 'only lines at or above <strong>Status &gt; System Logs &gt; Settings</strong>\' log level (notice by default on CE 2.9 and Plus): '
-	. 'to see info or debug lines, choose that level there too. pfSense\'s own logs reach the engine through '
-	. '<strong>Status &gt; System Logs &gt; Settings &gt; Remote Logging</strong>, which pfBlockerNG does not configure.')
+))->setHelp('Lowest severity of the CrowdSec messages in the system log, tagged <code>pfb_crowdsec</code>. Default: <code>info</code>.'
+		. '<div class="infoblock"><p>pfSense keeps only lines at or above the log level in <strong>Status &gt; System Logs &gt; Settings</strong>, <code>notice</code> by default on CE 2.9 and Plus. To see <code>info</code> or <code>debug</code> lines, choose that level there too.</p>'
+		. '<p>To send the pfSense logs to the engine, set up <strong>Status &gt; System Logs &gt; Settings &gt; Remote Logging</strong>. pfBlockerNG does not configure it.</p></div>')
   ->setAttribute('style', 'width: auto');
 $form->add($section);
 
@@ -127,7 +126,7 @@ $section->addInput(new Form_Checkbox(
 	gettext('Enable'),
 	$pconfig['rules_all_interfaces'] === 'on',
 	'on'
-))->setHelp('Apply the rules on every interface. Uncheck to select the interfaces below.');
+))->setHelp('Apply the rules on every interface. Default: <strong>Enabled</strong>; uncheck to select the interfaces below.');
 
 $section->addInput(new Form_Select(
 	'rules_interfaces',
@@ -177,8 +176,14 @@ $section->addInput(new Form_Input(
 	'text',
 	$pconfig['appsec_url'] ?? '',
 	['placeholder' => 'http://192.0.2.10:7422']
-))->setHelp('Optional CrowdSec Security Engine AppSec endpoint for L7 WAF inspection of requests not already blocked locally. It gets each request\'s method, URL, HTTP version and headers, and its body up to 50 KiB, as CrowdSec\'s own HAProxy bouncer sends them. Leave blank for pure local IP/range remediation. '
-	. 'Used while CrowdSec is enabled and <strong>HAProxy SPOA</strong> is enabled on the <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP page</a>, whose HAProxy SPOA section also has the HAProxy snippets. Copy them again after enabling or disabling CrowdSec, or changing a setting of this section.');
+))->setHelp('CrowdSec AppSec endpoint that inspects the HTTP requests the IP lists do not block. Blank: check IP addresses only.'
+		. '<div class="infoblock"><p>Used while CrowdSec and the <strong>HAProxy SPOA</strong> section of <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP &gt; General</a> are enabled. The engine gets, for each request:</p>'
+		. '<ul>'
+		. '<li>Its method, URL and HTTP version.</li>'
+		. '<li>Its headers.</li>'
+		. '<li>Its body, up to 50 KiB.</li>'
+		. '</ul>'
+		. '<p>After you enable or disable CrowdSec, or change a setting in this section, copy the snippets of the <strong>HAProxy SPOA</strong> section of <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP &gt; General</a> into HAProxy again.</p></div>');
 
 $section->addInput(new Form_Input(
 	'appsec_timeout',
@@ -186,14 +191,14 @@ $section->addInput(new Form_Input(
 	'text',
 	$pconfig['appsec_timeout'] ?? PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT,
 	['placeholder' => PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT]
-))->setHelp('Bounded HTTP timeout per AppSec check (50ms to 30s, default <strong>500ms</strong>).');
+))->setHelp('Longest wait for one AppSec check, from <code>50ms</code> to <code>30s</code>. Default: <code>500ms</code>.');
 
 $section->addInput(new Form_Select(
 	'appsec_failure_action',
 	gettext('AppSec Failure Action'),
 	$pconfig['appsec_failure_action'] ?? 'passthrough',
 	['passthrough' => gettext('Passthrough (fail-open, recommended)'), 'deny' => gettext('Deny (fail-closed)')]
-))->setHelp('Action when the remote AppSec endpoint times out or is unreachable. <strong>Passthrough</strong> avoids 503 outages during Security Engine restarts.')
+))->setHelp('What HAProxy does with a request when AppSec does not answer. Default: <strong>Passthrough (fail-open, recommended)</strong>; <strong>Deny (fail-closed)</strong> answers <code>403</code> while the engine restarts.')
   ->setAttribute('style', 'width: auto');
 
 $form->add($section);
@@ -205,11 +210,14 @@ $section->addInput(new Form_Select(
 	gettext('Captcha provider'),
 	$pconfig['captcha_provider'] ?? '',
 	['' => gettext('None (answer a captcha decision with a ban)')] + PFB_CROWDSEC_CAPTCHA_PROVIDERS
-))->setHelp('The service whose challenge a client under a CrowdSec captcha decision must solve. A solved challenge lets the client through '
-	. 'for 24 hours; a ban always wins. Captcha decisions never enter the firewall tables: the client has to reach HAProxy. '
-	. 'Used while <strong>HAProxy SPOA</strong> is enabled on the <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP page</a>. '
-	. 'After setting or clearing the provider, copy its three HAProxy snippets again, replace the SPOE file, the backend and the '
-	. 'frontend text in HAProxy with them, and apply HAProxy\'s configuration: only then does HAProxy serve the captcha.')
+))->setHelp('Service whose challenge a client must solve under a CrowdSec captcha decision. Default: <strong>None (answer a captcha decision with a ban)</strong>.'
+		. '<div class="infoblock"><p>Used while the <strong>HAProxy SPOA</strong> section of <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP &gt; General</a> is enabled. A solved challenge lets the client through for 24 hours; a ban always wins. Addresses under a captcha decision are not blocked by the firewall, so that they reach HAProxy.</p>'
+		. '<p>After you set or clear the provider, HAProxy serves the change only once you:</p>'
+		. '<ol>'
+		. '<li>Copy the three snippets of the <strong>HAProxy SPOA</strong> section of <a href="/pfblockerng/pfblockerng_ip.php#ip_spoa">IP &gt; General</a> again.</li>'
+		. '<li>Replace the SPOE file, the backend and the frontend text in HAProxy with them.</li>'
+		. '<li>Apply the HAProxy configuration.</li>'
+		. '</ol></div>')
   ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Input(
@@ -224,10 +232,10 @@ $section->addInput(new Form_Input(
 	gettext('Captcha secret'),
 	'password',
 	'',
-	['placeholder' => $captcha_secret_stored ? gettext('A secret is stored -- leave blank to keep it for the same provider') : '', 'autocomplete' => 'new-password']
-))->setHelp('The provider\'s secret key, with which the firewall checks each answer. It is sent only to the provider, with each answer, and stays on this firewall: HA sync does not copy it. '
-	. ($captcha_secret_stored ? '<strong>A secret is stored</strong> for the saved captcha provider. Leave blank on Save to keep it while the provider stays the same: '
-		. 'changing the provider, here or by HA sync, clears it.' : 'No secret is stored.'));
+	['placeholder' => $captcha_secret_stored ? gettext('A secret is stored: leave blank to keep it for the same provider') : '', 'autocomplete' => 'new-password']
+))->setHelp('The provider\'s secret key, used to check each answer. '
+	. ($captcha_secret_stored ? '<strong>A secret is stored.</strong> Leave blank on Save to keep it.' : 'No secret is stored.')
+	. '<div class="infoblock">The secret is sent only to the provider. HA sync does not copy it, and changing the provider, here or by HA sync, clears it.</div>');
 
 $form->add($section);
 

@@ -163,7 +163,7 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 		$list = "^keep\\.example\\.com$\n";
 		$result = $this->runUpgrade([
 			'list'  => $list,
-			'probe' => static fn(): array => ['Regex check: pfb-core is not installed'],
+			'probe' => static fn(): array => ['The regular expressions could not be checked: a pfBlockerNG program is missing. Reinstall the package.'],
 		]);
 		$this->assertSame(1, $result['probe_calls']);
 		$this->assertSilent($result);

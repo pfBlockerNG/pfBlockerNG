@@ -64,7 +64,7 @@ final class DnsProxyDdrWarningTest extends TestCase
 	/** The warning for one address: $served is the transports' names as the page prints them ("DoT", "DoT and DoQ"). */
 	private static function warning(string $address, string $served): string
 	{
-		return "DDR: {$served} on {$address} will not be used by clients that verify DDR, because the selected SSL/TLS Certificate has no IP address (iPAddress) SAN for it.";
+		return "DDR: {$served} on {$address} will not be used by clients that verify DDR, because the selected SSL/TLS Certificate has no IP address SAN for it.";
 	}
 
 	/**
@@ -335,7 +335,7 @@ final class DnsProxyDdrWarningTest extends TestCase
 		// Then the address is warned about, and so is the DNS Name, which no SAN of an unreadable certificate covers; nothing throws, and
 		// the failed parse leaves nothing in the queue for the next caller
 		$this->assertSame(
-			['DNS Name: the selected SSL/TLS Certificate has no DNS name (dNSName) SAN for ' . self::NAME . '; clients that connect by that name will not accept it.', self::warning('8.8.8.8', 'DoT')],
+			['DNS Name: the selected SSL/TLS Certificate has no DNS name SAN for ' . self::NAME . '; clients that connect by that name will not accept it.', self::warning('8.8.8.8', 'DoT')],
 			pfb_dns_proxy_ddr_warnings()
 		);
 		$this->assertFalse(openssl_error_string(), 'OpenSSL error queue left empty');

@@ -25,7 +25,7 @@ final class PfbDnsRowCheckAnsweredTest extends TestCase
 		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => 'dns.example', 'address' => '']);
 
 		$this->assertFalse($check['ok'] ?? NULL, 'Core did not answer: nothing was checked');
-		$this->assertStringContainsString('pfBlockerNG Core did not answer, so the server was not checked.', $check['html']);
+		$this->assertStringContainsString('The server was not checked: the pfBlockerNG service did not answer.', $check['html']);
 	}
 
 	public function testAnAnsweredRefusedOrInvalidRowIsOk(): void

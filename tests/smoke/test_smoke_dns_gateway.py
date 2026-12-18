@@ -1122,7 +1122,8 @@ def test_the_status_panel_keeps_live_gateway_bindings_when_the_upstream_stops(
         down_page = gui.get(STATUS_PAGE).text
         said = service_of(down_page) or ""
         assert said == (
-            "Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers"
+            "Resolver backend not answering: the DNS Resolver is not running, "
+            "so pfB-DNS forwards to the fallback DNS servers"
         ), f"backend down: the service reads {said!r}"
         answer, raw = _ask(client, "udp", h.unique_domain("unbound-down"))
         assert h.resolves_to(answer, STUB_DNS_A), f"pfB-DNS forwards to the System server itself: got {answer}\n{raw}"

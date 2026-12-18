@@ -53,12 +53,12 @@ final class DnsProxyDnsNameWarningTest extends TestCase
 
 	private static function noSan(string $name): string
 	{
-		return "DNS Name: the selected SSL/TLS Certificate has no DNS name (dNSName) SAN for {$name}; clients that connect by that name will not accept it.";
+		return "DNS Name: the selected SSL/TLS Certificate has no DNS name SAN for {$name}; clients that connect by that name will not accept it.";
 	}
 
 	private static function noIpSan(string $address): string
 	{
-		return "DDR: DoT on {$address} will not be used by clients that verify DDR, because the selected SSL/TLS Certificate has no IP address (iPAddress) SAN for it.";
+		return "DDR: DoT on {$address} will not be used by clients that verify DDR, because the selected SSL/TLS Certificate has no IP address SAN for it.";
 	}
 
 	/** @param array<string,string> $settings */

@@ -714,14 +714,13 @@ $section->addInput(new Form_Select(
 	$pconfig['pfb_agg_types'],
 	$options_pfb_agg_types,
 	TRUE
-))->setHelp('Build a combined <code>pfB_&lt;Type&gt;_Aggregated_v4/_v6</code> alias for each selected type.'
+))->setHelp('Build a combined <code>pfB_&lt;Type&gt;_Aggregated_v4/_v6</code> alias for each selected type. Default: <strong>None</strong>.'
 		. '<div class="infoblock"><ul>'
 		. '<li>Each alias contains the union of feeds with the matching <strong>List Action</strong> type.</li>'
 		. '<li><strong>Deny</strong> includes <strong>Deny Inbound</strong>, <strong>Deny Outbound</strong>, <strong>Deny Both</strong> and <strong>Alias Deny</strong>.</li>'
 		. '<li>IPv4 members may be CIDR-aggregated. IPv6 aliases are deduplicated unions, not CIDR-collapsed.</li>'
 		. '<li>No firewall rules are created. Use the aliases in your own rules or integrations such as HAProxy.</li>'
-		. '</ul><p>Each aggregate loads an additional firewall table; enable only the types you need.</p>'
-		. '<p>Default: <strong>none</strong></p></div>')
+		. '</ul><p>Each aggregate loads an additional firewall table; enable only the types you need.</p></div>')
   ->setAttribute('size', count($options_pfb_agg_types))
   ->setAttribute('style', 'width: auto');
 
@@ -730,12 +729,12 @@ $section->addInput(new Form_Select(
 	'Alias Table Apply Mode',
 	$pconfig['pfb_alias_delta_mode'],
 	$options_pfb_alias_delta_mode
-))->setHelp('<p>Default: <strong>Auto (recommended)</strong>.</p>'
-		. '<ul>'
-		. '<li><strong>Auto (recommended)</strong>: apply small changes incrementally. Replace the table when changes reach <strong>5%</strong>, on first load or at boot.</li>'
-		. '<li><strong>Always incremental</strong>: apply additions and removals without the percentage-based fallback.</li>'
+))->setHelp('How the firewall tables are updated when IP lists change. Default: <strong>Auto (recommended)</strong>.'
+		. '<div class="infoblock"><ul>'
+		. '<li><strong>Auto (recommended)</strong>: apply small changes incrementally. Replace the table when changes reach 5%, on first load or at boot.</li>'
+		. '<li><strong>Always incremental</strong>: apply additions and removals, however large the change.</li>'
 		. '<li><strong>Always full replace</strong>: replace the entire table.</li>'
-		. '</ul>')
+		. '</ul></div>')
   ->setAttribute('id', 'pfb_alias_delta_mode')
   ->setAttribute('style', 'width: auto');
 
@@ -770,10 +769,13 @@ $section->addInput(new Form_Checkbox(
 	gettext('Enable'),
 	pfb_cfg_toggle_read($pconfig['spoa_enable'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('Expose a local HAProxy SPOP (SPOA) listener in <code>pfb-core</code> evaluating client IPs against an in-memory radix tree of pfBlockerNG IP lists (hot-swapped on feed updates with zero HAProxy reload) and, while <strong>CrowdSec</strong> is enabled, against its decisions and AppSec. '
-	. 'Returns <code>txn.pfb.remediation</code> (ban, captcha or allow), which the frontend snippet serves, and <code>txn.pfb.blocked</code>, <code>txn.pfb.alias</code>, <code>txn.pfb.feed</code>, and <code>txn.pfb.action</code>, '
-	. 'and CrowdSec\'s <code>txn.pfb.crowdsec.remediation</code>, <code>txn.pfb.crowdsec.origin</code>, and <code>txn.pfb.crowdsec.scenario</code>.<br />'
-	. 'Enable it before you add the snippets below to HAProxy, and take them out of HAProxy before you disable it: with the AppSec failure action <strong>Deny</strong>, HAProxy answers 403 to every request while nothing listens.');
+))->setHelp('Check HAProxy client requests against the pfBlockerNG IP lists and, while <strong>CrowdSec</strong> is enabled, its decisions and AppSec. Default: <strong>Disabled</strong>.<p><span class="text-danger"><strong>Warning:</strong></span> Enable this before you add the snippets below to HAProxy, and remove them from HAProxy before you disable it. With <strong>AppSec Failure Action</strong> set to <strong>Deny (fail-closed)</strong>, HAProxy otherwise answers <code>403</code> to every request.</p>'
+		. '<div class="infoblock"><p>List updates need no HAProxy reload. Each check sets these HAProxy variables:</p>'
+		. '<ul>'
+		. '<li><code>txn.pfb.remediation</code>: <code>ban</code>, <code>captcha</code> or <code>allow</code>. The frontend snippet acts on this one.</li>'
+		. '<li><code>txn.pfb.blocked</code>, <code>txn.pfb.alias</code>, <code>txn.pfb.feed</code> and <code>txn.pfb.action</code>: the pfBlockerNG list match.</li>'
+		. '<li><code>txn.pfb.crowdsec.remediation</code>, <code>txn.pfb.crowdsec.origin</code> and <code>txn.pfb.crowdsec.scenario</code>: the CrowdSec match.</li>'
+		. '</ul></div>');
 
 $section->addInput(new Form_Input(
 	'spoa_listen',
@@ -781,8 +783,7 @@ $section->addInput(new Form_Input(
 	'text',
 	$pconfig['spoa_listen'] ?: PFB_CORE_SPOA_DEFAULT_LISTEN,
 	['placeholder' => PFB_CORE_SPOA_DEFAULT_LISTEN]
-))->setHelp('Default: <strong>127.0.0.1:10090</strong>. Accepts <code>127.0.0.1:&lt;port&gt;</code> or <code>[::1]:&lt;port&gt;</code>: '
-	. 'pfSense HAProxy runs in its <code>/tmp/haproxy_chroot</code> chroot, where a Unix socket elsewhere is out of its reach.');
+))->setHelp('The address HAProxy connects to: <code>127.0.0.1:&lt;port&gt;</code> or <code>[::1]:&lt;port&gt;</code>. Default: <code>127.0.0.1:10090</code>.');
 
 $section->addInput(new Form_Input(
 	'spoa_aliases',
@@ -790,8 +791,8 @@ $section->addInput(new Form_Input(
 	'text',
 	$pconfig['spoa_aliases'] ?? '',
 	['placeholder' => 'Leave blank for all active Deny aliases']
-))->setHelp('Optional comma-separated list of IP alias or feed names (e.g. <code>pfB_PRI1_v4,pfB_PRI1_v6</code>). Leave blank to evaluate all active Deny lists. '
-	. 'HAProxy may also pass an <code>alias</code> argument per message to narrow one frontend to a single alias.');
+))->setHelp('IP alias or feed names to check, separated by commas, for example <code>pfB_PRI1_v4,pfB_PRI1_v6</code>. Default: blank, all active Deny lists.'
+		. '<div class="infoblock">HAProxy can also pass an <code>alias</code> argument per message, to check one alias for one frontend.</div>');
 
 // #4777: the saved address, never a refused submission the form shows again
 $coreListen = (string) PfbConfig::read('ip/spoa_listen');

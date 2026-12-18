@@ -412,7 +412,7 @@ this name block?” report.
 ### How a blocked name is answered
 
 Two controls sit in the main **DNSBL** section of the DNSBL tab, just below
-**Download Schemes**:
+**Feed Line Parsing**:
 
 **Global Logging/Blocking Mechanism** — how a blocked name is answered:
 
@@ -476,15 +476,15 @@ a whitelist). **TLD Blacklist** still blocks whole suffixes (for example
 - [ ] Optional: add a test suffix to TLD Exclusion, update, and confirm only
       the exact listed names under it are blocked
 
-### Download Schemes
+### Feed Line Parsing
 
-**Download Schemes** controls messy feed lines (`http://…`, paths, bad
+**Feed Line Parsing** controls messy feed lines (`http://…`, paths, bad
 prefixes).
 
-- New installs default to **off** (strict): odd lines are skipped and logged
-- Upgraded installs keep the old looser behaviour
+- New installs default to **Allow Ports**: odd lines are skipped and logged
+- Upgraded installs that had the old looser parsing on stay **Lenient**
 
-- [ ] Note whether it is on or off after your upgrade
+- [ ] Note which mode is selected after your upgrade
 - [ ] Leave it as-is unless a feed is clearly dropping lines it should keep
 
 ### DNSBL web server and VIP removed

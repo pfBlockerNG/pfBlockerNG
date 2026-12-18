@@ -118,7 +118,7 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 		$this->assertNothingWasRestored($before, $entry);
 		$startup = $this->noticesOf('pfBlockerNG DNS Proxy startup');
 		$this->assertNotEmpty($startup, "{$entry}: the operator is told");
-		$this->assertStringContainsString('the DNS proxy did not become ready', $startup[array_key_last($startup)]['notice']);
+		$this->assertStringContainsString('it did not become ready', $startup[array_key_last($startup)]['notice']);
 		$this->assertSame('/pfblockerng/pfblockerng_dns_general.php', $startup[array_key_last($startup)]['url']);
 		$this->assertSame(['pfBlockerNG DNS Proxy startup'], array_values(array_unique(array_column($this->notices(), 'id'))), 'and only that notice is filed');
 	}
@@ -155,7 +155,7 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 		$this->assertTrue(pfb_dns_proxy_ready(), 'the gateway is ready');
 		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'the backend is not');
 		$this->assertNothingWasRestored($before, $entry);
-		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers', pfb_dns_status()['service']);
+		$this->assertSame('Resolver backend not answering: the DNS Resolver is not running, so pfB-DNS forwards to the fallback DNS servers', pfb_dns_status()['service']);
 	}
 
 	// -----------------------------------------------------------------------

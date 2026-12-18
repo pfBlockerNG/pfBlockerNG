@@ -60,13 +60,13 @@ final class FeedUrlCoreCheckTest extends TestCase
 	public function testARefusalCarriesCoresReason(): void
 	{
 		$this->core(self::answered(['allowed' => FALSE, 'reason' => 'feed host resolves to a non-permitted address']));
-		$this->assertSame('pfBlockerNG Core refused the source: feed host resolves to a non-permitted address',
+		$this->assertSame('the source is not allowed: feed host resolves to a non-permitted address',
 		    pfb_feed_url_core_refusal('http://intranet.example.com/list.txt', 'auto'));
 	}
 
 	public function testACoreThatDoesNotAnswerOrAnswersWithoutAVerdictRefuses(): void
 	{
-		$cannot = 'pfBlockerNG Core could not check the source (Core is not running, or the check timed out); save again to retry';
+		$cannot = 'the source could not be checked because the pfBlockerNG service did not answer; save again to retry';
 		foreach ([
 			['status' => 0, 'body' => NULL, 'error' => 'the Core API is not listening'],
 			['status' => 503, 'body' => ['error' => ['code' => 'unavailable', 'message' => 'x']], 'error' => NULL],

@@ -216,7 +216,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertSame([self::ID], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
 		$notice = $GLOBALS['pfb_test_file_notices'][0];
 		$this->assertSame(
-			$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: cannot start: no address could be bound).'),
+			$this->problemText('pfB-DNS is not serving: it did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last error: cannot start: no address could be bound).'),
 			$notice['notice']
 		);
 		$this->assertSame(self::URL, $notice['url']);
@@ -231,7 +231,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 	private static function stillStartingText(): string
 	{
 		// no duration: a check after a start this pass did not make (an apply's Core restart) waited for none
-		return 'pfB-DNS is still starting: the DNS proxy has not finished its start, which loading a large DNSBL can take. ' .
+		return 'pfB-DNS is still starting: loading a large DNSBL can take a while. ' .
 		    'It serves once the start completes; a start that fails is reported here.';
 	}
 
@@ -275,7 +275,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 
 		// Then the failure stays the problem it names
 		$this->assertSame(
-			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: no address could be bound).')],
+			[$this->problemText('pfB-DNS is not serving: it did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last error: no address could be bound).')],
 			$this->startupTexts()
 		);
 	}
@@ -294,7 +294,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 
 		// Then the failure stands alone: no row still says the start is in progress
 		$this->assertSame(
-			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: decider did not boot within 5m0s).')],
+			[$this->problemText('pfB-DNS is not serving: it did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last error: decider did not boot within 5m0s).')],
 			$this->startupTexts()
 		);
 	}
@@ -426,7 +426,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		// Then the warning to correct is not hidden behind "still starting": one problem notice says both, not "not serving"
 		$this->assertSame(
 			[$this->problemText(
-				'the DNS proxy is still starting.',
+				'pfB-DNS is still starting.',
 				'plain DNS interface opt1 has no usable address; it adds no listener.'
 			)],
 			$this->startupTexts()
@@ -448,7 +448,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		pfb_dns_proxy_startup_check(FALSE);
 
 		$this->assertSame(
-			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s.')],
+			[$this->problemText('pfB-DNS is not serving: it did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s.')],
 			$this->startupTexts()
 		);
 	}
@@ -465,7 +465,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		// Then the not-ready sentence, then the warning; no "is not served on" (nothing to compare)
 		$this->assertSame(
 			[$this->problemText(
-				'pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: gone).',
+				'pfB-DNS is not serving: it did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last error: gone).',
 				'plain DNS interface opt1 has no usable address; it adds no listener.'
 			)],
 			$this->startupTexts()
@@ -480,7 +480,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		pfb_dns_proxy_startup_check(FALSE);
 
 		$this->assertSame(
-			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last gateway error: bind failed).')],
+			[$this->problemText('pfB-DNS is not serving: it did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s (last error: bind failed).')],
 			$this->startupTexts()
 		);
 	}
@@ -492,7 +492,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 
 		pfb_dns_proxy_startup_check(FALSE);
 
-		$this->assertStringContainsString('(last gateway error: <script>alert(1)</script>).', $this->startupTexts()[0], 'file_notice() encodes it itself: never pre-escape');
+		$this->assertStringContainsString('(last error: <script>alert(1)</script>).', $this->startupTexts()[0], 'file_notice() encodes it itself: never pre-escape');
 	}
 
 	// -----------------------------------------------------------------------
@@ -654,7 +654,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 
 		// Then the notice names the failure alone
 		$this->assertSame(
-			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s.')],
+			[$this->problemText('pfB-DNS is not serving: it did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s.')],
 			$this->startupTexts()
 		);
 	}
@@ -878,7 +878,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		// Then it spent no wait of its own, and reports the one problem
 		$this->assertSame([], $clock->sleeps, 'the readiness wait belongs to the caller, never to the check');
 		$this->assertSame(
-			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within 1 s.')],
+			[$this->problemText('pfB-DNS is not serving: it did not become ready within 1 s.')],
 			$this->startupTexts()
 		);
 	}

@@ -268,7 +268,7 @@
 			if (current !== generation || error.name === 'AbortError') { return; }
 			loading.setAttribute('aria-busy', 'false');
 			status.textContent = error.message === 'session' ?
-				'Your session has expired. Sign in again, then retry.' : 'Statistics could not be loaded. Retry to try again.';
+				'Your session has expired. Sign in again, then click Retry.' : 'Statistics could not be loaded. Click Retry to try again.';
 			retry.hidden = false;
 		} finally {
 			if (current === generation) { request = null; }

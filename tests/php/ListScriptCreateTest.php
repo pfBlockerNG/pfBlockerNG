@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_list_scripts_import')]
 final class ListScriptCreateTest extends TestCase
 {
-	private const EXISTS = 'A list script with that name already exists -- pick a different Name.';
+	private const EXISTS = 'A list script with that name already exists. Choose a different Name.';
 
 	private string $dir = '';
 	private FakeListScriptCore $core;

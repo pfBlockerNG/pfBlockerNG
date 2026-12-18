@@ -415,7 +415,7 @@ def test_dnsbl_source_core_refuses_shows_its_reason_and_saves_nothing(
         _post_form(
             webui,
             _dnsbl_payload(rowid, good, **enabled, **{"url-0": "http://10.255.0.1/list.txt"}),
-            expect_rejection="pfBlockerNG Core refused the source: feed host resolves to a non-permitted address",
+            expect_rejection="the source is not allowed: feed host resolves to a non-permitted address",
         )
         url = helpers.config_get(vm, f"{base}/row/0/url")
         assert url == "", f"a source Core refuses must abort the save, but row/0/url is {url!r}"

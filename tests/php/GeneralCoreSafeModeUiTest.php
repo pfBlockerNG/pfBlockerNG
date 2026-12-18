@@ -32,8 +32,8 @@ final class GeneralCoreSafeModeUiTest extends TestCase
 	{
 		$source = self::source();
 		$read = strpos($source, '$pfb_safe_mode = pfb_core_safe_mode();');
-		$box = strpos($source, "print_info_box(sprintf(gettext('pfBlockerNG Core is in safe mode since %s: it exited too often and is no longer started (its last exit: %s). "
-			. "The DNS Resolver answers DNS, and Core starts no new firewall, settings or hook change until it is reset.'), date('Y-m-d H:i:s', \$pfb_safe_mode['since']), "
+		$box = strpos($source, "print_info_box(sprintf(gettext('The pfBlockerNG service is in safe mode since %s: it stopped unexpectedly too often and is no longer started (last exit: %s). "
+			. "The DNS Resolver answers DNS queries. Updates, settings changes and hooks wait until you reset safe mode.'), date('Y-m-d H:i:s', \$pfb_safe_mode['since']), "
 			. "htmlspecialchars(\$pfb_safe_mode['last'])), 'danger', 'core_safe_mode_reset', gettext('Reset safe mode'), 'fa-solid fa-rotate', 'warning');");
 
 		$this->assertNotFalse($read, 'the page must read safe mode from pfb_core_safe_mode()');

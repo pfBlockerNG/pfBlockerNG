@@ -148,8 +148,8 @@ def test_the_check_tries_a_forced_transport_alone_and_auto_over_each_with_why_ea
     """Given a stored Standalone, Custom setup with an Encrypted (DoT) and an Encrypted (Auto) row out of reach, and
           pfB-DNS on in the configuration but serving nothing (Core holds it off; the Resolver is not moved)
     When  DNS > Status's check is asked
-    Then  it says pfB-DNS asks no upstream server itself, so none is checked: Core checks the servers of the plan
-          in effect
+    Then  it says there is nothing to check, as pfB-DNS asks no upstream server itself: Core checks the servers of
+          the plan in effect
     When  DNS General checks each row
     Then  the DoT row's address fails over DoT, with Go's reason; the Auto row's address fails over Encrypted
           (Auto), with each transport's reason

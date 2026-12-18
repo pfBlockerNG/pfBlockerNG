@@ -98,7 +98,7 @@ final class CoreSettingsMalformedReplyTest extends TestCase
 
 		$this->assertNotSame([], $messages, 'Core refused: the save is blocked');
 		foreach ($messages as $message) {
-			$this->assertStringStartsWith('pfBlockerNG Core refused the DNS settings: ', $message);
+			$this->assertStringStartsWith('DNS settings: ', $message);
 		}
 	}
 }

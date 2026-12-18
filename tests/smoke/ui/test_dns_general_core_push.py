@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.ui_render
 
-NOTICE = "pfBlockerNG Core has not read the saved settings yet"
+NOTICE = "The saved settings are not in use yet"
 
 
 @pytest.fixture

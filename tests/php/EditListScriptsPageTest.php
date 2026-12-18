@@ -123,7 +123,7 @@ final class EditListScriptsPageTest extends TestCase
 			$this->assertSame($shebang, $lines[0], $lang);
 			$this->assertStringStartsWith('# DEPRECATED: ', $lines[1], $lang);
 		}
-		$this->assertSame(['star' => 'Starlark', 'sh' => 'Shell (DEPRECATED)', 'py' => 'Python (DEPRECATED)'], pfb_edit_hooks_languages());
+		$this->assertSame(['star' => 'Starlark', 'sh' => 'Shell (deprecated)', 'py' => 'Python (deprecated)'], pfb_edit_hooks_languages());
 		$this->assertSame('star', pfb_edit_list_scripts_default_state()['new_lang']);
 	}
 
@@ -188,7 +188,7 @@ final class EditListScriptsPageTest extends TestCase
 
 		$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'ip_pre', 'pfb_els_new_core' => 'AWS_EU',
 			'pfb_els_new_lang' => 'star']);
-		$this->assertStringContainsString('built-in', implode(' ', $state['errors']));
+		$this->assertStringContainsString('pfBlockerNG ships', implode(' ', $state['errors']));
 		$this->assertNull($state['redirect']);
 		$this->assertSame(['ip_pre_AWS_EU.star' => "shipped\n"], $this->stored());
 
@@ -203,10 +203,10 @@ final class EditListScriptsPageTest extends TestCase
 	{
 		$this->core->down = TRUE;
 		$state = $this->request([]);
-		$this->assertStringContainsString('pfBlockerNG Core', implode(' ', $state['errors']));
+		$this->assertStringContainsString('the pfBlockerNG service did not answer', implode(' ', $state['errors']));
 		$this->assertSame([], pfb_list_scripts('ip_pre', $state['scripts']));
 		$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'ip_pre', 'pfb_els_new_core' => 'mine', 'pfb_els_new_lang' => 'star']);
-		$this->assertStringContainsString('pfBlockerNG Core', implode(' ', $state['errors']));
+		$this->assertStringContainsString('the pfBlockerNG service did not answer', implode(' ', $state['errors']));
 		$this->assertNull($state['redirect']);
 	}
 

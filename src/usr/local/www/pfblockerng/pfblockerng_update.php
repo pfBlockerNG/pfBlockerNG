@@ -184,13 +184,13 @@ function pfb_ledger_entry_html(array $entry): string {
 
 /**
  * Format one Schedule row from Core's answer: its entry, or "Not scheduled" when Core has none. When Core gave no schedule the row
- * says why: "Core is not answering" (the transport's reason on hover) when no reply came at all, else Core's own message, as Core
+ * says why: "The pfBlockerNG service is not answering" (the transport's reason on hover) when no reply came at all, else Core's own message, as Core
  * is up and refused. Both are escaped.
  */
 function pfb_schedule_entry_html(?string $error, ?array $entry, bool $unreachable = FALSE): string {
 	if ($error !== NULL) {
 		$text = htmlspecialchars($error, ENT_QUOTES);
-		return $unreachable ? "<em title=\"{$text}\">Core is not answering</em>" : "<em>Core cannot give the schedule: {$text}</em>";
+		return $unreachable ? "<em title=\"{$text}\">The pfBlockerNG service is not answering</em>" : "<em>The schedule is not available: {$text}</em>";
 	}
 	return $entry === NULL ? '<em>Not scheduled</em>' : pfb_ledger_entry_html($entry);
 }

@@ -63,10 +63,10 @@ $panel(gettext('Bouncer Service'), '<table class="table table-condensed">'
     . $row(gettext('State'), 'cs-service', $h($state))
     . ($status === NULL ? ''
     : $row(gettext('Version'), 'cs-version', $h($status['version'])) . $row(gettext('Started'), 'cs-started', $when($status['start_time']))
-    . $row(gettext('Status published'), 'cs-updated', $when($status['updated_at'])
+    . $row(gettext('Last updated'), 'cs-updated', $when($status['updated_at'])
     . (pfb_crowdsec_status_fresh($status, time()) ? '' : ' <span class="text-danger">' . gettext('(stale)') . '</span>')))
     . '</table>'
-    . ($status === NULL ? '<p id="cs-status-missing">' . gettext('No status: pfBlockerNG Core runs no bouncer, or does not answer.') . '</p>' : ''));
+    . ($status === NULL ? '<p id="cs-status-missing">' . gettext('No status: the bouncer is not running, or the pfBlockerNG service did not answer.') . '</p>' : ''));
 
 // LAPI
 $lapi = $row(gettext('URL'), 'cs-lapi-url', $h($settings['lapi_url']));
@@ -96,7 +96,7 @@ if ($status !== NULL) {
 	}
 	// Not striped: a stripe would cut across the Family cell that spans its family's rows
 	$panel(gettext('Decisions'), '<div class="table-responsive"><table class="table table-condensed">'
-	    . '<thead><tr><th>' . gettext('Family') . '</th><th>' . gettext('Origin') . '</th><th>' . gettext('Banned values')
+	    . '<thead><tr><th>' . gettext('Family') . '</th><th>' . gettext('Origin') . '</th><th>' . gettext('Banned entries')
 	    . "</th></tr></thead><tbody>{$banned}</tbody></table></div>");
 	$panel(gettext('Dropped'), '<div class="table-responsive"><table class="table table-condensed table-striped">'
 	    . '<thead><tr><th>' . gettext('Family') . '</th><th>' . gettext('Packets') . '</th><th>' . gettext('Bytes')

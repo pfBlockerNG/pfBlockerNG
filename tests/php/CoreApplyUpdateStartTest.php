@@ -78,7 +78,7 @@ final class CoreApplyUpdateStartTest extends TestCase
 	public function testAConflictMarksTheChangePendingAndSaysSo(): void
 	{
 		[$call] = self::core(['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL]);
-		$this->assertStringContainsString('after the Update that runs ends', (string) pfb_apply_update_start($call));
+		$this->assertStringContainsString('within 15 minutes after it ends', (string) pfb_apply_update_start($call));
 		$this->assertFileExists($this->marker);
 	}
 

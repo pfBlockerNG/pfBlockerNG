@@ -39,9 +39,9 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 	{
 		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => '9.9.9.9', 'address' => 'not an address']);
 
-		$this->assertSame(['the IP Address "not an address" is not one IPv4 or IPv6 address.', 'the Hostname "9.9.9.9" is not a DNS hostname.'],
+		$this->assertSame(['IP Address "not an address" is not one IPv4 or IPv6 address.', 'Hostname "9.9.9.9" is not a DNS hostname.'],
 			$check['errors']);
-		$this->assertStringContainsString('the Hostname &quot;9.9.9.9&quot; is not a DNS hostname.', $check['html']);
+		$this->assertStringContainsString('Hostname &quot;9.9.9.9&quot; is not a DNS hostname.', $check['html']);
 		$this->assertSame([], $this->calls, 'Core was asked about a row the save refuses');
 	}
 
@@ -80,8 +80,8 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 
 		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => 'dns.example', 'address' => '']);
 
-		$this->assertSame(['pfBlockerNG Core refused the row: the row cannot be checked: must be a &lt;DNS&gt; hostname'], $check['errors']);
-		$this->assertStringContainsString('pfBlockerNG Core refused the row: the row cannot be checked: must be a &lt;DNS&gt; hostname', $check['html']);
+		$this->assertSame(['This server is not valid: the row cannot be checked: must be a &lt;DNS&gt; hostname'], $check['errors']);
+		$this->assertStringContainsString('This server is not valid: the row cannot be checked: must be a &lt;DNS&gt; hostname', $check['html']);
 		$this->assertStringNotContainsString('did not answer', $check['html']);
 	}
 
@@ -92,6 +92,6 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 		$check = pfb_dns_custom_row_check(['transport' => 'doh', 'host' => 'dns.example:8443', 'address' => '']);
 
 		$this->assertSame([], $check['errors']);
-		$this->assertStringContainsString('pfBlockerNG Core did not answer, so the server was not checked.', $check['html']);
+		$this->assertStringContainsString('The server was not checked: the pfBlockerNG service did not answer.', $check['html']);
 	}
 }

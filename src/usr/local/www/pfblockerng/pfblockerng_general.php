@@ -348,7 +348,7 @@ if (!empty($savemsg)) {
 // issue #4451: Core exited too often and the Outpost no longer starts it
 $pfb_safe_mode = pfb_core_safe_mode();
 if ($pfb_safe_mode !== NULL) {
-	print_info_box(sprintf(gettext('pfBlockerNG Core is in safe mode since %s: it exited too often and is no longer started (its last exit: %s). The DNS Resolver answers DNS, and Core starts no new firewall, settings or hook change until it is reset.'), date('Y-m-d H:i:s', $pfb_safe_mode['since']), htmlspecialchars($pfb_safe_mode['last'])), 'danger', 'core_safe_mode_reset', gettext('Reset safe mode'), 'fa-solid fa-rotate', 'warning');
+	print_info_box(sprintf(gettext('The pfBlockerNG service is in safe mode since %s: it stopped unexpectedly too often and is no longer started (last exit: %s). The DNS Resolver answers DNS queries. Updates, settings changes and hooks wait until you reset safe mode.'), date('Y-m-d H:i:s', $pfb_safe_mode['since']), htmlspecialchars($pfb_safe_mode['last'])), 'danger', 'core_safe_mode_reset', gettext('Reset safe mode'), 'fa-solid fa-rotate', 'warning');
 }
 
 // Load Wizard on new installations only
@@ -464,10 +464,9 @@ $section->addInput(new Form_Checkbox(
 	gettext('Enable'),
 	pfb_cfg_toggle_read($pconfig['pfb_metrics_client_ip']) === PfbToggle::On,
 	'on'
-))->setHelp(
-	'Expose client identities to configured scrapers. This creates high-cardinality series, especially with changing IPv6 privacy addresses.'
-	. '<br />Enabling applies after Apply/reload. Disabling purges stored client metric identities at Save; existing logs keep their normal retention.'
-);
+))->setHelp('Include client IP addresses in the exported metrics. Default: <strong>Disabled</strong>.'
+		. '<div class="infoblock"><p>Anyone who can read the metrics sees the client addresses. Each address adds its own series, so their number can grow large, especially with changing IPv6 privacy addresses.</p>'
+		. '<p>Saving applies the change. Disabling also deletes the client addresses already stored for metrics; existing logs keep their normal retention.</p></div>');
 
 $section->addInput(new Form_Select(
 	'skipfeed',

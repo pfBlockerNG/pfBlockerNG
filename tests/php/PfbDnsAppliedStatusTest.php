@@ -235,7 +235,7 @@ final class PfbDnsAppliedStatusTest extends TestCase
 		$snapshot = $this->read();
 		$status = pfb_dns_ddr_status($snapshot);
 		$this->assertSame(['matched', 'no_transport'], array_column($status['rows'], 'state'));
-		$this->assertStringContainsString('NODATA', $status['rows'][0]['reason']);
+		$this->assertStringContainsString('answered without an address', $status['rows'][0]['reason']);
 		$this->assertStringContainsString('forwarded', $status['rows'][1]['reason']);
 		$this->assertStringContainsString('applied.example.com', pfb_dns_status_panel(pfb_dns_status()));
 	}

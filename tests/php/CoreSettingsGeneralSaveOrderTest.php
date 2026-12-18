@@ -73,7 +73,7 @@ final class CoreSettingsGeneralSaveOrderTest extends TestCase
 		$scope = pfb_test_general_save(['pfb_metrics_client_ip' => '']);
 
 		// Then: nothing is saved, and Core is never asked to purge the stored identities
-		$this->assertSame(['pfBlockerNG Core refused the DNS settings: dns.metricsClientIp: refused by the stand-in'], $scope['input_errors']);
+		$this->assertSame(['DNS settings: metricsClientIp: refused by the stand-in'], $scope['input_errors']);
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'nothing is written');
 		$methods = array_map(static fn (string $line): string => json_decode($line, TRUE, 512, JSON_THROW_ON_ERROR)['method'],
 			@file("{$this->dir}/requests", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []);

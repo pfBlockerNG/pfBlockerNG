@@ -218,7 +218,7 @@ if ($_POST && isset($_POST['save'])) {
 					exit;
 				}
 				if (!$pfb_applied) {
-					$input_errors[] = gettext('DNS settings saved, but the Resolver VIP/advertisement could not be written; the quarter-hour maintenance or the next save retries it.');
+					$input_errors[] = gettext('DNS settings saved, but the Resolver VIP or its DHCP/RA advertisement could not be written. The next save, or pfBlockerNG itself within 15 minutes, tries again.');
 				}
 			} elseif (!$input_errors) {
 				$input_errors[] = gettext('DNS: the configuration could not be written, so these settings were not saved. Save again in a moment.');
@@ -275,7 +275,7 @@ if (($_GET['checkservers'] ?? '') === '1') {
 	    . '</a>.', 'success', FALSE);
 }
 if (is_file($pfb['core_settings_failed'])) {
-	print_info_box(sprintf(gettext('pfBlockerNG Core has not read the saved settings yet: %s. They are saved in the pfSense configuration; the next scheduled maintenance run tells Core again.'), htmlspecialchars((string) file_get_contents($pfb['core_settings_failed']))), 'warning', FALSE);
+	print_info_box(sprintf(gettext('The saved settings are not in use yet: %s. pfBlockerNG tries again within 15 minutes. If this message stays, check <strong>pfb_core</strong> in <strong>Status &gt; Services</strong>.'), htmlspecialchars((string) file_get_contents($pfb['core_settings_failed']))), 'warning', FALSE);
 }
 // #3977: a save whose apply Update Core did not start says why (the change stays pending)
 if (!empty($savemsg)) {
@@ -299,26 +299,38 @@ $section->addInput(new Form_Checkbox(
 	'Enable',
 	pfb_cfg_toggle_read($pconfig['pfb_dns']) === PfbToggle::On,
 	'on'
-))->setHelp('<p><strong>pfB-DNS</strong> answers client DNS. '
-		. 'With DNSBL enabled, it answers blocked names locally and passes other queries to the DNS Resolver with the client address. '
-		. '<strong>DNSBL</strong> runs only through <strong>pfB-DNS</strong>: turning <strong>pfB-DNS</strong> off stops <strong>DNSBL</strong>; the <strong>DNSBL</strong> setting is kept.</p>'
-		. '<p>The settings on this page take effect when saved. A change of <strong>pfB-DNS</strong>, its <strong>Mode</strong>, its plain DNS interfaces or the <strong>Resolver addresses</strong> also starts an <strong>Update</strong>, which applies it to DNSBL and to the DNS redirect and DoT/DoQ block rules. With a manual XMLRPC sync, so does a change of the <strong>IPv4 VIP</strong> (scope <strong>Policy</strong> or <strong>All settings</strong>) or of the DoT, DoH, DoQ and DDR settings (scope <strong>All settings</strong>).</p>'
-		. '<div class="infoblock">'
+))->setHelp('Answer client DNS queries with <strong>pfB-DNS</strong>, which <strong>DNSBL</strong> and encrypted DNS need. Default: <strong>Disabled</strong>.'
+		. '<div class="infoblock"><p>With <strong>DNSBL</strong> enabled, <strong>pfB-DNS</strong> answers blocked names itself. It forwards other queries as <strong>Mode</strong> says. Turning <strong>pfB-DNS</strong> off stops <strong>DNSBL</strong> and keeps its setting.</p>'
+		. '<p><strong>When changes apply</strong></p>'
+		. '<p>The settings on this page take effect when saved. A change of one of these also starts an <strong>Update</strong>, which applies it to DNSBL and to the DNS redirect and DoT/DoQ block rules:</p>'
+		. '<ul>'
+		. '<li><strong>pfB-DNS</strong>, its <strong>Mode</strong> or its <strong>DNS Interface(s)</strong>.</li>'
+		. '<li><strong>Resolver addresses</strong>.</li>'
+		. '<li>With a manual XMLRPC sync: the <strong>IPv4 VIP</strong> (scope <strong>Policy and lists</strong> or <strong>All settings</strong>).</li>'
+		. '<li>With a manual XMLRPC sync: the DoT, DoH, DoQ and DDR settings (scope <strong>All settings</strong>).</li>'
+		. '</ul>'
 		. '<p><strong>DNS Resolver</strong></p>'
-		. '<p>In <strong>Unbound</strong> mode, <strong>pfB-DNS</strong> serves only while the DNS Resolver is enabled. While it serves, it takes the Resolver\'s <strong>Listen Port</strong>, including for the firewall\'s own DNS lookups, '
-		. 'and runs the Resolver on the loopback ports <code>5353</code> and <code>5354</code> with its <strong>SSL/TLS Service</strong> off; configure encrypted listeners with <strong>DoT</strong>, <strong>DoH</strong> and <strong>DoQ</strong> below. '
-		. 'The Resolver\'s saved settings are never changed: whenever <strong>pfB-DNS</strong> does not serve, the Resolver keeps its port. In <strong>Standalone</strong> mode the Resolver is stopped while <strong>pfB-DNS</strong> serves.</p>'
-		. '<p><strong>pfB-DNS</strong> does not serve, and a notice says why, while the Resolver\'s <strong>Listen Port</strong> is <code>5353</code> or <code>5354</code>, or its <strong>Custom options</strong> contain an <code>interface:</code>, <code>port:</code> or <code>include:</code> line or an unclosed quote. '
-		. 'While the Resolver is not running, <strong>pfB-DNS</strong> forwards to the fallback DNS servers (see <strong>Mode</strong>) and a notice says so. Turning the option off is never refused.</p>'
-		. '<p><strong>High availability:</strong> save the same setting on both nodes: where <strong>Sync Scope</strong> carries the enable, the primary\'s setting replaces the secondary\'s at the primary\'s next sync.</p>'
-		. '<p>Unset DNS, DoT, DoH and DoQ interfaces, the DoT setting and port, and the certificate are taken from the DNS Resolver once, the first time this page loads or <strong>pfB-DNS</strong> is turned on; '
-		. 'later Resolver changes do not change them. Explicit DoT choices received through <strong>Sync</strong> are kept.</p>'
-		. '<p><strong>Sync:</strong></p><ul>'
-		. '<li>The <strong>pfB-DNS</strong> enable switch, <strong>Resolver addresses</strong> and <strong>VIP-only mode</strong> follow <strong>Sync Scope</strong>. The help of <strong>Sync Scope</strong> says when the receiver applies them.</li>'
-		. '<li><strong>DNS Name</strong>, <strong>SSL/TLS Certificate</strong> and transport interface selections stay local.</li>'
-		. '</ul><p>See <strong>Sync</strong> for the settings included in each scope.</p>'
-		. '<p>Default: <strong>Disabled</strong></p>'
-		. '</div>');
+		. '<ul>'
+		. '<li>In <strong>Unbound</strong> mode, <strong>pfB-DNS</strong> serves only while the DNS Resolver is enabled. It takes the Resolver\'s <strong>Listen Port</strong>, also for the firewall\'s own lookups.</li>'
+		. '<li>Meanwhile the Resolver runs on the loopback ports <code>5353</code> and <code>5354</code> with its <strong>SSL/TLS Service</strong> off. Set up encrypted listeners with <strong>DoT</strong>, <strong>DoH</strong> and <strong>DoQ</strong> below.</li>'
+		. '<li>In <strong>Standalone</strong> mode, the Resolver is stopped while <strong>pfB-DNS</strong> serves.</li>'
+		. '<li>The Resolver\'s saved settings are never changed: whenever <strong>pfB-DNS</strong> does not serve, the Resolver keeps its port.</li>'
+		. '<li>While the Resolver is not running in <strong>Unbound</strong> mode, <strong>pfB-DNS</strong> forwards to the fallback DNS servers (see <strong>Mode</strong>) and a notice says so.</li>'
+		. '</ul>'
+		. '<p><strong>pfB-DNS</strong> does not serve, and a notice says why, while the Resolver has one of these. Turning <strong>pfB-DNS</strong> off is never refused.</p>'
+		. '<ul>'
+		. '<li><strong>Listen Port</strong> <code>5353</code> or <code>5354</code>.</li>'
+		. '<li>An <code>interface:</code>, <code>port:</code> or <code>include:</code> line in its <strong>Custom options</strong>.</li>'
+		. '<li>An unclosed quote in its <strong>Custom options</strong>.</li>'
+		. '</ul>'
+		. '<p>Unset DNS, DoT, DoH and DoQ interfaces, the DoT setting and port, and the certificate are copied from the DNS Resolver once, when this page first loads or <strong>pfB-DNS</strong> is turned on. Later Resolver changes do not change them.</p>'
+		. '<p><strong>High availability</strong></p>'
+		. '<ul>'
+		. '<li>Save the same setting on both nodes: where <strong>Sync Scope</strong> includes it, the primary\'s setting replaces the secondary\'s at the next sync.</li>'
+		. '<li>The <strong>pfB-DNS</strong> switch, <strong>Resolver addresses</strong> and <strong>VIP-only mode</strong> follow <strong>Sync Scope</strong>. Its help says when the receiver applies them.</li>'
+		. '<li><strong>DNS Name</strong>, <strong>SSL/TLS Certificate</strong> and the interface selections stay local.</li>'
+		. '<li>DoT choices received through <strong>Sync</strong> are kept.</li>'
+		. '</ul></div>');
 
 $section->addInput(new Form_Select(
 	'pfb_dns_interface',
@@ -329,9 +341,12 @@ $section->addInput(new Form_Select(
 ))->setAttribute('style', 'width: auto')
   ->setAttribute('size', count($options_dns_interface) ?: '1')
   ->setAttribute('aria-label', gettext('DNS Interface(s)'))
-  ->setHelp('Selected interfaces and unmanaged VIPs use the DNS Resolver\'s <strong>Listen Port</strong>. '
-		. 'Package-owned Resolver VIPs automatically serve plain DNS on port <strong>53</strong>. '
-		. '<strong>Localhost</strong>: loopback. <strong>All</strong>: every eligible firewall address except link-local. At least one entry is required.');
+  ->setHelp('Interfaces and VIPs that serve plain DNS, on the DNS Resolver\'s <strong>Listen Port</strong>. At least one entry is required.'
+		. '<div class="infoblock"><ul>'
+		. '<li><strong>Localhost</strong>: loopback only.</li>'
+		. '<li><strong>All</strong>: every firewall address except link-local ones.</li>'
+		. '<li>Automatically created <strong>Resolver VIPs</strong> always serve plain DNS on port <code>53</code> and need no selection here.</li>'
+		. '</ul></div>');
 
 // None first: with no stored certificate the select must not preselect (and a whole-form save then store) the first certificate.
 if ($options_dns_cert) {
@@ -340,7 +355,7 @@ if ($options_dns_cert) {
 		gettext('SSL/TLS Certificate'),
 		$pconfig['pfb_dns_sslcertref'] ?? '',
 		['' => gettext('None')] + $options_dns_cert
-	))->setHelp('The server certificate DoT, DoH and DoQ serve. The CA chain is determined automatically.');
+	))->setHelp('Server certificate for DoT, DoH and DoQ. The CA chain is determined automatically.');
 } else {
 	$section->addInput(new Form_StaticText(
 		gettext('SSL/TLS Certificate'),
@@ -359,10 +374,14 @@ $section->addInput(new Form_Input(
 	$pconfig['pfb_dns_name'],
 	[ 'placeholder' => 'fw.example.lan' ]
 ))->setAttribute('aria-label', gettext('DNS Name'))
-  ->setHelp('The name <strong>DDR</strong> gives clients as the target of the encrypted transports, and the name pfB-DNS answers <code>A</code> and <code>AAAA</code> queries for, '
-		. 'with the address pair of the interface or VIP the query arrived on. DoT, DoH and DoQ require this name, covered by the <strong>SSL/TLS Certificate</strong> as a DNS name (SAN). '
-		. 'In VIP-only mode, this name always resolves to the selected Resolver VIPs, including queries on internal loopback. '
-		. 'Example ( fw.example.lan ). A name is also required for <strong>DDR</strong>. Empty is allowed for plain DNS only or when disabling pfB-DNS.');
+  ->setHelp('Host name of this firewall for encrypted DNS, for example <code>fw.example.lan</code>. <strong>DoT</strong>, <strong>DoH</strong>, <strong>DoQ</strong> and <strong>DDR</strong> require it.'
+		. '<div class="infoblock"><ul>'
+		. '<li>The <strong>SSL/TLS Certificate</strong> must include this name as a DNS name (SAN).</li>'
+		. '<li><strong>DDR</strong> gives clients this name for the encrypted services.</li>'
+		. '<li><strong>pfB-DNS</strong> answers <code>A</code> and <code>AAAA</code> queries for it with the addresses of the interface or VIP the query arrived on.</li>'
+		. '<li>In <strong>VIP-only mode</strong>, the name always resolves to the selected <strong>Resolver VIPs</strong>.</li>'
+		. '<li>It may stay blank for plain DNS only, or when you turn <strong>pfB-DNS</strong> off.</li>'
+		. '</ul></div>');
 $form->add($section);
 
 // issue #4298: where pfB-DNS sends what it does not answer itself
@@ -372,20 +391,33 @@ $section->addInput(new Form_Select(
 	gettext('Mode'),
 	$pconfig['pfb_dns_mode'] ?: 'unbound',
 	['unbound' => gettext('Unbound'), 'standalone' => gettext('Standalone')]
-))->setHelp('<strong>Unbound</strong>: queries pfB-DNS does not answer go to the DNS Resolver, which resolves them with its own settings. '
-		. 'While the Resolver does not answer, pfB-DNS forwards to the System &gt; General Setup servers, then the servers learned from DHCP, PPP or OpenVPN '
-		. '(only when the DNS server list may be overridden), then Quad9, Cloudflare and Google, and raises a notice. Upstream blocks are not reported in this mode.<br />'
-		. '<strong>Standalone</strong>: pfB-DNS forwards to the servers below itself, and the DNS Resolver is stopped while pfB-DNS serves. '
-		. 'It comes back as configured when pfB-DNS stops or is turned off.<br />'
-		. 'In both modes pfB-DNS answers local names itself: host overrides, static DHCP mappings, Kea leases, the firewall\'s own name, and their reverse (PTR) records; '
-		. 'domain overrides are forwarded to their own servers.<br />Default: <strong>Unbound</strong>');
+))->setHelp('Where <strong>pfB-DNS</strong> sends the queries it does not answer itself. Default: <strong>Unbound</strong>.'
+		. '<div class="infoblock"><ul>'
+		. '<li><strong>Unbound</strong>: to the DNS Resolver, which resolves them with its own settings. Upstream blocks are not reported in this mode.</li>'
+		. '<li><strong>Standalone</strong>: to the servers below. The DNS Resolver is stopped while <strong>pfB-DNS</strong> serves, and comes back as configured when <strong>pfB-DNS</strong> stops or is turned off.</li>'
+		. '</ul>'
+		. '<p>In <strong>Unbound</strong> mode, while the Resolver does not answer, a notice is raised and <strong>pfB-DNS</strong> tries these servers in order:</p>'
+		. '<ol>'
+		. '<li>The <strong>System &gt; General Setup</strong> servers.</li>'
+		. '<li>The servers learned from DHCP, PPP or OpenVPN, when the DNS server list may be overridden.</li>'
+		. '<li>Quad9, Cloudflare and Google.</li>'
+		. '</ol>'
+		. '<p>In both modes, domain overrides go to their own servers, and <strong>pfB-DNS</strong> answers these local names and their reverse (PTR) records itself:</p>'
+		. '<ul>'
+		. '<li>Host overrides.</li>'
+		. '<li>Static DHCP mappings and Kea leases.</li>'
+		. '<li>The firewall\'s own name.</li>'
+		. '</ul></div>');
 $section->addInput(new Form_Select(
 	'pfb_dns_servers',
 	gettext('DNS servers'),
 	$pconfig['pfb_dns_servers'] ?: 'system',
 	['system' => gettext('System defaults'), 'custom' => gettext('Custom')]
-))->setHelp('Standalone mode only. <strong>System defaults</strong>: the DNS servers and their DNS hostnames in System &gt; General Setup, and the servers learned from DHCP, PPP or OpenVPN when the DNS server list may be overridden, except while <strong>System transport</strong> is encrypted. '
-		. '<strong>Custom</strong>: the custom servers below.<br />Default: <strong>System defaults</strong>');
+))->setHelp('Servers <strong>pfB-DNS</strong> uses in <strong>Standalone</strong> mode. Default: <strong>System defaults</strong>.'
+		. '<div class="infoblock"><ul>'
+		. '<li><strong>System defaults</strong>: the DNS servers and their hostnames in <strong>System &gt; General Setup</strong>. Servers learned from DHCP, PPP or OpenVPN are added when the DNS server list may be overridden and <strong>System transport</strong> is <strong>Normal</strong>.</li>'
+		. '<li><strong>Custom</strong>: the custom servers below.</li>'
+		. '</ul></div>');
 // issue #4410: the System servers share one transport; each custom server row has its own
 $pfb_dns_transports = pfb_dns_transport_options();
 $section->addInput(new Form_Select(
@@ -393,12 +425,15 @@ $section->addInput(new Form_Select(
 	gettext('System transport'),
 	$pconfig['pfb_dns_transport'] ?: 'normal',
 	$pfb_dns_transports
-))->setHelp('How pfB-DNS asks the System &gt; General Setup servers, and in Unbound mode the fallback chain, Quad9, Cloudflare and Google included. Each custom server sets its own.<br />'
-		. '<strong>Normal</strong>: plain DNS over UDP, then TCP for a truncated reply.<br />'
-		. '<strong>Encrypted (Auto)</strong>: DNS over QUIC, then DNS over HTTPS (HTTP/3, then HTTP/2), then DNS over TLS; each server keeps the first that answers until it fails.<br />'
-		. '<strong>Encrypted (DoQ)</strong>, <strong>(DoT)</strong>: that transport only. <strong>Encrypted (DoH)</strong>: HTTP/3, then HTTP/2, keeping the one that answers.<br />'
-		. 'Encrypted never falls back to plain DNS, and leaves out the servers learned from DHCP, PPP or OpenVPN, which have no DNS hostname for TLS. '
-		. '<strong>DNS &gt; Status</strong> checks each server in use.<br />Default: <strong>Normal</strong>');
+))->setHelp('How <strong>pfB-DNS</strong> connects to the <strong>System &gt; General Setup</strong> servers and, in <strong>Unbound</strong> mode, to all fallback servers. Default: <strong>Normal</strong>.'
+		. '<div class="infoblock"><ul>'
+		. '<li><strong>Normal</strong>: plain DNS over UDP, then TCP for a truncated reply.</li>'
+		. '<li><strong>Encrypted (Auto)</strong>: DoQ, then DoH (HTTP/3, then HTTP/2), then DoT. Each server keeps the first that answers until it fails.</li>'
+		. '<li><strong>Encrypted (DoQ)</strong> or <strong>Encrypted (DoT)</strong>: that transport only.</li>'
+		. '<li><strong>Encrypted (DoH)</strong>: HTTP/3, then HTTP/2, keeping the one that answers.</li>'
+		. '</ul>'
+		. '<p>The encrypted choices never fall back to plain DNS. They leave out the servers learned from DHCP, PPP or OpenVPN, which have no hostname for TLS.</p>'
+		. '<p>Each custom server has its own transport. <strong>DNS &gt; Status</strong> checks the servers in use.</p></div>');
 // issue #4410: the custom servers, one row each: its transport, Hostname, IP Address and a description
 $pfb_dns_rows = $pconfig['pfb_dns_custom_rows'] ?: [['transport' => 'normal', 'host' => '', 'address' => '', 'descr' => '']];
 $pfb_dns_last = count($pfb_dns_rows) - 1;
@@ -428,13 +463,14 @@ foreach ($pfb_dns_rows as $pfb_dns_i => $pfb_dns_row) {
 $pfb_dns_add = new Form_Button('addrow', gettext('Add server'), NULL, 'fa-solid fa-plus');
 $pfb_dns_add->removeClass('btn-primary')->addClass('btn-success btn-xs')->setAttribute('type', 'button');
 $group = new Form_Group(NULL);
-$group->add(new Form_StaticText(NULL, $pfb_dns_add))->setHelp('Used with <strong>DNS servers</strong> set to <strong>Custom</strong>. The transports are those of <strong>System transport</strong>.<br />'
-		. '<strong>Hostname</strong>: the server\'s DNS name, checked against its certificate. With Encrypted (Auto) or (DoH) it may carry DNS over HTTPS\' port '
-		. '(<code>host:port</code>); DoQ and DoT use port 853, and DoH asks <code>/dns-query</code>. Not used by Normal.<br />'
-		. '<strong>IP Address</strong>: one IPv4 or IPv6 address. Required for Normal. Optional for an encrypted server: with it, pfB-DNS connects to this '
-		. 'address instead of resolving the Hostname; without it, pfB-DNS resolves the Hostname through the System servers, then Quad9, Cloudflare and Google.<br />'
-		. 'Each row is checked as it is typed: asked a query over its transport, the certificate verified, the result shown under it. '
-		. 'Example ( Encrypted (DoT), <code>dns.quad9.net</code>, <code>9.9.9.9</code> )');
+$group->add(new Form_StaticText(NULL, $pfb_dns_add))->setHelp('Used when <strong>DNS servers</strong> is <strong>Custom</strong>. Each row is tested as you type, and the result appears under it.'
+		. '<div class="infoblock"><ul>'
+		. '<li><strong>Transport</strong>: as in <strong>System transport</strong>.</li>'
+		. '<li><strong>Hostname</strong>: the server\'s DNS name, checked against its certificate. Not used by <strong>Normal</strong>.</li>'
+		. '<li><strong>IP Address</strong>: one IPv4 or IPv6 address, required for <strong>Normal</strong>. Without it, the hostname of an encrypted server is resolved through the System servers, then Quad9, Cloudflare and Google.</li>'
+		. '</ul>'
+		. '<p>DoQ and DoT use port <code>853</code>. For <strong>Encrypted (Auto)</strong> and <strong>Encrypted (DoH)</strong>, the hostname may include the DoH port (<code>host:port</code>); the DoH path is <code>/dns-query</code>.</p>'
+		. '<p>Example: <strong>Encrypted (DoT)</strong>, <code>dns.quad9.net</code>, <code>9.9.9.9</code>.</p></div>');
 $section->add($group);
 $section->addInput(new Form_Input(
 	'pfb_dns_cache_max',
@@ -442,15 +478,15 @@ $section->addInput(new Form_Input(
 	'number',
 	$pconfig['pfb_dns_cache_max'],
 	['min' => 0, 'max' => 604800]
-))->setHelp('Seconds a forwarded reply stays cached at most. A reply is never kept beyond its own TTL; this only shortens it. <code>0</code> caches nothing. '
-		. 'Replies from the DNS Resolver are not cached.<br />Default: <strong>3600</strong>');
+))->setHelp('Longest time, in seconds, a forwarded reply stays cached; <code>0</code> caches nothing. Default: <code>3600</code>.'
+		. '<div class="infoblock">A reply is never kept beyond its own TTL. Replies from the DNS Resolver are not cached.</div>');
 $section->addInput(new Form_Input(
 	'pfb_dns_cache_size',
 	gettext('Cache size'),
 	'number',
 	$pconfig['pfb_dns_cache_size'],
 	['min' => 0, 'max' => 1000000]
-))->setHelp('The most replies kept in the cache. <code>0</code> caches nothing.<br />Default: <strong>10000</strong>');
+))->setHelp('Most replies kept in the cache; <code>0</code> caches nothing. Default: <code>10000</code>.');
 $form->add($section);
 
 $section = new Form_Section('DNS over TLS (DoT)');
@@ -460,12 +496,12 @@ $section->addInput(new Form_Checkbox(
 	'Enable',
 	pfb_cfg_toggle_read($pconfig['pfb_dns_dot'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('Encrypt client DNS traffic using TLS over TCP.'
+))->setHelp('Encrypt client DNS traffic using TLS over TCP. Default: <strong>Disabled</strong>.'
 		. '<div class="infoblock"><ul>'
 		. '<li>Enable <strong>pfB-DNS</strong>.</li>'
 		. '<li>Set <strong>DNS Name</strong> and select an <strong>SSL/TLS Certificate</strong> covering that name.</li>'
 		. '<li><strong>DNSBL</strong> filtering applies when enabled; DNSBL is not required.</li>'
-		. '</ul><p>Default: <strong>Disabled</strong></p></div>');
+		. '</ul></div>');
 
 $section->addInput(new Form_Input(
 	'pfb_dns_dot_port',
@@ -473,7 +509,7 @@ $section->addInput(new Form_Input(
 	'number',
 	$pconfig['pfb_dns_dot_port'],
 	[ 'min' => 1, 'max' => 65535, 'placeholder' => 'Enter DoT Listening Port' ]
-))->setHelp('Interfaces and unmanaged VIPs: a single PORT in the range 1 - 65535 (TCP), e.g. 853. Package-owned Resolver VIPs automatically use <strong>853</strong>, not this port.');
+))->setHelp('TCP port for the selected interfaces and VIPs, for example <code>853</code>. Automatically created <strong>Resolver VIPs</strong> always use <code>853</code>.');
 
 $section->addInput(new Form_Input(
 	'pfb_dns_dot_port6',
@@ -492,7 +528,7 @@ $section->addInput(new Form_Select(
 ))->setAttribute('style', 'width: auto')
   ->setAttribute('size', count($options_dns_interface) ?: '1')
   ->setAttribute('aria-label', gettext('DoT Interface(s)'))
-  ->setHelp('Interface(s) and unmanaged VIPs DoT listens on at the configured ports. Package-owned Resolver VIPs listen automatically on <strong>853</strong> when DoT is enabled. At least one entry is required.');
+  ->setHelp('Interfaces and VIPs DoT listens on; at least one is required. Automatically created <strong>Resolver VIPs</strong> listen on port <code>853</code> without being selected.');
 $form->add($section);
 
 $section = new Form_Section('DNS over HTTPS (DoH)');
@@ -502,13 +538,13 @@ $section->addInput(new Form_Checkbox(
 	'Enable',
 	pfb_cfg_toggle_read($pconfig['pfb_dns_doh'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('Serve encrypted client DNS over HTTPS at <code>/dns-query</code>.'
+))->setHelp('Serve encrypted client DNS over HTTPS at <code>/dns-query</code>. Default: <strong>Disabled</strong>.'
 		. '<div class="infoblock"><ul>'
 		. '<li>Enable <strong>pfB-DNS</strong>.</li>'
 		. '<li>Set <strong>DNS Name</strong> and select an <strong>SSL/TLS Certificate</strong> covering that name.</li>'
 		. '<li><strong>DNSBL</strong> filtering applies when enabled; DNSBL is not required.</li>'
 		. '<li>Configure <strong>DoH Trusted Front Ends</strong> only when a trusted reverse proxy supplies client addresses.</li>'
-		. '</ul><p>Default: <strong>Disabled</strong></p></div>');
+		. '</ul></div>');
 
 $section->addInput(new Form_Input(
 	'pfb_dns_doh_port',
@@ -516,7 +552,7 @@ $section->addInput(new Form_Input(
 	'number',
 	$pconfig['pfb_dns_doh_port'],
 	[ 'min' => 1, 'max' => 65535, 'placeholder' => 'Enter DoH Listening Port' ]
-))->setHelp('Interfaces and unmanaged VIPs: a single PORT in the range 1 - 65535 (TCP), e.g. 4443. Package-owned Resolver VIPs automatically use <strong>443</strong>, not this port.');
+))->setHelp('TCP port for the selected interfaces and VIPs, for example <code>4443</code>. Automatically created <strong>Resolver VIPs</strong> always use <code>443</code>.');
 
 $section->addInput(new Form_Input(
 	'pfb_dns_doh_port6',
@@ -535,7 +571,7 @@ $section->addInput(new Form_Select(
 ))->setAttribute('style', 'width: auto')
   ->setAttribute('size', count($options_dns_interface) ?: '1')
   ->setAttribute('aria-label', gettext('DoH Interface(s)'))
-  ->setHelp('Interface(s) and unmanaged VIPs DoH listens on at the configured ports. Package-owned Resolver VIPs listen automatically on <strong>443</strong> when DoH is enabled. At least one entry is required.');
+  ->setHelp('Interfaces and VIPs DoH listens on; at least one is required. Automatically created <strong>Resolver VIPs</strong> listen on port <code>443</code> without being selected.');
 
 $section->addInput(new Form_Input(
 	'pfb_dns_doh_trusted',
@@ -543,9 +579,13 @@ $section->addInput(new Form_Input(
 	'text',
 	$pconfig['pfb_dns_doh_trusted'] ?? '',
 	['placeholder' => 'IP addresses or CIDR prefixes (optional)']
-))->setHelp('Optional. IP addresses or CIDR prefixes, separated by spaces or commas, of a front end trusted to send the client address: '
-		. 'the PROXY protocol v2 header (HAProxy <code>send-proxy-v2</code>) and X-Forwarded-For (HAProxy <code>option forwardfor</code>). '
-		. 'Empty: no front end is trusted, DoH sees each connection\'s own address.');
+))->setHelp('IP addresses or CIDR prefixes of reverse proxies trusted to send the client address, separated by spaces or commas. Default: blank, none trusted.'
+		. '<div class="infoblock"><p>The client address is read from:</p>'
+		. '<ul>'
+		. '<li>A PROXY protocol v2 header (HAProxy <code>send-proxy-v2</code>).</li>'
+		. '<li>An <code>X-Forwarded-For</code> header (HAProxy <code>option forwardfor</code>).</li>'
+		. '</ul>'
+		. '<p>For any other connection, DoH uses the address it comes from.</p></div>');
 $form->add($section);
 
 $section = new Form_Section('DNS over QUIC (DoQ)');
@@ -555,12 +595,12 @@ $section->addInput(new Form_Checkbox(
 	'Enable',
 	pfb_cfg_toggle_read($pconfig['pfb_dns_doq'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('Encrypt client DNS traffic using QUIC over UDP.'
+))->setHelp('Encrypt client DNS traffic using QUIC over UDP. Default: <strong>Disabled</strong>.'
 		. '<div class="infoblock"><ul>'
 		. '<li>Enable <strong>pfB-DNS</strong>.</li>'
 		. '<li>Set <strong>DNS Name</strong> and select an <strong>SSL/TLS Certificate</strong> covering that name.</li>'
 		. '<li><strong>DNSBL</strong> filtering applies when enabled; DNSBL is not required.</li>'
-		. '</ul><p>Default: <strong>Disabled</strong></p></div>');
+		. '</ul></div>');
 
 $section->addInput(new Form_Input(
 	'pfb_dns_doq_port',
@@ -568,7 +608,7 @@ $section->addInput(new Form_Input(
 	'number',
 	$pconfig['pfb_dns_doq_port'],
 	[ 'min' => 1, 'max' => 65535, 'placeholder' => 'Enter DoQ Listening Port' ]
-))->setHelp('Interfaces and unmanaged VIPs: a single PORT in the range 1 - 65535 (UDP), e.g. 853. Package-owned Resolver VIPs automatically use <strong>853</strong>, not this port.');
+))->setHelp('UDP port for the selected interfaces and VIPs, for example <code>853</code>. Automatically created <strong>Resolver VIPs</strong> always use <code>853</code>.');
 
 $section->addInput(new Form_Input(
 	'pfb_dns_doq_port6',
@@ -587,7 +627,7 @@ $section->addInput(new Form_Select(
 ))->setAttribute('style', 'width: auto')
   ->setAttribute('size', count($options_dns_interface) ?: '1')
   ->setAttribute('aria-label', gettext('DoQ Interface(s)'))
-  ->setHelp('Interface(s) and unmanaged VIPs DoQ listens on at the configured ports. Package-owned Resolver VIPs listen automatically on <strong>853</strong> when DoQ is enabled. At least one entry is required.');
+  ->setHelp('Interfaces and VIPs DoQ listens on; at least one is required. Automatically created <strong>Resolver VIPs</strong> listen on port <code>853</code> without being selected.');
 $form->add($section);
 
 $section = new Form_Section('Discovery of Designated Resolvers (DDR)');
@@ -598,14 +638,14 @@ $section->addInput(new Form_Checkbox(
 	pfb_cfg_toggle_read($pconfig['pfb_dns_ddr'] ?? NULL) === PfbToggle::On,
 	'on'
 ))->setAttribute('aria-label', gettext('DDR'))
-  ->setHelp('Let compatible clients discover this firewall\'s encrypted DNS services.'
+  ->setHelp('Let compatible clients discover this firewall\'s encrypted DNS services. Default: <strong>Disabled</strong>.'
 		. '<div class="infoblock"><ul>'
 		. '<li>Enable <strong>pfB-DNS</strong> and set <strong>DNS Name</strong>.</li>'
 		. '<li>Enable the <strong>DoT</strong>, <strong>DoH</strong> or <strong>DoQ</strong> services clients should discover.</li>'
 		. '<li>Only running encrypted listeners on the queried DNS address are advertised.</li>'
 		. '<li>Clients verifying <strong>DDR</strong> require an endpoint certificate covering the queried IP address.</li>'
 		. '</ul><p>When disabled, the <strong>DNS Resolver</strong> answers these discovery queries.</p>'
-		. '<p>Default: <strong>Disabled</strong></p></div>');
+		. '</div>');
 
 // issue #3694: where DDR advertises DoH on port 443, chosen among the DoH interfaces of the form (and the Resolver VIPs the operator chose)
 $options_ddr_doh_443 = pfb_dns_proxy_ddr_doh_443_options($pconfig['pfb_dns_doh_interface'] ?? array());
@@ -618,14 +658,13 @@ $section->addInput(new Form_Select(
 ))->setAttribute('style', 'width: auto')
   ->setAttribute('size', count($options_ddr_doh_443) ?: '1')
   ->setAttribute('aria-label', gettext('Advertise DoH on port 443'))
-  ->setHelp('Tell <strong>DDR</strong> clients to use <strong>DoH</strong> on port <code>443</code> for the selected interfaces or administrator-managed VIPs.'
+  ->setHelp('Tell <strong>DDR</strong> clients to use <strong>DoH</strong> on port <code>443</code> for the selected interfaces or VIPs. Default: <strong>None</strong>.'
 		. '<div class="infoblock"><ul>'
 		. '<li>Requires <strong>DDR</strong> and <strong>DoH</strong>.</li>'
 		. '<li>A reverse proxy must already serve DoH on port <code>443</code>.</li>'
 		. '<li>Does not change <strong>IPv4 DoH Port</strong> or <strong>IPv6 DoH Port</strong>.</li>'
 		. '<li>Automatically created <strong>Resolver VIPs</strong> serve DoH directly on port <code>443</code> and need no selection here.</li>'
-		. '</ul><p>Some clients do not accept a non-standard DoH port advertised through <strong>DDR</strong>.</p>'
-		. '<p>Default: <strong>None</strong></p></div>');
+		. '</ul><p>Some clients do not accept a non-standard DoH port advertised through <strong>DDR</strong>.</p></div>');
 $form->add($section);
 
 $section = new Form_Section('DNS Reply Logging');
@@ -635,16 +674,13 @@ $section->addInput(new Form_Checkbox(
 	'Enable',
 	pfb_dnsbl_toggle_enabled($pconfig['pfb_py_reply'] ?? NULL),
 	'on'
-))->setHelp('Log each DNS reply to the DNS Reply log (the client, the name asked, the reply type, TTL and answer, and the answer\'s country), '
-		. 'which fills <strong>Reports</strong> &gt; <strong>DNS Reply</strong>.'
-		. '<div class="infoblock">'
-		. 'This one setting applies to both DNS modes. With DNSBL enabled, the pfB-DNS gateway logs the replies that were not blocked. '
-		. 'With pfB-DNS enabled and DNSBL disabled, the pfB-DNS proxy logs every reply it forwards from the DNS Resolver, '
-		. 'without loading any DNSBL feed or module. '
-		. 'When <strong>DNS Reply Logging</strong> is disabled, no replies are logged.<br />'
-		. 'The log lists the names each client looked up: keep this disabled where that must not be recorded.<br />'
-		. 'Default: <strong>Enabled</strong>'
-		. '</div>');
+))->setHelp('Log the DNS replies clients get, for <strong>Reports &gt; DNS Reply</strong>. Default: <strong>Enabled</strong>.<p><strong>Privacy:</strong> the log lists the names each client looked up. Disable it where that must not be recorded.</p>'
+		. '<div class="infoblock"><p>Blocked names are in the DNSBL log instead. Each entry holds:</p>'
+		. '<ul>'
+		. '<li>The client and the name it asked for.</li>'
+		. '<li>The reply type, TTL and answer.</li>'
+		. '<li>The country of the answer.</li>'
+		. '</ul></div>');
 $form->add($section);
 
 $section = new Form_Section('Resolver addresses');
@@ -655,14 +691,13 @@ $section->addInput(new Form_Checkbox(
 	pfb_cfg_toggle_read($pconfig['pfb_dns_listen_vip'] ?? NULL) === PfbToggle::On,
 	'on'
 ))->setAttribute('aria-label', gettext('Resolver addresses'))
-  ->setHelp(gettext('Provide dedicated DNS service addresses, even when <strong>DNSBL</strong> and <strong>pfB-DNS</strong> are disabled.')
+  ->setHelp(gettext('Provide dedicated DNS service addresses, even when <strong>DNSBL</strong> and <strong>pfB-DNS</strong> are disabled. Default: <strong>Disabled</strong>.')
 		. '<div class="infoblock"><p>' . gettext('The selected <strong>Resolver VIPs</strong> integrate with:') . '</p><ul>'
 		. '<li>' . gettext('<strong>DNS Resolver</strong> — listening addresses.') . '</li>'
 		. '<li>' . gettext('<strong>DHCPv4</strong> — advertised IPv4 DNS servers.') . '</li>'
 		. '<li>' . gettext('<strong>DHCPv6</strong> — advertised IPv6 DNS servers.') . '</li>'
 		. '<li>' . gettext('<strong>Router Advertisements</strong> — advertised IPv6 DNS servers.') . '</li>'
-		. '</ul><p>' . gettext('Administrator-selected DNS servers are preserved. Page warnings identify affected DNS server lists.') . '</p>'
-		. '<p>' . gettext('Default: <strong>Disabled</strong>') . '</p></div>');
+		. '</ul><p>' . gettext('Administrator-selected DNS servers are preserved. Page warnings identify affected DNS server lists.') . '</p></div>');
 $group = new Form_Group(gettext('Resolver VIPs'));
 $group->add(new Form_Select(
 	'pfb_dns_listen_vip4',
@@ -683,7 +718,7 @@ $section->addInput(new Form_Select(
 	gettext('Automatic VIP interface'),
 	$pconfig['pfb_dns_listen_interface'],
 	$options_dns_listen_interface
-))->setHelp(gettext('Used only for a family set to Create VIP automatically. Default: <strong>Localhost</strong>.'));
+))->setHelp(gettext('Used only when the IPv4 or IPv6 VIP is <strong>Create VIP automatically</strong>. Default: <strong>Localhost</strong>.'));
 $section->addInput(new Form_Checkbox(
 	'pfb_dns_listen_vip_only',
 	gettext('VIP-only mode'),
@@ -691,16 +726,15 @@ $section->addInput(new Form_Checkbox(
 	pfb_cfg_toggle_read($pconfig['pfb_dns_listen_vip_only'] ?? NULL) === PfbToggle::On,
 	'on'
 ))->setAttribute('aria-label', gettext('VIP-only mode'))
-  ->setHelp(gettext('Serve <strong>pfB-DNS</strong> only on the selected <strong>Resolver VIPs</strong>.')
+  ->setHelp(gettext('Serve <strong>pfB-DNS</strong> only on the selected <strong>Resolver VIPs</strong>. Default: <strong>Disabled</strong>.')
+		. '<p>' . gettext('<span class="text-danger"><strong>Warning:</strong></span> Reconfigure client DNS settings and DHCP/RA advertisements before enabling. Existing leases and custom DNS options are not migrated.') . '</p>'
 		. '<div class="infoblock"><ul>'
 		. '<li>' . gettext('Requires <strong>pfB-DNS</strong>, <strong>Resolver addresses</strong> and at least one available VIP.') . '</li>'
 		. '<li>' . gettext('Removes ordinary interface listeners; internal loopback remains available.') . '</li>'
 		. '<li>' . gettext('<strong>DNS Name</strong> resolves to the selected VIP address pair.') . '</li>'
 		. '<li>' . gettext('Missing VIPs do not restore ordinary interface listeners.') . '</li>'
-		. '</ul><p>' . gettext('<span class="text-danger"><strong>Warning:</strong></span> Reconfigure client DNS settings and DHCP/RA advertisements before enabling. Existing leases and custom DNS options are not migrated.') . '</p>'
-		. '<p>' . gettext('Manually configured DNS port forwards may temporarily redirect queries from old firewall DNS addresses to the <strong>Resolver VIPs</strong>. For a permanent transition, update client DNS settings and DHCP/RA advertisements, then remove the temporary rules.') . '</p>'
-		. '<p>' . gettext('This setting does not restrict standalone <strong>DNS Resolver</strong> listeners.') . '</p>'
-		. '<p>' . gettext('Default: <strong>Disabled</strong>') . '</p></div>');
+		. '</ul><p>' . gettext('Manually configured DNS port forwards may temporarily redirect queries from old firewall DNS addresses to the <strong>Resolver VIPs</strong>. For a permanent transition, update client DNS settings and DHCP/RA advertisements, then remove the temporary rules.') . '</p>'
+		. '<p>' . gettext('This setting does not restrict standalone <strong>DNS Resolver</strong> listeners.') . '</p></div>');
 $form->add($section);
 print pfb_dns_server_check_style();
 print ($form);
@@ -790,7 +824,7 @@ events.push(function() {
 			if (status !== 'abort') {
 				out.children('.pfb-dns-row-busy').remove();
 				out.prepend($('<div class="alert alert-warning pfb-dns-row-failed"></div>')
-				    .text('The row could not be checked: pfBlockerNG Core or the page did not answer.'));
+				    .text('The server could not be checked: the firewall did not answer.'));
 			}
 		}).always(function() {
 			if (pending.get(group) === request) {

@@ -46,7 +46,7 @@
 		<name>pfb_core</name>
 		<rcfile>pfb_core.sh</rcfile>
 		<custom_php_service_status_command>isvalidpid('/var/run/pfb_core.pid')</custom_php_service_status_command>
-		<description>pfBlockerNG Core API</description>
+		<description>pfBlockerNG service</description>
 	</service>
 	<tabs>
 	</tabs>

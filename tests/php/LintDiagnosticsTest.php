@@ -159,8 +159,8 @@ final class LintDiagnosticsTest extends TestCase
 	public function testRegexParserTreatsInfraStringsAsLineOneWarning(): void
 	{
 		$this->assertSame(
-			[['line' => 1, 'message' => 'Regex check: pfb-core is not installed', 'severity' => 'warning']],
-			pfb_lint_parse_regex_errors(['Regex check: pfb-core is not installed'])
+			[['line' => 1, 'message' => 'The regular expressions could not be checked: a pfBlockerNG program is missing. Reinstall the package.', 'severity' => 'warning']],
+			pfb_lint_parse_regex_errors(['The regular expressions could not be checked: a pfBlockerNG program is missing. Reinstall the package.'])
 		);
 	}
 
@@ -169,11 +169,11 @@ final class LintDiagnosticsTest extends TestCase
 		$this->assertSame(
 			[
 				['line' => 3, 'message' => "'foo(': RE2 refuses it: error parsing regexp: missing closing ): `foo(`", 'severity' => 'error'],
-				['line' => 1, 'message' => 'Regex check: pfb-core is not installed', 'severity' => 'warning'],
+				['line' => 1, 'message' => 'The regular expressions could not be checked: a pfBlockerNG program is missing. Reinstall the package.', 'severity' => 'warning'],
 			],
 			pfb_lint_parse_regex_errors([
 				"line 3: 'foo(': RE2 refuses it: error parsing regexp: missing closing ): `foo(`",
-				'Regex check: pfb-core is not installed',
+				'The regular expressions could not be checked: a pfBlockerNG program is missing. Reinstall the package.',
 			])
 		);
 	}
@@ -386,7 +386,7 @@ final class LintDiagnosticsTest extends TestCase
 		$coreDir = sys_get_temp_dir() . '/pfb_lint_no_core_' . getmypid() . '_' . bin2hex(random_bytes(4));
 		$this->assertDirectoryDoesNotExist($coreDir);
 		$this->assertSame(
-			[['line' => 1, 'message' => 'Regex check: pfb-core is not installed', 'severity' => 'warning']],
+			[['line' => 1, 'message' => 'The regular expressions could not be checked: a pfBlockerNG program is missing. Reinstall the package.', 'severity' => 'warning']],
 			pfb_lint_diagnostics('regex', "^ads\\.\n", FALSE, NULL, NULL, self::$timeout, $coreDir)
 		);
 	}

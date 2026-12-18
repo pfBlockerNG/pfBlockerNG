@@ -623,23 +623,29 @@ function pfb_dnsbl_regex_check_usable(string $coreDir = PFB_CORE_DIR): bool
 	return pfb_core_binary($coreDir) !== NULL;
 }
 
+/** The info block the category editor's pre- and post-script fields share: what each language does and how a script is named. */
+function pfb_category_script_help(string $stage, string $intro, string $starlark, string $other): string
+{
+	return '<div class="infoblock">'
+		. "<p>{$intro} Create and edit scripts on <strong>Update &gt; Edit List Scripts</strong>; the ones pfBlockerNG ships are listed here too.</p>"
+		. '<ul>'
+		. "<li><strong>Starlark</strong> (<code>.star</code>): its <code>transform(text, family)</code> {$starlark}.</li>"
+		. "<li><strong>Shell</strong> (<code>.sh</code>) and <strong>Python</strong> (<code>.py</code>), deprecated: the script {$other}.</li>"
+		. '</ul>'
+		. "<p>Script names start with <code>ip_{$stage}_</code> for IP lists and with <code>dnsbl_{$stage}_</code> for DNSBL groups.</p>"
+		. '</div>';
+}
+
 /** Render the category editor pre-script help and select size for the current feed type. */
 function pfb_category_script_pre_settings(string $listPrefix, array $options): array
 {
-	$help = 'Pre-processing script, run after download and charset normalization on the normalized feed text '
-		. '(UTF-8, control characters stripped, lines right-trimmed). A Starlark script (<code>.star</code>) runs '
-		. 'inside pfBlockerNG Core: its <code>transform(text, family)</code> returns the list of rows to keep. A shell '
-		. 'or Python script (deprecated) receives a staged copy of the text and rewrites it in place.<br />'
-		. 'pfBlockerNG Core keeps the scripts, the ones pfBlockerNG ships (such as the AWS region scripts) among them, named '
-		. '<code>ip_pre_*.star</code>, '
-		. '<code>ip_pre_*.sh</code>, <code>ip_pre_*.py</code>, <code>dnsbl_pre_*.star</code>, <code>dnsbl_pre_*.sh</code> '
-		. 'or <code>dnsbl_pre_*.py</code>.';
+	$help = 'Script that changes a downloaded feed before it is parsed. Default: <strong>None</strong>.';
 	if ($listPrefix === 'dnsbl') {
-		$help .= '<br /><span class="text-danger">Note:</span>&nbsp;'
-			. 'A DNSBL pre-process script must not remove IP-shaped or ABP-shaped lines: the '
-			. 'DNSBLIP alias is synthesized from addresses extracted out of domain feeds, and '
-			. 'removed lines silently shrink it.';
+		$help .= '<p><span class="text-danger"><strong>Warning:</strong></span> The script must not remove lines with IP addresses or Adblock rules: '
+			. '<strong>DNSBL IP</strong> is built from the addresses in domain feeds, and silently shrinks without them.</p>';
 	}
+	$help .= pfb_category_script_help('pre', 'The script gets the feed as UTF-8 text without control characters or trailing spaces.',
+		'returns the lines to keep', 'changes the file it is given');
 
 	return [
 		'help' => $help,
@@ -4696,10 +4702,10 @@ function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, st
 	}
 	$binary = pfb_core_binary($coreDir);
 	if ($binary === NULL) {
-		return ['Regex check: pfb-core is not installed'];
+		return ['The regular expressions could not be checked: a pfBlockerNG program is missing. Reinstall the package.'];
 	}
 	if ($timeout_bin === '' || !is_executable($timeout_bin)) {
-		return ['Regex check: timeout launcher unavailable'];
+		return ['The regular expressions could not be checked: the timeout program is missing.'];
 	}
 	$command = [$timeout_bin, '-s', 'TERM', '-k', '1', '5', $binary, '--check-regex'];
 	if ($regex_cap) {
@@ -4707,7 +4713,7 @@ function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, st
 	}
 	$run = pfb_lint_probe_run($command, $contents);
 	if ($run['failure'] !== '') {
-		return ["Regex check: {$run['failure']}"];
+		return ["The regular expressions could not be checked: {$run['failure']}"];
 	}
 	$exit_code = $run['exit'];
 	$lines = array_values(array_filter(array_map('trim', preg_split('/\R/', $run['stderr'])), static fn(string $line): bool => $line !== ''));
@@ -4716,7 +4722,7 @@ function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, st
 	}
 	if ($exit_code !== 0) {
 		$detail = $lines[0] ?? 'no diagnostic';
-		return ["Regex check: pfb-core failed with exit {$exit_code}: {$detail}"];
+		return ["The regular expressions could not be checked (exit {$exit_code}): {$detail}"];
 	}
 	return [];
 }
@@ -8280,7 +8286,7 @@ function pfb_alerts_ip_exempt(callable $call, string $ip, string $table): string
 {
 	$end = pfb_ip_unlock_toggle($call, 'exempt', $ip, $table);
 	// only an unlock Core named (sent) is one the page knows of: a Core that gave no set may hold none
-	return $end['error'] === NULL || !$end['sent'] ? '' : " Its temporary unlock stays listed until it ends: pfBlockerNG Core did not end it ({$end['error']}).";
+	return $end['error'] === NULL || !$end['sent'] ? '' : " Its temporary unlock stays listed until it ends: it could not be ended now ({$end['error']}).";
 }
 
 /** What the Alerts page says after storing a settings change: a suppression, a Permit entry or a DNSBL entry (issue #4706, #4770). */
@@ -8351,7 +8357,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		if ($r['error'] !== NULL) {
 			$result['savemsg'] = "The IP [ {$ip} ] was not unlocked from every feed that blocks it: {$r['error']}.";
 		} elseif ($r['queued']) {
-			$result['savemsg'] = "The Unlock of IP [ {$ip} ] is queued: pfBlockerNG Core carries it out once a running Update or another change has ended.";
+			$result['savemsg'] = "The Unlock of IP [ {$ip} ] is queued. It takes effect once the running Update or change has ended.";
 		} else {
 			$result['savemsg'] = "The IP [ {$ip} ] has been temporarily Unlocked from the feeds of table [ {$table} ] and of every Deny table until " . date('Y-m-d H:i', $expires) . '!';
 		}
@@ -8365,7 +8371,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		} elseif (!$r['sent']) {
 			$result['savemsg'] = "The IP [ {$ip} ] is not temporarily unlocked from table [ {$table} ].";
 		} elseif ($r['queued']) {
-			$result['savemsg'] = "The re-lock of IP [ {$ip} ] is queued: pfBlockerNG Core carries it out once a running Update or another change has ended.";
+			$result['savemsg'] = "The re-lock of IP [ {$ip} ] is queued. It takes effect once the running Update or change has ended.";
 		} else {
 			$result['savemsg'] = "The IP [ {$ip} ] has been re-locked into every table that lists it!";
 		}
@@ -8693,7 +8699,7 @@ function pfb_edit_hooks_submit_field(string $action): string
 /** The create flow's Language options: Starlark, then shell and Python, deprecated (issue #4322, #4365). */
 function pfb_edit_hooks_languages(): array
 {
-	return ['star' => gettext('Starlark'), 'sh' => gettext('Shell (DEPRECATED)'), 'py' => gettext('Python (DEPRECATED)')];
+	return ['star' => gettext('Starlark'), 'sh' => gettext('Shell (deprecated)'), 'py' => gettext('Python (deprecated)')];
 }
 
 /*

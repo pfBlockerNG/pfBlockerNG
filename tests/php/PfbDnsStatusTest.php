@@ -277,7 +277,7 @@ final class PfbDnsStatusTest extends TestCase
 		$this->assertMatchesRegularExpression('/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\z/', (string) $queried, 'the DDR table is dated');
 		$this->assertSame([
 			'service'    => 'Running',
-			'mode'       => 'On, with DNSBL: the proxy answers DNSBL blocks and forwards everything else',
+			'mode'       => 'On, with DNSBL: pfB-DNS answers blocked names and forwards everything else',
 			'transports' => [
 				'plain' => self::served('53'),
 				'dot'   => self::served('853'),
@@ -387,7 +387,7 @@ final class PfbDnsStatusTest extends TestCase
 		$this->assertTrue(pfb_dns_proxy_running(), 'the gateway child still lives');
 		$this->assertSame("4242\n", (string) @file_get_contents($this->proxyPidfile()), 'the child pidfile is kept');
 		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'the backend is dead: the proxy is not serving');
-		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers', $status['service']);
+		$this->assertSame('Resolver backend not answering: the DNS Resolver is not running, so pfB-DNS forwards to the fallback DNS servers', $status['service']);
 
 		// And the rendered panel says so, and each of the same rows says Listening, through its icon and its screen-reader text
 		$document = new DOMDocument();
@@ -397,7 +397,7 @@ final class PfbDnsStatusTest extends TestCase
 		libxml_use_internal_errors($previous);
 		$this->assertTrue($loaded, 'the panel is well-formed markup');
 		$xpath = new DOMXPath($document);
-		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers', $xpath->evaluate("string(//tr[@id='pfb-dns-status-service']/td)"));
+		$this->assertSame('Resolver backend not answering: the DNS Resolver is not running, so pfB-DNS forwards to the fallback DNS servers', $xpath->evaluate("string(//tr[@id='pfb-dns-status-service']/td)"));
 		foreach (['plain', 'dot', 'doh', 'doq'] as $transport) {
 			$rows = "//div[@id='pfb-dns-status-{$transport}']//tbody/tr";
 			$this->assertSame(2, (int) $xpath->evaluate("count({$rows})"), "{$transport}: the Localhost and LAN rows");
@@ -565,14 +565,14 @@ final class PfbDnsStatusTest extends TestCase
 
 		$this->assertSame([
 			'service'    => 'Stopped',
-			'mode'       => 'On, without DNSBL: the proxy forwards every query',
+			'mode'       => 'On, without DNSBL: pfB-DNS forwards every query',
 			'transports' => NULL,
 			'active'     => TRUE,
 			'dnsbl'      => FALSE,
 			'serving'    => FALSE,
 			'name'       => NULL,
 			'cache'      => NULL,
-			'ddr'        => ['notice' => 'Applied pfB-DNS status unavailable.', 'queried' => NULL, 'rows' => []],
+			'ddr'        => ['notice' => 'The pfB-DNS status is not available.', 'queried' => NULL, 'rows' => []],
 			'degraded'   => [],
 		], pfb_dns_status());
 	}

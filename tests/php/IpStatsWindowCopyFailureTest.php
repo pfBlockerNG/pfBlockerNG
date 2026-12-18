@@ -79,7 +79,7 @@ final class IpStatsWindowCopyFailureTest extends TestCase
 	{
 		$scope = $this->collect($this->tempFile('pfb_ipwin_log_'), static fn (): string => 'unreachable');
 		$this->assertSame(0, $scope['alert_stats']['count']['ip_block_stat']);
-		$this->assertSame('This log could not be read from pfBlockerNG Core (unreachable)', $scope['log_error']);
+		$this->assertSame('This log could not be read (unreachable)', $scope['log_error']);
 	}
 
 	public function testAValidEmptyWindowAndAnAbsentLogStayQuiet(): void

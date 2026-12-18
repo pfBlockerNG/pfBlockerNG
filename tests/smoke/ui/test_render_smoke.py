@@ -328,15 +328,15 @@ PAGE_TABLE: tuple[Page, ...] = (
     ),
     # issue #4365: the gated "Edit List Scripts" editor, the Update sub-tab after Edit Hooks, behind the same
     # isAllowedPage('diag_command.php') gate (pinned off-box by EditListScriptsPageTest). Markers: the root warning,
-    # the picker section, the About text saying Core keeps the scripts (issue #4454: no folder is named), and Starlark
-    # offered as a language.
+    # the picker section, the About text on the scripts pfBlockerNG ships (issue #4454: no folder is named), and
+    # Starlark offered as a language.
     Page(
         "edit_list_scripts",
         "/pfblockerng/pfblockerng_edit_list_scripts.php",
         (
             "Advanced Users Only",
             "Load an Existing List Script",
-            "pfBlockerNG Core keeps the scripts",
+            "The scripts pfBlockerNG ships are not shown here",
             '<option value="star"',
             "vendor/codemirror/cm-hooks.min.js",
         ),
@@ -761,11 +761,11 @@ def test_hooks_page_help_states_the_shebang_rule_and_the_deprecation(webui: WebU
     resp = webui.get(_HOOKS_PAGE)
     assert resp.status_code == 200, f"GET {_HOOKS_PAGE} -> HTTP {resp.status_code} (expected 200)"
     body = resp.text
-    assert "runs through the interpreter its <code>#!</code> line names" in body, "the #! rule is not stated"
+    assert "runs through the interpreter that line names" in body, "the #! rule is not stated"
     assert "does not provide a Python for hooks" in body, "the help still implies a package Python"
-    assert "Shell and Python hooks (<code>.sh</code>, <code>.py</code>) are deprecated" in body, (
-        "the deprecation is not stated"
-    )
+    assert (
+        "<strong>Shell</strong> and <strong>Python</strong> (<code>.sh</code>, <code>.py</code>), deprecated" in body
+    ), "the deprecation is not stated"
     assert "<code>hook_pre_NAME.star</code>" in body and "<code>hook(ctx)</code>" in body, (
         "the Starlark hook is not described"
     )
@@ -1250,7 +1250,7 @@ def test_update_page_schedule_section_is_cores_schedule(webui: WebUI, php_error_
     Given the Update page renders cleanly (200, no PHP diagnostic, section markers),
     When each Schedule row's value cell is inspected,
     Then it is a Last/Next entry with a Y-m-d H:i:s time or one of the "not scheduled" wordings, and
-      none says "Core is not answering".
+      none says "service is not answering".
     """
     assert "error" not in json.loads(webui.get(_UPDATE_PAGE + "?ajax=update").text), "precondition: Core must answer"
     resp = webui.get(_UPDATE_PAGE)
@@ -1266,7 +1266,7 @@ def test_update_page_schedule_section_is_cores_schedule(webui: WebUI, php_error_
     for label, words in rows.items():
         assert label in resp.text, f"Update page missing the {label!r} schedule row"
         cell = resp.text.split(label, 1)[1][:600]
-        assert "Core is not answering" not in cell, f"{label!r} row says Core is not answering: {cell[:300]!r}"
+        assert "service is not answering" not in cell, f"{label!r} row says Core is not answering: {cell[:300]!r}"
         accepted = "|".join([entry, *(f"<em>{w}</em>" for w in words)])
         assert re.search(accepted, cell), (
             f"{label!r} row is neither a Last/Next entry nor one of {words}: {cell[:300]!r}"
@@ -1433,14 +1433,14 @@ def test_category_edit_offers_starlark_pre_scripts(webui: WebUI, php_error_log_g
 
 
 def test_category_edit_offers_starlark_post_scripts(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
-    """Issue #4365: the IP list editor's post-script help names the Starlark post-script files and their
+    """Issue #4365: the IP list editor's post-script help names how a post-script file is called and their
     ``transform(text, family)`` contract, and points at the Edit List Scripts tab that creates them.
     """
     path = "/pfblockerng/pfblockerng_category_edit.php?type=ipv4"
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Override Default Schedule",))
     assert result.ok, f"category edit render oracle failed: {result.detail}"
-    for needle in ("<code>ip_post_*.star</code>", "returns the rows that replace the copy", "Edit List Scripts"):
+    for needle in ("<code>ip_post_</code>", "transform(text, family)", "Edit List Scripts"):
         assert needle in resp.text, f"IP list editor is missing the Starlark post-script marker {needle!r}"
 
 
@@ -1499,7 +1499,7 @@ def test_dnsbl_control_fields_render(webui: WebUI, php_error_log_guard: PhpError
         'name="pfb_control_legacy"',
         "DNSBL Control",
         "DNSBL Control (legacy DNS TXT)",
-        "It stays in effect until a newer command replaces it",
+        "A newer command replaces it, or its duration ends.",
     ):
         assert needle in body, f"DNSBL page is missing the control marker {needle!r}"
 
@@ -2191,7 +2191,7 @@ def test_pfb_dns_page_renders_the_toggle_its_help_and_the_status(
         f"expected the pfB-DNS checkboxes then DNS General's three, in order; got {checkboxes}"
     )
     enable_help = html[html.index('name="pfb_dns"') : html.index('name="pfb_dns_interface')]
-    assert "answers client DNS" in enable_help, f"the pfB-DNS enable help is missing: {enable_help!r}"
+    assert "Answer client DNS queries" in enable_help, f"the pfB-DNS enable help is missing: {enable_help!r}"
     assert "experimental" not in enable_help.lower(), f"the pfB-DNS enable help calls it experimental: {enable_help!r}"
     assert 'id="pfb-dns-status"' not in html, "DNS General still shows the pfB-DNS status (issue #4410)"
     status_page = webui.get("/pfblockerng/pfblockerng_dns_status.php").text
@@ -3056,7 +3056,7 @@ def test_pfb_dns_page_warns_about_a_public_dot_address_the_certificate_lacks_onl
 
 def _dns_name_warning(name: str) -> str:
     return (
-        f"DNS Name: the selected SSL/TLS Certificate has no DNS name (dNSName) SAN for {name}; "
+        f"DNS Name: the selected SSL/TLS Certificate has no DNS name SAN for {name}; "
         "clients that connect by that name will not accept it."
     )
 

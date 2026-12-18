@@ -2274,7 +2274,7 @@ by `CoreSettingsFeedPageSavesTest`. A save works while Core is down. A failed no
 A package without `pfb-core` is not supported. `stage_pfb_dns()` in `scripts/build-pkg-portable.py` stages `pfb-core` in the
 same helper run as pfB-DNS whenever the source carries `go/pfb_core` and the port installs the `dns_proxy` payload (it
 returns early otherwise), so a package built from this tree with the port as it is always ships it. On a build without it no
-Core ever reads `config.xml`, and the notice "pfBlockerNG Core has not read the saved settings yet" stays on DNS General for
+Core ever reads `config.xml`, and the notice "The saved settings are not in use yet" stays on DNS General for
 good: by design, nothing hides it.
 
 On pfSense Core runs each Update through the Core Updater loop (`--update-loop`), which runs `--update-cmd
@@ -2294,8 +2294,8 @@ request while the sentinel exists. `manual`, `apply` and `retry` are unaffected.
 it is; anything else is dropped), and the poller stops when `done` and the log is drained. A changed `update.startedAt` clears
 the viewed log and drops the cursor; a Core that restarted answers `update` null, which leaves what is shown as it is. The status
 line is `GetUpdate.running` (`pfb_update_running()`), and the Schedule section is `GetSchedule` (`pfb_update_schedule_view()`): Feed
-groups from `feeds`, Extras from `extras["extra:dcc"]`, DNSBL Category from `extras["extra:bl"]`. A row says "Core is not answering"
-(the transport's reason on hover) only when no HTTP reply came, and "Core cannot give the schedule: <Core's message>" when Core
+groups from `feeds`, Extras from `extras["extra:dcc"]`, DNSBL Category from `extras["extra:bl"]`. A row says "The pfBlockerNG service is not answering"
+(the transport's reason on hover) only when no HTTP reply came, and "The schedule is not available: <Core's message>" when Core
 answered with an error. Every call of the page is bounded by `PFB_CORE_PAGE_TIMEOUT` (5 s, not `pfb_core_call()`'s 30 s), so a wedged
 Core does not hold a php-fpm worker. Pinned by `UpdateViewResponseTest`, `UpdateScheduleRowTest`, `UpdateCoreCallBoundsTest` and
 `UpdatePageCoreTest`.

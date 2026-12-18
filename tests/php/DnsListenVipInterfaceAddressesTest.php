@@ -249,7 +249,7 @@ final class DnsListenVipInterfaceAddressesTest extends TestCase
 
 	private static function warning(string $address, string $served): string
 	{
-		return "DDR: {$served} on {$address} will not be used by clients that verify DDR, because the selected SSL/TLS Certificate has no IP address (iPAddress) SAN for it.";
+		return "DDR: {$served} on {$address} will not be used by clients that verify DDR, because the selected SSL/TLS Certificate has no IP address SAN for it.";
 	}
 
 	/**

@@ -20,7 +20,7 @@ final class EditListScriptsCoreFailureTest extends TestCase
 		$call = static fn (string $method, array $params = [], ...$rest): array => $method === 'ReadListScript'
 			? ['status' => 0, 'body' => NULL, 'error' => 'connect: Core restarted'] : $core($method, $params, ...$rest);
 		$state = pfb_edit_list_scripts_request([], ['group' => 'ip_pre', 'script' => 'ip_pre_mine.star'], $call);
-		$this->assertSame(['pfBlockerNG Core could not read the list script: connect: Core restarted'], $state['errors']);
+		$this->assertSame(['The list script could not be read: connect: Core restarted'], $state['errors']);
 		$this->assertSame('', $state['sel_script']);
 	}
 }

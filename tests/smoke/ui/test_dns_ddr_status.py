@@ -191,7 +191,7 @@ def test_dns_ddr_unavailable_status_is_not_an_absent_name(gw: Gateway, gateway_o
             html = response.json()["html"] if STATUS_QUERY in url else response.text
             assert _shared_name(html) == "Unavailable", html
             section = panel(html, PANEL_ID)
-            assert section is not None and "Applied pfB-DNS status unavailable." in section, section
+            assert section is not None and "The pfB-DNS status is not available." in section, section
             assert 'data-state="matched"' not in section and 'data-state="pending"' not in section, section
     finally:
         restored = gw.vm.ssh("/bin/mv", held, control)

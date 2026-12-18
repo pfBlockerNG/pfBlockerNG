@@ -598,12 +598,12 @@ These front-end rows remain visible when a lost backend leaves the service not R
 
 **Service line and degraded parts (issue #3848).** `pfb_dns_status_service()` reads the applied status, first match wins: `Running` (status
 readable, Unbound runs on the clause's pair); `Resolver backend not answering: <why>` (status readable, and not so: the DNS Resolver is
-disabled, the gateway still forwards to a pair the clause no longer names (`the gateway forwards to <host:port>, but the clause in the Resolver names Unbound's backend on <host:P>; pfB-DNS follows it at the next tick`), or `Unbound is not running, so pfB-DNS forwards to the fallback DNS servers`);
+disabled, the gateway still forwards to a pair the clause no longer names (`the DNS Resolver moved to another local address; pfB-DNS follows it within five minutes`), or `the DNS Resolver is not running, so pfB-DNS forwards to the fallback DNS servers`);
 `Not serving: <error>` (the gateway lives, and Core's outcome is `failed` with this error, issue #4707); `Starting`; `Stopped`. A ready gateway that gives no status is `Starting`: there is no upstream to name. The
 status's `degraded` list (absent is none; a list that breaks the contract makes the whole status unavailable) is a row
 `pfb-dns-status-degraded-<part>` under Service, a line of the widget's service title (which stays yellow) and a problem of the startup
 notice, all worded by `pfb_dns_proxy_degraded_text()`. `dnsbl` also turns the mode into `On, with DNSBL: DNSBL is not blocking:
-<reason>; the proxy forwards every query`, and `tls_certificate` turns each listening DoT, DoH and DoQ row into `not_served`. Pinned by
+<reason>; pfB-DNS forwards every query`, and `tls_certificate` turns each listening DoT, DoH and DoQ row into `not_served`. Pinned by
 `PfbDnsStatusDegradedTest`, `PfbDnsAppliedStatusDegradedTest`, `PfbDnsStatusPanelTest`, `PfbDnsWidgetStatusTest` and
 `DnsProxyStartupCheckDegradedTest`.
 
@@ -2284,7 +2284,7 @@ whose body is unchanged are still skipped. **Both** — also clears `.xxhash128`
 so every re-fetched feed re-ingests regardless of content. The log is polled, not streamed: the client calls
 `?ajax=update[&after=<cursor>]` once a second, which relays `GetUpdate` (`pfb_update_view_response()`); the cursor is Core's opaque
 `next` string, and `update.startedAt` changing starts a clean log. A read-only **Schedule** view is Core's `GetSchedule`
-(last-run / next-due per job; "Core is not answering" in a row when no reply came, Core's own message when it answered with an
+(last-run / next-due per job; "The pfBlockerNG service is not answering" in a row when no reply came, Core's own message when it answered with an
 error); a tidied update-log pane. No raw verb
 strings in the UI.
 

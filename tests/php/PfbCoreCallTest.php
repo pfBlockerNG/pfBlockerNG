@@ -130,5 +130,8 @@ final class PfbCoreCallTest extends TestCase
 		$this->assertSame(0, $result['status']);
 		$this->assertNull($result['body']);
 		$this->assertNotSame('', (string) $result['error'], 'no reason was given');
+		// #4855: pages show the reason, so it names no socket path and no URL
+		$this->assertStringContainsString('did not answer: ', (string) $result['error']);
+		$this->assertDoesNotMatchRegularExpression('~/|unix|localhost~i', (string) $result['error']);
 	}
 }

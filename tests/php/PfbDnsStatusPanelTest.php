@@ -20,7 +20,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_dns_status_panel')]
 final class PfbDnsStatusPanelTest extends TestCase
 {
-	private const MODE = 'On, with DNSBL: the proxy answers DNSBL blocks and forwards everything else';
+	private const MODE = 'On, with DNSBL: pfB-DNS answers blocked names and forwards everything else';
 	private const NOTICE = 'On, but the service has no listener for it: see the notices, or run an Update';
 	private const REASON = 'listen tcp 192.0.2.1:853: bind: address already in use';
 	private const HOSTILE = '<script>alert("x")</script> & \'q\'';

@@ -2527,10 +2527,10 @@ $dnsbl_text = '<div class="infoblock">'
 		. 'Feed exact and wildcard matching (1–2) run only while DNSBL blocking is enabled; TLD Allow, IDN, and Regex (3–5) still run.<br /><br />'
 		. 'If a block is found, a whitelist entry, an ABP allow rule (<code>@@</code>) or an allow-regex can override it. If several rules match, the one with the highest priority decides; <code>$important</code> rules and Custom List entries outrank ordinary feed rules.<br /><br />'
 		. 'If the name is still blocked, the reply is shaped last: NXDOMAIN and NODATA replies (logged or silent) replace a null answer; a hit via a CNAME chain is tagged <code>_CNAME</code>. Null-blocking is not a property of which stage matched.<br /><br />'
-		. '<strong>CNAME Validation</strong> and <strong>no-AAAA</strong> are separate features, not steps in this order. Feed-at-suffix (PSL) policies, the regex cap, and <strong>Download Schemes</strong> shape what is loaded, not the per-query order.'
+		. '<strong>CNAME Validation</strong> and <strong>no-AAAA</strong> are separate features, not steps in this order. Feed-at-suffix (PSL) policies, <strong>Limit regex length to 200 characters</strong> and <strong>Feed Line Parsing</strong> shape what is loaded, not the per-query order.'
 		. '</div><br /><br />'
 		. '<strong>Note:</strong> '
-		. 'DNSBL runs in pfB-DNS, in front of the DNS Resolver (Unbound), so both must be used as the DNS service.<br /><br />'
+		. 'DNSBL runs only while <strong>pfB-DNS</strong> serves DNS (<strong>DNS &gt; General</strong>). In <strong>Unbound</strong> mode, the DNS Resolver must be enabled too.<br /><br />'
 		. '<strong>Note:</strong> '
 		. 'To debug issues with \'False Positives\', the following tools below can be used:<br />'
 		. '<ol>'
@@ -2643,8 +2643,13 @@ $section->addInput(new Form_Checkbox(
 	'Enable',
 	pfb_cfg_toggle_read($pconfig['pfb_regex_cap']) === PfbToggle::On,
 	'on'
-))->setHelp('<p>Drop regex patterns longer than 200 characters from feeds, and from the <strong>Regex List</strong> when <strong>Regex Blocking</strong> is enabled. Feed regex rules are checked even when <strong>Regex Blocking</strong> is off. Without this setting, a pattern of any length is used when RE2 compiles it; see <strong>Regex List</strong>.</p>'
-		. '<div class="infoblock">Regex List patterns are checked before feed regex rules. The resolver log reports a rule whose match runs slow and a whole list scan that runs slow; it never removes a rule.</div>');
+))->setHelp('Drop regular expressions longer than 200 characters from feeds and from the <strong>Regex List</strong>. Default: <strong>Disabled</strong>.'
+		. '<div class="infoblock"><ul>'
+		. '<li>Feed rules are checked even when <strong>Regex Blocking</strong> is off; the <strong>Regex List</strong> only when it is on.</li>'
+		. '<li>When this is disabled, a valid pattern of any length is used; see <strong>Regex List</strong> for the syntax.</li>'
+		. '<li><strong>Regex List</strong> patterns are checked before feed rules.</li>'
+		. '<li>Slow rules are reported in the resolver log, never removed.</li>'
+		. '</ul></div>');
 
 $section->addInput(new Form_Checkbox(
 	'pfb_cname',
@@ -2681,18 +2686,20 @@ $section->addInput(new Form_Select(
 	gettext('Feed Line Parsing'),
 	$pconfig['pfb_dnsbl_parse_mode'],
 	$options_pfb_dnsbl_parse_mode
-))->setHelp('How a domain is taken from a feed line that is not a plain domain (Strict, Allow Ports, or Lenient).'
-		. '<div class="infoblock">'
-		. 'Adblock-format feeds use their own rules: <strong>||domain^</strong>-style rules, plain hostnames, hosts lines and '
-		. 'AdGuard DNS hostname masks block domains, and every other line is dropped. A feed is Adblock-format when it starts with '
-		. 'an Adblock header or holds an Adblock rule (a line starting with <strong>#</strong> never counts); a custom list only with the header.<ul>'
-		. '<li><strong>Strict</strong> - keep only <strong>domain</strong>, <strong>domain/</strong> or <strong>scheme://domain/</strong>, '
-		. 'optionally followed by a space and a <strong>#</strong> comment.</li>'
-		. '<li><strong>Allow Ports</strong> - as Strict, and also <strong>domain:port</strong>.</li>'
-		. '<li><strong>Lenient</strong> - strip any <strong>scheme://</strong>, port, path, query or fragment and keep the domain.</li></ul>'
-		. 'Strict and Allow Ports skip and log every other line (a path, query, fragment, user info, or an invalid scheme).<br />'
-		. 'New installs default to Allow Ports. An upgraded install that had Lenient parsing on stays Lenient; one that had it off becomes Allow Ports.'
-		. '</div>');
+))->setHelp('Which feed lines that are not a plain domain are accepted. Default: <strong>Allow Ports</strong>.'
+		. '<div class="infoblock"><ul>'
+		. '<li><strong>Strict</strong>: keep only <code>domain</code>, <code>domain/</code> or <code>scheme://domain/</code>, optionally followed by a space and a <code>#</code> comment.</li>'
+		. '<li><strong>Allow Ports</strong>: as <strong>Strict</strong>, and also <code>domain:port</code>.</li>'
+		. '<li><strong>Lenient</strong>: remove any <code>scheme://</code>, port, path, query or fragment and keep the domain.</li>'
+		. '</ul>'
+		. '<p><strong>Strict</strong> and <strong>Allow Ports</strong> skip and log every other line.</p>'
+		. '<p>Adblock-format feeds use their own rules instead. A feed is Adblock-format when it starts with an Adblock header or holds an Adblock rule (a line starting with <code>#</code> never counts); a <strong>Custom List</strong> only with the header. These lines block domains, and every other line is dropped:</p>'
+		. '<ul>'
+		. '<li><code>||domain^</code>-style rules.</li>'
+		. '<li>Plain hostnames and hosts lines.</li>'
+		. '<li>AdGuard DNS hostname masks.</li>'
+		. '</ul>'
+		. '<p>An upgraded install that had Lenient parsing on stays <strong>Lenient</strong>; one that had it off becomes <strong>Allow Ports</strong>.</p></div>');
 
 $section->addInput(new Form_Select(
 	'global_log',
@@ -2848,8 +2855,13 @@ $section->addInput(new Form_Checkbox(
 ))->setHelp('Enabling this option will allow sending DNSBL control commands via the local CLI.'
 	. '<div class="infoblock" style="width: 90%;">'
 	. 'Commands are run on pfSense as root via the <code>pfblockerng dnsbl-control</code> CLI<br />'
-	. 'What these commands change is not saved. It stays in effect until a newer command replaces it, its duration ends, this option is turned off or the <strong>pfb_core</strong> service restarts<br />'
-	. 'Saving a Group Policy list that adds or removes an IP also ends the bypass command for that IP<br />'
+	. 'What these commands change is not saved. It stays in effect until one of these happens:'
+	. '<ul>'
+	. '<li>A newer command replaces it, or its duration ends.</li>'
+	. '<li>This option is turned off.</li>'
+	. '<li>The <strong>pfb_core</strong> service restarts.</li>'
+	. '<li>For a bypass command: saving the <strong>DNSBL Group Policy</strong> list adds or removes that IP.</li>'
+	. '</ul>'
 	. 'These commands can be incorporated in CRON/Scheduler tasks or run manually as required<br />'
 	. 'All events are logged to <strong>Reports</strong> &gt; <strong>Alerts</strong><br /><br />'
 	. '<strong>Command Syntax:</strong><br />'

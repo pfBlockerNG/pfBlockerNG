@@ -72,10 +72,10 @@ final class DnsblRegexCheckTest extends TestCase
 
 	public function testACheckThatCannotRunSaysSo(): void
 	{
-		$this->assertSame(['Regex check: pfb-core is not installed'], $this->check("a\n", FALSE), 'no binary');
+		$this->assertSame(['The regular expressions could not be checked: a pfBlockerNG program is missing. Reinstall the package.'], $this->check("a\n", FALSE), 'no binary');
 
 		$this->standIn(2, "pfb-core: usage: pfb-core --check-regex [--regex-cap]\n");
-		$this->assertSame(['Regex check: pfb-core failed with exit 2: pfb-core: usage: pfb-core --check-regex [--regex-cap]'],
+		$this->assertSame(['The regular expressions could not be checked (exit 2): pfb-core: usage: pfb-core --check-regex [--regex-cap]'],
 			$this->check("a\n", FALSE));
 	}
 

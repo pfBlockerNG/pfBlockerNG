@@ -202,7 +202,7 @@ function pfb_update_core_failure(array $answer): ?string {
 	$error = (array) ($answer['body']['error'] ?? []);
 	$code = is_scalar($error['code'] ?? NULL) ? (string) $error['code'] : '';
 	$message = is_scalar($error['message'] ?? NULL) ? (string) $error['message'] : '';
-	return $code === '' && $message === '' ? "the Core API answered {$answer['status']}" : trim("{$code}: {$message}", ': ');
+	return $code === '' && $message === '' ? "the pfBlockerNG service answered {$answer['status']}" : trim("{$code}: {$message}", ': ');
 }
 
 /**
@@ -304,9 +304,9 @@ function pfb_apply_update_start(callable $call): ?string {
 		return NULL;
 	}
 	if (($answer['body']['error']['code'] ?? NULL) === 'conflict') {
-		return gettext('An Update is running: the change is applied by an Update the quarter-hour check starts after the Update that runs ends.');
+		return gettext('The change is saved. An Update is already running; another one applies the change within 15 minutes after it ends.');
 	}
-	return gettext('The change is saved, but pfBlockerNG Core did not start the Update that applies it: ') . $failure .
+	return gettext('The change is saved, but the Update that applies it did not start: ') . $failure .
 	    gettext('. The next Update applies it.');
 }
 
@@ -3807,13 +3807,14 @@ function pfb_core_call(string $method, array $params = [], ?string $socket = NUL
 	curl_setopt($ch, CURLOPT_RETURNTRANSFER, TRUE);
 	$reply = curl_exec($ch);
 	$status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-	$curlError = curl_error($ch);
+	// Pages show this reason: curl_error() would name the socket
+	$curlError = curl_strerror(curl_errno($ch));
 	if (!is_string($reply)) {
-		return ['status' => 0, 'body' => NULL, 'error' => "the Core API did not answer: {$curlError}"];
+		return ['status' => 0, 'body' => NULL, 'error' => "the pfBlockerNG service did not answer: {$curlError}"];
 	}
 	$body = json_decode($reply, TRUE);
 	if (!is_array($body) || ($body !== [] && array_is_list($body))) {
-		return ['status' => $status, 'body' => NULL, 'error' => 'the Core API reply is not a JSON object'];
+		return ['status' => $status, 'body' => NULL, 'error' => 'the reply of the pfBlockerNG service is not a JSON object'];
 	}
 	return ['status' => $status, 'body' => $body, 'error' => NULL];
 }
@@ -5622,10 +5623,10 @@ function pfb_dns_custom_rows_post(array $post): array {
 function pfb_dns_custom_row_errors(array $row): array {
 	$errors = [];
 	if (!array_key_exists($row['transport'], pfb_dns_transport_options())) {
-		$errors[] = gettext('select a transport from the list.');
+		$errors[] = gettext('Select a transport from the list.');
 	}
 	if ($row['address'] !== '' && (!is_ipaddr($row['address']) || str_contains($row['address'], '%'))) {	// Core forwards to no zone
-		$errors[] = sprintf(gettext('the IP Address "%s" is not one IPv4 or IPv6 address.'), htmlspecialchars($row['address']));
+		$errors[] = sprintf(gettext('IP Address "%s" is not one IPv4 or IPv6 address.'), htmlspecialchars($row['address']));
 	} elseif ($row['address'] === '' && $row['transport'] === 'normal') {
 		$errors[] = gettext('IP Address is required for a Normal server.');
 	}
@@ -5633,8 +5634,8 @@ function pfb_dns_custom_row_errors(array $row): array {
 	[$name, $port] = explode(':', $row['host'], 2) + [1 => NULL];
 	if ($row['host'] !== '' && !(is_hostname($name) && str_contains($name, '.') && !is_ipaddr($name)
 	    && ($port === NULL || ($doh && pfb_dns_proxy_listener_port($port) !== NULL)))) {
-		$errors[] = sprintf($doh ? gettext('the Hostname "%s" is not a DNS hostname, optionally with :port.')
-		    : gettext('the Hostname "%s" is not a DNS hostname.'), htmlspecialchars($row['host']));
+		$errors[] = sprintf($doh ? gettext('Hostname "%s" is not a DNS hostname, optionally with :port.')
+		    : gettext('Hostname "%s" is not a DNS hostname.'), htmlspecialchars($row['host']));
 	}
 	return $errors;
 }
@@ -5665,7 +5666,7 @@ function pfb_dns_custom_row_check(array $post): array {
 		$why = implode(': ', array_filter(array_merge([(string) ($reply['body']['error']['message'] ?? '')],
 		    array_map(static fn(mixed $f): string => (string) (is_array($f) ? ($f['message'] ?? '') : ''), (array) ($reply['body']['error']['fieldErrors'] ?? []))),
 		    static fn(string $s): bool => $s !== ''));
-		$why = htmlspecialchars(sprintf(gettext('pfBlockerNG Core refused the row: %s'), $why));
+		$why = htmlspecialchars(sprintf(gettext('This server is not valid: %s'), $why));
 		return ['ok' => TRUE, 'errors' => [$why], 'html' => "<p class=\"text-danger\">{$why}</p>"];
 	}
 	return ['ok' => $reply['status'] === 200 && is_array($reply['body']['servers'] ?? NULL), 'errors' => [], 'html' => pfb_dns_server_check($reply, TRUE)];
@@ -6076,9 +6077,9 @@ function pfb_feed_url_core_refusal(string $source, string $format): ?string {
 	    NULL, PFB_CORE_PAGE_TIMEOUT);
 	$allowed = $reply['status'] === 200 ? $reply['body']['allowed'] ?? NULL : NULL;
 	if (!is_bool($allowed)) {
-		return 'pfBlockerNG Core could not check the source (Core is not running, or the check timed out); save again to retry';
+		return 'the source could not be checked because the pfBlockerNG service did not answer; save again to retry';
 	}
-	return $allowed ? NULL : 'pfBlockerNG Core refused the source: ' . (string) ($reply['body']['reason'] ?? '');
+	return $allowed ? NULL : 'the source is not allowed: ' . (string) ($reply['body']['reason'] ?? '');
 }
 
 /** Core's url and credentials as the Groups editor stores the source: what pfb_core_feed_url_read() reads back (issue #3937). */
@@ -7101,7 +7102,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 function pfb_core_settings_notify(array $faults): void {
 	$id = 'pfBlockerNG Core settings';
 	if ($faults !== []) {
-		pfb_dns_proxy_notify($id, 'pfBlockerNG Core leaves out stored settings it cannot use: ' . implode(' ', array_map(static fn(string $f): string =>
+		pfb_dns_proxy_notify($id, 'pfBlockerNG ignores stored settings it cannot use: ' . implode(' ', array_map(static fn(string $f): string =>
 			rtrim($f, '.') . '.', $faults)) . ' Correct them on the Firewall > pfBlockerNG group pages.', '/pfblockerng/pfblockerng_category.php');
 		return;
 	}
@@ -7148,7 +7149,7 @@ function pfb_core_settings_changed(?callable $call = NULL, bool $force = FALSE, 
 	$call ??= 'pfb_core_call';
 	$answered = static fn(array $r): bool => $r['status'] === 200 && $r['body'] !== NULL;
 	$failure = static fn(array $r): string => $r['error']
-		?? "the Core API answered {$r['status']}: " . ($r['body']['error']['code'] ?? '') . ': ' . ($r['body']['error']['message'] ?? '');
+		?? "the pfBlockerNG service answered {$r['status']}: " . ($r['body']['error']['code'] ?? '') . ': ' . ($r['body']['error']['message'] ?? '');
 	$reason = NULL;
 	$tell = $force;
 	if (!$force) {
@@ -7197,9 +7198,9 @@ function pfb_core_settings_validate(?callable $call = NULL, array $dns = []): ar
 	$text = static fn(mixed $value): string => is_scalar($value) ? (string) $value : '';
 	foreach ((array) ($error['fieldErrors'] ?? []) as $fault) {
 		$fault = (array) $fault;
-		$messages[] = 'pfBlockerNG Core refused the DNS settings: ' . preg_replace('/^changes\./', '', $text($fault['field'] ?? '')) . ': ' . $text($fault['message'] ?? '');
+		$messages[] = 'DNS settings: ' . preg_replace('/^changes\.(dns\.)?/', '', $text($fault['field'] ?? '')) . ': ' . $text($fault['message'] ?? '');
 	}
-	return $messages ?: ['pfBlockerNG Core refused the DNS settings: ' . $text($error['message'] ?? '')];
+	return $messages ?: ['DNS settings: ' . $text($error['message'] ?? '')];
 }
 
 
@@ -7826,7 +7827,7 @@ function pfb_dns_proxy_ddr_warnings(): array {
 		$lower = strtolower($name);
 		if (!in_array($lower, $sans['dns'], TRUE) && !in_array('*.' . substr($lower, (int) strpos($lower, '.') + 1), $sans['dns'], TRUE)) {
 			$warnings[] = sprintf(
-				'DNS Name: the selected SSL/TLS Certificate has no DNS name (dNSName) SAN for %s; clients that connect by that name will not accept it.',
+				'DNS Name: the selected SSL/TLS Certificate has no DNS name SAN for %s; clients that connect by that name will not accept it.',
 				htmlspecialchars($name)
 			);
 		}
@@ -7866,7 +7867,7 @@ function pfb_dns_proxy_ddr_warnings(): array {
 			$names = array_keys($listener['labels']);
 			$last = array_pop($names);
 			$warnings[] = sprintf(
-				'DDR: %s on %s will not be used by clients that verify DDR, because the selected SSL/TLS Certificate has no IP address (iPAddress) SAN for it.',
+				'DDR: %s on %s will not be used by clients that verify DDR, because the selected SSL/TLS Certificate has no IP address SAN for it.',
 				($names === []) ? $last : implode(', ', $names) . " and {$last}",
 				htmlspecialchars($listener['address'])
 			);
@@ -8389,10 +8390,9 @@ function pfb_dns_proxy_backend_problem(?array $applied): ?string {
 		return 'the DNS Resolver is disabled';
 	}
 	if (pfb_dns_proxy_upstream_stale($applied)) {
-		return "the gateway forwards to {$applied['upstream']}, but the clause in the Resolver names Unbound's backend on " .
-		    pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()) . '; pfB-DNS follows it within five minutes';
+		return 'the DNS Resolver moved to another local address; pfB-DNS follows it within five minutes';
 	}
-	return $running ? NULL : 'Unbound is not running, so pfB-DNS forwards to the fallback DNS servers';
+	return $running ? NULL : 'the DNS Resolver is not running, so pfB-DNS forwards to the fallback DNS servers';
 }
 
 /**
@@ -8594,9 +8594,9 @@ function pfb_dns_proxy_startup_check(bool $ready): void {
 		$error = $outcome['error'] ?? '';
 		// issue #4671: a start Core still runs is slow, not failed, unless it is the retry of one that failed, whose error Core keeps
 		$starting = ($error === '' && ($outcome['state'] ?? NULL) === 'starting');
-		$problems[] = $starting ? 'the DNS proxy is still starting' :
-		    'pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s' .
-		    (($error === '') ? '' : " (last gateway error: {$error})");
+		$problems[] = $starting ? 'pfB-DNS is still starting' :
+		    'pfB-DNS is not serving: it did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s' .
+		    (($error === '') ? '' : " (last error: {$error})");
 	} else {
 		$applied = pfb_dns_proxy_applied_status();
 		$listeners = pfb_dns_proxy_applied_listeners($applied);
@@ -8635,7 +8635,7 @@ function pfb_dns_proxy_startup_check(bool $ready): void {
 	if ($starting && count($problems) === 1) {
 		// a later check closes this warning once the start completes, or names what failed; an earlier start's rows are over
 		$closeRows(FALSE);
-		pfb_dns_proxy_notify($id, 'pfB-DNS is still starting: the DNS proxy has not finished its start, which loading a large DNSBL can take. ' .
+		pfb_dns_proxy_notify($id, 'pfB-DNS is still starting: loading a large DNSBL can take a while. ' .
 		    'It serves once the start completes; a start that fails is reported here.', '/pfblockerng/pfblockerng_dns_general.php');
 	} elseif ($problems !== []) {
 		$closeRows(TRUE);
@@ -12123,7 +12123,7 @@ function pfb_metrics_client_save(PfbToggle $desired, callable $persist, string $
 		// reconciled a database already, or Core may finish it after this stopped waiting (a mutating call runs to its end)
 		$error = pfb_metrics_client_reconcile(FALSE, $busy_ms);
 		if ($error !== NULL) {
-			return 'Client IP metrics could not be changed: ' . $error . '. Client IP metrics are still enabled in the configuration, but Core '
+			return 'Client IP metrics could not be changed: ' . $error . '. Client IP metrics are still enabled in the configuration, but pfBlockerNG '
 			    . 'may already have dropped client addresses from its statistics; retry Save.';
 		}
 		if (!is_link($dir)) {
@@ -13967,10 +13967,10 @@ function pfb_dns_status(): array {
 	$reasons = array_column($degraded, 'reason', 'part');
 	if (pfb_dnsbl_active()) {
 		$mode = isset($reasons['dnsbl'])
-		    ? 'On, with DNSBL: ' . pfb_dns_proxy_degraded_text(['part' => 'dnsbl', 'reason' => $reasons['dnsbl']]) . '; the proxy forwards every query'
-		    : 'On, with DNSBL: the proxy answers DNSBL blocks and forwards everything else';
+		    ? 'On, with DNSBL: ' . pfb_dns_proxy_degraded_text(['part' => 'dnsbl', 'reason' => $reasons['dnsbl']]) . '; pfB-DNS forwards every query'
+		    : 'On, with DNSBL: pfB-DNS answers blocked names and forwards everything else';
 	} else {
-		$mode = 'On, without DNSBL: the proxy forwards every query';
+		$mode = 'On, without DNSBL: pfB-DNS forwards every query';
 	}
 
 	$listeners = pfb_dns_proxy_applied_listeners($applied);
@@ -14039,7 +14039,7 @@ function pfb_dns_ddr_status(?array $applied = NULL): array {
 	}
 	$status = ['notice' => '', 'queried' => NULL, 'rows' => []];
 	if ($applied === NULL) {
-		$status['notice'] = 'Applied pfB-DNS status unavailable.';
+		$status['notice'] = 'The pfB-DNS status is not available.';
 		return $status;
 	}
 	$status['queried'] = gmdate('Y-m-d H:i:s') . ' UTC';
@@ -14069,13 +14069,13 @@ function pfb_dns_ddr_status(?array $applied = NULL): array {
 		$row['address'] = $address;
 		$owned = $applied['name_answers'][$host] ?? NULL;
 		$name = $owned === NULL ? 'DNS Name queries are forwarded'
-		    : ($owned['a'] === [] && $owned['aaaa'] === [] ? 'DNS Name: owned NODATA'
+		    : ($owned['a'] === [] && $owned['aaaa'] === [] ? 'DNS Name: answered without an address'
 		        : 'DNS Name: ' . implode(', ', [...$owned['a'], ...$owned['aaaa']]));
 		$records = $applied['advertisements'][$host]['records'];
 		if (!$applied['ddr']) {
 			$result = ['state' => 'off', 'reason' => "DDR is disabled; {$name}"];
 		} elseif ($records === []) {
-			$result = ['state' => 'no_transport', 'reason' => "No applied advertisement (no eligible encrypted listener or certificate); {$name}"];
+			$result = ['state' => 'no_transport', 'reason' => "Not advertised (no encrypted listener or certificate that qualifies); {$name}"];
 		} else {
 			$description = array_map(static fn (array $record): string => $record['alpn'] . ' ' . $record['target'] . ':' . $record['port']
 			    . ' (' . $record['hint'] . ')' . ($record['path'] === '' ? '' : ' ' . $record['path']), $records);
@@ -14218,9 +14218,9 @@ function pfb_dns_upstream_panel(?array $state, ?int $now = NULL): string {
 	$h = static fn (mixed $text): string => htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 	$body = '';
 	if ($state === NULL) {
-		$body = '<div class="alert alert-warning" id="pfb-dns-upstreams-unavailable">' . gettext('pfBlockerNG Core did not answer, so the upstream state is unknown.') . '</div>';
+		$body = '<div class="alert alert-warning" id="pfb-dns-upstreams-unavailable">' . gettext('The state of the upstream servers is unknown: the pfBlockerNG service did not answer.') . '</div>';
 	} elseif (($state['serving'] ?? FALSE) !== TRUE || ($state['routes'] ?? []) === []) {
-		$body = '<p id="pfb-dns-upstreams-none">' . gettext('pfB-DNS forwards nothing itself now.') . '</p>';
+		$body = '<p id="pfb-dns-upstreams-none">' . gettext('pfB-DNS sends no queries to upstream servers itself at the moment.') . '</p>';
 	}
 	foreach ($body === '' ? $state['routes'] : [] as $route) {
 		$name = (string) ($route['route'] ?? '');
@@ -14319,12 +14319,12 @@ function pfb_dns_server_check_style(): string {
 function pfb_dns_server_check(array $reply, bool $row = FALSE): string {
 	$servers = $reply['status'] === 200 ? ($reply['body']['servers'] ?? NULL) : NULL;
 	if (!is_array($servers)) {
-		return $row ? '<div class="alert alert-warning">' . gettext('pfBlockerNG Core did not answer, so the server was not checked.') . '</div>'
-		    : '<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">' . gettext('pfBlockerNG Core did not answer, so the servers were not checked.') . '</div>';
+		return $row ? '<div class="alert alert-warning">' . gettext('The server was not checked: the pfBlockerNG service did not answer.') . '</div>'
+		    : '<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">' . gettext('The servers were not checked: the pfBlockerNG service did not answer.') . '</div>';
 	}
 	if ($servers === []) {
-		return $row ? '<p>' . gettext('pfB-DNS would not ask this server itself, so it is not checked.') . '</p>'
-		    : '<p id="pfb-dns-servercheck-none">' . gettext('pfB-DNS asks no upstream server itself now, so none is checked.') . '</p>';
+		return $row ? '<p>' . gettext('Not checked: pfB-DNS does not send queries to this server itself.') . '</p>'
+		    : '<p id="pfb-dns-servercheck-none">' . gettext('Nothing to check: pfB-DNS sends no queries to upstream servers itself at the moment.') . '</p>';
 	}
 	return pfb_dns_server_check_table($servers);
 }

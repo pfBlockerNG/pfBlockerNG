@@ -200,8 +200,8 @@ final class CoreSettingsDnsSettingsTest extends TestCase
 		$messages = pfb_core_settings_validate($core);
 
 		$this->assertSame([
-			'pfBlockerNG Core refused the DNS settings: dns.decisionCacheMax: must be at most 5000000',
-			'pfBlockerNG Core refused the DNS settings: dns.idnMode: not one of off, confusable, on',
+			'DNS settings: decisionCacheMax: must be at most 5000000',
+			'DNS settings: idnMode: not one of off, confusable, on',
 		], $messages);
 		$this->assertSame('ValidateSettings', $this->calls[0][0]);
 		$this->assertSame(['changes'], array_keys($this->calls[0][1]), 'a dry run has no requestId');
@@ -212,7 +212,7 @@ final class CoreSettingsDnsSettingsTest extends TestCase
 	{
 		$core = $this->core(['ValidateSettings' => self::refused(400, 'invalid_argument', 'the settings are not valid')]);
 
-		$this->assertSame(['pfBlockerNG Core refused the DNS settings: the settings are not valid'], pfb_core_settings_validate($core));
+		$this->assertSame(['DNS settings: the settings are not valid'], pfb_core_settings_validate($core));
 	}
 
 	public function testAcceptedSettingsGiveNoMessage(): void

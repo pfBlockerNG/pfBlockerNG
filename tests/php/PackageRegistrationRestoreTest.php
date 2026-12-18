@@ -114,7 +114,7 @@ final class PackageRegistrationRestoreTest extends TestCase
 		$this->assertSame(self::SQUID_MENU, config_get_path('installedpackages/menu/0'), 'and so is its menu entry');
 		$this->assertSame([
 			'name' => 'pfb_core', 'rcfile' => 'pfb_core.sh',
-			'custom_php_service_status_command' => "isvalidpid('/var/run/pfb_core.pid')", 'description' => 'pfBlockerNG Core API',
+			'custom_php_service_status_command' => "isvalidpid('/var/run/pfb_core.pid')", 'description' => 'pfBlockerNG service',
 		], $services[1], 'an entry is exactly what the XML lists, status command included: that is what Status > Services reads');
 		$this->assertSame(['name' => 'pfBlockerNG', 'section' => 'Firewall', 'url' => '/pfblockerng/pfblockerng_general.php'], config_get_path('installedpackages/menu/1'));
 	}

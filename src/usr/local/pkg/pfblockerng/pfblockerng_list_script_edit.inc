@@ -125,7 +125,7 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?callable $call 
 	$state = pfb_edit_list_scripts_default_state();
 	$scripts = pfb_list_scripts_core($call);
 	if ($scripts === NULL) {
-		$state['errors'][] = gettext('pfBlockerNG Core could not list the list scripts -- check that it is running, then reload the page.');
+		$state['errors'][] = gettext('The list scripts could not be loaded: the pfBlockerNG service did not answer. Check pfb_core in Status > Services, then reload the page.');
 		$scripts = [];
 	}
 	$state['scripts'] = $scripts;
@@ -142,7 +142,7 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?callable $call 
 			if ($answer === NULL) {
 				$state['errors'][] = gettext('That script is not a list script of the selected group.');
 			} elseif (($failure = pfb_update_core_failure($answer)) !== NULL) {
-				$state['errors'][] = sprintf(gettext('pfBlockerNG Core could not read the list script: %s'), $failure);
+				$state['errors'][] = sprintf(gettext('The list script could not be read: %s'), $failure);
 			} else {
 				$state['sel_group'] = $group;
 				$state['sel_script'] = $script;
@@ -163,13 +163,13 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?callable $call 
 		if ($name === NULL) {
 			$state['errors'][] = gettext('Invalid new-script fields: Name must be letters, digits, and underscores only, and Language must be Starlark, Shell or Python.');
 		} elseif ($scripts[$name] ?? FALSE) {
-			$state['errors'][] = gettext('A built-in list script has that name, and it would take precedence -- pick a different Name.');
+			$state['errors'][] = gettext('A list script pfBlockerNG ships has that name. Choose a different Name.');
 		} elseif (array_key_exists($name, $scripts)) {
-			$state['errors'][] = gettext('A list script with that name already exists -- pick a different Name.');
+			$state['errors'][] = gettext('A list script with that name already exists. Choose a different Name.');
 		} elseif (($failure = pfb_update_core_failure($answer = pfb_list_script_save($call, $name, pfb_list_script_template($group, $lang), TRUE))) !== NULL) {
 			$state['errors'][] = ($answer['body']['error']['code'] ?? NULL) === 'conflict'
-				? gettext('A list script with that name already exists -- pick a different Name.')
-				: sprintf(gettext('pfBlockerNG Core could not create the list script: %s'), $failure);
+				? gettext('A list script with that name already exists. Choose a different Name.')
+				: sprintf(gettext('The list script could not be created: %s'), $failure);
 		} else {
 			$state['redirect'] = $page . http_build_query(['group' => $group, 'script' => $name]);
 			return $state;
@@ -183,12 +183,12 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?callable $call 
 			$state['redirect'] = $page . http_build_query(['deleted' => $script]);
 			return $state;
 		}
-		$state['errors'][] = gettext('That list script could not be deleted -- reload the page and try again.');
+		$state['errors'][] = gettext('That list script could not be deleted. Reload the page and try again.');
 	} elseif (isset($post['pfb_els_save'])) {
 		if (!pfb_list_script_valid($state['sel_script'], $state['sel_group'], $scripts)) {
 			$state['errors'][] = gettext('Select a valid, existing list script before saving (load it from the picker above first).');
 		} elseif (($failure = pfb_update_core_failure(pfb_list_script_save($call, $state['sel_script'], $state['content'], FALSE))) !== NULL) {
-			$state['errors'][] = sprintf(gettext('pfBlockerNG Core could not save the list script: %s'), $failure);
+			$state['errors'][] = sprintf(gettext('The list script could not be saved: %s'), $failure);
 		} else {
 			$state['redirect'] = $page . http_build_query(['group' => $state['sel_group'], 'script' => $state['sel_script'], 'saved' => '1']);
 			return $state;

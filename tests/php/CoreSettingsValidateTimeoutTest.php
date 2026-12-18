@@ -111,7 +111,7 @@ final class CoreSettingsValidateTimeoutTest extends TestCase
 	{
 		$this->core(self::refusal(), 0);
 
-		$this->assertSame(['pfBlockerNG Core refused the DNS settings: dns.replyLogging: refused by the stand-in'], pfb_core_settings_validate());
+		$this->assertSame(['DNS settings: replyLogging: refused by the stand-in'], pfb_core_settings_validate());
 	}
 
 	public function testTheDryRunAsksTheCallerForItsBudgetAndATwoArgumentCallerStillWorks(): void
@@ -132,7 +132,7 @@ final class CoreSettingsValidateTimeoutTest extends TestCase
 
 		$this->assertSame(['ValidateSettings', constant('PFB_CORE_VALIDATE_TIMEOUT')], $asked);
 		$this->assertSame('ValidateSettings', $seen);
-		$this->assertSame(['pfBlockerNG Core refused the DNS settings: two arguments'], $messages);
+		$this->assertSame(['DNS settings: two arguments'], $messages);
 	}
 
 	public function testACallWithATimeoutGivesUpOnAStalledCoreWithStatusZero(): void

@@ -21,14 +21,14 @@ final class DnsblRegexEntryErrorTest extends TestCase
 	{
 		$this->standIn(0);
 
-		$this->assertSame(['Regex check: timeout launcher unavailable'], $this->check("a\n", FALSE, '/path/that/does/not/exist/timeout'));
+		$this->assertSame(['The regular expressions could not be checked: the timeout program is missing.'], $this->check("a\n", FALSE, '/path/that/does/not/exist/timeout'));
 	}
 
 	public function testARefusalWithNoDiagnosticIsAFailureNotAPass(): void
 	{
 		$this->standIn(1);
 
-		$this->assertSame(['Regex check: pfb-core failed with exit 1: no diagnostic'], $this->check("a\n"));
+		$this->assertSame(['The regular expressions could not be checked (exit 1): no diagnostic'], $this->check("a\n"));
 	}
 
 	public function testAListLargerThanThePipeBufferReachesPfbCoreWhole(): void
@@ -45,7 +45,7 @@ final class DnsblRegexEntryErrorTest extends TestCase
 	{
 		$this->standIn(0, '', FALSE);
 
-		$this->assertSame(['Regex check: stdin write failed'], $this->check(str_repeat("a\n", 200000)));
+		$this->assertSame(['The regular expressions could not be checked: stdin write failed'], $this->check(str_repeat("a\n", 200000)));
 	}
 
 	public function testANulInADiagnosticIsShownEscaped(): void

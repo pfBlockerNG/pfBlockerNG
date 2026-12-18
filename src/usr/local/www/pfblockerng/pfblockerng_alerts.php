@@ -1425,7 +1425,7 @@ if (isset($_POST) && !empty($_POST)) {
 			$savemsg .= sprintf(gettext(' It ends on its own after %s.'), PFB_UNLOCK_DURATIONS[$unlock_duration]);
 		}
 		if ($ua['mode'] !== '') {
-			$savemsg = $unlock_error === NULL ? $savemsg . gettext(' It takes effect within about 10 seconds, when pfB-DNS next reads it from pfBlockerNG Core.')
+			$savemsg = $unlock_error === NULL ? $savemsg . gettext(' It takes effect within about 10 seconds.')
 			    : sprintf(gettext('The Domain [ %s ] was not changed: '), $domain) . $unlock_error;
 		}
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
@@ -4026,9 +4026,9 @@ if (!$alert_summary && ($alert_title != 'DNS Reply')) {
 		$section->add($group);
 		$group = new Form_Group(NULL);
 		$group->add(new Form_Input('filterlogentries_dnsbllistenerip', 'DNSBL - Receiving IP', 'text', $filterfieldsarray[1][22]))
-			->setAttribute('title', 'Filter the receiving gateway IP at event time, or —.');
+			->setAttribute('title', 'Filter the pfB-DNS address that received the query, or —.');
 		$group->add(new Form_Input('filterlogentries_dnsbllistenerinterface', 'DNSBL - Receiving interface', 'text', $filterfieldsarray[1][23]))
-			->setAttribute('title', 'Filter the owning interface at event time, not packet ingress, or —.');
+			->setAttribute('title', 'Filter the interface of the address that received the query, or —.');
 		$section->add($group);
 	}
 }
@@ -4114,9 +4114,9 @@ if (!$alert_summary && ($alert_title == 'DNS Reply' || $alert_title == 'Unified 
 	$section->add($group);
 	$group = new Form_Group(NULL);
 	$group->add(new Form_Input('filterlogentries_replylistenerip', 'Reply - Receiving IP', 'text', $filterfieldsarray[2][91]))
-		->setAttribute('title', 'Filter the receiving gateway IP at event time, or —.');
+		->setAttribute('title', 'Filter the pfB-DNS address that received the query, or —.');
 	$group->add(new Form_Input('filterlogentries_replylistenerinterface', 'Reply - Receiving interface', 'text', $filterfieldsarray[2][92]))
-		->setAttribute('title', 'Filter the owning interface at event time, not packet ingress, or —.');
+		->setAttribute('title', 'Filter the interface of the address that received the query, or —.');
 	$section->add($group);
 }
 
@@ -4394,7 +4394,7 @@ if (!$alert_summary):
 					<th style="max-width:20%;"><?=gettext("GeoIP")?></th>
 					<th><?=gettext("Transport")?></th>
 					<th><?=gettext("Receiving IP")?></th>
-					<th title="Owning interface at event time, not packet ingress"><?=gettext("Receiving interface")?></th>
+					<th title="Interface of the address that received the query, not necessarily the one it arrived on"><?=gettext("Receiving interface")?></th>
 				</tr>
 			</thead>
 			<tbody>
@@ -4476,7 +4476,7 @@ if (!$alert_summary):
 					<th><?=gettext("Feed/Group")?></th>
 					<th><?=gettext("Transport")?></th>
 					<th><?=gettext("Receiving IP")?></th>
-					<th title="Owning interface at event time, not packet ingress"><?=gettext("Receiving interface")?></th>
+					<th title="Interface of the address that received the query, not necessarily the one it arrived on"><?=gettext("Receiving interface")?></th>
 				</tr>
 			</thead>
 			<tbody>
@@ -4519,7 +4519,7 @@ if (!$alert_summary):
 					<th style="width:3%"><?=gettext("GeoIP")?></th>
 					<th><?=gettext("Transport")?></th>
 					<th><?=gettext("Receiving IP")?></th>
-					<th title="Owning interface at event time, not packet ingress"><?=gettext("Receiving interface")?></th>
+					<th title="Interface of the address that received the query, not necessarily the one it arrived on"><?=gettext("Receiving interface")?></th>
 				</tr>
 			</thead>
 			<tbody>

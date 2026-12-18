@@ -30,7 +30,7 @@ final class DnsSettingsSaveRaceTest extends TestCase
 	private const GEN = 'installedpackages/pfblockerng/config/0';
 	private const ADVERT = 'pfBlockerNG: saving DNS listener advertisements';
 	private const AUTO_VIP = 'pfBlockerNG: saving DNSBL auto-VIP changes';
-	private const APPLY_ERROR = 'DNS settings saved, but the Resolver VIP/advertisement could not be written; the quarter-hour maintenance or the next save retries it.';
+	private const APPLY_ERROR = 'DNS settings saved, but the Resolver VIP or its DHCP/RA advertisement could not be written. The next save, or pfBlockerNG itself within 15 minutes, tries again.';
 
 	/** @return array{disk:array,before:array,events:list<list<string>>,lockHeld:bool,inputErrors:list<string>} */
 	private function runScenario(string $scenario): array

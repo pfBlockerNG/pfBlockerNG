@@ -257,7 +257,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertSame([self::SAVE], $result['writes'], 'one write_config() for both parts');
 		$this->assertTrue($result['pendingMarked'], 'the switch leaves the apply Update pending');
-		$this->assertStringContainsString('did not start the Update', (string) $result['savemsg']);
+		$this->assertStringContainsString('the Update that applies it did not start', (string) $result['savemsg']);
 		$this->assertFalse($result['lockHeld'], 'the config lock is released');
 
 		// And the keys written are the enable and the canonical listener settings, then the preference and the Resolver address settings, each as the registry places them
@@ -470,7 +470,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		// Then the save is accepted: the pfB-DNS enable it writes first is what the VIP-only check judges
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertContains(self::SAVE, $result['writes']);
-		$this->assertStringContainsString('did not start the Update', (string) $result['savemsg'], 'the switch starts the apply Update (issue #4798); Core is down');
+		$this->assertStringContainsString('the Update that applies it did not start', (string) $result['savemsg'], 'the switch starts the apply Update (issue #4798); Core is down');
 		$this->assertSame('on', self::at($result['disk'], self::path('dns/pfb_dns')), 'pfB-DNS is stored On');
 		$this->assertSame('on', self::at($result['disk'], self::path('gen/pfb_dns_listen_vip_only')), 'VIP-only mode is stored On');
 	}
@@ -487,7 +487,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		// Then the save is accepted: VIP-only mode stays stored (inactive) while pfB-DNS is Off
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertContains(self::SAVE, $result['writes']);
-		$this->assertStringContainsString('did not start the Update', (string) $result['savemsg'], 'the switch starts the apply Update (issue #4798); Core is down');
+		$this->assertStringContainsString('the Update that applies it did not start', (string) $result['savemsg'], 'the switch starts the apply Update (issue #4798); Core is down');
 		$this->assertSame('', self::at($result['disk'], self::path('dns/pfb_dns')), 'pfB-DNS is stored Off');
 		$this->assertSame('on', self::at($result['disk'], self::path('gen/pfb_dns_listen_vip_only')), 'VIP-only mode stays stored On');
 	}

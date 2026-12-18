@@ -38,7 +38,7 @@ final class StarlarkHookEditorTest extends TestCase
 
 	public function testStarlarkIsTheDefaultAndFirstLanguage(): void
 	{
-		$this->assertSame(['star' => 'Starlark', 'sh' => 'Shell (DEPRECATED)', 'py' => 'Python (DEPRECATED)'], pfb_edit_hooks_languages());
+		$this->assertSame(['star' => 'Starlark', 'sh' => 'Shell (deprecated)', 'py' => 'Python (deprecated)'], pfb_edit_hooks_languages());
 		$this->assertSame('star', pfb_edit_hooks_default_state()['new_lang']);
 		$this->assertSame('hook_post_notify.star', pfb_hook_editor_compose_filename('post', 'notify', 'star'));
 		$this->assertSame('star', pfb_hook_editor_lang_for('hook_post_notify.star', 'sh'));

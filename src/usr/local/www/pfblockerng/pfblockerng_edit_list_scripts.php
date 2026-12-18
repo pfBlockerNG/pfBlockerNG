@@ -95,9 +95,8 @@ $form = new Form(FALSE);
 $section = new Form_Section('Load an Existing List Script');
 $section->addInput(new Form_StaticText(
 	'About',
-	'<small>' . gettext('Use the pencil to load a script into the editor, or the trash can to delete it. pfBlockerNG Core '
-		. 'keeps the scripts; a list picks its pre- or post-script on its own edit page. The scripts pfBlockerNG ships are '
-		. 'built-in, which this page does not show.') . '</small>'
+	'<small>' . gettext('Use the pencil to load a script into the editor, or the trash can to delete it. Select a '
+		. 'script for a list on the edit page of that list. The scripts pfBlockerNG ships are not shown here.') . '</small>'
 ));
 foreach ($pfb_els_groups as $pfb_els_group => $pfb_els_group_label) {
 	$pfb_els_rows = '';
@@ -136,9 +135,9 @@ $form->addGlobal(new Form_Input('pfb_els_delete', 'pfb_els_delete', 'hidden', ''
 $section = new Form_Section('Create a New List Script');
 $section->addInput(new Form_StaticText(
 	'About',
-	'<small>' . gettext('The server composes the filename as <code>&lt;group&gt;_&lt;name&gt;.&lt;ext&gt;</code>, for '
-		. 'example <code>ip_pre_my_feed.star</code>. Creation is rejected if that file already exists. A Starlark '
-		. 'script defines <code>transform(text, family)</code> and returns the rows to keep.') . '</small>'
+	'<small>' . gettext('The file is named <code>&lt;group&gt;_&lt;name&gt;.&lt;ext&gt;</code>, for example '
+		. '<code>ip_pre_my_feed.star</code>; a name already in use is refused. A Starlark script defines '
+		. '<code>transform(text, family)</code>, which returns the lines to keep.') . '</small>'
 ));
 $group = new Form_Group('New List Script');
 $group->add(new Form_Select('pfb_els_new_group', NULL,

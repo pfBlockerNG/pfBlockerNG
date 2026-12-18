@@ -165,8 +165,8 @@ def test_the_live_check_answers_a_malformed_row_with_the_saves_reasons_and_check
     """
     bad = _check_row(webui, "dot", "9.9.9.9", "not an address")
     assert bad["errors"] == [
-        'the IP Address "not an address" is not one IPv4 or IPv6 address.',
-        'the Hostname "9.9.9.9" is not a DNS hostname.',
+        'IP Address "not an address" is not one IPv4 or IPv6 address.',
+        'Hostname "9.9.9.9" is not a DNS hostname.',
     ], bad
 
     # RFC 5737 TEST-NET-1: no route, so no reply

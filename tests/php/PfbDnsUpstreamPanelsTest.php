@@ -81,9 +81,9 @@ final class PfbDnsUpstreamPanelsTest extends TestCase
 		return [
 			'the servers checked' => [['status' => 200, 'body' => ['servers' => [$server]], 'error' => NULL], pfb_dns_server_check_table([$server])],
 			'no server in use' => [['status' => 200, 'body' => ['servers' => []], 'error' => NULL],
-				'<p id="pfb-dns-servercheck-none">pfB-DNS asks no upstream server itself now, so none is checked.</p>'],
+				'<p id="pfb-dns-servercheck-none">Nothing to check: pfB-DNS sends no queries to upstream servers itself at the moment.</p>'],
 			'Core not answering' => [['status' => 0, 'body' => NULL, 'error' => 'timeout'],
-				'<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">pfBlockerNG Core did not answer, so the servers were not checked.</div>'],
+				'<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">The servers were not checked: the pfBlockerNG service did not answer.</div>'],
 		];
 	}
 

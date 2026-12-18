@@ -159,7 +159,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 	{
 		return [
 			'the Resolver is disabled' => ['disabled', 'the DNS Resolver is disabled'],
-			'Unbound is not running' => ['dead', 'Unbound is not running, so pfB-DNS forwards to the fallback DNS servers'],
+			'Unbound is not running' => ['dead', 'the DNS Resolver is not running, so pfB-DNS forwards to the fallback DNS servers'],
 		];
 	}
 
@@ -350,7 +350,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 
 		// Then one notice, in that order
 		$this->assertSame([$this->problemText(
-			'the DNS Resolver backend does not answer: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers.',
+			'the DNS Resolver backend does not answer: the DNS Resolver is not running, so pfB-DNS forwards to the fallback DNS servers.',
 			'DoT is not served on 192.0.2.1:853: bind: address already in use.',
 			'DNSBL is not blocking: no build.',
 			'plain DNS interface opt1 has no usable address; it adds no listener.'
@@ -367,7 +367,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 		pfb_dns_proxy_startup_check(FALSE);
 
 		$this->assertSame(
-			[$this->problemText('pfB-DNS is not serving: the DNS proxy did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s.')],
+			[$this->problemText('pfB-DNS is not serving: it did not become ready within ' . PFB_DNS_PROXY_START_WAIT . ' s.')],
 			$this->startupTexts()
 		);
 	}

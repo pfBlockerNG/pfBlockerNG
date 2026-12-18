@@ -240,18 +240,33 @@ $section->addInput(new Form_Select(
 	'Sync Scope',
 	$pconfig['syncscope'],
 	$options_syncscope
-))->setHelp('<ul>'
-		. '<li><strong>Policy and lists (local settings stay local)</strong>: copies filtering policy, the <strong>pfB-DNS</strong> enable switch (DNSBL runs only through it) and Resolver VIP policy, including <strong>VIP-only mode</strong>. Node-local interfaces, transport ports, gateways, certificates and credentials stay local.</li>'
-		. '<li><strong>All settings (legacy)</strong>: also copies General, IP and DNSBL settings, GeoIP, Reputation, DNSBL Category, SafeSearch, hook entries and shared encrypted-transport/DDR settings. The <strong>pfB-DNS</strong> enable switch is copied only with <strong>Sync to configured system backup server</strong>, not to <strong>XMLRPC Replication Targets</strong>.</li>'
-		. '<li><strong>Lists and global settings only (legacy)</strong>: copies lists and global settings without General, IP, DNSBL, pfB-DNS or Resolver VIP settings.</li>'
-		. '</ul><p>The following pfB-DNS settings stay on each firewall in every scope:</p><ul>'
+))->setHelp('Which settings are copied to the other firewalls. Default: <strong>Policy and lists (local settings stay local)</strong>.<p><span class="text-danger"><strong>Warning:</strong></span> Set the sender\'s DoT choices first: DoT fields it does not have clear the receiver\'s.</p>'
+		. '<div class="infoblock"><ul>'
+		. '<li><strong>Policy and lists (local settings stay local)</strong>: filtering policy, the <strong>pfB-DNS</strong> switch (DNSBL runs only through it) and the Resolver VIP policy, including <strong>VIP-only mode</strong>. Interfaces, transport ports, gateways, certificates and credentials stay local.</li>'
+		. '<li><strong>All settings (legacy)</strong>: also the settings listed below. The <strong>pfB-DNS</strong> switch is copied only with <strong>Sync to configured system backup server</strong>, not to <strong>XMLRPC Replication Targets</strong>.</li>'
+		. '<li><strong>Lists and global settings only (legacy)</strong>: no <strong>General</strong>, <strong>IP</strong>, <strong>DNSBL</strong>, <strong>pfB-DNS</strong> or Resolver VIP settings.</li>'
+		. '</ul>'
+		. '<p><strong>All settings (legacy)</strong> adds:</p>'
+		. '<ul>'
+		. '<li>The <strong>General</strong>, <strong>IP</strong> and <strong>DNSBL</strong> settings.</li>'
+		. '<li><strong>GeoIP</strong> and <strong>Reputation</strong>.</li>'
+		. '<li><strong>DNSBL Category</strong> and <strong>DNSBL SafeSearch</strong>.</li>'
+		. '<li>Hook entries, without their script files.</li>'
+		. '<li>The shared encrypted DNS and DDR settings.</li>'
+		. '</ul>'
+		. '<p>These stay on each firewall in every scope:</p>'
+		. '<ul>'
 		. '<li><strong>DNS Name</strong> and <strong>SSL/TLS Certificate</strong>.</li>'
 		. '<li>Transport interface selections and <strong>Advertise DoH on port 443</strong>.</li>'
-		. '<li><strong>Automatic VIP interface</strong> and local ownership records.</li>'
-		. '</ul><p>With <strong>Policy and lists</strong>, the receiver serves received pfB-DNS settings at once; DNSBL and the DNS redirect rules follow in the Update it then starts, inside its apply window. With a legacy scope, it serves them within a quarter hour, and what the Update builds from them waits for its next Update or <strong>Run Now</strong> on <strong>Update</strong>.</p>'
-		. '<p>Set the sender\'s DoT choices first: absent DoT fields clear the receiver\'s stored choices.</p>'
-		. '<p>Hook entries are copied only with <strong>All settings (legacy)</strong>; script files and Sync settings are not copied. Automatic HA sync carries only the Sync mode marker.</p>'
-		. '<p><strong>Note:</strong> If <strong>System &gt; High Availability Sync</strong> also copies firewall rules, enable matching DNSBL IP settings on both nodes. Otherwise the peer skips <code>pfB_DNSBLIP_v4</code> and <code>pfB_DNSBLIP_v6</code> rules as "Unresolvable alias".</p>');
+		. '<li><strong>Automatic VIP interface</strong>.</li>'
+		. '<li>Hook script files and the <strong>Sync</strong> settings. Automatic HA sync copies only the Sync mode.</li>'
+		. '</ul>'
+		. '<p>When the receiver applies the changes:</p>'
+		. '<ul>'
+		. '<li><strong>Policy and lists (local settings stay local)</strong>: <strong>pfB-DNS</strong> settings at once; DNSBL and the DNS redirect rules in the Update it then starts, inside its apply window.</li>'
+		. '<li>The legacy scopes: <strong>pfB-DNS</strong> settings within 15 minutes; everything an Update builds at its next Update or <strong>Run Now</strong> on <strong>Update</strong>.</li>'
+		. '</ul>'
+		. '<p><strong>Note:</strong> If <strong>System &gt; High Availability Sync</strong> also copies firewall rules, enable matching <strong>DNSBL IP</strong> settings on both nodes. Otherwise the peer skips the <code>pfB_DNSBLIP_v4</code> and <code>pfB_DNSBLIP_v6</code> rules as "Unresolvable alias".</p></div>');
 $form->add($section);
 
 $section = new Form_Section('XMLRPC Replication Targets');

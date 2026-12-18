@@ -112,7 +112,7 @@ final class CrowdsecStatusPageRenderTest extends TestCase
 		$html = self::service(NULL);
 
 		$this->assertMatchesRegularExpression('~<td id="cs-service">Stopped</td>~', $html);
-		$this->assertStringContainsString('No status: pfBlockerNG Core runs no bouncer, or does not answer.', $html);
+		$this->assertStringContainsString('No status: the bouncer is not running, or the pfBlockerNG service did not answer.', $html);
 	}
 
 	// ---- the origins of the decisions -------------------------------------------------------------

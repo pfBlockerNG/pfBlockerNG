@@ -188,7 +188,7 @@ function step4_submitphpaction() {
 	// makes meanwhile waits for it instead of being overwritten
 	$lock = pfb_dns_config_lock();
 	if ($lock === NULL) {
-		$input_errors[] = gettext('pfBlockerNG: config.xml was locked by another save or could not be read, so pfBlockerNG was not reset. ' .
+		$input_errors[] = gettext('pfBlockerNG: the pfSense configuration was locked by another save or could not be read, so pfBlockerNG was not reset. ' .
 		    'Once the other save has finished, click Finish again.');
 		$stepid = 3;
 		return;

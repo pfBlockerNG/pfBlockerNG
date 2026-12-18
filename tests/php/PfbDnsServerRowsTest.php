@@ -112,7 +112,7 @@ final class PfbDnsServerRowsTest extends TestCase
 	public function testARowsErrorNamesTheRow(): void
 	{
 		$post = ['pfb_dns_server_transport-1' => 'dot', 'pfb_dns_server_host-1' => '9.9.9.9', 'pfb_dns_server_address-1' => ''] + self::POST;
-		$this->assertSame(['Forwarding: custom server 2: the Hostname "9.9.9.9" is not a DNS hostname.'], pfb_validate_dns_forwarding_post($post));
+		$this->assertSame(['Forwarding: custom server 2: Hostname "9.9.9.9" is not a DNS hostname.'], pfb_validate_dns_forwarding_post($post));
 	}
 
 	public function testANormalRowWithoutAnIPAddressIsRefusedNamingTheRow(): void
