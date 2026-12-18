@@ -479,12 +479,21 @@ func (s *server) answerApply(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 			}
 		}
 	}()
-	if !s.pass.TryLock() { // an iphole job runs, within its own bound
+	holds := true
+	select {
+	case s.pass <- struct{}{}:
+	default: // an iphole job runs
 		s.waiting()
-		s.pass.Lock()
+		select {
+		case s.pass <- struct{}{}:
+		case <-ctx.Done(): // TERM came first: the apply fails every step of its own, changing no set, and writes its line
+			holds = false
+		}
 	}
 	exit := s.apply(ctx, files[0], files[2], files[3])
-	s.pass.Unlock() // before the answer: Core may send an iphole job as soon as it has it
+	if holds { // given back before the answer: Core may send an iphole job as soon as it has it
+		<-s.pass
+	}
 	_ = ctrl.SetWriteDeadline(time.Now().Add(answerWait))
 	if err := json.NewEncoder(ctrl).Encode(link.Outcome{Exit: exit}); err != nil {
 		s.logf("cannot answer the apply job: %v", err)

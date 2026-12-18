@@ -355,7 +355,7 @@ func TestAnApplyAfterARestoreReplacesTheSetFromTheFullBody(t *testing.T) {
 	if got, _ := fileOf(t, r.dir, "pfB_Abuse_v4"); got != full {
 		t.Errorf("the file after the apply = %q; want %q", got, full)
 	}
-	if got := r.nft.ran(); got[len(got)-1] != string(script("inet andaru", "pfB_Abuse_v4", []byte(full))) {
-		t.Errorf("the apply's refill = %q; want the full body", got[len(got)-1])
+	if got := r.nft.ran(); len(got) != 3 || got[2] != string(script("inet andaru", "pfB_Abuse_v4", []byte(full))) {
+		t.Errorf("nft ran %q; want the punch, the restore and the apply's refill with the full body", got)
 	}
 }

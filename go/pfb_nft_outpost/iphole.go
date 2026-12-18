@@ -43,10 +43,12 @@ func (s *server) ipHole(j link.Job, files int) (int, error) {
 		return 2, errors.New("refused: the iphole job takes punch or restore, a pfBlockerNG table and an address of its family, and three descriptors")
 	}
 	op, set, address := j.Args[0], j.Args[1], netip.MustParseAddr(j.Args[2])
-	if !s.pass.TryLock() {
+	select {
+	case s.pass <- struct{}{}:
+	default:
 		return deferred, errors.New("an apply runs")
 	}
-	defer s.pass.Unlock()
+	defer func() { <-s.pass }()
 	ctx, cancel := context.WithTimeout(context.Background(), requestWait)
 	defer cancel()
 	unlock, err := s.lock(ctx)
@@ -94,10 +96,13 @@ func punch(ms []string, a netip.Addr) []string {
 			other := a.AsSlice()
 			other[bits/8] ^= 0x80 >> (bits % 8)
 			b, _ := netip.AddrFromSlice(other)
-			if bits+1 == a.BitLen() {
+			half := netip.PrefixFrom(b, bits+1).Masked()
+			switch {
+			case half.Addr().Is4In6(): // ::ffff:0:0/96: no packet carries its addresses, and a set file holds none
+			case half.IsSingleIP():
 				out = append(out, b.String())
-			} else {
-				out = append(out, netip.PrefixFrom(b, bits+1).Masked().String())
+			default:
+				out = append(out, half.String())
 			}
 		}
 	}

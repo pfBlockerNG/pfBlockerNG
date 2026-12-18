@@ -183,3 +183,82 @@ func TestATablesRequestDoesNotWaitForAnIPHoleJob(t *testing.T) {
 		t.Fatalf("the punch = %+v; want exit 0", o)
 	}
 }
+
+// GIVEN an apply that waits for an iphole job whose nft does not return
+// WHEN Core's TERM stops the apply
+// THEN it ends there and then, as at any other step: the result line written, every resource failed, no set or file changed.
+func TestCoresTermStopsAnApplyThatWaitsForAnIPHoleJob(t *testing.T) {
+	inNft, release, waiting := make(chan struct{}, 1), make(chan struct{}), make(chan struct{}, 1)
+	r := newApplyRig(t, func(r *applyRig) {
+		r.core.res[abuse] = published{gen: "2", body: "198.51.100.7\n"}
+		r.nft.before = func([]string) {
+			select {
+			case inNft <- struct{}{}:
+			default:
+			}
+			<-release
+		}
+		r.s.waiting = func() {
+			select {
+			case waiting <- struct{}{}:
+			default:
+			}
+		}
+	})
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free)
+	putSet(t, r.dir, abuseSet, "192.0.2.6\n192.0.2.7\n")
+	putSet(t, r.dir, "pfB_Gone_v4", "203.0.113.5\n")
+	punch := startHole(t, r.dial(), 3, link.Job{Args: []string{"punch", abuseSet, "192.0.2.7"}})
+	run := r.start(t, request("scheduled", []string{set(abuse, "2")}, `,"removed":["ip-set/Gone/ipv4"]`))
+	run.reach(t, waiting)
+	if _, err := run.ctrl.Write([]byte{link.Term}); err != nil {
+		t.Fatal(err)
+	}
+	a := run.wait(t) // while the punch is still in nft
+	if a.outcome != (link.Outcome{Exit: 1}) || !strings.Contains(a.line, `"failed":[`) || strings.Contains(a.line, `"applied":{"`) {
+		t.Errorf("the stopped apply = %+v, %q; want exit 1 and every resource failed", a.outcome, a.line)
+	}
+	for name, body := range map[string]string{abuseSet: "192.0.2.6\n192.0.2.7\n", "pfB_Gone_v4": "203.0.113.5\n"} {
+		if got, _ := fileOf(t, r.dir, name); got != body {
+			t.Errorf("the file of %s after the stopped apply = %q; want %q", name, got, body)
+		}
+	}
+	if got := r.nft.ran(); len(got) > 0 {
+		t.Errorf("the stopped apply ran nft: %q", got)
+	}
+	free()
+	if o := holeEnd(t, punch); o != (link.Outcome{}) {
+		t.Errorf("the punch = %+v; want exit 0", o)
+	}
+	if o := hole(t, r.dial, "restore", abuseSet, "192.0.2.7"); o != (link.Outcome{}) { // the stopped apply holds nothing
+		t.Errorf("the restore after it = %+v; want exit 0", o)
+	}
+}
+
+// The set-file format holds no IPv4-mapped prefix, and no packet carries such an address: a punch leaves out the one
+// remainder that is one, ::ffff:0:0/96, and no other, so the restore reads the file.
+func TestAPunchLeavesOutTheIPv4MappedRemainder(t *testing.T) {
+	for _, c := range []struct {
+		member, address string
+		remainders      int
+	}{
+		{"::fffe:0:0/95", "::fffe:0:1", 32}, // 33 halves, less ::ffff:0:0/96
+		{"::/0", "::fffe:0:1", 127},
+		{"::/0", "20::ffff:c000:201", 128}, // its flips are IPv4-mapped addresses, their prefixes are not
+	} {
+		dir := t.TempDir()
+		putSet(t, dir, "pfB_Abuse_v6", c.member+"\n")
+		s, _ := newTestServer(t, dir)
+		dial := listening(t, s)
+		for i, op := range []string{"punch", "restore"} {
+			if o := hole(t, dial, op, "pfB_Abuse_v6", c.address); o != (link.Outcome{}) {
+				t.Errorf("%s of %s in %s = %+v; want exit 0", op, c.address, c.member, o)
+			}
+			got, _ := fileOf(t, dir, "pfB_Abuse_v6")
+			if _, err := members([]byte(got), "v6", false); err != nil || lines(got) != c.remainders+i {
+				t.Errorf("the file after the %s of %s in %s has %d members (%v); want %d that read", op, c.address, c.member, lines(got), err, c.remainders+i)
+			}
+		}
+	}
+}

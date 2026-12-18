@@ -54,7 +54,7 @@ type server struct {
 	now     func() time.Time // the clock of the DNSBL statistics rows
 	applies turn.Queue       // apply jobs, one at a time; beside ops, so the CrowdSec bouncer's requests never wait on one
 	holes   turn.Queue       // iphole jobs, one at a time: a restore never runs before the punch it undoes
-	pass    sync.Mutex       // held by an apply for its whole run and by an iphole job: an apply would undo a punch made under it
+	pass    chan struct{}    // of capacity 1; held by an apply for its whole run and by an iphole job: an apply would undo a punch made under it
 	mu      sync.Mutex       // guards unheld: tables requests and an apply refill sets at once
 	// unheld is the sha256 of each set's body when the last refill of the set, in this run, found nft holding no such set:
 	// the file holds the body, and the platform fills the set from it when it declares it, so a refill with the same body
@@ -64,7 +64,7 @@ type server struct {
 
 func newServer(dir, table string, coreUID uint32, nft func(context.Context, []byte, ...string) ([]byte, error), logf func(string, ...any)) *server {
 	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, waiting: func() {}, watch: watchHangUp,
-		now: time.Now, unheld: map[string][sha256.Size]byte{}}
+		now: time.Now, pass: make(chan struct{}, 1), unheld: map[string][sha256.Size]byte{}}
 }
 
 // runNft is the nft runner: the program at path, never through a shell, killed when ctx ends.
