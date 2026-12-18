@@ -706,15 +706,12 @@ if ($_POST) {
 		}
 
 		// Validate DoH/DoT/DoQ blocking fields (stored in pfblockerngsafesearch — foreign section)
-		if (($_POST['safesearch_doh'] ?? '') == 'Enable' && empty($_POST['safesearch_doh_list'])) {
-			$input_errors[] = 'Warning: With DoH/DoT/DoQ Blocking enabled, you must select at least one List';
-		}
-
 		if (!is_string($_POST['safesearch_doh'] ?? '') || !array_key_exists($_POST['safesearch_doh'] ?? '', $options_safesearch_doh)) {
 			$_POST['safesearch_doh'] = 'Disable';
 		}
 
 		// issue #3947: a crafted nested value, anywhere in the list, is not an option key (array_key_exists() throws on it)
+		$doh_list_unknown = FALSE;
 		if (is_array($_POST['safesearch_doh_list'] ?? '') && array_filter($_POST['safesearch_doh_list'], 'is_array')) {
 			$input_errors[] = 'DNSBL: the safesearch_doh_list selection is invalid!';
 			$_POST['safesearch_doh_list'] = '';
@@ -723,12 +720,21 @@ if ($_POST) {
 			foreach ($_POST['safesearch_doh_list'] as $validate) {
 				if (!array_key_exists($validate, $options_safesearch_doh_list)) {
 					$_POST['safesearch_doh_list'] = '';
+					$doh_list_unknown = TRUE;
 					break;
 				}
 			}
 		}
 		elseif (!array_key_exists($_POST['safesearch_doh_list'] ?? '', $options_safesearch_doh_list)) {
+			$doh_list_unknown = ($_POST['safesearch_doh_list'] ?? '') !== '';
 			$_POST['safesearch_doh_list'] = '';
+		}
+
+		// After the cleanup: an unknown List entry clears the List, so DoH enabled must still have one left
+		if ($_POST['safesearch_doh'] == 'Enable' && $_POST['safesearch_doh_list'] === '') {
+			$input_errors[] = $doh_list_unknown
+				? 'Warning: With DoH/DoT/DoQ Blocking enabled, the List held an unknown entry; select at least one valid List'
+				: 'Warning: With DoH/DoT/DoQ Blocking enabled, you must select at least one List';
 		}
 
 		// Validate DNS Redirect fields.

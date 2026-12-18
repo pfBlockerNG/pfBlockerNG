@@ -1653,8 +1653,8 @@ def test_safesearch_doh_enable_requires_list_guard(
     """Enabling DoH with an EMPTY list aborts the whole save (config unchanged).
 
     Rendered and saved on the DNSBL page (ADR-29 foreign-section write).
-    The input_error guard: ``$_POST['safesearch_doh']=='Enable' &&
-    empty($_POST['safesearch_doh_list'])`` -> ``$input_errors`` -> the
+    The input_error guard runs on the CLEANED List: ``safesearch_doh=='Enable'``
+    with a List of ``''`` or ``[]`` after the cleanup -> ``$input_errors`` -> the
     ``if (!$input_errors)`` save block is skipped -> NO write_config, config
     UNCHANGED. Two sub-cases on field safesearch_doh:
 
@@ -1691,6 +1691,37 @@ def test_safesearch_doh_enable_requires_list_guard(
         # REJECT path: Enable WITHOUT a list -> the whole save aborts -> UNCHANGED.
         got = _post_and_get(webui, vm, DNSBL_PAGE, {"safesearch_doh": "Enable", "safesearch_doh_list": ""}, cfg)
         assert got == "Disable", f"DoH-Enable-with-empty-list must abort the save (config unchanged), got {got!r}"
+    finally:
+        webui.post(DNSBL_PAGE, {"safesearch_doh": "Disable", "safesearch_doh_list": ""}, timeout=SAVE_TIMEOUT)
+
+
+def test_safesearch_doh_enable_with_only_unknown_list_entries_is_refused(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """Enabling DoH with a List of unknown names only is refused, like an empty List.
+
+    Given DoH 'Disable' with no List stored, a save posting ``safesearch_doh='Enable'`` and the
+    unknown ``safesearch_doh_list='unknown.example.invalid'`` shows the "List held an unknown entry"
+    error and leaves config unchanged. Before the fix the check ran before the List cleanup, so
+    the save stored DoH 'Enable' with an empty List.
+    """
+    vm = smoke_vm
+    cfg = "installedpackages/pfblockerngsafesearch/safesearch_doh"
+    list_cfg = "installedpackages/pfblockerngsafesearch/safesearch_doh_list"
+    webui.post(DNSBL_PAGE, {"safesearch_doh": "Disable", "safesearch_doh_list": ""}, timeout=SAVE_TIMEOUT)
+    try:
+        assert helpers.config_get(vm, cfg) == "Disable", "before-state: safesearch_doh must be 'Disable'"
+        assert helpers.config_get(vm, list_cfg) == "", "before-state: safesearch_doh_list must be empty"
+        resp = webui.post(
+            DNSBL_PAGE,
+            {"safesearch_doh": "Enable", "safesearch_doh_list": "unknown.example.invalid"},
+            timeout=SAVE_TIMEOUT,
+        )
+        assert not looks_like_login_page(resp.text), "POST returned the login form"
+        assert "the List held an unknown entry" in resp.text, "the save must show the unknown-entry List error"
+        got = helpers.config_get(vm, cfg)
+        assert got == "Disable", f"DoH enabled with only unknown List entries must not be saved, got {got!r}"
     finally:
         webui.post(DNSBL_PAGE, {"safesearch_doh": "Disable", "safesearch_doh_list": ""}, timeout=SAVE_TIMEOUT)
 
