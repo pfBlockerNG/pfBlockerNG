@@ -139,6 +139,26 @@ final class GeoipNavigationUpgradeTest extends TestCase
 		$this->assertSame($expected, $this->read($page), 'a second run adds no second subtab');
 	}
 
+	/** #4853: a Reputation page written before IP > General existed gets that subtab first in its IP row, once. */
+	#[TestWith(['FALSE'])]
+	#[TestWith(['false'])] // Stable 3.3.x
+	public function testTheReputationPageOnDiskGetsTheGeneralSubtab(string $unselected): void
+	{
+		$this->generateCurrentPages();
+		$page = "{$this->output}/pfblockerng_reputation.php";
+		$row = "\$tab_array[]\t= array(gettext('General'),\tFALSE,\t'/pfblockerng/pfblockerng_ip.php');\n";
+		$ipv4 = "\$tab_array[]\t= array(gettext('IPv4'),\t%s,\t'/pfblockerng/pfblockerng_category.php?type=ipv4');\n";
+		$expected = str_replace($row . sprintf($ipv4, 'FALSE'), $row . sprintf($ipv4, $unselected), $this->read($page), $matches);
+		$this->assertSame(1, $matches, 'the generator writes General before IPv4');
+		$this->assertNotFalse(file_put_contents($page, str_replace($row, '', $expected)));
+
+		$this->assertTrue($this->refresh($this->output));
+		$this->assertSame($expected, $this->read($page));
+
+		$this->assertTrue($this->refresh($this->output));
+		$this->assertSame($expected, $this->read($page), 'a second run adds no second subtab');
+	}
+
 	public function testAtomicPublicationKeepsExistingReadersOnTheCompleteOriginalPage(): void
 	{
 		$this->generateCurrentPages();

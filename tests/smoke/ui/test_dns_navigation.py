@@ -249,6 +249,7 @@ _UPDATE_SUBTABS = (
     ("Edit List Scripts", EDIT_LIST_SCRIPTS),
 )
 _IP_SUBTABS = (
+    ("General", IP),
     ("IPv4", CATEGORY_IPV4),
     ("IPv6", CATEGORY_IPV6),
     ("GeoIP", CATEGORY_GEOIP),
@@ -268,7 +269,7 @@ _SUBTAB_CASES: tuple[tuple[str, tuple[tuple[str, str], ...], str | None], ...] =
     (HOOKS, _UPDATE_SUBTABS, "Hooks"),
     (EDIT_HOOKS, _UPDATE_SUBTABS, "Edit Hooks"),
     (EDIT_LIST_SCRIPTS, _UPDATE_SUBTABS, "Edit List Scripts"),
-    (IP, _IP_SUBTABS, None),
+    (IP, _IP_SUBTABS, "General"),
     (CATEGORY_IPV4, _IP_SUBTABS, "IPv4"),
     (CATEGORY_IPV6, _IP_SUBTABS, "IPv6"),
     (CATEGORY_GEOIP, _IP_SUBTABS, "GeoIP"),
@@ -280,7 +281,7 @@ _SUBTAB_CASES: tuple[tuple[str, tuple[tuple[str, str], ...], str | None], ...] =
 _DNS_FAMILY_PAGES = tuple(path for path, subtabs, _ in _SUBTAB_CASES if subtabs is _DNS_SUBTABS)
 
 _DNS_PARENT = Crumb("DNS", DNS_GENERAL)
-_IP_PARENT = Crumb("IP", CATEGORY_IPV4)
+_IP_PARENT = Crumb("IP", IP)
 # (page, its last crumb, the parent crumb it must carry)
 _CRUMB_CASES: tuple[tuple[str, str, Crumb], ...] = (
     (DNS_GENERAL, "General", _DNS_PARENT),
@@ -290,6 +291,7 @@ _CRUMB_CASES: tuple[tuple[str, str, Crumb], ...] = (
     (DNS_STATUS, "Status", _DNS_PARENT),
     (GROUPS, "DNSBL Groups", _DNS_PARENT),
     (GROUP_EDITOR, "DNSBL Groups", _DNS_PARENT),
+    (IP, "General", _IP_PARENT),
     (CATEGORY_IPV4, "IPv4", _IP_PARENT),
     (CATEGORY_IPV6, "IPv6", _IP_PARENT),
     (CATEGORY_GEOIP, "GeoIP", _IP_PARENT),

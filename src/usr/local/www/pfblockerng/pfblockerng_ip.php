@@ -345,8 +345,8 @@ if ($_POST) {
 	}
 }
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('IP'));
-$pglinks = array('', '/pfblockerng/pfblockerng_ip.php', '@self');
+$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('IP'), gettext('General'));
+$pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_ip.php', '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
 
@@ -370,6 +370,7 @@ pfb_software_add_tab($tab_array);
 display_top_tabs($tab_array, TRUE);
 
 $tab_array	= array();
+$tab_array[]	= array(gettext('General'),	TRUE,	'/pfblockerng/pfblockerng_ip.php');
 $tab_array[]	= array(gettext('IPv4'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=ipv4');
 $tab_array[]	= array(gettext('IPv6'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=ipv6');
 $tab_array[]	= array(gettext('GeoIP'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=geoip');

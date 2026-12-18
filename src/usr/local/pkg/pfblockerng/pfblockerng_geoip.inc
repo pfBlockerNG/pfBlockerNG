@@ -72,6 +72,12 @@ function pfb_geoip_refresh_navigation(string $output_root = '/usr/local/www/pfbl
 		$legacy[] = $reputation . "display_top_tabs(";
 		$current[] = $reputation . "\$tab_array[]\t= array(gettext('CrowdSec'),\tFALSE,\t'/pfblockerng/pfblockerng_crowdsec.php');\ndisplay_top_tabs(";
 	}
+	// #4853: IP > General is the first IP subtab; the row's opening line bounds the old layout.
+	foreach (['FALSE', 'false'] as $unselected) {	// Stable 3.3.x wrote lowercase
+		$ipv4 = "\$tab_array[]\t= array(gettext('IPv4'),\t{$unselected},\t'/pfblockerng/pfblockerng_category.php?type=ipv4');\n";
+		$legacy[] = "\$tab_array\t= array();\n" . $ipv4;
+		$current[] = "\$tab_array\t= array();\n\$tab_array[]\t= array(gettext('General'),\tFALSE,\t'/pfblockerng/pfblockerng_ip.php');\n" . $ipv4;
+	}
 	$success = TRUE;
 	foreach (PFB_GEOIP_PAGES as $page) {
 		$path = "{$output_root}/pfblockerng_{$page}.php";
@@ -898,6 +904,7 @@ pfb_software_add_tab($tab_array);
 display_top_tabs($tab_array, TRUE);
 
 $tab_array	= array();
+$tab_array[]	= array(gettext('General'),	FALSE,	'/pfblockerng/pfblockerng_ip.php');
 $tab_array[]	= array(gettext('IPv4'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=ipv4');
 $tab_array[]	= array(gettext('IPv6'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=ipv6');
 $tab_array[]	= array(gettext('GeoIP'),       FALSE,	'/pfblockerng/pfblockerng_category.php?type=geoip');

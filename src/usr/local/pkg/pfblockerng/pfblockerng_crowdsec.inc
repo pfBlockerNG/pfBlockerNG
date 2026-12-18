@@ -331,6 +331,7 @@ function pfb_crowdsec_display_tabs(string $page): void {
 	display_top_tabs($tab_array, TRUE);
 
 	$tab_array	= array();
+	$tab_array[]	= array(gettext('General'),	FALSE,	'/pfblockerng/pfblockerng_ip.php');
 	$tab_array[]	= array(gettext('IPv4'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=ipv4');
 	$tab_array[]	= array(gettext('IPv6'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=ipv6');
 	$tab_array[]	= array(gettext('GeoIP'),	FALSE,	'/pfblockerng/pfblockerng_category.php?type=geoip');

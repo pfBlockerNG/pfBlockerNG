@@ -120,7 +120,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_dnsbl.php",
         (
             "DNSBL Group Policy",
-            "DNS Caching",
+            "Decision cache max entries",
             "Public-suffix handling",
             "TLD Allow list",
             "DNS Redirect",

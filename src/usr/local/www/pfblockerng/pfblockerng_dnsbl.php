@@ -2714,6 +2714,17 @@ $section->addInput(new Form_Checkbox(
 		. 'This will block all TLDs that are not specifically selected. '
 		. pfb_list_section_help_note(['TLD Allow list'], TRUE));
 
+$section->addInput(new Form_Input(
+	'pfb_py_cache_max',
+	gettext('Decision cache max entries'),
+	'number',
+	$pconfig['pfb_py_cache_max'],
+	['min' => 1000, 'max' => 5000000, 'placeholder' => '10000']
+))->setHelp('Default: <strong>10000</strong><br />Maximum number of domains kept in the DNSBL per-domain decision cache.'
+	. '<div class="infoblock">It is an <strong>LRU</strong> cache: frequently-queried domains stay resident and the least-recently-used entries are evicted at the cap. '
+	. 'Roughly under 1 KB of RAM per entry. Allowed: a whole number between 1000 and 5000000. '
+	. '</div>');
+
 $form->add($section);
 
 $section = new Form_Section('Public-suffix handling', 'dnsbl_suffix', COLLAPSIBLE|SEC_CLOSED);
@@ -3097,25 +3108,10 @@ $section->addInput(new Form_Textarea(
 
 $form->add($section);
 
-
-$section = new Form_Section('DNS Caching', 'dnsbl_caches', COLLAPSIBLE|SEC_CLOSED);
-$section->addInput(new Form_Input(
-	'pfb_py_cache_max',
-	gettext('Decision cache max entries'),
-	'number',
-	$pconfig['pfb_py_cache_max'],
-	['min' => 1000, 'max' => 5000000, 'placeholder' => '10000']
-))->setHelp('Default: <strong>10000</strong><br />Maximum number of domains kept in the DNSBL per-domain decision cache.'
-	. '<div class="infoblock">It is an <strong>LRU</strong> cache: frequently-queried domains stay resident and the least-recently-used entries are evicted at the cap. '
-	. 'Roughly under 1 KB of RAM per entry. Allowed: a whole number between 1000 and 5000000. '
-	. '</div>');
-
 // issue #1881: the "#Whitelist" page anchor that used to live here was its own empty
 // Form_StaticText row -- every .form-group carries a theme border-bottom, so it drew a
 // separator with nothing above it. Its only consumer, the dashboard widget, now links
 // the DNSBL Whitelist section's own id (#DNSBL_Whitelist_customlist) instead.
-$form->add($section);
-
 $whitelist_text = 'Regex entries are not allowed.
 			<div class="infoblock">
 				Enter one domain name per line.<br />

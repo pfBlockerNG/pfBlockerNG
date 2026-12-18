@@ -6,7 +6,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * DNSBL tab: Webserver is the second section, Matching refinements live in
- * the DNSBL section, Caches renamed, Exception Alias qualified, Bypass
+ * the DNSBL section, the decision cache too, Exception Alias qualified, Bypass
  * Prevention and DNSBL IPs collapsed.
  */
 final class DnsblTabLayoutUiTest extends TestCase
@@ -32,7 +32,6 @@ final class DnsblTabLayoutUiTest extends TestCase
 			'DNS Bypass Prevention',
 			'Regex List',
 			'no-AAAA List',
-			'DNS Caching',
 			'DNSBL Whitelist',
 			'TOP1M Whitelist',
 			'TLD Exclusion List',
@@ -79,14 +78,16 @@ final class DnsblTabLayoutUiTest extends TestCase
 		);
 	}
 
-	public function testCachesRenamedToDnsCaching(): void
+	/** #4853: the decision cache size was the only row of a DNS Caching section. */
+	public function testDecisionCacheSitsInTheDnsblSection(): void
 	{
 		$source = self::source();
-		$this->assertMatchesRegularExpression(
-			"/new Form_Section\(\s*'DNS Caching'\s*,\s*'dnsbl_caches'\s*,\s*COLLAPSIBLE\s*\|\s*SEC_CLOSED\s*\)/",
-			$source
-		);
-		$this->assertStringNotContainsString("new Form_Section('Caches'", $source);
+		$this->assertStringNotContainsString("'DNS Caching'", $source);
+		$cache = strpos($source, "new Form_Input(\n\t'pfb_py_cache_max'");
+		$this->assertNotFalse($cache);
+		$positions = self::sectionPositions($source);
+		$this->assertGreaterThan($positions['DNSBL'], $cache);
+		$this->assertLessThan($positions['Public-suffix handling'], $cache);
 	}
 
 	public function testRedirectExceptionAliasIsQualified(): void

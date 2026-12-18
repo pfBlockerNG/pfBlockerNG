@@ -115,6 +115,24 @@ final class CrowdsecWiringTest extends TestCase
 		$this->assertSame(5, $rows, 'IP, the category pages, the editor, Reputation, and the CrowdSec pages themselves');
 	}
 
+	/** #4853: IP > General, the page the IP tab opens, is the first subtab of every IP row, and selected on its own page only. */
+	public function testEveryIpSubtabRowStartsWithGeneral(): void
+	{
+		$files = array_merge(glob(__DIR__ . '/../../src/usr/local/www/pfblockerng/*.php') ?: [],
+		    [self::PKG . '/pfblockerng/pfblockerng_geoip.inc', self::PKG . '/pfblockerng/pfblockerng_crowdsec.inc']);
+		$rows = 0;
+		foreach ($files as $file) {
+			$text = (string) file_get_contents($file);
+			$rows += (int) preg_match_all("~(.*)\\n\\s*\\\$tab_array\\[\\]\\s*=\\s*array\\(gettext\\('IPv4'\\).*pfblockerng_category~", $text, $m);
+			$selected = basename($file) === 'pfblockerng_ip.php' ? 'TRUE' : 'FALSE';
+			foreach ($m[1] as $previous) {
+				$this->assertMatchesRegularExpression("~array\\(gettext\\('General'\\),\\s*{$selected},\\s*'/pfblockerng/pfblockerng_ip\\.php'\\)~",
+					$previous, basename($file) . ': General comes before IPv4');
+			}
+		}
+		$this->assertSame(5, $rows, 'IP, the category pages, the editor, Reputation, and the CrowdSec pages themselves');
+	}
+
 	public function testEveryPageWithATopRowAddsTheSharedTail(): void
 	{
 		// The GeoIP pages are generated from pfblockerng_geoip.inc's templates, and the ones on disk already call the tail
@@ -162,7 +180,8 @@ final class CrowdsecWiringTest extends TestCase
 			['Reports', FALSE, '/pfblockerng/pfblockerng_alerts.php' . ($view === '' ? '' : "?view={$view}")],
 			['Feeds', FALSE, '/pfblockerng/pfblockerng_feeds.php'], ['Logs', FALSE, '/pfblockerng/pfblockerng_log.php'],
 			['Sync', FALSE, '/pfblockerng/pfblockerng_sync.php']];
-		$ip = [['IPv4', FALSE, '/pfblockerng/pfblockerng_category.php?type=ipv4'], ['IPv6', FALSE, '/pfblockerng/pfblockerng_category.php?type=ipv6'],
+		$ip = [['General', FALSE, '/pfblockerng/pfblockerng_ip.php'],
+			['IPv4', FALSE, '/pfblockerng/pfblockerng_category.php?type=ipv4'], ['IPv6', FALSE, '/pfblockerng/pfblockerng_category.php?type=ipv6'],
 			['GeoIP', FALSE, '/pfblockerng/pfblockerng_category.php?type=geoip'], ['Reputation', FALSE, '/pfblockerng/pfblockerng_reputation.php'],
 			['CrowdSec', TRUE, '/pfblockerng/pfblockerng_crowdsec.php']];
 		$sub = [['Settings', $subtab === 'Settings', '/pfblockerng/pfblockerng_crowdsec.php'],

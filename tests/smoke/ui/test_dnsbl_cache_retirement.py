@@ -38,7 +38,7 @@ def test_dnsbl_renders_no_resolver_cache_control(webui: WebUI) -> None:
     assert response.status_code == 200, f"DNSBL GET returned {response.status_code}"
     assert not looks_like_login_page(response.text), "DNSBL GET returned the login page"
     controls = _Checkboxes(response.text).names
-    assert "pfb_py_cache_max" in response.text, "the DNS Caching section lost its decision cache setting"
+    assert "pfb_py_cache_max" in response.text, "the DNSBL page lost its decision cache setting"
     for name in RETIRED:
         assert name not in controls, f"retired Resolver cache checkbox {name} is still offered"
 

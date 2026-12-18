@@ -410,7 +410,7 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 }
 
 $pgtype = 'IP';
-$pg_url = '/pfblockerng/pfblockerng_category.php?type=ipv4';
+$pg_url = '/pfblockerng/pfblockerng_ip.php';
 
 if ($gtype == 'dnsbl') {
 	$pgtype = 'DNS';
@@ -441,6 +441,7 @@ display_top_tabs($tab_array, TRUE);
 $tab_array = array();
 
 if ($gtype == 'ipv4' || $gtype == 'ipv6' || $gtype == 'geoip') {
+	$tab_array[]	= array(gettext('General'),	FALSE,			'/pfblockerng/pfblockerng_ip.php');
 	$tab_array[]	= array(gettext('IPv4'),	$active['ipv4'],	'/pfblockerng/pfblockerng_category.php?type=ipv4');
 	$tab_array[]	= array(gettext('IPv6'),	$active['ipv6'],	'/pfblockerng/pfblockerng_category.php?type=ipv6');
 	$tab_array[]	= array(gettext('GeoIP'),	$active['geoip'],	'/pfblockerng/pfblockerng_category.php?type=geoip');
