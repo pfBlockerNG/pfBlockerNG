@@ -88,7 +88,18 @@ func (c *cache) put(key cacheKey, reply []byte) {
 	}
 }
 
+// CacheStats is the reply cache's current occupancy and configured capacity.
+type CacheStats struct {
+	Entries int `json:"entries"`
+	Max     int `json:"max"`
+}
+
 func (c *cache) clear() { c.c.InvalidateAll() }
+
+func (c *cache) stats() CacheStats {
+	c.c.CleanUp()
+	return CacheStats{Entries: c.c.EstimatedSize(), Max: int(c.c.GetMaximum())}
+}
 
 // cacheTTL is how long reply may be cached by its own records, and whether it may be at all.
 func cacheTTL(reply []byte) (time.Duration, bool) {

@@ -216,6 +216,7 @@ final class PfbDnsStatusTest extends TestCase
 			'active'     => FALSE,
 			'dnsbl'      => FALSE,
 			'name'       => '',
+			'cache'      => NULL,
 		], pfb_dns_status());
 	}
 
@@ -299,6 +300,7 @@ final class PfbDnsStatusTest extends TestCase
 			'dnsbl'      => TRUE,
 			'serving'    => TRUE,
 			'name'       => '',
+			'cache'      => NULL,
 			'ddr'        => [
 				'notice'  => '',
 				'queried' => $queried,
@@ -606,6 +608,7 @@ final class PfbDnsStatusTest extends TestCase
 			'dnsbl'      => FALSE,
 			'serving'    => FALSE,
 			'name'       => NULL,
+			'cache'      => NULL,
 			'ddr'        => ['notice' => 'Applied pfB-DNS status unavailable.', 'queried' => NULL, 'rows' => []],
 			'degraded'   => [],
 		], pfb_dns_status());

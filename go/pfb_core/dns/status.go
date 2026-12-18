@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
 
 type statusListener struct {
@@ -53,6 +55,7 @@ type AppliedStatus struct {
 	DDR            bool                           `json:"ddr"`
 	Advertisements map[string]statusAdvertisement `json:"advertisements"`
 	Degraded       []statusDegraded               `json:"degraded"`
+	Cache          *forward.CacheStats            `json:"cache,omitempty"`
 }
 
 // statusView is what the applied status is read from: start() fills it once the gateway serves, and nothing changes it after.
@@ -88,6 +91,10 @@ func (c *statusView) status() (*AppliedStatus, error) {
 		NoModule: c.listeners.cfg.noModule, ReplyLog: c.listeners.cfg.replyLog,
 		Listeners: []statusListener{}, NameAnswers: map[string]statusNameAnswers{},
 		DDR: c.ddr != nil, Advertisements: map[string]statusAdvertisement{}, Degraded: c.degraded(),
+	}
+	if r := c.g.router.Load(); r != nil {
+		cs := r.CacheStats()
+		s.Cache = &cs
 	}
 	locals := map[netip.Addr]struct{}{}
 	if c.names != nil {

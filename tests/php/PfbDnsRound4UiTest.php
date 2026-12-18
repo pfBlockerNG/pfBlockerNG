@@ -138,6 +138,6 @@ final class PfbDnsRound4UiTest extends TestCase
 		$html = pfb_dns_status_panel(['service' => 'Running', 'mode' => 'standalone', 'transports' => NULL, 'active' => TRUE, 'dnsbl' => FALSE, 'name' => ''],
 			'<form id="pfb-dns-clear-cache"></form>');
 
-		$this->assertMatchesRegularExpression('~id="pfb-dns-status-overview_panel-body"[^>]*><table.*?</table><form id="pfb-dns-clear-cache"></form></div>~s', $html);
+		$this->assertMatchesRegularExpression('~<tr id="pfb-dns-status-cache"><th>Cache</th><td>Unavailable <form id="pfb-dns-clear-cache"></form></td></tr></table></div>~s', $html);
 	}
 }
