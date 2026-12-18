@@ -121,6 +121,227 @@ final class GeoipPackageGenerationTest extends TestCase
 		$this->assertSame(0, $this->phpLint($reputation));
 	}
 
+	/**
+	 * Scenario: a continent file names an ISO code that is not a word.
+	 *   Given  a country file one directory above the country directory
+	 *   And    a continent file whose ISO line points at it with ../
+	 *   When   the pages are generated
+	 *   Then   that file survives in both families, while an ordinary stale
+	 *          country file is still replaced.
+	 */
+	public function testAnIsoCodeThatIsNotAWordRemovesNoFile(): void
+	{
+		$outside = ["{$this->tmp}/outside_v4.txt", "{$this->tmp}/outside_v6.txt"];
+		foreach ($outside as $file) {
+			$this->assertNotFalse(file_put_contents($file, "keep-me\n"));
+		}
+		$this->assertNotFalse(file_put_contents("{$this->ccdir}/AA_v4.txt", "stale\n"));
+		foreach (['4', '6'] as $type) {
+			$this->writeContinent('Africa', 'Africa', $type, [
+				['Alpha', 'AA', $type === '4' ? ['1.1.1.1'] : []],
+				['Odd', '../outside', []],
+			]);
+		}
+
+		pfblockerng_get_countries($this->output);
+
+		foreach ($outside as $file) {
+			$this->assertSame("keep-me\n", (string) @file_get_contents($file), basename($file) . ' must survive');
+		}
+		$this->assertSame("1.1.1.1\n", (string) file_get_contents("{$this->ccdir}/AA_v4.txt"),
+			'a genuine stale country file is still rebuilt');
+	}
+
+	/**
+	 * Scenario: a continent file holds a second English-name line.
+	 *   Given  an Asia file with an extra "Continent en:" line naming another page
+	 *   When   the pages are generated
+	 *   Then   the Asia page is written under its own name and no page appears
+	 *          under the other name.
+	 */
+	public function testContinentPageNamesComeFromTheContinentBeingBuilt(): void
+	{
+		$this->writeContinent('Asia', 'Asia', '4', [['Asia', 'AS', ['2001:db8::2']]]);
+		$this->writeContinent('Asia', 'Asia', '6', []);
+		$this->assertNotFalse(file_put_contents("{$this->ccdir}/Asia_v6.txt", "# Continent en: update\n", FILE_APPEND));
+
+		pfblockerng_get_countries($this->output);
+
+		$this->assertFileDoesNotExist("{$this->output}/pfblockerng_update.php");
+		$this->assertFileExists("{$this->output}/pfblockerng_Asia.php");
+		$this->assertMatchesRegularExpression('/\$continent_en\s*=\s*"Asia";/',
+			(string) file_get_contents("{$this->output}/pfblockerng_Asia.php"));
+	}
+
+	/**
+	 * Scenario: a continent has country lines but no header of its own.
+	 *   Given  an Oceania file without its "Continent IPv" line
+	 *   When   the pages are generated
+	 *   Then   no page is written for it, under any name.
+	 */
+	public function testAContinentWithoutItsOwnHeaderWritesNoPage(): void
+	{
+		$this->assertNotFalse(file_put_contents("{$this->ccdir}/Oceania_v4.txt",
+			"# Country: Zed\n# ISO Code: ZZ\n# Total Networks: NA\n"));
+
+		pfblockerng_get_countries($this->output);
+
+		$this->assertFileDoesNotExist("{$this->output}/pfblockerng_Oceania.php");
+		$this->assertFileDoesNotExist("{$this->output}/pfblockerng_.php");
+	}
+
+	/**
+	 * Scenario: a country name contains the text of header lines.
+	 *   Given  a country whose name holds "Continent IPv6:", "Continent en:",
+	 *          "ISO Code: " and "Total Networks: 0" text
+	 *   When   the pages are generated
+	 *   Then   the whole name is kept for that country and the continent is unchanged.
+	 */
+	public function testHeaderMarkersInsideACountryNameStayPartOfTheName(): void
+	{
+		$name = 'Odd Continent IPv6: Q Continent en: Zed ISO Code: ZZ Total Networks: 0';
+		$this->writeContinent('Africa', 'Africa', '4', []);
+		$this->writeContinent('Africa', 'Africa', '6', [[$name, 'OD', ['2001:db8::9']]]);
+
+		pfblockerng_get_countries($this->output);
+
+		$this->assertFileDoesNotExist("{$this->output}/pfblockerng_Zed.php");
+		$this->assertFileExists("{$this->output}/pfblockerng_Africa.php");
+		$page = (string) file_get_contents("{$this->output}/pfblockerng_Africa.php");
+		$this->assertStringContainsString("\"OD\" => \"{$name} OD (1)\"", $page);
+		$this->assertMatchesRegularExpression('/\$continent\s*=\s*"Africa";/', $page);
+		$this->assertMatchesRegularExpression('/\$continent_en\s*=\s*"Africa";/', $page);
+		$this->assertSame("2001:db8::9\n", (string) @file_get_contents("{$this->ccdir}/OD_v6.txt"));
+	}
+
+	/**
+	 * Scenario: country and continent names with quotes, backslashes, dollars and pipes.
+	 *   Given  continent files whose names carry those characters
+	 *   When   the pages are generated
+	 *   Then   the continent, Top Spammers and reputation pages are valid PHP,
+	 *          the option arrays and the continent value evaluate to exactly the
+	 *          names that were read, and nothing inside a name runs.
+	 *          A pipe is dropped from a country name because it is the sort separator.
+	 */
+	public function testNamesWithQuotesBackslashesDollarsAndPipesAreWrittenAsData(): void
+	{
+		$this->writeFixtures();
+		$marker = "{$this->tmp}/marker";
+		$interpolated = "{\${file_put_contents('{$marker}','x')}}\$y";
+		$names = ['QA' => 'a"b', 'QB' => 'a\\', 'QC' => $interpolated, 'QD' => 'a|b'];
+		$countries = [];
+		foreach ($names as $iso => $name) {
+			$countries[] = [$name, $iso, ['9.9.9.' . count($countries)]];
+		}
+		$this->writeContinent('Africa', 'Africa', '4', $countries);
+		$this->writeContinent('Top Spammers', 'Top_Spammers', '4', [['T"op', 'Top', []]]);
+		foreach (['4', '6'] as $type) {
+			$file = "{$this->ccdir}/Africa_v{$type}.txt";
+			$this->assertNotFalse(file_put_contents($file,
+				str_replace("# Continent IPv{$type}: Africa", "# Continent IPv{$type}: Af\"rica", (string) file_get_contents($file))));
+		}
+
+		pfblockerng_get_countries($this->output);
+
+		foreach (['Africa', 'Top_Spammers', 'reputation'] as $page) {
+			$this->assertSame(0, $this->phpLint("{$this->output}/pfblockerng_{$page}.php"), "the {$page} page must pass php -l");
+		}
+		$africa = (string) file_get_contents("{$this->output}/pfblockerng_Africa.php");
+		$this->assertSame(1, preg_match('/\$options_countries4\s*=\s*(array\(.*?\));\n/s', $africa, $options));
+		$this->assertSame(1, preg_match('/\$continent\t+= ("(?:[^"\\\\]|\\\\.)*");/', $africa, $continent));
+		$got = eval('return ' . $options[1] . ';');
+		$want = ['QA' => 'a"b QA (1)', 'QB' => 'a\\ QB (1)', 'QC' => "{$interpolated} QC (1)", 'QD' => 'ab QD (1)'];
+		ksort($got);
+		$this->assertSame($want, $got);
+		$this->assertSame('Af"rica', eval('return ' . $continent[1] . ';'));
+		$this->assertFileDoesNotExist($marker, 'text inside a name must never run');
+	}
+
+	/**
+	 * Scenario: a continent file holds an ISO code that is not a word, followed by another country.
+	 *   Given  a country file one directory above the country directory
+	 *   And    a continent file whose ISO line points at it, then a second country line
+	 *   When   the pages are generated
+	 *   Then   the drop-down gets no entry for that code, and the genuine country keeps its entry.
+	 */
+	public function testAnIsoCodeThatIsNotAWordGetsNoDropDownEntryWhenAnotherCountryFollows(): void
+	{
+		$this->assertNotFalse(file_put_contents("{$this->tmp}/outside_v4.txt", "keep-me\n"));
+		$this->writeContinent('Africa', 'Africa', '4', [
+			['Odd', '../outside', []],
+			['Alpha', 'AA', ['1.1.1.1']],
+		]);
+		$this->writeContinent('Africa', 'Africa', '6', []);
+
+		pfblockerng_get_countries($this->output);
+
+		$page = (string) file_get_contents("{$this->output}/pfblockerng_Africa.php");
+		// The 4.0 page template's help text holds the word "outside", so look for the ISO value itself.
+		$this->assertStringNotContainsString('../outside', $page, 'the non-word ISO code must get no drop-down entry');
+		$this->assertStringContainsString('"AA" => "Alpha AA (1)"', $page);
+	}
+
+	/**
+	 * Scenario: a country name that contains the text of a country header line.
+	 *   Given  a country named "Odd # Country: Zed"
+	 *   When   the pages are generated
+	 *   Then   the page shows that exact name.
+	 */
+	public function testACountryNameHoldingACountryHeaderPrefixKeepsItsText(): void
+	{
+		$name = 'Odd # Country: Zed';
+		$this->writeContinent('Africa', 'Africa', '4', [[$name, 'OD', ['9.9.9.9']]]);
+		$this->writeContinent('Africa', 'Africa', '6', []);
+
+		pfblockerng_get_countries($this->output);
+
+		$this->assertFileExists("{$this->output}/pfblockerng_Africa.php");
+		$this->assertStringContainsString("\"OD\" => \"{$name} OD (1)\"", (string) file_get_contents("{$this->output}/pfblockerng_Africa.php"));
+	}
+
+	/**
+	 * Scenario: an odd name follows a normal country.
+	 *   Given  a normal country with two networks, then a country whose name holds
+	 *          "ISO Code: " and "Total Networks: 0" text
+	 *   When   the pages are generated
+	 *   Then   the normal country keeps both networks (the odd name is not read as a header line).
+	 */
+	public function testAnOddNameDoesNotEmptyTheEarlierCountryFile(): void
+	{
+		$this->writeContinent('Africa', 'Africa', '4', [
+			['Alpha', 'AA', ['1.1.1.1', '1.1.1.2']],
+			['Odd ISO Code: AA Total Networks: 0', 'OD', ['9.9.9.9']],
+		]);
+		$this->writeContinent('Africa', 'Africa', '6', []);
+
+		pfblockerng_get_countries($this->output);
+
+		$this->assertSame("1.1.1.1\n1.1.1.2\n", (string) @file_get_contents("{$this->ccdir}/AA_v4.txt"));
+		$this->assertSame("9.9.9.9\n", (string) @file_get_contents("{$this->ccdir}/OD_v4.txt"));
+	}
+
+	/**
+	 * Scenario: a continent without its own header is followed by a valid one.
+	 *   Given  an Oceania file with a country but no "Continent IPv" line
+	 *   And    a South America file with its own header and country
+	 *   When   the pages are generated
+	 *   Then   no Oceania page exists and the South America page lists only its own country.
+	 */
+	public function testASkippedContinentLeavesNoCountriesForTheNextPage(): void
+	{
+		$this->assertNotFalse(file_put_contents("{$this->ccdir}/Oceania_v4.txt",
+			"# Country: Zed\n# ISO Code: ZZ\n# Total Networks: NA\n"));
+		$this->writeContinent('South America', 'South_America', '4', [['Sam', 'SM', ['5.5.5.5']]]);
+		$this->writeContinent('South America', 'South_America', '6', []);
+
+		pfblockerng_get_countries($this->output);
+
+		$this->assertFileDoesNotExist("{$this->output}/pfblockerng_Oceania.php");
+		$page = (string) file_get_contents("{$this->output}/pfblockerng_South_America.php");
+		$this->assertStringContainsString('"SM" => "Sam SM (1)"', $page);
+		$this->assertStringNotContainsString('"ZZ"', $page);
+	}
+
 	private function writeFixtures(): void
 	{
 		$this->writeContinent('Africa', 'Africa', '4', [

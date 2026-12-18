@@ -789,6 +789,224 @@ final class DownloadGeoipStagePublishTest extends TestCase
 			'every pfb_stage_publish_dir_merge() call must sit directly in a failure guard');
 	}
 
+	/**
+	 * Share layout by entry type, never reading a file: a FIFO published into the
+	 * share must fail an assertion here, not hang the run on a blocking open.
+	 */
+	private function layout(string $path, string $prefix = ''): array
+	{
+		$seen = array();
+		foreach ($this->entries($path) as $name) {
+			$child = "{$path}/{$name}";
+			$type = is_link($child) ? 'link' : (is_dir($child) ? 'dir' : (is_file($child) ? 'file' : 'special'));
+			$seen["{$prefix}{$name}"] = $type;
+			if ($type === 'dir') {
+				$seen += $this->layout($child, "{$prefix}{$name}/");
+			}
+		}
+		ksort($seen);
+		return $seen;
+	}
+
+	/**
+	 * Scenario: an archive carries a link next to its real files.
+	 *   Given  a GeoIP share already in service
+	 *   And    a gzip archive holding the database plus a link member
+	 *   When   it extracts through the GeoIP tar branch
+	 *   Then   the download fails and the share holds no link and no new file.
+	 */
+	public function testAnArchiveLinkMemberIsNotPublishedIntoTheShare(): void
+	{
+		$this->skipUnlessTarRunsTheShippedExtractionFlags();
+		$this->seedServedShare();
+		$before = $this->layout($this->share);
+		$root = "{$this->build}/GeoLite2-Country_20260801";
+		$this->assertTrue(mkdir($root, 0755, TRUE));
+		$this->assertNotFalse(file_put_contents("{$root}/GeoLite2-Country.mmdb", "fresh-mmdb\n"));
+		$this->assertTrue(symlink("{$this->dir}/link-target", "{$root}/GeoLite2-Country-CSV.zip.raw"));
+		$archive = "{$this->dir}/feed.tar.gz";
+		$retval = 1;
+		$output = array();
+		exec('cd ' . escapeshellarg($this->build) . ' && ' . escapeshellarg(pfb_test_tar()) . ' -czf ' . escapeshellarg($archive)
+			. ' GeoLite2-Country_20260801', $output, $retval);
+		$this->assertSame(0, $retval, 'the fixture archive must be built');
+
+		$result = pfb_geoip_extract_tar_to_share('GeoIP', $archive, escapeshellarg($archive), $retval);
+
+		$this->assertFalse($result->success, 'an archive holding a link member must not publish');
+		$this->assertSame(0, $retval, 'tar itself succeeded; the refusal came from the publication');
+		$this->assertSame($before, $this->layout($this->share), 'the share must hold exactly what it held before');
+	}
+
+	/** @return array<string,array{0:callable(string):void}> */
+	public static function nonPlainStagedEntries(): array
+	{
+		return array(
+			'dangling link' => array(static function (string $staged): void {
+				symlink('/nonexistent/pfb-target', "{$staged}/dangling");
+			}),
+			'link to a file' => array(static function (string $staged): void {
+				file_put_contents("{$staged}/real.txt", "real\n");
+				symlink('real.txt', "{$staged}/alias.txt");
+			}),
+			'link to a directory' => array(static function (string $staged): void {
+				mkdir("{$staged}/sub", 0755);
+				symlink('sub', "{$staged}/subalias");
+			}),
+			'link nested in a directory' => array(static function (string $staged): void {
+				mkdir("{$staged}/sub/deeper", 0755, TRUE);
+				symlink('/nonexistent/pfb-target', "{$staged}/sub/deeper/link");
+			}),
+			'named pipe' => array(static function (string $staged): void {
+				posix_mkfifo("{$staged}/pipe", 0644);
+			}),
+		);
+	}
+
+	/**
+	 * Scenario: the merge publisher is handed a staged tree with a non-plain entry.
+	 *   Given  a GeoIP share already in service
+	 *   And    a staged tree with a good file plus a link or a named pipe
+	 *   When   the tree is published
+	 *   Then   the whole publication is refused, the share is unchanged, and the
+	 *          stage directory is gone.
+	 *
+	 * @param callable(string):void $addEntry
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('nonPlainStagedEntries')]
+	public function testPublicationRefusesAnEntryThatIsNotAFileOrDirectory(callable $addEntry): void
+	{
+		$this->seedServedShare();
+		$before = $this->layout($this->share);
+
+		$published = pfb_stage_publish_dir_merge($this->share, static function (string $staged) use ($addEntry): int {
+			file_put_contents("{$staged}/GeoLite2-Country.mmdb", "fresh-mmdb\n");
+			$addEntry($staged);
+			return 0;
+		});
+
+		$this->assertFalse($published, 'a staged link or special file must refuse the publication');
+		$this->assertSame($before, $this->layout($this->share),
+			'a refused publication must publish nothing and leave no stage behind');
+	}
+
+	/**
+	 * Scenario: a zip carries a link member.
+	 *   Given  a zip holding a file and a link member
+	 *   When   the zip arm's extraction command runs inside the merge publisher
+	 *   Then   the publication is refused and the share is unchanged.
+	 */
+	public function testAZipLinkMemberIsNotPublishedIntoTheShare(): void
+	{
+		$this->seedServedShare();
+		$before = $this->layout($this->share);
+		$archive = "{$this->dir}/feed.zip";
+		$zip = new ZipArchive();
+		$this->assertTrue($zip->open($archive, ZipArchive::CREATE) === TRUE);
+		$this->assertTrue($zip->addFromString('GeoLite2-Country-CSV_20260801/GeoLite2-Country-Locations-en.csv', "csv\n"));
+		$this->assertTrue($zip->addFromString('GeoLite2-Country-CSV_20260801/link.csv', "{$this->dir}/link-target"));
+		$this->assertTrue($zip->setExternalAttributesName('GeoLite2-Country-CSV_20260801/link.csv',
+			ZipArchive::OPSYS_UNIX, 0120777 << 16));
+		$this->assertTrue($zip->close());
+
+		$published = pfb_stage_publish_dir_merge($this->share,
+			function (string $staged) use ($archive, &$extractStatus): int {
+				$output = array();
+				$extractStatus = 1;
+				exec($this->extractCmd($archive, $staged, 2), $output, $extractStatus);
+				return $extractStatus;
+			});
+
+		$this->assertSame(0, $extractStatus, 'the zip extracted cleanly; the refusal came from the publication');
+		$this->assertFalse($published, 'a zip link member must refuse the publication');
+		$this->assertSame($before, $this->layout($this->share));
+	}
+
+	/**
+	 * Scenario: a GeoIP archive holds a directory member.
+	 *   Given  a GeoIP share already in service
+	 *   And    a gzip archive with a file inside a subdirectory
+	 *   When   it extracts through the GeoIP tar branch
+	 *   Then   the download fails, the share is unchanged and no stage is left.
+	 */
+	public function testADirectoryMemberInAGeoipArchiveIsNotPublished(): void
+	{
+		$this->skipUnlessTarRunsTheShippedExtractionFlags();
+		$this->seedServedShare();
+		$before = $this->layout($this->share);
+		$archive = $this->buildArchive(array(
+			'GeoLite2-Country.mmdb' => "fresh-mmdb\n",
+			'nested/inner.csv' => "inner\n",
+		));
+		$retval = pfb_download_initial_retval();
+
+		$result = pfb_geoip_extract_tar_to_share('GeoIP', $archive, escapeshellarg($archive), $retval);
+
+		$this->assertFalse($result->success, 'a directory member must refuse the GeoIP publication');
+		$this->assertSame($before, $this->layout($this->share));
+	}
+
+	/** A flat archive still publishes, so the directory refusal is not a blanket refusal. */
+	public function testAFlatGeoipArchiveStillPublishes(): void
+	{
+		$this->skipUnlessTarRunsTheShippedExtractionFlags();
+		$this->seedServedShare();
+		$archive = $this->buildArchive(array(
+			'GeoLite2-Country.mmdb' => "fresh-mmdb\n",
+			'COPYRIGHT.txt' => "fresh-copyright\n",
+		));
+		$retval = pfb_download_initial_retval();
+
+		$result = pfb_geoip_extract_tar_to_share('GeoIP', $archive, escapeshellarg($archive), $retval);
+
+		$this->assertTrue($result->success);
+		$this->assertSame("fresh-mmdb\n", file_get_contents("{$this->share}/GeoLite2-Country.mmdb"));
+	}
+
+	/** The merge publisher's default keeps publishing a directory member; only the GeoIP arms refuse it. */
+	public function testTheMergePublisherPublishesADirectoryMemberByDefault(): void
+	{
+		$this->seedServedShare();
+
+		$published = pfb_stage_publish_dir_merge($this->share, static function (string $staged): int {
+			mkdir("{$staged}/fresh", 0755);
+			file_put_contents("{$staged}/fresh/one.txt", "one\n");
+			return 0;
+		});
+
+		$this->assertTrue($published);
+		$this->assertSame("one\n", file_get_contents("{$this->share}/fresh/one.txt"));
+	}
+
+	/**
+	 * Scenario: a staged subdirectory the walk cannot read.
+	 *   Given  a staged tree holding a subdirectory with no permissions
+	 *   When   the tree is published
+	 *   Then   the publication is refused and nothing from it reaches the share.
+	 */
+	public function testPublicationRefusesAStagedTreeItCannotWalk(): void
+	{
+		if (posix_getuid() === 0) {
+			$this->markTestSkipped('root reads any directory, so the walk cannot fail');
+		}
+		$this->seedServedShare();
+		$served = static fn (array $names): array => array_values(array_filter($names, static fn (string $n): bool => $n[0] !== '.'));
+		$top = $served($this->entries($this->share));
+
+		$published = pfb_stage_publish_dir_merge($this->share, static function (string $staged): int {
+			file_put_contents("{$staged}/fresh.mmdb", "fresh-mmdb\n");
+			mkdir("{$staged}/closed", 0755);
+			file_put_contents("{$staged}/closed/inner.csv", "inner\n");
+			chmod("{$staged}/closed", 0000);
+			return 0;
+		}, TRUE);
+
+		$this->assertFalse($published, 'a tree that cannot be walked must be refused');
+		$this->assertFileDoesNotExist("{$this->share}/fresh.mmdb");
+		$this->assertFileDoesNotExist("{$this->share}/closed");
+		$this->assertSame($top, $served($this->entries($this->share)), 'the served top-level entries must be unchanged');
+	}
+
 	private function functionBody(string $name): string
 	{
 		$this->assertTrue(function_exists($name), "{$name}() must exist");

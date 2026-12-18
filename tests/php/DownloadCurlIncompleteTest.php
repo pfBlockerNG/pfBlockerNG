@@ -385,4 +385,23 @@ PHP;
 		$this->assertSame(2, $this->requestCount('/flaky'));
 		$this->assertSame(self::FULL_BODY, rtrim((string) @file_get_contents("{$this->workdir}/feed.orig"), "\n"));
 	}
+
+	/**
+	 * Scenario: a link already sits at the scratch path of the fetch.
+	 *   Given  a link at {feed}.raw pointing at a path outside the work directory
+	 *   When   the feed is fetched over cURL
+	 *   Then   the fetch succeeds, the link target is never created, and the
+	 *          scratch path no longer holds the link.
+	 */
+	public function testAnExistingLinkAtTheScratchPathIsReplacedNotWrittenThrough(): void
+	{
+		$outside = "{$this->workdir}/outside-target";
+		$this->assertTrue(symlink($outside, "{$this->workdir}/feed.raw"));
+
+		$result = $this->fetch('/full');
+
+		$this->assertFileDoesNotExist($outside, 'the fetch must not write through a link at its scratch path');
+		$this->assertFalse(is_link("{$this->workdir}/feed.raw"), 'the scratch path must no longer hold the link');
+		$this->assertTrue($result->success, 'a complete body must download; log was: ' . $this->logText());
+	}
 }
