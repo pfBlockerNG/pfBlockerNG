@@ -136,7 +136,10 @@ function pfb_update_check($header, $list_url, $pfbfolder, $pfborig, $pflex, $for
 			// ADR-42: local-file change detection delegated to pfb_local_feed_changed()
 			// (pfblockerng.inc) -- content-hash (xxh128) gate, mtime removed; pinned by
 			// FeedChangeHashHelpersTest.
-			$pfb['cron_update'] = pfb_local_feed_changed($list_download, $local_file);
+			// A pending '.update' marker means the last build of this feed did not finish: the stored copy is
+			// the very bytes of the source, so the hash alone would call it unchanged for good.
+			$pfb['cron_update'] = pfb_local_feed_changed($list_download, $local_file) ||
+			    file_exists("{$pfbfolder}/{$header}.update");
 			if (!$pfb['cron_update']) {
 				$log = pfb_log_status_line($header, '( local feed unchanged )', 'Update not required') . "\n";
 				pfb_logger("{$log}", 1);

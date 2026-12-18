@@ -51,6 +51,29 @@ final class ScheduledFeedOutcomeTest extends TestCase
 		@unlink($source);
 	}
 
+	public function testALocalFeedWhoseBuildFailedIsUpdatedAgainByTheNextCheck(): void
+	{
+		@mkdir($GLOBALS['pfb']['dbdir'], 0755, TRUE);
+		$source = $GLOBALS['pfb']['dbdir'] . '/scheduled-retry-source-' . getmypid() . '.txt';
+		$orig = $this->dir . '/feed.orig';
+		$folder = $this->dir . '/folder';
+		mkdir($folder, 0755, TRUE);
+		file_put_contents($source, "1.2.3.4\n");
+		file_put_contents($orig, "1.2.3.4\n");
+		touch($folder . '/feed.txt');
+
+		// The build of this feed failed: the copy of the source is the same bytes, but the list is not built.
+		pfb_dnsbl_build_failed_retry($folder, 'feed', $orig);
+		$GLOBALS['pfb']['update_cron'] = FALSE;
+		$result = pfb_update_check('feed', $source, $folder, $this->dir, FALSE, '', '_v4');
+
+		$this->assertSame('success', $result?->value);
+		$this->assertTrue($GLOBALS['pfb']['cron_update'], 'the stored copy matches its source, yet the build failed');
+		$this->assertTrue($GLOBALS['pfb']['update_cron'], 'the next scheduled check must run the update again');
+		$this->assertFileExists($folder . '/feed.update');
+		@unlink($source);
+	}
+
 	public function testSkipFeedCapReturnsRetryCapTerminal(): void
 	{
 		$header = 'capped';

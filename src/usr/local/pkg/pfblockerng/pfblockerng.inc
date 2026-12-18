@@ -1524,9 +1524,14 @@ function pfb_ensure_trailing_newline(string $path): bool {
  *                 downstream-skip gate).
  *   normalized -- TRUE iff path points at a usable .norm.
  *
- * @return array{path:string, changed:bool, normalized:bool}
+ * Any older source-digest record is dropped as soon as the source no longer matches it, and by
+ * pfb_dnsbl_build_failed_retry() when a build fails, so an unchanged source still rebuilds on the next pass. With
+ * $defer_record the new digest is NOT recorded here; the caller records it with pfb_feed_normalize_commit()
+ * after the parsed list is staged.
+ *
+ * @return array{path:string, changed:bool, normalized:bool, orig_path?:string, src_digest?:string}
  */
-function pfb_feed_normalize(string $orig_path, ?string $interpreter = NULL): array {
+function pfb_feed_normalize(string $orig_path, ?string $interpreter = NULL, bool $defer_record = FALSE): array {
 	$fallback = array('path' => $orig_path, 'changed' => TRUE, 'normalized' => FALSE);
 	if (!str_ends_with($orig_path, '.orig') || !file_exists($orig_path)) {
 		return $fallback;
@@ -1550,6 +1555,12 @@ function pfb_feed_normalize(string $orig_path, ?string $interpreter = NULL): arr
 	$prev_digest  = file_exists($norm_path) ? pfb_content_hash($norm_path, TRUE) : FALSE;
 	$had_baseline = ($sidecar['algo'] === 'xxh128' && $prev_digest !== FALSE);
 
+	// The record belongs to the source it was taken from. Drop it now: every way out below that
+	// does not record the new digest (a failed pass, a pass killed before the caller commits)
+	// then leaves no baseline, so a feed that later returns to its older bytes reads as changed.
+	@unlink("{$src_base}.xxhash128");
+	@unlink("{$src_base}.md5");
+
 	// Exclusive-create the tmp IN the target directory: tempnam() silently
 	// falls back to the system tmp dir when the target is unwritable, and a
 	// cross-filesystem rename() is not atomic (or fails outright).
@@ -1572,13 +1583,35 @@ function pfb_feed_normalize(string $orig_path, ?string $interpreter = NULL): arr
 		@unlink($tmp);
 		return $fallback;
 	}
-	@file_put_contents("{$src_base}.xxhash128", $src_digest, LOCK_EX);
+	if (!$defer_record) {
+		@file_put_contents("{$src_base}.xxhash128", $src_digest, LOCK_EX);
+	}
 
 	return array(
 		'path'       => $norm_path,
 		'changed'    => !($had_baseline && $new_digest === $prev_digest),
 		'normalized' => TRUE,
+		'orig_path'  => $orig_path,
+		'src_digest' => $src_digest,
 	);
+}
+
+/**
+ * Record the source digest of a pfb_feed_normalize($orig, NULL, TRUE) result,
+ * once the caller has staged the list parsed from that .norm. Until then a pass
+ * killed in between (out of memory during the parse) leaves no record, so the
+ * next pass parses the feed again instead of reading it as unchanged. A result
+ * without a usable .norm records nothing.
+ *
+ * @param array<string, mixed> $norm
+ */
+function pfb_feed_normalize_commit(array $norm): void {
+	if (empty($norm['normalized']) || !isset($norm['orig_path'], $norm['src_digest']) ||
+	    !str_ends_with((string) $norm['orig_path'], '.orig')) {
+		return;
+	}
+	$base = substr((string) $norm['orig_path'], 0, -strlen('.orig'));
+	@file_put_contents("{$base}.norm.src.xxhash128", (string) $norm['src_digest'], LOCK_EX);
 }
 
 
@@ -2710,6 +2743,67 @@ function pfb_dnsblip_finalize(string $dnsblip, string $fp, bool $built, string $
 // bookkeeping as current. Same rule as pfb_prefetch_pattern_file_write_ok().
 function pfb_dnsbl_concat_write_ok($written, string $line): bool {
 	return $written !== FALSE && $written === strlen($line);
+}
+
+// Save the IPs a domain feed carried to its _v4.ip / _v6.ip files, or remove the previous file of a
+// family that carried none. A build that did not finish ($parse_ok FALSE) touches nothing. Both
+// families are staged first and renamed into place only when both staged whole, so a short write
+// (a full disk) leaves the last good files exactly as they were. FALSE: the caller keeps the list.
+function pfb_dnsbl_save_feed_ips(bool $parse_ok, string $base, array $v4, array $v6): bool {
+	if (!$parse_ok) {
+		return FALSE;
+	}
+	$staged = array();
+	foreach (array("{$base}_v4.ip" => $v4, "{$base}_v6.ip" => $v6) as $path => $ips) {
+		if (empty($ips)) {
+			continue;
+		}
+		$data = implode("\n", array_unique($ips)) . "\n";
+		if (!pfb_dnsbl_concat_write_ok(@file_put_contents("{$path}.new", $data, LOCK_EX), $data)) {
+			@unlink("{$path}.new");
+			foreach ($staged as $tmp) {
+				@unlink($tmp);
+			}
+			return FALSE;
+		}
+		$staged[$path] = "{$path}.new";
+	}
+	foreach ($staged as $path => $tmp) {
+		if (!@rename($tmp, $path)) {
+			foreach ($staged as $left) {
+				@unlink($left);
+			}
+			return FALSE;
+		}
+	}
+	// Every staged file is in place: the family that carried no IPs loses its previous file.
+	foreach (array("{$base}_v4.ip", "{$base}_v6.ip") as $path) {
+		if (!isset($staged[$path])) {
+			unlink_if_exists($path);
+		}
+	}
+	return TRUE;
+}
+
+// A DNSBL build that did not finish (a file that would not open, a full disk) keeps the last
+// good list and asks for the rebuild: the '.update' marker stays (the next scheduled check reads it,
+// see pfb_update_check()), and the downloaded copy loses its hash and validators, so a conditional
+// fetch cannot answer "unchanged". The copy itself stays: a pass that cannot download keeps serving it.
+function pfb_dnsbl_build_failed_retry(string $folder, string $header, string $orig_path, bool $hold = FALSE): void {
+	unlink_if_exists("{$folder}/{$header}.bk");
+	if (!$hold) {	// a Hold feed downloads once and never again: the marker would send it to the network
+		@touch("{$folder}/{$header}.update");
+	}
+	foreach (array('.xxhash128', '.md5', '.etag', '.lastmod') as $sfx) {
+		@unlink("{$orig_path}{$sfx}");
+	}
+	// the source-digest record too: an unchanged source (Reload) would otherwise read "unchanged" and clear .update
+	if (str_ends_with($orig_path, '.orig')) {
+		$src_base = substr($orig_path, 0, -strlen('.orig')) . '.norm.src';
+		@unlink("{$src_base}.xxhash128");
+		@unlink("{$src_base}.md5");
+	}
+	pfb_logger("\n[ {$header} ] The list could not be written whole -- the last good list stays" . ($hold ? " (Hold: no retry)" : " and the next update retries") . "\n", 2);
 }
 
 // issue #1097: fwrite(FALSE)/fclose(FALSE) throw TypeError on PHP 8 ('@' only

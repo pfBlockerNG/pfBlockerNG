@@ -2556,7 +2556,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// (raw .orig on normalize failure). A fresh download whose NORMALIZED
 								// content is byte-identical to the previous pass reuses the staged
 								// '.txt' the same way the verbatim-reuse branch does.
-								$pfb_norm = pfb_feed_normalize("{$file_dwn}.orig");
+								$pfb_norm = pfb_feed_normalize("{$file_dwn}.orig", NULL, TRUE);
 								if (pfb_dnsbl_norm_reuse_skip($downloaded_fresh, (bool) $custom, $orig_content_stale,
 								    $pfb_norm['changed'], file_exists("{$pfbfolder}/{$header}.txt"), $staging_current_generation,
 								    $pfb_dnsbl_user_script)) {
@@ -2569,9 +2569,21 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 										$mode, $filter_top1m);
 									$alias_cnt		= pfb_dnsbl_alias_count_norm_skip("{$pfbfolder}/{$header}.txt", $alias_cnt);
 									unlink_if_exists("{$pfbfolder}/{$header}.update");
+									// The staged list already matches this normalization: restore the record the
+									// deferred call dropped, so the next download of the same bytes is not parsed again.
+									pfb_feed_normalize_commit($pfb_norm);
 									continue;
 								}
 
+								// The row's last known-good list stays live (manifest row and alias count) when a
+								// pre-script or the build fails.
+								$pfb_serve_last_good = static function () use (&$lists_dnsbl_all, &$pfb_py_feeds, &$alias_cnt,
+								    $row, $header, $alias, $logging_type, $custom, $mode, $filter_top1m, $pfbfolder): void {
+								    $lists_dnsbl_all[] = "{$row['header']}.txt";
+								    $pfb_py_feeds[] = pfb_feed_manifest_row(
+								        $header, $alias, $logging_type, $custom ? 'user' : 'feed', $mode, $filter_top1m);
+								    $alias_cnt = pfb_dnsbl_alias_count_script_failure("{$pfbfolder}/{$header}.txt", $alias_cnt);
+								};
 								// issue #1926: DNSBL pre-script runs on a staged copy of the
 								// normalized output (#1925 shape); a failed transform keeps the
 								// last known-good staging and the '.update' marker for retry.
@@ -2589,14 +2601,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 										pfb_dnsbl_script_failure_continue($alias,
 										    "[ {$alias} - {$header} ] Pre-script FAIL - serving last known-good",
 										    $pfb['dbdir'], "{$pfbfolder}/{$header}.update", $pfb_script_state,
-										    $staging_current_generation, "{$pfbfolder}/{$header}.txt",
-										    static function () use (&$lists_dnsbl_all, &$pfb_py_feeds, &$alias_cnt,
-										        $row, $header, $alias, $logging_type, $custom, $mode, $filter_top1m, $pfbfolder): void {
-										        $lists_dnsbl_all[] = "{$row['header']}.txt";
-										        $pfb_py_feeds[] = pfb_feed_manifest_row(
-										            $header, $alias, $logging_type, $custom ? 'user' : 'feed', $mode, $filter_top1m);
-										        $alias_cnt = pfb_dnsbl_alias_count_script_failure("{$pfbfolder}/{$header}.txt", $alias_cnt);
-										    });
+										    $staging_current_generation, "{$pfbfolder}/{$header}.txt", $pfb_serve_last_good);
 										continue;
 									}
 									$pfb_parse_path = $pfb_pre['path'];
@@ -2614,8 +2619,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								$abp_feed = $custom ? pfb_dnsbl_feed_has_abp_header($pfb_parse_path) : pfb_dnsbl_feed_is_abp($pfb_parse_path);
 
 								// Parse downloaded file for Domain names
+								$pfb_parse_ok = FALSE;	// both files opened and every row written
 								if (($fhandle = @fopen($pfb_parse_path, 'r')) !== FALSE) {
 									if (($dhandle = @fopen("{$pfbfolder}/{$header}.bk", 'w')) !== FALSE) {
+										$pfb_parse_ok = TRUE;
 										while (($line = @fgets($fhandle)) !== FALSE) {
 
 											// issue #1004: incremented every iteration, regardless of outcome
@@ -2676,7 +2683,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 											// skipped).
 											if (pfb_dnsbl_is_abp_rule_line($line)) {
 												$domain_data = pfb_dnsbl_ndjson_emit_row(PfbDnsblRowKind::Abp, $line);
-												@fwrite($dhandle, $domain_data);
+												if (!pfb_dnsbl_concat_write_ok(@fwrite($dhandle, $domain_data), $domain_data)) {
+													$pfb_parse_ok = FALSE;
+													break;
+												}
 												continue;
 											}
 
@@ -2689,7 +2699,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 												}
 												if ($abp_kept[0] === PfbDnsblRowKind::Abp) {
 													$domain_data = pfb_dnsbl_ndjson_emit_row(...$abp_kept);
-													@fwrite($dhandle, $domain_data);
+													if (!pfb_dnsbl_concat_write_ok(@fwrite($dhandle, $domain_data), $domain_data)) {
+														$pfb_parse_ok = FALSE;
+														break;
+													}
 													continue;
 												}
 												$line = $abp_kept[1];
@@ -2886,7 +2899,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 											// For DNSBL python, save domain and Logging type
 											$domain_data = pfb_dnsbl_ndjson_emit_row(PfbDnsblRowKind::Domain, strtolower($line));
-											@fwrite($dhandle, $domain_data);
+											if (!pfb_dnsbl_concat_write_ok(@fwrite($dhandle, $domain_data), $domain_data)) {
+												$pfb_parse_ok = FALSE;
+												break;
+											}
 										}
 									}
 									if ($dhandle) {
@@ -2910,6 +2926,29 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// when none -- lenient never increments the counter).
 								pfb_dnsbl_scheme_skip_warn($pfb_scheme_skipped, $header);
 
+								// Save any IPs found in domain feed (the previous files go when it carried none).
+								// A build that did not finish touches neither file, and a short write fails it.
+								$pfb_parse_ok = pfb_dnsbl_save_feed_ips($pfb_parse_ok, "{$pfbfolder}/{$header}", $domain_data_ip, $domain_data_ip6);
+								if ($pfb_parse_ok) {
+									// issue #1261: display/log-gate only -- NULL (read failure) -> 0.
+									if (!empty($domain_data_ip)) {
+										$ip_decision = pfb_dnsbl_ipv4_count_decision("{$pfbfolder}/{$header}_v4.ip");
+										$ip_cnt = $ip_decision['count'];
+									}
+									if (!empty($domain_data_ip6)) {
+										$ip6_decision = pfb_dnsbl_ipv6_count_decision("{$pfbfolder}/{$header}_v6.ip");
+										$ip_cnt6 = $ip6_decision['count'];
+									}
+								}
+								else {
+									// The list is not built whole: keep the last good one, serve it, and retry next pass.
+									pfb_dnsbl_build_failed_retry($pfbfolder, $header, "{$file_dwn}.orig", $row['state'] == 'Hold');
+									if ($staging_current_generation && is_file("{$pfbfolder}/{$header}.txt")) {
+										$pfb_serve_last_good();
+									}
+									continue;
+								}
+
 								// issue #1926: DNSBL post-script runs on a throwaway copy of the
 								// download — nothing downstream re-parses it (same observable as
 								// the IP loop, which discards post-script edits via restore).
@@ -2932,32 +2971,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 								if (isset($csvline)) {
 									unset($csvline);
-								}
-
-								// Remove duplicates and save any IPs found in domain feed
-								if (!empty($domain_data_ip)) {
-									$domain_data_ip = implode("\n", array_unique($domain_data_ip)) . "\n";
-									@file_put_contents("{$pfbfolder}/{$header}_v4.ip", $domain_data_ip, LOCK_EX);
-									// issue #1261: display/log-gate only -- NULL (read failure) -> 0.
-									$ip_decision = pfb_dnsbl_ipv4_count_decision("{$pfbfolder}/{$header}_v4.ip");
-									$ip_cnt = $ip_decision['count'];
-								}
-								else {
-									// Remove previous IP feed
-									unlink_if_exists("{$pfbfolder}/{$header}_v4.ip");
-								}
-
-								// Remove duplicates and save any IPv6 IPs found in domain feed
-								if (!empty($domain_data_ip6)) {
-									$domain_data_ip6 = implode("\n", array_unique($domain_data_ip6)) . "\n";
-									@file_put_contents("{$pfbfolder}/{$header}_v6.ip", $domain_data_ip6, LOCK_EX);
-									// issue #1261: display/log-gate only -- NULL (read failure) -> 0.
-									$ip6_decision = pfb_dnsbl_ipv6_count_decision("{$pfbfolder}/{$header}_v6.ip");
-									$ip_cnt6 = $ip6_decision['count'];
-								}
-								else {
-									// Remove previous IPv6 feed
-									unlink_if_exists("{$pfbfolder}/{$header}_v6.ip");
 								}
 
 								// Validate feed with Unbound-checkconf
@@ -3006,6 +3019,17 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// If parse error found, use previously downloaded file if available
 
 
+								// Rename newly downloaded file to final location. Nothing of this feed is published until the
+								// list is in place: a rename that fails keeps the last good list and retries next pass.
+								if (file_exists("{$pfbfolder}/{$header}.bk") &&
+								    !@rename("{$pfbfolder}/{$header}.bk", "{$pfbfolder}/{$header}.txt")) {
+									pfb_dnsbl_build_failed_retry($pfbfolder, $header, "{$file_dwn}.orig", $row['state'] == 'Hold');
+									if ($staging_current_generation && is_file("{$pfbfolder}/{$header}.txt")) {
+										$pfb_serve_last_good();
+									}
+									continue;
+								}
+
 								// Save DNSBL feed info for next steps
 								$pfb['domain_update']	= $pfb['aliasupdate'] = $pfb['summary'] = TRUE;
 								$lists_dnsbl_all[]	= "{$row['header']}.txt";
@@ -3016,15 +3040,15 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									$custom ? 'user' : 'feed',
 									$mode, $filter_top1m);
 
-								// Rename newly downloaded file to final location
-								if (file_exists("{$pfbfolder}/{$header}.bk")) {
-									@rename("{$pfbfolder}/{$header}.bk", "{$pfbfolder}/{$header}.txt");
-								}
 
 								// Create empty placeholder file
 								if (!file_exists("{$pfbfolder}/{$header}.txt")) {
 									touch("{$pfbfolder}/{$header}.txt");
 								}
+
+								// The list parsed from this normalization is staged: record its
+								// source digest only now, so a pass killed or failed earlier parses again.
+								pfb_feed_normalize_commit($pfb_norm);
 
 								// issue #1162/#1261: pfb_count_lines() returns NULL on a read
 								// failure -- 0 preserves the exec()-era fallback.

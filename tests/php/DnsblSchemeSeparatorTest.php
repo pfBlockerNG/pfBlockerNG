@@ -44,7 +44,7 @@ final class DnsblSchemeSeparatorTest extends TestCase
 			throw new RuntimeException('test bootstrap: failed to read pfblockerng_apply.inc');
 		}
 		if (!preg_match(
-			'/(\t+\$line = pfb_dnsbl_scrub_line\(\$line\);\n.*?\$lite = FALSE;\n.*?@fwrite\(\$dhandle, \$domain_data\);)/s',
+			'/(\t+\$line = pfb_dnsbl_scrub_line\(\$line\);\n.*?\$lite = FALSE;\n.*?@fwrite\(\$dhandle, \$domain_data\)[^\n]*\n[^\n]*\n[^\n]*\n\t+\})/s',
 			$src,
 			$m
 		)) {
