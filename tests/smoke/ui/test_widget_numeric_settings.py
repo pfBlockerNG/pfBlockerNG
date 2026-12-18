@@ -41,7 +41,10 @@ def test_widget_save_stores_canonical_integer_and_keeps_old_value_on_junk(
     Then the stored ``widget-maxheight`` is ``500`` and ``widget-maxfails`` is ``7``,
 
     When ``pfb_maxheight`` is then posted as ``0.0`` (and once as an array),
-    Then the stored value is still ``500`` and no php_error.log diagnostic was logged.
+    Then the stored value is still ``500``,
+
+    When ``pfb_maxfails`` is then posted as ``0.0`` (and once as an array),
+    Then the stored value is still ``7`` and no php_error.log diagnostic was logged.
     """
     before = helpers.config_get_state(smoke_vm, MAXHEIGHT_PATH)
     before_fails = helpers.config_get_state(smoke_vm, MAXFAILS_PATH)
@@ -80,6 +83,14 @@ def test_widget_save_stores_canonical_integer_and_keeps_old_value_on_junk(
         save(**{"pfb_maxheight[]": "5"})
         stored = helpers.config_get(smoke_vm, MAXHEIGHT_PATH)
         assert stored == "500", f"array input replaced the stored value with {stored!r} (expected '500')"
+
+        save(pfb_maxfails="0.0")
+        stored = helpers.config_get(smoke_vm, MAXFAILS_PATH)
+        assert stored == "7", f"non-integer maxfails replaced the stored value with {stored!r} (expected '7')"
+
+        save(**{"pfb_maxfails[]": "5"})
+        stored = helpers.config_get(smoke_vm, MAXFAILS_PATH)
+        assert stored == "7", f"array maxfails replaced the stored value with {stored!r} (expected '7')"
         guard.assert_no_growth()
     finally:
         helpers.config_restore_state(smoke_vm, MAXHEIGHT_PATH, before)
