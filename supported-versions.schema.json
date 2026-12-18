@@ -7,6 +7,17 @@
     "versions"
   ],
   "properties": {
+    "last_line": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[0-9]+\\.[0-9]+$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[0-9]+\\.[0-9]+$"
+      },
+      "description": "The last release line (X.Y) that supports a version, keyed by pfsense_version (issue #4840)."
+    },
     "versions": {
       "type": "array",
       "items": {
