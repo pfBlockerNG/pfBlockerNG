@@ -326,6 +326,34 @@ def test_dnsbl_alias_bad_name_rejected_leaves_config_unchanged(
         _del_rowid(vm, CFG_DNSBL, rowid)
 
 
+def test_dnsbl_foreign_row_field_rejected_leaves_config_unchanged(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """A dashed field the form never renders aborts the save; nothing is stored.
+
+    Transition: seed a known-good alias, then POST the same alias with an extra
+    ``notes-0`` field and a different description. The page names the field, and
+    neither the description nor the extra column reaches config.xml.
+    """
+    vm = smoke_vm
+    rowid = _free_rowid(vm, CFG_DNSBL)
+    base = f"{CFG_DNSBL}/{rowid}"
+    try:
+        _post_form(webui, _dnsbl_payload(rowid, "smokecatrow"))
+        assert helpers.config_get(vm, f"{base}/description") == "smoke category-edit"
+
+        _post_form(
+            webui,
+            _dnsbl_payload(rowid, "smokecatrow", description="changed", **{"notes-0": "x"}),
+            expect_rejection="Invalid field submitted: notes-0",
+        )
+        assert helpers.config_get(vm, f"{base}/description") == "smoke category-edit", "a rejected save changed config"
+        assert helpers.config_get(vm, f"{base}/row/0/notes") == "", "the foreign column was stored"
+    finally:
+        _del_rowid(vm, CFG_DNSBL, rowid)
+
+
 def test_dnsbl_disabled_row_reserved_header_rejected_leaves_config_unchanged(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
