@@ -982,16 +982,45 @@ def teardown_geoip_dataset(vm: SmokeVM, *, timeout: float = 60.0) -> None:
 
 
 def await_pfb_dns_settings(vm: SmokeVM, *, timeout: float = 60.0) -> None:
-    """Tell Core the settings changed, as a page save does, and return once no Update runs and one has finished.
+    """Tell Core the settings changed, as a page save does, and return once pfB-DNS serves them (issue #4842).
 
-    Core hosts pfB-DNS (#4303) and keeps no settings file for it. ``SettingsChanged`` answers at once; Core's worker
-    hands the settings to pfB-DNS later, and nothing here waits for that. The settings the DNSBL snapshot is built
-    with (the regex cap, TLD Wildcard, TLD Allow) reach pfB-DNS only with the next Update's snapshot, which Core loads
-    before ``GetUpdate`` stops reporting that Update running (:func:`wait_pfb_dns_swap` with no ``since``). A caller
-    that needs a setting pfB-DNS takes at once must wait for an answer that shows it.
+    ``SettingsChanged`` answers at once and names a reconfigure generation; ``GetDNSStatus`` reports that generation
+    once pfB-DNS serves the listeners and the DNSBL settings of the notice. Another Core instance read the saved
+    settings at its start, so it only has to serve. Raises when pfB-DNS stopped or failed to start for the notice, when
+    Core named no generation, and as ``stuck/environment`` once ``timeout`` is spent.
+
+    The generation covers no DNSBL snapshot, nor the settings a snapshot is built with (the regex cap, TLD Wildcard, TLD
+    Allow), which reach pfB-DNS with an Update's: :func:`await_pfb_dns_snapshot`.
     """
-    tell_core_the_settings_changed(vm)
-    wait_pfb_dns_swap(vm, since=None, timeout=timeout)
+    generation, instance = tell_core_the_settings_changed(vm)
+    if generation is None:
+        raise RuntimeError("SettingsChanged named no pfB-DNS generation: Core does not host pfB-DNS")
+    deadline = time.monotonic() + timeout
+    while True:
+        status = dns_status(vm)
+        if status is not None:
+            outcome, told = status["outcome"], status["instance"] == instance
+            if outcome["state"] == "serving" and (not told or status["generation"] >= generation):
+                return
+            if told and outcome["state"] in ("stopped", "failed") and outcome["generation"] >= generation:
+                raise RuntimeError(f"pfB-DNS does not serve the settings of generation {generation}: {outcome}")
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"stuck/environment: pfB-DNS did not serve the settings of generation {generation} "
+                f"(instance {instance}) within {timeout:.0f}s; last GetDNSStatus: {status}"
+            )
+        time.sleep(0.5)
+
+
+def await_pfb_dns_snapshot(vm: SmokeVM) -> None:
+    """Return once pfB-DNS has loaded the DNSBL snapshot of the Update that ended before this call.
+
+    Core's worker takes that load before a notice sent now, or together with it, and then loads after it applied the
+    notice. It takes a second notice only once the load is done. This does not cover an Update that ends while
+    pfB-DNS is starting, as the load is then queued again.
+    """
+    await_pfb_dns_settings(vm)
+    await_pfb_dns_settings(vm)
 
 
 # pfb_unbound.py loads SafeSearch redirect entries from this chroot-relative CSV
@@ -1400,12 +1429,24 @@ def apply_update(vm: SmokeVM, *, watchdog: float = 600.0) -> None:
     core_update(vm, "apply", watchdog=watchdog)
 
 
-def tell_core_the_settings_changed(vm: SmokeVM) -> None:
-    """A page save's notice, run by hand: Core reads config.xml again (feed groups and schedule included)."""
-    pre = "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\npfb_global();"
-    reason = _php_read_scalar(vm, pre, "var_export(pfb_core_settings_changed(NULL, TRUE), TRUE)")
-    if reason != "NULL":
-        raise RuntimeError(f"Core was not told that the settings changed: {reason}")
+def tell_core_the_settings_changed(vm: SmokeVM) -> tuple[int | None, str | None]:
+    """A page save's notice, run by hand: Core reads config.xml again (feed groups and schedule included).
+
+    Returns the pfB-DNS reconfigure generation the notice started and the Core instance it belongs to
+    (:func:`await_pfb_dns_settings`), ``None`` both when Core names none.
+    """
+    pre = (
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\npfb_global();\n"
+        "$reason = pfb_core_settings_changed(NULL, TRUE, $generation, $instance);"
+    )
+    told = json.loads(
+        _php_read_scalar(
+            vm, pre, "json_encode(array('reason' => $reason, 'generation' => $generation, 'instance' => $instance))"
+        )
+    )
+    if told["reason"] is not None:
+        raise RuntimeError(f"Core was not told that the settings changed: {told['reason']}")
+    return told["generation"], told["instance"]
 
 
 @contextlib.contextmanager

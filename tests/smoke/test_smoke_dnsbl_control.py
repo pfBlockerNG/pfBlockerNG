@@ -75,8 +75,8 @@ def control_vm(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[tuple[SmokeVM,
     h.inject(smoke_vm, spec)
     h.reload(smoke_vm, "update")
 
-    # pfB-DNS serves the settings config.xml holds (DNSBL Control on, DNS-TXT path inert).
-    h.await_pfb_dns_settings(smoke_vm)
+    # pfB-DNS serves the settings config.xml holds (DNSBL Control on, DNS-TXT path inert) and the feed the Update added.
+    h.await_pfb_dns_snapshot(smoke_vm)
     h.assert_link_health(client_vm, smoke_vm, control_name=h.unique_domain())
     try:
         yield smoke_vm, blocked

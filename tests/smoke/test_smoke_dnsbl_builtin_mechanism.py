@@ -273,21 +273,11 @@ def _set_global_mechanism(vm: SmokeVM, *, mode: str, mechanism: str, timeout: fl
 
 
 def _save_without_update(vm: SmokeVM, settings: dict[str, str], timeout: float = 60.0) -> None:
-    """Save the DNSBL ``settings``, tell Core as a page save does, and return once pfB-DNS took that save.
-
-    Core answers ``SettingsChanged`` before its worker hands the settings to pfB-DNS, and no Update runs to wait for.
-    The same save puts a fresh name on the noAAAA list, which pfB-DNS applies at once: once its AAAA answer goes empty,
-    pfB-DNS holds every setting of the save.
-    """
-    marker = h.unique_domain("saved")
-    before = h.dns_probe(vm, marker, "AAAA")
-    assert before.records, f"before-state: {marker} AAAA must carry the stub's record, got {before}"
+    """Save the DNSBL ``settings``, tell Core as a page save does, and return once pfB-DNS took them. No Update runs."""
     assignments = "".join(f"$s[{h._php_str(key)}] = {h._php_str(value)};\n" for key, value in settings.items())
     snippet = (
         f"$s = config_get_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, array());\n"
         f"{assignments}"
-        "$s['pfb_noaaaa'] = 'on';\n"
-        f"$s['pfb_noaaaa_list'] = {h._php_str(h._b64_textarea([marker]))};\n"
         f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, $s);\n"
         "write_config('pfBlockerNG smoke: DNSBL settings saved without an Update');\n"
         "echo 'OK';"
@@ -295,8 +285,7 @@ def _save_without_update(vm: SmokeVM, settings: dict[str, str], timeout: float =
     result = h.php_eval(vm, snippet, timeout=timeout)
     if result.returncode != 0 or "OK" not in result.stdout:
         raise RuntimeError(f"_save_without_update failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
-    h.tell_core_the_settings_changed(vm)
-    h.dns_probe_until(vm, marker, lambda a: a.rcode == "NOERROR" and not a.records, "AAAA", timeout=timeout)
+    h.await_pfb_dns_settings(vm)
 
 
 def _tld_label(prefix: str) -> str:

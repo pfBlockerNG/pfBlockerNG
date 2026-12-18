@@ -206,7 +206,7 @@ func freeDNSPort(t *testing.T) int {
 func startDNSCore(t *testing.T, dir string, dns map[string]any, extra ...string) *dnsHost {
 	t.Helper()
 	h := startDNSCoreOff(t, dir, dns, nil, extra...)
-	waitFor(t, func() bool { return strings.Contains(h.stderr.String(), "ready upstream ") })
+	waitFor(t, h.ready) // not the log's "ready upstream", which comes before the status says so (#4525)
 	h.addr = lastListener(t, h.runningCore)
 	return h
 }
