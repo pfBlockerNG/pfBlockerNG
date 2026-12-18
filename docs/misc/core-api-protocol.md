@@ -73,7 +73,7 @@ by its name.
 and connects to the Unix `SOCK_SEQPACKET` socket at the absolute `PATH`, on which the Outpost listens. pfSense does not use it. The
 messages, the jobs and their rules are the same, except for the [listeners](#listeners), which Core then binds itself. On a Linux
 platform with nftables the Outpost is `go/pfb_nft_outpost`, which serves the CrowdSec `tables` operations but `kill` and
-`counters` for now, and the `apply` job, which it carries out on its set files with this API's `GetResources`,
+`counters` for now, the `iphole` job, and the `apply` job, which it carries out on its set files with this API's `GetResources`,
 `GetResourceBody` and `SaveDNSBLStats` ([its flags, the requests it serves and the set-file contract](nft-outpost.md)).
 
 - **Connections:** Core makes one for each request, closes it as soon as the request is sent or answered, and leaves what the request
@@ -1468,7 +1468,11 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   once for each request it queues so. A kept request is carried out after a restart.
 - A punch done once is done: the job exits 0 for an address already out of the table and its alias file, and puts the
   live table back as it was, entry for entry, when it cannot write the alias file. A table with no alias file has only its
-  live table changed. A restore adds the address alone, beside what a punch left of its containing entry; that alias file
+  live table changed. On nftables a table with no set file is left as it is, and a punch whose file cannot be written fails
+  without its own put-back: Core's restore refills the set from the file, at once when no table was punched, else when the
+  unlock ends. Until then the set stays punched while its file holds the address, so a load by the platform blocks it again
+  ([the iphole job](nft-outpost.md#the-iphole-job)).
+  A restore adds the address alone, beside what a punch left of its containing entry; that alias file
   no longer matches the Outpost's cursor, so the next apply of the table fetches the full body and replaces the table. When the punch of some tables fails, the
   others stay unlocked and the unlock stays held until its end; the next Update leaves the address out of the failed ones too.
   When every punch fails, Core has the Outpost put the

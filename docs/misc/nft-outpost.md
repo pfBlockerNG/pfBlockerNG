@@ -3,8 +3,8 @@
 `go/pfb_nft_outpost` is the Outpost of a Linux platform that keeps pfBlockerNG's sets in an nftables table (issue #4765,
 slice 5a of #4739). Core reaches it over the job link [over a socket](core-api-protocol.md#outpost-jobs). It
 replaces each set whole, and it keeps every set's members in a file, from which the platform fills the set whenever it
-loads its own ruleset. It serves the CrowdSec bouncer's `tables` operations and, with `--core-socket`, the `apply` job of
-an Update (issue #4829, slice 5c-2). The set contents are pfBlockerNG's state, never the platform's configuration.
+loads its own ruleset. It serves the CrowdSec bouncer's `tables` operations, the `iphole` job of a temporary IP unlock
+(issue #4835, slice 5d) and, with `--core-socket`, the `apply` job of an Update (issue #4829, slice 5c-2). The set contents are pfBlockerNG's state, never the platform's configuration.
 
 ## Flags
 
@@ -29,8 +29,8 @@ Core's resource digests, an approved module).
 
 Core calls the jobs it calls on pfSense; this Outpost carries out the ones it serves on the set files and nftables.
 `tables` requests run one at a time, in the order the Outpost reads them. Core sends a call only once the one before it
-was answered or abandoned, and a request abandoned before its turn never runs. Apply jobs run in a queue of their own
-(below). Other jobs are answered at once.
+was answered or abandoned, and a request abandoned before its turn never runs. Apply jobs and `iphole` jobs each
+run in a queue of their own (below). Other jobs are answered at once.
 
 The operations it serves of the CrowdSec bouncer's `tables` request (`go/pfb_core/crowdsec/tables.go`) take the same
 arguments and answers as on pfSense (`go/pfb_outpost/tables.go`). A family `v4` or `v6` names the set `crowdsec_v4` or `crowdsec_v6`,
@@ -76,8 +76,6 @@ request it gave up on changed; when the bouncer stopped, the flush Core sends ne
 Refused for now, each in the form Core reads its answer in:
 
 - `tables kill` and `tables counters`, with `refused: no tables operation is named ...`;
-- `iphole`, with an `Outcome` of exit 2 and an error starting with `refused:`: Core reads exit 2 as refused before
-  any change, and runs no put-back;
 - `apply` without `--core-socket`, `settings`, `maintenance`, `metrics`, `counters` and any other program job, with an
   `Outcome` of exit 126 and an error starting with `refused:`;
 - listener and platform requests, with an answer whose error starts with `refused:`.
@@ -145,6 +143,36 @@ set file holds: `{"schema":1,"resources":{"ip-set/Abuse/ipv4":{"generation":"42"
 written atomically, as a set file is. The Outpost sends a resource's cursor only while its set file's xxh128 is the
 cursor's digest; a file that is missing, larger than 1 MiB, not of schema 1, or that holds one entry that is not a cursor
 is no cursors, and every set is then fetched whole.
+
+## The iphole job
+
+`iphole punch|restore <table> <address>` carries out a [temporary IP unlock](core-api-protocol.md#settemporaryipunlocks),
+as `pfb_ip_hole_run()` does on pfSense. It needs no `--core-socket`.
+
+- `punch` takes the address out of the set: each member of the set's file that contains it is replaced by the prefixes that
+  cover the rest of that member.
+- `restore` adds the address alone, beside what a punch left of its member.
+
+Both work on the set's file, refill the nftables set whole from the new body and then write the file, all under one hold of
+the set lock. Where the set has a file, both always run `nft`, also when the file already holds the wanted body. They are done
+once they hold, so Core may send either again. The set's cursor is left alone: the file no longer matches it, so the next
+apply fetches the full body and replaces the set.
+
+| Exit | Meaning |
+| ---- | ------- |
+| 0 | Done. Also when nft holds no such set (the file is written, and the platform fills the set from it) and when the set has no file: then nothing changes, and the next apply fetches the set whole. |
+| 1 | It failed, as the error says: the set's file does not read, `nft` failed (the file keeps its old body), or the file could not be written after the refill. Core sends the `restore`, which refills the set from the file, at once only when the unlock punched no table; else when the unlock ends (below). |
+| 2 | Refused before any change: anything but `punch` or `restore`, a pfBlockerNG table (`pfB_<name>_v4` or `_v6`) and a plain address of its family, with exactly three descriptors and no environment. |
+| 75 | Nothing changed, and Core tries again later: an apply runs, or the set lock could not be had within the request's 90 seconds. |
+
+When the `punch` of one table fails and that of another succeeded, Core keeps the unlock, and sends the `restore` when it ends
+(it expires, or is locked). Until then a set whose file could not be written stays punched in nftables while its file holds
+the old body, so a load by the platform blocks the address again.
+
+Jobs run one at a time, in arrival order, so a `restore` never runs before the `punch` it undoes. A hang-up does not stop
+one. An apply fetches its bodies before it refills, and would undo a punch made in between: a job that comes while an apply
+runs therefore ends with 75, and an apply that starts while a job runs waits for it before it reads its cursors or fetches
+anything.
 
 ## Set files
 

@@ -39,7 +39,7 @@ const (
 	reapWait = 10 * time.Second
 )
 
-// server answers Core's tables requests, one at a time, in arrival order.
+// server answers Core's requests, each kind (tables, apply, iphole) one at a time, in arrival order.
 type server struct {
 	dir     string // the set files' folder
 	table   string // the nftables family and table, as "inet andaru"
@@ -47,12 +47,14 @@ type server struct {
 	peerUID func(*net.UnixConn) (uint32, error)
 	nft     func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) // runs nft with args and stdin: its output
 	logf    func(string, ...any)
-	waiting func()                                              // an operation found the set lock held and waits for it
+	waiting func()                                              // an operation found the set lock, or an apply the pass, held and waits for it
 	watch   func(ctrl *net.UnixConn, cancel context.CancelFunc) // calls cancel once Core hangs up ctrl
 	ops     turn.Queue
 	core    string           // Core's API socket, which the apply job fetches the sets from; "": the apply job is refused
 	now     func() time.Time // the clock of the DNSBL statistics rows
 	applies turn.Queue       // apply jobs, one at a time; beside ops, so the CrowdSec bouncer's requests never wait on one
+	holes   turn.Queue       // iphole jobs, one at a time: a restore never runs before the punch it undoes
+	pass    chan struct{}    // of capacity 1; held by an apply for its whole run and by an iphole job: an apply would undo a punch made under it
 	mu      sync.Mutex       // guards unheld: tables requests and an apply refill sets at once
 	// unheld is the sha256 of each set's body when the last refill of the set, in this run, found nft holding no such set:
 	// the file holds the body, and the platform fills the set from it when it declares it, so a refill with the same body
@@ -62,7 +64,7 @@ type server struct {
 
 func newServer(dir, table string, coreUID uint32, nft func(context.Context, []byte, ...string) ([]byte, error), logf func(string, ...any)) *server {
 	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, waiting: func() {}, watch: watchHangUp,
-		now: time.Now, unheld: map[string][sha256.Size]byte{}}
+		now: time.Now, pass: make(chan struct{}, 1), unheld: map[string][sha256.Size]byte{}}
 }
 
 // runNft is the nft runner: the program at path, never through a shell, killed when ctx ends.
@@ -103,6 +105,8 @@ func (s *server) read(c *net.UnixConn) {
 		switch {
 		case j.Name == applyJob && s.core != "":
 			inTurn(&s.applies, func() { s.answerApply(j, ctrl, files) }, ctrl, files)
+		case j.Name == ipHoleJob:
+			inTurn(&s.holes, func() { s.answerIPHole(j, ctrl, files) }, ctrl, files)
 		case j.Name == link.Tables:
 			inTurn(&s.ops, func() { s.answer(j, ctrl, files) }, ctrl, files)
 		default:
@@ -186,8 +190,6 @@ func refuse(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 		_ = link.WriteBound(ctrl, link.Bound{Err: why}, nil)
 	case link.Platform:
 		_ = link.WritePlatform(ctrl, link.PlatformAnswer{Err: why})
-	case "iphole": // exit 2 is iphole's refused before any change: Core then runs no put-back (pfb_core/ip_unlock_api.go)
-		_ = json.NewEncoder(ctrl).Encode(link.Outcome{Exit: 2, Err: why})
 	default:
 		_ = json.NewEncoder(ctrl).Encode(link.Outcome{Exit: 126, Err: why})
 	}
@@ -328,6 +330,11 @@ func (s *server) load(ctx context.Context, set string, body []byte, remember boo
 		return err
 	}
 	defer unlock()
+	return s.loadLocked(ctx, set, body, remember)
+}
+
+// loadLocked is load for a caller that holds the set lock.
+func (s *server) loadLocked(ctx context.Context, set string, body []byte, remember bool) error {
 	s.mu.Lock()
 	delete(s.unheld, set)
 	s.mu.Unlock()
