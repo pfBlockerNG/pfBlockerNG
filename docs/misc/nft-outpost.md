@@ -115,7 +115,8 @@ modules; without it the request fails with `invalid argument`.
 ## Kill States after an Update
 
 With `killStates` of [`policy/ip`](core-api-protocol.md#projection-policyip) on, Core asks for `tables kill-listed` after each Update whose apply loaded
-sets (issue #4931). It ends the connections that were open before their address was listed. Each line of the list on fd 0 is one of:
+sets (issue #4931). It ends every open connection of a listed address, also one that the direction of the list's rule let
+through. Each line of the list on fd 0 is one of:
 
 - `set <id>`, a firewall set by its resource id, such as `set ip-set/Abuse/ipv4`;
 - `exempt <address or prefix>`, whose addresses end no connection.
@@ -124,6 +125,7 @@ Any other line refuses the whole request before the kernel is asked anything.
 
 - **Which sets Core names:** the `ip-set` resources with a Deny action that the apply was asked to load and whose list has `statesRemoval` on. A
   set of a Permit, Match or Alias action and an aggregate are never among them. An Update of the DNSBL side alone names DNSBLIP's sets at most.
+  DNSBLIP has no `statesRemoval`, as on pfSense: with a Deny action its loaded sets are always among them.
 - **Which addresses count as listed:** those in the sets' files, so what was loaded last, without the addresses a temporary unlock took out. The
   direction of the list's rule does not matter.
 - **What is exempt:** the networks of the host's own interfaces, which the Outpost reads itself (of an interface with a prefix length of 0, the address
@@ -137,7 +139,8 @@ Any other line refuses the whole request before the kernel is asked anything.
   named in the error, and the other sets are still tested.
 - **Its queue** is that of the other `tables` requests, so a request of the CrowdSec bouncer waits for it.
 
-Core writes the number, or the failure, to the Update's log. A failure does not fail the Update, and the next Update that loads sets tests them
+Core writes the number, or the failure, to the Update's log. Beside a failure it writes the number of the Outpost's answer, or that the number is not
+known when no answer came. A failure does not fail the Update, and the next Update that loads sets tests them
 all again. An Update whose apply was deferred, failed or only recorded pending work asks for nothing, nor does one while pfBlockerNG is off.
 
 How it differs from pfSense's Kill States (`pfb_remove_states()`):
