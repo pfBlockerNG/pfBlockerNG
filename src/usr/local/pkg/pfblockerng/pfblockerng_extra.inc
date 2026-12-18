@@ -8324,6 +8324,9 @@ function pfb_alerts_whitelist_needs_write(array $data, string $domain, bool $wil
  */
 function pfb_alerts_ip_exempt(callable $call, string $ip, string $table): string
 {
+	if (pfb_alerts_user_config_readonly()) {	// ending an unlock writes no config.xml: Core is not asked
+		return '';
+	}
 	$end = pfb_ip_unlock_toggle($call, 'exempt', $ip, $table);
 	// only an unlock Core named (sent) is one the page knows of: a Core that gave no set may hold none
 	return $end['error'] === NULL || !$end['sent'] ? '' : " Its temporary unlock stays listed until it ends: it could not be ended now ({$end['error']}).";
@@ -8347,6 +8350,24 @@ function pfb_alerts_setting_saved(callable $call): void
 	pfb_mark_pending_changes();
 	pfb_core_settings_changed($call, TRUE);	// a failure never undoes the save
 }
+
+/**
+ * TRUE when the logged-in user has "User - Config: Deny Config Write", by the same test pfSense's write_config() applies; the admin
+ * account is exempt there too. An IP or domain Unlock or Lock, and the end of an IP's temporary unlock, write no config.xml, so
+ * write_config() never refuses them: they check this.
+ */
+function pfb_alerts_user_config_readonly(): bool
+{
+	$name = $_SESSION['Username'] ?? '';
+	if ($name === '' || $name === 'admin') {
+		return FALSE;
+	}
+	$user = getUserEntry($name)['item'] ?? NULL;
+	return is_array($user) && userHasPrivilege($user, 'user-config-readonly');
+}
+
+/** What the Alerts page says when it refuses an Unlock or a Lock to a user with "Deny Config Write". */
+const PFB_ALERTS_CONFIG_READONLY = "Your account has 'Deny Config Write', so it cannot change a temporary unlock.";
 
 /**
  * Apply an Alerts IP mutation after the page has filtered its inputs. Issue #1508: Core holds the temporary IP unlocks and is
@@ -8396,6 +8417,11 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		}
 		// issue #2670: durable suppress replaces the temporary unlock
 		$result['savemsg'] .= pfb_alerts_ip_exempt($call, $ip, $table);
+		return $result;
+	}
+
+	if (($action === 'unlock' || $action === 'lock') && pfb_alerts_user_config_readonly()) {
+		$result['savemsg'] = "The IP [ {$ip} ] was not changed: " . PFB_ALERTS_CONFIG_READONLY;
 		return $result;
 	}
 
