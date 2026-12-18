@@ -18,7 +18,6 @@ use PHPUnit\Framework\TestCase;
  * line as a literal.
  */
 #[CoversFunction('pfb_software_repo_urls')]
-#[CoversFunction('pfb_software_repo_options')]
 #[CoversFunction('pfb_software_notice')]
 #[CoversFunction('pfb_software_notes_url')]
 #[CoversFunction('pfb_software_notice_text')]
@@ -110,7 +109,6 @@ final class SoftwareUpdateNoticeTextTest extends TestCase
 		}
 
 		$this->assertSame([], pfb_software_repo_urls($repo, $this->dir));
-		$this->assertSame("-r '{$repo}'", pfb_software_repo_options($repo, $this->dir), 'pkg still reads the installed repository');
 	}
 
 	public function testRepoUrlsAreTheRepositoriesOfTheChannelConf(): void
@@ -125,7 +123,6 @@ final class SoftwareUpdateNoticeTextTest extends TestCase
 			['pfblockerng-nightly' => $general, 'pfblockerng-nightly-arch' => "{$general}/amd64"],
 			pfb_software_repo_urls('pfblockerng-nightly', $this->dir)
 		);
-		$this->assertSame("-r 'pfblockerng-nightly' -r 'pfblockerng-nightly-arch'", pfb_software_repo_options('pfblockerng-nightly', $this->dir));
 	}
 
 	/** A conf from before issue #4836, or of a machine without its own catalogue. */
@@ -134,7 +131,6 @@ final class SoftwareUpdateNoticeTextTest extends TestCase
 		file_put_contents($this->dir . '/pfblockerng-stable.conf', self::confBody('pfblockerng-stable', 'http://pkg.pfblockerng.com/stable/ce-2.8'));
 
 		$this->assertSame(['pfblockerng-stable' => 'http://pkg.pfblockerng.com/stable/ce-2.8'], pfb_software_repo_urls('pfblockerng-stable', $this->dir));
-		$this->assertSame("-r 'pfblockerng-stable'", pfb_software_repo_options('pfblockerng-stable', $this->dir));
 	}
 
 	public static function noticeCatalogueProvider(): array

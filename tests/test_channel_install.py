@@ -143,11 +143,9 @@ version)
     exit 0
     ;;
 rquery)
-    shift
-    while [ "$1" = '-r' ]; do
-        [ -f "${CATALOG}/$2" ] && cat "${CATALOG}/$2"
-        shift 2
-    done
+    # pkg 1.x reads one repository per call, whatever number of -r it gets (#4836).
+    _repo="$3"
+    [ -f "${CATALOG}/${_repo}" ] && cat "${CATALOG}/${_repo}"
     exit 0
     ;;
 update)
@@ -738,7 +736,8 @@ def test_fresh_box_bootstraps_hook_conf_and_installs(channel: str) -> None:
         ]
 
         log = _pkg_log(root).read_text()
-        assert f"update -f -r {_repo_name(channel)} -r {_arch_repo_name(channel)}" in log.splitlines(), log
+        updates = [ln for ln in log.splitlines() if ln.startswith("update")]
+        assert updates == [f"update -f -r {_repo_name(channel)}", f"update -f -r {_arch_repo_name(channel)}"], log
         installs = [ln for ln in log.splitlines() if ln.startswith("install")]
         assert installs == [f"install -y {_CANONICAL}"], installs
         assert _mutating_lines(log) == installs, "a fresh box must delete nothing"

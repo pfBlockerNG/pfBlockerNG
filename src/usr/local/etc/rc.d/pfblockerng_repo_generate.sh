@@ -448,9 +448,10 @@ RESTORE_PKG='pfSense-pkg-pfBlockerNG'
 _restore_package() {
     _rp_repo="pfblockerng-$1"
     _rp_catalog="$2"
-    # The repositories the conf lists (issue #4836); unquoted below, one word each.
-    _rp_repos="-r ${_rp_repo}"
-    [ -z "$(_detect_arch)" ] || _rp_repos="${_rp_repos} -r ${_rp_repo}-arch"
+    # The repositories the conf lists (issue #4836). Each gets a pkg call of its own:
+    # pkg 1.x uses only the last of several -r.
+    _rp_repos="${_rp_repo}"
+    [ -z "$(_detect_arch)" ] || _rp_repos="${_rp_repos} ${_rp_repo}-arch"
     _rp_from="$("${PFB_PKG_BIN}" query '%R' "${RESTORE_PKG}" 2>/dev/null)"
     if [ -z "${_rp_from}" ]; then
         _restore_log "${RESTORE_PKG} is not installed — nothing to restore"
@@ -477,16 +478,18 @@ _restore_package() {
         return 0
     fi
     _restore_log "${RESTORE_PKG} is installed from ${_rp_from} (route ${_rp_built:-none}); this box's catalogue is ${_rp_catalog} in ${_rp_repo} — restoring"
-    # shellcheck disable=SC2086  # the repository options
-    if ! "${PFB_TIMEOUT_BIN}" -k 10 300 "${PFB_PKG_BIN}" update ${_rp_repos}; then
-        _restore_log "pkg update ${_rp_repos} failed — not restoring"
-        return 0
-    fi
+    for _rp_r in ${_rp_repos}; do
+        if ! "${PFB_TIMEOUT_BIN}" -k 10 300 "${PFB_PKG_BIN}" update -r "${_rp_r}"; then
+            _restore_log "pkg update -r ${_rp_r} failed — not restoring"
+            return 0
+        fi
+    done
     # The newest build the catalogues offer, by pkg's own comparator: catalogue
     # order is not version order (issue #2393).
     _rp_offered=''
-    # shellcheck disable=SC2086  # the repository options
-    for _rp_v in $("${PFB_PKG_BIN}" rquery ${_rp_repos} '%v' "${RESTORE_PKG}" 2>/dev/null); do
+    for _rp_v in $(for _rp_r in ${_rp_repos}; do
+        "${PFB_PKG_BIN}" rquery -r "${_rp_r}" '%v' "${RESTORE_PKG}" 2>/dev/null
+    done); do
         if [ -z "${_rp_offered}" ] ||
             [ "$("${PFB_PKG_BIN}" version -t "${_rp_v}" "${_rp_offered}" 2>/dev/null)" = '>' ]; then
             _rp_offered="${_rp_v}"

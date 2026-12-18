@@ -10424,7 +10424,7 @@ function pfb_pkg_read_ok(int $refresh_ret, int $rquery_ret, string $latest): boo
  *          deferral is not a failure: turning "pkg is busy" or "no DNS yet" into a failed
  *          check is exactly the scary page #2674 asks us not to produce.
  */
-function pfb_pkg_latest(string $pkgname, string $reponame, ?bool &$read_ok = null): string {
+function pfb_pkg_latest(string $pkgname, string $reponame, ?bool &$read_ok = null, string $confdir = '/usr/local/etc/pkg/repos'): string {
 	$read_ok = null;
 	if ($pkgname === '' || $reponame === '') {
 		return '';
@@ -10436,7 +10436,6 @@ function pfb_pkg_latest(string $pkgname, string $reponame, ?bool &$read_ok = nul
 		return '';
 	}
 	$bin = escapeshellarg(PFB_PKG_BIN);
-	$repos = pfb_software_repo_options($reponame);
 	// Bound both networked pkg calls with timeout(1) (same idiom as the hook runner) so a
 	// hung mirror can never stall the cron pass or the page's forced "Check now".
 	$tmo = '/usr/bin/timeout -s TERM -k 5 60 ';
@@ -10446,14 +10445,28 @@ function pfb_pkg_latest(string $pkgname, string $reponame, ?bool &$read_ok = nul
 	// answer from a stale one (issue #2674). stderr stays redirected on both calls: what is
 	// observable is a state, never a pkg diagnostic on the page.
 	// -f is required: Pages/file:// catalogs can keep an unchanged mtime/etag (issue #2379).
+	// Each repository the conf lists gets its own two calls: pkg 1.x uses only the last of
+	// several -r (issue #4836). The package may be in one of them only, so one answering
+	// rquery is enough, while any failed refresh leaves the answer unverified.
 	// pfb_pkg_exec() clears its $out at entry, so the two calls share one buffer; only the
 	// two return codes have to be kept apart.
-	$out = array();
-	$refresh_ret = -1;
-	pfb_pkg_exec("{$tmo}{$bin} update -f {$repos} 2>/dev/null", $out, $refresh_ret);
+	$refresh_ret = 0;
 	$ret = -1;
-	pfb_pkg_exec("{$tmo}{$bin} rquery {$repos} '%v' " . escapeshellarg($pkgname) . ' 2>/dev/null', $out, $ret);
-	$latest = ($ret === 0) ? pfb_pkg_newest_version($out) : '';
+	$versions = array();
+	$names = array_keys(pfb_software_repo_urls($reponame, $confdir)) ?: [$reponame];
+	foreach ($names as $name) {
+		$repo = escapeshellarg($name);
+		$out = array();
+		$rc = -1;
+		pfb_pkg_exec("{$tmo}{$bin} update -f -r {$repo} 2>/dev/null", $out, $rc);
+		$refresh_ret = ($refresh_ret === 0) ? $rc : $refresh_ret;
+		pfb_pkg_exec("{$tmo}{$bin} rquery -r {$repo} '%v' " . escapeshellarg($pkgname) . ' 2>/dev/null', $out, $rc);
+		if ($rc === 0) {
+			$ret = 0;
+			$versions = array_merge($versions, $out);
+		}
+	}
+	$latest = pfb_pkg_newest_version($versions);
 	$read_ok = pfb_pkg_read_ok($refresh_ret, $ret, $latest);
 	return $latest;
 }
@@ -10533,15 +10546,6 @@ function pfb_software_repo_urls(string $repo, string $dir = '/usr/local/etc/pkg/
 	$body = (string) @file_get_contents("{$dir}/{$repo}.conf");
 	preg_match_all('/^(' . $repo . '(?:-arch)?):\s*\{\s*url:\s*"([^"]*)"/m', $body, $m);
 	return array_combine($m[1], $m[2]);
-}
-
-/*
- * pkg's "-r <name>" options for the channel of $repo: every repository its conf lists, or
- * $repo itself when the conf names none.
- */
-function pfb_software_repo_options(string $repo, string $dir = '/usr/local/etc/pkg/repos'): string {
-	$names = array_keys(pfb_software_repo_urls($repo, $dir)) ?: [$repo];
-	return implode(' ', array_map(static fn(string $name): string => '-r ' . escapeshellarg($name), $names));
 }
 
 /*

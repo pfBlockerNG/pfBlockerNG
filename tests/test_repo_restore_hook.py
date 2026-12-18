@@ -279,12 +279,14 @@ def test_a_package_netgate_replaced_is_reinstalled_from_the_box_catalogue(
     assert proc.returncode == 0, proc.stderr
     assert _url(box, channel) == f"{_BASE}/{channel}/pfsense-26.10"
     assert box.mutations() == [
-        f"update -r pfblockerng-{channel} -r pfblockerng-{channel}-arch",
+        f"update -r pfblockerng-{channel}",
+        f"update -r pfblockerng-{channel}-arch",
         f"install -y -f {_PKG}-3.3.12",
     ]
     update_urls = (box.root / "pkg" / "update_urls").read_text()
     assert f"{_BASE}/{channel}/pfsense-26.10" in update_urls and "plus-26.07" not in update_urls, update_urls
-    assert f"rquery -r pfblockerng-{channel} -r pfblockerng-{channel}-arch %v {_PKG}" in box.pkg_calls()
+    assert f"rquery -r pfblockerng-{channel} %v {_PKG}" in box.pkg_calls()
+    assert f"rquery -r pfblockerng-{channel}-arch %v {_PKG}" in box.pkg_calls()
     assert box.installed_repo() == f"pfblockerng-{channel}"
     log = box.log.read_text()
     assert "installed from pfSense" in log, log
@@ -313,7 +315,8 @@ def test_a_build_for_another_catalogue_is_reinstalled(box: Box, restore: Path) -
 
     assert proc.returncode == 0, proc.stderr
     assert box.mutations() == [
-        "update -r pfblockerng-stable -r pfblockerng-stable-arch",
+        "update -r pfblockerng-stable",
+        "update -r pfblockerng-stable-arch",
         f"install -y -f {_PKG}-3.3.12",
     ]
     assert "route stable/plus-26.07" in box.log.read_text()
@@ -373,7 +376,8 @@ def test_a_nightly_package_netgate_replaced_is_reinstalled_from_the_box_catalogu
     assert proc.returncode == 0, proc.stderr
     assert _url(box, "nightly") == f"{_BASE}/nightly/pfsense-26.10"
     assert box.mutations() == [
-        "update -r pfblockerng-nightly -r pfblockerng-nightly-arch",
+        "update -r pfblockerng-nightly",
+        "update -r pfblockerng-nightly-arch",
         f"install -y -f {_PKG}-26.12.11.1",
     ]
     assert box.installed_repo() == "pfblockerng-nightly-arch"
@@ -448,7 +452,7 @@ def test_the_reinstall_runs_without_a_timeout(box: Box, restore: Path, tmp_path:
     assert proc.returncode == 0, proc.stderr
     assert f"install -y -f {_PKG}-3.3.12" in box.mutations()
     timed = record.read_text().splitlines()
-    assert any(" update -r pfblockerng-stable -r pfblockerng-stable-arch" in line for line in timed), timed
+    assert any(" update -r pfblockerng-stable" in line for line in timed), timed
     assert not any(" install " in line for line in timed), timed
 
 
@@ -487,17 +491,17 @@ def test_the_check_runs_once_per_boot(box: Box, restore: Path) -> None:
     box.offer("3.3.12")
     first = box.run(restore, "start", STUB_INSTALLS_FROM="pfSense")
     assert first.returncode == 0, first.stderr
-    assert len(box.mutations()) == 2
+    assert len(box.mutations()) == 3
 
     again = box.run(restore, "start", STUB_INSTALLS_FROM="pfSense")
     assert again.returncode == 0, again.stderr
-    assert len(box.mutations()) == 2, "a second run in the same boot must not check again"
+    assert len(box.mutations()) == 3, "a second run in the same boot must not check again"
 
     # pfSense empties /var/run at every boot, which takes the marker with it.
     (box.root / "run" / "pfblockerng_repo_restore.boot").unlink()
     next_boot = box.run(restore, "start", STUB_INSTALLS_FROM="pfSense")
     assert next_boot.returncode == 0, next_boot.stderr
-    assert len(box.mutations()) == 4, "the next boot checks again"
+    assert len(box.mutations()) == 6, "the next boot checks again"
 
 
 def test_a_failed_update_is_logged_and_installs_nothing(box: Box, restore: Path) -> None:
@@ -508,9 +512,9 @@ def test_a_failed_update_is_logged_and_installs_nothing(box: Box, restore: Path)
     proc = box.run(restore, "start", STUB_UPDATE_RC="3")
 
     assert proc.returncode == 0, proc.stderr
-    assert box.mutations() == ["update -r pfblockerng-stable -r pfblockerng-stable-arch"]
+    assert box.mutations() == ["update -r pfblockerng-stable"]
     assert box.installed_repo() == "pfSense"
-    assert "update -r pfblockerng-stable -r pfblockerng-stable-arch failed" in box.log.read_text()
+    assert "update -r pfblockerng-stable failed" in box.log.read_text()
 
 
 def test_an_install_that_leaves_another_repository_is_reported(box: Box, restore: Path) -> None:
@@ -604,16 +608,13 @@ def test_the_restore_runs_in_the_background_and_never_holds_up_boot(box: Box, re
     )
 
     assert proc.returncode == 0, proc.stderr
-    assert _fifo(Path(f"{gate}.in").read_text) == "entered\n"
-    assert box.mutations() == ["update -r pfblockerng-stable -r pfblockerng-stable-arch"], (
-        "the update must still be blocked"
-    )
-    _fifo(lambda: str(gate.write_text("go\n")))
+    updates = ["update -r pfblockerng-stable", "update -r pfblockerng-stable-arch"]
+    for entered in (updates[:1], updates):
+        assert _fifo(Path(f"{gate}.in").read_text) == "entered\n"
+        assert box.mutations() == entered, "the update must still be blocked"
+        _fifo(lambda: str(gate.write_text("go\n")))
     assert _fifo(done.read_text) == "done\n"
-    assert box.mutations() == [
-        "update -r pfblockerng-stable -r pfblockerng-stable-arch",
-        f"install -y -f {_PKG}-3.3.12",
-    ]
+    assert box.mutations() == [*updates, f"install -y -f {_PKG}-3.3.12"]
 
 
 # ── A released package hook beside the restore script ─────────────────────────

@@ -736,22 +736,25 @@ pfb_channel_install() {
     sed -n 's/^[[:space:]]*url:[[:space:]]*/    url: /p' "${CONF_PATH}"
 
     # 4. Refresh THIS channel's catalogs only (a stale/unpublished peer must not veto
-    #    the switch — issue #2384).
-    _repos="-r ${REPO_NAME}"
-    [ -z "${_arch_url}" ] || _repos="${_repos} -r ${REPO_NAME}-arch"
-    printf '==> pkg update -f %s (refreshing the pfBlockerNG catalog)\n' "${_repos}"
-    # shellcheck disable=SC2086  # the repository options
-    _pkg update -f ${_repos} || {
-        _remove_created_conf
-        pfb_pkg_die 4 "$(printf '%s update -f %s failed — the catalog was not refreshed. Repo '\''%s'\'' is unreachable or serving an unreadable catalog. Inspect with: %s -d update %s' \
-            "${PKG_BIN}" "${_repos}" "${REPO_NAME}" "${PKG_BIN}" "${_repos}")"
-    }
+    #    the switch — issue #2384), each in a call of its own: pkg 1.x uses only the
+    #    last of several -r (issue #4836).
+    _repos="${REPO_NAME}"
+    [ -z "${_arch_url}" ] || _repos="${_repos} ${REPO_NAME}-arch"
+    for _repo in ${_repos}; do
+        printf '==> pkg update -f -r %s (refreshing the pfBlockerNG catalog)\n' "${_repo}"
+        _pkg update -f -r "${_repo}" || {
+            _remove_created_conf
+            pfb_pkg_die 4 "$(printf '%s update -f -r %s failed — the catalog was not refreshed. Repo '\''%s'\'' is unreachable or serving an unreadable catalog. Inspect with: %s -d update -r %s' \
+                "${PKG_BIN}" "${_repo}" "${_repo}" "${PKG_BIN}" "${_repo}")"
+        }
+    done
 
     # 5. Pick the newest offered version with the SAME comparator pkg install itself
     #    resolves by (issue #2393) — rquery order is catalogue order, not version order.
     OFFERED=""
-    # shellcheck disable=SC2086  # the repository options
-    for _offered in $(_pkg rquery ${_repos} '%v' "${CANONICAL_PKG}" 2>/dev/null || true); do
+    for _offered in $(for _repo in ${_repos}; do
+        _pkg rquery -r "${_repo}" '%v' "${CANONICAL_PKG}" 2>/dev/null || true
+    done); do
         if [ -z "${OFFERED}" ]; then
             OFFERED="${_offered}"
             continue
