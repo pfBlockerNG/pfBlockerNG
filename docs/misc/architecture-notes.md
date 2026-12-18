@@ -1051,7 +1051,7 @@ Unbound), and `go/pfb_dns_gateway/client_transport_test.go`.
   first (issue #3580). The decider is the gateway's one child whose command line names `pfb_dns_proxy.py`, read with its RSS from one
   `ps -axww -o pid= -o ppid= -o rss= -o args=`. `hw.usermem` must be at least twice that RSS plus `PFB_DNS_PROXY_DECIDER_RESTART_HEADROOM`
   (64 MiB): the swap gate's total-RAM basis and headroom. A box short of RAM, or a pid, RSS or `hw.usermem` that cannot be read, gets the
-  whole-pair restart, logged with what was measured. The swap's 276 B/entry projection is not reused: a decider measured about 46.5 MiB
+  whole-pair restart, logged with what was measured. The swap's 320 B/entry projection is not reused: a decider measured about 46.5 MiB
   plus 1.02 KiB per entry (235 MiB at 189,643 entries).
 
 Pinned by `DnsProxyUpgradeStopTest` (the stop's walk, run in a sandbox), `DnsProxyKeepRunningTest`, `DnsProxyKeepRunningPkgTest` and

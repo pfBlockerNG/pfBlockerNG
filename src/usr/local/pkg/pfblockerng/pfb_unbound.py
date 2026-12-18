@@ -533,9 +533,16 @@ def pfb_async(func: Callable[..., Any], *args: Any) -> None:
 # Pinned by tests/test_adr10_watcher.py, tests/test_adr10_swap.py.
 # --------------------------------------------------------------------------- #
 
-# Steady-state retained bytes per matcher entry (ADR-05 SS3a / ADR-10 spike:
-# 274-276 B/entry). Used to PROJECT the both-resident transient of an in-process build.
-RELOAD_BYTES_PER_ENTRY = 276
+# The reload RAM gate charges below are mirrored by PHP's PFB_UNBOUND_PY_* constants.
+# Bytes charged per plain matcher entry. The 4.0 decider measured 294-302 B traced and
+# 305-313 B of RSS per plain entry; 320 B sits above the highest reading. Used to PROJECT the
+# both-resident transient of an in-process build.
+RELOAD_BYTES_PER_ENTRY = 320
+# The build cost of one ABP rule line (parse_abp's Rule on top of the entry).
+# Measured on this decider at ~700 B traced peak / ~585 B RSS per ``||host^`` line; charged 828.
+RELOAD_BYTES_PER_ABP_LINE = 828
+# Lines longer than this are not classified; the file's byte size covers them.
+RELOAD_LINE_CLASSIFY_BYTES = 65536
 # Headroom kept free above the projected transient so the build does not drive the box
 # to the OOM edge (Unbound's own C message cache, the OS, PHP/cron also need RAM).
 RELOAD_RAM_HEADROOM_BYTES = 64 * 1024 * 1024
@@ -579,24 +586,26 @@ def _reload_total_ram_bytes() -> int | None:
 def _reload_ram_gate_ok(
     entry_count: int,
     *,
+    incoming_bytes: int | None = None,
     total_ram: Callable[[], int | None] | None = None,
 ) -> bool:
-    """True iff an in-process rebuild for ``entry_count`` entries could fit in RAM.
+    """True iff an in-process rebuild could fit in RAM beside the live set of ``entry_count`` entries.
 
-    Coarse OOM-impossibility backstop (PHP's gate is the authoritative pre-flip check):
-    projects the both-resident transient (~2x: OLD + NEW set) as
-    ``2 x entry_count x RELOAD_BYTES_PER_ENTRY`` and requires TOTAL physical RAM to cover
-    it plus ``RELOAD_RAM_HEADROOM_BYTES``. Gating on total (not free) keeps it consistent
-    with PHP and avoids spuriously declining a PHP-approved swap on a cache-heavy box
-    (which would stall PHP to its wait-for-apply timeout and force a needless restart).
-    ``total_ram`` is injectable for testing; when omitted it resolves the module probe at
-    CALL time. Fail-closed: if total RAM is unknown, the gate DECLINES (returns False)."""
+    Coarse OOM-impossibility backstop for PHP's pre-flip gate, on the same projection: the live
+    set stays resident while the new one is built, so it charges
+    ``entry_count x RELOAD_BYTES_PER_ENTRY`` for the live set plus ``incoming_bytes`` for the
+    new one (``_reload_incoming_bytes``; the live set's size again when omitted), and requires
+    TOTAL physical RAM to cover that plus ``RELOAD_RAM_HEADROOM_BYTES``. Gating on total (not
+    free) keeps it consistent with PHP and avoids spuriously declining a PHP-approved swap on a
+    cache-heavy box. ``total_ram`` is injectable for testing; when omitted it resolves the
+    module probe at CALL time. Fail-closed: if total RAM is unknown, the gate DECLINES."""
     probe = total_ram if total_ram is not None else _reload_total_ram_bytes
     total = probe()
     if total is None:
         return False
-    projected = 2 * max(entry_count, 0) * RELOAD_BYTES_PER_ENTRY
-    return total >= projected + RELOAD_RAM_HEADROOM_BYTES
+    resident = max(entry_count, 0) * RELOAD_BYTES_PER_ENTRY
+    incoming = resident if incoming_bytes is None else max(incoming_bytes, 0)
+    return total >= resident + incoming + RELOAD_RAM_HEADROOM_BYTES
 
 
 def _reload_read_generation(sentinel_path: str) -> int | None:
@@ -871,27 +880,72 @@ def _build_swap_snapshot() -> Snapshot | None:
     )
 
 
+def _reload_incoming_bytes(manifest_path: str) -> int | None:
+    """What the next build reads, charged as PHP's ``pfb_unbound_py_incoming_bytes()`` charges
+    it: every raw file the manifest names (each file once) and the TOP1M sidecar when it is on,
+    each at its line charges or its size in bytes, whichever is larger. A line is charged
+    ``RELOAD_BYTES_PER_ABP_LINE`` when it is an ABP rule line, else ``RELOAD_BYTES_PER_ENTRY``;
+    an unterminated last line is a line, and a line longer than ``RELOAD_LINE_CLASSIFY_BYTES``
+    is not classified. An inline TOP1M list costs ``RELOAD_BYTES_PER_ENTRY`` per name. ``None``
+    when the manifest or a file cannot be read; the build then fails closed on the same
+    manifest.
+
+    Known limit: a name listed by several feeds is charged once per file, though the build keeps
+    it once, so overlapping feeds are over-charged. The swap gate may over-charge, since its
+    decline keeps the live set and PHP sends the update to the restart; a check that REFUSES an
+    update must not use this figure."""
+    try:
+        with open(manifest_path, encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        base_dir = os.path.dirname(os.path.abspath(manifest_path))
+        _dnsbl_validate_manifest_raws(manifest, base_dir)
+        paths = {os.path.join(base_dir, row["raw"]) for row in manifest["feeds"]}
+        config = manifest["config"]
+        charged = 0
+        if config.get("top1m_enabled") is True:
+            if config.get("top1m_list") is not None:
+                charged += len(config["top1m_list"]) * RELOAD_BYTES_PER_ENTRY
+            else:
+                paths.add(os.path.join(base_dir, "pfb_py_top1m.txt"))
+        for path in paths:
+            lines = size = 0
+            at_start = True
+            with open(path, "rb") as raw:
+                for piece in iter(lambda: raw.readline(RELOAD_LINE_CLASSIFY_BYTES), b""):
+                    size += len(piece)
+                    if at_start:
+                        whole = piece.endswith(b"\n") or len(piece) < RELOAD_LINE_CLASSIFY_BYTES
+                        abp = whole and _dnsbl_is_abp_rule_line(piece.strip().decode("utf-8", "replace"))
+                        lines += RELOAD_BYTES_PER_ABP_LINE if abp else RELOAD_BYTES_PER_ENTRY
+                    at_start = piece.endswith(b"\n")
+            charged += max(lines, size)
+        return charged
+    except (OSError, ValueError, KeyError, TypeError, _DnsblGenerationError):
+        return None
+
+
 def _reload_run_swap(builder: Callable[[], Snapshot | None]) -> bool:
     """Run ONE RAM-gated rebuild_and_swap() for the watcher (off the query threads).
 
-    Projects the build's transient from the LIVE snapshot's entry count and consults the
-    RAM gate FIRST; if the box cannot fit the ~2x transient, DECLINE fail-closed -- the
-    old snapshot stays live, log that the update needs the restart fallback. Otherwise
-    delegate to the fail-closed rebuild_and_swap (default emit_counts=True so the
-    UI counts refresh without a restart).
+    Projects the build's transient as the live snapshot plus the lists about to be built
+    (the live set again when the manifest cannot be read), the projection PHP's
+    pre-flip gate uses, and consults the RAM gate FIRST; if the box cannot fit it, DECLINE
+    fail-closed -- the old snapshot stays live. Otherwise delegate to the fail-closed
+    rebuild_and_swap (default emit_counts=True so the UI counts refresh without a restart).
 
     Returns ``True`` iff the snapshot was actually swapped in (the caller then advances
     the applied-generation marker); ``False`` on a RAM decline OR a failed/empty build
-    (the marker is NOT advanced, so PHP's wait times out and falls back to the restart)."""
+    (the marker is NOT advanced; PHP's wait ends with the swap still in flight)."""
     snap = _snapshot
     entry_count = snap.counts + snap.regex_count if snap is not None else 0
-    if not _reload_ram_gate_ok(entry_count):
+    incoming = _reload_incoming_bytes(pfb.get("pfb_py_sources", ""))
+    if incoming is None:
+        incoming = entry_count * RELOAD_BYTES_PER_ENTRY
+    if not _reload_ram_gate_ok(entry_count, incoming_bytes=incoming):
         log_info(
             "[pfBlockerNG]: DNSBL reload DECLINED -- RAM-constrained box (projected ~{} MiB "
-            "for {} entries would not fit total RAM); keeping current lists, the update "
-            "needs the restart fallback".format(
-                (2 * entry_count * RELOAD_BYTES_PER_ENTRY) // (1024 * 1024), entry_count
-            )
+            "for {} live entries plus the new lists would not fit total RAM); keeping current "
+            "lists".format((entry_count * RELOAD_BYTES_PER_ENTRY + incoming) // (1024 * 1024), entry_count)
         )
         return False
     if rebuild_and_swap(builder):
@@ -931,8 +985,8 @@ def pfb_reload_watcher(builder: Callable[[], Snapshot | None] = _build_swap_snap
                 return
             last_gen = cur
             # Advance the applied marker ONLY on a real swap -- a RAM decline / failed
-            # build returns False, leaving the marker behind so PHP times out and
-            # restarts (the new lists still load, just via the fail-safe path).
+            # build returns False, leaving the marker behind; PHP's wait then ends with
+            # the swap still in flight and the previous lists serving.
             if _reload_run_swap(builder):
                 _reload_write_applied(cur)
 
