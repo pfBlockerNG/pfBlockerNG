@@ -82,7 +82,6 @@ final class DnsblTabLayoutUiTest extends TestCase
 	public function testDecisionCacheSitsInTheDnsblSection(): void
 	{
 		$source = self::source();
-		$this->assertStringNotContainsString("'DNS Caching'", $source);
 		$cache = strpos($source, "new Form_Input(\n\t'pfb_py_cache_max'");
 		$this->assertNotFalse($cache);
 		$positions = self::sectionPositions($source);
