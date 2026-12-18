@@ -86,3 +86,42 @@ func TestANewerReconfigureStartsWithoutTheEarlierFailuresError(t *testing.T) {
 		})
 	}
 }
+
+// Scenario (#4707): a platform change that leaves the Config as it is asks for nothing new.
+// Given a start that failed for generation 1,
+// When the same Config is asked for again with the same generation,
+// Then that start is a retry: the outcome is starting with the failure's error.
+func TestAskingAgainForTheFailedConfigKeepsItsError(t *testing.T) {
+	r := failedRig(t)
+
+	r.g.ApplyGeneration(testConfig("127.0.0.1:5305"), 1)
+	gate := r.held(t, "the start asked for again")
+	defer close(gate)
+
+	if o := outcomeOf(t, r.g); o.State != "starting" || !strings.Contains(o.Error, "no snapshot") {
+		t.Errorf("while it boots: outcome %+v, want starting with the failed start's error", o)
+	}
+}
+
+// Scenario (#4707): a retry that fails after newer settings came does not give them its error.
+// Given the retry of generation 1's failed start still boots when generation 2 asks for the same Config,
+// When that retry fails too and generation 2 starts,
+// Then the outcome is starting with no error.
+func TestARetryThatFailsAfterNewerSettingsCameLeavesThemNoError(t *testing.T) {
+	r := failedRig(t)
+	r.mu.Lock()
+	r.fail = 2
+	r.mu.Unlock()
+	r.fires[testRetryDelay] <- time.Time{}
+	retry := r.held(t, "the retry's boot")
+
+	r.g.ApplyGeneration(testConfig("127.0.0.1:5305"), 2)
+	close(retry)
+	close(r.held(t, "the retry's boot without the DNSBL"))
+	gate := r.held(t, "generation 2's boot")
+	defer close(gate)
+
+	if o := outcomeOf(t, r.g); o != (Outcome{State: "starting", Generation: 1}) {
+		t.Errorf("while generation 2 boots: outcome %+v, want {starting 1} with no error", o)
+	}
+}

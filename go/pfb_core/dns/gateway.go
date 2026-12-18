@@ -287,6 +287,9 @@ func (g *Gateway) step(want *Config, gen uint64) error {
 	}
 	g.cancel = cancel
 	g.outcome.State = "starting" // its generation stays the last one a step ended for
+	if g.asked != g.outcome.Generation {
+		g.outcome.Error = "" // a start that failed after newer settings were asked for is not theirs (#4707)
+	}
 	g.mu.Unlock()
 	opts := g.source()
 	srv, err := start(g.config(want, opts, ctx.Done()), g.logf)
