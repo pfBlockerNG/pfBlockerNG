@@ -1,0 +1,261 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Adding a domain from the Alerts tab to the TLD Exclusion customlist ('Exclude') follows the same public-suffix rule as
+ * the whitelist. An exclusion entry turns wildcard blocking off for its whole zone, so a named domain that is a whole
+ * public suffix, or one that cannot be checked because the Public Suffix List cannot be read, is refused and nothing is
+ * written.
+ *
+ * The suffix check also counts a name whose children a '*.' rule makes public suffixes (a wildcard entry for
+ * 'kawasaki.jp' covers each '*.kawasaki.jp' suffix), treats a name it cannot convert to its punycode form as one it
+ * cannot check, and says in the log whether the list could not be read or was read with no ICANN section.
+ *
+ * The addwhitelistdom block (the CNAME lookup through the TLD Exclusion save) is cut out of the handler and run with a
+ * drill fixture that answers with a fixed CNAME chain, over a stored exclusion list the test seeds.
+ */
+final class AlertsTldExclusionSuffixGuardTest extends TestCase
+{
+	private const ALERTS_PHP = __DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_alerts.php';
+	private const PSL = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/dnsbl_psl';
+
+	private const EXCLUDE_COVERS = 'Cannot add [ %s ] to the TLD Exclusion customlist: it is a whole public suffix.';
+
+	private const EXCLUDE_UNREADABLE = 'Cannot add [ %s ] to the TLD Exclusion customlist: the Public Suffix List cannot be read, '
+		. 'so it cannot be checked.';
+
+	private const WILDCARD_COVERS = 'Cannot Wildcard Whitelist [ %s ]: it would cover a whole public suffix.';
+
+	private string $tmp;
+
+	/** @var array<string, mixed> */
+	private array $savedGlobals = [];
+
+	protected function setUp(): void
+	{
+		$this->tmp = sys_get_temp_dir() . '/pfb_alerts_tld_excl_' . bin2hex(random_bytes(6));
+		mkdir($this->tmp, 0777, TRUE);
+		foreach (['pfb', 'g', 'config', 'pfb_test_write_config_calls'] as $name) {
+			$this->savedGlobals[$name] = $GLOBALS[$name] ?? NULL;
+		}
+	}
+
+	protected function tearDown(): void
+	{
+		foreach ($this->savedGlobals as $name => $value) {
+			$GLOBALS[$name] = $value;
+		}
+		rmdir_recursive($this->tmp);
+	}
+
+	/**
+	 * Post an Exclude of $domain ($dnsbl_exclude TRUE) with a drill that answers $targets as its CNAME chain, over a
+	 * stored exclusion list of $stored lines.
+	 *
+	 * @param list<string> $targets
+	 * @param list<string> $stored
+	 * @return array{message: string, stored: list<string>, writes: int, refused: bool, unlock: list<string>}
+	 */
+	private function exclude(string $domain, array $targets, array $stored, string $psl = self::PSL,
+		?PfbToggle $includePrivate = NULL): array
+	{
+		$answer = ";; ANSWER SECTION:\n";
+		$owner = "{$domain}.";
+		foreach ($targets as $target) {
+			$answer .= "{$owner}\t300\tIN\tCNAME\t{$target}.\n";
+			$owner = "{$target}.";
+		}
+		$answer .= "\n";
+		$drill = $this->fixture('drill', 'printf %s ' . escapeshellarg($answer) . "\n");
+		$timeout = $this->fixture('timeout', "shift 5\n\"\$@\"\n");
+
+		$source = (string) file_get_contents(self::ALERTS_PHP);
+		$start = strpos($source, "\t\t\$cname_list = array();");
+		$this->assertNotFalse($start, 'anchor: the CNAME lookup');
+		$end = strpos($source, "\t\t// issue #2670: durable whitelist/TLD exclusion replaces the temporary unlock row.", $start);
+		$this->assertNotFalse($end, 'anchor: the unlock step after the save');
+		$block = substr($source, $start, $end - $start);
+		// The early refusal leaves the page; here it returns what it would have left with.
+		$this->assertStringContainsString("\t\t\texit;", $block, 'anchor: the early refusal exit');
+		$block = str_replace("\t\t\texit;", "\t\t\treturn [\$savemsg, \$cname_list, \$domain, TRUE];", $block);
+		$function = 'pfb_alerts_test_tld_excl_' . bin2hex(random_bytes(4));
+		eval("function {$function}(string \$domain, array \$clists): array { global \$pfb, \$g; "
+			. '$wildcard = FALSE; $dnsbl_exclude = TRUE; $descr = \'\'; $savemsg = \'\'; '
+			. $block . ' return [$savemsg, $cname_list, $domain, FALSE]; }');
+
+		$GLOBALS['pfb'] = [
+			'extdns'    => '127.0.0.1',
+			'drill'     => $drill,
+			'timeout'   => $timeout,
+			'dnsbl_psl' => $psl,
+			'log'       => "{$this->tmp}/pfblockerng.log",
+			'errlog'    => "{$this->tmp}/pfblockerng.errlog",
+		];
+		$GLOBALS['g'] = ['tmp_path' => $this->tmp];
+		$GLOBALS['config'] = [];
+		$GLOBALS['pfb_test_write_config_calls'] = [];
+		if ($includePrivate !== NULL) {
+			PfbConfig::write('dnsbl/pfb_psl_include_private', $includePrivate);
+		}
+
+		$data = [];
+		foreach ($stored as $line) {
+			$data[explode(' ', $line, 2)[0]] = "{$line}\r\n";
+		}
+		$clists = ['tld_wildcard_exclusion' => ['data' => $data], 'dnsblwhitelist' => ['data' => []]];
+
+		[$message, $cname_list, $stripped, $refused] = $function($domain, $clists);
+		$written = $GLOBALS['pfb_test_write_config_calls'] === []
+			? implode("\r\n", $stored)
+			: base64_decode((string) PfbConfig::read('dnsbl/tld_wildcard_exclusion'));
+		return [
+			'message' => $message,
+			'stored'  => array_values(array_filter(preg_split('/\r?\n/', $written), static fn (string $line): bool => $line !== '')),
+			'writes'  => count($GLOBALS['pfb_test_write_config_calls']),
+			'refused' => $refused,
+			// The temporary unlock rows the handler's later unlock step drops; a refused post leaves before that step.
+			'unlock'  => $refused ? [] : pfb_alerts_whitelist_unlock_tokens($domain, $stripped, TRUE, $cname_list),
+		];
+	}
+
+	private function fixture(string $name, string $body): string
+	{
+		$path = "{$this->tmp}/{$name}";
+		file_put_contents($path, "#!/bin/sh\n{$body}");
+		chmod($path, 0755);
+		return $path;
+	}
+
+	/**
+	 * Given  an empty exclusion list, and a registrable domain whose CNAME chain names two ordinary targets
+	 * When   the domain is excluded
+	 * Then   the domain and both targets are written in one save, and their temporary unlocks are dropped
+	 */
+	public function testARegistrableDomainIsExcludedWithItsTargets(): void
+	{
+		$run = $this->exclude('example.co.uk', ['edge.example.net', 'cdn.example.org'], []);
+
+		$this->assertFalse($run['refused']);
+		$this->assertSame(1, $run['writes']);
+		$this->assertSame(['example.co.uk', 'edge.example.net # CNAME for (example.co.uk)',
+			'cdn.example.org # CNAME for (example.co.uk)'], $run['stored']);
+		$this->assertStringContainsString('example.co.uk | edge.example.net | cdn.example.org |', $run['message']);
+		$this->assertSame(['example.co.uk', 'edge.example.net', 'cdn.example.org'], $run['unlock']);
+	}
+
+	/** @return array<string, array{string, string, ?PfbToggle}> posted domain, name refused, PRIVATE setting */
+	public static function publicSuffixDomains(): array
+	{
+		return [
+			'ICANN suffix'               => ['co.uk', 'co.uk', NULL],
+			'www. form of a suffix'      => ['www.co.uk', 'www.co.uk', NULL],
+			'PRIVATE suffix, setting on' => ['github.io', 'github.io', PfbToggle::On],
+			'parent of a * rule'         => ['kawasaki.jp', 'kawasaki.jp', NULL],
+			'name under a * rule'        => ['x.ck', 'x.ck', NULL],
+		];
+	}
+
+	/**
+	 * Given  an empty exclusion list
+	 * When   a domain that is itself a whole public suffix is excluded
+	 * Then   the post is refused with a message naming it, nothing is written, and no temporary unlock is dropped
+	 */
+	#[DataProvider('publicSuffixDomains')]
+	public function testAnExcludeEntryThatIsAPublicSuffixIsRefused(string $posted, string $named, ?PfbToggle $includePrivate): void
+	{
+		$run = $this->exclude($posted, ['edge.example.net'], [], self::PSL, $includePrivate);
+
+		$this->assertTrue($run['refused']);
+		$this->assertSame(0, $run['writes']);
+		$this->assertSame(sprintf(self::EXCLUDE_COVERS, $named), $run['message']);
+	}
+
+	/**
+	 * Given  the DNSBL setting pfb_psl_include_private is off
+	 * When   github.io (a PRIVATE-section suffix) is excluded
+	 * Then   it is written, as the whitelist takes it under the same setting
+	 */
+	public function testAPrivateSectionDomainIsExcludedWhileThatSectionIsOff(): void
+	{
+		$run = $this->exclude('github.io', [], [], self::PSL, PfbToggle::Off);
+
+		$this->assertFalse($run['refused']);
+		$this->assertSame(['github.io'], $run['stored']);
+	}
+
+	/**
+	 * Given  the Public Suffix List cannot be read
+	 * When   a domain with a CNAME target is excluded
+	 * Then   the post is refused because the domain cannot be checked: nothing is written, and the page says why
+	 */
+	public function testAnExcludeIsRefusedWhileTheListCannotBeRead(): void
+	{
+		$run = $this->exclude('r.example.com', ['edge.example.net'], [], "{$this->tmp}/no_such_list");
+
+		$this->assertTrue($run['refused']);
+		$this->assertSame(0, $run['writes']);
+		$this->assertSame(sprintf(self::EXCLUDE_UNREADABLE, 'r.example.com'), $run['message']);
+	}
+
+	/**
+	 * Given  a name whose children a '*.' rule makes public suffixes
+	 * When   its wildcard form is checked
+	 * Then   it counts as covering a public suffix, in either PSL section and only while that section counts; an
+	 *        exception rule's name and a name one label deeper do not
+	 */
+	public function testAWildcardOnTheParentOfAStarRuleCoversASuffix(): void
+	{
+		$this->assertTrue(pfb_alerts_wildcard_covers_suffix('kawasaki.jp', self::PSL, FALSE), 'ICANN *.kawasaki.jp');
+		$this->assertTrue(pfb_alerts_wildcard_covers_suffix('Kawasaki.JP.', self::PSL, FALSE), 'case and trailing dot');
+		$this->assertTrue(pfb_alerts_wildcard_covers_suffix('compute.amazonaws.com.cn', self::PSL, TRUE), 'PRIVATE, setting on');
+		$this->assertFalse(pfb_alerts_wildcard_covers_suffix('compute.amazonaws.com.cn', self::PSL, FALSE), 'PRIVATE, setting off');
+		$this->assertFalse(pfb_alerts_wildcard_covers_suffix('city.kawasaki.jp', self::PSL, FALSE), 'exception rule');
+		$this->assertFalse(pfb_alerts_wildcard_covers_suffix('x.example.kawasaki.jp', self::PSL, FALSE), 'below the suffix');
+		$this->assertFalse(pfb_psl_is_public_suffix('kawasaki.jp', self::PSL, FALSE), 'the name itself is not a suffix');
+
+		$this->assertSame(sprintf(self::WILDCARD_COVERS, 'www.kawasaki.jp'),
+			pfb_alerts_wildcard_refusal('www.kawasaki.jp', 'kawasaki.jp', self::PSL, FALSE));
+	}
+
+	/**
+	 * Given  a name that cannot be converted to its punycode form
+	 * When   it is checked against the list
+	 * Then   it is a name that cannot be checked (NULL), so a wildcard or exclusion entry for it is refused
+	 */
+	public function testANameWithoutAPunycodeFormCannotBeChecked(): void
+	{
+		$name = "a\u{200D}b.com";
+		$this->assertFalse(idn_to_ascii($name, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII), 'fixture: conversion fails');
+		$this->assertNull(pfb_psl_is_public_suffix($name, self::PSL, TRUE));
+		$this->assertNull(pfb_alerts_wildcard_covers_suffix($name, self::PSL, TRUE));
+		$this->assertNotSame('', pfb_alerts_wildcard_refusal($name, $name, self::PSL, TRUE));
+		$this->assertSame(sprintf(self::EXCLUDE_UNREADABLE, $name), pfb_alerts_exclude_refusal($name, $name, self::PSL, TRUE));
+	}
+
+	/**
+	 * Given  a list file that cannot be read, and another that is read but has no ICANN section
+	 * When   each is checked
+	 * Then   both are refused, and the log line says which of the two happened
+	 */
+	public function testTheLogSaysWhetherTheListWasReadWithoutAnIcannSection(): void
+	{
+		$log = "{$this->tmp}/psl.log";
+		$GLOBALS['pfb'] = ['log' => $log, 'errlog' => "{$this->tmp}/psl.errlog"];
+
+		$missing = "{$this->tmp}/no_such_list";
+		$this->assertNull(pfb_psl_suffix_rules($missing, TRUE));
+		$text = (string) file_get_contents($log);
+		$this->assertStringContainsString("cannot read the Public Suffix List [ {$missing} ]", $text);
+
+		$fixture = "{$this->tmp}/psl_without_icann";
+		file_put_contents($fixture, "co.uk\ncom\n");
+		$this->assertNull(pfb_psl_suffix_rules($fixture, TRUE));
+		$text = substr((string) file_get_contents($log), strlen($text));
+		$this->assertStringContainsString("the Public Suffix List [ {$fixture} ] has no ICANN section", $text);
+		$this->assertStringNotContainsString('cannot read', $text);
+	}
+}
