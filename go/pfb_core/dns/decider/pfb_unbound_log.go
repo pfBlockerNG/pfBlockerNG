@@ -489,10 +489,9 @@ func replyAddress(rep *replyInfo) string {
 			case "A":
 				rAddr = convertIpv4(x)
 			case "AAAA":
-				address := convertIpv6(x)
-				rAddr = address
-				if packed, err := pysem.IPAddress(address); err != nil {
-					pyStderr(fmt.Sprintf("[pfBlockerNG]: Failed to compress IPv6: %s, %s", address, err))
+				rAddr = convertIpv6(x)
+				if packed, err := pysem.IPAddress(rAddr); err != nil {
+					pyStderr(fmt.Sprintf("[pfBlockerNG]: Failed to compress IPv6: %s, %s", rAddr, err))
 				} else {
 					rAddr = pysem.Compressed(packed)
 				}
