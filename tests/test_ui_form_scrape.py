@@ -55,6 +55,7 @@ _webui = _load_webui()
 scrape_form_fields: Callable[[str], dict[str, str]] = _webui.scrape_form_fields
 extract_csrf_token: Callable[[str], str] = _webui.extract_csrf_token
 has_flag: Callable[[str, str], bool] = _webui._has_flag
+selected_options: Callable[[str, str], list[str]] = _webui.selected_options
 WebUILoginError: type[Exception] = _webui.WebUILoginError
 
 
@@ -101,6 +102,19 @@ def test_select_takes_selected_option_else_first() -> None:
     first = "<select name='s'><option value='a'>A</option><option value='b'>B</option></select>"
     assert scrape_form_fields(selected) == {"s": "b"}
     assert scrape_form_fields(first) == {"s": "a"}
+
+
+def test_selected_options_returns_every_selected_value_and_none_when_nothing_is_selected() -> None:
+    """A multi-select submits all its selected options, and nothing at all when none is selected."""
+    two = (
+        "<select name='m[]' multiple><option value='a' selected>A</option>"
+        "<option value='b'>B</option><option value='c' selected>C</option></select>"
+    )
+    none = "<select name='m[]' multiple><option value='a'>A</option><option value='b'>B</option></select>"
+    assert selected_options(two, "m[]") == ["a", "c"]
+    assert selected_options(none, "m[]") == []
+    with pytest.raises(AssertionError, match="no <select"):
+        selected_options(none, "other[]")
 
 
 def test_disabled_select_is_skipped() -> None:

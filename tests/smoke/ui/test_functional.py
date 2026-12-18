@@ -46,7 +46,7 @@ from .render_oracle import NO_INPUT_ERRORS, PhpErrorLogGuard, input_errors_block
 from .test_render_smoke import (
     software_panel_forced,
 )
-from .webui import looks_like_login_page, scrape_form_fields
+from .webui import looks_like_login_page, scrape_form_fields, selected_options
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -1538,7 +1538,7 @@ def test_ip_fw_self_outbound_requires_an_inbound_interface(
 # sinkhole VIP (dnsbl_vip_ready), exactly like the other DNSBL-page saves. That save
 # is ALL-OR-NOTHING: the doh-Enable-needs-a-list guard aborts the ENTIRE save (no
 # field written); a non-key safesearch_doh coerces to 'Disable', a bogus doh_list key
-# coerces to ''. write_config() only -- hermetic.
+# is an input error (nothing written). write_config() only -- hermetic.
 # --------------------------------------------------------------------------- #
 
 
@@ -1658,24 +1658,23 @@ def test_safesearch_doh_select_valid_needs_list_and_bogus_coerces(
         webui.post(DNSBL_PAGE, {"safesearch_doh": "Disable", "safesearch_doh_list": ""}, timeout=SAVE_TIMEOUT)
 
 
-def test_safesearch_doh_list_multiselect_valid_and_bogus_clears(
+def test_safesearch_doh_list_multiselect_valid_stores_and_bogus_is_refused(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
     dnsbl_vip_ready: None,
 ) -> None:
-    """``safesearch_doh_list`` stores a valid key (CSV); a bogus key coerces to ''.
+    """``safesearch_doh_list`` stores a valid key (CSV); a bogus key is refused and nothing is saved.
 
     Rendered and saved on the DNSBL page (ADR-29 foreign-section write); needs the
     sinkhole VIP (``dnsbl_vip_ready``) since every DNSBL save runs pfb_validate_vips.
     Multi-select, valid keys are the ~180 entries of ``$options_safesearch_doh_list``
     (e.g. 'dns.google', 'cloudflare-dns.com'), stored as a CSV via
-    ``implode(',', (array)$_POST[...])``. The validator sets the field to '' when a
-    submitted key is NOT in the opts map -> implode of '' -> '' stored (NOT the
-    bogus value). A valid 'dns.google' -> 'dns.google'. We pair the list save with
-    ``safesearch_doh='Disable'`` so the doh-Enable-needs-a-list guard never fires
-    while exercising the list validator in isolation. An explicit override is
-    required (scrape_form_fields harvests only the first <selected>/first option of
-    the multi-select). write_config() only -- hermetic.
+    ``implode(',', (array)$_POST[...])``. A submitted key that is NOT in the opts map is
+    an input error: the save is refused and the stored List stays as it was (never
+    silently cleared). We pair the list save with ``safesearch_doh='Disable'`` so the
+    doh-Enable-needs-a-list guard never fires while exercising the list validator in
+    isolation. An explicit override is required (scrape_form_fields harvests only the
+    first <selected>/first option of the multi-select). write_config() only -- hermetic.
     """
     vm = smoke_vm
     cfg = "installedpackages/pfblockerngsafesearch/safesearch_doh_list"
@@ -1689,20 +1688,144 @@ def test_safesearch_doh_list_multiselect_valid_and_bogus_clears(
             webui, vm, DNSBL_PAGE, {"safesearch_doh": "Disable", "safesearch_doh_list": "dns.google"}, cfg
         )
         assert got == "dns.google", f"safesearch_doh_list should store 'dns.google', got {got!r}"
-        # Restore/clear to '' (empty list).
-        got_clear = _post_and_get(webui, vm, DNSBL_PAGE, {"safesearch_doh": "Disable", "safesearch_doh_list": ""}, cfg)
-        assert got_clear == "", f"clearing safesearch_doh_list should store '', got {got_clear!r}"
-        # BOGUS key -> not in the opts map -> coerced to '' (NOT the bogus value).
-        got = _post_and_get(
-            webui,
-            vm,
+        # BOGUS key -> refused with an input error; the stored 'dns.google' is kept.
+        resp = webui.post(
             DNSBL_PAGE,
             {"safesearch_doh": "Disable", "safesearch_doh_list": "evil.example.invalid"},
-            cfg,
+            timeout=SAVE_TIMEOUT,
         )
-        assert got == "", f"bogus safesearch_doh_list key should coerce to '', got {got!r}"
+        assert not looks_like_login_page(resp.text), "bogus safesearch_doh_list save lost the session"
+        assert "safesearch_doh_list selection is invalid" in resp.text, "a bogus List key must be an input error"
+        got = helpers.config_get(vm, cfg)
+        assert got == "dns.google", f"a refused save must keep the stored List 'dns.google', got {got!r}"
     finally:
         webui.post(DNSBL_PAGE, {"safesearch_doh": "Disable", "safesearch_doh_list": ""}, timeout=SAVE_TIMEOUT)
+
+
+@pytest.mark.parametrize(
+    ("field", "before", "unknown"),
+    [
+        ("dnsbl_allow_int", "lan", "pfbgone9"),
+        ("top1m_inclusion", "ae", "nope"),
+        ("tld_allow_cctld", "uk", "not-a-tld"),
+    ],
+)
+def test_dnsbl_multiselect_unknown_entry_is_refused_and_stored_value_kept(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+    dnsbl_vip_ready: None,
+    field: str,
+    before: str,
+    unknown: str,
+) -> None:
+    """An unknown entry in a DNSBL multi-select is an input error and nothing is saved.
+
+    Example: an interface removed between page load and Save must not silently empty
+    Allowed interfaces. Given a stored value that differs from the field's default,
+    when a save posts that value plus an unknown entry, then the page shows the
+    "<field> selection is invalid" input error and the stored value is unchanged.
+    And when the refused form is saved again as re-rendered, the stored value is still
+    unchanged: the refused field re-renders the stored value, never its default.
+    The exact prior stored state is restored in ``finally``.
+    """
+    vm = smoke_vm
+    cfg = f"installedpackages/pfblockerngdnsblsettings/config/0/{field}"
+    prior = helpers.config_get_state(vm, cfg)
+    try:
+        helpers.config_set(vm, cfg, before)
+        assert helpers.config_get(vm, cfg) == before, f"before-state: {field} must be {before!r}"
+        fields = scrape_form_fields(webui.get(DNSBL_PAGE).text)
+        fields.pop(field, None)
+        fields.pop(f"{field}[]", None)  # the multi-select renders with the [] suffix
+        fields["save"] = "save"
+        data = list(fields.items()) + [(f"{field}[]", before), (f"{field}[]", unknown)]
+        resp = webui.session.post(webui.url(DNSBL_PAGE), data=data, verify=webui._verify, timeout=SAVE_TIMEOUT)
+        assert resp.status_code == 200, f"DNSBL save returned HTTP {resp.status_code}"
+        assert not looks_like_login_page(resp.text), "DNSBL save lost the session"
+        assert f"{field} selection is invalid" in resp.text, f"an unknown {field} entry must be an input error"
+        got = helpers.config_get(vm, cfg)
+        assert got == before, f"a refused save must keep the stored {field} {before!r}, got {got!r}"
+        # Save the re-rendered form again, untouched: it must not store the field's default.
+        again = scrape_form_fields(resp.text)
+        again.pop(f"{field}[]", None)
+        again["save"] = "save"
+        rendered = selected_options(resp.text, f"{field}[]")
+        resave = list(again.items()) + [(f"{field}[]", v) for v in rendered]
+        resp2 = webui.session.post(webui.url(DNSBL_PAGE), data=resave, verify=webui._verify, timeout=SAVE_TIMEOUT)
+        assert not looks_like_login_page(resp2.text), "DNSBL re-save lost the session"
+        refused_again = input_errors_block(resp2.text)
+        assert refused_again is None, f"re-saving the re-rendered form must be accepted, got: {refused_again}"
+        got = helpers.config_get(vm, cfg)
+        assert got == before, f"re-saving the refused form must keep the stored {field} {before!r}, got {got!r}"
+    finally:
+        helpers.config_restore_state(vm, cfg, prior)
+
+
+def test_safesearch_doh_array_select_and_nested_list_member_are_refused(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+    dnsbl_vip_ready: None,
+) -> None:
+    """An array ``safesearch_doh`` and a nested ``safesearch_doh_list`` member never fatal.
+
+    POSTs the DNSBL save with ``safesearch_doh[]=Enable`` and a list holding one valid
+    key plus a nested-array member and an unknown key. Expect HTTP 200 (the page
+    re-renders), the "selection is invalid" input error, no new PHP diagnostic, and
+    NO write: the stored DoH state is the one set up before the refused post.
+    State is restored in ``finally``.
+    """
+    vm = smoke_vm
+    cfg = "installedpackages/pfblockerngsafesearch/safesearch_doh"
+    list_cfg = "installedpackages/pfblockerngsafesearch/safesearch_doh_list"
+    prior_doh = helpers.config_get(vm, cfg) or "Disable"
+    prior_list = helpers.config_get(vm, list_cfg) or ""
+    if prior_doh == "Enable" and not prior_list:
+        # The page refuses to save this pair, so the cleanup could not put it back.
+        pytest.skip("box starts with DoH enabled and an empty List: the page cannot restore that state")
+    guard = PhpErrorLogGuard(vm)
+    try:
+        # Before-state that the refused post would change in BOTH fields if it were saved.
+        webui.post(
+            DNSBL_PAGE, {"safesearch_doh": "Enable", "safesearch_doh_list": "cloudflare-dns.com"}, timeout=SAVE_TIMEOUT
+        )
+        assert helpers.config_get(vm, cfg) == "Enable", "before-state: safesearch_doh must be 'Enable'"
+        assert helpers.config_get(vm, list_cfg) == "cloudflare-dns.com", "before-state: list must be cloudflare-dns.com"
+        guard.snapshot()
+        form = webui.get(DNSBL_PAGE)
+        fields = scrape_form_fields(form.text)
+        fields.pop("safesearch_doh", None)
+        fields.pop("safesearch_doh_list", None)
+        fields.pop("safesearch_doh_list[]", None)  # the multi-select renders with the [] suffix
+        fields["save"] = "save"
+        data = list(fields.items()) + [
+            ("safesearch_doh[]", "Enable"),
+            ("safesearch_doh_list[]", "dns.google"),
+            ("safesearch_doh_list[1][]", "nested"),
+            ("safesearch_doh_list[]", "unknown.example.invalid"),
+        ]
+        resp = webui.session.post(webui.url(DNSBL_PAGE), data=data, verify=webui._verify, timeout=SAVE_TIMEOUT)
+        assert resp.status_code == 200, f"refused DNSBL save returned HTTP {resp.status_code}"
+        assert not looks_like_login_page(resp.text), "refused DNSBL save lost the session"
+        assert "safesearch_doh_list selection is invalid" in resp.text, "the nested member must be an input error"
+        assert helpers.config_get(vm, cfg) == "Enable", "a refused save must not change safesearch_doh"
+        assert helpers.config_get(vm, list_cfg) == "cloudflare-dns.com", "a refused save must not change the List"
+        guard.assert_no_growth()
+    finally:
+        restore = scrape_form_fields(webui.get(DNSBL_PAGE).text)
+        restore.pop("safesearch_doh_list", None)
+        restore.pop("safesearch_doh_list[]", None)
+        restore["safesearch_doh"] = prior_doh
+        restore["save"] = "save"
+        members = [m for m in prior_list.split(",") if m]
+        webui.session.post(
+            webui.url(DNSBL_PAGE),
+            data=list(restore.items()) + [("safesearch_doh_list[]", m) for m in members],
+            verify=webui._verify,
+            timeout=SAVE_TIMEOUT,
+        )
+        # The restore is judged: a refused or failed restore must be reported, not silent.
+        assert (helpers.config_get(vm, cfg) or "Disable") == prior_doh, "cleanup did not restore safesearch_doh"
+        assert (helpers.config_get(vm, list_cfg) or "") == prior_list, "cleanup did not restore the List"
 
 
 def test_safesearch_doh_enable_requires_list_guard(
@@ -1715,7 +1838,7 @@ def test_safesearch_doh_enable_requires_list_guard(
     Rendered and saved on the DNSBL page (ADR-29 foreign-section write); needs the
     sinkhole VIP (``dnsbl_vip_ready``) since every DNSBL save runs pfb_validate_vips.
     The input_error guard: ``$_POST['safesearch_doh']=='Enable' &&
-    empty($_POST['safesearch_doh_list'])`` -> ``$input_errors`` -> the
+    $_POST['safesearch_doh_list'] === ''`` (checked after the select loops clean the list) -> ``$input_errors`` -> the
     ``if (!$input_errors)`` save block is skipped -> NO write_config, config
     UNCHANGED. Two sub-cases on field safesearch_doh:
 
