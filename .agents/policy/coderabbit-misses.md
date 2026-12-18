@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `9ad70a7d3`  dnsbl: take pfB-DNS's start error from Core's status, not from the gateway log  (#4847) — two quota notices; Codex out of quota; Leveret triaged
 - `0214eb53c`  dns: apply DNS > General when it is saved, apart from the Update  (#4820) — two quota notices; Codex out of quota; Leveret triaged
 - `ad2b8b95d`  crowdsec: keep the SPOA answering while the bouncer is started again  (#4824) — quota notice; reviewed in #4827; Leveret triaged
 - `94afbaca1`  core, www: keep the list scripts in Core, behind its API  (#4803) — two quota notices; Codex out of quota; Leveret triaged
