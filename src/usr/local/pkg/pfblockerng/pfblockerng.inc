@@ -11483,6 +11483,20 @@ function pfb_prune_failed_bl_lists(array $lists, array $pfb_return): array {
 	return $lists;
 }
 
+// The twelve Advanced arguments pfb_firewall_rule() takes after $pfb_log, from a list's $pfbarr
+// (pfb_determine_list_detail()). A key the list did not set (no config row, Advanced option off, or
+// its alias missing or empty) is passed as '', which builds the same rule as the old NULL did.
+//
+// PURE -- no I/O, no globals, no side effects.
+function pfb_list_rule_args(array $pfbarr): array {
+	$args = [];
+	foreach (['agateway_in', 'agateway_out', 'aaddrnot_in', 'aaddr_in', 'aports_in', 'aproto_in', 'anot_in',
+	    'aaddrnot_out', 'aaddr_out', 'aports_out', 'aproto_out', 'anot_out'] as $key) {
+		$args[] = $pfbarr[$key] ?? '';
+	}
+	return $args;
+}
+
 // Determine 'list' details
 function pfb_determine_list_detail($list='', $header='', $confconfig='', $key='') {
 	global $pfb, $pfbarr;
@@ -11573,7 +11587,7 @@ function pfb_determine_list_detail($list='', $header='', $confconfig='', $key=''
 
 	// Force 'Alias Native' setting to any Alias with 'Advanced Inbound/Outbound -Invert src/dst' settings.
 	// This will bypass Deduplication and Reputation features.
-	if ($pfbarr['aaddrnot_in'] === 'on' || $pfbarr['aaddrnot_out'] === 'on') {
+	if (($pfbarr['aaddrnot_in'] ?? '') === 'on' || ($pfbarr['aaddrnot_out'] ?? '') === 'on') {
 		$pfbarr['adv'] = FALSE;
 		$pfbarr['folder'] = "{$pfb['nativedir']}";
 	}
