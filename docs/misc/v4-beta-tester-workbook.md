@@ -568,7 +568,7 @@ Under **DNS Bypass Prevention**:
 - [ ] Do **not** enable these on a production WAN you have not thought
       through
 
-### DNS caching
+### Decision cache (end of the DNSBL section)
 
 - **Decision cache max entries** — how many domain decisions DNSBL remembers
   (default 10 000, allowed 1 000 to 5 000 000). There is no unlimited setting:
@@ -830,7 +830,7 @@ window — that is not a bug.
 
 ### IP
 
-- [ ] IPv4, IPv6, GeoIP, and Reputation sub-tabs open
+- [ ] General, IPv4, IPv6, GeoIP, Reputation, and CrowdSec sub-tabs open
 - [ ] Your old IPv4 lists are still listed
 - [ ] IPv6 suppression saves (empty is fine)
 - [ ] Suppression CIDR Limit (IPv4 and IPv6) saves and comes back after reload

@@ -256,8 +256,8 @@ _IP_SUBTABS = (
     ("Reputation", REPUTATION),
     ("CrowdSec", CROWDSEC),
 )
-# (page, its second row, the one tab that row highlights; None when it highlights none)
-_SUBTAB_CASES: tuple[tuple[str, tuple[tuple[str, str], ...], str | None], ...] = (
+# (page, its second row, the one tab that row highlights)
+_SUBTAB_CASES: tuple[tuple[str, tuple[tuple[str, str], ...], str], ...] = (
     (DNS_GENERAL, _DNS_SUBTABS, "General"),
     (DNSBL, _DNS_SUBTABS, "DNSBL"),
     (GROUPS, _DNS_SUBTABS, "DNSBL Groups"),
@@ -349,13 +349,13 @@ def test_top_row_offers_one_dns_tab_where_dnsbl_and_pfb_dns_were(path: str, webu
 
 @pytest.mark.parametrize(("path", "subtabs", "active"), _SUBTAB_CASES, ids=[case[0] for case in _SUBTAB_CASES])
 def test_second_row_lists_the_family_subtabs_with_the_page_active(
-    path: str, subtabs: tuple[tuple[str, str], ...], active: str | None, webui: WebUI
+    path: str, subtabs: tuple[tuple[str, str], ...], active: str, webui: WebUI
 ) -> None:
     """The second row holds the page's family in order and highlights the page's own sub-tab alone."""
     row = _sub_row(_chrome(webui, path), path)
     pairs = [(tab.label, tab.href) for tab in row]
     assert pairs == list(subtabs), f"{path}: second row is {pairs}"
-    assert [tab.label for tab in row if tab.active] == ([active] if active else []), f"{path}: wrong sub-tab active"
+    assert [tab.label for tab in row if tab.active] == [active], f"{path}: wrong sub-tab active"
 
 
 @pytest.mark.parametrize(("path", "active"), [(CROWDSEC, "Settings"), (CROWDSEC_STATUS, "Status")])
