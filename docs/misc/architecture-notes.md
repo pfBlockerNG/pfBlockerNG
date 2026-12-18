@@ -2346,7 +2346,7 @@ next success. Open is idempotent-by-key: opening an already-open key refreshes
 | --- | --- | --- | --- |
 | `ip`, `dnsbl` | Core's stage (`download`, `script`, `parse`, `dedup`; `core` for Core's `apply`) | `pfb_outpost_issues()` (`pfblockerng_extra.inc`), from the v2 apply request's issues | item is the resource; an entry this apply opened that a later request no longer names is closed |
 | `ip` | `apply` | `pfb_pfctl_table_op()` and `pfb_apply_alias_delta_members()` (`pfblockerng.inc`) | a failed call opens the key; a successful replace or kill closes it (the delta's replace branch, the rule-change pre-sync, aggregate build/teardown, Core's apply retry); the dashboard's Clear Failed leaves it open (issue #4599); a delta batch never closes it (issue #4189): a failed or skipped batch opens it naming that failure; a delta run that sent a batch and then stopped on a refused line or ended on a wrong count opens it naming the reason, unless a pfctl call of the run failed or a batch file could not be written, whose message it keeps; an exception after a batch went out opens it when no failure of the run had, and escapes; a run that finds the key open replaces the table from its mirror instead of applying its delta, and when that replace fails applies its delta after it, the key staying open, so a table whose replace keeps failing still moves (only a replace the open key forced falls back: not mode `replace`, a forced replace, auto mode's churn replace, nor a run with a negative count); issue #980 logging level remains unchanged |
-| `dnsbl` | `apply` | `pfb_dnsbl_apply_ledger_update()` and `pfb_reload_unbound()` (`pfblockerng.inc`) | convergence paths update the key; disabled-mode teardown clears it |
+| `dnsbl` | `apply` | `pfb_dnsbl_apply_ledger_update()` and `pfb_reload_unbound()` (`pfblockerng.inc`) | convergence paths update the key; disabled-mode teardown clears it; the quarter-hour maintenance reads the DNSBL apply while the key is open; the dashboard's Clear Failed leaves it open |
 | `dnsbl` | `parse` | decider-owned `pfbPyStatusOpen()` / `pfbPyStatusClose()` sites (`decider/pfb_unbound_status.go`) | loader/build failures with stable item identities use the gateway ledger; capability and background-thread errors remain free text |
 
 ### Apply retries belong to Core
@@ -2373,11 +2373,14 @@ attempts a link. `error.log`/`py_error.log` are no longer read anywhere in the w
 stay pure, freetext operator logs, governed only by their existing rotation, never required to
 be "cleared" for the icon to go green.
 
-**Known UX loose end:** the pre-existing "Clear Failed Downloads" trash-can icon still POSTs a
-handler that mutates `error.log` — now functionally inert against the ledger-driven list (there
-is no longer a `error.log`-driven state for it to clear). Deciding what "clear" should mean
-against a ledger (manually ack an entry? force the underlying retry?) is a real product
-decision, left open rather than silently invented.
+**Clear Failed Downloads:** the trash-can icon closes the open PHP-owned entries except stage
+`apply` (`pfBlockerNG_dismissable()`; issue #999 for the close itself). An open `ip/<alias>/apply`
+entry is what makes the next apply replace that table from its mirror (issue #4599), and an open
+`dnsbl/dnsbl/apply` entry is what keeps the quarter-hour maintenance (`pfblockerng_maintenance()`)
+reading the DNSBL apply, so a click before the apply converges must not close them; they close when
+it does. The decider's entries are Core's to report and are never closed here. The icon renders
+only while that dismissable set is non-empty, so a list of apply or decider entries shows no icon.
+The click still flips `FAIL` in `error.log` and resets Core's feed retry counts (issue #4257).
 
 ### Tests & DoD
 
