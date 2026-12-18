@@ -2785,8 +2785,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 											$line = trim($line);
 
 											// Typical Host Feed format - Remove characters before space
-											if (!$rev_format && strpos($line, ' ') !== FALSE) {
-												$line = trim(strstr($line, ' ', FALSE));
+											if (!$rev_format) {
+												$line_stripped = pfb_dnsbl_hosts_prefix_strip($line);
+												if ($line_stripped === FALSE) {
+													pfb_parse_fail_log($header, $line, $oline, $pfb['dnsbl_parse_err'], $dnsbl_lineno);
+													continue;
+												}
+												$line = $line_stripped;
 											}
 
 											// Remove characters after space

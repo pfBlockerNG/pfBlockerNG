@@ -227,7 +227,7 @@ final class DnsblSchemeSeparatorTest extends TestCase
 			['http://[2001:db8::1]', 'ip6=2001:db8::1', 'ip6=2001:db8::1', 'control'],
 			['1.2.3.4^', 'pe', 'pe', 'control'],
 			['[2001:db8::1]^', 'pe', 'pe', 'control'],
-			['evil.com;url=http://8.8.8.8', 'ip4=8.8.8.8', 'pe', 'control'],
+			['other.com;url=http://8.8.8.8', 'd=other.com', 'pe', 'control'],
 			['note http://8.8.8.8', 'ip4=8.8.8.8', 'ip4=8.8.8.8', 'control'],
 			['http://evil.com/x?u=http://8.8.8.8/', 'd=evil.com', 'pe', 'control'],
 			['123://evil.com', 'd=evil.com', 'pe', 'control'],

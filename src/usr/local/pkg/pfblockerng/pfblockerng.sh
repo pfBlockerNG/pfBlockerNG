@@ -2261,10 +2261,10 @@ processet() {
 
 		category=1
 		etcat='ET_Cnc ET_Bot ET_Spam ET_Drop ET_Spywarecnc ET_Onlinegaming ET_Drivebysrc ET_Cat8 ET_Chatserver ET_Tornode
-			ET_Cat11 ET_Cat12 ET_Compromised ET_Cat14 ET_P2P ET_Proxy ET_Ipcheck ET_Cat18 ET_Utility ET_DDostarget
+			ET_Cat11 ET_Cat12 ET_Compromised ET_Cat14 ET_P2Pnode ET_Proxy ET_Ipcheck ET_Cat18 ET_Utility ET_DDostarget
 			ET_Scanner ET_Cat22 ET_Brute ET_Fakeav ET_Dyndns ET_Undesireable ET_Abusedtld ET_Selfsignedssl ET_Blackhole ET_RAS
 			ET_P2Pcnc ET_Cat32 ET_Parking ET_VPN ET_Exesource ET_Cat36 ET_Mobilecnc ET_Mobilespyware ET_Skypenode
-			ET_Bitcoin ET_DDosattack'
+			ET_Bitcoin ET_DDosattacker'
 
 		for file in ${etcat}; do
 
@@ -2291,7 +2291,7 @@ processet() {
 			# etblock/etmatch are ", "-separated token lists (see the sed transform
 			# above); pad both sides with the delimiter and anchor on it so a token
 			# only matches its OWN whole entry -- a bare "*$list*" substring glob
-			# would let e.g. a selected ET_P2Pcnc also match list=ET_P2P (issue #713
+			# would let e.g. a selected name that extends ET_P2Pnode also match it (issue #713
 			# bug 6). The padded 'x' sentinel (no selection) still matches nothing
 			# real, since no category is literally named 'x'.
 			case ", ${etblock}, " in

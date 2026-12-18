@@ -166,6 +166,30 @@ final class PfbDnsblExtractHostTest extends TestCase
 		$this->assertSame('2604:2dc0::', $this->extract('[2604:2dc0::];x', TRUE));
 	}
 
+	// -- a ';' inside the host of a row that carries '://' is a parse error ---------------------
+
+	public function testSemicolonInTheHostOfASchemeRowIsRefusedInBothModes(): void
+	{
+		foreach ([FALSE, TRUE] as $strict) {
+			$this->assertFalse($this->extract('https://bank.example.org;.phish.example.net/', $strict));
+			$this->assertFalse($this->extract('http://d.com;jsessionid=1:80', $strict));
+		}
+		$this->assertSame('d.com', $this->extract('http://d.com/a;b', FALSE));
+	}
+
+	public function testASchemeLessSemicolonRowStillCutsAtTheSemicolon(): void
+	{
+		$this->assertSame('other1.com', $this->extract('other1.com;2024-01-01;malware', FALSE));
+		$this->assertSame('1.2.3.4', $this->extract('1.2.3.4;x', FALSE));
+		$this->assertSame('1.2.3.4', $this->extract('1.2.3.4;x', TRUE));
+	}
+
+	public function testTheRefusedSemicolonRowIsLogged(): void
+	{
+		$this->extract('http://bank.example.org;.other.example.net/', FALSE);
+		$this->assertStringContainsString('bank.example.org;.other.example.net', (string) file_get_contents($this->parseErr));
+	}
+
 	// -- trailing port (IPv6-safe) -------------------------------------------------------
 
 	public function testTrailingPortIsStripped(): void

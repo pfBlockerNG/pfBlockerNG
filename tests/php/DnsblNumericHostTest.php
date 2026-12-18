@@ -703,7 +703,6 @@ final class DnsblNumericHostTest extends TestCase
 				'192.168.1.0/24^' => [['192.168.1.0'], [], []],
 				'192.168.1.0/24;x' => [['192.168.1.0'], [], []],
 				'192.168.1.0/24#x' => [['192.168.1.0'], [], []],
-				'192.168.1.0/ 24' => [[], [], []],
 			] as $line => [$ip4, $ip6, $domains]) {
 				// issue #4272: strict skips a domain followed by a path (testStrictModeSkipsNearMissDomainShapes).
 				if (!$lenient && $domains !== []) {
@@ -727,6 +726,16 @@ final class DnsblNumericHostTest extends TestCase
 		$out = $this->runRegion(self::$hostsRegion, $feedLine, $lenient, FALSE);
 
 		$this->assertSame([$ip4, $ip6, $domains, ''], [$out['ip4'], $out['ip6'], $out['rows'], $out['fail']]);
+	}
+
+	/** A blank after a '/' is inside the row's URL part: the row is malformed, so it is logged and skipped. */
+	public function testABlankInsideTheUrlPartOfARowIsAParseError(): void
+	{
+		foreach ([TRUE, FALSE] as $lenient) {
+			$out = $this->runRegion(self::$hostsRegion, '192.168.1.0/ 24', $lenient, FALSE);
+			$this->assertSame([[], [], []], [$out['ip4'], $out['ip6'], $out['rows']]);
+			$this->assertStringContainsString('192.168.1.0/ 24', $out['fail']);
+		}
 	}
 
 	/** @return array<string, array{string}> */
