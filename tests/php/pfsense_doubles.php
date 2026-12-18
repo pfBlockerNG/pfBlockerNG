@@ -804,7 +804,9 @@ if (!function_exists('pkg_version_compare')) {
 // via its $io override (so no real `pkg` shells off-appliance). These three pfSense
 // functions it still reaches are doubled here, test-driveable via $GLOBALS:
 //   * file_notice()        -> appended to $GLOBALS['pfb_test_file_notices'] so a test can
-//                             assert a notice fired exactly when (and as often as) expected.
+//                             assert a notice fired exactly when (and as often as) expected;
+//                             unless $local_only, it also calls notify_all_remote(), as
+//                             pfSense's notices.inc does.
 //   * is_subsystem_dirty() -> reads $GLOBALS['pfb_test_pkg_locked'] for the 'pkg' subsystem
 //                             (default false) so the pkg-lock short-circuit can be exercised.
 //   * get_dnsavailable()   -> reads $GLOBALS['pfb_test_dns_available'] (default true).
@@ -819,6 +821,18 @@ if (!function_exists('file_notice')) {
 			'priority'   => $priority,
 			'local_only' => $local_only,
 		);
+		if (!$local_only) {
+			notify_all_remote($notice);
+		}
+	}
+}
+
+// notify_all_remote() (pfSense notices.inc) sends a message through the box's configured notification
+// channels (SMTP, Telegram, Pushover, Slack, ...); the double appends it to
+// $GLOBALS['pfb_test_remote_notifications'] so a test can count what was sent.
+if (!function_exists('notify_all_remote')) {
+	function notify_all_remote($msg) {
+		$GLOBALS['pfb_test_remote_notifications'][] = $msg;
 	}
 }
 

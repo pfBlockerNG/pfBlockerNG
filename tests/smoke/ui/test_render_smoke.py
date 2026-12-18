@@ -214,6 +214,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_category_edit.php?type=ipv4",
         (
             "Suppression CIDR Limit",  # issue #3413: the per-list IPv4 override of the IP tab's global limit
+            "ip_pre_AWS_ALL_REGIONS.sh",  # the pre-script picker lists the shipped list scripts
             "Override Default Schedule",
             "schedule_override",
             "schedule_weekday",
