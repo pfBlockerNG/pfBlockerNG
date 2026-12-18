@@ -41,14 +41,13 @@ import pytest
 
 from .. import helpers
 from .conftest import UI_CONFIG_SNAPSHOT
-from .webui import extract_csrf_token, looks_like_login_page, row_containing
+from .test_general_scoped_operator import _create_scoped_user, _delete_scoped_user
+from .webui import WebUI, extract_csrf_token, looks_like_login_page, row_containing
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     import requests
-
-    from .webui import WebUI
 
 pytestmark = pytest.mark.ui_e2e
 
@@ -686,6 +685,87 @@ def test_addsuppress_v4_stores_the_host_for_the_next_update_and_leaves_the_table
                 f"live table, which only the next Update may do; pfctl said: {raw!r}"
             )
     finally:
+        helpers.php_eval(
+            vm,
+            f"config_set_path('{CFG_V4SUPPRESSION}', '{original}');\n"
+            "write_config('pfBlockerNG smoke: restore v4suppression');\n"
+            "echo 'OK';",
+        )
+        vm.ssh("/bin/rm", "-f", PENDING_MARKER)
+        helpers.reset(vm)
+
+
+def test_deny_config_write_operator_suppress_saves_nothing_and_keeps_the_unlock(
+    smoke_vm: helpers.SmokeVM,
+    deployed_vm: helpers.SmokeVM,
+    webgui_protocol: str,
+) -> None:
+    """A Suppress that config.xml refuses is reported as not saved and changes nothing.
+
+    * GIVEN: a Deny table whose ``/16`` blocks the target host, a temporary unlock of
+      the host held by Core, and a webConfigurator user holding the pfBlockerNG
+      privilege plus "User - Config: Deny Config Write" (``user-config-readonly``), so
+      pfSense's ``write_config()`` refuses their saves.
+    * WHEN: that user drives the "+" (``addsuppress``) for the host.
+    * THEN: the page says nothing was saved and not that the next Update applies it,
+      ``v4suppression`` holds no entry for the host, nothing is pending, and Core
+      still holds the host's temporary unlock (a refused Suppress ends no unlock).
+
+    Failability: dropping the write check brings back the "next Update" message and
+    the pending marker, and ends the unlock as exempt -> each assertion fails.
+    """
+    vm = smoke_vm
+    target = "198.18.7.9"
+    host_entry = f"{target}/32"
+    username = f"pfbro{uuid.uuid4().hex[:10]}"
+    password = uuid.uuid4().hex
+
+    feed_url = helpers.write_local_feed(vm, "ui_punch_ro.txt", "198.18.0.0/16\n")
+    spec = helpers.IpCase(aliasname="uipunchro", feed_url=feed_url, header="uipunchro")
+    table = spec.alias
+    original = helpers.config_get(vm, CFG_V4SUPPRESSION)
+    orig_nextuid = helpers.config_get(vm, "system/nextuid")
+
+    helpers.inject(vm, spec)
+    helpers.reload(vm, "updateip")
+    helpers.apply_filter_sync(vm)
+    user_created = False
+    try:
+        assert host_entry not in _suppression_entries(vm, CFG_V4SUPPRESSION), f"{host_entry} already suppressed"
+        helpers.await_core_idle(vm)
+        helpers.set_ip_unlocks(vm, {target: table})
+        assert _ip_unlock_hosts(vm).get(target) == table, f"setup: Core does not hold the unlock of {target}"
+        _clear_pending(vm)
+
+        _create_scoped_user(vm, username, password, ("page-firewall-pfblockerng", "user-config-readonly"))
+        user_created = True
+        https = webgui_protocol == "https"
+        scoped = WebUI(
+            host=deployed_vm.host,
+            port=deployed_vm.web_port,
+            username=username,
+            password=password,
+            scheme="https" if https else "http",
+            verify=not https,
+        )
+        scoped.login()
+
+        resp = _post_action(scoped, {"addsuppress": "true", "ip": target, "table": table})
+        assert not looks_like_login_page(resp.text), "addsuppress POST returned the login form (session lost)"
+        assert "nothing was saved" in resp.text, (
+            "the refused Suppress did not say that nothing was saved (did the handler run?)"
+        )
+        assert NEXT_UPDATE not in resp.text, "the refused Suppress was announced for the next Update"
+        assert host_entry not in _suppression_entries(vm, CFG_V4SUPPRESSION), (
+            f"{host_entry} reached v4suppression although the write was refused"
+        )
+        assert not _pending(vm), f"the refused Suppress marked a change pending ({PENDING_MARKER} exists)"
+        assert _ip_unlock_hosts(vm).get(target) == table, (
+            f"the refused Suppress ended the temporary unlock of {target} ({IP_UNLOCK_STORE}: {_ip_unlock_hosts(vm)})"
+        )
+    finally:
+        if user_created:
+            _delete_scoped_user(vm, username, orig_nextuid)
         helpers.php_eval(
             vm,
             f"config_set_path('{CFG_V4SUPPRESSION}', '{original}');\n"

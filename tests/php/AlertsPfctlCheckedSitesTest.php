@@ -146,7 +146,7 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 		putenv('PFB_TEST_SHOW_ENTRY');
 		rmdir_recursive($this->tmp);
 		unset($GLOBALS['pfb_test_write_config_calls']);
-		unset($GLOBALS['pfb_test_write_config_hook']);
+		unset($GLOBALS['pfb_test_write_config_hook'], $GLOBALS['pfb_test_write_config_result'], $GLOBALS['pfb_test_config_read_calls']);
 		unset($GLOBALS['pfb_test_core_call']);
 
 		// issue #1666: restore every $pfb key overridden in setUp() -- otherwise
@@ -697,6 +697,88 @@ SH
 		$this->assertSame(base64_encode("{$ip}\n"), $GLOBALS['config']['installedpackages']["pfblockernglistsv{$v}"]['config'][0]['custom'] ?? NULL);
 		$this->assertSame("{$other}\n", file_get_contents($mirror), 'the alias file is the next Update\'s to change');
 		$this->assertStoredForTheNextUpdate($result['savemsg']);
+	}
+
+	// =====================================================================
+	// A change config.xml does not take is not reported as saved: the page
+	// says nothing was saved, marks nothing pending, tells Core nothing and
+	// ends no temporary unlock, and drops the change from this process's
+	// copy of config.xml.
+	// =====================================================================
+
+	/** @return array<string, array{0: mixed}> write_config()'s two refusals */
+	public static function refusedWrites(): array
+	{
+		return ['refused by a rule' => [FALSE], 'config.xml not written' => [-1]];
+	}
+
+	/** The write was tried once, refused, read back, and nothing after it ran. */
+	private function assertNothingSaved(string $savemsg): void
+	{
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'] ?? [], 'the change is written once, and not again after the refusal');
+		$this->assertContains([FALSE, FALSE], $GLOBALS['pfb_test_config_read_calls'] ?? [], 'the unwritten change is dropped by re-reading config.xml');
+		$this->assertStringContainsString('nothing was saved', $savemsg, 'the page says the change was not saved');
+		$this->assertStringNotContainsString('the next Update', $savemsg, 'a refused change is not announced for the next Update');
+		$this->assertFalse(pfb_pending_changes(), 'a refused change is not marked pending');
+		$this->assertSame([], $this->coreCalls, 'Core is not told of a change config.xml refused, and no temporary unlock is ended');
+		$this->assertFileDoesNotExist($this->logPath, 'the page runs no pfctl');
+	}
+
+	#[DataProvider('refusedWrites')]
+	public function testSuppressingAnAddressWhoseWriteIsRefusedSavesNothing(mixed $refused): void
+	{
+		$ip = '198.51.100.46';
+		$GLOBALS['pfb_test_write_config_result'] = $refused;
+		$GLOBALS['pfb_test_config_read_calls'] = [];
+
+		$result = pfb_alerts_ip_action('addsuppress', $ip, 'pfB_Deny_v4', '', ['ipsuppression' => ['data' => []]],
+			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]));
+
+		$this->assertTrue($result['redirect']);
+		$this->assertNothingSaved($result['savemsg']);
+	}
+
+	#[DataProvider('refusedWrites')]
+	public function testPermittingAnAddressWhoseWriteIsRefusedSavesNothing(mixed $refused): void
+	{
+		$ip = '198.51.100.35';
+		$table = 'pfB_Whitelist_v4';
+		$GLOBALS['pfb_test_write_config_result'] = $refused;
+		$GLOBALS['pfb_test_config_read_calls'] = [];
+
+		$result = pfb_alerts_ip_action('ip_white', $ip, $table, '', ['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]],
+			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]));
+
+		$this->assertTrue($result['redirect']);
+		$this->assertNothingSaved($result['savemsg']);
+	}
+
+	#[DataProvider('refusedWrites')]
+	public function testRemovingASuppressionWhoseWriteIsRefusedSavesNothing(mixed $refused): void
+	{
+		$clists = ['ipsuppression' => ['data' => ['198.51.100.0/28' => "198.51.100.0/28\r\n"]]];
+		$GLOBALS['pfb_test_core_call'] = $this->core();
+		$GLOBALS['pfb_test_write_config_result'] = $refused;
+		$GLOBALS['pfb_test_config_read_calls'] = [];
+
+		$result = pfb_alerts_oracle_delete_ip("'198.51.100.5'", "'pfB_Deny_v4'", $clists);
+
+		$this->assertFalse($result['pfb_found'], 'a refused removal is not reported done');
+		$this->assertNothingSaved($result['savemsg']);
+	}
+
+	#[DataProvider('refusedWrites')]
+	public function testRemovingAPermitEntryWhoseWriteIsRefusedSavesNothing(mixed $refused): void
+	{
+		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
+		$GLOBALS['pfb_test_core_call'] = $this->core();
+		$GLOBALS['pfb_test_write_config_result'] = $refused;
+		$GLOBALS['pfb_test_config_read_calls'] = [];
+
+		$result = pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
+
+		$this->assertFalse($result['pfb_found'], 'a refused removal is not reported done');
+		$this->assertNothingSaved($result['savemsg']);
 	}
 
 }
