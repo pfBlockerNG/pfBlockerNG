@@ -18838,9 +18838,11 @@ function pfblockerng_sync_on_changes() {
 					// configured, not its punycode form. A conversion failure leaves
 					// $sync_to_ip unchanged, so the existing gate rejects it exactly
 					// as before. An ASCII target (the common case) is untouched.
+					// Convert with the flags PFB_FILTER_HOSTNAME validates with, so the
+					// dialled name is the saved name, never a transitional fold of it.
 					$sync_to_ip_display = $sync_to_ip;
 					if (preg_match('/[^\x00-\x7F]/', (string) $sync_to_ip)) {
-						$sync_to_ip_ascii = idn_to_ascii((string) $sync_to_ip);
+						$sync_to_ip_ascii = idn_to_ascii((string) $sync_to_ip, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 						if (!empty($sync_to_ip_ascii)) {
 							$sync_to_ip = $sync_to_ip_ascii;
 						}
