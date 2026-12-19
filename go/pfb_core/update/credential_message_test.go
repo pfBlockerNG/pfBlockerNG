@@ -22,9 +22,9 @@ func TestOnlyARefusedAccessNamesTheCredentialSet(t *testing.T) {
 // A set that does not exist is named as such, a field without a value by its name.
 func TestAStoppedFeedsMessageNamesWhatToFillIn(t *testing.T) {
 	for want, missing := range map[string][]string{
-		"the feed is not run: the credential set s does not exist":        {},
-		"the feed is not run: the credential set s has no value for a, b": {"a", "b"},
-		"the feed is not run this Update":                                 nil,
+		"the feed is not run: the credential set s does not exist":               {},
+		"the feed is not run: the credential set s has no usable value for a, b": {"a", "b"},
+		"the feed is not run this Update":                                        nil,
 	} {
 		if got := stoppedMessage(worklist.Item{Stopped: "credential_missing", Feed: feedstage.Feed{Credential: "s", Missing: missing}}); got != want {
 			t.Errorf("message = %q, want %q", got, want)

@@ -6251,7 +6251,7 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
 /**
  * A group's $rows as the Groups page stored them, with each feed's use of a credential set taken from $was, the rows stored before
  * (issue #4983): the page posts its rows sorted, under new indexes, and without these keys. A row is the feed stored with its header and
- * url, else with its url under a header no row has any more, else with its header on the same server. A set reaches no other server,
+ * url, else with its url when no row has both any more, else with its header on the same server. A set reaches no other server,
  * nor a format that takes none.
  *
  * @param array<mixed> $was
@@ -6261,7 +6261,7 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
 function pfb_feed_rows_keep_credentials(array $was, array $rows): array {
 	$keys = array_flip(['credential', 'basic_user', 'basic_password', 'headers']);
 	$server = static fn(string $url): string => preg_match('/^[a-z][a-z0-9+.-]*:\/\/[^\/?#]*/i', $url, $m) === 1 ? strtolower($m[0]) : '';
-	$headers = array_column($rows, 'header');
+	$posted = array_map(static fn(array $row): array => [(string) ($row['header'] ?? ''), (string) ($row['url'] ?? '')], array_filter($rows, 'is_array'));
 	foreach ($rows as $i => $row) {
 		if (!is_array($row)) {
 			continue;
@@ -6273,7 +6273,7 @@ function pfb_feed_rows_keep_credentials(array $was, array $rows): array {
 			[$oldHeader, $oldUrl] = [(string) ($old['header'] ?? ''), (string) ($old['url'] ?? '')];
 			$match = match (TRUE) {
 				$oldHeader === $header && $oldUrl === $url => 3,
-				$oldUrl === $url && !in_array($oldHeader, $headers, TRUE) => 2,
+				$oldUrl === $url && !in_array([$oldHeader, $oldUrl], $posted, TRUE) => 2,
 				$oldHeader === $header && $server($url) !== '' && $server($oldUrl) === $server($url) => 1,
 				default => 0,
 			};

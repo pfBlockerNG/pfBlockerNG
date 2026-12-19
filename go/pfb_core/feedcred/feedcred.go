@@ -89,7 +89,9 @@ func Render(t Template, values map[string]string) (r Request, missing []string) 
 		r.URL += "?" + fill(query, url.QueryEscape)
 	}
 	if t.BasicUser != "" {
-		r.Username = value(t.BasicUser)
+		if r.Username = value(t.BasicUser); strings.Contains(r.Username, ":") && !slices.Contains(missing, t.BasicUser) {
+			missing = append(missing, t.BasicUser) // the server would take the first colon for the end of the user (RFC 7617)
+		}
 	}
 	if t.BasicPassword != "" {
 		r.Password = value(t.BasicPassword)

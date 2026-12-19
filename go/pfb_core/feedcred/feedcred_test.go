@@ -48,6 +48,15 @@ func TestRenderNamesTheMissingFieldsAndGivesNoRequest(t *testing.T) {
 	}
 }
 
+// A Basic user with a colon would reach the server cut at it, the rest of it joined to the password (RFC 7617).
+func TestRenderSendsNoBasicUserWithAColon(t *testing.T) {
+	values := map[string]string{"user": "service:region", "password": "p:w"}
+	got, missing := Render(Template{URL: "https://h.example/l", BasicUser: "user", BasicPassword: "password"}, values)
+	if !reflect.DeepEqual(missing, []string{"user"}) || !reflect.DeepEqual(got, Request{}) {
+		t.Fatalf("got %+v missing %v, want no request and the user named", got, missing)
+	}
+}
+
 func TestCheckRefusesWhatIsNoTemplate(t *testing.T) {
 	web := "https://h.example/l"
 	for name, tc := range map[string]struct {

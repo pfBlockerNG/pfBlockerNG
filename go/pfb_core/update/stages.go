@@ -485,7 +485,7 @@ func stoppedMessage(item worklist.Item) string {
 	case len(f.Missing) == 0:
 		return fmt.Sprintf("the feed is not run: the credential set %s does not exist", f.Credential)
 	}
-	return fmt.Sprintf("the feed is not run: the credential set %s has no value for %s", f.Credential, strings.Join(f.Missing, ", "))
+	return fmt.Sprintf("the feed is not run: the credential set %s has no usable value for %s", f.Credential, strings.Join(f.Missing, ", "))
 }
 
 // applyWindow is the rest of stage 7: outside the window nothing is built and the apply only records the pending work.

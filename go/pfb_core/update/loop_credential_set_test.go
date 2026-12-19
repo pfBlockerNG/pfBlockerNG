@@ -82,7 +82,7 @@ func TestNoFileOfAnUpdateHoldsACredentialSetsValue(t *testing.T) {
 		t.Errorf("the main log does not name the broken feed's URL template:\n%s", log)
 	}
 	requests := readOr(t, filepath.Join(sb.dir, "requests"))
-	for _, want := range []string{"the server refused access: check the credential set my_set", "the credential set empty_set has no value for key"} {
+	for _, want := range []string{"the server refused access: check the credential set my_set", "the credential set empty_set has no usable value for key"} {
 		if !strings.Contains(requests, want) {
 			t.Errorf("no issue says %q:\n%s", want, requests)
 		}

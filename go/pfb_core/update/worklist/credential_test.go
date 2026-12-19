@@ -103,6 +103,20 @@ func TestProbeSourceOfACredentialSetHoldsNoValue(t *testing.T) {
 	}
 }
 
+// A scheduled check probes the server with the value, and sends it nothing without one.
+func TestAScheduledCheckProbesOnlyWithTheValue(t *testing.T) {
+	for value, want := range map[string]bool{"secret": true, "": false} {
+		var asked atomic.Bool
+		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { asked.Store(true) }))
+		defer srv.Close()
+		f := newFixture(t, remoteURL(srv)+"/list")
+		build(t, f.withSet(named(), value))
+		if asked.Load() != want {
+			t.Errorf("value %q: the server was asked = %v, want %v", value, asked.Load(), want)
+		}
+	}
+}
+
 // A set the settings do not hold, as on an HA peer, stops the feed even when its template names no field.
 func TestAFeedWhoseCredentialSetDoesNotExistIsStopped(t *testing.T) {
 	f := newFixture(t, "https://feed.example/list")
