@@ -57,17 +57,16 @@ const (
 // every rule. It is checked before anything else reads the pattern (after the opt-in 200-character cap, when that is on).
 // The longest regex rule RE2 accepts in the catalog's feeds and the common ad-block lists is 268 bytes (the longest of any
 // kind, 14,021, is a lookahead RE2 refuses), so the cap leaves about four times that. With this cap, REGEX_MAX_CLASS_ESCAPES
-// and REGEX_MAX_RANGE_WIDTH, a feed at the caps on its rules and instructions loads in at most about 29 s on a review worker
-// (every rule a class of 4 Unicode class escapes, a range near the width cap and letters to the length cap), and in about
-// 1 s when its rules are alternations of 1,024 bytes.
+// and REGEX_MAX_RANGE_WIDTH, a feed at the caps on its rules and instructions loads in at most about 10 s on a review
+// worker, whatever its rules hold.
 const REGEX_MAX_PATTERN_BYTES = 1_024
 
 // REGEX_MAX_RANGE_WIDTH is the most runes the parse of one rule may walk to case-fold its character ranges and classes
-// (rangeWidth). It is checked before parsing. A rule is parsed twice when it is judged and served (Go's regexp builds a
-// Regexp only from the pattern text), so the cap is set to bound that: a feed at the caps on its rules and instructions,
-// every rule at this width, loads in about 18 s on a review worker. A realistic class walks far fewer (a CJK block 20,992,
-// the Cyrillic letters 64).
-const REGEX_MAX_RANGE_WIDTH = 65_536
+// (rangeWidth). It is checked before parsing. A rune that folds costs several times one that does not, and a rule is parsed
+// twice when it is judged and served (Go's regexp builds a Regexp only from the pattern text). The widest regex rule RE2
+// accepts in the catalog's feeds and the common ad-block lists walks 468 runes; the cap is about four times that, rounded
+// to a power of two. A Unicode script is matched by its class escape (`\p{Han}`), which this cap does not count.
+const REGEX_MAX_RANGE_WIDTH = 2_048
 
 // Every query walks every regex rule served, so the count of a feed's rules is its cost per query. A download of more
 // than REGEX_FEED_MAX_RULES regex rules is refused whole, and the feed keeps its last version; a feed that serves more than
