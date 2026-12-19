@@ -1,0 +1,8 @@
+{
+    "description": "A quoted name over three lines, whose middle line holds no quote and reads like a row, is one field: the middle line adds no line of its own.",
+    "csv": "start_ip,end_ip,asn,name,domain\na,b,AS64520,\"Three\n198.51.100.0,198.51.100.63,AS64599,Middle\nLines\",d\na,b,AS64521,After,d\n",
+    "expect": {
+        "table": "AS64520 [ Three 198.51.100.0,198.51.100.63,AS64599,Middle Lines ]\nAS64521 [ After ]\n",
+        "log": "ASN Lookup Table has been updated [ {now} ]\n"
+    }
+}

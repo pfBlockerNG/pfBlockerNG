@@ -1,8 +1,8 @@
 {
-    "description": "An empty row is a value of zero like any other: when it comes first, it is the one kept.",
+    "description": "A blank line and a row of two fields have no AS field: they add no line, and the row of AS0 is kept.",
     "csv": "start_ip,end_ip,asn,name,domain\n\na,b,AS0,Zero,z\na,b\n",
     "expect": {
-        "table": "AS ]\n",
+        "table": "AS0 [ Zero ]\n",
         "log": "ASN Lookup Table has been updated [ {now} ]\n"
     }
 }

@@ -1,0 +1,12 @@
+{
+    "description": "An unclosed quote on the first row of a long file keeps the previous table; it does not publish an empty one.",
+    "csv": {
+        "prefix": "start_ip,end_ip,asn,name,domain\na,b,AS1,\"Unclosed, Inc,x.com\n",
+        "repeat": "a,b,AS2,Row,d\n",
+        "times": 5000
+    },
+    "expect": {
+        "table": "AS0 [ previous ]\n",
+        "log": ""
+    }
+}

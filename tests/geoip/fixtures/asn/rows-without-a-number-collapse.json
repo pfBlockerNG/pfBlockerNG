@@ -1,8 +1,8 @@
 {
-    "description": "Every line with no number sorts as zero: only the first is kept.",
+    "description": "A line with no comma and a row whose AS field is empty add no line.",
     "csv": "start_ip,end_ip,asn,name,domain\ngarbage\na,b,,Name,n\na,b,AS1,One,o\n",
     "expect": {
-        "table": "ASrbage ]\nAS1 [ One ]\n",
+        "table": "AS1 [ One ]\n",
         "log": "ASN Lookup Table has been updated [ {now} ]\n"
     }
 }

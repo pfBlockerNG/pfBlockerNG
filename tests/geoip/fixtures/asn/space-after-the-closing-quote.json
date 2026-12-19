@@ -1,0 +1,12 @@
+{
+    "description": "A space after a closing quote is a bad quote: the previous table stays.",
+    "csv": {
+        "prefix": "start_ip,end_ip,asn,name,domain\na,b,AS1,One,d\na,b,AS2,Two,d\na,b,AS3,Three,d\na,b,AS100,\"Bad Co\" ,b.com\n",
+        "repeat": "a,b,AS5,Five,d\n",
+        "times": 3
+    },
+    "expect": {
+        "table": "AS0 [ previous ]\n",
+        "log": ""
+    }
+}

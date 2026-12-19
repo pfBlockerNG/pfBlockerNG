@@ -1,0 +1,8 @@
+{
+    "description": "A quoted name over CRLF lines is joined with a space and keeps no carriage return.",
+    "csv": "start_ip,end_ip,asn,name,domain\r\n203.0.113.0,203.0.113.63,AS64508,\"Crlf\r\nMulti, Net\"\r\n",
+    "expect": {
+        "table": "AS64508 [ Crlf Multi, Net ]\n",
+        "log": "ASN Lookup Table has been updated [ {now} ]\n"
+    }
+}

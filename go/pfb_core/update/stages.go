@@ -230,11 +230,16 @@ func (u *updater) workList() error {
 		Convert: geoip.Conversion{Share: u.loop.GeoIPDir, CCDir: u.ccDir(), LogDir: u.loop.LogDir,
 			Locale: locale, Now: now, Log: u.extrasLog}.Run,
 		ASNTable: func(ctx context.Context) {
-			geoip.ASNTable{CSV: filepath.Join(u.loop.GeoIPDir, "asn.csv"), Table: u.loop.ASNTable, Now: now, Log: u.extrasLog}.Run(ctx)
+			u.asnConversion(now).Run(ctx)
 		},
 		Log: u.extrasLog,
 	}
 	return nil
+}
+
+// asnConversion is the ASN table conversion: asn.csv in the GeoIP share to the ASN choices file, logging to the Extras and error logs.
+func (u *updater) asnConversion(now time.Time) geoip.ASNTable {
+	return geoip.ASNTable{CSV: filepath.Join(u.loop.GeoIPDir, "asn.csv"), Table: u.loop.ASNTable, Now: now, Log: u.extrasLog, ErrLog: u.errors}
 }
 
 // lineWriter is the main log and the transcript, as one writer.

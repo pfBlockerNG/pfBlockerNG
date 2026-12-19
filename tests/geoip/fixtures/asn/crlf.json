@@ -1,8 +1,8 @@
 {
-    "description": "A carriage return is data: it stays on a name that is the last field.",
+    "description": "A carriage return ends a line: it is not part of the last field.",
     "csv": "start_ip,end_ip,asn,name,domain\r\na,b,AS1,One,one.net\r\na,b,AS2,Two\r\n",
     "expect": {
-        "table": "AS1 [ One ]\nAS2 [ Two\r ]\n",
+        "table": "AS1 [ One ]\nAS2 [ Two ]\n",
         "log": "ASN Lookup Table has been updated [ {now} ]\n"
     }
 }

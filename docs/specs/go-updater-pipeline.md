@@ -347,6 +347,16 @@ previous table, where today's shell truncates it first, keeping its mode and wri
 changes apart from MaxMind's, so it is not part of the country-list generation. How the `geo-catalog` resource carries
 it, and in which order, is slice 9 (#4038).*
 
+*Amendment 2026-12-11 (to the slice 5c amendment): the ASN conversion reads the asn and name columns of `asn.csv` as
+CSV fields, as release/4.0's `asn_table` does, instead of cutting the line at every comma. A quoted name keeps its
+commas, and a doubled quote inside it is a quote. A quoted name that runs over several lines is joined with a space,
+and its continuation adds no line. A carriage return at a line end is not data. A row with no asn field adds no line,
+and a row of three fields has an empty name. Only the comma after the number becomes ` [ `, and every quote is still
+deleted. The table's line shape, its AS-number order, the first row of a number kept, and the whole publication are
+unchanged. The read is strict (owner decision, 2026-12-13): a quote that is not at the start of a field and not doubled
+inside a quoted one, a quote still open at the end of the file, a read error, or a file with no row keeps the previous
+table and is written to the error log.*
+
 *Amendment 2026-11-21 (issue #4149, owner decision): the `reputation` rows leave out a country's proxy and satellite
 lists (`A1_<ISO>`, `A2_<ISO>`), which today's PHP conversion never writes, so today's tab never offers them: the
 Reputation stage compares an offender's plain ISO code with the country list, now entry by entry rather than as a

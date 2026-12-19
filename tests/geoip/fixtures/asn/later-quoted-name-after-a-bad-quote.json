@@ -1,0 +1,8 @@
+{
+    "description": "A later quoted name does not rescue a bad quote: the rows between are not swallowed into one name, the previous table stays.",
+    "csv": "start_ip,end_ip,asn,name,domain\na,b,AS1,One,d\na,b,AS2,Two,d\na,b,AS3,Three,d\na,b,AS100,\"Bad Co\" ,b.com\na,b,AS5,Five,d\na,b,AS6,Six,d\na,b,AS7,\"Seven, Inc\",d\na,b,AS8,Eight,d\na,b,AS9,Nine,d\n",
+    "expect": {
+        "table": "AS0 [ previous ]\n",
+        "log": ""
+    }
+}

@@ -1,0 +1,8 @@
+{
+    "description": "An asn field of one or two bytes gives an empty number, not a short read; the first such row is kept.",
+    "csv": "start_ip,end_ip,asn,name,domain\na,b,A,One,d\na,b,AS,Two,d\na,b,AS7,Seven,d\n",
+    "expect": {
+        "table": "AS [ One ]\nAS7 [ Seven ]\n",
+        "log": "ASN Lookup Table has been updated [ {now} ]\n"
+    }
+}

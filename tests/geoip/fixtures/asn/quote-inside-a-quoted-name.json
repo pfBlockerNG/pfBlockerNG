@@ -1,0 +1,8 @@
+{
+    "description": "Inside a quoted name, a quote that is not doubled and not the closing one is a bad file: the previous table stays.",
+    "csv": "start_ip,end_ip,asn,name,domain\na,b,AS64509,\"A\"B, C\",d\na,b,AS64510,Next,d\n",
+    "expect": {
+        "table": "AS0 [ previous ]\n",
+        "log": ""
+    }
+}

@@ -1,8 +1,8 @@
 {
-    "description": "An empty AS field leaves the comma first, and the first two bytes come off.",
+    "description": "A row whose AS field is empty adds no line; with no other row the file gives nothing, so it is a bad file: the previous table stays and nothing is logged as updated.",
     "csv": "start_ip,end_ip,asn,name,domain\n1.0.0.0,1.0.0.1,,Name,n\n",
     "expect": {
-        "table": "ASame ]\n",
-        "log": "ASN Lookup Table has been updated [ {now} ]\n"
+        "table": "AS0 [ previous ]\n",
+        "log": ""
     }
 }
