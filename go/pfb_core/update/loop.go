@@ -123,6 +123,7 @@ type updater struct {
 	req         Request
 	stateDir    string
 	sinks       output.Sinks
+	started     int64         // when the gate started this Update, in Unix seconds
 	readTimeout time.Duration // the adapter's read bound; 0 is its default
 	settings    *settings.Store
 	token       json.RawMessage
@@ -132,7 +133,9 @@ type updater struct {
 	lock, result, log *os.File
 
 	snap     map[string]map[string]any // the projections the stages read
+	recorded bool                      // the Update's record has begun
 	state    updaterState              // the Updater's state, as read at the start; its failure counts are the work list's
+	stateErr error                     // why the state could not be read at the start
 	added    map[string]int            // the failed downloads counted and not written yet (saveState)
 	written  map[string]int            // the counts saveState last wrote
 	pending  []string                  // the Updater state's pending feeds
@@ -165,6 +168,7 @@ type updater struct {
 func (u *updater) run() error {
 	u.changed, u.markers = map[string]bool{}, map[string]bool{}
 	defer func() {
+		u.finish()
 		for _, c := range u.closers {
 			c.Close()
 		}
@@ -245,7 +249,7 @@ func runLoop(dir string, state *workerState, lock, result, log *os.File) error {
 		defer main.Close()
 		sinks.Log = main
 	}
-	err := (&updater{loop: *state.Loop, req: state.Request, stateDir: dir, sinks: sinks, program: state.Path, logPath: log.Name(),
+	err := (&updater{loop: *state.Loop, req: state.Request, started: state.StartedAt, stateDir: dir, sinks: sinks, program: state.Path, logPath: log.Name(),
 		lock: lock, result: result, log: log}).run()
 	res, readErr := readResult(result)
 	state.Result, err = res, errors.Join(err, readErr)

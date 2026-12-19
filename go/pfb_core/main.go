@@ -590,8 +590,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		host.wrap(methods)
 	}
 	var clearStats func([]string) // the counters lane's own half
+	var stats *dnsStats           // nil without --db-dir
 	if dbDir != "" {
-		stats := newDNSStats(dbDir, zone)
+		stats = newDNSStats(dbDir, zone)
 		stats.wrap(methods)
 		maps.Copy(methods, dataMethods(dbDir, gate))
 		clearStats = stats.counters(logger.Printf)
@@ -604,6 +605,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		files.wrap(methods)
 	}
 	bouncerHost.wrap(methods)
+	(&coreMetrics{ctx: ctx, settings: store, stateDir: *stateDir, resources: resourceStore, stats: stats, sched: sched, dns: host,
+		bouncer: bouncerHost, spoa: spoaEng, now: time.Now, logf: logger.Printf}).wrap(methods)
 	var consume func([]firewall.Event)
 	if events != nil {
 		consume = events.Events

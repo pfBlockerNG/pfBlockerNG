@@ -45,7 +45,7 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 // (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
 // apply's DNSBLIP sets beside the others), whether an apply is owed since one failed and a firewall reload since one could
 // not be launched (issue #4598: Core owns apply retries), and each feed's failed downloads on the day FailuresDay (local
-// date), which the retry cap ingest.skipFeedLimit is compared with. It holds no setting.
+// date), which the retry cap ingest.skipFeedLimit is compared with, and the Record the metrics read. It holds no setting.
 const updaterStateName = "updater.json"
 
 type updaterState struct {
@@ -56,15 +56,30 @@ type updaterState struct {
 	ReloadOwed       bool              `json:"reloadOwed,omitempty"`
 	FailuresDay      string            `json:"failuresDay,omitempty"`
 	Failures         map[string]int    `json:"failures,omitempty"` // feed name -> failed downloads on FailuresDay
+	Record
+}
+
+// loadUpdaterState is the Updater's state in dir, which it only reads: empty before the first Update, and with the error for one
+// that cannot be read.
+func loadUpdaterState(dir string) (updaterState, error) {
+	var st updaterState
+	b, err := os.ReadFile(filepath.Join(dir, updaterStateName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return st, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &st)
+	}
+	if err != nil {
+		return updaterState{}, fmt.Errorf("%s cannot be read: %w", updaterStateName, err)
+	}
+	return st, nil
 }
 
 // readUpdaterState is the Updater's state in dir; a missing or unreadable one is empty: a change no Update built left its
 // baseline's validators as they were, so the next check finds it again.
 func readUpdaterState(dir string) updaterState {
-	var st updaterState
-	if b, err := os.ReadFile(filepath.Join(dir, updaterStateName)); err != nil || json.Unmarshal(b, &st) != nil {
-		return updaterState{}
-	}
+	st, _ := loadUpdaterState(dir)
 	return st
 }
 
@@ -185,8 +200,9 @@ func (u *updater) workList() error {
 		}
 		u.snap[id] = v
 	}
-	u.state = readUpdaterState(u.stateDir)
+	u.state, u.stateErr = loadUpdaterState(u.stateDir)
 	u.pending = u.state.PendingFeeds
+	u.begin()
 	u.geoMarker = exists(u.db("geoip.update"))
 	u.store = resources.Open(u.loop.ResourceDir)
 	logs := map[string]*io.Writer{"error.log": &u.errors, "extras.log": &u.extrasLog, "ip_parsed_error.log": &u.ipParseLog,
@@ -429,7 +445,7 @@ func (u *updater) changeDetection() error {
 	u.inWindow = schedule.InApplyWindow(loopNow().Unix(), settingText(u.snap["ingest"], "applyWindow"), zone)
 	// The failed downloads of today only, as pfb_failures() greps the error log for today's date.
 	if day := loopNow().In(zone).Format(time.DateOnly); u.state.FailuresDay != day {
-		u.state.FailuresDay, u.state.Failures = day, nil
+		u.state.FailuresDay, u.state.Failures, u.written = day, nil, nil
 	}
 	if u.off {
 		// A switched-off package builds nothing, and the pending feeds wait for it to be on again. Its apply runs at once,
@@ -944,6 +960,13 @@ func (u *updater) applyStage() error {
 	unreadable := err != nil && !errors.Is(err, apply.ErrCut)
 	// a failed apply whose result is not whole may have needed a firewall reload it did not launch (ErrCut's lower bounds)
 	blind := exit == apply.Failed && (err != nil || emptyFile(result))
+	if !req.PendingOutsideWindow { // saved below, at the settle, or as the Update ends
+		kept := u.state.Open
+		if !blind && err == nil { // a result that is not whole does not show that an earlier failure is gone
+			kept = slices.DeleteFunc(kept, u.covers)
+		}
+		u.state.Open = openFailures(kept, u.issues, res.Failed)
+	}
 	// issue #4598: an apply that failed, or whose result cannot be read, is owed until one succeeds, with the firewall reload
 	// it reported, or may have left, not launched; recorded at once, in one write, whatever follows
 	if exit == apply.Failed || unreadable || res.ReloadOwed {

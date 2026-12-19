@@ -147,7 +147,8 @@ The three hazards the Option A comments raised are kept by construction:
 *Amendment 2026-11-24 (issue #4038, sub-slice 9k): what slice 9 built, where it differs from the list above. Stage 3 keeps
 the per-feed `.fail` marker but no per-feed `.update` marker: the feeds a `Pending` decision leaves are kept in the Core
 Updater's own state, `updater.json` in Core's state directory (`pendingFeeds`; also `requested` and `requestedRemoved`,
-what the last apply that ran to its end was asked to load and remove), and an `apply` Update builds exactly those feeds,
+what the last apply that ran to its end was asked to load and remove; since issue #4974 also `lastStart`, `lastEnd` and
+`openFailures`, for Core's metrics), and an `apply` Update builds exactly those feeds,
 with no change detection and no Extras. The Blacklist providers' `.update` markers and `geoip.update` stay, consumed only
 once the settle succeeded. The `pre` hook (stage 4) fires after the Extras, the change detection and the apply-window
 check, and only when a pass runs, where today's pass fires it: today the Extras run before the pass

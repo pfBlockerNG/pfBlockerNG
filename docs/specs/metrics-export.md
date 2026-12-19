@@ -2,6 +2,10 @@
 
 Issue: [#3522](https://github.com/pfBlockerNG/pfBlockerNG/issues/3522)
 
+This file describes pfSense's export. Core's `GetMetrics` (issue #4974, [core-api-protocol.md](../misc/core-api-protocol.md#getmetrics))
+is a second source of the same series, for a platform without the PHP job. See [Core's GetMetrics](#cores-getmetrics) for the
+differences.
+
 ## Goal
 
 Operators who run Prometheus can graph and alert on pfBlockerNG: block rates, table
@@ -220,6 +224,26 @@ Semantics operators rely on:
 - A DNSBL group with more than one row in `pfb_py_dnsbl.sqlite` yields one sample per
   family: the last row wins. A repeated label set makes the whole file invalid, and
   summing would double count `entries`.
+
+### Core's GetMetrics
+
+`pfb_metrics_render()` and Core's renderer (`go/pfb_core/metrics`) run one fixture, `tests/core/fixtures/metrics_render.json`: a family,
+a label or a HELP text changes in both, with the fixture. Core's sources are in
+[core-api-protocol.md](../misc/core-api-protocol.md#getmetrics). The data differ from pfSense's in these points:
+
+- `pfblockerng_ip_table_entries` counts what Core built. pfSense reads the loaded tables, so the two differ until an apply
+  loaded the sets; after one that failed, the kernel can still hold the sets before it.
+- `pfblockerng_ip_rule_packets_total` has no CrowdSec table; `fw_bouncer_dropped_packets` counts those. It has every other set the
+  Outpost counts, also one with 0 packets. pfSense has only the aliases that its rules name.
+- `pfblockerng_feed_last_success_timestamp_seconds` leaves out feeds that are disabled, renamed or removed, and the Extras
+  (`extra:dcc`, `extra:bl`).
+- `pfblockerng_info` carries the package's version, as pfSense's does. A Core built without one answers what Go recorded, else `v??`.
+- The order of the series may differ.
+- `pfblockerng_feed_failing` also has `stage="fetch"`, a resource the apply could not read. It has no `dnsbl` entry of pfSense's own apply.
+  A manual Update of one scope keeps the entries of the other, which pfSense's apply closes. A failure of a DNSBL group's custom list
+  has `facility="dnsbl"`, where pfSense says `ip`.
+- The update times count an Update that found nothing due. pfSense counts an Update only when its apply runs.
+- A client grant that Core's last check finds changed leaves the client labels out. pfSense's job publishes nothing then.
 
 ### Error handling
 
