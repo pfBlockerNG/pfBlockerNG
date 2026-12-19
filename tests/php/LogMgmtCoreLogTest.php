@@ -160,6 +160,28 @@ final class LogMgmtCoreLogTest extends TestCase
 		$this->assertSame(self::CAP, substr_count((string) file_get_contents($path), "\n"), 'core.log: line count after maintenance');
 	}
 
+	/**
+	 * Scenario:
+	 *   Given a stored log_max_core_log ("nolimit", or a smaller cap), which no page writes but a hand-edited or
+	 *         restored config can hold, and core.log is over the cap.
+	 *   When  pfb_log_mgmt() runs.
+	 *   Then  core.log is cut to its fixed cap all the same.
+	 */
+	public function testAStoredCoreLogSettingDoesNotApply(): void
+	{
+		$path = $GLOBALS['pfb']['core_log'];
+		foreach (['nolimit', '100'] as $stored) {
+			config_set_path('installedpackages/pfblockerng/config/0/log_max_core_log', $stored);
+			file_put_contents($path, self::numberedLines(self::CAP + 5));
+
+			pfb_log_mgmt();
+
+			clearstatcache(TRUE, $path);
+			$this->assertSame(self::CAP, substr_count((string) file_get_contents($path), "\n"),
+				"core.log with log_max_core_log = {$stored}: line count after maintenance");
+		}
+	}
+
 	/** A core.log under the cap is left byte for byte as it is. */
 	public function testCoreLogUnderTheCapIsLeftAsItIs(): void
 	{
