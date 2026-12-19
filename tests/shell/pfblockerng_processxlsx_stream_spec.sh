@@ -52,7 +52,7 @@ Describe 'processxlsx() streams the shared-strings part (issue #2684)'
 #!/bin/sh
 PFB_SOURCED=1
 . "${PFB_PKGDIR}/pfblockerng.sh"
-pathtar="$(command -v tar)"
+pathtar="$(command -v bsdtar)"
 pfborig="${orig}"
 alias="${alias}"
 tmpxlsx="${scratch}/"

@@ -66,12 +66,13 @@ final class DownloadSizeCeilingTest extends TestCase
 	 * When   pfb_extract_cmd() wraps it
 	 * Then   the wrapped command lowers the shell's file-size limit to the
 	 *        configured block count first, and aborts without running the
-	 *        extractor at all if that limit cannot be set (fail closed).
+	 *        extractor at all if that limit cannot be set (fail closed); the
+	 *        extractor itself then runs under the archive time limit.
 	 */
 	public function test_extract_cmd_wraps_the_command_in_the_write_ceiling(): void
 	{
 		$this->assertSame(
-			'ulimit -f ' . PFB_EXTRACT_MAX_BLOCKS . ' || exit 1; /usr/bin/gunzip -c a > b',
+			'ulimit -f ' . PFB_EXTRACT_MAX_BLOCKS . ' || exit 1; ' . pfb_archive_bound_cmd('/usr/bin/gunzip -c a > b'),
 			pfb_extract_cmd('/usr/bin/gunzip -c a > b')
 		);
 	}
@@ -82,11 +83,13 @@ final class DownloadSizeCeilingTest extends TestCase
 	 * Given  an explicit block count
 	 * When   pfb_extract_cmd() wraps a command with it
 	 * Then   that count replaces the shipped ceiling, so a test can prove the
-	 *        guard fires without writing gigabytes.
+	 *        guard fires without writing gigabytes; a caller outside the archive
+	 *        time limit gets the ceiling alone.
 	 */
 	public function test_extract_cmd_accepts_an_explicit_block_count(): void
 	{
-		$this->assertSame('ulimit -f 2 || exit 1; /bin/true', pfb_extract_cmd('/bin/true', 2));
+		$this->assertSame('ulimit -f 2 || exit 1; ' . pfb_archive_bound_cmd('/bin/true'), pfb_extract_cmd('/bin/true', 2));
+		$this->assertSame('ulimit -f 2 || exit 1; /bin/true', pfb_extract_cmd('/bin/true', 2, FALSE));
 	}
 
 	/**
@@ -307,8 +310,6 @@ final class DownloadSizeCeilingTest extends TestCase
 			// Helper-script calls that post-process an ALREADY-extracted text feed.
 			'exec("{$pfb[\'script\']} whoisconvert {$header_esc} {$vtype} {$list_url_esc} {$elog}");',
 			'exec("{$pfb[\'script\']} asn_table {$elog}");',
-			// Lists an archive; extracts nothing.
-			'exec("{$tar_bin} -tf {$file_dwn_esc}");',
 			// Capped. This one stays a prefix: it covers every capped call site, each
 			// with its own argument list. So a command concatenated onto a capped call
 			// is invisible HERE -- but not uncapped: ulimit is process-scoped, so the
