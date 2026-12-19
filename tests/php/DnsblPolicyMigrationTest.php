@@ -18,7 +18,7 @@ final class DnsblPolicyMigrationTest extends TestCase
 	private const DNSBL_SECTION = 'installedpackages/pfblockerngdnsblsettings/config/0';
 	private const GROUPS_SECTION = 'installedpackages/pfblockerngdnsbl/config';
 
-	/** The seven concrete DNSBL blocking/logging mechanisms (issue #3288 Constraints: unchanged). */
+	/** The six concrete DNSBL blocking/logging mechanisms (issue #3288 Constraints: unchanged). */
 	private const CONCRETE_MECHANISMS = [
 		'disabled_log', 'disabled', 'nxdomain_log', 'nxdomain', 'nodata_log', 'nodata',
 	];

@@ -6463,8 +6463,7 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 			pfb_due_ledger_set_pending('cron', $pfb['outpostdir']);
 		}
 		// the delta parts and batch files go once the tables have read them: the folder is renamed aside, then removed, so
-		// no apply works in a folder part removed (a folder a stopped apply left aside goes first). rmdir_recursive() would stop at the first
-		// resource's folder, as PHP takes its name "0" for false (issue #5087)
+		// no apply works in a folder part removed (a folder a stopped apply left aside goes first)
 		$work = "{$pfb['outpostdir']}/" . PFB_OUTPOST_WORK_DIR;
 		pfb_remove_nofollow("{$work}.old");
 		if (is_dir($work) && @rename($work, "{$work}.old")) {

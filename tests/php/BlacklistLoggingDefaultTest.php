@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Issue #3539 D2 -- the Blacklist tab's Logging select joins the Default/Override policy: it offers
- * Default plus the seven mechanisms, prefills through the one shared Blacklist-logging projection,
+ * Default plus the six mechanisms, prefills through the one shared Blacklist-logging projection,
  * and a junk POST stores 'default' (new configs inherit the global mechanism).
  *
  * The page cannot be required off-appliance, so its OWN prefill statement and select-validation

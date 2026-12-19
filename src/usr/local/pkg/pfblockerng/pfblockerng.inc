@@ -3486,7 +3486,8 @@ function pfb_core_install_remove(PfbToggle $keep): void {
 
 /**
  * Remove $path and everything in it, a link as a link: rm(1) walks the tree without following a link, also one swapped in while
- * it walks (pfSense's rmdir_recursive() follows a link named as its argument, and globs it).
+ * it walks (pfSense's rmdir_recursive() follows a link named as its argument, globs it, and stops at an entry named "0", as an
+ * apply's first work folder is: issue #5087).
  */
 function pfb_remove_nofollow(string $path): void {
 	exec('/bin/rm -rf ' . escapeshellarg($path) . ' 2>/dev/null');
