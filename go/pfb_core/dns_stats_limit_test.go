@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -136,5 +137,25 @@ func TestADetailTablePastTheRowLimitIsLoggedOncePerTable(t *testing.T) {
 	}
 	if count("dns_metric_blocks") != 1 || len(lines) != 3 {
 		t.Errorf("two refused reads of dns_metric_blocks logged %q, want one line of its own", lines)
+	}
+}
+
+// Scenario: the refusal is logged by Core itself, not only when a test hands the statistics a log. Given Core started with a
+// database folder whose resolver detail table is past the row limit, when the detail is read twice, then Core's own log holds one
+// line naming the table and the limit.
+func TestCoreLogsADetailTablePastTheRowLimitInItsOwnLog(t *testing.T) {
+	dir := scratchDir(t)
+	db, _ := statsFolders(t, dir)
+	statsDB(t, filepath.Join(db, "pfb_py_dnsbl.sqlite"), statsSchema["dnsbl"]...)
+	resolver := filepath.Join(db, "pfb_py_resolver.sqlite")
+	statsDB(t, resolver, statsSchema["resolver"]...)
+	statsFill(t, resolver, "resolver", 1, 20000)
+
+	c := startCore(t, dir, "--db-dir", db)
+	for range 2 {
+		wantError(t, c.post("GetResolverStats", `{"detail": true}`), 503, codeUnavailable)
+	}
+	if n := strings.Count(c.stderr.String(), "DNS statistics: dns_metric_queries holds more than 20000 rows"); n != 1 {
+		t.Errorf("Core's log holds %d lines for the refused dns_metric_queries reads, want 1:\n%s", n, c.stderr.String())
 	}
 }
