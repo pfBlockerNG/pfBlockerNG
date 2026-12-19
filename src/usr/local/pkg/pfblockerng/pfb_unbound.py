@@ -2827,14 +2827,14 @@ def get_tld_from_name(q_name: str) -> str:
 
 def convert_ipv4(x: Any) -> str:
     ipv4 = ""
-    if x:
+    if x and len(x) >= 6:
         ipv4 = "{}.{}.{}.{}".format(x[2], x[3], x[4], x[5])
     return is_unknown(ipv4)
 
 
 def convert_ipv6(x: Any) -> str:
     ipv6 = ""
-    if x:
+    if x and len(x) >= 18:
         ipv6 = (
             "{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}:{:02x}{:02x}"
         ).format(x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9], x[10], x[11], x[12], x[13], x[14], x[15], x[16], x[17])
@@ -8519,12 +8519,15 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 if safesearch_cname_redirect(id, qstate, q_type, isSafeSearch):
                     return True
 
-        # Log entry
-        if qstate_valid and qstate.return_msg:
-            kwargs = {"pfb_addr": q_ip}
-            get_details_reply("reply", None, qstate, qstate.return_msg.rep, kwargs)
-        else:
-            get_details_reply("reply", None, qstate, None, None)
+        # Log entry. An exception here would make Unbound fail the query (issue #4942)
+        try:
+            if qstate_valid and qstate.return_msg:
+                kwargs = {"pfb_addr": q_ip}
+                get_details_reply("reply", None, qstate, qstate.return_msg.rep, kwargs)
+            else:
+                get_details_reply("reply", None, qstate, None, None)
+        except Exception as e:
+            sys.stderr.write("[pfBlockerNG]: Failed to log reply: {}".format(e))
 
         qstate.ext_state[id] = MODULE_FINISHED
         return True
