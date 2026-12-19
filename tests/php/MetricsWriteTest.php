@@ -1464,6 +1464,203 @@ final class MetricsWriteTest extends TestCase
 			'only an old temp file goes: not a fresh one, and not another collector\'s file'
 		);
 	}
+
+	// The textfile directory's owner can swap it for a link after pfb_metrics_write() checked it; the publish acts only inside
+	// the real directory at that path, so nothing is created, replaced or removed through the link.
+	public function testPublishThroughATextfileDirSwappedForALinkCreatesNothingThere(): void
+	{
+		$target = "{$this->root}/elsewhere";
+		mkdir($target);
+		$dir = "{$this->root}/node_exporter";
+		symlink($target, $dir);
+		$this->enableExport($dir);
+
+		$this->assertFalse(pfb_metrics_publish('body', $dir));
+
+		$this->assertSame([], array_values(array_diff(scandir($target), ['.', '..'])), 'nothing may be created through the link');
+	}
+
+	public function testRefusedClientPolicyDoesNotRemoveAFileThroughASwappedTextfileDir(): void
+	{
+		$target = "{$this->root}/elsewhere";
+		mkdir($target);
+		file_put_contents("{$target}/pfblockerng.prom", 'not ours');
+		$dir = "{$this->root}/node_exporter";
+		symlink($target, $dir);
+		$this->enableExport($dir);
+
+		// A client-labelled body with no policy epochs is refused, and the refusal clears the published file.
+		$this->assertFalse(pfb_metrics_publish('counter{client_ip="198.51.100.1"} 5', $dir));
+
+		$this->assertSame('not ours', file_get_contents("{$target}/pfblockerng.prom"));
+	}
+
+	// The temp file is created with its final mode, so a restrictive umask in the calling process cannot hide the export.
+	public function testPublishedFileIsWorldReadableUnderARestrictiveUmask(): void
+	{
+		$dir = "{$this->root}/export";
+		mkdir($dir);
+		$this->enableExport($dir);
+		$umask = umask(0077);
+		try {
+			$this->assertTrue(pfb_metrics_publish('body', $dir));
+		} finally {
+			umask($umask);
+		}
+
+		$this->assertSame(0644, fileperms("{$dir}/pfblockerng.prom") & 0777);
+		$this->assertSame('body', file_get_contents("{$dir}/pfblockerng.prom"));
+		$this->assertSame([], glob("{$dir}/.pfbmetrics_*"), 'no temp file may survive a publish');
+	}
+
+	/** The body of pfb_metrics_publish() after its directory guard, as source text. */
+	private function publishSourceAfterGuard(): string
+	{
+		$fn = new ReflectionFunction('pfb_metrics_publish');
+		$lines = array_slice(file((string) $fn->getFileName()) ?: [], $fn->getStartLine() - 1, $fn->getEndLine() - $fn->getStartLine() + 1);
+		$source = implode('', $lines);
+		$start = strpos($source, "\ttry {\n");
+		$this->assertIsInt($start, 'the publish no longer has a try block after its directory guard');
+		return substr($source, $start);
+	}
+
+	// The temp file must be created exclusively, written through that one handle and renamed into place: a reopen by name,
+	// a chmod by name or a tempnam() would follow a link left at the name. A change landing after the guard cannot be
+	// interleaved deterministically, so these calls are pinned in the source of the publish itself.
+	public function testPublishCreatesItsTempFileExclusivelyAndNeverReopensOrChmodsByName(): void
+	{
+		$source = $this->publishSourceAfterGuard();
+
+		$this->assertSame(1, preg_match_all('/\bfopen\(/', $source), 'the publish must open exactly one file');
+		$this->assertStringContainsString("fopen(\$tmp, 'x')", $source, 'the temp file must be an exclusive create');
+		$this->assertSame(
+			0,
+			preg_match('/\b(file_put_contents|tempnam|tmpfile|chmod|chown|chgrp|touch|copy|symlink|link)\s*\(/', $source, $call),
+			'the publish must not open, create or change a file by name: ' . ($call[0] ?? '')
+		);
+		$this->assertStringContainsString('umask(0022)', $source, 'the temp file gets its final mode at creation');
+		$this->assertMatchesRegularExpression('/\$written\s*!==\s*strlen\(\$body\)/', $source, 'a short write must fail the publish');
+		$this->assertMatchesRegularExpression('/rename\(\$tmp, \'pfblockerng\.prom\'\)/', $source, 'the temp file must be renamed by relative names');
+	}
+
+	// After the guard has changed into the textfile directory every name is relative to it. A directory given as a relative
+	// path makes any name still built from it miss, with no swap needed.
+	public function testPublishWorksByRelativeNamesInsideTheCheckedDirectory(): void
+	{
+		$dir = "{$this->root}/export";
+		mkdir($dir);
+		$this->enableExport($dir);
+		touch("{$dir}/.pfbmetrics_stale", time() - 400);
+		$cwd = getcwd();
+		chdir($this->root);
+		try {
+			$published = pfb_metrics_publish('body', 'export');
+			$refused = pfb_metrics_publish('counter{client_ip="198.51.100.1"} 5', 'export');
+		} finally {
+			chdir($cwd);
+		}
+
+		$this->assertTrue($published, 'the publish must rename inside the directory it changed into');
+		$this->assertFalse($refused);
+		$this->assertFileDoesNotExist("{$dir}/.pfbmetrics_stale", 'the stale sweep must look inside the checked directory');
+		$this->assertFileDoesNotExist("{$dir}/pfblockerng.prom", 'a refused client policy must remove the file inside the checked directory');
+		$this->assertSame([], glob("{$dir}/.pfbmetrics_*"));
+	}
+
+	// pfSense's include path starts with the working directory: anything but the publish's own file operations that runs
+	// with it inside the textfile directory could load a file the directory's owner put there.
+	public function testPublishReadsTheConfigOutsideTheTextfileDirectory(): void
+	{
+		$dir = "{$this->root}/export";
+		mkdir($dir);
+		$this->enableExport($dir);
+		$cwd = getcwd();
+		$seen = [];
+		$GLOBALS['pfb_test_config_read_hook'] = static function () use (&$seen): void {
+			$seen[] = getcwd();
+		};
+		try {
+			pfb_metrics_publish('counter{client_ip="198.51.100.1"} 5', $dir);
+		} finally {
+			unset($GLOBALS['pfb_test_config_read_hook']);
+		}
+
+		$this->assertNotSame([], $seen, 'the client policy was not read from the configuration');
+		$this->assertSame([$cwd], array_unique($seen), 'the configuration was read from inside the textfile directory');
+	}
+
+	// The enabled marker and the logs are absolute paths in production; here they are relative to a directory the test moves into, so a
+	// step that runs from inside the textfile directory looks for them there and misses.
+	private function relativeStatePaths(): void
+	{
+		$pfb = &$GLOBALS['pfb'];
+		mkdir("{$this->root}/state");
+		$pfb['metrics_enabled'] = 'state/pfb_metrics_enabled';
+		$pfb['metrics_sentinel_missing'] = 'state/pfb_metrics_sentinel_missing';
+		$pfb['errlog'] = 'state/error.log';
+	}
+
+	public function testPublishChecksTheSentinelOutsideTheTextfileDirectory(): void
+	{
+		$dir = "{$this->root}/export";
+		mkdir($dir);
+		$this->enableExport($dir);
+		$this->relativeStatePaths();
+		touch("{$this->root}/state/pfb_metrics_enabled");
+		$cwd = getcwd();
+		chdir($this->root);
+		try {
+			$published = pfb_metrics_publish('body', $dir);
+		} finally {
+			chdir($cwd);
+		}
+
+		$this->assertTrue($published, 'the enabled marker was looked for from inside the textfile directory');
+		$this->assertFileExists("{$dir}/pfblockerng.prom");
+	}
+
+	public function testPublishLogsAMissingSentinelAndRemovesAStaleOneOutsideTheTextfileDirectory(): void
+	{
+		$dir = "{$this->root}/export";
+		mkdir($dir);
+		$this->wantExport(PfbToggle::On, 'on');
+		$this->relativeStatePaths();
+		$cwd = getcwd();
+		chdir($this->root);
+		try {
+			$this->assertFalse(pfb_metrics_publish('body', $dir));
+			$this->assertFileExists("{$this->root}/state/pfb_metrics_sentinel_missing", 'the outage marker was written from inside the textfile directory');
+			$this->assertStringContainsString(self::NO_SENTINEL, (string) file_get_contents("{$this->root}/state/error.log"));
+
+			touch("{$this->root}/state/pfb_metrics_enabled");
+			$this->wantExport(PfbToggle::On, '');
+			$this->assertFalse(pfb_metrics_publish('body', $dir));
+			$this->assertFileDoesNotExist("{$this->root}/state/pfb_metrics_enabled", 'the stale marker was removed from inside the textfile directory');
+			$this->assertStringContainsString(self::STALE_SENTINEL, (string) file_get_contents("{$this->root}/state/error.log"));
+		} finally {
+			chdir($cwd);
+		}
+
+		$this->assertSame([], glob("{$dir}/*"), 'nothing but the publish\'s own files may be created in the textfile directory');
+		$this->assertDirectoryDoesNotExist("{$dir}/state");
+	}
+
+	public function testPublishLeavesTheWorkingDirectoryWhereItFoundIt(): void
+	{
+		$dir = "{$this->root}/export";
+		mkdir($dir);
+		$link = "{$this->root}/node_exporter";
+		symlink($dir, $link);
+		$this->enableExport($dir);
+		$cwd = getcwd();
+
+		$this->assertTrue(pfb_metrics_publish('body', $dir));
+		$this->assertSame($cwd, getcwd(), 'a successful publish moved the working directory');
+		$this->assertFalse(pfb_metrics_publish('counter{client_ip="198.51.100.1"} 5', $dir));
+		$this->assertSame($cwd, getcwd(), 'a refused client policy moved the working directory');
+		$this->assertFalse(pfb_metrics_publish('body', $link));
+		$this->assertSame($cwd, getcwd(), 'a swapped directory moved the working directory');
+	}
 }
 
 /**

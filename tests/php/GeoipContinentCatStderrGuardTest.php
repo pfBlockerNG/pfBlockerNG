@@ -104,7 +104,6 @@ final class GeoipContinentCatStderrGuardTest extends TestCase
 			'dbdir' => $this->dir . '/db',
 			'logdir' => $log,
 			'ccdir' => $live,
-			'ccdir_tmp' => $this->dir . '/working',
 			'geoipshare' => $share,
 			'geoip_isos' => $this->dir . '/geoip_isos',
 			'maxmind_locale' => 'en',
@@ -149,7 +148,7 @@ final class GeoipContinentCatStderrGuardTest extends TestCase
 		$oldPfb = $GLOBALS['pfb'];
 		$GLOBALS['pfb'] = array_merge($oldPfb, [
 			'dbdir' => $this->dir . '/db', 'logdir' => $log, 'ccdir' => $live,
-			'ccdir_tmp' => $this->dir . '/working', 'geoipshare' => $share,
+			'geoipshare' => $share,
 			'geoip_isos' => $this->dir . '/geoip_isos', 'maxmind_locale' => 'en',
 			'grep' => '/usr/bin/grep', 'cut' => '/usr/bin/cut', 'cat' => '/bin/cat',
 		]);

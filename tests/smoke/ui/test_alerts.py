@@ -15,7 +15,7 @@ the response may prove only authenticated rendering and reachability. For the
 config-store actions (whitelist / TLD-exclusion / IP suppression) that is the
 ``config.xml`` node the handler writes (read via :func:`helpers.config_get`,
 base64-decoded -- these are pfBlockerNG textarea fields). For the marquee
-Lock/Unlock action -- whose store is ``/tmp/dnsbl_unlock`` (not config.xml) and
+Lock/Unlock action -- whose store is ``/var/db/pfblockerng/dnsbl_unlock`` (not config.xml) and
 whose effect is a query-time whiteDB allow -- the oracle is the on-box DNS answer
 shape (``drill @127.0.0.1``), since the only observable truth of an unlock is that
 the resolver stops sinkholing the name.
@@ -64,12 +64,12 @@ CFG_IPV4_LISTS = "installedpackages/pfblockernglistsv4/config"
 # Written SYNCHRONOUSLY by pfb_unlock() -- unlike the DNS-visible effect (an async
 # manifest patch + Unbound reload), so it is the reliable oracle for "this POST did
 # NOT touch the unlock state" (no swap-timing race to poll around).
-DNSBL_UNLOCK_STORE = "/tmp/dnsbl_unlock"
+DNSBL_UNLOCK_STORE = "/var/db/pfblockerng/dnsbl_unlock"
 
 # The IP sibling of DNSBL_UNLOCK_STORE ($pfb['ip_unlock'], pfblockerng.inc:149).
 # Same synchronous-write contract (pfb_unlock()), keyed by the EXACT alerted
 # host since issue #1412 (never a feed CIDR) -- see _ip_unlock_hosts() below.
-IP_UNLOCK_STORE = "/tmp/ip_unlock"
+IP_UNLOCK_STORE = "/var/db/pfblockerng/ip_unlock"
 
 DERIVED_WHITELIST_FILES = (
     "/var/unbound/pfb_py_whitelist.txt",
@@ -194,7 +194,7 @@ def _config_sha256(vm: helpers.SmokeVM) -> str:
 # Marquee flow: the DNSBL temporary Lock/Unlock lifecycle (the ``dnsbl_remove``
 # handler, alerts.php:1371). A feed-blocked domain "unlocked" via the alerts web
 # handler must STOP being sinkholed; re-locking restores the block. Oracle = the
-# on-box DNS answer SHAPE (the unlock store is /tmp/dnsbl_unlock, not config.xml).
+# on-box DNS answer SHAPE (the unlock store is /var/db/pfblockerng/dnsbl_unlock, not config.xml).
 #
 # Block shape is deterministic LOCALLY (VIP / 0.0.0.0), computed by the python
 # module every query (blocks are not C-cached, #43). An UNLOCK lifts the sinkhole:

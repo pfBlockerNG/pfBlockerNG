@@ -6,7 +6,7 @@
 # env-configured canned data so the REAL function runs off-appliance:
 #
 #   pfctl -vvsr                   -> cat "$PFB_FAKE_RULES"   (pfb_filterrules)
-#   pfctl -s state                -> cat "$PFB_FAKE_STATES"  (caller redirects to states_tmp)
+#   pfctl -s state                -> cat "$PFB_FAKE_STATES"  (read through popen())
 #   pfctl -t <table> -T test <ip> -> "1/1 addresses match." when <ip> is listed in
 #                                    PFB_FAKE_MATCH (space-separated), else "0/1 ..."
 #   pfctl -k <ip> [-k <ip>]       -> append the argv to "$PFB_FAKE_KILL_LOG" and print pfctl's

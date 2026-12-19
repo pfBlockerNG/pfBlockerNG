@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
  * ADR-53 Phase 7).
  *
  * The function reaches pfctl exclusively through $pfb['pfctl'], reads the state
- * dump from $pfb['states_tmp'], and takes every policy input from config — so
+ * table straight from `pfctl -s state`, and takes every policy input from config — so
  * the REAL function runs off-appliance against the committed
  * fixtures/fake_pfctl.sh stub (canned rules/states in, issued kills recorded to
  * a log the tests assert on). The live end-to-end legs (a real pf state killed /
@@ -78,14 +78,14 @@ final class PfbRemoveStatesTest extends TestCase
 	// fixture: pfb_remove_states skips states on non-pfB interfaces).
 	private const IFACE = 'em0';
 
-	// Inert victims: RFC 5737 TEST-NET-2 (v4) and the RFC 9637 documentation
+	// Inert addresses: RFC 5737 TEST-NET-2 (v4) and the RFC 9637 documentation
 	// block 3fff::/20 (v6). 3fff:: is deliberate: FILTER_FLAG_NO_RES_RANGE may
 	// treat other doc ranges (2001:db8::/32) as reserved depending on the PHP
 	// version, which would short-circuit the branch under test — a precondition
 	// assert below pins that 3fff:: stays public on the running PHP.
-	private const V4_VICTIM = '198.51.100.9';
+	private const V4_ADDR = '198.51.100.9';
 	private const V4_PERMIT = '198.51.100.7';
-	private const V6_VICTIM = '3fff::9';
+	private const V6_ADDR = '3fff::9';
 	private const V6_PERMIT = '3fff::7';
 
 	protected function setUp(): void
@@ -99,6 +99,7 @@ final class PfbRemoveStatesTest extends TestCase
 
 		// Route every pfctl call through the committed stub; logs land in the sandbox.
 		$GLOBALS['pfb']['pfctl']      = __DIR__ . '/fixtures/fake_pfctl.sh';
+		// The former fixed dump path; the walk must neither write nor read it.
 		$GLOBALS['pfb']['states_tmp'] = "{$this->root}/states_tmp";
 		$GLOBALS['pfb']['log']        = "{$this->root}/pfblockerng.log";
 		$GLOBALS['pfb']['errlog']     = "{$this->root}/error.log";
@@ -234,6 +235,30 @@ final class PfbRemoveStatesTest extends TestCase
 	}
 
 	/**
+	 * Scenario — the state table is read from pfctl itself, never through a file.
+	 *
+	 * Given: another object already sits at the former fixed dump path, and pfctl
+	 *        reports one table-matched public IPv6 state.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  the state is killed, so the table was read, and the object at the
+	 *        dump path is left exactly as it was: not overwritten, read or removed.
+	 */
+	public function test_state_table_is_read_from_pfctl_without_a_dump_file(): void
+	{
+		$leftover = $GLOBALS['pfb']['states_tmp'];
+		file_put_contents($leftover, "left over\n");
+		$this->seedConfig();
+		$this->seedStates($this->v6State(self::V6_ADDR));
+		$this->seedTableMatches(self::V6_ADDR);
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertStringContainsString(self::V6_ADDR, $kills, "expected a kill for the pfctl-reported state — kill log was:\n{$kills}");
+		$this->assertFileExists($leftover, 'the object at the former dump path must not be removed');
+		$this->assertSame("left over\n", file_get_contents($leftover), 'the object at the former dump path must not be overwritten');
+	}
+
+	/**
 	 * Scenario (#702) — a table-matched PUBLIC IPv6 state is killed.
 	 *
 	 * Given: a state on a pfB interface whose examined endpoint is the public
@@ -250,20 +275,20 @@ final class PfbRemoveStatesTest extends TestCase
 		// Precondition (not theater): the chosen doc-range v6 must be PUBLIC to
 		// this PHP's filter, or the branch under test is never reached.
 		$this->assertNotFalse(
-			filter_var(self::V6_VICTIM, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE),
-			self::V6_VICTIM . ' must validate as public IPv6 under NO_PRIV|NO_RES on this PHP — pick a different fixture address'
+			filter_var(self::V6_ADDR, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE),
+			self::V6_ADDR . ' must validate as public IPv6 under NO_PRIV|NO_RES on this PHP — pick a different fixture address'
 		);
 
 		$this->seedConfig();
-		$this->seedStates($this->v6State(self::V6_VICTIM));
-		$this->seedTableMatches(self::V6_VICTIM);
+		$this->seedStates($this->v6State(self::V6_ADDR));
+		$this->seedTableMatches(self::V6_ADDR);
 
 		$kills = $this->runRemoveStates();
 
 		$this->assertStringContainsString(
-			self::V6_VICTIM,
+			self::V6_ADDR,
 			$kills,
-			'expected a kill for the table-matched public IPv6 state ' . self::V6_VICTIM
+			'expected a kill for the table-matched public IPv6 state ' . self::V6_ADDR
 			. " — kill log was:\n{$kills}"
 		);
 	}
@@ -294,26 +319,26 @@ final class PfbRemoveStatesTest extends TestCase
 	}
 
 	/**
-	 * Scenario (#3406) — the destination kill uses the victim's own address family.
+	 * Scenario (#3406) — the destination kill uses the destination's own address family.
 	 *
 	 * Given: table-matched states TO the public 198.51.100.9 and TO 3fff::9.
 	 * When:  pfb_remove_states() runs.
 	 * Then:  each destination kill pairs a same-family source wildcard with the
-	 *        victim — pfctl skips a destination whose family differs from the
+	 *        destination — pfctl skips a destination whose family differs from the
 	 *        source's, so '-k 0.0.0.0/0 -k 3fff::9' killed nothing live.
 	 */
-	public function test_destination_kill_wildcard_matches_the_victims_family(): void
+	public function test_destination_kill_wildcard_matches_the_destinations_family(): void
 	{
 		$this->seedConfig();
-		$this->seedStates($this->v4State(self::V4_VICTIM), $this->v6InState(self::V6_VICTIM));
-		$this->seedTableMatches(self::V4_VICTIM, self::V6_VICTIM);
+		$this->seedStates($this->v4State(self::V4_ADDR), $this->v6InState(self::V6_ADDR));
+		$this->seedTableMatches(self::V4_ADDR, self::V6_ADDR);
 
 		$kills = explode("\n", trim($this->runRemoveStates()));
 
-		foreach (['-k 0.0.0.0/0 -k ' . self::V4_VICTIM, '-k ::/0 -k ' . self::V6_VICTIM] as $want) {
+		foreach (['-k 0.0.0.0/0 -k ' . self::V4_ADDR, '-k ::/0 -k ' . self::V6_ADDR] as $want) {
 			$this->assertContains($want, $kills, "expected the destination kill '{$want}' — kills were:\n" . implode("\n", $kills));
 		}
-		$this->assertNotContains('-k 0.0.0.0/0 -k ' . self::V6_VICTIM, $kills, 'an IPv4 wildcard never kills an IPv6 destination');
+		$this->assertNotContains('-k 0.0.0.0/0 -k ' . self::V6_ADDR, $kills, 'an IPv4 wildcard never kills an IPv6 destination');
 	}
 
 	/** Noncanonical pfctl output must never inflate the removal count. */
@@ -341,14 +366,14 @@ final class PfbRemoveStatesTest extends TestCase
 	public function test_removal_log_reports_pfctl_killed_count(): void
 	{
 		$this->seedConfig();
-		$this->seedStates($this->v6InState(self::V6_VICTIM));
-		$this->seedTableMatches(self::V6_VICTIM);
+		$this->seedStates($this->v6InState(self::V6_ADDR));
+		$this->seedTableMatches(self::V6_ADDR);
 		putenv('PFB_FAKE_KILLED_SOURCE=2');
 		putenv('PFB_FAKE_KILLED=3');
 
 		$this->runRemoveStates();
 
-		$this->assertStringContainsString('Removed 5 state(s) for [ ' . self::V6_VICTIM . ' ]', $this->removalLog());
+		$this->assertStringContainsString('Removed 5 state(s) for [ ' . self::V6_ADDR . ' ]', $this->removalLog());
 	}
 
 	/**
@@ -362,13 +387,13 @@ final class PfbRemoveStatesTest extends TestCase
 	public function test_removal_log_claims_nothing_when_pfctl_kills_nothing(): void
 	{
 		$this->seedConfig();
-		$this->seedStates($this->v6InState(self::V6_VICTIM));
-		$this->seedTableMatches(self::V6_VICTIM);
+		$this->seedStates($this->v6InState(self::V6_ADDR));
+		$this->seedTableMatches(self::V6_ADDR);
 
 		$this->runRemoveStates();
 
 		$log = $this->removalLog();
-		$this->assertStringContainsString('Removed 0 state(s) for [ ' . self::V6_VICTIM . ' ]', $log);
+		$this->assertStringContainsString('Removed 0 state(s) for [ ' . self::V6_ADDR . ' ]', $log);
 		$this->assertStringNotContainsString('Removed 1 state(s)', $log);
 	}
 
@@ -392,15 +417,15 @@ final class PfbRemoveStatesTest extends TestCase
 			'action'    => 'Permit_Outbound',
 			'custom'    => base64_encode(self::V4_PERMIT),
 		]]);
-		$this->seedStates($this->v4State(self::V4_PERMIT), $this->v4State(self::V4_VICTIM, 54322));
-		$this->seedTableMatches(self::V4_PERMIT, self::V4_VICTIM);
+		$this->seedStates($this->v4State(self::V4_PERMIT), $this->v4State(self::V4_ADDR, 54322));
+		$this->seedTableMatches(self::V4_PERMIT, self::V4_ADDR);
 
 		$kills = $this->runRemoveStates();
 
 		$this->assertStringContainsString(
-			self::V4_VICTIM,
+			self::V4_ADDR,
 			$kills,
-			'the non-permitted ' . self::V4_VICTIM . " must be killed (proves the pass ran) — kill log was:\n{$kills}"
+			'the non-permitted ' . self::V4_ADDR . " must be killed (proves the pass ran) — kill log was:\n{$kills}"
 		);
 		$this->assertStringNotContainsString(
 			self::V4_PERMIT,
@@ -462,15 +487,15 @@ final class PfbRemoveStatesTest extends TestCase
 			'action'    => 'Permit_Outbound',
 			'custom'    => base64_encode(self::V6_PERMIT . '/128'),
 		]]);
-		$this->seedStates($this->v6State(self::V6_PERMIT), $this->v6State(self::V6_VICTIM));
-		$this->seedTableMatches(self::V6_PERMIT, self::V6_VICTIM);
+		$this->seedStates($this->v6State(self::V6_PERMIT), $this->v6State(self::V6_ADDR));
+		$this->seedTableMatches(self::V6_PERMIT, self::V6_ADDR);
 
 		$kills = $this->runRemoveStates();
 
 		$this->assertStringContainsString(
-			self::V6_VICTIM,
+			self::V6_ADDR,
 			$kills,
-			'the non-permitted ' . self::V6_VICTIM . " must be killed — kill log was:\n{$kills}"
+			'the non-permitted ' . self::V6_ADDR . " must be killed — kill log was:\n{$kills}"
 		);
 		$this->assertStringNotContainsString(
 			self::V6_PERMIT,
@@ -616,7 +641,7 @@ final class PfbRemoveStatesTest extends TestCase
 	 * Given: v6suppression = '3fff:0:0:1::/64' (RFC 9637 documentation range —
 	 *        NOT 2001:db8::/32, which may validate as reserved under
 	 *        FILTER_FLAG_NO_RES_RANGE depending on PHP version, same rationale
-	 *        as V6_VICTIM/V6_PERMIT above), a table-matched state inside it
+	 *        as V6_ADDR/V6_PERMIT above), a table-matched state inside it
 	 *        (3fff:0:0:1::9) and a table-matched sibling outside it
 	 *        (3fff:0:0:2::9).
 	 * When:  pfb_remove_states() runs.
@@ -631,7 +656,7 @@ final class PfbRemoveStatesTest extends TestCase
 
 		// Precondition (not theater): both fixture addresses must validate as
 		// PUBLIC under this PHP's NO_PRIV/NO_RES flags, or the branch under test
-		// is never reached (same rationale as the class's V6_VICTIM precondition).
+		// is never reached (same rationale as the class's V6_ADDR precondition).
 		foreach ([$contained, $outside] as $addr) {
 			$this->assertNotFalse(
 				filter_var($addr, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE),
@@ -664,10 +689,10 @@ final class PfbRemoveStatesTest extends TestCase
 	 *
 	 * Given: a NAT rule whose target is the (public, otherwise-killable)
 	 *        198.51.100.44 and a bare-address v6 VIP 3fff::44 — pfb_collect_localip()
-	 *        folds both into its IP-keyed local map — plus a table-matched victim
+	 *        folds both into its IP-keyed local map — plus a table-matched address
 	 *        state per family.
 	 * When:  pfb_remove_states() runs.
-	 * Then:  both victims are killed (proves the pass ran) and neither local IP is.
+	 * Then:  both addresses are killed (proves the pass ran) and neither local IP is.
 	 *        FAILS pre-fix (both families): the "Remove any duplicate IPs" step
 	 *        re-flipped the already-flipped local map (array_flip(array_unique())),
 	 *        turning its IP keys back into integers, so isset($pfb_local[$s_ip])
@@ -691,23 +716,23 @@ final class PfbRemoveStatesTest extends TestCase
 		$GLOBALS['config']['virtualip']['vip'] = [['subnet' => $local6]];
 		$this->seedStates(
 			$this->v4State($local4),
-			$this->v4State(self::V4_VICTIM, 54322),
+			$this->v4State(self::V4_ADDR, 54322),
 			$this->v6State($local6),
-			$this->v6State(self::V6_VICTIM)
+			$this->v6State(self::V6_ADDR)
 		);
-		$this->seedTableMatches($local4, self::V4_VICTIM, $local6, self::V6_VICTIM);
+		$this->seedTableMatches($local4, self::V4_ADDR, $local6, self::V6_ADDR);
 
 		$kills = $this->runRemoveStates();
 
 		$this->assertStringContainsString(
-			self::V4_VICTIM,
+			self::V4_ADDR,
 			$kills,
-			'the non-local ' . self::V4_VICTIM . " must be killed (proves the v4 pass ran) — kill log was:\n{$kills}"
+			'the non-local ' . self::V4_ADDR . " must be killed (proves the v4 pass ran) — kill log was:\n{$kills}"
 		);
 		$this->assertStringContainsString(
-			self::V6_VICTIM,
+			self::V6_ADDR,
 			$kills,
-			'the non-local ' . self::V6_VICTIM . " must be killed (proves the v6 pass ran) — kill log was:\n{$kills}"
+			'the non-local ' . self::V6_ADDR . " must be killed (proves the v6 pass ran) — kill log was:\n{$kills}"
 		);
 		$this->assertStringNotContainsString(
 			$local4,
@@ -726,10 +751,10 @@ final class PfbRemoveStatesTest extends TestCase
 	 * both families.
 	 *
 	 * Given: get_dns_servers() returning a v4 and a v6 server (both public,
-	 *        table-matched, with live states), plus a table-matched victim per
+	 *        table-matched, with live states), plus a table-matched address per
 	 *        family.
 	 * When:  pfb_remove_states() runs.
-	 * Then:  both victims are killed, neither DNS server is. Deliberately green
+	 * Then:  both addresses are killed, neither DNS server is. Deliberately green
 	 *        pre-fix too (the plain DNS list happened to survive the old re-flip
 	 *        with IP keys) — this pins the accidental-working side so the #769
 	 *        shape normalisation (array_fill_keys, no re-flip) cannot regress it.
@@ -750,23 +775,23 @@ final class PfbRemoveStatesTest extends TestCase
 		$GLOBALS['pfb_test_dns_servers'] = [$dns4, $dns6];
 		$this->seedStates(
 			$this->v4State($dns4),
-			$this->v4State(self::V4_VICTIM, 54322),
+			$this->v4State(self::V4_ADDR, 54322),
 			$this->v6State($dns6),
-			$this->v6State(self::V6_VICTIM)
+			$this->v6State(self::V6_ADDR)
 		);
-		$this->seedTableMatches($dns4, self::V4_VICTIM, $dns6, self::V6_VICTIM);
+		$this->seedTableMatches($dns4, self::V4_ADDR, $dns6, self::V6_ADDR);
 
 		$kills = $this->runRemoveStates();
 
 		$this->assertStringContainsString(
-			self::V4_VICTIM,
+			self::V4_ADDR,
 			$kills,
-			'the non-DNS ' . self::V4_VICTIM . " must be killed (proves the v4 pass ran) — kill log was:\n{$kills}"
+			'the non-DNS ' . self::V4_ADDR . " must be killed (proves the v4 pass ran) — kill log was:\n{$kills}"
 		);
 		$this->assertStringContainsString(
-			self::V6_VICTIM,
+			self::V6_ADDR,
 			$kills,
-			'the non-DNS ' . self::V6_VICTIM . " must be killed (proves the v6 pass ran) — kill log was:\n{$kills}"
+			'the non-DNS ' . self::V6_ADDR . " must be killed (proves the v6 pass ran) — kill log was:\n{$kills}"
 		);
 		$this->assertStringNotContainsString(
 			$dns4,

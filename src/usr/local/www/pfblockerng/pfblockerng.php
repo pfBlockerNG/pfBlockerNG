@@ -734,11 +734,16 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 	$stage_ccdir = "{$live_ccdir}.new.{$generation}";
 	$stage_geoip_isos = "{$live_geoip_isos}.new.{$generation}";
 	$stage_output_root = $output_root === NULL ? NULL : "{$output_root}.new.{$generation}";
+	// Per-country work files: this run's own 0700 directory under the root-owned GeoIP share, set once mkdir() succeeds.
+	$work_dir = NULL;
 	$discard_generation = static function () use (
-		&$pfb, $live_ccdir, $live_geoip_isos, $stage_ccdir, $stage_geoip_isos, $stage_output_root
+		&$pfb, &$work_dir, $live_ccdir, $live_geoip_isos, $stage_ccdir, $stage_geoip_isos, $stage_output_root
 	): void {
 		$pfb['ccdir'] = $live_ccdir;
 		$pfb['geoip_isos'] = $live_geoip_isos;
+		if ($work_dir !== NULL) {
+			rmdir_recursive($work_dir);
+		}
 		rmdir_recursive($stage_ccdir);
 		unlink_if_exists($stage_geoip_isos);
 		if ($stage_output_root !== NULL) {
@@ -762,9 +767,11 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 	$maxmind_ver	.= "Last-Modified: {$local_tds}\n";
 	@file_put_contents("{$pfb['logdir']}/maxmind_ver", $maxmind_ver, LOCK_EX);
 
-	// Remove any previous tmp working files
-	rmdir_recursive("{$pfb['ccdir_tmp']}");
-	safe_mkdir("{$pfb['ccdir_tmp']}");
+	if (!@mkdir("{$live_ccdir}.work.{$generation}", 0700)) {
+		$discard_generation();
+		return FALSE;
+	}
+	$work_dir = "{$live_ccdir}.work.{$generation}";
 
 	$pfb_geoip = array();
 	$pfb_geoip['country'] = array();
@@ -1211,7 +1218,7 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 
 					// Save ISO 'Represented Network' to ISO file
 					if (!empty($iso_rep) && !empty($cc[0]) && !empty(pfb_filter($iso_rep, PFB_FILTER_WORD, 'php'))) {
-						@file_put_contents("{$pfb['ccdir_tmp']}/{$iso_rep}_v{$type}.txt", "{$cc[0]}\n", FILE_APPEND | LOCK_EX);
+						@file_put_contents("{$work_dir}/{$iso_rep}_v{$type}.txt", "{$cc[0]}\n", FILE_APPEND | LOCK_EX);
 					}
 				}
 				else {
@@ -1222,7 +1229,7 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 
 				// Save 'ISO Registered Network' to ISO file
 				if (!empty($iso) && !empty($cc[0]) && !empty(pfb_filter($iso, PFB_FILTER_WORD, 'php'))) {
-					@file_put_contents("{$pfb['ccdir_tmp']}/{$iso}_v{$type}.txt", "{$cc[0]}\n", FILE_APPEND | LOCK_EX);
+					@file_put_contents("{$work_dir}/{$iso}_v{$type}.txt", "{$cc[0]}\n", FILE_APPEND | LOCK_EX);
 				}
 			}
 
@@ -1278,7 +1285,7 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 						$iso_header .= "Top20\n";
 
 						// Add any 'TOP 20' Represented ISOs Networks
-						if (file_exists("{$pfb['ccdir_tmp']}/{$geoip['iso']}_rep_v{$type}.txt")) {
+						if (file_exists("{$work_dir}/{$geoip['iso']}_rep_v{$type}.txt")) {
 							$iso_header .= "# Country: {$geoip['name']} ({$geoip['id']})\n";
 							$iso_header .= "# ISO Code: {$geoip['iso']}_rep\n";
 							$iso_header .= "# Total Networks: Top20\n";
@@ -1303,7 +1310,7 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 								foreach ($geoip['iso'] as $iso) {
 									if (!empty(pfb_filter($iso, PFB_FILTER_WORD, 'php'))) {
 
-										$iso_file	= "{$pfb['ccdir_tmp']}/{$iso}_v{$type}.txt";
+										$iso_file	= "{$work_dir}/{$iso}_v{$type}.txt";
 										$geoip_id = '';
 										if (!empty($geoip['id'])) {
 											$geoip_id = " [{$geoip['id']}]";
@@ -1314,7 +1321,7 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 											@file_put_contents($pfb_file, $iso_header, FILE_APPEND | LOCK_EX);
 
 										// Concat ISO Networks to Continent file
-										if (!pfb_geoip_append_iso_data($pfb['cat'], $iso_file, $pfb_file, $pfb['ccdir_tmp'], $iso, $type)) {
+										if (!pfb_geoip_append_iso_data($pfb['cat'], $iso_file, $pfb_file, $work_dir, $iso, $type)) {
 											$discard_generation();
 											return FALSE;
 										}
@@ -1360,7 +1367,8 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 
 	}
 	unset($pfb_geoip);
-	rmdir_recursive("{$pfb['ccdir_tmp']}");
+	rmdir_recursive($work_dir);
+	$work_dir = NULL;
 	$required_files = array($stage_geoip_isos);
 	foreach (array('4', '6') as $type) {
 		// sync_package_pfblockerng() reads Top_Spammers_v4.info as the installed marker.

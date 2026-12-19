@@ -37,7 +37,6 @@ final class GeoipPackageGenerationTest extends TestCase
 		$this->assertTrue(mkdir($this->output, 0777, TRUE), "geoip package www directory creation failed: {$this->output}");
 
 		$GLOBALS['pfb']['ccdir'] = $this->ccdir;
-		$GLOBALS['pfb']['ccdir_tmp'] = "{$this->tmp}/cc-tmp";
 		$GLOBALS['pfb']['log'] = "{$this->tmp}/pfblockerng.log";
 		$GLOBALS['pfb']['errlog'] = "{$this->tmp}/error.log";
 		$GLOBALS['pfb']['extraslog'] = "{$this->tmp}/extras.log";

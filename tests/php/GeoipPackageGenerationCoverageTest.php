@@ -43,7 +43,6 @@ final class GeoipPackageGenerationCoverageTest extends TestCase
 		$pfb = $GLOBALS['pfb'] ?? [];
 		$GLOBALS['pfb'] = is_array($pfb) ? array_merge($pfb, [
 			'ccdir' => $this->ccdir,
-			'ccdir_tmp' => "{$this->tmp}/cc-tmp",
 			'log' => "{$this->tmp}/pfblockerng.log",
 			'errlog' => "{$this->tmp}/error.log",
 			'extraslog' => "{$this->tmp}/extras.log",
@@ -51,7 +50,6 @@ final class GeoipPackageGenerationCoverageTest extends TestCase
 			'complete' => FALSE,
 		]) : [
 			'ccdir' => $this->ccdir,
-			'ccdir_tmp' => "{$this->tmp}/cc-tmp",
 			'log' => "{$this->tmp}/pfblockerng.log",
 			'errlog' => "{$this->tmp}/error.log",
 			'extraslog' => "{$this->tmp}/extras.log",

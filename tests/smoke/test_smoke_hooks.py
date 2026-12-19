@@ -1065,7 +1065,7 @@ def test_hooks_webhook_dnsbl_guard_branch(
 
 
 def test_hooks_dnsbl_changed_unlock_forced(deployed_vm: SmokeVM) -> None:
-    """An unlock-forced DNSBL reload (sole trigger: /tmp/dnsbl_unlock) reports
+    """An unlock-forced DNSBL reload (sole trigger: /var/db/pfblockerng/dnsbl_unlock) reports
     ``PFB_DNSBL_CHANGED='1'`` to post-hooks (issue #517).
 
     Scenario: the reload gate in ``sync_package_pfblockerng`` fires because
@@ -1082,7 +1082,7 @@ def test_hooks_dnsbl_changed_unlock_forced(deployed_vm: SmokeVM) -> None:
     ``$pfb_data_changed``, ``$pfbupdate``, ``$pfbpython``, and ``$safesearch_update``
     are all false (the before-state asserts ``PFB_DNSBL_CHANGED='0'``).
 
-    **And** a ``/tmp/dnsbl_unlock`` file is written on the guest with a valid
+    **And** a ``/var/db/pfblockerng/dnsbl_unlock`` file is written on the guest with a valid
     ``domain,type`` row so the gate's ``file_exists($pfb['dnsbl_unlock'])`` is true.
 
     **When** ``helpers.reload(vm, 'update')`` fires the pass (still no feed change, so
@@ -1121,10 +1121,10 @@ def test_hooks_dnsbl_changed_unlock_forced(deployed_vm: SmokeVM) -> None:
         f"got {env_before.get('PFB_DNSBL_CHANGED')!r} — {env_before}"
     )
 
-    # Write /tmp/dnsbl_unlock on the guest with a valid domain,type row.
+    # Write /var/db/pfblockerng/dnsbl_unlock on the guest with a valid domain,type row.
     # SmokeVM.ssh routes through /bin/sh (CLAUDE.md tcsh rule) so tee is safe here.
     domain = h.unique_domain("unlkchg")
-    unlock_path = "/tmp/dnsbl_unlock"
+    unlock_path = "/var/db/pfblockerng/dnsbl_unlock"
     unlock_content = f"{domain},DNSBL\n"
     result = subprocess.run(
         deployed_vm.ssh_argv("tee", unlock_path),
@@ -1163,7 +1163,7 @@ def test_hooks_dnsbl_changed_unlock_forced(deployed_vm: SmokeVM) -> None:
 
 
 def test_hooks_ip_changed_unlock_forced(deployed_vm: SmokeVM) -> None:
-    """An unlock-forced IP re-block (sole trigger: /tmp/ip_unlock) reports
+    """An unlock-forced IP re-block (sole trigger: /var/db/pfblockerng/ip_unlock) reports
     ``PFB_IP_CHANGED='1'`` to post-hooks (issue #519).
 
     Scenario: the no-rule-change ``else`` branch in ``sync_package_pfblockerng``
@@ -1181,7 +1181,7 @@ def test_hooks_ip_changed_unlock_forced(deployed_vm: SmokeVM) -> None:
     ``$pfb['filter_configure']`` is FALSE (the before-state asserts
     ``PFB_IP_CHANGED='0'``).
 
-    **And** a ``/tmp/ip_unlock`` file is written on the guest with a valid
+    **And** a ``/var/db/pfblockerng/ip_unlock`` file is written on the guest with a valid
     ``ip,table`` CSV row (RFC 5737 IP ``192.0.2.123`` and the settled table
     ``pfB_smokehookilkchg_v4``) so the ``else`` branch's
     ``file_exists($pfb['ip_unlock'])`` gate is true.
@@ -1231,10 +1231,10 @@ def test_hooks_ip_changed_unlock_forced(deployed_vm: SmokeVM) -> None:
         f"got {env_before.get('PFB_IP_CHANGED')!r} — {env_before}"
     )
 
-    # Write /tmp/ip_unlock on the guest with a valid ip,table CSV row.
+    # Write /var/db/pfblockerng/ip_unlock on the guest with a valid ip,table CSV row.
     # Format: "<ip>,<aliastable>\n" — matches pfb_unlock() fwrite at inc:10844.
     # SmokeVM.ssh routes through /bin/sh (CLAUDE.md tcsh rule) so tee is safe here.
-    unlock_path = "/tmp/ip_unlock"
+    unlock_path = "/var/db/pfblockerng/ip_unlock"
     unlock_content = f"{inert_ip},{ip_spec.alias}\n"
     result = subprocess.run(
         deployed_vm.ssh_argv("tee", unlock_path),

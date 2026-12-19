@@ -3032,10 +3032,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									$log = "\n No Domains Found! Ensure only domain based Feeds are used for DNSBL!\n";
 									pfb_logger("{$log}", 1);
 
-									// Copy downloaded file to /tmp for debugging
-									$ts = date('Y-m-d', time());
-									@copy("{$file_dwn}.orig", "/tmp/Error_{$header}_{$ts}.orig");
-
 									unlink_if_exists("{$pfbfolder}/{$header}.bk");
 									// issue #1083: converge a stale-generation rebuild that
 									// found zero domains -- else the pre-NDJSON '.txt' survives and
@@ -3647,7 +3643,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// path (pfb_update_unbound) then drops the store and clears the manifest's
 	// user_unlock. Captured BEFORE the reload: pfb_update_unbound() unlinks the file,
 	// so a post-reload file_exists() would always return false (issue #517).
-	$pfb_dnsbl_unlock_forced = file_exists($pfb['dnsbl_unlock']);
+	$pfb_dnsbl_unlock_forced = pfb_unlock_pending($pfb['dnsbl_unlock']);
 	if (pfb_dnsbl_reload_needed(!empty($pfb['dnsbl_publish_failed']), !empty($pfb_data_changed), !empty($pfbupdate),
 	    !empty($pfbpython), !empty($safesearch_update), !empty($pfb_dnsbl_unlock_forced))) {
 
@@ -5293,12 +5289,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			pfb_logger("{$log}\n", 1);
 
 			// Remove Alerts IP unlock file and force Reload of all Aliastables
-			if (file_exists("{$pfb['ip_unlock']}")) {
+			if (pfb_unlock_pending($pfb['ip_unlock'])) {
 				// Captured BEFORE unlink: flag that a temporary unlock forced a re-block this
 				// pass, so PFB_IP_CHANGED reports '1' even though filter_configure() did NOT
 				// run (issue #519 -- mirrors $pfb_dnsbl_unlock_forced / issue #517 on the DNSBL side).
 				$pfb_ip_unlock_forced = TRUE;
 				unlink_if_exists("{$pfb['ip_unlock']}");
+				unlink_if_exists("{$pfb['ip_unlock']}.reblock");
 				$pfb['repcheck'] = TRUE;
 				// ADR-40: ip_unlock forces a re-block of all active aliases (the previously
 				// unlocked IP must be re-added to every alias it belongs to).  With content
@@ -5440,6 +5437,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 		// Remove any IPs in Alerts unlock feature
 		unlink_if_exists("{$pfb['ip_unlock']}");
+		unlink_if_exists("{$pfb['ip_unlock']}.reblock");
 
 		// Only a LAUNCH failure leaves the firewall state unknown (pending + flagged so
 		// the closing clear cannot wipe it): a detached reload's outcome is pfSense's
@@ -5587,13 +5585,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// (no new tracking):
 	//   PFB_IP_CHANGED    = $pfb['filter_configure'] || $pfb_ip_unlock_forced -- set TRUE
 	//       when firewall rule/aliastable changes were found and a filter reload was
-	//       applied (the IP side), OR when a pending /tmp/ip_unlock file forced a
+	//       applied (the IP side), OR when a pending $pfb['ip_unlock'] file forced a
 	//       pfctl-replace re-block without a filter reload -- captured before the unlink,
 	//       issue #519 (mirrors $pfb_dnsbl_unlock_forced / issue #517 on the DNSBL side).
 	//   PFB_DNSBL_CHANGED = mirrors the gate that drives pfb_update_unbound above:
 	//       $pfb_data_changed (fingerprint-derived, or domain_update/domain_clear when
 	//       TLD mode / DNSBL inactive), || $pfbupdate || $pfbpython || $safesearch_update,
-	//       || $pfb_dnsbl_unlock_forced (a pending /tmp/dnsbl_unlock file forced the
+	//       || $pfb_dnsbl_unlock_forced (a pending $pfb['dnsbl_unlock'] file forced the
 	//       reload — captured before pfb_update_unbound() unlinks it, issue #517).
 	//       Reports '1' only when a reload actually fired, so a skipped pass (unchanged
 	//       blocklist, fingerprints equal) correctly emits '0'. !empty() guards any flag
