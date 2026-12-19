@@ -90,19 +90,23 @@ jobs:
       REPO: ${{ github.repository }}
     steps:
       - name: Start release/4.0's scan and wait for it
-        # `gh workflow run` prints no run id: take the first dispatched release/4.0 run created since this
-        # step started. Watch every 30 s, so a long wait stays well inside github.token's API rate limit.
+        # The run is the one `gh workflow run` names; a gh that names none leaves the first run this
+        # token (github-actions[bot]) dispatched on release/4.0 after the newest one before the dispatch.
+        # Run ids grow, so no clock is compared, and a run a person starts meanwhile is not taken. Watch
+        # every 30 s, so a long wait stays well inside github.token's API rate limit.
         run: |
-          started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          gh workflow run govulncheck.yml --repo "$REPO" --ref release/4.0
-          run_id=""
+          list() {
+            gh run list --repo "$REPO" --workflow govulncheck.yml --branch release/4.0 \
+              --event workflow_dispatch --user 'github-actions[bot]' --limit 20 --json databaseId
+          }
+          before="$(list | jq '[.[].databaseId] | max // 0')"
+          started="$(gh workflow run govulncheck.yml --repo "$REPO" --ref release/4.0)"
+          run_id="$(printf '%s\n' "$started" | sed -n 's|.*/actions/runs/\([0-9][0-9]*\).*|\1|p' | head -n 1)"
           for _ in $(seq 1 30); do
-            sleep 10
-            run_id="$(gh run list --repo "$REPO" --workflow govulncheck.yml --branch release/4.0 \
-              --event workflow_dispatch --limit 20 --json databaseId,createdAt |
-              jq -r --arg started "$started" \
-                '[.[] | select(.createdAt >= $started)] | sort_by(.createdAt) | first | .databaseId // empty')"
             [ -z "$run_id" ] || break
+            sleep 10
+            run_id="$(list | jq -r --argjson before "$before" \
+              '[.[].databaseId | select(. > $before)] | min // empty')"
           done
           [ -n "$run_id" ] || { echo "::error::release/4.0's scan run did not appear within 5 minutes"; exit 1; }
           echo "release/4.0 scan: run $run_id"
