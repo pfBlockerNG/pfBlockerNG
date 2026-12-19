@@ -76,11 +76,10 @@ per-feed state (CSV detection, reverse format, the hpHosts end marker) carried b
   `custom` (bool: a user list), `suppression` (bool: the global Suppression setting, `$pfb['supp']`).
 - `lines`: non-empty; each `{"line" | "line_hex", "expect", optional "old_expect", optional "appliance"}`, the line as
   `fgets()` returns it (its `\n` included). `old_expect` has the shape of `expect` and is present only where Core differs from
-  the old path on purpose (never equal to `expect`): the Go runner asserts `expect`, the PHP runner `old_expect`, the smoke
-  replay `old_expect` too. `"appliance": true` (only ever `true`): the old path's expectation (`old_expect` when present) is the
-  pfSense appliance's result, which the PHP runner's host may not reproduce (the appliance's `is_ipaddrv6` is Net_IPv6, its
-  ICU does transitional UTS46, its PCRE2/ICU classify U+180E differently); the PHP runner replays the line in its own test and
-  skips it where the host differs, the Go runner always asserts `expect`.
+  the old path on purpose (never equal to `expect`): the Go runner asserts `expect` and only checks
+  the shape of `old_expect`, whose PHP runner is gone. `"appliance": true` (only ever `true`): the old path's expectation (`old_expect` when present) is the
+  pfSense appliance's result, which a PHP run on another host may not give (the appliance's `is_ipaddrv6` is Net_IPv6, its
+  ICU does transitional UTS46, its PCRE2/ICU classify U+180E differently).
   `expect` is `{"rows", "ip4", "ip6", "fail", "scheme_skipped", "stop"}` for this line alone:
   - `rows`: the NDJSON rows written, each `["d" | "a", text]` (domain or ABP rule); `text` is what the row
     carries after the writer's invalid-UTF-8 substitution (U+FFFD), so it is always valid UTF-8.
