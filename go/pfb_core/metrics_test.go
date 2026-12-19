@@ -406,6 +406,36 @@ func TestACallerThatGoesAwayGetsNoText(t *testing.T) {
 	}
 }
 
+// Scenario (#4974): Core stops while it reads the sources. The caller, who still waits, gets an error and not a text with every source
+// down, and a stop is no reason to log one.
+func TestACoreThatStopsAnswersNoMetrics(t *testing.T) {
+	b := newMetricsBox(t)
+	core, stop := context.WithCancel(t.Context())
+	var logged []string
+	b.ctx, b.logf = core, func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	methods := map[string]method{}
+	b.wrap(methods)
+	b.sources = []metricsSource{{"pfctl", func(ctx context.Context) (func(*scrape), error) {
+		stop()
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}}
+	res, err := methods["GetMetrics"].call(t.Context(), []byte(`{}`))
+	var e *apiError
+	if res != nil || !errors.As(err, &e) || e.Code != codeUnavailable {
+		t.Errorf("GetMetrics = %v, %v; want no text and %s", res, err, codeUnavailable)
+	}
+	sameLines(t, logged)
+}
+
+// Each counter of the SPOA listener's status is the metric of its name.
+func TestTheSPOACountersKeepTheirNames(t *testing.T) {
+	got := spoaMetrics(spoaStatusResp{Enabled: true, EntriesV4: 1, EntriesV6: 2, Lookups: 3, Blocked: 4, Errors: 5})
+	if want := (metrics.SPOA{Enabled: true, EntriesV4: 1, EntriesV6: 2, Lookups: 3, Blocked: 4, Errors: 5}); *got != want {
+		t.Errorf("SPOA metrics %+v, want %+v", *got, want)
+	}
+}
+
 // Scenario (#4974): the Updater and pfB-DNS hold the same failure. It is one series: a scraper refuses a text that repeats one.
 func TestAFailureOfBothLedgersIsOneSeries(t *testing.T) {
 	source := func(name string) metricsSource {

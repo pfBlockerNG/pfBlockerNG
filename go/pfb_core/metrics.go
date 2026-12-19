@@ -78,15 +78,18 @@ func (c *coreMetrics) wrap(methods map[string]method) {
 			return nil, err
 		}
 		data := c.collect(ctx)
-		if ctx.Err() != nil { // a caller that only closed its sending half would still read data that is partial and unchecked
+		if c.over(ctx) { // a caller that only closed its sending half would still read data that is partial and unchecked
 			return nil, newError(codeUnavailable, "the request ended before its answer")
 		}
 		return textResult{metrics.ContentType, metrics.Render(data)}, nil
 	}}
 }
 
+// over is whether the caller went away or Core stops, which ends every read.
+func (c *coreMetrics) over(ctx context.Context) bool { return ctx.Err() != nil || c.ctx.Err() != nil }
+
 // collect reads every source at the same time. One that fails, or does not answer within metricsBound, is down and adds nothing.
-// Once ctx ended, what it returns is not to be used.
+// Once the request is over, what it returns is not to be used.
 func (c *coreMetrics) collect(ctx context.Context) metrics.Data {
 	reads := make([]*metricsRead, len(c.sources))
 	for i, s := range c.sources {
@@ -95,8 +98,8 @@ func (c *coreMetrics) collect(ctx context.Context) metrics.Data {
 	out := scrape{Data: metrics.Data{Version: coreVersion(), SourceUp: map[string]bool{}}, epochs: map[string]string{}}
 	for i, s := range c.sources {
 		set, err := reads[i].wait(ctx)
-		if ctx.Err() != nil {
-			return out.Data // the caller went away
+		if c.over(ctx) {
+			return out.Data
 		}
 		c.note(s.name, err)
 		switch {
@@ -392,8 +395,10 @@ func (c *coreMetrics) spoaCounters(context.Context) (func(*scrape), error) {
 	if st.Listen == "" {
 		return nil, errors.New("the SPOA listener does not listen")
 	}
-	return func(s *scrape) {
-		s.SPOA = &metrics.SPOA{Enabled: st.Enabled, EntriesV4: st.EntriesV4, EntriesV6: st.EntriesV6, Lookups: st.Lookups,
-			Blocked: st.Blocked, Errors: st.Errors}
-	}, nil
+	return func(s *scrape) { s.SPOA = spoaMetrics(st) }, nil
+}
+
+func spoaMetrics(st spoaStatusResp) *metrics.SPOA {
+	return &metrics.SPOA{Enabled: st.Enabled, EntriesV4: st.EntriesV4, EntriesV6: st.EntriesV6, Lookups: st.Lookups,
+		Blocked: st.Blocked, Errors: st.Errors}
 }
