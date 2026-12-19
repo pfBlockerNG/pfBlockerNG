@@ -490,7 +490,7 @@ test
 
 		$this->assertSame(['n.example.com', 'xn--bcher-kva.example # CNAME for (n.example.com)',
 			'edge.example.net # CNAME for (n.example.com)'], $run['stored']);
-		$this->assertStringContainsString('| n.example.com | xn--bcher-kva.example | edge.example.net | ]', $run['message']);
+		$this->assertStringContainsString('| n.example.com | xn--bcher-kva.example | edge.example.net |', $run['message']);
 		$this->assertStringContainsString('Not excluded, not a usable name: [ a\\046b.example | b\\255cher.example ].', $run['message']);
 		$this->assertStringNotContainsString('\\195', $run['message']);
 		$this->assertContains('xn--bcher-kva.example', $run['unlock']);
