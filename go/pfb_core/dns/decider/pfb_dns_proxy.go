@@ -136,7 +136,7 @@ func moduleDecides(query *dnswire.Message) bool {
 
 // Frontend decides one client query at a time: the module answers it, or Unbound does through the gateway's forward.
 // Resolve is safe for concurrent use by any number of goroutines: the module takes its decisions from one immutable
-// snapshot and guards its memo, and what a Frontend keeps of its own (the rate limits of three log lines) is under mu.
+// snapshot and guards its memo, and what a Frontend keeps of its own (the rate limits of its log lines) is under mu.
 type Frontend struct {
 	module *pfbUnbound // nil: no module, every query is forwarded (Python --no-module)
 	held   *Held       // without a module: what Hold gave, which the settings still change
@@ -147,8 +147,8 @@ type Frontend struct {
 	monotonic      func() time.Duration
 
 	mu sync.Mutex
-	// when "no reply from Unbound" and an oversized SafeSearch chase were last logged
-	silence, oversizedChase logLatch
+	// when "no reply from Unbound", an oversized SafeSearch chase and a panic of a SafeSearch name's forward were last logged
+	silence, oversizedChase, forwardPanic logLatch
 }
 
 // logLatch limits one log line to one per SILENCE_LOG_INTERVAL. Python starts at -inf; a Duration has no such value.
@@ -181,13 +181,14 @@ func (f *Frontend) operate(qstate *moduleQstate, event int) int {
 
 // ask is Unbound's reply to the client's query, or nil. A reply too short to have a DNS header (a zero-length TCP
 // frame) is no reply. Silence is logged at most once per SILENCE_LOG_INTERVAL, whatever Unbound answers in between: a
-// flood of queries it never answers would otherwise fill the unrotated log, and so would one that it answers a few of.
-func (f *Frontend) ask(fwd forward, wire []byte, question dnswire.Question) []byte {
+// flood of queries it never answers would otherwise fill the unrotated log, and so would one that it answers a few of. quiet
+// logs none: a query that gives up early does not know that Unbound is silent.
+func (f *Frontend) ask(fwd forward, wire []byte, question dnswire.Question, quiet bool) []byte {
 	reply := fwd(wire)
 	if len(reply) < 12 {
 		reply = nil
 	}
-	if reply == nil && f.due(&f.silence) {
+	if reply == nil && !quiet && f.due(&f.silence) {
 		logWarn(fmt.Sprintf("no reply from Unbound for %s %s", question.Name, dnswire.TypeStr(question.Qtype)))
 	}
 	return reply
@@ -238,7 +239,7 @@ func (f *Frontend) Resolve(wire []byte, clientIP string, fwd forward, transport,
 
 	question := query.Questions[0]
 	if f.module == nil {
-		reply := f.ask(fwd, wire, question)
+		reply := f.ask(fwd, wire, question, false)
 		if f.replyLog != nil {
 			f.logReply(query, clientIP, reply, transport, listenerIP, listenerInterface)
 		}
@@ -259,8 +260,15 @@ func (f *Frontend) Resolve(wire []byte, clientIP string, fwd forward, transport,
 	var relay []byte
 	state := f.operate(qstate, MODULE_EVENT_NEW)
 	if state == MODULE_WAIT_MODULE {
-		upstreamReply := f.ask(fwd, wire, question)
-		if upstreamReply == nil {
+		target := f.module.heldSafeSearchTarget(qstate)
+		held := target != ""
+		if held {
+			fwd = f.patiently(fwd, target)
+		}
+		upstreamReply := f.ask(fwd, wire, question, held)
+		if upstreamReply == nil && held {
+			state = f.operate(qstate, MODULE_EVENT_MODDONE) // the module needs no answer to plant its CNAME
+		} else if upstreamReply == nil {
 			state = MODULE_ERROR
 		} else {
 			reply, err := dnswire.Parse(upstreamReply)
@@ -312,6 +320,44 @@ func chaseId() uint16 {
 	var id [2]byte
 	_, _ = rand.Read(id[:])
 	return binary.BigEndian.Uint16(id[:])
+}
+
+// safeSearchPatience is how long a SafeSearch name whose target's last good address is held waits for upstream, its own question and the
+// chase together, before that address answers (issue #5031). The wait given up on counts neither for nor against the server's health: other
+// queries do.
+const safeSearchPatience = 500 * time.Millisecond
+
+// patiently is fwd with safeSearchPatience for all its calls together: one not answered by then gets no reply, and Core looks target up
+// again for the next query (Options.SafeSearchLate). Its fwd goes on, on a goroutine nobody waits for, until it notices that the client's
+// query is over (gateway.resolve cancels its context). wire stays its own: no caller of Resolve writes to a query afterwards.
+func (f *Frontend) patiently(fwd forward, target string) forward {
+	end := time.Now().Add(safeSearchPatience)
+	return func(wire []byte) []byte {
+		left := time.Until(end)
+		if left <= 0 {
+			return nil
+		}
+		answered := make(chan []byte, 1)
+		go func() {
+			var reply []byte
+			defer func() {
+				if r := recover(); r != nil && f.due(&f.forwardPanic) {
+					logErr(fmt.Sprintf("the forward of a SafeSearch name failed: %v", r))
+				}
+				answered <- reply
+			}()
+			reply = fwd(wire)
+		}()
+		select {
+		case reply := <-answered:
+			return reply
+		case <-time.After(left):
+			if f.module.safeSearchLate != nil {
+				f.module.safeSearchLate(target)
+			}
+			return nil
+		}
+	}
 }
 
 // chaseCname emulates MODULE_RESTART_NEXT as the SafeSearch CNAME redirect uses it (safesearchCnameRedirect).

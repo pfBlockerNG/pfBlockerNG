@@ -59,3 +59,23 @@ func TestAReloadResolvesTheSafeSearchTargetsOfTheNewTable(t *testing.T) {
 		return strings.Contains(string(b), `"safe.new.example":{"v4":"`+upstreamA.String()+`"`)
 	})
 }
+
+// Issue #5031: a target that answers too late for a query has its address updated for the next one.
+func TestASafeSearchAddressThatComesTooLateAnswersTheNextQuery(t *testing.T) {
+	dir := scratchDir(t)
+	set := blockingSet("blocked.example")
+	set.SafeSearch = []dnsbl.SafeSearch{{Host: "late.example", A: "cname", AAAA: "safe.slow.example"}}
+	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), set)
+	replaceFile(t, filepath.Join(dir, "state", "safesearch-addresses.json"), `{"safe.slow.example":{"v4":"198.51.100.7"}}`, 0o600)
+	h := startDNSCore(t, dir, nil)
+
+	var got []netip.Addr
+	ask := func() bool {
+		got = h.ask("late.example", dnsmessage.TypeA)
+		return slices.Equal(got, []netip.Addr{upstreamA})
+	}
+	if ask() || !slices.Equal(got, []netip.Addr{netip.MustParseAddr("198.51.100.7")}) {
+		t.Fatalf("the first query is answered %v, want the last good address", got)
+	}
+	waitFor(t, ask)
+}
