@@ -208,28 +208,21 @@ final class PfbDnsStatusTest extends TestCase
 		], pfb_dns_status());
 	}
 
-	/** @return array<string,array{PfbToggle,PfbToggle,bool,string}> pfBlockerNG, Resolver, Standalone mode and the status the toggle-on-but-not-serving box shows */
+	/** @return array<string,array{PfbToggle,PfbToggle,string}> pfBlockerNG, Resolver and the status the toggle-on-but-not-serving box shows */
 	public static function notActiveReasons(): array
 	{
 		return [
-			'pfBlockerNG disabled' => [PfbToggle::Off, PfbToggle::On, FALSE, 'On, but not active: pfBlockerNG is disabled'],
-			'the Resolver disabled' => [PfbToggle::On, PfbToggle::Off, FALSE, 'On, but not active: the DNS Resolver is disabled'],
-			'Standalone with no usable DNS server' => [PfbToggle::On, PfbToggle::On, TRUE,
-				'On, but not active: Standalone mode has no usable DNS server to forward to. The DNS Resolver serves clients itself, '
-				. 'and DNSBL does not block until pfB-DNS is active'],
+			'pfBlockerNG disabled' => [PfbToggle::Off, PfbToggle::On, 'On, but not active: pfBlockerNG is disabled'],
+			'the Resolver disabled' => [PfbToggle::On, PfbToggle::Off, 'On, but not active: the DNS Resolver is disabled'],
 		];
 	}
 
 	#[DataProvider('notActiveReasons')]
-	public function testAnOnToggleWithNothingMovedIsSaidNotToBeActiveAndWhy(PfbToggle $enable, PfbToggle $resolver, bool $standalone, string $mode): void
+	public function testAnOnToggleWithNothingMovedIsSaidNotToBeActiveAndWhy(PfbToggle $enable, PfbToggle $resolver, string $mode): void
 	{
 		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
 		$GLOBALS['pfb']['enable'] = $enable;
 		$GLOBALS['pfb']['unbound_state'] = $resolver;
-		if ($standalone) {
-			// No System DNS server configured: Standalone has nothing to forward to (issue #4298)
-			config_set_path(PFB_SECTIONS['dns'] . '/pfb_dns_mode', 'standalone');
-		}
 
 		$status = pfb_dns_status();
 
@@ -433,6 +426,25 @@ final class PfbDnsStatusTest extends TestCase
 		// Then the gateway serves, and the Service line says so
 		$this->assertTrue(pfb_dns_proxy_serving_ready());
 		$this->assertSame('Running', pfb_dns_status()['service']);
+	}
+
+	public function testAStandaloneGatewayWithNoServerYetSaysItUsesTheResolver(): void
+	{
+		// Given Standalone mode with no DNS server to forward to: Core serves through Unbound until one appears (issue #4672)
+		$this->box();
+		$this->gatewayServes(self::PLAIN);
+		config_set_path(PFB_SECTIONS['dns'] . '/pfb_dns_mode', 'standalone');
+		$this->assertTrue(pfb_dns_proxy_unbound_serves(), 'before: no server, so Unbound mode serves');
+
+		$status = pfb_dns_status();
+
+		$this->assertTrue($status['active']);
+		$this->assertStringStartsWith('On, with DNSBL', $status['mode']);
+		$this->assertStringEndsWith('. Standalone mode has no usable DNS server, so the DNS Resolver resolves until there is one', $status['mode']);
+
+		// And nothing of it once there is one
+		config_set_path('system/dnsserver', ['192.0.2.53']);
+		$this->assertStringNotContainsString('Standalone', pfb_dns_status()['mode']);
 	}
 
 	public function testAServingStandaloneGatewayWithNoResolverMovedShowsItsAppliedState(): void

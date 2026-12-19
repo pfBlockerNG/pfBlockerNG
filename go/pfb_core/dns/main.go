@@ -242,7 +242,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 		trace("bind")
 		return nil
 	}
-	// A takeover (Standalone, #4298) binds once the decider booted, so that Unbound answers on its port meanwhile
+	// A takeover (Standalone, #4298) binds once the decider booted: a query meanwhile finds no pfB-DNS that cannot filter yet
 	if !cfg.standalone {
 		if err := bind(); err != nil {
 			return nil, err

@@ -213,9 +213,12 @@ func PlanOf(in Inputs, f *Facts) (*Plan, []string) {
 	p.System, warnings = f.SystemServers(s, p.Own(), warnings)
 	p.Custom = s.Text("servers") == "custom"
 	if standalone && !p.forwards(s) {
-		// Standalone with nothing to forward to would answer every other name SERVFAIL: Unbound keeps answering
-		warnings = append(warnings, "Standalone mode has no usable DNS server to forward to; pfB-DNS does not take over from the DNS Resolver")
-		return nil, warnings
+		// Standalone with nothing to forward to would answer every other name SERVFAIL (#4672): Unbound resolves until a server appears
+		if !f.Resolver.Enabled {
+			return nil, append(warnings, "Standalone mode has no usable DNS server to forward to, and the DNS Resolver is disabled; pfB-DNS does not serve")
+		}
+		warnings = append(warnings, "Standalone mode has no usable DNS server to forward to; pfB-DNS forwards to the DNS Resolver until it has one")
+		standalone = false
 	}
 	p.Standalone = standalone
 	return p, warnings

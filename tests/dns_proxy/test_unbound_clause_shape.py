@@ -1,4 +1,4 @@
-"""Integration: the clause the Outpost's Resolver hook (go/pfb_outpost/pfb_core_include.inc) adds to the Resolver's
+"""Integration: the clause the package's Resolver hook (pfb_core_include.inc) adds to the Resolver's
 Custom Options, in a REAL Unbound (Docker).
 
 pfSense keeps `port: 53` and `interface: 127.0.0.1` / `::1` for a Resolver moved onto lo0. Our marked clause then sets
@@ -121,7 +121,8 @@ def _conf_dir(tmp_path: Path, text: str) -> Path:
 
 def test_the_clause_is_marked_and_moves_unbound_to_5354() -> None:
     clause = _our_clause()
-    assert "\nserver:\n# pfBlockerNG DNS proxy\nport: 5354\n" in clause, clause
+    assert "\nserver:\n# pfBlockerNG DNS proxy\n# takeover {" in clause, clause
+    assert "}\nport: 5354\n" in clause, clause
     assert clause.endswith("\n# end pfBlockerNG DNS proxy\n"), clause
 
 

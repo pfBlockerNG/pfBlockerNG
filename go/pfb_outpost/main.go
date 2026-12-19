@@ -124,7 +124,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if *coreUserName != "" {
 		s.user = &coreUser{name: *coreUserName, state: *coreState, folders: coreFolders}
 	}
-	s.listeners.hook = "/var/unbound/pfb_core_include.inc" // pfSense's regeneration runs /var/unbound/<python_script>_include.inc
+	s.listeners.follow(*unboundConf)
 	go s.listeners.watch(ctx.Done())
 	s.platform = newPlatformSource(func() ([]byte, error) { return s.listeners.settings([]byte(`{"version":1,"op":"dns"}`)) },
 		s.platformChanged, s.logf)
@@ -164,7 +164,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	go func() { _ = srv.Shutdown(shut) }() // no new connections; requests in flight end with Core
 	stopCore()
 	<-supervised
-	s.listeners.stop() // Core is gone: Unbound gets port 53 back
+	s.listeners.stop() // Core is gone: Unbound gets port 53 back once pfB-DNS is off
 	_ = srv.Close()    // closing the listener removes the socket
 	logger.Printf("stopped")
 	return code
@@ -265,14 +265,14 @@ func (s *supervisor) safe(ctx context.Context, c crashes) {
 // notice files text as the safe-mode notice through the settings program.
 func (s *supervisor) notice(text string) {
 	req, _ := json.Marshal(map[string]any{"version": 1, "op": "core_notice", "text": text})
-	if err := s.listeners.settingsOp(req); err != nil {
+	if _, err := s.listeners.settingsOp(req); err != nil {
 		s.logf("the safe-mode notice could not be filed: %v", err)
 	}
 }
 
 // once runs Core until it exits, and returns how it did; "" when ctx ended it.
 func (s *supervisor) once(ctx context.Context) string {
-	defer s.listeners.coreGone() // its gateway serves no more, or never did: Unbound answers until the next Core takes over
+	defer s.listeners.coreGone() // its gateway serves no more, or never did
 	var cred *syscall.Credential
 	if s.user != nil {
 		var err error

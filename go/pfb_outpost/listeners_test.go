@@ -47,6 +47,7 @@ type fakePlatform struct {
 	noStart int    // how many unbound starts fail next
 	back    bool   // the Resolver is disabled: pfB-DNS has no plan unless Standalone
 	noMove  string // why the Resolver cannot be moved: "" moves it
+	keep    bool   // pfB-DNS stays enabled: a start leaves Unbound off its port and says so (held)
 	ifs     string // pfB-DNS's plain DNS interface list; "": lo0
 	reads   int
 	unbound []string      // "move:bound" / "stop:bound" / "start:free"
@@ -78,6 +79,9 @@ func (p *fakePlatform) settings(t *testing.T) func([]byte) ([]byte, error) {
 			if r.Action == "start" && p.noStart > 0 {
 				p.noStart--
 				return []byte(`{"version":1,"error":{"code":"internal","message":"Unbound did not start"}}`), nil
+			}
+			if r.Action == "start" && p.keep {
+				return []byte(`{"version":1,"held":true}`), nil
 			}
 			return []byte(`{"version":1}`), nil
 		case "core_notice":

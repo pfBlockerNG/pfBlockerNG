@@ -80,4 +80,36 @@ final class CoreSettingsGeneralSaveOrderTest extends TestCase
 		$this->assertContains('ValidateSettings', $methods, 'the save reached Core');
 		$this->assertNotContains('MetricsClientReconcile', $methods, 'a refused save must not purge stored client identities');
 	}
+
+	/**
+	 * Issue #4672: pfB-DNS was on with pfBlockerNG off. The save that turns pfBlockerNG on names the Resolver hook in the same write, so
+	 * that Core, told right after it, can move Unbound; the save that turns it off takes the name out, so Unbound gets port 53 back.
+	 */
+	public function testTheSaveThatTurnsPfblockerngOnOrOffNamesTheResolverHookInTheSameWrite(): void
+	{
+		$GLOBALS['pfb']['dnsbldir'] = $this->dir;
+		$GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
+		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
+		config_set_path('unbound', ['enable' => '', 'port' => '53']);
+		$written = [];
+		$GLOBALS['pfb_test_write_config_hook'] = static function () use (&$written): void {
+			$written[] = config_get_path('unbound/python_script', '');
+		};
+		// the page's $pfb is the global one, which the package's functions read
+		$region = pfb_test_page_region(PFB_TEST_GENERAL_PAGE, PFB_TEST_GENERAL_SAVE_FROM, '} elseif (!$pfb_core_errors) {');
+		$save = static function (string $on) use ($region): array {
+			$vars = pfb_test_general_save_vars($region, ['enable_cb' => $on]);
+			$GLOBALS['pfb']['gconfig'] = $vars['pfb']['gconfig'];
+			return pfb_test_page_eval("global \$pfb;\n{$region}\n}\n}", array_diff_key($vars, ['pfb' => 1]))['input_errors'];
+		};
+		try {
+			$this->assertSame([], $save('on'));
+			$this->assertSame('pfb_core', $written[0] ?? NULL, 'turned on');
+			$written = [];
+			$this->assertSame([], $save(''));
+			$this->assertSame('', $written[0] ?? NULL, 'turned off');
+		} finally {
+			unset($GLOBALS['pfb_test_write_config_hook']);
+		}
+	}
 }

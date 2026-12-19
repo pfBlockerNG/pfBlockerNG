@@ -136,8 +136,30 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     cleanup_sandbox
   End
 
+  # The Resolver hook (#4672): pfSense loads it from the chroot in rc.bootup, where a RAM-disk /var starts empty.
+  hook_restored() {
+    rm -rf "${pfbchroot}"
+    echo 'HOOK-v1' > "${pfbpkgdir}/pfb_core_include.inc"
+    dc restore
+    cat "${pfbchroot}/pfb_core_include.inc"
+    echo 'HOOK-v2' > "${pfbpkgdir}/pfb_core_include.inc"
+    dc stage
+    cat "${pfbchroot}/pfb_core_include.inc"
+    dc teardown
+    ls -A "${pfbchroot}" | grep 'pfb_core_include' || echo 'removed'
+  }
+
+  It "restore and stage put the package's Resolver hook in the chroot, and teardown removes it (#4672)"
+    setup_sandbox
+    When call hook_restored
+    The output should equal 'HOOK-v1
+HOOK-v2
+removed'
+    cleanup_sandbox
+  End
+
   # The Unbound Python module's other files (#4619), seen on the owner's firewall after the 26.07 -> 26.10 upgrade, beside
-  # what is live in the chroot: Unbound's conf, the Outpost's Resolver hook, and the DNS statistics Core moves into its
+  # what is live in the chroot: Unbound's conf, the Resolver hook, and the DNS statistics Core moves into its
   # own folder at start (--dns-stats-from).
   module_leftovers() {
     mkdir -p "${pfbchroot}"

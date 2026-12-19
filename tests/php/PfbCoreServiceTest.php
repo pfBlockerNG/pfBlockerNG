@@ -709,18 +709,23 @@ final class PfbCoreServiceTest extends TestCase
 	}
 
 	/**
-	 * Scenario (issue #4303): Core's stop gives Unbound back as config.xml has it in either pfB-DNS mode. The Outpost does it as Core
-	 * stops; the rc stop does it again, so an Outpost that died with the Resolver moved (Unbound mode) or Unbound stopped (Standalone)
-	 * leaves no port 53 unanswered.
+	 * Scenario (issues #4303, #4672): after Core's stop the rc script asks once for Unbound's return, for an Outpost that died first. The
+	 * admin's own stop (Status > Services, the command line) says so, for the notice that port 53 is not answered; the stop inside a start
+	 * or a restart does not, as Core comes back.
 	 */
-	public function testAStopGivesUnboundBackWhateverThePfbDnsMode(): void
+	public function testOnlyTheAdminsStopSaysThatTheServiceWasStopped(): void
 	{
-		$this->arrangeInstalled(running: TRUE);
+		foreach (['stop' => 'dns_unbound stopped', 'restart' => 'dns_unbound'] as $verb => $asked) {
+			$this->arrangeInstalled(running: TRUE);
 
-		[$status, $out] = $this->rc('stop');
+			[$status, $out] = $this->rc($verb);
 
-		$this->assertSame(0, $status, $out);
-		$this->assertSame(['dns_unbound'], array_map(static fn (string $line): string => substr($line, (int) strrpos($line, ' ') + 1), $this->lines('php.args')),
-			'the stop gives Unbound back once');
+			$this->assertSame(0, $status, $out);
+			$asks = array_values(array_filter($this->lines('php.args'), static fn (string $line): bool => str_contains($line, 'dns_unbound')));
+			$this->assertNotSame([], $asks, "{$verb} asks for Unbound's return");
+			$this->assertStringEndsWith($asked, $asks[0], $verb);
+			$this->assertSame($verb === 'stop' ? 1 : 0, count(preg_grep('/ stopped$/', $asks)), $verb);
+			@unlink("{$this->dir}/state/php.args");
+		}
 	}
 }

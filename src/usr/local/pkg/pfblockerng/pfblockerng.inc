@@ -3155,12 +3155,13 @@ const PFB_DNS_PROXY_LOOPBACK = ['127.0.0.1', '::1'];
 // Unbound's python_script value an earlier version stored while pfB-DNS fronted the Resolver (the upstream observer, removed in
 // #4303): the apply removes it, as it removes the module's (pfb_unbound_python()).
 const PFB_DNS_PROXY_OBSERVER = 'pfb_upstream_observer';
-// The first and last line of the clause the Outpost's Resolver hook (go/pfb_outpost/pfb_core_include.inc) appends to custom_options at
-// runtime (issue #4303).
+// The first and last line of the clause the Resolver hook (pfb_core_include.inc) appends to custom_options at runtime (issue #4303).
 const PFB_DNS_PROXY_MARKER = '# pfBlockerNG DNS proxy';
 const PFB_DNS_PROXY_MARKER_END = '# end pfBlockerNG DNS proxy';
-// The notice a refused runtime move files (pfb_core_unbound()); a move made, Unbound stopped for Standalone, or an apply with pfB-DNS out of Unbound mode closes it.
+// The notice of a Resolver that cannot be moved off port 53 (pfb_dns_resolver_takeover()), closed once it can or pfB-DNS is off.
 const PFB_DNS_MOVE_NOTICE = 'pfBlockerNG DNS Resolver move';
+// The notice that the admin stopped the service while pfB-DNS is on (pfb_core_stopped()), closed once it serves or pfB-DNS is off.
+const PFB_DNS_STOPPED_NOTICE = 'pfBlockerNG pfB-DNS stopped';
 // issue #4303: Core hosts pfB-DNS, so the gateway's pid is Core's (daemon(8) -p of pfb_core).
 const PFB_DNS_PROXY_PIDFILE = '/var/run/pfb_core.pid';
 // The GeoIP country database DNS Reply Logging reads (the gateway's --maxmind-db)
@@ -3720,7 +3721,10 @@ EOF;
 	# The stop takes the starts' lock too: between daemon(8) creating its pidfile and writing its pid, an unlocked stop would see no
 	# Core and remove the pidfile of a live supervisor. The start's own stop runs inside its lock (the variable is set)
 	if [ -z "\${PFB_CORE_START_LOCKED:-}" ]; then
-		PFB_CORE_START_LOCKED=1 /usr/bin/lockf -k -t 20 {$lockfile} /bin/sh "\$0" stop
+		# Only the admin's and pfSense's own call has no argument: the last step then says the service was stopped, not restarted
+		stopped=
+		[ "\$#" -ne 0 ] || stopped=1
+		PFB_CORE_STOPPED="\${stopped}" PFB_CORE_START_LOCKED=1 /usr/bin/lockf -k -t 20 {$lockfile} /bin/sh "\$0" stop
 		lockstatus="\$?"
 		if [ "\${lockstatus}" -eq 75 ]; then
 			/usr/bin/logger -p daemon.err -t pfb_core "ERROR [{$prefix}] Core API: another start or stop held the start lock for 20 s - not stopped"
@@ -3753,9 +3757,9 @@ EOF;
 		waited="\$((waited + 1))"
 	done
 	/bin/rm -f {$daemonpid} {$childpid} {$corepid}
-	# The Outpost stops Unbound (Standalone, issue #4298) or moves the Resolver (Unbound mode, issue #4303) while pfB-DNS serves, and
-	# gives it back as it stops; again here, as config.xml has it, for an Outpost that died first. Core's stop does not fail on it
-	/usr/bin/timeout -s TERM -k 5 60 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound >/dev/null 2>&1 || :
+	# The Outpost asks for Unbound's return as it stops; again here, for an Outpost that died first: port 53 goes back to Unbound once
+	# pfB-DNS is off (issue #4672: until then it stays silent, with a notice when the service was stopped). Core's stop does not fail on it
+	/usr/bin/timeout -s TERM -k 5 60 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound\${PFB_CORE_STOPPED:+ stopped} >/dev/null 2>&1 || :
 
 	# A RAM-disk install (use_mfs_tmpvar) restores this archive at boot: write it when none exists yet (#3713)
 	if [ ! -f '{$pfb['aliasarchive']}.zst' ] && [ ! -f '{$pfb['aliasarchive']}.bz2' ] &&
@@ -5857,57 +5861,72 @@ function pfb_core_kea_paths(): array {
 }
 
 /**
- * Unbound while Core's gateway serves port 53 (issues #4298, #4303), which the Outpost runs through the adapter. `stop` stops it
- * (Standalone). `move` regenerates it once the Outpost recorded its takeover, so its Resolver hook (go/pfb_outpost/pfb_core_include.inc)
- * moves the Resolver for that regeneration, as it does at pfSense's own: config.xml is never written, so a reboot gives Unbound its port
- * back. A move already in place (Unbound runs moved) is made again only when $regenerate, the Outpost's takeover changed. A move the
- * Resolver's settings refuse (pfb_dns_proxy_move_refusal()) regenerates nothing, and a regeneration the hook did not move is refused. `start` gives Unbound back as config.xml has it: started
- * when it is stopped, regenerated when it runs moved; never while the Resolver is disabled.
+ * Unbound while pfB-DNS is on (issues #4298, #4303, #4672), which the Outpost runs through the adapter. `stop` stops it (Standalone).
+ * `move` has it run on loopback: regenerated, when it does not already run so for this takeover, so that the Resolver hook
+ * (pfb_core_include.inc) moves the Resolver, as it does at pfSense's own regenerations; config.xml is never written. A Resolver that
+ * cannot be moved (pfb_dns_resolver_takeover()) is not regenerated, and a regeneration the hook did not move is refused. `start` asks
+ * for Unbound's return: while pfB-DNS is on and the Resolver can be moved it is kept off port 53 ($held), regenerated only when it runs
+ * unmoved; otherwise it is given back as config.xml has it, started when stopped and regenerated when moved, never while the Resolver
+ * is disabled.
  *
  * @return string|null why the move was refused (the operator gets a notice; Unbound keeps its port), NULL when done
  */
-function pfb_core_unbound(string $action, bool $regenerate = FALSE): ?string {
+function pfb_core_unbound(string $action, ?bool &$held = NULL): ?string {
 	global $pfb;
 
-	// a refusal stands while pfB-DNS wants Unbound mode: the Outpost gives Unbound back after every refused move
-	if ($action !== 'move' && !pfb_dns_proxy_unbound_serves()) {
-		pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
-	}
+	$held = FALSE;
+	$takeover = pfb_dns_resolver_takeover($why);
 	if ($action === 'stop') {
 		if (is_service_running('unbound')) {
 			killbypid('/var/run/unbound.pid', 5);
 		}
+		pfb_core_dns_notice('', PFB_DNS_STOPPED_NOTICE);
 		return NULL;
 	}
-	$moved = str_contains((string) @file_get_contents("{$pfb['dnsbldir']}/unbound.conf"), PFB_DNS_PROXY_MARKER);
-	if ($action === 'start') {
-		if (config_path_enabled('unbound') && (!is_service_running('unbound') || $moved)) {
+	$conf = (string) @file_get_contents("{$pfb['dnsbldir']}/unbound.conf");
+	$moved = str_contains($conf, PFB_DNS_PROXY_MARKER);
+	$running = is_service_running('unbound');
+	if ($takeover === NULL) {
+		if ($action === 'move') {
+			$why ??= pfb_dns_proxy_move_refusal() ?? 'pfB-DNS is off';
+			if (pfb_dns_wanted()) {
+				pfb_dns_resolver_move_notice($why);
+			}
+			return $why;
+		}
+		if (config_path_enabled('unbound') && (!$running || $moved)) {
 			services_unbound_configure(FALSE);
 		}
+		pfb_core_dns_notice('', PFB_DNS_STOPPED_NOTICE);
 		return NULL;
 	}
-	$why = pfb_dns_proxy_move_refusal();
-	if ($why === NULL && ($regenerate || !$moved || !is_service_running('unbound'))) {
+	if ($action === 'move' ? !$running || !str_contains($conf, "\n# takeover " . json_encode($takeover) . "\n") : $running && !$moved) {
+		pfb_dns_resolver_hook_stage();
 		services_unbound_configure(FALSE);
 		if (!str_contains((string) @file_get_contents("{$pfb['dnsbldir']}/unbound.conf"), PFB_DNS_PROXY_MARKER)) {
 			$why = "pfSense regenerated the DNS Resolver without pfB-DNS's Resolver hook";
+			pfb_dns_resolver_move_notice($why);
+			return $action === 'move' ? $why : NULL;
 		}
 	}
-	if ($why !== NULL) {
-		if (config_path_enabled('unbound')) {
-			// the settings job never runs pfb_global(): DNSBL as config.xml stores it
-			pfb_core_dns_notice("pfB-DNS: {$why}. Unbound keeps its port, so pfB-DNS does not serve" .
-			    (PfbConfig::read('dnsbl/pfb_dnsbl') === PfbToggle::On ? ' and DNSBL does not block' : '') .
-			    '. Correct it in Services > DNS Resolver, or turn pfB-DNS off or set it to Standalone in Firewall > pfBlockerNG > DNS > General.',
-			    PFB_DNS_MOVE_NOTICE, '/services_unbound.php');
-		}
-		return $why;
+	$held = TRUE;
+	if ($action === 'move') {
+		pfb_core_dns_notice('', PFB_DNS_STOPPED_NOTICE);
 	}
-	pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
 	return NULL;
 }
 
-/** pfB-DNS's own notice $id (issue #4298: the forwarding fallback; #4303: a refused move): filed with $text, closed by ''. */
+/** The admin stopped the service (issue #4672): while pfB-DNS is on, nothing answers on port 53, and a notice on this box says so. */
+function pfb_core_stopped(): void {
+	pfb_core_unbound('start', $held);
+	if ($held) {
+		pfb_dns_proxy_notify(PFB_DNS_STOPPED_NOTICE, 'pfB-DNS is stopped: nothing answers DNS on port 53 until the pfBlockerNG Core service starts again. ' .
+		    'Start pfb_core in Status > Services, or turn pfB-DNS off in Firewall > pfBlockerNG > DNS > General.',
+		    '/pfblockerng/pfblockerng_dns_general.php', TRUE);
+	}
+}
+
+/** pfB-DNS's own notice $id (issue #4298: the forwarding fallback): filed with $text, closed by ''. */
 function pfb_core_dns_notice(string $text, string $id = 'pfBlockerNG pfB-DNS', string $url = '/pfblockerng/pfblockerng_dns_general.php'): void {
 	if ($text !== '') {
 		pfb_dns_proxy_notify($id, $text, $url);
@@ -6930,9 +6949,8 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 	if ($keys === NULL) {
 		return pfb_core_settings_refusal('invalid_argument', 'op must be "read", "write", "notify", "dns", "unbound", "dns_notice", "core_notice" or "listeners"');
 	}
-	// issue #3977: a write may name, for each value Core sanitised on its read, the value stored (`renamed`); issue #4303: a move, whether
-	// the Outpost recorded a new takeover (`regenerate`)
-	$optional = ['write' => ['renamed'], 'unbound' => ['regenerate']][$op] ?? [];
+	// issue #3977: a write may name, for each value Core sanitised on its read, the value stored (`renamed`)
+	$optional = ['write' => ['renamed']][$op] ?? [];
 	if (array_diff(array_keys($request), $keys, $optional) !== [] || array_diff($keys, array_keys($request)) !== []) {
 		return pfb_core_settings_refusal('invalid_argument', "a {$op} request holds exactly " . implode(', ', $keys) . ($optional === [] ? '' : ', and may hold ' . implode(', ', $optional)));
 	}
@@ -6940,9 +6958,6 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		return NULL;
 	}
 	if ($op === 'unbound') {
-		if (!is_bool($request['regenerate'] ?? FALSE)) {
-			return pfb_core_settings_refusal('invalid_argument', 'regenerate is a boolean', [['field' => 'regenerate', 'message' => 'not a boolean']]);
-		}
 		return in_array($request['action'], ['stop', 'move', 'start'], TRUE) ? NULL
 			: pfb_core_settings_refusal('invalid_argument', 'action is "stop", "move" or "start"', [['field' => 'action', 'message' => 'not "stop", "move" or "start"']]);
 	}
@@ -7070,8 +7085,9 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		return ['version' => 1, 'dns' => pfb_core_dns_platform(), 'firewall' => pfb_core_firewall_platform()];
 	}
 	if ($request['op'] === 'unbound') {
-		$why = pfb_core_unbound($request['action'], $request['regenerate'] ?? FALSE);
-		return $why === NULL ? ['version' => 1] : pfb_core_settings_refusal('unavailable', $why);
+		$why = pfb_core_unbound($request['action'], $held);
+		// issue #4672: a start that kept Unbound off port 53 says so, and the Outpost asks again
+		return $why !== NULL ? pfb_core_settings_refusal('unavailable', $why) : ['version' => 1] + ($request['action'] === 'start' && $held ? ['held' => TRUE] : []);
 	}
 	if ($request['op'] === 'dns_notice') {
 		pfb_core_dns_notice($request['text']);
@@ -7264,7 +7280,8 @@ function pfb_core_settings_serve(string $stdin): string {
  * Forced (a page save, after its write_config()) always tells; unforced (the quarter-hour maintenance) asks Core's revision first and
  * tells only when it is not the one config.xml projects, so a restore or a revert reaches Core by the next maintenance run. NULL when
  * Core was told (or agrees), else the reason: logged once per outage and kept in $pfb['core_settings_failed'] until a notice succeeds,
- * which the next maintenance run retries by finding Core's revision still different. A failure never undoes the change.
+ * which the next maintenance run retries by finding Core's revision still different. A failure never undoes the change; with pfB-DNS off it
+ * also gives Unbound port 53 back.
  * With $pending_apply (an HA receive, issue #4599) a forced notice also says a change waits for an apply: Core starts it at once
  * inside the apply window, else when the window opens, as for any pending change.
  *
@@ -7300,6 +7317,10 @@ function pfb_core_settings_changed(?callable $call = NULL, bool $force = FALSE, 
 	if ($reason === NULL) {
 		unlink_if_exists($pfb['core_settings_failed']);
 		return NULL;
+	}
+	// issue #4672: with no Core to have the Outpost do it, pfB-DNS turned off gives Unbound port 53 back here
+	if (!pfb_dns_wanted()) {
+		pfb_core_unbound('start');
 	}
 	pfb_metrics_log_once($pfb['core_settings_failed'], "Core settings: pfBlockerNG Core was not told that the settings changed: {$reason}\n");
 	@file_put_contents($pfb['core_settings_failed'], $reason);
@@ -8621,9 +8642,9 @@ function pfb_dns_proxy_confirm_started(bool $started): bool {
 /**
  * A DNS proxy condition: logged, and filed as a notice unless the newest notice with this id already says the same: an unchanged
  * row stands until it is dismissed or another text follows it, so a returning condition is filed again only then (a success clears
- * nothing). pfSense stores the id and text htmlentities()-encoded, so both are compared in that form.
+ * nothing). pfSense stores the id and text htmlentities()-encoded, so both are compared in that form. $local_only sends it nowhere.
  */
-function pfb_dns_proxy_notify(string $id, string $text, string $url): void {
+function pfb_dns_proxy_notify(string $id, string $text, string $url, bool $local_only = FALSE): void {
 	$standing = NULL;
 	foreach (get_notices() ?: [] as $row) {
 		if (($row['id'] ?? NULL) === htmlentities($id)) {
@@ -8633,7 +8654,7 @@ function pfb_dns_proxy_notify(string $id, string $text, string $url): void {
 	// Logged when filed, not on every pass that finds the condition again
 	if ($standing !== htmlentities($text)) {
 		pfb_logger("\n{$text}", 2);
-		file_notice($id, $text, 'pfBlockerNG', $url, 2);
+		file_notice($id, $text, 'pfBlockerNG', $url, 2, $local_only);
 	}
 }
 
@@ -8711,7 +8732,7 @@ function pfb_dns_proxy_startup_check(bool $ready): void {
 		return;
 	}
 	// a refused Resolver move fails the start, and its own notice says why and where to correct it
-	if (!$ready && in_array(htmlentities(PFB_DNS_MOVE_NOTICE), array_column(get_notices() ?: [], 'id'), TRUE)) {
+	if (!$ready && $unbound && in_array(htmlentities(PFB_DNS_MOVE_NOTICE), array_column(get_notices() ?: [], 'id'), TRUE)) {
 		$closeRows(TRUE);
 		return;
 	}
@@ -8819,7 +8840,7 @@ const PFB_WIZARD_URL = '/wizard.php?xml=pfblockerng_wizard.xml';
 
 /**
  * Package removal: the certificate the proxy served with goes. Core's stop gives Unbound back as config.xml has it (the Outpost, and
- * the rc stop after it, issue #4303): config.xml never records the Resolver moved.
+ * the rc stop after it, issue #4303), as the disable pass took the Resolver hook's name out: config.xml never records the Resolver moved.
  *
  * @return bool FALSE iff the disable pass could not remove Unbound's python settings ($pfb['python_removal_failed']): the scripts those
  *         settings name are kept (the pass's own staging follows config.xml, pfb_unbound_dnsbl()) until the teardown that follows this
@@ -9030,9 +9051,15 @@ if (isset($argv[1])) {
 			exit(0);
 	}
 
-	// Unbound as config.xml has it (issues #4298, #4303): Core's rc stop, after the Outpost gave it back
+	// Core's rc stop, after the Outpost stopped: Unbound's return (issues #4298, #4303), or, after a stop of the admin's, the notice (#4672)
 	elseif ($argv[1] == 'dns_unbound') {
-			pfb_core_unbound('start');
+			($argv[2] ?? '') === 'stopped' ? pfb_core_stopped() : pfb_core_unbound('start');
+			exit(0);
+	}
+
+	// What the Resolver hook (pfb_core_include.inc) moves the Resolver with, as JSON (issue #4672)
+	elseif ($argv[1] == 'resolver_takeover') {
+			fwrite(STDOUT, pfb_dns_resolver_takeover_answer());
 			exit(0);
 	}
 
@@ -13999,11 +14026,11 @@ function pfb_dns_proxy_launched(): bool {
 }
 
 /**
- * Core serves pfB-DNS in Unbound mode (issue #4303, dnsConfigOf()): pfBlockerNG and pfB-DNS on and the Resolver enabled. The Outpost
- * moves the Resolver to loopback at runtime while the gateway serves; config.xml keeps it on its port.
+ * Core serves pfB-DNS in Unbound mode (issue #4303, dnsConfigOf()): pfBlockerNG and pfB-DNS on and the Resolver enabled, which runs on
+ * loopback while config.xml keeps it on its port; Standalone too, while it has no server to forward to (issue #4672).
  */
 function pfb_dns_proxy_unbound_serves(): bool {
-	return pfb_dns_wanted() && !pfb_dns_standalone();
+	return pfb_dns_wanted() && !pfb_dns_proxy_standalone_serves();
 }
 
 /**
@@ -14011,10 +14038,7 @@ function pfb_dns_proxy_unbound_serves(): bool {
  * one, or a usable System one). It forwards itself, with no Unbound behind it.
  */
 function pfb_dns_proxy_standalone_serves(): bool {
-	global $pfb;
-
-	return ($pfb['enable'] ?? NULL) === PfbToggle::On && ($pfb['pfb_dns'] ?? NULL) === PfbToggle::On && pfb_dns_standalone()
-	    && (PfbConfig::read('dns/pfb_dns_servers') === 'custom'
+	return pfb_dns_on() && pfb_dns_standalone() && (PfbConfig::read('dns/pfb_dns_servers') === 'custom'
 	    ? pfb_dns_custom_rows((string) PfbConfig::read('dns/pfb_dns_custom_servers')) !== [] : pfb_dns_system_server_usable((string) PfbConfig::read('dns/pfb_dns_transport')));
 }
 
@@ -14033,15 +14057,18 @@ function pfb_dns_standalone(): bool {
 	return PfbConfig::read('dns/pfb_dns_mode') === 'standalone';
 }
 
-/**
- * pfB-DNS is wanted: pfBlockerNG enabled, the pfB-DNS toggle on and the Resolver enabled, with DNSBL on or off. A process that never ran
- * pfb_global() (Core's settings job) reads them from config.xml.
- */
+/** pfBlockerNG and pfB-DNS are on. A process that never ran pfb_global() (the settings job, the Resolver hook's) reads config.xml. */
+function pfb_dns_on(): bool {
+	global $pfb;
+
+	return ($pfb['enable'] ?? PfbConfig::read('gen/enable_cb')) === PfbToggle::On && ($pfb['pfb_dns'] ?? PfbConfig::read('dns/pfb_dns')) === PfbToggle::On;
+}
+
+/** pfB-DNS is wanted in front of the Resolver: pfb_dns_on(), and the Resolver enabled, with DNSBL on or off. */
 function pfb_dns_wanted(): bool {
 	global $pfb;
 
-	return ($pfb['enable'] ?? PfbConfig::read('gen/enable_cb')) === PfbToggle::On && ($pfb['pfb_dns'] ?? PfbConfig::read('dns/pfb_dns')) === PfbToggle::On &&
-	    ($pfb['unbound_state'] ?? (config_path_enabled('unbound') ? PfbToggle::On : PfbToggle::Off)) === PfbToggle::On;
+	return pfb_dns_on() && ($pfb['unbound_state'] ?? (config_path_enabled('unbound') ? PfbToggle::On : PfbToggle::Off)) === PfbToggle::On;
 }
 
 /**
@@ -14119,11 +14146,8 @@ function pfb_dns_status(): array {
 			$mode = 'Off: the DNS Resolver serves clients itself';
 		} elseif (($pfb['enable'] ?? NULL) !== PfbToggle::On) {
 			$mode = 'On, but not active: pfBlockerNG is disabled';
-		} elseif (($pfb['unbound_state'] ?? NULL) !== PfbToggle::On) {
-			$mode = 'On, but not active: the DNS Resolver is disabled';
 		} else {
-			$mode = 'On, but not active: Standalone mode has no usable DNS server to forward to. The DNS Resolver serves clients itself' .
-			    ($dnsbl ? ', and DNSBL does not block until pfB-DNS is active' : '');
+			$mode = 'On, but not active: the DNS Resolver is disabled';
 		}
 		return [
 			'service'    => 'Not in use',
@@ -14140,6 +14164,9 @@ function pfb_dns_status(): array {
 		    : 'On, with DNSBL: pfB-DNS answers blocked names and forwards everything else';
 	} else {
 		$mode = 'On, without DNSBL: pfB-DNS forwards every query';
+	}
+	if (pfb_dns_standalone() && pfb_dns_proxy_unbound_serves()) {
+		$mode .= '. Standalone mode has no usable DNS server, so the DNS Resolver resolves until there is one';
 	}
 
 	$listeners = pfb_dns_proxy_applied_listeners($applied);
@@ -14653,8 +14680,8 @@ function pfb_dns_config_write_failed(mixed $written): bool {
 }
 
 /**
- * Why the DNS Resolver cannot be moved aside for pfB-DNS's Unbound mode (issue #4303), NULL when it can. The Outpost's Resolver hook
- * (go/pfb_outpost/pfb_core_include.inc) regenerates Unbound with the Resolver on loopback and a marked clause last in Custom Options:
+ * Why the DNS Resolver cannot be moved aside for pfB-DNS's Unbound mode (issue #4303), NULL when it can. The Resolver hook
+ * (pfb_core_include.inc) regenerates Unbound with the Resolver on loopback and a marked clause last in Custom Options:
  * pfSense writes Custom Options after its forward-zone block, so the clause opens its own `server:`, and it sets `port: P+1` (a later
  * `port:` overrides the earlier one for every interface line without its own port, so Unbound leaves the Listen Port to pfB-DNS, which
  * also serves it on loopback), has Unbound listen on loopback port P for pfB-DNS's PROXYv2 stream (P = pfb_dns_proxy_backend_port())
@@ -14662,7 +14689,7 @@ function pfb_dns_config_write_failed(mixed $written): bool {
  * therefore still win. An include: here is refused below: rows in an included file would escape that repeat.
  *
  * A move that cannot be made safely is refused with its reason, and Unbound keeps its port: a disabled Resolver; its Python Module on
- * (pfSense then loads that script's hook, never the Outpost's); a Listen Port on P or
+ * (pfSense then loads that script's hook, never pfB-DNS's); a Listen Port on P or
  * P+1 (issue #4352); a directive of the admin's own in Custom Options that could take a listener, a second port or another file (any
  * `interface`, `port` or `include` line, comments aside: see pfb_dns_proxy_directive_text()); a quote or backslash left open at a
  * line's end, which Unbound rejects.
@@ -14793,34 +14820,114 @@ function pfb_dns_proxy_listener_directive(string $code): ?array {
 }
 
 /**
- * Name the Outpost's Resolver hook (issue #4303) in this process's copy of config.xml: pfSense's regeneration runs
- * /var/unbound/<python_script>_include.inc with python off too, so while pfB-DNS serves in Unbound mode the script slot names it, and no
- * regeneration gives Unbound the port pfB-DNS holds. Core is refused the port without it, so it is named before Core is told (issue
- * #4798). An administrator's own script stays. Judged by $pfb (pfb_global()).
+ * What the Resolver is moved off port 53 with while pfB-DNS is on (issue #4672), in either mode and whether or not the Outpost runs: the
+ * interfaces pfB-DNS serves (pfSense grants them), Unbound's backend port and its loopback address. NULL leaves it on its port: pfB-DNS
+ * is not wanted, or $why says why it cannot be moved (pfb_dns_proxy_move_refusal(), or the hook's slot names another script). The admin
+ * gets a notice of the reason, closed once it no longer holds; a hook not named yet is the package's to name, and gets none.
+ *
+ * @return ?array{interfaces: list<string>, port: string, loopback: string}
+ */
+function pfb_dns_resolver_takeover(?string &$why = NULL): ?array {
+	$why = NULL;
+	if (!pfb_dns_wanted()) {
+		pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
+		return NULL;
+	}
+	$why = pfb_dns_proxy_move_refusal();
+	$script = (string) config_get_path('unbound/python_script', '');
+	if ($why === NULL && $script === '') {
+		$why = "pfB-DNS's Resolver hook is not named yet; an Update names it";
+		return NULL;
+	}
+	if ($why === NULL && $script !== 'pfb_core') {
+		$why = "the DNS Resolver's Python Module Script is {$script}, and pfSense then runs its hook instead of pfB-DNS's; select no script";
+	}
+	if ($why !== NULL) {
+		pfb_dns_resolver_move_notice($why);
+		return NULL;
+	}
+	pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
+	$interfaces = pfb_dns_proxy_tokens((string) pfb_dns_proxy_setting('pfb_dns_interface'));
+	foreach (['dot', 'doh', 'doq'] as $kind) {
+		if (pfb_dns_proxy_setting("pfb_dns_{$kind}") === PfbToggle::On) {
+			$interfaces = array_merge($interfaces, pfb_dns_proxy_tokens((string) pfb_dns_proxy_setting("pfb_dns_{$kind}_interface")));
+		}
+	}
+	return ['interfaces' => array_values(array_unique($interfaces)), 'port' => pfb_dns_proxy_backend_port(), 'loopback' => pfb_dns_proxy_upstream_address()];
+}
+
+/** The Resolver hook's question answered: whether pfB-DNS is on (the boot then starts Core) and the takeover. */
+function pfb_dns_resolver_takeover_answer(): string {
+	return (string) json_encode(['wanted' => pfb_dns_wanted(), 'takeover' => pfb_dns_resolver_takeover()]);
+}
+
+/** The notice that the Resolver keeps port 53, and why. At boot it is not sent on: nothing answers the mail server's name yet. */
+function pfb_dns_resolver_move_notice(string $why): void {
+	$dnsbl = PfbConfig::read('dnsbl/pfb_dnsbl') === PfbToggle::On; // the settings job never runs pfb_global(): DNSBL as config.xml stores it
+	$text = pfb_dns_proxy_standalone_serves()
+	    ? "pfB-DNS: {$why}. Unbound therefore answers on its port at each boot, until pfB-DNS starts" . ($dnsbl ? ', and DNSBL does not block until then' : '') .
+	      '. Correct it in Services > DNS Resolver, or disable the DNS Resolver.'
+	    : "pfB-DNS: {$why}. Unbound keeps its port, so pfB-DNS does not serve" . ($dnsbl ? ' and DNSBL does not block' : '') .
+	      '. Correct it in Services > DNS Resolver, or turn pfB-DNS off or set it to Standalone in Firewall > pfBlockerNG > DNS > General.';
+	// one row: a reason or a mode that changed replaces the standing text
+	$standing = array_filter(get_notices() ?: [], static fn(array $row): bool => ($row['id'] ?? NULL) === htmlentities(PFB_DNS_MOVE_NOTICE));
+	if (!in_array(htmlentities($text), array_column($standing, 'notice'), TRUE)) {
+		pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
+	}
+	pfb_dns_proxy_notify(PFB_DNS_MOVE_NOTICE, $text, '/services_unbound.php', is_platform_booting());
+}
+
+/**
+ * Name the Resolver hook (issue #4303) in this process's copy of config.xml: pfSense's regeneration runs
+ * /var/unbound/<python_script>_include.inc with python off too, so while pfB-DNS is wanted, in either mode, the script slot names it and
+ * the package's copy is staged there, and no regeneration, the boot's included, gives Unbound port 53. Core is refused the port without
+ * it, so it is named before Core is told (issue #4798). An administrator's own script stays. Judged by $pfb (pfb_global()).
  *
  * @return bool TRUE iff the slot changed: the caller writes config.xml
  */
 function pfb_dns_resolver_hook_set(): bool {
-	$hook = pfb_dns_proxy_unbound_serves() ? 'pfb_core' : '';
+	$hook = pfb_dns_wanted() ? 'pfb_core' : '';
 	$stored = (string) config_get_path('unbound/python_script', '');
-	if (config_path_enabled('unbound', 'python') || $stored === $hook || !in_array($stored, ['', 'pfb_core'], TRUE)) {
+	if (config_path_enabled('unbound', 'python') || !in_array($stored, ['', 'pfb_core'], TRUE)) {
+		return FALSE;
+	}
+	if ($hook !== '') {
+		pfb_dns_resolver_hook_stage();
+	}
+	if ($stored === $hook) {
 		return FALSE;
 	}
 	config_set_path('unbound/python_script', $hook);
 	return TRUE;
 }
 
-/** pfb_dns_resolver_hook_set(), written: for the Update and the HA receive (the DNS > General save has its own write). */
+/** Stage the package's Resolver hook where pfSense loads it, whole: pfSense lints it and then require_once's it. */
+function pfb_dns_resolver_hook_stage(): void {
+	global $pfb;
+
+	$source = (string) @file_get_contents(__DIR__ . '/pfb_core_include.inc');
+	$staged = "{$pfb['dnsbldir']}/pfb_core_include.inc";
+	if ($source === '' || @file_get_contents($staged) === $source) {
+		return;
+	}
+	$new = "{$staged}." . getmypid();
+	if (@file_put_contents($new, $source) !== strlen($source) || !@rename($new, $staged)) {
+		@unlink($new);
+		pfb_logger("\npfB-DNS's Resolver hook could not be written to {$staged}", 2);
+	}
+}
+
+/** pfb_dns_resolver_hook_set(), written: for the Update, the install and the HA receive (the pages' saves have their own write). */
 function pfb_dns_resolver_hook_write(): void {
 	if (pfb_dns_resolver_hook_set()) {
-		pfb_dns_config_write_failed(write_config("pfBlockerNG: the Outpost's Resolver hook follows pfB-DNS"));
+		pfb_dns_config_write_failed(write_config('pfBlockerNG: the Resolver hook follows pfB-DNS'));
 	}
 }
 
 // Unbound python configuration file. issue #3770: Unbound never loads the DNSBL module (Core's pfB-DNS hosts it), and #4303 removed
 // the upstream observer: Unbound runs no pfBlockerNG python at all, and the script an earlier version stored ('pfb_unbound' or the
 // observer) is removed below. pfB-DNS moves the Resolver at runtime (pfb_core_unbound()), never in config.xml; the python_script slot
-// names the Outpost's Resolver hook (python off) while pfB-DNS serves in Unbound mode.
+// names the Resolver hook (python off) while pfB-DNS is on.
 function pfb_unbound_python($mode) {
 	global $pfb;
 	pfb_global();
@@ -14846,8 +14953,8 @@ function pfb_unbound_python($mode) {
 		}
 	}
 
-	if (!pfb_dns_proxy_unbound_serves()) {
-		// a refused runtime move stands only while pfB-DNS wants Unbound mode
+	if (!pfb_dns_wanted()) {
+		// a refused move stands only while pfB-DNS is on
 		pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
 	}
 	pfb_dns_resolver_hook_write();

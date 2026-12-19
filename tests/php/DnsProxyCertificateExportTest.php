@@ -388,7 +388,7 @@ final class DnsProxyCertificateExportTest extends TestCase
 		PfbConfig::write('dns/pfb_dns_custom_servers', pfb_dns_custom_rows_stored($server ? [['transport' => 'normal', 'host' => '', 'address' => '192.0.2.53', 'descr' => '']] : []));
 		config_set_path('installedpackages/pfblockerngdnssettings/config/0/pfb_dns_dot', 'on');
 		$this->assertTrue(pfb_dns_proxy_tls_wanted(), 'before: DoT is on');
-		$this->assertSame([$kept && $mode === 'unbound', $kept && $server && $mode === 'standalone'], [pfb_dns_proxy_unbound_serves(), pfb_dns_proxy_standalone_serves()],
+		$this->assertSame([$kept && ($mode === 'unbound' || !$server), $kept && $server && $mode === 'standalone'], [pfb_dns_proxy_unbound_serves(), pfb_dns_proxy_standalone_serves()],
 		    'before: [pfB-DNS serves in Unbound mode, in Standalone mode]');
 
 		// And the file the apply exported

@@ -30,7 +30,7 @@ final class DnsProxyMoveNoticeWordingTest extends TestCase
 			array_flip(['enable', 'pfb_dns', 'unbound_state', 'dnsbl']));
 		$GLOBALS['pfb_test_interface_ip'] = ['lo0' => '127.0.0.1'];
 		$GLOBALS['pfb_test_service_running'] = ['unbound' => TRUE];
-		$GLOBALS['config'] = ['unbound' => ['enable' => '', 'port' => '53', 'active_interface' => 'lan',
+		$GLOBALS['config'] = ['unbound' => ['enable' => '', 'port' => '53', 'active_interface' => 'lan', 'python_script' => 'pfb_core',
 			'custom_options' => base64_encode("prefetch: yes\nport: 5300")]];
 		PfbConfig::write('dns/pfb_dns_interface', 'lan');
 		PfbConfig::writeSystem('gen/enable_cb', PfbToggle::On);

@@ -213,24 +213,29 @@ final class DnsProxyApplyStartTest extends TestCase
 	}
 
 	/**
-	 * issue #4303: Core does not take Standalone over with no server to forward to (dnsConfigOf()): a System server that is loopback or
-	 * one of the box's own addresses would be pfB-DNS itself. Then Core does not serve it, and the apply neither starts it nor waits.
+	 * issues #4303, #4672: a System server that is loopback or one of the box's own addresses would be pfB-DNS itself, so Core has nothing
+	 * to forward Standalone to (dnsConfigOf()) and serves through Unbound until it has: the apply starts it. With the Resolver disabled
+	 * nothing can answer, and the apply neither starts it nor waits.
 	 */
-	public function testStandaloneWithNoUsableServerIsNotServedSoTheApplyDoesNotWaitForIt(): void
+	public function testStandaloneWithNoUsableServerIsServedThroughUnboundUnlessTheResolverIsDisabled(): void
 	{
-		// Given Standalone mode, pfBlockerNG and pfB-DNS on, nothing moved, and a System server to forward to
+		// Given Standalone mode, pfBlockerNG and pfB-DNS on, and a System server to forward to
 		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
-		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
 		$GLOBALS['pfb_test_configured_ip_addresses'] = ['lan' => '192.0.2.1'];
 		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8::1'];
 		config_set_path('system/dnsserver', ['192.0.2.53']);
-		$this->assertTrue(pfb_dns_proxy_standalone_serves(), 'before: Core serves Standalone');
+		$this->assertSame([TRUE, FALSE], [pfb_dns_proxy_standalone_serves(), pfb_dns_proxy_unbound_serves()], 'before: Core serves Standalone');
 
 		// When the System servers are only loopback or the box's own addresses
 		config_set_path('system/dnsserver', ['127.0.0.1', '::1', '192.0.2.1', '2001:db8::1']);
 
-		// Then Core does not serve Standalone, and the apply starts nothing
-		$this->assertFalse(pfb_dns_proxy_standalone_serves());
+		// Then Core serves Unbound mode
+		$this->assertSame([FALSE, TRUE], [pfb_dns_proxy_standalone_serves(), pfb_dns_proxy_unbound_serves()]);
+
+		// And with the Resolver disabled it serves nothing, so the apply starts nothing
+		$GLOBALS['pfb']['unbound_state'] = PfbToggle::Off;
+		$this->assertFalse(pfb_dns_proxy_standalone_serves() || pfb_dns_proxy_unbound_serves());
 		$this->assertTrue(pfb_dns_proxy_ensure_running());
 		$this->assertSame([], $GLOBALS['pfb_test_service_calls']);
 	}

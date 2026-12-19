@@ -300,6 +300,9 @@ if ($_POST) {
 					$pfb_core_errors = pfb_core_settings_validate(NULL, ['metricsClientIp' => pfb_cfg_toggle_read($pfb['gconfig']['pfb_metrics_client_ip']) === PfbToggle::On]);
 					$privacy_error = $pfb_core_errors ? NULL : pfb_metrics_client_save(pfb_cfg_toggle_read($pfb['gconfig']['pfb_metrics_client_ip']), static function () use (&$pfb, &$pfb_written): bool {
 						PfbConfig::writeSection('installedpackages/pfblockerng/config/0', $pfb['gconfig']);
+						// issue #4672: the Resolver hook follows the master switch in the same write, before Core is told
+						$pfb['enable'] = PfbConfig::read('gen/enable_cb');
+						pfb_dns_resolver_hook_set();
 						$pfb_written = write_config('[pfBlockerNG] save General settings');
 						return $pfb_written !== FALSE && $pfb_written !== -1;
 					});

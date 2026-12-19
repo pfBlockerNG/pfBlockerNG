@@ -267,9 +267,9 @@ a damaged one), TLD Allow and IDN Blocking block nothing.
 What the snapshot file leaves to Core's settings (noAAAA, the Group Policy bypass: `snapshot_file.go`) and the
 decision cache cap (`snapshot_host.go`) take effect when Core is told, before that Update.
 
-Boot (issue #4303): config.xml keeps the DNS Resolver on its Listen Port, so `rc.bootup` starts Unbound on 53 as pfSense
-always does, and the package stage starts Core, whose gateway takes 53 over at its first `ListenersUp` ("Boot: no DNS gap"
-below). The Outpost's Resolver hook moves nothing at boot: no Outpost holds its takeover record then.
+Boot (issues #4303, #4672): config.xml keeps the DNS Resolver on its Listen Port, and the Resolver hook has `rc.bootup` start Unbound on
+loopback instead while pfB-DNS is on, then starts Core, whose gateway takes 53 at its first `ListenersUp` ("Boot: no unfiltered
+answer" below).
 
 Pinned by `go/pfb_core/dns_host_test.go`, the decider's snapshot tests and `pfb_unbound_reload_test.go`. See
 `legacy/ADRs/ADR_10_Zero_Downtime_DNSBL/`.
@@ -322,16 +322,15 @@ reconciles it whatever the DNSBL `$mode` is.
 Unbound never loads `pfb_unbound.py` (issue #3770): neither the `unbound/python*` config.xml keys
 (`pfb_unbound_python()`) nor the `unbound.conf` patch (`pfb_unbound_dnsbl()`) carry it, and both strip a stored one (if config.xml refuses that removal, `unbound.conf` keeps the stored script while its file is in the chroot, and `dnsbl_cache` keeps `pfb_unbound.py` there while `unbound.conf` names it, #3838, together with its mount hook `pfb_unbound_include.inc`, which it stages only then, #3795); the upstream observer an earlier version stored goes the same way (issue #4303).
 
-**The runtime takeover (issue #4303).** config.xml never records pfB-DNS's takeover: the Resolver stays on its Listen Port there,
-so Unbound regenerated from config.xml alone takes that port. When Core's gateway takes over (the Outpost's `ListenersUp`,
-`go/pfb_outpost/listeners.go`), the Outpost binds plain DNS first, then stops Unbound (Standalone) or, in Unbound mode, records its
-takeover and runs the settings adapter's `unbound` op with action `move`. The takeover record (`unbound.taken` in its run directory,
-held under an exclusive `flock` on `unbound.taken.lock` for as long as the takeover lasts, so a record a crash or a reboot left moves
-nothing) names the interfaces pfB-DNS serves (its plain DNS list and the lists of the TLS transports it serves), Unbound's backend port
-and the loopback address Unbound listens on for pfB-DNS. The Outpost stages its Resolver hook, `go/pfb_outpost/pfb_core_include.inc`,
-as `/var/unbound/pfb_core_include.inc`, and the DNS > General save, the HA receive and the apply name it as the Resolver's `python_script` (python off), so pfSense's
-`services_unbound_configure()` `require_once`s it before every regeneration: the move's own, and pfSense's (boot, a Resolver or Access
-Lists save, an interface event, `rc.newwanip`/`rc.newwanipv6`, OpenVPN changes). While the takeover is live the hook, in that process's
+**The runtime takeover (issues #4303, #4672).** config.xml never records pfB-DNS's takeover: the Resolver stays on its Listen Port there,
+and the package's Resolver hook, `pfb_core_include.inc`, keeps Unbound off it while pfB-DNS is on, in either mode, whether or not the
+Outpost runs. The package stages the hook as `/var/unbound/pfb_core_include.inc` and names it as the Resolver's `python_script` (python
+off; "The Resolver hook" below), so pfSense's `services_unbound_configure()` `require_once`s it before every regeneration: the boot's, the
+package's own, and pfSense's (a Resolver or Access Lists save, Status > Services, an interface event, `rc.newwanip`/`rc.newwanipv6`,
+OpenVPN changes). At each one the hook asks `pfb_dns_resolver_takeover()` for the takeover: the interfaces pfB-DNS serves (its plain DNS
+list and the lists of the TLS transports that are on), Unbound's backend port and the loopback address Unbound listens on for pfB-DNS.
+When Core's gateway takes over (the Outpost's `ListenersUp`, `go/pfb_outpost/listeners.go`), the Outpost binds plain DNS first, then runs
+the settings adapter's `unbound` op: `stop` (Standalone) or `move` (Unbound mode). Given a takeover the hook, in that process's
 memory only, sets `active_interface` to pfB-DNS's interfaces and has pfSense's own `unbound_acls_config('/pfb')` write the grants for
 them to `/var/unbound/pfb/access_lists.conf` (every automatic row, honouring "disable auto-added access control", plus the Access
 Lists), takes `unbound_auto_ednsbufsize()` over them while the Advanced page's size is automatic, then hands pfSense the moved Resolver
@@ -361,24 +360,37 @@ stale until the next one. Unbound accepts the include inside its chroot and the 
 Lists), checked with `unbound-checkconf` and a live start on CE 2.8.1 and 2.9.0. Everything that finds or reports the clause keys on the
 marker lines, never on a user's own PROXYv2 setup.
 
-`pfb_core_unbound('move')` regenerates Unbound unless the move is already in place (Unbound runs, `/var/unbound/unbound.conf` carries
-the marker) and the Outpost asks with `regenerate` false: it asks with `regenerate` true when its takeover changed since Unbound was
-last moved, so a pfB-DNS interface change reaches Unbound at the Up that serves it, and pfSense's own regenerations, which the hook
-moves, keep everything else current. A regeneration that leaves the marker out of `unbound.conf` (the hook found no live takeover, or
-pfSense did not load it) refuses the move. A move that cannot be made safely is refused with its reason (`pfb_dns_proxy_move_refusal()`):
-the Resolver disabled; the Python Module on (pfSense then loads that script's hook instead of the Outpost's); a Listen Port on Unbound's loopback pair (5353 or 5354, "Unbound's backend ports"); a directive of the admin's own in
+`pfb_core_unbound('move')` regenerates Unbound unless it runs with this takeover already: the clause's `# takeover {...}` line in
+`/var/unbound/unbound.conf` says what it was made from, so a pfB-DNS interface change reaches Unbound at the Up that serves it, and
+pfSense's own regenerations, which the hook moves, keep everything else current. A regeneration that leaves the marker out of
+`unbound.conf` (pfSense did not load the hook) refuses the move. A Resolver that cannot be moved safely keeps its port, at boot too, with
+the reason (`pfb_dns_proxy_move_refusal()`, and a script of the admin's in the hook's slot):
+the Resolver disabled; the Python Module on (pfSense then loads that script's hook instead of pfB-DNS's); a Listen Port on Unbound's loopback pair (5353 or 5354, "Unbound's backend ports"); a directive of the admin's own in
 `custom_options` that could take a listener, a second port or another file (an `interface`, `port` or `include` word, comments aside,
-see below); a quote or a backslash left open at a line's end. Each Up checks again, so a line the admin saves while pfB-DNS serves is
-refused at the next one. On a refusal Unbound keeps its port, the notice `pfBlockerNG DNS Resolver move` says why, and the Outpost binds
-no DNS listener, reports each as refused with that reason (pfB-DNS's status lists them) and asks `start`; DNSBL does not block until the
-cause is corrected. The notice stays through that `start` (Core's settings job, which runs it, never loads pfBlockerNG's toggles); a
-move made closes it, and so does Unbound given back or stopped with pfB-DNS out of Unbound mode.
+see below); a quote or a backslash left open at a line's end. Each regeneration and each Up checks again, so a line the admin saves
+while pfB-DNS serves is refused at once. The notice `pfBlockerNG DNS Resolver move` says why, filed by whichever check finds it first, the
+boot's included (there it is not sent to the remote notification services, which nothing resolves yet), and closed once the Resolver can
+be moved or pfB-DNS is off. In Unbound mode the Outpost then binds no DNS listener, reports each as refused with that reason (pfB-DNS's
+status lists them) and asks `start`; DNSBL does not block until the cause is corrected. In Standalone pfB-DNS serves all the same, and
+the notice says that Unbound answers at each boot until pfB-DNS starts.
 
-When the gateway stops serving (`ListenersDown`, Core's exit, the Outpost's stop) the Outpost closes the DNS sockets, then asks
-`start`: `pfb_core_unbound('start')` regenerates Unbound from config.xml when it is stopped or runs moved (the marker in
-`unbound.conf`), never while the Resolver is disabled; the record names nothing by then. While it has Unbound stopped or moved the
-Outpost keeps `unbound.taken` in its run directory, so a successor gives Unbound back, and Core's rc stop always runs
-`php -f pfblockerng.inc dns_unbound` (the same `start`; its failure does not fail the stop) for an Outpost that died first.
+When the gateway stops serving (`ListenersDown`, Core's exit, the Outpost's stop) the Outpost closes the DNS sockets, then asks `start`.
+While pfB-DNS is on and the Resolver can be moved, `pfb_core_unbound('start')` keeps Unbound as it is, moved or stopped, and answers
+`held`: port 53 is silent until pfB-DNS serves again, a gateway restart for changed settings included, rather than unfiltered. An
+Unbound that runs unmoved is moved. Otherwise (pfB-DNS or pfBlockerNG off, the package removed, a Resolver the move refuses) Unbound is
+given back as config.xml has it: started when stopped, regenerated when it runs moved, never while the Resolver is disabled. While
+Unbound is held the Outpost asks again at every reconcile, and Core asks for one at each settings change, so turning pfB-DNS off gives
+Unbound port 53 back with no gateway running; with Core down the page or the maintenance that could not tell it does so itself
+(`pfb_core_settings_changed()`). The Outpost keeps `unbound.taken` in its run directory while it has Unbound, and reads the marker in
+`unbound.conf` at its start, so a successor gives back what a predecessor or the boot took. Core's rc stop always runs
+`php -f pfblockerng.inc dns_unbound` (the same `start`; its failure does not fail the stop) for an Outpost that died first; a stop of the
+admin's, not the one inside a restart, passes `stopped`, and the notice `pfBlockerNG pfB-DNS stopped` says that nothing answers, until
+pfB-DNS serves again or is turned off.
+
+**Standalone with no server to forward to** (#4672: none configured, or a learned one not learned yet) serves Unbound mode until one
+appears: `PlanOf()` and `pfb_dns_proxy_unbound_serves()` both say so, and Core restarts the gateway in Standalone when its platform data
+names a server. With the Resolver disabled nothing can answer, and pfB-DNS does not serve.
+
 Before #4303 the move was written to config.xml with a snapshot of the previous values (`dns/pfb_dns_saved`); the one-time
 migration `issue4303-resolver-runtime-takeover` puts such a Resolver back (`docs/misc/config-gateway.md`). Pinned by
 `DnsProxyRuntimeMoveTest`, `PfbCoreIncludeHookTest`, `DnsProxyUnboundModeServesTest`, `DnsResolverUnmoveMigrationTest` and the Outpost's
@@ -684,37 +696,33 @@ holds the RCODE names equal to the module's) and `tests/dns_proxy/test_gateway_m
 (`pfb_dns_proxy_hosts_module()` and a launched Core), so nothing else reads as the module host. Pinned by `DnsProxyRuntimePredicateTest` and
 `DnsblHostIsPfbDnsOnlyTest`.
 
-**Boot: no DNS gap (issue #4303).** pfSense starts Unbound inside `/etc/rc.bootup` (`services_unbound_configure()`, after
-`interfaces_configure()`), and runs package rc scripts only afterwards, from `rc.start_packages`, after `pfSense-upgrade
--b 3`. config.xml keeps the Resolver on its Listen Port, so Unbound answers 53 from `rc.bootup` on; the package stage starts
-Core, and the gateway's first `ListenersUp` moves the Resolver to loopback and binds 53 ("The runtime takeover" above). Port 53
-is answered throughout: by Unbound until the move, by pfB-DNS after it; the Outpost binds 53 beside Unbound before it moves
-it (`SO_REUSEADDR` on UDP, as Go's TCP listeners already set), so no query finds the port unbound. Before #4303 the takeover
-lived in config.xml and Core was started by a boot hook that `unbound/python_script` named; the migration
-`issue4303-resolver-runtime-takeover` puts the Resolver back and keeps that name, which now names the Outpost's Resolver hook.
+**Boot: no unfiltered answer (issues #4303, #4672).** pfSense starts Unbound inside `/etc/rc.bootup` (`services_unbound_configure()`,
+after `interfaces_configure()`), and runs package rc scripts only afterwards, from `rc.start_packages`, after `pfSense-upgrade -b 3`.
+While pfB-DNS is on the Resolver hook moves that first Unbound to loopback, so port 53 answers nothing rather than unfiltered, and starts
+Core in the background (`pfb_core.sh start`) as soon as `services_unbound_configure()` returns, Unbound running; the gateway's first
+`ListenersUp` then binds 53. `rc.start_packages` finds Core running and keeps it. Core's own start and its settings job regenerate
+Unbound as `pfblockerng.inc`, which starts nothing, so there is no loop. On a RAM-disk `/var` the early shell command
+`pfblockerng.sh dnsbl_cache restore` puts the hook back before `rc.bootup` starts Unbound. A Resolver the move refuses keeps answering on
+its port from boot on, unfiltered, with the notice. Before #4303 the takeover lived in config.xml and Core was started by a boot hook
+that `unbound/python_script` named; the migration `issue4303-resolver-runtime-takeover` puts the Resolver back and keeps that name, which
+now names the Resolver hook.
 
-**The Outpost's Resolver hook (issue #4303, owner 2026-12-05).** pfSense's `services_unbound_configure()` require_once's
-`/var/unbound/<python_script>_include.inc` before it writes `unbound.conf`, with python off too. While pfB-DNS serves in
-Unbound mode `pfb_dns_resolver_hook_set()` names `pfb_core` there (the DNS > General save in its own write, before Core is told,
-which would refuse the takeover without it; the HA receive; the apply's `pfb_unbound_python()`), and the Outpost stages
-`go/pfb_outpost/pfb_core_include.inc` (embedded in its binary) as `/var/unbound/pfb_core_include.inc`, naming its takeover
-record `/var/run/pfb_core/unbound.taken`. The record holds the takeover the move used (`{interfaces, port, loopback}`: the
-interfaces pfB-DNS serves, Unbound's backend port and its loopback address) for as long as the Outpost has Unbound moved; it
-names nothing while the Outpost gives Unbound back, and goes once Unbound is back. The Outpost replaces the record whole
-(written beside it and renamed over it), so a hook never reads half a record, and holds the `flock` of a lock file beside it
-(`unbound.taken.lock`) while the takeover lasts, so the lock is never on a record a rename replaced. The hook stays staged after
-Unbound is back: with no lock held it moves nothing, and removing it could fail a regeneration between pfSense's `php -l` of the
-hook and its `require_once`; it is staged by rename for the same reason. While the lock is held and the record names a backend
-port, the hook hands pfSense the moved Resolver (loopback only, no DoT of its own, the clause last), so a
-regeneration pfSense makes on its own (a Resolver save, an ACL change, an interface event) keeps the takeover. The change is
-in memory only, and an object local to `services_unbound_configure()` restores the Resolver when that function returns: a
-`write_config()` later in the same request stores the Resolver as config.xml has it. The kernel drops the lock with the
-Outpost, so a record a crash or a reboot left moves nothing: Unbound boots on 53. The hook runs once per PHP process
-(`require_once`): a second regeneration in the same process (`rc.linkup`, an interface apply, pfB-DNS's VIP apply) is generated as
-config.xml has it, and its Unbound binds the wildcard `:53` and `:853` beside pfB-DNS's per-address sockets, so every firewall
-address pfB-DNS does not serve gets unfiltered answers (probed on CE 2.8.1). The Outpost reads `unbound.conf` each second while it
-has Unbound moved, as it walks the Resolver's ACL for the platform document, and moves one without the clause again, by a regeneration in a process of its own
-(`listeners.recheck`); a refused move gives Unbound back, as at an Up. Pinned by
+**The Resolver hook (issues #4303, #4672).** pfSense's `services_unbound_configure()` require_once's
+`/var/unbound/<python_script>_include.inc` before it writes `unbound.conf`, with python off too. While pfB-DNS is on
+`pfb_dns_resolver_hook_set()` names `pfb_core` there and stages the package's `pfb_core_include.inc` (the General and DNS > General saves
+in their own write, before Core is told, which would refuse the takeover without it; the install; the HA receive; the apply's
+`pfb_unbound_python()`); `pfb_core_unbound()` stages it again before a regeneration it asks for. It is staged by rename, as pfSense runs
+`php -l` on the hook and then `require_once`s it. The hook asks the package in a process of its own, for at most 30 s
+(`pfblockerng.inc resolver_takeover`: `{"wanted", "takeover"}`), because a fault of pfBlockerNG's inside `rc.bootup` must not end the boot
+(#468). When that process gives no answer it moves the Resolver with the Resolver's own interfaces: silence is better than unfiltered
+answers. With `pfblockerng.inc` gone (a removal, a pfSense upgrade before it reinstalls the packages) it moves nothing. Given a takeover
+it hands pfSense the moved Resolver (loopback only, no DoT of its own, the clause last). The change is in memory only, and an object local
+to `services_unbound_configure()` restores the Resolver when that function returns: a `write_config()` later in the same request stores
+the Resolver as config.xml has it. The hook runs once per PHP process (`require_once`): a second regeneration in the same process
+(`rc.linkup`, an interface apply, pfB-DNS's VIP apply) is generated as config.xml has it, and its Unbound binds the wildcard `:53` and
+`:853`, so it gives unfiltered answers (probed on CE 2.8.1). The Outpost looks at `unbound.conf` each second while it has Unbound, serving
+or not, and has one without the clause taken aside again, by a regeneration in a process of its own (`listeners.recheck`); with no
+Outpost running that second regeneration stands until the next one. Pinned by `DnsResolverTakeoverTest`,
 `PfbCoreIncludeHookTest`, `go/pfb_outpost/listeners_hook_test.go` and the gateway smoke's ACL test. Live: the reboot test in
 `tests/smoke/test_smoke_dns_proxy.py` queries 127.0.0.1:53 from early boot (a probe it plants in
 `/etc/rc.custom_boot_early`) through the package stage.

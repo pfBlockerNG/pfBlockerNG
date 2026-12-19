@@ -883,6 +883,24 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertNotSame([], $GLOBALS['pfb_test_write_config_calls'], 'config.xml stores the name');
 	}
 
+	public function testStandaloneNamesTheHookTooSoThatItIsStagedForPfsensesBoot(): void
+	{
+		// Given pfB-DNS on in Standalone mode (#4672: pfSense starts Unbound at every boot, before any Outpost runs)
+		$this->setProxy(TRUE);
+		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
+		config_set_path('system/dnsserver', ['192.0.2.53']);
+		$GLOBALS['config']['unbound'] = self::originalResolver();
+		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['dnsbldir']}/pfb_core_include.inc", 'before: nothing staged');
+
+		// When the apply runs
+		pfb_unbound_python('enabled');
+
+		// Then the slot names the hook, and the package's copy is where pfSense loads it from
+		$this->assertTrue(pfb_dns_proxy_standalone_serves(), 'premise: pfB-DNS serves Standalone');
+		$this->assertSame([FALSE, '', 'pfb_core'], $this->pythonKeys());
+		$this->assertFileEquals(__DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfb_core_include.inc', "{$GLOBALS['pfb']['dnsbldir']}/pfb_core_include.inc");
+	}
+
 	public function testPfbDnsOffTakesCoresHookOut(): void
 	{
 		// Given Core's hook named and pfB-DNS then turned off

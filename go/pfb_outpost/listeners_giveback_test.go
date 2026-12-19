@@ -1,20 +1,17 @@
 package main
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 // Scenario (#4303): Unbound mode serves, with Unbound moved to loopback, and then an Up finds no plan (the Resolver was disabled, or
-// pfB-DNS turned off, after Core asked). The Outpost drops its DNS listeners, so it gives Unbound back as well, and its record moves
-// nothing at pfSense's next regeneration: port 53 is never left without a listener.
+// pfB-DNS turned off, after Core asked). The Outpost drops its DNS listeners, so it asks for Unbound's return as
+// well: with pfB-DNS off, port 53 is never left without a listener.
 func TestAnUpWithNoPlanGivesBackTheUnboundTheOutpostMoved(t *testing.T) {
 	p := &fakePlatform{mode: "unbound", port: freePort(t)}
 	l := newTestListeners(t, p)
-	l.hook = filepath.Join(t.TempDir(), "pfb_core_include.inc")
-	hookPlatform(t, l)
 	askHeld(t, l, link.ListenersUp)
 
 	p.mu.Lock()
@@ -26,8 +23,5 @@ func TestAnUpWithNoPlanGivesBackTheUnboundTheOutpostMoved(t *testing.T) {
 
 	if got := p.unboundCalls(); len(got) < 2 || got[len(got)-1] != "start:free" {
 		t.Errorf("Unbound calls %v, want Unbound started again once the listeners closed", got)
-	}
-	if got := takenRecord(t, l.taken); got != "-" {
-		t.Errorf("the takeover record holds %q with nothing serving port 53, want none", got)
 	}
 }

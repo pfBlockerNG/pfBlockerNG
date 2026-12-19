@@ -3919,7 +3919,7 @@ function pfb_reuse_switch_migrate(array $cfg): ?array
  * issue #4303: config.xml never records pfB-DNS's takeover any more. A Resolver an earlier version moved aside is put back: each key
  * the snapshot (dns/pfb_dns_saved: base64 JSON of active_interface, enablessl and custom_options, each {present, value}) recorded, as it
  * recorded it; with no valid snapshot, only our marked clause is cut from Custom Options. The snapshot goes; the python_script slot
- * keeps naming pfb_core, now the Outpost's Resolver hook. NULL when the Resolver was never moved.
+ * keeps naming pfb_core, now the Resolver hook. NULL when the Resolver was never moved.
  *
  * @param array<string, array<string, mixed>> $sections the pfB-DNS section and `unbound`
  * @return array<string, array<string, mixed>>|null

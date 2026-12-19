@@ -68,3 +68,27 @@ func TestACustomServerIsItsIPAddressItsHostnameOrBoth(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#4672): Standalone with no server to forward to yet serves Unbound mode until one appears, so its clients are answered, and
+// filtered; with the DNS Resolver disabled there is nothing to answer from, and pfB-DNS listens on nothing.
+func TestStandaloneWithNoServerServesUnboundModeUntilOneAppears(t *testing.T) {
+	f := &Facts{}
+	f.Resolver.Enabled = true
+	in := Inputs{PfbDNS: Settings{"mode": "standalone", "servers": "system"}, On: true, Enabled: true}
+
+	p, warnings := PlanOf(in, f)
+	if p == nil || p.Standalone || len(p.Listen) == 0 || len(warnings) == 0 {
+		t.Fatalf("no server: plan %+v, warnings %q; want Unbound mode serving, and a warning", p, warnings)
+	}
+
+	f.System.AllowOverride = true
+	f.System.DynamicServers = []string{"198.51.100.53"}
+	if p, _ := PlanOf(in, f); p == nil || !p.Standalone {
+		t.Errorf("a learned server: plan %+v, want Standalone", p)
+	}
+
+	f.System.DynamicServers, f.Resolver.Enabled = nil, false
+	if p, _ := PlanOf(in, f); p != nil {
+		t.Errorf("no server and the Resolver disabled: plan %+v, want none", p)
+	}
+}

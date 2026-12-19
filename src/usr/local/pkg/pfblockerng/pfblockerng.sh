@@ -209,17 +209,18 @@ aliastables() {
 # wiped on reboot, so DNSBL comes up dead; this keeps it alive across reboot with PURE FILE
 # OPS (no reload/restart), kept SEPARATE from the IP aliastables flow above (different
 # lifecycles).
-#   stage    = create the chroot's mount-point dirs and drop the RETIRED set (PFB_PY_RETIRED: files an older package
+#   stage    = create the chroot's mount-point dirs, put the Resolver hook there and drop the RETIRED set (PFB_PY_RETIRED: files an older package
 #              staged that nothing reads any more) and __pycache__, keeping the module and its mount hook while unbound.conf still names it
 #              (dnsbl_cache_keeps, which restages the hook from /usr/local); runs during the DNSBL pass and on
 #              restore, never during save
-#   teardown = remove the RETIRED set, keeping the module and its mount hook the same way
+#   teardown = remove the Resolver hook and the RETIRED set, keeping the module and its mount hook the same way
 #   retire   = drop the RETIRED set as stage does (with the chroot mounts of the dropped mount hook, #3917), nothing else;
 #              the DNSBL pass runs it once Unbound has started from the conf the pass wrote (or the one a failed start
 #              rolled back to), so the module leaves on that pass (#3896)
 #   restore  = boot earlyshellcmd: stage, and drop the archive an earlier version wrote (nothing is archived since Core
 #              keeps the DNSBL snapshot outside /var, #4303)
-# Nothing is staged into the chroot any more: Core reads the package's own files (#4449). A file that stops being read from
+# Only the Resolver hook is staged into the chroot (#4672: pfSense loads it there in rc.bootup): Core reads the package's own files
+# (#4449). A file that stops being read from
 # the chroot goes in PFB_PY_RETIRED, so the next stage clears the copy an upgraded box still holds (the module and its
 # mount hook only once unbound.conf stops naming the module).
 dnsbl_cache() {
@@ -235,8 +236,7 @@ dnsbl_cache() {
 	# would restore on every RAM-disk reboot), and the regex rules and launcher that only the module used from there
 	# (the save-time probe and every other consumer run the /usr/local copies), the HSTS list (#4053), and the upstream
 	# observer with its boot hook (#4303: Unbound loads no pfBlockerNG python script), and the decider's files Core builds
-	# its snapshot without (#4449: the PSL, SafeSearch and TOP1M copies and the old zone and data files). pfb_core_include.inc
-	# is the Outpost's own: it stages that Resolver hook itself. The module's other files go too (#4619): its reload
+	# its snapshot without (#4449: the PSL, SafeSearch and TOP1M copies and the old zone and data files). The module's other files go too (#4619): its reload
 	# trigger and fingerprint, its ini, its allowlist, its manifest and its lock, the corrupt-cache copy of its cache database,
 	# the pfb-dns decider fingerprint and the SafeSearch staging file.
 	# The DNS statistics databases stay: Core moves them into its folder at start.
@@ -291,11 +291,17 @@ dnsbl_cache() {
 		for _d in lib dev var/log/pfblockerng usr/local/share/GeoIP; do
 			mkdir -p "${pfbchroot}/${_d}"
 		done
+		# Renamed into place: pfSense never loads half a hook
+		_hook='pfb_core_include.inc'
+		if [ -f "${pfbpkgdir}/${_hook}" ] && ! cmp -s "${pfbpkgdir}/${_hook}" "${pfbchroot}/${_hook}"; then
+			cp -f "${pfbpkgdir}/${_hook}" "${pfbchroot}/${_hook}.$$" && mv -f "${pfbchroot}/${_hook}.$$" "${pfbchroot}/${_hook}"
+		fi
 		dnsbl_cache_retire
 		# Python's bytecode cache of the retired modules; nothing in the chroot imports any more.
 		rm -rf "${pfbchroot}/__pycache__"
 	}
 	dnsbl_cache_teardown() {
+		rm -f "${pfbchroot}/pfb_core_include.inc"
 		for _f in ${PFB_PY_RETIRED}; do
 			dnsbl_cache_keeps "${_f}" && continue
 			rm -f "${pfbchroot}/${_f}"

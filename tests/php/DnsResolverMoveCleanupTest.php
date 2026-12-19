@@ -26,10 +26,11 @@ final class DnsResolverMoveCleanupTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_move_cleanup_' . bin2hex(random_bytes(8));
 		$this->assertTrue(mkdir($this->dir, 0700, TRUE));
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'] ?? [], ['dnsbldir' => $this->dir,
-			'logdir' => $this->dir, 'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err"]);
+			'logdir' => $this->dir, 'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err",
+			'enable' => PfbToggle::On, 'pfb_dns' => PfbToggle::On, 'unbound_state' => PfbToggle::On]);
 		$GLOBALS['pfb_test_interface_ip'] = ['lo0' => '127.0.0.1'];
 		$GLOBALS['pfb_test_service_running'] = ['unbound' => TRUE];
-		$GLOBALS['config'] = ['unbound' => ['enable' => '', 'port' => '53', 'active_interface' => 'lan',
+		$GLOBALS['config'] = ['unbound' => ['enable' => '', 'port' => '53', 'active_interface' => 'lan', 'python_script' => 'pfb_core',
 			'custom_options' => base64_encode("prefetch: yes\nport: 5300")]];
 		PfbConfig::write('dns/pfb_dns_interface', 'lan');
 		$GLOBALS['pfb_test_write_config_calls'] = [];
@@ -85,6 +86,7 @@ final class DnsResolverMoveCleanupTest extends TestCase
 
 	public function testGivingUnboundBackLeavesOtherNoticesAlone(): void
 	{
+		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::Off;
 		file_notice('pfBlockerNG DNS Proxy', 'pfBlockerNG removal was stopped', 'pfBlockerNG');
 
 		$this->assertNull(pfb_core_unbound('start'));

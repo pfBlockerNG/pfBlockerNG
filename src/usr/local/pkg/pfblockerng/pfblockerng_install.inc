@@ -563,6 +563,8 @@ $pfb_core_was_safe = pfb_core_safe_mode_reset(FALSE);
 update_status("Starting the Core API service...");
 // issue #4386: a starting Core reads the settings itself, so a failure to tell the one before it no longer holds
 unlink_if_exists($pfb['core_settings_failed']);
+// issue #4672: the Resolver hook is named and staged before the new Core asks for the move, and for the next boot
+pfb_dns_resolver_hook_write();
 if (pfb_dns_proxy_unbound_serves()) {
 	// Core itself, through its rc script: the Core that kept pfB-DNS serving runs the old binary
 	pfb_core_service();

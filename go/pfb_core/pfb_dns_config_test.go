@@ -172,7 +172,7 @@ func TestALeaseNamesOnlyAFreeHostUnderTheSystemDomain(t *testing.T) {
 	}
 }
 
-// Scenario (#4303): Standalone with no upstream to forward to does not take over: it warns, and Unbound keeps answering. A System server that is pfB-DNS itself (loopback, an address it listens on) is dropped
+// Scenario (#4303, #4672): Standalone with no upstream to forward to serves through Unbound, with a warning. A System server that is pfB-DNS itself (loopback, an address it listens on) is dropped
 // with a warning in both modes: it would forward to itself.
 func TestStandaloneNeedsAnUpstreamAndNeverForwardsToItself(t *testing.T) {
 	in := dnsInputs{pfbdns: pfbdnsValues(map[string]any{"interfaces": "lan", "mode": "standalone"}), pfbDNS: true, enabled: true}
@@ -182,8 +182,8 @@ func TestStandaloneNeedsAnUpstreamAndNeverForwardsToItself(t *testing.T) {
 	}
 	f.System.Servers = nil
 	c, warnings := dnsConfigOf(in, f)
-	if c != nil || len(warnings) != 1 {
-		t.Errorf("Standalone with no server: %+v %q, want not served (Unbound answers) and one warning", c, warnings)
+	if c == nil || c.Unbound != "127.0.0.1:5353" || !c.Forward.Unbound || len(warnings) != 1 {
+		t.Errorf("Standalone with no server: %+v %q, want it served through Unbound and one warning", c, warnings)
 	}
 
 	f = factsOf(t, strings.Replace(lanFacts, `"servers":[`, `"servers":[{"address":"127.0.0.1"},{"address":"192.168.1.1"},`, 1))

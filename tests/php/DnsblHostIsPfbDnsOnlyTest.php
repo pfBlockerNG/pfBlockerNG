@@ -99,7 +99,7 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 	/** pfB-DNS on but not serving: Standalone mode with no usable DNS server to forward to (no System server configured). */
 	private function pfbDnsDoesNotServe(): void
 	{
-		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
+		$GLOBALS['pfb']['unbound_state'] = PfbToggle::Off;
 		$this->assertFalse(pfb_dns_proxy_unbound_serves() || pfb_dns_proxy_standalone_serves(), 'before: pfB-DNS does not serve');
 	}
 
@@ -258,27 +258,5 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->dir}/pfb_py_reload", 'no sentinel is published');
 		$this->assertSame([], $this->openApplyEntries(), 'DNSBL converges while pfB-DNS runs');
 		$this->assertSame($starts, file_exists($log) ? count(file($log, FILE_IGNORE_NEW_LINES) ?: []) : 0, 'no restart');
-	}
-
-	// -----------------------------------------------------------------------
-	// The texts: where DNSBL runs when pfB-DNS does not
-	// -----------------------------------------------------------------------
-
-	public function testTheStatusOfAPfbDnsThatIsOnButNotServingSaysDnsblDoesNotBlockWhenDnsblIsOn(): void
-	{
-		// Given pfB-DNS on, pfBlockerNG and the Resolver enabled, and pfB-DNS not serving (Standalone with no usable server)
-		$this->pfbDnsDoesNotServe();
-
-		$on = pfb_dns_status()['mode'];
-
-		$this->assertStringContainsString('On, but not active: Standalone mode has no usable DNS server to forward to', $on);
-		$this->assertStringContainsString('DNSBL does not block until pfB-DNS is active', $on);
-		$this->assertStringNotContainsString('with DNSBL if that is on', $on, 'the Resolver no longer serves DNSBL itself');
-
-		// And with DNSBL off the status says nothing about DNSBL
-		$GLOBALS['pfb']['dnsbl'] = PfbToggle::Off;
-		$off = pfb_dns_status()['mode'];
-		$this->assertStringContainsString('The DNS Resolver serves clients itself', $off);
-		$this->assertStringNotContainsString('DNSBL', $off);
 	}
 }
