@@ -301,8 +301,9 @@ func (c *coreMetrics) resolverStats(ctx context.Context) (func(*scrape), error) 
 	}, nil
 }
 
-// clientsStand is whether the owner still exports client addresses and every database still grants the epoch they were read under:
-// an answer never carries an address after the owner turned them off, even off and on again.
+// clientsStand is whether the owner still exports client addresses and every database still grants the epoch they were read under, so
+// that off and on again is seen too. It looks once, after the reads, at one database after the other: a change during that look can miss
+// this answer, never one whose request comes after the change.
 func (c *coreMetrics) clientsStand(ctx context.Context, epochs map[string]string) bool {
 	if !c.on("dns", "metricsClientIp") {
 		return false

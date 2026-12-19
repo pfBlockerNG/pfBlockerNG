@@ -243,7 +243,7 @@ a label or a HELP text changes in both, with the fixture. Core's sources are in
   A manual Update of one scope keeps the entries of the other, which pfSense's apply closes. A failure of a DNSBL group's custom list
   has `facility="dnsbl"`, where pfSense says `ip`.
 - The update times count an Update that found nothing due. pfSense counts an Update only when its apply runs.
-- A client grant that changed while the answer was made leaves the client labels out. pfSense's job publishes nothing then.
+- A client grant that Core's last check finds changed leaves the client labels out. pfSense's job publishes nothing then.
 
 ### Error handling
 

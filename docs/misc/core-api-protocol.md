@@ -1377,7 +1377,8 @@ exported. The `metricsExport` setting still only starts pfSense's job.
   feed that failed is built again at its next check, so its entry closes also when it returns unchanged.
 - **Client addresses** are in the answer only while `metricsClientIp` is on and the database grants them. Right before it answers, Core
   reads the setting again and checks the epochs as `ValidateClientEpochs` does. When one no longer stands, the answer names no client:
-  the counts of those lines are added up without the address.
+  the counts of those lines are added up without the address. This last check is made once: a change while it runs can miss this answer,
+  never one whose request comes after the change.
 - **Version:** `pfblockerng_info` carries the version `GetVersion` answers.
 
 ### DNSBL Control
