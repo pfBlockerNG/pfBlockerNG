@@ -43,13 +43,14 @@ func TestRetainedBytesFollowsTheCompiledProgram(t *testing.T) {
 }
 
 // A capture group costs the rule more than its instructions: an independent measurement found 2,000 named groups keeping
-// about 1.3 times what this host measures, so a capture-heavy rule is charged at least that margin.
+// about 1.3 times what this host measures, so a capture-heavy rule is charged at least that margin (90 named groups keep the
+// rule within the length cap).
 func TestRetainedBytesChargesEachCaptureGroup(t *testing.T) {
 	var named strings.Builder
-	for i := range 300 {
+	for i := range 90 {
 		fmt.Fprintf(&named, "(?P<n%d>x)", i)
 	}
-	for name, pattern := range map[string]string{"300 groups": strings.Repeat("(x)", 300), "300 named groups": named.String()} {
+	for name, pattern := range map[string]string{"300 groups": strings.Repeat("(x)", 300), "90 named groups": named.String()} {
 		if got, heap := RetainedBytes(pattern, false), retainedHeap(t, pattern); got < heap*5/4 {
 			t.Errorf("RetainedBytes(%s) = %d; want at least 1.25 times the %d bytes it keeps", name, got, heap)
 		}

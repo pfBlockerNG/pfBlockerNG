@@ -31,9 +31,9 @@ const foldSpanRange = `\x{42}-\x{1E942}`
 
 // A rule's explicit character ranges are case-folded rune by rune when the rule is parsed, whatever the program they
 // compile to. The rune width they are walked over is bounded before parsing, at 65,536 runes: a feed at the caps on its
-// rules and instructions, every rule at this width, loads in about 23 s on the review worker (about 100 s at two fold spans),
+// rules and instructions, every rule at this width, loads in about 18 s on the review worker (about 100 s at two fold spans),
 // and the widest realistic class, a CJK block, walks 20,992. A rule at the cap is served; one rune more is refused, for its
-// size, without being parsed.
+// size, without being parsed, with a refusal that names its ranges and classes.
 func TestTheRangeWidthOfARuleIsBoundedBeforeParsing(t *testing.T) {
 	if REGEX_MAX_RANGE_WIDTH != 65_536 {
 		t.Fatalf("REGEX_MAX_RANGE_WIDTH = %d; want 65,536", REGEX_MAX_RANGE_WIDTH)
@@ -51,24 +51,25 @@ func TestTheRangeWidthOfARuleIsBoundedBeforeParsing(t *testing.T) {
 	}
 	_, err := Compile(overCap, false)
 	var over *OverBound
-	if !errors.As(err, &over) || !over.Program || !strings.Contains(err.Error(), "range") {
-		t.Errorf("Compile(one rune over the cap) = %v; want it refused for its size, naming its character ranges", err)
+	if !errors.As(err, &over) || !over.Program || !strings.Contains(err.Error(), "ranges and classes") ||
+		strings.Contains(err.Error(), "three times") {
+		t.Errorf("Compile(one rune over the cap) = %v; want it refused for its size, naming its ranges and classes only", err)
 	}
 }
 
-// What RE2 walks is counted: each rune of a class's ranges and single runes inside the fold span, in a negated class too,
-// and the runes of a Perl (`\w`) or POSIX (`[:alpha:]`) class; outside a class, each literal rune whose case folds to
-// another, written or escaped or quoted by \Q...\E, three times (RE2 merges an alternation of such runes into a class it
-// folds rune by rune, at about three times the cost of a range's rune). What it does not walk is not: a range that holds the whole fold span (RE2 keeps it as it is), the part of a range
-// outside the span, a Unicode class escape (bounded on its own), and a rune with no case fold.
+// What RE2 walks in a class is counted: each rune of a class's ranges and single runes inside the fold span, in a negated
+// class too, and the runes of a Perl (`\w`) or POSIX (`[:alpha:]`) class, in a class or not. What it does not walk in a
+// class is not: a range that holds the whole fold span (RE2 keeps it as it is), the part of a range outside the span, and
+// a Unicode class escape (bounded on its own). A literal outside a class counts nothing, written, escaped or quoted by
+// \Q...\E: within the length cap its parse costs little.
 func TestTheRangeWidthCountsWhatRE2Walks(t *testing.T) {
 	for pattern, want := range map[string]int{
 		`[\x{0}-\x{10FFFF}]`:            0,
 		`[\x{1E944}-\x{10FFFF}]`:        0,
 		`[\x{0}-\x{40}]`:                0,
 		`[\x{0}-\x{41}]`:                1,
-		`\[a-z\]`:                       6,
-		`\Q[a-z]\E`:                     6,
+		`\[a-z\]`:                       0,
+		`\Q[a-z]\E`:                     0,
 		`[a-z]`:                         26,
 		`[^a-z]`:                        26,
 		`[]a-c]`:                        4,
@@ -84,9 +85,9 @@ func TestTheRangeWidthCountsWhatRE2Walks(t *testing.T) {
 		`[а-яё]`:                        33,
 		`[\x{4E00}-\x{9FFF}]`:           0x9FFF - 0x4E00 + 1,
 		"[" + foldSpanRange + "]":       0x1E942 - 0x42 + 1,
-		`a[b]c\Q[x-z]`:                  13,
-		`(?:[a-c]|[d-f])\.[0-9]{2,}x`:   9,
-		`^ads?[0-9]*\.(?:example|test)`: 42,
+		`a[b]c\Q[x-z]`:                  1,
+		`(?:[a-c]|[d-f])\.[0-9]{2,}x`:   6,
+		`^ads?[0-9]*\.(?:example|test)`: 0,
 		`[\x{41}-\x{1E943}]`:            0,
 		`[\x{40}-\x{1E943}]`:            0,
 		`[\x{41}-\x{1E942}]`:            0x1E942 - 0x41 + 1,
@@ -95,7 +96,7 @@ func TestTheRangeWidthCountsWhatRE2Walks(t *testing.T) {
 		`[\x{40}]`:                      0,
 		`[\x{1E943}]`:                   1,
 		`[\x{1E944}]`:                   0,
-		`\x41\101\pL\p{Greek}\b\d-1`:    6,
+		`\x41\101\pL\p{Greek}\b\d-1`:    0,
 	} {
 		if got := rangeWidth(pattern); got != want {
 			t.Errorf("rangeWidth(%s) = %d; want %d", pattern, got, want)
@@ -123,36 +124,19 @@ func TestAFeedOfWideRangeRulesIsJudgedQuickly(t *testing.T) {
 	}
 }
 
-// Outside a class, RE2 folds each literal rune: an alternation of single runes is merged into a class folded rune by rune,
-// and a literal repeated no times is parsed whole before it simplifies away. Both compile to almost nothing. A literal
-// letter counts three times, as its parse costs about three times a range's rune: within the length cap, letters alone
-// stay under the width cap (16,384 of them weigh 49,152), and the weight is what keeps a rule of a range near the width
-// cap and an alternation of letters to the length cap from costing both. A range of 62,536 runes and 1,000 letters are
-// served at the cap; one letter more is refused, for its size, before parsing, with a refusal that says letters count.
-func TestLiteralRunesCountTowardTheRangeWidth(t *testing.T) {
-	const letters = 1000
-	class := fmt.Sprintf(`[\x{42}-\x{%X}]`, 0x42+REGEX_MAX_RANGE_WIDTH-3*letters-1)
-	at := "(?:" + class + "|" + strings.Repeat("a|", letters-1) + "a)"
-	if got := rangeWidth(at); got != REGEX_MAX_RANGE_WIDTH {
-		t.Fatalf("rangeWidth(the rule at the cap) = %d; want %d", got, REGEX_MAX_RANGE_WIDTH)
+// Outside a class, RE2 folds each literal rune, merging an alternation of single runes into a class it folds rune by rune.
+// Within the length cap that costs little (a 1,024-byte alternation of letters loads about 0.1 ms a rule), so a literal
+// counts nothing toward the range width: a range at the width cap alternated with letters to the length cap is served (a
+// feed of such rules loads in about 18 s, like one of the range alone).
+func TestLiteralRunesOutsideAClassCountNothing(t *testing.T) {
+	head := `(?:[\x{42}-\x{10041}]|k`
+	pattern := head + strings.Repeat("|s|k", (REGEX_MAX_PATTERN_BYTES-len(head)-1)/4) + ")"
+	if got := rangeWidth(pattern); got != REGEX_MAX_RANGE_WIDTH {
+		t.Errorf("rangeWidth(a range at the width cap and %d letters) = %d; want %d, the range alone", len(pattern)/2, got,
+			REGEX_MAX_RANGE_WIDTH)
 	}
-	if _, err := Compile(at, false); err != nil {
-		t.Errorf("Compile(a range and %d letters at the cap) = %v; want it served", letters, err)
-	}
-	for name, pattern := range map[string]string{
-		"an alternation of single letters":   "(?:" + class + "|" + strings.Repeat("a|", letters) + "a)",
-		"a literal repeated no times":        class + "(?:" + strings.Repeat("a", letters+1) + "){0}",
-		"a quoted literal repeated no times": class + `(?:\Q` + strings.Repeat("a", letters+1) + `\E){0}`,
-	} {
-		_, err := Compile(pattern, false)
-		var bound *OverBound
-		if !errors.As(err, &bound) || !bound.Program || !strings.Contains(err.Error(), "range") ||
-			!strings.Contains(err.Error(), "three times") {
-			t.Errorf("Compile(a range and %s) = %v; want it refused for its size before parsing, saying letters count three times", name, err)
-		}
-	}
-	if _, err := Compile(strings.Repeat("a|", 999)+"a", false); err != nil {
-		t.Errorf("Compile(an alternation of 1,000 letters) = %v; want it served", err)
+	if _, err := Compile(pattern, false); err != nil {
+		t.Errorf("Compile(a range at the width cap and letters to the length cap) = %v; want it served", err)
 	}
 }
 

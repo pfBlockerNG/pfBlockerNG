@@ -27,21 +27,21 @@ func rangeEntries(t *testing.T, pattern string) int {
 }
 
 // classRule is an unanchored rule whose program holds exactly entries range entries: letters folded `\pL`, a class of
-// singletons that no case fold touches, and a digit to fix the parity.
+// lone CJK runes that no case fold touches repeated, and a digit to fix the parity. The runes are written as they are and
+// the class repeated, so the rule stays within the length cap.
 func classRule(t *testing.T, letters, entries int) string {
 	t.Helper()
-	for singles := 0; singles < 1400; singles++ {
+	for singles := 1; singles < 64; singles++ {
 		var class strings.Builder
 		for i := range singles {
-			fmt.Fprintf(&class, `\x{%X}`, 0x4E00+2*i)
+			class.WriteRune(rune(0x4E00 + 2*i))
 		}
-		for digits := 0; digits < 2; digits++ {
-			pattern := fmt.Sprintf(`\pL{%d}`, letters) + strings.Repeat("1", digits)
-			if singles > 0 {
-				pattern += "[" + class.String() + "]"
-			}
-			if rangeEntries(t, pattern) == entries {
-				return pattern
+		for repeats := 1; repeats <= 1000; repeats++ {
+			for digits := 0; digits < 2; digits++ {
+				pattern := fmt.Sprintf(`\pL{%d}[%s]{%d}`, letters, class.String(), repeats) + strings.Repeat("1", digits)
+				if rangeEntries(t, pattern) == entries {
+					return pattern
+				}
 			}
 		}
 	}

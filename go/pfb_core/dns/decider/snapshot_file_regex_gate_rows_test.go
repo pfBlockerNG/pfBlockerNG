@@ -43,7 +43,7 @@ func TestTheRAMGateChargesTheRegexList(t *testing.T) {
 // Two feeds of one name share one body, but the build compiles its regex rows once for each feed: on a box with room for
 // one copy of the program and not two, the gate declines.
 func TestTheRAMGateChargesASharedBodysRegexForEachFeed(t *testing.T) {
-	inner := strings.Repeat(`\pL`, 5)
+	inner := strings.Repeat(`\pL`, 4)
 	program := uint64(regexrules.RetainedBytes(inner, false))
 	set := dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{
 		{Name: "Shared", Group: "DNSBL_A", LogFlag: "1", Rows: []string{"ads.example", "/" + inner + "/"}},

@@ -7,13 +7,17 @@ import (
 )
 
 // Parsing a Unicode class escape (`\pL`, `\PN`, `\p{Greek}`) builds its whole rune table, about 20 KB folded, before any
-// program bound can be checked. A rule of more than 32 of them is refused unparsed, so refusing it costs little, and a class
-// that unions them is refused too.
+// program bound can be checked, and a large table costs a parse of up to about a fifth of a millisecond. The cap is 4
+// escapes: no regex rule RE2 accepts in the 193 feeds of the catalog and the common ad-block lists holds one. A rule of
+// more is refused unparsed, so refusing it costs little, and a class that unions them is refused too.
 func TestARuleOfManyClassEscapesIsRefusedUnparsed(t *testing.T) {
+	if REGEX_MAX_CLASS_ESCAPES != 4 {
+		t.Fatalf("REGEX_MAX_CLASS_ESCAPES = %d; want 4", REGEX_MAX_CLASS_ESCAPES)
+	}
 	for name, pattern := range map[string]string{
-		"`\\pL` x 2,000":               strings.Repeat(`\pL`, 2000),
-		"one class of 2,000 `\\pL`":    "[" + strings.Repeat(`\pL`, 2000) + "]",
-		"one class of 33 `\\P{Greek}`": "[" + strings.Repeat(`\P{Greek}`, 33) + "]",
+		"`\\pL` x 300":                strings.Repeat(`\pL`, 300),
+		"one class of 300 `\\pL`":     "[" + strings.Repeat(`\pL`, 300) + "]",
+		"one class of 5 `\\P{Greek}`": "[" + strings.Repeat(`\P{Greek}`, 5) + "]",
 	} {
 		var before, after runtime.MemStats
 		runtime.GC()
@@ -29,12 +33,12 @@ func TestARuleOfManyClassEscapesIsRefusedUnparsed(t *testing.T) {
 	}
 }
 
-// Up to 32 class escapes are served when the program is within the bounds, and an escaped backslash before a `p` is a
+// Up to 4 class escapes are served when the program is within the bounds, and an escaped backslash before a `p` is a
 // literal, not a class escape.
-func TestThirtyTwoClassEscapesAreServed(t *testing.T) {
+func TestFourClassEscapesAreServed(t *testing.T) {
 	for name, pattern := range map[string]string{
-		"one class of 32 `\\pL`": "[" + strings.Repeat(`\pL`, 32) + "]",
-		"40 literal `\\pa`":      strings.Repeat(`\\pa`, 40),
+		"one class of 4 `\\P{Greek}`": "[" + strings.Repeat(`\P{Greek}`, 4) + "]",
+		"40 literal `\\pa`":           strings.Repeat(`\\pa`, 40),
 	} {
 		if _, err := Compile(pattern, false); err != nil {
 			t.Errorf("Compile(%s) = %v; want it served", name, err)

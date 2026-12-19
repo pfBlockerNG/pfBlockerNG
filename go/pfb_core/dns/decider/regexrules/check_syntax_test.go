@@ -14,7 +14,7 @@ func TestCheckSyntaxReportsNoRuleForItsSize(t *testing.T) {
 	for range 12 {
 		list.WriteString(literalOfInsts(t, 5000) + "\n")
 	}
-	list.WriteString(strings.Repeat("a", 6000) + "b\n")
+	list.WriteString(literalOfInsts(t, 5001) + "\n")
 	var out bytes.Buffer
 	ok, err := CheckSyntax(strings.NewReader(list.String()), false, &out)
 	if err != nil || ok || !strings.HasPrefix(out.String(), "line 1: ") || strings.Count(out.String(), "\n") != 1 {

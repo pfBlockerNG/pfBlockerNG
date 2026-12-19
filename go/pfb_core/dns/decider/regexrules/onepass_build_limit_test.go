@@ -21,25 +21,29 @@ func classAlternation(n int) string {
 	return "^(?:" + strings.Join(branches, "|") + ")$"
 }
 
-// A rule whose one-pass bound is past what building the copy may cost is refused on the bound, the copy never built: a
-// 100-branch alternation of classes (a bound of about 336,000 entries, some 2 MiB to build) is refused for under 1 MiB,
-// while a 40-branch one (about 57,600, within what building may cost) is built and refused on what its copy holds.
+// A rule whose one-pass bound is past what building the copy may cost is refused on the bound, the copy never built: twenty
+// optional `\pL|\pN` in a row (a bound of 389,500 entries, some 2 MiB to build) is refused for under 1 MiB, while eight
+// copies of an alternation of four classes (a bound of 73,776, within what building may cost) are built and refused on what
+// their copy holds.
 func TestARuleFarOverTheOnePassCapIsRefusedUnbuilt(t *testing.T) {
-	for _, n := range []int{100, 40} {
+	for name, pattern := range map[string]string{
+		"unbuilt": `^(?:(?:\pL|\pN)?){20}$`,
+		"built":   `^(?:\pL0|\pN1|\pS2|\pP3){8}$`,
+	} {
 		var before, after runtime.MemStats
 		runtime.GC()
 		runtime.ReadMemStats(&before)
-		_, err := Measure(classAlternation(n), false)
+		_, err := Measure(pattern, false)
 		runtime.ReadMemStats(&after)
 		if err == nil || !strings.Contains(err.Error(), "its one-pass form holds") {
-			t.Errorf("Measure(an alternation of %d classes) = %v; want it refused for its one-pass form", n, err)
+			t.Errorf("Measure(%s) = %v; want it refused for its one-pass form", pattern, err)
 		}
 		spent := after.TotalAlloc - before.TotalAlloc
-		if n == 100 && spent > 1<<20 {
-			t.Errorf("refusing an alternation of 100 classes allocated %d KiB; want under 1 MiB, the copy unbuilt", spent>>10)
+		if name == "unbuilt" && spent > 1<<20 {
+			t.Errorf("refusing %s allocated %d KiB; want under 1 MiB, the copy unbuilt", pattern, spent>>10)
 		}
-		if n == 40 && spent < 256<<10 {
-			t.Errorf("refusing an alternation of 40 classes allocated %d KiB; want the copy built to judge it", spent>>10)
+		if name == "built" && spent < 256<<10 {
+			t.Errorf("refusing %s allocated %d KiB; want the copy built to judge it", pattern, spent>>10)
 		}
 	}
 }

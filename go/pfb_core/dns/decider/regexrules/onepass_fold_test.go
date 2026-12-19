@@ -1,7 +1,6 @@
 package regexrules
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 	"unicode"
@@ -9,7 +8,7 @@ import (
 
 // foldedAlternation is an anchored alternation of n two-character branches, each a letter of its own case-fold orbit then a
 // digit: no two branches share a first rune once folded, so RE2 builds the one-pass copy, and every letter folds to two or
-// three runes there.
+// three runes there. The letters are written as they are, so that 250 branches stay within the length cap.
 func foldedAlternation(n int) string {
 	seen := map[rune]bool{}
 	var branches []string
@@ -20,7 +19,7 @@ func foldedAlternation(n int) string {
 		for f := unicode.SimpleFold(r); !seen[f]; f = unicode.SimpleFold(f) {
 			seen[f] = true
 		}
-		branches = append(branches, fmt.Sprintf(`\x{%X}0`, r))
+		branches = append(branches, string(r)+"0")
 	}
 	return "^(?:" + strings.Join(branches, "|") + ")$"
 }

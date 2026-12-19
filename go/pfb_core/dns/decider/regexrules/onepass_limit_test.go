@@ -1,21 +1,30 @@
 package regexrules
 
 import (
-	"fmt"
+	"regexp/syntax"
 	"strings"
 	"testing"
 )
 
-// An anchored alternation of 500 eight-letter words compiles to about 4,500 instructions, within the program cap. RE2 builds
-// no one-pass copy of a program of 1,000 instructions or more, so no one-pass bound refuses it: it is served.
-func TestAnAnchoredAlternationOfFiveHundredWordsIsServed(t *testing.T) {
-	words := make([]string, 500)
-	for i := range words {
-		words[i] = fmt.Sprintf("%c%c%c%c%c%c%c%c", 'a'+i%26, 'a'+(i/26)%26, 'b'+i%7, 'c'+i%5, 'd'+i%11, 'e'+i%3, 'f'+i%13, 'g'+i%9)
+// RE2 builds no one-pass copy of a program of 1,000 instructions or more, so no one-pass bound refuses it: an anchored rule
+// of over 1,000 instructions whose bound is far over the range cap (twenty optional Unicode classes in a row, then a
+// repeated letter) is served.
+func TestAnAnchoredRuleOfAThousandInstructionsHasNoOnePassBound(t *testing.T) {
+	pattern := `^(?:(?:\pL|\pN)?){20}a{1000}$`
+	parsed, err := syntax.Parse(pattern, syntax.Perl|syntax.FoldCase)
+	if err != nil {
+		t.Fatal(err)
 	}
-	pattern := "^(" + strings.Join(words, "|") + ")$"
+	prog, err := syntax.Compile(parsed.Simplify())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prog.Inst) < _ONE_PASS_MAX_INSTS || onePassRanges(prog) <= REGEX_MAX_RANGES {
+		t.Fatalf("%s: %d instructions, bound %d; the test needs 1,000 or more and a bound over the cap", pattern, len(prog.Inst),
+			onePassRanges(prog))
+	}
 	if _, err := Compile(pattern, false); err != nil {
-		t.Errorf("Compile(an anchored alternation of 500 words) = %v; want it served", err)
+		t.Errorf("Compile(an anchored rule of over 1,000 instructions) = %v; want it served", err)
 	}
 }
 

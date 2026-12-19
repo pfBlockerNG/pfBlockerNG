@@ -6,11 +6,13 @@ import (
 	"testing"
 )
 
-// literalOfInsts is a literal rule whose case-insensitive program holds exactly insts instructions.
+// literalOfInsts is a rule of one letter repeated, whose case-insensitive program holds exactly insts instructions: written
+// as repeats of at most 1,000 (RE2's limit), it stays within the length cap.
 func literalOfInsts(t *testing.T, insts int) string {
 	t.Helper()
 	for n := insts - 4; n <= insts; n++ {
-		if pattern := strings.Repeat("a", n); programSize(t, pattern) == insts {
+		pattern := strings.Repeat("a{1000}", n/1000) + fmt.Sprintf("a{%d}", n%1000)
+		if programSize(t, pattern) == insts {
 			return pattern
 		}
 	}

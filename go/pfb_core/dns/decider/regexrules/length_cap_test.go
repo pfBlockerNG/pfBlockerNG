@@ -16,46 +16,46 @@ func refusedForLength(err error) bool {
 }
 
 // Every rule is bounded by its length, in bytes, before anything else reads it: RE2's parse of a rule costs time in its
-// length whatever it compiles to (a group repeated no times, an alternation of single characters), so the length is what
-// bounds the parse of every rule. The cap is 16,384 bytes. The longest regex rule in the 193 feeds of the catalog and the
-// common ad-block lists measured 14,021 bytes (a lookahead RE2 does not support), and the longest RE2 accepts 268 bytes.
-// A rule at the cap is served; one byte more is refused, for its size.
+// length whatever it compiles to, so the length is what bounds the parse of every rule. The cap is 1,024 bytes, about four
+// times the longest regex rule RE2 accepts in the 193 feeds of the catalog and the common ad-block lists (268 bytes; the
+// longest of any kind, 14,021 bytes, is a lookahead RE2 does not support). A rule at the cap is served; one byte more is
+// refused, for its size.
 func TestARuleIsBoundedByItsLengthBeforeParsing(t *testing.T) {
-	if REGEX_MAX_PATTERN_BYTES != 16_384 {
-		t.Fatalf("REGEX_MAX_PATTERN_BYTES = %d; want 16,384", REGEX_MAX_PATTERN_BYTES)
+	if REGEX_MAX_PATTERN_BYTES != 1_024 {
+		t.Fatalf("REGEX_MAX_PATTERN_BYTES = %d; want 1,024", REGEX_MAX_PATTERN_BYTES)
 	}
 	atCap := "(?:" + strings.Repeat("0", REGEX_MAX_PATTERN_BYTES-7) + "){0}"
 	if len(atCap) != REGEX_MAX_PATTERN_BYTES {
 		t.Fatalf("the rule at the cap is %d bytes; want %d", len(atCap), REGEX_MAX_PATTERN_BYTES)
 	}
 	if _, err := Compile(atCap, false); err != nil {
-		t.Errorf("Compile(a rule of 16,384 bytes) = %v; want it served", err)
+		t.Errorf("Compile(a rule of 1,024 bytes) = %v; want it served", err)
 	}
 	overCap := "(?:" + strings.Repeat("0", REGEX_MAX_PATTERN_BYTES-6) + "){0}"
 	if _, err := Compile(overCap, false); !refusedForLength(err) {
-		t.Errorf("Compile(a rule of 16,385 bytes) = %v; want it refused for its size, naming its length in bytes", err)
+		t.Errorf("Compile(a rule of 1,025 bytes) = %v; want it refused for its size, naming its length in bytes", err)
 	}
 }
 
-// The length is counted in bytes, not in characters: a rule of 8,188 two-byte letters is at the cap in 8,196 characters,
-// and one digit more is over it.
+// The length is counted in bytes, not in characters: a rule of 508 two-byte letters is at the cap in 516 characters, and
+// one digit more is over it.
 func TestTheLengthIsCountedInBytes(t *testing.T) {
-	atCap := "(?:" + strings.Repeat("ж", 8188) + "0){0}"
+	atCap := "(?:" + strings.Repeat("ж", 508) + "0){0}"
 	if len(atCap) != REGEX_MAX_PATTERN_BYTES {
 		t.Fatalf("the rule at the cap is %d bytes; want %d", len(atCap), REGEX_MAX_PATTERN_BYTES)
 	}
 	if _, err := Compile(atCap, false); err != nil {
-		t.Errorf("Compile(a rule of 8,188 two-byte letters, 16,384 bytes) = %v; want it served at the cap", err)
+		t.Errorf("Compile(a rule of 508 two-byte letters, 1,024 bytes) = %v; want it served at the cap", err)
 	}
-	overCap := "(?:" + strings.Repeat("ж", 8188) + "00){0}"
+	overCap := "(?:" + strings.Repeat("ж", 508) + "00){0}"
 	if _, err := Compile(overCap, false); !refusedForLength(err) {
-		t.Errorf("Compile(a rule of 8,188 two-byte letters, 16,385 bytes) = %v; want it refused for its length in bytes", err)
+		t.Errorf("Compile(a rule of 508 two-byte letters, 1,025 bytes) = %v; want it refused for its length in bytes", err)
 	}
 }
 
 // The length is checked first: a rule over it is refused for its length whatever else it holds, and is not read further.
 func TestTheLengthIsCheckedBeforeTheOtherCaps(t *testing.T) {
-	pattern := strings.Repeat(`\pL`, 40) + "[" + foldSpanRange + "]" + strings.Repeat("0", REGEX_MAX_PATTERN_BYTES)
+	pattern := strings.Repeat(`\pL`, 5) + "[" + foldSpanRange + "]" + strings.Repeat("0", REGEX_MAX_PATTERN_BYTES)
 	if _, err := Compile(pattern, false); !refusedForLength(err) {
 		t.Errorf("Compile(a rule over the length cap and the other caps) = %v; want it refused for its length", err)
 	}

@@ -23,7 +23,7 @@ DNSBL_PAGE = "/pfblockerng/pfblockerng_dnsbl.php"
 def test_the_dnsbl_page_states_the_regex_caps(webui: WebUI) -> None:
     """Given the DNS > DNSBL page
     When it is rendered
-    Then both regex help texts state the 5,000-instruction rule cap and the 16,384-byte length cap, the Regex List help the per-feed count cap,
+    Then both regex help texts state the 5,000-instruction rule cap and the 1,024-byte length cap, the Regex List help the per-feed count cap,
     and neither a total per feed"""
     resp = webui.get(DNSBL_PAGE)
     assert resp.status_code == 200, f"the page did not render: {resp.status_code}"
@@ -31,7 +31,7 @@ def test_the_dnsbl_page_states_the_regex_caps(webui: WebUI) -> None:
     assert html.count("5,000 instructions") >= 2, "the Regex List and the length-cap help must state the rule cap"
     assert "10,000 regex rules" in html, "the Regex List help must state the per-feed regex count cap"
     assert "50,000 instructions" in html, "the Regex List help must state the per-feed instruction ceiling"
-    assert html.count("16,384 bytes") >= 2, "the Regex List and the length-cap help must state the length cap"
+    assert html.count("1,024 bytes") >= 2, "the Regex List and the length-cap help must state the length cap"
     assert "whatever its length" not in html, "the length-cap help still says any length is used"
     assert "judged on its own" in html, "the Regex List help must say each rule is judged on its own"
     assert "add up to" not in html, "a help text still states a budget per feed"

@@ -85,16 +85,20 @@ final class DnsblRegexHelpCheckerTest extends TestCase
 	}
 
 	/**
-	 * Every rule is bounded by its length, 16,384 bytes, whatever the length-cap option: the Regex List help states it, and
-	 * the length-cap help no longer says that a valid pattern is used whatever its length.
+	 * Every rule is bounded by its length, 1,024 bytes, whatever the length-cap option, and by 4 Unicode class escapes: the
+	 * Regex List help states both, and no longer that a letter outside a class counts three times. The length-cap help no
+	 * longer says that a valid pattern is used whatever its length.
 	 */
 	public function testHelpStatesTheMandatoryLengthCap(): void
 	{
-		self::assertStringContainsString('16,384 bytes', self::helpText(), 'the Regex List help must state the length cap');
+		$help = self::helpText();
+		self::assertStringContainsString('1,024 bytes', $help, 'the Regex List help must state the length cap');
+		self::assertStringContainsString('more than 4 <code>\\p</code>', $help, 'the Regex List help must state the escape cap');
+		self::assertStringNotContainsString('three times', $help, 'the Regex List help still weighs letters');
 
 		$page = file_get_contents(__DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php');
 		self::assertNotFalse($page);
-		self::assertStringContainsString('16,384 bytes', $page, 'the length-cap help must state the length cap that always applies');
+		self::assertStringContainsString('1,024 bytes', $page, 'the length-cap help must state the length cap that always applies');
 		self::assertStringNotContainsString('whatever its length', $page, 'the length-cap help still says any length is used');
 	}
 

@@ -7,24 +7,14 @@ import (
 	"testing"
 )
 
-// loneRunes is a class of n CJK runes, none next to another and none with a case fold.
-func loneRunes(n int) string {
-	var class strings.Builder
-	class.WriteString("[")
-	for j := range n {
-		fmt.Fprintf(&class, `\x{%X}`, 0x4E00+2*j)
-	}
-	return class.String() + "]"
-}
-
 // RE2 merges an alternation inside a loop again once the loop's body is built, so a looped rule's one-pass copy can hold
-// about twice its bound: a rule whose copy holds 58,840 entries (bound 30,840) is refused, and a 71-character one is charged
+// about twice its bound: a rule whose copy holds 35,089 entries (bound 18,390) is refused, and a 71-character one is charged
 // the 14,758 entries its copy holds (bound 7,586).
 func TestALoopedRuleIsJudgedByTheCopyRE2Builds(t *testing.T) {
-	looped := `^(?:(?:((((((((` + loneRunes(1400) + `))))))))(?:b)*?)?)+$`
+	looped := `^(?:(?:(((((((([\pL\pN\pS]))))))))(?:\x{3000})*?)?)+$`
 	if _, err := Compile(looped, false); err == nil ||
-		!strings.Contains(err.Error(), "its one-pass form holds 58840 character-range entries, over the 32768-entry cap") {
-		t.Errorf("Compile(a looped rule whose copy holds 58,840 entries) = %v; want it refused for its one-pass form", err)
+		!strings.Contains(err.Error(), "its one-pass form holds 35089 character-range entries, over the 32768-entry cap") {
+		t.Errorf("Compile(a looped rule whose copy holds 35,089 entries) = %v; want it refused for its one-pass form", err)
 	}
 	short := `^(?:(?:` + strings.Repeat("(", 20) + `[\pN\p{Han}]` + strings.Repeat(")", 20) + `(?:b)*?)?)+$`
 	if p, err := Measure(short, false); err != nil || p.OnePass != 14_758 {
