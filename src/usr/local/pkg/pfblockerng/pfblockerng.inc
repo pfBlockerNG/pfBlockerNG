@@ -23077,9 +23077,11 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			$local_url = $list_download;
 			$local_context = array('http' => array('follow_location' => 0, 'timeout' => $local_timeout));
 			// A self-hosted URL is read from the address vetted just now, as the cURL path pins
-			// its own: the request and TLS keep the feed's host name.
+			// its own: the request and TLS keep the feed's host name. A file path has no scheme
+			// (parse_url() reads '//var/...' as host 'var'), so it stays on the plain read.
 			$local_parts = ($list_download !== $md5_download) ? parse_url($list_download) : FALSE;
-			if (is_array($local_parts) && ($local_parts['host'] ?? '') !== '') {
+			if (is_array($local_parts) && in_array($local_parts['scheme'] ?? '', array('http', 'https', 'rsync', 'ftp'), TRUE) &&
+			    ($local_parts['host'] ?? '') !== '') {
 				$local_pin = pfb_feed_self_pin($local_parts['host']);
 				if ($local_pin === '') {
 					$log = "\n[ {$header} ] feed host resolves to a non-permitted address \xe2\x80\x94 skipped\n";
