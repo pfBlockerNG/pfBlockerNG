@@ -2092,6 +2092,19 @@ function pfb_strip_wildcard_marker(string $row, string $reference): string {
 }
 
 
+// The most bytes of a rejected value one log line shows: every shipped feed URL (the longest is 134) fits.
+define('PFB_FILTER_LOG_VALUE_MAX', 256);
+
+// A rejected value as the log shows it: whole when short, else its first bytes and its length, so a value
+// of any size writes a line of one size.
+function pfb_filter_log_value($input): string {
+	$input = (string) $input;
+	if (strlen($input) <= PFB_FILTER_LOG_VALUE_MAX) {
+		return htmlspecialchars($input);
+	}
+	return htmlspecialchars(substr($input, 0, PFB_FILTER_LOG_VALUE_MAX)) . '... (' . strlen($input) . ' bytes)';
+}
+
 // Function to filter/sanitize user input.
 //
 // ADR-48: $reject_detail is an optional by-ref out-param for the PFB_FILTER_FILE_MIME /
@@ -2149,7 +2162,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	if (is_array($input)) {
 		foreach ($input as $vline) {
 			if (preg_match("/[\p{Cc}\x{FEFF}]+/u", $vline) !== 0) {
-				pfb_logger("{$header} Control characters found [ " . htmlspecialchars($vline) . " ]", 6);
+				pfb_logger("{$header} Control characters found [ " . pfb_filter_log_value($vline) . " ]", 6);
 				// ADR-48: this early return precedes the switch, so it also rejects
 				// the FILE_MIME types -- fill the out-param for an opted-in caller
 				// (keep the level-6 diagnostic; it is errlog-only, not the legacy
@@ -2163,7 +2176,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 	}
 	else {
 		if (preg_match("/[\p{Cc}\x{FEFF}]+/u", $input) !== 0) {
-			pfb_logger("{$header} Control characters found [ " . htmlspecialchars($input) . " ]", 6);
+			pfb_logger("{$header} Control characters found [ " . pfb_filter_log_value($input) . " ]", 6);
 			if (is_array($reject_detail)) {
 				$reject_detail = array('mime_raw' => 'control-characters', 'mime' => '', 'retval' => -1);
 			}
@@ -2227,20 +2240,20 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 				} else {
 					$data = parse_url($input);
 					if (!in_array($data['scheme'], array('http', 'https', 'rsync', 'ftp'))) {
-						pfb_logger("{$header} Invalid URL Scheme [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
+						pfb_logger("{$header} Invalid URL Scheme [ " . pfb_filter_log_value(pfb_redact_url($input)) . " ]", 6);
 						return FALSE;
 					}
 				}
 
 				$validate_list = '';
 				if (!$data || !is_array($data)) {
-					pfb_logger("{$header} Invalid URL (missing data) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
+					pfb_logger("{$header} Invalid URL (missing data) [ " . pfb_filter_log_value(pfb_redact_url($input)) . " ]", 6);
 					return FALSE;
 				} elseif (!isset($data['host']) || empty($data['host'])) {
-					pfb_logger("{$header} Invalid URL (missing hostname) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
+					pfb_logger("{$header} Invalid URL (missing hostname) [ " . pfb_filter_log_value(pfb_redact_url($input)) . " ]", 6);
 					return FALSE;
 				} elseif (($literal_reason = pfb_feed_host_literal_reason($data['host'])) !== '') {
-					pfb_logger("{$header} Invalid URL ({$literal_reason}) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
+					pfb_logger("{$header} Invalid URL ({$literal_reason}) [ " . pfb_filter_log_value(pfb_redact_url($input)) . " ]", 6);
 					return FALSE;
 				} elseif (is_ipaddr($data['host'])) {
 					$validate_list = array(array('type' => 'IP', 'data' => $data['host']));
@@ -2291,7 +2304,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 				}
 				else {
 					// Cannot resolve host
-					pfb_logger("{$header} Invalid URL (cannot resolve) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
+					pfb_logger("{$header} Invalid URL (cannot resolve) [ " . pfb_filter_log_value(pfb_redact_url($input)) . " ]", 6);
 					return FALSE;
 				}
 
@@ -2314,7 +2327,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 					}
 
 					if ($reference == 'alerts refresh') {
-						pfb_logger("{$header} Invalid URL (alerts tab) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
+						pfb_logger("{$header} Invalid URL (alerts tab) [ " . pfb_filter_log_value(pfb_redact_url($input)) . " ]", 6);
 					}
 					return FALSE;
 				}
@@ -2331,7 +2344,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 					if ($path == '/') {
 						return TRUE;
 					}
-					pfb_logger("{$header} Invalid URL (not allowed) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
+					pfb_logger("{$header} Invalid URL (not allowed) [ " . pfb_filter_log_value(pfb_redact_url($input)) . " ]", 6);
 					return FALSE;
 				}
 
@@ -2344,7 +2357,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 				$pinned	= '';
 				if (pfb_feed_filter_enabled() &&
 				    !pfb_feed_host_allowed($data['host'], $reason, $pinned)) {
-					pfb_logger("{$header} Invalid URL ({$reason}) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
+					pfb_logger("{$header} Invalid URL ({$reason}) [ " . pfb_filter_log_value(pfb_redact_url($input)) . " ]", 6);
 					return FALSE;
 				}
 				return TRUE;
@@ -2376,7 +2389,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 				// exist (or cannot be resolved) — reject it.
 				$real = realpath($input);
 				if ($real === FALSE) {
-					pfb_logger("\n[PFB_FILTER - {$type}] Invalid URL (cannot resolve path) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
+					pfb_logger("\n[PFB_FILTER - {$type}] Invalid URL (cannot resolve path) [ " . pfb_filter_log_value(pfb_redact_url($input)) . " ]", 6);
 					return FALSE;
 				}
 
@@ -2385,7 +2398,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 				$base = basename($real);
 				if ($base === '' || $base === '.' || $base === '..' ||
 				    strpbrk($base, '/\\') !== FALSE) {
-					pfb_logger("\n[PFB_FILTER - {$type}] Invalid URL (not allowed2) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
+					pfb_logger("\n[PFB_FILTER - {$type}] Invalid URL (not allowed2) [ " . pfb_filter_log_value(pfb_redact_url($input)) . " ]", 6);
 					return FALSE;
 				}
 
@@ -2397,7 +2410,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 					return TRUE;
 				}
 			}
-			pfb_logger("\n[PFB_FILTER - {$type}] Invalid URL (not allowed2) [ " . htmlspecialchars(pfb_redact_url($input)) . " ]", 6);
+			pfb_logger("\n[PFB_FILTER - {$type}] Invalid URL (not allowed2) [ " . pfb_filter_log_value(pfb_redact_url($input)) . " ]", 6);
 			return FALSE;
 			break;
 		case PFB_FILTER_WORD:
@@ -2662,7 +2675,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			if ($input == 'on' || $input == '') {
 				$result = htmlspecialchars($input);
 			} else {
-				pfb_logger("{$header} Invalid on/off [ " . htmlspecialchars($input) . " ]", 6);
+				pfb_logger("{$header} Invalid on/off [ " . pfb_filter_log_value($input) . " ]", 6);
 			}
 			break;
 		case PFB_FILTER_TOKEN:
@@ -2678,7 +2691,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			}
 			break;
 		default:
-			pfb_logger("{$header} Type invalid [ " . htmlspecialchars($input) . " ]", 6);
+			pfb_logger("{$header} Type invalid [ " . pfb_filter_log_value($input) . " ]", 6);
 			break;
 	}
 
@@ -2696,7 +2709,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 		if (in_array($reference, array('DNSBL_Download', 'top1m_token', 'maxmind_key', 'asn_token'))) {
 			//
 		} else {
-			pfb_logger("{$header} Failed validation [ " . htmlspecialchars($input) . " ]", 6);
+			pfb_logger("{$header} Failed validation [ " . pfb_filter_log_value($input) . " ]", 6);
 		}
 	}
 

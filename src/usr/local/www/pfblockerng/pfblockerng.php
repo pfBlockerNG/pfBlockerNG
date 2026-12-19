@@ -1144,6 +1144,18 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 					continue;
 				}
 
+				// A row whose own country the Locations file does not carry has nothing to file its network
+				// under: drop it with the other invalid rows. An unknown registered country only loses its
+				// "represented" entry; the row stays, as in the IPv6 branch, so a block on its own country
+				// still covers the network.
+				if ($cc[1] !== '' && !isset($pfb_geoip['country'][$cc[1]])) {
+					$skipped_rows++;
+					continue;
+				}
+				if ($cc[2] !== '' && !isset($pfb_geoip['country'][$cc[2]])) {
+					$cc[2] = '';
+				}
+
 				$iso = $iso_rep = '';
 				if ($type == 4) {
 
@@ -1227,6 +1239,12 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 					}
 				}
 
+				// A row left with no country to file its network under is counted with the invalid rows.
+				if ($iso === '' && $iso_rep === '') {
+					$skipped_rows++;
+					continue;
+				}
+
 				// Save 'ISO Registered Network' to ISO file
 				if (!empty($iso) && !empty($cc[0]) && !empty(pfb_filter($iso, PFB_FILTER_WORD, 'php'))) {
 					@file_put_contents("{$work_dir}/{$iso}_v{$type}.txt", "{$cc[0]}\n", FILE_APPEND | LOCK_EX);
@@ -1265,6 +1283,7 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 								"{$pfb['ccdir']}/Proxy_and_Satellite_v{$type}.txt" ));
 
 			// Create Continent txt files
+			$written_iso = array();	// "<continent file>|<ISO>" already written: a country the file repeats is written once
 			if (!empty($pfb_geoip['country'])) {
 				foreach ($pfb_geoip['country'] as $key => $geoip) {
 
@@ -1308,7 +1327,12 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 
 							if (!empty($geoip['iso'])) {
 								foreach ($geoip['iso'] as $iso) {
+									if (isset($written_iso["{$pfb_file}|{$iso}"])) {
+										continue;
+									}
 									if (!empty(pfb_filter($iso, PFB_FILTER_WORD, 'php'))) {
+
+										$written_iso["{$pfb_file}|{$iso}"] = TRUE;
 
 										$iso_file	= "{$work_dir}/{$iso}_v{$type}.txt";
 										$geoip_id = '';
@@ -1413,7 +1437,7 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 		if (is_file($live_file)) {
 			$name = basename($live_file);
 			$original_country_files[$name] = TRUE;
-			if (!@copy($live_file, "{$backup_ccdir}/{$name}")) {
+			if (!pfb_geoip_backup_file($live_file, "{$backup_ccdir}/{$name}")) {
 				$discard_generation();
 				rmdir_recursive($backup_root);
 				if ($backup_output_root !== NULL) {
@@ -1425,7 +1449,7 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 		}
 	}
 	$had_geoip_isos = is_file($live_geoip_isos);
-	if ($had_geoip_isos && !@copy($live_geoip_isos, "{$backup_root}/geoip_isos")) {
+	if ($had_geoip_isos && !pfb_geoip_backup_file($live_geoip_isos, "{$backup_root}/geoip_isos")) {
 		$discard_generation();
 		rmdir_recursive($backup_root);
 		if ($backup_output_root !== NULL) {
@@ -1463,7 +1487,7 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 		foreach (glob("{$stage_output_root}/*") ?: [] as $stage_file) {
 			if (is_file($stage_file)) {
 				$name = basename($stage_file);
-				if (is_file("{$output_root}/{$name}") && !@copy("{$output_root}/{$name}", "{$backup_output_root}/{$name}")) {
+				if (is_file("{$output_root}/{$name}") && !pfb_geoip_backup_file("{$output_root}/{$name}", "{$backup_output_root}/{$name}")) {
 					$publish_ok = FALSE;
 					break;
 				}
