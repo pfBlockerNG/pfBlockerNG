@@ -536,7 +536,7 @@ if (isset($savemsg)) {
 				<tr style="vertical-align: top"<?php if ($gtype != 'geoip'): ?> class="sortable"<?php endif; ?> id="pfb_r<?=$r_id;?>">
 					<td>
 					<?php
-						$aliasname_raw = $row['aliasname'];
+						$aliasname_raw = $row['aliasname'] ?? '';
 						$row['aliasname'] = htmlspecialchars($aliasname_raw);
 						if (mb_strlen($aliasname_raw, 'UTF-8') >= 20) {
 							print ("<p title=\"{$row['aliasname']}\">" . htmlspecialchars(mb_substr($aliasname_raw, 0, 15, 'UTF-8')) . '...</p>');
@@ -549,7 +549,7 @@ if (isset($savemsg)) {
 
 					<td>
 					<?php
-						$description_raw = $row['description'];
+						$description_raw = $row['description'] ?? '';
 						$row['description'] = htmlspecialchars($description_raw);
 						if (mb_strlen($description_raw, 'UTF-8') >= 20) {
 							print ("<p title=\"{$row['description']}\">" . htmlspecialchars(mb_substr($description_raw, 0, 15, 'UTF-8')) . '...</p>');
