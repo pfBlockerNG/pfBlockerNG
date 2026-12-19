@@ -1245,6 +1245,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb_alias_lists	= array();		// An array of aliases whose lists were updated during this pass. ('Reputation' disabled)
 	$pfb_alias_lists_all	= array();		// An array of all active aliases. ('Reputation' enabled)
 	$pfb_alias_members_now	= array();		// IP alias => its member list this pass (recorded once the tables are applied).
+	$pfb_alias_members_held	= array();		// IP aliases left as they are this pass: they keep their recorded member list.
 
 	$ip_types		= array( 'pfblockernglistsv4' => '_v4', 'pfblockernglistsv6' => '_v6');
 	$cont_types		= array( 'countries4' => '_v4', 'countries6' => '_v6');
@@ -4936,14 +4937,16 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					// applies no table, so with no record it does not publish that file (unless the table is empty): the next
 					// applying pass still finds it disagreeing.
 					// A member with no member file (a RAM-disk boot, a list not staged again) is not an empty member: the
-					// alias file and the table are kept, nothing is rebuilt from the files that are left, and the member
-					// list is not recorded, so the next pass that finds every file checks again. This holds on every path
+					// alias file and the table are kept, nothing is rebuilt from the files that are left, and the alias
+					// keeps its last recorded member list, so the next pass that finds every file checks again. This holds on every path
 					// that read member files above (cross-list scope, a feed change, an empty table). With no alias file
 					// there is nothing to keep, so the members that are present are published.
 					$pfb_members_missing = pfb_alias_members_missing($pfbfolder, $urlvalue);
 					$pfb_members_keep = $pfb_members_missing && file_exists("{$pfb['aliasdir']}/{$alias}.txt");
 					if (!$pfb_members_missing) {
 						$pfb_alias_members_now[$alias] = $urlvalue;
+					} else {
+						$pfb_alias_members_held[] = $alias;
 					}
 					$pfb_members_changed = $pfb_members_missing ? FALSE : pfb_alias_members_changed($alias, $urlvalue);
 					$pfb_save_unrecorded = $pfb_members_changed === NULL && !empty($pfb['save']);
@@ -4991,6 +4994,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								} else {
 									pfb_logger("\n Failed to write {$alias_mirror}: the {$alias} table is left as it is until the next pass.\n", 2);
 									unset($pfb_alias_members_now[$alias]);
+									$pfb_alias_members_held[] = $alias;
 								}
 							}
 							// When set is unchanged: aliasdir file is already correct; no reload needed.
@@ -5549,6 +5553,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	// The tables are applied now (the delta/replace above, or the filter reload just launched): record each IP alias's
 	// member list. A save pass applies no table, so it leaves the record for the next applied pass.
+	// An alias left as it is applied nothing: it keeps its last applied member list.
+	$pfb_alias_members_now += pfb_alias_members_recorded(array_values(array_unique($pfb_alias_members_held)));
 	pfb_alias_members_settle($pfb_alias_members_now, !$pfb['save'] && !$pfb_filter_reload_unknown);
 
 

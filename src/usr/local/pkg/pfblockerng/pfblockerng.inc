@@ -14408,7 +14408,8 @@ function pfb_alias_members_changed(string $alias, string $members): ?bool {
  */
 function pfb_alias_members_missing(string $folder, string $members): bool {
 	foreach (pfb_alias_members_split($members) as $member) {
-		if (!file_exists("{$folder}/{$member}.txt")) {
+		// One that cannot be read is missing too: reading it would add nothing.
+		if (!is_readable("{$folder}/{$member}.txt")) {
 			return TRUE;
 		}
 	}
@@ -14424,6 +14425,25 @@ function pfb_alias_members_content(string $folder, string $members): string {
 		}
 	}
 	return $content;
+}
+
+/**
+ * The recorded member lists of the given aliases, as member-list values ("member,member,"), for an alias this pass left
+ * as it is (a member file missing, an alias file not written): it applied nothing, so it keeps its last applied list.
+ * An alias with no usable entry adds nothing.
+ *
+ * @param list<string> $aliases
+ * @return array<string, string>
+ */
+function pfb_alias_members_recorded(array $aliases): array {
+	$record = json_decode((string) @file_get_contents(pfb_alias_members_record_path()), TRUE);
+	$kept = [];
+	foreach ($aliases as $alias) {
+		if (is_array($record) && is_array($record[$alias] ?? NULL)) {
+			$kept[$alias] = implode(',', array_filter($record[$alias], 'is_string')) . ',';
+		}
+	}
+	return $kept;
 }
 
 /**
