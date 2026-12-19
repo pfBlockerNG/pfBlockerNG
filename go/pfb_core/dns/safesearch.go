@@ -129,7 +129,7 @@ func (s *safeSearch) save() {
 	b, err := json.Marshal(s.addrs)
 	s.mu.Unlock()
 	if err == nil { // outside the lock: a query never waits for the disk
-		err = os.WriteFile(s.path+".tmp", b, 0o600)
+		err = writeSynced(s.path+".tmp", b)
 	}
 	if err == nil {
 		err = os.Rename(s.path+".tmp", s.path)
@@ -139,6 +139,16 @@ func (s *safeSearch) save() {
 		return
 	}
 	s.unsaved = false
+}
+
+// writeSynced writes path and syncs it, so that a rename after it cannot leave an empty file at a power loss.
+func writeSynced(path string, b []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	return errors.Join(err, f.Sync(), f.Close())
 }
 
 // resolveAddr asks for host's address of type qtype: the first one answered that a client can be sent to (a filtering upstream's 0.0.0.0

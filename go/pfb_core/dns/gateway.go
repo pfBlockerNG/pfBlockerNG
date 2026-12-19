@@ -411,7 +411,9 @@ func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struc
 	cfg.upstream, cfg.standalone = c.Unbound, c.Unbound == ""
 	cfg.acl, cfg.statsDir, cfg.logDir, cfg.maxmindDB = &g.acl, g.paths.StatsDir, g.paths.LogDir, g.paths.MaxmindDB
 	cfg.source, cfg.interrupt, cfg.seams = opts, interrupt, g.seams
-	cfg.safeSearch, cfg.source.SafeSearchAddrs = g.safeSearch, g.safeSearch.lookup
+	if g.safeSearch != nil { // nil: a test's bare Gateway, which serves its snapshot's own addresses
+		cfg.safeSearch, cfg.source.SafeSearchAddrs = g.safeSearch, g.safeSearch.lookup
+	}
 	fwd := c.Forward
 	cfg.forward, cfg.notify, cfg.binder, cfg.ready = &fwd, g.notify, g.binder, g.hold
 	return cfg
