@@ -68,7 +68,7 @@ func (h *Handler) Handle(_ context.Context, r slog.Record) error {
 	var b strings.Builder
 	field := func(name, value string) { b.WriteString(name + "=" + text(value) + "\n") }
 	field("MESSAGE", r.Message)
-	field("PRIORITY", priority(r.Level))
+	field("PRIORITY", "6") // info: Core hands over nothing else
 	field("SYSLOG_IDENTIFIER", "pfblockerng")
 	field("PFB_TIME", r.Time.UTC().Format(time.RFC3339Nano))
 	add := func(a slog.Attr) bool { field("PFB_"+a.Key, a.Value.Resolve().String()); return true }
@@ -91,19 +91,6 @@ func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 
 // WithGroup is h: an entry's fields have no groups.
 func (h *Handler) WithGroup(string) slog.Handler { return h }
-
-// priority is a level's syslog severity.
-func priority(level slog.Level) string {
-	switch {
-	case level < slog.LevelInfo:
-		return "7"
-	case level < slog.LevelWarn:
-		return "6"
-	case level < slog.LevelError:
-		return "4"
-	}
-	return "3"
-}
 
 // text is s as one line of UTF-8, so that no value ends its field: its control characters are escaped, its invalid bytes replaced. Past
 // maxValue it is cut, and ends in an ellipsis.

@@ -69,9 +69,9 @@ func (s *said) lost(t *testing.T) int {
 	return n
 }
 
-func write(t *testing.T, h slog.Handler, level slog.Level, message string, fields ...slog.Attr) {
+func write(t *testing.T, h slog.Handler, message string, fields ...slog.Attr) {
 	t.Helper()
-	r := slog.NewRecord(at, level, message, 0)
+	r := slog.NewRecord(at, slog.LevelInfo, message, 0)
 	r.AddAttrs(fields...)
 	if err := h.Handle(t.Context(), r); err != nil {
 		t.Fatal(err)
@@ -81,26 +81,20 @@ func write(t *testing.T, h slog.Handler, level slog.Level, message string, field
 // numbered writes an entry that is told by its number.
 func numbered(t *testing.T, h slog.Handler, n int) {
 	t.Helper()
-	write(t, h, slog.LevelInfo, "entry", slog.Int("N", n))
+	write(t, h, "entry", slog.Int("N", n))
 }
 
-// An entry has its message, its level, whose it is, the event's own time and each value in a field of its own.
+// An entry has its message, its priority, whose it is, the event's own time and each value in a field of its own.
 func TestAnEntryHasItsFields(t *testing.T) {
 	path := socketPath(t)
 	journal := journaltest.Listen(t, path)
 	h := Open(path, t.Logf)
 	defer h.Stop()
-	write(t, h.WithAttrs([]slog.Attr{slog.String("KIND", "firewall")}), slog.LevelInfo, "Blocked it", slog.Int("PORT", 443), slog.String("EMPTY", ""))
+	write(t, h.WithAttrs([]slog.Attr{slog.String("KIND", "firewall")}), "Blocked it", slog.Int("PORT", 443), slog.String("EMPTY", ""))
 	want := journaltest.Entry{"MESSAGE": "Blocked it", "PRIORITY": "6", "SYSLOG_IDENTIFIER": "pfblockerng", "PFB_TIME": "2026-07-01T12:30:05.123456Z",
 		"PFB_KIND": "firewall", "PFB_PORT": "443", "PFB_EMPTY": ""}
 	if got := journal.Next(); !maps.Equal(got, want) {
 		t.Errorf("entry\n %q\nwant\n %q", got, want)
-	}
-	for level, priority := range map[slog.Level]string{slog.LevelDebug: "7", slog.LevelWarn: "4", slog.LevelError: "3"} {
-		write(t, h, level, "m")
-		if got := journal.Next()["PRIORITY"]; got != priority {
-			t.Errorf("%v has priority %s, want %s", level, got, priority)
-		}
 	}
 }
 
@@ -122,7 +116,7 @@ func TestNoBytesMakeASecondFieldOrEntry(t *testing.T) {
 	h := Open(path, t.Logf)
 	defer h.Stop()
 	for in, want := range hostile {
-		write(t, h, slog.LevelInfo, in, slog.String("V", in))
+		write(t, h, in, slog.String("V", in))
 		got := journal.Next()
 		if len(got) != 5 || got["MESSAGE"] != want || got["PFB_V"] != want {
 			t.Errorf("%q came as %q, want the message and PFB_V to be %q and no other field", in, got, want)
@@ -140,7 +134,7 @@ func TestALongValueIsCutAndMarked(t *testing.T) {
 		value string
 		whole bool
 	}{{strings.Repeat("x", maxValue), true}, {strings.Repeat("x", maxValue+1), false}, {strings.Repeat("\u20ac", 1<<20), false}, {strings.Repeat("\n", 1<<20), false}} {
-		write(t, h, slog.LevelInfo, c.value, slog.String("V", c.value))
+		write(t, h, c.value, slog.String("V", c.value))
 		got := journal.Next()["PFB_V"]
 		if c.whole && got != c.value {
 			t.Errorf("a value of %d bytes came as %d bytes", len(c.value), len(got))
@@ -172,7 +166,7 @@ func TestJournaldReadsTheEntries(t *testing.T) {
 	var export bytes.Buffer
 	var want []map[string]string
 	for in := range hostile {
-		write(t, h, slog.LevelInfo, "m"+in, slog.String("V", "v"+in), slog.String("LONG", strings.Repeat("y", maxValue+1)))
+		write(t, h, "m"+in, slog.String("V", "v"+in), slog.String("LONG", strings.Repeat("y", maxValue+1)))
 		datagram := journal.Datagram()
 		entry, err := journaltest.Decode(datagram)
 		if err != nil {
@@ -247,10 +241,11 @@ func TestTheLossesAreSaidOnceAMinute(t *testing.T) {
 		var log said
 		h := Open(path, log.logf)
 		defer h.Stop()
-		for n := range 3 {
-			numbered(t, h, n)
-		}
-		time.Sleep(reportEvery - 1)
+		numbered(t, h, 0)
+		time.Sleep(reportEvery / 2)
+		numbered(t, h, 1)
+		numbered(t, h, 2)
+		time.Sleep(reportEvery/2 - 1)
 		synctest.Wait()
 		if got := log.all(); len(got) != 0 {
 			t.Errorf("logged %q before the minute", got)
@@ -341,10 +336,10 @@ func TestAFullJournalIsLeftForItsSuccessor(t *testing.T) {
 	for n := range entries {
 		numbered(t, h, n)
 	}
-	if err := os.Remove(path); err != nil {
+	successor := journaltest.Listen(t, path+".new")
+	if err := os.Rename(path+".new", path); err != nil { // at once: a path without a socket loses entries
 		t.Fatal(err)
 	}
-	successor := journaltest.Listen(t, path)
 	for successor.Next()["PFB_N"] != strconv.Itoa(entries-1) {
 	}
 	if n := h.lost.Load(); n != 0 {
