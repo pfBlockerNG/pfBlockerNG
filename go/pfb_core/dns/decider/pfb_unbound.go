@@ -444,6 +444,30 @@ func (m *pfbUnbound) safesearchEntry(snap *snapshot, qNameOriginal string) (safe
 	return entry, found
 }
 
+// safesearchCname is the SafeSearch entry of a name redirected to a target, with the target's last good addresses.
+func (m *pfbUnbound) safesearchCname(snap *snapshot, qNameOriginal string) (entry safeSearchEntry, found bool) {
+	if !snap.settings.safeSearchDB {
+		return entry, false
+	}
+	if entry, found = m.safesearchEntry(snap, qNameOriginal); !found || entry.a != "cname" {
+		return entry, false
+	}
+	if m.safeSearchAddrs != nil {
+		entry.v4, entry.v6 = m.safeSearchAddrs(entry.aaaa)
+	}
+	return entry, true
+}
+
+// holdsSafeSearchAddr is whether the query is for an address of a name SafeSearch redirects to a target with a last good address, of
+// either family: a target known without one of this type is answered so, not with a SERVFAIL. qstate has had its first event.
+func (m *pfbUnbound) holdsSafeSearchAddr(qstate *moduleQstate) bool {
+	if qtype := qstate.qinfo.qtype; qtype != RR_TYPE_A && qtype != RR_TYPE_AAAA {
+		return false
+	}
+	entry, found := m.safesearchCname(qstate.snap, pysem.Lower(getQNameQstate(qstate)))
+	return found && (entry.v4 != "" || entry.v6 != "")
+}
+
 // ipNet is ipaddress.ip_network(text, strict=False): the network as a prefix, and for a host network (the prefix is
 // the family's full length) the key str(network_address), a zone id included.
 type ipNet struct {
@@ -1150,14 +1174,9 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 		// (Frontend.chaseCname; the cache store is a no-op there). The first pass (plant + restart) and the second pass
 		// (fix DNSSEC + finish, or the baked fallback) are distinguished inside safesearchCnameRedirect by the resolved
 		// answer.
-		if qstateValid && settings.safeSearchDB {
-			if isSafeSearch, found := m.safesearchEntry(snap, qNameOriginal); found && isSafeSearch.a == "cname" {
-				if m.safeSearchAddrs != nil {
-					isSafeSearch.v4, isSafeSearch.v6 = m.safeSearchAddrs(isSafeSearch.aaaa)
-				}
-				if safesearchCnameRedirect(snap, id, qstate, qType, isSafeSearch) {
-					return true
-				}
+		if qstateValid {
+			if isSafeSearch, found := m.safesearchCname(snap, qNameOriginal); found && safesearchCnameRedirect(snap, id, qstate, qType, isSafeSearch) {
+				return true
 			}
 		}
 

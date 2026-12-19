@@ -841,9 +841,11 @@ is answered by chasing the target live. When the chase finds no address, the dec
 resolves each target's A and AAAA the way it forwards its clients' queries (the configured servers, else Unbound) when it starts, when the
 DNSBL is reloaded and every 15 minutes. It keeps the addresses in memory, outside the DNSBL snapshot, and writes them to
 `safesearch-addresses.json` in Core's state directory when one changes, so the next Core starts with them. A target that gives
-no usable address keeps both; one that gives only one family, and answers that it has none of the other, loses the other. A query is still a
-SERVFAIL when upstream sends no reply at all for its own name, or when the servers' silence about the target uses up the query's whole time. On pfSense that directory is `/usr/local/etc/pfb_core`, which no RAM disk covers, so the file
-needs no place in the RAM-disk archives. Pinned by `go/pfb_core/dns/safesearch_test.go` and `go/pfb_core/dns_host_safesearch_test.go`.
+no usable address keeps both; one that gives only one family, and answers that it has none of the other, loses the other. While
+an address of the target is held, the name's own question and the chase wait for upstream 1.8 s together, the client response timer RFC 8767 suggests, and
+then the held address answers, so a silent upstream is no SERVFAIL (issue #5031). On pfSense that directory is `/usr/local/etc/pfb_core`, which no RAM disk covers, so the file
+needs no place in the RAM-disk archives. Pinned by `go/pfb_core/dns/safesearch_test.go`, `go/pfb_core/dns_host_safesearch_test.go` and
+`go/pfb_core/dns/decider/pfb_dns_proxy_chase_silent_test.go`.
 
 **Package upgrades and restarts (issues #3566, #4303).** A package upgrade does not interrupt DNS: Core hosts pfB-DNS, and the install restarts it once, on the new binary.
 
