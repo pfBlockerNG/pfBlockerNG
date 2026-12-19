@@ -33,7 +33,8 @@ var (
 	upstreamAAAA = netip.MustParseAddr("2001:db8::1")
 )
 
-// fakeResolver is Unbound's PROXYv2 port over UDP: it strips the header and answers each A and AAAA question.
+// fakeResolver is Unbound's PROXYv2 port over UDP: it strips the header and answers each A and AAAA question, a name under
+// fail.example with a SERVFAIL.
 func fakeResolver(t *testing.T) string {
 	t.Helper()
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -59,6 +60,7 @@ func fakeResolver(t *testing.T) string {
 			reply := dnsmessage.Message{Header: dnsmessage.Header{ID: q.ID, Response: true, RecursionDesired: q.RecursionDesired,
 				RecursionAvailable: true}, Questions: q.Questions}
 			h := dnsmessage.ResourceHeader{Name: q.Questions[0].Name, Class: dnsmessage.ClassINET, TTL: 60}
+			failing := strings.HasSuffix(q.Questions[0].Name.String(), ".fail.example.")
 			switch q.Questions[0].Type {
 			case dnsmessage.TypeA:
 				h.Type = dnsmessage.TypeA
@@ -66,6 +68,9 @@ func fakeResolver(t *testing.T) string {
 			case dnsmessage.TypeAAAA:
 				h.Type = dnsmessage.TypeAAAA
 				reply.Answers = []dnsmessage.Resource{{Header: h, Body: &dnsmessage.AAAAResource{AAAA: upstreamAAAA.As16()}}}
+			}
+			if failing {
+				reply.RCode, reply.Answers = dnsmessage.RCodeServerFailure, nil
 			}
 			if wire, err := reply.Pack(); err == nil {
 				_, _ = conn.WriteToUDP(wire, from)

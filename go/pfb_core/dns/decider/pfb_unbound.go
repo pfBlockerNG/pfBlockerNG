@@ -133,6 +133,8 @@ type pfbUnbound struct {
 
 	// statsDir is the folder of the statistics databases (Core's, #4449); maxmindDB the GeoIP country database DNS Reply Logging reads ("": none).
 	statsDir, maxmindDB string
+	// safeSearchAddrs is Options.SafeSearchAddrs.
+	safeSearchAddrs func(target string) (v4, v6 string)
 	// overlay is what each generation is composed from (snapshot_host.go).
 	overlay        overlay
 	snapshotServed atomic.Bool // DNSBLStatus.SnapshotServed
@@ -232,7 +234,7 @@ func initModule(opts Options) (*pfbUnbound, error) {
 // initModuleWith is initModule with the settings and their tables read by settings.
 func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *snapshot, error)) (module *pfbUnbound, err error) {
 	m := &pfbUnbound{regexRuntime: newRegexRuntime(), readFile: os.ReadFile, logDir: opts.LogDir, statsDir: opts.StatsDir,
-		maxmindDB: opts.MaxmindDB, rows: opts.Rows, rowsOnly: opts.RowsOnly, held: &Held{}}
+		maxmindDB: opts.MaxmindDB, rows: opts.Rows, rowsOnly: opts.RowsOnly, held: &Held{}, safeSearchAddrs: opts.SafeSearchAddrs}
 	m.redirectStderr() // sys.stderr is py_error.log from here on, as in init_standard
 	defer func() {
 		if err != nil {
@@ -753,8 +755,8 @@ func ssAnswerHasAddress(qstate *moduleQstate) bool {
 
 // safesearchBakedFallback is the #2 fallback: answer a SafeSearch CNAME name with the baked target IP. Used when the #1
 // live chase yields no address (this Unbound refuses to chase a module-planted CNAME, or the target failed to resolve).
-// The baked v4/v6 are resolved by PHP at list-build and kept ~15-min-fresh by the freshness cron. Returns true if it
-// answered (the caller must return true), false to fall through (no baked IP available for this qtype).
+// The baked v4/v6 are the target's last good addresses, which Core keeps (Options.SafeSearchAddrs, issue #4388). Returns true
+// if it answered (the caller must return true), false to fall through (no baked IP available for this qtype).
 func safesearchBakedFallback(id int, qstate *moduleQstate, qType uint16, isSafeSearch safeSearchEntry) bool {
 	ip, rrtype := isSafeSearch.v6, "AAAA"
 	if qType == RR_TYPE_A {
@@ -1150,6 +1152,9 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 		// answer.
 		if qstateValid && settings.safeSearchDB {
 			if isSafeSearch, found := m.safesearchEntry(snap, qNameOriginal); found && isSafeSearch.a == "cname" {
+				if m.safeSearchAddrs != nil {
+					isSafeSearch.v4, isSafeSearch.v6 = m.safeSearchAddrs(isSafeSearch.aaaa)
+				}
 				if safesearchCnameRedirect(snap, id, qstate, qType, isSafeSearch) {
 					return true
 				}

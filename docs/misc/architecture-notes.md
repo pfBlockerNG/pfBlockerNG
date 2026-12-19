@@ -816,6 +816,14 @@ answers the decider must read whole) over UDP and, when Unbound truncated the re
 Pinned by `go/pfb_core/dns/decider/pfb_dns_proxy_chase_test.go` and `pfb_dns_proxy_test.go` (the UDP size and the chase),
 `go/pfb_core/dns/client_transport_test.go` and `tests/dns_proxy/test_gateway_chase.py` (a real Unbound).
 
+**SafeSearch fallback addresses (issue #4388).** A SafeSearch name that redirects to a target (`duckduckgo.com` to `safe.duckduckgo.com`)
+is answered by chasing the target live. When the chase finds no address, the decider answers with the target's last good one. pfB-DNS
+resolves each target's A and AAAA the way it forwards its clients' queries (the configured servers, else Unbound) when it starts, when the
+DNSBL is reloaded and every 15 minutes. It keeps the addresses in memory, outside the DNSBL snapshot, and writes them to
+`safesearch-addresses.json` in Core's state directory when one changes, so the next Core starts with them. A failed lookup, an empty answer or a
+null address never replaces a last good address. On pfSense that directory is `/usr/local/etc/pfb_core`, which no RAM disk covers, so the file
+needs no place in the RAM-disk archives. Pinned by `go/pfb_core/dns/safesearch_test.go` and `go/pfb_core/dns_host_safesearch_test.go`.
+
 **Package upgrades and restarts (issues #3566, #4303).** A package upgrade does not interrupt DNS: Core hosts pfB-DNS, and the install restarts it once, on the new binary.
 
 - **The early stop.** pfSense stops each registered service in `delete_package_xml()` before the new files are installed (see the
