@@ -752,6 +752,11 @@ func (s *Stage) sinks() output.Sinks {
 // parseSettings is every setting the parse of f reads, as its configuration.
 func (s *Stage) parseSettings(f Feed) string {
 	if f.Kind == "dnsbl" {
+		// A permit feed is not held to the regex caps: its action is part of the input, so that a feed turned to deny
+		// parses its download again and meets them. A deny feed's term is unchanged, so its recorded source still matches.
+		if f.Permit {
+			return fmt.Sprintf("%+v permit", s.dnsblConfig(f))
+		}
 		return fmt.Sprintf("%+v", s.dnsblConfig(f))
 	}
 	return fmt.Sprintf("%+v", s.ipConfig(f))
