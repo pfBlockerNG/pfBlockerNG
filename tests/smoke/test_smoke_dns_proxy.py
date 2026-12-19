@@ -862,7 +862,7 @@ def test_toggle_on_moves_the_running_resolver_and_leaves_config_xml_as_the_admin
     Given the Resolver with port and active_interface absent, DoT on, and Custom Options starting `server:`,
     When the toggle is on and applied and pfB-DNS serves,
     Then config.xml's whole `unbound` section is byte for byte what it was before the toggle (active_interface,
-      enablessl, custom_options and the Listen Port among it) but python_script, which names the Outpost's hook;
+      enablessl, custom_options and the Listen Port among it) but python_script, which names the Resolver hook;
       And the live unbound.conf carries the admin's Custom Options first and our marked `server:` clause last
       (loopback 5353 listeners, the PROXYv2 port, and the include of the grants pfSense writes for pfB-DNS), and
       Unbound advertises the EDNS size it did before the move.
@@ -871,7 +871,7 @@ def test_toggle_on_moves_the_running_resolver_and_leaves_config_xml_as_the_admin
     assert state.unbound == before.unbound, (
         f"config.xml's unbound section changed with the toggle:\n{state.unbound}\nbefore:\n{before.unbound}"
     )
-    assert state.hook == "pfb_core", f"python_script {state.hook!r}: the Outpost's Resolver hook is not named"
+    assert state.hook == "pfb_core", f"python_script {state.hook!r}: the Resolver hook is not named"
     assert state.resolver == before.resolver, f"Resolver keys:\n{state.resolver}\nbefore:\n{before.resolver}"
     lines = _lines(state.conf)
     assert MARKER in lines and MARKER_END in lines, f"our clause is not in unbound.conf:\n{state.conf}"
@@ -880,13 +880,15 @@ def test_toggle_on_moves_the_running_resolver_and_leaves_config_xml_as_the_admin
     assert lines[start - len(own) - 1 : start] == [*own, "server:"], (
         f"the admin's Custom Options then `server:` do not open our clause:\n{state.conf}"
     )
-    assert lines[start + 1 : start + 5] == [
+    # what the next takeover compares with (#4672): a regeneration is needed only when it changed
+    assert lines[start + 1].startswith("# takeover {"), f"unbound.conf:\n{state.conf}"
+    assert lines[start + 2 : start + 6] == [
         "port: 5354",
         f"interface: 127.0.0.1@{UPSTREAM_PORT}",
         f"interface: ::1@{UPSTREAM_PORT}",
         PROXY_LINE,
     ], f"unbound.conf:\n{state.conf}"
-    assert lines[start + 5 : end] == [f"include: {PFB_ACCESS_LISTS}"], f"unbound.conf:\n{state.conf}"
+    assert lines[start + 6 : end] == [f"include: {PFB_ACCESS_LISTS}"], f"unbound.conf:\n{state.conf}"
     # pfSense's automatic size, which the hook takes over pfB-DNS's interfaces (the LAN, a 1500-byte link like every
     # one the Resolver had): the size Unbound advertised before the move (its last edns-buffer-size line), not 16316
     natives, moved = UNBOUND_EDNS_LINE.findall(before.conf), UNBOUND_EDNS_LINE.findall(state.conf)
