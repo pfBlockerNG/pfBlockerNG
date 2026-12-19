@@ -745,6 +745,26 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertSame([], $this->lifecycleWrites());
 	}
 
+	public function testClearingEveryFeedDropsTheCountsTheModuleEmittedForTheOldLists(): void
+	{
+		// GIVEN a full pass with no DNSBL group left, and the counts the module emitted for the loaded lists
+		$this->arrangeFullPass(TRUE, TRUE);
+		$GLOBALS['pfb']['unbound_py_resident_count'] = "{$this->dir}/pfb_py_resident_count";
+		$emitted = ['unbound_py_count', 'unbound_py_regex_count', 'unbound_py_resident_count'];
+		foreach ($emitted as $key) {
+			file_put_contents($GLOBALS['pfb'][$key], "5\n");
+		}
+
+		// WHEN the apply pass runs
+		$this->runPass();
+
+		// THEN the pass published the empty manifest, and no count describes the lists it cleared
+		$this->assertFileExists($GLOBALS['pfb']['unbound_py_sources']);
+		foreach ($emitted as $key) {
+			$this->assertFileDoesNotExist($GLOBALS['pfb'][$key], "{$key} outlived the lists it counts");
+		}
+	}
+
 	public function testAPassWithoutAConfTearsTheLeftOversDownAtOnce(): void
 	{
 		// GIVEN a save pass, no web server conf (nothing can be serving), no block answering with the VIP, a resolver that is

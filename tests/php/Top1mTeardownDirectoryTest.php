@@ -25,6 +25,7 @@ final class Top1mTeardownDirectoryTest extends TestCase
 			'unbound_py_sources' => "{$this->tmp}/pfb_py_sources.json",
 			'unbound_py_count'   => "{$this->tmp}/pfb_py_count",
 			'unbound_py_regex_count' => "{$this->tmp}/pfb_py_regex_count",
+			'unbound_py_resident_count' => "{$this->tmp}/pfb_py_resident_count",
 			'unbound_py_reject_stats' => "{$this->tmp}/pfb_py_reject_stats.json",
 			'unbound_py_rawdir'  => "{$this->tmp}/pfb_py_raw",
 			'unbound_py_top1m'   => "{$this->tmp}/unbound/pfb_py_top1m.txt",
@@ -119,11 +120,13 @@ final class Top1mTeardownDirectoryTest extends TestCase
 		$emitted = [
 			'count' => $GLOBALS['pfb']['unbound_py_count'],
 			'regex count' => $GLOBALS['pfb']['unbound_py_regex_count'],
+			'resident count' => $GLOBALS['pfb']['unbound_py_resident_count'],
 			'reject tally' => $GLOBALS['pfb']['unbound_py_reject_stats'],
 		];
 		$this->assertNotFalse(file_put_contents($manifest, '{"feeds":[]}'), "seed {$manifest}");
 		$this->assertNotFalse(file_put_contents($emitted['count'], "11732\n"));
 		$this->assertNotFalse(file_put_contents($emitted['regex count'], "4\n"));
+		$this->assertNotFalse(file_put_contents($emitted['resident count'], "25000\n"));
 		$this->assertNotFalse(file_put_contents($emitted['reject tally'],
 			'[{"feed":"StaleFeed","group":"StaleGroup","shape":3}]'));
 

@@ -55,6 +55,9 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 			'dnsbl_cache' => "{$this->dir}/pfb_py_cache.sqlite",
 			'unbound_py_count' => "{$this->dir}/pfb_py_count",
 			'unbound_py_sources' => "{$this->dir}/pfb_py_sources.json",
+			'unbound_py_regex_count' => "{$this->dir}/pfb_py_regex_count",
+			'unbound_py_resident_count' => "{$this->dir}/pfb_py_resident_count",
+			'unbound_py_conf' => "{$this->dir}/pfb_unbound.ini",
 			'unbound_py_rawdir' => "{$this->dir}/pfb_py_raw",
 			'unbound_py_reject_stats' => "{$this->dir}/pfb_py_reject_stats.json",
 			'chroot_cmd' => '/bin/echo',
@@ -479,6 +482,9 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 		$this->setPythonKeys(!$proxyMode);
 		$this->setProxyUp($proxyUp);
 		$this->setUnboundUp($unboundUp);
+		// The retry takes the swap's RAM gate first; these lists fit it.
+		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "10\n");
+		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], '{"version":1,"config":{},"feeds":[]}');
 		$this->writeGenerations(5, 3);
 		$this->assertSame(5, $this->sentinel(), 'before-state: a stuck swap, sentinel 5 applied 3');
 
