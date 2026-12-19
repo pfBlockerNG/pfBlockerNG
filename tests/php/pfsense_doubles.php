@@ -241,6 +241,13 @@ if (!function_exists('is_platform_booting')) {
 	}
 }
 
+if (!function_exists('platform_booting')) {
+	// pfSense globals.inc: is_platform_booting() unless asked for a console process only, which the package never does.
+	function platform_booting(): bool {
+		return is_platform_booting();
+	}
+}
+
 if (!function_exists('safe_mkdir')) {
 	// pfSense util.inc: recursive mkdir if absent. Faithful.
 	function safe_mkdir($path, $mode = 0755) {
