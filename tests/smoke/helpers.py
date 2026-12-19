@@ -4072,10 +4072,10 @@ def package_boots_and_pending_mark(vm: SmokeVM) -> tuple[int, str]:
 
     Each mark has a new random version, so an unchanged one across a reboot says the boot marked nothing (issue #5060).
     """
-    log = vm.ssh("cat /var/log/pfblockerng/pfblockerng.log")
+    log = vm.ssh("grep -c 'Sync terminated during boot process' /var/log/pfblockerng/pfblockerng.log || [ $? -eq 1 ]")
     mark = vm.ssh("cat /usr/local/etc/pfb_pending_changes 2>/dev/null || true")
     assert (log.returncode, mark.returncode) == (0, 0), f"cannot read the package log or the pending mark: {log.stderr}"
-    return log.stdout.count("Sync terminated during boot process"), mark.stdout.strip()
+    return int(log.stdout), mark.stdout.strip()
 
 
 def assert_boot_marked_nothing_pending(vm: SmokeVM, before: tuple[int, str], *, timeout: float = 120.0) -> None:
