@@ -961,9 +961,9 @@ func (u *updater) applyStage() error {
 	// a failed apply whose result is not whole may have needed a firewall reload it did not launch (ErrCut's lower bounds)
 	blind := exit == apply.Failed && (err != nil || emptyFile(result))
 	if !req.PendingOutsideWindow { // saved below, at the settle, or as the Update ends
-		var kept []OpenFailure
-		if blind || err != nil { // a result that is not whole does not show that an earlier failure is gone
-			kept = u.state.Open
+		kept := u.state.Open
+		if !blind && err == nil { // a result that is not whole does not show that an earlier failure is gone
+			kept = slices.DeleteFunc(kept, u.covers)
 		}
 		u.state.Open = openFailures(kept, u.issues, res.Failed)
 	}

@@ -54,6 +54,17 @@ func openFailures(kept []OpenFailure, issues []apply.Issue, failed []apply.Failu
 	return slices.Compact(open)
 }
 
+// covers is whether the Update's scope builds and applies what f names: a dnsbl one the DNSBL and DNSBLIP's sets (applyPrefixes).
+func (u *updater) covers(f OpenFailure) bool {
+	switch u.scope() {
+	case "ip":
+		return f.Facility == "ip"
+	case "dnsbl":
+		return f.Facility == "dnsbl" || strings.HasPrefix(f.Item, apply.DNSBLIPPrefix) || f.Item == "pfB_DNSBLIP_v4" || f.Item == "pfB_DNSBLIP_v6"
+	}
+	return true
+}
+
 // ReadRecord is the record of the Updater's state in dir, as loadUpdaterState reads it.
 func ReadRecord(dir string) (Record, error) {
 	st, err := loadUpdaterState(dir)

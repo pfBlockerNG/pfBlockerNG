@@ -1,6 +1,7 @@
 package update
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -114,7 +115,7 @@ func TestAKilledUpdateLeavesItsStartLaterThanTheEnd(t *testing.T) {
 
 // GIVEN a feed that cannot be downloaded and a set the apply could not load
 // THEN the record holds both open with the labels pfSense's ledger gives them, until an apply that meets neither; an Update outside the
-// window, one the apply deferred and one with nothing to apply leave them open.
+// window and one the apply deferred leave them open.
 func TestTheRecordHoldsTheFailuresTheLastApplyLeftOpen(t *testing.T) {
 	fx := newLoopFixture(t)
 	noon := time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local).Unix() // the window is read in the local zone
@@ -160,6 +161,31 @@ func TestTheRecordHoldsTheFailuresTheLastApplyLeftOpen(t *testing.T) {
 	}
 	if got := recordOf(t, fx.state).Open; len(got) != 0 {
 		t.Errorf("after an Update without a failure: %v still open", got)
+	}
+}
+
+// GIVEN open failures of IP feeds and sets, of DNSBL feeds and of DNSBLIP's sets, which both scopes apply
+// WHEN a manual Update of one scope applies without a failure THEN it closes those its apply covers and no other.
+func TestAnUpdateOfOneScopeKeepsTheFailuresOfTheOther(t *testing.T) {
+	ip := []OpenFailure{{"ip", "geoip", "parse"}, {"ip", "ip-set/Abuse/ipv4", "download"}, {"ip", "pfB_Abuse_v4", "apply"},
+		{"ip", "pfB_DNSBLIP_vip_v4", "apply"}} // the last one is a group's of the user
+	dnsbl := []OpenFailure{{"dnsbl", "feed/dnsbl:D", "download"}}
+	dnsblip := []OpenFailure{{"ip", "ip-set/DNSBLIP/ipv4", "core"}, {"ip", "pfB_DNSBLIP_v6", "apply"}}
+	for scope, want := range map[string][]OpenFailure{"ip": dnsbl, "dnsbl": ip, "both": nil} {
+		t.Run(scope, func(t *testing.T) {
+			fx := newLoopFixture(t)
+			b, err := json.Marshal(updaterState{Record: Record{Open: slices.Concat(ip, dnsbl, dnsblip)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			touch(t, filepath.Join(fx.state, updaterStateName), string(b))
+			if err := timedRun(t, fx, Request{Trigger: "manual", Scope: scope}, 1000, 1010); err != nil {
+				t.Fatal(err)
+			}
+			if got := recordOf(t, fx.state).Open; !slices.Equal(got, want) {
+				t.Errorf("open %v, want %v", got, want)
+			}
+		})
 	}
 }
 
