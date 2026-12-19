@@ -20,7 +20,7 @@ import (
 // GetResources serves the resource store read-only (docs/misc/core-api-protocol.md, "Resources"). The store is written here
 // through package resources, as the Core Updater will write it.
 
-// resRig is a Core started with --resource-dir naming a store the test writes into.
+// resRig is a Core started with --resource-dir naming a store the test writes into, or that store behind the API alone (newStoreRig).
 type resRig struct {
 	t     *testing.T
 	dir   string // the store directory
@@ -38,7 +38,7 @@ func newResRig(t *testing.T) *resRig {
 	return &resRig{t: t, dir: store, store: resources.Open(store), core: startCore(t, dir, "--resource-dir", store)}
 }
 
-// newStoreRig is a resRig whose API serves GetResources alone, over the same socket: a Core also runs workers that write to its
+// newStoreRig is a resRig without a Core: the API serves only the resource methods. A Core also runs workers that write to its
 // store (the temporary-action ledger's first read clears a damaged index, #4860), and a test that damages the store must not race them.
 func newStoreRig(t *testing.T) *resRig {
 	t.Helper()
@@ -437,7 +437,7 @@ func TestGetResourcesTakesTheEdgeCursors(t *testing.T) {
 
 // A generation above 2^53 is exact: it is a string, never a JSON number.
 func TestGetResourcesAGenerationAbove2To53IsExact(t *testing.T) {
-	r := newResRig(t)
+	r := newStoreRig(t)
 	const id, big = "ip-set/Big/ipv4", "9007199254740993"
 	r.pub(id, nil, "10.0.0.1")
 	d := r.digest(id)

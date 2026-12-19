@@ -224,7 +224,7 @@ func TestAFailedLockUndoStaysAndIsRetried(t *testing.T) {
 //
 // GIVEN Core hosting pfB-DNS and a domain a feed lists and the whitelist allows, locked for 30 s
 // WHEN an Update starts and is still running as the clock reaches the expiry
-// THEN pfB-DNS allows the domain again before the Update ends.
+// THEN pfB-DNS allows the domain again within minutes of it, before the Update ends.
 func TestATemporaryLockEndsAtItsExpiryWhileAnUpdateRuns(t *testing.T) {
 	holdQuarters(t)
 	start := time.Unix(time.Now().Unix(), 0)

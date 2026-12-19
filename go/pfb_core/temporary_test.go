@@ -52,15 +52,20 @@ func (c *wallClock) After(d time.Duration) <-chan time.Time {
 	return w.ch
 }
 
-// runUntil moves the clock on, a second at a time, until cond holds, as a real clock runs on. One move is not enough when Core may be
-// reading the clock at that moment: Core then asks for the rest of the time it read before the move, from the moved clock (#4862).
+// runUntil moves the clock on, a second at a time and five minutes at most, until cond holds, as a real clock runs on. One move is
+// not enough when Core reads the clock around it: a wait asked for the time left before the move then counts from the moved clock,
+// and one asked for no time at all ends at the next move (#4862).
 func (c *wallClock) runUntil(t *testing.T, cond func() bool) {
 	t.Helper()
+	last := c.Now().Add(5 * time.Minute)
 	waitFor(t, func() bool {
 		if cond() {
 			return true
 		}
-		c.set(c.Now().Add(time.Second))
+		if now := c.Now(); now.Before(last) {
+			c.set(now.Add(time.Second))
+		}
+		time.Sleep(10 * time.Millisecond) // five minutes of its clock take 3 s: a worker held up for less still sees its wait end
 		return false
 	})
 }
@@ -121,7 +126,7 @@ func TestATemporaryUnlockEndsAtItsOwnExpiryNotAtTheNextMinute(t *testing.T) {
 //
 // GIVEN Core hosting pfB-DNS and a domain unlocked for 30 s
 // WHEN an Update starts and is still running as the clock reaches the expiry
-// THEN pfB-DNS blocks the domain again before the Update ends.
+// THEN pfB-DNS blocks the domain again within minutes of it, before the Update ends.
 func TestATemporaryUnlockEndsAtItsExpiryWhileAnUpdateRuns(t *testing.T) {
 	holdQuarters(t)
 	start := time.Unix(time.Now().Unix(), 0)
