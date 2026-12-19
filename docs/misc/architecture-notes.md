@@ -116,9 +116,9 @@ parse, and no rule measured holds one. (3) A rule whose ranges and classes walk 
 (`REGEX_MAX_RANGE_WIDTH`) is refused unparsed: a rune that folds costs several times one that does not, and the widest
 rule measured walks 468. The length and width caps are about four times what the rules measured need; the escape cap is
 4, where no rule measured uses any. Within these caps a literal outside a class costs little to parse, so it counts
-nothing toward the range width. Measured on a review worker, a feed at the caps on its rules and instructions, whatever
-its rules hold, takes at most about 10 s at Core's load of its served rules, and about 1 s when every rule is an
-alternation of 1,024 bytes.
+nothing toward the range width. Measured on a review worker, one feed at the caps on its rules and instructions,
+whatever its rules hold, takes at most about 10 s at Core's load of its served rules, and about 1 s when every rule is an
+alternation of 1,024 bytes. That is per feed: each feed at the caps adds as much, and no cap bounds the feeds together.
 
 Current caps on each regex rule (2026-12-19), superseding the figures in the amendments above: 1,024 bytes, 4 `\p`/`\P`
 escapes, 2,048 runes of range width, 5,000 instructions, 32,768 character-range entries in the program or its one-pass copy.

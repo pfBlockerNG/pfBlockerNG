@@ -57,8 +57,9 @@ const (
 // every rule. It is checked before anything else reads the pattern (after the opt-in 200-character cap, when that is on).
 // The longest regex rule RE2 accepts in the catalog's feeds and the common ad-block lists is 268 bytes (the longest of any
 // kind, 14,021, is a lookahead RE2 refuses), so the cap leaves about four times that. With this cap, REGEX_MAX_CLASS_ESCAPES
-// and REGEX_MAX_RANGE_WIDTH, Core's load of the served rules of a feed at the caps on its rules and instructions takes at
-// most about 10 s on a review worker, whatever its rules hold.
+// and REGEX_MAX_RANGE_WIDTH, Core's load of the served rules of one feed at the caps on its rules and instructions
+// takes at most about 10 s on a review worker, whatever its rules hold. That is per feed: each feed at the caps adds as
+// much, and no cap bounds the feeds together.
 const REGEX_MAX_PATTERN_BYTES = 1_024
 
 // REGEX_MAX_RANGE_WIDTH is the most runes the parse of one rule may walk to case-fold its character ranges and classes
