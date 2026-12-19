@@ -4945,10 +4945,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					// Only a member that had a member file in the last applied pass can be missing.
 					$pfb_members_missing = pfb_alias_members_missing($pfbfolder, $urlvalue, pfb_alias_member_files_recorded([$alias])[$alias] ?? []);
 					$pfb_members_keep = $pfb_members_missing && file_exists("{$pfb['aliasdir']}/{$alias}.txt");
+					// Only an alias kept as it is keeps its recorded entry; one published from the members present (no
+					// alias file to keep) drops it, so the next pass compares its alias file with the member files.
 					if (!$pfb_members_missing) {
 						$pfb_alias_members_now[$alias] = $urlvalue;
 						$pfb_alias_member_files_now[$alias] = pfb_alias_members_with_files($pfbfolder, $urlvalue);
-					} else {
+					} elseif ($pfb_members_keep) {
 						$pfb_alias_members_held[] = $alias;
 					}
 					$pfb_members_changed = $pfb_members_missing ? FALSE : pfb_alias_members_changed($alias, $urlvalue);
