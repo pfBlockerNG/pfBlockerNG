@@ -2729,8 +2729,9 @@ function pfb_sync_local_paths(): array
  *                                                     check, for no-session system callers
  *                                                     (cron/install/migrations/CLI/core
  *                                                     hooks; issue #1895)
- *   PfbConfig::writeSectionSystem($section, $data) — writeSection() with NO privilege check,
- *                                                     same system-caller contract
+ *   PfbConfig::writeSectionSystem($section, $data) — writeSection() with NO privilege check
+ *                                                     and no single-value refusal, same
+ *                                                     system-caller contract
  *
  * Authorization model (issue #1895): write()/writeSection() enforce a per-field page
  * privilege via isAllowedPage(), fail-closed when that check is undefined or false --
@@ -2865,7 +2866,8 @@ final class PfbConfig
 	 * 'domcop'/'alexa', pfb_idn 'all'), a non-scalar (a crafted POST array),
 	 * or junk input to the field's canonical stored form. NULL omits the
 	 * adapter key, exactly as a single-key PfbConfig::write() would. Unregistered keys and
-	 * adapter-less (plain-string) registered keys pass through byte-identical.
+	 * adapter-less (plain-string) registered keys pass through byte-identical, EXCEPT a new
+	 * non-null, non-scalar value for one is refused (InvalidArgumentException, nothing written); writeSectionSystem() does not refuse.
 	 * Consequence: canonical storage is enforced on section writes too — a
 	 * legacy token riding a readSection()->writeSection()
 	 * round-trip (a restored backup, an HA sync, a hand-edited config.xml)
@@ -2902,12 +2904,21 @@ final class PfbConfig
 				continue;
 			}
 			self::assertWriteAllowedOnChange($bare, $entry, $section, $data[$bare]);
+			// A plain field stores one value; a new list would become child elements in config.xml
+			if (($entry['read_adapter'] === NULL || $entry['write_adapter'] === NULL)
+				&& !is_scalar($data[$bare]) && $data[$bare] !== NULL
+				&& $data[$bare] !== config_get_path("{$section}/{$bare}", NULL)) {
+				$refused ??= $bare;
+			}
+		}
+		if (isset($refused)) {
+			throw new InvalidArgumentException("PfbConfig: field '{$refused}' must be a single value.");
 		}
 		self::writeSectionRaw($section, $data);
 	}
 
 	/**
-	 * writeSection() with NO privilege check — see writeSystem() for the contract.
+	 * writeSection() with NO privilege check and no single-value refusal — see writeSystem() for the contract.
 	 *
 	 * @param string $section  The full config.xml section path.
 	 * @param array  $data     Section data to persist.
@@ -3127,8 +3138,8 @@ final class PfbConfig
 	 *     write_adapter(read_adapter(notConfigured($value))), the same round trip
 	 *     writeSectionRaw()'s normalisation loop applies.
 	 *   - plain scalar field: (string) notConfigured($value), matching writeRaw()'s cast.
-	 *   - plain NON-scalar (a crafted-POST array riding the section blob):
-	 *     writeSectionRaw() persists it verbatim, so it must compare by SHAPE -- a
+	 *   - plain NON-scalar (a stored array, or an incoming one that a section write
+	 *     refuses unless unchanged): compare by SHAPE -- a
 	 *     (string) cast would collapse every array to 'Array', making two different
 	 *     arrays read "unchanged" (skipping the privilege assert for a value that
 	 *     genuinely changes on disk) and emitting an Array-to-string warning.
