@@ -202,6 +202,12 @@ function pfb_feeds_render_aliasname_inputs($section, $type, $feeds_list, $pconfi
 	}
 }
 
+// A group's info text for a title attribute: encoded, then each '-LB-' marker becomes a line
+// break and a bullet (the entities are the markup this adds, after the encoding).
+function pfb_feeds_info_title($info) {
+	return str_replace('-LB-', "\n&emsp;&#9679;&emsp;", htmlspecialchars((string) $info, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
+}
+
 // Returns the matched-feed icon markup for the ($alternate = FALSE) primary-URL
 // comparison (issue #1330); the caller assigns it to $icon only when non-empty, same
 // as this function's former direct `global $icon` mutation. Empty string means "no
@@ -244,7 +250,7 @@ function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url,
 				. "<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}"
 				. "&rowid={$rowid}\""
 				. "<span class=\"text-danger\""
-				. "title=\"Feed exists in [ {$row_aliasname} ] but is Disabled.\">"
+				. "title=\"Feed exists in [ " . htmlspecialchars((string) $row_aliasname, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . " ] but is Disabled.\">"
 				. "<i class=\"{$fa_type}\"></i>"
 				. "</span>"
 				. "</a>";
@@ -252,7 +258,7 @@ function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url,
 			$x_icon .= "&emsp;"
 				. "<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}"
 				. "&rowid={$rowid}\""
-				. "title=\"Feed exists in [ {$row_aliasname} ]\">"
+				. "title=\"Feed exists in [ " . htmlspecialchars((string) $row_aliasname, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . " ]\">"
 				. "<i class=\"{$fa_type}\"></i>"
 				. "</a>";
 		}
@@ -371,8 +377,8 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 					$aliasname_found[$aliasname] = $aliasname;
 					$status = "&emsp;"
 						. "<a href=\"/pfblockerng/pfblockerng_category_edit.php?type={$ftype}"
-						. "&act=addgroup&atype={$aliasname}\""
-						. "title=\"Add IP alias or DNSBL group: {$aliasname}\">"
+						. "&act=addgroup&atype=" . htmlspecialchars(rawurlencode((string) $aliasname), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "\""
+						. " title=\"Add IP alias or DNSBL group: " . htmlspecialchars((string) $aliasname, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "\">"
 						. "<i class=\"fa-solid fa-plus-circle\"></i>"
 						. "</a>";
 				}
@@ -447,8 +453,7 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 					<?php
 						if ($aliasname != $p_aliasname) {
 							// Add Line break (bullet)
-							$data['info'] = str_replace('-LB-', "\n&emsp;&#9679;&emsp;", $data['info']);
-							print ("<i title=\"{$data['info']}\" class=\"fa-solid fa-info-circle\"></i>{$status}");
+							print ("<i title=\"" . pfb_feeds_info_title($data['info']) . "\" class=\"fa-solid fa-info-circle\"></i>{$status}");
 						}
 
 						if ($i == 0) {
@@ -550,9 +555,9 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 			<td>
 					<?php
 						if ($aliasname != $p_aliasname) {
-							print ("{$aliasname}");
+							print (htmlspecialchars((string) $aliasname, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
 						} else {
-							print ("<p style=\"font-size: 75%\">{$aliasname}</p>");
+							print ("<p style=\"font-size: 75%\">" . htmlspecialchars((string) $aliasname, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "</p>");
 						}
 					?>
 			</td>
@@ -576,7 +581,7 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 
 						// Print info about Feed if available
 						if (isset($feed['info']) && !empty($feed['info'])) {
-							print ("&emsp;<i class=\"fa-solid fa-info-circle\" title=\"{$feed['info']}\"></i>");
+							print ("&emsp;<i class=\"fa-solid fa-info-circle\" title=\"" . htmlspecialchars((string) $feed['info'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "\"></i>");
 						}
 
 						// Print Feed offline status

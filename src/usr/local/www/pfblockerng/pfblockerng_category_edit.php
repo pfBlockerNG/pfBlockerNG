@@ -1826,7 +1826,7 @@ if (gtype == 'ipv4' || gtype == 'ipv6') {
 	var networksarray = nlist.split(',');
 
 	// GeoIP ISOs Auto-Complete for Source (URL) field lookup
-	var geoip = "<?=$geoip_isos?>";
+	var geoip = <?=pfb_js_string($geoip_isos)?>;
 	var geoiparray = geoip.split(',');
 }
 else if (gtype == 'dnsbl') {

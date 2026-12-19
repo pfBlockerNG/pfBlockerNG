@@ -238,8 +238,10 @@ if (isset($argv[1]) && ($argv[1] == 'bl' || $argv[1] == 'bls')) {
 				$pfb['extras'][$next_key]		= array();
 				$pfb['extras'][$next_key]['url']	= $item['feed'];
 				$pfb['extras'][$next_key]['name']	= $item['title'];
-				$pfb['extras'][$next_key]['file_dwn']	= pathinfo($item['feed'], PATHINFO_BASENAME);
-				$pfb['extras'][$next_key]['file']	= pathinfo($item['feed'], PATHINFO_BASENAME);
+				// The download is named after the provider id, never its feed URL: the name decides the
+				// category folder and file names, so a URL change would otherwise rename the whole set
+				// and a URL that ends in a package file's name would replace that file.
+				$pfb['extras'][$next_key]['file_dwn'] = $pfb['extras'][$next_key]['file'] = "{$item['xml']}.tar.gz";
 				$pfb['extras'][$next_key]['folder']	= "{$pfb['dbdir']}";
 				$pfb['extras'][$next_key]['type']	= 'blacklist';
 
@@ -248,12 +250,6 @@ if (isset($argv[1]) && ($argv[1] == 'bl' || $argv[1] == 'bls')) {
 					$pfb['extras'][$next_key]['password'] = $item['password'];
 				}
 
-				// Patch UT1 filename. Keyed on the provider id, never its feed URL: the
-				// download name decides the category filenames, so a URL change would
-				// otherwise rename the whole category set (issue #2636).
-				if ($item['xml'] == 'ut1') {
-					$pfb['extras'][$next_key]['file_dwn'] = $pfb['extras'][$next_key]['file'] = 'ut1.tar.gz';
-				}
 				$next_key++;
 			}
 		}
