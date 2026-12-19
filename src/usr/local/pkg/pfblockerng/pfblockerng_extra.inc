@@ -9891,7 +9891,7 @@ function pfb_dnsbl_query(string $domain, string $qtype = 'A', float $timeout_s =
 	$domain = rtrim($domain, '.');
 	$clean  = pfb_filter($domain, PFB_FILTER_DOMAIN, 'pfb_dnsbl_query');
 	if (empty($clean)) {
-		pfb_logger("\nADR-65: pfb_dnsbl_query rejected an invalid domain [ " . htmlspecialchars($domain) . " ]", 2);
+		pfb_logger("\nADR-65: pfb_dnsbl_query rejected an invalid domain [ " . pfb_log_value($domain) . " ]", 2);
 		return NULL;
 	}
 

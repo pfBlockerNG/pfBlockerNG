@@ -852,6 +852,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// shortcut: second resolution, a receive whose record opens in the pass's first second has it settled here, while its surviving pending mark re-applies it next pass.
 	$pfb_pass_started = time();
 	pfb_global();
+	pfb_sweep_legacy_debug_copies();
 	// A no-demand generation hold skips VIP management; it must not report a conflict from an earlier pass.
 	$pfb['dnsbl_vip_conflict'] = array();
 
@@ -2629,6 +2630,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								$ip6_decision = ['count' => 0, 'loggable' => FALSE];
 								$pfb_scheme_skipped = 0;	// ADR-22: per-feed strict scheme/path skips
 								$dnsbl_lineno = 0;		// issue #1004: per-line counter for the parse-error detail sink
+								$pfb['feed_notice_budget'] = array();	// this feed's notices, capped (pfb_log_feed_notice())
+								unset($pfb['parse_fail_rows']["{$pfb['dnsbl_parse_err']}|{$header}"]);
 								// issue #4272: a custom list is the user's own; only an explicit Adblock header makes it Adblock.
 								$abp_feed = $custom ? pfb_dnsbl_feed_has_abp_header($pfb_parse_path) : pfb_dnsbl_feed_is_abp($pfb_parse_path);
 								$abp_regex_budget = PFB_ABP_REGEX_IP4_MAX_EXPANSIONS;
@@ -2672,7 +2675,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 												}
 												if ($abp_ip !== '') {
 													if (!str_contains($line, $abp_ip)) {
-														pfb_logger("\n  IP literal decoded: [ {$line} ] -> [ {$abp_ip} ]", 1);
+														pfb_log_feed_notice("\n  IP literal decoded: [ {$line} ] -> [ {$abp_ip} ]");
 													}
 													if (pfb_dnsbl_collect_feed_ip(explode('/', $abp_ip, 2)[0], $abp_ip, $custom, $domain_data_ip, $domain_data_ip6)) {
 														$pfb['updateip'] = TRUE;
@@ -2862,7 +2865,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 													pfb_parse_fail_log($header, $line, $oline, $pfb['dnsbl_parse_err'], $dnsbl_lineno);
 													continue;
 												}
-												pfb_logger("\n  IP literal decoded: [ {$line} ] -> [ {$pfb_numeric['ip']} ]", 1);
+												pfb_log_feed_notice("\n  IP literal decoded: [ {$line} ] -> [ {$pfb_numeric['ip']} ]");
 												$line = $pfb_numeric['ip'];
 											}
 
@@ -2887,10 +2890,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 												$line = mb_convert_encoding($line, 'UTF-8',
 													mb_detect_encoding($line, 'UTF-8, ASCII, ISO-8859-1'));
 
-												$log = "\n  IDN converted: [ {$line} ]\t";
+												$log = "\n  IDN converted: [ {$line} ]  ";
 												$line = pfb_idn_to_ascii_wildcard($line);
 												if (!empty($line)) {
-													pfb_logger("{$log} [ {$line} ]", 1);
+													pfb_log_feed_notice("{$log} [ {$line} ]");
 												}
 												else {
 													// Record failed parsed line
@@ -2936,6 +2939,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								if ($feed_oversize > 0) {
 									pfb_logger("\n[ {$header} ] {$feed_oversize} line(s) over " . PFB_FEED_MAX_LINE_BYTES . " bytes skipped\n", 2);
 								}
+								pfb_log_feed_notices_summary($pfb['feed_notice_budget']);
+								unset($pfb['feed_notice_budget']);
 								// issue #1926: the staged pre-script copy is transient -- parsed above.
 								pfb_list_script_cleanup_staged($pfb_parse_path, $pfb_staged_path, "{$file_dwn}.pre");
 
@@ -4452,6 +4457,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 								$feed_oversize = 0;
 								if (($fhandle = @fopen($pfb_parse_path, 'r')) !== FALSE) {
+									$ip_notice_budget = array('shown' => 0, 'dropped' => 0);
+									unset($pfb['parse_fail_rows']["{$pfb['ip_parse_err']}|{$header}"]);
 									while (($line = pfb_feed_fgets($fhandle, $feed_oversize)) !== FALSE) {
 										$replayed_line = pfb_ip_parse_line_replay($line, [
 											'vtype'         => $list['vtype'],
@@ -4468,9 +4475,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 										$line         = $replayed_line['line'];
 										$ip_suppressed = $replayed_line['ip_suppressed'];
 										$parse_fail   = $replayed_line['parse_fail'];
-										foreach ($replayed_line['messages'] as $message) {
-											pfb_logger($message, 1);
-										}
+										pfb_log_feed_notices($replayed_line['messages'], $ip_notice_budget);
 										if ($replayed_line['detailed_parse_fail']) {
 											pfb_parse_fail_log($header, $line, $replayed_line['raw_line'], $pfb['ip_parse_err'], $ip_lineno, TRUE);
 										}
@@ -4478,6 +4483,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							}
 							if ($fhandle) {
 								@fclose($fhandle);
+								pfb_log_feed_notices_summary($ip_notice_budget);
 							}
 							if ($feed_oversize > 0) {
 								pfb_logger("\n[ {$header} ] {$feed_oversize} line(s) over " . PFB_FEED_MAX_LINE_BYTES . " bytes skipped\n", 2);

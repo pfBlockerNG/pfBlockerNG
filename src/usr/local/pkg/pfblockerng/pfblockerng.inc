@@ -448,6 +448,12 @@ define('PFB_LOG_TAIL_MAX_BYTES', 1048576);
 define('PFB_LOG_VIEW_LINE_MAX', 4096);
 define('PFB_LOG_VIEW_MAX_BYTES', 8388608);
 
+// Parse notices one feed may write to the log; the rest are counted into one summary line.
+define('PFB_PARSE_NOTICE_MAX', 100);
+
+// Parse-error rows one feed may write to a parse-error log per run; one more row says the rest were dropped.
+define('PFB_PARSE_FAIL_ROWS_MAX', 1000);
+
 // Default cURL options
 $pfb['curl_defaults'] = array(  CURLOPT_USERAGENT	=> 'pfSense/pfBlockerNG cURL download agent-' . system_get_uniqueid(),
 				CURLOPT_SSL_CIPHER_LIST	=> 'TLSv1.3, TLSv1.2',
@@ -2119,17 +2125,35 @@ function pfb_strip_wildcard_marker(string $row, string $reference): string {
 }
 
 
-// The most bytes of a rejected value one log line shows: every shipped feed URL (the longest is 134) fits.
+// A value from a feed, a server or a DNS reply, shown in a log line: control characters (C0 and C1), direction
+// controls, line separators and the byte-order mark cannot start a new line or reorder the text,
+// at most $max bytes are kept (the real size is named when it was cut), and HTML is escaped like
+// the lines around it ($html = FALSE for a CSV sink that is escaped where it is shown).
+// Byte-exact, so an invalid UTF-8 byte elsewhere in the value cannot switch the clean-up off.
+function pfb_log_value($value, int $max = 200, bool $html = TRUE): string {
+	$text = (string)$value;
+	$size = strlen($text);
+	if ($size > $max) {
+		$text = pfb_log_utf8_whole(substr($text, 0, $max));
+	}
+	$text = preg_replace_callback('/[\x00-\x1F\x7F]|\xC2[\x80-\x9F]/', static fn(array $m): string =>
+		sprintf('\\x%02X', ($m[0][0] === "\xC2") ? ord($m[0][1]) : ord($m[0])), $text) ?? '';
+	$text = strtr($text, array(
+		"\u{061C}" => '?', "\u{200E}" => '?', "\u{200F}" => '?',
+		"\u{202A}" => '?', "\u{202B}" => '?', "\u{202C}" => '?', "\u{202D}" => '?', "\u{202E}" => '?',
+		"\u{2066}" => '?', "\u{2067}" => '?', "\u{2068}" => '?', "\u{2069}" => '?',
+		"\u{2028}" => '?', "\u{2029}" => '?', "\u{FEFF}" => '?',
+	));
+	return ($html ? htmlspecialchars($text) : $text) . (($size > $max) ? " ... ({$size} bytes)" : '');
+}
+
+// The most bytes of a rejected value one pfb_filter() log line shows: every shipped feed URL (the longest
+// is 134) fits.
 define('PFB_FILTER_LOG_VALUE_MAX', 256);
 
-// A rejected value as the log shows it: whole when short, else its first bytes and its length, so a value
-// of any size writes a line of one size.
+// A value pfb_filter() rejected, as its log line shows it: pfb_log_value() with the pfb_filter() limit.
 function pfb_filter_log_value($input): string {
-	$input = (string) $input;
-	if (strlen($input) <= PFB_FILTER_LOG_VALUE_MAX) {
-		return htmlspecialchars($input);
-	}
-	return htmlspecialchars(substr($input, 0, PFB_FILTER_LOG_VALUE_MAX)) . '... (' . strlen($input) . ' bytes)';
+	return pfb_log_value($input, PFB_FILTER_LOG_VALUE_MAX);
 }
 
 // Function to filter/sanitize user input.
@@ -2620,7 +2644,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 				$output[0] = pfb_mime_normalise($mime_raw);
 				if ($output[0] !== $mime_raw) {
 					// ADR-44: debug-log every normalisation event (raw -> canonical).
-					pfb_logger("MIME normalised: raw=\"" . htmlspecialchars($mime_raw) . "\" -> canonical=\"" . htmlspecialchars($output[0]) . "\"", 5);
+					pfb_logger("MIME normalised: raw=\"" . pfb_log_value($mime_raw) . "\" -> canonical=\"" . pfb_log_value($output[0]) . "\"", 5);
 				}
 			}
 			if ($retval != 0 || empty($output[0]) || !pfb_mime_in_allowlist($output[0], $pfb['mime_types'])) {
@@ -2644,7 +2668,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 						);
 					}
 					if ($recovered !== NULL) {
-						pfb_logger("MIME recovered: octet-stream positively identified as \"" . htmlspecialchars($recovered) . "\" via structural probe", 5);
+						pfb_logger("MIME recovered: octet-stream positively identified as \"" . pfb_log_value($recovered) . "\" via structural probe", 5);
 						$output[0] = $recovered;
 					} else {
 						// ADR-48: opted-in caller (pre-set $reject_detail = array())
@@ -2656,7 +2680,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 								'retval'   => $retval,
 							);
 						} else {
-							pfb_logger("\n[PFB_FILTER - {$type}] Failed or invalid Mime Type: [" .  htmlspecialchars($output[0]) . "|" . htmlspecialchars($retval) . "]", 2);
+							pfb_logger("\n[PFB_FILTER - {$type}] Failed or invalid Mime Type: [" .  pfb_log_value($output[0]) . "|" . pfb_log_value($retval) . "]", 2);
 						}
 						unlink_if_exists($input[1]);
 						return FALSE;
@@ -2691,7 +2715,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 						'retval'   => $retval,
 					);
 				} else {
-					pfb_logger("{$header} Failed or invalid Mime Type Compressed: [" .  htmlspecialchars($output[0]) . "|" . htmlspecialchars($retval) . "]", 2);
+					pfb_logger("{$header} Failed or invalid Mime Type Compressed: [" .  pfb_log_value($output[0]) . "|" . pfb_log_value($retval) . "]", 2);
 				}
 				unlink_if_exists($input[1]);
 				return FALSE;
@@ -11884,8 +11908,68 @@ function pfb_parse_fail_log($header, $line, $oline, $logfile, $lineno = '', bool
 	// so the appended $lineno column can't split the record and empty field0 (ADR-60).
 	$oline = rtrim((string) $oline, "\r\n");
 	$now   = pfb_log_iso_timestamp();
-	$log   = "{$now},{$header},{$line},{$oline},{$lineno}\n";
+
+	// A feed of nothing but bad rows writes at most PFB_PARSE_FAIL_ROWS_MAX of them per run, then
+	// one row that says so; each field is an excerpt, never the whole line twice.
+	$key = "{$logfile}|{$header}";
+	$rows = ($GLOBALS['pfb']['parse_fail_rows'][$key] ?? 0) + 1;
+	$GLOBALS['pfb']['parse_fail_rows'][$key] = $rows;
+	if ($rows > PFB_PARSE_FAIL_ROWS_MAX + 1) {
+		return;
+	}
+	if ($rows > PFB_PARSE_FAIL_ROWS_MAX) {
+		@file_put_contents("{$logfile}", "{$now},{$header},[ parse error limit reached: further rows are not logged ],,{$lineno}\n", FILE_APPEND);
+		return;
+	}
+	$log   = "{$now},{$header}," . pfb_log_value($line, 200, FALSE) . ',' . pfb_log_value($oline, 200, FALSE) . ",{$lineno}\n";
 	@file_put_contents("{$logfile}", "{$log}", FILE_APPEND);
+}
+
+
+// Write parse notices through a per-feed budget ($budget = [] to start); each notice is clipped to
+// 512 bytes and cleaned like any other logged value, keeping the leading line breaks it was given.
+function pfb_log_feed_notices(array $messages, array &$budget): void {
+	$budget['shown'] ??= 0;
+	$budget['dropped'] ??= 0;
+	foreach ($messages as $message) {
+		if ($budget['shown'] < PFB_PARSE_NOTICE_MAX) {
+			$message = (string)$message;
+			$lead = strspn($message, "\n");
+			pfb_logger(substr($message, 0, $lead) . pfb_log_value(substr($message, $lead), 512, FALSE), 1);
+			$budget['shown']++;
+		} else {
+			$budget['dropped']++;
+		}
+	}
+}
+
+// The one summary line for what the budget kept out of the log.
+function pfb_log_feed_notices_summary(array $budget): void {
+	if (($budget['dropped'] ?? 0) > 0) {
+		pfb_logger("\n  {$budget['dropped']} further parse notices not shown", 1);
+	}
+}
+
+// One notice of the feed being parsed now: through that feed's budget when the parse loop opened
+// one ($pfb['feed_notice_budget']), straight to the log otherwise.
+function pfb_log_feed_notice(string $message): void {
+	global $pfb;
+	if (isset($pfb['feed_notice_budget']) && is_array($pfb['feed_notice_budget'])) {
+		pfb_log_feed_notices(array($message), $pfb['feed_notice_budget']);
+	} else {
+		pfb_logger($message, 1);
+	}
+}
+
+// Remove the debug copies an earlier release left in the temp folder when a DNSBL feed held no
+// domains (Error_<header>_<date>.orig). Links are unlinked, never followed.
+function pfb_sweep_legacy_debug_copies(string $dir = '/tmp'): void {
+	foreach ((glob("{$dir}/Error_*.orig") ?: array()) as $path) {
+		// 4.0 stamped the copy Y-m-d; 3.x stamped it M_j (Jan_2, Dec_11).
+		if (preg_match('/^Error_.+_(?:\d{4}-\d{2}-\d{2}|[A-Z][a-z]{2}_\d{1,2})\.orig$/', basename($path)) === 1) {
+			@unlink($path);
+		}
+	}
 }
 
 
@@ -16705,7 +16789,7 @@ function pfb_unbound_py_write_control($cmd, $ip = '', $duration = '', $wait_time
 	// Validate the command allow-list before touching the lock -- cheap guard first.
 	$valid_cmds = array('disable', 'enable', 'addbypass', 'removebypass');
 	if (!in_array($cmd, $valid_cmds, TRUE)) {
-		pfb_logger("\nPFBL-03: control command not authorized [ " . htmlspecialchars((string) $cmd) . " ]", 2);
+		pfb_logger("\nPFBL-03: control command not authorized [ " . pfb_log_value((string) $cmd) . " ]", 2);
 		return FALSE;
 	}
 
@@ -20711,7 +20795,7 @@ function sanitize_ipaddr($ipaddr, $custom, $pfbcidr) {
 
 	$result = pfb_sanitize_ipaddr($ipaddr, $custom, $pfbcidr, $pfb['supp']);
 	foreach ($result['messages'] as $message) {
-		pfb_logger($message, 1);
+		pfb_log_feed_notice($message);
 	}
 	return $result['address'];
 }
@@ -20722,7 +20806,7 @@ function sanitize_ipaddr_v6($ipaddr, $custom, $pfbcidr) {
 
 	$result = pfb_sanitize_ipaddr_v6($ipaddr, $custom, $pfbcidr, $pfb['supp']);
 	foreach ($result['messages'] as $message) {
-		pfb_logger($message, 1);
+		pfb_log_feed_notice($message);
 	}
 	return $result['address'];
 }
@@ -24780,7 +24864,7 @@ function pfb_download_failure($alias, $header, $pfbfolder, $list_url, $format, $
 		}
 	}
 	elseif (!pfb_filter($list_url, PFB_FILTER_URL, 'pfb_download_failure')) {
-		pfb_logger("\n Invalid URL. Terminating Download! [ " . pfb_redact_url($list_url) . " ]\n", 1);
+		pfb_logger("\n Invalid URL. Terminating Download! [ " . pfb_log_value(pfb_redact_url($list_url)) . " ]\n", 1);
 	}
 	else {
 		// Determine if URL is a localfile
@@ -24924,26 +25008,28 @@ function pfb_unstaged_reload_complete(string $family, string $header, string $fo
 	}
 }
 
-// Collect all previously failed daily download notices
+// Collect all previously failed daily download notices: the lines of today's error log that are
+// a genuine "[ alias - header ] Download FAIL". One line is held at a time, cut at 1 KiB, so an
+// oversized line cannot exhaust memory and a value that merely contains "FAIL" is not counted.
 function pfb_failures() {
 	global $pfb;
 	$pfb['failed'] = array();
 
-	if (file_exists("{$pfb['errlog']}")) {
-		$today_date = date('Y-m-d', time());	// matches pfb_logger()'s ISO-8601 log timestamp
-		exec("{$pfb['grep']} 'FAIL' {$pfb['errlog']} | {$pfb['grep']} {$today_date}", $results);
-		if (!empty($results)) {
-			foreach ($results as $result) {
-				// ADR-60: every errlog line now carries pfb_logger()'s leading ISO-8601
-				// stamp -- strip it first so header[4] still indexes into the original
-				// (pre-stamp) message shape, unchanged from before this rework.
-				$result = preg_replace('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} /', '', $result);
-				$header = explode(' ', $result);
-				$alias  = $header[4] ?? '';
-				$pfb['failed'][$alias] = ($pfb['failed'][$alias] ?? 0) + 1;	// avoid PHP 8 undefined-key warning on first failure
-			}
+	$fh = pfb_log_open_regular("{$pfb['errlog']}");
+	if ($fh === FALSE) {
+		return;
+	}
+	$today_date = date('Y-m-d', time());	// matches pfb_logger()'s ISO-8601 log timestamp
+	while (($line = pfb_log_view_line($fh, 1024)) !== FALSE) {
+		// Every errlog line carries pfb_logger()'s leading ISO-8601 stamp.
+		if (!str_starts_with($line, $today_date) || !str_contains($line, 'Download FAIL')) {
+			continue;
+		}
+		if (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\s+\[ \S+ - (\S+) \] Download FAIL(?:\s|$)/', $line, $m) === 1) {
+			$pfb['failed'][$m[1]] = ($pfb['failed'][$m[1]] ?? 0) + 1;
 		}
 	}
+	@fclose($fh);
 	return;
 }
 
