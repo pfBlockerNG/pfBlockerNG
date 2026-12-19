@@ -189,7 +189,7 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 					// If an alternate URL is defined, add applicable URL
 					if (isset($feed['alternate'])) {
 						// foreign key: pfblockerngglobal/feed_alt_* are dynamic alternate-URL keys, not in registry
-					$selected = config_get_path('installedpackages/pfblockerngglobal/feed_alt_' . strtolower($feed['header']));
+						$selected = config_get_path('installedpackages/pfblockerngglobal/feed_alt_' . strtolower($feed['header']), '');
 						$selected = str_replace('alt_', '', $selected);
 
 						if ($feed['header'] != $selected) {
