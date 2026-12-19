@@ -5558,10 +5558,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	// The tables are applied now (the delta/replace above, or the filter reload just launched): record each IP alias's
 	// member list. A save pass applies no table, so it leaves the record for the next applied pass.
+	$pfb_alias_members_before = (string) @file_get_contents(pfb_alias_members_record_path());
 	// An alias left as it is applied nothing: it keeps its last applied member list and member files.
 	$pfb_alias_member_files_now += pfb_alias_member_files_recorded(array_values(array_unique($pfb_alias_members_held)));
 	$pfb_alias_members_now += pfb_alias_members_recorded(array_values(array_unique($pfb_alias_members_held)));
 	pfb_alias_members_settle($pfb_alias_members_now, !$pfb['save'] && !$pfb_filter_reload_unknown, $pfb_alias_member_files_now);
+	pfb_alias_members_archive_changed($pfb_alias_members_before);
 
 
 	#################################

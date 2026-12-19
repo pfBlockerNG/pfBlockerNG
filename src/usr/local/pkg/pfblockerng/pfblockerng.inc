@@ -25998,6 +25998,19 @@ function pfb_firewall_rule($action, $pfb_alias, $vtype, $pfb_log, $agateway_in='
 }
 
 
+// The pass archived the alias files before it wrote the member-list record: on a RAM disk, archive them again when the
+// record changed, so the archive never holds a record older than its alias files. Returns TRUE when it archived.
+function pfb_alias_members_archive_changed(string $before): bool {
+	if (!config_path_enabled('system', 'use_mfs_tmpvar')) {
+		return FALSE;
+	}
+	if ((string) @file_get_contents(pfb_alias_members_record_path()) === $before) {
+		return FALSE;
+	}
+	pfb_aliastables('update');
+	return TRUE;
+}
+
 // Archive IP aliastables and DNSBL database. ( Ramdisk installations only )
 function pfb_aliastables($mode) {
 	global $g, $pfb;
@@ -26028,6 +26041,11 @@ function pfb_aliastables($mode) {
 			$pfb_ledger = "{$pfb['dbdir']}/pfb_due_ledger.json";
 			if (is_file($pfb_ledger)) {
 				$files[] = $pfb_ledger;
+			}
+			// The applied member lists travel with the alias files they describe, so the first pass after a reboot can tell
+			// a member file the reboot removed from a member that never had one.
+			if (is_file(pfb_alias_members_record_path())) {
+				$files[] = pfb_alias_members_record_path();
 			}
 			if (!empty($files)) {
 				$files_to_backup = implode(' ', array_map('escapeshellarg', array_filter($files)));
