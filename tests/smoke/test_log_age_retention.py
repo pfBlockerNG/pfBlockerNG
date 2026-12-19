@@ -7,6 +7,8 @@ Proves the §2.2/§2.3 contract on a real pfSense CE VM:
   2. Control: ``log_max_days_<type>='0'`` (the default) is a total no-op for the age
      logic — the log stays byte-identical, proving line-count-only behaviour is
      unchanged for every operator who never opts in (§2.3 item 2).
+  3. ``core.log`` (daemon(8)'s output of Core, no Log Settings row) is cut to its fixed
+     20000-line cap in place: same inode, and daemon(8) still holds it open for writing.
 
 DESELECTED from the default ``python -m pytest`` (``--ignore=tests/smoke`` in
 pyproject.toml). Run only by the smoke workflow::
@@ -28,8 +30,10 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import shlex
 import subprocess
 import time
+import uuid
 from collections.abc import Iterator
 
 import pytest
@@ -384,3 +388,84 @@ def test_log_max_days_zero_leaves_only_line_count_trim(deployed_vm: SmokeVM) -> 
         )
     finally:
         _rm_log(vm, LOG_EXTRAS)
+
+
+# --------------------------------------------------------------------------- #
+# Case 3: core.log — a fixed line cap, cut in place under daemon(8)'s open file
+# --------------------------------------------------------------------------- #
+
+# daemon(8)'s -o output of Core: no Log Settings row, a fixed line cap.
+LOG_CORE = f"{PFB_LOGDIR}/core.log"
+_CORE_LOG_CAP = 20000
+
+
+def _writers_of(vm: SmokeVM, path: str, *, timeout: float = 30.0) -> list[str]:
+    """fstat(1)'s rows of the processes that hold ``path`` open for writing (its R/W column holds ``w``)."""
+    result = vm.ssh("/usr/bin/fstat", path, timeout=timeout)
+    if result.returncode != 0:
+        raise RuntimeError(f"fstat {path} failed: rc={result.returncode} {result.stderr!r}")
+    rows = result.stdout.splitlines()[1:]  # the first row is fstat's header
+    return [row for row in rows if len(row.split()) >= 2 and "w" in row.split()[-2]]
+
+
+def test_core_log_is_cut_to_its_fixed_cap_in_place(deployed_vm: SmokeVM) -> None:
+    """Scenario 3 — core.log has no setting: log maintenance cuts it to 20000 lines, in place.
+
+    Given:
+      - daemon(8) holds ``core.log`` open for writing (Core's output).
+      - 30000 numbered lines appended to ``core.log`` (over the cap with any trim margin up to 50 %).
+
+    When: the (idle) maintenance runs (``pfb_log_mgmt()``).
+
+    Then:
+      - The newest seeded line is kept, at most 20000 lines up to it remain, and the oldest seeded line is gone.
+      - Inode is UNCHANGED, and daemon(8) still holds that file open for writing, so Core goes on writing to it.
+    """
+    vm = deployed_vm
+    marker = f"pfb-smoke-core-log-{uuid.uuid4().hex}"
+    total = _CORE_LOG_CAP + 10000
+    seed = "".join(f"{marker} {i}\n" for i in range(1, total + 1))
+    backup = f"/tmp/{marker}.bak"
+    log = shlex.quote(LOG_CORE)
+
+    writers_before = _writers_of(vm, LOG_CORE)
+    assert writers_before, f"BEFORE: no process holds {LOG_CORE} open for writing; is Core running?"
+    copied = vm.ssh(f"/bin/cp {log} {shlex.quote(backup)}", timeout=30)
+    assert copied.returncode == 0, f"BEFORE: cannot keep a copy of {LOG_CORE}: {copied.stderr!r}"
+    try:
+        # --- Given ---
+        appended = subprocess.run(
+            vm.ssh_argv("tee", "-a", LOG_CORE), input=seed, capture_output=True, text=True, timeout=120, check=False
+        )
+        assert appended.returncode == 0, f"BEFORE: seeding {LOG_CORE} failed: {appended.stderr!r}"
+        inode_before = _get_inode(vm, LOG_CORE)
+        assert inode_before, f"BEFORE: could not read the inode of {LOG_CORE}"
+
+        # --- When ---
+        _maintain(vm)
+
+        # --- Then ---
+        lines = _read_file(vm, LOG_CORE).splitlines()
+        newest = f"{marker} {total}"
+        assert newest in lines, f"AFTER: the newest seeded line {newest!r} is gone; tail={lines[-5:]!r}"
+        kept = lines.index(newest) + 1
+        assert kept <= _CORE_LOG_CAP, (
+            f"AFTER: {kept} lines up to the newest seeded one, want at most {_CORE_LOG_CAP}: core.log was not cut "
+            f"(head={lines[:2]!r})"
+        )
+        assert f"{marker} 1" not in lines, f"AFTER: the oldest seeded line is still there (head={lines[:2]!r})"
+        inode_after = _get_inode(vm, LOG_CORE)
+        assert inode_after == inode_before, (
+            f"AFTER: core.log was replaced, not cut in place (inode before={inode_before!r}, after={inode_after!r})"
+        )
+        writers_after = _writers_of(vm, LOG_CORE)
+        assert writers_after, f"AFTER: no process holds {LOG_CORE} open for writing (before: {writers_before!r})"
+    finally:
+        # Put back what core.log held before the seed, then what Core wrote after it.
+        restore = (
+            f"{{ /bin/cat {shlex.quote(backup)}; /usr/bin/awk -v m={shlex.quote(marker)} "
+            f"'f; index($0, m \" \") == 1 {{ f = 1 }}' {log} | /usr/bin/grep -v -F {shlex.quote(marker)}; }} "
+            f"> {shlex.quote(backup)}.new && /bin/cat {shlex.quote(backup)}.new > {log}; "
+            f"/bin/rm -f {shlex.quote(backup)} {shlex.quote(backup)}.new"
+        )
+        vm.ssh(restore, timeout=60)
