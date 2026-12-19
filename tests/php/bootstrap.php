@@ -183,6 +183,9 @@ $GLOBALS['pfb']['core_socket'] = "{$pfb_test_tmp}/core_api.sock";
 // a test they are the sandbox's, never a host's Core install.
 $GLOBALS['pfb']['core_state'] = "{$pfb_test_tmp}/pfb_core_state";
 $GLOBALS['pfb']['coreshare'] = "{$pfb_test_tmp}/pfb_core_share";
+// Core's daemon(8) log: a fixed /var/log path that does not follow logdir, and one pfb_log_mgmt() trims, so a test that runs
+// log maintenance must find a sandbox file here, never a host's own core.log.
+$GLOBALS['pfb']['core_log'] = "{$pfb_test_tmp}/core.log";
 $pfb_test_timeout_out = [];
 $pfb_test_timeout_rc = 0;
 // Issue #3610: Ubuntu 26.04's default timeout(1) is uutils, whose -k SIGKILL reaches only its direct child and

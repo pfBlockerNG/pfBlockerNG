@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -139,6 +141,54 @@ func TestCoreTrimsEachOfItsLogsWithItsCaps(t *testing.T) {
 		}
 		if string(b) != content {
 			t.Errorf("%s = %q, want %q", name, b, content)
+		}
+	}
+}
+
+// py_error.log has no setting of its own: Core cuts it to a fixed 20000 lines, in place, whatever the maintenance settings
+// hold, and leaves a shorter one as it is.
+func TestPyErrorLogIsCutToAFixedLineCapWithNoSetting(t *testing.T) {
+	const fixed = 20000
+	for _, values := range []map[string]any{{}, {"logMaxLinesLog": int64(1), "logMaxLinesErrlog": int64(1), "logMaxDaysErrlog": int64(1)}} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "py_error.log")
+		var b strings.Builder
+		for i := 1; i <= fixed+5; i++ {
+			fmt.Fprintf(&b, "2026-12-19 12:00:00,000|ERROR| line %d\n", i)
+		}
+		if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if err := trimCoreLogs(dir, values, time.Now(), freely); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSuffix(string(got), "\n"), "\n")
+		if len(lines) != fixed || !strings.HasSuffix(lines[0], "| line 6") || !strings.HasSuffix(lines[len(lines)-1], fmt.Sprintf("| line %d", fixed+5)) {
+			t.Errorf("settings %v: py_error.log has %d lines from %q to %q, want %d from line 6 to line %d", values, len(lines), lines[0], lines[len(lines)-1], fixed, fixed+5)
+		}
+		if after, err := os.Stat(path); err != nil || !os.SameFile(before, after) {
+			t.Errorf("settings %v: py_error.log was replaced, want it cut in place (%v)", values, err)
+		}
+
+		short := "2026-12-19 12:00:00,000|ERROR| one\n"
+		if err := os.WriteFile(path, []byte(short), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := trimCoreLogs(dir, values, time.Now(), freely); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(path); string(got) != short {
+			t.Errorf("settings %v: a short py_error.log became %q, want it left as it is", values, got)
 		}
 	}
 }

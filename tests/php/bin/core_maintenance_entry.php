@@ -32,6 +32,7 @@ $GLOBALS['pfb_test_config_read_hook'] = static function () use ($root): void {
 	$GLOBALS['pfb']['dns_proxy_cert'] = "$root/tls.pem";	// the maintenance's certificate refresh removes the host's otherwise
 	$GLOBALS['pfb']['dns_proxy_cert_legacy'] = "$root/pfb_dns_cert.pem";
 	$GLOBALS['pfb']['folder_array'] = ["$root/db/pfblockerng", "$root/log/pfblockerng"];
+	$GLOBALS['pfb']['core_log'] = "$root/log/pfblockerng/core.log";	// log maintenance trims it: here, never the host's
 	file_put_contents("$root/initialized", "config read\n", FILE_APPEND);
 };
 require_once dirname(__DIR__, 3) . '/src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc';
@@ -42,6 +43,7 @@ register_shutdown_function(static function () use ($root, &$warnings): void {
 		'services' => $GLOBALS['pfb_test_service_calls'] ?? [],
 		'exec' => $GLOBALS['pfb_test_mwexec'] ?? [],
 		'background' => $GLOBALS['pfb_test_mwexec_bg'] ?? [],
+		'core_log' => $GLOBALS['pfb']['core_log'] ?? NULL,
 	]));
 	file_put_contents("$root/warnings.json", json_encode($warnings, JSON_THROW_ON_ERROR));
 	if ($warnings !== []) {
