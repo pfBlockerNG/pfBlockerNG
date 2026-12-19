@@ -152,7 +152,8 @@ func writeSynced(path string, b []byte) error {
 }
 
 // resolveAddr asks for host's address of type qtype: the first one answered that a client can be sent to (a filtering upstream's 0.0.0.0
-// or :: is none), the zero Addr for none. answered is whether the reply is a success, with or without an address.
+// or :: is none), the zero Addr for none. answered is false when the reply
+// does not say which addresses host has: the query failed, or the reply is cut or holds a null address.
 func resolveAddr(ctx context.Context, host string, qtype dnsmessage.Type, ask forwarder) (addr netip.Addr, answered bool) {
 	name, err := dnsmessage.NewName(strings.TrimSuffix(host, ".") + ".")
 	if err != nil {
@@ -168,6 +169,7 @@ func resolveAddr(ctx context.Context, host string, qtype dnsmessage.Type, ask fo
 	if reply.Unpack(ask(ctx, wire)) != nil || reply.RCode != dnsmessage.RCodeSuccess {
 		return addr, false
 	}
+	null := false
 	for _, rr := range reply.Answers {
 		switch b := rr.Body.(type) {
 		case *dnsmessage.AResource:
@@ -175,11 +177,14 @@ func resolveAddr(ctx context.Context, host string, qtype dnsmessage.Type, ask fo
 		case *dnsmessage.AAAAResource:
 			addr = netip.AddrFrom16(b.AAAA)
 		}
-		if addr.IsGlobalUnicast() && rr.Header.Type == qtype {
-			return addr, true
+		if rr.Header.Type == qtype {
+			if addr.IsGlobalUnicast() {
+				return addr, true
+			}
+			null = true
 		}
 	}
-	return netip.Addr{}, true
+	return netip.Addr{}, !null && !reply.Truncated
 }
 
 // askSelf asks what pfB-DNS forwards its clients' queries to, for a question of its own: the configured servers, or Unbound.

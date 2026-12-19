@@ -64,6 +64,7 @@ func TestSafeSearchKeepsTheLastGoodAddresses(t *testing.T) {
 		{"a failed lookup", ssUpstream{}, "198.51.100.1", "2001:db8::1"},
 		{"a blocking upstream's null addresses", ssUpstream{"safe.example": {"0.0.0.0", "::"}}, "198.51.100.1", "2001:db8::1"},
 		{"no address at all", ssUpstream{"safe.example": {}}, "198.51.100.1", "2001:db8::1"},
+		{"a null address of one family alone", ssUpstream{"safe.example": {"198.51.100.1", "::"}}, "198.51.100.1", "2001:db8::1"},
 		{"a moved IPv4 address, the IPv6 one given up", ssUpstream{"safe.example": {"198.51.100.9"}}, "198.51.100.9", ""},
 	} {
 		s.refresh(t.Context(), []string{"safe.example"}, step.upstream.ask)
