@@ -148,6 +148,20 @@ def _install_govulncheck(root: Path) -> None:
     go_bin = root / "go" / "bin"
     env = {**os.environ, **environment(root), "GOBIN": str(go_bin)}
     try:
+        # The scanner runs here: a caller's cross-build target (GOOS/GOARCH, exported or in its go env file) would make
+        # go refuse the install ("cannot install cross-compiled binaries when GOBIN is set").
+        host = subprocess.run(
+            [str(go_bin / "go"), "env", "GOHOSTOS", "GOHOSTARCH"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        goos, goarch = (host.stdout.split() + ["", ""])[:2]
+        if host.returncode != 0 or not goos or not goarch:
+            raise ToolchainError(f"`go env GOHOSTOS GOHOSTARCH` failed: {host.stdout!r} {host.stderr!r}")
+        env.update(GOOS=goos, GOARCH=goarch)
         built = subprocess.run(
             [str(go_bin / "go"), "install", f"{GOVULNCHECK}@{GOVULNCHECK_VERSION}"],
             env=env,

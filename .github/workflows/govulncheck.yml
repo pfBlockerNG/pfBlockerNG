@@ -56,19 +56,22 @@ jobs:
           persist-credentials: false
 
       - name: Scan the FreeBSD builds (red canary first)
-        # The canary leads (testing.md red canary): a module whose vulnerable call exists only in its
-        # FreeBSD build must make the same script exit 3 against the committed offline database, so a
-        # scan of the host's build, a crash or a missing scanner cannot pass for a working one.
+        # The canary leads (testing.md red canary): for each architecture, a module whose vulnerable call
+        # exists only in that FreeBSD build must make the same script exit 3 against the committed offline
+        # database, so a scan of the host's build, a crash or a missing scanner, on either architecture,
+        # cannot pass for a working one.
         env:
           SCAN: |
-            canary="$(mktemp -d)"
-            printf 'module canary\n\ngo 1.27.5\n' > "$canary/go.mod"
-            printf 'package main\n\nfunc main() { run() }\n' > "$canary/main.go"
-            printf '//go:build !freebsd\n\npackage main\n\nfunc run() {}\n' > "$canary/run_other.go"
-            printf '//go:build freebsd\n\npackage main\n\nimport "strings"\n\nfunc run() { println(strings.Repeat("x", 2)) }\n' > "$canary/run_freebsd.go"
-            (VULNDB="file://$PWD/tests/fixtures/govulndb-canary"; export VULNDB; root=$PWD; cd "$canary" && sh "$root/scripts/govulncheck-scan.sh") && canary_status=0 || canary_status=$?
-            rm -rf "$canary"
-            [ "$canary_status" -eq 3 ] || { echo "red canary failed: a module whose FreeBSD build calls a symbol the fixture database marks vulnerable left the scan with exit $canary_status, expected govulncheck's 3"; exit 1; }
+            for arch in amd64 arm64; do
+              canary="$(mktemp -d)"
+              printf 'module canary\n\ngo 1.27.5\n' > "$canary/go.mod"
+              printf 'package main\n\nfunc main() { run() }\n' > "$canary/main.go"
+              printf '//go:build !(freebsd && %s)\n\npackage main\n\nfunc run() {}\n' "$arch" > "$canary/run_other.go"
+              printf '//go:build freebsd && %s\n\npackage main\n\nimport "strings"\n\nfunc run() { println(strings.Repeat("x", 2)) }\n' "$arch" > "$canary/run_freebsd.go"
+              (VULNDB="file://$PWD/tests/fixtures/govulndb-canary"; export VULNDB; root=$PWD; cd "$canary" && sh "$root/scripts/govulncheck-scan.sh") && canary_status=0 || canary_status=$?
+              rm -rf "$canary"
+              [ "$canary_status" -eq 3 ] || { echo "red canary failed: a module whose FreeBSD $arch build calls a symbol the fixture database marks vulnerable left the scan with exit $canary_status, expected govulncheck's 3"; exit 1; }
+            done
             cd go && sh ../scripts/govulncheck-scan.sh
         run: bash -ec "$SCAN"
 
