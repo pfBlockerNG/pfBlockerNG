@@ -96,18 +96,21 @@
 		if (pfb_install_step_rerun()) {
 			return;
 		}
-		// issue #4454: 4.0's admin list scripts move into Core, once; a Core still starting is waited for, as for the Update
-		$pfb_resync_tick = static function (): void { usleep(PFB_RESYNC_START_TICK_US); };
+		// issue #5051: only an install or upgrade has just restarted Core, so only it waits for a Core still starting. At boot pfSense
+		// starts Core after this command, with platform_booting() already FALSE: a wait can only hold the boot open, and pfSense Plus
+		// goes back to the previous boot environment when the firewall reboots before its boot has ended.
+		$pfb_install = ($pfb['hook_lifecycle'] ?? '') === 'install';
+		$pfb_resync_tick = $pfb_install ? static function (): void { usleep(PFB_RESYNC_START_TICK_US); } : NULL;
+		// issue #4454: 4.0's admin list scripts move into Core, once
 		pfb_list_scripts_import('pfb_core_call', $pfb_resync_tick);
 		// issue #4365: lists that name the retired AWS shell pre-scripts move to their .star scripts first
-		pfb_list_scripts_star_retire('pfb_core_call', platform_booting() ? NULL : $pfb_resync_tick);
+		pfb_list_scripts_star_retire('pfb_core_call', $pfb_resync_tick);
 		if (platform_booting()) {
 			// #3977: the boot branch is Outpost work with no Update: it fetches and parses nothing
 			pfb_outpost_boot();
 		} else {
 			// #3977 (spec section 5): one Update through Core; after an install or upgrade it carries the lifecycle, so the hooks
 			// fire once in it with PFB_POST_INSTALL=1. A Core that does not start it leaves the change pending; no PHP pass runs.
-			$pfb_install = ($pfb['hook_lifecycle'] ?? '') === 'install';
 			// the install's feed-pass hold (pfblockerng_install.inc) would defer the Update's own Outpost apply
 			pfb_feed_pass_release();
 			$pfb_resync_error = pfb_resync_update_start('pfb_core_call', $pfb_resync_tick,

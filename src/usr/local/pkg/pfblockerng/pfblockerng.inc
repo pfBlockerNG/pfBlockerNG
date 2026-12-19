@@ -444,14 +444,14 @@ const PFB_RESYNC_START_TICK_US = 100000;
  * (pfb_pkg_operation(); '' for none), so the hooks fire once in that Update with PFB_POST_INSTALL=1 (the apply of a switched-off
  * package builds nothing and fires none, #4587). A Core that is not answering
  * yet, answers `unavailable` (starting) or `conflict` (its own due Update runs) is asked again, $sleep apart, up to
- * PFB_RESYNC_START_TRIES times: never minutes, `pkg` waits on it. The change is marked pending first, so an admitted Update that
+ * PFB_RESYNC_START_TRIES times: never minutes, `pkg` waits on it. With $sleep NULL (no install, issue #5051) it is asked once. The change is marked pending first, so an admitted Update that
  * dies before its apply leaves it for the next one. NULL once Core started the Update; otherwise why not, as one line, and the
  * lifecycle, when there is one, is recorded for Core's next apply (pfb_resync_lifecycle_record()). No PHP pass applies the
  * change.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  */
-function pfb_resync_update_start(callable $call, callable $sleep, ?string $lifecycle, string $pkgOp): ?string {
+function pfb_resync_update_start(callable $call, ?callable $sleep, ?string $lifecycle, string $pkgOp): ?string {
 	// issue #4563: Core runs only an `apply` for a switched-off package; that apply settles the change marked pending here
 	$on = PfbConfig::read('gen/enable_cb') === PfbToggle::On;
 	$params = $on ? ['trigger' => 'manual', 'scope' => 'both', 'force' => 'none'] : ['trigger' => 'apply'];
@@ -474,7 +474,7 @@ function pfb_resync_update_start(callable $call, callable $sleep, ?string $lifec
 		}
 		// a Core that does not answer, is still starting or runs its own due Update first may take it on a later try
 		$transient = $answer['status'] === 0 || in_array($answer['body']['error']['code'] ?? NULL, ['conflict', 'unavailable'], TRUE);
-		if (!$transient || $try >= PFB_RESYNC_START_TRIES) {
+		if ($sleep === NULL || !$transient || $try >= PFB_RESYNC_START_TRIES) {
 			if ($lifecycle !== NULL) {
 				pfb_resync_lifecycle_record(array_intersect_key($params, ['lifecycle' => TRUE, 'pkgOp' => TRUE]));
 			}
