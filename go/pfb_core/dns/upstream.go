@@ -282,6 +282,7 @@ type tcpPool struct {
 	header []byte
 	mu     sync.Mutex
 	idle   []*tcpUpstream
+	closed bool
 }
 
 func (u *upstream) newPool(header []byte) *tcpPool { return &tcpPool{u: u, header: header} }
@@ -300,20 +301,24 @@ func (p *tcpPool) exchange(ctx context.Context, wire []byte) []byte {
 	reply := t.exchange(ctx, wire)
 	if t.conn != nil {
 		p.mu.Lock()
-		p.idle = append(p.idle, t)
-		p.mu.Unlock()
+		defer p.mu.Unlock()
+		if p.closed {
+			t.close()
+		} else {
+			p.idle = append(p.idle, t)
+		}
 	}
 	return reply
 }
 
-// close closes the idle connections; call it once no exchange is running.
+// close closes the idle connections. One that an exchange still uses, which the decider gave up on (issue #5031), is closed after it.
 func (p *tcpPool) close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, t := range p.idle {
 		t.close()
 	}
-	p.idle = nil
+	p.idle, p.closed = nil, true
 }
 
 var errMismatchedID = errors.New("upstream reply does not carry the query id")

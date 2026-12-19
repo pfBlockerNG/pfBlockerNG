@@ -326,8 +326,9 @@ func chaseId() uint16 {
 // time clients give up after (issue #5031). The wait given up on counts neither for nor against the server's health: other queries do.
 const safeSearchPatience = 1800 * time.Millisecond
 
-// patiently is fwd with safeSearchPatience for all its calls together: one not answered by then gets no reply. Its fwd goes on until the
-// gateway ends it, which it does before the client's query is over (gateway.resolve).
+// patiently is fwd with safeSearchPatience for all its calls together: one not answered by then gets no reply. Its fwd goes on, on a
+// goroutine nobody waits for, until it notices that the client's query is over (gateway.resolve cancels its context). wire stays its own:
+// no caller of Resolve writes to a query afterwards.
 func patiently(fwd forward) forward {
 	end := time.Now().Add(safeSearchPatience)
 	return func(wire []byte) []byte {

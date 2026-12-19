@@ -300,8 +300,6 @@ func (g *gateway) installRouter(c *forward.Config, notify func(string)) {
 // resolve asks the decider and serves its FORWARDs through fwd. nil means the decider dropped the query; a query whose
 // 2 x timeout + grace has run out by the time the decider returns gets SERVFAIL built here.
 func (g *gateway) resolve(ctx context.Context, client, listener netip.Addr, transport clientTransport, wire []byte, fwd forwarder) []byte {
-	var forwards sync.WaitGroup
-	defer forwards.Wait() // after cancel, which ends one the decider gave up on: what it uses is closed once the query is over
 	ctx, cancel := context.WithTimeout(ctx, 2*g.timeout+g.grace)
 	defer cancel()
 	listener = listener.Unmap().WithZone("")
@@ -312,11 +310,7 @@ func (g *gateway) resolve(ctx context.Context, client, listener netip.Addr, tran
 			label = (*table)[listener]
 		}
 	}
-	answer := g.decideSafely(wire, addrKey(client).String(), func(w []byte) []byte {
-		forwards.Add(1)
-		defer forwards.Done()
-		return fwd(ctx, w)
-	}, transportNames[transport], local, label)
+	answer := g.decideSafely(wire, addrKey(client).String(), func(w []byte) []byte { return fwd(ctx, w) }, transportNames[transport], local, label)
 	if answer == nil { // a DROP stays no reply, however late
 		return nil
 	}
