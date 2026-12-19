@@ -54,7 +54,7 @@ behind `^`; the per-match timer below logs a slow one), and it refuses what it d
 backreferences, atomic groups, conditionals, repeats over 1000). The DNSBL page checks its Regex
 List the same way before a save, through `pfb-core --check-regex`. (The Python-era admission gate,
 a construct allowlist and a static bound on backtracking steps, is retired: it guarded Python's
-backtracking `re`.) A rule over a cap on its own compiled program is not served, and a feed download of too many regex rules, or of too many instructions in them, is refused (see the amendments of 2026-12-13 and 2026-12-18 below); each list (including the Regex List) writes at most 20 per-rule
+backtracking `re`.) A rule over a cap on its own compiled program is not served, and a feed download of too many regex rules, or of too many instructions in them, is refused (see the amendments of 2026-12-13, 2026-12-18 and 2026-12-19 below); each list (including the Regex List) writes at most 20 per-rule
 refusal lines plus one summary line. User regex (the Regex List and the
 Custom_List `/re/` and `@@/re/` rows) live in their own containers (`userRegexDB` /
 `userAllowRegexDB`, apart from the feed ones) and every scan visits them first. The opt-in
@@ -105,18 +105,19 @@ instructions (`REGEX_FEED_WARN_INSTS`), not 50,000; the 1,000-rule warning and t
 real feed measured holds 1,944 instructions: the warning sits at about 5 times it and the ceiling at about 26 times.
 
 **Amendment 2026-12-19 (owner decisions of 2026-12-19).** One cap is added before parsing and two are lowered, all three
-sized from the regex rules RE2 accepts in the catalog's feeds and the common ad-block lists (444 rules). (1) A pattern of
-more than 1,024 bytes (`REGEX_MAX_PATTERN_BYTES`) is refused for its size, at build, at Core's load and by the save check,
-before anything else reads it (after the opt-in 200-character cap, `REGEX_STATIC_LEN_CAP`, when that is on), and the
-syntax-only check skips it, as it does a rule over the other caps checked before parsing. The parse of a rule costs time in
-its length whatever it compiles to, and more than linearly for some constructs. The longest rule measured is 268 bytes (the
-longest of any kind, 14,021, is a lookahead RE2 refuses). (2) A rule of more than 4 `\p`/`\P` escapes
-(`REGEX_MAX_CLASS_ESCAPES`) is refused unparsed: a large Unicode table costs up to about a fifth of a millisecond to parse,
-and no rule measured holds one. (3) A rule whose ranges and classes walk more than 2,048 runes to case-fold
-(`REGEX_MAX_RANGE_WIDTH`) is refused unparsed: a rune that folds costs several times one that does not, and the widest rule
-measured walks 468. Each cap is about four times what the rules measured need. Within these caps a literal outside a class
-costs little to parse, so it counts nothing toward the range width. Measured on a review worker, a feed at the caps on its
-rules and instructions loads in at most about 10 s, whatever its rules hold, and in about 1 s when every rule is an
+sized from the regex rules RE2 accepts in the catalog's feeds and the common ad-block lists (444 rules). (1) A pattern
+of more than 1,024 bytes (`REGEX_MAX_PATTERN_BYTES`) is refused for its size, at build, at Core's load and by the save
+check, before anything else reads it (after the opt-in 200-character cap, `REGEX_STATIC_LEN_CAP`, when that is on), and
+the syntax-only check skips it, as it does a rule over the other caps checked before parsing. The parse of a rule costs
+time in its length whatever it compiles to, and more than linearly for some constructs. The longest rule measured is 268
+bytes (the longest of any kind, 14,021, is a lookahead RE2 refuses). (2) A rule of more than 4 `\p`/`\P` escapes
+(`REGEX_MAX_CLASS_ESCAPES`) is refused unparsed: a large Unicode table costs up to about a fifth of a millisecond to
+parse, and no rule measured holds one. (3) A rule whose ranges and classes walk more than 2,048 runes to case-fold
+(`REGEX_MAX_RANGE_WIDTH`) is refused unparsed: a rune that folds costs several times one that does not, and the widest
+rule measured walks 468. The length and width caps are about four times what the rules measured need; the escape cap is
+4, where no rule measured uses any. Within these caps a literal outside a class costs little to parse, so it counts
+nothing toward the range width. Measured on a review worker, a feed at the caps on its rules and instructions, whatever
+its rules hold, takes at most about 10 s at Core's load of its served rules, and about 1 s when every rule is an
 alternation of 1,024 bytes.
 
 Current caps on each regex rule (2026-12-19), superseding the figures in the amendments above: 1,024 bytes, 4 `\p`/`\P`
