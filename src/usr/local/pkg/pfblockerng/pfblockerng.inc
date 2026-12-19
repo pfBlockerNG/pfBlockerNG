@@ -16198,7 +16198,11 @@ function pfb_unbound_py_teardown_raw_set(): bool {
 			dirname($pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt') . '/.pfbtop1m_*',
 		) as $pattern) {
 			foreach (glob($pattern) ?: array() as $artifact) {
-				$ok = pfb_unbound_py_remove_raw_artifact($artifact) && $ok;
+				// A TOP1M stage or backup can hold archive member names such as '.*', which
+				// rmdir_recursive() would glob into the folder it sits in.
+				$ok = (is_dir($artifact) && !is_link($artifact)
+					? pfb_stage_publish_dir_remove($artifact)
+					: pfb_unbound_py_remove_raw_artifact($artifact)) && $ok;
 			}
 		}
 		return $ok;
@@ -23393,7 +23397,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					if (is_file($top1m_base_path)) {
 						$top1m_base_copy = "{$top1m_base_backup}/" . basename($top1m_base_path);
 						if (!@copy($top1m_base_path, $top1m_base_copy)) {
-							rmdir_recursive($top1m_base_backup);
+							pfb_stage_publish_dir_remove($top1m_base_backup);
 							unlink_if_exists($file_download);
 							unlink_if_exists($top1m_stage);
 							return PfbDownloadResult::failure();
@@ -23403,14 +23407,14 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 				}
 				$top1m_active_backup = @tempnam(dirname($head_download), '.pfbtop1m_active_');
 				if ($top1m_active_backup === FALSE || !@unlink($top1m_active_backup)) {
-					rmdir_recursive($top1m_base_backup);
+					pfb_stage_publish_dir_remove($top1m_base_backup);
 					unlink_if_exists($file_download);
 					unlink_if_exists($top1m_stage);
 					return PfbDownloadResult::failure();
 				}
 				$top1m_had_active = file_exists($head_download) || is_link($head_download);
 				if ($top1m_had_active && !@rename($head_download, $top1m_active_backup)) {
-					rmdir_recursive($top1m_base_backup);
+					pfb_stage_publish_dir_remove($top1m_base_backup);
 					unlink_if_exists($file_download);
 					unlink_if_exists($top1m_stage);
 					return PfbDownloadResult::failure();
@@ -23419,7 +23423,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					if ($top1m_had_active) {
 						@rename($top1m_active_backup, $head_download);
 					}
-					rmdir_recursive($top1m_base_backup);
+					pfb_stage_publish_dir_remove($top1m_base_backup);
 					unlink_if_exists($file_download);
 					unlink_if_exists($top1m_stage);
 					return PfbDownloadResult::failure();
@@ -23436,14 +23440,14 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 							@unlink($top1m_base_path);
 						}
 					}
-					rmdir_recursive($top1m_base_backup);
+					pfb_stage_publish_dir_remove($top1m_base_backup);
 					unlink_if_exists($file_download);
 					return PfbDownloadResult::failure();
 				}
 				if ($top1m_had_active) {
-					is_dir($top1m_active_backup) ? rmdir_recursive($top1m_active_backup) : unlink_if_exists($top1m_active_backup);
+					is_dir($top1m_active_backup) && !is_link($top1m_active_backup) ? pfb_stage_publish_dir_remove($top1m_active_backup) : unlink_if_exists($top1m_active_backup);
 				}
-				rmdir_recursive($top1m_base_backup);
+				pfb_stage_publish_dir_remove($top1m_base_backup);
 				unlink_if_exists($file_download);
 				touch("{$pfb['dbdir']}/top-1m.update");
 				return PfbDownloadResult::success();
@@ -23641,6 +23645,9 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					unlink_if_exists($file_download);
 					return PfbDownloadResult::failure();
 				}
+				// The stage, the published folder and its backup hold the archive's member names, so they
+				// are removed without glob(): pfSense's rmdir_recursive() would read a folder named '.*'
+				// as a pattern that also matches '..', the database folder.
 				$top1m_stage = @tempnam(dirname($head_download), '.pfbtop1m_');
 				if ($top1m_stage === FALSE || !@unlink($top1m_stage) || !@mkdir($top1m_stage, 0700)) {
 					unlink_if_exists($file_download);
@@ -23652,7 +23659,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 				exec(pfb_extract_cmd("{$tar_bin} -xf {$file_dwn_esc}{$strip} " . PFB_TAR_EXTRACT_FLAGS . " -C {$header_esc} >/dev/null 2>&1"), $output, $retval);
 				if (!pfb_download_extraction_succeeded($retval)) {
 					pfb_logger("\n[pfb_download] {$type} zip extraction failed (tar exit {$retval})" . pfb_extract_cap_note($retval), 2);
-					rmdir_recursive($top1m_stage);
+					pfb_stage_publish_dir_remove($top1m_stage);
 					unlink_if_exists($file_download);
 					return PfbDownloadResult::failure();
 				}
@@ -23670,7 +23677,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					}
 				}
 				if ($top1m_staged_link || ($top1m_target_dir && count($top1m_staged_files) === 0) || (!$top1m_target_dir && count($top1m_staged_files) !== 1)) {
-					rmdir_recursive($top1m_stage);
+					pfb_stage_publish_dir_remove($top1m_stage);
 					unlink_if_exists($file_download);
 					return PfbDownloadResult::failure();
 				}
@@ -23681,20 +23688,20 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 						'pfb_download'
 					);
 					if ($top1m_inner_type === 'text/html') {
-						rmdir_recursive($top1m_stage);
+						pfb_stage_publish_dir_remove($top1m_stage);
 						unlink_if_exists($file_download);
 						return PfbDownloadResult::failure();
 					}
 					if (!pfb_top1m_candidate_valid($top1m_staged_files[0], $top1m_provider)) {
 						pfb_validate_log($header, 'top1m', 'semantic_invalid', basename($top1m_staged_files[0]));
-						rmdir_recursive($top1m_stage);
+						pfb_stage_publish_dir_remove($top1m_stage);
 						unlink_if_exists($file_download);
 						return PfbDownloadResult::failure();
 					}
 				}
 				$top1m_base_backup = @tempnam(dirname($file_dwn), '.pfbtop1m_base_');
 				if ($top1m_base_backup === FALSE || !@unlink($top1m_base_backup) || !@mkdir($top1m_base_backup, 0700)) {
-					rmdir_recursive($top1m_stage);
+					pfb_stage_publish_dir_remove($top1m_stage);
 					unlink_if_exists($file_download);
 					return PfbDownloadResult::failure();
 				}
@@ -23703,8 +23710,8 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					if (is_file($top1m_base_path)) {
 						$top1m_base_copy = "{$top1m_base_backup}/" . basename($top1m_base_path);
 						if (!@copy($top1m_base_path, $top1m_base_copy)) {
-							rmdir_recursive($top1m_base_backup);
-							rmdir_recursive($top1m_stage);
+							pfb_stage_publish_dir_remove($top1m_base_backup);
+							pfb_stage_publish_dir_remove($top1m_stage);
 							unlink_if_exists($file_download);
 							return PfbDownloadResult::failure();
 						}
@@ -23713,15 +23720,15 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 				}
 				$top1m_active_backup = @tempnam(dirname($head_download), '.pfbtop1m_active_');
 				if ($top1m_active_backup === FALSE || !@unlink($top1m_active_backup)) {
-					rmdir_recursive($top1m_base_backup);
-					rmdir_recursive($top1m_stage);
+					pfb_stage_publish_dir_remove($top1m_base_backup);
+					pfb_stage_publish_dir_remove($top1m_stage);
 					unlink_if_exists($file_download);
 					return PfbDownloadResult::failure();
 				}
 				$top1m_had_active = file_exists($head_download) || is_link($head_download);
 				if ($top1m_had_active && !@rename($head_download, $top1m_active_backup)) {
-					rmdir_recursive($top1m_base_backup);
-					rmdir_recursive($top1m_stage);
+					pfb_stage_publish_dir_remove($top1m_base_backup);
+					pfb_stage_publish_dir_remove($top1m_stage);
 					unlink_if_exists($file_download);
 					return PfbDownloadResult::failure();
 				}
@@ -23732,16 +23739,16 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					if ($top1m_had_active) {
 						@rename($top1m_active_backup, $head_download);
 					}
-					rmdir_recursive($top1m_stage);
-					rmdir_recursive($top1m_base_backup);
+					pfb_stage_publish_dir_remove($top1m_stage);
+					pfb_stage_publish_dir_remove($top1m_base_backup);
 					unlink_if_exists($file_download);
 					return PfbDownloadResult::failure();
 				}
 				if (!$top1m_target_dir) {
-					rmdir_recursive($top1m_stage);
+					pfb_stage_publish_dir_remove($top1m_stage);
 				}
 				if (!pfb_top1m_persist_baseline($file_dwn, $file_download)) {
-					is_dir($head_download) ? rmdir_recursive($head_download) : unlink_if_exists($head_download);
+					is_dir($head_download) ? pfb_stage_publish_dir_remove($head_download) : unlink_if_exists($head_download);
 					if ($top1m_had_active) {
 						@rename($top1m_active_backup, $head_download);
 					}
@@ -23752,14 +23759,14 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 							@unlink($top1m_base_path);
 						}
 					}
-					rmdir_recursive($top1m_base_backup);
+					pfb_stage_publish_dir_remove($top1m_base_backup);
 					unlink_if_exists($file_download);
 					return PfbDownloadResult::failure();
 				}
 				if ($top1m_had_active) {
-					is_dir($top1m_active_backup) ? rmdir_recursive($top1m_active_backup) : unlink_if_exists($top1m_active_backup);
+					is_dir($top1m_active_backup) && !is_link($top1m_active_backup) ? pfb_stage_publish_dir_remove($top1m_active_backup) : unlink_if_exists($top1m_active_backup);
 				}
-				rmdir_recursive($top1m_base_backup);
+				pfb_stage_publish_dir_remove($top1m_base_backup);
 				unlink_if_exists($file_download);
 				touch("{$pfb['dbdir']}/top-1m.update");
 				return PfbDownloadResult::success();
@@ -23956,7 +23963,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					if (is_file($top1m_base_path)) {
 						$top1m_base_copy = "{$top1m_base_backup}/" . basename($top1m_base_path);
 						if (!@copy($top1m_base_path, $top1m_base_copy)) {
-							rmdir_recursive($top1m_base_backup);
+							pfb_stage_publish_dir_remove($top1m_base_backup);
 							unlink_if_exists($file_download);
 							unlink_if_exists($top1m_stage);
 							return PfbDownloadResult::failure();
@@ -23966,14 +23973,14 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 				}
 				$top1m_active_backup = @tempnam(dirname($head_download), '.pfbtop1m_active_');
 				if ($top1m_active_backup === FALSE || !@unlink($top1m_active_backup)) {
-					rmdir_recursive($top1m_base_backup);
+					pfb_stage_publish_dir_remove($top1m_base_backup);
 					unlink_if_exists($file_download);
 					unlink_if_exists($top1m_stage);
 					return PfbDownloadResult::failure();
 				}
 				$top1m_had_active = file_exists($head_download) || is_link($head_download);
 				if ($top1m_had_active && !@rename($head_download, $top1m_active_backup)) {
-					rmdir_recursive($top1m_base_backup);
+					pfb_stage_publish_dir_remove($top1m_base_backup);
 					unlink_if_exists($file_download);
 					unlink_if_exists($top1m_stage);
 					return PfbDownloadResult::failure();
@@ -23982,7 +23989,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					if ($top1m_had_active) {
 						@rename($top1m_active_backup, $head_download);
 					}
-					rmdir_recursive($top1m_base_backup);
+					pfb_stage_publish_dir_remove($top1m_base_backup);
 					unlink_if_exists($file_download);
 					unlink_if_exists($top1m_stage);
 					return PfbDownloadResult::failure();
@@ -23999,14 +24006,14 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 							@unlink($top1m_base_path);
 						}
 					}
-					rmdir_recursive($top1m_base_backup);
+					pfb_stage_publish_dir_remove($top1m_base_backup);
 					unlink_if_exists($file_download);
 					return PfbDownloadResult::failure();
 				}
 				if ($top1m_had_active) {
-					is_dir($top1m_active_backup) ? rmdir_recursive($top1m_active_backup) : unlink_if_exists($top1m_active_backup);
+					is_dir($top1m_active_backup) && !is_link($top1m_active_backup) ? pfb_stage_publish_dir_remove($top1m_active_backup) : unlink_if_exists($top1m_active_backup);
 				}
-				rmdir_recursive($top1m_base_backup);
+				pfb_stage_publish_dir_remove($top1m_base_backup);
 				unlink_if_exists($file_download);
 				touch("{$pfb['dbdir']}/top-1m.update");
 				return PfbDownloadResult::success();
