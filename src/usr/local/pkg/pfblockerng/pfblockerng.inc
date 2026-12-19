@@ -416,6 +416,20 @@ define('PFB_ABP_REGEX_IP4_MAX_EXPANSIONS', 1000);
 // writer hitting the ceiling above produces.
 define('PFB_EXTRACT_SIGXFSZ_EXIT', 153);
 
+// Wall-clock limit, in seconds, on one archive command: the structural probe, a member
+// listing or an extraction. UT1, the largest archive, needs under 10 s per step on a
+// CPU twenty times slower than a desktop, so an expiry means the input is not a usable archive.
+if (!defined('PFB_ARCHIVE_TIMEOUT')) {
+	define('PFB_ARCHIVE_TIMEOUT', 300);
+}
+
+// Bytes the regular members of one archive may declare in total before a disk-writing
+// extraction refuses it: the per-file ceiling's 2 GiB, applied to the whole archive.
+// UT1, the largest archive, declares about 152 MB.
+if (!defined('PFB_ARCHIVE_MAX_BYTES')) {
+	define('PFB_ARCHIVE_MAX_BYTES', PFB_EXTRACT_MAX_BLOCKS * 512);
+}
+
 // issue #2659: extraction runs as root, and a disk-writing tar restores whatever
 // the archive asks for. These trees are staging directories -- scraped for tokens,
 // then deleted or swapped into place -- so the archive's owner, extended
@@ -1285,12 +1299,254 @@ function pfb_validate_archive(string $file, string $canonical_type, ?callable $r
 	$argv[] = $file;    // file appended here, escaped in the runner
 	if ($runner === NULL) {
 		$runner = function (array $a): int {
-			$cmd = implode(' ', array_map('escapeshellarg', $a));
-			exec($cmd . ' >/dev/null 2>&1', $out, $rv);
-			return (int) $rv;
+			$out = array();
+			return pfb_archive_exec(implode(' ', array_map('escapeshellarg', $a)) . ' >/dev/null 2>&1',
+			    'structural probe', $out);
 		};
 	}
-	return $runner($argv) === 0;
+	if ($runner($argv) !== 0) {
+		return FALSE;
+	}
+	// libarchive's unzip passes a ZIP whose entries share one body, and
+	// bsdtar then writes every entry; Info-ZIP refuses it. The layout is checked here
+	// so both platforms refuse it.
+	if ($canonical_type === 'application/zip') {
+		$refusal = pfb_zip_layout_refusal($file);
+		if ($refusal !== NULL) {
+			pfb_logger("\n[pfb_download] zip layout refused: {$refusal}", 2);
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+
+// Maximum central-directory size pfb_zip_layout_refusal() reads into memory: an
+// honest feed's directory is a few KiB, and 65535 entries need under 16 MiB.
+const PFB_ZIP_MAX_CD_BYTES = 16777216;
+
+/*
+ * Why the ZIP at $file is refused on its layout, or NULL
+ * when every entry's local header and data occupy their own bytes before the central
+ * directory. Entries that share bytes are the overlapping-ZIP construction: a download
+ * of kilobytes that extracts to every entry's full size.
+ *
+ * Offsets are corrected by how far the central directory actually sits from where the
+ * end record says it does, as libarchive and Info-ZIP both do, so a ZIP behind leading
+ * bytes still passes. Sizes and offsets in ZIP64 extra fields are read. A layout that
+ * cannot be read is refused: a ZIP this check cannot follow is not published.
+ */
+function pfb_zip_layout_refusal(string $file): ?string {
+	$size = @filesize($file);
+	$fh = @fopen($file, 'rb');
+	if (!is_int($size) || $size < 22 || $fh === FALSE) {
+		if ($fh !== FALSE) {
+			fclose($fh);
+		}
+		return 'zip layout unreadable';
+	}
+	try {
+		return pfb_zip_layout_check($fh, $size);
+	} finally {
+		fclose($fh);
+	}
+}
+
+/**
+ * $length bytes at $offset of $fh, or NULL on a short read.
+ *
+ * @param resource $fh
+ */
+function pfb_zip_read_at($fh, int $offset, int $length): ?string {
+	if ($offset < 0 || $length < 0 || fseek($fh, $offset) !== 0) {
+		return NULL;
+	}
+	$bytes = $length === 0 ? '' : fread($fh, $length);
+	return is_string($bytes) && strlen($bytes) === $length ? $bytes : NULL;
+}
+
+/**
+ * The layout verdict pfb_zip_layout_refusal() returns, for the open ZIP $fh of $size bytes.
+ *
+ * @param resource $fh
+ */
+function pfb_zip_layout_check($fh, int $size): ?string {
+	$unreadable = 'zip layout unreadable';
+	$tail_len = min($size, 65557);
+	$tail = pfb_zip_read_at($fh, $size - $tail_len, $tail_len);
+	// The end record is the last signature whose record and comment fit in the file with
+	// only zero padding after them (a streamed libarchive write pads to its block size).
+	// A comment may itself hold the signature, so a later match that fails this is skipped.
+	$eocd_pos = FALSE;
+	$last_start = $tail_len - 22;
+	while ($tail !== NULL && $last_start >= 0) {
+		$at = strrpos(substr($tail, 0, $last_start + 4), "PK\x05\x06");
+		if ($at === FALSE) {
+			break;
+		}
+		$record_end = $at + 22 + unpack('v', substr($tail, $at + 20, 2))[1];
+		if ($record_end <= $tail_len && trim(substr($tail, $record_end), "\0") === '') {
+			$eocd_pos = $at;
+			break;
+		}
+		$last_start = $at - 1;
+	}
+	if ($eocd_pos === FALSE) {
+		return $unreadable;
+	}
+	$eocd_at = $size - $tail_len + $eocd_pos;
+	$eocd = unpack('ventries/Vcd_size/Vcd_offset', substr($tail, $eocd_pos + 10, 10));
+	$cd_end = $eocd_at;
+	// ZIP64: a 20-byte locator just before the end record points at the ZIP64 end
+	// record, whose values are the authoritative ones. A writer may add both while the
+	// classic values still fit (libarchive does), so the locator decides, not 0xFFFF.
+	$locator = $eocd_at >= 20 ? pfb_zip_read_at($fh, $eocd_at - 20, 20) : NULL;
+	if ($locator !== NULL && str_starts_with($locator, "PK\x06\x07")) {
+		$record_offset = unpack('P', substr($locator, 8, 8))[1];
+		// Where the locator says, or -- behind leading bytes the offsets do not count --
+		// directly before the locator, the place of a record with no extensible data.
+		$record_at = NULL;
+		foreach (array($record_offset, $eocd_at - 20 - 56) as $candidate) {
+			$probe = $candidate >= 0 && $candidate < $eocd_at - 20 ? pfb_zip_read_at($fh, $candidate, 56) : NULL;
+			if ($probe !== NULL && str_starts_with($probe, "PK\x06\x06")) {
+				$record_at = $candidate;
+				break;
+			}
+		}
+		if ($record_at === NULL) {
+			return $unreadable;
+		}
+		$cd_end = $record_at;
+		$eocd = unpack('Pentries/Pcd_size/Pcd_offset', substr($probe, 32, 24));
+	} elseif ($eocd['entries'] === 0xFFFF || $eocd['cd_size'] === 0xFFFFFFFF || $eocd['cd_offset'] === 0xFFFFFFFF) {
+		return $unreadable;
+	}
+	$entries = (int) $eocd['entries'];
+	$cd_size = (int) $eocd['cd_size'];
+	$cd_at = $cd_end - $cd_size;
+	$shift = $cd_at - (int) $eocd['cd_offset'];
+	if ($entries < 0 || $cd_size < 0 || $cd_size > PFB_ZIP_MAX_CD_BYTES || $cd_at < 0 || $shift < 0) {
+		return $unreadable;
+	}
+	$cd = pfb_zip_read_at($fh, $cd_at, $cd_size);
+	if ($cd === NULL) {
+		return $unreadable;
+	}
+
+	$spans = array();
+	$pos = 0;
+	for ($i = 0; $i < $entries; $i++) {
+		if ($pos + 46 > $cd_size || substr($cd, $pos, 4) !== "PK\x01\x02") {
+			return $unreadable;
+		}
+		$rec = unpack('Vcsize/Vusize/vname_len/vextra_len/vcomment_len', substr($cd, $pos + 20, 14));
+		$rec += unpack('Voffset', substr($cd, $pos + 42, 4));
+		$extra = substr($cd, $pos + 46 + $rec['name_len'], $rec['extra_len']);
+		$pos += 46 + $rec['name_len'] + $rec['extra_len'] + $rec['comment_len'];
+		if ($pos > $cd_size) {
+			return $unreadable;
+		}
+		$csize = $rec['csize'];
+		$offset = $rec['offset'];
+		if ($rec['usize'] === 0xFFFFFFFF || $csize === 0xFFFFFFFF || $offset === 0xFFFFFFFF) {
+			$zip64 = pfb_zip64_extra($extra);
+			if ($zip64 === NULL) {
+				return $unreadable;
+			}
+			// The ZIP64 field holds, in this order, only the values that overflowed.
+			$k = $rec['usize'] === 0xFFFFFFFF ? 1 : 0;
+			if ($csize === 0xFFFFFFFF) {
+				$csize = $zip64[$k++] ?? -1;
+			}
+			if ($offset === 0xFFFFFFFF) {
+				$offset = $zip64[$k] ?? -1;
+			}
+		}
+		$start = $offset + $shift;
+		$local = pfb_zip_read_at($fh, $start, 30);
+		if ($csize < 0 || $offset < 0 || $local === NULL || !str_starts_with($local, "PK\x03\x04")) {
+			return $unreadable;
+		}
+		$lens = unpack('vname_len/vextra_len', substr($local, 26, 4));
+		$end = $start + 30 + $lens['name_len'] + $lens['extra_len'] + $csize;
+		if ($end > $cd_at) {
+			return 'zip entries overlap the central directory';
+		}
+		$spans[] = array($start, $end);
+	}
+
+	usort($spans, static fn(array $a, array $b): int => $a[0] <=> $b[0]);
+	$previous_end = 0;
+	foreach ($spans as [$start, $end]) {
+		if ($start < $previous_end) {
+			return 'zip entries overlap';
+		}
+		$previous_end = $end;
+	}
+	return NULL;
+}
+
+/**
+ * The 64-bit values of the ZIP64 extended-information field (header 0x0001) in $extra,
+ * or NULL when there is none or a value does not fit PHP's integer.
+ *
+ * @return list<int>|null
+ */
+function pfb_zip64_extra(string $extra): ?array {
+	$pos = 0;
+	$len = strlen($extra);
+	while ($pos + 4 <= $len) {
+		$field = unpack('vid/vsize', substr($extra, $pos, 4));
+		$pos += 4;
+		if ($field['id'] === 0x0001) {
+			$values = array();
+			for ($at = $pos; $at + 8 <= $pos + $field['size'] && $at + 8 <= $len; $at += 8) {
+				$value = unpack('P', substr($extra, $at, 8))[1];
+				if ($value < 0) {
+					return NULL;
+				}
+				$values[] = $value;
+			}
+			return $values;
+		}
+		$pos += $field['size'];
+	}
+	return NULL;
+}
+
+/*
+ * Wrap one archive command in the archive time limit. timeout(1) stays in its DEFAULT
+ * (reaper) mode: a probe, lister or extraction pipeline is transient, so an expiry must
+ * kill the whole tree (docs/misc/external-process-waits.md). SIGTERM first, SIGKILL after
+ * PFB_HOOK_KILL_GRACE. $cmd arrives complete, redirections and pipes included, and runs
+ * under /bin/sh -c so the limit covers every stage. $pfb['timeout'] is the established
+ * off-appliance injection point.
+ */
+function pfb_archive_bound_cmd(string $cmd): string {
+	global $pfb;
+
+	$timeout_esc = escapeshellarg($pfb['timeout'] ?? '/usr/bin/timeout');
+
+	return "{$timeout_esc} -s TERM -k " . PFB_HOOK_KILL_GRACE . ' ' . max(1, (int) PFB_ARCHIVE_TIMEOUT) .
+		' /bin/sh -c ' . escapeshellarg($cmd);
+}
+
+/*
+ * Run one bounded archive command that writes nothing (a probe or a listing) and return
+ * its exit status, -1 when it never launched. An expiry (124) is logged with $what, so it
+ * is never read as an ordinary refusal.
+ *
+ * @param list<string> $output
+ */
+function pfb_archive_exec(string $cmd, string $what, array &$output): int {
+	$status = 0;
+	if (exec(pfb_archive_bound_cmd($cmd), $output, $status) === FALSE && $status === 0) {
+		$status = -1;
+	}
+	if ($status === 124) {
+		pfb_logger("\n[pfb_download] archive {$what} timed out after " . max(1, (int) PFB_ARCHIVE_TIMEOUT) .
+		    's and was killed', 2);
+	}
+	return $status;
 }
 
 // ADR-45: seamed recovery helper for application/octet-stream (or empty) MIME.
@@ -1367,14 +1623,68 @@ function pfb_archive_member_names(string $file, string $canonical_type): ?array 
 		? '/usr/bin/unzip -Z1 '
 		: escapeshellcmd($tar_bin) . ' -tf ';
 	$output = array();
-	$retval = 1;
-	exec($lister . escapeshellarg($file) . ' 2>/dev/null', $output, $retval);
+	$retval = pfb_archive_exec($lister . escapeshellarg($file) . ' 2>/dev/null', 'member listing', $output);
 	if ($retval != 0) {
 		return NULL;
 	}
 	return array_values(array_filter($output, static function (string $line): bool {
 		return $line !== '';
 	}));
+}
+
+// The total size the regular members of an archive declare, from a bounded verbose
+// listing (libarchive reads tar, its compressed forms and zip alike), or NULL when the
+// listing fails. A sparse member counts at its logical size, which is what extraction
+// writes. Field 5 of `tar -tv --numeric-owner` is the size; links declare none.
+function pfb_archive_declared_bytes(string $file): ?int {
+	global $pfb;
+
+	$output = array();
+	$cmd = escapeshellarg($pfb['tar'] ?? '/usr/bin/tar') . ' -tvf ' . escapeshellarg($file) . ' --numeric-owner 2>/dev/null';
+	if (pfb_archive_exec($cmd, 'size listing', $output) !== 0) {
+		return NULL;
+	}
+	$total = 0;
+	foreach ($output as $line) {
+		if (!str_starts_with($line, '-')) {
+			continue;
+		}
+		$fields = preg_split('/\s+/', $line, 6);
+		if ($fields === FALSE || count($fields) < 6 || !ctype_digit($fields[4])) {
+			return NULL;
+		}
+		$total += (int) $fields[4];
+	}
+	return $total;
+}
+
+/*
+ * The budget check every disk-writing extraction runs before it extracts.
+ * NULL when the archive at $file is inside the budget; otherwise the refusal is logged
+ * as a size refusal, the download is removed, and the failure to return is handed back.
+ */
+function pfb_archive_budget_gate(string $header, string $file): ?PfbDownloadResult {
+	$refusal = pfb_archive_budget_refusal($file);
+	if ($refusal === NULL) {
+		return NULL;
+	}
+	pfb_validate_log($header, 'size', 'archive_over_budget', $refusal);
+	unlink_if_exists($file);
+	return PfbDownloadResult::failure();
+}
+
+// Why a disk-writing extraction must refuse the archive at $file on size, or NULL when
+// its regular members declare no more than PFB_ARCHIVE_MAX_BYTES in total. An archive
+// whose sizes cannot be read is refused: the budget is checked before anything is
+// written. A member that understates its size still meets the per-file ceiling.
+function pfb_archive_budget_refusal(string $file): ?string {
+	$declared = pfb_archive_declared_bytes($file);
+	if ($declared === NULL) {
+		return 'member sizes unreadable';
+	}
+	return $declared > PFB_ARCHIVE_MAX_BYTES
+		? "declared {$declared} bytes, budget " . PFB_ARCHIVE_MAX_BYTES . ' bytes'
+		: NULL;
 }
 
 // ADR-46: the first archive member name unsafe to extract to DISK, or NULL when all
@@ -8734,9 +9044,13 @@ function pfb_download_extraction_succeeded(int $retval): bool {
  * Known limit: RLIMIT_FSIZE bounds each file, not an archive's total output, so a
  * multi-member archive is bounded per member plus the free-space precheck. Member
  * counts are out of scope by the issue -- real feeds are multi-member.
+ *
+ * $bounded also puts the command under the archive time limit (pfb_archive_bound_cmd()).
+ * FALSE is for work that is not an archive command: the rsync transfer, which carries
+ * its own whole-transfer deadline, and the ET helper, which processes a text feed.
  */
-function pfb_extract_cmd(string $cmd, int $blocks = PFB_EXTRACT_MAX_BLOCKS): string {
-	return "ulimit -f {$blocks} || exit 1; {$cmd}";
+function pfb_extract_cmd(string $cmd, int $blocks = PFB_EXTRACT_MAX_BLOCKS, bool $bounded = TRUE): string {
+	return "ulimit -f {$blocks} || exit 1; " . ($bounded ? pfb_archive_bound_cmd($cmd) : $cmd);
 }
 
 /**
@@ -8745,6 +9059,9 @@ function pfb_extract_cmd(string $cmd, int $blocks = PFB_EXTRACT_MAX_BLOCKS): str
  * a bare exit code. Every other status keeps the caller's existing wording.
  */
 function pfb_extract_cap_note(int $retval): string {
+	if ($retval === 124) {
+		return ' -- extraction exceeded its time limit (' . max(1, (int) PFB_ARCHIVE_TIMEOUT) . 's)';
+	}
 	return $retval === PFB_EXTRACT_SIGXFSZ_EXIT
 		? ' -- output exceeded the extraction size ceiling'
 		: '';
@@ -8945,6 +9262,9 @@ function pfb_geoip_extract_tar_to_share(
 		unlink_if_exists($file_download);
 		return PfbDownloadResult::failure();
 	}
+	if (($budget_refused = pfb_archive_budget_gate($header, $file_download)) !== NULL) {
+		return $budget_refused;
+	}
 	$output = array();
 	$retval = pfb_download_initial_retval();
 	// issue #2668: the extraction runs in a staging directory and its members are
@@ -9079,7 +9399,39 @@ function pfb_stage_publish_dir_recover(string $directory): bool {
 			$success = FALSE;
 		}
 	}
+	// After the backups: a swap interrupted between its two renames is restored first,
+	// then the staged tree it never published is swept with the other leftovers.
+	pfb_stage_publish_dir_sweep($directory);
 	return $success;
+}
+
+/**
+ * Remove the `.pfbstagedir_*` entries a killed pass left in
+ * $directory. A failed extraction removes its own staging directory; a pass killed
+ * part-way does not, and nothing else ever did.
+ *
+ * Every caller publishes under the feed-pass lock, so no other publication is staging
+ * in $directory when this runs: every such entry is a leftover. A link is removed, never
+ * followed. Best effort: an entry that cannot be removed is logged and left for the next
+ * pass, and does not hold back the publication that found it.
+ */
+function pfb_stage_publish_dir_sweep(string $directory): void {
+	$entries = @scandir($directory);
+	if ($entries === FALSE) {
+		return;
+	}
+	foreach ($entries as $entry) {
+		if (!str_starts_with($entry, '.pfbstagedir_')) {
+			continue;
+		}
+		$leftover = "{$directory}/{$entry}";
+		$removed = is_dir($leftover) && !is_link($leftover)
+			? pfb_stage_publish_dir_remove($leftover)
+			: (@unlink($leftover) || !(file_exists($leftover) || is_link($leftover)));
+		if (!$removed) {
+			pfb_logger("\n[pfb_download] staging leftover could not be removed: " . pfb_sanitize_text($leftover), 2);
+		}
+	}
 }
 
 /**
@@ -9163,6 +9515,7 @@ function pfb_stage_publish_dir_merge(string $target, callable $extract, bool $fi
 	if (!is_dir($target) || is_link($target)) {
 		return FALSE;
 	}
+	pfb_stage_publish_dir_sweep($target);
 	$staged = @tempnam($target, '.pfbstagedir_');
 	if ($staged === FALSE) {
 		return FALSE;
@@ -23061,7 +23414,7 @@ function pfb_rsync_transfer_cmd(string $src, string $dst, int $blocks, int $budg
 	$dst_esc     = escapeshellarg($dst);
 
 	return pfb_extract_cmd("{$timeout_esc} -s TERM -k " . PFB_HOOK_KILL_GRACE . ' ' .
-		max(1, $budget) . " {$rsync_esc} --timeout=5 {$src_esc} {$dst_esc} 2>&1", $blocks);
+		max(1, $budget) . " {$rsync_esc} --timeout=5 {$src_esc} {$dst_esc} 2>&1", $blocks, FALSE);
 }
 
 
@@ -24207,6 +24560,9 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					unlink_if_exists($file_dwn);
 					return PfbDownloadResult::failure();
 				}
+				if (($budget_refused = pfb_archive_budget_gate($header, $file_dwn)) !== NULL) {
+					return $budget_refused;
+				}
 
 				// Extract Blacklist categories from sub-folders into a single folder structure
 				$cmd = "--include='*/domains' -s',.*/\\(.*\\)/\\(.*\\)/domains,{$filename}_\\1_\\2,' -s',.*/\\(.*\\)/domains,{$filename}_\\1,'";
@@ -24325,6 +24681,9 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 						unlink_if_exists($file_download);
 						return PfbDownloadResult::failure();
 					}
+					if (($budget_refused = pfb_archive_budget_gate($header, $file_download)) !== NULL) {
+						return $budget_refused;
+					}
 					// issue #2668: the extraction runs in a staging directory inside
 					// the target and its members are published only once tar reports
 					// success, so a failure part-way leaves the publication already
@@ -24373,6 +24732,9 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					}
 					unlink_if_exists($file_download);
 					return PfbDownloadResult::failure();
+				}
+				if (($budget_refused = pfb_archive_budget_gate($header, $file_download)) !== NULL) {
+					return $budget_refused;
 				}
 				$top1m_target_dir = is_dir($head_download);
 				if (!$top1m_target_dir && count($archive_members) !== 1) {
@@ -24523,7 +24885,10 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 	
 			global $pfb;
 			$tar_bin = escapeshellcmd($pfb['tar'] ?? '/usr/bin/tar');
-			$xlsxtest = exec("{$tar_bin} -tf {$file_dwn_esc}");
+			// The last member listed decides, as the bare `tar -tf` it replaces did; an
+			// unlistable or timed-out container is not a workbook.
+			$xlsx_names = pfb_archive_member_names($file_download, 'application/x-tar') ?? array();
+			$xlsxtest = (string) end($xlsx_names);
 			if (strpos($xlsxtest, '.xlsx') !== FALSE) {
 				// issue #2684: the helper unpacks the workbook into its OWN per-run temp
 				// directory (`mktemp -d "${TMPDIR:-/tmp}/pfb.XXXXXXXX"`), which the
@@ -24541,6 +24906,12 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					pfb_validate_log($header, 'size', 'staging_space_low', $xlsx_short);
 					unlink_if_exists($file_download);
 					return PfbDownloadResult::failure();
+				}
+				// The helper writes every top-level workbook in the
+				// container, each up to the per-file ceiling, so the container is held to
+				// the archive budget like every other disk-writing extraction.
+				if (($budget_refused = pfb_archive_budget_gate($header, $file_download)) !== NULL) {
+					return $budget_refused;
 				}
 				// issue #2666: the helper's exit status decides the ingest, which is what
 				// lets issue #2658's ceiling ride along. No unlink up front -- the
@@ -24654,6 +25025,9 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 						}
 						unlink_if_exists($file_download);
 						return PfbDownloadResult::failure();
+					}
+					if (($budget_refused = pfb_archive_budget_gate($header, $file_download)) !== NULL) {
+						return $budget_refused;
 					}
 					$top1m_stage = @tempnam(dirname($head_download), '.pfbtop1m_');
 					if ($top1m_stage === FALSE) {
@@ -24774,6 +25148,9 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 						unlink_if_exists($file_dwn);
 						return PfbDownloadResult::failure();
 					}
+					if (($budget_refused = pfb_archive_budget_gate($header, $file_dwn)) !== NULL) {
+						return $budget_refused;
+					}
 					$cmd = "--include='*/domains' -s',.*/\\(.*\\)/\\(.*\\)/domains,{$filename}_\\1_\\2,' -s',.*/\\(.*\\)/domains,{$filename}_\\1,'";
 					$retval = pfb_download_initial_retval();
 					if (!pfb_stage_publish_dir("{$pfb['dbdir']}/{$filename}",
@@ -24865,7 +25242,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			if (strpos($list_url, 'iprepdata.txt') !== FALSE) {
 				// issue #2683: gated on processet()'s exit status -- which is what lets
 				// issue #2658's ceiling ride along here.
-				exec(pfb_extract_cmd("{$pfb['script']} et {$header_esc} x x x x x {$pfb['etblock']} {$pfb['etmatch']} {$elog}"), $output, $retval);
+				exec(pfb_extract_cmd("{$pfb['script']} et {$header_esc} x x x x x {$pfb['etblock']} {$pfb['etmatch']} {$elog}", PFB_EXTRACT_MAX_BLOCKS, FALSE), $output, $retval);
 				if (!pfb_download_extraction_succeeded($retval)) {
 					pfb_logger("\n[pfb_download] et processing failed (script exit {$retval})" . pfb_extract_cap_note($retval), 2);
 					// The '.orig' this pass published is the raw ET CSV (processet() rewrites it
