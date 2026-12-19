@@ -21,7 +21,16 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
 
-// adblockFeed is an Adblock feed of domains and of regexes regex rules that no domain can stand for, each named by tag.
+// regexBase is the first rune of each tag's regex rules, so that the rules of one tag are none of another's.
+var regexBase = map[string]rune{"olda": 0x3400, "oldb": 0x3500, "newb": 0x3600, "newa": 0x4e00}
+
+// regexRow is the tag's i-th regex rule: a rune and a digit class, 4 instructions, so that 10,000 of them stay under the
+// ceiling on a feed's instructions and the count cap is what a test of it meets.
+func regexRow(tag string, i int) string {
+	return fmt.Sprintf(`\x{%x}[0-9]`, regexBase[tag]+rune(i))
+}
+
+// adblockFeed is an Adblock feed of domains and of regexes regex rules that no domain can stand for, each of tag.
 func adblockFeed(domains []string, regexes int, tag string) string {
 	var b strings.Builder
 	b.WriteString("[Adblock Plus 2.0]\n")
@@ -29,7 +38,7 @@ func adblockFeed(domains []string, regexes int, tag string) string {
 		fmt.Fprintf(&b, "||%s^\n", d)
 	}
 	for i := range regexes {
-		fmt.Fprintf(&b, "/^%s[0-9]x%d\\.example$/\n", tag, i)
+		fmt.Fprintf(&b, "/%s/\n", regexRow(tag, i))
 	}
 	return b.String()
 }
@@ -112,7 +121,7 @@ func TestAFeedOverTheRegexCapKeepsItsWholePreviousVersion(t *testing.T) {
 	b.update(t, map[string]string{"A": adblockFeed([]string{"old-a.example"}, 3, "olda"),
 		"B": adblockFeed([]string{"old-b.example"}, 1, "oldb")})
 	before := b.body(t, "A")
-	if !holds(before, "old-a.example") || !holds(before, `olda[0-9]x2`) {
+	if !holds(before, "old-a.example") || !holds(before, regexRow("olda", 2)) {
 		t.Fatalf("A's first version = %q; want its domain and its regex rules served", before)
 	}
 	parsed := filepath.Join(b.s.FeedDir, "A.parsed.ndjson")
@@ -149,9 +158,9 @@ func TestAFeedAtTheRegexCapIsServed(t *testing.T) {
 	b := newCapBox(t)
 	b.update(t, map[string]string{"A": adblockFeed([]string{"old-a.example"}, 3, "olda")})
 	issues := b.update(t, map[string]string{"A": adblockFeed([]string{"new-a.example"}, 10_000, "newa")})
-	if rows := b.body(t, "A"); !holds(rows, "new-a.example") || !holds(rows, `newa[0-9]x9999`) || holds(rows, "old-a.example") {
+	if rows := b.body(t, "A"); !holds(rows, "new-a.example") || !holds(rows, regexRow("newa", 9999)) || holds(rows, "old-a.example") {
 		t.Errorf("A at the cap = %d rows (new domain %v, last regex %v); want its new version served", len(rows),
-			holds(rows, "new-a.example"), holds(rows, `newa[0-9]x9999`))
+			holds(rows, "new-a.example"), holds(rows, regexRow("newa", 9999)))
 	}
 	if issue := capIssue(issues, "A"); issue != nil {
 		t.Errorf("issues hold %+v; want no refusal at the cap", *issue)
@@ -214,21 +223,21 @@ func heavyIssue(issues []apply.Issue, name string) *apply.Issue {
 }
 
 // Every query walks every regex rule served, so a feed of very many legal rules slows each lookup. A feed that serves more
-// than 1,000 regex rules, or more than 50,000 instructions of them, is reported with its figures as an issue (a GUI
-// notice); every rule of it is still served. At 1,000 rules and at 50,000 instructions no warning is given.
+// than 1,000 regex rules, or more than 10,000 instructions of them, is reported with its figures as an issue (a GUI
+// notice); every rule of it is still served. At 1,000 rules and at 10,000 instructions no warning is given.
 func TestAFeedOfManyServedRegexRulesIsWarnedOfAndServedWhole(t *testing.T) {
 	t.Parallel()
 	s := dnsblTree(t)
 	count := func(n int, tag string) []string {
 		var rules []string
 		for i := range n {
-			rules = append(rules, fmt.Sprintf(`^%s[0-9]x%d\.example$`, tag, i))
+			rules = append(rules, fmt.Sprintf(`%s[0-9]x%d`, tag, i)) // at most 8 instructions: 1,000 hold under 10,000
 		}
 		return rules
 	}
 	wide := func(last int) []string {
 		var rules []string
-		for i := range 50 { // 49,950 instructions, each rule its own
+		for i := range 10 { // 9,990 instructions, each rule its own
 			rule := fmt.Sprintf(`(?:\w?){498}\x{%X}`, 0x4E00+i)
 			if p, err := regexrules.Measure(rule, false); err != nil || p.Insts != 999 {
 				t.Fatalf("Measure(%s) = %+v, %v; the test needs 999 instructions", rule, p, err)
@@ -239,8 +248,8 @@ func TestAFeedOfManyServedRegexRulesIsWarnedOfAndServedWhole(t *testing.T) {
 	}
 	stagedRegex(t, s, "Many", count(1001, "many"))
 	stagedRegex(t, s, "AtCount", count(1000, "at"))
-	stagedRegex(t, s, "Wide", wide(51))
-	stagedRegex(t, s, "AtInsts", wide(50))
+	stagedRegex(t, s, "Wide", wide(11))
+	stagedRegex(t, s, "AtInsts", wide(10))
 	var group []map[string]any
 	for _, name := range []string{"Many", "AtCount", "Wide", "AtInsts"} {
 		group = append(group, dnsblFeed(name, "enabled", "deny"))
@@ -250,7 +259,7 @@ func TestAFeedOfManyServedRegexRulesIsWarnedOfAndServedWhole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"Many": "1001", "Wide": "50001"} {
+	for name, want := range map[string]string{"Many": "1001", "Wide": "10001"} {
 		if issue := heavyIssue(out.Issues, name); issue == nil || !strings.Contains(issue.Message, want) {
 			t.Errorf("issues = %+v; want %s's regex_feed_heavy naming %s", out.Issues, name, want)
 		}

@@ -47,7 +47,7 @@ final class DnsblRegexHelpCheckerTest extends TestCase
 	/**
 	 * The admin is told the limits as decided: caps on each rule (5,000 instructions, 32,768 character-range entries), each
 	 * rule judged on its own; a feed download of more than 10,000 regex rules refused whole, the feed keeping its previous
-	 * version; a warning for a feed past 1,000 regex rules. No total per feed or list is stated: there is none.
+	 * version; a warning for a feed past 1,000 regex rules. No budget that rules share is stated: there is none.
 	 */
 	public function testHelpStatesTheCapsPerRuleAndPerFeed(): void
 	{
@@ -65,6 +65,23 @@ final class DnsblRegexHelpCheckerTest extends TestCase
 		self::assertStringNotContainsString('a pattern of any length is used', $page);
 		self::assertStringContainsString('5,000 instructions', $page);
 		self::assertStringNotContainsString('add up to', $page, 'the length-cap help still states a budget');
+	}
+
+	/**
+	 * The help states the bounds decided on 2026-12-18: the width of a rule's character ranges, the ceiling of 50,000
+	 * instructions per feed download (refused whole, like the rule count), and the warning above 10,000 instructions. The
+	 * length-cap help no longer says that a pattern of any length is used.
+	 */
+	public function testHelpStatesTheRangeWidthAndTheFeedInstructionCeiling(): void
+	{
+		$help = self::helpText();
+		foreach (['250,374 characters', '50,000 instructions', '10,000 instructions'] as $statement) {
+			self::assertStringContainsString($statement, $help, "the Regex List help must say: {$statement}");
+		}
+
+		$page = file_get_contents(__DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php');
+		self::assertNotFalse($page);
+		self::assertStringNotContainsString('of any length', $page, 'the length-cap help still says any length is used');
 	}
 
 	/**

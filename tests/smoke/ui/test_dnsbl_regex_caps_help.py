@@ -30,6 +30,7 @@ def test_the_dnsbl_page_states_the_regex_caps(webui: WebUI) -> None:
     html = resp.text
     assert html.count("5,000 instructions") >= 2, "the Regex List and the length-cap help must state the rule cap"
     assert "10,000 regex rules" in html, "the Regex List help must state the per-feed regex count cap"
+    assert "50,000 instructions" in html, "the Regex List help must state the per-feed instruction ceiling"
     assert "judged on its own" in html, "the Regex List help must say each rule is judged on its own"
     assert "add up to" not in html, "a help text still states a budget per feed"
-    assert "a pattern of any length is used" not in html, "the length-cap help still says no size bound applies"
+    assert "of any length" not in html, "the length-cap help still says no size bound applies"
