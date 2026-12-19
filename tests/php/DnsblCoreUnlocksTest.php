@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -18,6 +19,40 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_unlock_duration')]
 final class DnsblCoreUnlocksTest extends TestCase
 {
+	private bool $hadSession = false;
+	private mixed $savedSession = NULL;
+	private bool $hadConfig = false;
+	private mixed $savedConfig = NULL;
+
+	protected function setUp(): void
+	{
+		$this->hadSession = isset($_SESSION);
+		$this->savedSession = $_SESSION ?? NULL;
+		$this->hadConfig = array_key_exists('config', $GLOBALS);
+		$this->savedConfig = $GLOBALS['config'] ?? NULL;
+	}
+
+	protected function tearDown(): void
+	{
+		if ($this->hadSession) {
+			$_SESSION = $this->savedSession;
+		} else {
+			unset($_SESSION);
+		}
+		if ($this->hadConfig) {
+			$GLOBALS['config'] = $this->savedConfig;
+		} else {
+			unset($GLOBALS['config']);
+		}
+	}
+
+	/** Log a session user in, the way the webConfigurator session holds it. */
+	private static function loginAs(string $name, array $privs): void
+	{
+		$GLOBALS['config']['system']['user'] = [['name' => $name, 'priv' => $privs]];
+		$_SESSION['Username'] = $name;
+	}
+
 	/**
 	 * A fake pfb_core_call(): answers each method from $answers and records the calls.
 	 *
@@ -185,5 +220,47 @@ final class DnsblCoreUnlocksTest extends TestCase
 		foreach (['0', '120', '999999', '5m', '', NULL, ['300'], 300] as $posted) {
 			$this->assertSame(300, pfb_unlock_duration($posted), var_export($posted, TRUE));
 		}
+	}
+
+	/** @return array<string, array{string}> */
+	public static function toggleModes(): array
+	{
+		return ['unlock' => ['unlock'], 'lock' => ['lock'], 'relock' => ['relock']];
+	}
+
+	/**
+	 * A domain's Unlock, Lock and Relock write no config.xml, so write_config() never refuses them: a user with
+	 * "User - Config: Deny Config Write" is refused each before Core is asked, and told why.
+	 */
+	#[DataProvider('toggleModes')]
+	public function testADenyConfigWriteUserIsRefusedEveryToggleAndCoreIsNotAsked(string $mode): void
+	{
+		self::loginAs('auditor', ['page-firewall-pfblockerng', 'user-config-readonly']);
+		[$call, $calls] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 4100000000]]])]);
+
+		$error = pfb_dnsbl_unlock_toggle($call, $mode, 'a.example', 'DNSBL', 4100000300);
+
+		$this->assertIsString($error);
+		$this->assertStringContainsString('Deny Config Write', $error);
+		$this->assertSame([], $calls->getArrayCopy(), 'Core is not asked for, nor sent, its set');
+	}
+
+	public function testAUserWithConfigWriteAccessStillUnlocksADomain(): void
+	{
+		self::loginAs('operator', ['page-firewall-pfblockerng']);
+		[$call, $calls] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => []])]);
+
+		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'unlock', 'b.example', 'DNSBL', 4100000300));
+		$this->assertSame([['domain' => 'b.example', 'type' => 'DNSBL', 'expires' => 4100000300]], $calls[1][1]['unlocks']);
+	}
+
+	/** The admin account is never held to Deny Config Write, the same as in pfSense's write_config(). */
+	public function testTheAdminAccountStillLocksADomain(): void
+	{
+		self::loginAs('admin', ['user-config-readonly']);
+		[$call, $calls] = self::core(['GetTemporaryUnlocks' => self::ok(['unlocks' => [['domain' => 'a.example', 'type' => 'DNSBL', 'expires' => 4100000000]]])]);
+
+		$this->assertNull(pfb_dnsbl_unlock_toggle($call, 'lock', 'a.example', 'DNSBL'));
+		$this->assertSame([], $calls[1][1]['unlocks']);
 	}
 }

@@ -39,6 +39,8 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 	private array $hadPfb   = [];
 	private bool $hadConfig   = false;
 	private mixed $savedConfig = null;
+	private bool $hadSession   = false;
+	private mixed $savedSession = null;
 
 	public static function setUpBeforeClass(): void
 	{
@@ -138,6 +140,9 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 		$GLOBALS['config'] = [];
+		$this->hadSession   = isset($_SESSION);
+		$this->savedSession = $_SESSION ?? NULL;
+		$_SESSION = [];
 	}
 
 	protected function tearDown(): void
@@ -168,6 +173,13 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 			unset($GLOBALS['config']);
 		}
 		$this->savedConfig = null;
+
+		if ($this->hadSession) {
+			$_SESSION = $this->savedSession;
+		} else {
+			unset($_SESSION);
+		}
+		$this->savedSession = null;
 	}
 
 	/** Same shim shape as AlertsLivePunchApplyTest::writeShim(). */
@@ -779,6 +791,122 @@ SH
 
 		$this->assertFalse($result['pfb_found'], 'a refused removal is not reported done');
 		$this->assertNothingSaved($result['savemsg']);
+	}
+
+	// =====================================================================
+	// Unlock and Lock write no config.xml, so write_config() never refuses
+	// them: a user with "User - Config: Deny Config Write" is refused them
+	// before Core is asked.
+	// =====================================================================
+
+	/** Log a session user in, the way the webConfigurator session holds it. */
+	private function loginAs(string $name, array $privs): void
+	{
+		$GLOBALS['config']['system']['user'] = [['name' => $name, 'priv' => $privs]];
+		$_SESSION['Username'] = $name;
+	}
+
+	/** @return array<string, array{string}> */
+	public static function liveOnlyActions(): array
+	{
+		return ['unlock' => ['unlock'], 'lock' => ['lock']];
+	}
+
+	#[DataProvider('liveOnlyActions')]
+	public function testADenyConfigWriteUserIsRefusedUnlockAndLockAndCoreIsNotAsked(string $action): void
+	{
+		$ip = '198.51.100.72';
+		$this->loginAs('auditor', ['page-firewall-pfblockerng', 'user-config-readonly']);
+
+		$result = pfb_alerts_ip_action($action, $ip, 'pfB_Deny_v4', '', [],
+			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]), 1900000300);
+
+		$this->assertTrue($result['redirect']);
+		$this->assertStringContainsString('Deny Config Write', $result['savemsg']);
+		$this->assertStringContainsString($ip, $result['savemsg']);
+		$this->assertSame([], $this->coreCalls, 'Core is not asked to change an unlock for this user');
+		$this->assertFileDoesNotExist($this->logPath, 'the page runs no pfctl');
+	}
+
+	public function testAUserWithConfigWriteAccessStillUnlocks(): void
+	{
+		$ip = '198.51.100.73';
+		$this->loginAs('operator', ['page-firewall-pfblockerng']);
+
+		$result = pfb_alerts_ip_action('unlock', $ip, 'pfB_Deny_v4', '', [], $this->core(), 1900000300);
+
+		$this->assertStringContainsString('temporarily Unlocked', $result['savemsg']);
+		$this->assertSame([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000300]], $this->sets()[0]['unlocks'] ?? NULL);
+	}
+
+	/** The admin account is never held to Deny Config Write, the same as in pfSense's write_config(). */
+	public function testTheAdminAccountStillLocks(): void
+	{
+		$ip = '198.51.100.74';
+		$this->loginAs('admin', ['user-config-readonly']);
+
+		$result = pfb_alerts_ip_action('lock', $ip, 'pfB_Deny_v4', '', [],
+			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]));
+
+		$this->assertStringContainsString('re-locked', $result['savemsg']);
+		$this->assertSame([], $this->sets()[0]['unlocks'] ?? NULL, 'the unlock is ended');
+	}
+
+	/** @return array<string, array{string, string, array}> action, address, the page's lists already holding the address */
+	public static function alreadyStoredActions(): array
+	{
+		$ip = '198.51.100.75';
+		return [
+			'Suppress, entry exists'       => ['addsuppress', $ip, ['ipsuppression' => ['data' => ["{$ip}/32" => "{$ip}/32\r\n"]]]],
+			'Suppress, a range covers it'  => ['addsuppress', $ip, ['ipsuppression' => ['data' => ['198.51.100.0/24' => "198.51.100.0/24\r\n"]]]],
+			'Whitelist, entry exists'      => ['ip_white', $ip, ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['base64_idx' => 0, 'data' => [$ip => "{$ip}\r\n"]]]]],
+		];
+	}
+
+	/**
+	 * Suppress or Whitelist of an address the list already holds writes nothing, so write_config() cannot refuse it: a
+	 * Deny Config Write user still has Core end no temporary unlock of it.
+	 */
+	#[DataProvider('alreadyStoredActions')]
+	public function testADenyConfigWriteUserEndsNoUnlockForAnAddressAlreadyStored(string $action, string $ip, array $clists): void
+	{
+		$this->loginAs('auditor', ['page-firewall-pfblockerng', 'user-config-readonly']);
+		$table = $action === 'ip_white' ? 'pfB_Whitelist_v4' : 'pfB_Deny_v4';
+
+		$result = pfb_alerts_ip_action($action, $ip, $table, '', $clists,
+			$this->core([['address' => $ip, 'table' => 'pfB_Deny_v4', 'expires' => 1900000000]]));
+
+		$this->assertSame([], $this->coreCalls, 'Core is not asked to end the unlock for this user');
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? [], 'nothing is written');
+		$this->assertStringNotContainsString('temporary unlock', $result['savemsg']);
+	}
+
+	/** Deny Config Write held through a group, as pfSense grants it, refuses the same. */
+	public function testADenyConfigWriteGrantedByAGroupIsRefusedUnlock(): void
+	{
+		$ip = '198.51.100.76';
+		$GLOBALS['config']['system']['user'] = [['name' => 'auditor', 'uid' => '2001', 'priv' => ['page-firewall-pfblockerng']]];
+		$GLOBALS['config']['system']['group'] = [['name' => 'readers', 'member' => ['2001'], 'priv' => ['user-config-readonly']]];
+		$_SESSION['Username'] = 'auditor';
+
+		$result = pfb_alerts_ip_action('unlock', $ip, 'pfB_Deny_v4', '', [], $this->core(), 1900000300);
+
+		$this->assertStringContainsString('Deny Config Write', $result['savemsg']);
+		$this->assertSame([], $this->coreCalls);
+	}
+
+	/** A member of the admins group is never held to Deny Config Write, as in pfSense's userHasPrivilege(). */
+	public function testAnAdminsGroupMemberWithDenyConfigWriteStillUnlocks(): void
+	{
+		$ip = '198.51.100.77';
+		$GLOBALS['config']['system']['user'] = [['name' => 'ops', 'uid' => '2002', 'priv' => ['user-config-readonly']]];
+		$GLOBALS['config']['system']['group'] = [['name' => 'admins', 'member' => ['2002'], 'priv' => ['page-all']]];
+		$_SESSION['Username'] = 'ops';
+
+		$result = pfb_alerts_ip_action('unlock', $ip, 'pfB_Deny_v4', '', [], $this->core(), 1900000300);
+
+		$this->assertStringContainsString('temporarily Unlocked', $result['savemsg']);
+		$this->assertNotSame([], $this->sets());
 	}
 
 }

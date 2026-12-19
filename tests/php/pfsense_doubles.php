@@ -830,6 +830,42 @@ if (!function_exists('isAllowedPage')) {
 	}
 }
 
+if (!function_exists('getUserEntry')) {
+	// pfSense auth.inc (CE 2.8): ['idx' => N, 'item' => user] for a local user from config
+	// system/user, NULL when there is none. Tests seed $GLOBALS['config']['system']['user'].
+	function getUserEntry($name) {
+		foreach ($GLOBALS['config']['system']['user'] ?? [] as $idx => $user) {
+			if (($user['name'] ?? NULL) === $name) {
+				return ['idx' => $idx, 'item' => $user];
+			}
+		}
+		return NULL;
+	}
+}
+
+if (!function_exists('userHasPrivilege')) {
+	// pfSense auth.inc: TRUE when the user entry, or a group in config system/group whose 'member'
+	// list holds the user's uid, lists $privid. For user-config-readonly only, uid 0 and members of
+	// the 'admins' group never hold it (redmine #10492).
+	function userHasPrivilege($userent, $privid = false) {
+		if (!$privid || !is_array($userent)) {
+			return FALSE;
+		}
+		$privs = $userent['priv'] ?? [];
+		$admin = ($userent['uid'] ?? NULL) === '0';
+		foreach ($GLOBALS['config']['system']['group'] ?? [] as $group) {
+			if (isset($userent['uid']) && in_array($userent['uid'], (array) ($group['member'] ?? []), TRUE)) {
+				$privs = array_merge($privs, (array) ($group['priv'] ?? []));
+				$admin = $admin || ($group['name'] ?? '') === 'admins';
+			}
+		}
+		if ($privid === 'user-config-readonly' && $admin) {
+			return FALSE;
+		}
+		return in_array($privid, $privs, TRUE);
+	}
+}
+
 // --- pfb_collect_localip() doubles ---
 //
 // These support testing the local-IP collection logic off-appliance.

@@ -776,6 +776,112 @@ def test_deny_config_write_operator_suppress_saves_nothing_and_keeps_the_unlock(
         helpers.reset(vm)
 
 
+def _deny_config_write_login(deployed_vm: helpers.SmokeVM, webgui_protocol: str, username: str, password: str) -> WebUI:
+    """Log in a user created with the pfBlockerNG privilege plus "User - Config: Deny Config Write"."""
+    https = webgui_protocol == "https"
+    session = WebUI(
+        host=deployed_vm.host,
+        port=deployed_vm.web_port,
+        username=username,
+        password=password,
+        scheme="https" if https else "http",
+        verify=not https,
+    )
+    session.login()
+    return session
+
+
+def test_deny_config_write_operator_ip_unlock_is_refused_and_leaves_the_host_blocked(
+    smoke_vm: helpers.SmokeVM,
+    deployed_vm: helpers.SmokeVM,
+    webgui_protocol: str,
+) -> None:
+    """An IP Unlock by a "Deny Config Write" user is refused before Core is asked.
+
+    * GIVEN: a Deny table that blocks the target host, and a webConfigurator user holding
+      the pfBlockerNG privilege plus "User - Config: Deny Config Write"
+      (``user-config-readonly``).
+    * WHEN: that user drives the Unlock icon (``ip_remove=unlock``) for the host.
+    * THEN: the page names the Deny Config Write refusal (proof the handler ran), Core
+      holds no temporary unlock of the host, and the host still matches the live table.
+
+    Failability: dropping the account check lets Core take the unlock -> the host is
+    listed in Core's unlocks, leaves the table, and the message assertion fails.
+    """
+    vm = smoke_vm
+    target = "198.18.8.9"
+    username = f"pfbro{uuid.uuid4().hex[:10]}"
+    password = uuid.uuid4().hex
+
+    feed_url = helpers.write_local_feed(vm, "ui_unlock_ro.txt", "198.18.8.0/24\n")
+    spec = helpers.IpCase(aliasname="uiunlockro", feed_url=feed_url, header="uiunlockro")
+    table = spec.alias
+    orig_nextuid = helpers.config_get(vm, "system/nextuid")
+
+    helpers.inject(vm, spec)
+    helpers.reload(vm, "updateip")
+    helpers.apply_filter_sync(vm)
+    user_created = False
+    try:
+        matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
+        assert matched, f"{target} expected to match pf table {table} before the refused unlock; pfctl said: {raw!r}"
+        assert target not in _ip_unlock_hosts(vm), f"setup: Core already holds an unlock of {target}"
+
+        _create_scoped_user(vm, username, password, ("page-firewall-pfblockerng", "user-config-readonly"))
+        user_created = True
+        scoped = _deny_config_write_login(deployed_vm, webgui_protocol, username, password)
+
+        resp = _ip_post(scoped, vm, {"ip_remove": "unlock", "ip": target, "table": table})
+        assert not looks_like_login_page(resp.text), "unlock POST returned the login form (session lost)"
+        assert "Deny Config Write" in resp.text, "the refused Unlock did not report the refusal (did the handler run?)"
+        assert target not in _ip_unlock_hosts(vm), f"{IP_UNLOCK_STORE} took the Unlock of {target} for this user"
+        matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
+        assert matched, f"{target} no longer matches pf table {table} after a refused Unlock; pfctl said: {raw!r}"
+    finally:
+        if user_created:
+            _delete_scoped_user(vm, username, orig_nextuid)
+        helpers.reset(vm)
+
+
+def test_deny_config_write_operator_dnsbl_unlock_is_refused(
+    smoke_vm: helpers.SmokeVM,
+    deployed_vm: helpers.SmokeVM,
+    webgui_protocol: str,
+) -> None:
+    """A domain Unlock by a "Deny Config Write" user is refused before Core is asked.
+
+    * GIVEN: a webConfigurator user holding the pfBlockerNG privilege plus "User - Config:
+      Deny Config Write" (``user-config-readonly``), and a domain Core holds no unlock of.
+    * WHEN: that user drives the domain Unlock (``dnsbl_remove=unlock``).
+    * THEN: the page names the Deny Config Write refusal and Core holds no unlock of it.
+
+    Failability: dropping the account check lets Core take the unlock -> the domain is
+    listed in Core's unlocks and the message assertion fails.
+    """
+    vm = smoke_vm
+    domain = helpers.unique_domain("uilockro")
+    username = f"pfbro{uuid.uuid4().hex[:10]}"
+    password = uuid.uuid4().hex
+    orig_nextuid = helpers.config_get(vm, "system/nextuid")
+    held = helpers.dnsbl_unlocks(vm)
+    assert domain not in held, f"setup: Core already holds an unlock of {domain}"
+    user_created = False
+    try:
+        _create_scoped_user(vm, username, password, ("page-firewall-pfblockerng", "user-config-readonly"))
+        user_created = True
+        scoped = _deny_config_write_login(deployed_vm, webgui_protocol, username, password)
+
+        resp = _post_action(scoped, {"dnsbl_remove": "unlock", "domain": domain, "dnsbl_type": "python"})
+        assert not looks_like_login_page(resp.text), "unlock POST returned the login form (session lost)"
+        assert "Deny Config Write" in resp.text, "the refused domain Unlock did not report the refusal"
+        assert domain not in helpers.dnsbl_unlocks(vm), f"Core took the Unlock of {domain} for this user"
+    finally:
+        if user_created:
+            _delete_scoped_user(vm, username, orig_nextuid)
+        if domain in helpers.dnsbl_unlocks(vm):
+            helpers.set_dnsbl_unlocks(vm, held)
+
+
 def test_addsuppress_v6_stores_the_host_for_the_next_update_and_leaves_the_table(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,

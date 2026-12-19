@@ -13795,6 +13795,9 @@ function pfb_unlock_duration(mixed $posted): int {
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  */
 function pfb_dnsbl_unlock_toggle(callable $call, string $mode, string $domain, string $type, int $expires = 0): ?string {
+	if (pfb_alerts_user_config_readonly()) {	// no config.xml write refuses it: Core is not asked
+		return PFB_ALERTS_CONFIG_READONLY;
+	}
 	$error = NULL;
 	$set = pfb_dnsbl_unlocks($call, $error);
 	if ($error !== NULL) {
