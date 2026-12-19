@@ -1,15 +1,15 @@
 """Issue #3515: pfB-DNS and the state of the DNS Resolver it moves, proven live.
 
-While pfB-DNS serves, the Unbound it runs is moved onto loopback (#4303: at runtime, at Core's takeover, from
+While pfB-DNS is on, the Unbound it runs is moved onto loopback (#4303, #4672: at every regeneration, from
 config.xml's Resolver with ``active_interface`` lo0, DoT dropped and a marked ``server:`` clause appended to Custom
 Options; config.xml itself keeps the Resolver as the admin saved it). What the move does to a Resolver must stay right.
-Each case is driven the way an operator drives it: the real apply (``pfb_trigger scope=dnsbl``), the package's own
-restart of Core (whose next takeover moves Unbound from the settings as they are then) and, for the Resolver page, its
-own save handler (services_unbound.php over HTTP). Nothing is faked on the box.
+Each case is driven the way an operator drives it: the real apply (``pfb_trigger scope=dnsbl``), pfSense's own
+regeneration of Unbound and, for the Resolver page, its own save handler (services_unbound.php over HTTP). Nothing is
+faked on the box.
 
 * Automatic EDNS size: pfSense advertises the smallest MTU of the Resolver's Network Interfaces minus 68; on lo0 that
   is 16316, where the LAN gave 1432. While pfB-DNS has the Resolver moved, pfSense's own size line carries its value
-  for the interfaces pfB-DNS serves (the Outpost's hook sets it, #4303), read on the wire at the stub upstream (the OPT
+  for the interfaces pfB-DNS serves (the Resolver hook sets it, #4303), read on the wire at the stub upstream (the OPT
   UDP size of the query Unbound sends); the marked clause carries none, so the Advanced page's size and the admin's
   Custom Options keep winning.
 * The Resolver page's own save never sees pfBlockerNG's clause (config.xml has none), so an admin who saves the page
@@ -48,7 +48,6 @@ from .test_smoke_dns_proxy import (
     _capture,
     _php_ok,
     _query,
-    _restart_gateway,
     _set_proxy_toggle,
     _toggle_on,
     _wait_proxy_serves,
@@ -158,10 +157,10 @@ def _moved(rig: Rig) -> State:
     return state
 
 
-def _take_over_again(rig: Rig) -> None:
-    """The package's restart of Core: its stop gives Unbound back from config.xml, its takeover moves it again from the
-    settings as they are now."""
-    _restart_gateway(rig.vm)
+def _regenerate(rig: Rig) -> None:
+    """What the Resolver pages' Apply Changes does: pfSense regenerates Unbound, and the Resolver hook moves it from the
+    settings as they are now (#4672)."""
+    _php_ok(rig.vm, "services_unbound_configure();", "regenerate Unbound")
     h.wait_unbound_ready(rig.vm)
     _wait_proxy_serves(rig)
 
@@ -238,7 +237,7 @@ def test_an_explicit_size_and_an_admin_directive_keep_winning_while_moved(rig: R
             f"config_set_path({h._php_str(CFG_EDNS)}, '1232');\nwrite_config('pfBlockerNG smoke: EDNS explicit 1232');",
             "explicit size",
         )
-        _take_over_again(rig)
+        _regenerate(rig)
         assert _clause_size(vm) is None, (
             f"an explicit size leaves the clause without a line: {_clause(_unbound_conf(vm))!r}"
         )
@@ -250,7 +249,7 @@ def test_an_explicit_size_and_an_admin_directive_keep_winning_while_moved(rig: R
             "automatic size",
         )
         _put_custom_options(vm, f"server:\nedns-buffer-size: 4096\n{_custom_options(vm)}")
-        _take_over_again(rig)
+        _regenerate(rig)
         assert _clause_size(vm) is None, (
             f"an admin directive leaves the clause without a line: {_clause(_unbound_conf(vm))!r}"
         )

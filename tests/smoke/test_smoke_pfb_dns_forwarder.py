@@ -33,7 +33,7 @@ from .test_smoke_dns_gateway import gateway_on as gateway_on
 from .test_smoke_dns_gateway import go_toolchain as go_toolchain
 from .test_smoke_dns_gateway import gw as gw
 from .test_smoke_dns_gateway import probe_binary as probe_binary
-from .test_smoke_dns_proxy import _php_ok, _serve_saved_dns, _set_proxy_toggle, _sh
+from .test_smoke_dns_proxy import _capture, _php_ok, _serve_saved_dns, _set_proxy_toggle, _sh
 
 if TYPE_CHECKING:
     from .conftest import _StubDnsServer
@@ -142,6 +142,37 @@ def test_standalone_answers_with_unbound_stopped_and_turning_pfb_dns_off_brings_
         name = h.unique_domain("pfbfwdoff")
         answer = h.dns_probe(vm, name)
         assert h.resolves_to(answer, STUB_DNS_A), f"Unbound answers on the box again: {answer}"
+
+
+def test_standalone_with_no_usable_server_filters_in_front_of_unbound_until_it_has_one(
+    gw: Gateway, gateway_on: State, stub_dns: _StubDnsServer
+) -> None:
+    """#4672: Standalone with nothing to forward to runs as Unbound mode, and as Standalone once a server is set."""
+    vm = gw.vm
+    servers, rows = h.dns_config_path("pfb_dns_servers"), h.dns_config_path("pfb_dns_custom_servers")
+    kept = {path: h.config_get_state(vm, path) for path in (servers, rows)}
+    with _standalone(gw, stub_dns):
+        try:
+            h.config_set(vm, servers, "custom")
+            h.config_set(vm, rows, "")
+            _serve_saved_dns(vm)
+            h.wait_until(lambda: _unbound_running(vm), timeout=120.0, interval=2.0, what="Unbound resolves for pfB-DNS")
+            h.wait_unbound_ready(vm)
+            state = _capture(vm)
+            assert state.moved and state.service == "running", f"Unbound behind pfB-DNS: {state.service}\n{state.conf}"
+            h.wait_until(lambda: _answered_by_stub(gw, stub_dns), timeout=90.0, interval=3.0, what="an allowed name")
+            blocked, raw = _ask(gw.client, "udp", gw.names.ready)
+            assert h.is_null_ip(blocked), f"a listed name with no server to forward to: {blocked}\n{raw}"
+        finally:
+            for path, value in kept.items():
+                h.config_restore_state(vm, path, value)
+            _serve_saved_dns(vm)
+        h.wait_until(
+            lambda: not _unbound_running(vm), timeout=90.0, interval=2.0, what="Standalone stops Unbound again"
+        )
+        h.wait_until(
+            lambda: _answered_by_stub(gw, stub_dns), timeout=90.0, interval=3.0, what="pfB-DNS forwards itself"
+        )
 
 
 def test_a_cached_reply_is_answered_without_the_upstream_until_clear_cache(

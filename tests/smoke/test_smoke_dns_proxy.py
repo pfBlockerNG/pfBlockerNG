@@ -1,8 +1,8 @@
 """Issue #3515: pfB-DNS, the DNS proxy, driven the way an operator drives it, proven live.
 
 pfB-DNS (``dns/pfb_dns``, on DNS > General) runs the Go gateway on the Resolver's client-facing addresses; while it
-serves, the Unbound it runs is moved onto loopback (#4303: at runtime, from Core's takeover; config.xml keeps the
-Resolver as the admin saved it, and Core's stop gives Unbound back as config.xml has it). pfB-DNS is
+is on, the Unbound it runs is moved onto loopback (#4303, #4672: by the Resolver hook, at every regeneration;
+config.xml keeps the Resolver as the admin saved it, and pfB-DNS off gives Unbound back). pfB-DNS is
 one process: the gateway makes the DNSBL decisions in-process and has no child. It is independent of DNSBL: with DNSBL
 on the gateway answers DNSBL decisions itself (from the module's lists and ini in ``/var/unbound``) and forwards every
 other query to Unbound on loopback 5353 with a PROXYv2 header; with DNSBL off it boots no module and every query is
@@ -25,7 +25,7 @@ What it proves, in file order:
 * pfB-DNS off (DNSBL is off with it, #3770): Unbound runs no python module, listens on 53 and 853 and answers a listed
   name from the upstream (the baseline every "not any more" below is measured against);
 * pfB-DNS on, DNSBL on + apply: config.xml's ``unbound`` section is byte for byte what it was (``python_script``
-  aside, which names the Outpost's Resolver hook), while the live
+  aside, which names the Resolver hook), while the live
   ``unbound.conf`` carries our marked clause after the admin's Custom Options, never loads ``pfb_unbound.py``, and
   Unbound listens on loopback 5353 and 5354 only (our clause's ``port: 5354``); the service, its processes and
   sockets, the observer, the firewall's own lookups and the client's queries over every transport are
@@ -46,14 +46,15 @@ What it proves, in file order:
   Reports and Stats pipeline) each gain one row naming the client, the name, the type and the upstream's answer, and
   dnsbl.log none; with the preference off the proxy runs without ``--reply-log``, answers the same and no row is
   written;
-* the takeover (#4303): Core's rc stop gives port 53 back to Unbound as config.xml has it (the client is still
-  answered) and its start takes it over again; a Resolver the move refuses (an admin ``port:`` line in Custom
-  Options) keeps Unbound answering on 53, and the ``pfBlockerNG DNS Resolver move`` notice names the line;
-* a reboot, once with DNSBL off and once on: a bounded probe the test plants in /etc/rc.custom_boot_early asks
-  127.0.0.1:53 from early boot (a listed name and a name nobody asked before, the upstream a stub on the host). Unbound,
-  as config.xml has it, answers first, before ``rc.start_packages`` begins; pfB-DNS answers once Core takes the port
-  over; no query goes unanswered in between, the times of Unbound's start, the first answers, the takeover and
-  pfB-DNS's first own answer are printed apart, and a lookup from the box right after boot succeeds;
+* the takeover (#4303, #4672): while pfB-DNS is on Unbound stays off port 53. The service stopped, or Core's processes
+  killed, and Unbound restarted on top: a client gets no answer, and a stop files a notice that the next start closes.
+  Core's crash-loop safe mode (#4986) keeps serving and filtering. A Resolver the move refuses (an admin ``port:`` line
+  in Custom Options) keeps Unbound answering on 53, from boot on too, and the ``pfBlockerNG DNS Resolver move`` notice
+  names the line;
+* a reboot with DNSBL off, with it on, and with ``/var`` on a RAM disk: a bounded probe the test plants in
+  /etc/rc.custom_boot_early asks 127.0.0.1:53 from early boot (a listed name and a name nobody asked before, the
+  upstream a stub on the host). Nothing answers until pfB-DNS holds the port, Core runs before ``rc.start_packages``
+  begins, and from pfB-DNS's first answers on none is missing or wrong;
 * readiness: Core's ``GetDNSStatus`` reports a serving proxy (outcome ``serving``, a ready applied status naming Core's
   pid) and a healthy second ``start`` changes neither pids nor Core's instance and generation; ``lockf`` hands the start
   lock to the one run of the rc script and not to the daemon it launches (the lock is free while the proxy runs); two
@@ -165,6 +166,7 @@ LAN_V6_ROW = f"access-control: {h.IPV6_LOCAL_SUBNET} allow"
 DNS_PORTS = (53, 853, 5353, 5354)
 CERT_NAME = "pfsense-3515.pfb.localdomain"
 FEED_HEADER = "smoke3515"
+FEED_FILE = "smoke_3515_dns_proxy.txt"
 BYPASSED_ALIAS_IP = "192.168.1.12"  # a second LAN address on the client; on the Group Policy bypass list
 DONE = "PFB3515-DONE"
 
@@ -227,7 +229,7 @@ class State:
     access_lists: str  # the generated access_lists.conf
     resolver: dict[str, str | None]  # config.xml unbound/<key>: the element's text, None when the element is absent
     unbound: str  # config.xml's `unbound` section but python_script, serialized: what pfSense regenerates Unbound from
-    hook: str | None  # config.xml unbound/python_script: 'pfb_core' names the Outpost's Resolver hook (#4303)
+    hook: str | None  # config.xml unbound/python_script: 'pfb_core' names the Resolver hook (#4303)
     listeners: list[Listener]
     ps: list[str]  # "pid user args" of the gateway: Core while it hosts pfB-DNS (#4303), its whole command line
     proxy_pid: int | None  # Core's pid while it hosts pfB-DNS, else None
@@ -746,7 +748,7 @@ def rig(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iter
         names.boot_probe,
         *names.group_policy,
     )
-    feed_url = h.write_local_feed(vm, "smoke_3515_dns_proxy.txt", "".join(f"{name}\n" for name in listed))
+    feed_url = h.write_local_feed(vm, FEED_FILE, "".join(f"{name}\n" for name in listed))
     _snapshot_config(vm)
     lan_v6_prior: dict[str, str] | None = None
     try:
@@ -783,8 +785,7 @@ def rig(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iter
     finally:
         try:
             try:
-                # config.xml first: the Core the stop brings back takes Unbound over again while pfB-DNS is stored on,
-                # and a regeneration then moves it (#4303)
+                # config.xml first: while pfB-DNS is stored on, every regeneration moves Unbound (#4672)
                 try:
                     _restore_config(vm)
                 finally:
@@ -1244,60 +1245,192 @@ def test_pfb_dns_without_dnsbl_logs_replies_for_the_client_only_while_dns_reply_
 
 
 # --------------------------------------------------------------------------- #
-# The takeover: Core's gateway moves Unbound at runtime and gives it back when it stops (#4303)
+# The takeover: Unbound stays off port 53 while pfB-DNS is on (#4303, #4672)
 # --------------------------------------------------------------------------- #
 
-RESOLVER_NOTICE_ID = "pfBlockerNG DNS Resolver move"  # pfb_core_unbound()'s notice for a move it refused
+RESOLVER_NOTICE_ID = "pfBlockerNG DNS Resolver move"  # pfb_dns_resolver_move_notice(): a move that was refused
+STOPPED_NOTICE_ID = "pfBlockerNG pfB-DNS stopped"  # PFB_DNS_STOPPED_NOTICE: the admin stopped the service
 REFUSED_LINE = "port: 53"  # any `port:` line of the admin's refuses the move; this one keeps Unbound on 53
+# the supervisor, the Outpost and Core at once: none of them gets to act on the others' end
+KILL_ALL = (
+    "pkill -KILL -f 'daemon: pfb_cor[e]'; pkill -KILL -f 'core/bin/pfb-outpost --socke[t]'; "
+    "pkill -KILL -f 'core/bin/pfb-core --link-f[d]'"
+)
 
 
-def test_core_stop_gives_port_53_back_to_unbound_and_its_start_takes_it_over_again(rig: Rig, proxy_on: State) -> None:
-    """Core's stop hands port 53 back to Unbound as config.xml has it; its start takes it over again (#4303).
+def _restart_unbound_as_status_services_does(vm: SmokeVM) -> None:
+    before = h.unbound_pid(vm)
+    _php_ok(
+        vm,
+        "require_once('service-utils.inc'); require_once('services.inc'); service_control_restart('unbound', []);",
+        "restart Unbound",
+    )
+    h.wait_unbound_ready(vm)
+    assert h.unbound_pid(vm) != before, "premise: Unbound did not restart"
 
-    Given pfB-DNS serving (Unbound runs moved, config.xml as the admin saved it),
-    When Core's rc script stops,
-    Then no proxy runs, unbound.conf has no clause of ours, Unbound listens where it did before the toggle (53 and 853)
-      and answers the client's listed name with the upstream's address: port 53 stays answered;
-    When Core's rc script starts again,
-    Then pfB-DNS serves again (the listed name gets the VIP) with Unbound moved, and config.xml never changed.
-    """
+
+def _assert_port_53_is_silent(rig: Rig, proxy_on: State, when: str) -> None:
+    """No pfB-DNS, Unbound moved on loopback as before, config.xml as the admin saved it, and no answer to a client."""
+    state = _capture(rig.vm)
+    assert state.proxy_pid is None and state.service == "stopped", f"{when}: pfB-DNS runs: {state.service} {state.ps}"
+    assert state.moved, f"{when}: unbound.conf lost our clause:\n{state.conf}"
+    assert state.unbound_dns() == proxy_on.unbound_dns(), (
+        f"{when}: Unbound sockets {sorted(state.unbound_dns())}, while pfB-DNS served {sorted(proxy_on.unbound_dns())}"
+    )
+    assert state.unbound == proxy_on.unbound, f"{when}: config.xml changed:\n{state.unbound}"
+    for name in (rig.names.blocked, h.unique_domain("silent")):
+        answer, raw = _query(rig.client, name)
+        assert answer == h.DnsAnswer("UNKNOWN", []), f"{when}: port 53 answered {name}: {answer}\n{raw}"
+
+
+def _start_core_again(rig: Rig, proxy_on: State) -> None:
     vm = rig.vm
-    assert _is_on(proxy_on), f"pfB-DNS is not serving with Unbound moved: {proxy_on}"
-    stopped = _sh(vm, f"{PROXY_RC} stop", timeout=180.0)
-    assert stopped.returncode == 0, f"rc stop failed: {stopped.stdout!r} {stopped.stderr!r}"
-    try:
-        h.wait_unbound_ready(vm)
-        given_back = _capture(vm)
-        assert given_back.proxy_pid is None and given_back.service == "stopped", (
-            f"Core's stop left pfB-DNS serving: {given_back.service} {given_back.ps}"
-        )
-        assert not given_back.moved, f"Core's stop left Unbound moved:\n{given_back.conf}"
-        assert given_back.unbound_dns() == rig.before.unbound_dns(), (
-            f"Unbound sockets {sorted(given_back.unbound_dns())}, before the toggle {sorted(rig.before.unbound_dns())}"
-        )
-        assert given_back.unbound == proxy_on.unbound, f"Core's stop changed config.xml:\n{given_back.unbound}"
-        answer, raw = _query(rig.client, rig.names.blocked)
-        assert h.resolves_to(answer, STUB_DNS_A), f"port 53 after Core's stop: expected Unbound's {STUB_DNS_A}\n{raw}"
-    finally:
-        started = _sh(vm, f"{PROXY_RC} start", timeout=180.0)
-        assert started.returncode == 0, f"rc start failed: {started.stdout!r} {started.stderr!r}"
-        h.wait_core_api(vm)
+    started = _sh(vm, f"{PROXY_RC} start", timeout=180.0)
+    assert started.returncode == 0, f"rc start failed: {started.stdout!r} {started.stderr!r}"
+    h.wait_core_api(vm)
     _wait_proxy_serves(rig)
     taken = _capture(vm)
-    assert _is_on(taken), f"Core's start did not take port 53 over again:\n{_diagnostics(vm)}"
+    assert _is_on(taken), f"Core's start did not serve port 53 again:\n{_diagnostics(vm)}"
     assert taken.unbound == proxy_on.unbound, f"Core's start changed config.xml:\n{taken.unbound}"
 
 
+@pytest.mark.timeout(600)
+def test_a_stopped_service_leaves_port_53_silent_with_a_notice_until_it_starts_again(rig: Rig, proxy_on: State) -> None:
+    """The admin stops the service while pfB-DNS is on: no answer rather than an unfiltered one, and a notice (#4672).
+
+    Given pfB-DNS serving (Unbound runs moved, config.xml as the admin saved it) and no notice about a stop,
+    When the pfb_core service is stopped, and then Unbound is restarted from Status > Services,
+    Then each time Unbound is on loopback only, a client's query gets no answer, and one notice says that pfB-DNS is
+      stopped;
+    When the service is started again,
+    Then pfB-DNS serves and filters again, and the notice is gone.
+    """
+    vm = rig.vm
+    assert _is_on(proxy_on), f"pfB-DNS is not serving with Unbound moved: {proxy_on}"
+    assert _startup_notices(vm, STOPPED_NOTICE_ID) == [], "before: a notice about a stop"
+    stopped = _sh(vm, f"{PROXY_RC} stop", timeout=180.0)
+    assert stopped.returncode == 0, f"rc stop failed: {stopped.stdout!r} {stopped.stderr!r}"
+    try:
+        _assert_port_53_is_silent(rig, proxy_on, "after the stop")
+        assert len(_startup_notices(vm, STOPPED_NOTICE_ID)) == 1, _startup_notices(vm, STOPPED_NOTICE_ID)
+        _restart_unbound_as_status_services_does(vm)
+        _assert_port_53_is_silent(rig, proxy_on, "after Unbound's restart")
+    finally:
+        _start_core_again(rig, proxy_on)
+    assert _startup_notices(vm, STOPPED_NOTICE_ID) == [], "the notice outlived the start"
+
+
+@pytest.mark.timeout(600)
+def test_with_the_outpost_dead_a_restarted_unbound_stays_on_loopback(rig: Rig, proxy_on: State) -> None:
+    """pfB-DNS is on and everything of Core's is dead: an Unbound restart resolves no blocked name (#4672).
+
+    Given pfB-DNS serving,
+    When the supervisor, the Outpost and Core are killed, and Unbound is restarted from Status > Services,
+    Then Unbound is on loopback only and a client's query gets no answer;
+    When the service is started,
+    Then pfB-DNS serves and filters again.
+    """
+    vm = rig.vm
+    assert _is_on(proxy_on), f"pfB-DNS is not serving with Unbound moved: {proxy_on}"
+    try:
+        _sh(vm, KILL_ALL)
+        left = _sh(vm, "pgrep -fl 'pfb-outpost|pfb-core' | grep -v pgrep").stdout
+        assert left == "", f"premise: Core's processes are dead: {left}"
+        _restart_unbound_as_status_services_does(vm)
+        _assert_port_53_is_silent(rig, proxy_on, "with the Outpost dead")
+    finally:
+        _start_core_again(rig, proxy_on)
+
+
+SAFE_MODE_NOTICE_ID = "pfBlockerNG Core safe mode"
+
+
 @pytest.mark.timeout(900)
-def test_a_resolver_that_cannot_be_moved_keeps_port_53_and_the_notice_says_why(rig: Rig, proxy_on: State) -> None:
-    """A move the Resolver's settings refuse leaves Unbound answering on its port and names the reason (#4303).
+def test_in_crash_loop_safe_mode_pfb_dns_keeps_serving_and_filtering(rig: Rig, proxy_on: State) -> None:
+    """Core's safe mode keeps DNS filtered: the Outpost runs Core for pfB-DNS alone (#4986).
+
+    Given pfB-DNS serving,
+    When Core is killed until its crash budget is spent,
+    Then the safe-mode notice is filed, the listed name is blocked again and an allowed one resolves, with Unbound moved
+      throughout: each time the port comes back, pfB-DNS answers it;
+    When safe mode is reset,
+    Then Core runs with every part, pfB-DNS serves and the notice is gone.
+    """
+    vm = rig.vm
+    reset = f"{PHP_BIN} -f /usr/local/pkg/pfblockerng/pfblockerng.inc core_reset"
+    assert _is_on(proxy_on), f"pfB-DNS is not serving with Unbound moved: {proxy_on}"
+    assert _sh(vm, reset, timeout=180.0).returncode == 0  # the exits of earlier tests are not this one's
+    h.wait_core_api(vm)
+    _wait_proxy_serves(rig)
+    try:
+        for exits in range(1, 6):
+            pid = _pid_file(vm, PROXY_PID_FILE)
+            assert pid is not None, f"exit {exits}: no Core to kill"
+            assert _sh(vm, f"kill -KILL {pid}").returncode == 0, f"exit {exits}: Core {pid} could not be killed"
+
+            def another_core(killed: int = pid) -> bool:
+                return _pid_file(vm, PROXY_PID_FILE) not in (None, killed)
+
+            h.wait_until(another_core, timeout=90.0, interval=1.0, what=f"Core started again after exit {exits}")
+            assert _capture(vm).moved, f"exit {exits} gave Unbound port 53 back"
+        h.wait_until(
+            lambda: len(_startup_notices(vm, SAFE_MODE_NOTICE_ID)) == 1, timeout=60.0, what="the safe-mode notice"
+        )
+        _wait_proxy_serves(rig)
+        command = _sh(vm, f"ps -o command= -p $(cat {PROXY_PID_FILE})").stdout
+        assert " --dns-only" in command, f"Core does not run for DNS alone: {command!r}"
+        allowed, raw = _query(rig.client, h.unique_domain("safemode"))
+        assert h.resolves_to(allowed, STUB_DNS_A), f"an allowed name in safe mode: {allowed}\n{raw}"
+    finally:
+        ended = _sh(vm, reset, timeout=180.0)
+        assert ended.returncode == 0, f"core_reset failed: {ended.stdout!r} {ended.stderr!r}"
+        h.wait_core_api(vm)
+        _wait_proxy_serves(rig)
+    assert _startup_notices(vm, SAFE_MODE_NOTICE_ID) == [], "the reset left the safe-mode notice"
+
+
+def _assert_the_refused_resolver_answers(rig: Rig, custom_options: str) -> None:
+    """One notice names the refused `port:` line, and Unbound answers on 53 as config.xml has it."""
+    vm = rig.vm
+
+    def refusal() -> list[str]:
+        return [text for text in _startup_notices(vm, RESOLVER_NOTICE_ID) if '"port:"' in text]
+
+    try:
+        h.wait_until(lambda: bool(refusal()), timeout=120.0, interval=3.0)
+    except RuntimeError as exc:
+        raise RuntimeError(
+            f"{exc}\nno notice names the refused `port:` line: {_startup_notices(vm, RESOLVER_NOTICE_ID)}\n"
+            f"{_diagnostics(vm)}"
+        ) from exc
+    state = _capture(vm)
+    diagnostics = _diagnostics(vm)
+    assert len(refusal()) == 1, f"the same refusal is filed more than once: {refusal()}"
+    assert state.resolver["custom_options"] == custom_options, (
+        f"config.xml's Custom Options are not the admin's: {state.resolver['custom_options']!r}\n{diagnostics}"
+    )
+    assert not state.moved, f"Unbound runs moved although the move was refused:\n{state.conf}"
+    assert state.unbound_dns() == rig.before.unbound_dns(), (
+        f"Unbound sockets {sorted(state.unbound_dns())}, before the toggle {sorted(rig.before.unbound_dns())}\n"
+        f"{diagnostics}"
+    )
+    answer, raw = _query(rig.client, rig.names.blocked)
+    assert h.resolves_to(answer, STUB_DNS_A), f"port 53 with the move refused: expected Unbound's answer\n{raw}"
+
+
+@pytest.mark.timeout(1500)
+def test_a_resolver_that_cannot_be_moved_keeps_port_53_also_at_boot_and_the_notice_says_why(
+    rig: Rig, proxy_on: State
+) -> None:
+    """A move the Resolver's settings refuse leaves Unbound answering on its port and names the reason (#4303, #4672).
 
     Given pfB-DNS serving, then the admin's Custom Options gaining a `port: 53` line (every `port:` line of the
       admin's refuses the move: it would take a port pfB-DNS gives Unbound),
-    When the gateway is restarted the way the package does (its stop gives Unbound back, its Up asks for the move),
+    When the gateway is restarted the way the package does, and then when the firewall reboots,
     Then config.xml holds the Custom Options as the admin saved them, unbound.conf has no clause of ours, Unbound
       listens where it did before the toggle and answers the client's listed name with the upstream's address, and
-      the `pfBlockerNG DNS Resolver move` notice names the `port:` line.
+      the `pfBlockerNG DNS Resolver move` notice names the `port:` line; in the boot Unbound answers from before the
+      package stage to the end.
     """
     vm = rig.vm
     refused = CUSTOM_OPTIONS + REFUSED_LINE + "\n"
@@ -1313,29 +1446,11 @@ def test_a_resolver_that_cannot_be_moved_keeps_port_53_and_the_notice_says_why(r
         )
         _restart_gateway(vm)
         h.wait_unbound_ready(vm)
-
-        def refusal() -> list[str]:
-            return [text for text in _startup_notices(vm, RESOLVER_NOTICE_ID) if '"port:"' in text]
-
-        try:
-            h.wait_until(lambda: bool(refusal()), timeout=120.0, interval=3.0)
-        except RuntimeError as exc:
-            raise RuntimeError(
-                f"{exc}\nno notice names the refused `port:` line: {_startup_notices(vm, RESOLVER_NOTICE_ID)}\n"
-                f"{_diagnostics(vm)}"
-            ) from exc
-        state = _capture(vm)
-        diagnostics = _diagnostics(vm)
-        assert state.resolver["custom_options"] == encoded, (
-            f"config.xml's Custom Options are not the admin's: {state.resolver['custom_options']!r}\n{diagnostics}"
-        )
-        assert not state.moved, f"Unbound runs moved although the move was refused:\n{state.conf}"
-        assert state.unbound_dns() == rig.before.unbound_dns(), (
-            f"Unbound sockets {sorted(state.unbound_dns())}, before the toggle {sorted(rig.before.unbound_dns())}\n"
-            f"{diagnostics}"
-        )
-        answer, raw = _query(rig.client, rig.names.blocked)
-        assert h.resolves_to(answer, STUB_DNS_A), f"port 53 with the move refused: expected Unbound's answer\n{raw}"
+        _assert_the_refused_resolver_answers(rig, encoded)
+        _close_startup_notices(vm, RESOLVER_NOTICE_ID)
+        log, boot, _ = _reboot_under_probe(rig)
+        _judge_refused_boot(log, boot=boot, upstream_address=STUB_DNS_A)
+        _assert_the_refused_resolver_answers(rig, encoded)
     finally:
         try:
             _php_ok(
@@ -1344,7 +1459,7 @@ def test_a_resolver_that_cannot_be_moved_keeps_port_53_and_the_notice_says_why(r
                 "write_config('pfBlockerNG smoke: the Resolver Custom Options put back');",
                 "Custom Options put back",
             )
-            _force_stop_proxy(vm)  # its stop gives Unbound back from the restored config.xml, its start moves it
+            _force_stop_proxy(vm)  # with the restored config.xml its start moves Unbound
             _wait_proxy_serves(rig)
         finally:
             _close_startup_notices(vm, RESOLVER_NOTICE_ID)
@@ -1359,17 +1474,17 @@ PROBE_ORIG = f"{PROBE_DIR}/hook.orig"  # the hook as it was, bytes and mode (PRO
 PROBE_NO_HOOK = f"{PROBE_DIR}/hook.absent"
 PROBE_PROCESS = "pfb3515_boot_probe[.]d/probe[.]sh"  # for pgrep/pkill -f; the brackets keep it off its own command
 PROBE_DEADLINE = 300  # s from the hook: the probe exits by then whatever happens
-PROBE_SERVED = 10  # rounds pfB-DNS answers after the package stage before the probe ends: the "after" of the takeover
+PROBE_SERVED = 10  # rounds port 53 answers after the package stage before the probe ends: the "after" of the takeover
 PROBE_REAP_CAP = (
     30  # s: a SIGKILLed probe is gone as soon as pgrep says so; only a process stuck in the kernel outlasts it
 )
 BOOT_ID_SLACK = 5  # s: the probe's kern.boottime may differ this much from the one read later
 _PROBE_TEMPLATE = r"""#!/bin/sh
 # Issue #3515 smoke probe, test-only: /etc/rc.custom_boot_early starts it detached. From early boot it asks port 53
-# on 127.0.0.1 (Unbound as config.xml has it, then pfB-DNS once Core's gateway takes it over, #4303) for a LISTED name
-# and a never-asked ALLOWED name twice a second and logs what answers, until the package stage is over
-# (rc.start_packages has returned, Core's own rc start it launched has exited and the boot is complete) and pfB-DNS
-# has answered SERVED rounds since, or DEADLINE s have passed: it always exits.
+# on 127.0.0.1 (silent until pfB-DNS serves, #4672) for a LISTED name and a never-asked ALLOWED name twice a second
+# and logs what answers, until the package stage is over (rc.start_packages has returned, Core's own rc start it
+# launched has exited and the boot is complete) and the listed name was answered SERVED rounds since, or DEADLINE s
+# have passed: it always exits.
 DIR=/conf/pfb3515_boot_probe.d
 LOG=$DIR/log
 DEADLINE=@DEADLINE@
@@ -1433,6 +1548,8 @@ while true; do
 	# were by the time the query had been answered
 	ub=$(/bin/pgrep -x unbound | /usr/bin/head -n 1)
 	px=$(/bin/cat @PROXY_PID@ 2>/dev/null)
+	# a pid file of the boot before names no Core of this one
+	[ "$(/bin/ps -o comm= -p "${px:-0}" 2>/dev/null)" = pfb-core ] || px=
 	dm=$(/bin/cat @DAEMON_PID@ 2>/dev/null)
 	up=0
 	if [ -n "$px" ] && /usr/bin/sockstat -4l -p 53 | /usr/bin/awk -v p="$px" "$held"; then up=1; fi
@@ -1445,7 +1562,7 @@ while true; do
 		last=$cur
 	fi
 	say "query n=$n allowed=$a listed=$l answer=$r"
-	if [ "$pkg" -eq 2 ] && [ "$up" -eq 1 ]; then served=$((served + 1)); fi
+	if [ "$pkg" -eq 2 ] && [ "$l" != NONE:- ]; then served=$((served + 1)); fi
 	if [ "$served" -ge "$SERVED" ]; then say "end reason=served"; exit 0; fi
 	/bin/sleep 0.5
 done
@@ -1619,24 +1736,17 @@ def _digest(rows: list[ProbeRow]) -> str:
 class BootProbe:
     """What the early probe established about one boot (epoch seconds)."""
 
-    first: int  # the first record answered: Unbound, as config.xml has it
-    first_name: str  # its fresh name
-    listening: int  # the first sample that found pfB-DNS (Core) on 127.0.0.1:53: the takeover
-    served: int  # the first record whose listed name got pfB-DNS's own answer
-    unbound_start: int | None  # first sight of the Unbound serving at `first`, minus its age; None when ps gave no age
-    pids: tuple[str, str]  # Core, supervisor: the same in every sample from `listening` to the end
+    core: int  # the first sample that found Core running
     packages_seen: int  # the first sample that found rc.start_packages begun
+    listening: int  # the first sample that found pfB-DNS (Core) on 127.0.0.1:53
+    served: int  # the first record with both names answered as pfB-DNS should
+    served_name: str  # its fresh name
+    unbound_start: int | None  # first sight of Unbound minus its age; None when ps gave no age
+    pids: tuple[str, str]  # Core, supervisor: the same in every sample from `listening` to the end
 
 
-def _judge_boot_probe(log: str, *, boot: int, listed_address: str, upstream_address: str) -> BootProbe:
-    """Raise AssertionError unless port 53 answered from before the package stage to the end, Unbound first, then
-    pfB-DNS once it took over, undisturbed.
-
-    Order is the order of the probe's own log, which one process wrote in sequence; each `state` row is sampled after
-    the answers of the `query` row that follows it, so a `state` row that shows the package stage begun (or pfB-DNS
-    listening) comes before every answer that may have been given after it. No epoch and no other clock decides an
-    order.
-    """
+def _probe_log_of_this_boot(log: str, boot: int) -> tuple[list[ProbeRow], str]:
+    """The probe's rows and their digest, once it is sure that the probe ran in this boot and ended by itself."""
     rows = _probe_rows(log)
     assert rows and rows[0][2] == "start", f"the early-boot probe never started; its log:\n{log}"
     digest = _digest(rows)
@@ -1644,54 +1754,67 @@ def _judge_boot_probe(log: str, *, boot: int, listed_address: str, upstream_addr
         f"records of another boot (this one began at {boot}):\n{digest}"
     )
     assert rows[-1][2] == "end", f"STUCK/ENVIRONMENT: the early-boot probe did not finish (it was killed?):\n{digest}"
+    return rows, digest
+
+
+def _judge_boot_probe(log: str, *, boot: int, listed_address: str, upstream_address: str) -> BootProbe:
+    """Raise AssertionError unless port 53 answered nothing until pfB-DNS held it, Core ran before the package stage,
+    and from pfB-DNS's first answers to the end every query was answered as it should be, by the same processes.
+
+    Order is the order of the probe's own log, which one process wrote in sequence; each `state` row is sampled after
+    the answers of the `query` row that follows it, so a `state` row that shows the package stage begun (or pfB-DNS
+    listening) comes before every answer that may have been given after it. No epoch and no other clock decides an
+    order.
+    """
+    rows, digest = _probe_log_of_this_boot(log, boot)
     position = {id(row): at for at, row in enumerate(rows)}
     queries = [row for row in rows if row[2] == "query"]
     states = [row for row in rows if row[2] == "state"]
 
-    def answered(row: ProbeRow) -> bool:
-        """The fresh name got the upstream's address and the listed name one of the two expected answers."""
-        listed = row[3].get("listed", "")
-        return _answered(row[3].get("answer", ""), upstream_address) and (
-            _answered(listed, upstream_address) or _answered(listed, listed_address)
-        )
+    heard = next((i for i, row in enumerate(states) if row[3].get("listening") == "1"), None)
+    early = [
+        row
+        for row in queries
+        if (heard is None or position[id(row)] < position[id(states[heard])])
+        and any(row[3].get(key) != "NONE:-" for key in ("listed", "answer"))
+    ]
+    assert not early, (
+        f"port 53 answered {len(early)} time(s) before pfB-DNS held it: something else answers unfiltered, first "
+        f"{early[0]}:\n{digest}"
+    )
+    assert heard is not None, f"the probe never saw pfB-DNS on 127.0.0.1:53:\n{digest}"
+    takeover = states[heard]
 
-    first = next((row for row in queries if answered(row)), None)
-    assert first is not None, f"none of {len(queries)} probe queries was answered:\n{digest}"
     began = next((row for row in states if row[3].get("pkg") in ("1", "2")), None)
     assert began is not None, (
         f"the probe never saw rc.start_packages begin (it ended: {rows[-1][3].get('reason')}):\n{digest}"
     )
-    assert position[id(first)] < position[id(began)], (
-        f"port 53 first answered at boot+{first[0] - boot} s, not before rc.start_packages began "
-        f"(the probe saw it begun at boot+{began[0] - boot} s):\n{digest}"
+    core = next((row for row in states if row[3].get("proxy")), None)
+    assert core is not None and position[id(core)] < position[id(began)], (
+        f"Core was not running before rc.start_packages began (seen begun at boot+{began[0] - boot} s):\n{digest}"
     )
-    heard = next((i for i, row in enumerate(states) if row[3].get("listening") == "1"), None)
-    assert heard is not None, f"the probe never saw pfB-DNS take 127.0.0.1:53 over:\n{digest}"
-    takeover = states[heard]
-    assert position[id(first)] < position[id(takeover)], (
-        f"the first answers did not come from Unbound before pfB-DNS took port 53 over:\n{digest}"
+
+    later = [row for row in queries if position[id(row)] > position[id(takeover)]]
+
+    def unfiltered(row: ProbeRow) -> bool:
+        """The listed name got an address that is not pfB-DNS's."""
+        answer = row[3]["listed"]
+        return answer.startswith("NOERROR:") and not _answered(answer, listed_address)
+
+    leaked = [row for row in later if unfiltered(row)]
+    assert not leaked, (
+        f"pfB-DNS held port 53 and the listed name got something other than {listed_address} {len(leaked)} time(s), "
+        f"first {leaked[0]}:\n{digest}"
     )
-    window = queries[queries.index(first) :]
-    unanswered = [row for row in window if not answered(row)]
-    assert not unanswered, (
-        f"{len(unanswered)} probe quer(ies) went unanswered or wrong after port 53 first answered, first "
-        f"{unanswered[0]}:\n{digest}"
-    )
-    blocked_early = [
-        row
-        for row in window
-        if position[id(row)] < position[id(takeover)] and not _answered(row[3]["listed"], upstream_address)
-    ]
-    assert not blocked_early, (
-        f"before pfB-DNS took over, the listed name got something other than Unbound's upstream answer, first "
-        f"{blocked_early[0]}:\n{digest}"
-    )
-    later = [row for row in window if position[id(row)] > position[id(takeover)]]
-    served = next((row for row in later if _answered(row[3]["listed"], listed_address)), None)
-    assert served is not None, f"pfB-DNS took port 53 over but never gave the listed name {listed_address}:\n{digest}"
-    relapsed = [row for row in later[later.index(served) :] if not _answered(row[3]["listed"], listed_address)]
+
+    def good(row: ProbeRow) -> bool:
+        return _answered(row[3]["listed"], listed_address) and _answered(row[3]["answer"], upstream_address)
+
+    served = next((row for row in later if good(row)), None)
+    assert served is not None, f"pfB-DNS held port 53 but never answered both names:\n{digest}"
+    relapsed = [row for row in later[later.index(served) :] if not good(row)]
     assert not relapsed, (
-        f"once pfB-DNS answered the listed name with {listed_address}, {len(relapsed)} later answer(s) did not, first "
+        f"once pfB-DNS answered both names, {len(relapsed)} later answer(s) were missing or wrong, first "
         f"{relapsed[0]}:\n{digest}"
     )
     pair = (takeover[3].get("proxy", ""), takeover[3].get("daemon", ""))
@@ -1706,23 +1829,40 @@ def _judge_boot_probe(log: str, *, boot: int, listed_address: str, upstream_addr
     )
     assert rows[-1][3].get("reason") == "served", (
         f"STUCK/ENVIRONMENT: the probe hit its {PROBE_DEADLINE} s deadline before the package stage was over "
-        f"(rc.start_packages returned, Core's own rc start exited and the boot completed) and pfB-DNS had answered "
+        f"(rc.start_packages returned, Core's own rc start exited and the boot completed) and port 53 had answered "
         f"{PROBE_SERVED} rounds:\n{digest}"
     )
-    unbound = [
-        row
-        for row in states
-        if position[id(row)] < position[id(first)] and row[3].get("unbound") and row[3].get("unbound_age", "").isdigit()
-    ]
+    unbound = next((row for row in states if row[3].get("unbound")), None)
+    age = "" if unbound is None else unbound[3].get("unbound_age", "")
     return BootProbe(
-        first=first[0],
-        first_name=first[3]["allowed"],
+        core=core[0],
+        packages_seen=began[0],
         listening=takeover[0],
         served=served[0],
-        unbound_start=unbound[-1][0] - int(unbound[-1][3]["unbound_age"]) if unbound else None,
+        served_name=served[3]["allowed"],
+        unbound_start=unbound[0] - int(age) if unbound is not None and age.isdigit() else None,
         pids=pair,
-        packages_seen=began[0],
     )
+
+
+def _judge_refused_boot(log: str, *, boot: int, upstream_address: str) -> None:
+    """Raise AssertionError unless Unbound answered port 53 from before the package stage to the end."""
+    rows, digest = _probe_log_of_this_boot(log, boot)
+    position = {id(row): at for at, row in enumerate(rows)}
+    queries = [row for row in rows if row[2] == "query"]
+    states = [row for row in rows if row[2] == "state"]
+
+    def answered(row: ProbeRow) -> bool:
+        return all(_answered(row[3].get(key, ""), upstream_address) for key in ("listed", "answer"))
+
+    first = next((row for row in queries if answered(row)), None)
+    assert first is not None, f"none of {len(queries)} probe queries was answered:\n{digest}"
+    began = next((row for row in states if row[3].get("pkg") in ("1", "2")), None)
+    assert began is not None and position[id(first)] < position[id(began)], (
+        f"Unbound did not answer before rc.start_packages began:\n{digest}"
+    )
+    silent = [row for row in queries[queries.index(first) :] if not answered(row)]
+    assert not silent, f"{len(silent)} quer(ies) unanswered after Unbound's first answer, first {silent[0]}:\n{digest}"
 
 
 def _boot_report(boot: int, probe: BootProbe, events: dict[str, list[int]]) -> str:
@@ -1731,90 +1871,136 @@ def _boot_report(boot: int, probe: BootProbe, events: dict[str, list[int]]) -> s
     def at(epoch: int | None) -> str:
         return "unknown" if epoch is None else f"boot+{epoch - boot} s"
 
-    until = "unknown" if probe.unbound_start is None else f"{probe.first - probe.unbound_start} s"
+    silence = "unknown" if probe.unbound_start is None else f"{probe.served - probe.unbound_start} s"
     return (
         f"Unbound process start (probe: first sight of its pid minus ps etimes): {at(probe.unbound_start)}\n"
-        f"first answers on 127.0.0.1:53, Unbound's (probe asks twice a second): {at(probe.first)}\n"
+        f"Core first seen running: {at(probe.core)}\n"
         f"sync unbound done, system.log: {[at(e) for e in events['sync_unbound_done']]}\n"
         f"rc.start_packages begins, system.log: {[at(e) for e in events['packages_started']]}\n"
         f"rc.start_packages marker first seen by the probe: {at(probe.packages_seen)}\n"
-        f"pfB-DNS listening on 127.0.0.1:53, the takeover (probe: first sample that found it): {at(probe.listening)}\n"
-        f"first answer of pfB-DNS's own for the listed name: {at(probe.served)}\n"
-        f"Unbound process start to first answers: {until}\n"
-        f"pfB-DNS pids (Core, supervisor) from the takeover to the end of the probe: {probe.pids}"
+        f"pfB-DNS listening on 127.0.0.1:53 (probe: first sample that found it): {at(probe.listening)}\n"
+        f"first answers on 127.0.0.1:53, pfB-DNS's (probe asks twice a second): {at(probe.served)}\n"
+        f"Unbound process start to first answers, the silence on port 53: {silence}\n"
+        f"pfB-DNS pids (Core, supervisor) from its first listening to the end of the probe: {probe.pids}"
     )
 
 
-@pytest.mark.timeout(1500)
-@pytest.mark.parametrize("dnsbl_on", [False, True], ids=["dnsbl-off", "dnsbl-on"])
-def test_after_a_reboot_port_53_answers_throughout_unbound_first_then_pfb_dns_once_core_takes_it_over(
-    rig: Rig, proxy_on: State, stub_dns: _StubDnsServer, dnsbl_on: bool
+def _reboot_under_probe(rig: Rig) -> tuple[str, int, dict[str, list[int]]]:
+    """Reboot with the early probe planted: its log, the boot's second and the boot's events."""
+    vm = rig.vm
+    stem = h.unique_domain("bootprobe").removesuffix(".com")  # the probe asks <stem>-<n>.com, a new name every time
+    with _early_boot_probe(vm, listed=rig.names.boot_probe, stem=stem):
+        h.reboot_vm(vm)
+        _wait_probe_end(vm)
+        log = _probe_log(vm)
+    return log, *_boot_timeline(vm)
+
+
+@contextlib.contextmanager
+def _ramdisk_var(rig: Rig) -> Iterator[None]:
+    """`/var` on a RAM disk from the next boot on, and the feed's source put back in it at each boot.
+
+    A real feed's server outlives the reboot, so the local file that stands in for it does too (issue #5002 is what an
+    Update does without it). On the way out `/var` is on disk again, which takes a reboot.
+    """
+    vm = rig.vm
+    feed = f"{h.PFB_DBDIR}/{FEED_FILE}"
+    kept = f"/conf/{FEED_FILE}"
+    command = h._php_str(f"/bin/mkdir -p {h.PFB_DBDIR}; /bin/cp {kept} {feed}")
+    assert _sh(vm, f"cp {feed} {kept}").returncode == 0, "keeping a copy of the feed's source"
+    _php_ok(
+        vm,
+        f"$c = (array) config_get_path('system/earlyshellcmd', []); $c[] = {command};\n"
+        "config_set_path('system/earlyshellcmd', $c); write_config('pfBlockerNG smoke: feed source at boot');",
+        "feed source at boot",
+    )
+    h.set_ramdisk(vm, True)
+    try:
+        yield
+    finally:
+        h.set_ramdisk(vm, False)
+        _php_ok(
+            vm,
+            "config_set_path('system/earlyshellcmd', array_values(array_diff((array) config_get_path("
+            f"'system/earlyshellcmd', []), [{command}]))); write_config('pfBlockerNG smoke: no feed source');",
+            "feed source at boot, off",
+        )
+        h.reboot_vm(vm)
+        _sh(vm, f"mkdir -p {h.PFB_DBDIR}; cp {kept} {feed}; rm -f {kept}")
+        h.wait_core_api(vm)
+        _apply(vm)
+        _wait_proxy_serves(rig)
+
+
+@pytest.mark.timeout(1800)
+@pytest.mark.parametrize(
+    ("dnsbl_on", "ramdisk"),
+    [(False, False), (True, False), (True, True)],
+    ids=["dnsbl-off", "dnsbl-on", "ramdisk"],
+)
+def test_after_a_reboot_port_53_is_silent_until_pfb_dns_serves(
+    rig: Rig, proxy_on: State, stub_dns: _StubDnsServer, dnsbl_on: bool, ramdisk: bool
 ) -> None:
-    """pfSense starts Unbound in rc.bootup as config.xml has it, the packages later: port 53 must answer throughout.
+    """No query gets an unfiltered answer between boot and pfB-DNS's first answer (#4672).
 
-    #4303: config.xml never records pfB-DNS's takeover, so the boot brings Unbound up on 53; Core, which the package
-    stage starts, moves it to loopback and takes 53 over at its gateway's Up.
+    pfSense starts Unbound in rc.bootup, the packages later. The Resolver hook puts that first Unbound on loopback and
+    starts Core, so nothing but pfB-DNS ever answers port 53.
 
-    Given pfB-DNS on, with DNSBL on or off, applied, and a bounded probe in /etc/rc.custom_boot_early that asks
-      127.0.0.1:53 from early boot for a listed name and for a fresh allowed name (the upstream is a stub on the host),
+    Given pfB-DNS on, with DNSBL on or off, applied, `/var` on disk or on a RAM disk (where the early shell command
+      puts the hook back), and a bounded probe in /etc/rc.custom_boot_early that asks 127.0.0.1:53 from early boot for
+      a listed name and for a fresh allowed name (the upstream is a stub on the host),
     When the firewall reboots,
-    Then the probe's first answers come before rc.start_packages begins (it creates its running marker and, on CE
-      2.8, logs `Restarting/Starting all packages`; CE 2.9's syslog drops that line) and come from Unbound: the
-      upstream's address for both names, which the stub saw, while pfB-DNS does not hold the port yet;
-      And from those first answers to the end of the probe no query goes unanswered: not before Core starts, not
-      during the takeover, not after it;
-      And once pfB-DNS holds 127.0.0.1:53 the listed name gets pfB-DNS's own answer (the DNSBL VIP with DNSBL on, the
-      upstream's address with DNSBL off) and keeps getting it, and pfB-DNS keeps its pids and the port to the end
-      (the package stage over and PROBE_SERVED rounds answered after it);
-      And Unbound's start, the first answers, the takeover and pfB-DNS's first own answer are reported as separate
-      times;
+    Then no query is answered before pfB-DNS holds 127.0.0.1:53, and the listed name never gets another answer than
+      pfB-DNS's own (the DNSBL's null address, or the upstream's with DNSBL off);
+      And Core runs before rc.start_packages begins (it creates its running marker and, on CE 2.8, logs
+      `Restarting/Starting all packages`; CE 2.9's syslog drops that line);
+      And from pfB-DNS's first answers to the end of the probe (the package stage over and PROBE_SERVED rounds
+      answered after it) every query is answered and pfB-DNS keeps its pids and the port;
       And Unbound runs moved while config.xml's `unbound` section is what the admin saved, and a lookup from the
-      firewall after the boot succeeds through pfB-DNS (the upstream's answer with DNSBL off, the DNSBL VIP for a
-      listed name with it on).
+      firewall after the boot succeeds through pfB-DNS.
     """
     vm = rig.vm
     expected = h.NULL_IP4 if dnsbl_on else STUB_DNS_A
-    stem = h.unique_domain("bootprobe").removesuffix(".com")  # the probe asks <stem>-<n>.com, a new name every time
     _set_dnsbl(vm, dnsbl_on)
     try:
-        _apply(vm)
-        if dnsbl_on:
-            _wait_proxy_serves(rig)
-        else:
-            _wait_forwards(rig, rig.names.dnsbl_off_client)
-        with _early_boot_probe(vm, listed=rig.names.boot_probe, stem=stem):
-            h.reboot_vm(vm)
-            _wait_probe_end(vm)
-            log = _probe_log(vm)
-        boot, events = _boot_timeline(vm)
-        probe = _judge_boot_probe(log, boot=boot, listed_address=expected, upstream_address=STUB_DNS_A)
-        state = _capture(vm)
-        upstream_saw = stub_dns.received(probe.first_name)
-        _say(
-            f"boot timeline, DNSBL {'on' if dnsbl_on else 'off'} (kern.boottime {boot}):\n"
-            f"{_boot_report(boot, probe, events)}\n"
-            f"pfB-DNS pids after the probe (pid files): {(state.proxy_pid, state.daemon_pid)}\n"
-            f"the upstream stub saw {probe.first_name}: {upstream_saw}\n"
-            f"probe records (query rows that repeat the answers before them left out):\n{_digest(_probe_rows(log))}"
-        )
-        assert upstream_saw, f"the upstream never saw {probe.first_name}, so the answer was not its own"
-        assert (str(state.proxy_pid), str(state.daemon_pid)) == probe.pids, (
-            f"pfB-DNS pids after the probe (Core, supervisor) {(state.proxy_pid, state.daemon_pid)}, "
-            f"while it held the port before {probe.pids}"
-        )
-        assert _is_on(state), f"pfB-DNS is not in place after the reboot: {state}"
-        assert state.unbound == rig.before.unbound, (
-            f"config.xml's unbound section after the reboot:\n{state.unbound}\nbefore the toggle:\n{rig.before.unbound}"
-        )
-        assert state.hook == "pfb_core", f"python_script {state.hook!r} after the reboot: no Outpost hook named"
-        if dnsbl_on:
-            name = rig.names.firewall
-            _wait_proxy_serves(rig)
-        else:
-            name = rig.names.dnsbl_off_firewall
-            _wait_forwards(rig, rig.names.dnsbl_off_client)
-        answer = _firewall_lookup(vm, name)
-        assert answer == expected, f"the firewall's own lookup of {name} after the reboot: {answer!r}, not {expected}"
+        with _ramdisk_var(rig) if ramdisk else contextlib.nullcontext():
+            _apply(vm)
+            if dnsbl_on:
+                _wait_proxy_serves(rig)
+            else:
+                _wait_forwards(rig, rig.names.dnsbl_off_client)
+            log, boot, events = _reboot_under_probe(rig)
+            probe = _judge_boot_probe(log, boot=boot, listed_address=expected, upstream_address=STUB_DNS_A)
+            state = _capture(vm)
+            upstream_saw = stub_dns.received(probe.served_name)
+            _say(
+                f"boot timeline, DNSBL {'on' if dnsbl_on else 'off'}, RAM disk {ramdisk} (kern.boottime {boot}):\n"
+                f"{_boot_report(boot, probe, events)}\n"
+                f"pfB-DNS pids after the probe (pid files): {(state.proxy_pid, state.daemon_pid)}\n"
+                f"the upstream stub saw {probe.served_name}: {upstream_saw}\n"
+                f"probe records (query rows that repeat the answers before them left out):\n{_digest(_probe_rows(log))}"
+            )
+            assert upstream_saw, f"the upstream never saw {probe.served_name}, so the answer was not its own"
+            assert (str(state.proxy_pid), str(state.daemon_pid)) == probe.pids, (
+                f"pfB-DNS pids after the probe (Core, supervisor) {(state.proxy_pid, state.daemon_pid)}, "
+                f"while it held the port before {probe.pids}"
+            )
+            assert _is_on(state), f"pfB-DNS is not in place after the reboot: {state}"
+            assert state.unbound == rig.before.unbound, (
+                f"config.xml's unbound section after the reboot:\n{state.unbound}\n"
+                f"before the toggle:\n{rig.before.unbound}"
+            )
+            assert state.hook == "pfb_core", f"python_script {state.hook!r} after the reboot: no Resolver hook named"
+            if dnsbl_on:
+                name = rig.names.firewall
+                _wait_proxy_serves(rig)
+            else:
+                name = rig.names.dnsbl_off_firewall
+                _wait_forwards(rig, rig.names.dnsbl_off_client)
+            answer = _firewall_lookup(vm, name)
+            assert answer == expected, (
+                f"the firewall's own lookup of {name} after the reboot: {answer!r}, not {expected}"
+            )
     finally:
         if not dnsbl_on:
             _set_dnsbl(vm, True)
@@ -2210,7 +2396,7 @@ def test_toggle_off_stops_the_proxy_and_gives_unbound_back_as_config_xml_has_it(
     assert state.unbound == before.unbound, (
         f"config.xml's unbound section after the toggle off:\n{state.unbound}\nbefore:\n{before.unbound}"
     )
-    assert not state.hook, f"python_script {state.hook!r} after the toggle off: the Outpost's hook is still named"
+    assert not state.hook, f"python_script {state.hook!r} after the toggle off: the Resolver hook is still named"
     assert not state.moved, f"unbound.conf still carries our clause:\n{state.conf}"
     _assert_no_python_module(state.conf, "toggle off")
     assert state.unbound_dns() == before.unbound_dns(), (

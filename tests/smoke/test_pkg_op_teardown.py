@@ -242,6 +242,8 @@ def test_pkg_reinstall_keeps_live_delete_tears_down(repo_vm: SmokeVM) -> None:
 
         h.wait_unbound_ready(vm)
         after_delete = h.dns_probe(vm, domain, "A")
+        # issue #4672: the removal gives Unbound port 53 back, so something answers
+        assert after_delete.rcode != "UNKNOWN", "AFTER `pkg delete`: nothing answers on port 53"
         assert not h.is_null_ip(after_delete), (
             f"AFTER `pkg delete`: {domain!r} still resolved to the DNSBL null answer — teardown did not remove "
             f"the DNSBL block; got rcode={after_delete.rcode!r} records={after_delete.records!r}"

@@ -222,7 +222,7 @@ def _start_with_the_acl_unreadable(gw: Gateway, mode: str) -> Iterator[int]:
     try:
         stopped = _sh(vm, f"{PROXY_RC} stop")
         assert stopped.returncode == 0, f"{PROXY_RC} stop: rc={stopped.returncode} {stopped.stderr!r}"
-        _wait(lambda: _unbound_on_lan_53(vm), "Core's stop gives Unbound port 53 back", vm)
+        assert not _unbound_on_lan_53(vm), f"Core's stop gave Unbound port 53 (#4672): {_listeners(vm)}"
         moved = _sh(vm, f"mv {h.UNBOUND_CONF} {UNBOUND_CONF_AWAY}")
         assert moved.returncode == 0, moved.stderr
         offset = _log_size(vm)
@@ -238,15 +238,15 @@ def _start_with_the_acl_unreadable(gw: Gateway, mode: str) -> Iterator[int]:
 
 
 def _assert_nothing_taken_over(gw: Gateway, offset: int) -> None:
-    """For ~10 s: Core has not taken port 53, Unbound keeps it, and a listed name gets the upstream answer (no VIP)."""
+    """For ~10 s: Core has not taken port 53, Unbound stays off it, and a query gets no answer (#4672)."""
     vm = gw.vm
     assert vm.ssh(f"test -e {h.UNBOUND_CONF}").returncode != 0, "premise: the Resolver's config is still away"
     for _ in range(5):  # a takeover moves or stops Unbound within a second of a good read
         on53 = _core_on_53(vm)
         assert not on53, f"Core took port 53 with no good platform read: {on53}\n{_log_since(vm, offset)}"
-        assert _unbound_on_lan_53(vm), f"Unbound should keep {PFSENSE_LAN_IP}:53: {_listeners(vm)}"
+        assert not _unbound_on_lan_53(vm), f"Unbound should stay off {PFSENSE_LAN_IP}:53: {_listeners(vm)}"
         answer, raw = _ask(gw.client, "udp", gw.names.ready)
-        assert h.resolves_to(answer, STUB_DNS_A), f"Unbound answers, not pfB-DNS (no VIP): {answer}\n{raw}"
+        assert _no_answer(answer), f"nothing should answer on port 53: {answer}\n{raw}"
         _sh(vm, "sleep 2")
 
 
@@ -269,14 +269,14 @@ def test_a_failed_first_platform_read_takes_nothing_over_and_the_takeover_serves
     """#4448 acceptance: a failed and recovered platform read, and a settings change during the takeover, in both modes.
 
     Given pfB-DNS serving in `mode` with DDR off,
-    When Core is stopped (Unbound gets port 53 back), the Resolver's config is moved away, and Core is started,
-    Then Core logs that it serves nothing until the platform's acls can be read, and while it waits Unbound keeps the
-      LAN's port 53 and answers a listed name from the upstream (no VIP);
+    When Core is stopped, the Resolver's config is moved away, and Core is started,
+    Then Core logs that it serves nothing until the platform's acls can be read, and while it waits nothing answers on
+      the LAN's port 53 (#4672: no answer rather than an unfiltered one);
     When DDR is turned on and Core told (SettingsChanged, another configure) while it waits,
     Then it still takes nothing over;
     When the config is put back,
     Then the Outpost's next walk recovers the ACL and pfB-DNS takes over serving DDR: a listed name gets the VIP, its
-      applied status runs DDR and `_dns.resolver.arpa. SVCB` gets the DoH designation, Unbound leaves the LAN's port 53
+      applied status runs DDR and `_dns.resolver.arpa. SVCB` gets the DoH designation, Unbound is off the LAN's port 53
       (moved in Unbound mode, stopped in Standalone), and Core logged the wait line once.
     """
     vm = gw.vm
@@ -290,7 +290,7 @@ def test_a_failed_first_platform_read_takes_nothing_over_and_the_takeover_serves
             _assert_nothing_taken_over(gw, offset)
             _put_the_acl_config_back(vm)
             _wait(lambda: _serves(gw), "pfB-DNS takes over once the ACL can be read", vm, timeout=120.0)
-            _wait(lambda: not _unbound_on_lan_53(vm), "Unbound leaves the LAN's port 53", vm, timeout=60.0)
+            assert not _unbound_on_lan_53(vm), f"Unbound is on the LAN's port 53: {_listeners(vm)}"
             if mode == "standalone":
                 _wait(lambda: not _unbound_running(vm), "Standalone stops Unbound", vm, timeout=60.0)
             else:
