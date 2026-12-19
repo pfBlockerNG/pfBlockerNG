@@ -1042,7 +1042,7 @@ admission an Update takes, so no Update appends to a log while it is rewritten (
 refused as running and starts on a later request. Core writes `pfblockerng.log`, `error.log` and `extras.log` without timestamps,
 so they take the line cap alone. pfB-DNS appends to `dnsbl.log` and `dns_reply.log` outside that admission: a row it appends while
 either is rewritten can be lost, as with the driver's trim before. The event log (issue #4724) appends nothing to its four logs while
-they are rewritten, and loses no row. Core does not trim the files that [a journal](#the-journal) replaced.
+they are rewritten, and loses no row. Core does not trim the files that [a journal](#the-journal) replaced, and without `--log-dir` it trims none.
 
 - **Garbage reads as never.** A counter cadence that is none of the three exact values (`Daily`, `1`, empty, an array, absent) is `never`.
   Core refuses what a backend answers outside the schema, as for `ingest`: an unknown enum value, a non-string enum, a bool that is not a JSON bool and
@@ -1474,7 +1474,7 @@ On pfSense the Outpost is started with `--filter-log <path>` (`go/pfb_outpost/fi
 #### The event log
 
 Issue #4724 (`go/pfb_core/eventlog`). Core started with `--firewall-events` attributes the events and is the only writer of `ip_block.log`,
-`ip_permit.log`, `ip_match.log` and `unified.log` in `--log-dir`. What goes to [a journal](#the-journal)
+`ip_permit.log`, `ip_match.log` and `unified.log` in `--log-dir`, which both journals together make unnecessary. What goes to [a journal](#the-journal)
 goes neither to these files nor to the platform's log port. The rows are those of the PHP filterlog daemon it replaced (issue #4725;
 docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corpus.json` holds the rows and syslog lines it made.
 
@@ -1510,7 +1510,7 @@ Core's user must be allowed to write to:
 
 Core neither writes, trims nor serves (`ListLogs`, `ReadLog`, `ClearLog`) a file that is replaced; one from before stays as it is. `unified.log`
 has the rows of the log that keeps its files, and is replaced only with both flags. The journal's own limits are the retention. Both flags may
-name one socket.
+name one socket. With both, Core needs no `--log-dir`: its other logs go to [its output](#logs-in-the-services-output).
 
 `settings/events.syslog` does not decide about a journal, and what goes to one is not sent to the platform's log port too: the platform exports it from the journal.
 What is logged at all stays with the settings per list, per DNSBL group and `replyLogging`.
@@ -1762,9 +1762,9 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
 - **Paths.** Core copies its path flags into the worker's request as a `loop` object: `settingsCmd`
   (`--settings-backend-cmd`), `settingsFile` (`--settings-file`; neither means `settings.json` in `--state-dir`), `resourceDir`, `scriptDirs`,
   `rsyncBin`, `mainLog` (`--main-log PATH`, Core's main log, which needs
-  `--update-loop`), `dbDir` (`--db-dir`, the package's database folder), `geoipShareDir` (`--geoip-dir`, the GeoIP
-  share), `ccDir` (`--cc-dir`, its country folder; absent: `cc` in the share), `logDir` (`--log-dir`; absent: the error,
-  Extras and parse-error logs are not written), `shareDir` (Core's share, the PSL and the SafeSearch lists Core ships: `share` beside the `bin` folder Core runs from, which no flag names, #4454), `asnTable`
+  `--update-loop` and `--log-dir`), `dbDir` (`--db-dir`, the package's database folder), `geoipShareDir` (`--geoip-dir`, the GeoIP
+  share), `ccDir` (`--cc-dir`, its country folder; absent: `cc` in the share), `logDir` (`--log-dir`; absent: the loop's
+  logs go to [Core's output](#logs-in-the-services-output)), `shareDir` (Core's share, the PSL and the SafeSearch lists Core ships: `share` beside the `bin` folder Core runs from, which no flag names, #4454), `asnTable`
   (`--asn-table`), `zoneinfo` (`--zoneinfo`) and the user agent (`--user-agent`). Settings never go there. A path must be absolute, clean, valid UTF-8 and free of control characters; an empty
   single path means none, an empty list item is refused. With the switch on, Core refuses to start (exit status 2, a line
   naming the flag) when a flag, `--settings-backend-cmd` among them, gives such a path. An Update whose loop holds one is
@@ -1785,7 +1785,8 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   (`conflict`). A package resync of a switched-off package (an install or upgrade) asks for an `apply` too, with its
   lifecycle: its apply, not a skipped `manual` Update, settles the change the resync marks pending (an apply that fails or
   is deferred leaves it pending).
-- **Output.** The loop writes its lines to `update.log` and, with `--main-log`, appends them to the main log too. A stage
+- **Output.** The loop writes its lines to `update.log` and, with `--main-log`, appends them to the main log too; without `--log-dir`
+  they go to [Core's output](#logs-in-the-services-output) instead of the main log. A stage
   that fails writes one line, sanitized as program output is (control characters, TAB and LF escaped) and cut to 300
   bytes of reason; the same text is the receipt's failure. A missing main log is created as the PHP logger creates it:
   mode 0666 less the umask. A main log that is a symbolic link, not a regular file (a FIFO is refused without waiting
@@ -2223,11 +2224,43 @@ stays for the next run to compare (`pfb_list_scripts_import()`, pinned by `ListS
 `ListScriptImportOnceTest`, `ListScriptImportKeepTest` and `ListScriptCreateTest`). Only the scripts move: a
 helper file a 4.0 script ran beside it does not.
 
+## Logs in the service's output
+
+Issue #5010. Core started without `--log-dir` writes no log file. Its logs are lines of its standard error, which a service manager such as
+systemd keeps in its journal. pfSense starts Core with `--log-dir`, and nothing here applies to it.
+
+- **Flags.** `--main-log` needs `--log-dir`. `--dns-host` needs `--log-dir` or `--dns-journal`, and `--firewall-events` needs `--log-dir` or
+  `--firewall-journal`: their rows go to files or to [a journal](#the-journal), never to the output.
+- **A line** is `<part>: <text>`, or `<3><part>: <text>` for an error. systemd reads the `<3>` as the priority (`SyslogLevelPrefix=`, on by
+  default) and removes it; leave that setting on. The other lines get the unit's `SyslogLevel=`.
+
+  | Part | Lines | File with `--log-dir` |
+  |---|---|---|
+  | `update` | the Update loop's lines; an error is what `error.log` holds, once | `pfblockerng.log`, `error.log` |
+  | `script` | what a list script or a hook prints | `pfblockerng.log` |
+  | `extras` | the Extras' downloads and the GeoIP conversion; an error is a download or conversion that failed | `extras.log` |
+  | `ip_parse_error`, `dnsbl_parse_error` | feed lines Core cannot use, with the fields of the file's row | `ip_parsed_error.log`, `dnsbl_parsed_error.log` |
+  | `pfb_dns_proxy error`, `pfb_dns_proxy warning`, `pfb_dns_proxy info` | pfB-DNS's module | `py_error.log`, for its errors |
+
+  Core's daemon writes its own lines (`pfb_core: <date> <time> <text>`) as it does with `--log-dir`, without a mark.
+- **One entry of these parts is one line.** Control characters, a TAB, a line break and malformed UTF-8 are escaped as `\xNN` or `\u{HEX}`, and blank lines are left
+  out. A text past 4000 bytes is cut and ends in `…`: journald splits a longer line, and the rest would be a line that a feed wrote. So no
+  text of a feed, a server or a script starts a line, or passes for the line of another part or priority.
+- **Credentials.** In the lines of an Update, `[redacted]` stands for each secret of the settings, the user name that goes with it, and what the URL of
+  a feed or a Blacklist provider holds: the user, the password, the query and its values, and the path, whole and each folder or file name
+  in it that looks like a key (eight bytes or more with a digit and no dot). Raw, percent-encoded and Basic authorization forms are covered. A value
+  under six bytes is not: it would hide ordinary words.
+- **What stays a file.** `update.log`, the transcript of one Update, with its limits, and `maxmind_ver`, which is in `--geoip-dir`, beside the CSVs it
+  describes.
+
+journald limits a service to 10000 lines in 30 seconds by default and logs how many it dropped. A large feed of unusable lines can pass
+that: set `LogRateLimitIntervalSec=` and `LogRateLimitBurst=` for the unit.
+
 ## Logs
 
 Core serves the Logs page's files in the folders it writes (issue #4453), so the page opens no path there. Core holds the
 type table (`go/pfb_core/logs_api.go`); the driver names a type and a file, never a path. The methods exist when Core was
-started with `--log-dir` and `--db-dir`.
+started with `--db-dir`; without `--log-dir` there is no type `corelogs`.
 
 | Type | Folder | Files | Clear |
 |---|---|---|---|
@@ -2406,7 +2439,7 @@ system without that user starts Core with no client.*
 Log lines (stderr): `version <version>` first, the one `GetVersion` answers; `serving API v1 on <socket | the Outpost's link> for uids [<uids>]` once it listens (pfSense runs
 Core on the Outpost's link); per refused request, `refused a caller of uid <uid>: it is not one of the privileged uids
 [<uids>]`, or `refused a caller whose credential cannot be read: <error>`; `<Method> failed: ...` for an internal
-error; `stopped` after a clean stop.
+error; `stopped` after a clean stop. Without `--log-dir`, Core's logs go there too ([Logs in the service's output](#logs-in-the-services-output)).
 
 ## Calling from PHP
 
