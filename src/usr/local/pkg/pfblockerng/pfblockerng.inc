@@ -16904,8 +16904,11 @@ function pfb_unbound_py_incoming_bytes(string $manifest_path): ?int {
 // An overlap-free estimate of what the build holds from $paths: each distinct line once, at the charge
 // of a line the build surely keeps -- PFB_UNBOUND_PY_BYTES_PER_ENTRY for a plain line, and
 // PFB_UNBOUND_PY_BYTES_PER_ABP_LINE for an ABP rule of the shape parse_abp() always builds ('||host^',
-// '@@||host^', '.host^'; two or more labels, a letter, a last label that is not a number). Other ABP
-// lines, ABP lines of the $plain_only files (allow feeds), blank lines and lines over
+// '@@||host^', '.host^', each also with '$important'; two or more labels, a letter, a last label that is
+// not a number), and PFB_UNBOUND_PY_BYTES_PER_ENTRY for a regex rule ('/re/', '@@/re/', either with
+// '$important') whose pattern the resolver's admission rules admit (pfb_unbound_py_admitted_regex()), as
+// the swap gate charges each admitted regex. Other ABP lines, regex rules the rules refuse or cannot
+// judge, ABP lines of the $plain_only files (allow feeds), blank lines and lines over
 // PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES cost nothing. Above 4 B a line for PFB_UNBOUND_PY_DISTINCT_SAMPLE
 // lines, a seeded 1-in-$step hash sample is scaled up and lowered by four standard errors.
 // NULL when a path is not a readable file.
@@ -16921,7 +16924,7 @@ function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = a
 	$step = intdiv($bytes, 4 * PFB_UNBOUND_PY_DISTINCT_SAMPLE) + 1;
 	$seed = random_int(0, PHP_INT_MAX);
 
-	$seen = array();
+	$seen = $regex = array();
 	$classify = PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES;
 	foreach ($paths as $path) {
 		$fh = @fopen($path, 'rb');
@@ -16946,10 +16949,18 @@ function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = a
 			// charges only the ABP shapes the build surely keeps.
 			if (!pfb_dnsbl_is_abp_rule_line($text)) {
 				$seen[$key] = PFB_UNBOUND_PY_BYTES_PER_ENTRY;
-			} elseif ($abp_charged && preg_match('/^(?:(?:@@)?\|\||\.)(?=[^^]{1,253}\^$)(?=[^^]*[A-Za-z])'
+				continue;
+			}
+			if (!$abp_charged) {
+				continue;
+			}
+			$rule = str_ends_with($text, '^$important') ? substr($text, 0, -strlen('$important')) : $text;
+			if (preg_match('/^(?:(?:@@)?\|\||\.)(?=[^^]{1,253}\^$)(?=[^^]*[A-Za-z])'
 			    . '(?![^^]*\.(?:[0-9]+|0[xX][0-9A-Fa-f]*)\.?\^$)(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.)+'
-			    . '[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.?\^$/D', $text) === 1) {
+			    . '[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.?\^$/D', $rule) === 1) {
 				$seen[$key] = PFB_UNBOUND_PY_BYTES_PER_ABP_LINE;
+			} elseif (preg_match('/^(?:@@)?\/(.+)\/(?:\$important)?$/sD', $text, $match) === 1) {
+				$regex[$key] = $match[1];
 			}
 		}
 		$ok = feof($fh);
@@ -16959,11 +16970,42 @@ function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = a
 		}
 	}
 
+	foreach (pfb_unbound_py_admitted_regex($regex) as $key) {
+		$seen[$key] = PFB_UNBOUND_PY_BYTES_PER_ENTRY;
+	}
 	$charged = array_sum($seen);
 	if ($step === 1) {
 		return $charged;
 	}
 	return (int) max(0, $step * $charged * (1 - 4 / sqrt(max(count($seen), 1))));
+}
+
+
+// The keys of the $patterns (key => regex rule pattern) the resolver's admission rules admit, judged by
+// pfb_dnsbl_regex_rules.py through pfb_dnsbl_regex_validation_errors() with this pass's length-cap
+// setting. A pattern with a character outside '!'..'~' is refused, as the rules refuse it (the probe
+// would strip one at an edge and judge the rest); one holding '#', which the probe reads as a
+// description marker, is not admitted; and none is when the probe cannot run: the caller's figure
+// must stay a lower bound.
+function pfb_unbound_py_admitted_regex(array $patterns): array {
+	global $pfb;
+
+	$judged = array_filter($patterns, static fn(string $pattern): bool =>
+	    preg_match('/^[!-~]+$/D', $pattern) === 1 && !str_contains($pattern, '#'));
+	if ($judged === array()) {
+		return array();
+	}
+	$keys = array_keys($judged);
+	$errors = pfb_dnsbl_regex_validation_errors(implode("\n", $judged) . "\n", (string) ($pfb['python'] ?? PFB_PYTHON_WRAPPER),
+	    ($pfb['dnsbl_regex_cap'] ?? NULL) === PfbToggle::On, (string) ($pfb['timeout'] ?? '/usr/bin/timeout'));
+	$refused = array();
+	foreach ($errors as $error) {
+		if (preg_match('/^line ([0-9]+): /', $error, $match) !== 1) {
+			return array();
+		}
+		$refused[(int) $match[1] - 1] = TRUE;
+	}
+	return array_values(array_filter($keys, static fn(int $index): bool => !isset($refused[$index]), ARRAY_FILTER_USE_KEY));
 }
 
 
