@@ -25998,21 +25998,13 @@ function pfb_firewall_rule($action, $pfb_alias, $vtype, $pfb_log, $agateway_in='
 }
 
 
-// On a RAM disk, archive the alias files once per pass, after the pass wrote the member-list record, so the archive
-// never holds alias files newer than its record. $due: the pass changed an alias table; $before: the record as the pass
-// found it; $since: the time taken before the record was written. A pass that did not write the record (a save pass, a
-// filter reload that did not launch, a failed write) leaves the archive as it is, as a failed archive save leaves the
-// last good one. Returns TRUE when it archived.
-function pfb_alias_members_archive(bool $due, string $before, int $since): bool {
+// The pass archived the alias files before it wrote the member-list record: on a RAM disk, archive them again when the
+// record changed, so the archive never holds a record older than its alias files. Returns TRUE when it archived.
+function pfb_alias_members_archive_changed(string $before): bool {
 	if (!config_path_enabled('system', 'use_mfs_tmpvar')) {
 		return FALSE;
 	}
-	$path = pfb_alias_members_record_path();
-	clearstatcache(TRUE, $path);
-	if (!is_file($path) || (int) @filemtime($path) < $since) {
-		return FALSE;
-	}
-	if (!$due && (string) @file_get_contents($path) === $before) {
+	if ((string) @file_get_contents(pfb_alias_members_record_path()) === $before) {
 		return FALSE;
 	}
 	pfb_aliastables('update');
