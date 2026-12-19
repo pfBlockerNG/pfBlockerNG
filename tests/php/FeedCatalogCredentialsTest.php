@@ -35,6 +35,7 @@ final class FeedCatalogCredentialsTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_catalog_' . bin2hex(random_bytes(8));
 		$this->assertTrue(mkdir("{$this->dir}/i18n", 0700, TRUE));
 		$GLOBALS['config'] = [];
+		$GLOBALS['pfb_test_write_config_calls'] = [];
 		$GLOBALS['pfb'] = ['log' => "{$this->dir}/p.log", 'errlog' => "{$this->dir}/e.log", 'runlog' => '',
 			'pending_marker' => "{$this->dir}/pending", 'core_settings_failed' => "{$this->dir}/failed",
 			'feeds' => "{$this->dir}/feeds.json"] + $this->priorPfb;
@@ -51,6 +52,7 @@ final class FeedCatalogCredentialsTest extends TestCase
 	{
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb'] = $this->priorPfb;
+		unset($GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_write_config_args']);
 		rmdir_recursive($this->dir);
 	}
 
@@ -91,9 +93,8 @@ final class FeedCatalogCredentialsTest extends TestCase
 	public function testARenamedFieldIsReadByEitherName(array $stored, array $want): void
 	{
 		$this->store($stored);
-		$config = $GLOBALS['config'];
 		$this->assertSame($want, pfb_credential_sets()['paid']);
-		$this->assertSame($config, $GLOBALS['config']);
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
 	}
 
 	/** Without a catalog entry of its name, a set is read as it is stored. */
@@ -144,7 +145,7 @@ final class FeedCatalogCredentialsTest extends TestCase
 		$this->assertSame($row, pfb_catalog_feed_row($feed));
 	}
 
-	/** Every shipped feed of a credential set can be enabled once the set has its values: Core's rule accepts its row. */
+	/** Every shipped feed of a credential set can be enabled once the set has its values: the Groups page accepts its row. */
 	public function testEveryShippedFeedOfACredentialSetIsAccepted(): void
 	{
 		$GLOBALS['pfb']['feeds'] = self::SHIPPED;
@@ -187,11 +188,15 @@ final class FeedCatalogCredentialsTest extends TestCase
 		if (!function_exists('pfb_wizard_group_rows')) {
 			eval(pfb_test_page_region('src/usr/local/www/wizards/pfblockerng_wizard.inc', 'function pfb_wizard_group_rows(', '// issue #3539: the DNSBL settings section'));
 		}
-		$groups = json_decode((string) file_get_contents(self::SHIPPED), TRUE)['ipv4'];
-		$this->assertContains('QFeeds_Malware_IP', array_column($groups['PRI1']['feeds'], 'header'));
-		$headers = array_column(pfb_wizard_group_rows($groups['PRI1']), 'header');
-		$this->assertNotSame([], $headers);
-		$this->assertSame([], array_intersect(['QFeeds_Malware_IP', 'Pulsedive'], $headers));
+		$catalog = json_decode((string) file_get_contents(self::SHIPPED), TRUE);
+		$paid = $installed = [];
+		foreach (array_merge(...array_map('array_values', [$catalog['ipv4'], $catalog['ipv6'], $catalog['dnsbl']])) as $group) {
+			$paid = [...$paid, ...array_column(array_filter($group['feeds'], static fn(array $feed): bool => isset($feed['credential'])), 'header')];
+			$installed = [...$installed, ...array_column(pfb_wizard_group_rows($group), 'header')];
+		}
+		$this->assertContains('QFeeds_Malware_IP', $paid);
+		$this->assertNotSame([], $installed);
+		$this->assertSame([], array_intersect($paid, $installed));
 	}
 
 	/** @return array<string, array{0: string, 1: string, 2: string}> a stored source, a catalog feed's, the source as compared to it */
@@ -206,6 +211,7 @@ final class FeedCatalogCredentialsTest extends TestCase
 			'a key in the query'        => ['https://a.example/api?type=ip&token=s3cret', $query, $query],
 			'the old placeholder'       => ['https://a.example/api?type=ip&token=_API_KEY_', $query, $query],
 			'a key before the tail'     => ['https://a.example/?key=s%2F3&types=ip', $tail, $tail],
+			'a key the catalog still marks the old way' => ['https://a.example/?key=s3cret&format=csv', 'https://a.example/?key=_API_KEY_&format=csv', 'https://a.example/?key=_API_KEY_&format=csv'],
 			'a key in the path'         => ['https://a.example/data/s3cret/list.bz2', $path, $path],
 			'a parameter added after the key' => ['https://a.example/api?type=ip&token=s3cret&limit=9', $query, $query],
 			'text after the path'       => ['https://a.example/data/s3cret/list.bz2.old', $path, 'https://a.example/data/s3cret/list.bz2.old'],
