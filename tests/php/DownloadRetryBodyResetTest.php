@@ -22,7 +22,7 @@ require_once __DIR__ . '/support/HttpFixtureReadiness.php';
  * `type='change_detect'` probe mode returns right after the download loop,
  * before the MIME/decompress stages that are not off-appliance testable.
  * The feed host is a non-local name resolved to 127.0.0.1 through the
- * $GLOBALS['pfb_test_resolve_map'] hook: the self-IP carve-out admits it and
+ * $GLOBALS['pfb_test_resolve_map'] hook: the loopback allowlist entry admits it and
  * the fetch is pinned (CURLOPT_RESOLVE) to the loopback fixture server -- a
  * literal 127.0.0.1 URL would take the localfile (file_get_contents) path and
  * never reach the cURL retry loop under test.
@@ -52,9 +52,12 @@ final class DownloadRetryBodyResetTest extends TestCase
 		$this->workdir = $workdir;
 
 		$GLOBALS['config'] = [];
+		// The fixture listens on loopback: the allowlist admits it (the firewall's own
+		// address gets no exemption on the cURL path).
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_feed_internal_allowlist', base64_encode('127.0.0.1'));
 		$GLOBALS['pfb_test_configured_ips'] = [];
 		// Loopback FIRST (it becomes the pinned connection address, admitted by the
-		// self-IP carve-out) plus a public address so the host is NOT classified
+		// allowlist) plus a public address so the host is NOT classified
 		// self-hosted (that classification would take the localfile path instead
 		// of the cURL loop under test).
 		$GLOBALS['pfb_test_resolve_map'] = [

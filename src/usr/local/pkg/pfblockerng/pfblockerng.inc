@@ -439,6 +439,10 @@ $pfb['curl_defaults'] = array(  CURLOPT_USERAGENT	=> 'pfSense/pfBlockerNG cURL d
 				CURLOPT_FILETIME	=> TRUE,
 				CURLOPT_TCP_NODELAY	=> TRUE,
 				CURLOPT_CONNECTTIMEOUT	=> 15,
+				// Abort a transfer slower than 1 KB/s for 60 s, the wait for the first byte included (a
+				// server silent for 60 s is treated as stalled and retried); PFB_DOWNLOAD_DEADLINE is the backstop.
+				CURLOPT_LOW_SPEED_LIMIT	=> 1024,
+				CURLOPT_LOW_SPEED_TIME	=> 60,
 				CURLOPT_AUTOREFERER	=> TRUE,
 				CURLOPT_MAXREDIRS	=> 10,
 				CURLOPT_HTTP_VERSION	=> CURL_HTTP_VERSION_NONE,
@@ -579,6 +583,10 @@ define('PFB_FILTER_TOKEN', 22);
 // host is re-vetted by the feed-host guard before it is dialled). Matches the
 // previous cURL CURLOPT_MAXREDIRS auto-follow cap.
 define('PFB_DOWNLOAD_MAXREDIRS', 10);
+
+// One wall-clock budget (seconds) for a whole cURL feed download: every attempt and every
+// redirect hop spends it, as libcurl restarts its own timeout on each transfer.
+define('PFB_DOWNLOAD_DEADLINE', 900);
 
 // Machine-detectable markers (the VIP 'descr') stamped on DNSBL sinkhole VIPs that
 // pfBlockerNG auto-creates and therefore owns (ADR-13). ONLY VIPs carrying one of
@@ -2112,7 +2120,13 @@ function pfb_filter_log_value($input): string {
 // opts in: on rejection this fills it with the raw detail and SUPPRESSES the legacy message so
 // the caller can emit the canonical pfb_validate_log() line instead. A caller that leaves it
 // NULL (default) gets the legacy in-filter message unchanged -- no rejection loses its log.
-function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FALSE, &$reject_detail=NULL) {
+//
+// $url_route is an optional by-ref out-param for PFB_FILTER_URL: 'local' when the input is
+// fetched from the firewall itself (a self-hosted URL at the web root, or a local file),
+// 'remote' when it passed as a remote feed, 'self' when a self-hosted URL was refused for
+// its nested path, else ''. A download takes the route its own vetting found, so a later
+// lookup cannot move a remote feed onto the unguarded local path.
+function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FALSE, &$reject_detail=NULL, &$url_route=NULL) {
 	global $pfb;
 
 	$header = "\n PFB_FILTER - {$type} | {$reference}";
@@ -2223,9 +2237,11 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			// directories (see the else branch below).
 			//
 			// The fetch path (pfb_download) re-runs the SAME pfb_feed_host_allowed()
-			// before dialling, so the host this gate accepts is the host the fetch will
-			// permit — the validation-time and fetch-time verdicts agree (pinned by
-			// FeedFilterParityTest).
+			// before dialling a remote host, so the host this gate accepts is the host the
+			// fetch will permit — the validation-time and fetch-time verdicts agree (pinned
+			// by FeedFilterParityTest). A self-hosted URL is read locally after
+			// pfb_feed_self_pin() finds every answer still the firewall, from that address.
+			$url_route = '';
 			$is_RSYNC = FALSE;
 			if (strpos($input, '::') !== FALSE && !$escape) {
 				$rsync = explode('::', $input);
@@ -2310,14 +2326,18 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 
 				$path = pathinfo($data['path'], PATHINFO_DIRNAME);
 
+				// Self-hosted: every resolved address is the firewall itself. An rsync feed
+				// is never self-hosted: the feed-host guard vets it like any other host.
+				$self_hosted = !$is_RSYNC && strtolower($data['scheme'] ?? '') !== 'rsync' &&
+				    (($pfsense_configured && $self_only) ||
+				    ($data['host'] == '127.0.0.1') ||
+				    ($data['host'] == '::1'));
+
 				// Validate only pfSense URLS (localfile check and Alerts Tab refresh)
 				if ($escape) {
-					// Self-hosted only: every resolved address must be the firewall
-					// itself. A host that also resolves to a non-self address is not
-					// accepted on this pfSense-local path.
-					if (($pfsense_configured && $self_only) ||
-					    ($data['host'] == '127.0.0.1') ||
-					    ($data['host'] == '::1')) {
+					// Self-hosted only. A host that also resolves to a non-self address
+					// is not accepted on this pfSense-local path.
+					if ($self_hosted) {
 
 						// Allowed only when the URL points at the web root — a file
 						// directly under '/' (pathinfo() dirname '/'), not a nested path.
@@ -2337,22 +2357,21 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 				// host that also resolves to any non-self address is NOT handled
 				// here — it falls through to the shared feed-host check below so the
 				// validation-time and fetch-time verdicts stay in parity.
-				if (($pfsense_configured && $self_only) ||
-				    ($data['host'] == '127.0.0.1') ||
-				    ($data['host'] == '::1')) {
+				if ($self_hosted) {
 
 					if ($path == '/') {
+						$url_route = 'local';
 						return TRUE;
 					}
+					$url_route = 'self';
 					pfb_logger("{$header} Invalid URL (not allowed) [ " . pfb_filter_log_value(pfb_redact_url($input)) . " ]", 6);
 					return FALSE;
 				}
 
 				// All other remote feed URLs: route through the shared feed-host
-				// check so a non-self, non-allowlisted internal address is rejected
-				// when the feed-host filter is enabled. Self and allowlisted hosts
-				// are exempted inside the helper, so this preserves the prior allow
-				// for self/public; it only adds the reject the helper defines.
+				// check so a non-allowlisted internal address -- the firewall's own
+				// included, as a remote host's answer -- is rejected when the
+				// feed-host filter is enabled.
 				$reason	= '';
 				$pinned	= '';
 				if (pfb_feed_filter_enabled() &&
@@ -2360,6 +2379,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 					pfb_logger("{$header} Invalid URL ({$reason}) [ " . pfb_filter_log_value(pfb_redact_url($input)) . " ]", 6);
 					return FALSE;
 				}
+				$url_route = 'remote';
 				return TRUE;
 			}
 
@@ -2407,6 +2427,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 				// a regular file.
 				$real_dir = rtrim(dirname($real), '/') . '/';
 				if (in_array($real_dir, $allowed_path, TRUE) && is_file($real)) {
+					$url_route = 'local';
 					return TRUE;
 				}
 			}
@@ -21501,6 +21522,7 @@ function pfb_ip_is_internal($ip) {
 		'192.168.0.0/16',	// private (RFC 1918)
 	);
 	static $ranges_v6 = array(
+		'::/128',		// unspecified: a connection to it reaches the host itself
 		'::1/128',		// loopback
 		'fc00::/7',		// unique-local (RFC 4193)
 		'fe80::/10',		// link-local (RFC 4291)
@@ -21542,10 +21564,10 @@ function pfb_ip_is_internal($ip) {
 
 // Parse the General-settings 'internal-address exemption' allowlist into a list of
 // valid IP/CIDR entries. The stored value is one entry per line (also accepting
-// comma/space separators); blank and invalid entries are silently dropped (only a
-// valid is_ipaddr() literal or an is_subnet() CIDR survives). $ignored receives the
-// count of non-blank entries that were rejected as invalid (for a neutral log line).
-function pfb_feed_internal_allowlist($ignored = NULL) {
+// comma/space separators within a line); '#' comments out the rest of its line. Blank
+// and invalid entries are dropped (only a valid is_ipaddr() literal or an is_subnet()
+// CIDR survives). $ignored receives the count of invalid entries (comments excluded).
+function pfb_feed_internal_allowlist(&$ignored = NULL) {
 
 	$ignored = 0;
 	$raw = PfbConfig::read('gen/pfb_feed_internal_allowlist');
@@ -21553,21 +21575,16 @@ function pfb_feed_internal_allowlist($ignored = NULL) {
 		return array();
 	}
 
-	// The allowlist is stored base64-encoded, like every other pfBlockerNG textarea
-	// (suppression / whitelist / custom; see pfb_text_area_decode). Decode before
-	// parsing; an undecodable value yields no entries, so the filter stays fail-closed.
-	$raw = (string) base64_decode($raw);
-
+	// Stored base64-encoded like every other pfBlockerNG textarea; the decoder drops blank and
+	// '#' lines and cuts a trailing comment, so an undecodable value yields no entries.
 	$entries = array();
-	foreach (preg_split('/[\s,]+/', $raw) as $entry) {
-		$entry = trim($entry);
-		if ($entry === '') {
-			continue;
-		}
-		if (is_ipaddr($entry) || is_subnet($entry)) {
-			$entries[] = $entry;
-		} else {
-			$ignored++;
+	foreach (pfb_text_area_decode($raw, TRUE, FALSE) as $line) {
+		foreach (preg_split('/[\s,]+/', $line, -1, PREG_SPLIT_NO_EMPTY) as $entry) {
+			if (is_ipaddr($entry) || is_subnet($entry)) {
+				$entries[] = $entry;
+			} else {
+				$ignored++;
+			}
 		}
 	}
 
@@ -22255,16 +22272,101 @@ function pfb_feed_filter_enabled(): bool {
 
 
 // Whether a resolved candidate IP is the firewall itself — its own configured address,
-// or the IPv4/IPv6 loopback. A self-hosted feed (served by the box) is a long-supported
-// pfBlockerNG case (see PFB_FILTER_URL), so a self IP is treated as allowed even though
-// it is non-public; it is never the internal-pivot case the filter guards against.
+// or the IPv4/IPv6 loopback. PFB_FILTER_URL uses it to recognise a self-hosted feed URL
+// (every answer is the box, served from the web root), which never reaches the cURL guard;
+// the feed-host guard refuses it for any other feed host. An IPv6 literal is compared in
+// its canonical spelling, and one that carries an IPv4 address (mapped ::ffff:0:0/96,
+// translated ::ffff:0:0:0/96, compatible ::/96) is compared as that IPv4 address too.
 function pfb_ip_is_self($ip) {
 
-	if (!is_string($ip) || $ip === '') {
+	// inet_pton() throws ValueError on a NUL byte; '@' does not stop it.
+	if (!is_string($ip) || $ip === '' || str_contains($ip, "\0")) {
+		return FALSE;
+	}
+	$bin = @inet_pton($ip);
+	if ($bin === FALSE) {
 		return FALSE;
 	}
 
-	return ($ip === '127.0.0.1' || $ip === '::1' || is_ipaddr_configured($ip));
+	$forms = array(inet_ntop($bin));
+	if (strlen($bin) === 16 && (str_starts_with($bin, str_repeat("\x00", 10) . "\xff\xff") ||
+	    str_starts_with($bin, str_repeat("\x00", 8) . "\xff\xff\x00\x00") ||
+	    str_starts_with($bin, str_repeat("\x00", 12)))) {
+		$forms[] = inet_ntop(substr($bin, 12));
+	}
+	foreach ($forms as $form) {
+		if ($form === '127.0.0.1' || $form === '::1' || is_ipaddr_configured($form)) {
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+
+// The addresses a feed host resolves to: the host itself when it is an IP literal, else its
+// A/AAAA answers, following CNAMEs. NULL when the name does not resolve. $ascii_host is the
+// mapped ASCII name pfb_feed_host_literal_reason() returned.
+function pfb_feed_host_addresses(string $host, string $ascii_host): ?array {
+
+	// Build the candidate IP list. A host that is already an IP literal is checked
+	// directly; otherwise it is resolved (A/AAAA, following CNAMEs as the URL
+	// validator does) into its address set.
+	$candidates = array();
+	if (is_ipaddr($host)) {
+		$candidates[] = $host;
+	} else {
+		// Resolve the mapped ASCII form: the resolver has no IDN handling, and it is
+		// the name the caller pins and dials.
+		$records = resolve_host_addresses(rtrim($ascii_host, ".") . ".");
+		if (empty($records) || !is_array($records)) {
+			return NULL;
+		}
+		foreach ($records as $record) {
+			if (empty($record['data'])) {
+				continue;
+			}
+			if ($record['type'] == 'CNAME') {
+				$cname = is_ipaddr($record['data'])
+				    ? array(array('type' => 'A', 'data' => $record['data']))
+				    : resolve_host_addresses("{$record['data']}.");
+				if (!empty($cname) && is_array($cname)) {
+					foreach ($cname as $centry) {
+						if (!empty($centry['data']) && is_ipaddr($centry['data'])) {
+							$candidates[] = $centry['data'];
+						}
+					}
+				}
+				continue;
+			}
+			if (is_ipaddr($record['data'])) {
+				$candidates[] = $record['data'];
+			}
+		}
+	}
+
+	return $candidates;
+}
+
+
+// The address a self-hosted feed URL is read from: its host's first answer, when every answer
+// is still the firewall itself, else ''. The local reader dials this address, so an answer
+// that changed since URL vetting cannot send it to another host.
+function pfb_feed_self_pin(string $host): string {
+
+	$ascii_host = '';
+	if (pfb_feed_host_literal_reason($host, $ascii_host) !== '') {
+		return '';
+	}
+	$candidates = pfb_feed_host_addresses($host, $ascii_host);
+	if (empty($candidates)) {
+		return '';
+	}
+	foreach ($candidates as $candidate) {
+		if (!pfb_ip_is_self($candidate)) {
+			return '';
+		}
+	}
+	return $candidates[0];
 }
 
 
@@ -22273,9 +22375,10 @@ function pfb_ip_is_self($ip) {
 // not covered by the operator's internal-address allowlist, is rejected. On success $pinned
 // receives the vetted IP the caller pins the connection to (so the fetch cannot rebind to
 // another address); $reason carries a neutral skip reason on rejection. A resolved address is
-// permitted when public, self-hosted (firewall's own address/loopback), or allowlisted (exact
-// IP or CIDR containment, General settings 'internal-address exemptions'); an empty allowlist
-// (default) blocks every other internal/private-resolving feed.
+// permitted when public or allowlisted (exact IP or CIDR containment, General settings
+// 'internal-address exemptions'). Any address of the firewall itself, public or internal, is
+// refused unless allowlisted: an address checked here comes from DNS or a redirect.
+// A self-hosted URL the operator wrote is admitted earlier, by PFB_FILTER_URL.
 // libcurl and PHP's URL wrappers parse a non-canonical IPv4 spelling ('2130706433', '0x7f000001',
 // '127.1') as an IPv4 literal and connect to the decoded address, so it is never vetted as a name; a
 // numeric-shaped host that is not a valid address is refused too. Canonical rule: a host is a
@@ -22335,41 +22438,10 @@ function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '') {
 		return FALSE;
 	}
 
-	// Build the candidate IP list. A host that is already an IP literal is checked
-	// directly; otherwise it is resolved (A/AAAA, following CNAMEs as the URL
-	// validator does) into its address set.
-	$candidates = array();
-	if (is_ipaddr($host)) {
-		$candidates[] = $host;
-	} else {
-		// Resolve the mapped ASCII form: the resolver has no IDN handling, and it is
-		// the name the caller pins and dials.
-		$records = resolve_host_addresses(rtrim($ascii_host, ".") . ".");
-		if (empty($records) || !is_array($records)) {
-			$reason = 'feed host did not resolve';
-			return FALSE;
-		}
-		foreach ($records as $record) {
-			if (empty($record['data'])) {
-				continue;
-			}
-			if ($record['type'] == 'CNAME') {
-				$cname = is_ipaddr($record['data'])
-				    ? array(array('type' => 'A', 'data' => $record['data']))
-				    : resolve_host_addresses("{$record['data']}.");
-				if (!empty($cname) && is_array($cname)) {
-					foreach ($cname as $centry) {
-						if (!empty($centry['data']) && is_ipaddr($centry['data'])) {
-							$candidates[] = $centry['data'];
-						}
-					}
-				}
-				continue;
-			}
-			if (is_ipaddr($record['data'])) {
-				$candidates[] = $record['data'];
-			}
-		}
+	$candidates = pfb_feed_host_addresses($host, $ascii_host);
+	if ($candidates === NULL) {
+		$reason = 'feed host did not resolve';
+		return FALSE;
 	}
 
 	if (empty($candidates)) {
@@ -22379,15 +22451,11 @@ function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '') {
 
 	$allowlist = pfb_feed_internal_allowlist();
 
-	// Reject if ANY resolved address is internal and neither the firewall itself nor
-	// allowlisted (fail-closed). The self-exemption is per-candidate: a host resolving
-	// to [box-self, foreign-internal] still rejects on the foreign-internal address.
-	// Pin the first vetted address for the connection — by the time the loop completes
-	// every candidate is public, self, or allowlisted, so pinning the first is safe
-	// (and lets a self / allowlisted internal mirror's IP become the pinned target).
+	// Reject if ANY resolved address is internal or the firewall's own, and not allowlisted
+	// (fail-closed). Pin the first vetted address: once the loop completes every candidate is
+	// a public address of another host, or allowlisted.
 	foreach ($candidates as $candidate) {
-		if (pfb_ip_is_internal($candidate) !== FALSE &&
-		    !pfb_ip_is_self($candidate) &&
+		if ((pfb_ip_is_internal($candidate) !== FALSE || pfb_ip_is_self($candidate)) &&
 		    !pfb_ip_in_allowlist($candidate, $allowlist)) {
 			$reason = 'feed host resolves to a non-permitted address';
 			return FALSE;
@@ -22759,6 +22827,9 @@ final class PfbDownloadRequest
 		public readonly string $password = '',
 		public readonly string|false $sourceInterface = FALSE,
 		public readonly array $extraHeaders = array(),
+		// The route the caller's own URL vetting found: 'remote' keeps the download off the
+		// local path whatever its later lookups answer.
+		public readonly string $entryRoute = '',
 	) {
 	}
 }
@@ -22780,6 +22851,12 @@ final class PfbDownloadResult
 	{
 		return new self(FALSE, $responseMeta);
 	}
+}
+
+// Monotonic nanoseconds for the cURL download deadline; $pfb['download_clock'] (a callable) is the test seam.
+function pfb_download_clock_ns(): int {
+	global $pfb;
+	return isset($pfb['download_clock']) ? (int) ($pfb['download_clock'])() : hrtime(TRUE);
 }
 
 // issue #2820: the detector promotes a response's ADR-42 validators before the ingest it
@@ -22822,6 +22899,8 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 	$list_url = trim($list_url);
 
 	// Re-evaluate URL
+	$entry_detail	= NULL;
+	$url_route	= '';
 	if ($format == 'whois') {
 		if (empty(pfb_filter($list_url, PFB_FILTER_DOMAIN, 'pfb_download'))) {
 			pfb_logger("\n Failed", 2);
@@ -22834,11 +22913,14 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			return PfbDownloadResult::failure();
 		}
 	}
-	elseif (!pfb_filter($list_url, PFB_FILTER_URL, 'pfb_download_failure')) {
+	elseif (!pfb_filter($list_url, PFB_FILTER_URL, 'pfb_download_failure', '', FALSE, $entry_detail, $url_route)) {
 		// Issue #811: land the header-scoped, reason-bearing skip line in the main log
 		// when the feed-host guard is why entry vetting failed (pfb_filter's own reject
-		// line goes to error.log only). See pfb_log_feed_host_reject().
-		pfb_log_feed_host_reject($list_url, $header, $logtype);
+		// line goes to error.log only). See pfb_log_feed_host_reject(). A self-hosted
+		// URL refused for its nested path never reached the guard.
+		if ($url_route !== 'self') {
+			pfb_log_feed_host_reject($list_url, $header, $logtype);
+		}
 		pfb_logger("\n Failed", 2);
 		return PfbDownloadResult::failure();
 	}
@@ -22891,6 +22973,8 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			}
 			$rsync_reason	= '';
 			$rsync_pinned	= '';
+			// An rsync daemon on the firewall itself is an internal source like any other: the
+			// operator allowlists its address to use it.
 			if (!pfb_feed_host_allowed($rsync_host, $rsync_reason, $rsync_pinned)) {
 				$log = "\n[ {$header} ] {$rsync_reason} \xe2\x80\x94 skipped\n";
 				pfb_logger("{$log}", "{$logtype}");
@@ -22965,10 +23049,12 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 		return PfbDownloadResult::success();
 	}
 	else {
-		// Determine if URL is a pfSense localfile
-		$localfile = FALSE;
-		if (pfb_filter("{$list_download}", PFB_FILTER_URL, 'pfb_download', '', TRUE)) {
-			$localfile = TRUE;
+		// A pfSense localfile: the route entry vetting found, not a later lookup's answer. The
+		// change check's body already on disk is a local file.
+		if ($list_download === $md5_download) {
+			$localfile = pfb_filter("{$list_download}", PFB_FILTER_URL, 'pfb_download', '', TRUE);
+		} else {
+			$localfile = ($url_route === 'local' && $request->entryRoute !== 'remote');
 		}
 
 		// Download localfile format
@@ -22988,7 +23074,27 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			// (tracked in #3377). The body phase below is held to the same budget.
 			$local_timeout = max(1, $timeout);
 			$local_start = hrtime(TRUE);
-			$local_in = @fopen("{$list_download}", 'r', FALSE, stream_context_create(array('http' => array('follow_location' => 0, 'timeout' => $local_timeout))));
+			$local_url = $list_download;
+			$local_context = array('http' => array('follow_location' => 0, 'timeout' => $local_timeout));
+			// A self-hosted URL is read from the address vetted just now, as the cURL path pins
+			// its own: the request and TLS keep the feed's host name. A file path has no scheme
+			// (parse_url() reads '//var/...' as host 'var'), so it stays on the plain read.
+			$local_parts = ($list_download !== $md5_download) ? parse_url($list_download) : FALSE;
+			if (is_array($local_parts) && in_array($local_parts['scheme'] ?? '', array('http', 'https', 'rsync', 'ftp'), TRUE) &&
+			    ($local_parts['host'] ?? '') !== '') {
+				$local_pin = pfb_feed_self_pin($local_parts['host']);
+				if ($local_pin === '') {
+					$log = "\n[ {$header} ] feed host resolves to a non-permitted address \xe2\x80\x94 skipped\n";
+					pfb_logger("{$log}", "{$logtype}");
+					return PfbDownloadResult::failure();
+				}
+				$local_port = isset($local_parts['port']) ? ":{$local_parts['port']}" : '';
+				$local_authority = (is_ipaddrv6($local_pin) ? "[{$local_pin}]" : $local_pin) . $local_port;
+				$local_url = preg_replace('#^([a-z][a-z0-9+.-]*://(?:[^/?\#@]*@)?)[^/?\#]*#i', '${1}' . $local_authority, $list_download, 1) ?? '';
+				$local_context['http']['header'] = "Host: {$local_parts['host']}{$local_port}";
+				$local_context['ssl'] = array('peer_name' => $local_parts['host']);
+			}
+			$local_in = @fopen("{$local_url}", 'r', FALSE, stream_context_create($local_context));
 			$status_line = ($local_in !== FALSE) ? ($http_response_header[0] ?? '') : '';
 			if ($status_line !== '' && !preg_match('#^HTTP/\d\.\d\s+(200|221|226)(\s|$)#', $status_line)) {
 				// Control bytes -> space, as pfb_validate_log_line() does: the status line is received text.
@@ -23082,6 +23188,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 		// Download using cURL
 		else {
 			$remote_stamp = -1;
+			$deadline = pfb_download_clock_ns() + PFB_DOWNLOAD_DEADLINE * 1000000000;
 
 			// Verify the feed host does not resolve to a non-public/reserved
 			// address before opening any connection (fail-closed; opt-out in
@@ -23126,7 +23233,6 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 				curl_setopt_array($ch, $pfb['curl_defaults']);
 
 				curl_setopt($ch, CURLOPT_FILE, $fhandle);	// Add $fhandle setting to cURL
-				curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);	// Set cURL download timeout
 
 				// With the filter ON, do NOT let cURL auto-follow redirects: a 3xx
 				// is followed manually below so every hop's host is re-vetted by the
@@ -23139,7 +23245,8 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 
 				// Capture the response 'Location' header for the manual redirect
 				// follow and the 'ETag' header for ADR-42 conditional-GET.
-				// Reset per hop ($redirect_location is cleared before each curl_exec).
+				// Both are cleared before each attempt, so a retried answer's headers
+				// never stand for the next one.
 				// Bodies are written to $fhandle; a redirect hop's body is truncated
 				// away before the next hop so only the final 2xx body survives.
 				$redirect_location = '';
@@ -23230,18 +23337,44 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 				// before.
 				$current_url	= $list_download;
 				$http_status	= '';
+				$retry_sleep	= (int) ($pfb['curl_retry_sleep'] ?? 5);	// $pfb['curl_retry_sleep'] is the test seam, mirroring $pfb['rsync_max_bytes']
+				$left_ms	= static fn (): int => intdiv($deadline - pfb_download_clock_ns(), 1000000);
+				$refuse_on_deadline = function () use ($header, &$current_url, $fhandle, $file_download): PfbDownloadResult {
+					pfb_validate_log($header, 'fetch', 'deadline', 'budget=' . PFB_DOWNLOAD_DEADLINE . 's ' . pfb_redact_url($current_url));
+					@fclose($fhandle);
+					unlink_if_exists($file_download);
+					return PfbDownloadResult::failure();
+				};
 				for ($hop = 0; $hop <= PFB_DOWNLOAD_MAXREDIRS; $hop++) {
-					$redirect_location = '';
-
 					// Attempt 3 Downloads before failing.
 					$hop_ok = FALSE;
+					$curl_error = 0;
 					for ($retries = 1; $retries <= 3; $retries++) {
 						// issue #1072: a failed attempt can leave a partial body in the
 						// file with the write offset at its end; reset so a retry cannot
 						// append and hand off a corrupted concatenation as the download.
 						ftruncate($fhandle, 0);
 						rewind($fhandle);
+						$redirect_location = '';
+						$response_etag     = '';
+						// Never pass 0: libcurl reads a 0 timeout as no limit at all. The transfer
+						// timeout also bounds the connect phase, so the remainder caps both.
+						$budget_ms = $left_ms();
+						if ($budget_ms <= 0) {
+							return $refuse_on_deadline();
+						}
+						curl_setopt($ch, CURLOPT_TIMEOUT_MS, min(max(1, $timeout) * 1000, $budget_ms));
 						if (curl_exec($ch)) {
+							// A 5xx or 429 answer is a fast failure: retried like a failed transfer
+							// while an attempt and its wait remain. The last answer stands as the
+							// response.
+							$attempt_status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+							if (($attempt_status === 429 || ($attempt_status >= 500 && $attempt_status <= 599))
+							    && $retries < 3 && $left_ms() > $retry_sleep * 1000) {
+								pfb_logger(" HTTP {$attempt_status} Retry [{$retries}] in 5 seconds...\n", "{$logtype}");
+								sleep($retry_sleep);
+								continue;
+							}
 							// Collect remote timestamp.
 							$raw_filetime = curl_getinfo($ch, CURLINFO_FILETIME);
 							if ($raw_filetime == -1) {
@@ -23274,6 +23407,12 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 							return PfbDownloadResult::failure();
 						}
 
+						// No retry, and no wait for one, once the budget left cannot cover the wait.
+						// No retry follows the last attempt, so its failure keeps its own label.
+						if ($retries < 3 && $left_ms() <= $retry_sleep * 1000) {
+							return $refuse_on_deadline();
+						}
+
 						/* 'Flex' Downgrade cURL errors -	[ 35 - GET_SERVER_HELLO:sslv3		]
 											[ 51 - NO alternative certificate	]
 											[ 60 - Local Issuer Certificate Subject	]	*/
@@ -23288,13 +23427,14 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 						}
 						else {
 							if ($retries == 3) {
-								$log = curl_error($ch) . " |{$head_download}|" . pfb_redact_url($list_download) . "| Retry [{$retries}] in 5 seconds...\n";
+								$log = curl_error($ch) . " |{$head_download}|" . pfb_redact_url($list_download) . "|\n";
+								pfb_logger("{$log}", "{$logtype}");
 							} else {
 								$log = curl_error($ch) . " Retry [{$retries}] in 5 seconds...\n";
+								pfb_logger("{$log}", "{$logtype}");
+								sleep($retry_sleep);
+								pfb_logger('.', "{$logtype}");
 							}
-							pfb_logger("{$log}", "{$logtype}");
-							sleep($pfb['curl_retry_sleep'] ?? 5);	// $pfb['curl_retry_sleep'] is the test seam, mirroring $pfb['rsync_max_bytes']
-							pfb_logger('.', "{$logtype}");
 						}
 					}
 
