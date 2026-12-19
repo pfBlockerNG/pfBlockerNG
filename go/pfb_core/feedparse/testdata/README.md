@@ -107,6 +107,8 @@ per-feed state (CSV detection, reverse format, the hpHosts end marker) carried b
   A trailing root dot is not a divergence: ICU accepts it and Core strips one before converting and puts it back. Sharp s and
   final sigma (`idn_uts46`) are the non-transitional answers; the appliance's transitional ICU probably answers `ss` and `σ`,
   which no replay confirmed before the old path was removed; Core's answer does not depend on the appliance.
+- Owner sign-off (2026-12-19, #5053): a domain on a plain or hosts line is UTF-8 or a parse failure. The old path picked UTF-8,
+  ASCII or ISO-8859-1 by `mb_detect_encoding()`'s scoring, which also read valid UTF-8 as Latin-1 and so named another domain.
 - Owner sign-off (2026-12-07, #4468): a line led by `#` is never staged as an ABP row (the old path's row is its
   `old_expect`), so a non-Adblock feed's `### Append critical updates below` now stops the feed.
 - Owner sign-off (2026-12-07, #4469): Core collects no unspecified IPv6 address (`::`, `[::]`, `0:0:0:0:0:0:0:0`), as it
