@@ -1491,7 +1491,7 @@ docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corp
   host's name is `Unknown` at once. At most 10000 names are kept: when they are all in use, they are dropped and looked up again.
 - **The interface's and the client's names** come from the platform document's `firewall` section, which pfB-DNS's host reads, so the flag needs
   `--dns-host`. A device without a name keeps its own, as `ovpns1`. A repeat of the event before it gets that event's row again, marked `-`, so it has
-  the names known when that row was written; a journal's entry has those known when it is written itself.
+  the names known when that row was written, unless that row is no longer the log's last one; a journal's entry has those known when it is written itself.
 - **pfB-DNS's rows** of `dnsbl.log` and `dns_reply.log` go into `unified.log` as pfB-DNS writes them, handed over inside Core.
 - **Security events**: each block, permit and match, and each DNSBL block, goes to the platform's log port as fields. pfSense's implementation
   (`go/internal/syslogport`) sends them to the local syslog as `pfblockerng`, facility `local6`, severity `info`, while `settings/events` has
