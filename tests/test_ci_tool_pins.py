@@ -600,7 +600,82 @@ def test_the_scan_runs_the_shipped_freebsd_builds_and_its_canary_must_fail_first
     real = script.index("cd go && sh ../scripts/govulncheck-scan.sh")
     assert canary < real, "the canary must run before the real scan"
     assert re.search(r'\[ "\$canary_status" -eq 3 \]', script), "the scan canary must require exit 3"
-    assert "//go:build freebsd" in script and "//go:build !freebsd" in script, "the canary's call must be FreeBSD-only"
+
+
+# A govulncheck double: exit 3 when a file of the module in the current directory that calls strings.Repeat is in
+# the build GOOS/GOARCH select (its `//go:build` line, `a && b` only), else 0; the arch in CRASH_ARCH crashes (exit 1).
+_GOVULNCHECK_DOUBLE = """#!/bin/sh
+[ "$GOARCH" = "${CRASH_ARCH:-}" ] && { echo "govulncheck: internal error" >&2; exit 1; }
+for f in *.go; do
+  grep -q 'strings.Repeat' "$f" || continue
+  built=1
+  for tag in $(sed -n 's|^//go:build ||p' "$f" | sed 's/&&/ /g'); do
+    [ "$tag" = "$GOOS" ] || [ "$tag" = "$GOARCH" ] || built=0
+  done
+  [ "$built" = 1 ] && { echo "Your code is affected by 1 vulnerability"; exit 3; }
+done
+echo "No vulnerabilities found."
+"""
+_SCAN_BUILD = 'CGO_ENABLED=0 GOOS=freebsd GOARCH="${arch}"'
+
+
+def _run_scan_canary(tmp_path: Path, scan_script: str, crash_arch: str = "") -> subprocess.CompletedProcess[str]:
+    job = _workflow(_SCAN_WORKFLOW)["jobs"]["scan"]
+    (script,) = [step["env"]["SCAN"] for step in job["steps"] if "SCAN" in step.get("env", {})]
+    canary = script[: script.index("cd go && sh ../scripts/govulncheck-scan.sh")]
+    root = tmp_path / "repo"
+    (root / "scripts").mkdir(parents=True)
+    (root / "scripts/govulncheck-scan.sh").write_text(scan_script, encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "govulncheck").write_text(_GOVULNCHECK_DOUBLE, encoding="utf-8")
+    (bin_dir / "govulncheck").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "CRASH_ARCH": crash_arch}
+    return subprocess.run(
+        ["bash", "-ec", canary], cwd=root, env=env, capture_output=True, text=True, timeout=60, check=False
+    )
+
+
+def test_the_scan_canary_passes_a_scan_of_both_freebsd_builds(tmp_path: Path) -> None:
+    scan = (ROOT / "scripts/govulncheck-scan.sh").read_text(encoding="utf-8")
+    assert _SCAN_BUILD in scan, "the scan's build selection moved; retarget this check"
+
+    proc = _run_scan_canary(tmp_path, scan)
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("broken", "build", "crash_arch"),
+    [
+        (
+            "arm64 scanned as the host's build",
+            'CGO_ENABLED=0 GOOS=$([ "$arch" = arm64 ] && echo linux || echo freebsd) GOARCH="${arch}"',
+            "",
+        ),
+        (
+            "amd64 scanned as the host's build",
+            'CGO_ENABLED=0 GOOS=$([ "$arch" = amd64 ] && echo linux || echo freebsd) GOARCH="${arch}"',
+            "",
+        ),
+        ("the arm64 scan crashes", _SCAN_BUILD, "arm64"),
+        ("the amd64 scan crashes", _SCAN_BUILD, "amd64"),
+    ],
+    ids=["arm64-as-host", "amd64-as-host", "arm64-crash", "amd64-crash"],
+)
+def test_the_scan_canary_fails_when_either_freebsd_build_is_not_scanned(
+    tmp_path: Path, broken: str, build: str, crash_arch: str
+) -> None:
+    """The canary must prove each architecture's scan, not only the first nonzero status of the two: with one
+    vulnerable call for both builds, a scan that reads one of them as the host's build, or crashes on one, still
+    exits 3 through the other."""
+    scan = (ROOT / "scripts/govulncheck-scan.sh").read_text(encoding="utf-8")
+    assert _SCAN_BUILD in scan, "the scan's build selection moved; retarget this check"
+
+    proc = _run_scan_canary(tmp_path, scan.replace(_SCAN_BUILD, build), crash_arch)
+
+    assert proc.returncode != 0, f"{broken}: the canary passed\n{proc.stdout}{proc.stderr}"
+    assert "red canary failed" in proc.stdout, proc.stdout + proc.stderr
 
 
 # A GitHub Actions `if:` expression of the shapes the alert uses: context paths, '...' literals, ==, &&, || and

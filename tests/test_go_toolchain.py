@@ -33,9 +33,18 @@ from tests.test_ci_tool_pins import GO_PIN, GOVULNCHECK_PIN
 
 ARCHIVE = f"{go_toolchain.GO_VERSION}.linux-amd64.tar.gz"
 GOVULNCHECK = "golang.org/x/vuln/cmd/govulncheck"
-# A `go` double: `go install` records its arguments and GOBIN, and writes a govulncheck that names {scanner}.
+# A `go` double: `go install` records its arguments and GOBIN, and writes a govulncheck that names {scanner}. Like
+# go, it answers `go env GOHOSTOS GOHOSTARCH` (here linux, amd64) and refuses to install a cross-compiled binary.
 GO_SCRIPT = """#!/bin/sh
+if [ "$1" = env ]; then
+  printf 'linux\\namd64\\n'
+  exit 0
+fi
 if [ "$1" = install ]; then
+  case "${{GOOS:-linux}}/${{GOARCH:-amd64}}" in
+    linux/amd64) ;;
+    *) echo 'go: cannot install cross-compiled binaries when GOBIN is set' >&2; exit 1 ;;
+  esac
   printf '%s|%s\\n' "$*" "$GOBIN" >> "$GOBIN/../../go-install.log"
   printf '#!/bin/sh\\necho "Scanner: govulncheck@{scanner}"\\n' > "$GOBIN/govulncheck"
   chmod +x "$GOBIN/govulncheck"
@@ -350,6 +359,24 @@ def test_it_installs_the_pinned_govulncheck_beside_go(tmp_path: Path, pin: Calla
     assert (root / "go-install.log").read_text().splitlines() == [f"install {GOVULNCHECK}@{GOVULNCHECK_PIN}|{bin_dir}"]
     assert (bin_dir / "govulncheck").stat().st_mode & stat.S_IXUSR
     assert go_toolchain.environment(root)["PATH"].startswith(f"{bin_dir}{os.pathsep}")
+
+
+def test_a_cross_build_target_in_the_callers_environment_does_not_reach_the_govulncheck_install(
+    tmp_path: Path, pin: Callable[[bytes], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Given a caller that exports the FreeBSD target the package is built for
+    payload = archive_bytes()
+    pin(payload)
+    monkeypatch.setenv("GOOS", "freebsd")
+    monkeypatch.setenv("GOARCH", "arm64")
+
+    # When the toolchain is installed
+    root = install(tmp_path, Fetch(payload))
+
+    # Then govulncheck is built for the host that runs it, so the install neither fails nor removes the toolchain
+    bin_dir = root / "go" / "bin"
+    assert (root / "go-install.log").read_text().splitlines() == [f"install {GOVULNCHECK}@{GOVULNCHECK_PIN}|{bin_dir}"]
+    assert (bin_dir / "govulncheck").stat().st_mode & stat.S_IXUSR
 
 
 def test_a_govulncheck_that_reports_another_version_is_refused_and_leaves_nothing(
