@@ -43,6 +43,7 @@ type Extras struct {
 	Convert                  func(context.Context) bool // the country conversion: geoip.Conversion.Run
 	ASNTable                 func(context.Context)      // the ASN conversion the download runs after a new asn.csv: geoip.ASNTable.Run
 	Log                      io.Writer                  // the Extras log
+	Errors                   io.Writer                  // a failure's lines; nil: Log
 }
 
 // ExtrasOutcome is what stage 5 did.
@@ -73,7 +74,7 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 			continue
 		}
 		v := feedfetch.ExtrasVerb{Name: strings.TrimPrefix(id, "extra:"), Args: []string{"scheduled"}, GeoIPShare: x.GeoIPShare,
-			DBDir: x.DBDir, Settings: x.Settings, Log: x.Log, ASNTable: x.ASNTable}
+			DBDir: x.DBDir, Settings: x.Settings, Log: x.Log, Errors: x.Errors, ASNTable: x.ASNTable}
 		converted := false
 		if id == "extra:bl" {
 			if !x.Enabled || len(providers) == 0 {

@@ -1,0 +1,213 @@
+package update
+
+import (
+	"fmt"
+	"math"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// loudUpdate runs, in the worker, an Update that has something to say in every log (#5010): a download that is refused, feeds with
+// lines that do not parse, a list script and a hook that print, an Extras run that fails, and a feed with a token whose server sends it
+// back. It returns what the worker wrote to Core's stderr, the transcript, and the files of the log folder. Values that differ between runs have a
+// name in place.
+func loudUpdate(t *testing.T, logDir bool) (stderr, transcript string, logs map[string]string) {
+	t.Helper()
+	fx := newLoopFixture(t)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "big"):
+			w.Header().Set("Content-Length", strconv.Itoa(math.MaxInt64)) // past every ceiling: refused at once, without a retry
+		case strings.Contains(r.URL.Path, "echo"):
+			fmt.Fprintf(w, "echoed.example\nkey_%s of %s\n", r.URL.Query().Get("key"), r.Header.Get("Authorization"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	listener, err := net.Listen("tcp", "127.0.0.2:0") // 127.0.0.1 is the box itself, whose feeds are read as local ones
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Listener.Close()
+	server.Listener = listener
+	server.Start()
+	t.Cleanup(server.Close)
+	base := server.URL
+
+	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.1\n93.184.216.0/0\n<0>1.2.3.999\r\x1b\n")
+	touch(t, filepath.Join(fx.src, "D.txt"), "ads.example\n<0>not_a domain\n")
+	script(t, filepath.Join(fx.root, "ip_pre_loud.sh"), `printf '<0>first\nupdate: second\nno end'`)
+	script(t, filepath.Join(fx.hooks, "hook_post_loud.sh"), `printf '<0>hooked\n'; exit 3`)
+	feed := func(header, url, credentials string) map[string]any {
+		return map[string]any{"header": header, "state": "enabled", "format": "auto", "url": url, "credentials": credentials}
+	}
+	file := "file://" + filepath.Join(fx.src, "A.txt")
+	group := func(name, script string, feeds ...any) map[string]any {
+		return map[string]any{"name": name, "action": "Deny_Inbound", "listClass": "deny", "updateFrequency": "01hour", "preScript": script, "feeds": feeds}
+	}
+	fx.settings["feeds/ipv4"] = map[string]any{"groups": []any{group("Abuse", "ip_pre_loud.sh", feed("A", file, "")),
+		group("Remote", "", feed("Big", base+"/big/PATHsecret01/list", ""))}}
+	fx.settings["feeds/dnsbl"] = map[string]any{"groups": []any{map[string]any{"name": "Ads", "action": "unbound", "updateFrequency": "01hour", "feeds": []any{
+		feed("D", "file://"+filepath.Join(fx.src, "D.txt"), ""), feed("Echo", base+"/echo?key=QUERYsecret04", "FEEDuser02:FEEDsecret03")}}}}
+	fx.settings["hooks"] = map[string]any{"rows": []any{map[string]any{"id": "0", "when": "post", "script": "hook_post_loud.sh", "enabled": true}}}
+	fx.settings["ingest"]["feedHostFilter"] = false
+	fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{map[string]any{"id": "lists", "title": "Lists",
+		"feed": base + "/gone/lists.tar.gz", "username": "BLuser05", "password": "BLsecret06", "selected": true, "categories": "ads"}}}
+	// a changed locale has the GeoIP conversion run, which a malformed row stops
+	geoip := func(name, text string) { touch(t, filepath.Join(fx.geoip, name), text) }
+	fx.settings["extras"] = map[string]any{"maxmindAccount": "123456", "maxmindKey": "MMkey07", "maxmindLocale": "en"}
+	mkdirs(t, filepath.Join(fx.geoip, "cc"))
+	geoip("GeoLite2-Country.mmdb", "")
+	geoip("GeoLite2-Country-Locations-en.csv", "geoname_id,locale_code,continent_code,continent_name,country_iso_code,country_name,is_in_european_union\n"+
+		"6252001,en,NA,\"North\nAmerica\",US,United States,0\n")
+	geoip("GeoLite2-Country-Blocks-IPv4.csv", "")
+	geoip("GeoLite2-Country-Blocks-IPv6.csv", "")
+	geoip("cc/.geoip_isos", "US\n")
+	geoip("cc/Top_Spammers_v4.info", "")
+	geoip("cc/.geoip_locale", "fr\n")
+	fx.reply(t)
+
+	core, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer core.Close()
+	previous := os.Stderr
+	os.Stderr = core
+	defer func() { os.Stderr = previous }()
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	c := fx.command()
+	c.Loop.ScriptDirs = []string{fx.root}
+	if c.Loop.LogDir = ""; logDir {
+		c.Loop.LogDir, c.Loop.MainLog = fx.logs, filepath.Join(fx.logs, "pfblockerng.log")
+	}
+	if _, err := runCmd(t, c, Request{Trigger: "manual", Scope: "both", Force: "download", Extras: []string{"extra:bl"}}, fx.log); err != nil {
+		t.Fatalf("the Update: %v\n%s", err, logText(t, fx.log))
+	}
+	if files, err := os.ReadDir(cwd); err != nil || len(files) != 0 {
+		t.Errorf("the working directory holds %v (%v), want nothing", files, err)
+	}
+	names, stamp := strings.NewReplacer(base, "BASE", fx.root, "ROOT"), regexp.MustCompile(`\d{4}-\d\d-\d\d \d\d:\d\d:\d\d`)
+	named := func(text string) string { return stamp.ReplaceAllString(names.Replace(text), "TIME") }
+	files, err := os.ReadDir(fx.logs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs = map[string]string{}
+	versions := filepath.Join(fx.geoip, "maxmind_ver") // no log: without a log folder it is a file beside the CSVs it describes
+	if logDir {
+		versions = filepath.Join(fx.logs, "maxmind_ver")
+	}
+	if text := readOr(t, versions); !strings.HasPrefix(text, "MaxMind GeoLite2 Date/Time Stamp\nLast-Modified: ") {
+		t.Errorf("%s = %q", versions, text)
+	}
+	for _, f := range files {
+		if logDir && f.Name() == "maxmind_ver" {
+			continue
+		}
+		logs[f.Name()] = named(readOr(t, filepath.Join(fx.logs, f.Name())))
+	}
+	return named(readOr(t, core.Name())), named(logText(t, fx.log)), logs
+}
+
+// The lines of the Update that go to one log each, as the log folder's files hold them.
+const (
+	loudReject = "\npfb_validate: REJECT feed=Big_v4 stage=size reason=download_too_large detected=BASE/big/PATHsecret01/list\n"
+	loudParse  = "\n[!] Parse Errors [ A_v4 ]: 1\n"
+	loudHook   = "[ pfB Hook ] post #0 exited non-zero [ 3 ]; continuing\n"
+)
+
+// With a log folder nothing changes (#5010): each file, whole, as Core wrote it before, and not a line in Core's output.
+func TestAnUpdateWithALogFolderWritesItsFilesAsBefore(t *testing.T) {
+	stderr, _, logs := loudUpdate(t, true)
+	if stderr != "" {
+		t.Errorf("Core's output: %q, want nothing", stderr)
+	}
+	want := map[string]string{
+		"error.log": loudParse + loudReject + loudHook,
+		"extras.log": "\nDownload Process Starting\n\nFailed to Download lists.tar.gz [ stage=fetch reason=404 Not Found detected= ]\n" +
+			"Download Process Ended\n\n" +
+			"\n  MaxMind locale changed (\"fr\" to \"en\"): converting the country lists again\nCountry code update Start\n" +
+			" [ MAXMIND UPDATE FAIL, malformed row in GeoLite2-Country-Locations-en.csv, using previous Country code database ]\n",
+		"ip_parsed_error.log": "TIME,A_v4,<0>1.2.3.999,<0>1.2.3.999,3\n",
+		"dnsbl_parsed_error.log": "TIME,D,domain,<0>not_a domain,2\n" +
+			"TIME,Echo,of,key_QUERYsecret04 of Basic RkVFRHVzZXIwMjpGRUVEc2VjcmV0MDM=,2\n",
+		"pfblockerng.log": "Core Updater: settings revision 3\n<0>first\nupdate: second\nno endfeed ipv4:A_v4: \n" +
+			"  Feed /0 CIDR clamped to single host: 93.184.216.0/0\n" + loudParse + loudReject +
+			"\n===[ FINAL Processing ]=====================================\n   [ Original IP count   ]  [ 2 ]\n   [ Final IP Count  ]  [ 2 ]\n" +
+			"Database Sanity check [  PASSED  ]\n" +
+			"\n====================[ IPv4/6 Last Updated List Summary ]==============\n" +
+			"Feed    Last new content     Server Last-Modified\nBig_v4  none yet             -\nA_v4    TIME  -\n" +
+			"\n====================[ DNSBL Last Updated List Summary ]==============\n" +
+			"Feed       Last new content     Server Last-Modified\nLists_ads  none yet             -\nD          TIME  -\nEcho       TIME  -\n" +
+			"\n[ pfB Hook ] post #0 (hook_post_loud.sh, timeout 60s)\n<0>hooked\n" + loudHook,
+	}
+	for name, text := range want {
+		if logs[name] != text {
+			t.Errorf("%s:\n%q\nwant:\n%q", name, logs[name], text)
+		}
+		delete(logs, name)
+	}
+	if len(logs) != 0 {
+		t.Errorf("files besides: %q", logs)
+	}
+}
+
+// Without one, each line is in Core's output once, with the part of Core it is from, an error marked, no credential of a feed or a
+// list provider, and no file is made. The transcript keeps what it had.
+func TestAnUpdateWithoutALogFolderWritesItsLinesToCoresOutput(t *testing.T) {
+	stderr, transcript, logs := loudUpdate(t, false)
+	want := `update: Core Updater: settings revision 3
+extras: Download Process Starting
+<3>extras: Failed to Download lists.tar.gz [ stage=fetch reason=404 Not Found detected= ]
+extras: Download Process Ended
+extras: MaxMind locale changed ("fr" to "en"): converting the country lists again
+extras: Country code update Start
+<3>extras: [ MAXMIND UPDATE FAIL, malformed row in GeoLite2-Country-Locations-en.csv, using previous Country code database ]
+dnsbl_parse_error: TIME,D,domain,<0>not_a domain,2
+dnsbl_parse_error: TIME,Echo,of,key_[redacted] of Basic [redacted],2
+script: <0>first
+script: update: second
+script: no end
+update: feed ipv4:A_v4:
+update: Feed /0 CIDR clamped to single host: 93.184.216.0/0
+ip_parse_error: TIME,A_v4,<0>1.2.3.999,<0>1.2.3.999,3
+<3>update: [!] Parse Errors [ A_v4 ]: 1
+<3>update: pfb_validate: REJECT feed=Big_v4 stage=size reason=download_too_large detected=BASE[redacted]
+update: ===[ FINAL Processing ]=====================================
+update: [ Original IP count   ]  [ 2 ]
+update: [ Final IP Count  ]  [ 2 ]
+update: Database Sanity check [  PASSED  ]
+update: ====================[ IPv4/6 Last Updated List Summary ]==============
+update: Feed    Last new content     Server Last-Modified
+update: Big_v4  none yet             -
+update: A_v4    TIME  -
+update: ====================[ DNSBL Last Updated List Summary ]==============
+update: Feed       Last new content     Server Last-Modified
+update: Lists_ads  none yet             -
+update: D          TIME  -
+update: Echo       TIME  -
+update: [ pfB Hook ] post #0 (hook_post_loud.sh, timeout 60s)
+script: <0>hooked
+<3>update: [ pfB Hook ] post #0 exited non-zero [ 3 ]; continuing
+`
+	if stderr != want {
+		t.Errorf("Core's output:\n%s\nwant:\n%s", stderr, want)
+	}
+	if len(logs) != 0 {
+		t.Errorf("log files: %q, want none", logs)
+	}
+	for _, line := range []string{"<0>first\nupdate: second\nno end", loudReject, loudParse, "<0>hooked\n" + loudHook} {
+		if !strings.Contains(transcript, line) {
+			t.Errorf("the transcript lacks %q:\n%s", line, transcript)
+		}
+	}
+}
