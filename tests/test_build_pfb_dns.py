@@ -878,3 +878,70 @@ def test_an_unknown_target_is_refused_and_writes_nothing(tmp_path: Path) -> None
     result = run_helper(root, tmp_path / "out", extra=["--target", "freebsd-sparc64"])
     assert result.returncode != 0
     assert not (tmp_path / "out").exists()
+
+
+# --- the package version (#4978) ---
+
+VERSION = "4.0.0.b9_98765,43"  # every kind of character a package version has
+KNOWS_ITS_VERSION = {
+    "version.go": "package main\n\nvar packageVersion string\n\nfunc init() { println(packageVersion) }\n"
+}
+
+
+def test_the_real_core_is_built_with_the_package_version_and_reproducibly(
+    real_build: tuple[Path, dict[str, Any]], tmp_path: Path
+) -> None:
+    # Given the real Core built without a version, when it is built twice with one
+    plain_dir, plain = real_build
+    records = []
+    for name in ("first", "second"):
+        result = run_helper(ROOT, tmp_path / name, extra=["--package-version", VERSION])
+        assert result.returncode == 0, result.stderr
+        records.append(json.loads(result.stdout))
+
+    # Then both builds have the same bytes, pfb-core holds the version, and the Outpost is the one built without it
+    for target in TARGETS:
+        for key in PROGRAMS:
+            assert records[0][key][target]["sha256"] == records[1][key][target]["sha256"], f"{target} {key}"
+        assert VERSION.encode() in (tmp_path / "first" / target / "pfb-core").read_bytes(), target
+        assert VERSION.encode() not in (plain_dir / target / "pfb-core").read_bytes(), target
+        assert records[0]["pfb_outpost"][target]["sha256"] == plain["pfb_outpost"][target]["sha256"], target
+
+
+def test_a_package_version_for_a_source_without_the_variable_builds_and_changes_nothing_it_does(tmp_path: Path) -> None:
+    # The builder's copy of the helper also builds sources older than #4978
+    root = write_tiny_module(tmp_path / "src-tree")
+    result = run_helper(root, tmp_path / "out", extra=["--package-version", VERSION])
+    assert result.returncode == 0, result.stderr
+    assert_freebsd_elf(tmp_path / "out")
+    for target in TARGETS:
+        data = (tmp_path / "out" / target / "pfb-core").read_bytes()
+        assert b"TINY-CORE" in data and VERSION.encode() not in data, target
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        " ",
+        "-s",
+        "v4.0.0",
+        "4.0.0 -linkmode=external",
+        "4.0.0 -X main.marker=HOSTILE",
+        "4.0.0\t-w",
+        "4.0.0\n",
+        "4.0.0'",
+        '4.0.0"',
+        "4.0.0\\",
+        "4.0.0=1",
+        "4.0.0-1",
+        "4.0.0$(id)",
+        "4.0.0\u0660",
+    ],
+)
+def test_a_value_that_is_not_a_package_version_is_refused_before_go_runs(tmp_path: Path, value: str) -> None:
+    root = write_tiny_module(tmp_path / "src-tree", extra=KNOWS_ITS_VERSION)
+    result = run_helper(root, tmp_path / "out", go="/nonexistent/go", extra=[f"--package-version={value}"])
+    assert result.returncode == 2, f"{value!r} was accepted:\n{result.stderr}"
+    assert "is not a package version" in result.stderr, result.stderr
+    assert not (tmp_path / "out").exists()
