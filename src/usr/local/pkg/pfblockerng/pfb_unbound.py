@@ -1705,33 +1705,26 @@ def init_standard(id: int, env: module_env) -> bool:
                 pfb_async(self.logger.log, logging.ERROR, msg.rstrip())
             pfb["p_err"] = msg
 
-    # Create python error logfile
+    # The log folder is root's: root makes py_error.log, dnsbl.log and dns_reply.log for this
+    # account before Unbound loads the module, which can rename, remove or create nothing there.
     logfile = "/var/log/pfblockerng/py_error.log"
-
-    for i in range(2):
-        try:
-            logging.basicConfig(format="%(asctime)s|%(levelname)s| %(message)s", filename=logfile, filemode="a")
-            break
-        except IOError:
-            # Remove logfile if ownership is not 'unbound:unbound'
-            if os.path.isfile(logfile):
-                os.remove(logfile)
+    log_format = "%(asctime)s|%(levelname)s| %(message)s"
+    log_error = None
+    try:
+        logging.basicConfig(format=log_format, filename=logfile, filemode="a")
+    except OSError as e:
+        # No py_error.log (a failed mount, a folder the hook skipped): the module still loads, and
+        # its messages go to the stderr Unbound gave it, never back through this logger.
+        log_error = e
+        logging.basicConfig(format=log_format, stream=sys.stderr)
     sys.stderr = log_stderr(logging.getLogger("pfb_stderr"))
+    if log_error is not None:
+        sys.stderr.write("[pfBlockerNG]: Cannot write {}: {}".format(logfile, log_error))
 
-    # Validate write access to log files
-    for l_file in ("dnsbl", "dns_reply", "unified"):
+    for l_file in ("dnsbl", "dns_reply"):
         lfile = "/var/log/pfblockerng/" + l_file + ".log"
-
-        try:
-            if os.path.isfile(lfile) and not os.access(lfile, os.W_OK):
-                new_file = "/var/log/pfblockerng/" + l_file + str(datetime.now().strftime("_%Y%m%d%H%M%S.log"))
-                os.rename(lfile, new_file)
-        except Exception as e:
-            sys.stderr.write("[pfBlockerNG]: Failed to validate write permission: {}.log: {}".format(l_file, e))
-            if os.path.isfile(lfile):
-                new_file = "/var/log/pfblockerng/" + l_file + str(datetime.now().strftime("_%Y%m%d%H%M%S.log"))
-                os.rename(lfile, new_file)
-            pass
+        if os.path.isfile(lfile) and not os.access(lfile, os.W_OK):
+            sys.stderr.write("[pfBlockerNG]: Cannot write {}: not writable by this account".format(lfile))
 
     if not pfb["mod_threading"]:
         sys.stderr.write("[pfBlockerNG]: Failed to load python module 'threading': {}".format(pfb["mod_threading_e"]))
