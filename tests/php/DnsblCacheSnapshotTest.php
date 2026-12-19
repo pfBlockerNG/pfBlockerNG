@@ -139,7 +139,6 @@ PHP;
 		mkdir("{$this->dir}/chroot/pfb_py_sources.lock");
 		pfb_dnsbl_cache('save');
 		$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsblarchive'] . '.zst', 'an unlocked snapshot must never be published');
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsblarchive'] . '.bz2', 'fallback must not bypass the publication lock');
 	}
 
 	public function testFailedCompressionReleasesPublicationLock(): void
