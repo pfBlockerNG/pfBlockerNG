@@ -198,6 +198,13 @@ final class PackageResyncUpdateStartTest extends TestCase
 	{
 		$pfb = $GLOBALS['pfb'];
 		$GLOBALS['pfb']['boot_script'] = "{$this->dbdir}/rc";
+		// what the boot branch needs: its log, the folder of its locks, and settings pfb_global() reads
+		$GLOBALS['pfb']['log'] = "{$this->dbdir}/pfb.log";
+		$GLOBALS['pfb']['schedule_state_dir'] = $this->dbdir;
+		$g = $GLOBALS['g'] ?? [];
+		$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
+		config_set_path('installedpackages/pfblockerng/config/0/skipfeed', '0');
+		config_set_path('installedpackages/pfblockerngglobal/pfbextdns', '8.8.8.8');
 		$command = sprintf($command, $GLOBALS['pfb']['boot_script']);
 		$process = proc_open(['bash', '-c', 'exec -a "$0" sleep 60', $command], [], $pipes);
 		$this->assertIsResource($process);
@@ -211,7 +218,7 @@ final class PackageResyncUpdateStartTest extends TestCase
 		} finally {
 			proc_terminate($process);
 			proc_close($process);
-			$GLOBALS['pfb'] = $pfb;
+			[$GLOBALS['pfb'], $GLOBALS['g']] = [$pfb, $g];
 		}
 	}
 
@@ -222,7 +229,7 @@ final class PackageResyncUpdateStartTest extends TestCase
 			'init, the script not executable' => ['/bin/sh -o verify %s autoboot', TRUE],
 			'init without verification' => ['sh %s autoboot', TRUE],
 			'another script beside it' => ['/bin/sh %s.newwanip', FALSE],
-			'a command that names it' => ['vi %s', FALSE],
+			'a command that names it' => ['vi /bin/sh %s', FALSE],
 		];
 	}
 
@@ -254,21 +261,24 @@ final class PackageResyncUpdateStartTest extends TestCase
 	public function testTheResyncOfABootStartsNoUpdateAndMarksNothingPending(array $core): void
 	{
 		config_set_path('installedpackages/pfblockernglistsv4/config', [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
-		config_set_path('installedpackages/pfblockerng/config/0/skipfeed', '0');
-		config_set_path('installedpackages/pfblockerngglobal/pfbextdns', '8.8.8.8');
-		[$pfb, $g] = [$GLOBALS['pfb'], $GLOBALS['g'] ?? []];
-		$GLOBALS['pfb']['log'] = "{$this->dbdir}/pfb.log";
-		$GLOBALS['pfb']['schedule_state_dir'] = $this->dbdir;	// the locks of the boot branch
-		$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
-		try {
-			$this->whileRunning(function () use ($core): void {
-				$this->assertSame(['ListListScripts'], $this->runResyncCommand(NULL, [$core]));
-			});
-			$this->assertStringContainsString('Sync terminated during boot process.', (string) @file_get_contents("{$this->dbdir}/pfb.log"));
-		} finally {
-			[$GLOBALS['pfb'], $GLOBALS['g']] = [$pfb, $g];
-		}
+		$this->whileRunning(function () use ($core): void {
+			$this->assertSame(['ListListScripts'], $this->runResyncCommand(NULL, [$core]));
+		});
+		$this->assertStringContainsString('Sync terminated during boot process.', (string) @file_get_contents("{$this->dbdir}/pfb.log"));
 		$this->assertFileDoesNotExist($this->marker);
+	}
+
+	/** The one thing a boot's resync can change: lists it points at Core's .star scripts wait for the next Update, as pending. */
+	public function testTheResyncOfABootMarksTheListsItMovedPending(): void
+	{
+		$path = 'installedpackages/pfblockernglistsv4/config';
+		config_set_path($path, [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
+		$core = ['status' => 200, 'body' => ['scripts' => [['name' => 'ip_pre_AWS_EU.star', 'builtin' => TRUE]]], 'error' => NULL];
+		$this->whileRunning(function () use ($core): void {
+			$this->assertSame(['ListListScripts'], $this->runResyncCommand(NULL, [$core]));
+		});
+		$this->assertSame('ip_pre_AWS_EU.star', config_get_path("{$path}/0/script_pre"));
+		$this->assertFileExists($this->marker);
 	}
 
 	/**
