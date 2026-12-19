@@ -146,15 +146,16 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     dc stage
     cat "${pfbchroot}/pfb_core_include.inc"
     dc teardown
-    ls -A "${pfbchroot}" | grep 'pfb_core_include' || echo 'removed'
+    cat "${pfbchroot}/pfb_core_include.inc"
   }
 
-  It "restore and stage put the package's Resolver hook in the chroot, and teardown removes it (#4672)"
+  # DNSBL off tears down while pfB-DNS may be on: the hook goes with pfB-DNS (pfb_dns_resolver_hook_set()).
+  It "restore and stage put the package's Resolver hook in the chroot, and teardown leaves it (#4672)"
     setup_sandbox
     When call hook_restored
     The output should equal 'HOOK-v1
 HOOK-v2
-removed'
+HOOK-v2'
     cleanup_sandbox
   End
 

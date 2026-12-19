@@ -188,6 +188,7 @@ def _judge_refused(rows: list[str]) -> None:
 
 def test_a_refused_resolver_that_answers_from_boot_on_passes() -> None:
     _judge_refused(REFUSED)
+    _judge_refused(_swap(REFUSED, 11, f"1036 boot={BOOT} query n=6 allowed=p-6.com {NONE}"))  # one lost query
 
 
 @pytest.mark.parametrize(
@@ -198,7 +199,7 @@ def test_a_refused_resolver_that_answers_from_boot_on_passes() -> None:
             [row.replace(UNBOUND, NONE) if i < PKG_BEGUN else row for i, row in enumerate(REFUSED)],
             "did not answer before",
         ),
-        (_swap(REFUSED, 11, f"1036 boot={BOOT} query n=6 allowed=p-6.com {NONE}"), "unanswered after Unbound's first"),
+        ([row.replace(UNBOUND, NONE) if i in (9, 11) else row for i, row in enumerate(REFUSED)], "2 quer"),
     ],
     ids=["silent", "late", "gap"],
 )

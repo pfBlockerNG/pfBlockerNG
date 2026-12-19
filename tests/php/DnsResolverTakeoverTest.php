@@ -14,6 +14,7 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversFunction('pfb_dns_resolver_takeover')]
 #[CoversFunction('pfb_dns_resolver_takeover_answer')]
+#[CoversFunction('pfb_dns_resolver_hook_set')]
 #[CoversFunction('pfb_core_unbound')]
 #[CoversFunction('pfb_core_stopped')]
 #[CoversFunction('pfb_core_settings_changed')]
@@ -88,6 +89,23 @@ final class DnsResolverTakeoverTest extends TestCase
 
 		$this->assertSame(['wanted' => FALSE, 'takeover' => NULL], json_decode(pfb_dns_resolver_takeover_answer(), TRUE));
 		$this->assertSame([], $this->notices());
+	}
+
+	public function testTheHookIsStagedWhilePfbDnsIsWantedAndGoesWithIt(): void
+	{
+		// Given pfB-DNS on and DNSBL off
+		config_set_path('unbound/python_script', '');
+		$hook = "{$this->dir}/pfb_core_include.inc";
+
+		$this->assertTrue(pfb_dns_resolver_hook_set());
+		$this->assertSame('pfb_core', config_get_path('unbound/python_script'));
+		$this->assertFileEquals(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfb_core_include.inc', $hook);
+
+		// When pfB-DNS is turned off, then neither the name nor the file is left
+		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::Off);
+		$this->assertTrue(pfb_dns_resolver_hook_set());
+		$this->assertSame('', config_get_path('unbound/python_script'));
+		$this->assertFileDoesNotExist($hook);
 	}
 
 	public function testARefusalAtBootKeepsUnboundOnItsPortAndTellsTheAdminWithoutWaitingForAMailServer(): void

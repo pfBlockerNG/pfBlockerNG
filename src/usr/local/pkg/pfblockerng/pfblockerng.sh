@@ -213,7 +213,8 @@ aliastables() {
 #              staged that nothing reads any more) and __pycache__, keeping the module and its mount hook while unbound.conf still names it
 #              (dnsbl_cache_keeps, which restages the hook from /usr/local); runs during the DNSBL pass and on
 #              restore, never during save
-#   teardown = remove the Resolver hook and the RETIRED set, keeping the module and its mount hook the same way
+#   teardown = remove the RETIRED set, keeping the module and its mount hook the same way; the Resolver hook goes with pfB-DNS,
+#              not with DNSBL (pfb_dns_resolver_hook_set())
 #   retire   = drop the RETIRED set as stage does (with the chroot mounts of the dropped mount hook, #3917), nothing else;
 #              the DNSBL pass runs it once Unbound has started from the conf the pass wrote (or the one a failed start
 #              rolled back to), so the module leaves on that pass (#3896)
@@ -301,7 +302,6 @@ dnsbl_cache() {
 		rm -rf "${pfbchroot}/__pycache__"
 	}
 	dnsbl_cache_teardown() {
-		rm -f "${pfbchroot}/pfb_core_include.inc"
 		for _f in ${PFB_PY_RETIRED}; do
 			dnsbl_cache_keeps "${_f}" && continue
 			rm -f "${pfbchroot}/${_f}"

@@ -52,6 +52,7 @@ type listeners struct {
 	refused  map[string]string
 	err      string      // the last reconcile that could not read its inputs
 	tookOver bool        // Unbound is stopped or moved for pfB-DNS, and not given back
+	unmoved  bool        // the last move was refused: Unbound answers on its port
 	seen     os.FileInfo // conf as recheck last judged it; nil: not yet
 	closed   bool        // the Outpost stopped: a reconcile still running binds and stops nothing
 	safe     bool        // safe mode: Core runs pfB-DNS alone, so SPOA is not bound
@@ -327,9 +328,10 @@ func (l *listeners) run() {
 				l.logf("cannot record that Unbound is taken over: %v", err)
 			}
 			// plain DNS is bound while Unbound still holds the port, so a query always finds a socket; what the kernel refuses
-			// while Unbound holds it is bound once Unbound is out of the way, below
+			// while Unbound holds it is bound once Unbound is out of the way, below. After a refused move Unbound answers: a socket beside
+			// it would take queries from it.
 			for _, w := range l.wants(plan, "") {
-				if key := w.Key(); (w.Kind == "udp" || w.Kind == "tcp") && l.held[key] == nil {
+				if key := w.Key(); !l.unmoved && (w.Kind == "udp" || w.Kind == "tcp") && l.held[key] == nil {
 					if f, err := w.Open(); err == nil {
 						l.held[key] = f
 					}
@@ -340,6 +342,7 @@ func (l *listeners) run() {
 			} else if _, unmoved = l.unbound("move"); unmoved != nil {
 				l.release()
 			}
+			l.unmoved = unmoved != nil
 		} else {
 			l.release()
 		}

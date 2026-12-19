@@ -284,6 +284,29 @@ func TestAResolverThatCannotBeMovedKeepsItsPort(t *testing.T) {
 	}
 }
 
+// Scenario (#4672): Core asks again while the Resolver cannot be moved. Plain DNS bound beside an Unbound that keeps the port takes
+// queries nobody answers, so after a refusal the port is bound only once a move succeeds.
+func TestARetryAfterARefusedMoveTakesNoQueryFromUnbound(t *testing.T) {
+	p := &fakePlatform{mode: "unbound", port: freePort(t), noMove: "the Custom Options hold a port: line"}
+	l := newTestListeners(t, p)
+	for range 2 {
+		b, files, _ := l.ask(link.ListenersUp)
+		held(t, b, files)
+	}
+	if calls := p.unboundCalls(); !slices.Equal(calls, []string{"move:bound", "start:free", "move:free", "start:free"}) {
+		t.Errorf("Unbound calls %v, want the second move asked with the port left to Unbound", calls)
+	}
+	p.noMove = ""
+	b, files, _ := l.ask(link.ListenersUp)
+	if key := fmt.Sprintf("udp 127.0.0.1:%d", p.port); !slices.Contains(held(t, b, files), key) {
+		t.Errorf("once the Resolver can be moved, want %s bound: %+v", key, b)
+	}
+	l.ask(link.ListenersUp)
+	if calls := p.unboundCalls(); calls[len(calls)-1] != "move:bound" {
+		t.Errorf("Unbound calls %v, want the next move asked with the port bound", calls)
+	}
+}
+
 // A burst of requests costs at most two reconciles: the one running, and one shared by every request that came meanwhile.
 func TestABurstOfReconcilesCollapsesIntoTwoRuns(t *testing.T) {
 	p := &fakePlatform{mode: "unbound", port: freePort(t), gate: make(chan struct{}), entered: make(chan struct{}, 2)}

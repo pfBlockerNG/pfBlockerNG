@@ -14879,13 +14879,15 @@ function pfb_dns_resolver_move_notice(string $why): void {
 
 /**
  * Name the Resolver hook (issue #4303) in this process's copy of config.xml: pfSense's regeneration runs
- * /var/unbound/<python_script>_include.inc with python off too, so while pfB-DNS is wanted, in either mode, the script slot names it and
- * the package's copy is staged there, and no regeneration, the boot's included, gives Unbound port 53. Core is refused the port without
+ * /var/unbound/<python_script>_include.inc with python off too, so while pfB-DNS is wanted, in either mode and with DNSBL on or off, the
+ * script slot names it and the package's copy is staged there, and no regeneration, the boot's included, gives Unbound port 53. Core is refused the port without
  * it, so it is named before Core is told (issue #4798). An administrator's own script stays. Judged by $pfb (pfb_global()).
  *
  * @return bool TRUE iff the slot changed: the caller writes config.xml
  */
 function pfb_dns_resolver_hook_set(): bool {
+	global $pfb;
+
 	$hook = pfb_dns_wanted() ? 'pfb_core' : '';
 	$stored = (string) config_get_path('unbound/python_script', '');
 	if (config_path_enabled('unbound', 'python') || !in_array($stored, ['', 'pfb_core'], TRUE)) {
@@ -14893,6 +14895,8 @@ function pfb_dns_resolver_hook_set(): bool {
 	}
 	if ($hook !== '') {
 		pfb_dns_resolver_hook_stage();
+	} else {
+		unlink_if_exists("{$pfb['dnsbldir']}/pfb_core_include.inc");
 	}
 	if ($stored === $hook) {
 		return FALSE;
