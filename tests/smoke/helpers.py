@@ -2639,7 +2639,7 @@ def restart_pfb_dns_if_hosting_dnsbl(vm: SmokeVM, *, timeout: float = 60.0) -> b
     """Restart the pfB-DNS service when it hosts the DNSBL module and return True; False when Unbound hosts it.
 
     pfB-DNS is one process (the ``pfb-core`` gateway decides in-process), so its restart is the product's own module
-    reload: the new process re-reads the lists and the ini as an Unbound restart does for the module in Unbound. The
+    reload: the new process re-reads lists and settings as an Unbound restart does for the module in Unbound. The
     restart is the product's own ``pfb_dns_proxy_restart()`` (rc script, restart, wait for the gateway to serve again).
     On False the caller reloads Unbound.
     """
@@ -4364,9 +4364,7 @@ def snap_state(vm: SmokeVM, tag: str, *, timeout: float = 30.0) -> None:
         # Secret-scrub config.xml: the same sed program as collect_host_diagnostics.
         f"sed -E '{scrub_prog}' {CONFIG_XML} > {dest_sh}/config.xml 2>/dev/null; "
         f"cp {UNBOUND_CONF} {dest_sh}/unbound.conf 2>/dev/null; "
-        # The DNSBL module's ini (pfb_unbound.ini) + the
-        # unbound-mode block file (local-zone/local-data) + the python blocklist.
-        f"cp /var/unbound/pfb_dns/pfb_unbound.ini {dest_sh}/ 2>/dev/null; "
+        # The unbound-mode block file (local-zone/local-data) + the python blocklist.
         f"cp /var/unbound/pfb_dnsbl.conf {dest_sh}/ 2>/dev/null; "
         f"cp /var/unbound/pfb_py_data.txt {dest_sh}/ 2>/dev/null; "
         f"cp -p {PFB_LOGDIR}/* {dest_sh}/ 2>/dev/null; "
@@ -6157,13 +6155,6 @@ def dump_diagnostics(vm: SmokeVM) -> None:
             "echo '--- blocked refs ---'; "
             "grep -nE 'blocked-|null-|guard-|allowed-' "
             "/var/unbound/pfb_py_data.txt /var/unbound/pfb_py_zone.txt 2>/dev/null | head",
-        ),
-        (
-            # THE enable gate: pfb_unbound.ini drives the module. python_enable=on
-            # (mode=='enabled') is what makes operate() load the blocklist + block;
-            # if it's off, every name is forwarded (SERVFAIL under egress block).
-            "pfb_unbound.ini ([MAIN] — python_enable and the DNSBL settings)",
-            "cat /var/unbound/pfb_dns/pfb_unbound.ini 2>/dev/null | head -60 || true",
         ),
         (
             # ADR-06 manifest the module BUILDS dataDB from on next (not pfb_py_data

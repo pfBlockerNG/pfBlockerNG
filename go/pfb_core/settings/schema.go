@@ -74,7 +74,7 @@ type Schema struct {
 	Projections []Projection `json:"projections"`
 }
 
-// Production is Core's schema. dns: the DNSBL resolver settings pfb-dns reads from pfb_unbound.ini today, each with
+// Production is Core's schema. dns: the DNSBL resolver settings pfB-DNS reads, each with
 // the default and range today's PHP gives (tests/core/fixtures/settings_dns_parity.json). feeds/<type>: the IP and
 // DNSBL groups and their feeds, as far as downloading and parsing them needs (tests/core/fixtures/settings_feeds_parity.json).
 // ingest: what the feed phase reads of the package settings and the platform (tests/core/fixtures/settings_ingest_parity.json).
@@ -108,7 +108,7 @@ func dnsProjection() Projection {
 		{Name: "metricsClientIp", Type: TypeBool, Default: false},
 		{Name: "noAaaa", Type: TypeBool, Default: false},
 		// A noAAAA entry is a domain as pfB-DNS keys it, a leading dot for its wildcard flag: printable ASCII but for , % # and upper case
-		// (pfB-DNS splits its row at the comma, refuses the ini at a %, and the Outpost cuts a line at # and lowers it), no second leading dot.
+		// (the stored row is split at the comma, and the Outpost cuts a line at # and lowers it; no domain the DNSBL page saves has a %), no second leading dot.
 		{Name: "noAaaaList", Type: TypeList, Default: []any{}, Key: "domain", CheckList: checkNoAaaaDomains, Admit: admitNoAaaaDomain, Items: []Field{
 			{Name: "domain", Type: TypeString, Default: "", Pattern: `^\.?[\x21\x22\x24\x26-\x2b\x2d\x2f-\x40\x5b-\x7e][\x21\x22\x24\x26-\x2b\x2d-\x40\x5b-\x7e]*$`}}},
 		{Name: "groupPolicy", Type: TypeBool, Default: false},

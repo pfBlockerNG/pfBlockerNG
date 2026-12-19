@@ -347,22 +347,11 @@ type gpOracle struct {
 
 var zoneSuffix = regexp.MustCompile(`%[^/]*`)
 
-// opGpConfig is a [GP_Bypass_List] section with one row per value, read by the module's own ini parser.
-func opGpConfig(t *testing.T, rows ...string) *configParser {
-	t.Helper()
-	var text strings.Builder
-	text.WriteString("[GP_Bypass_List]\n")
-	for i, row := range rows {
-		fmt.Fprintf(&text, "%d = %s\n", i, row)
-	}
-	return cfgParse(t, text.String())
-}
-
 func opGpLoad(t *testing.T, rows ...string) (*pfbUnbound, *snapshot) {
 	t.Helper()
 	m := modMust(t, t.TempDir())
 	snap := newSnapshot()
-	m.loadGpBypassList(opGpConfig(t, rows...), &m.pfb, snap)
+	m.loadGpBypassList(rows, &m.pfb, snap)
 	return m, snap
 }
 
@@ -447,11 +436,8 @@ func TestGroupPolicyGateStaysOffWhenNoRowParses(t *testing.T) {
 	if got := drainPyError(); !strings.Contains(got, "Failed to parse: GP_Bypass_List") {
 		t.Errorf("py_error.log = %q, want the parse failure", got)
 	}
-	m = modMust(t, t.TempDir())
-	snap = newSnapshot()
-	m.loadGpBypassList(cfgParse(t, "[MAIN]\nk = v\n"), &m.pfb, snap)
-	if m.pfb.gpListDB {
-		t.Errorf("a config without the section turned the gate on")
+	if m, _ = opGpLoad(t); m.pfb.gpListDB {
+		t.Errorf("an empty list turned the gate on")
 	}
 }
 
@@ -485,7 +471,7 @@ func TestGpNetMatch(t *testing.T) {
 func TestOperateGroupPolicyBypass(t *testing.T) {
 	m := modMust(t, t.TempDir())
 	probe := newSnapshot()
-	m.loadGpBypassList(opGpConfig(t, "10.0.0.0/24", "192.0.2.7", "fe80::1%em0", "2001:db8:1::/64"), &m.pfb, probe)
+	m.loadGpBypassList([]string{"10.0.0.0/24", "192.0.2.7", "fe80::1%em0", "2001:db8:1::/64"}, &m.pfb, probe)
 	opInstall(t, m, func(s *pfbSettings) { opEnable(s); s.gpListDB = true }, func(s *snapshot) {
 		opBlockData(s, "evil.com", "1", 0)
 		opFeed(s, 0, "TestFeed", "TestGroup")
@@ -524,48 +510,20 @@ func TestOperateGroupPolicyBypass(t *testing.T) {
 
 func TestInitStandardLoadsNoAAAARows(t *testing.T) {
 	_ = modCaptureLog(t)
-	// Rows follow the file order; a later row for the same domain wins, whatever its option name.
-	ini := "[MAIN]\npython_enable = true\n[noAAAA]\n1 = noaaaa.com,0\n2 = noaaawild.net,1\n3 = bad row\n4 = a,b,c\n5 = dup.com,0\n6 = dup.com,1\n7 = x.com,2\n"
+	ini := "[MAIN]\npython_enable = true\n[noAAAA]\n1 = noaaaa.com,0\n2 = noaaawild.net,1\n"
 	m := modMust(t, modIniDir(t, ini))
 	snap := m.snapshot.Load()
-	logged := drainPyError()
 
-	want := map[string]bool{"noaaaa.com": false, "noaaawild.net": true, "dup.com": true, "x.com": false}
+	want := map[string]bool{"noaaaa.com": false, "noaaawild.net": true}
 	if !reflect.DeepEqual(snap.noAAAADB, want) {
 		t.Errorf("noAAAADB = %v, want %v", snap.noAAAADB, want)
 	}
 	if !snap.settings.noAAAADB || !m.pfb.noAAAADB {
 		t.Errorf("noAAAADB flag = (snapshot %v, pfb %v), want true", snap.settings.noAAAADB, m.pfb.noAAAADB)
 	}
-	for _, row := range []string{"row:3 line:bad row", "row:4 line:a,b,c"} {
-		if !strings.Contains(logged, "[pfBlockerNG]: Failed to parse: noAAAA: "+row+"\n") {
-			t.Errorf("py_error.log = %q, want the parse failure %q", logged, row)
-		}
-	}
 	for domain, wantBlock := range map[string]bool{"noaaaa.com": true, "sub.noaaaa.com": false, "host.noaaawild.net": true, "noaaawild.net": true, "unrelated.com": false} {
 		if got := evaluateNoaaaa(domain, snap.noAAAADB); got != wantBlock {
 			t.Errorf("evaluateNoaaaa(%q) = %v, want %v", domain, got, wantBlock)
-		}
-	}
-}
-
-func TestInitStandardNoAAAAFlagFollowsTheSectionAndPythonEnable(t *testing.T) {
-	for _, tc := range []struct {
-		name, ini string
-		wantFlag  bool
-		wantRows  int
-	}{
-		{"an empty section", "[MAIN]\npython_enable = true\n[noAAAA]\n", false, 0},
-		{"no section", "[MAIN]\npython_enable = true\n", false, 0},
-		{"only malformed rows still turn the flag on", "[MAIN]\npython_enable = true\n[noAAAA]\n1 = nocomma\n", true, 0},
-		{"python_enable off loads nothing", "[MAIN]\npython_enable = false\n[noAAAA]\n1 = a.com,1\n", false, 0},
-		{"CRLF line endings", "[MAIN]\npython_enable = true\n[noAAAA]\r\n1 = a.com,1\r\n", true, 1},
-	} {
-		modCaptureLog(t)
-		m := modMust(t, modIniDir(t, tc.ini))
-		snap := m.snapshot.Load()
-		if snap.settings.noAAAADB != tc.wantFlag || len(snap.noAAAADB) != tc.wantRows {
-			t.Errorf("%s: (flag, rows) = (%v, %d), want (%v, %d)", tc.name, snap.settings.noAAAADB, len(snap.noAAAADB), tc.wantFlag, tc.wantRows)
 		}
 	}
 }
@@ -619,10 +577,9 @@ func TestInitStandardGroupPolicyReloadDropsEntriesRemovedFromTheIni(t *testing.T
 func TestInitStandardInstallsOneSnapshotOnEveryPath(t *testing.T) {
 	modCaptureLog(t)
 	for name, dir := range map[string]string{
-		"no ini":         t.TempDir(),
-		"python_enable":  modIniDir(t, "[MAIN]\npython_enable = true\n"),
-		"disabled":       modIniDir(t, "[MAIN]\npython_enable = false\n"),
-		"without a MAIN": modIniDir(t, "[X]\nk = v\n"),
+		"no ini":        t.TempDir(),
+		"python_enable": modIniDir(t, "[MAIN]\npython_enable = true\n"),
+		"disabled":      modIniDir(t, "[MAIN]\npython_enable = false\n"),
 	} {
 		m := modMust(t, dir)
 		snap := m.snapshot.Load()

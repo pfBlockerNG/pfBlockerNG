@@ -43,9 +43,9 @@ func readPyError(t *testing.T, logDir string) string {
 // A module error is one py_error.log row of exactly the shape Python writes, and not a line on the process stderr.
 func TestAModuleErrorIsOnePyErrorLogRowInPythonsFormat(t *testing.T) {
 	out := captureLog(t)
-	_, logDir := bootWithLogDir(t, "[MAIN]\npython_enable = true\n[GP_Bypass_List]\nrow1 = not-an-ip\n")
+	_, logDir := bootWithLogDir(t, "[MAIN]\npython_enable = true\n[GP_Bypass_List]\n0 = not-an-ip\n")
 
-	want := regexp.MustCompile(`^` + rowTime + `\|ERROR\| \[pfBlockerNG\]: Failed to parse: GP_Bypass_List: row:row1 line:not-an-ip\n$`)
+	want := regexp.MustCompile(`^` + rowTime + `\|ERROR\| \[pfBlockerNG\]: Failed to parse: GP_Bypass_List: row:0 line:not-an-ip\n$`)
 	if got := readPyError(t, logDir); !want.MatchString(got) {
 		t.Fatalf("py_error.log is %q, want one row matching %s", got, want)
 	}

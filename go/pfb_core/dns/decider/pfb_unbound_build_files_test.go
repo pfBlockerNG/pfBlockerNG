@@ -529,31 +529,6 @@ func (m *pfbUnbound) buildFromManifestDocument(manifestPath string, document any
 	return build(manifestFromDocument(root), config, dnsblFileLineReader(baseDir, true), top1mEnabled, top1mLines)
 }
 
-// read is ConfigParser.read([path], encoding="utf-8"): a file that cannot be opened is skipped without an error, a
-// file that is not UTF-8 is a read error, and the text gets universal newlines.
-// shortcut: Python decodes in 8 KiB chunks and parses the lines of the chunks before the bad byte; this decodes the
-// whole file first, so a non-UTF-8 file leaves the config empty. They agree for files under 8 KiB; upgrade if the
-// ini grows past it.
-func (c *configParser) read(path string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	if !utf8.Valid(data) {
-		bad := 0
-		for bad < len(data) {
-			r, size := utf8.DecodeRune(data[bad:])
-			if r == utf8.RuneError && size == 1 {
-				break
-			}
-			bad += size
-		}
-		return &valueError{fmt.Sprintf("'utf-8' codec can't decode byte 0x%02x in position %d: invalid data", data[bad], bad)}
-	}
-	text := strings.ReplaceAll(string(data), "\r\n", "\n")
-	return c.readString(strings.ReplaceAll(text, "\r", "\n"), path)
-}
-
 // pyTextLines is the lines a Python text-mode file iteration yields: universal newlines, undecodable bytes replaced
 // (errors="replace").
 // shortcut: Go replaces every invalid byte with U+FFFD where Python replaces a truncated sequence with one; the files

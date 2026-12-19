@@ -12,7 +12,7 @@ type DegradedPart struct{ Part, Reason string }
 
 const (
 	partDNSBL         = "dnsbl"          // no DNSBL build: nothing is blocked
-	partDNSBLSettings = "dnsbl_settings" // pfb_unbound.ini could not be parsed
+	partDNSBLSettings = "dnsbl_settings" // Core's settings could not be read
 	partStatistics    = "statistics"     // a stats database could not be opened
 )
 
@@ -38,7 +38,7 @@ func (f *Frontend) Degraded() []DegradedPart {
 		if snap := m.snapshot.Load(); snap != nil && snap.dnsblUnbuilt != "" {
 			parts = append(parts, DegradedPart{partDNSBL, snap.dnsblUnbuilt})
 		}
-		if why := m.iniFailure.reason(); why != "" {
+		if why := m.settingsFailure.reason(); why != "" {
 			parts = append(parts, DegradedPart{partDNSBLSettings, why})
 		}
 		if why := cmp.Or(m.resolverDbFailure.reason(), m.dnsblDbFailure.reason()); why != "" {

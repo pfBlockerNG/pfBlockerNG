@@ -23,7 +23,7 @@ func reloadProjectedBytes(entryCount int) uint64 {
 	return 2 * uint64(max(entryCount, 0)) * RELOAD_BYTES_PER_ENTRY
 }
 
-// composeSnapshot is a new snapshot of build's tables, with the user regex of the settings (the ini's [MAIN] regex_list) put
+// composeSnapshot is a new snapshot of build's tables, with the user regex of the settings (the Regex List) put
 // before the build's Custom_List rows.
 func composeSnapshot(build *buildResult, userRegex *regexDB) *snapshot {
 	next := newSnapshot()
@@ -31,7 +31,7 @@ func composeSnapshot(build *buildResult, userRegex *regexDB) *snapshot {
 	next.pslRules, next.builtinLogFlag, next.rejects = build.pslRules, build.builtinLogFlag, build.rejects
 	regexDBUpdate(next.regexDB, build.regexDB)
 	regexDBUpdate(next.allowRegexDB, build.allowRegexDB)
-	// The user regex of the ini come first; the Custom_List rows of the manifest follow them.
+	// The user regex of the settings come first; the Custom_List rows of the manifest follow them.
 	regexDBUpdate(next.userRegexDB, userRegex)
 	regexDBUpdate(next.userRegexDB, build.userRegexDB)
 	regexDBUpdate(next.userAllowRegexDB, build.userAllowRegexDB)

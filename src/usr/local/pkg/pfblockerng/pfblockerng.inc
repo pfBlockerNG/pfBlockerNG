@@ -3323,7 +3323,7 @@ function pfb_global() {
 	// ADR-08: IDN mode selector. PfbConfig::read() returns a PfbIdnMode enum via the
 	// registry adapter: 'on' -> All (preserves block-all-IDN on upgrade); 'confusable'
 	// -> Confusable; '' / 'off' / absent / the dropped 4.0.0-alpha 'all' -> Off. Downstream
-	// consumers compare against the enum; the ini build serialises the canonical token.
+	// consumers compare against the enum; Core's projection carries the canonical token.
 	$pfb['dnsbl_idn']	= PfbConfig::read('dnsbl/pfb_idn');				// DNSBL Resolver python IDN mode (PfbIdnMode enum)
 	$pfb['dnsbl_idn_block_malicious']	= PfbConfig::read('dnsbl/pfb_idn_block_malicious');		// Confusable: block malicious homoglyphs (default 'on')
 	$pfb['dnsbl_idn_escalate_suspicious']	= PfbConfig::read('dnsbl/pfb_idn_escalate_suspicious');	// Confusable: escalate suspicious mixed-script to block (opt-in)
@@ -4617,8 +4617,8 @@ function pfb_outpost_cursor_drop(string $id, ?string $path = NULL): ?string {
 /**
  * Core's native `settings/dns` fields (docs/misc/core-api-protocol.md, issue #3913), from config.xml: each value is what
  * the retired PHP ini writer wrote for it (#3977), so the in-memory config of a page that has not saved yet answers too. The noAAAA and
- * Group Policy switches and lists (issue #4036) are what pfB-DNS takes from the ini's [noAAAA] and [GP_Bypass_List] sections,
- * which the ini carries while the switch is on: pfb_core_dns_list_fields() describes them.
+ * Group Policy switches and lists (issue #4036) are those of pfB-DNS's noAAAA and Group Policy bypass tables:
+ * pfb_core_dns_list_fields() describes them.
  *
  * The pfB-DNS switch (issue #4038) is today's reader as pfb_dnsbl_active() compares it; the adapter's write refuses a change to it.
  *
@@ -4654,7 +4654,7 @@ function pfb_core_dns_settings(): array {
 /**
  * The `settings/dns` fields of the noAAAA and Group Policy settings (issue #4036), a table as pfb_core_policy_ip_fields() describes one.
  * A noAAAA entry is a domain as pfB-DNS keys its table, with a leading dot for the wildcard flag (pfb_core_noaaaa_entry()); a bypass
- * entry is an address or CIDR as the ini writes it (pfb_core_gp_entry()). The noAAAA list holds one entry per domain (pfb_core_noaaaa_list()).
+ * entry is an address or CIDR (pfb_core_gp_entry()). The noAAAA list holds one entry per domain (pfb_core_noaaaa_list()).
  *
  * @return array<string, array{0: string, 1: string, 2: mixed}>
  */
@@ -4668,9 +4668,9 @@ function pfb_core_dns_list_fields(): array {
 }
 
 /**
- * The noAAAA entry of one text area line as pfB-DNS takes it from the ini: the row the retired PHP ini writer wrote (lower-cased, comment
+ * The noAAAA entry of one text area line as pfB-DNS takes it: the row the retired PHP ini writer wrote (lower-cased, comment
  * cut, IDN punycoded), its one leading dot kept as the wildcard flag. NULL for no entry, and for a row pfB-DNS skips or can never match:
- * a second leading dot (the writer skips it), a comma (the row splits in three), a `%` (pfB-DNS refuses the whole ini), white space.
+ * a second leading dot (the writer skips it), a comma (the row splits in three), a `%`, white space.
  */
 function pfb_core_noaaaa_entry(string $line): ?string {
 	$row = (string) (pfb_text_area_decode(base64_encode($line), TRUE, TRUE, TRUE)[0][0] ?? '');
@@ -4699,8 +4699,8 @@ function pfb_core_noaaaa_list(string $stored64): array {
 }
 
 /**
- * The Group Policy bypass entry of one text area line as pfB-DNS takes it from the ini: the row the retired PHP ini writer wrote, stripped
- * as configparser strips a value, when pfb_core_gp_entry_valid() holds it; NULL otherwise.
+ * The Group Policy bypass entry of one text area line as pfB-DNS takes it: the row the retired PHP ini writer wrote, stripped,
+ * when pfb_core_gp_entry_valid() holds it; NULL otherwise.
  */
 function pfb_core_gp_entry(string $line): ?string {
 	$entry = pfb_core_regex_entry((string) (pfb_text_area_decode(base64_encode($line), TRUE, TRUE, FALSE)[0][0] ?? ''));
@@ -8127,8 +8127,8 @@ function pfb_dns_proxy_reconfigure(?int &$generation = NULL, ?string &$instance 
 }
 
 /**
- * Regenerate the proxy's rc script, restart it and wait for it to become READY: the module host re-reads lists and ini only
- * at init. A proxy that is not ready within the startup budget is reported by the startup notice and left running
+ * Regenerate the proxy's rc script, restart it and wait for it to become READY: the module host starts anew, with
+ * its lists and settings read again. A proxy that is not ready within the startup budget is reported by the startup notice and left running
  * (pfb_dns_proxy_confirm_ready()).
  *
  * @return bool TRUE iff the proxy is ready
@@ -12100,7 +12100,7 @@ function pfb_metrics_client_apply(): void {
 }
 
 // Each statistics database's client-IP policy, as Core reports it, read back after a reconcile that stopped part way (each database
-// commits on its own). The policy only permits collection (the ini setting and a matching epoch decide the rest); one Core cannot
+// commits on its own). The policy only permits collection (Core's setting and a matching epoch decide the rest); one Core cannot
 // report is unknown, so collection is not ruled out there. $busy_ms bounds each read.
 function pfb_metrics_client_collecting(int $busy_ms = 5000): string {
 	$on = $unknown = array();

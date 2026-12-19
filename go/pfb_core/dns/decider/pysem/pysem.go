@@ -127,7 +127,7 @@ func SplitWhitespace(s string, maxsplit int) []string {
 // them. int() strips unicode.IsSpace only: 0x1C-0x1F, which str.strip() takes, are not whitespace to it (CPython 3.11).
 // shortcut: ASCII digits only (Python also takes other Unicode decimal digits), an int beyond 64 bits stays at the
 // nearest bound where Python's is unbounded, and there is no 4300-digit limit (Python 3.11+ raises beyond it); none
-// of them can come from a PHP-written ini or a 32-bit wire field.
+// of them can come from a 32-bit wire field.
 func Int(s string) (int64, error) {
 	digits := strings.TrimFunc(s, unicode.IsSpace)
 	negative := false

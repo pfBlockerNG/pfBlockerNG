@@ -13,7 +13,6 @@
 package decider
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1758,19 +1757,9 @@ func TestBuildImportantRulesFollowsTheUserRegexThatLoaded(t *testing.T) {
 // ---------------------------------------------------------------------------------------------------------------
 // tests/test_issue1718_regex_transport.py, tests/test_issue2079: the user regex_list
 
-func bldIni(t *testing.T, regexList string) *configParser {
-	t.Helper()
-	config := newConfigParser()
-	if err := config.readString("[MAIN]\npython_enable = true\nregex_list = "+regexList+"\n", "<ini>"); err != nil {
-		t.Fatal(err)
-	}
-	return config
-}
-
-func TestInitialLoadDecodesBase64RowsAndPreservesNames(t *testing.T) {
+func TestTheRegexListsRowsPreserveTheirNames(t *testing.T) {
 	text := "# full comment\r\n A%=:;\"\\D#Foo desc \nB%=:;\"\\D#Foo desc\n unnamed#Inline description\rblank\r\n"
-	config := bldIni(t, base64Of(text))
-	entries := loadUserRegexEntries(config)
+	entries := loadUserRegexEntries(text)
 	db := dnsblCompileUserRegex(entries, false)
 	bldWantRegexDB(t, "userRegexDB", db,
 		[]string{"foo_desc", "foo_desc_2", "inline_description", "regex_4"},
@@ -1782,30 +1771,6 @@ func TestInitialLoadDecodesBase64RowsAndPreservesNames(t *testing.T) {
 		}
 	}
 }
-
-func TestPresentMalformedOrNonUtf8MarkerFailsClosed(t *testing.T) {
-	for _, payload := range []string{"%%%", base64Of("\xff")} {
-		out := bldCaptureLog(t)
-		if entries := loadUserRegexEntries(bldIni(t, payload)); len(entries) != 0 {
-			t.Errorf("payload %q: entries = %v", payload, entries)
-		}
-		if !strings.Contains(out.String(), "Failed to decode MAIN.regex_list") {
-			t.Errorf("payload %q: log = %q", payload, out)
-		}
-	}
-}
-
-func TestAbsentMarkerIgnoresObsoleteRegexSection(t *testing.T) {
-	config := newConfigParser()
-	if err := config.readString("[MAIN]\npython_enable = true\n[REGEX]\nlegacy = old\n", "<ini>"); err != nil {
-		t.Fatal(err)
-	}
-	if entries := loadUserRegexEntries(config); len(entries) != 0 {
-		t.Errorf("entries = %v", entries)
-	}
-}
-
-func base64Of(text string) string { return base64.StdEncoding.EncodeToString([]byte(text)) }
 
 // ---------------------------------------------------------------------------------------------------------------
 // tests/test_adr07_regex_safety.py: the loaders

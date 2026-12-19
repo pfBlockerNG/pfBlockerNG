@@ -65,12 +65,11 @@ changes nothing and logs `TLS certificate not replaced: <reason>; keeping the pr
     `part` and `reason` (one line, no control characters, at most 300 bytes). The parts, in the order the rows come, each at
     most once:
     - `dnsbl`: the DNSBL does not block. The decider could not boot (an error, or no boot within 300 s), so it was booted again
-      with no module and every query is forwarded; or it booted with no ini (`Failed to load ini configuration. Ini file missing.`);
-      or it booted with no DNSBL build because the manifest was absent, unreadable or unbuildable (`DNSBL manifest absent: …`,
-      `Failed to load DNSBL manifest '…`, `Failed to build DNSBL structures from raw: …`). Only that last case ends with a zero-downtime
-      reload that builds the DNSBL; the update pass restarts the gateway for every other `dnsbl` reason. A reload that fails after a
-      good build keeps the last good lists and lists nothing.
-    - `dnsbl_settings`: `pfb_unbound.ini` could not be parsed; the DNSBL runs with what was read.
+      with no module and every query is forwarded; or it booted with settings it could not read (`No DNSBL settings from Core -- DNSBL not loaded`);
+      or it booted with no snapshot that loads (`No DNSBL snapshot -- DNSBL not loaded: …`). An Update's snapshot or a settings notice
+      ends the last two without a restart; the update pass restarts the gateway for every other `dnsbl` reason. A reload that fails
+      after a good load keeps the last good lists and lists nothing.
+    - `dnsbl_settings`: Core's settings could not be read: at a start the DNSBL does not block, at a later change the settings served stay.
     - `dns_name`: the DNS name or its answers cannot be used: no DNS name answers, and no DDR (see DNS name).
     - `ddr`: DDR is off although it was asked for (see DDR).
     - `tls_certificate`: no usable certificate; DoT, DoH and DoQ handshakes fail until one is handed over.
