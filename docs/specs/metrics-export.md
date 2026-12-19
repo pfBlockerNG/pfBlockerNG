@@ -233,8 +233,12 @@ a label or a HELP text changes in both, with the fixture. Core's sources are in
 
 - `pfblockerng_ip_table_entries` counts what Core built. pfSense reads the loaded tables, so the two differ until an apply
   loaded the sets; after one that failed, the kernel can still hold the sets before it.
-- `pfblockerng_ip_rule_packets_total` has no CrowdSec table; `fw_bouncer_dropped_packets` counts those.
-- `pfblockerng_feed_last_success_timestamp_seconds` leaves out feeds that are disabled, renamed or removed.
+- `pfblockerng_ip_rule_packets_total` has no CrowdSec table; `fw_bouncer_dropped_packets` counts those. It has every other set the
+  Outpost counts, also one with 0 packets. pfSense has only the aliases that its rules name.
+- `pfblockerng_feed_last_success_timestamp_seconds` leaves out feeds that are disabled, renamed or removed, and the Extras
+  (`extra:dcc`, `extra:bl`).
+- `pfblockerng_info` carries the version of Core's build, not the package's.
+- The order of the series may differ.
 - `pfblockerng_feed_failing` also has `stage="fetch"`, a resource the apply could not read. It has no `dnsbl` entry of pfSense's own apply.
 - The update times count an Update that found nothing due. pfSense counts an Update only when its apply runs.
 - A client grant that changed while the answer was made leaves the client labels out. pfSense's job publishes nothing then.
