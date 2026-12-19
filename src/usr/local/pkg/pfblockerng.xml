@@ -97,15 +97,15 @@
 			return;
 		}
 		// issue #5051: only an install or upgrade has just restarted Core, so only it waits for a Core still starting. At boot pfSense
-		// starts Core after this command, with platform_booting() already FALSE: a wait can only hold the boot open, and pfSense Plus
-		// goes back to the previous boot environment when the firewall reboots before its boot has ended.
+		// starts Core after this command: a wait can only hold the boot open, and pfSense Plus goes back to the previous boot
+		// environment when the firewall reboots before its boot has ended.
 		$pfb_install = ($pfb['hook_lifecycle'] ?? '') === 'install';
 		$pfb_resync_tick = $pfb_install ? static function (): void { usleep(PFB_RESYNC_START_TICK_US); } : NULL;
 		// issue #4454: 4.0's admin list scripts move into Core, once
 		pfb_list_scripts_import('pfb_core_call', $pfb_resync_tick);
 		// issue #4365: lists that name the retired AWS shell pre-scripts move to their .star scripts first
 		pfb_list_scripts_star_retire('pfb_core_call', $pfb_resync_tick);
-		if (platform_booting()) {
+		if (pfb_resync_at_boot()) {
 			// #3977: the boot branch is Outpost work with no Update: it fetches and parses nothing
 			pfb_outpost_boot();
 		} else {

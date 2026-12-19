@@ -484,6 +484,24 @@ function pfb_resync_update_start(callable $call, ?callable $sleep, ?string $life
 	}
 }
 
+/**
+ * Whether the package resync runs in a boot of the firewall (issue #5060), when no one has changed anything and it starts no Update.
+ * pfSense clears platform_booting() before its package start, so the boot script tells: init runs /etc/rc as `sh /etc/rc autoboot`,
+ * and it waits for the package start. An install in a boot (issue #4064) is no such resync. Core does not tell: with pfB-DNS on,
+ * the Resolver hook starts it before the packages.
+ */
+function pfb_resync_at_boot(): bool {
+	global $pfb;
+	if (platform_booting()) {
+		return TRUE;
+	}
+	if (($pfb['hook_lifecycle'] ?? '') === 'install') {
+		return FALSE;
+	}
+	exec("/bin/pgrep -f '^(/bin/)?sh /etc/rc( |$)' 2>/dev/null", $pids, $status);
+	return $status === 0;
+}
+
 /** #3977: the install lifecycle a package resync could not hand Core, for Core's next apply (issue #4599). */
 function pfb_resync_lifecycle_file(): string {
 	global $pfb;

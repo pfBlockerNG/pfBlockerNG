@@ -2235,7 +2235,10 @@ alone, or stores a setting for the next Update:
   from a release that kept `/tmp/ip_unlock` blocks each of those addresses again where its alias file still holds it
   (`pfb_ip_unlock_retire()`, run by the installer).
 - The package resync after an install or upgrade starts one `manual` Update (`pfb_resync_update_start()`, above); the boot branch
-  (`pfb_outpost_boot()`) and the uninstall disable pass (`pfb_outpost_disable_pass()`) start none.
+  (`pfb_outpost_boot()`) and the uninstall disable pass (`pfb_outpost_disable_pass()`) start none. pfSense clears
+  `platform_booting()` before its package start, so the resync takes the boot branch while `/etc/rc`, which waits for that start,
+  still runs (`pfb_resync_at_boot()`, issue #5060). Outside a boot pfSense also runs the resync when a WAN address changes; that one
+  starts an Update.
 - The `runhooks` verb fires the hooks through `pfb-core --run-hooks`.
 - The Extras verbs (`dc`, `dcc`, `bu`, `al`, `asn`, `asn_shell`, `bl`, `bls`, `uc`, `gc`, `ugc`) and the TOP1M trigger are
   removed: Core's Updater runs the Extras (`extra:dcc`, `extra:bl`) in each Update that needs them. A MaxMind locale change on
