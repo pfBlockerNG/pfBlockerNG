@@ -18,6 +18,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 #[CoversFunction('pfb_core_credentials_settings')]
 #[CoversFunction('pfb_core_feed_credential_fault')]
 #[CoversFunction('pfb_core_feed_group_patch')]
+#[CoversFunction('pfb_feed_rows_keep_credentials')]
 final class CoreSettingsCredentialsParityTest extends TestCase
 {
 	private const FIXTURE = __DIR__ . '/../core/fixtures/settings_credentials_parity.json';
@@ -174,6 +175,32 @@ final class CoreSettingsCredentialsParityTest extends TestCase
 
 		$this->assertEquals([$row('Alpha', 'https://other.example/list'), $row('Renamed', 'https://old.example/{key}') + ['credential' => 'second'],
 			$row('New', 'https://new.example/list'), $row('Zeta', 'https://paid.example/{key}') + $set], config_get_path(self::GROUPS . '/0/row'));
+	}
+
+	/** @return array<string, array{0: list<array<string, string>>, 1: list<array<string, string>>, 2: list<?string>}> */
+	public static function savedRows(): array
+	{
+		$row = static fn(string $header, string $url, string $format = 'auto'): array => ['format' => $format, 'header' => $header, 'url' => $url];
+		$paid = $row('F', 'https://paid.example/{key}') + ['credential' => 's'];
+		return [
+			'a source on the same server' => [[$paid], [$row('F', 'https://PAID.example/v2/{key}')], ['s']],
+			'a source on another server' => [[$paid], [$row('F', 'https://other.example/{key}')], [NULL]],
+			'a source on another port' => [[$paid], [$row('F', 'https://paid.example:8443/{key}')], [NULL]],
+			'a source with a login of its own' => [[$paid], [$row('F', 'https://u:p@paid.example/{key}')], [NULL]],
+			'a format that takes no set' => [[$paid], [$row('F', 'https://paid.example/{key}', 'rsync')], [NULL]],
+			'a header stored twice, the set first' => [[$paid, $row('F', 'https://paid.example/free')],
+				[$row('F', 'https://paid.example/free'), $row('F', 'https://paid.example/{key}')], [NULL, 's']],
+			'a header stored twice, the set last' => [[$row('F', 'https://paid.example/free'), $paid],
+				[$row('F', 'https://paid.example/{key}'), $row('F', 'https://paid.example/free')], ['s', NULL]],
+			'a copy of the source under a new header' => [[$paid], [$row('F', 'https://paid.example/{key}'), $row('G', 'https://paid.example/{key}')], ['s', NULL]],
+		];
+	}
+
+	/** A save gives a set only to the row that is its feed still, on the same server: a secret never goes to a server the set was not given for. */
+	#[DataProvider('savedRows')]
+	public function testASavedRowKeepsItsCredentialSetOnlyWhileItIsTheSameFeed(array $was, array $rows, array $want): void
+	{
+		$this->assertSame($want, array_map(static fn(array $row): ?string => $row['credential'] ?? NULL, pfb_feed_rows_keep_credentials($was, $rows)));
 	}
 
 	/** Core cannot change a set, and the refusal names no value. */

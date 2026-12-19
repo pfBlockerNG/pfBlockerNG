@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
 
 // Only a 401 or a 403 to a feed that uses a credential set names the set to check.
@@ -25,8 +26,12 @@ func TestAStoppedFeedsMessageNamesWhatToFillIn(t *testing.T) {
 		"the feed is not run: the credential set s has no value for a, b": {"a", "b"},
 		"the feed is not run this Update":                                 nil,
 	} {
-		if got := stoppedMessage(feedstage.Feed{Credential: "s", Missing: missing}); got != want {
+		if got := stoppedMessage(worklist.Item{Stopped: "credential_missing", Feed: feedstage.Feed{Credential: "s", Missing: missing}}); got != want {
 			t.Errorf("message = %q, want %q", got, want)
 		}
+	}
+	other := worklist.Item{Stopped: "feed_folder_unrecoverable", Feed: feedstage.Feed{Credential: "s", Missing: []string{"a"}}}
+	if got := stoppedMessage(other); got != "the feed is not run this Update" {
+		t.Errorf("message of another stop = %q, want it to leave the set out", got)
 	}
 }

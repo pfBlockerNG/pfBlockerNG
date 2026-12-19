@@ -126,6 +126,10 @@ func TestAFeedWithAMissingValueThatMakesNoRequestIsNotStopped(t *testing.T) {
 	if item := onlyItem(t, build(t, in)); item.Stopped != "credential_missing" {
 		t.Errorf("a Reload without a saved download = %+v, want it stopped", item)
 	}
+	f.row()["state"] = "hold" // which a Reload does not heed
+	if item := onlyItem(t, build(t, in)); item.Stopped != "credential_missing" {
+		t.Errorf("a Reload of a held feed without a saved download = %+v, want it stopped", item)
+	}
 
 	f = newFixture(t, "https://feed.example/list")
 	f.row()["state"] = "hold"

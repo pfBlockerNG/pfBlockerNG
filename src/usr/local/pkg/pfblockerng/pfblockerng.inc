@@ -6153,6 +6153,9 @@ function pfb_core_object_faults(mixed $object, array $fields, string $prefix): a
 	return $faults;
 }
 
+/** The formats of a feed that take no credential set: Core's list (checkCredential() in go/pfb_core/settings). */
+const PFB_CORE_FEED_FORMATS_WITHOUT_SET = ['geoip', 'asn', 'whois', 'rsync'];
+
 /** The request headers the download sets itself or that change how it is framed or routed: Core's list (go/pfb_core/feedcred). */
 const PFB_CORE_FEED_RESERVED_HEADERS = ['accept-encoding', 'connection', 'content-length', 'expect', 'host', 'if-modified-since', 'if-none-match',
 	'keep-alive', 'proxy-authorization', 'proxy-connection', 'range', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
@@ -6174,7 +6177,7 @@ function pfb_core_feed_credential_fault(array $feed): ?string {
 	return match (TRUE) {
 		$feed['credentials'] !== ''
 			=> 'a feed has a credential set or credentials of its own, not both',
-		in_array($feed['format'], ['geoip', 'asn', 'whois', 'rsync'], TRUE)
+		in_array($feed['format'], PFB_CORE_FEED_FORMATS_WITHOUT_SET, TRUE)
 			=> 'a feed of this format takes no credential set',
 		preg_match('/\{[A-Za-z0-9_]+\}/', $host === '' ? $feed['url'] : $host) === 1
 			=> 'a credential field can stand only after the URL\'s host',
@@ -6247,8 +6250,9 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
 
 /**
  * A group's $rows as the Groups page stored them, with each feed's use of a credential set taken from $was, the rows stored before
- * (issue #4983): the page posts its rows sorted, under new indexes, and without these keys. A feed is its header, or its url when the
- * header was changed.
+ * (issue #4983): the page posts its rows sorted, under new indexes, and without these keys. A row is the feed stored with its header and
+ * url, else with its header on the same server, else with its url under a header no row has any more. A set reaches no other server,
+ * nor a format that takes none.
  *
  * @param array<mixed> $was
  * @param array<mixed> $rows
@@ -6256,13 +6260,28 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
  */
 function pfb_feed_rows_keep_credentials(array $was, array $rows): array {
 	$keys = array_flip(['credential', 'basic_user', 'basic_password', 'headers']);
-	$byHeader = array_column($was, NULL, 'header');
-	$renamed = array_column(array_diff_key($byHeader, array_column($rows, NULL, 'header')), NULL, 'url');
+	$server = static fn(string $url): string => preg_match('/^[a-z][a-z0-9+.-]*:\/\/[^\/?#]*/i', $url, $m) === 1 ? strtolower($m[0]) : '';
+	$headers = array_column($rows, 'header');
 	foreach ($rows as $i => $row) {
-		if (is_array($row)) {
-			$old = $byHeader[$row['header'] ?? ''] ?? $renamed[$row['url'] ?? ''] ?? [];
-			$rows[$i] = array_diff_key($row, $keys) + array_intersect_key($old, $keys);
+		if (!is_array($row)) {
+			continue;
 		}
+		[$header, $url] = [(string) ($row['header'] ?? ''), (string) ($row['url'] ?? '')];
+		$best = 0;
+		$feed = [];
+		foreach (in_array($row['format'] ?? '', PFB_CORE_FEED_FORMATS_WITHOUT_SET, TRUE) ? [] : array_filter($was, 'is_array') as $old) {
+			[$oldHeader, $oldUrl] = [(string) ($old['header'] ?? ''), (string) ($old['url'] ?? '')];
+			$match = match (TRUE) {
+				$oldHeader === $header && $oldUrl === $url => 3,
+				$oldHeader === $header && $server($url) !== '' && $server($oldUrl) === $server($url) => 2,
+				$oldUrl === $url && !in_array($oldHeader, $headers, TRUE) => 1,
+				default => 0,
+			};
+			if ($match > $best) {
+				[$best, $feed] = [$match, $old];
+			}
+		}
+		$rows[$i] = array_diff_key($row, $keys) + array_intersect_key($feed, $keys);
 	}
 	return $rows;
 }

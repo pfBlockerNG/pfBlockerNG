@@ -464,7 +464,7 @@ func (u *updater) changeDetection() error {
 	for _, item := range plan.Items {
 		if item.Stopped != "" {
 			u.issues = append(u.issues, apply.Issue{Resource: u.issueResource(item.Feed), Stage: "download", Code: item.Stopped,
-				Message: stoppedMessage(item.Feed)})
+				Message: stoppedMessage(item)})
 		}
 		// A feed the stage does not run now finished with its check.
 		if item.Outcome != "" && (plan.Decision != worklist.Now || item.Stopped != "") {
@@ -477,9 +477,10 @@ func (u *updater) changeDetection() error {
 }
 
 // stoppedMessage names the credential set to fill in for a feed that waits for one.
-func stoppedMessage(f feedstage.Feed) string {
+func stoppedMessage(item worklist.Item) string {
+	f := item.Feed
 	switch {
-	case f.Missing == nil:
+	case item.Stopped != "credential_missing" || f.Missing == nil:
 		return "the feed is not run this Update"
 	case len(f.Missing) == 0:
 		return fmt.Sprintf("the feed is not run: the credential set %s does not exist", f.Credential)

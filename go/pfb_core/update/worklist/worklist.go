@@ -694,8 +694,10 @@ func (b *builder) candidates(scope string, want func(id string) bool) ([]candida
 			c.stop = "feed_name_invalid"
 		case err != nil:
 			c.stop = "feed_folder_unrecoverable"
-		case f.Missing != nil && !(b.in.Force == "parse" && regularExists(c.path(".orig"))) &&
-			!(f.State == "hold" && feedstage.ListsPublished(c.dir, f.Feed)): // neither makes a request
+		case f.Missing != nil && b.in.Force == "parse" && regularExists(c.path(".orig")),
+			f.Missing != nil && b.in.Force != "parse" && f.State == "hold" && feedstage.ListsPublished(c.dir, f.Feed):
+			// makes no request
+		case f.Missing != nil:
 			// Its fail marker goes: it would start a retry each quarter hour, and no retry can download the feed.
 			if c.stop = "credential_missing"; removeIfExists(c.path(".fail")) != nil {
 				c.stop = "fail_marker_remove_failed"
