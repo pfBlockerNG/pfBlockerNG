@@ -4283,8 +4283,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 										static function (string $orig) use ($pfb, $header_esc, $elog, &$et_status): void {
 											// issue #2776: the reuse arm reads processet()'s exit status too --
 											// the gated shape issue #2683 gave pfb_download()'s et arm, with the
-											// same extraction ceiling riding along via pfb_extract_cmd().
-											exec(pfb_extract_cmd("{$pfb['script']} et {$header_esc} x x x x x {$pfb['etblock']} {$pfb['etmatch']} {$elog}"), $et_output, $et_status);
+											// same extraction ceiling riding along via pfb_extract_cmd(), and, like that
+											// arm, outside the archive time limit: processet() is not an archive command.
+											exec(pfb_extract_cmd("{$pfb['script']} et {$header_esc} x x x x x {$pfb['etblock']} {$pfb['etmatch']} {$elog}", PFB_EXTRACT_MAX_BLOCKS, FALSE), $et_output, $et_status);
 										}
 									);
 									// issue #2776 (CodeRabbit round 2): a leftover .raw whose staged

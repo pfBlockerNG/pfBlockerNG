@@ -40,6 +40,12 @@ pfb_make_tmpdir() {
 pfb_ensure_tmpdir() {
 	[ -n "${pfb_tmpdir_ready:-}" ] && return 0
 	pfb_make_tmpdir
+	# The archive time limit ends a stalled run with SIGTERM, which would
+	# otherwise skip exitnow() and leave the directory and its extraction behind. A
+	# KILL after the limit's grace cannot be caught.
+	trap 'exitnow 129' HUP
+	trap 'exitnow 130' INT
+	trap 'exitnow 143' TERM
 	mkdir "${tmpxlsx}"
 	pfb_tmpdir_ready=1
 }
@@ -2387,9 +2393,30 @@ processxlsx() {
 	# can reach, and ${tmpdir} is a fresh 0700 mktemp directory every run.
 	# `set --` names ONE workbook: the glob splats into tar's argument list, where
 	# every match after the first is a member selector, not a second archive.
-	"${pathtar}" -xf "${pfborig}${alias}.raw" -C "${tmpxlsx}" &&
+	# The container is untrusted: only top-level workbook members are extracted (a
+	# nested one is never read), with none of the archive's owners, modes, attributes
+	# or file flags restored (the flags PHP passes as PFB_TAR_EXTRACT_FLAGS), and a
+	# workbook that is not a plain file is refused before it is read. The part reaches
+	# `grep` through a pipe, which the per-file ceiling never bounds, so its line length
+	# is bounded here: `tr` cuts at every ASCII byte that is neither a word character nor
+	# a dot (tags included), which is already a word boundary to `grep -w`, so the matches
+	# are unchanged; bytes above ASCII stay, as a letter they spell is part of a word.
+	# A run longer than that is DROPPED, never split: a split is a line end inside the
+	# run, which `grep -w` would read as a word boundary the cell never had (4095 letters
+	# glued to 192.0.2.10 published 92.0.2.10). `fold` cuts every run into pieces of at
+	# most 4096 bytes, far beyond an address, so `awk` never holds more than one piece;
+	# `awk` then drops each full piece and the piece after it, the run's tail. A run of
+	# exactly 4096 bytes (or a multiple) looks like a full piece, so the line after it is
+	# dropped as well: fail-closed, an address lost but never one the cell did not hold.
+	# In a workbook that line is the cell's closing tag. All three run on bytes
+	# (LC_ALL=C), whatever the caller's locale.
+	"${pathtar}" -xf "${pfborig}${alias}.raw" --no-same-owner --no-same-permissions --numeric-owner \
+		--no-xattrs --no-acls --no-fflags --include='*.[xX][lL][sS][xX]' --exclude='*/*' -C "${tmpxlsx}" &&
 		set -- "${tmpxlsx}"*.[xX][lL][sS][xX] &&
+		[ -f "$1" ] && [ ! -L "$1" ] &&
 		{ "${pathtar}" -xOf "$1" "xl/sharedStrings.xml" || echo "$?" > "${xlsxtarrc}"; } |
+			LC_ALL=C tr -c 'A-Za-z0-9_.\n\200-\377' '\n' | LC_ALL=C fold -b -w 4096 |
+			LC_ALL=C awk 'length($0) >= 4096 { long = 1; next } long { long = 0; next } { print }' |
 			grep -aoEw "(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)" > "${xlsxstage}"
 	xlsxrc=$?
 	# tar's stashed status is read only when `grep` ran to completion -- exit 0 or
