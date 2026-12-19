@@ -102,15 +102,19 @@ func overProgram(format string, args ...any) error {
 // entries RE2's one-pass copy may hold (OnePass: each instruction gets its own copy of the ranges it leads to).
 type Program struct{ Insts, Ranges, Unique, OnePass, PatternLen int }
 
-// Compile is pattern as the decider serves it: compiled by RE2 case-insensitively, or the reason it is not served (empty,
-// over the length cap while capped is on, refused by RE2, whose message quotes the construct it refuses, or over a program
-// bound).
+// REGEX_SERVED_FLAGS are the flags every served rule is compiled with: case-insensitive, with '.' matching a newline (a
+// name label may hold any octet). The caps measure the program these flags give.
+const REGEX_SERVED_FLAGS = "(?is)"
+
+// Compile is pattern as the decider serves it: compiled by RE2 with REGEX_SERVED_FLAGS, or the reason it is not served
+// (empty, over the length cap while capped is on, refused by RE2, whose message quotes the construct it refuses, or over a
+// program bound).
 func Compile(pattern string, capped bool) (*regexp.Regexp, error) {
 	_, re, err := measure(pattern, capped)
 	if err != nil || re != nil {
 		return re, err
 	}
-	if re, err = compileRE2("(?i)" + pattern); err != nil {
+	if re, err = compileRE2(REGEX_SERVED_FLAGS + pattern); err != nil {
 		return nil, refusal(err)
 	}
 	return re, nil
@@ -145,8 +149,8 @@ func measure(pattern string, capped bool) (Program, *regexp.Regexp, error) {
 		return Program{}, nil, overProgram("its character ranges and classes hold %d characters to case-fold, over the %d-character cap", n,
 			REGEX_MAX_RANGE_WIDTH)
 	}
-	// Parsed with the flag (?i) sets, so that a refusal quotes the pattern as written
-	parsed, err := syntax.Parse(pattern, syntax.Perl|syntax.FoldCase)
+	// Parsed with the flags REGEX_SERVED_FLAGS sets, so that a refusal quotes the pattern as written
+	parsed, err := syntax.Parse(pattern, syntax.Perl|syntax.FoldCase|syntax.DotNL)
 	if err != nil {
 		return Program{}, nil, refusal(err)
 	}
@@ -484,7 +488,7 @@ const _ONE_PASS_BUILD_LIMIT = 8 * REGEX_MAX_RANGES
 // copy cannot be read (regexp keeps it unexported; a Go release that renames it keeps the bound), and the rule RE2
 // compiled, which Compile serves.
 func builtOnePass(pattern string, bound int) (int, *regexp.Regexp) {
-	re, err := compileRE2("(?i)" + pattern)
+	re, err := compileRE2(REGEX_SERVED_FLAGS + pattern)
 	if err != nil {
 		return bound, nil
 	}

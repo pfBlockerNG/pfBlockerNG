@@ -148,7 +148,7 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any) (err 
 	}
 	var userRegex []string
 	for _, entry := range tables.userRegexDB.items() {
-		userRegex = append(userRegex, strings.TrimPrefix(entry.re.String(), "(?i)"))
+		userRegex = append(userRegex, strings.TrimPrefix(entry.re.String(), regexrules.REGEX_SERVED_FLAGS))
 	}
 	retained, entries := snapshotRetainedBytes(set, userRegex, settings.regexCap, reloadRAMBudget(total))
 	if !reloadRAMGateBytesOK(retained, func() (uint64, bool) { return total, true }) {
@@ -610,11 +610,15 @@ func decodeSnapshot(path string) (*snapshot, error) {
 	}
 	for i, dst := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
 		for _, row := range hdr.Regex[i] {
-			// A rule over a cap of its program is dropped and logged, compiled once at most; the rest loads. A rule the build
-			// never writes refuses the file.
-			inner, served := strings.CutPrefix(row.Pattern, "(?i)")
+			// A rule is stored with REGEX_SERVED_FLAGS; a file written before every served rule crossed newlines stores (?i),
+			// and its rule serves as one built now does. A rule over a cap of its program is dropped and logged, compiled once
+			// at most; the rest loads. A rule stored with neither, which the build never writes, refuses the file.
+			inner, served := strings.CutPrefix(row.Pattern, regexrules.REGEX_SERVED_FLAGS)
 			if !served {
-				return nil, fmt.Errorf("regex %s: not compiled case-insensitively", row.Name)
+				inner, served = strings.CutPrefix(row.Pattern, "(?i)")
+			}
+			if !served {
+				return nil, fmt.Errorf("regex %s: stored with neither %s nor (?i)", row.Name, regexrules.REGEX_SERVED_FLAGS)
 			}
 			re, err := compileRegexText(inner, false)
 			var over *regexrules.OverBound
