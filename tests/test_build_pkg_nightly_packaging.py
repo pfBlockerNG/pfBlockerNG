@@ -154,6 +154,7 @@ def test_an_aarch64_nightly_carries_the_aarch64_abi_and_binary(tmp_path: Path) -
     assert sorted(path for path in full["files"] if "/core/bin/" in path) == [CORE_BINARY, OUTPOST_BINARY]
     assert _elf_machine(_extract(tf, CORE_BINARY)) == ELF_MACHINES["aarch64"]
     assert _elf_machine(_extract(tf, OUTPOST_BINARY)) == ELF_MACHINES["aarch64"]
+    assert version.encode() in _extract(tf, CORE_BINARY), "pfb-core does not know the package's version (#4978)"
 
 
 def test_a_nightly_for_an_unbuilt_architecture_fails_the_build(

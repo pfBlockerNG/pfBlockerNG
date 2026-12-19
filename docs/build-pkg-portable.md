@@ -350,6 +350,11 @@ runs (`pfb_core_binary()`).
   dependency), and runs `go build -mod=vendor -trimpath -buildvcs=false -ldflags "-s -w"`
   with CGO off, `GOAMD64=v1`, `GOARM64=v8.0` and `GOTOOLCHAIN=local` (it never downloads
   a compiler), after dropping every ambient Go setting but the cache and proxy locations.
+- **Version.** The builder passes the version the package carries as `--package-version`
+  (issue #4978), which adds `-X main.packageVersion=<version>` to pfb-core's `-ldflags`, so
+  Core answers it without the package list. A source older than that variable ignores it. A value with any
+  other character than `0-9A-Za-z.+_,`, or without a digit first, is refused. The `do-build` line of the
+  [ports recipe](#ports-recipe-for-pfb-dns) does not pass it yet: under real `make` Core's version is `v??`.
 - **Target FreeBSD.** Every leg passes its FreeBSD major as `--freebsd-major`: the `--abi`
   major, or the build record's matrix row in a project build. Each binary is checked
   against it before it is kept: ELF64 little-endian, OS ABI FreeBSD, `ET_EXEC`, the target

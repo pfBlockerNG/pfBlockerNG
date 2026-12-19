@@ -45,7 +45,8 @@ EPOCH = 1700000000
 
 TINY_GO = {  # under go/: the one module (#4303) and its main package
     "go.mod": "module example.test/pfbdns\n\ngo 1.21\n",
-    "pfb_core/main.go": 'package main\n\nvar marker = "COMMITTED-SOURCE"\n\nfunc main() { println(marker) }\n',
+    "pfb_core/main.go": 'package main\n\nvar packageVersion string\n\nvar marker = "COMMITTED-SOURCE"\n\n'
+    "func main() { println(marker, packageVersion) }\n",
     "pfb_outpost/main.go": 'package main\n\nfunc main() { println("OUTPOST") }\n',
 }
 FORGED = b"\x7fELF-forged-by-the-source-tree"
@@ -514,6 +515,7 @@ def direct_helper_binaries(source: Path, out: Path) -> dict[str, bytes]:
     """What build-pfb-dns.py itself writes for ``source`` at the default leg (FreeBSD 15)."""
     helper = ROOT / "scripts" / "build-pfb-dns.py"
     argv = [sys.executable, str(helper), "--source-root", str(source), "--out-dir", str(out), "--freebsd-major", "15"]
+    argv += ["--package-version", "4.0.0"]  # the fixture port's
     subprocess.run(argv, check=True, capture_output=True)
     return {target: (out / target / "pfb-core").read_bytes() for target in TARGETS}
 
@@ -534,6 +536,25 @@ def test_recipe_do_build_and_install_program_ship_both_binaries(tmp_path: Path, 
     _full, _compact, tf = _read_pkg(pkg)
     for target, direct in direct_helper_binaries(fx.source, tmp_path / "direct").items():
         assert member(tf, f"{BIN}/{target}/pfb-core") == direct, f"{target} is not what the helper builds"
+
+
+@by_recipe
+def test_core_is_built_with_the_version_the_package_carries(tmp_path: Path, recipe: str) -> None:
+    """#4978: the version computed from the port, PORTREVISION and PORTEPOCH included, is in pfb-core alone."""
+    fx = make_fixture(tmp_path, recipe=recipe)
+    makefile = fx.portdir / "Makefile"
+    makefile.write_text(
+        makefile.read_text().replace("PORTVERSION=", "PORTREVISION=\t98765\nPORTEPOCH=\t43\nPORTVERSION=", 1)
+    )
+
+    assert build(fx, "native", tmp_path / "out") == 0
+
+    version = "4.0.0_98765,43"
+    full, _compact, tf = _read_pkg(tmp_path / "out" / f"pfSense-pkg-pfBlockerNG-{version}.pkg")
+    assert full["version"] == version
+    for target in TARGETS:
+        assert version.encode() in member(tf, f"{BIN}/{target}/pfb-core"), f"{target}: pfb-core lacks {version}"
+        assert version.encode() not in member(tf, f"{BIN}/{target}/pfb-outpost"), f"{target}: the Outpost got it"
 
 
 def payload_without_mtimes(pkg: Path) -> dict[str, Any]:
