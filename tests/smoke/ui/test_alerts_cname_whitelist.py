@@ -242,3 +242,60 @@ def test_alerts_whitelist_refuses_a_public_suffix_cname_target_and_lowercases_th
             helpers.config_set(vm, CFG_WHITELIST, whitelist_before)
         finally:
             helpers.config_set(vm, CFG_EXTDNS, extdns_before[1] if extdns_before[0] else "8.8.8.8")
+
+
+def test_alerts_whitelist_adds_a_non_ascii_cname_target_in_punycode(
+    webui: WebUI, smoke_vm: helpers.SmokeVM, stub_dns: _StubDnsServer
+) -> None:
+    """Given a domain the resolver answers with a CNAME to a target whose label holds UTF-8 bytes (drill prints them
+      as \\DDD escapes),
+    When the domain is whitelisted from the Alerts tab,
+    Then the whitelist holds the target in its punycode form, marked as the domain's CNAME, and the page names it so.
+    """
+    vm = smoke_vm
+    domain = helpers.unique_domain("uiwlcnameidn")
+    name = helpers.unique_domain("cher")
+    target = "b\\195\\188" + name  # b + U+00FC as its two UTF-8 bytes, in presentation format
+    punycode = ("bü" + name).encode("idna").decode("ascii")
+    whitelist_before = helpers.config_get(vm, CFG_WHITELIST)
+    extdns_before = helpers.config_get_state(vm, CFG_EXTDNS)
+    try:
+        page = _whitelist_with_cname(webui, vm, stub_dns, domain, target, wildcard=False)
+
+        lines = _whitelist_lines(vm)
+        assert f"{punycode} # CNAME for ({domain})" in lines, f"the target is not stored in punycode: {lines!r}"
+        assert not [line for line in lines if "\\" in line], f"escaped text reached the whitelist: {lines!r}"
+        assert f"Added to the DNSBL Whitelist: [ {domain} | {punycode} ]" in page, "the page does not name the target"
+    finally:
+        try:
+            helpers.config_set(vm, CFG_WHITELIST, whitelist_before)
+        finally:
+            helpers.config_set(vm, CFG_EXTDNS, extdns_before[1] if extdns_before[0] else "8.8.8.8")
+
+
+def test_alerts_whitelist_names_a_cname_target_that_is_not_utf8_as_not_added(
+    webui: WebUI, smoke_vm: helpers.SmokeVM, stub_dns: _StubDnsServer
+) -> None:
+    """Given a domain the resolver answers with a CNAME to a target whose label holds a byte that is not UTF-8,
+    When the domain is whitelisted from the Alerts tab,
+    Then the whitelist holds the domain only, and the page names the target, escaped, as not a usable name.
+    """
+    vm = smoke_vm
+    domain = helpers.unique_domain("uiwlcnamebyte")
+    target = "b\\255" + helpers.unique_domain("d")
+    whitelist_before = helpers.config_get(vm, CFG_WHITELIST)
+    extdns_before = helpers.config_get_state(vm, CFG_EXTDNS)
+    try:
+        page = _whitelist_with_cname(webui, vm, stub_dns, domain, target, wildcard=False)
+
+        lines = [line for line in _whitelist_lines(vm) if line]
+        assert domain in lines, f"the domain was not whitelisted: {lines!r}"
+        assert not [line for line in lines if "CNAME for" in line and domain in line], (
+            f"the target that is not a name was whitelisted: {lines!r}"
+        )
+        assert f"Not whitelisted, not a usable name: [ {target} ]" in page, "the page does not name the target"
+    finally:
+        try:
+            helpers.config_set(vm, CFG_WHITELIST, whitelist_before)
+        finally:
+            helpers.config_set(vm, CFG_EXTDNS, extdns_before[1] if extdns_before[0] else "8.8.8.8")
