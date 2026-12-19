@@ -2303,15 +2303,12 @@ Every install and upgrade drops the PHP state file and the retired ledger entrie
 
 The ledger rides issue #468's persist/restore set (added to `pfb_aliastables('update')`'s backup),
 so a **clean** reboot keeps the schedule; only a true RAM-disk wipe falls back to due-now-jittered.
-A missing aliastables archive (when any of its files exists), or a missing DNSBL cache archive (when
-a DNSBL manifest exists), is also written by every pass's `'conf'` step and
+A missing aliastables archive (when any of its files exists) is also written by every pass's `'conf'` step and
 by the `pfb_core` rc `stop` that pfSense runs before a GUI or console reboot or halt
-(issue #3713), so static feeds that never reach a change still get one.
-DNSBL saves hold the existing manifest publication lock through archive capture, including the rc
-stop's PHP entry point, so publication and generation GC cannot split a snapshot. Saving does not
-stage shipped files before change detection; the normal DNSBL pass and restore still stage them.
-Both compression formats publish via a same-directory temporary file, so a failed fallback write
-cannot leave a partial archive that prevents a later missing-archive retry.
+(issue #3713), so static feeds that never reach a change still get one. DNSBL data is not archived (issue #4303).
+Archives are zstd only and publish via a same-directory temporary file. A failed save renames the last
+good archive to `<base>.old` (issue #4949): the restore reads it when there is no `.zst` or `.bz2`, and
+it does not count as an archive above, so the next pass or rc `stop` saves again.
 Known gap: the boot-restore `earlyshellcmd` hooks follow the `use_mfs_tmpvar` config flag, but only a
 pfBlockerNG pass registers them. A reboot right after RAM disks are first enabled, with no pass in between,
 restores nothing: IP uses pfSense core's `RAM_Disk_Store` copy and DNSBL stays down until the next pass.

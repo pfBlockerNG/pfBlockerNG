@@ -83,8 +83,8 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	pfbreentrytimeout="$(pfb_reentry_timeout "${PFB_REENTRY_TIMEOUT:-$(pfb_reentry_timeout_from_reader /usr/local/sbin/read_xml_tag.sh string installedpackages/pfblockerng/config/pfb_reentry_timeout)}")"
 
 	# File Locations
-	# #468: extension-less BASES -- pfb_archive_{compress,extract} append .zst (zstd)
-	# or .bz2 (bzip2 fallback / pre-#468 legacy) and pick the codec by availability.
+	# #468: extension-less BASES -- pfb_archive_{compress,extract} append .zst; extract
+	# also reads the .old a failed save leaves and the .bz2 of an older version.
 	aliasarchive="/usr/local/etc/aliastables.tar"
 	# DNSBL python-integration cache (#468). SEPARATE base from the IP aliastables
 	# archive above -- different lifecycle (DNSBL changes, not IP-rule changes).
@@ -121,71 +121,43 @@ fi
 # prior install still restores. Single source of truth for compress/extract so the
 # two callers stay identical.
 
-# Worker thread count for zstd: ncpu-1, floored at 1, capped at 4 (leave a core
-# free; never oversubscribe). Non-numeric ncpu -> 1.
-pfb_zstd_threads() {
-	_n="$(/sbin/sysctl -n hw.ncpu 2>/dev/null)"
-	case "${_n}" in
-		''|*[!0-9]*) _n=1 ;;
-	esac
-	_t=$((_n - 1))
-	[ "${_t}" -lt 1 ] && _t=1
-	[ "${_t}" -gt 4 ] && _t=4
-	echo "${_t}"
-}
-
-# Compress <files...> into an archive, choosing the format by what is available:
-# zstd present -> "<base>.zst" (zstd, multi-thread); else -> "<base>.bz2" (bzip2).
+# Compress <files...> into "<base>.zst".
 # The helper owns the extension + compressor; callers pass the extension-less <base>.
-# On a verified zstd write, retire a stale "<base>.bz2" (e.g. a pre-upgrade install).
-# Args: <base> <files...>. Returns non-zero (leaving any .bz2 intact) on zstd failure.
+# On a verified write, retire the older "<base>.bz2" and "<base>.old".
+# Args: <base> <files...>. Returns non-zero on failure, with the last good archive kept as "<base>.old".
 pfb_archive_compress() {
 	_base="$1"
 	shift
-	# Tar to a private temp file FIRST and check tar's own exit status directly.
-	# POSIX sh has no pipefail, so a `tar -Pcf - ... | zstd ...` pipe silently
-	# discards tar's exit code (only zstd's mattered) -- and "zstd -tq" verifies
-	# only the zstd FRAMING, not tar completeness, so a truncated tar stream still
-	# compressed into a small but VALID .zst: the old check passed on a corrupt
-	# archive AND deleted the still-good .bz2 (issue #713 bug 7). Both temp files
-	# live alongside "${_base}" so the publish "mv" below is same-filesystem and
-	# atomic; on ANY failure below, the pre-existing .bz2 is never touched (only
-	# retired after a verified .zst is published), so the bzip2 fallback always
-	# has a good backup to fall back to.
-	_tartmp="$(mktemp "${_base}.XXXXXX")" || return 1
-	_ztmp="$(mktemp "${_base}.XXXXXX")" || { rm -f "${_tartmp}"; return 1; }
-	if "${pathtar}" -Pcf "${_tartmp}" "$@" \
-		&& zstd -q -f -T"$(pfb_zstd_threads)" -o "${_ztmp}" "${_tartmp}" 2>/dev/null \
-		&& zstd -tq "${_ztmp}" 2>/dev/null \
-		&& mv -f "${_ztmp}" "${_base}.zst"; then
-		rm -f "${_tartmp}" "${_base}.bz2"
+	# tar compresses, so its exit status covers the whole archive (a `tar | zstd` pipe hides it, issue
+	# #713 bug 7) and no uncompressed copy needs room on the disk. The temp file is next to "${_base}"
+	# so that the "mv" is atomic.
+	if _tmp="$(mktemp "${_base}.XXXXXX")" \
+		&& "${pathtar}" -Pcf "${_tmp}" --zstd "$@" \
+		&& zstd -tq "${_tmp}" 2>/dev/null \
+		&& mv -f "${_tmp}" "${_base}.zst"; then
+		rm -f "${_base}.bz2" "${_base}.old"
 		return 0
 	fi
-	# tar, zstd compression, zstd verification or the publish failed: drop the temp/partial
-	# output (never the pre-existing .bz2 -- it was never touched above) and fall
-	# back to bzip2 ("who knows what the future holds").
-	rm -f "${_tartmp}" "${_ztmp}" "${_base}.zst"
-	_btmp="$(mktemp "${_base}.XXXXXX")" || return 1
-	if "${pathtar}" -Pjcf "${_btmp}" "$@" && mv -f "${_btmp}" "${_base}.bz2"; then
-		return 0
-	else
-		_status=$?
-	fi
-	rm -f "${_btmp}"
-	return "${_status}"
+	[ -z "${_tmp}" ] || rm -f "${_tmp}"
+	# The last good archive stays for a restore (issue #4949), but under a name that says it is out of
+	# date: the next pass and the rc stop save again only while there is no .zst and no .bz2.
+	for _last in "${_base}.bz2" "${_base}.zst"; do
+		[ ! -f "${_last}" ] || mv -f "${_last}" "${_base}.old"
+	done
+	return 1
 }
 
-# Extract "<base>.zst" (zstd) or "<base>.bz2" (bzip2) -- whichever exists. No reload.
+# Extract the newest archive of <base>: ".zst", an older version's ".bz2", or the ".old" a failed save left. No reload.
 # Args: <base> [tar option...] (e.g. --exclude PATTERN).
 pfb_archive_extract() {
 	_base="$1"
 	shift
 	# bsdtar -P auto-detects the compression (zstd or bzip2); no zstd binary needed.
-	if [ -f "${_base}.zst" ]; then
-		cd / && "${pathtar}" -Pxf "${_base}.zst" "$@"
-	elif [ -f "${_base}.bz2" ]; then
-		cd / && "${pathtar}" -Pxf "${_base}.bz2" "$@"
-	fi
+	for _ext in zst bz2 old; do
+		[ -f "${_base}.${_ext}" ] || continue
+		cd / && "${pathtar}" -Pxf "${_base}.${_ext}" "$@"
+		return
+	done
 }
 
 
@@ -320,7 +292,7 @@ dnsbl_cache() {
 			dnsbl_cache_retire
 			;;
 		restore)
-			rm -f "${dnsblarchive}" "${dnsblarchive}.zst" "${dnsblarchive}.bz2"
+			rm -f "${dnsblarchive}" "${dnsblarchive}.zst" "${dnsblarchive}.bz2" "${dnsblarchive}.old"
 			dnsbl_cache_stage
 			;;
 	esac
@@ -454,7 +426,7 @@ case "${1}" in
 	pfb_compress)
 		# #468: single-sourced archive compression for callers (e.g. PHP
 		# pfb_aliastables). Args after the action: <base> <files...> (the helper
-		# appends .zst/.bz2 and picks the codec).
+		# appends .zst).
 		shift
 		pfb_archive_compress "$@"
 		;;
