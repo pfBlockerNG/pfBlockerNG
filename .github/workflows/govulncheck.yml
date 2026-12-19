@@ -1,0 +1,109 @@
+name: Go vulnerability scan
+
+# govulncheck over the FreeBSD builds the package ships (scripts/govulncheck-scan.sh): it fails when the
+# code reaches a symbol the Go vulnerability database lists. It runs nightly, and on a pull request only
+# when the pull request touches go/, the scan itself, or the ci image the scan runs in (its Go judges the
+# standard library, and it pins govulncheck). It is not part of test.yml, which runs on every pull
+# request: an advisory published overnight would turn every open pull request red with nothing in it
+# changed. GitHub fires a schedule only from the default branch's copy of a workflow, so this nightly
+# scans devel, then starts release/4.0's copy (`gh workflow run govulncheck.yml --ref release/4.0`),
+# which scans with that line's own image, Go and folder, and waits for that run
+# (`gh run watch --exit-status`). A failed scan on either line turns this scheduled run red, and the
+# nightly alert (nightly-failure-alert.yml) files it. The alert never sees the release/4.0 run itself:
+# GitHub starts no workflow_run workflow for a run started with github.token.
+on:
+  schedule:
+    - cron: "30 8 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'go/**'
+      - 'scripts/govulncheck-scan.sh'
+      - 'tests/fixtures/govulndb-canary/**'
+      - '.github/workflows/govulncheck.yml'
+      - '.github/docker/Dockerfile'
+      - '.github/workflows/ci-image.yml'
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci-image:
+    # The scan runs in the ci image, which bakes the pinned Go and govulncheck (#3852).
+    uses: ./.github/workflows/ci-image.yml
+    permissions:
+      contents: read
+      packages: write
+
+  scan:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    needs: ci-image
+    timeout-minutes: 30
+    container:
+      image: ${{ needs.ci-image.outputs.ci }}
+      options: --init
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Scan the FreeBSD builds (red canary first)
+        # The canary leads (testing.md red canary): a module whose vulnerable call exists only in its
+        # FreeBSD build must make the same script exit 3 against the committed offline database, so a
+        # scan of the host's build, a crash or a missing scanner cannot pass for a working one.
+        env:
+          SCAN: |
+            canary="$(mktemp -d)"
+            printf 'module canary\n\ngo 1.27.5\n' > "$canary/go.mod"
+            printf 'package main\n\nfunc main() { run() }\n' > "$canary/main.go"
+            printf '//go:build !freebsd\n\npackage main\n\nfunc run() {}\n' > "$canary/run_other.go"
+            printf '//go:build freebsd\n\npackage main\n\nimport "strings"\n\nfunc run() { println(strings.Repeat("x", 2)) }\n' > "$canary/run_freebsd.go"
+            (VULNDB="file://$PWD/tests/fixtures/govulndb-canary"; export VULNDB; root=$PWD; cd "$canary" && sh "$root/scripts/govulncheck-scan.sh") && canary_status=0 || canary_status=$?
+            rm -rf "$canary"
+            [ "$canary_status" -eq 3 ] || { echo "red canary failed: a module whose FreeBSD build calls a symbol the fixture database marks vulnerable left the scan with exit $canary_status, expected govulncheck's 3"; exit 1; }
+            cd go && sh ../scripts/govulncheck-scan.sh
+        run: bash -ec "$SCAN"
+
+  release-4-0:
+    # Scan release/4.0 too: its own copy of this workflow, started on its branch, builds its own image and
+    # scans its own module folder with its own Go. Also after a failed devel scan, so one line's finding
+    # cannot hide the other's. The job waits for that run and fails with it: that is how a failed
+    # release/4.0 scan reaches the nightly alert. The limit covers release/4.0's image build and scan.
+    name: scan release/4.0
+    runs-on: ubuntu-latest
+    needs: scan
+    if: ${{ !cancelled() && github.event_name == 'schedule' }}
+    timeout-minutes: 120
+    permissions:
+      actions: write
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Start release/4.0's scan and wait for it
+        # `gh workflow run` prints no run id: take the first dispatched release/4.0 run created since this
+        # step started. Watch every 30 s, so a long wait stays well inside github.token's API rate limit.
+        run: |
+          started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          gh workflow run govulncheck.yml --repo "$REPO" --ref release/4.0
+          run_id=""
+          for _ in $(seq 1 30); do
+            sleep 10
+            run_id="$(gh run list --repo "$REPO" --workflow govulncheck.yml --branch release/4.0 \
+              --event workflow_dispatch --limit 20 --json databaseId,createdAt |
+              jq -r --arg started "$started" \
+                '[.[] | select(.createdAt >= $started)] | sort_by(.createdAt) | first | .databaseId // empty')"
+            [ -z "$run_id" ] || break
+          done
+          [ -n "$run_id" ] || { echo "::error::release/4.0's scan run did not appear within 5 minutes"; exit 1; }
+          echo "release/4.0 scan: run $run_id"
+          gh run watch "$run_id" --repo "$REPO" --exit-status --interval 30

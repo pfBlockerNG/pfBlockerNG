@@ -19,6 +19,7 @@ on:
       - "Version Tracker"
       - "Repo install (live pfSense VM)"
       - "Nightly snapshot"
+      - "Go vulnerability scan"
     types: [completed]
   # Red-path test handle (CLAUDE.md: a newly wired gate demonstrates its red
   # path once): simulate a failed nightly of the named workflow. The issue it

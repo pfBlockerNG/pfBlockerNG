@@ -434,7 +434,8 @@ jobs:
       - name: Go gate (gofmt, vet, race incl. Docker oracle, FreeBSD builds)
         # Same chain as scripts/agent/run-gates.sh's go/** line. The canary leads this run: block and must fail
         # both fixtures first (testing.md red canary). `gofmt -l` exits 0 even when it lists files, so the gate
-        # tests its output; no pipe, because a pipe hides go test's exit status.
+        # tests its output; no pipe, because a pipe hides go test's exit status. The reachable-vulnerability scan is
+        # the Go vulnerability scan workflow, not this file: it runs nightly and on pull requests that touch go/.
         env:
           GATE: |
             # Privilege-drop and ownership checks must execute, not skip on an unprivileged account.
