@@ -19598,6 +19598,11 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		return $n <= 2 || (!isset($settings[$s]) && $p[2] === 'row' && $n <= 4);
 	};
 	$feed = static fn(array $p): bool => count($p) === 4 && $p[0] === 'config' && $p[2] === 'row';
+	// issue #4983: a feed row's one leaf that is a list, its request headers: {item: [{name, value}]}, an empty value as [] on the wire.
+	$headers = static fn(array $p, mixed $v): bool => count($p) === 5 && $feed(array_slice($p, 0, 4)) && $p[4] === 'headers'
+	    && is_array($v) && array_keys($v) === array('item') && is_array($v['item']) && array_is_list($v['item'])
+	    && array_filter($v['item'], static fn(mixed $h): bool => !is_array($h) || count($h) !== 2 || !is_string($h['name'] ?? NULL)
+	        || !(is_string($h['value'] ?? NULL) || ($h['value'] ?? NULL) === array())) === array();
 
 	// Settings sections are an allowlist over config/0; the rest share the projection's deny list.
 	$is_local = static function (string $s, array $p) use ($local, $settings, $registry, $container): bool {
@@ -19652,9 +19657,9 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		$skipped['installedpackages/' . implode('/', array_merge(array($s), $safe))] = TRUE;
 	};
 
-	$check = static function (string $s, array $p, mixed $v) use (&$check, $container, $feed, $is_local, $ids, $lists, $bad, $collect): void {
+	$check = static function (string $s, array $p, mixed $v) use (&$check, $container, $feed, $headers, $is_local, $ids, $lists, $bad, $collect): void {
 		if (!$container($s, $p)) {
-			if (!is_string($v) && $v !== array()) {
+			if (!is_string($v) && $v !== array() && !$headers($p, $v)) {
 				$bad('incoming', $s, $p);
 			}
 			return;
@@ -19683,8 +19688,11 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 	};
 
 	// NULL $iv = absent from incoming, NULL $cv = absent on the receiver, NULL result = omit.
-	$node = static function (string $s, array $p, mixed $iv, mixed $cv) use (&$node, $container, $feed, $is_local, $lists): mixed {
+	$node = static function (string $s, array $p, mixed $iv, mixed $cv) use (&$node, $container, $feed, $headers, $is_local, $lists): mixed {
 		if (!$container($s, $p)) {
+			if ($headers($p, $iv)) {	// the sender's whole list
+				return array('item' => array_map(static fn(array $h): array => array('name' => $h['name'], 'value' => $h['value'] === array() ? '' : $h['value']), $iv['item']));
+			}
 			return is_array($iv) ? '' : $iv;
 		}
 		if ($feed($p) && ($iv === '' || $iv === array())) {

@@ -196,6 +196,16 @@ final class SyncPolicyMergeRefusalTest extends TestCase
 			}
 		}
 
+		// A feed's request headers (issue #4983) are a list of names with their values, nothing else.
+		$header = ['name' => 'X-Key', 'value' => '{token}'];
+		foreach (['no list' => ['a' => 'EVILVALUE'], 'a string for the list' => ['item' => 'EVILVALUE'],
+			'a second key' => ['item' => [$header], 'EVILVALUE' => 'x'], 'a named header' => ['item' => ['EVILVALUE' => $header]],
+			'a string for a header' => ['item' => ['EVILVALUE']], 'no value' => ['item' => [['name' => 'EVILVALUE']]],
+			'a third key' => ['item' => [$header + ['EVILVALUE' => 'x']]], 'a list for a name' => ['item' => [['name' => ['EVILVALUE']] + $header]],
+			'a list for a value' => ['item' => [['value' => ['EVILVALUE']] + $header]]] as $name => $value) {
+			$add($name, 'incoming', 'pfblockernglistsv4/config/0/row/0/headers', $value);
+		}
+
 		// Blacklist item identity: the repo's blacklist identity (/^[A-Za-z0-9,_-]+$/, not '0'), no comma, unique per side.
 		foreach (['incoming', 'current'] as $side) {
 			$badIds = [

@@ -285,7 +285,9 @@ The receiver's own `syncscope` is not consulted.
 
 1. **Validate before computing.** Each present section is an array. Each leaf is a string or an
    empty array; a non-empty array where the receiver's schema has a scalar, or a scalar where it
-   has a container, fails. Rows in `pfblockernglistsv4`, `pfblockernglistsv6`, and `pfblockerngdnsbl`
+   has a container, fails. One leaf is a list: a feed row's `headers` (#4983) is
+   `{"item": [{"name", "value"}, ...]}`, an empty value as an empty array, and the receiver takes the
+   sender's whole list. Rows in `pfblockernglistsv4`, `pfblockernglistsv6`, and `pfblockerngdnsbl`
    are arrays; an empty row is ignored, as `pfblockerng_category.php:144-152` already removes it.
    Every other row has a non-empty `aliasname` that passes the editor rule (no `\W`,
    `pfblockerng_category_edit.php:586-592`) and is unique within its section, on both the sender's

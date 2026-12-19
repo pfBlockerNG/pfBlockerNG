@@ -627,6 +627,24 @@ final class SyncPolicyMergeTest extends TestCase
 		$this->assertSame($cur([]), $this->merge($cur([]), $cur([0 => $f(0), 1 => $f(1)])));
 	}
 
+	/** Issue #4983: a feed's request headers, such as a Bearer token's, are a list in its row. The receiver takes the sender's whole list. */
+	#[DataProvider('groupSections')]
+	public function testAFeedsRequestHeadersFollowTheSender(string $section): void
+	{
+		$bearer = ['name' => 'Authorization', 'value' => 'Bearer {token}'];
+		$headers = static fn(array ...$items): array => [['headers' => ['item' => $items], 'credential' => 'paid'] + self::feed('a', 0)];
+		$merge = fn(array $in, array $cur): array => $this->merge([$section => self::gsec([self::grow('a', '', [], $in)])],
+			[$section => self::gsec([self::grow('a', '', [], $cur)])])[$section]['config'][0]['row'];
+
+		$this->assertEquals($headers($bearer), $merge($headers($bearer), [self::feed('a', 0)]), 'headers new to the receiver');
+		$this->assertEquals($headers($bearer), $merge($headers($bearer), $headers(['name' => 'X-Old', 'value' => '1'], ['name' => 'X-Older', 'value' => '2'])),
+			'a list the sender shortened');
+		$this->assertEquals([self::feed('a', 0)], $merge([self::feed('a', 0)], $headers($bearer)), 'headers the sender removed');
+		$zero = ['name' => 'X-Zero', 'value' => '0'];
+		$this->assertSame($headers(['name' => 'X-Empty', 'value' => ''], $zero)[0]['headers'], $merge($headers(['name' => 'X-Empty', 'value' => []], $zero), [])[0]['headers'],
+			'an empty value travels as an empty array');
+	}
+
 	#[DataProvider('groupSections')]
 	public function testEmptyFeedHeaderPassesAndEmptyFeedRowsAreCopiedAsEmptyString(string $section): void
 	{
