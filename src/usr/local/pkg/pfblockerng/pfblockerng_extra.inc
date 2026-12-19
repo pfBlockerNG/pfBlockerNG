@@ -9370,7 +9370,8 @@ function pfb_alerts_cname_is_name_text(string $target): bool
  * Exclusion list hold once read; one with no punycode form stays Unicode, for the suffix check to name. Plain ASCII is unchanged.
  *
  * 'name' is NULL when the target is not a usable name: an escape is malformed, a label holds a '.' (escaped, or one the punycode
- * conversion maps a Unicode full stop to), the bytes are not UTF-8, or the text is not name text (pfb_alerts_cname_is_name_text()).
+ * conversion maps a Unicode full stop to), the bytes are not UTF-8, the text is not name text (pfb_alerts_cname_is_name_text()),
+ * or its punycode form holds anything but ASCII letters, digits, '_', '-' and '.' (a fullwidth '<' maps to '<').
  * 'shown' is the form the page and the log name it by: its bytes, each one other than an ASCII letter, digit, '_' or '-' written
  * as '\DDD', and its labels joined by '.'.
  *
@@ -9408,7 +9409,8 @@ function pfb_alerts_cname_target(string $presented): array
 	if (preg_match('/[^\x00-\x7F]/', $name)) {
 		$ascii = idn_to_ascii($name, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 		if (is_string($ascii) && $ascii !== '') {
-			if (substr_count($ascii, '.') !== count($labels) - 1) {
+			// The conversion maps a fullwidth '.', '<', '&', '"', '#' or '=' to ASCII: such a name is not one.
+			if (substr_count($ascii, '.') !== count($labels) - 1 || preg_match('/^[A-Za-z0-9_.\-]+$/', $ascii) !== 1) {
 				return array('name' => NULL, 'shown' => $shown);
 			}
 			$name = $ascii;
