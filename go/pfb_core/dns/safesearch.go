@@ -26,14 +26,14 @@ type safeSearchAddrs struct {
 
 // safeSearch holds the last good addresses of the SafeSearch targets (issue #4388), which the decider answers with when its live
 // chase of a target finds none. They are kept in memory beside the DNSBL snapshot, so that a new address swaps no generation, and in
-// path, which the next Core starts from. The Gateway's own: a restart of its server keeps it.
+// the file at path, which the next Core starts from. The Gateway holds it, so it outlives a restart of the Gateway's server.
 type safeSearch struct {
 	path string // "": kept in memory alone
 	logf func(format string, args ...any)
 	kick chan struct{} // the table of targets may have changed
 
 	refreshing sync.Mutex // held for a whole refresh: a server that did not stop in time may run one beside its successor's
-	unsaved    bool       // refreshing's
+	unsaved    bool       // an address changed since the last save that worked; refreshing guards it
 
 	mu    sync.Mutex
 	addrs map[string]safeSearchAddrs

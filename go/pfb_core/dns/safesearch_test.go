@@ -141,7 +141,7 @@ func TestSafeSearchResolvesAtStartAtAWakeAndAtATick(t *testing.T) {
 	<-done
 }
 
-// The targets are asked of what the clients' queries go to: in Standalone the configured servers, never Unbound.
+// The targets are asked of what the clients' queries go to: in Standalone the configured servers.
 func TestSafeSearchTargetsAreAskedOfTheConfiguredServers(t *testing.T) {
 	server, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
@@ -160,6 +160,7 @@ func TestSafeSearchTargetsAreAskedOfTheConfiguredServers(t *testing.T) {
 	}()
 	r := newRig(t, rigConfig{})
 	r.g.installRouter(&forward.Config{Servers: []forward.Server{{Addr: netip.MustParseAddrPort(server.LocalAddr().String())}}}, nil)
+	t.Cleanup(func() { r.g.installRouter(nil, nil) })
 	s := newSafeSearch("", t.Logf)
 	s.refresh(t.Context(), []string{"safe.example"}, r.g.askSelf)
 	requireSafeSearch(t, s, "from the configured server", "198.51.100.1", "2001:db8::1")
