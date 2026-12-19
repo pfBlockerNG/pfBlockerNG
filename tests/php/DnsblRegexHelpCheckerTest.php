@@ -75,7 +75,7 @@ final class DnsblRegexHelpCheckerTest extends TestCase
 	public function testHelpStatesTheRangeWidthAndTheFeedInstructionCeiling(): void
 	{
 		$help = self::helpText();
-		foreach (['65,536 characters', '50,000 instructions', '10,000 instructions'] as $statement) {
+		foreach (['2,048 characters', '50,000 instructions', '10,000 instructions'] as $statement) {
 			self::assertStringContainsString($statement, $help, "the Regex List help must say: {$statement}");
 		}
 
