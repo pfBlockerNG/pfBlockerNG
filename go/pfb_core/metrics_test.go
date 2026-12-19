@@ -370,8 +370,10 @@ func TestAnAnswerNamesNoClientOnceTheGrantChanged(t *testing.T) {
 			for _, path := range []string{b.stats.dnsbl, b.stats.resolver} {
 				statsDB(t, path, "UPDATE dns_metric_settings SET client_ip = 1")
 			}
-			if got := strings.Join(b.scrape(), "\n"); strings.Count(got, metricsClient) != 2 {
-				t.Fatalf("before the change the answer does not name the client twice:\n%s", got)
+			// a second client with the same labels: one series without the addresses
+			statsDB(t, b.stats.resolver, "INSERT INTO dns_metric_queries VALUES ('AAAA', 'DoT', '192.0.2.1', 'lan', '198.51.100.8', 2)")
+			if got := strings.Join(b.scrape(), "\n"); strings.Count(got, "client_ip=") != 3 {
+				t.Fatalf("before the change the answer does not name a client three times:\n%s", got)
 			}
 			// the last source's data is put together after every read ended and before the check
 			b.sources = append(b.sources, metricsSource{"change", func(context.Context) (func(*scrape), error) {
@@ -381,9 +383,47 @@ func TestAnAnswerNamesNoClientOnceTheGrantChanged(t *testing.T) {
 			if strings.Contains(strings.Join(lines, "\n"), "client_ip") {
 				t.Errorf("the answer names a client:\n%s", strings.Join(lines, "\n"))
 			}
-			sameLines(t, family(lines, "pfblockerng_dnsbl_resolver_queries_total"), "pfblockerng_dnsbl_resolver_queries_total 33",
-				`pfblockerng_dnsbl_resolver_queries_total{qtype="AAAA",transport="DoT",listener_ip="192.0.2.1",listener_interface="lan"} 9`)
+			sameLines(t, family(lines, "pfblockerng_dnsbl_resolver_queries_total"), "pfblockerng_dnsbl_resolver_queries_total 31",
+				`pfblockerng_dnsbl_resolver_queries_total{qtype="AAAA",transport="DoT",listener_ip="192.0.2.1",listener_interface="lan"} 11`)
 		})
+	}
+}
+
+// Scenario (#4974): the caller goes away once the statistics are put together, and the owner turns client addresses off. The method
+// answers an error: a half-closed connection would still carry its text, unchecked and incomplete.
+func TestACallerThatGoesAwayGetsNoText(t *testing.T) {
+	b := newMetricsBox(t)
+	b.set("dns", "metricsClientIp", true)
+	statsDB(t, b.stats.dnsbl, "UPDATE dns_metric_settings SET client_ip = 1")
+	methods := map[string]method{}
+	b.wrap(methods)
+	ctx, leave := context.WithCancel(t.Context())
+	b.sources = append(b.sources, metricsSource{"change", func(context.Context) (func(*scrape), error) {
+		return func(*scrape) { b.set("dns", "metricsClientIp", false); leave() }, nil
+	}}, tableSource("late", "pfB_Late_v4"))
+	if res, err := methods["GetMetrics"].call(ctx, []byte(`{}`)); res != nil || err == nil {
+		t.Errorf("GetMetrics = %v, %v; want no text and an error", res, err)
+	}
+}
+
+// Scenario (#4974): the Updater and pfB-DNS hold the same failure. It is one series: a scraper refuses a text that repeats one.
+func TestAFailureOfBothLedgersIsOneSeries(t *testing.T) {
+	source := func(name string) metricsSource {
+		return metricsSource{name, func(context.Context) (func(*scrape), error) {
+			return func(s *scrape) { s.fail("dnsbl", "x", "parse"); s.fail("dnsbl", name, "parse") }, nil
+		}}
+	}
+	got := bareMetrics(t, source("sync_status"), source("py_sync_status")).collect(t.Context()).FeedFailing
+	if want := []metrics.Failure{{Facility: "dnsbl", Feed: "x", Stage: "parse"}, {Facility: "dnsbl", Feed: "sync_status", Stage: "parse"},
+		{Facility: "dnsbl", Feed: "py_sync_status", Stage: "parse"}}; !slices.Equal(got, want) {
+		t.Errorf("open failures %v, want %v", got, want)
+	}
+}
+
+// The documentation promises an answer within 10 s, Prometheus's default scrape timeout.
+func TestTheBoundsStayUnderTheScrapeTimeout(t *testing.T) {
+	if metricsBound+metricsEpochBound >= 10*time.Second {
+		t.Errorf("the bounds are %v and %v, want less than 10 s together", metricsBound, metricsEpochBound)
 	}
 }
 

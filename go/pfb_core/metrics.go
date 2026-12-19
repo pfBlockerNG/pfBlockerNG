@@ -78,11 +78,16 @@ func (c *coreMetrics) wrap(methods map[string]method) {
 		if err := decodeParams(params, &struct{}{}); err != nil {
 			return nil, err
 		}
-		return textResult{metrics.ContentType, metrics.Render(c.collect(ctx))}, nil
+		data := c.collect(ctx)
+		if ctx.Err() != nil { // a caller that only closed its sending half would still read data that is partial and unchecked
+			return nil, newError(codeUnavailable, "the request ended before its answer")
+		}
+		return textResult{metrics.ContentType, metrics.Render(data)}, nil
 	}}
 }
 
 // collect reads every source at the same time. One that fails, or does not answer within metricsBound, is down and adds nothing.
+// Once ctx ended, what it returns is not to be used.
 func (c *coreMetrics) collect(ctx context.Context) metrics.Data {
 	reads := make([]*metricsRead, len(c.sources))
 	for i, s := range c.sources {
@@ -315,12 +320,8 @@ func (c *coreMetrics) feedSuccess(context.Context) (func(*scrape), error) {
 	if err != nil {
 		return nil, err
 	}
-	model, err := scheduleModel(c.settings)()
-	if err != nil {
-		return nil, err
-	}
 	success := map[string]int64{}
-	for _, e := range model.Entries {
+	for _, e := range view.Model.Entries {
 		if at, ok := view.LastSuccessfulCheck[e.ID]; ok && e.Enabled && !strings.HasPrefix(e.ID, "extra:") {
 			success[e.ID] = at
 		}

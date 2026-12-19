@@ -452,6 +452,7 @@ type View struct {
 	Feeds               *Entry           `json:"feeds"`
 	Extras              map[string]Entry `json:"extras"`
 	LastSuccessfulCheck map[string]int64 `json:"lastSuccessfulCheck"`
+	Model               schedule.Model   `json:"-"` // what the view was computed from
 }
 
 // View computes the schedule view now from the model and the state.
@@ -463,7 +464,7 @@ func (s *Scheduler) View() (View, error) {
 	loc := s.zone()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v := View{Scheduled: m.Scheduled, Extras: map[string]Entry{}, LastSuccessfulCheck: map[string]int64{}}
+	v := View{Scheduled: m.Scheduled, Extras: map[string]Entry{}, LastSuccessfulCheck: map[string]int64{}, Model: m}
 	for id, it := range s.st {
 		if it.LastSuccessfulCheck != nil {
 			v.LastSuccessfulCheck[id] = *it.LastSuccessfulCheck
