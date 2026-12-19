@@ -700,7 +700,7 @@ func (b *builder) candidates(scope string, want func(id string) bool) ([]candida
 // (pfb_core_feed_rows_native()): a format stored "Regex", which today's pass runs as auto, arrives as regex.
 func feedFor(kind string, group, row map[string]any) feedstage.Feed {
 	name := text(row, "header") + suffix(kind)
-	f := feedstage.Feed{ID: kind + ":" + name, Kind: kind, Name: name, State: text(row, "state"), Format: text(row, "format"),
+	f := feedstage.Feed{ID: kind + ":" + name, Kind: kind, Name: name, Group: text(group, "name"), State: text(row, "state"), Format: text(row, "format"),
 		Source: text(row, "url"), PreScript: text(group, "preScript"), PostScript: text(group, "postScript"),
 		SuppressionCIDR: number(group, "suppressionCidr")}
 	f.Username, f.Password = credentials(text(row, "credentials"))
@@ -714,7 +714,7 @@ func feedFor(kind string, group, row map[string]any) feedstage.Feed {
 func customFeedFor(kind string, group map[string]any, custom string) feedstage.Feed {
 	name := text(group, "name")
 	whois, _ := group["whoisConvert"].(bool)
-	return feedstage.Feed{ID: "custom:" + kind + ":" + name, Kind: kind, Name: name + "_custom" + suffix(kind),
+	return feedstage.Feed{ID: "custom:" + kind + ":" + name, Kind: kind, Name: name + "_custom" + suffix(kind), Group: name,
 		State: "enabled", Format: "auto", Custom: true, CustomText: custom, WhoisConvert: whois,
 		PreScript: text(group, "preScript"), PostScript: text(group, "postScript"), SuppressionCIDR: number(group, "suppressionCidr")}
 }

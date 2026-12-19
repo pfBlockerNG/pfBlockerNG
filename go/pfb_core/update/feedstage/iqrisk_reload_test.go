@@ -64,11 +64,11 @@ func TestAHeldETFeedWithAScriptDoesNotDownloadAgain(t *testing.T) {
 	stage.Fetcher.ETBlock = []string{"ET_Cnc"}
 	scriptDir := t.TempDir()
 	stage.Paths.ScriptDirs = []string{scriptDir}
-	if err := os.WriteFile(filepath.Join(scriptDir, "post.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(scriptDir, "ip_post_test.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	feed := testFeed("ipv4", "hold", "auto", srv.URL+"/iprepdata.txt")
-	feed.PostScript = "post.sh"
+	feed.PostScript = "ip_post_test.sh"
 	if r := run(stage, feed, "none"); r.Disposition == "failed" {
 		t.Fatalf("the first run = %+v", r)
 	}

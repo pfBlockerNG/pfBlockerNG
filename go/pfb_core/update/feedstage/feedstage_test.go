@@ -200,8 +200,8 @@ func TestHoldsDisabledBaselineAndWithoutBaseline(t *testing.T) {
 	}{
 		{name: "held with a list", state: "hold", hasList: true, want: "held"},
 		{name: "held with a list and a download", state: "hold", hasList: true, hasOrig: true, want: "held"},
-		{name: "held baseline with a pre-script", state: "hold", preScript: "pre.sh", hasOrig: true, hasList: true, want: "reparsed"},
-		{name: "held baseline with a post-script", state: "hold", postScript: "post.sh", hasOrig: true, hasList: true, want: "reparsed"},
+		{name: "held baseline with a pre-script", state: "hold", preScript: "ip_pre_test.sh", hasOrig: true, hasList: true, want: "reparsed"},
+		{name: "held baseline with a post-script", state: "hold", postScript: "ip_post_test.sh", hasOrig: true, hasList: true, want: "reparsed"},
 		{name: "hold without a list parses its download", state: "hold", hasOrig: true, want: "reparsed"},
 		{name: "hold never downloaded downloads once", state: "hold", verdict: VerdictChanged, want: "changed", requests: 1},
 		{name: "disabled row", state: "disabled", hasOrig: true, hasList: true, want: "held"},
@@ -330,13 +330,13 @@ func TestWhoisKeepsPartialResolutionAndReportsFailure(t *testing.T) {
 func TestRunsPreScriptAndKeepsOldArtifactsWhenItFails(t *testing.T) {
 	scriptDir := t.TempDir()
 	script := "#!/bin/sh\nprintf '%s\\n' '203.0.113.88' > \"$1\"\n"
-	if err := os.WriteFile(filepath.Join(scriptDir, "rewrite.sh"), []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(scriptDir, "ip_pre_rewrite.sh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	stage := testStage(t)
 	stage.Paths.ScriptDirs = []string{scriptDir}
 	feed := testFeed("ipv4", "enabled", "auto", "http://example.test/feed")
-	feed.PreScript = "rewrite.sh"
+	feed.PreScript = "ip_pre_rewrite.sh"
 	orig := filepath.Join(stage.Paths.FeedDir, "feed_v4.orig")
 	writeFile(t, orig, "203.0.113.1\n")
 	if got := run(stage, feed, "parse"); got.Disposition != "reparsed" || got.PreScriptFailed {
@@ -351,10 +351,10 @@ func TestRunsPreScriptAndKeepsOldArtifactsWhenItFails(t *testing.T) {
 
 	bad := testStage(t)
 	bad.Paths.ScriptDirs = []string{scriptDir}
-	if err := os.WriteFile(filepath.Join(scriptDir, "fails.sh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(scriptDir, "ip_pre_fails.sh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	feed.PreScript = "fails.sh"
+	feed.PreScript = "ip_pre_fails.sh"
 	badOrig := filepath.Join(bad.Paths.FeedDir, "feed_v4.orig")
 	badParsed := filepath.Join(bad.Paths.FeedDir, "feed_v4.parsed.ip")
 	writeFile(t, badOrig, "203.0.113.5\n")
@@ -374,7 +374,7 @@ func TestRunsPreScriptAndKeepsOldArtifactsWhenItFails(t *testing.T) {
 	missing.Paths.ScriptDirs = []string{scriptDir}
 	var log strings.Builder
 	missing.Log = &log
-	feed.PreScript = "missing.sh"
+	feed.PreScript = "ip_pre_missing.sh"
 	writeFile(t, filepath.Join(missing.Paths.FeedDir, "feed_v4.orig"), "203.0.113.5\n")
 	if got := run(missing, feed, "parse"); got.Disposition != "reparsed" || got.PreScriptFailed {
 		t.Fatalf("missing pre-script run = %+v, want the feed parsed without it", got)
@@ -382,7 +382,7 @@ func TestRunsPreScriptAndKeepsOldArtifactsWhenItFails(t *testing.T) {
 	if data := readFile(t, filepath.Join(missing.Paths.FeedDir, "feed_v4.parsed.ip")); data != "203.0.113.5\n" {
 		t.Fatalf("the list without the missing pre-script = %q, want the download's entry", data)
 	}
-	if strings.Count(log.String(), "missing.sh") != 1 {
+	if strings.Count(log.String(), "ip_pre_missing.sh") != 1 {
 		t.Fatalf("the log = %q, want one line naming the missing pre-script", log.String())
 	}
 }

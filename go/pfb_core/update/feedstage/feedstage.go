@@ -50,6 +50,7 @@ type Feed struct {
 	ID     string // the outcome id
 	Kind   string // ipv4, ipv6 or dnsbl
 	Name   string // the file stem in the feed folder: [A-Za-z0-9_]+
+	Group  string // the group's name, as the Groups editor shows it
 	State  string // enabled, disabled, hold or flex
 	Format string // auto, regex, geoip, whois, asn or rsync; any other value is auto, as today
 	// Source is the URL; a geoip feed's country code; a whois feed's list. An asn feed's is its AS number, "AS<digits>":
@@ -182,8 +183,8 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 		force = "download"
 	}
 	// As today, a script that does not resolve is no script, for reuse as for Hold (apply.inc:4071, :2641).
-	pre, _ := feedparse.ResolveListScript(f.PreScript, s.Paths.ScriptDirs)
-	post, _ := feedparse.ResolveListScript(f.PostScript, s.Paths.ScriptDirs)
+	pre, _ := s.listScript(f.PreScript, f.Kind, "pre")
+	post, _ := s.listScript(f.PostScript, f.Kind, "post")
 	// A Reload (force parse) is never held, as today's Reload skips the Hold fast path (apply.inc:4116-4140, :2786-2800).
 	if f.State == "hold" && change.Force != "parse" {
 		// Hold is download once: held while its published list stands, unless a script asks for the download to be parsed
@@ -617,7 +618,7 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 	}
 	parsePath, probePath := norm.Path, feedPath(feed, ".orig")
 	if pre == "" && f.PreScript != "" && f.PreScript != "0" {
-		s.sinks().Line(true, "\n[ %s ] pre-script '%s' is not a file in the list-script folders; skipping\n", f.Name, f.PreScript)
+		s.sinks().Line(true, "\n[ %s ] pre-script '%s' is not a list script of this group type and slot, or its file no longer exists; skipping\n", f.Name, f.PreScript)
 	}
 	if pre != "" {
 		family, staged := cmp.Or(familySuffix(f.Kind), "dnsbl"), feedPath(feed, ".pre")
@@ -662,12 +663,55 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 	defer input.Close()
 	script := feedparse.PostScript{Name: f.PostScript, Dirs: s.Paths.ScriptDirs, Header: f.Name, Log: s.Log, Errors: s.Errors,
 		Transcript: s.Transcript}
+	if !listScriptName(f.PostScript, f.Kind, "post") { // resolved in no folder: the post-script logs its skip, runs nothing
+		script.Dirs = nil
+	}
 	if f.Kind == "dnsbl" {
 		result = s.parseDNSBL(ctx, f, feed, input, script, source, disposition, result, sink)
 	} else {
 		result = s.parseIP(ctx, f, feed, input, probePath, script, source, disposition, whoisNoPrefixes, norm.DroppedNUL > 0, result, sink)
 	}
 	return result
+}
+
+// listScriptName reports whether name is one the Groups editor's picker offers for the feed's kind and slot:
+// <ip|dnsbl>_<pre|post>_*.{sh,py,star}, ip for IPv4 and IPv6. The picker offers bare file names, so a name that carries
+// a folder is no script either, even when its base would be one. Any other stored name is no script.
+func listScriptName(name, kind, slot string) bool {
+	var prefix string
+	switch kind {
+	case "ipv4", "ipv6":
+		prefix = "ip_" + slot + "_"
+	case "dnsbl":
+		prefix = "dnsbl_" + slot + "_"
+	default:
+		return false
+	}
+	return name == filepath.Base(name) && strings.HasPrefix(name, prefix) &&
+		slices.Contains([]string{".sh", ".py", ".star"}, filepath.Ext(name))
+}
+
+// RefusedListScripts is the slots ("pre", "post") whose stored script name f sets but no list-script folder serves as a
+// script of f's kind and slot: the scripts the run skips.
+func (s *Stage) RefusedListScripts(f Feed) []string {
+	var refused []string
+	for _, slot := range []struct{ name, script string }{{"pre", f.PreScript}, {"post", f.PostScript}} {
+		if slot.script == "" || slot.script == "0" {
+			continue
+		}
+		if _, ok := s.listScript(slot.script, f.Kind, slot.name); !ok {
+			refused = append(refused, slot.name)
+		}
+	}
+	return refused
+}
+
+// listScript is ResolveListScript for a name listScriptName accepts.
+func (s *Stage) listScript(name, kind, slot string) (string, bool) {
+	if !listScriptName(name, kind, slot) {
+		return "", false
+	}
+	return feedparse.ResolveListScript(name, s.Paths.ScriptDirs)
 }
 
 func (s *Stage) sinks() output.Sinks {

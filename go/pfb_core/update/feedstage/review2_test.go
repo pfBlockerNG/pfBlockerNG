@@ -43,10 +43,10 @@ func TestAFailedRunRetiresTheProbeBodyItConsumed(t *testing.T) {
 	if change.Verdict != VerdictChanged || !regularExists(filepath.Join(dir, "feed_v4.probe")) {
 		t.Fatalf("the probe = %+v, want a changed verdict and the kept probe body", change)
 	}
-	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "pre.sh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "ip_pre_test.sh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	feed.PreScript = "pre.sh"
+	feed.PreScript = "ip_pre_test.sh"
 	baseline := publishedState(t, dir)
 	got := stage.Run(context.Background(), feed, change)
 	if got.Disposition != "failed" || got.Stage != "script" {
@@ -131,13 +131,13 @@ func TestALatePostScriptLeavesNoReuseRecord(t *testing.T) {
 	resolve := stage.Fetcher.Policy.Resolve
 	stage.Fetcher.Policy.Resolve = func(c context.Context, host string) ([]netip.Addr, error) {
 		script := "#!/bin/sh\ntouch '" + witness + "'\n"
-		if err := os.WriteFile(filepath.Join(scriptDir, "post.sh"), []byte(script), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(scriptDir, "ip_post_test.sh"), []byte(script), 0o755); err != nil {
 			t.Error(err)
 		}
 		return resolve(c, host)
 	}
 	feed := testFeed("ipv4", "enabled", "auto", server.URL+"/feed")
-	feed.PostScript = "post.sh"
+	feed.PostScript = "ip_post_test.sh"
 	if got := run(stage, feed, "download"); got.Disposition != "changed" || got.PostScriptFailed {
 		t.Fatalf("the run = %+v, want the download parsed", got)
 	}
@@ -156,7 +156,7 @@ func TestAnUnsetPostScriptStagesNoCopy(t *testing.T) {
 	for name, tc := range map[string]struct {
 		script string
 		failed bool
-	}{"zero": {"0", false}, "empty": {"", false}, "unresolved name": {"missing.sh", true}} {
+	}{"zero": {"0", false}, "empty": {"", false}, "unresolved name": {"ip_post_missing.sh", true}} {
 		t.Run(name, func(t *testing.T) {
 			stage, feed, source := localStage(t)
 			writeFile(t, source, "198.51.100.1\n")

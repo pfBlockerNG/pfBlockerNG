@@ -165,16 +165,20 @@ func TestCorpusMatchesTodaysFeedBlock(t *testing.T) {
 			} else if c.Source != nil {
 				writeFile(t, source, *c.Source)
 			}
-			for name, body := range map[string]*string{"pre.sh": c.Pre, "post.sh": c.Post} {
-				if body == nil && c.Unresolved+".sh" != name {
+			for slot, body := range map[string]*string{"pre": c.Pre, "post": c.Post} {
+				if body == nil && c.Unresolved != slot {
 					continue
+				}
+				name := "ip_" + slot + "_test.sh" // the shape the Groups editor's picker offers (listScriptName)
+				if feed.Kind == "dnsbl" {
+					name = "dnsbl_" + slot + "_test.sh"
 				}
 				if body != nil {
 					if err := os.WriteFile(filepath.Join(scriptDir, name), []byte("#!/bin/sh\n"+*body+"\n"), 0o755); err != nil {
 						t.Fatal(err)
 					}
 				}
-				if name == "pre.sh" {
+				if slot == "pre" {
 					feed.PreScript = name
 				} else {
 					feed.PostScript = name

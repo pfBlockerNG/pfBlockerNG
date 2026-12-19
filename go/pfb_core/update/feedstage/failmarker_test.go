@@ -42,13 +42,13 @@ func TestAFailedTransferPastSkipFeedRemovesTheFailMarker(t *testing.T) {
 func TestASuccessfulDownloadRemovesTheMarkerWhenALaterStepFails(t *testing.T) {
 	stage, feed, source := localStage(t)
 	writeFile(t, source, "198.51.100.1\n")
-	writeFile(t, filepath.Join(stage.Paths.ScriptDirs[0], "pre.sh"), "#!/bin/sh\nexit 1\n")
-	if err := os.Chmod(filepath.Join(stage.Paths.ScriptDirs[0], "pre.sh"), 0o755); err != nil {
+	writeFile(t, filepath.Join(stage.Paths.ScriptDirs[0], "ip_pre_test.sh"), "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(filepath.Join(stage.Paths.ScriptDirs[0], "ip_pre_test.sh"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(stage.Paths.FeedDir, "feed_v4.fail")
 	writeFile(t, marker, "")
-	feed.PreScript = "pre.sh"
+	feed.PreScript = "ip_pre_test.sh"
 	if got := run(stage, feed, "none"); got.Disposition != "failed" || got.Stage != "script" {
 		t.Fatalf("the run = %+v, want failed at the pre-script", got)
 	}

@@ -23,7 +23,7 @@ func TestInPlacePostScriptNeverReachesTheDownload(t *testing.T) {
 	stage.Paths.ScriptDirs = []string{scripts}
 	// The witness is written once the rewrite succeeded, outside the feed folder.
 	script := "#!/bin/sh\nprintf '10.9.9.9\\n' > \"$1\" && : > '" + witness + "'\n"
-	if err := os.WriteFile(filepath.Join(scripts, "post.sh"), []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(scripts, "ip_post_test.sh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	dir := stage.Paths.FeedDir
@@ -34,7 +34,7 @@ func TestInPlacePostScriptNeverReachesTheDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	feed := testFeed("ipv4", "enabled", "auto", server.URL+"/feed")
-	feed.PostScript = "post.sh"
+	feed.PostScript = "ip_post_test.sh"
 	got := stage.Run(context.Background(), feed, Change{Verdict: VerdictChanged, Force: "none"})
 	if got.Disposition != "failed" || got.Stage != "publish" {
 		t.Fatalf("the run whose publication fails = %+v, want failed at publish", got)

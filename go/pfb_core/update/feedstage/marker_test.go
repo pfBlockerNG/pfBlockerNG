@@ -16,10 +16,10 @@ func TestAPartialWhoisKeepsItsMarkerWhenTheRunFailsLater(t *testing.T) {
 	stage, feed, _ := localStage(t)
 	stage.Fetcher.ASNCSV = filepath.Join(t.TempDir(), "asn.csv")
 	writeFile(t, stage.Fetcher.ASNCSV, "198.51.100.0,198.51.100.255,AS64500,Example\n")
-	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "pre.sh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "ip_pre_test.sh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	feed.Custom, feed.WhoisConvert, feed.CustomText, feed.Source, feed.PreScript = true, true, "AS64500\nASxyz\n", "", "pre.sh"
+	feed.Custom, feed.WhoisConvert, feed.CustomText, feed.Source, feed.PreScript = true, true, "AS64500\nASxyz\n", "", "ip_pre_test.sh"
 	got := stage.Run(context.Background(), feed, Change{Force: "none"})
 	if got.Disposition != "failed" || got.Stage != "script" || !got.PreScriptFailed {
 		t.Fatalf("the run = %+v, want failed at the pre-script", got)

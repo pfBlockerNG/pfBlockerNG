@@ -13,11 +13,11 @@ import (
 func TestAnEmptyScriptFolderEntryIsSkipped(t *testing.T) {
 	stage, feed, source := localStage(t)
 	scripts := stage.Paths.ScriptDirs[0]
-	if err := os.WriteFile(filepath.Join(scripts, "pre.sh"), []byte("#!/bin/sh\nprintf '203.0.113.88\\n' > \"$1\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(scripts, "ip_pre_test.sh"), []byte("#!/bin/sh\nprintf '203.0.113.88\\n' > \"$1\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, source, "198.51.100.1\n")
-	feed.PreScript = "pre.sh"
+	feed.PreScript = "ip_pre_test.sh"
 	stage.Paths.ScriptDirs = []string{"", scripts}
 	if got := run(stage, feed, "none"); got.Disposition != "changed" || got.PreScriptFailed {
 		t.Fatalf("the run = %+v, want the pre-script's output published", got)

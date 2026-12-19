@@ -114,6 +114,9 @@ var stages = []struct {
 	{"settle", (*updater).settle}, {"kill-states", (*updater).killStates},
 }
 
+// refusedScript is a stored list script an Update named refused, once per kind, group, slot and name.
+type refusedScript struct{ kind, group, slot, name string }
+
 // updater is one run of the loop. The snapshot and its token stay in memory: nothing of them is written anywhere.
 type updater struct {
 	loop        Loop
@@ -147,6 +150,7 @@ type updater struct {
 	changed                                      map[string]bool // the feeds (names) parsed this Update
 	markers                                      map[string]bool // Blacklist provider markers: whether a category of it failed
 	issues                                       []apply.Issue
+	refusedScripts                               map[refusedScript]bool // the list scripts this Update named refused
 	dnsblOut                                     DNSBLOut
 	geoSetsOut                                   []GeoSet
 	ipOut                                        IPOut

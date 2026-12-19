@@ -16,11 +16,11 @@ import (
 func TestCancelDuringTheIPPostScriptIsReportedCancelled(t *testing.T) {
 	ctx, script := cancelWhenScriptStarts(t)
 	stage, feed, source := localStage(t)
-	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "blocks.sh"), []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "ip_post_blocks.sh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, source, "203.0.113.1\n")
-	feed.PostScript = "blocks.sh"
+	feed.PostScript = "ip_post_blocks.sh"
 	got := stage.Run(ctx, feed, Change{Force: "download"})
 	if cause := context.Cause(ctx); !errors.Is(cause, errScriptStarted) {
 		t.Fatalf("the run = %+v ended with cause %v, want it cancelled once the script started", got, cause)

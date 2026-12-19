@@ -39,12 +39,12 @@ func TestAFailedRunPublishesNoNormalizationRecord(t *testing.T) {
 	baselineRecord, baselineNorm := readFile(t, live), readFile(t, filepath.Join(dir, "feed_v4.norm"))
 	// $1 is the run's normalized download; its record is beside it in the run folder.
 	script := fmt.Sprintf("#!/bin/sh\ncp \"$(dirname \"$1\")/feed_v4.norm.src.xxhash128\" '%s'\nexit 1\n", runRecord)
-	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "pre.sh"), []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "ip_pre_test.sh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, source, "198.51.100.2\n")
 	scripted := feed
-	scripted.PreScript = "pre.sh"
+	scripted.PreScript = "ip_pre_test.sh"
 	if r := run(stage, scripted, "none"); r.Disposition != "failed" || r.Stage != "script" {
 		t.Fatalf("the run whose pre-script fails = %+v", r)
 	}
@@ -104,10 +104,10 @@ func cancelWhenScriptStarts(t *testing.T) (context.Context, string) {
 func TestCancelDuringThePreScriptIsReportedCancelled(t *testing.T) {
 	ctx, script := cancelWhenScriptStarts(t)
 	stage, feed, _ := localStage(t)
-	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "blocks.sh"), []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "ip_pre_blocks.sh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	feed.PreScript = "blocks.sh"
+	feed.PreScript = "ip_pre_blocks.sh"
 	orig, parsed := filepath.Join(stage.Paths.FeedDir, "feed_v4.orig"), filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip")
 	writeFile(t, orig, "203.0.113.5\n")
 	writeFile(t, parsed, "203.0.113.6\n")

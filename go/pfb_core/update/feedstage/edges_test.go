@@ -51,7 +51,7 @@ func TestCustomListFailureKeepsTheLastList(t *testing.T) {
 	stage := testStage(t)
 	scripts := t.TempDir()
 	stage.Paths.ScriptDirs = []string{scripts}
-	if err := os.WriteFile(filepath.Join(scripts, "fails.sh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(scripts, "ip_pre_fails.sh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	feed := Feed{ID: "custom:ipv4:Test", Kind: "ipv4", Name: "Test_custom_v4", State: "enabled", Format: "auto", Custom: true,
@@ -59,7 +59,7 @@ func TestCustomListFailureKeepsTheLastList(t *testing.T) {
 	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Disposition != "changed" {
 		t.Fatalf("the first run = %+v", got)
 	}
-	feed.CustomText, feed.PreScript = "203.0.113.22\n", "fails.sh"
+	feed.CustomText, feed.PreScript = "203.0.113.22\n", "ip_pre_fails.sh"
 	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Disposition != "failed" {
 		t.Fatalf("the run whose pre-script fails = %+v", got)
 	}
@@ -172,11 +172,11 @@ func TestHostileFeedNamesAreRefused(t *testing.T) {
 // leaves only a comment of a download with content leaves no content line, so the list is replaced by the empty placeholder.
 func TestEmptyCheckReadsThePreScriptOutput(t *testing.T) {
 	stage, feed, source := localStage(t)
-	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "comments.sh"), []byte("#!/bin/sh\nprintf '# nothing listed\\n' > \"$1\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "ip_pre_comments.sh"), []byte("#!/bin/sh\nprintf '# nothing listed\\n' > \"$1\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, source, "203.0.113.1\n")
-	feed.PreScript = "comments.sh"
+	feed.PreScript = "ip_pre_comments.sh"
 	got := run(stage, feed, "none")
 	if got.Disposition != "changed" || got.Placeholder != "empty" {
 		t.Fatalf("a pre-script that leaves only a comment = %+v, want the empty placeholder", got)
@@ -224,12 +224,12 @@ func TestSuppressionCIDRLimits(t *testing.T) {
 func TestCancelDuringTheDNSBLPostScriptIsReportedCancelled(t *testing.T) {
 	ctx, script := cancelWhenScriptStarts(t)
 	stage, _, source := localStage(t)
-	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "blocks.sh"), []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(stage.Paths.ScriptDirs[0], "dnsbl_post_blocks.sh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, source, "example.test\n")
 	feed := testFeed("dnsbl", "enabled", "auto", "file://"+source)
-	feed.PostScript = "blocks.sh"
+	feed.PostScript = "dnsbl_post_blocks.sh"
 	got := stage.Run(ctx, feed, Change{Force: "download"})
 	if cause := context.Cause(ctx); !errors.Is(cause, errScriptStarted) {
 		t.Fatalf("the run = %+v ended with cause %v, want it cancelled once the script started", got, cause)

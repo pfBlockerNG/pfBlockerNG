@@ -65,7 +65,7 @@ func TestKillAfterThePostScriptIsRecovered(t *testing.T) {
 	dir := filepath.Join(root, "orig")
 	baseline := publishedState(t, dir)
 	writeFile(t, filepath.Join(root, "db", "feed.txt"), "198.51.100.2\n")
-	killScript(t, root, "post.sh", `printf 'script output\n' > "$1"`)
+	killScript(t, root, "ip_post_test.sh", `printf 'script output\n' > "$1"`)
 	killAt(t, "TestKillAfterThePostScriptIsRecovered", root, "post-script")
 	if got := publishedState(t, dir); !reflect.DeepEqual(got, baseline) {
 		t.Fatalf("at the KILL the feed folder is\n %q\nwant the baseline byte for byte\n %q", got, baseline)
