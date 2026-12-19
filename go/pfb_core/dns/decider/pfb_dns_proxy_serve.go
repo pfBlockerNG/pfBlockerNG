@@ -26,6 +26,8 @@ type Options struct {
 	// Rows also gets each row of dnsbl.log and dns_reply.log, its line and its columns, which it may keep; it must not wait, as a
 	// query does. nil: nobody does.
 	Rows func(line string, columns []string)
+	// RowsOnly has Rows alone get them, without their line: neither log is written (#4980).
+	RowsOnly bool
 }
 
 // Open boots the decider: the module (unless NoModule), then the reply log (ReplyLog). A flag combination argparse refuses

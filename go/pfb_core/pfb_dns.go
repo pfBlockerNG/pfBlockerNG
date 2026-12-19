@@ -58,11 +58,12 @@ type pfbDNS struct {
 	settings *settings.Store
 	store    *resources.Store // nil without --resource-dir: no temporary unlocks
 	platform dnsPlatform
-	own      *ownListeners     // the binder when Core binds its sockets itself (#4740); nil with the Outpost
-	events   *eventlog.Log     // gets the rows of pfB-DNS's logs, and the names the platform document holds; nil: there is none
-	names    platform.Firewall // those it held last; the worker's alone
-	log      *log.Logger       // the gateway's lines, without Core's prefix: pfBlockerNG reads them as pfb-dns wrote them
-	ctx      context.Context   // Core's run, until stop
+	own      *ownListeners                       // the binder when Core binds its sockets itself (#4740); nil with the Outpost
+	events   *eventlog.Log                       // gets the rows of pfB-DNS's logs, and the names the platform document holds; nil: there is none
+	rows     func(line string, columns []string) // takes the rows of pfB-DNS's logs instead of these and events (#4980); nil: nothing does
+	names    platform.Firewall                   // those it held last; the worker's alone
+	log      *log.Logger                         // the gateway's lines, without Core's prefix: pfBlockerNG reads them as pfb-dns wrote them
+	ctx      context.Context                     // Core's run, until stop
 	cancel   context.CancelFunc
 	done     chan struct{}  // closed once the worker (serve) has returned
 	notices  sync.WaitGroup // the notices filed, which stop waits for
@@ -164,7 +165,9 @@ func (h *pfbDNS) source() decider.Options {
 	h.mu.Unlock()
 	h.setMemoryLimit()
 	opts := decider.Options{Snapshot: h.snapshot, DNS: dnsValues, Policy: policy, Unlocks: h.unlocks(), Logf: h.log.Printf}
-	if h.events != nil {
+	if h.rows != nil {
+		opts.Rows, opts.RowsOnly = h.rows, true
+	} else if h.events != nil {
 		opts.Rows = h.events.DNSRow
 	}
 	return opts
@@ -712,11 +715,12 @@ func (h *pfbDNS) dnsblControl(command string) method {
 }
 
 // newPfbDNS is pfB-DNS in Core: paths are its files, platform its DNS platform driver, binder what binds its sockets (the Outpost, or
-// Core's own ownListeners); it serves nothing until its first configure.
+// Core's own ownListeners), rows what takes the rows of its logs in their place (nil: nothing); it serves nothing until its first
+// configure.
 func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform dnsPlatform, binder dns.Binder, st *settings.Store,
-	store *resources.Store, events *eventlog.Log, logger *log.Logger) *pfbDNS {
+	store *resources.Store, events *eventlog.Log, rows func(string, []string), logger *log.Logger) *pfbDNS {
 	ctx, cancel := context.WithCancel(ctx)
-	h := &pfbDNS{snapshot: filepath.Join(stateDir, snapshotFile), settings: st, store: store, platform: platform, events: events, log: logger, ctx: ctx,
+	h := &pfbDNS{snapshot: filepath.Join(stateDir, snapshotFile), settings: st, store: store, platform: platform, events: events, rows: rows, log: logger, ctx: ctx,
 		cancel: cancel, done: make(chan struct{}), kick: make(chan struct{}, 1)}
 	instance := make([]byte, 16)
 	_, _ = rand.Read(instance) // crypto/rand never fails

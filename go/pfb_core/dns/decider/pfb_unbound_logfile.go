@@ -252,8 +252,11 @@ func (m *pfbUnbound) logPath(name string) string {
 
 // logRow logs a row of one of the two logs, and hands it to Options.Rows.
 func (m *pfbUnbound) logRow(name string, columns []string) {
-	line := csvRow(columns)
-	m.pfbLog(name, line)
+	line := ""
+	if !m.rowsOnly {
+		line = csvRow(columns)
+		m.pfbLog(name, line)
+	}
 	if m.rows != nil && !m.retired.Load() {
 		m.rows(line, columns)
 	}
@@ -280,11 +283,11 @@ func (m *pfbUnbound) pfbLog(name, line string) {
 	}
 }
 
-// pfbSetupLogging starts the writer for the two logs unless one runs (end of init_standard).
+// pfbSetupLogging starts the writer for the two logs unless one runs, or none is written (end of init_standard).
 func (m *pfbUnbound) pfbSetupLogging() {
 	m.logsMu.Lock()
 	defer m.logsMu.Unlock()
-	if m.logs != nil {
+	if m.logs != nil || m.rowsOnly {
 		return
 	}
 	m.logs = newLogPipeline([]string{m.logPath(dnsblLogName), m.logPath(dnsReplyLogName)}, logQueueMaxsize)

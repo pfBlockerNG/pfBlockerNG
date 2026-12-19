@@ -1030,7 +1030,7 @@ admission an Update takes, so no Update appends to a log while it is rewritten (
 refused as running and starts on a later request. Core writes `pfblockerng.log`, `error.log` and `extras.log` without timestamps,
 so they take the line cap alone. pfB-DNS appends to `dnsbl.log` and `dns_reply.log` outside that admission: a row it appends while
 either is rewritten can be lost, as with the driver's trim before. The event log (issue #4724) appends nothing to its four logs while
-they are rewritten, and loses no row.
+they are rewritten, and loses no row. Core does not trim the files that [a journal](#the-journal) replaced.
 
 - **Garbage reads as never.** A counter cadence that is none of the three exact values (`Daily`, `1`, empty, an array, absent) is `never`.
   Core refuses what a backend answers outside the schema, as for `ingest`: an unknown enum value, a non-string enum, a bool that is not a JSON bool and
@@ -1411,7 +1411,8 @@ On pfSense the Outpost is started with `--filter-log <path>` (`go/pfb_outpost/fi
 #### The event log
 
 Issue #4724 (`go/pfb_core/eventlog`). Core started with `--firewall-events` attributes the events and is the only writer of `ip_block.log`,
-`ip_permit.log`, `ip_match.log` and `unified.log` in `--log-dir`. The rows are those of the PHP filterlog daemon it replaced (issue #4725;
+`ip_permit.log`, `ip_match.log` and `unified.log` in `--log-dir`. What goes to [a journal](#the-journal)
+goes neither to these files nor to the platform's log port. The rows are those of the PHP filterlog daemon it replaced (issue #4725;
 docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corpus.json` holds the rows and syslog lines it made.
 
 - **The feed and its entry** come from an index, in memory, of the lists in `--db-dir`. Core reads them again for the first event after the
@@ -1432,6 +1433,98 @@ docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corp
   networks; a feed with two networks around the address has the wider one named, not the first in its file; a network whose text starts
   otherwise than the address (`10.0.0.0/7` for `11.1.1.1`) is found; the AS is the host's own, not its /24's or /48's; and an AS's
   name stays in UTF-8, without the quotes, braces and commas, which `GeoLookup` leaves out too.
+
+#### The journal
+
+Issue #4980. On a platform with systemd, Core writes what pfBlockerNG's rules logged and what pfB-DNS answered to a journal instead of to
+files. Two flags, each optional and each the absolute path of a journal's native socket, such as `/run/systemd/journal.firewall/socket`, which
+Core's user must be allowed to write to:
+
+| Flag | Takes | Needs | Row files it replaces |
+|---|---|---|---|
+| `--firewall-journal` | each block, permit and match | `--firewall-events` | `ip_block.log`, `ip_permit.log`, `ip_match.log` |
+| `--dns-journal` | each DNSBL block, and each DNS reply while `dns.replyLogging` is on | `--dns-host` | `dnsbl.log`, `dns_reply.log` |
+
+Core neither writes, trims nor serves (`ListLogs`, `ReadLog`, `ClearLog`) a file that is replaced; one from before stays as it is. `unified.log`
+has the rows of the log that keeps its files, and is replaced only with both flags. The journal's own limits are the retention. Both flags may
+name one socket.
+
+`settings/events.syslog` does not decide about a journal, and what goes to one is not sent to the platform's log port too: the platform exports it from the journal.
+What is logged at all stays with the settings per list, per DNSBL group and `replyLogging`.
+
+**Entries** (`go/internal/journalport`) are in [journald's native protocol](https://systemd.io/JOURNAL_NATIVE_PROTOCOL/). Their fields are a
+contract. A value Core does not know has no field, where the rows say `Unknown`, `Unk`, `unk` or `null`. Every entry has:
+
+| Field | Value |
+|---|---|
+| `MESSAGE` | the event as a sentence, such as `Blocked TCP 192.0.2.1:40000 to 198.51.100.2:443 on WAN: list pfB_Top_v4, feed Abuse_v4` |
+| `PRIORITY` | `6` |
+| `SYSLOG_IDENTIFIER` | `pfblockerng` |
+| `PFB_TIME` | the event's own time, RFC 3339 in UTC with its fraction of a second; the journal's timestamp is when the entry arrived |
+| `PFB_KIND` | `firewall`, `dnsbl` or `dns_reply` |
+
+A `firewall` entry, with the column of the block, permit and match logs (from 0) that each field stands for:
+
+| Field | Column | Value |
+|---|---|---|
+| `PFB_ACTION` | 4 | `block`, `permit` (the rows say `pass`) or `match` |
+| `PFB_REPEAT` | 22 | `1` when it repeats the event before it (same rule, action, addresses and destination port; without ports, `PFB_DETAIL_2` stands in for the port), else `0` |
+| `PFB_RULE` | 1 | the rule's lasting number or name |
+| `PFB_LIST` | 14 | the address list the rule matches |
+| `PFB_FEED`, `PFB_ENTRY` | 16, 15 | the feed and its entry that hold the address |
+| `PFB_DIRECTION` | 12 | `in` when the list holds the source, `out` when it holds the destination |
+| `PFB_INTERFACE`, `PFB_DEVICE` | 3, 2 | the interface's name for the user, and the device's |
+| `PFB_IP_VERSION` | 5 | `4` or `6` |
+| `PFB_PROTOCOL`, `PFB_PROTOCOL_NUMBER` | 7, 6 | the protocol's name in capitals, as `TCP`, and its number |
+| `PFB_TCP_FLAGS` | 7 | the flags' letters, for IPv6 too |
+| `PFB_SOURCE`, `PFB_DESTINATION` | 8, 9 | the addresses |
+| `PFB_SOURCE_PORT`, `PFB_DESTINATION_PORT` | 10, 11 | the ports, if the packet showed them |
+| `PFB_DETAIL_1`, `PFB_DETAIL_2` | 10, 11 | without ports: the event's `detail` |
+| `PFB_COUNTRY` | 13 | the listed address's ISO code |
+| `PFB_HOST` | 17 | the listed address's host name |
+| `PFB_CLIENT_NAME` | 18 | the platform's name for the other address |
+| `PFB_ASN`, `PFB_ASN_DOMAIN`, `PFB_ASN_NAME` | 19, 20, 21 | the listed address's AS, as `AS64500`, without the rows' HTML |
+
+A `dnsbl` entry, with the columns of `dnsbl.log`. Column 4 has no field: it is always `Python`.
+
+| Field | Column | Value |
+|---|---|---|
+| `PFB_ACTION` | 5 | `block`; `alert` for a lookalike name (`Homoglyph_Alert`), which still resolves |
+| `PFB_REPEAT` | 9 | `1` when it repeats the block before it, else `0` |
+| `PFB_QNAME`, `PFB_QTYPE` | 2, 10 | the name and the type asked for; no name for the DNS root |
+| `PFB_CLIENT` | 3 | the client's address |
+| `PFB_BLOCK_TYPE` | 5 | the kind of block |
+| `PFB_GROUP`, `PFB_FEED` | 6, 8 | the DNSBL group and feed |
+| `PFB_EVALUATED` | 7 | the domain or rule that matched |
+| `PFB_TRANSPORT` | 11 | `UDP`, `TCP`, `DoT`, `DoH` or `DoQ` |
+| `PFB_LISTENER`, `PFB_LISTENER_INTERFACE` | 12, 13 | the address asked, and its interface |
+
+A `dns_reply` entry, with the columns of `dns_reply.log`:
+
+| Field | Column | Value |
+|---|---|---|
+| `PFB_REPLY_FROM` | 2 | `reply`, `cache`, `local`, `servfail`, or `resolver` for the box's own query |
+| `PFB_QNAME`, `PFB_QTYPE` | 6, 3 | the name and the type asked for; no name for the DNS root |
+| `PFB_CLIENT` | 7 | the client's address |
+| `PFB_ANSWER`, `PFB_ANSWER_TYPE` | 8, 4 | the answer or why there is none, as `NXDOMAIN`, and its type |
+| `PFB_TTL` | 5 | seconds |
+| `PFB_COUNTRY` | 9 | the ISO code of the address answered |
+| `PFB_TRANSPORT`, `PFB_LISTENER`, `PFB_LISTENER_INTERFACE` | 10, 11, 12 | as above |
+
+- **Text:** every value is one line of UTF-8. A control character is written as `\x0a`, a byte that is no UTF-8 as U+FFFD, so no value makes a field or an
+  entry. DNS names and answers have the rows' escapes: a control character, a backslash and `< > & ' "` as a backslash and three decimal digits; but a
+  carriage return is `\x0d` and a line feed `\x0a`, where the rows have a space.
+- **Length:** a value past 4000 bytes is cut and ends in `…`. `journalctl -o json` shows no longer value than 4096 bytes, and an entry always
+  fits in one datagram.
+- **Losses:** nothing waits for a journal. Up to 10000 entries wait for each flag, also when both name one socket: a few MiB, and about 90 MiB if
+  all are DNS replies of the greatest length. Past that the newest are lost. So is an entry while there is no socket.
+  Core logs how many were lost, at most once a minute and when it stops. It finds a journal that comes, or comes back, with the next entry. A repeat
+  can follow an event whose entry was lost; it has all its fields itself.
+- **journald's own rate limit** (`RateLimitIntervalSec=`, `RateLimitBurst=`) drops entries after Core sent them, and Core cannot count those. The platform
+  sets it for the journals it gives.
+- **A journal that stands still** can leave entries unread in its socket. When that socket is replaced or closed they are lost, and Core cannot count
+  those either: the kernel had taken them.
+- **A stopping Core** gives each journal about a second to take what waits.
 
 ### CrowdSecStatus
 
@@ -2087,7 +2180,7 @@ started with `--log-dir` and `--db-dir`.
 | `psl` | Core's share, `share/` beside its `bin/` (#4454) | `dnsbl_psl` | no |
 | `safesearch` | Core's share | `pfb_dnsbl.doh.conf`, `pfb_dnsbl.safesearch.conf`, `pfb_dnsbl.youtube_restrict.conf`, `pfb_dnsbl.youtube_restrictmoderate.conf` | no |
 
-`psl` and `safesearch` exist only when Core finds its own install. A name is one path element the type offers. Only a regular file is read: a link or anything else is `invalid_argument`, and
+`corelogs` is without the files that [a journal](#the-journal) replaced. `psl` and `safesearch` exist only when Core finds its own install. A name is one path element the type offers. Only a regular file is read: a link or anything else is `invalid_argument`, and
 a missing file `not_found`. `ListLogs` of a missing folder lists nothing. Clearing a file already gone succeeds. The driver's
 own logs (`pfblockerng.log`, `error.log`, `extras.log`, `wizard.log`) and the alias files stay the driver's.
 

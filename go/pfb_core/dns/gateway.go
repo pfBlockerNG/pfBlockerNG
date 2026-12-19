@@ -20,7 +20,7 @@ import (
 // Paths are pfB-DNS's files as Core is given them (its --dns-* flags): they never change while Core runs.
 type Paths struct {
 	StatsDir  string // the folder of the DNS statistics databases the decider counts into (Core's database folder)
-	LogDir    string // where the decider writes dnsbl.log and dns_reply.log
+	LogDir    string // where the decider writes dnsbl.log and dns_reply.log, unless RowsOnly
 	MaxmindDB string // the GeoIP country database DNS Reply Logging reads; "" = none
 }
 

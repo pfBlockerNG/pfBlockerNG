@@ -1844,7 +1844,8 @@ events on the host, so nothing needs a chroot-local socket any more.
 
 **Core's event log sends the events** (`go/pfb_core/eventlog`, through the platform's log port below), as it writes
 the rows of the block, permit, match and `unified` logs. `settings/events` carries the toggle: a page save tells
-Core, so a LIVE toggle takes effect without a restart:
+Core, so a LIVE toggle takes effect without a restart. Events that a journal flag sends to a journal go there instead, whatever the
+toggle says ([The journal](core-api-protocol.md#the-journal)):
 
 - **IP events** — `act`, `dir`, `if`, `proto`, `src`, `dst`, `sport`, `dport`, `ipver`, plus
   optional enrichment `geoip`, `alias`, `feed`, `host`, `asn` (omitted when absent).

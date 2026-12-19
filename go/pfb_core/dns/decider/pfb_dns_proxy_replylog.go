@@ -22,7 +22,7 @@ import (
 // when the setup gains a step that can fail.
 func openReplyLog(opts Options) *pfbUnbound {
 	m := &pfbUnbound{held: &Held{}, rcodeDB: rcodeNames(), regexRuntime: newRegexRuntime(), decisionDB: newLruCache[*decision](1), logDir: opts.LogDir,
-		maxmindDB: opts.MaxmindDB, rows: opts.Rows}
+		maxmindDB: opts.MaxmindDB, rows: opts.Rows, rowsOnly: opts.RowsOnly}
 	m.pfb.pythonReply = true
 	m.openMaxmind() // python_maxmind: on when the database is installed and opens
 	// no noAAAA, no lists: the row writer reads the switch and the GeoIP flag of the one snapshot
