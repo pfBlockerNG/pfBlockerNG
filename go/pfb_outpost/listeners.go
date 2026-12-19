@@ -150,8 +150,9 @@ func (l *listeners) settingsOp(req []byte) (bool, error) {
 	return reply.Held, err
 }
 
-// proxyMarker is the first line of the clause the Resolver hook gives the moved Resolver (pfblockerng.inc's PFB_DNS_PROXY_MARKER).
-const proxyMarker = "# pfBlockerNG DNS proxy"
+// takeoverLine starts the line of the Resolver hook's clause that only the hook writes: an admin may have pasted the clause's first
+// line, its marker, into Custom Options (pfb_core_unbound() judges by it too).
+const takeoverLine = "\n# takeover {"
 
 // watch rechecks unbound.conf each second, as the platform source walks its ACL, until stop.
 func (l *listeners) watch(stop <-chan struct{}) {
@@ -179,7 +180,7 @@ func (l *listeners) follow(conf string) {
 // aside is whether unbound.conf holds the hook's clause.
 func (l *listeners) aside() bool {
 	conf, err := os.ReadFile(l.conf)
-	return err == nil && bytes.Contains(conf, []byte(proxyMarker))
+	return err == nil && bytes.Contains(conf, []byte(takeoverLine))
 }
 
 // recheck takes Unbound aside again when pfSense regenerated unbound.conf without the hook's clause while the Outpost has Unbound. pfSense

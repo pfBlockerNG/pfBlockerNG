@@ -11,8 +11,10 @@ import (
 )
 
 const (
-	movedConf   = "server:\nport: 53\nserver:\n# pfBlockerNG DNS proxy\nport: 5354\n# end pfBlockerNG DNS proxy\n"
+	movedConf   = "server:\nport: 53\nserver:\n# pfBlockerNG DNS proxy\n# takeover {\"port\":\"5353\"}\nport: 5354\n# end pfBlockerNG DNS proxy\n"
 	unmovedConf = "server:\nport: 53\ninterface-automatic: yes\n"
+	// the admin pasted the clause's first line into Custom Options: the hook leaves such a Resolver on its port
+	pastedConf = "server:\nport: 53\nserver:\n# pfBlockerNG DNS proxy\n"
 )
 
 // confOf gives l an unbound.conf to follow, and a function that replaces it as pfSense's regeneration does.
@@ -35,10 +37,11 @@ func confOf(t *testing.T, l *listeners, text string) func(string) {
 // wildcard :53 and :853. While the Outpost has Unbound, serving or not, an unbound.conf that lost the clause has it take Unbound aside
 // again, once for each regeneration, by a regeneration in a process of its own; one with the clause is left alone.
 func TestAnUnboundConfPfSenseRegeneratedWithoutTheClauseIsTakenAsideAgain(t *testing.T) {
-	for _, c := range []struct{ name, mode, up, again string }{
-		{"unbound mode serving", "unbound", "move:bound", "move:bound"},
-		{"standalone serving", "standalone", "stop:bound", "stop:bound"},
-		{"held while nothing serves", "unbound", "move:bound", "start:free"},
+	for _, c := range []struct{ name, mode, up, again, conf string }{
+		{"unbound mode serving", "unbound", "move:bound", "move:bound", unmovedConf},
+		{"standalone serving", "standalone", "stop:bound", "stop:bound", unmovedConf},
+		{"held while nothing serves", "unbound", "move:bound", "start:free", unmovedConf},
+		{"the clause's first line pasted", "unbound", "move:bound", "move:bound", pastedConf},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := &fakePlatform{mode: c.mode, port: freePort(t), keep: true}
@@ -57,7 +60,7 @@ func TestAnUnboundConfPfSenseRegeneratedWithoutTheClauseIsTakenAsideAgain(t *tes
 				t.Fatalf("a moved unbound.conf: Unbound calls %v, want %v", got, want)
 			}
 
-			write(unmovedConf)
+			write(c.conf)
 			l.recheck()
 			l.recheck()
 			if got := p.unboundCalls(); !slices.Equal(got, append(want, c.again)) {

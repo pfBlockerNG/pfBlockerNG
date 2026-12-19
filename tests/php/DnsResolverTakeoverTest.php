@@ -22,6 +22,8 @@ use PHPUnit\Framework\TestCase;
 final class DnsResolverTakeoverTest extends TestCase
 {
 	private const MARKER = '# pfBlockerNG DNS proxy';
+	/** An unbound.conf the hook moved: only it writes the takeover line. */
+	private const MOVED = "server:\n" . self::MARKER . "\n# takeover {\"interfaces\":[\"lan\"],\"port\":\"5353\",\"loopback\":\"127.0.0.1\"}\n";
 
 	private array $saved = [];
 	private string $dir;
@@ -46,7 +48,7 @@ final class DnsResolverTakeoverTest extends TestCase
 		$GLOBALS['pfb_test_unbound_configure_calls'] = [];
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 		$GLOBALS['pfb_test_unbound_configure_hook'] = function (): void {
-			file_put_contents("{$this->dir}/unbound.conf", pfb_dns_resolver_takeover() === NULL ? "server:\n" : "server:\n" . self::MARKER . "\n");
+			file_put_contents("{$this->dir}/unbound.conf", pfb_dns_resolver_takeover() === NULL ? "server:\n" : self::MOVED);
 		};
 	}
 
@@ -303,7 +305,7 @@ final class DnsResolverTakeoverTest extends TestCase
 		// and pfSense's regeneration, which asks in a process that reads config.xml
 		$GLOBALS['pfb_test_unbound_configure_hook'] = function (): void {
 			$moved = config_get_path('unbound/python_script') === 'pfb_core';
-			file_put_contents("{$this->dir}/unbound.conf", $moved ? "server:\n" . self::MARKER . "\n" : "server:\n");
+			file_put_contents("{$this->dir}/unbound.conf", $moved ? self::MOVED : "server:\n");
 		};
 
 		$this->assertTrue(pfb_dns_proxy_deinstall());
@@ -401,6 +403,28 @@ final class DnsResolverTakeoverTest extends TestCase
 		// And the return that follows each refused move does not take it for a moved Resolver: it would restart Unbound every time
 		$this->assertNull(pfb_core_unbound('start'));
 		$this->assertSame([], $GLOBALS['pfb_test_unbound_configure_calls']);
+	}
+
+	/** @return array<string, array{0: callable(): mixed}> */
+	public static function beforeTheApply(): array
+	{
+		return ['pfB-DNS on' => [static fn() => NULL], 'then pfB-DNS off' => [static fn() => PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::Off)]];
+	}
+
+	#[DataProvider('beforeTheApply')]
+	public function testAMarkerSavedButNotAppliedStillGivesAMovedUnboundItsPortBack(callable $then): void
+	{
+		// Given Unbound moved by the hook, and a save of the Resolver page with our marker in Custom Options that was not applied
+		file_put_contents("{$this->dir}/unbound.conf", self::MOVED);
+		config_set_path('unbound/custom_options', base64_encode("server:\n" . self::MARKER . "\n"));
+		$then();
+
+		// When the move is refused and the Outpost gives Unbound back, then it returns to its port: pfB-DNS no longer serves
+		$this->assertNotNull(pfb_core_unbound('move'));
+		$this->assertNull(pfb_core_unbound('start', $held));
+		$this->assertFalse($held);
+		$this->assertCount(1, $GLOBALS['pfb_test_unbound_configure_calls']);
+		$this->assertSame("server:\n", file_get_contents("{$this->dir}/unbound.conf"));
 	}
 
 	public function testAMoveThatCouldNotNameTheHookSaysNothingToTheAdmin(): void

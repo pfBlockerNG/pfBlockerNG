@@ -3157,6 +3157,8 @@ const PFB_DNS_PROXY_OBSERVER = 'pfb_upstream_observer';
 // The first and last line of the clause the Resolver hook (pfb_core_include.inc) appends to custom_options at runtime (issue #4303).
 const PFB_DNS_PROXY_MARKER = '# pfBlockerNG DNS proxy';
 const PFB_DNS_PROXY_MARKER_END = '# end pfBlockerNG DNS proxy';
+// Why pfb_dns_resolver_takeover() names nothing while only the hook's name is missing from config.xml: the Outpost asks again
+const PFB_DNS_HOOK_UNNAMED = "pfB-DNS's Resolver hook is not named yet; an Update names it";
 // The notice of a Resolver that cannot be moved off port 53 (pfb_dns_resolver_takeover()), closed once it can or pfB-DNS is off.
 const PFB_DNS_MOVE_NOTICE = 'pfBlockerNG DNS Resolver move';
 // The notice that the admin stopped the service while pfB-DNS is on (pfb_core_stopped()), closed once it serves or pfB-DNS is off.
@@ -5885,11 +5887,11 @@ function pfb_core_unbound(string $action, ?bool &$held = NULL): ?string {
 		return NULL;
 	}
 	$conf = (string) @file_get_contents("{$pfb['dnsbldir']}/unbound.conf");
-	$moved = str_contains($conf, PFB_DNS_PROXY_MARKER) && !pfb_dns_resolver_marker_pasted();
+	$moved = str_contains($conf, "\n# takeover {"); // only the hook writes it; an admin may have pasted the marker
 	$running = is_service_running('unbound');
 	if ($takeover === NULL) {
-		if (pfb_dns_wanted() && (string) config_get_path('unbound/python_script', '') === '' && pfb_dns_proxy_move_refusal() === NULL) {
-			return $why; // the config lock was taken: the Outpost asks again
+		if ($why === PFB_DNS_HOOK_UNNAMED) {
+			return $why; // the config lock was taken, or config.xml could not be written, which pfSense files a notice of: the Outpost asks again
 		}
 		if ($action === 'move') {
 			$why ??= pfb_dns_proxy_move_refusal() ?? 'pfB-DNS is off';
@@ -14710,7 +14712,7 @@ function pfb_dns_proxy_move_refusal(): ?string {
 	if (config_path_enabled('unbound', 'python')) {
 		return "the DNS Resolver's Python Module is on, and pfSense then runs its script's hook instead of pfB-DNS's; turn the Python Module off";
 	}
-	if (pfb_dns_resolver_marker_pasted()) {
+	if (str_contains((string) base64_decode((string) config_get_path('unbound/custom_options', '')), PFB_DNS_PROXY_MARKER)) {
 		return 'the DNS Resolver\'s Custom Options contain the line "' . PFB_DNS_PROXY_MARKER . '", which marks the options pfB-DNS adds itself; remove that line';
 	}
 	$backend = pfb_dns_proxy_backend_port();
@@ -14735,11 +14737,6 @@ function pfb_dns_proxy_move_refusal(): ?string {
 		][$class];
 	}
 	return NULL;
-}
-
-/** Do the admin's own Custom Options hold our clause's marker? The Resolver hook then moves nothing, and unbound.conf shows the marker unmoved. */
-function pfb_dns_resolver_marker_pasted(): bool {
-	return str_contains((string) base64_decode((string) config_get_path('unbound/custom_options', '')), PFB_DNS_PROXY_MARKER);
 }
 
 /**
@@ -14853,7 +14850,7 @@ function pfb_dns_resolver_takeover(?string &$why = NULL): ?array {
 	$why = pfb_dns_proxy_move_refusal();
 	$script = (string) config_get_path('unbound/python_script', '');
 	if ($why === NULL && $script === '') {
-		$why = "pfB-DNS's Resolver hook is not named yet; an Update names it";
+		$why = PFB_DNS_HOOK_UNNAMED;
 		return NULL;
 	}
 	if ($why === NULL && $script !== 'pfb_core') {
