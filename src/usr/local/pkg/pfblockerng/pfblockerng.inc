@@ -374,6 +374,13 @@ $pfb['base_rule_float'] = array('quick' => 'yes', 'floating' => 'yes', 'ipprotoc
 // Canonical action types supported by aggregate aliases; Native intentionally has no firewall rule.
 const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
 
+/**
+ * Work files the package keeps in its database folder under fixed names (earlier versions kept
+ * them in /tmp; pfb_sweep_legacy_tmp() removes those). A Blacklist category must not take one of
+ * these names (pfb_blacklist_category_name()).
+ */
+const PFB_DBDIR_WORK_FILES = array('ip_unlock', 'dnsbl_unlock', 'dnsbl_unlock.data', 'pfb_debug', 'pfb_continent', 'pfb_states');
+
 // The reload RAM gate's charges, one contract with pfb_unbound.py's RELOAD_* constants of the same
 // meaning: a plain line (the 4.0 decider measured 294-313 B per plain entry), an ABP rule line
 // (~700 B measured), the headroom kept free above the projection, and the longest line classified.
@@ -8776,7 +8783,7 @@ function pfb_sweep_legacy_tmp(string $tmp = '/tmp', ?int $root = NULL): void {
 			pfb_logger("\nThe pending unlocks in {$old} could not be moved to {$pfb[$store]}; the old file is kept for the next install.\n", 2);
 		}
 	}
-	foreach (array('ip_unlock', 'dnsbl_unlock', 'dnsbl_unlock.data', 'pfb_debug', 'pfb_continent', 'pfb_states') as $name) {
+	foreach (PFB_DBDIR_WORK_FILES as $name) {
 		if (!in_array($name, $kept, TRUE)) {
 			@unlink("{$tmp}/{$name}");
 		}
@@ -8815,7 +8822,7 @@ function pfb_blacklist_category_name(string $file_dwn): ?string {
 	if (empty(pfb_filter($name, PFB_FILTER_WORD, 'pfb_download category'))) {
 		return NULL;
 	}
-	if (in_array(strtolower($name), array('deny', 'permit', 'match', 'native', 'dnsbl', 'dnsblorig', 'et', 'geoip', 'original', 'snapshot', 'masterfile', 'mastercat', 'pfb_filter_reload_owed'), TRUE)) {
+	if (in_array(strtolower($name), array_merge(array('deny', 'permit', 'match', 'native', 'dnsbl', 'dnsblorig', 'et', 'geoip', 'original', 'snapshot', 'masterfile', 'mastercat', 'pfb_filter_reload_owed'), PFB_DBDIR_WORK_FILES), TRUE)) {
 		return NULL;
 	}
 	return $name;
