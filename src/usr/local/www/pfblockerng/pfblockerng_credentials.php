@@ -190,7 +190,7 @@ if (isset($catalog[$id])) {
 	$section->addInput(new Form_StaticText(gettext('Provider'), $provider($id)));
 }
 $name_input = new Form_Input('id', '*' . gettext('Name'), 'text', $id, array('maxlength' => '64'));
-if ($loaded !== '' || ($posted === NULL && isset($catalog[$id]))) {
+if ($loaded !== '' || (isset($catalog[$id]) && ($_GET['id'] ?? '') === $id)) {	// a provider's set opened by its link; a typed name can change
 	$name_input->setAttribute('readonly', 'readonly');
 }
 $section->addInput($name_input)->setHelp('Letters, digits, <code>_</code> or <code>-</code>. Feeds refer to the set by this name, so it cannot be changed later.');
@@ -247,7 +247,7 @@ events.push(function() {
 			$(this).find('[id^="clear-"]').attr('aria-label', 'Clear field ' + (i + 1));
 			$(this).find('[id^="deleterow"]').attr('aria-label', 'Delete field ' + (i + 1));
 			// pfSense gives the first row's label to the row that takes its place, and to an added one
-			$(this).children('label').text($(this).data('label') || (i === 0 ? '<?=gettext('Fields')?>' : ''));
+			$(this).children('label').text($(this).data('label') || (i === 0 ? <?=json_encode(gettext('Fields'))?> : ''));
 		});
 	}
 	$('#credentialset .repeatable').each(function() {
