@@ -371,6 +371,14 @@ $pfb['base_rule_float'] = array('quick' => 'yes', 'floating' => 'yes', 'ipprotoc
 // Canonical action types supported by aggregate aliases; Native intentionally has no firewall rule.
 const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
 
+// The reload RAM gate's charges, one contract with pfb_unbound.py's RELOAD_* constants of the same
+// meaning: a plain line (the 4.0 decider measured 294-313 B per plain entry), an ABP rule line
+// (~700 B measured), the headroom kept free above the projection, and the longest line classified.
+const PFB_UNBOUND_PY_BYTES_PER_ENTRY = 320;
+const PFB_UNBOUND_PY_BYTES_PER_ABP_LINE = 828;
+const PFB_UNBOUND_PY_RAM_HEADROOM_BYTES = 64 * 1024 * 1024;
+const PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES = 65536;
+
 
 // issue #2658: ceilings on how much one feed may pull down and how much it may
 // expand to. Real feeds are tens to low hundreds of MB, so both sit far above
@@ -16327,20 +16335,77 @@ function pfb_unbound_py_write_control($cmd, $ip = '', $duration = '', $wait_time
 }
 
 
+// What the next build reads, charged as pfb_unbound.py's _reload_incoming_bytes()
+// charges it: every raw file the published manifest names (each file once) and the TOP1M
+// sidecar when it is on, each at its line charges or its size in bytes, whichever is larger.
+// A line is charged PFB_UNBOUND_PY_BYTES_PER_ABP_LINE when pfb_dnsbl_is_abp_rule_line() says it
+// is an ABP rule, else PFB_UNBOUND_PY_BYTES_PER_ENTRY; an unterminated last line is a line, and a
+// line over PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES is not classified (its bytes are in the file size).
+// A retired inline TOP1M list (an older manifest) is charged per name instead of the sidecar. NULL
+// when the manifest or a file cannot be read.
+// Known limit: a name listed by several feeds is charged once per file, though the build keeps it
+// once, so overlapping feeds are over-charged (four feeds of the same names cost four times one).
+// The swap gate may over-charge, since its decline only sends the update to the restart, which
+// still loads the lists; a check that REFUSES an update must not use this figure.
+function pfb_unbound_py_incoming_bytes(string $manifest_path): ?int {
+	$json = @file_get_contents($manifest_path);
+	$manifest = ($json === FALSE) ? NULL : json_decode($json, TRUE);
+	if (!is_array($manifest) || !is_array($manifest['feeds'] ?? NULL)) {
+		return NULL;
+	}
+
+	$paths = pfb_unbound_py_manifest_raw_paths($manifest_path);
+	$charged = 0;
+	$config = is_array($manifest['config'] ?? NULL) ? $manifest['config'] : [];
+	if (($config['top1m_enabled'] ?? FALSE) === TRUE) {
+		if (is_array($config['top1m_list'] ?? NULL)) {
+			$charged += count($config['top1m_list']) * PFB_UNBOUND_PY_BYTES_PER_ENTRY;
+		} else {
+			$paths[] = dirname($manifest_path) . '/pfb_py_top1m.txt';
+		}
+	}
+
+	$classify = PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES;
+	foreach ($paths as $path) {
+		$fh = @fopen($path, 'rb');
+		if ($fh === FALSE) {
+			return NULL;
+		}
+		$lines = $size = 0;
+		$at_start = TRUE;
+		while (($piece = fgets($fh, $classify + 1)) !== FALSE) {
+			$size += strlen($piece);
+			$ends = str_ends_with($piece, "\n");
+			if ($at_start) {
+				// trim() set = Python's bytes.strip(): the module classifies the same text.
+				$abp = ($ends || strlen($piece) < $classify) && pfb_dnsbl_is_abp_rule_line(trim($piece, " \t\n\r\x0B\x0C"));
+				$lines += $abp ? PFB_UNBOUND_PY_BYTES_PER_ABP_LINE : PFB_UNBOUND_PY_BYTES_PER_ENTRY;
+			}
+			$at_start = $ends;
+		}
+		$ok = feof($fh);
+		fclose($fh);
+		if (!$ok) {
+			return NULL;
+		}
+		$charged += max($lines, $size);
+	}
+	return $charged;
+}
+
+
 // ADR-10: PRIMARY RAM gate for the zero-downtime swap (the Python watcher re-checks it as a
-// safety net). The background rebuild holds OLD + NEW matcher structures resident at once
-// (~2x transient); on a constrained box that bust would OOM mid-swap. Mirrors the Python
-// projection: 2 * loaded_entries * 276 B + 64 MiB headroom, measured against hw.usermem.
-// Returns TRUE when the projected build FITS (zero-downtime allowed); FALSE -> the caller
-// takes the restart fallback. Unknown RAM/count -> FALSE (fail-closed: restart never doubles,
-// frees the old set by dying before rebuilding).
+// safety net). The background rebuild holds the live matcher structures and the new ones
+// resident at once; on a constrained box that bust would OOM mid-swap. Mirrors the Python
+// projection: loaded_entries * PFB_UNBOUND_PY_BYTES_PER_ENTRY for the live set, plus the new lists as
+// pfb_unbound_py_incoming_bytes() charges them, plus PFB_UNBOUND_PY_RAM_HEADROOM_BYTES, measured
+// against hw.usermem. New lists it cannot measure are charged as the live set again, as the
+// module does: its build fails closed on them and keeps the live set, where a restart would
+// come up on nothing. Returns TRUE when the projected build FITS (zero-downtime allowed);
+// FALSE -> the caller takes the restart fallback. Unknown RAM/count -> FALSE
+// (fail-closed: restart never doubles, frees the old set by dying before rebuilding).
 function pfb_unbound_py_swap_fits_ram() {
 	global $pfb;
-
-	// Bytes-per-entry + headroom mirror pfb_unbound.py RELOAD_BYTES_PER_ENTRY (276) and
-	// RELOAD_RAM_HEADROOM_BYTES (64 MiB). Keep the two ends of this contract in step.
-	$bytes_per_entry = 276;
-	$headroom	 = 64 * 1024 * 1024;
 
 	// Loaded entry count = the live snapshot size the Python build emits (data+zone).
 	$loaded = @file_get_contents($pfb['unbound_py_count']);
@@ -16354,6 +16419,17 @@ function pfb_unbound_py_swap_fits_ram() {
 	}
 	$entries = (int) $loaded;
 
+	// The module's live set also holds the admitted regex rules (a second emitted count; absent = 0).
+	$regex = trim((string) @file_get_contents((string) ($pfb['unbound_py_regex_count'] ?? '')));
+	if (ctype_digit($regex)) {
+		$entries += (int) $regex;
+	}
+
+	$incoming = pfb_unbound_py_incoming_bytes((string) ($pfb['unbound_py_sources'] ?? ''));
+	if ($incoming === NULL) {
+		$incoming = $entries * PFB_UNBOUND_PY_BYTES_PER_ENTRY;
+	}
+
 	// hw.usermem = physical memory minus the kernel's wired pages (bytes). This is the
 	// AUTHORITATIVE pre-flip gate; the Python watcher re-checks the same TOTAL-RAM basis
 	// (SC_PHYS_PAGES) as a coarse backstop, so a swap PHP approves here is not then
@@ -16363,8 +16439,8 @@ function pfb_unbound_py_swap_fits_ram() {
 		return FALSE;
 	}
 
-	$projected = 2 * $entries * $bytes_per_entry;
-	return ((int) $usermem >= $projected + $headroom);
+	$projected = $entries * PFB_UNBOUND_PY_BYTES_PER_ENTRY + $incoming;
+	return ((int) $usermem >= $projected + PFB_UNBOUND_PY_RAM_HEADROOM_BYTES);
 }
 
 
@@ -19375,7 +19451,7 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 			}
 		}
 		else {
-			// PRIMARY RAM gate declined: the box cannot fit the ~2x transient build.
+			// PRIMARY RAM gate declined: the box cannot fit the live set and the new lists at once.
 			// Restart instead (it never doubles -- it frees the old set by dying before
 			// rebuilding) so the new lists actually load.
 			pfb_logger("\nADR-10: RAM-constrained box -- using Unbound restart instead of the zero-downtime swap", 1);
