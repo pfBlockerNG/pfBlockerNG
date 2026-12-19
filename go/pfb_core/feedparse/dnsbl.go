@@ -240,15 +240,15 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 		return out
 	}
 
-	// Unicode domains become punycode. Feeds are UTF-8: a name in any other encoding does not convert and fails (issue #5053).
+	// Unicode domains become punycode. Feeds are UTF-8: a name that is not valid UTF-8 does not convert and fails (issue #5053).
 	if !phpEmpty(line) && !ctypePrint(line) {
-		unicode := line
-		line = idnToASCIIWildcard(unicode)
+		before := line
+		line = idnToASCIIWildcard(before)
 		if phpEmpty(line) {
 			p.fail(&out, "")
 			return out
 		}
-		out.Messages = append(out.Messages, "\n  IDN converted: [ "+unicode+" ]\t [ "+line+" ]")
+		out.Messages = append(out.Messages, "\n  IDN converted: [ "+before+" ]\t [ "+line+" ]")
 	}
 
 	line = strings.Trim(line, ".")

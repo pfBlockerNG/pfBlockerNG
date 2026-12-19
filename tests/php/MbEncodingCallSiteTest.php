@@ -5,11 +5,10 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 
 /**
- * Source-level guard for the mbstring call sites. Strict detection and the
- * fixed allow-list change nothing observable (ISO-8859-1 accepts every byte
- * string), so the only regression a behavioural test could see is none: the
- * rule is pinned structurally, with the tokenizer (a comment may name the
- * function, so grep would false-positive).
+ * Source-level guard for the mbstring call sites: text is UTF-8 only, so no
+ * call detects an encoding and then converts from it (issue #5053). Pinned
+ * with the tokenizer (a comment may name the function, so grep would
+ * false-positive).
  */
 final class MbEncodingCallSiteTest extends TestCase
 {
@@ -97,7 +96,7 @@ final class MbEncodingCallSiteTest extends TestCase
 				$bad[] = "{$c['file']}:{$c['line']}";
 			}
 		}
-		$this->assertSame([], $bad, 'inline detect-then-convert; use pfb_to_utf8()');
+		$this->assertSame([], $bad, 'detect-then-convert; text is UTF-8 only');
 	}
 
 	public function testEncodingAllowListIsFixed(): void

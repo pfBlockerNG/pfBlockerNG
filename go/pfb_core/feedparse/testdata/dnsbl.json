@@ -219,7 +219,7 @@
   },
   {
    "id": "bom",
-   "description": "UTF-8 BOM on the first line and inside later lines",
+   "description": "UTF-8 BOM on the first line and inside later lines. Lines with an old_expect are a divergence, owner sign-off 2026-12-19 (#5053): text is UTF-8 only.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "\ufeffexample.com\n", "expect": {"rows": [["d", "example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -1355,7 +1355,7 @@
   },
   {
    "id": "at_prefixed",
-   "description": "yHosts-style @-prefixed lines are skipped silently; other invalid names are logged",
+   "description": "yHosts-style @-prefixed lines are skipped silently; other invalid names are logged. Lines with an old_expect are a divergence, owner sign-off 2026-12-19 (#5053): text is UTF-8 only.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -2267,7 +2267,7 @@
   },
   {
    "id": "idn",
-   "description": "Non-ASCII domains converted to punycode (UTS46); conversion failures are logged without the line text. Lines with an old_expect are divergences of Core's IDN profile, owner sign-off 2026-11-12 (#3906): Core uses golang.org/x/net/idna, the pfb-dns profile: ZWNJ/ZWJ, hyphen placement. The ABP rule's old_expect: its Unicode host is staged as punycode, owner sign-off 2026-12-19 (#4089)",
+   "description": "Non-ASCII domains converted to punycode (UTS46); conversion failures are logged without the line text. Lines with an old_expect are divergences: text is UTF-8 only, owner sign-off 2026-12-19 (#5053), and Core's IDN profile, owner sign-off 2026-11-12 (#3906): Core uses golang.org/x/net/idna, the pfb-dns profile: ZWNJ/ZWJ, hyphen placement. The ABP rule's old_expect: its Unicode host is staged as punycode, owner sign-off 2026-12-19 (#4089)",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -2581,7 +2581,7 @@
   },
   {
    "id": "hostile_bytes",
-   "description": "NUL, control, DEL, high bytes and invalid UTF-8 in plain lines; U+180E carries an old_expect, owner sign-off 2026-11-12 (#3906): Core uses golang.org/x/net/idna, the pfb-dns profile. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
+   "description": "NUL, control, DEL, high bytes and invalid UTF-8 in plain lines; U+180E carries an old_expect, owner sign-off 2026-11-12 (#3906): Core uses golang.org/x/net/idna, the pfb-dns profile. The other non-ASCII lines with an old_expect: text is UTF-8 only, owner sign-off 2026-12-19 (#5053). Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "a.com\u0000\n", "expect": {"rows": [["d", "a.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -2734,7 +2734,7 @@
   },
   {
    "id": "unicode_blank_lines",
-   "description": "Lines made only of Unicode whitespace are blank; whitespace does not hide ! // and [ markers",
+   "description": "Lines made only of Unicode whitespace are blank; whitespace does not hide ! // and [ markers. Lines with an old_expect are a divergence, owner sign-off 2026-12-19 (#5053): text is UTF-8 only.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "\u00a0\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -3724,7 +3724,7 @@
   },
   {
    "id": "oracle_strip_bom",
-   "description": "Lines from the BOM tests",
+   "description": "Lines from the BOM tests. Lines with an old_expect are a divergence, owner sign-off 2026-12-19 (#5053): text is UTF-8 only.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},

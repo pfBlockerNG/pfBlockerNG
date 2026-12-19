@@ -738,7 +738,6 @@ if ($_POST && isset($_POST['save'])) {
 
 								// Validate IDN
 								if (!ctype_print($value[0]) && (is_string($value[0]) && (strlen($value[0]) > 0))) {
-									$value[0] = pfb_to_utf8($value[0]) ?? '';
 									$value[0] = pfb_idn_to_ascii_wildcard($value[0]);
 								}
 
@@ -777,7 +776,6 @@ if ($_POST && isset($_POST['save'])) {
 					case 'dnsbl':
 						// Validate IDN
 						if (!ctype_print($value[0]) && (is_string($value[0]) && (strlen($value[0]) > 0))) {
-							$value[0] = pfb_to_utf8($value[0]) ?? '';
 							$value[0] = pfb_idn_to_ascii_wildcard($value[0]);
 						}
 

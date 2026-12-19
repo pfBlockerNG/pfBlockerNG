@@ -889,15 +889,15 @@ Go toolchains. Measured on `tests/fixtures/adr08_corpus/`: 0 false positives on 
 legitimate set, 6/6 homographs caught. Guards: the Go `TestAnalyzer*` tests and `tests/test_adr08_decision_spec.py`. See
 [`legacy/ADRs/ADR_08_Homoglyph_Protection/`](../../legacy/ADRs/ADR_08_Homoglyph_Protection/).
 
-### mbstring call sites: fixed encoding allow-list, NUL fails closed
+### Text is UTF-8 only, NUL fails closed
 
-Untrusted text of unknown encoding (custom-list rows, category-edit rows) is converted to UTF-8 only through
-`pfb_to_utf8()`: a literal allow-list (`UTF-8, ASCII, ISO-8859-1`), strict detection, and no free-form encoding names.
-An embedded NUL byte, or no matching encoding, returns NULL and the caller skips the item. On the group editor a NUL
-row never reaches the conversion: ingestion drops it first, with no error. Feed text is Core's
-(`go/pfb_core/feedparse`), which drops a feed line holding a NUL by the same rule.
+Nothing guesses an encoding (issue #5053): `mb_detect_encoding()` with ISO-8859-1 in its list scored some valid UTF-8 names as
+Latin-1 and so produced another domain. `pfb_sanitize_text()` and `pfb_sanitize_text_area()` replace each byte that is
+not UTF-8 with `?`, so the text after them is valid UTF-8 and goes to `pfb_idn_to_ascii_wildcard()` as it is. Feed text is
+Core's (`go/pfb_core/feedparse`): a plain or hosts line whose name is not UTF-8 is a parse failure, and a feed line
+holding a NUL is dropped.
 
-The same rule applies to the unit each sanitizer owns. `pfb_sanitize_text_area()` drops every row holding a NUL (a
+A NUL never reaches the conversion. `pfb_sanitize_text_area()` drops every row holding a NUL (a
 browser cannot type one; for a whitelist-style field that blocks more, for a blocklist-style field less), and
 `pfb_text_area_decode()` and Core's settings projection (`pfb_core_table_text_lines()`) re-apply it on every read of a
 stored list, with no migration of the stored text; each read that drops rows writes one line to the pfBlockerNG and
@@ -907,10 +907,8 @@ holding a NUL (`pfb_script_nul_error()`), name the offending lines and leave the
 dropping a line of a script would change what it does. New and Delete never write the posted buffer; they show the
 refusal only when their own action fails and the editor is shown again.
 
-Strict detection is a no-op while ISO-8859-1 is listed (it accepts every byte string, so detection never returns
-FALSE); the FALSE branch is the fail-closed guard for a future edit of the list. `tests/php/MbEncodingCallSiteTest.php`
-pins the rule at source level: every `mb_detect_encoding()` call is strict with a literal list, and none is nested in
-`mb_convert_encoding()`.
+`tests/php/MbEncodingCallSiteTest.php` pins the rule at source level: every `mb_detect_encoding()` call is strict with a
+literal list, and none is nested in `mb_convert_encoding()`.
 
 ### ADR-12 — update hooks (Starlark, shell, Python)
 
