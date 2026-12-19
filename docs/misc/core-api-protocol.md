@@ -2248,7 +2248,7 @@ systemd keeps in its journal. pfSense starts Core with `--log-dir`, and nothing 
   text of a feed, a server or a script starts a line, or passes for the line of another part or priority.
 - **Credentials.** In the lines of an Update, `[redacted]` stands for each secret of the settings, the user name that goes with it, and what the URL of
   a feed or a Blacklist provider holds: the user, the password, the query and its values, and the path, whole and each folder or file name
-  in it that looks like a key (eight bytes or more with a digit and no dot). Raw, percent-encoded and Basic authorization forms are covered. A value
+  in it that looks like a key (eight bytes or more with a digit and no dot), unless it is the feed's own name. Raw, percent-encoded and Basic authorization forms are covered. A value
   under six bytes is not: it would hide ordinary words.
 - **What stays a file.** `update.log`, the transcript of one Update, with its limits, and `maxmind_ver`, which is in `--geoip-dir`, beside the CSVs it
   describes.

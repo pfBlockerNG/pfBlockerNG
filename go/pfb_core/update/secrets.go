@@ -2,6 +2,7 @@ package update
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
@@ -29,7 +30,8 @@ func secrets(st *settings.Store) []string {
 					found = append(found, urlSecrets("http://"+value+"@h")...)
 				}
 			case f.Name == "url" || f.Name == "feed":
-				found = append(found, urlSecrets(value)...)
+				// a feed may be named for a part of its URL, and its name tells what a line is about
+				found = append(found, slices.DeleteFunc(urlSecrets(value), func(s string) bool { return s == str(values, "header") })...)
 			}
 		}
 	}
