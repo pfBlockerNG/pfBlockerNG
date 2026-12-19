@@ -608,6 +608,9 @@ SH
 	public function testDeleteIpWhitelistWhoseMirrorCannotBeUpdatedSaysSo(string $how): void
 	{
 		global $pfb;
+		if ($how !== 'folder' && function_exists('posix_geteuid') && posix_geteuid() === 0) {
+			$this->markTestSkipped('root reads a file of mode 0000 and writes into a folder of mode 0555; the ci image runs as root');
+		}
 		$hadMarker = array_key_exists('pending_marker', $pfb);
 		$savedMarker = $pfb['pending_marker'] ?? NULL;
 		$pfb['pending_marker'] = "{$this->tmp}/pfb_pending_changes";

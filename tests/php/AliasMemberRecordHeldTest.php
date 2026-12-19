@@ -199,12 +199,14 @@ final class AliasMemberRecordHeldTest extends TestCase
 	public function testAnAliasWhoseFileCannotBeWrittenIsHeld(): void
 	{
 		$this->record([self::ALIAS => 'feeda_v4,']);
-		file_put_contents("{$GLOBALS['pfb']['aliasdir']}/" . self::ALIAS . '.txt', "192.0.2.1\n");
-		$this->assertTrue(chmod($GLOBALS['pfb']['aliasdir'], 0555));
+		// A folder in the alias file's place: the whole-file publish cannot rename over it, for root as well.
+		$path = "{$GLOBALS['pfb']['aliasdir']}/" . self::ALIAS . '.txt';
+		$this->assertTrue(mkdir($path));
+		$this->assertNotFalse(file_put_contents("{$path}/keep", "x\n"));
 		try {
 			$out = $this->runRegion(NULL, [['feeda', 'Enabled'], ['feedb', 'Enabled']], '', NULL);
 		} finally {
-			chmod($GLOBALS['pfb']['aliasdir'], 0777);
+			rmdir_recursive($path);
 		}
 
 		$this->assertSame([], $out['lists']);
@@ -221,6 +223,9 @@ final class AliasMemberRecordHeldTest extends TestCase
 
 	public function testAMemberFileThatCannotBeReadIsMissing(): void
 	{
+		if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+			$this->markTestSkipped('root reads a member file of mode 0000; the ci image runs as root');
+		}
 		$this->assertTrue(chmod("{$this->tmp}/deny/feedb_v4.txt", 0000));
 		try {
 			$out = $this->runRegion(NULL, [['feeda', 'Enabled'], ['feedb', 'Enabled']], '', "192.0.2.1\n192.0.2.2\n");

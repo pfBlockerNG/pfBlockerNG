@@ -292,6 +292,9 @@ final class AliasMemberRecordTest extends TestCase
 
 	public function testAnAliasWhoseFileCannotBeWrittenIsNeitherAppliedNorRecorded(): void
 	{
+		if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+			$this->markTestSkipped('root writes into a folder of mode 0555; the ci image runs as root');
+		}
 		$this->record('feeda_v4,');
 		$mirror = "192.0.2.1\n";
 		file_put_contents("{$GLOBALS['pfb']['aliasdir']}/" . self::ALIAS . '.txt', $mirror);
