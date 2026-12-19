@@ -82,7 +82,7 @@ per-feed state (CSV detection, reverse format, the hpHosts end marker) carried b
   ICU does transitional UTS46, its PCRE2/ICU classify U+180E differently); the PHP runner replays the line in its own test and
   skips it where the host differs, the Go runner always asserts `expect`.
   `expect` is `{"rows", "ip4", "ip6", "fail", "scheme_skipped", "stop"}` for this line alone:
-  - `rows`: the NDJSON rows written, each `["d" | "a", text]` (domain or verbatim ABP rule); `text` is what the row
+  - `rows`: the NDJSON rows written, each `["d" | "a", text]` (domain or ABP rule); `text` is what the row
     carries after the writer's invalid-UTF-8 substitution (U+FFFD), so it is always valid UTF-8.
   - `ip4`, `ip6`: the entries appended to the feed's IPv4 / IPv6 lists, before the feed's de-duplication.
   - `fail`: the `line` field of each parse-failure record (`pfb_parse_fail_log()`) written for this line; `"null"` is
@@ -111,6 +111,9 @@ per-feed state (CSV detection, reverse format, the hpHosts end marker) carried b
   `old_expect`), so a non-Adblock feed's `### Append critical updates below` now stops the feed.
 - Owner sign-off (2026-12-07, #4469): Core collects no unspecified IPv6 address (`::`, `[::]`, `0:0:0:0:0:0:0:0`), as it
   collects no `0.0.0.0`; the old path collected it (`old_expect`). Loopback (`::1`, `127.0.0.0/8`) is still collected.
+- Owner sign-off (2026-12-19, #4089): the Unicode host of a `||host`, `@@||host` or `.host^` rule is staged as punycode, as the
+  decider takes ASCII names only. The old path (`old_expect`) staged a `||` rule as written, which the decider dropped, and
+  failed a `.host^` line as a domain. Valid UTF-8 only: a host in another encoding is not converted.
 - Known limits of the ABP regex-IP gate (RE2 stands in for PCRE): a possessive quantifier (`*+`, `++`) in an octet pattern
   is refused by Core and accepted by PCRE; `{,n}` is read as `{0,n}`, which is PCRE2 >= 10.43 (probed on 10.46); an older
   PCRE2 may read it differently.

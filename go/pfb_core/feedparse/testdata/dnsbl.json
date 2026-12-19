@@ -291,7 +291,7 @@
   },
   {
    "id": "abp_rules",
-   "description": "ABP-shaped lines captured verbatim (anchors, exceptions, regex, cosmetic) with dnsbl_ip on. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
+   "description": "ABP-shaped lines captured verbatim (anchors, exceptions, regex, cosmetic) with dnsbl_ip on. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows. The other lines with an old_expect are Unicode hosts, staged as punycode, owner sign-off 2026-12-19 (#4089).",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -388,9 +388,9 @@
     {"line": "\t||ads.example.com^\n", "expect": {"rows": [["a", "||ads.example.com^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "||ads.example.com^\u00a0\n", "expect": {"rows": [["a", "||ads.example.com^\u00a0"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line_hex": "7c7c616473ff2e6578616d706c652e636f6d5e0a", "expect": {"rows": [["a", "||ads\ufffd.example.com^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "||例.com^\n", "expect": {"rows": [["a", "||例.com^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "||bücher.de^\n", "expect": {"rows": [["a", "||bücher.de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "||BÜCHER.de^\n", "expect": {"rows": [["a", "||BÜCHER.de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "||例.com^\n", "expect": {"rows": [["a", "||xn--fsq.com^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "||例.com^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "||bücher.de^\n", "expect": {"rows": [["a", "||xn--bcher-kva.de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "||bücher.de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "||BÜCHER.de^\n", "expect": {"rows": [["a", "||xn--bcher-kva.de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "||BÜCHER.de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a^\n", "expect": {"rows": [["a", "||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a||a^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "||aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com^\n", "expect": {"rows": [["a", "||aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "||aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com^\n", "expect": {"rows": [["a", "||aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
@@ -2267,7 +2267,7 @@
   },
   {
    "id": "idn",
-   "description": "Non-ASCII domains converted to punycode (UTS46); conversion failures are logged without the line text. Lines with an old_expect are divergences of Core's IDN profile, owner sign-off 2026-11-12 (#3906): Core uses golang.org/x/net/idna, the pfb-dns profile: ZWNJ/ZWJ, hyphen placement",
+   "description": "Non-ASCII domains converted to punycode (UTS46); conversion failures are logged without the line text. Lines with an old_expect are divergences of Core's IDN profile, owner sign-off 2026-11-12 (#3906): Core uses golang.org/x/net/idna, the pfb-dns profile: ZWNJ/ZWJ, hyphen placement. The ABP rule's old_expect: its Unicode host is staged as punycode, owner sign-off 2026-12-19 (#4089)",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -2396,7 +2396,7 @@
     {"line": "http://user@bücher.de\n", "expect": {"rows": [["d", "xn--bcher-kva.de"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "0.0.0.0 bücher.de\n", "expect": {"rows": [["d", "xn--bcher-kva.de"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "0.0.0.0 日本語.jp # c\n", "expect": {"rows": [["d", "xn--wgv71a119e.jp"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "||bücher.de^\n", "expect": {"rows": [["a", "||bücher.de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "||bücher.de^\n", "expect": {"rows": [["a", "||xn--bcher-kva.de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "||bücher.de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "@bücher.de\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["xn--@bcher-4ya.de"], "scheme_skipped": 0, "stop": false}},
     {"line": "bücher.de \n", "expect": {"rows": [["d", "xn--bcher-kva.de"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "bücher.de#x\n", "expect": {"rows": [["d", "xn--bcher-kva.de"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -5279,6 +5279,27 @@
     {"line": "198.51.100.7,pon,0:0:0:0:0:0:0:0,d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": ["0:0:0:0:0:0:0:0"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "2024-01-01,pon,pon7.example.com,::,c,d,e,f,g\n", "expect": {"rows": [["d", "pon7.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "198.51.100.7,pon,::1,d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": ["::1"], "fail": [], "scheme_skipped": 0, "stop": false}}
+   ]
+  },
+  {
+   "id": "abp_idn_rules",
+   "description": "issue #4089: the decider takes ASCII names only, so the Unicode host of a '||host', '@@||host' or '.host^' rule is staged as punycode and the rest of the rule as written. A host that does not convert to a domain, or is not valid UTF-8, stays as it is, and so do options, regexes, paths and masks. Lines with an old_expect are a divergence, owner sign-off 2026-12-19 (#4089).",
+   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
+   "lines": [
+    {"line": "||bücher.de^$important\n", "expect": {"rows": [["a", "||xn--bcher-kva.de^$important"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "||bücher.de^$important"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "@@||bücher.de^\n", "expect": {"rows": [["a", "@@||xn--bcher-kva.de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "@@||bücher.de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": ".bücher.de^\n", "expect": {"rows": [["a", ".xn--bcher-kva.de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["xn--bcher-kva.de^"], "scheme_skipped": 0, "stop": false}},
+    {"line": "||bücher.de\n", "expect": {"rows": [["a", "||xn--bcher-kva.de"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "||bücher.de"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "||bücher.de$important\n", "expect": {"rows": [["a", "||xn--bcher-kva.de$important"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "||bücher.de$important"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "||ads.пример.example^\n", "expect": {"rows": [["a", "||ads.xn--e1afmkfd.example^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "||ads.пример.example^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "||ads.example.com^$denyallow=bücher.de\n", "expect": {"rows": [["a", "||ads.example.com^$denyallow=bücher.de"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "||bücher.de/ads^\n", "expect": {"rows": [["a", "||bücher.de/ads^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "||bücher*.de^\n", "expect": {"rows": [["a", "||bücher*.de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "||bücher^\n", "expect": {"rows": [["a", "||bücher^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "||bücher..de^\n", "expect": {"rows": [["a", "||bücher..de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "||bücher.de＾$important\n", "expect": {"rows": [["a", "||bücher.de＾$important"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "/^bücher\\.de$/\n", "expect": {"rows": [["a", "/^bücher\\.de$/"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line_hex": "7c7c62fc636865722e64655e0a", "expect": {"rows": [["a", "||b�cher.de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
    ]
   }
  ]
