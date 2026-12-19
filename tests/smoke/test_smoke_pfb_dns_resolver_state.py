@@ -286,7 +286,8 @@ def test_the_resolver_pages_own_save_stores_custom_options_without_our_clause_an
     """Given pfB-DNS serving (Unbound runs moved, config.xml as the admin saved it), When the admin opens the Resolver
     page and saves it as a browser would (every field as rendered, the textarea with CRLF line ends) then applies,
     Then the page never showed our clause, config.xml's Custom Options hold no clause of ours afterwards, and pfB-DNS
-    still answers a listed name with the block (the page neither stores the move nor breaks pfB-DNS).
+    still answers a listed name with the block (the page neither stores the move nor breaks pfB-DNS), with the Resolver
+    hook named again for the next boot and Unbound on loopback again.
     """
     vm = rig.vm
     with _unmoved_afterwards(rig):
@@ -307,4 +308,12 @@ def test_the_resolver_pages_own_save_stores_custom_options_without_our_clause_an
 
         after = _custom_options(vm)
         assert MARKER not in after, f"the page's save stored our clause:\n{after}"
+        # the page's save deletes python_script, so its own regeneration runs no hook: the Outpost has the hook named
+        # and Unbound moved again (#4672)
+        h.wait_until(
+            lambda: MARKER in _unbound_conf(vm) and h.config_get(vm, "unbound/python_script").strip() == "pfb_core",
+            timeout=60.0,
+            interval=1.0,
+            what="the Resolver hook named and Unbound moved again after the page's save",
+        )
         h.wait_until(lambda: h.is_null_ip(_query(rig.client, rig.names.blocked)[0]), timeout=120.0, interval=3.0)

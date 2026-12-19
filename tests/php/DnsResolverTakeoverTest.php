@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_dns_resolver_takeover')]
 #[CoversFunction('pfb_dns_resolver_takeover_answer')]
 #[CoversFunction('pfb_dns_resolver_hook_set')]
+#[CoversFunction('pfb_dns_resolver_hook_keep')]
 #[CoversFunction('pfb_core_unbound')]
 #[CoversFunction('pfb_core_stopped')]
 #[CoversFunction('pfb_core_settings_changed')]
@@ -43,6 +44,7 @@ final class DnsResolverTakeoverTest extends TestCase
 		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::On);
 		$GLOBALS['pfb_test_file_notices'] = [];
 		$GLOBALS['pfb_test_unbound_configure_calls'] = [];
+		$GLOBALS['pfb_test_write_config_calls'] = [];
 		$GLOBALS['pfb_test_unbound_configure_hook'] = function (): void {
 			file_put_contents("{$this->dir}/unbound.conf", pfb_dns_resolver_takeover() === NULL ? "server:\n" : "server:\n" . self::MARKER . "\n");
 		};
@@ -321,5 +323,64 @@ final class DnsResolverTakeoverTest extends TestCase
 		$this->assertNotFalse($named);
 		$this->assertGreaterThan($named, strpos($install, "mwexec(PFB_DNS_PROXY_RCFILE . ' restart')"));
 		$this->assertGreaterThan($named, strpos($install, "restart_service('pfb_core')"));
+	}
+
+	/** @return array<string, array{0: string}> */
+	public static function requests(): array
+	{
+		return ['serving in Unbound mode' => ['move'], 'serving in Standalone' => ['stop'], 'not serving' => ['start']];
+	}
+
+	/** pfSense's Resolver page deletes python_script at every save with its Python Module off, and its Apply then regenerates without the hook. */
+	#[DataProvider('requests')]
+	public function testTheOutpostsNextRequestNamesTheHookAgainAfterASaveOfTheResolverPage(string $action): void
+	{
+		config_del_path('unbound/python_script');
+		file_put_contents("{$this->dir}/unbound.conf", "server:\n");
+		$GLOBALS['pfb_test_service_running']['unbound'] = $action !== 'stop'; // Standalone has it stopped already
+
+		$this->assertNull(pfb_core_unbound($action));
+
+		$this->assertSame('pfb_core', config_get_path('unbound/python_script'));
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'stored, for the next boot');
+		$this->assertFileExists("{$this->dir}/pfb_core_include.inc");
+		$this->assertSame([], $this->notices());
+		if ($action !== 'stop') {
+			$this->assertStringContainsString(self::MARKER, (string) file_get_contents("{$this->dir}/unbound.conf"), 'and Unbound is moved at once');
+		}
+		pfb_core_unbound($action);
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'written once');
+	}
+
+	public function testTheHookIsNotNamedWhilePfbDnsIsOffOrOverTheAdminsScript(): void
+	{
+		config_set_path('unbound/python_script', 'mine');
+		pfb_dns_resolver_hook_keep();
+		$this->assertSame('mine', config_get_path('unbound/python_script'));
+
+		config_del_path('unbound/python_script');
+		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::Off);
+		pfb_dns_resolver_hook_keep();
+		$this->assertSame('', (string) config_get_path('unbound/python_script', ''));
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	public function testTheMaintenanceNamesTheHookAfterAResolverSaveThatWasNotApplied(): void
+	{
+		// Given a save whose Apply never came: nothing regenerated, so nothing asked about Unbound, and the next boot would run no hook
+		config_del_path('unbound/python_script');
+		$run = static function (bool $updateRuns): void {
+			try { // ends at the notice to Core: the rest of the maintenance is not this test's
+				pfblockerng_maintenance([], static fn() => throw new LogicException('told'),
+					static fn(): array => ['status' => 200, 'body' => ['running' => $updateRuns], 'error' => NULL]);
+			} catch (LogicException) {
+			}
+		};
+
+		// When an Update runs, which names it itself, then not here; at the next run without one it is named
+		$run(TRUE);
+		$this->assertNull(config_get_path('unbound/python_script'));
+		$run(FALSE);
+		$this->assertSame('pfb_core', config_get_path('unbound/python_script'));
 	}
 }

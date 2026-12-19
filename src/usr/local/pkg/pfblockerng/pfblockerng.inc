@@ -5875,6 +5875,7 @@ function pfb_core_unbound(string $action, ?bool &$held = NULL): ?string {
 	global $pfb;
 
 	$held = FALSE;
+	pfb_dns_resolver_hook_keep();
 	$takeover = pfb_dns_resolver_takeover($why);
 	if ($action === 'stop') {
 		if (is_service_running('unbound')) {
@@ -14954,6 +14955,28 @@ function pfb_dns_resolver_hook_stage(): void {
 function pfb_dns_resolver_hook_write(): void {
 	if (pfb_dns_resolver_hook_set()) {
 		pfb_dns_config_write_failed(write_config('pfBlockerNG: the Resolver hook follows pfB-DNS'));
+	}
+}
+
+/**
+ * Name the Resolver hook again while pfB-DNS is on and nothing is named: each save of pfSense's DNS Resolver page with its Python Module off
+ * deletes python_script. Its Apply then regenerates Unbound without the hook, which the Outpost sees (listeners.recheck) and asks about
+ * (pfb_core_unbound()); the maintenance finds a save that was not applied. With the config lock taken, the next of these tries again.
+ *
+ * @param ?callable(): bool $skip asked only when there is something to name: TRUE leaves it to the next run (an Update names it itself)
+ */
+function pfb_dns_resolver_hook_keep(?callable $skip = NULL): void {
+	if (!pfb_dns_on() || (string) config_get_path('unbound/python_script', '') !== '' || ($skip !== NULL && $skip())) {
+		return;
+	}
+	$lock = pfb_dns_config_lock();
+	if ($lock === NULL) {
+		return;
+	}
+	try {
+		pfb_dns_resolver_hook_write();
+	} finally {
+		unlock($lock);
 	}
 }
 

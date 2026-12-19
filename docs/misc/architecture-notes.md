@@ -704,7 +704,9 @@ Core in the background (`pfb_core.sh start`) as soon as `services_unbound_config
 Unbound as `pfblockerng.inc`, which starts nothing, so there is no loop. The early shell command
 `pfblockerng.sh dnsbl_cache restore`, registered while pfB-DNS is on, puts the hook back before `rc.bootup` starts Unbound: a RAM-disk
 `/var` boots without it, from the boot that turns the RAM disk on. The hook stays named while the Resolver is disabled, as enabling it in
-pfSense runs nothing else of the package's. A Resolver the move refuses keeps answering on
+pfSense runs nothing else of the package's. A save of pfSense's DNS Resolver page deletes the name: the Outpost's next request about
+Unbound, a second after the page's Apply, names it and moves Unbound again, and the quarter-hour maintenance names it after a save that
+was not applied (`pfb_dns_resolver_hook_keep()`). A Resolver the move refuses keeps answering on
 its port from boot on, unfiltered, with the notice. Before #4303 the takeover lived in config.xml and Core was started by a boot hook
 that `unbound/python_script` named; the migration `issue4303-resolver-runtime-takeover` puts the Resolver back and keeps that name, which
 now names the Resolver hook.

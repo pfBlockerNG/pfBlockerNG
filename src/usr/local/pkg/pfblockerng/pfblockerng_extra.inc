@@ -5710,12 +5710,12 @@ function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir, float $t
  *
  * Core decides and starts every Update: its scheduler starts the apply of a pending change inside the apply window and the
  * retry of a failed feed, and wakes pfB-DNS to read the platform again. The maintenance keeps what only the Outpost does: the
- * gateway's certificate file, pfB-DNS's Resolver VIPs and advertisements (pfb_dns_listen_vips_upkeep()), the notice to Core
+ * gateway's certificate file, pfB-DNS's Resolver hook (pfb_dns_resolver_hook_keep()), its Resolver VIPs and advertisements (pfb_dns_listen_vips_upkeep()), the notice to Core
  * that the settings moved, the move of 4.0's list scripts into Core when the resync could not make it
  * (pfb_list_scripts_import()), the apply record of a change that waits for the window, the DNSBL apply entry's reading and log
  * maintenance. It asks Core for no Update.
  *
- * The Resolver VIP upkeep and log maintenance (pfb_log_mgmt) are skipped while an Update runs (one Core reports in GetUpdate, or a
+ * The Resolver hook and VIP upkeep and log maintenance (pfb_log_mgmt) are skipped while an Update runs (one Core reports in GetUpdate, or a
  * pass in the process table): the Update writes config.xml too, and pfb_log_mgmt() rewrites the same logs it appends to.
  *
  * $ps_lines is injectable for hermetic off-appliance tests; NULL preserves the appliance's host process-table scan.
@@ -5733,6 +5733,7 @@ function pfblockerng_maintenance(?array $ps_lines = NULL, ?callable $core_settin
 	// issue #3515: a renewed Resolver certificate reaches the running gateway between applies: the file is rewritten here, and
 	// pfB-DNS hands it over when Core wakes it after this run
 	pfb_dns_proxy_certificate_sync();
+	pfb_dns_resolver_hook_keep($update_running);
 	pfb_dns_listen_vips_upkeep($update_running);	// issue #4798: before Core is told below, so it reads the VIPs this run made
 
 	// issue #3924: tell Core when config.xml's settings (#3937: the feed groups too) moved past what it holds (a failed notice, a restore, an HA receive), also while a pass runs
