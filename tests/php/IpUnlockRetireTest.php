@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_ip_unlock_retire')]
 #[CoversFunction('pfb_dnsbl_unlock_retire')]
 #[CoversFunction('pfb_ip_unlock_reblock_retire')]
+#[CoversFunction('pfb_ip_unlock_upgrade_retire')]
 final class IpUnlockRetireTest extends TestCase
 {
 	/** What the error log says of an unlock that was neither put back nor kept. */
@@ -38,6 +39,7 @@ final class IpUnlockRetireTest extends TestCase
 
 	protected function tearDown(): void
 	{
+		pfb_feed_pass_release();
 		foreach ($this->savedLogs as $key => $value) {
 			$GLOBALS['pfb'][$key] = $value;
 		}
@@ -305,15 +307,85 @@ final class IpUnlockRetireTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->tmp}/calls.log");
 	}
 
-	public function testTheInstallKeepsAFailedUnlockInThePackagesOwnFolder(): void
+	public function testTheInstallLeavesThePutBackToTheFeedPassLockHolder(): void
 	{
-		// pfblockerng_install.inc cannot be run off the appliance, so its source is read
+		// pfblockerng_install.inc cannot be run off the appliance, so its source is read: the put-back of the old IP unlocks and
+		// of the re-block marker runs only through pfb_ip_unlock_upgrade_retire(), which checks the feed-pass lock first
 		$source = (string) file_get_contents(__DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
-		$this->assertStringContainsString("pfb_ip_unlock_retire(\$pfb['pfctl'], \$pfb['aliasdir'], ['/tmp/ip_unlock', "
-			. "\"{\$pfb['pkgdbdir']}/ip_unlock\"], \"{\$pfb['pkgdbdir']}/ip_unlock.pending\");", $source);
+		$hold = strpos($source, 'pfb_install_feed_pass_hold()');
+		$retire = strpos($source, 'pfb_ip_unlock_upgrade_retire();');
+		$this->assertNotFalse($hold, 'the install no longer takes the feed-pass lock');
+		$this->assertNotFalse($retire, 'the install does not hand the old unlocks to pfb_ip_unlock_upgrade_retire()');
+		$this->assertGreaterThan($hold, $retire, 'the put-back runs before the install asks for the feed-pass lock');
+		$this->assertStringNotContainsString('pfb_ip_unlock_retire(', $source, 'the install puts old unlocks back without the lock check');
+		$this->assertStringNotContainsString('pfb_ip_unlock_reblock_retire(', $source, 'the install puts tables back without the lock check');
 		$this->assertStringContainsString("pfb_dnsbl_unlock_retire(\$pfb['pkgdbdir']);", $source);
-		$this->assertStringContainsString(
-			"pfb_ip_unlock_reblock_retire(\$pfb['pfctl'], \$pfb['aliasdir'], \"{\$pfb['pkgdbdir']}/ip_unlock.reblock\");", $source);
+		$this->assertSame('/tmp/ip_unlock', $GLOBALS['pfb']['ip_unlock_tmp'] ?? NULL, 'the old IP unlock store in /tmp is not the one read');
+	}
+
+	/** $GLOBALS['pfb'] paths the upgrade retire reads, pointed at this test's folder (put back in tearDown()). */
+	private function sandboxPaths(): void
+	{
+		$paths = ['pfctl' => "{$this->tmp}/pfctl", 'aliasdir' => "{$this->tmp}/alias", 'pkgdbdir' => "{$this->tmp}/db",
+			'ip_unlock_tmp' => "{$this->tmp}/ip_unlock", 'outpostdir' => "{$this->tmp}/outpost"];
+		@mkdir("{$this->tmp}/outpost", 0700);
+		foreach ($paths as $key => $path) {
+			$this->savedLogs[$key] = $GLOBALS['pfb'][$key] ?? NULL;
+			$GLOBALS['pfb'][$key] = $path;
+		}
+	}
+
+	/** An old unlock in /tmp, one in the database folder and a re-block marker, over two loaded tables. */
+	private function upgradeLeftovers(): void
+	{
+		$this->aliasFiles();
+		$this->pfctlTables(['pfB_Deny_v4', 'pfB_Deny_v6']);
+		file_put_contents("{$this->tmp}/ip_unlock", "203.0.113.5,pfB_Deny_v4\n");
+		file_put_contents("{$this->tmp}/db/ip_unlock", "2001:db8::7,pfB_Deny_v6\n");
+		file_put_contents("{$this->tmp}/db/ip_unlock.reblock", "\n");
+	}
+
+	/**
+	 * Review of #4994: holding the feed-pass lock (the install that took it, or an Update's apply), the upgrade retire puts back
+	 * the old unlocks and every loaded table of the re-block marker, and both stores and the marker go.
+	 */
+	public function testUnderTheFeedPassLockTheUpgradeRetirePutsBackAndClearsTheLeftovers(): void
+	{
+		$this->sandboxPaths();
+		$this->upgradeLeftovers();
+		$this->assertTrue(pfb_feed_pass_acquire(), 'the test could not take the feed-pass lock');
+
+		$this->assertTrue(pfb_ip_unlock_upgrade_retire(), 'the retire did not run under the lock');
+
+		$this->assertSame([
+			"-t pfB_Deny_v4 -T replace -f {$this->tmp}/alias/pfB_Deny_v4.txt",
+			"-t pfB_Deny_v6 -T replace -f {$this->tmp}/alias/pfB_Deny_v6.txt",
+		], $this->replaces(), 'the re-block marker\'s tables were not put back');
+		$this->assertFileDoesNotExist("{$this->tmp}/ip_unlock", 'the old store in /tmp was left');
+		$this->assertFileDoesNotExist("{$this->tmp}/db/ip_unlock", 'the old store in the database folder was left');
+		$this->assertFileDoesNotExist("{$this->tmp}/db/ip_unlock.reblock", 'the re-block marker was left');
+		$this->assertSame('', $this->errorLog());
+	}
+
+	/**
+	 * Review of #4994: an install that did not get the feed-pass lock (a feed pass still runs) changes no table: a feed pass may be
+	 * writing the same tables and alias files. The stores and the marker stay as they were for the next Update's apply, and one
+	 * line says so.
+	 */
+	public function testWithoutTheFeedPassLockTheUpgradeRetireChangesNothingAndSaysItIsDeferred(): void
+	{
+		$this->sandboxPaths();
+		$this->upgradeLeftovers();
+		pfb_feed_pass_release();
+
+		$this->assertFalse(pfb_ip_unlock_upgrade_retire(), 'the retire ran without the lock');
+
+		$this->assertFileDoesNotExist("{$this->tmp}/calls.log", 'pfctl ran without the feed-pass lock');
+		$this->assertSame("203.0.113.5,pfB_Deny_v4\n", file_get_contents("{$this->tmp}/ip_unlock"));
+		$this->assertSame("2001:db8::7,pfB_Deny_v6\n", file_get_contents("{$this->tmp}/db/ip_unlock"));
+		$this->assertSame("\n", file_get_contents("{$this->tmp}/db/ip_unlock.reblock"), 'the re-block marker was changed');
+		$log = is_file("{$this->tmp}/log.txt") ? (string) file_get_contents("{$this->tmp}/log.txt") : '';
+		$this->assertSame(1, substr_count($log, 'deferred to the next Update'), "the deferral is not logged once: {$log}");
 	}
 
 	public function testAStoreInThePackagesDatabaseFolderIsReadAsWellAndGoes(): void
