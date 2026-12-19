@@ -47,7 +47,7 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 
 	protected function setUp(): void
 	{
-		foreach (['pfb', 'config', 'g'] as $name) {
+		foreach (['pfb', 'config', 'g', 'pfb_test_sysctl'] as $name) {
 			$this->savedGlobals[$name] = [array_key_exists($name, $GLOBALS), $GLOBALS[$name] ?? NULL];
 		}
 		$this->dir = sys_get_temp_dir() . '/pfb_vip_apply_' . getmypid() . '_' . bin2hex(random_bytes(6));
@@ -348,6 +348,18 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertSame(0, $db->querySingle("SELECT count(*) FROM dnsbl WHERE groupname='DNSBL_Deleted'"));
 		$this->assertSame('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', $db->querySingle("SELECT epoch FROM dnsbl_group_epochs WHERE owner='DNSBL_Kept'"));
 		$db->close();
+	}
+
+	public function testAPassAfterARefusedPublicationInTheSameProcessWritesItsModuleIni(): void
+	{
+		// A publication earlier in this process was refused for RAM; this save pass publishes nothing, so it writes its ini.
+		$this->arrange(['save' => TRUE]);
+		$this->publishTo(TRUE);
+		$this->modelMountedModule();
+		$GLOBALS['pfb']['dnsbl_publish_refused'] = TRUE;
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['unbound_py_conf'], 'before-state: no module ini');
+		$this->runPass();
+		$this->assertFileExists($GLOBALS['pfb']['unbound_py_conf'], 'the pass writes the module ini');
 	}
 
 	public function testMembershipOnlySecondPassReconcilesWithoutReload(): void
@@ -762,6 +774,32 @@ final class DnsblVipApplyLifecycleTest extends TestCase
 		$this->assertFileExists($GLOBALS['pfb']['unbound_py_sources']);
 		foreach ($emitted as $key) {
 			$this->assertFileDoesNotExist($GLOBALS['pfb'][$key], "{$key} outlived the lists it counts");
+		}
+	}
+
+	/**
+	 * Given  a full pass with no DNSBL group left, the counts the module emitted for the live lists, and too little RAM
+	 *        for even the empty publication (the resident HSTS/PSL inputs and the headroom still count)
+	 * When   the apply pass runs
+	 * Then   the publication is refused and the live lists stay, so their counts stay too: the next reload can still
+	 *        project a swap instead of falling back to a restart
+	 */
+	public function testARefusedEmptyPublicationKeepsTheCountsOfTheLiveLists(): void
+	{
+		$this->arrangeFullPass(TRUE, TRUE);
+		$GLOBALS['pfb']['unbound_py_resident_count'] = "{$this->dir}/pfb_py_resident_count";
+		$emitted = ['unbound_py_count', 'unbound_py_regex_count', 'unbound_py_resident_count'];
+		foreach ($emitted as $key) {
+			file_put_contents($GLOBALS['pfb'][$key], "5\n");
+		}
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['unbound_py_sources'], 'before-state: nothing published yet');
+
+		$this->runPass();
+
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['unbound_py_sources'], 'the empty publication is refused');
+		foreach ($emitted as $key) {
+			$this->assertStringEqualsFile($GLOBALS['pfb'][$key], "5\n", "{$key} of the live lists must stay");
 		}
 	}
 
