@@ -69,6 +69,27 @@ final class LiveLogTailPayloadTest extends TestCase
 		$this->assertFalse($next['done']);
 	}
 
+	public function testAFinishedRunWhoseLogCannotBeOpenedEndsThePoll(): void
+	{
+		global $pfb;
+		// The run log name is a link: the open is refused, so no byte is ever read; the client must stop, not poll for ever
+		$target = $pfb['runlog'] . '.target';
+		file_put_contents($target, "content behind the link\n");
+		@unlink($pfb['runlog']);
+		symlink($target, $pfb['runlog']);
+		$GLOBALS['pfb_test_valid_pids'][self::UPDATE_PID] = FALSE;
+
+		try {
+			$p = pfb_log_tail_payload('update', 0, TRUE);
+		} finally {
+			@unlink($pfb['runlog']);
+			@unlink($target);
+		}
+
+		$this->assertSame('', $p['data'], 'nothing is read through the link');
+		$this->assertTrue($p['done'], 'a finished run that cannot be read ends the poll');
+	}
+
 	public function testFinishedRunFlushesAndSignalsDone(): void
 	{
 		global $pfb;
@@ -123,5 +144,93 @@ final class LiveLogTailPayloadTest extends TestCase
 		$this->assertSame('none', $p['source']);
 		$this->assertSame('', $p['data']);
 		$this->assertTrue($p['done']);
+	}
+
+	public function testFirstPollOfAHugeRunLogShowsItsLastMebibyteAndSaysEarlierOutputIsLeftOut(): void
+	{
+		global $pfb;
+		$lines = [];
+		for ($i = 0; $i < 40000; $i++) {
+			$lines[] = sprintf("row %06d %s\n", $i, str_repeat('z', 80)); // 91 bytes, about 3.6 MB
+		}
+		file_put_contents($pfb['runlog'], implode('', $lines));
+		$GLOBALS['pfb_test_valid_pids'][self::UPDATE_PID] = TRUE;
+
+		$p = pfb_log_tail_payload('update', -1, FALSE);
+
+		$notice = "[ earlier output not shown ]\n";
+		$this->assertSame($notice, substr($p['data'], 0, strlen($notice)), 'the view must say that the head of the log is left out');
+		$this->assertLessThanOrEqual(1048576 + strlen($notice), strlen($p['data']), 'the first poll must return only the tail window');
+		$this->assertStringContainsString('row 039999', $p['data'], 'the window must reach the end of the file');
+		$this->assertStringNotContainsString('row 000000', $p['data'], 'the head of a huge log is not replayed');
+		$this->assertSame(filesize($pfb['runlog']), $p['offset'], 'the client resumes at the end of the file');
+	}
+
+	public function testAFinishedRunIsNotDoneWhileUnreadBytesRemainPastThePollCap(): void
+	{
+		global $pfb;
+		$line = str_repeat('y', 99) . "\n";
+		$whole = str_repeat($line, 25000);	// 2,500,000 bytes, more than two polls
+		file_put_contents($pfb['runlog'], $whole);
+
+		$got = '';
+		$offset = 0;
+		for ($i = 0; $i < 6; $i++) {
+			$p = pfb_log_tail_payload('update', $offset, TRUE);
+			$got .= $p['data'];
+			$offset = $p['offset'];
+			if ($p['done']) {
+				break;
+			}
+		}
+
+		$this->assertTrue($p['done']);
+		$this->assertSame($whole, $got, 'a finished run must be delivered whole before the client stops polling');
+	}
+
+	public function testALongLineWithNoNewlineIsCutOnACharacterBoundaryAtTheFirstPoll(): void
+	{
+		global $pfb;
+		$text = str_repeat("\u{20AC}", 500000);	// 1,500,000 bytes, one line
+		file_put_contents($pfb['runlog'], $text);
+
+		$p = pfb_log_tail_payload('update', -1, FALSE);	// the run is over: the rest is flushed
+
+		$this->assertTrue(mb_check_encoding($p['data'], 'UTF-8'), 'the first window must not start inside a character');
+		$expected = "[ earlier output not shown ]\n\u{20AC}";
+		$this->assertSame($expected, substr($p['data'], 0, strlen($expected)), 'the notice, then whole characters');
+	}
+
+	public function testFirstPollOfAHugeRunLogThatCannotBeOpenedShowsNothing(): void
+	{
+		global $pfb;
+		// The run log name is a link to a log larger than the window: the open is refused, so there is
+		// no output to say anything about, and the notice must not stand alone
+		$target = $pfb['runlog'] . '.target';
+		file_put_contents($target, str_repeat(str_repeat('w', 99) . "\n", 20000));	// 2,000,000 bytes
+		@unlink($pfb['runlog']);
+		symlink($target, $pfb['runlog']);
+		$GLOBALS['pfb_test_valid_pids'][self::UPDATE_PID] = FALSE;
+
+		try {
+			$p = pfb_log_tail_payload('update', -1, FALSE);
+		} finally {
+			@unlink($pfb['runlog']);
+			@unlink($target);
+		}
+
+		$this->assertSame('', $p['data'], 'an unreadable run log shows nothing, not the notice alone');
+		$this->assertTrue($p['done']);
+	}
+
+	public function testFirstPollOfARunLogWithinTheWindowShowsItAllWithoutTheNotice(): void
+	{
+		global $pfb;
+		file_put_contents($pfb['runlog'], "first row\nsecond row\n");
+		$GLOBALS['pfb_test_valid_pids'][self::UPDATE_PID] = TRUE;
+
+		$p = pfb_log_tail_payload('update', -1, FALSE);
+
+		$this->assertSame("first row\nsecond row\n", $p['data'], 'a log within the window is shown whole, with no notice');
 	}
 }

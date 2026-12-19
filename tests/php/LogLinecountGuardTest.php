@@ -46,26 +46,32 @@ final class LogLinecountGuardTest extends TestCase
 		}
 		self::$src = $src;
 
-		// Oracle: the block from the NULL guard through the cap window, exactly
-		// as committed. print -> capture, exit -> early return, gettext
-		// stripped (plain PHP string stays). If extraction fails the guard block
-		// changed shape -- fail loudly rather than skip.
+		// Oracle: the NULL guard block, exactly as committed. print -> capture, exit -> early
+		// return, gettext stripped (plain PHP string stays). If extraction fails the guard
+		// block changed shape -- fail loudly rather than skip.
 		$start = strpos($src, 'if ($linecnt === NULL)');
-		$end = strpos($src, '$data =', $start === FALSE ? 0 : $start);
+		$end = strpos($src, '$maxcnt =', $start === FALSE ? 0 : $start);
 		if (!function_exists('pfb_log_linecount_oracle') && $start !== FALSE && $end !== FALSE && $end > $start) {
 			$block = substr($src, $start, $end - $start);
-			$block = strtr($block, [
-				'print ('  => '$out .= (',
-				'exit;'    => 'return array($out, NULL, NULL, NULL);',
-				'gettext(' => '(',
-			]);
+			$block = strtr($block, ['gettext(' => '(']);
 			eval(
 				'function pfb_log_linecount_oracle($linecnt) {'
-				. ' $out = \'\'; $maxcnt = 0; $validate = NULL; $line_limit = NULL; $skipcnt = NULL;'
+				. ' $fhandle = fopen(\'php://memory\', \'r\');'
 				. $block
-				. ' return array($out, $validate, $skipcnt, $line_limit); }'
+				. ' return \'continued\'; }'
 			);
 		}
+	}
+
+	/** @return resource a stream of $lines numbered lines */
+	private function lines(int $lines)
+	{
+		$fh = fopen('php://memory', 'w+');
+		for ($i = 1; $i <= $lines; $i++) {
+			fwrite($fh, "line {$i}\n");
+		}
+		rewind($fh);
+		return $fh;
 	}
 
 	private function oracle(?int $linecnt): array
@@ -73,7 +79,8 @@ final class LogLinecountGuardTest extends TestCase
 		if (!function_exists('pfb_log_linecount_oracle')) {
 			$this->fail('oracle extraction failed: the $linecnt === NULL guard block was not found in pfblockerng_log.php — see testNullGuardAnswersWithErrorConvention\'s source assertion');
 		}
-		return pfb_log_linecount_oracle($linecnt);
+		$result = pfb_log_linecount_oracle($linecnt);
+		return ($result === 'continued') ? array('', 'continued') : array($result, NULL);
 	}
 
 	// --------------------------------------------------------------------------
@@ -99,12 +106,45 @@ final class LogLinecountGuardTest extends TestCase
 		);
 	}
 
-	public function testLinecntMaxcntSubtractionStillPresent(): void
+	public function testTheCountFeedsTheTailWindow(): void
 	{
 		$this->assertMatchesRegularExpression(
-			'/\$linecnt\s*-\s*\$maxcnt/',
+			'/pfb_log_read_window\([^;]*\$maxcnt[^;]*\$linecnt\)/',
 			self::$src,
-			'the tail-window subtraction this guard protects must still exist'
+			'the verified count must reach the tail window that caps the view'
+		);
+	}
+
+	public function testTheCountReadsTheOpenHandleWhateverTheNameNowHolds(): void
+	{
+		$dir = sys_get_temp_dir() . '/pfb_count_handle_' . getmypid() . '_' . bin2hex(random_bytes(3));
+		mkdir($dir, 0700, TRUE);
+		$name = "{$dir}/log";
+		file_put_contents($name, "a\nb\nc\n");
+		$fh = fopen($name, 'rb');
+		fread($fh, 4);	// the position is not at the start
+		unlink($name);
+		file_put_contents($name, "1\n2\n3\n4\n5\n6\n7\n");	// a different file under the same name
+
+		try {
+			$count = pfb_count_lines($name, $fh);
+			$open = is_resource($fh);
+		} finally {
+			is_resource($fh) && fclose($fh);
+			@unlink($name);
+			@rmdir($dir);
+		}
+
+		$this->assertSame(3, $count, 'the handle that was checked is the one counted, from its start');
+		$this->assertTrue($open, 'the caller keeps the handle');
+	}
+
+	public function testTheCountIsTakenOnTheOpenHandleNotByName(): void
+	{
+		$this->assertStringContainsString(
+			'pfb_count_lines($path, $fhandle)',
+			self::$src,
+			'a second open by name would follow a link or park on a FIFO swapped in after the check'
 		);
 	}
 
@@ -115,7 +155,7 @@ final class LogLinecountGuardTest extends TestCase
 	public function testNullGuardAnswersWithErrorConvention(): void
 	{
 		$this->assertStringContainsString(
-			'if ($linecnt === NULL) { print ("|2|',
+			'if ($linecnt === NULL) { @fclose($fhandle); return "|2|',
 			self::$src,
 			'a NULL $linecnt must answer with the handler\'s |2| error convention before any cap math'
 		);
@@ -127,41 +167,52 @@ final class LogLinecountGuardTest extends TestCase
 
 	public function testNumericUnderCapKeepsFullView(): void
 	{
-		[$out, $validate, $skipcnt, $line_limit] = $this->oracle(500);
+		$w = pfb_log_read_window($this->lines(500), 10000, PFB_LOG_VIEW_MAX_BYTES, PFB_LOG_VIEW_LINE_MAX, 500);
 
-		$this->assertSame('', $out, 'no error response expected for a numeric under-cap count');
-		$this->assertFalse($validate, 'the tail window must stay disarmed under the cap');
-		$this->assertNull($skipcnt, 'no skip count expected under the cap');
-		$this->assertSame('', $line_limit, 'no truncation notice expected under the cap');
+		$this->assertFalse($w['lines_dropped'], 'the tail window must stay disarmed under the cap');
+		$this->assertSame(500, $w['lines']);
+		$this->assertStringStartsWith("line 1\n", $w['data']);
 	}
 
 	public function testNumericAtCapBoundaryKeepsFullView(): void
 	{
 		// Pins the comparison operator: exactly-at-cap is NOT over the cap.
-		[$out, $validate] = $this->oracle(10000);
+		$w = pfb_log_read_window($this->lines(10000), 10000, PFB_LOG_VIEW_MAX_BYTES, PFB_LOG_VIEW_LINE_MAX, 10000);
 
-		$this->assertSame('', $out, 'no error response expected at the cap boundary');
-		$this->assertFalse($validate, 'exactly-at-cap must not arm the tail window (> not >=)');
+		$this->assertFalse($w['lines_dropped'], 'exactly-at-cap must not arm the tail window (> not >=)');
+		$this->assertStringStartsWith("line 1\n", $w['data']);
 	}
 
 	public function testNumericOverCapArmsTailWindowWithExactSkipCount(): void
 	{
-		[$out, $validate, $skipcnt, $line_limit] = $this->oracle(10500);
+		$w = pfb_log_read_window($this->lines(10500), 10000, PFB_LOG_VIEW_MAX_BYTES, PFB_LOG_VIEW_LINE_MAX, 10500);
 
-		$this->assertSame('', $out, 'no error response expected for a numeric over-cap count');
-		$this->assertTrue($validate, 'an over-cap count must arm the tail window');
-		$this->assertSame(500, $skipcnt, 'skip count must be linecnt - maxcnt');
-		$this->assertStringContainsString(
-			'Displaying last 10000 lines only',
-			(string) $line_limit,
-			'the truncation notice must name the cap'
-		);
+		$this->assertTrue($w['lines_dropped'], 'an over-cap count must arm the tail window');
+		$this->assertStringStartsWith("line 501\n", $w['data'], 'skip count must be linecnt - maxcnt');
+		$this->assertSame(10500, $w['lines']);
+	}
+
+	public function testTheByteCapNoticeSurvivesAnInLoopTrim(): void
+	{
+		// 4097 rows of 4096 bytes is 16.8 MB: the in-loop trim fires once and leaves the window
+		// under the byte cap, and the notice flag must still be set.
+		$fh = fopen('php://memory', 'w+');
+		$row = str_repeat('A', 4095) . "\n";
+		for ($i = 0; $i < 4097; $i++) {
+			fwrite($fh, $row);
+		}
+		rewind($fh);
+
+		$w = pfb_log_read_window($fh, 10000, PFB_LOG_VIEW_MAX_BYTES, PFB_LOG_VIEW_LINE_MAX, 4097);
+
+		$this->assertLessThanOrEqual(PFB_LOG_VIEW_MAX_BYTES, strlen($w['data']));
+		$this->assertTrue($w['bytes_dropped'], 'the reader must be told the byte cap dropped lines');
 	}
 
 	public function testNullReadFailureFailsLoudlyWithoutTypeErrorOrStreaming(): void
 	{
 		try {
-			[$out, $validate] = $this->oracle(NULL);
+			[$out, $continued] = $this->oracle(NULL);
 		} catch (\TypeError $e) {
 			$this->fail('a NULL line count must not reach the subtraction: ' . $e->getMessage());
 		}
@@ -169,10 +220,11 @@ final class LogLinecountGuardTest extends TestCase
 		$this->assertStringStartsWith(
 			'|2|',
 			$out,
-			'a NULL line count must produce the |2| error response, got ' . var_export($out, true)
+			'a NULL line count must produce the |2| error response, got ' . var_export($out, TRUE)
 		);
-		$this->assertNull(
-			$validate,
+		$this->assertNotSame(
+			'continued',
+			$continued,
 			'the handler must stop at the error response — reaching the cap logic means the unbounded-stream path is open'
 		);
 	}
