@@ -200,3 +200,19 @@ func TestATakeoverSettlesAFailedStart(t *testing.T) {
 		t.Errorf("Unbound calls %v, want nothing after the second takeover", got)
 	}
 }
+
+// Scenario (#4672): the hook cannot be named while another process holds the config lock, so the move and the return are both refused, and
+// Unbound answers meanwhile. The Outpost asks for the move again by itself, and serves.
+func TestAMoveRefusedForTheMomentIsAskedAgain(t *testing.T) {
+	p := &fakePlatform{mode: "unbound", port: freePort(t), noMove: "the hook is not named yet", noStart: 1}
+	l := newTestListeners(t, p)
+	confOf(t, l, unmovedConf)
+	askHeld(t, l, link.ListenersUp)
+
+	p.noMove = ""
+	l.recheck()
+
+	if got := p.unboundCalls(); !slices.Equal(got, []string{"move:bound", "start:free", "move:free"}) {
+		t.Errorf("Unbound calls %v, want the move asked again", got)
+	}
+}

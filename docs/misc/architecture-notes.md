@@ -717,7 +717,7 @@ now names the Resolver hook.
 `pfb_dns_resolver_hook_set()` names `pfb_core` there and stages the package's `pfb_core_include.inc` (the General and DNS > General saves
 in their own write, before Core is told, which would refuse the takeover without it; the install; the HA receive; the apply's
 `pfb_unbound_python()`); `pfb_core_unbound()` stages it again before a regeneration it asks for. It is staged by rename, as pfSense runs
-`php -l` on the hook and then `require_once`s it. The hook asks the package in a process of its own, for at most 30 s
+`php -l` on the hook and then `require_once`s it. The hook asks the package in a process of its own, for at most 30 s (35 s when it ignores TERM)
 (`pfblockerng.inc resolver_takeover`: `{"wanted", "takeover"}`), because a fault of pfBlockerNG's inside `rc.bootup` must not end the boot
 (#468). When that process gives no answer it moves the Resolver with the Resolver's own interfaces: silence is better than unfiltered
 answers. With `pfblockerng.inc` gone (a removal, a pfSense upgrade before it reinstalls the packages) it moves nothing. Given a takeover

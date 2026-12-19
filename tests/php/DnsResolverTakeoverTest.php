@@ -76,13 +76,15 @@ final class DnsResolverTakeoverTest extends TestCase
 
 	public function testTheTakeoverNamesEveryInterfacePfbDnsServesAndUnboundsBackend(): void
 	{
-		// Given DoT on for OPT3 beside plain DNS on LAN and OPT2, and DoH off with a list of its own
+		// Given DoT on for OPT3 and DoQ for OPT5 beside plain DNS on LAN and OPT2, and DoH off with a list of its own
 		config_set_path('installedpackages/pfblockerngdnssettings/config/0/pfb_dns_dot', 'on');
 		PfbConfig::write('dns/pfb_dns_dot_interface', 'lan,opt3');
+		config_set_path('installedpackages/pfblockerngdnssettings/config/0/pfb_dns_doq', 'on');
+		PfbConfig::write('dns/pfb_dns_doq_interface', 'opt5');
 		PfbConfig::write('dns/pfb_dns_doh_interface', 'opt4');
 
 		// Then the hook is told each interface once, for pfSense's grants, and the loopback pair
-		$this->assertSame(['wanted' => TRUE, 'takeover' => ['interfaces' => ['lan', 'opt2', 'opt3'], 'port' => '5353', 'loopback' => '127.0.0.1']],
+		$this->assertSame(['wanted' => TRUE, 'takeover' => ['interfaces' => ['lan', 'opt2', 'opt3', 'opt5'], 'port' => '5353', 'loopback' => '127.0.0.1']],
 			json_decode(pfb_dns_resolver_takeover_answer(), TRUE));
 		$this->assertSame([], $this->notices());
 	}
@@ -382,6 +384,36 @@ final class DnsResolverTakeoverTest extends TestCase
 		}
 		pfb_core_unbound($action);
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'written once');
+	}
+
+	public function testAClauseTheAdminPastedIntoCustomOptionsRefusesTheMoveWithAReason(): void
+	{
+		// Given our marker in the admin's Custom Options, copied from a moved unbound.conf: the hook leaves such a Resolver alone, and the
+		// marker is in unbound.conf although nothing moved it
+		config_set_path('unbound/custom_options', base64_encode("server:\n" . self::MARKER . "\nverbosity: 1\n"));
+		file_put_contents("{$this->dir}/unbound.conf", "server:\n" . self::MARKER . "\n");
+
+		$this->assertStringContainsString('Custom Options', (string) pfb_core_unbound('move'));
+
+		$this->assertSame([PFB_DNS_MOVE_NOTICE], $this->notices());
+		$this->assertStringContainsString(self::MARKER, $this->notices('notice')[0]);
+
+		// And the return that follows each refused move does not take it for a moved Resolver: it would restart Unbound every time
+		$this->assertNull(pfb_core_unbound('start'));
+		$this->assertSame([], $GLOBALS['pfb_test_unbound_configure_calls']);
+	}
+
+	public function testAMoveThatCouldNotNameTheHookSaysNothingToTheAdmin(): void
+	{
+		config_del_path('unbound/python_script');
+		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
+		try {
+			$this->assertStringContainsString('not named yet', (string) pfb_core_unbound('move'));
+		} finally {
+			unset($GLOBALS['pfb_test_try_lock_fail']);
+		}
+
+		$this->assertSame([], $this->notices(), 'the Outpost asks again: nothing for the admin to do');
 	}
 
 	public function testAReturnThatCouldNotNameTheHookIsRefusedSoThatTheOutpostAsksAgain(): void
