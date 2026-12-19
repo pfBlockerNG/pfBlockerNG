@@ -33,15 +33,53 @@ from tests.test_ci_tool_pins import GO_PIN, GOVULNCHECK_PIN
 
 ARCHIVE = f"{go_toolchain.GO_VERSION}.linux-amd64.tar.gz"
 GOVULNCHECK = "golang.org/x/vuln/cmd/govulncheck"
-# A `go` double: `go install` records its arguments and GOBIN, and writes a govulncheck that names {scanner}. Like
-# go, it answers `go env GOHOSTOS GOHOSTARCH` (here linux, amd64) and refuses to install a cross-compiled binary.
+# A `go` double: `go install` records its arguments and GOBIN, and writes a govulncheck that names {scanner}. Like go
+# on a linux/amd64 host, it reads a setting from the environment, else from the go env file; refuses to install a
+# cross-compiled binary; and answers `go env [-json] [-changed[=false]] NAME...` for the host and target names only,
+# printing none of them under -changed (GOFLAGS may set -json and -changed).
 GO_SCRIPT = """#!/bin/sh
+setting() {{
+  eval "v=\\${{$1:-}}"
+  [ -n "$v" ] || v=$(sed -n "s/^$1=//p" "${{GOENV:-${{XDG_CONFIG_HOME:-$HOME/.config}}/go/env}}" 2>/dev/null)
+  printf '%s' "$v"
+}}
+value() {{
+  case "$1" in
+    GOHOSTOS) echo linux ;;
+    GOHOSTARCH) echo amd64 ;;
+    GOOS) v=$(setting GOOS); echo "${{v:-linux}}" ;;
+    GOARCH) v=$(setting GOARCH); echo "${{v:-amd64}}" ;;
+    *) echo "go double: no value for $1" >&2; exit 2 ;;
+  esac
+}}
 if [ "$1" = env ]; then
-  printf 'linux\\namd64\\n'
+  shift
+  json=0
+  changed=0
+  for flag in $(setting GOFLAGS); do
+    case "$flag" in -json) json=1 ;; -changed) changed=1 ;; esac
+  done
+  while [ "${{1#-}}" != "$1" ]; do
+    case "$1" in
+      -json) json=1 ;;
+      -changed) changed=1 ;;
+      -changed=false) changed=0 ;;
+      *) echo "go double: unknown flag $1" >&2; exit 2 ;;
+    esac
+    shift
+  done
+  if [ "$json" = 1 ]; then
+    [ "$changed" = 1 ] && {{ echo '{{}}'; exit 0; }}
+    sep='{{'
+    for name; do printf '%s"%s": "%s"' "$sep" "$name" "$(value "$name")"; sep=', '; done
+    echo '}}'
+  elif [ "$changed" = 0 ]; then
+    for name; do value "$name"; done
+  fi
   exit 0
 fi
 if [ "$1" = install ]; then
-  case "${{GOOS:-linux}}/${{GOARCH:-amd64}}" in
+  case "$(value GOOS)/$(value GOARCH)" in
     linux/amd64) ;;
     *) echo 'go: cannot install cross-compiled binaries when GOBIN is set' >&2; exit 1 ;;
   esac
@@ -377,6 +415,45 @@ def test_a_cross_build_target_in_the_callers_environment_does_not_reach_the_govu
     bin_dir = root / "go" / "bin"
     assert (root / "go-install.log").read_text().splitlines() == [f"install {GOVULNCHECK}@{GOVULNCHECK_PIN}|{bin_dir}"]
     assert (bin_dir / "govulncheck").stat().st_mode & stat.S_IXUSR
+
+
+@pytest.mark.parametrize(
+    ("exported", "go_env_file"),
+    [
+        ({}, "GOOS=freebsd\nGOARCH=arm64\n"),
+        ({"GOOS": "freebsd", "GOARCH": "arm64", "GOFLAGS": "-json"}, ""),
+        ({"GOOS": "freebsd", "GOARCH": "arm64"}, "GOFLAGS=-changed\n"),
+    ],
+    ids=["target-in-go-env-file", "GOFLAGS-json", "GOFLAGS-changed-in-go-env-file"],
+)
+def test_the_govulncheck_install_finds_the_host_whatever_the_callers_go_settings(
+    tmp_path: Path,
+    pin: Callable[[bytes], None],
+    monkeypatch: pytest.MonkeyPatch,
+    exported: dict[str, str],
+    go_env_file: str,
+) -> None:
+    # Given a caller whose go settings, exported or in its go env file, name the FreeBSD target or change
+    # what `go env` prints
+    payload = archive_bytes()
+    pin(payload)
+    config = tmp_path / "config"
+    (config / "go").mkdir(parents=True)
+    (config / "go/env").write_text(go_env_file, encoding="utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
+    for name in ("GOENV", "GOOS", "GOARCH", "GOFLAGS"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in exported.items():
+        monkeypatch.setenv(name, value)
+    installs = tmp_path / "installs"
+    installs.mkdir()
+
+    # When the toolchain is installed
+    root = install(installs, Fetch(payload))
+
+    # Then govulncheck is built for the host
+    bin_dir = root / "go" / "bin"
+    assert (root / "go-install.log").read_text().splitlines() == [f"install {GOVULNCHECK}@{GOVULNCHECK_PIN}|{bin_dir}"]
 
 
 def test_a_govulncheck_that_reports_another_version_is_refused_and_leaves_nothing(
