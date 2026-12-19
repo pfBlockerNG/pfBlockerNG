@@ -100,7 +100,7 @@ $user = array(
     'uid' => $uid,
     'authorizedkeys' => '',
     'ipsecpsk' => '',
-    'priv' => array('page-firewall-pfblockerng'),
+    'priv' => __PRIVS__,
 );
 config_set_path('system/user/', $user);
 $users = config_get_path('system/user', array());
@@ -202,8 +202,8 @@ def _extract_sentinel(out: str, prefix: str) -> str:
     raise AssertionError(f"sentinel {prefix!r} not found in pfSsh.php output: {out!r}")
 
 
-def _create_scoped_user(vm: helpers.SmokeVM, username: str, password: str) -> None:
-    """Create a webConfigurator user holding ONLY ``page-firewall-pfblockerng``.
+def _create_scoped_user(vm: helpers.SmokeVM, username: str, password: str, extra_privs: tuple[str, ...] = ()) -> None:
+    """Create a webConfigurator user holding ONLY ``page-firewall-pfblockerng`` (plus ``extra_privs``).
 
     Mirrors ``system_usermanager.php``'s own save path (``local_user_set_password()``
     then ``local_user_set()``), confirmed against ``/etc/inc/auth.inc`` on a live box
@@ -211,8 +211,11 @@ def _create_scoped_user(vm: helpers.SmokeVM, username: str, password: str) -> No
     since ``local_user_set()`` is what actually provisions the OS-level account
     (``pw useradd``) real login exercises, mirroring a real admin-created user.
     """
-    snippet = _CREATE_USER_PHP.replace("__USERNAME__", helpers._php_str(username)).replace(
-        "__PASSWORD__", helpers._php_str(password)
+    privs = ", ".join(helpers._php_str(p) for p in ("page-firewall-pfblockerng", *extra_privs))
+    snippet = (
+        _CREATE_USER_PHP.replace("__USERNAME__", helpers._php_str(username))
+        .replace("__PASSWORD__", helpers._php_str(password))
+        .replace("__PRIVS__", f"array({privs})")
     )
     result = helpers.php_eval(vm, snippet, timeout=90.0)
     out = result.stdout

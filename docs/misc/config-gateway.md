@@ -78,8 +78,12 @@ Authorization = property of **write**, not call site (generalises
   write re-asserts via `isAllowedPage()`. Absent means `PfbConfig::WRITE_PRIV_DEFAULT`
   (`pfblockerng/pfblockerng_general.php`, package page — pfSense grants all
   pfBlockerNG pages through one privilege entry, so finer per-page defaults meaningless).
-  Explicit override: `pfb_software_check` → `pkg_mgr_installed.php` (#485
-  Software-page secondary gate) — the control lives on the Software page.
+  Explicit overrides: `pfb_software_check` → `pkg_mgr_installed.php` (#485
+  Software-page secondary gate) — the control lives on the Software page;
+  `syncscope` → `system_hasync.php` — the Sync page's Save carries the same gate, as
+  pfSense requires for its own XMLRPC sync targets. The target rows are foreign (`row/*`)
+  and carry no registry gate: they are guarded by the page check only
+  (`isAllowedPage('system_hasync.php')`).
 - `PfbConfig::write()` / `writeSection()` enforce **fail-closed**: undefined
   `isAllowedPage()` (no web session — `priv.inc` only in web auth include chain)
   or FALSE return throws `RuntimeException`. `writeSection()` checks every registered
