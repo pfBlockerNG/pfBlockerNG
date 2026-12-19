@@ -8,10 +8,10 @@ import (
 	"testing"
 )
 
-// rangeEntries is the rune-range entries the instructions of the simplified case-insensitive program of pattern hold.
+// rangeEntries is the rune-range entries in pattern's simplified program, under a served rule's (?is).
 func rangeEntries(t *testing.T, pattern string) int {
 	t.Helper()
-	re, err := syntax.Parse("(?i)"+pattern, syntax.Perl)
+	re, err := syntax.Parse("(?is)"+pattern, syntax.Perl)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,10 +10,10 @@ import (
 	"testing"
 )
 
-// programSize is the instructions syntax.Compile gives the simplified case-insensitive parse of pattern.
+// programSize is the instructions syntax.Compile gives pattern's simplified parse, under a served rule's (?is).
 func programSize(t *testing.T, pattern string) int {
 	t.Helper()
-	re, err := syntax.Parse("(?i)"+pattern, syntax.Perl)
+	re, err := syntax.Parse("(?is)"+pattern, syntax.Perl)
 	if err != nil {
 		t.Fatal(err)
 	}

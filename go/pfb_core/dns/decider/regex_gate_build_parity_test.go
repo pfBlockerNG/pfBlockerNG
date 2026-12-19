@@ -33,7 +33,7 @@ func gateAndBuildCharges(t *testing.T, set dnsbl.Set) (gate, build uint64) {
 	}
 	for _, db := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
 		for _, entry := range db.items() {
-			build += regexrules.RetainedBytes(strings.TrimPrefix(entry.re.String(), "(?i)"), false)
+			build += regexrules.RetainedBytes(strings.TrimPrefix(entry.re.String(), "(?is)"), false)
 		}
 	}
 	return retained - uint64(entries)*RELOAD_BYTES_PER_ENTRY, build

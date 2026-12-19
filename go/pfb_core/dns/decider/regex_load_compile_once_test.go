@@ -12,7 +12,7 @@ import (
 func TestCoresLoadCompilesEachRegexRuleOnce(t *testing.T) {
 	s := newSnapshot()
 	for i := range 3 {
-		s.regexDB.set(fmt.Sprintf("Feed#%d", i), &regexEntry{re: regexp.MustCompile(fmt.Sprintf(`(?i)^ads%d[0-9]+\.example$`, i)),
+		s.regexDB.set(fmt.Sprintf("Feed#%d", i), &regexEntry{re: regexp.MustCompile(fmt.Sprintf(`(?is)^ads%d[0-9]+\.example$`, i)),
 			band: PRIO_FEED_BLOCK, groupOwner: "DNSBL_F", groupOrigin: "custom"})
 	}
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")

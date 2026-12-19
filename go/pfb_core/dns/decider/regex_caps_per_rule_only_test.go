@@ -49,10 +49,10 @@ func TestCoresLoadServesEveryRuleWithinTheRuleCaps(t *testing.T) {
 	s := newSnapshot()
 	for i := range 60 {
 		for _, table := range []*regexDB{s.regexDB, s.allowRegexDB, s.userAllowRegexDB} {
-			table.set(fmt.Sprintf("Wide#%d", i), &regexEntry{re: regexp.MustCompile("(?i)" + wideRule), band: PRIO_FEED_BLOCK,
+			table.set(fmt.Sprintf("Wide#%d", i), &regexEntry{re: regexp.MustCompile("(?is)" + wideRule), band: PRIO_FEED_BLOCK,
 				groupOwner: "DNSBL_W", groupOrigin: "custom"})
 		}
-		s.userRegexDB.set(fmt.Sprintf("list%d", i), &regexEntry{re: regexp.MustCompile("(?i)" + wideRule),
+		s.userRegexDB.set(fmt.Sprintf("list%d", i), &regexEntry{re: regexp.MustCompile("(?is)" + wideRule),
 			band: PRIO_USER_BLOCK, groupOwner: "DNSBL_Regex", groupOrigin: "builtin"})
 	}
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")

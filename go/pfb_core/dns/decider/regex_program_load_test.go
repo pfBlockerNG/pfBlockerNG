@@ -16,7 +16,7 @@ import (
 // Core's load measures a stored rule before it compiles it: a nested repeat in a snapshot is dropped without being expanded.
 func TestCoresLoadMeasuresARuleBeforeItCompilesIt(t *testing.T) {
 	s := newSnapshot()
-	s.regexDB.set("Rx#0", &regexEntry{re: regexp.MustCompile("(?i)(?:" + strings.Repeat("a", 300) + "){1000}"),
+	s.regexDB.set("Rx#0", &regexEntry{re: regexp.MustCompile("(?is)(?:" + strings.Repeat("a", 300) + "){1000}"),
 		band: PRIO_FEED_BLOCK, groupOwner: "DNSBL_R", groupOrigin: "custom"})
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	if err := writeSnapshotFile(path, s); err != nil {

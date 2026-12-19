@@ -19,12 +19,12 @@ func TestCoresLoadDropsTheRulesOutOfBoundsAndLoadsTheRest(t *testing.T) {
 	out := bldCaptureLog(t)
 	rows := 60
 	s := newSnapshot()
-	s.regexDB.set("Rx#0", &regexEntry{re: regexp.MustCompile(`(?i)^ads?[0-9]*\.`), band: PRIO_FEED_BLOCK,
+	s.regexDB.set("Rx#0", &regexEntry{re: regexp.MustCompile(`(?is)^ads?[0-9]*\.`), band: PRIO_FEED_BLOCK,
 		groupOwner: "DNSBL_R", groupOrigin: "custom"})
-	s.regexDB.set("Rx#1", &regexEntry{re: regexp.MustCompile(`(?i)(?:\w?){1000}(?:\w?){1000}(?:\w?){600}!`), band: PRIO_FEED_BLOCK,
+	s.regexDB.set("Rx#1", &regexEntry{re: regexp.MustCompile(`(?is)(?:\w?){1000}(?:\w?){1000}(?:\w?){600}!`), band: PRIO_FEED_BLOCK,
 		groupOwner: "DNSBL_R", groupOrigin: "custom"})
 	for i := range rows {
-		s.userRegexDB.set(fmt.Sprintf("u%d", i), &regexEntry{re: regexp.MustCompile("(?i)" + legalRule),
+		s.userRegexDB.set(fmt.Sprintf("u%d", i), &regexEntry{re: regexp.MustCompile("(?is)" + legalRule),
 			band: PRIO_USER_BLOCK, groupOwner: "DNSBL_Regex", groupOrigin: "builtin"})
 	}
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")

@@ -26,7 +26,7 @@ func TestCoresLoadCostsOneCompileARule(t *testing.T) {
 	load := func(n int) uint64 {
 		s := newSnapshot()
 		for i := range n {
-			s.regexDB.set(fmt.Sprintf("Feed#%d", i), &regexEntry{re: regexp.MustCompile("(?i)" + anchoredRule(i)),
+			s.regexDB.set(fmt.Sprintf("Feed#%d", i), &regexEntry{re: regexp.MustCompile("(?is)" + anchoredRule(i)),
 				band: PRIO_FEED_BLOCK, groupOwner: "DNSBL_F", groupOrigin: "custom"})
 		}
 		path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
