@@ -26,8 +26,9 @@ const PFB_CREDENTIALS_PAGE = '/pfblockerng/pfblockerng_credentials.php';
 const PFB_CREDENTIALS_GROUPS = ['IPv4' => 'pfblockernglistsv4', 'IPv6' => 'pfblockernglistsv6', 'DNSBL' => 'pfblockerngdnsbl'];
 // What a secret or a header holds. pfSense 2.8 writes an accented letter as an entity XML does not know, then restores its last backup of config.xml
 const PFB_CREDENTIALS_TEXT = '/^[\x20-\x7e]*$/D';
-// The columns of a Groups page's feed row that hold its use of a credential set
-const PFB_FEED_CREDENTIAL_CELLS = ['credential', 'basic_user', 'basic_password', 'headers'];
+// The columns of a Groups page's feed row that hold its use of a credential set. `auth` (none, basic or bearer) and `bearer` are only
+// posted: a bearer token is stored as the Authorization header it is
+const PFB_FEED_CREDENTIAL_CELLS = ['credential', 'auth', 'basic_user', 'basic_password', 'bearer', 'headers'];
 
 /**
  * The credential sets the feeds catalog declares, by ID: each provider's label, registration page and fields. docs/misc/feeds-catalog.md
@@ -283,6 +284,27 @@ function pfb_feed_headers_text(mixed $stored): string {
 }
 
 /**
+ * How the Groups page shows a feed row's authentication, as stored, or as posted after an input error: the selected kind, the field of
+ * the bearer token, and the line of its other headers. Another Authorization header is one of those.
+ *
+ * @param array<string, mixed> $row
+ * @return array{0: string, 1: string, 2: string}
+ */
+function pfb_feed_authentication(array $row): array {
+	$headers = $row['headers'] ?? [];
+	if (isset($row['auth'])) {
+		return [$row['auth'], $row['bearer'] ?? '', is_string($headers) ? $headers : ''];
+	}
+	foreach (is_array($headers['item'] ?? NULL) ? $headers['item'] : [] as $i => $header) {
+		if (preg_match('/^Authorization: Bearer \{(\w+)\}$/Di', pfb_feed_headers_text(['item' => [$header]]), $m) === 1) {
+			unset($headers['item'][$i]);
+			return ['bearer', $m[1], pfb_feed_headers_text($headers)];
+		}
+	}
+	return [($row['basic_user'] ?? '') . ($row['basic_password'] ?? '') === '' ? 'none' : 'basic', '', pfb_feed_headers_text($headers)];
+}
+
+/**
  * The credential cells a posted feed row stores: those it fills in, its headers as a list.
  *
  * @param array<string, string> $row the posted columns
@@ -305,6 +327,16 @@ function pfb_feed_credential_errors(array $row): array {
 	$set = $row['credential'];
 	if (preg_match('/^[A-Za-z0-9_-]{0,64}$/D', $set) !== 1) {
 		return [gettext('The credential set is not valid.')];
+	}
+	$auth = $row['auth'] ?? '';
+	if (!in_array($auth, ['', 'none', 'basic', 'bearer'], TRUE)) {
+		return [gettext('The authentication is not valid.')];
+	}
+	if ($auth === 'basic' && $row['basic_user'] . $row['basic_password'] === '') {
+		return [gettext('Basic auth needs the name of the field that holds the user, the password, or both.')];
+	}
+	if ($auth === 'bearer' && preg_match('/^[A-Za-z0-9_]+$/D', $row['bearer']) !== 1) {
+		return [gettext('Bearer token needs the name of the field that holds the token, not the token itself.')];
 	}
 	$headers = pfb_feed_headers_parse($row['headers']);
 	if ($headers === NULL) {
@@ -378,11 +410,17 @@ function pfb_feeds_display_tabs(string $active): void {
 	pfb_print_pending_changes_box();
 }
 
-/** A posted Groups page row: its columns as text, by name. */
+/** A posted Groups page row: its columns as text, by name, with only what its selected authentication uses. */
 function pfb_feed_posted_row(array $post, string $n): array {
 	$row = [];
 	foreach (['format', 'state', 'url', ...PFB_FEED_CREDENTIAL_CELLS] as $column) {
 		$row[$column] = (string) ($post["{$column}-{$n}"] ?? '');
+	}
+	if (in_array($row['auth'], ['none', 'bearer'], TRUE)) {
+		$row['basic_user'] = $row['basic_password'] = '';
+	}
+	if ($row['auth'] === 'bearer') {
+		$row['headers'] = "Authorization: Bearer {{$row['bearer']}}" . ($row['headers'] === '' ? '' : " | {$row['headers']}");
 	}
 	return $row;
 }

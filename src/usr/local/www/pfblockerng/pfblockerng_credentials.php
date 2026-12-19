@@ -231,7 +231,7 @@ $group = new Form_Group(NULL);
 $group->add(new Form_StaticText(NULL, $add))->setHelp('One field for each part of the login, for example <code>user</code> and <code>token</code>. Leave a stored value blank to keep it.'
 	. '<div class="infoblock"><p>On a feed that uses this set:</p><ul>'
 	. '<li>Write <code>{token}</code> in <strong>Source</strong>, after the host, or in <strong>Headers</strong> where the value of <code>token</code> goes.</li>'
-	. '<li>Enter a field name in <strong>Basic user field</strong> and <strong>Basic password field</strong> for an HTTP login.</li>'
+	. '<li>Select <strong>Basic auth</strong> or <strong>Bearer token</strong>, then enter the names of the fields that hold the login or the token.</li>'
 	. '</ul><p>A feed whose field has no value is not downloaded and keeps its last list.</p></div>');
 $section->add($group);
 $form->add($section);

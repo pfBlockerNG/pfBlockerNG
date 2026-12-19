@@ -1319,7 +1319,7 @@ foreach ($rowdata[$rowid] as $tags) {
 		  ->addClass('btn-warning btn-xs')->setWidth(1);
 
 		if ($pfb_show_credentials) {
-			$pfb_headers = $row['headers'] ?? '';	// the posted line after an input error, else the stored list
+			[$pfb_auth, $pfb_bearer, $pfb_headers] = pfb_feed_authentication($row);
 			$group->add(new Form_Select(
 				'credential-' . $r_id,
 				'',
@@ -1328,10 +1328,19 @@ foreach ($rowdata[$rowid] as $tags) {
 			))->setHelp(($numrows == $r_id) ? 'Credentials' : NULL)
 			  ->setAttribute('aria-label', gettext('Credential set'))
 			  ->setWidth(3);
+			$group->add(new Form_Select(
+				'auth-' . $r_id,
+				'',
+				$pfb_auth,
+				array('none' => gettext('None'), 'basic' => gettext('Basic auth'), 'bearer' => gettext('Bearer token'))
+			))->setHelp(($numrows == $r_id) ? 'Authentication' : NULL)
+			  ->setAttribute('aria-label', gettext('Authentication'))
+			  ->setWidth(2);
 			foreach (array(
 			    array('basic_user', gettext('Basic user field'), $row['basic_user'] ?? '', 2),
 			    array('basic_password', gettext('Basic password field'), $row['basic_password'] ?? '', 2),
-			    array('headers', gettext('Headers'), is_string($pfb_headers) ? $pfb_headers : pfb_feed_headers_text($pfb_headers), 4)) as [$pfb_cell, $pfb_label, $pfb_value, $pfb_width]) {
+			    array('bearer', gettext('Token field'), $pfb_bearer, 2),
+			    array('headers', gettext('Headers'), $pfb_headers, 3)) as [$pfb_cell, $pfb_label, $pfb_value, $pfb_width]) {
 				$group->add(new Form_Input("{$pfb_cell}-{$r_id}", '', 'text', $pfb_value, array('placeholder' => $pfb_label, 'aria-label' => $pfb_label, 'autocomplete' => 'off')))
 				  ->setWidth($pfb_width);
 			}
@@ -1415,8 +1424,11 @@ $infotxt .= '<dt>Credentials:</dt>
 		<dd>The login, key or token a feed sends, kept in a set under <a href="' . PFB_CREDENTIALS_PAGE . '"><strong>Feeds &gt; Credentials</strong></a>. These columns show once a set exists.
 			<dl class="dl-horizontal">
 				<dt>Source:</dt><dd>Write <code>{field}</code> after the host where the value of that field goes, for example <code>https://example.com/list?key={token}</code></dd>
-				<dt>Basic user, password:</dt><dd>The names of the fields that hold an HTTP login, not the login itself</dd>
-				<dt>Headers:</dt><dd>Request headers, separated by a bar with a space on each side, for example <code>X-Api-Key: {token} | X-List: full</code></dd>
+				<dt>Authentication:</dt><dd>How the feed logs in. Enter the names of the fields that hold the login or the token, not the values themselves.
+					<strong>None</strong>: the key goes in <strong>Source</strong> or <strong>Headers</strong>.
+					<strong>Basic auth</strong>: a user and a password.
+					<strong>Bearer token</strong>: sent as <code>Authorization: Bearer</code>.</dd>
+				<dt>Headers:</dt><dd>Any other request headers, separated by a bar with a space on each side, for example <code>X-Api-Key: {token} | X-List: full</code></dd>
 			</dl>
 			Use an <code>https://</code> source: <code>http://</code> sends the values unencrypted.
 		</dd>
@@ -1875,17 +1887,24 @@ events.push(function() {
 });
 
 <?php if ($pfb_show_credentials) { ?>
-// Issue #4983: the Basic and header columns show only beside a selected credential set; without one they are empty
+// Issue #4983: the authentication and header columns show only beside a selected credential set, without one they are empty; each kind of
+// authentication shows its own fields
 events.push(function() {
 	function syncCredentials(select) {
-		var cells = $(select).closest('.form-group').find('[id^=basic_user-], [id^=basic_password-], [id^=headers-]');
+		var row = $(select).closest('.form-group');
+		var auth = row.find('[id^=auth-]');
+		var cells = row.find('[id^=basic_user-], [id^=basic_password-], [id^=bearer-], [id^=headers-]');
 		if (select.value === '') {
+			auth.val('none');
 			cells.val('');
 		}
-		cells.parent().toggle(select.value !== '');
+		auth.add(cells).parent().toggle(select.value !== '');
+		row.find('[id^=basic_]').parent().toggle(auth.val() === 'basic');
+		row.find('[id^=bearer-]').parent().toggle(auth.val() === 'bearer');
 	}
 	$('#sourcedefinitions [id^=credential-]').each(function() { syncCredentials(this); });
 	$('#sourcedefinitions').on('change', '[id^=credential-]', function() { syncCredentials(this); });
+	$('#sourcedefinitions').on('change', '[id^=auth-]', function() { syncCredentials($(this).closest('.form-group').find('[id^=credential-]')[0]); });
 	$('#addrow').click(function() {	// after pfSense's add_row, which cloned the last row's selection
 		var added = $('#sourcedefinitions .repeatable').last().find('[id^=credential-]').val('');
 		if (added.length) {
