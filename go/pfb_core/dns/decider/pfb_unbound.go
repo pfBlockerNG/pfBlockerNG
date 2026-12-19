@@ -458,14 +458,17 @@ func (m *pfbUnbound) safesearchCname(snap *snapshot, qNameOriginal string) (entr
 	return entry, true
 }
 
-// holdsSafeSearchAddr is whether the query is for an address of a name SafeSearch redirects to a target with a last good address, of
-// either family: a target known without one of this type is answered so, not with a SERVFAIL. qstate has had its first event.
+// holdsSafeSearchAddr is whether the query is for an address of a name SafeSearch redirects to a target with a last good address of that
+// type. An address of the other type alone does not say that the target has none of this one. qstate has had its first event.
 func (m *pfbUnbound) holdsSafeSearchAddr(qstate *moduleQstate) bool {
-	if qtype := qstate.qinfo.qtype; qtype != RR_TYPE_A && qtype != RR_TYPE_AAAA {
-		return false
+	entry, _ := m.safesearchCname(qstate.snap, pysem.Lower(getQNameQstate(qstate)))
+	switch qstate.qinfo.qtype {
+	case RR_TYPE_A:
+		return entry.v4 != ""
+	case RR_TYPE_AAAA:
+		return entry.v6 != ""
 	}
-	entry, found := m.safesearchCname(qstate.snap, pysem.Lower(getQNameQstate(qstate)))
-	return found && (entry.v4 != "" || entry.v6 != "")
+	return false
 }
 
 // ipNet is ipaddress.ip_network(text, strict=False): the network as a prefix, and for a host network (the prefix is

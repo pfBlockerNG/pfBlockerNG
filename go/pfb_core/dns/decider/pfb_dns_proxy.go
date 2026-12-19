@@ -7,7 +7,6 @@
 package decider
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
@@ -182,13 +181,14 @@ func (f *Frontend) operate(qstate *moduleQstate, event int) int {
 
 // ask is Unbound's reply to the client's query, or nil. A reply too short to have a DNS header (a zero-length TCP
 // frame) is no reply. Silence is logged at most once per SILENCE_LOG_INTERVAL, whatever Unbound answers in between: a
-// flood of queries it never answers would otherwise fill the unrotated log, and so would one that it answers a few of.
-func (f *Frontend) ask(fwd forward, wire []byte, question dnswire.Question) []byte {
+// flood of queries it never answers would otherwise fill the unrotated log, and so would one that it answers a few of. quiet
+// logs none: a query that gives up early does not know that Unbound is silent.
+func (f *Frontend) ask(fwd forward, wire []byte, question dnswire.Question, quiet bool) []byte {
 	reply := fwd(wire)
 	if len(reply) < 12 {
 		reply = nil
 	}
-	if reply == nil && f.due(&f.silence) {
+	if reply == nil && !quiet && f.due(&f.silence) {
 		logWarn(fmt.Sprintf("no reply from Unbound for %s %s", question.Name, dnswire.TypeStr(question.Qtype)))
 	}
 	return reply
@@ -239,7 +239,7 @@ func (f *Frontend) Resolve(wire []byte, clientIP string, fwd forward, transport,
 
 	question := query.Questions[0]
 	if f.module == nil {
-		reply := f.ask(fwd, wire, question)
+		reply := f.ask(fwd, wire, question, false)
 		if f.replyLog != nil {
 			f.logReply(query, clientIP, reply, transport, listenerIP, listenerInterface)
 		}
@@ -262,9 +262,9 @@ func (f *Frontend) Resolve(wire []byte, clientIP string, fwd forward, transport,
 	if state == MODULE_WAIT_MODULE {
 		held := f.module.holdsSafeSearchAddr(qstate)
 		if held {
-			fwd = patiently(fwd, safeSearchPatience)
+			fwd = patiently(fwd)
 		}
-		upstreamReply := f.ask(fwd, wire, question)
+		upstreamReply := f.ask(fwd, wire, question, held)
 		if upstreamReply == nil && held {
 			state = f.operate(qstate, MODULE_EVENT_MODDONE) // the module needs no answer to plant its CNAME
 		} else if upstreamReply == nil {
@@ -323,35 +323,32 @@ func chaseId() uint16 {
 
 // safeSearchPatience is how long a SafeSearch name whose target's last good address is held waits for upstream, its own question and the
 // chase together, before that address answers: the client response timer RFC 8767 section 5 suggests for stale answers, short of the
-// time clients give up after (issue #5031).
+// time clients give up after (issue #5031). The wait given up on counts neither for nor against the server's health: other queries do.
 const safeSearchPatience = 1800 * time.Millisecond
 
-// patiently is fwd with patience for all its calls together: one not answered by then gets no reply. Its fwd goes on alone until the
-// gateway gives the client's query up, which it does once the query is answered.
-func patiently(fwd forward, patience time.Duration) forward {
-	type outcome struct {
-		reply    []byte
-		panicked any
-	}
-	end := time.Now().Add(patience)
+// patiently is fwd with safeSearchPatience for all its calls together: one not answered by then gets no reply. Its fwd goes on until the
+// gateway ends it, which it does before the client's query is over (gateway.resolve).
+func patiently(fwd forward) forward {
+	end := time.Now().Add(safeSearchPatience)
 	return func(wire []byte) []byte {
 		left := time.Until(end)
 		if left <= 0 {
 			return nil
 		}
-		done := make(chan outcome, 1)
-		wire = bytes.Clone(wire) // the caller's buffer is its own again once this returns
+		var reply []byte
+		var panicked any
+		done := make(chan struct{})
 		go func() {
-			var o outcome
-			defer func() { o.panicked = recover(); done <- o }()
-			o.reply = fwd(wire)
+			defer close(done)
+			defer func() { panicked = recover() }()
+			reply = fwd(wire)
 		}()
 		select {
-		case o := <-done:
-			if o.panicked != nil {
-				panic(o.panicked) // for the gateway, which answers the query SERVFAIL
+		case <-done:
+			if panicked != nil {
+				panic(panicked) // for the gateway, which answers the query SERVFAIL
 			}
-			return o.reply
+			return reply
 		case <-time.After(left):
 			return nil
 		}
