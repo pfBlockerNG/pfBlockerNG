@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /** Off-box render coverage for alias values not seedable by the Tier-A fixture (#2039). */
@@ -27,18 +28,23 @@ final class CategoryFeedsAliasTruncationRenderTest extends TestCase
 		return substr($src, $start, $end - $start);
 	}
 
-	private static function renderCategoryAlias(string $alias): string
+	/** The Groups list's cell of $field ('aliasname' or 'description') for the stored group $row. */
+	private static function renderCategoryCell(string $field, array $row): string
 	{
 		$code = self::slice(
 			self::source('pfblockerng_category.php'),
-			"\t\t\t\t\t\t\$aliasname_raw = \$row['aliasname'];",
+			"\t\t\t\t\t\t\${$field}_raw = ",
 			"\n\t\t\t\t\t?>"
 		);
-		$row = array('aliasname' => $alias);
 
 		ob_start();
 		eval($code);
 		return (string) ob_get_clean();
+	}
+
+	private static function renderCategoryAlias(string $alias): string
+	{
+		return self::renderCategoryCell('aliasname', array('aliasname' => $alias));
 	}
 
 	private static function renderFeedsAlias(string $alias): string
@@ -99,6 +105,26 @@ final class CategoryFeedsAliasTruncationRenderTest extends TestCase
 			$html,
 			'Feeds alias rendered an ellipsis although mb_substr() removed no character'
 		);
+	}
+
+	/** Issues #4382 and #4699: config.xml may hold a group without the key; its cell is empty and logs nothing. */
+	#[TestWith(array('aliasname'))]
+	#[TestWith(array('description'))]
+	public function testCategoryCellOfAGroupWithoutTheFieldIsEmptyAndLogsNothing(string $field): void
+	{
+		$logged = array();
+		set_error_handler(static function (int $level, string $message) use (&$logged): bool {
+			$logged[] = $message;
+			return true;
+		});
+		try {
+			$html = self::renderCategoryCell($field, array('action' => 'Disabled'));
+		} finally {
+			restore_error_handler();
+		}
+
+		$this->assertSame('', $html);
+		$this->assertSame(array(), $logged);
 	}
 
 	#[DataProvider('hostileAliasProvider')]

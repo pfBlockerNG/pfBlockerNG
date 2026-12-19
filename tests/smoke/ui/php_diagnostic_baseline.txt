@@ -32,7 +32,6 @@
 /usr/local/www/pfblockerng/pfblockerng_Top_Spammers.php|Warning|Undefined variable $input_errors
 /usr/local/www/pfblockerng/pfblockerng_alerts.php|Deprecated|explode(): Passing null to parameter #2 ($string) of type string is deprecated
 /usr/local/www/pfblockerng/pfblockerng_blacklist.php|Deprecated|explode(): Passing null to parameter #2 ($string) of type string is deprecated
-/usr/local/www/pfblockerng/pfblockerng_category_edit.php|Deprecated|str_replace(): Passing null to parameter #3 ($subject) of type array|string is deprecated
 /usr/local/www/pfblockerng/pfblockerng_dnsbl.php|Deprecated|base64_decode(): Passing null to parameter #1 ($string) of type string is deprecated
 /usr/local/www/pfblockerng/pfblockerng_dnsbl.php|Deprecated|explode(): Passing null to parameter #2 ($string) of type string is deprecated
 /usr/local/www/pfblockerng/pfblockerng_ip.php|Deprecated|base64_decode(): Passing null to parameter #1 ($string) of type string is deprecated
