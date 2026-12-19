@@ -295,6 +295,9 @@ func TestDoQConnectionsOverTheCapAreRefusedBeforeTheHandshake(t *testing.T) {
 	}
 	conns[3].query(doqQuery(t, "inside.example.")) // a connection inside the cap is untouched
 
+	// a refused client may have sent its first packet again: the gateway reads that before this client's, which never holds a slot, so
+	// it cannot take the slot freed next
+	requireDoQRefusedBeforeTheHandshake(t, addr, m, clientDenied)
 	_ = conns[7].conn.CloseWithError(0, "")
 	eventually(t, "the closed connection's slot to be freed", func() bool { return r.g.doqConns.n.Load() == maxDoQConns-1 })
 	dialDoQ(t, addr, m, "").query(doqQuery(t, "after.example."))
