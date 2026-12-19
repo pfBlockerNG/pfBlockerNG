@@ -9250,7 +9250,7 @@ function pfb_psl_rule_name(string $name): ?string
 {
 	$name = rtrim($name, '.');
 	if (preg_match('/[^\x00-\x7F]/', $name)) {
-		$name = idn_to_ascii($name, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+		$name = pfb_idn_to_ascii($name, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 		if ($name === FALSE || $name === '') {
 			return NULL;
 		}
@@ -9407,7 +9407,7 @@ function pfb_alerts_cname_target(string $presented): array
 		return array('name' => NULL, 'shown' => $shown);
 	}
 	if (preg_match('/[^\x00-\x7F]/', $name)) {
-		$ascii = idn_to_ascii($name, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+		$ascii = pfb_idn_to_ascii($name, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 		if (is_string($ascii) && $ascii !== '') {
 			// The conversion maps a fullwidth '.', '<', '&', '"', '#' or '=' to ASCII: such a name is not one.
 			if (substr_count($ascii, '.') !== count($labels) - 1 || preg_match('/^[A-Za-z0-9_.\-]+$/', $ascii) !== 1) {
