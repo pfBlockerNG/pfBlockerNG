@@ -10,11 +10,15 @@ import (
 // RegexFeedRefusal is a deny feed whose regex rules the build serves none of: its staged list holds more than
 // regexrules.REGEX_FEED_MAX_RULES of them, or more than regexrules.REGEX_FEED_MAX_INSTS instructions in all. Rules
 // counts every regex row; Insts the served rules among the first REGEX_FEED_MAX_RULES, as the parse stage counts a
-// download.
+// download. Custom is set for a Custom_List.
 type RegexFeedRefusal struct {
 	Feed         string
 	Rules, Insts int
+	Custom       bool
 }
+
+// measureFeedRegex is regexrules.Measure; a test counts its calls.
+var measureFeedRegex = regexrules.Measure
 
 // regexFeedLoad counts the regex rows of one feed's rows as the parse stage counts a download.
 func regexFeedLoad(rows []string) (rules, insts int) {
@@ -26,44 +30,62 @@ func regexFeedLoad(rows []string) (rules, insts int) {
 		if rules++; rules > regexrules.REGEX_FEED_MAX_RULES {
 			continue
 		}
-		if p, err := regexrules.Measure(pattern, false); err == nil {
+		if p, err := measureFeedRegex(pattern, false); err == nil {
 			insts += p.Insts
 		}
 	}
 	return rules, insts
 }
 
-// RegexCapRefusals is each deny feed of set over a per-feed regex cap, in the set's order. The parse stage refuses such
-// a download, but a staged list can still hold one: a list staged before the caps, or while the feed permitted, kept
-// since because its download is unchanged or was refused. A permit feed is exempt, as at parse.
-func RegexCapRefusals(set dnsbl.Set) []RegexFeedRefusal {
+// capRegexFeeds is set with the regex rows of each deny feed over a per-feed regex cap left out, its other rows kept,
+// and those feeds, in the set's order. The build reads one body per feed name, the last feed's rows: a name with a deny
+// feed is judged on that body once, and every feed of the name loses the body's regex rows. The parse stage refuses
+// such a download, but a staged list can still hold one: staged before the caps, or while the feed permitted, kept since
+// because its download is unchanged or was refused. A permit feed alone is exempt, as at parse. set's own rows are not
+// changed.
+func capRegexFeeds(set dnsbl.Set) (dnsbl.Set, []RegexFeedRefusal) {
+	last := map[string]int{}
+	for i, f := range set.Feeds {
+		last[f.Name] = i
+	}
 	var refused []RegexFeedRefusal
+	over := map[string]bool{}
+	judged := map[string]bool{}
 	for _, f := range set.Feeds {
-		if f.Mode == "permit" {
+		if f.Mode == "permit" || judged[f.Name] {
 			continue
 		}
-		rules, insts := regexFeedLoad(f.Rows)
+		judged[f.Name] = true
+		body := set.Feeds[last[f.Name]]
+		rules, insts := regexFeedLoad(body.Rows)
 		if rules > regexrules.REGEX_FEED_MAX_RULES || insts > regexrules.REGEX_FEED_MAX_INSTS {
-			refused = append(refused, RegexFeedRefusal{Feed: f.Name, Rules: rules, Insts: insts})
+			over[f.Name] = true
+			refused = append(refused, RegexFeedRefusal{Feed: f.Name, Rules: rules, Insts: insts,
+				Custom: body.Provenance == "user"})
 		}
 	}
-	return refused
-}
-
-// capRegexFeeds is set with the regex rows of each feed RegexCapRefusals names left out, its other rows kept: what the
-// build serves and the RAM gate charges. set's own rows are not changed.
-func capRegexFeeds(set dnsbl.Set) dnsbl.Set {
-	refused := RegexCapRefusals(set)
 	if len(refused) == 0 {
-		return set
+		return set, nil
 	}
 	feeds := slices.Clone(set.Feeds)
 	for i, f := range feeds {
-		if f.Mode == "permit" || !slices.ContainsFunc(refused, func(r RegexFeedRefusal) bool { return r.Feed == f.Name }) {
-			continue
+		if over[f.Name] {
+			feeds[i].Rows = slices.DeleteFunc(slices.Clone(f.Rows), IsRegexRule)
 		}
-		feeds[i].Rows = slices.DeleteFunc(slices.Clone(f.Rows), IsRegexRule)
 	}
 	set.Feeds = feeds
-	return set
+	return set, refused
+}
+
+// RegexCapRefusals is each deny feed of set over a per-feed regex cap, named once, in the set's order (capRegexFeeds).
+func RegexCapRefusals(set dnsbl.Set) []RegexFeedRefusal {
+	_, refused := capRegexFeeds(set)
+	return refused
+}
+
+// RegexFeedReport is RegexCapRefusals and HeavyRegexFeeds of set in one pass of the feed caps: the heavy feeds are
+// judged on what the build serves.
+func RegexFeedReport(set dnsbl.Set, regexCap bool) ([]RegexFeedRefusal, []RegexFeedLoad) {
+	capped, refused := capRegexFeeds(set)
+	return refused, heavyRegexFeeds(capped, regexCap)
 }

@@ -76,11 +76,10 @@ func RegexRulePattern(row string) (string, bool) {
 	return r.keyOrPattern, true
 }
 
-// feedRegexRules is every feed regex rule build() compiles from set, in its order: the regex rows of each deny feed's body
-// (the last rows of its name), but none of a feed over a per-feed regex cap, pruned by the feeds' $badfilter rules, that no
-// domain can stand for.
+// feedRegexRules is every feed regex rule build() compiles from set, a set capRegexFeeds has capped, in its order: the
+// regex rows of each deny feed's body (the last rows of its name), pruned by the feeds' $badfilter rules, that no domain
+// can stand for.
 func feedRegexRules(set dnsbl.Set) []rule {
-	set = capRegexFeeds(set)
 	bodies := map[string][]string{}
 	for _, f := range set.Feeds {
 		bodies[f.Name] = f.Rows
@@ -115,6 +114,12 @@ type RegexFeedLoad struct {
 // than regexrules.REGEX_FEED_WARN_INSTS instructions, in the order the build first compiles a rule of it (an unnamed feed
 // is "DNSBL"). Every one of those rules is still served; the caller warns of the cost.
 func HeavyRegexFeeds(set dnsbl.Set, regexCap bool) []RegexFeedLoad {
+	capped, _ := capRegexFeeds(set)
+	return heavyRegexFeeds(capped, regexCap)
+}
+
+// heavyRegexFeeds is HeavyRegexFeeds of a set capRegexFeeds has capped.
+func heavyRegexFeeds(set dnsbl.Set, regexCap bool) []RegexFeedLoad {
 	var loads []RegexFeedLoad
 	at := map[string]int{}
 	for _, r := range feedRegexRules(set) {

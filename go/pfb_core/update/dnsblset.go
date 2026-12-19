@@ -195,17 +195,16 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		}
 		out.Issues = append(publishIssues(feeds, refused, invalid, res.Dropped, ssRefused), unreadable...)
 		// A deny feed whose staged list is over a per-feed regex cap (staged before the caps, or while the feed permitted)
-		// serves none of its regex rules: the build leaves them out, and the admin is told why.
-		for _, over := range decider.RegexCapRefusals(res.Set) {
-			message := fmt.Sprintf("its list holds %d regex rules of %d instructions, over the cap of %d rules or the ceiling "+
-				"of %d instructions per feed: none of its regex rules is served until its download is within them", over.Rules,
-				over.Insts, regexrules.REGEX_FEED_MAX_RULES, regexrules.REGEX_FEED_MAX_INSTS)
+		// serves none of its regex rules: the build leaves them out, and the admin is told why. Every query walks every
+		// regex rule served: a feed of very many is served whole, and the admin is told its cost.
+		refusedRegex, heavy := decider.RegexFeedReport(res.Set, settingBool(in.Settings["dns"], "regexCap"))
+		for _, over := range refusedRegex {
+			message := regexCapMessage(over)
 			fmt.Fprintf(cmp.Or(s.Log, io.Discard), "\n[ DNSBL ] %s: %s\n", over.Feed, message)
 			out.Issues = append(out.Issues, apply.Issue{Resource: "feed/dnsbl:" + over.Feed, Stage: "apply",
 				Code: "regex_cap_exceeded", Message: message})
 		}
-		// Every query walks every regex rule served: a feed of very many is served whole, and the admin is told its cost.
-		for _, load := range decider.HeavyRegexFeeds(res.Set, settingBool(in.Settings["dns"], "regexCap")) {
+		for _, load := range heavy {
 			message := fmt.Sprintf("%d regex rules of %d instructions are served; over %d rules or %d instructions, every DNS "+
 				"lookup that reaches them slows: all are still served", load.Rules, load.Insts, regexrules.REGEX_FEED_WARN_RULES,
 				regexrules.REGEX_FEED_WARN_INSTS)
@@ -572,4 +571,19 @@ func settingItems(v any, key string) []string {
 		out = append(out, settingText(item, key))
 	}
 	return out
+}
+
+// regexCapMessage is the issue of a deny feed the build serves no regex rule of, over a per-feed regex cap: what holds
+// the rules, and the cap it is over (the rule count, which counts every rule, when that is over).
+func regexCapMessage(over decider.RegexFeedRefusal) string {
+	list := "its download"
+	if over.Custom {
+		list = "the custom list"
+	}
+	if over.Rules > regexrules.REGEX_FEED_MAX_RULES {
+		return fmt.Sprintf("its staged list holds %d regex rules, over the cap of %d per feed: none of its regex rules is "+
+			"served until %s is within the caps", over.Rules, regexrules.REGEX_FEED_MAX_RULES, list)
+	}
+	return fmt.Sprintf("its staged list holds regex rules of %d instructions in all, over the ceiling of %d per feed: none "+
+		"of its regex rules is served until %s is within the caps", over.Insts, regexrules.REGEX_FEED_MAX_INSTS, list)
 }
