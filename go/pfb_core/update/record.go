@@ -17,7 +17,8 @@ type Record struct {
 	Open      []OpenFailure `json:"openFailures,omitempty"` // what the applies inside the window left failed
 }
 
-// OpenFailure is one open failure, under the labels pfSense's status ledger gives it (pfb_outpost_issues()).
+// OpenFailure is one open failure, under the labels pfSense's status ledger gives it (pfb_outpost_issues()), but for a DNSBL group's
+// custom list: that ledger files it under ip, whose Updates never build it.
 type OpenFailure struct {
 	Facility string `json:"facility"` // ip or dnsbl
 	Item     string `json:"item"`
@@ -27,7 +28,7 @@ type OpenFailure struct {
 // openFailure is the entry of an issue of resource at stage: an open apply entry is a table's, so Core's own is at core.
 func openFailure(resource, stage string) OpenFailure {
 	f := OpenFailure{"ip", resource, stage}
-	for _, prefix := range []string{"dnsbl/", "feed/dnsbl:", "feed/blacklist:"} {
+	for _, prefix := range []string{"dnsbl/", "feed/dnsbl:", "feed/custom:dnsbl:", "feed/blacklist:"} {
 		if strings.HasPrefix(resource, prefix) {
 			f.Facility = "dnsbl"
 		}

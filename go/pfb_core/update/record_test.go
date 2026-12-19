@@ -169,7 +169,7 @@ func TestTheRecordHoldsTheFailuresTheLastApplyLeftOpen(t *testing.T) {
 func TestAnUpdateOfOneScopeKeepsTheFailuresOfTheOther(t *testing.T) {
 	ip := []OpenFailure{{"ip", "geoip", "parse"}, {"ip", "ip-set/Abuse/ipv4", "download"}, {"ip", "pfB_Abuse_v4", "apply"},
 		{"ip", "pfB_DNSBLIP_vip_v4", "apply"}} // the last one is a group's of the user
-	dnsbl := []OpenFailure{{"dnsbl", "feed/dnsbl:D", "download"}}
+	dnsbl := []OpenFailure{openFailure("feed/custom:dnsbl:Ads", "parse"), {"dnsbl", "feed/dnsbl:D", "download"}}
 	dnsblip := []OpenFailure{{"ip", "ip-set/DNSBLIP/ipv4", "core"}, {"ip", "pfB_DNSBLIP_v6", "apply"}}
 	for scope, want := range map[string][]OpenFailure{"ip": dnsbl, "dnsbl": ip, "both": nil} {
 		t.Run(scope, func(t *testing.T) {
@@ -302,11 +302,12 @@ func TestTheStartKeepsNoCountsOfAnEarlierDay(t *testing.T) {
 	}
 }
 
-// The facility and the stage of an issue are those pfb_outpost_issues() files it under.
+// The facility and the stage of an issue are those pfb_outpost_issues() files it under, but for a DNSBL group's custom list, which it
+// files under ip.
 func TestAnIssuesLabelsAreThoseOfPfSensesLedger(t *testing.T) {
 	t.Parallel()
 	for resource, want := range map[string]string{"dnsbl/snapshot": "dnsbl", "feed/dnsbl:Ads": "dnsbl", "feed/blacklist:ut1:ads": "dnsbl",
-		"feed/ipv4:A_v4": "ip", "ip-set/Abuse/ipv4": "ip", "geoip": "ip"} {
+		"feed/custom:dnsbl:Ads": "dnsbl", "feed/ipv4:A_v4": "ip", "ip-set/Abuse/ipv4": "ip", "geoip": "ip"} {
 		if got := openFailure(resource, "apply"); got != (OpenFailure{want, resource, "core"}) {
 			t.Errorf("%s at apply: %+v, want facility %s and stage core", resource, got, want)
 		}
