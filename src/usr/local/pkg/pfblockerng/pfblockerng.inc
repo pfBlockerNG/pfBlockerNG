@@ -1345,8 +1345,8 @@ function pfb_archive_member_names(string $file, string $canonical_type): ?array 
 // name over 1024 bytes (PATH_MAX) -- names above the filesystem limits cannot extract
 // anyway, so the caps reject nothing legitimate. Known limit: the check is NAME-only,
 // so it never sees a link member. libarchive refuses to write through a link only
-// within one extraction; in the GeoIP arms a link member itself is stopped by the
-// staged publication, which refuses links. Pure: no I/O.
+// within one extraction; in the GeoIP and Blacklist arms a link member itself is
+// stopped by the staged publication, which refuses links. Pure: no I/O.
 function pfb_archive_unsafe_member(?array $names): ?string {
 	if ($names === NULL) {
 		return 'unlistable-archive';
@@ -8550,6 +8550,10 @@ function pfb_download_initial_retval(): int {
 /**
  * After a Blacklist tar extract, keep only staged category files.
  * glob('*domains') matches directories; an empty file list must not publish.
+ * The archive is third-party, so the staged tree must hold plain files only: a link
+ * or any other entry refuses the publication, as in the GeoIP share, and the log
+ * names it. A tree with no category file at all fails first, without a name: the walk
+ * runs once there is something to publish.
  */
 function pfb_blacklist_tar_finalize_staged(string $staged, string $filename, int $retval): int {
 	if (!pfb_download_extraction_succeeded($retval)) {
@@ -8562,6 +8566,12 @@ function pfb_blacklist_tar_finalize_staged(string $staged, string $filename, int
 	}
 	$list = array_values(array_filter($list, 'is_file'));
 	if (empty($list)) {
+		return pfb_download_initial_retval();
+	}
+	$refused = pfb_staged_tree_refused_member($staged, TRUE);
+	if ($refused !== NULL) {
+		// Quoted as named, control bytes masked: the name comes from the archive.
+		pfb_logger("\n[pfb_download] blacklist publication refused member '" . preg_replace('/[\x00-\x1F\x7F]|\xC2[\x80-\x9F]/', '?', $refused) . "'", 2);
 		return pfb_download_initial_retval();
 	}
 	foreach ($list as $verify) {
@@ -8864,6 +8874,29 @@ function pfb_stage_publish_dir_merge(string $target, callable $extract, bool $fi
 }
 
 /**
+ * The first entry of a staged tree that may not be published, as a path relative to
+ * $staged, or NULL when the tree holds only plain files (and, unless $files_only,
+ * plain directories). A link is refused whatever it points at, and so is a pipe, a
+ * socket or a device. A tree that cannot be walked reports itself, so an unreadable
+ * stage refuses the publication instead of passing it.
+ */
+function pfb_staged_tree_refused_member(string $staged, bool $files_only = FALSE): ?string {
+	try {
+		$walk = new RecursiveIteratorIterator(
+			new RecursiveDirectoryIterator($staged, FilesystemIterator::SKIP_DOTS),
+			RecursiveIteratorIterator::SELF_FIRST);
+		foreach ($walk as $member) {
+			if ($member->isLink() || (!$member->isFile() && !$member->isDir()) || ($files_only && $member->isDir())) {
+				return $walk->getSubPathName();
+			}
+		}
+	} catch (UnexpectedValueException) {
+		return '<unreadable>';
+	}
+	return NULL;
+}
+
+/**
  * Move every top-level entry of $staged over its live counterpart in $target.
  * rename() replaces a file atomically, so no reader can observe a half-written
  * member; a directory on either side cannot be replaced that way, so the whole
@@ -8880,22 +8913,14 @@ function pfb_stage_publish_dir_merge_swap(string $staged, string $target, bool $
 	// Only plain files and directories are published: a link or special file in
 	// the staged tree refuses the whole publication before anything moves. With
 	// $files_only (the GeoIP arms) a directory member is refused too.
-	try {
-		foreach (new RecursiveIteratorIterator(
-			new RecursiveDirectoryIterator($staged, FilesystemIterator::SKIP_DOTS),
-			RecursiveIteratorIterator::SELF_FIRST) as $member) {
-			if ($member->isLink() || (!$member->isFile() && !$member->isDir()) || ($files_only && $member->isDir())) {
-				return FALSE;
-			}
-		}
-	} catch (UnexpectedValueException) {
+	if (pfb_staged_tree_refused_member($staged, $files_only) !== NULL) {
 		return FALSE;
 	}
 	foreach ($entries as $entry) {
 		// With $names, a top-level entry under any other name refuses the publication.
 		if ($names !== NULL && !in_array($entry, $names, TRUE)) {
 			// Quoted as named, control bytes masked: trimming could make it read as a listed name.
-			pfb_logger("\n[pfb_download] publication refused member '" . preg_replace('/[\x00-\x1F\x7F]/', '?', $entry) . "'", 2);
+			pfb_logger("\n[pfb_download] publication refused member '" . preg_replace('/[\x00-\x1F\x7F]|\xC2[\x80-\x9F]/', '?', $entry) . "'", 2);
 			return FALSE;
 		}
 		$live = "{$target}/{$entry}";
@@ -23386,7 +23411,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					}
 
 					// Extract Blacklist categories from sub-folders into a single folder structure
-					$cmd = "--include='*domains' -s',.*/\\(.*\\)/\\(.*\\)/domains,{$filename}_\\1_\\2,' -s',.*/\\(.*\\)/domains,{$filename}_\\1,'";
+					$cmd = "--include='*/domains' -s',.*/\\(.*\\)/\\(.*\\)/domains,{$filename}_\\1_\\2,' -s',.*/\\(.*\\)/domains,{$filename}_\\1,'";
 					// issue #2172: the extraction runs in a staging directory and is swapped
 					// into place only once tar reports success, so a failed extraction leaves
 					// the category contents already in service untouched.
@@ -23396,7 +23421,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 						exec(pfb_extract_cmd("{$tar_bin} -xf " . escapeshellarg("{$file_dwn}") . " " . PFB_TAR_EXTRACT_FLAGS . " {$cmd} -C " . escapeshellarg("{$staged}/") . " >/dev/null 2>&1"), $output, $retval);
 						return pfb_blacklist_tar_finalize_staged($staged, $filename, $retval);
 					})) {
-						pfb_logger("\n[pfb_download] blacklist extraction failed (tar exit {$retval})" . pfb_extract_cap_note($retval), 2);
+						pfb_logger("\n[pfb_download] blacklist " . pfb_stage_publish_failure_note($retval), 2);
 						return PfbDownloadResult::failure();
 					}
 
@@ -23951,14 +23976,14 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 						unlink_if_exists($file_dwn);
 						return PfbDownloadResult::failure();
 					}
-					$cmd = "--include='*domains' -s',.*/\\(.*\\)/\\(.*\\)/domains,{$filename}_\\1_\\2,' -s',.*/\\(.*\\)/domains,{$filename}_\\1,'";
+					$cmd = "--include='*/domains' -s',.*/\\(.*\\)/\\(.*\\)/domains,{$filename}_\\1_\\2,' -s',.*/\\(.*\\)/domains,{$filename}_\\1,'";
 					$retval = pfb_download_initial_retval();
 					if (!pfb_stage_publish_dir("{$pfb['dbdir']}/{$filename}",
 					    static function (string $staged) use ($file_dwn, $filename, $cmd, $tar_bin, &$output, &$retval): int {
 						exec(pfb_extract_cmd("{$tar_bin} -xf " . escapeshellarg("{$file_dwn}") . " " . PFB_TAR_EXTRACT_FLAGS . " {$cmd} -C " . escapeshellarg("{$staged}/") . " >/dev/null 2>&1"), $output, $retval);
 						return pfb_blacklist_tar_finalize_staged($staged, $filename, $retval);
 					})) {
-						pfb_logger("\n[pfb_download] blacklist extraction failed (tar exit {$retval})" . pfb_extract_cap_note($retval), 2);
+						pfb_logger("\n[pfb_download] blacklist " . pfb_stage_publish_failure_note($retval), 2);
 						return PfbDownloadResult::failure();
 					}
 					return pfb_blacklist_tar_mark_updated($file_dwn, $filename);
