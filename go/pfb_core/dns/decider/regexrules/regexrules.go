@@ -195,7 +195,7 @@ func classEscapes(pattern string) int {
 // rangeWidth is the runes the case-insensitive parse of pattern walks one by one: in each character class, the part of each
 // range and single rune inside the fold span (none for a range that holds the whole span, which RE2 keeps as it is), and the
 // runes of each Perl or POSIX class, in a class or not; outside a class, each literal rune that has a case fold, written,
-// escaped or quoted by \Q...\E (RE2 merges an alternation of single runes into a class it folds rune by rune). A Unicode
+// escaped or quoted by \Q...\E, counted twice (literalWidth). A Unicode
 // class escape is bounded by REGEX_MAX_CLASS_ESCAPES. A pattern RE2 refuses is counted up to where it reads wrong; the parse
 // refuses it.
 func rangeWidth(pattern string) int {
@@ -246,10 +246,12 @@ func rangeWidth(pattern string) int {
 	return n
 }
 
-// literalWidth is the runes RE2 walks to case-fold a literal rune r: one when its case folds to another rune.
+// literalWidth is what RE2's parse of a literal rune r counts toward REGEX_MAX_RANGE_WIDTH: two when its case folds to
+// another rune, as folding a literal (merged into a class when it is an alternation of single runes) costs about twice a
+// range's rune, and none otherwise.
 func literalWidth(r rune) int {
 	if unicode.SimpleFold(r) != r {
-		return 1
+		return 2
 	}
 	return 0
 }
