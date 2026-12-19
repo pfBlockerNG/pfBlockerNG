@@ -843,8 +843,8 @@ DNSBL is reloaded and every 15 minutes. It keeps the addresses in memory, outsid
 `safesearch-addresses.json` in Core's state directory when one changes, so the next Core starts with them. A target that gives
 no usable address keeps both; one that gives only one family, and answers that it has none of the other, loses the other. While
 the target's address of the type asked for is held, the name's own question and the chase wait for upstream 1.8 s together, the client response
-timer RFC 8767 suggests, and then the held address answers (issue #5031). Every other query waits as long as before, and is a SERVFAIL when upstream
-stays silent. A wait given up on does not count towards a server's health or the fallback from Unbound: other queries, and the refresh, do. On pfSense that directory is `/usr/local/etc/pfb_core`, which no RAM disk covers, so the file
+timer RFC 8767 suggests, and then the held address answers (issue #5031). Every other query waits as long as before: a SERVFAIL when upstream
+stays silent about the name itself, the redirect without an address when it is silent about the target alone. A wait given up on does not count towards a server's health or the fallback from Unbound: other queries, and the refresh, do. On pfSense that directory is `/usr/local/etc/pfb_core`, which no RAM disk covers, so the file
 needs no place in the RAM-disk archives. Pinned by `go/pfb_core/dns/safesearch_test.go`, `go/pfb_core/dns_host_safesearch_test.go` and
 `go/pfb_core/dns/decider/pfb_dns_proxy_chase_silent_test.go`.
 
