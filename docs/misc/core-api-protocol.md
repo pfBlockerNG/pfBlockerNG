@@ -2256,7 +2256,9 @@ systemd keeps in its journal. pfSense starts Core with `--log-dir`, and nothing 
 
   What stays visible: the host; the names of credential sets and their fields; the feed's own name, where a part of its URL is the same; a shorter part of a path or a query that stands
   alone, such as `domain` of `?types=domain`; a file name with a dot that stands alone; and a secret under six bytes, but in its Basic
-  authorization. They are also ordinary words, which Core's other lines hold.
+  authorization. They are also ordinary words, which Core's other lines hold. A secret that a server or a script sends back changed is visible
+  too: cut over two lines, in another letter case, or encoded in another way, such as a part of a URL alone with its percent-encoding in
+  lower case.
 - **What stays a file.** `update.log`, the transcript of one Update, with its limits, and `maxmind_ver`, which is in `--geoip-dir`, beside the CSVs it
   describes, and which no type of the log methods serves there.
 - **An Update waits for the output**, as any service does: while nothing reads it, the Update stands still.
