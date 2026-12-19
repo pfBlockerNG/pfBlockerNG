@@ -729,7 +729,7 @@ func feedFor(kind string, group, row, credentialSets map[string]any) feedstage.F
 		}
 		f.Request, f.Missing = &request, missing
 	} else {
-		f.Username, f.Password = credentials(text(row, "credentials"))
+		f.Username, f.Password = Credentials(text(row, "credentials"))
 	}
 	if addr, err := netip.ParseAddr(text(group, "bindAddress")); err == nil {
 		f.BindAddress = addr
@@ -769,8 +769,8 @@ func setValues(sets map[string]any, id string) (values map[string]string, found 
 	return values, found
 }
 
-// credentials splits a URL's userinfo as cURL reads it: percent-decoded, the password after the first colon.
-func credentials(userinfo string) (string, string) {
+// Credentials splits a URL's userinfo as cURL reads it: percent-decoded, the password after the first colon.
+func Credentials(userinfo string) (string, string) {
 	if userinfo == "" {
 		return "", ""
 	}

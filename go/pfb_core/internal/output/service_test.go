@@ -69,16 +69,16 @@ func TestAStreamBoundsALineThatDoesNotEnd(t *testing.T) {
 	}
 }
 
-// A hidden text is gone before the line is cut and escaped, the longest first, and an empty one hides nothing.
+// A hidden text is gone before the line is cut and escaped, the longest first.
 func TestHiddenTextsAreRedacted(t *testing.T) {
 	var out bytes.Buffer
 	s := NewService(&out)
-	s.Hide([]string{"", "secret", "secret-long", "tab\tbed"})
+	s.Hide(map[string]string{"secret": "[redacted]", "secret-long": "[redacted]", "tab\tbed": "tab[redacted]"})
 	w := s.Stream("update", nil)
 	io.WriteString(w, "a sec")
 	io.WriteString(w, "ret-long b secret c tab\tbed\n")
 	io.WriteString(s.Entries("extras", true), strings.Repeat("a", lineMax-3)+"secret")
-	want := "update: a [redacted] b [redacted] c [redacted]\n<3>extras: " + strings.Repeat("a", lineMax-3) + "[re…\n"
+	want := "update: a [redacted] b [redacted] c tab[redacted]\n<3>extras: " + strings.Repeat("a", lineMax-3) + "[re…\n"
 	if out.String() != want {
 		t.Errorf("%q", strings.ReplaceAll(out.String(), strings.Repeat("a", lineMax-3), "a..."))
 	}

@@ -3,6 +3,7 @@ package output
 import (
 	"bytes"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -41,13 +42,12 @@ type Service struct {
 
 func NewService(w io.Writer) *Service { return &Service{w: w, hide: strings.NewReplacer()} }
 
-// Hide has every later line show [redacted] for each of secrets.
-func (s *Service) Hide(secrets []string) {
-	secrets = slices.DeleteFunc(slices.Clone(secrets), func(secret string) bool { return secret == "" })
-	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) }) // at one place the Replacer takes the first that matches
+// Hide has every later line show, for each text secrets names, what stands for it there.
+func (s *Service) Hide(secrets map[string]string) {
+	longestFirst := slices.SortedFunc(maps.Keys(secrets), func(a, b string) int { return len(b) - len(a) }) // the Replacer takes the first that matches
 	var pairs []string
-	for _, secret := range secrets {
-		pairs = append(pairs, secret, "[redacted]")
+	for _, secret := range longestFirst {
+		pairs = append(pairs, secret, secrets[secret])
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

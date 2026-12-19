@@ -1,18 +1,22 @@
 package update
 
 import (
+	"encoding/base64"
 	"net/url"
 	"slices"
 	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
 
-// secrets is what no line of Core's output may hold (#5010): each secret of the settings, the user it goes with, and what
-// urlSecrets finds in the URL of each feed and Blacklist provider.
-func secrets(st *settings.Store) []string {
-	var found []string
+const redacted = "[redacted]"
+
+// secrets is what no line of Core's output may hold (#5010), with what stands for it: each secret of the settings, the user it goes
+// with, and what urlSecrets finds in the URL of each feed and Blacklist provider.
+func secrets(st *settings.Store) map[string]string {
+	found := map[string]string{}
 	var walk func(fields []settings.Field, values map[string]any)
 	walk = func(fields []settings.Field, values map[string]any) {
 		user := str(values, "username") + str(values, "proxyUser") + str(values, "maxmindAccount") // a projection has one of them
@@ -23,15 +27,16 @@ func secrets(st *settings.Store) []string {
 				for _, item := range rows(values[f.Name]) {
 					walk(f.Items, item)
 				}
-			case f.Secret && value != "":
-				found = append(found, feedfetch.SecretForms(user, value)...)
-				found = append(found, feedfetch.SecretForms("", user)...)
-				if f.Name == "credentials" { // user:password, of a feed
-					found = append(found, urlSecrets("http://"+value+"@h")...)
-				}
+			case f.Name == "credentials": // of a feed: as stored, and as sent
+				hide(found, value)
+				user, password, _ := strings.Cut(value, ":")
+				hideLogin(found, user, password)
+				user, password = worklist.Credentials(value)
+				hideLogin(found, user, password)
+			case f.Secret:
+				hideLogin(found, user, value)
 			case f.Name == "url" || f.Name == "feed":
-				// a feed may be named for a part of its URL, and its name tells what a line is about
-				found = append(found, slices.DeleteFunc(urlSecrets(value), func(s string) bool { return s == str(values, "header") })...)
+				urlSecrets(found, value, str(values, "header"))
 			}
 		}
 	}
@@ -43,26 +48,55 @@ func secrets(st *settings.Store) []string {
 	return found
 }
 
-// urlSecrets is where a list service puts its key in a URL: the user, the password, the query and its values, and the path, whole and
-// each folder or file of it that looks like a key (eight bytes or more with a digit and no dot).
-func urlSecrets(raw string) []string {
+func hide(found map[string]string, texts ...string) {
+	for _, text := range texts {
+		for _, form := range feedfetch.SecretForms("", text) {
+			found[form] = redacted
+		}
+	}
+}
+
+// hideLogin hides a user, a password and the Basic authorization they make, which a user alone makes too: it may be a token.
+func hideLogin(found map[string]string, user, password string) {
+	hide(found, user, password)
+	if auth := base64.StdEncoding.EncodeToString([]byte(user + ":" + password)); len(auth) >= 8 && user+password != "" {
+		found[auth] = redacted
+	}
+}
+
+// urlSecrets hides where a list service puts its key in the URL of the feed name: the user, the password, the query, the path after
+// its host, and, where they can be a key, a value of the query, the path alone and each folder or file of it (eight bytes or more with
+// a digit and no dot). name itself stays: it tells what a line is about.
+func urlSecrets(found map[string]string, raw, name string) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return nil
+		return
 	}
 	password, _ := u.User.Password()
-	found := append(feedfetch.SecretForms(u.User.Username(), password), feedfetch.SecretForms("", u.User.Username())...)
-	texts := []string{u.Path, u.EscapedPath(), u.RawQuery}
+	hideLogin(found, u.User.Username(), password)
+	texts := []string{u.Path, u.EscapedPath()}
+	for _, path := range texts {
+		if len(path) > 1 {
+			found[u.Host+path] = u.Host + redacted
+		}
+	}
 	for _, values := range u.Query() {
 		texts = append(texts, values...)
 	}
-	for _, name := range strings.Split(u.Path, "/") {
-		if len(name) >= 8 && strings.ContainsAny(name, "0123456789") && !strings.Contains(name, ".") {
-			texts = append(texts, name)
+	texts = slices.DeleteFunc(texts, func(text string) bool { return !keyLike(text) })
+	if strings.Contains(u.RawQuery, "=") || keyLike(u.RawQuery) {
+		texts = append(texts, u.RawQuery)
+	}
+	for _, part := range strings.Split(u.Path, "/") {
+		if len(part) >= 8 && strings.ContainsAny(part, "0123456789") && !strings.Contains(part, ".") {
+			texts = append(texts, part)
 		}
 	}
-	for _, text := range texts {
-		found = append(found, feedfetch.SecretForms("", text)...)
-	}
-	return found
+	hide(found, slices.DeleteFunc(texts, func(text string) bool { return text == name })...)
+}
+
+// keyLike is whether text can be a key and is no word of Core's lines, such as pfblockerng or domain: eight bytes or more with a
+// digit, or sixteen or more.
+func keyLike(text string) bool {
+	return len(text) >= 16 || len(text) >= 8 && strings.ContainsAny(text, "0123456789")
 }

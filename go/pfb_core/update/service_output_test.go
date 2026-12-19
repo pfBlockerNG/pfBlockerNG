@@ -26,7 +26,9 @@ func loudUpdate(t *testing.T, logDir bool) (stderr, transcript string, logs map[
 		case strings.Contains(r.URL.Path, "big"):
 			w.Header().Set("Content-Length", strconv.Itoa(math.MaxInt64)) // past every ceiling: refused at once, without a retry
 		case strings.Contains(r.URL.Path, "echo"):
-			fmt.Fprintf(w, "echoed.example\nkey_%s of %s\n", r.URL.Query().Get("key"), r.Header.Get("Authorization"))
+			user, password, _ := r.BasicAuth()
+			fmt.Fprintf(w, "echoed.example\nkey_%s of %s, %s and %s, BLuser05, PROXYuser08\n", r.URL.Query().Get("key"), r.Header.Get("Authorization"),
+				user, password)
 		default:
 			http.NotFound(w, r)
 		}
@@ -43,8 +45,10 @@ func loudUpdate(t *testing.T, logDir bool) (stderr, transcript string, logs map[
 
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.1\n93.184.216.0/0\n<0>1.2.3.999\r\x1b\n")
 	touch(t, filepath.Join(fx.src, "D.txt"), "ads.example\n<0>not_a domain\n")
-	script(t, filepath.Join(fx.root, "ip_pre_loud.sh"), `printf '<0>first\nupdate: second\nno end'`)
-	script(t, filepath.Join(fx.hooks, "hook_post_loud.sh"), `printf '<0>hooked\n'; exit 3`)
+	inherited := filepath.Join(fx.root, "inherited") // what the open descriptors of the script and of the hook are
+	descriptors := `for fd in /proc/$$/fd/*; do readlink $fd; done >> ` + inherited + "\n"
+	script(t, filepath.Join(fx.root, "ip_pre_loud.sh"), descriptors+`printf '<0>first\nupdate: second\nno end'`)
+	script(t, filepath.Join(fx.hooks, "hook_post_loud.sh"), descriptors+`printf '<0>hooked\n'; exit 3`)
 	feed := func(header, url, credentials string) map[string]any {
 		return map[string]any{"header": header, "state": "enabled", "format": "auto", "url": url, "credentials": credentials}
 	}
@@ -55,9 +59,11 @@ func loudUpdate(t *testing.T, logDir bool) (stderr, transcript string, logs map[
 	fx.settings["feeds/ipv4"] = map[string]any{"groups": []any{group("Abuse", "ip_pre_loud.sh", feed("A", file, "")),
 		group("Remote", "", feed("Big", base+"/big/PATHsecret01/list", ""))}}
 	fx.settings["feeds/dnsbl"] = map[string]any{"groups": []any{map[string]any{"name": "Ads", "action": "unbound", "updateFrequency": "01hour", "feeds": []any{
-		feed("D", "file://"+filepath.Join(fx.src, "D.txt"), ""), feed("Echo_list1", base+"/echo?key=QUERYsecret04&list=Echo_list1", "FEEDuser02:FEEDsecret03")}}}}
+		feed("D", "file://"+filepath.Join(fx.src, "D.txt"), ""), feed("Echo_list1", base+"/echo?key=QUERYsecret04&list=Echo_list1", "FEEDuser02:FEEDsecret03"),
+		feed("Pct", base+"/echo", "PCTuser13:PCT%secret14"), feed("Caret", base+"/echo", "CARETuser16:CARET^secret17 x"),
+		feed("Enc", base+"/echo", "ENCuser18:ENC%40secret19"), feed("Token", base+"/echo", "TOKENuser20")}}}}
 	fx.settings["hooks"] = map[string]any{"rows": []any{map[string]any{"id": "0", "when": "post", "script": "hook_post_loud.sh", "enabled": true}}}
-	fx.settings["ingest"]["feedHostFilter"] = false
+	fx.settings["ingest"]["feedHostFilter"], fx.settings["ingest"]["proxyUser"] = false, "PROXYuser08"
 	fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{map[string]any{"id": "lists", "title": "Lists",
 		"feed": base + "/gone/lists.tar.gz", "username": "BLuser05", "password": "BLsecret06", "selected": true, "categories": "ads"}}}
 	// a changed locale has the GeoIP conversion run, which a malformed row stops
@@ -94,6 +100,9 @@ func loudUpdate(t *testing.T, logDir bool) (stderr, transcript string, logs map[
 	}
 	if files, err := os.ReadDir(cwd); err != nil || len(files) != 0 {
 		t.Errorf("the working directory holds %v (%v), want nothing", files, err)
+	}
+	if open := readOr(t, inherited); !strings.Contains(open, "\n") || strings.Contains(open, core.Name()) {
+		t.Errorf("a script or a hook inherits Core's output, or lists nothing: %q", open)
 	}
 	names, stamp := strings.NewReplacer(base, "BASE", fx.root, "ROOT"), regexp.MustCompile(`\d{4}-\d\d-\d\d \d\d:\d\d:\d\d`)
 	named := func(text string) string { return stamp.ReplaceAllString(names.Replace(text), "TIME") }
@@ -139,7 +148,11 @@ func TestAnUpdateWithALogFolderWritesItsFilesAsBefore(t *testing.T) {
 			" [ MAXMIND UPDATE FAIL, malformed row in GeoLite2-Country-Locations-en.csv, using previous Country code database ]\n",
 		"ip_parsed_error.log": "TIME,A_v4,<0>1.2.3.999,<0>1.2.3.999,3\n",
 		"dnsbl_parsed_error.log": "TIME,D,domain,<0>not_a domain,2\n" +
-			"TIME,Echo_list1,of,key_QUERYsecret04 of Basic RkVFRHVzZXIwMjpGRUVEc2VjcmV0MDM=,2\n",
+			"TIME,Echo_list1,of,key_QUERYsecret04 of Basic RkVFRHVzZXIwMjpGRUVEc2VjcmV0MDM=, FEEDuser02 and FEEDsecret03, BLuser05, PROXYuser08,2\n" +
+			"TIME,Pct,of,key_ of Basic UENUdXNlcjEzOlBDVCVzZWNyZXQxNA==, PCTuser13 and PCT%secret14, BLuser05, PROXYuser08,2\n" +
+			"TIME,Caret,of,key_ of Basic Q0FSRVR1c2VyMTY6Q0FSRVRec2VjcmV0MTcgeA==, CARETuser16 and CARET^secret17 x, BLuser05, PROXYuser08,2\n" +
+			"TIME,Enc,of,key_ of Basic RU5DdXNlcjE4OkVOQ0BzZWNyZXQxOQ==, ENCuser18 and ENC@secret19, BLuser05, PROXYuser08,2\n" +
+			"TIME,Token,of,key_ of Basic VE9LRU51c2VyMjA6, TOKENuser20 and , BLuser05, PROXYuser08,2\n",
 		"pfblockerng.log": "Core Updater: settings revision 3\n<0>first\nupdate: second\nno endfeed ipv4:A_v4: \n" +
 			"  Feed /0 CIDR clamped to single host: 93.184.216.0/0\n" + loudParse + loudReject +
 			"\n===[ FINAL Processing ]=====================================\n   [ Original IP count   ]  [ 2 ]\n   [ Final IP Count  ]  [ 2 ]\n" +
@@ -148,6 +161,7 @@ func TestAnUpdateWithALogFolderWritesItsFilesAsBefore(t *testing.T) {
 			"Feed    Last new content     Server Last-Modified\nBig_v4  none yet             -\nA_v4    TIME  -\n" +
 			"\n====================[ DNSBL Last Updated List Summary ]==============\n" +
 			"Feed        Last new content     Server Last-Modified\nLists_ads   none yet             -\nD           TIME  -\nEcho_list1  TIME  -\n" +
+			"Pct         TIME  -\nCaret       TIME  -\nEnc         TIME  -\nToken       TIME  -\n" +
 			"\n[ pfB Hook ] post #0 (hook_post_loud.sh, timeout 60s)\n<0>hooked\n" + loudHook,
 	}
 	for name, text := range want {
@@ -162,7 +176,7 @@ func TestAnUpdateWithALogFolderWritesItsFilesAsBefore(t *testing.T) {
 }
 
 // Without one, each line is in Core's output once, with the part of Core it is from, an error marked, no credential of a feed or a
-// list provider, and no file is made. The transcript keeps what it had.
+// list provider, and no file is made. The transcript has each failure of a feed once, where a log folder's has it twice.
 func TestAnUpdateWithoutALogFolderWritesItsLinesToCoresOutput(t *testing.T) {
 	stderr, transcript, logs := loudUpdate(t, false)
 	want := `update: Core Updater: settings revision 3
@@ -173,7 +187,11 @@ extras: MaxMind locale changed ("fr" to "en"): converting the country lists agai
 extras: Country code update Start
 <3>extras: [ MAXMIND UPDATE FAIL, malformed row in GeoLite2-Country-Locations-en.csv, using previous Country code database ]
 dnsbl_parse_error: TIME,D,domain,<0>not_a domain,2
-dnsbl_parse_error: TIME,Echo_list1,of,key_[redacted] of Basic [redacted],2
+dnsbl_parse_error: TIME,Echo_list1,of,key_[redacted] of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
+dnsbl_parse_error: TIME,Pct,of,key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
+dnsbl_parse_error: TIME,Caret,of,key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
+dnsbl_parse_error: TIME,Enc,of,key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
+dnsbl_parse_error: TIME,Token,of,key_ of Basic [redacted], [redacted] and , [redacted], [redacted],2
 script: <0>first
 script: update: second
 script: no end
@@ -195,6 +213,10 @@ update: Feed        Last new content     Server Last-Modified
 update: Lists_ads   none yet             -
 update: D           TIME  -
 update: Echo_list1  TIME  -
+update: Pct         TIME  -
+update: Caret       TIME  -
+update: Enc         TIME  -
+update: Token       TIME  -
 update: [ pfB Hook ] post #0 (hook_post_loud.sh, timeout 60s)
 script: <0>hooked
 <3>update: [ pfB Hook ] post #0 exited non-zero [ 3 ]; continuing

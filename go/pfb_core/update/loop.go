@@ -89,8 +89,8 @@ func (l *Loop) validate() error {
 	return nil
 }
 
-// toOutput is whether the loop's logs are lines of Core's output: it has no log folder and no main log (#5010).
-func (l *Loop) toOutput() bool { return l.LogDir == "" && l.MainLog == "" }
+// toOutput is whether the loop's logs are lines of Core's output: it has no log folder (#5010).
+func (l *Loop) toOutput() bool { return l.LogDir == "" }
 
 func hasControl(s string) bool { return strings.IndexFunc(s, unicode.IsControl) >= 0 }
 
