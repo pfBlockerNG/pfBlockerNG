@@ -95,7 +95,11 @@ final class AliasMemberKeptAliasTest extends TestCase
 			}
 			rmdir("{$this->tmp}/{$d}");
 		}
-		unlink("{$this->tmp}/pfctl.sh");
+		foreach (["{$this->tmp}/pfctl.sh", "{$this->tmp}/pfblockerng.log", "{$this->tmp}/error.log"] as $f) {
+			if (is_file($f)) {
+				unlink($f);
+			}
+		}
 		rmdir($this->tmp);
 	}
 
