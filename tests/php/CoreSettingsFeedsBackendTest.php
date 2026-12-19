@@ -131,7 +131,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 	private function read(): array
 	{
 		$reply = $this->backend(['version' => 1, 'op' => 'read']);
-		$this->assertSame(['dns', 'feeds/ipv4', 'feeds/ipv6', 'feeds/dnsbl', 'schedule', 'ingest', 'policy/ip', 'feeds/geoip', 'policy/dnsbl', 'extras', 'hooks', 'maintenance', 'pfbdns', 'crowdsec', 'events', 'spoa'], array_keys($reply['settings'] ?? []), 'the read answers: ' . json_encode($reply));
+		$this->assertSame(['dns', 'feeds/ipv4', 'feeds/ipv6', 'feeds/dnsbl', 'schedule', 'ingest', 'policy/ip', 'feeds/geoip', 'policy/dnsbl', 'extras', 'hooks', 'maintenance', 'pfbdns', 'crowdsec', 'events', 'spoa', 'credentials'], array_keys($reply['settings'] ?? []), 'the read answers: ' . json_encode($reply));
 		return $reply;
 	}
 
@@ -339,7 +339,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->arrange([self::V4 => [self::v4Group()]]);
 		$read = $this->read();
 		$settings = $read['settings'];
-		$settings['feeds/ipv4']['groups'][0]['feeds'][] = ['header' => 'C', 'state' => 'hold', 'format' => 'regex', 'url' => 'https://example.org/c.html', 'credentials' => 'u:p'];
+		$settings['feeds/ipv4']['groups'][0]['feeds'][] = ['header' => 'C', 'state' => 'hold', 'format' => 'regex', 'url' => 'https://example.org/c.html', 'credentials' => 'u:p', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []];
 		$before = $GLOBALS['config'];
 
 		$reply = $this->write($settings, $read['revision']);
@@ -357,7 +357,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->arrange([self::DNSBL => [self::dnsblGroup()]]);
 		$read = $this->read();
 		$settings = $read['settings'];
-		$settings['feeds/dnsbl']['groups'][0]['feeds'][] = ['header' => 'More', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.com/more', 'credentials' => '', 'action' => 'deny'];
+		$settings['feeds/dnsbl']['groups'][0]['feeds'][] = ['header' => 'More', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.com/more', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => [], 'action' => 'deny'];
 
 		$reply = $this->write($settings, $read['revision']);
 
@@ -386,7 +386,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 	/** @return array<string, array{0: string, 1: string, 2: array<string, mixed>, 3: array<string, mixed>}> */
 	public static function newGroups(): array
 	{
-		$feed = ['header' => 'F', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/f.txt', 'credentials' => ''];
+		$feed = ['header' => 'F', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/f.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []];
 		$row = ['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://example.org/f.txt', 'header' => 'F'];
 		$group = ['name' => 'New', 'action' => 'Deny_Both', 'updateFrequency' => '01hour', 'bindAddress' => '10.0.0.1', 'preScript' => '',
 			'postScript' => 'pfb_post.sh', 'customList' => 'x'];
@@ -732,7 +732,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$read = $this->read();
 		$settings = $read['settings'];
 		$at = count($settings['feeds/ipv4']['groups'][$group]['feeds']);
-		$settings['feeds/ipv4']['groups'][$group]['feeds'][] = ['header' => $header, 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/new.txt', 'credentials' => ''];
+		$settings['feeds/ipv4']['groups'][$group]['feeds'][] = ['header' => $header, 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/new.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []];
 		$before = $GLOBALS['config'];
 
 		$reply = $this->write($settings, $read['revision']);
@@ -1048,7 +1048,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->arrange([self::V4 => [array_replace(self::v4Group(), ['row' => [self::sourceRow('A')]])]]);
 		$read = $this->read();
 		$settings = $read['settings'];
-		$settings['feeds/ipv4']['groups'][0]['feeds'][] = ['header' => 'H', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/h.txt', 'credentials' => ''];
+		$settings['feeds/ipv4']['groups'][0]['feeds'][] = ['header' => 'H', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/h.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []];
 		$this->assertNull(pfb_core_settings_request_refusal(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings], static fn(): array => self::INTERFACES),
 			'before-state: the request is valid against the config Core read');
 		$this->disk['installedpackages']['pfblockernglistsv4']['config'][] = ['aliasname' => 'Late', 'action' => 'Deny_Both', 'cron' => 'Never', 'srcint' => 'em9', 'row' => [self::sourceRow('H')]];

@@ -590,6 +590,9 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 | `format` | enum: IP `auto` `geoip` `regex` `whois` `asn` `rsync`; DNSBL `auto` `rsync`; `auto` |
 | `url` | string without control characters or `<>"`, no userinfo, a local file as `file://`; unless `disabled`, required and without `_API_KEY_`; `""` |
 | `credentials` | secret string: the URL's userinfo (only beside a `scheme://` url; no `/`, `?`, `#`), `""` |
+| `credential` | string `[A-Za-z0-9_-]{0,64}`: the id of a [credential set](#projection-credentials), `""` for none; not beside `credentials`, nor with the formats `geoip`, `asn` and `whois`; `""` |
+| `basicUser`, `basicPassword` | string: the set's fields sent as Basic credentials, `""` |
+| `headers` | list keyed by `name` of `{name, value}`: the request headers; `[]` |
 | `action` (DNSBL) | enum `deny` `permit`, `deny` |
 
 The adapter answers only groups and feeds that pass these rules; one that does not (a duplicate or reserved header, an
@@ -617,6 +620,16 @@ A write flags no custom list for a rebuild: Core rebuilds every group's custom l
 (any case; `yes`, `1`, `on` with a leading space and an array are not on); else `match`, `permit` or `deny` by the action's family, and `native` for
 `Alias_Native`. A write validates the token and ignores it: no key is stored for it, and the next read derives it again from
 the stored action and inversions, so a write that changes `action` leaves the inversions alone.
+
+A feed with a `credential` (issue #4983) takes its secrets from that set. Its `url` is a template: `{field}` after the host, or in
+a header's value, stands for the value of the set's field, percent-encoded in the URL. Core puts the values in place only in the
+request; its logs, issues and files name the template. Headers and Basic credentials need a set and an `http(s)://` url; a header
+is named once, is none the download sets itself (`Host`, `Connection`, `If-None-Match`, `Range`, ...), and `Authorization`
+excludes Basic credentials. They are sent to the feed's own scheme, host and port, and to the same host after a redirect from `http` on
+port 80 to `https` on port 443; no other redirect gets them, nor does a later `http` hop. Flex does not apply to such a feed. One
+whose set is missing or lacks a value is accepted but not run: it makes no request, its last list stays, no failure is counted, and the
+Update reports the issue `credential_missing`. config.xml stores these fields in the feed's row as `credential`, `basic_user`,
+`basic_password` and `headers/item`.
 
 Parity fixture: `tests/core/fixtures/settings_feeds_parity.json` (its `listClasses` rows hold the action and inversions of a
 group, the folder today's PHP builds its list in and the class). `CoreSettingsFeedsParityTest` (PHPUnit) freezes it
@@ -1049,6 +1062,21 @@ What Core makes its logs of security events by (issue #4724, [FirewallEvents](#f
 | `etHeader` | string, `""` | Reputation `et_header`: the name of a feed that holds it gets the ET IQRisk category of the address |
 
 Parity fixture: `tests/core/fixtures/settings_events_parity.json`.
+
+### Projection `credentials`
+
+The credential sets feeds name (issue #4983), published as `settings/credentials`. It is **read-only**: the Outpost stores them, in
+`installedpackages/pfblockerngcredentials` on this node only (no sync sends them). It holds one field, `sets`: a list keyed by `id`.
+
+| Set field | Type, default |
+|---|---|
+| `id` (key) | string `[A-Za-z0-9_-]{1,64}` |
+| `values` | list keyed by `name`, `[]`: `name` a string `[A-Za-z0-9_]+`, `value` a secret string without control characters, `""` |
+
+A set or a value whose id or name breaks its rule or repeats an earlier one is left out; a value with a control character reads as `""`.
+
+Parity fixture: `tests/core/fixtures/settings_credentials_parity.json`, with the feed rows that use a set and the verdict on each.
+`CoreSettingsCredentialsParityTest` (PHPUnit) holds the adapter to it, `go/pfb_core/settings/credentials_parity_test.go` Core.
 
 ### Projection `spoa`
 

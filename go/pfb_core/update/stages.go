@@ -39,7 +39,7 @@ import (
 
 // loopProjections are the projections the loop reads of its snapshot, in clear.
 var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "feeds/geoip", "schedule", "ingest", "policy/ip",
-	"policy/dnsbl", "extras", "hooks"}
+	"policy/dnsbl", "extras", "hooks", "credentials"}
 
 // updaterStateName is the Core Updater's own state in Core's state folder: the feeds earlier Updates left to the apply
 // (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
@@ -591,7 +591,7 @@ func (u *updater) runFeeds(kinds ...string) error {
 		case "failed":
 			stage := map[string]string{"script": "script", "parse": "parse", "normalize": "parse", "publish": "parse"}[r.Stage]
 			u.issues = append(u.issues, apply.Issue{Resource: u.issueResource(item.Feed), Stage: cmp.Or(stage, "download"), Code: cmp.Or(r.Reason, "feed_failed"),
-				Message: "the feed failed at its " + cmp.Or(r.Stage, "run") + " stage; its last list stays"})
+				Message: "the feed failed at its " + cmp.Or(r.Stage, "run") + " stage; its last list stays" + refusedAccess(item.Feed, r.Reason)})
 			if item.Feed.Format == "geoip" {
 				u.geoFailed = true
 			}
@@ -606,6 +606,14 @@ func (u *updater) runFeeds(kinds ...string) error {
 		}
 	}
 	return nil
+}
+
+// refusedAccess names the credential set to check when the server answered a feed that uses one with 401 or 403.
+func refusedAccess(f feedstage.Feed, reason string) string {
+	if f.Credential == "" || !strings.HasPrefix(reason, "401 ") && !strings.HasPrefix(reason, "403 ") {
+		return ""
+	}
+	return "; the server refused access: check the credential set " + f.Credential
 }
 
 // failedTransfer is whether r counts against the retry cap: a failed transfer, as pfb_download_failure() logs its FAIL line;

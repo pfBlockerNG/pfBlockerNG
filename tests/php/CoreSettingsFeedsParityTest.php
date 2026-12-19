@@ -206,6 +206,7 @@ final class CoreSettingsFeedsParityTest extends TestCase
 		$settings['policy/dnsbl'] = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_policy_dnsbl_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
 		$settings['extras'] = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_extras_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
 		$settings['hooks'] = ['rows' => []];
+		$settings['credentials'] = ['sets' => []];
 
 		$refusal = pfb_core_settings_request_refusal(['version' => 1, 'op' => 'write', 'expectedRevision' => 1, 'settings' => $settings]);
 
@@ -237,7 +238,7 @@ final class CoreSettingsFeedsParityTest extends TestCase
 			$group['whoisConvert'] = FALSE;
 			$group['listClass'] = 'none';
 		}
-		$feed = ['state' => 'enabled', 'format' => 'auto', 'url' => '', 'credentials' => ''] + ($projection === 'feeds/dnsbl' ? ['action' => 'deny'] : []);
+		$feed = ['state' => 'enabled', 'format' => 'auto', 'url' => '', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []] + ($projection === 'feeds/dnsbl' ? ['action' => 'deny'] : []);
 		$group = array_merge($group, $input);
 		$group['feeds'] = array_map(static fn(array $posted): array => array_merge($feed, $posted), $input['feeds'] ?? []);
 		return $group;

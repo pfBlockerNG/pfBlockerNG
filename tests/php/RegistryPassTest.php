@@ -91,6 +91,7 @@ final class RegistryPassTest extends TestCase
 			self::DNS_SECTION    => 'NEWCFG',
 			self::DNS_SHARED_SECTION => 'NEWCFG',
 			PFB_SECTIONS['crowdsec'] => 'NEWCFG',
+			PFB_SECTIONS['credentials'] => 'NEWCFG',
 		], $modes);
 	}
 

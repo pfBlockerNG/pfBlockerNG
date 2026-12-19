@@ -5958,7 +5958,7 @@ function pfb_core_safe_mode_reset(bool $restart = TRUE): bool {
  * as `groups`, config.xml's groups that project (pfb_core_feed_groups()) with their feeds, in config order, then `schedule` (issue #3941)
  * the read-only `ingest` (issue #3975), then the table-driven projections (pfb_core_table_projections(), issue #4031) and `feeds/geoip`
  * (pfb_core_geoip_groups(), issue #4031), the read-only `hooks` (pfb_core_hooks_settings()), the read-only `maintenance` (issue #3996), and the read-only
- * `pfbdns`, `crowdsec` (issue #4303) and `events` (issue #4724).
+ * `pfbdns`, `crowdsec` (issue #4303), `events` (issue #4724) and `credentials` (issue #4983).
  *
  * @param ?callable(): array<string, string> $interfaces realif => IPv4 address; pfb_core_interface_addresses() by default (a test seam)
  * @return array<string, array<string, mixed>>
@@ -5985,7 +5985,35 @@ function pfb_core_settings(?callable $interfaces = NULL): array {
 	$settings['crowdsec'] = pfb_core_crowdsec_settings();
 	$settings['events'] = pfb_core_events_settings();
 	$settings['spoa'] = pfb_core_spoa_settings();
+	$settings['credentials'] = pfb_core_credentials_settings();
 	return $settings;
+}
+
+/**
+ * The read-only `credentials` projection (issue #4983): the credential sets config.xml holds, in order, each with its values by field. A
+ * set with no usable or a repeated id, and a field with no usable or a repeated name, are left out; a value no request can carry reads as
+ * none. The values are secrets: Core's API hides them, not this read.
+ *
+ * @return array{sets: list<array{id: string, values: list<array{name: string, value: string}>}>}
+ */
+function pfb_core_credentials_settings(): array {
+	$sets = [];
+	foreach (PfbConfig::readSection(PFB_SECTIONS['credentials']) as $stored) {
+		$id = is_array($stored) ? $stored['id'] ?? NULL : NULL;
+		if (!is_string($id) || preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) !== 1 || isset($sets[$id])) {
+			continue;
+		}
+		$values = [];
+		foreach (is_array($stored['item'] ?? NULL) ? $stored['item'] : [] as $item) {
+			$name = is_array($item) ? $item['name'] ?? NULL : NULL;
+			if (is_string($name) && preg_match('/^[A-Za-z0-9_]+$/D', $name) === 1 && !isset($values[$name])) {
+				$value = $item['value'] ?? NULL;
+				$values[$name] = ['name' => $name, 'value' => is_string($value) && preg_match('/^[^\x00-\x1f\x7f]*$/Du', $value) === 1 ? $value : ''];
+			}
+		}
+		$sets[$id] = ['id' => $id, 'values' => array_values($values)];
+	}
+	return ['sets' => array_values($sets)];
 }
 
 /**
@@ -6125,10 +6153,61 @@ function pfb_core_object_faults(mixed $object, array $fields, string $prefix): a
 	return $faults;
 }
 
+/** A feed's fields that use a credential set (issue #4983): native field => [its stored key, its default]. */
+const PFB_CORE_FEED_CREDENTIAL_FIELDS = [
+	'credential'    => ['credential', ''],
+	'basicUser'     => ['basic_user', ''],
+	'basicPassword' => ['basic_password', ''],
+	'headers'       => ['headers', []],
+];
+
+/** The request headers the download sets itself or that change how it is framed or routed: Core's list (go/pfb_core/feedcred). */
+const PFB_CORE_FEED_RESERVED_HEADERS = ['accept-encoding', 'connection', 'content-length', 'expect', 'host', 'if-modified-since', 'if-none-match',
+	'keep-alive', 'proxy-authorization', 'proxy-connection', 'range', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
+
+/**
+ * Why a native feed cannot use a credential set as it asks to, NULL when it can or uses none (issue #4983): Core's rule (checkCredential()
+ * in go/pfb_core/settings, feedcred.Check()), as Core refuses its whole settings over one feed that breaks it.
+ *
+ * @param array<string, mixed> $feed its fields each of their type
+ */
+function pfb_core_feed_credential_fault(array $feed): ?string {
+	$basic = $feed['basicUser'] !== '' || $feed['basicPassword'] !== '';
+	if ($feed['credential'] === '') {
+		return $basic || $feed['headers'] !== [] ? 'headers and Basic credentials need a credential set' : NULL;
+	}
+	$host = preg_match('/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\/?#]*/', $feed['url'], $m) === 1 ? $m[0] : '';
+	$names = array_map(static fn(array $h): string => strtolower($h['name']), $feed['headers']);
+	$field = static fn(string $v): bool => $v === '' || preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1;
+	return match (TRUE) {
+		$feed['credentials'] !== ''
+			=> 'a feed has a credential set or credentials of its own, not both',
+		in_array($feed['format'], ['geoip', 'asn', 'whois'], TRUE)
+			=> 'a feed of this format takes no credential set',
+		preg_match('/\{[A-Za-z0-9_]+\}/', $host === '' ? $feed['url'] : $host) === 1
+			=> 'a credential field can stand only after the URL\'s host',
+		($basic || $names !== []) && preg_match('/^https?:\/\//i', $host) !== 1
+			=> 'headers and Basic credentials need an http:// or https:// URL',
+		!$field($feed['basicUser']) || !$field($feed['basicPassword'])
+			=> 'a Basic credential names a credential field',
+		array_filter($names, static fn(string $n): bool => preg_match('/^[a-z0-9!#$%&\'*+.^_`|~-]+$/D', $n) !== 1) !== []
+			=> 'a header\'s name is not valid',
+		array_intersect($names, PFB_CORE_FEED_RESERVED_HEADERS) !== []
+			=> 'a header is set by the download itself',
+		count(array_unique($names)) !== count($names)
+			=> 'a header is given twice',
+		$basic && in_array('authorization', $names, TRUE)
+			=> 'an Authorization header and Basic credentials exclude each other',
+		array_filter($feed['headers'], static fn(array $h): bool => preg_match('/^[^\x00-\x1f\x7f]*$/Du', $h['value']) !== 1) !== []
+			=> 'a header\'s value holds a control character',
+		default => NULL,
+	};
+}
+
 /**
  * The faults of one native feed of a $gtype group (issue #3937): a word header that is not reserved, its type's tokens, url and
- * credentials free of control characters and < > ", a url (without the _API_KEY_ placeholder) unless the feed is disabled, and a url
- * and credentials that read back as they are once stored.
+ * credentials free of control characters and < > ", a url (without the _API_KEY_ placeholder) unless the feed is disabled, a url
+ * and credentials that read back as they are once stored, and a use of a credential set that Core accepts (issue #4983).
  *
  * @return list<array{field: string, message: string}>
  */
@@ -6142,6 +6221,11 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
 		'format'      => static fn(mixed $v): ?string => in_array($v, pfb_core_feed_formats($gtype), TRUE) ? NULL : 'not a valid value',
 		'url'         => $text,
 		'credentials' => $text,
+		'credential'    => static fn(mixed $v): ?string => is_string($v) && preg_match('/^[A-Za-z0-9_-]{0,64}$/D', $v) === 1 ? NULL : 'not a valid value',
+		'basicUser'     => static fn(mixed $v): ?string => is_string($v) ? NULL : 'not a string',
+		'basicPassword' => static fn(mixed $v): ?string => is_string($v) ? NULL : 'not a string',
+		'headers'       => static fn(mixed $v): ?string => is_array($v) && array_is_list($v) && array_filter($v, static fn(mixed $h): bool => !is_array($h)
+			|| count($h) !== 2 || !is_string($h['name'] ?? NULL) || !is_string($h['value'] ?? NULL)) === [] ? NULL : 'not a list of name and value',
 	];
 	if ($gtype === 'dnsbl') {
 		$fields['action'] = static fn(mixed $v): ?string => in_array($v, ['deny', 'permit'], TRUE) ? NULL : 'not a valid value';
@@ -6150,7 +6234,10 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
 	if ($faults !== [] || !is_array($feed)) {
 		return $faults;
 	}
-	if ($feed['state'] !== 'disabled' && ($feed['url'] === '' || str_contains($feed['url'], '_API_KEY_'))) {
+	$credential = pfb_core_feed_credential_fault($feed);
+	if ($credential !== NULL) {
+		$faults[] = ['field' => "{$prefix}.credential", 'message' => $credential];
+	} elseif ($feed['state'] !== 'disabled' && ($feed['url'] === '' || str_contains($feed['url'], '_API_KEY_'))) {
 		$faults[] = ['field' => "{$prefix}.url", 'message' => 'a feed that is not disabled needs a url without the _API_KEY_ placeholder'];
 	} elseif ($feed['format'] !== 'asn' && (str_contains($feed['url'], '&amp;') || str_contains($feed['credentials'], '&amp;'))) {
 		// issue #4472: a stored &amp; in the url or its credentials is read back as & (pfb_feed_url_unescape()), so it is refused, saying why
@@ -6183,7 +6270,13 @@ function pfb_core_feed_rows_native(array $stored, string $gtype): array {
 		$format = in_array($format, pfb_core_feed_formats($gtype), TRUE) ? $format : 'auto';
 		[$url, $credentials] = pfb_core_feed_url_read($cell('url'), $format);
 		$feed = ['header' => $cell('header'), 'state' => array_search($cell('state'), PFB_CORE_FEED_STATES, TRUE) ?: 'enabled', 'format' => $format,
-			'url' => $url, 'credentials' => $credentials];
+			'url' => $url, 'credentials' => $credentials, 'credential' => $cell('credential'), 'basicUser' => $cell('basic_user'),
+			'basicPassword' => $cell('basic_password'), 'headers' => []];
+		// An entry that is no header keeps its place, without a name: the row then does not project, as no request is sent without a header
+		foreach (is_array($row['headers']['item'] ?? NULL) ? $row['headers']['item'] : [] as $header) {
+			$part = static fn(string $key): string => is_array($header) && is_string($header[$key] ?? NULL) ? $header[$key] : '';
+			$feed['headers'][] = ['name' => $part('name'), 'value' => $part('value')];
+		}
 		if ($gtype === 'dnsbl') {
 			$feed['action'] = ($row['action'] ?? NULL) === 'Permit' ? 'permit' : 'deny';
 		}
@@ -6439,6 +6532,11 @@ function pfb_core_feed_group_patch(array $stored, array $current, array $wanted,
 		foreach ($cells as $field => [$key, $token]) {
 			if ($feed[$field] !== ($old[$field] ?? NULL) || ($key === 'url' && $feed['format'] !== ($old['format'] ?? NULL))) {
 				$row[$key] = $token;
+			}
+		}
+		foreach (PFB_CORE_FEED_CREDENTIAL_FIELDS as $field => [$key, $default]) {
+			if ($feed[$field] !== ($old[$field] ?? $default)) {
+				$row[$key] = is_array($feed[$field]) && $feed[$field] !== [] ? ['item' => $feed[$field]] : ($feed[$field] ?: '');
 			}
 		}
 		return $row;
@@ -6850,10 +6948,11 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		return pfb_core_settings_refusal('invalid_argument', 'expectedRevision must be a non-negative integer', [['field' => 'expectedRevision', 'message' => 'must be a non-negative integer']]);
 	}
 	$settings = $request['settings'];
-	$projections = ['dns', ...array_keys(PFB_CORE_FEED_SECTIONS), 'schedule', 'ingest', ...array_keys(pfb_core_table_projections()), 'feeds/geoip', 'hooks', 'maintenance', 'pfbdns', 'crowdsec', 'spoa', 'events'];
+	$projections = ['dns', ...array_keys(PFB_CORE_FEED_SECTIONS), 'schedule', 'ingest', ...array_keys(pfb_core_table_projections()), 'feeds/geoip', 'hooks', 'maintenance', 'pfbdns', 'crowdsec', 'spoa', 'events', 'credentials'];
 	if (!is_array($settings) || count($settings) !== count($projections) || array_diff($projections, array_keys($settings)) !== [] || !is_array($settings['dns'])
 	    || !is_array($settings['ingest']) || !is_array($settings['maintenance']) || !is_array($settings['hooks']) || !is_array($settings['pfbdns'])
-	    || !is_array($settings['crowdsec']) || !is_array($settings['spoa']) || !is_array($settings['events'])) {
+	    || !is_array($settings['crowdsec']) || !is_array($settings['spoa']) || !is_array($settings['events'])
+	    || !is_array($settings['credentials'])) {
 		return pfb_core_settings_refusal('invalid_argument', 'settings must hold exactly ' . implode(', ', $projections));
 	}
 	$dns = $settings['dns'];
@@ -7008,7 +7107,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 			return $refusal;
 		}
 		// issue #3975: Core holds a read-only projection as it read it, and the revision just matched, so a difference is a write of it
-		foreach (['ingest', 'maintenance', 'hooks', 'pfbdns', 'crowdsec', 'spoa', 'events'] as $id) {
+		foreach (['ingest', 'maintenance', 'hooks', 'pfbdns', 'crowdsec', 'spoa', 'events', 'credentials'] as $id) {
 			$readOnly = pfb_core_ingest_faults($request['settings'][$id], $now[$id], $id);
 			if ($readOnly !== []) {
 				return pfb_core_settings_refusal('invalid_argument', "{$id} is read-only: config.xml and the platform own it", $readOnly);

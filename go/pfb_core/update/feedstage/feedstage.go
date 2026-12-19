@@ -385,6 +385,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 				// deadline that passed is a failed download.
 				cancelled := errors.Is(ctx.Err(), context.Canceled)
 				reason := s.safeReason(ingested.Reason, "feed_fetch_failed", f)
+				if f.Request != nil && (ingested.Stage == "size" || ingested.Stage == "fetch") {
+					ingested.Detected, _, _ = strings.Cut(f.Source, "?") // feedfetch names the URL it was given, which holds the set's values
+				}
 				if !cancelled && ingested.Stage != "" {
 					// ADR-48's reject line, as pfb_validate_log() wrote it to the main log and the error log (owner, 2026-11-29)
 					s.sinks().Line(true, "\npfb_validate: REJECT feed=%s stage=%s reason=%s detected=%s\n",

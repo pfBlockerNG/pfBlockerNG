@@ -84,8 +84,9 @@ type Schema struct {
 // policy/dnsbl: the DNSBL build policy (tests/core/fixtures/settings_policy_dnsbl_parity.json).
 // extras: the Extras credentials and options (tests/core/fixtures/settings_extras_parity.json).
 // hooks: the Update hook rows (tests/core/fixtures/settings_hooks_parity.json).
+// credentials: the credential sets feeds name (tests/core/fixtures/settings_credentials_parity.json).
 func Production() Schema {
-	return Schema{Version: 1, Projections: []Projection{dnsProjection(), feeds("ipv4"), feeds("ipv6"), feeds("dnsbl"), scheduleProjection(), ingestProjection(), policyIPProjection(), feedsGeoipProjection(), policyDNSBLProjection(), extrasProjection(), hooksProjection(), maintenanceProjection(), pfbDNSProjection(), crowdSecProjection(), eventsProjection(), spoaProjection()}}
+	return Schema{Version: 1, Projections: []Projection{dnsProjection(), feeds("ipv4"), feeds("ipv6"), feeds("dnsbl"), scheduleProjection(), ingestProjection(), policyIPProjection(), feedsGeoipProjection(), policyDNSBLProjection(), extrasProjection(), hooksProjection(), maintenanceProjection(), pfbDNSProjection(), crowdSecProjection(), eventsProjection(), spoaProjection(), credentialsProjection()}}
 }
 
 func dnsProjection() Projection {
@@ -196,6 +197,7 @@ func feeds(kind string) Projection {
 		{Name: "url", Type: TypeString, Default: "", Pattern: printable},
 		{Name: "credentials", Type: TypeString, Default: "", Pattern: `^[^\p{C}<>"/?#]*$`, Secret: true}, // / ? # end a userinfo
 	}
+	feed = append(feed, credentialFields()...)
 	if !ip {
 		feed = append(feed, Field{Name: "action", Type: TypeEnum, Default: "deny", Enum: []string{"deny", "permit"}})
 	}
@@ -233,6 +235,9 @@ var (
 // source, and not the placeholder of an API key the user has not filled in.
 func checkFeed(item map[string]any) []FieldError {
 	url := item["url"].(string)
+	if why := checkCredential(item); why != "" {
+		return []FieldError{{Field: "credential", Message: why}}
+	}
 	switch {
 	case item["credentials"] != "" && !schemeURL.MatchString(url):
 		return []FieldError{{Field: "credentials", Message: "need a scheme:// url"}}

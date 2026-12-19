@@ -918,6 +918,8 @@ const PFB_SECTIONS = [
 	'dns_shared' => 'installedpackages/pfblockerngdnssettings/config/0',
 	// issue #4071: the Settings of IP > CrowdSec (docs/specs/crowdsec-integration.md, D2); a settings section of pfb_sync_policy_sections()
 	'crowdsec' => 'installedpackages/pfblockerngcrowdsec/config/0',
+	// issue #4983: the credential sets feeds name, a list of sets; each HA node keeps its own, so no scope of the sync lists the section
+	'credentials' => 'installedpackages/pfblockerngcredentials/config',
 ];
 
 const PFB_DNS_SHARED_FIELDS = [

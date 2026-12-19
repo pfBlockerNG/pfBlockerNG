@@ -45,6 +45,22 @@ func TestNoFileOfAnUpdateHoldsAFeedsCredentials(t *testing.T) {
 	}
 
 	forms := []string{password, userinfo, strings.ReplaceAll(userinfo, ":", "%3A"), basic}
+	scanned := scanRun(t, sb, forms)
+	// The failed feed left its marker, and the apply request carries its failure as an issue.
+	if !strings.Contains(readOr(t, filepath.Join(sb.dir, "requests")), "404") {
+		t.Errorf("the apply request records no failed fetch of E2E1B: the failure path did not run:\n%s", readOr(t, filepath.Join(sb.dir, "requests")))
+	}
+	for _, name := range []string{"index.json", "pfblockerng.log", "error.log", "E2E1B_v4.fail", filepath.Base(sb.log.Name()),
+		filepath.Base(sb.log.Name()) + ".status", filepath.Base(sb.log.Name()) + ".result", "requests"} {
+		if !scanned[name] {
+			t.Errorf("the scan never read %s: the run's files are not where the test looks", name)
+		}
+	}
+}
+
+// scanRun reads back every file the run of sb wrote, reports each that holds one of forms, and answers the names it read.
+func scanRun(t *testing.T, sb *e2eSandbox, forms []string) map[string]bool {
+	t.Helper()
 	scanned := map[string]bool{}
 	for _, root := range []string{sb.root, sb.dir, filepath.Dir(sb.log.Name())} {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -62,7 +78,7 @@ func TestNoFileOfAnUpdateHoldsAFeedsCredentials(t *testing.T) {
 			scanned[filepath.Base(path)] = true
 			for _, form := range forms {
 				if bytes.Contains(b, []byte(form)) {
-					t.Errorf("%s holds the feed's credentials (%q)", path, form)
+					t.Errorf("%s holds a secret (%q)", path, form)
 				}
 			}
 			return nil
@@ -71,14 +87,5 @@ func TestNoFileOfAnUpdateHoldsAFeedsCredentials(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The failed feed left its marker, and the apply request carries its failure as an issue.
-	if !strings.Contains(readOr(t, filepath.Join(sb.dir, "requests")), "404") {
-		t.Errorf("the apply request records no failed fetch of E2E1B: the failure path did not run:\n%s", readOr(t, filepath.Join(sb.dir, "requests")))
-	}
-	for _, name := range []string{"index.json", "pfblockerng.log", "error.log", "E2E1B_v4.fail", filepath.Base(sb.log.Name()),
-		filepath.Base(sb.log.Name()) + ".status", filepath.Base(sb.log.Name()) + ".result", "requests"} {
-		if !scanned[name] {
-			t.Errorf("the scan never read %s: the run's files are not where the test looks", name)
-		}
-	}
+	return scanned
 }
