@@ -410,15 +410,8 @@ function pfblockerng_sync_cron(
 							continue;
 						}
 
-						// Bypass update if state is defined as 'Hold' and list file exists. On a scheduled tick, also when
-						// neither the list nor its previous download exists (a RAM-disk boot): the limited pass does not fetch
-						// a Hold row (it waits for a full pass), so it starts no feed pass and its occurrence completes.
-						$pfb_hold_unstaged = !file_exists("{$pfbfolder}/{$header}.txt");
-						if ($row['state'] == 'Hold' && (!$pfb_hold_unstaged
-						    || ($scheduled_runtime && !file_exists("{$pfborig}/{$header}.orig")))) {
-							if ($pfb_hold_unstaged && (isset($pending_ids[$feed_id]) || file_exists("{$pfbfolder}/{$header}.fail"))) {
-								pfb_logger("\n[ {$header} ] Hold, no previous download: waits for a full pass.", 1);
-							}
+						// Bypass update if state is defined as 'Hold' and list file exists
+						if ($row['state'] == 'Hold' && file_exists("{$pfbfolder}/{$header}.txt")) {
 							unlink_if_exists("{$pfbfolder}/{$header}.fail");
 							if ($scheduled_runtime && isset($pending_ids[$feed_id])) {
 								pfb_schedule_state_record_outcome(

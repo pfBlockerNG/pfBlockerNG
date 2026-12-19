@@ -2456,12 +2456,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// issue #1278: OR in the script-reparse route so a scripted row with
 								// a local '.orig' baseline reuses it (Reload, never a network
 								// refetch).
-								// A Hold row with nothing staged is rebuilt from its previous download only (downloaded once, never again).
+								// A Hold row with nothing staged is rebuilt from its previous download; with none it has no copy left to hold and is fetched below.
 								$pfbreuse_effective = $pfbreuse == 'on' || $stale_generation_rebuild ||
 									$pfb_dnsbl_script_reparse || $pfb_unstaged_not_due || (!$txt_exists && $row['state'] == 'Hold');
 								if (!$txt_exists && !empty($pfb['scheduled_runtime_cron']) && !$custom
 								    && !file_exists("{$pfborig}/{$header}.orig")
-								    && pfb_unstaged_fetch_skipped($header, $logtab, (string) ($row['state'] ?? ''), $pfb_feed_due)) {
+								    && pfb_unstaged_fetch_skipped($header, $logtab, $pfb_feed_due)) {
 									continue;
 								}
 
@@ -4204,11 +4204,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// FALSE here is truth-functionally identical since the callee ANDs $reuse_on anyway.
 							// issue #1278: OR in the script-reparse route -- a scripted row with a
 							// local '.orig' baseline reuses it (never a network refetch).
-							// A Hold row with nothing staged is rebuilt from its previous download only (downloaded once, never again).
+							// A Hold row with nothing staged is rebuilt from its previous download; with none it has no copy left to hold and is fetched below.
 							$pfbreuse_on = $pfbreuse == 'on' || $pfb_script_reparse || $pfb_unstaged_not_due || ($pfb_unstaged && $row['state'] == 'Hold');
 							if ($pfb_unstaged && !empty($pfb['scheduled_runtime_cron']) && !$custom
 							    && !file_exists("{$pfborig}/{$header}.orig")
-							    && pfb_unstaged_fetch_skipped($header, $logtab, (string) ($row['state'] ?? ''), $pfb_feed_due)) {
+							    && pfb_unstaged_fetch_skipped($header, $logtab, $pfb_feed_due)) {
 								continue;
 							}
 							$orig_exists_if_reused = $pfbreuse_on && file_exists("{$pfborig}/{$header}.orig");

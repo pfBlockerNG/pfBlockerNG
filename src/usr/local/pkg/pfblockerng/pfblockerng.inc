@@ -24468,16 +24468,12 @@ function pfb_download_failure($alias, $header, $pfbfolder, $list_url, $format, $
 
 
 // A row with neither a staged list nor a previous download (a RAM-disk boot wipes both) on a limited scheduled pass. One that is
-// not due is fetched, as a full pass would, so a scheduled pass never publishes without it. A Hold row waits for a full pass
-// (downloaded once, never again), due or not, and a feed whose download failures today reached the Download Failure Threshold is
-// not fetched, also when the pass selected it. TRUE: skip the row.
-function pfb_unstaged_fetch_skipped(string $header, string $logtab, string $state, bool $due): bool {
+// not due is fetched, as a full pass would, so a scheduled pass never publishes without it. A Hold row is fetched too: it has no
+// copy left to hold, so it is downloaded once and held again. A feed whose download failures today reached the Download Failure
+// Threshold is not fetched, also when the pass selected it. TRUE: skip the row.
+function pfb_unstaged_fetch_skipped(string $header, string $logtab, bool $due): bool {
 	global $pfb;
 	$why = $due ? '' : ' not due,';
-	if ($state == 'Hold') {
-		pfb_logger("\n[ {$header} ]{$logtab}{$why} no previous download: a Hold row waits for a full pass.", 1);
-		return TRUE;
-	}
 	if (!empty($pfb['skipfeed'])) {
 		pfb_failures();
 		if (($pfb['failed'][$header] ?? 0) >= $pfb['skipfeed']) {

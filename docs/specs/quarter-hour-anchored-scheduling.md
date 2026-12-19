@@ -151,8 +151,8 @@ in the pass, whether or not it is due. A row that is not due is rebuilt from its
 (`.orig`) when one exists. With neither (a RAM-disk boot wipes both), it is fetched as a full pass
 would, unless today's download failures reached the Download Failure Threshold; a due row with
 neither is not fetched past that threshold either. A Hold row with nothing staged is rebuilt from its
-previous download only; with none it waits for a full pass, due or not, and its scheduled
-occurrence completes without a change check, so it starts no feed pass. A due Hold row rebuilt from its previous
+previous download only; with none it has no copy left to hold, so it is fetched like any other row,
+due or not, and held again once staged. A due Hold row rebuilt from its previous
 download completes its occurrence in that rebuild; any other reloaded row keeps its retry open. A
 staged row keeps its routing, so a staged Hold row still takes a GeoIP or ASN database refresh. An IP
 feed whose download yields no entries is staged as an empty list (the IPv6 placeholder on an IPv6 row)
