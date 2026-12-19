@@ -274,6 +274,7 @@ func TestTheLossesAreSaidOnceAMinute(t *testing.T) {
 // Nothing waits for a journal that does not read, and the others go on: the entries past the queue's bound are lost, the newest ones,
 // and each entry either arrives or is counted.
 func TestAFloodPastAFullJournalIsCounted(t *testing.T) {
+	t.Parallel() // it waits out a port's own bound
 	stuckPath, path := socketPath(t), socketPath(t)
 	stuck, journal := journaltest.Listen(t, stuckPath), journaltest.Listen(t, path)
 	var log said
@@ -331,6 +332,7 @@ func TestAFloodPastAFullJournalIsCounted(t *testing.T) {
 
 // A journal that stands still with its socket in place is left for the one that took its path.
 func TestAFullJournalIsLeftForItsSuccessor(t *testing.T) {
+	t.Parallel() // it waits out a port's own bound
 	path := socketPath(t)
 	journaltest.Listen(t, path) // stays open, and does not read
 	h := Open(path, t.Logf)
@@ -352,6 +354,7 @@ func TestAFullJournalIsLeftForItsSuccessor(t *testing.T) {
 
 // Stop ends while the journal does not read, and counts what it leaves.
 func TestStopDoesNotWaitForAFullJournal(t *testing.T) {
+	t.Parallel() // it waits out a port's own bound
 	path := socketPath(t)
 	journaltest.Listen(t, path)
 	var log said

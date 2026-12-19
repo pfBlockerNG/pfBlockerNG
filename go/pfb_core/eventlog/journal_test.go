@@ -91,6 +91,8 @@ func TestAFirewallEventIsAnEntryOfTheJournal(t *testing.T) {
 	repeat["PFB_REPEAT"], repeat["PFB_TIME"], repeat["PFB_SOURCE_PORT"] = "1", "2026-07-01T12:00:01.25Z", "2"
 	repeat["MESSAGE"] = `Blocked TCP 192.0.2.1:2 to 192.168.89.2:443 on WAN, "out": list pfB_X_v4, feed Abuse_v4, host host.example\x0aPFB_LIST=forged`
 	wantEntry(t, journal.Next(), repeat)
+	r.Events([]firewall.Event{again})
+	wantEntry(t, journal.Next(), repeat) // of the first one too
 
 	six := firewall.Event{Time: tcp.Time, Rule: firewall.Rule{ID: "allow", List: "pfB_Allow_v6", Side: firewall.Destination}, Action: firewall.Permit,
 		Interface: "em1", Direction: firewall.In, Protocol: firewall.Protocol{Number: 6, Name: "TCP"}, TCPFlags: "S", Source: netip.MustParseAddr("2001:db8::2"),
