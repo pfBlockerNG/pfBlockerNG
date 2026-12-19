@@ -154,7 +154,9 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?callable $call 
 
 	$state['sel_group'] = (string) ($post['pfb_els_cur_group'] ?? '');
 	$state['sel_script'] = (string) ($post['pfb_els_cur_script'] ?? '');
-	$state['content'] = pfb_sanitize_text_area((string) ($post['pfb_els_content'] ?? ''));
+	$post_raw = (string) ($post['pfb_els_content'] ?? '');
+	$nul_error = pfb_script_nul_error($post_raw);
+	$state['content'] = pfb_sanitize_text_area($post_raw);
 	if (isset($post['pfb_els_create'])) {
 		$group = (string) ($post['pfb_els_new_group'] ?? '');
 		$core = (string) ($post['pfb_els_new_core'] ?? '');
@@ -184,7 +186,7 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?callable $call 
 			return $state;
 		}
 		$state['errors'][] = gettext('That list script could not be deleted. Reload the page and try again.');
-	} elseif (isset($post['pfb_els_save'])) {
+	} elseif (isset($post['pfb_els_save']) && $nul_error === NULL) {
 		if (!pfb_list_script_valid($state['sel_script'], $state['sel_group'], $scripts)) {
 			$state['errors'][] = gettext('Select a valid, existing list script before saving (load it from the picker above first).');
 		} elseif (($failure = pfb_update_core_failure(pfb_list_script_save($call, $state['sel_script'], $state['content'], FALSE))) !== NULL) {
@@ -193,6 +195,11 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?callable $call 
 			$state['redirect'] = $page . http_build_query(['group' => $state['sel_group'], 'script' => $state['sel_script'], 'saved' => '1']);
 			return $state;
 		}
+	}
+	// A script is code: a Save holding a NUL is refused here (dropping the line would change what it does), and a failed
+	// Create or Delete shows why the editor's buffer lost lines.
+	if ($nul_error !== NULL) {
+		$state['errors'][] = $nul_error;
 	}
 	return $state;
 }

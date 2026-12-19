@@ -74,6 +74,8 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 	}
 
 	if ($post) {
+		$post_raw  = (string) ($post['pfb_eh_content'] ?? '');
+		$nul_error = pfb_script_nul_error($post_raw);
 		if (isset($post['pfb_eh_create'])) {
 			$post_when = (string) ($post['pfb_eh_new_when'] ?? '');
 			$post_core = (string) ($post['pfb_eh_new_core'] ?? '');
@@ -104,7 +106,10 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 			$state['new_when'] = $post_when;
 			$state['sel_when'] = (string) ($post['pfb_eh_cur_when'] ?? '');
 			$state['sel_script'] = (string) ($post['pfb_eh_cur_script'] ?? '');
-			$state['content'] = pfb_sanitize_text_area((string) ($post['pfb_eh_content'] ?? ''));
+			$state['content'] = pfb_sanitize_text_area($post_raw);
+			if ($nul_error !== NULL) {
+				$state['errors'][] = $nul_error;
+			}
 		} elseif (isset($post['pfb_eh_delete']) && $post['pfb_eh_delete'] !== '') {
 			$post_when = (string) ($post['pfb_eh_del_when'] ?? '');
 			$post_script = (string) ($post['pfb_eh_del_script'] ?? '');
@@ -115,12 +120,18 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 			$state['errors'][] = gettext('That hook script could not be deleted -- reload the page and try again (it may already be gone, or the hook-script directory may not be writable).');
 			$state['sel_when'] = (string) ($post['pfb_eh_cur_when'] ?? '');
 			$state['sel_script'] = (string) ($post['pfb_eh_cur_script'] ?? '');
-			$state['content'] = pfb_sanitize_text_area((string) ($post['pfb_eh_content'] ?? ''));
+			$state['content'] = pfb_sanitize_text_area($post_raw);
+			if ($nul_error !== NULL) {
+				$state['errors'][] = $nul_error;
+			}
 		} elseif (isset($post['pfb_eh_save'])) {
 			$post_when = (string) ($post['pfb_eh_cur_when'] ?? '');
 			$post_script = (string) ($post['pfb_eh_cur_script'] ?? '');
-			$post_content = pfb_sanitize_text_area((string) ($post['pfb_eh_content'] ?? ''));
-			if (!pfb_hook_script_valid($post_script, $post_when, $dir)) {
+			$post_content = pfb_sanitize_text_area($post_raw);
+			// A script is code: silently dropping a NUL line would change what it does, so refuse.
+			if ($nul_error !== NULL) {
+				$state['errors'][] = $nul_error;
+			} elseif (!pfb_hook_script_valid($post_script, $post_when, $dir)) {
 				$state['errors'][] = gettext('Select a valid, existing hook script for this Pre/Post before saving (load it from the picker above first).');
 			} else {
 				$path = pfb_hook_editor_path($post_script, $dir);
