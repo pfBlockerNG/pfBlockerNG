@@ -23,8 +23,8 @@ DNSBL_PAGE = "/pfblockerng/pfblockerng_dnsbl.php"
 def test_the_dnsbl_page_states_the_regex_caps(webui: WebUI) -> None:
     """Given the DNS > DNSBL page
     When it is rendered
-    Then both regex help texts state the 5,000-instruction rule cap and the 1,024-byte length cap, the Regex List help the per-feed count cap,
-    and neither a total per feed"""
+    Then both regex help texts state the 5,000-instruction rule cap and the 1,024-byte length cap,
+    the Regex List help the per-feed count cap, and neither a total per feed"""
     resp = webui.get(DNSBL_PAGE)
     assert resp.status_code == 200, f"the page did not render: {resp.status_code}"
     html = resp.text
