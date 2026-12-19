@@ -305,27 +305,14 @@ function pfBlockerNG_update_table() {
 		if ($db_handle) {
 			$result = $db_handle->query("SELECT * FROM dnsbl;");
 			if ($result) {
+				$pfb_dnsbl_rows = array();
 				while ($res = $result->fetchArray(SQLITE3_ASSOC)) {
+					$pfb_dnsbl_rows[] = $res;
+				}
 
-					if ($res['entries'] == 'disabled') {
-						$pfb_dtable[$res['groupname']] = array ('count' => 'disabled', 'img' => $pfb['down']);
-					} else {
-						if (!is_numeric($res['entries'])) {
-							$res['entries'] = 0;
-						}
-						if (!empty(pfb_filter($res['groupname'], PFB_FILTER_WORD, 'widget'))) {
-							$pfb_dtable[$res['groupname']] = array ('count' => $res['entries'], 'img' => $pfb['up']);
-						}
-					}
-					$pfb_dtable[$res['groupname']]['update'] = pfb_iso_timestamp((string) $res['timestamp']);
-
-					if (!is_numeric($res['counter'])) {
-						$res['counter'] = 0;
-					}
-
-					$pfb_dtable[$res['groupname']]['packets']= "{$res['counter']}";
-					$pfb_dtable[$res['groupname']]['type']   = 'DNSBL';
-
+				// A row for a group whose name is not a word is dropped, not just left without a count.
+				$pfb_dtable = pfb_widget_dnsbl_table($pfb_dnsbl_rows, $pfb['up'], $pfb['down']);
+				if (!empty($pfb_dnsbl_rows)) {
 					unset($pfb['dnsbl_missing']);
 				}
 			}
@@ -752,8 +739,8 @@ function pfBlockerNG_get_header($mode='') {
 			if ($result) {
 				while ($res = $result->fetchArray(SQLITE3_ASSOC)) {
 					if ($res['lastipclear'] !== NULL) {
-						$ip_last_clear		= htmlspecialchars("{$res['lastipclear']}");
-						$dnsbl_last_clear	= htmlspecialchars("{$res['lastdnsblclear']}");
+						$ip_last_clear		= pfb_widget_attr("{$res['lastipclear']}");
+						$dnsbl_last_clear	= pfb_widget_attr("{$res['lastdnsblclear']}");
 						$pfb_found = TRUE;
 					}
 				}
@@ -930,8 +917,7 @@ function pfBlockerNG_get_table($pfb_table, $mode='') {
 			if ($group === 'dnsbl') {
 				// Packet column pivot to Alerts Tab
 				if ($values['packets'] > 0) {
-					$packets  = "<a href=\"/pfblockerng/pfblockerng_alerts.php?filterdnsbl={$pfb_alias}\" ";
-					$packets .= "target=\"_blank\" rel=\"noopener noreferrer\" title=\"Open &quot;Reports&quot; &gt; &quot;Alerts&quot;\" >{$values['packets']}</a>";
+					$packets  = pfb_widget_packets_link('filterdnsbl', (string) $pfb_alias, $values['packets']);
 				} else {
 					$packets = $values['packets'] ?: 0;
 				}
@@ -949,8 +935,7 @@ function pfBlockerNG_get_table($pfb_table, $mode='') {
 
 				// Packet column pivot to Alerts Tab
 				if ($values['packets'] > 0) {
-					$packets  = "<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"/pfblockerng/pfblockerng_alerts.php?filterip={$pfb_alias}\" ";
-					$packets .= "title=\"Open &quot;Reports&quot; &gt; &quot;Alerts&quot;\" >{$values['packets']}</a>";
+					$packets  = pfb_widget_packets_link('filterip', (string) $pfb_alias, $values['packets']);
 				}
 				else {
 					$packets = $values['packets'] ?: 0;
@@ -965,7 +950,7 @@ function pfBlockerNG_get_table($pfb_table, $mode='') {
 			}
 
 			if ($mode == 'js') {
-				print "{$alias_html}||{$values['count']}||{$packets}||{$values['update']}||{$values['img']}||{$group}\n";
+				print pfb_widget_js_row(array($alias_html, $values['count'], $packets, $values['update'], $values['img'], $group));
 			}
 			else {
 				print ("<tr data-pfb-group=\"{$group}\">

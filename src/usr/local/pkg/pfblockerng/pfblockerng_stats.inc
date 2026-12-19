@@ -386,8 +386,9 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 								// old 3-token "Mon D HH" shape -- label as "date (hour[:min])".
 								// issue #1057: a truncated/corrupt key has no 2nd token.
 								$d = explode (' ', $data);
-								$data = isset($d[1]) ? "{$d[0]}&emsp;({$d[1]})" : $d[0];
-								$data_disp = $data;	// program-generated date/hour token, trusted
+								// The tokens come from a dnsbl.log row the resolver process writes: encode each,
+								// the separator and parentheses are the only markup.
+								$data_disp = isset($d[1]) ? pfb_hsc($d[0]) . "&emsp;(" . pfb_hsc($d[1]) . ")" : pfb_hsc($d[0]);
 							}
 
 							if ($data !== '' && $data !== '0' && $data != 'Not available for HTTPS alerts') {

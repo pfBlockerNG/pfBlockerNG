@@ -4630,8 +4630,8 @@ def test_blacklist_download_name_keys_on_provider_id() -> None:
     source_path = helpers.SMOKE_DIR.parent.parent / "src/usr/local/www/pfblockerng/pfblockerng.php"
     source = source_path.read_text(encoding="utf-8")
 
-    assert re.search(r"if\s*\(\s*\$item\['xml'\]\s*==\s*'ut1'\s*\)", source), (
-        "the ut1.tar.gz filename patch must key on the provider id"
+    assert "\"{$item['xml']}.tar.gz\"" in source, (
+        "the download is named after the provider id (ut1.tar.gz for UT1), for every provider"
     )
     assert "ftp://ftp.ut-capitole.fr" not in source, (
         "the filename patch must not key on a feed URL literal -- a URL change would "

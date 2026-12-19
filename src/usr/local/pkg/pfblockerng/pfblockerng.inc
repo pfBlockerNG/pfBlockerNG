@@ -374,6 +374,13 @@ $pfb['base_rule_float'] = array('quick' => 'yes', 'floating' => 'yes', 'ipprotoc
 // Canonical action types supported by aggregate aliases; Native intentionally has no firewall rule.
 const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
 
+/**
+ * Work files the package keeps in its database folder under fixed names (earlier versions kept
+ * them in /tmp; pfb_sweep_legacy_tmp() removes those). A Blacklist category must not take one of
+ * these names (pfb_blacklist_category_name()).
+ */
+const PFB_DBDIR_WORK_FILES = array('ip_unlock', 'dnsbl_unlock', 'dnsbl_unlock.data', 'pfb_debug', 'pfb_continent', 'pfb_states');
+
 // The reload RAM gate's charges, one contract with pfb_unbound.py's RELOAD_* constants of the same
 // meaning: a plain line (the 4.0 decider measured 294-313 B per plain entry), an ABP rule line
 // (~700 B measured), the headroom kept free above the projection, and the longest line classified.
@@ -8776,7 +8783,7 @@ function pfb_sweep_legacy_tmp(string $tmp = '/tmp', ?int $root = NULL): void {
 			pfb_logger("\nThe pending unlocks in {$old} could not be moved to {$pfb[$store]}; the old file is kept for the next install.\n", 2);
 		}
 	}
-	foreach (array('ip_unlock', 'dnsbl_unlock', 'dnsbl_unlock.data', 'pfb_debug', 'pfb_continent', 'pfb_states') as $name) {
+	foreach (PFB_DBDIR_WORK_FILES as $name) {
 		if (!in_array($name, $kept, TRUE)) {
 			@unlink("{$tmp}/{$name}");
 		}
@@ -8795,6 +8802,30 @@ function pfb_sweep_legacy_tmp(string $tmp = '/tmp', ?int $root = NULL): void {
 
 function pfb_download_initial_retval(): int {
 	return 1;
+}
+
+/**
+ * The category name a Blacklist download carries, or NULL when the name is refused. The name
+ * is the download's file name without its archive suffix; it names the category folder and its
+ * files in the database folder, so it must be a word and must not be the name of a folder or
+ * file the package keeps there.
+ */
+function pfb_blacklist_category_name(string $file_dwn): ?string {
+	$base = basename($file_dwn);
+	if (str_ends_with($base, '.tar.gz')) {
+		$name = substr($base, 0, -7);
+	} elseif (str_ends_with($base, '.tar')) {
+		$name = substr($base, 0, -4);
+	} else {
+		return NULL;
+	}
+	if (empty(pfb_filter($name, PFB_FILTER_WORD, 'pfb_download category'))) {
+		return NULL;
+	}
+	if (in_array(strtolower($name), array_merge(array('deny', 'permit', 'match', 'native', 'dnsbl', 'dnsblorig', 'et', 'geoip', 'original', 'snapshot', 'masterfile', 'mastercat', 'pfb_filter_reload_owed'), PFB_DBDIR_WORK_FILES), TRUE)) {
+		return NULL;
+	}
+	return $name;
 }
 
 /**
@@ -24025,43 +24056,44 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			}
 			elseif ($type == 'blacklist') {
 				// Extras - Blacklist downloads
-				@rename("{$file_download}", strstr("{$file_download}", '.raw', TRUE));
+				// The name is checked before the download is renamed into place: a refused name
+				// must never replace a file of the package, and its download is removed.
 				$file_esc = trim(escapeshellarg("{$file_dwn}"), "'");
-				$filename = basename(basename("{$file_esc}", '.tar.gz'), '.tar');
-
-				if (!empty(pfb_filter($filename, PFB_FILTER_WORD, 'pfb_download category'))) {
-					// ADR-46: disk-writing extraction of a THIRD-PARTY archive (member
-					// names feed on-disk filenames) -- reject hostile member names first
-					// (a NULL member list = unlistable archive rejects too, fail-closed).
-					$unsafe_member = pfb_blacklist_unsafe_member(pfb_archive_member_names($file_dwn, $file_type));
-					if ($unsafe_member !== NULL) {
-						pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);
-						unlink_if_exists($file_dwn);
-						return PfbDownloadResult::failure();
-					}
-
-					// Extract Blacklist categories from sub-folders into a single folder structure
-					$cmd = "--include='*/domains' -s',.*/\\(.*\\)/\\(.*\\)/domains,{$filename}_\\1_\\2,' -s',.*/\\(.*\\)/domains,{$filename}_\\1,'";
-					// issue #2172: the extraction runs in a staging directory and is swapped
-					// into place only once tar reports success, so a failed extraction leaves
-					// the category contents already in service untouched.
-					$retval = pfb_download_initial_retval();
-					if (!pfb_stage_publish_dir("{$pfb['dbdir']}/{$filename}",
-					    static function (string $staged) use ($file_dwn, $filename, $cmd, $tar_bin, &$output, &$retval): int {
-						exec(pfb_extract_cmd("{$tar_bin} -xf " . escapeshellarg("{$file_dwn}") . " " . PFB_TAR_EXTRACT_FLAGS . " {$cmd} -C " . escapeshellarg("{$staged}/") . " >/dev/null 2>&1"), $output, $retval);
-						return pfb_blacklist_tar_finalize_staged($staged, $filename, $retval);
-					})) {
-						pfb_logger("\n[pfb_download] blacklist " . pfb_stage_publish_failure_note($retval), 2);
-						return PfbDownloadResult::failure();
-					}
-
-					// issue #2738: unlink leftover orig/hash sidecars — Blacklist has no consumer.
-					return pfb_blacklist_tar_mark_updated($file_dwn, $filename);
-				}
-				else {
-					pfb_logger("\n Invalid filename [{$filename}]", 1);
+				$filename = pfb_blacklist_category_name("{$file_esc}");
+				if ($filename === NULL) {
+					unlink_if_exists($file_download);
+					pfb_logger("\n Invalid filename [" . basename("{$file_esc}") . "]", 1);
 					return PfbDownloadResult::failure();
 				}
+				@rename("{$file_download}", strstr("{$file_download}", '.raw', TRUE));
+
+				// ADR-46: disk-writing extraction of a THIRD-PARTY archive (member
+				// names feed on-disk filenames) -- reject hostile member names first
+				// (a NULL member list = unlistable archive rejects too, fail-closed).
+				$unsafe_member = pfb_blacklist_unsafe_member(pfb_archive_member_names($file_dwn, $file_type));
+				if ($unsafe_member !== NULL) {
+					pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);
+					unlink_if_exists($file_dwn);
+					return PfbDownloadResult::failure();
+				}
+
+				// Extract Blacklist categories from sub-folders into a single folder structure
+				$cmd = "--include='*/domains' -s',.*/\\(.*\\)/\\(.*\\)/domains,{$filename}_\\1_\\2,' -s',.*/\\(.*\\)/domains,{$filename}_\\1,'";
+				// issue #2172: the extraction runs in a staging directory and is swapped
+				// into place only once tar reports success, so a failed extraction leaves
+				// the category contents already in service untouched.
+				$retval = pfb_download_initial_retval();
+				if (!pfb_stage_publish_dir("{$pfb['dbdir']}/{$filename}",
+				    static function (string $staged) use ($file_dwn, $filename, $cmd, $tar_bin, &$output, &$retval): int {
+					exec(pfb_extract_cmd("{$tar_bin} -xf " . escapeshellarg("{$file_dwn}") . " " . PFB_TAR_EXTRACT_FLAGS . " {$cmd} -C " . escapeshellarg("{$staged}/") . " >/dev/null 2>&1"), $output, $retval);
+					return pfb_blacklist_tar_finalize_staged($staged, $filename, $retval);
+				})) {
+					pfb_logger("\n[pfb_download] blacklist " . pfb_stage_publish_failure_note($retval), 2);
+					return PfbDownloadResult::failure();
+				}
+
+				// issue #2738: unlink leftover orig/hash sidecars — Blacklist has no consumer.
+				return pfb_blacklist_tar_mark_updated($file_dwn, $filename);
 			}
 			else {
 				$reject_detail = array();
@@ -24596,13 +24628,15 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 						unlink_if_exists($file_download);
 						return PfbDownloadResult::failure();
 					}
-					@rename("{$file_download}", strstr("{$file_download}", '.raw', TRUE));
+					// The name is checked before the download is renamed into place (see the gzip arm).
 					$file_esc = trim(escapeshellarg("{$file_dwn}"), "'");
-					$filename = basename(basename("{$file_esc}", '.tar.gz'), '.tar');
-					if (empty(pfb_filter($filename, PFB_FILTER_WORD, 'pfb_download category'))) {
-						pfb_logger("\n Invalid filename [{$filename}]", 1);
+					$filename = pfb_blacklist_category_name("{$file_esc}");
+					if ($filename === NULL) {
+						unlink_if_exists($file_download);
+						pfb_logger("\n Invalid filename [" . basename("{$file_esc}") . "]", 1);
 						return PfbDownloadResult::failure();
 					}
+					@rename("{$file_download}", strstr("{$file_download}", '.raw', TRUE));
 					$unsafe_member = pfb_blacklist_unsafe_member(pfb_archive_member_names($file_dwn, $file_type));
 					if ($unsafe_member !== NULL) {
 						pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);

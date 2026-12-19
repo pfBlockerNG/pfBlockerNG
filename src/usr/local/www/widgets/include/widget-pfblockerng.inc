@@ -41,9 +41,9 @@ function pfb_widget_post_allowed(array $server): bool {
 }
 
 // One line of plain text for the widget's poll payload, which is split on '||' and on newlines: a
-// value from a setting or a file can hold neither. Strips the separator character and line breaks.
+// value from a setting or a file can hold neither. Drops the separator character, turns line breaks into a space.
 function pfb_widget_text($value): string {
-	return str_replace(array('|', "\r", "\n"), '', (string) $value);
+	return preg_replace('/[\r\n]+/', ' ', str_replace('|', '', (string) $value));
 }
 
 // The same text encoded for an HTML attribute or element. ENT_SUBSTITUTE keeps one invalid byte
@@ -56,6 +56,41 @@ function pfb_widget_attr($value): string {
 // where it is printed.
 function pfb_widget_dnsbl_active_message($vip, $port, $port_ssl): string {
 	return pfb_widget_text("DNSBL is Active on vip: {$vip} ports: {$port} & {$port_ssl}");
+}
+
+// The widget's DNSBL rows from the resolver's sqlite table: one entry per group, for a group whose
+// name is a word only. The file is written by the resolver process, so a name that is not a word
+// never reaches the table, whichever column it came with.
+function pfb_widget_dnsbl_table(array $rows, string $img_up, string $img_down): array {
+	$table = array();
+	foreach ($rows as $res) {
+		$group = (string) ($res['groupname'] ?? '');
+		if (empty(pfb_filter($group, PFB_FILTER_WORD, 'widget'))) {
+			continue;
+		}
+		if (($res['entries'] ?? '') == 'disabled') {
+			$table[$group] = array('count' => 'disabled', 'img' => $img_down);
+		} else {
+			$table[$group] = array('count' => is_numeric($res['entries'] ?? NULL) ? $res['entries'] : 0, 'img' => $img_up);
+		}
+		$table[$group]['update'] = pfb_iso_timestamp((string) ($res['timestamp'] ?? ''));
+		$table[$group]['packets'] = is_numeric($res['counter'] ?? NULL) ? (string) $res['counter'] : '0';
+		$table[$group]['type'] = 'DNSBL';
+	}
+	return $table;
+}
+
+// The Packets cell's link to the Alerts report for one alias or group. The name rides a query
+// string and sits in an attribute: URL-encoded, then HTML-encoded.
+function pfb_widget_packets_link(string $filter, string $alias, $packets): string {
+	return '<a href="/pfblockerng/pfblockerng_alerts.php?' . $filter . '=' . htmlspecialchars(rawurlencode($alias), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
+		. '" target="_blank" rel="noopener noreferrer" title="Open &quot;Reports&quot; &gt; &quot;Alerts&quot;" >' . htmlspecialchars((string) $packets, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</a>';
+}
+
+// One poll row for the page script: the six fields joined by '||' on a single line. No field can
+// hold the separator or a line break, so a stored value cannot move the columns.
+function pfb_widget_js_row(array $fields): string {
+	return implode('||', array_map('pfb_widget_text', $fields)) . "\n";
 }
 
 ?>
