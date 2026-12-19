@@ -42,7 +42,7 @@ final class PythonModuleFingerprintTest extends TestCase
 		$GLOBALS['config'] = [];
 		$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
 		$this->tmp = sys_get_temp_dir() . '/pfb_py_module_' . uniqid('', TRUE);
-		mkdir($this->tmp, 0777, TRUE);
+		mkdir($this->tmp, 0755, TRUE);	// the log folder: one open to another account is moved aside
 		$GLOBALS['pfb'] = array_merge($this->originalPfb, [
 			'logdir'          => $this->tmp,
 			'log'             => "{$this->tmp}/pfb.log",

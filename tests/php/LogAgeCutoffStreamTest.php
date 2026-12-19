@@ -114,7 +114,7 @@ final class LogAgeCutoffStreamTest extends TestCase
 	 *   Given log_max_log='nolimit'; log_max_days_log='30'.
 	 *   And   199,995 lines 40 days old + 5 fresh lines (today).
 	 *   Before: 200,000 lines.
-	 *   When  pfb_log_age_trim_temp() is called with $unbounded_candidate=TRUE.
+	 *   When  pfb_log_age_trim_temp() is called on that candidate.
 	 *   Then  only the 5 fresh lines survive AND the memory_get_peak_usage(true)
 	 *         delta across the call stays under 5 MiB.
 	 */
@@ -135,7 +135,7 @@ final class LogAgeCutoffStreamTest extends TestCase
 		gc_collect_cycles();
 		$memBefore = memory_get_peak_usage(TRUE);
 
-		$ok = pfb_log_age_trim_temp($logPath, 30, 'log', TRUE);
+		$ok = pfb_log_age_trim_temp($logPath, 30, 'log');
 
 		$memDelta = memory_get_peak_usage(TRUE) - $memBefore;
 
@@ -167,7 +167,7 @@ final class LogAgeCutoffStreamTest extends TestCase
 		$missing = $GLOBALS['pfb']['logdir'] . '/does-not-exist-' . uniqid() . '.log';
 		$this->assertFileDoesNotExist($missing, 'Before: the path must not exist');
 
-		$ok = pfb_log_age_trim_temp($missing, 30, 'log', TRUE);
+		$ok = pfb_log_age_trim_temp($missing, 30, 'log');
 
 		$this->assertFalse($ok, 'a missing $temp must make the streaming trim return FALSE');
 		$this->assertFileDoesNotExist($missing, 'a failed trim must never create $temp');
@@ -206,7 +206,7 @@ final class LogAgeCutoffStreamTest extends TestCase
 
 		try {
 			$ok = pfb_test_as_unprivileged(
-				fn () => pfb_log_age_trim_temp($temp, 30, 'log', TRUE),
+				fn () => pfb_log_age_trim_temp($temp, 30, 'log'),
 				[$GLOBALS['pfb']['logdir']]
 			);
 

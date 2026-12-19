@@ -95,6 +95,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		mkdir("{$this->tmp}/dnsdir", 0777, TRUE);
 		// issue #4671: a gateway error an earlier test logged must not be quoted for this one's start
 		@unlink((string) $GLOBALS['pfb']['dns_proxy_log']);
+		chmod($this->tmp, 0755);	// the log folder: one open to another account is moved aside
 		$GLOBALS['config'] = [];
 		$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
 		$GLOBALS['g']['varrun_path'] = $this->tmp;

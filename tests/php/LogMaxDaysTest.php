@@ -58,7 +58,7 @@ final class LogMaxDaysTest extends TestCase
 	 * Adversarial review finding (PR #1005): an oversized-but-all-digit value passes
 	 * the /^[0-9]+$/ guard and (int) casts to PHP_INT_MAX. pfb_log_age_trim_temp()
 	 * then computes 'days * 86400', which overflows int into a float and throws a
-	 * TypeError against pfb_log_age_cutoff()'s typed 'int $cutoff_ts' parameter --
+	 * TypeError against the age scan's typed 'int $cutoff_ts' parameter --
 	 * crashing pfb_log_mgmt() entirely instead of the promised never-crash fallback.
 	 * The result must be clamped well below PHP_INT_MAX / 86400 so the multiplication
 	 * can never overflow.

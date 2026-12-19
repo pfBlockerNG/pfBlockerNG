@@ -819,3 +819,63 @@ def test_pkg_install_resets_a_saved_unlimited_decision_cache_to_the_default(repo
             _set_decision_cache_max(repo_vm, None)
         except Exception as exc:  # noqa: BLE001 -- cleanup must not mask the real test outcome
             print(f"[smoke] _set_decision_cache_max cleanup failed (non-fatal): {exc}")
+
+
+@pytest.mark.timeout(600)  # one pkg install cycle > the 30s default cap.
+def test_pkg_install_takes_the_log_folder_back_from_the_unbound_account(repo_vm: SmokeVM) -> None:
+    """An upgrade from a release that handed the log folder to unbound ends with a fresh folder of root's.
+
+    Given the package absent and a log folder as that release left it: owned by unbound, with a link at a root
+    log name, a hard link, and ``unified.log`` still owned by unbound with a mode the account chose,
+    When the branch ``.pkg`` is installed,
+    Then that folder is ``/var/log/pfblockerng.old.<timestamp>``, ``root:wheel 700``, with its entries as they
+    were; a new ``root:wheel 755`` folder holds no link or hard link; the link's target is untouched; and the
+    module's three logs are regular files of ``unbound``.
+    """
+    pkg = os.environ.get("SMOKE_PKG")
+    assert pkg and Path(pkg).is_file(), "SMOKE_PKG not set / not a file — repo_vm already gated this"
+    folder = "/var/log/pfblockerng"
+    unrelated = "/root/pfb-smoke-install-unrelated"
+    pfsense_prio = repo_priority(repo_vm, NETGATE_REPO_NAME)
+
+    try:
+        pkg_delete(repo_vm)
+        assert pkg_installed_version(repo_vm) is None, "package unexpectedly present before the log folder install"
+        seed = (
+            f"rm -rf {folder}.old.*; mkdir -p {folder}; echo unrelated > {unrelated}; echo row > {folder}/unified.log; "
+            f"ln -sf {unrelated} {folder}/pfblockerng.log; mkdir -p {folder}/sub; echo x > {folder}/sub/t; "
+            f"ln -f {folder}/sub/t {folder}/extras.log; "
+            f"chown unbound:unbound {folder} {folder}/unified.log; chmod 4766 {folder}/unified.log"
+        )
+        assert repo_vm.ssh("/bin/sh", "-c", seed).returncode == 0, "the seed of the old log folder failed"
+        before = repo_vm.ssh("/usr/bin/stat", "-f", "%i %Su:%Sg", folder).stdout.strip()
+        assert before.endswith(" unbound:unbound"), f"BEFORE: the log folder is {before!r}"
+
+        build_guest_repo(repo_vm, UPGRADE_REPO_DIR, [Path(pkg)])
+        write_repo_conf(repo_vm, UPGRADE_REPO_DIR, ours_priority=pfsense_prio + 100)
+        pkg_update(repo_vm)
+        pkg_install_from_repo(repo_vm)
+        assert pkg_installed_version(repo_vm) == read_compact_version(Path(pkg)), "the branch build is not installed"
+
+        old = repo_vm.ssh("/bin/sh", "-c", f"ls -d {folder}.old.*").stdout.split()
+        assert len(old) == 1, f"one old folder expected: {old!r}"
+        moved = repo_vm.ssh("/usr/bin/stat", "-f", "%i %Su:%Sg %Lp", old[0]).stdout.strip()
+        assert moved == f"{before.split()[0]} root:wheel 700", f"the old folder is {moved!r}"
+        kind = repo_vm.ssh("/usr/bin/stat", "-f", "%HT", f"{old[0]}/pfblockerng.log").stdout.strip()
+        assert kind == "Symbolic Link", f"the old folder's link is {kind!r}: its entries were changed"
+        assert repo_vm.ssh("/usr/bin/stat", "-f", "%Su:%Sg %Lp", folder).stdout.strip() == "root:wheel 755", (
+            "the install left the log folder to the unbound account"
+        )
+        for name in ("pfblockerng.log", "extras.log", "unified.log"):
+            entry = repo_vm.ssh("/usr/bin/stat", "-f", "%Su %HT %l", f"{folder}/{name}")
+            assert entry.returncode != 0 or entry.stdout.strip() == "root Regular File 1", (
+                f"the install left {name} as {entry.stdout.strip()!r}"
+            )
+        for name in ("dnsbl.log", "dns_reply.log", "py_error.log"):
+            owner = repo_vm.ssh("/usr/bin/stat", "-f", "%Su:%Sg %HT", f"{folder}/{name}").stdout.strip()
+            assert owner == "unbound:unbound Regular File", f"after the install {name} is {owner!r}"
+        assert repo_vm.ssh("/bin/cat", unrelated).stdout == "unrelated\n", "the target of the placed link was changed"
+    finally:
+        pkg_delete(repo_vm)
+        repo_vm.ssh("/bin/sh", "-c", f"chflags -R 0 {folder}.old.*; rm -rf {folder}.old.*", timeout=60.0)
+        repo_vm.ssh("/bin/rm", "-rf", UPGRADE_REPO_DIR, unrelated, timeout=60.0)

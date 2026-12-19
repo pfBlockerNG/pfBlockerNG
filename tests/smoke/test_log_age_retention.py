@@ -54,11 +54,10 @@ _PFB_EXTRA_INC = "/usr/local/pkg/pfblockerng/pfblockerng_extra.inc"
 # Host-side (non-chrooted) PHP-written CSV log; timestamp at CSV field 0.
 LOG_IP_BLOCKLOG = f"{PFB_LOGDIR}/ip_block.log"
 
-# Python-written CSV log — chrooted to /var/unbound on pfSense; timestamp at CSV
-# field 1. pfb_log_mgmt() resolves it as /var/unbound/var/log/pfblockerng/dnsbl.log
-# when the chroot dir exists, otherwise falls back to the host path (inc:2907).
+# Python-written CSV log; timestamp at CSV field 1. The chrooted module reaches it through
+# the nullfs mount of the host folder, so pfb_log_mgmt() trims it on the host path; the
+# chroot mount point may exist with nothing mounted on it.
 LOG_DNSLOG_HOST = f"{PFB_LOGDIR}/dnsbl.log"
-LOG_DNSLOG_CHROOT = f"/var/unbound{PFB_LOGDIR}/dnsbl.log"
 
 CFG_GENERAL = "installedpackages/pfblockerng/config/0"
 
@@ -292,19 +291,6 @@ def _tick(vm: SmokeVM) -> None:
     h.reload(vm, "tick")
 
 
-def _resolve_dnslog_path(vm: SmokeVM) -> str:
-    """Return the effective dnslog path: chrooted if /var/unbound's log dir exists.
-
-    Mirrors pfb_log_mgmt()'s own chroot-path resolution (inc:2907) and the retired
-    ADR-30 test's identical resolution logic.
-    """
-    chroot_dir = vm.ssh("test", "-d", "/var/unbound/var/log/pfblockerng", timeout=10)
-    if chroot_dir.returncode == 0:
-        return LOG_DNSLOG_CHROOT
-    mk = vm.ssh("/bin/mkdir", "-p", "/var/unbound/var/log/pfblockerng", timeout=30)
-    return LOG_DNSLOG_CHROOT if mk.returncode == 0 else LOG_DNSLOG_HOST
-
-
 def _ts(days_ago: float) -> str:
     """A Y-m-d H:i:s timestamp ``days_ago`` days before now (guest clock assumed synced
     with the test runner — same assumption the retired ADR-30 test made for its daily-key
@@ -420,11 +406,11 @@ def test_age_cutoff_trims_expired_lines_chrooted_dnslog_preserves_ownership(
     """Scenario 2 — chrooted dnslog age cutoff: same trim, PLUS inode + unbound ownership held.
 
     pfBlockerNG's dnslog (dnsbl.log) is written by the Unbound Python module, which runs
-    chrooted at /var/unbound. pfb_log_mgmt() resolves the chrooted path when it exists and
-    re-chowns to unbound after every trim (inc:2907/:2936-2937).
+    chrooted at /var/unbound and reaches the host folder through a nullfs mount.
+    pfb_log_mgmt() trims the host path, in place, so the file keeps its unbound owner.
 
     Given:
-      - dnslog seeded with 2 expired + 2 current lines at the effective (chroot-aware) path.
+      - dnslog seeded with 2 expired + 2 current lines at the host path.
       - File owned by unbound (mirrors production state).
       - ``log_max_days_dnslog`` = 7.
       - Inode + owner captured before the cron runs.
@@ -437,7 +423,7 @@ def test_age_cutoff_trims_expired_lines_chrooted_dnslog_preserves_ownership(
       - File is still owned by ``unbound``.
     """
     vm = deployed_vm
-    dnslog_path = _resolve_dnslog_path(vm)
+    dnslog_path = LOG_DNSLOG_HOST
 
     q_old1, q_old2 = h.unique_domain("pfb60-expired"), h.unique_domain("pfb60-expired")
     q_new1, q_new2 = h.unique_domain("pfb60-kept"), h.unique_domain("pfb60-kept")
