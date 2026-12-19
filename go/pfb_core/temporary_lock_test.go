@@ -224,7 +224,7 @@ func TestAFailedLockUndoStaysAndIsRetried(t *testing.T) {
 //
 // GIVEN Core hosting pfB-DNS and a domain a feed lists and the whitelist allows, locked for 30 s
 // WHEN an Update starts and is still running as the clock reaches the expiry
-// THEN pfB-DNS allows the domain again within minutes of it, before the Update ends.
+// THEN pfB-DNS allows the domain again before the Update ends.
 func TestATemporaryLockEndsAtItsExpiryWhileAnUpdateRuns(t *testing.T) {
 	holdQuarters(t)
 	start := time.Unix(time.Now().Unix(), 0)
@@ -247,6 +247,7 @@ func TestATemporaryLockEndsAtItsExpiryWhileAnUpdateRuns(t *testing.T) {
 	wantJSON(t, h.post("StartUpdate", `{"requestId":"u1","trigger":"manual"}`), 200, `{}`)
 	t.Cleanup(func() { f.release(); h.waitFinished("manual") })
 
+	waitFor(t, func() bool { return clk.waitsAt(expires) >= 2 }) // the ledger's wait and pfB-DNS's own, which the Update does not hold up
 	clk.set(expires)
 	clk.runUntil(t, func() bool { return h.forwarded("relocked.example") })
 	var v updateView

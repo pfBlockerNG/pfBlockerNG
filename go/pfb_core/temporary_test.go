@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -62,19 +61,30 @@ func (c *wallClock) runUntil(t *testing.T, cond func() bool) {
 		if cond() {
 			return true
 		}
-		if now := c.Now(); now.Before(last) {
-			c.set(now.Add(time.Second))
+		next := c.Now().Add(time.Second)
+		if next.After(last) {
+			next = last // set again all the same: it ends a wait asked for no time at all since
 		}
+		c.set(next)
 		time.Sleep(10 * time.Millisecond) // five minutes of its clock take 3 s: a worker held up for less still sees its wait end
 		return false
 	})
 }
 
 // waitsFor says whether a wait ends at at: the sign that whoever asked for it is armed.
-func (c *wallClock) waitsFor(at time.Time) bool {
+func (c *wallClock) waitsFor(at time.Time) bool { return c.waitsAt(at) > 0 }
+
+// waitsAt is how many waits end at at.
+func (c *wallClock) waitsAt(at time.Time) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return slices.ContainsFunc(c.waits, func(w wallWait) bool { return w.at.Equal(at) })
+	n := 0
+	for _, w := range c.waits {
+		if w.at.Equal(at) {
+			n++
+		}
+	}
+	return n
 }
 
 // set moves the clock to at and fires every wait that ends by then.
@@ -126,7 +136,7 @@ func TestATemporaryUnlockEndsAtItsOwnExpiryNotAtTheNextMinute(t *testing.T) {
 //
 // GIVEN Core hosting pfB-DNS and a domain unlocked for 30 s
 // WHEN an Update starts and is still running as the clock reaches the expiry
-// THEN pfB-DNS blocks the domain again within minutes of it, before the Update ends.
+// THEN pfB-DNS blocks the domain again before the Update ends.
 func TestATemporaryUnlockEndsAtItsExpiryWhileAnUpdateRuns(t *testing.T) {
 	holdQuarters(t)
 	start := time.Unix(time.Now().Unix(), 0)
@@ -147,6 +157,7 @@ func TestATemporaryUnlockEndsAtItsExpiryWhileAnUpdateRuns(t *testing.T) {
 	wantJSON(t, h.post("StartUpdate", `{"requestId":"u1","trigger":"manual"}`), 200, `{}`)
 	t.Cleanup(func() { f.release(); h.waitFinished("manual") })
 
+	waitFor(t, func() bool { return clk.waitsAt(expires) >= 2 }) // the ledger's wait and pfB-DNS's own, which the Update does not hold up
 	clk.set(expires)
 	clk.runUntil(t, func() bool { return h.blocked("locked.example") })
 	var v updateView
