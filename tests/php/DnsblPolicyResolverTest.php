@@ -17,7 +17,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_dnsbl_policy_config')]
 final class DnsblPolicyResolverTest extends TestCase
 {
-	/** The seven concrete DNSBL blocking/logging mechanisms (issue #3288 Constraints: unchanged). */
+	/** The six concrete DNSBL blocking/logging mechanisms (issue #3288 Constraints: unchanged). */
 	private const CONCRETE_MECHANISMS = [
 		'disabled_log', 'disabled', 'nxdomain_log', 'nxdomain', 'nodata_log', 'nodata',
 	];
@@ -117,7 +117,7 @@ final class DnsblPolicyResolverTest extends TestCase
 	}
 
 	/**
-	 * Everything that is NOT one of the seven concrete tokens -- absent, '', the
+	 * Everything that is NOT one of the six concrete tokens -- absent, '', the
 	 * retired alpha-only 'default' sentinel on THIS field (global can never itself be
 	 * Default -- issue #3288 Contract), malformed non-scalars, and junk -- fails safe
 	 * to 'disabled_log' (Null Blocking, logged), never silently to the VIP 'enabled'

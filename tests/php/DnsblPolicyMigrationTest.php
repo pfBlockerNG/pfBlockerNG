@@ -140,7 +140,7 @@ final class DnsblPolicyMigrationTest extends TestCase
 
 	/**
 	 * Row: "Old active global override => Override with same enforced mechanism"
-	 * (issue #3288 Required semantics). Every one of the seven concrete tokens must
+	 * (issue #3288 Required semantics). Every one of the six concrete tokens must
 	 * be preserved verbatim as the enforced mechanism.
 	 */
 	#[DataProvider('concreteMechanismProvider')]

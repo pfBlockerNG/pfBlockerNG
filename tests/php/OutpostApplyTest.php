@@ -1798,11 +1798,16 @@ final class OutpostApplyTest extends TestCase
 		];
 	}
 
-	/** WHEN the apply ends, whether it completed, deferred or threw THEN none of the delta parts it fetched is left on disk. */
+	/**
+	 * GIVEN the folder an earlier version's apply left aside (issue #5087) WHEN the apply ends, whether it completed, deferred or
+	 * threw THEN neither that folder nor a delta part it fetched is left on disk.
+	 */
 	#[DataProvider('appliesThatFetchedParts')]
 	public function testNoDeltaPartIsLeftOnDisk(array $apply, int $exit): void
 	{
-		$r = $this->applyOnce(self::at([self::ABUSE => ['1', self::OLD]]) + ['apply' => $apply], ['Abuse', 'Beta']);
+		$step = self::at([self::ABUSE => ['1', self::OLD]]) + ['apply' => $apply];
+		$step['files']['{outpostdir}/outpost_apply.old/0/add'] = ['192.0.2.7'];
+		$r = $this->applyOnce($step, ['Abuse', 'Beta']);
 
 		$this->assertGreaterThanOrEqual(3, count($r['coreRequests']), 'before: both parts of the delta were fetched');
 		$this->assertSame($exit, $r['exit'], $r['log']);

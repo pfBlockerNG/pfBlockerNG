@@ -49,7 +49,7 @@ declare(strict_types=1);
  * `publishFailed` (TRUE: a stale dnsbl_publish_failed flag), `proxyRunning` (TRUE: the DNS proxy's pid file names a live process) and `statsFail` (TRUE: Core refuses the DNSBL statistics, SaveDNSBLStats).
  * The record adds `seamCalls`, `fetches` (how many fetches the apply made, and the due flag as the first one started) and
  * `retryMarker` (the marker's text, NULL: none). Its record is not compacted and adds the exit status, the result lines, the cursor file, the
- * requests Core received, the notices filed, the DNSBL statistics rows Core acknowledged, the GeoIP pages and the files left in the apply's work
+ * requests Core received, the notices filed, the DNSBL statistics rows Core acknowledged, the GeoIP pages and what is left of the apply's work
  * folder. A step's `files` entry of NULL removes that file, or that folder with what it holds.
  */
 
@@ -541,10 +541,11 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 	unset($GLOBALS['pfb_test_core_call']);
 	$pages = array_map('basename', glob(dirname($pfb['feeds']) . '/pfblockerng_*.php') ?: []);
 	sort($pages, SORT_STRING);
-	$parts = [];	// what the apply left in its work folder, relative to the driver's folder
+	$parts = [];	// what the apply left of its work folder, the folder itself too, relative to the driver's folder
 	foreach (glob("{$pfb['outpostdir']}/outpost_apply*") ?: [] as $top) {
+		$parts[] = basename($top);
 		$found = is_dir($top) ? new RecursiveIteratorIterator(new RecursiveDirectoryIterator($top, FilesystemIterator::SKIP_DOTS),
-			RecursiveIteratorIterator::SELF_FIRST) : [new SplFileInfo($top)];
+			RecursiveIteratorIterator::SELF_FIRST) : [];
 		foreach ($found as $file) {
 			$parts[] = substr($file->getPathname(), strlen($pfb['outpostdir']) + 1);
 		}
@@ -566,7 +567,7 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 		// the DNSBL statistics rows Core acknowledged, groupname => entries (NULL: none), and the GeoIP pages in the web folder
 		'dnsblStats'   => $stats,
 		'geoPages'     => $pages,
-		// the files and folders the apply left in its work folder (delta parts, batch files): none once it ended
+		// what the apply left of its work folder (delta parts, batch files, folders): nothing once it ended
 		'workFiles'    => $parts,
 	]];
 }

@@ -160,9 +160,9 @@
     {"id":"logging-legacy-global-log-empty","description":"Logging policy of a legacy box with an empty global_log: no override, Null Blocking (logging), which replaced the removed VIP response (issue #4053).","bare":true,"config":{"dnsbl":{"pfb_dnsbl":"on","global_log":""}},"policyDnsbl":{"enabled":true,"logging":"disabled_log","blacklistLogging":"disabled_log"},"php":{"logging":"disabled_log","blacklistLogging":"disabled_log"}},
     {"id":"logging-legacy-global-log-set","description":"Logging policy of a legacy box with a global_log: the old single field is an override.","bare":true,"config":{"dnsbl":{"pfb_dnsbl":"on","global_log":"nodata"}},"policyDnsbl":{"enabled":true,"logging":"nodata","blacklistLogging":"nodata"},"php":{"logging":"nodata","blacklistLogging":"nodata"}},
     {"id":"logging-legacy-junk-mechanism","description":"Logging policy of a legacy box with a global_log that is no mechanism: an override, normalised to Null Blocking.","bare":true,"config":{"dnsbl":{"pfb_dnsbl":"on","global_log":"vip"}},"policyDnsbl":{"enabled":true,"logging":"disabled_log","blacklistLogging":"disabled_log"},"php":{"logging":"disabled_log","blacklistLogging":"disabled_log"}},
-    {"id":"logging-default-mode-junk-mechanism","description":"Logging policy: a mechanism that is none of the seven is Null Blocking.","config":{"dnsbl":{"global_log":"bogus"}},"policyDnsbl":{},"php":{"logging":"disabled_log"}},
-    {"id":"logging-trailing-space-mechanism","description":"Logging policy: a mechanism with a trailing space is none of the seven: Null Blocking.","config":{"dnsbl":{"global_log":"enabled "}},"policyDnsbl":{},"php":{"logging":"disabled_log"}},
-    {"id":"logging-null-mechanism","description":"Logging policy: the string null is none of the seven: Null Blocking.","config":{"dnsbl":{"global_log":"null"}},"policyDnsbl":{},"php":{"logging":"disabled_log"}},
+    {"id":"logging-default-mode-junk-mechanism","description":"Logging policy: a mechanism that is none of the six is Null Blocking.","config":{"dnsbl":{"global_log":"bogus"}},"policyDnsbl":{},"php":{"logging":"disabled_log"}},
+    {"id":"logging-trailing-space-mechanism","description":"Logging policy: a mechanism with a trailing space is none of the six: Null Blocking.","config":{"dnsbl":{"global_log":"enabled "}},"policyDnsbl":{},"php":{"logging":"disabled_log"}},
+    {"id":"logging-null-mechanism","description":"Logging policy: the string null is none of the six: Null Blocking.","config":{"dnsbl":{"global_log":"null"}},"policyDnsbl":{},"php":{"logging":"disabled_log"}},
     {"id":"logging-array-mechanism","description":"Logging policy: an array where a scalar is stored is Null Blocking.","config":{"dnsbl":{"global_log":["x"]}},"policyDnsbl":{},"php":{"logging":"disabled_log"}},
     {"id":"logging-mode-junk","description":"Logging policy: a mode that is neither default nor override is Default.","config":{"dnsbl":{"global_log_mode":"weird","global_log":"nxdomain"}},"policyDnsbl":{"logging":"nxdomain","blacklistLogging":"nxdomain"},"php":{"logging":"nxdomain","blacklistLogging":"nxdomain"}},
     {"id":"groups-none","description":"No DNSBL group stored: no group listed.","policyDnsbl":{},"php":{"groups":[],"logging":"disabled_log"}},
@@ -213,12 +213,12 @@
     {"id":"tld-allow-repeated","description":"A TLD Allow token is listed once.","policyDnsbl":{"tldAllowBgtld":[{"tld":"de"},{"tld":"de"}]},"field":"tldAllowBgtld[1].tld"},
     {"id":"doh-list-space","description":"A DoH exclusion host holds no space.","policyDnsbl":{"safeSearchDohList":[{"host":"a b"}]},"field":"safeSearchDohList[0].host"},
     {"id":"dnsbl-ip-action-unknown","description":"The DNSBL-IP action is one of the IP actions.","policyDnsbl":{"dnsblIpAction":"Deny"},"field":"dnsblIpAction"},
-    {"id":"logging-unknown","description":"The logging mechanism is one of the seven.","policyDnsbl":{"logging":"vip"},"field":"logging"},
+    {"id":"logging-unknown","description":"The logging mechanism is one of the six.","policyDnsbl":{"logging":"vip"},"field":"logging"},
     {"id":"blacklist-logging-default","description":"The effective Blacklist logging is a concrete mechanism, never default.","policyDnsbl":{"blacklistLogging":"default"},"field":"blacklistLogging"},
     {"id":"safe-search-youtube-unknown","description":"The YouTube mode is Disable, Moderate or Strict.","policyDnsbl":{"safeSearchYoutube":"strict"},"field":"safeSearchYoutube"},
     {"id":"enabled-not-bool","description":"The DNSBL switch is a boolean.","policyDnsbl":{"enabled":"on"},"field":"enabled"},
     {"id":"groups-repeated-name","description":"A group is listed once.","policyDnsbl":{"groups":[{"name":"a","logging":"disabled_log","primary":false,"top1mFilter":false},{"name":"a","logging":"disabled_log","primary":false,"top1mFilter":false}]},"field":"groups[1].name"},
-    {"id":"groups-bad-logging","description":"A group's logging is one of the seven.","policyDnsbl":{"groups":[{"name":"a","logging":"default","primary":false,"top1mFilter":false}]},"field":"groups[0].logging"},
+    {"id":"groups-bad-logging","description":"A group's logging is one of the six.","policyDnsbl":{"groups":[{"name":"a","logging":"default","primary":false,"top1mFilter":false}]},"field":"groups[0].logging"},
     {"id":"groups-bad-name","description":"A group's name is a word.","policyDnsbl":{"groups":[{"name":"a b","logging":"disabled_log","primary":false,"top1mFilter":false}]},"field":"groups[0].name"}
   ]
 }

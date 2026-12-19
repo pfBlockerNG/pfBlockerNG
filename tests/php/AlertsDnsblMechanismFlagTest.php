@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
  * Issue #3539 -- the Alerts page maps a group's effective mechanism to the DNSBL logging flag through
  * the ONE shared pfb_dnsbl_mechanism_flag(), not its own if/elseif copy. The swap is
  * behaviour-identical for every concrete mechanism (the resolver only ever hands the page one of the
- * seven): the flag table below is the page's pre-#3539 chain, so it pins that nothing moved.
+ * six): the flag table below is the page's pre-#3539 chain, so it pins that nothing moved.
  *
  * The page cannot be required off-appliance; its OWN mapping region is extracted from the shipped
  * source and evaluated (PageStatementLoader.php).
