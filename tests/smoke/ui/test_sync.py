@@ -763,7 +763,9 @@ def test_sync_save_needs_the_ha_sync_privilege(
         assert helpers.config_get(vm, _row_path(0, "varsyncpassword")) == secret, "the stored password changed"
 
         created.append(with_hasync)
-        _create_scoped_user(vm, with_hasync, users[with_hasync], extra_privs=("page-system-hasync",))
+        _create_scoped_user(
+            vm, with_hasync, users[with_hasync], privs=("page-firewall-pfblockerng", "page-system-hasync")
+        )
         allowed = _scoped_webui(deployed_vm, webgui_protocol, with_hasync, users[with_hasync])
 
         assert SYNC_SAVE_NOTICE not in allowed.get(SYNC_PAGE).text, (

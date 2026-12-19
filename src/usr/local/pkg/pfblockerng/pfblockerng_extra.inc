@@ -8332,6 +8332,9 @@ function pfb_alerts_ip_exempt(callable $call, string $ip, string $table): string
 /** What the Alerts page says after storing a settings change: a suppression, a Permit entry or a DNSBL entry (issue #4706, #4770). */
 const PFB_ALERTS_NEXT_UPDATE = ' It takes effect at the next Update.';
 
+/** What the Alerts page says when config.xml did not take a change (a "Deny Config Write" user, or a failed write): none of it is kept. */
+const PFB_ALERTS_NOT_SAVED = ' The configuration could not be written, so nothing was saved.';
+
 /**
  * The end of an Alerts change to a setting (issue #4706, #4770): a suppression, a Permit entry, or a DNSBL Whitelist, TLD Exclusion
  * or Custom_List entry. Once config.xml holds it, it is marked pending and Core told, as the field's own page does on save, and the
@@ -8384,7 +8387,11 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 			$data .= "{$supp_dat}\r\n";
 			$clists[$supp_key]['base64'] = pfb_text_area_encode($data);
 			PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
-			write_config("pfBlockerNG: Added {$ip} to the IPv{$family} Suppression customlist", FALSE);
+			if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Added {$ip} to the IPv{$family} Suppression customlist", FALSE))) {
+				// not stored: nothing is pending and the address's temporary unlock stays
+				$result['savemsg'] = gettext("Host IP address {$ip} was not added to the IPv{$family} Suppression customlist.") . PFB_ALERTS_NOT_SAVED;
+				return $result;
+			}
 			pfb_alerts_setting_saved($call);
 		}
 		// issue #2670: durable suppress replaces the temporary unlock
@@ -8448,7 +8455,11 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		$base64_idx = $metadata['base64_idx'];
 		// foreign structure: pfblockernglistsv4/v6/config/{row}/custom is a dynamic per-row key, not a registered config field
 		config_set_path("installedpackages/pfblockernglistsv{$vtype}/config/{$base64_idx}/custom", $clists[$list_key][$table]['base64']);
-		write_config("pfBlockerNG: Added [ {$ip} ] to [ {$table} ] Whitelist", FALSE);
+		if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Added [ {$ip} ] to [ {$table} ] Whitelist", FALSE))) {
+			// not stored: nothing is pending and the address's temporary unlock stays
+			$result['savemsg'] = "The IP [ {$ip} ] was not added to the [ {$table} ] Permit Alias customlist." . PFB_ALERTS_NOT_SAVED;
+			return $result;
+		}
 		pfb_alerts_setting_saved($call);
 		$result['savemsg'] = "The IP [ {$ip} ] has been added to the [ {$table} ] Permit Alias customlist." . PFB_ALERTS_NEXT_UPDATE;
 		// issue #2670: durable permit replaces the temporary unlock

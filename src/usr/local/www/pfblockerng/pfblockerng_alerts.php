@@ -1334,7 +1334,11 @@ if (isset($_POST) && !empty($_POST)) {
 					}
 					$clists[$supp_key]['base64'] = pfb_text_area_encode($data);
 					PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
-					write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
+					if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE))) {
+						$pfb_found = FALSE;	// not stored: no second write below, nothing pending
+						$savemsg = "[ {$match} ] was not removed from the {$type} customlist." . PFB_ALERTS_NOT_SAVED;
+						break;
+					}
 					$config_flushed = TRUE;
 					pfb_alerts_setting_saved('pfb_core_call');
 
@@ -1366,7 +1370,11 @@ if (isset($_POST) && !empty($_POST)) {
 					$clists['ipwhitelist' . $vtype][$table_2]['base64'] = pfb_text_area_encode($data);
 					// foreign structure: pfblockernglistsv4/v6/config/{row}/custom is a dynamic per-row key, not in registry
 					config_set_path("installedpackages/pfblockernglistsv{$vtype}/config/{$clists['ipwhitelist' . $vtype][$table_2]['base64_idx']}/custom", $clists['ipwhitelist' . $vtype][$table_2]['base64']);
-					write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
+					if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE))) {
+						$pfb_found = FALSE;	// not stored: no second write below, nothing pending
+						$savemsg = "The IP [ {$entry} ] was not deleted from the [ {$table} ] Permit Alias customlist." . PFB_ALERTS_NOT_SAVED;
+						break;
+					}
 					$config_flushed = TRUE;
 					pfb_alerts_setting_saved('pfb_core_call');
 					$savemsg = "The IP [ {$entry} ] has been deleted from the [ {$table} ] Permit Alias customlist." . PFB_ALERTS_NEXT_UPDATE;

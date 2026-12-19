@@ -72,7 +72,10 @@ $priv_list['page-firewall-pfblockerng']['match'][] = "pfblockerng/pfblockerng_bl
 $priv_list['page-firewall-pfblockerng']['match'][] = "pfblockerng/pfblockerng_threats.php*";
 $priv_list['page-firewall-pfblockerng']['match'][] = "pfblockerng/pfblockerng_safesearch.php*";
 $priv_list['page-firewall-pfblockerng']['match'][] = "pfblockerng/pfblockerng_dns_status.php*";
-$priv_list['page-firewall-pfblockerng']['match'][] = "wizard.php?xml=pfblockerng_wizard.xml*";
+// Never list core's wizard.php here, with any query: it is core's page, not package-scoped.
+// Operators reach the pfBlockerNG wizard through core's own "WebCfg - Wizard Subsystem"
+// privilege; the pages link it only when isAllowedPage() agrees (pfb_wizard_allowed()).
+// Pinned by PrivPageMatchesTest::testNoPrivilegeAuthorisesCoreWizard().
 $priv_list['page-firewall-pfblockerng']['match'][] = "widgets/widgets/pfblockerng.widget.php*";
 
 $priv_list['page-dashboard-pfblockerng'] = array();

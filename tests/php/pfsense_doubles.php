@@ -1075,6 +1075,7 @@ if (!function_exists('interface_vip_bring_down')) {
 	// Off-appliance: record the call for test inspection; no pf present.
 	function interface_vip_bring_down($vip) {
 		$GLOBALS['pfb_test_vip_bring_down_calls'][] = $vip;
+		$GLOBALS['pfb_test_vip_live_calls'][] = ['down', $vip];	// one ordered log of both live calls
 		return TRUE;
 	}
 }
@@ -1084,6 +1085,7 @@ if (!function_exists('interface_ipalias_configure')) {
 	// Off-appliance: record the call for test inspection; no pf present.
 	function interface_ipalias_configure($vip) {
 		$GLOBALS['pfb_test_ipalias_configure_calls'][] = $vip;
+		$GLOBALS['pfb_test_vip_live_calls'][] = ['up', $vip];
 		return TRUE;
 	}
 }

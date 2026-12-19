@@ -16,9 +16,12 @@ use PHPUnit\Framework\TestCase;
  * operator who holds only the pfBlockerNG privilege (admins bypass privs) is
  * therefore locked out of every query-string surface -- Feeds sub-tabs
  * (?type=), the Update live-log poll (?ajax=update), the SafeSearch save banner
- * (?savemsg=), and the General wizard hand-off (?wizard=). The wizard itself
- * runs at /wizard.php?xml=..., so the old "wizards/pfblockerng_wizard.xml"
- * entry never matched at all.
+ * (?savemsg=), and the General wizard hand-off (?wizard=).
+ *
+ * The setup wizard runs on core's generic /wizard.php, which is not
+ * package-scoped, so no pfBlockerNG privilege may authorise /wizard.php at all
+ * (testNoPrivilegeAuthorisesCoreWizard). A scoped operator reaches the wizard
+ * only through core's own "WebCfg - Wizard Subsystem" privilege.
  *
  * This pins that every real pfBlockerNG URL a priv-only operator visits --
  * bare AND query variants -- is authorised by the firewall priv match list,
@@ -137,8 +140,6 @@ final class PrivPageMatchesTest extends TestCase
 			'update live-log poll'    => ['/pfblockerng/pfblockerng_update.php?ajax=update'],
 			'feeds type sub-tab'      => ['/pfblockerng/pfblockerng_feeds.php?type=IPv4'],
 			'safesearch save banner'  => ['/pfblockerng/pfblockerng_safesearch.php?savemsg=Saved'],
-			// The wizard runs at /wizard.php?xml=..., not /wizards/...xml.
-			'setup wizard'            => ['/wizard.php?xml=pfblockerng_wizard.xml'],
 			// The dashboard widget auto-refreshes via GET (pfblockerng.js) — a
 			// page-firewall operator viewing the dashboard hits these too.
 			'widget getNewFailed'     => ['/widgets/widgets/pfblockerng.widget.php?getNewFailed=1'],
@@ -184,6 +185,45 @@ final class PrivPageMatchesTest extends TestCase
 			"Dashboard-only operator must be authorised for {$url}, but no"
 			. " page-dashboard-pfblockerng match authorised it.\n  URL:     {$url}\n  matches: "
 			. implode(', ', $this->dashMatch)
+		);
+	}
+
+	/**
+	 * Core wizard URLs a pfBlockerNG privilege must never authorise, with and
+	 * without query variants.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public static function coreWizardUrls(): array
+	{
+		return [
+			'pfBlockerNG wizard'          => ['/wizard.php?xml=pfblockerng_wizard.xml'],
+			'pfBlockerNG wizard, 2nd xml' => ['/wizard.php?xml=pfblockerng_wizard.xml&xml=setup_wizard.xml'],
+			'core setup wizard'           => ['/wizard.php?xml=setup_wizard.xml'],
+			'bare wizard page'            => ['/wizard.php'],
+		];
+	}
+
+	/**
+	 * Given every privilege pfblockerng.priv.inc defines,
+	 * When a request for core's /wizard.php is checked against each match list,
+	 * Then none authorises it -- core's wizard.php is not package-scoped, so only
+	 * core's own Wizard Subsystem privilege may grant it.
+	 */
+	#[DataProvider('coreWizardUrls')]
+	public function testNoPrivilegeAuthorisesCoreWizard(string $url): void
+	{
+		$granting = [];
+		foreach ($GLOBALS['priv_list'] as $priv => $def) {
+			if (self::cmpPageMatches($url, $def['match'] ?? [], $this->wwwRoot)) {
+				$granting[] = $priv;
+			}
+		}
+		$this->assertSame(
+			[],
+			$granting,
+			"No pfBlockerNG privilege may authorise core's wizard.php.\n  URL:       {$url}\n  granted by: "
+			. implode(', ', $granting)
 		);
 	}
 
