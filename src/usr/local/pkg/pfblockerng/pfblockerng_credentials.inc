@@ -99,6 +99,155 @@ function pfb_catalog_feed_url(string $url, string $catalog_url): string {
 }
 
 /**
+ * The values that the stored source $url holds where the catalog's $feed takes its credential set's fields, by field: those of a key or
+ * a login as the server reads them. NULL when $url is not that feed's source with each field filled in and nothing else changed, or
+ * when a set cannot hold a value.
+ *
+ * @param array<string, mixed> $feed
+ * @return ?array<string, string>
+ */
+function pfb_catalog_feed_values(string $url, array $feed): ?array {
+	[$url, $login] = pfb_core_feed_url_read($url, 'auto');
+	$template = $feed['url'];
+	$basic = $feed['basic'] ?? [];
+	$query = static fn(string $source, int $offset): bool => str_contains(substr($source, 0, $offset), '?');
+	$quoted = preg_quote($template, '~');
+	$pattern = preg_replace_callback('/\\\\\{\w+\\\\\}/', static fn(array $m): string => '((?:[^#&%\s{}' . ($query($quoted, $m[0][1]) ? '' : '/?')
+		. ']|%[0-9A-Fa-f]{2})+)', $quoted, flags: PREG_OFFSET_CAPTURE);
+	if (($login === '') !== ($basic === []) || preg_match("~^{$pattern}$~D", $url, $found) !== 1) {
+		return NULL;
+	}
+	$values = [];
+	preg_match_all('/\{(\w+)\}/', $template, $fields, PREG_OFFSET_CAPTURE);
+	foreach ($fields[1] as $i => [$field, $offset]) {
+		$values[$field] = $query($template, $offset) ? urldecode($found[$i + 1]) : rawurldecode($found[$i + 1]);
+	}
+	if ($basic !== []) {
+		// what Go's URL parser takes for userinfo, as Core decodes it; a user with a colon cannot be sent as Basic credentials
+		if (preg_match('/^(?:[A-Za-z0-9._~!$&\'()*+,;=:@-]|%[0-9A-Fa-f]{2})+$/D', $login) !== 1) {
+			return NULL;
+		}
+		[$user, $password] = array_map('rawurldecode', array_pad(explode(':', $login, 2), 2, ''));
+		$values[$basic[0]] = str_contains($user, ':') ? '' : $user;
+		$values[$basic[1]] = $password;
+	}
+	$unusable = static fn(string $v): bool => $v === '' || str_contains($v, '_API_KEY_') || preg_match(PFB_CREDENTIALS_TEXT, $v) !== 1;
+	return $values === [] || array_filter($values, $unusable) !== [] ? NULL : $values;
+}
+
+/**
+ * The stored lists in $sections with each feed that has its key or login in a catalog feed's source moved to the provider's credential
+ * set. A set keeps a value it has: a feed with another one stays as it is. Of two feeds with different keys, an enabled one goes first.
+ * A FLEX feed stays as it is: Core never relaxes the certificate check for a feed with a set, so it would no longer download.
+ *
+ * @param array<string, mixed> $sections the credential sets and the IPv4, IPv6 and DNSBL groups, by config path
+ * @return array{0: array<string, array<mixed>>, 1: list<array{0: string, 1: string}>, 2: list<array{0: string, 1: string}>} the sections
+ *   that changed; each moved feed, `<kind> | <group> | <feed>`, with its set; each feed whose set holds another value, with that set
+ */
+function pfb_feed_credentials_convert(array $sections): array {
+	global $pfb;
+	$catalog = json_decode((string) @file_get_contents($pfb['feeds']), TRUE);
+	$feeds = [];
+	foreach (['ipv4', 'ipv6', 'dnsbl'] as $type) {
+		foreach (array_merge(...array_values(array_column($catalog[$type] ?? [], 'feeds'))) as $feed) {
+			array_push($feeds, $feed, ...$feed['alternate'] ?? []);
+		}
+	}
+	$feeds = array_filter($feeds, static fn(array $feed): bool => isset($feed['credential']));
+
+	$rows = [];
+	$text = static fn(mixed $v): string => is_scalar($v) ? (string) $v : '';
+	foreach (PFB_CREDENTIALS_GROUPS as $kind => $section) {
+		$path = "installedpackages/{$section}/config";
+		foreach (is_array($sections[$path] ?? NULL) ? $sections[$path] : [] as $g => $group) {
+			foreach (is_array($group) && is_array($group['row'] ?? NULL) ? $group['row'] : [] as $r => $row) {
+				if (is_array($row) && is_string($row['url'] ?? NULL) && ($row['credential'] ?? '') === '' && ($row['state'] ?? '') !== 'Flex'
+				    && is_string($row['format'] ?? '') && !in_array(strtolower($row['format'] ?? ''), PFB_CORE_FEED_FORMATS_WITHOUT_SET, TRUE)) {
+					$rows[] = [$path, $g, $r, $row, "{$kind} | " . $text($group['aliasname'] ?? '') . ' | ' . $text($row['header'] ?? ''),
+						in_array('Disabled', [$group['action'] ?? '', $row['state'] ?? ''], TRUE)];
+				}
+			}
+		}
+	}
+	usort($rows, static fn(array $a, array $b): int => $a[5] <=> $b[5]);
+
+	$held = pfb_credential_sets();
+	$new = $changed = $moved = $kept = [];
+	foreach ($rows as [$path, $g, $r, $row, $name]) {
+		foreach ($feeds as $feed) {
+			$values = pfb_catalog_feed_values($row['url'], $feed);
+			if ($values === NULL) {
+				continue;
+			}
+			$set = $feed['credential'];
+			$has = array_filter($held[$set] ?? [], static fn(string $v): bool => $v !== '');
+			if (array_diff_assoc(array_intersect_key($has, $values), $values) !== []) {
+				$kept[] = [$name, $set];
+			} else {
+				$new[$set] = ($new[$set] ?? []) + array_diff_key($values, $has);
+				$held[$set] = $values + $has;
+				$sections[$path][$g]['row'][$r] = array_diff_key(pfb_catalog_feed_row($feed), ['state' => '', 'header' => '']) + $row;
+				$changed[$path] = $sections[$path];
+				$moved[] = [$name, $set];
+			}
+			break;
+		}
+	}
+
+	$path = PFB_SECTIONS['credentials'];
+	$sets = is_array($sections[$path] ?? NULL) ? array_values($sections[$path]) : [];
+	foreach (array_filter($new) as $id => $values) {
+		$i = array_key_first(array_filter($sets, static fn(mixed $set): bool => is_array($set) && ($set['id'] ?? NULL) === $id)) ?? count($sets);
+		$items = array_filter(is_array($sets[$i]['item'] ?? NULL) ? $sets[$i]['item'] : [],
+			static fn(mixed $item): bool => is_array($item) && is_string($item['name'] ?? NULL));
+		$items = array_column($items, NULL, 'name');
+		foreach ($values as $name => $value) {
+			$items[$name] = ['name' => $name, 'value' => $value];
+		}
+		$sets[$i] = ['id' => $id, 'item' => array_values($items)];
+		$changed[$path] = $sets;
+	}
+	return [$changed, $moved, $kept];
+}
+
+/**
+ * The upgrade's pfb_feed_credentials_convert(). A firewall that sends its feeds to others only says what it found: one of them may still
+ * run a version that cannot read the new sources, so the administrator converts on the Credentials page once all are upgraded.
+ *
+ * @param array<string, mixed> $sections
+ * @param ?callable(string): void $log where each feed is reported (default: the installer's update_status())
+ * @return ?array<string, array<mixed>> the sections that changed, NULL for none
+ */
+function pfb_feed_credentials_migrate(array $sections, ?callable $log = NULL): ?array {
+	$log ??= 'update_status';
+	[$changed, $moved, $kept] = pfb_feed_credentials_convert($sections);
+	foreach ($kept as [$feed, $set]) {
+		$log("\npfBlockerNG: [ {$feed} ] keeps the key or login in its source, because the credential set {$set} holds another one (issue #4983)");
+	}
+	if ($moved !== [] && in_array(config_get_path(PFB_SECTIONS['sync'] . '/varsynconchanges'), ['auto', 'manual'], TRUE)) {
+		$log("\npfBlockerNG: " . count($moved) . ' feed(s) have a key or login in their source. This firewall sends its feeds by HA sync, so they stay'
+			. ' as they are: move them under Feeds > Credentials once every firewall runs this version (issue #4983)');
+		return NULL;
+	}
+	foreach ($moved as [$feed, $set]) {
+		$log("\npfBlockerNG: moved the key or login of [ {$feed} ] from its source to the credential set {$set} (issue #4983)");
+	}
+	return $changed === [] ? NULL : $changed;
+}
+
+/** The Credentials page's pfb_feed_credentials_convert() of the stored configuration: why nothing was stored, NULL when it was. */
+function pfb_feed_credentials_move(): ?string {
+	return pfb_credentials_write(static fn(): array|string => pfb_feed_credentials_convert(pfb_feed_credentials_sections())[0]
+		?: gettext('No feed has a key or login in its source that can move to a credential set.'), 'moved feed keys to credential sets');
+}
+
+/** @return array<string, array<mixed>> the stored sections pfb_feed_credentials_convert() works on, by config path */
+function pfb_feed_credentials_sections(): array {
+	$paths = [PFB_SECTIONS['credentials'], ...array_map(static fn(string $s): string => "installedpackages/{$s}/config", array_values(PFB_CREDENTIALS_GROUPS))];
+	return array_map(PfbConfig::readSection(...), array_combine($paths, $paths));
+}
+
+/**
  * The stored credential sets as Core reads them: each set's values by field, '' for one that is missing. The values are secrets: a
  * page shows only whether one is there.
  *
@@ -150,26 +299,24 @@ function pfb_credential_missing_notice(string $set, array $fields): string {
 }
 
 /**
- * Store the sets $change makes of the stored ones, read afresh under the config lock, then tell Core and mark the change for an apply.
+ * Store the sections $change makes, under the config lock it reads the stored ones in, then tell Core and mark the change for an apply.
  *
- * @param callable(array<string, array<mixed>>): (array<string, array<mixed>>|string) $change stored sets by id => the new ones, or why not
+ * @param callable(): (array<string, array<mixed>>|string) $change the new sections by config path, or why not
  * @return ?string why nothing was stored, NULL when it was
  */
-function pfb_credential_sets_change(callable $change, string $description): ?string {
+function pfb_credentials_write(callable $change, string $description): ?string {
 	$lock = pfb_dns_config_lock();
 	if ($lock === NULL) {
 		return gettext('Credentials: another save of the pfSense configuration is in progress, so nothing was saved. Save again in a moment.');
 	}
 	try {
-		$stored = [];
-		foreach (array_filter(PfbConfig::readSection(PFB_SECTIONS['credentials']), 'is_array') as $set) {
-			$stored[$set['id'] ?? ''] ??= $set;	// the first of two with one id, as Core reads them
+		$sections = $change();
+		if (is_string($sections)) {
+			return $sections;
 		}
-		$sets = $change($stored);
-		if (is_string($sets)) {
-			return $sets;
+		foreach ($sections as $path => $section) {
+			PfbConfig::writeSection($path, $section);
 		}
-		PfbConfig::writeSection(PFB_SECTIONS['credentials'], array_values($sets));
 		if (pfb_dns_config_write_failed(write_config("pfBlockerNG: {$description}"))) {
 			return gettext('Credentials: the configuration could not be written, so nothing was saved. Save again in a moment.');
 		}
@@ -179,6 +326,23 @@ function pfb_credential_sets_change(callable $change, string $description): ?str
 	pfb_mark_pending_changes();
 	pfb_core_settings_changed(NULL, TRUE);
 	return NULL;
+}
+
+/**
+ * Store the sets $change makes of the stored ones, by pfb_credentials_write().
+ *
+ * @param callable(array<string, array<mixed>>): (array<string, array<mixed>>|string) $change stored sets by id => the new ones, or why not
+ * @return ?string why nothing was stored, NULL when it was
+ */
+function pfb_credential_sets_change(callable $change, string $description): ?string {
+	return pfb_credentials_write(static function () use ($change): array|string {
+		$stored = [];
+		foreach (array_filter(PfbConfig::readSection(PFB_SECTIONS['credentials']), 'is_array') as $set) {
+			$stored[$set['id'] ?? ''] ??= $set;	// the first of two with one id, as Core reads them
+		}
+		$sets = $change($stored);
+		return is_string($sets) ? $sets : [PFB_SECTIONS['credentials'] => array_values($sets)];
+	}, $description);
 }
 
 /**

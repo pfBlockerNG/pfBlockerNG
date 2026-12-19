@@ -56,6 +56,14 @@ if ($_POST && isset($_POST['save'])) {
 		exit;
 	}
 	$input_errors[] = $refused;
+} elseif ($_POST && isset($_POST['move'])) {
+	$editing = FALSE;
+	$refused = pfb_feed_credentials_move();
+	if ($refused === NULL) {
+		header('Location: ' . PFB_CREDENTIALS_PAGE . '?moved=1');
+		exit;
+	}
+	$input_errors[] = $refused;
 }
 
 $sets = pfb_credential_sets();
@@ -90,9 +98,28 @@ if (isset($_GET['saved'])) {
 	print_info_box(gettext('Saved. Feeds that waited for a value run at the next Update.'), 'success');
 } elseif (isset($_GET['deleted'])) {
 	print_info_box(gettext('The credential set was deleted.'), 'success');
+} elseif (isset($_GET['moved'])) {
+	print_info_box(gettext('The keys were moved to credential sets. A feed whose key differs from the one in its set keeps it in its source.'), 'success');
 }
 
 if (!$editing) {
+	// Feeds an upgrade left as they were because this firewall sends them by HA sync, or that came with a restored configuration
+	$movable = array_map('htmlspecialchars', array_column(pfb_feed_credentials_convert(pfb_feed_credentials_sections())[1], 0));
+	if ($movable) {
+?>
+<form action="<?=PFB_CREDENTIALS_PAGE?>" method="post" id="movekeys">
+	<div class="panel panel-default">
+		<div class="panel-heading"><h2 class="panel-title"><?=gettext('Keys in Feed Sources')?></h2></div>
+		<div class="panel-body" style="padding: 10px;">
+			<p><?=gettext('These feeds have their key or login in their source. The credential set of their provider can hold it instead.')?></p>
+			<ul><li><?=implode('</li><li>', $movable)?></li></ul>
+			<p><strong><?=gettext('With HA sync, first upgrade every firewall and store the same credential sets on the others. Then move the keys on the firewall that sends.')?></strong></p>
+			<button type="submit" name="move" value="1" class="btn btn-sm btn-primary"><i class="fa-solid fa-key icon-embed-btn" aria-hidden="true"></i><?=gettext('Move to credential sets')?></button>
+		</div>
+	</div>
+</form>
+<?php
+	}
 ?>
 <div class="panel panel-default">
 	<div class="panel-heading"><h2 class="panel-title"><?=gettext('Credential Sets')?></h2></div>
@@ -155,7 +182,7 @@ if (!$editing) {
 		. '<ul>'
 		. '<li>Stored keys, tokens and passwords are never shown again.</li>'
 		. '<li>A set that a feed uses cannot be deleted.</li>'
-		. '<li>HA sync does not copy credential sets. Add the same set, with the same name, on the other firewall.</li>'
+		. '<li>HA sync does not copy credential sets. Add the same set, with the same name, on the other firewall. Without it, that firewall does not download the feeds that use the set and keeps their last list.</li>'
 		. '</ul>', 'info', FALSE);
 ?>
 </div>

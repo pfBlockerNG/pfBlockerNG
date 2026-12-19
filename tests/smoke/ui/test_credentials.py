@@ -9,6 +9,7 @@ read back.
   feed whose set lacks a value it needs.
 * A feed added from the catalog uses its provider's set, the Credentials page offers that set with its fields, and the
   Feeds page finds the feed whether its key is in the set or still in its source.
+* The Credentials page offers to move a key still in a catalog feed's source to the provider's set, and does.
 """
 
 from __future__ import annotations
@@ -264,6 +265,35 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
         feeds = webui.get("/pfblockerng/pfblockerng_feeds.php?type=ipv4").text
         assert "Feed exists in [ smokecatalog ] but is Disabled" in row_containing(feeds, link)
         assert "0ldkey" not in feeds
+    finally:
+        _del_rowid(vm, CFG_IPV4, rowid)
+
+
+def test_a_key_in_a_feeds_source_is_moved_to_its_providers_set(webui: WebUI, credentials: helpers.SmokeVM) -> None:
+    """The button, on a feed stored with its key in its source."""
+    vm = credentials
+    marker = uuid.uuid4().hex
+    source = "https://api.qfeeds.com/api?feed_type=malware_ip&api_token="
+    feed = {"format": "auto", "state": "Disabled", "url": source + marker, "header": "QFeeds_Malware_IP"}
+    assert 'id="movekeys"' not in webui.get(PAGE).text, "nothing to move, nothing offered"
+    rowid = _free_rowid(vm, CFG_IPV4)
+    path = f"{CFG_IPV4}/{rowid}/row"
+    try:
+        _post_form(webui, _ipv4_payload(rowid, "smokemove", **{f"{k}-0": v for k, v in feed.items()}))
+        assert _read_json(vm, path) == [feed]
+
+        page = webui.get(PAGE).text
+        assert "IPv4 | smokemove | QFeeds_Malware_IP" in page and marker not in page
+
+        response = webui.post(PAGE, {}, submit=("move", "1"), timeout=120.0)
+        assert response.status_code == 200 and not input_errors_block(response.text)
+        assert "The keys were moved to credential sets." in response.text
+        assert 'id="movekeys"' not in response.text and marker not in response.text
+        assert _sets(vm) == {"qfeeds": {"api_token": marker}}
+        assert _read_json(vm, path) == [feed | {"url": source + "{api_token}", "credential": "qfeeds"}]
+
+        response = webui.post(PAGE, {}, submit=("move", "1"), timeout=120.0)
+        assert "No feed has a key or login" in (input_errors_block(response.text) or "")
     finally:
         _del_rowid(vm, CFG_IPV4, rowid)
 

@@ -43,6 +43,20 @@ Field IDs are permanent: never reuse one for something else.
 - **Split:** add the new fields without `was`. They start empty, and the feeds wait for their values.
 - **Retire:** remove the field. A stored value stays, marked as not used by the provider's feeds, until the user removes it.
 
+## Feeds stored before their provider had a set
+
+A feed added by an older version has its key or login in its source. The upgrade moves it to the provider's set
+(`pfb_feed_credentials_migrate()`):
+
+- Only a source that is exactly a catalog feed's, with a value in place of each field, is moved. Any other stays as it is and keeps
+  working.
+- A feed in the state FLEX stays as it is. Core never relaxes the certificate check for a feed with a set, so it could stop downloading.
+- A value already in the set stays. A feed with another key keeps that key in its source. Of two keys, an enabled feed's goes first.
+- A firewall that sends its feeds by HA sync moves nothing on its own, because an older version on another firewall cannot read the new
+  source. **Feeds > Credentials** then lists the feeds and has a button that moves them.
+
+A changed `url` in the catalog therefore also decides which stored feeds an upgrade recognises.
+
 ## Texts
 
 A text of the catalog's credential sets is `{"i18n": "key"}`. `i18n/<locale>.json`, beside the catalog, maps each key to plain text. The

@@ -642,7 +642,7 @@ final class SyncPolicyMergeTest extends TestCase
 		$this->assertEquals([self::feed('a', 0)], $merge([self::feed('a', 0)], $headers($bearer)), 'headers the sender removed');
 		$zero = ['name' => 'X-Zero', 'value' => '0'];
 		$this->assertSame($headers(['name' => 'X-Empty', 'value' => ''], $zero)[0]['headers'], $merge($headers(['name' => 'X-Empty', 'value' => []], $zero), [])[0]['headers'],
-			'an empty value travels as an empty array');
+			'an empty value, sent as an empty array, is stored as text');
 	}
 
 	#[DataProvider('groupSections')]

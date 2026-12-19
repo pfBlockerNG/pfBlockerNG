@@ -206,6 +206,8 @@ final class SyncPolicyMergeRefusalTest extends TestCase
 			$add($name, 'incoming', 'pfblockernglistsv4/config/0/row/0/headers', $value);
 		}
 
+		$add('a list of headers', 'incoming', 'pfblockernglistsv4/config/0/row/0/url', ['item' => [['name' => 'X-Key', 'value' => 'EVILVALUE']]]);
+
 		// Blacklist item identity: the repo's blacklist identity (/^[A-Za-z0-9,_-]+$/, not '0'), no comma, unique per side.
 		foreach (['incoming', 'current'] as $side) {
 			$badIds = [

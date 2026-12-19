@@ -4291,6 +4291,19 @@ function pfb_migration_registry(): array
 			'message'  => "pfBlockerNG: pointed local feeds of Core's lists at its subfolder (issue #4450)",
 			'since'    => '4.1.0',
 		],
+		// issue #4983: a key or login in a catalog feed's source moves to its provider's credential set. After issue #4472's URL repair.
+		[
+			'id'       => 'issue4983-feed-credential-sets',
+			'sections' => [
+				PFB_SECTIONS['credentials'],
+				'installedpackages/pfblockernglistsv4/config',
+				'installedpackages/pfblockernglistsv6/config',
+				'installedpackages/pfblockerngdnsbl/config',
+			],
+			'apply'    => 'pfb_feed_credentials_migrate',
+			'message'  => 'pfBlockerNG: moved feed keys to credential sets (issue #4983)',
+			'since'    => '4.1.0',
+		],
 		[
 			'id'      => 'issue4607-decision-cache-max-range',
 			'section' => $dnsbl,
