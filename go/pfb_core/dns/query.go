@@ -57,6 +57,10 @@ const (
 	maxDoQPerAddr = maxDoQConns / 2
 )
 
+// limitLogInterval is the least time between two lines of one limit: its latch re-arms when the clients drain, which
+// they can do round after round, and the log is not rotated.
+const limitLogInterval = 30 * time.Second
+
 // connLimit caps the connections of one transport; the refusals of one burst are logged once.
 type connLimit struct {
 	what string

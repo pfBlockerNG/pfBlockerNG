@@ -53,6 +53,9 @@ func (m *pfbUnbound) closeMaxmind() {
 	}
 }
 
+// geoIPShownMax is the most bytes of rAddr the failure line shows; a longer value is cut there and its length given.
+const geoIPShownMax = 64
+
 // geoIPCode is the country (else the continent) of the address in the reply column: prv for a private one, l.b. for a
 // loopback one, unk for anything that is not an address, is not in the database or fails to look up (a scope id the
 // reader refuses is such a failure).
