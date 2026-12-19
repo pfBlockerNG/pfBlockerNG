@@ -18,6 +18,9 @@ import (
 // safeSearchEvery is how often the SafeSearch targets are resolved again.
 const safeSearchEvery = 15 * time.Minute
 
+// safeSearchLateFor is how long a target is looked up for after a query that did not wait for it (issue #5031).
+const safeSearchLateFor = 2 * time.Second
+
 // safeSearchAddrs are a SafeSearch target's last good addresses; the zero Addr is none.
 type safeSearchAddrs struct {
 	V4 netip.Addr `json:"v4,omitzero"`
@@ -31,16 +34,19 @@ type safeSearch struct {
 	path string // "": kept in memory alone
 	logf func(format string, args ...any)
 	kick chan struct{} // the table of targets may have changed
+	slow chan string   // the targets late was told of
 
 	refreshing sync.Mutex // held for a whole refresh: a server that did not stop in time may run one beside its successor's
-	unsaved    bool       // an address changed since the last save that worked; refreshing guards it
 
-	mu    sync.Mutex
-	addrs map[string]safeSearchAddrs
+	mu      sync.Mutex
+	addrs   map[string]safeSearchAddrs
+	unsaved bool            // an address changed since the last save that worked
+	asking  map[string]bool // the targets being looked up: one lookup of each at a time
 }
 
 func newSafeSearch(path string, logf func(format string, args ...any)) *safeSearch {
-	s := &safeSearch{path: path, logf: logf, kick: make(chan struct{}, 1), addrs: map[string]safeSearchAddrs{}}
+	s := &safeSearch{path: path, logf: logf, kick: make(chan struct{}, 1), slow: make(chan string, 16),
+		addrs: map[string]safeSearchAddrs{}, asking: map[string]bool{}}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) { // "" too
 		return s
@@ -71,6 +77,15 @@ func (s *safeSearch) lookup(target string) (v4, v6 string) {
 	return v4, v6
 }
 
+// late has run look target up for safeSearchLateFor: a query was answered without waiting for it. The next such query tells of a target
+// dropped here.
+func (s *safeSearch) late(target string) {
+	select {
+	case s.slow <- target:
+	default:
+	}
+}
+
 // wake has run resolve the targets now.
 func (s *safeSearch) wake() {
 	select {
@@ -79,8 +94,25 @@ func (s *safeSearch) wake() {
 	}
 }
 
-// run resolves targets through ask at once, at each wake and at each tick, until ctx ends.
+// run resolves targets through ask at once, at each wake and at each tick, and those late is told of beside that, until ctx ends.
 func (s *safeSearch) run(ctx context.Context, targets func() []string, ask forwarder, tick <-chan time.Time) {
+	var late sync.WaitGroup
+	defer late.Wait()
+	late.Go(func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case target := <-s.slow:
+				late.Go(func() {
+					ctx, cancel := context.WithCancel(ctx) // not a deadline, which would count against the server's health
+					defer cancel()
+					defer time.AfterFunc(safeSearchLateFor, cancel).Stop()
+					s.update(ctx, target, ask)
+				})
+			}
+		}
+	})
 	for {
 		s.refresh(ctx, targets(), ask)
 		select {
@@ -92,41 +124,60 @@ func (s *safeSearch) run(ctx context.Context, targets func() []string, ask forwa
 	}
 }
 
-// refresh resolves each target's A and AAAA through ask, and saves what changed. A target that gives neither keeps both; one that gives
-// one of them loses the other when it answers that it has none.
+// refresh updates each target, and saves what changed since the last save.
 func (s *safeSearch) refresh(ctx context.Context, targets []string, ask forwarder) {
 	s.refreshing.Lock()
 	defer s.refreshing.Unlock()
 	for _, target := range targets {
-		v4, answered4 := resolveAddr(ctx, target, dnsmessage.TypeA, ask)
-		v6, answered6 := resolveAddr(ctx, target, dnsmessage.TypeAAAA, ask)
-		if !v4.IsValid() && !v6.IsValid() {
-			continue
-		}
-		s.mu.Lock()
-		last := s.addrs[target]
-		next := last
-		if answered4 {
-			next.V4 = v4
-		}
-		if answered6 {
-			next.V6 = v6
-		}
-		if next != last {
-			s.addrs[target], s.unsaved = next, true
-		}
-		s.mu.Unlock()
+		s.update(ctx, target, ask)
 	}
 	s.save()
 }
 
-// save writes the addresses to path if one changed since the last write that worked.
-func (s *safeSearch) save() {
-	if !s.unsaved || s.path == "" {
+// update resolves target's A and AAAA through ask, unless that is under way. A target that gives neither keeps both; one that gives one of
+// them loses the other when it answers that it has none.
+func (s *safeSearch) update(ctx context.Context, target string, ask forwarder) {
+	s.mu.Lock()
+	busy := s.asking[target]
+	s.asking[target] = true
+	s.mu.Unlock()
+	if busy {
 		return
 	}
+	var v4, v6 netip.Addr
+	var answered4, answered6 bool
+	var both sync.WaitGroup
+	both.Go(func() { v4, answered4 = resolveAddr(ctx, target, dnsmessage.TypeA, ask) })
+	both.Go(func() { v6, answered6 = resolveAddr(ctx, target, dnsmessage.TypeAAAA, ask) })
+	both.Wait()
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.asking, target)
+	if !v4.IsValid() && !v6.IsValid() {
+		return
+	}
+	last := s.addrs[target]
+	next := last
+	if answered4 {
+		next.V4 = v4
+	}
+	if answered6 {
+		next.V6 = v6
+	}
+	if next != last {
+		s.addrs[target], s.unsaved = next, true
+	}
+}
+
+// save writes the addresses to path if one changed since the last write that worked.
+func (s *safeSearch) save() {
+	s.mu.Lock()
+	if !s.unsaved || s.path == "" {
+		s.mu.Unlock()
+		return
+	}
 	b, err := json.Marshal(s.addrs)
+	s.unsaved = false
 	s.mu.Unlock()
 	if err == nil { // outside the lock: a query never waits for the disk
 		err = writeSynced(s.path+".tmp", b)
@@ -136,9 +187,10 @@ func (s *safeSearch) save() {
 	}
 	if err != nil {
 		s.logf("the SafeSearch addresses cannot be saved, the next refresh tries again: %v", err)
-		return
+		s.mu.Lock()
+		s.unsaved = true
+		s.mu.Unlock()
 	}
-	s.unsaved = false
 }
 
 // writeSynced writes path and syncs it, so that a rename after it cannot leave an empty file at a power loss.

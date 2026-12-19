@@ -260,9 +260,10 @@ func (f *Frontend) Resolve(wire []byte, clientIP string, fwd forward, transport,
 	var relay []byte
 	state := f.operate(qstate, MODULE_EVENT_NEW)
 	if state == MODULE_WAIT_MODULE {
-		held := f.module.holdsSafeSearchAddr(qstate)
+		target := f.module.heldSafeSearchTarget(qstate)
+		held := target != ""
 		if held {
-			fwd = f.patiently(fwd)
+			fwd = f.patiently(fwd, target)
 		}
 		upstreamReply := f.ask(fwd, wire, question, held)
 		if upstreamReply == nil && held {
@@ -322,14 +323,14 @@ func chaseId() uint16 {
 }
 
 // safeSearchPatience is how long a SafeSearch name whose target's last good address is held waits for upstream, its own question and the
-// chase together, before that address answers: the client response timer RFC 8767 section 5 suggests for stale answers, short of the
-// time clients give up after (issue #5031). The wait given up on counts neither for nor against the server's health: other queries do.
-const safeSearchPatience = 1800 * time.Millisecond
+// chase together, before that address answers (issue #5031). The wait given up on counts neither for nor against the server's health: other
+// queries do.
+const safeSearchPatience = 500 * time.Millisecond
 
-// patiently is fwd with safeSearchPatience for all its calls together: one not answered by then gets no reply. Its fwd goes on, on a
-// goroutine nobody waits for, until it notices that the client's query is over (gateway.resolve cancels its context). wire stays its own:
-// no caller of Resolve writes to a query afterwards.
-func (f *Frontend) patiently(fwd forward) forward {
+// patiently is fwd with safeSearchPatience for all its calls together: one not answered by then gets no reply, and Core looks target up
+// again for the next query (Options.SafeSearchLate). Its fwd goes on, on a goroutine nobody waits for, until it notices that the client's
+// query is over (gateway.resolve cancels its context). wire stays its own: no caller of Resolve writes to a query afterwards.
+func (f *Frontend) patiently(fwd forward, target string) forward {
 	end := time.Now().Add(safeSearchPatience)
 	return func(wire []byte) []byte {
 		left := time.Until(end)
@@ -351,6 +352,9 @@ func (f *Frontend) patiently(fwd forward) forward {
 			}
 			return reply
 		case <-time.After(left):
+			if f.module.safeSearchLate != nil {
+				f.module.safeSearchLate(target)
+			}
 			go func() { // its panic no longer reaches the gateway, which would log it
 				if <-done; panicked != nil && f.due(&f.latePanic) {
 					logErr(fmt.Sprintf("a forward given up on failed: %v", panicked))
