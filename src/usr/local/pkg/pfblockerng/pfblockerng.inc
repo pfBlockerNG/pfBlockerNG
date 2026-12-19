@@ -13877,6 +13877,8 @@ function pfb_pfctl_op_failed(string $op, int $rc, string $stderr): bool {
 // On failure (non-zero rc or pfctl error output) logs one attributed line via pfb_logger().
 // $pfctl_bin defaults to $pfb['pfctl']; pass explicitly when the binary is a
 // per-call parameter (e.g. pfb_apply_alias_delta, which accepts a mock binary in tests).
+// A clean add or delete leaves an open ip/<table>/apply entry open: a delta batch changes only its own entries, so only a
+// replace or kill from the mirror leaves the table equal to it.
 function pfb_pfctl_table_op(string $table, string $op, string $args = '', string $pfctl_bin = ''): array {
 	global $pfb;
 	if ($pfctl_bin === '') {
@@ -13892,7 +13894,7 @@ function pfb_pfctl_table_op(string $table, string $op, string $args = '', string
 		pfb_logger(pfb_pfctl_error_message($table, $op, $rc, $stderr) . "\n", 2);
 		// ADR-61: sync-status ledger -- every $table here is a pfB_* IP alias table.
 		pfb_sync_status_open('ip', $table, 'apply', pfb_pfctl_error_message($table, $op, $rc, $stderr), $pfb['dbdir']);
-	} else {
+	} elseif ($op !== 'add' && $op !== 'delete') {
 		pfb_sync_status_close('ip', $table, 'apply', $pfb['dbdir']);
 	}
 	return ['out' => $out, 'rc' => $rc];
@@ -14348,10 +14350,11 @@ function pfb_canonical_alias_set(string $member_content): array {
  * @param string[] $canonical_set Sorted, unique entries (output of pfb_canonical_alias_set).
  * @return bool TRUE when the whole set was published; FALSE leaves the previous mirror in place.
  */
-function pfb_write_canonical_alias(string $path, array $canonical_set): bool {
+function pfb_write_canonical_alias(string $path, array $canonical_set, ?callable $write = NULL): bool {
 	$content = empty($canonical_set) ? '' : implode("\n", $canonical_set) . "\n";
+	$write ??= static fn (string $staged, string $data): int|false => @file_put_contents($staged, $data);
 	// issue #4191: replaced whole -- pfctl -T replace -f and the alias URL read the mirror without a lock
-	if (!pfb_stage_publish($path, static fn (string $staged): int => @file_put_contents($staged, $content) === strlen($content) ? 0 : 1)) {
+	if (!pfb_stage_publish($path, static fn (string $staged): int => $write($staged, $content) === strlen($content) ? 0 : 1)) {
 		return FALSE;
 	}
 	return TRUE;
@@ -14364,6 +14367,94 @@ function pfb_alias_mirror_copy(string $source, string $mirror): bool {
 	}
 	return TRUE;
 }
+
+// The local record of the member list each IP alias was last applied with: alias => sorted member list. pfSense's alias
+// description is not used for this: a save pass writes it without applying a table, and HA alias sync copies it from
+// the primary. The record lives in the package database folder, which no sync copies.
+function pfb_alias_members_record_path(): string {
+	global $pfb;
+	return "{$pfb['dbdir']}/pfb_alias_members.json";
+}
+
+/** @return list<string> the sorted, unique members of an alias member-list value ("member,member,"). */
+function pfb_alias_members_split(string $members): array {
+	$list = array_values(array_unique(array_filter(explode(',', $members), static fn (string $m): bool => $m !== '')));
+	sort($list);
+	return $list;
+}
+
+/**
+ * Whether an IP alias's member list differs from the one it was last applied with (the local record).
+ *
+ * A member turned off, deleted or moved out, or a Custom List emptied, changes that list without changing any member's
+ * content, so the content gate alone would keep the old member's entries in the table. Order does not matter. NULL when
+ * the record holds no list for the alias (none yet, an unreadable record): the caller compares the alias file with the
+ * alias's member files instead.
+ */
+function pfb_alias_members_changed(string $alias, string $members): ?bool {
+	$record = json_decode((string) @file_get_contents(pfb_alias_members_record_path()), TRUE);
+	if (!is_array($record) || !is_array($record[$alias] ?? NULL)) {
+		return NULL;
+	}
+	$last = array_values(array_unique(array_filter($record[$alias], 'is_string')));
+	sort($last);
+	return $last !== pfb_alias_members_split($members);
+}
+
+/**
+ * Whether a member of an alias ("member,member,") has no member file. Every listed member should have one; a RAM-disk boot,
+ * or a list not staged again (not due, held, at its failure threshold, a failed download), can leave it without. Such a
+ * member is not an empty member, so the member-list check must not rebuild the alias from the files that are left.
+ */
+function pfb_alias_members_missing(string $folder, string $members): bool {
+	foreach (pfb_alias_members_split($members) as $member) {
+		if (!file_exists("{$folder}/{$member}.txt")) {
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+/** The entries of an alias's member files ("member,member,"), concatenated; a member with no file adds nothing. */
+function pfb_alias_members_content(string $folder, string $members): string {
+	$content = '';
+	foreach (pfb_alias_members_split($members) as $member) {
+		if (file_exists("{$folder}/{$member}.txt")) {
+			$content .= (string) @file_get_contents("{$folder}/{$member}.txt");
+		}
+	}
+	return $content;
+}
+
+/**
+ * Record the member lists of this pass's aliases, once their tables are applied.
+ *
+ * $applied FALSE (a save pass, or a filter reload that could not be launched) records nothing: the next applied pass
+ * still sees the change. The record holds only this pass's aliases. A failed write is logged and returns FALSE; the next
+ * pass then replaces the tables of the aliases whose list changed again, which is safe.
+ *
+ * @param array<string, string> $members_by_alias alias => member-list value ("member,member,")
+ */
+function pfb_alias_members_settle(array $members_by_alias, bool $applied): bool {
+	if (!$applied) {
+		return TRUE;
+	}
+	$record = [];
+	foreach ($members_by_alias as $alias => $members) {
+		$record[$alias] = pfb_alias_members_split($members);
+	}
+	ksort($record);
+	$json = json_encode($record) . "\n";
+	$path = pfb_alias_members_record_path();
+	$tmp  = "{$path}.tmp";
+	if (@file_put_contents($tmp, $json) !== strlen($json) || !@rename($tmp, $path)) {
+		@unlink($tmp);
+		pfb_logger("\n Failed to write {$path}: aliases whose member list changed are replaced again next pass.\n", 2);
+		return FALSE;
+	}
+	return TRUE;
+}
+
 
 /**
  * Compare a freshly-computed canonical set against the last-applied mirror.
@@ -14587,8 +14678,13 @@ function pfb_apply_alias_delta(
 	array  $last_set,
 	string $mode,
 	int    $batch_size,
-	bool   $force_replace = FALSE
+	bool   $force_replace = FALSE,
+	?callable $tempnam = NULL,
+	?callable $write = NULL
 ): bool {
+	global $pfb;
+	$tempnam        = $tempnam ?? 'tempnam';
+	$write          = $write ?? static fn (string $path, string $data): int|false => @file_put_contents($path, $data);
 	$table_file_esc = escapeshellarg($table_file);
 	$batch_size     = pfb_alias_delta_batch_clamp($batch_size);
 
@@ -14645,32 +14741,28 @@ function pfb_apply_alias_delta(
 		return TRUE;
 	}
 
-	// Apply adds in batches.
-	foreach (array_chunk($add_set, $batch_size) as $chunk) {
-		$entries = implode("\n", $chunk);
-		$tmp     = tempnam(sys_get_temp_dir(), 'pfb_add_');
-		if ($tmp === FALSE) {
-			pfb_logger(" pfb_apply_alias_delta: tempnam failed — dropped add chunk ({$table})\n", 1);
-			continue;
+	// Apply adds, then deletes, in batches. A batch reaches pfctl only from a temp file that holds all of it: an empty or
+	// partial file (a full /tmp) would apply part of the batch and report success. A dropped batch leaves the table
+	// unequal to its mirror, so it keeps the apply entry open for the retry's replace.
+	foreach (['add' => $add_set, 'delete' => $del_set] as $op => $set) {
+		$prefix = $op === 'add' ? 'pfb_add_' : 'pfb_del_';
+		foreach (array_chunk($set, $batch_size) as $chunk) {
+			$entries = implode("\n", $chunk) . "\n";
+			$tmp     = $tempnam(sys_get_temp_dir(), $prefix);
+			if ($tmp === FALSE) {
+				pfb_logger(" pfb_apply_alias_delta: tempnam failed — dropped {$op} chunk ({$table})\n", 2);
+				pfb_sync_status_open('ip', $table, 'apply', "tempnam failed: {$op} chunk dropped", $pfb['dbdir']);
+				continue;
+			}
+			if ($write($tmp, $entries) !== strlen($entries)) {
+				pfb_logger(" pfb_apply_alias_delta: could not write {$op} batch to {$tmp} — dropped {$op} chunk ({$table})\n", 2);
+				pfb_sync_status_open('ip', $table, 'apply', "batch file write failed: {$op} chunk dropped", $pfb['dbdir']);
+				@unlink($tmp);
+				continue;
+			}
+			pfb_pfctl_table_op($table, $op, '-f ' . escapeshellarg($tmp), $pfctl_bin);
+			@unlink($tmp);
 		}
-		@file_put_contents($tmp, $entries . "\n");
-		$tmp_esc = escapeshellarg($tmp);
-		pfb_pfctl_table_op($table, 'add', "-f {$tmp_esc}", $pfctl_bin);
-		@unlink($tmp);
-	}
-
-	// Apply deletes in batches.
-	foreach (array_chunk($del_set, $batch_size) as $chunk) {
-		$entries = implode("\n", $chunk);
-		$tmp     = tempnam(sys_get_temp_dir(), 'pfb_del_');
-		if ($tmp === FALSE) {
-			pfb_logger(" pfb_apply_alias_delta: tempnam failed — dropped delete chunk ({$table})\n", 1);
-			continue;
-		}
-		@file_put_contents($tmp, $entries . "\n");
-		$tmp_esc = escapeshellarg($tmp);
-		pfb_pfctl_table_op($table, 'delete', "-f {$tmp_esc}", $pfctl_bin);
-		@unlink($tmp);
 	}
 
 	return TRUE;

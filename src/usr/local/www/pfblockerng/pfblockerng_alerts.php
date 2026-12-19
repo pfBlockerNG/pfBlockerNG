@@ -1538,7 +1538,21 @@ if (isset($_POST) && !empty($_POST)) {
 							$clists['ipwhitelist' . $vtype][$table_2]['base64'] = $encoded;
 							$aname = substr(substr($table_2, 4),0, -3);					// Remove 'pfB_' and '_v4'
 							touch("{$pfb['permitdir']}/{$aname}_custom_v{$vtype}.update");			// Set Flag for Cron/Update process
+							// Once the delete is saved: the alias file is the table's last-applied mirror, which a filter reload loads
+							// the table from, so drop the IP there too, and keep the change pending until an update pass rebuilds the
+							// alias from the Custom List.
+							$mirror = "{$pfb['aliasdir']}/{$table_2}.txt";
+							$mirrored = TRUE;
+							if (file_exists($mirror)) {
+								$applied = @file_get_contents($mirror);
+								$mirrored = $applied !== FALSE
+								    && pfb_write_canonical_alias($mirror, array_values(array_diff(pfb_canonical_alias_set($applied), [trim($entry, "'")])));
+							}
+							pfb_mark_pending_changes();
 							$savemsg = "The IP [ {$entry} ] has been deleted from the [ {$table} ] Permit Alias customlist.";
+							if (!$mirrored) {
+								$savemsg .= " Its alias file [ {$table_2}.txt ] could not be updated: run an Update (Run Scope: IP) before a filter reload permits the IP again.";
+							}
 						} else {
 							$pfb_found = FALSE;
 							$savemsg = "The delete of [ {$entry} ] from aliastable [ {$table} ] failed [ {$apply['fail']} ] -- the {$type} customlist entry was kept; see the pfBlockerNG log.";
