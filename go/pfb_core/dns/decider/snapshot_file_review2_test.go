@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 )
 
 // A damaged header whose counts the file's length allows is refused without allocating what they ask for.
@@ -69,16 +70,24 @@ func TestAnUnknownRAMSizeIsSaidAsSuch(t *testing.T) {
 	}
 }
 
-// Two feeds of one name share one body: the gate counts its rows once.
+// Two feeds of one name share one body: the gate counts its rows once as entries, with every other row and TOP1M name,
+// and its regex row once per feed, as the build compiles it (a byte less declines).
 func TestTheRAMGateCountsASharedFeedBodyOnce(t *testing.T) {
 	set := smallSet()
 	set.Feeds = append(set.Feeds, set.Feeds[0]) // the same name and rows again
-	entries := len(set.Top1m) + len(set.Feeds[0].Rows) + len(set.Feeds[1].Rows)
+	rows := len(set.Top1m) + len(set.Feeds[0].Rows) + len(set.Feeds[1].Rows)
+	program := regexrules.RetainedBytes(`^track[0-9]+\.example$`, false) // the shared body's one regex row
+	retained := uint64(rows)*RELOAD_BYTES_PER_ENTRY + 2*program
 	saved := snapshotTotalRAM
 	t.Cleanup(func() { snapshotTotalRAM = saved })
-	snapshotTotalRAM = func() (uint64, bool) { return reloadProjectedBytes(entries) + RELOAD_RAM_HEADROOM_BYTES, true }
+	fits := 2*retained + RELOAD_RAM_HEADROOM_BYTES
+	snapshotTotalRAM = func() (uint64, bool) { return fits, true }
 	dns, policy := coretest.Settings()
 	if err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, dns, policy); err != nil {
-		t.Errorf("WriteSnapshot = %v, want the shared body counted once", err)
+		t.Errorf("WriteSnapshot = %v, want the shared body's entries counted once", err)
+	}
+	snapshotTotalRAM = func() (uint64, bool) { return fits - 1, true }
+	if err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), set, dns, policy); err == nil {
+		t.Errorf("WriteSnapshot on %d bytes = nil, want the RAM gate's refusal one byte under the projection", fits-1)
 	}
 }

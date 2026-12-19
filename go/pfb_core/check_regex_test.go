@@ -23,7 +23,7 @@ func TestCheckRegexReportsWhatTheDeciderWouldNotServe(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var stderr bytes.Buffer
-			if code := checkRegexList(strings.NewReader(tc.list), tc.capped, &stderr); code != tc.code || stderr.String() != tc.out {
+			if code := checkRegexList(strings.NewReader(tc.list), tc.capped, false, &stderr); code != tc.code || stderr.String() != tc.out {
 				t.Errorf("checkRegexList = %d, %q; want %d, %q", code, stderr.String(), tc.code, tc.out)
 			}
 		})
@@ -64,5 +64,36 @@ func TestCheckRegexHonoursTheCapThroughItsFlags(t *testing.T) {
 		if code != tc.code {
 			t.Errorf("run(%q) = %d, %q; want %d", tc.args, code, stderr.String(), tc.code)
 		}
+	}
+}
+
+// --syntax-only (the package upgrade's check) reports what RE2 refuses, never a rule for the size of its program: a rule
+// over the program cap is served by the check with it and refused by the one without.
+func TestCheckRegexSyntaxOnlyReportsNoRuleForItsSize(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		code int
+	}{{[]string{"--check-regex"}, 1}, {[]string{"--check-regex", "--syntax-only"}, 0}} {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.WriteString(strings.Repeat("a", 6000) + "\n"); err != nil {
+			t.Fatal(err)
+		}
+		w.Close()
+		saved := os.Stdin
+		os.Stdin = r
+		var stderr bytes.Buffer
+		code := run(t.Context(), tc.args, &stderr)
+		os.Stdin = saved
+		r.Close()
+		if code != tc.code {
+			t.Errorf("run(%q) = %d, %q; want %d", tc.args, code, stderr.String(), tc.code)
+		}
+	}
+	var stderr bytes.Buffer
+	if code := run(t.Context(), []string{"--syntax-only"}, &stderr); code != 2 || !strings.Contains(stderr.String(), "--check-regex") {
+		t.Errorf("run(--syntax-only) = %d, %q; want 2 and the usage, as it needs --check-regex", code, stderr.String())
 	}
 }

@@ -59,6 +59,28 @@ final class DnsblRegexCheckTest extends TestCase
 		$this->assertSame(['--check-regex', '--regex-cap'], file("{$this->dir}/args", FILE_IGNORE_NEW_LINES));
 	}
 
+	public function testTheSyntaxOnlyCheckIsAskedForOnRequest(): void
+	{
+		$this->standIn(0);
+
+		$this->assertSame([], pfb_dnsbl_regex_validation_errors("a\n", FALSE, "{$this->dir}/core", '/usr/bin/timeout', TRUE));
+		$this->assertSame(['--check-regex', '--syntax-only'], file("{$this->dir}/args", FILE_IGNORE_NEW_LINES));
+
+		pfb_dnsbl_regex_validation_errors("a\n", TRUE, "{$this->dir}/core", '/usr/bin/timeout', TRUE);
+		$this->assertSame(['--check-regex', '--regex-cap', '--syntax-only'], file("{$this->dir}/args", FILE_IGNORE_NEW_LINES));
+	}
+
+	/** The package upgrade's probe asks for the syntax-only check, so it never comments out a rule for its size. */
+	public function testTheUpgradeProbeAsksForTheSyntaxOnlyCheck(): void
+	{
+		$this->standIn(1, "line 1: '(unclosed': RE2 refuses it: error parsing regexp: missing closing ): `(unclosed`\n");
+
+		$errors = pfb_dnsbl_regex_upgrade_probe("(unclosed\n", TRUE, "{$this->dir}/core");
+
+		$this->assertSame(['--check-regex', '--regex-cap', '--syntax-only'], file("{$this->dir}/args", FILE_IGNORE_NEW_LINES));
+		$this->assertCount(1, $errors);
+	}
+
 	public function testEachRefusedLineIsAnError(): void
 	{
 		$this->standIn(1, "line 2: '^(?=x)y$': RE2 refuses it: error parsing regexp: invalid or unsupported Perl syntax: `(?=`\n"
