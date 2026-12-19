@@ -1,13 +1,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 
@@ -140,6 +142,8 @@ func TestAFullJournalHoldsNothingUp(t *testing.T) {
 
 // Scenario (#4980): a journal flag that cannot work is a usage error that names it.
 func TestTheJournalFlagsAreRefusedWithoutTheirLog(t *testing.T) {
+	stopped, stop := context.WithCancel(t.Context())
+	stop() // a Core that takes the flags ends at once
 	for _, c := range []struct {
 		args []string
 		want string
@@ -150,9 +154,29 @@ func TestTheJournalFlagsAreRefusedWithoutTheirLog(t *testing.T) {
 		{[]string{"--dns-journal", ""}, `"" is not an absolute path`},
 	} {
 		var stderr strings.Builder
-		if code := run(t.Context(), coreArgs(scratchDir(t), "run", c.args...), &stderr); code != 2 || !strings.Contains(stderr.String(), c.want) {
+		if code := run(stopped, coreArgs(scratchDir(t), "run", c.args...), &stderr); code != 2 || !strings.Contains(stderr.String(), c.want) {
 			t.Errorf("%q: exit %d, %q; want 2 and %q", c.args, code, stderr.String(), c.want)
 		}
+	}
+}
+
+// Scenario (#4980): what the event log still writes as Core stops reaches the journal's port before that stops: with no socket, each
+// event is counted as lost.
+func TestAStoppingCoreCountsEveryEventItTook(t *testing.T) {
+	dir := scratchDir(t)
+	core := startCore(t, dir, append(dnsPaths(t, dir), "--firewall-events", "--geoip-dir", filepath.Join(dir, "geoip"), "--firewall-journal", filepath.Join(dir, "none"))...)
+	const events = 4000
+	for _, id := range []string{"a-1", "a-2"} {
+		wantJSON(t, core.post("FirewallEvents", eventsBody(t, id, 0, slices.Repeat([]firewall.Event{blocked("198.51.100.1")}, events/2)...)), 200, `{}`)
+	}
+	core.stop()
+	lost := 0
+	for _, line := range regexp.MustCompile(`(\d+) entries were lost`).FindAllStringSubmatch(core.stderr.String(), -1) {
+		n, _ := strconv.Atoi(line[1])
+		lost += n
+	}
+	if lost != events {
+		t.Errorf("Core counts %d lost entries, want %d", lost, events)
 	}
 }
 
@@ -163,10 +187,12 @@ func TestTheTrimLeavesTheLogsAJournalReplaced(t *testing.T) {
 		replaced := replacedLogs(c.firewall, c.dns)
 		values := map[string]any{}
 		for _, l := range coreLogs {
-			values["logMaxLines"+l.setting] = int64(1)
+			values["logMaxLines"+l.setting] = 1
 			writeFile(t, filepath.Join(dir, l.name), "a\nb\n")
 		}
-		if err := trimCoreLogs(dir, values, time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC), freely, replaced...); err != nil {
+		lanes := laneSettingsOver(t, values, t.Logf)
+		lanes.replaced = replaced
+		if err := logTrimmer(dir, lanes)(); err != nil {
 			t.Fatal(err)
 		}
 		for _, l := range coreLogs {
