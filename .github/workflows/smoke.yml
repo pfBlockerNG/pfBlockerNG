@@ -26,7 +26,7 @@ run-name: "Smoke fan-out (all CI legs, live pfSense VM)${{ inputs.pytest_filter 
 #
 # SHARD dimension (issue #797): resolve-legs.sh's `legs` subcommand further
 # expands the matrix to legs x shards — a CE leg with a full-marker,
-# un-filtered run splits into `shards` parallel slices (default 3), each
+# un-filtered run splits into `shards` parallel slices (default 4), each
 # booting its own VM; a slice is module-level or, for an oversized module,
 # test-level (issue #855's hybrid split via scripts/shard-modules.sh). A
 # -k-narrowed run or a non-'smoke' marker collapses back to 1 shard. Plus
@@ -38,8 +38,8 @@ run-name: "Smoke fan-out (all CI legs, live pfSense VM)${{ inputs.pytest_filter 
 # NOTE (issue #1855): `prepare` runs resolve-legs.sh from the CALLER's tree, so the
 # shard clamp counts tests/smoke/test_*.py there, while the legs execute the tests
 # from `checkout_ref` (the pinned release SHA). Inert in practice — the clamp only
-# bites below the shard count, and 51 modules sit far above the default 3 — but the
-# two counts are not by construction the same tree.
+# bites below the shard count, and the 90-odd modules sit far above the default 4 —
+# but the two counts are not by construction the same tree.
 #
 # ONE .pkg BUILD PER VERSION LEG, NOT PER SHARD (issue #857): resolve-legs.sh
 # also emits `leg_matrix` — the UNSHARDED per-leg set (one entry per version
@@ -95,7 +95,7 @@ on:
       shards:
         description: "Number of parallel module shards per leg — CE and Plus alike (issues #797/#856) — for full-marker, un-filtered runs. Collapses to 1 when pytest_filter is set or pytest_marker != smoke. Clamped to the leg's test-module count."
         required: false
-        default: "3"
+        default: "4"
       pkg_artifact_prefix:
         description: "Name prefix of prebuilt package artifacts (e.g. from release.yml); each leg downloads '<prefix>-<Variant>-<pfsense_version>'. Empty = build internally (the build-pkg job runs as before)."
         required: false
@@ -144,7 +144,7 @@ on:
         description: "Number of parallel module shards per leg — CE and Plus alike (issues #797/#856) — for full-marker, un-filtered runs. Collapses to 1 when pytest_filter is set or pytest_marker != smoke. Clamped to the leg's test-module count."
         required: false
         type: string
-        default: "3"
+        default: "4"
       pkg_artifact_prefix:
         description: "Name prefix of prebuilt package artifacts (e.g. from release.yml); each leg downloads '<prefix>-<Variant>-<pfsense_version>'. Empty = build internally."
         required: false
@@ -229,7 +229,9 @@ jobs:
           # (resolve-legs.sh's own conservative default), missing the policy.
           # 3 since #855: the hybrid splitter breaks the test_smoke_feeds ceiling,
           # so a third CE shard now buys real wall-clock (~11 min legs).
-          SHARDS_INPUT: ${{ inputs.shards || '3' }}
+          # 4 since #4982: three shards had grown to within 2 s of the smoke
+          # job's 45-minute limit (tests/test_issue3721_smoke_shard_budget.py).
+          SHARDS_INPUT: ${{ inputs.shards || '4' }}
           EVENT_NAME: ${{ github.event_name }}
           # issue #1855: release-scoped veto rule. resolve-legs.sh stamps every leg
           # with release_blocking and warns loudly for each demoted row; blank/false
