@@ -26,6 +26,8 @@ func TestTheVersionIsThePackagesElseWhatTheBuildRecorded(t *testing.T) {
 		{"module over commit", "", recorded, true, "v4.0.1"},
 		{"commit of a development build", "", &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}, Settings: recorded.Settings}, true, "818be0bb9aaa"},
 		{"commit without a module version", "", &debug.BuildInfo{Settings: recorded.Settings}, true, "818be0bb9aaa"},
+		{"commit of a modified checkout", "", &debug.BuildInfo{Settings: []debug.BuildSetting{revision, {Key: "vcs.modified", Value: "true"}}}, true, "818be0bb9aaa+dirty"},
+		{"commit of a clean checkout", "", &debug.BuildInfo{Settings: []debug.BuildSetting{revision, {Key: "vcs.modified", Value: "false"}}}, true, "818be0bb9aaa"},
 		{"commit too short", "", &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "vcs.revision", Value: "818be0b"}}}, true, "v??"},
 		{"nothing recorded", "", &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, true, "v??"},
 		{"no build info", "", nil, false, "v??"},

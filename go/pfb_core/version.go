@@ -13,7 +13,7 @@ func coreVersion() string {
 }
 
 // versionOf is the package's version as pfSense's metrics export writes it ("v" before it), else what the Go build recorded:
-// its module's version, else the start of its commit's; else pfSense's word for none.
+// its module's version, else the start of its commit's, with "+dirty" for a modified checkout; else pfSense's word for none.
 func versionOf(pkg string, info *debug.BuildInfo, ok bool) string {
 	if pkg != "" {
 		return "v" + pkg
@@ -24,10 +24,17 @@ func versionOf(pkg string, info *debug.BuildInfo, ok bool) string {
 	if v := info.Main.Version; v != "" && v != "(devel)" {
 		return v
 	}
+	var commit, dirty string
 	for _, s := range info.Settings {
-		if s.Key == "vcs.revision" && len(s.Value) >= 12 {
-			return s.Value[:12]
+		switch {
+		case s.Key == "vcs.revision" && len(s.Value) >= 12:
+			commit = s.Value[:12]
+		case s.Key == "vcs.modified" && s.Value == "true":
+			dirty = "+dirty"
 		}
 	}
-	return "v??"
+	if commit == "" {
+		return "v??"
+	}
+	return commit + dirty
 }

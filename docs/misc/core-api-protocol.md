@@ -207,7 +207,8 @@ it binds no SPOA listener. It asks no Outpost for the platform document.
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests. `version` (issue #4978) is the
 version of the package Core ships in, with `v` before it, linked in when the package is built; a build without one answers
-what Go recorded (the module's version, else the first 12 digits of the commit), else `v??`.
+what Go recorded (the module's version, else the first 12 digits of the commit, with `+dirty` after them when the checkout
+was modified), else `v??`.
 
 pfB-DNS's methods (`PlatformChanged`, `ClearDNSCache`, `GetDNSStatus`, `DNSBLDisable`, `DNSBLEnable`, `AddBypass`,
 `RemoveBypass`, `GetUpstreamState` and `CheckUpstreamServers`) exist only in a Core
