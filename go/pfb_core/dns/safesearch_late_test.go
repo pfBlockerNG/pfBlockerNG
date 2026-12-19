@@ -119,3 +119,37 @@ func TestTheRefreshLooksASafeSearchTargetUpAfterALateLookup(t *testing.T) {
 		}
 	})
 }
+
+// A query never waits to tell of a target, even when nobody takes it: the server starts or stops.
+func TestALateSafeSearchTargetIsDroppedWhenNobodyTakesIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, told := newSafeSearch("", t.Logf), make(chan struct{})
+		go func() {
+			defer close(told)
+			for range cap(s.slow) + 1 {
+				s.late("safe.example")
+			}
+		}()
+		synctest.Wait()
+		select {
+		case <-told:
+		default:
+			t.Error("a query waits")
+			<-s.slow
+		}
+	})
+}
+
+// A silent target does not hold another one up.
+func TestLateSafeSearchLookupsOfTwoTargetsDoNotWaitForEachOther(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		up := &ssSlow{delay: time.Second}
+		s := runSafeSearch(t, "", up)
+		s.late("silent.example")
+		synctest.Wait()
+		s.late("safe.example")
+		time.Sleep(up.delay + time.Millisecond)
+		synctest.Wait()
+		requireSafeSearch(t, s, "after its own delay", "198.51.100.2", "")
+	})
+}
