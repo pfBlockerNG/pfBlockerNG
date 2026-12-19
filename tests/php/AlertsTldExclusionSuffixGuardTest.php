@@ -462,15 +462,40 @@ test
 	/**
 	 * Given  a domain whose CNAME chain passes through a single "label" that is not name text, then a valid target
 	 * When   the domain is excluded
-	 * Then   that target is neither written nor named, and keeps its temporary unlock; the valid target is written
+	 * Then   that target is not written and keeps its temporary unlock; the page names it as not a usable name, in its
+	 *        escaped form, so none of its text reaches the page as it came; the valid target is written
 	 */
-	public function testATargetThatIsNotNameTextIsLeftOutUnnamed(): void
+	public function testATargetThatIsNotNameTextIsNamedEscaped(): void
 	{
 		$run = $this->exclude('n.example.com', ['bad&savemsg=x', 'edge.example.net'], []);
 
 		$this->assertSame(['n.example.com', 'edge.example.net # CNAME for (n.example.com)'], $run['stored']);
-		$this->assertStringNotContainsString('savemsg', $run['message']);
-		$this->assertStringNotContainsString('Not ', $run['message']);
+		$this->assertStringContainsString('Not excluded, not a usable name: [ bad\\038savemsg\\061x ].', $run['message']);
+		$this->assertStringNotContainsString('&', $run['message']);
+		$this->assertStringNotContainsString('=', $run['message']);
 		$this->assertNotContains('bad&savemsg=x', $run['unlock']);
+	}
+
+	/**
+	 * Given  an empty exclusion list, and a domain whose CNAME chain, as drill prints it, passes through a Unicode name
+	 *        (its UTF-8 bytes as '\DDD' escapes), a name with an escaped '.' inside a label, a name whose bytes are not
+	 *        UTF-8, and a plain name
+	 * When   the domain is excluded
+	 * Then   the Unicode name is written, named and unlocked in its punycode form; the two others are not written, keep
+	 *        their temporary unlocks and are named as not usable names, escaped; the plain name is written as it is
+	 */
+	public function testADrillEscapedTargetIsReadBackAsTheNameItIs(): void
+	{
+		$run = $this->exclude('n.example.com', ['b\\195\\188cher.example', 'a\\.b.example', 'b\\255cher.example', 'edge.example.net'], []);
+
+		$this->assertSame(['n.example.com', 'xn--bcher-kva.example # CNAME for (n.example.com)',
+			'edge.example.net # CNAME for (n.example.com)'], $run['stored']);
+		$this->assertStringContainsString('| n.example.com | xn--bcher-kva.example | edge.example.net | ]', $run['message']);
+		$this->assertStringContainsString('Not excluded, not a usable name: [ a\\046b.example | b\\255cher.example ].', $run['message']);
+		$this->assertStringNotContainsString('\\195', $run['message']);
+		$this->assertContains('xn--bcher-kva.example', $run['unlock']);
+		$this->assertNotContains('b\\195\\188cher.example', $run['unlock']);
+		$this->assertNotContains('a\\.b.example', $run['unlock']);
+		$this->assertNotContains('b\\255cher.example', $run['unlock']);
 	}
 }

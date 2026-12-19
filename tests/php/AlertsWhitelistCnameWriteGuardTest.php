@@ -220,14 +220,16 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 	/**
 	 * Given  a CNAME chain whose first target is not a valid domain name
 	 * When   the domain is whitelisted
-	 * Then   that target is neither written nor named in the message; the valid target after it is
+	 * Then   that target is not written, and the message names it as not a usable name only in its escaped form; the
+	 *        valid target after it is written
 	 */
-	public function testAnInvalidCnameTargetIsNeitherWrittenNorNamed(): void
+	public function testAnInvalidCnameTargetIsNotWrittenAndIsNamedEscaped(): void
 	{
 		$run = $this->whitelist('i.example.com', FALSE, ['bad&x=1.example.net', 'good.example.org'], []);
 
 		$this->assertSame(['i.example.com', 'www.i.example.com', 'good.example.org # CNAME for (i.example.com)'], $run['stored']);
-		$this->assertStringNotContainsString('bad', $run['message']);
+		$this->assertStringContainsString('Not whitelisted, not a usable name: [ bad\\038x\\0611.example.net ].', $run['message']);
+		$this->assertStringNotContainsString('&', $run['message']);
 		$this->assertStringContainsString('Added to the DNSBL Whitelist: [ i.example.com | good.example.org ].', $run['message']);
 	}
 
@@ -488,18 +490,46 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 	/**
 	 * Given  a domain whose CNAME chain passes through a single "label" that is not name text, then a valid target
 	 * When   the domain is whitelisted, in either form
-	 * Then   that target is neither written nor named, and keeps its temporary unlock; the valid target is written
+	 * Then   that target is not written and keeps its temporary unlock; the page names it as not a usable name, in its
+	 *        escaped form, so none of its text reaches the page as it came; the valid target is written
 	 */
 	#[DataProvider('bothForms')]
-	public function testATargetThatIsNotNameTextIsLeftOutUnnamed(bool $wildcard): void
+	public function testATargetThatIsNotNameTextIsNamedEscaped(bool $wildcard): void
 	{
 		$run = $this->whitelist('n.example.com', $wildcard, ['bad&savemsg=x', 'edge.example.net'], []);
 
 		$named = $wildcard ? ['.n.example.com'] : ['n.example.com', 'www.n.example.com'];
 		$this->assertSame(array_merge($named, ['edge.example.net # CNAME for (n.example.com)']), $run['stored']);
-		$this->assertStringNotContainsString('savemsg', $run['message']);
-		$this->assertStringNotContainsString('Not ', $run['message']);
+		$this->assertStringContainsString('Not whitelisted, not a usable name: [ bad\\038savemsg\\061x ].', $run['message']);
+		$this->assertStringNotContainsString('&', $run['message']);
+		$this->assertStringNotContainsString('=', $run['message']);
 		$this->assertNotContains('bad&savemsg=x', $run['unlock']);
+	}
+
+	/**
+	 * Given  an empty whitelist, and a domain whose CNAME chain, as drill prints it, passes through a Unicode name (its
+	 *        UTF-8 bytes as '\DDD' escapes), a name with an escaped '.' inside a label, a name whose bytes are not UTF-8,
+	 *        and a plain name
+	 * When   the domain is whitelisted, in either form
+	 * Then   the Unicode name is written, named and unlocked in its punycode form; the two others are not written, keep
+	 *        their temporary unlocks and are named as not usable names, escaped; the plain name is written as it is
+	 */
+	#[DataProvider('bothForms')]
+	public function testADrillEscapedTargetIsReadBackAsTheNameItIs(bool $wildcard): void
+	{
+		$run = $this->whitelist('n.example.com', $wildcard,
+			['b\\195\\188cher.example', 'a\\.b.example', 'b\\255cher.example', 'edge.example.net'], []);
+
+		$named = $wildcard ? ['.n.example.com'] : ['n.example.com', 'www.n.example.com'];
+		$this->assertSame(array_merge($named, ['xn--bcher-kva.example # CNAME for (n.example.com)',
+			'edge.example.net # CNAME for (n.example.com)']), $run['stored']);
+		$this->assertStringContainsString('| xn--bcher-kva.example | edge.example.net ]', $run['message']);
+		$this->assertStringContainsString('Not whitelisted, not a usable name: [ a\\046b.example | b\\255cher.example ].', $run['message']);
+		$this->assertStringNotContainsString('\\195', $run['message']);
+		$this->assertContains('xn--bcher-kva.example', $run['unlock']);
+		$this->assertNotContains('b\\195\\188cher.example', $run['unlock']);
+		$this->assertNotContains('a\\.b.example', $run['unlock']);
+		$this->assertNotContains('b\\255cher.example', $run['unlock']);
 	}
 
 	/** @return array<string, array{bool}> wildcard option */
