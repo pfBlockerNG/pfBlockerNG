@@ -252,7 +252,8 @@ if (!function_exists('safe_mkdir')) {
 }
 
 if (!function_exists('rmdir_recursive')) {
-	// pfSense util.inc: delete a tree. Faithful — used to reset the raw dir.
+	// pfSense pfsense-utils.inc: delete a tree, as the tests' tearDown() needs it. pfSense's own also globs $path, and stops at an
+	// entry named "0" (issue #5087): OutpostApplyCorpusWorker.php runs its real body.
 	function rmdir_recursive($path) {
 		if (!is_dir($path) || is_link($path)) {
 			return @unlink($path);

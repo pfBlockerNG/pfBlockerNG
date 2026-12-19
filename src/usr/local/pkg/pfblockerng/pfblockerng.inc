@@ -19041,7 +19041,7 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 		update_status(" Removing all customizations/data...");
 		// Remove the driver's folder and root's database and log folders, as 4.0 removed them; Core's subfolders in them go once
 		// it has stopped (pfb_core_install_remove())
-		rmdir_recursive("{$pfb['outpostdir']}");
+		pfb_remove_nofollow($pfb['outpostdir']);
 		pfb_remove_all_but($pfb['pkgdbdir'], $pfb['dbdir']);
 		pfb_remove_all_but($pfb['logdir'], $pfb['corelogdir']);
 

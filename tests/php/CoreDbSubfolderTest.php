@@ -148,7 +148,8 @@ final class CoreDbSubfolderTest extends TestCase
 		$end = strpos($source, "\n\t}\n\telse {\n\t\tupdate_status(\" All customizations/data will be retained...\");", $start);
 		$this->assertNotFalse($end, 'the keep-on branch after it');
 		$keepOff = substr($source, $start, $end - $start);
-		foreach (["pfb_remove_all_but(\$pfb['pkgdbdir'], \$pfb['dbdir']);", "pfb_remove_all_but(\$pfb['logdir'], \$pfb['corelogdir']);"] as $call) {
+		// not rmdir_recursive(), which stops at an entry named "0", as an apply's first work folder is (issue #5087)
+		foreach (["pfb_remove_nofollow(\$pfb['outpostdir']);", "pfb_remove_all_but(\$pfb['pkgdbdir'], \$pfb['dbdir']);", "pfb_remove_all_but(\$pfb['logdir'], \$pfb['corelogdir']);"] as $call) {
 			$this->assertSame(1, substr_count($keepOff, $call), "{$call} in the keep-off branch");
 			$this->assertSame(1, substr_count($source, $call), "{$call} nowhere else");
 		}
