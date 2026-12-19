@@ -962,7 +962,8 @@ const PFB_GF_ABSENT = "\0absent";
  *
  * Optional 'write_priv': overrides PfbConfig::WRITE_PRIV_DEFAULT for this field's
  * write-authorization check (issue #1895). Absent for every entry except
- * 'gen/pfb_software_check' (the #485 Software-page secondary gate).
+ * 'gen/pfb_software_check' (the #485 Software-page secondary gate) and
+ * 'sync/syncscope' (the Sync page's HA Sync gate).
  *
  * issue #1921 — grandfathering decisions, carried as declarative slots (data only in
  * this step; the install/upgrade pass that consumes them is a later step):
@@ -2322,6 +2323,8 @@ function pfb_cfg_registry(): array
 			'read_adapter'  => NULL,
 			'write_adapter' => NULL,
 			'sync'          => 'local',
+			// Same gate as the Sync page Save: a scope change widens what the targets receive.
+			'write_priv'    => 'system_hasync.php',
 			'no_grandfather' => 'migration issue3452 runs before the registry pass; absent with no sync section = fresh/never-saved = policy',
 		],
 

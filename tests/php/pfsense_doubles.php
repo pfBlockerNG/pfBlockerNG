@@ -2110,3 +2110,37 @@ if (!function_exists('close_notice')) {
 		$GLOBALS['pfb_test_file_notices'] = $rows;
 	}
 }
+
+if (!class_exists('Form_Input', FALSE)) {
+	// pfSense's Form_Input for page-statement tests (PageStatementLoader.php): keeps what the page passes,
+	// renders as Form_Element::__toString does (every attribute value through htmlspecialchars()), and
+	// takes the chained setters a page calls on it.
+	class Form_Input
+	{
+		/** @param array<string, mixed> $attributes */
+		public function __construct(
+			public string $name,
+			public ?string $title,
+			public string $type = 'text',
+			public mixed $value = '',
+			public array $attributes = []
+		) {
+		}
+
+		public function setHelp(mixed $help): static
+		{
+			return $this;
+		}
+
+		public function setWidth(int $width): static
+		{
+			return $this;
+		}
+
+		public function __toString(): string
+		{
+			return '<input name="' . htmlspecialchars($this->name) . '" id="' . htmlspecialchars($this->name) . '" type="' . htmlspecialchars($this->type)
+				. '" value="' . htmlspecialchars((string) $this->value) . '"/>';
+		}
+	}
+}

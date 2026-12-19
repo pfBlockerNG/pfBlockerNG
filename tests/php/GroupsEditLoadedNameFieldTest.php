@@ -7,22 +7,6 @@ use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/PageStatementLoader.php';
 
-if (!class_exists('Form_Input', FALSE)) {
-	/** Off-appliance stand-in for pfSense's Form_Input: it renders as Form_Element::__toString does, every attribute value through htmlspecialchars(). */
-	class Form_Input
-	{
-		public function __construct(public string $name, public string $title, public string $type = 'text', public mixed $value = '')
-		{
-		}
-
-		public function __toString(): string
-		{
-			return '<input name="' . htmlspecialchars($this->name) . '" id="' . htmlspecialchars($this->name) . '" type="' . htmlspecialchars($this->type)
-				. '" value="' . htmlspecialchars((string) $this->value) . '"/>';
-		}
-	}
-}
-
 if (!class_exists('Form', FALSE)) {
 	/** Off-appliance stand-in for pfSense's Form: it keeps what the page adds as a global (hidden) field. */
 	class Form
