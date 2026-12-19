@@ -10,7 +10,8 @@ use PHPUnit\Framework\TestCase;
  * PfbConfig::writeSection() refuses a new non-null, non-scalar value for a registered field without an adapter, and no caller
  * catches that refusal: a page that reached it would fail with pfSense's error page (nothing is written). Every caller therefore
  * either writes a section with no such field, or builds single values for those fields before the save. This test lists every
- * PfbConfig::writeSection( call in src/, so a new caller fails until it is classified here, and checks what each class relies on.
+ * PfbConfig::writeSection( call in src/, so a new caller fails until it is classified here. The 'no plain field' and 'strings only'
+ * classes are checked below; 'page validates' is a classification only and does not read the page.
  */
 #[CoversNothing]
 final class SectionWriteCallersTest extends TestCase
