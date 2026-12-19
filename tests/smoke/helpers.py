@@ -3928,7 +3928,8 @@ def reset_pfb_baseline(vm: SmokeVM, *, timeout: float = 300.0) -> None:
             cleared = vm.ssh(PHP_BIN, PFB_CLI, verb, timeout=120.0)
             if cleared.returncode != 0:
                 raise RuntimeError(
-                    f"reset_pfb_baseline {verb} failed: rc={cleared.returncode} stderr={cleared.stderr!r}"
+                    f"reset_pfb_baseline {verb} failed: rc={cleared.returncode} stderr={cleared.stderr!r} "
+                    f"stdout={cleared.stdout!r}"
                 )
     apply_filter_sync(vm)
 
