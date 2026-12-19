@@ -8317,10 +8317,10 @@ function pfb_ip_unlock_retire(string $pfctl, string $aliasdir, string|array $pat
  * The re-block marker a 4.0 release leaves at $marker ("{store}.reblock") when it could not trust an old IP unlock store:
  * some unknown addresses may be out of any of its tables. Each loaded pfB table with an alias file in $aliasdir gets the alias
  * file back whole (pfctl -T replace -f; Core's own holes are carved into the alias file as well, so they stay). The marker's
- * content is never read: one that is not a regular file of $root's (the running user by default) is removed by name at once,
- * and the put-back runs all the same. A marker of $root's goes once every table is put back; otherwise (a table failed, or the
- * loaded tables could not be listed) it stays for the next try, written anew when it was not $root's, and what failed is
- * logged, as is a marker that could not be written anew. Run under the feed-pass lock.
+ * content is never read, and the put-back runs for one that is not a regular file of $root's (the running user by default) all
+ * the same. The marker goes (by name, never through a link) once every table is put back; otherwise (a table failed, or the
+ * loaded tables could not be listed) it stays for the next try, written anew as $root's own file when it was not, and what
+ * failed is logged. A marker that cannot be written anew stays as it was, and that is logged. Run under the feed-pass lock.
  *
  * NOT pure -- execs pfctl, removes or writes $marker.
  */
@@ -8331,11 +8331,6 @@ function pfb_ip_unlock_reblock_retire(string $pfctl, string $aliasdir, string $m
 		return;
 	}
 	$trusted = ($seen['mode'] & 0170000) === 0100000 && $seen['uid'] === ($root ?? posix_geteuid());
-	if (!$trusted && ($seen['mode'] & 0170000) === 0040000) {
-		@rmdir($marker);
-	} elseif (!$trusted) {
-		@unlink($marker);
-	}
 	$live = [];
 	$list_rc = 0;
 	exec("{$pfctl} -s Tables 2>/dev/null", $live, $list_rc);
@@ -8354,9 +8349,7 @@ function pfb_ip_unlock_reblock_retire(string $pfctl, string $aliasdir, string $m
 		}
 	}
 	if ($list_rc === 0 && $failed === []) {
-		if ($trusted) {
-			@unlink($marker);
-		}
+		($seen['mode'] & 0170000) === 0040000 ? @rmdir($marker) : @unlink($marker);
 		return;
 	}
 	if ($list_rc !== 0) {
@@ -8366,7 +8359,7 @@ function pfb_ip_unlock_reblock_retire(string $pfctl, string $aliasdir, string $m
 		    implode(' ', $failed), 2);
 	}
 	if (!$trusted && !pfb_ip_unlock_keep($marker, [], $root)) {
-		pfb_logger("\nThe re-block marker could not be written again, so the next install does not put the tables back: {$marker}", 2);
+		pfb_logger("\nThe re-block marker could not be written again as root's own file, so it stays as it was: {$marker}", 2);
 	}
 }
 
