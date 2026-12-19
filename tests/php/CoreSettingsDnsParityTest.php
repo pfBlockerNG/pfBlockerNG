@@ -10,15 +10,15 @@ use PHPUnit\Framework\TestCase;
  * tests/core/fixtures/settings_dns_parity.json; go/pfb_core/settings passes the same file. Since #3977 PHP writes no ini: the
  * native values are checked against the settings adapter (CoreSettingsDnsSettingsTest), and the ini text stays frozen in the
  * fixture as that writer gave it. Checked here: the fixture's shape and the DNSBL page's verdicts. A `stored` case is a config.xml
- * value: PHP never refuses it, and the value Core holds is what pfb_unbound.ini carries for it. A `posted` case is the
- * DNSBL page's input: its save validation decides `valid`, and an accepted value, stored as posted, gives the ini value.
+ * value: PHP never refuses it, and the value Core holds is what that writer's ini carried for it. A `posted` case is the
+ * DNSBL page's input: its save validation decides `valid`, and an accepted value, stored as posted, gave the ini value.
  *
  * Issue #4036: the noAAAA and Group Policy fields. The ini has no key for either switch: it writes the [noAAAA] and
  * [GP_Bypass_List] sections exactly while its switch is on, so a switch is the ini writer's own gate, and a list is what the
  * section holds with its switch turned on, as pfB-DNS reads it (decider/pfb_unbound.go): a noAAAA row is `domain,flag`, one
  * flag per domain (the last row's), the wildcard flag held as a leading dot; a bypass row is an address or CIDR, each once.
  * Not held, as documented in docs/misc/core-api-protocol.md: a noAAAA row with a '%' or a name with white space (it matches no query), and the netmask and zone forms of a bypass
- * entry the DNSBL page never saves. A case's `ini` is the raw text of the two sections today's writer gives for its stored
+ * entry the DNSBL page never saves. A case's `ini` is the raw text of the two sections that writer gave for its stored
  * values (null: no section). A `refused` row is a
  * value of these fields the adapter's write refuses, naming the field (CoreSettingsBackendTest); Core refuses it too.
  */

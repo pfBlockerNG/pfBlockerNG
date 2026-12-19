@@ -243,10 +243,7 @@ func TestTheFrontendsOtherLatchesAreSafeForConcurrentUseAndLetOneLineThrough(t *
 
 func TestCloseDeinitsTheModuleOnceAndASecondCloseDoesNothing(t *testing.T) {
 	log := captureLockedLog(t)
-	f, err := Open(Options{LogDir: testLogDir, StatsDir: statsDirFixture(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := openOK(t, Options{LogDir: testLogDir, StatsDir: statsDirFixture(t)})
 	f.Close()
 	f.Close()
 	if got := strings.Count(log.String(), "pfb_unbound.py script exiting"); got != 1 {

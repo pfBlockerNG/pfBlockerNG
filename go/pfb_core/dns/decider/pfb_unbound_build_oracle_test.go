@@ -555,8 +555,8 @@ func TestLoadUserRegexEntriesMatchesPython(t *testing.T) {
 			}
 		})
 	}
-	if ran < 14 {
-		t.Errorf("%d rows ran, want the 14 whose list is text at least", ran)
+	if ran != 17 { // 13 with a list, 4 with none
+		t.Errorf("%d rows ran, want the 17 whose list is text", ran)
 	}
 }
 

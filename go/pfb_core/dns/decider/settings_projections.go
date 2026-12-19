@@ -40,8 +40,6 @@ func (f *fields) text(name string) string {
 
 func (f *fields) count(name string) int64 {
 	switch n := f.v[name].(type) {
-	case int: // a value given in Go, not decoded
-		return int64(n)
 	case int64: // Core's settings store, which the Update worker reads
 		return n
 	case float64:

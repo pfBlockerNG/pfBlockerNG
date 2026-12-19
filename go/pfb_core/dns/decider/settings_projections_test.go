@@ -80,8 +80,7 @@ func TestTheProjectionsValuesReachTheirSettings(t *testing.T) {
 			func(p *pfbSettings) { p.idnMode, p.pythonBlacklist = IdnModeAll, true }},
 		{"IDN Blocking of confusables", func(dns, _ map[string]any) { dns["idnMode"] = "confusable" },
 			func(p *pfbSettings) { p.idnMode, p.pythonBlacklist = IdnModeConfusable, true }},
-		{"a decision cache size given in Go", func(dns, _ map[string]any) { dns["decisionCacheMax"] = 5000 }, func(p *pfbSettings) { p.decisiondbMax = 5000 }},
-		{"one of Core's settings store", func(dns, _ map[string]any) { dns["decisionCacheMax"] = int64(5000) }, func(p *pfbSettings) { p.decisiondbMax = 5000 }},
+		{"a decision cache size of Core's settings store", func(dns, _ map[string]any) { dns["decisionCacheMax"] = int64(5000) }, func(p *pfbSettings) { p.decisiondbMax = 5000 }},
 		{"one decoded from JSON", func(dns, _ map[string]any) { dns["decisionCacheMax"] = float64(5000) }, func(p *pfbSettings) { p.decisiondbMax = 5000 }},
 		{"TLD Allow, from all four lists in order", func(_, policy map[string]any) {
 			policy["tldAllow"], policy["tldAllowBgtld"], policy["tldAllowItld"] = true, items("tld", "bank"), items("tld", "XN--P1AI")

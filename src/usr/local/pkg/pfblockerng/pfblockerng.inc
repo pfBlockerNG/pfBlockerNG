@@ -3321,7 +3321,7 @@ function pfb_global() {
 	// ADR-08: IDN mode selector. PfbConfig::read() returns a PfbIdnMode enum via the
 	// registry adapter: 'on' -> All (preserves block-all-IDN on upgrade); 'confusable'
 	// -> Confusable; '' / 'off' / absent / the dropped 4.0.0-alpha 'all' -> Off. Downstream
-	// consumers compare against the enum; the ini build serialises the canonical token.
+	// consumers compare against the enum; Core's projection carries the canonical token.
 	$pfb['dnsbl_idn']	= PfbConfig::read('dnsbl/pfb_idn');				// DNSBL Resolver python IDN mode (PfbIdnMode enum)
 	$pfb['dnsbl_idn_block_malicious']	= PfbConfig::read('dnsbl/pfb_idn_block_malicious');		// Confusable: block malicious homoglyphs (default 'on')
 	$pfb['dnsbl_idn_escalate_suspicious']	= PfbConfig::read('dnsbl/pfb_idn_escalate_suspicious');	// Confusable: escalate suspicious mixed-script to block (opt-in)
@@ -4652,7 +4652,7 @@ function pfb_core_dns_settings(): array {
 /**
  * The `settings/dns` fields of the noAAAA and Group Policy settings (issue #4036), a table as pfb_core_policy_ip_fields() describes one.
  * A noAAAA entry is a domain as pfB-DNS keys its table, with a leading dot for the wildcard flag (pfb_core_noaaaa_entry()); a bypass
- * entry is an address or CIDR as the ini writes it (pfb_core_gp_entry()). The noAAAA list holds one entry per domain (pfb_core_noaaaa_list()).
+ * entry is an address or CIDR (pfb_core_gp_entry()). The noAAAA list holds one entry per domain (pfb_core_noaaaa_list()).
  *
  * @return array<string, array{0: string, 1: string, 2: mixed}>
  */
@@ -8125,8 +8125,8 @@ function pfb_dns_proxy_reconfigure(?int &$generation = NULL, ?string &$instance 
 }
 
 /**
- * Regenerate the proxy's rc script, restart it and wait for it to become READY: the module host re-reads lists and ini only
- * at init. A proxy that is not ready within the startup budget is reported by the startup notice and left running
+ * Regenerate the proxy's rc script, restart it and wait for it to become READY: the module host starts anew, with
+ * its lists and settings read again. A proxy that is not ready within the startup budget is reported by the startup notice and left running
  * (pfb_dns_proxy_confirm_ready()).
  *
  * @return bool TRUE iff the proxy is ready
@@ -12098,7 +12098,7 @@ function pfb_metrics_client_apply(): void {
 }
 
 // Each statistics database's client-IP policy, as Core reports it, read back after a reconcile that stopped part way (each database
-// commits on its own). The policy only permits collection (the ini setting and a matching epoch decide the rest); one Core cannot
+// commits on its own). The policy only permits collection (Core's setting and a matching epoch decide the rest); one Core cannot
 // report is unknown, so collection is not ruled out there. $busy_ms bounds each read.
 function pfb_metrics_client_collecting(int $busy_ms = 5000): string {
 	$on = $unknown = array();

@@ -88,8 +88,12 @@ func TestADeciderThatLostEverythingReportsTheDNSBLSettingsAndStatisticsInContrac
 		}
 	}
 	f := openOK(t, Options{LogDir: testLogDir, StatsDir: dir})
+	served := f.module.snapshot.Load()
 	if err := f.SetSettings(map[string]any{}, map[string]any{}); err == nil { // settings that do not read keep the ones served
 		t.Fatal("SetSettings took settings that do not read")
+	}
+	if f.module.snapshot.Load() != served {
+		t.Error("settings that do not read replaced the ones served")
 	}
 	requireDegraded(t, f, "everything lost", "dnsbl", "dnsbl_settings", "statistics")
 }
