@@ -13,6 +13,8 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `cbe971b59`  pfblockerng.sh (4.0): keep the last good RAM-disk archive when a save fails  (#5045) — two quota notices; Codex out of quota; Leveret triaged
+- `62b7fd3d7`  pfblockerng.sh: keep the last good RAM-disk archive when a save fails  (#5044) — not asked, quota out on #5045; Leveret triaged
 - `27fdc5f56`  tests: make the failing live smoke tests follow deliberate product changes (#4625, #4626, #4861, #4817)  (#5050) — two quota notices; Codex out of quota; Leveret triaged
 - `c92267202`  dns: keep Unbound off port 53 while pfB-DNS is on, from boot  (#5025) — two quota notices; Codex out of quota; Leveret triaged
 - `7fde8e629`  dns: keep the last good addresses of the SafeSearch targets  (#5032) — skipped; owner landed it without; Leveret triaged
