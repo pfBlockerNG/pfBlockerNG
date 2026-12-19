@@ -800,9 +800,9 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
         )
         assert _epochs(vm) == new_epochs, "explicit clear replaced group incarnations"
 
-        # The proxy counts a private-use type under its own receiving-socket labels.
+        # The proxy counts a private-use type as OTHER under its own receiving-socket labels.
         numeric_key = {
-            "qtype": "TYPE65280",
+            "qtype": "OTHER",
             "transport": "UDP",
             "listener_ip": PFSENSE_LAN_IP,
             "listener_interface": LAN_DESCRIPTION,

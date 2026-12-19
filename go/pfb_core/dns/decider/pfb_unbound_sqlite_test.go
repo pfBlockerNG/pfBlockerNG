@@ -969,13 +969,59 @@ func TestSqliteMetricQtypeFallsBackToTheNumber(t *testing.T) {
 		want   string
 	}{
 		{qstate, nil, "A", "A"},
-		{qstate, nil, "Unknown", "TYPE65400"},
+		{qstate, nil, "Unknown", "OTHER"},
 		{nil, qinfo, "Unknown", "TYPE28"},
 		{nil, nil, "Unknown", ""},
 	} {
 		if got := metricQtype(c.qstate, c.qinfo, c.qType); got != c.want {
 			t.Errorf("metricQtype(%v, %v, %q) = %q, want %q", c.qstate != nil, c.qinfo != nil, c.qType, got, c.want)
 		}
+	}
+}
+
+// Scenario: the qtype label of a counted query. Given a query of any type number, the label is its name, TYPE<n> for an
+// unnamed type below 256 or an assigned type from 256 up, and OTHER for every other number, so the type numbers make a
+// bounded set of detail rows.
+func TestSqliteMetricQtypeLabelsEveryTypeFromABoundedSet(t *testing.T) {
+	for _, c := range []struct {
+		qtype uint16
+		want  string
+	}{
+		{1, "A"},
+		{65, "HTTPS"},
+		{254, "TYPE254"},
+		{255, "ANY"},
+		{256, "TYPE256"},
+		{257, "TYPE257"},
+		{264, "TYPE264"},
+		{265, "OTHER"},
+		{1000, "OTHER"},
+		{32767, "OTHER"},
+		{32768, "TYPE32768"},
+		{32769, "TYPE32769"},
+		{32770, "OTHER"},
+		{65280, "OTHER"},
+		{65535, "OTHER"},
+	} {
+		qstate := newModuleQstate(queryInfo{"x.", c.qtype, RR_CLASS_IN}, "", 0, 0, "", "", "")
+		qinfo := &queryInfo{"x.", c.qtype, RR_CLASS_IN}
+		if got := metricQtype(qstate, nil, getQType(qstate, nil)); got != c.want {
+			t.Errorf("query type %d through the query's qstate: label %q, want %q", c.qtype, got, c.want)
+		}
+		if got := metricQtype(nil, qinfo, getQType(nil, qinfo)); got != c.want {
+			t.Errorf("query type %d through the reply's qinfo: label %q, want %q", c.qtype, got, c.want)
+		}
+		if got := metricQtype(qstate, nil, dnswire.TypeStr(c.qtype)); got != c.want {
+			t.Errorf("answer type %d: label %q, want %q", c.qtype, got, c.want)
+		}
+	}
+	labels := map[string]bool{}
+	for qtype := 0; qtype <= 65535; qtype++ {
+		qinfo := &queryInfo{"x.", uint16(qtype), RR_CLASS_IN}
+		labels[metricQtype(nil, qinfo, getQType(nil, qinfo))] = true
+	}
+	if len(labels) > 256+11+1 {
+		t.Errorf("the 65536 type numbers make %d distinct qtype labels, want at most %d", len(labels), 256+11+1)
 	}
 }
 
