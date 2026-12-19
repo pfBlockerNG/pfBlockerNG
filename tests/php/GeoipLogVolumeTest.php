@@ -111,6 +111,45 @@ final class GeoipLogVolumeTest extends TestCase
 	}
 
 	/**
+	 * Scenario: every MIME-check reject line carries the paths it was given.
+	 *   When   a 4,000-byte path or MIME type is rejected by the compare check (missing file,
+	 *          wrong type), the download check or the compressed-download check (missing file)
+	 *   Then   each writes its own reject line, far shorter than the values.
+	 *
+	 * @return array<string, array{int, string, bool}>
+	 */
+	public static function mimeRejects(): array
+	{
+		return [
+			'compare, missing file' => [PFB_FILTER_FILE_MIME_COMPARE, 'Invalid Mime-type (file missing)', FALSE],
+			'compare, wrong type' => [PFB_FILTER_FILE_MIME_COMPARE, 'Invalid Mime-type: [', TRUE],
+			'download, missing file' => [PFB_FILTER_FILE_MIME, 'Downloaded file not found', FALSE],
+			'compressed download, missing file' => [PFB_FILTER_FILE_MIME_COMPRESSED, 'Downloaded file not found', FALSE],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('mimeRejects')]
+	public function testEveryMimeRejectLineIsShort(int $type, string $line, bool $fileExists): void
+	{
+		$long = str_repeat('p', 4000);
+		if ($fileExists) {
+			file_put_contents("{$this->dir}/plain.txt", "text\n");
+			$input = ["{$this->dir}/plain.txt", "text/{$long}"];
+		} elseif ($type === PFB_FILTER_FILE_MIME_COMPARE) {
+			$input = ["/nonexistent/{$long}", "text/{$long}"];
+		} else {
+			$input = ["/nonexistent/{$long}", "/nonexistent/{$long}", 'https://example.net/list.txt'];
+		}
+
+		$this->assertFalse(pfb_filter($input, $type, 'php'));
+
+		$logged = $this->errorLog();
+		$this->assertStringContainsString($line, $logged, 'the rejection is logged');
+		$this->assertLessThan(900, strlen($logged), 'the values must not be written in full');
+		$this->assertStringContainsString('bytes)', $logged, 'a long value names its length');
+	}
+
+	/**
 	 * Scenario: a rejected feed URL of the longest length a shipped feed has.
 	 *   Then   the line names the whole URL, so it says which feed failed.
 	 */
