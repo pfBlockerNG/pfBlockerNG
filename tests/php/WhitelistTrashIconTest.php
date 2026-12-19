@@ -36,7 +36,7 @@ final class WhitelistTrashIconTest extends TestCase
 	 */
 	public function testEmptyWhitelistArrayReturnsNull(): void
 	{
-		$this->assertNull(pfb_whitelist_trash_icon([], '10.0.0.1', 4, '10.0.0.1', '10.0.0.0/24'));
+		$this->assertNull(pfb_whitelist_trash_icon([], '10.0.0.1', 4, '10.0.0.0/24'));
 	}
 
 	/**
@@ -47,7 +47,7 @@ final class WhitelistTrashIconTest extends TestCase
 	{
 		$wlists = ['options' => ['Create new pfB_Whitelist_v4']];
 
-		$this->assertNull(pfb_whitelist_trash_icon($wlists, '10.0.0.1', 4, '10.0.0.1', '10.0.0.0/24'));
+		$this->assertNull(pfb_whitelist_trash_icon($wlists, '10.0.0.1', 4, '10.0.0.0/24'));
 	}
 
 	public function testHostNotInAnyAliasReturnsNull(): void
@@ -57,7 +57,7 @@ final class WhitelistTrashIconTest extends TestCase
 			'options' => ['pfB_Whitelist_v4'],
 		];
 
-		$this->assertNull(pfb_whitelist_trash_icon($wlists, '10.0.0.1', 4, '10.0.0.1', '10.0.0.0/24'));
+		$this->assertNull(pfb_whitelist_trash_icon($wlists, '10.0.0.1', 4, '10.0.0.0/24'));
 	}
 
 	/**
@@ -72,7 +72,7 @@ final class WhitelistTrashIconTest extends TestCase
 			'options' => ['pfB_Whitelist_v4'],
 		];
 
-		$icon = pfb_whitelist_trash_icon($wlists, '192.0.2.7', 4, '192.0.2.7', '192.0.2.0/24');
+		$icon = pfb_whitelist_trash_icon($wlists, '192.0.2.7', 4, '192.0.2.0/24');
 
 		$this->assertNotNull($icon);
 		$this->assertStringContainsString('id="DNSBLWT|delete_ipwhitelist|192.0.2.7|pfB_Whitelist_v4"', $icon);
@@ -95,7 +95,7 @@ final class WhitelistTrashIconTest extends TestCase
 			'options' => ['pfB_Other_v4', 'pfB_First_v4', 'pfB_Second_v4'],
 		];
 
-		$icon = pfb_whitelist_trash_icon($wlists, '192.0.2.7', 6, '192.0.2.7', '192.0.2.7/32');
+		$icon = pfb_whitelist_trash_icon($wlists, '192.0.2.7', 6, '192.0.2.7/32');
 
 		$this->assertNotNull($icon);
 		$this->assertStringContainsString('|pfB_First_v4"', $icon);

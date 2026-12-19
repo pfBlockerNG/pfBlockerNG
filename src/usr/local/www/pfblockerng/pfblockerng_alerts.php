@@ -960,12 +960,12 @@ if (isset($_POST) && !empty($_POST)) {
 	// Add Domain/CNAME(s) to the DNSBL Whitelist customlist or TLD Exclusion customlist
 	elseif (isset($_POST['addwhitelistdom']) && !empty($_POST['addwhitelistdom'])) {
 
-		$domain	= pfb_filter($_POST['domain'], PFB_FILTER_DOMAIN, 'alerts addwhitelistdom');
+		$domain	= pfb_alerts_post_domain($_POST['domain'], 'alerts addwhitelistdom');
 		$table	= pfb_filter($_POST['table'], PFB_FILTER_WORD, 'alerts addwhitelistdom');
 
 		// If Domain or Table field is empty, exit.
 		if (empty($domain) || empty($table)) {
-			$savemsg = gettext('Cannot Whitelist - Domain name or DNSBL Table value missing');
+			$savemsg = pfb_alerts_domain_error('Whitelist', $_POST['domain'] ?? '', (string) $domain, gettext('Cannot Whitelist - Domain name or DNSBL Table value missing'));
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
@@ -998,8 +998,10 @@ if (isset($_POST) && !empty($_POST)) {
 			$cname_lookup_prefix = "{$g['tmp_path']}/pfb_alerts_cname_" . getmypid() . '_' . bin2hex(random_bytes(8));
 			$cname_lookup_file = "{$cname_lookup_prefix}_result";
 			$cname_lookup_raw_file = "{$cname_lookup_prefix}_raw";
-			$cname_lookup_pipeline = "{$drill_esc} {$domain_esc} {$ext_dns} > " . escapeshellarg($cname_lookup_raw_file) .
-				" 2>&1 && /usr/bin/awk '/CNAME/ {sub(\"[.]\$\", \"\", \$5); print \$5;}' " . escapeshellarg($cname_lookup_raw_file);
+			// '--': a domain that starts with '-' is looked up as a name, never read as a drill option.
+			$cname_lookup_pipeline = "{$drill_esc} -- {$domain_esc} {$ext_dns} > " . escapeshellarg($cname_lookup_raw_file) .
+				" 2>&1 && /usr/bin/awk '/^;; ANSWER SECTION:/ {a = 1; next} /^;;/ || /^\$/ {a = 0} a && \$4 == \"CNAME\" {print \$1, \$5}' " .
+				escapeshellarg($cname_lookup_raw_file);
 			$cname_lookup_cmd = "{$timeout_esc} -s TERM -k {$cname_lookup_kill_grace} {$cname_lookup_timeout} /bin/sh -c " .
 				escapeshellarg($cname_lookup_pipeline) . ' > ' . escapeshellarg($cname_lookup_file) . " 2>&1 < /dev/null";
 			$cname_lookup_output = array();
@@ -1012,78 +1014,129 @@ if (isset($_POST) && !empty($_POST)) {
 			} elseif (!is_file($cname_lookup_file)) {
 				pfb_logger("\npfblockerng_alerts: CNAME lookup FAILED (capture missing); discarding output\n", 2);
 			} else {
-				$cname_list = file($cname_lookup_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: array();
+				// The associated CNAMEs are the answer's chain from the looked-up name, not every CNAME record.
+				$cname_list = pfb_alerts_cname_chain(file($cname_lookup_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: array(), $domain);
 			}
 			@unlink($cname_lookup_file);
 			@unlink($cname_lookup_raw_file);
 		}
 
-		// Remove 'www.' prefix
-		if (str_starts_with($domain, 'www.')) {
-			$domain = substr($domain, 4);
+		// Remove 'www.' prefix; no whitelist or TLD Exclusion entry may be for a whole public suffix
+		$posted_domain = $domain;
+		$domain = pfb_alerts_whitelist_name(strtolower($domain));	// lower case, as the stored whitelist keys are
+		$refusal = $dnsbl_exclude ? pfb_alerts_exclude_refusal($posted_domain, $domain) : ($wildcard ? pfb_alerts_wildcard_refusal($posted_domain, $domain) : '');
+		if (!$dnsbl_exclude && !$wildcard) {
+			$refusal = pfb_alerts_exact_refusal($posted_domain, $domain);
+		}
+		if ($refusal !== '') {
+			$savemsg = $refusal;
+			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+			exit;
 		}
 
 		// Whitelist Domain/CNAME(s)
 		if (!$dnsbl_exclude) {
 
-			// Issue #37: collect the canonical domains being whitelisted so the same
-			// set can be stripped from any user DNSBL Group Custom_List below --
-			// reconcile the two user stores instead of only out-ranking at query time.
-			$wl_domains = array($domain);
+			// Each entry is compared with the stored whitelist on its own: the named domain and each CNAME target is
+			// written when it is missing, so a whitelisted domain whose CNAME changed still gets its new targets.
+			// $wl_seen holds the named domain's entries, so a target that repeats one (as with www.x.com CNAME x.com)
+			// is not written or named twice. Targets cannot repeat each other: the chain stops at a name met again.
+			$whitelist	= '';
+			$wl_added	= array();
+			$wl_listed	= array();
+			$wl_refused	= array();
+			$wl_unchecked	= array();
+			$wl_unusable	= array();
+			$wl_seen	= $wildcard ? array(".{$domain}" => TRUE) : array($domain => TRUE, "www.{$domain}" => TRUE);
 
-			if (!empty($descr)) {
+			if (pfb_alerts_whitelist_needs_write($clists['dnsblwhitelist']['data'], $domain, $wildcard)) {
+				$comment = !empty($descr) ? " # {$descr}" : '';
 				if ($wildcard) {
-					$whitelist = ".{$domain} # {$descr}";
+					$whitelist = ".{$domain}{$comment}";
 				} else {
-					$whitelist = "{$domain} # {$descr}\r\nwww.{$domain} # {$descr}";
+					$whitelist = "{$domain}{$comment}\r\nwww.{$domain}{$comment}";
 				}
+				$wl_added[] = $wildcard ? ".{$domain}" : $domain;
 			} else {
-				if ($wildcard) {
-					$whitelist = ".{$domain}";
+				$wl_listed[] = $wildcard ? ".{$domain}" : $domain;
+			}
+
+			foreach ($cname_list as $cname) {
+
+				// drill prints the target with its bytes escaped: read it back as the name it is (a Unicode name in
+				// punycode). One that is not a usable name is never written; the page names it, escaped.
+				$target = pfb_alerts_cname_target($cname);
+				if ($target['name'] === NULL) {
+					pfb_logger("\npfblockerng_alerts: CNAME [ {$target['shown']} ] for [ {$domain} ] not whitelisted: it is not a usable name\n", 2);
+					$wl_unusable[] = $target['shown'];
+					continue;
+				}
+
+				// Stored whitelist keys are lower case, so a target is compared, checked, named and written in lower case.
+				$cname = strtolower($target['name']);
+
+				// An invalid CNAME is never written. One that is still name text (a single label, or a name with no
+				// punycode form) takes the suffix check below, so the page names it as refused or not checked; any
+				// other is named as not a usable name.
+				$valid = !empty(pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom'));
+				if ($valid && (isset($wl_seen[$cname]) || isset($wl_seen[".{$cname}"]))) {
+					continue;
+				}
+
+				// A target is written as the single name it is: an entry for a whole public suffix does nothing useful,
+				// and one that cannot be checked is not written either: refuse it and say so. A suffix below the target
+				// does not count. With no entry for it, the next Update keeps its temporary unlock.
+				$covers = pfb_alerts_exact_is_suffix($cname);
+				if ($covers !== FALSE) {
+					$why = $covers === NULL ? 'the Public Suffix List cannot be read' : 'it is a whole public suffix';
+					pfb_logger("\npfblockerng_alerts: CNAME [ {$cname} ] for [ {$domain} ] not whitelisted: {$why}\n", 2);
+					if ($covers === NULL) {
+						$wl_unchecked[] = $cname;
+					} else {
+						$wl_refused[] = $cname;
+					}
+					continue;
+				}
+				if (!$valid) {
+					pfb_logger("\npfblockerng_alerts: CNAME [ {$target['shown']} ] for [ {$domain} ] not whitelisted: it is not a usable name\n", 2);
+					$wl_unusable[] = $target['shown'];
+					continue;
+				}
+
+				// The wildcard option covers the named domain only: a CNAME target is the single name it is.
+				if (pfb_alerts_whitelist_needs_write($clists['dnsblwhitelist']['data'], $cname, FALSE)) {
+					$whitelist .= ($whitelist !== '' ? "\r\n" : '') . "{$cname} # CNAME for ({$domain})";
+					$wl_added[] = $cname;
 				} else {
-					$whitelist = "{$domain}\r\nwww.{$domain}";
+					$wl_listed[] = $cname;
 				}
 			}
 
-			// Remove 'Domain and CNAME(s)' from Unbound Resolver pfb_dnsbl.conf file
-			if (!empty($cname_list)) {
-				$whitelist	.= "\r\n";
-				$removed	= "{$domain} | ";
-
-				$cnt = (count($cname_list) -1);
-				foreach ($cname_list as $key => $cname) {
-
-					// Remove invalid CNAMES
-					$cname = pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom');
-					if (empty($cname)) {
-						unset($cname_list[$key]);
-						continue;
-					}
-
-					$removed .= "{$cname} | ";
-
-					$wl_domains[] = $cname;
-
-					if ($wildcard) {
-						$whitelist .= '.';
-					}
-					$whitelist .= "{$cname} # CNAME for ({$domain})";
-
-					if ($cnt != $key) {
-						$whitelist .= "\r\n";
-					}
-				}
-				$savemsg = gettext('Added Domain|CNAME(s) | ') . "{$removed}";
+			$savemsg = '';
+			if (!empty($wl_added)) {
+				$savemsg = gettext('Added to the DNSBL Whitelist: [ ') . implode(' | ', $wl_added) . ' ].';
 			}
-			else {
-				$savemsg = gettext('Added Domain: [ ') . "{$domain}" . ' ]';
+			if (!empty($wl_listed)) {
+				$savemsg .= ($savemsg !== '' ? ' ' : '') . gettext('Already whitelisted: [ ') . implode(' | ', $wl_listed) . ' ].';
 			}
-			$savemsg .= gettext(" to the DNSBL Whitelist. You may need to flush your OS/Browser DNS Cache!");
+			if (!empty($wl_refused)) {
+				$savemsg .= ($savemsg !== '' ? ' ' : '') . gettext('Not whitelisted, a whole public suffix: [ ') . implode(' | ', $wl_refused) . ' ].';
+			}
+			if (!empty($wl_unchecked)) {
+				$savemsg .= ($savemsg !== '' ? ' ' : '') . gettext('Not whitelisted, the Public Suffix List cannot be read: [ ')
+					. implode(' | ', $wl_unchecked) . ' ].';
+			}
+			if (!empty($wl_unusable)) {
+				$savemsg .= ($savemsg !== '' ? ' ' : '') . gettext('Not whitelisted, not a usable name: [ ') . implode(' | ', $wl_unusable) . ' ].';
+			}
+			if (!empty($wl_added)) {
+				$savemsg .= gettext(' You may need to flush your OS/Browser DNS Cache!');
+			}
 
 			// Save changes. Exact apex already listed must not skip a
 			// leading-dot wildcard write — TLD/zone children stay blocked
 			// until ".{$domain}" exists.
-			if (pfb_alerts_whitelist_needs_write($clists['dnsblwhitelist']['data'], $domain, $wildcard)) {
+			if ($whitelist !== '') {
 				$data = '';
 				if (isset($clists['dnsblwhitelist']) && is_array($clists['dnsblwhitelist']['data'])) {
 					foreach ($clists['dnsblwhitelist']['data'] as $line) {
@@ -1093,7 +1146,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$data .= "{$whitelist}\r\n";
 				$clists['dnsblwhitelist']['base64'] = pfb_text_area_encode($data);
 				PfbConfig::write('dnsbl/whitelist', $clists['dnsblwhitelist']['base64']);
-				write_config("pfBlockerNG: Added [ {$domain} ] to DNSBL Whitelist", FALSE);
+				write_config('pfBlockerNG: Added [ ' . implode(' | ', $wl_added) . ' ] to DNSBL Whitelist', FALSE);
 				$dnsbl_changed = TRUE;
 			}
 
@@ -1106,20 +1159,18 @@ if (isset($_POST) && !empty($_POST)) {
 			// DNSBL structures from the manifest raws, never those legacy CSVs.
 			$cl_changed = array();
 			if (isset($clists['dnsbl']) && is_array($clists['dnsbl'])) {
-				foreach ($wl_domains as $wl_dom) {
-					$variants = array($wl_dom, "www.{$wl_dom}");
-					if ($wildcard) {
-						$variants[] = ".{$wl_dom}";
+				$variants = array($domain, "www.{$domain}");
+				if ($wildcard) {
+					$variants[] = ".{$domain}";
+				}
+				foreach ($clists['dnsbl'] as $lname => $linfo) {
+					if (!is_array($linfo) || !isset($linfo['data']) || !is_array($linfo['data'])) {
+						continue;	// skip the 'options' helper key
 					}
-					foreach ($clists['dnsbl'] as $lname => $linfo) {
-						if (!is_array($linfo) || !isset($linfo['data']) || !is_array($linfo['data'])) {
-							continue;	// skip the 'options' helper key
-						}
-						foreach ($variants as $variant) {
-							if (isset($clists['dnsbl'][$lname]['data'][$variant])) {
-								unset($clists['dnsbl'][$lname]['data'][$variant]);
-								$cl_changed[$lname] = TRUE;
-							}
+					foreach ($variants as $variant) {
+						if (isset($clists['dnsbl'][$lname]['data'][$variant])) {
+							unset($clists['dnsbl'][$lname]['data'][$variant]);
+							$cl_changed[$lname] = TRUE;
 						}
 					}
 				}
@@ -1142,40 +1193,69 @@ if (isset($_POST) && !empty($_POST)) {
 
 		// Save Domain/CNAME(s) to the TLD Exclusion customlist
 		else {
-			$excluded = "{$domain} | ";
-			if (!empty($descr)) {
-				$exclude_string = "{$domain} # {$descr}";
-			} else {
-				$exclude_string = "{$domain}";
-			}
+			$excluded	= "{$domain} | ";
+			$exclude_lines	= array(!empty($descr) ? "{$domain} # {$descr}" : "{$domain}");
+			$ex_refused	= array();
+			$ex_unchecked	= array();
+			$ex_unusable	= array();
 
-			// Process CNAME(s)
-			if (!empty($cname_list)) {
-				$exclude_string .= "\r\n";
-				$cnt = (count($cname_list) -1);
+			foreach ($cname_list as $cname) {
 
-				foreach ($cname_list as $key => $cname) {
-
-					// Remove invalid CNAMES
-					$cname = pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom');
-					if (empty($cname)) {
-						unset($cname_list[$key]);
-						continue;
-					}
-
-					$excluded	.= "{$cname} | ";
-					$exclude_string .= "{$cname} # CNAME for ({$domain})";
-
-					if ($cnt != $key) {
-						$exclude_string .= "\r\n";
-					}
+				// drill prints the target with its bytes escaped: read it back as the name it is (a Unicode name in
+				// punycode). One that is not a usable name is never written; the page names it, escaped.
+				$target = pfb_alerts_cname_target($cname);
+				if ($target['name'] === NULL) {
+					pfb_logger("\npfblockerng_alerts: CNAME [ {$target['shown']} ] for [ {$domain} ] not excluded: it is not a usable name\n", 2);
+					$ex_unusable[] = $target['shown'];
+					continue;
 				}
+				$cname = $target['name'];
+
+				// An invalid CNAME is never written. One that is still name text (a single label, or a name with no
+				// punycode form) takes the suffix check below, so the page names it as refused or not checked; any
+				// other is named as not a usable name.
+				$valid = !empty(pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom'));
+
+				// An exclusion entry for a public suffix turns TLD-wildcard blocking off for every name under it: a target
+				// that is itself a whole public suffix, or one that cannot be checked, is not written; say so.
+				$covers = pfb_alerts_exact_is_suffix($cname);
+				if ($covers !== FALSE) {
+					$why = $covers === NULL ? 'the Public Suffix List cannot be read' : 'it is a whole public suffix';
+					pfb_logger("\npfblockerng_alerts: CNAME [ {$cname} ] for [ {$domain} ] not excluded: {$why}\n", 2);
+					if ($covers === NULL) {
+						$ex_unchecked[] = $cname;
+					} else {
+						$ex_refused[] = $cname;
+					}
+					continue;
+				}
+				if (!$valid) {
+					pfb_logger("\npfblockerng_alerts: CNAME [ {$target['shown']} ] for [ {$domain} ] not excluded: it is not a usable name\n", 2);
+					$ex_unusable[] = $target['shown'];
+					continue;
+				}
+
+				$excluded	.= "{$cname} | ";
+				$exclude_lines[] = "{$cname} # CNAME for ({$domain})";
+			}
+			$exclude_string = implode("\r\n", $exclude_lines);
+
+			if (count($exclude_lines) > 1) {
 				$savemsg = gettext('Added Domain|CNAME(s) | ') . "{$excluded} ]";
 			}
 			else {
 				$savemsg = gettext('Added Domain [ ') . "{$domain} ]";
 			}
 			$savemsg .= gettext(" to the TLD Exclusion customlist.");
+			if (!empty($ex_refused)) {
+				$savemsg .= ' ' . gettext('Not excluded, a whole public suffix: [ ') . implode(' | ', $ex_refused) . ' ].';
+			}
+			if (!empty($ex_unchecked)) {
+				$savemsg .= ' ' . gettext('Not excluded, the Public Suffix List cannot be read: [ ') . implode(' | ', $ex_unchecked) . ' ].';
+			}
+			if (!empty($ex_unusable)) {
+				$savemsg .= ' ' . gettext('Not excluded, not a usable name: [ ') . implode(' | ', $ex_unusable) . ' ].';
+			}
 
 			if (!isset($clists['tld_wildcard_exclusion']['data'][$domain])) {
 				$data = '';
@@ -1405,21 +1485,22 @@ if (isset($_POST) && !empty($_POST)) {
 	// Unlock/Lock DNSBL events
 	elseif (isset($_POST['dnsbl_remove']) && !empty($_POST['dnsbl_remove'])) {
 
-		$domain		= pfb_filter($_POST['domain'], PFB_FILTER_DOMAIN, 'alerts dnsbl_remove');
 		$dnsbl_type	= pfb_filter($_POST['dnsbl_type'], PFB_FILTER_WORD, 'alerts dnsbl_remove');
 
 		$action		= pfb_filter($_POST['dnsbl_remove'], PFB_FILTER_WORD, 'alerts dnsbl_remove');
 
+		// #3977: Lock/Unlock changes the set of temporary unlocks Core holds; pfB-DNS takes it on its next poll.
+		// Dispatch: pfb_dnsbl_unlock_action() (unit-tested); unknown action = no-op.
+		$ua = pfb_dnsbl_unlock_action($action);
+		$domain		= pfb_alerts_unlock_post_domain($_POST['domain'], $ua['mode'], 'alerts dnsbl_remove');
+
 		// If Domain or DNSBL type field is empty, exit.
 		if (empty($domain) || empty($dnsbl_type)) {
-			$savemsg = gettext('Cannot Lock/Unlock - Domain name or DNSBL Type value missing');
+			$savemsg = pfb_alerts_domain_error('Lock/Unlock', $_POST['domain'] ?? '', (string) $domain, gettext('Cannot Lock/Unlock - Domain name or DNSBL Type value missing'));
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
 
-		// #3977: Lock/Unlock changes the set of temporary unlocks Core holds; pfB-DNS takes it on its next poll.
-		// Dispatch: pfb_dnsbl_unlock_action() (unit-tested); unknown action = no-op.
-		$ua = pfb_dnsbl_unlock_action($action);
 		if ($ua['mode'] !== '') {
 			// #3977: Core holds the set; pfB-DNS takes it on its next poll, and clears its own decision cache then.
 			$unlock_duration = pfb_unlock_duration($_POST['unlock_duration'] ?? NULL);
@@ -1972,6 +2053,24 @@ function pfb_hsc($value) {
 	return $stripped === NULL ? $encoded : $stripped;
 }
 
+// The status message of an Alerts whitelist or Lock/Unlock POST that cannot act: when a domain was posted but refused
+// ($domain is '' after the operand gate), it names the posted value and why; otherwise $missing. The value goes in as
+// posted, cut to its first 255 characters so a long post keeps the redirect short: the message reaches the page through
+// the savemsg redirect, which escapes it once when it shows it.
+function pfb_alerts_domain_error(string $verb, mixed $posted, string $domain, string $missing): string {
+	if ($domain === '' && is_string($posted) && trim($posted) !== '') {
+		$shown = mb_strlen($posted, 'UTF-8') > 255 ? pfb_truncate($posted, 255) . '...' : $posted;
+		return sprintf(gettext('Cannot %1$s [ %2$s ]: not a single host name'), $verb, $shown);
+	}
+	return $missing;
+}
+
+// One operand of an action icon's `ACTION|operand|...` id: '%' and '|' percent-encoded, so a '|' in a logged name never
+// splits it (pfb_alerts_id_operands() in the page script decodes each field), then HTML-encoded like any attribute.
+function pfb_alerts_id_token($value): string {
+	return pfb_hsc(strtr((string) $value, array('%' => '%25', '|' => '%7C')));
+}
+
 // Truncate a RAW log/host-derived token to $length CHARACTERS (never bytes), so a
 // multibyte character straddling the cut survives whole instead of leaving a
 // dangling lead byte for pfb_hsc()'s ENT_SUBSTITUTE to replace (issue #1815). An
@@ -2121,7 +2220,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 			. "&#8226; To remove this Domain from the TLD Exclusion customlist, Click 'OK'";
 
 		$ex_dom = '&nbsp;<i class="fa-regular fa-trash-can no-confirm icon-pointer" id="DNSBLWT|'
-			. 'delete_exclusion|' . $h_f7 . '" title="' . $s_txt . '"></i>';
+			. 'delete_exclusion|' . pfb_alerts_id_token($fields[7]) . '" title="' . $s_txt . '"></i>';
 	}
 
 	$supp_dom = $s_txt = '';
@@ -2161,7 +2260,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 		
 			// Default - Domain not in Whitelist
 			$supp_dom = '<i class="fa-solid fa-plus icon-pointer" id="DNSBLWT|' . 'add|'
-					. $h_f7 . '|' . $h_f8 . '" title="' . $s_txt . '"></i>';
+					. pfb_alerts_id_token($fields[7]) . '|' . pfb_alerts_id_token($fields[8]) . '" title="' . $s_txt . '"></i>';
 		}
 
 		// Determine if Blocked Domain is in DNSBL Whitelist
@@ -2184,7 +2283,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 					. ", Click 'OK'";
 			}
 			$supp_dom = '<i class="fa-solid fa-trash-can no-confirm icon-pointer" id="DNSBLWT|'
-					. 'delete_domain|' . $h_f2 . '" title="' . $s_txt . '"></i>';
+					. 'delete_domain|' . pfb_alerts_id_token($fields[2]) . '" title="' . $s_txt . '"></i>';
 		}
 
 		// Determine if Blocked Domain is in DNSBL Whitelist (prefixed by a "dot" )
@@ -2219,7 +2318,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 							. "from the DNSBL Whitelist, Click 'OK'";
 					}
 					$supp_dom = '<i class="fa-solid fa-trash-can no-confirm icon-pointer"'
-							. ' id="DNSBLWT|' . "delete_domainwildcard|" . $h_d_query
+							. ' id="DNSBLWT|' . "delete_domainwildcard|" . pfb_alerts_id_token($d_query)
 							. '" title="' . $s_txt . '"></i>';
 					break;
 				}
@@ -2229,7 +2328,8 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 		// Root Domain blocking all Sub-Domains and is not in whitelist and not in TLD Exclusion
 		if ($isTLD && !$isWhitelist_found && !$isExclusion) {
 			$supp_dom = '<i class="fa-solid fa-plus-circle icon-pointer" id="DNSBLWT|' . 'add|'
-				. $h_f7 . '|' . $h_f8 . '|' . pfb_hsc($fields[5]) . '" title="' . $s_txt . '"></i>';
+				. pfb_alerts_id_token($fields[7]) . '|' . pfb_alerts_id_token($fields[8]) . '|' . pfb_alerts_id_token($fields[5])
+				. '" title="' . $s_txt . '"></i>';
 		}
 	}
 
@@ -2241,7 +2341,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 			. "Add [ {$h_f2} ] to 'DNSBL Whitelist'?";
 
 		$supp_dom = '<i class="fa-regular fa-hand icon-pointer" id="DNSBLWT|' . 'tld|'
-			. $h_f2 . '|' . $h_f7 . '" title="' . $s_txt . '"></i>';
+			. pfb_alerts_id_token($fields[2]) . '|' . pfb_alerts_id_token($fields[7]) . '" title="' . $s_txt . '"></i>';
 	}
 
 	return array ($supp_dom, $ex_dom, $isWhitelist_found);
@@ -2257,7 +2357,7 @@ function pfb_alerts_permit_option_suffix($family): string
 	if (!is_array($family) || empty($family['options']) || !is_array($family['options'])) {
 		return '';
 	}
-	return '|' . implode('|', $family['options']);
+	return '|' . implode('|', array_map('pfb_alerts_id_token', $family['options']));
 }
 
 
@@ -2277,9 +2377,10 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 {
 	$h_entry = pfb_hsc($entry);
 	$h_type  = pfb_hsc($type);
+	$id_ops  = pfb_alerts_id_token($entry) . '|' . pfb_alerts_id_token($type);
 
 	if ($kind === 'ip') {
-		$unlock = '<i class="fa-solid fa-unlock text-primary" id="IPLCK|' . $h_entry . '|' . $h_type
+		$unlock = '<i class="fa-solid fa-unlock text-primary" id="IPLCK|' . $id_ops
 			. '" title="Re-Lock IP: [ ' . $h_entry . ' ] back into every table that lists it? "></i>';
 		$alert = '<a class="fa-solid fa-info icon-pointer" target="_blank" rel="noopener noreferrer"'
 			. ' href="/pfblockerng/pfblockerng_threats.php?host='
@@ -2293,18 +2394,17 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 			. "1) Suppress the IP.\n"
 			. "2) Whitelist the IP to an existing 'Permit' Alias customlist.\n\n"
 			. "Click 'OK' to continue";
-		$supp = '<i class="fa-solid fa-plus icon-pointer" id="PFBIPSUP|' . 'add|' . $h_entry
-			. '|' . $h_type . $permit_option
+		$supp = '<i class="fa-solid fa-plus icon-pointer" id="PFBIPSUP|' . 'add|' . $id_ops . $permit_option
 			. '" title="' . $supp_txt . '"></i>';
 	} elseif ($lock) {
-		$unlock = '<i class="fa-solid fa-lock text-warning" id="DNSBL_REULCK|' . $h_entry . '|' . $h_type
+		$unlock = '<i class="fa-solid fa-lock text-warning" id="DNSBL_REULCK|' . $id_ops
 			. '" title="End the temporary lock of Domain: [ ' . $h_entry . ' ]? The DNSBL Whitelist allows it again."></i>';
 		$alert = '<a class="fa-solid fa-info icon-pointer" target="_blank" rel="noopener noreferrer"'
 			. ' href="/pfblockerng/pfblockerng_threats.php?domain='
 			. $h_entry . '" title="Click for Threat source Domain Lookup for [ ' . $h_entry . ' ]"></a>';
 		$supp = '';
 	} else {
-		$unlock = '<i class="fa-solid fa-unlock text-primary" id="DNSBL_LCK|' . $h_entry . '|' . $h_type
+		$unlock = '<i class="fa-solid fa-unlock text-primary" id="DNSBL_LCK|' . $id_ops
 			. '" title="Re-Lock Domain: [ ' . $h_entry . ' ] back into DNSBL? "></i>';
 		$alert = '<a class="fa-solid fa-info icon-pointer" target="_blank" rel="noopener noreferrer"'
 			. ' href="/pfblockerng/pfblockerng_threats.php?domain='
@@ -2317,7 +2417,7 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 			. "2) Whitelist only [ {$h_entry} ]\n";
 		$tld_field = (strpos($type, 'TLD') !== FALSE) ? '|TLD' : '';
 		$supp = '<i class="fa-solid fa-plus icon-pointer" id="DNSBLWT|' . 'add|'
-			. $h_entry . '|' . $h_type . $tld_field . '" title="' . $supp_txt . '"></i>';
+			. $id_ops . $tld_field . '" title="' . $supp_txt . '"></i>';
 	}
 
 	return array('alert' => $alert, 'unlock' => $unlock, 'supp' => $supp);
@@ -2565,7 +2665,7 @@ function convert_dnsbl_log($mode, $fields) {
 	}
 
 	$h_qdomain	= pfb_hsc($qdomain);
-	$h_unlock_type	= pfb_hsc($unlock_type);
+	$id_ops		= pfb_alerts_id_token($qdomain) . '|' . pfb_alerts_id_token($unlock_type);
 
 	if (!isset($dnsbl_unlock[$qdomain])) {
 		if ($isWhitelist_found) {
@@ -2575,11 +2675,11 @@ function convert_dnsbl_log($mode, $fields) {
 				. "for the Unlock duration by selecting the Unlock Icon!";
 
 			$unlock_dom = '<i class="fa-solid fa-unlock text-warning" id="DNSBL_RELCK|'
-					. $h_qdomain . '|' . $h_unlock_type . '" title="' . $s_txt . '"></i>';
+					. $id_ops . '" title="' . $s_txt . '"></i>';
 		}
 		else {
 			$unlock_dom = '<i class="fa-solid fa-lock text-danger" id="DNSBL_ULCK|'
-					. $h_qdomain . '|' . $h_unlock_type
+					. $id_ops
 					. '" title="Unlock Domain: [ ' . $h_qdomain . '] from DNSBL?' . $tnote . '" ></i>';
 		}
 	} else {
@@ -2589,11 +2689,11 @@ function convert_dnsbl_log($mode, $fields) {
 				. "End its temporary lock by selecting the Lock Icon!";
 
 			$unlock_dom = '<i class="fa-solid fa-lock text-warning" id="DNSBL_REULCK|'
-				. $h_qdomain . '|' . $h_unlock_type . '" title="' . $s_txt . '"></i>';
+				. $id_ops . '" title="' . $s_txt . '"></i>';
 		}
 		else {
 			$unlock_dom = '<i class="fa-solid fa-unlock text-primary" id="DNSBL_LCK|'
-				. $h_qdomain . '|' . $h_unlock_type . '" title="Re-Lock Domain: ['
+				. $id_ops . '" title="Re-Lock Domain: ['
 				. $h_qdomain . ' ] back into DNSBL?' . $tnote . '" ></i>';
 		}
 	}
@@ -2787,7 +2887,7 @@ function convert_dns_reply_log($mode, $fields) {
 		else {
 			$h_f6 = pfb_hsc($fields[6]);
 			$icons .= '&nbsp;<i class="fa-solid fa-plus icon-pointer" id="DNSBLWT|' . 'dnsbl_add|'
-				. $h_f6 . '|' . implode('|', $clists['dnsbl']['options']) . '" title="'
+				. pfb_alerts_id_token($fields[6]) . '|' . implode('|', array_map('pfb_alerts_id_token', $clists['dnsbl']['options'])) . '" title="'
 				. "Add Domain [ {$h_f6} ] to DNSBL" . '"></i>';
 		}
 
@@ -2947,7 +3047,7 @@ function pfb_dnsbl_feed_group_cell(string $prev_feed, string $cur_feed, string $
  * flag as the caller's "not found" signal -- $pfb_found was left undefined
  * (PHP 8 E_WARNING on read) whenever $wlists was empty.
  */
-function pfb_whitelist_trash_icon(array $wlists, string $host, int $vtype, string $h_host, string $h_eval_ip): ?string {
+function pfb_whitelist_trash_icon(array $wlists, string $host, int $vtype, string $h_eval_ip): ?string {
 	if (empty($wlists)) {
 		return NULL;
 	}
@@ -2965,8 +3065,8 @@ function pfb_whitelist_trash_icon(array $wlists, string $host, int $vtype, strin
 
 				. "To remove this IP from the Whitelist, press 'OK'";
 
-		return '<i class="fa-solid fa-trash-can no-confirm icon-pointer" id="DNSBLWT|' . 'delete_ipwhitelist|' . $h_host
-				. '|' . pfb_hsc($atype) . '" title="' . $supp_ip_txt . '"></i>';
+		return '<i class="fa-solid fa-trash-can no-confirm icon-pointer" id="DNSBLWT|' . 'delete_ipwhitelist|' . pfb_alerts_id_token($host)
+				. '|' . pfb_alerts_id_token($atype) . '" title="' . $supp_ip_txt . '"></i>';
 	}
 
 	return NULL;
@@ -3155,7 +3255,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		if ($supp_match === NULL) {
 
 			// Check if host is in a Permit Whitelist Alias
-			$supp_ip_wl = pfb_whitelist_trash_icon($clists['ipwhitelist' . $vtype], $host, $vtype, $h_host, $h_eval_ip);
+			$supp_ip_wl = pfb_whitelist_trash_icon($clists['ipwhitelist' . $vtype], $host, $vtype, $h_eval_ip);
 
 			// Host found in a Permit Whitelist Alias
 			if ($supp_ip_wl !== NULL) {
@@ -3182,8 +3282,8 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 						. "&emsp;A forced IP reload is required to add the associated Firewall Permit Rule: use 'Run Now' on 'Update' with 'Run Scope' set to 'IP' and 'Force' set to 'Parse'.\n\n"
 						. "Click 'OK' to continue";
 
-				$supp_ip = '<i class="fa-solid fa-plus icon-pointer" id="PFBIPSUP|' . 'add|' . $h_host
-						. '|' . $h_table . $permit_option
+				$supp_ip = '<i class="fa-solid fa-plus icon-pointer" id="PFBIPSUP|' . 'add|' . pfb_alerts_id_token($host)
+						. '|' . pfb_alerts_id_token($table) . $permit_option
 						. '" title="' . $supp_ip_txt . '"></i>';
 			}
 		}
@@ -3194,8 +3294,8 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 
 					. "To remove this IP from the Suppression list, press 'OK'";
 
-			$supp_ip = '<i class="fa-solid fa-trash-can no-confirm icon-pointer" id="DNSBLWT|' . 'delete_ip|' . $h_host
-					. '|' . $h_table . '" title="' . $supp_ip_txt . '"></i>&emsp;';
+			$supp_ip = '<i class="fa-solid fa-trash-can no-confirm icon-pointer" id="DNSBLWT|' . 'delete_ip|' . pfb_alerts_id_token($host)
+					. '|' . pfb_alerts_id_token($table) . '" title="' . $supp_ip_txt . '"></i>&emsp;';
 		}
 	}
 
@@ -3214,11 +3314,11 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 			. "&emsp;&emsp;&#8226; Review Threat Source ( i ) Icons for further IP details.";
 
 		if (!in_array($table, $ip_unlock[$host] ?? [], TRUE)) {
-			$unlock_ip = '<i class="fa-solid fa-lock text-danger" id="IPULCK|' . $h_host . '|'  . $h_table
+			$unlock_ip = '<i class="fa-solid fa-lock text-danger" id="IPULCK|' . pfb_alerts_id_token($host) . '|' . pfb_alerts_id_token($table)
 					. '" title="Unlock IP: [ ' . $h_host . ' ] from Aliastable [ ' . $h_table . ' ]?'
 					. $tnote . '" ></i>';
 		} else {
-			$unlock_ip = '<i class="fa-solid fa-unlock text-primary" id="IPLCK|' . $h_host . '|' . $h_table
+			$unlock_ip = '<i class="fa-solid fa-unlock text-primary" id="IPLCK|' . pfb_alerts_id_token($host) . '|' . pfb_alerts_id_token($table)
 					. '" title="Re-Lock IP: [ ' . $h_host . ' ] back into every table that lists it?'
 					. $tnote . '" ></i>';
 		}
@@ -3231,7 +3331,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	if (!($rtype == 'Block' && !$pfb_geoip) && !$mask_suppression) {
 		if ($clists['ipwhitelist' . $vtype]) {
 
-			$supp_ip_wl = pfb_whitelist_trash_icon($clists['ipwhitelist' . $vtype], $host, $vtype, $h_host, $h_eval_ip);
+			$supp_ip_wl = pfb_whitelist_trash_icon($clists['ipwhitelist' . $vtype], $host, $vtype, $h_eval_ip);
 
 			if ($supp_ip_wl !== NULL) {
 				$supp_ip = $supp_ip_wl;
@@ -3253,7 +3353,7 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 						. "Block/Reject rules\n&emsp;(Rule Order option)\n\n"
 						. "Click 'OK' to continue";
 
-				$supp_ip = '<i class="fa-solid fa-plus-circle icon-pointer" id="PFBIPWHITE|' . $h_host
+				$supp_ip = '<i class="fa-solid fa-plus-circle icon-pointer" id="PFBIPWHITE|' . pfb_alerts_id_token($host)
 						. pfb_alerts_permit_option_suffix($clists['ipwhitelist' . $vtype] ?? NULL)
 						. '" title="' . $supp_ip_txt . '"></i>';
 			}
@@ -5104,6 +5204,16 @@ function select_whitelist(mode, permit_list) {
 	$("div[role=dialog]").find('button').addClass('btn-info btn-xs');
 }
 
+// Operands of an action icon id `ACTION|operand|...`: split on '|', then each field's %25 and %7C decoded
+// (pfb_alerts_id_token() writes them), so a '|' inside a logged name stays in its own field.
+function pfb_alerts_id_operands(id) {
+	return id.split('|').map(function(field) {
+		return field.split('%25').map(function(part) {
+			return part.split('%7C').join('|');
+		}).join('%');
+	});
+}
+
 function pfb_chg_filerfields_bkgd(field) {
 	field.style.backgroundColor = field.value !== '' ? '#1976D2' : '';
 	field.style.color = field.value !== '' ? 'white' : 'black';
@@ -5148,7 +5258,7 @@ events.push(function() {
 	$('[id^=DNSBLWT]').click(function(event) {
 		if (confirm(event.target.title)) {
 			$('meta[http-equiv=refresh]').remove();
-			var arr = this.id.split('|');
+			var arr = pfb_alerts_id_operands(this.id);
 
 			var DNSBLWT_Type = arr[1];	// add/delete/exclude/TLD
 			$('#domain').val(arr[2]);	// Domain or IP
@@ -5192,6 +5302,10 @@ events.push(function() {
 					return;
 			}
 
+			// Each dialog starts from neither choice: a choice made in a dialog that was then cancelled never carries over.
+			$('#dnsbl_wildcard').val('false');
+			$('#dnsbl_exclude').val('false');
+
 			var buttons = {};
 			buttons['1. Wildcard ' + button_text] = function() {
 					$('#dnsbl_wildcard').val('true');
@@ -5225,8 +5339,9 @@ events.push(function() {
 			}
 			buttons['Cancel'] = function() { $(this).dialog('close'); };
 
+			// msg carries the logged name: .text(), never markup.
 			$('<div></div>').appendTo('body')
-			.html('<div><h6>' + msg + '</h6></div>')
+			.append($('<div></div>').append($('<h6></h6>').text(msg)))
 			.dialog({
 				modal: true,
 				autoOpen: true,
@@ -5244,7 +5359,7 @@ events.push(function() {
 	$('[id^=PFBIPSUP]').click(function(event) {
 		if (confirm(event.target.title)) {
 			$('meta[http-equiv=refresh]').remove();
-			var arr = this.id.split('|');
+			var arr = pfb_alerts_id_operands(this.id);
 			$('#ip').val(arr[2]);
 			$('#table').val(arr[3]);
 
@@ -5286,7 +5401,7 @@ events.push(function() {
 	$('[id^=PFBIPWHITE]').click(function(event) {
 		if (confirm(event.target.title)) {
 			$('meta[http-equiv=refresh]').remove();
-			var arr = this.id.split('|');
+			var arr = pfb_alerts_id_operands(this.id);
 			$('#ip').val(arr[1]);
 
 			var permit_list = arr.splice(2);
@@ -5296,7 +5411,7 @@ events.push(function() {
 
 	$('[id^=DNSBL_ULCK]').click(function(event) {
 		if (confirm(event.target.title)) {
-			var arr = this.id.split('|');
+			var arr = pfb_alerts_id_operands(this.id);
 			$('#domain').val(arr[1]);
 			$('#dnsbl_type').val(arr[2]);
 
@@ -5307,7 +5422,7 @@ events.push(function() {
 
 	$('[id^=DNSBL_LCK]').click(function(event) {
 		if (confirm(event.target.title)) {
-			var arr = this.id.split('|');
+			var arr = pfb_alerts_id_operands(this.id);
 			$('#domain').val(arr[1]);
 			$('#dnsbl_type').val(arr[2]);
 
@@ -5318,7 +5433,7 @@ events.push(function() {
 
 	$('[id^=DNSBL_RELCK]').click(function(event) {
 		if (confirm(event.target.title)) {
-			var arr = this.id.split('|');
+			var arr = pfb_alerts_id_operands(this.id);
 			$('#domain').val(arr[1]);
 			$('#dnsbl_type').val(arr[2]);
 
@@ -5329,7 +5444,7 @@ events.push(function() {
 
 	$('[id^=DNSBL_REULCK]').click(function(event) {
 		if (confirm(event.target.title)) {
-			var arr = this.id.split('|');
+			var arr = pfb_alerts_id_operands(this.id);
 			$('#domain').val(arr[1]);
 			$('#dnsbl_type').val(arr[2]);
 
@@ -5340,7 +5455,7 @@ events.push(function() {
 
 	$('[id^=IPULCK]').click(function(event) {
 		if (confirm(event.target.title)) {
-			var arr = this.id.split('|');
+			var arr = pfb_alerts_id_operands(this.id);
 			$('#ip').val(arr[1]);
 			$('#table').val(arr[2]);
 
@@ -5351,7 +5466,7 @@ events.push(function() {
 
 	$('[id^=IPLCK]').click(function(event) {
 		if (confirm(event.target.title)) {
-			var arr = this.id.split('|');
+			var arr = pfb_alerts_id_operands(this.id);
 			$('#ip').val(arr[1]);
 			$('#table').val(arr[2]);
 

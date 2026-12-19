@@ -3214,6 +3214,8 @@ if (!defined('PFB_PACKAGE_XML')) {
 const PFB_CORE_DIR = '/usr/local/pkg/pfblockerng/core';
 const PFB_CORE_RCFILE = '/usr/local/etc/rc.d/pfb_core.sh';
 const PFB_CORE_API_VERSION = 'v1';
+// The Public Suffix List Core ships in its share (#4454); the Alerts wildcard whitelist reads it too.
+$pfb['dnsbl_psl'] = PFB_CORE_DIR . '/share/dnsbl_psl';
 // issue #3924: the settings adapter Core runs once per settings call (--settings-backend-cmd): pfblockerng.inc's `core_settings` verb behind a sh wrapper (the package installs *.sh executable)
 const PFB_CORE_SETTINGS_CMD = '/usr/local/pkg/pfblockerng/pfb_core_settings.sh';
 // issue #4303: the Update's apply (pfb_core_update.sh, the `core_update` verb, issue #3941), maintenance (pfb_core_maintenance.sh), the every-minute
