@@ -23,6 +23,9 @@ type Options struct {
 	Unlocks     []dnsbl.Unlock
 	// SafeSearchAddrs is the last good addresses of a SafeSearch target, "" for none (#4388); nil: the table's own. A query asks it.
 	SafeSearchAddrs func(target string) (v4, v6 string)
+	// SafeSearchLate is told of a target whose last good address answered a query that waited for upstream long enough (issue #5031),
+	// for another look at its addresses. It must not wait, as a query does. nil: nobody does.
+	SafeSearchLate func(target string)
 	// Logf is where the module says which snapshot it serves (Core's log); nil: nowhere.
 	Logf func(format string, args ...any)
 	// Rows also gets each row of dnsbl.log and dns_reply.log, its line and its columns, which it may keep; it must not wait, as a

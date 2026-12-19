@@ -34,7 +34,7 @@ var (
 )
 
 // fakeResolver is Unbound's PROXYv2 port over UDP: it strips the header and answers each A and AAAA question, a name under
-// fail.example with a SERVFAIL.
+// fail.example with a SERVFAIL, and one under slow.example too at first: from its second question of a type on it answers after 700 ms.
 func fakeResolver(t *testing.T) string {
 	t.Helper()
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -43,7 +43,7 @@ func fakeResolver(t *testing.T) string {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	go func() {
-		buf := make([]byte, 65535)
+		buf, asked := make([]byte, 65535), map[dnsmessage.Question]bool{}
 		for {
 			n, from, err := conn.ReadFromUDP(buf)
 			if err != nil {
@@ -61,6 +61,10 @@ func fakeResolver(t *testing.T) string {
 				RecursionAvailable: true}, Questions: q.Questions}
 			h := dnsmessage.ResourceHeader{Name: q.Questions[0].Name, Class: dnsmessage.ClassINET, TTL: 60}
 			failing := strings.HasSuffix(q.Questions[0].Name.String(), ".fail.example.")
+			delay := time.Duration(0)
+			if question := q.Questions[0]; strings.HasSuffix(question.Name.String(), ".slow.example.") {
+				failing, delay, asked[question] = !asked[question], 700*time.Millisecond, true
+			}
 			switch q.Questions[0].Type {
 			case dnsmessage.TypeA:
 				h.Type = dnsmessage.TypeA
@@ -73,7 +77,7 @@ func fakeResolver(t *testing.T) string {
 				reply.RCode, reply.Answers = dnsmessage.RCodeServerFailure, nil
 			}
 			if wire, err := reply.Pack(); err == nil {
-				_, _ = conn.WriteToUDP(wire, from)
+				time.AfterFunc(delay, func() { _, _ = conn.WriteToUDP(wire, from) })
 			}
 		}
 	}()
