@@ -6282,6 +6282,8 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 	$carried = FALSE;	// the apply went past the window check: the lifecycle it carries is dropped once it applied
 	try {
 		pfb_global();
+		// what an earlier release left of its IP unlocks, when the install could not put it back without the lock
+		pfb_ip_unlock_upgrade_retire();
 		$timed = $request['trigger'] !== 'apply' && pfb_pass_status_record('last_start', $started);
 		$pfb['save'] = FALSE;
 		// first: the deferrals below write a mark over a bad token, and its issue is filed with Core's wherever they are
@@ -8266,7 +8268,7 @@ function pfb_ip_hole_run(string $pfctl, string $aliasdir, string $dbdir, string 
  * package's database folder on 4.0; one path or a list): they took the address out of the live table alone, and that release's
  * next Update put each back. Core holds none of them, so where the table's alias file still holds the address, the live table
  * gets back the alias file's containing entries in place of the rest the punch left (pfb_live_punch_undo()), and $path is
- * removed. Run under the feed-pass lock (the install holds it).
+ * removed. Run under the feed-pass lock (pfb_ip_unlock_upgrade_retire()).
  *
  * Each $path is read only when it is a regular file of $root's (the running user by default) with no other name: /tmp is shared,
  * so a name there may already exist. An unlock whose put-back fails is kept in $keep, in the package's own folder, and tried again from there;
@@ -8291,7 +8293,7 @@ function pfb_ip_unlock_retire(string $pfctl, string $aliasdir, string|array $pat
 		$rows = pfb_canonical_alias_set((string) @file_get_contents($mirror));
 		$plan = pfb_live_punch_plan($ip, $rows);
 		// A failed put-back keeps its record: Core never learns of it, and the unchanged alias file makes no later Update
-		// replace the table, so the next install tries it again (a reboot loads the table from the alias file anyway).
+		// replace the table, so the next install or Update apply tries it again (a reboot loads the table from the alias file anyway).
 		if ($plan['delete'] !== [] && !pfb_live_punch_undo($pfctl, $table, $plan, $rows)['ok']) {
 			$failed[] = "{$ip},{$table}";
 		}
@@ -8317,7 +8319,7 @@ function pfb_ip_unlock_retire(string $pfctl, string $aliasdir, string|array $pat
  * file back whole (pfctl -T replace -f; Core's own holes are carved into the alias file as well, so they stay). The marker's
  * content is never read: one that is not a regular file of $root's (the running user by default) is removed by name at once,
  * and the put-back runs all the same. A marker of $root's goes once every table is put back; otherwise (a table failed, or the
- * loaded tables could not be listed) it stays for the next install, written anew when it was not $root's, and what failed is
+ * loaded tables could not be listed) it stays for the next try, written anew when it was not $root's, and what failed is
  * logged, as is a marker that could not be written anew. Run under the feed-pass lock.
  *
  * NOT pure -- execs pfctl, removes or writes $marker.
@@ -8366,6 +8368,27 @@ function pfb_ip_unlock_reblock_retire(string $pfctl, string $aliasdir, string $m
 	if (!$trusted && !pfb_ip_unlock_keep($marker, [], $root)) {
 		pfb_logger("\nThe re-block marker could not be written again, so the next install does not put the tables back: {$marker}", 2);
 	}
+}
+
+/**
+ * The upgrade's put-back of what an earlier release left of its IP unlocks: the old stores (pfb_ip_unlock_retire()) and 4.0's
+ * re-block marker (pfb_ip_unlock_reblock_retire()). Both change live pf tables from their alias files, which a feed pass writes
+ * too, so they run only while this process holds the feed-pass lock. Without it nothing is changed and one line says the put-back
+ * waits: the next Update's apply holds the lock and calls this again (pfb_outpost_apply()). TRUE when it ran.
+ *
+ * NOT pure -- execs pfctl, removes or writes the stores and the marker.
+ */
+function pfb_ip_unlock_upgrade_retire(): bool
+{
+	global $pfb;
+	if (!isset($GLOBALS['pfb_feed_pass_lock']) || !is_resource($GLOBALS['pfb_feed_pass_lock'])) {
+		pfb_logger("\nThe put-back of an earlier release's IP unlocks is deferred to the next Update: the feed-pass lock is not held.\n", 1);
+		return FALSE;
+	}
+	pfb_ip_unlock_retire($pfb['pfctl'], $pfb['aliasdir'], [$pfb['ip_unlock_tmp'], "{$pfb['pkgdbdir']}/ip_unlock"],
+	    "{$pfb['pkgdbdir']}/ip_unlock.pending");
+	pfb_ip_unlock_reblock_retire($pfb['pfctl'], $pfb['aliasdir'], "{$pfb['pkgdbdir']}/ip_unlock.reblock");
+	return TRUE;
 }
 
 /**

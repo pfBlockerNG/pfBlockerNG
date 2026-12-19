@@ -766,6 +766,7 @@ function pfb_geoip_doc_link(): string {
 // and Core's database folder, its subfolder (--db-dir; Core moves there at start what 4.0 kept at the top, --db-from)
 $pfb['pkgdbdir']	= "{$g['vardb_path']}/pfblockerng";
 $pfb['dbdir']		= "{$pfb['pkgdbdir']}/core";
+$pfb['ip_unlock_tmp']	= '/tmp/ip_unlock';	// an earlier release's IP unlock store (pfb_ip_unlock_upgrade_retire())
 $pfb['aliasdir']	= "{$g['vardb_path']}/aliastables";
 $pfb['logdir']		= "{$g['varlog_path']}/pfblockerng";
 // issue #4450: Core's logs, in a folder of its own: root writes none of them, and Core none of the driver's

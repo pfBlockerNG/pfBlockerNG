@@ -31,11 +31,10 @@ pfb_global();
 // lasts until the post-install resync releases it, before it asks Core for the Update (#3977).
 update_status("\nSerialising against any in-flight pfBlockerNG feed pass...");
 update_status(pfb_install_feed_pass_hold() ? " done.\n" : " lock not taken; continuing anyway.\n");
-// Review of #4702: the IP unlocks an earlier release kept in /tmp/ip_unlock (4.0: its database folder) are blocked again, and its
-// DNSBL unlock files go; Core holds them no more
-pfb_ip_unlock_retire($pfb['pfctl'], $pfb['aliasdir'], ['/tmp/ip_unlock', "{$pfb['pkgdbdir']}/ip_unlock"], "{$pfb['pkgdbdir']}/ip_unlock.pending");
-// 4.0's re-block marker for an old store it could not trust: every loaded table goes back to its alias file
-pfb_ip_unlock_reblock_retire($pfb['pfctl'], $pfb['aliasdir'], "{$pfb['pkgdbdir']}/ip_unlock.reblock");
+// Review of #4702: the IP unlocks an earlier release kept in /tmp/ip_unlock (4.0: its database folder) are blocked again, and 4.0's
+// re-block marker puts its tables back, only under the feed-pass lock (else the next Update's apply does it); its DNSBL unlock
+// files go: Core holds them no more
+pfb_ip_unlock_upgrade_retire();
 pfb_dnsbl_unlock_retire($pfb['pkgdbdir']);
 
 // issue #4450: the driver files a 4.0 install kept in its database folder, now root's, are copied to the driver's before anything
