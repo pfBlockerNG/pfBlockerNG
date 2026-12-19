@@ -883,7 +883,7 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 	cfg.ABPFeed = abp
 	// The rows are written only when the parse yields one: rows the run does not publish are never in its folder.
 	rows := &lazyFile{path: feedPath(feed, ".parsed.ndjson")}
-	regex := &regexRowCount{w: rows}
+	regex := &regexRowCount{w: rows, measure: !f.Permit}
 	parsed, err := feedparse.ParseDNSBLFeed(input, cfg, regex, sink)
 	if errors.Join(err, rows.Close()) != nil {
 		return failedFeed(f.ID, "parse", "dnsbl_parse_failed")
@@ -902,7 +902,7 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 	}
 	// The instructions of a download's regex rules in all are what each query that reaches them runs: over the ceiling, the
 	// download is refused whole as above.
-	if regex.insts > regexrules.REGEX_FEED_MAX_INSTS && !f.Permit {
+	if regex.insts > regexrules.REGEX_FEED_MAX_INSTS { // a permit feed measures no rule: its sum is 0
 		refused, list := failedFeed(f.ID, "parse", "regex_cap_exceeded"), "the download"
 		if f.Custom {
 			list = "the custom list"
@@ -955,7 +955,13 @@ type regexRowCount struct {
 	w        io.Writer
 	partial  []byte // the start of a row a later write ends
 	n, insts int
+	// measure is off for a permit feed, whose rules the decider never compiles. Past REGEX_FEED_MAX_RULES no rule is
+	// measured either: the count refuses the download, and measuring costs a parse.
+	measure bool
 }
+
+// measureRegex is regexrules.Measure; a test counts its calls.
+var measureRegex = regexrules.Measure
 
 func (c *regexRowCount) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
@@ -983,7 +989,10 @@ func (c *regexRowCount) count(line []byte) {
 	}
 	if pattern, ok := decider.RegexRulePattern(row[1]); ok {
 		c.n++
-		if p, err := regexrules.Measure(pattern, false); err == nil {
+		if !c.measure || c.n > regexrules.REGEX_FEED_MAX_RULES {
+			return
+		}
+		if p, err := measureRegex(pattern, false); err == nil {
 			c.insts += p.Insts
 		}
 	}

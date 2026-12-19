@@ -1,7 +1,7 @@
 // Package regexrules decides whether a DNSBL regex pattern is served, for the decider when it builds and for the save-time
 // check (pfb-core --check-regex) and Core's load: a pattern is served when RE2 compiles it, case-insensitively (#4322), to a
 // program within REGEX_MAX_PROGRAM instructions and REGEX_MAX_RANGES range entries, from at most REGEX_MAX_CLASS_ESCAPES
-// Unicode class escapes. Each rule is judged on its own, never against the rules before it. RE2 matches in time linear in
+// Unicode class escapes and REGEX_MAX_RANGE_WIDTH runes to case-fold. Each rule is judged on its own, never against the rules before it. RE2 matches in time linear in
 // the name (no backtracking) times the program's size, so the caps bound each rule's share of a query's regex work. It also
 // holds the per-feed regex count limits, the log excerpt and the pattern/description line splitter.
 package regexrules
@@ -194,23 +194,44 @@ func classEscapes(pattern string) int {
 
 // rangeWidth is the runes the case-insensitive parse of pattern walks one by one: in each character class, the part of each
 // range and single rune inside the fold span (none for a range that holds the whole span, which RE2 keeps as it is), and the
-// runes of each Perl or POSIX class, in a class or not. A Unicode class escape is bounded by REGEX_MAX_CLASS_ESCAPES, and text
-// quoted by \Q...\E is no class. A pattern RE2 refuses is counted up to where it reads wrong; the parse refuses it.
+// runes of each Perl or POSIX class, in a class or not; outside a class, each literal rune that has a case fold, written,
+// escaped or quoted by \Q...\E (RE2 merges an alternation of single runes into a class it folds rune by rune). A Unicode
+// class escape is bounded by REGEX_MAX_CLASS_ESCAPES. A pattern RE2 refuses is counted up to where it reads wrong; the parse
+// refuses it.
 func rangeWidth(pattern string) int {
 	n := 0
 	for i := 0; i < len(pattern); {
 		switch pattern[i] {
 		case '\\':
 			if strings.HasPrefix(pattern[i+1:], "Q") {
-				end := strings.Index(pattern[i+2:], `\E`)
+				quoted := pattern[i+2:]
+				end := strings.Index(quoted, `\E`)
+				if end >= 0 {
+					quoted = quoted[:end]
+				}
+				for _, r := range quoted {
+					n += literalWidth(r)
+				}
 				if end < 0 {
 					return n
 				}
 				i += 2 + end + 2
 				continue
 			}
-			if i+1 < len(pattern) {
-				n += perlClassWidth[pattern[i+1]]
+			if i+1 >= len(pattern) {
+				return n
+			}
+			if w, ok := perlClassWidth[pattern[i+1]]; ok {
+				n, i = n+w, i+2
+				continue
+			}
+			if c := pattern[i+1]; c == 'p' || c == 'P' {
+				i = afterUnicodeClass(pattern, i)
+				continue
+			}
+			if r, next, ok := classChar(pattern, i); ok {
+				n, i = n+literalWidth(r), next
+				continue
 			}
 			i += 2
 		case '[':
@@ -218,10 +239,32 @@ func rangeWidth(pattern string) int {
 			w, i = classWidth(pattern, i+1)
 			n += w
 		default:
-			i++
+			r, size := utf8.DecodeRuneInString(pattern[i:])
+			n, i = n+literalWidth(r), i+size
 		}
 	}
 	return n
+}
+
+// literalWidth is the runes RE2 walks to case-fold a literal rune r: one when its case folds to another rune.
+func literalWidth(r rune) int {
+	if unicode.SimpleFold(r) != r {
+		return 1
+	}
+	return 0
+}
+
+// afterUnicodeClass is the index after the Unicode class escape (`\pL`, `\p{Greek}`, `\P...`) at s[j].
+func afterUnicodeClass(s string, j int) int {
+	j += 2
+	if j < len(s) && s[j] == '{' {
+		if end := strings.IndexByte(s[j:], '}'); end >= 0 {
+			return j + end + 1
+		}
+		return len(s)
+	}
+	_, size := utf8.DecodeRuneInString(s[j:])
+	return j + size
 }
 
 // classWidth is rangeWidth of the class whose text starts at s[j], after its `[`, and the index after its `]`.
@@ -244,14 +287,7 @@ func classWidth(s string, j int) (int, int) {
 		}
 		if s[j] == '\\' && j+1 < len(s) {
 			if c := s[j+1]; c == 'p' || c == 'P' {
-				j += 2
-				if j < len(s) && s[j] == '{' {
-					if end := strings.IndexByte(s[j:], '}'); end >= 0 {
-						j += end
-					}
-				}
-				_, size := utf8.DecodeRuneInString(s[j:])
-				j += size
+				j = afterUnicodeClass(s, j)
 				continue
 			}
 			if w, ok := perlClassWidth[s[j+1]]; ok {
@@ -531,8 +567,8 @@ func Check(r io.Reader, capped bool, w io.Writer) (bool, error) { return check(r
 
 // CheckSyntax is Check without the bounds of the compiled program: it reports what RE2 refuses and the
 // opt-in length cap, never a rule for its size. The package upgrade, which comments out what it reports, uses it. A rule
-// of more than REGEX_MAX_CLASS_ESCAPES escapes is skipped unparsed (parsing it is what the cap avoids), so a syntax error in
-// one is not reported: the decider does not serve such a rule either way.
+// of more than REGEX_MAX_CLASS_ESCAPES escapes or REGEX_MAX_RANGE_WIDTH runes to case-fold is skipped unparsed (parsing it
+// is what the caps avoid), so a syntax error in one is not reported: the decider does not serve such a rule either way.
 func CheckSyntax(r io.Reader, capped bool, w io.Writer) (bool, error) {
 	return check(r, capped, true, w)
 }
