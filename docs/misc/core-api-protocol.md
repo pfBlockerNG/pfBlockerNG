@@ -2543,8 +2543,9 @@ peers, a synced one (`pfb_dns_update_settings()`, issue #4798);
 the DNSBL page's save and the Alerts page's
 settings edits send `SettingsChanged` alone, after marking the change pending, and the next Update applies it (issue #4706);
 the package resync sends one `manual`
-`StartUpdate` (an `apply` while the master switch is off, issue #4563), with `lifecycle: install` and its `pkgOp` after an install or upgrade (`pfb_resync_update_start()`, which asks a
-Core that is not answering yet, still starting or answering `conflict` again for about 5 s). Neither waits for the Update. Each
+`StartUpdate` (an `apply` while the master switch is off, issue #4563), with `lifecycle: install` and its `pkgOp` after an install or upgrade (`pfb_resync_update_start()`; after an
+install or upgrade it asks a Core that is not answering yet, still starting or answering `conflict` again for about 5 s, otherwise
+it asks once, issue #5051). Neither waits for the Update. Each
 marks the change pending before it asks, so an admitted Update that ends before its apply leaves it for the next one; when Core
 does not start it, the reason is shown or logged, and `conflict` is reported as an Update that is running. A resync that ends
 without admission records its `lifecycle` and `pkgOp` in `pfb_resync_lifecycle.json` in the database folder (a temporary file

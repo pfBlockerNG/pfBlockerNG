@@ -205,11 +205,13 @@ final class PackageResyncUpdateStartTest extends TestCase
 		$this->assertFileExists($this->marker);
 	}
 
-	/** An install or upgrade has just restarted Core: its resync does wait, and the Update starts. */
+	/** An install or upgrade has just restarted Core: its resync does wait, for the list scripts and for the Update. */
 	public function testTheResyncOfAnInstallWaitsForTheCoreItHasJustRestarted(): void
 	{
-		$this->assertSame(['StartUpdate', 'StartUpdate', 'StartUpdate'],
-			$this->runResyncCommand('install', [self::DOWN, self::DOWN, self::OK]));
+		config_set_path('installedpackages/pfblockernglistsv4/config', [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
+
+		$this->assertSame(['ListListScripts', 'ListListScripts', 'StartUpdate', 'StartUpdate', 'StartUpdate'],
+			$this->runResyncCommand('install', [self::DOWN, self::OK, self::DOWN, self::DOWN, self::OK]));
 	}
 
 	/** The resync command: one Update through Core, its lifecycle from the installer; at boot the boot branch alone (no Update). */
