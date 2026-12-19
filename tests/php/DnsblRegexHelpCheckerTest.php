@@ -85,6 +85,20 @@ final class DnsblRegexHelpCheckerTest extends TestCase
 	}
 
 	/**
+	 * Every rule is bounded by its length, 16,384 bytes, whatever the length-cap option: the Regex List help states it, and
+	 * the length-cap help no longer says that a valid pattern is used whatever its length.
+	 */
+	public function testHelpStatesTheMandatoryLengthCap(): void
+	{
+		self::assertStringContainsString('16,384 bytes', self::helpText(), 'the Regex List help must state the length cap');
+
+		$page = file_get_contents(__DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php');
+		self::assertNotFalse($page);
+		self::assertStringContainsString('16,384 bytes', $page, 'the length-cap help must state the length cap that always applies');
+		self::assertStringNotContainsString('whatever its length', $page, 'the length-cap help still says any length is used');
+	}
+
+	/**
 	 * scripts/check_noopener.py scans `src/usr/local/www` only, and this help lives
 	 * under `src/usr/local/pkg`, so the repo-wide gate never sees these links. This
 	 * assertion is what pins them.

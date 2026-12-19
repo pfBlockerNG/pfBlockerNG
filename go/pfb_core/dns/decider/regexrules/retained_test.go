@@ -30,7 +30,7 @@ func retainedHeap(t *testing.T, pattern string) uint64 {
 }
 
 // The charge covers what a served rule keeps: its pattern text (a `{0}` group compiles to nothing but the text stays, as
-// do capture names; digits and underscores, which have no case fold, keep these rules within the range width), every capture group, the one-pass copy RE2 makes of an anchored rule (ranges copied per instruction,
+// do capture names; digits and underscores, which have no case fold, keep these rules within the range width, and their length within its cap), every capture group, the one-pass copy RE2 makes of an anchored rule (ranges copied per instruction,
 // even where a repeat shares them), and ranges that case folding widens.
 func TestRetainedBytesCoversWhatAServedRuleKeeps(t *testing.T) {
 	var named strings.Builder
@@ -38,8 +38,8 @@ func TestRetainedBytesCoversWhatAServedRuleKeeps(t *testing.T) {
 		fmt.Fprintf(&named, "(?P<n%d>x)", i)
 	}
 	for name, pattern := range map[string]string{
-		"a {0} group":             "(?:" + strings.Repeat("0", 200_000) + "){0}",
-		"a long capture name":     "(?P<" + strings.Repeat("_", 100_000) + ">x)",
+		"a {0} group":             "(?:" + strings.Repeat("0", 16_000) + "){0}",
+		"a long capture name":     "(?P<" + strings.Repeat("_", 16_000) + ">x)",
 		"300 named groups":        named.String(),
 		"anchored, one-pass":      "^" + strings.Repeat(`(?:\pL|\pN)`, 4) + "$",
 		"anchored repeat":         `^\pL{4}$`,

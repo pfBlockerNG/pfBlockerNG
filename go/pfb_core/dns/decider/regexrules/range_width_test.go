@@ -124,23 +124,31 @@ func TestAFeedOfWideRangeRulesIsJudgedQuickly(t *testing.T) {
 }
 
 // Outside a class, RE2 folds each literal rune: an alternation of single runes is merged into a class folded rune by rune,
-// and a literal repeated no times is parsed whole before it simplifies away. Both compile to almost nothing, so only the
-// count of folding runes bounds them. A literal letter counts three times, as its parse costs about three times a range's
-// rune: 21,845 letters are served, and one more is refused, for its size, before parsing.
+// and a literal repeated no times is parsed whole before it simplifies away. Both compile to almost nothing. A literal
+// letter counts three times, as its parse costs about three times a range's rune: within the length cap, letters alone
+// stay under the width cap (16,384 of them weigh 49,152), and the weight is what keeps a rule of a range near the width
+// cap and an alternation of letters to the length cap from costing both. A range of 62,536 runes and 1,000 letters are
+// served at the cap; one letter more is refused, for its size, before parsing, with a refusal that says letters count.
 func TestLiteralRunesCountTowardTheRangeWidth(t *testing.T) {
-	at := REGEX_MAX_RANGE_WIDTH / 3
-	if _, err := Compile("(?:"+strings.Repeat("a", at)+"){0}", false); err != nil {
-		t.Errorf("Compile(a literal of %d letters repeated no times) = %v; want it served at the cap", at, err)
+	const letters = 1000
+	class := fmt.Sprintf(`[\x{42}-\x{%X}]`, 0x42+REGEX_MAX_RANGE_WIDTH-3*letters-1)
+	at := "(?:" + class + "|" + strings.Repeat("a|", letters-1) + "a)"
+	if got := rangeWidth(at); got != REGEX_MAX_RANGE_WIDTH {
+		t.Fatalf("rangeWidth(the rule at the cap) = %d; want %d", got, REGEX_MAX_RANGE_WIDTH)
+	}
+	if _, err := Compile(at, false); err != nil {
+		t.Errorf("Compile(a range and %d letters at the cap) = %v; want it served", letters, err)
 	}
 	for name, pattern := range map[string]string{
-		"an alternation of single letters":   strings.Repeat("a|", at) + "a",
-		"a literal repeated no times":        "(?:" + strings.Repeat("a", at+1) + "){0}",
-		"a quoted literal repeated no times": `(?:\Q` + strings.Repeat("a", at+1) + `\E){0}`,
+		"an alternation of single letters":   "(?:" + class + "|" + strings.Repeat("a|", letters) + "a)",
+		"a literal repeated no times":        class + "(?:" + strings.Repeat("a", letters+1) + "){0}",
+		"a quoted literal repeated no times": class + `(?:\Q` + strings.Repeat("a", letters+1) + `\E){0}`,
 	} {
 		_, err := Compile(pattern, false)
 		var bound *OverBound
-		if !errors.As(err, &bound) || !bound.Program || !strings.Contains(err.Error(), "range") {
-			t.Errorf("Compile(%s) = %v; want it refused for its size before parsing", name, err)
+		if !errors.As(err, &bound) || !bound.Program || !strings.Contains(err.Error(), "range") ||
+			!strings.Contains(err.Error(), "three times") {
+			t.Errorf("Compile(a range and %s) = %v; want it refused for its size before parsing, saying letters count three times", name, err)
 		}
 	}
 	if _, err := Compile(strings.Repeat("a|", 999)+"a", false); err != nil {

@@ -1,20 +1,20 @@
 package regexrules
 
 import (
-	"fmt"
 	"runtime"
 	"strings"
 	"testing"
 )
 
 // classAlternation is an anchored alternation of n branches, each a class of 32 lone runes that no other branch holds and a
-// digit, so RE2 can build its one-pass copy: each branch's alternation holds the classes of every branch after it.
+// digit, so RE2 can build its one-pass copy: each branch's alternation holds the classes of every branch after it. The
+// runes are written as they are, not escaped, so that 100 branches stay within the length cap.
 func classAlternation(n int) string {
 	branches := make([]string, n)
 	for i := range branches {
 		var class strings.Builder
 		for j := range 32 {
-			fmt.Fprintf(&class, `\x{%X}`, 0x4E00+64*i+2*j)
+			class.WriteRune(rune(0x4E00 + 64*i + 2*j))
 		}
 		branches[i] = "[" + class.String() + "]0"
 	}

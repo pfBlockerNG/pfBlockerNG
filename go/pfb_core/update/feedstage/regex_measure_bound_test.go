@@ -23,16 +23,17 @@ func countMeasures(t *testing.T) *atomic.Int64 {
 }
 
 // Measuring a rule costs a parse, so the stage measures only rules whose instructions can still decide the download: none
-// of a permit feed, whose rules the decider never compiles, and none past the rule cap, which refuses the download anyway.
+// of a permit feed, whose rules the decider never compiles, and none past the rule cap, which refuses the download anyway:
+// a deny feed over the cap has exactly its first 10,000 rules measured.
 func TestTheParseStageMeasuresOnlyTheRulesThatCount(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		permit bool
 		rules  int
-		most   int64
+		want   int64
 	}{
 		{"a permit feed", true, 10_001, 0},
-		{"a deny feed past the rule cap", false, 10_500, 10_001},
+		{"a deny feed past the rule cap", false, 10_500, regexrules.REGEX_FEED_MAX_RULES},
 	} {
 		measured := countMeasures(t)
 		stage, _, source := localStage(t)
@@ -40,8 +41,8 @@ func TestTheParseStageMeasuresOnlyTheRulesThatCount(t *testing.T) {
 		feed.Permit = tc.permit
 		writeFile(t, source, regexRules(tc.rules))
 		run(stage, feed, "none")
-		if got := measured.Load(); got > tc.most {
-			t.Errorf("%s of %d regex rules: %d rules measured; want at most %d", tc.name, tc.rules, got, tc.most)
+		if got := measured.Load(); got != tc.want {
+			t.Errorf("%s of %d regex rules: %d rules measured; want %d", tc.name, tc.rules, got, tc.want)
 		}
 	}
 }
