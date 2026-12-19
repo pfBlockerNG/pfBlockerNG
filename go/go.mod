@@ -1,6 +1,6 @@
 module github.com/pfBlockerNG/pfBlockerNG/go
 
-go 1.27.0
+go 1.27.5
 
 require (
 	github.com/gaissmai/bart v0.30.0

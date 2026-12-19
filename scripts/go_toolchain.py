@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-# go_toolchain.py — the pinned Go compiler, for a runner that has none (issue #3513).
+# go_toolchain.py — the pinned Go compiler and govulncheck, for a runner that has none (issue #3513).
 #
 # usage: go_toolchain.py install [--parent DIR]
 #        go_toolchain.py remove ROOT
 #
 #   install  creates a private directory under DIR (default: the system temp directory), downloads the pinned
 #            archive into it, hashes it as it arrives and extracts it ONLY when the sha256 is the pinned one,
-#            checks `go version`, and prints `export` lines (PFB_GO_ROOT, GOROOT, PATH, GOPATH, GOCACHE,
-#            GOMODCACHE, GOTMPDIR, GOTOOLCHAIN) for a POSIX shell to `eval`. The compiler and every Go cache sit
-#            inside that directory; nothing is installed system-wide and the user's own caches are not touched.
+#            checks `go version`, installs govulncheck at its pinned version beside go (`go install`, checked
+#            against sum.golang.org) for the Go gate's scan and checks its version, and prints `export` lines
+#            (PFB_GO_ROOT, GOROOT, PATH, GOPATH, GOCACHE, GOMODCACHE, GOTMPDIR, GOTOOLCHAIN) for a POSIX shell
+#            to `eval`. The compiler, the scanner and every Go cache sit inside that directory; nothing is
+#            installed system-wide and the user's own caches are not touched.
 #            Any failure removes what it made and prints nothing on stdout.
 #   remove   deletes a ROOT that `install` made, and nothing else: it must be a real directory (not a link)
 #            named like ours, owned by the caller, and hold the marker `install` wrote.
@@ -20,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import platform
 import shlex
@@ -42,6 +45,8 @@ ARCHIVES = {
     ),
 }
 URL = "https://go.dev/dl/{}"
+GOVULNCHECK = "golang.org/x/vuln/cmd/govulncheck"
+GOVULNCHECK_VERSION = "v1.11.0"
 PREFIX = "pfb-go-"
 MARKER = ".pfb-managed-go-toolchain"
 MARKER_TEXT = "a Go toolchain go_toolchain.py installed; go_toolchain.py remove may delete this directory\n"
@@ -140,6 +145,50 @@ def _check_version(root: Path) -> None:
         raise ToolchainError(f"expected {GO_VERSION}, `go version` says {result.stdout!r} {result.stderr!r}")
 
 
+def _install_govulncheck(root: Path) -> None:
+    go_bin = root / "go" / "bin"
+    env = {**os.environ, **environment(root), "GOBIN": str(go_bin)}
+    try:
+        # The scanner runs here: a caller's cross-build target (GOOS/GOARCH, exported or in its go env file) would make
+        # go refuse the install ("cannot install cross-compiled binaries when GOBIN is set"). JSON, and -changed=false
+        # on the command line, keep a -json or -changed in the caller's GOFLAGS from changing the answer.
+        host = subprocess.run(
+            [str(go_bin / "go"), "env", "-json", "-changed=false", "GOHOSTOS", "GOHOSTARCH"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        try:
+            answer = json.loads(host.stdout)
+        except ValueError:
+            answer = None
+        goos = answer.get("GOHOSTOS") if isinstance(answer, dict) else None
+        goarch = answer.get("GOHOSTARCH") if isinstance(answer, dict) else None
+        if host.returncode != 0 or not isinstance(goos, str) or not goos or not isinstance(goarch, str) or not goarch:
+            raise ToolchainError(f"`go env -json GOHOSTOS GOHOSTARCH` failed: {host.stdout!r} {host.stderr!r}")
+        env.update(GOOS=goos, GOARCH=goarch)
+        built = subprocess.run(
+            [str(go_bin / "go"), "install", f"{GOVULNCHECK}@{GOVULNCHECK_VERSION}"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=600,
+            check=False,
+        )
+        if built.returncode != 0:
+            raise ToolchainError(f"go install {GOVULNCHECK}@{GOVULNCHECK_VERSION} failed: {built.stderr.strip()}")
+        version = subprocess.run(
+            [str(go_bin / "govulncheck"), "-version"], env=env, capture_output=True, text=True, timeout=60, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ToolchainError(f"cannot install govulncheck: {exc}") from exc
+    want = f"Scanner: govulncheck@{GOVULNCHECK_VERSION}"
+    if want not in version.stdout.splitlines():
+        raise ToolchainError(f"expected {want}, `govulncheck -version` says {version.stdout!r} {version.stderr!r}")
+
+
 def install(
     parent: Path | None = None,
     *,
@@ -164,6 +213,7 @@ def install(
         for name in CACHES:
             (root / name).mkdir()
         _check_version(root)
+        _install_govulncheck(root)
     except BaseException:
         _delete(root)
         raise

@@ -9,8 +9,9 @@
 # two answering the same question. A MISSING tool is a gate FAILURE, not a skip -- a
 # skipped gate reads greener than a failed one; --allow-missing downgrades that
 # deliberately for an incomplete workstation.
-# The Go gate (go/**) needs `go` on PATH or in /usr/local/go/bin and FAILS without it even
-# under --allow-missing: a gate that could skip would let go/** ship unbuilt.
+# The Go gate (go/**) needs `go` and `govulncheck` on PATH or in /usr/local/go/bin and FAILS
+# without either even under --allow-missing: a gate that could skip would let go/** ship unbuilt
+# or unscanned.
 #
 # Usage: run-gates.sh [--worktree PATH] [--diff BASE] [--plan] [--allow-missing] [--gate-timeout SECONDS]
 #   --worktree       repo checkout to run in (default: cwd's repo root)
@@ -144,8 +145,9 @@ gates_for() {
 	# gate_command() resolves the toolchain.
 	# shortcut: deleting the whole module fails the `cd`; upgrade when a diff may do that.
 	# gofmt's own status is tested (a missing gofmt prints nothing); -race needs cgo and a C compiler.
+	# govulncheck-scan.sh scans both FreeBSD builds and exits 3 on a vulnerability either reaches.
 	if printf '%s\n' "$suite_files" | LC_ALL=C grep -q '^go/'; then
-		out="${out}cd go && gofmt_out=\$(gofmt -l .) && test -z \"\$gofmt_out\" && go vet ./... && GORACE=atexit_sleep_ms=0 go test -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./...${nl}"
+		out="${out}cd go && gofmt_out=\$(gofmt -l .) && test -z \"\$gofmt_out\" && go vet ./... && GORACE=atexit_sleep_ms=0 go test -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./... && sh ../scripts/govulncheck-scan.sh${nl}"
 	fi
 	# issue #3425: ShellSpec's repository-wide guards scan more than *.sh (truncate_survival:
 	# every file under src/ scripts/ tests/; parity_guard: workflow YAML; agent_config_parity:
@@ -188,11 +190,11 @@ gate_command() {
 		printf '%s' 'shellspec --shell $(command -v dash || command -v sh) -o junit --reportdir "$PFB_SKIP_REPORT_DIR/shellspec" || exit $?; python3 scripts/check_skip_allowlist.py --suite shellspec --allowlist tests/skip-allowlist.txt tests/fixtures/skip-allowlist-canary.xml && :; canary_status=$?; [ "$canary_status" -eq 1 ] || { echo "red canary failed: an unlisted skip did not fail the gate (checker exit $canary_status, expected 1)"; exit 1; }; python3 scripts/check_skip_allowlist.py --suite shellspec --allowlist tests/skip-allowlist.txt "$PFB_SKIP_REPORT_DIR/shellspec/results_junit.xml"'
 		;;
 	'cd go && '*)
-		# issue #3513: go from PATH, else $go_fallback; neither FAILS the gate, even under --allow-missing.
+		# issue #3513: go and govulncheck from PATH, else $go_fallback; a missing one FAILS the gate, even under --allow-missing.
 		# issue #4303: not a folder of its own under go_shm: a unix socket path holds 107 bytes, and t.TempDir's folder plus a
 		# test's socket name leave room for /dev/shm/ alone. t.TempDir gives each test a folder and removes it. Go's own build
 		# files (race test binaries, hundreds of MB) stay on the caller's TMPDIR through GOTMPDIR: a container's /dev/shm is 64 MiB.
-		printf '%s' 'PATH="$PATH:'"$go_fallback"'"; command -v go >/dev/null 2>&1 || { echo "TOOL-MISSING: go (not on PATH, not in '"$go_fallback"')"; exit 1; }; if [ -d "'"$go_shm"'" ] && [ -k "'"$go_shm"'" ] && [ -w "'"$go_shm"'" ] && go_shm_opts=$(findmnt -no OPTIONS --target "'"$go_shm"'" 2>/dev/null) && case ",$go_shm_opts," in *,noexec,*) false ;; *) true ;; esac; then GOTMPDIR="${GOTMPDIR:-${TMPDIR:-/tmp}}"; TMPDIR="'"$go_shm"'"; export GOTMPDIR TMPDIR; fi; '"$1"
+		printf '%s' 'PATH="$PATH:'"$go_fallback"'"; command -v go >/dev/null 2>&1 || { echo "TOOL-MISSING: go (not on PATH, not in '"$go_fallback"')"; exit 1; }; command -v govulncheck >/dev/null 2>&1 || { echo "TOOL-MISSING: govulncheck (not on PATH, not in '"$go_fallback"')"; exit 1; }; if [ -d "'"$go_shm"'" ] && [ -k "'"$go_shm"'" ] && [ -w "'"$go_shm"'" ] && go_shm_opts=$(findmnt -no OPTIONS --target "'"$go_shm"'" 2>/dev/null) && case ",$go_shm_opts," in *,noexec,*) false ;; *) true ;; esac; then GOTMPDIR="${GOTMPDIR:-${TMPDIR:-/tmp}}"; TMPDIR="'"$go_shm"'"; export GOTMPDIR TMPDIR; fi; '"$1"
 		;;
 	*) printf '%s' "$1" ;;
 	esac
