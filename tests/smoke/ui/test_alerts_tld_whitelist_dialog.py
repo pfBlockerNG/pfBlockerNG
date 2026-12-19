@@ -89,8 +89,7 @@ def tld_row(smoke_vm: SmokeVM, request: pytest.FixtureRequest) -> tuple[str, str
     request.addfinalizer(restore_dnsbl)
     request.addfinalizer(restore_log)
     helpers.set_dnsbl_enabled(vm, True)
-    ensure = vm.ssh(f"mkdir -p {DNSBL_LOG.rsplit('/', 1)[0]} && touch {DNSBL_LOG}", timeout=15)
-    assert ensure.returncode == 0, f"failed to ensure {DNSBL_LOG} exists: {ensure.stderr!r}"
+    helpers.ensure_core_log(vm, DNSBL_LOG)
 
     append = subprocess.run(
         vm.ssh_argv("tee", "-a", DNSBL_LOG),

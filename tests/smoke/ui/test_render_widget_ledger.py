@@ -93,6 +93,9 @@ def dnsbl_demand_config(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
             seed += f"config_set_path({helpers._php_str(f'{CFG_DNSBL}/{key}')}, {helpers._php_str(value)});"
         result = helpers.php_eval(smoke_vm, seed + "write_config('smoke: widget no-demand setup'); echo 'OK';")
         assert result.returncode == 0 and "OK" in result.stdout, f"widget setup failed: {result}"
+        # An Update reports each removed list whose files it finds as an open issue: an earlier test's would be one here
+        cleared = smoke_vm.ssh(f"rm -f {helpers.PFB_COREDBDIR}/dnsbl/*")
+        assert cleared.returncode == 0, f"removing the earlier lists' files failed: {cleared.stderr!r}"
         yield
     finally:
         restore = (
@@ -205,10 +208,11 @@ def _dnsblstatus_marker(icon_class: str, msg: str) -> str:
     return f'title="{msg}"><i class="DNSBLSTATUS {icon_class}">'
 
 
-def _dnsblstatus_class(icon_class: str) -> str:
-    """Just the icon-class fragment -- used when the title embeds a variable
-    vip/port (the green "DNSBL is Active on vip: ..." message)."""
-    return f'<i class="DNSBLSTATUS {icon_class}">'
+def _dnsbl_row(body: str) -> tuple[str, str]:
+    """The DNSBL row as rendered: its icon class and its title."""
+    found = re.search(r'title="([^"]*)"><i class="DNSBLSTATUS ([^"]*)">', body)
+    assert found, "the widget has no DNSBL row"
+    return found[2], found[1]
 
 
 # --------------------------------------------------------------------------- #
@@ -358,10 +362,10 @@ def test_dnsbl_row_live_states_transition_on_php_entries(
 
     # BEFORE: live, no open entries -> green.
     body = _widget_body(webui)
-    assert _dnsblstatus_class(ICON_GREEN) in body, (
-        "DNSBL row not green after a live updatednsbl reload with an empty ledger"
+    assert _dnsbl_row(body) == (ICON_GREEN, "DNSBL is Active."), (
+        f"DNSBL row not green after a live reload; open entries: {helpers.read_log_file(vm, _LEDGER_PATH)!r}, "
+        f"Core's: {helpers.dnsbl_status(vm)}"
     )
-    assert _dnsblstatus_marker(ICON_GREEN, "DNSBL is Active.") in body, "no-demand DNSBL green message missing"
     assert "DNSBL is Active on vip:" not in body, "no-demand status names a VIP or ports"
 
     # WHEN: a PHP-owned entry opens -> yellow.

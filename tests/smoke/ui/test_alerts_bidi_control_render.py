@@ -53,9 +53,7 @@ def _seeded_bidi_row(smoke_vm: SmokeVM) -> Iterator[None]:
     prior_dnsbl = helpers.config_get(vm, CFG_DNSBL_ENABLE)
     helpers.set_dnsbl_enabled(vm, True)
 
-    log_dir = DNSBL_LOG.rsplit("/", 1)[0]
-    ensure = vm.ssh(f"mkdir -p {log_dir} && touch {DNSBL_LOG}", timeout=15)
-    assert ensure.returncode == 0, f"failed to ensure {DNSBL_LOG} exists: {ensure.stderr!r}"
+    helpers.ensure_core_log(vm, DNSBL_LOG)
     size_before = vm.ssh("stat", "-f", "%z", DNSBL_LOG, timeout=15)
     assert size_before.returncode == 0, f"failed to stat {DNSBL_LOG}: stderr={size_before.stderr!r}"
     original_size = size_before.stdout.strip()

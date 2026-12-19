@@ -2057,7 +2057,8 @@ def test_ip_unlock_and_suppress_are_not_offered_for_a_custom_list_entry(
         for host, feed in ((feed_host, f"{name}_v4"), (custom_host, f"{name}_custom_v4"))
     )
     log = helpers.IP_BLOCK_LOG
-    size = vm.ssh(f"mkdir -p {log.rsplit('/', 1)[0]} && touch {log} && stat -f %z {log}", timeout=15).stdout.strip()
+    helpers.ensure_core_log(vm, log)
+    size = vm.ssh("stat", "-f", "%z", log, timeout=15).stdout.strip()
     assert size.isdigit(), f"cannot read the size of {log}: {size!r}"
     try:
         helpers.inject_ip_lists(vm, [spec])
@@ -2652,19 +2653,15 @@ def test_upstream_block_renders_cloud_icon_and_correct_group(
 
     dnsbl_log = "/var/log/pfblockerng/core/dnsbl.log"
 
-    # Capture the original byte size so we can truncate back to it on cleanup. pfB-DNS
-    # creates Core's dnsbl.log with its first row (issue #4450), so on a fresh deployment
-    # it may not exist yet: then it holds nothing to keep. Otherwise fail fast if stat
-    # fails: falling back to "0" would make the cleanup truncate wipe the whole log.
-    # test(1) exits 1 only for a missing file; ssh's own failure is 255 and falls to the stat below.
-    if vm.ssh("test", "-e", dnsbl_log, timeout=15).returncode == 1:
-        original_size = "0"
-    else:
-        size_result = vm.ssh("stat", "-f", "%z", dnsbl_log, timeout=15)
-        assert size_result.returncode == 0, (
-            f"Failed to stat {dnsbl_log!r} before mutation: rc={size_result.returncode}, stderr={size_result.stderr!r}"
-        )
-        original_size = size_result.stdout.strip()
+    # pfB-DNS creates the log with its first row (issue #4450), so it may not exist yet.
+    helpers.ensure_core_log(vm, dnsbl_log)
+    # The original byte size, to truncate back to on cleanup. Fail fast if stat fails:
+    # falling back to "0" would make the cleanup truncate wipe the whole log.
+    size_result = vm.ssh("stat", "-f", "%z", dnsbl_log, timeout=15)
+    assert size_result.returncode == 0, (
+        f"Failed to stat {dnsbl_log!r} before mutation: rc={size_result.returncode}, stderr={size_result.stderr!r}"
+    )
+    original_size = size_result.stdout.strip()
 
     helpers.set_dnsbl_enabled(vm, True)
 

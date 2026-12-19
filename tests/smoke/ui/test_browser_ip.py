@@ -318,11 +318,13 @@ def test_the_crowdsec_page_links_to_the_open_spoa_section(
     webui: WebUI,
     screenshot_dir: Path,
 ) -> None:
-    """The CrowdSec page's "IP page" link shows the HAProxy SPOA section, open, though it starts closed (#4749)."""
+    """The CrowdSec page's "IP > General" link shows the HAProxy SPOA section, open, though it starts closed (#4749)."""
     page = browser_page
     _open(page, webui, "/pfblockerng/pfblockerng_crowdsec.php")
-    # #4767: the captcha settings link to the IP page too; each goes to the same section
-    page.get_by_role("link", name="IP page").first.click()
+    # #4767: the link is in the captcha provider's help, collapsed until asked for
+    captcha = page.locator(".form-group").filter(has=page.locator("[name='captcha_provider']"))
+    captcha.get_by_title("More information", exact=True).click()
+    captcha.get_by_role("link", name="IP > General", exact=True).first.click()
 
     heading = page.locator("#ip_spoa .panel-heading")
     expect(page.locator("#spoa_listen")).to_be_visible(timeout=JS_TIMEOUT_MS)
