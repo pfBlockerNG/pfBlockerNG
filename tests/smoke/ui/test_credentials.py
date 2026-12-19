@@ -232,6 +232,7 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
     _save(webui, edit, {"value-0": marker})
     assert _sets(vm) == {"qfeeds": {"api_token": marker}}
 
+    link = f'href="{qfeeds["url"]}"'
     rowid = _free_rowid(vm, CFG_IPV4)
     try:
         row = {f"{k}-0": v for k, v in (qfeeds | {"state": "Hold"}).items()}
@@ -239,14 +240,14 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
         stored = _read_json(vm, f"{CFG_IPV4}/{rowid}/row")
         assert isinstance(stored, list) and stored[0]["credential"] == "qfeeds" and marker not in stored[0]["url"]
         feeds = webui.get("/pfblockerng/pfblockerng_feeds.php?type=ipv4").text
-        assert "Feed exists in [ smokecatalog ]" in row_containing(feeds, ">QFeeds_Malware_IP\n")
+        assert "Feed exists in [ smokecatalog ]" in row_containing(feeds, link)
 
         # as a feed added before the catalog had credential sets holds its key
         old = {"format": "auto", "state": "Disabled", "credential": "", "header": "QFeeds_Malware_IP"}
         old["url"] = qfeeds["url"].replace("{api_token}", "0ldkey")
         _post_form(webui, _ipv4_payload(rowid, "smokecatalog", **{f"{k}-0": v for k, v in old.items()}))
         feeds = webui.get("/pfblockerng/pfblockerng_feeds.php?type=ipv4").text
-        assert "Feed exists in [ smokecatalog ] but is Disabled" in row_containing(feeds, ">QFeeds_Malware_IP\n")
+        assert "Feed exists in [ smokecatalog ] but is Disabled" in row_containing(feeds, link)
         assert "0ldkey" not in feeds
     finally:
         _del_rowid(vm, CFG_IPV4, rowid)

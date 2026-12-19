@@ -1184,18 +1184,17 @@ $pfb_credential_options = array('' => gettext('No credentials'));
 foreach (array_keys(pfb_credential_sets()) as $pfb_credential_id) {
 	$pfb_credential_options[$pfb_credential_id] = $pfb_credential_id;
 }
-foreach ($rowdata[$rowid]['row'] as $row) {
-	$pfb_credential_id = is_array($row) && is_string($row['credential'] ?? NULL) ? $row['credential'] : '';
-	$pfb_credential_options[$pfb_credential_id] ??= sprintf(gettext('%s (not on this firewall)'), $pfb_credential_id);
-}
-$pfb_show_credentials = count($pfb_credential_options) > 1;
 // The sets this group's feeds name that this firewall does not have: a feed added from the catalog names its provider's
 $pfb_credential_links = array();
-foreach (array_diff_key($pfb_credential_options, pfb_credential_sets(), array('' => '')) as $pfb_credential_id => $pfb_option) {
-	$pfb_credential_id = (string) $pfb_credential_id;
-	$pfb_credential_links[] = '<a href="' . htmlspecialchars(pfb_credential_set_url($pfb_credential_id)) . '">'
-		. htmlspecialchars(pfb_catalog_text(pfb_catalog_credentials()[$pfb_credential_id]['label'] ?? NULL, $pfb_credential_id)) . '</a>';
+foreach ($rowdata[$rowid]['row'] as $row) {
+	$pfb_credential_id = is_array($row) && is_string($row['credential'] ?? NULL) ? $row['credential'] : '';
+	if (!isset($pfb_credential_options[$pfb_credential_id])) {
+		$pfb_credential_options[$pfb_credential_id] = sprintf(gettext('%s (not on this firewall)'), $pfb_credential_id);
+		$pfb_credential_links[] = '<a href="' . htmlspecialchars(pfb_credential_set_url($pfb_credential_id)) . '">'
+			. htmlspecialchars(pfb_catalog_text(pfb_catalog_credentials()[$pfb_credential_id]['label'] ?? NULL, $pfb_credential_id)) . '</a>';
+	}
 }
+$pfb_show_credentials = count($pfb_credential_options) > 1;
 if ($pfb_credential_links) {
 	print_info_box(sprintf(gettext('This group has a feed whose credentials are not on this firewall: %s. Save the group, enter them, then enable the feed.'),
 		implode(', ', $pfb_credential_links)), 'warning', FALSE);

@@ -81,14 +81,10 @@ function pfb_credential_set_fields(string $id, array $values): array {
  * @return array<string, mixed>
  */
 function pfb_catalog_feed_row(array $feed): array {
-	$headers = [];
-	foreach ($feed['headers'] ?? [] as $name => $value) {
-		$headers[] = ['name' => (string) $name, 'value' => $value];
-	}
-	return ['state' => 'Disabled', 'url' => $feed['url'] ?? '', 'header' => $feed['header'] ?? '']
-		+ array_filter(['credential' => $feed['credential'] ?? '', 'basic_user' => $feed['basic'][0] ?? '', 'basic_password' => $feed['basic'][1] ?? ''],
-			static fn(string $v): bool => $v !== '')
-		+ ($headers === [] ? [] : ['headers' => ['item' => $headers]]);
+	$headers = $feed['headers'] ?? [];
+	return ['state' => 'Disabled', 'url' => $feed['url'] ?? '', 'header' => $feed['header'] ?? ''] + pfb_feed_credential_cells([
+		'credential' => $feed['credential'] ?? '', 'basic_user' => $feed['basic'][0] ?? '', 'basic_password' => $feed['basic'][1] ?? '',
+		'headers' => implode(' | ', array_map(static fn(string $name, string $value): string => "{$name}: {$value}", array_keys($headers), $headers))]);
 }
 
 /**
@@ -97,7 +93,7 @@ function pfb_catalog_feed_row(array $feed): array {
  */
 function pfb_catalog_feed_url(string $url, string $catalog_url): string {
 	$rest = explode('://', $catalog_url, 2)[1] ?? '';
-	$pattern = preg_replace('/\\\\\{\w+\\\\\}/', '[^&#]+', preg_quote($rest, '~'));
+	$pattern = preg_replace('/\\\\\{\w+\\\\\}/', '.+', preg_quote($rest, '~'));
 	return $rest !== '' && preg_match("~^(https?://)(?:[^/?#]*@)?{$pattern}$~D", $url, $m) === 1 ? $m[1] . $rest : $url;
 }
 

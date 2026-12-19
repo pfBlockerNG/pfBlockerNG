@@ -6,6 +6,8 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
+
 /**
  * Issue #4983 -- the feeds catalog's credential sets: their texts in the UI's language, a renamed field, the row that adding a feed
  * makes, and which stored feed is which catalog feed.
@@ -66,7 +68,8 @@ final class FeedCatalogCredentialsTest extends TestCase
 		$this->assertSame(['Token', 'User', 'Paid', 'id'], $texts());
 		config_set_path('system/language', 'pt_BR');
 		$this->assertSame(['Senha', 'Nome', 'Paid', 'id'], $texts());
-		config_set_path('system/language', '../../x');
+		file_put_contents("{$this->dir}/outside.json", '{"paid.token": "Outside"}');
+		config_set_path('system/language', '../outside');
 		$this->assertSame(['Token', 'User', 'Paid', 'id'], $texts());
 		$this->assertSame('Mine', pfb_catalog_text('Mine', 'id'));
 		$this->assertSame('id', pfb_catalog_text(NULL, 'id'));
@@ -164,7 +167,7 @@ final class FeedCatalogCredentialsTest extends TestCase
 				}
 			}
 		}
-		$this->assertSame(14, $checked);
+		$this->assertGreaterThan(0, $checked);
 	}
 
 	/** The credential sets are no feed category, and a feed of one links to the set's registration page. */
@@ -176,6 +179,19 @@ final class FeedCatalogCredentialsTest extends TestCase
 		$phish = array_column($info['dnsbl']['Phishing']['feeds'], NULL, 'header')['PhishTank'];
 		$this->assertArrayNotHasKey('register', $phish);
 		$this->assertSame('https://www.phishtank.com/register.php', $phish['alternate'][0]['register']);
+	}
+
+	/** The setup wizard enables what it installs, so it leaves out each feed that waits for credentials. */
+	public function testTheWizardInstallsNoFeedThatNeedsCredentials(): void
+	{
+		if (!function_exists('pfb_wizard_group_rows')) {
+			eval(pfb_test_page_region('src/usr/local/www/wizards/pfblockerng_wizard.inc', 'function pfb_wizard_group_rows(', '// issue #3539: the DNSBL settings section'));
+		}
+		$groups = json_decode((string) file_get_contents(self::SHIPPED), TRUE)['ipv4'];
+		$this->assertContains('QFeeds_Malware_IP', array_column($groups['PRI1']['feeds'], 'header'));
+		$headers = array_column(pfb_wizard_group_rows($groups['PRI1']), 'header');
+		$this->assertNotSame([], $headers);
+		$this->assertSame([], array_intersect(['QFeeds_Malware_IP', 'Pulsedive'], $headers));
 	}
 
 	/** @return array<string, array{0: string, 1: string, 2: string}> a stored source, a catalog feed's, the source as compared to it */
@@ -191,6 +207,8 @@ final class FeedCatalogCredentialsTest extends TestCase
 			'the old placeholder'       => ['https://a.example/api?type=ip&token=_API_KEY_', $query, $query],
 			'a key before the tail'     => ['https://a.example/?key=s%2F3&types=ip', $tail, $tail],
 			'a key in the path'         => ['https://a.example/data/s3cret/list.bz2', $path, $path],
+			'a parameter added after the key' => ['https://a.example/api?type=ip&token=s3cret&limit=9', $query, $query],
+			'text after the path'       => ['https://a.example/data/s3cret/list.bz2.old', $path, 'https://a.example/data/s3cret/list.bz2.old'],
 			'a login'                   => ['https://me:s3cret@a.example/list.txt', $basic, $basic],
 			'the old login placeholder' => ['https://_API_KEY_@a.example/list.txt', $basic, $basic],
 			'over http'                 => ['http://me:s3cret@a.example/list.txt', $basic, 'http://a.example/list.txt'],

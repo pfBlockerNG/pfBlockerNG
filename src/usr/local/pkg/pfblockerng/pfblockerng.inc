@@ -6045,9 +6045,9 @@ function pfb_core_credentials_settings(): array {
 		$catalog ??= pfb_catalog_credentials();
 		foreach ($catalog[$id]['fields'] ?? [] as $name => $field) {
 			$names = [$name, ...$field['was'] ?? []];
-			$held = array_values(array_intersect_key($values, array_flip($names)));
-			foreach ($held === [] ? [] : $names as $alias) {
-				$values[$alias] ??= ['name' => $alias, 'value' => ($values[$name] ?? $held[0])['value']];
+			$held = $values[$name] ?? array_values(array_intersect_key($values, array_flip($names)))[0] ?? NULL;
+			foreach ($held === NULL ? [] : $names as $alias) {
+				$values[$alias] ??= ['name' => $alias, 'value' => $held['value']];
 			}
 		}
 		$sets[$id] = ['id' => $id, 'values' => array_values($values)];

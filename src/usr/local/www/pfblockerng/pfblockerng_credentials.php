@@ -61,13 +61,17 @@ if ($_POST && isset($_POST['save'])) {
 $sets = pfb_credential_sets();
 $uses = pfb_credential_set_uses();
 $catalog = pfb_catalog_credentials();
-if ($editing && $posted === NULL && $loaded !== '' && !isset($sets[$loaded]) && (isset($catalog[$loaded]) || isset($uses[$loaded]))) {
-	$loaded = '';	// a provider of the catalog, or a set that a feed names, as one synced from another firewall: a new set of that name
-}
 if ($editing && $posted === NULL && $loaded !== '' && !isset($sets[$loaded])) {
-	$input_errors[] = gettext('The credential set does not exist.');
-	$editing = FALSE;
+	if (isset($catalog[$loaded]) || isset($uses[$loaded])) {
+		$loaded = '';	// a provider of the catalog, or a set that a feed names, as one synced from another firewall: a new set of that name
+	} else {
+		$input_errors[] = gettext('The credential set does not exist.');
+		$editing = FALSE;
+	}
 }
+// A catalog set's provider: its name, and the page to register on
+$provider = static fn(string $id): string => htmlspecialchars(pfb_catalog_text($catalog[$id]['label'], $id)) . (isset($catalog[$id]['register'])
+	? ' <a target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars($catalog[$id]['register']) . '">' . gettext('Register') . '</a>' : '');
 
 $pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('Feeds'), gettext('Credentials'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_feeds.php', $editing ? PFB_CREDENTIALS_PAGE : '@self');
@@ -113,14 +117,7 @@ if (!$editing) {
 ?>
 				<tr>
 					<td>
-						<?=isset($catalog[$id]) ? htmlspecialchars(pfb_catalog_text($catalog[$id]['label'], $id)) . ' ' : ''?><code><?=htmlspecialchars($id)?></code>
-<?php
-		if (isset($catalog[$id]['register'])) {
-?>
-						<a target="_blank" rel="noopener noreferrer" href="<?=htmlspecialchars($catalog[$id]['register'])?>"><?=gettext('Register')?></a>
-<?php
-		}
-?>
+						<code><?=htmlspecialchars($id)?></code> <?=isset($catalog[$id]) ? $provider($id) : ''?>
 					</td>
 					<td><?=implode('<br />', $fields)?></td>
 					<td><?=implode('<br />', array_map('htmlspecialchars', $uses[$id] ?? array())) ?: gettext('No feed')?></td>
@@ -143,9 +140,6 @@ if (!$editing) {
 					</td>
 				</tr>
 <?php
-	}
-	if (!$sets && !$catalog) {
-		print('<tr><td colspan="4">' . gettext('No credential set.') . '</td></tr>');
 	}
 ?>
 			</tbody>
@@ -173,7 +167,7 @@ if (!$editing) {
 // The rows: as posted after an error, else the set's fields. A value is never rendered, only whether one is stored, unless the catalog
 // says the field is no secret, such as a user name
 $stored = $sets[$loaded] ?? array();
-$id = $posted['id'] ?? ($request_id !== '' ? $request_id : $loaded);
+$id = $request_id;
 $fields = pfb_credential_set_fields($id, $stored);
 $names = array();
 if ($posted !== NULL) {
@@ -193,8 +187,7 @@ $form->addGlobal(new Form_Input('loaded', 'loaded', 'hidden', $loaded));
 
 $section = new Form_Section('Credential Set', 'credentialset');
 if (isset($catalog[$id])) {
-	$section->addInput(new Form_StaticText(gettext('Provider'), htmlspecialchars(pfb_catalog_text($catalog[$id]['label'], $id)) . (isset($catalog[$id]['register'])
-		? ' <a target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars($catalog[$id]['register']) . '">' . gettext('Register') . '</a>' : '')));
+	$section->addInput(new Form_StaticText(gettext('Provider'), $provider($id)));
 }
 $name_input = new Form_Input('id', '*' . gettext('Name'), 'text', $id, array('maxlength' => '64'));
 if ($loaded !== '' || isset($catalog[$id])) {
@@ -210,7 +203,7 @@ foreach ($names as $i => $name) {
 	$open = ($field['secret'] ?? TRUE) === FALSE;
 	$label = $i === 0 ? gettext('Fields') : '';
 	if ($field !== NULL) {
-		$label = htmlspecialchars(pfb_catalog_text($field['label'], $name));
+		$label = pfb_catalog_text($field['label'], $name);	// Form_Group escapes it
 	} elseif (isset($catalog[$id], $stored[$name])) {
 		$label = gettext('Not used by the provider\'s feeds');
 	}

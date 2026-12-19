@@ -125,11 +125,11 @@ function step2_submitphpaction() {
 }
 
 // issue #3539: the DNSBL rows the wizard installs for one catalog group -- feeds that need
-// registration and discontinued feeds are left out.
+// registration or credentials (issue #4983) and discontinued feeds are left out.
 function pfb_wizard_group_rows(array $info): array {
 	$rows = array();
 	foreach (($info['feeds'] ?? array()) as $row) {
-		if (isset($row['register']) || (isset($row['status']) && $row['status'] == 'discontinued')) {
+		if (isset($row['register']) || isset($row['credential']) || (isset($row['status']) && $row['status'] == 'discontinued')) {
 			continue;
 		}
 		$rows[] = array('format' => 'auto', 'state' => 'Enabled', 'url' => $row['url'], 'header' => $row['header']);

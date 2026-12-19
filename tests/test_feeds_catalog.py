@@ -244,6 +244,10 @@ def _feeds(catalog: dict[str, Any]) -> Iterator[dict[str, Any]]:
                     yield from feed.get("alternate", [])
 
 
+# The fields that may be no secret: the Credentials page shows their stored values.
+_SHOWN_FIELDS = frozenset({"username"})
+
+
 def catalog_credential_faults(catalog: dict[str, Any], texts: dict[str, dict[str, str]]) -> list[str]:
     """Why the catalog's credential sets and the feeds that use them cannot ship (issue #4983); none when they can.
 
@@ -267,6 +271,11 @@ def catalog_credential_faults(catalog: dict[str, Any], texts: dict[str, dict[str
         if not provider["fields"]:
             faults.append(f"{set_id}: no field")
         text(set_id, provider.get("label"))
+        if not re.match(r"(https://|mailto:)", provider.get("register", "")):
+            faults.append(f"{set_id}: has no https:// or mailto: registration page")
+        listed = [spec.get("was", []) for spec in provider["fields"].values()]
+        if not all(isinstance(was, list) for was in listed):
+            faults.append(f"{set_id}: 'was' must be a list of old field IDs")
         ids = [name for field, spec in provider["fields"].items() for name in (field, *spec.get("was", []))]
         faults += [f"{set_id}: the field ID {name} is used twice" for name, n in Counter(ids).items() if n > 1]
         faults += [f"{set_id}: {name} is not a field ID" for name in ids if not re.fullmatch(r"[A-Za-z0-9_]+", name)]
@@ -274,6 +283,8 @@ def catalog_credential_faults(catalog: dict[str, Any], texts: dict[str, dict[str
             text(f"{set_id}.{field}", spec.get("label"))
             if not isinstance(spec.get("secret"), bool):
                 faults.append(f"{set_id}.{field}: does not say whether it is secret")
+            elif not spec["secret"] and field not in _SHOWN_FIELDS:
+                faults.append(f"{set_id}.{field}: is no secret, so its value is shown on the page")
 
     for feed in _feeds(catalog):
         name, url = feed["header"], feed["url"]
@@ -289,6 +300,10 @@ def catalog_credential_faults(catalog: dict[str, Any], texts: dict[str, dict[str
             unknown = used - sets[feed["credential"]]["fields"].keys()
             if unknown or not used:
                 faults.append(f"{name}: uses {sorted(unknown) or 'no field'} of {feed['credential']}")
+            if len(feed.get("basic", ["user", "password"])) != 2:
+                faults.append(f"{name}: basic must name a user and a password field")
+            if "register" in feed:
+                faults.append(f"{name}: registers where its set does, not on a page of its own")
             if not re.match(r"https://[^/{}@]+/", url):
                 faults.append(f"{name}: sends credentials to {url}, not over HTTPS to a fixed host")
 
@@ -338,7 +353,13 @@ def _qfeeds(catalog: dict[str, Any]) -> dict[str, Any]:
         (lambda c, t: t["en"].pop("credentials.qfeeds.label"), "has no English text"),
         (lambda c, t: t.update(xx={"credentials.gone.label": "x"}), "is no text of the catalog"),
         (lambda c, t: c["credentials"]["qfeeds"]["fields"]["api_token"].update(was=["api_token"]), "used twice"),
+        (lambda c, t: c["credentials"]["qfeeds"]["fields"]["api_token"].update(was="key"), "must be a list"),
         (lambda c, t: c["credentials"]["qfeeds"]["fields"]["api_token"].pop("secret"), "whether it is secret"),
+        (lambda c, t: c["credentials"]["qfeeds"]["fields"]["api_token"].update(secret=False), "shown on the page"),
+        (lambda c, t: c["credentials"]["qfeeds"].update(register="javascript:x"), "registration page"),
+        (lambda c, t: c["credentials"]["qfeeds"].pop("register"), "registration page"),
+        (lambda c, t: _qfeeds(c).update(register="https://tip.qfeeds.com/"), "registers where its set does"),
+        (lambda c, t: _qfeeds(c).update(basic=["api_token"]), "a user and a password field"),
         (lambda c, t: c["credentials"].pop("qfeeds"), "is not in the catalog"),
         (lambda c, t: _qfeeds(c).pop("credential"), "without a credential set"),
         (lambda c, t: _qfeeds(c).update(url="https://api.qfeeds.com/api?k={api_key}"), "uses ['api_key'] of qfeeds"),
