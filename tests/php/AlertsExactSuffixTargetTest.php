@@ -316,4 +316,30 @@ final class AlertsExactSuffixTargetTest extends TestCase
 		$not = $exclude ? 'Not excluded' : 'Not whitelisted';
 		$this->assertStringContainsString("{$not}, not a usable name: [ {$long} ].", $run['message']);
 	}
+
+	/**
+	 * Given  a domain whose CNAME chain, as drill prints it, passes through one-label targets holding a fullwidth '<', '&',
+	 *        '"', '#' or '=' (each maps to that ASCII character in punycode conversion), then a valid target
+	 * When   the domain is whitelisted (either form) or excluded
+	 * Then   none of them is written; the page and the log name each one only in its escaped form, as not a usable name,
+	 *        never as the ASCII text it maps to; the valid target is written
+	 */
+	#[DataProvider('dialogChoices')]
+	public function testAFullwidthPunctuationTargetIsNamedOnlyEscaped(bool $exclude, bool $wildcard): void
+	{
+		$codes = ['<' => '156', '&' => '134', '"' => '130', '#' => '131', '=' => '157'];
+		$targets = array_map(static fn (string $code): string => "a\\239\\188\\{$code}b", $codes);
+		$run = $this->post('x.example.com', $exclude, $wildcard,
+			array_merge(array_map(static fn (string $target): string => "{$target}.", array_values($targets)), ['cdn.example.net.']),
+			PfbToggle::On);
+
+		$named = $exclude ? ['x.example.com'] : ($wildcard ? ['.x.example.com'] : ['x.example.com', 'www.x.example.com']);
+		$this->assertSame(array_merge($named, ['cdn.example.net # CNAME for (x.example.com)']), $run['stored']);
+		$not = $exclude ? 'Not excluded' : 'Not whitelisted';
+		$this->assertStringContainsString("{$not}, not a usable name: [ " . implode(' | ', $targets) . ' ].', $run['message']);
+		foreach (array_keys($codes) as $char) {
+			$this->assertStringNotContainsString("a{$char}b", $run['message'], $char);
+			$this->assertStringNotContainsString("a{$char}b", $run['log'], $char);
+		}
+	}
 }

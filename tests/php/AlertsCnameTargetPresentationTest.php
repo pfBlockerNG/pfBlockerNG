@@ -12,6 +12,8 @@ use PHPUnit\Framework\TestCase;
  * (pfb_alerts_cname_target()): the escapes of each label decode to its bytes, and a Unicode name is given in the punycode
  * form the whitelist and the TLD Exclusion list hold once read. A target that is not a usable name has no name; the page
  * and the log show every target only in an escaped form made of ASCII letters, digits, '_', '-', '.' and '\DDD'.
+ * A fullwidth character the punycode conversion maps to ASCII punctuation ('<', '&', '"', '#', '=') leaves no usable name, so
+ * such a target is only ever shown escaped, whatever the Public Suffix List says or whether it can be read.
  */
 #[CoversFunction('pfb_alerts_cname_target')]
 final class AlertsCnameTargetPresentationTest extends TestCase
@@ -35,6 +37,16 @@ final class AlertsCnameTargetPresentationTest extends TestCase
 			'a decimal escape above 255'            => ['a\256.example', NULL, 'a\092256.example'],
 			'a decimal escape short of 3 digits'    => ['a\12.example', NULL, 'a\09212.example'],
 			'a backslash at the end'                => ['example\\', NULL, 'example\092'],
+			'fullwidth < in one label'              => ['a\239\188\156b', NULL, 'a\239\188\156b'],
+			'fullwidth < in a longer name'          => ['a\239\188\156b.example', NULL, 'a\239\188\156b.example'],
+			'fullwidth & in one label'              => ['a\239\188\134b', NULL, 'a\239\188\134b'],
+			'fullwidth & in a longer name'          => ['a\239\188\134b.example', NULL, 'a\239\188\134b.example'],
+			'fullwidth " in one label'              => ['a\239\188\130b', NULL, 'a\239\188\130b'],
+			'fullwidth " in a longer name'          => ['a\239\188\130b.example', NULL, 'a\239\188\130b.example'],
+			'fullwidth # in one label'              => ['a\239\188\131b', NULL, 'a\239\188\131b'],
+			'fullwidth # in a longer name'          => ['a\239\188\131b.example', NULL, 'a\239\188\131b.example'],
+			'fullwidth = in one label'              => ['a\239\188\157b', NULL, 'a\239\188\157b'],
+			'fullwidth = in a longer name'          => ['a\239\188\157b.example', NULL, 'a\239\188\157b.example'],
 		];
 	}
 
