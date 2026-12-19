@@ -114,7 +114,7 @@ type RegexFeedLoad struct {
 // than regexrules.REGEX_FEED_WARN_INSTS instructions, in the order the build first compiles a rule of it (an unnamed feed
 // is "DNSBL"). Every one of those rules is still served; the caller warns of the cost.
 func HeavyRegexFeeds(set dnsbl.Set, regexCap bool) []RegexFeedLoad {
-	capped, _ := capRegexFeeds(set)
+	capped, _ := capRegexFeeds(set, regexCap)
 	return heavyRegexFeeds(capped, regexCap)
 }
 

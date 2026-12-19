@@ -48,6 +48,7 @@ type Config struct {
 	DNSBLIP          bool
 	ParseMode        feedparse.ParseMode  // the Feed Line Parsing mode (issue #4272)
 	ICANN            *feedparse.ICANNTLDs // the TLDs an Adblock feed's hostnames need; nil keeps none
+	RegexCap         bool                 // dns.regexCap: the decider serves no regex rule over 200 characters
 }
 
 // Feed is one feed as the caller resolved it from the settings.
@@ -757,6 +758,11 @@ func (s *Stage) parseSettings(f Feed) string {
 		if f.Permit {
 			return fmt.Sprintf("%+v permit", s.dnsblConfig(f))
 		}
+		// The length cap decides which rules count toward the instruction ceiling: a change of it parses the download
+		// again. Off, the term is unchanged, so a deny feed's recorded source still matches.
+		if s.Config.RegexCap {
+			return fmt.Sprintf("%+v regexCap", s.dnsblConfig(f))
+		}
 		return fmt.Sprintf("%+v", s.dnsblConfig(f))
 	}
 	return fmt.Sprintf("%+v", s.ipConfig(f))
@@ -888,7 +894,7 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 	cfg.ABPFeed = abp
 	// The rows are written only when the parse yields one: rows the run does not publish are never in its folder.
 	rows := &lazyFile{path: feedPath(feed, ".parsed.ndjson")}
-	regex := &regexRowCount{w: rows, measure: !f.Permit}
+	regex := &regexRowCount{w: rows, measure: !f.Permit, capped: s.Config.RegexCap}
 	parsed, err := feedparse.ParseDNSBLFeed(input, cfg, regex, sink)
 	if errors.Join(err, rows.Close()) != nil {
 		return failedFeed(f.ID, "parse", "dnsbl_parse_failed")
@@ -963,6 +969,8 @@ type regexRowCount struct {
 	// measure is off for a permit feed, whose rules the decider never compiles. Past REGEX_FEED_MAX_RULES no rule is
 	// measured either: the count refuses the download, and measuring costs a parse.
 	measure bool
+	// capped is the opt-in length cap: a rule over it is not served, so it adds no instructions.
+	capped bool
 }
 
 // measureRegex is regexrules.Measure; a test counts its calls.
@@ -997,7 +1005,7 @@ func (c *regexRowCount) count(line []byte) {
 		if !c.measure || c.n > regexrules.REGEX_FEED_MAX_RULES {
 			return
 		}
-		if p, err := measureRegex(pattern, false); err == nil {
+		if p, err := measureRegex(pattern, c.capped); err == nil {
 			c.insts += p.Insts
 		}
 	}

@@ -348,6 +348,10 @@ func classChar(s string, j int) (rune, int, bool) {
 		} else if end <= len(s) {
 			digits = s[k:end]
 		}
+		// RE2 reads hex digits only: a sign, which ParseInt takes, makes the escape invalid, so it is no endpoint
+		if strings.TrimLeft(digits, "0123456789abcdefABCDEF") != "" {
+			return 0, k, false
+		}
 		v, err := strconv.ParseInt(digits, 16, 32)
 		if err != nil || v < 0 || v > unicode.MaxRune {
 			return 0, k, false
