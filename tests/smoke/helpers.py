@@ -347,10 +347,7 @@ class IpCase:
 
 
 class SafeSearchEntry(NamedTuple):
-    """One SafeSearch CNAME redirect: ``domain`` answers as a CNAME to ``target``, which the resolver chases.
-
-    A CNAME row Core publishes carries no baked fallback address (owner, 2026-11-29), so an entry has none.
-    """
+    """One SafeSearch CNAME redirect: ``domain`` answers as a CNAME to ``target``, which the resolver chases."""
 
     domain: str
     target: str
@@ -1024,16 +1021,10 @@ def await_pfb_dns_settings(vm: SmokeVM, *, timeout: float = 60.0) -> None:
         time.sleep(0.5)
 
 
-# pfb_unbound.py loads SafeSearch redirect entries from this chroot-relative CSV
-# (5-col format: domain,cname,target,baked_v4,baked_v6; see inject_safesearch_cname_entries).
-UNBOUND_PY_SS_FILE = "/var/unbound/pfb_py_ss.txt"
-
 # SafeSearch test IPs — each is DISTINCT from the stub sentinel (STUB_DNS_A /
-# STUB_DNS_AAAA) so a test can tell "chase reached the target" from "sentinel default",
-# and from each other so a test can tell "#1 chase result" from "#2 baked fallback".
-SS_TARGET_A = "198.51.100.10"  # RFC 5737 TEST-NET-2: the CNAME chase target address (#1)
-SS_TARGET_AAAA = "2001:db8:5350::10"  # RFC 3849: the CNAME chase target address (#1)
-SS_BAKED_A = "203.0.113.20"  # RFC 5737 TEST-NET-3 (≠ STUB_DNS_A .99): baked fallback (#2)
+# STUB_DNS_AAAA) so a test can tell "chase reached the target" from "sentinel default".
+SS_TARGET_A = "198.51.100.10"  # RFC 5737 TEST-NET-2: the CNAME chase target address
+SS_TARGET_AAAA = "2001:db8:5350::10"  # RFC 3849: the CNAME chase target address
 
 
 # --------------------------------------------------------------------------- #
@@ -2695,8 +2686,7 @@ def inject_safesearch_cname_entries(
     from the package's lists (``dnsbl.SafeSearchTable``) while SafeSearch is on. Each entry becomes a
     ``local-data: "<domain> CNAME <target>"`` line appended to :data:`SS_SOURCE` (saved first, put back by
     :func:`restore_safesearch_source`), SafeSearch is turned on, and a DNSBL Force Reload publishes the table; it
-    returns once pfB-DNS swapped it in. A CNAME row Core publishes carries no baked fallback address (owner,
-    2026-11-23: pfB-DNS is to resolve it), so an entry's ``baked_v4``/``baked_v6`` cannot reach the module this way.
+    returns once pfB-DNS swapped it in.
     """
     lines = "".join(f'local-data: "{e.domain} CNAME {e.target}"\n' for e in entries)
     saved = vm.ssh(f"test -e {SS_SOURCE_SAVED} || cp -p {SS_SOURCE} {SS_SOURCE_SAVED}", timeout=60)

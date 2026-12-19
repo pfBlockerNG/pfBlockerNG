@@ -319,8 +319,9 @@ func chaseId() uint16 {
 // The module planted orig -> CNAME -> target and expects Unbound's iterator to chase the target, then runs its
 // post-resolution pass on the combined answer. Unbound will not chase a CNAME a module hands it, so this plays the
 // iterator: ask Unbound for the target as the same client, give the module the planted CNAME plus the target's answer
-// records, and run that pass once. A chase that finds nothing leaves the CNAME alone in the message, which is what makes
-// the module answer with its baked address. The chase carries the client's CD bit and EDNS options. A chase over
+// records, and run that pass once. The rcode is the target's, never the redirected name's own: an error one (no reply is a
+// SERVFAIL) is the bare reply, and a reply without an address carries the target's authority section, whose SOA is what a
+// client caches a negative answer by (issue #4688). The chase carries the client's CD bit and EDNS options. A chase over
 // MAX_DNS_MESSAGE bytes is never forwarded: the state is MODULE_ERROR, a SERVFAIL. Returns the module's state.
 //
 // A failure Python raises through resolve's `except Exception` (an unreadable target, a chase that cannot be encoded,
@@ -355,16 +356,27 @@ func (f *Frontend) chaseCname(query *dnswire.Message, qstate *moduleQstate, fwd 
 		}
 		return MODULE_ERROR
 	}
-	var answers []dnswire.RR
+	answers, rcode := []dnswire.RR{cname}, RCODE_SERVFAIL
+	var authority []dnswire.RR
 	if reply := fwd(wire); reply != nil {
 		message, err := dnswire.Parse(reply) // an unparseable reply is a SERVFAIL, as above
 		if err != nil {
 			logErr(err.Error())
 			return MODULE_ERROR
 		}
-		answers = message.Answers
+		if rcode = message.Rcode(); rcode == RCODE_NOERROR || rcode == RCODE_NXDOMAIN {
+			answers, authority = append(answers, message.Answers...), message.Authority
+		}
 	}
-	qstate.returnMsg = newDnsMsg(planted.qinfo, planted.rep.flags, slices.Concat([]dnswire.RR{cname}, answers), nil, nil)
+	flags := planted.rep.flags
+	if rcode == RCODE_NXDOMAIN { // it stays in the reply flags, as in Resolve
+		flags, rcode = flags|RCODE_NXDOMAIN, RCODE_NOERROR
+	}
+	qstate.returnRcode = rcode
+	qstate.returnMsg = newDnsMsg(planted.qinfo, flags, answers, nil, nil)
+	if !ssAnswerHasAddress(qstate) {
+		qstate.returnMsg = newDnsMsg(planted.qinfo, flags, answers, authority, nil)
+	}
 	// A module that asks for yet another restart is not obeyed: the chased answer is final, so that is a SERVFAIL.
 	return f.operate(qstate, MODULE_EVENT_MODDONE)
 }

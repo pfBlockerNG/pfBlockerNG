@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"maps"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 
@@ -284,19 +283,4 @@ func (f *Frontend) DNSBL() *DNSBLStatus {
 	s := m.snapshot.Load()
 	return &DNSBLStatus{Entries: s.counts, Regex: s.regexCount, Rejects: rejectRows(s.rejects), Ledger: m.pfbPyStatusEntries(),
 		SnapshotServed: m.snapshotServed.Load()}
-}
-
-// SafeSearchTargets is the CNAME targets of the SafeSearch table served, each once.
-func (f *Frontend) SafeSearchTargets() []string {
-	if f.module == nil {
-		return nil
-	}
-	var targets []string
-	for _, e := range f.module.snapshot.Load().safeSearchDB {
-		if e.a == "cname" && e.aaaa != "" {
-			targets = append(targets, e.aaaa)
-		}
-	}
-	slices.Sort(targets)
-	return slices.Compact(targets)
 }

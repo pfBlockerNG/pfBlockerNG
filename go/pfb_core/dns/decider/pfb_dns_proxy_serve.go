@@ -21,8 +21,6 @@ type Options struct {
 	// DNS and Policy are Core's dns and policy/dnsbl projections; Unlocks the temporary unlocks and locks Core holds.
 	DNS, Policy map[string]any
 	Unlocks     []dnsbl.Unlock
-	// SafeSearchAddrs is the last good addresses of a SafeSearch target, "" for none (#4388); nil: the table's own. A query asks it.
-	SafeSearchAddrs func(target string) (v4, v6 string)
 	// Logf is where the module says which snapshot it serves (Core's log); nil: nowhere.
 	Logf func(format string, args ...any)
 	// Rows also gets each row of dnsbl.log and dns_reply.log, its line and its columns, which it may keep; it must not wait, as a

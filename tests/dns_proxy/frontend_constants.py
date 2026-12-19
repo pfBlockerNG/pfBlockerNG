@@ -26,19 +26,15 @@ python_control_legacy = true
 row1 = noaaaa.example,0
 """
 
-# pfb_py_ss.txt as pfb_ss_csv_rows() writes a CNAME redirect: domain,cname,target,baked_v4,baked_v6. The baked
-# addresses differ from every address the fake authoritative serves, so an answer shows whether the CNAME target
-# was chased or the module's baked fallback ran.
-SAFESEARCH_CSV = """duck.example,cname,safe.duck.example,198.51.100.7,2001:db8::7
-www.duck.example,cname,safe.duck.example,198.51.100.7,2001:db8::7
-nodata.example,cname,nodata-target.example,198.51.100.8,2001:db8::8
-nx.example,cname,nx-target.example,198.51.100.10,2001:db8::10
-servfail.example,cname,servfail-target.example,198.51.100.11,2001:db8::11
-silent.example,cname,silent-target.example,198.51.100.12,2001:db8::12
-nobaked.example,cname,nodata-target.example,,
-trap.example,cname,blocked.example,198.51.100.9,2001:db8::9
-big.example,cname,big-target.example,198.51.100.13,2001:db8::13
-"""
+# The SafeSearch CNAME redirects: domain,cname,target.
+SAFESEARCH_CSV = """duck.example,cname,safe.duck.example
+www.duck.example,cname,safe.duck.example
+big.example,cname,big-target.example
+""" + "".join(
+    f"{case}-{transport}.example,cname,{case}-{transport}-target.example\n"
+    for case in ("nodata", "nxdomain", "servfail")
+    for transport in ("udp", "tcp")
+)
 
 # Group Policy bypass: a client on [GP_Bypass_List] is never DNSBL-blocked.
 BYPASSED_CLIENT = "127.0.0.5"

@@ -224,7 +224,7 @@ func TestLoadSafeSearchDbParsesThreeAndFiveColumnRows(t *testing.T) {
 
 	want := map[string]safeSearchEntry{
 		"forcesafe.com": {a: "1.2.3.4", aaaa: "::1"},
-		"cname.com":     {a: "cname", aaaa: "target.com", v4: "5.6.7.8", v6: "::2"},
+		"cname.com":     {a: "cname", aaaa: "target.com"},
 	}
 	if !reflect.DeepEqual(db, want) {
 		t.Errorf("safeSearchDB = %v, want %v", db, want)
@@ -964,7 +964,7 @@ func TestOperateSafeSearchRewrites(t *testing.T) {
 }
 
 func TestOperateSafeSearchCnameEntryIsRedirectedAfterResolution(t *testing.T) {
-	m := opSafeSearchOperate(t, map[string]safeSearchEntry{"cname.com": {a: "cname", aaaa: "target.com", v4: "5.6.7.8", v6: "::2"}})
+	m := opSafeSearchOperate(t, map[string]safeSearchEntry{"cname.com": {a: "cname", aaaa: "target.com"}})
 	q := opQstate("cname.com.", RR_TYPE_A, "192.0.2.1")
 	// The pre-resolution pass leaves a CNAME entry to the post-resolution one (issue #149 / unbound #976).
 	opWantState(t, "NEW", opOperate(m, MODULE_EVENT_NEW, q), MODULE_WAIT_MODULE)
@@ -974,7 +974,7 @@ func TestOperateSafeSearchCnameEntryIsRedirectedAfterResolution(t *testing.T) {
 	// The post-resolution pass plants the CNAME referral and asks for the restart that has the iterator chase it
 	// (safesearch_cname_redirect, tested in pfb_unbound_safesearch_cname_test.go).
 	opWantState(t, "MODDONE", opOperate(m, MODULE_EVENT_MODDONE, q), MODULE_RESTART_NEXT)
-	opSections(t, "MODDONE", q, []string{"cname.com. 3600 IN CNAME target.com"}, nil)
+	opSections(t, "MODDONE", q, []string{"cname.com. 300 IN CNAME target.com"}, nil)
 }
 
 func TestOperateSafeSearchMemoIsReusedAndGenerationGated(t *testing.T) {

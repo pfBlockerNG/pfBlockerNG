@@ -147,7 +147,7 @@ func mwSnapshot(tag int) *snapshot {
 	s.feedGroupIndexDB[tag] = feedGroup{feed: fmt.Sprint("feed", tag), group: fmt.Sprint("group", tag)}
 	s.regexDB.set("r", &regexEntry{band: PRIO_FEED_BLOCK})
 	s.noAAAADB["v6.example"] = true
-	s.safeSearchDB["search.example"] = safeSearchEntry{a: fmt.Sprint(tag), aaaa: "", v4: "192.0.2.1"}
+	s.safeSearchDB["search.example"] = safeSearchEntry{a: fmt.Sprint(tag), aaaa: "192.0.2.1"}
 	s.gpListDB["192.0.2.7"] = 0
 	s.gpNetDB = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
 	s.settings = &pfbSettings{decisiondbMax: int64(tag)}

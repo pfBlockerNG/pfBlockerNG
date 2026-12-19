@@ -22,8 +22,6 @@ type Paths struct {
 	StatsDir  string // the folder of the DNS statistics databases the decider counts into (Core's database folder)
 	LogDir    string // where the decider writes dnsbl.log and dns_reply.log, unless RowsOnly
 	MaxmindDB string // the GeoIP country database DNS Reply Logging reads; "" = none
-	// SafeSearch keeps the last good addresses of the SafeSearch targets (#4388); "" = none are kept across a restart
-	SafeSearch string
 }
 
 // Config is what pfB-DNS serves, as Core derives it from its settings and the platform's data (pfb_dns_config.go in Core);
@@ -94,8 +92,6 @@ type Gateway struct {
 	seams    seams // a test's
 	timer    func(d time.Duration) (<-chan time.Time, func() bool)
 
-	safeSearch *safeSearch
-
 	mu     sync.Mutex
 	want   *Config
 	gen    uint64             // counts Apply and Stop: a boot whose gen is not the latest is stale
@@ -132,7 +128,7 @@ func NewGateway(paths Paths, source func() decider.Options, settings func() (dns
 func newGatewayWith(paths Paths, source func() decider.Options, settings func() (dns, policy map[string]any), booted func(decider.Options), binder Binder, notify func(string),
 	logf func(format string, args ...any), s seams) *Gateway {
 	g := &Gateway{paths: paths, source: source, settings: settings, booted: booted, binder: binder, notify: notify, logf: logf, seams: s,
-		safeSearch: newSafeSearch(paths.SafeSearch, logf), timer: s.bootTimer, kick: make(chan struct{}, 1), done: make(chan struct{})}
+		timer: s.bootTimer, kick: make(chan struct{}, 1), done: make(chan struct{})}
 	if g.timer == nil {
 		g.timer = wallTimer
 	}
@@ -411,9 +407,6 @@ func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struc
 	cfg.upstream, cfg.standalone = c.Unbound, c.Unbound == ""
 	cfg.acl, cfg.statsDir, cfg.logDir, cfg.maxmindDB = &g.acl, g.paths.StatsDir, g.paths.LogDir, g.paths.MaxmindDB
 	cfg.source, cfg.interrupt, cfg.seams = opts, interrupt, g.seams
-	if g.safeSearch != nil { // nil: a test's bare Gateway, which serves its snapshot's own addresses
-		cfg.safeSearch, cfg.source.SafeSearchAddrs = g.safeSearch, g.safeSearch.lookup
-	}
 	fwd := c.Forward
 	cfg.forward, cfg.notify, cfg.binder, cfg.ready = &fwd, g.notify, g.binder, g.hold
 	return cfg
@@ -449,7 +442,6 @@ func (g *Gateway) Reload(unlocks []dnsbl.Unlock) bool {
 	defer g.overlay.Unlock()
 	if d := g.decider(); d != nil {
 		_ = d.Reload(unlocks)
-		g.safeSearch.wake()
 		return true
 	}
 	return false

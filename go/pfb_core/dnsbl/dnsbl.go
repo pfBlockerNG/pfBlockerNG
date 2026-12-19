@@ -8,7 +8,7 @@
 //	                   entries); one member row per other body. Metadata: the per-group entry counts.
 //	dnsbl/feed-<name>  plain text: the feed's rows, each a domain or an ABP rule, as a .raw file holds them.
 //	dnsbl/top1m        plain text: the TOP1M whitelist, one domain per line.
-//	dnsbl/safesearch   JSON Lines: {"host", "a", "aaaa", "v4", "v6"}, v4 and v6 only on a CNAME row.
+//	dnsbl/safesearch   JSON Lines: {"host", "a", "aaaa"}; a CNAME row holds "cname" and its target.
 //	dnsbl/psl          JSON Lines: {"section": "icann" or "private", "rule"}.
 //
 // The store keeps only a body's current generation and its applied baseline, so a body can move on between a client's
@@ -58,13 +58,11 @@ type Feed struct {
 	Rows       []string // domains and ABP rules, in any order; Publish filters and sorts them in place
 }
 
-// SafeSearch is one row of the SafeSearch table: an A and AAAA rewrite, or a CNAME redirect with its baked addresses.
+// SafeSearch is one row of the SafeSearch table: an A and AAAA rewrite, or a CNAME redirect ("cname" and its target).
 type SafeSearch struct {
 	Host string `json:"host"`
 	A    string `json:"a"`
 	AAAA string `json:"aaaa"`
-	V4   string `json:"v4,omitempty"`
-	V6   string `json:"v6,omitempty"`
 }
 
 // Set is everything Publish writes. A nil SafeSearch or PSL publishes no body for it.

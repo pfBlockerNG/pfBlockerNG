@@ -145,7 +145,7 @@ def _core_input(gateway_binary: Path, module_dir: Path) -> dict[str, str]:
         for feed in manifest["feeds"]
     ]
     table = module_dir / "pfb_py_ss.txt"
-    columns = ("host", "a", "aaaa", "v4", "v6")
+    columns = ("host", "a", "aaaa")
     safesearch = (
         [dict(zip(columns, line.split(","), strict=True)) for line in table.read_text(encoding="utf-8").splitlines()]
         if table.exists()
@@ -543,7 +543,7 @@ def test_safesearch_name_gets_the_planted_cname_and_the_chased_address(
     reply = _udp(gateway.server, "duck.example.", ALLOWED_CLIENT)
     assert _answers(reply) == [
         ("duck.example.", dnswire.TYPE_CNAME, dnswire.encode_name("safe.duck.example.")),
-        ("safe.duck.example.", dnswire.TYPE_A, bytes([192, 0, 2, 88])),  # Unbound's answer, not the baked address
+        ("safe.duck.example.", dnswire.TYPE_A, bytes([192, 0, 2, 88])),
     ]
     logged = unbound.tail.wait_for(f"{ALLOWED_CLIENT} safe.duck.example. A IN", since=mark)  # the chase, as the client
     assert any(f"{ALLOWED_CLIENT} duck.example. A IN" in line for line in logged)

@@ -38,13 +38,13 @@ type safeSearchCase struct {
 	} `json:"old_expect"`
 }
 
-// csvOf writes rows as the decider's SafeSearch CSV (pfb_ss_csv_rows()): a CNAME row with its baked addresses, any other
-// with its A and AAAA.
+// csvOf writes rows as the decider's SafeSearch CSV (pfb_ss_csv_rows()): a CNAME row ends with the two address
+// columns PHP wrote, empty.
 func csvOf(rows []dnsbl.SafeSearch) string {
 	var b strings.Builder
 	for _, r := range rows {
 		if r.A == "cname" {
-			b.WriteString(strings.Join([]string{r.Host, r.A, r.AAAA, r.V4, r.V6}, ",") + "\n")
+			b.WriteString(strings.Join([]string{r.Host, r.A, r.AAAA, "", ""}, ",") + "\n")
 		} else {
 			b.WriteString(strings.Join([]string{r.Host, r.A, r.AAAA}, ",") + "\n")
 		}
@@ -97,11 +97,6 @@ func TestSafeSearchTableMatchesTheParityFixture(t *testing.T) {
 			}
 			if c.Expect.CSV == "" && rows != nil {
 				t.Errorf("rows = %v, want nil: no host publishes no SafeSearch body", rows)
-			}
-			for _, r := range rows {
-				if r.V4 != "" || r.V6 != "" {
-					t.Errorf("row %+v carries a fallback address: Core resolves nothing", r)
-				}
 			}
 		})
 	}

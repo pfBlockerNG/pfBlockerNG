@@ -1,5 +1,5 @@
 // Tests of pfb_unbound.go's SafeSearch CNAME redirect (pfb_unbound.py _ss_answer_has_cname_to, _ss_answer_has_address,
-// _safesearch_baked_fallback, safesearch_cname_redirect) and the call to it in operate()'s MODDONE pass. They mirror
+// safesearch_cname_redirect) and the call to it in operate()'s MODDONE pass. They mirror
 // tests/test_pfb_unbound.py TestSafeSearchAnswerHelpers and TestSafeSearchCnameRedirect; the expectations are the
 // Python source's. Python swaps `convert_other` and the cache builtins; these tests build real CNAME rdata for the
 // first and swap the package's cache calls (recordCache) for the second.
@@ -16,8 +16,8 @@ import (
 const (
 	ssQname      = "duckduckgo.com."
 	ssTargetText = "safe.duckduckgo.com" // the entry's AAAA column: the CNAME target, written without a root dot
-	ssPlanted    = "duckduckgo.com. 3600 IN CNAME safe.duckduckgo.com"
-	ssChasedCN   = "duckduckgo.com. 3600 IN CNAME safe.duckduckgo.com."
+	ssPlanted    = "duckduckgo.com. 300 IN CNAME safe.duckduckgo.com"
+	ssChasedCN   = "duckduckgo.com. 300 IN CNAME safe.duckduckgo.com."
 	ssChasedA    = "safe.duckduckgo.com. 300 IN A 192.0.2.88"
 	ssChasedAAAA = "safe.duckduckgo.com. 300 IN AAAA 2001:db8::88"
 )
@@ -47,9 +47,7 @@ func recordCache(t *testing.T, storeFails bool) *[]cacheCall {
 	return &calls
 }
 
-func ssEntry(v4, v6 string) safeSearchEntry {
-	return safeSearchEntry{a: "cname", aaaa: ssTargetText, v4: v4, v6: v6}
-}
+func ssEntry() safeSearchEntry { return safeSearchEntry{a: "cname", aaaa: ssTargetText} }
 
 // ssModule is a module whose snapshot holds one CNAME SafeSearch entry for duckduckgo.com and, when clients are given,
 // a Group Policy bypass list of them.
@@ -109,22 +107,10 @@ func ssNeedMsg(t *testing.T, what string, q *moduleQstate) {
 	}
 }
 
-// ssWantFinishedAs fails unless the module finished the query with a NOERROR reply stamped insecure whose records are
-// exactly `answer`, and wrote nothing to the log.
-func ssWantFinishedAs(t *testing.T, what string, q *moduleQstate, answer string, flags uint16) {
-	t.Helper()
-	opSections(t, what, q, []string{answer}, nil)
-	ssNeedMsg(t, what, q)
-	if q.returnRcode != RCODE_NOERROR || q.returnMsg.rep.security != secStatusInsecure || q.returnMsg.rep.flags != flags {
-		t.Errorf("%s: (rcode, security, flags) = (%d, %d, %#x), want (NOERROR, insecure %d, %#x)",
-			what, q.returnRcode, q.returnMsg.rep.security, q.returnMsg.rep.flags, secStatusInsecure, flags)
-	}
-}
-
 // --- _ss_answer_has_cname_to and _ss_answer_has_address ---
 
 func TestSsAnswerHasCnameTo(t *testing.T) {
-	cnameTo := func(owner, target string) string { return owner + " 3600 IN CNAME " + target }
+	cnameTo := func(owner, target string) string { return owner + " 300 IN CNAME " + target }
 	withAuthority := newDnsMsg(queryInfo{qnameStr: ssQname, qtype: RR_TYPE_A, qclass: RR_CLASS_IN}, dnswire.QR,
 		[]dnswire.RR{opRR(t, ssChasedA)}, []dnswire.RR{opRR(t, ssChasedCN)}, nil)
 	ns := opRR(t, ssChasedCN) // an NS record's rdata is a name too: the same bytes, typed NS
@@ -194,7 +180,7 @@ func TestSafesearchCnameRedirectPlantsTheReferralAndRestarts(t *testing.T) {
 		{"a genuine CNAME chain is not read as the chased answer", RR_TYPE_A, []string{"duckduckgo.com. 300 IN CNAME other.example.", "other.example. 300 IN A 192.0.2.60"}},
 	} {
 		calls := recordCache(t, false)
-		m := ssModule(t, ssEntry("203.0.113.7", "2001:db8::7"))
+		m := ssModule(t, ssEntry())
 		out := captureLog(t) // after the boot, which logs its missing ini
 		q := ssQstate(t, row.qtype, "192.0.2.1", row.answer...)
 		opWantState(t, row.name, opOperate(m, MODULE_EVENT_MODDONE, q), MODULE_RESTART_NEXT)
@@ -212,79 +198,43 @@ func TestSafesearchCnameRedirectPlantsTheReferralAndRestarts(t *testing.T) {
 	}
 }
 
-func TestSafesearchCnameRedirectAnswersFromTheBakedAddressWhenTheReferralCannotBeStored(t *testing.T) {
+func TestSafesearchCnameRedirectIsAnErrorWhenTheReferralCannotBeStored(t *testing.T) {
 	const failed = "pfb_dns_proxy info: [pfBlockerNG]: SafeSearch: failed to store planted CNAME referral for duckduckgo.com."
-	for _, row := range []struct {
-		name     string
-		qtype    uint16
-		v4, v6   string
-		wantAns  string // "" = the query ends in MODULE_ERROR
-		wantFlag uint16
-	}{
-		{"A with a baked v4", RR_TYPE_A, "203.0.113.7", "2001:db8::7", "duckduckgo.com. 300 IN A 203.0.113.7", dnswire.QR | dnswire.RA},
-		{"AAAA with a baked v6", RR_TYPE_AAAA, "203.0.113.7", "2001:db8::7", "duckduckgo.com. 300 IN AAAA 2001:db8::7", dnswire.QR | dnswire.RA},
-		{"A without baked addresses", RR_TYPE_A, "", "", "", 0},
-		// SafeSearch never resolves unsafely because the other family has an address: it fails closed.
-		{"AAAA with only a baked v4", RR_TYPE_AAAA, "203.0.113.7", "", "", 0},
-		{"A with only a baked v6", RR_TYPE_A, "", "2001:db8::7", "", 0},
-	} {
-		calls := recordCache(t, true)
-		m := ssModule(t, ssEntry(row.v4, row.v6))
-		out := captureLog(t) // after the boot, which logs its missing ini
-		q := ssQstate(t, row.qtype, "192.0.2.1")
-		q.returnRcode = RCODE_NXDOMAIN // a stale rcode: the baked answer is a NOERROR one
-		got := opOperate(m, MODULE_EVENT_MODDONE, q)
-		if row.wantAns == "" {
-			opWantState(t, row.name, got, MODULE_ERROR)
-		} else {
-			opWantState(t, row.name, got, MODULE_FINISHED)
-			ssWantFinishedAs(t, row.name, q, row.wantAns, row.wantFlag)
-		}
-		if q.noCacheStore != 0 {
-			t.Errorf("%s: noCacheStore = %d, want 0: the restart that sets it never happened", row.name, q.noCacheStore)
-		}
-		rep := ssPlantedRep(calls)
-		if rep == nil {
-			t.Errorf("%s: the store was not asked to cache the planted CNAME referral: %+v", row.name, *calls)
-		}
-		ssWantCalls(t, row.name, calls, ssInvalidate(), ssStore(1, rep))
-		if lines := logLines(out); len(lines) != 1 || lines[0] != failed {
-			t.Errorf("%s: log = %q, want the one line %q", row.name, lines, failed)
-		}
+	calls := recordCache(t, true)
+	m := ssModule(t, ssEntry())
+	out := captureLog(t) // after the boot, which logs its missing ini
+	q := ssQstate(t, RR_TYPE_A, "192.0.2.1")
+	opWantState(t, "A", opOperate(m, MODULE_EVENT_MODDONE, q), MODULE_ERROR)
+	if q.noCacheStore != 0 {
+		t.Errorf("noCacheStore = %d, want 0: the restart that sets it never happened", q.noCacheStore)
+	}
+	rep := ssPlantedRep(calls)
+	if rep == nil {
+		t.Errorf("the store was not asked to cache the planted CNAME referral: %+v", *calls)
+	}
+	ssWantCalls(t, "A", calls, ssInvalidate(), ssStore(1, rep))
+	if lines := logLines(out); len(lines) != 1 || lines[0] != failed {
+		t.Errorf("log = %q, want the one line %q", lines, failed)
 	}
 }
 
-// A SafeSearch row is loaded as PHP wrote it, so a target or a baked address that is no record's text reaches the
-// module; set_return_msg then fails and the query ends in MODULE_ERROR, a SERVFAIL, as in Python.
+// A SafeSearch row is loaded as Core wrote it, so a target that is no record's text reaches the module; set_return_msg then
+// fails and the query ends in MODULE_ERROR, a SERVFAIL, as in Python.
 func TestSafesearchCnameRedirectIsAnErrorWhenItsRecordCannotBeBuilt(t *testing.T) {
-	const failed = "pfb_dns_proxy info: [pfBlockerNG]: SafeSearch: failed to store planted CNAME referral for duckduckgo.com."
-	for _, row := range []struct {
-		name       string
-		entry      safeSearchEntry
-		chased     []string // the answer the chase brought back: nil is the first pass
-		storeFails bool
-		wantCalls  int    // cache calls made before the failure
-		wantLog    string // "" = nothing logged
-	}{
-		{"a target with a space", safeSearchEntry{a: "cname", aaaa: "safe duck.example", v4: "203.0.113.7"}, nil, false, 0, ""},
-		{"a target with a label over 63 octets", safeSearchEntry{a: "cname", aaaa: strings.Repeat("a", 64) + ".example", v4: "203.0.113.7"}, nil, false, 0, ""},
-		{"a baked v4 that is no address, after a failed store", ssEntry("not-an-address", ""), nil, true, 2, failed},
-		// The fallback's own MODULE_ERROR: a false return here would let operate go on with the bare chased CNAME.
-		{"a baked v4 that is no address, after a chase without one", ssEntry("not-an-address", ""), []string{ssChasedCN}, false, 0, ""},
+	for name, target := range map[string]string{
+		"a target with a space":                "safe duck.example",
+		"a target with a label over 63 octets": strings.Repeat("a", 64) + ".example",
 	} {
-		calls := recordCache(t, row.storeFails)
-		m := ssModule(t, row.entry)
+		calls := recordCache(t, false)
+		m := ssModule(t, safeSearchEntry{a: "cname", aaaa: target})
 		out := captureLog(t) // after the boot, which logs its missing ini
-		q := ssQstate(t, RR_TYPE_A, "192.0.2.1", row.chased...)
-		opWantState(t, row.name, opOperate(m, MODULE_EVENT_MODDONE, q), MODULE_ERROR)
-		if len(*calls) != row.wantCalls || q.noCacheStore != 0 {
-			t.Errorf("%s: (cache calls, noCacheStore) = (%+v, %d), want %d calls and 0", row.name, *calls, q.noCacheStore, row.wantCalls)
+		q := ssQstate(t, RR_TYPE_A, "192.0.2.1")
+		opWantState(t, name, opOperate(m, MODULE_EVENT_MODDONE, q), MODULE_ERROR)
+		if len(*calls) != 0 || q.noCacheStore != 0 || q.returnMsg != nil {
+			t.Errorf("%s: (cache calls, noCacheStore, returnMsg) = (%+v, %d, %v), want no record built", name, *calls, q.noCacheStore, q.returnMsg)
 		}
-		if row.chased == nil && row.wantCalls == 0 && q.returnMsg != nil {
-			t.Errorf("%s: returnMsg = %v, want none: no record was built", row.name, q.returnMsg)
-		}
-		if lines := logLines(out); (row.wantLog == "" && len(lines) != 0) || (row.wantLog != "" && (len(lines) != 1 || lines[0] != row.wantLog)) {
-			t.Errorf("%s: log = %q, want %q", row.name, lines, row.wantLog)
+		if lines := logLines(out); len(lines) != 0 {
+			t.Errorf("%s: log = %q, want nothing", name, lines)
 		}
 	}
 }
@@ -332,7 +282,7 @@ func TestSafesearchCnameRedirectFinishesTheChasedAnswer(t *testing.T) {
 		if row.bypassed {
 			client, bypassed = "10.0.0.77", []string{"10.0.0.77"}
 		}
-		m := ssModule(t, ssEntry("203.0.113.7", "2001:db8::7"), bypassed...)
+		m := ssModule(t, ssEntry(), bypassed...)
 		out := captureLog(t) // after the boot, which logs its missing ini
 		q := ssQstate(t, row.qtype, client, row.answer...)
 		chased := q.returnMsg
@@ -358,41 +308,26 @@ func TestSafesearchCnameRedirectFinishesTheChasedAnswer(t *testing.T) {
 	}
 }
 
-func TestSafesearchCnameRedirectAnswersFromTheBakedAddressWhenTheChaseFindsNoAddress(t *testing.T) {
-	for _, row := range []struct {
-		name    string
-		qtype   uint16
-		v4, v6  string
-		want    string // "" = the redirect declines and the query finishes with the chased message untouched
-		wantMsg uint16
-	}{
-		{"A", RR_TYPE_A, "203.0.113.7", "2001:db8::7", "duckduckgo.com. 300 IN A 203.0.113.7", dnswire.QR | dnswire.RA},
-		{"AAAA", RR_TYPE_AAAA, "203.0.113.7", "2001:db8::7", "duckduckgo.com. 300 IN AAAA 2001:db8::7", dnswire.QR | dnswire.RA},
-		// Proves the baked branch is real, not an always-answer path.
-		{"A without baked addresses", RR_TYPE_A, "", "", "", 0},
-		{"AAAA with only a baked v4", RR_TYPE_AAAA, "203.0.113.7", "", "", 0},
-	} {
+// Issue #4688: the reply is the target's, which the chase left in the message and the rcode.
+func TestSafesearchCnameRedirectLeavesAChaseWithoutAnAddressAlone(t *testing.T) {
+	for _, qtype := range []uint16{RR_TYPE_A, RR_TYPE_AAAA} {
 		calls := recordCache(t, false)
-		m := ssModule(t, ssEntry(row.v4, row.v6))
-		q := ssQstate(t, row.qtype, "192.0.2.1", ssChasedCN)
+		m := ssModule(t, ssEntry())
+		q := ssQstate(t, qtype, "192.0.2.1", ssChasedCN)
 		chased := q.returnMsg
 		q.returnRcode = RCODE_NXDOMAIN
-		opWantState(t, row.name, opOperate(m, MODULE_EVENT_MODDONE, q), MODULE_FINISHED)
-		if row.want == "" {
-			if q.returnMsg != chased || len(chased.answer) != 1 || q.returnRcode != RCODE_NXDOMAIN || chased.rep.security != secStatusUnchecked {
-				t.Errorf("%s: the declined redirect touched the message: %+v, rcode %d", row.name, q.returnMsg, q.returnRcode)
-			}
-		} else {
-			ssWantFinishedAs(t, row.name, q, row.want, row.wantMsg)
+		opWantState(t, "chased", opOperate(m, MODULE_EVENT_MODDONE, q), MODULE_FINISHED)
+		if q.returnMsg != chased || len(chased.answer) != 1 || q.returnRcode != RCODE_NXDOMAIN || chased.rep.security != secStatusUnchecked {
+			t.Errorf("qtype %d: the redirect touched the message: %+v, rcode %d", qtype, q.returnMsg, q.returnRcode)
 		}
-		ssWantCalls(t, row.name, calls) // the baked answer is never cached either
+		ssWantCalls(t, "chased", calls)
 	}
 }
 
 // --- safesearch_cname_redirect: what it leaves alone ---
 
 func TestSafesearchCnameRedirectLeavesWhatItDoesNotHandle(t *testing.T) {
-	entry := ssEntry("203.0.113.7", "2001:db8::7")
+	entry := ssEntry()
 	m := ssModule(t, entry)
 	snap := m.snapshot.Load()
 	for _, row := range []struct {
@@ -403,7 +338,7 @@ func TestSafesearchCnameRedirectLeavesWhatItDoesNotHandle(t *testing.T) {
 		{"a TXT query", RR_TYPE_TXT, entry},
 		{"an MX query", RR_TYPE_MX, entry},
 		{"an ANY query", RR_TYPE_ANY, entry},
-		{"an entry without a target", RR_TYPE_A, safeSearchEntry{a: "cname", v4: "203.0.113.7", v6: "2001:db8::7"}},
+		{"an entry without a target", RR_TYPE_A, safeSearchEntry{a: "cname"}},
 	} {
 		calls := recordCache(t, false)
 		q := ssQstate(t, row.qtype, "192.0.2.1")
@@ -428,8 +363,8 @@ func TestOperateModdoneLeavesTheReplyOfAnythingButACnameSafeSearchEntry(t *testi
 	}{
 		{"a name with no entry", func(s *pfbSettings) { s.safeSearchDB = true }, nil, "normal.com.", RR_TYPE_A},
 		{"a plain A-rewrite entry", func(s *pfbSettings) { s.safeSearchDB = true }, plain, ssQname, RR_TYPE_A},
-		{"the SafeSearch flag off", nil, func(s *snapshot) { s.safeSearchDB["duckduckgo.com"] = ssEntry("203.0.113.7", "2001:db8::7") }, ssQname, RR_TYPE_A},
-		{"a TXT query for a CNAME entry", func(s *pfbSettings) { s.safeSearchDB = true }, func(s *snapshot) { s.safeSearchDB["duckduckgo.com"] = ssEntry("203.0.113.7", "2001:db8::7") }, ssQname, RR_TYPE_TXT},
+		{"the SafeSearch flag off", nil, func(s *snapshot) { s.safeSearchDB["duckduckgo.com"] = ssEntry() }, ssQname, RR_TYPE_A},
+		{"a TXT query for a CNAME entry", func(s *pfbSettings) { s.safeSearchDB = true }, func(s *snapshot) { s.safeSearchDB["duckduckgo.com"] = ssEntry() }, ssQname, RR_TYPE_TXT},
 	} {
 		calls := recordCache(t, false)
 		m := modMust(t, t.TempDir())
@@ -448,7 +383,7 @@ func TestOperateModdoneLeavesTheReplyOfAnythingButACnameSafeSearchEntry(t *testi
 // --- the owner's snapshot rule: one query, one generation, the CNAME pass included ---
 
 func TestSafesearchCnameRedirectReadsTheQuerysOwnSnapshot(t *testing.T) {
-	entry := ssEntry("203.0.113.7", "2001:db8::7")
+	entry := ssEntry()
 	swap := func(t *testing.T, m *pfbUnbound, bypassed bool) {
 		t.Helper()
 		opInstall(t, m, func(s *pfbSettings) { s.gpListDB = bypassed }, func(s *snapshot) {

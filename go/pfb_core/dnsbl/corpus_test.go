@@ -309,7 +309,7 @@ func rawLines(data []byte) []string {
 	return strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 }
 
-// safeSearchRows is loadSafesearchDb's reading of pfb_py_ss.txt: rows of 3 or 5 fields; another shape is skipped.
+// safeSearchRows is loadSafesearchDb's reading of pfb_py_ss.txt: rows of 3 or 5 fields, the last two of 5 unread; another shape is skipped.
 func safeSearchRows(t *testing.T, data []byte) []dnsbl.SafeSearch {
 	t.Helper()
 	text := strings.ReplaceAll(strings.ReplaceAll(decodeReplace(data), "\r\n", "\n"), "\r", "\n")
@@ -323,10 +323,8 @@ func safeSearchRows(t *testing.T, data []byte) []dnsbl.SafeSearch {
 	rows := []dnsbl.SafeSearch{}
 	for _, r := range records {
 		switch len(r) {
-		case 3:
+		case 3, 5:
 			rows = append(rows, dnsbl.SafeSearch{Host: r[0], A: r[1], AAAA: r[2]})
-		case 5:
-			rows = append(rows, dnsbl.SafeSearch{Host: r[0], A: r[1], AAAA: r[2], V4: r[3], V6: r[4]})
 		}
 	}
 	return rows

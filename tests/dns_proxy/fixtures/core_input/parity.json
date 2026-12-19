@@ -598,17 +598,17 @@
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"VipFeed\",\"group\":\"VipGroup\",\"logFlag\":\"0\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-VipFeed\",\"generation\":\"1\",\"digest\":\"371b3c33fd4fe295272f9ef2bdd44daf\",\"entries\":1}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/safesearch\",\"generation\":\"1\",\"digest\":\"10946290610b7b511e8172f6d5f64b2f\",\"entries\":5}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/safesearch\",\"generation\":\"1\",\"digest\":\"b27390e6df4dcbc813e1f752bb2623f7\",\"entries\":5}"
      ]
     },
     "dnsbl/safesearch": {
      "metadata": {},
      "body": [
-      "{\"host\":\"bi.example\",\"a\":\"cname\",\"aaaa\":\"big-target.example\",\"v4\":\"198.51.100.12\",\"v6\":\"2001:db8::12\"}",
-      "{\"host\":\"big.example\",\"a\":\"cname\",\"aaaa\":\"big-target.example\",\"v4\":\"198.51.100.11\",\"v6\":\"2001:db8::11\"}",
-      "{\"host\":\"duck.example\",\"a\":\"cname\",\"aaaa\":\"safe.duck.example\",\"v4\":\"198.51.100.7\",\"v6\":\"2001:db8::7\"}",
-      "{\"host\":\"fit.example\",\"a\":\"cname\",\"aaaa\":\"fit-target.example\",\"v4\":\"198.51.100.14\",\"v6\":\"2001:db8::14\"}",
-      "{\"host\":\"mid.example\",\"a\":\"cname\",\"aaaa\":\"mid-target.example\",\"v4\":\"198.51.100.13\",\"v6\":\"2001:db8::13\"}"
+      "{\"host\":\"bi.example\",\"a\":\"cname\",\"aaaa\":\"big-target.example\"}",
+      "{\"host\":\"big.example\",\"a\":\"cname\",\"aaaa\":\"big-target.example\"}",
+      "{\"host\":\"duck.example\",\"a\":\"cname\",\"aaaa\":\"safe.duck.example\"}",
+      "{\"host\":\"fit.example\",\"a\":\"cname\",\"aaaa\":\"fit-target.example\"}",
+      "{\"host\":\"mid.example\",\"a\":\"cname\",\"aaaa\":\"mid-target.example\"}"
      ]
     }
    }
@@ -1715,17 +1715,16 @@
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
       "{\"kind\":\"feed\",\"position\":1,\"feed\":\"VipFeed\",\"group\":\"VipGroup\",\"logFlag\":\"0\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-VipFeed\",\"generation\":\"1\",\"digest\":\"371b3c33fd4fe295272f9ef2bdd44daf\",\"entries\":1}",
-      "{\"kind\":\"member\",\"resource\":\"dnsbl/safesearch\",\"generation\":\"1\",\"digest\":\"d3d3ffce0eefa61959473b75f599d063\",\"entries\":5}"
+      "{\"kind\":\"member\",\"resource\":\"dnsbl/safesearch\",\"generation\":\"1\",\"digest\":\"4b0fbacd4be85ba849d38e24578e4da6\",\"entries\":4}"
      ]
     },
     "dnsbl/safesearch": {
      "metadata": {},
      "body": [
-      "{\"host\":\"duck.example\",\"a\":\"cname\",\"aaaa\":\"safe.duck.example\",\"v4\":\"198.51.100.7\",\"v6\":\"2001:db8::7\"}",
-      "{\"host\":\"nobaked.example\",\"a\":\"cname\",\"aaaa\":\"nodata-target.example\"}",
-      "{\"host\":\"nodata.example\",\"a\":\"cname\",\"aaaa\":\"nodata-target.example\",\"v4\":\"198.51.100.8\",\"v6\":\"2001:db8::8\"}",
-      "{\"host\":\"nx.example\",\"a\":\"cname\",\"aaaa\":\"nx-target.example\",\"v4\":\"198.51.100.10\",\"v6\":\"2001:db8::10\"}",
-      "{\"host\":\"trap.example\",\"a\":\"cname\",\"aaaa\":\"blocked.example\",\"v4\":\"198.51.100.9\",\"v6\":\"2001:db8::9\"}"
+      "{\"host\":\"duck.example\",\"a\":\"cname\",\"aaaa\":\"safe.duck.example\"}",
+      "{\"host\":\"nodata.example\",\"a\":\"cname\",\"aaaa\":\"nodata-target.example\"}",
+      "{\"host\":\"nx.example\",\"a\":\"cname\",\"aaaa\":\"nx-target.example\"}",
+      "{\"host\":\"trap.example\",\"a\":\"cname\",\"aaaa\":\"blocked.example\"}"
      ]
     }
    }

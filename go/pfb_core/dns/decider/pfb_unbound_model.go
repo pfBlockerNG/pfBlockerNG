@@ -147,8 +147,8 @@ func (d *regexDB) items() iter.Seq2[string, *regexEntry] {
 	}
 }
 
-// safeSearchEntry is a safeSearchDB value: {"A", "AAAA"} plus, for a 5-column CNAME row, the baked "v4"/"v6".
-type safeSearchEntry struct{ a, aaaa, v4, v6 string }
+// safeSearchEntry is a safeSearchDB value: the two rewrites, or "cname" and the target.
+type safeSearchEntry struct{ a, aaaa string }
 
 // buildResult is the structure-set build() returns. Every dict is fresh (no global is mutated), so the result is
 // safe to swap in later.
