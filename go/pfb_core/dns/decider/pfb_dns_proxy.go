@@ -7,6 +7,7 @@
 package decider
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
@@ -259,8 +260,14 @@ func (f *Frontend) Resolve(wire []byte, clientIP string, fwd forward, transport,
 	var relay []byte
 	state := f.operate(qstate, MODULE_EVENT_NEW)
 	if state == MODULE_WAIT_MODULE {
+		held := f.module.holdsSafeSearchAddr(qstate)
+		if held {
+			fwd = patiently(fwd, safeSearchPatience)
+		}
 		upstreamReply := f.ask(fwd, wire, question)
-		if upstreamReply == nil {
+		if upstreamReply == nil && held {
+			state = f.operate(qstate, MODULE_EVENT_MODDONE) // the module needs no answer to plant its CNAME
+		} else if upstreamReply == nil {
 			state = MODULE_ERROR
 		} else {
 			reply, err := dnswire.Parse(upstreamReply)
@@ -312,6 +319,43 @@ func chaseId() uint16 {
 	var id [2]byte
 	_, _ = rand.Read(id[:])
 	return binary.BigEndian.Uint16(id[:])
+}
+
+// safeSearchPatience is how long a SafeSearch name whose target's last good address is held waits for upstream, its own question and the
+// chase together, before that address answers: the client response timer RFC 8767 section 5 suggests for stale answers, short of the
+// time clients give up after (issue #5031).
+const safeSearchPatience = 1800 * time.Millisecond
+
+// patiently is fwd with patience for all its calls together: one not answered by then gets no reply. Its fwd goes on alone until the
+// gateway gives the client's query up, which it does once the query is answered.
+func patiently(fwd forward, patience time.Duration) forward {
+	type outcome struct {
+		reply    []byte
+		panicked any
+	}
+	end := time.Now().Add(patience)
+	return func(wire []byte) []byte {
+		left := time.Until(end)
+		if left <= 0 {
+			return nil
+		}
+		done := make(chan outcome, 1)
+		wire = bytes.Clone(wire) // the caller's buffer is its own again once this returns
+		go func() {
+			var o outcome
+			defer func() { o.panicked = recover(); done <- o }()
+			o.reply = fwd(wire)
+		}()
+		select {
+		case o := <-done:
+			if o.panicked != nil {
+				panic(o.panicked) // for the gateway, which answers the query SERVFAIL
+			}
+			return o.reply
+		case <-time.After(left):
+			return nil
+		}
+	}
 }
 
 // chaseCname emulates MODULE_RESTART_NEXT as the SafeSearch CNAME redirect uses it (safesearchCnameRedirect).
