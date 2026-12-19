@@ -7,6 +7,7 @@ Skips when charset_normalizer is not installed in the dev environment.
 
 from __future__ import annotations
 
+import io
 import subprocess
 import sys
 from pathlib import Path
@@ -37,7 +38,7 @@ def test_latin1_body_converts_to_utf8_with_zero_replacements(tmp_path: Path) -> 
     proc = run_script(str(src), str(dst))
 
     assert proc.returncode == 0, f"stderr: {proc.stderr!r}"
-    encoding, count = proc.stdout.split()
+    encoding, count, _dropped = proc.stdout.split()
     assert int(count) == 0, f"a total single-byte codec must decode every byte, got {count} replacements ({encoding})"
     out = dst.read_bytes().decode("utf-8")  # must not raise
     assert "bücher" in out
@@ -54,7 +55,7 @@ def test_replacement_count_is_reported_on_stdout(tmp_path: Path) -> None:
     proc = run_script(str(src), str(dst))
 
     assert proc.returncode == 0, f"stderr: {proc.stderr!r}"
-    _encoding, count = proc.stdout.split()
+    _encoding, count, _dropped = proc.stdout.split()
     assert int(count) == 1, f"expected exactly the one U+FFFD to be counted, got {count}"
 
 
@@ -236,3 +237,119 @@ def test_wrong_argument_count_fails_with_usage(tmp_path: Path) -> None:
     proc = run_script(str(tmp_path / "only-one"))
     assert proc.returncode == 1
     assert "usage" in proc.stderr
+
+
+CAP = 1 << 20
+
+
+def test_a_line_over_the_cap_is_dropped_and_counted_by_the_converter(tmp_path: Path) -> None:
+    # The converter reads a line only up to the 1 MiB cap; a longer line is dropped whole, and the count
+    # is the third stdout field so the caller logs one total.
+    src = tmp_path / "feed.orig"
+    dst = tmp_path / "feed.conv"
+    rows = [b"b\xfccher-stra\xdfe.example.com", b"caf\xe9.example.com"] * 200
+    long_line = b"x" * (8 * CAP) + b"\n"
+    src.write_bytes(b"".join(r + b"\n" for r in rows[:200]) + long_line + b"".join(r + b"\n" for r in rows[200:]))
+
+    proc = run_script(str(src), str(dst))
+
+    assert proc.returncode == 0, f"stderr: {proc.stderr!r}"
+    _encoding, _replaced, dropped = proc.stdout.split()
+    assert int(dropped) == 1
+    assert dst.read_bytes().decode("utf-8").splitlines() == ["bücher-straße.example.com", "café.example.com"] * 200
+
+
+def test_the_line_cap_keeps_a_line_of_exactly_the_cap_and_drops_an_unterminated_longer_one() -> None:
+    import io
+
+    module = load_module()
+    dropped = [0]
+    data = b"a\xe9\n" + b"c" * CAP + b"\n" + b"y" * (CAP + 1) + b"\nb\xe9\n" + b"z" * (CAP + 1)
+    out = list(module.decode_lines(io.BytesIO(data), "latin_1", dropped))
+    assert out == ["aé\n", "c" * CAP + "\n", "bé\n"]
+    assert dropped == [2]
+
+
+class ReadRecorder(io.BytesIO):
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.sizes: list[int] = []
+
+    def readline(self, size: int | None = -1) -> bytes:  # type: ignore[override]
+        self.sizes.append(-1 if size is None else size)
+        return super().readline(size)
+
+
+def test_a_huge_line_is_never_read_whole() -> None:
+    # Every read the line decoder makes is bounded by the cap, so a feed that is one 32 MiB line costs no
+    # more than a normal one; the line is drained in pieces and dropped.
+    import tracemalloc
+
+    module = load_module()
+    fin = ReadRecorder(b"ok\xe9\n" + b"x" * (32 * CAP) + b"\nafter\n")
+    dropped = [0]
+    tracemalloc.start()
+    out = list(module.decode_lines(fin, "latin_1", dropped))
+    _current, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert out == ["oké\n", "after\n"]
+    assert dropped == [1]
+    assert all(0 < s <= CAP + 2 for s in fin.sizes), fin.sizes
+    assert peak < 4 * CAP, f"peak {peak} bytes while decoding a 32 MiB line"
+
+
+WIDE = ["utf_16", "utf_16_le", "utf_16_be", "utf_32", "utf_32_le", "utf_32_be"]
+EBCDIC = ["cp037", "cp273", "cp424", "cp500", "cp875", "cp1026", "cp1140"]
+NARROW = ["utf_8", "ascii", "latin_1", "cp1252", "cp1251", "koi8_r", "shift_jis", "gb18030", "big5", "euc_jp"]
+
+
+@pytest.mark.parametrize("encoding", WIDE + EBCDIC)
+def test_a_codec_whose_line_end_is_not_the_byte_0x0a_is_decoded_in_chunks(encoding: str) -> None:
+    # Splitting such a file at 0x0A bytes cuts characters (UTF-16/32) or misses the line ends (EBCDIC).
+    module = load_module()
+    assert module.decoder_for(encoding) is module.decode_chunks
+
+
+@pytest.mark.parametrize("encoding", NARROW)
+def test_a_codec_that_keeps_0x0a_as_its_line_end_is_decoded_line_by_line(encoding: str) -> None:
+    module = load_module()
+    assert module.decoder_for(encoding) is module.decode_lines
+
+
+class FakeMatch:
+    def __init__(self, encoding: str) -> None:
+        self.encoding = encoding
+
+
+class FakeFromPath:
+    def __init__(self, encoding: str) -> None:
+        self.encoding = encoding
+        self.calls: list[dict[str, object]] = []
+
+    def __call__(self, src: str, **kwargs: object) -> FakeFromPath:
+        self.calls.append(kwargs)
+        return self
+
+    def best(self) -> FakeMatch:
+        return FakeMatch(self.encoding)
+
+
+def test_a_wide_file_with_no_declaration_is_detected_once(tmp_path: Path) -> None:
+    # Detection reads the whole file; a second pass is only worth it when the file declared a codec.
+    module = load_module()
+    src = tmp_path / "feed.orig"
+    src.write_bytes("".join(f"ads{n}.example.com\n" for n in range(100)).encode("utf-16-le"))
+    from_path = FakeFromPath("utf_16_le")
+
+    assert module.detect(from_path, str(src)).encoding == "utf_16_le"
+    assert len(from_path.calls) == 1
+
+
+def test_a_declared_codec_that_rewrites_ascii_is_detected_again_without_it(tmp_path: Path) -> None:
+    module = load_module()
+    src = tmp_path / "feed.orig"
+    src.write_bytes(b"! charset=cp037\n" + b"ads.example.com\n" * 100)
+    from_path = FakeFromPath("cp037")
+
+    module.detect(from_path, str(src))
+    assert from_path.calls == [{}, {"preemptive_behaviour": False}]

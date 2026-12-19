@@ -340,6 +340,143 @@ final class PfbFeedNormalizeTest extends TestCase
 		$this->assertStringContainsString('café', $norm);
 	}
 
+	private function converterOrSkip(): string
+	{
+		$py = self::converterInterpreter();
+		if ($py === null) {
+			$this->markTestSkipped('no python3 with charset_normalizer available for the converter leg');
+		}
+		return $py;
+	}
+
+	/**
+	 * Normalize $orig with the logs pointed into the test directory.
+	 *
+	 * @return array{0: array<string, mixed>, 1: string} the result and the error log
+	 */
+	private function normalizeLogged(string $orig, string $py): array
+	{
+		global $pfb;
+		$saved = array($pfb['log'] ?? NULL, $pfb['errlog'] ?? NULL);
+		$pfb['log'] = "{$this->dir}/log.txt";
+		$pfb['errlog'] = "{$this->dir}/error.log";
+		try {
+			$res = pfb_feed_normalize($orig, $py);
+		} finally {
+			[$pfb['log'], $pfb['errlog']] = $saved;
+		}
+		return array($res, (string) @file_get_contents("{$this->dir}/error.log"));
+	}
+
+	private const IDN_ROWS = array('bücher.example', 'münchen.example', '例え.example', 'ads.example.com');
+
+	/** @return array<string, array{string, string}> */
+	public static function wideFeedsWithALongLine(): array
+	{
+		return array(
+			'UTF-16LE, line 1'            => array('UTF-16LE', 'first'),
+			'UTF-16LE, U+0A05 mid-file'   => array('UTF-16LE', "\u{0A05}"),
+			'UTF-16LE, U+010A mid-file'   => array('UTF-16LE', "\u{010A}"),
+			'UTF-16LE, unterminated last' => array('UTF-16LE', 'last'),
+			'UTF-16BE, line 1'            => array('UTF-16BE', 'first'),
+			'UTF-16BE, U+0A05 mid-file'   => array('UTF-16BE', "\u{0A05}"),
+			'UTF-32LE, line 1'            => array('UTF-32LE', 'first'),
+			'UTF-32LE, unterminated last' => array('UTF-32LE', 'last'),
+			'UTF-32BE, line 1'            => array('UTF-32BE', 'first'),
+			'UTF-32BE, U+0A05 mid-file'   => array('UTF-32BE', "\u{0A05}"),
+		);
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('wideFeedsWithALongLine')]
+	public function testAWideFeedWithoutAByteOrderMarkKeepsItsEntriesAroundALongLine(string $encoding, string $where): void
+	{
+		// The cap splits lines at 0x0A bytes, so it runs on the converter's UTF-8 output: in a UTF-16/32
+		// file a 0x0A byte can sit inside a character or be one byte of a wider line end.
+		$py   = $this->converterOrSkip();
+		$rows = self::IDN_ROWS;
+		$mid  = in_array($where, array('first', 'last'), TRUE) ? '' : $where;
+		$long = str_repeat('a', 1 << 20) . $mid . 'zz';
+		$text = match ($where) {
+			'first' => "{$long}\n" . implode("\n", $rows) . "\n",
+			'last'  => implode("\n", $rows) . "\n{$long}",
+			default => "{$rows[0]}\n{$rows[1]}\n{$long}\n{$rows[2]}\n{$rows[3]}\n",
+		};
+		$orig = $this->writeOrig(mb_convert_encoding($text, $encoding, 'UTF-8'));
+		[$res, $log] = $this->normalizeLogged($orig, $py);
+		$this->assertTrue($res['normalized'], $log);
+		$this->assertSame(implode("\n", $rows) . "\n", file_get_contents($res['path']), 'every entry decodes and nothing of the long line is left');
+		$this->assertStringContainsString('dropped 1 line(s) over 1048576 bytes', $log);
+	}
+
+	public function testAByteOrderMarkedUtf16FeedKeepsItsEntriesAfterALongFirstLine(): void
+	{
+		$py   = $this->converterOrSkip();
+		$rows = self::IDN_ROWS;
+		$orig = $this->writeOrig("\xFF\xFE" . mb_convert_encoding(str_repeat('a', (1 << 20) + 2) . "\n" . implode("\n", $rows) . "\n", 'UTF-16LE', 'UTF-8'));
+		[$res, $log] = $this->normalizeLogged($orig, $py);
+		$this->assertTrue($res['normalized'], $log);
+		$norm = (string) file_get_contents($res['path']);
+		$this->assertSame(implode("\n", $rows) . "\n", str_starts_with($norm, "\xEF\xBB\xBF") ? substr($norm, 3) : $norm);
+	}
+
+	private static function latin1Rows(): string
+	{
+		return str_repeat("b\xFCcher-stra\xDFe.example.com\ncaf\xE9.example.com\n", 100);
+	}
+
+	private static function latin1RowsAsUtf8(): string
+	{
+		return str_repeat("bücher-straße.example.com\ncafé.example.com\n", 100);
+	}
+
+	/** Just under 1 MiB of Latin-1 text, and more than 1 MiB once converted to UTF-8. */
+	private static function lineThatGrowsPastTheCap(): string
+	{
+		$n = (1 << 20) - 8192;
+		return substr(str_repeat("Le caf\xE9 de la r\xE9publique fran\xE7aise est tr\xE8s c\xE9l\xE8bre. ", intdiv($n, 50) + 1), 0, $n);
+	}
+
+	public function testALineThatGrowsPastTheCapWhenConvertedIsDroppedBeforeTheStrip(): void
+	{
+		// The cap counts the bytes sed would hold: the converted line, not the downloaded one.
+		$py   = $this->converterOrSkip();
+		$orig = $this->writeOrig(self::latin1Rows() . self::lineThatGrowsPastTheCap() . "\n" . self::latin1Rows());
+		[$res, $log] = $this->normalizeLogged($orig, $py);
+		$this->assertTrue($res['normalized'], $log);
+		$this->assertSame(self::latin1RowsAsUtf8() . self::latin1RowsAsUtf8(), file_get_contents($res['path']));
+		$this->assertStringContainsString('dropped 1 line(s) over 1048576 bytes', $log);
+	}
+
+	public function testLinesDroppedByTheConverterAndAfterItAreLoggedAsOneTotal(): void
+	{
+		$py   = $this->converterOrSkip();
+		$orig = $this->writeOrig(self::latin1Rows() . str_repeat('x', 2 << 20) . "\n" . self::lineThatGrowsPastTheCap() . "\n" . self::latin1Rows());
+		[$res, $log] = $this->normalizeLogged($orig, $py);
+		$this->assertTrue($res['normalized'], $log);
+		$this->assertSame(self::latin1RowsAsUtf8() . self::latin1RowsAsUtf8(), file_get_contents($res['path']));
+		$this->assertSame(1, substr_count($log, 'dropped '), $log);
+		$this->assertStringContainsString('dropped 2 line(s) over 1048576 bytes', $log);
+	}
+
+	public function testANarrowFeedWithAStrayNulKeepsItsLinesAroundALongLine(): void
+	{
+		$py   = $this->converterOrSkip();
+		$orig = $this->writeOrig(self::latin1Rows() . "nul\x00byte.example.com\n" . str_repeat('x', 2 << 20) . "\n" . self::latin1Rows());
+		[$res, $log] = $this->normalizeLogged($orig, $py);
+		$this->assertTrue($res['normalized'], $log);
+		$this->assertSame(self::latin1RowsAsUtf8() . "nulbyte.example.com\n" . self::latin1RowsAsUtf8(), file_get_contents($res['path']));
+	}
+
+	public function testALongLineIsDroppedWhenTheConverterFails(): void
+	{
+		// With no converter the raw bytes go to the strip; the cap still runs ahead of it.
+		$orig = $this->writeOrig("caf\xE9.example.com\n" . str_repeat('x', 2 << 20) . "\nb.example.com\n");
+		[$res, $log] = $this->normalizeLogged($orig, self::NO_CONVERTER);
+		$this->assertTrue($res['normalized'], $log);
+		$this->assertSame("caf\xE9.example.com\nb.example.com\n", file_get_contents($res['path']));
+		$this->assertStringContainsString('dropped 1 line(s) over 1048576 bytes', $log);
+	}
+
 	public function testConversionUnavailableDegradesGracefullyNeverToAnEmptyFeed(): void
 	{
 		// With no interpreter resolvable ('' is the resolver's on-failure
