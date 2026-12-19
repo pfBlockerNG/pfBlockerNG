@@ -62,12 +62,17 @@ func TestTheLengthIsCheckedBeforeTheOtherCaps(t *testing.T) {
 }
 
 // A feed of long rules costs little to judge: each is refused before it is parsed. Without the bound, each rule of a
-// megabyte costs tens of milliseconds to parse, and the feed below seconds.
+// megabyte costs tens of milliseconds to parse, and the feed below seconds. The rules are written before the clock starts,
+// so that only the judging is timed.
 func TestAFeedOfLongRulesIsJudgedQuickly(t *testing.T) {
 	body := strings.Repeat("0", 1<<20)
+	rules := make([]string, 100)
+	for i := range rules {
+		rules[i] = fmt.Sprintf("(?:%d%s){0}", i, body)
+	}
 	start := time.Now()
-	for i := range 100 {
-		if _, err := Compile(fmt.Sprintf("(?:%d%s){0}", i, body), false); !refusedForLength(err) {
+	for i, rule := range rules {
+		if _, err := Compile(rule, false); !refusedForLength(err) {
 			t.Fatalf("Compile(rule %d of a megabyte) = %v; want it refused for its length", i, err)
 		}
 	}
