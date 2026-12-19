@@ -568,6 +568,41 @@ final class IpUnlockRetireTest extends TestCase
 		$this->assertStringNotContainsString('could not be written again', $this->errorLog());
 	}
 
+	/**
+	 * Review of #4994: a marker that is a link, whose put-back fails in a package folder others can write to (so it cannot be
+	 * written again as root's own file), stays as it was: the next run still finds it and tries again. The link is never followed.
+	 */
+	public function testALinkMarkerThatCannotBeWrittenAgainStaysForTheNextTry(): void
+	{
+		$this->aliasFiles();
+		$this->pfctlTables(['pfB_Deny_v4'], 'pfB_Deny_v4');
+		$target = "{$this->tmp}/target";
+		file_put_contents($target, "keep\n");
+		$marker = "{$this->tmp}/db/ip_unlock.reblock";
+		symlink($target, $marker);
+		chmod("{$this->tmp}/db", 0770);
+
+		pfb_ip_unlock_reblock_retire("{$this->tmp}/pfctl", "{$this->tmp}/alias", $marker);
+
+		$this->assertTrue(is_link($marker), 'the marker is gone although its tables were not put back');
+		$this->assertSame($target, readlink($marker));
+		$this->assertSame("keep\n", file_get_contents($target), 'the marker was written through the link');
+		$this->assertMatchesRegularExpression('/re-block marker could not be written again.*ip_unlock\.reblock/', $this->errorLog());
+	}
+
+	/** Review of #4994: the same for a marker not owned by root: it stays, unread and unchanged, for the next try. */
+	public function testAMarkerNotOwnedByRootThatCannotBeWrittenAgainStays(): void
+	{
+		$this->aliasFiles();
+		$this->pfctlTables(['pfB_Deny_v4'], 'pfB_Deny_v4');
+		$marker = "{$this->tmp}/db/ip_unlock.reblock";
+		file_put_contents($marker, "other\n");
+
+		pfb_ip_unlock_reblock_retire("{$this->tmp}/pfctl", "{$this->tmp}/alias", $marker, posix_geteuid() + 1);
+
+		$this->assertSame("other\n", @file_get_contents($marker), 'the marker is gone or changed although its tables were not put back');
+	}
+
 	public function testAMarkerThatCannotBeWrittenAgainIsLogged(): void
 	{
 		// The package folder is not the given owner's, so the marker cannot be written again: the log is all that is left
