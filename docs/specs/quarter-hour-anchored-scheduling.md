@@ -145,6 +145,23 @@ At a `cron` wake, exact and idempotent per-feed gates select only groups with an
 Mixed hourly/daily/weekly groups do not pull one another early. Multiple groups sharing a slot run
 once each. Two consecutive ticks never run the same occurrence twice.
 
+Two exceptions keep a limited pass from publishing less than the configuration holds. A row with
+nothing staged (no `.txt`, such as after a RAM-disk boot or a DNSBL staging-folder clear) is rebuilt
+in the pass, whether or not it is due. A row that is not due is rebuilt from its previous download
+(`.orig`) when one exists. With neither (a RAM-disk boot wipes both), it is fetched as a full pass
+would, unless today's download failures reached the Download Failure Threshold; a due row with
+neither is not fetched past that threshold either. A Hold row with nothing staged is rebuilt from its
+previous download only; with none it has no copy left to hold, so it is fetched like any other row,
+due or not, and held again once staged. A due Hold row rebuilt from its previous
+download completes its occurrence in that rebuild; any other reloaded row keeps its retry open. A
+staged row keeps its routing, so a staged Hold row still takes a GeoIP or ASN database refresh. An IP
+feed whose download yields no entries is staged as an empty list (the IPv6 placeholder on an IPv6 row)
+when nothing was staged and its alias file holds no entries; a list already staged stays. The scheduled change check marks a feed update in its own marker, separate from the one
+settings saves write, and a limited pass settles only that marker: a saved change or received HA
+policy it did not apply (a Custom_List, a non-due row) stays pending, with its apply record open,
+for the next full pass. A limited pass leaves that record as it is, also when its own reload is not
+confirmed.
+
 The shared `cron` cache entry stores the earliest future occurrence among enabled, scheduled
 groups. The next tick recomputes that wake after a cadence, action, active-row state,
 master-switch, or effective schedule change. A valid cache without a `cron` entry represents no

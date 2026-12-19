@@ -359,7 +359,7 @@ function pfblockerng_sync_cron(
 		$result = pfb_update_check($header, $url, $folder, $orig, $flex, $format, $vtype, $srcint);
 		if ($scheduled_runtime && $result !== NULL) {
 			if ($result === PfbScheduleTerminalResult::Success && !empty($pfb['cron_update'])) {
-				pfb_mark_pending_changes();
+				pfb_mark_scheduled_pending_changes();
 				if (!pfb_due_ledger_set_pending('cron', $pfb['dbdir'])) {
 					pfb_logger("\n Failed to publish pending apply marker; occurrence retained.\n", 2);
 					return;

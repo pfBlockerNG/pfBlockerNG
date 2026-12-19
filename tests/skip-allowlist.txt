@@ -43,6 +43,7 @@ phpunit:DownloadGeoipStagePublishTest::testAPublicationRefusalIsNotLoggedAsATarF
 phpunit:DownloadGeoipStagePublishTest::testAnExtractorFailureStillNamesItsExitStatus  # same PFB_TAR_EXTRACT_FLAGS gate; the exit status it names must come from the archive, not from GNU tar refusing --no-fflags (issue #3068)
 phpunit:DownloadGeoipStagePublishTest::testExtractionThatFailsPartWayLeavesTheServedShareByteIdentical  # same PFB_TAR_EXTRACT_FLAGS gate; without it GNU tar's exit 64 satisfied the assertions before the part-way extraction under test ever ran (issue #3068)
 phpunit:DownloadGeoipStagePublishTest::testPublicationRefusesAStagedTreeItCannotWalk  # root reads any directory, so the walk cannot fail
+phpunit:ScheduledMarkerVersionTest::testAMarkerThatCannotBeWrittenIsNotVersioned  # root writes through mode 0444; the ci image runs as root
 
 # ShellSpec -- macOS/BSD host lacks the GNU stat/date/touch branch exercised in Linux CI.
 shellspec:tests/shell/pfblockerng_adr26_locale_spec.sh::ADR-26 — pfb_list_orig_by_mtime() diagnostic listing (Phase 3) lists *.orig oldest-first as "<YYYY-MM-DD> <HH:MM><TAB><name>" (ISO date, path + .orig stripped)  # GNU-only off-box branch; BSD branch is covered live by ADR-04 smoke
