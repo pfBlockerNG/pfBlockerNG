@@ -103,6 +103,31 @@ final class AliasMissingMemberFileTest extends TestCase
 	}
 
 	/**
+	 * The last applied pass found a member file for every current member: record that beside the member lists, as
+	 * pfb_alias_members_settle() does, keeping whatever else the record holds.
+	 *
+	 * @param list<array{string, string}> $rows
+	 */
+	private function hadFiles(array $rows, string $custom): void
+	{
+		$path = "{$GLOBALS['pfb']['dbdir']}/pfb_alias_members.json";
+		$record = json_decode((string) @file_get_contents($path), TRUE);
+		$record = is_array($record) ? $record : [];
+		$had = [];
+		foreach ($rows as [$header, $state]) {
+			if ($state === 'Enabled') {
+				$had[] = "{$header}_v4";
+			}
+		}
+		if ($custom !== '') {
+			$had[] = 'Missing_custom_v4';
+		}
+		sort($had);
+		$record['member_files'][self::ALIAS] = $had;
+		$this->assertNotFalse(file_put_contents($path, json_encode($record) . "\n"));
+	}
+
+	/**
 	 * Run the region for one Deny group.
 	 *
 	 * @param list<array{string, string}> $rows [header, state] per configured row
@@ -113,6 +138,7 @@ final class AliasMissingMemberFileTest extends TestCase
 		if ($lastMembers !== NULL) {
 			$this->assertTrue(pfb_alias_members_settle([self::ALIAS => $lastMembers], TRUE));
 		}
+		$this->hadFiles($rows, $custom);
 		file_put_contents("{$GLOBALS['pfb']['aliasdir']}/" . self::ALIAS . '.txt', $mirror);
 
 		$list = ['aliasname' => 'Missing', 'action' => 'Deny_Both', 'custom' => $custom, 'row' => []];
@@ -156,9 +182,9 @@ final class AliasMissingMemberFileTest extends TestCase
 		$both = "192.0.2.1\n192.0.2.2\n";
 		$rows = [['feeda', 'Enabled'], ['feedb', 'Enabled']];
 		return [
-			'no record, every member file missing'       => [NULL, $rows, '', $both, ['feeda_v4', 'feedb_v4']],
-			'no record, one member file missing'         => [NULL, $rows, '', $both, ['feedb_v4']],
-			'no record, the Custom List file missing'    => [NULL, $rows, 'Y3VzdG9t', "{$both}192.0.2.9\n", ['Missing_custom_v4']],
+			'no member-list entry, every member file missing'       => [NULL, $rows, '', $both, ['feeda_v4', 'feedb_v4']],
+			'no member-list entry, one member file missing'         => [NULL, $rows, '', $both, ['feedb_v4']],
+			'no member-list entry, the Custom List file missing'    => [NULL, $rows, 'Y3VzdG9t', "{$both}192.0.2.9\n", ['Missing_custom_v4']],
 			'a changed member list, a member file missing' => ['feeda_v4,', $rows, '', "192.0.2.1\n", ['feedb_v4']],
 			'a changed member list, every file missing'  => ['feeda_v4,', $rows, '', "192.0.2.1\n", ['feeda_v4', 'feedb_v4']],
 		];

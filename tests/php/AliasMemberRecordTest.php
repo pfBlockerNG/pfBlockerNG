@@ -452,7 +452,7 @@ final class AliasMemberRecordTest extends TestCase
 	 */
 	public function testThePassRecordsOnlyAfterItAppliedItsTables(): void
 	{
-		$this->assertSame(1, preg_match('/pfb_alias_members_settle\(\$pfb_alias_members_now, (.+?)\);/', self::$src, $m, PREG_OFFSET_CAPTURE));
+		$this->assertSame(1, preg_match('/pfb_alias_members_settle\(\$pfb_alias_members_now, (.+?), \$pfb_alias_member_files_now\);/', self::$src, $m, PREG_OFFSET_CAPTURE));
 		$this->assertGreaterThan((int) strpos(self::$src, '$reload_status = pfb_filter_reload_exec();'), $m[0][1], 'the record is written after the filter reload is launched');
 
 		$gate = static function (bool $save, bool $unknown) use ($m): bool {

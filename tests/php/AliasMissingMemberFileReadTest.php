@@ -102,6 +102,31 @@ final class AliasMissingMemberFileReadTest extends TestCase
 	}
 
 	/**
+	 * The last applied pass found a member file for every current member: record that beside the member lists, as
+	 * pfb_alias_members_settle() does, keeping whatever else the record holds.
+	 *
+	 * @param list<array{string, string}> $rows
+	 */
+	private function hadFiles(array $rows, string $custom): void
+	{
+		$path = "{$GLOBALS['pfb']['dbdir']}/pfb_alias_members.json";
+		$record = json_decode((string) @file_get_contents($path), TRUE);
+		$record = is_array($record) ? $record : [];
+		$had = [];
+		foreach ($rows as [$header, $state]) {
+			if ($state === 'Enabled') {
+				$had[] = "{$header}_v4";
+			}
+		}
+		if ($custom !== '') {
+			$had[] = 'Unread_custom_v4';
+		}
+		sort($had);
+		$record['member_files'][self::ALIAS] = $had;
+		$this->assertNotFalse(file_put_contents($path, json_encode($record) . "\n"));
+	}
+
+	/**
 	 * Run the region for one Deny group.
 	 *
 	 * @param list<array{string, string}> $rows [header, state] per configured row
@@ -112,6 +137,7 @@ final class AliasMissingMemberFileReadTest extends TestCase
 		if ($lastMembers !== NULL) {
 			$this->assertTrue(pfb_alias_members_settle([self::ALIAS => $lastMembers], TRUE));
 		}
+		$this->hadFiles($rows, $custom);
 		if ($mirror !== NULL) {
 			file_put_contents("{$GLOBALS['pfb']['aliasdir']}/" . self::ALIAS . '.txt', $mirror);
 		}
