@@ -39,6 +39,7 @@ type IPSets struct {
 	FeedDirs map[string]string // the feed folder of each kind, ipv4 and ipv6, holding <name>.parsed.ip (feedstage)
 	Folders  map[string]string // the folder of each list class, deny, permit, match and native: <name>.txt for the Outpost
 	StateDir string            // Core's own: ipsets.state, the pipeline's state from one Update to the next
+	Kept     keptLists         // the copies of the feeds' parsed lists a lost feed folder is read from (issue #5002)
 	Store    *resources.Store
 	Geo      ipset.GeoLookup // the country lookup of dMax and of a feed's reputation stage (CountryLookup); nil: none
 }
@@ -208,6 +209,13 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		if err := s.pruneOriginals(final, in.DNSBLIP != nil); err != nil {
 			return out, err
 		}
+		for _, dir := range uniqueDirs(s.FeedDirs) {
+			if err := s.Kept.keep(dir, func(name string) bool {
+				return slices.ContainsFunc(classes, func(c string) bool { _, ok := final[c][name]; return ok })
+			}, ".parsed.ip"); err != nil {
+				out.Issues = append(out.Issues, keptIssue("ip-set/feeds", err))
+			}
+		}
 	}
 	if err := s.writeListsDigest(); err != nil {
 		return out, err
@@ -375,7 +383,7 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 						Message: "a set the Core Updater builds itself owns this list's name; the feed is left out of its group"})
 					continue
 				}
-				text, err := readList(filepath.Join(s.FeedDirs[kind], l.name+".parsed.ip"))
+				text, err := s.Kept.readList(filepath.Join(s.FeedDirs[kind], l.name+".parsed.ip"))
 				if err != nil {
 					return nil, err
 				}
@@ -611,8 +619,11 @@ func writeList(path, text string) error {
 
 // readList is a list file's text, its last line terminated; a list that does not exist is empty (a feed that parsed to
 // nothing on its first run publishes no list).
-func readList(path string) (string, error) {
-	b, err := os.ReadFile(path)
+func readList(path string) (string, error) { return keptLists("").readList(path) }
+
+// readList is readList of the list at path, or of its kept copy when there is no such file.
+func (k keptLists) readList(path string) (string, error) {
+	b, err := k.read(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}

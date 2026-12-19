@@ -23,6 +23,9 @@ builds the decider's snapshot from the set it published and the Update's setting
 state folder (removed while DNSBL is off): a magic and version header, gob tables in sorted chunks that the loader fills the
 maps from one at a time, and an xxh3-128 trailer; each regex stored as text and compiled again on load, a file that does not
 verify refused whole (`go/pfb_core/dns/decider/snapshot_file.go`; #4303 slice B-b). Core's pfB-DNS serves it (slice B-c).
+Each Update also keeps a gzip copy of every configured feed's parsed lists, DNSBL and IP, in `lists/` of the state folder
+(`go/pfb_core/update/keptlists.go`, #5002). When a RAM-disk reboot took the feed folders and a feed cannot be fetched again,
+the DNSBL build and the IP sets read its last list from there; the copy goes when the feed is disabled or removed.
 Its tests run the build oracle and the parity corpus through it. Decision-equivalence is pinned by the Go decider's tests (`TestDnsblBuildFromManifestMatchesPython`,
 `TestBuild*`, the parity corpus, over the `tests/fixtures/adr06_golden/` and `tests/fixtures/dnsbl_corpus/` fixtures); the init/peak-RAM kill-gate is
 `legacy/benchmarks/spike_adr06_build.py` — it exits non-zero on NO-GO (`--report-only` forces exit 0).

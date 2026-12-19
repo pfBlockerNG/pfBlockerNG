@@ -712,7 +712,8 @@ func (u *updater) publishDNSBLStage() error {
 	}
 	u.top1mWhitelist()
 	out, err := DNSBLSet{Store: u.store, FeedDir: u.db("dnsbl"), ListDir: u.loop.DBDir, Top1m: u.db("pfbalexawhitelist.txt"),
-		PSL: filepath.Join(u.loop.ShareDir, "dnsbl_psl"), SafeSearchDir: u.loop.ShareDir, Snapshot: filepath.Join(u.stateDir, "dnsbl.snapshot")}.Build(context.Background(),
+		PSL: filepath.Join(u.loop.ShareDir, "dnsbl_psl"), SafeSearchDir: u.loop.ShareDir, Snapshot: filepath.Join(u.stateDir, "dnsbl.snapshot"),
+		Kept: keptLists(filepath.Join(u.stateDir, "lists", "dnsbl"))}.Build(context.Background(),
 		DNSBLInput{Settings: u.snap, Changed: u.changed})
 	u.dnsblOut = out
 	u.issues = append(u.issues, out.Issues...)
@@ -763,7 +764,7 @@ func (u *updater) publishIP() error {
 	}
 	only := u.scope() == "dnsbl"
 	sets := IPSets{FeedDirs: map[string]string{"ipv4": u.db("original"), "ipv6": u.db("original")}, Folders: u.folders(),
-		StateDir: u.stateDir, Store: u.store}
+		StateDir: u.stateDir, Store: u.store, Kept: keptLists(filepath.Join(u.stateDir, "lists", "ip"))}
 	geo, closer, err := CountryLookup(filepath.Join(u.loop.GeoIPDir, "GeoLite2-Country.mmdb"))
 	switch {
 	case err == nil:

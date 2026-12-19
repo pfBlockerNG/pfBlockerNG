@@ -35,6 +35,7 @@ type DNSBLSet struct {
 	// Snapshot is the file the build writes pfB-DNS's decider snapshot to, built from the set it published (issue #4303); ""
 	// writes none.
 	Snapshot string
+	Kept     keptLists // the copies of the feeds' parsed lists a lost FeedDir is read from (issue #5002)
 }
 
 // DNSBLInput is what one Update hands the DNSBL build.
@@ -120,7 +121,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 				refused[f.Name] = true // never joined into a path
 				continue
 			}
-			file, err := os.Open(filepath.Join(s.FeedDir, f.Name+".parsed.ndjson"))
+			file, err := s.Kept.open(filepath.Join(s.FeedDir, f.Name+".parsed.ndjson"))
 			if errors.Is(err, fs.ErrNotExist) {
 				continue // not parsed yet, or parsed to nothing on its first run: today's writer skips it too
 			}
@@ -206,6 +207,11 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 	}
 	if err != nil {
 		return out, err
+	}
+	if err := s.Kept.keep(s.FeedDir, func(name string) bool {
+		return slices.ContainsFunc(feeds, func(f dnsbl.Feed) bool { return f.Name == name })
+	}, ".parsed.ndjson", ".parsed.v4.ip", ".parsed.v6.ip"); err != nil {
+		out.Issues = append(out.Issues, keptIssue("dnsbl/feeds", err))
 	}
 	out.DNSBLIP, err = s.writeDNSBLIP(lists)
 	return out, err
@@ -424,7 +430,7 @@ func (s DNSBLSet) dnsblipLists(feeds []dnsbl.Feed, sets []GeoSet) ([]dnsblipList
 				continue
 			}
 			read[f.Name] = true
-			b, err := os.ReadFile(filepath.Join(s.FeedDir, f.Name+".parsed."+string(v)+".ip"))
+			b, err := s.Kept.read(filepath.Join(s.FeedDir, f.Name+".parsed."+string(v)+".ip"))
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
