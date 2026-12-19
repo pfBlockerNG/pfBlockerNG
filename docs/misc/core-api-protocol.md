@@ -530,12 +530,12 @@ Updater publishes no `dnsbl/*` and no DNSBLIP while it is off. Parity fixture:
 `tests/core/fixtures/settings_pfb_dns_parity.json`, frozen by `CoreSettingsPfbDnsParityTest`;
 `go/pfb_core/settings/pfb_dns_parity_test.go` runs Core against it.
 
-The noAAAA and Group Policy fields (issue #4036) are what pfB-DNS's decider takes from the `[noAAAA]` and `[GP_Bypass_List]`
-sections of `pfb_unbound.ini`. The ini carries a section only while its switch is on. Core holds the switch and the
-stored list separately, so a list survives while its switch is off.
+The noAAAA and Group Policy fields (issue #4036) are the noAAAA and Group Policy bypass tables of pfB-DNS's decider, which
+loads a list only while its switch is on. Core holds the switch and the stored list separately, so a list survives while
+its switch is off.
 
 - A `noAaaaList` entry is a domain as pfB-DNS's decider keys its noAAAA table: printable ASCII except `,`, `%`, `#` and upper
-  case, and no second leading dot. A leading dot is the wildcard flag (the ini's `domain,1`). The table keeps one flag
+  case, and no second leading dot. A leading dot is the wildcard flag (the stored row's `domain,1`). The table keeps one flag
   per domain, the last row's, so the list names each domain once, plain or as a wildcard, never both.
 - A write may add only a noAAAA entry the DNSBL page saves: `pfb_filter()`'s domain rule once its trailing dots are off
   (letters, digits, `_` and `-` in labels of at most 63 characters joined by dots, none empty). A stored entry outside
@@ -547,12 +547,10 @@ stored list separately, so a list survives while its switch is off.
   its family. Host bits under the prefix and a prefix length with leading zeros are allowed, as pfB-DNS's decider reads them. The
   entry is lower case, as the Outpost stores it. Each entry is listed once. Entries are compared as written, so one network
   under two spellings (`10.0.0.1`, `10.0.0.1/32`, `10.0.0.1/032`) is two entries.
-- The Outpost does not project an entry that pfB-DNS's decider skips (a row the ini writer drops, a row of three fields). Beyond
-  that, three departures from the ini are deliberate. A noAAAA row holding `%` is not held: today a `%` that is not a valid
-  interpolation makes pfB-DNS's decider refuse the whole ini, and a valid one (`a%%b.com`, `%(0)s`) is interpolated into another
-  name. A noAAAA name with white space is not held: it matches no query. A bypass entry in netmask form
-  (`10.0.0.0/255.255.255.0`) or with an IPv6 zone (`fe80::1%em0`) is not held: pfB-DNS's decider takes both from the ini, but the
-  DNSBL page never saves either.
+- The Outpost does not project an entry of a row that names no domain or address (a row of three fields, for one). Three more kinds of entry
+  are not held. A noAAAA row holding `%`: no domain the DNSBL page saves has one. A noAAAA name with white space: it matches
+  no query. A bypass entry in netmask form (`10.0.0.0/255.255.255.0`) or with an IPv6 zone (`fe80::1%em0`): the DNSBL page
+  never saves either.
 - On a write, the Outpost merges each list into its text area: a line whose entry stays is kept, a line holding no entry
   Core can hold (a comment, a departure above) is kept, a line whose entry went is dropped, and a new entry is appended.
   A list is compared as a set, so a write that only reorders it changes nothing.

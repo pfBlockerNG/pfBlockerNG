@@ -1,43 +1,41 @@
 package decider
 
 import (
-	"errors"
+	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 )
 
 // initStandard is the module of a fixture folder as the file input built it until Core hosted the decider (#4303): dir's
-// pfb_unbound.ini its settings, its manifest and feed files its DNSBL data, its pfb_py_ss.txt its SafeSearch. The data reaches
+// pfb_unbound.ini its settings (settingsFromIni), its manifest and feed files its DNSBL data, its pfb_py_ss.txt its SafeSearch. The data reaches
 // the module as it does in Core, through a snapshot file (dir's dnsbl.snapshot): one of no feeds when there is no manifest, as
 // the worker writes one, and none when the manifest does not build: the module then serves no DNSBL. An ini that does not read
 // is the settings' failure.
 func initStandard(_ int, dir, logDir string) (*pfbUnbound, error) {
 	opts := Options{StatsDir: dir, LogDir: logDir, MaxmindDB: maxmindDBPath, Snapshot: filepath.Join(dir, "dnsbl.snapshot")}
 	return initModuleWith(opts, func(m *pfbUnbound) (*pfbSettings, *snapshot, error) {
-		ini := filepath.Join(dir, "pfb_unbound.ini")
 		_ = os.Remove(opts.Snapshot)
-		if !isFile(ini) {
-			return nil, nil, errors.New("Failed to load ini configuration. Ini file missing.")
-		}
-		config := newConfigParser()
-		if err := config.read(ini); err != nil {
+		text, err := os.ReadFile(filepath.Join(dir, "pfb_unbound.ini"))
+		if err != nil {
 			return nil, nil, err
 		}
-		set, tables := newModuleSettings(dir), newSnapshot()
-		if err := m.loadIniSettings(config, &set, tables); err != nil {
-			return nil, nil, err
+		set, tables, err := m.settingsFromIni(string(text), dir)
+		if err != nil || !set.pythonEnable {
+			return set, tables, err
 		}
-		if !set.pythonEnable {
-			return &set, tables, nil
-		}
-		m.pfb = set
+		m.pfb = *set
 		sources := filepath.Join(dir, "pfb_py_sources.json")
 		build, _ := m.dnsblBuildFromManifestWhy(sources)
 		if build == nil && !isFile(sources) {
 			build = newBuildResult() // no feeds: the worker's snapshot still carries SafeSearch and the Regex List
 		}
 		if build == nil {
-			return &set, tables, nil
+			return set, tables, nil
 		}
 		s := composeSnapshot(build, tables.userRegexDB)
 		s.safeSearchDB = map[string]safeSearchEntry{}
@@ -47,8 +45,82 @@ func initStandard(_ int, dir, logDir string) (*pfbUnbound, error) {
 		if err := writeSnapshotFile(opts.Snapshot, s); err != nil {
 			return nil, nil, err
 		}
-		return &set, tables, nil
+		return set, tables, nil
 	})
+}
+
+// iniSwitches is the dns setting of each on/off option of a fixture's [MAIN] section.
+var iniSwitches = map[string]string{
+	"metrics_client_ip": "metricsClientIp", "python_reply": "replyLogging", "python_tld_wildcard": "tldWildcard",
+	"psl_include_private": "pslIncludePrivate", "psl_allow_private": "pslAllowPrivate", "python_idn_block_malicious": "idnBlockMalicious",
+	"python_idn_escalate_suspicious": "idnEscalateSuspicious", "python_cname": "cnameValidation", "python_control": "control",
+	"python_control_legacy": "controlLegacy", "regex_cap": "regexCap",
+}
+
+// settingsFromIni is the settings and tables of a fixture's pfb_unbound.ini, the form the parity corpus and the oracles keep their
+// settings in: its options put into Core's projections, which the module reads as it does in Core (issue #4356). An option the ini
+// lacks has the module's default. An ini without python_enable on is a module that loads no list, as one whose settings did not read.
+func (m *pfbUnbound) settingsFromIni(text, statsDir string) (*pfbSettings, *snapshot, error) {
+	dns, policy := coretest.Settings()
+	dns["replyLogging"] = false
+	var noAAAA, bypass []any
+	enabled, section := false, ""
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "[") {
+			section = strings.Trim(line, "[]")
+			continue
+		}
+		option, value, _ := strings.Cut(line, "=")
+		option, value = strings.TrimSpace(option), strings.TrimSpace(value)
+		on := value == "true" || value == "on"
+		switch name, isSwitch := iniSwitches[option]; {
+		case section == "noAAAA":
+			domain, flag, _ := strings.Cut(value, ",")
+			noAAAA = append(noAAAA, map[string]any{"domain": strings.Repeat(".", strings.Count(flag, "1")) + domain})
+		case section == "GP_Bypass_List":
+			bypass = append(bypass, map[string]any{"cidr": value})
+		case section != "MAIN":
+			return nil, nil, fmt.Errorf("the fixture's ini has a section %q", section)
+		case isSwitch:
+			dns[name] = on
+		case option == "python_enable":
+			enabled = on
+		case option == "idn_mode":
+			dns["idnMode"] = value
+		case option == "psl_feed_private_policy":
+			dns["pslFeedPrivatePolicy"] = value
+		case option == "psl_feed_icann_policy":
+			dns["pslFeedIcannPolicy"] = value
+		case option == "decisiondb_max":
+			n, err := strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				return nil, nil, err
+			}
+			dns["decisionCacheMax"] = n
+		case option == "tld_allow":
+			policy["tldAllow"] = on
+		case option == "tld_allow_list":
+			policy["tldAllowGtld"] = items("tld", strings.Split(value, ",")...)
+		case option == "regex_list":
+			patterns, err := base64.StdEncoding.DecodeString(value)
+			if err != nil {
+				return nil, nil, err
+			}
+			policy["regex"], policy["regexList"] = true, items("pattern", strings.Split(string(patterns), "\n")...)
+		case option == "python_blocking", option == "dnsbl_ipv4", option == "dnsbl_ipv6": // options the Python module had: not settings of pfB-DNS
+		default:
+			return nil, nil, fmt.Errorf("the fixture's ini has an option %q", option)
+		}
+	}
+	dns["noAaaa"], dns["noAaaaList"] = len(noAAAA) > 0, append([]any{}, noAAAA...)
+	dns["groupPolicy"], dns["groupPolicyBypassList"] = len(bypass) > 0, append([]any{}, bypass...)
+	set, tables, err := m.settingsFromProjections(dns, policy, statsDir)
+	if err == nil && !enabled {
+		set.pythonEnable, set.pythonBlacklist, set.noAAAADB, set.gpListDB = false, false, false, false
+		tables = newSnapshot()
+	}
+	return set, tables, err
 }
 
 // boot is initStandard of the module's id.

@@ -29,6 +29,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 )
 
 type bldEntry struct {
@@ -525,28 +526,22 @@ func TestDecodeReplaceMatchesPython(t *testing.T) {
 	}
 }
 
-func TestB64DecodeValidateMatchesPython(t *testing.T) {
-	for _, row := range bldOracle(t).B64 {
-		got, err := b64decodeValidate(row.S)
-		if (err == nil) != row.Ok {
-			t.Fatalf("b64decodeValidate(%q) = (%x, %v), want ok = %v", row.S, got, err, row.Ok)
-		}
-		if row.Ok && hex.EncodeToString(got) != row.Hex {
-			t.Fatalf("b64decodeValidate(%q) = %x, want %s", row.S, got, row.Hex)
-		}
-	}
-}
-
+// The oracle recorded the list as the ini carried it, in base64; Core hands it over as its text, so the rows about base64 that
+// does not decode to text have no counterpart.
 func TestLoadUserRegexEntriesMatchesPython(t *testing.T) {
+	ran := 0
 	for _, row := range bldOracle(t).UserRegexEntries {
+		_, encoded, _ := strings.Cut(row.Ini, "[MAIN]")
+		_, encoded, _ = strings.Cut(encoded, "regex_list =")
+		text, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
+		if err != nil || !utf8.Valid(text) {
+			continue
+		}
+		ran++
 		t.Run(row.Name, func(t *testing.T) {
-			config := newConfigParser()
-			if err := config.readString(row.Ini, "<ini>"); err != nil {
-				t.Fatal(err)
-			}
 			out := bldCaptureLog(t)
 
-			got := loadUserRegexEntries(config)
+			got := loadUserRegexEntries(string(text))
 
 			var gotRows [][2]string
 			for _, entry := range got {
@@ -559,6 +554,9 @@ func TestLoadUserRegexEntriesMatchesPython(t *testing.T) {
 				t.Errorf("log lines = %q, want %q", gotLog, wantLog)
 			}
 		})
+	}
+	if ran < 14 {
+		t.Errorf("%d rows ran, want the 14 whose list is text at least", ran)
 	}
 }
 

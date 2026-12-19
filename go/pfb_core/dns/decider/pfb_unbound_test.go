@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -52,21 +51,6 @@ func modMain(t *testing.T, lines ...string) *pfbUnbound {
 	return modMust(t, modIniDir(t, "[MAIN]\n"+strings.Join(lines, "\n")+"\n"))
 }
 
-// modRead is the settings dir's pfb_unbound.ini gives, as the settings layer reads them before compose() serves them: what a
-// generation serves of TLD Allow and IDN Blocking comes from its snapshot (issues #4806, #4828), so a test of the ini's keys reads them here.
-func modRead(t *testing.T, dir string) pfbSettings {
-	t.Helper()
-	config := newConfigParser()
-	if err := config.read(filepath.Join(dir, "pfb_unbound.ini")); err != nil {
-		t.Fatal(err)
-	}
-	set := newModuleSettings(dir)
-	if err := (&pfbUnbound{readFile: os.ReadFile}).loadIniSettings(config, &set, newSnapshot()); err != nil {
-		t.Fatalf("loadIniSettings: %v", err)
-	}
-	return set
-}
-
 // modDefaults is what init_standard sets before any ini key is read, typed out from pfb_unbound.py lines
 // 1643-1840 (zero values are the Python False / "" / 0 defaults).
 func modDefaults(dir string) pfbSettings {
@@ -99,44 +83,6 @@ func modDiff(t *testing.T, what string, got, want pfbSettings) {
 	}
 }
 
-func TestParseTldAllow(t *testing.T) {
-	for _, tc := range []struct {
-		raw  string
-		want []string
-	}{
-		{"", nil},    // issue #713: an empty value is [], not ['']
-		{"   ", nil}, // whitespace only
-		{"com, net ,org", []string{"com", "net", "org"}},
-		{"CoM, LOCAL", []string{"com", "local"}}, // issue #720: lower-cased
-		{",,com,, ,net,", []string{"com", "net"}},
-	} {
-		if got := parseTldAllow(tc.raw); !slices.Equal(got, tc.want) {
-			t.Errorf("parseTldAllow(%q) = %q, want %q", tc.raw, got, tc.want)
-		}
-	}
-}
-
-func TestParseIniInt(t *testing.T) {
-	c := cfgParse(t, "[MAIN]\nok = 3\nneg = -4\nbad = not-an-int\nfloat = 1.5\npct = 5%\n")
-	for _, tc := range []struct {
-		option  string
-		want    int
-		wantOk  bool
-		wantErr bool
-	}{
-		{"ok", 3, true, false},
-		{"neg", -4, true, false},
-		{"bad", 0, false, false},   // a ValueError is swallowed: the caller keeps its default
-		{"float", 0, false, false}, // int("1.5") is a ValueError too
-		{"pct", 0, false, true},    // an interpolation error is not a ValueError: it escapes, as in Python
-	} {
-		got, ok, err := parseIniInt(c, "MAIN", tc.option)
-		if ok != tc.wantOk || (err != nil) != tc.wantErr || (ok && int64(got) != int64(tc.want)) {
-			t.Errorf("parseIniInt(%s) = (%d, %v, %v), want (%d, %v, error=%v)", tc.option, got, ok, err, tc.want, tc.wantOk, tc.wantErr)
-		}
-	}
-}
-
 // decisiondb_max is a Python int; past the build's int range the LRU cap saturates instead of wrapping.
 func TestIntOfKeepsTheValueOrSaturates(t *testing.T) {
 	for _, c := range []struct{ in, want int64 }{
@@ -161,58 +107,6 @@ func TestIdnModeTokens(t *testing.T) {
 	}
 }
 
-// The idn_mode rows of test_adr28_cfg_adapters.py, plus case folding. python_idn is not read (owner, 2026-11-25): each
-// row carries python_idn = on, and an idn_mode that is absent, empty or not a mode is Off.
-func TestInitStandardIdnModeTruthTable(t *testing.T) {
-	for _, tc := range []struct {
-		iniValue string
-		present  bool
-		want     IdnMode
-	}{
-		{"off", true, IdnModeOff}, {"on", true, IdnModeAll}, {"confusable", true, IdnModeConfusable},
-		{"all", true, IdnModeOff}, {"bogus", true, IdnModeOff}, {"", true, IdnModeOff}, {"", false, IdnModeOff},
-		{"CONFUSABLE", true, IdnModeConfusable}, {"ON", true, IdnModeAll}, {"Off", true, IdnModeOff},
-	} {
-		ini := "[MAIN]\npython_enable = false\npython_idn = on\n"
-		if tc.present {
-			ini += "idn_mode = " + tc.iniValue + "\n"
-		}
-		if got := modRead(t, modIniDir(t, ini)).idnMode; got != tc.want {
-			t.Errorf("idn_mode=%q (present=%v): idnMode = %q, want %q", tc.iniValue, tc.present, got, tc.want)
-		}
-	}
-}
-
-func TestInitStandardPslFeedPolicies(t *testing.T) {
-	read := func(options ...string) (string, string) {
-		m := modMain(t, options...)
-		return m.pfb.pslFeedPrivatePolicy, m.pfb.pslFeedIcannPolicy
-	}
-	check := func(what string, private, icann, wantPrivate, wantIcann string) {
-		t.Helper()
-		if private != wantPrivate || icann != wantIcann {
-			t.Errorf("%s: (private, icann) = (%q, %q), want (%q, %q)", what, private, icann, wantPrivate, wantIcann)
-		}
-	}
-	private, icann := read("python_enable = false")
-	check("absent options default to honor", private, icann, "honor", "honor")
-	for _, value := range []string{"ignore", "apex", "honor"} {
-		private, icann = read("psl_feed_private_policy = "+value, "psl_feed_icann_policy = "+value)
-		check("canonical value "+value, private, icann, value, value)
-	}
-	private, icann = read("psl_feed_private_policy = ignore", "psl_feed_icann_policy = apex")
-	check("independent per section", private, icann, "ignore", "apex")
-	private, icann = read("psl_feed_private_policy =", "psl_feed_icann_policy =")
-	check("empty value", private, icann, "honor", "honor")
-	private, icann = read("psl_feed_private_policy = BOGUS", "psl_feed_icann_policy = also-bogus")
-	check("garbage value", private, icann, "honor", "honor")
-	private, icann = read("psl_feed_private_policy = APEX", "psl_feed_icann_policy = IGNORE")
-	check("upper-case canonical value is case-folded", private, icann, "apex", "ignore")
-	// str.lower() maps U+0130 to "i" plus U+0307, so "İgnore" is no policy word in Python and falls back to honor.
-	private, icann = read("psl_feed_private_policy = \u0130gnore", "psl_feed_icann_policy = \u0130GNORE")
-	check("dotted capital I is not an i", private, icann, "honor", "honor")
-}
-
 func TestInitStandardEmptyMainSection(t *testing.T) {
 	dir := modIniDir(t, "[MAIN]\n")
 	m := modMust(t, dir)
@@ -228,75 +122,11 @@ func TestInitStandardEmptyMainSection(t *testing.T) {
 	}
 }
 
-type modBoolKey struct {
-	key string
-	get func(*pfbSettings) bool
-	def bool
-}
-
-var modBoolKeys = []modBoolKey{
-	{"metrics_client_ip", func(p *pfbSettings) bool { return p.metricsClientIp }, false},
-	{"python_enable", func(p *pfbSettings) bool { return p.pythonEnable }, false},
-	{"python_reply", func(p *pfbSettings) bool { return p.pythonReply }, false},
-	{"python_tld_wildcard", func(p *pfbSettings) bool { return p.pythonTldWildcard }, false},
-	{"python_idn_block_malicious", func(p *pfbSettings) bool { return p.pythonIdnBlockMalicious }, true},
-	{"python_idn_escalate_suspicious", func(p *pfbSettings) bool { return p.pythonIdnEscalateSuspicious }, false},
-	{"tld_allow", func(p *pfbSettings) bool { return p.tldAllow }, false},
-	{"psl_include_private", func(p *pfbSettings) bool { return p.pslIncludePrivate }, true},
-	{"psl_allow_private", func(p *pfbSettings) bool { return p.pslAllowPrivate }, false},
-	{"python_cname", func(p *pfbSettings) bool { return p.pythonCname }, false},
-	{"python_control", func(p *pfbSettings) bool { return p.pythonControl }, false},
-	{"python_control_legacy", func(p *pfbSettings) bool { return p.pythonControlLegacy }, false},
-	{"regex_cap", func(p *pfbSettings) bool { return p.regexCap }, false},
-}
-
-// Each boolean key flips its own setting and no other: a wrong key-to-field mapping fails the row.
-func TestInitStandardReadsEveryMainBoolean(t *testing.T) {
-	modCaptureLog(t)
-	for _, flipped := range modBoolKeys {
-		value := "off"
-		if !flipped.def {
-			value = "on"
-		}
-		set := modRead(t, modIniDir(t, "[MAIN]\n"+flipped.key+" = "+value+"\n"))
-		for _, k := range modBoolKeys {
-			want := k.def
-			if k.key == flipped.key {
-				want = !k.def
-			}
-			if got := k.get(&set); got != want {
-				t.Errorf("%s = %s: setting %s = %v, want %v", flipped.key, value, k.key, got, want)
-			}
-		}
-	}
-}
-
-func TestInitStandardReadsStringIntAndFloatKeys(t *testing.T) {
-	dir := modIniDir(t, "[MAIN]\ndecisiondb_max = 500\ntld_allow_list = COM, net\n")
-	want := modDefaults(dir)
-	want.decisiondbMax = 500
-	want.tldAllowList = []string{"com", "net"}
-	modDiff(t, "string, int and float keys", modRead(t, dir), want)
-
-	// 0 parses as itself; the cache bounds it at the default (issue #4607).
-	m := modMain(t, "decisiondb_max = 0")
-	if m.pfb.decisiondbMax != 0 {
-		t.Errorf("decisiondb_max = %d, want 0", m.pfb.decisiondbMax)
-	}
-}
-
-func TestInitStandardMalformedNumbersKeepTheirDefaults(t *testing.T) {
-	dir := modIniDir(t, "[MAIN]\ndecisiondb_max = 1.5\npython_control = on\n")
-	want := modDefaults(dir)
-	want.pythonControl = true // the read went on past the malformed number
-	modDiff(t, "malformed numbers", modMust(t, dir).pfb, want)
-}
-
 func TestInitStandardWarnsWhenTheLegacyControlTransportIsOn(t *testing.T) {
 	const text = "pfb_dns_proxy warning: [pfBlockerNG]: DNSBL Control legacy DNS-TXT transport is enabled. It is deprecated and less " +
 		"secure than the CLI and will be removed in a future release; migrate CRON/Scheduler tasks to the 'pfblockerng dnsbl-control' CLI.\n"
 	logs := modCaptureLog(t)
-	modMain(t, "python_control_legacy = on")
+	modMain(t, "python_control = on", "python_control_legacy = on")
 	if logs.String() != text {
 		t.Errorf("log with python_control_legacy on = %q, want %q", logs.String(), text)
 	}
@@ -306,35 +136,6 @@ func TestInitStandardWarnsWhenTheLegacyControlTransportIsOn(t *testing.T) {
 		if logs.Len() != 0 {
 			t.Errorf("log with %q = %q, want nothing", line, logs.String())
 		}
-	}
-}
-
-func TestInitStandardDerivesPythonBlacklist(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		lines []string
-		want  bool
-	}{
-		{"python_idn on is not read", []string{"python_idn = on"}, false},
-		{"idn_mode on", []string{"idn_mode = on"}, true},
-		{"idn_mode confusable", []string{"idn_mode = confusable"}, true},
-		{"idn_mode off", []string{"idn_mode = off", "python_idn = on"}, false},
-		{"idn_mode empty", []string{"idn_mode =", "python_idn = off"}, false},
-		{"tld_allow with a list", []string{"tld_allow = on", "tld_allow_list = com"}, true},
-		{"tld_allow with an empty list", []string{"tld_allow = on", "tld_allow_list ="}, false},
-		{"tld_allow with a blank list", []string{"tld_allow = on", "tld_allow_list =  , "}, false}, // issue #713
-		{"a list without tld_allow", []string{"tld_allow = off", "tld_allow_list = com"}, false},
-		{"nothing enabled", nil, false},
-	} {
-		m := modMain(t, append([]string{"python_enable = on"}, tc.lines...)...)
-		if got := m.pfb.pythonBlacklist; got != tc.want {
-			t.Errorf("python_enable on, %s: pythonBlacklist = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-	// The derivation only runs when python_enable is on.
-	m := modMain(t, "python_enable = off", "idn_mode = on", "tld_allow = on", "tld_allow_list = com")
-	if m.pfb.pythonBlacklist {
-		t.Errorf("python_enable off: pythonBlacklist = true, want false")
 	}
 }
 

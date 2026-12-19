@@ -14,7 +14,6 @@ package decider
 
 import (
 	"cmp"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"iter"
@@ -119,81 +118,11 @@ func lineSeq(lines []string) iter.Seq2[string, error] {
 // ---------------------------------------------------------------------------------------------------------------
 // _load_user_regex_entries (1491-1525)
 
-// userRegexEntry is one (name, pattern) row of MAIN.regex_list.
+// userRegexEntry is one (name, pattern) row of the Regex List.
 type userRegexEntry struct{ name, pattern string }
 
-// b64decodeValidate is base64.b64decode(s, validate=True), which is binascii.a2b_base64(s, strict_mode=True) in Python
-// 3.11: the loop below is that function's validation, the decoding of the data characters is the standard library's
-// (both ignore trailing bits that are not zero).
-func b64decodeValidate(s string) ([]byte, error) {
-	if strings.HasPrefix(s, "=") {
-		return nil, &valueError{"Leading padding not allowed"}
-	}
-	var data strings.Builder
-	quadPos, pads, paddingStarted, done := 0, 0, false, false
-	for i := 0; i < len(s) && !done; i++ {
-		c := s[i]
-		if c == '=' {
-			paddingStarted = true
-			if quadPos >= 2 {
-				// A pad sequence ends the input: the quad is complete and anything after it is excess.
-				if pads++; quadPos+pads >= 4 {
-					if i+1 < len(s) {
-						return nil, &valueError{"Excess data after padding"}
-					}
-					done = true
-				}
-			}
-			continue
-		}
-		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '/') {
-			return nil, &valueError{"Only base64 data is allowed"}
-		}
-		if paddingStarted {
-			return nil, &valueError{"Discontinuous padding not allowed"}
-		}
-		pads = 0
-		data.WriteByte(c)
-		quadPos = (quadPos + 1) % 4
-	}
-	if !done {
-		switch quadPos {
-		case 1:
-			return nil, &valueError{fmt.Sprintf("Invalid base64-encoded string: number of data characters (%d) cannot be 1 more than a multiple of 4", data.Len())}
-		case 2, 3:
-			return nil, &valueError{"Incorrect padding"}
-		}
-	}
-	return base64.RawStdEncoding.DecodeString(data.String())
-}
-
-func loadUserRegexEntries(config *configParser) []userRegexEntry {
-	if !config.hasOption("MAIN", "regex_list") {
-		return nil
-	}
-	encoded, _ := config.getRaw("MAIN", "regex_list") // hasOption holds, so the lookup cannot fail
-	var text string
-	decoded, err := func() ([]byte, error) {
-		for i := range len(encoded) {
-			if encoded[i] >= utf8.RuneSelf {
-				return nil, &valueError{"'ascii' codec can't encode characters: ordinal not in range(128)"}
-			}
-		}
-		raw, err := b64decodeValidate(encoded)
-		if err != nil {
-			return nil, err
-		}
-		if !utf8.Valid(raw) {
-			return nil, &valueError{"'utf-8' codec can't decode bytes: invalid data"}
-		}
-		return raw, nil
-	}()
-	if err != nil {
-		pyStderr("[pfBlockerNG]: Failed to decode MAIN.regex_list: " + err.Error())
-		return nil
-	}
-	text = string(decoded)
-
+// loadUserRegexEntries is the rows of the Regex List's text, a pattern to a line: its description, if it has one, names it.
+func loadUserRegexEntries(text string) []userRegexEntry {
 	var entries []userRegexEntry
 	names := map[string]struct{}{}
 	rowNumber := 0

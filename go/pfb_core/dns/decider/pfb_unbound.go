@@ -1,5 +1,5 @@
 // Go translation of src/usr/local/pkg/pfblockerng/pfb_unbound.py, the Unbound Python module: the settings
-// init_standard reads from pfb_unbound.ini and the loaders it runs (the user regex list, noAAAA, the Group Policy
+// init_standard reads (here from Core's projections: settings_projections.go) and the loaders it runs (the Group Policy
 // bypass list, SafeSearch, the manifest build), rebuild_and_swap, the loaders' helpers, and operate().
 //
 // pfb_unbound.py keeps its state in module globals (pfb, rcodeDB, the DBs); pfbUnbound holds it so two booted
@@ -18,7 +18,6 @@ package decider
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"math"
 	"math/bits"
@@ -46,7 +45,7 @@ const (
 	IDN_MODE_CONFUSABLE = "confusable"
 )
 
-// IdnMode is the IDN-feature mode, backed by the canonical ini token; All reuses the legacy 'on'.
+// IdnMode is the IDN-feature mode, backed by its canonical token; All reuses the legacy 'on'.
 type IdnMode string
 
 const (
@@ -55,7 +54,7 @@ const (
 	IdnModeOff        IdnMode = IDN_MODE_OFF
 )
 
-// pfbSettings is the pfb dict init_standard fills: the settings a decision reads, the DNSBL files, the ini toggles.
+// pfbSettings is the pfb dict init_standard fills: the settings a decision reads, the DNSBL files, the toggles.
 // important_rules is the snapshot's own importantRules, and group_policy and the thread flags are set only by code that
 // is not translated yet, so they are not here. The sqlite flags are pfbUnbound's own (pfb_unbound_sqlite.go).
 type pfbSettings struct {
@@ -172,40 +171,17 @@ type pfbUnbound struct {
 	dbWorker   atomic.Pointer[dbWorker]
 	dbDropped  atomic.Int64
 
-	// What the module serves without besides the DNSBL build (Frontend.Degraded): the ini that could not be parsed, and the
+	// What the module serves without besides the DNSBL build (Frontend.Degraded): the settings that could not be read, and the
 	// stats databases that could not be opened.
-	iniFailure, resolverDbFailure, dnsblDbFailure lossReason
+	settingsFailure, resolverDbFailure, dnsblDbFailure lossReason
 }
 
-// parseTldAllow turns the MAIN-ini tld_allow_list value into a cleaned list: stripped, lower-cased, blank entries
-// dropped, so an empty value is an empty list (issues #713, #720).
-func parseTldAllow(raw string) []string {
-	var tlds []string
-	for _, part := range strings.Split(raw, ",") {
-		if tld := pyStrip(part); tld != "" {
-			tlds = append(tlds, pysem.Lower(tld))
-		}
-	}
-	return tlds
-}
+// valueError stands for Python's ValueError.
+type valueError struct{ msg string }
 
-func isValueError(err error) bool {
-	var valueErr *valueError
-	return errors.As(err, &valueErr)
-}
+func (e *valueError) Error() string { return e.msg }
 
-// parseIniInt reads an integer MAIN-ini option; ok is false for a malformed (non-integer) value, so the caller keeps
-// its current one. Only the ValueError is swallowed, any other error escapes as in Python.
-func parseIniInt(config *configParser, section, option string) (value int64, ok bool, err error) {
-	value, err = config.getint(section, option)
-	if isValueError(err) {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, err
-	}
-	return value, true, nil
-}
+func pyStrip(s string) string { return strings.TrimFunc(s, pysem.IsSpace) }
 
 func warnIfLegacyControlEnabled(enabled bool) {
 	if enabled {
@@ -221,178 +197,16 @@ func (m *pfbUnbound) dbOpenFailed(loss *lossReason, message string) {
 	loss.set(message)
 }
 
-func mainOptionError(option string, err error) error {
-	return fmt.Errorf("init_standard: [MAIN] %s: %w", option, err)
-}
-
-// loadIniSettings reads the ini's [MAIN] into pfb and, with python_enable on, the user regex, noAAAA and Group Policy bypass
-// tables into scratch: what init_standard loads from the ini before the DNSBL data. An error is what makes init_standard
-// raise. Init loads the module's settings with it, and a Core settings swap loads the settings it brings.
-func (m *pfbUnbound) loadIniSettings(config *configParser, pfb *pfbSettings, scratch *snapshot) error {
-	// python_blocking (always on), python_tld_seg (always 1) and regex_warn_ms (never written) only ever held one value,
-	// and python_idn was derived from idn_mode (on exactly for All): none is read, nor written since #4036 (owner,
-	// 2026-11-25).
-	if config.hasSection("MAIN") {
-		mainBool := func(option string, dst *bool) error {
-			if !config.hasOption("MAIN", option) {
-				return nil
-			}
-			value, err := config.getboolean("MAIN", option)
-			if err != nil {
-				return mainOptionError(option, err)
-			}
-			*dst = value
-			return nil
-		}
-		// issue #2371: feed-at-suffix PSL policy; a missing option, an empty value or an unrecognised token keep "honor".
-		mainPslPolicy := func(option string, dst *string) error {
-			if !config.hasOption("MAIN", option) {
-				return nil
-			}
-			raw, err := config.get("MAIN", option)
-			if err != nil {
-				return mainOptionError(option, err)
-			}
-			*dst = "honor"
-			if policy := pysem.Lower(pyStrip(raw)); policy == "ignore" || policy == "apex" || policy == "honor" {
-				*dst = policy
-			}
-			return nil
-		}
-
-		if err := mainBool("metrics_client_ip", &pfb.metricsClientIp); err != nil {
-			return err
-		}
-		if err := mainBool("python_enable", &pfb.pythonEnable); err != nil {
-			return err
-		}
-		if err := mainBool("python_reply", &pfb.pythonReply); err != nil {
-			return err
-		}
-		if err := mainBool("python_tld_wildcard", &pfb.pythonTldWildcard); err != nil {
-			return err
-		}
-		// ADR-08: the IDN mode; '' and an absent or unrecognised one are Off.
-		if config.hasOption("MAIN", "idn_mode") {
-			raw, err := config.get("MAIN", "idn_mode")
-			if err != nil {
-				return mainOptionError("idn_mode", err)
-			}
-			switch rawIdn := pysem.Lower(pyStrip(raw)); rawIdn {
-			case IDN_MODE_OFF, IDN_MODE_ALL, IDN_MODE_CONFUSABLE:
-				pfb.idnMode = IdnMode(rawIdn)
-			}
-		}
-		if err := mainBool("python_idn_block_malicious", &pfb.pythonIdnBlockMalicious); err != nil {
-			return err
-		}
-		if err := mainBool("python_idn_escalate_suspicious", &pfb.pythonIdnEscalateSuspicious); err != nil {
-			return err
-		}
-		// issue #713: a malformed decisiondb_max keeps the current value.
-		if config.hasOption("MAIN", "decisiondb_max") {
-			parsedDecisiondbMax, ok, err := parseIniInt(config, "MAIN", "decisiondb_max")
-			if err != nil {
-				return mainOptionError("decisiondb_max", err)
-			}
-			if ok {
-				pfb.decisiondbMax = parsedDecisiondbMax
-			}
-		}
-		if err := mainBool("tld_allow", &pfb.tldAllow); err != nil {
-			return err
-		}
-		if config.hasOption("MAIN", "tld_allow_list") {
-			raw, err := config.get("MAIN", "tld_allow_list")
-			if err != nil {
-				return mainOptionError("tld_allow_list", err)
-			}
-			pfb.tldAllowList = parseTldAllow(raw)
-		}
-		if err := mainBool("psl_include_private", &pfb.pslIncludePrivate); err != nil {
-			return err
-		}
-		if err := mainBool("psl_allow_private", &pfb.pslAllowPrivate); err != nil {
-			return err
-		}
-		if err := mainPslPolicy("psl_feed_private_policy", &pfb.pslFeedPrivatePolicy); err != nil {
-			return err
-		}
-		if err := mainPslPolicy("psl_feed_icann_policy", &pfb.pslFeedIcannPolicy); err != nil {
-			return err
-		}
-		if err := mainBool("python_cname", &pfb.pythonCname); err != nil {
-			return err
-		}
-		if err := mainBool("python_control", &pfb.pythonControl); err != nil {
-			return err
-		}
-		if err := mainBool("python_control_legacy", &pfb.pythonControlLegacy); err != nil {
-			return err
-		}
-
-		// ADR-07: regex_cap is the opt-in length cap.
-		if err := mainBool("regex_cap", &pfb.regexCap); err != nil {
-			return err
-		}
-
-	}
-
-	if pfb.pythonEnable {
-		// Enable the Blacklist functions (IDN): any active IDN mode needs the blacklist machinery.
-		if pfb.idnMode != IdnModeOff {
-			pfb.pythonBlacklist = true
-		}
-
-		// Enable the Blacklist functions (TLD Allow): an empty list must not enable the gate (issue #713).
-		if pfb.tldAllow && len(pfb.tldAllowList) > 0 {
-			pfb.pythonBlacklist = true
-		}
-
-		// Collect user-defined Regex patterns: the always-on admission gate and the opt-in length cap apply to this
-		// un-vetted list; the list has no rule limit.
-		if userRegex := dnsblCompileUserRegex(loadUserRegexEntries(config), pfb.regexCap); userRegex.len() > 0 {
-			regexDBUpdate(scratch.userRegexDB, userRegex)
-			pfb.pythonBlacklist = true
-		}
-
-		// Collect user-defined no AAAA domains. config.items interpolates every value outside the try block in
-		// Python, so a bad '%' escapes init_standard.
-		if config.hasSection("noAAAA") {
-			noaaaaConfig, err := config.items("noAAAA", false)
-			if err != nil {
-				return fmt.Errorf("init_standard: [noAAAA]: %w", err)
-			}
-			if len(noaaaaConfig) > 0 {
-				for _, row := range noaaaaConfig {
-					key, line := row[0], row[1]
-					data := strings.Split(strings.TrimRight(line, "\r\n"), ",")
-					if len(data) == 2 {
-						scratch.noAAAADB[data[0]] = data[1] == "1"
-					} else {
-						pyStderr(fmt.Sprintf("[pfBlockerNG]: Failed to parse: noAAAA: row:%s line:%s", key, line))
-					}
-				}
-				pfb.noAAAADB = true
-			}
-		}
-
-		// Collect user-defined Group Policy Global Bypass List
-		m.loadGpBypassList(config, pfb, scratch)
-	}
-	return nil
-}
-
 // The names of the DNSBL and the Resolver databases the decider writes in its statistics folder (#4449).
 const (
 	DNSBLStatsFile    = "pfb_py_dnsbl.sqlite"
 	ResolverStatsFile = "pfb_py_resolver.sqlite"
 )
 
-// newModuleSettings is the settings of a module before its ini is read: the ini's defaults, and its statistics databases in statsDir.
+// newModuleSettings is the settings of a module before Core's are read: the defaults, and its statistics databases in statsDir.
 func newModuleSettings(statsDir string) pfbSettings {
 	var p pfbSettings
-	// A key not set here keeps Go's zero value, which is its Python default (False / "" / 0 / empty list).
+	// A setting not set here keeps Go's zero value, which is its Python default (False / "" / 0 / empty list).
 	p.idnMode = IdnModeOff
 	p.pythonIdnBlockMalicious = true
 	p.pslIncludePrivate = true
@@ -438,7 +252,7 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 	if err != nil {
 		failure := "Failed to read the DNSBL settings: " + err.Error()
 		pyStderr("[pfBlockerNG]: " + failure)
-		m.iniFailure.set(failure)
+		m.settingsFailure.set(failure)
 		o.base.dnsblUnbuilt = "No DNSBL settings from Core -- DNSBL not loaded"
 		set = pfb
 	} else {
@@ -715,24 +529,14 @@ func ipNetwork(text string) (ipNet, bool) {
 	return ipNet{netip.PrefixFrom(network, prefixLen), false, network.String()}, true
 }
 
-// loadGpBypassList loads [GP_Bypass_List], setting pfb's gpListDB flag. A full-length entry (a bare IP, /32, /128) is an
-// exact gpListDB key, the one structure a runtime add/removebypass edits, and a shorter prefix is a gpNetDB network. An
+// loadGpBypassList loads the Group Policy bypass list, setting pfb's gpListDB flag. A full-length entry (a bare IP, /32, /128) is
+// an exact gpListDB key, the one structure a runtime add/removebypass edits, and a shorter prefix is a gpNetDB network. An
 // unparseable row is reported and skipped, never aborting the rest of the load.
-func (m *pfbUnbound) loadGpBypassList(config *configParser, pfb *pfbSettings, snap *snapshot) {
-	if !config.hasSection("GP_Bypass_List") {
-		return
-	}
-	// raw: a link-local zone id ('fe80::1%em0') is not a '%' interpolation, so items cannot fail here.
-	rows, err := config.items("GP_Bypass_List", true)
-	if err != nil {
-		pyStderr("[pfBlockerNG]: Failed to read: GP_Bypass_List: " + err.Error())
-		return
-	}
-	for _, row := range rows {
-		key, line := row[0], row[1]
-		network, ok := ipNetwork(line)
+func (m *pfbUnbound) loadGpBypassList(rows []string, pfb *pfbSettings, snap *snapshot) {
+	for i, row := range rows {
+		network, ok := ipNetwork(row)
 		if !ok {
-			pyStderr(fmt.Sprintf("[pfBlockerNG]: Failed to parse: GP_Bypass_List: row:%s line:%s", key, line))
+			pyStderr(fmt.Sprintf("[pfBlockerNG]: Failed to parse: GP_Bypass_List: row:%d line:%s", i, row))
 			continue
 		}
 		if network.host {
@@ -814,7 +618,7 @@ func regexDBUpdate(dst, src *regexDB) {
 	}
 }
 
-// intOf is an int64 ini value as an int; a value past int's range saturates (32-bit), where Python's int does not.
+// intOf is an int64 setting as an int; a value past int's range saturates (32-bit), where Python's int does not.
 func intOf(value int64) int {
 	if value > math.MaxInt {
 		return math.MaxInt

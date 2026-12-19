@@ -499,7 +499,7 @@ func missingEpochOwners(epochs map[[2]string]string, s *snapshot) [][2]string {
 // dbCapturePrivacyEpochs is _db_capture_privacy_epochs: dbCapturePrivacyEpochsFor the module's own opt-in.
 func (m *pfbUnbound) dbCapturePrivacyEpochs() { m.dbCapturePrivacyEpochsFor(m.pfb.metricsClientIp) }
 
-// dbCapturePrivacyEpochsFor is _db_capture_privacy_epochs: only init grants client-address authority, from an ini opt-in
+// dbCapturePrivacyEpochsFor is _db_capture_privacy_epochs: only init grants client-address authority, from a settings opt-in
 // that the database's own opt-in (client_ip = 1) confirms; a reload or reconnect cannot authorize old events. A database
 // that cannot be read grants none, and DNS is unaffected.
 //
