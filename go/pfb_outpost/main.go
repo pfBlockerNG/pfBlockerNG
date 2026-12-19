@@ -8,7 +8,7 @@
 //	pfb-outpost --read-local-feed URL DIR...   (the localfeed job's reader, which the Outpost runs with Core's credential)
 //
 // --socket       the API's Unix socket: its folder is made 0700 and the socket 0600
-// --core         Core's program, run as `CORE --link-fd 3 --jobs-fd 4 CORE-ARGS...` with the API link as fd 3 and the job link as fd 4
+// --core         Core's program, run as `CORE --link-fd 3 --jobs-fd 4 [--dns-only] CORE-ARGS...` with the API link as fd 3 and the job link as fd 4
 // --core-pidfile receives Core's pid while it runs (pfB-DNS's ready check compares its own marker with it)
 // --tls-pem      pfB-DNS's certificate file (the chain, then the key), root's alone: read for, and handed with, each listener
 // answer while a DoT, DoH or DoQ socket is wanted
@@ -22,8 +22,8 @@
 // bytes, read with Core's own credential; Core holds no such folder
 //
 // Core that exits is started again 5 s later, as daemon(8) -R 5 did, until it has exited 5 times within 10 minutes: then safe
-// mode (#4451) starts it no more, until the driver's reset removes the crash file and restarts the Outpost. In safe mode
-// Unbound keeps port 53, no new job runs, and a pfSense notice names Core's last exit. Core dies with the Outpost: it reads EOF on the link
+// mode (#4451) runs it for pfB-DNS alone (--dns-only, #4986), until the driver's reset removes the crash file and restarts the
+// Outpost. In safe mode only the jobs pfB-DNS needs run, and a pfSense notice names Core's last exit. Core dies with the Outpost: it reads EOF on the link
 // and stops, or, while it still starts, gets TERM from the kernel (parent-death signal). TERM or INT: the Outpost stops
 // taking connections, sends Core TERM, waits up to 4 s (below the rc script's KILL at 5 s), KILLs it, removes the socket
 // and the pidfile and exits 0. Exit 2 is a usage error, 1 a socket it cannot listen on.
@@ -194,6 +194,8 @@ type supervisor struct {
 
 	jobsMu sync.Mutex
 	jobs   map[*net.UnixConn]bool // the Outpost's ends of the job links still served: Cores' and their workers'
+
+	dnsOnly bool // safe mode: Core runs pfB-DNS alone
 }
 
 // run keeps Core running until ctx ends, then stops it, or until Core spends its crash budget: then safe mode.
@@ -224,12 +226,15 @@ func (s *supervisor) run(ctx context.Context) {
 	s.safe(ctx, c)
 }
 
-// safe is safe mode until ctx ends. The job links close, so a worker that outlived its Core runs no job and stops; Unbound is
-// given back until it holds its port, as a failed start is otherwise tried again only by the next Core's exit.
+// safe is safe mode until ctx ends: Core runs pfB-DNS alone, started again however often it exits, as nothing else filters DNS.
+// The job links of earlier Cores close, so a worker that outlived its Core runs no job and stops.
 func (s *supervisor) safe(ctx context.Context, c crashes) {
-	text := fmt.Sprintf("The pfBlockerNG service stopped %d times within %d minutes and is no longer started (safe mode since %s). Last exit: %s. "+
-		"The DNS Resolver answers DNS, and no firewall, settings or hook change starts. Reset safe mode in Firewall > pfBlockerNG > General.",
+	text := fmt.Sprintf("The pfBlockerNG service stopped %d times within %d minutes and now runs for DNS only (safe mode since %s). Last exit: %s. "+
+		"pfB-DNS keeps filtering with the DNSBL on disk. No Update, firewall or settings change, hook, CrowdSec or HAProxy check runs. "+
+		"Reset safe mode in Firewall > pfBlockerNG > General.",
 		len(c.Exits), int(crashWindow.Minutes()), time.Unix(c.Safe, 0).Format(time.DateTime), c.Last)
+	s.dnsOnly = true
+	s.listeners.safeMode()
 	s.jobsMu.Lock()
 	for l := range s.jobs {
 		_ = l.Close()
@@ -237,8 +242,18 @@ func (s *supervisor) safe(ctx context.Context, c crashes) {
 	s.jobsMu.Unlock()
 	s.logf("safe mode: %s", text)
 	s.notice(text)
+	var again crashes // the DNS-only Core's own exits
 	for {
-		s.listeners.coreGone()
+		why := s.once(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if was := again.Safe; again.exited(time.Now(), why) && was == 0 {
+			text = fmt.Sprintf("The pfBlockerNG service keeps stopping in safe mode too, so DNS may not answer while pfB-DNS is enabled. Last exit: %s. "+
+				"Reset safe mode in Firewall > pfBlockerNG > General, or turn pfB-DNS off in Firewall > pfBlockerNG > DNS.", why)
+			s.logf("safe mode: %s", text)
+			s.notice(text)
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -292,7 +307,11 @@ func (s *supervisor) once(ctx context.Context) string {
 		delete(s.jobs, jobs)
 		s.jobsMu.Unlock()
 	}()
-	cmd := exec.Command(s.core, append([]string{"--link-fd", "3", "--jobs-fd", "4"}, s.args...)...)
+	args := []string{"--link-fd", "3", "--jobs-fd", "4"}
+	if s.dnsOnly {
+		args = append(args, "--dns-only")
+	}
+	cmd := exec.Command(s.core, append(args, s.args...)...)
 	cmd.ExtraFiles = []*os.File{theirs, theirJobs}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr // daemon(8) -o: Core's lines go to the service log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred}

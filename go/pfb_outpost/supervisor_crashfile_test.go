@@ -9,7 +9,7 @@ import (
 
 // Scenario (#4451): Core keeps exiting. Given an Outpost whose Core exited twice and runs a third time, when daemon(8) restarts
 // the Outpost (its TERM of Core is no crash) and the next Outpost's Core exits three more times, then the fifth exit starts safe
-// mode: Core is not started again, and a notice names the last exit. When the Outpost restarts again, it stays in safe mode;
+// mode: Core is started for DNS only, and a notice names the last exit. When the Outpost restarts again, it stays in safe mode;
 // once the operator resets it (the crash file goes), Core is started again.
 func TestACoreThatKeepsExitingEndsInSafeModeThroughAnOutpostRestartUntilReset(t *testing.T) {
 	shortRestarts(t)
@@ -43,7 +43,7 @@ func TestACoreThatKeepsExitingEndsInSafeModeThroughAnOutpostRestartUntilReset(t 
 	waitFor(t, func() bool { return len(p.noticesFiled()) == 2 })
 	stop()
 	if n := starts(dir); n != 6 {
-		t.Errorf("Core started %d times, want still 6: an Outpost restarted in safe mode starts no Core", n)
+		t.Errorf("Core started %d times, want still 6: an Outpost restarted in safe mode starts Core for DNS only", n)
 	}
 
 	if err := os.Remove(crashes); err != nil {

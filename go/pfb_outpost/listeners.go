@@ -58,6 +58,7 @@ type listeners struct {
 	lock     *os.File // the takeover record's lock file, locked while the Outpost holds Unbound (take)
 	moved    takeover // the takeover Unbound was last moved with; zero: none since Unbound was given back
 	closed   bool     // the Outpost stopped: a reconcile still running binds and stops nothing
+	safe     bool     // safe mode: Core runs pfB-DNS alone, so SPOA is not bound
 
 	runMu   sync.Mutex // running, next
 	running bool
@@ -302,6 +303,21 @@ func (l *listeners) undoUp(gen uint64) {
 	}
 }
 
+// safeMode is crash-loop safe mode from now on: the SPOA socket goes, so that HAProxy is refused at once, and only the jobs pfB-DNS
+// needs run (serveJobs).
+func (l *listeners) safeMode() {
+	l.mu.Lock()
+	l.safe = true
+	l.mu.Unlock()
+	l.reconcile()
+}
+
+func (l *listeners) inSafeMode() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.safe
+}
+
 // coreGone is Core's exit: its gateway serves no more.
 func (l *listeners) coreGone() {
 	l.mu.Lock()
@@ -410,6 +426,9 @@ func (l *listeners) run() {
 		} else {
 			l.release()
 		}
+	}
+	if l.safe {
+		in.SPOA = ""
 	}
 	wants := l.wants(plan, in.SPOA)
 	refused := map[string]string{}

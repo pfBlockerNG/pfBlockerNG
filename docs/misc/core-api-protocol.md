@@ -28,6 +28,9 @@ whether pfB-DNS is enabled or not.
   or oversized header) gets Go's own plain-text `400` or `431` before any routing.
 - Any HTTP method but `POST` is `method_not_allowed` (`Allow: POST`). A path that is not `/v1/<a method Core has>` is
   `not_found`, an unknown version included.
+- A Core started with `--dns-only` (issue #4986: the Outpost's crash-loop safe mode) serves the settings and resource reads,
+  `SettingsChanged` and pfB-DNS's own methods. Any other mutating method is `unavailable`, and the methods of the parts it
+  leaves out (the logs, the DNS statistics, CrowdSec, the list scripts) are `not_found`.
 
 The method names and shapes are transport-neutral (map #3813, accepted proposal): a gRPC adapter can serve the same methods.
 
@@ -1296,7 +1299,7 @@ panel, the DNSBL counts and the decider's status ledger. No file and no socket o
 An apply that told Core (`SettingsChanged`) waits until the `instance` its answer named reports that generation or a newer one, a
 `stopped` or `failed` outcome for it or a newer one, or another `instance` answers.
 
-While no Core runs (it crashed, or the Outpost is in safe mode) the Outpost answers this method itself: `503`
+While no Core runs (it crashed, and the next one has not started yet) the Outpost answers this method itself: `503`
 `{"error": {"code": "unavailable", "message": "Core not connected"}}`. Every other method gets no answer then.
 
 ### DNS statistics

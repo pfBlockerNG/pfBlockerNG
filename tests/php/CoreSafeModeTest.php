@@ -115,7 +115,7 @@ final class CoreSafeModeTest extends TestCase
 		$this->assertFalse(pfb_core_safe_mode_reset(FALSE), 'with no safe mode the reset says so');
 
 		$install = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
-		// an Outpost alive in safe mode keeps no Core pid: restart_service() would only start it, a no-op, so Core would stay down
+		// restart_service() only starts a service whose Core has no pid, a no-op while the Outpost lives: Core would stay DNS-only
 		$this->assertStringContainsString("\$pfb_core_was_safe ? mwexec(PFB_CORE_RCFILE . ' restart') : restart_service('pfb_core');", $install,
 			'an install that reset safe mode restarts the Outpost itself');
 		$reset = strpos($install, '$pfb_core_was_safe = pfb_core_safe_mode_reset(FALSE);');

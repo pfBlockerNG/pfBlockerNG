@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,14 +11,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 // crashingCore writes a Core program that records each start in dir/starts and exits 3, except its start number hold, which
-// runs until TERM (0: none does).
+// runs until TERM (0: none does). A DNS-only start is recorded in dir/dnsonly, with its arguments, and runs until TERM.
 func crashingCore(t *testing.T, dir string, hold int) string {
 	t.Helper()
 	path := filepath.Join(dir, "core.sh")
-	script := "#!/bin/sh\necho start >> " + filepath.Join(dir, "starts") + "\n" +
+	script := "#!/bin/sh\ncase \" $* \" in *' --dns-only '*) echo \"$*\" >> " + filepath.Join(dir, "dnsonly") + "; exec sleep 600;; esac\necho start >> " + filepath.Join(dir, "starts") + "\n" +
 		"[ \"$(wc -l < " + filepath.Join(dir, "starts") + ")\" -eq " + strconv.Itoa(hold) + " ] && exec sleep 600\nexit 3\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -60,27 +64,87 @@ func shortRestarts(t *testing.T) {
 	t.Cleanup(func() { restartDelay = was })
 }
 
-// Scenario (#4451): every Core exit gives Unbound back, but Unbound fails to start each time. Once safe mode starts no Core
-// exits any more, and the Outpost keeps trying until Unbound holds its port.
-func TestSafeModeKeepsGivingUnboundBackUntilItStarts(t *testing.T) {
+// dnsOnlyStarts are the arguments of each DNS-only start of crashingCore's Core.
+func dnsOnlyStarts(dir string) []string {
+	b, _ := os.ReadFile(filepath.Join(dir, "dnsonly"))
+	return slices.Collect(strings.Lines(string(b)))
+}
+
+// Scenario (#4986): once Core spent its crash budget, the Outpost runs the same program for pfB-DNS alone, with the arguments Core
+// always gets. A DNS-only Core that exits is started again, however often, and the notice says it when it spends a budget of its own.
+func TestSafeModeRunsCoreForDNSOnlyAndStartsItAgainHoweverOftenItExits(t *testing.T) {
 	shortRestarts(t)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "unbound.taken"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	p := &fakePlatform{mode: "standalone", port: freePort(t), noStart: 6}
-	l := newListeners(dir, dir, "", t.Logf)
-	l.settings = p.settings(t)
-	t.Cleanup(l.stop)
+	l := newTestListeners(t, &fakePlatform{mode: "unbound", port: freePort(t)})
+	runSupervisor(t, &supervisor{core: crashingCore(t, dir, 0), args: []string{"--state-dir", "x"}, pidfile: filepath.Join(dir, "core.pid"), logf: t.Logf, listeners: l})
 
-	stop := runSupervisor(t, &supervisor{core: crashingCore(t, dir, 0), pidfile: filepath.Join(dir, "core.pid"), logf: t.Logf, listeners: l})
-	defer stop()
-	// five failed starts, one per exit, then safe mode's: the record goes once one succeeds
-	waitFor(t, func() bool { _, err := os.Stat(filepath.Join(dir, "unbound.taken")); return os.IsNotExist(err) })
-	if n := len(p.unboundCalls()); n != 7 {
-		t.Errorf("%d Unbound starts, want 7: one per exit, then retries in safe mode until one succeeds", n)
+	waitFor(t, func() bool { return len(dnsOnlyStarts(dir)) == 1 })
+	if got := dnsOnlyStarts(dir)[0]; got != "--link-fd 3 --jobs-fd 4 --dns-only --state-dir x\n" {
+		t.Errorf("the DNS-only Core's arguments are %q", got)
 	}
 	if n := starts(dir); n != 5 {
-		t.Errorf("Core started %d times, want 5: the retries that gave Unbound back are safe mode's, with no Core started", n)
+		t.Errorf("Core started %d times with every part, want 5: the budget", n)
+	}
+}
+
+func TestADNSOnlyCoreThatKeepsExitingIsStartedAgainAndTheNoticeSaysSo(t *testing.T) {
+	shortRestarts(t)
+	dir := t.TempDir()
+	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	core := filepath.Join(dir, "core.sh")
+	if err := os.WriteFile(core, []byte("#!/bin/sh\ncase \" $* \" in *' --dns-only '*) echo x >> "+dir+"/dnsonly; exit 4;; esac\nexit 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runSupervisor(t, &supervisor{core: core, pidfile: filepath.Join(dir, "core.pid"), logf: t.Logf, listeners: newTestListeners(t, p)})
+
+	waitFor(t, func() bool { return len(dnsOnlyStarts(dir)) > 2*crashBudget })
+	waitFor(t, func() bool { return len(p.noticesFiled()) >= 2 })
+	got := p.noticesFiled()
+	if len(got) != 2 || !strings.Contains(got[0], "exit status 3") || !strings.Contains(got[1], "exit status 4") || !strings.Contains(got[1], "DNS may not answer") {
+		t.Errorf("notices %q, want safe mode's, then one that DNS may not answer, naming the DNS-only Core's exit", got)
+	}
+}
+
+// Scenario: in safe mode Core still reads its settings and has its DNS sockets bound; every other job is refused and runs nothing,
+// and the SPOA socket is closed, so HAProxy is refused at once.
+func TestSafeModeServesOnlyTheJobsDNSNeeds(t *testing.T) {
+	dir := jobRoot(t, map[string]string{"pfb_core_settings.sh": "#!/bin/sh\necho settings\n", "pfb_core_update.sh": "#!/bin/sh\necho x > \"$0.ran\"\n"})
+	mine, core, err := link.Pair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer core.Close()
+	p := &fakePlatform{mode: "unbound", port: freePort(t), spoa: fmt.Sprintf("127.0.0.1:%d", freePort(t))}
+	l := newTestListeners(t, p)
+	go serveJobs(mine, dir, "", localFeeds{}, l, nil, t.Logf)
+	if got := askHeld(t, l, link.Listeners); len(got) != 1 || !strings.HasPrefix(got[0], "spoa ") {
+		t.Fatalf("before safe mode: %v, want the SPOA socket", got)
+	}
+
+	l.safeMode()
+
+	if got := askHeld(t, l, link.Listeners); len(got) != 0 {
+		t.Errorf("in safe mode: %v, want no SPOA socket", got)
+	}
+	if got := askHeld(t, l, link.ListenersUp); len(got) == 0 || slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "spoa ") }) {
+		t.Errorf("in safe mode with pfB-DNS serving: %v, want its plain DNS sockets alone", got)
+	}
+	c, err := net.FileConn(core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctrl, _ := startOn(t, c.(*net.UnixConn), link.Job{Name: "settings"})
+	if o := outcome(t, ctrl); o != (link.Outcome{}) {
+		t.Errorf("settings: %+v, want it run", o)
+	}
+	for _, j := range []link.Job{{Name: "apply"}, {Name: "maintenance"}, {Name: "metrics"}, {Name: "counters", Args: []string{"clearip"}}, {Name: "hook", Args: []string{"pre", "hook_pre_a.sh"}}, {Name: link.Tables}} {
+		ctrl, _ := startOn(t, c.(*net.UnixConn), j)
+		if o := outcome(t, ctrl); o.Exit != 126 || !strings.Contains(o.Err, "safe mode") {
+			t.Errorf("%s: %+v, want it refused for safe mode", j.Name, o)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pfb_core_update.sh.ran")); err == nil {
+		t.Error("the apply program ran")
 	}
 }

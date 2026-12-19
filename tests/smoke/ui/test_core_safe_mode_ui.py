@@ -1,9 +1,9 @@
 """Tier-A ``ui_render`` coverage for issue #4451: the General tab shows Core's crash-loop safe mode and resets it.
 
 The crash file is what the Outpost and the General tab share: written as the Outpost writes it in safe mode, the
-Outpost restarted on it starts no Core, and the tab shows the safe-mode box with Core's last exit (escaped) and its
-reset button. The button's POST removes the file and restarts the service, Core runs, and the tab renders without the
-box. The reset's oracle is the crash file read over SSH.
+Outpost restarted on it runs Core for DNS only, and the tab shows the safe-mode box with Core's last exit (escaped) and
+its reset button. The button's POST removes the file and restarts the service, Core runs with every part, and the tab
+renders without the box. The reset's oracle is the crash file read over SSH.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import pytest
 
 from .. import helpers as h
 from ..test_smoke_core_api import CORE_RC, await_core_up
-from ..test_smoke_core_safe_mode import _no_core, _notices
+from ..test_smoke_core_safe_mode import _dns_only_core, _notices
 from .render_oracle import PhpErrorLogGuard, evaluate_render
 
 if TYPE_CHECKING:
@@ -43,10 +43,10 @@ def test_the_general_tab_shows_safe_mode_and_its_button_resets_it(smoke_vm: Smok
     crashes = {"exits": [1, 2, 3, 4, int(time.time())], "last": LAST, "safe": int(time.time())}
     assert vm.ssh(f"/bin/sh -c 'cat > {CRASH_FILE}' <<'EOF'\n{json.dumps(crashes)}\nEOF", timeout=30).returncode == 0
     try:
-        # the restarted Outpost reads the file and starts in safe mode: no Core until the reset
+        # the restarted Outpost reads the file and starts in safe mode: a DNS-only Core until the reset
         assert vm.ssh(f"{CORE_RC} restart", timeout=120).returncode == 0
         h.wait_until(lambda: len(_notices(vm)) == 1, timeout=60, interval=1, what="the safe-mode notice")
-        assert _no_core(vm), "a Core runs in safe mode"
+        h.wait_until(lambda: _dns_only_core(vm), timeout=60, interval=1, what="the DNS-only Core")
         response = webui.get(PAGE)
         rendered = evaluate_render(
             PAGE, response.status_code, response.text, (BOX, "exit status 3 &lt;b&gt;", "Reset safe mode")

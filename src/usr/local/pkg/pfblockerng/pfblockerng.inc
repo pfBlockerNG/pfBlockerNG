@@ -5920,12 +5920,12 @@ function pfb_core_dns_notice(string $text, string $id = 'pfBlockerNG pfB-DNS', s
 	}
 }
 
-/** The Outpost's safe-mode notice (issue #4451): Core exited too often and is no longer started. */
+/** The Outpost's safe-mode notice (issue #4451): Core exited too often and runs for DNS only. */
 const PFB_CORE_SAFE_MODE_NOTICE = 'pfBlockerNG Core safe mode';
 
 /**
  * Core's crash-loop safe mode (issue #4451), as the Outpost's crash file holds it: since when (Unix seconds) and Core's last exit;
- * NULL while Core is started (no file, a file without safe mode, or one the Outpost would not read either).
+ * NULL while Core runs with every part (no file, a file without safe mode, or one the Outpost would not read either).
  *
  * @return ?array{since: int, last: string}
  */
@@ -5938,7 +5938,7 @@ function pfb_core_safe_mode(): ?array {
 
 /**
  * Resets safe mode (issue #4451; the GUI, `pfblockerng.inc core_reset` and the package install): the crash count goes, the notice
- * closes and, unless $restart is FALSE (the install restarts the service itself), the Outpost restarts and starts Core again. TRUE
+ * closes and, unless $restart is FALSE (the install restarts the service itself), the Outpost restarts and starts Core with every part again. TRUE
  * when safe mode was on.
  */
 function pfb_core_safe_mode_reset(bool $restart = TRUE): bool {
@@ -5947,7 +5947,7 @@ function pfb_core_safe_mode_reset(bool $restart = TRUE): bool {
 	unlink_if_exists($pfb['core_crash_file']);
 	pfb_core_dns_notice('', PFB_CORE_SAFE_MODE_NOTICE);
 	if ($restart) {
-		// not restart_service(): with no Core pid it only starts, a no-op while the Outpost in safe mode lives
+		// not restart_service(): between two starts of the DNS-only Core there is no Core pid, and it would only start, a no-op while the Outpost lives
 		mwexec(PFB_CORE_RCFILE . ' restart');
 	}
 	return $wasSafe;

@@ -386,14 +386,18 @@ migration `issue4303-resolver-runtime-takeover` puts such a Resolver back (`docs
 
 **Crash-loop safe mode** (#4451). The Outpost starts Core again 5 s after it exits, until Core has exited 5 times within 10 minutes;
 the Outpost's own stop of Core is no exit. It counts them in its crash file (`--crash-file`, `$pfb['core_crash_file']`), so daemon(8)
-restarting the Outpost keeps the count; a reboot clears it. Then safe mode: no Core is started, Unbound is given back (retried every
-5 s until it starts, as no Core exit asks again), every job link closes, so no apply, settings write or hook that Core requests runs any more and existing pf
-tables stay as they are (a job Core requested before it is not stopped: a settings or apply job killed half done is worse), and an
+restarting the Outpost keeps the count; a reboot clears it. Then safe mode: the Outpost runs Core with `--dns-only`
+(#4986), started again 5 s after every exit without a limit, since nothing else filters DNS. That Core is pfB-DNS alone, with the snapshot
+on disk: no Update, maintenance, metrics or counters, no CrowdSec, SPOA or firewall event log, and every mutating API method but pfB-DNS's own is `unavailable`;
+`SettingsChanged` works, so turning pfB-DNS off still gives Unbound port 53 back. The Outpost closes the earlier Cores' job links and the SPOA socket, and
+refuses every job but the settings job, the DNS listeners and the platform document, so no apply, settings write or hook runs and existing pf
+tables stay as they are (a job Core requested before it is not stopped: a settings or apply job killed half done is worse). An
 Update worker that outlived Core stops with its process group once its link hangs up, as it does on any Outpost stop. The
-Outpost files the notice `pfBlockerNG Core safe mode` with Core's last exit (the adapter's `core_notice` op); the General tab shows
+Outpost files the notice `pfBlockerNG Core safe mode` with Core's last exit (the adapter's `core_notice` op), and once more, saying that DNS may not
+answer, when the DNS-only Core spends the same budget; the General tab shows
 it with a reset button. A reset (that button, `php -f pfblockerng.inc core_reset`, or a package install) removes the crash file,
 closes the notice and restarts the service. The crash file is the pfSense driver's own: Core never reads it. Pinned by
-`supervisor_*_test.go`, `crashes_test.go`, `CoreSafeModeTest` and `GeneralCoreSafeModeUiTest`.
+`supervisor_*_test.go`, `crashes_test.go`, `dns_only_test.go`, `CoreSafeModeTest` and `GeneralCoreSafeModeUiTest`.
 
 The admin's Custom options are read the way Unbound 1.26.1 reads them, established with `unbound-checkconf -o` in the
 `pfb-dns-frontend-unbound:trixie` image rather than from the grammar: a `#` starts a comment only outside quotes and only after

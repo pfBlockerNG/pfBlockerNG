@@ -472,6 +472,12 @@ func (e *spoaEngine) status() spoaStatusResp {
 // served keeps its listener: f is closed, or nil as the Outpost was refused addr because Core itself still holds it (#4804). f nil
 // for another address: no listener, refused saying why the Outpost could not bind addr.
 func (e *spoaEngine) use(addr string, f *os.File, refused string) {
+	if e == nil { // DNS-only mode
+		if f != nil {
+			_ = f.Close()
+		}
+		return
+	}
 	e.srvMu.Lock()
 	defer e.srvMu.Unlock()
 	if e.srv != nil && addr == e.listen {

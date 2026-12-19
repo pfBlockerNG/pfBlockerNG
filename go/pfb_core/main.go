@@ -1,7 +1,7 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH [--socket-group GROUP] --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
+//	pfb-core --socket PATH [--socket-group GROUP] --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH] [--dns-only]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap]
 //	pfb-core --check-settings [--current-settings PATH]
@@ -134,6 +134,9 @@
 //	--dns-journal PATH
 //	                    the same for pfB-DNS's blocks and replies, in place of dnsbl.log and dns_reply.log. Needs --dns-host, not
 //	                    --firewall-events. Both flags may name one socket; with both, Core writes no unified log
+//	--dns-only          run pfB-DNS alone (#4986), with the rest of the command line as it always is: no Update, maintenance, metrics
+//	                    or counters run, no CrowdSec, SPOA, firewall event log or earlier install's data, and of the API only the
+//	                    settings reads, SettingsChanged and pfB-DNS's own methods. The Outpost's crash-loop safe mode. Needs --dns-host
 //	--dns-stats-from PATH
 //	                    the folder an earlier install kept the DNS statistics in (an upgrade from 4.0, #4449): at start, each
 //	                    database --db-dir does not have yet moves from there into --db-dir, with its counters. Only a regular
@@ -245,6 +248,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	updateLoop := fl.Bool("update-loop", false, "run each Update through the Core Updater loop, which runs the update program as the Outpost apply (needed with --update-cmd)")
 	feed := addFeedFlags(fl)
 	dnsHost := fl.Bool("dns-host", false, "host pfB-DNS, as the settings and the platform document say")
+	dnsOnly := fl.Bool("dns-only", false, "run pfB-DNS alone (needs --dns-host)")
 	var dnsPaths dns.Paths
 	firewallLogs := fl.Bool("firewall-events", false, "attribute the firewall events FirewallEvents is given, and write their logs")
 	var firewallJournal, dnsJournal string
@@ -384,6 +388,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		reason = "--firewall-journal needs --firewall-events"
 	case dnsJournal != "" && !*dnsHost:
 		reason = "--dns-journal needs --dns-host"
+	case *dnsOnly && !*dnsHost:
+		reason = "--dns-only needs --dns-host"
 	case mainLog != "" && !*updateLoop:
 		reason = "--main-log needs --update-loop"
 	case mainLog != "" && logDir == "":
@@ -411,8 +417,12 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if (*socket == "") == (*linkFD < 0) || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH [--socket-group GROUP] | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH [--socket-group GROUP] | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH] [--dns-only]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
 		return 2
+	}
+	if *dnsOnly { // what the other flags ask for is left out, whatever it is
+		updateCmd, maintenanceCmd, metricsCmd, countersCmd, firewallJournal, *updateLoop, *firewallLogs = "", "", "", "", "", false, false
+		dbFrom, statsFrom, logFrom, geoipFrom, asnSeed = "", "", "", "", ""
 	}
 	if ownSignals {
 		var stop context.CancelFunc
@@ -491,13 +501,17 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			CCDir: ccDir, LogDir: logDir, ShareDir: share, ASNTable: asnTable, Zoneinfo: *zoneinfo, UserAgent: feed.UserAgent}
 	}
 	// The CrowdSec bouncer: it runs whenever the settings ask for it (#4303 slice C), and the last one answers the SPOA listener
-	bouncerLog := func(level slog.Leveler) slog.Handler { return syslogport.CrowdSec(level, stderr) }
-	bouncerHost := newCrowdSecHost(ctx, store, dbDir, bouncerLog, logger.Printf)
-	// One SPOA listener (#4303 slice D), for pfBlockerNG's IP lists (settings/spoa, #4454) and CrowdSec, on the socket the Outpost binds
-	spoaEng := newSPOAEngine(ctx, dbDir, store, logger.Printf)
-	spoaEng.crowdSec = bouncerHost.checkSPOA
-	spoaEng.Reload()
-	defer spoaEng.close()
+	var bouncerHost *crowdSecHost // it and spoaEng: nil in DNS-only mode
+	var spoaEng *spoaEngine
+	if !*dnsOnly {
+		bouncerLog := func(level slog.Leveler) slog.Handler { return syslogport.CrowdSec(level, stderr) }
+		bouncerHost = newCrowdSecHost(ctx, store, dbDir, bouncerLog, logger.Printf)
+		// One SPOA listener (#4303 slice D), for pfBlockerNG's IP lists (settings/spoa, #4454) and CrowdSec, on the socket the Outpost binds
+		spoaEng = newSPOAEngine(ctx, dbDir, store, logger.Printf)
+		spoaEng.crowdSec = bouncerHost.checkSPOA
+		spoaEng.Reload()
+		defer spoaEng.close()
+	}
 	var outpost *outpostListeners // nil without --jobs-fd: Core is handed no listener
 	if *jobsFD >= 0 {
 		outpost = newOutpostListeners(ctx, spoaEng, logger.Printf)
@@ -570,7 +584,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		wake = host.platformChanged
 	}
 	var holes *ipHoles // nil without --resource-dir
-	if resourceStore != nil {
+	if resourceStore != nil && !*dnsOnly {
 		holes = newIPHoles(resourceStore, filepath.Join(*stateDir, "ip-unlocks.pending"), logger.Printf)
 		onUpdateDone = append(onUpdateDone, holes.wake) // a queued Set is tried once an Update ends
 	}
@@ -579,7 +593,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		gate.Released = holes.wake // onUpdateDone runs before the Update gives the gate back
 	}
 	var temp *ledger // nil without --resource-dir
-	if resourceStore != nil {
+	if holes != nil {
 		undo := dnsblUnlockUndo(resourceStore, host)
 		temp = newLedger(resourceStore, gate, map[string]func(tempAction) error{dnsblUnlockKind: undo, dnsblLockKind: undo,
 			ipUnlockKind: holes.undo}, logger.Printf)
@@ -590,8 +604,14 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		defer holes.close()
 	}
 	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, temp, spoaEng)
-	maps.Copy(methods, ipUnlockMethods(holes))
-	spoaEng.wrap(methods)
+	if *dnsOnly {
+		refuseChanges(methods) // before pfB-DNS adds its own
+	} else {
+		maps.Copy(methods, ipUnlockMethods(holes))
+		spoaEng.wrap(methods)
+		bouncerHost.wrap(methods)
+		scripts.wrap(methods)
+	}
 	if loop != nil {
 		maps.Copy(methods, feedCheckMethods(store, loop))
 	}
@@ -600,27 +620,27 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	var clearStats func([]string) // the counters lane's own half
 	var stats *dnsStats           // nil without --db-dir
-	if dbDir != "" {
+	if dbDir != "" && !*dnsOnly {
 		stats = newDNSStats(dbDir, zone)
 		stats.wrap(methods)
 		maps.Copy(methods, dataMethods(dbDir, filepath.Join(*stateDir, update.KeptListsDir), gate))
 		clearStats = stats.counters(logger.Printf)
 	}
-	if dbDir != "" {
+	if dbDir != "" && !*dnsOnly {
 		files := &logFiles{logDir: logDir, dbDir: dbDir, ccDir: countriesDir, asnTable: asnTable, geoipDir: geoipDir, shareDir: share, replaced: lanes.replaced}
 		if events != nil {
 			files.cleared = events.Cleared
 		}
 		files.wrap(methods)
 	}
-	bouncerHost.wrap(methods)
-	(&coreMetrics{ctx: ctx, settings: store, stateDir: *stateDir, resources: resourceStore, stats: stats, sched: sched, dns: host,
-		bouncer: bouncerHost, spoa: spoaEng, now: time.Now, logf: logger.Printf}).wrap(methods)
+	if !*dnsOnly {
+		(&coreMetrics{ctx: ctx, settings: store, stateDir: *stateDir, resources: resourceStore, stats: stats, sched: sched, dns: host,
+			bouncer: bouncerHost, spoa: spoaEng, now: time.Now, logf: logger.Printf}).wrap(methods)
+	}
 	var consume func([]firewall.Event)
 	if events != nil {
 		consume = events.Events
 	}
-	scripts.wrap(methods)
 	methods["FirewallEvents"] = firewallEvents(consume, logger.Printf)
 	methods["CheckListed"] = checkListed(events)
 	if outpost != nil {
@@ -673,7 +693,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		logger.Printf("shutdown: %v", err)
 	}
 	<-served
-	bouncerHost.stop() // ctx ended it: the bouncer stops, its tables stay enforced
+	if bouncerHost != nil {
+		bouncerHost.stop() // ctx ended it: the bouncer stops, its tables stay enforced
+	}
 	logger.Printf("stopped")
 	return 0
 }
@@ -694,6 +716,18 @@ func coreMethods(stateDir string, store *settings.Store, resourceStore *resource
 	maps.Copy(methods, unlockMethods(resourceStore, temp))
 	maps.Copy(methods, spoaMethods(eng))
 	return methods
+}
+
+// refuseChanges makes every mutating method in methods unavailable: in DNS-only mode Core changes nothing but pfB-DNS's own state.
+func refuseChanges(methods map[string]method) {
+	for name, m := range methods {
+		if m.mutating {
+			m.call = func(context.Context, []byte) (any, error) {
+				return nil, newError(codeUnavailable, "Core runs for DNS only (safe mode): nothing was changed")
+			}
+			methods[name] = m
+		}
+	}
 }
 
 // platformDrivers is the set of drivers the flags select, and its kind: the adapter program cmd is pfSense's (its settings adapter

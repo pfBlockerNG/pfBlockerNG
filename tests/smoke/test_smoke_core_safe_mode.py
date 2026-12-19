@@ -1,9 +1,10 @@
 """issue #4451: Core's crash-loop safe mode on a real pfSense box.
 
-Core killed five times in a row spends its crash budget (5 exits within 10 minutes). Through the exits and in safe
-mode the DNS Resolver answers on port 53. In safe mode the Outpost starts no Core, also once restarted, files the
-safe-mode notice naming the last exit, and pf's tables and config.xml stay as they were.
-``php -f pfblockerng.inc core_reset`` ends safe mode: the crash file and the notice go, and Core runs again.
+Core killed five times in a row spends its crash budget (5 exits within 10 minutes). In safe mode the Outpost runs Core
+for pfB-DNS alone (issue #4986), also once restarted, files the safe-mode notice naming the last exit, and pf's tables
+and config.xml stay as they were. Port 53 answers: pfB-DNS is off here, so the DNS Resolver does
+(``test_smoke_dns_proxy.py`` has safe mode with pfB-DNS on).
+``php -f pfblockerng.inc core_reset`` ends safe mode: the crash file and the notice go, and Core runs with every part.
 """
 
 from __future__ import annotations
@@ -77,8 +78,22 @@ def _notices(vm: SmokeVM) -> list[str]:
     return json.loads(out[out.index("[") :])
 
 
-def _no_core(vm: SmokeVM) -> bool:
-    return vm.ssh("/bin/pgrep", "-f", "/pfb-core --link-fd").returncode != 0
+def _dns_only_core(vm: SmokeVM) -> bool:
+    """One Core runs, for DNS only."""
+    out = vm.ssh("/bin/pgrep -fl '/pfb-core --link-fd'", timeout=30).stdout
+    cores = [line for line in out.splitlines() if "pfb-core --link-fd" in line and "pgrep" not in line]
+    return len(cores) == 1 and " --dns-only " in cores[0]
+
+
+def _refuses_an_update(vm: SmokeVM) -> str:
+    """Core answers, and refuses an Update; '' when so."""
+    out = h.php_eval(
+        vm,
+        f"require_once('{INC}');\necho json_encode([pfb_core_call('GetVersion')['status'], "
+        "pfb_core_call('StartUpdate', ['requestId' => 'smoke' . uniqid()])['status']]);",
+    ).stdout
+    last = out.strip().splitlines()[-1] if out.strip() else ""
+    return "" if last == "[200,503]" else f"GetVersion and StartUpdate answered {last}, want [200,503]: {out}"
 
 
 def _core_pid(vm: SmokeVM) -> str:
@@ -109,14 +124,12 @@ def test_a_core_that_keeps_exiting_ends_in_safe_mode_with_dns_and_the_firewall_u
     crashes = json.loads(vm.ssh(f"cat {CRASH_FILE}", timeout=30).stdout)
     assert crashes.get("safe", 0) > 0 and crashes.get("last") == "signal: killed", f"crash file: {crashes}"
     assert "signal: killed" in _notices(vm)[0], f"the notice does not name Core's last exit: {_notices(vm)}"
-    assert _no_core(vm), "a Core runs in safe mode"
+    _poll("the DNS-only Core", lambda: _dns_only_core(vm) and _refuses_an_update(vm) == "")
     assert vm.ssh(f"cat {OUTPOST_PID}", timeout=30).stdout.strip() == outpost, "the Outpost itself restarted"
     assert (answer := _resolver_answers(vm)) == "", f"the Resolver does not answer in safe mode:\n{answer}"
 
     before = _pf_and_config(vm)
-    status = h.php_eval(vm, f"require_once('{INC}');\necho json_encode(pfb_core_call('GetVersion')['status']);").stdout
-    last = status.strip().splitlines()[-1] if status.strip() else ""
-    assert last.isdigit() and last != "200", f"Core's API answered in safe mode, or no status came back: {status}"
+    assert (why := _refuses_an_update(vm)) == "", why
     assert _pf_and_config(vm) == before, "pf's tables or config.xml changed in safe mode"
 
     # an Outpost restart keeps safe mode
@@ -129,7 +142,7 @@ def test_a_core_that_keeps_exiting_ends_in_safe_mode_with_dns_and_the_firewall_u
         "the restarted Outpost's API socket",
         lambda: vm.ssh("test -S /var/run/pfb_core/api.sock", timeout=30).returncode == 0,
     )
-    assert _no_core(vm), "the restarted Outpost started Core in safe mode"
+    _poll("the restarted Outpost's DNS-only Core", lambda: _dns_only_core(vm))
     assert _pf_and_config(vm) == before, "pf's tables or config.xml changed across the Outpost's restart"
 
     assert vm.ssh(f"/usr/local/bin/php -f {INC} core_reset", timeout=120).returncode == 0

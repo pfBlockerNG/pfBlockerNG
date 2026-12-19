@@ -572,7 +572,7 @@ if (pfb_dns_proxy_unbound_serves()) {
 	}
 } else {
 	pfb_core_service();
-	// issue #4451: an Outpost alive in safe mode keeps no Core pid, so restart_service() would only start it: a no-op
+	// issue #4451: between two starts of safe mode's DNS-only Core there is no Core pid, and restart_service() would only start the live Outpost: a no-op
 	$pfb_core_was_safe ? mwexec(PFB_CORE_RCFILE . ' restart') : restart_service('pfb_core');
 }
 update_status(" done.\n");

@@ -345,10 +345,10 @@ if ($input_errors) {
 if (!empty($savemsg)) {
 	print_info_box(htmlspecialchars($savemsg), 'warning');
 }
-// issue #4451: Core exited too often and the Outpost no longer starts it
+// issue #4451: Core exited too often and the Outpost now runs it for DNS only
 $pfb_safe_mode = pfb_core_safe_mode();
 if ($pfb_safe_mode !== NULL) {
-	print_info_box(sprintf(gettext('The pfBlockerNG service is in safe mode since %s: it stopped unexpectedly too often and is no longer started (last exit: %s). The DNS Resolver answers DNS queries. Updates, settings changes and hooks wait until you reset safe mode.'), date('Y-m-d H:i:s', $pfb_safe_mode['since']), htmlspecialchars($pfb_safe_mode['last'])), 'danger', 'core_safe_mode_reset', gettext('Reset safe mode'), 'fa-solid fa-rotate', 'warning');
+	print_info_box(sprintf(gettext('The pfBlockerNG service is in safe mode since %s: it stopped unexpectedly too often and now runs for DNS only (last exit: %s). pfB-DNS keeps filtering DNS. Updates, hooks, CrowdSec and HAProxy checks do not run until you reset safe mode.'), date('Y-m-d H:i:s', $pfb_safe_mode['since']), htmlspecialchars($pfb_safe_mode['last'])), 'danger', 'core_safe_mode_reset', gettext('Reset safe mode'), 'fa-solid fa-rotate', 'warning');
 }
 
 // Load Wizard on new installations only, and only for a user who may open it (else General renders)
