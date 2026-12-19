@@ -1616,6 +1616,40 @@ def test_dnsbl_redir_exception_and_fill_fields_render(webui: WebUI, php_error_lo
         assert needle in body, f"DNSBL page is missing the redirect/fill marker {needle!r}"
 
 
+def test_dnsbl_dot_block_help_states_the_rule_order(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
+    """The DoT/DoQ Block help says the per-interface rule follows the IP rule order.
+
+    Given: the DNSBL page.
+    When:  it renders.
+    Then:  the Floating Rule help names the IP "Firewall 'Auto' Rule Order" setting, says that
+           with IP Floating Rules off the two orders that list pfSense Pass/Match before
+           pfB_Block/Reject (the second and third formats on the IP tab) leave pfSense pass rules
+           above the DoT block, and that the other three orders (and any order with IP Floating
+           Rules on) put it above the pfSense user pass rules on that interface, a
+           pfBlockerNG Permit rule there still first; says floating and interface-group pass
+           rules come first, that hosts are exempted with the exception alias and manual
+           reordering is reset on Update, and that a floating rule is not affected by
+           interface rule order.
+    """
+    path = "/pfblockerng/pfblockerng_dnsbl.php"
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Webserver Configuration",))
+    assert result.ok, f"DNSBL render oracle failed: {result.detail}"
+    for needle in (
+        "Per-interface rules follow the IP setting <strong>Firewall ",
+        "Rule Order</strong> (IP tab)",
+        "With IP <strong>Floating Rules</strong> off, the two orders that list pfSense Pass/Match before"
+        " pfB_Block/Reject (the second and third formats) leave pfSense pass rules above the DoT/DoQ block",
+        "the other three orders, and any order with IP <strong>Floating Rules</strong> on, put the DoT/DoQ"
+        " block above the pfSense user pass rules on that interface",
+        "a pfBlockerNG Permit rule there still comes first",
+        "Floating and interface-group pass rules are evaluated before interface-tab rules",
+        "To exempt hosts, use the exception alias; manual reordering is reset on Update.",
+        "A floating rule is not affected by interface rule order",
+    ):
+        assert needle in resp.text, f"DNSBL page is missing the DoT rule-order help {needle!r}"
+
+
 def test_dnsbl_doh_list_select_is_bounded_scrollable(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
     """The 'DoH/DoT/DoQ Blocking List' multi-select renders with a bounded, scrollable
     height instead of expanding to show all ~140 providers at once.

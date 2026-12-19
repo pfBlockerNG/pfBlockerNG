@@ -3540,7 +3540,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 				// Bucket existing filter/rule rows: dot-owned vs other.
 				$dot_ex_owned = $dot_ex_other = [];
-				foreach (config_get_path('filter/rule', []) as $dot_ex_rule) {
+				$dot_ex_rules = config_get_path('filter/rule', []);
+				foreach ($dot_ex_rules as $dot_ex_rule) {
 					if (str_starts_with($dot_ex_rule['descr'] ?? '', PFB_DOT_BLOCK_DESCR_PFX)) {
 						$dot_ex_owned[] = $dot_ex_rule;
 					} else {
@@ -3586,9 +3587,20 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					}
 				}
 
-				if ($dot_ex_owned !== $dot_new_owned) {
-					$dot_changed = TRUE;
-					config_set_path('filter/rule', array_merge($dot_ex_other, $dot_new_owned));
+				if ($dot_floating) {
+					if ($dot_ex_owned !== $dot_new_owned) {
+						$dot_changed = TRUE;
+						config_set_path('filter/rule', array_merge($dot_ex_other, $dot_new_owned));
+					}
+				} else {
+					// Interface rules are first-match: the per-interface rule follows the IP rule
+					// order (pass_order) and float mode on every pass, so a misplaced rule moves.
+					$dot_placed = pfb_dot_rule_placed(array_merge($dot_ex_other, $dot_new_owned), $pfb['order'] ?? NULL,
+					    $pfb['float'] ?? PfbToggle::Off);
+					if ($dot_placed !== $dot_ex_rules) {
+						$dot_changed = TRUE;
+						config_set_path('filter/rule', $dot_placed);
+					}
 				}
 			}
 		}
@@ -5143,7 +5155,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			# reorder -- it sorts every surviving rule into one of the four buckets (pfB p/m, pfB
 			# b/r, user p/m, user b/r) and concatenates them in the column order above, applied
 			# independently to the FLOATING and INTERFACE pf groups. Whole buckets move; nothing
-			# inside a bucket is reordered, and no user rule is duplicated, dropped, or mutated.
+			# inside a bucket is reordered (the per-interface DoT/DoQ block rule is then placed by
+			# pfb_dot_rule_placed()), and no user rule is duplicated, dropped, or mutated.
 			# All four columns are reproduced (a single before/after anchor cannot: order_1/order_2
 			# split the user rules around the pfB block, so a pfB Permit must precede a user Block;
 			# order_4 places the user's own Block before its Pass). Absent/unknown order -> order_0.

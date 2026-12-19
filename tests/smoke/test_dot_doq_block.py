@@ -54,7 +54,7 @@ from collections.abc import Iterator
 import pytest
 
 from . import helpers as h
-from .conftest import SmokeVM, _StubDnsServer
+from .conftest import PFSENSE_LAN_IP, SmokeVM, _StubDnsServer
 from .pkg_identity import branch_pkg_name
 
 pytestmark = pytest.mark.smoke
@@ -1437,3 +1437,119 @@ def test_dot_block_uninstall_keep_on_removes_rules_retains_sections(deployed_vm:
         # The seeded user filter rule carries no pfB marker, so the keep=on sweep under
         # test never touches it — remove it here or it leaks into config.xml (issue #582).
         _remove_user_filter(vm, _USER_FILTER_DESCR)
+
+
+# --------------------------------------------------------------------------- #
+# Rule order: the per-interface DoT/DoQ block follows ip/pass_order
+# --------------------------------------------------------------------------- #
+
+_DOT_VERDICT_TARGET = "203.0.113.53"  # RFC 5737 TEST-NET-3: inert, so an allowed SYN times out
+
+
+def _set_pass_order(vm: SmokeVM, order: str, *, timeout: float = 60.0) -> None:
+    """Set the IP "Firewall 'Auto' Rule Order" (``ip/pass_order``) and persist config.xml."""
+    snippet = (
+        f"$ip = config_get_path({h._php_str(h.CFG_IP_SETTINGS)}, array());\n"
+        f"$ip['pass_order'] = {h._php_str(order)};\n"
+        f"config_set_path({h._php_str(h.CFG_IP_SETTINGS)}, $ip);\n"
+        "write_config('pfBlockerNG smoke: set pass_order');\necho 'OK';"
+    )
+    r = h.php_eval(vm, snippet, timeout=timeout)
+    if r.returncode != 0 or "OK" not in r.stdout:
+        raise RuntimeError(f"_set_pass_order failed: rc={r.returncode} {r.stderr!r} {r.stdout!r}")
+
+
+def _iface_rule_descrs(vm: SmokeVM, iface: str, *, timeout: float = 60.0) -> list[str]:
+    """The descrs of the non-floating ``filter/rule`` rows on ``iface``, in config order."""
+    pre = (
+        "$d = array();\n"
+        "foreach (config_get_path('filter/rule', array()) as $r) {\n"
+        f"  if (($r['interface'] ?? '') === {h._php_str(iface)} && ($r['floating'] ?? '') !== 'yes') "
+        "{ $d[] = str_replace('|', '/', (string) ($r['descr'] ?? '') . ':' . ($r['type'] ?? '')); }\n"
+        "}"
+    )
+    raw = h._php_read_scalar(vm, pre, "implode('|', $d)", timeout=timeout)
+    return [d for d in raw.split("|") if d]
+
+
+def _pf_dot_and_first_user_pass(vm: SmokeVM, *, timeout: float = 30.0) -> tuple[str, int, int]:
+    """(the loaded DoT block line, its index, the index of the first user pass on its interface) in ``pfctl -sr``."""
+    lines = vm.ssh("/bin/sh", "-c", "pfctl -sr 2>/dev/null", timeout=timeout).stdout.splitlines()
+    dot = next(((i, ln) for i, ln in enumerate(lines) if _is_block_853_line(ln)), None)
+    assert dot is not None, "no DoT block line in pfctl -sr\n" + "\n".join(lines)
+    ifdev = dot[1].split(" on ", 1)[1].split()[0]
+    user = ("USER_RULE", "tags=user_rule")  # CE and Plus label shapes; skips the anti-lockout rule
+    passes = [
+        i
+        for i, ln in enumerate(lines)
+        if ln.startswith("pass ") and f" on {ifdev} " in ln and "pfB_" not in ln and any(u in ln for u in user)
+    ]
+    assert passes, f"no user pass rule on {ifdev} in pfctl -sr\n" + "\n".join(lines)
+    return dot[1], dot[0], passes[0]
+
+
+def _client_853_rc(cl: SmokeVM, *, timeout: float = 20.0) -> int:
+    """The LAN client opens TCP :853 to an inert public address through pfSense; return curl's rc.
+
+    7 = refused (the reject rule answered with a RST), 28 = timed out (the SYN was passed).
+    """
+    ip = _DOT_VERDICT_TARGET
+    r = cl.ssh(
+        "/bin/sh",
+        "-c",
+        f"dev=$(ip -4 -o addr show | awk '/192\\.168\\.1\\./{{print $2; exit}}'); "
+        f'ip route replace {ip}/32 via {PFSENSE_LAN_IP} dev "$dev" 2>/dev/null || true; '
+        f"curl -s -o /dev/null --connect-timeout 4 --max-time 5 http://{ip}:853/ >/dev/null 2>&1; echo rc=$?",
+        timeout=timeout,
+    )
+    line = next((ln for ln in r.stdout.splitlines() if ln.startswith("rc=")), "rc=-1")
+    return int(line[3:] or -1)
+
+
+def test_dot_block_rule_follows_pass_order(deployed_vm: SmokeVM, primary_iface: str, client_vm: SmokeVM) -> None:
+    """The per-interface DoT/DoQ block sits above the LAN pass rules under the default order.
+
+    Given: DoT/DoQ block on in per-interface mode on the primary interface, whose stock
+           "Default allow" pass rules already exist, and the default ``order_0``.
+    When:  pfBlockerNG runs an Update.
+    Then:  the DoT rule is above every user rule on the interface in config.xml and in the
+           loaded ruleset (as a ``quick`` rule), and a LAN client's TCP :853 connection is
+           refused rather than passed.
+    When:  the order changes to ``order_1`` (pfSense Pass/Match first) and an Update runs.
+    Then:  the DoT rule moves below the interface's pass rules, as that order says.
+    """
+    vm = deployed_vm
+    iface = primary_iface
+    descr = _DOT_BLOCK_DESCR_PFX + iface
+    before = h.config_get(vm, f"{h.CFG_IP_SETTINGS}/pass_order")
+    try:
+        h.set_package_enabled(vm, True)
+        h.set_dnsbl_enabled(vm, True)
+        _set_pass_order(vm, "order_0")
+        _set_dot_block(vm, enabled=True, ifaces=[iface], exception="")
+        h.reload(vm, "update", wait_unbound=False)
+        h.apply_filter_sync(vm)
+
+        rows = _iface_rule_descrs(vm, iface)
+        assert rows and rows[0] == f"{descr}:reject", f"order_0: the DoT rule must be first on {iface}: {rows}"
+        line, dot_at, pass_at = _pf_dot_and_first_user_pass(vm)
+        assert " quick " in line, f"the DoT block must load as a quick rule: {line!r}"
+        assert dot_at < pass_at, f"order_0: the DoT block must load above the first user pass ({dot_at} vs {pass_at})"
+        if iface == "lan":
+            rc = _client_853_rc(client_vm)
+            assert rc == 7, f"order_0: a LAN client's TCP :853 must be refused (curl rc 7), got rc={rc}"
+
+        _set_pass_order(vm, "order_1")
+        h.reload(vm, "update", wait_unbound=False)
+        h.apply_filter_sync(vm)
+
+        rows = _iface_rule_descrs(vm, iface)
+        at = rows.index(f"{descr}:reject")
+        assert at > 0 and all(r.endswith(":pass") for r in rows[:at]), (
+            f"order_1: the DoT rule must sit below the pass rules on {iface}: {rows}"
+        )
+        _line, dot_at, pass_at = _pf_dot_and_first_user_pass(vm)
+        assert dot_at > pass_at, f"order_1: the first user pass must load above the DoT block ({pass_at} vs {dot_at})"
+    finally:
+        _set_pass_order(vm, before or "order_0")
+        _cleanup_dot_block(vm)

@@ -16,9 +16,10 @@ test_dns_redirect.py::test_dns_redirect_uninstall_sweeps_owned_rules_preserves_u
 test_dns_redirect.py::test_dns_redirect_user_nat_rule_survives_enable_disable 4.54
 test_dnsbl_empty_feed.py 63.41
 test_dnsbl_empty_feed.py::test_no_unbound_restart_on_no_feed_steady_state_pass 63.41
-test_dot_doq_block.py 102.67
+test_dot_doq_block.py 160.85
 test_dot_doq_block.py::test_dot_block_dnsbl_disable_removes_rules_despite_toggle_on 9.09
 test_dot_doq_block.py::test_dot_block_master_disable_removes_rules_despite_toggle_on 9.15
+test_dot_doq_block.py::test_dot_block_rule_follows_pass_order 58.18
 test_dot_doq_block.py::test_dot_block_uninstall_keep_on_removes_rules_retains_sections 12.68
 test_dot_doq_block.py::test_dot_doq_block_action_selector_sets_rule_type 3.13
 test_dot_doq_block.py::test_dot_doq_block_floating_mode_single_rule 4.60
