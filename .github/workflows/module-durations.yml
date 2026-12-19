@@ -19,8 +19,8 @@ name: Module-durations table refresh
 # workflow_dispatch with its run id (or just let the next nightly reconcile it).
 #
 # SCOPE: this table balances the direct-child tests/smoke/test_*.py modules only.
-# The UI tiers (tests/smoke/ui) are sharded as a unit and are intentionally NOT
-# part of this table (see scripts/shard-modules.sh), so ui-tests.yml is unrelated.
+# The UI tiers (tests/smoke/ui) have no table: ui-tests.yml splits functional
+# round-robin (see scripts/shard-modules.sh), so it is unrelated.
 
 on:
   workflow_run:

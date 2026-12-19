@@ -36,7 +36,7 @@
 #                     issue #797)
 #   --shard-total N  shard count, forwarded to run-smoke.sh (default: 1). N>1 is
 #                     REJECTED when the marker resolves to the UI tier
-#                     (tests/smoke/ui) — the UI suite always runs as one unit.
+#                     (tests/smoke/ui) — a local UI run is always one unit.
 #
 # ENV (set by the select-box.sh lease or inherited):
 #   SMOKE_LANE        lane index for port-striding (default 0; always 0 for local runs)
@@ -590,8 +590,8 @@ _PATHS="$(pfb_smoke_tier_paths "$_MARKER")"
 _TIMEOUT="$(pfb_smoke_tier_timeout "$_MARKER")"
 
 # Sharding is only supported for the default full-suite marker (issue #797):
-# the UI tier (ADR-14) always runs as a single unit (small, non-module-fungible
-# suite), and a non-smoke marker (repo/reboot/...) selects too few modules for
+# a local UI-tier run (ADR-14) is always a single unit (only ui-tests.yml splits
+# its functional tier), and a non-smoke marker (repo/reboot/...) selects too few modules for
 # a slice to be meaningful — local-smoke.sh enforces the same policy at its own
 # entry point; this is the on-box defence-in-depth layer for direct invocations.
 if [ "$_SHARD_TOTAL" != "1" ] && { [ "$_PATHS" != "tests/smoke" ] || [ "$_MARKER" != "smoke" ]; }; then

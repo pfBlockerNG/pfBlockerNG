@@ -214,7 +214,7 @@ if [ "$_SHARDS" -gt 1 ]; then
         exit 2
     fi
     if [ "$_MARKER" != "smoke" ]; then
-        printf 'local-smoke: --shards N>1 refuses --marker %s (non-default markers select few tests -- same empty-slice hazard; UI tiers must never be split, which smoke-on-box.sh enforces independently); drop one of the two\n' \
+        printf 'local-smoke: --shards N>1 refuses --marker %s (non-default markers select few tests -- same empty-slice hazard; a local UI run is never split, which smoke-on-box.sh enforces independently); drop one of the two\n' \
             "$_MARKER" >&2
         exit 2
     fi

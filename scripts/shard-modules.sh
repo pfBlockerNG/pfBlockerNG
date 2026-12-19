@@ -11,8 +11,8 @@
 #
 # Enumerates ONLY direct children `<test-dir>/test_*.py` — a glob never
 # recurses, so a subdirectory like tests/smoke/ui/ is never picked up (same
-# exclusion idea as impacted-tests.sh; the UI tier is sharded as a unit, not
-# split by this script). The list is sorted under `LC_ALL=C` for
+# exclusion idea as impacted-tests.sh; ui-tests.yml splits the functional UI
+# tier by naming tests/smoke/ui as the test dir). The list is sorted under `LC_ALL=C` for
 # locale-independent determinism (ADR-26).
 #
 # Two assignment modes, chosen by whether `<test-dir>/module-durations.txt`

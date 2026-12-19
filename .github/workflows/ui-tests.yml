@@ -2,14 +2,14 @@ name: UI tests fan-out (all CI legs, live pfSense VM)
 
 # Web-UI test FAN-OUT (ADR-14): a reusable, matrix-parametric harness that, by
 # default, fans out across EVERY ci:true leg (CE + Plus) — one job per (tier ×
-# leg). Each leg boots the SAME ADR-04 smoke pfSense VM under KVM, installs the
+# leg), two shards for functional. Each leg boots the SAME ADR-04 smoke pfSense VM under KVM, installs the
 # branch-under-test .pkg, and runs a SELECTED Web-UI tier against the live
 # webConfigurator:
 #
 #   tier=render      -> pytest -m ui_render   (Tier A: authenticated HTTP render-smoke; hermetic, cheap)
 #   tier=functional  -> pytest -m ui_e2e      (Tier B: CSRF-POST flows, effective-state oracle)
 #   tier=browser     -> pytest -m ui_browser  (Tier B: headless Playwright/Chromium + screenshots)
-#   tier=all         -> render + functional + browser (one job per tier)
+#   tier=all         -> render + functional + browser (one job per tier, two for functional)
 #
 # This MIRRORS smoke-single.yml's scaffolding exactly — the same build-pkg-linux.yml
 # build, the GHCR image pull + content-keyed (digest) cache, the ci-vm job container
@@ -28,7 +28,7 @@ name: UI tests fan-out (all CI legs, live pfSense VM)
 #     the nightly browser leg without touching anything else.
 #
 # RE-RUN GRANULARITY (ADR §2 C1): the matrix produces ONE GH job per
-# (tier × version), so GitHub's "Re-run failed jobs" re-runs ONLY the flaky leg.
+# (tier × version), or per shard of functional, so GitHub's "Re-run failed jobs" re-runs ONLY the flaky leg.
 # There is NO auto-retry on assertions; the only bounded retry is on the infra
 # boot/readiness, which the smoke conftest already polls (wait_ready.sh), never
 # a fixed sleep.
@@ -270,6 +270,9 @@ jobs:
           # with release_blocking and warns loudly for each demoted row; blank/false
           # (every non-release caller) keeps every row blocking.
           RELEASE_GATE_INPUT: ${{ inputs.release_gate }}
+          # Shards per leg, for the functional tier only (see the ui job's timeout-minutes).
+          # resolve-legs.sh drops it to 1 when a -k applies.
+          SHARDS_INPUT: "2"
         run: |
           set -eu
 
@@ -311,12 +314,12 @@ jobs:
           # Build matrix: ONE .pkg per distinct leg (version/ABI), independent of
           # the tier axis — the tiers for a version all install the SAME package.
           BUILD_INCLUDE="$(printf '%s\n' "$LEGS" | jq -c \
-            '[ .[] | {version: .pfsense_version, variant, image_name, freebsd_major, php_version, py_flavor, extra_pkgs: (.extra_pkgs // [])} ]')"
+            '[ .[] | select(.shard == "0") | {version: .pfsense_version, variant, image_name, freebsd_major, php_version, py_flavor, extra_pkgs: (.extra_pkgs // [])} ]')"
           printf 'build_matrix={"include":%s}\n' "$BUILD_INCLUDE" >> "$GITHUB_OUTPUT"
 
-          # Cross the tier set with the legs: one matrix item per (tier × leg),
-          # each carrying tier + version (= pfsense_version) + Variant for a
-          # row-qualified artifact name +
+          # Cross the tier set with the legs: one matrix item per (tier × leg), or one per
+          # shard for functional; each carrying tier + version (= pfsense_version) +
+          # Variant for a row-qualified artifact name +
           # image_name + channel + freebsd_major (issue #1806: the download-name
           # discriminator when pkg_artifact_prefix is set -- release.yml builds one
           # .pkg per Variant/version row.
@@ -324,16 +327,16 @@ jobs:
             --arg tiers "${TIERS}" \
             '($tiers | split(" ")) as $ts
              | [ $ts[] as $t | .[]
-                 | {tier: $t, version: .pfsense_version, variant: (.variant // (.image_name | ltrimstr("pfsense-"))),
+                 | if $t == "functional" then . else select(.shard == "0") + {shard_total: "1"} end
+                 | {tier: $t, shard, shard_label, shard_total, version: .pfsense_version, variant: (.variant // (.image_name | ltrimstr("pfsense-"))),
                     image_name: .image_name, channel: .channel, freebsd_major: .freebsd_major,
                     extra_pkgs: (.extra_pkgs // []),
                     release_blocking: (.release_blocking // "true")} ]')"
           printf 'matrix={"include":%s}\n' "$INCLUDE" >> "$GITHUB_OUTPUT"
-          # leg_count = the (tier x leg) matrix size, for the all-ui-passed AND
-          # gate's zero-leg guard (distinct from $LEGS' own leg count -- one
-          # leg fans out to len(TIERS) matrix entries).
+          # leg_count = the matrix size (tier x leg, functional once per shard), for the
+          # all-ui-passed AND gate's zero-leg guard.
           printf 'leg_count=%s\n' "$(printf '%s' "$INCLUDE" | jq 'length')" >> "$GITHUB_OUTPUT"
-          echo "tiers=[${TIERS}] legs=$(printf '%s' "$LEGS" | jq 'length') run=${RUN}"
+          echo "tiers=[${TIERS}] legs=$(printf '%s' "$BUILD_INCLUDE" | jq 'length') run=${RUN}"
 
   # issue #3687 (CodeQL actions/cache-poisoning/direct-cache): the client (civm) image
   # cache save is declared HERE and never in `ui`. A cache entry lives in the scope of the
@@ -408,7 +411,7 @@ jobs:
           key: civm-img-${{ steps.civm.outputs.k }}
 
   ui:
-    name: ${{ matrix.tier }} / ${{ matrix.variant }}-${{ matrix.version }} (live pfSense VM)
+    name: ${{ matrix.tier }}${{ matrix.shard_total != '1' && format(' {0}/{1}', matrix.shard_label, matrix.shard_total) || '' }} / ${{ matrix.variant }}-${{ matrix.version }} (live pfSense VM)
     needs: [ci-image, build-pkg, prepare, client-image]
     # !cancelled() (not the implicit success() `needs` would impose) so a
     # cancelled/skipped build-pkg still lets a prefix-driven run through;
@@ -436,7 +439,7 @@ jobs:
       options: --init --device /dev/kvm --cap-add NET_ADMIN
     # issue #2614: the UI tiers drive the live appliance through the same tests/smoke
     # harness, so they reach the on-box flock(2) locks, which carry no timeout of their
-    # own; this budget is the only bound. Observed worst sampled tier 23.5 min.
+    # own; this budget is the only bound. Functional runs about 27 min per shard (two per leg).
     timeout-minutes: 45
     strategy:
       # One leg's failure must NOT cancel the others — each (tier x version) is
@@ -750,6 +753,8 @@ jobs:
           # this tier's marker means the marker/tier wiring itself is broken).
           SCOPE: ${{ needs.prepare.outputs.scope }}
           MARKER: ${{ steps.tier.outputs.marker }}
+          SHARD: ${{ matrix.shard }}
+          SHARD_TOTAL: ${{ matrix.shard_total }}
         run: |
           set -eu
           python3 scripts/check_skip_allowlist.py --suite ui --allowlist tests/skip-allowlist.txt tests/fixtures/skip-allowlist-canary.xml && :; canary_status=$?; [ "$canary_status" -eq 1 ] || { echo "red canary failed: an unlisted skip did not fail the gate (checker exit $canary_status, expected 1)"; exit 1; }
@@ -763,7 +768,7 @@ jobs:
           RUN_ID="$(sh scripts/select-box.sh --print-id)"
           export RUN_ID
           # Build argv via set -- so --filter rides as ONE quoted arg.
-          set -- --paths tests/smoke/ui -m "${MARKER}" --timeout 300
+          set -- --paths tests/smoke/ui -m "${MARKER}" --timeout 300 --shard "${SHARD}" --shard-total "${SHARD_TOTAL}"
           [ -n "${PYTEST_FILTER:-}" ] && set -- "$@" --filter "${PYTEST_FILTER}"
           set -- "$@" --junitxml=/tmp/ui-junit.xml
           rc=0
@@ -783,6 +788,11 @@ jobs:
             fi
           fi
           [ "$rc" -eq 0 ] || exit "$rc"
+          # run-smoke.sh passes a shard that selected nothing; in a full run that is the same broken wiring.
+          if [ "${SCOPE:-}" = "full" ] && [ "$(cat smoke-diag/shard-selection-status 2>/dev/null)" = "empty" ]; then
+            echo "::error::shard ${SHARD} of ${SHARD_TOTAL} selected no test for marker ${MARKER} on a full-scope run."
+            exit 1
+          fi
           python3 scripts/check_skip_allowlist.py --suite ui --allowlist tests/skip-allowlist.txt /tmp/ui-junit.xml
 
       # ADR-24: runner-side scrub of the Plus secret identity from the diagnostics
@@ -818,7 +828,8 @@ jobs:
           # One artifact per leg so a re-run of a single leg overwrites only its own. The
           # variant (ce/plus) qualifies the name so CE+Plus of the same pfSense major.minor
           # never collide and the edition is obvious — e.g. ui-diagnostics-browser-ce-2.8.
-          name: ui-diagnostics-${{ matrix.tier }}-${{ matrix.variant }}-${{ matrix.version }}
+          # A tier split into shards adds -s<index>.
+          name: ui-diagnostics-${{ matrix.tier }}-${{ matrix.variant }}-${{ matrix.version }}${{ matrix.shard_total != '1' && format('-s{0}', matrix.shard) || '' }}
           path: |
             test-results/ui-screenshots/**
             **/vm*.log
