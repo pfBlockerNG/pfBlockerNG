@@ -30,22 +30,22 @@ func TestTheFoldSpanIsTheRunesThatFold(t *testing.T) {
 const foldSpanRange = `\x{42}-\x{1E942}`
 
 // A rule's explicit character ranges are case-folded rune by rune when the rule is parsed, whatever the program they
-// compile to. The rune width they are walked over is bounded before parsing: two ranges as wide as the fold span are
-// served, and one rune more is refused, for its size, without being parsed.
+// compile to. The rune width they are walked over is bounded before parsing, at 65,536 runes: a feed at the caps on its
+// rules and instructions, every rule at this width, loads in about 23 s on the review worker (about 100 s at two fold spans),
+// and the widest realistic class, a CJK block, walks 20,992. A rule at the cap is served; one rune more is refused, for its
+// size, without being parsed.
 func TestTheRangeWidthOfARuleIsBoundedBeforeParsing(t *testing.T) {
-	span := int(_FOLD_HI - _FOLD_LO + 1)
-	if REGEX_MAX_RANGE_WIDTH != 2*span {
-		t.Fatalf("REGEX_MAX_RANGE_WIDTH = %d; want two fold spans, %d", REGEX_MAX_RANGE_WIDTH, 2*span)
+	if REGEX_MAX_RANGE_WIDTH != 65_536 {
+		t.Fatalf("REGEX_MAX_RANGE_WIDTH = %d; want 65,536", REGEX_MAX_RANGE_WIDTH)
 	}
-	// two of the widest ranges RE2 walks, and four single letters: the cap
-	atCap := "[" + foldSpanRange + "][" + foldSpanRange + "][A][B][C][D]"
+	atCap := `[\x{42}-\x{10041}]`
 	if got := rangeWidth(atCap); got != REGEX_MAX_RANGE_WIDTH {
-		t.Fatalf("rangeWidth(two widest ranges and four letters) = %d; want %d", got, REGEX_MAX_RANGE_WIDTH)
+		t.Fatalf("rangeWidth(a range of 65,536 runes) = %d; want %d", got, REGEX_MAX_RANGE_WIDTH)
 	}
 	if _, err := Compile(atCap, false); err != nil {
 		t.Errorf("Compile(a rule at the cap) = %v; want it served", err)
 	}
-	overCap := atCap + "[E]"
+	overCap := atCap + "[A]"
 	if got := rangeWidth(overCap); got != REGEX_MAX_RANGE_WIDTH+1 {
 		t.Errorf("rangeWidth(one rune more) = %d; want %d", got, REGEX_MAX_RANGE_WIDTH+1)
 	}
