@@ -192,6 +192,7 @@ final class CoreSettingsCredentialsParityTest extends TestCase
 				[$row('F', 'https://paid.example/free'), $row('F', 'https://paid.example/{key}')], [NULL, 's']],
 			'a header stored twice, the set last' => [[$row('F', 'https://paid.example/free'), $paid],
 				[$row('F', 'https://paid.example/{key}'), $row('F', 'https://paid.example/free')], ['s', NULL]],
+			'a feed renamed to a removed one' => [[$row('A', 'https://paid.example/a') + ['credential' => 'old'], $paid], [$row('A', 'https://paid.example/{key}')], ['s']],
 			'a copy of the source under a new header' => [[$paid], [$row('F', 'https://paid.example/{key}'), $row('G', 'https://paid.example/{key}')], ['s', NULL]],
 		];
 	}
