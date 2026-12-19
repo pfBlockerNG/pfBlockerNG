@@ -47,6 +47,50 @@ $input_errors = array();
 // sync targets. isAllowedPage() honours admin and page-all (see pfblockerng_software.php).
 $pfb_sync_may_save = isAllowedPage('system_hasync.php');
 
+// The page never shows a stored password, so a blank one keeps the password stored for the same
+// protocol, host, port and username. Each stored password goes to one row only: every row first
+// claims the stored row it came from ($origin; a typed row too, so its old password goes nowhere),
+// then a remaining blank row takes an unclaimed stored row for its target. Returns blank row => kept password.
+$pfb_sync_kept_passwords = static function (array $rows, array $stored, array $typed, array $origin): array {
+	$same_target = static function ($a, $b): bool {
+		if (!is_array($a) || !is_array($b)) {
+			return FALSE;
+		}
+		foreach (array('varsyncprotocol', 'varsyncipaddress', 'varsyncport', 'varsyncusername') as $s_field) {
+			if ((string) ($a[$s_field] ?? '') !== (string) ($b[$s_field] ?? '')) {
+				return FALSE;
+			}
+		}
+		return TRUE;
+	};
+	$claimed = array();
+	foreach ($rows as $r_idx => $row) {
+		$s_idx = $origin[$r_idx] ?? $r_idx;
+		if (isset($stored[$s_idx]) && !in_array($s_idx, $claimed, TRUE) && $same_target($stored[$s_idx], $row)) {
+			$claimed[$r_idx] = $s_idx;
+		}
+	}
+	$kept = array();
+	foreach (array_diff_key($rows, $typed) as $r_idx => $row) {
+		if (!isset($claimed[$r_idx])) {
+			foreach ($stored as $s_idx => $s_row) {
+				if (!in_array($s_idx, $claimed, TRUE) && $same_target($s_row, $row)) {
+					$claimed[$r_idx] = $s_idx;
+					break;
+				}
+			}
+		}
+		$kept[$r_idx] = isset($claimed[$r_idx]) ? (string) ($stored[$claimed[$r_idx]]['varsyncpassword'] ?? '') : '';
+	}
+	return $kept;
+};
+// The stored rows as config.xml holds them; the passwords typed in this request by row (a refused
+// Save shows those back, so fixing another field and saving again stores them); and the stored row
+// each posted row came from, since pfSense renumbers the rows when one is deleted ('' for a new row).
+$pfb_sync_stored_rows = $pfb['sconfig']['row'] ?? array();
+$pfb_sync_typed_password = array();
+$pfb_sync_row_origin = array();
+
 // Validate input fields and save
 if ($_POST) {
 	if (!$pfb_sync_may_save) {
@@ -78,10 +122,11 @@ if ($_POST) {
 		$rowhelper_exist = array();
 		foreach ($_POST as $key => $value) {
 
-			// Parse 'rowhelper' fields and save new values
-			if (strpos($key, '-') !== FALSE) {
-				$k_field = explode('-', $key);
-				if (in_array($k_field[0], array('varsyncipaddress', 'varsyncusername', 'varsyncpassword'), TRUE)) {
+			// Parse 'rowhelper' fields and save new values. Each is posted as <field>-<row>, and the
+			// row number becomes a config path segment, so take only a known field and a decimal row.
+			if (preg_match('/^(varsyncdestinenable|varsyncprotocol|varsyncipaddress|varsyncport|varsyncusername|varsyncpassword|varsyncstoredrow)-(0|[1-9][0-9]*)$/D', (string) $key, $k_match) === 1) {
+				$k_field = array($k_match[1], $k_match[2]);
+				if (in_array($k_field[0], array('varsyncipaddress', 'varsyncusername'), TRUE)) {
 					$value = pfb_sanitize_text((string) $value);
 				}
 
@@ -89,6 +134,10 @@ if ($_POST) {
 				$rowhelper_exist[$k_field[1]] = '';
 
 				switch ($k_field[0]) {
+					case 'varsyncstoredrow':
+						// Not a target setting: only steers which stored password a blank row keeps.
+						$pfb_sync_row_origin[$k_field[1]] = (preg_match('/^(0|[1-9][0-9]*)$/D', (string) $value) === 1) ? (int) $value : '';
+						continue 2;
 					case 'varsyncusername':
 						// Validate Username field
 						if (preg_match("/[^a-zA-Z0-9\._-]/", $value)) {
@@ -99,12 +148,20 @@ if ($_POST) {
 						}
 						break;
 					case 'varsyncpassword':
-						// Store verbatim: the password is a secret credential used for
-						// XMLRPC authentication, not rendered as raw HTML. HTML-escaping
-						// it here corrupted any password containing & " ' < > (the
-						// escaped form was sent to the peer, breaking auth). Form_Input
-						// escapes it for safe display on re-render.
-						$value = pfb_sync_filter_password($value);
+						// The login of another firewall: stored as typed (an escaped & fails its login), except
+						// that whitespace at either end is stripped first. Then refused, not altered: \p{C} or
+						// non-UTF-8, and what pfSense 2.8's htmlentities() writer turns into an entity its
+						// parser rejects (&nbsp;). A password stripped to nothing counts as blank.
+						$value = pfb_sync_filter_password((string) $value);
+						if ($value === '') {
+							continue 2;	// blank: resolved when the Save is accepted
+						}
+						if (preg_match('/^\P{C}*$/Du', $value) !== 1 ||
+						    htmlentities($value, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401, 'UTF-8') !== htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML401, 'UTF-8')) {
+							$input_errors[] = gettext('The password contains a character some pfSense versions cannot store in config.xml (such as a control character, é or a no-break space), or is not valid UTF-8.');
+							continue 2;
+						}
+						$pfb_sync_typed_password[$k_field[1]] = $value;
 						break;
 					case 'varsyncipaddress':
 						// Validate IP Address/Hostname
@@ -161,6 +218,9 @@ if ($_POST) {
 
 		if (!$input_errors) {
 
+			foreach ($pfb_sync_kept_passwords($pfb['sconfig']['row'] ?? array(), $pfb_sync_stored_rows, $pfb_sync_typed_password, $pfb_sync_row_origin) as $r_idx => $password) {
+				$pfb['sconfig']['row'][$r_idx]['varsyncpassword'] = $password;
+			}
 			$pfb['sconfig']['varsynconchanges']	= $_POST['varsynconchanges']						?: '';
 			$pfb['sconfig']['varsynctimeout']	= $_POST['varsynctimeout']						?: '';
 			$pfb['sconfig']['syncscope']		= $_POST['syncscope'];
@@ -284,7 +344,9 @@ $section->addInput(new Form_StaticText(
 	. 'For each target, match the protocol, IP/hostname and port of the remote firewall\'s '
 	. 'webConfigurator &mdash; the protocol (http or https) must match the remote, or the sync will fail.<br />'
 	. 'Using a dedicated user in the <code>admins</code> group on the target (rather than the primary admin '
-	. 'account) is recommended, so the primary account is not exposed for syncing.'
+	. 'account) is recommended, so the primary account is not exposed for syncing.<br />'
+	. 'Stored passwords are not shown. Leave a password blank to keep the one stored for the same protocol, '
+	. 'IP/hostname, port and username. Spaces at the start and end of a typed password are removed.'
 	. '</small>'
 ));
 $rowdata = $pfb['sconfig']['row'] ?? null;
@@ -359,10 +421,19 @@ foreach ($rowdata as $r_id => $row) {
 		'varsyncpassword-' . $r_id,
 		NULL,
 		'password',
-		$pfb_sync_may_save ? $row['varsyncpassword'] : '',
-		[ 'placeholder' => 'Target password' ]
+		$pfb_sync_typed_password[$r_id] ?? '',
+		[ 'placeholder' => 'Blank keeps any stored password' ]
 	))->setHelp(($numrows == $rowcounter) ? 'Target Password' : NULL)
+	  ->setAttribute('autocomplete', 'new-password')
 	  ->setWidth(2);
+
+	// The stored row this row came from (see $pfb_sync_row_origin). Width 0 keeps it out of the
+	// row's columns; pfSense's Add button clears it in a new row.
+	$group->add(new class('varsyncstoredrow-' . $r_id, NULL, 'hidden', (string) ($pfb_sync_row_origin[$r_id] ?? (isset($pfb_sync_stored_rows[$r_id]) ? $r_id : ''))) extends Form_Input {
+		public function getWidth() {
+			return 0;
+		}
+	});
 
 	$group->add(new Form_Button(
 		'deleterow' . $rowcounter,

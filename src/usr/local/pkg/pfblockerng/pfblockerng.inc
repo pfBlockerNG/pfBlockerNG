@@ -1164,8 +1164,11 @@ function pfb_filter_whitelist_atype(string $raw): string {
 // it on save corrupted any password containing & " ' < > (the escaped form was
 // sent to the peer, so authentication failed and repeated attempts tripped
 // sshguard). Storage is frozen as the literal secret; escaping is an output concern.
+// Only whitespace of any kind at the two ends (a space, a no-break space, a tab, a line
+// break) is stripped: pfSense's config.xml parser drops or rejects it there. A value that
+// is not valid UTF-8 is returned unchanged, so the caller's UTF-8 check refuses it.
 function pfb_sync_filter_password(string $value): string {
-	return $value;
+	return preg_replace('/^[\s\p{Z}]+|[\s\p{Z}]+$/Du', '', $value) ?? $value;
 }
 
 // Pure allow-list membership test for a MIME-type string. Encapsulates the
