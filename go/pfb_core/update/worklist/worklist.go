@@ -782,9 +782,9 @@ func suffix(kind string) string { return map[string]string{"ipv4": "_v4", "ipv6"
 func (c candidate) path(suffix string) string { return filepath.Join(c.dir, c.feed.Name+suffix) }
 
 // probeIdentity names the source a kept probe body stands for: the transfer request's URL, user and rsync flag, by a digest.
-// The password is no part of it: no secret is hashed or written, and a body fetched from the same URL as the same user
-// is that source's content whatever the password. A feed with a credential set is named by its template and its set. A
-// feed that transfers nothing has none.
+// The password is no part of it, nor any value of a credential set: a body fetched from the same URL as the same user is that
+// source's content whatever the password. A feed with a credential set is named by its template and its set. A feed that
+// transfers nothing has none.
 func probeIdentity(c candidate) (string, bool) {
 	if c.feed.Custom || c.feed.Format == "whois" || c.feed.Format == "asn" {
 		return "", false

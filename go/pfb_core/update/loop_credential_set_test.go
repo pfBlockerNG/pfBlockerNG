@@ -68,7 +68,7 @@ func TestNoFileOfAnUpdateHoldsACredentialSetsValue(t *testing.T) {
 			t.Errorf("the server was not asked %q:\n%s", want, sent)
 		}
 	}
-	if strings.Contains(sent, "X-Key=\n") || strings.Contains(sent, "v6") {
+	if strings.Contains(sent+"\n", "X-Key=\n") || strings.Contains(sent, "v6") {
 		t.Errorf("a request left for the feed whose set has no value:\n%s", sent)
 	}
 

@@ -30,6 +30,7 @@ func TestTheLoginAndHeadersFollowTheSameHostToHTTPS(t *testing.T) {
 		{"and back to http", []string{"http://example.com/1", "https://example.com/2", "http://example.com/3"},
 			[]string{sent, sent, none}},
 		{"another host", []string{"http://feed.example/1", "https://example.com/2"}, []string{sent, none}},
+		{"another https host", []string{"http://example.com/1", "https://www.example.com/2"}, []string{sent, none}},
 		{"from another port", []string{"http://example.com:8080/1", "https://example.com/2"}, []string{sent, none}},
 		{"to another port", []string{"http://example.com/1", "https://example.com:8443/2"}, []string{sent, none}},
 	} {

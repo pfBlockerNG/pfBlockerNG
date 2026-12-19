@@ -6249,10 +6249,9 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
 }
 
 /**
- * A group's $rows as the Groups page stored them, with each feed's use of a credential set taken from $was, the rows stored before
- * (issue #4983): the page posts its rows sorted, under new indexes, and without these keys. A row is the feed stored with its header and
- * url, else with its url when no row has both any more, else with its header on the same server. A set reaches no other server,
- * nor a format that takes none.
+ * A group's $rows as the Groups page stored them, sorted, under new indexes and without a feed's use of a credential set, each with that
+ * of its row in $was, those stored before (issue #4983): the one with its header and url, else with its url when no row has both any more.
+ * Another source takes no set, even on the same server, which may redirect the secret elsewhere; nor does a format that takes none.
  *
  * @param array<mixed> $was
  * @param array<mixed> $rows
@@ -6260,28 +6259,20 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
  */
 function pfb_feed_rows_keep_credentials(array $was, array $rows): array {
 	$keys = array_flip(['credential', 'basic_user', 'basic_password', 'headers']);
-	$server = static fn(string $url): string => preg_match('/^[a-z][a-z0-9+.-]*:\/\/[^\/?#]*/i', $url, $m) === 1 ? strtolower($m[0]) : '';
-	$posted = array_map(static fn(array $row): array => [(string) ($row['header'] ?? ''), (string) ($row['url'] ?? '')], array_filter($rows, 'is_array'));
-	foreach ($rows as $i => $row) {
-		if (!is_array($row)) {
-			continue;
-		}
-		[$header, $url] = [(string) ($row['header'] ?? ''), (string) ($row['url'] ?? '')];
-		$best = 0;
+	$id = static fn(array $row): array => [(string) ($row['header'] ?? ''), (string) ($row['url'] ?? '')];
+	$posted = array_map($id, array_filter($rows, 'is_array'));
+	foreach ($posted as $i => [$header, $url]) {
 		$feed = [];
-		foreach (in_array($row['format'] ?? '', PFB_CORE_FEED_FORMATS_WITHOUT_SET, TRUE) ? [] : array_filter($was, 'is_array') as $old) {
-			[$oldHeader, $oldUrl] = [(string) ($old['header'] ?? ''), (string) ($old['url'] ?? '')];
-			$match = match (TRUE) {
-				$oldHeader === $header && $oldUrl === $url => 3,
-				$oldUrl === $url && !in_array([$oldHeader, $oldUrl], $posted, TRUE) => 2,
-				$oldHeader === $header && $server($url) !== '' && $server($oldUrl) === $server($url) => 1,
-				default => 0,
-			};
-			if ($match > $best) {
-				[$best, $feed] = [$match, $old];
+		foreach (in_array($rows[$i]['format'] ?? '', PFB_CORE_FEED_FORMATS_WITHOUT_SET, TRUE) ? [] : array_filter($was, 'is_array') as $old) {
+			if ($id($old) === [$header, $url]) {
+				$feed = $old;
+				break;
+			}
+			if ($feed === [] && $id($old)[1] === $url && !in_array($id($old), $posted, TRUE)) {
+				$feed = $old;
 			}
 		}
-		$rows[$i] = array_diff_key($row, $keys) + array_intersect_key($feed, $keys);
+		$rows[$i] = array_diff_key($rows[$i], $keys) + array_intersect_key($feed, $keys);
 	}
 	return $rows;
 }

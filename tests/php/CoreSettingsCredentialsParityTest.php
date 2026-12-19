@@ -183,7 +183,7 @@ final class CoreSettingsCredentialsParityTest extends TestCase
 		$row = static fn(string $header, string $url, string $format = 'auto'): array => ['format' => $format, 'header' => $header, 'url' => $url];
 		$paid = $row('F', 'https://paid.example/{key}') + ['credential' => 's'];
 		return [
-			'a source on the same server' => [[$paid], [$row('F', 'https://PAID.example/v2/{key}')], ['s']],
+			'another source on the same server, which may redirect' => [[$paid], [$row('F', 'https://paid.example/redirect?to=https://other.example/{key}')], [NULL]],
 			'a source on another server' => [[$paid], [$row('F', 'https://other.example/{key}')], [NULL]],
 			'a source on another port' => [[$paid], [$row('F', 'https://paid.example:8443/{key}')], [NULL]],
 			'a source with a login of its own' => [[$paid], [$row('F', 'https://u:p@paid.example/{key}')], [NULL]],
@@ -199,7 +199,7 @@ final class CoreSettingsCredentialsParityTest extends TestCase
 		];
 	}
 
-	/** A save gives a set only to the row that is its feed still, on the same server: a secret never goes to a server the set was not given for. */
+	/** A save gives a set only to the row that is its feed still, with the same source: a secret never goes where the set was not given for. */
 	#[DataProvider('savedRows')]
 	public function testASavedRowKeepsItsCredentialSetOnlyWhileItIsTheSameFeed(array $was, array $rows, array $want): void
 	{

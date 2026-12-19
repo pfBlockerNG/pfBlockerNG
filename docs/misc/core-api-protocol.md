@@ -323,7 +323,7 @@ Protocol, version 1:
 
 | Request | Reply |
 |---|---|
-| `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}, "pfbdns": {...}, "crowdsec": {...}, "events": {...}, "spoa": {...}}, "platform": {"pendingToken": "...", "pendingApply": false}}` |
+| `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}, "pfbdns": {...}, "crowdsec": {...}, "events": {...}, "spoa": {...}, "credentials": {...}}, "platform": {"pendingToken": "...", "pendingApply": false}}` |
 | `{"version": 1, "op": "write", "expectedRevision": N, "settings": {...every projection, every field}, "renamed": {...}}` (`renamed` optional) | `{"version": 1, "revision": M}` |
 
 A write may hold `renamed` (issue #3977): for each value Core's read sanitised, the value stored, as
@@ -622,8 +622,8 @@ A write flags no custom list for a rebuild: Core rebuilds every group's custom l
 the stored action and inversions, so a write that changes `action` leaves the inversions alone.
 
 A feed with a `credential` (issue #4983) takes its secrets from that set. Its `url` is a template: `{field}` after the host, or in
-a header's value, stands for the value of the set's field, percent-encoded in the URL. Core puts the values in place only in the
-request; its logs, issues and files name the template. Headers and Basic credentials need a set and an `http(s)://` url; a header
+a header's value, stands for the value of the set's field, percent-encoded in the URL. A read shows the `url` and the headers as they
+are stored, so a secret belongs in the set. Core puts the values in place only in the request; its logs, issues and files name the template. Headers and Basic credentials need a set and an `http(s)://` url; a header
 is named once, is none the download sets itself (`Host`, `Connection`, `If-None-Match`, `Range`, ...), and `Authorization`
 excludes Basic credentials. They are sent to the feed's own scheme, host and port, and to the same host after a redirect from `http` on
 port 80 to `https` on port 443; no other redirect gets them, nor does a later `http` hop. Flex does not apply to such a feed. One

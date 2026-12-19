@@ -53,7 +53,8 @@ a missing or unknown value and pins the local set by name.
   local, and everything else is policy. `pfb_sync_policy_projection()` applies both rules to
   stored sections; `pfb_sync_policy_digest()` hashes the result.
 - Credentials are local: `ip/maxmind_account`, `ip/maxmind_key`, `ip/asn_token`,
-  `dnsbl/top1m_token`, and the Blacklist rows' `item/*/username` and `item/*/password`.
+  `dnsbl/top1m_token`, the Blacklist rows' `item/*/username` and `item/*/password`, and the credential
+  sets of feeds (`installedpackages/pfblockerngcredentials`).
 
 `pfb_sync_policy_merge($incoming, $current)` (issue #3451) is the pure receive side: it
 validates both bare-section-keyed snapshots whole, throwing `InvalidArgumentException` before

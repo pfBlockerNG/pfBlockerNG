@@ -792,7 +792,7 @@ def test_ipv4_alias_permit_any_guard_rejects_and_valid_persists(
         _del_rowid(vm, CFG_IPV4, rowid)
 
 
-def test_ipv4_save_keeps_a_credential_set_with_its_feed_on_the_same_server(
+def test_ipv4_save_keeps_a_credential_set_with_its_feed(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
@@ -816,8 +816,8 @@ def test_ipv4_save_keeps_a_credential_set_with_its_feed_on_the_same_server(
     def sets() -> list[str]:
         return [helpers.config_get(vm, f"{row}/{i}/credential") for i in range(2)]
 
-    paid = ("Zeta", "https://paid.example.com/{key}/list")
-    free = ("Alpha", "https://free.example.com/list")
+    paid = ("Zeta", f"https://{helpers.unique_domain('pfbpaid')}/{{key}}/list")
+    free = ("Alpha", f"https://{helpers.unique_domain('pfbfree')}/list")
     try:
         save(paid, free)
         result = helpers.php_eval(
@@ -831,7 +831,7 @@ def test_ipv4_save_keeps_a_credential_set_with_its_feed_on_the_same_server(
         save(free, paid)
         assert sets() == ["", "paid"], "the set must follow its feed to the new row"
 
-        save(free, ("Zeta", "https://other.example.com/{key}/list"))
+        save(free, ("Zeta", f"https://{helpers.unique_domain('pfbother')}/{{key}}/list"))
         assert sets() == ["", ""], "the set must not go to another server"
     finally:
         _del_rowid(vm, CFG_IPV4, rowid)
