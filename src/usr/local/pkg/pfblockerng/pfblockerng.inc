@@ -3759,7 +3759,8 @@ EOF;
 	/bin/rm -f {$daemonpid} {$childpid} {$corepid}
 	# The Outpost asks for Unbound's return as it stops; again here, for an Outpost that died first: port 53 goes back to Unbound once
 	# pfB-DNS is off (issue #4672: until then it stays silent, with a notice when the service was stopped). Core's stop does not fail on it
-	/usr/bin/timeout -s TERM -k 5 60 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound\${PFB_CORE_STOPPED:+ stopped} >/dev/null 2>&1 || :
+	# --foreground: timeout's default mode would wait for an Unbound this starts, then kill it
+	/usr/bin/timeout --foreground -s TERM -k 5 60 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound\${PFB_CORE_STOPPED:+ stopped} >/dev/null 2>&1 || :
 
 	# A RAM-disk install (use_mfs_tmpvar) restores this archive at boot: write it when none exists yet (#3713)
 	if [ ! -f '{$pfb['aliasarchive']}.zst' ] && [ ! -f '{$pfb['aliasarchive']}.bz2' ] &&

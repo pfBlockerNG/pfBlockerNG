@@ -26,7 +26,7 @@ final class RamDiskArchiveTest extends TestCase
 		. "$S/scenario"
 		case "${0##*/}" in
 		read_xml_tag.sh) [ "$1 $2" = 'boolean system/use_mfs_tmpvar' ] || exit 2; echo "$MFS" ;;
-		timeout) echo "$*" >> "$S/timeout.args"; shift 5; exec "$@" ;;
+		timeout) echo "$*" >> "$S/timeout.args"; [ "$1" != --foreground ] || shift; shift 5; exec "$@" ;;
 		php|pfblockerng.sh) echo "${0##*/} $*" >> "$S/calls"; exit "$SAVE_RC" ;;
 		pgrep) exit 1 ;;
 		logger|pkill|rm|lockf|sleep) : ;;

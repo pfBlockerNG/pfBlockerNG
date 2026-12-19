@@ -728,4 +728,20 @@ final class PfbCoreServiceTest extends TestCase
 			@unlink("{$this->dir}/state/php.args");
 		}
 	}
+
+	/**
+	 * Scenario (issue #4672): the step that asks for Unbound's return may start Unbound, which must outlive it. timeout(1)'s default mode
+	 * waits for every descendant and kills them all at the limit, Unbound too, so this call waits for the command alone.
+	 */
+	public function testTheUnboundTheStopStartsOutlivesTheStepThatStartsIt(): void
+	{
+		$this->arrangeInstalled(running: TRUE);
+
+		[$status, $out] = $this->rc('stop');
+
+		$this->assertSame(0, $status, $out);
+		$calls = array_values(preg_grep('/ dns_unbound stopped$/', $this->lines('timeout.args')));
+		$this->assertCount(1, $calls, 'one bounded call asks for Unbound\'s return');
+		$this->assertStringStartsWith('--foreground -s TERM -k 5 60 ', $calls[0]);
+	}
 }

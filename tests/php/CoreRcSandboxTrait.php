@@ -192,7 +192,9 @@ trait CoreRcSandboxTrait
 			printf '%s\n' "3001|$orig|" "3002|$*|" >> "$S/procs"
 			;;
 		timeout)
-			# timeout(1) -s TERM -k 5 SECONDS command ...: runs the command
+			# timeout(1) [--foreground] -s TERM -k 5 SECONDS command ...: runs the command
+			echo "$*" >> "$S/timeout.args"
+			[ "$1" != --foreground ] || shift
 			{ [ "$1" = -s ] && [ "$2" = TERM ] && [ "$3" = -k ] && [ "$#" -ge 6 ]; } || { ev bad-timeout; exit 2; }
 			shift 5
 			exec "$@"

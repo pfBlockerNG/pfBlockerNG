@@ -6,8 +6,9 @@ the package, a DNSBL feed, a LAN client VM with an IPv6 address in the LAN's /64
 runner's stub upstream), in Unbound mode and in Standalone mode:
 
 * the Resolver's ACL decisions (allow, refuse, deny) for an IPv4 and an IPv6 client, over UDP and TCP;
-* a first platform read that fails (the Resolver's config cannot be read): Core takes nothing over and Unbound keeps
-  port 53, also when a settings change arrives meanwhile, until the read recovers and the takeover serves that change;
+* a first platform read that fails (the Resolver's access lists cannot be read): Core takes nothing over and nothing
+  answers port 53, also when a settings change arrives meanwhile, until the read recovers and the takeover
+  serves that change;
 * one Kea family that cannot be read: the other family's leases are still answered, also from Core's next start.
 
 The first boot itself (a real reboot) is ``test_smoke_pfb_dns_platform_boot.py`` (marker ``reboot``).
@@ -65,7 +66,10 @@ from .test_smoke_pfb_dns_forwarder import _standalone, _unbound_running
 pytestmark = [pytest.mark.smoke, pytest.mark.timeout(900)]
 
 ACL_NAME = "pfb4448 smoke"
-UNBOUND_CONF_AWAY = f"{h.UNBOUND_CONF}.pfb4448"  # the Resolver's config (the Outpost's --unbound-conf), moved away
+# The Resolver's access lists, which its config includes: the ACL cannot be read while they are moved away. Not the
+# config itself: Core's start has pfSense make a missing one again (#4672)
+ACL_CONF = "/var/unbound/access_lists.conf"
+ACL_CONF_AWAY = f"{ACL_CONF}.pfb4448"
 WAITING = "pfB-DNS serves nothing until the platform's acls can be read"  # Core's log while only the ACL is unread
 LEASE_V4 = "192.168.1.181"  # inside the LAN's /24, outside the client VM's addresses
 LEASE_V6_RANGE = ("2001:db8:51:1::1000", "2001:db8:51:1::1fff")  # DHCPv6 on the LAN's /64 (helpers.IPV6_LOCAL_SUBNET)
@@ -204,18 +208,16 @@ def test_the_resolvers_acl_decides_for_ipv4_and_ipv6_clients_over_udp_and_tcp(gw
 
 
 def _put_the_acl_config_back(vm: SmokeVM) -> None:
-    """The Resolver's config back where the Outpost reads it; a copy pfSense regenerated meanwhile is kept."""
-    put = _sh(
-        vm, f"{{ [ -e {h.UNBOUND_CONF} ] || mv {UNBOUND_CONF_AWAY} {h.UNBOUND_CONF}; }} && rm -f {UNBOUND_CONF_AWAY}"
-    )
+    """The Resolver's access lists back where the Outpost reads them; a copy pfSense regenerated meanwhile is kept."""
+    put = _sh(vm, f"{{ [ -e {ACL_CONF} ] || mv {ACL_CONF_AWAY} {ACL_CONF}; }} && rm -f {ACL_CONF_AWAY}")
     assert put.returncode == 0, put.stderr
 
 
 @contextlib.contextmanager
 def _start_with_the_acl_unreadable(gw: Gateway, mode: str) -> Iterator[int]:
-    """Core stopped, the Resolver's config moved away, and Core started: its first platform read fails the ACL.
+    """Core stopped, the Resolver's access lists moved away, and Core started: its first platform read fails the ACL.
 
-    Yields the size Core's log had before the start. On the way out the config is back, Core runs, and pfB-DNS serves
+    Yields the size Core's log had before the start. On the way out they are back, Core runs, and pfB-DNS serves
     again (Unbound stopped in Standalone, moved in Unbound mode).
     """
     vm = gw.vm
@@ -223,7 +225,7 @@ def _start_with_the_acl_unreadable(gw: Gateway, mode: str) -> Iterator[int]:
         stopped = _sh(vm, f"{PROXY_RC} stop")
         assert stopped.returncode == 0, f"{PROXY_RC} stop: rc={stopped.returncode} {stopped.stderr!r}"
         assert not _unbound_on_lan_53(vm), f"Core's stop gave Unbound port 53 (#4672): {_listeners(vm)}"
-        moved = _sh(vm, f"mv {h.UNBOUND_CONF} {UNBOUND_CONF_AWAY}")
+        moved = _sh(vm, f"mv {ACL_CONF} {ACL_CONF_AWAY}")
         assert moved.returncode == 0, moved.stderr
         offset = _log_size(vm)
         started = _sh(vm, f"{PROXY_RC} start")
@@ -232,7 +234,7 @@ def _start_with_the_acl_unreadable(gw: Gateway, mode: str) -> Iterator[int]:
     finally:
         _put_the_acl_config_back(vm)
         _sh(vm, f"{PROXY_RC} start")  # keeps a running supervisor; starts Core if a step above left it stopped
-        _wait(lambda: _serves(gw), "pfB-DNS serves again once the Resolver's config is back", vm, timeout=180.0)
+        _wait(lambda: _serves(gw), "pfB-DNS serves again once the Resolver's access lists are back", vm, timeout=180.0)
         if mode == "standalone":
             _wait(lambda: not _unbound_running(vm), "Standalone stops Unbound again", vm)
 
@@ -240,7 +242,7 @@ def _start_with_the_acl_unreadable(gw: Gateway, mode: str) -> Iterator[int]:
 def _assert_nothing_taken_over(gw: Gateway, offset: int) -> None:
     """For ~10 s: Core has not taken port 53, Unbound stays off it, and a query gets no answer (#4672)."""
     vm = gw.vm
-    assert vm.ssh(f"test -e {h.UNBOUND_CONF}").returncode != 0, "premise: the Resolver's config is still away"
+    assert vm.ssh(f"test -e {ACL_CONF}").returncode != 0, "premise: the Resolver's access lists are still away"
     for _ in range(5):  # a takeover moves or stops Unbound within a second of a good read
         on53 = _core_on_53(vm)
         assert not on53, f"Core took port 53 with no good platform read: {on53}\n{_log_since(vm, offset)}"
@@ -269,12 +271,12 @@ def test_a_failed_first_platform_read_takes_nothing_over_and_the_takeover_serves
     """#4448 acceptance: a failed and recovered platform read, and a settings change during the takeover, in both modes.
 
     Given pfB-DNS serving in `mode` with DDR off,
-    When Core is stopped, the Resolver's config is moved away, and Core is started,
+    When Core is stopped, the Resolver's access lists are moved away, and Core is started,
     Then Core logs that it serves nothing until the platform's acls can be read, and while it waits nothing answers on
       the LAN's port 53 (#4672: no answer rather than an unfiltered one);
     When DDR is turned on and Core told (SettingsChanged, another configure) while it waits,
     Then it still takes nothing over;
-    When the config is put back,
+    When they are put back,
     Then the Outpost's next walk recovers the ACL and pfB-DNS takes over serving DDR: a listed name gets the VIP, its
       applied status runs DDR and `_dns.resolver.arpa. SVCB` gets the DoH designation, Unbound is off the LAN's port 53
       (moved in Unbound mode, stopped in Standalone), and Core logged the wait line once.
