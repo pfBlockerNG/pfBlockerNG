@@ -270,7 +270,7 @@ final class GeoipContinentCatStderrGuardTest extends TestCase
 		$this->assertIsString($source);
 		$loop = strstr($source, 'if ($publish_ok && $stage_output_root !== NULL) {');
 		$this->assertIsString($loop);
-		$backup = strpos($loop, 'if (is_file("{$output_root}/{$name}") && !@copy(');
+		$backup = strpos($loop, 'if (is_file("{$output_root}/{$name}") && !pfb_geoip_backup_file(');
 		$published = strpos($loop, '$published_output_files[$name] = TRUE;');
 		$rename = strpos($loop, 'if (!@rename($stage_file, "{$output_root}/{$name}"))');
 		$this->assertIsInt($backup);

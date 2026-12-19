@@ -142,6 +142,12 @@ function pfb_geoip_location_row(array $cc): ?array {
 		'iso' => $cc[4], 'name' => $name);
 }
 
+// Keep a file of the generation in service for a rollback without a second copy of its bytes: a hard
+// link, so the publication needs no disk room for one, and a copy only where the filesystem refuses a link.
+function pfb_geoip_backup_file(string $live, string $backup): bool {
+	return @link($live, $backup) || @copy($live, $backup);
+}
+
 // A GeoLite2 Blocks row is usable when it has all six columns, a network that is an address of the
 // file's family ($type '4' or '6'), and only digits (or nothing) in the three geoname id columns.
 function pfb_geoip_block_row_ok(array $cc, string $type): bool {
@@ -233,6 +239,7 @@ function pfblockerng_get_countries($output_root = '/usr/local/www/pfblockerng') 
 			// always defined (the flush only runs after a header has set them).
 			$country		= '';
 			$isocode		= '';
+			$isocode_ok		= FALSE;	// $isocode passed the word check, made once where it is read
 
 			if (($handle = @fopen("{$file}", 'r')) !== FALSE) {
 				while (($line = @fgets($handle)) !== FALSE) {
@@ -240,7 +247,7 @@ function pfblockerng_get_countries($output_root = '/usr/local/www/pfblockerng') 
 					$line = trim($line);
 					if (str_starts_with($line, '#')) {
 						if ($pfb['complete']) {
-							if (!empty(pfb_filter($isocode, PFB_FILTER_WORD, 'php')) && file_exists("{$pfb['ccdir']}/{$isocode}_v{$type}.txt")) {
+							if ($isocode_ok && file_exists("{$pfb['ccdir']}/{$isocode}_v{$type}.txt")) {
 
 								${'coptions' . $type}[] = pfb_geoip_option_entry($country, $isocode, $total);
 
@@ -263,16 +270,17 @@ function pfblockerng_get_countries($output_root = '/usr/local/www/pfblockerng') 
 						}
 						if (str_starts_with($line, '# ISO Code: ')) {
 							$isocode = substr($line, strlen('# ISO Code: '));
+							$isocode_ok = !empty(pfb_filter($isocode, PFB_FILTER_WORD, 'php'));
 
 							// Remove previous ISO file
-							if ($cont != 'Top Spammers' && !empty(pfb_filter($isocode, PFB_FILTER_WORD, 'php'))) {
+							if ($cont != 'Top Spammers' && $isocode_ok) {
 								unlink_if_exists("{$pfb['ccdir']}/{$isocode}_v{$type}.txt");
 							}
 						}
 
 						// Create placeholder for null ISO Data or 'undefined ISO Represented'
 						if (str_starts_with($line, '# Total Networks: 0') || str_starts_with($line, '# Total Networks: NA')) {
-							if (!empty(pfb_filter($isocode, PFB_FILTER_WORD, 'php'))) {
+							if ($isocode_ok) {
 									$output_ok = @file_put_contents("{$pfb['ccdir']}/{$isocode}_v{$type}.txt", '', LOCK_EX) !== FALSE
 										&& $output_ok;
 							}
@@ -281,7 +289,7 @@ function pfblockerng_get_countries($output_root = '/usr/local/www/pfblockerng') 
 					}
 
 					elseif (!str_starts_with($line, '#')) {
-						if (!empty(pfb_filter($isocode, PFB_FILTER_WORD, 'php'))) {
+						if ($isocode_ok) {
 							if ($cont == 'Top Spammers') {
 								// issue #1261: display-only total -- NULL (read failure) -> 0.
 								$total = pfb_count_lines("{$pfb['ccdir']}/{$isocode}_v{$type}.txt") ?? 0;
@@ -299,7 +307,7 @@ function pfblockerng_get_countries($output_root = '/usr/local/www/pfblockerng') 
 
 					// Save last EOF ISO IP data
 					if ($linenum == $lastline) {
-						if (!empty(pfb_filter($isocode, PFB_FILTER_WORD, 'php'))) {
+						if ($isocode_ok) {
 							// Create placeholder for null ISO Data or 'undefined ISO Represented'
 							if (str_starts_with($line, '# Total Networks: 0') || str_starts_with($line, '# Total Networks: NA')) {
 								$output_ok = @file_put_contents("{$pfb['ccdir']}/{$isocode}_v{$type}.txt", '', LOCK_EX) !== FALSE
