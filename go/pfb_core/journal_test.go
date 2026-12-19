@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -250,22 +251,33 @@ func TestWhatNeedsALogFolderIsRefusedWithoutOne(t *testing.T) {
 	}
 }
 
-// Scenario (#5010): Core without --log-dir makes no log file, not in its working directory either, and its API serves every log
-// type but Core's own logs.
+// Scenario (#5010): Core without --log-dir makes no log file, not in its working directory either, while it takes firewall events and
+// answers queries, and its API serves every log type but Core's own logs.
 func TestCoreWithoutALogFolderKeepsNoLog(t *testing.T) {
 	cwd := t.TempDir()
 	t.Chdir(cwd)
 	dir := scratchDir(t)
+	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked.example"))
 	firewallPath, dnsPath := filepath.Join(dir, "journal.fw"), filepath.Join(dir, "journal.dns")
-	firewallJournal := journaltest.Listen(t, firewallPath)
-	journaltest.Listen(t, dnsPath)
+	firewallJournal, dnsJournal := journaltest.Listen(t, firewallPath), journaltest.Listen(t, dnsPath)
 	writeFile(t, filepath.Join(dir, "db", "deny", "A_v4.txt"), "192.0.2.1\n")
-	core := startCore(t, dir, "--dns-host", "--db-dir", filepath.Join(dir, "db"), "--geoip-dir", filepath.Join(dir, "geoip"),
-		"--firewall-events", "--firewall-journal", firewallPath, "--dns-journal", dnsPath)
+	core := startDNSCoreOn(t, dir, []string{"--dns-host", "--db-dir", filepath.Join(dir, "db")}, map[string]any{"replyLogging": true}, nil,
+		"--geoip-dir", filepath.Join(dir, "geoip"), "--firewall-events", "--firewall-journal", firewallPath, "--dns-journal", dnsPath)
+	waitFor(t, core.ready)
+	core.addr = lastListener(t, core.runningCore)
 
 	wantJSON(t, core.post("FirewallEvents", eventsBody(t, "a-1", 0, blocked("198.51.100.1"))), 200, `{}`)
 	if e := firewallJournal.Next(); e["PFB_DESTINATION"] != "198.51.100.1" {
 		t.Errorf("the firewall's journal got %q", e)
+	}
+	core.ask("blocked.example", dnsmessage.TypeA)
+	core.ask("allowed.example", dnsmessage.TypeA)
+	for _, want := range [][2]string{{"dnsbl", "blocked.example"}, {"dns_reply", "allowed.example"}} {
+		for { // Core's own probes make replies too
+			if e := dnsJournal.Next(); e["PFB_KIND"] == want[0] && e["PFB_QNAME"] == want[1] {
+				break
+			}
+		}
 	}
 	wantJSON(t, core.post("ListLogs", `{"type":"denylogs"}`), 200, `{"files":["A_v4.txt"]}`)
 	for _, call := range [][2]string{{"ListLogs", `{"type":"corelogs"}`}, {"ReadLog", `{"type":"corelogs","name":"error.log"}`},
@@ -278,6 +290,14 @@ func TestCoreWithoutALogFolderKeepsNoLog(t *testing.T) {
 	files, err := os.ReadDir(cwd)
 	if err != nil || len(files) != 0 {
 		t.Errorf("the working directory holds %v (%v), want nothing", files, err)
+	}
+	if err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+		if filepath.Ext(path) == ".log" {
+			t.Errorf("Core made %s", path)
+		}
+		return err
+	}); err != nil {
+		t.Error(err)
 	}
 	if trim := logTrimmer("", laneSettingsOver(t, map[string]any{}, t.Logf)); trim != nil {
 		t.Error("the trim works without a log folder")
