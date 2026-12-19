@@ -8,7 +8,6 @@ import (
 	"math/rand/v2"
 	"net/netip"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,7 +32,8 @@ type safeSearch struct {
 	logf func(format string, args ...any)
 	kick chan struct{} // the table of targets may have changed
 
-	unsaved bool // run's own
+	refreshing sync.Mutex // held for a whole refresh: a server that did not stop in time may run one beside its successor's
+	unsaved    bool       // refreshing's
 
 	mu    sync.Mutex
 	addrs map[string]safeSearchAddrs
@@ -41,11 +41,8 @@ type safeSearch struct {
 
 func newSafeSearch(path string, logf func(format string, args ...any)) *safeSearch {
 	s := &safeSearch{path: path, logf: logf, kick: make(chan struct{}, 1), addrs: map[string]safeSearchAddrs{}}
-	if path == "" {
-		return s
-	}
 	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) { // "" too
 		return s
 	}
 	read := map[string]safeSearchAddrs{}
@@ -95,28 +92,32 @@ func (s *safeSearch) run(ctx context.Context, targets func() []string, ask forwa
 	}
 }
 
-// refresh resolves each target's A and AAAA through ask, and saves what changed. A question that gets no address keeps the last.
+// refresh resolves each target's A and AAAA through ask, and saves what changed. A target that gives neither keeps both; one that gives
+// one of them loses the other when it answers that it has none.
 func (s *safeSearch) refresh(ctx context.Context, targets []string, ask forwarder) {
+	s.refreshing.Lock()
+	defer s.refreshing.Unlock()
 	for _, target := range targets {
-		v4 := resolveAddrs(ctx, target, dnsmessage.TypeA, ask)
-		v6 := resolveAddrs(ctx, target, dnsmessage.TypeAAAA, ask)
+		v4, answered4 := resolveAddr(ctx, target, dnsmessage.TypeA, ask)
+		v6, answered6 := resolveAddr(ctx, target, dnsmessage.TypeAAAA, ask)
+		if !v4.IsValid() && !v6.IsValid() {
+			continue
+		}
 		s.mu.Lock()
 		last := s.addrs[target]
-		next := safeSearchAddrs{V4: keepOrFirst(last.V4, v4), V6: keepOrFirst(last.V6, v6)}
+		next := last
+		if answered4 {
+			next.V4 = v4
+		}
+		if answered6 {
+			next.V6 = v6
+		}
 		if next != last {
 			s.addrs[target], s.unsaved = next, true
 		}
 		s.mu.Unlock()
 	}
 	s.save()
-}
-
-// keepOrFirst is last while found is empty or still holds it, so that a name whose answers rotate changes nothing; else found's first.
-func keepOrFirst(last netip.Addr, found []netip.Addr) netip.Addr {
-	if len(found) == 0 || slices.Contains(found, last) {
-		return last
-	}
-	return found[0]
 }
 
 // save writes the addresses to path if one changed since the last write that worked.
@@ -140,37 +141,35 @@ func (s *safeSearch) save() {
 	s.unsaved = false
 }
 
-// resolveAddrs asks for host's addresses of type qtype: those an answer holds that a client can be sent to (a filtering upstream's
-// 0.0.0.0 or :: is none).
-func resolveAddrs(ctx context.Context, host string, qtype dnsmessage.Type, ask forwarder) []netip.Addr {
+// resolveAddr asks for host's address of type qtype: the first one answered that a client can be sent to (a filtering upstream's 0.0.0.0
+// or :: is none), the zero Addr for none. answered is whether the reply is a success, with or without an address.
+func resolveAddr(ctx context.Context, host string, qtype dnsmessage.Type, ask forwarder) (addr netip.Addr, answered bool) {
 	name, err := dnsmessage.NewName(strings.TrimSuffix(host, ".") + ".")
 	if err != nil {
-		return nil
+		return addr, false
 	}
 	q := dnsmessage.Message{Header: dnsmessage.Header{ID: uint16(rand.IntN(65536)), RecursionDesired: true},
 		Questions: []dnsmessage.Question{{Name: name, Type: qtype, Class: dnsmessage.ClassINET}}}
 	wire, err := q.Pack()
 	if err != nil {
-		return nil
+		return addr, false
 	}
 	var reply dnsmessage.Message
 	if reply.Unpack(ask(ctx, wire)) != nil || reply.RCode != dnsmessage.RCodeSuccess {
-		return nil
+		return addr, false
 	}
-	var found []netip.Addr
 	for _, rr := range reply.Answers {
-		var a netip.Addr
 		switch b := rr.Body.(type) {
 		case *dnsmessage.AResource:
-			a = netip.AddrFrom4(b.A)
+			addr = netip.AddrFrom4(b.A)
 		case *dnsmessage.AAAAResource:
-			a = netip.AddrFrom16(b.AAAA)
+			addr = netip.AddrFrom16(b.AAAA)
 		}
-		if a.IsGlobalUnicast() && rr.Header.Type == qtype {
-			found = append(found, a)
+		if addr.IsGlobalUnicast() && rr.Header.Type == qtype {
+			return addr, true
 		}
 	}
-	return found
+	return netip.Addr{}, true
 }
 
 // askSelf asks what pfB-DNS forwards its clients' queries to, for a question of its own: the configured servers, or Unbound.

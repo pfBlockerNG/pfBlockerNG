@@ -24,9 +24,8 @@ type ssHost struct {
 // SafeSearchTable is the SafeSearch stage the PHP apply ran ("Loading DNSBL SafeSearch", then pfb_ss_csv()): the
 // rows of the package's lists pfb_dnsbl.<name>.conf in dir that the policy turns on, a host and its www. variant (an
 // nxdomain host once). A CNAME row carries its target and no fallback address: the PHP stage resolved the target's
-// addresses (pfb_ss_resolve_target(), removed in #4599); pfB-DNS
-// resolves and keeps them (issue #4388, dns/safesearch.go). nil when no host is listed: no body
-// is published. A host with a row the decider's CSV would not read back as written (a comma in a field, or an empty
+// addresses (pfb_ss_resolve_target(), removed in #4599); pfB-DNS resolves and keeps them
+// (issue #4388, dns/safesearch.go). nil when no host is listed: no body is published. A host with a row the decider's CSV would not read back as written (a comma in a field, or an empty
 // host) is left out and named in refused. Unlike today, the DoH list file is not rewritten: its lines are commented out in
 // memory, which reads as today's pass over the same file.
 func SafeSearchTable(dir string, p SafeSearchPolicy) (rows []SafeSearch, refused []string) {

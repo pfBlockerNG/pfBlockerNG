@@ -2090,7 +2090,7 @@ answered as a `delta` whose `addEntries` and `removeEntries` are `0`.
 | `dnsbl/manifest` | JSON Lines, the rows below; published after every body it names | `{"groups": [{"name", "entries"}], "feeds": N, "entries": N}`: the entries of each group's feed bodies, groups in feed order, and their total |
 | `dnsbl/feed-<feed>` | plain text: the feed's rows, each a domain or a verbatim ABP rule, as a `.raw` file holds them; `<feed>` is the feed header, letters, digits and underscores; two feeds of one header share one body holding the rows of both | `{}` |
 | `dnsbl/top1m` | plain text: the TOP1M whitelist, one domain per line; published only while TOP1M is on | `{}` |
-| `dnsbl/safesearch` | JSON Lines: `{"host", "a", "aaaa"}`, with `"v4", "v6"` on a CNAME row that has them (Core's own rows do not: pfB-DNS keeps the target's last good addresses, issue #4388); one row per host | `{}` |
+| `dnsbl/safesearch` | JSON Lines: `{"host", "a", "aaaa"}`, with `"v4", "v6"` on a CNAME row that has them (Core writes none, and pfB-DNS answers with the target's last good addresses instead, issue #4388); one row per host | `{}` |
 | `dnsbl/psl` | JSON Lines: `{"section": "icann" \| "private", "rule"}`, the rules between the PSL file's section markers, comments and blank lines left out | `{}` |
 
 The manifest's rows, one per line:

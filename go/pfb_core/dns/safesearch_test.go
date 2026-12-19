@@ -2,14 +2,18 @@ package dns
 
 import (
 	"context"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
 
 // ssUpstream answers an A or AAAA question with the addresses it holds for the name, SERVFAIL for a name it does not hold.
@@ -57,10 +61,10 @@ func TestSafeSearchKeepsTheLastGoodAddresses(t *testing.T) {
 		wantV4, wantV6 string
 	}{
 		{"the first answer", ssUpstream{"safe.example": {"198.51.100.1", "198.51.100.2", "2001:db8::1"}}, "198.51.100.1", "2001:db8::1"},
-		{"the same addresses in another order", ssUpstream{"safe.example": {"198.51.100.2", "198.51.100.1", "2001:db8::1"}}, "198.51.100.1", "2001:db8::1"},
 		{"a failed lookup", ssUpstream{}, "198.51.100.1", "2001:db8::1"},
 		{"a blocking upstream's null addresses", ssUpstream{"safe.example": {"0.0.0.0", "::"}}, "198.51.100.1", "2001:db8::1"},
-		{"a moved IPv4 address alone", ssUpstream{"safe.example": {"198.51.100.9"}}, "198.51.100.9", "2001:db8::1"},
+		{"no address at all", ssUpstream{"safe.example": {}}, "198.51.100.1", "2001:db8::1"},
+		{"a moved IPv4 address, the IPv6 one given up", ssUpstream{"safe.example": {"198.51.100.9"}}, "198.51.100.9", ""},
 	} {
 		s.refresh(t.Context(), []string{"safe.example"}, step.upstream.ask)
 		requireSafeSearch(t, s, step.when, step.wantV4, step.wantV6)
@@ -94,6 +98,22 @@ func TestSafeSearchSavesAtTheNextRefreshWhatItCouldNotSave(t *testing.T) {
 	requireSafeSearch(t, newSafeSearch(s.path, t.Logf), "once the folder is back", "198.51.100.1", "")
 }
 
+// A server that could not stop in time refreshes beside the one that replaced it.
+func TestTwoServersRefreshTheSafeSearchAddressesAtOnce(t *testing.T) {
+	s := newSafeSearch(filepath.Join(t.TempDir(), "addresses.json"), t.Logf)
+	var wg sync.WaitGroup
+	for _, up := range []ssUpstream{{"safe.example": {"198.51.100.1"}}, {"safe.example": {"198.51.100.2"}}} {
+		wg.Go(func() {
+			for range 50 {
+				s.refresh(t.Context(), []string{"safe.example"}, up.ask)
+			}
+		})
+	}
+	wg.Wait()
+	v4, v6 := s.lookup("safe.example")
+	requireSafeSearch(t, newSafeSearch(s.path, t.Logf), "the file after both", v4, v6)
+}
+
 func TestSafeSearchResolvesAtStartAtAWakeAndAtATick(t *testing.T) {
 	s := newSafeSearch("", t.Logf)
 	asked, tick := make(chan struct{}), make(chan time.Time)
@@ -118,4 +138,28 @@ func TestSafeSearchResolvesAtStartAtAWakeAndAtATick(t *testing.T) {
 	requireAsked("at a tick")
 	cancel()
 	<-done
+}
+
+// The targets are asked of what the clients' queries go to: in Standalone the configured servers, never Unbound.
+func TestSafeSearchTargetsAreAskedOfTheConfiguredServers(t *testing.T) {
+	server, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	go func() {
+		buf := make([]byte, 65535)
+		for {
+			n, from, err := server.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			_, _ = server.WriteTo(ssUpstream{"safe.example": {"198.51.100.1", "2001:db8::1"}}.ask(t.Context(), buf[:n]), from)
+		}
+	}()
+	r := newRig(t, rigConfig{})
+	r.g.installRouter(&forward.Config{Servers: []forward.Server{{Addr: netip.MustParseAddrPort(server.LocalAddr().String())}}}, nil)
+	s := newSafeSearch("", t.Logf)
+	s.refresh(t.Context(), []string{"safe.example"}, r.g.askSelf)
+	requireSafeSearch(t, s, "from the configured server", "198.51.100.1", "2001:db8::1")
 }
