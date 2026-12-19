@@ -160,13 +160,18 @@ if ($_POST) {
 	$pconfig = $_POST;
 }
 
-// Wizard handler (updated to the explicit API: scope=both, force=parse).
+// Wizard handler (updated to the explicit API: scope=both, force=parse). Only the token the
+// wizard's last step issued starts the run, and only once; any other token gets a notice.
 $pfb_wizard = FALSE;
-if (isset($_GET) && isset($_GET['wizard']) && $_GET['wizard'] == 'reload') {
+// The page's form posts back to the wizard's URL, so only the GET that follows the wizard checks the token.
+$pfb_wizard_reload = (empty($_POST) && ($_GET['wizard'] ?? '') === 'reload');
+if ($pfb_wizard_reload && pfb_wizard_reload_token_take($_GET['token'] ?? NULL)) {
 	$pconfig['run']            = '';
 	$pconfig['pfb_scope']      = 'both';
 	$pconfig['pfb_force_mode'] = 'parse';	// reparse cached lists, no re-download
 	$pfb_wizard                = TRUE;
+} elseif ($pfb_wizard_reload) {
+	print_info_box(gettext("The wizard's setup token expired. Use Run Now to load the lists."), 'warning');
 }
 
 // Validate user-supplied scope; default to 'both' for unexpected input.

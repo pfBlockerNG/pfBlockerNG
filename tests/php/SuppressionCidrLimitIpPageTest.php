@@ -76,6 +76,7 @@ final class SuppressionCidrLimitIpPageTest extends TestCase
 				'function pfb_ip_oracle_save_region(array $post): array {'
 				. ' $_POST = $post; $pfb = array("iconfig" => array());'
 				. ' $pfb_maxmind_key_post = ""; $pfb_asn_token_post = ""; $pfb_fw_self_post = "";'
+				. ' $options_inbound_interface = $options_outbound_interface = array("wan" => "WAN", "lan" => "LAN");'
 				. $m[1]
 				. ' return $pfb["iconfig"]; }'
 			);
